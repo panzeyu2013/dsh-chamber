@@ -15,7 +15,11 @@ import { archiveSessionForSource, getInstanceClient } from '@dsh-chamber/dsh-cha
 import { sessionArchiveRefusal } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { GitActionError, gitActionErrorText } from '../shared/action-error.ts'
 import { archiveBeforeRemove, type ArchiveStopPending } from '../shared/checkout-archive.ts'
-import { removeUnregisteredWorktree, reportBranchDeleteFailure, reportCheckoutRemovalUnavailable } from '../shared/coordinator.ts'
+import {
+  removeUnregisteredWorktree,
+  reportBranchDeleteFailure,
+  reportCheckoutRemovalUnavailable,
+} from '../shared/coordinator.ts'
 import { unregisteredRemoveOptions } from '../shared/remove-input.ts'
 import { removeFailureCode } from '../shared/remove-notes.ts'
 import type { GitSidebarKey } from '../locales.ts'
@@ -74,13 +78,19 @@ function archiveStopLines(
           line = t('archiveActivityTurn')
           break
         case 'subagent':
-          line = (n === 1 ? t('archiveActivitySubagentsOne') : t('archiveActivitySubagentsOther')).replace('{n}', String(n)).replace('{names}', names)
+          line = (n === 1 ? t('archiveActivitySubagentsOne') : t('archiveActivitySubagentsOther'))
+            .replace('{n}', String(n))
+            .replace('{names}', names)
           break
         case 'job':
-          line = (n === 1 ? t('archiveActivityJobsOne') : t('archiveActivityJobsOther')).replace('{n}', String(n)).replace('{names}', names)
+          line = (n === 1 ? t('archiveActivityJobsOne') : t('archiveActivityJobsOther'))
+            .replace('{n}', String(n))
+            .replace('{names}', names)
           break
         case 'schedule':
-          line = (n === 1 ? t('archiveActivitySchedulesOne') : t('archiveActivitySchedulesOther')).replace('{n}', String(n)).replace('{names}', names)
+          line = (n === 1 ? t('archiveActivitySchedulesOne') : t('archiveActivitySchedulesOther'))
+            .replace('{n}', String(n))
+            .replace('{names}', names)
           break
         default:
           line = t('archiveActivityOther').replace('{n}', String(n)).replace('{kind}', activity.kind)
@@ -92,7 +102,12 @@ function archiveStopLines(
   return lines
 }
 
-export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }: UseCheckoutRemovalOptions): CheckoutRemoval {
+export function useCheckoutRemoval({
+  sourceId,
+  sourceFingerprint,
+  t,
+  disabled,
+}: UseCheckoutRemovalOptions): CheckoutRemoval {
   // Per-target authorization; reset on every close so a second removal can never
   // inherit a previous consent.
   const [rowRemove, setRowRemove] = useState<RowRemoveTarget | null>(null)
@@ -122,11 +137,14 @@ export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }:
   const removingRef = useRef(false)
   const stopResolveRef = useRef<((ok: boolean) => void) | null>(null)
 
-  useEffect(() => () => {
-    archiveAbort.current?.abort()
-    stopResolveRef.current?.(false)
-    stopResolveRef.current = null
-  }, [])
+  useEffect(
+    () => () => {
+      archiveAbort.current?.abort()
+      stopResolveRef.current?.(false)
+      stopResolveRef.current = null
+    },
+    [],
+  )
 
   const loadArchiveFacts = async (target: RowRemoveTarget): Promise<void> => {
     const client = targetClient.current
@@ -200,11 +218,12 @@ export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }:
     setRemoveNotice(undefined)
   }
 
-  const confirmStop = (pending: readonly ArchiveStopPending[]): Promise<boolean> => new Promise<boolean>(resolve => {
-    stopResolveRef.current = resolve
-    setStopAcknowledged(false)
-    setStopPending(pending)
-  })
+  const confirmStop = (pending: readonly ArchiveStopPending[]): Promise<boolean> =>
+    new Promise<boolean>(resolve => {
+      stopResolveRef.current = resolve
+      setStopAcknowledged(false)
+      setStopPending(pending)
+    })
 
   const runRemoval = (): void => {
     const target = rowRemove
@@ -228,7 +247,13 @@ export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }:
         try {
           const facts = await fetchCheckoutArchiveFacts(client, target.path, controller.signal)
           archiveIds = facts.ids
-          setArchiveFacts({ state: 'ready', ids: facts.ids, count: facts.count, known: facts.known, titles: facts.titles })
+          setArchiveFacts({
+            state: 'ready',
+            ids: facts.ids,
+            count: facts.count,
+            known: facts.known,
+            titles: facts.titles,
+          })
         } catch (error) {
           throw new GitActionError('archive-failed', 'Archiving sessions failed; no worktree was removed', error)
         }
@@ -236,7 +261,8 @@ export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }:
       if (archiveIds.length > 0) {
         const proceeded = await archiveBeforeRemove(archiveIds, {
           archivePlain: sessionId => archiveSessionForSource(sourceId, sessionId, {}, client.fingerprint),
-          archiveStop: sessionId => archiveSessionForSource(sourceId, sessionId, { stopActivity: true }, client.fingerprint),
+          archiveStop: sessionId =>
+            archiveSessionForSource(sourceId, sessionId, { stopActivity: true }, client.fingerprint),
           readActivityRefusal: error => sessionArchiveRefusal(error),
           confirmStop,
         })
@@ -248,13 +274,17 @@ export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }:
         }
       }
       const discard = target.dirty || rowForce
-      const result = await removeUnregisteredWorktree(client, {
-        repoId: target.repoId,
-        worktreeId: target.worktreeId,
-        path: target.path,
-        branch: target.branch,
-        head: target.head,
-      }, unregisteredRemoveOptions(discard, rowDeleteBranch ? target.branch : undefined))
+      const result = await removeUnregisteredWorktree(
+        client,
+        {
+          repoId: target.repoId,
+          worktreeId: target.worktreeId,
+          path: target.path,
+          branch: target.branch,
+          head: target.head,
+        },
+        unregisteredRemoveOptions(discard, rowDeleteBranch ? target.branch : undefined),
+      )
       if (result.branchDeleteFailed === true) reportBranchDeleteFailure(sourceId, t('branchDeleteFailedNote'))
       closeRemove()
     })().catch(error => {
@@ -274,32 +304,34 @@ export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }:
   // refusal or a submodule refusal requires the corresponding discard
   // authorization, which the retry sends as `discardChanges`.
   const forceReason = rowForceReason ?? (rowRemove?.dirty === true ? 'dirty' : null)
-  const acknowledgeLabel = rowRemove === null
-    ? undefined
-    : rowRemove.missing
-      ? t('unregisteredRemoveAck')
-      : forceReason === 'submodules'
-        ? t('submoduleDiscardAck')
-        : forceReason === 'dirty'
-          ? t('unregisteredDirtyDiscardAck')
-          : undefined
+  const acknowledgeLabel =
+    rowRemove === null
+      ? undefined
+      : rowRemove.missing
+        ? t('unregisteredRemoveAck')
+        : forceReason === 'submodules'
+          ? t('submoduleDiscardAck')
+          : forceReason === 'dirty'
+            ? t('unregisteredDirtyDiscardAck')
+            : undefined
   const archiveTitles = archiveFacts.titles?.map(row => row.title ?? t('archiveUntitledSession'))
-  const stopLines = stopPending === null
-    ? []
-    : archiveStopLines(stopPending, archiveFacts.titles ?? [], t)
+  const stopLines = stopPending === null ? [] : archiveStopLines(stopPending, archiveFacts.titles ?? [], t)
 
   const dialog = (
     <>
       <CheckoutRemoveDialog
         open={rowRemove !== null}
         title={t('removeTitle')}
-        description={rowRemove === null
-          ? ''
-          : (rowRemove.missing
-            ? t('unregisteredMissingRemoveConfirm')
-            : rowRemove.dirty || forceReason === 'dirty'
-              ? t('unregisteredDirtyRemoveConfirm')
-              : t('unregisteredRemoveConfirm')).replace('{name}', rowRemove.name)}
+        description={
+          rowRemove === null
+            ? ''
+            : (rowRemove.missing
+                ? t('unregisteredMissingRemoveConfirm')
+                : rowRemove.dirty || forceReason === 'dirty'
+                  ? t('unregisteredDirtyRemoveConfirm')
+                  : t('unregisteredRemoveConfirm')
+              ).replace('{name}', rowRemove.name)
+        }
         acknowledgeLabel={acknowledgeLabel}
         path={rowRemove?.path ?? ''}
         branch={rowRemove?.branch ?? null}
@@ -308,7 +340,11 @@ export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }:
         archiveLabel={t('archiveSessionsLabel')}
         archiveNote={t('archiveSessionsNote')}
         {...(archiveFacts.state === 'ready' && archiveFacts.count !== undefined
-          ? { archiveCount: t(archiveFacts.known === true ? 'archiveSessionsCount' : 'archiveSessionsCountUnknown').replace('{n}', String(archiveFacts.count)) }
+          ? {
+              archiveCount: t(
+                archiveFacts.known === true ? 'archiveSessionsCount' : 'archiveSessionsCountUnknown',
+              ).replace('{n}', String(archiveFacts.count)),
+            }
           : {})}
         archiveAvailable={archiveFacts.state === 'ready'}
         archiveLoading={archiveFacts.state === 'loading'}

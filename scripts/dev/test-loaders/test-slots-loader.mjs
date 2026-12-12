@@ -12,10 +12,11 @@
  */
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const SLOTS_CLIENT_URL = pathToFileURL(fileURLToPath(new URL(
-  '../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-slots/src/client/index.ts',
-  import.meta.url,
-))).href
+const SLOTS_CLIENT_URL = pathToFileURL(
+  fileURLToPath(
+    new URL('../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-slots/src/client/index.ts', import.meta.url),
+  ),
+).href
 
 /** @type {import('node:module').ResolveHook} */
 export async function resolve(specifier, context, nextResolve) {

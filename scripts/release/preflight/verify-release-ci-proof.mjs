@@ -66,10 +66,9 @@ const NON_GATE_STEPS = {
     'Third-party notices current',
     'Gateway package build and installed CLI smoke',
   ],
-  ...Object.fromEntries(CI_PACKAGE_JOB_IDS.map(job => [job, [
-    'Assert lockfile not rewritten',
-    CI_PACKAGE_CHECK_STEPS.tests,
-  ]])),
+  ...Object.fromEntries(
+    CI_PACKAGE_JOB_IDS.map(job => [job, ['Assert lockfile not rewritten', CI_PACKAGE_CHECK_STEPS.tests]]),
+  ),
   'test-macos': [CI_MACOS_VERIFICATION_STEP],
 }
 
@@ -81,8 +80,8 @@ const NON_GATE_STEPS = {
  * third hand-maintained list.
  */
 function proofGateSteps(job) {
-  return loadGateRegistry().gates
-    .filter(gate => gate.proof === true && gate.workflow?.ciJob === job)
+  return loadGateRegistry()
+    .gates.filter(gate => gate.proof === true && gate.workflow?.ciJob === job)
     .map(gate => gate.title)
 }
 
@@ -119,9 +118,11 @@ export function judgeRun(run, jobs, requiredJobs = REQUIRED_JOBS, requiredSteps 
   if (run === null || typeof run !== 'object') return { state: 'failed', reason: 'run entry missing' }
   if (run.status !== 'completed') return { state: 'pending', reason: `run ${url} is ${run.status}` }
   if (run.conclusion !== 'success') return { state: 'failed', reason: `run ${url} concluded ${run.conclusion}` }
-  const byName = new Map((Array.isArray(jobs) ? jobs : [])
-    .filter(job => job !== null && typeof job === 'object')
-    .map(job => [job.name, job]))
+  const byName = new Map(
+    (Array.isArray(jobs) ? jobs : [])
+      .filter(job => job !== null && typeof job === 'object')
+      .map(job => [job.name, job]),
+  )
   for (const name of requiredJobs) {
     const job = byName.get(name)
     if (job === undefined) return { state: 'failed', reason: `run ${url} has no ${name} job (chain incomplete)` }
@@ -136,9 +137,9 @@ export function judgeRun(run, jobs, requiredJobs = REQUIRED_JOBS, requiredSteps 
     if (!Array.isArray(job.steps)) {
       return { state: 'failed', reason: `run ${url} job ${name} exposes no step data (cannot prove its steps ran)` }
     }
-    const stepByName = new Map(job.steps
-      .filter(step => step !== null && typeof step === 'object')
-      .map(step => [step.name, step]))
+    const stepByName = new Map(
+      job.steps.filter(step => step !== null && typeof step === 'object').map(step => [step.name, step]),
+    )
     for (const stepName of expected) {
       const step = stepByName.get(stepName)
       if (step === undefined) {
@@ -162,7 +163,12 @@ export function judgeRun(run, jobs, requiredJobs = REQUIRED_JOBS, requiredSteps 
  * @param requiredSteps - per-job step names that must all have concluded `success`.
  * @returns `{ state, reason }` — `pending` when no candidate has concluded.
  */
-export function judgeCandidates(candidates, jobsByRunId, requiredJobs = REQUIRED_JOBS, requiredSteps = REQUIRED_JOB_STEPS) {
+export function judgeCandidates(
+  candidates,
+  jobsByRunId,
+  requiredJobs = REQUIRED_JOBS,
+  requiredSteps = REQUIRED_JOB_STEPS,
+) {
   if (candidates.length === 0) return { state: 'pending', reason: 'no ci.yml push run on the base branch yet' }
   const verdicts = candidates.map(run => judgeRun(run, jobsByRunId.get(run.id), requiredJobs, requiredSteps))
   const ok = verdicts.find(verdict => verdict.state === 'ok')
@@ -204,7 +210,6 @@ export function parseArgs(args) {
   return options
 }
 
-
 async function api(path, token) {
   const headers = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' }
   if (token !== '') headers.authorization = `Bearer ${token}`
@@ -219,10 +224,12 @@ async function main() {
   const deadline = Date.now() + options.waitMs
   let last = 'no poll yet'
   for (;;) {
-    const runs = (await api(
-      `/repos/${options.repo}/actions/workflows/${options.workflow}/runs?head_sha=${options.sha}&per_page=50`,
-      token,
-    )).workflow_runs
+    const runs = (
+      await api(
+        `/repos/${options.repo}/actions/workflows/${options.workflow}/runs?head_sha=${options.sha}&per_page=50`,
+        token,
+      )
+    ).workflow_runs
     const candidates = pickCandidateRuns(runs, { sha: options.sha, branch: options.branch })
     const jobsByRunId = new Map()
     for (const run of candidates) {

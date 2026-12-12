@@ -1,7 +1,11 @@
 /** Provider verifyUp promises are contractually bounded; this is the manager's
  *  last-resort deadline so a buggy/never-settling verifier cannot freeze the
  *  heartbeat with verifyInFlight=true forever. */
-export async function withProbeDeadline<T>(operation: Promise<T>, timeoutMs: number, onTimeout?: () => void): Promise<T> {
+export async function withProbeDeadline<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  onTimeout?: () => void,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<T>((_resolve, reject) => {
     timer = setTimeout(() => {

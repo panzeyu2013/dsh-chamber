@@ -62,7 +62,6 @@ const GATEWAY_CREDENTIAL_HEADER_PATTERN = GATEWAY_TOKEN_VISIBLE_ASCII_PATTERN
 // is enforced on TLS 'secureConnect' (checkServerIdentity cannot pin an internal
 // CA), so a wrong-key peer sees zero headers, credential bytes, or login body.
 
-
 /** Validate a token before any live transport is disconnected. */
 export function gatewayTokenValidationError(token: string | null): string | null {
   if (token === null || token === '') return null
@@ -155,7 +154,6 @@ let secretFile: string | null = null
 let secretCrypto: SecretCryptoAdapter = plaintextSecretCrypto
 let secretSpecResolver: ((id: string) => TransportInstanceSpec | null) | null = null
 
-
 type GatewaySecretFileStorage = 'safeStorage' | 'plaintext'
 
 /** Honest durable mode of the loaded mirror — intentionally not
@@ -166,10 +164,10 @@ let durableSecretStorage: GatewaySecretFileStorage = 'plaintext'
  *  sidecar）没有壳 Keychain 适配器 ⇒ 无法解密。文件**不是损坏**（Electron flavor 仍可读
  *  它），不得走 .corrupt 改名路径；条目 fail closed（store 空），渲染面显示精确文案。 */
 export const CROSS_FLAVOR_SAFESTORAGE_NOTICE =
-  'gateway credentials mirror is safeStorage-encrypted by the Electron flavor; '
-  + 'this Electron-free Swift sidecar has no shell keychain crypto adapter and cannot decrypt it '
-  + '— the file is preserved unchanged (reopen the Electron flavor to keep using those credentials, '
-  + 'or re-enter them here; the next save writes the documented 0600 plaintext fallback)'
+  'gateway credentials mirror is safeStorage-encrypted by the Electron flavor; ' +
+  'this Electron-free Swift sidecar has no shell keychain crypto adapter and cannot decrypt it ' +
+  '— the file is preserved unchanged (reopen the Electron flavor to keep using those credentials, ' +
+  'or re-enter them here; the next save writes the documented 0600 plaintext fallback)'
 let crossFlavorSafeStorageUnreadable = false
 
 /** renderer projection input (non-secret boolean): the loaded mirror is a cross-flavor
@@ -181,8 +179,11 @@ export function gatewaySecretStorageCrossFlavorUnreadable(): boolean {
 /** A loaded credential must pass its table's gate exactly like a fresh one:
  *  tokens are length-bounded visible ASCII; passwords may be Unicode; '' is invalid. */
 function isValidCredentialValue(value: string, minChars: number, maxChars: number, visibleAscii: boolean): boolean {
-  return value.length >= minChars && value.length <= maxChars
-    && (!visibleAscii || GATEWAY_CREDENTIAL_HEADER_PATTERN.test(value))
+  return (
+    value.length >= minChars &&
+    value.length <= maxChars &&
+    (!visibleAscii || GATEWAY_CREDENTIAL_HEADER_PATTERN.test(value))
+  )
 }
 
 /** Load and validate ONE credential table into plaintext, or null when any entry is
@@ -261,8 +262,7 @@ export function configureGatewaySecretStore(
     return preserveInvalidCredentialFile(file, 'gateway secrets file')
   }
   if (!isPlainRecord(parsed)) return preserveInvalidCredentialFile(file, 'gateway secrets file')
-  if (parsed.schemaVersion !== 3
-    || !isPlainRecord(parsed.tokens) || !isPlainRecord(parsed.passwords)) {
+  if (parsed.schemaVersion !== 3 || !isPlainRecord(parsed.tokens) || !isPlainRecord(parsed.passwords)) {
     return preserveInvalidCredentialFile(file, 'gateway secrets file')
   }
   const storage = parsed.storage
@@ -284,11 +284,8 @@ export function configureGatewaySecretStore(
     return null
   }
   durableSecretStorage = effectiveStorage
-  const loadedTokens = loadCredentialTable(
-    parsed.tokens,
-    MIN_GATEWAY_TOKEN_CHARS,
-    MAX_GATEWAY_TOKEN_CHARS,
-    blob => resolveStoredValue(blob, effectiveStorage),
+  const loadedTokens = loadCredentialTable(parsed.tokens, MIN_GATEWAY_TOKEN_CHARS, MAX_GATEWAY_TOKEN_CHARS, blob =>
+    resolveStoredValue(blob, effectiveStorage),
   )
   const loadedPasswords = loadCredentialTable(
     parsed.passwords,
@@ -297,7 +294,8 @@ export function configureGatewaySecretStore(
     blob => resolveStoredValue(blob, effectiveStorage),
     false,
   )
-  if (loadedTokens === null || loadedPasswords === null) return preserveInvalidCredentialFile(file, 'gateway secrets file')
+  if (loadedTokens === null || loadedPasswords === null)
+    return preserveInvalidCredentialFile(file, 'gateway secrets file')
 
   if (!isPlainRecord(parsed.tokenBindings) || !isPlainRecord(parsed.passwordBindings)) {
     return preserveInvalidCredentialFile(file, 'gateway secrets file')
@@ -317,8 +315,10 @@ export function configureGatewaySecretStore(
     }
     return true
   }
-  if (!loadBindings(loadedTokens, parsed.tokenBindings, loadedTokenBindings)
-    || !loadBindings(loadedPasswords, parsed.passwordBindings, loadedPasswordBindings)) {
+  if (
+    !loadBindings(loadedTokens, parsed.tokenBindings, loadedTokenBindings) ||
+    !loadBindings(loadedPasswords, parsed.passwordBindings, loadedPasswordBindings)
+  ) {
     return preserveInvalidCredentialFile(file, 'gateway secrets file')
   }
   // Upgrade a documented plaintext fallback when a keychain is now available; claim
@@ -461,15 +461,24 @@ export function setInstanceSecrets(
   if (passwordError !== null) throw new Error(passwordError)
   // A double clear of an id that owns neither credential must not rewrite the file
   // (or make an otherwise-valid clear depend on that disk write).
-  if ((token === null || token === '') && !tokens.has(id)
-    && (password === null || password === '') && !passwords.has(id)) return
+  if (
+    (token === null || token === '') &&
+    !tokens.has(id) &&
+    (password === null || password === '') &&
+    !passwords.has(id)
+  )
+    return
   const nextTokens = new Map(tokens)
   const nextPasswords = new Map(passwords)
   const nextTokenBindings = new Map(tokenBindings)
   const nextPasswordBindings = new Map(passwordBindings)
   const bindingSpec = spec ?? secretSpecResolver?.(id) ?? null
   const binding = bindingSpec === null ? null : gatewayCredentialBinding(bindingSpec)
-  if ((token !== null && token !== '' || password !== null && password !== '') && binding === null && secretFile !== null) {
+  if (
+    ((token !== null && token !== '') || (password !== null && password !== '')) &&
+    binding === null &&
+    secretFile !== null
+  ) {
     throw new Error('refusing to persist gateway credentials without a matching gateway target binding')
   }
   if (token === null || token === '') {
@@ -540,15 +549,19 @@ function persistGatewaySecrets(
 ): void {
   if (secretFile === null) return
   const storage: GatewaySecretFileStorage = secretCrypto.isAvailable() ? 'safeStorage' : 'plaintext'
-  const encode = (value: string): string => storage === 'safeStorage' ? secretCrypto.encrypt(value) : value
-  const payload = `${JSON.stringify({
-    schemaVersion: 3,
-    storage,
-    tokens: Object.fromEntries([...nextTokens].map(([id, value]) => [id, encode(value)])),
-    passwords: Object.fromEntries([...nextPasswords].map(([id, value]) => [id, encode(value)])),
-    tokenBindings: Object.fromEntries(nextTokenBindings),
-    passwordBindings: Object.fromEntries(nextPasswordBindings),
-  }, undefined, 2)}\n`
+  const encode = (value: string): string => (storage === 'safeStorage' ? secretCrypto.encrypt(value) : value)
+  const payload = `${JSON.stringify(
+    {
+      schemaVersion: 3,
+      storage,
+      tokens: Object.fromEntries([...nextTokens].map(([id, value]) => [id, encode(value)])),
+      passwords: Object.fromEntries([...nextPasswords].map(([id, value]) => [id, encode(value)])),
+      tokenBindings: Object.fromEntries(nextTokenBindings),
+      passwordBindings: Object.fromEntries(nextPasswordBindings),
+    },
+    undefined,
+    2,
+  )}\n`
   ensurePrivateDirectoryNoFollow(dirname(secretFile), 0o700)
   atomicWritePrivateFileNoFollow(secretFile, payload, { mode: 0o600 })
   durableSecretStorage = storage
@@ -609,7 +622,6 @@ export function gatewaySecretStorageMode(): 'safeStorage' | 'plaintext' {
   return durableSecretStorage
 }
 
-
 // Gateway endpoint identity verification (design 17 §7): a gateway transport is serviceable
 // when its authenticated, gateway-owned runtime controller answers, independently of the
 // managed dsh lifecycle — /chamber/runtime stays reachable for recovery while dsh is
@@ -619,10 +631,12 @@ export function gatewaySecretStorageMode(): 'safeStorage' | 'plaintext' {
 export const GATEWAY_RUNTIME_IDENTITY = 'dsh-chamber-gateway-runtime'
 
 export function isGatewayRuntimeStatus(value: unknown): value is { kind: typeof GATEWAY_RUNTIME_IDENTITY } {
-  return value !== null
-    && typeof value === 'object'
-    && !Array.isArray(value)
-    && (value as { kind?: unknown }).kind === GATEWAY_RUNTIME_IDENTITY
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    (value as { kind?: unknown }).kind === GATEWAY_RUNTIME_IDENTITY
+  )
 }
 
 /**
@@ -667,8 +681,16 @@ export async function verifyGatewayRuntimeIdentity(
   options: GatewayIdentityProbeOptions,
 ): Promise<TransportVerifyResult & { statusCode?: number }> {
   const {
-    host, port, token, insecure, timeoutMs, maxBodyBytes, cookie,
-    authority, spkiPin, carryStatusCodes = false,
+    host,
+    port,
+    token,
+    insecure,
+    timeoutMs,
+    maxBodyBytes,
+    cookie,
+    authority,
+    spkiPin,
+    carryStatusCodes = false,
   } = options
   const pin = spkiPin ?? null
   const headers: Record<string, string> = {}
@@ -694,14 +716,28 @@ export async function verifyGatewayRuntimeIdentity(
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   })
   if (outcome.kind === 'oversize') {
-    return { ok: false, failureKind: 'protocol', detail: 'the gateway answered an oversized runtime identity response', terminal: true }
+    return {
+      ok: false,
+      failureKind: 'protocol',
+      detail: 'the gateway answered an oversized runtime identity response',
+      terminal: true,
+    }
   }
   if (outcome.kind === 'network') {
     if (outcome.spkiMismatch) {
-      return { ok: false, failureKind: 'protocol', detail: '证书固定不匹配（SPKI）——gateway 证书已更换或 pin 错误', terminal: true }
+      return {
+        ok: false,
+        failureKind: 'protocol',
+        detail: '证书固定不匹配（SPKI）——gateway 证书已更换或 pin 错误',
+        terminal: true,
+      }
     }
     if (outcome.timedOut) {
-      return { ok: false, failureKind: 'network', detail: `the gateway did not answer the runtime identity probe within ${timeoutMs}ms` }
+      return {
+        ok: false,
+        failureKind: 'network',
+        detail: `the gateway did not answer the runtime identity probe within ${timeoutMs}ms`,
+      }
     }
     return { ok: false, failureKind: 'network', detail: 'the gateway did not answer the runtime identity probe' }
   }
@@ -710,15 +746,17 @@ export async function verifyGatewayRuntimeIdentity(
   // Host→421, Origin→403). Split the guidance so a missing-token probe, a policy
   // misconfiguration and a session-cookie rejection are not conflated.
   if (statusCode === 401) {
-    const detail = cookie !== null
-      ? 'the gateway rejected the password authentication (401) — re-enter the password'
-      : token === null
-        ? 'the gateway requires authentication (401) — configure the shared token or password'
-        : 'the gateway rejected the token (401) — check the shared token'
+    const detail =
+      cookie !== null
+        ? 'the gateway rejected the password authentication (401) — re-enter the password'
+        : token === null
+          ? 'the gateway requires authentication (401) — configure the shared token or password'
+          : 'the gateway rejected the token (401) — check the shared token'
     return { ok: false, failureKind: 'auth', detail, terminal: true, statusCode: 401 }
   }
   if (statusCode === 403) {
-    const detail = 'the gateway refused the request origin/Host policy (403) — check the gateway deployment origin settings'
+    const detail =
+      'the gateway refused the request origin/Host policy (403) — check the gateway deployment origin settings'
     return carryStatusCodes
       ? { ok: false, failureKind: 'protocol', detail, terminal: true, statusCode: 403 }
       : { ok: false, failureKind: 'protocol', detail, terminal: true }
@@ -728,13 +766,19 @@ export async function verifyGatewayRuntimeIdentity(
     // every 5xx is time-dependent and stays transient for the bounded retry machinery.
     const terminal = gatewayHttpFailureIsTerminal(statusCode)
     const detail = `the gateway answered HTTP ${statusCode} to the runtime identity probe`
-    const failureKind = terminal ? 'protocol' as const : 'server' as const
+    const failureKind = terminal ? ('protocol' as const) : ('server' as const)
     return carryStatusCodes
       ? { ok: false, failureKind, detail, terminal, statusCode }
       : { ok: false, failureKind, detail, terminal }
   }
   if (!isGatewayRuntimeStatus(outcome.payload)) {
-    return { ok: false, failureKind: 'protocol', detail: 'the gateway answered an unexpected runtime identity response — it does not appear to be a compatible dsh-chamber gateway', terminal: true }
+    return {
+      ok: false,
+      failureKind: 'protocol',
+      detail:
+        'the gateway answered an unexpected runtime identity response — it does not appear to be a compatible dsh-chamber gateway',
+      terminal: true,
+    }
   }
   // A SUCCESS is the pure {ok:true} shape: `statusCode` rides only a real answer, so the
   // ok form never carries a stray statusCode:undefined key that deep compares trip on.
@@ -787,18 +831,30 @@ function isValidGatewayInstance(instance: unknown): instance is TransportInstanc
   const transport = record.transport
   if (transport !== undefined && transport !== null && transport !== 'http') return false
   if ((transport === undefined || transport === null) && record.kind !== 'gateway') return false
-  return typeof record.id === 'string' && INSTANCE_ID_PATTERN.test(record.id)
-    && typeof record.label === 'string' && record.label.length >= 1 && record.label.length <= MAX_INSTANCE_LABEL_CHARS
-    && typeof record.host === 'string' && record.host.length <= MAX_GATEWAY_HOST_CHARS && GATEWAY_HOST_PATTERN.test(record.host)
-    && typeof record.remotePort === 'number' && Number.isInteger(record.remotePort)
-    && record.remotePort >= 1 && record.remotePort <= 65535
-    && (record.insecureHttp === undefined || record.insecureHttp === null || typeof record.insecureHttp === 'boolean')
+  return (
+    typeof record.id === 'string' &&
+    INSTANCE_ID_PATTERN.test(record.id) &&
+    typeof record.label === 'string' &&
+    record.label.length >= 1 &&
+    record.label.length <= MAX_INSTANCE_LABEL_CHARS &&
+    typeof record.host === 'string' &&
+    record.host.length <= MAX_GATEWAY_HOST_CHARS &&
+    GATEWAY_HOST_PATTERN.test(record.host) &&
+    typeof record.remotePort === 'number' &&
+    Number.isInteger(record.remotePort) &&
+    record.remotePort >= 1 &&
+    record.remotePort <= 65535 &&
+    (record.insecureHttp === undefined || record.insecureHttp === null || typeof record.insecureHttp === 'boolean') &&
     // S23: the pin must be 64-hex sha256, the target https AND the kind 'gateway' — a
     // non-gateway kind over https would HALF-execute (probe pins, proxy refuses), so the
     // pin is refused outright instead of claiming protection that never happens.
-    && (record.spkiPin === undefined || record.spkiPin === null
-      || (typeof record.spkiPin === 'string' && SPKI_PIN_PATTERN.test(record.spkiPin)
-        && record.insecureHttp !== true && record.kind === 'gateway'))
+    (record.spkiPin === undefined ||
+      record.spkiPin === null ||
+      (typeof record.spkiPin === 'string' &&
+        SPKI_PIN_PATTERN.test(record.spkiPin) &&
+        record.insecureHttp !== true &&
+        record.kind === 'gateway'))
+  )
 }
 
 /** The direct-endpoint gateway-session origin for a spec — the http(s) origin the
@@ -855,8 +911,8 @@ export async function verifyGatewayPasswordSession(
   // A new probe keeps the prior session's proof until the cookie is rejected or
   // superseded. The session manager binds the proof to the exact cached entry.
   let generation = sessionHooks.generation?.(origin)
-  const generationIsCurrent = (): boolean => signal?.aborted !== true
-    && (generation === undefined || sessionHooks.generation?.(origin) === generation)
+  const generationIsCurrent = (): boolean =>
+    signal?.aborted !== true && (generation === undefined || sessionHooks.generation?.(origin) === generation)
   const cookieReplyIsCurrent = (cookie: string, ok: boolean): boolean => {
     if (!generationIsCurrent()) return false
     const cached = sessionHooks.cachedCookie?.(origin)
@@ -920,7 +976,11 @@ export async function verifyGatewayPasswordSession(
   if (reprobe.statusCode !== 401) return reprobe
   // Even the freshly minted session is refused — the stored password cannot authenticate this deployment.
   sessionHooks.invalidate?.(origin)
-  return { ok: false, detail: 'the gateway rejected the password authentication (401) — re-enter the password', terminal: true }
+  return {
+    ok: false,
+    detail: 'the gateway rejected the password authentication (401) — re-enter the password',
+    terminal: true,
+  }
 }
 
 /** The http transport provider: validate → direct-endpoint (no child) →
@@ -971,9 +1031,7 @@ export const gatewayProvider: TransportProvider = {
         ? `http://${spec.host}`
         : `http://${spec.host}:${spec.remotePort}`
     }
-    return spec.remotePort === DEFAULT_GATEWAY_PORT
-      ? `https://${spec.host}`
-      : `https://${spec.host}:${spec.remotePort}`
+    return spec.remotePort === DEFAULT_GATEWAY_PORT ? `https://${spec.host}` : `https://${spec.host}:${spec.remotePort}`
   },
 
   /** Identity verification: the gateway target must answer the authenticated,
@@ -989,7 +1047,11 @@ export const gatewayProvider: TransportProvider = {
    * take 10s. Worst case 10 + 5 + 10 + 5 = 30s; the probe deadline covers it.
    */
   verifyUpBudgetMs: GATEWAY_VERIFY_BUDGET_MS,
-  verifyUp(spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal): Promise<TransportVerifyResult> {
+  verifyUp(
+    spec: TransportInstanceSpec,
+    endpoint: TransportProbeEndpoint,
+    signal?: AbortSignal,
+  ): Promise<TransportVerifyResult> {
     void endpoint
     const password = getGatewayPassword(spec.id)
     // A configured password + wired session hooks: share verifyGatewayPasswordSession
@@ -1004,20 +1066,55 @@ export const gatewayProvider: TransportProvider = {
         password,
         cookie => {
           const token = getGatewayToken(spec.id)
-          return verifyGatewayEndpoint(spec.host, spec.remotePort, token, spec.insecureHttp, GATEWAY_VERIFY_TIMEOUT_MS, GATEWAY_VERIFY_MAX_BODY_BYTES, cookie, spec.spkiPin ?? null, signal)
+          return verifyGatewayEndpoint(
+            spec.host,
+            spec.remotePort,
+            token,
+            spec.insecureHttp,
+            GATEWAY_VERIFY_TIMEOUT_MS,
+            GATEWAY_VERIFY_MAX_BODY_BYTES,
+            cookie,
+            spec.spkiPin ?? null,
+            signal,
+          )
         },
         () => {
           const token = getGatewayToken(spec.id)
           if (token === null) {
-            return Promise.resolve({ ok: false, detail: 'no gateway bearer token configured', terminal: false, failureKind: 'server' })
+            return Promise.resolve({
+              ok: false,
+              detail: 'no gateway bearer token configured',
+              terminal: false,
+              failureKind: 'server',
+            })
           }
-          return verifyGatewayEndpoint(spec.host, spec.remotePort, token, spec.insecureHttp, GATEWAY_VERIFY_TIMEOUT_MS, GATEWAY_VERIFY_MAX_BODY_BYTES, null, spec.spkiPin ?? null, signal)
+          return verifyGatewayEndpoint(
+            spec.host,
+            spec.remotePort,
+            token,
+            spec.insecureHttp,
+            GATEWAY_VERIFY_TIMEOUT_MS,
+            GATEWAY_VERIFY_MAX_BODY_BYTES,
+            null,
+            spec.spkiPin ?? null,
+            signal,
+          )
         },
         signal,
       )
     }
     // 无会话钩子（无密码 / 未接线）：同样在使用点实时读 token。
-    return verifyGatewayEndpoint(spec.host, spec.remotePort, getGatewayToken(spec.id), spec.insecureHttp, GATEWAY_VERIFY_TIMEOUT_MS, GATEWAY_VERIFY_MAX_BODY_BYTES, null, spec.spkiPin ?? null, signal)
+    return verifyGatewayEndpoint(
+      spec.host,
+      spec.remotePort,
+      getGatewayToken(spec.id),
+      spec.insecureHttp,
+      GATEWAY_VERIFY_TIMEOUT_MS,
+      GATEWAY_VERIFY_MAX_BODY_BYTES,
+      null,
+      spec.spkiPin ?? null,
+      signal,
+    )
   },
 
   /** No child process → no stderr stream: a safe no-op classification for the interface. */

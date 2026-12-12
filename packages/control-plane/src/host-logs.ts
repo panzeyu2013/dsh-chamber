@@ -126,9 +126,9 @@ async function pinDirectory(path: string): Promise<PinnedDirectory> {
   }
   const identity = privateIdentityOf(before)
   if (
-    process.platform === 'win32'
-    || typeof constants.O_DIRECTORY !== 'number'
-    || typeof constants.O_NOFOLLOW !== 'number'
+    process.platform === 'win32' ||
+    typeof constants.O_DIRECTORY !== 'number' ||
+    typeof constants.O_NOFOLLOW !== 'number'
   ) {
     return { path, identity, handle: null }
   }
@@ -148,9 +148,9 @@ async function pinDirectory(path: string): Promise<PinnedDirectory> {
 async function verifyDirectory(pin: PinnedDirectory): Promise<void> {
   const atPath = await lstat(pin.path)
   if (
-    atPath.isSymbolicLink()
-    || !atPath.isDirectory()
-    || !samePrivateIdentity(pin.identity, privateIdentityOf(atPath))
+    atPath.isSymbolicLink() ||
+    !atPath.isDirectory() ||
+    !samePrivateIdentity(pin.identity, privateIdentityOf(atPath))
   ) {
     throw new Error(`host log parent identity changed: ${pin.path}`)
   }
@@ -235,7 +235,9 @@ class AsyncHostLogLane {
     this.#warnedOnce = true
     try {
       this.#warn?.(`host-logs: host log writes are failing; buffered host log entries were dropped (${detail})`)
-    } catch { /* a diagnostic sink must never take the host pipe down */ }
+    } catch {
+      /* a diagnostic sink must never take the host pipe down */
+    }
   }
 
   /**
@@ -285,13 +287,13 @@ class AsyncHostLogLane {
       const atPath = await inspectExpectedLeaf(this.path, opened.identity)
       await verifyDirectory(parent)
       if (
-        !samePrivateIdentity(opened.identity, after.identity)
-        || after.stat.size !== info.size
-        || after.stat.mtimeMs !== info.mtimeMs
-        || after.stat.ctimeMs !== info.ctimeMs
-        || atPath.stat.size !== after.stat.size
-        || atPath.stat.mtimeMs !== after.stat.mtimeMs
-        || atPath.stat.ctimeMs !== after.stat.ctimeMs
+        !samePrivateIdentity(opened.identity, after.identity) ||
+        after.stat.size !== info.size ||
+        after.stat.mtimeMs !== info.mtimeMs ||
+        after.stat.ctimeMs !== info.ctimeMs ||
+        atPath.stat.size !== after.stat.size ||
+        atPath.stat.mtimeMs !== after.stat.mtimeMs ||
+        atPath.stat.ctimeMs !== after.stat.ctimeMs
       ) {
         throw new Error(`host log leaf changed while hydrating: ${this.path}`)
       }
@@ -322,8 +324,11 @@ class AsyncHostLogLane {
     try {
       await verifyDirectory(parent)
       if (expected !== null) await inspectExpectedLeaf(this.path, expected)
-      const flags = constants.O_WRONLY | constants.O_APPEND | noFollowOpenFlag()
-        | (created ? constants.O_CREAT | constants.O_EXCL : 0)
+      const flags =
+        constants.O_WRONLY |
+        constants.O_APPEND |
+        noFollowOpenFlag() |
+        (created ? constants.O_CREAT | constants.O_EXCL : 0)
       fd = await open(this.path, flags, 0o600)
       const opened = assertSafeLeaf(this.path, await fd.stat())
       if (expected !== null && !samePrivateIdentity(expected, opened.identity)) {
@@ -365,11 +370,7 @@ class AsyncHostLogLane {
     try {
       await verifyDirectory(parent)
       await inspectExpectedLeaf(this.path, expected)
-      fd = await open(
-        tmp,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollowOpenFlag(),
-        0o600,
-      )
+      fd = await open(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollowOpenFlag(), 0o600)
       const opened = assertSafeLeaf(tmp, await fd.stat())
       tempIdentity = opened.identity
       await inspectExpectedLeaf(tmp, opened.identity)
@@ -393,13 +394,19 @@ class AsyncHostLogLane {
       this.#activeIdentity = opened.identity
     } finally {
       if (fd !== null) {
-        try { await fd.close() } catch { /* best effort */ }
+        try {
+          await fd.close()
+        } catch {
+          /* best effort */
+        }
       }
       if (!published && tempIdentity !== null) {
         try {
           await verifyDirectory(parent)
           await removeOwnedLeaf(tmp, tempIdentity)
-        } catch { /* preserve unsafe/replaced residue as evidence */ }
+        } catch {
+          /* preserve unsafe/replaced residue as evidence */
+        }
       }
       await closeDirectory(parent)
     }
@@ -465,10 +472,11 @@ class AsyncHostLogLane {
   enqueue(entry: string): boolean {
     const bytes = Buffer.byteLength(entry)
     if (
-      this.#pendingEntries >= MAX_PENDING_LOG_ENTRIES
-      || bytes > MAX_PENDING_LOG_BYTES
-      || this.#pendingBytes + bytes > MAX_PENDING_LOG_BYTES
-    ) return false
+      this.#pendingEntries >= MAX_PENDING_LOG_ENTRIES ||
+      bytes > MAX_PENDING_LOG_BYTES ||
+      this.#pendingBytes + bytes > MAX_PENDING_LOG_BYTES
+    )
+      return false
     this.#pending.push({ entry, bytes })
     this.#pendingEntries += 1
     this.#pendingBytes += bytes
@@ -485,11 +493,7 @@ class AsyncHostLogLane {
   }
 }
 
-function getHostLogLane(
-  stateDir: string,
-  port: number,
-  warn?: (message: string) => void,
-): AsyncHostLogLane {
+function getHostLogLane(stateDir: string, port: number, warn?: (message: string) => void): AsyncHostLogLane {
   const path = logPathFor(stateDir, port)
   let lane = hostLogLanes.get(path)
   if (lane === undefined) {
@@ -645,7 +649,9 @@ function parseLogLine(raw: string): LogLine | null {
         line: parsed.line,
       }
     }
-  } catch { /* fall through to raw passthrough */ }
+  } catch {
+    /* fall through to raw passthrough */
+  }
   return { ts: null, stream: null, line }
 }
 
@@ -681,7 +687,10 @@ async function tailPage(fd: FileHandle, size: number, window: number, limit: num
  * read whole. `truncated` is true when the file exceeds MAX_WHOLE_READ_BYTES and the
  * needed line count did not fit the tail window.
  */
-export async function readLogTail(path: string, { limit, offset }: { limit: number; offset: number }): Promise<{ lines: LogLine[]; truncated: boolean }> {
+export async function readLogTail(
+  path: string,
+  { limit, offset }: { limit: number; offset: number },
+): Promise<{ lines: LogLine[]; truncated: boolean }> {
   const parent = await pinDirectory(dirname(path))
   let fd: FileHandle | null = null
   try {
@@ -719,7 +728,10 @@ export async function readLogTail(path: string, { limit, offset }: { limit: numb
     if (!samePrivateIdentity(opened.identity, after.identity) || after.stat.size < info.size) {
       throw new Error(`host log leaf changed during read: ${path}`)
     }
-    return { lines: page.lines.map(parseLogLine).filter((entry): entry is LogLine => entry !== null), truncated: page.truncated }
+    return {
+      lines: page.lines.map(parseLogLine).filter((entry): entry is LogLine => entry !== null),
+      truncated: page.truncated,
+    }
   } finally {
     try {
       await fd?.close()
@@ -765,7 +777,10 @@ interface ManagedLogResult {
 
 /** The hostLogs module surface (read side of the rolling-log convention). */
 interface HostLogsModule {
-  readManagedLog(connectionIdOrPort: number | string, options?: { limit?: number; offset?: number }): Promise<ManagedLogResult>
+  readManagedLog(
+    connectionIdOrPort: number | string,
+    options?: { limit?: number; offset?: number },
+  ): Promise<ManagedLogResult>
   listDiagnostics(): Promise<DiagnosticsResult>
   logPathFor(stateDir: string, port: number): string
 }
@@ -780,7 +795,10 @@ export function hostLogs({ stateDir, logger }: { stateDir: string; logger?: Logg
    * MAX_LIMIT; offset skips the newest lines. Throws {code:'not_found'} or
    * {code:'invalid_argument'}.
    */
-  async function readManagedLog(connectionIdOrPort: number | string, options: { limit?: number; offset?: number } = {}): Promise<ManagedLogResult> {
+  async function readManagedLog(
+    connectionIdOrPort: number | string,
+    options: { limit?: number; offset?: number } = {},
+  ): Promise<ManagedLogResult> {
     const limitRaw = options.limit ?? DEFAULT_LIMIT
     const offsetRaw = options.offset ?? 0
     if (!Number.isInteger(limitRaw) || limitRaw < 1) {
@@ -805,7 +823,9 @@ export function hostLogs({ stateDir, logger }: { stateDir: string; logger?: Logg
       throw error
     }
     if (result.truncated) {
-      warn(`host-logs: port ${port} log is larger than the tail window; only the newest ${result.lines.length} line(s) were read (truncated read)`)
+      warn(
+        `host-logs: port ${port} log is larger than the tail window; only the newest ${result.lines.length} line(s) were read (truncated read)`,
+      )
     }
     return { port, lines: result.lines, truncated: result.truncated }
   }
@@ -821,9 +841,7 @@ export function hostLogs({ stateDir, logger }: { stateDir: string; logger?: Logg
       let logFile: LogFileFacts
       try {
         const log = await inspectLeaf(logPathFor(stateDir, record.port))
-        logFile = log === null
-          ? { exists: false }
-          : { exists: true, size: log.stat.size, mtimeMs: log.stat.mtimeMs }
+        logFile = log === null ? { exists: false } : { exists: true, size: log.stat.size, mtimeMs: log.stat.mtimeMs }
       } catch {
         logFile = { exists: false }
       }

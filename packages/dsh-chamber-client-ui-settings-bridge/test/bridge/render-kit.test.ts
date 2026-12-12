@@ -200,7 +200,7 @@ test('factory occurrence: official anchor vocabulary, ancestry guard and crash f
     'a recursive Factory render fails loud')
   assert.match(factory, /<div data-slot-factory=\{factoryName\} style=\{ANCHOR_STYLE\}>/u,
     'the occurrence anchor is layout-neutral and addressable ([data-slot-factory])')
-  assert.match(factory, /<BridgeFactoryBoundary name=\{factoryName\}> \{renderSection\(/u,
+  assert.match(factory, /<BridgeFactoryBoundary name=\{factoryName\}>\s*\{renderSection\(/u,
     'the occurrence body renders inside its own crash boundary')
   assert.match(factory, /<div data-plugin="" data-factory-error=\{this\.props\.name\} \/>/u,
     'a crashed Factory occurrence leaves an addressable factory crash face')

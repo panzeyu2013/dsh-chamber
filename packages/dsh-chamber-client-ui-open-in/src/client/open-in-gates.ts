@@ -22,10 +22,7 @@ export interface OpenInSessionsState {
   projectionsBySession?: Readonly<Record<string, { values?: Readonly<Record<string, unknown>> }>>
 }
 
-function projectedString(
-  values: Readonly<Record<string, unknown>> | undefined,
-  key: string,
-): string | undefined {
+function projectedString(values: Readonly<Record<string, unknown>> | undefined, key: string): string | undefined {
   if (values === undefined) return undefined
   const value = values[key]
   return typeof value === 'string' ? value : undefined
@@ -39,15 +36,14 @@ function projectedString(
  * header `cwd`). The projected `workingDirectory` is the effective checkout —
  * a session moved into a worktree opens the worktree, not the workspace root.
  */
-export function selectSessionDirectory(
-  state: OpenInSessionsState,
-  sessionId: string,
-): string | undefined {
+export function selectSessionDirectory(state: OpenInSessionsState, sessionId: string): string | undefined {
   if (typeof sessionId !== 'string' || sessionId === '') return undefined
   const cwd = state.byId?.[sessionId]?.cwd
-  return projectedString(state.projectionsBySession?.[sessionId]?.values, 'workingDirectory')
-    ?? projectedString(state.byId?.[sessionId]?.projectionValues, 'workingDirectory')
-    ?? (typeof cwd === 'string' ? cwd : undefined)
+  return (
+    projectedString(state.projectionsBySession?.[sessionId]?.values, 'workingDirectory') ??
+    projectedString(state.byId?.[sessionId]?.projectionValues, 'workingDirectory') ??
+    (typeof cwd === 'string' ? cwd : undefined)
+  )
 }
 
 /**

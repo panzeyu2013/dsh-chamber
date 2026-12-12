@@ -59,12 +59,12 @@ export const RETRYABLE_CODES = new Set([
  *  the worktree admin gitdir keeps its `modules` dir; the reliable in-UI path is the
  *  discard authorization (--force), which touches only re-cloneable checkouts. */
 export const SUBMODULE_REFUSAL_MESSAGE =
-  'worktrees containing submodule checkouts cannot be removed directly: '
-  + 'delete the leftover submodule gitdirs under the worktree admin git dir '
-  + '(<worktree .git pointer target>/modules) first — plain git submodule '
-  + 'deinit does not clear them — or re-run with discardChanges to authorize '
-  + 'a --force removal (the reliable path; the submodule checkouts are '
-  + 're-cloneable from their committed gitlinks)'
+  'worktrees containing submodule checkouts cannot be removed directly: ' +
+  'delete the leftover submodule gitdirs under the worktree admin git dir ' +
+  '(<worktree .git pointer target>/modules) first — plain git submodule ' +
+  'deinit does not clear them — or re-run with discardChanges to authorize ' +
+  'a --force removal (the reliable path; the submodule checkouts are ' +
+  're-cloneable from their committed gitlinks)'
 
 /** Convert only known domain failures; unexpected programming failures remain internal throws. */
 export async function domainResult<T>(operation: () => Promise<T>): Promise<GitWorktreeDomainResult<T>> {

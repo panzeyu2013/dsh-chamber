@@ -60,5 +60,7 @@ export function readingReadyOf(sourceId: string): boolean {
 /** Subscribe to seat publication/retirement (react `useSyncExternalStore` input). */
 export function subscribeReadingSeats(listener: () => void): () => void {
   listeners.add(listener)
-  return () => { listeners.delete(listener) }
+  return () => {
+    listeners.delete(listener)
+  }
 }

@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import process from 'node:process'
 import type { Context } from '@deepseek-ai/cordis'
-import { LOCAL_PLUGIN_OPERATION, projectLocalPluginOperation } from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
+import {
+  LOCAL_PLUGIN_OPERATION,
+  projectLocalPluginOperation,
+} from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
 
 /** Best-effort operation evidence on the managed host's private IPC channel. */
 export function observeLocalPluginOperations(ctx: Context): void {

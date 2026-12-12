@@ -13,11 +13,7 @@ import {
   shouldInvalidate,
   validateVersionTree,
 } from '@dsh-chamber/dsh-runtime'
-import {
-  overrideMetadataRefusal,
-  pointerMetadataRefusal,
-  knownGoodMetadataRefusal,
-} from './guards.ts'
+import { overrideMetadataRefusal, pointerMetadataRefusal, knownGoodMetadataRefusal } from './guards.ts'
 
 export interface ResolvedWorkspace {
   path: string
@@ -39,7 +35,12 @@ export interface RuntimeWorkspaceFactsDeps {
 export interface RuntimeWorkspaceFacts {
   requireBuiltinVersion(): string
   resolveWorkspace(): ResolvedWorkspace
-  activationFacts(): { sourceVersion: string | null; sourceIsBuiltin: boolean; sourceWasKnownGood: boolean; knownGoodVersion: string | null }
+  activationFacts(): {
+    sourceVersion: string | null
+    sourceIsBuiltin: boolean
+    sourceWasKnownGood: boolean
+    knownGoodVersion: string | null
+  }
   currentPointerVersion(): string | null
 }
 
@@ -65,7 +66,8 @@ export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): Ru
     const overrideState = readOverrideState(baseDir)
     // 'unknown' (EACCES/EIO) proves neither absence nor corruption: block it.
     if (pointerState.kind === 'corrupt' || pointerState.kind === 'unknown') throw pointerMetadataRefusal(pointerState)
-    if (overrideState.kind === 'corrupt' || overrideState.kind === 'unknown') throw overrideMetadataRefusal(overrideState)
+    if (overrideState.kind === 'corrupt' || overrideState.kind === 'unknown')
+      throw overrideMetadataRefusal(overrideState)
     const pointer = pointerState.kind === 'valid' ? pointerState.version : null
     const override = overrideState.kind === 'valid' ? overrideState.record : null
     const overrideActive = override !== null && !shouldInvalidate(override, shellVersion)
@@ -81,18 +83,20 @@ export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): Ru
     if (overrideActive) {
       // Select and apply are separate actions: `selectedOnly` is the
       // crash-durable proof of a merely staged choice; absence/false fails closed.
-      const stagedSelection = override.selectedOnly === true
-        && override.pending === null
-        && override.chosenVersion !== null
-        && override.resolvedVersion !== null
-        && override.swapAttempted === false
-        && override.lastOutcome == null
-      const builtinIsAuthoritative = stagedSelection
-        || override.pending !== null
-        || override.chosenVersion === null
-        || override.resolvedVersion === null
-        || override.lastOutcome === 'rolled-back'
-        || override.lastOutcome === 'failed'
+      const stagedSelection =
+        override.selectedOnly === true &&
+        override.pending === null &&
+        override.chosenVersion !== null &&
+        override.resolvedVersion !== null &&
+        override.swapAttempted === false &&
+        override.lastOutcome == null
+      const builtinIsAuthoritative =
+        stagedSelection ||
+        override.pending !== null ||
+        override.chosenVersion === null ||
+        override.resolvedVersion === null ||
+        override.lastOutcome === 'rolled-back' ||
+        override.lastOutcome === 'failed'
       if (!builtinIsAuthoritative) {
         throw new Error('gateway user runtime override is missing its authoritative current pointer')
       }
@@ -100,7 +104,12 @@ export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): Ru
     return { path: anchor, version: builtinVersion, source: 'builtin' }
   }
 
-  function activationFacts(): { sourceVersion: string | null; sourceIsBuiltin: boolean; sourceWasKnownGood: boolean; knownGoodVersion: string | null } {
+  function activationFacts(): {
+    sourceVersion: string | null
+    sourceIsBuiltin: boolean
+    sourceWasKnownGood: boolean
+    knownGoodVersion: string | null
+  } {
     // ACTIVATION-FACTS DIVERGENCE: the desktop twin excludes
     // journalIntent.targetVersion ?? override.pending and validates the tree;
     // this side excludes the POINTER and win32 returns null knownGoodVersion.
@@ -115,7 +124,8 @@ export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): Ru
     const pointerState = readCurrentPointerState(baseDir)
     if (pointerState.kind === 'corrupt' || pointerState.kind === 'unknown') throw pointerMetadataRefusal(pointerState)
     const overrideState = readOverrideState(baseDir)
-    if (overrideState.kind === 'corrupt' || overrideState.kind === 'unknown') throw overrideMetadataRefusal(overrideState)
+    if (overrideState.kind === 'corrupt' || overrideState.kind === 'unknown')
+      throw overrideMetadataRefusal(overrideState)
     // The known-good ledger decides rollback trust; corrupt/unreadable
     // material must refuse the snapshot facts, never report "not known good".
     const knownGoodState = listKnownGoodVersionsState(baseDir)
@@ -124,15 +134,20 @@ export function createRuntimeWorkspaceFacts(deps: RuntimeWorkspaceFactsDeps): Ru
     const knownGood = knownGoodState.versions
     const record = overrideState.kind === 'valid' ? overrideState.record : null
     // D5a: the retired latestKnownGood projection, inlined against the ledger above.
-    const knownGoodVersion = knownGood.find((version) => version !== pointer
-      && validateVersionTree(baseDir, version, `${process.platform}-${process.arch}`).ok) ?? null
+    const knownGoodVersion =
+      knownGood.find(
+        version =>
+          version !== pointer && validateVersionTree(baseDir, version, `${process.platform}-${process.arch}`).ok,
+      ) ?? null
     return {
       // The builtin anchor contributes its REAL semver: apply-phase rejects a
       // null sourceVersion, so the first install from it would never switch.
       sourceVersion: pointer === null ? builtinVersion : pointer,
       sourceIsBuiltin: pointer === null,
-      sourceWasKnownGood: pointer === null || knownGood.includes(pointer)
-        || (record?.lastOutcome === 'applied' && record.resolvedVersion === pointer),
+      sourceWasKnownGood:
+        pointer === null ||
+        knownGood.includes(pointer) ||
+        (record?.lastOutcome === 'applied' && record.resolvedVersion === pointer),
       knownGoodVersion,
     }
   }

@@ -40,10 +40,7 @@ export const SESSION_STATE_STREAM_PATH = `${SESSION_STATE_PATH}/stream`
 export const SESSION_STATE_DISABLED_CODE = 'session_state_disabled'
 
 /** The two claimed paths in canonical order. */
-export const SESSION_STATE_ROUTES = Object.freeze([
-  SESSION_STATE_PATH,
-  SESSION_STATE_STREAM_PATH,
-] as const)
+export const SESSION_STATE_ROUTES = Object.freeze([SESSION_STATE_PATH, SESSION_STATE_STREAM_PATH] as const)
 
 /**
  * The frozen feature tuple advertised in the descriptor: dotted, lowercase, stable
@@ -53,7 +50,7 @@ export const SESSION_STATE_ROUTES = Object.freeze([
 export const SESSION_STATE_FEATURES = Object.freeze([
   /** GET /chamber/session-state returns the snapshot descriptor. */
   'session-state.snapshot',
-/** The SSE increment route exists. */
+  /** The SSE increment route exists. */
   'session-state.stream',
   /** The stream resumes from Last-Event-ID within a bounded cursor window. */
   'session-state.last-event-id',
@@ -211,13 +208,7 @@ export interface SessionStateGoalFact {
 export type SessionStateCompletedAtSource = 'observed' | 'reconstructed'
 
 /** Persisted turn/end.reason kind family of the pinned dsh. */
-export type SessionTurnEndKind =
-  | 'completed'
-  | 'aborted'
-  | 'blocked'
-  | 'error'
-  | 'max-tokens'
-  | 'interrupted'
+export type SessionTurnEndKind = 'completed' | 'aborted' | 'blocked' | 'error' | 'max-tokens' | 'interrupted'
 
 /** aborted cause family (dsh TurnEndCancelCause; `legacy` = cause absent). */
 export type SessionTurnEndCause = 'user' | 'parent' | 'hook' | 'disposed' | 'legacy'
@@ -397,11 +388,10 @@ function knownFeatures(raw: readonly string[]): readonly SessionStateFeature[] {
  */
 export function parseSessionStateDescriptor(value: unknown): SessionStateDescriptor | null {
   if (!isPlainRecord(value)) return null
-  const protocol = typeof value.protocol === 'number'
-    && Number.isSafeInteger(value.protocol)
-    && value.protocol >= 1
-    ? value.protocol
-    : null
+  const protocol =
+    typeof value.protocol === 'number' && Number.isSafeInteger(value.protocol) && value.protocol >= 1
+      ? value.protocol
+      : null
   const features = Array.isArray(value.features)
     ? value.features.filter((feature): feature is string => typeof feature === 'string' && feature.length > 0)
     : []
@@ -538,9 +528,7 @@ function isSessionStateDisabledBody(body: unknown): boolean {
  * every other conclusion (blocked/error/max-tokens/interrupted, aborted for other
  * causes, or an absent fact) is neutral.
  */
-export function classifyTurnEnd(
-  turnEnd: SessionTurnEnd | null | undefined,
-): SessionTurnEndDisposition {
+export function classifyTurnEnd(turnEnd: SessionTurnEnd | null | undefined): SessionTurnEndDisposition {
   if (turnEnd === null || turnEnd === undefined) return 'neutral'
   if (turnEnd.kind === 'completed') return 'completed'
   if (turnEnd.kind === 'aborted' && turnEnd.cause === 'user') return 'user-stopped'

@@ -21,8 +21,8 @@ export function parseGatewayUrl(raw: string): GatewayUrlResult {
     return { ok: false, error: 'origin' }
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return { ok: false, error: 'origin' }
-  if (url.username !== '' || url.password !== '' || url.pathname !== '/'
-    || url.search !== '' || url.hash !== '') return { ok: false, error: 'origin' }
+  if (url.username !== '' || url.password !== '' || url.pathname !== '/' || url.search !== '' || url.hash !== '')
+    return { ok: false, error: 'origin' }
   if (url.hostname === '' || url.hostname.length > 253) return { ok: false, error: 'host' }
   const scheme = url.protocol === 'https:' ? 'https' : 'http'
   const defaultPort = scheme === 'https' ? 443 : 80

@@ -21,7 +21,20 @@
 
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, closeSync, constants as fsConstants, fchmodSync, fsyncSync, lstatSync, mkdtempSync, openSync, readdirSync, rmdirSync, rmSync, writeSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  fsyncSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+  writeSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
@@ -58,7 +71,7 @@ export function buildAskpassScript(password: string): string {
     '    exit 0',
     '    ;;',
     '  *"password:"*|*"password for "*|*"passphrase"*)',
-    '    printf \'%s\\n\' \'' + escaped + '\'',
+    "    printf '%s\\n' '" + escaped + "'",
     '    ;;',
     '  *)',
     '    # Fail closed: any prompt that is not a password/passphrase prompt',
@@ -134,10 +147,14 @@ export function chmodAskpassDirOwnerOnly(dir: string): void {
   // replace our helper between creation and OpenSSH execution.
   chmodSync(dir, 0o700)
   const after = lstatSync(dir)
-  if (!after.isDirectory() || after.isSymbolicLink()
-    || after.dev !== before.dev || after.ino !== before.ino
-    || (currentUid !== null && after.uid !== currentUid)
-    || (after.mode & 0o077) !== 0) {
+  if (
+    !after.isDirectory() ||
+    after.isSymbolicLink() ||
+    after.dev !== before.dev ||
+    after.ino !== before.ino ||
+    (currentUid !== null && after.uid !== currentUid) ||
+    (after.mode & 0o077) !== 0
+  ) {
     throw new Error(`SSH askpass directory failed owner-only inode verification: ${dir}`)
   }
 }
@@ -170,7 +187,11 @@ function privateAskpassDir(): string {
   try {
     chmodAskpassDirOwnerOnly(created)
   } catch (error) {
-    try { rmSync(created, { recursive: true, force: true }) } catch { /* best effort */ }
+    try {
+      rmSync(created, { recursive: true, force: true })
+    } catch {
+      /* best effort */
+    }
     throw error
   }
   processAskpassDir = created
@@ -240,9 +261,17 @@ function makeAskpassArtifact(path: string, fifo: string | null): AskpassArtifact
       if (cleaned) return
       cleaned = true
       if (fifo !== null) {
-        try { rmSync(fifo, { force: true }) } catch { /* best effort */ }
+        try {
+          rmSync(fifo, { force: true })
+        } catch {
+          /* best effort */
+        }
       }
-      try { rmSync(path, { force: true }) } catch { /* best effort */ }
+      try {
+        rmSync(path, { force: true })
+      } catch {
+        /* best effort */
+      }
     },
   }
 }
@@ -270,7 +299,11 @@ export function createAskpassArtifact(
       return makeAskpassArtifact(path, fifo)
     } catch {
       // Fall back to the documented 0700 embedded script; never strand a half-created FIFO.
-      try { rmSync(fifo, { force: true }) } catch { /* best effort */ }
+      try {
+        rmSync(fifo, { force: true })
+      } catch {
+        /* best effort */
+      }
     }
   }
   return makeAskpassArtifact(createAskpassHelper(id, password), null)
@@ -308,7 +341,11 @@ export function startAskpassFifoWriter(fifo: string, password: string): AskpassF
   let delay = FIFO_WRITER_INITIAL_DELAY_MS
   const closeFd = (): void => {
     if (fd === null) return
-    try { closeSync(fd) } catch { /* best effort */ }
+    try {
+      closeSync(fd)
+    } catch {
+      /* best effort */
+    }
     fd = null
   }
   const schedule = (): void => {
@@ -372,8 +409,7 @@ export function cleanupStaleAskpassHelpers(tempRoot: string = tmpdir()): string 
       // must never be chmod'd or rmdir'd here (R4 blocker: shared prefix).
       // mkdtemp appends exactly six random alphanumerics; the UDS namespace is
       // <prefix><uid>-<8 hex>, so a shape check keeps the two trees disjoint.
-      const askpassDir = dirName === LEGACY_ASKPASS_DIR_NAME
-        || /^dsh-chamber-ssh-\d+-[A-Za-z0-9]{6}$/.test(dirName)
+      const askpassDir = dirName === LEGACY_ASKPASS_DIR_NAME || /^dsh-chamber-ssh-\d+-[A-Za-z0-9]{6}$/.test(dirName)
       if (!askpassDir) continue
       const ownerPid = /^dsh-chamber-ssh-(\d+)-/.exec(dirName)
       if (ownerPid !== null && processAlive(Number(ownerPid[1]))) {
@@ -410,7 +446,11 @@ export function cleanupStaleAskpassHelpers(tempRoot: string = tmpdir()): string 
       }
       // Reclaim an empty crash directory, but keep this process's private leaf stable.
       if (dir !== processAskpassDir && readdirSync(dir).length === 0) {
-        try { rmdirSync(dir) } catch { /* a concurrent owner may have populated it */ }
+        try {
+          rmdirSync(dir)
+        } catch {
+          /* a concurrent owner may have populated it */
+        }
       }
     }
     return notices.length === 0 ? null : notices.join('; ')

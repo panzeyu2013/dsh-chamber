@@ -13,14 +13,30 @@ import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SettingsBridgeKey } from '../locales.ts'
 import type { UpdateState } from '../ambient/update-bridge.d.ts'
 import { applySettingsPatch, getSettingsStatus, subscribeSettings } from './settings-store.ts'
-import { debugFactsCard, debugFactsCardVisible, debugStatusKind, debugSupported, debugToggleDisabled } from './debug-mode-gate.ts'
 import {
-  getUpdateState, subscribeUpdateState, requestUpdateCheck, requestUpdateDownload, requestUpdateRestart, requestOpenReleasePage,
+  debugFactsCard,
+  debugFactsCardVisible,
+  debugStatusKind,
+  debugSupported,
+  debugToggleDisabled,
+} from './debug-mode-gate.ts'
+import {
+  getUpdateState,
+  subscribeUpdateState,
+  requestUpdateCheck,
+  requestUpdateDownload,
+  requestUpdateRestart,
+  requestOpenReleasePage,
   subscribeUpdateArmExpiry,
 } from './update-store.ts'
 import {
-  betaUpdatesSwitchState, restartFailureView, updateActionFailureView, updateCheckDisabled,
-  updateCheckPlatformBlocked, updateRestartAvailable, updateTechDetailsVisible,
+  betaUpdatesSwitchState,
+  restartFailureView,
+  updateActionFailureView,
+  updateCheckDisabled,
+  updateCheckPlatformBlocked,
+  updateRestartAvailable,
+  updateTechDetailsVisible,
   type UpdateActionFailureView,
 } from './update-gate.ts'
 import { classifyBlockedReason } from './blocked-reason.ts'
@@ -78,7 +94,11 @@ function TechDetails({ update, t }: { update: UpdateState; t: UpdateTranslate })
 
 /** One phase-specific status line (plain text, actions aligned right). */
 function StatusRow({
-  update, busyKind, onUpdate, onRestart, t,
+  update,
+  busyKind,
+  onUpdate,
+  onRestart,
+  t,
 }: {
   update: UpdateState
   /** Which action owns the in-flight busy state — null = idle. The「正在重启并安装…」
@@ -96,8 +116,8 @@ function StatusRow({
   const bridgePlatform = typeof window !== 'undefined' ? (window.dshChamber?.platform ?? null) : null
   // Real href + preventDefault: the accessible URL hint stays meaningful, but the
   // actual open goes through the allowlisted main-process bridge.
-  const releaseLink = releaseUrl !== null
-    ? (
+  const releaseLink =
+    releaseUrl !== null ? (
       <a
         className={css.updateLink}
         href={releaseUrl}
@@ -108,8 +128,7 @@ function StatusRow({
       >
         {t('updateReleaseLink')}
       </a>
-    )
-    : null
+    ) : null
 
   const status = (() => {
     switch (phase) {
@@ -184,7 +203,9 @@ function StatusRow({
           if (update.restartFailureText !== undefined) {
             return (
               <div className={css.updateStatusLine}>
-                <span className={css.updateStatusText}>{t('updateRestartFailed', { error: update.restartFailureText })}</span>
+                <span className={css.updateStatusText}>
+                  {t('updateRestartFailed', { error: update.restartFailureText })}
+                </span>
                 <Button variant="primary" size="sm" onClick={onRestart} disabled={busy}>
                   {t('updateRestartAction')}
                 </Button>
@@ -291,7 +312,7 @@ function DebugModeRow({ t }: { t: UpdateTranslate }) {
     setSaveError(null)
     setSaving(true)
     void applySettingsPatch({ debug: { enabled: next } })
-      .then((result) => {
+      .then(result => {
         if (!result.ok) setSaveError(result.error)
       })
       .finally(() => setSaving(false))
@@ -303,17 +324,10 @@ function DebugModeRow({ t }: { t: UpdateTranslate }) {
         <div className={css.generalCardText}>
           <span className={css.generalFieldLabel}>{t('debugModeLabel')}</span>
           {/* 未水合时能力事实未知：不得断言「当前壳不支持」（那是把未知说成已知）。 */}
-          <p className={css.generalHint}>
-            {!hydrated || supported ? t('debugModeDesc') : t('debugModeUnsupported')}
-          </p>
+          <p className={css.generalHint}>{!hydrated || supported ? t('debugModeDesc') : t('debugModeUnsupported')}</p>
         </div>
         <span className={css.generalSwitchBox}>
-          <Switch
-            checked={enabled}
-            label={t('debugModeLabel')}
-            disabled={disabled}
-            onChange={onToggle}
-          />
+          <Switch checked={enabled} label={t('debugModeLabel')} disabled={disabled} onChange={onToggle} />
         </span>
       </label>
 
@@ -328,7 +342,8 @@ function DebugModeRow({ t }: { t: UpdateTranslate }) {
               role="status"
               aria-live="polite"
             >
-              {facts.statusKey === 'debugModeStatusOn' ? t('debugModeStatusOn')
+              {facts.statusKey === 'debugModeStatusOn'
+                ? t('debugModeStatusOn')
                 : facts.statusKey === 'debugModeStatusError'
                   ? t('debugModeStatusError', { reason: facts.reason ?? t('generalUnavailable') })
                   : t('debugModeStatusUnknown')}
@@ -344,7 +359,9 @@ function DebugModeRow({ t }: { t: UpdateTranslate }) {
             </>
           )}
           {saveError !== null && (
-            <p className={css.generalError} aria-live="polite">{t('generalSaveFailed', { error: saveError })}</p>
+            <p className={css.generalError} aria-live="polite">
+              {t('generalSaveFailed', { error: saveError })}
+            </p>
           )}
         </div>
       )}
@@ -375,7 +392,7 @@ function BetaUpdatesRow({ t }: { t: UpdateTranslate }) {
     setSaveError(null)
     setSaving(true)
     void applySettingsPatch({ betaUpdates: next })
-      .then((result) => {
+      .then(result => {
         if (!result.ok) setSaveError(result.error)
       })
       .finally(() => setSaving(false))
@@ -403,7 +420,9 @@ function BetaUpdatesRow({ t }: { t: UpdateTranslate }) {
         </span>
       </label>
       {saveError !== null && (
-        <p className={css.generalError} aria-live="polite">{t('generalSaveFailed', { error: saveError })}</p>
+        <p className={css.generalError} aria-live="polite">
+          {t('generalSaveFailed', { error: saveError })}
+        </p>
       )}
     </>
   )
@@ -436,10 +455,14 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
 
   // 已接受的重启若在武装窗口内没有真正退出（全屏未退 / 退出被取消 / Sparkle 静默失败），
   // 模块门会到期释放；组件必须同步收掉 busy，否则按钮永久禁用、提示也关不掉。
-  useEffect(() => subscribeUpdateArmExpiry(() => {
-    setBusyKind(null)
-    setActionFailure('restart arm expired: the install did not start')
-  }), [])
+  useEffect(
+    () =>
+      subscribeUpdateArmExpiry(() => {
+        setBusyKind(null)
+        setActionFailure('restart arm expired: the install did not start')
+      }),
+    [],
+  )
 
   // Confirmation actions answer from the RENDERED snapshot (design 11 §4): the revision
   // echoed with the click lets the main process refuse a stale answer instead of acting on
@@ -453,7 +476,7 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
     setActionFailure(null)
     setBusyKind('download')
     void requestUpdateDownload(revision)
-      .then((result) => {
+      .then(result => {
         if (result.ok) return
         // 页面 console 会被壳收进 shell.log：保留拒绝原文，下次「偶发」可归因。
         console.warn('[update] download refused:', result.error)
@@ -475,7 +498,7 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
     // Only a refused/failed call re-enables the row for an in-place retry.
     // Failure split (P20-B): fullscreen-timeout keeps the retry row and surfaces the
     // dedicated copy; every other refusal is mapped by updateActionFailureView().
-    void requestUpdateRestart(revision).then((result) => {
+    void requestUpdateRestart(revision).then(result => {
       if (result.ok) return
       setBusyKind(null)
       if (restartFailureView(result.error) === 'fullscreen-timeout') {
@@ -503,8 +526,7 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
   // keeps busy (the designed armed-forever quit); an in-flight download is untouched.
   useEffect(() => {
     if (update === null) return
-    if (update.restartFailureText !== undefined
-      || update.phase === 'error' || update.phase === 'up-to-date') {
+    if (update.restartFailureText !== undefined || update.phase === 'error' || update.phase === 'up-to-date') {
       setBusyKind(null)
     }
   }, [update])
@@ -514,9 +536,12 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
   // Manual check gates: no bridge yet, an action in flight, a phase that already
   // owns the flow (checkImpossible — mirrors main's runCheck() gates), or a platform
   // where the main process refuses checks outright (linux — no installer feed).
-  const checkDisabled = update === null || checking || busy
-    || checkImpossible(update)
-    || updateCheckPlatformBlocked(update?.installBlockedReason)
+  const checkDisabled =
+    update === null ||
+    checking ||
+    busy ||
+    checkImpossible(update) ||
+    updateCheckPlatformBlocked(update?.installBlockedReason)
 
   return (
     <div className={css.updateSection}>
@@ -533,7 +558,9 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
       {/* 「重启并安装」全屏准备超时（P20-B）：专属原因 + 行内可重试（downloaded 行仍
           重新启用）；其它拒绝走下面的通用面。 */}
       {restartFailureView(restartError) === 'fullscreen-timeout' && (
-        <p className={css.generalError} aria-live="polite">{t('updateFullscreenTimeout')}</p>
+        <p className={css.generalError} aria-live="polite">
+          {t('updateFullscreenTimeout')}
+        </p>
       )}
       {actionFailure !== null && (
         <p className={css.generalError} aria-live="polite">

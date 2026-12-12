@@ -45,11 +45,7 @@ export type ForwardScheme = 'http' | 'https'
 /** Forward lifecycle state observed by the launcher (v2 keeps the v1 three buckets). */
 export type ForwardState = 'bound' | 'binding' | 'error'
 
-export type ForwardFrameError =
-  | 'blocked_by_response'
-  | 'certificate_error'
-  | 'load_failed'
-  | 'timeout'
+export type ForwardFrameError = 'blocked_by_response' | 'certificate_error' | 'load_failed' | 'timeout'
 
 /** Failure codes the launcher can render (wire v2 adds `release-timeout`). */
 export type ForwardFailureCode =
@@ -64,7 +60,6 @@ export type ForwardFailureCode =
   | 'release-timeout'
   | 'unavailable'
   | 'unknown'
-
 
 /** One active/known forward. `aliasHost` + `localPort` are display facts only. */
 export interface ForwardRecord {
@@ -125,14 +120,12 @@ export interface ForwardFailure {
   message?: string
 }
 
-export type ForwardRequestResult =
-  | { ok: true; record: ForwardRecord; frameUrl?: string }
-  | ForwardFailure
+export type ForwardRequestResult = { ok: true; record: ForwardRecord; frameUrl?: string } | ForwardFailure
 export type ForwardListResult =
   | {
-    ok: true
-    records: ForwardRecord[]
-  }
+      ok: true
+      records: ForwardRecord[]
+    }
   | ForwardFailure
 export type ForwardOpenResult = { ok: true } | ForwardFailure
 export type ForwardReleaseResult = { ok: true } | ForwardFailure
@@ -198,8 +191,7 @@ export function isForwardFrameUrl(value: unknown): value is string {
   if (!/^https?:\/\//u.test(value) || /[\u0000-\u0020\u007f\\#]/u.test(value)) return false
   try {
     const url = new URL(value)
-    return (url.protocol === 'http:' || url.protocol === 'https:')
-      && url.username === '' && url.password === ''
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.username === '' && url.password === ''
   } catch {
     return false
   }
@@ -234,9 +226,7 @@ export function parseForwardRecord(value: unknown): ForwardRecord | null {
   // The literal assignments keep the projection typed even if the runtime guard
   // above is ever relaxed; no untrusted value reaches the row untyped.
   const schemeValue: ForwardScheme = scheme === 'https' ? 'https' : 'http'
-  const stateValue: ForwardState = state === 'bound'
-    ? 'bound'
-    : state === 'binding' ? 'binding' : 'error'
+  const stateValue: ForwardState = state === 'bound' ? 'bound' : state === 'binding' ? 'binding' : 'error'
   return {
     id,
     remotePort,
@@ -258,9 +248,7 @@ export function parseForwardRequestResult(value: unknown): ForwardRequestResult 
     if (record === null) return { ok: false, code: 'unknown' }
     // A malformed frameUrl is dropped, not trusted: the caller then treats the
     // attach as failed rather than setting an unvalidated src.
-    return isForwardFrameUrl(value.frameUrl)
-      ? { ok: true, record, frameUrl: value.frameUrl }
-      : { ok: true, record }
+    return isForwardFrameUrl(value.frameUrl) ? { ok: true, record, frameUrl: value.frameUrl } : { ok: true, record }
   }
   return parseForwardFailure(value)
 }
@@ -282,9 +270,7 @@ export function parseForwardFailure(value: unknown): ForwardFailure {
   } catch {
     return { ok: false, code: 'unknown' }
   }
-  const normalized = typeof code === 'string' && FAILURE_CODES.has(code)
-    ? (code as ForwardFailureCode)
-    : 'unknown'
+  const normalized = typeof code === 'string' && FAILURE_CODES.has(code) ? (code as ForwardFailureCode) : 'unknown'
   return typeof message === 'string' && message !== ''
     ? { ok: false, code: normalized, message }
     : { ok: false, code: normalized }

@@ -40,15 +40,15 @@ export const RENDERER_FRAME_PROGRESS_SCRIPT = `
   arm(state);
   return state.frames;
 })()
-`;
+`
 
-export const RENDERER_FRAME_PROBE_INTERVAL_MS = 5_000;
-export const RENDERER_FRAME_PROBE_TIMEOUT_MS = 3_000;
-export const RENDERER_FRAME_MAX_STRIKES = 3;
+export const RENDERER_FRAME_PROBE_INTERVAL_MS = 5_000
+export const RENDERER_FRAME_PROBE_TIMEOUT_MS = 3_000
+export const RENDERER_FRAME_MAX_STRIKES = 3
 /** Main-process round trip above which the renderer's JS thread is input-blocked
  *  (a long task can delay the probe while rAF still advances). Locked to
  *  tables.ladders.delivery.scheduleProbe.inputBlockRttMs by the ladder parity gate. */
-export const RENDERER_INPUT_BLOCK_RTT_MS = 1_000;
+export const RENDERER_INPUT_BLOCK_RTT_MS = 1_000
 
 /** Strike counters exposed to the renderer: the page cannot see a stopped rAF
  *  loop or its own input-blocked JS thread, the main-process probe can. Evidence
@@ -62,91 +62,91 @@ export type RendererFrameAction =
   | { readonly kind: 'none' }
   | { readonly kind: 'probe'; readonly id: number }
   | { readonly kind: 'input-block'; readonly rttMs: number }
-  | { readonly kind: 'reload' };
+  | { readonly kind: 'reload' }
 
 /** One probe belongs to one navigation; late answers can never clear a strike. */
 export class RendererFrameWatchdog {
-  private nextId = 0;
-  private active: { id: number; startedAt: number } | null = null;
-  private lastProbeAt: number | null = null;
-  private lastFrameCount: number | null = null;
-  private strikes = 0;
-  private inputBlockStrikes = 0;
-  private lastEmitted = '0:0';
+  private nextId = 0
+  private active: { id: number; startedAt: number } | null = null
+  private lastProbeAt: number | null = null
+  private lastFrameCount: number | null = null
+  private strikes = 0
+  private inputBlockStrikes = 0
+  private lastEmitted = '0:0'
 
   /** Fired on every strike-counter change (including clears). */
-  onChange: ((observation: RendererFrameObservation) => void) | null = null;
+  onChange: ((observation: RendererFrameObservation) => void) | null = null
 
   private emitChange(): void {
-    const key = this.strikes + ':' + this.inputBlockStrikes;
-    if (key === this.lastEmitted) return;
-    this.lastEmitted = key;
-    this.onChange?.({ scheduleStrikes: this.strikes, inputBlockStrikes: this.inputBlockStrikes });
+    const key = this.strikes + ':' + this.inputBlockStrikes
+    if (key === this.lastEmitted) return
+    this.lastEmitted = key
+    this.onChange?.({ scheduleStrikes: this.strikes, inputBlockStrikes: this.inputBlockStrikes })
   }
 
   reset(): void {
-    this.active = null;
-    this.lastProbeAt = null;
-    this.lastFrameCount = null;
-    this.strikes = 0;
-    this.inputBlockStrikes = 0;
-    this.emitChange();
+    this.active = null
+    this.lastProbeAt = null
+    this.lastFrameCount = null
+    this.strikes = 0
+    this.inputBlockStrikes = 0
+    this.emitChange()
   }
 
   tick(now: number): RendererFrameAction {
     if (this.active !== null) {
-      if (now - this.active.startedAt < RENDERER_FRAME_PROBE_TIMEOUT_MS) return { kind: 'none' };
-      return this.failed(this.active.id);
+      if (now - this.active.startedAt < RENDERER_FRAME_PROBE_TIMEOUT_MS) return { kind: 'none' }
+      return this.failed(this.active.id)
     }
     if (this.lastProbeAt !== null && now - this.lastProbeAt < RENDERER_FRAME_PROBE_INTERVAL_MS) {
-      return { kind: 'none' };
+      return { kind: 'none' }
     }
-    const id = ++this.nextId;
-    this.active = { id, startedAt: now };
-    this.lastProbeAt = now;
-    return { kind: 'probe', id };
+    const id = ++this.nextId
+    this.active = { id, startedAt: now }
+    this.lastProbeAt = now
+    return { kind: 'probe', id }
   }
 
   succeeded(id: number, frameCount: number, rttMs?: number): RendererFrameAction {
-    if (this.active?.id !== id) return { kind: 'none' };
-    this.active = null;
+    if (this.active?.id !== id) return { kind: 'none' }
+    this.active = null
     // The frame count is valid evidence even when the round trip was slow: record
     // progress first so a later healthy probe cannot turn it into a frame strike.
-    const progressed = this.lastFrameCount === null || frameCount > this.lastFrameCount;
-    this.lastFrameCount = frameCount;
+    const progressed = this.lastFrameCount === null || frameCount > this.lastFrameCount
+    this.lastFrameCount = frameCount
     if (rttMs !== undefined && rttMs > RENDERER_INPUT_BLOCK_RTT_MS) {
-      this.inputBlockStrikes++;
+      this.inputBlockStrikes++
       if (this.inputBlockStrikes >= RENDERER_FRAME_MAX_STRIKES) {
-        this.reset();
-        return { kind: 'reload' };
+        this.reset()
+        return { kind: 'reload' }
       }
-      this.emitChange();
-      return { kind: 'input-block', rttMs };
+      this.emitChange()
+      return { kind: 'input-block', rttMs }
     }
-    this.inputBlockStrikes = 0;
-    this.strikes = progressed ? 0 : this.strikes + 1;
-    const action = this.finishStrike();
-    this.emitChange();
-    return action;
+    this.inputBlockStrikes = 0
+    this.strikes = progressed ? 0 : this.strikes + 1
+    const action = this.finishStrike()
+    this.emitChange()
+    return action
   }
 
   failed(id: number): RendererFrameAction {
-    if (this.active?.id !== id) return { kind: 'none' };
-    this.active = null;
-    this.strikes++;
-    const action = this.finishStrike();
-    this.emitChange();
-    return action;
+    if (this.active?.id !== id) return { kind: 'none' }
+    this.active = null
+    this.strikes++
+    const action = this.finishStrike()
+    this.emitChange()
+    return action
   }
 
   /** A document declared hidden; only the current probe may suspend judgment. */
   suspended(id: number): void {
-    if (this.active?.id === id) this.reset();
+    if (this.active?.id === id) this.reset()
   }
 
   private finishStrike(): RendererFrameAction {
-    if (this.strikes < RENDERER_FRAME_MAX_STRIKES) return { kind: 'none' };
-    this.reset();
-    return { kind: 'reload' };
+    if (this.strikes < RENDERER_FRAME_MAX_STRIKES) return { kind: 'none' }
+    this.reset()
+    return { kind: 'reload' }
   }
 }

@@ -57,4 +57,4 @@ export const DASHBOARD_SEMVER_JS = `
     if (lp.length === rp.length) return 0;
     return lp.length < rp.length ? -1 : 1;
   }
-`;
+`

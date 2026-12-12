@@ -75,37 +75,42 @@ enum BrowserIPCPayload {
     /// 51234.9 截断成 51234 后当作合法端口）。
     static func int(_ value: AnyCodable?) -> Int? {
         guard let number = double(value), number.isFinite,
-              number == number.rounded(), abs(number) <= 9_007_199_254_740_992 else { return nil }
+            number == number.rounded(), abs(number) <= 9_007_199_254_740_992
+        else { return nil }
         return Int(number)
     }
 
     /// frame 对象：{x,y,width,height}，全部有限且非负宽高。
     static func frame(_ value: AnyCodable?) -> BrowserGuestFrame? {
         guard let fields = object(value),
-              let x = double(fields["x"]), let y = double(fields["y"]),
-              let width = double(fields["width"]), let height = double(fields["height"]),
-              x.isFinite, y.isFinite, width.isFinite, height.isFinite,
-              width >= 0, height >= 0, width <= 32_768, height <= 32_768 else { return nil }
-        return BrowserGuestFrame(x: CGFloat(x), y: CGFloat(y),
-                                 width: CGFloat(width), height: CGFloat(height))
+            let x = double(fields["x"]), let y = double(fields["y"]),
+            let width = double(fields["width"]), let height = double(fields["height"]),
+            x.isFinite, y.isFinite, width.isFinite, height.isFinite,
+            width >= 0, height >= 0, width <= 32_768, height <= 32_768
+        else { return nil }
+        return BrowserGuestFrame(
+            x: CGFloat(x), y: CGFloat(y),
+            width: CGFloat(width), height: CGFloat(height))
     }
 
     /// acquire 载荷：{tabId, sessionId, sourceId, sourceFingerprint, workspaceKey, frame, visible, occluded}
     static func acquireRequest(_ value: AnyCodable?) -> BrowserGuestAcquireRequest? {
         guard let fields = object(value),
-              let tabId = string(fields["tabId"]), !tabId.isEmpty,
-              let sessionId = string(fields["sessionId"]), !sessionId.isEmpty,
-              let sourceId = string(fields["sourceId"]), !sourceId.isEmpty,
-              let fingerprint = string(fields["sourceFingerprint"]), !fingerprint.isEmpty,
-              let workspaceKey = string(fields["workspaceKey"]), !workspaceKey.isEmpty,
-              workspaceKey.count <= 4096,
-              let frame = frame(fields["frame"]),
-              let visible = bool(fields["visible"] ?? .bool(true)),
-              let occluded = bool(fields["occluded"] ?? .bool(false)) else { return nil }
-        return BrowserGuestAcquireRequest(tabId: tabId, sessionId: sessionId,
-                                          sourceId: sourceId, sourceFingerprint: fingerprint,
-                                          workspaceKey: workspaceKey, frame: frame,
-                                          visible: visible, occluded: occluded)
+            let tabId = string(fields["tabId"]), !tabId.isEmpty,
+            let sessionId = string(fields["sessionId"]), !sessionId.isEmpty,
+            let sourceId = string(fields["sourceId"]), !sourceId.isEmpty,
+            let fingerprint = string(fields["sourceFingerprint"]), !fingerprint.isEmpty,
+            let workspaceKey = string(fields["workspaceKey"]), !workspaceKey.isEmpty,
+            workspaceKey.count <= 4096,
+            let frame = frame(fields["frame"]),
+            let visible = bool(fields["visible"] ?? .bool(true)),
+            let occluded = bool(fields["occluded"] ?? .bool(false))
+        else { return nil }
+        return BrowserGuestAcquireRequest(
+            tabId: tabId, sessionId: sessionId,
+            sourceId: sourceId, sourceFingerprint: fingerprint,
+            workspaceKey: workspaceKey, frame: frame,
+            visible: visible, occluded: occluded)
     }
 
     /// navigate 载荷：{target:{kind:"direct",url}|{kind:"forward",recordId,path|url}}
@@ -114,15 +119,17 @@ enum BrowserIPCPayload {
         switch kind {
         case "direct":
             guard let raw = string(fields["url"]), let url = URL(string: raw),
-                  let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-                  url.host != nil, !BrowserGuestPolicy.carriesCredentials(url) else { return nil }
+                let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                url.host != nil, !BrowserGuestPolicy.carriesCredentials(url)
+            else { return nil }
             return .direct(url)
         case "forward":
             // P0（FW1）：renderer 只发 {recordId, path}；URL 由 main 用 forward record 合成。
             // 这里**不接受**任何 url 字段（旧契约已退役；多给 url 视为非法载荷）。
             guard let recordId = string(fields["recordId"]), (1...128).contains(recordId.count),
-                  fields["url"] == nil,
-                  let path = BrowserGuestForwardTarget.normalizePath(string(fields["path"])) else { return nil }
+                fields["url"] == nil,
+                let path = BrowserGuestForwardTarget.normalizePath(string(fields["path"]))
+            else { return nil }
             return .forward(recordId: recordId, path: path)
         default:
             return nil
@@ -133,16 +140,19 @@ enum BrowserIPCPayload {
     /// lease 必填（P1：keymap 越租——必须能对回该 document 的租约）；combos ≤256，code 形态受限。
     static func keymap(_ value: AnyCodable?) -> (tabId: String, lease: String, combos: [BrowserKeyboardCombo])? {
         guard let fields = object(value), let tabId = string(fields["tabId"]), !tabId.isEmpty,
-              let lease = string(fields["lease"]), !lease.isEmpty,
-              case .array(let raw) = fields["combos"], raw.count <= 256 else { return nil }
+            let lease = string(fields["lease"]), !lease.isEmpty,
+            case .array(let raw) = fields["combos"], raw.count <= 256
+        else { return nil }
         var combos: [BrowserKeyboardCombo] = []
         for item in raw {
             guard let entry = object(item), let code = string(entry["code"]), isValidComboCode(code) else { return nil }
-            combos.append(BrowserKeyboardCombo(code: code,
-                                               primary: bool(entry["primary"] ?? .bool(false)) ?? false,
-                                               alt: bool(entry["alt"] ?? .bool(false)) ?? false,
-                                               shift: bool(entry["shift"] ?? .bool(false)) ?? false,
-                                               control: bool(entry["control"] ?? .bool(false)) ?? false))
+            combos.append(
+                BrowserKeyboardCombo(
+                    code: code,
+                    primary: bool(entry["primary"] ?? .bool(false)) ?? false,
+                    alt: bool(entry["alt"] ?? .bool(false)) ?? false,
+                    shift: bool(entry["shift"] ?? .bool(false)) ?? false,
+                    control: bool(entry["control"] ?? .bool(false)) ?? false))
         }
         return (tabId, lease, combos)
     }
@@ -167,7 +177,7 @@ enum BrowserIPCPayload {
             "address": .string("observed"),
             "canGoBack": .bool(state.canGoBack),
             "canGoForward": .bool(state.canGoForward),
-            "loading": .bool(state.loading)
+            "loading": .bool(state.loading),
         ]
         // INC-02/R-08：nil 不发 .null（renderer 侧 url/title 是可缺省字段，.null 会破坏
         // 「地址恒 observed」的字符串契约）——省略键。
@@ -175,8 +185,10 @@ enum BrowserIPCPayload {
         if let url = state.url { fields["url"] = .string(truncated(url, limit: 4096)) }
         if let title = state.title { fields["title"] = .string(truncated(title, limit: 512)) }
         if let error = state.error {
-            fields["error"] = .object(["code": .number(Double(error.code)),
-                                       "description": .string(error.description)])
+            fields["error"] = .object([
+                "code": .number(Double(error.code)),
+                "description": .string(error.description),
+            ])
         } else {
             fields["error"] = .null
         }
@@ -195,10 +207,12 @@ enum BrowserIPCPayload {
         if stroke.alt { modifiers.append(.string("alt")) }
         if stroke.shift { modifiers.append(.string("shift")) }
         if stroke.control { modifiers.append(.string("control")) }
-        var fields: [String: AnyCodable] = ["tabId": .string(tabId),
-                                            "code": .string(stroke.code),
-                                            "modifiers": .array(modifiers),
-                                            "repeat": .bool(stroke.isRepeat)]
+        var fields: [String: AnyCodable] = [
+            "tabId": .string(tabId),
+            "code": .string(stroke.code),
+            "modifiers": .array(modifiers),
+            "repeat": .bool(stroke.isRepeat),
+        ]
         if let lease, !lease.isEmpty { fields["lease"] = .string(lease) }
         return .object(fields)
     }
@@ -254,7 +268,9 @@ final class BrowserIPCRouter {
     }
 
     /// 分派一次 invoke；失败返回类型化错误（renderer reject Promise；code 转 A 桥错误串）。
-    func dispatch(method: String, payload: AnyCodable?, documentId: String) async -> Result<AnyCodable, BrowserIPCDispatchError> {
+    func dispatch(method: String, payload: AnyCodable?, documentId: String) async -> Result<
+        AnyCodable, BrowserIPCDispatchError
+    > {
         switch method {
         case BrowserIPCChannel.acquire:
             guard let request = BrowserIPCPayload.acquireRequest(payload) else {
@@ -266,8 +282,9 @@ final class BrowserIPCRouter {
             }
         case BrowserIPCChannel.release:
             guard let fields = BrowserIPCPayload.object(payload),
-                  let tabId = BrowserIPCPayload.string(fields["tabId"]),
-                  let lease = BrowserIPCPayload.string(fields["lease"]) else {
+                let tabId = BrowserIPCPayload.string(fields["tabId"]),
+                let lease = BrowserIPCPayload.string(fields["lease"])
+            else {
                 return .failure(.protocolFailure(.invalidPayload))
             }
             switch registry.release(tabId: tabId, lease: lease, documentId: documentId) {
@@ -276,22 +293,26 @@ final class BrowserIPCRouter {
             }
         case BrowserIPCChannel.navigate:
             guard let fields = BrowserIPCPayload.object(payload),
-                  let tabId = BrowserIPCPayload.string(fields["tabId"]),
-                  let lease = BrowserIPCPayload.string(fields["lease"]),
-                  let target = BrowserIPCPayload.navigateTarget(fields["target"]) else {
+                let tabId = BrowserIPCPayload.string(fields["tabId"]),
+                let lease = BrowserIPCPayload.string(fields["lease"]),
+                let target = BrowserIPCPayload.navigateTarget(fields["target"])
+            else {
                 return .failure(.protocolFailure(.invalidPayload))
             }
-            switch await registry.navigate(tabId: tabId, lease: lease, documentId: documentId,
-                                           target: target) {
+            switch await registry.navigate(
+                tabId: tabId, lease: lease, documentId: documentId,
+                target: target)
+            {
             case .success: return .success(BrowserIPCPayload.ok())
             case .failure(let failure): return .failure(.protocolFailure(failure))
             }
         case BrowserIPCChannel.command:
             guard let fields = BrowserIPCPayload.object(payload),
-                  let tabId = BrowserIPCPayload.string(fields["tabId"]),
-                  let lease = BrowserIPCPayload.string(fields["lease"]),
-                  let raw = BrowserIPCPayload.string(fields["command"]),
-                  let command = BrowserGuestCommand(rawValue: raw) else {
+                let tabId = BrowserIPCPayload.string(fields["tabId"]),
+                let lease = BrowserIPCPayload.string(fields["lease"]),
+                let raw = BrowserIPCPayload.string(fields["command"]),
+                let command = BrowserGuestCommand(rawValue: raw)
+            else {
                 return .failure(.protocolFailure(.invalidPayload))
             }
             switch registry.command(tabId: tabId, lease: lease, documentId: documentId, command: command) {
@@ -300,8 +321,9 @@ final class BrowserIPCRouter {
             }
         case BrowserIPCChannel.frame:
             guard let fields = BrowserIPCPayload.object(payload),
-                  let tabId = BrowserIPCPayload.string(fields["tabId"]),
-                  let lease = BrowserIPCPayload.string(fields["lease"]) else {
+                let tabId = BrowserIPCPayload.string(fields["tabId"]),
+                let lease = BrowserIPCPayload.string(fields["lease"])
+            else {
                 return .failure(.protocolFailure(.invalidPayload))
             }
             // 键存在但值非法 → invalidPayload（不得静默当作缺省轴——那会把坏载荷
@@ -333,8 +355,10 @@ final class BrowserIPCRouter {
             } else {
                 occluded = nil
             }
-            switch registry.frame(tabId: tabId, lease: lease, documentId: documentId, frame: frame,
-                                  pageZoom: pageZoom(), visible: visible, occluded: occluded) {
+            switch registry.frame(
+                tabId: tabId, lease: lease, documentId: documentId, frame: frame,
+                pageZoom: pageZoom(), visible: visible, occluded: occluded)
+            {
             case .success: return .success(BrowserIPCPayload.ok())
             case .failure(let failure): return .failure(.protocolFailure(failure))
             }
@@ -343,8 +367,10 @@ final class BrowserIPCRouter {
                 return .failure(.protocolFailure(.invalidPayload))
             }
             // FW1 ②：keymap 越租必须拒绝（lease 对回本 document + tab）。
-            switch registry.authorizeKeymap(tabId: decoded.tabId, lease: decoded.lease,
-                                            documentId: documentId) {
+            switch registry.authorizeKeymap(
+                tabId: decoded.tabId, lease: decoded.lease,
+                documentId: documentId)
+            {
             case .failure(let failure):
                 shellLog("[shell][browser-guest] keymap 拒绝（越租）tab=\(decoded.tabId) lease=\(decoded.lease)")
                 return .failure(.protocolFailure(failure))
@@ -357,4 +383,3 @@ final class BrowserIPCRouter {
         }
     }
 }
-

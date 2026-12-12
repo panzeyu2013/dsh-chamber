@@ -10,6 +10,7 @@
 //  把对账退回「仅变化时」会让第一条测试观察到 0 次回调 → 红。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class IngestReconcileSeamTests: XCTestCase {
@@ -31,7 +32,8 @@ final class IngestReconcileSeamTests: XCTestCase {
 
         let firstChanged = MainWindowController.ingestPageFacts(
             ["lang": "en", "dark": false, "revision": 1],
-            into: store) { reconciled.append($0) }
+            into: store
+        ) { reconciled.append($0) }
         XCTAssertTrue(firstChanged, "首次上报必须产生变化")
         XCTAssertEqual(reconciled.count, 1)
         XCTAssertEqual(reconciled[0], false)
@@ -39,10 +41,12 @@ final class IngestReconcileSeamTests: XCTestCase {
         // 同值再上报：Store 无变化（若在此早退就会跳过对账）。
         let secondChanged = MainWindowController.ingestPageFacts(
             ["lang": "en", "dark": false, "revision": 1],
-            into: store) { reconciled.append($0) }
+            into: store
+        ) { reconciled.append($0) }
         XCTAssertFalse(secondChanged, "同值上报不得产生变化")
-        XCTAssertEqual(reconciled.count, 2,
-                       "对账必须与 changed 解耦：第二次（无变化）ingest 之后也必须对账露底色（F1）")
+        XCTAssertEqual(
+            reconciled.count, 2,
+            "对账必须与 changed 解耦：第二次（无变化）ingest 之后也必须对账露底色（F1）")
         XCTAssertEqual(reconciled.last ?? true, false, "对账拿到的是 store 当前事实（浅色）")
     }
 
@@ -53,9 +57,11 @@ final class IngestReconcileSeamTests: XCTestCase {
         let (defaults, name) = makeDefaults(#function)
         defer { defaults.removePersistentDomain(forName: name) }
         let firstLaunch = ShellPageFactsStore(defaults: defaults)
-        XCTAssertTrue(MainWindowController.ingestPageFacts(
-            ["lang": "en", "dark": false, "revision": 1],
-            into: firstLaunch) { _ in })
+        XCTAssertTrue(
+            MainWindowController.ingestPageFacts(
+                ["lang": "en", "dark": false, "revision": 1],
+                into: firstLaunch
+            ) { _ in })
 
         // 第二次启动：store 载入同一份持久化事实，同值上报返回 false。
         let secondLaunch = ShellPageFactsStore(defaults: defaults)
@@ -64,13 +70,16 @@ final class IngestReconcileSeamTests: XCTestCase {
         var appliedColor: NSColor?
         let changed = MainWindowController.ingestPageFacts(
             ["lang": "en", "dark": false, "revision": 1],
-            into: secondLaunch) { desiredPageIsDark in
-                guard let color = MainWindowController.themedBackgroundColorToApply(
+            into: secondLaunch
+        ) { desiredPageIsDark in
+            guard
+                let color = MainWindowController.themedBackgroundColorToApply(
                     pageIsDark: desiredPageIsDark,
-                    appliedPageIsDark: appliedPageIsDark) else { return }
-                appliedColor = color
-                appliedPageIsDark = desiredPageIsDark
-            }
+                    appliedPageIsDark: appliedPageIsDark)
+            else { return }
+            appliedColor = color
+            appliedPageIsDark = desiredPageIsDark
+        }
         XCTAssertFalse(changed)
         XCTAssertEqual(appliedPageIsDark, false, "无变化 ingest 也必须推进 applied 状态")
         let applied = try XCTUnwrap(appliedColor)

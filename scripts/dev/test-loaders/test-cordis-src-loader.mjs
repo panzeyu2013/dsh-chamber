@@ -10,8 +10,18 @@
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const SOURCE_URLS = new Map([
-  ['@deepseek-ai/cordis', pathToFileURL(fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek-ai/cordis/src/index.ts', import.meta.url))).href],
-  ['@deepseek-ai/cosmokit', pathToFileURL(fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek-ai/cosmokit/src/index.ts', import.meta.url))).href],
+  [
+    '@deepseek-ai/cordis',
+    pathToFileURL(
+      fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek-ai/cordis/src/index.ts', import.meta.url)),
+    ).href,
+  ],
+  [
+    '@deepseek-ai/cosmokit',
+    pathToFileURL(
+      fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek-ai/cosmokit/src/index.ts', import.meta.url)),
+    ).href,
+  ],
 ])
 
 /** @type {import('node:module').ResolveHook} */

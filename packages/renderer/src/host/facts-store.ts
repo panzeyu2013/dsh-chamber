@@ -44,8 +44,12 @@ export function createFactsStore(seed?: Partial<FactsSnapshot>): FactsStore {
   return {
     subscribe: listeners.subscribe,
     getSnapshot: () => snapshot,
-    setSession(update) { emit({ session: update(snapshot.session) }) },
-    setRuntime(update) { emit({ runtime: update(snapshot.runtime) }) },
+    setSession(update) {
+      emit({ session: update(snapshot.session) })
+    },
+    setRuntime(update) {
+      emit({ runtime: update(snapshot.runtime) })
+    },
     dropSession(sourceId) {
       if (!Object.hasOwn(snapshot.session, sourceId)) return
       const next = { ...snapshot.session }

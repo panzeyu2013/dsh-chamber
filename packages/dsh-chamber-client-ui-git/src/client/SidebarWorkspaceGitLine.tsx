@@ -20,14 +20,15 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import {
-  IconBranchOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, IconTrashOutlineRegular,
+  IconBranchOutlineRegular,
+  IconPlusOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconTrashOutlineRegular,
   writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { IconCopyOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/src/client/icons/index.tsx'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core'
-import {
-  clearActionError, createSessionHere, gitCoordinator, retryRecovery,
-} from '../shared/coordinator.ts'
+import { clearActionError, createSessionHere, gitCoordinator, retryRecovery } from '../shared/coordinator.ts'
 import { gitActionErrorTextFor } from '../shared/action-error.ts'
 import { gitFactsForWorkspace } from '../shared/git-facts.ts'
 import { checkoutDisplayLabel, checkoutRemoveBlockReason, findCheckout } from '../shared/checkout.ts'
@@ -59,9 +60,12 @@ export interface WorkspaceGitContext {
 function useCopyFeedback(): { copied: boolean; copy: (text: string) => Promise<void> } {
   const [copied, setCopied] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (timer.current !== null) clearTimeout(timer.current)
-  }, [])
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current)
+    },
+    [],
+  )
   const copy = useCallback(async (text: string): Promise<void> => {
     // A refused write (permission/hostile surface) paints no success: the
     // affordance keeps its plain label instead of lying.
@@ -136,9 +140,7 @@ function checkoutRemoveTitle(
   return blockLabel(blocked, t) ?? t('remove')
 }
 
-export function SidebarWorkspaceGitLine({
-  wide, t, useWorkspaceGitContext,
-}: SidebarWorkspaceGitLineProps): ReactNode {
+export function SidebarWorkspaceGitLine({ wide, t, useWorkspaceGitContext }: SidebarWorkspaceGitLineProps): ReactNode {
   useSyncExternalStore(gitCoordinator.subscribe, gitCoordinator.getVersion, gitCoordinator.getVersion)
   const context = useWorkspaceGitContext()
   const [createOpen, setCreateOpen] = useState(false)
@@ -150,9 +152,10 @@ export function SidebarWorkspaceGitLine({
   // removal; an idle one is removable by design (ensure() falls back to the source).
   const runtime = useSyncExternalStore(
     chamberBridge.subscribe,
-    () => context === undefined
-      ? undefined
-      : chamberBridge.getServers().find(server => server.id === context.sourceId)?.runtime,
+    () =>
+      context === undefined
+        ? undefined
+        : chamberBridge.getServers().find(server => server.id === context.sourceId)?.runtime,
     () => undefined,
   )
   const currentSessionId = runtime?.current
@@ -183,29 +186,38 @@ export function SidebarWorkspaceGitLine({
     const snapshot = source.snapshot
     // A source-level snapshot failure hides the possibly-stale facts: every action
     // except copy path then fails closed with "facts unavailable".
-    const target = snapshot === undefined || source.sourceError !== undefined
-      ? undefined
-      : findCheckout(snapshot, checkout.path, context.repoKey)
+    const target =
+      snapshot === undefined || source.sourceError !== undefined
+        ? undefined
+        : findCheckout(snapshot, checkout.path, context.repoKey)
     const worktree = target?.worktree
     // I9: the session root is the repository MAIN checkout; an unregistered main
     // checkout has no source workspace to create the session in.
     const mainWorkspaceId = target?.repo.worktrees.find(candidate => candidate.isMain)?.workspaceId ?? null
     const actionLocked = source.busy !== undefined || source.recovery !== undefined
-    const blocked = worktree === undefined
-      ? undefined
-      : checkoutRemoveBlockReason(worktree, currentSessionId, snapshot?.repos.flatMap(repo => repo.worktrees))
+    const blocked =
+      worktree === undefined
+        ? undefined
+        : checkoutRemoveBlockReason(
+            worktree,
+            currentSessionId,
+            snapshot?.repos.flatMap(repo => repo.worktrees),
+          )
     // A DIRTY checkout stays actionable: its confirmation collects the discard
     // acknowledgement (`discardChanges`). A RUNNING checkout is actionable too:
     // the dialog offers the optional archive step (which stops the work under the
     // user's explicit choice), and without it the host's own running guard is the
     // authority — the client never pre-claims that state.
-    const canRemove = worktree !== undefined && !actionLocked
-      && (blocked === undefined || blocked === 'dirty' || blocked === 'running')
-    const createBlocked = worktree === undefined
-      ? t('checkoutFactsUnavailable')
-      : worktree.status !== 'ready'
-        ? t('unhealthyTarget')
-        : mainWorkspaceId === null ? t('checkoutNoMain') : undefined
+    const canRemove =
+      worktree !== undefined && !actionLocked && (blocked === undefined || blocked === 'dirty' || blocked === 'running')
+    const createBlocked =
+      worktree === undefined
+        ? t('checkoutFactsUnavailable')
+        : worktree.status !== 'ready'
+          ? t('unhealthyTarget')
+          : mainWorkspaceId === null
+            ? t('checkoutNoMain')
+            : undefined
     // The row's display identity: the branch when it has one (a detached checkout
     // derives the directory name as its title). The confirmation speaks it, the
     // copy affordance shows the canonical path, and the action group names it so
@@ -228,7 +240,9 @@ export function SidebarWorkspaceGitLine({
             disabled={actionLocked || source.connected !== true || createBlocked !== undefined}
             aria-label={t('checkoutNewSession')}
             title={createBlocked ?? t('checkoutNewSessionTitle')}
-            onClick={() => { void createSessionHere(context.sourceId, checkout.path).catch(() => {}) }}
+            onClick={() => {
+              void createSessionHere(context.sourceId, checkout.path).catch(() => {})
+            }}
           >
             <IconPlusOutlineRegular size={16} />
           </button>
@@ -238,7 +252,9 @@ export function SidebarWorkspaceGitLine({
             data-git-action=""
             aria-label={copyLabel}
             title={checkoutCopied ? copyLabel : copyLabel + ': ' + checkout.path}
-            onClick={() => { void copyCheckoutPath(checkout.path) }}
+            onClick={() => {
+              void copyCheckoutPath(checkout.path)
+            }}
           >
             <IconCopyOutlineRegular size={16} />
           </button>
@@ -281,10 +297,15 @@ export function SidebarWorkspaceGitLine({
     if (recovery === undefined && actionError === undefined && notice === undefined) return null
     const busy = source.busy !== undefined
     return (
-      <div className={css.wsSourceAlert} role={recovery !== undefined || actionError !== undefined ? 'alert' : 'status'}>
+      <div
+        className={css.wsSourceAlert}
+        role={recovery !== undefined || actionError !== undefined ? 'alert' : 'status'}
+      >
         {recovery !== undefined && (
           <span className={css.wsSourceAlertText}>
-            {busyLabel(source.busy?.kind ?? 'recovery', t)}{t('busySeparator')}{recoveryLabel(recovery, t)} {recovery.message}
+            {busyLabel(source.busy?.kind ?? 'recovery', t)}
+            {t('busySeparator')}
+            {recoveryLabel(recovery, t)} {recovery.message}
           </span>
         )}
         {actionError !== undefined && (
@@ -292,26 +313,22 @@ export function SidebarWorkspaceGitLine({
             {t('actionError')} {gitActionErrorTextFor(source.actionErrorCode, actionError, t)}
           </span>
         )}
-        {notice !== undefined && (
-          <span className={css.wsSourceAlertText}>{notice}</span>
-        )}
+        {notice !== undefined && <span className={css.wsSourceAlertText}>{notice}</span>}
         {recovery !== undefined && (
           <button
             type="button"
             className={css.wsRetry}
             disabled={busy}
-            onClick={() => { void retryRecovery(context.sourceId).catch(() => {}) }}
+            onClick={() => {
+              void retryRecovery(context.sourceId).catch(() => {})
+            }}
           >
             <IconRefreshOutlineRegular size={12} />
             {t('retry')}
           </button>
         )}
         {(actionError !== undefined || notice !== undefined) && (
-          <button
-            type="button"
-            className={css.wsRetry}
-            onClick={() => clearActionError(context.sourceId)}
-          >
+          <button type="button" className={css.wsRetry} onClick={() => clearActionError(context.sourceId)}>
             {t('dismiss')}
           </button>
         )}
@@ -324,9 +341,10 @@ export function SidebarWorkspaceGitLine({
   // worktree (or a non-git workspace) renders nothing: the registered removal path
   // is gone, and a checkout's own row carries its delete action. ----
   const snapshot = source.snapshot
-  const rows = snapshot === undefined || source.sourceError !== undefined
-    ? []
-    : gitFactsForWorkspace(snapshot, context.workspaceId)
+  const rows =
+    snapshot === undefined || source.sourceError !== undefined
+      ? []
+      : gitFactsForWorkspace(snapshot, context.workspaceId)
   const primary = rows[0]?.worktree
   if (primary === undefined || !primary.isMain) return null
   const createDisabled = source.busy !== undefined || source.recovery !== undefined || source.connected !== true

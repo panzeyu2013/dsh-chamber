@@ -206,7 +206,7 @@ public enum AnyCodable: Codable, Equatable {
         var prev2: UInt8 = 0
         for byte in string.utf8 {
             if byte < 0x20 || byte == 0x22 || byte == 0x5C { return true }
-            if (byte == 0xA8 || byte == 0xA9), prev == 0x80, prev2 == 0xE2 { return true }
+            if byte == 0xA8 || byte == 0xA9, prev == 0x80, prev2 == 0xE2 { return true }
             prev2 = prev
             prev = byte
         }
@@ -229,12 +229,12 @@ public enum AnyCodable: Codable, Equatable {
         }
         // 慢路径：字节缓冲 + 干净段批量拷贝。
         //
-    // 逐 scalar 的 switch+append 在含转义的大载荷上要 ~17.5 ms/MB（每字符
-    // 一次 append），是页面结果帧在**主线程**上最大的一笔；本实现把「无转义
-    // 的连续字节段」整段拷贝、只在转义点写 2/6 字节，实测（-O，1 MB）：
-    //   引号每 100 字符 1.9 ms、转义点在末尾 1.5 ms、控制字符密布 8.2 ms、
-    //   U+2028/2029 密布 3.4 ms、CJK+emoji 混排 1.5 ms；纯 ASCII 交给上面的快路径。
-        // 语义：与逐 scalar 路径**逐字节一致**（AnyCodableTests 的语义用例 + 
+        // 逐 scalar 的 switch+append 在含转义的大载荷上要 ~17.5 ms/MB（每字符
+        // 一次 append），是页面结果帧在**主线程**上最大的一笔；本实现把「无转义
+        // 的连续字节段」整段拷贝、只在转义点写 2/6 字节，实测（-O，1 MB）：
+        //   引号每 100 字符 1.9 ms、转义点在末尾 1.5 ms、控制字符密布 8.2 ms、
+        //   U+2028/2029 密布 3.4 ms、CJK+emoji 混排 1.5 ms；纯 ASCII 交给上面的快路径。
+        // 语义：与逐 scalar 路径**逐字节一致**（AnyCodableTests 的语义用例 +
         // .tmp/perf/swiftbench7 的七类对抗载荷 equal=y）。代价是一次 utf8 数组
         // 拷贝与一次 String(decoding:)（4 MiB 载荷下瞬时多几 MB，可接受）。
         let bytes = Array(string.utf8)
@@ -259,13 +259,17 @@ public enum AnyCodable: Codable, Equatable {
             default:
                 if byte < 0x20 {
                     // \u00XX（大写十六进制，与逐 scalar 路径的 String(radix:16, uppercase:true) 同形）。
-                    escape = [0x5C, 0x75, 0x30, 0x30,
-                              hexDigits[Int(byte) >> 4], hexDigits[Int(byte) & 0x0F]]
+                    escape = [
+                        0x5C, 0x75, 0x30, 0x30,
+                        hexDigits[Int(byte) >> 4], hexDigits[Int(byte) & 0x0F],
+                    ]
                 } else if byte == 0xE2, index + 2 < bytes.count,
-                          bytes[index + 1] == 0x80,
-                          bytes[index + 2] == 0xA8 || bytes[index + 2] == 0xA9 {
+                    bytes[index + 1] == 0x80,
+                    bytes[index + 2] == 0xA8 || bytes[index + 2] == 0xA9
+                {
                     // U+2028 / U+2029（E2 80 A8 / A9，自同步编码无歧义）。
-                    escape = bytes[index + 2] == 0xA8
+                    escape =
+                        bytes[index + 2] == 0xA8
                         ? [0x5C, 0x75, 0x32, 0x30, 0x32, 0x38]
                         : [0x5C, 0x75, 0x32, 0x30, 0x32, 0x39]
                     consumed = 3
@@ -304,9 +308,11 @@ public enum AnyCodable: Codable, Equatable {
     ///
     /// 深度：根为 0，超过 maxDepth 立即失败（防 <4MiB 的极深嵌套在递归转换中
     /// 击穿 Swift 栈；A 桥唯一深度门 = 本函数的 maxDepth，见 MessageHandler.fence ⑤）。
-    public static func fromJSONObject(_ value: Any,
-                                      maxDepth: Int = AnyCodable.maxJSONDepth,
-                                      depth: Int = 0) -> AnyCodable? {
+    public static func fromJSONObject(
+        _ value: Any,
+        maxDepth: Int = AnyCodable.maxJSONDepth,
+        depth: Int = 0
+    ) -> AnyCodable? {
         guard depth <= maxDepth else { return nil }
         guard let object = value as? NSObject else { return nil }
         switch CFGetTypeID(object) {
@@ -330,8 +336,11 @@ public enum AnyCodable: Codable, Equatable {
             var converted: [AnyCodable] = []
             converted.reserveCapacity(array.count)
             for element in array {
-                guard let item = fromJSONObject(element, maxDepth: maxDepth,
-                                               depth: depth + 1) else { return nil }
+                guard
+                    let item = fromJSONObject(
+                        element, maxDepth: maxDepth,
+                        depth: depth + 1)
+                else { return nil }
                 converted.append(item)
             }
             return .array(converted)
@@ -341,12 +350,18 @@ public enum AnyCodable: Codable, Equatable {
             var converted: [String: AnyCodable] = [:]
             converted.reserveCapacity(dictionary.count)
             for (key, element) in dictionary {
-                guard let item = fromJSONObject(element, maxDepth: maxDepth,
-                                               depth: depth + 1) else { return nil }
+                guard
+                    let item = fromJSONObject(
+                        element, maxDepth: maxDepth,
+                        depth: depth + 1)
+                else { return nil }
                 converted[key] = item
             }
             return .object(converted)
         default:
+            // Some Foundation implementations expose NSNull without the CFNull type ID.
+            // Match the frame envelope's null check, including inside nested payloads.
+            if object is NSNull { return .null }
             // Date/Data/URL/自定义 NSObject 等：非 JSON 可表示 → nil。
             return nil
         }

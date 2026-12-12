@@ -81,19 +81,14 @@ export interface CatalogOptions {
 }
 
 /** updateConnectionFields outcome; null when the row is absent. */
-export type UpdateConnectionFieldsResult =
-  | { row: CatalogConnectionRow | null; updated: boolean }
-  | null
+export type UpdateConnectionFieldsResult = { row: CatalogConnectionRow | null; updated: boolean } | null
 
 /** The catalog surface returned by createCatalog(). */
 export interface Catalog {
   load(): { connections: CatalogConnectionRow[] }
   getConnection(connectionId: string): CatalogConnectionRow | null
   upsertConnection(row: CatalogConnectionRow): CatalogConnectionRow
-  updateConnectionFields(
-    connectionId: string,
-    fields: CatalogEditableFields,
-  ): UpdateConnectionFieldsResult
+  updateConnectionFields(connectionId: string, fields: CatalogEditableFields): UpdateConnectionFieldsResult
 }
 
 /**
@@ -173,10 +168,13 @@ function validateEntries(doc: RawCatalogDocument): CatalogValidateResult {
   const connections: CatalogConnectionRow[] = []
   const seenConnectionIds = new Set()
   for (const row of doc.connections) {
-    const invalid = row === null || typeof row !== 'object' || Array.isArray(row)
-      || !isNonEmptyString(row.connectionId)
-      || seenConnectionIds.has(row.connectionId)
-      || !CONNECTION_KINDS.has(row.kind)
+    const invalid =
+      row === null ||
+      typeof row !== 'object' ||
+      Array.isArray(row) ||
+      !isNonEmptyString(row.connectionId) ||
+      seenConnectionIds.has(row.connectionId) ||
+      !CONNECTION_KINDS.has(row.kind)
     if (invalid) {
       dropped.connections += 1
       continue
@@ -250,10 +248,7 @@ export function createCatalog({ stateDir, logger }: CatalogOptions): Catalog {
    * absent; `updated` is true only when something actually changed (a no-op
    * does not bump the revision).
    */
-  function updateConnectionFields(
-    connectionId: string,
-    fields: CatalogEditableFields,
-  ): UpdateConnectionFieldsResult {
+  function updateConnectionFields(connectionId: string, fields: CatalogEditableFields): UpdateConnectionFieldsResult {
     if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
       const error = new Error('updateConnectionFields: fields must be an object') as Error & { code: string }
       error.code = 'catalog_invalid_input'
@@ -261,7 +256,9 @@ export function createCatalog({ stateDir, logger }: CatalogOptions): Catalog {
     }
     for (const key of Object.keys(fields)) {
       if (key !== 'label' && key !== 'accentColor') {
-        const error = new Error(`updateConnectionFields: unsupported persisted field ${key}`) as Error & { code: string }
+        const error = new Error(`updateConnectionFields: unsupported persisted field ${key}`) as Error & {
+          code: string
+        }
         error.code = 'catalog_invalid_input'
         throw error
       }

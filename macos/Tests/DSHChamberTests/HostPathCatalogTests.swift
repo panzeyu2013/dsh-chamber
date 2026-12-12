@@ -6,13 +6,15 @@
 //
 import AppKit
 import XCTest
+
 @testable import DSHChamber
 
 final class HostPathCatalogTests: XCTestCase {
     private var scratch: URL!
 
     override func setUpWithError() throws {
-        scratch = testTemporaryDirectory
+        scratch =
+            testTemporaryDirectory
             .appendingPathComponent("host-path-catalog-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     }
@@ -34,11 +36,13 @@ final class HostPathCatalogTests: XCTestCase {
     }
 
     /// 同步执行器 + 可注入指针门：测试直接驱动 poll()/adoptPicked，不依赖真实拖拽。
-    private func makeService(changeCount: @escaping () -> Int = { 0 },
-                             readFileURLs: @escaping () -> [URL] = { [] },
-                             inside: Bool = true,
-                             pointerInside: Bool? = nil,
-                             pollInterval: TimeInterval = 60) -> HostPathCatalogService {
+    private func makeService(
+        changeCount: @escaping () -> Int = { 0 },
+        readFileURLs: @escaping () -> [URL] = { [] },
+        inside: Bool = true,
+        pointerInside: Bool? = nil,
+        pollInterval: TimeInterval = 60
+    ) -> HostPathCatalogService {
         let service = HostPathCatalogService(
             changeCount: changeCount,
             readFileURLs: readFileURLs,
@@ -76,8 +80,9 @@ final class HostPathCatalogTests: XCTestCase {
     }
 
     func testAdoptCapsAtMaxEntriesAndTheCapIsLockedToThePage() throws {
-        XCTAssertEqual(HostPathCatalogModel.maxEntries, 256,
-                       "bridge-shim.js HOST_PATH_MAX_ENTRIES 同值；改任一侧必须同步另一侧")
+        XCTAssertEqual(
+            HostPathCatalogModel.maxEntries, 256,
+            "bridge-shim.js HOST_PATH_MAX_ENTRIES 同值；改任一侧必须同步另一侧")
         let urls = (0..<(HostPathCatalogModel.maxEntries + 5)).map { index in
             scratch.appendingPathComponent("f\(index).txt")
         }
@@ -104,15 +109,21 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertEqual(model.entries.map(\.name), ["never-created.bin"], "non-file URLs are dropped")
         XCTAssertEqual(model.entries.first?.path, missing.path)
         XCTAssertEqual(model.entries.first?.isDirectory, false)
-        XCTAssertEqual(model.entries.first?.size, 0,
-                       "an unstattable path degrades to a zero-byte file, never to a directory")
+        XCTAssertEqual(
+            model.entries.first?.size, 0,
+            "an unstattable path degrades to a zero-byte file, never to a directory")
     }
 
     func testServicePushesOnlyWhenChangeCountMoves() throws {
         var changeCount = 10
         var reads = 0
         let file = try makeFile("dropped.txt", bytes: 1)
-        let service = makeService(changeCount: { changeCount }, readFileURLs: { reads += 1; return [file] })
+        let service = makeService(
+            changeCount: { changeCount },
+            readFileURLs: {
+                reads += 1
+                return [file]
+            })
         var pushed: [AnyCodable] = []
         service.push = { pushed.append($0) }
 
@@ -191,15 +202,16 @@ final class HostPathCatalogTests: XCTestCase {
         adoptPicked([file], in: service)
         adoptPicked([file], in: service)
 
-        guard case let .object(first)? = pushed.first,
-              case let .number(firstGeneration)? = first["generation"],
-              case let .string(firstSource)? = first["source"],
-              case let .array(firstEntries)? = first["entries"],
-              case let .object(entry)? = firstEntries.first,
-              case let .string(path)? = entry["path"],
-              case let .string(name)? = entry["name"],
-              case let .number(size)? = entry["size"],
-              case let .bool(isDirectory)? = entry["isDirectory"] else {
+        guard case .object(let first)? = pushed.first,
+            case .number(let firstGeneration)? = first["generation"],
+            case .string(let firstSource)? = first["source"],
+            case .array(let firstEntries)? = first["entries"],
+            case .object(let entry)? = firstEntries.first,
+            case .string(let path)? = entry["path"],
+            case .string(let name)? = entry["name"],
+            case .number(let size)? = entry["size"],
+            case .bool(let isDirectory)? = entry["isDirectory"]
+        else {
             return XCTFail("payload shape drifted: \(String(describing: pushed.first))")
         }
         XCTAssertEqual(path, file.path)
@@ -208,11 +220,12 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertEqual(isDirectory, false)
         XCTAssertEqual(firstSource, "picked")
 
-        guard pushed.count == 3, case let .object(cleared) = pushed[1],
-              case let .number(clearGeneration)? = cleared["generation"],
-              case let .array(clearEntries)? = cleared["entries"],
-              case let .object(second) = pushed[2],
-              case let .number(secondGeneration)? = second["generation"] else {
+        guard pushed.count == 3, case .object(let cleared) = pushed[1],
+            case .number(let clearGeneration)? = cleared["generation"],
+            case .array(let clearEntries)? = cleared["entries"],
+            case .object(let second) = pushed[2],
+            case .number(let secondGeneration)? = second["generation"]
+        else {
             return XCTFail("expected the first snapshot, invalidation, and the second snapshot")
         }
         XCTAssertTrue(clearEntries.isEmpty, "old metadata must be cleared while a new selection is prepared")
@@ -260,24 +273,33 @@ final class HostPathCatalogTests: XCTestCase {
 
     /// 指针门真值表：读门含按键，清门只看几何/可见性（控制器注入的闭包本体可测）。
     func testTheDragGateTruthTable() {
-        XCTAssertTrue(MainWindowController.dragGateValue(
-            isVisible: true, isMiniaturized: false, appIsHidden: false, pressedButtons: 1, pointerInside: true))
-        XCTAssertFalse(MainWindowController.dragGateValue(
-            isVisible: false, isMiniaturized: false, appIsHidden: false, pressedButtons: 1, pointerInside: true))
-        XCTAssertFalse(MainWindowController.dragGateValue(
-            isVisible: true, isMiniaturized: true, appIsHidden: false, pressedButtons: 1, pointerInside: true))
-        XCTAssertFalse(MainWindowController.dragGateValue(
-            isVisible: true, isMiniaturized: false, appIsHidden: true, pressedButtons: 1, pointerInside: true))
-        XCTAssertFalse(MainWindowController.dragGateValue(
-            isVisible: true, isMiniaturized: false, appIsHidden: false, pressedButtons: 0, pointerInside: true))
-        XCTAssertFalse(MainWindowController.dragGateValue(
-            isVisible: true, isMiniaturized: false, appIsHidden: false, pressedButtons: 1, pointerInside: false))
-        XCTAssertTrue(MainWindowController.pointerGateValue(
-            isVisible: true, isMiniaturized: false, appIsHidden: false, pointerInside: true))
-        XCTAssertFalse(MainWindowController.pointerGateValue(
-            isVisible: true, isMiniaturized: false, appIsHidden: false, pointerInside: false))
-        XCTAssertFalse(MainWindowController.pointerGateValue(
-            isVisible: true, isMiniaturized: true, appIsHidden: false, pointerInside: true))
+        XCTAssertTrue(
+            MainWindowController.dragGateValue(
+                isVisible: true, isMiniaturized: false, appIsHidden: false, pressedButtons: 1, pointerInside: true))
+        XCTAssertFalse(
+            MainWindowController.dragGateValue(
+                isVisible: false, isMiniaturized: false, appIsHidden: false, pressedButtons: 1, pointerInside: true))
+        XCTAssertFalse(
+            MainWindowController.dragGateValue(
+                isVisible: true, isMiniaturized: true, appIsHidden: false, pressedButtons: 1, pointerInside: true))
+        XCTAssertFalse(
+            MainWindowController.dragGateValue(
+                isVisible: true, isMiniaturized: false, appIsHidden: true, pressedButtons: 1, pointerInside: true))
+        XCTAssertFalse(
+            MainWindowController.dragGateValue(
+                isVisible: true, isMiniaturized: false, appIsHidden: false, pressedButtons: 0, pointerInside: true))
+        XCTAssertFalse(
+            MainWindowController.dragGateValue(
+                isVisible: true, isMiniaturized: false, appIsHidden: false, pressedButtons: 1, pointerInside: false))
+        XCTAssertTrue(
+            MainWindowController.pointerGateValue(
+                isVisible: true, isMiniaturized: false, appIsHidden: false, pointerInside: true))
+        XCTAssertFalse(
+            MainWindowController.pointerGateValue(
+                isVisible: true, isMiniaturized: false, appIsHidden: false, pointerInside: false))
+        XCTAssertFalse(
+            MainWindowController.pointerGateValue(
+                isVisible: true, isMiniaturized: true, appIsHidden: false, pointerInside: true))
     }
 
     /// .common Timer 真的在主 run loop 上按间隔触发（start/stop 单看 isRunning 证明不了）。
@@ -316,14 +338,16 @@ final class HostPathCatalogTests: XCTestCase {
         // 面板回调没有独立函数名：以 WKUIDelegate 的 runOpenPanelWith 形参定位，向前回到
         // 该 func 声明，向后到它的闭合花括号。
         guard let label = source.range(of: "runOpenPanelWith parameters: WKOpenPanelParameters,"),
-              let functionStart = source.range(
+            let functionStart = source.range(
                 of: "func webView(", options: .backwards, range: source.startIndex..<label.lowerBound),
-              let functionEnd = source.range(of: "\n    }\n", range: label.upperBound..<source.endIndex) else {
+            let functionEnd = source.range(of: "\n    }\n", range: label.upperBound..<source.endIndex)
+        else {
             return XCTFail("runOpenPanelWith callback not found")
         }
         let body = source[functionStart.lowerBound..<functionEnd.upperBound]
         guard let receipt = body.range(of: "hostPaths.beginPick { completionHandler($0) }"),
-              let adopt = body.range(of: "hostPaths?.adoptPicked(urls, requestID: requestID)") else {
+            let adopt = body.range(of: "hostPaths?.adoptPicked(urls, requestID: requestID)")
+        else {
             return XCTFail("runOpenPanelWith wiring not found")
         }
         XCTAssertLessThan(receipt.lowerBound, adopt.lowerBound, "the service must own the receipt before presentation")
@@ -334,8 +358,9 @@ final class HostPathCatalogTests: XCTestCase {
         var worker: (() -> Void)?
         var mainDelivery: (() -> Void)?
         var events: [String] = []
-        let service = HostPathCatalogService(changeCount: { 0 }, schedulePickedAdopt: { worker = $0 },
-                                             deliver: { mainDelivery = $0 })
+        let service = HostPathCatalogService(
+            changeCount: { 0 }, schedulePickedAdopt: { worker = $0 },
+            deliver: { mainDelivery = $0 })
         service.push = { payload in
             XCTAssertEqual(self.payloadPath(payload), picked.path)
             events.append("snapshot")
@@ -357,8 +382,9 @@ final class HostPathCatalogTests: XCTestCase {
         let file = try makeFile("old-document.txt", bytes: 3)
         var work: (() -> Void)?
         var receipts: [[URL]] = []
-        let service = HostPathCatalogService(changeCount: { 0 }, schedulePickedAdopt: { work = $0 },
-                                             deliver: { $0() })
+        let service = HostPathCatalogService(
+            changeCount: { 0 }, schedulePickedAdopt: { work = $0 },
+            deliver: { $0() })
         let request = service.beginPick { receipts.append($0) }
         service.adoptPicked([file], requestID: request)
         service.invalidatePage()
@@ -371,9 +397,11 @@ final class HostPathCatalogTests: XCTestCase {
     func testDocumentCommitCancelsEvenAPickerOpenedAfterProvisionalNavigationStarted() throws {
         let macos = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: macos.appendingPathComponent("Sources/DSHChamber/MainWindowController.swift"),
-                                encoding: .utf8)
-        let start = try XCTUnwrap(functionBody(of: "func webView(_ webView: WKWebView, didStartProvisionalNavigation", in: source))
+        let source = try String(
+            contentsOf: macos.appendingPathComponent("Sources/DSHChamber/MainWindowController.swift"),
+            encoding: .utf8)
+        let start = try XCTUnwrap(
+            functionBody(of: "func webView(_ webView: WKWebView, didStartProvisionalNavigation", in: source))
         XCTAssertTrue(start.contains("invalidateNativePageState()"))
         let cleanup = try XCTUnwrap(functionBody(of: "private func invalidateNativePageState()", in: source))
         XCTAssertTrue(cleanup.contains("hostPaths?.invalidatePage()"))
@@ -387,9 +415,10 @@ final class HostPathCatalogTests: XCTestCase {
         var count = 1
         var pickWork: (() -> Void)?
         var pushed: [AnyCodable] = []
-        let service = HostPathCatalogService(changeCount: { count }, readFileURLs: { [drag] },
-                                             scheduleAdopt: { $0() }, schedulePickedAdopt: { pickWork = $0 },
-                                             deliver: { $0() })
+        let service = HostPathCatalogService(
+            changeCount: { count }, readFileURLs: { [drag] },
+            scheduleAdopt: { $0() }, schedulePickedAdopt: { pickWork = $0 },
+            deliver: { $0() })
         service.isDragInsideWindow = { true }
         service.isPointerInsideWindow = { true }
         service.push = { pushed.append($0) }
@@ -405,7 +434,6 @@ final class HostPathCatalogTests: XCTestCase {
         service.poll()
         XCTAssertEqual(payloadPath(pushed.last), drag.path)
     }
-
 
     /// 新手势必须先让页面上的旧快照失效：旧条目不得服务新批次。
     func testANewGestureInvalidatesThePageCatalogBeforeTheFreshSnapshot() throws {
@@ -502,8 +530,9 @@ final class HostPathCatalogTests: XCTestCase {
         var outstandingDrag: [() -> Void] = []
         var published: [AnyCodable] = []
         var receipts: [[URL]] = []
-        let service = HostPathCatalogService(changeCount: { count }, readFileURLs: { [file] },
-                                             scheduleAdopt: { outstandingDrag.append($0) }, deliver: { $0() })
+        let service = HostPathCatalogService(
+            changeCount: { count }, readFileURLs: { [file] },
+            scheduleAdopt: { outstandingDrag.append($0) }, deliver: { $0() })
         service.isPointerInsideWindow = { true }
         service.isDragInsideWindow = { true }
         service.push = { published.append($0) }
@@ -569,13 +598,14 @@ final class HostPathCatalogTests: XCTestCase {
         XCTAssertTrue(setup.contains("hostPaths.push = {"), "push must be injected")
         XCTAssertTrue(setup.contains("window.__dshChamberHostPaths"), "push must call the shim entry")
         XCTAssertTrue(setup.contains("self.nativeTokenLiteral"), "push must carry the native token")
-        XCTAssertTrue(setup.contains("MainWindowController.dragGateValue("), "the drag gate must be the shared truth table")
-        XCTAssertTrue(setup.contains("MainWindowController.pointerGateValue("), "the clear gate must be the shared truth table")
+        XCTAssertTrue(
+            setup.contains("MainWindowController.dragGateValue("), "the drag gate must be the shared truth table")
+        XCTAssertTrue(
+            setup.contains("MainWindowController.pointerGateValue("), "the clear gate must be the shared truth table")
         XCTAssertTrue(setup.contains("NSEvent.pressedMouseButtons"), "the drag gate must read the real button state")
         XCTAssertFalse(setup.contains("hostPaths.start()"), "an unshown startup window must not start polling")
         XCTAssertTrue(source.contains("self.hostPaths = hostPaths"), "the controller must retain the service")
     }
-
 
     /// 生产默认执行器（后台队列 + 主线程投递）必须真的把快照发布出来。
     func testTheProductionExecutorsPublishWithoutInjectedScheduling() throws {
@@ -607,15 +637,17 @@ final class HostPathCatalogTests: XCTestCase {
     }
 
     private func payloadPath(_ payload: AnyCodable?) -> String? {
-        guard case let .object(object)? = payload,
-              case let .array(entries)? = object["entries"],
-              case let .object(first)? = entries.first,
-              case let .string(path)? = first["path"] else { return nil }
+        guard case .object(let object)? = payload,
+            case .array(let entries)? = object["entries"],
+            case .object(let first)? = entries.first,
+            case .string(let path)? = first["path"]
+        else { return nil }
         return path
     }
     private func entryCount(_ payload: AnyCodable?) -> Int? {
-        guard case let .object(object)? = payload,
-              case let .array(entries)? = object["entries"] else { return nil }
+        guard case .object(let object)? = payload,
+            case .array(let entries)? = object["entries"]
+        else { return nil }
         return entries.count
     }
 
@@ -628,7 +660,10 @@ final class HostPathCatalogTests: XCTestCase {
         var extracted = ""
         for character in source[start.lowerBound...] {
             extracted.append(character)
-            if character == "{" { depth += 1; opened = true }
+            if character == "{" {
+                depth += 1
+                opened = true
+            }
             if character == "}" {
                 depth -= 1
                 if opened, depth == 0 { return extracted }
@@ -646,7 +681,8 @@ final class HostPathCatalogTests: XCTestCase {
         let service = makeService(changeCount: { boardCount }, readFileURLs: { [file] })
         service.push = { payload in
             guard case .object(let object) = payload,
-                  case .array(let entries)? = object["entries"] else { return }
+                case .array(let entries)? = object["entries"]
+            else { return }
             pushes.append(entries.count)
         }
         XCTAssertFalse(service.isRunning, "no observation before start")
@@ -672,7 +708,8 @@ final class HostPathCatalogTests: XCTestCase {
         let service = makeService(changeCount: { boardCount }, readFileURLs: { [file] })
         service.push = { payload in
             guard case .object(let object) = payload,
-                  case .array(let entries)? = object["entries"] else { return }
+                case .array(let entries)? = object["entries"]
+            else { return }
             pushes.append(entries.count)
         }
         service.setObserving(true)
@@ -691,12 +728,17 @@ final class HostPathCatalogTests: XCTestCase {
     func testResumingObservationWithTheButtonUpDoesNotReadTheBoard() throws {
         var reads = 0
         var pushes: [Int] = []
-        let service = makeService(changeCount: { 7 },
-                                  readFileURLs: { reads += 1; return [] },
-                                  inside: false, pointerInside: true)
+        let service = makeService(
+            changeCount: { 7 },
+            readFileURLs: {
+                reads += 1
+                return []
+            },
+            inside: false, pointerInside: true)
         service.push = { payload in
             guard case .object(let object) = payload,
-                  case .array(let entries)? = object["entries"] else { return }
+                case .array(let entries)? = object["entries"]
+            else { return }
             pushes.append(entries.count)
         }
         service.setObserving(true)
@@ -717,7 +759,8 @@ final class HostPathCatalogTests: XCTestCase {
         let service = makeService(changeCount: { boardCount }, readFileURLs: { [file] })
         service.push = { payload in
             guard case .object(let object) = payload,
-                  case .array(let entries)? = object["entries"] else { return }
+                case .array(let entries)? = object["entries"]
+            else { return }
             pushes.append(entries.count)
         }
         service.setObserving(true)
@@ -738,19 +781,21 @@ final class HostPathCatalogTests: XCTestCase {
         let service = makeService(changeCount: { boardCount }, readFileURLs: { [file] })
         service.push = { payload in
             guard case .object(let object) = payload,
-                  case .array(let entries)? = object["entries"] else { return }
+                case .array(let entries)? = object["entries"]
+            else { return }
             pushes.append(entries.count)
         }
         service.setObserving(true, clearDragSnapshot: false)
         boardCount = 1
         service.poll()
         XCTAssertEqual(pushes.last, 1)
-        service.setObserving(false, clearDragSnapshot: true)   // hidden: clears the snapshot
+        service.setObserving(false, clearDragSnapshot: true)  // hidden: clears the snapshot
         XCTAssertEqual(pushes.last, 0)
         let before = pushes.count
         service.setObserving(true, clearDragSnapshot: false)  // resume: pointer inside + button down
-        XCTAssertEqual(pushes.count, before,
-                       "an unchanged pasteboard must not be adopted on resume")
+        XCTAssertEqual(
+            pushes.count, before,
+            "an unchanged pasteboard must not be adopted on resume")
         boardCount = 2
         service.poll()
         XCTAssertEqual(pushes.last, 1, "a real change is adopted")
@@ -758,28 +803,35 @@ final class HostPathCatalogTests: XCTestCase {
 
     /// 相位到定时器的映射（纯值）：可见=跑两表；遮挡=停两表但保留快照；隐藏=停两表并清快照。
     func testShellPhasePlanMapsOcclusionAndHiddenDifferently() {
-        XCTAssertEqual(ShellPhasePlan.plan(for: .init(visible: true, occluded: false, active: true)),
-                       ShellPhasePlan(observeHostPaths: true, runHangWatchdog: true, clearDragSnapshot: false))
-        XCTAssertEqual(ShellPhasePlan.plan(for: .init(visible: true, occluded: true, active: true)),
-                       ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: false))
-        XCTAssertEqual(ShellPhasePlan.plan(for: .hidden),
-                       ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: true))
+        XCTAssertEqual(
+            ShellPhasePlan.plan(for: .init(visible: true, occluded: false, active: true)),
+            ShellPhasePlan(observeHostPaths: true, runHangWatchdog: true, clearDragSnapshot: false))
+        XCTAssertEqual(
+            ShellPhasePlan.plan(for: .init(visible: true, occluded: true, active: true)),
+            ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: false))
+        XCTAssertEqual(
+            ShellPhasePlan.plan(for: .hidden),
+            ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: true))
     }
 
     /// 失焦只停看门狗。其他应用仍可向可见的窗口拖入文件。
     func testApplicationActivationOnlyChangesTheHangWatchdogPlan() {
         let foreground = ShellVisibilityFacts(visible: true, occluded: false, active: false)
         let foregroundActive = ShellVisibilityFacts(visible: true, occluded: false, active: true)
-        XCTAssertEqual(ShellPhasePlan.plan(for: foregroundActive),
-                       ShellPhasePlan(observeHostPaths: true, runHangWatchdog: true, clearDragSnapshot: false))
-        XCTAssertEqual(ShellPhasePlan.plan(for: foreground),
-                       ShellPhasePlan(observeHostPaths: true, runHangWatchdog: false, clearDragSnapshot: false))
-        XCTAssertEqual(ShellPhasePlan.plan(for: .init(visible: true, occluded: true, active: true)),
-                       ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: false),
-                       "遮挡仍是相位暂停（active 不参与）")
-        XCTAssertEqual(ShellPhasePlan.plan(for: .init(visible: false, occluded: false, active: true)),
-                       ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: true),
-                       "隐藏只看 visible；应用激活不改变清快照决策")
+        XCTAssertEqual(
+            ShellPhasePlan.plan(for: foregroundActive),
+            ShellPhasePlan(observeHostPaths: true, runHangWatchdog: true, clearDragSnapshot: false))
+        XCTAssertEqual(
+            ShellPhasePlan.plan(for: foreground),
+            ShellPhasePlan(observeHostPaths: true, runHangWatchdog: false, clearDragSnapshot: false))
+        XCTAssertEqual(
+            ShellPhasePlan.plan(for: .init(visible: true, occluded: true, active: true)),
+            ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: false),
+            "遮挡仍是相位暂停（active 不参与）")
+        XCTAssertEqual(
+            ShellPhasePlan.plan(for: .init(visible: false, occluded: false, active: true)),
+            ShellPhasePlan(observeHostPaths: false, runHangWatchdog: false, clearDragSnapshot: true),
+            "隐藏只看 visible；应用激活不改变清快照决策")
     }
 
     /// 壳可见性事实的纯变换真值表：visible 三项任一不在屏即 false；occluded 只在
@@ -813,20 +865,24 @@ final class HostPathCatalogTests: XCTestCase {
             XCTAssertFalse(facts.foregroundAllowed)
         }
         // 无窗口/显式隐藏的 .hidden 不得谎报应用激活（orderOut 前读实时事实即 bug）。
-        XCTAssertEqual(ShellVisibilityFacts.hidden,
-                       ShellVisibilityFacts(visible: false, occluded: false, active: false))
+        XCTAssertEqual(
+            ShellVisibilityFacts.hidden,
+            ShellVisibilityFacts(visible: false, occluded: false, active: false))
     }
 
     /// 页面派发脚本：detail 三键（visible/occluded/active）与 renderer
     /// ShellVisibilityDetail 同形状（active 是 additive 字段——旧页忽略未知键）。
     func testShellVisibilityScriptCarriesTheActiveFact() {
-        let eventPrefix = "window.dispatchEvent(new CustomEvent('"
+        let eventPrefix =
+            "window.dispatchEvent(new CustomEvent('"
             + MainWindowController.shellVisibilityEventName + "', "
         let onScreen = ShellVisibilityFacts(visible: true, occluded: false, active: true)
-        XCTAssertTrue(MainWindowController.shellVisibilityScript(onScreen).contains(
-            eventPrefix + "{detail: {visible: true, occluded: false, active: true}}))"))
-        XCTAssertTrue(MainWindowController.shellVisibilityScript(.hidden).contains(
-            eventPrefix + "{detail: {visible: false, occluded: false, active: false}}))"))
+        XCTAssertTrue(
+            MainWindowController.shellVisibilityScript(onScreen).contains(
+                eventPrefix + "{detail: {visible: true, occluded: false, active: true}}))"))
+        XCTAssertTrue(
+            MainWindowController.shellVisibilityScript(.hidden).contains(
+                eventPrefix + "{detail: {visible: false, occluded: false, active: false}}))"))
     }
 
     /// 分域纯计划真值：first / 同值 / active-only / visible 或 occluded 变化 / force 同值。
@@ -836,28 +892,36 @@ final class HostPathCatalogTests: XCTestCase {
         let occluded = ShellVisibilityFacts(visible: true, occluded: true, active: true)
         let hidden = ShellVisibilityFacts(visible: false, occluded: false, active: true)
 
-        XCTAssertEqual(ShellVisibilityDispatchPlan.plan(previous: nil, next: foreground),
-                       ShellVisibilityDispatchPlan(changed: true, phaseChanged: true),
-                       "首次派发：事实与相位都算变化")
-        XCTAssertEqual(ShellVisibilityDispatchPlan.plan(previous: foreground, next: foreground),
-                       ShellVisibilityDispatchPlan(changed: false, phaseChanged: false),
-                       "同值：不派发")
-        XCTAssertEqual(ShellVisibilityDispatchPlan.plan(previous: foreground, next: attentionOnly),
-                       ShellVisibilityDispatchPlan(changed: true, phaseChanged: false),
-                       "active-only（Cmd+Tab）：派发页面事件，但不重跑相位钩子")
-        XCTAssertEqual(ShellVisibilityDispatchPlan.plan(previous: foreground, next: hidden),
-                       ShellVisibilityDispatchPlan(changed: true, phaseChanged: true),
-                       "visible 变化：相位变化")
-        XCTAssertEqual(ShellVisibilityDispatchPlan.plan(previous: foreground, next: occluded),
-                       ShellVisibilityDispatchPlan(changed: true, phaseChanged: true),
-                       "occluded 变化：相位变化")
-        XCTAssertEqual(ShellVisibilityDispatchPlan.plan(previous: foreground, next: foreground,
-                                                        force: true),
-                       ShellVisibilityDispatchPlan(changed: true, phaseChanged: false),
-                       "force 同值：只穿透事实去重、重放 JS，同相位不重跑钩子")
-        XCTAssertEqual(ShellVisibilityDispatchPlan.plan(previous: nil, next: foreground, force: true),
-                       ShellVisibilityDispatchPlan(changed: true, phaseChanged: true),
-                       "首次 force 仍算相位变化")
+        XCTAssertEqual(
+            ShellVisibilityDispatchPlan.plan(previous: nil, next: foreground),
+            ShellVisibilityDispatchPlan(changed: true, phaseChanged: true),
+            "首次派发：事实与相位都算变化")
+        XCTAssertEqual(
+            ShellVisibilityDispatchPlan.plan(previous: foreground, next: foreground),
+            ShellVisibilityDispatchPlan(changed: false, phaseChanged: false),
+            "同值：不派发")
+        XCTAssertEqual(
+            ShellVisibilityDispatchPlan.plan(previous: foreground, next: attentionOnly),
+            ShellVisibilityDispatchPlan(changed: true, phaseChanged: false),
+            "active-only（Cmd+Tab）：派发页面事件，但不重跑相位钩子")
+        XCTAssertEqual(
+            ShellVisibilityDispatchPlan.plan(previous: foreground, next: hidden),
+            ShellVisibilityDispatchPlan(changed: true, phaseChanged: true),
+            "visible 变化：相位变化")
+        XCTAssertEqual(
+            ShellVisibilityDispatchPlan.plan(previous: foreground, next: occluded),
+            ShellVisibilityDispatchPlan(changed: true, phaseChanged: true),
+            "occluded 变化：相位变化")
+        XCTAssertEqual(
+            ShellVisibilityDispatchPlan.plan(
+                previous: foreground, next: foreground,
+                force: true),
+            ShellVisibilityDispatchPlan(changed: true, phaseChanged: false),
+            "force 同值：只穿透事实去重、重放 JS，同相位不重跑钩子")
+        XCTAssertEqual(
+            ShellVisibilityDispatchPlan.plan(previous: nil, next: foreground, force: true),
+            ShellVisibilityDispatchPlan(changed: true, phaseChanged: true),
+            "首次 force 仍算相位变化")
     }
 
     /// 回形针快照是跨相位语义：停表只清 drag 快照，picked 不受影响。
@@ -867,7 +931,8 @@ final class HostPathCatalogTests: XCTestCase {
         let service = makeService()
         service.push = { payload in
             guard case .object(let object) = payload,
-                  case .array(let entries)? = object["entries"] else { return }
+                case .array(let entries)? = object["entries"]
+            else { return }
             pushes.append(entries.count)
         }
         service.setObserving(true)
@@ -889,20 +954,25 @@ final class HostPathCatalogTests: XCTestCase {
         guard let dispatchBody = functionBody(of: "private func dispatchShellVisibility(", in: source) else {
             return XCTFail("dispatchShellVisibility not found")
         }
-        XCTAssertTrue(dispatchBody.contains("applyPhaseTimers(facts)"),
-                      "the single visibility exit must drive the phase timer funnel")
-        XCTAssertTrue(source.contains("hostPaths?.setObserving(plan.observeHostPaths, clearDragSnapshot: plan.clearDragSnapshot)"),
-                      "the funnel must gate the host-path board poll")
+        XCTAssertTrue(
+            dispatchBody.contains("applyPhaseTimers(facts)"),
+            "the single visibility exit must drive the phase timer funnel")
+        XCTAssertTrue(
+            source.contains(
+                "hostPaths?.setObserving(plan.observeHostPaths, clearDragSnapshot: plan.clearDragSnapshot)"),
+            "the funnel must gate the host-path board poll")
         guard let funnelBody = functionBody(of: "private func applyPhaseTimers(", in: source) else {
             return XCTFail("applyPhaseTimers not found")
         }
         XCTAssertTrue(funnelBody.contains("phaseRecheckTimer?.invalidate()"))
         XCTAssertTrue(funnelBody.contains("phaseRecheckTimer = plan.recheck.start"))
         XCTAssertTrue(funnelBody.contains("self.phaseRecheckTimer === timer"))
-        let afterPhaseBlock = "\n            applyPhaseTimers(facts)\n        }\n"
+        let afterPhaseBlock =
+            "\n            applyPhaseTimers(facts)\n        }\n"
             + "        updateHangWatchdog(running: ShellPhasePlan.plan(for: facts).runHangWatchdog)\n"
-        XCTAssertTrue(dispatchBody.contains(afterPhaseBlock),
-                      "an active edge must reach the watchdog even if the visible phase is unchanged")
+        XCTAssertTrue(
+            dispatchBody.contains(afterPhaseBlock),
+            "an active edge must reach the watchdog even if the visible phase is unchanged")
         guard let watchdogBody = functionBody(of: "private func updateHangWatchdog(", in: source) else {
             return XCTFail("updateHangWatchdog not found")
         }
@@ -930,11 +1000,15 @@ final class HostPathCatalogTests: XCTestCase {
     func testRetiringADocumentInvalidatesCallbacksAndProvisionalStartupIsNotAReturn() {
         var time = 0.0
         var retries: [() -> Void] = []
-        let delivery = ShellVisibilityDelivery(uptime: { time },
+        let delivery = ShellVisibilityDelivery(
+            uptime: { time },
             slowReturn: { _, _, _ in XCTFail("Unready or retired document") },
             schedule: { _, retry in retries.append(retry) })
         let visible = ShellVisibilityFacts(visible: true, occluded: false, active: true)
-        let ok: ShellVisibilityDelivery.Send = { _, reply in time += 1; reply(nil, 1) }
+        let ok: ShellVisibilityDelivery.Send = { _, reply in
+            time += 1
+            reply(nil, 1)
+        }
         delivery.publish(.hidden, force: false, send: ok)
         delivery.publish(visible, force: false, documentReady: false, send: ok)
         delivery.publish(.hidden, force: false, send: ok)
@@ -960,11 +1034,17 @@ final class HostPathCatalogTests: XCTestCase {
             schedule: { _, retry in retries.append(retry) })
         let active = ShellVisibilityFacts(visible: true, occluded: false, active: true)
         let inactive = ShellVisibilityFacts(visible: true, occluded: false, active: false)
-        let delayed: ShellVisibilityDelivery.Send = { _, reply in time += 0.5; reply(nil, 25) }
+        let delayed: ShellVisibilityDelivery.Send = { _, reply in
+            time += 0.5
+            reply(nil, 25)
+        }
         delivery.publish(active, force: false, send: delayed)
         delivery.publish(active, force: true, send: delayed)
         delivery.publish(inactive, force: false, send: delayed)
-        delivery.publish(active, force: false) { _, reply in time += 0.125; reply(nil, 25) }
+        delivery.publish(active, force: false) { _, reply in
+            time += 0.125
+            reply(nil, 25)
+        }
         delivery.publish(.hidden, force: false, send: delayed)
         var obsolete: ((Error?, Int?) -> Void)?
         delivery.publish(active, force: false) { _, reply in obsolete = reply }
@@ -1042,45 +1122,63 @@ final class HostPathCatalogTests: XCTestCase {
         guard let dispatchBody = functionBody(of: "private func dispatchShellVisibility(", in: source) else {
             return XCTFail("dispatchShellVisibility not found")
         }
-        XCTAssertTrue(dispatchBody.contains("ShellVisibilityDispatchPlan.plan(previous: lastShellVisibilityFacts"),
-                      "the split must be the pure plan, not ad-hoc boolean logic")
-        XCTAssertTrue(dispatchBody.contains("guard plan.changed else { return }"),
-                      "the fact-level dedupe guard stays")
-        XCTAssertTrue(dispatchBody.contains("if plan.phaseChanged {"),
-                      "keep-awake and drag polling follow the visible phase")
-        XCTAssertTrue(dispatchBody.contains("pushHostFacts([\"focused\": focused])"),
-                      "every fact change must push the derived focused fact")
-        XCTAssertTrue(dispatchBody.contains("visible=\\(facts.visible) occluded=\\(facts.occluded)"),
-                      "the log line must carry visible/occluded")
-        XCTAssertTrue(dispatchBody.contains("active=\\(facts.active) key=\\(windowKey) focused=\\(focused)"),
-                      "the log line must carry active/key/focused (P6 fact-level evidence)")
-        XCTAssertTrue(dispatchBody.contains("webView.evaluateJavaScript(Self.shellVisibilityScript(facts))"),
-                      "the page event must fire for attention-only changes too")
-        XCTAssertTrue(source.contains("selector: #selector(appDidResignActive(_:))"),
-                      "application deactivation must still push an explicit focused:false")
-        XCTAssertTrue(source.contains("static func focusedFact(isKeyWindow: Bool, foregroundAllowed: Bool,"),
-                      "focused derivation must stay a pure, directly testable helper")
-        XCTAssertTrue(source.contains("appIsActive: Bool) -> Bool"),
-                      "focused derivation must include the app-activation dimension")
-        XCTAssertTrue(dispatchBody.contains("appIsActive: facts.active"),
-                      "the dispatch must feed the dispatched activation fact into the derivation")
-        XCTAssertTrue(dispatchBody.contains("key=\\(windowKey) focused=\\(focused)"),
-                      "the log line must carry the raw window key next to the derived focused")
+        XCTAssertTrue(
+            dispatchBody.joiningSwiftLines.contains(
+                "ShellVisibilityDispatchPlan.plan(previous: lastShellVisibilityFacts"),
+            "the split must be the pure plan, not ad-hoc boolean logic")
+        XCTAssertTrue(
+            dispatchBody.contains("guard plan.changed else { return }"),
+            "the fact-level dedupe guard stays")
+        XCTAssertTrue(
+            dispatchBody.contains("if plan.phaseChanged {"),
+            "keep-awake and drag polling follow the visible phase")
+        XCTAssertTrue(
+            dispatchBody.contains("pushHostFacts([\"focused\": focused])"),
+            "every fact change must push the derived focused fact")
+        XCTAssertTrue(
+            dispatchBody.contains("visible=\\(facts.visible) occluded=\\(facts.occluded)"),
+            "the log line must carry visible/occluded")
+        XCTAssertTrue(
+            dispatchBody.contains("active=\\(facts.active) key=\\(windowKey) focused=\\(focused)"),
+            "the log line must carry active/key/focused (P6 fact-level evidence)")
+        XCTAssertTrue(
+            dispatchBody.contains("webView.evaluateJavaScript(Self.shellVisibilityScript(facts))"),
+            "the page event must fire for attention-only changes too")
+        XCTAssertTrue(
+            source.contains("selector: #selector(appDidResignActive(_:))"),
+            "application deactivation must still push an explicit focused:false")
+        XCTAssertTrue(
+            source.joiningSwiftLines.contains("static func focusedFact(isKeyWindow: Bool, foregroundAllowed: Bool,"),
+            "focused derivation must stay a pure, directly testable helper")
+        XCTAssertTrue(
+            source.joiningSwiftLines.contains("appIsActive: Bool) -> Bool"),
+            "focused derivation must include the app-activation dimension")
+        XCTAssertTrue(
+            dispatchBody.contains("appIsActive: facts.active"),
+            "the dispatch must feed the dispatched activation fact into the derivation")
+        XCTAssertTrue(
+            dispatchBody.contains("key=\\(windowKey) focused=\\(focused)"),
+            "the log line must carry the raw window key next to the derived focused")
         guard let resetBody = functionBody(of: "func resetHostFactsBookkeeping(", in: source) else {
             return XCTFail("resetHostFactsBookkeeping not found")
         }
-        XCTAssertTrue(resetBody.contains("foregroundAllowed: facts.foregroundAllowed"),
-                      "the sidecar-restart snapshot must pass the live foreground phase explicitly")
-        XCTAssertTrue(resetBody.contains("appIsActive: facts.active"),
-                      "the sidecar-restart snapshot must pass the live activation fact explicitly")
-        XCTAssertTrue(resetBody.contains("let facts = currentShellVisibilityFacts()"),
-                      "the snapshot must read the live facts first, never a stale cache")
+        XCTAssertTrue(
+            resetBody.contains("foregroundAllowed: facts.foregroundAllowed"),
+            "the sidecar-restart snapshot must pass the live foreground phase explicitly")
+        XCTAssertTrue(
+            resetBody.contains("appIsActive: facts.active"),
+            "the sidecar-restart snapshot must pass the live activation fact explicitly")
+        XCTAssertTrue(
+            resetBody.contains("let facts = currentShellVisibilityFacts()"),
+            "the snapshot must read the live facts first, never a stale cache")
         guard let resignBody = functionBody(of: "private func appDidResignActive(", in: source) else {
             return XCTFail("appDidResignActive not found")
         }
-        XCTAssertTrue(resignBody.contains("pushShellVisibility()"),
-                      "deactivation must re-dispatch the live visibility facts")
-        XCTAssertTrue(resignBody.contains("pushHostFacts([\"focused\": false])"),
-                      "deactivation must keep the explicit focused:false fallback")
+        XCTAssertTrue(
+            resignBody.contains("pushShellVisibility()"),
+            "deactivation must re-dispatch the live visibility facts")
+        XCTAssertTrue(
+            resignBody.contains("pushHostFacts([\"focused\": false])"),
+            "deactivation must keep the explicit focused:false fallback")
     }
 }

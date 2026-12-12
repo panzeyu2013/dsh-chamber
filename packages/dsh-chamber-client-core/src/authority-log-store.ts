@@ -35,9 +35,7 @@ export function authorityLogStorage(): AuthorityLogStorage | undefined {
   try {
     const storage = (globalThis as { localStorage?: AuthorityLogStorage }).localStorage
     if (storage === undefined) return undefined
-    return typeof storage.getItem === 'function' && typeof storage.setItem === 'function'
-      ? storage
-      : undefined
+    return typeof storage.getItem === 'function' && typeof storage.setItem === 'function' ? storage : undefined
   } catch {
     return undefined
   }
@@ -65,7 +63,10 @@ let cachedAuthorityLogRaw: string | undefined
 let cachedAuthorityLogTable: Record<string, AuthorityLogEntry[]> = {}
 
 /** Publish a parse result for `raw` (the text that is, or just became, storage's). */
-function rememberAuthorityLog(raw: string, table: Record<string, AuthorityLogEntry[]>): Record<string, AuthorityLogEntry[]> {
+function rememberAuthorityLog(
+  raw: string,
+  table: Record<string, AuthorityLogEntry[]>,
+): Record<string, AuthorityLogEntry[]> {
   cachedAuthorityLogRaw = raw
   cachedAuthorityLogTable = table
   return table
@@ -76,9 +77,7 @@ function rememberAuthorityLog(raw: string, table: Record<string, AuthorityLogEnt
  * returned table is the shared parse cache — callers must read it, never mutate it
  * (appendAuthorityLog builds a fresh table instead).
  */
-export function loadAuthorityLog(
-  storage: AuthorityLogStorage,
-): Record<string, AuthorityLogEntry[]> {
+export function loadAuthorityLog(storage: AuthorityLogStorage): Record<string, AuthorityLogEntry[]> {
   let raw: string | null
   try {
     raw = storage.getItem(AUTHORITY_LOG_KEY)
@@ -143,11 +142,7 @@ function boundSources(table: Record<string, AuthorityLogEntry[]>): Record<string
 }
 
 /** Append one act; callers must append each produced act exactly once. */
-export function appendAuthorityLog(
-  storage: AuthorityLogStorage,
-  sourceId: string,
-  entry: AuthorityLogEntry,
-): void {
+export function appendAuthorityLog(storage: AuthorityLogStorage, sourceId: string, entry: AuthorityLogEntry): void {
   try {
     // The loaded table (cached or fresh) is never mutated: the next table replaces
     // this source's array on a shallow copy.

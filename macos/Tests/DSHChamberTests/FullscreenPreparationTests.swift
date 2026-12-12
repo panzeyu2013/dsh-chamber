@@ -8,6 +8,7 @@
 //  "fullscreen-timeout"（页面 UpdateSection 逐字比较）与「无窗 = 无需准备」。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class FullscreenPreparationTests: XCTestCase {
@@ -22,8 +23,9 @@ final class FullscreenPreparationTests: XCTestCase {
     /// 通用拒绝文案。
     func testTimeoutErrorCodeIsTheStableLiteral() {
         XCTAssertEqual(FullscreenPreparation.timeoutErrorCode, "fullscreen-timeout")
-        XCTAssertEqual(FullscreenPreparation.timeout, 5.0, accuracy: 0.0001,
-                       "稳定码只在 5s 上限超时时使用（映射在 prepareForInstall 的 .timedOut 分支）")
+        XCTAssertEqual(
+            FullscreenPreparation.timeout, 5.0, accuracy: 0.0001,
+            "稳定码只在 5s 上限超时时使用（映射在 prepareForInstall 的 .timedOut 分支）")
     }
 
     /// 全屏判据：无窗 / 非全屏 → 不准备；全屏 → 准备。判据单源 =
@@ -39,9 +41,10 @@ final class FullscreenPreparationTests: XCTestCase {
             [.fullScreen], [.titled, .resizable, .fullScreen],
         ]
         for mask in masks {
-            XCTAssertEqual(FullscreenPreparation.needsFullScreenExit(mask),
-                           ShellWindowFullscreenMark.isFullscreen(mask),
-                           "全屏判据必须与 ShellWindowFullscreenMark 同源（不复制 styleMask 判定）")
+            XCTAssertEqual(
+                FullscreenPreparation.needsFullScreenExit(mask),
+                ShellWindowFullscreenMark.isFullscreen(mask),
+                "全屏判据必须与 ShellWindowFullscreenMark 同源（不复制 styleMask 判定）")
         }
     }
 

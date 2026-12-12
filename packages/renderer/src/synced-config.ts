@@ -146,46 +146,56 @@ export function installSyncedConfigSupply(
     if (values === undefined) supply.values.delete(id)
     else supply.values.set(id, values)
   }
-  ctx.on?.('internal/config', (fiber: any, next: () => unknown) => {
-    // Reflection of a hostile fiber shape must never break another entry's config.
-    let entry: any
-    let parentEntry: any
-    let runtimeConfig: any
-    try {
-      entry = fiber?.entry
-      parentEntry = fiber?.parent?.fiber?.entry
-      runtimeConfig = fiber?.runtime?.Config
-    } catch {
-      return next()
-    }
-    // As the loader's own listener: skip non-entry fibers and CHILD plugins (a child
-    // inherits its parent's entry), keep their explicit config; only an entry ROOT
-    // (parent belongs to another/no entry) receives the synced activation.
-    if (entry === undefined || parentEntry === entry) return next()
-    let name: unknown
-    try { name = entry?.options?.name } catch { return next() }
-    if (typeof name !== 'string' || !supply.extraRowIds.has(name)) return next()
-    // Upstream entries.ts parity: a Client face that declares its own Config schema keeps
-    // Cordis's ordinary configuration when the Host sent no synced values, and throws when
-    // it did (a face cannot have both schemas).
-    if (runtimeConfig !== undefined) {
-      const values = supply.values.get(name)
-      const empty = values === undefined || Object.keys(values).length === 0
-      if (empty) return next()
-      throw new Error(`client-modules: the Client face of ${name} exports a Config schema; synced configuration requires the Host schema alone`)
-    }
-    // Every no-schema extra row gets an activation even without wire values (upstream
-    // entries.ts applyConfig treats an absent row config as {}); fields read undefined.
-    let synced = entries.get(name)
-    if (synced === undefined) {
-      synced = new SyncedConfigEntry((supply.values.get(name) ?? {}) as HostValues)
-      entries.set(name, synced)
-    }
-    if (synced.config !== undefined) return synced.config
-    const activation = synced.activate()
-    fiber.ctx?.effect?.(() => () => synced.release(activation), 'chamber: synced configuration activation')
-    return activation
-  }, { global: true, prepend: true })
+  ctx.on?.(
+    'internal/config',
+    (fiber: any, next: () => unknown) => {
+      // Reflection of a hostile fiber shape must never break another entry's config.
+      let entry: any
+      let parentEntry: any
+      let runtimeConfig: any
+      try {
+        entry = fiber?.entry
+        parentEntry = fiber?.parent?.fiber?.entry
+        runtimeConfig = fiber?.runtime?.Config
+      } catch {
+        return next()
+      }
+      // As the loader's own listener: skip non-entry fibers and CHILD plugins (a child
+      // inherits its parent's entry), keep their explicit config; only an entry ROOT
+      // (parent belongs to another/no entry) receives the synced activation.
+      if (entry === undefined || parentEntry === entry) return next()
+      let name: unknown
+      try {
+        name = entry?.options?.name
+      } catch {
+        return next()
+      }
+      if (typeof name !== 'string' || !supply.extraRowIds.has(name)) return next()
+      // Upstream entries.ts parity: a Client face that declares its own Config schema keeps
+      // Cordis's ordinary configuration when the Host sent no synced values, and throws when
+      // it did (a face cannot have both schemas).
+      if (runtimeConfig !== undefined) {
+        const values = supply.values.get(name)
+        const empty = values === undefined || Object.keys(values).length === 0
+        if (empty) return next()
+        throw new Error(
+          `client-modules: the Client face of ${name} exports a Config schema; synced configuration requires the Host schema alone`,
+        )
+      }
+      // Every no-schema extra row gets an activation even without wire values (upstream
+      // entries.ts applyConfig treats an absent row config as {}); fields read undefined.
+      let synced = entries.get(name)
+      if (synced === undefined) {
+        synced = new SyncedConfigEntry((supply.values.get(name) ?? {}) as HostValues)
+        entries.set(name, synced)
+      }
+      if (synced.config !== undefined) return synced.config
+      const activation = synced.activate()
+      fiber.ctx?.effect?.(() => () => synced.release(activation), 'chamber: synced configuration activation')
+      return activation
+    },
+    { global: true, prepend: true },
+  )
   return {
     register(id, values) {
       supply.extraRowIds.add(id)

@@ -142,8 +142,7 @@ export function hadSchedulingGap(from: number, to: number, now: number = Date.no
   // Non-DOM drivers can supply visibility without a dated installation edge.
   if (!state.visible && parkedAt === null && (state.lastTickAt === null || to >= state.lastTickAt)) return true
   const requestedAt = state.frameRequestedAt
-  if (requestedAt !== null && now - requestedAt >= PAGE_SCHEDULE_GAP_MS
-    && requestedAt < to && now > from) return true
+  if (requestedAt !== null && now - requestedAt >= PAGE_SCHEDULE_GAP_MS && requestedAt < to && now > from) return true
   const gap = state.lastGap
   if (gap !== null && overlaps(gap, from, to)) return true
   if (state.lastTickAt !== null) {
@@ -167,8 +166,10 @@ export function observePageScheduling(startedAt: number = Date.now()): {
   return {
     hadGap: (endedAt = Date.now()) => {
       const end = disposedAt === undefined ? endedAt : Math.min(endedAt, disposedAt)
-      return gaps.some(gap => overlaps(gap, startedAt, end))
-        || (disposedAt === undefined && hadSchedulingGap(startedAt, end))
+      return (
+        gaps.some(gap => overlaps(gap, startedAt, end)) ||
+        (disposedAt === undefined && hadSchedulingGap(startedAt, end))
+      )
     },
     dispose: () => {
       if (!observations.delete(gaps)) return
@@ -228,7 +229,10 @@ export function startPageScheduleProbe(shellVisibility?: {
   // unscheduled window as a real source failure). The focus/blur listeners below keep it
   // current afterwards — no per-frame read needed.
   if (typeof doc?.hasFocus === 'function') noteFocus(doc.hasFocus())
-  const windowLike = globalThis as { addEventListener?: (t: string, l: () => void) => void, removeEventListener?: (t: string, l: () => void) => void }
+  const windowLike = globalThis as {
+    addEventListener?: (t: string, l: () => void) => void
+    removeEventListener?: (t: string, l: () => void) => void
+  }
   const visible = (): boolean => state.visible && (shellVisibility?.current() ?? true)
   if (!visible()) state.parkedAt = Date.now()
   const schedule = (): void => {
@@ -277,7 +281,9 @@ export function startPageScheduleProbe(shellVisibility?: {
     finishFrame(Date.now())
     global.cancelAnimationFrame?.(handle)
   }
-  stopDemandFrame = () => { if (frame?.mode === 'on-demand') cancelFrame() }
+  stopDemandFrame = () => {
+    if (frame?.mode === 'on-demand') cancelFrame()
+  }
   const cancelTick = (): void => {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
@@ -302,8 +308,12 @@ export function startPageScheduleProbe(shellVisibility?: {
       cancelTick()
     }
   }
-  const onFocus = (): void => { noteFocus(true) }
-  const onBlur = (): void => { noteFocus(false) }
+  const onFocus = (): void => {
+    noteFocus(true)
+  }
+  const onBlur = (): void => {
+    noteFocus(false)
+  }
   doc?.addEventListener?.('visibilitychange', onVisibility)
   windowLike.addEventListener?.('focus', onFocus)
   windowLike.addEventListener?.('blur', onBlur)

@@ -3,11 +3,7 @@
  * The manager holds one instance; invalidate() is the disk half of
  * invalidateDiskCache().
  */
-import {
-  createCoalescedRefresher,
-  runtimeDiskSummaryAsync,
-  type RuntimeDiskSummary,
-} from '@dsh-chamber/dsh-runtime'
+import { createCoalescedRefresher, runtimeDiskSummaryAsync, type RuntimeDiskSummary } from '@dsh-chamber/dsh-runtime'
 import { sanitizeRouteError } from './sanitize-route-error.ts'
 
 export interface RuntimeDiskProjection {
@@ -45,7 +41,7 @@ export function createRuntimeDiskProjection(deps: { baseDir: string; dshHome: st
       }
       // Ordinary UI polls share a pass. A write gate or a newly invalidated
       // generation asks for a fresh pass if it encounters an older one in flight.
-      return { ...await refresh({ rerunOnJoin: force || readingGeneration !== generation }) }
+      return { ...(await refresh({ rerunOnJoin: force || readingGeneration !== generation })) }
     },
     invalidate() {
       generation += 1

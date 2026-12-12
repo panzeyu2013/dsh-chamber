@@ -7,10 +7,19 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { nextUpdatedOrder, type ArchivedFilter, type SessionGroupBy, type SessionOrderBy } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import {
+  nextUpdatedOrder,
+  type ArchivedFilter,
+  type SessionGroupBy,
+  type SessionOrderBy,
+} from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import {
-  clearSourceBookkeeping, flushScheduledActivityWrites, getViewPrefs, peekScheduledActivityWrites, scheduleUpdatedOrderWrite,
+  clearSourceBookkeeping,
+  flushScheduledActivityWrites,
+  getViewPrefs,
+  peekScheduledActivityWrites,
+  scheduleUpdatedOrderWrite,
   updateViewPrefs,
 } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
@@ -38,7 +47,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
 
   const setWorkspaceFold = (serverId: string, workspaceId: string, collapsed: boolean): void => {
     const key = `${serverId}/${workspaceId}`
-    updateViewPrefs((prev) => {
+    updateViewPrefs(prev => {
       if ((prev.folded[key] === true) === collapsed) return prev
       const folded = { ...prev.folded }
       if (collapsed) folded[key] = true
@@ -53,7 +62,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
   // workspace as it was. Expanding the LAST folded source deletes the field
   // entirely — no permanent empty-object key in the persisted prefs.
   const toggleSourceFold = (serverId: string): void => {
-    updateViewPrefs((prev) => {
+    updateViewPrefs(prev => {
       const sourceFolded = { ...prev.sourceFolded }
       if (sourceFolded[serverId] === true) {
         delete sourceFolded[serverId]
@@ -130,9 +139,8 @@ export function useSidebarProjection(chamberInstanceId?: string) {
       for (const [key, override] of Object.entries(prev)) {
         const slash = key.indexOf('/')
         const server = serversById.get(key.slice(0, slash))
-        const workspace = server === undefined
-          ? undefined
-          : server.workspaces.find(candidate => candidate.id === key.slice(slash + 1))
+        const workspace =
+          server === undefined ? undefined : server.workspaces.find(candidate => candidate.id === key.slice(slash + 1))
         // 账号序 = 源的完整成员序（放置前的 allSessionIds）：派生 checkout 行与源行共用
         // 同一个账号序，checkout 行内拖拽写回的也是这一份（源行按子序列渲染）。
         const wireIds = workspace === undefined ? undefined : sessionFullOrder(workspace)
@@ -155,10 +163,12 @@ export function useSidebarProjection(chamberInstanceId?: string) {
       const next: Record<string, string[]> = {}
       for (const [sourceId, override] of Object.entries(prev)) {
         const server = serversById.get(sourceId)
-        const wireIds = server === undefined
-          ? undefined
-          : server.workspaces.filter(workspace => workspace.ungrouped !== true && workspace.synthetic !== true)
-            .map(workspace => workspace.id)
+        const wireIds =
+          server === undefined
+            ? undefined
+            : server.workspaces
+                .filter(workspace => workspace.ungrouped !== true && workspace.synthetic !== true)
+                .map(workspace => workspace.id)
         if (!keepOrderOverride(wireIds, override)) {
           changed = true
           continue
@@ -211,10 +221,11 @@ export function useSidebarProjection(chamberInstanceId?: string) {
         const mergedTs = { ...next.updatedAt, ...carried }
         const priorOrder = pendingIntent.updatedOrder[accountKey] ?? current.updatedOrder?.[accountKey] ?? []
         const priorTsForCompare = pendingIntent.sessionUpdatedAtByAccount[accountKey] ?? priorTs
-        const tsEqual = Object.keys(mergedTs).length === Object.keys(priorTsForCompare).length
-          && Object.entries(mergedTs).every(([id, ts]) => priorTsForCompare[id] === ts)
-        const orderEqual = next.order.length === priorOrder.length
-          && next.order.every((id, index) => priorOrder[index] === id)
+        const tsEqual =
+          Object.keys(mergedTs).length === Object.keys(priorTsForCompare).length &&
+          Object.entries(mergedTs).every(([id, ts]) => priorTsForCompare[id] === ts)
+        const orderEqual =
+          next.order.length === priorOrder.length && next.order.every((id, index) => priorOrder[index] === id)
         if (tsEqual && orderEqual) return undefined
         return { order: next.order, timestamps: mergedTs }
       }
@@ -275,7 +286,17 @@ export function useSidebarProjection(chamberInstanceId?: string) {
     }
   }, [servers, viewPrefs, painted, isHidden])
   return {
-    servers, viewPrefs, painted, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
-    sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
+    servers,
+    viewPrefs,
+    painted,
+    setWorkspaceFold,
+    toggleSourceFold,
+    setOrderBy,
+    setGroupBy,
+    setArchivedFilter,
+    sessionOrderOverride,
+    setSessionOrderOverride,
+    workspaceOrderOverride,
+    setWorkspaceOrderOverride,
   }
 }

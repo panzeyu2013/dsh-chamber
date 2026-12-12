@@ -65,8 +65,10 @@ public struct RendererRecoveryPolicy: Equatable {
     /// 主窗若在延迟重载执行前开始导航，会取消排程并退还该次计数；
     /// 已执行的重载仍占滚动窗口预算。
     public func decide(now: Double, attempts: inout [Double]) -> Decision {
-        switch RollingWindowLimiter.decide(window: window, limit: maxReloads,
-                                           now: now, events: &attempts) {
+        switch RollingWindowLimiter.decide(
+            window: window, limit: maxReloads,
+            now: now, events: &attempts)
+        {
         case .allow(let count):
             return .reload(after: delay, attempt: count)
         case .deny:
@@ -98,10 +100,11 @@ public enum RendererCrashAttribution {
         guard let secondsSinceLoad, secondsSinceLoad >= 0 else {
             return "本次加载窗口内尚无完成的加载，第 \(ordinal) 次崩溃"
         }
-        let where_ = secondsSinceLoad < bootWindowSeconds
+        let loadPhase =
+            secondsSinceLoad < bootWindowSeconds
             ? "boot 窗口内（< \(Int(bootWindowSeconds))s）"
             : "加载已稳定 \(Int(secondsSinceLoad))s"
-        return String(format: "距上次加载完成 %.2fs（%@），本次加载窗口内第 %d 次崩溃", secondsSinceLoad, where_, ordinal)
+        return String(format: "距上次加载完成 %.2fs（%@），本次加载窗口内第 %d 次崩溃", secondsSinceLoad, loadPhase, ordinal)
     }
 }
 

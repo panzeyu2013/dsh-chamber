@@ -99,7 +99,8 @@ export const zh = {
   generalNotificationsTestSent: '测试通知已发送',
   generalNotificationsTestFailed: '测试通知发送失败',
   generalNotificationsTestReason: '原因：',
-  generalNotificationsPermissionHint: '若通知权限被拒绝，macOS 不会再弹出授权框：请在「系统设置 → 通知」中找到 dsh-chamber 并允许通知。',
+  generalNotificationsPermissionHint:
+    '若通知权限被拒绝，macOS 不会再弹出授权框：请在「系统设置 → 通知」中找到 dsh-chamber 并允许通知。',
   generalNotificationsOpenSettings: '打开系统设置',
   generalNotificationsOpenSettingsFailed: '无法打开系统设置，请手动前往「系统设置 → 通知」。',
   generalUnavailable: '当前平台不支持',
@@ -189,9 +190,11 @@ export const zh = {
   dshRuntimeInstalling: '正在安装…',
   dshRuntimeResetBuiltin: '恢复内建',
   // 选中与随应用内建同版本且未装受管树时，主按钮引导「恢复内建」（回随应用副本，零下载）。
-  dshRuntimeBuiltinGuideHint: '随应用已内建 v{version}：「恢复内建」将清除用户选择并回到随应用副本，无需下载；版本树与快照保留。',
+  dshRuntimeBuiltinGuideHint:
+    '随应用已内建 v{version}：「恢复内建」将清除用户选择并回到随应用副本，无需下载；版本树与快照保留。',
   dshRuntimeInstallBuiltinTree: '仍下载 v{version} 并安装为受管版本',
-  dshRuntimeAnchorGuideHint: '服务器已内建（部署锚）v{version}：「恢复内建」将清除选择并回到内建锚，无需下载；版本树与快照保留。',
+  dshRuntimeAnchorGuideHint:
+    '服务器已内建（部署锚）v{version}：「恢复内建」将清除选择并回到内建锚，无需下载；版本树与快照保留。',
   dshRuntimeStatusDownloading: '下载 dsh {version}…',
   dshRuntimeStatusInstalling: '安装 dsh {version}…',
   dshRuntimeStatusPending: '将于下次启动切换到 {version}',
@@ -212,8 +215,10 @@ export const zh = {
   dshRuntimeMetadataBlocked: '运行时选择元数据异常（{components}）；本地实例已隔离。',
   dshRuntimeMetadataRecoveryInProgress: '上次元数据恢复事务未完成（{components}）；本地实例保持隔离。',
   dshRuntimeMetadataMarkerCorrupt: '元数据恢复标记无法安全读取（{components}）；已拒绝自动修复并保留现场。',
-  dshRuntimeMetadataMarkerRescueHint: '可确认执行二阶恢复：先另存完整 DSH_HOME，再把损坏标记按原始字节归档；既有恢复数据保持不变，完整探针通过后才恢复访问。',
-  dshRuntimeMetadataEvidenceHint: '恢复会先保留 DSH_HOME 数据副本与原始元数据证据，再用内建运行时执行完整只读探针；界面不接收或显示任何恢复路径。',
+  dshRuntimeMetadataMarkerRescueHint:
+    '可确认执行二阶恢复：先另存完整 DSH_HOME，再把损坏标记按原始字节归档；既有恢复数据保持不变，完整探针通过后才恢复访问。',
+  dshRuntimeMetadataEvidenceHint:
+    '恢复会先保留 DSH_HOME 数据副本与原始元数据证据，再用内建运行时执行完整只读探针；界面不接收或显示任何恢复路径。',
   dshRuntimeMetadataComponentCurrent: 'current 指针',
   dshRuntimeMetadataComponentOverride: 'override 记录',
   dshRuntimeMetadataComponentJournal: '激活 journal',
@@ -235,10 +240,12 @@ export const zh = {
   dshRuntimeSnapshotRestoreHalf: '运行时树已回退，但数据恢复失败；.old 现场已保留。',
   dshRuntimeSnapshotRestoreIncomplete: '数据恢复尚未完成；现场与恢复标记已保留。',
   // 磁盘行「运行时占用」——total 为真实字节口径（inode 去重 + 未分类残留桶）。
-  dshRuntimeDiskSummary: '运行时占用 {total}：{trees} 个版本树 {treeBytes}，pnpm store {storeBytes}，安装缓存/现场 {cacheBytes}，快照 {snapshotBytes}，恢复/失败现场 {recoveryBytes}',
+  dshRuntimeDiskSummary:
+    '运行时占用 {total}：{trees} 个版本树 {treeBytes}，pnpm store {storeBytes}，安装缓存/现场 {cacheBytes}，快照 {snapshotBytes}，恢复/失败现场 {recoveryBytes}',
   dshRuntimeDiskUnclassified: '，未分类残留 {unclassifiedBytes}',
   dshRuntimeDiskError: '无法统计运行时磁盘占用：{error}',
-  dshRuntimeDiskQuotaWarning: '已达到 {limit} 逻辑占用软上限；新版本下载已暂停，请先清理不再使用的版本。缓存切换与恢复仍可用。',
+  dshRuntimeDiskQuotaWarning:
+    '已达到 {limit} 逻辑占用软上限；新版本下载已暂停，请先清理不再使用的版本。缓存切换与恢复仍可用。',
   // 统一状态徽标（local/gateway 共用一套词汇；只表机器状态，不下「最新/可用」结论）。
   dshRuntimeBadgeOk: '运行时正常',
   dshRuntimeBadgeChecking: '检查中',
@@ -259,12 +266,15 @@ export const zh = {
   // 3.5：服务端台账读失败时，候选列表不可信（客户端已强制投影为空）。
   dshRuntimeCleanupCandidatesUnavailable: '清理候选不可用：{error}',
   dshRuntimeCleanupConfirmTitle: '清理 dsh 运行时 {version}？',
-  dshRuntimeCleanupConfirmBody: '仅删除该不可变版本树并回收 pnpm store；当前、待应用、回退、known-good 与失败现场保护版本不会被删除。',
+  dshRuntimeCleanupConfirmBody:
+    '仅删除该不可变版本树并回收 pnpm store；当前、待应用、回退、known-good 与失败现场保护版本不会被删除。',
   // 恢复回滚前数据（两种形态一律走本段唯一的应用内确认对话框，文案键不变）。
   dshRuntimeRestorePreRollbackConfirmTitle: '恢复回滚前数据？',
-  dshRuntimeRestorePreRollbackConfirmBody: '将停止 dsh，把当前 DSH_HOME 保留为 dsh-home.old，再用最近一次手动回滚前保存的数据覆盖恢复。',
+  dshRuntimeRestorePreRollbackConfirmBody:
+    '将停止 dsh，把当前 DSH_HOME 保留为 dsh-home.old，再用最近一次手动回滚前保存的数据覆盖恢复。',
   dshRuntimeRecoverMetadataConfirmTitle: '保留数据并恢复内建 dsh？',
-  dshRuntimeRecoverMetadataConfirmBody: '将停止实例，先另存一份完整 DSH_HOME 副本并把损坏的运行时元数据按原始字节归档，再用内建 dsh 执行完整只读探针；只有探针全部通过才会恢复访问。',
+  dshRuntimeRecoverMetadataConfirmBody:
+    '将停止实例，先另存一份完整 DSH_HOME 副本并把损坏的运行时元数据按原始字节归档，再用内建 dsh 执行完整只读探针；只有探针全部通过才会恢复访问。',
   // 恢复行动行确认（本段唯一的应用内对话框；gateway 形态没有原生对话框）。
   dshRuntimeRestoreBuiltinConfirmTitle: '恢复内建 dsh 运行时？',
   dshRuntimeRestoreBuiltinConfirmBody: '将停止实例并清除用户运行时指针；版本树与快照仍保留。',
@@ -295,7 +305,8 @@ export const zh = {
   dshRuntimeRestarting: '重启 dsh…',
   dshRuntimeRestarted: 'dsh 已重启，插件挂载已刷新。',
   dshRuntimeRestartConfirm: '重启 dsh 以刷新插件挂载？会话数据不受影响。',
-  dshRuntimeRestartGatewayConfirm: '将受控重启该 gateway 托管的 dsh：插件挂载随之刷新，本连接与该 gateway 上其他用户的会话将短暂断开；运行时版本与数据不动。',
+  dshRuntimeRestartGatewayConfirm:
+    '将受控重启该 gateway 托管的 dsh：插件挂载随之刷新，本连接与该 gateway 上其他用户的会话将短暂断开；运行时版本与数据不动。',
   dshRuntimeRestartRefusedNotRunning: '重启被拒绝：托管 dsh 未在运行（409 {code}）——请改用「启动实例」',
   dshRuntimeRestartRefusedBusy: '重启被拒绝：运行时正忙或正在恢复（409 {code}），请稍后重试',
   dshRuntimeStatusTimeout: '运行时状态读取超时，正在按周期重试…',
@@ -315,7 +326,8 @@ export const zh = {
   dshRuntimeApplyNowAction: '立即应用',
   dshRuntimeApplyNowActionWithVersion: '立即应用 v{version}',
   dshRuntimeApplyNowConfirmTitle: '立即切换到 v{version}？',
-  dshRuntimeApplyNowConfirmBody: 'dsh 将立即重启并切换到 v{version}（约 30–90 秒）。进行中的会话会中断，你的数据不受影响；若切换失败，dsh 会自动回滚并保留现场。',
+  dshRuntimeApplyNowConfirmBody:
+    'dsh 将立即重启并切换到 v{version}（约 30–90 秒）。进行中的会话会中断，你的数据不受影响；若切换失败，dsh 会自动回滚并保留现场。',
   dshRuntimeApplyNowHint: '切换将在下次启动生效；如需立即生效，点击「立即应用」（dsh 会短暂重启，约 30–90 秒）。',
   dshRuntimeStatusApplyingNow: '应用 dsh v{version}… 正在重启',
   dshRuntimeApplyNextLaunchHint: '点按该按钮：安装（如需）并在下次启动切换到所选版本。',
@@ -332,7 +344,8 @@ export const zh = {
   dshRuntimeProgressApplying: '正在切换并验证…',
   dshRuntimeEnvHint: '由 DSH_CHAMBER_DSH_PATH 指定，版本选择与切换已禁用',
   dshRuntimeInvalidationFallback: '因应用更新，已回落到内建 dsh；原选择 v{version} 保留（{at}）。',
-  dshRuntimeInvalidationRecovered: '应用更新后的内建 dsh 未通过兼容性检查，已恢复原运行时 v{version}；原选择仍保留（{at}）。',
+  dshRuntimeInvalidationRecovered:
+    '应用更新后的内建 dsh 未通过兼容性检查，已恢复原运行时 v{version}；原选择仍保留（{at}）。',
 
   // 设置面板 header 的每来源插件刷新事实条（design 15 §3）：只收可在此动作的插件集事实
   //（restart / 挂载失败），通道类仍归连接页与降级横幅；跨实例冲突的面是连接页诊断行。
@@ -362,11 +375,13 @@ export const en: Record<keyof typeof zh, string> = {
   clientNav: 'Desktop',
   noServers: 'Nothing to manage yet. Start the local instance or register a remote host in Connections.',
   loadingServers: 'Loading instances…',
-  targetUnavailable: 'This instance is not reachable right now. Its config lives on the instance host machine; connect first to edit.',
-  managedDshDown: 'The gateway is reachable, but this instance\'s managed dsh is not running. Start the instance in Connections, then retry.',
-  managedDshStarting: 'This instance\'s managed dsh is starting; this panel recovers automatically once it is ready.',
+  targetUnavailable:
+    'This instance is not reachable right now. Its config lives on the instance host machine; connect first to edit.',
+  managedDshDown:
+    "The gateway is reachable, but this instance's managed dsh is not running. Start the instance in Connections, then retry.",
+  managedDshStarting: "This instance's managed dsh is starting; this panel recovers automatically once it is ready.",
   localNotReady: 'The local instance is not ready yet — start it in Connections.',
-  sourceStarting: 'Starting this instance\'s frontend; its own settings sections appear here once it is ready.',
+  sourceStarting: "Starting this instance's frontend; its own settings sections appear here once it is ready.",
   sectionsEmpty: 'Nothing to show yet (the instance may still be starting — it appears automatically).',
   current: 'Current',
   close: 'Close',
@@ -385,7 +400,8 @@ export const en: Record<keyof typeof zh, string> = {
   generalKeepAwake: 'Keep awake',
   generalKeepAwakeDesc: 'Prevents the system from sleeping while the window is visible',
   generalIdleViewBudget: 'Save memory on idle views',
-  generalIdleViewBudgetDesc: 'For this window session, keep the two most recent offscreen remote views ready. Older idle views may reload when you return.',
+  generalIdleViewBudgetDesc:
+    'For this window session, keep the two most recent offscreen remote views ready. Older idle views may reload when you return.',
   generalQuitConfirm: 'Quit confirmation',
   generalQuitConfirmDesc: 'Ask before quitting would interrupt local tasks, queued messages, or scheduled reminders',
   generalVscodeNewWindow: 'Open VS Code in a new window',
@@ -409,7 +425,8 @@ export const en: Record<keyof typeof zh, string> = {
   generalResidentReleaseConfirm: 'Confirm release',
   generalResidentReleasing: 'Releasing…',
   generalResidentReleaseRequested: 'Release requested for this source',
-  generalResidentReleaseHint: "Releasing only unloads this source's UI; the instance process, tunnels and background tasks are unaffected, and reopening reloads it.",
+  generalResidentReleaseHint:
+    "Releasing only unloads this source's UI; the instance process, tunnels and background tasks are unaffected, and reopening reloads it.",
   generalResidentSettingsTarget: 'The settings panel is using this source; close settings to release it.',
   generalResidentLastRelease: 'Last manual release: {label}',
   generalResidentLastIdleRelease: 'Last automatic release: {label}',
@@ -424,10 +441,12 @@ export const en: Record<keyof typeof zh, string> = {
   generalResidentMemorySourceUnknown: 'Unknown source',
   generalResidentUnavailable: 'Unavailable',
   generalResidentPageHeapValue: 'Used {used} / limit {limit}',
-  generalResidentPerShellNote: 'Per-shell byte memory is unavailable (single-renderer architecture); the readings above are whole-machine/page figures.',
+  generalResidentPerShellNote:
+    'Per-shell byte memory is unavailable (single-renderer architecture); the readings above are whole-machine/page figures.',
   generalGroupNotifications: 'Notifications',
   generalNotificationsMode: 'Notify when',
-  generalNotificationsModeDesc: '"Always" also notifies while the window is in the foreground, except for the session on screen',
+  generalNotificationsModeDesc:
+    '"Always" also notifies while the window is in the foreground, except for the session on screen',
   generalNotificationsEnabled: 'Enable desktop notifications',
   generalNotificationsBadge: 'Unread badge on the app icon',
   // Platform gate: the win32 taskbar overlay is not wired in v1, so the settings page disables the toggle with this reason.
@@ -443,9 +462,11 @@ export const en: Record<keyof typeof zh, string> = {
   generalNotificationsTestSent: 'Test notification sent',
   generalNotificationsTestFailed: 'Failed to send test notification',
   generalNotificationsTestReason: 'Reason: ',
-  generalNotificationsPermissionHint: 'If notification permission was denied, macOS will not prompt again: allow dsh-chamber under System Settings → Notifications.',
+  generalNotificationsPermissionHint:
+    'If notification permission was denied, macOS will not prompt again: allow dsh-chamber under System Settings → Notifications.',
   generalNotificationsOpenSettings: 'Open System Settings',
-  generalNotificationsOpenSettingsFailed: 'Could not open System Settings; open System Settings → Notifications manually.',
+  generalNotificationsOpenSettingsFailed:
+    'Could not open System Settings; open System Settings → Notifications manually.',
   generalUnavailable: 'Not supported on this platform',
   generalSaveFailed: 'Save failed: {error}',
   // Debug mode (rendered inside the Update section — see UpdateSection.tsx): the Swift
@@ -456,8 +477,10 @@ export const en: Record<keyof typeof zh, string> = {
   debugModeStatusOn: 'Inspection enabled: attach from Safari\u2019s Develop menu',
   debugModeStatusUnknown: 'No host read-back yet',
   debugModeStatusError: 'Could not enable: {reason}',
-  debugModeSafariHint: 'If the Develop menu is missing, enable "Show features for web developers" in Safari Settings \u2192 Advanced.',
-  debugModeWarning: 'Once on, any local program can read and drive this app\u2019s page (including what you type). Enable it only when needed.',
+  debugModeSafariHint:
+    'If the Develop menu is missing, enable "Show features for web developers" in Safari Settings \u2192 Advanced.',
+  debugModeWarning:
+    'Once on, any local program can read and drive this app\u2019s page (including what you type). Enable it only when needed.',
   updateTitle: 'Update',
   updateCheckAction: 'Check for updates',
   updateCurrentVersion: 'Current version: {version}',
@@ -465,12 +488,16 @@ export const en: Record<keyof typeof zh, string> = {
   updateUpToDate: 'You\u2019re up to date',
   updateAvailable: 'New version {version} available',
   updateAvailableBeta: 'New version {version} available (beta channel)',
-  updateAvailableBlocked: 'New version {version} available — automatic install unavailable (missing signature); install manually',
-  updateAvailableBlockedBeta: 'New version {version} available (beta channel) — automatic install unavailable (missing signature); install manually',
+  updateAvailableBlocked:
+    'New version {version} available — automatic install unavailable (missing signature); install manually',
+  updateAvailableBlockedBeta:
+    'New version {version} available (beta channel) — automatic install unavailable (missing signature); install manually',
   // Native-shell blocked-available line: the block is the missing auto-install leg, not signing.
-  updateAvailableBlockedNativeShell: 'New version {version} available — the native shell cannot auto-install; install manually from the download page',
+  updateAvailableBlockedNativeShell:
+    'New version {version} available — the native shell cannot auto-install; install manually from the download page',
   // Unknown blocked reason (passed through verbatim — never claims a missing signature).
-  updateAvailableBlockedUnknown: 'New version {version} available — auto-install unavailable ({reason}); install manually',
+  updateAvailableBlockedUnknown:
+    'New version {version} available — auto-install unavailable ({reason}); install manually',
   updateAction: 'Update',
   updateDownloading: 'Downloading update… {percent}%',
   // Native (Sparkle) phases carry no percentage: indeterminate download copy.
@@ -490,7 +517,8 @@ export const en: Record<keyof typeof zh, string> = {
   updateCheckFailed: 'Unable to check for updates',
   updateReleaseLink: 'Go to download page',
   // A refused update action (stale answer / malformed payload / phase gate) must be visible.
-  updateActionRefused: 'The action did not take effect (the update state changed or it was refused); retry from the current state',
+  updateActionRefused:
+    'The action did not take effect (the update state changed or it was refused); retry from the current state',
   updateActionBusy: 'The previous update action is still in progress; retry in a moment',
   updateActionNoUpdate: 'There is no downloadable update right now; check for updates first',
   updateActionTimeout: 'The install did not start in time (the app did not quit); retry',
@@ -502,7 +530,8 @@ export const en: Record<keyof typeof zh, string> = {
   // a build without usable channel URLs is disabled with the reason.
   updateBetaUpdatesLabel: 'Receive preview (beta) updates',
   updateBetaUpdatesDesc: 'When on, receive beta builds; when off, only stable releases',
-  updateBetaUpdatesUnsupported: 'The beta channel is unavailable in this build: it requires the native shell with both channel feeds injected at build time',
+  updateBetaUpdatesUnsupported:
+    'The beta channel is unavailable in this build: it requires the native shell with both channel feeds injected at build time',
   // Failure row's inline "technical details" disclosure (P05 / design 25 §7): shows the
   // sanitized raw update.error; an empty error renders no disclosure at all.
   updateTechDetails: 'Technical details',
@@ -517,7 +546,8 @@ export const en: Record<keyof typeof zh, string> = {
   // Full-screen preparation timeout for "Restart & Install" (P20-B / design 25 §7): the
   // shell leaves full screen before installing and refuses the install after 5s; the
   // downloaded row keeps the retry action.
-  updateFullscreenTimeout: 'Could not leave full screen to prepare the install (timed out); leave full screen and retry',
+  updateFullscreenTimeout:
+    'Could not leave full screen to prepare the install (timed out); leave full screen and retry',
   dshRuntimeTitle: 'dsh runtime',
   // Same copy as dshRuntimeTitle on purpose: nav label and section title share the short name.
   runtimeNav: 'dsh runtime',
@@ -528,16 +558,19 @@ export const en: Record<keyof typeof zh, string> = {
   dshRuntimeNoVersions: 'No versions available (check for updates or switch the registry source)',
   dshRuntimeCachedTag: 'cached',
   dshRuntimeBelowBaselineTag: 'below baseline',
-  dshRuntimeBelowBaselineHint: 'The selected version v{version} is below the compatibility baseline: it cannot be used — choose a version at or above the baseline (the builtin version is the baseline).',
+  dshRuntimeBelowBaselineHint:
+    'The selected version v{version} is below the compatibility baseline: it cannot be used — choose a version at or above the baseline (the builtin version is the baseline).',
   dshRuntimeActionUpdate: 'Update to',
   dshRuntimeActionSwitch: 'Switch to',
   dshRuntimeInstalling: 'Installing…',
   dshRuntimeResetBuiltin: 'Restore bundled',
   // Selecting the bundled version without a managed tree guides the primary button to "Restore bundled" (no download).
-  dshRuntimeBuiltinGuideHint: 'The app already bundles v{version}: "Restore bundled" clears your selection and returns to the bundled copy without downloading; version trees and snapshots are kept.',
+  dshRuntimeBuiltinGuideHint:
+    'The app already bundles v{version}: "Restore bundled" clears your selection and returns to the bundled copy without downloading; version trees and snapshots are kept.',
   dshRuntimeInstallBuiltinTree: 'Download v{version} and install it as a managed tree anyway',
   // Gateway mirror: the server built-in anchor wording.
-  dshRuntimeAnchorGuideHint: 'The server already has v{version} as its built-in anchor: "Restore bundled" clears the selection and returns to the anchor without downloading; version trees and snapshots are kept.',
+  dshRuntimeAnchorGuideHint:
+    'The server already has v{version} as its built-in anchor: "Restore bundled" clears the selection and returns to the anchor without downloading; version trees and snapshots are kept.',
   dshRuntimeStatusDownloading: 'Downloading dsh {version}…',
   dshRuntimeStatusInstalling: 'Installing dsh {version}…',
   dshRuntimeStatusPending: 'Will switch to {version} on next launch',
@@ -546,7 +579,8 @@ export const en: Record<keyof typeof zh, string> = {
   dshRuntimeStatusRollback: 'dsh runtime rolled back to {version}: {error}',
   dshRuntimeStatusRollbackComplete: 'dsh runtime rolled back to {version}; data restored',
   dshRuntimeStatusRollbackHalf: 'Runtime rolled back to {version}, but data restore failed (.old retained): {error}',
-  dshRuntimeStatusRestoreIncomplete: 'Data restore is incomplete (recovery state retained): {error}. Do not delete the dsh-runtime directory in userData.',
+  dshRuntimeStatusRestoreIncomplete:
+    'Data restore is incomplete (recovery state retained): {error}. Do not delete the dsh-runtime directory in userData.',
   dshRuntimeStatusSwapAttempted: 'Switching to dsh {version} failed; this launch will not retry automatically: {error}',
   dshRuntimeStatusSnapshotFailed: 'Snapshot failed; runtime was not switched: {error}',
   dshRuntimeStatusFailed: 'dsh runtime switch failed (current {version}): {error}',
@@ -556,10 +590,14 @@ export const en: Record<keyof typeof zh, string> = {
   dshRuntimeRecoverMetadata: 'Preserve data and restore bundled',
   dshRuntimeRestorePreRollback: 'Restore pre-rollback data',
   dshRuntimeMetadataBlocked: 'Runtime selection metadata is invalid ({components}); the local instance is quarantined.',
-  dshRuntimeMetadataRecoveryInProgress: 'The previous metadata-recovery transaction is incomplete ({components}); the local instance remains quarantined.',
-  dshRuntimeMetadataMarkerCorrupt: 'The metadata-recovery marker cannot be read safely ({components}); automatic repair is refused and evidence is retained.',
-  dshRuntimeMetadataMarkerRescueHint: 'You may confirm a second-order recovery: it first preserves a fresh full DSH_HOME copy, then archives the corrupt marker byte-for-byte without changing existing recovery data. Access returns only after every probe passes.',
-  dshRuntimeMetadataEvidenceHint: 'Recovery first preserves a DSH_HOME data copy and the original metadata evidence, then runs the full read-only probe set against the bundled runtime. The UI neither accepts nor displays a recovery path.',
+  dshRuntimeMetadataRecoveryInProgress:
+    'The previous metadata-recovery transaction is incomplete ({components}); the local instance remains quarantined.',
+  dshRuntimeMetadataMarkerCorrupt:
+    'The metadata-recovery marker cannot be read safely ({components}); automatic repair is refused and evidence is retained.',
+  dshRuntimeMetadataMarkerRescueHint:
+    'You may confirm a second-order recovery: it first preserves a fresh full DSH_HOME copy, then archives the corrupt marker byte-for-byte without changing existing recovery data. Access returns only after every probe passes.',
+  dshRuntimeMetadataEvidenceHint:
+    'Recovery first preserves a DSH_HOME data copy and the original metadata evidence, then runs the full read-only probe set against the bundled runtime. The UI neither accepts nor displays a recovery path.',
   dshRuntimeMetadataComponentCurrent: 'current pointer',
   dshRuntimeMetadataComponentOverride: 'override record',
   dshRuntimeMetadataComponentJournal: 'activation journal',
@@ -569,22 +607,27 @@ export const en: Record<keyof typeof zh, string> = {
   dshRuntimeMetadataComponentUnknown: 'unknown component',
   dshRuntimeCleanupVersion: 'Clean up version',
   dshRuntimeClearFailure: 'Clear',
-  dshRuntimeFailureRecord: 'dsh {version} failed ({at}): {reason}. Retry it; if it keeps failing, switch the registry source or upgrade dsh-chamber.',
+  dshRuntimeFailureRecord:
+    'dsh {version} failed ({at}): {reason}. Retry it; if it keeps failing, switch the registry source or upgrade dsh-chamber.',
   // An unknowable failure ledger (EACCES/EIO, …) keeps the failure row null; this line says "unreadable".
-  dshRuntimeFailureLedgerUnreadable: 'The runtime failure ledger is unreadable: {error}; failure records may be incomplete.',
+  dshRuntimeFailureLedgerUnreadable:
+    'The runtime failure ledger is unreadable: {error}; failure records may be incomplete.',
   dshRuntimePendingRecord: 'Pending version {version} still requires attention',
   dshRuntimeSnapshotUnknown: 'Data snapshot status is not available yet',
   dshRuntimeSnapshotLabel: 'Data snapshots',
   dshRuntimeSnapshotSummary: '{count} (latest {at})',
   dshRuntimeSnapshotNever: 'none',
   dshRuntimeSnapshotFailed: 'Snapshot failed: {error}',
-  dshRuntimeSnapshotRestoreHalf: 'The runtime tree rolled back, but data restore failed; the .old recovery state is retained.',
+  dshRuntimeSnapshotRestoreHalf:
+    'The runtime tree rolled back, but data restore failed; the .old recovery state is retained.',
   dshRuntimeSnapshotRestoreIncomplete: 'Data restore is incomplete; the recovery state and marker are retained.',
   // The disk row reads "Runtime usage" — the real-byte figure (inode dedup + unclassified residue bucket).
-  dshRuntimeDiskSummary: 'Runtime usage {total}: {trees} version tree(s) {treeBytes}, pnpm store {storeBytes}, install cache/work {cacheBytes}, snapshots {snapshotBytes}, recovery/failure state {recoveryBytes}',
+  dshRuntimeDiskSummary:
+    'Runtime usage {total}: {trees} version tree(s) {treeBytes}, pnpm store {storeBytes}, install cache/work {cacheBytes}, snapshots {snapshotBytes}, recovery/failure state {recoveryBytes}',
   dshRuntimeDiskUnclassified: ', unclassified residue {unclassifiedBytes}',
   dshRuntimeDiskError: 'Unable to measure runtime disk usage: {error}',
-  dshRuntimeDiskQuotaWarning: 'The {limit} logical-usage soft limit has been reached. New downloads are paused; clean up an unused version first. Cached switching and recovery remain available.',
+  dshRuntimeDiskQuotaWarning:
+    'The {limit} logical-usage soft limit has been reached. New downloads are paused; clean up an unused version first. Cached switching and recovery remain available.',
   // Unified status badge: names the machine state only, never an "up to date" verdict.
   dshRuntimeBadgeOk: 'Runtime healthy',
   dshRuntimeBadgeChecking: 'Checking',
@@ -606,24 +649,30 @@ export const en: Record<keyof typeof zh, string> = {
   // The server-side ledger read failed, so no candidate list is trustworthy (the client projects it empty).
   dshRuntimeCleanupCandidatesUnavailable: 'Cleanup candidates unavailable: {error}',
   dshRuntimeCleanupConfirmTitle: 'Clean up dsh runtime {version}?',
-  dshRuntimeCleanupConfirmBody: 'Deletes only that immutable version tree and reclaims the pnpm store. Current, pending, rollback, known-good and failure-evidence protected versions are never deleted.',
+  dshRuntimeCleanupConfirmBody:
+    'Deletes only that immutable version tree and reclaims the pnpm store. Current, pending, rollback, known-good and failure-evidence protected versions are never deleted.',
   // Pre-rollback data restore (this section's single in-app confirmation dialog).
   dshRuntimeRestorePreRollbackConfirmTitle: 'Restore pre-rollback data?',
-  dshRuntimeRestorePreRollbackConfirmBody: 'dsh will stop, the current DSH_HOME is preserved as dsh-home.old, and the data saved before the latest manual rollback is restored over it.',
+  dshRuntimeRestorePreRollbackConfirmBody:
+    'dsh will stop, the current DSH_HOME is preserved as dsh-home.old, and the data saved before the latest manual rollback is restored over it.',
   // Metadata rescue (the same in-app dialog).
   dshRuntimeRecoverMetadataConfirmTitle: 'Preserve data and restore bundled dsh?',
-  dshRuntimeRecoverMetadataConfirmBody: 'dsh will stop. A full DSH_HOME copy is preserved first and the corrupt runtime metadata is archived byte-for-byte; then the bundled dsh runs the complete read-only probe set. Access returns only after every probe passes.',
+  dshRuntimeRecoverMetadataConfirmBody:
+    'dsh will stop. A full DSH_HOME copy is preserved first and the corrupt runtime metadata is archived byte-for-byte; then the bundled dsh runs the complete read-only probe set. Access returns only after every probe passes.',
   // Recovery-row confirms (this section's single in-app dialog; the gateway shape has no native dialog).
   dshRuntimeRestoreBuiltinConfirmTitle: 'Restore bundled dsh runtime?',
-  dshRuntimeRestoreBuiltinConfirmBody: 'dsh will stop and the user runtime pointer is cleared; version trees and snapshots are retained.',
+  dshRuntimeRestoreBuiltinConfirmBody:
+    'dsh will stop and the user runtime pointer is cleared; version trees and snapshots are retained.',
   dshRuntimeRetryApplyConfirmTitle: 'Retry applying the dsh runtime?',
   dshRuntimeRetryApplyConfirmBody: 'dsh will stop and resume from the durable transaction.',
   dshRuntimeRetryRestoreConfirmTitle: 'Retry restoring dsh data?',
   dshRuntimeRetryRestoreConfirmBody: 'dsh will stop and resume the recorded snapshot-restore transaction.',
   // The in-app dialog's two honest receipts: the action's precondition no longer
   // holds at the confirm click, or the action exceeded its ceiling and was aborted.
-  dshRuntimeConfirmStale: 'This action’s precondition changed while you were confirming (the status moved on), so nothing was executed. Check the current state and retry.',
-  dshRuntimeActionTimeout: 'The operation timed out: the server did not answer within the limit, so the request was aborted. Check the current state and retry.',
+  dshRuntimeConfirmStale:
+    'This action’s precondition changed while you were confirming (the status moved on), so nothing was executed. Check the current state and retry.',
+  dshRuntimeActionTimeout:
+    'The operation timed out: the server did not answer within the limit, so the request was aborted. Check the current state and retry.',
   dshRuntimeActionBusy: 'Page busy: the request was not dispatched; retry shortly.',
   // Gateway-hosted builtin anchor wording (design 18 §3.6 A1: 副行「部署锚」).
   dshRuntimeDeployAnchorRow: 'Deployment anchor',
@@ -639,13 +688,16 @@ export const en: Record<keyof typeof zh, string> = {
   dshRuntimeRegistryChecking: 'Checking for updates…',
   dshRuntimeVersionsRefreshTimeout: 'Version list refresh timed out — please retry',
   dshRuntimeRegistryUnreachable: 'Registry is unreachable',
-  dshRuntimeRegistryInvalidOrigin: 'Registry source must be an https:// URL with only a scheme and authority (no credentials, path, query, or fragment)',
+  dshRuntimeRegistryInvalidOrigin:
+    'Registry source must be an https:// URL with only a scheme and authority (no credentials, path, query, or fragment)',
   dshRuntimeRestartAction: 'Restart dsh',
   dshRuntimeRestarting: 'Restarting dsh…',
   dshRuntimeRestarted: 'dsh restarted; mounted plugins refreshed.',
   dshRuntimeRestartConfirm: 'Restart dsh to refresh mounted plugins? Session data is unaffected.',
-  dshRuntimeRestartGatewayConfirm: 'Restart the gateway-managed dsh to refresh mounted plugins? This connection and other users\u2019 sessions on this gateway will briefly disconnect; runtime version and data are untouched.',
-  dshRuntimeRestartRefusedNotRunning: 'Restart refused: the managed dsh is not running (409 {code}) — use "Start instance" instead',
+  dshRuntimeRestartGatewayConfirm:
+    'Restart the gateway-managed dsh to refresh mounted plugins? This connection and other users\u2019 sessions on this gateway will briefly disconnect; runtime version and data are untouched.',
+  dshRuntimeRestartRefusedNotRunning:
+    'Restart refused: the managed dsh is not running (409 {code}) — use "Start instance" instead',
   dshRuntimeRestartRefusedBusy: 'Restart refused: the runtime is busy or recovering (409 {code}); retry shortly',
   dshRuntimeStatusTimeout: 'The runtime status read timed out; retrying on the poll cadence…',
   dshRuntimeRemoteLoading: 'Loading runtime state…',
@@ -664,10 +716,13 @@ export const en: Record<keyof typeof zh, string> = {
   dshRuntimeApplyNowAction: 'Apply now',
   dshRuntimeApplyNowActionWithVersion: 'Apply now v{version}',
   dshRuntimeApplyNowConfirmTitle: 'Switch to v{version} now?',
-  dshRuntimeApplyNowConfirmBody: 'dsh will restart immediately and switch to v{version} (about 30–90 seconds). In-progress sessions will be interrupted; your data is unaffected. If the switch fails, dsh rolls back automatically and retains the recovery state.',
-  dshRuntimeApplyNowHint: 'The switch takes effect on next launch. Choose "Apply now" to restart dsh immediately (about 30–90 seconds).',
+  dshRuntimeApplyNowConfirmBody:
+    'dsh will restart immediately and switch to v{version} (about 30–90 seconds). In-progress sessions will be interrupted; your data is unaffected. If the switch fails, dsh rolls back automatically and retains the recovery state.',
+  dshRuntimeApplyNowHint:
+    'The switch takes effect on next launch. Choose "Apply now" to restart dsh immediately (about 30–90 seconds).',
   dshRuntimeStatusApplyingNow: 'Applying dsh v{version}… restarting',
-  dshRuntimeApplyNextLaunchHint: 'Click the button: it installs the selected version if needed and switches to it on the next launch.',
+  dshRuntimeApplyNextLaunchHint:
+    'Click the button: it installs the selected version if needed and switches to it on the next launch.',
 
   dshRuntimeRegistryCurrent: 'Current: {origin}',
   dshRuntimeGroupActions: 'Version actions',
@@ -680,8 +735,10 @@ export const en: Record<keyof typeof zh, string> = {
   dshRuntimeProgressPublishing: 'Publishing version…',
   dshRuntimeProgressApplying: 'Switching and verifying…',
   dshRuntimeEnvHint: 'Set via DSH_CHAMBER_DSH_PATH — version selection and switching are disabled',
-  dshRuntimeInvalidationFallback: 'After the app update, dsh fell back to the bundled runtime; the original v{version} selection is retained ({at}).',
-  dshRuntimeInvalidationRecovered: 'The bundled runtime failed its compatibility probe after the app update, so runtime v{version} was restored; the original selection remains retained ({at}).',
+  dshRuntimeInvalidationFallback:
+    'After the app update, dsh fell back to the bundled runtime; the original v{version} selection is retained ({at}).',
+  dshRuntimeInvalidationRecovered:
+    'The bundled runtime failed its compatibility probe after the app update, so runtime v{version} was restored; the original selection remains retained ({at}).',
 
   pluginNoticeRestartTitle: 'A plugin change has not taken effect',
   pluginNoticeRestartBody: 'This page kept the previous build of {id}; reload the app to see its settings section.',
@@ -690,7 +747,6 @@ export const en: Record<keyof typeof zh, string> = {
   pluginNoticeRetryingAction: 'Retrying…',
   pluginNoticeRetryAction: 'Retry',
 } satisfies Record<SettingsBridgeKey, string>
-
 
 /** Dictionary key set for the settings bridge namespace. */
 export type SettingsBridgeKey = keyof typeof zh

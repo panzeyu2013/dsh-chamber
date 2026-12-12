@@ -82,9 +82,7 @@ export function resolveWorkspaceDrop(
   // The dragged unit: the whole family when the dragged row IS the family head (flag lag still counts), else the single row.
   const dragFlag = flag(draggedId)
   const ownDerived = derivedOf(order, draggedId, flag)
-  const moved = dragFlag?.isMain === true || ownDerived.length > 0
-    ? [draggedId, ...ownDerived]
-    : [draggedId]
+  const moved = dragFlag?.isMain === true || ownDerived.length > 0 ? [draggedId, ...ownDerived] : [draggedId]
 
   // Where the unit lands: 'before' = at the target row; 'after' = at the next VISIBLE row (fold-hidden rows render nothing between).
   let anchor: string | undefined

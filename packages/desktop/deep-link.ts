@@ -32,7 +32,9 @@ export interface VscodeLaunchRequest {
  * type, the transport decides the mechanism. The lookup returns non-secret metadata. */
 export interface VscodeLaunchContext {
   /** Registry lookup; null = the instance does not exist. `transport` must be `ssh`. */
-  lookupInstance(id: string): { id: string; host: string; user: string | null; sshPort: number | null; transport: string } | null
+  lookupInstance(
+    id: string,
+  ): { id: string; host: string; user: string | null; sshPort: number | null; transport: string } | null
   /** VS Code availability (the main-process probe, see detectVscodeAvailability). */
   vscodeAvailable(): boolean
   openVscodeUrl(url: string): Promise<{ ok: true } | { ok: false; error: string }>
@@ -78,7 +80,9 @@ export class BoundedVscodeIntentQueue {
     return JSON.stringify([intent.instanceId, intent.path])
   }
 
-  enqueue(intent: VscodeLaunchRequest):
+  enqueue(
+    intent: VscodeLaunchRequest,
+  ):
     | { accepted: true; dropped: Readonly<VscodeLaunchRequest> | null }
     | { accepted: false; dropped: null; reason: 'duplicate' | 'saturated' } {
     const normalized = Object.freeze({ instanceId: intent.instanceId, path: intent.path })
@@ -150,7 +154,9 @@ export class BoundedAckDeliveryQueue<T extends object> {
     this.#keyOf = keyOf
   }
 
-  enqueue(payload: T):
+  enqueue(
+    payload: T,
+  ):
     | { accepted: true; deliveryId: number; dropped: Readonly<T> | null }
     | { accepted: false; dropped: null; reason: 'duplicate' | 'saturated' } {
     const frozen = Object.freeze({ ...payload }) as Readonly<T>
@@ -187,8 +193,9 @@ export class BoundedAckDeliveryQueue<T extends object> {
   // A synchronous send failure was not handed off: restore only that record ahead of
   // the still-pending suffix; earlier successful sends stay in-flight awaiting their ACKs.
   rollback(delivery: Pick<AckDelivery<T>, 'deliveryId' | 'attempt'>): boolean {
-    const index = this.#inFlight.findIndex(record =>
-      record.deliveryId === delivery.deliveryId && record.attempt === delivery.attempt)
+    const index = this.#inFlight.findIndex(
+      record => record.deliveryId === delivery.deliveryId && record.attempt === delivery.attempt,
+    )
     if (index === -1) return false
     const [record] = this.#inFlight.splice(index, 1)
     this.#pending.unshift(record)
@@ -197,9 +204,9 @@ export class BoundedAckDeliveryQueue<T extends object> {
 
   /** Commit only the exact current attempt; a stale ACK is a harmless false. */
   acknowledge(deliveryId: number, attempt: number): boolean {
-    if (!Number.isSafeInteger(deliveryId) || deliveryId < 1 || !Number.isSafeInteger(attempt) || attempt < 1) return false
-    const index = this.#inFlight.findIndex(record =>
-      record.deliveryId === deliveryId && record.attempt === attempt)
+    if (!Number.isSafeInteger(deliveryId) || deliveryId < 1 || !Number.isSafeInteger(attempt) || attempt < 1)
+      return false
+    const index = this.#inFlight.findIndex(record => record.deliveryId === deliveryId && record.attempt === attempt)
     if (index === -1) return false
     const [record] = this.#inFlight.splice(index, 1)
     if (record.key !== null) this.#trackedKeys.delete(record.key)
@@ -267,12 +274,11 @@ export function canRestoreMainWindow(quitRequested: boolean): boolean {
 
 /** Wrap Electron boolean registration API in the same loud, exception-safe result
  * discipline as the launch pipeline. */
-export function attemptDeepLinkProtocolRegistration(register: () => boolean):
-  { ok: true } | { ok: false; error: string } {
+export function attemptDeepLinkProtocolRegistration(
+  register: () => boolean,
+): { ok: true } | { ok: false; error: string } {
   try {
-    return register()
-      ? { ok: true }
-      : { ok: false, error: 'setAsDefaultProtocolClient returned false' }
+    return register() ? { ok: true } : { ok: false, error: 'setAsDefaultProtocolClient returned false' }
   } catch (error) {
     return { ok: false, error: `setAsDefaultProtocolClient failed: ${describeUnknownError(error)}` }
   }
@@ -314,10 +320,12 @@ function xdgBaseDirectory(envValue: string | undefined, fallback: string): strin
 
 /** Linux XDG autostart directory: absolute XDG_CONFIG_HOME, else ~/.config/autostart;
  * shared by enable and disable so both address the same file. */
-export function linuxAutostartDirectory(input: {
-  env?: Record<string, string | undefined>
-  homeDir?: string
-} = {}): string {
+export function linuxAutostartDirectory(
+  input: {
+    env?: Record<string, string | undefined>
+    homeDir?: string
+  } = {},
+): string {
   const env = input.env ?? process.env
   const homeDir = input.homeDir ?? os.homedir()
   return path.join(xdgBaseDirectory(env.XDG_CONFIG_HOME, path.join(homeDir, '.config')), 'autostart')
@@ -325,10 +333,7 @@ export function linuxAutostartDirectory(input: {
 
 /** XDG autostart .desktop content; null when the executable is not an absolute path
  * (never persist a mount-relative or bare launch target). */
-export function linuxAutostartDesktopEntry(input: {
-  name?: string
-  executable: string
-}): string | null {
+export function linuxAutostartDesktopEntry(input: { name?: string; executable: string }): string | null {
   const { executable } = input
   if (typeof executable !== 'string' || executable === '' || !path.isAbsolute(executable)) return null
   const name = (input.name ?? 'dsh-chamber').replace(/[\r\n]/g, ' ').trim() || 'dsh-chamber'
@@ -435,9 +440,8 @@ export function validateLocalPath(localPath: string): { ok: true; path: string }
   if (/[\u0000-\u001f\u007f]/.test(localPath)) {
     return { ok: false, error: 'path contains control characters' }
   }
-  const absolute = localPath.startsWith('/')
-    || /^[a-zA-Z]:[\\/]/.test(localPath)
-    || /^\\\\[^\\]+\\[^\\]+/.test(localPath)
+  const absolute =
+    localPath.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(localPath) || /^\\\\[^\\]+\\[^\\]+/.test(localPath)
   if (!absolute) return { ok: false, error: 'path must be an absolute path' }
   return { ok: true, path: localPath }
 }
@@ -477,14 +481,23 @@ function isIpv6Literal(host: string): boolean {
  * segment is `encodeURIComponent`-encoded (space / CJK / `#` / `?` / `&` / `%` covered),
  * and `/` stays literal so VS Code still sees the directory structure. */
 function encodeRemotePath(remotePath: string): string {
-  return '/' + remotePath.slice(1).split('/').map(segment => encodeURIComponent(segment)).join('/')
+  return (
+    '/' +
+    remotePath
+      .slice(1)
+      .split('/')
+      .map(segment => encodeURIComponent(segment))
+      .join('/')
+  )
 }
 
 /** Parse the OS deep link into a normalized launch request: `new URL()` parsing; scheme
  * must be `dsh-chamber:` and hostname exactly `open-vscode` (anything else refused, never
  * guessed); `instance` passes INSTANCE_ID_PATTERN and `path` is absolute, control-free,
  * ≤ 4096. Every failure is loud. */
-export function parseOpenVscodeIntent(raw: string): { ok: true; intent: VscodeLaunchRequest } | { ok: false; error: string } {
+export function parseOpenVscodeIntent(
+  raw: string,
+): { ok: true; intent: VscodeLaunchRequest } | { ok: false; error: string } {
   let url: URL
   try {
     url = new URL(raw)
@@ -518,9 +531,7 @@ export function parseOpenVscodeIntent(raw: string): { ok: true; intent: VscodeLa
   if (pathParam === null) {
     return { ok: false, error: 'missing path' }
   }
-  const validatedPath = instance === 'local'
-    ? validateLocalPath(pathParam)
-    : validateRemotePath(pathParam)
+  const validatedPath = instance === 'local' ? validateLocalPath(pathParam) : validateRemotePath(pathParam)
   if (!validatedPath.ok) return validatedPath
   return { ok: true, intent: { instanceId: instance, path: validatedPath.path } }
 }
@@ -580,7 +591,10 @@ export function buildVscodeRemoteUrl(
     return { ok: false, error: 'host is required' }
   }
   if (sshPort !== null && sshPort !== 22) {
-    return { ok: false, error: `sshPort ${sshPort} 不受支持（Remote-SSH 无法可靠携带端口）——请在 ~/.ssh/config 配置该主机别名后重试` }
+    return {
+      ok: false,
+      error: `sshPort ${sshPort} 不受支持（Remote-SSH 无法可靠携带端口）——请在 ~/.ssh/config 配置该主机别名后重试`,
+    }
   }
   const validatedPath = validateRemotePath(remotePath)
   if (!validatedPath.ok) return validatedPath
@@ -588,9 +602,7 @@ export function buildVscodeRemoteUrl(
   let authorityHost: string
   if (host.includes(':')) {
     const bracketed = host.startsWith('[')
-    const inner = bracketed
-      ? (host.endsWith(']') ? host.slice(1, -1) : null)
-      : host
+    const inner = bracketed ? (host.endsWith(']') ? host.slice(1, -1) : null) : host
     if (bracketed && inner === null) {
       return { ok: false, error: 'unterminated bracketed IPv6 host' }
     }
@@ -606,8 +618,14 @@ export function buildVscodeRemoteUrl(
   // VS Code treats a remote protocol path as a directory unless it ends in a
   // line selector. Its goto parser consumes standalone numeric colon segments,
   // so refuse names it would reinterpret as another file.
-  if (target === 'file' && (validatedPath.path.endsWith('/') ||
-      validatedPath.path.split(':').slice(1).some(part => !Number.isNaN(Number(part))))) {
+  if (
+    target === 'file' &&
+    (validatedPath.path.endsWith('/') ||
+      validatedPath.path
+        .split(':')
+        .slice(1)
+        .some(part => !Number.isNaN(Number(part))))
+  ) {
     return { ok: false, error: 'VS Code cannot address this file name through its remote URL protocol' }
   }
   const suffix = target === 'file' ? ':1:1' : ''
@@ -618,7 +636,10 @@ export function buildVscodeRemoteUrl(
 /** Build the `vscode://file/<path>` target for the LOCAL instance (its workspace lives on
  * this machine): same path discipline as the remote URL — absolute, control-free, ≤ 4096,
  * segment-encoded — with the scheme hardcoded `vscode:`. */
-export function buildVscodeFileUrl(remotePath: string, newWindow = false): { ok: true; url: string } | { ok: false; error: string } {
+export function buildVscodeFileUrl(
+  remotePath: string,
+  newWindow = false,
+): { ok: true; url: string } | { ok: false; error: string } {
   const validatedPath = validateLocalPath(remotePath)
   if (!validatedPath.ok) return validatedPath
   const windowsStyle = /^[a-zA-Z]:[\\/]/.test(validatedPath.path) || validatedPath.path.startsWith('\\\\')
@@ -708,7 +729,11 @@ export function detectVscodeAvailability(
     return { available: false }
   }
   if (platform === 'win32') {
-    if (localAppData !== undefined && localAppData !== '' && isFile(path.join(localAppData, 'Programs', 'Microsoft VS Code', 'Code.exe'))) {
+    if (
+      localAppData !== undefined &&
+      localAppData !== '' &&
+      isFile(path.join(localAppData, 'Programs', 'Microsoft VS Code', 'Code.exe'))
+    ) {
       return { available: true }
     }
     return { available: hasExecutableInPath('code.cmd', pathEnv, ';', accessX) }
@@ -726,7 +751,10 @@ export function detectVscodeInsidersAvailability(homeDir = os.homedir(), exists 
   return exists(path.join('/Applications', app)) || exists(path.join(homeDir, 'Applications', app))
 }
 
-async function runVscodeLaunchUnchecked(req: VscodeLaunchRequest, ctx: VscodeLaunchContext): Promise<{ ok: true } | { ok: false; error: string }> {
+async function runVscodeLaunchUnchecked(
+  req: VscodeLaunchRequest,
+  ctx: VscodeLaunchContext,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   // Symmetric validation for the renderer-button IPC path: its instance string is equally
   // untrusted; `local` is the reserved local-instance id (not in the ssh registry).
   if (typeof req.instanceId !== 'string' || (req.instanceId !== 'local' && !INSTANCE_ID_PATTERN.test(req.instanceId))) {
@@ -755,7 +783,10 @@ async function runVscodeLaunchUnchecked(req: VscodeLaunchRequest, ctx: VscodeLau
     return { ok: false, error: `instance not found: ${req.instanceId}` }
   }
   if (instance.transport !== 'ssh') {
-    return { ok: false, error: `instance ${req.instanceId} is not an ssh transport instance (transport=${instance.transport})` }
+    return {
+      ok: false,
+      error: `instance ${req.instanceId} is not an ssh transport instance (transport=${instance.transport})`,
+    }
   }
   const built = buildVscodeRemoteUrl(instance.host, instance.user, instance.sshPort, req.path, newWindow, req.target)
   if (!built.ok) {
@@ -773,7 +804,10 @@ async function runVscodeLaunchUnchecked(req: VscodeLaunchRequest, ctx: VscodeLau
 
 /** Public exception boundary for every host adapter and URI-construction step: the OS
  * deep-link path calls it directly, so it must never reject on its own. */
-export async function runVscodeLaunch(req: VscodeLaunchRequest, ctx: VscodeLaunchContext): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function runVscodeLaunch(
+  req: VscodeLaunchRequest,
+  ctx: VscodeLaunchContext,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     return await runVscodeLaunchUnchecked(req, ctx)
   } catch (error) {

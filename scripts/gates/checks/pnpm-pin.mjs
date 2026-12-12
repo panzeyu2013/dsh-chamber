@@ -23,9 +23,13 @@ export function readPnpmPinSites(repoRoot) {
   const root = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
   const workflowDir = join(repoRoot, '.github', 'workflows')
   const workflowPins = []
-  for (const file of readdirSync(workflowDir).filter(name => /\.ya?ml$/u.test(name)).sort()) {
+  for (const file of readdirSync(workflowDir)
+    .filter(name => /\.ya?ml$/u.test(name))
+    .sort()) {
     const text = readFileSync(join(workflowDir, file), 'utf8')
-    for (const match of text.matchAll(/pnpm\/action-setup@[0-9a-f]{40}[^\n]*\n\s+with:\s*\n\s+version:\s*([^\s#]+)/gu)) {
+    for (const match of text.matchAll(
+      /pnpm\/action-setup@[0-9a-f]{40}[^\n]*\n\s+with:\s*\n\s+version:\s*([^\s#]+)/gu,
+    )) {
       workflowPins.push({ file: '.github/workflows/' + file, version: match[1] })
     }
   }
@@ -33,7 +37,11 @@ export function readPnpmPinSites(repoRoot) {
   for (const spec of [
     { file: 'packages/desktop/package.json', label: 'dependencies.pnpm', pattern: /"pnpm"\s*:\s*"([^"]+)"/u },
     { file: 'packages/gateway/package.json', label: 'dependencies.pnpm', pattern: /"pnpm"\s*:\s*"([^"]+)"/u },
-    { file: 'packages/desktop/scripts/bundle-dsh.mjs', label: 'BUNDLE_PNPM_VERSION', pattern: /const BUNDLE_PNPM_VERSION = '([^']+)'/u },
+    {
+      file: 'packages/desktop/scripts/bundle-dsh.mjs',
+      label: 'BUNDLE_PNPM_VERSION',
+      pattern: /const BUNDLE_PNPM_VERSION = '([^']+)'/u,
+    },
   ]) {
     const text = readFileSync(join(repoRoot, spec.file), 'utf8')
     const match = spec.pattern.exec(text)
@@ -59,12 +67,32 @@ export function pnpmPinFindings({ packageManager, workflowPins, mirrors }) {
   const findings = []
   for (const pin of workflowPins) {
     if (pin.version !== expected) {
-      findings.push(pin.file + ': pnpm/action-setup version=' + pin.version + ' != ' + expected + '（单一来源 ' + PNPM_SOURCE + '）')
+      findings.push(
+        pin.file +
+          ': pnpm/action-setup version=' +
+          pin.version +
+          ' != ' +
+          expected +
+          '（单一来源 ' +
+          PNPM_SOURCE +
+          '）',
+      )
     }
   }
   for (const mirror of mirrors) {
     if (mirror.version !== expected) {
-      findings.push(mirror.file + ': ' + mirror.label + '=' + mirror.version + ' != ' + expected + '（单一来源 ' + PNPM_SOURCE + '）')
+      findings.push(
+        mirror.file +
+          ': ' +
+          mirror.label +
+          '=' +
+          mirror.version +
+          ' != ' +
+          expected +
+          '（单一来源 ' +
+          PNPM_SOURCE +
+          '）',
+      )
     }
   }
   return findings

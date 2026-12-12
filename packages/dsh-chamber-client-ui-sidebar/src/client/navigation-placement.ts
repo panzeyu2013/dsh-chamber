@@ -6,12 +6,17 @@ interface NavigationPresentation<T> {
 }
 
 export function createNavigationRegistry<T>() {
-  const registrations = new Map<string, {
-    anchor: HTMLElement
-    presentation?: NavigationPresentation<T>
-  }>()
+  const registrations = new Map<
+    string,
+    {
+      anchor: HTMLElement
+      presentation?: NavigationPresentation<T>
+    }
+  >()
   const listeners = new Set<() => void>()
-  const notify = (): void => { for (const listener of listeners) listener() }
+  const notify = (): void => {
+    for (const listener of listeners) listener()
+  }
   return {
     register(sourceId: string, anchor: HTMLElement): () => void {
       const previous = registrations.get(sourceId)
@@ -43,16 +48,14 @@ export function createNavigationRegistry<T>() {
     },
     subscribe(listener: () => void): () => void {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 }
 
-export function placeNavigation(
-  target: HTMLElement,
-  anchor: HTMLElement | undefined,
-  scrollTop: number,
-): void {
+export function placeNavigation(target: HTMLElement, anchor: HTMLElement | undefined, scrollTop: number): void {
   if (anchor === undefined) {
     target.remove()
     return
@@ -70,8 +73,13 @@ export function placeNavigation(
   const scrollport = scrollTop > 0 ? target.querySelector<HTMLElement>('[data-chamber-sidebar-scroll]') : null
   if (scrollport !== null) scrollport.scrollTop = scrollTop
   // appendChild can also drop focus. A focus handoff to another control takes precedence.
-  if (previousFocus !== null && ownerDocument.activeElement === ownerDocument.body
-    && target.contains(previousFocus) && 'focus' in previousFocus && typeof previousFocus.focus === 'function') {
+  if (
+    previousFocus !== null &&
+    ownerDocument.activeElement === ownerDocument.body &&
+    target.contains(previousFocus) &&
+    'focus' in previousFocus &&
+    typeof previousFocus.focus === 'function'
+  ) {
     previousFocus.focus({ preventScroll: true })
   }
 }

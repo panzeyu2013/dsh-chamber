@@ -24,30 +24,39 @@ export function refuseOnEnvPinned(envPath: string | null, operation: EnvPinnedOp
   if (envPath !== null) throw refusalError(envPinnedRefusal(operation))
 }
 
-export function overrideMetadataRefusal(state: Extract<OverrideState, { kind: 'corrupt' } | { kind: 'unknown' }>): Error {
+export function overrideMetadataRefusal(
+  state: Extract<OverrideState, { kind: 'corrupt' } | { kind: 'unknown' }>,
+): Error {
   return refusalError({
     code: 'runtime_recovery_required',
-    error: state.kind === 'corrupt'
-      ? 'gateway runtime override metadata is corrupt'
-      : 'gateway runtime override metadata is unreadable: ' + state.detail,
+    error:
+      state.kind === 'corrupt'
+        ? 'gateway runtime override metadata is corrupt'
+        : 'gateway runtime override metadata is unreadable: ' + state.detail,
   })
 }
 
-export function pointerMetadataRefusal(state: Extract<CurrentPointerState, { kind: 'corrupt' } | { kind: 'unknown' }>): Error {
+export function pointerMetadataRefusal(
+  state: Extract<CurrentPointerState, { kind: 'corrupt' } | { kind: 'unknown' }>,
+): Error {
   return refusalError({
     code: 'runtime_recovery_required',
-    error: state.kind === 'corrupt'
-      ? 'gateway runtime current pointer is corrupt'
-      : 'gateway runtime current pointer is unreadable: ' + state.detail,
+    error:
+      state.kind === 'corrupt'
+        ? 'gateway runtime current pointer is corrupt'
+        : 'gateway runtime current pointer is unreadable: ' + state.detail,
   })
 }
 
-export function knownGoodMetadataRefusal(state: Extract<KnownGoodVersionsState, { kind: 'corrupt' } | { kind: 'unknown' }>): Error {
+export function knownGoodMetadataRefusal(
+  state: Extract<KnownGoodVersionsState, { kind: 'corrupt' } | { kind: 'unknown' }>,
+): Error {
   return refusalError({
     code: 'runtime_recovery_required',
-    error: state.kind === 'corrupt'
-      ? 'gateway runtime known-good metadata is corrupt'
-      : 'gateway runtime known-good metadata is unreadable: ' + state.detail,
+    error:
+      state.kind === 'corrupt'
+        ? 'gateway runtime known-good metadata is corrupt'
+        : 'gateway runtime known-good metadata is unreadable: ' + state.detail,
   })
 }
 

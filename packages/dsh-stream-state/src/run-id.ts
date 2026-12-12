@@ -30,8 +30,12 @@ export type RunIdFamily = 'host' | 'chamber' | 'legacy'
 
 /** Encode one chamber-namespace run id. Component text is percent-encoded so ':' stays structural. */
 export function chamberRunId(parts: ChamberRunParts): SessionRunId {
-  return CHAMBER_RUN_PREFIX + [parts.sourceFingerprint, String(parts.generation), parts.sessionId, String(parts.episode)]
-    .map(part => encodeURIComponent(part)).join(':')
+  return (
+    CHAMBER_RUN_PREFIX +
+    [parts.sourceFingerprint, String(parts.generation), parts.sessionId, String(parts.episode)]
+      .map(part => encodeURIComponent(part))
+      .join(':')
+  )
 }
 
 /** Encode one host-provided run key. */
@@ -51,7 +55,13 @@ export function parseChamberRunId(runId: SessionRunId): ChamberRunParts | null {
   if (!runId.startsWith(CHAMBER_RUN_PREFIX)) return null
   const parts = runId.slice(CHAMBER_RUN_PREFIX.length).split(':')
   if (parts.length !== 4) return null
-  const decoded: (string | null)[] = parts.map(part => { try { return decodeURIComponent(part) } catch { return null } })
+  const decoded: (string | null)[] = parts.map(part => {
+    try {
+      return decodeURIComponent(part)
+    } catch {
+      return null
+    }
+  })
   if (decoded.some(part => part === null)) return null
   const generation = Number(decoded[1])
   const episode = Number(decoded[3])

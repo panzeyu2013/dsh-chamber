@@ -33,7 +33,11 @@ export function revealFoldTargets(
   const seen = new Set<string>()
   for (const start of [hit.workspace.id, ...familyMainIds]) {
     if (start === undefined || start === '') continue
-    for (let parent = treeParents?.get(start); parent !== undefined && !seen.has(parent); parent = treeParents?.get(parent)) {
+    for (
+      let parent = treeParents?.get(start);
+      parent !== undefined && !seen.has(parent);
+      parent = treeParents?.get(parent)
+    ) {
       seen.add(parent)
       ids.add(parent)
     }

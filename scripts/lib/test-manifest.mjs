@@ -36,7 +36,13 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { inheritsTestRam, superviseTestEntry } from './test-ram.mjs'
-import { TEST_GROUP_MESSAGE, TEST_SUPERVISOR_PID, signalTestGroup, stopTestGroups, testGroupsBelow } from './test-processes.mjs'
+import {
+  TEST_GROUP_MESSAGE,
+  TEST_SUPERVISOR_PID,
+  signalTestGroup,
+  stopTestGroups,
+  testGroupsBelow,
+} from './test-processes.mjs'
 
 /** node:test summary lines: spec (`ℹ tests N`) and TAP (`# tests N`). */
 const SUMMARY_LINE = /^(?:ℹ|#) (tests|pass|fail|skipped) (\d+)\s*$/gm
@@ -75,7 +81,7 @@ export function parseTestShard(value) {
 export function testShardIncludes(file, shard) {
   if (shard === undefined) return true
   const hash = createHash('sha256').update(file).digest().readUInt32BE(0)
-  return hash % shard.total + 1 === shard.index
+  return (hash % shard.total) + 1 === shard.index
 }
 
 /**
@@ -142,7 +148,15 @@ export const TIMING_ENV = 'DSH_TEST_TIMING'
  * purpose and neither is a copy of the other.
  */
 export const MANIFEST_IGNORED_DIRECTORIES = new Set([
-  'node_modules', 'vendor', 'dist', 'lib', 'release', '.git', '.desktop-build', 'coverage', '.dev-user-data',
+  'node_modules',
+  'vendor',
+  'dist',
+  'lib',
+  'release',
+  '.git',
+  '.desktop-build',
+  'coverage',
+  '.dev-user-data',
 ])
 
 /**
@@ -153,7 +167,7 @@ export const MANIFEST_IGNORED_DIRECTORIES = new Set([
  */
 export function discoverManifestTestFiles(root, ignoredDirectories = MANIFEST_IGNORED_DIRECTORIES) {
   const found = []
-  const visit = (directory) => {
+  const visit = directory => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (entry.isDirectory()) {
         if (ignoredDirectories.has(entry.name)) continue
@@ -188,7 +202,7 @@ export function manifestLockstepProblems({
   standaloneFiles = [],
 }) {
   const problems = []
-  const fileOf = (entry) => (typeof entry === 'string' ? entry : entry.file)
+  const fileOf = entry => (typeof entry === 'string' ? entry : entry.file)
   for (const [label, files] of [...Object.entries(groups), ...Object.entries(platformFiles)]) {
     const names = files.map(fileOf)
     const duplicates = [...new Set(names.filter((name, index) => names.indexOf(name) !== index))]
@@ -196,11 +210,14 @@ export function manifestLockstepProblems({
   }
   const listed = [...Object.values(groups).flat().map(fileOf), ...Object.values(platformFiles).flat().map(fileOf)]
   const discovered = discoverManifestTestFiles(packageRoot, ignoredDirectories)
-  if (discovered.length === 0) problems.push('no test file was discovered — the lockstep assertion would be fooled by an empty set')
+  if (discovered.length === 0)
+    problems.push('no test file was discovered — the lockstep assertion would be fooled by an empty set')
   for (const file of discovered) {
-    if (!listed.includes(file) && !standaloneFiles.includes(file)) problems.push('on-disk test file is not listed: ' + file)
+    if (!listed.includes(file) && !standaloneFiles.includes(file))
+      problems.push('on-disk test file is not listed: ' + file)
   }
-  for (const file of new Set(listed)) if (!discovered.includes(file)) problems.push('listed test file is missing on disk: ' + file)
+  for (const file of new Set(listed))
+    if (!discovered.includes(file)) problems.push('listed test file is missing on disk: ' + file)
   for (const leg of platformSubsetsOfGroups) {
     const full = new Set(Object.values(groups).flat().map(fileOf))
     for (const file of (platformFiles[leg] ?? []).map(fileOf)) {
@@ -208,8 +225,10 @@ export function manifestLockstepProblems({
     }
   }
   for (const entry of allowlist) {
-    if (typeof entry.reason !== 'string' || entry.reason.trim() === '') problems.push('allowlist entry has no reason: ' + entry.file)
-    else if (!existsSync(join(packageRoot, entry.file))) problems.push('allowlist entry is missing on disk: ' + entry.file)
+    if (typeof entry.reason !== 'string' || entry.reason.trim() === '')
+      problems.push('allowlist entry has no reason: ' + entry.file)
+    else if (!existsSync(join(packageRoot, entry.file)))
+      problems.push('allowlist entry is missing on disk: ' + entry.file)
   }
   return problems
 }
@@ -251,7 +270,10 @@ function normalizeJoinedPath(base, reference) {
   const segments = []
   for (const segment of (String(base) + '/' + String(reference)).split(/[\\/]+/u)) {
     if (segment === '' || segment === '.') continue
-    if (segment === '..') { segments.pop(); continue }
+    if (segment === '..') {
+      segments.pop()
+      continue
+    }
     segments.push(segment)
   }
   return segments.join('/')
@@ -297,8 +319,10 @@ export function standaloneTestFiles(packageRoot) {
     let commands
     try {
       const scripts = JSON.parse(readFileSync(manifestPath, 'utf8')).scripts ?? {}
-      commands = Object.values(scripts).filter((command) => typeof command === 'string')
-    } catch { continue /* 清单缺失/不可读：该侧不贡献参考 */ }
+      commands = Object.values(scripts).filter(command => typeof command === 'string')
+    } catch {
+      continue /* 清单缺失/不可读：该侧不贡献参考 */
+    }
     const scopeDir = dirname(manifestPath)
     for (const command of commands) {
       for (const reference of wiringPathReferences(command)) references.push({ reference, scopeDir })
@@ -343,11 +367,20 @@ export function parseManifestDump(stdout) {
   let payload = null
   for (const line of String(stdout ?? '').split('\n')) {
     if (!line.startsWith(MANIFEST_DUMP_PREFIX)) continue
-    try { payload = JSON.parse(line.slice(MANIFEST_DUMP_PREFIX.length)) } catch { payload = null }
+    try {
+      payload = JSON.parse(line.slice(MANIFEST_DUMP_PREFIX.length))
+    } catch {
+      payload = null
+    }
   }
-  if (!Array.isArray(payload?.entries) || payload.entries.length === 0
-    || typeof payload.packageRoot !== 'string' || payload.packageRoot.length === 0
-    || payload.entries.some(entry => typeof entry?.file !== 'string' || entry.file.length === 0)) return null
+  if (
+    !Array.isArray(payload?.entries) ||
+    payload.entries.length === 0 ||
+    typeof payload.packageRoot !== 'string' ||
+    payload.packageRoot.length === 0 ||
+    payload.entries.some(entry => typeof entry?.file !== 'string' || entry.file.length === 0)
+  )
+    return null
   if (new Set(payload.entries.map(entry => entry.file)).size !== payload.entries.length) return null
   return payload
 }
@@ -369,7 +402,11 @@ export function writeManifestDump(payload) {
  * @param {object} [options] - cwd/env/timeoutMs/maxBufferBytes/drainGraceMs.
  * @returns {{ promise: Promise<object>, kill: () => void }}
  */
-export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferBytes = MAX_CHILD_OUTPUT_BYTES, drainGraceMs = DEFAULT_DRAIN_GRACE_MS } = {}) {
+export function spawnCaptured(
+  command,
+  args,
+  { cwd, env, timeoutMs, maxBufferBytes = MAX_CHILD_OUTPUT_BYTES, drainGraceMs = DEFAULT_DRAIN_GRACE_MS } = {},
+) {
   const managed = process.connected && process.env[TEST_SUPERVISOR_PID] === String(process.ppid)
   const child = spawn(command, args, { cwd, env, detached: managed, stdio: ['inherit', 'pipe', 'pipe'] })
   const groups = managed && child.pid !== undefined ? new Set([child.pid]) : null
@@ -389,7 +426,9 @@ export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferByt
     }
   }
   let resolveResult
-  const promise = new Promise((resolvePromise) => { resolveResult = resolvePromise })
+  const promise = new Promise(resolvePromise => {
+    resolveResult = resolvePromise
+  })
   let stdout = ''
   let stderr = ''
   let capturedBytes = 0
@@ -413,7 +452,7 @@ export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferByt
     hardKill = setTimeout(() => terminate('SIGKILL'), graceMs)
     hardKill.unref?.()
   }
-  const finish = (error) => {
+  const finish = error => {
     if (settled) return
     settled = true
     if (timer !== undefined) clearTimeout(timer)
@@ -430,10 +469,13 @@ export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferByt
       resolveResult(result)
       return
     }
-    stopTestGroups(groups).then(() => {
-      for (const group of groups) reportGroup(group, true)
-      resolveResult(result)
-    }, cleanupError => resolveResult({ ...result, error: error ?? cleanupError }))
+    stopTestGroups(groups).then(
+      () => {
+        for (const group of groups) reportGroup(group, true)
+        resolveResult(result)
+      },
+      cleanupError => resolveResult({ ...result, error: error ?? cleanupError }),
+    )
   }
   child.stdout.setEncoding('utf8')
   child.stderr.setEncoding('utf8')
@@ -447,17 +489,20 @@ export function spawnCaptured(command, args, { cwd, env, timeoutMs, maxBufferByt
       terminate('SIGKILL')
     }
   }
-  child.stdout.on('data', (chunk) => append(chunk, 'out'))
-  child.stderr.on('data', (chunk) => append(chunk, 'err'))
-  child.on('error', (error) => finish(error))
+  child.stdout.on('data', chunk => append(chunk, 'out'))
+  child.stderr.on('data', chunk => append(chunk, 'err'))
+  child.on('error', error => finish(error))
   const settleAfterStop = (drainExpired = false) => {
     if (drainExpired) {
       // Loud, never silent: the process is gone but its stdio stayed open (a
       // leaked descendant still holds the pipe). The slot is released with what
       // was captured, and the transcript says so, so a truncated tail is visible
       // evidence rather than a mystery.
-      stderr += (stderr === '' || stderr.endsWith('\n') ? '' : '\n')
-        + '[runner] stdio stayed open ' + String(drainGraceMs) + 'ms after exit; released with a leaked descendant still holding it\n'
+      stderr +=
+        (stderr === '' || stderr.endsWith('\n') ? '' : '\n') +
+        '[runner] stdio stayed open ' +
+        String(drainGraceMs) +
+        'ms after exit; released with a leaked descendant still holding it\n'
     }
     if (timedOut) finish(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
     else if (overflowed) finish(Object.assign(new Error('maxBuffer exceeded'), { code: 'ENOBUFS' }))
@@ -537,8 +582,9 @@ export function evaluateChildRun(file, result, allowlist = [], { requireNoSkips 
     if (code === 'ETIMEDOUT') {
       return {
         ok: false,
-        reason: '按文件超时（ETIMEDOUT）：文件在预算内未退出，子进程已被 SIGTERM/SIGKILL 收尾'
-          + '——上方的 ✖ 可能无详情（node:test 的失败详情随进程被杀而丢失），先查泄漏的句柄/子进程',
+        reason:
+          '按文件超时（ETIMEDOUT）：文件在预算内未退出，子进程已被 SIGTERM/SIGKILL 收尾' +
+          '——上方的 ✖ 可能无详情（node:test 的失败详情随进程被杀而丢失），先查泄漏的句柄/子进程',
       }
     }
     if (code === 'ENOBUFS') {
@@ -547,14 +593,18 @@ export function evaluateChildRun(file, result, allowlist = [], { requireNoSkips 
     return { ok: false, reason: '无法启动：' + String(result.error.message ?? result.error) }
   }
   if (result.status !== 0) {
-    return { ok: false, reason: 'exit ' + (result.status ?? ('signal ' + (result.signal ?? 'unknown'))) }
+    return { ok: false, reason: 'exit ' + (result.status ?? 'signal ' + (result.signal ?? 'unknown')) }
   }
   if (allowlist.some(entry => entry.file === file)) return { ok: true }
   const totals = parseReportedTotals(String(result.stdout ?? '') + '\n' + String(result.stderr ?? ''))
-  if (totals.tests === null) return { ok: false, reason: '未运行任何测试（无 node:test 汇总行；零测试文件不得视为通过）' }
+  if (totals.tests === null)
+    return { ok: false, reason: '未运行任何测试（无 node:test 汇总行；零测试文件不得视为通过）' }
   if (totals.tests === 0) return { ok: false, reason: 'node:test 汇总 tests 0（零测试文件不得视为通过）' }
   if (requireNoSkips && (totals.skipped ?? 0) > 0) {
-    return { ok: false, reason: 'macOS 腿不得有跳过用例（skipped ' + String(totals.skipped) + '）——缺前置必须红，不得静默降覆盖' }
+    return {
+      ok: false,
+      reason: 'macOS 腿不得有跳过用例（skipped ' + String(totals.skipped) + '）——缺前置必须红，不得静默降覆盖',
+    }
   }
   // guard 'registered': the manifest only needs the child to have ENTERED
   // node:test with at least one registered test. This is the documented
@@ -583,7 +633,8 @@ export function selectManifest({ groups, platformFiles = {}, argv = [], allowPla
     if (argument !== '--group' && !argument.startsWith('--group=')) continue
     const name = argument === '--group' ? argv[++index] : argument.slice('--group='.length)
     if (!name || name.startsWith('--')) return { error: '--group needs a test group name' }
-    if (!Object.hasOwn(groups, name)) return { error: `unknown test group ${name}. Available groups: ${Object.keys(groups).join(', ')}` }
+    if (!Object.hasOwn(groups, name))
+      return { error: `unknown test group ${name}. Available groups: ${Object.keys(groups).join(', ')}` }
     requestedGroups.add(name)
   }
   const win32 = argv.includes('--win32')
@@ -591,8 +642,10 @@ export function selectManifest({ groups, platformFiles = {}, argv = [], allowPla
   if (win32 && macos) return { error: '--win32 and --macos are mutually exclusive' }
   const leg = win32 ? 'win32' : macos ? 'macos' : undefined
   if (leg === undefined || platformFiles[leg] === undefined) {
-    const selected = requestedGroups.size === 0 ? groups
-      : Object.fromEntries(Object.entries(groups).filter(([name]) => requestedGroups.has(name)))
+    const selected =
+      requestedGroups.size === 0
+        ? groups
+        : Object.fromEntries(Object.entries(groups).filter(([name]) => requestedGroups.has(name)))
     return { groups: selected, leg: undefined }
   }
   // A leg selects a SUBSET of the manifest: every file is looked up in GROUPS so
@@ -605,9 +658,13 @@ export function selectManifest({ groups, platformFiles = {}, argv = [], allowPla
     const entry = all.find(candidate => candidate.file === file)
     if (entry === undefined) {
       if (!allowPlatformFilesOutsideGroups) return { error: '--' + leg + ' lists a file outside GROUPS: ' + file }
-      if (requestedGroups.size === 0) entries.push({
-        ...(typeof item === 'string' ? {} : item), group: leg, file, nodeArgs: typeof item === 'string' ? [] : (item.nodeArgs ?? []),
-      })
+      if (requestedGroups.size === 0)
+        entries.push({
+          ...(typeof item === 'string' ? {} : item),
+          group: leg,
+          file,
+          nodeArgs: typeof item === 'string' ? [] : (item.nodeArgs ?? []),
+        })
       continue
     }
     if (requestedGroups.size === 0 || requestedGroups.has(entry.group)) entries.push({ ...entry, group: leg })
@@ -622,7 +679,9 @@ export function selectManifest({ groups, platformFiles = {}, argv = [], allowPla
  */
 export function collectEntries(groups) {
   return Object.entries(groups).flatMap(([group, list]) =>
-    list.map(entry => (typeof entry === 'string' ? { group, file: entry, nodeArgs: [] } : { group, nodeArgs: [], ...entry })),
+    list.map(entry =>
+      typeof entry === 'string' ? { group, file: entry, nodeArgs: [] } : { group, nodeArgs: [], ...entry },
+    ),
   )
 }
 
@@ -680,24 +739,27 @@ export function emptyManifestProblems(groups) {
  * judges it by exit status alone — an && chain has no single node:test summary).
  * @returns {{ failed: { entry: object, reason: string } | null, failures: { entry: object, reason: string }[] }}
  */
-export async function runEntries(entries, {
-  packageRoot,
-  jobs = 1,
-  additionalJobs,
-  timeoutMs,
-  zeroTestAllowlist = [],
-  requireNoSkips = false,
-  guard = 'executed',
-  keepGoing = false,
-  env,
-  runner,
-  schedule,
-  collectResults = false,
-  reportTiming,
-  log = (line) => console.log(line),
-  writeStdout = (text) => process.stdout.write(text),
-  writeStderr = (text) => process.stderr.write(text),
-} = {}) {
+export async function runEntries(
+  entries,
+  {
+    packageRoot,
+    jobs = 1,
+    additionalJobs,
+    timeoutMs,
+    zeroTestAllowlist = [],
+    requireNoSkips = false,
+    guard = 'executed',
+    keepGoing = false,
+    env,
+    runner,
+    schedule,
+    collectResults = false,
+    reportTiming,
+    log = line => console.log(line),
+    writeStdout = text => process.stdout.write(text),
+    writeStderr = text => process.stderr.write(text),
+  } = {},
+) {
   const results = new Array(entries.length)
   const handles = new Map()
   const failures = []
@@ -713,14 +775,16 @@ export async function runEntries(entries, {
   let failedIndex = -1
   let failedPrinted = false
   let resolveDone
-  const done = new Promise((resolvePromise) => { resolveDone = resolvePromise })
+  const done = new Promise(resolvePromise => {
+    resolveDone = resolvePromise
+  })
   const workSlots = entries.reduce((sum, entry) => sum + (entry.slots ?? 1), 0)
   const limitFor = count => Math.max(1, Math.min(count, workSlots))
   let limit = limitFor(jobs)
   const capacity = [{ startMs: 0, jobs: limit }]
   // A global scheduling label (the package step / gate display) plus the
   // manifest group when the entry belongs to one.
-  const sectionOf = (entry) => {
+  const sectionOf = entry => {
     const group = entry.group === undefined || entry.group === '' ? undefined : String(entry.group)
     if (entry.label === undefined) return group ?? '<unnamed>'
     return group === undefined ? String(entry.label) : entry.label + ' / ' + group
@@ -766,40 +830,42 @@ export async function runEntries(entries, {
       // A pre-run section (a package step that is not manifest-based, or a
       // failed dump) carries its captured result: it is ordered with the rest
       // but never spawned again. rawStatus entries pass on exit 0 alone.
-      const handle = entry.preResult !== undefined
-        ? { promise: Promise.resolve(entry.preResult), kill() {} }
-        : runner !== undefined
-          ? runner(entry)
-          : entry.command !== undefined
-            ? spawnCaptured(entry.command, entry.args ?? [], {
-              cwd: entry.cwd ?? entry.packageRoot ?? packageRoot,
-              env: entry.env ?? env,
-              timeoutMs: entry.timeoutMs ?? timeoutMs,
-            })
-            : spawnCaptured(process.execPath, [...entry.nodeArgs, entry.file], {
-              cwd: entry.packageRoot ?? packageRoot,
-              env: entry.env ?? env,
-              timeoutMs: entry.timeoutMs ?? timeoutMs,
-            })
+      const handle =
+        entry.preResult !== undefined
+          ? { promise: Promise.resolve(entry.preResult), kill() {} }
+          : runner !== undefined
+            ? runner(entry)
+            : entry.command !== undefined
+              ? spawnCaptured(entry.command, entry.args ?? [], {
+                  cwd: entry.cwd ?? entry.packageRoot ?? packageRoot,
+                  env: entry.env ?? env,
+                  timeoutMs: entry.timeoutMs ?? timeoutMs,
+                })
+              : spawnCaptured(process.execPath, [...entry.nodeArgs, entry.file], {
+                  cwd: entry.packageRoot ?? packageRoot,
+                  env: entry.env ?? env,
+                  timeoutMs: entry.timeoutMs ?? timeoutMs,
+                })
       handles.set(index, handle)
       active += slots
       if (entry.preResult === undefined) starts[index] = Math.round(startedAt - runStartedAt)
-      handle.promise.then((result) => {
+      handle.promise.then(result => {
         active -= slots
         handles.delete(index)
         // A pre-run section was captured during resolve, not spawned here:
         // recording 0ms would misreport it as pool work in the timing JSON.
         timings[index] = entry.preResult !== undefined ? null : Math.round(performance.now() - startedAt)
-        const verdict = entry.rawStatus === true
-          ? (result.error != null
-            ? { ok: false, reason: String(result.error.message ?? result.error) }
-            : result.status === 0
-            ? { ok: true }
-            : { ok: false, reason: 'exit ' + String(result.status ?? ('signal ' + String(result.signal))) })
-          : evaluateChildRun(entry.file, result, entry.zeroTestAllowlist ?? zeroTestAllowlist, {
-            requireNoSkips: entry.requireNoSkips ?? requireNoSkips,
-            guard: entry.guard ?? guard,
-          })
+        const verdict =
+          entry.rawStatus === true
+            ? result.error != null
+              ? { ok: false, reason: String(result.error.message ?? result.error) }
+              : result.status === 0
+                ? { ok: true }
+                : { ok: false, reason: 'exit ' + String(result.status ?? 'signal ' + String(result.signal)) }
+            : evaluateChildRun(entry.file, result, entry.zeroTestAllowlist ?? zeroTestAllowlist, {
+                requireNoSkips: entry.requireNoSkips ?? requireNoSkips,
+                guard: entry.guard ?? guard,
+              })
         results[index] = { entry, result, verdict }
         if (!verdict.ok) {
           if (!keepGoing) stopped = true
@@ -811,7 +877,10 @@ export async function runEntries(entries, {
           if (keepGoing || failed === null) {
             const record = { entry, reason: verdict.reason }
             failures.push(record)
-            if (failed === null) { failed = record; failedIndex = index }
+            if (failed === null) {
+              failed = record
+              failedIndex = index
+            }
           }
         }
         flush()
@@ -821,13 +890,18 @@ export async function runEntries(entries, {
     if (active === 0) resolveDone()
   }
   pump()
-  void additionalJobs?.then(released => {
-    const expanded = limitFor(jobs + released)
-    if (stopped || next === entries.length || expanded <= limit) return
-    limit = expanded
-    capacity.push({ startMs: elapsed(), jobs: limit })
-    pump()
-  }, () => { /* The owner of the other lane reports its error. */ })
+  void additionalJobs?.then(
+    released => {
+      const expanded = limitFor(jobs + released)
+      if (stopped || next === entries.length || expanded <= limit) return
+      limit = expanded
+      capacity.push({ startMs: elapsed(), jobs: limit })
+      pump()
+    },
+    () => {
+      /* The owner of the other lane reports its error. */
+    },
+  )
   await done
   if (!keepGoing && failed !== null && !failedPrinted && failedIndex >= 0) {
     // The ordered walk could not reach the failure: the stop-on-failure kill
@@ -849,8 +923,10 @@ export async function runEntries(entries, {
       capacity,
       entries: entries.map((entry, index) => {
         const outcome = results[index]
-        const cases = entry.rawStatus === true || outcome === undefined ? undefined
-          : parseReportedTotals((outcome.result.stdout ?? '') + '\n' + (outcome.result.stderr ?? ''))
+        const cases =
+          entry.rawStatus === true || outcome === undefined
+            ? undefined
+            : parseReportedTotals((outcome.result.stdout ?? '') + '\n' + (outcome.result.stderr ?? ''))
         return {
           label: entry.label ?? entry.group ?? '',
           file: entry.file,
@@ -989,7 +1065,14 @@ export async function runTestManifest({
     }
     return
   }
-  const { failed } = await runEntries(entries, { packageRoot, jobs: resolvedJobs, timeoutMs, zeroTestAllowlist, requireNoSkips: noSkips, guard })
+  const { failed } = await runEntries(entries, {
+    packageRoot,
+    jobs: resolvedJobs,
+    timeoutMs,
+    zeroTestAllowlist,
+    requireNoSkips: noSkips,
+    guard,
+  })
   if (failed !== null) {
     console.error('[test] ' + failed.entry.file + ' failed (' + failed.reason + ')')
     process.exit(1)

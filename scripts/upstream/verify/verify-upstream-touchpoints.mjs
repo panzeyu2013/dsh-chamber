@@ -97,17 +97,21 @@
  */
 
 import { createHash } from 'node:crypto'
-import {
-  closeSync, existsSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync,
-} from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawn, spawnSync } from 'node:child_process'
 import { artifactGateVerdict, compareOutputs, restoreDir, snapshotDir } from './artifact-gate.mjs'
 import {
-  familyFindings, manifestMirrorFindings, pluginRowSingleSourceFindings, profileContractFindings,
-  PLUGIN_ROW_CONSUMERS, PLUGIN_ROW_SINGLE_SOURCE, runtimeFamilyNames, seedRegistryFindings,
+  familyFindings,
+  manifestMirrorFindings,
+  pluginRowSingleSourceFindings,
+  profileContractFindings,
+  PLUGIN_ROW_CONSUMERS,
+  PLUGIN_ROW_SINGLE_SOURCE,
+  runtimeFamilyNames,
+  seedRegistryFindings,
 } from './plugin-protection-gate.mjs'
 import { USAGE_EXIT_CODE, VERIFY_USAGE, parseVerifyArgs } from './verify-upstream-touchpoints-args.mjs'
 import { HOVER_PORT_SOURCES, hoverPortVerdict } from './verify-upstream-touchpoints-hover.mjs'
@@ -196,9 +200,10 @@ function warn(message) {
 }
 
 function readPin() {
-  const line = readFileSync(PIN_FILE, 'utf8').split('\n')
-    .map((l) => l.trim())
-    .find((l) => l !== '' && !l.startsWith('#'))
+  const line = readFileSync(PIN_FILE, 'utf8')
+    .split('\n')
+    .map(l => l.trim())
+    .find(l => l !== '' && !l.startsWith('#'))
   if (line === undefined) throw new Error(`缺少固定提交文件 ${PIN_FILE}`)
   return line
 }
@@ -210,17 +215,20 @@ function experimentalPackageNames() {
   const root = join(SUBMODULE, 'packages', 'experimental')
   if (!existsSync(root)) return null
   const names = new Set()
-  const walk = (dir) => {
+  const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
-      if (entry.name === 'node_modules' || entry.name === 'lib' || entry.name === 'dist' || entry.name === '.git') continue
+      if (entry.name === 'node_modules' || entry.name === 'lib' || entry.name === 'dist' || entry.name === '.git')
+        continue
       const full = join(dir, entry.name)
       const manifest = join(full, 'package.json')
       if (existsSync(manifest)) {
         try {
           const parsed = JSON.parse(readFileSync(manifest, 'utf8'))
           if (typeof parsed.name === 'string') names.add(parsed.name)
-        } catch { /* an unreadable experimental manifest is reported by its own package gate */ }
+        } catch {
+          /* an unreadable experimental manifest is reported by its own package gate */
+        }
       }
       walk(full)
     }
@@ -232,13 +240,18 @@ function experimentalPackageNames() {
 /** 收集目录下文件（排除 node_modules/lib 与给定排除前缀）。 */
 function collectFiles(root, excludePrefixes = []) {
   const out = []
-  const walk = (dir) => {
+  const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
       const rel = repoRel(root, full)
       if (entry.isDirectory()) {
-        if (entry.name === 'node_modules' || entry.name === 'lib' || entry.name === '.git'
-          || excludePrefixes.some((p) => rel === p || rel.startsWith(`${p}/`))) continue
+        if (
+          entry.name === 'node_modules' ||
+          entry.name === 'lib' ||
+          entry.name === '.git' ||
+          excludePrefixes.some(p => rel === p || rel.startsWith(`${p}/`))
+        )
+          continue
         walk(full)
       } else if (!rel.endsWith('.tsbuildinfo')) {
         out.push(rel)
@@ -250,7 +263,7 @@ function collectFiles(root, excludePrefixes = []) {
 }
 
 function within(rel, prefixes) {
-  return prefixes.some((p) => (p.endsWith('/') ? rel.startsWith(p) : rel === p))
+  return prefixes.some(p => (p.endsWith('/') ? rel.startsWith(p) : rel === p))
 }
 
 // ---------------------------------------------------------------------------
@@ -282,7 +295,9 @@ if (args.errors.length > 0) {
 // vendor 子模块未物化时给可读错误：裸 ENOENT 不可读，且 C1/C6/C9/C16 都需要 pin 树
 // （`--help` 与用法错误已在上方先行返回，不依赖 vendor）。
 if (!existsSync(join(SUBMODULE, 'packages'))) {
-  console.error('✗ verify-upstream-touchpoints: vendor/harness-checkout 未物化（submodule 为空）——先 `git submodule update --init --depth 1`（或用主 checkout 的 vendor 树）再跑；该门需要 pin 树做 C1/C6/C9/C16 判定。')
+  console.error(
+    '✗ verify-upstream-touchpoints: vendor/harness-checkout 未物化（submodule 为空）——先 `git submodule update --init --depth 1`（或用主 checkout 的 vendor 树）再跑；该门需要 pin 树做 C1/C6/C9/C16 判定。',
+  )
   process.exit(1)
 }
 
@@ -299,7 +314,6 @@ const FORKS = verifierForks(REGISTRY)
 
 /** ensure-harness-vendor EXCLUDED（fork 影子覆盖的上游包）——C6 存在性哨兵。 */
 const EXCLUDED_UPSTREAM_DIRS = REGISTRY.excludedUpstreamDirs
-
 
 /** 按目录前缀登记、且承诺「只承载数据文件」的 dropped 面：上游一旦往里放代码/类型，
  *  前缀登记就会把它静默吞掉，必须改成按文件重裁（registry 的 droppedNotes 里写着同一句
@@ -319,21 +333,17 @@ const pin = readPin()
 for (const fork of FORKS) {
   const forkRoot = join(ROOT, fork.rel)
   const upRoot = join(SUBMODULE, fork.upstream)
-  const droppedExact = fork.dropped.filter((p) => !p.endsWith('/'))
-  const droppedPrefix = fork.dropped.filter((p) => p.endsWith('/'))
-  const upstreamFiles = existsSync(upRoot)
-    ? collectFiles(upRoot)
-    : []
-  const forkFiles = existsSync(forkRoot)
-    ? collectFiles(forkRoot)
-    : []
+  const droppedExact = fork.dropped.filter(p => !p.endsWith('/'))
+  const droppedPrefix = fork.dropped.filter(p => p.endsWith('/'))
+  const upstreamFiles = existsSync(upRoot) ? collectFiles(upRoot) : []
+  const forkFiles = existsSync(forkRoot) ? collectFiles(forkRoot) : []
   const ownKeys = new Set(Object.keys(fork.own))
   const patchedKeys = new Set(Object.keys(fork.patched))
   let pure = 0
   let violations = []
   // 前缀登记的纯数据面：上游若把代码/类型放进该目录，前缀会把新文件整批吞掉，
   // 所以这里先于逐个文件的分类判定把它判红（判据见 DATA_ONLY_DROPPED_PREFIXES）。
-  for (const prefix of droppedPrefix.filter((p) => DATA_ONLY_DROPPED_PREFIXES.includes(p))) {
+  for (const prefix of droppedPrefix.filter(p => DATA_ONLY_DROPPED_PREFIXES.includes(p))) {
     for (const f of upstreamFiles) {
       if (!within(f, [prefix])) continue
       if (CODE_FILE_RE.test(f)) {
@@ -376,7 +386,9 @@ for (const fork of FORKS) {
     fail(`[${fork.name}] C1/C3 违规 ${violations.length} 项（pure 面被改 / 未登记补丁 / 上游文件漏裁决）:`)
     for (const v of violations) console.error(`    - ${v}`)
   } else {
-    console.log(`✓ [${fork.name}] C1/C3: pure=${pure} patched=${patchedKeys.size} own=${forkFiles.length - pure - patchedKeys.size} dropped=${fork.dropped.length}`)
+    console.log(
+      `✓ [${fork.name}] C1/C3: pure=${pure} patched=${patchedKeys.size} own=${forkFiles.length - pure - patchedKeys.size} dropped=${fork.dropped.length}`,
+    )
   }
   // Version anchor: the three shadow copies carry the UPSTREAM version (they
   // stand in for the upstream package of the same name). A fork that lives
@@ -413,15 +425,18 @@ for (const fork of FORKS) {
 // C4 —— roster
 {
   const coveredSrc = readFileSync(join(ROOT, 'packages/renderer/src/chamber-covered.ts'), 'utf8')
-  const readList = (marker) => {
+  const readList = marker => {
     const seg = coveredSrc.split(marker)[1]
     const m = seg.match(/=\s*\[([\s\S]*?)\n\]/)
-    return m[1].split('\n').filter((l) => /^\s+'@/.test(l)).map((l) => l.trim().match(/'([^']+)'/)[1])
+    return m[1]
+      .split('\n')
+      .filter(l => /^\s+'@/.test(l))
+      .map(l => l.trim().match(/'([^']+)'/)[1])
   }
   const covered = readList('export const CHAMBER_COVERED_IDS')
   const factory = readList('export const CHAMBER_COVERED_FACTORY_IDS')
   const factorySet = new Set(factory)
-  const factoryOutside = factory.filter((id) => !covered.includes(id))
+  const factoryOutside = factory.filter(id => !covered.includes(id))
   const dupCovered = covered.filter((id, i) => covered.indexOf(id) !== i)
   let rosterFails = 0
   for (const sentinel of COVERED_SENTINELS) {
@@ -465,20 +480,24 @@ for (const fork of FORKS) {
       remotes = undefined
     }
     if (remotes !== undefined) {
-    // Mount ORDER is runtime-significant and pinned by the single table
-    // (EXPECTED_MOUNT_PACKAGES). The import selection has no order semantics:
-    // it is judged as a SET against the same table, so an import added without
-    // a mount (漏挂载) is caught even when the mount array still matches.
-    const expected = [...EXPECTED_MOUNT_PACKAGES]
-    const selection = new Set(remotes)
-    const mountedSet = new Set(mounted)
-    if (mounted.length !== expected.length || mounted.some((name, index) => name !== expected[index])) {
-      fail(`C4 apply() 挂载数组 = ${JSON.stringify(mounted)}（期望 ${JSON.stringify(expected)}）——上游挂载序变更需重审 typert 契约`)
-    } else if (selection.size !== mountedSet.size || [...selection].some((name) => !mountedSet.has(name))) {
-      fail(`C4 选择面与挂载面集合不等：import=${JSON.stringify([...selection])} mounted=${JSON.stringify([...mountedSet])}`)
-    } else {
-      console.log(`✓ C4 remote assembly 契约 = ${mounted.length}（挂载顺序 == 表；import 选择集合 == 挂载集合）`)
-    }
+      // Mount ORDER is runtime-significant and pinned by the single table
+      // (EXPECTED_MOUNT_PACKAGES). The import selection has no order semantics:
+      // it is judged as a SET against the same table, so an import added without
+      // a mount (漏挂载) is caught even when the mount array still matches.
+      const expected = [...EXPECTED_MOUNT_PACKAGES]
+      const selection = new Set(remotes)
+      const mountedSet = new Set(mounted)
+      if (mounted.length !== expected.length || mounted.some((name, index) => name !== expected[index])) {
+        fail(
+          `C4 apply() 挂载数组 = ${JSON.stringify(mounted)}（期望 ${JSON.stringify(expected)}）——上游挂载序变更需重审 typert 契约`,
+        )
+      } else if (selection.size !== mountedSet.size || [...selection].some(name => !mountedSet.has(name))) {
+        fail(
+          `C4 选择面与挂载面集合不等：import=${JSON.stringify([...selection])} mounted=${JSON.stringify([...mountedSet])}`,
+        )
+      } else {
+        console.log(`✓ C4 remote assembly 契约 = ${mounted.length}（挂载顺序 == 表；import 选择集合 == 挂载集合）`)
+      }
     }
   }
 }
@@ -503,16 +522,22 @@ for (const fork of FORKS) {
   // 客户端镜像测试同一提取口径）。派生表在 gateway 模块加载时另有 fail-loud
   // 运行时门（mappedProbeDomains vs HOST_DOMAIN_PROBE_NAMES），本门是文本哨兵。
   const mapValues = mapBlock.includes('CHAMBER_HOST_PACKAGES')
-    ? [...readFileSync(join(ROOT, 'packages/control-plane/src/host-graph-seed.ts'), 'utf8')
-        .matchAll(/\{ insert: HOST_[A-Z_]+_INSERT, probe: \{ method: '([^']+)'/g)].map((m) => m[1])
-    : [...mapBlock.matchAll(/'([^']+)':\s*'([^']+)'/g)].map((m) => m[2])
+    ? [
+        ...readFileSync(join(ROOT, 'packages/control-plane/src/host-graph-seed.ts'), 'utf8').matchAll(
+          /\{ insert: HOST_[A-Z_]+_INSERT, probe: \{ method: '([^']+)'/g,
+        ),
+      ].map(m => m[1])
+    : [...mapBlock.matchAll(/'([^']+)':\s*'([^']+)'/g)].map(m => m[2])
   const listBlock = blockOf(runtimeSrc, 'HOST_DOMAIN_PROBE_NAMES = [', '] as const')
-  const listEntries = [...listBlock.matchAll(/'([^']+)'/g)].map((m) => m[1])
+  const listEntries = [...listBlock.matchAll(/'([^']+)'/g)].map(m => m[1])
   const gatewaySet = new Set(mapValues)
   const runtimeSet = new Set(listEntries)
-  if (mapValues.length !== gatewaySet.size || listEntries.length !== runtimeSet.size
-    || gatewaySet.size !== runtimeSet.size
-    || [...gatewaySet].some((v) => !runtimeSet.has(v))) {
+  if (
+    mapValues.length !== gatewaySet.size ||
+    listEntries.length !== runtimeSet.size ||
+    gatewaySet.size !== runtimeSet.size ||
+    [...gatewaySet].some(v => !runtimeSet.has(v))
+  ) {
     fail('C7 种子域漂移：gateway HOST_PACKAGE_PROBE_DOMAINS 值集 != dsh-runtime HOST_DOMAIN_PROBE_NAMES（两侧同改）')
   } else {
     console.log(`✓ C7 种子域锁步: ${[...gatewaySet].join(', ')}`)
@@ -547,7 +572,7 @@ for (const fork of FORKS) {
         const srcDir = join(ROOT, artifact.split('/dist/')[0].split('/lib/')[0], 'src')
         if (!existsSync(srcDir)) continue
         let newest = 0
-        const walk = (d) => {
+        const walk = d => {
           for (const entry of readdirSync(d, { withFileTypes: true })) {
             const full = join(d, entry.name)
             if (entry.isDirectory()) {
@@ -561,7 +586,8 @@ for (const fork of FORKS) {
         if (statSync(artifactPath).mtimeMs < newest) stale.push(artifact)
       }
     }
-    if (stale.length > 0) warn(`C8 生成物 mtime 落后（advisory；fresh checkout 会误报，请用默认重建门）: ${stale.join(', ')}`)
+    if (stale.length > 0)
+      warn(`C8 生成物 mtime 落后（advisory；fresh checkout 会误报，请用默认重建门）: ${stale.join(', ')}`)
     else console.log('✓ C8 生成物 mtime 新鲜（advisory 模式）')
   } else {
     // Serialize the in-place rebuild: two concurrent runs would interleave
@@ -586,7 +612,12 @@ for (const fork of FORKS) {
         const recorded = Number.parseInt(`${readFileSync(lockPath, 'utf8')}`.trim(), 10)
         let alive = false
         if (Number.isInteger(recorded) && recorded > 0) {
-          try { process.kill(recorded, 0); alive = true } catch { alive = false }
+          try {
+            process.kill(recorded, 0)
+            alive = true
+          } catch {
+            alive = false
+          }
         }
         if (alive) {
           lockBlocked = true
@@ -608,15 +639,27 @@ for (const fork of FORKS) {
     } else {
       // Snapshot/restore/compare live in scripts/upstream/verify/artifact-gate.mjs so the
       // decision logic is unit-tested (see artifact-gate.test.mjs).
-      const artifactDirs = (group) => [...new Set(group.outputs.map(output => dirname(join(ROOT, output))))]
+      const artifactDirs = group => [...new Set(group.outputs.map(output => dirname(join(ROOT, output))))]
       let inFlight = undefined
       let child = undefined
-      const onSignal = (signal) => {
-        try { child?.kill('SIGTERM') } catch { /* already gone */ }
-        if (inFlight !== undefined) {
-          try { inFlight() } catch (error) { console.error(`C8 信号恢复失败: ${error.message}`) }
+      const onSignal = signal => {
+        try {
+          child?.kill('SIGTERM')
+        } catch {
+          /* already gone */
         }
-        try { rmSync(lockPath, { force: true }) } catch { /* best effort */ }
+        if (inFlight !== undefined) {
+          try {
+            inFlight()
+          } catch (error) {
+            console.error(`C8 信号恢复失败: ${error.message}`)
+          }
+        }
+        try {
+          rmSync(lockPath, { force: true })
+        } catch {
+          /* best effort */
+        }
         process.exit(signal === 'SIGINT' ? 130 : 143)
       }
       process.on('SIGINT', () => onSignal('SIGINT'))
@@ -624,35 +667,45 @@ for (const fork of FORKS) {
       // Async spawn (not spawnSync): the event loop must stay free so a signal
       // during a rebuild is handled immediately — restore, kill the child, exit.
       const BUILD_TIMEOUT_MS = 300_000
-      const runBuild = (script) => new Promise((resolve) => {
-        const proc = spawn(process.execPath, [script], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] })
-        child = proc
-        let stderr = ''
-        let timedOut = false
-        const timer = setTimeout(() => {
-          timedOut = true
-          try { proc.kill('SIGKILL') } catch { /* already gone */ }
-        }, BUILD_TIMEOUT_MS)
-        proc.stderr.on('data', (chunk) => { stderr += chunk })
-        proc.on('error', (error) => {
-          clearTimeout(timer)
-          child = undefined
-          resolve({ status: -1, stderr: error.message })
+      const runBuild = script =>
+        new Promise(resolve => {
+          const proc = spawn(process.execPath, [script], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] })
+          child = proc
+          let stderr = ''
+          let timedOut = false
+          const timer = setTimeout(() => {
+            timedOut = true
+            try {
+              proc.kill('SIGKILL')
+            } catch {
+              /* already gone */
+            }
+          }, BUILD_TIMEOUT_MS)
+          proc.stderr.on('data', chunk => {
+            stderr += chunk
+          })
+          proc.on('error', error => {
+            clearTimeout(timer)
+            child = undefined
+            resolve({ status: -1, stderr: error.message })
+          })
+          proc.on('close', status => {
+            clearTimeout(timer)
+            child = undefined
+            resolve({
+              status: timedOut ? -1 : status,
+              stderr: timedOut ? `${stderr}\nbuild timed out after ${BUILD_TIMEOUT_MS}ms` : stderr,
+            })
+          })
         })
-        proc.on('close', (status) => {
-          clearTimeout(timer)
-          child = undefined
-          resolve({ status: timedOut ? -1 : status, stderr: timedOut ? `${stderr}\nbuild timed out after ${BUILD_TIMEOUT_MS}ms` : stderr })
-        })
-      })
       const stale = []
       const skipped = []
       try {
         for (const group of groups) {
-          const paths = group.outputs.map((output) => join(ROOT, output))
+          const paths = group.outputs.map(output => join(ROOT, output))
           const missing = group.outputs.filter((_, index) => !existsSync(paths[index]))
           if (missing.length > 0) {
-            stale.push(...missing.map((output) => `${output}（缺失）`))
+            stale.push(...missing.map(output => `${output}（缺失）`))
             continue
           }
           let snapshots
@@ -662,7 +715,9 @@ for (const fork of FORKS) {
             stale.push(`${group.script} 的产物不可读：${error.message}`)
             continue
           }
-          inFlight = () => { for (const [dir, files] of snapshots) restoreDir(dir, files) }
+          inFlight = () => {
+            for (const [dir, files] of snapshots) restoreDir(dir, files)
+          }
           try {
             const run = await runBuild(group.script)
             if (run.status !== 0) {
@@ -670,12 +725,7 @@ for (const fork of FORKS) {
               skipped.push(`${group.script}（构建不可用：${detail}）`)
               continue
             }
-            stale.push(...compareOutputs(
-              group.outputs,
-              ROOT,
-              snapshots,
-              (abs, dir) => relative(dir, abs),
-            ))
+            stale.push(...compareOutputs(group.outputs, ROOT, snapshots, (abs, dir) => relative(dir, abs)))
           } finally {
             // Restore the whole artifact directory verbatim (extra files
             // removed, originals written back) — the gate must not leave a
@@ -707,22 +757,30 @@ for (const fork of FORKS) {
   }
   const retired = checkRetiredPatches()
   for (const entry of retired) {
-    if (!entry.ok) fail(`C9 退役补丁 ensure 断言失败（上游修复回退/漂移，drift I-7）: ${entry.vendorFile} — ${entry.detail}`)
+    if (!entry.ok)
+      fail(`C9 退役补丁 ensure 断言失败（上游修复回退/漂移，drift I-7）: ${entry.vendorFile} — ${entry.detail}`)
   }
   const results = checkVendorPatchSources()
   const editCount = VENDOR_PATCHES.reduce((total, patch) => total + patch.edits.length, 0)
   const drifted = results.filter(result => result.verdict === 'drift')
   const candidates = results.filter(result => result.verdict === 'retire-candidate')
   if (drifted.length > 0) {
-    fail(`C9 vendor 补丁锚漂移（重锚后需按新 pin 重导补丁）: ${drifted.map(b => `${b.vendorFile} — ${b.detail}`).join('; ')}`)
+    fail(
+      `C9 vendor 补丁锚漂移（重锚后需按新 pin 重导补丁）: ${drifted.map(b => `${b.vendorFile} — ${b.detail}`).join('; ')}`,
+    )
   }
   if (candidates.length > 0) {
-    fail('C9 vendor 补丁 retire-candidate（上游已带修复形状；仍 release-blocking，remediation = 移入 RETIRED_PATCHES 的 ensure 断言区，并在同批删除补丁与产物 marker）: '
-      + candidates.map(b => `${b.vendorFile} — ${b.detail}`).join('; '))
+    fail(
+      'C9 vendor 补丁 retire-candidate（上游已带修复形状；仍 release-blocking，remediation = 移入 RETIRED_PATCHES 的 ensure 断言区，并在同批删除补丁与产物 marker）: ' +
+        candidates.map(b => `${b.vendorFile} — ${b.detail}`).join('; '),
+    )
   }
   if (drifted.length === 0 && candidates.length === 0) {
     if (results.length === 0) warn('C9 未注册任何 vendor 补丁（如确已全部退役可忽略）')
-    else console.log(`✓ C9 vendor 补丁锚: ${results.length} entries / ${new Set(results.map((result) => result.vendorFile)).size} 文件 / ${editCount} 处锚点全部唯一命中；退役 ensure 断言 ${retired.length} 条`)
+    else
+      console.log(
+        `✓ C9 vendor 补丁锚: ${results.length} entries / ${new Set(results.map(result => result.vendorFile)).size} 文件 / ${editCount} 处锚点全部唯一命中；退役 ensure 断言 ${retired.length} 条`,
+      )
   }
 }
 
@@ -755,7 +813,9 @@ for (const fork of FORKS) {
     // `bundle:dsh`); a mismatch means this worktree has not rebundled yet, not
     // that the anchored line is wrong. The tracked lockfile stays the
     // authority, so this is loud but advisory.
-    warn(`C10 本工作目录的 bundle 清单 ${manifestVersion} 落后于锁文件 ${current}（派生本地状态；跑 bundle:dsh 刷新即可，不影响锚）`)
+    warn(
+      `C10 本工作目录的 bundle 清单 ${manifestVersion} 落后于锁文件 ${current}（派生本地状态；跑 bundle:dsh 刷新即可，不影响锚）`,
+    )
     console.log(`✓ C10 版本锚 = ${current}（单一来源 = bundle 锁文件；PIN_TARGETS 派生锚 + 3 fork 一致）`)
   } else {
     const ownVersion = existsSync(ROOT_VERSION_PATH)
@@ -771,9 +831,7 @@ for (const fork of FORKS) {
       fail(`C10 活字面量扫描的世系形态未覆盖当前 pin ${current}（DSH_VERSION_RE 只认 0.x 预发布）——先扩展正则再升级`)
     }
     DSH_VERSION_RE.lastIndex = 0
-    const dshLiterals = (text) => [...text.matchAll(DSH_VERSION_RE)]
-      .map((m) => m[0])
-      .filter((v) => v !== ownVersion)
+    const dshLiterals = text => [...text.matchAll(DSH_VERSION_RE)].map(m => m[0]).filter(v => v !== ownVersion)
     // Files MAY carry a live dsh version literal — each entry must be an anchor; a value
     // different from the pinned runtime version fails.
     // anchor:true  → 每处活字面量必须等于 current（锚/单一来源/fork 基线）
@@ -782,9 +840,15 @@ for (const fork of FORKS) {
     // The gitignored bundle manifest is a local cross-check, not a derivative.
     const anchorFacts = c10AnchorFacts()
     const ALLOWED = new Map([
-      ['packages/desktop/vendor/dsh/package.json', { anchor: true, reason: 'bundle 工作目录清单（gitignored；本地存在时与锁文件交叉校验）' }],
+      [
+        'packages/desktop/vendor/dsh/package.json',
+        { anchor: true, reason: 'bundle 工作目录清单（gitignored；本地存在时与锁文件交叉校验）' },
+      ],
       ...anchorFacts.allowed,
-      ['packages/dsh-chamber-client-ui-sidebar/src/client/workspace-archive.ts', { anchor: false, reason: '首个提供 workspace/archiveAllSessions 的宿主版本，供跨版本来源判定' }],
+      [
+        'packages/dsh-chamber-client-ui-sidebar/src/client/workspace-archive.ts',
+        { anchor: false, reason: '首个提供 workspace/archiveAllSessions 的宿主版本，供跨版本来源判定' },
+      ],
     ])
     const REQUIRED = anchorFacts.required
     // Live-literal extraction: TS/JS via esbuild (comments stripped, strings
@@ -799,7 +863,7 @@ for (const fork of FORKS) {
       transformSync = esbuild.transformSync
     }
     /** Drop line and block comments outside JSON strings. */
-    const stripJsonComments = (text) => {
+    const stripJsonComments = text => {
       let out = ''
       let quote = false
       let i = 0
@@ -808,12 +872,21 @@ for (const fork of FORKS) {
         const next = text[i + 1]
         if (quote) {
           out += ch
-          if (ch === '\\') { out += next ?? ''; i += 2; continue }
+          if (ch === '\\') {
+            out += next ?? ''
+            i += 2
+            continue
+          }
           if (ch === '"') quote = false
           i += 1
           continue
         }
-        if (ch === '"') { quote = true; out += ch; i += 1; continue }
+        if (ch === '"') {
+          quote = true
+          out += ch
+          i += 1
+          continue
+        }
         if (ch === '/' && next === '/') {
           while (i < text.length && text[i] !== '\n') i += 1
           continue
@@ -858,15 +931,19 @@ for (const fork of FORKS) {
         { encoding: 'utf8' },
       )
       if (result.status !== 0 || typeof result.stdout !== 'string') return null
-      return new Set(result.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== ''))
+      return new Set(
+        result.stdout
+          .split('\n')
+          .map(line => line.trim())
+          .filter(line => line !== ''),
+      )
     })()
-    const isIgnoredDir = (rel) => (gitIgnored === null
-      ? IGNORED_LOCAL_ROOTS.some((prefix) => `${rel}/`.startsWith(prefix))
-      : gitIgnored.has(`${rel}/`))
-    const isIgnoredFile = (rel) => gitIgnored !== null && gitIgnored.has(rel)
+    const isIgnoredDir = rel =>
+      gitIgnored === null ? IGNORED_LOCAL_ROOTS.some(prefix => `${rel}/`.startsWith(prefix)) : gitIgnored.has(`${rel}/`)
+    const isIgnoredFile = rel => gitIgnored !== null && gitIgnored.has(rel)
     if (gitIgnored === null) warn('C10：git 不可用，本地派生状态按静态兜底清单排除（.gitignore 仍是单一来源）')
     const candidates = []
-    const walk = (dir) => {
+    const walk = dir => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const full = join(dir, entry.name)
         const rel = repoRel(ROOT, full)
@@ -900,7 +977,7 @@ for (const fork of FORKS) {
     }
     if (existsSync(join(ROOT, 'package.json'))) candidates.push(join(ROOT, 'package.json'))
 
-    const liveLiterals = (file) => {
+    const liveLiterals = file => {
       const src = readFileSync(file, 'utf8')
       const rel = repoRel(ROOT, file)
       if (/\.(ts|tsx|mjs|js)$/.test(file)) {
@@ -916,7 +993,10 @@ for (const fork of FORKS) {
       // string-aware scan so a comment can never masquerade as a live literal.
       const stripped = file.endsWith('.json')
         ? stripJsonComments(src)
-        : src.split('\n').map((line) => line.replace(/#.*$/, '')).join('\n')
+        : src
+            .split('\n')
+            .map(line => line.replace(/#.*$/, ''))
+            .join('\n')
       return dshLiterals(stripped)
     }
 
@@ -959,7 +1039,9 @@ for (const fork of FORKS) {
       }
     }
     if (unregistered.length > 0) {
-      fail(`C10 未登记的「活」dsh 版本字面量（生产源码/脚本/配置里不应硬编码版本；历史叙述请留在注释里，或登记到 C10 白名单并说明理由）: ${unregistered.join('; ')}`)
+      fail(
+        `C10 未登记的「活」dsh 版本字面量（生产源码/脚本/配置里不应硬编码版本；历史叙述请留在注释里，或登记到 C10 白名单并说明理由）: ${unregistered.join('; ')}`,
+      )
     } else if (stale.length > 0) {
       fail(`C10 版本锚不一致: ${stale.join('; ')}`)
     } else if (skipped.length > 0) {
@@ -975,7 +1057,9 @@ for (const fork of FORKS) {
         fail(`${detail}——请先 pnpm install，或显式传 --no-artifact-rebuild 接受部分检查`)
       }
     } else {
-      console.log(`✓ C10 版本锚 = ${current}（PIN_TARGETS 派生锚 + 3 fork 一致；生产源码无未登记版本字面量，扫描 ${candidates.length} 文件）`)
+      console.log(
+        `✓ C10 版本锚 = ${current}（PIN_TARGETS 派生锚 + 3 fork 一致；生产源码无未登记版本字面量，扫描 ${candidates.length} 文件）`,
+      )
     }
   }
 }
@@ -998,9 +1082,12 @@ for (const fork of FORKS) {
   const sourceTreePath = join(ROOT, 'vendor', 'harness-packages', '@deepseek-ai')
   const runtimeLockText = existsSync(runtimeLockPath) ? readFileSync(runtimeLockPath, 'utf8') : null
   const familyNames = runtimeLockText === null ? [] : runtimeFamilyNames(runtimeLockText)
-  const listScope = (dir) => (existsSync(dir)
-    ? readdirSync(dir).map((name) => `@deepseek-ai/${name}`).sort()
-    : null)
+  const listScope = dir =>
+    existsSync(dir)
+      ? readdirSync(dir)
+          .map(name => `@deepseek-ai/${name}`)
+          .sort()
+      : null
   const c11 = familyFindings({
     names: familyNames,
     treeNames: listScope(runtimeTreePath),
@@ -1008,7 +1095,11 @@ for (const fork of FORKS) {
     lockfileText: runtimeLockText,
     officialOptInNames: experimentalPackageNames(),
   })
-  reportFindings('C11', `运行时线族集合 = ${familyNames.length} 个 @deepseek-ai/*（核心在场；dev/test 包不在 F 内；官方 opt-in 按登记白名单）`, c11)
+  reportFindings(
+    'C11',
+    `运行时线族集合 = ${familyNames.length} 个 @deepseek-ai/*（核心在场；dev/test 包不在 F 内；官方 opt-in 按登记白名单）`,
+    c11,
+  )
 
   // C12 —— profile 契约锚（上游源码；子模块未物化时由 C1/C3/C5 响亮失败）
   const profileSourcePath = join(SUBMODULE, 'packages', 'boot', 'app-boot', 'src', 'profile.ts')
@@ -1017,7 +1108,7 @@ for (const fork of FORKS) {
   const pluginSourcePath = join(SUBMODULE, 'apps', 'cli', 'src', 'plugin.ts')
   const installedAppBootPath = join(runtimeTreePath, 'dsh-app-boot', 'lib', 'index.js')
   const runtimeInstalled = existsSync(join(runtimeTreePath, 'dsh', 'package.json'))
-  const readSource = file => existsSync(file) ? readFileSync(file, 'utf8') : null
+  const readSource = file => (existsSync(file) ? readFileSync(file, 'utf8') : null)
   const c12 = profileContractFindings({
     profileSource: readSource(profileSourcePath),
     bundlesSource: readSource(bundlesSourcePath),
@@ -1044,23 +1135,31 @@ for (const fork of FORKS) {
     preloadSource: join(ROOT, 'packages', 'desktop', 'electron', 'preload.cts'),
     rendererSource: join(ROOT, 'packages', 'renderer', 'src', 'global.d.ts'),
   }
-  const c14Host = manifestMirrorFindings(Object.fromEntries(
-    Object.entries(manifestSources).map(([key, file]) => [key, existsSync(file) ? readFileSync(file, 'utf8') : '']),
-  ))
+  const c14Host = manifestMirrorFindings(
+    Object.fromEntries(
+      Object.entries(manifestSources).map(([key, file]) => [key, existsSync(file) ? readFileSync(file, 'utf8') : '']),
+    ),
+  )
   const c14Row = pluginRowSingleSourceFindings({
     singleSource: existsSync(join(ROOT, PLUGIN_ROW_SINGLE_SOURCE.path))
       ? readFileSync(join(ROOT, PLUGIN_ROW_SINGLE_SOURCE.path), 'utf8')
       : '',
-    consumers: Object.fromEntries(PLUGIN_ROW_CONSUMERS.map((consumer) => {
-      const file = join(ROOT, consumer.source)
-      return [consumer.side, existsSync(file) ? readFileSync(file, 'utf8') : '']
-    })),
+    consumers: Object.fromEntries(
+      PLUGIN_ROW_CONSUMERS.map(consumer => {
+        const file = join(ROOT, consumer.source)
+        return [consumer.side, existsSync(file) ? readFileSync(file, 'utf8') : '']
+      }),
+    ),
   })
   const c14 = {
     violations: [...c14Host.violations, ...c14Row.violations],
     notes: [...c14Host.notes, ...c14Row.notes],
   }
-  reportFindings('C14', 'plugin-row 单源 + manifest 三方字段集镜像（wire ./plugin-row = 唯一声明；control-plane/client-core/preload/renderer/settings-connections 只引用不重声明）', c14)
+  reportFindings(
+    'C14',
+    'plugin-row 单源 + manifest 三方字段集镜像（wire ./plugin-row = 唯一声明；control-plane/client-core/preload/renderer/settings-connections 只引用不重声明）',
+    c14,
+  )
 }
 
 // C15 —— 悬停卡自持移植的上游退役门（硬失败，design 06 §7）
@@ -1122,9 +1221,9 @@ for (const fork of FORKS) {
   const vendorImports = []
   const vendorSources = {}
   /** 生产源面 = packages/<pkg>/src/**（不含 test/dist/lib/vendor），与 P7 的 A 判据同面。 */
-  const walkProductionSources = (dir) => {
+  const walkProductionSources = dir => {
     const out = []
-    const walk = (current) => {
+    const walk = current => {
       for (const entry of readdirSync(current, { withFileTypes: true })) {
         const full = join(current, entry.name)
         if (entry.isDirectory()) {
@@ -1159,12 +1258,18 @@ for (const fork of FORKS) {
 {
   if (tagRange !== null) {
     const [oldTag, newTag] = tagRange
-    const dirs = FORKS.map((f) => f.upstream)
-    const result = spawnSync('git', ['-C', SUBMODULE, 'diff', '--stat', oldTag, newTag, '--', ...dirs], { encoding: 'utf8' })
+    const dirs = FORKS.map(f => f.upstream)
+    const result = spawnSync('git', ['-C', SUBMODULE, 'diff', '--stat', oldTag, newTag, '--', ...dirs], {
+      encoding: 'utf8',
+    })
     console.log(`\n[C2] 上游 ${oldTag} → ${newTag} 触点面差异（advisory）：`)
     console.log(result.stdout.trim() || '  （无差异）')
     for (const f of FORKS) {
-      const added = spawnSync('git', ['-C', SUBMODULE, 'diff', '--name-status', oldTag, newTag, '--', `${f.upstream}/package.json`], { encoding: 'utf8' })
+      const added = spawnSync(
+        'git',
+        ['-C', SUBMODULE, 'diff', '--name-status', oldTag, newTag, '--', `${f.upstream}/package.json`],
+        { encoding: 'utf8' },
+      )
       console.log(`[C2] ${f.name} package.json: ${added.stdout.trim().split('\n')[0] || 'unchanged'}`)
     }
     console.log('[C2] 提示：按 docs/checklists/upgrade/upstream-touchpoints.md §7 循环逐面裁决（重放/登记/契约复验）。')

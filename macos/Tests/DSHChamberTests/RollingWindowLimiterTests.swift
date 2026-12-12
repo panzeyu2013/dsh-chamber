@@ -7,6 +7,7 @@
 //  这里钉住的是各实现的既有行为，故任何一处语义漂移都会先在本文件变红。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class RollingWindowLimiterTests: XCTestCase {
@@ -39,11 +40,13 @@ final class RollingWindowLimiterTests: XCTestCase {
     /// 差值为 window - ε 时保留。三处实现同式。
     func testWindowBoundaryIsStrictlyLessThan() {
         var limiter = RollingWindowLimiter(window: 10, limit: 1, events: [0])
-        XCTAssertEqual(limiter.record(now: 10), .allow(count: 1),
-                       "差值恰为窗口 → 旧记录淘汰，放行")
+        XCTAssertEqual(
+            limiter.record(now: 10), .allow(count: 1),
+            "差值恰为窗口 → 旧记录淘汰，放行")
         var kept = RollingWindowLimiter(window: 10, limit: 1, events: [0.000001])
-        XCTAssertEqual(kept.record(now: 10), .deny(count: 1),
-                       "差值严格小于窗口 → 旧记录保留，拒绝")
+        XCTAssertEqual(
+            kept.record(now: 10), .deny(count: 1),
+            "差值严格小于窗口 → 旧记录保留，拒绝")
     }
 
     /// 时间回拨（now 小于既有记录）时差值 < window 恒成立 → 旧记录保留。
@@ -96,15 +99,17 @@ final class RollingWindowLimiterTests: XCTestCase {
 
         let renderer = RendererRecoveryPolicy()
         var rendererAttempts: [Double] = []
-        XCTAssertEqual(renderer.decide(now: 0, attempts: &rendererAttempts),
-                       .reload(after: 0.5, attempt: 1))
+        XCTAssertEqual(
+            renderer.decide(now: 0, attempts: &rendererAttempts),
+            .reload(after: 0.5, attempt: 1))
         XCTAssertEqual(renderer.window, 60)
         XCTAssertEqual(renderer.maxReloads, 3)
 
         let sidecar = SidecarRestartPolicy()
         var sidecarAttempts: [Double] = []
-        XCTAssertEqual(sidecar.decide(now: 0, attempts: &sidecarAttempts),
-                       .restart(after: 0.5, attempt: 1))
+        XCTAssertEqual(
+            sidecar.decide(now: 0, attempts: &sidecarAttempts),
+            .restart(after: 0.5, attempt: 1))
         XCTAssertEqual(sidecar.window, 60)
         XCTAssertEqual(sidecar.maxRestarts, 3)
     }

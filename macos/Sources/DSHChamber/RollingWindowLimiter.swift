@@ -64,11 +64,13 @@ public struct RollingWindowLimiter: Equatable {
     public var count: Int { events.count }
 }
 
-public extension RollingWindowLimiter {
+extension RollingWindowLimiter {
     /// 以调用方持有的历史数组判定一次事件（判定后回写数组）。
     /// 语义与实例方法 `record(now:)` 完全一致；为 inout 契约提供入口。
-    static func decide(window: TimeInterval, limit: Int,
-                       now: Double, events: inout [Double]) -> Decision {
+    public static func decide(
+        window: TimeInterval, limit: Int,
+        now: Double, events: inout [Double]
+    ) -> Decision {
         var limiter = RollingWindowLimiter(window: window, limit: limit, events: events)
         let decision = limiter.record(now: now)
         events = limiter.events

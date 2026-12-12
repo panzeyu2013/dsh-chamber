@@ -87,17 +87,21 @@ final class KeyboardBridge {
         guard event.window != nil else { return event }
         if isRecording {
             guard event.modifierFlags.contains(.command), let productView, event.window === productView.window,
-                  let responder = event.window?.firstResponder as? NSView,
-                  responder === productView || responder.isDescendant(of: productView) else { return event }
+                let responder = event.window?.firstResponder as? NSView,
+                responder === productView || responder.isDescendant(of: productView)
+            else { return event }
             // Deliver the physical key to WebKit before AppKit can run a menu command.
             responder.keyDown(with: event)
             return nil
         }
         guard let stroke = Self.stroke(from: event) else { return event }
-        guard let decision = Self.consumeDecision(activeTabId: activeTabId,
-                                                  guestFocused: isGuestFocused?() ?? false,
-                                                  stroke: stroke,
-                                                  combos: activeTabId.flatMap { keymaps[$0] }) else {
+        guard
+            let decision = Self.consumeDecision(
+                activeTabId: activeTabId,
+                guestFocused: isGuestFocused?() ?? false,
+                stroke: stroke,
+                combos: activeTabId.flatMap { keymaps[$0] })
+        else {
             return event
         }
         onInput?(decision.tabId, stroke)
@@ -111,7 +115,8 @@ final class KeyboardBridge {
             return true
         }
         guard method == Self.closeWindowChannel, !isRecording,
-              let window = productView?.window, window.isKeyWindow, window.attachedSheet == nil else { return false }
+            let window = productView?.window, window.isKeyWindow, window.attachedSheet == nil
+        else { return false }
         window.performClose(nil)
         return true
     }
@@ -121,12 +126,15 @@ final class KeyboardBridge {
     /// 键位表存在且精确匹配。
     /// - Returns: 命中时的 (tabId, combo)；nil = pass-through。
     /// nonisolated：纯值判定，测试可从任意上下文直调（不依赖 MainActor）。
-    nonisolated static func consumeDecision(activeTabId: String?,
-                                guestFocused: Bool,
-                                stroke: BrowserKeyStroke,
-                                combos: Set<BrowserKeyboardCombo>?) -> (tabId: String, combo: BrowserKeyboardCombo)? {
+    nonisolated static func consumeDecision(
+        activeTabId: String?,
+        guestFocused: Bool,
+        stroke: BrowserKeyStroke,
+        combos: Set<BrowserKeyboardCombo>?
+    ) -> (tabId: String, combo: BrowserKeyboardCombo)? {
         guard guestFocused, let tabId = activeTabId, let combos,
-              let combo = matches(stroke: stroke, combos: combos) else { return nil }
+            let combo = matches(stroke: stroke, combos: combos)
+        else { return nil }
         return (tabId, combo)
     }
 
@@ -134,19 +142,25 @@ final class KeyboardBridge {
 
     /// NSEvent → 归一化按键事实；无法映射的键（无 domCode）返回 nil。
     static func stroke(from event: NSEvent) -> BrowserKeyStroke? {
-        guard let code = domCode(keyCode: event.keyCode,
-                                 charactersIgnoringModifiers: event.charactersIgnoringModifiers) else { return nil }
+        guard
+            let code = domCode(
+                keyCode: event.keyCode,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers)
+        else { return nil }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        return BrowserKeyStroke(code: code,
-                                primary: flags.contains(.command),
-                                alt: flags.contains(.option),
-                                shift: flags.contains(.shift),
-                                control: flags.contains(.control),
-                                isRepeat: event.isARepeat)
+        return BrowserKeyStroke(
+            code: code,
+            primary: flags.contains(.command),
+            alt: flags.contains(.option),
+            shift: flags.contains(.shift),
+            control: flags.contains(.control),
+            isRepeat: event.isARepeat)
     }
 
     /// 命中表项（精确匹配 code + 四个修饰位）。nonisolated：纯值判定，单测直调。
-    nonisolated static func matches(stroke: BrowserKeyStroke, combos: Set<BrowserKeyboardCombo>) -> BrowserKeyboardCombo? {
+    nonisolated static func matches(stroke: BrowserKeyStroke, combos: Set<BrowserKeyboardCombo>)
+        -> BrowserKeyboardCombo?
+    {
         combos.first { combo in
             combo.code == stroke.code && combo.primary == stroke.primary && combo.alt == stroke.alt
                 && combo.shift == stroke.shift && combo.control == stroke.control
@@ -161,7 +175,8 @@ final class KeyboardBridge {
     nonisolated static func domCode(keyCode: UInt16, charactersIgnoringModifiers: String?) -> String? {
         if let mapped = ansiKeyCodes[keyCode] { return mapped }
         guard let characters = charactersIgnoringModifiers?.uppercased(), characters.count == 1,
-              let scalar = characters.unicodeScalars.first, scalar.isASCII else { return nil }
+            let scalar = characters.unicodeScalars.first, scalar.isASCII
+        else { return nil }
         if (65...90).contains(scalar.value) { return "Key" + characters }
         if (48...57).contains(scalar.value) { return "Digit" + characters }
         return nil
@@ -178,6 +193,6 @@ final class KeyboardBridge {
         96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9", 109: "F10", 103: "F11",
         111: "F12", 122: "F1", 120: "F2", 118: "F4",
         123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp",
-        115: "Home", 119: "End", 116: "PageUp", 121: "PageDown", 117: "Delete"
+        115: "Home", 119: "End", 116: "PageUp", 121: "PageDown", 117: "Delete",
     ]
 }

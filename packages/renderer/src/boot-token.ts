@@ -47,7 +47,9 @@ export function createBootToken(cryptoImpl?: CryptoLike): string {
   try {
     const uuid = cryptoValue?.randomUUID?.()
     if (isBootToken(uuid)) return uuid
-  } catch { /* fall through */ }
+  } catch {
+    /* fall through */
+  }
   try {
     if (cryptoValue?.getRandomValues !== undefined) {
       const bytes = cryptoValue.getRandomValues(new Uint8Array(16))
@@ -55,7 +57,9 @@ export function createBootToken(cryptoImpl?: CryptoLike): string {
       for (const byte of bytes) hex += byte.toString(16).padStart(2, '0')
       if (isBootToken(hex)) return hex
     }
-  } catch { /* fall through */ }
+  } catch {
+    /* fall through */
+  }
   let fallback = ''
   for (let index = 0; index < 32; index += 1) fallback += Math.floor(Math.random() * 16).toString(16)
   return fallback

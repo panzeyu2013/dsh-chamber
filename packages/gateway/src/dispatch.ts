@@ -11,12 +11,7 @@
  * event (code + client + path CATEGORY); identical refusals in a window collapse.
  */
 
-import {
-  type ApiRequest,
-  type ApiResponse,
-  type Logger,
-  type PlaneMiddlewareContext,
-} from '@dsh-chamber/control-plane'
+import { type ApiRequest, type ApiResponse, type Logger, type PlaneMiddlewareContext } from '@dsh-chamber/control-plane'
 import type { Duplex } from 'node:stream'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
 import type { AuthChangeProof, AuthPrincipal, AuthProvider, ChangePasswordInput, ChangeTokenInput } from './auth.ts'
@@ -26,7 +21,14 @@ import type { ChamberSurface } from './routes.ts'
 import type { RuntimeRoutes } from './runtime-routes.ts'
 import type { GatewayRejectionReason, GatewayRequestDecision, GatewayRequestPolicy } from './middleware.ts'
 import { appendAuditEvent } from './audit.ts'
-import { LOGIN_PAGE_CSP, detectLoginLang, renderBoundaryErrorPage, renderLoginPage, renderTokenOnlyPage, wantsHtmlLoginResponse } from './login-page.ts'
+import {
+  LOGIN_PAGE_CSP,
+  detectLoginLang,
+  renderBoundaryErrorPage,
+  renderLoginPage,
+  renderTokenOnlyPage,
+  wantsHtmlLoginResponse,
+} from './login-page.ts'
 import { codedError, headerValue, jsonResponse, readBoundedBody } from './http-utils.ts'
 import {
   createWarmupController,
@@ -81,24 +83,24 @@ export interface AuthRejectionDebounce {
 /** The non-secret client identifier for login/credential events: the
  * boundary-derived client address, falling back to the socket peer (both IPs). */
 function clientIdent(clientAddress: string | undefined, socketAddr: string | undefined): string {
-  return clientAddress !== undefined && clientAddress !== '' ? clientAddress : socketAddr ?? ''
+  return clientAddress !== undefined && clientAddress !== '' ? clientAddress : (socketAddr ?? '')
 }
 
-function shouldRedirectToLogin(
-  req: ApiRequest,
-  pathname: string,
-  auth: AuthProvider,
-): boolean {
+function shouldRedirectToLogin(req: ApiRequest, pathname: string, auth: AuthProvider): boolean {
   if (auth.kind !== 'password' && auth.kind !== 'password+token') return false
   if (req.method !== 'GET' && req.method !== 'HEAD') return false
   if (!(headerValue(req.headers, 'accept') ?? '').toLowerCase().includes('text/html')) return false
   // Protocol/API surfaces even when a client advertises HTML: /api, /plugins,
   // /auth, and /chamber/<subpath>. Document navigations (/, /chamber, /chamber/)
   // reach the form.
-  return pathname !== '/api' && !pathname.startsWith('/api/')
-    && pathname !== '/plugins' && !pathname.startsWith('/plugins/')
-    && !pathname.startsWith('/auth/')
-    && !(pathname.startsWith('/chamber/') && pathname !== '/chamber/')
+  return (
+    pathname !== '/api' &&
+    !pathname.startsWith('/api/') &&
+    pathname !== '/plugins' &&
+    !pathname.startsWith('/plugins/') &&
+    !pathname.startsWith('/auth/') &&
+    !(pathname.startsWith('/chamber/') && pathname !== '/chamber/')
+  )
 }
 
 /**
@@ -111,7 +113,8 @@ function shouldRedirectToLogin(
  * other directive (incl. `frame-src blob:` for the preview plugin) matches the
  * shell's. The anonymous desktop shape never sees this header.
  */
-const GATEWAY_PROXY_CSP = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-src blob:; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:"
+const GATEWAY_PROXY_CSP =
+  "default-src 'self'; base-uri 'self'; object-src 'none'; frame-src blob:; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:"
 
 /** A browser *document* rejection (GET/HEAD/POST advertising HTML) gets the
  * rendered error page instead of a bare JSON body; JSON/API clients keep the
@@ -126,13 +129,18 @@ function wantsHtmlBoundaryPage(req: ApiRequest): boolean {
  * page carries the localized explanation); JSON.stringify-quoted, never logged. */
 function rejectionDetail(reason: GatewayRejectionReason): string {
   switch (reason.kind) {
-    case 'malformed_headers': return 'malformed or duplicate request headers were rejected'
-    case 'host_rejected': return reason.host === undefined
-      ? 'the request carried no Host authority accepted by this gateway'
-      : `request Host ${JSON.stringify(reason.host)} is not an accepted gateway authority`
-    case 'origin_invalid': return `Origin ${JSON.stringify(reason.origin)} is not a valid browser origin`
-    case 'origin_mismatch': return `Origin ${JSON.stringify(reason.origin)} does not match the gateway authority ${JSON.stringify(reason.authority)}`
-    case 'cross_site_no_origin': return 'a cross-site request without an Origin header was rejected'
+    case 'malformed_headers':
+      return 'malformed or duplicate request headers were rejected'
+    case 'host_rejected':
+      return reason.host === undefined
+        ? 'the request carried no Host authority accepted by this gateway'
+        : `request Host ${JSON.stringify(reason.host)} is not an accepted gateway authority`
+    case 'origin_invalid':
+      return `Origin ${JSON.stringify(reason.origin)} is not a valid browser origin`
+    case 'origin_mismatch':
+      return `Origin ${JSON.stringify(reason.origin)} does not match the gateway authority ${JSON.stringify(reason.authority)}`
+    case 'cross_site_no_origin':
+      return 'a cross-site request without an Origin header was rejected'
   }
 }
 
@@ -143,25 +151,34 @@ function sendBoundaryRejection(res: ApiResponse, req: ApiRequest, decision: Gate
   if (decision.allowed) return // internal contract: only called on rejections
   // Narrowed for the render options: a rejected decision is never 'ok'.
   const code: 'bad_request' | 'misdirected_request' | 'origin_forbidden' =
-    decision.code === 'bad_request' ? 'bad_request'
-      : decision.code === 'misdirected_request' ? 'misdirected_request'
+    decision.code === 'bad_request'
+      ? 'bad_request'
+      : decision.code === 'misdirected_request'
+        ? 'misdirected_request'
         : 'origin_forbidden'
-  const message = code === 'bad_request' ? 'malformed request headers'
-    : code === 'misdirected_request' ? 'misdirected request'
-      : 'request origin is not allowed'
+  const message =
+    code === 'bad_request'
+      ? 'malformed request headers'
+      : code === 'misdirected_request'
+        ? 'misdirected request'
+        : 'request origin is not allowed'
   const reason = decision.reason
   if (wantsHtmlBoundaryPage(req) && reason !== undefined) {
     res.setHeader('content-security-policy', LOGIN_PAGE_CSP)
     res.writeHead(decision.status, LOGIN_HTML_HEADERS)
-    res.end(req.method === 'HEAD' ? undefined : renderBoundaryErrorPage({
-      lang: detectLoginLang(headerValue(req.headers, 'accept-language')),
-      status: decision.status,
-      code,
-      reasonKind: reason.kind,
-      ...(reason.kind === 'host_rejected' && reason.host !== undefined ? { host: reason.host } : {}),
-      ...(reason.kind === 'origin_invalid' ? { origin: reason.origin } : {}),
-      ...(reason.kind === 'origin_mismatch' ? { origin: reason.origin, authority: reason.authority } : {}),
-    }))
+    res.end(
+      req.method === 'HEAD'
+        ? undefined
+        : renderBoundaryErrorPage({
+            lang: detectLoginLang(headerValue(req.headers, 'accept-language')),
+            status: decision.status,
+            code,
+            reasonKind: reason.kind,
+            ...(reason.kind === 'host_rejected' && reason.host !== undefined ? { host: reason.host } : {}),
+            ...(reason.kind === 'origin_invalid' ? { origin: reason.origin } : {}),
+            ...(reason.kind === 'origin_mismatch' ? { origin: reason.origin, authority: reason.authority } : {}),
+          }),
+    )
     return
   }
   jsonResponse(res, decision.status, {
@@ -171,21 +188,33 @@ function sendBoundaryRejection(res: ApiResponse, req: ApiRequest, decision: Gate
   })
 }
 
-function rejectWs(socket: { end(data: string): unknown; on?(event: 'error', listener: () => void): unknown }, status: number, message: string, code?: string): void {
-  const reason = status === 400 ? 'Bad Request'
-    : status === 401 ? 'Unauthorized'
-      : status === 404 ? 'Not Found'
-        : status === 421 ? 'Misdirected Request'
-          : status === 503 ? 'Service Unavailable' : 'Forbidden'
+function rejectWs(
+  socket: { end(data: string): unknown; on?(event: 'error', listener: () => void): unknown },
+  status: number,
+  message: string,
+  code?: string,
+): void {
+  const reason =
+    status === 400
+      ? 'Bad Request'
+      : status === 401
+        ? 'Unauthorized'
+        : status === 404
+          ? 'Not Found'
+          : status === 421
+            ? 'Misdirected Request'
+            : status === 503
+              ? 'Service Unavailable'
+              : 'Forbidden'
   // Node removed its socket error listener before emit('upgrade'); a peer RST
   // after this rejection would otherwise crash the gateway process.
   socket.on?.('error', () => {})
   socket.end(
-    `HTTP/1.1 ${status} ${reason}\r\n`
-    + 'Content-Type: application/json\r\n'
-    + 'Connection: close\r\n'
-    + '\r\n'
-    + JSON.stringify({ error: message, code: code ?? (status === 401 ? 'unauthorized' : 'origin_forbidden') }),
+    `HTTP/1.1 ${status} ${reason}\r\n` +
+      'Content-Type: application/json\r\n' +
+      'Connection: close\r\n' +
+      '\r\n' +
+      JSON.stringify({ error: message, code: code ?? (status === 401 ? 'unauthorized' : 'origin_forbidden') }),
   )
 }
 
@@ -302,7 +331,9 @@ export function createGatewayDispatch(
   }
   function trackSocket(socket: Duplex): void {
     authenticatedSockets.add(socket)
-    const release = (): void => { authenticatedSockets.delete(socket) }
+    const release = (): void => {
+      authenticatedSockets.delete(socket)
+    }
     // Production sockets are Duplex/EventEmitter; minimal `{destroy,end}`
     // shapes are still tracked, with lifecycle release attached when present.
     const evented = socket as Duplex & { once?: (event: string, listener: () => void) => unknown }
@@ -313,22 +344,34 @@ export function createGatewayDispatch(
     for (const entry of [...authenticatedHttp]) {
       if (entry.response === exceptResponse) continue
       authenticatedHttp.delete(entry)
-      try { entry.request.destroy?.() } catch { /* already closed */ }
+      try {
+        entry.request.destroy?.()
+      } catch {
+        /* already closed */
+      }
       try {
         const response = entry.response as ApiResponse & { destroy?: () => unknown }
         if (typeof response.destroy === 'function') response.destroy()
         else response.end()
-      } catch { /* already closed */ }
+      } catch {
+        /* already closed */
+      }
     }
     for (const socket of [...authenticatedSockets]) {
       authenticatedSockets.delete(socket)
-      try { socket.destroy() } catch { /* already closed */ }
+      try {
+        socket.destroy()
+      } catch {
+        /* already closed */
+      }
     }
   }
   function beginCredentialMutation(): (() => void) | null {
     if (!credentialMutationsAccepted) return null
     let settle!: () => void
-    const operation = new Promise<void>(resolve => { settle = resolve })
+    const operation = new Promise<void>(resolve => {
+      settle = resolve
+    })
     activeCredentialMutations.add(operation)
     let settled = false
     return (): void => {
@@ -368,13 +411,22 @@ export function createGatewayDispatch(
 
   const rejectionWindowMs = rejectionDebounce.windowMs ?? AUTH_REJECTION_DEBOUNCE_MS
   const rejectionNow = rejectionDebounce.now ?? Date.now
-  const scheduleRejectionFlush = rejectionDebounce.schedule ?? ((flush: () => void, ms: number) => {
-    const timer = setTimeout(flush, ms)
-    timer.unref?.()
-    return (): void => { clearTimeout(timer) }
-  })
+  const scheduleRejectionFlush =
+    rejectionDebounce.schedule ??
+    ((flush: () => void, ms: number) => {
+      const timer = setTimeout(flush, ms)
+      timer.unref?.()
+      return (): void => {
+        clearTimeout(timer)
+      }
+    })
   /** One open debounce window: start, identical-refusal count, detail, cancel. */
-  interface RejectionWindow { start: number; count: number; detail: string; cancel: () => void }
+  interface RejectionWindow {
+    start: number
+    count: number
+    detail: string
+    cancel: () => void
+  }
   /** Open windows keyed by client + code + path category: identical refusals
    * coalesce, different keys never do. Bounded — distinct clients (a proxied or
    * IPv6 source can mint many) must not grow the map without limit, so at the
@@ -508,8 +560,7 @@ export function createGatewayDispatch(
     }
     // 1. Auth gate (public paths exempt). The token/password providers do not
     // use socketAddr; the Host authority decision belongs to the request policy.
-    if (pathname === '/auth/login'
-      && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
+    if (pathname === '/auth/login' && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
       res.writeHead(405, {
         allow: 'GET, HEAD, POST',
         'content-type': 'application/json',
@@ -535,8 +586,13 @@ export function createGatewayDispatch(
       if (principal === null) {
         if (shouldRedirectToLogin(req, pathname, auth)) {
           // Invalid session cookie → the expired hint; a first visit stays plain.
-          const hadSession = (headerValue(req.headers, 'cookie') ?? '').split(';').some(part => part.trim().startsWith(`${SESSION_COOKIE}=`))
-          res.writeHead(302, { location: `${hadSession ? '/auth/login?expired=1' : '/auth/login'}`, 'cache-control': 'no-store' })
+          const hadSession = (headerValue(req.headers, 'cookie') ?? '')
+            .split(';')
+            .some(part => part.trim().startsWith(`${SESSION_COOKIE}=`))
+          res.writeHead(302, {
+            location: `${hadSession ? '/auth/login?expired=1' : '/auth/login'}`,
+            'cache-control': 'no-store',
+          })
           res.end()
           return true
         }
@@ -568,10 +624,11 @@ export function createGatewayDispatch(
         // API clients keep the JSON 404; the copy varies by auth kind — a
         // `--no-auth` deployment has no token and must not claim one.
         const acceptHtml = (headerValue(req.headers, 'accept') ?? '').toLowerCase().includes('text/html')
-        if (wantsHtmlLoginResponse(req.headers)
-          || ((req.method === 'GET' || req.method === 'HEAD') && acceptHtml)) {
+        if (wantsHtmlLoginResponse(req.headers) || ((req.method === 'GET' || req.method === 'HEAD') && acceptHtml)) {
           res.writeHead(404, LOGIN_HTML_HEADERS)
-          res.end(req.method === 'HEAD' ? undefined : renderTokenOnlyPage(lang, auth.kind === 'none' ? 'none' : 'token'))
+          res.end(
+            req.method === 'HEAD' ? undefined : renderTokenOnlyPage(lang, auth.kind === 'none' ? 'none' : 'token'),
+          )
         } else {
           jsonResponse(res, 404, { error: 'not_found', code: 'not_found' })
         }
@@ -581,9 +638,10 @@ export function createGatewayDispatch(
         // Audits ONLY the non-secret auth RESULT — never the submitted
         // password, never the session cookie (setCookie is excluded).
         const loginReq = authRequest(req, decision)
-        const loginSource = loginReq.clientAddress !== undefined && loginReq.clientAddress !== ''
-          ? `client:${loginReq.clientAddress}`
-          : `client:${loginReq.socketAddr}`
+        const loginSource =
+          loginReq.clientAddress !== undefined && loginReq.clientAddress !== ''
+            ? `client:${loginReq.clientAddress}`
+            : `client:${loginReq.socketAddr}`
         try {
           const body = await readBody(req)
           const { setCookie } = await auth.login!(body, loginReq)
@@ -591,17 +649,26 @@ export function createGatewayDispatch(
           res.writeHead(302, { location: '/', 'cache-control': 'no-store' })
           res.end()
           if (auditFile !== undefined && auditFile !== null) {
-            appendAuditEvent(auditFile, { ts: new Date().toISOString(), event: 'login_success', kind: 'gateway', detail: loginSource })
+            appendAuditEvent(auditFile, {
+              ts: new Date().toISOString(),
+              event: 'login_success',
+              kind: 'gateway',
+              detail: loginSource,
+            })
           }
         } catch (error) {
           const code = (error as Error & { code?: string }).code
           if (auditFile !== undefined && auditFile !== null) {
             appendAuditEvent(auditFile, {
               ts: new Date().toISOString(),
-              event: code === 'rate_limited' ? 'login_rate_limited'
-                : code === 'auth_busy' ? 'login_busy'
-                : code === 'body_too_large' || code === 'bad_request' || code === 'no_password' ? 'login_rejected'
-                : 'login_invalid_credentials',
+              event:
+                code === 'rate_limited'
+                  ? 'login_rate_limited'
+                  : code === 'auth_busy'
+                    ? 'login_busy'
+                    : code === 'body_too_large' || code === 'bad_request' || code === 'no_password'
+                      ? 'login_rejected'
+                      : 'login_invalid_credentials',
               kind: 'gateway',
               detail: `${loginSource},code:${code ?? 'invalid_credentials'}`,
             })
@@ -612,8 +679,7 @@ export function createGatewayDispatch(
           // the kind check and the login call (a concurrent removal) — 404.
           if (code === 'no_password') {
             jsonResponse(res, 404, { error: 'not_found', code: 'not_found' })
-          }
-          else if (code === 'rate_limited') {
+          } else if (code === 'rate_limited') {
             const retryAfterSec = Math.max(1, Math.ceil((retryAfterMs ?? 0) / 1000))
             if (html) {
               res.writeHead(429, { ...LOGIN_HTML_HEADERS, 'retry-after': String(retryAfterSec) })
@@ -624,16 +690,14 @@ export function createGatewayDispatch(
               res.setHeader('retry-after', String(retryAfterSec))
               jsonResponse(res, 429, { error: 'too many login attempts', code: 'rate_limited' })
             }
-          }
-          else if (code === 'auth_busy') {
+          } else if (code === 'auth_busy') {
             if (html) {
               res.writeHead(503, LOGIN_HTML_HEADERS)
               res.end(renderLoginPage({ lang, secure: decision.secure, error: 'busy' }))
             } else {
               jsonResponse(res, 503, { error: 'authentication service is busy', code: 'auth_busy' })
             }
-          }
-          else if (code === 'body_too_large') {
+          } else if (code === 'body_too_large') {
             jsonResponse(res, 413, { error: 'request body too large', code })
             // The 413 is written while the oversized body may still stream:
             // destroy the request socket instead of draining it.
@@ -654,20 +718,34 @@ export function createGatewayDispatch(
       // Pre-warm: the REAL bundle hrefs + the short-lived HttpOnly capability
       // cookie that lets the anonymous prefetch through; links() fails soft, so
       // a down dsh leaves the template byte-identical and HEAD is never awaited.
-      const warmupLinks: WarmupLinks = warmup === null || req.method !== 'GET'
-        ? { urls: [] }
-        : await warmup.links({ clientAddress: decision.clientAddress, secure: decision.secure }).catch((error: unknown) => {
-            // links() fails soft (warmup.ts owns discovery logging), so this is
-            // a defensive catch that must still record the contract break once.
-            if (!warmupLinksFailureWarned) {
-              warmupLinksFailureWarned = true
-              logger.warn(`gateway dispatch: warm-up links unavailable; login page renders without pre-warm links: ${String(error)}`)
-            }
-            return { urls: [] }
-          })
+      const warmupLinks: WarmupLinks =
+        warmup === null || req.method !== 'GET'
+          ? { urls: [] }
+          : await warmup
+              .links({ clientAddress: decision.clientAddress, secure: decision.secure })
+              .catch((error: unknown) => {
+                // links() fails soft (warmup.ts owns discovery logging), so this is
+                // a defensive catch that must still record the contract break once.
+                if (!warmupLinksFailureWarned) {
+                  warmupLinksFailureWarned = true
+                  logger.warn(
+                    `gateway dispatch: warm-up links unavailable; login page renders without pre-warm links: ${String(error)}`,
+                  )
+                }
+                return { urls: [] }
+              })
       if (warmupLinks.cookie !== undefined && warmupLinks.cookie !== '') res.setHeader('set-cookie', warmupLinks.cookie)
       res.writeHead(200, LOGIN_HTML_HEADERS)
-      res.end(req.method === 'HEAD' ? undefined : renderLoginPage({ lang, secure: decision.secure, error: expired ? 'expired' : null, warmupUrls: warmupLinks.urls }))
+      res.end(
+        req.method === 'HEAD'
+          ? undefined
+          : renderLoginPage({
+              lang,
+              secure: decision.secure,
+              error: expired ? 'expired' : null,
+              warmupUrls: warmupLinks.urls,
+            }),
+      )
       return true
     }
     // 2.5 Runtime credential management: the two change endpoints + the
@@ -686,9 +764,10 @@ export function createGatewayDispatch(
         return true
       }
       const changeReq = authRequest(req, decision)
-      const clientSource = changeReq.clientAddress !== undefined && changeReq.clientAddress !== ''
-        ? `client:${changeReq.clientAddress}`
-        : `client:${changeReq.socketAddr}`
+      const clientSource =
+        changeReq.clientAddress !== undefined && changeReq.clientAddress !== ''
+          ? `client:${changeReq.clientAddress}`
+          : `client:${changeReq.socketAddr}`
       try {
         const body = await readBody(req)
         if (rejectStaleHttp(res, authenticatedPrincipal)) return true
@@ -698,9 +777,10 @@ export function createGatewayDispatch(
         // The change result may carry the plaintext token exactly once — written
         // to the response body (no-store below), never to the audit trail. The
         // facade validates the wire shape at runtime.
-        const result = dimension === 'password'
-          ? await auth.changePassword!(body as ChangePasswordInput, changeReq, authenticatedChangeProof)
-          : await auth.changeToken!(body as ChangeTokenInput, changeReq, authenticatedChangeProof)
+        const result =
+          dimension === 'password'
+            ? await auth.changePassword!(body as ChangePasswordInput, changeReq, authenticatedChangeProof)
+            : await auth.changeToken!(body as ChangeTokenInput, changeReq, authenticatedChangeProof)
         // The facade fences its generation before the first credential store
         // side effect: revoke every old-generation request/socket BEFORE
         // acknowledging success, sparing this mutation's own response.
@@ -735,8 +815,16 @@ export function createGatewayDispatch(
           // fencing admission: no response and no audit for an unread body.
         } else if (code === 'bad_request') jsonResponse(res, 400, { error: 'bad request', code })
         else if (code === 'invalid_credentials') jsonResponse(res, 401, { error: 'invalid credentials', code })
-        else if (code === 'ambient_principal_rejected') jsonResponse(res, 403, { error: 'an ambient session must supply the current password to change gateway credentials', code })
-        else if (code === 'last_credential') jsonResponse(res, 409, { error: 'refusing to remove the last gateway credential; configure a replacement first', code })
+        else if (code === 'ambient_principal_rejected')
+          jsonResponse(res, 403, {
+            error: 'an ambient session must supply the current password to change gateway credentials',
+            code,
+          })
+        else if (code === 'last_credential')
+          jsonResponse(res, 409, {
+            error: 'refusing to remove the last gateway credential; configure a replacement first',
+            code,
+          })
         else if (code === 'rate_limited') jsonResponse(res, 429, { error: 'too many attempts; retry later', code })
         else if (code === 'auth_busy') jsonResponse(res, 503, { error: 'authentication service is busy', code })
         else if (code === 'body_too_large') {
@@ -768,10 +856,14 @@ export function createGatewayDispatch(
         return true
       }
       jsonResponse(res, 200, {
-        password: projection.password === null ? null
-          : { set: true, source: projection.password.source, updatedAt: projection.password.updatedAt },
-        token: projection.token === null ? null
-          : { set: true, source: projection.token.source, updatedAt: projection.token.updatedAt },
+        password:
+          projection.password === null
+            ? null
+            : { set: true, source: projection.password.source, updatedAt: projection.password.updatedAt },
+        token:
+          projection.token === null
+            ? null
+            : { set: true, source: projection.token.source, updatedAt: projection.token.updatedAt },
       })
       return true
     }
@@ -783,7 +875,11 @@ export function createGatewayDispatch(
     // applies GATEWAY_PROXY_CSP + the trust declaration; /api/i/local/* keeps
     // the shell's nonce CSP without injection (known divergence).
     if (pathname === '/health') return false
-    if (pathname.startsWith('/api/connections') || pathname.startsWith('/api/host/') || pathname.startsWith('/api/i/')) {
+    if (
+      pathname.startsWith('/api/connections') ||
+      pathname.startsWith('/api/host/') ||
+      pathname.startsWith('/api/i/')
+    ) {
       if (rejectStaleHttp(res, authenticatedPrincipal)) return true
       // Claim authenticated management traffic when the real control-plane
       // context is available, removing the promise-resolution gap between a
@@ -833,8 +929,12 @@ export function createGatewayDispatch(
 
   const upgradeMiddleware: GatewayDispatch['upgradeMiddleware'] = async (req, socket, head, ctx) => {
     const rawTarget = req.url ?? '/'
-    if (!rawTarget.startsWith('/') || rawTarget.startsWith('//')
-      || rawTarget.includes('\\') || rawTarget.includes('#')) {
+    if (
+      !rawTarget.startsWith('/') ||
+      rawTarget.startsWith('//') ||
+      rawTarget.includes('\\') ||
+      rawTarget.includes('#')
+    ) {
       // Malformed target: no path category to record — code + client only.
       auditAuthRejection('bad_request', undefined, req.socket?.remoteAddress)
       rejectWs(socket, 400, 'invalid request target', 'bad_request')
@@ -845,9 +945,16 @@ export function createGatewayDispatch(
     const decision = requestPolicy.evaluate(req)
     if (!decision.allowed) {
       auditAuthRejection(decision.code, decision.clientAddress, req.socket?.remoteAddress, pathname)
-      rejectWs(socket, decision.status, decision.code === 'bad_request' ? 'malformed request headers'
-        : decision.code === 'misdirected_request' ? 'misdirected request'
-          : 'request origin is not allowed', decision.code)
+      rejectWs(
+        socket,
+        decision.status,
+        decision.code === 'bad_request'
+          ? 'malformed request headers'
+          : decision.code === 'misdirected_request'
+            ? 'misdirected request'
+            : 'request origin is not allowed',
+        decision.code,
+      )
       return true
     }
     // 1. Auth gate (WS == HTTP): a saturated scrypt gate answers 503 auth_busy.
@@ -928,7 +1035,9 @@ export function createGatewayDispatch(
   return {
     middleware,
     upgradeMiddleware,
-    resume(): void { credentialMutationsAccepted = true },
+    resume(): void {
+      credentialMutationsAccepted = true
+    },
     quiesce,
     flushAuditWindows,
   }

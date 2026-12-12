@@ -7,9 +7,7 @@
  * projected it (`archiveSetKnown === true`); the unary fallback's set is
  * explicitly unknown, so it is never used to claim "already archived".
  */
-import {
-  chamberBridge, fetchInstanceSnapshot,
-} from '@dsh-chamber/dsh-chamber-client-core'
+import { chamberBridge, fetchInstanceSnapshot } from '@dsh-chamber/dsh-chamber-client-core'
 import type { GitSourceClient } from '../shared/git-api.ts'
 import { planCheckoutArchive } from '../shared/checkout-archive.ts'
 import { authoritativeArchivedSessionIds } from '../shared/checkout-new-session.ts'

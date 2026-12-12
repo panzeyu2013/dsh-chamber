@@ -99,7 +99,9 @@ export class NativeGuestPresentation implements BrowserPresentation {
     this.overlayCandidatesAt = Number.NEGATIVE_INFINITY
     host.dataset.chamberBrowserTab = this.tabId
     this.writeLease()
-    const schedule = (): void => { this.schedule() }
+    const schedule = (): void => {
+      this.schedule()
+    }
     const resizeObserver = new ResizeObserver(schedule)
     resizeObserver.observe(host)
     this.observers.push(resizeObserver)
@@ -192,9 +194,13 @@ export class NativeGuestPresentation implements BrowserPresentation {
   private teardown(): void {
     this.stopOverlayObserver?.()
     this.stopOverlayObserver = undefined
-    if (this.occlusionTimer !== undefined) { clearTimeout(this.occlusionTimer); this.occlusionTimer = undefined }
+    if (this.occlusionTimer !== undefined) {
+      clearTimeout(this.occlusionTimer)
+      this.occlusionTimer = undefined
+    }
     for (const observer of this.observers.splice(0)) observer.disconnect()
-    for (const entry of this.listeners.splice(0)) entry.target.removeEventListener(entry.type, entry.listener, entry.capture)
+    for (const entry of this.listeners.splice(0))
+      entry.target.removeEventListener(entry.type, entry.listener, entry.capture)
     // Both datasets are mount-scoped: a released/disposed presentation must not keep
     // a tab target on the placeholder (the shim's input replay would still find it).
     if (this.host !== undefined) delete this.host.dataset.chamberBrowserTab
@@ -228,10 +234,15 @@ export class NativeGuestPresentation implements BrowserPresentation {
 
   /** Overlay candidates, refreshed at most once per occlusion interval (RT-04). */
   private overlays(): Element[] {
-    const now = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
+    const now =
+      typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
     if (now - this.overlayCandidatesAt < OVERLAY_CANDIDATE_TTL_MS) return this.overlayCandidates
     this.overlayCandidatesAt = now
-    try { this.overlayCandidates = [...document.querySelectorAll(OVERLAY_SELECTOR)] } catch { this.overlayCandidates = [] }
+    try {
+      this.overlayCandidates = [...document.querySelectorAll(OVERLAY_SELECTOR)]
+    } catch {
+      this.overlayCandidates = []
+    }
     return this.overlayCandidates
   }
 
@@ -252,11 +263,14 @@ export class NativeGuestPresentation implements BrowserPresentation {
       const topmost = document.elementsFromPoint(x, y)[0]
       if (topmost === undefined) continue
       const element = topmost instanceof Element ? topmost : null
-      if (isGuestOccludedByTopmost(
-        element !== null && element === host,
-        element !== null && host.contains(element),
-        element !== null && element.contains(host),
-      )) return true
+      if (
+        isGuestOccludedByTopmost(
+          element !== null && element === host,
+          element !== null && host.contains(element),
+          element !== null && element.contains(host),
+        )
+      )
+        return true
     }
     return false
   }
@@ -275,7 +289,8 @@ export class NativeGuestPresentation implements BrowserPresentation {
     const rect = host.getBoundingClientRect()
     // E: 几何（rect/上报）每帧都跑；只有遮挡命中/候选 GBCR 按 ≤10Hz + trailing 节流。
     const now = this.nowMs()
-    const due = this.forceOcclusionCheck || shouldCheckOcclusion({ now, lastCheckAt: this.lastOcclusionAt, forced: false })
+    const due =
+      this.forceOcclusionCheck || shouldCheckOcclusion({ now, lastCheckAt: this.lastOcclusionAt, forced: false })
     this.forceOcclusionCheck = false
     let covered: boolean
     if (due) {

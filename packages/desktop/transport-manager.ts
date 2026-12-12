@@ -9,8 +9,20 @@
  *   the bounded terminal re-check cadence (see armTerminalRetry).
  */
 
-import { jitteredBackoffMs, slowRetryDelayMs, terminalRetryDelayMs, TERMINAL_RETRY_BASE_MS, TERMINAL_RETRY_MAX_MS } from './transport-retry-timing.ts'
-export { jitteredBackoffMs, slowRetryDelayMs, terminalRetryDelayMs, TERMINAL_RETRY_BASE_MS, TERMINAL_RETRY_MAX_MS } from './transport-retry-timing.ts'
+import {
+  jitteredBackoffMs,
+  slowRetryDelayMs,
+  terminalRetryDelayMs,
+  TERMINAL_RETRY_BASE_MS,
+  TERMINAL_RETRY_MAX_MS,
+} from './transport-retry-timing.ts'
+export {
+  jitteredBackoffMs,
+  slowRetryDelayMs,
+  terminalRetryDelayMs,
+  TERMINAL_RETRY_BASE_MS,
+  TERMINAL_RETRY_MAX_MS,
+} from './transport-retry-timing.ts'
 import { withProbeDeadline } from './transport-probe-deadline.ts'
 import { createStatusProjection } from './transport-status.ts'
 import { TransportRecoveryDemand, type RecoveryHint } from './transport-recovery-demand.ts'
@@ -42,7 +54,7 @@ import { describeError } from './describe-error.ts'
 import { atomicWritePrivateFileNoFollow, ensurePrivateDirectoryNoFollow } from './control-plane-module.ts'
 import { CHILD_LINE_MAX_CHARS, createBoundedLineProcessor } from './bounded-lines.ts'
 import { findFreeEphemeralPort } from './free-port.ts'
-import {INITIAL_LINK_HEALTH, LINK_POLICY, type LinkPolicy} from './transport-health.ts'
+import { INITIAL_LINK_HEALTH, LINK_POLICY, type LinkPolicy } from './transport-health.ts'
 import type {
   SpawnedProcess,
   TransportExecAction,
@@ -207,7 +219,11 @@ export interface TransportManagerDeps {
   /** Endpoint identity verification, defaulting to the provider's verifyUp.
    *  Direct providers with verifyUp dial the target as part of verification.
    *  A tunnel first needs its local listener. */
-  verifyProbe?: (spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal) => Promise<TransportVerifyResult>
+  verifyProbe?: (
+    spec: TransportInstanceSpec,
+    endpoint: TransportProbeEndpoint,
+    signal?: AbortSignal,
+  ) => Promise<TransportVerifyResult>
   allocatePort?: () => Promise<number>
   /** Injectable RNG for the jittered reconnect backoff (tests pass a fixed value). */
   random?: () => number
@@ -233,9 +249,7 @@ export type StatusChangedListener = (instanceId: string, status: TransportStatus
 /** Registry persistence is committed before the push: a synchronous
  *  BrowserWindow/navigation race is a delivery miss, never a failed save;
  *  callers log and rely on the next pull. */
-export function attemptCommittedRegistryPush(push: () => void):
-  | { sent: true }
-  | { sent: false; error: string } {
+export function attemptCommittedRegistryPush(push: () => void): { sent: true } | { sent: false; error: string } {
   try {
     push()
     return { sent: true }
@@ -411,7 +425,14 @@ function writeFileAtomic(filePath: string, text: string): void {
 
 /** Default readiness probe: one bounded TCP connect to host:port (loopback
  *  default), or — POSIX ssh tunnels — a connect to the UDS listener. */
-function defaultPortProbe(port: number, { timeoutMs = PROBE_ATTEMPT_TIMEOUT_MS, host = '127.0.0.1', socketPath }: { timeoutMs?: number; host?: string; socketPath?: string } = {}): Promise<boolean> {
+function defaultPortProbe(
+  port: number,
+  {
+    timeoutMs = PROBE_ATTEMPT_TIMEOUT_MS,
+    host = '127.0.0.1',
+    socketPath,
+  }: { timeoutMs?: number; host?: string; socketPath?: string } = {},
+): Promise<boolean> {
   return new Promise(resolve => {
     const socket = net.connect(socketPath === undefined ? { port, host } : { path: socketPath })
     socket.unref()
@@ -427,7 +448,25 @@ function defaultPortProbe(port: number, { timeoutMs = PROBE_ATTEMPT_TIMEOUT_MS, 
 
 /** Create the transport runtime for one provider: the provider owns source-
  *  specific validation/argv/classification/exec, everything else is generic. */
-export function createTransportManager({ provider, providers, spawnFn, portProbe, verifyProbe, allocatePort, random, instancesFile, logger, options = {}, hostKey, connectionAdmission, verificationAdmission, registrationEpoch, sshOrphanStateDir, connectionIntent, canAttempt }: TransportManagerDeps): TransportManager {
+export function createTransportManager({
+  provider,
+  providers,
+  spawnFn,
+  portProbe,
+  verifyProbe,
+  allocatePort,
+  random,
+  instancesFile,
+  logger,
+  options = {},
+  hostKey,
+  connectionAdmission,
+  verificationAdmission,
+  registrationEpoch,
+  sshOrphanStateDir,
+  connectionIntent,
+  canAttempt,
+}: TransportManagerDeps): TransportManager {
   const linkPolicy: LinkPolicy = { ...LINK_POLICY, ...(options.linkPolicy ?? {}) }
   const readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS
   const authReadyTimeoutMs = options.authReadyTimeoutMs ?? AUTH_READY_TIMEOUT_MS
@@ -495,11 +534,13 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     }
     return provider
   }
-  const doVerify = verifyProbe ?? ((spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal) => {
-    const verify = resolveProvider(spec).verifyUp
-    // A provider without verifyUp has no destination-identity check: pass.
-    return verify === undefined ? Promise.resolve({ ok: true }) : verify(spec, endpoint, signal)
-  })
+  const doVerify =
+    verifyProbe ??
+    ((spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal) => {
+      const verify = resolveProvider(spec).verifyUp
+      // A provider without verifyUp has no destination-identity check: pass.
+      return verify === undefined ? Promise.resolve({ ok: true }) : verify(spec, endpoint, signal)
+    })
   // Default allocator: one OS-assigned loopback port (bind(0) semantics).
   const doAllocate = allocatePort ?? findFreeEphemeralPort
   const doRandom = random ?? Math.random
@@ -533,19 +574,23 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
   const pendingExits = new Set<Promise<void>>()
   const bus = new EventEmitter()
   function sameOperationalSpec(left: TransportInstanceSpec | undefined, right: TransportInstanceSpec): boolean {
-    return left !== undefined
-      && left.id === right.id
-      && left.kind === right.kind
-      && left.host === right.host
-      && left.user === right.user
-      && left.sshPort === right.sshPort
-      && left.remotePort === right.remotePort
-      && left.serviceName === right.serviceName
-      && left.remoteDshHome === right.remoteDshHome
+    return (
+      left !== undefined &&
+      left.id === right.id &&
+      left.kind === right.kind &&
+      left.host === right.host &&
+      left.user === right.user &&
+      left.sshPort === right.sshPort &&
+      left.remotePort === right.remotePort &&
+      left.serviceName === right.serviceName &&
+      left.remoteDshHome === right.remoteDshHome
+    )
   }
 
   /** The ONLY writer of `state.hostArm`: only a PROVEN 'previous' mismatch is kept. */
-  const setGenerationArm = (state: InstanceState, arm: HostIdentityFixedArmRole | null = null): void => { state.hostArm = arm === 'previous' ? 'previous' : null }
+  const setGenerationArm = (state: InstanceState, arm: HostIdentityFixedArmRole | null = null): void => {
+    state.hostArm = arm === 'previous' ? 'previous' : null
+  }
 
   function ensureState(id: string): InstanceState {
     let state = states.get(id)
@@ -589,9 +634,10 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
   }
 
   function appendLogInternal(state: InstanceState, level: TransportLogEntry['level'], message: string) {
-    const retainedMessage = message.length <= RING_LOG_MESSAGE_MAX_CHARS
-      ? message
-      : `${message.slice(0, RING_LOG_MESSAGE_MAX_CHARS - RING_LOG_TRUNCATION_SUFFIX.length)}${RING_LOG_TRUNCATION_SUFFIX}`
+    const retainedMessage =
+      message.length <= RING_LOG_MESSAGE_MAX_CHARS
+        ? message
+        : `${message.slice(0, RING_LOG_MESSAGE_MAX_CHARS - RING_LOG_TRUNCATION_SUFFIX.length)}${RING_LOG_TRUNCATION_SUFFIX}`
     state.logs.push({ ts: Date.now(), level, message: retainedMessage })
     if (state.logs.length > ringBufferLimit) {
       state.logs.splice(0, state.logs.length - ringBufferLimit)
@@ -673,7 +719,9 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     const exit = stopTransportChild(child, disconnectGraceMs)
     if (pendingExits.has(exit)) return
     pendingExits.add(exit)
-    void exit.then(() => { pendingExits.delete(exit) })
+    void exit.then(() => {
+      pendingExits.delete(exit)
+    })
   }
 
   function stopTunnel(state: InstanceState): void {
@@ -693,7 +741,13 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
   function failTerminal(
     id: string,
     state: InstanceState,
-    { message, requiresUserAction = true, userActionKind = 'auth', retryableTerminal = false, hostArm = null }: {
+    {
+      message,
+      requiresUserAction = true,
+      userActionKind = 'auth',
+      retryableTerminal = false,
+      hostArm = null,
+    }: {
       message: string
       requiresUserAction?: boolean
       userActionKind?: InstanceState['userActionKind']
@@ -746,8 +800,9 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       // A manual connect/disconnect or a different phase/action class moved on.
       if (state.phase !== 'error' || !state.requiresUserAction) return
       terminalRechecks.add(state)
-      void startTransport(id, { terminalRecheck: true })
-        .catch(error => warn(`transport-manager: terminal re-check rejected: ${describeTransportError(error)}`))
+      void startTransport(id, { terminalRecheck: true }).catch(error =>
+        warn(`transport-manager: terminal re-check rejected: ${describeTransportError(error)}`),
+      )
     }, delay)
     state.reconnectTimer.unref?.()
   }
@@ -756,29 +811,53 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
    *  one: the repair surface is PATH/prefix/permissions, and the card must say so. */
   function spawnFailureKind(error: unknown): 'environment' | 'auth' {
     const code = (error as NodeJS.ErrnoException).code
-    return code === 'ENOENT' || code === 'EACCES' || code === 'EPERM' || code === 'ENOTDIR'
-      ? 'environment'
-      : 'auth'
+    return code === 'ENOENT' || code === 'EACCES' || code === 'EPERM' || code === 'ENOTDIR' ? 'environment' : 'auth'
   }
 
-  function requestHostKey(spec: TransportInstanceSpec, state: InstanceState, guard: HostKeyGuard, urgent: boolean, explicit = false) {
+  function requestHostKey(
+    spec: TransportInstanceSpec,
+    state: InstanceState,
+    guard: HostKeyGuard,
+    urgent: boolean,
+    explicit = false,
+  ) {
     const epoch = state.tunnelEpoch
     // An explicit fingerprint inspection is available for an idle/disconnected row; it never starts a tunnel.
-    return hostKeyProof.request(spec, state, guard, connections,
-      () => !disposed && isCurrentState(spec.id, state) && state.tunnelEpoch === epoch && (explicit || (canAttempt?.(spec.id) ?? true)),
-      () => emitStatus(spec.id, state), urgent)
+    return hostKeyProof.request(
+      spec,
+      state,
+      guard,
+      connections,
+      () =>
+        !disposed &&
+        isCurrentState(spec.id, state) &&
+        state.tunnelEpoch === epoch &&
+        (explicit || (canAttempt?.(spec.id) ?? true)),
+      () => emitStatus(spec.id, state),
+      urgent,
+    )
   }
 
-  function probeHostKeyForAttempt(spec: TransportInstanceSpec, state: InstanceState, guard: HostKeyGuard, urgent: boolean) {
-    return requestHostKey(spec, state, guard, urgent)
-      .catch(error => { if (isCurrentState(spec.id, state)) warn(`transport-manager: host-key probe ended: ${describeTransportError(error)}`) })
+  function probeHostKeyForAttempt(
+    spec: TransportInstanceSpec,
+    state: InstanceState,
+    guard: HostKeyGuard,
+    urgent: boolean,
+  ) {
+    return requestHostKey(spec, state, guard, urgent).catch(error => {
+      if (isCurrentState(spec.id, state))
+        warn(`transport-manager: host-key probe ended: ${describeTransportError(error)}`)
+    })
   }
 
   function failHostKey(id: string, state: InstanceState) {
     const spec = instances.get(id)
     if (!spec || !isCurrentState(id, state) || state.phase !== 'connecting') return
     const epoch = state.tunnelEpoch
-    failTerminal(id, state, { message: 'host key verification failed — review the fingerprint and trust it', userActionKind: 'hostkey' })
+    failTerminal(id, state, {
+      message: 'host key verification failed — review the fingerprint and trust it',
+      userActionKind: 'hostkey',
+    })
     // The SSH handshake has ended. Queue its separate proof without retaining the old physical slot.
     if (hostKey && isCurrentState(id, state) && state.tunnelEpoch === epoch && state.requiresUserAction) {
       void probeHostKeyForAttempt(spec, state, hostKey, false)
@@ -806,7 +885,11 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       state.socketPath = null
       state.retryAttempt = 0
       transition(id, 'error', undefined, state)
-      appendLogInternal(state, 'warn', `terminal re-check failed transiently (${reason}); keeping the repair hint and retrying later`)
+      appendLogInternal(
+        state,
+        'warn',
+        `terminal re-check failed transiently (${reason}); keeping the repair hint and retrying later`,
+      )
       armTerminalRetry(id, state)
       return
     }
@@ -819,8 +902,8 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     state.localPort = null
     state.socketPath = null
     if (state.retryAttempt >= maxRetryAttempts) {
-      const retryInterval = (recentDropUntil.get(state) ?? 0) > now
-        ? Math.min(slowRetryMs, RECENT_DROP_RETRY_MS) : slowRetryMs
+      const retryInterval =
+        (recentDropUntil.get(state) ?? 0) > now ? Math.min(slowRetryMs, RECENT_DROP_RETRY_MS) : slowRetryMs
       const delay = armReconnect(id, state, slowRetryDelayMs(retryInterval, doRandom))
       transition(id, 'error', `transport failed: max retry attempts exceeded (${reason}); retrying periodically`, state)
       appendLogInternal(state, 'error', `max retry attempts exceeded (${reason}); slow re-probe in ${delay}ms`)
@@ -829,25 +912,34 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     state.retryAttempt += 1
     const backoff = jitteredBackoffMs(Math.min(retryBaseMs * 2 ** (state.retryAttempt - 1), retryMaxMs), doRandom)
     const delay = armReconnect(id, state, backoff)
-    appendLogInternal(state, 'warn', `reconnect in ${delay}ms (attempt ${state.retryAttempt}/${maxRetryAttempts}): ${reason}`)
+    appendLogInternal(
+      state,
+      'warn',
+      `reconnect in ${delay}ms (attempt ${state.retryAttempt}/${maxRetryAttempts}): ${reason}`,
+    )
     transition(id, 'degraded', reason, state)
   }
 
   function armReconnect(id: string, state: InstanceState, delay: number): number {
-    return recoveryDemand.arm(state, delay, () => {
-      if (isCurrentState(id, state)) {
-        void startTransport(id).catch(error => warn(`transport-manager: recovery attempt rejected: ${describeTransportError(error)}`))
-      }
-    }, () => id === connections.preferred)
+    return recoveryDemand.arm(
+      state,
+      delay,
+      () => {
+        if (isCurrentState(id, state)) {
+          void startTransport(id).catch(error =>
+            warn(`transport-manager: recovery attempt rejected: ${describeTransportError(error)}`),
+          )
+        }
+      },
+      () => id === connections.preferred,
+    )
   }
 
   /** The endpoint a READY transport probes: the LIVE tunnel listener (ssh) or the
    *  direct endpoint (http) — same derivation as connect-time, so it sees the
    *  exact destination the proxy reaches. null when none (defensive). */
   const linkHealth = createLinkHealth({ linkPolicy, emitStatus, appendLogInternal, warn })
-  const {
-    cancelReadyVerify, clearDownGrace, probeBudgetFor,
-  } = linkHealth
+  const { cancelReadyVerify, clearDownGrace, probeBudgetFor } = linkHealth
 
   /** Budget of one connect-time verify for this provider/spec: provider-declared
    *  composite flow + cushion, floored by the authentication window. Deliberately
@@ -880,10 +972,22 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     explicitReadyVerifyInterval: options.readyVerifyIntervalMs !== undefined,
   })
   const {
-    armReadyVerify, cancelOnlineWave, notifyLinkFailure, reverify, reverifyAll, cancelReverify, lastFailureProbeAt,
+    armReadyVerify,
+    cancelOnlineWave,
+    notifyLinkFailure,
+    reverify,
+    reverifyAll,
+    cancelReverify,
+    lastFailureProbeAt,
   } = linkLoop
 
-  function onChildExit(id: string, state: InstanceState, child: SpawnedProcess, code: number | null, signal: NodeJS.Signals | null) {
+  function onChildExit(
+    id: string,
+    state: InstanceState,
+    child: SpawnedProcess,
+    code: number | null,
+    signal: NodeJS.Signals | null,
+  ) {
     if (!isCurrentState(id, state)) return
     if (state.child !== child) return
     state.child = null
@@ -895,7 +999,10 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       // real terminal class and stop the re-probe loop: keeping the endpoint class
       // would replay the stored password every 5m..60m and hide the fingerprint
       // repair surface. Only an answer-less exit stays on the terminal cadence.
-      if (state.hostKeyFailed) { state.probeAbort?.abort(); return }
+      if (state.hostKeyFailed) {
+        state.probeAbort?.abort()
+        return
+      }
       if (state.authFailed) {
         failTerminal(id, state, { message: 'authentication failed — requires user action' })
         return
@@ -914,11 +1021,16 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       state.socketPath = null
       state.childExited = false
       appendLogInternal(state, 'info', 'local forward bind lost; re-allocating port without a retry attempt')
-      void startTransport(id).catch(error => warn(`transport-manager: bind re-allocation rejected: ${describeTransportError(error)}`))
+      void startTransport(id).catch(error =>
+        warn(`transport-manager: bind re-allocation rejected: ${describeTransportError(error)}`),
+      )
       return
     }
     if (state.phase === 'idle' || state.phase === 'error') return
-    if (state.hostKeyFailed) { state.probeAbort?.abort(); return }
+    if (state.hostKeyFailed) {
+      state.probeAbort?.abort()
+      return
+    }
     if (state.authFailed || state.requiresUserAction) {
       failTerminal(id, state, { message: 'authentication failed — requires user action' })
       return
@@ -970,8 +1082,12 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     state.tunnelEpoch += 1
     const epoch = state.tunnelEpoch
     if (mode.urgent) manualAttempts.set(state, epoch)
-    const valid = () => !disposed && isCurrentState(id, state) && epoch === state.tunnelEpoch
-      && state.phase === 'connecting' && (canAttempt?.(id) ?? true)
+    const valid = () =>
+      !disposed &&
+      isCurrentState(id, state) &&
+      epoch === state.tunnelEpoch &&
+      state.phase === 'connecting' &&
+      (canAttempt?.(id) ?? true)
     // P2-3 auth evidence is PER ATTEMPT and lives in this invocation's closure: a
     // single auth-looking stderr line is a hint, never a verdict; two CONSECUTIVE
     // lines (or an exit-255 confirmation of a line already seen) are the verdict,
@@ -991,7 +1107,11 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     }
     transition(id, 'connecting', terminalRecheck ? undefined : 'starting transport', state)
     if (terminalRecheck) {
-      appendLogInternal(state, 'info', `terminal re-check attempt ${terminalRetryAttempts.get(state) ?? 1}: probing whether the terminal verdict changed`)
+      appendLogInternal(
+        state,
+        'info',
+        `terminal re-check attempt ${terminalRetryAttempts.get(state) ?? 1}: probing whether the terminal verdict changed`,
+      )
     }
 
     if (!valid()) return
@@ -999,12 +1119,19 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     // never handed to ssh (the argv pins StrictHostKeyChecking=yes; auto-accept is unreachable).
     // The self-proof probe projects the fingerprint and the user must trust it before the next
     // attempt — this is the only door from 'unknown' to 'known'.
-    if (hostKey !== undefined && spec.transport === 'ssh' && providerForSpec.buildStartArgs !== undefined
-      && !hostKey.isKnown(spec)) {
+    if (
+      hostKey !== undefined &&
+      spec.transport === 'ssh' &&
+      providerForSpec.buildStartArgs !== undefined &&
+      !hostKey.isKnown(spec)
+    ) {
       await probeHostKeyForAttempt(spec, state, hostKey, manualAttempts.get(state) === epoch)
       if (!valid()) return
       appendLogInternal(state, 'error', 'host key is not trusted yet — review the fingerprint and trust it')
-      failTerminal(id, state, { message: 'host key verification failed — review the fingerprint and trust it', userActionKind: 'hostkey' })
+      failTerminal(id, state, {
+        message: 'host key verification failed — review the fingerprint and trust it',
+        userActionKind: 'hostkey',
+      })
       return
     }
 
@@ -1014,7 +1141,11 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
         if (terminalRecheck) {
           terminalRechecks.delete(state)
           transition(id, 'error', undefined, state)
-          appendLogInternal(state, 'warn', `terminal re-check could not allocate a local port: ${detail}; keeping the repair hint`)
+          appendLogInternal(
+            state,
+            'warn',
+            `terminal re-check could not allocate a local port: ${detail}; keeping the repair hint`,
+          )
           armTerminalRetry(id, state)
         } else {
           const slowDelay = armReconnect(id, state, slowRetryDelayMs(slowRetryMs, doRandom))
@@ -1064,7 +1195,10 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
             warn(`transport-manager: provider transport lease release threw: ${describeTransportError(releaseError)}`)
           }
         }
-        if (!valid()) { releaseTransportLease(); return }
+        if (!valid()) {
+          releaseTransportLease()
+          return
+        }
         let child: SpawnedProcess
         try {
           const env = transportLease === null ? undefined : { ...process.env, ...transportLease.env }
@@ -1073,7 +1207,10 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
         } catch (spawnError) {
           releaseTransportLease()
           state.requiresUserAction = true
-          failTerminal(id, state, { message: `failed to spawn transport: ${describeTransportError(spawnError)}`, userActionKind: spawnFailureKind(spawnError) })
+          failTerminal(id, state, {
+            message: `failed to spawn transport: ${describeTransportError(spawnError)}`,
+            userActionKind: spawnFailureKind(spawnError),
+          })
           return
         }
         // Bind provider-owned ephemeral resources to the ACTUAL child lifetime before
@@ -1092,12 +1229,14 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
         state.child = child
         // A terminal re-check keeps the repair reason in logSummary; the spawn argv
         // belongs to the ring log, not to the projection the user is reading.
-        transition(id, 'connecting', terminalRecheck ? undefined : `spawning ${args[0]} ${args.slice(1).join(' ')}`, state)
-        const outputOverflow = () => appendLogInternal(
+        transition(
+          id,
+          'connecting',
+          terminalRecheck ? undefined : `spawning ${args[0]} ${args.slice(1).join(' ')}`,
           state,
-          'error',
-          `transport output line dropped: exceeds ${CHILD_LINE_MAX_CHARS} characters`,
         )
+        const outputOverflow = () =>
+          appendLogInternal(state, 'error', `transport output line dropped: exceeds ${CHILD_LINE_MAX_CHARS} characters`)
         const processStdout = createBoundedLineProcessor(line => {
           let redacted: string
           try {
@@ -1152,7 +1291,11 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
               state.authFailed = true
               appendLogInternal(state, 'error', 'authentication failure detected (requires user action)')
             } else {
-              appendLogInternal(state, 'warn', 'authentication failure hint (1 of 2 consecutive lines) — waiting for confirmation')
+              appendLogInternal(
+                state,
+                'warn',
+                'authentication failure hint (1 of 2 consecutive lines) — waiting for confirmation',
+              )
             }
           } else {
             // "Consecutive" is the point: an intervening diagnostic line breaks the streak.
@@ -1186,7 +1329,10 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
           // A spawned process still needs termination. Only a failed spawn can lack exit.
           if (child.pid != null) return scheduleReconnect(id, state, `transport process error: ${detail}`)
           state.child = null
-          failTerminal(id, state, { message: `failed to spawn transport: ${detail}`, userActionKind: spawnFailureKind(error) })
+          failTerminal(id, state, {
+            message: `failed to spawn transport: ${detail}`,
+            userActionKind: spawnFailureKind(error),
+          })
         })
       }
 
@@ -1204,15 +1350,27 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
         while (!controller.signal.aborted) {
           if (!isCurrentState(id, state) || state.phase !== 'connecting' || epoch !== state.tunnelEpoch) return
           if (state.hostKeyFailed) return failHostKey(id, state)
-          if (state.authFailed) return failTerminal(id, state, { message: 'authentication failed — requires user action' })
+          if (state.authFailed)
+            return failTerminal(id, state, { message: 'authentication failed — requires user action' })
           if (state.childExited) return
           // A rejecting probe is simply "not up yet" — never a hang or a crash.
-          if (firstDirectProbe) { markStarted(); firstDirectProbe = false }
-          const up = directHandshake || await doProbe(probeTarget.port, {
-            host: probeTarget.host,
-            ...(probeTarget.socketPath === undefined ? {} : { socketPath: probeTarget.socketPath }),
-          }).catch(() => false)
-          if (controller.signal.aborted || !isCurrentState(id, state) || state.phase !== 'connecting' || epoch !== state.tunnelEpoch) return
+          if (firstDirectProbe) {
+            markStarted()
+            firstDirectProbe = false
+          }
+          const up =
+            directHandshake ||
+            (await doProbe(probeTarget.port, {
+              host: probeTarget.host,
+              ...(probeTarget.socketPath === undefined ? {} : { socketPath: probeTarget.socketPath }),
+            }).catch(() => false))
+          if (
+            controller.signal.aborted ||
+            !isCurrentState(id, state) ||
+            state.phase !== 'connecting' ||
+            epoch !== state.tunnelEpoch
+          )
+            return
           if (up) {
             // Verify the destination protocol before declaring ready. A direct
             // handshake starts here synchronously, inside its admission slot.
@@ -1230,7 +1388,9 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
                 verification = await withProbeDeadline(
                   doVerify(spec, probeTarget, connectProbeAbort.signal),
                   verifyBudgetMs,
-                  () => { connectProbeAbort.abort() },
+                  () => {
+                    connectProbeAbort.abort()
+                  },
                 )
               } catch (verifyError) {
                 // A throwing verifier must never hang connecting — loud degraded path.
@@ -1238,10 +1398,17 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
                 verification = { ok: false, detail: 'endpoint verification failed', failureKind: 'network' }
               }
               if (state.probeAbort === connectProbeAbort) state.probeAbort = null
-              if (controller.signal.aborted || !isCurrentState(id, state) || state.phase !== 'connecting' || epoch !== state.tunnelEpoch) return
+              if (
+                controller.signal.aborted ||
+                !isCurrentState(id, state) ||
+                state.phase !== 'connecting' ||
+                epoch !== state.tunnelEpoch
+              )
+                return
               // A host-key/auth failure that landed during verification must stay terminal.
               if (state.hostKeyFailed) return failHostKey(id, state)
-              if (state.authFailed) return failTerminal(id, state, { message: 'authentication failed — requires user action' })
+              if (state.authFailed)
+                return failTerminal(id, state, { message: 'authentication failed — requires user action' })
               if (!verification.ok) {
                 const reason = verification.detail ?? 'the endpoint is not a dsh instance'
                 appendLogInternal(state, 'warn', reason)
@@ -1258,8 +1425,14 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
                   // supposed old dsh. 'protocol' stays 'endpoint' (version / non-dsh), and a
                   // gateway target's 401/403 stays 'endpoint' (its credential hint is selected by
                   // spec.kind in the UI) — no retry/terminal semantics change either way.
-                  const userActionKind = spec.kind === 'dsh' && verification.failureKind === 'auth' ? 'instance-auth' : 'endpoint'
-                  return failTerminal(id, state, { message: reason, userActionKind, retryableTerminal: verification.terminalRetryable === true, hostArm: verification.hostArm ?? null })
+                  const userActionKind =
+                    spec.kind === 'dsh' && verification.failureKind === 'auth' ? 'instance-auth' : 'endpoint'
+                  return failTerminal(id, state, {
+                    message: reason,
+                    userActionKind,
+                    retryableTerminal: verification.terminalRetryable === true,
+                    hostArm: verification.hostArm ?? null,
+                  })
                 }
                 return scheduleReconnect(id, state, reason)
               }
@@ -1283,21 +1456,30 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
               // at the tight cadence while the new relay path is still unproven.
               state.lastLinkEventAt = Date.now()
               transition(id, 'ready', 'transport is up', state)
-              appendLogInternal(state, 'info', `transport ready on ${probeTarget.host}:${probeTarget.port}${probeTarget.socketPath === undefined ? '' : ' via unix socket'}`)
+              appendLogInternal(
+                state,
+                'info',
+                `transport ready on ${probeTarget.host}:${probeTarget.port}${probeTarget.socketPath === undefined ? '' : ' via unix socket'}`,
+              )
             }
             return
           }
           if (Date.now() >= deadline) {
             // A host-key/auth failure that landed during the final probe must stay terminal.
             if (state.hostKeyFailed) return failHostKey(id, state)
-             if (state.authFailed) return failTerminal(id, state, { message: 'authentication failed — requires user action' })
+            if (state.authFailed)
+              return failTerminal(id, state, { message: 'authentication failed — requires user action' })
             if (state.childExited) return
             if (!extended && state.child !== null) {
               // The ssh child is alive but has not bound the listener yet: the
               // post-KEX phase has no ConnectTimeout of its own. Extend once.
               extended = true
               deadline = Date.now() + readyExtensionMs
-              appendLogInternal(state, 'warn', `transport still starting after ${readyTimeoutMs}ms; extending the readiness window by ${readyExtensionMs}ms (post-KEX auth/forward)`)
+              appendLogInternal(
+                state,
+                'warn',
+                `transport still starting after ${readyTimeoutMs}ms; extending the readiness window by ${readyExtensionMs}ms (post-KEX auth/forward)`,
+              )
             } else {
               const totalWindowMs = readyTimeoutMs + (extended ? readyExtensionMs : 0)
               appendLogInternal(state, 'warn', `transport did not come up within ${totalWindowMs}ms`)
@@ -1308,11 +1490,21 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
         }
       })().catch(error => warn(`transport-manager ready loop rejected: ${describeTransportError(error)}`))
     }
-    await connections.run(id, directEndpoint ? 'gateway-connect' : 'ssh-tunnel', valid, launch, manualAttempts.get(state) === epoch)
+    await connections.run(
+      id,
+      directEndpoint ? 'gateway-connect' : 'ssh-tunnel',
+      valid,
+      launch,
+      manualAttempts.get(state) === epoch,
+    )
   }
 
   /** Provider exec channel (ssh: one remote systemd exec). */
-  async function exec(id: string, action: TransportExecAction, payload?: TransportRunPayload): Promise<TransportExecResult> {
+  async function exec(
+    id: string,
+    action: TransportExecAction,
+    payload?: TransportRunPayload,
+  ): Promise<TransportExecResult> {
     if (disposed) return { ok: false, error: 'transport manager is disposed' }
     const spec = instances.get(id)
     if (spec === undefined) {
@@ -1329,8 +1521,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     const execEpoch = state.execEpoch
     const execIsCurrent = (): boolean => {
       const current = instances.get(id)
-      return !disposed && state.execEpoch === execEpoch
-        && current !== undefined && !execIdentityChanged(spec, current)
+      return !disposed && state.execEpoch === execEpoch && current !== undefined && !execIdentityChanged(spec, current)
     }
     // Wrap the spawn so in-flight exec children are tracked per instance
     // (SIGTERMed by disconnect) and globally (SIGTERMed by dispose/app quit).
@@ -1349,27 +1540,32 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       return child
     }
     try {
-      const result = await providerForSpec.exec(spec, action, {
-        spawnFn: trackedSpawn,
-        execTimeoutMs,
-        runTimeoutMs: runExecTimeoutMs,
-        disconnectGraceMs,
-        ...(hostKey === undefined ? {} : { knownHosts: hostKey.knownHostsArgs() }),
-        log: (level, message) => {
-          // Stale-exec guard: never write into a reused/kind-switched instance.
-          if (!execIsCurrent()) return
-          appendLogInternal(state, level, message)
-        },
-        setProjection: (execId, key, value) => {
-          if (execId === id && key === 'serviceActive') {
-            // Stale-exec guard: an ssh-specific projection must never leak onto a reused id.
+      const result = await providerForSpec.exec(
+        spec,
+        action,
+        {
+          spawnFn: trackedSpawn,
+          execTimeoutMs,
+          runTimeoutMs: runExecTimeoutMs,
+          disconnectGraceMs,
+          ...(hostKey === undefined ? {} : { knownHosts: hostKey.knownHostsArgs() }),
+          log: (level, message) => {
+            // Stale-exec guard: never write into a reused/kind-switched instance.
             if (!execIsCurrent()) return
-            state.serviceActive = value
-            emitStatus(id, state)
-          }
+            appendLogInternal(state, level, message)
+          },
+          setProjection: (execId, key, value) => {
+            if (execId === id && key === 'serviceActive') {
+              // Stale-exec guard: an ssh-specific projection must never leak onto a reused id.
+              if (!execIsCurrent()) return
+              state.serviceActive = value
+              emitStatus(id, state)
+            }
+          },
+          projection: execId => (execId === id && execIsCurrent() ? status(execId) : null),
         },
-        projection: execId => execId === id && execIsCurrent() ? status(execId) : null,
-      }, payload)
+        payload,
+      )
       // Removal or an ownership-changing same-id edit retires the captured state:
       // a SIGTERM-ignoring provider's old result must never borrow the new incarnation.
       if (!execIsCurrent() || !sameOperationalSpec(instances.get(id), spec)) {
@@ -1403,14 +1599,24 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     warn,
     writeFileAtomic,
     resolveProvider,
-    connect: (id) => { connect(id) },
-    disconnect: (id) => { disconnect(id) },
+    connect: id => {
+      connect(id)
+    },
+    disconnect: id => {
+      disconnect(id)
+    },
     lastFailureProbeAt,
-    onSourceRetired: sourceId => { sourceRetiredListener?.(sourceId) },
+    onSourceRetired: sourceId => {
+      sourceRetiredListener?.(sourceId)
+    },
     ...(connectionIntent === undefined ? {} : { intent: connectionIntent }),
   })
   const {
-    loadInstances, saveInstances, listInstances, connectionIntents, setManualDisconnectIntent: persistManualDisconnectIntent,
+    loadInstances,
+    saveInstances,
+    listInstances,
+    connectionIntents,
+    setManualDisconnectIntent: persistManualDisconnectIntent,
   } = registry
 
   /** Start (or restart) the transport for one instance: idempotent while
@@ -1449,7 +1655,9 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       clearTimeout(state.reconnectTimer)
       state.reconnectTimer = null
     }
-    void startTransport(id, { urgent: trigger === 'user' }).catch(error => warn(`transport-manager: startTransport rejected: ${describeTransportError(error)}`))
+    void startTransport(id, { urgent: trigger === 'user' }).catch(error =>
+      warn(`transport-manager: startTransport rejected: ${describeTransportError(error)}`),
+    )
     return status(id)
   }
 
@@ -1616,7 +1824,9 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     dispose()
     if (pendingExits.size === 0) return
     let timer: ReturnType<typeof setTimeout> | undefined
-    const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, disconnectGraceMs + 1_000) })
+    const deadline = new Promise<void>(resolve => {
+      timer = setTimeout(resolve, disconnectGraceMs + 1_000)
+    })
     try {
       await Promise.race([Promise.all(pendingExits), deadline])
     } finally {
@@ -1639,7 +1849,10 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       const state = states.get(id)
       if (!state || publishedRegistrations.has(state)) return
       publishedRegistrations.add(state)
-      queueMicrotask(() => { publishedRegistrations.delete(state); if (!disposed) emitStatus(id, state) })
+      queueMicrotask(() => {
+        publishedRegistrations.delete(state)
+        if (!disposed) emitStatus(id, state)
+      })
     },
     async probeHostKey(id) {
       const spec = instances.get(id)
@@ -1650,7 +1863,8 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     reverify,
     async reconcileForeground(id, expectedOwner) {
       const current = status(id)
-      if (!current || disposed || (expectedOwner !== undefined && current.order?.owner !== expectedOwner)) return current
+      if (!current || disposed || (expectedOwner !== undefined && current.order?.owner !== expectedOwner))
+        return current
       const state = states.get(id)!
       if (connectionIntents().suppressed.has(id) || state.requiresUserAction) return current
       if (state.phase === 'ready') {
@@ -1669,7 +1883,9 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     recoveryFocus: () => connections.preferred,
     reverifyAll,
     notifyLinkFailure,
-    setSourceRetiredListener: (listener) => { sourceRetiredListener = listener },
+    setSourceRetiredListener: listener => {
+      sourceRetiredListener = listener
+    },
     readyUrl,
     readySocketPath,
     logs,

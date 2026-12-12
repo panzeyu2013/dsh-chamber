@@ -860,7 +860,7 @@ test('stop() drains the audit windows the fence-time drain could not see (wiring
   // `await auth.verify()` still can, which is what the drain comment in index.ts
   // records), and there must be exactly one call.
   const source = readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8')
-  const stops = [...source.matchAll(/await createdPlane\.stop\(\)/g)].map(match => match.index)
+  const stops = [...source.matchAll(/await createdPlane\s*\.stop\(\)/g)].map(match => match.index)
   const drain = source.indexOf('dispatch.flushAuditWindows()')
   assert.equal(stops.length, 2, 'the two plane-stop sites: the startup-rollback branch and the stop operation')
   assert.ok(drain !== -1, 'the stop path must drain the audit debounce windows')

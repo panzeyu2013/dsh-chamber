@@ -167,9 +167,17 @@ function pendingOf(state: CompletionDecisionState, sourceId: string, sessionId: 
 }
 
 // 全部写点写时复制（与 complete-ledger 的 setter 同纪律）：旧快照冻结在写入时刻。
-function writePending(state: CompletionDecisionState, sourceId: string, sessionId: string, entry: PendingCompletion): void {
+function writePending(
+  state: CompletionDecisionState,
+  sourceId: string,
+  sessionId: string,
+  entry: PendingCompletion,
+): void {
   const table = state.pending[sourceId] ?? {}
-  state.pending = tailSessionTable({ ...state.pending, [sourceId]: { ...table, [sessionId]: entry } }, NOTIFICATION_MAX_SESSIONS_PER_SOURCE)
+  state.pending = tailSessionTable(
+    { ...state.pending, [sourceId]: { ...table, [sessionId]: entry } },
+    NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
+  )
 }
 
 function dropPending(state: CompletionDecisionState, sourceId: string, sessionId: string): void {
@@ -203,7 +211,10 @@ function advanceNotified(
   const row = sourceTable[sessionId] ?? {}
   const next = nextNotifiedWatermark(row[kind], watermark)
   if (next === undefined || next === row[kind]) return
-  state.notified = tailSessionTable({ ...state.notified, [sourceId]: { ...sourceTable, [sessionId]: { ...row, [kind]: next } } }, NOTIFICATION_MAX_SESSIONS_PER_SOURCE)
+  state.notified = tailSessionTable(
+    { ...state.notified, [sourceId]: { ...sourceTable, [sessionId]: { ...row, [kind]: next } } },
+    NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
+  )
 }
 
 function goalOutcome(state: CompletionDecisionState, sourceId: string, goalId: string): number | undefined {
@@ -216,7 +227,10 @@ function recordOutcome(state: CompletionDecisionState, sourceId: string, goalId:
   const table = state.outcomes[sourceId] ?? {}
   const current = table[goalId]
   if (current !== undefined && current >= watermark) return
-  state.outcomes = tailOutcomeTable({ ...state.outcomes, [sourceId]: { ...table, [goalId]: watermark } }, NOTIFICATION_MAX_SESSIONS_PER_SOURCE)
+  state.outcomes = tailOutcomeTable(
+    { ...state.outcomes, [sourceId]: { ...table, [goalId]: watermark } },
+    NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
+  )
 }
 
 /**
@@ -442,9 +456,7 @@ function absorbCandidate(
   const trackSupersede = deferredMark === 'subagent-busy'
   const absorbedFloor = existing?.absorbedSeq ?? completionSeq
   const absorbedSeq = trackSupersede
-    ? candidate.completionSeq !== undefined
-      && absorbedFloor !== undefined
-      && candidate.completionSeq > absorbedFloor
+    ? candidate.completionSeq !== undefined && absorbedFloor !== undefined && candidate.completionSeq > absorbedFloor
       ? candidate.completionSeq
       : existing?.absorbedSeq
     : undefined
@@ -544,9 +556,10 @@ function settleDeferred(
   // 此刻（子代理计数已回落到 idle）兑现一次通知，身份取更晚那条的 seq——同一完成此后
   // 从 facts 轨重放会被 notified 水位吞掉，不会双发。没有更晚身份 = 常规延迟位（派出
   // 那一轮），保持静默结清，横幅归唤醒回合。
-  const superseded = pending.absorbedSeq !== undefined
-    && pending.completionSeq !== undefined
-    && pending.absorbedSeq > pending.completionSeq
+  const superseded =
+    pending.absorbedSeq !== undefined &&
+    pending.completionSeq !== undefined &&
+    pending.absorbedSeq > pending.completionSeq
   if (!superseded) return { disposition: 'dropped', origin, pendingAge }
   return {
     notification: completeNotification(sessionId, watermark, 'session-completed', origin, pending.absorbedSeq),
@@ -639,8 +652,8 @@ export function reconcile(
     ...(candidate.completionSeq === undefined ? {} : { completionSeq: candidate.completionSeq }),
     origin: candidate.evidence,
   }
-  const settledNotifications = settled.notifications
-    ?? (settled.notification === undefined ? [] : [settled.notification])
+  const settledNotifications =
+    settled.notifications ?? (settled.notification === undefined ? [] : [settled.notification])
   return {
     ...settled,
     notification: settled.notification ?? ask,
@@ -684,9 +697,10 @@ function reconcileCore(
 
   // #1 running 权威：pending 作废（结清 notified）、armed 解除、settleFence 清
   // （同批播种证据 keepFence 时豁免清栏，见 observeSource C4-X2 / ReconcileOptions）。
-  const runningReceipt = observation.running === 'running'
-    ? applyRunningAuthority(state, sourceId, sessionId, pendingBeforeRunning, now, options.keepFence === true)
-    : {}
+  const runningReceipt =
+    observation.running === 'running'
+      ? applyRunningAuthority(state, sourceId, sessionId, pendingBeforeRunning, now, options.keepFence === true)
+      : {}
   if (goal !== 'unknown' && observation.running === 'running') markGoalKnown(state, sourceId, sessionId)
 
   // #12 ask/request 已由 reconcile 入口摘除并直发（INV4）；本体只处理 complete 轨。
@@ -701,9 +715,10 @@ function reconcileCore(
     // 延迟来源标记（评审 A 阻断项）：busy 只延迟「此刻本应直发」的完成——
     // goal null/paused（#10）或 unknown（#11）；goal active 下 pending 是目标压制位，
     // 身份由目标分支接管，不得标记为可释放。已有 pending 保持自己的身份。
-    const deferredBy = pending === undefined && (goal === 'unknown' || goal === null || goal.phase === 'paused')
-      ? 'subagent-busy' as const
-      : undefined
+    const deferredBy =
+      pending === undefined && (goal === 'unknown' || goal === null || goal.phase === 'paused')
+        ? ('subagent-busy' as const)
+        : undefined
     absorbCandidate(state, sourceId, sessionId, deferred, goalFact?.goalId, now, deferredBy)
     return { disposition: 'deferred', origin: 'subagent-busy' }
   }
@@ -722,7 +737,15 @@ function reconcileCore(
       // 结清（A1 修复）：延迟位是 durable 身份，G2 的「不补发」只适用于基线**候选**
       // （候选无需消费），不得让一条已经由 busy 延迟过一次的完成永久滞留。
       if (pending.deferred === 'subagent-busy') {
-        return settleDeferred(state, sourceId, sessionId, pending, now, 'subagent-busy-settled', observation.factsMemory)
+        return settleDeferred(
+          state,
+          sourceId,
+          sessionId,
+          pending,
+          now,
+          'subagent-busy-settled',
+          observation.factsMemory,
+        )
       }
       return {}
     }
@@ -762,7 +785,10 @@ function reconcileCore(
     const pendingAge = now - pending.at
 
     // 结算守卫（§3.3）：notified ≥ pending.watermark ⇒ 已消费，直接 drop（TL3 双发闭合）。
-    if (pending.watermark !== undefined && maxWatermarkValue(notifiedComplete(state, sourceId, sessionId)) >= pending.watermark) {
+    if (
+      pending.watermark !== undefined &&
+      maxWatermarkValue(notifiedComplete(state, sourceId, sessionId)) >= pending.watermark
+    ) {
       dropPending(state, sourceId, sessionId)
       return { disposition: 'dropped', origin: 'settle-guard', pendingAge }
     }
@@ -778,8 +804,9 @@ function reconcileCore(
 
     // #3 goal null / paused / goalId 变化 ⇒ drop（结清，不通知）。
     if (
-      knownGoal === null || knownGoal.phase === 'paused'
-      || (pending.goalId !== undefined && knownGoal.goalId !== pending.goalId)
+      knownGoal === null ||
+      knownGoal.phase === 'paused' ||
+      (pending.goalId !== undefined && knownGoal.goalId !== pending.goalId)
     ) {
       advanceNotified(state, sourceId, sessionId, 'complete', pending.watermark)
       dropPending(state, sourceId, sessionId)
@@ -850,7 +877,11 @@ function reconcileCore(
   if (candidate === undefined) return {}
   if (baseline) return {} // G2：基线不 emit（候选也不消费）
 
-  if (knownGoal !== null && knownGoal.phase === 'active' && (knownGoal.activation === 'armed' || knownGoal.activation === undefined)) {
+  if (
+    knownGoal !== null &&
+    knownGoal.phase === 'active' &&
+    (knownGoal.activation === 'armed' || knownGoal.activation === undefined)
+  ) {
     // #7/#8 hold（水位吸收）+ arm；activation unknown 与 armed 同出口。
     writePending(state, sourceId, sessionId, {
       ...(candidate.watermark === undefined ? {} : { watermark: candidate.watermark }),
@@ -858,7 +889,12 @@ function reconcileCore(
       goalId: knownGoal.goalId,
       at: now,
     })
-    armSession(state, sourceId, sessionId, maxWatermarkValue(candidate.watermark, notifiedComplete(state, sourceId, sessionId)))
+    armSession(
+      state,
+      sourceId,
+      sessionId,
+      maxWatermarkValue(candidate.watermark, notifiedComplete(state, sourceId, sessionId)),
+    )
     return {
       disposition: 'held',
       origin: knownGoal.activation === 'armed' ? 'goal-armed' : 'goal-activation-unknown',
@@ -889,7 +925,12 @@ function reconcileCore(
   setFenceForNoWatermarkConsumption(state, observation, candidate.watermark)
   return {
     notification: completeNotification(
-      sessionId, candidate.watermark, 'session-completed', 'session-completed', candidate.completionSeq),
+      sessionId,
+      candidate.watermark,
+      'session-completed',
+      'session-completed',
+      candidate.completionSeq,
+    ),
     origin: 'session-completed',
   }
 }

@@ -25,8 +25,15 @@ export interface HostHealthStreamInputs {
 
 export function useHostHealthStream(inputs: HostHealthStreamInputs): void {
   const {
-    refreshHealth, refreshConnections, refreshRemotes, pollAggregatesRef,
-    setHealth, setHealthError, setHealthErrorAt, rosterGate, disposeAllShells,
+    refreshHealth,
+    refreshConnections,
+    refreshRemotes,
+    pollAggregatesRef,
+    setHealth,
+    setHealthError,
+    setHealthErrorAt,
+    rosterGate,
+    disposeAllShells,
   } = inputs
   useEffect(() => {
     let cancelled = false
@@ -39,7 +46,7 @@ export function useHostHealthStream(inputs: HostHealthStreamInputs): void {
     // ready flips immediately, no periodic health poll). The page channel reconnects and the health
     // subscription snapshots on subscribe; a failed stream falls back to one-shot /health.
     const healthEvents = api.host.healthEvents()
-    healthEvents.onmessage = (event) => {
+    healthEvents.onmessage = event => {
       if (cancelled) return
       try {
         const payload = JSON.parse(event.data) as HealthResponse
@@ -73,5 +80,15 @@ export function useHostHealthStream(inputs: HostHealthStreamInputs): void {
       healthEvents.close()
       window.removeEventListener('beforeunload', disposeAllShells)
     }
-  }, [refreshHealth, refreshConnections, refreshRemotes])
+  }, [
+    refreshHealth,
+    refreshConnections,
+    refreshRemotes,
+    disposeAllShells,
+    pollAggregatesRef,
+    rosterGate,
+    setHealth,
+    setHealthError,
+    setHealthErrorAt,
+  ])
 }

@@ -2,7 +2,11 @@
  * full membership and access decision, and send exactly one Host operation. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { chamberBridge, isValidProducerSourceFingerprint, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import {
+  chamberBridge,
+  isValidProducerSourceFingerprint,
+  type ChamberServerAggregate,
+} from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { instanceGraphRelease } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
 import { compareSemver } from '@dsh-chamber/dsh-chamber-client-core/semver'
 import { findConnectedSidebarSource } from './sidebar-row-menu.ts'
@@ -27,21 +31,27 @@ export function bindWorkspaceArchive(ctx: Context): void {
   const generation = ctx.get<number | undefined>('chamberBootGeneration', false) ?? 0
   if (id === undefined || !isValidProducerSourceFingerprint(id, fingerprint)) return
   ctx.inject(['uiWorkspace', 'workspaces', 'remoteAccess'], (scope: Context) => {
-    const navigation = scope.get<{ archiveAllSessions?(workspaceId: string): Promise<readonly string[]> }>('uiWorkspace')
+    const navigation = scope.get<{ archiveAllSessions?(workspaceId: string): Promise<readonly string[]> }>(
+      'uiWorkspace',
+    )
     const archive = navigation.archiveAllSessions?.bind(navigation)
     if (!archive) return
     scope.effect(() => {
       // A delayed older boot cannot replace the currently mounted source.
       if ((owners.get(id)?.generation ?? 0) > generation) return
       const owner: ArchiveOwner = {
-        fingerprint, generation,
-        allowed: workspaceId => scope.remoteAccess.source('workspace', workspaceId, 'workspace/archiveAllSessions').getSnapshot(),
+        fingerprint,
+        generation,
+        allowed: workspaceId =>
+          scope.remoteAccess.source('workspace', workspaceId, 'workspace/archiveAllSessions').getSnapshot(),
         snapshot: () => scope.workspaces.list.getSnapshot(),
         archive,
         announce: ids => scope.emit('workspace/sessions-archived', ids),
       }
       owners.set(id, owner)
-      return () => { if (owners.get(id) === owner) owners.delete(id) }
+      return () => {
+        if (owners.get(id) === owner) owners.delete(id)
+      }
     }, 'dsh-chamber: workspace archive owner')
   })
 }
@@ -64,13 +74,20 @@ export function workspaceArchiveRequest(
 ): WorkspaceArchiveRequest | undefined {
   const owner = owners.get(sourceId)
   if (owner?.fingerprint !== sourceFingerprint) return
-  const owns = () => owners.get(sourceId) === owner && findConnectedSidebarSource(sourceId, sourceFingerprint) !== undefined
+  const owns = () =>
+    owners.get(sourceId) === owner && findConnectedSidebarSource(sourceId, sourceFingerprint) !== undefined
   const members = () => {
     const source = findConnectedSidebarSource(sourceId, sourceFingerprint)
     const version = instanceGraphRelease(sourceId)
-    if (source === undefined || source.linkUp === false || owners.get(sourceId) !== owner
-      || version === undefined || (compareSemver(version, ARCHIVE_ALL_SINCE) ?? -1) < 0
-      || !owner.allowed(workspaceId)) return
+    if (
+      source === undefined ||
+      source.linkUp === false ||
+      owners.get(sourceId) !== owner ||
+      version === undefined ||
+      (compareSemver(version, ARCHIVE_ALL_SINCE) ?? -1) < 0 ||
+      !owner.allowed(workspaceId)
+    )
+      return
     const snapshot = owner.snapshot()
     if (snapshot.phase !== 'ready' || snapshot.state !== 'idle') return
     const workspace = snapshot.items.find(row => row.workspaceId === workspaceId)
@@ -81,10 +98,15 @@ export function workspaceArchiveRequest(
   if (initial === undefined) return
   const expected = new Set(initial)
   return {
-    sourceId, sourceLabel, sourceFingerprint, title, count: expected.size,
+    sourceId,
+    sourceLabel,
+    sourceFingerprint,
+    title,
+    count: expected.size,
     async confirm() {
       const current = members()
-      if (!current?.length || current.length !== expected.size || current.some(id => !expected.has(id))) return 'changed'
+      if (!current?.length || current.length !== expected.size || current.some(id => !expected.has(id)))
+        return 'changed'
       let archived: readonly string[]
       try {
         archived = await owner.archive(workspaceId)

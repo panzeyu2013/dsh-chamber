@@ -45,9 +45,13 @@ function clientHelloHasServerName(hello: Buffer, host: string): boolean {
     if (offset + size > end) return false
     if (kind === 0) {
       // Accept the single host_name entry sent by browsers.
-      return size >= 5 && hello.readUInt16BE(offset) === size - 2
-        && hello[offset + 2] === 0 && hello.readUInt16BE(offset + 3) === size - 5
-        && hello.toString('latin1', offset + 5, offset + size).toLowerCase() === host
+      return (
+        size >= 5 &&
+        hello.readUInt16BE(offset) === size - 2 &&
+        hello[offset + 2] === 0 &&
+        hello.readUInt16BE(offset + 3) === size - 5 &&
+        hello.toString('latin1', offset + 5, offset + size).toLowerCase() === host
+      )
     }
     offset += size
   }
@@ -101,9 +105,8 @@ function acceptForwardClient(
   const onData = (chunk: Buffer): void => {
     const head = Buffer.concat([prefix, chunk])
     const sample = head.subarray(0, MAX_PREFIX_BYTES)
-    const allowed = sample[0] === 22
-      ? tlsAuthority(sample, host)
-      : httpAuthority(sample, prefix.length, host + ':' + String(port))
+    const allowed =
+      sample[0] === 22 ? tlsAuthority(sample, host) : httpAuthority(sample, prefix.length, host + ':' + String(port))
     if (allowed === undefined && head.length < MAX_PREFIX_BYTES) {
       prefix = head
       return

@@ -7,6 +7,7 @@
 //  只能靠手工 env 复现。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class PackagedLayoutTests: XCTestCase {
@@ -20,8 +21,9 @@ final class PackagedLayoutTests: XCTestCase {
     }
 
     func testIsAppBundle() {
-        XCTAssertTrue(PackagedLayout.isAppBundle(
-            executablePath: "/Applications/dsh-chamber.app/Contents/MacOS/dsh-chamber"))
+        XCTAssertTrue(
+            PackagedLayout.isAppBundle(
+                executablePath: "/Applications/dsh-chamber.app/Contents/MacOS/dsh-chamber"))
         XCTAssertFalse(PackagedLayout.isAppBundle(executablePath: "/repo/macos/.build/debug/DSHChamber"))
         XCTAssertFalse(PackagedLayout.isAppBundle(executablePath: ""))
     }
@@ -40,18 +42,21 @@ final class PackagedLayoutTests: XCTestCase {
             "office-skills",
             "vendor/dsh",
         ] {
-            XCTAssertTrue(script.contains(anchor),
-                          "build-swift-app.mjs 应含布局锚点（脚本即路径权威）：\(anchor)")
+            XCTAssertTrue(
+                script.contains(anchor),
+                "build-swift-app.mjs 应含布局锚点（脚本即路径权威）：\(anchor)")
         }
         XCTAssertEqual(PackagedLayout.sidecarDir(resourcesDir: resources), resources + "/sidecar")
         XCTAssertEqual(PackagedLayout.sidecarScript(resourcesDir: resources), resources + "/sidecar/sidecar.js")
-        XCTAssertEqual(PackagedLayout.nodeBinary(resourcesDir: resources),
-                       resources + "/sidecar/primary-runtime/dependencies/node/bin/node",
-                       "单 Node 裁决：唯一 Node 在 primary-runtime payload 里（无 dsh-chamber-helper）")
+        XCTAssertEqual(
+            PackagedLayout.nodeBinary(resourcesDir: resources),
+            resources + "/sidecar/primary-runtime/dependencies/node/bin/node",
+            "单 Node 裁决：唯一 Node 在 primary-runtime payload 里（无 dsh-chamber-helper）")
         XCTAssertEqual(PackagedLayout.dshWorkspace(resourcesDir: resources), resources + "/sidecar/vendor/dsh")
         XCTAssertEqual(PackagedLayout.webDistDir(resourcesDir: resources), resources + "/dist/web")
-        XCTAssertEqual(PackagedLayout.userDataDir(home: "/Users/tester"),
-                       "/Users/tester/Library/Application Support/@dsh-chamber/desktop")
+        XCTAssertEqual(
+            PackagedLayout.userDataDir(home: "/Users/tester"),
+            "/Users/tester/Library/Application Support/@dsh-chamber/desktop")
     }
 
     /// node 解析不得有「另一个 app 的 Electron 二进制」fail-open 缺省——
@@ -60,97 +65,124 @@ final class PackagedLayoutTests: XCTestCase {
     func testResolveNode() {
         let bundled = resources + "/sidecar/primary-runtime/dependencies/node/bin/node"
         // env 优先（显式路径须可执行）
-        XCTAssertEqual(try? PackagedLayout.resolveNode(
-            env: ["DSH_CHAMBER_SHELL_NODE_BIN": "/custom/node"], resourcesDir: resources,
-            isPackaged: true, isExecutable: { $0 == "/custom/node" }), "/custom/node")
+        XCTAssertEqual(
+            try? PackagedLayout.resolveNode(
+                env: ["DSH_CHAMBER_SHELL_NODE_BIN": "/custom/node"], resourcesDir: resources,
+                isPackaged: true, isExecutable: { $0 == "/custom/node" }), "/custom/node")
         // 装配态自带 node
-        XCTAssertEqual(try? PackagedLayout.resolveNode(
-            env: [:], resourcesDir: resources, isPackaged: true,
-            isExecutable: { $0 == bundled }), bundled)
+        XCTAssertEqual(
+            try? PackagedLayout.resolveNode(
+                env: [:], resourcesDir: resources, isPackaged: true,
+                isExecutable: { $0 == bundled }), bundled)
         // 装配态但缺 node → 抛错（绝不回落 Electron 二进制）
-        XCTAssertThrowsError(try PackagedLayout.resolveNode(
-            env: [:], resourcesDir: resources, isPackaged: true,
-            isExecutable: { _ in false })) { error in
-            XCTAssertEqual(error as? PackagedLayout.PathResolutionError,
-                           .packagedNodeMissing(path: bundled))
+        XCTAssertThrowsError(
+            try PackagedLayout.resolveNode(
+                env: [:], resourcesDir: resources, isPackaged: true,
+                isExecutable: { _ in false })
+        ) { error in
+            XCTAssertEqual(
+                error as? PackagedLayout.PathResolutionError,
+                .packagedNodeMissing(path: bundled))
         }
         // resourcesDir 缺失同样致命
-        XCTAssertThrowsError(try PackagedLayout.resolveNode(
-            env: [:], resourcesDir: nil, isPackaged: true, isExecutable: { _ in true }))
+        XCTAssertThrowsError(
+            try PackagedLayout.resolveNode(
+                env: [:], resourcesDir: nil, isPackaged: true, isExecutable: { _ in true }))
         // dev：PATH 中首个可执行 node
-        XCTAssertEqual(try? PackagedLayout.resolveNode(
-            env: ["PATH": "/opt/bin:/usr/local/bin"], resourcesDir: resources,
-            isPackaged: false, isExecutable: { $0 == "/usr/local/bin/node" }),
+        XCTAssertEqual(
+            try? PackagedLayout.resolveNode(
+                env: ["PATH": "/opt/bin:/usr/local/bin"], resourcesDir: resources,
+                isPackaged: false, isExecutable: { $0 == "/usr/local/bin/node" }),
             "/usr/local/bin/node")
         // dev 无 PATH node → 抛错
-        XCTAssertThrowsError(try PackagedLayout.resolveNode(
-            env: ["PATH": "/opt/bin"], resourcesDir: resources,
-            isPackaged: false, isExecutable: { _ in false })) { error in
+        XCTAssertThrowsError(
+            try PackagedLayout.resolveNode(
+                env: ["PATH": "/opt/bin"], resourcesDir: resources,
+                isPackaged: false, isExecutable: { _ in false })
+        ) { error in
             XCTAssertEqual(error as? PackagedLayout.PathResolutionError, .pathNodeMissing)
         }
         // DSH_CHAMBER_SHELL_NODE_BIN 显式但不可执行 → 抛错（不静默回退）
-        XCTAssertThrowsError(try PackagedLayout.resolveNode(
-            env: ["DSH_CHAMBER_SHELL_NODE_BIN": "/gone/node"], resourcesDir: nil,
-            isPackaged: false, isExecutable: { _ in false })) { error in
-            XCTAssertEqual(error as? PackagedLayout.PathResolutionError,
-                           .explicitNodeMissing(path: "/gone/node"))
+        XCTAssertThrowsError(
+            try PackagedLayout.resolveNode(
+                env: ["DSH_CHAMBER_SHELL_NODE_BIN": "/gone/node"], resourcesDir: nil,
+                isPackaged: false, isExecutable: { _ in false })
+        ) { error in
+            XCTAssertEqual(
+                error as? PackagedLayout.PathResolutionError,
+                .explicitNodeMissing(path: "/gone/node"))
         }
     }
 
     /// dev PATH node 解析（纯函数面）。
     func testResolvePathNode() {
-        XCTAssertEqual(PackagedLayout.resolvePathNode(
-            env: ["PATH": "/a:/b"], isExecutable: { $0 == "/b/node" }), "/b/node")
-        XCTAssertNil(PackagedLayout.resolvePathNode(
-            env: ["PATH": "/a::/b"], isExecutable: { _ in false }))
-        XCTAssertEqual(PackagedLayout.resolvePathNode(
-            env: ["PATH": ""], isExecutable: { $0 == "/usr/local/bin/node" }),
+        XCTAssertEqual(
+            PackagedLayout.resolvePathNode(
+                env: ["PATH": "/a:/b"], isExecutable: { $0 == "/b/node" }), "/b/node")
+        XCTAssertNil(
+            PackagedLayout.resolvePathNode(
+                env: ["PATH": "/a::/b"], isExecutable: { _ in false }))
+        XCTAssertEqual(
+            PackagedLayout.resolvePathNode(
+                env: ["PATH": ""], isExecutable: { $0 == "/usr/local/bin/node" }),
             "/usr/local/bin/node", "PATH 空串 → 系统缺省目录序列")
     }
 
     func testResolveSidecar() {
         let bundled = resources + "/sidecar/sidecar.js"
         let exists: (String) -> Bool = { $0 == bundled }
-        XCTAssertEqual(PackagedLayout.resolveSidecar(
-            env: ["DSH_CHAMBER_SHELL_SIDECAR": "/custom/entry.js"], resourcesDir: resources,
-            isPackaged: true, exists: exists), "/custom/entry.js")
-        XCTAssertEqual(PackagedLayout.resolveSidecar(
-            env: [:], resourcesDir: resources, isPackaged: true, exists: exists), bundled)
-        XCTAssertNil(PackagedLayout.resolveSidecar(
-            env: [:], resourcesDir: resources, isPackaged: true, exists: { _ in false }))
+        XCTAssertEqual(
+            PackagedLayout.resolveSidecar(
+                env: ["DSH_CHAMBER_SHELL_SIDECAR": "/custom/entry.js"], resourcesDir: resources,
+                isPackaged: true, exists: exists), "/custom/entry.js")
+        XCTAssertEqual(
+            PackagedLayout.resolveSidecar(
+                env: [:], resourcesDir: resources, isPackaged: true, exists: exists), bundled)
+        XCTAssertNil(
+            PackagedLayout.resolveSidecar(
+                env: [:], resourcesDir: resources, isPackaged: true, exists: { _ in false }))
         // dev 态返回 nil，调用方回退向上查找 sidecar-entry.ts
-        XCTAssertNil(PackagedLayout.resolveSidecar(
-            env: [:], resourcesDir: resources, isPackaged: false, exists: exists))
+        XCTAssertNil(
+            PackagedLayout.resolveSidecar(
+                env: [:], resourcesDir: resources, isPackaged: false, exists: exists))
     }
 
     func testResolveUserData() {
-        XCTAssertEqual(PackagedLayout.resolveUserData(
-            env: ["DSH_CHAMBER_SHELL_USER_DATA": "/custom/ud"], home: "/Users/tester", isPackaged: true), "/custom/ud")
+        XCTAssertEqual(
+            PackagedLayout.resolveUserData(
+                env: ["DSH_CHAMBER_SHELL_USER_DATA": "/custom/ud"], home: "/Users/tester", isPackaged: true),
+            "/custom/ud")
         // 装配态与 Electron 打包实根同根（design 25 §6.1 U1；实根拼写 =
         // appData + `app.getName()`，见 ChamberResources.swift 注释与
         // packages/desktop/chamber-lock.test.ts 的 lockstep 断言）
-        XCTAssertEqual(PackagedLayout.resolveUserData(
-            env: [:], home: "/Users/tester", isPackaged: true),
+        XCTAssertEqual(
+            PackagedLayout.resolveUserData(
+                env: [:], home: "/Users/tester", isPackaged: true),
             "/Users/tester/Library/Application Support/@dsh-chamber/desktop")
         // dev 保持独立目录（不污染真实 userData）
-        XCTAssertEqual(PackagedLayout.resolveUserData(
-            env: [:], home: "/Users/tester", isPackaged: false),
+        XCTAssertEqual(
+            PackagedLayout.resolveUserData(
+                env: [:], home: "/Users/tester", isPackaged: false),
             "/Users/tester/Library/Application Support/dsh-chamber-dev")
     }
 
     func testResolveDshWorkspace() {
         let bundled = resources + "/sidecar/vendor/dsh"
         let exists: (String) -> Bool = { $0 == bundled + "/package.json" }
-        XCTAssertEqual(PackagedLayout.resolveDshWorkspace(
-            env: ["DSH_CHAMBER_SHELL_DSH_PATH": "/custom/dsh"], resourcesDir: resources,
-            isPackaged: true, exists: exists), "/custom/dsh")
-        XCTAssertEqual(PackagedLayout.resolveDshWorkspace(
-            env: [:], resourcesDir: resources, isPackaged: true, exists: exists), bundled)
+        XCTAssertEqual(
+            PackagedLayout.resolveDshWorkspace(
+                env: ["DSH_CHAMBER_SHELL_DSH_PATH": "/custom/dsh"], resourcesDir: resources,
+                isPackaged: true, exists: exists), "/custom/dsh")
+        XCTAssertEqual(
+            PackagedLayout.resolveDshWorkspace(
+                env: [:], resourcesDir: resources, isPackaged: true, exists: exists), bundled)
         // 缺 package.json（半拷贝/目录存在但空）→ nil，调用方 loud
-        XCTAssertNil(PackagedLayout.resolveDshWorkspace(
-            env: [:], resourcesDir: resources, isPackaged: true, exists: { _ in false }))
-        XCTAssertNil(PackagedLayout.resolveDshWorkspace(
-            env: [:], resourcesDir: resources, isPackaged: false, exists: exists))
+        XCTAssertNil(
+            PackagedLayout.resolveDshWorkspace(
+                env: [:], resourcesDir: resources, isPackaged: true, exists: { _ in false }))
+        XCTAssertNil(
+            PackagedLayout.resolveDshWorkspace(
+                env: [:], resourcesDir: resources, isPackaged: false, exists: exists))
     }
 
     /// `packages/desktop/sidecar-ctx.ts` 的七个具名打包布局助手是 Swift
@@ -177,8 +209,9 @@ final class PackagedLayoutTests: XCTestCase {
             "resolveHostPackageSourceDir",
             "resolvePnpmEntry",
         ] {
-            XCTAssertTrue(ctx.contains("export function \(helper)("),
-                          "sidecar-ctx.ts 必须保留具名布局助手 export function \(helper)(")
+            XCTAssertTrue(
+                ctx.contains("export function \(helper)("),
+                "sidecar-ctx.ts 必须保留具名布局助手 export function \(helper)(")
         }
 
         // ② 路径拼写（与 Swift 常量、装配脚本逐字对应）。
@@ -201,15 +234,18 @@ final class PackagedLayoutTests: XCTestCase {
         let packaged = try XCTUnwrap(resolver.range(of: "packagedPnpmEntry(moduleDir)"))
         let legacy = try XCTUnwrap(resolver.range(of: "legacyPackagedPnpmEntry(moduleDir)"))
         let dev = try XCTUnwrap(resolver.range(of: "devPnpmEntry(moduleDir)"))
-        XCTAssertTrue(packaged.lowerBound < legacy.lowerBound && legacy.lowerBound < dev.lowerBound,
-                      "resolvePnpmEntry 的候选顺序必须是 packaged > legacy > dev（dev 同时是回落值）")
-        XCTAssertTrue(resolver.contains("?? devPnpmEntry(moduleDir)"),
-                      "resolvePnpmEntry 全缺时必须回落到 dev 形状（安装路径 loud 失败的前置）")
+        XCTAssertTrue(
+            packaged.lowerBound < legacy.lowerBound && legacy.lowerBound < dev.lowerBound,
+            "resolvePnpmEntry 的候选顺序必须是 packaged > legacy > dev（dev 同时是回落值）")
+        XCTAssertTrue(
+            resolver.contains("?? devPnpmEntry(moduleDir)"),
+            "resolvePnpmEntry 全缺时必须回落到 dev 形状（安装路径 loud 失败的前置）")
 
         // ④ 消费点：Swift 装配把 host 包注入为 <sidecarDir>/dist/<pkg>（助手①的形状）。
         let appDelegate = try read("macos/Sources/DSHChamber/AppDelegate.swift")
-        XCTAssertTrue(appDelegate.contains("let candidate = sidecarDir + \"/dist/\" + host.name"),
-                      "AppDelegate 的装配态 host 包路径必须与 packagedHostPackageDir 同形")
+        XCTAssertTrue(
+            appDelegate.contains("let candidate = sidecarDir + \"/dist/\" + host.name"),
+            "AppDelegate 的装配态 host 包路径必须与 packagedHostPackageDir 同形")
 
         // ⑤ 消费点：build-sidecar 的 sidecarLayout 正是助手②的拼写（装配目录布局单源）。
         let buildSidecar = try read("packages/desktop/scripts/build-sidecar.mjs")
@@ -228,12 +264,15 @@ final class PackagedLayoutTests: XCTestCase {
     func testChamberResourceCandidatesCoverBothSwiftPMLayouts() {
         let candidates = ChamberResources.candidateURLs(
             in: URL(fileURLWithPath: resources), name: "bridge-shim.js")
-        XCTAssertEqual(candidates.map { $0.path }, [
-            "\(resources)/\(ChamberResources.bundleName)/bridge-shim.js",
-            "\(resources)/\(ChamberResources.bundleName)/Contents/Resources/bridge-shim.js",
-            "\(resources)/bridge-shim.js",
-        ], "候选顺序必须是 扁平资源包 → swiftbuild 内部形态 → 平铺")
-        XCTAssertTrue(candidates.allSatisfy { $0.lastPathComponent == "bridge-shim.js" },
-                      "每个候选都指向同一资源名")
+        XCTAssertEqual(
+            candidates.map { $0.path },
+            [
+                "\(resources)/\(ChamberResources.bundleName)/bridge-shim.js",
+                "\(resources)/\(ChamberResources.bundleName)/Contents/Resources/bridge-shim.js",
+                "\(resources)/bridge-shim.js",
+            ], "候选顺序必须是 扁平资源包 → swiftbuild 内部形态 → 平铺")
+        XCTAssertTrue(
+            candidates.allSatisfy { $0.lastPathComponent == "bridge-shim.js" },
+            "每个候选都指向同一资源名")
     }
 }

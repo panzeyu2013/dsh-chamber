@@ -116,9 +116,11 @@ public final class ShellLog {
     ///   - fileURL: nil = 暂存到有界缓冲（单测/未配置态）。
     ///   - maxBytes: 单文件字节上限（达到即轮转）。
     ///   - now: 时间源（单测注入）。
-    public init(fileURL: URL? = nil,
-                maxBytes: Int = ShellLog.defaultMaxBytes,
-                now: @escaping () -> Date = Date.init) {
+    public init(
+        fileURL: URL? = nil,
+        maxBytes: Int = ShellLog.defaultMaxBytes,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.fileURLStorage = fileURL
         self.maxBytes = max(1, maxBytes)
         self.now = now
@@ -242,7 +244,8 @@ public final class ShellLog {
     /// （与 append 同一「日志失败静默」纪律）。
     private func flushPendingLocked() {
         guard handle != nil,
-              !pendingLines.isEmpty || droppedPendingLines > 0 else { return }
+            !pendingLines.isEmpty || droppedPendingLines > 0
+        else { return }
         let lines = pendingLines
         let dropped = droppedPendingLines
         pendingLines = []
@@ -252,8 +255,10 @@ public final class ShellLog {
             writeLineLocked(line)
         }
         guard handle != nil, dropped > 0 else { return }
-        writeLineLocked(Self.formatLine(Self.pendingOverflowMarker(droppedCount: dropped),
-                                        at: now()))
+        writeLineLocked(
+            Self.formatLine(
+                Self.pendingOverflowMarker(droppedCount: dropped),
+                at: now()))
     }
 
     private func openCurrentFile() {
@@ -282,7 +287,8 @@ public final class ShellLog {
         // 自己会重开新文件；**失败时它已降级**（句柄关掉）——此时必须直接返回，否则会
         // 继续打开那个超限文件，把"已降级"的 sink 又接上。
         if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let size = attributes[.size] as? NSNumber, size.intValue >= maxBytes {
+            let size = attributes[.size] as? NSNumber, size.intValue >= maxBytes
+        {
             rotateLocked()
             return
         }
@@ -322,11 +328,13 @@ public final class ShellLog {
     /// 返回裸 fd（调用方负责 close/包 FileHandle），-1 = 拒绝/失败
     /// （调用方降级只写 stderr：日志绝不成为新的致命面）。
     private static func openRegularLeafFD(_ url: URL) -> Int32 {
-        switch PrivateFS.openLeaf(path: url.path,
-                                  flags: O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK) {
+        switch PrivateFS.openLeaf(
+            path: url.path,
+            flags: O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK)
+        {
         case .failure:
             return -1
-        case .success(let (descriptor, _)):
+        case .success((let descriptor, _)):
             return descriptor
         }
     }
@@ -360,7 +368,8 @@ public final class ShellLog {
         try? FileManager.default.setAttributes(
             [.posixPermissions: 0o700], ofItemAtPath: directory.path)
         if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let size = attributes[.size] as? NSNumber, size.intValue >= max(1, maxBytes) {
+            let size = attributes[.size] as? NSNumber, size.intValue >= max(1, maxBytes)
+        {
             try? FileManager.default.removeItem(at: url)
         }
         let descriptor = openRegularLeafFD(url)
@@ -427,8 +436,10 @@ final class ShellLogDelivery {
     private let maxLines: Int
     private let maxBytes: Int
 
-    init(maxLines: Int = 256, maxBytes: Int = ShellLog.defaultMaxBytes,
-         persist: @escaping (String, Date) -> Void, echo: @escaping (String) -> Void) {
+    init(
+        maxLines: Int = 256, maxBytes: Int = ShellLog.defaultMaxBytes,
+        persist: @escaping (String, Date) -> Void, echo: @escaping (String) -> Void
+    ) {
         self.maxLines = maxLines
         self.maxBytes = maxBytes
         disk = Destination { persist($0.message, $0.date) }

@@ -20,11 +20,11 @@ import { stripComments } from '../../../../scripts/dev/test-support/source-text.
 const SOURCE = stripComments(
   readFileSync(new URL('../../src/components/InstanceView.tsx', import.meta.url), 'utf8'),
 )
-const EFFECT_END = '}, [active, shell.booted, shell.error, currentSessionId, currentSessionKnownBlank, instanceId])'
+const EFFECT_END = /\},\s*\[\s*active,\s*settled,\s*currentSessionId,\s*currentSessionKnownBlank,\s*instanceId,\s*sourceFingerprint,\s*retryToken,\s*onRebootInstance,?\s*\]\)/u
 
 /** 抽出自带该依赖数组的 effect 回调体（effect 自己的闭括号不在内）。 */
 function extractSamplerEffectBody(): string {
-  const end = SOURCE.indexOf(EFFECT_END)
+  const end = SOURCE.search(EFFECT_END)
   assert.notEqual(end, -1, 'the sampler effect dep array moved — re-derive this extraction: ' + EFFECT_END)
   const start = SOURCE.lastIndexOf('useEffect(() => {', end)
   assert.notEqual(start, -1, 'the sampler effect moved — no useEffect before its dep array')
@@ -106,14 +106,12 @@ function mountSampler(options: SeatOptions = {}) {
   const cleanup = scopedRun({
     startForegroundInterval,
     active: options.active ?? true,
-    shell: { booted: options.settled ?? true, error: undefined },
+    settled: options.settled ?? true,
     currentSessionId: options.sessionId === null ? undefined : (options.sessionId ?? 's1'),
     instanceId: 'view-under-test',
     currentSessionKnownBlank: false,
     sourceFingerprint: 'fp-under-test',
     retryToken: 0,
-    isSettledShellState: (shell: { booted?: boolean; error?: unknown }) =>
-      shell.error !== undefined || shell.booted === true,
     // 观察到的健康为 null：真实采样在这一拍就返回，streak/ladder 段不参与本契约。
     readInstanceSessionStreamHealth: () => { counters.reads += 1; return null },
     monotonicNow: () => 1_000,

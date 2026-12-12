@@ -7,7 +7,13 @@
  * JSON.stringify 原样输出。
  */
 
-import { createControlPlane, DEFAULT_CONTROL_PLANE_PORT, installGracefulShutdown, StateRootLeaseError, stateRootLeaseExitCode } from '@dsh-chamber/control-plane'
+import {
+  createControlPlane,
+  DEFAULT_CONTROL_PLANE_PORT,
+  installGracefulShutdown,
+  StateRootLeaseError,
+  stateRootLeaseExitCode,
+} from '@dsh-chamber/control-plane'
 import { followNewLines } from './follow-filter.ts'
 
 const DEFAULT_URL = `http://127.0.0.1:${DEFAULT_CONTROL_PLANE_PORT}`
@@ -31,7 +37,6 @@ interface ApiErrorBody {
   message?: unknown
   code?: unknown
 }
-
 
 class ApiRequestError extends Error {
   status: number
@@ -176,19 +181,25 @@ async function request<T = unknown>(method: string, path: string, { url, body }:
       res.status,
       typeof code === 'string' ? code : null,
       data,
-      `请求失败 ${res.status} ${path}${code ? `（${code}）` : ''}${message ? `：${message}` : ''}`
+      `请求失败 ${res.status} ${path}${code ? `（${code}）` : ''}${message ? `：${message}` : ''}`,
     )
   }
   return data as T
 }
 
 /** 对齐的人读表格（utf8 按字符数估算宽度）。 */
-function printTable(headers: readonly string[], rows: ReadonlyArray<ReadonlyArray<string | number | null | undefined>>) {
+function printTable(
+  headers: readonly string[],
+  rows: ReadonlyArray<ReadonlyArray<string | number | null | undefined>>,
+) {
   const all = [headers, ...rows]
   const widths = headers.map((_, c) => Math.max(...all.map(r => String(r[c] ?? '').length)))
   for (const row of all) {
     console.log(
-      row.map((cell, c) => String(cell ?? '').padEnd(widths[c])).join('  ').trimEnd()
+      row
+        .map((cell, c) => String(cell ?? '').padEnd(widths[c]))
+        .join('  ')
+        .trimEnd(),
     )
   }
 }
@@ -238,9 +249,11 @@ async function serveCommand({ flags }: ParsedArgs) {
   } catch (error) {
     // 重新获取租约时的冲突（构造到 start 间 root 被接管）必须保留 stderr 的机器可读 code；
     // 租约冲突是确定性失败，用「不自动重启」的退出码（3）与可重试的启动失败（1）分开。
-    logger.error(error instanceof StateRootLeaseError
-      ? `failed to start: ${error.code}: ${error.message}`
-      : `failed to start: ${String(error)}`)
+    logger.error(
+      error instanceof StateRootLeaseError
+        ? `failed to start: ${error.code}: ${error.message}`
+        : `failed to start: ${String(error)}`,
+    )
     process.exit(error instanceof StateRootLeaseError ? stateRootLeaseExitCode(error.code) : 1)
   }
 }
@@ -259,11 +272,14 @@ async function statusCommand({ flags }: ParsedArgs) {
     console.log(JSON.stringify({ health, connections }, null, 2))
     return
   }
-  printTable(['项目', '值'], [
-    ['控制面', health?.ok === true ? 'ok' : 'error'],
-    ['dsh 状态', health?.dsh?.status ?? 'unknown'],
-    ['连接数', connections?.connection != null ? '1' : '0'],
-  ])
+  printTable(
+    ['项目', '值'],
+    [
+      ['控制面', health?.ok === true ? 'ok' : 'error'],
+      ['dsh 状态', health?.dsh?.status ?? 'unknown'],
+      ['连接数', connections?.connection != null ? '1' : '0'],
+    ],
+  )
 }
 
 async function connectionsListCommand(flags: FlagMap) {
@@ -293,7 +309,7 @@ async function connectionsListCommand(flags: FlagMap) {
   }
   printTable(
     ['连接ID', '状态', 'dsh 端口', '标签'],
-    [[row.id, row.status ?? '', String(row.dshPort ?? ''), row.label ?? '']]
+    [[row.id, row.status ?? '', String(row.dshPort ?? ''), row.label ?? '']],
   )
 }
 
@@ -303,15 +319,18 @@ async function connectionsAddCommand(flags: FlagMap) {
   const url = resolveUrl(flags)
   let data: { connection: ConnectionRow | null; spawned?: boolean }
   try {
-    data = await request<{ connection: ConnectionRow | null; spawned?: boolean }>(
-      'POST', '/api/connections', { url, body: { kind } }
-    )
+    data = await request<{ connection: ConnectionRow | null; spawned?: boolean }>('POST', '/api/connections', {
+      url,
+      body: { kind },
+    })
   } catch (error) {
     const apiError = asApiError(error)
     // 写者静默闩锁：409 connection_busy 带英文诊断串，逐字透出无可操作性，
     // 映射为中文并指向 writers 子命令；其余 409 保留状态码 + code。
     if (apiError?.status === 409 && apiError.code === 'connection_busy') {
-      throw new Error('连接创建被拒绝：本地实例被 DSH_HOME 写者记录挡住（409 connection_busy）；用 dsh-chamber connections writers 查看阻塞写者')
+      throw new Error(
+        '连接创建被拒绝：本地实例被 DSH_HOME 写者记录挡住（409 connection_busy）；用 dsh-chamber connections writers 查看阻塞写者',
+      )
     }
     if (apiError?.status === 409) {
       throw new Error(`连接创建被拒绝（409${apiError.code === null ? '' : ` ${apiError.code}`}），请稍后重试`)
@@ -383,9 +402,7 @@ async function connectionsWritersCommand(flags: FlagMap) {
     console.log(JSON.stringify(data, null, 2))
     return
   }
-  console.log(data?.quiescent === true
-    ? '写者静默：是（本地实例可启动）'
-    : '写者静默：否（本地实例被写者记录阻塞）')
+  console.log(data?.quiescent === true ? '写者静默：是（本地实例可启动）' : '写者静默：否（本地实例被写者记录阻塞）')
   const writers = Array.isArray(data?.writers) ? data.writers : []
   if (writers.length === 0) {
     console.log('（无写者记录）')
@@ -398,7 +415,7 @@ async function connectionsWritersCommand(flags: FlagMap) {
         writer?.pid ?? '',
         writer?.reason ?? '',
         writer?.takeOverAvailable === true ? '是' : '否',
-      ])
+      ]),
     )
   }
   for (const line of Array.isArray(data?.errors) ? data.errors : []) console.log(`- ${line}`)
@@ -428,9 +445,11 @@ async function connectionsReclaimCommand(flags: FlagMap) {
     return
   }
   const reclaimed = Array.isArray(data?.reclaimed) ? data.reclaimed : []
-  console.log(reclaimed.length === 0
-    ? '接管完成：无需清理写者记录'
-    : `接管完成：已清理 ${reclaimed.length} 条写者记录（pid ${reclaimed.join(', ')}）`)
+  console.log(
+    reclaimed.length === 0
+      ? '接管完成：无需清理写者记录'
+      : `接管完成：已清理 ${reclaimed.length} 条写者记录（pid ${reclaimed.join(', ')}）`,
+  )
   printConnectionOutcome(data)
 }
 
@@ -442,12 +461,15 @@ async function hostStatusCommand(flags: FlagMap) {
     console.log(JSON.stringify(health, null, 2))
     return
   }
-  printTable(['项目', '值'], [
-    ['控制面', health?.ok === true ? 'ok' : 'error'],
-    ['dsh 状态', health?.dsh?.status ?? 'unknown'],
-    ['dsh 端口', String(health?.dsh?.port ?? '')],
-    ['错误', health?.dsh?.error ?? ''],
-  ])
+  printTable(
+    ['项目', '值'],
+    [
+      ['控制面', health?.ok === true ? 'ok' : 'error'],
+      ['dsh 状态', health?.dsh?.status ?? 'unknown'],
+      ['dsh 端口', String(health?.dsh?.port ?? '')],
+      ['错误', health?.dsh?.error ?? ''],
+    ],
+  )
 }
 
 const LOG_FOLLOW_INTERVAL_MS = 2000
@@ -480,7 +502,9 @@ async function hostLogsCommand(flags: FlagMap) {
   const limit = flags.has('limit') ? Number(flags.get('limit')) : DEFAULT_LOG_LIMIT
   if (!Number.isInteger(limit) || limit < 1) throw new Error('host logs --limit 需要正整数')
   if (limit > MAX_LOG_LIMIT) {
-    throw new Error(`host logs --limit 超出上限（最大 ${MAX_LOG_LIMIT}，收到 ${limit}）：控制面会把超限请求静默截断到 ${MAX_LOG_LIMIT} 行`)
+    throw new Error(
+      `host logs --limit 超出上限（最大 ${MAX_LOG_LIMIT}，收到 ${limit}）：控制面会把超限请求静默截断到 ${MAX_LOG_LIMIT} 行`,
+    )
   }
   const url = resolveUrl(flags)
   const json = flags.has('json')
@@ -497,7 +521,9 @@ async function hostLogsCommand(flags: FlagMap) {
       if (json) {
         console.log(JSON.stringify(entry))
       } else {
-        console.log(`[${formatLogTimestamp(entry?.ts)}] [${entry?.stream ?? LOG_FIELD_PLACEHOLDER}] ${entry?.line ?? ''}`)
+        console.log(
+          `[${formatLogTimestamp(entry?.ts)}] [${entry?.stream ?? LOG_FIELD_PLACEHOLDER}] ${entry?.line ?? ''}`,
+        )
       }
     }
   }
@@ -539,7 +565,9 @@ async function main(argv: string[]) {
     if (positionals[0] === 'remove') return connectionsRemoveCommand(flags)
     if (positionals[0] === 'writers') return connectionsWritersCommand(flags)
     if (positionals[0] === 'reclaim') return connectionsReclaimCommand(flags)
-    throw new Error('用法: dsh-chamber connections list | connections add --kind local | connections rename --label L | connections remove | connections writers | connections reclaim')
+    throw new Error(
+      '用法: dsh-chamber connections list | connections add --kind local | connections rename --label L | connections remove | connections writers | connections reclaim',
+    )
   }
   if (command === 'host') {
     const { flags, positionals } = parseArgs(rest)

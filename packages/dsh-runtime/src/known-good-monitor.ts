@@ -2,11 +2,7 @@
 import { join } from 'node:path'
 import { assertSafeVersion, isSafeVersion } from './version-safety.ts'
 import { markKnownGood, validateVersionTree } from './dsh-runtime-store.ts'
-import {
-  atomicWriteRuntimeFileNoFollow,
-  ensureRuntimeRootNoFollow,
-  readPrivateFileNoFollow,
-} from './private-fs.ts'
+import { atomicWriteRuntimeFileNoFollow, ensureRuntimeRootNoFollow, readPrivateFileNoFollow } from './private-fs.ts'
 
 export interface HealthPolicy {
   minUptimeMs: number
@@ -29,10 +25,20 @@ export interface CandidateRecord {
   healthWindowResetAt: number | null
 }
 
-export function shouldPromote(candidate: CandidateRecord, nowMs: number, policy: HealthPolicy = DEFAULT_HEALTH_POLICY): boolean {
+export function shouldPromote(
+  candidate: CandidateRecord,
+  nowMs: number,
+  policy: HealthPolicy = DEFAULT_HEALTH_POLICY,
+): boolean {
   if (!Number.isFinite(nowMs) || !Number.isFinite(candidate.firstProbePassAt)) return false
   if (!Number.isInteger(candidate.bootCount) || candidate.bootCount < 0) return false
-  if (!Number.isFinite(policy.minUptimeMs) || policy.minUptimeMs < 0 || !Number.isInteger(policy.minBoots) || policy.minBoots < 0) return false
+  if (
+    !Number.isFinite(policy.minUptimeMs) ||
+    policy.minUptimeMs < 0 ||
+    !Number.isInteger(policy.minBoots) ||
+    policy.minBoots < 0
+  )
+    return false
   if (candidate.healthWindowStartedAt === null || !Number.isFinite(candidate.healthWindowStartedAt)) return false
   return nowMs - candidate.healthWindowStartedAt >= policy.minUptimeMs && candidate.bootCount >= policy.minBoots
 }
@@ -66,8 +72,9 @@ function readCandidates(baseDir: string): Record<string, CandidateRecord> {
       if (typeof rec.bootCount !== 'number' || !Number.isInteger(rec.bootCount) || rec.bootCount < 0) {
         throw new Error('known-good 候选启动计数无效')
       }
-      const hasV2Window = Object.prototype.hasOwnProperty.call(rec, 'healthWindowStartedAt')
-        && Object.prototype.hasOwnProperty.call(rec, 'healthWindowResetAt')
+      const hasV2Window =
+        Object.prototype.hasOwnProperty.call(rec, 'healthWindowStartedAt') &&
+        Object.prototype.hasOwnProperty.call(rec, 'healthWindowResetAt')
       if (!hasV2Window) {
         // Legacy candidates measured `now - firstProbePassAt`, so an app closed for 24h could be
         // promoted on reopening. Keep the candidate for diagnosis, but close its trust window and

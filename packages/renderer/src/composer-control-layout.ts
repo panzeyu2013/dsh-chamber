@@ -3,7 +3,9 @@ const TRIGGER = '[data-chamber-model-trigger]'
 const LABELS = '[data-chamber-model-labels]'
 
 function needsCompactModel(
-  row: HTMLElement, model: HTMLElement | null, labels: HTMLElement | null,
+  row: HTMLElement,
+  model: HTMLElement | null,
+  labels: HTMLElement | null,
 ): boolean | undefined {
   const width = row.getBoundingClientRect().width
   if (width === 0) return undefined
@@ -13,8 +15,7 @@ function needsCompactModel(
   if (buttonWidth === 0) return false
   const style = getComputedStyle(row)
   const available = width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-  const groups = Array.from(row.children, child => child.getBoundingClientRect().width)
-    .filter(group => group > 0)
+  const groups = Array.from(row.children, child => child.getBoundingClientRect().width).filter(group => group > 0)
   const columnGap = parseFloat(style.columnGap) || 0
   const occupied = groups.reduce((sum, group) => sum + group, 0) + Math.max(0, groups.length - 1) * columnGap
   if (!row.hasAttribute(COMPACT)) return occupied > available + 0.5
@@ -72,7 +73,11 @@ export function observeControlRow(row: HTMLElement): () => void {
   observed.add(row)
   const mutation = new MutationObserver(invalidate)
   mutation.observe(row, {
-    subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'],
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['hidden'],
   })
   const fonts = row.ownerDocument.fonts
   fonts.addEventListener('loadingdone', invalidate)

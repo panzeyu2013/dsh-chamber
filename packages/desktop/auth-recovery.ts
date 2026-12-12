@@ -53,21 +53,29 @@ export interface AuthRecoveryObservation {
 }
 
 export function authRecoveryStillApplies(observation: AuthRecoveryObservation): boolean {
-  return observation.phase === 'ready'
-    && observation.readyUrlMatches
-    && observation.kind === 'gateway'
-    && observation.hasPassword
-    && observation.scopeMatches
+  return (
+    observation.phase === 'ready' &&
+    observation.readyUrlMatches &&
+    observation.kind === 'gateway' &&
+    observation.hasPassword &&
+    observation.scopeMatches
+  )
 }
 
 export function createAuthRecoveryController(options: AuthRecoveryControllerOptions): AuthRecoveryController {
   const now = options.now ?? Date.now
-  const setTimer = options.setTimer ?? ((fn, ms) => {
-    const timer = setTimeout(fn, ms)
-    timer.unref?.()
-    return timer
-  })
-  const clearTimer = options.clearTimer ?? ((handle) => { clearTimeout(handle) })
+  const setTimer =
+    options.setTimer ??
+    ((fn, ms) => {
+      const timer = setTimeout(fn, ms)
+      timer.unref?.()
+      return timer
+    })
+  const clearTimer =
+    options.clearTimer ??
+    (handle => {
+      clearTimeout(handle)
+    })
   const lastAttemptAt = new Map<string, number>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   let disposed = false
@@ -95,13 +103,16 @@ export function createAuthRecoveryController(options: AuthRecoveryControllerOpti
         return
       }
       options.onDecision?.(id, 'deferred', decision.delayMs)
-      timers.set(id, setTimer(() => {
-        timers.delete(id)
-        if (disposed) return
-        // The window is measured from the attempt itself, not from scheduling.
-        lastAttemptAt.set(id, now())
-        options.attempt(id)
-      }, decision.delayMs))
+      timers.set(
+        id,
+        setTimer(() => {
+          timers.delete(id)
+          if (disposed) return
+          // The window is measured from the attempt itself, not from scheduling.
+          lastAttemptAt.set(id, now())
+          options.attempt(id)
+        }, decision.delayMs),
+      )
     },
     cancel,
     dispose() {

@@ -29,9 +29,7 @@ export function useManagedRuntime(remoteInstances: SshInstanceSpec[]): ManagedRu
   const [managedRuntime, setManagedRuntime] = useState<Record<string, string | null>>({})
   const probeManagedRuntimeRef = useRef<() => Promise<void>>(async () => undefined)
   useEffect(() => {
-    const gatewayIds = remoteInstances
-      .filter(instance => instance.kind === 'gateway')
-      .map(sourceIdForInstance)
+    const gatewayIds = remoteInstances.filter(instance => instance.kind === 'gateway').map(sourceIdForInstance)
     const live = new Set(gatewayIds)
     setManagedRuntime(prev => {
       const next: Record<string, string | null> = {}
@@ -52,9 +50,8 @@ export function useManagedRuntime(remoteInstances: SshInstanceSpec[]): ManagedRu
     // 单飞 + 单次探针超时：代理悬挂时既不堆叠请求，
     // 也不会永久堵死轮询（15s 周期 × 10s 上限 ⇒ 每轮至多一个在途请求）。
     const probeSignal = (): AbortSignal => {
-      const timeout = typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.timeout(MANAGED_RUNTIME_PROBE_TIMEOUT_MS)
-        : undefined
+      const timeout =
+        typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(MANAGED_RUNTIME_PROBE_TIMEOUT_MS) : undefined
       if (timeout === undefined || typeof AbortSignal.any !== 'function') return controller.signal
       return AbortSignal.any([controller.signal, timeout])
     }
@@ -65,32 +62,35 @@ export function useManagedRuntime(remoteInstances: SshInstanceSpec[]): ManagedRu
       if (inFlight !== null) return inFlight
       if (!shouldRunBackgroundPhase(document.visibilityState)) return Promise.resolve()
       const run = (async (): Promise<void> => {
-      try {
-        const signal = probeSignal()
-        const entries = await Promise.all(gatewayIds.map(async id =>
-          [id, await fetchManagedRuntimeState(id, { signal })] as const))
-        if (cancelled) return
-        setManagedRuntime(prev => {
-          let changed = false
-          const next = { ...prev }
-          for (const [id, state] of entries) {
-            if (next[id] !== state) {
-              next[id] = state
-              changed = true
+        try {
+          const signal = probeSignal()
+          const entries = await Promise.all(
+            gatewayIds.map(async id => [id, await fetchManagedRuntimeState(id, { signal })] as const),
+          )
+          if (cancelled) return
+          setManagedRuntime(prev => {
+            let changed = false
+            const next = { ...prev }
+            for (const [id, state] of entries) {
+              if (next[id] !== state) {
+                next[id] = state
+                changed = true
+              }
             }
-          }
-          return changed ? next : prev
-        })
-      } finally {
-        inFlight = null
-      }
+            return changed ? next : prev
+          })
+        } finally {
+          inFlight = null
+        }
       })()
       inFlight = run
       return run
     }
     void probe()
     probeManagedRuntimeRef.current = probe
-    const stopPolling = startForegroundInterval(() => { void probe() }, MANAGED_RUNTIME_POLL_MS)
+    const stopPolling = startForegroundInterval(() => {
+      void probe()
+    }, MANAGED_RUNTIME_POLL_MS)
     return () => {
       cancelled = true
       controller.abort()

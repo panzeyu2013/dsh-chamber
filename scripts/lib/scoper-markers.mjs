@@ -20,10 +20,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** Marker ①/②: plain string literals that survive minification. */
-const SCOPER_LITERAL_MARKERS = [
-  'data-chamber-svg-scope',
-  'chamber-csvg',
-]
+const SCOPER_LITERAL_MARKERS = ['data-chamber-svg-scope', 'chamber-csvg']
 
 /** The anchored-assignment property name (marker ③'s anchor). */
 const SCOPER_CALL_MARKER_NAME = '__chamberSvgScopeInstalled'
@@ -63,15 +60,12 @@ export function inspectScoperArtifact(assetsDir) {
       if (name !== undefined) preloads.add(name)
     }
   }
-  const sources = new Map([...new Set([...entries, ...preloads])].map(name => [
-    name,
-    readFileSync(join(assetsDir, name), 'utf8'),
-  ]))
+  const sources = new Map(
+    [...new Set([...entries, ...preloads])].map(name => [name, readFileSync(join(assetsDir, name), 'utf8')]),
+  )
   const installer = [...entries].find(name => CALL_ASSIGNMENT_PATTERN.test(sources.get(name)))
   const pageSources = [...sources.values()]
-  const missing = SCOPER_LITERAL_MARKERS.filter(marker =>
-    !pageSources.some(source => source.includes(marker)),
-  )
+  const missing = SCOPER_LITERAL_MARKERS.filter(marker => !pageSources.some(source => source.includes(marker)))
   if (installer === undefined) missing.push(CALL_MARKER_LABEL)
   return { entries: entries.size, inspected: sources.size, installer, missing }
 }

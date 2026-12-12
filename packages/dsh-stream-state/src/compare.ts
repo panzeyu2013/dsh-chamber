@@ -44,17 +44,14 @@ function multiset(list: readonly RecoveryEffect[]): Map<string, number> {
  * Compare two effect traces: behavioral effects as a multiset (a repeated replacement is a
  * real difference), forensic effects as a set (added observability passes, a dropped fact fails).
  */
-export function compareTraces(
-  expected: readonly RecoveryEffect[],
-  actual: readonly RecoveryEffect[],
-): TraceVerdict {
+export function compareTraces(expected: readonly RecoveryEffect[], actual: readonly RecoveryEffect[]): TraceVerdict {
   const expectedBehavioral = multiset(expected)
   const actualBehavioral = multiset(actual)
   const differences: TraceDifference[] = []
   for (const [key, count] of expectedBehavioral) {
     const got = actualBehavioral.get(key) ?? 0
     if (got >= count) continue
-    const sample = expected.find((e) => e.e !== 'forensic' && behavioralKey(e) === key)
+    const sample = expected.find(e => e.e !== 'forensic' && behavioralKey(e) === key)
     for (let i = 0; i < count - got; i += 1) {
       differences.push({ side: 'missing', normalized: key, at: sample ? effectAt(sample) : null })
     }
@@ -62,13 +59,13 @@ export function compareTraces(
   for (const [key, count] of actualBehavioral) {
     const got = expectedBehavioral.get(key) ?? 0
     if (got >= count) continue
-    const sample = actual.find((e) => e.e !== 'forensic' && behavioralKey(e) === key)
+    const sample = actual.find(e => e.e !== 'forensic' && behavioralKey(e) === key)
     for (let i = 0; i < count - got; i += 1) {
       differences.push({ side: 'extra', normalized: key, at: sample ? effectAt(sample) : null })
     }
   }
-  const expectedFacts = new Set(expected.filter((e) => e.e === 'forensic').map(behavioralKey))
-  const actualFacts = new Set(actual.filter((e) => e.e === 'forensic').map(behavioralKey))
+  const expectedFacts = new Set(expected.filter(e => e.e === 'forensic').map(behavioralKey))
+  const actualFacts = new Set(actual.filter(e => e.e === 'forensic').map(behavioralKey))
   for (const fact of expectedFacts) {
     if (!actualFacts.has(fact)) differences.push({ side: 'missing', normalized: fact, at: null })
   }
@@ -84,6 +81,6 @@ export function compareTraces(
 export function formatVerdict(verdict: TraceVerdict): string {
   if (verdict.equivalent) return 'equivalent'
   return verdict.differences
-    .map((d) => (d.side === 'missing' ? '- ' : '+ ') + d.normalized + (d.at === null ? '' : ' @' + String(d.at)))
+    .map(d => (d.side === 'missing' ? '- ' : '+ ') + d.normalized + (d.at === null ? '' : ' @' + String(d.at)))
     .join('; ')
 }

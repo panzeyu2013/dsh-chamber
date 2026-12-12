@@ -1,36 +1,48 @@
-import { allowedActions, type RuntimeAction } from '@dsh-chamber/dsh-runtime';
-import type { DshRuntimeController } from './dsh-runtime-controller.ts';
+import { allowedActions, type RuntimeAction } from '@dsh-chamber/dsh-runtime'
+import type { DshRuntimeController } from './dsh-runtime-controller.ts'
 
-type PolicyState = Pick<ReturnType<DshRuntimeController['getState']>, 'managementSupported' | 'source' | 'phase' | 'hasOverride' | 'runtimeBlocked' | 'canRetryRestore' | 'canRecoverMetadata' | 'restoreOutcome' | 'metadataHealth' | 'canRetryApply'>;
+type PolicyState = Pick<
+  ReturnType<DshRuntimeController['getState']>,
+  | 'managementSupported'
+  | 'source'
+  | 'phase'
+  | 'hasOverride'
+  | 'runtimeBlocked'
+  | 'canRetryRestore'
+  | 'canRecoverMetadata'
+  | 'restoreOutcome'
+  | 'metadataHealth'
+  | 'canRetryApply'
+>
 
 export function runtimeActionAllowed(state: PolicyState, writerBusy: boolean, action: RuntimeAction): boolean {
-  if (state.managementSupported === false && action !== 'retry-restore') return false;
-  if (action === 'recover-metadata' && state.source === 'env') return false;
-  const applyingReset = action === 'reset-builtin'
-    && state.phase === 'applying'
-    && state.source !== 'env'
-    && state.hasOverride === true;
-  if (writerBusy && !applyingReset) return false;
+  if (state.managementSupported === false && action !== 'retry-restore') return false
+  if (action === 'recover-metadata' && state.source === 'env') return false
+  const applyingReset =
+    action === 'reset-builtin' && state.phase === 'applying' && state.source !== 'env' && state.hasOverride === true
+  if (writerBusy && !applyingReset) return false
   if (state.runtimeBlocked === true) {
-    if (action === 'retry-restore') return state.canRetryRestore === true
-      && (state.phase === 'rollback' || state.phase === 'failed');
-    if (action === 'recover-metadata') return (state.canRetryRestore !== true
-        || state.restoreOutcome === 'incomplete')
-      && state.canRecoverMetadata === true
-      && (state.metadataHealth === 'selection-corrupt'
-        || state.metadataHealth === 'recovery-in-progress'
-        || state.metadataHealth === 'recovery-marker-corrupt')
-      && (state.phase === 'idle' || state.phase === 'failed');
-    if (action === 'retry-apply') return state.canRetryApply === true
-      && (state.phase === 'snapshot-failed' || state.phase === 'failed');
-    if (applyingReset) return true;
-    return false;
+    if (action === 'retry-restore')
+      return state.canRetryRestore === true && (state.phase === 'rollback' || state.phase === 'failed')
+    if (action === 'recover-metadata')
+      return (
+        (state.canRetryRestore !== true || state.restoreOutcome === 'incomplete') &&
+        state.canRecoverMetadata === true &&
+        (state.metadataHealth === 'selection-corrupt' ||
+          state.metadataHealth === 'recovery-in-progress' ||
+          state.metadataHealth === 'recovery-marker-corrupt') &&
+        (state.phase === 'idle' || state.phase === 'failed')
+      )
+    if (action === 'retry-apply')
+      return state.canRetryApply === true && (state.phase === 'snapshot-failed' || state.phase === 'failed')
+    if (applyingReset) return true
+    return false
   }
   return allowedActions(state.phase, {
     canRetryApply: state.canRetryApply,
     canRetryRestore: state.canRetryRestore,
     canRecoverMetadata: state.canRecoverMetadata,
-  }).includes(action);
+  }).includes(action)
 }
 
 /** The public start gate also observes in-flight work, independent of IPC. */
@@ -70,8 +82,11 @@ export function runtimeExposureCache(
   return { canExpose, dispose }
 }
 
-export function rollbackGateGuard(prior: { blocked: boolean; reason: string },
-  current: { startBlocked: boolean; startBlockedReason: string }, newer: boolean) {
+export function rollbackGateGuard(
+  prior: { blocked: boolean; reason: string },
+  current: { startBlocked: boolean; startBlockedReason: string },
+  newer: boolean,
+) {
   if (newer) return { blocked: current.startBlocked, reason: current.startBlockedReason, newer: true }
   return prior.blocked ? { ...prior, newer: false } : null
 }

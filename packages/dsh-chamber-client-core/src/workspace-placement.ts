@@ -98,9 +98,11 @@ export function recordWorkspacePlacement(
     at: now,
     ...(placement.workspaceId === undefined ? {} : { workspaceId: placement.workspaceId }),
   }
-  const kept = rows.filter(row =>
-    canonicalPathKey(row.path) !== key
-    && (placement.workspaceId === undefined || row.workspaceId !== placement.workspaceId))
+  const kept = rows.filter(
+    row =>
+      canonicalPathKey(row.path) !== key &&
+      (placement.workspaceId === undefined || row.workspaceId !== placement.workspaceId),
+  )
   return setLedgerRows(ledger, sourceId, [...kept, next])
 }
 
@@ -120,9 +122,13 @@ export function removePendingPlacement(
   key: { workspaceId?: string; path?: string },
 ): WorkspacePlacementLedger {
   const pathKey = key.path === undefined || key.path === '' ? undefined : canonicalPathKey(key.path)
-  return filterLedgerRows(ledger, sourceId, row =>
-    (key.workspaceId === undefined || row.workspaceId !== key.workspaceId)
-    && (pathKey === undefined || canonicalPathKey(row.path) !== pathKey))
+  return filterLedgerRows(
+    ledger,
+    sourceId,
+    row =>
+      (key.workspaceId === undefined || row.workspaceId !== key.workspaceId) &&
+      (pathKey === undefined || canonicalPathKey(row.path) !== pathKey),
+  )
 }
 
 /**
@@ -167,7 +173,7 @@ export function reconcilePendingPlacements(
   if (head === undefined) return ledger
   const realIds = new Set(real.map(row => row.workspaceId))
   const realPaths = new Set(real.map(row => canonicalPathKey(row.path)))
-  return filterLedgerRows(ledger, sourceId, (entry) => {
+  return filterLedgerRows(ledger, sourceId, entry => {
     if (!realIds.has(entry.afterWorkspaceId)) return false
     const pathKey = canonicalPathKey(entry.path)
     const listed = entry.workspaceId === undefined ? realPaths.has(pathKey) : realIds.has(entry.workspaceId)
@@ -212,9 +218,12 @@ export function withWorkspacePlacements(
     const current = next ?? rows
     // One lookup, not find + findIndex: the target is either in this list (by host id once the
     // create answered, by canonical path before that) or this entry is a no-op.
-    const fromIndex = entry.workspaceId === undefined
-      ? current.findIndex(row => row.synthetic !== true && canonicalPathKey(row.path) === canonicalPathKey(entry.path))
-      : current.findIndex(row => row.workspaceId === entry.workspaceId)
+    const fromIndex =
+      entry.workspaceId === undefined
+        ? current.findIndex(
+            row => row.synthetic !== true && canonicalPathKey(row.path) === canonicalPathKey(entry.path),
+          )
+        : current.findIndex(row => row.workspaceId === entry.workspaceId)
     if (fromIndex === -1) continue
     const target = current[fromIndex]
     // The head test uses the ORIGINAL list: one create produces one transient row, and after it has

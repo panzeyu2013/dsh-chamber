@@ -66,135 +66,6 @@
 
 import Foundation
 
-/// B 桥 stdout/stderr 的行缓冲读取器：Data 积累 + 按 \n 切分（兼容 \r\n），
-/// **输出原始字节**（不在读取器里物化 String——stdout 直接喂 JSONSerialization，
-/// 省掉每帧 Data→String→Data 一次完整往返；UTF-8 合法性由消费方判定；跨 read
-/// 块的多字节序列仍不会被腰斩）。
-///
-/// 线程契约：同一实例只允许单线程串行驱动 append；finish() 允许在另一线程
-/// 调用（BridgeClient 里 stdout/stderr 读取回调与终止收尾竞争，统一经 readerLock
-/// + EOF 标志串行化）。纯值语义，无副作用，便于 XCTest 直测。
-struct LineReader {
-
-    /// 一次 append/finish 的结果：完整行 + 违约计数（只数不喊——打印与
-    /// 丢弃由调用方 loud 完成，本类型保持纯）。
-    struct Outcome {
-        /// 完整行（空行保留；\r\n 已去 \r）——**原始字节**，不做 UTF-8 判定。
-        var lines: [Data] = []
-        var overflowResets = 0          // 无换行缓冲超上限：清缓冲重同步并计数
-    }
-
-    /// 无换行缓冲上限：超过即丢弃部分缓冲重新同步（配合帧长上限；默认与
-    /// FrameCodec.maxFrameBytes 同值 4 MiB）。
-    private let maxBufferedBytes: Int
-    private var buffer = Data()
-    /// 未消费字节起点（**绝对索引**）：每行切分只推进游标，append
-    /// 末尾才压实一次（每切一行 removeSubrange 一次 = O(n·k) 字节搬移）。
-    /// Data 的 `removeFirst`/切片会推进 `startIndex` 而不回零，故游标必须是
-    /// 绝对索引、压实后重置为 `buffer.startIndex`；溢出判定用未消费窗口
-    /// `buffer.endIndex - cursor`。
-    private var cursor: Data.Index = 0
-    /// 已确认「不含换行」的区间右界（绝对索引）。增量扫描：append 只从
-    /// max(cursor, scannedUpTo) 起找换行，避免每次 append 重扫整个未消费窗口
-    /// （重扫是 O(window²/chunk)，实测 4MiB 单行 851ms → 7.7ms）。
-    private var scannedUpTo: Data.Index = 0
-    /// 超限重同步后置位：下一条换行前的字节仍属被丢弃的超长行，整段吞掉、
-    /// 绝不上抛（否则残片可能被当合法帧派发）。
-    private var discardingUntilNewline = false
-    private var finished = false
-
-    init(maxBufferedBytes: Int = FrameCodec.maxFrameBytes) {
-        self.maxBufferedBytes = maxBufferedBytes
-    }
-
-    /// 追加一段读到的字节，返回由此切出的完整行（不含行尾 \n）。
-    mutating func append(_ data: Data) -> Outcome {
-        var outcome = Outcome()
-        guard !finished else { return outcome }   // EOF 后拒收（防御）
-        buffer.append(data)
-        drain(into: &outcome)
-        return outcome
-    }
-
-    /// EOF 收尾：把未换行的残余字节当作最后一行处理（行协议以 \n 结尾，
-    /// 无 \n 残尾属违约行，照常上抛由调用方 loud）；空残尾不产生行。
-    /// 幂等：第二次调用起返回空 Outcome。
-    mutating func finish() -> Outcome {
-        var outcome = Outcome()
-        guard !finished else { return outcome }
-        finished = true
-        drain(into: &outcome, emitPartialTail: true)
-        return outcome
-    }
-
-    /// 自缓冲切出全部完整行。emitPartialTail 时把切剩的无换行残余也作为
-    /// 一行输出（EOF 语义）。
-    private mutating func drain(into outcome: inout Outcome, emitPartialTail: Bool = false) {
-        var searchStart = max(cursor, scannedUpTo)
-        while let newline = buffer[searchStart...].firstIndex(of: 0x0A) {
-            let lineData = buffer[cursor..<newline]
-            cursor = newline + 1
-            searchStart = cursor
-            if discardingUntilNewline {
-                // 被丢弃超长行的剩余部分到此结束：吞掉，不上抛。
-                discardingUntilNewline = false
-            } else {
-                appendLine(lineData, into: &outcome)
-            }
-        }
-        // 扫描已覆盖到当前末尾：这些字节确认不含换行，下次 append 从新字节起扫。
-        scannedUpTo = buffer.endIndex
-        if emitPartialTail, cursor < buffer.endIndex {
-            let tail = buffer[cursor...]
-            buffer.removeAll(keepingCapacity: true)
-            cursor = buffer.startIndex
-            scannedUpTo = buffer.startIndex
-            if discardingUntilNewline {
-                discardingUntilNewline = false   // EOF：被丢弃行的残尾同样不上抛
-            } else {
-                appendLine(tail, into: &outcome)
-            }
-        } else if buffer.endIndex - cursor > maxBufferedBytes {
-            // 海量无换行数据（协议违约流，永远切不出行）→ 清缓冲重新同步，
-            // 防内存无限增长；计数交调用方 loud（并作废未决请求）。
-            // 判据是**未消费窗口**：已切出的行不参与（BridgeClientLineReadTests
-            // 钉住「有换行的超长行不算无换行溢出」）。重同步后必须继续吞到下一个
-            // 换行：否则被丢弃行的残尾会作为独立行上抛。
-            buffer.removeAll(keepingCapacity: true)
-            cursor = buffer.startIndex
-            scannedUpTo = buffer.startIndex
-            discardingUntilNewline = true
-            outcome.overflowResets += 1
-        } else {
-            compact()
-        }
-    }
-
-    /// 一次性压实（每次 append 至多一次）：丢掉已消费前缀，只保留未消费残尾。
-    /// Data 不清零索引，故这里用「重建残尾 Data」而不是 removeFirst，并把游标
-    /// 重置为压实后 buffer 自己的 startIndex（对两种实现的索引语义都成立）。
-    private mutating func compact() {
-        guard cursor > buffer.startIndex else { return }
-        if cursor >= buffer.endIndex {
-            buffer.removeAll(keepingCapacity: true)
-        } else {
-            buffer = Data(buffer[cursor...])
-        }
-        cursor = buffer.startIndex
-        // drain 结束时扫描边界恒为末尾：压实后未消费窗口整体左移，边界同步。
-        scannedUpTo = buffer.endIndex
-    }
-
-    /// 单行字节 → 输出（\r\n 兼容：剥行尾 \r；不做 UTF-8 判定/解码）。
-    private mutating func appendLine(_ data: Data, into outcome: inout Outcome) {
-        if data.last == 0x0D {
-            outcome.lines.append(data.dropLast())
-        } else {
-            outcome.lines.append(data)
-        }
-    }
-}
-
 /// Swift 端 B 桥进程客户端：spawn sidecar、NDJSON 帧读写、invoke 请求/响应
 /// 配对、事件上行。进程生命周期归本对象（AppDelegate 只调 start/stop）。
 public final class BridgeClient {
@@ -335,8 +206,10 @@ public final class BridgeClient {
     ///     不改变兜底行为）。
     ///   - writerStallTimeout: 单次 stdin 写的上限（默认 20s）；超时会
     ///     终止本代 sidecar，由 Supervisor 重建协议会话。
-    public init(nodePath: String, arguments: [String], environment: [String: String],
-                defaultEdgeResponder: Bool = true, writerStallTimeout: TimeInterval = 20) {
+    public init(
+        nodePath: String, arguments: [String], environment: [String: String],
+        defaultEdgeResponder: Bool = true, writerStallTimeout: TimeInterval = 20
+    ) {
         self.nodePath = nodePath
         self.arguments = arguments
         self.environment = environment
@@ -375,8 +248,8 @@ public final class BridgeClient {
     /// dispatchStdout 重入本锁。
     private let dispatchLock = NSRecursiveLock()
     private var process: Process?
-    private var outputPipe: Pipe?       // 子进程 stdout 读端（协议流）
-    private var errorPipe: Pipe?        // 子进程 stderr 读端（日志流）
+    private var outputPipe: Pipe?  // 子进程 stdout 读端（协议流）
+    private var errorPipe: Pipe?  // 子进程 stderr 读端（日志流）
     private var outputReader = LineReader()
     private var stderrReader = LineReader()
     /// 流收尾标志（readerLock 保护）：EOF/终止收尾后不再接受该流的读回调。
@@ -423,8 +296,10 @@ public final class BridgeClient {
             didSet { oldValue?.deadline.cancel() }
         }
 
-        init(handle: FileHandle, stallTimeout: TimeInterval,
-             onFatalWrite: @escaping (Error) -> Void) {
+        init(
+            handle: FileHandle, stallTimeout: TimeInterval,
+            onFatalWrite: @escaping (Error) -> Void
+        ) {
             self.handle = handle
             self.stallTimeout = stallTimeout
             self.onFatalWrite = onFatalWrite
@@ -432,9 +307,11 @@ public final class BridgeClient {
 
         /// false 代表队列已关闭或满。队列预算只计算等候帧；执行中的帧
         /// 最多再占一个 FrameCodec.maxFrameBytes。
-        func enqueue(data: Data, priority: Bool = false,
-                     shouldWrite: @escaping () -> Bool,
-                     complete: @escaping (Error?) -> Void) -> Bool {
+        func enqueue(
+            data: Data, priority: Bool = false,
+            shouldWrite: @escaping () -> Bool,
+            complete: @escaping (Error?) -> Void
+        ) -> Bool {
             lock.lock()
             guard !invalidated else {
                 lock.unlock()
@@ -448,13 +325,17 @@ public final class BridgeClient {
             if priority {
                 for index in jobs.indices.reversed() where !jobs[index].priority {
                     if jobs.count + 1 - evictIndices.count <= Self.maxQueuedFrames,
-                       queuedBytes + data.count - reclaimedBytes <= Self.maxQueuedBytes { break }
+                        queuedBytes + data.count - reclaimedBytes <= Self.maxQueuedBytes
+                    {
+                        break
+                    }
                     evictIndices.append(index)
                     reclaimedBytes += jobs[index].data.count
                 }
             }
             guard jobs.count + 1 - evictIndices.count <= Self.maxQueuedFrames,
-                  queuedBytes + data.count - reclaimedBytes <= Self.maxQueuedBytes else {
+                queuedBytes + data.count - reclaimedBytes <= Self.maxQueuedBytes
+            else {
                 lock.unlock()
                 return false
             }
@@ -464,8 +345,9 @@ public final class BridgeClient {
                 queuedBytes -= old.data.count
                 evicted.append(old)
             }
-            let job = Job(data: data, priority: priority,
-                          shouldWrite: shouldWrite, complete: complete)
+            let job = Job(
+                data: data, priority: priority,
+                shouldWrite: shouldWrite, complete: complete)
             if priority {
                 let index = jobs.firstIndex(where: { !$0.priority }) ?? jobs.count
                 jobs.insert(job, at: index)
@@ -524,9 +406,12 @@ public final class BridgeClient {
                 }
                 let serial = nextWriteSerial
                 nextWriteSerial = nextWriteSerial == Int.max ? 1 : nextWriteSerial + 1
-                activeWrite = (serial, makeBridgeDeadline(after: stallTimeout, queue: .global(qos: .utility)) { [weak self] in
-                    self?.expireWrite(serial: serial)
-                })
+                activeWrite = (
+                    serial,
+                    makeBridgeDeadline(after: stallTimeout, queue: .global(qos: .utility)) { [weak self] in
+                        self?.expireWrite(serial: serial)
+                    }
+                )
                 lock.unlock()
                 do {
                     try handle.write(contentsOf: job.data)
@@ -569,8 +454,9 @@ public final class BridgeClient {
         }
 
         private static func writeError(_ message: String) -> NSError {
-            NSError(domain: BridgeClient.errorDomain, code: BridgeClient.errorCodeWriteFailed,
-                    userInfo: [NSLocalizedDescriptionKey: message])
+            NSError(
+                domain: BridgeClient.errorDomain, code: BridgeClient.errorCodeWriteFailed,
+                userInfo: [NSLocalizedDescriptionKey: message])
         }
     }
 
@@ -632,8 +518,14 @@ public final class BridgeClient {
     /// 管道读取线程调用。自定义实现须恰好应答一次，可延后或跨线程应答。
     /// reply(result, nil) 为成功，reply(nil, error) 为失败。未处理的方法可回落
     /// defaultEdgeResponse。start() 之前赋值，之后只读。代际留在默认应答器内部。
-    public var onEdgeRequest: ((_ method: String, _ payload: AnyCodable?,
-                                _ reply: @escaping (_ result: AnyCodable?, _ error: String?) -> Void) -> Void)? {
+    public var onEdgeRequest:
+        (
+            (
+                _ method: String, _ payload: AnyCodable?,
+                _ reply: @escaping (_ result: AnyCodable?, _ error: String?) -> Void
+            ) -> Void
+        )?
+    {
         get { edgeResponder.map { run in { method, payload, reply in run(method, payload, nil, reply) } } }
         set { edgeResponder = newValue.map { run in { method, payload, _, reply in run(method, payload, reply) } } }
     }
@@ -705,7 +597,8 @@ public final class BridgeClient {
     /// 自定义 onEdgeRequest 对未处理方法的回落入口：取本方法 outcome 后交给
     /// reply（应答职责仍在自定义侧；恰好一次由 sendEdgeReply 守卫）。
     public func defaultEdgeResponse(method: String, payload: AnyCodable?)
-        -> (result: AnyCodable?, error: String?) {
+        -> (result: AnyCodable?, error: String?)
+    {
         if let legs = edgeHostLegs {
             let outcome = legs.respond(method: method, payload: payload)
             let error = outcome.error ?? ""
@@ -727,10 +620,12 @@ public final class BridgeClient {
             guard let self else { return }
             if let legs = self.edgeHostLegs, legs.canHandleAsync(method: method) {
                 let owner = generation ?? self.lock.withLock { self.sessionGeneration }
-                legs.respondAsync(method: method, payload: payload, isCurrent: { [weak self] in
-                    guard let self else { return false }
-                    return self.lock.withLock { self.sessionGeneration == owner }
-                }, completion: reply)
+                legs.respondAsync(
+                    method: method, payload: payload,
+                    isCurrent: { [weak self] in
+                        guard let self else { return false }
+                        return self.lock.withLock { self.sessionGeneration == owner }
+                    }, completion: reply)
                 return
             }
             let outcome = self.defaultEdgeResponse(method: method, payload: payload)
@@ -744,8 +639,10 @@ public final class BridgeClient {
     /// 壳自身 env（AppDelegate 的路径/URL 解析基底）与 sidecar 子进程 env
     /// （childEnvironment）共用同一判据（前缀 + isPackaged）。dev（swift run /
     /// 非 .app）原样返回——这些变量只服务 dev。
-    public static func filteredShellEnvironment(base: [String: String],
-                                                isPackaged: Bool) -> [String: String] {
+    public static func filteredShellEnvironment(
+        base: [String: String],
+        isPackaged: Bool
+    ) -> [String: String] {
         guard isPackaged else { return base }
         return base.filter { !$0.key.hasPrefix("DSH_CHAMBER_SHELL_") }
     }
@@ -755,9 +652,11 @@ public final class BridgeClient {
     /// 环境当基底、构造参数当 overlay——若只过滤调用方传入的 overlay，基底里的
     /// DSH_CHAMBER_SHELL_* 仍会经合并进入 sidecar。打包判定与
     /// AppDelegate 相同：PackagedLayout.isAppBundle(executablePath:)。
-    public static func childEnvironment(base: [String: String],
-                                        overlay: [String: String],
-                                        isPackaged: Bool) -> [String: String] {
+    public static func childEnvironment(
+        base: [String: String],
+        overlay: [String: String],
+        isPackaged: Bool
+    ) -> [String: String] {
         var merged = filteredShellEnvironment(base: base, isPackaged: isPackaged)
         for (key, value) in filteredShellEnvironment(base: overlay, isPackaged: isPackaged) {
             merged[key] = value
@@ -777,16 +676,18 @@ public final class BridgeClient {
         guard lifecycleLock.lock(before: Date().addingTimeInterval(Self.terminalTransitionTimeout)) else {
             throw Self.makeError(
                 code: Self.errorCodeLifecycleBusy,
-                message: NativeText.format(.bridgeLifecycleBusy,
-                                           Int32(Self.terminalTransitionTimeout)))
+                message: NativeText.format(
+                    .bridgeLifecycleBusy,
+                    Int32(Self.terminalTransitionTimeout)))
         }
         defer { lifecycleLock.unlock() }
         lock.lock()
         defer { lock.unlock() }
         guard process == nil else {
             // 本地化：bridge.alreadyRunning（经 supervisor.startFailure 进致命框）。
-            throw Self.makeError(code: Self.errorCodeAlreadyStarted,
-                                 message: NativeText.string(.bridgeAlreadyRunning))
+            throw Self.makeError(
+                code: Self.errorCodeAlreadyStarted,
+                message: NativeText.string(.bridgeAlreadyRunning))
         }
 
         let process = Process()
@@ -848,7 +749,7 @@ public final class BridgeClient {
         self.stderrReader = LineReader()
         self.stdoutEOF = false
         self.stderrEOF = false
-        self.readerGeneration = self.sessionGeneration   // 与读状态同临界区发布
+        self.readerGeneration = self.sessionGeneration  // 与读状态同临界区发布
         self.stdoutHandle = output.fileHandleForReading
         self.stderrHandle = error.fileHandleForReading
         readerLock.unlock()
@@ -871,11 +772,12 @@ public final class BridgeClient {
         // 状态赋值在 run() 成功且仍持锁时完成：回调紧随 run() 返回触发时，
         // 经 readerLock 已能通过句柄身份守卫看到本次会话（发布已前置）。
         self.process = process
-        self.outboundWriter = OutboundWriter(handle: input.fileHandleForWriting,
-                                             stallTimeout: writerStallTimeout,
-                                             onFatalWrite: { [weak self, writerGeneration = sessionGeneration] error in
-            self?.terminateAfterWriterFailure(generation: writerGeneration, error: error)
-        })
+        self.outboundWriter = OutboundWriter(
+            handle: input.fileHandleForWriting,
+            stallTimeout: writerStallTimeout,
+            onFatalWrite: { [weak self, writerGeneration = sessionGeneration] error in
+                self?.terminateAfterWriterFailure(generation: writerGeneration, error: error)
+            })
         self.outputPipe = output
         self.errorPipe = error
         // stderr 环形复位（新进程/重启只带自己的失败证据）：
@@ -902,7 +804,7 @@ public final class BridgeClient {
         var generation = 0
         lock.lock()
         guard process != nil else {
-            lock.unlock()   // 幂等快路径：不推进代际
+            lock.unlock()  // 幂等快路径：不推进代际
             // 自然死亡路径已先摘走 process 时直接返回；此刻 handleTermination 仍持
             // lifecycleLock，其抽干/结算/onTerminated 完成前任何 start() 都会等锁
             // （超时抛 code 6）——不存在「stop 快路径与自然死亡收尾交错」的窗口。
@@ -985,8 +887,9 @@ public final class BridgeClient {
         // 代际登记的请求（旧会话不悬挂、新会话不被误杀）。
         // 本地化：bridge.pendingAborted（该 reason 同时是未决请求 NSError 的
         // localizedDescription，经 invoke 失败回页面）。
-        _ = failAllPending(reason: NativeText.string(.bridgePendingAborted),
-                           ifGeneration: generation)
+        _ = failAllPending(
+            reason: NativeText.string(.bridgePendingAborted),
+            ifGeneration: generation)
     }
 
     /// FileHandle.write 抛错时无法知道是否已写出半条 NDJSON。写器先停止
@@ -1002,7 +905,8 @@ public final class BridgeClient {
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.quitCleanupGracePeriod) { [weak self, weak target] in
             guard let self, let target else { return }
             self.lock.lock()
-            let stillCurrent = self.sessionGeneration == generation
+            let stillCurrent =
+                self.sessionGeneration == generation
                 && self.process === target && target.isRunning
             if stillCurrent { _ = kill(target.processIdentifier, SIGKILL) }
             self.lock.unlock()
@@ -1079,8 +983,9 @@ public final class BridgeClient {
         // 旧会话不得作废新会话的未决请求，也不得把旧退出码上报给 Supervisor
         // （后者会按同一实例把旧会话的退出当成本次会话崩溃）。
         // 本地化：bridge.pendingProcessExited（同上，作废文案随 invoke 失败回页面）。
-        let settlementCurrent = failAllPending(reason: NativeText.string(.bridgePendingProcessExited),
-                                              ifGeneration: generation)
+        let settlementCurrent = failAllPending(
+            reason: NativeText.string(.bridgePendingProcessExited),
+            ifGeneration: generation)
         guard settlementCurrent else {
             log("旧会话收尾：会话代际已推进（仅结算本代际请求），status=\(status) 不上报")
             return
@@ -1157,8 +1062,14 @@ public final class BridgeClient {
                 // availableData 会阻塞——锁内阻塞 I/O 会把收尾与整个对象卡死。
                 // FIONREAD 探到 0 立即停，绝不等待。
                 while true {
-                    if batches >= drainBatchLimit { capped = true; break }   // 上限截断（真丢字节）
-                    guard let available = bytesAvailable(handle) else { probeFailed = true; break }
+                    if batches >= drainBatchLimit {
+                        capped = true
+                        break
+                    }  // 上限截断（真丢字节）
+                    guard let available = bytesAvailable(handle) else {
+                        probeFailed = true
+                        break
+                    }
                     guard available > 0 else { break }
                     let data = handle.availableData
                     if data.isEmpty { break }
@@ -1169,7 +1080,7 @@ public final class BridgeClient {
             outcomes.append(outputReader.finish())
         }
         readerLock.unlock()
-        dispatchStdout(outcomes, generation: generation)   // 释放 readerLock 后串行派发
+        dispatchStdout(outcomes, generation: generation)  // 释放 readerLock 后串行派发
         // 日志一律锁外（log 会写 stderr，属阻塞 I/O，锁内做就是锁内阻塞 I/O）。
         if probeFailed { log("stdout：FIONREAD 探测失败，收尾抽干提前结束（残帧可能丢失）") }
         if capped { log("stdout：收尾抽干达到批次上限，其余字节不再读取（会话已终止）") }
@@ -1188,8 +1099,14 @@ public final class BridgeClient {
             if let handle = pipe?.fileHandleForReading {
                 var batches = 0
                 while true {
-                    if batches >= drainBatchLimit { capped = true; break }
-                    guard let available = bytesAvailable(handle) else { probeFailed = true; break }
+                    if batches >= drainBatchLimit {
+                        capped = true
+                        break
+                    }
+                    guard let available = bytesAvailable(handle) else {
+                        probeFailed = true
+                        break
+                    }
                     guard available > 0 else { break }
                     let data = handle.availableData
                     if data.isEmpty { break }
@@ -1217,7 +1134,8 @@ public final class BridgeClient {
     private var drainBatchLimit = 1024
     /// 测试接缝：持锁直到测试发出释放信号，用于验证 start() 的真实有界等待。
     func holdLifecycleLockForTesting(until release: DispatchSemaphore)
-        -> (acquired: DispatchSemaphore, released: DispatchSemaphore) {
+        -> (acquired: DispatchSemaphore, released: DispatchSemaphore)
+    {
         let acquired = DispatchSemaphore(value: 0)
         let released = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
@@ -1321,12 +1239,13 @@ public final class BridgeClient {
                 log("stdout：会话代际已推进，丢弃本批剩余 \(outcome.lines.count - index) 行")
                 break
             }
-            handleIncomingLine(line, generation: generation)   // Data 直入，无中间 String
+            handleIncomingLine(line, generation: generation)  // Data 直入，无中间 String
         }
         if outcome.overflowResets > 0 {
             // 本地化：bridge.stdoutResync（诊断语义随 NSError 回页面）。
-            _ = failAllPending(reason: NativeText.string(.bridgeStdoutResync),
-                               ifGeneration: generation)
+            _ = failAllPending(
+                reason: NativeText.string(.bridgeStdoutResync),
+                ifGeneration: generation)
         }
     }
 
@@ -1381,9 +1300,11 @@ public final class BridgeClient {
             // 留一个永不 settle 的 Promise。
             log("收到超长行（> \(FrameCodec.maxFrameBytes) 字节），丢弃该帧：\(Self.preview(data))")
             // 本地化：bridge.frameTooLarge（%d = 帧长上限）。
-            _ = failAllPending(reason: NativeText.format(.bridgeFrameTooLarge,
-                                                         Int32(FrameCodec.maxFrameBytes)),
-                               ifGeneration: generation)
+            _ = failAllPending(
+                reason: NativeText.format(
+                    .bridgeFrameTooLarge,
+                    Int32(FrameCodec.maxFrameBytes)),
+                ifGeneration: generation)
             return
         }
         // 计数点在任何解析尝试之前：每行（超长行除外）恰好一次解析尝试。
@@ -1464,9 +1385,10 @@ public final class BridgeClient {
             // 须 CFTypeID 判别（与 AnyCodable.fromJSONObject 同规）；浮点存储只
             // 接受精确 Int64（1.0 可、1.5 拒绝），域外拒绝。
             guard let edgeID = Self.exactInt64(object["edgeId"]) else { return nil }
-            return .edgeRequest(method: edgeName,
-                                payload: Self.outboundPayload(in: object),
-                                edgeId: edgeID)
+            return .edgeRequest(
+                method: edgeName,
+                payload: Self.outboundPayload(in: object),
+                edgeId: edgeID)
         }
         if object.keys.contains("notify") {
             guard let event = object["notify"] as? String else { return nil }
@@ -1513,16 +1435,19 @@ public final class BridgeClient {
     ///     恰好一次由 sendEdgeReply 的 edgeId 守卫保证；未处理的方法请回落
     ///     defaultEdgeResponse——自定义应答器不应答会造成挂起，注释声明）；
     ///   - 未设置 → v1 默认策略立即应答（defaultEdgeResponse，绝不挂起）。
-    private func handleEdgeRequest(method: String, payload: AnyCodable?, edgeId: Int64,
-                                   generation: Int?) {
+    private func handleEdgeRequest(
+        method: String, payload: AnyCodable?, edgeId: Int64,
+        generation: Int?
+    ) {
         // 应答代际 = 帧通过派发代际门时校验的那一代：若在应答时重读
         // sessionGeneration，并发 start() 会让旧 edgeId 的迟到应答以**新**代际
         // 通过 sendEdgeReply 守卫，写进新会话 stdin。测试接缝（generation nil）回落
         // 到**请求处理时**读取。
         let replyGeneration = generation ?? lock.withLock { sessionGeneration }
         let reply: (_ result: AnyCodable?, _ error: String?) -> Void = { [weak self] result, error in
-            self?.sendEdgeReply(edgeId: edgeId, generation: replyGeneration,
-                                result: result, error: error)
+            self?.sendEdgeReply(
+                edgeId: edgeId, generation: replyGeneration,
+                result: result, error: error)
         }
         if let responder = edgeResponder {
             responder(method, payload, replyGeneration, reply)
@@ -1536,10 +1461,11 @@ public final class BridgeClient {
     /// onReady；载荷非法或无订阅者 → loud（ready 是启动编排的关键帧，宁响勿哑）。
     private func deliverReady(_ payload: AnyCodable?) {
         guard case .object(let fields)? = payload,
-              case .number(let portNumber)? = fields["port"],
-              let port = Int(exactly: portNumber),
-              case .string(let shellVersion)? = fields["shellVersion"],
-              !shellVersion.isEmpty else {
+            case .number(let portNumber)? = fields["port"],
+            let port = Int(exactly: portNumber),
+            case .string(let shellVersion)? = fields["shellVersion"],
+            !shellVersion.isEmpty
+        else {
             log("ready notify 载荷结构非法，丢弃：\(Self.preview(String(describing: payload)))")
             return
         }
@@ -1566,15 +1492,19 @@ public final class BridgeClient {
     /// stdout 读回调只做入队，不在回调线程等待 stdin 管道。
     /// 恰好一次：已应答的 edgeId 重复应答 / 代际过期（stop 后重启的新会话）
     /// → loud 丢弃（与 deliverResponse 的 pending 所有权纪律同构）。
-    private func sendEdgeReply(edgeId: Int64, generation: Int,
-                               result: AnyCodable?, error: String?) {
+    private func sendEdgeReply(
+        edgeId: Int64, generation: Int,
+        result: AnyCodable?, error: String?
+    ) {
         let envelope: EdgeReplyEnvelope
         if let error {
-            envelope = EdgeReplyEnvelope(edgeId: edgeId, ok: false,
-                                         result: nil, error: error)
+            envelope = EdgeReplyEnvelope(
+                edgeId: edgeId, ok: false,
+                result: nil, error: error)
         } else {
-            envelope = EdgeReplyEnvelope(edgeId: edgeId, ok: true,
-                                         result: result ?? .null, error: nil)
+            envelope = EdgeReplyEnvelope(
+                edgeId: edgeId, ok: true,
+                result: result ?? .null, error: nil)
         }
         var data: Data
         do {
@@ -1597,7 +1527,8 @@ public final class BridgeClient {
         } else if generation != sessionGeneration {
             refused = "应答代际过期（edgeId=\(edgeId)，会话已重启）"
         } else if let currentWriter = outboundWriter,
-                  let process = process, process.isRunning {
+            let process = process, process.isRunning
+        {
             // 与登记同锁插入守卫，失败时只回滚同代际的标记。
             _ = answeredEdgeIDs.firstInsert(edgeId)
             writer = currentWriter
@@ -1610,19 +1541,24 @@ public final class BridgeClient {
             return
         }
         guard let writer else { return }
-        let enqueued = writer.enqueue(data: data, priority: true, shouldWrite: { [weak self] in
-            guard let self else { return false }
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            return generation == self.sessionGeneration && self.process != nil
-        }, complete: { [weak self] error in
-            guard let error else { return }
-            self?.handleEdgeWriteFailure(edgeId: edgeId, generation: generation, error: error)
-        })
+        let enqueued = writer.enqueue(
+            data: data, priority: true,
+            shouldWrite: { [weak self] in
+                guard let self else { return false }
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                return generation == self.sessionGeneration && self.process != nil
+            },
+            complete: { [weak self] error in
+                guard let error else { return }
+                self?.handleEdgeWriteFailure(edgeId: edgeId, generation: generation, error: error)
+            })
         if !enqueued {
-            handleEdgeWriteFailure(edgeId: edgeId, generation: generation,
-                                   error: Self.makeError(code: Self.errorCodeWriteFailed,
-                                                         message: "sidecar 出站写队列已满或关闭"))
+            handleEdgeWriteFailure(
+                edgeId: edgeId, generation: generation,
+                error: Self.makeError(
+                    code: Self.errorCodeWriteFailed,
+                    message: "sidecar 出站写队列已满或关闭"))
         }
     }
 
@@ -1646,8 +1582,10 @@ public final class BridgeClient {
     }
 
     /// 调用期限覆盖排队、管道写、sidecar 执行和响应读取。默认 60s。
-    public func invoke(method: String, payload: AnyCodable? = nil,
-                       timeout: TimeInterval? = nil) async throws -> AnyCodable {
+    public func invoke(
+        method: String, payload: AnyCodable? = nil,
+        timeout: TimeInterval? = nil
+    ) async throws -> AnyCodable {
         try await withCheckedThrowingContinuation { continuation in
             enqueueRequest(method: method, payload: payload, timeout: timeout) {
                 continuation.resume(with: $0)
@@ -1664,17 +1602,24 @@ public final class BridgeClient {
     }
 
     /// 编码失败只消耗 id。登记先于写入，所有终局路径按代际移除 pending 后才结算。
-    func enqueueRequest(method: String, payload: AnyCodable?, timeout: TimeInterval?,
-                        complete: @escaping BridgePendingRequest.Completion) {
+    func enqueueRequest(
+        method: String, payload: AnyCodable?, timeout: TimeInterval?,
+        complete: @escaping BridgePendingRequest.Completion
+    ) {
         let id = allocateID()
         let data: Data
-        do { data = try FrameCodec.encodeRequest(id: id, method: method, payload: payload) }
-        catch { complete(.failure(error)); return }
+        do { data = try FrameCodec.encodeRequest(id: id, method: method, payload: payload) } catch {
+            complete(.failure(error))
+            return
+        }
         lock.lock()
         guard let writer = outboundWriter, process?.isRunning == true else {
             lock.unlock()
-            complete(.failure(Self.makeError(code: Self.errorCodeNotRunning,
-                                              message: NativeText.string(.bridgeInvokeFailed))))
+            complete(
+                .failure(
+                    Self.makeError(
+                        code: Self.errorCodeNotRunning,
+                        message: NativeText.string(.bridgeInvokeFailed))))
             return
         }
 
@@ -1683,34 +1628,43 @@ public final class BridgeClient {
             self?.expirePending(id: id, generation: requestGeneration)
         }
         lock.unlock()
-        let enqueued = writer.enqueue(data: data, shouldWrite: { [weak self] in
-            guard let self else { return false }
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            return self.pending[id]?.generation == requestGeneration
-                && self.sessionGeneration == requestGeneration
-                && self.process != nil
-        }, complete: { [weak self] error in
-            guard let error else { return }
-            self?.failPendingWrite(id: id, generation: requestGeneration, error: error)
-        })
+        let enqueued = writer.enqueue(
+            data: data,
+            shouldWrite: { [weak self] in
+                guard let self else { return false }
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                return self.pending[id]?.generation == requestGeneration
+                    && self.sessionGeneration == requestGeneration
+                    && self.process != nil
+            },
+            complete: { [weak self] error in
+                guard let error else { return }
+                self?.failPendingWrite(id: id, generation: requestGeneration, error: error)
+            })
         if !enqueued {
-            failPendingWrite(id: id, generation: requestGeneration,
-                             error: Self.makeError(code: Self.errorCodeWriteFailed,
-                                                   message: "sidecar 出站写队列已满或关闭"))
+            failPendingWrite(
+                id: id, generation: requestGeneration,
+                error: Self.makeError(
+                    code: Self.errorCodeWriteFailed,
+                    message: "sidecar 出站写队列已满或关闭"))
         }
     }
 
     private func failPendingWrite(id: Int, generation: Int, error: Error) {
         lock.lock()
         let entry = pending[id]
-        let removed = entry?.generation == generation && sessionGeneration == generation
-            && process != nil ? pending.removeValue(forKey: id)?.take() : nil
+        let removed =
+            entry?.generation == generation && sessionGeneration == generation
+                && process != nil ? pending.removeValue(forKey: id)?.take() : nil
         lock.unlock()
-        removed?(.failure(Self.makeError(
-            code: Self.errorCodeWriteFailed,
-            message: NativeText.format(.bridgeWriteFailed, Int32(id),
-                                       error.localizedDescription))))
+        removed?(
+            .failure(
+                Self.makeError(
+                    code: Self.errorCodeWriteFailed,
+                    message: NativeText.format(
+                        .bridgeWriteFailed, Int32(id),
+                        error.localizedDescription))))
     }
 
     private func expirePending(id: Int, generation: Int) {
@@ -1718,8 +1672,10 @@ public final class BridgeClient {
         let entry = pending[id]
         let removed = entry?.generation == generation ? pending.removeValue(forKey: id)?.take() : nil
         lock.unlock()
-        removed?(.failure(Self.makeError(
-            code: Self.errorCodeTimedOut, message: "bridge invoke timed out")))
+        removed?(
+            .failure(
+                Self.makeError(
+                    code: Self.errorCodeTimedOut, message: "bridge invoke timed out")))
     }
 
     /// 响应分发：锁内取走 pending 条目（id 所有权转移），锁外结算。
@@ -1831,7 +1787,7 @@ public final class BridgeClient {
                 let handle = sink
                 let sidecarSink = self.sidecarSink
                 lock.unlock()
-                try? handle.write(contentsOf: Data(entry.line.utf8))   // 阻塞只发生在汇聚线程
+                try? handle.write(contentsOf: Data(entry.line.utf8))  // 阻塞只发生在汇聚线程
                 if let sidecar = entry.sidecar { sidecarSink?(sidecar) }
             }
         }
@@ -1854,7 +1810,8 @@ public final class BridgeClient {
     /// sidecar stderr 行透传（D2：stderr = 唯一日志通道，原样输出）+ 入
     /// 有界环形（供启动失败报告读取同一份「死前证据」）。
     private func relaySidecarLogLine(_ line: String) {
-        let captured = line.count > Self.stderrLineCharLimit
+        let captured =
+            line.count > Self.stderrLineCharLimit
             ? String(line.prefix(Self.stderrLineCharLimit)) + "…"
             : line
         stderrLock.lock()
@@ -1885,7 +1842,8 @@ public final class BridgeClient {
 
     /// NSError 工厂（domain/文案统一）。
     private static func makeError(code: Int, message: String) -> NSError {
-        NSError(domain: Self.errorDomain, code: code,
-                userInfo: [NSLocalizedDescriptionKey: message])
+        NSError(
+            domain: Self.errorDomain, code: code,
+            userInfo: [NSLocalizedDescriptionKey: message])
     }
 }

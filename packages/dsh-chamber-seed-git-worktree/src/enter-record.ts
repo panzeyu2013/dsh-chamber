@@ -46,14 +46,8 @@ export interface EnteredWorktreeRecord {
  *   (the upstream schema requires a non-empty string when the field is present).
  * @returns the strict upstream payload.
  */
-export function enteredWorktreeRecord(
-  path: string,
-  repositoryRoot: string,
-  branch?: string,
-): EnteredWorktreeRecord {
-  return branch === undefined || branch === ''
-    ? { path, repositoryRoot }
-    : { path, branch, repositoryRoot }
+export function enteredWorktreeRecord(path: string, repositoryRoot: string, branch?: string): EnteredWorktreeRecord {
+  return branch === undefined || branch === '' ? { path, repositoryRoot } : { path, branch, repositoryRoot }
 }
 
 /** Maximum remembered (sessionId → last entered path) rows; the guard is per host process. */
@@ -69,11 +63,7 @@ export const ENTERED_PATH_MEMORY_LIMIT = 256
  * @param path - the canonical entered checkout path.
  * @returns true when the caller should append a NEW entered record.
  */
-export function rememberEnteredPath(
-  memory: Map<string, string>,
-  sessionId: string,
-  path: string,
-): boolean {
+export function rememberEnteredPath(memory: Map<string, string>, sessionId: string, path: string): boolean {
   if (memory.get(sessionId) === path) return false
   memory.set(sessionId, path)
   if (memory.size > ENTERED_PATH_MEMORY_LIMIT) {

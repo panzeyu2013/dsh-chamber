@@ -1,7 +1,19 @@
 /** Per-source heartbeat and failure checks share identity verification. Wake
  * waves stagger admission, and the manager bounds actual provider work. */
-import { type TransportInstanceSpec, type TransportProbeEndpoint, type TransportProvider, type TransportStatusProjection, type TransportVerifyResult } from './transport-provider.ts'
-import { classifyProbeFailure, reduceLinkHealth, type LinkHealthReduction, type LinkPolicy, type ProbeFailureClass } from './transport-health.ts'
+import {
+  type TransportInstanceSpec,
+  type TransportProbeEndpoint,
+  type TransportProvider,
+  type TransportStatusProjection,
+  type TransportVerifyResult,
+} from './transport-provider.ts'
+import {
+  classifyProbeFailure,
+  reduceLinkHealth,
+  type LinkHealthReduction,
+  type LinkPolicy,
+  type ProbeFailureClass,
+} from './transport-health.ts'
 import { describeError as describeTransportError } from './describe-error.ts'
 import type { InstanceState } from './transport-instance-state.ts'
 import { withProbeDeadline } from './transport-probe-deadline.ts'
@@ -15,22 +27,48 @@ export interface LinkLoopDeps {
   instances: Map<string, TransportInstanceSpec>
   linkPolicy: LinkPolicy
   linkHealth: {
-    applyLinkHealth: (id: string, state: InstanceState, event: Parameters<typeof reduceLinkHealth>[1]) => LinkHealthReduction
+    applyLinkHealth: (
+      id: string,
+      state: InstanceState,
+      event: Parameters<typeof reduceLinkHealth>[1],
+    ) => LinkHealthReduction
     clearDownGrace: (state: InstanceState) => void
     probeBudgetFor: (spec: TransportInstanceSpec, provider: TransportProvider) => number
-    readyProbeEndpoint: (spec: TransportInstanceSpec, provider: TransportProvider, state: InstanceState) => TransportProbeEndpoint | null
+    readyProbeEndpoint: (
+      spec: TransportInstanceSpec,
+      provider: TransportProvider,
+      state: InstanceState,
+    ) => TransportProbeEndpoint | null
   }
   bus: { listeners: (event: string) => Function[] }
   isDisposed: () => boolean
   isCurrentState: (id: string, state: InstanceState) => boolean
-  failTerminal: (id: string, state: InstanceState, failure: { message: string; requiresUserAction?: boolean; userActionKind?: InstanceState['userActionKind']; retryableTerminal?: boolean; hostArm?: InstanceState['hostArm'] }) => void
+  failTerminal: (
+    id: string,
+    state: InstanceState,
+    failure: {
+      message: string
+      requiresUserAction?: boolean
+      userActionKind?: InstanceState['userActionKind']
+      retryableTerminal?: boolean
+      hostArm?: InstanceState['hostArm']
+    },
+  ) => void
   scheduleReconnect: (id: string, state: InstanceState, reason: string) => void
   appendLogInternal: (state: InstanceState, level: 'info' | 'warn' | 'error', message: string) => void
   resolveProvider: (entry: { kind?: unknown; transport?: unknown }) => any
   doRandom: () => number
-  doVerify: (spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal) => Promise<TransportVerifyResult>
+  doVerify: (
+    spec: TransportInstanceSpec,
+    endpoint: TransportProbeEndpoint,
+    signal?: AbortSignal,
+  ) => Promise<TransportVerifyResult>
   /** The INJECTED verifier only (undefined = none): the skip gate below must stay live. */
-  verifyProbe?: (spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal) => Promise<TransportVerifyResult>
+  verifyProbe?: (
+    spec: TransportInstanceSpec,
+    endpoint: TransportProbeEndpoint,
+    signal?: AbortSignal,
+  ) => Promise<TransportVerifyResult>
   warn: (message: string) => void
   readyVerifyIntervalMs: number
   readyVerifyMinIntervalMs: number
@@ -45,12 +83,32 @@ const WAKE_STAGGER_MS = 120
 
 export function createLinkLoop(deps: LinkLoopDeps) {
   const {
-    states, instances, linkPolicy, linkHealth, bus, isDisposed, isCurrentState, failTerminal,
-    scheduleReconnect, appendLogInternal, resolveProvider, doRandom, doVerify, verifyProbe, warn,
-    readyVerifyIntervalMs, readyVerifyMinIntervalMs, status, linkBusy, explicitReadyVerifyInterval,
+    states,
+    instances,
+    linkPolicy,
+    linkHealth,
+    bus,
+    isDisposed,
+    isCurrentState,
+    failTerminal,
+    scheduleReconnect,
+    appendLogInternal,
+    resolveProvider,
+    doRandom,
+    doVerify,
+    verifyProbe,
+    warn,
+    readyVerifyIntervalMs,
+    readyVerifyMinIntervalMs,
+    status,
+    linkBusy,
+    explicitReadyVerifyInterval,
   } = deps
   const { applyLinkHealth, clearDownGrace, probeBudgetFor, readyProbeEndpoint } = linkHealth
-  const reverifyTimers = new Map<string, { state: InstanceState; epoch: number; timer: ReturnType<typeof setTimeout> }>()
+  const reverifyTimers = new Map<
+    string,
+    { state: InstanceState; epoch: number; timer: ReturnType<typeof setTimeout> }
+  >()
   /** Keep phase ready (and in-flight work alive) for a bounded grace after down.
    *  EVERY down edge restarts the window (a link that recovered to `suspect` and
    *  fell back to down got its first window cut short otherwise). New requests and
@@ -106,20 +164,21 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     // The healthy cadence arrives either implicit (undefined) or as the reducer's
     // stable value; both keep the jitter. Failure-driven cadences never get it.
     const healthyCadence = delayMs === undefined || delayMs === linkPolicy.healthyProbeIntervalMs
-    const effectiveDelay = delayMs ?? (state.link.health === 'healthy'
-      ? heartbeatCadence(state)
-      : linkPolicy.suspectProbeIntervalMs)
+    const effectiveDelay =
+      delayMs ?? (state.link.health === 'healthy' ? heartbeatCadence(state) : linkPolicy.suspectProbeIntervalMs)
     // Jitter belongs to the HEALTHY heartbeat only (spread N instances across the
     // minute). The failure-driven cadences are already the anti-storm mechanism;
     // jittering a 2s/10s re-probe would only blur the table's values.
-    const jitter = healthyCadence && effectiveDelay >= 10_000
-      ? Math.floor((doRandom() - 0.5) * effectiveDelay * 0.2)
-      : 0
-    const timer = setTimeout(() => {
-      if (state.readyProbeTimer !== timer) return
-      state.readyProbeTimer = null
-      void requestVerify(id, state, 'periodic')
-    }, Math.max(1, effectiveDelay + jitter))
+    const jitter =
+      healthyCadence && effectiveDelay >= 10_000 ? Math.floor((doRandom() - 0.5) * effectiveDelay * 0.2) : 0
+    const timer = setTimeout(
+      () => {
+        if (state.readyProbeTimer !== timer) return
+        state.readyProbeTimer = null
+        void requestVerify(id, state, 'periodic')
+      },
+      Math.max(1, effectiveDelay + jitter),
+    )
     timer.unref?.()
     state.readyProbeTimer = timer
   }
@@ -145,24 +204,35 @@ export function createLinkLoop(deps: LinkLoopDeps) {
   const requests = new ReadyProbeRequests()
   function requestVerify(id: string, state: InstanceState, reason: VerifyReason): Promise<void> {
     if (isDisposed() || !isCurrentState(id, state) || state.phase !== 'ready') return Promise.resolve()
-    return requests.request(id, state, reason, readyVerifyMinIntervalMs, deps.admission,
+    return requests.request(
+      id,
+      state,
+      reason,
+      readyVerifyMinIntervalMs,
+      deps.admission,
       (source, publish) => verifyReadyTransport(id, state, source, publish),
       at => {
         if (at <= (state.recoveryVerifiedAt ?? 0)) return
         state.recoveryVerifiedAt = at
         deps.emitStatus(id, state)
-      })
+      },
+    )
   }
 
   async function verifyReadyTransport(
-    id: string, state: InstanceState, source: VerifyReason, publish: () => boolean,
+    id: string,
+    state: InstanceState,
+    source: VerifyReason,
+    publish: () => boolean,
   ): Promise<void> {
     if (isDisposed() || !isCurrentState(id, state) || state.phase !== 'ready') return
     // ONLY user reverifies are quiet-windowed. Resume/online must be able to force
     // the first probe after a network change; otherwise a ready-but-half-open
     // tunnel waits for the next heartbeat tick.
-    if (source === 'user' && state.lastVerifyAt !== 0
-      && Date.now() - state.lastVerifyAt < readyVerifyMinIntervalMs) { armReadyVerify(id, state); return }
+    if (source === 'user' && state.lastVerifyAt !== 0 && Date.now() - state.lastVerifyAt < readyVerifyMinIntervalMs) {
+      armReadyVerify(id, state)
+      return
+    }
     const spec = instances.get(id)
     if (spec === undefined) return
     const providerForSpec = resolveProvider(spec)
@@ -187,7 +257,9 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     state.probeAbort = probeAbort
     let verification: TransportVerifyResult
     try {
-      verification = await withProbeDeadline(doVerify(spec, endpoint, probeAbort.signal), probeBudgetMs, () => { probeAbort.abort() })
+      verification = await withProbeDeadline(doVerify(spec, endpoint, probeAbort.signal), probeBudgetMs, () => {
+        probeAbort.abort()
+      })
     } catch (verifyError) {
       // A throwing verifier is a transient NETWORK failure, never a crash.
       warn(`transport-manager: ready-state endpoint verification threw: ${describeTransportError(verifyError)}`)
@@ -212,7 +284,8 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       applyLinkHealth(id, state, { kind: 'probe-ok', at: completedAt })
       // A parked WebView also needs a fresh proof when the sidecar never went down.
       // The health reducer already published a changed health/reason.
-      if (forced && before.health === state.link.health && before.reason === state.link.reason) deps.emitStatus(id, state)
+      if (forced && before.health === state.link.health && before.reason === state.link.reason)
+        deps.emitStatus(id, state)
       clearDownGrace(state)
       rescheduleVerify(id, state)
       // A successful probe is the only moment a session may have rotated inside
@@ -244,15 +317,23 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       // repair surface is a Gateway deployment. Version/non-dsh stays 'endpoint', and a
       // gateway target's 401/403 stays 'endpoint' (its UI hint is selected by spec.kind).
       const userActionKind = spec.kind === 'dsh' && failureClass === 'auth' ? 'instance-auth' : 'endpoint'
-      failTerminal(id, state, { message: reason, userActionKind, retryableTerminal: verification.terminalRetryable === true, hostArm: verification.hostArm ?? null })
+      failTerminal(id, state, {
+        message: reason,
+        userActionKind,
+        retryableTerminal: verification.terminalRetryable === true,
+        hostArm: verification.hostArm ?? null,
+      })
       return
     }
     // Our own bulk upload owns the tunnel's single TCP: a probe timeout inside
     // that window proves congestion, not link death. Re-probe without counting,
     // so a 20MB@2Mbps upload cannot fast-fail and tear down its own transport.
     if (failureClass === 'network' && linkBusy?.(id) === true) {
-      appendLogInternal(state, 'info',
-        `probe failed while a bulk upload owns the link; not counted as link loss (${reason})`)
+      appendLogInternal(
+        state,
+        'info',
+        `probe failed while a bulk upload owns the link; not counted as link loss (${reason})`,
+      )
       rescheduleVerify(id, state, linkPolicy.suspectProbeIntervalMs)
       return
     }
@@ -299,7 +380,8 @@ export function createLinkLoop(deps: LinkLoopDeps) {
         clearTimeout(pending?.timer)
         const timer = setTimeout(() => {
           reverifyTimers.delete(id)
-          if (!isDisposed() && isCurrentState(id, state) && state.tunnelEpoch === epoch) void requestVerify(id, state, source)
+          if (!isDisposed() && isCurrentState(id, state) && state.tunnelEpoch === epoch)
+            void requestVerify(id, state, source)
         }, delay)
         timer.unref?.()
         reverifyTimers.set(id, { state, epoch, timer })
@@ -371,7 +453,9 @@ export function createLinkLoop(deps: LinkLoopDeps) {
   /** Re-probe every READY remote after an OS/network wake. Suspect/down included;
    *  a healthy link is also probed so a ready-but-half-open tunnel cannot wait
    *  for the next heartbeat tick. Error/degraded instances are handled by connect(). */
-  function reverifyAll(): void { scheduleWave(instances.keys(), 'resume') }
+  function reverifyAll(): void {
+    scheduleWave(instances.keys(), 'resume')
+  }
 
   function cancelReverify(): void {
     for (const { timer } of reverifyTimers.values()) clearTimeout(timer)
@@ -379,8 +463,16 @@ export function createLinkLoop(deps: LinkLoopDeps) {
   }
 
   return {
-    armDownGrace, heartbeatCadence, armReadyVerify, flushOnlineWave, cancelOnlineWave,
+    armDownGrace,
+    heartbeatCadence,
+    armReadyVerify,
+    flushOnlineWave,
+    cancelOnlineWave,
     verifyForeground: (id: string, state: InstanceState) => requestVerify(id, state, 'foreground'),
-    notifyLinkFailure, reverify, reverifyAll, cancelReverify, lastFailureProbeAt,
+    notifyLinkFailure,
+    reverify,
+    reverifyAll,
+    cancelReverify,
+    lastFailureProbeAt,
   }
 }

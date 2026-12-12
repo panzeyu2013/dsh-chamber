@@ -87,8 +87,10 @@ final class PagePushDelivery: @unchecked Sendable {
     }
 
     @MainActor
-    private func offer(_ script: PagePushScript, ticket: HiddenPageStatePushes.Delivery,
-                       id: UInt64, owner: UInt64) {
+    private func offer(
+        _ script: PagePushScript, ticket: HiddenPageStatePushes.Delivery,
+        id: UInt64, owner: UInt64
+    ) {
         guard revision == owner else {
             // Hide/reveal outran preparation. The prefix is still in the
             // inbox and belongs to the current phase's folding policy.

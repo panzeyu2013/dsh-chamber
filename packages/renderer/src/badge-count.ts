@@ -47,11 +47,14 @@
  * module so this module keeps zero imports and stays runnable anywhere.
  */
 export interface BadgeSuppressionFacts {
-  sessions?: Record<string, {
-    completed?: boolean
-    /** 行尾是否呈现完成点（`sessionRowState(...).completedVisible` 的预计算结果）。 */
-    presented?: boolean
-  }>
+  sessions?: Record<
+    string,
+    {
+      completed?: boolean
+      /** 行尾是否呈现完成点（`sessionRowState(...).completedVisible` 的预计算结果）。 */
+      presented?: boolean
+    }
+  >
 }
 
 /**
@@ -77,19 +80,13 @@ export function projectBadgeCount(
   archivedSessions?: Record<string, ReadonlySet<string>>,
 ): number {
   if (correctionArms === undefined && runtimeFacts === undefined) return 0
-  const sources = new Set<string>([
-    ...Object.keys(correctionArms ?? {}),
-    ...Object.keys(runtimeFacts ?? {}),
-  ])
+  const sources = new Set<string>([...Object.keys(correctionArms ?? {}), ...Object.keys(runtimeFacts ?? {})])
   let count = 0
   for (const sourceId of sources) {
     const ledger = correctionArms?.[sourceId]
     const facts = runtimeFacts?.[sourceId]
     const archived = archivedSessions?.[sourceId]
-    const sessions = new Set<string>([
-      ...Object.keys(ledger ?? {}),
-      ...Object.keys(facts?.sessions ?? {}),
-    ])
+    const sessions = new Set<string>([...Object.keys(ledger ?? {}), ...Object.keys(facts?.sessions ?? {})])
     for (const sessionId of sessions) {
       // 归档行在任何窗口内呈现面上都不呈现「完成未读」（状态槽留空 / 待办排除 /
       // 不可打开）——计入 Dock 只会留下无法通过查看清掉、也没有可见对应物的数字。
@@ -133,9 +130,7 @@ export interface BadgeRunningSource {
   workspaces?: readonly { sessions?: readonly { id: string; running?: boolean }[] }[]
 }
 
-export function projectRunningSessionIds(
-  servers: readonly BadgeRunningSource[],
-): Record<string, ReadonlySet<string>> {
+export function projectRunningSessionIds(servers: readonly BadgeRunningSource[]): Record<string, ReadonlySet<string>> {
   const record: Record<string, ReadonlySet<string>> = {}
   for (const server of servers) {
     const ids = new Set<string>()

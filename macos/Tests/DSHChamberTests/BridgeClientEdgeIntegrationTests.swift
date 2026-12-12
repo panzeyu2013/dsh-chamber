@@ -46,6 +46,7 @@
 //
 import Foundation
 import XCTest
+
 @testable import DSHChamber
 
 final class BridgeClientEdgeIntegrationTests: XCTestCase {
@@ -77,14 +78,16 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         // 校验存在性：`DSH_CHAMBER_SHELL_NODE_BIN=node`（字面名而非路径）不得直接
         // spawn——否则 11 例失败而非跳过。
         if let configured = env["DSH_CHAMBER_SHELL_NODE_BIN"],
-           !configured.isEmpty,
-           FileManager.default.isExecutableFile(atPath: configured) {
+            !configured.isEmpty,
+            FileManager.default.isExecutableFile(atPath: configured)
+        {
             nodePath = configured
         } else if FileManager.default.fileExists(atPath: Self.defaultNodePath) {
             nodePath = Self.defaultNodePath
         } else {
-            throw XCTSkip("未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 \(Self.defaultNodePath) 不存在；"
-                          + "请设置 DSH_CHAMBER_SHELL_NODE_BIN 指向本机 node（如 /usr/local/bin/node）或安装 dsh-chamber-electron.app")
+            throw XCTSkip(
+                "未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 \(Self.defaultNodePath) 不存在；"
+                    + "请设置 DSH_CHAMBER_SHELL_NODE_BIN 指向本机 node（如 /usr/local/bin/node）或安装 dsh-chamber-electron.app")
         }
 
         let sidecarPath: String
@@ -93,8 +96,9 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         } else if let found = Self.findSidecarUpwards() {
             sidecarPath = found
         } else {
-            throw XCTSkip("未找到 sidecar：DSH_CHAMBER_SHELL_SIDECAR 未设置且自 cwd（\(FileManager.default.currentDirectoryPath)）"
-                          + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
+            throw XCTSkip(
+                "未找到 sidecar：DSH_CHAMBER_SHELL_SIDECAR 未设置且自 cwd（\(FileManager.default.currentDirectoryPath)）"
+                    + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
         }
 
         // Electron 二进制当 Node 用（本文件 = 真入口用例；AppDelegate.swift:45-52 同规）：basename
@@ -137,8 +141,10 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
 
     /// sidecar 使用独立数据目录和系统分配的端口。
     /// 每例独立 new BridgeClient；stop 由用例 defer（或显式调用）。
-    private func makeBridge(userDataDir: String, defaultEdgeResponder: Bool = true,
-                            offlineRuntimeRegistry: Bool = false) throws -> BridgeClient {
+    private func makeBridge(
+        userDataDir: String, defaultEdgeResponder: Bool = true,
+        offlineRuntimeRegistry: Bool = false
+    ) throws -> BridgeClient {
         let launcher = try makeLauncher()
         var arguments: [String] = []
         var environment = launcher.environment
@@ -147,34 +153,36 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
             // all other requests retain the real implementation.
             let fixture = URL(fileURLWithPath: userDataDir).appendingPathComponent("runtime-metadata-fixture.mjs")
             let source = #"""
-            import { writeFileSync } from 'node:fs';
-            const realFetch = globalThis.fetch;
-            globalThis.fetch = (input, options) => {
-              const url = new URL(typeof input === 'string' ? input : input.url ?? input.href);
-              if (url.origin !== 'https://registry.npmjs.org' || url.pathname !== '/@deepseek-ai/dsh') {
-                return realFetch(input, options);
-              }
-              writeFileSync(process.env.DSH_TEST_REGISTRY_MARKER, 'requested');
-              const version = '99.0.0';
-              const integrity = 'sha512-' + Buffer.alloc(64).toString('base64');
-              return Promise.resolve(new Response(JSON.stringify({
-                'dist-tags': { latest: version },
-                versions: { [version]: { dist: {
-                  tarball: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-99.0.0.tgz', integrity,
-                } } },
-              }), { status: 200, headers: { 'content-type': 'application/json' } }));
-            };
-            """#
+                import { writeFileSync } from 'node:fs';
+                const realFetch = globalThis.fetch;
+                globalThis.fetch = (input, options) => {
+                  const url = new URL(typeof input === 'string' ? input : input.url ?? input.href);
+                  if (url.origin !== 'https://registry.npmjs.org' || url.pathname !== '/@deepseek-ai/dsh') {
+                    return realFetch(input, options);
+                  }
+                  writeFileSync(process.env.DSH_TEST_REGISTRY_MARKER, 'requested');
+                  const version = '99.0.0';
+                  const integrity = 'sha512-' + Buffer.alloc(64).toString('base64');
+                  return Promise.resolve(new Response(JSON.stringify({
+                    'dist-tags': { latest: version },
+                    versions: { [version]: { dist: {
+                      tarball: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-99.0.0.tgz', integrity,
+                    } } },
+                  }), { status: 200, headers: { 'content-type': 'application/json' } }));
+                };
+                """#
             try source.write(to: fixture, atomically: true, encoding: .utf8)
             arguments += ["--import", fixture.path]
-            environment["DSH_TEST_REGISTRY_MARKER"] = URL(fileURLWithPath: userDataDir)
+            environment["DSH_TEST_REGISTRY_MARKER"] =
+                URL(fileURLWithPath: userDataDir)
                 .appendingPathComponent("runtime-registry-requested").path
         }
         arguments += [launcher.sidecarPath, "--user-data-dir", userDataDir, "--port", "0"]
-        return BridgeClient(nodePath: launcher.nodePath,
-                            arguments: arguments,
-                            environment: environment,
-                            defaultEdgeResponder: defaultEdgeResponder)
+        return BridgeClient(
+            nodePath: launcher.nodePath,
+            arguments: arguments,
+            environment: environment,
+            defaultEdgeResponder: defaultEdgeResponder)
     }
 
     // MARK: - invoke 通道清单（生成物单源）
@@ -252,22 +260,24 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
     /// stop() 作废未决请求（code 4），invoke 子任务因此必然结束，任务组退出
     /// 不会因悬挂续体卡死。ok=false 业务拒绝 → .loudError；进程退出/桥失活
     /// 的 code 4（与超时竞速中 stop 作废同源）与超时本身都归 .timedOut。
-    private func invokeWithTimeout(_ bridge: BridgeClient,
-                                   method: String,
-                                   payload: AnyCodable?,
-                                   timeout: TimeInterval = BridgeClientEdgeIntegrationTests.invokeTimeout) async -> InvokeOutcome {
+    private func invokeWithTimeout(
+        _ bridge: BridgeClient,
+        method: String,
+        payload: AnyCodable?,
+        timeout: TimeInterval = BridgeClientEdgeIntegrationTests.invokeTimeout
+    ) async -> InvokeOutcome {
         await withThrowingTaskGroup(of: AnyCodable.self) { group in
             group.addTask {
                 try await bridge.invoke(method: method, payload: payload)
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(timeout))
-                bridge.stop()   // 竞速失败方：收尸并作废未决请求，防悬挂
+                bridge.stop()  // 竞速失败方：收尸并作废未决请求，防悬挂
                 throw TimeoutError(method: method, timeout: timeout)
             }
             do {
-                let winner = try await group.next() ?? .null   // 组内恒有两子任务，非空
-                group.cancelAll()   // 赢家已出，取消对家（sleep 可取消，立即退出）
+                let winner = try await group.next() ?? .null  // 组内恒有两子任务，非空
+                group.cancelAll()  // 赢家已出，取消对家（sleep 可取消，立即退出）
                 return .ok(winner)
             } catch let error as TimeoutError {
                 group.cancelAll()
@@ -276,7 +286,8 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
                 group.cancelAll()
                 let nsError = error as NSError
                 if nsError.domain == BridgeClient.errorDomain,
-                   nsError.code == BridgeClient.errorCodePendingDropped {
+                    nsError.code == BridgeClient.errorCodePendingDropped
+                {
                     // 超时任务已 stop() 作废本请求（或 sidecar 自然退出）——
                     // 与「超时未应答」同一语义。
                     return .timedOut(message: nsError.localizedDescription)
@@ -297,9 +308,11 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
 
     /// 事件等待：XCTWaiter 显式超时（挂死不得拖住 CI）。
     @discardableResult
-    private func waitForCompletion(of expectation: XCTestExpectation,
-                                   what: String,
-                                   timeout: TimeInterval = BridgeClientEdgeIntegrationTests.eventTimeout) -> Bool {
+    private func waitForCompletion(
+        of expectation: XCTestExpectation,
+        what: String,
+        timeout: TimeInterval = BridgeClientEdgeIntegrationTests.eventTimeout
+    ) -> Bool {
         let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
         if result != .completed {
             XCTFail("超时（\(Int(timeout))s）未等到：\(what)")
@@ -343,9 +356,11 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
 
     /// 挂 onReady 预置回调（先于 start——ready 在 sidecar 起动后 <1s 就到）→
     /// start → 等 ready（≤30s）→ 断言 port/shellVersion 后返回载荷。
-    private func startBridgeAndWaitReady(_ bridge: BridgeClient,
-                                         file: StaticString = #filePath,
-                                         line: UInt = #line) throws -> (port: Int, shellVersion: String) {
+    private func startBridgeAndWaitReady(
+        _ bridge: BridgeClient,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> (port: Int, shellVersion: String) {
         let ready = expectation(description: "sidecar ready notify")
         let facts = SyncBox<(Int, String)>()
         // 回调只能兑现一次：XCTest 默认 assertForOverFulfill，二次兑现会抛未捕获异常
@@ -403,16 +418,19 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         case unexpectedFailure(String)
     }
 
-    private func runSmokeLoop(_ bridge: BridgeClient, channels: [String],
-                              runtimeReady: XCTestExpectation, registryMarker: URL) async -> SmokeReport {
+    private func runSmokeLoop(
+        _ bridge: BridgeClient, channels: [String],
+        runtimeReady: XCTestExpectation, registryMarker: URL
+    ) async -> SmokeReport {
         var report = SmokeReport(total: channels.count)
         for (index, channel) in channels.enumerated() {
             if channel == "dsh-chamber:runtime-check" {
                 await fulfillment(of: [runtimeReady], timeout: Self.readyTimeout)
             }
-            var outcome = await invokeWithTimeout(bridge, method: channel,
-                                                  payload: Self.payload(for: channel),
-                                                  timeout: Self.invokeTimeout(for: channel))
+            var outcome = await invokeWithTimeout(
+                bridge, method: channel,
+                payload: Self.payload(for: channel),
+                timeout: Self.invokeTimeout(for: channel))
             if channel == "dsh-chamber:runtime-check" {
                 // A projected ready state precedes writer-lease release. Retry only
                 // when the real IPC returned without reaching the metadata seam.
@@ -420,15 +438,16 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
                 var delayMs = 5
                 while !FileManager.default.fileExists(atPath: registryMarker.path) && Date() < deadline {
                     guard case .ok(.object(let state)) = outcome,
-                          state["runtimeBlocked"] != .bool(true),
-                          state["managementSupported"] != .bool(false),
-                          case .string(let phase)? = state["phase"],
-                          ["idle", "available", "applied", "rollback", "failed", "error"].contains(phase)
+                        state["runtimeBlocked"] != .bool(true),
+                        state["managementSupported"] != .bool(false),
+                        case .string(let phase)? = state["phase"],
+                        ["idle", "available", "applied", "rollback", "failed", "error"].contains(phase)
                     else { break }
                     try? await Task.sleep(for: .milliseconds(delayMs))
                     delayMs = min(delayMs * 2, 100)
-                    outcome = await invokeWithTimeout(bridge, method: channel, payload: nil,
-                                                      timeout: Self.invokeTimeout(for: channel))
+                    outcome = await invokeWithTimeout(
+                        bridge, method: channel, payload: nil,
+                        timeout: Self.invokeTimeout(for: channel))
                 }
             }
             switch outcome {
@@ -441,7 +460,8 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
                 let message = error.localizedDescription
                 report.byChannel[channel] = message
                 if error.domain != BridgeClient.errorDomain
-                    || error.code != BridgeClient.errorCodeInvocationFailed {
+                    || error.code != BridgeClient.errorCodeInvocationFailed
+                {
                     report.anomalies.append("\(channel)：非业务拒绝错误 \(error.domain):\(error.code)（\(message)）")
                 } else if message.isEmpty {
                     report.anomalies.append("\(channel)：ok=false 但错误文案为空")
@@ -459,15 +479,18 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
     /// 判定（一个对每个调用都回泛化错误的通道会照样全绿）。本助手按命名空间
     /// 对代表通道断言具体 wire 形状——形状集与
     /// sidecar-stdio.test.ts 逐条对应；形状漂移即失败。
-    private func assertRepresentativeShapes(_ bridge: BridgeClient,
-                                            report: SmokeReport,
-                                            file: StaticString = #filePath,
-                                            line: UInt = #line) async {
+    private func assertRepresentativeShapes(
+        _ bridge: BridgeClient,
+        report: SmokeReport,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
         /// ok 结果必须是对象（失败即 XCTFail 并返回 nil）。
         func object(_ channel: String) -> [String: AnyCodable]? {
             guard let value = report.results[channel] else {
-                XCTFail("\(channel) 未返回 ok（实际：\(report.byChannel[channel] ?? "<未执行>")）",
-                        file: file, line: line)
+                XCTFail(
+                    "\(channel) 未返回 ok（实际：\(report.byChannel[channel] ?? "<未执行>")）",
+                    file: file, line: line)
                 return nil
             }
             guard case .object(let fields) = value else {
@@ -479,8 +502,9 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         /// 键必须是非空字符串（返回解析值，便于追加前缀断言）。
         func string(_ value: AnyCodable?, _ channel: String, _ key: String) -> String? {
             guard case .string(let text)? = value, !text.isEmpty else {
-                XCTFail("\(channel) 的 \(key) 应为非空字符串，实际：\(String(describing: value))",
-                        file: file, line: line)
+                XCTFail(
+                    "\(channel) 的 \(key) 应为非空字符串，实际：\(String(describing: value))",
+                    file: file, line: line)
                 return nil
             }
             return text
@@ -497,22 +521,26 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         // —— dsh-chamber:info ——
         if let info = object("dsh-chamber:info") {
             if let url = string(info["controlPlaneUrl"], "dsh-chamber:info", "controlPlaneUrl") {
-                XCTAssertTrue(url.hasPrefix("http"),
-                              "controlPlaneUrl 应指向控制面 origin：\(url)", file: file, line: line)
+                XCTAssertTrue(
+                    url.hasPrefix("http"),
+                    "controlPlaneUrl 应指向控制面 origin：\(url)", file: file, line: line)
             }
-            XCTAssertEqual(string(info["platform"], "dsh-chamber:info", "platform"), "darwin",
-                           "平台串应为 darwin（W-13①）", file: file, line: line)
+            XCTAssertEqual(
+                string(info["platform"], "dsh-chamber:info", "platform"), "darwin",
+                "平台串应为 darwin（W-13①）", file: file, line: line)
             _ = string(info["version"], "dsh-chamber:info", "version")
         }
 
         // —— dsh-chamber:settings-get / runtime-state / update-state ——
         if let settings = object("dsh-chamber:settings-get") {
-            XCTAssertTrue(isObject(settings["settings"]),
-                          "settings-get 应返回 {settings,supported}，settings 实际："
-                          + "\(String(describing: settings["settings"]))", file: file, line: line)
-            XCTAssertTrue(isObject(settings["supported"]),
-                          "settings-get.supported 应为对象，实际："
-                          + "\(String(describing: settings["supported"]))", file: file, line: line)
+            XCTAssertTrue(
+                isObject(settings["settings"]),
+                "settings-get 应返回 {settings,supported}，settings 实际："
+                    + "\(String(describing: settings["settings"]))", file: file, line: line)
+            XCTAssertTrue(
+                isObject(settings["supported"]),
+                "settings-get.supported 应为对象，实际："
+                    + "\(String(describing: settings["supported"]))", file: file, line: line)
         }
         if let runtime = object("dsh-chamber:runtime-state") {
             _ = string(runtime["phase"], "dsh-chamber:runtime-state", "phase")
@@ -520,36 +548,43 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         if let update = object("dsh-chamber:update-state") {
             _ = string(update["phase"], "dsh-chamber:update-state", "phase")
             _ = string(update["channel"], "dsh-chamber:update-state", "channel")
-            XCTAssertEqual(update["downloadPercent"], .null,
-                           "update-state.downloadPercent 无下载腿时恒 null（W-13③）",
-                           file: file, line: line)
+            XCTAssertEqual(
+                update["downloadPercent"], .null,
+                "update-state.downloadPercent 无下载腿时恒 null（W-13③）",
+                file: file, line: line)
         }
         if let openIn = object("dsh-chamber:open-in-apps") {
-            XCTAssertTrue(isArray(openIn["apps"]),
-                          "open-in-apps 应为 {apps:[…]}，实际："
-                          + "\(String(describing: openIn["apps"]))", file: file, line: line)
+            XCTAssertTrue(
+                isArray(openIn["apps"]),
+                "open-in-apps 应为 {apps:[…]}，实际："
+                    + "\(String(describing: openIn["apps"]))", file: file, line: line)
         }
 
         // —— desktop_ssh_* 命名空间 ——
         if case .array(let instances)? = report.results["desktop_ssh_instances_get"] {
-            XCTAssertTrue(instances.isEmpty, "空 userData 下 instances_get 应为空数组（W-13③）",
-                          file: file, line: line)
+            XCTAssertTrue(
+                instances.isEmpty, "空 userData 下 instances_get 应为空数组（W-13③）",
+                file: file, line: line)
         } else {
-            XCTFail("desktop_ssh_instances_get 应返回数组，实际："
+            XCTFail(
+                "desktop_ssh_instances_get 应返回数组，实际："
                     + "\(String(describing: report.results["desktop_ssh_instances_get"]))",
-                    file: file, line: line)
+                file: file, line: line)
         }
         if let config = object("desktop_ssh_config_list") {
-            XCTAssertTrue(isArray(config["hosts"]),
-                          "desktop_ssh_config_list 应返回 {hosts:[…]}（W-13③），实际："
-                          + "\(String(describing: config["hosts"]))", file: file, line: line)
+            XCTAssertTrue(
+                isArray(config["hosts"]),
+                "desktop_ssh_config_list 应返回 {hosts:[…]}（W-13③），实际："
+                    + "\(String(describing: config["hosts"]))", file: file, line: line)
         }
         if let status = report.results["desktop_ssh_status"] {
-            XCTAssertEqual(status, .null,
-                           "已加载契约 {id} 下未知实例 status 应为 null 投影（诚实缺席）",
-                           file: file, line: line)
+            XCTAssertEqual(
+                status, .null,
+                "已加载契约 {id} 下未知实例 status 应为 null 投影（诚实缺席）",
+                file: file, line: line)
         } else {
-            XCTFail("desktop_ssh_status 应成功应答，实际："
+            XCTFail(
+                "desktop_ssh_status 应成功应答，实际："
                     + "\(report.byChannel["desktop_ssh_status"] ?? "<未执行>")", file: file, line: line)
         }
         // 缺载荷必须 loud：类型错误也必须经 ok=false 业务拒绝
@@ -559,24 +594,28 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         case .loudError(let error):
             XCTAssertEqual(error.domain, BridgeClient.errorDomain, file: file, line: line)
             XCTAssertEqual(error.code, BridgeClient.errorCodeInvocationFailed, file: file, line: line)
-            XCTAssertFalse(error.localizedDescription.isEmpty, "缺载荷拒绝必须带文案",
-                           file: file, line: line)
+            XCTAssertFalse(
+                error.localizedDescription.isEmpty, "缺载荷拒绝必须带文案",
+                file: file, line: line)
         default:
-            XCTFail("desktop_ssh_status 缺载荷必须 loud 拒绝，实际：\(missingPayload.summary)",
-                    file: file, line: line)
+            XCTFail(
+                "desktop_ssh_status 缺载荷必须 loud 拒绝，实际：\(missingPayload.summary)",
+                file: file, line: line)
         }
         // connect 代表 loud 侧：空 registry 的确定业务错误（非泛化错误）。
-        XCTAssertEqual(report.byChannel["desktop_ssh_connect"], "ssh instance not found",
-                       "desktop_ssh_connect 空 registry 应回 ssh instance not found",
-                       file: file, line: line)
+        XCTAssertEqual(
+            report.byChannel["desktop_ssh_connect"], "ssh instance not found",
+            "desktop_ssh_connect 空 registry 应回 ssh instance not found",
+            file: file, line: line)
 
         // —— desktop_gateway_* 命名空间 ——
         if let token = object("desktop_gateway_set_token") {
             _ = string(token["error"], "desktop_gateway_set_token", "error")
         }
         if let sync = object("desktop_gateway_plugin_sync") {
-            XCTAssertEqual(sync["ok"], .bool(false), "无效实例同步应回 ok:false",
-                           file: file, line: line)
+            XCTAssertEqual(
+                sync["ok"], .bool(false), "无效实例同步应回 ok:false",
+                file: file, line: line)
             _ = string(sync["error"], "desktop_gateway_plugin_sync", "error")
         }
 
@@ -585,7 +624,8 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
             if case .bool? = plugins["ok"] {
                 // 形状合格：manifest 可读与否都经 {ok,manifest|error} 投影。
             } else {
-                XCTFail("desktop_local_plugin_list 结果应含 ok 布尔键（W-13③），ok 实际："
+                XCTFail(
+                    "desktop_local_plugin_list 结果应含 ok 布尔键（W-13③），ok 实际："
                         + "\(String(describing: plugins["ok"]))", file: file, line: line)
             }
         }
@@ -613,15 +653,17 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         bridge.onNotify = { event, payload in
             notifyRecorder.record(event)
             guard event == "rendererPush", case .object(let fields)? = payload,
-                  fields["channel"] == .string("dsh-chamber:runtime-state-changed"),
-                  case .object(let state)? = fields["payload"], terminal.value == nil else { return }
+                fields["channel"] == .string("dsh-chamber:runtime-state-changed"),
+                case .object(let state)? = fields["payload"], terminal.value == nil
+            else { return }
             if state["runtimeBlocked"] == .bool(false) {
                 terminal.set(.available)
             } else if state["runtimeBlocked"] == .bool(true), state["phase"] == .string("failed"),
-                      state["bundled"] == .null, state["active"] == .null,
-                      state["source"] == .string("bundled"),
-                      case .string(let reason)? = state["runtimeBlockedReason"],
-                      reason == "无法确认内建 dsh 运行时版本", state["error"] == .string(reason) {
+                state["bundled"] == .null, state["active"] == .null,
+                state["source"] == .string("bundled"),
+                case .string(let reason)? = state["runtimeBlockedReason"],
+                reason == "无法确认内建 dsh 运行时版本", state["error"] == .string(reason)
+            {
                 terminal.set(.missingBuiltin(reason))
             } else if state["runtimeBlocked"] == .bool(true), state["phase"] == .string("failed") {
                 terminal.set(.unexpectedFailure(String(describing: state)))
@@ -641,9 +683,11 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         XCTAssertFalse(channels.isEmpty, "BridgeManifest.invokeChannels 不得为空")
         XCTAssertEqual(Set(channels).count, channels.count, "清单不得含重复通道")
 
-        let report = await runSmokeLoop(bridge, channels: channels, runtimeReady: runtimeReady, registryMarker: registryMarker)
+        let report = await runSmokeLoop(
+            bridge, channels: channels, runtimeReady: runtimeReady, registryMarker: registryMarker)
         if let timedOut = report.timedOut {
-            XCTFail("\(channels.count) 通道冒烟存在挂起：第 \(timedOut.index + 1)/\(channels.count)「\(timedOut.channel)」\(Int(Self.invokeTimeout(for: timedOut.channel)))s 未应答"
+            XCTFail(
+                "\(channels.count) 通道冒烟存在挂起：第 \(timedOut.index + 1)/\(channels.count)「\(timedOut.channel)」\(Int(Self.invokeTimeout(for: timedOut.channel)))s 未应答"
                     + "（\(report.byChannel[timedOut.channel] ?? "")）；循环已中止，"
                     + "余下 \(channels.count - timedOut.index - 1) 通道未跑；\(report.summary)")
             return
@@ -652,15 +696,17 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         XCTAssertEqual(report.anomalies, [], "\(report.summary)；异常：\(report.anomalies)")
         switch terminal.value {
         case .available:
-            XCTAssertTrue(FileManager.default.fileExists(atPath: registryMarker.path),
-                          "runtime-check must request the controlled registry metadata")
+            XCTAssertTrue(
+                FileManager.default.fileExists(atPath: registryMarker.path),
+                "runtime-check must request the controlled registry metadata")
             if case .object(let state)? = report.results["dsh-chamber:runtime-check"] {
                 XCTAssertEqual(state["latest"], .string("99.0.0"), "runtime-check must return the controlled metadata")
             } else {
                 XCTFail("runtime-check must return the runtime state")
             }
-            XCTAssertNotNil(report.results["dsh-chamber:runtime-restart"],
-                            "runtime-restart must complete rather than be refused as busy")
+            XCTAssertNotNil(
+                report.results["dsh-chamber:runtime-restart"],
+                "runtime-restart must complete rather than be refused as busy")
         case .missingBuiltin(let reason):
             guard case .object(let state)? = report.results["dsh-chamber:runtime-check"] else {
                 XCTFail("blocked runtime-check must return the runtime state")
@@ -673,11 +719,13 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
             XCTAssertEqual(state["runtimeBlocked"], .bool(true))
             XCTAssertEqual(state["runtimeBlockedReason"], .string(reason))
             XCTAssertEqual(state["error"], .string(reason))
-            XCTAssertFalse(FileManager.default.fileExists(atPath: registryMarker.path),
-                           "blocked runtime-check must not request metadata")
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: registryMarker.path),
+                "blocked runtime-check must not request metadata")
             XCTAssertNil(report.results["dsh-chamber:runtime-restart"])
-            XCTAssertEqual(report.byChannel["dsh-chamber:runtime-restart"], reason,
-                           "restart must surface the same missing-builtin block")
+            XCTAssertEqual(
+                report.byChannel["dsh-chamber:runtime-restart"], reason,
+                "restart must surface the same missing-builtin block")
         case .unexpectedFailure(let state):
             XCTFail("runtime startup failed for an unsupported reason: \(state)")
         case nil:
@@ -688,10 +736,10 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         await assertRepresentativeShapes(bridge, report: report)
 
         // 冒烟内含 settings-set（第 3 通道）：真实 push 面 → rendererPush notify。
-        XCTAssertTrue(notifyRecorder.entries.contains("rendererPush"),
-                      "settings-set 应触发 rendererPush notify（记录：\(notifyRecorder.entries)）")
+        XCTAssertTrue(
+            notifyRecorder.entries.contains("rendererPush"),
+            "settings-set 应触发 rendererPush notify（记录：\(notifyRecorder.entries)）")
     }
-
 
     /// 反向验证 + SIGTERM 优雅退出：settings-set（合法最小 patch）→
     /// onNotify 收到 rendererPush（channel 'dsh-chamber:settings-changed'，
@@ -713,8 +761,9 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         bridge.onNotify = { event, payload in
             guard event == "rendererPush" else { return }
             guard case .object(let fields)? = payload,
-                  case .string(let channel)? = fields["channel"],
-                  channel == "dsh-chamber:settings-changed" else { return }
+                case .string(let channel)? = fields["channel"],
+                channel == "dsh-chamber:settings-changed"
+            else { return }
             guard pushFulfilled.value != true else { return }
             pushFulfilled.set(true)
             pushPayload.set(payload ?? .null)
@@ -732,34 +781,41 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         }
         // 响应投影也带 patch 后的设置（chamberSettingsStatus）。
         guard case .object(let statusFields) = value,
-              case .object(let settings)? = statusFields["settings"],
-              case .bool(let appliedQuitConfirmation)? = settings["quitConfirmation"] else {
+            case .object(let settings)? = statusFields["settings"],
+            case .bool(let appliedQuitConfirmation)? = settings["quitConfirmation"]
+        else {
             XCTFail("settings-set 响应应含 settings 投影，实际：\(value)")
             return
         }
         XCTAssertEqual(appliedQuitConfirmation, false, "settings-set 响应应带本次 patch 值")
 
-        XCTAssertTrue(waitForCompletion(of: push, what: "settings-changed rendererPush notify",
-                                        timeout: Self.eventTimeout),
-                      "settings-set 应触发 rendererPush notify")
+        XCTAssertTrue(
+            waitForCompletion(
+                of: push, what: "settings-changed rendererPush notify",
+                timeout: Self.eventTimeout),
+            "settings-set 应触发 rendererPush notify")
         guard case .object(let notifyFields)? = pushPayload.value,
-              case .string(let channel)? = notifyFields["channel"],
-              case .object(let innerPayload)? = notifyFields["payload"],
-              case .object(let pushedSettings)? = innerPayload["settings"],
-              case .bool(let pushedQuitConfirmation)? = pushedSettings["quitConfirmation"] else {
-            XCTFail("rendererPush payload 结构不符（应为 {channel,payload:{settings}}），实际："
+            case .string(let channel)? = notifyFields["channel"],
+            case .object(let innerPayload)? = notifyFields["payload"],
+            case .object(let pushedSettings)? = innerPayload["settings"],
+            case .bool(let pushedQuitConfirmation)? = pushedSettings["quitConfirmation"]
+        else {
+            XCTFail(
+                "rendererPush payload 结构不符（应为 {channel,payload:{settings}}），实际："
                     + String(describing: pushPayload.value))
             return
         }
-        XCTAssertEqual(channel, "dsh-chamber:settings-changed",
-                       "rendererPush channel 应为 settings-changed")
+        XCTAssertEqual(
+            channel, "dsh-chamber:settings-changed",
+            "rendererPush channel 应为 settings-changed")
         XCTAssertEqual(pushedQuitConfirmation, false, "notify 载荷应带 patch 后设置值（settings 投影）")
 
         // SIGTERM 优雅退出：sidecar 处理 SIGTERM → 回收 control plane →
         // exit(0)；stop() 同步收尸后读退出码（SIGKILL 兜底会给 9）。
         bridge.stop()
         XCTAssertFalse(bridge.isRunning, "stop() 后进程应已退出")
-        XCTAssertEqual(bridge.lastTerminationStatus, 0,
-                       "SIGTERM 应优雅退出（exit 0），实际 status=\(String(describing: bridge.lastTerminationStatus))")
+        XCTAssertEqual(
+            bridge.lastTerminationStatus, 0,
+            "SIGTERM 应优雅退出（exit 0），实际 status=\(String(describing: bridge.lastTerminationStatus))")
     }
 }

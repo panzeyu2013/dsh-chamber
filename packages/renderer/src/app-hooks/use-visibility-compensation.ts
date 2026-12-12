@@ -36,8 +36,13 @@ export interface VisibilityCompensationInputs {
 
 export function useVisibilityCompensation(inputs: VisibilityCompensationInputs): void {
   const {
-    runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
-    probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
+    runStalenessWatchdogRef,
+    reconcileFactsRef,
+    refreshConnectionsRef,
+    refreshRemotesRef,
+    probeManagedRuntimeRef,
+    drainPrewarmRef,
+    reclaimHiddenViewsRef,
   } = inputs
   useEffect(() => {
     let compensationTimer: number | undefined
@@ -74,15 +79,18 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
           void refreshConnectionsRef.current()
           void refreshRemotesRef.current()
           // Wait a task after the probe so React can commit its projection before prewarm.
-          void probeManagedRuntimeRef.current().then(() => {
-            if (!current()) return
-            compensationTimer = window.setTimeout(() => {
-              compensationTimer = undefined
+          void probeManagedRuntimeRef
+            .current()
+            .then(() => {
               if (!current()) return
-              drainPrewarmRef.current()
-              reclaimHiddenViewsRef.current()
-            }, 0)
-          }).catch(() => undefined)
+              compensationTimer = window.setTimeout(() => {
+                compensationTimer = undefined
+                if (!current()) return
+                drainPrewarmRef.current()
+                reclaimHiddenViewsRef.current()
+              }, 0)
+            })
+            .catch(() => undefined)
         }, MAINTENANCE_DELAY_MS)
       })
     }
@@ -94,5 +102,13 @@ export function useVisibilityCompensation(inputs: VisibilityCompensationInputs):
       unsubscribe()
       cancelCompensation()
     }
-  }, [])
+  }, [
+    drainPrewarmRef,
+    probeManagedRuntimeRef,
+    reclaimHiddenViewsRef,
+    reconcileFactsRef,
+    refreshConnectionsRef,
+    refreshRemotesRef,
+    runStalenessWatchdogRef,
+  ])
 }

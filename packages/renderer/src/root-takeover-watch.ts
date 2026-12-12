@@ -54,7 +54,11 @@ interface RootTakeoverRule {
 }
 
 export const DEFAULT_ROOT_TAKEOVER_RULE: RootTakeoverRule = {
-  graceMs: 3_000, retryMs: 5_000, maxReleases: 3, windowMs: 15_000, minSamples: 3,
+  graceMs: 3_000,
+  retryMs: 5_000,
+  maxReleases: 3,
+  windowMs: 15_000,
+  minSamples: 3,
 }
 
 interface RootTakeoverState {
@@ -78,7 +82,13 @@ interface RootTakeoverState {
 }
 
 export const ROOT_TAKEOVER_IDLE: RootTakeoverState = {
-  phase: 'idle', since: 0, releases: 0, exhausted: false, reported: false, reportedAt: 0, zeroAt: [],
+  phase: 'idle',
+  since: 0,
+  releases: 0,
+  exhausted: false,
+  reported: false,
+  reportedAt: 0,
+  zeroAt: [],
 }
 
 interface RootTakeoverObservation {
@@ -116,9 +126,8 @@ export function rootTakeoverStep(
     // A non-zero sample ends the EPISODE but not the rolling evidence window.
     return { state: { ...state, phase: 'idle', since: 0, reported: false, zeroAt }, actions: [] }
   }
-  const current = state.phase === 'idle'
-    ? { ...state, phase: 'held' as const, since: observation.at, reported: false }
-    : state
+  const current =
+    state.phase === 'idle' ? { ...state, phase: 'held' as const, since: observation.at, reported: false } : state
   const elapsed = observation.at - current.since
   if (!current.reported) {
     const graceFired = elapsed >= rule.graceMs
@@ -129,8 +138,13 @@ export function rootTakeoverStep(
     const spent = current.exhausted || current.releases >= rule.maxReleases
     return {
       state: {
-        ...current, zeroAt: [], since: observation.at, reported: true, reportedAt: observation.at,
-        exhausted: spent, releases: spent ? current.releases : current.releases + 1,
+        ...current,
+        zeroAt: [],
+        since: observation.at,
+        reported: true,
+        reportedAt: observation.at,
+        exhausted: spent,
+        releases: spent ? current.releases : current.releases + 1,
       },
       actions: spent ? ['report'] : ['report', 'release'],
     }
@@ -216,7 +230,12 @@ export function installRootTakeoverWatch(options: RootTakeoverWatchOptions): () 
       if (step.actions.includes('release')) {
         // The net never breaks the path it observes, but a rejected write must stay
         // distinguishable from a spent budget.
-        try { release(target); released = true } catch { releaseFailed = true }
+        try {
+          release(target)
+          released = true
+        } catch {
+          releaseFailed = true
+        }
       }
       const facts: RootTakeoverFacts = {
         heldMs,
@@ -229,15 +248,22 @@ export function installRootTakeoverWatch(options: RootTakeoverWatchOptions): () 
       }
       for (const action of step.actions) {
         switch (action) {
-          case 'release': break // already performed above, before the report
+          case 'release':
+            break // already performed above, before the report
           case 'report':
-            try { options.report(facts) } catch { /* ditto */ }
+            try {
+              options.report(facts)
+            } catch {
+              /* ditto */
+            }
             break
           case 'exhausted':
             console.error(
-              'page root takeover persists after ' + String(DEFAULT_ROOT_TAKEOVER_RULE.maxReleases) + ' releases; '
-              + 'giving up on automatic recovery — a foreign client plugin is holding #root '
-              + '(design 09 §3.5 ③).',
+              'page root takeover persists after ' +
+                String(DEFAULT_ROOT_TAKEOVER_RULE.maxReleases) +
+                ' releases; ' +
+                'giving up on automatic recovery — a foreign client plugin is holding #root ' +
+                '(design 09 §3.5 ③).',
             )
             break
         }
@@ -250,7 +276,10 @@ export function installRootTakeoverWatch(options: RootTakeoverWatchOptions): () 
     // The disposer can run from inside the report callback (the only re-entrant
     // window): a disposed watcher must neither sample nor re-arm.
     if (disposed) return
-    if (handle !== undefined) { clearTimeout(handle); handle = undefined }
+    if (handle !== undefined) {
+      clearTimeout(handle)
+      handle = undefined
+    }
     // An exhausted page still schedules for an UNREPORTED episode: the report is
     // evidence and must not depend on a second attribute write arriving.
     if (state.phase !== 'held' || (state.exhausted && state.reported)) return
@@ -273,7 +302,10 @@ export function installRootTakeoverWatch(options: RootTakeoverWatchOptions): () 
     disposed = true
     installed = false
     unsubscribe()
-    if (handle !== undefined) { clearTimeout(handle); handle = undefined }
+    if (handle !== undefined) {
+      clearTimeout(handle)
+      handle = undefined
+    }
   }
 }
 

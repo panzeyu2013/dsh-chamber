@@ -59,9 +59,7 @@ export function parseGraphRelease(raw: unknown): PluginGraphRelease | undefined 
   const version = raw.version
   if (typeof version !== 'string' || version === '') return undefined
   const commit = raw.commit
-  return typeof commit === 'string' && commit !== ''
-    ? { version, commit }
-    : { version }
+  return typeof commit === 'string' && commit !== '' ? { version, commit } : { version }
 }
 
 /** The classification of one `clientGraph/graph` unary answer. See the module
@@ -153,8 +151,7 @@ export function classifyPluginGraphOutcome(outcome: UnaryPostOutcome): PluginGra
   }
   const value = result.value
   // Combined gate: a non-object value, a missing entries array and a non-array entries are the same message.
-  if (typeof value !== 'object' || value === null
-    || !Array.isArray((value as Record<string, unknown>).entries)) {
+  if (typeof value !== 'object' || value === null || !Array.isArray((value as Record<string, unknown>).entries)) {
     return { kind: 'malformed', message: '宿主启动图：result.value.entries 必须是数组' }
   }
   const entries = (value as { entries: unknown[] }).entries

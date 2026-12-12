@@ -18,7 +18,13 @@
  */
 
 /** Allowed guard classes. */
-export const FRESHNESS_GUARD_KINDS = Object.freeze(['freshness', 'build-artifacts', 'test-wiring', 'marker', 'exemption'])
+export const FRESHNESS_GUARD_KINDS = Object.freeze([
+  'freshness',
+  'build-artifacts',
+  'test-wiring',
+  'marker',
+  'exemption',
+])
 
 /**
  * The registry. `guard.kind === 'exemption'` entries MUST carry a non-empty
@@ -48,19 +54,29 @@ export const ARTIFACT_FRESHNESS_REGISTRY = Object.freeze([
     id: 'seed/dist',
     artifact: 'packages/dsh-chamber-seed-*/dist/index.js（4 个 seed 包）',
     generator: 'pnpm run build:host-packages',
-    guard: { kind: 'build-artifacts', detail: 'C8 单一清单 scripts/lib/build-artifacts.mjs（verify-upstream-touchpoints C8）' },
+    guard: {
+      kind: 'build-artifacts',
+      detail: 'C8 单一清单 scripts/lib/build-artifacts.mjs（verify-upstream-touchpoints C8）',
+    },
   },
   {
     id: 'dsh-runtime/dist',
     artifact: 'packages/dsh-runtime/dist/index.js',
     generator: 'pnpm run build:dsh-runtime',
-    guard: { kind: 'build-artifacts', detail: 'C8 单一清单 scripts/lib/build-artifacts.mjs（verify-upstream-touchpoints C8）' },
+    guard: {
+      kind: 'build-artifacts',
+      detail: 'C8 单一清单 scripts/lib/build-artifacts.mjs（verify-upstream-touchpoints C8）',
+    },
   },
   {
     id: 'desktop/dist/control-plane',
     artifact: 'packages/desktop/dist/control-plane/**',
     generator: 'pnpm --filter @dsh-chamber/desktop run build:control-plane',
-    guard: { kind: 'marker', detail: '常规测试在临时目录实建并验证标记、自包含与摘要。sidecar 装配前由 pack-input-guards.mjs 验证正式产物的构建闭包及输出摘要' },
+    guard: {
+      kind: 'marker',
+      detail:
+        '常规测试在临时目录实建并验证标记、自包含与摘要。sidecar 装配前由 pack-input-guards.mjs 验证正式产物的构建闭包及输出摘要',
+    },
   },
   {
     id: 'gateway/dist (marker)',
@@ -80,7 +96,8 @@ export const ARTIFACT_FRESHNESS_REGISTRY = Object.freeze([
     generator: 'pnpm run build:renderer',
     guard: {
       kind: 'freshness',
-      detail: 'G3 构建清单：check-chunk-budgets.mjs 成功末尾写 .build-manifest.json（inputsHash/toolVersion/outputs）；verify-artifact-freshness 读回比对（缺失=SKIP，漂移=陈旧）',
+      detail:
+        'G3 构建清单：check-chunk-budgets.mjs 成功末尾写 .build-manifest.json（inputsHash/toolVersion/outputs）；verify-artifact-freshness 读回比对（缺失=SKIP，漂移=陈旧）',
     },
   },
   {
@@ -89,7 +106,8 @@ export const ARTIFACT_FRESHNESS_REGISTRY = Object.freeze([
     generator: 'pnpm --filter @dsh-chamber/desktop run build:host-graph-package',
     guard: {
       kind: 'freshness',
-      detail: 'G3 构建清单：build-host-graph-package.mjs 在 .tmp 内写 .build-manifest.json 后原子 rename；默认档按 Electron 冻结归档 loud SKIP（docs/progress/electron-frozen.md §2；design 25 §3.2 sidecar 读 seed 现役目录），--include-electron 严格档逐行比对（含行集不得缩水：缺目录或旧摘要=陈旧）',
+      detail:
+        'G3 构建清单：build-host-graph-package.mjs 在 .tmp 内写 .build-manifest.json 后原子 rename；默认档按 Electron 冻结归档 loud SKIP（docs/progress/electron-frozen.md §2；design 25 §3.2 sidecar 读 seed 现役目录），--include-electron 严格档逐行比对（含行集不得缩水：缺目录或旧摘要=陈旧）',
     },
   },
   {
@@ -98,7 +116,8 @@ export const ARTIFACT_FRESHNESS_REGISTRY = Object.freeze([
     generator: '人工同步',
     guard: {
       kind: 'exemption',
-      reason: '纯人工同步表，没有可比较的生成物；漂移的影响面（原生依赖构建白名单）由 frozen lockfile 与 allowBuilds 渲染测试覆盖去水（G7 锁步门未落地，登记为已知缺口）',
+      reason:
+        '纯人工同步表，没有可比较的生成物；漂移的影响面（原生依赖构建白名单）由 frozen lockfile 与 allowBuilds 渲染测试覆盖去水（G7 锁步门未落地，登记为已知缺口）',
     },
   },
 ])
@@ -109,16 +128,26 @@ export function validateArtifactFreshnessRegistry(registry = ARTIFACT_FRESHNESS_
   const seen = new Set()
   for (const entry of registry) {
     const where = typeof entry?.id === 'string' ? entry.id : '<missing id>'
-    if (typeof entry?.id !== 'string' || entry.id.trim() === '') { problems.push('entry without a non-empty id'); continue }
+    if (typeof entry?.id !== 'string' || entry.id.trim() === '') {
+      problems.push('entry without a non-empty id')
+      continue
+    }
     if (seen.has(entry.id)) problems.push('duplicate id: ' + entry.id)
     seen.add(entry.id)
     for (const field of ['artifact', 'generator']) {
       if (typeof entry[field] !== 'string' || entry[field].trim() === '') problems.push(where + ': missing ' + field)
     }
-    if (typeof entry.guard !== 'object' || entry.guard === null) { problems.push(where + ': missing guard'); continue }
-    if (!FRESHNESS_GUARD_KINDS.includes(entry.guard.kind)) { problems.push(where + ': unknown guard kind ' + String(entry.guard.kind)); continue }
+    if (typeof entry.guard !== 'object' || entry.guard === null) {
+      problems.push(where + ': missing guard')
+      continue
+    }
+    if (!FRESHNESS_GUARD_KINDS.includes(entry.guard.kind)) {
+      problems.push(where + ': unknown guard kind ' + String(entry.guard.kind))
+      continue
+    }
     if (entry.guard.kind === 'exemption') {
-      if (typeof entry.guard.reason !== 'string' || entry.guard.reason.trim() === '') problems.push(where + ': exemption needs a reason (G8)')
+      if (typeof entry.guard.reason !== 'string' || entry.guard.reason.trim() === '')
+        problems.push(where + ': exemption needs a reason (G8)')
     } else if (typeof entry.guard.detail !== 'string' || entry.guard.detail.trim() === '') {
       problems.push(where + ': guard needs a detail naming where it lives')
     }

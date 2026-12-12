@@ -9,10 +9,7 @@
 /** npm 官方 registry origin —— 默认源与白名单首项的单一来源（gateway 也消费它）。 */
 export const DEFAULT_REGISTRY_ORIGIN = 'https://registry.npmjs.org'
 
-export const ALLOWED_REGISTRY_ORIGINS: readonly string[] = [
-  DEFAULT_REGISTRY_ORIGIN,
-  'https://registry.npmmirror.com',
-]
+export const ALLOWED_REGISTRY_ORIGINS: readonly string[] = [DEFAULT_REGISTRY_ORIGIN, 'https://registry.npmmirror.com']
 
 /** npmmirror's tarball CDN host (its metadata host 302-redirects downloads here). */
 export const NPMIRROR_CDN_ORIGIN = 'https://cdn.npmmirror.com'
@@ -36,8 +33,9 @@ export function canonicalRegistryOrigin(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw === '') return null
   try {
     const url = new URL(raw)
-    const loopbackHttp = url.protocol === 'http:'
-      && (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]')
+    const loopbackHttp =
+      url.protocol === 'http:' &&
+      (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]')
     if (url.protocol !== 'https:' && !loopbackHttp) return null
     if (url.username !== '' || url.password !== '') return null
     if (url.pathname !== '' && url.pathname !== '/') return null
@@ -86,7 +84,7 @@ export function isAllowedRegistryUrl(raw: unknown, origins?: readonly string[]):
  */
 function isAllowedRegistryPath(pathname: string, origin: string): boolean {
   if (pathname === '/-/v1/search' || pathname.startsWith('/-/v1/search/')) return true
-  if (origin === NPMIRROR_CDN_ORIGIN
-    && /^\/packages\/(?:@[^/]+\/)?[^/]+\/[^/]+\/[^/]+\.tgz$/.test(pathname)) return true
+  if (origin === NPMIRROR_CDN_ORIGIN && /^\/packages\/(?:@[^/]+\/)?[^/]+\/[^/]+\/[^/]+\.tgz$/.test(pathname))
+    return true
   return /^\/(?:@[^/]+\/)?[^/]+(?:\/-\/[^/]+)?$/.test(pathname)
 }

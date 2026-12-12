@@ -55,7 +55,7 @@ export function resolveAppSessionId(
 ): AppSessionResolution {
   const flagIndex = argv.indexOf(APP_SESSION_ID_FLAG)
   if (flagIndex >= 0) {
-    const raw = flagIndex + 1 < argv.length ? argv[flagIndex + 1] ?? null : null
+    const raw = flagIndex + 1 < argv.length ? (argv[flagIndex + 1] ?? null) : null
     if (raw !== null && APP_SESSION_ID_PATTERN.test(raw)) return { session: raw, rejected: null }
     return { session: null, rejected: 'flag' }
   }
@@ -89,7 +89,7 @@ export function serializeRoster(
   rows: readonly TransportInstanceSpec[],
   metadata: ReadonlyMap<string, RowHostMetadata>,
 ): string {
-  const serialized = rows.map((spec) => {
+  const serialized = rows.map(spec => {
     const intent = metadata.get(spec.id)
     return intent === undefined ? spec : attachRowHostMetadata(spec, intent)
   })
@@ -219,7 +219,11 @@ export function createIntentStore(deps: IntentStoreDeps): IntentStore {
     setManual(id, suppressed, health, rowExists): IntentWriteResult {
       if (!rowExists) return { ok: false, error: 'unknown instance', volatile: false }
       if (!enabled() || deps.session === null) {
-        return { ok: false, error: 'host provides no app session identity; intent persistence disabled', volatile: false }
+        return {
+          ok: false,
+          error: 'host provides no app session identity; intent persistence disabled',
+          volatile: false,
+        }
       }
       const session = deps.session
       // 先改内存（用户事实优先）：健康门/写盘失败只损跨重启事实，绝不回滚本会话意图。
@@ -236,14 +240,22 @@ export function createIntentStore(deps: IntentStoreDeps): IntentStore {
       // 写（无 timer），其失败只 warn——不把他行的未落盘记成本次 persist_failed。
       if (!changed) {
         if (pendingWrite && health.loadFailure === null && !health.incomplete) {
-          try { writeRoster(deps.rows(), intents); pendingWrite = false } catch (error) { deps.warn?.(`connection intent write failed: ${describeError(error)}`) }
+          try {
+            writeRoster(deps.rows(), intents)
+            pendingWrite = false
+          } catch (error) {
+            deps.warn?.(`connection intent write failed: ${describeError(error)}`)
+          }
         }
         return { ok: true }
       }
       // 健康门 = 写盘门，不是意图门：0 次写、盘面保持不可信原状；本行动作有事实待落盘才 volatile。
-      const gateError = health.loadFailure !== null
-        ? 'registry load is degraded; intent not persisted'
-        : health.incomplete ? 'roster is incomplete; intent not persisted' : null
+      const gateError =
+        health.loadFailure !== null
+          ? 'registry load is degraded; intent not persisted'
+          : health.incomplete
+            ? 'roster is incomplete; intent not persisted'
+            : null
       if (gateError !== null) {
         pendingWrite = true
         return { ok: false, error: gateError, volatile: true }

@@ -66,22 +66,22 @@ export interface OpenedSshCredentialStore {
 
 /** 拒绝新保存时的可操作文案（IPC 会原样展示给设置页）。 */
 export const SSH_PASSWORD_ENCRYPTION_UNAVAILABLE =
-  'refusing to save the SSH password: OS keychain encryption (Electron safeStorage) is unavailable, '
-  + 'and this build never writes a new password in plaintext — install and unlock an OS keyring '
-  + '(GNOME Keyring or KWallet on Linux) and restart dsh-chamber, or use SSH key authentication instead. '
-  + 'Existing plaintext passwords remain readable.'
+  'refusing to save the SSH password: OS keychain encryption (Electron safeStorage) is unavailable, ' +
+  'and this build never writes a new password in plaintext — install and unlock an OS keyring ' +
+  '(GNOME Keyring or KWallet on Linux) and restart dsh-chamber, or use SSH key authentication instead. ' +
+  'Existing plaintext passwords remain readable.'
 
 /** 旧明文仍可读、但本次不能新增/改密时的 loud 启动说明。 */
 const PLAINTEXT_WITHOUT_KEYRING_NOTICE =
-  'OS keychain encryption is unavailable (no keyring): the SSH password mirror stays plaintext and existing '
-  + 'entries remain readable, but new or changed passwords will be refused until a keyring is available '
-  + '(install/unlock GNOME Keyring or KWallet and restart, or use SSH key authentication)'
+  'OS keychain encryption is unavailable (no keyring): the SSH password mirror stays plaintext and existing ' +
+  'entries remain readable, but new or changed passwords will be refused until a keyring is available ' +
+  '(install/unlock GNOME Keyring or KWallet and restart, or use SSH key authentication)'
 
 /** 跨 flavor：文件由 Electron flavor 以 safeStorage 写出，本进程无法解密（不是损坏）。 */
 export const SSH_PASSWORD_SAFESTORAGE_UNREADABLE =
-  'SSH password mirror is safeStorage-encrypted by the Electron flavor and this process has no usable OS '
-  + 'keychain crypto adapter, so it cannot decrypt it — the file was preserved unchanged (reopen the Electron '
-  + 'flavor to keep using those passwords, or re-enter them there; new plaintext passwords are never written)'
+  'SSH password mirror is safeStorage-encrypted by the Electron flavor and this process has no usable OS ' +
+  'keychain crypto adapter, so it cannot decrypt it — the file was preserved unchanged (reopen the Electron ' +
+  'flavor to keep using those passwords, or re-enter them there; new plaintext passwords are never written)'
 
 /** 结构上已通过校验的文档（值仍是存储形态，未解密）。 */
 interface SshCredentialDocument {
@@ -96,7 +96,8 @@ function parseDocument(parsed: unknown): SshCredentialDocument | null {
   if (!isPlainRecord(parsed.passwords) || !isPlainRecord(parsed.bindings)) return null
   let storage: SshCredentialStorage
   if (parsed.schemaVersion === 2) storage = 'plaintext'
-  else if (parsed.schemaVersion === 3 && (parsed.storage === 'safeStorage' || parsed.storage === 'plaintext')) storage = parsed.storage
+  else if (parsed.schemaVersion === 3 && (parsed.storage === 'safeStorage' || parsed.storage === 'plaintext'))
+    storage = parsed.storage
   else return null
   const passwords = parsed.passwords
   const bindings = parsed.bindings
@@ -144,7 +145,10 @@ function writeCredentialFile(
 }
 
 /** 本次写入是否包含**新增或变更**的密码（只删除/原样保留不算新保存）。 */
-function introducesSecret(next: ReadonlyMap<string, SshCredentialEntry>, previous: ReadonlyMap<string, SshCredentialEntry>): boolean {
+function introducesSecret(
+  next: ReadonlyMap<string, SshCredentialEntry>,
+  previous: ReadonlyMap<string, SshCredentialEntry>,
+): boolean {
   for (const [id, entry] of next) {
     if (previous.get(id)?.password !== entry.password) return true
   }
@@ -185,7 +189,9 @@ export function openSshCredentialStore(
       try {
         writeCredentialFile(file, next, 'safeStorage', plain => (crypto as SshCredentialCryptoAdapter).encrypt(plain))
       } catch (error) {
-        throw new Error(`cannot save the SSH password: OS keychain encryption failed (${String(error)}); the password was not written`)
+        throw new Error(
+          `cannot save the SSH password: OS keychain encryption failed (${String(error)}); the password was not written`,
+        )
       }
       storage = 'safeStorage'
       lastCommitted = cloneEntries(next)
@@ -233,7 +239,8 @@ export function openSshCredentialStore(
     return { entries, storage, notice: preserveInvalidCredentialFile(file, 'password file'), persist }
   }
   const document = parseDocument(parsed)
-  if (document === null) return { entries, storage, notice: preserveInvalidCredentialFile(file, 'password file'), persist }
+  if (document === null)
+    return { entries, storage, notice: preserveInvalidCredentialFile(file, 'password file'), persist }
 
   // 跨 flavor：密文 + 本进程无适配器/适配器不可用。**不是损坏**——绝不 rename。
   if (document.storage === 'safeStorage' && !cryptoReady()) {

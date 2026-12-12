@@ -107,9 +107,11 @@ public enum CrashDiagnostics {
 
     /// 记录体（不含时间戳前缀与换行）：
     /// kind=signal name=SIGSEGV signo=11 pid=4242 version=0.16.0
-    public static func recordBody(kind: String, name: String, signo: Int32?,
-                                  bundleVersion: String, pid: Int32,
-                                  source: String, phase: String) -> String {
+    public static func recordBody(
+        kind: String, name: String, signo: Int32?,
+        bundleVersion: String, pid: Int32,
+        source: String, phase: String
+    ) -> String {
         var body = "kind=\(kind) name=\(sanitizedField(name))"
         if let signo { body += " signo=\(signo)" }
         body += " pid=\(pid) version=\(sanitizedField(bundleVersion))"
@@ -118,13 +120,16 @@ public enum CrashDiagnostics {
     }
 
     /// 一条完整崩溃记录（纯函数；处理器的手写路径产出同一字节串 + 换行）。
-    public static func formatRecord(kind: String, name: String, signo: Int32?,
-                                    bundleVersion: String, pid: Int32, epoch: Int64,
-                                    source: String, phase: String) -> String {
+    public static func formatRecord(
+        kind: String, name: String, signo: Int32?,
+        bundleVersion: String, pid: Int32, epoch: Int64,
+        source: String, phase: String
+    ) -> String {
         "[\(iso8601Timestamp(epoch: epoch))] "
-            + recordBody(kind: kind, name: name, signo: signo,
-                         bundleVersion: bundleVersion, pid: pid,
-                         source: source, phase: phase)
+            + recordBody(
+                kind: kind, name: name, signo: signo,
+                bundleVersion: bundleVersion, pid: pid,
+                source: source, phase: phase)
     }
 
     /// epoch 秒 → 2026-12-01T08:30:00Z（纯路径；格式独立于处理器的手写路径，
@@ -140,8 +145,10 @@ public enum CrashDiagnostics {
     /// civil_from_days（1970-01-01 = day 0）并逐项取整，处理器与用例共用同一份
     /// 整数运算，因此记录的 ISO 文本与 `formatRecord` 逐字节锁步是构造保证。
     /// epoch 为负时先做向下取整的日/秒拆分（time(2) 实际恒非负，纯函数仍正确）。
-    static func utcCivilDate(epoch: Int64) -> (year: Int, month: Int, day: Int,
-                                               hour: Int, minute: Int, second: Int) {
+    static func utcCivilDate(epoch: Int64) -> (
+        year: Int, month: Int, day: Int,
+        hour: Int, minute: Int, second: Int
+    ) {
         let secondsPerDay: Int64 = 86_400
         var days = epoch / secondsPerDay
         var remainder = epoch % secondsPerDay
@@ -161,10 +168,12 @@ public enum CrashDiagnostics {
         let day = dayOfYear - (153 * monthPrime + 2) / 5 + 1
         let month = monthPrime + (monthPrime < 10 ? 3 : -9)
         year += (month <= 2 ? 1 : 0)
-        return (Int(year), Int(month), Int(day),
-                Int(secondsOfDay / 3_600),
-                Int(secondsOfDay % 3_600 / 60),
-                Int(secondsOfDay % 60))
+        return (
+            Int(year), Int(month), Int(day),
+            Int(secondsOfDay / 3_600),
+            Int(secondsOfDay % 3_600 / 60),
+            Int(secondsOfDay % 60)
+        )
     }
 
     private static let utcFormatter: ISO8601DateFormatter = {
@@ -177,7 +186,8 @@ public enum CrashDiagnostics {
     /// bundle 短版本（记录字段；dev / swift run = "unknown"——绝不猜）。
     public static func bundleVersion(infoDictionary: [String: Any]) -> String {
         guard let version = infoDictionary["CFBundleShortVersionString"] as? String,
-              !version.isEmpty else { return "unknown" }
+            !version.isEmpty
+        else { return "unknown" }
         return version
     }
 
@@ -249,17 +259,20 @@ public enum CrashDiagnostics {
     /// 安装崩溃诊断。绝不抛错/绝不致命：打开失败（dev、权限被拒）时 logFD == -1，
     /// 标记仍可写；seam 失败只反映在返回值里，调用方一行 loud 日志即可。
     @discardableResult
-    public static func install(userDataDir: String,
-                               bundleVersion: String = CrashDiagnostics.currentBundleVersion(),
-                               pid: Int32 = ProcessInfo.processInfo.processIdentifier,
-                               signals: [Int32] = CrashDiagnostics.defaultSignals,
-                               seams: InstallSeams = .live) -> Installation {
+    public static func install(
+        userDataDir: String,
+        bundleVersion: String = CrashDiagnostics.currentBundleVersion(),
+        pid: Int32 = ProcessInfo.processInfo.processIdentifier,
+        signals: [Int32] = CrashDiagnostics.defaultSignals,
+        seams: InstallSeams = .live
+    ) -> Installation {
         let logURL = crashLogURL(userDataDir: userDataDir)
         let markerURL = markerURL(userDataDir: userDataDir)
         let logFD = seams.openCrashLogLeaf(logURL, ShellLog.defaultMaxBytes)
-        let context = buildContext(logFD: logFD, markerPath: markerURL.path, pid: pid,
-                                   bundleVersion: bundleVersion, signals: signals,
-                                   previousExceptionHandler: seams.currentExceptionHandler())
+        let context = buildContext(
+            logFD: logFD, markerPath: markerURL.path, pid: pid,
+            bundleVersion: bundleVersion, signals: signals,
+            previousExceptionHandler: seams.currentExceptionHandler())
         if let existing = crashHandlerContextStorage { release(existing) }
         crashHandlerContextStorage = context
         var installed: [Int32] = []
@@ -267,9 +280,10 @@ public enum CrashDiagnostics {
             installed.append(signo)
         }
         let exceptionInstalled = seams.setExceptionHandler(dshCrashExceptionHandler)
-        return Installation(crashLogURL: logURL, markerURL: markerURL, logFD: logFD,
-                            installedSignals: installed,
-                            exceptionHandlerInstalled: exceptionInstalled)
+        return Installation(
+            crashLogURL: logURL, markerURL: markerURL, logFD: logFD,
+            installedSignals: installed,
+            exceptionHandlerInstalled: exceptionInstalled)
     }
 
     /// 启动完成 → 之后的记录标 phase=running（上游报告含 source/phase；「上次异常退出」
@@ -306,8 +320,9 @@ public enum CrashDiagnostics {
         let marker = markerURL(userDataDir: userDataDir)
         guard previousCrashDetected(markerExists: io.markerExists(marker)) else { return nil }
         let logURL = crashLogURL(userDataDir: userDataDir)
-        let line = previousCrashLogLine(crashLogPath: logURL.path,
-                                        lastRecordLine: io.readLastRecordLine(logURL))
+        let line = previousCrashLogLine(
+            crashLogPath: logURL.path,
+            lastRecordLine: io.readLastRecordLine(logURL))
         io.log(line)
         if !io.removeMarker(marker) {
             io.log(markerRemovalFailureLine(markerPath: marker.path))
@@ -328,10 +343,12 @@ public enum CrashDiagnostics {
         public var removeMarker: (URL) -> Bool
         public var log: (String) -> Void
 
-        public init(markerExists: @escaping (URL) -> Bool,
-                    readLastRecordLine: @escaping (URL) -> String?,
-                    removeMarker: @escaping (URL) -> Bool,
-                    log: @escaping (String) -> Void) {
+        public init(
+            markerExists: @escaping (URL) -> Bool,
+            readLastRecordLine: @escaping (URL) -> String?,
+            removeMarker: @escaping (URL) -> Bool,
+            log: @escaping (String) -> Void
+        ) {
             self.markerExists = markerExists
             self.readLastRecordLine = readLastRecordLine
             self.removeMarker = removeMarker
@@ -446,8 +463,9 @@ public enum CrashDiagnostics {
         withUnsafeTemporaryAllocation(of: UInt8.self, capacity: stackRecordCapacity) { buffer in
             guard let base = buffer.baseAddress else { return }
             var written = renderTimestampPrefix(epoch: epoch, into: base, capacity: buffer.count)
-            written += copyBytes(body, count: bodyCount,
-                                 into: base, offset: written, capacity: buffer.count)
+            written += copyBytes(
+                body, count: bodyCount,
+                into: base, offset: written, capacity: buffer.count)
             writeRecord(base, count: written, context: context)
         }
     }
@@ -458,15 +476,18 @@ public enum CrashDiagnostics {
         withUnsafeTemporaryAllocation(of: UInt8.self, capacity: stackRecordCapacity) { buffer in
             guard let base = buffer.baseAddress else { return }
             var written = renderTimestampPrefix(epoch: epoch, into: base, capacity: buffer.count)
-            written += copyBytes(context.exceptionPrefix, count: context.exceptionPrefixCount,
-                                 into: base, offset: written, capacity: buffer.count)
-            written += copySanitized(name.utf8, limit: fieldByteLimit,
-                                     into: base, offset: written, capacity: buffer.count)
+            written += copyBytes(
+                context.exceptionPrefix, count: context.exceptionPrefixCount,
+                into: base, offset: written, capacity: buffer.count)
+            written += copySanitized(
+                name.utf8, limit: fieldByteLimit,
+                into: base, offset: written, capacity: buffer.count)
             let phaseIsRunning = context.phaseIsRunning != 0
             let suffix = phaseIsRunning ? context.exceptionSuffix : context.exceptionSuffixStartup
             let suffixCount = phaseIsRunning ? context.exceptionSuffixCount : context.exceptionSuffixStartupCount
-            written += copyBytes(suffix, count: suffixCount,
-                                 into: base, offset: written, capacity: buffer.count)
+            written += copyBytes(
+                suffix, count: suffixCount,
+                into: base, offset: written, capacity: buffer.count)
             writeRecord(base, count: written, context: context)
         }
     }
@@ -474,8 +495,10 @@ public enum CrashDiagnostics {
     /// 三个去向依次写同一段字节：崩溃记录 fd、stderr（终端/log show 兜底）、标记
     /// 文件（O_TRUNC ⇒ 标记里就是最近一条记录）。任一步失败静默——诊断绝不成为
     /// 新的致命面。全程只用 write/open/fstat/close（都在 async-signal-safe 名单）。
-    static func writeRecord(_ bytes: UnsafeMutablePointer<UInt8>, count: Int,
-                            context: HandlerContext) {
+    static func writeRecord(
+        _ bytes: UnsafeMutablePointer<UInt8>, count: Int,
+        context: HandlerContext
+    ) {
         guard count > 0 else { return }
         if context.logFD >= 0 { _ = write(context.logFD, bytes, count) }
         _ = write(STDERR_FILENO, bytes, count)
@@ -501,7 +524,8 @@ public enum CrashDiagnostics {
         guard descriptor >= 0 else { return -1 }
         var info = stat()
         guard fstat(descriptor, &info) == 0,
-              markerLeafAccepted(mode: info.st_mode, nlink: info.st_nlink) else {
+            markerLeafAccepted(mode: info.st_mode, nlink: info.st_nlink)
+        else {
             close(descriptor)
             return -1
         }
@@ -517,33 +541,46 @@ public enum CrashDiagnostics {
     /// [2026-12-01T08:30:00Z] + 一个空格（23 字节）写入定长缓冲，返回长度。
     /// 只用 **纯整数 civil-date 换算**（utcCivilDate）+ 手写定宽十进制：信号上下文
     /// 不允许 Formatter/分配，`gmtime_r` 不在 async-signal-safe 名单里（B3）。
-    static func renderTimestampPrefix(epoch: Int64, into buffer: UnsafeMutablePointer<UInt8>,
-                                      capacity: Int) -> Int {
+    static func renderTimestampPrefix(
+        epoch: Int64, into buffer: UnsafeMutablePointer<UInt8>,
+        capacity: Int
+    ) -> Int {
         guard capacity >= timestampPrefixCapacity else { return 0 }
         let date = utcCivilDate(epoch: epoch)
         var written = 0
-        buffer[written] = UInt8(ascii: "["); written += 1
+        buffer[written] = UInt8(ascii: "[")
+        written += 1
         written += writeFixedDigits(date.year, digits: 4, into: buffer, offset: written)
-        buffer[written] = UInt8(ascii: "-"); written += 1
+        buffer[written] = UInt8(ascii: "-")
+        written += 1
         written += writeFixedDigits(date.month, digits: 2, into: buffer, offset: written)
-        buffer[written] = UInt8(ascii: "-"); written += 1
+        buffer[written] = UInt8(ascii: "-")
+        written += 1
         written += writeFixedDigits(date.day, digits: 2, into: buffer, offset: written)
-        buffer[written] = UInt8(ascii: "T"); written += 1
+        buffer[written] = UInt8(ascii: "T")
+        written += 1
         written += writeFixedDigits(date.hour, digits: 2, into: buffer, offset: written)
-        buffer[written] = UInt8(ascii: ":"); written += 1
+        buffer[written] = UInt8(ascii: ":")
+        written += 1
         written += writeFixedDigits(date.minute, digits: 2, into: buffer, offset: written)
-        buffer[written] = UInt8(ascii: ":"); written += 1
+        buffer[written] = UInt8(ascii: ":")
+        written += 1
         written += writeFixedDigits(date.second, digits: 2, into: buffer, offset: written)
-        buffer[written] = UInt8(ascii: "Z"); written += 1
-        buffer[written] = UInt8(ascii: "]"); written += 1
-        buffer[written] = UInt8(ascii: " "); written += 1
+        buffer[written] = UInt8(ascii: "Z")
+        written += 1
+        buffer[written] = UInt8(ascii: "]")
+        written += 1
+        buffer[written] = UInt8(ascii: " ")
+        written += 1
         return written
     }
 
     /// 定宽十进制（信号上下文手写；负数/越界只裁剪，绝不越界写）。
-    static func writeFixedDigits(_ value: Int, digits: Int,
-                                 into buffer: UnsafeMutablePointer<UInt8>,
-                                 offset: Int) -> Int {
+    static func writeFixedDigits(
+        _ value: Int, digits: Int,
+        into buffer: UnsafeMutablePointer<UInt8>,
+        offset: Int
+    ) -> Int {
         guard digits > 0 else { return 0 }
         let remaining = max(0, value)
         var divisor = 1
@@ -561,9 +598,11 @@ public enum CrashDiagnostics {
     }
 
     /// 裸字节拷贝（有界；处理器内不做任何 Swift 语义分配）。
-    static func copyBytes(_ source: UnsafeMutablePointer<UInt8>, count: Int,
-                          into buffer: UnsafeMutablePointer<UInt8>,
-                          offset: Int, capacity: Int) -> Int {
+    static func copyBytes(
+        _ source: UnsafeMutablePointer<UInt8>, count: Int,
+        into buffer: UnsafeMutablePointer<UInt8>,
+        offset: Int, capacity: Int
+    ) -> Int {
         var written = 0
         while written < count && offset + written < capacity {
             buffer[offset + written] = source[written]
@@ -573,9 +612,11 @@ public enum CrashDiagnostics {
     }
 
     /// 白名单化 + 截断拷贝（与纯函数 sanitizedField 同一判据；处理器内不建 String）。
-    static func copySanitized(_ bytes: String.UTF8View, limit: Int,
-                              into buffer: UnsafeMutablePointer<UInt8>,
-                              offset: Int, capacity: Int) -> Int {
+    static func copySanitized(
+        _ bytes: String.UTF8View, limit: Int,
+        into buffer: UnsafeMutablePointer<UInt8>,
+        offset: Int, capacity: Int
+    ) -> Int {
         var written = 0
         for byte in bytes {
             guard written < limit, offset + written < capacity else { break }
@@ -608,25 +649,30 @@ public enum CrashDiagnostics {
         for signo in signals {
             // 相位两套变体都在安装期预格式化（处理器里不做字符串工作）。
             let (body, bodyCount) = makeBytes(
-                recordBody(kind: "signal", name: signalName(signo), signo: signo,
-                           bundleVersion: bundleVersion, pid: pid,
-                           source: recordSource, phase: phaseRunningLabel) + "\n")
+                recordBody(
+                    kind: "signal", name: signalName(signo), signo: signo,
+                    bundleVersion: bundleVersion, pid: pid,
+                    source: recordSource, phase: phaseRunningLabel) + "\n")
             let (startupBody, startupBodyCount) = makeBytes(
-                recordBody(kind: "signal", name: signalName(signo), signo: signo,
-                           bundleVersion: bundleVersion, pid: pid,
-                           source: recordSource, phase: phaseStartupLabel) + "\n")
-            entries[count] = SignalEntry(signo: signo, body: body, bodyCount: bodyCount,
-                                         startupBody: startupBody, startupBodyCount: startupBodyCount)
+                recordBody(
+                    kind: "signal", name: signalName(signo), signo: signo,
+                    bundleVersion: bundleVersion, pid: pid,
+                    source: recordSource, phase: phaseStartupLabel) + "\n")
+            entries[count] = SignalEntry(
+                signo: signo, body: body, bodyCount: bodyCount,
+                startupBody: startupBody, startupBodyCount: startupBodyCount)
             count += 1
         }
         // 异常路径拆成前缀 + 前缀之后的后缀：异常名是崩溃时刻才知道的动态值，
         // 只把静态部分预格式化（前缀/suffix 由同一 recordBody 派生，格式不漂移）。
-        let exceptionBody = recordBody(kind: "exception", name: "", signo: nil,
-                                       bundleVersion: bundleVersion, pid: pid,
-                                       source: recordSource, phase: phaseRunningLabel)
-        let startupExceptionBody = recordBody(kind: "exception", name: "", signo: nil,
-                                              bundleVersion: bundleVersion, pid: pid,
-                                              source: recordSource, phase: phaseStartupLabel)
+        let exceptionBody = recordBody(
+            kind: "exception", name: "", signo: nil,
+            bundleVersion: bundleVersion, pid: pid,
+            source: recordSource, phase: phaseRunningLabel)
+        let startupExceptionBody = recordBody(
+            kind: "exception", name: "", signo: nil,
+            bundleVersion: bundleVersion, pid: pid,
+            source: recordSource, phase: phaseStartupLabel)
         let prefix = "kind=exception name="
         let suffix = String(exceptionBody.dropFirst(prefix.count)) + "\n"
         let startupSuffix = String(startupExceptionBody.dropFirst(prefix.count)) + "\n"
@@ -634,19 +680,20 @@ public enum CrashDiagnostics {
         let (suffixBytes, suffixCount) = makeBytes(suffix)
         let (startupSuffixBytes, startupSuffixCount) = makeBytes(startupSuffix)
         let context = UnsafeMutablePointer<HandlerContext>.allocate(capacity: 1)
-        context.initialize(to: HandlerContext(
-            logFD: logFD,
-            markerPath: strdup(markerPath),
-            signalEntries: entries,
-            signalEntryCount: count,
-            exceptionPrefix: prefixBytes,
-            exceptionPrefixCount: prefixCount,
-            exceptionSuffix: suffixBytes,
-            exceptionSuffixCount: suffixCount,
-            exceptionSuffixStartup: startupSuffixBytes,
-            exceptionSuffixStartupCount: startupSuffixCount,
-            phaseIsRunning: 0,
-            previousExceptionHandler: previousExceptionHandler))
+        context.initialize(
+            to: HandlerContext(
+                logFD: logFD,
+                markerPath: strdup(markerPath),
+                signalEntries: entries,
+                signalEntryCount: count,
+                exceptionPrefix: prefixBytes,
+                exceptionPrefixCount: prefixCount,
+                exceptionSuffix: suffixBytes,
+                exceptionSuffixCount: suffixCount,
+                exceptionSuffixStartup: startupSuffixBytes,
+                exceptionSuffixStartupCount: startupSuffixCount,
+                phaseIsRunning: 0,
+                previousExceptionHandler: previousExceptionHandler))
         return context
     }
 

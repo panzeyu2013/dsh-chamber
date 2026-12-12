@@ -7,10 +7,7 @@
  * 首调不带 stopActivity，`workspace/session-active` 拒绝列出将被停止的工作并请用户
  * 确认；确认后带 stopActivity 重发，停止由宿主自己的 provider 完成。
  */
-import {
-  sessionArchiveRefusal,
-  type SessionArchiveActivity,
-} from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { sessionArchiveRefusal, type SessionArchiveActivity } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import type { SidebarKey } from './locales.ts'
 
 /** 首次归档调用的结局：可确认的拒绝（列出活动）或原样上报。 */

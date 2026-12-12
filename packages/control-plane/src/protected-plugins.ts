@@ -17,19 +17,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import type { Dirent } from 'node:fs'
 import { join } from 'node:path'
-import {
-  isMaterializedValue,
-  readManifestVersion,
-} from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'
+import { isMaterializedValue, readManifestVersion } from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'
 import type { PluginRow, PluginRowRole } from '@dsh-chamber/dsh-chamber-wire/plugin-row'
 
 // 运行时线族锚（F）、禁名/opt-in 白名单判据与锁文件名字解析的唯一实现都在 leaf 模块
 // runtime-family.ts：本模块还会引入 wire 的 manifest 读算法（打包态裸 workspace 包名
 // 无法解析，已装清单的版本判据必须从单源读取），故原样 re-export。
-import {
-  familyNamesFromLockfileClosure,
-  runtimeFamilyNameFindings,
-} from './runtime-family.ts'
+import { familyNamesFromLockfileClosure, runtimeFamilyNameFindings } from './runtime-family.ts'
 export {
   RUNTIME_FAMILY_CORE,
   RUNTIME_FAMILY_FORBIDDEN,
@@ -44,11 +38,11 @@ export {
  * `resolveRuntimeFamily` 拒绝该来源（继续找下一个候选），绝不静默把它当 F。
  */
 export function runtimeFamilyFindings(names: readonly string[]): string[] {
-  return runtimeFamilyNameFindings(names).map((finding) => (
+  return runtimeFamilyNameFindings(names).map(finding =>
     finding.kind === 'missing-core'
       ? `runtime family closure is missing the core anchor ${finding.name}`
-      : `${finding.name}: ${finding.label} (${finding.why})`
-  ))
+      : `${finding.name}: ${finding.label} (${finding.why})`,
+  )
 }
 
 /** 官方 scope（运行时线族与受保护名字的域）。 */
@@ -62,10 +56,7 @@ export const CHAMBER_SCOPE = '@dsh-chamber/'
  * B₀ 快照：web profile 的安装自带组合（上游模板的对拍对象）。不得从 live
  * `dsh.profile.bundles` 取——那是按已安装状态重算的结果，会把用户后加的层也变成受保护项。
  */
-export const PROFILE_BUNDLES_SNAPSHOT: readonly string[] = [
-  '@deepseek-ai/dsh-base',
-  '@deepseek-ai/dsh-web-app',
-]
+export const PROFILE_BUNDLES_SNAPSHOT: readonly string[] = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
 
 /** 受保护来源（用于文案与 tooltip；同一名字可能同时命中多个来源，取最先命中的）。 */
 export type ProtectedSource = 'installation' | 'chamber' | 'family'
@@ -91,9 +82,7 @@ export interface ProtectedFacts {
 }
 
 /** 派生结果：ok=false 时调用方走降级阶梯，绝不把空集当成"没有保护"。 */
-export type ProtectedDerivation =
-  | { ok: true; set: ProtectedSet }
-  | { ok: false; reason: string }
+export type ProtectedDerivation = { ok: true; set: ProtectedSet } | { ok: false; reason: string }
 
 /**
  * 派生受保护集合。`familyNames === null` 表示该后端没有族事实源（ssh）——仍返回 `ok:true`
@@ -103,17 +92,20 @@ export type ProtectedDerivation =
 export function deriveProtectedSet(facts: ProtectedFacts): ProtectedDerivation {
   const names = new Map<string, ProtectedSource>()
   for (const name of facts.installationBundles ?? PROFILE_BUNDLES_SNAPSHOT) {
-    if (typeof name !== 'string' || name === '') return { ok: false, reason: 'installation bundle list contains a non-string/empty name' }
+    if (typeof name !== 'string' || name === '')
+      return { ok: false, reason: 'installation bundle list contains a non-string/empty name' }
     if (!names.has(name)) names.set(name, 'installation')
   }
   for (const name of facts.seedNames) {
-    if (typeof name !== 'string' || name === '') return { ok: false, reason: 'seed registry resolved to a non-string/empty name' }
+    if (typeof name !== 'string' || name === '')
+      return { ok: false, reason: 'seed registry resolved to a non-string/empty name' }
     if (!names.has(name)) names.set(name, 'chamber')
   }
   if (facts.familyNames !== null) {
     if (facts.familyNames.length === 0) return { ok: false, reason: 'runtime family resolved to an empty name set' }
     for (const name of facts.familyNames) {
-      if (typeof name !== 'string' || name === '') return { ok: false, reason: 'runtime family contains a non-string/empty name' }
+      if (typeof name !== 'string' || name === '')
+        return { ok: false, reason: 'runtime family contains a non-string/empty name' }
       if (!names.has(name)) names.set(name, 'family')
     }
   }
@@ -155,18 +147,18 @@ const SAFE_PACKAGE_NAME = /^(@[a-zA-Z0-9][a-zA-Z0-9._-]*\/)?[a-zA-Z0-9][a-zA-Z0-
 /** 运行时线族集合的解析结果（`lockfilePath` 是实际采用的锁文件，证据用）。 */
 export type RuntimeFamilyResolution =
   | {
-    ok: true
-    names: readonly string[]
-    /** 每个族名字由运行时线提供的版本集合；键缺席 = 该来源没有版本事实。 */
-    versions: FamilyVersions
-    /** pinned-lockfile = 已提交的运行时线锚（首选）；lockfile-closure = 活动树的锁文件；
-     *  runtime-tree = 无锁文件时的树枚举兜底。 */
-    source: 'pinned-lockfile' | 'lockfile-closure' | 'runtime-tree'
-    lockfilePath: string | null
-    /** 树枚举原始结果（证据字段：锁文件命中时为 null —— 懒枚举，不白读目录；
-     *  真正用树作来源时它等于 names）。调用方只用它做日志/诊断。 */
-    treeNames: readonly string[] | null
-  }
+      ok: true
+      names: readonly string[]
+      /** 每个族名字由运行时线提供的版本集合；键缺席 = 该来源没有版本事实。 */
+      versions: FamilyVersions
+      /** pinned-lockfile = 已提交的运行时线锚（首选）；lockfile-closure = 活动树的锁文件；
+       *  runtime-tree = 无锁文件时的树枚举兜底。 */
+      source: 'pinned-lockfile' | 'lockfile-closure' | 'runtime-tree'
+      lockfilePath: string | null
+      /** 树枚举原始结果（证据字段：锁文件命中时为 null —— 懒枚举，不白读目录；
+       *  真正用树作来源时它等于 names）。调用方只用它做日志/诊断。 */
+      treeNames: readonly string[] | null
+    }
   | { ok: false; reason: string }
 
 // familyNamesFromLockfileClosure 的实现在 leaf 模块 runtime-family.ts；本文件经上面的 re-export 读同一份。
@@ -197,7 +189,9 @@ export function familyVersionsFromLockfileClosure(lockfileText: string): Map<str
  * 树枚举的名字 + 版本事实：目录名给名字，各包 package.json 给版本（读不到就不登记该名字的
  * 版本）。树是锁文件缺席时的兜底来源，只有这条路径额外花读清单的成本。
  */
-function familyFactsFromRuntimeTree(workspacePath: string): { names: string[]; versions: Map<string, string[]> } | null {
+function familyFactsFromRuntimeTree(
+  workspacePath: string,
+): { names: string[]; versions: Map<string, string[]> } | null {
   const dir = join(workspacePath, 'node_modules', '@deepseek-ai')
   if (!existsSync(dir)) return null
   let entries: Dirent[]
@@ -263,7 +257,9 @@ export function resolveRuntimeFamily(
       if (findings.length > 0) {
         rejected.push(`${candidate.path}: ${findings.join('; ')}`)
       } else if (parserDisagreement) {
-        rejected.push(`${candidate.path}: the closure yielded ${names.length} names but no parseable versions (the name and version parsers disagree about the same keys)`)
+        rejected.push(
+          `${candidate.path}: the closure yielded ${names.length} names but no parseable versions (the name and version parsers disagree about the same keys)`,
+        )
       } else {
         return {
           ok: true,
@@ -298,9 +294,10 @@ export function resolveRuntimeFamily(
   }
   return {
     ok: false,
-    reason: rejected.length > 0
-      ? `no trustworthy runtime family facts (${rejected.join(' | ')})`
-      : `no runtime family facts under ${workspacePath} (neither a usable pnpm-lock.yaml nor node_modules/@deepseek-ai)`,
+    reason:
+      rejected.length > 0
+        ? `no trustworthy runtime family facts (${rejected.join(' | ')})`
+        : `no runtime family facts under ${workspacePath} (neither a usable pnpm-lock.yaml nor node_modules/@deepseek-ai)`,
   }
 }
 

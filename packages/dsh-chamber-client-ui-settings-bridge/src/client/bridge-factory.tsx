@@ -13,10 +13,7 @@
  */
 import { Component, createContext, useContext, useMemo, type ReactNode } from 'react'
 import { ANCHOR_STYLE, BridgeAssemblyError, BridgeOwnershipError } from './bridge-primitives.ts'
-import {
-  planFactorySeat,
-  type SettingsSectionViewInput,
-} from './factory-seat.ts'
+import { planFactorySeat, type SettingsSectionViewInput } from './factory-seat.ts'
 import type { WorkspacePickerSeat } from './workspace-picker-seat.ts'
 import { WorkspacePickerTarget } from './WorkspacePickerPortal.tsx'
 
@@ -43,7 +40,12 @@ class BridgeFactoryBoundary extends Component<{ name: string; children: ReactNod
 }
 
 /** One settings-page Factory occurrence: ancestry guard → occurrence anchor → error face. */
-function BridgeSettingsPageFactory({ factoryName, sectionId, close, renderSection }: {
+function BridgeSettingsPageFactory({
+  factoryName,
+  sectionId,
+  close,
+  renderSection,
+}: {
   factoryName: string
   sectionId: string | undefined
   close: (() => void) | undefined
@@ -60,9 +62,7 @@ function BridgeSettingsPageFactory({ factoryName, sectionId, close, renderSectio
   return (
     <FactoryAncestryContext.Provider value={next}>
       <div data-slot-factory={factoryName} style={ANCHOR_STYLE}>
-        <BridgeFactoryBoundary name={factoryName}>
-          {renderSection({ id: sectionId, close })}
-        </BridgeFactoryBoundary>
+        <BridgeFactoryBoundary name={factoryName}>{renderSection({ id: sectionId, close })}</BridgeFactoryBoundary>
       </div>
     </FactoryAncestryContext.Provider>
   )
@@ -72,10 +72,14 @@ function BridgeSettingsPageFactory({ factoryName, sectionId, close, renderSectio
 const warnedFactories = new Set<string>()
 
 /** The entry-kit `renderFactorySlot` seat shape (structural: the vendor type is stricter). */
-export type BridgeRenderFactorySlot = (name: string, props: object, options?: {
-  slots?: Readonly<Record<string, unknown>>
-  fallback?: ReactNode
-}) => ReactNode
+export type BridgeRenderFactorySlot = (
+  name: string,
+  props: object,
+  options?: {
+    slots?: Readonly<Record<string, unknown>>
+    fallback?: ReactNode
+  },
+) => ReactNode
 
 /**
  * Build the entry-kit factory seat over one source's ledger.
@@ -96,8 +100,7 @@ export function createFactorySeat(
     if (plan.kind === 'fallback') {
       if (!warnedFactories.has(name)) {
         warnedFactories.add(name)
-        console.warn(
-          `[dsh-chamber] settings bridge: factory '${name}' is not bridgeable; rendering its fallback`)
+        console.warn(`[dsh-chamber] settings bridge: factory '${name}' is not bridgeable; rendering its fallback`)
       }
       return <>{plan.fallback}</>
     }

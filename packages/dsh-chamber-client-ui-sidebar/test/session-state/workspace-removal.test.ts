@@ -282,7 +282,9 @@ test('wiring: the intent is published before the wire, withdrawn on failure, app
   // 会在该时序下静默退回闪烁，而其余锁全绿。
   const withdrawalHandlerAt = subscriptions.indexOf('chamberBridge.onWorkspaceRemoved(')
   assert.notEqual(withdrawalHandlerAt, -1, 'the echo-withdrawal handler must exist')
-  const withdrawalHandler = subscriptions.slice(withdrawalHandlerAt, subscriptions.indexOf('}, [updateWorkspaceEcho])', withdrawalHandlerAt))
+  const nextHandler = subscriptions.indexOf('chamberBridge.onWorkspaceRenamed(', withdrawalHandlerAt)
+  assert.ok(nextHandler > withdrawalHandlerAt)
+  const withdrawalHandler = subscriptions.slice(withdrawalHandlerAt, nextHandler)
   assert.doesNotMatch(withdrawalHandler, /removePendingWorkspaceRemoval|updateRemoval/,
     'the success side never withdraws the removal intent (the authority remove frame is the convergence point)')
   assert.match(subscriptions, /recordPendingWorkspaceRemoval\(swept, sourceId, fact\.workspaceId, now\)/,
@@ -311,7 +313,7 @@ test('wiring: the intent is published before the wire, withdrawn on failure, app
   const app = read('../../../renderer/src/App.tsx') + ' ' + read('../../../renderer/src/app-hooks/use-projection-publish.ts')
   // PR2 appends the Git layout version after the removal ledger (parameter order stays
   // a wiring contract; the cache + ledger half is unchanged).
-  assert.match(app, /sessionFacts, projectionCaches\.servers, echoes\.placement, archivedFilters, echoes\.removal, gitFlagsVersion\)/,
+  assert.match(app, /sessionFacts,\s+projectionCaches\.servers,\s+echoes\.placement,\s+archivedFilters,\s+echoes\.removal,\s+gitFlagsVersion,?\s*\)/,
     'the SAME deriveServers call carries BOTH the per-source cache (the sink evidence lives on its entry) and the removal ledger — dropping either silently degrades the correction to the old flicker; the cache parameter is the load-bearing half')
   assert.match(app, /updateRemoval\(sweepPendingRemovals\(echoStore\.getSnapshot\(\)\.removal, Date\.now\(\)\)\)/,
     'the removal ledger rides the shared TTL clock (a convergence that never arrives must still expire)')

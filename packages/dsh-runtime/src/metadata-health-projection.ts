@@ -47,14 +47,27 @@ export function projectMetadataHealthFacts(
   { markerRescueAvailable }: { markerRescueAvailable: boolean },
 ): MetadataHealthProjectionFacts {
   const components = new Set<RuntimeMetadataComponent>()
-  if (health.current.kind === 'corrupt' || health.current.kind === 'unknown'
-    || health.corruptEvidence.some(name => name.startsWith('current.'))) components.add('current')
-  if (health.override.kind === 'corrupt' || health.override.kind === 'unknown'
-    || health.corruptEvidence.some(name => name.startsWith('override.json.'))) components.add('override')
-  if (health.activationJournal.kind === 'corrupt'
-    || health.corruptEvidence.some(name => name.startsWith('activation-journal.json.'))) components.add('activation-journal')
-  if (health.recovery.kind === 'corrupt'
-    || (health.recovery.kind === 'valid' && health.recovery.record.phase !== 'finalized')) {
+  if (
+    health.current.kind === 'corrupt' ||
+    health.current.kind === 'unknown' ||
+    health.corruptEvidence.some(name => name.startsWith('current.'))
+  )
+    components.add('current')
+  if (
+    health.override.kind === 'corrupt' ||
+    health.override.kind === 'unknown' ||
+    health.corruptEvidence.some(name => name.startsWith('override.json.'))
+  )
+    components.add('override')
+  if (
+    health.activationJournal.kind === 'corrupt' ||
+    health.corruptEvidence.some(name => name.startsWith('activation-journal.json.'))
+  )
+    components.add('activation-journal')
+  if (
+    health.recovery.kind === 'corrupt' ||
+    (health.recovery.kind === 'valid' && health.recovery.record.phase !== 'finalized')
+  ) {
     components.add('recovery-marker')
   }
   if (health.corruptEvidence.length > 0) components.add('retained-evidence')
@@ -62,10 +75,11 @@ export function projectMetadataHealthFacts(
   // shared leaf honest for hosts feeding a partially-populated fact set (an unreadable
   // selection leaf is as unrecoverable as a corrupt one).
   const selectionUnreadable = health.current.kind === 'unknown' || health.override.kind === 'unknown'
-  const needsRecovery = health.status === 'selection-corrupt'
-    || selectionUnreadable
-    || health.status === 'recovery-in-progress'
-    || (health.status === 'recovery-marker-corrupt' && markerRescueAvailable)
+  const needsRecovery =
+    health.status === 'selection-corrupt' ||
+    selectionUnreadable ||
+    health.status === 'recovery-in-progress' ||
+    (health.status === 'recovery-marker-corrupt' && markerRescueAvailable)
   return { components: [...components], needsRecovery }
 }
 
@@ -84,7 +98,6 @@ export function projectMetadataRecoveryGate(
 ): MetadataRecoveryGateDecision {
   return {
     needsRecovery: projectMetadataHealthFacts(health, options).needsRecovery,
-    startupMustBlock: health.status === 'recovery-in-progress'
-      || health.status === 'recovery-marker-corrupt',
+    startupMustBlock: health.status === 'recovery-in-progress' || health.status === 'recovery-marker-corrupt',
   }
 }

@@ -33,18 +33,22 @@ public enum ZoomPersistence {
     }
 
     /// 读取（缺键/类型不符 → 1.0；越界 → clamp）。
-    public static func load(defaults: UserDefaults,
-                            key: String,
-                            range: ClosedRange<Double>) -> Double {
+    public static func load(
+        defaults: UserDefaults,
+        key: String,
+        range: ClosedRange<Double>
+    ) -> Double {
         guard let stored = defaults.object(forKey: key) as? Double else { return 1.0 }
         return normalize(stored, range: range)
     }
 
     /// 写入（先 normalize，坏值绝不落盘）。
-    public static func save(defaults: UserDefaults,
-                            key: String,
-                            zoom: Double,
-                            range: ClosedRange<Double>) {
+    public static func save(
+        defaults: UserDefaults,
+        key: String,
+        zoom: Double,
+        range: ClosedRange<Double>
+    ) {
         defaults.set(normalize(zoom, range: range), forKey: key)
     }
 }

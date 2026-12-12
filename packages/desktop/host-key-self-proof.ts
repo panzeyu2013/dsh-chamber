@@ -19,15 +19,25 @@ export function runSelfProof(
       if (settled) return
       settled = true
       signal?.removeEventListener('abort', stop)
-      if (timer !== null) { clearTimeout(timer); timer = null }
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
       resolve({ stderr, timedOut })
     }
     let child: SpawnedProcess
     const stop = () => {
-      try { child?.kill('SIGKILL') } catch { /* already gone */ }
+      try {
+        child?.kill('SIGKILL')
+      } catch {
+        /* already gone */
+      }
       done(true)
     }
-    if (signal?.aborted) { done(false); return }
+    if (signal?.aborted) {
+      done(false)
+      return
+    }
     try {
       markStarted?.()
       child = spawnFn('ssh', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
@@ -39,10 +49,16 @@ export function runSelfProof(
     child.stderr?.on('data', chunk => {
       if (stderr.length < 2048) stderr += String(chunk)
     })
-    child.on('error', error => { stderr += String(error); done(false) })
+    child.on('error', error => {
+      stderr += String(error)
+      done(false)
+    })
     child.on('exit', () => done(false))
     signal?.addEventListener('abort', stop, { once: true })
-    if (signal?.aborted) { stop(); return }
+    if (signal?.aborted) {
+      stop()
+      return
+    }
     timer = setTimeout(stop, timeoutMs)
     timer.unref?.()
   })

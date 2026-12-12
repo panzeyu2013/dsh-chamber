@@ -1,7 +1,5 @@
 /** Opaque branch selection accepted by previewCreate. */
-export type GitBranchSpec =
-  | { kind: 'existing'; name: string }
-  | { kind: 'new'; name: string }
+export type GitBranchSpec = { kind: 'existing'; name: string } | { kind: 'new'; name: string }
 
 /** Explicit host-domain envelope nested inside Typert's transport envelope. */
 export type GitWorktreeDomainResult<T> =

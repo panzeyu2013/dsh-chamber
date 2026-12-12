@@ -75,12 +75,14 @@ export interface BrowserForwardControllerOptions {
  * The value is a lifetime identity, NOT a secret or a security boundary.
  */
 export function mintForwardConsumer(): string {
-  const api = (globalThis as {
-    crypto?: {
-      randomUUID?: () => string
-      getRandomValues?: (array: Uint8Array) => Uint8Array
+  const api = (
+    globalThis as {
+      crypto?: {
+        randomUUID?: () => string
+        getRandomValues?: (array: Uint8Array) => Uint8Array
+      }
     }
-  }).crypto
+  ).crypto
   if (api !== undefined && typeof api.randomUUID === 'function') {
     const id = api.randomUUID()
     if (FORWARD_CONSUMER_PATTERN.test(id)) return id
@@ -223,7 +225,7 @@ export class BrowserForwardController {
     if (this.disposed) return
     this.disposed = true
     const ids = [...this.attached.keys()]
-    await Promise.all(ids.map((recordId) => this.releaseRecord(recordId)))
+    await Promise.all(ids.map(recordId => this.releaseRecord(recordId)))
   }
 
   /** Release one held record and forget it; never throws. */
@@ -245,12 +247,14 @@ export class BrowserForwardController {
     const transport = this.options.transport
     if (transport === null) return null
     try {
-      const projected = parseForwardAck(await transport.release({
-        sourceId: this.options.source.sourceId,
-        sourceFingerprint: this.options.sourceFingerprint,
-        id: recordId,
-        consumer,
-      }))
+      const projected = parseForwardAck(
+        await transport.release({
+          sourceId: this.options.source.sourceId,
+          sourceFingerprint: this.options.sourceFingerprint,
+          id: recordId,
+          consumer,
+        }),
+      )
       return projected.ok ? null : projected.code
     } catch {
       // The bridge died with the occurrence; main's renderer-lifecycle revoke

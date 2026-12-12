@@ -10,15 +10,7 @@
  * flavor 冲突，故返回 `unsupported` 放行（调用方 loud 记录，绝不假装已互斥）。
  * 锁记录 `{pid, startedAt, shell}` 与 Swift 侧逐字一致，仅供诊断；仲裁权在锁本身，绝不用 pid 探活做仲裁。取锁失败 fail-closed。
  */
-import {
-  closeSync,
-  fchmodSync,
-  fstatSync,
-  ftruncateSync,
-  openSync,
-  readFileSync,
-  writeSync,
-} from 'node:fs'
+import { closeSync, fchmodSync, fstatSync, ftruncateSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { describeError } from './describe-error.ts'
 import path from 'node:path'
 

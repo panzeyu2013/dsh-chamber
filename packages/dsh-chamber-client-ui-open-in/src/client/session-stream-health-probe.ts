@@ -93,10 +93,7 @@ function isMainViewRetained(sessions: SessionsLoose, sessionId: string): boolean
  * selection is reachable exactly like a catalogued row.
  * Every access is guarded; any drift yields undefined, read as "no lever".
  */
-function readCurrentSession(
-  sessions: SessionsLoose | undefined,
-  sessionId: string,
-): SessionResyncLoose | undefined {
+function readCurrentSession(sessions: SessionsLoose | undefined, sessionId: string): SessionResyncLoose | undefined {
   if (sessions === undefined) return undefined
   try {
     if (!isMainViewRetained(sessions, sessionId)) return undefined
@@ -118,10 +115,7 @@ function readCurrentSession(
  * (guarded). The property RESYNC READ can throw on a hostile proxy, so the
  * capability check lives inside the guard too.
  */
-function readSessionResyncFace(
-  sessions: SessionsLoose | undefined,
-  sessionId: string,
-): SessionResyncLoose | undefined {
+function readSessionResyncFace(sessions: SessionsLoose | undefined, sessionId: string): SessionResyncLoose | undefined {
   const session = readCurrentSession(sessions, sessionId)
   if (session === undefined) return undefined
   try {
@@ -152,14 +146,16 @@ export function sessionOpenInFlight(sessions: SessionsLoose | undefined, session
 
 /** Read the concrete current session's opening result for a page-level seat. */
 export function sessionOpenState(
-  sessions: SessionsLoose | undefined, sessionId: string,
+  sessions: SessionsLoose | undefined,
+  sessionId: string,
 ): 'cold' | 'loading' | 'open' | 'error' | undefined {
   const session = readCurrentSession(sessions, sessionId)
   try {
     const value = session?.getSnapshot?.().openState
-    return value === 'cold' || value === 'loading' || value === 'open' || value === 'error'
-      ? value : undefined
-  } catch { return undefined }
+    return value === 'cold' || value === 'loading' || value === 'open' || value === 'error' ? value : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -181,9 +177,10 @@ export function hasSessionStreamResync(sessions: SessionsLoose | undefined, targ
 // separately. Share the guard through their one page realm, not module identity.
 const RESYNC_GUARD_KEY = Symbol.for('dsh-chamber:session-resync-in-flight')
 const resyncGuardRealm = globalThis as unknown as Record<symbol, unknown>
-const resyncingSessions: WeakSet<SessionResyncLoose> = resyncGuardRealm[RESYNC_GUARD_KEY] instanceof WeakSet
-  ? resyncGuardRealm[RESYNC_GUARD_KEY] as WeakSet<SessionResyncLoose>
-  : new WeakSet<SessionResyncLoose>()
+const resyncingSessions: WeakSet<SessionResyncLoose> =
+  resyncGuardRealm[RESYNC_GUARD_KEY] instanceof WeakSet
+    ? (resyncGuardRealm[RESYNC_GUARD_KEY] as WeakSet<SessionResyncLoose>)
+    : new WeakSet<SessionResyncLoose>()
 resyncGuardRealm[RESYNC_GUARD_KEY] = resyncingSessions
 
 export function sessionStreamResyncInFlight(sessions: SessionsLoose | undefined, targetId: string): boolean {
@@ -213,8 +210,12 @@ export function resyncSessionStream(sessions: SessionsLoose | undefined, targetI
     resyncingSessions.add(face)
     const pending = resync.call(face)
     void Promise.resolve(pending).then(
-      () => { resyncingSessions.delete(face) },
-      () => { resyncingSessions.delete(face) },
+      () => {
+        resyncingSessions.delete(face)
+      },
+      () => {
+        resyncingSessions.delete(face)
+      },
     )
     return true
   } catch {
@@ -233,10 +234,15 @@ export function resyncSessionStream(sessions: SessionsLoose | undefined, targetI
  * `presented` MORE permissive — a false negative would silently disable the
  * recovery arm, while a false positive is bounded.
  */
-export function isConversationSurfacePresented(target: {
-  readonly visibilityState?: string | undefined
-  querySelector(selector: string): unknown
-} | null | undefined): boolean {
+export function isConversationSurfacePresented(
+  target:
+    | {
+        readonly visibilityState?: string | undefined
+        querySelector(selector: string): unknown
+      }
+    | null
+    | undefined,
+): boolean {
   if (target === null || target === undefined) return false
   if (target.visibilityState === 'hidden') return false
   return target.querySelector('[data-chat-flow]') !== null

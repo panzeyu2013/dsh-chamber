@@ -93,9 +93,9 @@ export function planCheckoutArchive(
 ): CheckoutArchivePlan {
   const byId = new Map(sessions.map(session => [session.sessionId, session]))
   const roots = sessions
-    .filter(session =>
-      session.blank !== true
-      && isInsideCheckout(session.workingDirectory ?? session.cwd, checkoutPath))
+    .filter(
+      session => session.blank !== true && isInsideCheckout(session.workingDirectory ?? session.cwd, checkoutPath),
+    )
     .map(session => session.sessionId)
   const children = new Map<string, string[]>()
   for (const session of sessions) {

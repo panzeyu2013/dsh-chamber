@@ -11,7 +11,14 @@ import { resolve, sep } from 'node:path'
 import { MAX_PREVIEWS, PREVIEW_TTL_MS } from './core-constants.ts'
 import { GitWorktreeError } from './core-errors.ts'
 import type { CreateOperationRecord, PreviewRecord, SourceSnapshot, WorktreeTopology } from './core-internals.ts'
-import type { CreateInput, CreateResult, GitCommandResult, PreviewCreateInput, PreviewCreateResult, WorkspaceFact } from './core-types.ts'
+import type {
+  CreateInput,
+  CreateResult,
+  GitCommandResult,
+  PreviewCreateInput,
+  PreviewCreateResult,
+  WorkspaceFact,
+} from './core-types.ts'
 import { fail, opaqueId, parseCreateInput, parsePreviewInput, previewToken } from './core-validation.ts'
 
 /** Narrow host surface the create path needs; GitWorktreeCore satisfies it. */
@@ -54,7 +61,12 @@ export interface CreateOps {
   previewCreate(untrusted: PreviewCreateInput): Promise<PreviewCreateResult>
   create(untrusted: CreateInput): Promise<CreateResult>
   verifyCreatedReplay(record: CreateOperationRecord): Promise<CreateResult>
-  performCreate(id: string, preview: PreviewRecord, operation: CreateOperationRecord, replayed: boolean,): Promise<CreateResult>
+  performCreate(
+    id: string,
+    preview: PreviewRecord,
+    operation: CreateOperationRecord,
+    replayed: boolean,
+  ): Promise<CreateResult>
   uniquePreviewToken(): string
   publicPreview(preview: PreviewRecord): PreviewCreateResult
   evictOldestCreateOperationIfFull(): void
@@ -204,10 +216,12 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
     if (result === undefined) throw new Error('created operation is missing its terminal result')
     return await deps.mutex.run(result.commonDir, async () => {
       const topology = await deps.topology(record.preview.mainPath)
-      if (topology.commonDir !== result.commonDir
-        || topology.commonDir !== record.preview.commonDir
-        || topology.mainPath !== record.preview.mainPath
-        || opaqueId('repo', topology.commonDir) !== result.repoId) {
+      if (
+        topology.commonDir !== result.commonDir ||
+        topology.commonDir !== record.preview.commonDir ||
+        topology.mainPath !== record.preview.mainPath ||
+        opaqueId('repo', topology.commonDir) !== result.repoId
+      ) {
         fail('operation-conflict', 'created operation repository changed before terminal replay')
       }
       const state = await deps.readSource()
@@ -217,15 +231,17 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
         fail('operation-conflict', 'source workspace changed before terminal replay')
       }
       const target = topology.worktrees.find(worktree => worktree.path === result.path)
-      if (target === undefined
-        || target === topology.worktrees[0]
-        || target.bare
-        || result.path !== record.preview.targetPath
-        || target.branch !== result.branch
-        || target.branch !== record.preview.branch
-        || target.head !== result.head
-        || target.head !== record.preview.baseHead
-        || opaqueId('worktree', topology.commonDir, target.path) !== result.worktreeId) {
+      if (
+        target === undefined ||
+        target === topology.worktrees[0] ||
+        target.bare ||
+        result.path !== record.preview.targetPath ||
+        target.branch !== result.branch ||
+        target.branch !== record.preview.branch ||
+        target.head !== result.head ||
+        target.head !== record.preview.baseHead ||
+        opaqueId('worktree', topology.commonDir, target.path) !== result.worktreeId
+      ) {
         fail('operation-conflict', 'created worktree no longer has the terminal operation identity')
       }
       return { ...result, replayed: true }
@@ -260,9 +276,7 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
         if (!operation.attemptedCreate) {
           fail('target-exists', `target path '${targetPath}' was not created by this operation`)
         }
-        if (reconciled.bare
-          || reconciled.branch !== preview.branch
-          || reconciled.head !== preview.baseHead) {
+        if (reconciled.bare || reconciled.branch !== preview.branch || reconciled.head !== preview.baseHead) {
           fail('operation-conflict', 'operation target exists with a different branch or HEAD')
         }
         // The add may have committed while its response failed: complete the untouched
@@ -313,7 +327,7 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
       // Re-read the registry immediately before mutation; this closes ordinary UI races.
       const latest = await deps.readSource()
       const latestWorkspace = deps.workspace(latest, preview.sourceWorkspaceId)
-      if (await deps.existingPath(latestWorkspace.path) !== canonicalSource) {
+      if ((await deps.existingPath(latestWorkspace.path)) !== canonicalSource) {
         fail('preview-stale', 'source workspace path changed after preview')
       }
 
@@ -322,9 +336,10 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
       await deps.ensureWorktreeRoot(targetRoot)
       operation.attemptedCreate = true
       // Step 1 of the forge-parity two-step checkout: write the admin record only.
-      const args = preview.branchMode === 'existing'
-        ? ['worktree', 'add', '--no-checkout', '--', targetPath, preview.branch]
-        : ['worktree', 'add', '--no-checkout', '-b', preview.branch, '--', targetPath, preview.baseHead]
+      const args =
+        preview.branchMode === 'existing'
+          ? ['worktree', 'add', '--no-checkout', '--', targetPath, preview.branch]
+          : ['worktree', 'add', '--no-checkout', '-b', preview.branch, '--', targetPath, preview.baseHead]
       try {
         await deps.gitChecked(topology.mainPath, args, true)
       } catch (error) {
@@ -343,11 +358,13 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
 
       const after = await deps.topology(topology.mainPath)
       const created = after.worktrees.find(worktree => worktree.path === targetPath)
-      if (after.commonDir !== topology.commonDir
-        || created === undefined
-        || created.branch !== preview.branch
-        || created.head !== preview.baseHead
-        || created.bare) {
+      if (
+        after.commonDir !== topology.commonDir ||
+        created === undefined ||
+        created.branch !== preview.branch ||
+        created.head !== preview.baseHead ||
+        created.bare
+      ) {
         fail('postcondition-failed', 'Git did not publish the expected worktree identity')
       }
       return {
@@ -392,9 +409,7 @@ export function createWorktreeCreateOps(deps: CreateOpsDeps): CreateOps {
     for (const [id, record] of deps.createOperations) {
       // Capacity pressure may discard only a proven no-admission failure: an uncertain/
       // created record is an idempotency tombstone.
-      if (record.state !== 'ready'
-        || record.attemptedCreate
-        || record.createResult !== undefined) continue
+      if (record.state !== 'ready' || record.attemptedCreate || record.createResult !== undefined) continue
       if (oldest === undefined || record.updatedAt < oldest.updatedAt) {
         oldest = { id, updatedAt: record.updatedAt }
       }

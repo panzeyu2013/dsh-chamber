@@ -1,10 +1,14 @@
 /** Client for the chamber host Git Remote over the shared per-instance carrier. */
-import {
-  getInstanceClient, InstanceDomainMissingError, type UnaryResult,
-} from '@dsh-chamber/dsh-chamber-client-core'
+import { getInstanceClient, InstanceDomainMissingError, type UnaryResult } from '@dsh-chamber/dsh-chamber-client-core'
 import type {
-  BranchCandidatesResult, CreateWorktreeResult, EnterWorktreeInput, EnterWorktreeResult, GitWorktreeSnapshot, PreviewCreateInput,
-  PreviewCreateResult, RemoveWorktreeResult,
+  BranchCandidatesResult,
+  CreateWorktreeResult,
+  EnterWorktreeInput,
+  EnterWorktreeResult,
+  GitWorktreeSnapshot,
+  PreviewCreateInput,
+  PreviewCreateResult,
+  RemoveWorktreeResult,
 } from './types.ts'
 import { errorMessage, isRecord } from '@dsh-chamber/dsh-chamber-client-core'
 import { HttpBudgetUnscheduledError } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
@@ -35,12 +39,14 @@ export class GitWorktreeRpcError extends Error {
  */
 export function isAmbiguousGitRpcFailure(error: unknown): boolean {
   if (!(error instanceof GitWorktreeRpcError)) return true
-  return error.code === 'http-error'
-    || error.code === 'invalid-envelope'
-    || error.code === 'rpc-failed'
-    || error.code === 'invalid-domain-result'
-    || error.code === 'invalid-domain-value'
-    || error.retryable === true
+  return (
+    error.code === 'http-error' ||
+    error.code === 'invalid-envelope' ||
+    error.code === 'rpc-failed' ||
+    error.code === 'invalid-domain-result' ||
+    error.code === 'invalid-domain-value' ||
+    error.retryable === true
+  )
 }
 
 /**
@@ -200,7 +206,8 @@ function oidField(value: Record<string, any>, field: string, method: string): st
 }
 
 function assertEqual(method: string, field: string, actual: unknown, expected: unknown): void {
-  if (actual !== expected) invalidValue(method, `${field} does not match the request context`, { field, expected, actual })
+  if (actual !== expected)
+    invalidValue(method, `${field} does not match the request context`, { field, expected, actual })
 }
 
 function stringArrayField(value: Record<string, any>, field: string, method: string): string[] {
@@ -247,10 +254,7 @@ export function decodeBranchesValue(
   return result
 }
 
-export function decodePreviewCreateValue(
-  value: unknown,
-  input: PreviewCreateInput,
-): PreviewCreateResult {
+export function decodePreviewCreateValue(value: unknown, input: PreviewCreateInput): PreviewCreateResult {
   const method = 'previewCreate'
   if (!isRecord(value)) invalidValue(method, 'result must be an object')
   const expiresAt = value.expiresAt
@@ -301,10 +305,7 @@ export function decodeCreateValue(
   return result
 }
 
-export function decodeEnterValue(
-  value: unknown,
-  input: EnterWorktreeInput,
-): EnterWorktreeResult {
+export function decodeEnterValue(value: unknown, input: EnterWorktreeInput): EnterWorktreeResult {
   const method = 'enter'
   if (!isRecord(value)) invalidValue(method, 'result must be an object')
   const result: EnterWorktreeResult = {
@@ -339,12 +340,11 @@ export function decodeRemoveValue(
     branch,
     head: oidField(value, 'head', method),
     sessionIds: stringArrayField(value, 'sessionIds', method),
-    next: value.next === 'delete-workspace' || value.next === 'none'
-      ? value.next
-      : invalidValue(method, "next must be 'delete-workspace' or 'none'"),
-    branchPreserved: value.branchPreserved === true
-      ? true
-      : invalidValue(method, 'branchPreserved must be true'),
+    next:
+      value.next === 'delete-workspace' || value.next === 'none'
+        ? value.next
+        : invalidValue(method, "next must be 'delete-workspace' or 'none'"),
+    branchPreserved: value.branchPreserved === true ? true : invalidValue(method, 'branchPreserved must be true'),
   }
   // Decode invariant: `next` and `workspaceId` must agree — a 'delete-workspace' without an id would call deleteWorkspace(undefined).
   if ((result.next === 'delete-workspace') !== (result.workspaceId !== undefined)) {
@@ -376,7 +376,12 @@ const GIT_MUTATION_METHODS: ReadonlySet<string> = new Set(['create', 'remove', '
 export type GitSourceClient = ReturnType<typeof getInstanceClient>
 type GitSource = string | GitSourceClient
 
-async function callGitRemote(source: GitSource, method: string, input?: unknown, signal?: AbortSignal): Promise<unknown> {
+async function callGitRemote(
+  source: GitSource,
+  method: string,
+  input?: unknown,
+  signal?: AbortSignal,
+): Promise<unknown> {
   const endpoint = `gitWorktree/${method}`
   let transport: UnaryResult<unknown>
   try {
@@ -430,13 +435,13 @@ async function callGitRemote(source: GitSource, method: string, input?: unknown,
   if (carrier.ok !== true) {
     const error = carrier.error
     if (
-      !isRecord(error)
-      || typeof error.code !== 'string'
-      || error.code === ''
-      || typeof error.message !== 'string'
-      || error.message === ''
-      || (error.retryable !== undefined && typeof error.retryable !== 'boolean')
-      || (error.details !== undefined && !isRecord(error.details))
+      !isRecord(error) ||
+      typeof error.code !== 'string' ||
+      error.code === '' ||
+      typeof error.message !== 'string' ||
+      error.message === '' ||
+      (error.retryable !== undefined && typeof error.retryable !== 'boolean') ||
+      (error.details !== undefined && !isRecord(error.details))
     ) {
       throw new GitWorktreeRpcError('invalid-domain-result', 'The Git Remote domain error has an invalid shape')
     }
@@ -466,12 +471,7 @@ export const gitWorktreeApi = {
     input: { sourceWorkspaceId: string; expectedRepoId?: string },
     signal?: AbortSignal,
   ): Promise<BranchCandidatesResult> {
-    const value = await callGitRemote(
-      sourceId,
-      'branches',
-      { sourceWorkspaceId: input.sourceWorkspaceId },
-      signal,
-    )
+    const value = await callGitRemote(sourceId, 'branches', { sourceWorkspaceId: input.sourceWorkspaceId }, signal)
     return decodeBranchesValue(value, input, input.expectedRepoId)
   },
   async previewCreate(sourceId: GitSource, input: PreviewCreateInput): Promise<PreviewCreateResult> {

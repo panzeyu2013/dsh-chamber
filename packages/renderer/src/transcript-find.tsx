@@ -35,8 +35,8 @@ function* transcriptText(node: TranscriptNode): Iterable<string> {
     case 'assistant-step':
       if (!Array.isArray(node.data.blocks)) break
       for (const block of node.data.blocks) {
-        if (isRecord(block) && (block.kind === 'text' || block.kind === 'reasoning')
-          && typeof block.text === 'string') yield block.text
+        if (isRecord(block) && (block.kind === 'text' || block.kind === 'reasoning') && typeof block.text === 'string')
+          yield block.text
       }
       break
     case 'user':
@@ -108,19 +108,29 @@ export function TranscriptFind({ columnRef, order, nodes, locate }: TranscriptFi
     const page = column?.ownerDocument
     if (!enabled || column === null || page === undefined) return
     const source = column.closest<HTMLElement>('[data-instance]')?.dataset.instance
-    const ownsFind = (): boolean => (source === undefined || source === getPaintedSource())
-      && shouldRunBackgroundPhase(page.visibilityState)
-    const onPhase = (): void => { if (!ownsFind()) close(false) }
+    const ownsFind = (): boolean =>
+      (source === undefined || source === getPaintedSource()) && shouldRunBackgroundPhase(page.visibilityState)
+    const onPhase = (): void => {
+      if (!ownsFind()) close(false)
+    }
     const onKey = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.key.toLowerCase() !== 'f' || event.metaKey === event.ctrlKey
-        || event.altKey || event.shiftKey || !ownsFind()) return
+      if (
+        event.defaultPrevented ||
+        event.key.toLowerCase() !== 'f' ||
+        event.metaKey === event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        !ownsFind()
+      )
+        return
       const target = event.target as Element | null
       if (target?.closest?.('[role="dialog"], [inert]') || column.closest('[inert], [aria-hidden="true"]')) return
       if (event.ctrlKey && /Mac/.test(page.defaultView?.navigator.platform ?? '')) return
       const owner = target?.closest?.('[data-conversation-scroll]')
       if (owner != null && owner !== column.closest('[data-conversation-scroll]')) return
       event.preventDefault()
-      if (input.current === null && page.activeElement instanceof HTMLElement) previousFocus.current = page.activeElement
+      if (input.current === null && page.activeElement instanceof HTMLElement)
+        previousFocus.current = page.activeElement
       setOpen(true)
       input.current?.select()
       input.current?.focus({ preventScroll: true })
@@ -180,7 +190,10 @@ export function TranscriptFind({ columnRef, order, nodes, locate }: TranscriptFi
     setRequest({ query: value, direction, from })
   }
   return (
-    <form className="chamber-transcript-find" role="search" aria-label={text('transcriptFind.label')}
+    <form
+      className="chamber-transcript-find"
+      role="search"
+      aria-label={text('transcriptFind.label')}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return
         if (event.key === 'Escape') {
@@ -192,16 +205,36 @@ export function TranscriptFind({ columnRef, order, nodes, locate }: TranscriptFi
           search(query, -1, match?.key)
         }
       }}
-      onSubmit={event => { event.preventDefault(); search(query, 1, match?.key) }}>
-      <input ref={input} type="search" value={query} aria-label={text('transcriptFind.label')}
-        placeholder={text('transcriptFind.label')} onChange={event => {
+      onSubmit={event => {
+        event.preventDefault()
+        search(query, 1, match?.key)
+      }}
+    >
+      <input
+        ref={input}
+        type="search"
+        value={query}
+        aria-label={text('transcriptFind.label')}
+        placeholder={text('transcriptFind.label')}
+        onChange={event => {
           setQuery(event.currentTarget.value)
           search(event.currentTarget.value, 1)
-        }} />
-      <button type="button" disabled={query.trim() === ''} aria-label={text('transcriptFind.previous')}
-        onClick={() => search(query, -1, match?.key)}>↑</button>
-      <button type="submit" disabled={query.trim() === ''} aria-label={text('transcriptFind.next')}>↓</button>
-      <button type="button" aria-label={text('transcriptFind.close')} onClick={() => close(true)}>×</button>
+        }}
+      />
+      <button
+        type="button"
+        disabled={query.trim() === ''}
+        aria-label={text('transcriptFind.previous')}
+        onClick={() => search(query, -1, match?.key)}
+      >
+        ↑
+      </button>
+      <button type="submit" disabled={query.trim() === ''} aria-label={text('transcriptFind.next')}>
+        ↓
+      </button>
+      <button type="button" aria-label={text('transcriptFind.close')} onClick={() => close(true)}>
+        ×
+      </button>
       <output>{match === null ? text('transcriptFind.none') : match?.excerpt}</output>
     </form>
   )

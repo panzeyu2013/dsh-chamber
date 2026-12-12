@@ -9,13 +9,13 @@
  * (new Notification / click → window focus / notification-open push) are main.ts.
  */
 
-import { INSTANCE_ID_PATTERN } from './transport-provider.ts';
-import { describeUnknownError } from './deep-link.ts';
-import { logicalSourceIdentity } from './credential-identity.ts';
-import { createHash, randomBytes } from 'node:crypto';
+import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
+import { describeUnknownError } from './deep-link.ts'
+import { logicalSourceIdentity } from './credential-identity.ts'
+import { createHash, randomBytes } from 'node:crypto'
 
 /** 通知事件种类（design 19 §3.2）：complete / ask / request + test（设置页测试按钮）。 */
-export type NotificationKind = 'complete' | 'ask' | 'request' | 'test';
+export type NotificationKind = 'complete' | 'ask' | 'request' | 'test'
 
 /** 渲染端组装的通知请求（design 19 §3.3）——纯非秘密投影。 */
 export interface NotificationRequest {
@@ -101,9 +101,7 @@ type SourceProofIdentityScheme = 1 | 2
  * restarts and a gateway SSH-account/mechanism edit, rotating only when the logical
  * deployment or the id changes. Only this digest is persisted, never plaintext fields. */
 function notificationSourceIdentityDigest(instance: NotificationSourceProofInstance): string {
-  return createHash('sha256')
-    .update(logicalSourceIdentity(instance))
-    .digest('hex')
+  return createHash('sha256').update(logicalSourceIdentity(instance)).digest('hex')
 }
 
 /** The identity-scheme-1 digest (legacy five-field tuple). Kept ONLY for the tolerant
@@ -112,13 +110,7 @@ function notificationSourceIdentityDigest(instance: NotificationSourceProofInsta
  *  rotating every gateway proof once on upgrade. */
 function legacyNotificationSourceIdentityDigest(instance: NotificationSourceProofInstance): string {
   return createHash('sha256')
-    .update(JSON.stringify([
-      instance.kind,
-      instance.host,
-      instance.user,
-      instance.sshPort,
-      instance.remotePort,
-    ]))
+    .update(JSON.stringify([instance.kind, instance.host, instance.user, instance.sshPort, instance.remotePort]))
     .digest('hex')
 }
 
@@ -226,9 +218,11 @@ export class NotificationSourceProofs {
           this.#current.set(sourceId, current)
           this.#dirty = true
         }
-      } else if (current !== undefined
-        && current.scheme === 1
-        && current.identityDigest === legacyNotificationSourceIdentityDigest(instance)) {
+      } else if (
+        current !== undefined &&
+        current.scheme === 1 &&
+        current.identityDigest === legacyNotificationSourceIdentityDigest(instance)
+      ) {
         // Tolerant roster migration (C4): the entry was written under the legacy five-field
         // scheme and the row's LOGICAL identity has not changed (gateway SSH user/sshPort, or
         // a dsh row whose fields are the same). Preserve proof and durable history, adopt the
@@ -267,10 +261,14 @@ export class NotificationSourceProofs {
       for (const candidate of root.proofs) {
         if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) continue
         const entry = candidate as {
-          sourceId?: unknown; identityDigest?: unknown; proof?: unknown; identityScheme?: unknown
+          sourceId?: unknown
+          identityDigest?: unknown
+          proof?: unknown
+          identityScheme?: unknown
         }
         if (typeof entry.sourceId !== 'string' || entry.sourceId.length === 0 || entry.sourceId.length > 128) continue
-        if (typeof entry.identityDigest !== 'string' || !REMOTE_SOURCE_FINGERPRINT_PATTERN.test(entry.identityDigest)) continue
+        if (typeof entry.identityDigest !== 'string' || !REMOTE_SOURCE_FINGERPRINT_PATTERN.test(entry.identityDigest))
+          continue
         if (typeof entry.proof !== 'string' || !REMOTE_SOURCE_FINGERPRINT_PATTERN.test(entry.proof)) continue
         // Missing scheme = the pre-logical five-field digest (the v1 file format).
         const scheme = entry.identityScheme === undefined ? 1 : entry.identityScheme
@@ -308,10 +306,7 @@ export class NotificationSourceIncarnations {
     this.#current.set(sourceId, { fingerprint, token })
   }
 
-  replaceRemoteSources(
-    next: readonly NotificationSourceDescriptor[],
-    options?: { retainMissing?: boolean },
-  ): string[] {
+  replaceRemoteSources(next: readonly NotificationSourceDescriptor[], options?: { retainMissing?: boolean }): string[] {
     const nextById = new Map(next.map(source => [source.sourceId, source.fingerprint]))
     const retired: string[] = []
     for (const [sourceId, current] of this.#current) {
@@ -357,9 +352,7 @@ export class NotificationSourceIncarnations {
 }
 
 export function isValidNotificationSourceFingerprint(sourceId: string, fingerprint: string): boolean {
-  return sourceId === 'local'
-    ? fingerprint === 'local'
-    : REMOTE_SOURCE_FINGERPRINT_PATTERN.test(fingerprint)
+  return sourceId === 'local' ? fingerprint === 'local' : REMOTE_SOURCE_FINGERPRINT_PATTERN.test(fingerprint)
 }
 
 export const MAX_PENDING_NOTIFICATION_OPENS = 64
@@ -390,11 +383,11 @@ export function notificationWindowAttended(edges: { isFocused(): boolean }): boo
 }
 
 /** 裁决侧抑制原因（design 19 §4.1：只并入既有 error 文本，不新增回执字段）。 */
-export type NotificationSkipReason = 'disabled' | 'kind-off' | 'on-screen' | 'focused-hidden-only';
+export type NotificationSkipReason = 'disabled' | 'kind-off' | 'on-screen' | 'focused-hidden-only'
 
 /** 抑制原因 → 回执 error 文本（单一格式化点；行为级单测直测）。 */
 export function notificationSuppressionError(reason: NotificationSkipReason): string {
-  return `notification suppressed: ${reason}`;
+  return `notification suppressed: ${reason}`
 }
 
 /**
@@ -414,37 +407,37 @@ export function decideNotification(input: {
   settings: NotificationSettingsLike
   anyWindowFocused: boolean
 }): { action: 'show' } | { action: 'skip'; reason: NotificationSkipReason } {
-  const { request, settings, anyWindowFocused } = input;
-  if (request.kind === 'test') return { action: 'show' };
-  if (!settings.enabled) return { action: 'skip', reason: 'disabled' };
+  const { request, settings, anyWindowFocused } = input
+  if (request.kind === 'test') return { action: 'show' }
+  if (!settings.enabled) return { action: 'skip', reason: 'disabled' }
   const kindSwitch: Record<'complete' | 'ask' | 'request', boolean> = {
     complete: settings.onComplete,
     ask: settings.onAsk,
     request: settings.onRequest,
-  };
-  if (!kindSwitch[request.kind]) return { action: 'skip', reason: 'kind-off' };
-  if (request.requireHidden && anyWindowFocused) return { action: 'skip', reason: 'on-screen' };
+  }
+  if (!kindSwitch[request.kind]) return { action: 'skip', reason: 'kind-off' }
+  if (request.requireHidden && anyWindowFocused) return { action: 'skip', reason: 'on-screen' }
   if (settings.mode === 'hidden-only' && anyWindowFocused) {
     // 'always' 放行前台状态：注意力豁免（正在查看的会话不打扰）完全依赖渲染端
     // requireHidden，主进程注意力事实不参与（信任切分见上）。
-    return { action: 'skip', reason: 'focused-hidden-only' };
+    return { action: 'skip', reason: 'focused-hidden-only' }
   }
-  return { action: 'show' };
+  return { action: 'show' }
 }
 
 /** 去重 TTL（OpenChamber 同款）：同 key 5s 内只发一次，防事件风暴/双路径重放双发。 */
-export const NOTIFICATION_DEDUPE_TTL_MS = 5_000;
-export const MAX_NOTIFICATION_CLAIMS = 64;
+export const NOTIFICATION_DEDUPE_TTL_MS = 5_000
+export const MAX_NOTIFICATION_CLAIMS = 64
 // A reconnect may legitimately surface several independent sessions at once,
 // but native banners stop being useful well before dozens per second: eight
 // attempts per 5s bounds a compromised same-origin renderer to 1.6/s.
-export const MAX_NATIVE_NOTIFICATION_SHOWS_PER_WINDOW = 8;
-export const NATIVE_NOTIFICATION_RATE_WINDOW_MS = 5_000;
+export const MAX_NATIVE_NOTIFICATION_SHOWS_PER_WINDOW = 8
+export const NATIVE_NOTIFICATION_RATE_WINDOW_MS = 5_000
 // Native notifications outlive the rate window; their Electron object/OS-listener ownership is bounded separately.
-export const MAX_ACTIVE_NATIVE_NOTIFICATIONS = 16;
+export const MAX_ACTIVE_NATIVE_NOTIFICATIONS = 16
 /** Durable shown-receipt cap: one banner per completed run survives a host reload. */
-export const MAX_SHOWN_NOTIFICATION_RECEIPTS = 500;
-export const NATIVE_NOTIFICATION_OUTCOME_TIMEOUT_MS = 5_000;
+export const MAX_SHOWN_NOTIFICATION_RECEIPTS = 500
+export const NATIVE_NOTIFICATION_OUTCOME_TIMEOUT_MS = 5_000
 
 export interface NotificationClaimToken {
   readonly key: string
@@ -455,7 +448,10 @@ export interface NotificationClaimToken {
 
 export function notificationDeliveryKey(request: NotificationRequest): string {
   return JSON.stringify([
-    request.sourceId, request.sourceFingerprint, request.sessionId, request.kind,
+    request.sourceId,
+    request.sourceFingerprint,
+    request.sessionId,
+    request.kind,
     // complete/ask/request carry a required eventKey (enforced at the IPC boundary);
     // only the local 'test' banner has no identity, and it bypasses claim + receipts.
     request.eventKey ?? null,
@@ -484,7 +480,9 @@ export class ShownNotificationReceipts {
     this.#seam = seam
     if (seam !== undefined) this.#restore(seam.load())
   }
-  has(request: NotificationRequest): boolean { return this.#shown.has(notificationDeliveryKey(request)) }
+  has(request: NotificationRequest): boolean {
+    return this.#shown.has(notificationDeliveryKey(request))
+  }
   record(request: NotificationRequest): void {
     const key = notificationDeliveryKey(request)
     this.#shown.delete(key)
@@ -515,12 +513,17 @@ export class ShownNotificationReceipts {
           this.#shown.delete(oldest)
         }
       }
-    } catch { /* corrupt receipt file: start empty (at most one duplicate banner) */ }
+    } catch {
+      /* corrupt receipt file: start empty (at most one duplicate banner) */
+    }
   }
   #flush(): void {
     if (this.#seam === undefined) return
-    try { this.#seam.save(JSON.stringify({ v: 1, receipts: [...this.#shown.keys()] })) }
-    catch { /* receipt persistence must never fail an already-shown banner */ }
+    try {
+      this.#seam.save(JSON.stringify({ v: 1, receipts: [...this.#shown.keys()] }))
+    } catch {
+      /* receipt persistence must never fail an already-shown banner */
+    }
   }
 }
 
@@ -538,7 +541,8 @@ export class NotificationClaimWindow {
   #generation = 0
 
   constructor(limit = MAX_NOTIFICATION_CLAIMS, ttlMs = NOTIFICATION_DEDUPE_TTL_MS) {
-    if (!Number.isInteger(limit) || limit < 1) throw new RangeError('notification claim limit must be a positive integer')
+    if (!Number.isInteger(limit) || limit < 1)
+      throw new RangeError('notification claim limit must be a positive integer')
     if (!Number.isFinite(ttlMs) || ttlMs < 1) throw new RangeError('notification claim TTL must be positive')
     this.#limit = limit
     this.#ttlMs = ttlMs
@@ -563,9 +567,7 @@ export class NotificationClaimWindow {
    * below 2*limit between calls. */
   #compactIfNeeded(): void {
     if (this.#order.length < this.#limit * 2 && this.#head < this.#limit) return
-    this.#order = this.#order
-      .slice(this.#head)
-      .filter(token => this.#claims.get(token.key) === token)
+    this.#order = this.#order.slice(this.#head).filter(token => this.#claims.get(token.key) === token)
     this.#head = 0
   }
 
@@ -625,10 +627,13 @@ export class NotificationClaimWindow {
   }
 }
 
-const notificationClaims = new NotificationClaimWindow();
+const notificationClaims = new NotificationClaimWindow()
 
 /** 去重 claim（同 OpenChamber）：同 key 在 TTL 内第二次返回 false，TTL 过后恢复；'test' 不走 claim（恒 true）。 */
-export function claimNotificationDetailed(request: NotificationRequest, now: number = Date.now()): NotificationClaimResult {
+export function claimNotificationDetailed(
+  request: NotificationRequest,
+  now: number = Date.now(),
+): NotificationClaimResult {
   return notificationClaims.claim(request, now)
 }
 
@@ -751,9 +756,21 @@ export function showNativeNotificationHonestly(
     let settled = false
     let timer: NodeJS.Timeout | null = null
     const cleanup = () => {
-      try { notification.removeListener('show', onShow) } catch { /* hostile host adapter */ }
-      try { notification.removeListener('failed', onFailed) } catch { /* hostile host adapter */ }
-      try { notification.removeListener('close', onClose) } catch { /* hostile host adapter */ }
+      try {
+        notification.removeListener('show', onShow)
+      } catch {
+        /* hostile host adapter */
+      }
+      try {
+        notification.removeListener('failed', onFailed)
+      } catch {
+        /* hostile host adapter */
+      }
+      try {
+        notification.removeListener('close', onClose)
+      } catch {
+        /* hostile host adapter */
+      }
       if (timer !== null) clearTimeout(timer)
     }
     const settle = (result: { shown: true } | NativeNotificationFailure) => {
@@ -776,12 +793,20 @@ export function showNativeNotificationHonestly(
       notification.on('close', onClose)
       if (settled) return
     } catch (error) {
-      settle({ shown: false, error: `notification listener setup failed: ${describeUnknownError(error)}`, reason: 'threw' })
+      settle({
+        shown: false,
+        error: `notification listener setup failed: ${describeUnknownError(error)}`,
+        reason: 'threw',
+      })
       return
     }
     timer = setTimeout(() => {
       settle({ shown: false, error: 'notification show timed out', reason: 'timed-out' })
-      try { notification.close() } catch { /* best-effort cancellation */ }
+      try {
+        notification.close()
+      } catch {
+        /* best-effort cancellation */
+      }
     }, timeoutMs)
     try {
       notification.show()
@@ -822,23 +847,25 @@ export function interpretNativeNotificationReply(
   reply: unknown,
 ): { shown: true } | { shown: false; error: string; failureClass?: 'retryable' | 'permanent' } {
   if (reply === null || reply === undefined) {
-    return { shown: false, error: 'native notification leg returned no display receipt', failureClass: 'retryable' };
+    return { shown: false, error: 'native notification leg returned no display receipt', failureClass: 'retryable' }
   }
   if (typeof reply === 'object' && !Array.isArray(reply)) {
-    const record = reply as { shown?: unknown; error?: unknown; failureClass?: unknown };
-    if (record.shown === true) return { shown: true };
+    const record = reply as { shown?: unknown; error?: unknown; failureClass?: unknown }
+    if (record.shown === true) return { shown: true }
     if (record.shown === false) {
       return {
         shown: false,
-        error: typeof record.error === 'string' && record.error.length > 0
-          ? record.error
-          : 'native notification was not shown',
+        error:
+          typeof record.error === 'string' && record.error.length > 0
+            ? record.error
+            : 'native notification was not shown',
         ...(record.failureClass === 'permanent' || record.failureClass === 'retryable'
-          ? { failureClass: record.failureClass } : {}),
-      };
+          ? { failureClass: record.failureClass }
+          : {}),
+      }
     }
   }
-  return { shown: false, error: 'native notification leg returned an unrecognized outcome' };
+  return { shown: false, error: 'native notification leg returned an unrecognized outcome' }
 }
 
 export function shouldFocusApplicationBeforeShowing(platform: string): boolean {
@@ -847,28 +874,28 @@ export function shouldFocusApplicationBeforeShowing(platform: string): boolean {
 
 /** 字段长度上限（防异常 title/body 刷屏）：sourceId 另受 local | dsh-<id> |
  *  gateway-<id>（及 legacy ssh- alias）语义白名单约束。 */
-const MAX_SOURCE_ID_LENGTH = 256;
-const MAX_SESSION_ID_LENGTH = 256;
-const MAX_TITLE_LENGTH = 256;
-const MAX_BODY_LENGTH = 512;
+const MAX_SOURCE_ID_LENGTH = 256
+const MAX_SESSION_ID_LENGTH = 256
+const MAX_TITLE_LENGTH = 256
+const MAX_BODY_LENGTH = 512
 
-const NOTIFICATION_KINDS: ReadonlySet<string> = new Set(['complete', 'ask', 'request', 'test']);
+const NOTIFICATION_KINDS: ReadonlySet<string> = new Set(['complete', 'ask', 'request', 'test'])
 
 /** Normalize the one documented v1 alias before lifecycle-proof lookup:
  *  `ssh-<id>` can only name the canonical dsh target for the same validated
  *  registry id; new/future prefixes remain fail-closed. */
 function canonicalNotificationSourceId(sourceId: string): string | null {
-  if (sourceId === 'local') return sourceId;
+  if (sourceId === 'local') return sourceId
   for (const prefix of ['dsh-', 'gateway-'] as const) {
-    if (!sourceId.startsWith(prefix)) continue;
-    const rawId = sourceId.slice(prefix.length);
-    return INSTANCE_ID_PATTERN.test(rawId) ? sourceId : null;
+    if (!sourceId.startsWith(prefix)) continue
+    const rawId = sourceId.slice(prefix.length)
+    return INSTANCE_ID_PATTERN.test(rawId) ? sourceId : null
   }
   if (sourceId.startsWith('ssh-')) {
-    const rawId = sourceId.slice(4);
-    return INSTANCE_ID_PATTERN.test(rawId) ? `dsh-${rawId}` : null;
+    const rawId = sourceId.slice(4)
+    return INSTANCE_ID_PATTERN.test(rawId) ? `dsh-${rawId}` : null
   }
-  return null;
+  return null
 }
 
 /**
@@ -882,76 +909,80 @@ export function validateNotificationRequest(
   raw: unknown,
 ): { ok: true; request: NotificationRequest } | { ok: false; error: string } {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: 'notification payload must be an object' };
+    return { ok: false, error: 'notification payload must be an object' }
   }
-  const record = raw as Record<string, unknown>;
+  const record = raw as Record<string, unknown>
   if (typeof record.sourceId !== 'string' || record.sourceId === '') {
-    return { ok: false, error: 'sourceId must be a non-empty string' };
+    return { ok: false, error: 'sourceId must be a non-empty string' }
   }
   if (record.sourceId.length > MAX_SOURCE_ID_LENGTH) {
-    return { ok: false, error: `sourceId is too long (max ${MAX_SOURCE_ID_LENGTH})` };
+    return { ok: false, error: `sourceId is too long (max ${MAX_SOURCE_ID_LENGTH})` }
   }
-  const sourceId = canonicalNotificationSourceId(record.sourceId);
+  const sourceId = canonicalNotificationSourceId(record.sourceId)
   if (sourceId === null) {
-    return { ok: false, error: 'sourceId must be "local", "dsh-<registry id>", or "gateway-<registry id>"' };
+    return { ok: false, error: 'sourceId must be "local", "dsh-<registry id>", or "gateway-<registry id>"' }
   }
   if (
-    typeof record.sourceFingerprint !== 'string'
-    || !isValidNotificationSourceFingerprint(sourceId, record.sourceFingerprint)
+    typeof record.sourceFingerprint !== 'string' ||
+    !isValidNotificationSourceFingerprint(sourceId, record.sourceFingerprint)
   ) {
-    return { ok: false, error: 'sourceFingerprint must be "local" for local or a 64-character lowercase hex remote proof' };
+    return {
+      ok: false,
+      error: 'sourceFingerprint must be "local" for local or a 64-character lowercase hex remote proof',
+    }
   }
   if (typeof record.sessionId !== 'string') {
-    return { ok: false, error: 'sessionId must be a string' };
+    return { ok: false, error: 'sessionId must be a string' }
   }
   if (record.sessionId.length > MAX_SESSION_ID_LENGTH) {
-    return { ok: false, error: `sessionId is too long (max ${MAX_SESSION_ID_LENGTH})` };
+    return { ok: false, error: `sessionId is too long (max ${MAX_SESSION_ID_LENGTH})` }
   }
   if (typeof record.kind !== 'string' || !NOTIFICATION_KINDS.has(record.kind)) {
-    return { ok: false, error: 'kind must be one of "complete" | "ask" | "request" | "test"' };
+    return { ok: false, error: 'kind must be one of "complete" | "ask" | "request" | "test"' }
   }
   // sessionId 非空仅对真实会话事件生效：'test' 没有会话上下文，允许空串（click 处理必须跳过 test 的打开会话路径）。
   if (record.sessionId === '' && record.kind !== 'test') {
-    return { ok: false, error: 'sessionId must be a non-empty string' };
+    return { ok: false, error: 'sessionId must be a non-empty string' }
   }
   if (typeof record.title !== 'string' || record.title === '') {
-    return { ok: false, error: 'title must be a non-empty string' };
+    return { ok: false, error: 'title must be a non-empty string' }
   }
   if (record.title.length > MAX_TITLE_LENGTH) {
-    return { ok: false, error: `title is too long (max ${MAX_TITLE_LENGTH})` };
+    return { ok: false, error: `title is too long (max ${MAX_TITLE_LENGTH})` }
   }
   if (typeof record.body !== 'string' || record.body === '') {
-    return { ok: false, error: 'body must be a non-empty string' };
+    return { ok: false, error: 'body must be a non-empty string' }
   }
   if (record.body.length > MAX_BODY_LENGTH) {
-    return { ok: false, error: `body is too long (max ${MAX_BODY_LENGTH})` };
+    return { ok: false, error: `body is too long (max ${MAX_BODY_LENGTH})` }
   }
   if (typeof record.requireHidden !== 'boolean') {
-    return { ok: false, error: 'requireHidden must be a boolean' };
+    return { ok: false, error: 'requireHidden must be a boolean' }
   }
   // 可选内容水位：必须是非负安全整数（结构化克隆可携带 NaN/Infinity/分数/
   // 字符串，一律响亮拒绝——水位进去重身份，悄悄归一反而造出假事件）。
-  let watermark: number | undefined;
+  let watermark: number | undefined
   if (record.watermark !== undefined) {
-    if (
-      typeof record.watermark !== 'number'
-      || !Number.isSafeInteger(record.watermark)
-      || record.watermark < 0
-    ) {
-      return { ok: false, error: 'watermark must be a non-negative safe integer when present' };
+    if (typeof record.watermark !== 'number' || !Number.isSafeInteger(record.watermark) || record.watermark < 0) {
+      return { ok: false, error: 'watermark must be a non-negative safe integer when present' }
     }
-    watermark = record.watermark;
+    watermark = record.watermark
   }
   // complete/ask/request are receipt-tracked events: their identity must be
   // explicit, never inferred from a watermark (or null) that a later event can share.
   // Only the local 'test' banner (no claim, no receipt) may omit it.
   if (record.kind !== 'test') {
     if (typeof record.eventKey !== 'string' || record.eventKey.length === 0 || record.eventKey.length > 1_024) {
-      return { ok: false, error: 'eventKey must be a non-empty string of at most 1024 characters for complete/ask/request' };
+      return {
+        ok: false,
+        error: 'eventKey must be a non-empty string of at most 1024 characters for complete/ask/request',
+      }
     }
-  } else if (record.eventKey !== undefined && (typeof record.eventKey !== 'string'
-      || record.eventKey.length === 0 || record.eventKey.length > 1_024)) {
-    return { ok: false, error: 'eventKey must be a non-empty string of at most 1024 characters when present' };
+  } else if (
+    record.eventKey !== undefined &&
+    (typeof record.eventKey !== 'string' || record.eventKey.length === 0 || record.eventKey.length > 1_024)
+  ) {
+    return { ok: false, error: 'eventKey must be a non-empty string of at most 1024 characters when present' }
   }
   return {
     ok: true,
@@ -966,5 +997,5 @@ export function validateNotificationRequest(
       ...(watermark === undefined ? {} : { watermark }),
       ...(record.eventKey === undefined ? {} : { eventKey: record.eventKey as string }),
     },
-  };
+  }
 }

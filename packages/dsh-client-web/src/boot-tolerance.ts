@@ -6,14 +6,7 @@
  */
 
 /** One entry's projected fiber label, or undefined when fiberless (import failed). */
-export type SweepFiberLabel =
-  | 'pending'
-  | 'loading'
-  | 'active'
-  | 'failed'
-  | 'disposed'
-  | 'unloading'
-  | undefined
+export type SweepFiberLabel = 'pending' | 'loading' | 'active' | 'failed' | 'disposed' | 'unloading' | undefined
 
 /**
  * The two id sets the post-await audit reasons with.
@@ -43,10 +36,7 @@ export interface SweepPolicy {
  * reading). `fatal`: a required entry is inactive — fail loud with the reason (the
  * sweep compensates for cordis inject waiting having no timeout).
  */
-export type SweepVerdict =
-  | { kind: 'ok' }
-  | { kind: 'degraded'; reason: string }
-  | { kind: 'fatal'; reason: string }
+export type SweepVerdict = { kind: 'ok' } | { kind: 'degraded'; reason: string } | { kind: 'fatal'; reason: string }
 
 /** One non-active entry's audit line, without the name prefix or report header. */
 export interface SweepFailure {
@@ -118,8 +108,7 @@ export function sweepFatalReport(
 ): string | undefined {
   const required = failures.filter(failure => requiredIds.has(failure.name)).length
   if (required === 0) return undefined
-  const lines = failures.map(({ name, reason }) =>
-    `${name}${requiredIds.has(name) ? ' (required)' : ''}: ${reason}`)
+  const lines = failures.map(({ name, reason }) => `${name}${requiredIds.has(name) ? ' (required)' : ''}: ${reason}`)
   return `web boot: ${String(required)} required ${entryNoun(required)} did not activate\n${lines.join('\n')}`
 }
 

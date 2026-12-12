@@ -143,10 +143,7 @@ export const UPSTREAM_TIMEOUT_MS = NET_BUDGET.upstreamHeaderWindowMs
  * /api/archiveCleanup/purge (unbounded fs deletions); the git worktree domain is
  * deliberately NOT here (hard 30s host cap).
  */
-export const LONG_RPC_PATHS: readonly string[] = [
-  '/api/commands/execute',
-  '/api/archiveCleanup/purge',
-]
+export const LONG_RPC_PATHS: readonly string[] = ['/api/commands/execute', '/api/archiveCleanup/purge']
 
 /**
  * Long-RPC insurance fuse — deliberately generous, NOT an SLA or business
@@ -210,7 +207,11 @@ export function createProxyAgentPair(): ProxyAgentPair {
 }
 
 /** The request options selecting the right pool (or a fresh connection). */
-function upstreamAgentOption(deps: ProxyForwardDeps, target: URL, pinned: boolean): { agent: HttpAgent | HttpsAgent | false; rejectUnauthorized?: false } {
+function upstreamAgentOption(
+  deps: ProxyForwardDeps,
+  target: URL,
+  pinned: boolean,
+): { agent: HttpAgent | HttpsAgent | false; rejectUnauthorized?: false } {
   if (pinned) return { rejectUnauthorized: false, agent: false }
   const pool = deps.agents
   if (pool === undefined) return { agent: false }
@@ -318,16 +319,24 @@ export const WS_RESPONSE_HEADER_WHITELIST = new Set([
  *
  * `pathname` is the RESOLVED target pathname (upstream taxonomy). Pure and total.
  */
-export function isHtmlDocumentNavigation(method: string | undefined, pathname: string, accept: string | string[] | undefined): boolean {
+export function isHtmlDocumentNavigation(
+  method: string | undefined,
+  pathname: string,
+  accept: string | string[] | undefined,
+): boolean {
   const verb = (method ?? '').toUpperCase()
   if (verb !== 'GET' && verb !== 'HEAD') return false
-  const acceptValue = Array.isArray(accept) ? accept.join(',') : accept ?? ''
+  const acceptValue = Array.isArray(accept) ? accept.join(',') : (accept ?? '')
   if (!acceptValue.toLowerCase().includes('text/html')) return false
   if (isHashedStaticAssetPath(pathname)) return false
-  return pathname !== '/api' && !pathname.startsWith('/api/')
-    && pathname !== '/plugins' && !pathname.startsWith('/plugins/')
-    && !pathname.startsWith('/auth/')
-    && !(pathname.startsWith('/chamber/') && pathname !== '/chamber/')
+  return (
+    pathname !== '/api' &&
+    !pathname.startsWith('/api/') &&
+    pathname !== '/plugins' &&
+    !pathname.startsWith('/plugins/') &&
+    !pathname.startsWith('/auth/') &&
+    !(pathname.startsWith('/chamber/') && pathname !== '/chamber/')
+  )
 }
 
 /**
@@ -363,7 +372,7 @@ export function isHashedStaticAssetPath(pathname: string): boolean {
  * stays with the upstream filter.
  */
 export function acceptsEventStream(accept: string | string[] | undefined): boolean {
-  const acceptValue = Array.isArray(accept) ? accept.join(',') : accept ?? ''
+  const acceptValue = Array.isArray(accept) ? accept.join(',') : (accept ?? '')
   return acceptValue.toLowerCase().includes('text/event-stream')
 }
 
@@ -377,7 +386,11 @@ export function acceptsEventStream(accept: string | string[] | undefined): boole
  *
  * forwardHttp calls only this predicate, so strip site and callers agree.
  */
-export function requiresIdentityUpstreamEncoding(method: string | undefined, pathname: string, accept: string | string[] | undefined): boolean {
+export function requiresIdentityUpstreamEncoding(
+  method: string | undefined,
+  pathname: string,
+  accept: string | string[] | undefined,
+): boolean {
   return isHtmlDocumentNavigation(method, pathname, accept) || acceptsEventStream(accept)
 }
 
@@ -456,7 +469,9 @@ export interface PendingUpgradeTracker {
 export function createPendingUpgradeTracker(): PendingUpgradeTracker {
   const entries = new Set<{ socket: ProxySocket; ownerId?: string }>()
   return {
-    get size(): number { return entries.size },
+    get size(): number {
+      return entries.size
+    },
     countForOwner(ownerId: string | undefined): number {
       let count = 0
       for (const entry of entries) {
@@ -479,7 +494,11 @@ export function createPendingUpgradeTracker(): PendingUpgradeTracker {
         if (ownerId !== undefined && entry.ownerId !== ownerId) continue
         // Delete eagerly so diagnostics and repeated stop() calls converge even for a faulty socket fake.
         entries.delete(entry)
-        try { entry.socket.destroy() } catch { /* already gone */ }
+        try {
+          entry.socket.destroy()
+        } catch {
+          /* already gone */
+        }
       }
     },
   }
@@ -623,7 +642,11 @@ export interface ProxyForwardDeps {
    * transfer-encoding never reach the wire) and content-length is re-derived
    * from the upstream declaration; a throwing callback is fail-soft (logged).
    */
-  readonly onUpstreamResponseHeaders?: (pathname: string, status: number, headers: Record<string, string | string[]>) => void
+  readonly onUpstreamResponseHeaders?: (
+    pathname: string,
+    status: number,
+    headers: Record<string, string | string[]>,
+  ) => void
   /**
    * Live spliced WS streams (downstream + upstream legs), shared so stop() can
    * force-close them: an upgraded socket leaves the HTTP server's tracking, so a
@@ -660,14 +683,16 @@ export async function readBody(
   signal?: AbortSignal,
 ): Promise<Buffer> {
   const chunks: Buffer[] = []
-  const preallocated = expectedBytes !== undefined && Number.isInteger(expectedBytes)
-    && expectedBytes >= 0 && expectedBytes <= cap
-    ? Buffer.allocUnsafe(expectedBytes)
-    : null
+  const preallocated =
+    expectedBytes !== undefined && Number.isInteger(expectedBytes) && expectedBytes >= 0 && expectedBytes <= cap
+      ? Buffer.allocUnsafe(expectedBytes)
+      : null
   let size = 0
   const deadlineAt = totalBudgetMs > 0 ? Date.now() + totalBudgetMs : null
   const iterator = req[Symbol.asyncIterator]()
-  const cancelRead = () => { void iterator.return?.().catch(() => {}) }
+  const cancelRead = () => {
+    void iterator.return?.().catch(() => {})
+  }
   while (true) {
     const remaining = deadlineAt === null ? Number.POSITIVE_INFINITY : deadlineAt - Date.now()
     if (remaining <= 0) {
@@ -687,9 +712,11 @@ export async function readBody(
         onAbort = () => reject(signal?.reason)
         signal?.addEventListener('abort', onAbort, { once: true })
         timeout = setTimeout(() => {
-          const error: Error & { code?: string } = new Error(byTotal
-            ? `request body exceeded its total budget of ${totalBudgetMs}ms`
-            : `request body idle for ${idleTimeoutMs}ms`)
+          const error: Error & { code?: string } = new Error(
+            byTotal
+              ? `request body exceeded its total budget of ${totalBudgetMs}ms`
+              : `request body idle for ${idleTimeoutMs}ms`,
+          )
           error.code = 'request_timeout'
           reject(error)
         }, waitMs)
@@ -780,7 +807,12 @@ function bodySource(
 
 /** Rewrite only redirects back to the same trusted upstream origin, prepending
  * the mounted prefix when one exists (`''` strips the target origin). */
-export function convergeLocation(value: string, target: URL, responseBasePath: string | undefined, authority?: string): string {
+export function convergeLocation(
+  value: string,
+  target: URL,
+  responseBasePath: string | undefined,
+  authority?: string,
+): string {
   if (responseBasePath === undefined) return value
   let resolved: URL
   try {
@@ -791,27 +823,27 @@ export function convergeLocation(value: string, target: URL, responseBasePath: s
   // An ssh-tunneled gateway is reached at the tunnel's loopback origin but its
   // upstream request policy (and therefore its absolute redirects) names the
   // REMOTE authority. Both are the same logical target and must be rewritten.
-  const sameAuthority = authority !== undefined
-    && resolved.protocol === target.protocol
-    && resolved.host === authority
+  const sameAuthority = authority !== undefined && resolved.protocol === target.protocol && resolved.host === authority
   if (resolved.origin !== target.origin && !sameAuthority) return value
   return `${responseBasePath}${resolved.pathname}${resolved.search}${resolved.hash}`
 }
 
 function mergeVary(headers: Record<string, string | string[]>, corsHeaders: Record<string, string>): void {
   const values = [headers.vary, corsHeaders.vary]
-    .flatMap(value => Array.isArray(value) ? value : value === undefined ? [] : [value])
+    .flatMap(value => (Array.isArray(value) ? value : value === undefined ? [] : [value]))
     .flatMap(value => value.split(','))
     .map(value => value.trim())
     .filter(Boolean)
   if (values.length === 0) return
   const seen = new Set<string>()
-  headers.vary = values.filter(value => {
-    const key = value.toLowerCase()
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  }).join(', ')
+  headers.vary = values
+    .filter(value => {
+      const key = value.toLowerCase()
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .join(', ')
   delete corsHeaders.vary
 }
 
@@ -829,9 +861,7 @@ function writeUpstreamFailure(
     res,
     status,
     code,
-    bodyFinished
-      ? `${baseMessage} after the request body was sent; the host may have applied it`
-      : baseMessage,
+    bodyFinished ? `${baseMessage} after the request body was sent; the host may have applied it` : baseMessage,
     logger,
     bodyFinished ? { phase: 'after-body' } : undefined,
   )
@@ -865,7 +895,14 @@ export function writeError(
  *  details is additive, exactly like writeError's, so a quota refusal can
  *  name WHICH pool bound (kind) and whether the per-connection fair share or the
  *  owner-wide ceiling refused it (scope). */
-export function rejectUpgrade(socket: ProxySocket, status: number, code: string, message: string, logger: Logger, details?: Record<string, unknown>): void {
+export function rejectUpgrade(
+  socket: ProxySocket,
+  status: number,
+  code: string,
+  message: string,
+  logger: Logger,
+  details?: Record<string, unknown>,
+): void {
   const body = JSON.stringify(details === undefined ? { error: message, code } : { error: message, code, details })
   const head = `HTTP/1.1 ${status} ${STATUS_TEXT[status] ?? 'Error'}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nCache-Control: no-store\r\n\r\n`
   try {
@@ -883,7 +920,12 @@ export function rejectUpgrade(socket: ProxySocket, status: number, code: string,
  * One timer per upstream phase. A non-SSE body refreshes its idle window
  * on each chunk. Long-lived SSE and WebSocket streams own separate liveness.
  */
-function armUpstreamTimeout(deps: ProxyForwardDeps, counters: ProxyForwardCounters, logger: Logger, onTimeout: () => void): NodeJS.Timeout {
+function armUpstreamTimeout(
+  deps: ProxyForwardDeps,
+  counters: ProxyForwardCounters,
+  logger: Logger,
+  onTimeout: () => void,
+): NodeJS.Timeout {
   const { id, logPrefix, upstreamTimeoutMs } = deps
   return setTimeout(() => {
     counters.failures += 1
@@ -908,27 +950,43 @@ export function matchesLongRpcPath(method: string, pathname: string, paths: read
  * `socketPath` (POSIX ssh tunnel) dials the tunnel's UDS listener instead of the
  * URL's host:port; Host/authority, path, headers and the keep-alive pool key are
  * untouched (Node v24 Agent.getName already includes socketPath). */
-export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target: URL, releaseRequest: () => void, logger: Logger, counters: ProxyForwardCounters, deps: ProxyForwardDeps, extraHeaders?: Record<string, string>, tls?: { spkiPin?: string }, authority?: string, socketPath?: string): Promise<void> {
+export async function forwardHttp(
+  req: ProxyRequest,
+  res: ProxyResponse,
+  target: URL,
+  releaseRequest: () => void,
+  logger: Logger,
+  counters: ProxyForwardCounters,
+  deps: ProxyForwardDeps,
+  extraHeaders?: Record<string, string>,
+  tls?: { spkiPin?: string },
+  authority?: string,
+  socketPath?: string,
+): Promise<void> {
   const transportSignal = deps.transportSignal
   const request = deps.httpRequest ?? (target.protocol === 'https:' ? httpsRequest : httpRequest)
   const method = typeof req.method === 'string' && req.method !== '' ? req.method : 'GET'
-  const rawLength = Array.isArray(req.headers['content-length']) ? req.headers['content-length'][0] : req.headers['content-length']
+  const rawLength = Array.isArray(req.headers['content-length'])
+    ? req.headers['content-length'][0]
+    : req.headers['content-length']
   const declared = rawLength === undefined ? NaN : Number(rawLength)
   const methodUsuallyHasNoBody = method.toUpperCase() === 'GET' || method.toUpperCase() === 'HEAD'
   // GET/HEAD do not normally carry a body, but RFC framing permits one. If the
   // client declares positive Content-Length or Transfer-Encoding, silently
   // discarding those bytes desynchronises application-level signatures; keep the
   // cheap no-body path only for genuinely unframed GET/HEAD.
-  const hasBody = !methodUsuallyHasNoBody
-    || (Number.isFinite(declared) && declared > 0)
-    || req.headers['transfer-encoding'] !== undefined
+  const hasBody =
+    !methodUsuallyHasNoBody ||
+    (Number.isFinite(declared) && declared > 0) ||
+    req.headers['transfer-encoding'] !== undefined
   // Stream bodies with a declared length above the threshold. Unknown lengths use the 32MiB buffered cap.
   const streamThreshold = deps.streamThresholdBytes ?? STREAM_REQUEST_BODY_THRESHOLD_BYTES
-  const streaming = hasBody
-    && deps.streamRequestBody === true
-    && typeof req.pipe === 'function'
-    && Number.isFinite(declared)
-    && declared > streamThreshold
+  const streaming =
+    hasBody &&
+    deps.streamRequestBody === true &&
+    typeof req.pipe === 'function' &&
+    Number.isFinite(declared) &&
+    declared > streamThreshold
   // Both body legs share the same budget overrides.
   const budgetOptions = {
     ...(deps.uploadMinBytesPerSec === undefined ? {} : { minBytesPerSec: deps.uploadMinBytesPerSec }),
@@ -954,15 +1012,21 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     // BUFFERED byte budget (per owner + process-wide) does not apply to it. Pause
     // at once: not one body byte may leave the client leg before the upstream
     // request exists AND — for a pinned target — secureConnect proved the peer.
-    try { req.pause?.() } catch { /* a synthetic request may not implement it */ }
+    try {
+      req.pause?.()
+    } catch {
+      /* a synthetic request may not implement it */
+    }
   } else if (hasBody) {
     // Unknown/chunked bodies reserve the full per-request cap; a valid
     // Content-Length reserves its exact byte count (Node's parser enforces it).
     const hasDeclaredLength = Number.isFinite(declared) && declared >= 0
     const readCap = hasDeclaredLength ? MAX_REQUEST_BODY_BYTES : MAX_UNDECLARED_REQUEST_BODY_BYTES
     const reservation = hasDeclaredLength ? declared : MAX_UNDECLARED_REQUEST_BODY_BYTES
-    if (counters.bufferedRequestBytes + reservation > deps.maxBufferedRequestBytes
-      || processBufferedRequestBytes + reservation > MAX_BUFFERED_REQUEST_BYTES) {
+    if (
+      counters.bufferedRequestBytes + reservation > deps.maxBufferedRequestBytes ||
+      processBufferedRequestBytes + reservation > MAX_BUFFERED_REQUEST_BYTES
+    ) {
       counters.failures += 1
       releaseRequest()
       writeError(res, 503, 'resource_exhausted', 'proxy request-body budget is exhausted', logger)
@@ -973,7 +1037,14 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     processBufferedRequestBytes += bodyReservation
     const inboundBudgetMs = proxyInboundBudgetMs(hasDeclaredLength ? declared : readCap, budgetOptions)
     try {
-      body = await readBody(req, readCap, deps.clientBodyIdleTimeoutMs, hasDeclaredLength ? declared : undefined, inboundBudgetMs, transportSignal)
+      body = await readBody(
+        req,
+        readCap,
+        deps.clientBodyIdleTimeoutMs,
+        hasDeclaredLength ? declared : undefined,
+        inboundBudgetMs,
+        transportSignal,
+      )
       transportSignal?.throwIfAborted()
     } catch (bodyError) {
       releaseBodyReservation()
@@ -1107,15 +1178,14 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
   // The header and non-SSE body idle windows share a budget. Long RPCs use their own.
   const longRpc = matchesLongRpcPath(method, target.pathname, deps.longRpcPaths ?? LONG_RPC_PATHS)
   const longRpcWindowMs = deps.longRpcUpstreamTimeoutMs ?? LONG_RPC_UPSTREAM_TIMEOUT_MS
-  const timeoutDeps = !longRpc || deps.upstreamTimeoutMs === longRpcWindowMs
-    ? deps
-    : { ...deps, upstreamTimeoutMs: longRpcWindowMs }
+  const timeoutDeps =
+    !longRpc || deps.upstreamTimeoutMs === longRpcWindowMs ? deps : { ...deps, upstreamTimeoutMs: longRpcWindowMs }
   if (longRpc) counters.longRpcRequests += 1
   const upstreamTimeout = longRpc
     ? () => {
-      counters.longRpcTimeouts += 1
-      timeoutAbort()
-    }
+        counters.longRpcTimeouts += 1
+        timeoutAbort()
+      }
     : timeoutAbort
   const requestHasBody = body !== null || streaming
   /** Bytes this request announces to the owner's bulk-transfer window: the
@@ -1293,16 +1363,32 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     const isSse = contentType.startsWith('text/event-stream')
     const declaredLength = upstreamRes.headers['content-length']
     const declaredBytes = typeof declaredLength === 'string' ? Number(declaredLength) : NaN
-    if (!isSse && method.toUpperCase() !== 'HEAD' && Number.isFinite(declaredBytes) && declaredBytes > MAX_RESPONSE_BODY_BYTES) {
+    if (
+      !isSse &&
+      method.toUpperCase() !== 'HEAD' &&
+      Number.isFinite(declaredBytes) &&
+      declaredBytes > MAX_RESPONSE_BODY_BYTES
+    ) {
       retireRequest()
       upstreamRes.destroy()
-      try { upstream.destroy() } catch { /* fake/synthetic request */ }
+      try {
+        upstream.destroy()
+      } catch {
+        /* fake/synthetic request */
+      }
       counters.failures += 1
       // The request body may already be fully sent: the host could have applied the
       // mutation before answering an unservable response. Mark it like every other
       // after-body failure, or a client would report "not forwarded" for a call that
       // may have applied.
-      writeUpstreamFailure(res, 413, 'body_too_large', 'upstream response exceeds the 300MiB cap', logger, upstreamBodyFinished)
+      writeUpstreamFailure(
+        res,
+        413,
+        'body_too_large',
+        'upstream response exceeds the 300MiB cap',
+        logger,
+        upstreamBodyFinished,
+      )
       return
     }
     const headers: Record<string, string | string[]> = {}
@@ -1347,10 +1433,12 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     // passthrough writeHead below. SSE never enters this path.
     const injectHtmlDocument = deps.injectHtmlDocument
     const contentEncoding = upstreamRes.headers['content-encoding']
-    const htmlInjectable = injectHtmlDocument !== undefined && !isSse
-      && contentType.startsWith('text/html')
-      && (contentEncoding === undefined || String(contentEncoding).toLowerCase() === 'identity')
-      && (!Number.isFinite(declaredBytes) || declaredBytes <= MAX_HTML_INJECTION_BYTES)
+    const htmlInjectable =
+      injectHtmlDocument !== undefined &&
+      !isSse &&
+      contentType.startsWith('text/html') &&
+      (contentEncoding === undefined || String(contentEncoding).toLowerCase() === 'identity') &&
+      (!Number.isFinite(declaredBytes) || declaredBytes <= MAX_HTML_INJECTION_BYTES)
     if (!htmlInjectable) res.writeHead(responseStatus, responseHeaders)
     // Headers are out (or held back only for a small htmlInjectable body): a
     // stalled non-SSE body gets the same explicit teardown (destroy after headers).
@@ -1362,8 +1450,16 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
         counters.failures += 1
         logger.log(`${deps.logPrefix}: upstream ${deps.id} SSE idle for ${sseIdleMs}ms`)
         deps.onUpstreamFailure?.()
-        try { upstreamRes.destroy() } catch { /* already gone */ }
-        try { res.destroy() } catch { /* already gone */ }
+        try {
+          upstreamRes.destroy()
+        } catch {
+          /* already gone */
+        }
+        try {
+          res.destroy()
+        } catch {
+          /* already gone */
+        }
       }, sseIdleMs)
       upstreamTimer.unref?.()
     }
@@ -1382,7 +1478,9 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     const writeChunk = (chunk: Buffer): void => {
       if (!res.write(chunk)) {
         upstreamRes.pause()
-        void waitForDrain(res).then(() => { if (!responseEnded) upstreamRes.resume() })
+        void waitForDrain(res).then(() => {
+          if (!responseEnded) upstreamRes.resume()
+        })
       }
     }
     upstreamRes.on('data', (chunk: Buffer) => {
@@ -1419,7 +1517,13 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     })
     upstreamRes.on('error', () => {
       if (!retireRequest()) return
-      if (earlyStreamingResponse) { try { upstream.destroy() } catch { /* already gone */ } }
+      if (earlyStreamingResponse) {
+        try {
+          upstream.destroy()
+        } catch {
+          /* already gone */
+        }
+      }
       counters.failures += 1
       // A response that dies MID-BODY (RST after the headers) is the classic
       // half-open signature and arrives on the IncomingMessage, never on the
@@ -1435,7 +1539,13 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     res.on('error', onClientClose)
     upstreamRes.on('end', () => {
       if (!retireRequest()) return
-      if (earlyStreamingResponse) { try { upstream.destroy() } catch { /* already gone */ } }
+      if (earlyStreamingResponse) {
+        try {
+          upstream.destroy()
+        } catch {
+          /* already gone */
+        }
+      }
       if (htmlChunks === null) {
         res.end()
         return
@@ -1478,8 +1588,14 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     let firstByteTimer: ReturnType<typeof setTimeout> | null = null
     let transferTimer: ReturnType<typeof setTimeout> | null = null
     clearStreamTimers = (): void => {
-      if (firstByteTimer !== null) { clearTimeout(firstByteTimer); firstByteTimer = null }
-      if (transferTimer !== null) { clearTimeout(transferTimer); transferTimer = null }
+      if (firstByteTimer !== null) {
+        clearTimeout(firstByteTimer)
+        firstByteTimer = null
+      }
+      if (transferTimer !== null) {
+        clearTimeout(transferTimer)
+        transferTimer = null
+      }
     }
     /** Idempotent: stop forwarding AND stop consuming, but keep the socket — an
      *  error answer for this request still has to reach it (Node drains the
@@ -1493,13 +1609,25 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
       if (counter !== null) {
         counter.unpipe(upstream)
         counter.destroy()
-        try { req.unpipe?.(counter) } catch { /* synthetic request */ }
+        try {
+          req.unpipe?.(counter)
+        } catch {
+          /* synthetic request */
+        }
       }
-      try { req.pause?.() } catch { /* synthetic request */ }
+      try {
+        req.pause?.()
+      } catch {
+        /* synthetic request */
+      }
     }
     stopStream = settleStream
     destroyClientLeg = (): void => {
-      try { req.destroy?.() } catch { /* already gone */ }
+      try {
+        req.destroy?.()
+      } catch {
+        /* already gone */
+      }
     }
     /** The single classified exit of this transfer. Idempotent: every later event
      *  of the torn-down legs finds `streamSettled` and does nothing. */
@@ -1522,7 +1650,10 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
       if (options.destroyClient === true) destroyClientLeg()
     }
     const armTransferWindow = (): void => {
-      if (firstByteTimer !== null) { clearTimeout(firstByteTimer); firstByteTimer = null }
+      if (firstByteTimer !== null) {
+        clearTimeout(firstByteTimer)
+        firstByteTimer = null
+      }
       if (transferTimer !== null || streamSettled) return
       transferTimer = setTimeout(() => {
         transferTimer = null
@@ -1535,7 +1666,11 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
         abortStream(
           upstreamStalled
             ? { status: 504, code: 'upstream_timeout', message: 'upstream request timed out' }
-            : { status: 408, code: 'request_timeout', message: `request body upload exceeded its ${streamBudgetMs}ms budget` },
+            : {
+                status: 408,
+                code: 'request_timeout',
+                message: `request body upload exceeded its ${streamBudgetMs}ms budget`,
+              },
           { destroyClient: true, ...(upstreamStalled ? { upstreamFailure: true } : {}) },
         )
       }, streamBudgetMs)
@@ -1573,7 +1708,10 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
     const streamCap = Math.min(declared, MAX_REQUEST_BODY_BYTES)
     const counter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
-        if (streamSettled) { callback(); return }
+        if (streamSettled) {
+          callback()
+          return
+        }
         const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
         if (streamBytes === 0) armTransferWindow()
         streamBytes += bytes.length
@@ -1646,13 +1784,34 @@ export async function forwardHttp(req: ProxyRequest, res: ProxyResponse, target:
  * https, a mismatch surfaces as an upstream 'error' → 502 upstream_failed.
  * `socketPath` is the POSIX ssh tunnel's UDS listener (the handshake dials the
  * socket while the Host header keeps its authority semantics). */
-export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, head: Buffer, target: URL, releaseHandshake: () => void, logger: Logger, counters: ProxyForwardCounters, deps: ProxyForwardDeps, extraHeaders?: Record<string, string>, tls?: { spkiPin?: string }, authority?: string, socketPath?: string): Promise<void> {
+export async function forwardUpgrade(
+  req: ProxyRequest,
+  socket: ProxySocket,
+  head: Buffer,
+  target: URL,
+  releaseHandshake: () => void,
+  logger: Logger,
+  counters: ProxyForwardCounters,
+  deps: ProxyForwardDeps,
+  extraHeaders?: Record<string, string>,
+  tls?: { spkiPin?: string },
+  authority?: string,
+  socketPath?: string,
+): Promise<void> {
   const request = deps.httpRequest ?? (target.protocol === 'https:' ? httpsRequest : httpRequest)
   // node's http.request performs the upgrade handshake internally (never a ws: URL).
   const headers: Record<string, string> = { host: authority ?? target.host }
   // accept-encoding never rides an upgrade: a 101 has no body to compress, and a
   // non-101 reply is drained and replaced by rejectUpgrade.
-  const take = new Set(['upgrade', 'connection', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol', 'sec-websocket-extensions', 'origin'])
+  const take = new Set([
+    'upgrade',
+    'connection',
+    'sec-websocket-key',
+    'sec-websocket-version',
+    'sec-websocket-protocol',
+    'sec-websocket-extensions',
+    'origin',
+  ])
   for (const [name, value] of Object.entries(req.headers)) {
     if (!take.has(name.toLowerCase())) continue
     if (value === undefined) continue
@@ -1701,8 +1860,12 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
     socket.destroy()
     // Revocation also closes this socket. Neither cause is upstream evidence.
     try {
-      logger.log(`${deps.logPrefix}: WebSocket upgrade ${deps.id} abandoned (downstream close before upstream handshake, ${String(Date.now() - upgradeStartedAt)}ms)`)
-    } catch { /* logging must never break teardown */ }
+      logger.log(
+        `${deps.logPrefix}: WebSocket upgrade ${deps.id} abandoned (downstream close before upstream handshake, ${String(Date.now() - upgradeStartedAt)}ms)`,
+      )
+    } catch {
+      /* logging must never break teardown */
+    }
   }
   const upgradeTimeout = armUpstreamTimeout(deps, counters, logger, () => {
     if (!finishHandshake()) return
@@ -1755,9 +1918,13 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
       const key = req.headers['sec-websocket-key']
       if (typeof key === 'string' && key.length > 0) {
         const accept = secWebSocketAccept(key)
-        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-          + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`)
-        socket.write(encodeCloseFrame(status === 401 ? 4401 : 4403, status === 401 ? 'authentication required' : 'forbidden'))
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+            `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+        )
+        socket.write(
+          encodeCloseFrame(status === 401 ? 4401 : 4403, status === 401 ? 'authentication required' : 'forbidden'),
+        )
         socket.end()
         return
       }
@@ -1770,122 +1937,153 @@ export async function forwardUpgrade(req: ProxyRequest, socket: ProxySocket, hea
     // would latch the stream in liveStreams. Bound the whole body (plan §4.6).
     let tearDown: (cause: string) => void = () => {}
     try {
-    if (!finishHandshake()) {
-      upstreamSocket.destroy()
-      return
-    }
-    counters.activeStreams += 1
-    const stream: ProxyLiveStream = {
-      downstream: socket,
-      upstream: upstreamSocket,
-      ...(deps.streamOwner === undefined ? {} : { ownerId: deps.streamOwner }),
-    }
-    deps.liveStreams.add(stream)
-    let tornDown = false
-    const openedAt = Date.now()
-    // Downlink-only WebSocket with no heartbeat from either side: a silently dead
-    // (half-open) BROWSER leg after OS sleep/wake fires no 'error'/'close', so
-    // without this the splice would hold forever while the pump stays blind. The
-    // heartbeat pings the browser; missed pongs tear the splice down. Declared
-    // before tearDown (which stops it) and started once the splice is wired.
-    let heartbeat: { stop(): void } | null = null
-    // One bounded line per stream records which leg ended the splice and how long
-    // it lived. Cause strings are stable and greppable: "upstream close" = the dsh
-    // host / tunnel dropped the socket, "browser close" = the page's socket went
-    // away, "heartbeat lost" = this proxy's browser-leg watchdog.
-    const downstreamScanner = new PongScanner()
-    const upstreamScanner = new ControlFrameScanner()
-    let upstreamClose: number | undefined
-    tearDown = (cause: string) => {
-      if (tornDown) return
-      tornDown = true
-      // Logged before the bookkeeping (a throwing logger must not cost us the line)
-      // and wrapped: only this statement can throw, and an escaping exception from a
-      // socket 'close'/'error' handler would leave the stream latched forever.
-      const lifetimeMs = Date.now() - openedAt
-      const downstreamClose = downstreamScanner.close
-      try {
-        logger.log(`${deps.logPrefix}: WebSocket stream ${deps.id} closed (${cause}, ${String(lifetimeMs)}ms)`)
-        if (downstreamClose !== undefined || upstreamClose !== undefined) {
-          logger.log(`${deps.logPrefix}: WebSocket stream ${deps.id} close codes (down=${String(downstreamClose)}, up=${String(upstreamClose)})`)
+      if (!finishHandshake()) {
+        upstreamSocket.destroy()
+        return
+      }
+      counters.activeStreams += 1
+      const stream: ProxyLiveStream = {
+        downstream: socket,
+        upstream: upstreamSocket,
+        ...(deps.streamOwner === undefined ? {} : { ownerId: deps.streamOwner }),
+      }
+      deps.liveStreams.add(stream)
+      let tornDown = false
+      const openedAt = Date.now()
+      // Downlink-only WebSocket with no heartbeat from either side: a silently dead
+      // (half-open) BROWSER leg after OS sleep/wake fires no 'error'/'close', so
+      // without this the splice would hold forever while the pump stays blind. The
+      // heartbeat pings the browser; missed pongs tear the splice down. Declared
+      // before tearDown (which stops it) and started once the splice is wired.
+      let heartbeat: { stop(): void } | null = null
+      // One bounded line per stream records which leg ended the splice and how long
+      // it lived. Cause strings are stable and greppable: "upstream close" = the dsh
+      // host / tunnel dropped the socket, "browser close" = the page's socket went
+      // away, "heartbeat lost" = this proxy's browser-leg watchdog.
+      const downstreamScanner = new PongScanner()
+      const upstreamScanner = new ControlFrameScanner()
+      let upstreamClose: number | undefined
+      tearDown = (cause: string) => {
+        if (tornDown) return
+        tornDown = true
+        // Logged before the bookkeeping (a throwing logger must not cost us the line)
+        // and wrapped: only this statement can throw, and an escaping exception from a
+        // socket 'close'/'error' handler would leave the stream latched forever.
+        const lifetimeMs = Date.now() - openedAt
+        const downstreamClose = downstreamScanner.close
+        try {
+          logger.log(`${deps.logPrefix}: WebSocket stream ${deps.id} closed (${cause}, ${String(lifetimeMs)}ms)`)
+          if (downstreamClose !== undefined || upstreamClose !== undefined) {
+            logger.log(
+              `${deps.logPrefix}: WebSocket stream ${deps.id} close codes (down=${String(downstreamClose)}, up=${String(upstreamClose)})`,
+            )
+          }
+        } catch {
+          /* logging must never break teardown */
         }
-      } catch { /* logging must never break teardown */ }
+        try {
+          deps.onWsClosed?.({ cause, lifetimeMs, downstreamCode: downstreamClose, upstreamCode: upstreamClose })
+        } catch {
+          /* an observer must never latch the stream */
+        }
+        counters.activeStreams = Math.max(0, counters.activeStreams - 1)
+        deps.liveStreams.delete(stream)
+        heartbeat?.stop()
+        try {
+          upstreamSocket.destroy()
+        } catch {
+          /* already gone */
+        }
+        try {
+          socket.destroy()
+        } catch {
+          /* already gone */
+        }
+      }
+      // Error/close listeners on BOTH ends, attached before any write: on app exit one
+      // pipe can push into a socket that already got the peer's FIN, and node's
+      // writeAfterFIN EPIPE would be uncaught without a listener. Either end failing
+      // closes both exactly once.
+      socket.on('error', () => {
+        tearDown('browser error')
+      })
+      upstreamSocket.on('error', () => {
+        tearDown('upstream error')
+      })
+      socket.on('close', () => {
+        tearDown('browser close')
+      })
+      upstreamSocket.on('close', () => {
+        tearDown('upstream close')
+      })
+      const wireHeaders: string[] = [`HTTP/1.1 ${upstreamRes.statusCode ?? 101} Switching Protocols`]
+      for (const [name, value] of Object.entries(upstreamRes.headers)) {
+        if (!WS_RESPONSE_HEADER_WHITELIST.has(name.toLowerCase())) continue
+        if (value === undefined) continue
+        const values = Array.isArray(value) ? value : [value]
+        for (const entry of values) wireHeaders.push(`${name}: ${entry}`)
+      }
+      socket.write(wireHeaders.join('\r\n') + '\r\n\r\n')
+      if (upstreamHead.length > 0) {
+        const hit = upstreamScanner.push(upstreamHead)
+        if (hit.close !== undefined) upstreamClose = hit.close
+        socket.write(upstreamHead)
+      }
+      // Client head bytes (RFC 6455 pipelining) flow upstream only after it accepted the upgrade.
+      if (head.length > 0) {
+        downstreamScanner.push(head)
+        upstreamSocket.write(head)
+      }
+      // OS-level TCP keepalive for the upstream leg of a direct-http target, armed
+      // before the splice. Only opted-in owners hit this: ssh tunnels already have ssh
+      // keepalive, so local/ssh splices keep the no-heartbeat design; a direct
+      // http(s) leg would otherwise freeze silently on a half-open connection.
+      if (deps.tcpKeepAliveMs !== undefined) {
+        // setKeepAlive is the net.Socket surface (the upgrade socket is typed Duplex).
+        ;(upstreamSocket as Socket).setKeepAlive(true, deps.tcpKeepAliveMs)
+      }
+      // Socket splice: downstream ↔ upstream; either closing tears both. The extra
+      // data listener only observes the WS downlink for the busy window (it never
+      // consumes: the pipe's own listener does the writing).
+      upstreamSocket.on('data', (chunk: Buffer) => {
+        const hit = upstreamScanner.push(chunk)
+        if (hit.close !== undefined) upstreamClose = hit.close
+        deps.onResponseProgress?.(chunk.length)
+      })
+      upstreamSocket.pipe(socket as never)
+      socket.pipe(upstreamSocket as never)
+      // Start the liveness heartbeat after the splice is wired; downstream-only (the
+      // upstream leg's liveness belongs to SSH keepalive / socket events).
+      heartbeat = startWsHeartbeat({
+        downstream: socket,
+        scanner: downstreamScanner,
+        canPing: () =>
+          upstreamScanner.atFrameBoundary && upstreamClose === undefined && downstreamScanner.close === undefined,
+        intervalMs: deps.wsPingIntervalMs,
+        missesBeforeTeardown: deps.wsPingMissesBeforeTeardown,
+        onDead: () => {
+          // Paren-free cause: every line keeps the parseable shape
+          // `closed (<cause>, <ms>ms)`; "heartbeat lost" stays the greppable keyword.
+          tearDown(`heartbeat lost after ${String(deps.wsPingMissesBeforeTeardown)} unanswered ping(s)`)
+        },
+      })
+    } catch (error) {
       try {
-        deps.onWsClosed?.({ cause, lifetimeMs, downstreamCode: downstreamClose, upstreamCode: upstreamClose })
-      } catch { /* an observer must never latch the stream */ }
-      counters.activeStreams = Math.max(0, counters.activeStreams - 1)
-      deps.liveStreams.delete(stream)
-      heartbeat?.stop()
+        logger.warn(`${deps.logPrefix}: upgrade splice setup failed: ${String(error)}`)
+      } catch {
+        /* logging must never escape */
+      }
+      tearDown('upgrade handler error')
       try {
         upstreamSocket.destroy()
-      } catch { /* already gone */ }
+      } catch {
+        /* already gone */
+      }
       try {
         socket.destroy()
-      } catch { /* already gone */ }
-    }
-    // Error/close listeners on BOTH ends, attached before any write: on app exit one
-    // pipe can push into a socket that already got the peer's FIN, and node's
-    // writeAfterFIN EPIPE would be uncaught without a listener. Either end failing
-    // closes both exactly once.
-    socket.on('error', () => { tearDown('browser error') })
-    upstreamSocket.on('error', () => { tearDown('upstream error') })
-    socket.on('close', () => { tearDown('browser close') })
-    upstreamSocket.on('close', () => { tearDown('upstream close') })
-    const wireHeaders: string[] = [`HTTP/1.1 ${upstreamRes.statusCode ?? 101} Switching Protocols`]
-    for (const [name, value] of Object.entries(upstreamRes.headers)) {
-      if (!WS_RESPONSE_HEADER_WHITELIST.has(name.toLowerCase())) continue
-      if (value === undefined) continue
-      const values = Array.isArray(value) ? value : [value]
-      for (const entry of values) wireHeaders.push(`${name}: ${entry}`)
-    }
-    socket.write(wireHeaders.join('\r\n') + '\r\n\r\n')
-    if (upstreamHead.length > 0) {
-      const hit = upstreamScanner.push(upstreamHead)
-      if (hit.close !== undefined) upstreamClose = hit.close
-      socket.write(upstreamHead)
-    }
-    // Client head bytes (RFC 6455 pipelining) flow upstream only after it accepted the upgrade.
-    if (head.length > 0) {
-      downstreamScanner.push(head)
-      upstreamSocket.write(head)
-    }
-    // OS-level TCP keepalive for the upstream leg of a direct-http target, armed
-    // before the splice. Only opted-in owners hit this: ssh tunnels already have ssh
-    // keepalive, so local/ssh splices keep the no-heartbeat design; a direct
-    // http(s) leg would otherwise freeze silently on a half-open connection.
-    if (deps.tcpKeepAliveMs !== undefined) {
-      // setKeepAlive is the net.Socket surface (the upgrade socket is typed Duplex).
-      ;(upstreamSocket as Socket).setKeepAlive(true, deps.tcpKeepAliveMs)
-    }
-    // Socket splice: downstream ↔ upstream; either closing tears both. The extra
-    // data listener only observes the WS downlink for the busy window (it never
-    // consumes: the pipe's own listener does the writing).
-    upstreamSocket.on('data', (chunk: Buffer) => {
-      const hit = upstreamScanner.push(chunk)
-      if (hit.close !== undefined) upstreamClose = hit.close
-      deps.onResponseProgress?.(chunk.length)
-    })
-    upstreamSocket.pipe(socket as never)
-    socket.pipe(upstreamSocket as never)
-    // Start the liveness heartbeat after the splice is wired; downstream-only (the
-    // upstream leg's liveness belongs to SSH keepalive / socket events).
-    heartbeat = startWsHeartbeat({
-      downstream: socket,
-      scanner: downstreamScanner,
-      canPing: () => upstreamScanner.atFrameBoundary && upstreamClose === undefined && downstreamScanner.close === undefined,
-      intervalMs: deps.wsPingIntervalMs,
-      missesBeforeTeardown: deps.wsPingMissesBeforeTeardown,
-      onDead: () => {
-        // Paren-free cause: every line keeps the parseable shape
-        // `closed (<cause>, <ms>ms)`; "heartbeat lost" stays the greppable keyword.
-        tearDown(`heartbeat lost after ${String(deps.wsPingMissesBeforeTeardown)} unanswered ping(s)`)
-      },
-    })
-    } catch (error) {
-      try { logger.warn(`${deps.logPrefix}: upgrade splice setup failed: ${String(error)}`) } catch { /* logging must never escape */ }
-      tearDown('upgrade handler error')
-      try { upstreamSocket.destroy() } catch { /* already gone */ }
-      try { socket.destroy() } catch { /* already gone */ }
+      } catch {
+        /* already gone */
+      }
     }
   })
   if (tlsSpkiPin !== undefined) attachSpkiPinVerifier(upstream, tlsSpkiPin, dispatchRequest)

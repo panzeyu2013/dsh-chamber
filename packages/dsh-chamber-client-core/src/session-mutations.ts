@@ -15,8 +15,16 @@ import { chamberBridge, createChannel } from './aggregate-store.ts'
 import { increasedForkTitle, sessionDurableTitles } from './fork-titles.ts'
 import type { SessionCreationOrigin } from './session-create-ledger.ts'
 import {
-  archiveSession, callAndThrow, createSession, forkSession, getInstanceClient, MutationOutcomeUnknownError,
-  pinSession, renameSession, ResponseLostError, unpinSession,
+  archiveSession,
+  callAndThrow,
+  createSession,
+  forkSession,
+  getInstanceClient,
+  MutationOutcomeUnknownError,
+  pinSession,
+  renameSession,
+  ResponseLostError,
+  unpinSession,
 } from './instance-api.ts'
 import { reportSessionRestored } from './session-restore.ts'
 import { assertSingletonModule } from './singleton.ts'
@@ -27,7 +35,9 @@ import { assertSingletonModule } from './singleton.ts'
 assertSingletonModule('session-mutations')
 
 /** Sidebar create has sent its request; the renderer can read ahead for that source. */
-export const sessionCreateStarted = createChannel<[sourceId: string]>(() => '[chamber] session-create-started listener threw')
+export const sessionCreateStarted = createChannel<[sourceId: string]>(
+  () => '[chamber] session-create-started listener threw',
+)
 
 interface SessionCreationOptions {
   /** 该次创建**意图**写入的显示标题（fork 的递增标题）：回声行生来就是最终标签，
@@ -48,10 +58,8 @@ interface SessionCreationOptions {
   workingDirectory?: string
 }
 
-type CreateSessionOptions = SessionCreationOptions & (
-  | { sessionId?: string; reuseSessionId?: never }
-  | { sessionId?: never; reuseSessionId: string }
-)
+type CreateSessionOptions = SessionCreationOptions &
+  ({ sessionId?: string; reuseSessionId?: never } | { sessionId?: never; reuseSessionId: string })
 
 /** 对 `sourceId` 执行 session.create，并发布创建回声事实（blank = 官方临时行）。 */
 export async function createSessionForSource(
@@ -283,16 +291,30 @@ export async function forkSessionForSource(
     if (renameOutcomeUnknown(error)) {
       // May already have applied: keep the reservation; the authority settles it.
       reportForkChildCreated(sourceId, childId, sessionId, options, intendedTitle)
-      console.warn('[chamber] fork child rename outcome unknown for ' + sourceId + '/' + childId
-        + ': ' + reason + '; keeping the intended title')
+      console.warn(
+        '[chamber] fork child rename outcome unknown for ' +
+          sourceId +
+          '/' +
+          childId +
+          ': ' +
+          reason +
+          '; keeping the intended title',
+      )
       return childId
     }
     // Provably not applied (business refusal / pre-dispatch): the host keeps the
     // child's inherited durable title, so the echo must not claim the increment.
     releaseForkTitle(sourceId, intendedTitle)
     reportForkChildCreated(sourceId, childId, sessionId, options, sourceTitle)
-    console.warn('[chamber] fork child rename failed for ' + sourceId + '/' + childId
-      + ': ' + reason + '; the child keeps its inherited title')
+    console.warn(
+      '[chamber] fork child rename failed for ' +
+        sourceId +
+        '/' +
+        childId +
+        ': ' +
+        reason +
+        '; the child keeps its inherited title',
+    )
     return childId
   }
   // Success: keep the reservation until the authority lists the title (observed
@@ -325,7 +347,11 @@ export async function archiveSessionForSource(
 /** 对 `sourceId` 执行官方 `workspace/unarchiveSession`（0.1.7，幂等），并发布恢复
  *  事实。App 据此立即清除该会话的本地归档墓碑——权威集合收缩**不**覆盖它，墓碑的收敛规则
  *  只退休仍被集合覆盖的 id；重列由挂载 push 的 archive-set 收缩走既有重列机器。 */
-export async function unarchiveSessionForSource(sourceId: string, sessionId: string, expectedFingerprint?: string): Promise<void> {
+export async function unarchiveSessionForSource(
+  sourceId: string,
+  sessionId: string,
+  expectedFingerprint?: string,
+): Promise<void> {
   const client = getInstanceClient(sourceId, expectedFingerprint)
   await callAndThrow(() => client.workspace.unarchiveSession({ sessionId }))
   client.signal.throwIfAborted()

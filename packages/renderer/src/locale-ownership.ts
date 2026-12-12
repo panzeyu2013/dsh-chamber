@@ -108,7 +108,9 @@ function installLocaleOwnership(ctx: Context): void {
     const status = form.getSnapshot()?.status
     return { locale: active, settled: status !== undefined && status !== 'loading' }
   }
-  const report = (): void => { reportPageLanguageEntry(instanceId, fact(), generation) }
+  const report = (): void => {
+    reportPageLanguageEntry(instanceId, fact(), generation)
+  }
   // 形状对但会抛的 face/form 也必须 fail-open：一次 getSnapshot 抛错会经 ctx.effect 逃出
   // vendor fiber，把 locale 插件整条装失败。守卫包在订阅与 effect 层，抛错按"无事实"上报。
   const safeReport = (): void => {

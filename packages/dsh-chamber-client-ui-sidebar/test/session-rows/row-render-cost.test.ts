@@ -28,7 +28,7 @@ test('the row is a module-level memo component with value props and no render cl
   assert.ok(!SECTION.includes('now={now}'), 'the section no longer passes a render clock down')
   // 悬停卡自己在 open 时取时钟：内容函数在 open 分支（card 只在 open 时构建）里被调用。
   assert.match(ROWS, /content=\{\(now: number\) => \(/)
-  assert.match(CARD, /typeof content === 'function' \? content\(Date\.now\(\)\) : content/)
+  assert.match(CARD, /typeof content === 'function' \? \(\s*content\(Date\.now\(\)\)\s*\) : \(\s*content\s*\)/)
   const openAt = CARD.indexOf('const card = open')
   const clockAt = CARD.indexOf('content(Date.now())')
   assert.ok(openAt !== -1 && clockAt > openAt, 'the clock is read inside the open-only card body')
@@ -51,9 +51,9 @@ test('row menu actions are built when the upstream overlay resolves the captured
   const plugin = read('../../src/client/index.ts')
   assert.match(ROWS, /sidebarRowMenu\(menuOpener, \{ id: sourceId, sourceFingerprint \}, menuServer => \{[\s\S]*?const actions: MenuAction\[\] = \[\]/)
   assert.match(plugin, /resolve: \(\{ actions \}\) => actions\(\)/)
-  assert.match(ROWS, /getTriggerProps\(rowMenu, \{[\s\S]*?\}, menuOpener\)/)
-  assert.match(ROWS, /<SidebarRowMenuButton target=\{rowMenu\}[\s\S]*?opener=\{menuOpener\} expanded=\{menuOpenRow\} \/>/)
-  assert.match(SECTION, /<SidebarRowMenuButton target=\{workspaceMenu\}[\s\S]*?opener=\{menuOpener\} expanded=\{menuOpen\} \/>/)
+  assert.match(ROWS, /getTriggerProps\(\s*rowMenu,\s+\{[\s\S]*?\},\s+menuOpener,?\s*\)/)
+  assert.match(ROWS, /<SidebarRowMenuButton\s+target=\{rowMenu\}[\s\S]*?opener=\{menuOpener\}\s+expanded=\{menuOpenRow\}\s+\/>/)
+  assert.match(SECTION, /<SidebarRowMenuButton\s+target=\{workspaceMenu\}[\s\S]*?opener=\{menuOpener\}\s+expanded=\{menuOpen\}\s+\/>/)
   assert.match(plugin, /contextMenus\.open\(target, point, \{ opener \}\)/)
   assert.doesNotMatch(ROWS + SECTION, /renderFactorySlot\('contextMenu\.button'/)
 })
@@ -140,6 +140,10 @@ test('the sidebar projection freezes behind the page-level painted source (read-
   assert.match(ROOT, /useSidebarProjection\(chamberInstanceId\)/, 'the shell must hand its own instance id to the gate')
   assert.match(ROOT, /useSidebarCollapse\(collapsed, width, painted, drawer\)/,
     'the outgoing shell must detach its scrollbar pointer tracking')
+  assert.match(ROOT, /const modalDrawer = painted && drawer && !collapsed/)
+  assert.match(ROOT, /useModalLayer\(column, modalDrawer, toggleSidebar\)/,
+    'a hidden drawer must not intercept Escape or block commands on the new source')
+  assert.match(ROOT, /aria-modal=\{modalDrawer \|\| undefined\}/)
   assert.match(APP, /useLayoutEffect\(\(\) => \{\s*setPaintedSource\(paintedView\)[\s\S]{0,230}?\}, \[paintedView\]\)/,
     'the painted fact must be published before paint on a reveal commit')
   // git flags 与 viewPrefs 的共享订阅走同一道闸：隐藏壳冻结快照，reveal 时补一次。

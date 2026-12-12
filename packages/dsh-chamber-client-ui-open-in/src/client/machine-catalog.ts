@@ -55,7 +55,7 @@ export function createMachineCatalog(options: LocalCatalogOptions): MachineCatal
   }
 
   /**
- * Tail of the icon-fetch queue. Batches are SERIALIZED rather than coalesced:
+   * Tail of the icon-fetch queue. Batches are SERIALIZED rather than coalesced:
    * a refresh during an in-flight batch can discover an id that batch does not
    * carry, and coalescing would silently drop it until the next refresh. The
    * re-check at run time still avoids a second fetch for an answered id.
@@ -63,7 +63,7 @@ export function createMachineCatalog(options: LocalCatalogOptions): MachineCatal
   let iconFlight: Promise<void> = Promise.resolve()
 
   /**
- * Fetch the icons of the given entries once per page, per id, in serialized
+   * Fetch the icons of the given entries once per page, per id, in serialized
    * batches. Eager by design: having the pixels before the first render keeps the
    * button from flashing a fallback mark.
    */
@@ -74,28 +74,35 @@ export function createMachineCatalog(options: LocalCatalogOptions): MachineCatal
       // Re-check at run time: a queued batch may find its ids already answered.
       const pending = wanted.filter(entry => !icons.has(entry.id))
       if (pending.length === 0) return
-      await Promise.all(pending.map(async (entry) => {
-        icons.set(entry.id, await catalog.icon(entry.id))
-      }))
+      await Promise.all(
+        pending.map(async entry => {
+          icons.set(entry.id, await catalog.icon(entry.id))
+        }),
+      )
       emit()
     })
     return iconFlight
   }
 
   /**
- * The catalog read is single-flight, but ONLY the id read: concurrent callers
+   * The catalog read is single-flight, but ONLY the id read: concurrent callers
    * share one `apps()` call. The icon batches are deliberately outside that
    * window — they tail off asynchronously, and a refresh arriving during that
    * tail must re-read the ids rather than join a decided app list.
    */
   let probing: Promise<void> | null = null
   const probeCatalog = (): Promise<void> => {
-    probing ??= catalog.load().then((list) => {
-      if (sameOpenInApps(entries, list)) return
-      entries = list
-      emit()
-      void prefetchIcons(list)
-    }).finally(() => { probing = null })
+    probing ??= catalog
+      .load()
+      .then(list => {
+        if (sameOpenInApps(entries, list)) return
+        entries = list
+        emit()
+        void prefetchIcons(list)
+      })
+      .finally(() => {
+        probing = null
+      })
     return probing
   }
 
@@ -113,9 +120,11 @@ export function createMachineCatalog(options: LocalCatalogOptions): MachineCatal
     entries: () => entries,
     iconUrl: appId => icons.get(appId) ?? null,
     refresh,
-    subscribe: (listener) => {
+    subscribe: listener => {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
     launch: (appId, path) => catalog.launch(appId, path),
   }

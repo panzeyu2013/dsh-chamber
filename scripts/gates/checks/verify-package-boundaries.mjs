@@ -50,7 +50,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadRegistry, validateRegistry } from '../../upstream/registry/registry.mjs'
-import { resolveRelativeSpecifier, sourceModuleSpecifiers } from '../../upstream/verify/verify-upstream-touchpoints-vendor.mjs'
+import {
+  resolveRelativeSpecifier,
+  sourceModuleSpecifiers,
+} from '../../upstream/verify/verify-upstream-touchpoints-vendor.mjs'
 import { isCliEntry } from '../../lib/cli.mjs'
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
@@ -79,9 +82,10 @@ export function collectProductionSourceFiles(root = ROOT) {
   for (const pkg of readdirSync(packagesDir).sort()) {
     const src = join(packagesDir, pkg, 'src')
     if (!existsSync(src) || !statSync(src).isDirectory()) continue
-    const walk = (dir) => {
-      const entries = readdirSync(dir, { withFileTypes: true })
-        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    const walk = dir => {
+      const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      )
       for (const entry of entries) {
         if (entry.isSymbolicLink()) continue
         const full = join(dir, entry.name)
@@ -120,8 +124,16 @@ export function boundaryAVerdict({ sources, vendorAllowances }) {
         vendorAllowed += 1
         continue
       }
-      violations.push(source.file + ':' + item.line + ' -> ' + item.specifier + ' resolves to ' + resolved
-        + ' (cross-package relative import in production source; use a package specifier, or register the vendor pair in registry.vendorSourceConsumers)')
+      violations.push(
+        source.file +
+          ':' +
+          item.line +
+          ' -> ' +
+          item.specifier +
+          ' resolves to ' +
+          resolved +
+          ' (cross-package relative import in production source; use a package specifier, or register the vendor pair in registry.vendorSourceConsumers)',
+      )
     }
   }
   return { violations, checked, vendorAllowed }
@@ -214,7 +226,20 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
   'packages/dsh-chamber-seed-git-worktree': ['.'],
   'packages/dsh-chamber-seed-open-in': ['.'],
   'packages/dsh-chamber-wire': [
-    '.', './forward', './host-identity', './html-preview', './json-guards', './local-host-diagnostic', './local-plugin-operation', './local-task-protection', './mux-frame', './page-channel', './plugin-manifest', './plugin-row', './runtime-status', './session-state',
+    '.',
+    './forward',
+    './host-identity',
+    './html-preview',
+    './json-guards',
+    './local-host-diagnostic',
+    './local-plugin-operation',
+    './local-task-protection',
+    './mux-frame',
+    './page-channel',
+    './plugin-manifest',
+    './plugin-row',
+    './runtime-status',
+    './session-state',
   ],
   'packages/dsh-runtime': ['.'],
   'packages/dsh-stream-state': ['.'],
@@ -233,16 +258,15 @@ export function exportsFaceVerdict({ manifests, exists, allowlist = EXPORTS_ALLO
   const violations = []
   let checkedFaces = 0
   let buildFaces = 0
-  const byDir = new Map(manifests.map((manifest) => [manifest.dir, manifest]))
+  const byDir = new Map(manifests.map(manifest => [manifest.dir, manifest]))
   for (const dir of Object.keys(allowlist).sort()) {
     if (!byDir.has(dir)) {
       violations.push('B allowlist registers a package that does not exist: ' + dir)
       continue
     }
     const manifest = byDir.get(dir)
-    const declared = manifest.exports === undefined
-      ? []
-      : Object.keys(manifest.exports).filter((face) => face !== './package.json')
+    const declared =
+      manifest.exports === undefined ? [] : Object.keys(manifest.exports).filter(face => face !== './package.json')
     const allowed = allowlist[dir]
     for (const face of declared) {
       if (!allowed.includes(face)) {
@@ -257,11 +281,15 @@ export function exportsFaceVerdict({ manifests, exists, allowlist = EXPORTS_ALLO
   }
   for (const manifest of manifests) {
     if (allowlist[manifest.dir] === undefined) {
-      const faces = manifest.exports === undefined
-        ? []
-        : Object.keys(manifest.exports).filter((face) => face !== './package.json')
+      const faces =
+        manifest.exports === undefined ? [] : Object.keys(manifest.exports).filter(face => face !== './package.json')
       if (faces.length > 0) {
-        violations.push(manifest.path + ': package is not registered in the exports allowlist but declares ' + faces.length + ' face(s)')
+        violations.push(
+          manifest.path +
+            ': package is not registered in the exports allowlist but declares ' +
+            faces.length +
+            ' face(s)',
+        )
       }
       continue
     }
@@ -285,12 +313,26 @@ export function exportsFaceVerdict({ manifests, exists, allowlist = EXPORTS_ALLO
         }
         if (target.startsWith('./src/')) {
           if (!exists(manifest.dir + '/' + target.slice(2))) {
-            violations.push(manifest.path + ': exports face ' + face + ' -> ' + target + ' does not exist (source targets must be real)')
+            violations.push(
+              manifest.path +
+                ': exports face ' +
+                face +
+                ' -> ' +
+                target +
+                ' does not exist (source targets must be real)',
+            )
           }
         } else if (target.startsWith('./lib/') || target.startsWith('./dist/')) {
           buildFaces += 1 // build-output face: existence is deliberately not checked
         } else {
-          violations.push(manifest.path + ': exports face ' + face + ' target ' + target + ' is neither a src/ nor a lib//dist/ build face')
+          violations.push(
+            manifest.path +
+              ': exports face ' +
+              face +
+              ' target ' +
+              target +
+              ' is neither a src/ nor a lib//dist/ build face',
+          )
         }
       }
     }
@@ -328,11 +370,22 @@ export function vendorAllowancesFromRegistry(root = ROOT) {
     const findings = validateRegistry(registry)
     if (findings.length > 0) return { error: 'registry.json schema invalid: ' + findings.join('; ') }
     if (!Array.isArray(registry.vendorSourceConsumers) || registry.vendorSourceConsumers.length === 0) {
-      return { error: 'registry.vendorSourceConsumers is missing/empty — criterion A has no vendor allowance source (one registry block only)' }
+      return {
+        error:
+          'registry.vendorSourceConsumers is missing/empty — criterion A has no vendor allowance source (one registry block only)',
+      }
     }
-    return { allowances: new Set(registry.vendorSourceConsumers.map((entry) => vendorAllowanceKey(entry.consumer, entry.vendorFile))) }
+    return {
+      allowances: new Set(
+        registry.vendorSourceConsumers.map(entry => vendorAllowanceKey(entry.consumer, entry.vendorFile)),
+      ),
+    }
   } catch (error) {
-    return { error: 'cannot load scripts/upstream/registry/registry.json: ' + (error instanceof Error ? error.message : String(error)) }
+    return {
+      error:
+        'cannot load scripts/upstream/registry/registry.json: ' +
+        (error instanceof Error ? error.message : String(error)),
+    }
   }
 }
 
@@ -342,8 +395,9 @@ export function runGate({ root = ROOT } = {}) {
   const registryRead = vendorAllowancesFromRegistry(root)
   if (registryRead.error !== undefined) failures.push(registryRead.error)
   const files = collectProductionSourceFiles(root)
-  if (files.length === 0) failures.push('scan surface is 0 files: criterion A has nothing to judge and must never pass silently')
-  const sources = files.map((file) => ({
+  if (files.length === 0)
+    failures.push('scan surface is 0 files: criterion A has nothing to judge and must never pass silently')
+  const sources = files.map(file => ({
     file,
     packageDir: file.split('/').slice(0, 2).join('/'),
     text: readFileSync(join(root, file), 'utf8'),
@@ -351,7 +405,7 @@ export function runGate({ root = ROOT } = {}) {
   const a = boundaryAVerdict({ sources, vendorAllowances: registryRead.allowances ?? new Set() })
   failures.push(...a.violations)
   const manifests = collectPackageManifests(root)
-  const b = exportsFaceVerdict({ manifests, exists: (target) => existsSync(join(root, target)) })
+  const b = exportsFaceVerdict({ manifests, exists: target => existsSync(join(root, target)) })
   failures.push(...b.violations)
   return { failures, a, b, files: files.length, manifests: manifests.length }
 }
@@ -375,7 +429,9 @@ export function runSelfTest() {
       cases.push({ name, ok: false, detail: error instanceof Error ? error.message : String(error) })
     }
   }
-  const assert = (condition, message) => { if (!condition) throw new Error(message) }
+  const assert = (condition, message) => {
+    if (!condition) throw new Error(message)
+  }
   const fixture = mkdtempSync(join(tmpdir(), 'pkg-boundaries-'))
   const write = (rel, text) => {
     const full = join(fixture, rel)
@@ -383,7 +439,10 @@ export function runSelfTest() {
     writeFileSync(full, text)
   }
   try {
-    write('packages/a/src/local.ts', "import { x } from './x.ts'\nimport { y } from '@dsh-chamber/whatever'\nimport { z } from 'node:z'\n")
+    write(
+      'packages/a/src/local.ts',
+      "import { x } from './x.ts'\nimport { y } from '@dsh-chamber/whatever'\nimport { z } from 'node:z'\n",
+    )
     write('packages/a/src/cross.ts', "import { b } from '../../b/src/internal.ts'\n")
     write('packages/a/src/vendor-registered.ts', "import { v } from '../../../vendor/p/src/z.ts'\n")
     write('packages/a/src/vendor-unregistered.ts', "import { v } from '../../../vendor/p/src/z.ts'\n")
@@ -394,19 +453,30 @@ export function runSelfTest() {
     write('packages/b/src/internal.ts', 'export const b = 1\n')
     write('vendor/p/src/z.ts', "import { q } from '../../q/src/q.ts'\nexport const v = 1\n")
 
-    const fixtureSources = (names) => collectProductionSourceFiles(fixture)
-      .filter((file) => names === undefined || names.includes(file))
-      .map((file) => ({ file, packageDir: file.split('/').slice(0, 2).join('/'), text: readFileSync(join(fixture, file), 'utf8') }))
+    const fixtureSources = names =>
+      collectProductionSourceFiles(fixture)
+        .filter(file => names === undefined || names.includes(file))
+        .map(file => ({
+          file,
+          packageDir: file.split('/').slice(0, 2).join('/'),
+          text: readFileSync(join(fixture, file), 'utf8'),
+        }))
     const registeredKey = vendorAllowanceKey('packages/a/src/vendor-registered.ts', 'vendor/p/src/z.ts')
 
     check('A control: cross-package relative import is a violation', () => {
-      const verdict = boundaryAVerdict({ sources: fixtureSources(['packages/a/src/cross.ts']), vendorAllowances: new Set() })
+      const verdict = boundaryAVerdict({
+        sources: fixtureSources(['packages/a/src/cross.ts']),
+        vendorAllowances: new Set(),
+      })
       assert(verdict.violations.length === 1, 'expected exactly one violation, got ' + verdict.violations.length)
       assert(verdict.violations[0].includes('packages/a/src/cross.ts'), verdict.violations[0])
     })
 
     check('A control: in-package relative imports and bare specifiers are clean (boundary 5)', () => {
-      const verdict = boundaryAVerdict({ sources: fixtureSources(['packages/a/src/local.ts']), vendorAllowances: new Set() })
+      const verdict = boundaryAVerdict({
+        sources: fixtureSources(['packages/a/src/local.ts']),
+        vendorAllowances: new Set(),
+      })
       assert(verdict.violations.length === 0, verdict.violations.join('; '))
       assert(verdict.checked === 1, 'only the ./ relative specifier is judged, got ' + verdict.checked)
     })
@@ -430,19 +500,22 @@ export function runSelfTest() {
       const files = collectProductionSourceFiles(fixture)
       assert(!files.includes('packages/a/tsdown.config.ts'), 'build config must be outside the scan surface')
       assert(!files.includes('packages/a/scripts/tool.mjs'), 'package scripts must be outside the scan surface')
-      assert(!files.some((file) => file.includes('/dist/')), 'dist output must be outside the scan surface')
+      assert(!files.some(file => file.includes('/dist/')), 'dist output must be outside the scan surface')
     })
 
     check('A boundary 4: relative imports inside vendor/ are not policed', () => {
       const files = collectProductionSourceFiles(fixture)
-      assert(!files.some((file) => file.startsWith('vendor/')), 'the scan root must never enter vendor/')
+      assert(!files.some(file => file.startsWith('vendor/')), 'the scan root must never enter vendor/')
     })
 
     check('A control: a 0-file scan surface is a failure, never a silent pass', () => {
       const emptyRoot = join(fixture, 'empty-root')
       mkdirSync(join(emptyRoot, 'packages/empty/src'), { recursive: true })
       assert(collectProductionSourceFiles(emptyRoot).length === 0, 'the empty fixture root must have no sources')
-      assert(runGate({ root: emptyRoot }).failures.some((item) => item.includes('scan surface is 0 files')), 'an empty surface must fail the gate')
+      assert(
+        runGate({ root: emptyRoot }).failures.some(item => item.includes('scan surface is 0 files')),
+        'an empty surface must fail the gate',
+      )
     })
 
     const manifest = (dir, exportsValue) => ({ dir, path: dir + '/package.json', exports: exportsValue })
@@ -465,7 +538,10 @@ export function runSelfTest() {
         exists: existsAll,
         allowlist: { 'packages/a': ['./src/*'] },
       })
-      assert(verdict.violations.some((item) => item.includes('wildcard')), verdict.violations.join('; '))
+      assert(
+        verdict.violations.some(item => item.includes('wildcard')),
+        verdict.violations.join('; '),
+      )
     })
 
     check('B control: a declared-but-unregistered face is red', () => {
@@ -474,7 +550,10 @@ export function runSelfTest() {
         exists: existsAll,
         allowlist: { 'packages/a': ['.'] },
       })
-      assert(verdict.violations.some((item) => item.includes('declared but not registered')), verdict.violations.join('; '))
+      assert(
+        verdict.violations.some(item => item.includes('declared but not registered')),
+        verdict.violations.join('; '),
+      )
     })
 
     check('B control: a registered-but-undeclared face is red (two-way table)', () => {
@@ -483,7 +562,10 @@ export function runSelfTest() {
         exists: existsAll,
         allowlist: { 'packages/a': ['.', './client'] },
       })
-      assert(verdict.violations.some((item) => item.includes('does not declare it')), verdict.violations.join('; '))
+      assert(
+        verdict.violations.some(item => item.includes('does not declare it')),
+        verdict.violations.join('; '),
+      )
     })
 
     check('B control: a missing ./src/ target is red', () => {
@@ -492,7 +574,10 @@ export function runSelfTest() {
         exists: existsNone,
         allowlist: { 'packages/a': ['.'] },
       })
-      assert(verdict.violations.some((item) => item.includes('does not exist')), verdict.violations.join('; '))
+      assert(
+        verdict.violations.some(item => item.includes('does not exist')),
+        verdict.violations.join('; '),
+      )
     })
 
     check('B control: ./lib and ./dist targets are build faces (existence not checked)', () => {
@@ -511,12 +596,22 @@ export function runSelfTest() {
         exists: existsAll,
         allowlist: { 'packages/a': ['.'] },
       })
-      assert(verdict.violations.some((item) => item.includes('in-package ./ path')), verdict.violations.join('; '))
+      assert(
+        verdict.violations.some(item => item.includes('in-package ./ path')),
+        verdict.violations.join('; '),
+      )
     })
 
     check('B boundary 6: ./package.json, files, main and types are not judged', () => {
       const verdict = exportsFaceVerdict({
-        manifests: [{ ...manifest('packages/a', { './package.json': './package.json' }), files: ['lib/x.js'], main: 'lib/index.js', types: 'lib/index.d.ts' }],
+        manifests: [
+          {
+            ...manifest('packages/a', { './package.json': './package.json' }),
+            files: ['lib/x.js'],
+            main: 'lib/index.js',
+            types: 'lib/index.d.ts',
+          },
+        ],
         exists: existsNone,
         allowlist: { 'packages/a': [] },
       })
@@ -530,7 +625,10 @@ export function runSelfTest() {
         exists: existsAll,
         allowlist: { 'packages/a': [] },
       })
-      assert(verdict.violations.some((item) => item.includes('not registered in the exports allowlist')), verdict.violations.join('; '))
+      assert(
+        verdict.violations.some(item => item.includes('not registered in the exports allowlist')),
+        verdict.violations.join('; '),
+      )
     })
   } finally {
     rmSync(fixture, { recursive: true, force: true })
@@ -541,7 +639,7 @@ export function runSelfTest() {
     assert(files.length > 0, 'the real repo must have production sources to scan')
     const registryRead = vendorAllowancesFromRegistry(ROOT)
     assert(registryRead.error === undefined, String(registryRead.error))
-    const sources = files.map((file) => ({
+    const sources = files.map(file => ({
       file,
       packageDir: file.split('/').slice(0, 2).join('/'),
       text: readFileSync(join(ROOT, file), 'utf8'),
@@ -553,12 +651,12 @@ export function runSelfTest() {
   check('real repo: the B allowlist matches every package manifest (both directions)', () => {
     const verdict = exportsFaceVerdict({
       manifests: collectPackageManifests(ROOT),
-      exists: (target) => existsSync(join(ROOT, target)),
+      exists: target => existsSync(join(ROOT, target)),
     })
     assert(verdict.violations.length === 0, verdict.violations.join('; '))
   })
 
-  return { ok: cases.every((item) => item.ok), cases }
+  return { ok: cases.every(item => item.ok), cases }
 }
 
 const USAGE = [
@@ -572,7 +670,7 @@ const USAGE = [
 ].join('\n')
 
 function main(argv) {
-  const unknown = argv.filter((argument) => !['--self-test', '--help', '-h'].includes(argument))
+  const unknown = argv.filter(argument => !['--self-test', '--help', '-h'].includes(argument))
   if (unknown.length > 0) {
     console.error('verify-package-boundaries: unknown argument ' + unknown.join(' '))
     console.error(USAGE)
@@ -585,9 +683,16 @@ function main(argv) {
   }
   if (argv.includes('--self-test')) {
     const outcome = runSelfTest()
-    for (const item of outcome.cases) console.log((item.ok ? '✓ ' : '✗ ') + item.name + (item.ok ? '' : ' — ' + item.detail))
+    for (const item of outcome.cases)
+      console.log((item.ok ? '✓ ' : '✗ ') + item.name + (item.ok ? '' : ' — ' + item.detail))
     if (!outcome.ok) {
-      console.error('\n✗ verify-package-boundaries --self-test: ' + outcome.cases.filter((item) => !item.ok).length + ' of ' + outcome.cases.length + ' controls failed')
+      console.error(
+        '\n✗ verify-package-boundaries --self-test: ' +
+          outcome.cases.filter(item => !item.ok).length +
+          ' of ' +
+          outcome.cases.length +
+          ' controls failed',
+      )
       process.exitCode = 1
       return
     }
@@ -595,8 +700,18 @@ function main(argv) {
     return
   }
   const { failures, a, b, files } = runGate()
-  console.log('A: scanned ' + files + ' production sources, ' + a.checked + ' relative imports, ' + a.vendorAllowed + ' registered vendor rows allowed')
-  console.log('B: checked ' + b.checkedFaces + ' exports faces across the allowlist, ' + b.buildFaces + ' lib/dist build faces')
+  console.log(
+    'A: scanned ' +
+      files +
+      ' production sources, ' +
+      a.checked +
+      ' relative imports, ' +
+      a.vendorAllowed +
+      ' registered vendor rows allowed',
+  )
+  console.log(
+    'B: checked ' + b.checkedFaces + ' exports faces across the allowlist, ' + b.buildFaces + ' lib/dist build faces',
+  )
   if (failures.length > 0) {
     for (const failure of failures) console.error('✗ ' + failure)
     console.error('\n✗ verify-package-boundaries: ' + failures.length + ' violation(s)')

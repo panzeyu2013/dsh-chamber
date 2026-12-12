@@ -41,10 +41,7 @@ import {
   type StartupPluginCapabilities,
   type StartupPluginRow,
 } from './startup-plugin-rows.ts'
-import {
-  createPrivateFileExclusiveNoFollow,
-  ensurePrivateDirectoryNoFollow,
-} from './private-file.ts'
+import { createPrivateFileExclusiveNoFollow, ensurePrivateDirectoryNoFollow } from './private-file.ts'
 
 /**
  * Seed first-run defaults into the managed dsh home. The dsh web UI derives its locale from
@@ -148,11 +145,15 @@ function profileBundleLayer(dshHome: string): string[] | null {
     text = readFileSync(manifestPath, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new Error(`bundle enablement: cannot read ${manifestPath} (${error instanceof Error ? error.message : String(error)}); refusing to start with an unknown bundle layer`)
+    throw new Error(
+      `bundle enablement: cannot read ${manifestPath} (${error instanceof Error ? error.message : String(error)}); refusing to start with an unknown bundle layer`,
+    )
   }
   const parsed = parsePluginManifest(text)
   if (!parsed.ok) {
-    throw new Error(`bundle enablement: the local web profile manifest is unusable (${parsed.fault}); refusing to start with an unknown bundle layer`)
+    throw new Error(
+      `bundle enablement: the local web profile manifest is unusable (${parsed.fault}); refusing to start with an unknown bundle layer`,
+    )
   }
   return parsed.bundles
 }
@@ -176,7 +177,8 @@ function readDefaultWebBundles(dshWorkspacePath: LocalHostGraphOverlayInput['dsh
       killSignal: 'SIGKILL',
       windowsHide: true,
     })
-    if (status !== 0) throw new Error(`cannot resolve the selected dsh web template (${error?.message ?? `exit ${status}`})`)
+    if (status !== 0)
+      throw new Error(`cannot resolve the selected dsh web template (${error?.message ?? `exit ${status}`})`)
     const bundles = profileBundleLayer(dshHome)
     if (bundles === null) throw new Error('the selected dsh CLI did not initialize its web template')
     return bundles
@@ -255,7 +257,9 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   // Runs before any availability decision: a stub entry's stale copy is still a shadow.
   for (const entry of entries) {
     if (removeLegacySeedCopy(dshHome, entry.insert.name)) {
-      log(`${entry.insert.id}: removed the legacy ${entry.insert.name} copy from the profile's pnpm-managed node_modules`)
+      log(
+        `${entry.insert.id}: removed the legacy ${entry.insert.name} copy from the profile's pnpm-managed node_modules`,
+      )
     }
   }
   // An extra entry with no packaged source is warned, never fatal — but the wording
@@ -280,7 +284,9 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   // 影子条目若缺 probeDomains，会让该宿主域在激活期望集中静默消失——必须 loud。桥接条目无宿主域，排除在外。
   for (const entry of baseEntries) {
     if (entry.kind === 'host' && (entry.probeDomains ?? []).length === 0) {
-      warn(`seed entry '${entry.insert.id}' (${entry.insert.name}): host entry without probeDomains; its chamber domain will not be probed`)
+      warn(
+        `seed entry '${entry.insert.id}' (${entry.insert.name}): host entry without probeDomains; its chamber domain will not be probed`,
+      )
     }
   }
   const available = entries
@@ -295,9 +301,14 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
       // Completeness is derived from the shared seed tuple (HOST_PACKAGE_SEED_FILES), not from
       // the two file names: a third declared file must not pass this filter and then throw in
       // the seeder (provisioning state never stops a spawn).
-      if (entry.source !== 'desktop-synced'
-        || HOST_PACKAGE_SEED_FILES.every(relative => existsSync(join(entry.sourceDir as string, relative)))) return true
-      warn(`seed entry '${entry.insert.id}' (${entry.insert.name}): desktop sync incomplete (a declared seed file is missing); skipped — the next desktop sync re-uploads`)
+      if (
+        entry.source !== 'desktop-synced' ||
+        HOST_PACKAGE_SEED_FILES.every(relative => existsSync(join(entry.sourceDir as string, relative)))
+      )
+        return true
+      warn(
+        `seed entry '${entry.insert.id}' (${entry.insert.name}): desktop sync incomplete (a declared seed file is missing); skipped — the next desktop sync re-uploads`,
+      )
       return false
     })
     .map(entry => ({
@@ -339,9 +350,10 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   // skips on an absent/incomplete assets tree or an uninstalled workspace package), and
   // disabling there would remove the only office mount. A user-profile row with the same
   // identity is a live local mount too (the planner's own row is reused, not repeated).
-  const mountsLocalOfficeSkills = input.startupPluginCapabilities !== undefined
-    && (startupRows.some(row => row.id === STARTUP_PLUGIN_ROWS.officeSkills.id)
-      || profileOwnsStartupRow(profilePatch, STARTUP_PLUGIN_ROWS.officeSkills))
+  const mountsLocalOfficeSkills =
+    input.startupPluginCapabilities !== undefined &&
+    (startupRows.some(row => row.id === STARTUP_PLUGIN_ROWS.officeSkills.id) ||
+      profileOwnsStartupRow(profilePatch, STARTUP_PLUGIN_ROWS.officeSkills))
   // Resolve and validate bundle-row policy even when this start mounts no seed packages.
   const enabledBundles = profileBundleLayer(dshHome) ?? readDefaultWebBundles(input.dshWorkspacePath)
   const readBundlePatches = profileBundlePatchReader({ dshHome, dshWorkspacePath: input.dshWorkspacePath })
@@ -358,8 +370,12 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   const office = WEB_APP_SKILL_OFFICE_ROW
   const officeDisable = bundleDisables.findIndex(row => row.id === office.id && row.name === office.name)
   let officeOverlay = ''
-  if (officeDisable !== -1 && startupRows.some(row => row.id === STARTUP_PLUGIN_ROWS.officeSkills.id)
-    && input.dshWorkspacePath != null && hasInstalledOfficeSkills(input.dshWorkspacePath)) {
+  if (
+    officeDisable !== -1 &&
+    startupRows.some(row => row.id === STARTUP_PLUGIN_ROWS.officeSkills.id) &&
+    input.dshWorkspacePath != null &&
+    hasInstalledOfficeSkills(input.dshWorkspacePath)
+  ) {
     startupRows = startupRows.filter(row => row.id !== STARTUP_PLUGIN_ROWS.officeSkills.id)
     bundleDisables.splice(officeDisable, 1)
     // Point the official provider at the bundled Python environment. Its package
@@ -385,9 +401,13 @@ export function resolveLocalHostGraphOverlay(input: LocalHostGraphOverlayInput):
   // user-owned row, but fail before any write when an id/name is duplicated or bound differently.
   // The canonical renderer rejects an empty row list, so a startup/disable-only overlay skips
   // the chamber reconciliation entirely (there is no chamber insert to place).
-  const overlayInserts = available.length === 0
-    ? []
-    : missingHostPackageInserts(profilePatch, available.map(entry => entry.insert))
+  const overlayInserts =
+    available.length === 0
+      ? []
+      : missingHostPackageInserts(
+          profilePatch,
+          available.map(entry => entry.insert),
+        )
   for (const entry of available) {
     if (ensureSeedPackage(dshHome, entry.packageName, entry.sourceDir, entry.seedFiles)) {
       log(`${entry.label}: seeded ${entry.packageName} into the profile module fallback`)

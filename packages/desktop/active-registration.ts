@@ -8,15 +8,19 @@
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import { describeError } from './describe-error.ts'
 import {
-  gatewayRegistrationAuthHeaders, gatewaySessionScopeForConnection,
-  type GatewayRegistrationAuthProof, type GatewaySessionManager,
+  gatewayRegistrationAuthHeaders,
+  gatewaySessionScopeForConnection,
+  type GatewayRegistrationAuthProof,
+  type GatewaySessionManager,
 } from './gateway-session.ts'
-import { gatewaySessionOriginForUrl, gatewayTunnelAuthority, type GatewaySessionRefreshTarget } from './gateway-session-refresh.ts'
+import {
+  gatewaySessionOriginForUrl,
+  gatewayTunnelAuthority,
+  type GatewaySessionRefreshTarget,
+} from './gateway-session-refresh.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { connectionIdForRawInstance } from './transport-identity.ts'
-import {
-  applyTransportRegistration, registrationKey, sanitizedRegistrationHeaders,
-} from './transport-registration.ts'
+import { applyTransportRegistration, registrationKey, sanitizedRegistrationHeaders } from './transport-registration.ts'
 import type { TransportInstanceSpec } from './transport-provider.ts'
 
 /** Matches PlaneHandle.setInstanceTransportHealth. */
@@ -101,7 +105,7 @@ export function createRegistrationLiveFacts(
   sm: RegistrationManagerReader,
   proxyTransport: (transport: TransportInstanceSpec['transport']) => 'ssh' | 'http',
 ): (id: string) => LiveRegistrationState | null {
-  return (id) => {
+  return id => {
     const spec = sm.listInstances().find(instance => instance.id === id)
     const attempt = sm.getAttemptFacts(id)
     if (spec === undefined || attempt === null) return null
@@ -112,9 +116,8 @@ export function createRegistrationLiveFacts(
       incarnation: attempt.state,
       transportGen: attempt.tunnelEpoch,
       transport: proxyTransport(spec.transport),
-      ready: url === null
-        ? null
-        : { url, socketPath: sm.readySocketPath(id), health: status?.link?.state ?? 'healthy' },
+      ready:
+        url === null ? null : { url, socketPath: sm.readySocketPath(id), health: status?.link?.state ?? 'healthy' },
     }
   }
 }
@@ -124,7 +127,13 @@ export type RevokeReason = 'leave-ready' | 'auth-failed' | 'removed'
 /** All writes to the current proxy registration. */
 export type CommitRequest =
   | { readonly kind: 'register'; readonly id: string; readonly transportGen: number }
-  | { readonly kind: 'renew'; readonly id: string; readonly transportGen: number; readonly recordGen: number; readonly cookie: string }
+  | {
+      readonly kind: 'renew'
+      readonly id: string
+      readonly transportGen: number
+      readonly recordGen: number
+      readonly cookie: string
+    }
   | { readonly kind: 'health'; readonly id: string; readonly transportGen: number }
   | { readonly kind: 'revoke'; readonly id: string; readonly reason: RevokeReason }
 
@@ -221,16 +230,15 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
     if (live.spec.kind !== 'gateway') return { ok: true }
     const token = deps.tokenFor(live.spec.id)
     const password = deps.passwordFor(live.spec.id)
-    const tunnelAuthority = live.spec.transport === 'ssh'
-      ? gatewayTunnelAuthority(live.spec.remotePort)
-      : undefined
+    const tunnelAuthority = live.spec.transport === 'ssh' ? gatewayTunnelAuthority(live.spec.remotePort) : undefined
     const scope = gatewaySessionScopeForConnection(live.spec)
     let cookie: string | null = null
     let proof: GatewayRegistrationAuthProof | null = null
     if (password !== null) {
       const origin = gatewaySessionOriginForUrl(ready.url, undefined, tunnelAuthority, scope)
       cookie = renewalCookie ?? (origin === null ? null : deps.sessions.cachedCookie(origin))
-      proof = renewalCookie !== undefined ? 'cookie' : origin === null ? null : deps.sessions.registrationAuthProof(origin)
+      proof =
+        renewalCookie !== undefined ? 'cookie' : origin === null ? null : deps.sessions.registrationAuthProof(origin)
     }
     const decision = gatewayRegistrationAuthHeaders(token, password !== null, cookie, proof)
     if (!decision.ok) return { ok: false, scope }
@@ -301,8 +309,11 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
     const previous = records.get(request.id)
     const sourceFingerprint = deps.sourceFingerprint?.(live.spec)
     if (sourceFingerprint === null) return { ok: false, reason: 'stale-generation' }
-    const sameTransport = previous !== undefined && previous.transportGen === live.transportGen
-      && recordIncarnations.get(request.id) === live.incarnation && previous.facts.sourceFingerprint === sourceFingerprint
+    const sameTransport =
+      previous !== undefined &&
+      previous.transportGen === live.transportGen &&
+      recordIncarnations.get(request.id) === live.incarnation &&
+      previous.facts.sourceFingerprint === sourceFingerprint
     if (request.kind === 'health') {
       if (!sameTransport) return { ok: false, reason: 'stale-generation' }
       planeHandle.setInstanceTransportHealth(previous.connectionId, ready.health)
@@ -312,12 +323,22 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
     }
     const renewing = request.kind === 'renew'
     const authorized = authorizationFor(live, ready, renewing ? request.cookie : undefined)
-    if (renewing && (!sameTransport || previous.recordGen !== request.recordGen || !authorized.ok || authorized.scope !== previous.scope
-      || authorized.headers?.cookie !== request.cookie)) return { ok: false, reason: 'stale-generation' }
+    if (
+      renewing &&
+      (!sameTransport ||
+        previous.recordGen !== request.recordGen ||
+        !authorized.ok ||
+        authorized.scope !== previous.scope ||
+        authorized.headers?.cookie !== request.cookie)
+    )
+      return { ok: false, reason: 'stale-generation' }
     if (!authorized.ok) {
       return revokedOutcome(request.id, 'auth-failed', { url: ready.url, scope: authorized.scope })
     }
-    const facts = { ...factsFor(live, ready, authorized), ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }) }
+    const facts = {
+      ...factsFor(live, ready, authorized),
+      ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
+    }
     const targetKey = registrationKey(facts)
     const connectionId = connectionIdForRawInstance(live.spec.id, live.spec.kind)
     let proxyError: unknown = null
@@ -373,9 +394,11 @@ export function createActiveRegistrationRegistry(deps: ActiveRegistrationDeps): 
         if (live === null || live.ready === null) return { ok: false, reason: 'not-ready' }
         if (live.transportGen !== request.transportGen) return { ok: false, reason: 'stale-generation' }
         const tombstone = tombstones.get(request.id)
-        if (tombstone !== undefined
-          && tombstone.incarnation === live.incarnation
-          && request.transportGen <= tombstone.transportGen) {
+        if (
+          tombstone !== undefined &&
+          tombstone.incarnation === live.incarnation &&
+          request.transportGen <= tombstone.transportGen
+        ) {
           return { ok: false, reason: 'stale-generation' }
         }
         return registerOrHealth(request, live, live.ready)

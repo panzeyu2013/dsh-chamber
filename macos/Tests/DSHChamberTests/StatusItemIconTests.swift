@@ -10,6 +10,7 @@
 //  不出现被裁的大图）由实机验收负责——运行时竞态无法在单测里重现，不在此假装复现。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class StatusItemIconTests: XCTestCase {
@@ -23,8 +24,9 @@ final class StatusItemIconTests: XCTestCase {
         XCTAssertFalse(icon === source, "必须是自持图：不能把源图（或共享的应用图标对象）交给按钮")
         XCTAssertTrue(icon.representations.contains { $0.pixelsWide >= 36 }, "至少一档 2x 像素（Retina 清晰度）")
         for rep in icon.representations {
-            XCTAssertEqual(rep.size, NSSize(width: 18, height: 18),
-                           "rep 的自然几何也必须 18pt：布局若回退到 rep 几何，仍不能撑大那一格")
+            XCTAssertEqual(
+                rep.size, NSSize(width: 18, height: 18),
+                "rep 的自然几何也必须 18pt：布局若回退到 rep 几何，仍不能撑大那一格")
         }
         source.size = NSSize(width: 999, height: 999)
         XCTAssertEqual(icon.size, NSSize(width: 18, height: 18), "源图事后被改动不得影响这张自持图")
@@ -37,13 +39,15 @@ final class StatusItemIconTests: XCTestCase {
         let reps = icon.representations.compactMap { $0 as? NSBitmapImageRep }
         XCTAssertTrue(reps.contains { $0.pixelsWide >= 36 }, "2x 档必须在（该档最容易暴露绘制域错误）")
         for rep in reps {
-            let w = rep.pixelsWide, h = rep.pixelsHigh
+            let w = rep.pixelsWide
+            let h = rep.pixelsHigh
             XCTAssertEqual(w, h)
             for point in [(2, 2), (w - 3, 2), (2, h - 3), (w - 3, h - 3), (w / 2, h / 2)] {
                 let color = rep.colorAt(x: point.0, y: point.1)
                 XCTAssertNotNil(color)
-                XCTAssertGreaterThan(color?.alphaComponent ?? 0, 0.9,
-                                     "rep \(w)px 的 (\(point.0),\(point.1)) 应被源图铺满（绘制域 = rep.size）")
+                XCTAssertGreaterThan(
+                    color?.alphaComponent ?? 0, 0.9,
+                    "rep \(w)px 的 (\(point.0),\(point.1)) 应被源图铺满（绘制域 = rep.size）")
             }
         }
     }
@@ -61,10 +65,12 @@ final class StatusItemIconTests: XCTestCase {
     func testInstallStatusItemHandsTheButtonTheOwnedImageAndNeverMutatesTheSharedIcon() throws {
         let body = try Self.installStatusItemBody()
         XCTAssertFalse(body.isEmpty, "installStatusItem 源码体未取到")
-        XCTAssertTrue(body.contains("item.button?.image = StatusItemIcon.make(from: NSApp.applicationIconImage)"),
-                      "托盘图标必须走 StatusItemIcon.make（自持 18pt）")
-        XCTAssertNil(body.range(of: #"\.size\s*=\s*NSSize"#, options: .regularExpression),
-                     "体内不得出现任何「改图片 size」的赋值（换名字的等价回归也要红）")
+        XCTAssertTrue(
+            body.contains("item.button?.image = StatusItemIcon.make(from: NSApp.applicationIconImage)"),
+            "托盘图标必须走 StatusItemIcon.make（自持 18pt）")
+        XCTAssertNil(
+            body.range(of: #"\.size\s*=\s*NSSize"#, options: .regularExpression),
+            "体内不得出现任何「改图片 size」的赋值（换名字的等价回归也要红）")
     }
 
     // MARK: - helpers
@@ -81,11 +87,12 @@ final class StatusItemIconTests: XCTestCase {
     private static func installStatusItemBody() throws -> String {
         // #filePath = <repo>/macos/Tests/DSHChamberTests/StatusItemIconTests.swift
         let macosDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // DSHChamberTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // macos
-        let text = try String(contentsOf: macosDir.appendingPathComponent("Sources/DSHChamber/SessionTodoStatusMenu.swift"),
-                              encoding: .utf8)
+            .deletingLastPathComponent()  // DSHChamberTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // macos
+        let text = try String(
+            contentsOf: macosDir.appendingPathComponent("Sources/DSHChamber/SessionTodoStatusMenu.swift"),
+            encoding: .utf8)
         guard let start = text.range(of: "func install()") else { return "" }
         let rest = text[start.upperBound...]
         let end = rest.range(of: "\n    }")?.lowerBound ?? rest.endIndex

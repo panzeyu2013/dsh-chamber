@@ -6,14 +6,29 @@
  * and rebuilds the value.
  */
 import { createContext, useContext, useRef, type Dispatch, type ReactNode, type SetStateAction } from 'react'
-import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { sourceAccentColor, type ArchivedFilter, type SessionGroupBy, type SessionOrderBy } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import type {
+  ChamberServerAggregate,
+  ChamberServerWorkspace,
+} from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import {
+  sourceAccentColor,
+  type ArchivedFilter,
+  type SessionGroupBy,
+  type SessionOrderBy,
+} from '@dsh-chamber/dsh-chamber-client-core/derive'
 import type { WorkspaceDropEnv } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
-import { getWorkspaceGitFlag, hiddenByMainWorkspaceFold } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
+import {
+  getWorkspaceGitFlag,
+  hiddenByMainWorkspaceFold,
+} from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import type { ChamberSidebarViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { insertCheckoutRows, isCheckoutRow, isRealWorkspaceRow } from './checkout-row.ts'
 import type {
-  PanelSelectorHook, ShortcutsHook, SidebarPanelMetadata, SidebarRootComponentProps, SidebarWorkspaceGitContext,
+  PanelSelectorHook,
+  ShortcutsHook,
+  SidebarPanelMetadata,
+  SidebarRootComponentProps,
+  SidebarWorkspaceGitContext,
 } from './contract/slots.ts'
 import type { SourceNoticeKind } from './sidebar-notices-model.ts'
 import type { SourceNotices } from './sidebar-root-notices.ts'
@@ -226,12 +241,30 @@ export const SidebarSectionContext = createContext<SidebarSectionContextValue | 
 // Layout preferences and account-order bookkeeping do not reach mounted
 // session rows through context. Changes to their visible props still reconcile.
 const rowContextKeys = [
-  't', 'onRenameSession', 'sessionDrag', 'workspaceDrag', 'serverDrag',
-  'beginSidebarDrag', 'hoverSidebarDrag', 'dropSidebarDrag', 'openSession',
-  'onForkSession', 'onArchiveSession', 'onUnarchiveSession', 'onPinSession', 'showNotice', 'useContextMenu',
-  'rowMenuOpener', 'toggleRowMenu', 'workspaceT', 'renderSessionSeat', 'chamberInstanceId', 'chamberSourceFingerprint', 'onMarkSessionRead',
+  't',
+  'onRenameSession',
+  'sessionDrag',
+  'workspaceDrag',
+  'serverDrag',
+  'beginSidebarDrag',
+  'hoverSidebarDrag',
+  'dropSidebarDrag',
+  'openSession',
+  'onForkSession',
+  'onArchiveSession',
+  'onUnarchiveSession',
+  'onPinSession',
+  'showNotice',
+  'useContextMenu',
+  'rowMenuOpener',
+  'toggleRowMenu',
+  'workspaceT',
+  'renderSessionSeat',
+  'chamberInstanceId',
+  'chamberSourceFingerprint',
+  'onMarkSessionRead',
 ] as const satisfies readonly (keyof SidebarSectionContextValue)[]
-type SidebarRowContextValue = Pick<SidebarSectionContextValue, typeof rowContextKeys[number]>
+type SidebarRowContextValue = Pick<SidebarSectionContextValue, (typeof rowContextKeys)[number]>
 
 export const SidebarRowContext = createContext<SidebarRowContextValue | undefined>(undefined)
 

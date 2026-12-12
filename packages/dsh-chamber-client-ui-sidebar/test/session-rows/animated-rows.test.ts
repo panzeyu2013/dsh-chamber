@@ -46,7 +46,7 @@ test('the pushed key order equals the rendered attribute order, one attribute pe
 
 test('add-workspace errors stay under the Server header when its browse region is folded', () => {
   const header = SECTION.indexOf('<ServerSectionHeader')
-  const error = SECTION.indexOf('role="alert">{addWorkspaceError}')
+  const error = SECTION.search(/role="alert">\s*\{addWorkspaceError\}/u)
   const fold = SECTION.indexOf('{!sourceFolded && (', header)
   assert.ok(header >= 0 && error > header && fold > error)
 })
@@ -72,11 +72,11 @@ test('the wrapper carries the vendor gates', () => {
   assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,460}?rowKeys=\{rowKeys\}/u)
   // The primitive makes role/label optional (upstream callers such as ui-settings-models omit them),
   // so THIS caller must pin the tree semantics: dropping them silently strips role/aria-label.
-  assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,420}?role="tree" label=\{t\('section\.sessions'\)\}/u,
+  assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,420}?role="tree"\s+label=\{t\('section\.sessions'\)\}/u,
     'the browse tree must keep role="tree" AND its accessible name (the primitive no longer hardcodes either)')
   assert.match(SECTION, /ready=\{motionReady\}/u)
   assert.match(SECTION,
-    /const motionReady = painted && server\.aggregateReady === true\s*&& workspaceDrag === null && sessionDrag === null && checkoutDrag === null && serverDrag === null/u,
+    /const motionReady =\s+painted &&\s+server\.aggregateReady === true\s*&&\s+workspaceDrag === null &&\s+sessionDrag === null &&\s+checkoutDrag === null &&\s+serverDrag === null/u,
     'a drag in flight or an unloaded aggregate stands the motion down')
   assert.match(SECTION, /resetKey=\{JSON\.stringify\(\[orderBy, groupByMode, archivedFilter, sessionDisclosure\.revision\]\)\}/u,
     'only view preferences and a deliberate disclosure action reset motion')

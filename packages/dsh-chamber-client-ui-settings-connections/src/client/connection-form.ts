@@ -1,9 +1,4 @@
-import type {
-  SshInstanceInput,
-  SshInstanceSpec,
-  TransportKind,
-  TransportMethod,
-} from '../global.d.ts'
+import type { SshInstanceInput, SshInstanceSpec, TransportKind, TransportMethod } from '../global.d.ts'
 import { formatGatewayUrl, parseGatewayUrl } from './gateway-url.ts'
 
 /** The field cluster rendered by a transport — a transport-schema decision, so adding a transport
@@ -69,9 +64,7 @@ export function nextDefaultedRemotePort(
   nextTransport: TransportMethod,
 ): string {
   const previousDefault = String(transportFormSchema(previousTransport).defaultRemotePort[previousKind])
-  return current === previousDefault
-    ? String(transportFormSchema(nextTransport).defaultRemotePort[nextKind])
-    : current
+  return current === previousDefault ? String(transportFormSchema(nextTransport).defaultRemotePort[nextKind]) : current
 }
 
 /** Independent credential dimensions for one target/transport pair. Gateway over SSH needs BOTH:
@@ -158,9 +151,7 @@ export function spkiPinValidationError(pin: string): 'format' | null {
  *  is prefilled so a label-only edit cannot silently remove certificate verification. HTTP backfill
  *  is transport-based, not kind-based. */
 export function draftFromSpec(spec: SshInstanceSpec): HostDraft {
-  const endpointUrl = spec.transport === 'http'
-    ? formatGatewayUrl(spec.host, spec.remotePort, spec.insecureHttp)
-    : ''
+  const endpointUrl = spec.transport === 'http' ? formatGatewayUrl(spec.host, spec.remotePort, spec.insecureHttp) : ''
   const pinEligible = spec.kind === 'gateway' && spec.transport === 'http' && !spec.insecureHttp
   return {
     kind: spec.kind,

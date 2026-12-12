@@ -9,7 +9,7 @@
  * `data-phase` 在同一容器里有多个发射点（composer 也发），读取**不靠"第一个** `[data-phase]`，
  * 而是从恒在的 {@link SESSION_SCROLL_ANCHOR} 反查最近的 `[data-phase]` 祖先；取不到按 `absent`。
  *
- * 正文就绪是另一条 **body 级**契约（{@link isSessionPresentationReady}）：`[data-conversation-content]`
+ * 正文就绪是另一条 **body 级**契约（{@link readSessionPresentation}）：`[data-conversation-content]`
  * 自带 `data-conversation-session` 与 `data-content-phase`，正文行是 `[data-chat-flow-key]`。它与
  * `data-phase` 是两个上游发射点，升级 pin 时两处都要核。
  *
@@ -18,8 +18,10 @@
  * ⇒ 共享表 2s 兜底；`hero`/`settling` ⇒ 保持，只留 70s 外层保险；未 settle 或时钟未建立 ⇒
  * 永不释放（新持有时第一帧相位可能是上一代残留）。释放是**电平**而非闩锁：相位回到
  * `hero`/`settling` 遮罩仍会回来，否则一次瞬时 `active` 会让空白"新会话"在整个 open 窗内裸露。
- * 叶子（零运行时 import）；DOM 访问只在两个入参接口上（{@link readSessionSurfacePhase} / {@link isSessionPresentationReady}）。
+ * 叶子（零运行时 import）；DOM 访问只在两个入参接口上（{@link readSessionSurfacePhase} / {@link readSessionPresentation}）。
  */
+
+import type { BootDeferralReason } from './source-readiness.ts'
 
 /** 会话根相位取值域。`unknown` 独立于 `hero`：读不懂的取值与 `absent` 同走 2s 兜底，
  *  版本歪斜的锚点不能把用户按在 70s 保险上。 */
@@ -33,11 +35,22 @@ export const SESSION_PHASE_ATTRIBUTE = 'data-phase'
  * ConversationRoot 恒渲染（composer 在其内部），从它 `closest` 向上拿相位比"容器内第一个
  * `[data-phase]`"更结构化（上游再加/前插相位节点也不会读错）。
  */
-export const SESSION_SCROLL_ANCHOR = '[data-conversation-scroll]'
+export const MAIN_SESSION_BODY =
+  '[data-conversation-content][data-conversation-variant="main"]:not([hidden], [hidden] *)'
+export const SESSION_SCROLL_ANCHOR = MAIN_SESSION_BODY + ' [data-conversation-scroll]'
 
 export const SESSION_PRESENTATION_ATTRIBUTES = [
-  'data-conversation-session', 'data-content-phase', 'data-chamber-history-loading', 'data-chamber-markdown-pending',
-  'data-chamber-reading-pending', 'hidden', 'contenteditable',
+  'data-conversation-session',
+  'data-content-phase',
+  'data-chamber-history-loading',
+  'data-chamber-markdown-pending',
+  'data-chamber-reading-pending',
+  'hidden',
+  'contenteditable',
+  'data-conversation-variant',
+  'data-conversation-composer-overlay',
+  'data-chat-flow-key',
+  'data-submission-echo',
 ] as const
 
 /**
@@ -76,34 +89,58 @@ interface SessionPresentationRoot {
   querySelector(selector: string): {
     getAttribute(name: string): string | null
     querySelector(selector: string): object | null
+    closest(selector: string): object | null
   } | null
 }
 
-const EDITABLE_COMPOSER = '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)'
+const EDITABLE_COMPOSER =
+  '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)'
 
-export function isSessionSurfaceBound(root: SessionPresentationRoot, sessionId: string): boolean {
-  return root.querySelector('[data-conversation-content]')?.getAttribute('data-conversation-session') === sessionId
+const VISIBLE_ROW =
+  ':not([hidden], [hidden] *, [data-chamber-reading-pending] *)' + ':not(:has([data-chamber-markdown-pending]))'
+// A submitted prompt can be visible before the first durable turn arrives.
+const READABLE_ROW = ':is([data-chat-flow-key], [data-submission-echo])' + VISIBLE_ROW
+const CACHED_ROW = '[data-chat-flow-key]:not([data-submission-echo], :has([data-submission-echo]))' + VISIBLE_ROW
+const OVERLAY_VIEW = '[data-slot="conversation.view"] [data-conversation-composer-overlay]:not([hidden], [hidden] *)'
+
+export type SessionPresentation = 'unbound' | 'pending' | 'preparing' | 'ready'
+export type SessionRevealMode = 'live' | 'cached' | 'wait'
+
+/** A down link defers new boots. An existing shell can still present retained history. */
+export function sessionRevealMode(
+  shell: { booted: boolean; error: string | null } | undefined,
+  reason: BootDeferralReason | undefined,
+): SessionRevealMode {
+  if (!shell?.booted || shell.error !== null || reason === 'manual-disconnect') return 'wait'
+  return reason === 'link-down' ? 'cached' : 'live'
 }
 
-/** The requested body can present an uncovered transcript or an editable blank session. */
-export function isSessionPresentationReady(root: SessionPresentationRoot, sessionId: string): boolean {
-  if (root.querySelector('.instance-loading') !== null) return false
-  const body = root.querySelector('[data-conversation-content]')
-  if (body === null || body.getAttribute('data-conversation-session') !== sessionId) return false
+/**
+ * One observation for the sidebar, the reveal gate and the final handoff.
+ * A restored trajectory owns its own conversation view and never emits Chat
+ * rows. Network history can wait behind a usable, identity-bound editor.
+ * Only local Markdown and reading-position work benefit from a short hold.
+ */
+export function readSessionPresentation(
+  root: SessionPresentationRoot,
+  sessionId: string,
+  mode: SessionRevealMode = 'live',
+): SessionPresentation {
+  if (mode === 'wait') return 'pending'
+  const body = root.querySelector(MAIN_SESSION_BODY)
+  if (body === null || body.getAttribute('data-conversation-session') !== sessionId) return 'unbound'
+  if (root.querySelector('.instance-loading') !== null) return 'pending'
   const phase = body.getAttribute('data-content-phase')
-  if (phase === 'active') {
-    return body.querySelector('[data-chat-flow-key]:not([hidden], [hidden] *, [data-chamber-reading-pending] *)'
-      + ':not(:has([data-chamber-markdown-pending]))') !== null
+  if (mode === 'cached') {
+    if (phase !== 'active' || body.closest('[data-chamber-history-loading]') !== null) return 'pending'
+    return body.querySelector(CACHED_ROW) !== null || body.querySelector(OVERLAY_VIEW) !== null ? 'ready' : 'pending'
   }
-  return phase === 'hero' && body.querySelector(EDITABLE_COMPOSER) !== null
-}
-
-/** The requested session has an uncovered editor while its body is preparing. */
-export function isSessionLoadingSurface(root: SessionPresentationRoot, sessionId: string): boolean {
-  if (root.querySelector('.instance-loading') !== null) return false
-  const body = root.querySelector('[data-chamber-history-loading] [data-conversation-content], '
-    + '[data-conversation-content]:has([data-chamber-markdown-pending], [data-chamber-reading-pending])')
-  return body !== null && body.getAttribute('data-conversation-session') === sessionId
-    && body.getAttribute('data-content-phase') === 'active'
-    && body.querySelector(EDITABLE_COMPOSER) !== null
+  if (phase === 'hero') return body.querySelector(EDITABLE_COMPOSER) !== null ? 'ready' : 'pending'
+  if (phase !== 'active') return 'pending'
+  if (body.querySelector(READABLE_ROW) !== null || body.querySelector(OVERLAY_VIEW) !== null) return 'ready'
+  if (body.querySelector(EDITABLE_COMPOSER) === null) return 'pending'
+  if (body.closest('[data-chamber-history-loading]') !== null) return 'ready'
+  return body.querySelector('[data-chamber-markdown-pending], [data-chamber-reading-pending]') !== null
+    ? 'preparing'
+    : 'pending'
 }

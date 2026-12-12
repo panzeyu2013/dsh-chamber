@@ -51,8 +51,7 @@ function writePaintIntent(paint: PaintIntent): void {
     if (root === null || root === undefined) return
     if (paint === 'cut') root.setAttribute('data-vt-intent', 'cut')
     else root.removeAttribute('data-vt-intent')
-  } catch {
-  }
+  } catch {}
 }
 
 /** 静默吞掉一条 promise 链的拒绝：句柄缺字段/非 thenable 都当"没有这条链"，绝不钉死过渡槽。 */
@@ -71,8 +70,7 @@ function settleQuietly(candidate: unknown): void {
 function clearPaintIntent(): void {
   try {
     document.documentElement?.removeAttribute('data-vt-intent')
-  } catch {
-  }
+  } catch {}
 }
 
 /** resolver 求值（抛错一律降级 crossfade：绝不因为判据失败把切换钉死）。 */
@@ -155,7 +153,11 @@ function drainNext(): void {
   settleQuietly(record.updateCallbackDone)
   settleQuietly(record.ready)
   const finished = record.finished
-  if (finished !== null && typeof finished === 'object' && typeof (finished as { then?: unknown }).then === 'function') {
+  if (
+    finished !== null &&
+    typeof finished === 'object' &&
+    typeof (finished as { then?: unknown }).then === 'function'
+  ) {
     try {
       void (finished as { then: (ok: () => void, err: () => void) => unknown }).then(finish, finish)
     } catch (error) {

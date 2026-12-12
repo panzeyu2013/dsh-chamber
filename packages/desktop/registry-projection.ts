@@ -1,5 +1,10 @@
 import { getSshPassword } from './ssh-provider.ts'
-import { gatewaySecretStorageCrossFlavorUnreadable, gatewaySecretStorageMode, getGatewayPassword, getGatewayToken } from './gateway-provider.ts'
+import {
+  gatewaySecretStorageCrossFlavorUnreadable,
+  gatewaySecretStorageMode,
+  getGatewayPassword,
+  getGatewayToken,
+} from './gateway-provider.ts'
 /**
  * Registry read-time projection type (design 17 §2.3/§9.1), extracted from
  * shell-core.ts (R4 P7 type-cycle break): both shell-core.ts (the projection
@@ -7,7 +12,7 @@ import { gatewaySecretStorageCrossFlavorUnreadable, gatewaySecretStorageMode, ge
  * shape) reference it, so it cannot live in either without recreating a type
  * cycle. Leaf module: never import shell-core.ts or a shell-ipc-* registrar.
  */
-import type { TransportInstanceSpec, TransportStatusProjection } from './transport-provider.ts';
+import type { TransportInstanceSpec, TransportStatusProjection } from './transport-provider.ts'
 
 export type ProjectedRegistryInstance = TransportInstanceSpec & {
   statusOwner?: string
@@ -22,7 +27,10 @@ export type ProjectedRegistryInstance = TransportInstanceSpec & {
 }
 
 /** Bind a read or committed write result to the same incarnation as its status IPC. */
-export function withStatusOwners(instances: ProjectedRegistryInstance[], manager: { status(id: string): TransportStatusProjection | null }): ProjectedRegistryInstance[] {
+export function withStatusOwners(
+  instances: ProjectedRegistryInstance[],
+  manager: { status(id: string): TransportStatusProjection | null },
+): ProjectedRegistryInstance[] {
   return instances.map(instance => {
     const owner = manager.status(instance.id)?.order?.owner
     return owner === undefined ? instance : { ...instance, statusOwner: owner }
@@ -39,14 +47,19 @@ export function readRosterHealth(manager: RosterHealthReader) {
   const reason = manager.loadFailure()
   const rosterIncomplete = manager.registryIncomplete()
   return {
-    degraded: reason !== null, ...(reason === null ? {} : { reason }), rosterIncomplete,
+    degraded: reason !== null,
+    ...(reason === null ? {} : { reason }),
+    rosterIncomplete,
     ...(rosterIncomplete ? { droppedCount: manager.loadDroppedCount() } : {}),
   }
 }
 
 /** Sample all rows and their public statuses in a single synchronous sidecar turn. */
 export function readRosterSnapshot(
-  manager: RosterHealthReader & { listInstances(): TransportInstanceSpec[]; status(id: string): TransportStatusProjection | null },
+  manager: RosterHealthReader & {
+    listInstances(): TransportInstanceSpec[]
+    status(id: string): TransportStatusProjection | null
+  },
   project: (instances: TransportInstanceSpec[], options: { retainMissing: boolean }) => ProjectedRegistryInstance[],
 ) {
   const health = readRosterHealth(manager)

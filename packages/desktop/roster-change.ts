@@ -11,10 +11,7 @@
  * change set share one list; operationalFingerprint is the ONE seed-ownership fingerprint
  * (host-assembly imports it for its remote-target closure; the change set uses it for seed dims).
  */
-import {
-  liveTransportIdentityChanged,
-  logicalSourceIdentityChanged,
-} from './credential-identity.ts'
+import { liveTransportIdentityChanged, logicalSourceIdentityChanged } from './credential-identity.ts'
 import type { TransportInstanceSpec, TransportKind, TransportMethod } from './transport-provider.ts'
 
 /** Everything one committed roster replacement may require of one source. */
@@ -39,18 +36,17 @@ export type RosterChangeDimension =
 /** Exec-channel identity: fields that bind provider exec work to one connection
  *  generation. label, HTTP scheme and SPKI never change an SSH exec target; service and
  *  dsh home do. saveInstances disconnects/bumps exec epochs on exactly this set. */
-export function execIdentityChanged(
-  previous: TransportInstanceSpec,
-  next: TransportInstanceSpec,
-): boolean {
-  return previous.kind !== next.kind
-    || previous.transport !== next.transport
-    || previous.host !== next.host
-    || previous.user !== next.user
-    || previous.sshPort !== next.sshPort
-    || previous.remotePort !== next.remotePort
-    || previous.serviceName !== next.serviceName
-    || previous.remoteDshHome !== next.remoteDshHome
+export function execIdentityChanged(previous: TransportInstanceSpec, next: TransportInstanceSpec): boolean {
+  return (
+    previous.kind !== next.kind ||
+    previous.transport !== next.transport ||
+    previous.host !== next.host ||
+    previous.user !== next.user ||
+    previous.sshPort !== next.sshPort ||
+    previous.remotePort !== next.remotePort ||
+    previous.serviceName !== next.serviceName ||
+    previous.remoteDshHome !== next.remoteDshHome
+  )
 }
 
 /** Chamber host package seed fingerprint: EXACTLY the serialization host-assembly.ts
@@ -81,12 +77,14 @@ export function operationalFingerprint(instance: TransportInstanceSpec): string 
 function forwardLegInvalid(previous: TransportInstanceSpec, current: TransportInstanceSpec | undefined): boolean {
   if (previous.transport !== 'ssh') return false
   if (current === undefined) return true
-  return current.transport !== 'ssh'
-    || current.kind !== previous.kind
-    || current.host !== previous.host
-    || current.user !== previous.user
-    || current.sshPort !== previous.sshPort
-    || current.remotePort !== previous.remotePort
+  return (
+    current.transport !== 'ssh' ||
+    current.kind !== previous.kind ||
+    current.host !== previous.host ||
+    current.user !== previous.user ||
+    current.sshPort !== previous.sshPort ||
+    current.remotePort !== previous.remotePort
+  )
 }
 
 /** One after-row conclusion (removedRows keep the BEFORE row's kind/transport/sourceId). */

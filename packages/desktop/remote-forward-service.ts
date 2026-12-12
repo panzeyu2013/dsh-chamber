@@ -45,7 +45,11 @@ import { promisify } from 'node:util'
 import { describeError } from './describe-error.ts'
 import { sshCredentialEndpointChanged } from './credential-identity.ts'
 import type { HostMessageOptions } from './host-edges.ts'
-import { buildBrowserSocketForwardArgs, buildForwardArgs, FORWARD_CONNECT_TIMEOUT_SECONDS } from './remote-forward-args.ts'
+import {
+  buildBrowserSocketForwardArgs,
+  buildForwardArgs,
+  FORWARD_CONNECT_TIMEOUT_SECONDS,
+} from './remote-forward-args.ts'
 import type { ForwardSshKnownHosts } from './remote-forward-args.ts'
 import type { HostKeyGuard } from './host-key.ts'
 import { parseWindowsProcessJson, windowsProcessQueryArgs } from './remote-forward-windows.ts'
@@ -104,9 +108,11 @@ const DEFAULT_STOP_GRACE_MS = 1500
 const PROC_STARTTIME_INDEX = 19
 
 /** Classification: the SSH identity was refused (askpass/OTP/permission). */
-const AUTH_STDERR = /(?:Permission denied|Authentication failed|Too many authentication failures|Host key verification failed|No more authentication methods|no supported authentication methods)/iu
+const AUTH_STDERR =
+  /(?:Permission denied|Authentication failed|Too many authentication failures|Host key verification failed|No more authentication methods|no supported authentication methods)/iu
 /** Classification: the LOCAL bind was refused (ExitOnForwardFailure). */
-const BIND_STDERR = /(?:Address already in use|Cannot listen to port|Could not request local forwarding|administratively prohibited|bind \[[^\]]+\]:[^\n]*(?:in use|denied|not permitted))/iu
+const BIND_STDERR =
+  /(?:Address already in use|Cannot listen to port|Could not request local forwarding|administratively prohibited|bind \[[^\]]+\]:[^\n]*(?:in use|denied|not permitted))/iu
 
 const execFileAsync = promisify(execFile)
 
@@ -178,7 +184,10 @@ export interface RemoteForwardServiceOptions {
   readonly probe?: ForwardListenerProbe
   readonly spawn?: ForwardSpawn
   /** Stop one child tree (POSIX process group / win32 taskkill); tests count calls. */
-  readonly stopProcess?: (target: { readonly pid: number; readonly pgid: number | null }, isAlive?: () => boolean) => void
+  readonly stopProcess?: (
+    target: { readonly pid: number; readonly pgid: number | null },
+    isAlive?: () => boolean,
+  ) => void
   /** Platform start-time token: /proc/<pid>/stat or ps -o lstart=. null = refuse. */
   readonly startTime?: (pid: number) => Promise<string | null>
   /** Askpass material for exactly one child (null = key/agent auth). */
@@ -218,13 +227,15 @@ export interface RemoteForwardService extends ForwardIpcService {
 }
 
 /** The refusal half shared by all four results (the manager's own union). */
-type ForwardFailure = { readonly ok: false; readonly error: { readonly code: 'forward_failed'; readonly detail: string } }
+type ForwardFailure = {
+  readonly ok: false
+  readonly error: { readonly code: 'forward_failed'; readonly detail: string }
+}
 
 /** Stable non-secret detail: a code, never a path and never payload text. */
 function readinessFailure(code: string): ForwardFailure {
-  const detail = code === ''
-    ? 'forward service storage is unavailable'
-    : 'forward service storage is unavailable (' + code + ')'
+  const detail =
+    code === '' ? 'forward service storage is unavailable' : 'forward service storage is unavailable (' + code + ')'
   return { ok: false, error: { code: 'forward_failed', detail } }
 }
 
@@ -364,7 +375,15 @@ function enablementStoreError(code: string, message: string): Error {
 class FileBrowserEnablement implements ForwardBrowserEnablementStore {
   readonly #storage: ForwardBrowserEnablementStorage
   readonly #now: () => number
-  readonly #entries = new Map<string, { readonly sourceId: string; readonly identity: string; readonly enabledAt: number; readonly confirmedPorts: readonly string[] }>()
+  readonly #entries = new Map<
+    string,
+    {
+      readonly sourceId: string
+      readonly identity: string
+      readonly enabledAt: number
+      readonly confirmedPorts: readonly string[]
+    }
+  >()
   #loaded = false
 
   constructor(storage: ForwardBrowserEnablementStorage, now: () => number) {
@@ -394,15 +413,23 @@ class FileBrowserEnablement implements ForwardBrowserEnablementStore {
     if (record.entries.length > ENABLEMENT_MAX_ENTRIES) {
       throw enablementStoreError('enablement_store_corrupt', 'enablement file exceeds the entry cap')
     }
-    const next = new Map<string, { sourceId: string; identity: string; enabledAt: number; confirmedPorts: readonly string[] }>()
+    const next = new Map<
+      string,
+      { sourceId: string; identity: string; enabledAt: number; confirmedPorts: readonly string[] }
+    >()
     for (const entry of record.entries) {
       if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
         throw enablementStoreError('enablement_store_corrupt', 'enablement entry is not an object')
       }
       const row = entry as { sourceId?: unknown; identity?: unknown; enabledAt?: unknown; confirmedPorts?: unknown }
-      if (typeof row.sourceId !== 'string' || row.sourceId === ''
-        || typeof row.identity !== 'string' || row.identity === ''
-        || typeof row.enabledAt !== 'number' || !Number.isFinite(row.enabledAt)) {
+      if (
+        typeof row.sourceId !== 'string' ||
+        row.sourceId === '' ||
+        typeof row.identity !== 'string' ||
+        row.identity === '' ||
+        typeof row.enabledAt !== 'number' ||
+        !Number.isFinite(row.enabledAt)
+      ) {
         throw enablementStoreError('enablement_store_corrupt', 'enablement entry fields are invalid')
       }
       // Schema v1 rows written before D9 have no confirmedPorts. They grant
@@ -416,7 +443,12 @@ class FileBrowserEnablement implements ForwardBrowserEnablementStore {
       for (const value of ports) {
         // The namespace half is opaque here (production is 2..254; tests may
         // inject 0). The port half is the real bound: 1..65535.
-        if (typeof value !== 'string' || !/^\d+:(?:[1-9]|[1-9][0-9]{1,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$/u.test(value)) {
+        if (
+          typeof value !== 'string' ||
+          !/^\d+:(?:[1-9]|[1-9][0-9]{1,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$/u.test(
+            value,
+          )
+        ) {
           throw enablementStoreError('enablement_store_corrupt', 'enablement confirmedPorts entry is invalid')
         }
         confirmedPorts.push(value)
@@ -452,7 +484,12 @@ class FileBrowserEnablement implements ForwardBrowserEnablementStore {
       throw enablementStoreError('enablement_store_full', 'enablement store is full')
     }
     const nextPorts = [...(previous?.confirmedPorts ?? []), portKey].sort()
-    this.#entries.set(key, { sourceId, identity, enabledAt: previous?.enabledAt ?? this.#now(), confirmedPorts: nextPorts })
+    this.#entries.set(key, {
+      sourceId,
+      identity,
+      enabledAt: previous?.enabledAt ?? this.#now(),
+      confirmedPorts: nextPorts,
+    })
     try {
       await this.#storage.write(this.serialize())
     } catch (error) {
@@ -473,7 +510,9 @@ class FileBrowserEnablement implements ForwardBrowserEnablementStore {
   private serialize(): string {
     const entries = [...this.#entries.values()]
       .map(entry => ({ ...entry, confirmedPorts: [...entry.confirmedPorts].sort() }))
-      .sort((left, right) => (left.sourceId + '\u0000' + left.identity).localeCompare(right.sourceId + '\u0000' + right.identity))
+      .sort((left, right) =>
+        (left.sourceId + '\u0000' + left.identity).localeCompare(right.sourceId + '\u0000' + right.identity),
+      )
     return JSON.stringify({ version: ENABLEMENT_STATE_VERSION, entries })
   }
 }
@@ -492,14 +531,16 @@ function forwardSourceIdentity(instance: TransportInstanceSpec): string | null {
   if (instance.sshPort !== null && !Number.isSafeInteger(instance.sshPort)) return null
   if (instance.user !== null && typeof instance.user !== 'string') return null
   return createHash('sha256')
-    .update([
-      instance.kind,
-      instance.transport,
-      instance.host,
-      instance.user ?? '',
-      instance.sshPort === null ? '' : String(instance.sshPort),
-      String(instance.remotePort),
-    ].join('|'))
+    .update(
+      [
+        instance.kind,
+        instance.transport,
+        instance.host,
+        instance.user ?? '',
+        instance.sshPort === null ? '' : String(instance.sshPort),
+        String(instance.remotePort),
+      ].join('|'),
+    )
     .digest('hex')
 }
 
@@ -578,11 +619,17 @@ function authorizeOptions(source: ForwardSource, targetPort: number, sshPort: nu
     type: 'question',
     title: '远程浏览器访问确认',
     message: '允许 ' + subject + ' 在面板内的浏览器中打开远端端口 ' + String(targetPort) + ' 吗？',
-    detail: '将通过 SSH（' + destination + '，端口 ' + String(sshPort ?? 22) + '）把远端 127.0.0.1:' + String(targetPort)
-      + ' 转发到本机的专用回环地址，并在面板内的浏览器 guest 中打开（不会拉起系统浏览器）。'
-      + '注意：在关闭该转发前，本机任何进程都可以访问这个地址。'
-      + '页面数据仅保存在本进程内存中（不落盘），关闭面板或退出后不保留。'
-      + '此确认只记住该端口的浏览器访问许可；连接目标或端口变更后会重新询问。',
+    detail:
+      '将通过 SSH（' +
+      destination +
+      '，端口 ' +
+      String(sshPort ?? 22) +
+      '）把远端 127.0.0.1:' +
+      String(targetPort) +
+      ' 转发到本机的专用回环地址，并在面板内的浏览器 guest 中打开（不会拉起系统浏览器）。' +
+      '注意：在关闭该转发前，本机任何进程都可以访问这个地址。' +
+      '页面数据仅保存在本进程内存中（不落盘），关闭面板或退出后不保留。' +
+      '此确认只记住该端口的浏览器访问许可；连接目标或端口变更后会重新询问。',
     buttons: ['打开', '取消'],
     // Cancel is the default AND the escape action: Enter/Esc never grant access.
     defaultId: 1,
@@ -630,7 +677,9 @@ async function authorizeForward(
 }
 
 /** The edges.openExternal seam as the manager's honest open result (void = ok). */
-function createOpenExternal(ctx: ShellIpcCtx): { openExternal(url: string): Promise<{ ok: true } | { ok: false; detail: string | null }> } {
+function createOpenExternal(ctx: ShellIpcCtx): {
+  openExternal(url: string): Promise<{ ok: true } | { ok: false; detail: string | null }>
+} {
   return {
     async openExternal(url: string): Promise<{ ok: true } | { ok: false; detail: string | null }> {
       try {
@@ -690,19 +739,20 @@ function createNetPortAllocator(): ForwardPortAllocator {
 
 /** Listener probe: TCP connect to alias:port, bounded (design 28 §3). */
 function createNetListenerProbe(timeoutMs = DEFAULT_PROBE_TIMEOUT_MS): ForwardListenerProbe {
-  return (host: string, port: number) => new Promise<boolean>(resolve => {
-    const socket = net.connect({ host, port })
-    let settled = false
-    const finish = (reachable: boolean): void => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolve(reachable)
-    }
-    socket.setTimeout(timeoutMs, () => finish(false))
-    socket.once('connect', () => finish(true))
-    socket.once('error', () => finish(false))
-  })
+  return (host: string, port: number) =>
+    new Promise<boolean>(resolve => {
+      const socket = net.connect({ host, port })
+      let settled = false
+      const finish = (reachable: boolean): void => {
+        if (settled) return
+        settled = true
+        socket.destroy()
+        resolve(reachable)
+      }
+      socket.setTimeout(timeoutMs, () => finish(false))
+      socket.once('connect', () => finish(true))
+      socket.once('error', () => finish(false))
+    })
 }
 
 /** Linux /proc/<pid>/stat field 22 (starttime), an opaque per-boot token. */
@@ -712,7 +762,10 @@ function readLinuxStartTime(pid: number): string | null {
     // comm (field 2) is parenthesized and may contain spaces/parens.
     const close = raw.lastIndexOf(')')
     if (close === -1) return null
-    const startTime = raw.slice(close + 1).trim().split(/\s+/u)[PROC_STARTTIME_INDEX]
+    const startTime = raw
+      .slice(close + 1)
+      .trim()
+      .split(/\s+/u)[PROC_STARTTIME_INDEX]
     if (startTime === undefined || !/^[0-9]+$/u.test(startTime)) return null
     return 'linux:' + startTime
   } catch {
@@ -737,7 +790,9 @@ async function readPsStartTime(pid: number): Promise<string | null> {
  * is never a fabricated identity. The parser lives in remote-forward-windows.ts
  * so the quoting rules are unit-tested without a Windows host.
  */
-async function readWindowsProcess(pid: number): Promise<{ readonly startTime: string; readonly argv: readonly string[] } | null> {
+async function readWindowsProcess(
+  pid: number,
+): Promise<{ readonly startTime: string; readonly argv: readonly string[] } | null> {
   try {
     const { stdout } = await execFileAsync('powershell.exe', windowsProcessQueryArgs(pid), {
       windowsHide: true,
@@ -866,7 +921,10 @@ function createDefaultStopProcess(
   spawnFn: ForwardSpawn,
   graceMs: number,
 ): (target: { readonly pid: number; readonly pgid: number | null }, isAlive?: () => boolean) => void {
-  return (target: { readonly pid: number; readonly pgid: number | null }, isAlive: () => boolean = () => true): void => {
+  return (
+    target: { readonly pid: number; readonly pgid: number | null },
+    isAlive: () => boolean = () => true,
+  ): void => {
     if (!isAlive()) return
     if (platform === 'win32') {
       try {
@@ -885,14 +943,17 @@ function createDefaultStopProcess(
       return
     }
     signalForwardTree(target.pid, target.pgid, 'SIGTERM')
-    const timer = setTimeout(() => {
-      // A child that already exited must not have its pid re-signalled after the
-      // grace: the exit callback flips this predicate. This narrows (not fully
-      // closes) the pid-reuse window; the start-time reaper remains the
-      // authoritative guard for leftovers.
-      if (!isAlive()) return
-      signalForwardTree(target.pid, target.pgid, 'SIGKILL')
-    }, Math.max(0, graceMs))
+    const timer = setTimeout(
+      () => {
+        // A child that already exited must not have its pid re-signalled after the
+        // grace: the exit callback flips this predicate. This narrows (not fully
+        // closes) the pid-reuse window; the start-time reaper remains the
+        // authoritative guard for leftovers.
+        if (!isAlive()) return
+        signalForwardTree(target.pid, target.pgid, 'SIGKILL')
+      },
+      Math.max(0, graceMs),
+    )
     timer.unref()
   }
 }
@@ -924,9 +985,7 @@ function childStderrText(proc: ForwardSpawnProcessHandle): () => string {
   const stream = proc.stderr
   if (stream !== null) {
     stream.on('data', (chunk: unknown) => {
-      const piece = typeof chunk === 'string'
-        ? chunk
-        : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : ''
+      const piece = typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : ''
       if (piece === '') return
       text = (text + piece).slice(-STDERR_CAPTURE_MAX_BYTES)
     })
@@ -969,7 +1028,10 @@ interface ForwardLauncherDeps {
   readonly spawn: ForwardSpawn
   readonly authLease: NonNullable<RemoteForwardServiceOptions['authLease']>
   readonly startTime: (pid: number) => Promise<string | null>
-  readonly stopProcess: (target: { readonly pid: number; readonly pgid: number | null }, isAlive?: () => boolean) => void
+  readonly stopProcess: (
+    target: { readonly pid: number; readonly pgid: number | null },
+    isAlive?: () => boolean,
+  ) => void
   readonly platform: NodeJS.Platform
 }
 
@@ -987,10 +1049,14 @@ interface ForwardLauncherDeps {
  */
 async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunchInput): Promise<ForwardChild> {
   const socketPath = input.argv === null ? browserForwardSocketPath() : null
-  const args = socketPath === null
-    ? buildForwardArgs(input.ssh, input.aliasHost, input.localPort, input.targetPort)
-    : buildBrowserSocketForwardArgs(input.ssh, socketPath, input.targetPort)
-  if (input.argv !== null && (args.length !== input.argv.length || args.some((arg, index) => arg !== input.argv?.[index]))) {
+  const args =
+    socketPath === null
+      ? buildForwardArgs(input.ssh, input.aliasHost, input.localPort, input.targetPort)
+      : buildBrowserSocketForwardArgs(input.ssh, socketPath, input.targetPort)
+  if (
+    input.argv !== null &&
+    (args.length !== input.argv.length || args.some((arg, index) => arg !== input.argv?.[index]))
+  ) {
     throw new Error('forward argv deviates from buildForwardArgs; refusing to spawn')
   }
   const lease = await deps.authLease(input)
@@ -1009,9 +1075,8 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
   try {
     if (!input.isCurrent()) throw new Error('forward source changed before SSH spawn')
     const command = socketPath === null ? 'ssh' : process.execPath
-    const commandArgs = socketPath === null ? args : [
-      '--eval', BROWSER_FORWARD_SUPERVISOR, '--', path.dirname(socketPath), ...args,
-    ]
+    const commandArgs =
+      socketPath === null ? args : ['--eval', BROWSER_FORWARD_SUPERVISOR, '--', path.dirname(socketPath), ...args]
     proc = deps.spawn(command, commandArgs, {
       shell: false,
       // POSIX process group so a stop/reap kills the whole ssh tree; win32 has
@@ -1072,7 +1137,12 @@ async function launchForwardChild(deps: ForwardLauncherDeps, input: ForwardLaunc
   if (socketPath !== null) {
     // The supervisor owns its process group and cleanup, even if this sidecar
     // dies before the private listener becomes ready.
-    return { exit, stop, kill: forceKill, socket: { path: socketPath, probe: () => probeBrowserForwardSocket(socketPath) } }
+    return {
+      exit,
+      stop,
+      kill: forceKill,
+      socket: { path: socketPath, probe: () => probeBrowserForwardSocket(socketPath) },
+    }
   }
 
   const confirmStarted = async (): Promise<void> => {
@@ -1127,9 +1197,8 @@ async function runStartupReap(
   killer: ForwardKiller,
   platform: NodeJS.Platform,
 ): Promise<void> {
-  const verifyOwnership = typeof storage.verifyOwner === 'function'
-    ? () => (storage.verifyOwner as () => Promise<boolean>)()
-    : undefined
+  const verifyOwnership =
+    typeof storage.verifyOwner === 'function' ? () => (storage.verifyOwner as () => Promise<boolean>)() : undefined
   try {
     const report = await reapForwardChildren({
       ledger,
@@ -1139,8 +1208,13 @@ async function runStartupReap(
       verifyOwnership,
     })
     if (report.reaped > 0) {
-      console.warn('[dsh-chamber] remote-browser 回收遗留转发子进程：' + String(report.reaped)
-        + ' 个（未证明身份的保留 ' + String(report.remaining) + ' 个）')
+      console.warn(
+        '[dsh-chamber] remote-browser 回收遗留转发子进程：' +
+          String(report.reaped) +
+          ' 个（未证明身份的保留 ' +
+          String(report.remaining) +
+          ' 个）',
+      )
     }
   } catch (error) {
     console.warn('[dsh-chamber] remote-browser 启动回收失败（未执行任何 kill）：' + describeError(error))
@@ -1165,12 +1239,13 @@ export function createRemoteForwardService(
 ): RemoteForwardService {
   const platform = options.platform ?? process.platform
   const swiftListeners = platform === 'darwin' && ctx.deps.ctx.hostFacts?.flavor === 'swift'
-  const probeTimeoutMs = options.probeTimeoutMs
-    ?? (swiftListeners ? FORWARD_CONNECT_TIMEOUT_SECONDS * 1000 + DEFAULT_PROBE_TIMEOUT_MS : undefined)
+  const probeTimeoutMs =
+    options.probeTimeoutMs ??
+    (swiftListeners ? FORWARD_CONNECT_TIMEOUT_SECONDS * 1000 + DEFAULT_PROBE_TIMEOUT_MS : undefined)
   const now = options.now ?? ((): number => Date.now())
   const spawnFn = options.spawn ?? (spawn as unknown as ForwardSpawn)
-  const stopProcess = options.stopProcess
-    ?? createDefaultStopProcess(platform, spawnFn, options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS)
+  const stopProcess =
+    options.stopProcess ?? createDefaultStopProcess(platform, spawnFn, options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS)
   const startTime = options.startTime ?? ((pid: number) => defaultStartTime(pid, platform))
   const authLease = options.authLease ?? ((input: ForwardLaunchInput) => defaultAuthLease(ctx, input))
   const ports = options.ports ?? createNetPortAllocator()
@@ -1185,9 +1260,10 @@ export function createRemoteForwardService(
   let failure: ForwardFailure | null = null
 
   const ready = (async (): Promise<void> => {
-    const storage = options.storage ?? await createDefaultStorage(dataDir)
-    const enablement: ForwardBrowserEnablementStore = options.browserEnabled
-      ?? (storage.enablement === undefined
+    const storage = options.storage ?? (await createDefaultStorage(dataDir))
+    const enablement: ForwardBrowserEnablementStore =
+      options.browserEnabled ??
+      (storage.enablement === undefined
         ? new InMemoryBrowserEnablement()
         : new FileBrowserEnablement(storage.enablement, now))
     if (enablement.load !== undefined) await enablement.load()

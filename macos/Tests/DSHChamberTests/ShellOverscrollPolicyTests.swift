@@ -1,3 +1,4 @@
+import WebKit
 //
 //  ShellOverscrollPolicyTests.swift
 //  DSHChamberTests
@@ -20,7 +21,7 @@
 //  选择器与关键声明，空白/换行调整不该变红。
 //
 import XCTest
-import WebKit
+
 @testable import DSHChamber
 
 final class ShellOverscrollPolicyTests: XCTestCase {
@@ -31,23 +32,27 @@ final class ShellOverscrollPolicyTests: XCTestCase {
     /// 且带 !important；选择器不得指向任何滚动容器。
     func testRootOverscrollCSSDeclaresNoneOnTheDocumentRootOnly() throws {
         let compact = ShellOverscrollPolicy.rootOverscrollCSS
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .joiningSwiftLines
             .trimmingCharacters(in: .whitespaces)
-        XCTAssertEqual(compact.filter { $0 == "{" }.count, 1,
-                       "策略只允许一条规则（文本可重排，但结构不得漂移）")
-        let brace = try XCTUnwrap(compact.firstIndex(of: "{"),
-                                  "规则形态应为 selector { declaration }")
+        XCTAssertEqual(
+            compact.filter { $0 == "{" }.count, 1,
+            "策略只允许一条规则（文本可重排，但结构不得漂移）")
+        let brace = try XCTUnwrap(
+            compact.firstIndex(of: "{"),
+            "规则形态应为 selector { declaration }")
         let selector = String(compact[..<brace]).trimmingCharacters(in: .whitespaces)
         let declaration = String(compact[compact.index(after: brace)...])
             .trimmingCharacters(in: .whitespaces)
 
-        XCTAssertEqual(selector.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) },
-                       ["html", "body"],
-                       "选择器必须恰为文档根 html/body（body 只对自身成为滚动容器的页面生效）；"
-                       + "不得指向任何滚动容器")
-        XCTAssertTrue(declaration.contains("overscroll-behavior: none !important"),
-                      "none 关闭视口自身越界与向视口外链接；!important 压过页面普通声明"
-                      + "（层叠边界见 §5.2）")
+        XCTAssertEqual(
+            selector.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) },
+            ["html", "body"],
+            "选择器必须恰为文档根 html/body（body 只对自身成为滚动容器的页面生效）；"
+                + "不得指向任何滚动容器")
+        XCTAssertTrue(
+            declaration.contains("overscroll-behavior: none !important"),
+            "none 关闭视口自身越界与向视口外链接；!important 压过页面普通声明"
+                + "（层叠边界见 §5.2）")
         XCTAssertTrue(declaration.hasSuffix("}"), "规则形态应为 selector { … }")
     }
 
@@ -55,10 +60,12 @@ final class ShellOverscrollPolicyTests: XCTestCase {
     /// 都属于被拒绝的备选，不得出现在策略文本里。
     func testRootOverscrollCSSLeavesScrollContainersAndTheirRangesAlone() {
         let css = ShellOverscrollPolicy.rootOverscrollCSS
-        XCTAssertFalse(css.contains("contain"),
-                       "逐容器 overscroll-behavior: contain 是已拒绝备选（要按上游类名改滚动语义）")
-        XCTAssertFalse(css.contains("overflow"),
-                       "不得改任何滚动容器的滚动范围（策略只关视口越界与向视口外链接）")
+        XCTAssertFalse(
+            css.contains("contain"),
+            "逐容器 overscroll-behavior: contain 是已拒绝备选（要按上游类名改滚动语义）")
+        XCTAssertFalse(
+            css.contains("overflow"),
+            "不得改任何滚动容器的滚动范围（策略只关视口越界与向视口外链接）")
     }
 
     // MARK: - ② 注入契约（WKUserScript 实际属性）
@@ -68,8 +75,9 @@ final class ShellOverscrollPolicyTests: XCTestCase {
     /// 不看策略源码的字面量）。
     func testInstallInjectsExactlyOneDocumentStartMainFrameScriptCarryingTheCSS() throws {
         let config = WKWebViewConfiguration()
-        XCTAssertFalse(ShellOverscrollPolicy.isInstalled(in: config),
-                       "新建 configuration 必须尚未安装")
+        XCTAssertFalse(
+            ShellOverscrollPolicy.isInstalled(in: config),
+            "新建 configuration 必须尚未安装")
 
         XCTAssertTrue(ShellOverscrollPolicy.install(config: config), "首次安装必须报告生效")
         XCTAssertTrue(ShellOverscrollPolicy.isInstalled(in: config), "安装后判据必须为真")
@@ -79,15 +87,19 @@ final class ShellOverscrollPolicyTests: XCTestCase {
         }
         XCTAssertEqual(ours.count, 1, "同一 configuration 只允许注册 1 条策略脚本")
         let script = try XCTUnwrap(ours.first)
-        XCTAssertTrue(script.source.contains(ShellOverscrollPolicy.rootOverscrollCSS),
-                      "注入的用户脚本必须携带 rootOverscrollCSS 单源文本")
-        XCTAssertTrue(script.source.contains(ShellOverscrollPolicy.styleElementAttribute),
-                      "样式元素标记属性必须随脚本注入（实机自检按它在册）")
-        XCTAssertEqual(script.injectionTime, .atDocumentStart,
-                       "必须 documentStart（WKUserScript 实际属性）：早于页面内容，"
-                       + "页面重写 head 也删不掉")
-        XCTAssertTrue(script.isForMainFrameOnly,
-                      "仅主 frame：iframe 子文档保留自身越界行为，视口效果只属于主文档")
+        XCTAssertTrue(
+            script.source.contains(ShellOverscrollPolicy.rootOverscrollCSS),
+            "注入的用户脚本必须携带 rootOverscrollCSS 单源文本")
+        XCTAssertTrue(
+            script.source.contains(ShellOverscrollPolicy.styleElementAttribute),
+            "样式元素标记属性必须随脚本注入（实机自检按它在册）")
+        XCTAssertEqual(
+            script.injectionTime, .atDocumentStart,
+            "必须 documentStart（WKUserScript 实际属性）：早于页面内容，"
+                + "页面重写 head 也删不掉")
+        XCTAssertTrue(
+            script.isForMainFrameOnly,
+            "仅主 frame：iframe 子文档保留自身越界行为，视口效果只属于主文档")
     }
 
     /// 幂等：第二次 install 是 no-op，脚本清单逐条不变（不重复装配）。
@@ -96,12 +108,15 @@ final class ShellOverscrollPolicyTests: XCTestCase {
         ShellOverscrollPolicy.install(config: config)
         let sources = config.userContentController.userScripts.map(\.source)
 
-        XCTAssertFalse(ShellOverscrollPolicy.install(config: config),
-                       "已安装 → no-op（返回 false），绝不重复注册")
-        XCTAssertEqual(config.userContentController.userScripts.map(\.source), sources,
-                       "第二次 install 不得改动既有脚本清单")
-        XCTAssertEqual(sources.filter { $0.hasPrefix(ShellOverscrollPolicy.installedMarker) }.count, 1,
-                       "策略脚本恒为 1 条")
+        XCTAssertFalse(
+            ShellOverscrollPolicy.install(config: config),
+            "已安装 → no-op（返回 false），绝不重复注册")
+        XCTAssertEqual(
+            config.userContentController.userScripts.map(\.source), sources,
+            "第二次 install 不得改动既有脚本清单")
+        XCTAssertEqual(
+            sources.filter { $0.hasPrefix(ShellOverscrollPolicy.installedMarker) }.count, 1,
+            "策略脚本恒为 1 条")
     }
 
     /// WKUserScript 没有公开的 contentWorld getter（本机 swiftc -typecheck 实测：
@@ -112,14 +127,18 @@ final class ShellOverscrollPolicyTests: XCTestCase {
     func testFactoryKeepsThePageWorldInitializerWithoutAnExplicitContentWorld() throws {
         let code = try uncommentedSource("Sources/DSHChamber/ShellOverscrollPolicy.swift")
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        XCTAssertTrue(code.contains("WKUserScript(source:"),
-                      "策略必须经 WKUserScript 公开构造器注入")
-        XCTAssertTrue(code.contains("injectionTime: .atDocumentStart, forMainFrameOnly: true)"),
-                      "3 参构造器 = 文档化的 pageWorld 路径（documentStart + 仅主 frame）")
-        XCTAssertFalse(code.contains("inContentWorld"),
-                       "不得显式传 content world（命名/隔离世界看不见页面样式）")
-        XCTAssertFalse(code.contains("WKContentWorld"),
-                       "不得显式引用 content world（3 参构造器的 pageWorld 缺省即目标）")
+        XCTAssertTrue(
+            code.contains("WKUserScript(source:"),
+            "策略必须经 WKUserScript 公开构造器注入")
+        XCTAssertTrue(
+            code.contains("injectionTime: .atDocumentStart, forMainFrameOnly: true)"),
+            "3 参构造器 = 文档化的 pageWorld 路径（documentStart + 仅主 frame）")
+        XCTAssertFalse(
+            code.contains("inContentWorld"),
+            "不得显式传 content world（命名/隔离世界看不见页面样式）")
+        XCTAssertFalse(
+            code.contains("WKContentWorld"),
+            "不得显式引用 content world（3 参构造器的 pageWorld 缺省即目标）")
     }
 
     // MARK: - ③ 装配点源码锁
@@ -127,21 +146,25 @@ final class ShellOverscrollPolicyTests: XCTestCase {
     /// MainWindowController 必须在 WKWebView 构造前（configuration 段、与 A 桥
     /// shim 同段）调用 install；注释里的调用不算装配点。
     func testMainWindowControllerInstallsBeforeConstructingTheWebView() throws {
-        let code = try uncommentedSource("Sources/DSHChamber/MainWindowController.swift")
-        let configRange = try XCTUnwrap(code.range(of: "let configuration = WKWebViewConfiguration()"),
-                                        "装配段必须从 configuration 开始")
+        let code = try uncommentedSource("Sources/DSHChamber/MainWindowController.swift").joiningSwiftLines
+        let configRange = try XCTUnwrap(
+            code.range(of: "let configuration = WKWebViewConfiguration()"),
+            "装配段必须从 configuration 开始")
         let installRange = try XCTUnwrap(
             code.range(of: "ShellOverscrollPolicy.install(config: configuration)"),
             "MainWindowController 必须调用 ShellOverscrollPolicy.install(config:)")
-        let webViewRange = try XCTUnwrap(code.range(of: "FirstMouseWebView(frame:"),
-                                         "找不到 FirstMouseWebView(frame:configuration:) 构造点（alpha.4 首击 WebView）")
+        let webViewRange = try XCTUnwrap(
+            code.range(of: "FirstMouseWebView(frame:"),
+            "找不到 FirstMouseWebView(frame:configuration:) 构造点（alpha.4 首击 WebView）")
         XCTAssertEqual(
             code.components(separatedBy: "ShellOverscrollPolicy.install(config: configuration)").count - 1,
             1, "装配点必须唯一（不得散落多处）")
-        XCTAssertLessThan(configRange.lowerBound, installRange.lowerBound,
-                          "install 必须落在 configuration 段")
-        XCTAssertLessThan(installRange.lowerBound, webViewRange.lowerBound,
-                          "install 必须在 FirstMouseWebView 构造前——页面创建后再注册不生效")
+        XCTAssertLessThan(
+            configRange.lowerBound, installRange.lowerBound,
+            "install 必须落在 configuration 段")
+        XCTAssertLessThan(
+            installRange.lowerBound, webViewRange.lowerBound,
+            "install 必须在 FirstMouseWebView 构造前——页面创建后再注册不生效")
     }
 
     // MARK: - 源码锁工具（注释剥离，与 ShellIdentityTests 同款纪律）
@@ -150,11 +173,12 @@ final class ShellOverscrollPolicyTests: XCTestCase {
     private func macosSource(_ relative: String) throws -> String {
         // #filePath = <repo>/macos/Tests/DSHChamberTests/ShellOverscrollPolicyTests.swift
         let macosDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // DSHChamberTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // macos
-        return try String(contentsOf: macosDir.appendingPathComponent(relative),
-                          encoding: .utf8)
+            .deletingLastPathComponent()  // DSHChamberTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // macos
+        return try String(
+            contentsOf: macosDir.appendingPathComponent(relative),
+            encoding: .utf8)
     }
 
     /// 读源码并剥注释：把真声明注释掉、只在注释里留一份旧声明必须变红
@@ -181,7 +205,12 @@ final class ShellOverscrollPolicyTests: XCTestCase {
         while index < chars.count {
             let ch = chars[index]
             if inLineComment {
-                if ch == "\n" { inLineComment = false; out.append(ch) } else { out.append(" ") }
+                if ch == "\n" {
+                    inLineComment = false
+                    out.append(ch)
+                } else {
+                    out.append(" ")
+                }
                 index += 1
                 continue
             }
@@ -204,7 +233,8 @@ final class ShellOverscrollPolicyTests: XCTestCase {
             }
             if inXMLComment {
                 if ch == "-" && index + 2 < chars.count
-                    && chars[index + 1] == "-" && chars[index + 2] == ">" {
+                    && chars[index + 1] == "-" && chars[index + 2] == ">"
+                {
                     inXMLComment = false
                     out.append("   ")
                     index += 3
@@ -216,7 +246,8 @@ final class ShellOverscrollPolicyTests: XCTestCase {
             }
             if inMultilineString {
                 if !escaped && ch == "\"" && index + 2 < chars.count
-                    && chars[index + 1] == "\"" && chars[index + 2] == "\"" {
+                    && chars[index + 1] == "\"" && chars[index + 2] == "\""
+                {
                     inMultilineString = false
                     out.append("\"\"\"")
                     index += 3
@@ -253,7 +284,8 @@ final class ShellOverscrollPolicyTests: XCTestCase {
                 continue
             }
             if ch == "<" && index + 3 < chars.count && chars[index + 1] == "!"
-                && chars[index + 2] == "-" && chars[index + 3] == "-" {
+                && chars[index + 2] == "-" && chars[index + 3] == "-"
+            {
                 inXMLComment = true
                 out.append("    ")
                 index += 4
@@ -261,7 +293,8 @@ final class ShellOverscrollPolicyTests: XCTestCase {
             }
             if ch == "\"" {
                 if index + 2 < chars.count && chars[index + 1] == "\""
-                    && chars[index + 2] == "\"" {
+                    && chars[index + 2] == "\""
+                {
                     inMultilineString = true
                     out.append("\"\"\"")
                     index += 3

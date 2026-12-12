@@ -20,7 +20,12 @@ import { BundlePatchRefusal } from './patched-bundle-load.ts'
 // by real-source relative path because the renderer has no install-tree copy
 // and plain-node tests must resolve the real module without a bundler.
 // Keep the local parse LOOSER than upstream's — see the fetchHostGraph comment.
-import { isClientIsolation, optionalStringArray, parseClientIsolation, stripClientSuffix } from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts'
+import {
+  isClientIsolation,
+  optionalStringArray,
+  parseClientIsolation,
+  stripClientSuffix,
+} from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/manifest.ts'
 
 /** Wire mode of the alpha.3 `isolation` field (mirror of the vendor union; `isClientIsolation` validates). */
 type ClientIsolation = 'script' | 'style' | 'scriptandstyle'
@@ -31,13 +36,23 @@ import type { PluginGraphDiagnostic, PluginGraphDiagnosticState } from '@dsh-cha
 import { observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import { classifyObservation, isAdmissible } from '@dsh-chamber/dsh-stream-state'
 import { postUnary, type UnaryPostOutcome } from '@dsh-chamber/dsh-chamber-client-core/wire-common'
-import { HttpBudgetUnscheduledError, httpBudgetLaneFor, httpBudgetLeaseFor, httpBudgetSourceIdFromProxyPath, runWithHttpBudget } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+import {
+  HttpBudgetUnscheduledError,
+  httpBudgetLaneFor,
+  httpBudgetLeaseFor,
+  httpBudgetSourceIdFromProxyPath,
+  runWithHttpBudget,
+} from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 // Envelope classification SINGLE SOURCE, also consumed by client-core's
 // plugin-graph-recheck.ts: boot and self-heal verdicts for the same wire answer
 // can never drift.
 import {
-  classifyPluginGraphOutcome, graphEntryImmediatelyMessage, graphEntryLabel, wrapGraphTransportFailure,
-  type PluginGraphBaseEntry, type PluginGraphRelease,
+  classifyPluginGraphOutcome,
+  graphEntryImmediatelyMessage,
+  graphEntryLabel,
+  wrapGraphTransportFailure,
+  type PluginGraphBaseEntry,
+  type PluginGraphRelease,
 } from '@dsh-chamber/dsh-chamber-client-core/plugin-graph-classify'
 // Page-level client-plugin load kernel: the boot path and the settings bridge
 // share ONE implementation of combo/id bookkeeping, timeout tombstones and
@@ -118,7 +133,10 @@ export interface ExtraModuleRow {
 class HostGraphChannelError extends Error {
   readonly diagnosticState: Extract<PluginGraphDiagnosticState, 'not-injected' | 'graph-unreachable'>
 
-  constructor(diagnosticState: Extract<PluginGraphDiagnosticState, 'not-injected' | 'graph-unreachable'>, message: string) {
+  constructor(
+    diagnosticState: Extract<PluginGraphDiagnosticState, 'not-injected' | 'graph-unreachable'>,
+    message: string,
+  ) {
     super(message)
     this.name = 'HostGraphChannelError'
     this.diagnosticState = diagnosticState
@@ -168,35 +186,43 @@ export async function fetchHostGraph(basePath: string, readAheadSignal?: AbortSi
   let outcome: UnaryPostOutcome
   let schedulingGap = false
   try {
-    outcome = await runWithHttpBudget({
-      sourceId: budgetSource,
-      kind: 'unary',
-      lane: httpBudgetLaneFor(budgetSource, readAheadSignal === undefined ? 'foreground' : 'background'),
-      leaseMs: httpBudgetLeaseFor(30_000),
-      // Per-attempt queue bound: the 10×500ms retry budget must stay bounded even
-      // when the page pool is saturated (review M1); refusal is "cannot judge yet".
-      queueDeadlineAt: Date.now() + (readAheadSignal === undefined ? 1_500 : 150),
-      label: 'host-graph:clientGraph/graph',
-      ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
-    }, async () => {
-      const pageSchedule = observePageScheduling()
-      try {
-        const answer = await postUnary(basePath, 'clientGraph/graph', {}, {
-          rpcId: crypto.randomUUID(),
-          ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
-        })
-        // A body read can expire after the headers arrive. Preserve that
-        // transport outcome instead of reporting it as malformed JSON.
-        const error = answer.jsonError
-        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw error
-        return answer
-      } catch (error) {
-        schedulingGap = pageSchedule.hadGap()
-        throw error
-      } finally {
-        pageSchedule.dispose()
-      }
-    })
+    outcome = await runWithHttpBudget(
+      {
+        sourceId: budgetSource,
+        kind: 'unary',
+        lane: httpBudgetLaneFor(budgetSource, readAheadSignal === undefined ? 'foreground' : 'background'),
+        leaseMs: httpBudgetLeaseFor(30_000),
+        // Per-attempt queue bound: the 10×500ms retry budget must stay bounded even
+        // when the page pool is saturated (review M1); refusal is "cannot judge yet".
+        queueDeadlineAt: Date.now() + (readAheadSignal === undefined ? 1_500 : 150),
+        label: 'host-graph:clientGraph/graph',
+        ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
+      },
+      async () => {
+        const pageSchedule = observePageScheduling()
+        try {
+          const answer = await postUnary(
+            basePath,
+            'clientGraph/graph',
+            {},
+            {
+              rpcId: crypto.randomUUID(),
+              ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
+            },
+          )
+          // A body read can expire after the headers arrive. Preserve that
+          // transport outcome instead of reporting it as malformed JSON.
+          const error = answer.jsonError
+          if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw error
+          return answer
+        } catch (error) {
+          schedulingGap = pageSchedule.hadGap()
+          throw error
+        } finally {
+          pageSchedule.dispose()
+        }
+      },
+    )
   } catch (error) {
     // A budget refusal is page-local: nothing was attempted and the caller
     // records ONE unbooked summary line per fetch run (never a graph gap).
@@ -291,9 +317,7 @@ export function usesModuleIsolation(row: Pick<ExtraModuleRow, 'isolation'>): boo
  * @param rows - a validated graph (covered rows included).
  * @returns id → frozen-ish shallow values copy, in wire order.
  */
-export function coveredSyncedConfigValues(
-  rows: readonly HostGraphRow[],
-): ReadonlyMap<string, SyncedConfigValues> {
+export function coveredSyncedConfigValues(rows: readonly HostGraphRow[]): ReadonlyMap<string, SyncedConfigValues> {
   const covered = new Set(CHAMBER_COVERED_IDS)
   const values = new Map<string, SyncedConfigValues>()
   for (const row of rows) {
@@ -318,10 +342,7 @@ interface UnsatisfiableExternalRequests {
  * with no composite factory, so without this set the predicate would call a
  * resolvable require unsatisfiable. A lockstep test pins both ends of this list.
  */
-const KERNEL_ADOPTED_IDS: readonly string[] = [
-  '@deepseek-ai/dsh-client-modules',
-  '@deepseek-ai/dsh-client-ui-renderer',
-]
+const KERNEL_ADOPTED_IDS: readonly string[] = ['@deepseek-ai/dsh-client-modules', '@deepseek-ai/dsh-client-ui-renderer']
 
 /**
  * The `external` requests of the kept rows this page can NEVER satisfy: a request
@@ -436,7 +457,10 @@ const MAX_IDENTITY_VERIFICATIONS = 8
  * IDENTICAL bytes and must not take part in a content identity.
  */
 export function normalizePluginBundleText(text: string): string {
-  return text.split('\n').filter(line => !line.startsWith('//# sourceMappingURL=')).join('\n')
+  return text
+    .split('\n')
+    .filter(line => !line.startsWith('//# sourceMappingURL='))
+    .join('\n')
 }
 
 /** Whether two served bundles are the SAME build (identical text once the host's
@@ -462,16 +486,18 @@ export function versionConflictMessage(
 ): string {
   const owner = ownerRelease === undefined || ownerRelease === '' ? '未知' : ownerRelease
   const candidate = candidateRelease === undefined || candidateRelease === '' ? '未知' : candidateRelease
-  const closure = reason === 'release'
-    ? '两侧 dsh 发布版本不同，跨发布复用的构建可能与宿主预期不一致；如该实例界面异常，请把其 dsh 运行时升到与桌面相同的发布版本后重载页面（或重启应用）'
-    : reason === 'release-unknown'
-      ? '至少一侧未报告 dsh 发布版本（0.2.1 之前的宿主），无法证明两侧可互换；如该实例界面异常，请把该来源的 dsh 运行时升到与桌面相同的发布版本后重载页面（或重启应用）'
-      : reason === 'content'
-        ? '两侧插件的构建内容不同（已按内容校验），复用的是页面先加载的构建；如该实例界面异常，请让两侧安装同一插件构建后重载页面（或重启应用）'
-        : '无法证明两侧是同一构建（未通过内容校验），复用的是页面先加载的构建；如该实例界面异常，请让两侧使用同一构建后重载页面（或重启应用）'
-  const action = surface === 'live'
-    ? '该 rev 的热装行本次未创建（页面保留先加载的构建），重载页面后按启动规则复用'
-    : '该行沿用该 factory 且不阻断启动'
+  const closure =
+    reason === 'release'
+      ? '两侧 dsh 发布版本不同，跨发布复用的构建可能与宿主预期不一致；如该实例界面异常，请把其 dsh 运行时升到与桌面相同的发布版本后重载页面（或重启应用）'
+      : reason === 'release-unknown'
+        ? '至少一侧未报告 dsh 发布版本（0.2.1 之前的宿主），无法证明两侧可互换；如该实例界面异常，请把该来源的 dsh 运行时升到与桌面相同的发布版本后重载页面（或重启应用）'
+        : reason === 'content'
+          ? '两侧插件的构建内容不同（已按内容校验），复用的是页面先加载的构建；如该实例界面异常，请让两侧安装同一插件构建后重载页面（或重启应用）'
+          : '无法证明两侧是同一构建（未通过内容校验），复用的是页面先加载的构建；如该实例界面异常，请让两侧使用同一构建后重载页面（或重启应用）'
+  const action =
+    surface === 'live'
+      ? '该 rev 的热装行本次未创建（页面保留先加载的构建），重载页面后按启动规则复用'
+      : '该行沿用该 factory 且不阻断启动'
   return `实例间 ${id} 的 bundle rev 不同（rev 由 bundle 文件的 mtime/ctime/size 派生，不是内容哈希；独立安装/拷贝通常不同，仅当两侧指向同一底层文件时才相同）：页面 factory 属于实例 ${ownerSourceId}（dsh ${owner}），本实例是 dsh ${candidate}，${action}；${closure}。`
 }
 
@@ -508,13 +534,13 @@ export function parseGraphRows(entries: readonly PluginGraphBaseEntry[]): HostGr
     // Synced Config (alpha.1 wire field): a present value must be a JSON object, exactly
     // as upstream's parseBootManifest requires (`manifest.ts`); the values are copied so a
     // caller cannot mutate the parsed graph.
-    if (row.config !== undefined
-      && (typeof row.config !== 'object' || row.config === null || Array.isArray(row.config))) {
+    if (
+      row.config !== undefined &&
+      (typeof row.config !== 'object' || row.config === null || Array.isArray(row.config))
+    ) {
       throw new Error(`${subject} config must be an object`)
     }
-    const config = row.config === undefined
-      ? undefined
-      : { ...(row.config as Record<string, unknown>) }
+    const config = row.config === undefined ? undefined : { ...(row.config as Record<string, unknown>) }
     // alpha.3 isolation: the wire field is the MODE string; decode it at the row→module
     // boundary (`toExtraRows`), but reject a present-but-unknown mode here — a wrong graph
     // is a boot hazard, like every other optional field.
@@ -670,7 +696,15 @@ export async function collectExtraRows(
   /** Fetch the host graph on the bounded 503-retry budget, then (with a serving
    *  gate) wait for the source to serve and retry on a fresh budget. Resolves
    *  rows, a channel error (non-503 fails fast), or `starting: true` on timeout. */
-  const fetchWithRetry = async (): Promise<{ rows: HostGraphRow[] | null; release?: PluginGraphRelease; error: unknown; starting: boolean; cancelled: boolean; notAttempted: boolean; reachedHost: boolean }> => {
+  const fetchWithRetry = async (): Promise<{
+    rows: HostGraphRow[] | null
+    release?: PluginGraphRelease
+    error: unknown
+    starting: boolean
+    cancelled: boolean
+    notAttempted: boolean
+    reachedHost: boolean
+  }> => {
     let lastError: unknown = null
     /** True when at least one attempt reached the host (a 503/other answer, not a budget refusal). */
     let reachedHost = false
@@ -692,9 +726,10 @@ export async function collectExtraRows(
         try {
           const prepared = preparedGraph
           preparedGraph = undefined
-          const answer = prepared === undefined
-            ? await fetchHostGraph(basePath)
-            : (await prepared) ?? await fetchHostGraph(basePath)
+          const answer =
+            prepared === undefined
+              ? await fetchHostGraph(basePath)
+              : ((await prepared) ?? (await fetchHostGraph(basePath)))
           if (answer !== null) {
             return {
               rows: answer.rows,
@@ -708,8 +743,7 @@ export async function collectExtraRows(
           }
           // null = 503 instance-unavailable: the host DID answer.
           reachedHost = true
-          if (deps.waitForServing !== undefined && servingWaits < MAX_SERVING_WAITS
-            && Date.now() < healDeadline) {
+          if (deps.waitForServing !== undefined && servingWaits < MAX_SERVING_WAITS && Date.now() < healDeadline) {
             servingWaits += 1
             if (await deps.waitForServing(instanceId)) continue servingWindow
             return { rows: null, error: lastError, starting: true, cancelled, notAttempted, reachedHost }
@@ -720,9 +754,16 @@ export async function collectExtraRows(
             notAttempted = true
             if (!refusalRecorded) {
               refusalRecorded = true
-              recordEvidence('host-graph', 'unscheduled', {
-                instance: instanceId, reason: error.message, windowMs: Date.now() - attemptStartedAt,
-              }, false)
+              recordEvidence(
+                'host-graph',
+                'unscheduled',
+                {
+                  instance: instanceId,
+                  reason: error.message,
+                  windowMs: Date.now() - attemptStartedAt,
+                },
+                false,
+              )
             }
           } else {
             reachedHost = true
@@ -776,8 +817,9 @@ export async function collectExtraRows(
     // 预算在"只有取消"的情况下走完：来源从未得到说话的机会，因此关于它不能有任何结论。
     // 无图启动是合法形态（gateway/mobile 本来就没有图），既有 graph-return 探测会在图真的
     // 可答时重挂；**绝不上浮 onGraphUnavailable**——那正是让缺口粘住的路径（实机 P5）。
-    const message = `instance ${instanceId} client plugin graph observation was cancelled before it completed `
-      + '(superseded mount / aborted request); no gap recorded'
+    const message =
+      `instance ${instanceId} client plugin graph observation was cancelled before it completed ` +
+      '(superseded mount / aborted request); no gap recorded'
     console.error(`[shell] instance ${instanceId} boot-graph cancelled: ${message}`)
     reportDiagnostic(instanceId, 'graph-unreachable', { message }, deps.reportDiagnostic)
     return []
@@ -787,20 +829,23 @@ export async function collectExtraRows(
     // mobile may legitimately run without the graph), but a merely slow source
     // names itself in the log, publishes the `graph-unreachable` diagnostic,
     // and tells the shell to re-boot the instance once the source turns ready.
-    const message = `instance did not serve its client plugin graph inside the boot window `
-      + `(${retry.attempts}×${retry.delayMs}ms${deps.waitForServing === undefined ? '' : ' + serving wait'}); `
-      + 'this boot carries no profile client plugins'
+    const message =
+      `instance did not serve its client plugin graph inside the boot window ` +
+      `(${retry.attempts}×${retry.delayMs}ms${deps.waitForServing === undefined ? '' : ' + serving wait'}); ` +
+      'this boot carries no profile client plugins'
     console.error(`[shell] instance ${instanceId} boot-graph unavailable: ${message}`)
     reportDiagnostic(instanceId, 'graph-unreachable', { message }, deps.reportDiagnostic)
     deps.onGraphUnavailable?.(message, 'graph-unavailable')
     return []
   }
   if (firstFetch.error !== null) {
-    console.error(`[shell] instance ${instanceId} host boot-graph fetch failed; booting without extra plugins`, firstFetch.error)
+    console.error(
+      `[shell] instance ${instanceId} host boot-graph fetch failed; booting without extra plugins`,
+      firstFetch.error,
+    )
     const detail = firstFetch.error instanceof Error ? firstFetch.error.message : String(firstFetch.error)
-    const state = firstFetch.error instanceof HostGraphChannelError
-      ? firstFetch.error.diagnosticState
-      : 'graph-unreachable'
+    const state =
+      firstFetch.error instanceof HostGraphChannelError ? firstFetch.error.diagnosticState : 'graph-unreachable'
     reportDiagnostic(instanceId, state, { message: detail }, deps.reportDiagnostic)
     // 通道失败（502/504/网络错误）也是可解释的降级，不能只留诊断：非本地来源
     // 的 404（not-injected）合法，但通道失败会缺掉整套 profile 客户端插件
@@ -810,8 +855,8 @@ export async function collectExtraRows(
     const gapKind = graphGapKindFor(state, instanceId)
     if (gapKind !== null) {
       deps.onGraphUnavailable?.(
-        `instance did not answer its client plugin graph request (${detail}); `
-        + 'this boot carries no profile client plugins',
+        `instance did not answer its client plugin graph request (${detail}); ` +
+          'this boot carries no profile client plugins',
         gapKind,
       )
     }
@@ -871,7 +916,9 @@ export async function collectExtraRows(
     const ownerRelease = clientPluginRowRelease(id)
     return !isReleasePublishedPluginId(id)
       ? 'unverified'
-      : ownerRelease !== undefined && bootRelease !== undefined ? 'release' : 'release-unknown'
+      : ownerRelease !== undefined && bootRelease !== undefined
+        ? 'release'
+        : 'release-unknown'
   }
   /** Whether the cross-instance drift already reached the connections-page slot. It is
    *  reported as soon as it is known (before the load) so a boot that later fails for
@@ -882,22 +929,26 @@ export async function collectExtraRows(
     if (conflicted === undefined || versionConflictReported) return
     versionConflictReported = true
     const ownerSourceId = clientPluginRowOwner(conflicted.id) ?? '—'
-    reportDiagnostic(instanceId, 'instance-version-conflict', {
-      pluginId: conflicted.id,
-      message: versionConflictMessage(
-        conflicted.id,
-        ownerSourceId,
-        clientPluginRowRelease(conflicted.id),
-        bootRelease,
-        versionConflictReason,
-      ),
-    }, deps.reportDiagnostic)
+    reportDiagnostic(
+      instanceId,
+      'instance-version-conflict',
+      {
+        pluginId: conflicted.id,
+        message: versionConflictMessage(
+          conflicted.id,
+          ownerSourceId,
+          clientPluginRowRelease(conflicted.id),
+          bootRelease,
+          versionConflictReason,
+        ),
+      },
+      deps.reportDiagnostic,
+    )
   }
   /** The conflict recorded so far, if any. Read through a function because the boot's
    *  flow analysis already narrowed the slots past the pre-scan, while the recovery pass
    *  can still record one through `recordConflict`. */
-  const recordedConflict = (): ExtraModuleRow | undefined =>
-    versionConflict ?? restartDrops.values().next().value
+  const recordedConflict = (): ExtraModuleRow | undefined => versionConflict ?? restartDrops.values().next().value
   /** Drop every row this boot cannot materialize at its revision (late verdicts included).
    *  Rows sharing a dropped row's bundle URL go too: a combo URL is ONE script that registers
    *  every id it names, so a kept sibling would re-register the dropped id and the module
@@ -918,16 +969,19 @@ export async function collectExtraRows(
   const unsatisfiableBootFact = (): { firstRowId: string; message: string } | null => {
     if (unsatisfiableFact !== undefined) return unsatisfiableFact
     const misses = findUnsatisfiableExternalDependencies(rows)
-    unsatisfiableFact = misses.length === 0
-      ? null
-      : {
-          firstRowId: misses[0]!.rowId,
-          message: `额外行的模块依赖本 boot 无法满足：${misses
-            .map(miss => `${miss.rowId} → ${miss.dependencies.join(', ')}`).join('; ')}`
-            + ' — 这些 id 在覆盖集内，而覆盖集内可被模块表应答的只有首屏 factory、seed 平台词与内核收编的 '
-            + `${KERNEL_ADOPTED_IDS.join(' / ')}；有意跳过行、延迟族（只以 ctx.plugin 挂载）、页面自有/被替换的`
-            + '官方行都不注册 factory，任何时刻都拿不到；相关功能在本 boot 缺失（extra 行的 create 期 require 落空）',
-        }
+    unsatisfiableFact =
+      misses.length === 0
+        ? null
+        : {
+            firstRowId: misses[0]!.rowId,
+            message:
+              `额外行的模块依赖本 boot 无法满足：${misses
+                .map(miss => `${miss.rowId} → ${miss.dependencies.join(', ')}`)
+                .join('; ')}` +
+              ' — 这些 id 在覆盖集内，而覆盖集内可被模块表应答的只有首屏 factory、seed 平台词与内核收编的 ' +
+              `${KERNEL_ADOPTED_IDS.join(' / ')}；有意跳过行、延迟族（只以 ctx.plugin 挂载）、页面自有/被替换的` +
+              '官方行都不注册 factory，任何时刻都拿不到；相关功能在本 boot 缺失（extra 行的 create 期 require 落空）',
+          }
     if (unsatisfiableFact !== null) console.error(`[shell] instance ${instanceId} ${unsatisfiableFact.message}`)
     return unsatisfiableFact
   }
@@ -951,7 +1005,8 @@ export async function collectExtraRows(
     // A page-budget refusal is "never dispatched": defer it instead of treating it as a
     // load failure (a saturated page must not become a source diagnostic).
     if (outcome.state === 'failed') {
-      if (outcome.error instanceof HttpBudgetUnscheduledError) budgetDeferredRows.push({ row: outcome.row, error: outcome.error })
+      if (outcome.error instanceof HttpBudgetUnscheduledError)
+        budgetDeferredRows.push({ row: outcome.row, error: outcome.error })
       else failedRows.push({ row: outcome.row, error: outcome.error })
     }
   }
@@ -1026,11 +1081,16 @@ export async function collectExtraRows(
   }
   // Direct script execution registers a factory before the upstream module system
   // knows its placement. Isolated rows join after the Realm providers activate.
-  for (const outcome of await loadClientPluginRows(instanceId, rows.filter(row => !usesModuleIsolation(row)), rowLoadDeps, {
-    ordinary: 'defer',
-    timeout: 'throw',
-    ...identityOptions,
-  })) {
+  for (const outcome of await loadClientPluginRows(
+    instanceId,
+    rows.filter(row => !usesModuleIsolation(row)),
+    rowLoadDeps,
+    {
+      ordinary: 'defer',
+      timeout: 'throw',
+      ...identityOptions,
+    },
+  )) {
     applyOutcome(outcome)
   }
   // The pass itself can record a same-instance verdict: a graph carrying one id TWICE at
@@ -1057,15 +1117,18 @@ export async function collectExtraRows(
     // "Not attempted" only defers when NO attempt reached the host: a run whose last
     // verdict was a host answer (503 / real 404) is a source fact and must keep the
     // original throw, not be re-labelled as page-budget deferral (review round 2).
-    const recoveryDeferred = secondFetch.error === null && secondFetch.rows === null
-      && (secondFetch.cancelled || (secondFetch.notAttempted && secondFetch.reachedHost === false))
+    const recoveryDeferred =
+      secondFetch.error === null &&
+      secondFetch.rows === null &&
+      (secondFetch.cancelled || (secondFetch.notAttempted && secondFetch.reachedHost === false))
     if (secondFetch.error !== null || secondFetch.rows === null) {
       // No fresh verdict (channel failed again or budget ran out): keep all failures.
       keptFailures.push(...failedRows)
     } else {
       const freshById = new Map(
-        toExtraRows(dedupeCoveredRows(secondFetch.rows, CHAMBER_COVERED_IDS), basePath)
-          .map(fresh => [fresh.id, fresh] as const),
+        toExtraRows(dedupeCoveredRows(secondFetch.rows, CHAMBER_COVERED_IDS), basePath).map(
+          fresh => [fresh.id, fresh] as const,
+        ),
       )
       for (const failure of failedRows) {
         // A row already dropped by the conflict policy (the same graph carried this id at
@@ -1126,9 +1189,10 @@ export async function collectExtraRows(
       // (below) WITHOUT a source diagnostic; only real load failures report.
       const realKeptFailures = keptFailures.filter(failure => !(failure.error instanceof HttpBudgetUnscheduledError))
       // A refusal can exempt only its own row. A shared combo may contain other rows.
-      const blockingFailure = realKeptFailures.find(({ row, error }) =>
-        !(error instanceof BundlePatchRefusal && error.omitOptionalRow
-          && error.packageId === row.id))
+      const blockingFailure = realKeptFailures.find(
+        ({ row, error }) =>
+          !(error instanceof BundlePatchRefusal && error.omitOptionalRow && error.packageId === row.id),
+      )
       for (const failure of keptFailures) {
         if (failure.error instanceof HttpBudgetUnscheduledError) budgetDeferredRows.push(failure)
       }
@@ -1140,23 +1204,35 @@ export async function collectExtraRows(
         // connections-page slot must carry both. The old per-row loop overwrote the earlier
         // `instance-version-conflict` with the LAST failed row, losing the drift.
         failedIdList = [...new Set(realKeptFailures.map(failure => failure.row.id))]
-        const failureSummary = realKeptFailures.map(failure => `${failure.row.id}: `
-          + (failure.error instanceof Error ? failure.error.message : String(failure.error))).join('; ')
+        const failureSummary = realKeptFailures
+          .map(
+            failure =>
+              `${failure.row.id}: ` + (failure.error instanceof Error ? failure.error.message : String(failure.error)),
+          )
+          .join('; ')
         const conflict = recordedConflict()
-        const conflictSummary = conflict === undefined
-          ? ''
-          : versionConflict === conflict
-            ? `；同时 rev 冲突 ${conflict.id}（${versionConflictReason}）—— 该行沿用页面已加载的构建`
-            : `；同时同实例重建 ${conflict.id}（restart-required，本 boot 已丢弃该行）`
+        const conflictSummary =
+          conflict === undefined
+            ? ''
+            : versionConflict === conflict
+              ? `；同时 rev 冲突 ${conflict.id}（${versionConflictReason}）—— 该行沿用页面已加载的构建`
+              : `；同时同实例重建 ${conflict.id}（restart-required，本 boot 已丢弃该行）`
         mergedBootFailureReported = true
         mergedFailureMessage = `bundle 装载失败：${failureSummary}${conflictSummary}`
-        reportDiagnostic(instanceId, 'bundle-load-failed', {
-          pluginId: failedIdList[0]!,
-          message: mergedFailureMessage,
-        }, deps.reportDiagnostic)
+        reportDiagnostic(
+          instanceId,
+          'bundle-load-failed',
+          {
+            pluginId: failedIdList[0]!,
+            message: mergedFailureMessage,
+          },
+          deps.reportDiagnostic,
+        )
         if (conflict !== undefined) {
-          console.error(`[shell] instance ${instanceId} row ${conflict.id} also carries a rev conflict; `
-            + 'the merged boot-failure diagnostic carries both facts')
+          console.error(
+            `[shell] instance ${instanceId} row ${conflict.id} also carries a rev conflict; ` +
+              'the merged boot-failure diagnostic carries both facts',
+          )
         }
       }
       if (recoveryDeferred || blockingFailure === undefined) {
@@ -1165,8 +1241,7 @@ export async function collectExtraRows(
         deferredLoadFailure = keptFailures[0]
         const droppedIds = new Set(keptFailures.map(failure => failure.row.id))
         const reason = recoveryDeferred ? 'recovery fetch deferred by page budget' : 'optional bundle patch refused'
-        console.error(`[shell] instance ${instanceId} rows dropped (${reason}): `
-          + [...droppedIds].join(', '))
+        console.error(`[shell] instance ${instanceId} rows dropped (${reason}): ` + [...droppedIds].join(', '))
         for (let index = rows.length - 1; index >= 0; index -= 1) {
           if (droppedIds.has(rows[index]!.id)) rows.splice(index, 1)
         }
@@ -1183,8 +1258,10 @@ export async function collectExtraRows(
     // saturated page is not a source verdict (design 26 §D7 ③).
     const deferredIds = new Set(budgetDeferredRows.map(failure => failure.row.id))
     deferredLoadFailure = budgetDeferredRows[0]
-    console.error(`[shell] instance ${instanceId} rows deferred by the page HTTP budget (no source verdict): `
-      + [...deferredIds].join(', '))
+    console.error(
+      `[shell] instance ${instanceId} rows deferred by the page HTTP budget (no source verdict): ` +
+        [...deferredIds].join(', '),
+    )
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       if (deferredIds.has(rows[index]!.id)) rows.splice(index, 1)
     }
@@ -1214,10 +1291,15 @@ export async function collectExtraRows(
   } else if (dropped !== undefined) {
     // The rebuilt plugin is absent from THIS boot (the page keeps the first factory for its
     // lifetime): the instance stays usable and the diagnostic names the reload that switches.
-    reportDiagnostic(instanceId, 'restart-required', {
-      pluginId: dropped.id,
-      message: restartRequiredMessage(dropped.id),
-    }, deps.reportDiagnostic)
+    reportDiagnostic(
+      instanceId,
+      'restart-required',
+      {
+        pluginId: dropped.id,
+        message: restartRequiredMessage(dropped.id),
+      },
+      deps.reportDiagnostic,
+    )
   } else if (deferredLoadFailure !== undefined) {
     // A deferred recovery keeps the merged diagnostics written above (one slot, one
     // entry): never overwrite them with `ok` for a boot that DROPPED rows, and
@@ -1228,10 +1310,15 @@ export async function collectExtraRows(
     // be `ok`; projected as `bundle-load-failed` ("row cannot materialize"), which
     // the settings recheck never heals (it heals channel facts only). One entry per
     // boot with the first row id is deliberate: the message names every edge.
-    reportDiagnostic(instanceId, 'bundle-load-failed', {
-      pluginId: unsatisfiable.firstRowId,
-      message: unsatisfiable.message,
-    }, deps.reportDiagnostic)
+    reportDiagnostic(
+      instanceId,
+      'bundle-load-failed',
+      {
+        pluginId: unsatisfiable.firstRowId,
+        message: unsatisfiable.message,
+      },
+      deps.reportDiagnostic,
+    )
   } else {
     reportDiagnostic(instanceId, 'ok', {}, deps.reportDiagnostic)
   }

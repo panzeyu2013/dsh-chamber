@@ -7,6 +7,7 @@
 //  SidecarSupervisor 的 stderr 捕获接线（只测纯函数会漏掉这条捕获链）。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class SidecarStartupFailureTests: XCTestCase {
@@ -20,7 +21,8 @@ final class SidecarStartupFailureTests: XCTestCase {
     }
 
     private func makeTempDir() -> String {
-        let dir = testTemporaryDirectory
+        let dir =
+            testTemporaryDirectory
             .appendingPathComponent("dsh-sidecar-failure-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         tempDirs.append(dir)
@@ -35,19 +37,22 @@ final class SidecarStartupFailureTests: XCTestCase {
         XCTAssertEqual(failure.addressInUse, "127.0.0.1:17500")
         // 模板期望值动态取自键表（sidecar.startupExit，%d = 退出码）：
         // "exit=70" 也是键表值的一部分，机器语言为 en 时同样成立。
-        XCTAssertTrue(failure.message.contains(
-            NativeText.format(.sidecarStartupExit, Int32(70))),
+        XCTAssertTrue(
+            failure.message.contains(
+                NativeText.format(.sidecarStartupExit, Int32(70))),
             "必须带 sidecar.startupExit 的本地化模板：\(failure.message)")
         XCTAssertTrue(failure.message.contains("EADDRINUSE"))
         XCTAssertTrue(failure.message.contains("127.0.0.1:17500"))
         XCTAssertTrue(failure.message.contains(SidecarStartupFailure.portInUseHint))
         // 期望值动态取自键表（sidecar.portInUseSuffix，%@ = host:port）：
         // 机器语言是 en 时同样成立，不钉中文片段。
-        XCTAssertTrue(failure.message.contains(
-            NativeText.format(.sidecarPortInUseSuffix, "127.0.0.1:17500")),
+        XCTAssertTrue(
+            failure.message.contains(
+                NativeText.format(.sidecarPortInUseSuffix, "127.0.0.1:17500")),
             "必须带端口被占用的可执行后缀（含被占用端口）：\(failure.message)")
-        XCTAssertFalse(failure.message.contains(SidecarStartupFailure.genericHint),
-                       "已有真实原因时不得以笼统建议作为唯一信息")
+        XCTAssertFalse(
+            failure.message.contains(SidecarStartupFailure.genericHint),
+            "已有真实原因时不得以笼统建议作为唯一信息")
     }
 
     func testGenericHintOnlyWithoutStderrEvidence() {
@@ -66,13 +71,17 @@ final class SidecarStartupFailureTests: XCTestCase {
     }
 
     func testAddressParsingHandlesIPv6LoopbackAndRejectsOutOfRangePort() {
-        XCTAssertEqual(SidecarStartupFailure.make(
-            exitCode: 70,
-            stderr: "Error: listen EADDRINUSE: address already in use [::1]:17500").addressInUse,
+        XCTAssertEqual(
+            SidecarStartupFailure.make(
+                exitCode: 70,
+                stderr: "Error: listen EADDRINUSE: address already in use [::1]:17500"
+            ).addressInUse,
             "[::1]:17500")
-        XCTAssertNil(SidecarStartupFailure.make(
-            exitCode: 70,
-            stderr: "Error: listen EADDRINUSE: address already in use 127.0.0.1:99999").addressInUse,
+        XCTAssertNil(
+            SidecarStartupFailure.make(
+                exitCode: 70,
+                stderr: "Error: listen EADDRINUSE: address already in use 127.0.0.1:99999"
+            ).addressInUse,
             "越界端口绝不猜成地址")
     }
 
@@ -82,8 +91,9 @@ final class SidecarStartupFailureTests: XCTestCase {
         XCTAssertTrue(summary.contains("line-40"), "尾部行必须保留（真正原因在最后）")
         XCTAssertFalse(summary.contains("line-1\n"), "过老的噪声行不得挤占摘要")
         XCTAssertLessThanOrEqual(summary.count, SidecarStartupFailure.summaryCharLimit + 1)
-        XCTAssertEqual(summary.split(separator: "\n").count,
-                       SidecarStartupFailure.summaryLineLimit)
+        XCTAssertEqual(
+            summary.split(separator: "\n").count,
+            SidecarStartupFailure.summaryLineLimit)
     }
 
     func testSummaryTruncatesOverlongSingleLine() {
@@ -105,26 +115,32 @@ final class SidecarStartupFailureTests: XCTestCase {
                 makeSidecar: {
                     BridgeClient(
                         nodePath: "/bin/sh",
-                        arguments: ["-c",
-                            "echo 'Error: listen EADDRINUSE: address already in use 127.0.0.1:17500' >&2; exit 70"],
+                        arguments: [
+                            "-c",
+                            "echo 'Error: listen EADDRINUSE: address already in use 127.0.0.1:17500' >&2; exit 70",
+                        ],
                         environment: [:])
                 },
                 schedule: { _, work in work() },
                 log: { _ in },
                 onFatal: { fatal.append($0) }))
         _ = try? supervisor.start()
-        XCTAssertTrue(pollUntil(timeout: 5) { fatal.first != nil },
-                      "exit=70 必须到达 fatal（当前状态 \(supervisor.state)）")
+        XCTAssertTrue(
+            pollUntil(timeout: 5) { fatal.first != nil },
+            "exit=70 必须到达 fatal（当前状态 \(supervisor.state)）")
         XCTAssertEqual(supervisor.state, .fatal)
         let message = fatal.first ?? ""
-        XCTAssertTrue(message.contains(NativeText.format(.sidecarStartupExit, Int32(70))),
-                      "fatal 文案必须带 sidecar.startupExit 的本地化模板：\(message)")
+        XCTAssertTrue(
+            message.contains(NativeText.format(.sidecarStartupExit, Int32(70))),
+            "fatal 文案必须带 sidecar.startupExit 的本地化模板：\(message)")
         XCTAssertTrue(message.contains("EADDRINUSE"), "必须带 stderr 里的 errno：\(message)")
         XCTAssertTrue(message.contains("127.0.0.1:17500"), "必须带被占用端口：\(message)")
-        XCTAssertTrue(message.contains(SidecarStartupFailure.portInUseHint),
-                      "端口占用必须给可执行提示：\(message)")
-        XCTAssertFalse(message.contains(SidecarStartupFailure.genericHint),
-                       "不得以笼统建议作为唯一信息：\(message)")
+        XCTAssertTrue(
+            message.contains(SidecarStartupFailure.portInUseHint),
+            "端口占用必须给可执行提示：\(message)")
+        XCTAssertFalse(
+            message.contains(SidecarStartupFailure.genericHint),
+            "不得以笼统建议作为唯一信息：\(message)")
         supervisor.stop()
     }
 

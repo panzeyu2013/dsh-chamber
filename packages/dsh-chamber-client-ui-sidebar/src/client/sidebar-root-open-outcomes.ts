@@ -11,22 +11,27 @@ import { clearSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-r
  *  later outcome for the same session clears it early. */
 const OPEN_FAILURE_VISIBLE_MS = 10_000
 
-export function useSidebarOpenOutcomes({ setRowErrors }: {
+export function useSidebarOpenOutcomes({
+  setRowErrors,
+}: {
   setRowErrors: Dispatch<SetStateAction<Record<string, string>>>
 }) {
   // The row-error key one open outcome reports into — ServerSection renders it in
   // the session row's action-error slot; key/delete semantics live in shared/open-outcome.ts.
   const openErrorTimers = useRef<Map<string, number>>(new Map())
   /** Drop one session's open-failure row error (early clear paths only). */
-  const clearOpenRowError = useCallback((serverId: string, sessionId: string) => {
-    const key = openErrorKey(serverId, sessionId)
-    const timer = openErrorTimers.current.get(key)
-    if (timer !== undefined) {
-      window.clearTimeout(timer)
-      openErrorTimers.current.delete(key)
-    }
-    setRowErrors(prev => withoutOpenError(prev, key))
-  }, [])
+  const clearOpenRowError = useCallback(
+    (serverId: string, sessionId: string) => {
+      const key = openErrorKey(serverId, sessionId)
+      const timer = openErrorTimers.current.get(key)
+      if (timer !== undefined) {
+        window.clearTimeout(timer)
+        openErrorTimers.current.delete(key)
+      }
+      setRowErrors(prev => withoutOpenError(prev, key))
+    },
+    [setRowErrors],
+  )
   // Every App-layer open outcome is reported back over the chamberBridge: each
   // sidebar shell renders the SAME aggregated rows, so once the target shell's tree
   // is mounted (an outcome can only settle after the shell that serves it mounted)
@@ -35,13 +40,17 @@ export function useSidebarOpenOutcomes({ setRowErrors }: {
   // removes the error early. Outcomes settling before that mount are lost by design:
   // those edges (registry-guard, replacement failures, queue timeouts) surface elsewhere.
   useEffect(() => {
+    const timers = openErrorTimers.current
     const armExpiry = (key: string): void => {
-      const previous = openErrorTimers.current.get(key)
+      const previous = timers.get(key)
       if (previous !== undefined) window.clearTimeout(previous)
-      openErrorTimers.current.set(key, window.setTimeout(() => {
-        openErrorTimers.current.delete(key)
-        setRowErrors(prev => withoutOpenError(prev, key))
-      }, OPEN_FAILURE_VISIBLE_MS))
+      timers.set(
+        key,
+        window.setTimeout(() => {
+          timers.delete(key)
+          setRowErrors(prev => withoutOpenError(prev, key))
+        }, OPEN_FAILURE_VISIBLE_MS),
+      )
     }
     const unsubscribe = chamberBridge.onOpenSessionOutcome(({ sourceId, sessionId, message }) => {
       const key = openErrorKey(sourceId, sessionId)
@@ -56,9 +65,9 @@ export function useSidebarOpenOutcomes({ setRowErrors }: {
     })
     return () => {
       unsubscribe()
-      for (const timer of openErrorTimers.current.values()) window.clearTimeout(timer)
-      openErrorTimers.current.clear()
+      for (const timer of timers.values()) window.clearTimeout(timer)
+      timers.clear()
     }
-  }, [clearOpenRowError])
+  }, [clearOpenRowError, setRowErrors])
   return { clearOpenRowError }
 }

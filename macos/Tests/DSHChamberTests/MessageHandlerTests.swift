@@ -12,6 +12,7 @@
 //    - 拒绝码常量：与 design 25 §4.4.1 / renderer-trust 同族字面量
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class MessageHandlerTests: XCTestCase {
@@ -48,8 +49,10 @@ final class MessageHandlerTests: XCTestCase {
             whitelist: whitelist)
     }
 
-    private func envelope(id: Any = 1, method: Any = "dsh-chamber:info",
-                          payload: Any? = nil) -> [String: Any] {
+    private func envelope(
+        id: Any = 1, method: Any = "dsh-chamber:info",
+        payload: Any? = nil
+    ) -> [String: Any] {
         var dict: [String: Any] = ["id": id, "documentId": "eaf2edfe-7318-46c8-96b9-e9ff421e63d9", "method": method]
         if let payload { dict["payload"] = payload }
         return dict
@@ -58,8 +61,9 @@ final class MessageHandlerTests: XCTestCase {
     func testFenceAcceptsTrustedEnvelope() {
         XCTAssertEqual(
             ChamberMessageHandler.fence(fenceInput(body: envelope(id: 7, payload: ["k": "v"]))),
-            .accept(id: 7, method: "dsh-chamber:info",
-                    payload: .object(["k": .string("v")])))
+            .accept(
+                id: 7, method: "dsh-chamber:info",
+                payload: .object(["k": .string("v")])))
         // payload 缺省 → nil（无载荷）
         XCTAssertEqual(
             ChamberMessageHandler.fence(fenceInput(body: envelope(id: 8))),
@@ -75,14 +79,16 @@ final class MessageHandlerTests: XCTestCase {
             .reject(id: 1, code: ChamberMessageHandler.codeNotReady),
             "ready 前 expectedOrigin=nil：一律拒绝，但用可重试的 ipc_not_ready 码（S1·F3）")
         XCTAssertEqual(
-            ChamberMessageHandler.fence(fenceInput(
-                body: envelope(), url: "http://127.0.0.1:17520/api/i/x")),
+            ChamberMessageHandler.fence(
+                fenceInput(
+                    body: envelope(), url: "http://127.0.0.1:17520/api/i/x")),
             .reject(id: 1, code: ChamberMessageHandler.codeSenderForbidden),
             "同源非壳文档（代理 HTML）也必须拒绝")
         // 不可信来源 + 无法归因 id：仍拒绝但 id=nil（调用方静默丢弃，不注入 JS）
         XCTAssertEqual(
-            ChamberMessageHandler.fence(fenceInput(
-                body: ["method": "dsh-chamber:info"], url: "http://evil.example/")),
+            ChamberMessageHandler.fence(
+                fenceInput(
+                    body: ["method": "dsh-chamber:info"], url: "http://evil.example/")),
             .reject(id: nil, code: ChamberMessageHandler.codeSenderForbidden))
     }
 
@@ -94,24 +100,30 @@ final class MessageHandlerTests: XCTestCase {
             .reject(id: 1, code: ChamberMessageHandler.codeAppQuitting))
         // origin 仍优先：不可信页面不会因 quitting 拿到 app_quitting 回执。
         XCTAssertEqual(
-            ChamberMessageHandler.fence(fenceInput(
-                body: envelope(), url: "http://evil.example/", quitting: true)),
+            ChamberMessageHandler.fence(
+                fenceInput(
+                    body: envelope(), url: "http://evil.example/", quitting: true)),
             .reject(id: 1, code: ChamberMessageHandler.codeSenderForbidden))
     }
 
     func testFenceRejectsMalformedAndDisallowed() {
-        XCTAssertEqual(ChamberMessageHandler.fence(fenceInput(body: "not-an-envelope")),
-                       .reject(id: nil, code: ChamberMessageHandler.codeMalformedEnvelope))
-        XCTAssertEqual(ChamberMessageHandler.fence(fenceInput(body: envelope(method: 7))),
-                       .reject(id: 1, code: ChamberMessageHandler.codeMalformedEnvelope))
-        XCTAssertEqual(ChamberMessageHandler.fence(fenceInput(body: envelope(id: true))),
-                       .reject(id: nil, code: ChamberMessageHandler.codeMalformedEnvelope))
-        XCTAssertEqual(ChamberMessageHandler.fence(fenceInput(body: envelope(method: "zzz"))),
-                       .reject(id: 1, code: ChamberMessageHandler.codeMethodNotAllowed))
+        XCTAssertEqual(
+            ChamberMessageHandler.fence(fenceInput(body: "not-an-envelope")),
+            .reject(id: nil, code: ChamberMessageHandler.codeMalformedEnvelope))
+        XCTAssertEqual(
+            ChamberMessageHandler.fence(fenceInput(body: envelope(method: 7))),
+            .reject(id: 1, code: ChamberMessageHandler.codeMalformedEnvelope))
+        XCTAssertEqual(
+            ChamberMessageHandler.fence(fenceInput(body: envelope(id: true))),
+            .reject(id: nil, code: ChamberMessageHandler.codeMalformedEnvelope))
+        XCTAssertEqual(
+            ChamberMessageHandler.fence(fenceInput(body: envelope(method: "zzz"))),
+            .reject(id: 1, code: ChamberMessageHandler.codeMethodNotAllowed))
         // NaN 载荷无 JSON 表示 → malformed（不得让 JSONSerialization 抛 NSException）
         XCTAssertEqual(
-            ChamberMessageHandler.fence(fenceInput(
-                body: envelope(payload: NSNumber(value: Double.nan)))),
+            ChamberMessageHandler.fence(
+                fenceInput(
+                    body: envelope(payload: NSNumber(value: Double.nan)))),
             .reject(id: 1, code: ChamberMessageHandler.codeMalformedEnvelope))
     }
 
@@ -127,8 +139,10 @@ final class MessageHandlerTests: XCTestCase {
         // 边界内（payload 上限 = maxJSONDepth - 1）仍接受，避免把上限写死在过严一侧
         var allowed: Any = "leaf"
         for _ in 0..<(AnyCodable.maxJSONDepth - 1) { allowed = [allowed] }
-        guard case .accept(_, _, .some) = ChamberMessageHandler.fence(
-            fenceInput(body: envelope(payload: allowed))) else {
+        guard
+            case .accept(_, _, .some) = ChamberMessageHandler.fence(
+                fenceInput(body: envelope(payload: allowed)))
+        else {
             return XCTFail("深度 = 上限的 payload 必须通过 fence")
         }
     }
@@ -145,14 +159,15 @@ final class MessageHandlerTests: XCTestCase {
     /// 逐条一致（覆盖短路接受、短路回退、转义密集与多字节字符四类）。
     func testFenceSizeDecisionMatchesExactSerialization() {
         let payloads: [Any] = [
-            String(repeating: "a", count: 200_000),                     // 上界在上限内 → 短路接受
-            String(repeating: "中", count: 200_000),                     // 上界 6x 超限 → 回退精确
-            String(repeating: "\u{01}", count: 200_000),                 // 转义密集
-            String(repeating: "a", count: TrustGuard.maxMessageBytes),    // 精确超限 → 拒绝
+            String(repeating: "a", count: 200_000),  // 上界在上限内 → 短路接受
+            String(repeating: "中", count: 200_000),  // 上界 6x 超限 → 回退精确
+            String(repeating: "\u{01}", count: 200_000),  // 转义密集
+            String(repeating: "a", count: TrustGuard.maxMessageBytes),  // 精确超限 → 拒绝
         ]
         for payload in payloads {
             let body = envelope(payload: payload)
-            let exactOK = (try? JSONSerialization.data(withJSONObject: body))
+            let exactOK =
+                (try? JSONSerialization.data(withJSONObject: body))
                 .map { TrustGuard.envelopeSizeOK($0) } ?? false
             switch ChamberMessageHandler.fence(fenceInput(body: body)) {
             case .accept:

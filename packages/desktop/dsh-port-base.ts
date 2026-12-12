@@ -7,13 +7,13 @@
  * 叶子模块：判定形态与 env 解析独立成文，避免进 `shell-core.ts` 的 god-file 预算
  * （design 02 §2.2 `Rejected alternatives（起始端口覆盖形态）`）。
  */
-import { isDshPortBaseValid } from './control-plane-module.ts';
+import { isDshPortBaseValid } from './control-plane-module.ts'
 
 export function resolveDshPortBase(env: NodeJS.ProcessEnv = process.env): number | undefined {
-  const fromEnv = env.DSH_CHAMBER_DSH_PORT_BASE;
-  if (fromEnv === undefined || fromEnv === '') return undefined;
-  const parsed = Number(fromEnv);
-  if (isDshPortBaseValid(parsed)) return parsed;
-  console.error(`[dsh-chamber] 忽略非法 DSH_CHAMBER_DSH_PORT_BASE="${fromEnv}"（须为 1–65535 整数），使用默认 17510`);
-  return undefined;
+  const fromEnv = env.DSH_CHAMBER_DSH_PORT_BASE
+  if (fromEnv === undefined || fromEnv === '') return undefined
+  const parsed = Number(fromEnv)
+  if (isDshPortBaseValid(parsed)) return parsed
+  console.error(`[dsh-chamber] 忽略非法 DSH_CHAMBER_DSH_PORT_BASE="${fromEnv}"（须为 1–65535 整数），使用默认 17510`)
+  return undefined
 }

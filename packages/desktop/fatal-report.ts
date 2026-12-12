@@ -44,9 +44,8 @@ export interface FatalReportRecord {
 
 /** 单条记录的纯渲染（键=值 行式，便于 grep 与人工阅读）。 */
 export function renderFatalReport(record: FatalReportRecord): string {
-  const detail = record.detail.length > REPORT_DETAIL_LIMIT
-    ? record.detail.slice(0, REPORT_DETAIL_LIMIT) + '…(截断)'
-    : record.detail
+  const detail =
+    record.detail.length > REPORT_DETAIL_LIMIT ? record.detail.slice(0, REPORT_DETAIL_LIMIT) + '…(截断)' : record.detail
   const lines = [
     '--- dsh-chamber fatal report ---',
     'at=' + record.at,
@@ -78,8 +77,12 @@ export interface FatalReportResult {
 }
 
 const diskIo: FatalReportIo = {
-  ensureDir: (path) => { mkdirSync(path, { recursive: true }) },
-  append: (path, text) => { appendFileSync(path, text, { encoding: 'utf8', mode: 0o600 }) },
+  ensureDir: path => {
+    mkdirSync(path, { recursive: true })
+  },
+  append: (path, text) => {
+    appendFileSync(path, text, { encoding: 'utf8', mode: 0o600 })
+  },
 }
 
 /**
@@ -181,6 +184,6 @@ export function pushConsoleMessage(ring: ConsoleRing, args: readonly unknown[]):
   const isError = level === 3 || level === 'error' || level === 4
   if (!isError) return
   const text = typeof message === 'string' ? message : String(message ?? '')
-  const where = [sourceId, line].filter((value) => value !== undefined && value !== null && value !== '').join(':')
+  const where = [sourceId, line].filter(value => value !== undefined && value !== null && value !== '').join(':')
   ring.push(where === '' ? text : where + ' ' + text)
 }

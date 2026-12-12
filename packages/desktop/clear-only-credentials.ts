@@ -17,9 +17,7 @@ export interface ClearOnlyDescriptor<S> {
 }
 
 /** 准入结果：`ok: false` 时 `error` 就是 handler 应返回的 `{ error }`。 */
-export type ClearOnlyAdmission<S> =
-  | { ok: true; id: string; spec: S; clearing: true }
-  | { ok: false; error: string }
+export type ClearOnlyAdmission<S> = { ok: true; id: string; spec: S; clearing: true } | { ok: false; error: string }
 
 /**
  * 判定一次 clear-only 调用：只有 `null` / `''` 是清除，其余非空写入一律拒绝；校验顺序为先 id/存在性/取值类型，再 clear-only 文案；放行时回带 id 与注册表 spec。
@@ -30,8 +28,12 @@ export function admitClearOnly<S extends { id: string }>(
 ): ClearOnlyAdmission<S> {
   const { id, [descriptor.field]: value } = payload as Record<string, unknown> & { id?: unknown }
   const spec = typeof id === 'string' ? descriptor.list().find(instance => instance.id === id) : undefined
-  if (typeof id !== 'string' || !INSTANCE_ID_PATTERN.test(id) || spec === undefined
-    || (value !== null && typeof value !== 'string')) {
+  if (
+    typeof id !== 'string' ||
+    !INSTANCE_ID_PATTERN.test(id) ||
+    spec === undefined ||
+    (value !== null && typeof value !== 'string')
+  ) {
     return { ok: false, error: 'invalid or unknown instance id' }
   }
   if (value !== null && value !== '') return { ok: false, error: descriptor.refusal }

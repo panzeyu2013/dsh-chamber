@@ -51,15 +51,7 @@ import type { BrowserForwardListener } from './remote-forward-listener.ts'
 import type { ForwardNamespaceAssignment } from './remote-forward-namespace.ts'
 
 /** Lifecycle states (wire mirror — keep FORWARD_STATES order identical). */
-export const FORWARD_STATES = [
-  'requested',
-  'starting',
-  'bound',
-  'reconnecting',
-  'closing',
-  'closed',
-  'error',
-] as const
+export const FORWARD_STATES = ['requested', 'starting', 'bound', 'reconnecting', 'closing', 'closed', 'error'] as const
 
 /** One lifecycle state. */
 export type ForwardState = (typeof FORWARD_STATES)[number]
@@ -127,12 +119,7 @@ export function isForwardConsumer(value: unknown): value is ForwardConsumer {
  * for the record's alias origin and exposes the classification here. `null` =
  * unknown; never page content or stderr text.
  */
-export const FORWARD_FRAME_ERRORS = [
-  'blocked_by_response',
-  'certificate_error',
-  'load_failed',
-  'timeout',
-] as const
+export const FORWARD_FRAME_ERRORS = ['blocked_by_response', 'certificate_error', 'load_failed', 'timeout'] as const
 
 /** Frame-failure classification as a TS union. */
 export type ForwardFrameError = (typeof FORWARD_FRAME_ERRORS)[number]
@@ -281,31 +268,27 @@ export interface ForwardLimitsSnapshot {
 /** `request` result. */
 export type ForwardRequestResult =
   | {
-    readonly ok: true
-    readonly record: ForwardRecord
-    /** v2: main-composed iframe URL; present only for an attached+bound record. */
-    readonly frameUrl?: string
-  }
+      readonly ok: true
+      readonly record: ForwardRecord
+      /** v2: main-composed iframe URL; present only for an attached+bound record. */
+      readonly frameUrl?: string
+    }
   | { readonly ok: false; readonly error: ForwardError }
 
 /** `release` result. */
-export type ForwardReleaseResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: ForwardError }
+export type ForwardReleaseResult = { readonly ok: true } | { readonly ok: false; readonly error: ForwardError }
 
 /** `list` result. */
 export type ForwardListResult =
   | {
-    readonly ok: true
-    readonly records: readonly ForwardRecord[]
-    readonly limits: ForwardLimitsSnapshot
-  }
+      readonly ok: true
+      readonly records: readonly ForwardRecord[]
+      readonly limits: ForwardLimitsSnapshot
+    }
   | { readonly ok: false; readonly error: ForwardError }
 
 /** `openInBrowser` result. */
-export type ForwardOpenResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: ForwardError }
+export type ForwardOpenResult = { readonly ok: true } | { readonly ok: false; readonly error: ForwardError }
 
 /** Result of retiring a source's forwards + namespace. */
 export interface ForwardRetireResult {
@@ -474,7 +457,7 @@ interface InternalForward {
 
 const defaultTimers: ForwardTimers = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),
-  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
 function errorOf(code: ForwardErrorCode, detail: string | null = null): ForwardError {
@@ -486,13 +469,21 @@ function failure(code: ForwardErrorCode): { readonly ok: false; readonly error: 
 }
 
 function isTargetPort(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-    && value >= FORWARD_MIN_TARGET_PORT && value <= FORWARD_MAX_TARGET_PORT
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= FORWARD_MIN_TARGET_PORT &&
+    value <= FORWARD_MAX_TARGET_PORT
+  )
 }
 
 function isLocalPort(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-    && value >= FORWARD_MIN_LOCAL_PORT && value <= FORWARD_MAX_LOCAL_PORT
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= FORWARD_MIN_LOCAL_PORT &&
+    value <= FORWARD_MAX_LOCAL_PORT
+  )
 }
 
 function isScheme(value: unknown): value is ForwardScheme {
@@ -566,7 +557,10 @@ export function normalizeForwardPath(raw: unknown): ForwardPathResult {
 }
 
 /** Compose the external URL from a bound record (main-only; never renderer input). */
-export function forwardOpenUrl(record: Pick<ForwardRecord, 'scheme' | 'aliasHost' | 'localPort'>, path: string): string {
+export function forwardOpenUrl(
+  record: Pick<ForwardRecord, 'scheme' | 'aliasHost' | 'localPort'>,
+  path: string,
+): string {
   return record.scheme + '://' + record.aliasHost + ':' + String(record.localPort) + path
 }
 
@@ -752,12 +746,15 @@ export class RemoteForwardManager {
       if (record.sourceId !== source.sourceId) continue
       // An identity change stales EVERY record of the source, including a
       // terminal error record (the launcher must not offer it as usable).
-      const current = this.#internals.get(record.id)?.identity !== source.identity
-        ? (this.#patch(record.id, { stale: true }) ?? record)
-        : record
+      const current =
+        this.#internals.get(record.id)?.identity !== source.identity
+          ? (this.#patch(record.id, { stale: true }) ?? record)
+          : record
       records.push(current)
     }
-    records.sort((left, right) => (left.createdAt - right.createdAt) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    records.sort(
+      (left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+    )
     return Promise.resolve({
       ok: true,
       records,
@@ -941,13 +938,17 @@ export class RemoteForwardManager {
     const id = this.#mintForwardId()
     const portKey = this.#portKey(source.sourceId, args.port, scheme)
     const reserve = this.#reserveListener
-    const aliasHost = reserve === undefined
-      ? assignment.aliasHost
-      : 'dsh-chamber-' + assignment.aliasHost.slice('127.0.0.'.length) + '.localhost'
+    const aliasHost =
+      reserve === undefined
+        ? assignment.aliasHost
+        : 'dsh-chamber-' + assignment.aliasHost.slice('127.0.0.'.length) + '.localhost'
     const listener = reserve === undefined ? null : await this.#bindListener(reserve, aliasHost, args.port, portKey)
-    const choice = reserve === undefined
-      ? await this.#chooseLocalPort(aliasHost, args.port, false, portKey)
-      : listener === null ? { ok: false, code: 'port_exhausted' } as const : { ok: true, port: listener.port } as const
+    const choice =
+      reserve === undefined
+        ? await this.#chooseLocalPort(aliasHost, args.port, false, portKey)
+        : listener === null
+          ? ({ ok: false, code: 'port_exhausted' } as const)
+          : ({ ok: true, port: listener.port } as const)
     if (this.#revokeGeneration !== generation) {
       listener?.close()
       return failure('forward_stale')
@@ -1031,9 +1032,10 @@ export class RemoteForwardManager {
   }
 
   #namespaceErrorCode(error: unknown): ForwardErrorCode {
-    const code = typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
-      ? (error as { code: string }).code
-      : ''
+    const code =
+      typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : ''
     if (code === 'alias_exhausted') return 'alias_exhausted'
     return 'namespace_unavailable'
   }
@@ -1048,9 +1050,10 @@ export class RemoteForwardManager {
     try {
       granted = await this.#authorize(source, { targetPort, namespace })
     } catch (error) {
-      const code = typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
-        ? (error as { code: string }).code
-        : ''
+      const code =
+        typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
+          ? (error as { code: string }).code
+          : ''
       if (code === 'confirmation_late') return errorOf('confirmation_late')
       granted = false
     }
@@ -1294,10 +1297,7 @@ export class RemoteForwardManager {
         internal.bindAttempts = 0
         internal.reconnectAttempts = 0
         // preferredLocalPort: remember the bound port for the next reopen.
-        this.#preferredPorts.set(
-          this.#portKey(source.sourceId, record.targetPort, record.scheme),
-          record.localPort,
-        )
+        this.#preferredPorts.set(this.#portKey(source.sourceId, record.targetPort, record.scheme), record.localPort)
         return
       }
       // Re-read after the await with an explicit type: TypeScript's control-flow
@@ -1540,23 +1540,29 @@ export class RemoteForwardManager {
 
   /** A release-timed-out child that exits later must not leave a record behind. */
   #watchLateRelease(id: string, internal: InternalForward, child: ForwardChild): void {
-    void child.exit.then(() => {
-      if (this.#internals.get(id) !== internal) return
-      this.#finalizeReleased(id)
-    }, () => undefined)
+    void child.exit.then(
+      () => {
+        if (this.#internals.get(id) !== internal) return
+        this.#finalizeReleased(id)
+      },
+      () => undefined,
+    )
   }
 
   #withTimeout(promise: Promise<void>, ms: number): Promise<void> {
     if (ms <= 0) return Promise.resolve()
     return new Promise(resolve => {
       const timer = this.#timers.setTimeout(() => resolve(), ms)
-      void promise.then(() => {
-        this.#timers.clearTimeout(timer)
-        resolve()
-      }, () => {
-        this.#timers.clearTimeout(timer)
-        resolve()
-      })
+      void promise.then(
+        () => {
+          this.#timers.clearTimeout(timer)
+          resolve()
+        },
+        () => {
+          this.#timers.clearTimeout(timer)
+          resolve()
+        },
+      )
     })
   }
 
@@ -1565,8 +1571,9 @@ export class RemoteForwardManager {
     for (;;) {
       if (!alive()) return false
       const now = this.#now()
-      const window = (this.#spawnWindows.get(sourceId) ?? [])
-        .filter(stamp => now - stamp < this.#spawnWindowMs && stamp <= now)
+      const window = (this.#spawnWindows.get(sourceId) ?? []).filter(
+        stamp => now - stamp < this.#spawnWindowMs && stamp <= now,
+      )
       if (window.length < FORWARD_SPAWN_MAX_PER_WINDOW) {
         window.push(now)
         this.#spawnWindows.set(sourceId, window)
@@ -1604,14 +1611,18 @@ export class RemoteForwardManager {
 
   #hasOpenBudget(sourceId: string): boolean {
     const now = this.#now()
-    const window = (this.#openWindows.get(sourceId) ?? []).filter(stamp => now - stamp < FORWARD_OPEN_WINDOW_MS && stamp <= now)
+    const window = (this.#openWindows.get(sourceId) ?? []).filter(
+      stamp => now - stamp < FORWARD_OPEN_WINDOW_MS && stamp <= now,
+    )
     this.#openWindows.set(sourceId, window)
     return window.length < FORWARD_OPEN_MAX_PER_WINDOW
   }
 
   #consumeOpenBudget(sourceId: string): boolean {
     const now = this.#now()
-    const window = (this.#openWindows.get(sourceId) ?? []).filter(stamp => now - stamp < FORWARD_OPEN_WINDOW_MS && stamp <= now)
+    const window = (this.#openWindows.get(sourceId) ?? []).filter(
+      stamp => now - stamp < FORWARD_OPEN_WINDOW_MS && stamp <= now,
+    )
     if (window.length >= FORWARD_OPEN_MAX_PER_WINDOW) {
       this.#openWindows.set(sourceId, window)
       return false

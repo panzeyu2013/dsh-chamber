@@ -28,9 +28,7 @@ export interface SshConfigHost {
 }
 
 /** The discovery result: the entry list, or a loud error (never empty). */
-export type SshConfigDiscovery =
-  | { hosts: SshConfigHost[] }
-  | { error: string }
+export type SshConfigDiscovery = { hosts: SshConfigHost[] } | { error: string }
 
 /** The config path the manager probes (overridable in tests). */
 export const DEFAULT_SSH_CONFIG_PATH = join(homedir(), '.ssh', 'config')

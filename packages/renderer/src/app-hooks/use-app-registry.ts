@@ -11,7 +11,8 @@ import { createRemotesStore } from '../host/remotes-store.ts'
 import { createRosterGate } from '../host/roster-gate.ts'
 import type { DesktopBridgeVerdict } from './use-bridge-subscriptions.ts'
 
-export function useAppRegistry() {  // 注册表投影（实例表 + 每 raw id 隧道相位）为单一 store：事件回调经
+export function useAppRegistry() {
+  // 注册表投影（实例表 + 每 raw id 隧道相位）为单一 store：事件回调经
   // getSnapshot() 读最新值，渲染与回调不再各持一份（host/remotes-store.ts）。
   const [remotesStore] = useState(createRemotesStore)
   const remotes = useSyncExternalStore(remotesStore.subscribe, remotesStore.getSnapshot, remotesStore.getSnapshot)
@@ -45,9 +46,19 @@ export function useAppRegistry() {  // 注册表投影（实例表 + 每 raw id 
    */
   const [bridgeVerdict, setBridgeVerdict] = useState<DesktopBridgeVerdict>('pending')
   return {
-    remotesStore, remotes, remoteInstances, rosterGate, roster,
-    registryDegraded, setRegistryDegraded, registryDegradedWarnedRef,
-    rosterIncomplete, setRosterIncomplete, rosterIncompleteWarnedRef,
-    healthUnavailableWarnedRef, bridgeVerdict, setBridgeVerdict,
+    remotesStore,
+    remotes,
+    remoteInstances,
+    rosterGate,
+    roster,
+    registryDegraded,
+    setRegistryDegraded,
+    registryDegradedWarnedRef,
+    rosterIncomplete,
+    setRosterIncomplete,
+    rosterIncompleteWarnedRef,
+    healthUnavailableWarnedRef,
+    bridgeVerdict,
+    setBridgeVerdict,
   }
 }

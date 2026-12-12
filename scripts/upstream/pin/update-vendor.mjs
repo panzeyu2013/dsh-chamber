@@ -52,8 +52,10 @@ function run(cmd, args, opts = {}) {
   const result = spawnSync(cmd, args, { encoding: 'utf8', ...opts })
   if (result.status !== 0) {
     const detail = result.error
-      ? (result.error.code === 'ENOENT' ? `找不到可执行文件 ${cmd}（PATH 缺 node/pnpm？按 checklist §0 先 export PATH）` : result.error.message)
-      : (result.stderr?.trim() || result.stdout?.trim() || `exit ${result.status}`)
+      ? result.error.code === 'ENOENT'
+        ? `找不到可执行文件 ${cmd}（PATH 缺 node/pnpm？按 checklist §0 先 export PATH）`
+        : result.error.message
+      : result.stderr?.trim() || result.stdout?.trim() || `exit ${result.status}`
     throw new Error(`${cmd} ${args.join(' ')} 失败: ${detail}`)
   }
   return result.stdout.trim()
@@ -79,10 +81,15 @@ function main() {
   try {
     mkdirSync(LOCK_DIR)
   } catch (err) {
-    if (err.code === 'EEXIST') fail(`已有升级在进行（${LOCK_DIR} 存在）；若上次升级异常中止，请确认无残留后 rm -rf ${LOCK_DIR} 再重试`)
+    if (err.code === 'EEXIST')
+      fail(`已有升级在进行（${LOCK_DIR} 存在）；若上次升级异常中止，请确认无残留后 rm -rf ${LOCK_DIR} 再重试`)
     throw err
   }
-  const releaseLock = () => { try { rmSync(LOCK_DIR, { recursive: true, force: true }) } catch {} }
+  const releaseLock = () => {
+    try {
+      rmSync(LOCK_DIR, { recursive: true, force: true })
+    } catch {}
+  }
 
   let oldPin = null
   try {
@@ -96,11 +103,15 @@ function main() {
     // ——这就是防重推闸门（上游重推后本地旧 tag 与新值不同 → loud 失败）。
     console.log(`[update-vendor] fetch ${UPSTREAM_URL} tag ${tag}`)
     try {
-      run('git', ['-C', SUBMODULE, 'fetch', '--depth', '1', 'origin', 'tag', tag], { stdio: ['ignore', 'pipe', 'pipe'] })
+      run('git', ['-C', SUBMODULE, 'fetch', '--depth', '1', 'origin', 'tag', tag], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
     } catch (err) {
       if (/would clobber existing tag/.test(err.message)) {
-        fail(`${tag} 本地已有指向不同 commit 的 tag（上游可能重推过）；人工确认后执行 ` +
-          `git -C vendor/harness-checkout fetch origin +refs/tags/${tag} 再重试`)
+        fail(
+          `${tag} 本地已有指向不同 commit 的 tag（上游可能重推过）；人工确认后执行 ` +
+            `git -C vendor/harness-checkout fetch origin +refs/tags/${tag} 再重试`,
+        )
       }
       throw err
     }
@@ -112,7 +123,9 @@ function main() {
     const localObject = run('git', ['-C', SUBMODULE, 'rev-parse', tag])
     let remotePeeled = null
     let remoteRaw = null
-    for (const line of run('git', ['ls-remote', UPSTREAM_URL, 'refs/tags/' + tag + '*'], { stdio: ['ignore', 'pipe', 'pipe'] }).split('\n')) {
+    for (const line of run('git', ['ls-remote', UPSTREAM_URL, 'refs/tags/' + tag + '*'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).split('\n')) {
       if (line.trim() === '') continue
       const [sha, ref] = line.trim().split(/\s+/)
       if (ref === 'refs/tags/' + tag) remoteRaw = sha
@@ -120,12 +133,18 @@ function main() {
     }
     if (remotePeeled === null && remoteRaw === null) fail(`远程不存在 tag ${tag}`)
     if (remoteRaw !== null && remoteRaw !== localObject) {
-      fail(`tag ${tag} 的 tag 对象远程 ${remoteRaw.slice(0, 12)} != 本地 ${localObject.slice(0, 12)} — 上游 tag 疑似被重推，人工确认`)
+      fail(
+        `tag ${tag} 的 tag 对象远程 ${remoteRaw.slice(0, 12)} != 本地 ${localObject.slice(0, 12)} — 上游 tag 疑似被重推，人工确认`,
+      )
     }
     if (remotePeeled !== null && remotePeeled !== localCommit) {
-      fail(`tag ${tag} 的 commit 远程 ${remotePeeled.slice(0, 12)} != 本地 ${localCommit.slice(0, 12)} — 上游 tag 疑似被重推，人工确认`)
+      fail(
+        `tag ${tag} 的 commit 远程 ${remotePeeled.slice(0, 12)} != 本地 ${localCommit.slice(0, 12)} — 上游 tag 疑似被重推，人工确认`,
+      )
     }
-    console.log(`[update-vendor] tag ${tag} -> commit ${localCommit.slice(0, 12)}（远程一致${remotePeeled === null ? '，轻量 tag' : '，附注 tag'}）`)
+    console.log(
+      `[update-vendor] tag ${tag} -> commit ${localCommit.slice(0, 12)}（远程一致${remotePeeled === null ? '，轻量 tag' : '，附注 tag'}）`,
+    )
 
     // 3. checkout submodule 到该 commit（detached）
     run('git', ['-C', SUBMODULE, 'checkout', '--detach', localCommit])
@@ -133,7 +152,7 @@ function main() {
     // 4. 更新 harness.commit（保留注释头，替换首个非空非注释行）。
     // join('\n') 会补行间换行，替换值不带 \n，避免文件尾多出空行。
     const lines = readFileSync(PIN_FILE, 'utf8').split('\n')
-    const idx = lines.findIndex((l) => l.trim() !== '' && !l.trim().startsWith('#'))
+    const idx = lines.findIndex(l => l.trim() !== '' && !l.trim().startsWith('#'))
     if (idx === -1) fail(`${PIN_FILE} 中没有有效的 commit 行`)
     lines[idx] = localCommit
     writeFileSync(PIN_FILE, lines.join('\n'))
@@ -142,7 +161,11 @@ function main() {
     // 5. 差量建链。--allow-lockfile-stale 下锁文件断言已禁用，故任何非零
     // 退出都是硬错误（没有"预期失败"分支）。
     console.log('[update-vendor] 差量重建 vendor 链接（--allow-lockfile-stale）')
-    const ensure = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', 'dev', 'bootstrap', 'ensure-harness-vendor.mjs'), '--allow-lockfile-stale'], { encoding: 'utf8', env: { ...process.env, DSH_CHAMBER_VENDOR_SKIP_GITLINK: '1' } })
+    const ensure = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts', 'dev', 'bootstrap', 'ensure-harness-vendor.mjs'), '--allow-lockfile-stale'],
+      { encoding: 'utf8', env: { ...process.env, DSH_CHAMBER_VENDOR_SKIP_GITLINK: '1' } },
+    )
     console.log(ensure.stdout.trim())
     if (ensure.status !== 0) {
       fail(`ensure-harness-vendor 失败: ${ensure.stderr?.trim() || `exit ${ensure.status}`}`)
@@ -152,17 +175,32 @@ function main() {
     // preinstall 里的 ensure 断言无法传参，用环境变量豁免（仅此流程设置；
     // 日常开发/CI 不设——CI 靠显式 Bootstrap + 漂移断言兜底）。
     console.log('[update-vendor] 重生成锁文件（pnpm install 非 frozen）')
-    const install = spawnSync('pnpm', ['install'], { encoding: 'utf8', cwd: REPO_ROOT, stdio: 'inherit', env: { ...process.env, DSH_CHAMBER_VENDOR_ALLOW_STALE_LOCKFILE: '1' } })
+    const install = spawnSync('pnpm', ['install'], {
+      encoding: 'utf8',
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+      env: { ...process.env, DSH_CHAMBER_VENDOR_ALLOW_STALE_LOCKFILE: '1' },
+    })
     if (install.status !== 0) fail('pnpm install（非 frozen）失败——中止，锁文件未提交')
     console.log('[update-vendor] 补回 vendor importer 记录')
-    const restore = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', 'upstream', 'pin', 'restore-lockfile-vendor-records.mjs')], { encoding: 'utf8', cwd: REPO_ROOT, stdio: 'inherit' })
+    const restore = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts', 'upstream', 'pin', 'restore-lockfile-vendor-records.mjs')],
+      { encoding: 'utf8', cwd: REPO_ROOT, stdio: 'inherit' },
+    )
     if (restore.status !== 0) fail('restore-lockfile-vendor-records 失败')
 
     const lockBefore = sha256(LOCKFILE)
-    const frozen = spawnSync('pnpm', ['install', '--frozen-lockfile'], { encoding: 'utf8', cwd: REPO_ROOT, stdio: 'inherit' })
+    const frozen = spawnSync('pnpm', ['install', '--frozen-lockfile'], {
+      encoding: 'utf8',
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+    })
     if (frozen.status !== 0) {
-      fail('pnpm install --frozen-lockfile 验证失败——锁文件未稳定；若本次升级新增了 vendor 包，' +
-        '需按 docs/checklists/upgrade/dsh-upgrade-checklist.md §4 手工补齐 importer 记录后再重试')
+      fail(
+        'pnpm install --frozen-lockfile 验证失败——锁文件未稳定；若本次升级新增了 vendor 包，' +
+          '需按 docs/checklists/upgrade/dsh-upgrade-checklist.md §4 手工补齐 importer 记录后再重试',
+      )
     }
     const lockAfter = sha256(LOCKFILE)
     if (lockBefore !== lockAfter) {
@@ -177,16 +215,24 @@ function main() {
     console.log('  - pnpm-lock.yaml')
     console.log('  - 若上游 workspace 集合变化，vendor/harness-packages/@deepseek-ai 链接会随 ensure 自动对齐')
     console.log('注意：提交 gitlink 前不要运行 `git submodule update`（会把 HEAD 拉回旧 gitlink）；')
-    console.log('运行时线同步见 checklist §2：先 bundle:dsh --refresh-lockfile，再 `node scripts/upstream/pin/apply-pin.mjs --write <tag>` 统一落 7 个派生点，最后 --check。')
+    console.log(
+      '运行时线同步见 checklist §2：先 bundle:dsh --refresh-lockfile，再 `node scripts/upstream/pin/apply-pin.mjs --write <tag>` 统一落 7 个派生点，最后 --check。',
+    )
     console.log('回归：按 docs/checklists/upgrade/dsh-upgrade-checklist.md §6 全量测试套件 + typecheck + 构建 + smoke')
-    console.log('触点：按 docs/checklists/upgrade/upstream-touchpoints.md §7 循环重放/登记——先跑 node scripts/upstream/verify/verify-upstream-touchpoints.mjs --tags <旧tag> <新tag>')
-    console.log('机械面：node scripts/upstream/pin/apply-pin.mjs --check|--write <tag>（7 个派生点，全量预检/原子写/失败回滚）')
+    console.log(
+      '触点：按 docs/checklists/upgrade/upstream-touchpoints.md §7 循环重放/登记——先跑 node scripts/upstream/verify/verify-upstream-touchpoints.mjs --tags <旧tag> <新tag>',
+    )
+    console.log(
+      '机械面：node scripts/upstream/pin/apply-pin.mjs --check|--write <tag>（7 个派生点，全量预检/原子写/失败回滚）',
+    )
   } catch (err) {
     console.error(`✗ update-vendor: ${err.message}`)
     if (oldPin !== null) {
-      console.error(`恢复指引：submodule 可能已切到新 commit 而 index gitlink 仍为旧 pin（升级中断态）。` +
-        `继续升级：确认 harness.commit 已是新 pin 后执行 git add vendor/harness-checkout harness.commit pnpm-lock.yaml 再重跑；` +
-        `完全回退：git -C vendor/harness-checkout checkout --detach ${oldPin} && git add vendor/harness-checkout harness.commit`)
+      console.error(
+        `恢复指引：submodule 可能已切到新 commit 而 index gitlink 仍为旧 pin（升级中断态）。` +
+          `继续升级：确认 harness.commit 已是新 pin 后执行 git add vendor/harness-checkout harness.commit pnpm-lock.yaml 再重跑；` +
+          `完全回退：git -C vendor/harness-checkout checkout --detach ${oldPin} && git add vendor/harness-checkout harness.commit`,
+      )
     }
     process.exitCode = 1
   } finally {
@@ -197,9 +243,10 @@ function main() {
 /** 读取声明性 pin（与 ensure-harness-vendor.mjs 同规则：首个非空非注释行）。 */
 function readPin() {
   if (!existsSync(PIN_FILE)) throw new Error(`缺少固定提交文件 ${PIN_FILE}`)
-  const line = readFileSync(PIN_FILE, 'utf8').split('\n')
-    .map((l) => l.trim())
-    .find((l) => l !== '' && !l.startsWith('#'))
+  const line = readFileSync(PIN_FILE, 'utf8')
+    .split('\n')
+    .map(l => l.trim())
+    .find(l => l !== '' && !l.startsWith('#'))
   if (line === undefined) throw new Error(`${PIN_FILE} 中没有有效的 commit 行`)
   return line
 }

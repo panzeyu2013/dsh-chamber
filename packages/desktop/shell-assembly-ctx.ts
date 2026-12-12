@@ -3,20 +3,25 @@
  * extracted from shell-core.ts (R4 P7 type-cycle break). Leaf module: it must
  * never import shell-core.ts or a shell-ipc-* registrar.
  */
-import type { AuditEvent } from './audit-log.ts';
-import type { ApplyNowGateInput } from './apply-now-gate.ts';
-import type { ChamberSettings, DebugRuntimeReadBack } from './chamber-settings.ts';
-import type { ChamberHostPackageDescriptor } from './control-plane-module.ts';
-import type { ActivationJournalState, RuntimeAction, RuntimeOperationFence, StartupResult } from '@dsh-chamber/dsh-runtime';
-import type { DshRuntimeController, RuntimeLifecycleProjection } from './dsh-runtime-controller.ts';
-import type { GatewaySessionManager } from './gateway-session.ts';
-import type { NotificationSourceToken } from './notifications.ts';
-import type { ChamberHostPackageSeed, ExactOwnershipRegistry, ExecFn, RemoteSpec } from './plugin-sync.ts';
-import type { ProjectedRegistryInstance } from './registry-projection.ts';
+import type { AuditEvent } from './audit-log.ts'
+import type { ApplyNowGateInput } from './apply-now-gate.ts'
+import type { ChamberSettings, DebugRuntimeReadBack } from './chamber-settings.ts'
+import type { ChamberHostPackageDescriptor } from './control-plane-module.ts'
+import type {
+  ActivationJournalState,
+  RuntimeAction,
+  RuntimeOperationFence,
+  StartupResult,
+} from '@dsh-chamber/dsh-runtime'
+import type { DshRuntimeController, RuntimeLifecycleProjection } from './dsh-runtime-controller.ts'
+import type { GatewaySessionManager } from './gateway-session.ts'
+import type { NotificationSourceToken } from './notifications.ts'
+import type { ChamberHostPackageSeed, ExactOwnershipRegistry, ExecFn, RemoteSpec } from './plugin-sync.ts'
+import type { ProjectedRegistryInstance } from './registry-projection.ts'
 import type { HostKeyGuard } from './host-key.ts'
-import type { TransportManager } from './transport-manager.ts';
-import type { TransportInstanceSpec } from './transport-provider.ts';
-import type { UpdateController } from './updater.ts';
+import type { TransportManager } from './transport-manager.ts'
+import type { TransportInstanceSpec } from './transport-provider.ts'
+import type { UpdateController } from './updater.ts'
 
 /** IPC 注册面：core 经它注册处理器（channel 为 opaque 通道名；Electron 侧
  *  装配为 `(ch, h) => ipcMain.handle(ch, trustedIpc(h))`——trustedIpc 围栏在
@@ -110,9 +115,7 @@ export interface ShellAssemblyCtx {
    *  返回【实测回读】——绝不按入参推断「已开启」：宿主腿失败也要把原因带回，
    *  UI 据此显示错误行。双 flavor Promise 兼容（Swift await B 桥应答后回读；
    *  Electron 同步返回）。 */
-  setDebugMode(enabled: boolean):
-    | DebugRuntimeReadBack
-    | Promise<DebugRuntimeReadBack>
+  setDebugMode(enabled: boolean): DebugRuntimeReadBack | Promise<DebugRuntimeReadBack>
   /** 登录自启副作用叶（装配侧注入现 applyLaunchAtLogin——HostEdges
    *  setLoginItem 的 main.ts 宿主腿；失败 {error} 返回，绝不 throw）。
    *  返回 `{ok:true}|{ok:false;error:string}` 或其 Promise（双 flavor
@@ -120,10 +123,7 @@ export interface ShellAssemblyCtx {
    *  错误原样进 {error}，applySettingsPatch 两 flavor 收到同一形状）。 */
   setLoginItem(
     enabled: boolean,
-  ):
-    | { ok: true }
-    | { ok: false; error: string }
-    | Promise<{ ok: true } | { ok: false; error: string }>
+  ): { ok: true } | { ok: false; error: string } | Promise<{ ok: true } | { ok: false; error: string }>
   /** registryOrigin 切换确认对话框叶（SETTINGS_SET dialog.showMessageBox
    *  腿；文案与无窗判定留在实现侧）：
    *  'confirmed' 放行；
@@ -233,7 +233,9 @@ export interface ShellAssemblyCtx {
    *  同一实例与同一执行路径，语义不分叉）：只收 instance id；无实例/非 gateway/无
    *  已提交记录 → null。本地包源解析（app.isPackaged / pkgDir/repoRoot）与记录读取
    *  都在腿内，core 不碰 Electron paths。 */
-  syncGatewayChamberPluginsFor(id: string): Promise<{ uploaded: boolean; skipped: boolean; failed?: boolean; error?: string } | null>
+  syncGatewayChamberPluginsFor(
+    id: string,
+  ): Promise<{ uploaded: boolean; skipped: boolean; failed?: boolean; error?: string } | null>
   // —— I 组 7 注册体的装配依赖。open-in
   // 面——wiredCtx/openInCtx 的宿主能力全部来自既有面（hostFacts.platform
   // / settingsIO.current()（vscodeOpenInNewWindow 惰性读）/ transportManager
@@ -338,9 +340,7 @@ export interface ShellAssemblyCtx {
    *  在飞登记（事务槽/abort/workspace 写）与 executeMetadataRecovery 腿在装配侧；
    *  K 组 RECOVER_METADATA 注册体经本叶启动同一事务）。
    *  返回 null = 资格不符/已在飞（注册体原样返回当前 state）。 */
-  runUserMetadataRecovery(
-    expectedStatus: RecoverableMetadataStatus,
-  ): Promise<StartupResult | null> | null
+  runUserMetadataRecovery(expectedStatus: RecoverableMetadataStatus): Promise<StartupResult | null> | null
   /** APPLY_NOW 门输入构造叶（装配侧 readApplyNowGateInput——controlPlane
    *  connectionState / envOverrideActive / 事务槽等装配侧宿主读在叶内；
    *  evaluateApplyNowGate 纯门在 core 直接 import，同一输入形状（pending ??

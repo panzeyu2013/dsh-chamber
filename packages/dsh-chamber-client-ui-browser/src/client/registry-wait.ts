@@ -43,20 +43,24 @@ export const REGISTRY_GRACE_MS = 5000
  * @param ctx - the context to inject on (the entry's client context).
  * @param install - called with the context where the services are available.
  */
-export function waitForSidebarHost<Host extends RegistryWaitContext>(
-  ctx: Host,
-  install: (host: Host) => void,
-): void {
-  ctx.inject([...SIDEBAR_HOST_SERVICES], (host) => { install(host as Host) })
+export function waitForSidebarHost<Host extends RegistryWaitContext>(ctx: Host, install: (host: Host) => void): void {
+  ctx.inject([...SIDEBAR_HOST_SERVICES], host => {
+    install(host as Host)
+  })
   ctx.effect(() => {
     const timer = setTimeout(() => {
-      const missing = SIDEBAR_HOST_SERVICES.filter((name) => ctx.get(name) === undefined)
+      const missing = SIDEBAR_HOST_SERVICES.filter(name => ctx.get(name) === undefined)
       if (missing.length === 0) return
       console.warn(
-        '[chamber-browser] ' + missing.join(', ') + ' still absent after ' + String(REGISTRY_GRACE_MS)
-        + 'ms; the Browser tab stays absent unless the ui-sidebar-right row registers',
+        '[chamber-browser] ' +
+          missing.join(', ') +
+          ' still absent after ' +
+          String(REGISTRY_GRACE_MS) +
+          'ms; the Browser tab stays absent unless the ui-sidebar-right row registers',
       )
     }, REGISTRY_GRACE_MS)
-    return () => { clearTimeout(timer) }
+    return () => {
+      clearTimeout(timer)
+    }
   }, 'dsh-chamber: remote browser sidebar diagnostic')
 }

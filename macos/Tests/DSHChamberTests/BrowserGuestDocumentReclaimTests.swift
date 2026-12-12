@@ -13,6 +13,7 @@
 //     commit 时退役 current 会误退役新文档（其 acquire 随后全被拒）。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class BrowserGuestDocumentReclaimTests: XCTestCase {
@@ -20,35 +21,45 @@ final class BrowserGuestDocumentReclaimTests: XCTestCase {
 
     func testSameURLCommitStillReclaims() {
         // D4：同 URL 的重复 commit 必须同样返回 true（无条件回收）。
-        XCTAssertTrue(BrowserGuestDocumentReclaim.shouldReclaim(
-            committedURL: "http://127.0.0.1:17520/", controlPlaneOrigin: origin))
-        XCTAssertTrue(BrowserGuestDocumentReclaim.shouldReclaim(
-            committedURL: "http://127.0.0.1:17520/", controlPlaneOrigin: origin),
+        XCTAssertTrue(
+            BrowserGuestDocumentReclaim.shouldReclaim(
+                committedURL: "http://127.0.0.1:17520/", controlPlaneOrigin: origin))
+        XCTAssertTrue(
+            BrowserGuestDocumentReclaim.shouldReclaim(
+                committedURL: "http://127.0.0.1:17520/", controlPlaneOrigin: origin),
             "同一 URL 的第二次 commit 不得被跳过（旧 lastCommittedShellURL 守卫的回归）")
     }
 
     func testReclaimOnlyForTrustedShellDocument() {
-        XCTAssertFalse(BrowserGuestDocumentReclaim.shouldReclaim(committedURL: nil,
-                                                                 controlPlaneOrigin: origin))
-        XCTAssertFalse(BrowserGuestDocumentReclaim.shouldReclaim(committedURL: "",
-                                                                 controlPlaneOrigin: origin))
+        XCTAssertFalse(
+            BrowserGuestDocumentReclaim.shouldReclaim(
+                committedURL: nil,
+                controlPlaneOrigin: origin))
+        XCTAssertFalse(
+            BrowserGuestDocumentReclaim.shouldReclaim(
+                committedURL: "",
+                controlPlaneOrigin: origin))
         // 子路径/带 query 的文档不是可信壳文档（TrustGuard 语义），不得据此清 guest。
-        XCTAssertFalse(BrowserGuestDocumentReclaim.shouldReclaim(
-            committedURL: "http://127.0.0.1:17520/page?x=1", controlPlaneOrigin: origin))
-        XCTAssertFalse(BrowserGuestDocumentReclaim.shouldReclaim(
-            committedURL: "https://example.com/", controlPlaneOrigin: origin))
+        XCTAssertFalse(
+            BrowserGuestDocumentReclaim.shouldReclaim(
+                committedURL: "http://127.0.0.1:17520/page?x=1", controlPlaneOrigin: origin))
+        XCTAssertFalse(
+            BrowserGuestDocumentReclaim.shouldReclaim(
+                committedURL: "https://example.com/", controlPlaneOrigin: origin))
         // forward alias 文档不是控制面壳文档。
-        XCTAssertFalse(BrowserGuestDocumentReclaim.shouldReclaim(
-            committedURL: "http://127.0.0.2:17520/", controlPlaneOrigin: origin))
-        XCTAssertFalse(BrowserGuestDocumentReclaim.shouldReclaim(
-            committedURL: "http://127.0.0.1:17521/", controlPlaneOrigin: origin))
+        XCTAssertFalse(
+            BrowserGuestDocumentReclaim.shouldReclaim(
+                committedURL: "http://127.0.0.2:17520/", controlPlaneOrigin: origin))
+        XCTAssertFalse(
+            BrowserGuestDocumentReclaim.shouldReclaim(
+                committedURL: "http://127.0.0.1:17521/", controlPlaneOrigin: origin))
     }
 
     /// D4 排序核心回归：新文档的 pre-commit invoke 不得被 commit 误退役。
     func testPreCommitInvokeOfNewDocumentIsNotRetired() {
         var generation = BrowserGuestDocumentGeneration()
-        generation.noteInvoke(documentId: "doc-A")     // 旧文档
-        generation.noteNavigationStarted()             // 壳跨文档导航开始 → pending = A
+        generation.noteInvoke(documentId: "doc-A")  // 旧文档
+        generation.noteNavigationStarted()  // 壳跨文档导航开始 → pending = A
         XCTAssertEqual(generation.pendingRetireDocumentId, "doc-A")
         // 新文档 shim 的 documentStart invoke 抢在 didCommit 之前到达。
         generation.noteInvoke(documentId: "doc-B")
@@ -88,8 +99,8 @@ final class BrowserGuestDocumentReclaimTests: XCTestCase {
         generation.noteInvoke(documentId: "doc-A")
         generation.noteNavigationStarted()
         generation.noteInvoke(documentId: "doc-B")
-        _ = generation.noteCommitted()                 // 退役 A
-        generation.noteInvoke(documentId: "doc-A")     // 迟到 invoke 回到旧 generation
+        _ = generation.noteCommitted()  // 退役 A
+        generation.noteInvoke(documentId: "doc-A")  // 迟到 invoke 回到旧 generation
         XCTAssertFalse(generation.isAlive("doc-A"), "已退役 id 不得复活")
     }
 
@@ -97,7 +108,7 @@ final class BrowserGuestDocumentReclaimTests: XCTestCase {
     func testShellCrashRetiresCurrentAndClearsPending() {
         var generation = BrowserGuestDocumentGeneration()
         generation.noteInvoke(documentId: "doc-A")
-        generation.noteNavigationStarted()             // 崩溃时仍有未完成导航
+        generation.noteNavigationStarted()  // 崩溃时仍有未完成导航
         generation.noteInvoke(documentId: "doc-B")
         generation.resetAfterShellCrash()
         XCTAssertNil(generation.currentDocumentId)
@@ -111,13 +122,16 @@ final class BrowserGuestDocumentReclaimTests: XCTestCase {
     func testCommitKeepsGuestLifecycleBookkeepingInsideTheRegistry() throws {
         let macos = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: macos.appendingPathComponent("Sources/DSHChamber/MainWindowController.swift"),
-                                encoding: .utf8)
+        let source = try String(
+            contentsOf: macos.appendingPathComponent("Sources/DSHChamber/MainWindowController.swift"),
+            encoding: .utf8)
         let start = try XCTUnwrap(source.range(of: "didCommit navigation: WKNavigation!"))
-        let end = try XCTUnwrap(source.range(of: "didStartProvisionalNavigation", range: start.upperBound..<source.endIndex))
+        let end = try XCTUnwrap(
+            source.range(of: "didStartProvisionalNavigation", range: start.upperBound..<source.endIndex))
         let commit = source[start.upperBound..<end.lowerBound]
         XCTAssertTrue(commit.contains("let reclaim = browserDocuments.noteCommitted()"))
         XCTAssertTrue(commit.contains("browserGuests?.reclaim(reclaim)"))
-        XCTAssertFalse(commit.contains("browserLayer?.removeAll()"), "a visual-only clear would detach a new document's guest")
+        XCTAssertFalse(
+            commit.contains("browserLayer?.removeAll()"), "a visual-only clear would detach a new document's guest")
     }
 }

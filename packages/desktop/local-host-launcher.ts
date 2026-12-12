@@ -28,7 +28,8 @@ function sendFailure(error: unknown): Promise<void> {
 async function launch() {
   // Keep the installation's bin token in argv for the existing reaper identity proof.
   const [installedCli, flag, profile, ...rest] = process.argv.slice(2)
-  if (installedCli === undefined || flag !== '--profile' || profile !== 'web') throw new Error('invalid managed profile launch')
+  if (installedCli === undefined || flag !== '--profile' || profile !== 'web')
+    throw new Error('invalid managed profile launch')
   const patchFiles: string[] = []
   while (rest[0] === '--patch') {
     rest.shift()

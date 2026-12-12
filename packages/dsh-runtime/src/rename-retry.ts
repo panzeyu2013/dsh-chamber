@@ -24,7 +24,9 @@ export function isTransientWindowsRenameError(error: unknown): boolean {
 }
 
 function delay(ms: number): Promise<void> {
-  return new Promise(resolve => { setTimeout(resolve, ms) })
+  return new Promise(resolve => {
+    setTimeout(resolve, ms)
+  })
 }
 
 /** Injectable seams for both schedules: async callers use renameFn/sleep, the synchronous
@@ -42,11 +44,7 @@ export interface RenameRetryDeps {
  * Rename `from` → `to`. On win32 a transient failure is retried on the bounded schedule;
  * the final failure is the original error. Off win32 this is exactly `rename(from, to)`.
  */
-export async function renameWithWindowsRetry(
-  from: string,
-  to: string,
-  deps: RenameRetryDeps = {},
-): Promise<void> {
+export async function renameWithWindowsRetry(from: string, to: string, deps: RenameRetryDeps = {}): Promise<void> {
   const rename = deps.renameFn ?? renameFile
   const isWindows = deps.isWindows ?? process.platform === 'win32'
   if (!isWindows) {

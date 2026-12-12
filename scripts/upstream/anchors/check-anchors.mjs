@@ -56,7 +56,17 @@ export function collectTestSurfaceFiles(root = ROOT) {
   }
   return [...new Set(files)].sort()
 }
-const IGNORED_DIRECTORIES = new Set(['node_modules', 'vendor', 'dist', 'lib', 'release', '.git', '.build', '.dev-user-data', '.tmp'])
+const IGNORED_DIRECTORIES = new Set([
+  'node_modules',
+  'vendor',
+  'dist',
+  'lib',
+  'release',
+  '.git',
+  '.build',
+  '.dev-user-data',
+  '.tmp',
+])
 
 const USAGE = [
   '用法: node scripts/upstream/anchors/check-anchors.mjs [--report|--fix --file <path> [--apply]|--update-budget [--force]]',
@@ -68,7 +78,7 @@ const USAGE = [
 /** 递归收集某后缀文件（跳过 IGNORED_DIRECTORIES）。 */
 export function collectFiles(root, suffix) {
   const found = []
-  const walk = (dir) => {
+  const walk = dir => {
     if (!existsSync(dir)) return
     for (const name of readdirSync(dir)) {
       if (IGNORED_DIRECTORIES.has(name)) continue
@@ -110,21 +120,28 @@ export function parseAnchor(anchor) {
 /** 具名声明抽取（按语言；只做"存在性"判断，不做类型解析）。 */
 export function collectDeclarations(text, extension) {
   const names = new Set()
-  const add = (name) => names.add(name)
+  const add = name => names.add(name)
   if (['.ts', '.tsx', '.mts', '.cts', '.mjs', '.js', '.cjs'].includes(extension)) {
-    for (const match of text.matchAll(/export\s+(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][A-Za-z0-9_$]*)/gu)) add(match[1])
+    for (const match of text.matchAll(
+      /export\s+(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][A-Za-z0-9_$]*)/gu,
+    ))
+      add(match[1])
     for (const match of text.matchAll(/export\s+(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/gu)) add(match[1])
     for (const match of text.matchAll(/export\s+(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gu)) add(match[1])
     for (const match of text.matchAll(/export\s+(?:interface|type|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gu)) add(match[1])
     for (const match of text.matchAll(/export\s*\{([^}]*)\}/gu)) {
       for (const raw of match[1].split(',')) {
-        const name = raw.trim().split(/\s+as\s+/u).pop()
+        const name = raw
+          .trim()
+          .split(/\s+as\s+/u)
+          .pop()
         if (/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(name)) add(name)
       }
     }
   } else if (extension === '.swift') {
     for (const match of text.matchAll(/\bfunc\s+([A-Za-z_][A-Za-z0-9_]*)/gu)) add(match[1])
-    for (const match of text.matchAll(/\b(?:class|enum|struct|protocol|extension)\s+([A-Za-z_][A-Za-z0-9_]*)/gu)) add(match[1])
+    for (const match of text.matchAll(/\b(?:class|enum|struct|protocol|extension)\s+([A-Za-z_][A-Za-z0-9_]*)/gu))
+      add(match[1])
   } else if (extension === '.md') {
     for (const match of text.matchAll(/^#{1,6}\s+.*$/gmu)) {
       const heading = match[0]
@@ -174,9 +191,13 @@ export function classifyAnchors(text) {
     const matches = [...line.matchAll(LEGACY_ANCHOR_PATTERN)]
     if (matches.length === 0) continue
     const trimmed = line.trim()
-    const isComment = trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*') || trimmed.startsWith('#')
+    const isComment =
+      trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*') || trimmed.startsWith('#')
     for (const match of matches) {
-      if (isComment) { counts.comment += 1; continue }
+      if (isComment) {
+        counts.comment += 1
+        continue
+      }
       const before = line.slice(0, match.index)
       const quotes = (before.match(/["'`]/gu) ?? []).length
       if (quotes % 2 === 1) counts.string += 1
@@ -249,7 +270,9 @@ function main(argv) {
   const shapeFindings = validateRegistry(registry)
   if (shapeFindings.length > 0) {
     for (const finding of shapeFindings) console.error('✗ ' + finding)
-    console.error('\n✗ check-anchors: registry.json schema 校验失败——先跑 node scripts/upstream/registry/verify-registry.mjs')
+    console.error(
+      '\n✗ check-anchors: registry.json schema 校验失败——先跑 node scripts/upstream/registry/verify-registry.mjs',
+    )
     process.exitCode = 1
     return
   }
@@ -264,7 +287,9 @@ function main(argv) {
   if (argv.includes('--update-budget')) {
     const total = countLegacyAnchorsTotal()
     if (total > budget.legacyAnchors && !argv.includes('--force')) {
-      console.error('✗ 当前 ' + total + ' 高于预算 ' + budget.legacyAnchors + '（棘轮只降不升；确要上调用 --force 并说明理由）')
+      console.error(
+        '✗ 当前 ' + total + ' 高于预算 ' + budget.legacyAnchors + '（棘轮只降不升；确要上调用 --force 并说明理由）',
+      )
       process.exitCode = 1
       return
     }
@@ -287,9 +312,18 @@ function main(argv) {
   }
 
   let failed = false
-  for (const finding of anchorFindings) { console.error('✗ ' + finding); failed = true }
+  for (const finding of anchorFindings) {
+    console.error('✗ ' + finding)
+    failed = true
+  }
   if (budgetFinding) {
-    console.error('✗ 遗留行号锚 ' + total + ' 处 > 预算 ' + budget.legacyAnchors + ' 处（棘轮只降不升）。新锚点请写符号锚 path#symbol；')
+    console.error(
+      '✗ 遗留行号锚 ' +
+        total +
+        ' 处 > 预算 ' +
+        budget.legacyAnchors +
+        ' 处（棘轮只降不升）。新锚点请写符号锚 path#symbol；',
+    )
     console.error('  迁移后调低: node scripts/upstream/anchors/check-anchors.mjs --update-budget')
     failed = true
   }
@@ -298,7 +332,17 @@ function main(argv) {
     process.exitCode = 1
     return
   }
-  console.log('✓ check-anchors: 符号锚全部可解析（registry ' + registrySymbolCount(registry) + ' + docs ' + collectDocAnchors().length + ' 个）；遗留行号锚 ' + total + ' / 预算 ' + budget.legacyAnchors + '（棘轮只降不升）')
+  console.log(
+    '✓ check-anchors: 符号锚全部可解析（registry ' +
+      registrySymbolCount(registry) +
+      ' + docs ' +
+      collectDocAnchors().length +
+      ' 个）；遗留行号锚 ' +
+      total +
+      ' / 预算 ' +
+      budget.legacyAnchors +
+      '（棘轮只降不升）',
+  )
 }
 
 function registrySymbolCount(registry) {
@@ -311,7 +355,10 @@ export function checkRegistrySymbols(registry, root = ROOT) {
   for (const entry of registry.entries) {
     for (const anchor of entry.symbols ?? []) {
       const parsed = parseAnchor(anchor)
-      if (parsed === null) { findings.push('[' + entry.id + '] 锚点格式非法: ' + anchor); continue }
+      if (parsed === null) {
+        findings.push('[' + entry.id + '] 锚点格式非法: ' + anchor)
+        continue
+      }
       // 锚点路径先按 entry.ours 解析（与 classify 的键同一坐标系），再退回仓库根。
       const relativeToEntry = typeof entry.ours === 'string' ? join(root, entry.ours, parsed.file) : null
       const full = relativeToEntry !== null && existsSync(relativeToEntry) ? relativeToEntry : join(root, parsed.file)
@@ -321,9 +368,13 @@ export function checkRegistrySymbols(registry, root = ROOT) {
         findings.push('[' + entry.id + '] 锚点路径越出仓库根: ' + parsed.file)
         continue
       }
-      if (!existsSync(full)) { findings.push('[' + entry.id + '] 锚点文件不存在（相对 entry.ours 与仓库根都不存在）: ' + parsed.file); continue }
+      if (!existsSync(full)) {
+        findings.push('[' + entry.id + '] 锚点文件不存在（相对 entry.ours 与仓库根都不存在）: ' + parsed.file)
+        continue
+      }
       const result = resolveAnchorInText(readFileSync(full, 'utf8'), full.slice(full.lastIndexOf('.')), parsed)
-      if (result.status !== 'ok' && result.status !== 'ambiguous-symbol') findings.push('[' + entry.id + '] ' + anchor + ': ' + result.detail)
+      if (result.status !== 'ok' && result.status !== 'ambiguous-symbol')
+        findings.push('[' + entry.id + '] ' + anchor + ': ' + result.detail)
     }
   }
   return findings
@@ -342,7 +393,8 @@ export function collectDocAnchors(root = ROOT) {
   // 路径字符集含 "+"：Swift 约定把同一类型的功能拆进 `Type+Feature.swift`，
   // 少一个字符就会把锚点路径截成裸 basename（registry 侧的 SYMBOL_PATTERN 用
   // [^#]+，本就接受 "+"）。
-  const pattern = /[A-Za-z0-9_/.@+-]+\.(?:ts|tsx|mts|cts|mjs|js|swift|css|json|ya?ml)(?:#=literal:[^`\n]+|#[A-Za-z_$][A-Za-z0-9_$.]*)/gu
+  const pattern =
+    /[A-Za-z0-9_/.@+-]+\.(?:ts|tsx|mts|cts|mjs|js|swift|css|json|ya?ml)(?:#=literal:[^`\n]+|#[A-Za-z_$][A-Za-z0-9_$.]*)/gu
   const found = []
   for (const file of collectFiles(join(root, 'docs'), '.md')) {
     const text = readFileSync(file, 'utf8')
@@ -386,9 +438,14 @@ export function checkDocAnchors(root = ROOT) {
   const findings = []
   for (const { file, anchor, parsed } of collectDocAnchors(root)) {
     const where = '[' + relative(root, file) + ']'
-    if (parsed === null) { findings.push(where + ' 锚点格式非法: ' + anchor); continue }
+    if (parsed === null) {
+      findings.push(where + ' 锚点格式非法: ' + anchor)
+      continue
+    }
     if (parsed.symbol !== undefined && parsed.symbol.includes('.')) {
-      findings.push(where + ' ' + anchor + ': 点号符号锚不受支持（声明抽取只认具名顶层声明，改用 `#=literal:<唯一子串>`）')
+      findings.push(
+        where + ' ' + anchor + ': 点号符号锚不受支持（声明抽取只认具名顶层声明，改用 `#=literal:<唯一子串>`）',
+      )
       continue
     }
     const full = resolveDocAnchorFile(root, parsed.file)
@@ -409,15 +466,25 @@ function countLegacyAnchorsTotal() {
 }
 
 function report(registry, anchorFindings, total, budget) {
-  console.log('== 符号锚（registry ' + registrySymbolCount(registry) + ' 个 + docs 手写 ' + collectDocAnchors().length + ' 个）==')
-  console.log(anchorFindings.length === 0 ? '  ✓ 全部可解析' : anchorFindings.map((finding) => '  ✗ ' + finding).join('\n'))
+  console.log(
+    '== 符号锚（registry ' +
+      registrySymbolCount(registry) +
+      ' 个 + docs 手写 ' +
+      collectDocAnchors().length +
+      ' 个）==',
+  )
+  console.log(
+    anchorFindings.length === 0 ? '  ✓ 全部可解析' : anchorFindings.map(finding => '  ✗ ' + finding).join('\n'),
+  )
   console.log('\n== 遗留行号锚（docs/**/*.md）==')
   const perFile = collectFiles(LEGACY_SCAN_ROOT, '.md')
-    .map((file) => ({ file: relative(ROOT, file), count: countLegacyAnchors(readFileSync(file, 'utf8')) }))
-    .filter((row) => row.count > 0)
+    .map(file => ({ file: relative(ROOT, file), count: countLegacyAnchors(readFileSync(file, 'utf8')) }))
+    .filter(row => row.count > 0)
     .sort((left, right) => right.count - left.count)
   for (const row of perFile.slice(0, 15)) console.log('  ' + String(row.count).padStart(4) + '  ' + row.file)
-  console.log('  ---- 合计 ' + total + ' / 预算 ' + budget.legacyAnchors + (total > budget.legacyAnchors ? '  ✗ 超预算' : '  ✓'))
+  console.log(
+    '  ---- 合计 ' + total + ' / 预算 ' + budget.legacyAnchors + (total > budget.legacyAnchors ? '  ✗ 超预算' : '  ✓'),
+  )
   console.log('\n== 测试面锚点三分类（P3 盘点对象，不进预算）==')
   const testCounts = { comment: 0, string: 0, other: 0 }
   for (const file of collectTestSurfaceFiles()) {
@@ -447,33 +514,74 @@ export function runFix(files, apply, root = ROOT) {
       process.exitCode = 1
       continue
     }
-    if (!existsSync(full)) { console.error('✗ 文件不存在: ' + rel); process.exitCode = 1; continue }
-    if (!statSync(full).isFile()) { console.error('✗ --file 不是普通文件（目录或设备）: ' + rel); process.exitCode = 1; continue }
+    if (!existsSync(full)) {
+      console.error('✗ 文件不存在: ' + rel)
+      process.exitCode = 1
+      continue
+    }
+    if (!statSync(full).isFile()) {
+      console.error('✗ --file 不是普通文件（目录或设备）: ' + rel)
+      process.exitCode = 1
+      continue
+    }
     const text = readFileSync(full, 'utf8')
     const ranges = generatedRanges(text)
     const lines = text.split('\n')
     const next = lines.map((line, index) => {
       const lineStart = lines.slice(0, index).reduce((sum, current) => sum + current.length + 1, 0)
       if (ranges.some(([start, stop]) => lineStart >= start && lineStart < stop)) return line
-      return line.replace(/([A-Za-z0-9_/.@-]+\.(?:ts|tsx|mts|cts|mjs|js|swift|css|json|ya?ml|md)):(\d+)(?!\d)/gu, (token, file, lineNo) => {
-        const symbols = [...line.matchAll(/`([A-Za-z_$][A-Za-z0-9_$.:()\[\]-]*)`/gu)].map((match) => match[1])
-        const target = join(root, file)
-        if (!existsSync(target) || symbols.length === 0) { manual += 1; return token }
-        const targetText = readFileSync(target, 'utf8')
-        const extension = target.slice(target.lastIndexOf('.'))
-        const declarations = collectDeclarations(targetText, extension)
-        const candidates = symbols.filter((symbol) => declarations.has(symbol))
-        if (candidates.length !== 1) { manual += 1; return token }
-        const targetLine = declarationLine(targetText, extension, candidates[0])
-        if (targetLine <= 0 || String(targetLine) === lineNo) { manual += 1; return token }
-        proposals += 1
-        console.log('  ' + rel + ':' + (index + 1) + '  ' + file + ':' + lineNo + ' → :' + targetLine + '  （' + candidates[0] + '）')
-        return token.replace(file + ':' + lineNo, file + ':' + targetLine)
-      })
+      return line.replace(
+        /([A-Za-z0-9_/.@-]+\.(?:ts|tsx|mts|cts|mjs|js|swift|css|json|ya?ml|md)):(\d+)(?!\d)/gu,
+        (token, file, lineNo) => {
+          const symbols = [...line.matchAll(/`([A-Za-z_$][A-Za-z0-9_$.:()\[\]-]*)`/gu)].map(match => match[1])
+          const target = join(root, file)
+          if (!existsSync(target) || symbols.length === 0) {
+            manual += 1
+            return token
+          }
+          const targetText = readFileSync(target, 'utf8')
+          const extension = target.slice(target.lastIndexOf('.'))
+          const declarations = collectDeclarations(targetText, extension)
+          const candidates = symbols.filter(symbol => declarations.has(symbol))
+          if (candidates.length !== 1) {
+            manual += 1
+            return token
+          }
+          const targetLine = declarationLine(targetText, extension, candidates[0])
+          if (targetLine <= 0 || String(targetLine) === lineNo) {
+            manual += 1
+            return token
+          }
+          proposals += 1
+          console.log(
+            '  ' +
+              rel +
+              ':' +
+              (index + 1) +
+              '  ' +
+              file +
+              ':' +
+              lineNo +
+              ' → :' +
+              targetLine +
+              '  （' +
+              candidates[0] +
+              '）',
+          )
+          return token.replace(file + ':' + lineNo, file + ':' + targetLine)
+        },
+      )
     })
     if (apply && next.join('\n') !== text) writeFileSync(full, next.join('\n'))
   }
-  console.log((apply ? '已应用 ' : '拟改动 ') + proposals + ' 处；需人工判读 ' + manual + ' 处' + (apply ? '；请重跑受影响测试' : '（dry-run，加 --apply 写入）'))
+  console.log(
+    (apply ? '已应用 ' : '拟改动 ') +
+      proposals +
+      ' 处；需人工判读 ' +
+      manual +
+      ' 处' +
+      (apply ? '；请重跑受影响测试' : '（dry-run，加 --apply 写入）'),
+  )
 }
 
 /** 入口判定：共享 isCliEntry 的 realpath 双侧比较（符号链接绝对路径调用时也不静默 no-op）。 */

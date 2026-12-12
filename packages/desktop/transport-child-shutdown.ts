@@ -14,7 +14,9 @@ export function onTransportChildEnd(child: SpawnedProcess, release: () => void):
     release()
   }
   child.on('exit', finish)
-  child.on('error', () => { if (child.pid == null) finish() })
+  child.on('error', () => {
+    if (child.pid == null) finish()
+  })
 }
 
 /** Request termination once. Only actual exit or a spawn failure settles the wait. */

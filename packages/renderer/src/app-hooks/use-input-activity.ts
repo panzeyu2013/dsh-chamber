@@ -18,7 +18,9 @@ export function onPresentationInteractionReleased(view: Element, release: () => 
   const listeners = releasedByView.get(view) ?? new Set<() => void>()
   releasedByView.set(view, listeners)
   listeners.add(release)
-  return () => { listeners.delete(release) }
+  return () => {
+    listeners.delete(release)
+  }
 }
 
 export function useInputActivity(): void {
@@ -27,7 +29,11 @@ export function useInputActivity(): void {
       const target = event.target
       if (!(target instanceof Element)) return
       const composition = event.type.startsWith('composition')
-      const owner = composition ? target.closest('[data-composer-input]') : target.matches('input[type="file"]') ? target : null
+      const owner = composition
+        ? target.closest('[data-composer-input]')
+        : target.matches('input[type="file"]')
+          ? target
+          : null
       const view = owner?.closest(INSTANCE_SELECTOR)
       if (owner === null || view == null) return
       if (event.type === 'compositionstart' || event.type === 'click') {

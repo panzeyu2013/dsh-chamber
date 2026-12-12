@@ -109,9 +109,7 @@ const STARTUP_PLUGIN_REQUIRED_KEYS: Readonly<Record<string, readonly string[]>> 
 }
 
 /** The Office skill directory dsh-skill-office loads (alpha.2 SKILL_NAMES = ['office']). */
-const OFFICE_SKILL_NAMES = [
-  'office',
-] as const
+const OFFICE_SKILL_NAMES = ['office'] as const
 
 /** The upstream packages the active workspace must install. */
 const WORKSPACE_DEPENDENCIES_NAME = STARTUP_PLUGIN_ROWS.workspaceDependencies.name
@@ -192,10 +190,7 @@ function workspacePackageDir(anchor: string, packageName: string): string {
 
 /** The two package anchors of a workspace: installed node_modules then pnpm source. */
 function workspacePackageAnchors(workspacePath: string): [string, string] {
-  return [
-    join(workspacePath, 'node_modules'),
-    join(workspacePath, 'apps', 'cli', 'node_modules'),
-  ]
+  return [join(workspacePath, 'node_modules'), join(workspacePath, 'apps', 'cli', 'node_modules')]
 }
 
 /** True when the user profile patch already mounts this loader id or package name.
@@ -210,10 +205,14 @@ export function profileOwnsStartupRow(profilePatch: string | null, identity: Sta
 
 /** One diagnostic for a gate that failed on an EXISTING capability root (a partial or
  *  corrupt payload is a packaging defect worth a warning, not a silent skip). */
-function warnIncomplete(identity: StartupPluginIdentity, details: readonly string[], warn: (message: string) => void): void {
+function warnIncomplete(
+  identity: StartupPluginIdentity,
+  details: readonly string[],
+  warn: (message: string) => void,
+): void {
   warn(
-    `startup plugin row '${identity.id}' (${identity.name}): ${details.join('; ')}; `
-      + 'skipped — no upstream row is mounted',
+    `startup plugin row '${identity.id}' (${identity.name}): ${details.join('; ')}; ` +
+      'skipped — no upstream row is mounted',
   )
 }
 
@@ -243,8 +242,8 @@ function hasUsablePrimaryRuntime(primaryRuntimeDir: string): string[] {
   }
   if (metadata !== null && (metadata.platform !== process.platform || metadata.arch !== process.arch)) {
     missing.push(
-      `${runtimeJsonPath} targets ${String(metadata.platform)}/${String(metadata.arch)}, `
-        + `not ${process.platform}/${process.arch}`,
+      `${runtimeJsonPath} targets ${String(metadata.platform)}/${String(metadata.arch)}, ` +
+        `not ${process.platform}/${process.arch}`,
     )
   }
   const pythonPath = join(primaryRuntimeDir, 'dependencies', 'python', 'bin', 'python3')
@@ -262,8 +261,7 @@ function hasPythonSitePackages(libDir: string): boolean {
   } catch {
     return false
   }
-  return entries.some(entry =>
-    /^python\d+\.\d+$/u.test(entry) && isDirectory(join(libDir, entry, 'site-packages')))
+  return entries.some(entry => /^python\d+\.\d+$/u.test(entry) && isDirectory(join(libDir, entry, 'site-packages')))
 }
 
 /** The Office assets gate: the single `office` skill directory with its SKILL.md. */
@@ -297,7 +295,9 @@ function planWorkspaceDependenciesRow(
     return null
   }
   if (!isDirectory(primaryRuntimeDir)) {
-    log(`startup plugin row '${identity.id}' (${identity.name}): primary runtime payload not present at ${primaryRuntimeDir}; skipped`)
+    log(
+      `startup plugin row '${identity.id}' (${identity.name}): primary runtime payload not present at ${primaryRuntimeDir}; skipped`,
+    )
     return null
   }
   if (!isAbsolute(input.dshHome)) {
@@ -307,8 +307,8 @@ function planWorkspaceDependenciesRow(
   const missing = hasUsablePrimaryRuntime(primaryRuntimeDir)
   if (workspacePackageManifest(input.workspacePath, WORKSPACE_DEPENDENCIES_NAME) === null) {
     missing.push(
-      `the active workspace ${input.workspacePath} does not install ${WORKSPACE_DEPENDENCIES_NAME} `
-        + '(neither <workspace>/node_modules nor <workspace>/apps/cli/node_modules carries it)',
+      `the active workspace ${input.workspacePath} does not install ${WORKSPACE_DEPENDENCIES_NAME} ` +
+        '(neither <workspace>/node_modules nor <workspace>/apps/cli/node_modules carries it)',
     )
   }
   if (missing.length > 0) {
@@ -347,14 +347,16 @@ function planOfficeSkillsRow(
     return null
   }
   if (!isDirectory(officeSkillsDir)) {
-    log(`startup plugin row '${identity.id}' (${identity.name}): office skill assets not present at ${officeSkillsDir}; skipped`)
+    log(
+      `startup plugin row '${identity.id}' (${identity.name}): office skill assets not present at ${officeSkillsDir}; skipped`,
+    )
     return null
   }
   const missing = missingOfficeAssets(officeSkillsDir)
   if (workspacePackageManifest(input.workspacePath, SKILL_OFFICE_NAME) === null) {
     missing.push(
-      `the active workspace ${input.workspacePath} does not install ${SKILL_OFFICE_NAME} `
-        + '(neither <workspace>/node_modules nor <workspace>/apps/cli/node_modules carries it)',
+      `the active workspace ${input.workspacePath} does not install ${SKILL_OFFICE_NAME} ` +
+        '(neither <workspace>/node_modules nor <workspace>/apps/cli/node_modules carries it)',
     )
   }
   if (missing.length > 0) {
@@ -396,7 +398,9 @@ function startupPluginIdentity(id: string): StartupPluginIdentity {
   for (const identity of Object.values(STARTUP_PLUGIN_ROWS)) {
     if (identity.id === id) return identity
   }
-  const allowlist = Object.values(STARTUP_PLUGIN_ROWS).map(identity => identity.id).join(', ')
+  const allowlist = Object.values(STARTUP_PLUGIN_ROWS)
+    .map(identity => identity.id)
+    .join(', ')
   throw new Error(`startup plugin insert render: row id '${id}' is not on the allowlist (${allowlist})`)
 }
 

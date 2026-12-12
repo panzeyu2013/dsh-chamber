@@ -35,11 +35,22 @@ export class ReadyProbeRequests {
     return next
   }
 
-  proved(state: InstanceState, at: number): void { this.record(state).provedAt = at }
-  invalidateProof(state: InstanceState): void { delete this.record(state).provedAt }
+  proved(state: InstanceState, at: number): void {
+    this.record(state).provedAt = at
+  }
+  invalidateProof(state: InstanceState): void {
+    delete this.record(state).provedAt
+  }
 
-  request(id: string, state: InstanceState, reason: VerifyReason, quiet: number, pool: RecoveryAdmission,
-    verify: (reason: VerifyReason, publish: () => boolean) => Promise<void>, reuse: (at: number) => void): Promise<void> {
+  request(
+    id: string,
+    state: InstanceState,
+    reason: VerifyReason,
+    quiet: number,
+    pool: RecoveryAdmission,
+    verify: (reason: VerifyReason, publish: () => boolean) => Promise<void>,
+    reuse: (at: number) => void,
+  ): Promise<void> {
     const record = this.record(state)
     const flight = record.flight
     const now = Date.now()
@@ -64,20 +75,29 @@ export class ReadyProbeRequests {
       return flight.promise
     }
     const next: ProbeFlight = {
-      reason, started: false, follow: false, publish: strong(reason) || reason === 'foreground' || reason === 'user',
+      reason,
+      started: false,
+      follow: false,
+      publish: strong(reason) || reason === 'foreground' || reason === 'user',
       promise: Promise.resolve(),
     }
     record.flight = next
-    next.promise = pool.run(id, async () => {
-      if (record.epoch !== state.tunnelEpoch || state.phase !== 'ready') return
-      next.started = true
-      await verify(next.reason, () => next.publish)
-      if (next.follow && record.epoch === state.tunnelEpoch && state.phase === 'ready') {
-        await verify('resume', () => true)
-      }
-    }, reason === 'foreground' || reason === 'user').finally(() => {
-      if (record.flight === next) delete record.flight
-    })
+    next.promise = pool
+      .run(
+        id,
+        async () => {
+          if (record.epoch !== state.tunnelEpoch || state.phase !== 'ready') return
+          next.started = true
+          await verify(next.reason, () => next.publish)
+          if (next.follow && record.epoch === state.tunnelEpoch && state.phase === 'ready') {
+            await verify('resume', () => true)
+          }
+        },
+        reason === 'foreground' || reason === 'user',
+      )
+      .finally(() => {
+        if (record.flight === next) delete record.flight
+      })
     return next.promise
   }
 }

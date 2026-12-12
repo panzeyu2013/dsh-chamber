@@ -103,7 +103,10 @@ export interface StartupFailureDetailOptions {
 export function formatStartupFailureDetail(error: string, options: StartupFailureDetailOptions = {}): string {
   const limit = options.limit ?? 1200
   const truncatedLabel = options.truncatedLabel ?? '[已截断]'
-  const tail = error.split(/\r\n|[\n\r\u2028\u2029]/u).slice(-8).join('\n')
+  const tail = error
+    .split(/\r\n|[\n\r\u2028\u2029]/u)
+    .slice(-8)
+    .join('\n')
   const budget = Math.max(0, limit - truncatedLabel.length - 1)
   const shortened = tail.slice(-budget).replace(/^[\uDC00-\uDFFF]/u, '')
   return shortened === error ? error : `${truncatedLabel}\n${shortened}`

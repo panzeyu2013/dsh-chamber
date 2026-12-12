@@ -40,11 +40,7 @@ import {
   type RuntimeInstallProgress,
 } from '@dsh-chamber/dsh-runtime'
 import type { RuntimeDiskProjection } from '../runtime-disk-projection.ts'
-import {
-  applyNowNotRunningRefusal,
-  recoveryRetryRequiredRefusal,
-  refusalError,
-} from '../runtime-refusals.ts'
+import { applyNowNotRunningRefusal, recoveryRetryRequiredRefusal, refusalError } from '../runtime-refusals.ts'
 import { refuseOnEnvPinned, refuseRuntimeMutationOnWindows, readOverrideForDecision } from './guards.ts'
 import { sanitizeRouteError } from '../sanitize-route-error.ts'
 import { readRegistryOrigin } from './registry-source.ts'
@@ -131,7 +127,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     try {
       return {
         versions: listExplicitlyInstalledVersions(baseDir)
-          .filter((version) => !isProtectedVersion(baseDir, version, { ignoreExplicitInstall: true }))
+          .filter(version => !isProtectedVersion(baseDir, version, { ignoreExplicitInstall: true }))
           .sort((a, b) => compareRuntimeVersions(b, a) ?? 0),
         error: null,
       }
@@ -148,7 +144,11 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     // ride every response branch, including the registry-error branch.
     const removable = removableCleanupVersions()
     let active: string | null = null
-    try { active = facts.resolveWorkspace().version } catch { /* status projects the selection error */ }
+    try {
+      active = facts.resolveWorkspace().version
+    } catch {
+      /* status projects the selection error */
+    }
     try {
       const meta = await (fetchMetadata ?? fetchRegistryMetadata)(dshPackageName, {
         origin,
@@ -165,11 +165,9 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
         removableVersionsError: removable.error,
       }
     } catch (error) {
-      const versions = buildCachedVersionList(cachedVersions, active).map(entry => (
-        entry.version === active && !cachedVersions.includes(entry.version)
-          ? { ...entry, cached: false }
-          : entry
-      ))
+      const versions = buildCachedVersionList(cachedVersions, active).map(entry =>
+        entry.version === active && !cachedVersions.includes(entry.version) ? { ...entry, cached: false } : entry,
+      )
       return {
         registryOrigin: origin,
         versions,
@@ -207,9 +205,7 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
       invalidatedReason: null,
       lastInvalidatedAt: record.lastInvalidatedAt ?? invalidatedAt ?? new Date().toISOString(),
       lastInvalidatedReason: record.lastInvalidatedReason ?? invalidatedReason ?? 'shell-version-changed',
-      lastInvalidatedFromVersion: record.lastInvalidatedFromVersion
-        ?? record.resolvedVersion
-        ?? record.chosenVersion,
+      lastInvalidatedFromVersion: record.lastInvalidatedFromVersion ?? record.resolvedVersion ?? record.chosenVersion,
     }
   }
 
@@ -224,7 +220,9 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     const floorVerdict = runtimeMeetsCompatibilityFloor(version, compatibilityFloor)
     if (!floorVerdict.ok) {
       const error = Object.assign(
-        new Error(`${formatRuntimeFloorRefusal('runtime selection below the gateway compatibility floor', floorVerdict)}; select a version at or above the floor`),
+        new Error(
+          `${formatRuntimeFloorRefusal('runtime selection below the gateway compatibility floor', floorVerdict)}; select a version at or above the floor`,
+        ),
         { code: 'invalid_target' },
       )
       setOperationError(sanitizeRouteError(error.message))
@@ -282,14 +280,24 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
       // The disk limit gates NEW downloads only; cached selection/rollback stay available.
       const disk = await diskCacheProjection.projection(true)
       if (disk.error !== null || disk.usage === null) {
-        throw Object.assign(new Error(`cannot confirm gateway runtime disk usage; refusing a new install: ${disk.error ?? 'unknown accounting failure'}`), {
-          code: 'runtime_disk_unavailable',
-        })
+        throw Object.assign(
+          new Error(
+            `cannot confirm gateway runtime disk usage; refusing a new install: ${disk.error ?? 'unknown accounting failure'}`,
+          ),
+          {
+            code: 'runtime_disk_unavailable',
+          },
+        )
       }
       if (disk.usage.totalBytes >= diskLimitBytes) {
-        throw Object.assign(new Error(`gateway runtime logical disk usage reached the ${diskLimitBytes}-byte soft limit; remove an unused version before installing`), {
-          code: 'runtime_disk_limit',
-        })
+        throw Object.assign(
+          new Error(
+            `gateway runtime logical disk usage reached the ${diskLimitBytes}-byte soft limit; remove an unused version before installing`,
+          ),
+          {
+            code: 'runtime_disk_limit',
+          },
+        )
       }
       const origin = readRegistryOrigin(baseDir)
       const meta = await (fetchMetadata ?? fetchRegistryMetadata)(dshPackageName, {
@@ -302,7 +310,9 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
         resolution,
         pnpmEntry: pnpmEntry(),
         signal: writeFence.abortSignal,
-        onProgress: (progress) => { setInstallProgress(progress.stage === 'done' ? null : progress) },
+        onProgress: progress => {
+          setInstallProgress(progress.stage === 'done' ? null : progress)
+        },
         deps: {
           // Empty env: the installer applies its own scrub + HOME/XDG injection; secrets never reach pnpm.
           node: () => ({ file: process.execPath, args: [], env: {} }),
@@ -364,14 +374,17 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
       pending: null,
       swapAttempted: false,
     }
-    if (record.chosenVersion === null) throw Object.assign(new Error('no runtime version selected'), { code: 'no_selection' })
+    if (record.chosenVersion === null)
+      throw Object.assign(new Error('no runtime version selected'), { code: 'no_selection' })
     // An app-update-invalidated record must NOT be armed: writing pending would
     // return an honest-looking 200 for a switch that effectivePending ignores
     // forever (and reads as selection-corrupt). Re-select under the current
     // shell first — F4 does not trust a choice made by the previous shell.
     if (shouldInvalidate(record, shellVersion)) {
       throw Object.assign(
-        new Error('the stored runtime selection was invalidated by a gateway update; re-select the version before applying it'),
+        new Error(
+          'the stored runtime selection was invalidated by a gateway update; re-select the version before applying it',
+        ),
         { code: 'no_selection' },
       )
     }
@@ -426,9 +439,11 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     const current = facts.currentPointerVersion() ?? builtinVersion
     if (current === null || compareRuntimeVersions(version, current) !== -1) {
       throw Object.assign(
-        new Error(current === null
-          ? 'rollback requires an active installed runtime version to roll back from; use select+apply to switch'
-          : `rollback target is not older than the active runtime (v${current}); use select+apply to switch to a newer version`),
+        new Error(
+          current === null
+            ? 'rollback requires an active installed runtime version to roll back from; use select+apply to switch'
+            : `rollback target is not older than the active runtime (v${current}); use select+apply to switch to a newer version`,
+        ),
         { code: 'invalid_target' },
       )
     }
@@ -482,7 +497,9 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     refuseOnEnvPinned(envPath, 'version mutations')
     assertNoPending()
     if (getStartupBlockReason() !== null) {
-      throw Object.assign(new Error(`runtime recovery ${getStartupBlockReason()} is required before cleanup`), { code: 'runtime_recovery_required' })
+      throw Object.assign(new Error(`runtime recovery ${getStartupBlockReason()} is required before cleanup`), {
+        code: 'runtime_recovery_required',
+      })
     }
     const safe = isSafeVersion(version) ? version.trim() : ''
     if (safe === '' || !listExplicitlyInstalledVersions(baseDir).includes(safe)) {
@@ -491,7 +508,9 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     const result = cleanupExplicitRuntimeVersion(baseDir, safe)
     if (result.stillProtected) {
       throw Object.assign(
-        new Error(`dsh ${safe} is still protected (active/pending/known-good/recovery/failure evidence); cleanup refused`),
+        new Error(
+          `dsh ${safe} is still protected (active/pending/known-good/recovery/failure evidence); cleanup refused`,
+        ),
         { code: 'version_still_protected' },
       )
     }
@@ -509,7 +528,10 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     // cycle (the anchor is already authoritative); refuse instead of manufacturing downtime.
     const overrideState = readOverrideState(baseDir)
     if (overrideState.kind === 'missing') {
-      throw Object.assign(new Error('no override exists — the runtime is already on the builtin anchor; nothing to restore'), { code: 'runtime_no_override' })
+      throw Object.assign(
+        new Error('no override exists — the runtime is already on the builtin anchor; nothing to restore'),
+        { code: 'runtime_no_override' },
+      )
     }
     // Reset-builtin only applies to a HEALTHY or ordinary-pending selection.
     // In an interrupted apply / data restore, a corrupt override or an armed
@@ -519,19 +541,22 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     const durable = overrideState.kind === 'valid' ? overrideState.record : null
     const journalState = readActivationJournalState(baseDir)
     const pointerState = readCurrentPointerState(baseDir)
-    const recoveryReason = getStartupBlockReason() !== null
-      ? getStartupBlockReason()
-      : journalState.kind === 'corrupt'
-        ? 'journal-corrupt'
-        : pointerState.kind === 'corrupt' || pointerState.kind === 'unknown'
-          ? 'current-corrupt'
-          : overrideState.kind === 'corrupt' || overrideState.kind === 'unknown'
-            ? 'override-corrupt'
-            : durable !== null && (durable.swapAttempted === true || durable.lastOutcome === 'snapshot-failed')
-              ? durable.swapAttempted === true ? 'swap-attempted' : 'snapshot-failed'
-              : restoreMarkerAuthorityStatus(baseDir) !== 'missing'
-                ? 'restore-half'
-                : null
+    const recoveryReason =
+      getStartupBlockReason() !== null
+        ? getStartupBlockReason()
+        : journalState.kind === 'corrupt'
+          ? 'journal-corrupt'
+          : pointerState.kind === 'corrupt' || pointerState.kind === 'unknown'
+            ? 'current-corrupt'
+            : overrideState.kind === 'corrupt' || overrideState.kind === 'unknown'
+              ? 'override-corrupt'
+              : durable !== null && (durable.swapAttempted === true || durable.lastOutcome === 'snapshot-failed')
+                ? durable.swapAttempted === true
+                  ? 'swap-attempted'
+                  : 'snapshot-failed'
+                : restoreMarkerAuthorityStatus(baseDir) !== 'missing'
+                  ? 'restore-half'
+                  : null
     if (recoveryReason !== null) {
       // Same code/message as every other recovery gate (recoveryRetryRequiredRefusal).
       throw refusalError(recoveryRetryRequiredRefusal(recoveryReason))
@@ -573,10 +598,11 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     }
 
     if (result.applyOutcome?.status !== 'applied') {
-      const reason = result.applyOutcome?.error
-        ?? (result.applyOutcome?.status === 'rolled-back'
+      const reason =
+        result.applyOutcome?.error ??
+        (result.applyOutcome?.status === 'rolled-back'
           ? 'builtin activation failed; the previous runtime and data were restored'
-          : result.blockedReason ?? 'builtin activation did not commit')
+          : (result.blockedReason ?? 'builtin activation did not commit'))
       setOperationError(sanitizeRouteError(reason))
       throw Object.assign(new Error(reason), { code: 'runtime_activation_failed' })
     }
@@ -606,7 +632,9 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     // transaction cannot read it either, so proceeding would stop a healthy
     // managed dsh and leave it down. Recovery is the retry/restore surface.
     if (readActivationJournalState(baseDir).kind === 'corrupt') {
-      throw Object.assign(new Error('runtime activation journal is corrupt; apply-now refused (recovery required)'), { code: 'runtime_busy' })
+      throw Object.assign(new Error('runtime activation journal is corrupt; apply-now refused (recovery required)'), {
+        code: 'runtime_busy',
+      })
     }
     // Direct-call parity with the route's recovery gate: an in-memory startup
     // block refuses identically when the manager is called directly.
@@ -647,10 +675,14 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     const current = facts.currentPointerVersion() ?? builtinVersion
     if (target === current) {
       const journal = readActivationJournalState(baseDir)
-      if (journal.kind === 'missing'
-        || (journal.kind === 'valid'
-          && (journal.journal.phase === 'intent' || journal.journal.phase === 'applied-monitoring'))) {
-        throw Object.assign(new Error(`dsh v${target} is already the active runtime; apply-now has nothing to do`), { code: 'noop_target' })
+      if (
+        journal.kind === 'missing' ||
+        (journal.kind === 'valid' &&
+          (journal.journal.phase === 'intent' || journal.journal.phase === 'applied-monitoring'))
+      ) {
+        throw Object.assign(new Error(`dsh v${target} is already the active runtime; apply-now has nothing to do`), {
+          code: 'noop_target',
+        })
       }
     }
 
@@ -739,7 +771,11 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
         // The 202 job's failure must project into manager state — the settings
         // poll reads these fields. Hard blocks stay stopped and pollable.
         if (result.applyOutcome?.status !== 'applied') {
-          setOperationError(sanitizeRouteError(result.applyOutcome?.error ?? result.blockedReason ?? 'runtime apply-now did not commit'))
+          setOperationError(
+            sanitizeRouteError(
+              result.applyOutcome?.error ?? result.blockedReason ?? 'runtime apply-now did not commit',
+            ),
+          )
         } else {
           setOperationError(null)
         }
@@ -751,5 +787,6 @@ export function createRuntimeVersionActions(deps: RuntimeVersionActionsDeps): Ru
     })()
     writeFence.trackOperation(job)
     return { accepted: true }
-  }  return { listVersions, select, apply, applyNowPreflight, applyNow, rollback, cleanupVersion, restoreBuiltin }
+  }
+  return { listVersions, select, apply, applyNowPreflight, applyNow, rollback, cleanupVersion, restoreBuiltin }
 }

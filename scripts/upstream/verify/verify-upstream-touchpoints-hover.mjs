@@ -112,7 +112,7 @@ const TIMING_PAIRS = [
 ]
 
 /** Escape one literal for embedding in a RegExp. */
-const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 // ---------------------------------------------------------------------------
 // Code-only projection: comments removed, string/template literals neutralized
@@ -128,7 +128,10 @@ function skipQuoted(source, start) {
   const quote = source[start]
   let index = start + 1
   while (index < source.length) {
-    if (source[index] === '\\') { index += 2; continue }
+    if (source[index] === '\\') {
+      index += 2
+      continue
+    }
     if (source[index] === quote) return index + 1
     index += 1
   }
@@ -146,9 +149,15 @@ function skipTemplate(source, start) {
   let index = start + 1
   while (index < source.length) {
     const char = source[index]
-    if (char === '\\') { index += 2; continue }
+    if (char === '\\') {
+      index += 2
+      continue
+    }
     if (char === '`') return index + 1
-    if (char === '$' && source[index + 1] === '{') { index = skipTemplateExpression(source, index + 2); continue }
+    if (char === '$' && source[index + 1] === '{') {
+      index = skipTemplateExpression(source, index + 2)
+      continue
+    }
     index += 1
   }
   return index
@@ -177,9 +186,19 @@ function skipTemplateExpression(source, start) {
       index += 2
       continue
     }
-    if (char === '"' || char === "'") { index = skipQuoted(source, index); continue }
-    if (char === '`') { index = skipTemplate(source, index); continue }
-    if (char === '{') { depth += 1; index += 1; continue }
+    if (char === '"' || char === "'") {
+      index = skipQuoted(source, index)
+      continue
+    }
+    if (char === '`') {
+      index = skipTemplate(source, index)
+      continue
+    }
+    if (char === '{') {
+      depth += 1
+      index += 1
+      continue
+    }
     if (char === '}') {
       if (depth === 0) return index + 1
       depth -= 1
@@ -248,9 +267,16 @@ export function stripComments(source) {
       let closed = false
       while (index < source.length) {
         const inner = source[index]
-        if (inner === '\\') { index += 2; continue }
+        if (inner === '\\') {
+          index += 2
+          continue
+        }
         if (inner === '\n') break
-        if (inner === '/' && !inClass) { closed = true; index += 1; break }
+        if (inner === '/' && !inClass) {
+          closed = true
+          index += 1
+          break
+        }
         if (inner === '[') inClass = true
         else if (inner === ']') inClass = false
         index += 1
@@ -434,8 +460,14 @@ function splitTopLevel(text, operator) {
   let start = 0
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]
-    if (char === '(' || char === '[' || char === '{') { depth += 1; continue }
-    if (char === ')' || char === ']' || char === '}') { depth -= 1; continue }
+    if (char === '(' || char === '[' || char === '{') {
+      depth += 1
+      continue
+    }
+    if (char === ')' || char === ']' || char === '}') {
+      depth -= 1
+      continue
+    }
     if (depth === 0 && text.startsWith(operator, index)) {
       parts.push(text.slice(start, index))
       start = index + operator.length
@@ -464,12 +496,12 @@ function stripOuterParens(text) {
  * (`!open`, `openRef.current`, `open === true`): the gate auto-passes only the
  * proven shape, everything else forces adjudication.
  */
-const isCommittedOpenGuard = (text) => {
+const isCommittedOpenGuard = text => {
   const inner = stripOuterParens(text)
   if (inner === 'open') return true
   if (splitTopLevel(inner, '||').length > 1) return false
   const conjuncts = splitTopLevel(inner, '&&')
-  return conjuncts.length > 1 && conjuncts.some((conjunct) => stripOuterParens(conjunct) === 'open')
+  return conjuncts.length > 1 && conjuncts.some(conjunct => stripOuterParens(conjunct) === 'open')
 }
 
 /** Index of the last ternary `?` (ignoring `?.` and `??`), or -1. */
@@ -494,7 +526,10 @@ function statementRegion(body, at) {
   let depth = 0
   for (let index = at - 1; index >= 0; index -= 1) {
     const char = body[index]
-    if (char === ')' || char === ']' || char === '}') { depth += 1; continue }
+    if (char === ')' || char === ']' || char === '}') {
+      depth += 1
+      continue
+    }
     if (char === '(' || char === '[' || char === '{') {
       if (depth === 0) return { text: body.slice(index + 1, at), boundary: char, boundaryIndex: index }
       depth -= 1
@@ -510,7 +545,10 @@ function enclosingBrace(body, from) {
   let depth = 0
   for (let index = from; index >= 0; index -= 1) {
     const char = body[index]
-    if (char === ')' || char === ']' || char === '}') { depth += 1; continue }
+    if (char === ')' || char === ']' || char === '}') {
+      depth += 1
+      continue
+    }
     if (char === '(' || char === '[') {
       if (depth > 0) depth -= 1
       continue
@@ -538,16 +576,18 @@ function regionGuardsOpen(text) {
   if (lastIf !== null) {
     const open = lastIf.index + lastIf[0].lastIndexOf('(')
     const close = matchingParen(tail, open)
-    if (close !== -1 && /^[{(\s]*$/.test(tail.slice(close + 1))
-      && isCommittedOpenGuard(tail.slice(open + 1, close))) {
+    if (close !== -1 && /^[{(\s]*$/.test(tail.slice(close + 1)) && isCommittedOpenGuard(tail.slice(open + 1, close))) {
       return true
     }
   }
   const andAt = tail.lastIndexOf('&&')
   if (andAt !== -1 && /^[(\s]*$/.test(tail.slice(andAt + 2)) && isCommittedOpenGuard(tail.slice(0, andAt))) return true
   const questionAt = lastTernaryQuestion(tail)
-  if (questionAt !== -1 && /^[(\s]*$/.test(tail.slice(questionAt + 1))
-    && isCommittedOpenGuard(tail.slice(0, questionAt))) {
+  if (
+    questionAt !== -1 &&
+    /^[(\s]*$/.test(tail.slice(questionAt + 1)) &&
+    isCommittedOpenGuard(tail.slice(0, questionAt))
+  ) {
     return true
   }
   return false
@@ -614,7 +654,7 @@ function governedByCommittedOpen(body, at) {
 const OPEN_CALL = /^setPhase\s*\(\s*''\s*\)$/
 
 /** The member path of a `= null` cleanup, whitespace-normalized. */
-const cleanupWriteOf = (timerRef) => (timerRef === null ? null : `${timerRef}=null`)
+const cleanupWriteOf = timerRef => (timerRef === null ? null : `${timerRef}=null`)
 
 /**
  * Top-level statements of an arrow/function callback body (nesting-aware `;`
@@ -649,7 +689,7 @@ export function callbackStatements(callback) {
     }
   }
   statements.push(body.slice(start).trim())
-  return statements.filter((statement) => statement !== '')
+  return statements.filter(statement => statement !== '')
 }
 
 /**
@@ -678,8 +718,14 @@ function topLevelComma(text) {
   let depth = 0
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]
-    if (char === '(' || char === '[' || char === '{') { depth += 1; continue }
-    if (char === ')' || char === ']' || char === '}') { depth -= 1; continue }
+    if (char === '(' || char === '[' || char === '{') {
+      depth += 1
+      continue
+    }
+    if (char === ')' || char === ']' || char === '}') {
+      depth -= 1
+      continue
+    }
     if (char === ',' && depth === 0) return index
   }
   return -1
@@ -764,8 +810,9 @@ export function racyOpenPathShape(component) {
   if (drift.drift) {
     return {
       racy: false,
-      detail: `${drift.detail}——本门只能按形状判定，无法区分「上游已在 dwell 触发时复查指针在场`
-        + '（竞态确已修）」与「回调只是长了一句（竞态仍在）」，故不自动放行：请贴回调原文人工裁决',
+      detail:
+        `${drift.detail}——本门只能按形状判定，无法区分「上游已在 dwell 触发时复查指针在场` +
+        '（竞态确已修）」与「回调只是长了一句（竞态仍在）」，故不自动放行：请贴回调原文人工裁决',
     }
   }
   return {
@@ -789,21 +836,22 @@ export function racyGraceArmShape(body, armName) {
   if (armName === null) {
     return {
       racy: false,
-      detail: '找不到 usePointerGrace 的 arm 绑定（hook 已移除/改名），'
-        + '无法证明宽限关闭仍由该 arm 触发',
+      detail: '找不到 usePointerGrace 的 arm 绑定（hook 已移除/改名），' + '无法证明宽限关闭仍由该 arm 触发',
     }
   }
-  const occurrences = [...body.matchAll(new RegExp(`\\b${escapeRegExp(armName)}\\s*\\(`, 'g'))]
-    .map((match) => match.index)
+  const occurrences = [...body.matchAll(new RegExp(`\\b${escapeRegExp(armName)}\\s*\\(`, 'g'))].map(
+    match => match.index,
+  )
   if (occurrences.length === 0) {
     return { racy: false, detail: `onPointerLeave 不再调用宽限 arm ${armName}()` }
   }
-  const unguarded = occurrences.filter((at) => !governedByCommittedOpen(body, at))
+  const unguarded = occurrences.filter(at => !governedByCommittedOpen(body, at))
   if (unguarded.length > 0) {
     return {
       racy: false,
-      detail: `onPointerLeave 的 ${armName}() 共 ${occurrences.length} 处调用，其中 ${unguarded.length} 处不在`
-        + '「已提交的 open」条件内（无条件 arm / ref / 其他标志 / 只是附近的 open 表达式）',
+      detail:
+        `onPointerLeave 的 ${armName}() 共 ${occurrences.length} 处调用，其中 ${unguarded.length} 处不在` +
+        '「已提交的 open」条件内（无条件 arm / ref / 其他标志 / 只是附近的 open 表达式）',
     }
   }
   return { racy: true, detail: `onPointerLeave 的 ${occurrences.length} 处 ${armName}() 都在已提交的 open 条件内` }
@@ -883,17 +931,21 @@ export const PINNED_POST_COMMIT_DISMISSALS = [
  * @returns {{ recheck: boolean, detail: string }} verdict + human-readable detail.
  */
 export function postCommitDismissalRecheck(component, armName) {
-  const dismissalTokens = ["close(", "setPhase('')"]
+  const dismissalTokens = ['close(', "setPhase('')"]
   if (armName !== null) dismissalTokens.push(armName + '(')
   for (const callback of postCommitCallbacks(component)) {
-    if (!dismissalTokens.some((token) => callback.includes(token))) continue
+    if (!dismissalTokens.some(token => callback.includes(token))) continue
     if (PINNED_POST_COMMIT_DISMISSALS.includes(callback.replace(/\s+/g, ' ').trim())) continue
     const ref = REF_READ.exec(callback)
     return {
       recheck: true,
-      detail: 'post-commit 回调（' + excerpt(callback) + '）' + (ref === null
-        ? '执行了关闭/相位动作，且不是白名单化的 pinned 形状'
-        : '里读 ' + ref[0].replace(/\s+/g, '') + ' 的同时执行了关闭/相位动作，且不是白名单化的 pinned 形状'),
+      detail:
+        'post-commit 回调（' +
+        excerpt(callback) +
+        '）' +
+        (ref === null
+          ? '执行了关闭/相位动作，且不是白名单化的 pinned 形状'
+          : '里读 ' + ref[0].replace(/\s+/g, '') + ' 的同时执行了关闭/相位动作，且不是白名单化的 pinned 形状'),
     }
   }
   return { recheck: false, detail: '' }
@@ -915,8 +967,9 @@ export function postCommitDismissalRecheck(component, armName) {
 export function readNumericConstant(code, name) {
   // The value must be a plain decimal literal: a sign or a comparison must not
   // be read as the constant (`= -200` and `= 200n` are not the shape).
-  const matches = [...code.matchAll(new RegExp(`\\b${escapeRegExp(name)}\\s*=\\s*(-?)(\\d+)(?![\\w.])`, 'g'))]
-    .map((match) => (match[1] === '-' ? -Number.parseInt(match[2], 10) : Number.parseInt(match[2], 10)))
+  const matches = [...code.matchAll(new RegExp(`\\b${escapeRegExp(name)}\\s*=\\s*(-?)(\\d+)(?![\\w.])`, 'g'))].map(
+    match => (match[1] === '-' ? -Number.parseInt(match[2], 10) : Number.parseInt(match[2], 10)),
+  )
   const distinct = [...new Set(matches)]
   return { value: distinct.length === 1 ? distinct[0] : null, distinct, occurrences: matches.length }
 }
@@ -933,16 +986,19 @@ function excerpt(text, limit = 200) {
 
 /** Message for a source the gate could not read at all. */
 function unreadable(source, path) {
-  return `C15 读不到 ${source} ${path}（pin 树未物化/文件被删/改名）——本门必须在冻结 pin 上判定：`
-    + '先 ensure-harness-vendor（子模块物化）后重跑；若上游确实删除/改名了该文件，'
-    + '按 docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行重审移植并同步本门'
+  return (
+    `C15 读不到 ${source} ${path}（pin 树未物化/文件被删/改名）——本门必须在冻结 pin 上判定：` +
+    '先 ensure-harness-vendor（子模块物化）后重跑；若上游确实删除/改名了该文件，' +
+    '按 docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行重审移植并同步本门'
+  )
 }
 
 /** The shared adjudication tail of every shape-drift failure. */
-const RETIREMENT_TAIL = '上游可能已修掉「leave 落在 dwell→commit 窗口就残留」的竞态，移植的退役条件被触碰。'
-  + '请裁决：退役移植（RowHoverCard/hover-intent 回到 vendor HoverCard，并同步 '
-  + 'docs/design/client/06-sidebar-enhancements.md §7 的偏差条），'
-  + '或说明为何仍保留并更新本门与 docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行'
+const RETIREMENT_TAIL =
+  '上游可能已修掉「leave 落在 dwell→commit 窗口就残留」的竞态，移植的退役条件被触碰。' +
+  '请裁决：退役移植（RowHoverCard/hover-intent 回到 vendor HoverCard，并同步 ' +
+  'docs/design/client/06-sidebar-enhancements.md §7 的偏差条），' +
+  '或说明为何仍保留并更新本门与 docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行'
 
 /**
  * Decide C15 for one run.
@@ -971,28 +1027,28 @@ export function hoverPortVerdict({ upstreamHoverCard, upstreamPointerGrace, cham
     const component = componentBody(hoverCode, HOVER_CARD_COMPONENT)
     if (component === null) {
       failures.push(
-        `C15 上游 ${upstreamHoverCard.path} 里找不到 ${HOVER_CARD_COMPONENT} 组件体（结构漂移/改名）——`
-        + `无法在组件范围内证明竞态形状仍在，按漂移处理：${RETIREMENT_TAIL}`,
+        `C15 上游 ${upstreamHoverCard.path} 里找不到 ${HOVER_CARD_COMPONENT} 组件体（结构漂移/改名）——` +
+          `无法在组件范围内证明竞态形状仍在，按漂移处理：${RETIREMENT_TAIL}`,
       )
     } else {
       const handlers = jsxArrowHandlers(component.text, 'onPointerLeave')
       if (handlers.length === 0) {
         const rawComponent = componentBody(upstreamHoverCard.text, HOVER_CARD_COMPONENT)
         failures.push(
-          `C15 上游 ${upstreamHoverCard.path} 的 ${HOVER_CARD_COMPONENT} 组件内找不到 onPointerLeave 处理器`
-          + `（结构漂移）${rawComponent === null ? '' : `；组件现为：${excerpt(rawComponent.text)}`}——`
-          + `无法证明竞态形状仍在，按漂移处理：${RETIREMENT_TAIL}`,
+          `C15 上游 ${upstreamHoverCard.path} 的 ${HOVER_CARD_COMPONENT} 组件内找不到 onPointerLeave 处理器` +
+            `（结构漂移）${rawComponent === null ? '' : `；组件现为：${excerpt(rawComponent.text)}`}——` +
+            `无法证明竞态形状仍在，按漂移处理：${RETIREMENT_TAIL}`,
         )
       } else {
         // Every handler in the component, joined with a `;` so no guard can
         // span a boundary: the arm call must be guarded in ALL of them.
-        const joined = handlers.map((handler) => handler.body).join(';')
+        const joined = handlers.map(handler => handler.body).join(';')
         const shape = racyGraceArmShape(joined, pointerGraceArmName(component.text))
         if (!shape.racy) {
           const rawHandler = jsxArrowHandler(upstreamHoverCard.text ?? '', 'onPointerLeave')
           failures.push(
-            `C15 上游 HoverCard 的竞态关闭形状已变：${shape.detail}（${upstreamHoverCard.path}`
-            + `${rawHandler === null ? '' : `；onPointerLeave 现为：${excerpt(rawHandler.body)}`}）——${RETIREMENT_TAIL}`,
+            `C15 上游 HoverCard 的竞态关闭形状已变：${shape.detail}（${upstreamHoverCard.path}` +
+              `${rawHandler === null ? '' : `；onPointerLeave 现为：${excerpt(rawHandler.body)}`}）——${RETIREMENT_TAIL}`,
           )
         }
       }
@@ -1002,8 +1058,8 @@ export function hoverPortVerdict({ upstreamHoverCard, upstreamPointerGrace, cham
       const openShape = racyOpenPathShape(component.text)
       if (!openShape.racy) {
         failures.push(
-          `C15 上游 HoverCard 的竞态 OPEN 形状已变：${openShape.detail}（${upstreamHoverCard.path}）——`
-          + RETIREMENT_TAIL,
+          `C15 上游 HoverCard 的竞态 OPEN 形状已变：${openShape.detail}（${upstreamHoverCard.path}）——` +
+            RETIREMENT_TAIL,
         )
       }
       // ①c 第三类修复：post-commit（useEffect 等提交后）执行关闭/相位动作。fail-closed：
@@ -1013,11 +1069,15 @@ export function hoverPortVerdict({ upstreamHoverCard, upstreamPointerGrace, cham
       const postCommit = postCommitDismissalRecheck(component.text, pointerGraceArmName(component.text))
       if (postCommit.recheck) {
         failures.push(
-          'C15 上游 HoverCard 出现白名单外的 post-commit 关闭/相位回调：' + postCommit.detail + '（' + upstreamHoverCard.path + '）——'
-          + '任何提交后（useEffect/useLayoutEffect/useInsertionEffect）执行 close()/setPhase 关闭/宽限 arm 的回调'
-          + '都可能是「把指针在场事实放到 ref/模块作用域/helper 后复查」的竞态修复；被钉的 CLOSE/OPEN 两侧都能一字不改，'
-          + '本门对非白名单化 pinned 形状一律按漂移处理、无法区分修复与无关守卫，故不自动放行：请贴 effect 原文人工裁决。'
-          + RETIREMENT_TAIL,
+          'C15 上游 HoverCard 出现白名单外的 post-commit 关闭/相位回调：' +
+            postCommit.detail +
+            '（' +
+            upstreamHoverCard.path +
+            '）——' +
+            '任何提交后（useEffect/useLayoutEffect/useInsertionEffect）执行 close()/setPhase 关闭/宽限 arm 的回调' +
+            '都可能是「把指针在场事实放到 ref/模块作用域/helper 后复查」的竞态修复；被钉的 CLOSE/OPEN 两侧都能一字不改，' +
+            '本门对非白名单化 pinned 形状一律按漂移处理、无法区分修复与无关守卫，故不自动放行：请贴 effect 原文人工裁决。' +
+            RETIREMENT_TAIL,
         )
       }
     }
@@ -1029,47 +1089,49 @@ export function hoverPortVerdict({ upstreamHoverCard, upstreamPointerGrace, cham
     const upstreamSource = upstream[pair.upstream.source]
     const upstreamPath = upstreamSource.path
     const upstreamCode = upstreamSource === upstreamHoverCard ? hoverCode : graceCode
-    const upstreamRead = upstreamCode === null
-      ? { value: null, distinct: [], occurrences: 0 }
-      : readNumericConstant(upstreamCode, pair.upstream.name)
-    const chamberRead = chamberCode === null
-      ? { value: null, distinct: [], occurrences: 0 }
-      : readNumericConstant(chamberCode, pair.chamber.name)
+    const upstreamRead =
+      upstreamCode === null
+        ? { value: null, distinct: [], occurrences: 0 }
+        : readNumericConstant(upstreamCode, pair.upstream.name)
+    const chamberRead =
+      chamberCode === null
+        ? { value: null, distinct: [], occurrences: 0 }
+        : readNumericConstant(chamberCode, pair.chamber.name)
     const upstreamValue = upstreamRead.value
     const chamberValue = chamberRead.value
     if (upstreamRead.distinct.length === 0) {
       failures.push(
-        `C15 解析不到上游 ${upstreamPath} 的 ${pair.upstream.name} = <数字>（${pair.meaning}）——`
-        + '形状漂移/改名：不能证明锁步即按漂移处理，核对两侧实现后更新本门与 '
-        + 'docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行，或退役移植',
+        `C15 解析不到上游 ${upstreamPath} 的 ${pair.upstream.name} = <数字>（${pair.meaning}）——` +
+          '形状漂移/改名：不能证明锁步即按漂移处理，核对两侧实现后更新本门与 ' +
+          'docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行，或退役移植',
       )
     } else if (upstreamRead.distinct.length > 1) {
       failures.push(
-        `C15 上游 ${upstreamPath} 的 ${pair.upstream.name} 有多个不同赋值（${upstreamRead.distinct.join(' / ')}）——`
-        + '不能判定锁步（诱饵/重复赋值），按漂移处理：核对哪一处是生效值后更新本门与 '
-        + 'docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行，或退役移植',
+        `C15 上游 ${upstreamPath} 的 ${pair.upstream.name} 有多个不同赋值（${upstreamRead.distinct.join(' / ')}）——` +
+          '不能判定锁步（诱饵/重复赋值），按漂移处理：核对哪一处是生效值后更新本门与 ' +
+          'docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行，或退役移植',
       )
     }
     if (chamberRead.distinct.length === 0 && chamberHoverIntent.text !== null) {
       failures.push(
-        `C15 解析不到 chamber ${chamberHoverIntent.path} 的 ${pair.chamber.name} = <数字>（${pair.meaning}）——`
-        + '移植的常数面改名/删除：若已退役移植，请同步移除本门与 '
-        + 'docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行；否则恢复该导出',
+        `C15 解析不到 chamber ${chamberHoverIntent.path} 的 ${pair.chamber.name} = <数字>（${pair.meaning}）——` +
+          '移植的常数面改名/删除：若已退役移植，请同步移除本门与 ' +
+          'docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行；否则恢复该导出',
       )
     } else if (chamberRead.distinct.length > 1) {
       failures.push(
-        `C15 chamber ${chamberHoverIntent.path} 的 ${pair.chamber.name} 有多个不同赋值`
-        + `（${chamberRead.distinct.join(' / ')}）——生效值不唯一，不能判定锁步：`
-        + '只保留一个默认导出，或同步更新本门与 docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行',
+        `C15 chamber ${chamberHoverIntent.path} 的 ${pair.chamber.name} 有多个不同赋值` +
+          `（${chamberRead.distinct.join(' / ')}）——生效值不唯一，不能判定锁步：` +
+          '只保留一个默认导出，或同步更新本门与 docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行',
       )
     }
     if (upstreamValue !== null && chamberValue !== null && upstreamValue !== chamberValue) {
       failures.push(
-        `C15 悬停时间常数失步（${pair.meaning}）：上游 ${upstreamPath} 的 ${pair.upstream.name} = ${upstreamValue}`
-        + ` != chamber ${chamberHoverIntent.path} 的 ${pair.chamber.name} = ${chamberValue}`
-        + '——移植的前提是行为等价，两侧必须逐值一致：'
-        + `要么把 chamber 的 ${pair.chamber.name} 对齐到上游的 ${upstreamValue}（再评估移植是否仍等价），`
-        + '要么退役移植（改回 vendor HoverCard）并同步 docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行',
+        `C15 悬停时间常数失步（${pair.meaning}）：上游 ${upstreamPath} 的 ${pair.upstream.name} = ${upstreamValue}` +
+          ` != chamber ${chamberHoverIntent.path} 的 ${pair.chamber.name} = ${chamberValue}` +
+          '——移植的前提是行为等价，两侧必须逐值一致：' +
+          `要么把 chamber 的 ${pair.chamber.name} 对齐到上游的 ${upstreamValue}（再评估移植是否仍等价），` +
+          '要么退役移植（改回 vendor HoverCard）并同步 docs/checklists/upgrade/upstream-touchpoints.md §4 的登记行',
       )
     }
     values[pair.chamber.name] = { upstreamValue, chamberValue }
@@ -1081,11 +1143,12 @@ export function hoverPortVerdict({ upstreamHoverCard, upstreamPointerGrace, cham
   return {
     ok: true,
     failures: [],
-    summary: "✓ C15 hover 移植保鲜: 上游竞态两侧形状仍在（OPEN: openDelayMs dwell 回调只 setPhase('open')"
-      + "（至多把该 timer ref 清成 null）、不复查指针在场；"
-      + 'CLOSE: onPointerLeave 的 arm 只在直接/合取含已提交 open 的守卫内、不接受 || 析取；'
-      + 'post-commit: 组件体内无白名单外的关闭/相位回调）'
-      + `；常数锁步 grace=${grace.upstreamValue}ms dwell=${dwell.upstreamValue}ms`
-      + `（${upstreamHoverCard.path} / ${upstreamPointerGrace.path} ↔ ${chamberHoverIntent.path}）`,
+    summary:
+      "✓ C15 hover 移植保鲜: 上游竞态两侧形状仍在（OPEN: openDelayMs dwell 回调只 setPhase('open')" +
+      '（至多把该 timer ref 清成 null）、不复查指针在场；' +
+      'CLOSE: onPointerLeave 的 arm 只在直接/合取含已提交 open 的守卫内、不接受 || 析取；' +
+      'post-commit: 组件体内无白名单外的关闭/相位回调）' +
+      `；常数锁步 grace=${grace.upstreamValue}ms dwell=${dwell.upstreamValue}ms` +
+      `（${upstreamHoverCard.path} / ${upstreamPointerGrace.path} ↔ ${chamberHoverIntent.path}）`,
   }
 }

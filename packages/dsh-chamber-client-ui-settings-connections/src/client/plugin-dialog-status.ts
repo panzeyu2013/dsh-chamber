@@ -18,9 +18,12 @@ export type InstalledCategory = 'bundle' | 'client' | 'plain'
 /** A row's category badge: bundle / client / plain. */
 export function categoryLabel(category: InstalledCategory): SettingsConnectionsKey {
   switch (category) {
-    case 'bundle': return 'pluginsCatBundle'
-    case 'client': return 'pluginsCatClient'
-    default: return 'pluginsCatPlain'
+    case 'bundle':
+      return 'pluginsCatBundle'
+    case 'client':
+      return 'pluginsCatClient'
+    default:
+      return 'pluginsCatPlain'
   }
 }
 
@@ -29,12 +32,18 @@ export function categoryLabel(category: InstalledCategory): SettingsConnectionsK
  *  backend could not classify (the row renders without a badge, still fully visible). */
 export function roleLabel(role: PluginRowRoleShape): SettingsConnectionsKey | null {
   switch (role) {
-    case 'composition': return 'pluginsRoleComposition'
-    case 'seed': return 'pluginsRoleSeed'
-    case 'layer': return 'pluginsRoleLayer'
-    case 'third-party': return 'pluginsRoleThirdParty'
-    case 'materialized': return 'pluginsRoleMaterialized'
-    default: return null
+    case 'composition':
+      return 'pluginsRoleComposition'
+    case 'seed':
+      return 'pluginsRoleSeed'
+    case 'layer':
+      return 'pluginsRoleLayer'
+    case 'third-party':
+      return 'pluginsRoleThirdParty'
+    case 'materialized':
+      return 'pluginsRoleMaterialized'
+    default:
+      return null
   }
 }
 
@@ -42,9 +51,12 @@ export function roleLabel(role: PluginRowRoleShape): SettingsConnectionsKey | nu
  *  filled bundle tone, the chamber seed the warn-tint client tone, everything else the muted plain pill. */
 export function roleBadgeClass(role: PluginRowRoleShape): string {
   switch (role) {
-    case 'composition': return css.pluginKindBundle
-    case 'seed': return css.pluginKindClient
-    default: return css.pluginKindPlain
+    case 'composition':
+      return css.pluginKindBundle
+    case 'seed':
+      return css.pluginKindClient
+    default:
+      return css.pluginKindPlain
   }
 }
 
@@ -52,10 +64,14 @@ export function roleBadgeClass(role: PluginRowRoleShape): string {
  *  danger = filled error, muted = plain pill). */
 export function chamberBadgeClass(tone: ChamberBadgeTone): string {
   switch (tone) {
-    case 'ok': return clsx(css.badge, css.badgeOk)
-    case 'warn': return clsx(css.badge, css.badgeWarn)
-    case 'danger': return clsx(css.badge, css.badgeBad)
-    default: return css.badge
+    case 'ok':
+      return clsx(css.badge, css.badgeOk)
+    case 'warn':
+      return clsx(css.badge, css.badgeWarn)
+    case 'danger':
+      return clsx(css.badge, css.badgeBad)
+    default:
+      return css.badge
   }
 }
 

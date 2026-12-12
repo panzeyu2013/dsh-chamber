@@ -5,10 +5,9 @@
  */
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const FIXTURE_URL = pathToFileURL(fileURLToPath(new URL(
-  '../../../packages/dsh-client-web/test/fixtures/boot-runtime.mjs',
-  import.meta.url,
-))).href
+const FIXTURE_URL = pathToFileURL(
+  fileURLToPath(new URL('../../../packages/dsh-client-web/test/fixtures/boot-runtime.mjs', import.meta.url)),
+).href
 
 const FIXTURE_SPECIFIERS = new Set([
   '@deepseek-ai/cordis',

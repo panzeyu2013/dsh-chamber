@@ -99,13 +99,18 @@ export function upperTierStallEvidence(input: {
  * is still a stall, so it does not clear the shape. Kept here so the streak and the
  * evidence agree; the parity test pins it against `classifyDeliverySymptoms`.
  */
-export function openStallSymptomActive(open: {
-  readonly state: 'cold' | 'loading' | 'open' | 'error' | 'missing'
-  readonly openInFlight?: boolean | undefined
-  readonly resyncInFlight?: boolean | undefined
-  readonly resyncAvailable: boolean
-  readonly healRoute?: boolean | undefined
-} | undefined | null): boolean {
+export function openStallSymptomActive(
+  open:
+    | {
+        readonly state: 'cold' | 'loading' | 'open' | 'error' | 'missing'
+        readonly openInFlight?: boolean | undefined
+        readonly resyncInFlight?: boolean | undefined
+        readonly resyncAvailable: boolean
+        readonly healRoute?: boolean | undefined
+      }
+    | undefined
+    | null,
+): boolean {
   if (open === undefined || open === null) return false
   // Single-sourced with the ladder's own classifier: a new upstream condition can
   // never make the streak and the evidence disagree.

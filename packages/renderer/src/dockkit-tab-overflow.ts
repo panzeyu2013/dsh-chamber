@@ -41,10 +41,12 @@ export function observeDockkitTabOverflow(root: HTMLElement): () => void {
   }
 
   const mutation = new MutationObserver(records => {
-    const changed = records.some(record =>
-      strips.has(record.target as HTMLElement)
-      || Array.from(record.addedNodes).some(containsTabStrip)
-      || Array.from(record.removedNodes).some(containsTabStrip))
+    const changed = records.some(
+      record =>
+        strips.has(record.target as HTMLElement) ||
+        Array.from(record.addedNodes).some(containsTabStrip) ||
+        Array.from(record.removedNodes).some(containsTabStrip),
+    )
     if (changed) observeBoxes()
   })
 

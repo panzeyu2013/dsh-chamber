@@ -51,9 +51,13 @@ export function gatewaySessionOriginForUrl(
     return null
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-  if (parsed.username !== '' || parsed.password !== ''
-    || (parsed.pathname !== '/' && parsed.pathname !== '')
-    || parsed.search !== '' || parsed.hash !== '') {
+  if (
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    (parsed.pathname !== '/' && parsed.pathname !== '') ||
+    parsed.search !== '' ||
+    parsed.hash !== ''
+  ) {
     return null
   }
   if (scope === undefined) return null
@@ -116,12 +120,14 @@ export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): Ga
   const admission = deps.admission ?? new RecoveryAdmission(4)
   const active = new Map<string, AbortController>()
   const now = deps.now ?? (() => Date.now())
-  const schedule = deps.schedule ?? ((fn: () => void, ms: number) => {
-    const timer = setTimeout(fn, ms)
-    // Never hold the app open for a refresh (quit / disconnect disarm).
-    timer.unref?.()
-    return timer
-  })
+  const schedule =
+    deps.schedule ??
+    ((fn: () => void, ms: number) => {
+      const timer = setTimeout(fn, ms)
+      // Never hold the app open for a refresh (quit / disconnect disarm).
+      timer.unref?.()
+      return timer
+    })
   const cancel = deps.cancel ?? ((timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>))
   const timers = new Map<string, { handle: unknown; epoch: number }>()
   /** Per-id connection generation: arm AND disarm advance it, so an old in-flight login cannot
@@ -152,7 +158,9 @@ export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): Ga
   function scheduleRefresh(id: string, epoch: number, delayMs: number): void {
     if (!epochIsCurrent(id, epoch)) return
     const handle = schedule(() => {
-      void admission.run(id, () => refresh(id, epoch), false, 'renewal').catch(() => deps.warn('gateway session renewal failed'))
+      void admission
+        .run(id, () => refresh(id, epoch), false, 'renewal')
+        .catch(() => deps.warn('gateway session renewal failed'))
     }, delayMs)
     // A custom scheduler may synchronously trigger a generation change.
     if (!epochIsCurrent(id, epoch)) {
@@ -171,20 +179,26 @@ export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): Ga
     const password = deps.passwordFor(id)
     if (target === null || password === null) return
     const token = deps.tokenFor(id)
-    const isCurrent = () => epochIsCurrent(id, epoch)
-      && deps.targetFor(id)?.recordGen === target.recordGen
-      && deps.passwordFor(id) === password
-      && deps.tokenFor(id) === token
+    const isCurrent = () =>
+      epochIsCurrent(id, epoch) &&
+      deps.targetFor(id)?.recordGen === target.recordGen &&
+      deps.passwordFor(id) === password &&
+      deps.tokenFor(id) === token
     const abort = new AbortController()
     active.set(id, abort)
     let login: GatewaySessionResult
     try {
-      login = await deps.sessionManager.renewSession(target.origin, password, cookie =>
-        isCurrent() && deps.register(id, target, cookie), abort.signal,
+      login = await deps.sessionManager.renewSession(
+        target.origin,
+        password,
+        cookie => isCurrent() && deps.register(id, target, cookie),
+        abort.signal,
       )
     } catch {
       login = { ok: false, code: 'other', error: 'gateway session renewal did not complete' }
-    } finally { if (active.get(id) === abort) active.delete(id) }
+    } finally {
+      if (active.get(id) === abort) active.delete(id)
+    }
     if (login.ok) {
       // The accepted Cookie may have advanced the registration's recordGen.
       if (epochIsCurrent(id, epoch)) arm(id)
@@ -198,7 +212,9 @@ export function createGatewaySessionRefresh(deps: GatewaySessionRefreshDeps): Ga
       return
     }
     if (!isCurrent()) return
-    deps.warn(`gateway session refresh failed for ${id} (${login.error}) and the cached session has expired — reconnecting once to re-authenticate`)
+    deps.warn(
+      `gateway session refresh failed for ${id} (${login.error}) and the cached session has expired — reconnecting once to re-authenticate`,
+    )
     if (isCurrent()) deps.reconnect(id)
   }
 

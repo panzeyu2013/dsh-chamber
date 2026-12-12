@@ -23,7 +23,8 @@ import { bootTransportOf } from '../shell.ts'
 import { sourceIdForInstance } from '../transport-source.ts'
 import { migrateLegacySourceSelection } from '../source-selection-storage.ts'
 import {
-  healthProbeUnavailableDiagnostic, rosterIncompleteDiagnostic,
+  healthProbeUnavailableDiagnostic,
+  rosterIncompleteDiagnostic,
   type HealthProbeUnavailableKind,
 } from './use-bridge-subscriptions.ts'
 
@@ -117,20 +118,33 @@ export interface RosterCommitInputs {
 /** 一次 roster 刷新的稳定入口（依赖列表保持旧 refreshRemotes 语义）。 */
 export function useRosterCommit(inputs: RosterCommitInputs): () => Promise<boolean> {
   const {
-    remotesStore, rosterGate, remoteRosterRefreshSeqRef, liveServerIdsRef,
-    sourceLifecyclesRef, sourceLedgerStoreRef, refreshRemoteStatus, retireSources, remountShell,
-    setRegistryDegraded, registryDegradedWarnedRef, setRosterIncomplete,
-    rosterIncompleteWarnedRef, healthUnavailableWarnedRef,
+    remotesStore,
+    rosterGate,
+    remoteRosterRefreshSeqRef,
+    liveServerIdsRef,
+    sourceLifecyclesRef,
+    sourceLedgerStoreRef,
+    refreshRemoteStatus,
+    retireSources,
+    remountShell,
+    setRegistryDegraded,
+    registryDegradedWarnedRef,
+    setRosterIncomplete,
+    rosterIncompleteWarnedRef,
+    healthUnavailableWarnedRef,
   } = inputs
 
   /** F16/A4 健康探针不可用的 warn-once（按诊断文案去重）：缺失/抛错都不是「健康」，
    *  refreshRemotes 保持 fail-closed（不安装 roster、不置结算位）。 */
-  const warnHealthProbeUnavailable = useCallback((kind: HealthProbeUnavailableKind): void => {
-    const diagnostic = healthProbeUnavailableDiagnostic(kind)
-    if (healthUnavailableWarnedRef.current === diagnostic) return
-    healthUnavailableWarnedRef.current = diagnostic
-    console.warn(`[renderer] ${diagnostic}; the remote roster is NOT installed or settled (fail-closed)`)
-  }, [healthUnavailableWarnedRef])
+  const warnHealthProbeUnavailable = useCallback(
+    (kind: HealthProbeUnavailableKind): void => {
+      const diagnostic = healthProbeUnavailableDiagnostic(kind)
+      if (healthUnavailableWarnedRef.current === diagnostic) return
+      healthUnavailableWarnedRef.current = diagnostic
+      console.warn(`[renderer] ${diagnostic}; the remote roster is NOT installed or settled (fail-closed)`)
+    },
+    [healthUnavailableWarnedRef],
+  )
 
   const refreshRemotes = useCallback(async (): Promise<boolean> => {
     const ssh = window.dshChamber?.desktopSsh
@@ -150,15 +164,16 @@ export function useRosterCommit(inputs: RosterCommitInputs): () => Promise<boole
       warnHealthProbeUnavailable('missing-method')
       return false
     }
-    let health: Awaited<ReturnType<NonNullable<DesktopSshSurface['rosterSnapshot']>>>
+    const finishRead = remotesStore.beginRosterRead()
     try {
-      health = ssh.rosterSnapshot ? await ssh.rosterSnapshot() : await ssh.instances_health()
-    } catch {
-      warnHealthProbeUnavailable('invoke-failed')
-      return false
-    }
-    if (remoteRosterRefreshSeqRef.current !== seq) return false
-    try {
+      let health: Awaited<ReturnType<NonNullable<DesktopSshSurface['rosterSnapshot']>>>
+      try {
+        health = ssh.rosterSnapshot ? await ssh.rosterSnapshot() : await ssh.instances_health()
+      } catch {
+        warnHealthProbeUnavailable('invoke-failed')
+        return false
+      }
+      if (remoteRosterRefreshSeqRef.current !== seq) return false
       // 注册表健康位先于 roster 读取（F13）：加载降级时空 roster 不是权威——不安装、不结算
       // （保持「有桥但未结算」，剪枝门恒关），warn 一次；健康恢复后走原有结算路径。
       if (health.degraded === true) {
@@ -188,7 +203,7 @@ export function useRosterCommit(inputs: RosterCommitInputs): () => Promise<boole
       }
       setRosterIncomplete(incomplete)
       const snapshot = health.snapshot?.version === 1 ? health.snapshot : undefined
-      const instances = snapshot?.instances ?? await ssh.instances_get()
+      const instances = snapshot?.instances ?? (await ssh.instances_get())
       if (remoteRosterRefreshSeqRef.current !== seq) return false
       const lifecycle = sourceLifecyclesRef.current!
       const plan = planRosterCommit({
@@ -209,19 +224,46 @@ export function useRosterCommit(inputs: RosterCommitInputs): () => Promise<boole
         reincarnateSource: (sourceId, fingerprint) => {
           sourceLedgerStoreRef.current = reincarnate(sourceLedgerStoreRef.current, { sourceId, fingerprint })
         },
-        installInstances: rows => { remotesStore.setInstances(rows, snapshot?.status) },
-        settleRoster: () => { rosterGate.settle() },
-        setLive: sourceIds => { liveServerIdsRef.current = sourceIds },
+        installInstances: rows => {
+          remotesStore.setInstances(rows, snapshot?.status)
+        },
+        settleRoster: () => {
+          rosterGate.settle()
+        },
+        setLive: sourceIds => {
+          liveServerIdsRef.current = sourceIds
+        },
         remountShell,
         refreshStatus: (instance, sourceId) => {
-          if (!snapshot) void refreshRemoteStatus(instance.id, sourceId)
+          // A partial status map must not leave a new row waiting for the
+          // registry poll. Existing and concurrently delivered proofs win.
+          if (!snapshot || !Object.hasOwn(remotesStore.getSnapshot().status, instance.id)) {
+            void refreshRemoteStatus(instance.id, sourceId)
+          }
         },
       })
     } catch {
       // 桌面 SSH 面不可达时保持现状；首次权威结果前 settled 仍为 false，deep-link intent 继续 held，由快速重试/30s 轮询再拉。
       return false
+    } finally {
+      finishRead()
     }
-  }, [refreshRemoteStatus, retireSources, remountShell, warnHealthProbeUnavailable])
+  }, [
+    refreshRemoteStatus,
+    retireSources,
+    remountShell,
+    warnHealthProbeUnavailable,
+    liveServerIdsRef,
+    registryDegradedWarnedRef,
+    remoteRosterRefreshSeqRef,
+    remotesStore,
+    rosterGate,
+    rosterIncompleteWarnedRef,
+    setRegistryDegraded,
+    setRosterIncomplete,
+    sourceLedgerStoreRef,
+    sourceLifecyclesRef,
+  ])
 
   return refreshRemotes
 }

@@ -158,7 +158,12 @@ export function createWarmupCookie(secret: string, nowSeconds: number, clientAdd
  * for that same non-empty address (an unbound grant verifies from anywhere).
  */
 export function verifyWarmupCookie(secret: string, value: string, nowSeconds: number, clientAddress?: string): boolean {
-  const payload = openWarmupPayload(signingKey(secret, WARMUP_COOKIE_DOMAIN_LABEL), value, nowSeconds, MAX_WARMUP_COOKIE_CHARS)
+  const payload = openWarmupPayload(
+    signingKey(secret, WARMUP_COOKIE_DOMAIN_LABEL),
+    value,
+    nowSeconds,
+    MAX_WARMUP_COOKIE_CHARS,
+  )
   if (payload === null) return false
   const parts = payload.split('|')
   if (parts.length !== 3) return false
@@ -170,11 +175,17 @@ export function verifyWarmupCookie(secret: string, value: string, nowSeconds: nu
 
 /** Build the full Set-Cookie header value for one minted grant. */
 export function buildWarmupCookieHeader(value: string, secure: boolean): string {
-  return WARMUP_COOKIE_NAME + '=' + value
-    + '; Path=' + WARMUP_COOKIE_PATH
-    + '; Max-Age=' + WARMUP_COOKIE_TTL_SECONDS
-    + '; HttpOnly; SameSite=Lax'
-    + (secure ? '; Secure' : '')
+  return (
+    WARMUP_COOKIE_NAME +
+    '=' +
+    value +
+    '; Path=' +
+    WARMUP_COOKIE_PATH +
+    '; Max-Age=' +
+    WARMUP_COOKIE_TTL_SECONDS +
+    '; HttpOnly; SameSite=Lax' +
+    (secure ? '; Secure' : '')
+  )
 }
 
 /** Read the warm-up cookie out of one Cookie header; exact name match, an empty
@@ -204,7 +215,8 @@ export function isValidDshPort(port: number | null | undefined): port is number 
  * unchanged round-trip through the URL parser.
  */
 export function isWarmupPathAllowed(pathAndQuery: string): boolean {
-  if (typeof pathAndQuery !== 'string' || pathAndQuery.length === 0 || pathAndQuery.length > MAX_WARMUP_TARGET_CHARS) return false
+  if (typeof pathAndQuery !== 'string' || pathAndQuery.length === 0 || pathAndQuery.length > MAX_WARMUP_TARGET_CHARS)
+    return false
   if (!pathAndQuery.startsWith(WARMUP_ALLOWED_PATH_PREFIX)) return false
   if (pathAndQuery.includes('\\')) return false
   if (pathAndQuery.includes('//')) return false
@@ -289,11 +301,13 @@ export interface WarmupRateLimiter {
   consume(key: string, nowMs: number): boolean
 }
 
-export function createWarmupRateLimiter(options: {
-  capacity?: number
-  refillPerSecond?: number
-  maxKeys?: number
-} = {}): WarmupRateLimiter {
+export function createWarmupRateLimiter(
+  options: {
+    capacity?: number
+    refillPerSecond?: number
+    maxKeys?: number
+  } = {},
+): WarmupRateLimiter {
   const capacity = options.capacity ?? WARMUP_RATE_LIMIT_CAPACITY
   const refillPerSecond = options.refillPerSecond ?? WARMUP_RATE_LIMIT_REFILL_PER_SECOND
   const maxKeys = options.maxKeys ?? MAX_WARMUP_RATE_LIMIT_KEYS
@@ -362,10 +376,7 @@ export interface WarmupHttpResponse {
 /** Route outcome. 'rejected' carries the machine code dispatch audits (never the
  * token/cookie value or URL); 'unclaimed' = not this route's to answer, so the
  * auth gate below owns the verdict. */
-export type WarmupHandleOutcome =
-  | { kind: 'proxied' }
-  | { kind: 'rejected'; code: string }
-  | { kind: 'unclaimed' }
+export type WarmupHandleOutcome = { kind: 'proxied' } | { kind: 'rejected'; code: string } | { kind: 'unclaimed' }
 
 /** Links() result: the REAL bundle URLs to prefetch plus, when any was discovered, the grant Set-Cookie. */
 export interface WarmupLinks {
@@ -411,7 +422,12 @@ export interface WarmupController {
   links(options?: WarmupLinkOptions): Promise<WarmupLinks>
   /** Claim the route: 'proxied', 'rejected' (405/429 — dispatch audits the code)
    *  or 'unclaimed' (switch off, wrong shape, no valid capability cookie). */
-  handle(req: WarmupHttpRequest, res: WarmupHttpResponse, url: URL, clientAddress?: string): Promise<WarmupHandleOutcome>
+  handle(
+    req: WarmupHttpRequest,
+    res: WarmupHttpResponse,
+    url: URL,
+    clientAddress?: string,
+  ): Promise<WarmupHandleOutcome>
 }
 
 /** Default discovery read: loopback index with the spawn-minted cookie; redirects refused, bounded body. */
@@ -441,7 +457,12 @@ async function fetchIndexDocument(url: string, signal: AbortSignal, authCookie: 
   return text
 }
 
-function writeJson(res: WarmupHttpResponse, status: number, body: Record<string, string>, extra?: Record<string, string>): void {
+function writeJson(
+  res: WarmupHttpResponse,
+  status: number,
+  body: Record<string, string>,
+  extra?: Record<string, string>,
+): void {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra })
   res.end(JSON.stringify(body))
 }
@@ -484,7 +505,9 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
       const cookie = deps.getAuthCookie?.(port)
       return cookie === undefined || cookie === '' ? undefined : cookie
     } catch (error) {
-      deps.logger.warn('gateway warmup: browser-auth cookie unavailable (' + (error instanceof Error ? error.name : 'unknown') + ')')
+      deps.logger.warn(
+        'gateway warmup: browser-auth cookie unavailable (' + (error instanceof Error ? error.name : 'unknown') + ')',
+      )
       return undefined
     }
   }
@@ -505,7 +528,11 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
       let ok = true
       try {
         const authCookie = authCookieFor(port)
-        const html = await (deps.fetchIndex ?? fetchIndexDocument)('http://127.0.0.1:' + port + '/', AbortSignal.timeout(WARMUP_DISCOVERY_TIMEOUT_MS), authCookie)
+        const html = await (deps.fetchIndex ?? fetchIndexDocument)(
+          'http://127.0.0.1:' + port + '/',
+          AbortSignal.timeout(WARMUP_DISCOVERY_TIMEOUT_MS),
+          authCookie,
+        )
         urls = extractWarmupBundleUrls(html)
       } catch (error) {
         // Fail soft: no warm-up is a performance loss, never an error surface
@@ -533,12 +560,7 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
   /** Forward one allowlisted bundle request to the managed dsh. Buffered (per
    *  response cap AND global byte budget); headers are written only once the
    *  upstream ended, so a failure can still answer 502; the slot is held whole. */
-  function proxyBundle(
-    res: WarmupHttpResponse,
-    req: WarmupHttpRequest,
-    port: number,
-    target: string,
-  ): Promise<void> {
+  function proxyBundle(res: WarmupHttpResponse, req: WarmupHttpRequest, port: number, target: string): Promise<void> {
     return new Promise<void>(resolve => {
       let settled = false
       let held = 0
@@ -556,7 +578,9 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
         try {
           writeJson(res, 502, { error: 'upstream_failed', code: 'upstream_failed' })
         } catch (error) {
-          deps.logger.warn('gateway warmup: failure response write failed (' + (error instanceof Error ? error.name : 'unknown') + ')')
+          deps.logger.warn(
+            'gateway warmup: failure response write failed (' + (error instanceof Error ? error.name : 'unknown') + ')',
+          )
         }
         settle()
       }
@@ -565,7 +589,11 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
         try {
           writeJson(res, 503, { error: 'warm-up capacity exhausted', code: WARMUP_CAPACITY_CODE })
         } catch (error) {
-          deps.logger.warn('gateway warmup: capacity response write failed (' + (error instanceof Error ? error.name : 'unknown') + ')')
+          deps.logger.warn(
+            'gateway warmup: capacity response write failed (' +
+              (error instanceof Error ? error.name : 'unknown') +
+              ')',
+          )
         }
         settle()
       }
@@ -578,66 +606,75 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
       if (authCookie !== undefined) headers.cookie = authCookie
       let upstream: ReturnType<typeof httpRequest>
       try {
-        upstream = httpRequest({
-          host: '127.0.0.1',
-          port,
-          method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-          path: target,
-          headers,
-        }, upstreamRes => {
-          const chunks: Buffer[] = []
-          let total = 0
-          upstreamRes.on('data', (chunk: Buffer) => {
-            if (settled) return
-            total += chunk.length
-            if (total > MAX_WARMUP_RESPONSE_BYTES) {
-              upstreamRes.destroy()
-              failUpstream()
-              return
-            }
-            if (bufferedBytes + chunk.length > maxTotalBufferedBytes) {
-              upstreamRes.destroy()
-              failCapacity()
-              return
-            }
-            bufferedBytes += chunk.length
-            held += chunk.length
-            chunks.push(chunk)
-          })
-          upstreamRes.on('error', failUpstream)
-          upstreamRes.on('end', () => {
-            if (settled) return
-            const out: Record<string, string> = {}
-            for (const name of WARMUP_PASSED_RESPONSE_HEADERS) {
-              // `unknown`, not the declared union: TS narrows a
-              // string|string[]|undefined through Array.isArray to never here.
-              const raw: unknown = upstreamRes.headers[name]
-              const value = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.join(', ') : undefined
-              if (value === undefined) continue
-              if (name === 'vary') {
-                const merged = mergeVary(res.getHeader?.('vary'), value)
-                if (merged !== undefined) out.vary = merged
-                continue
+        upstream = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+            path: target,
+            headers,
+          },
+          upstreamRes => {
+            const chunks: Buffer[] = []
+            let total = 0
+            upstreamRes.on('data', (chunk: Buffer) => {
+              if (settled) return
+              total += chunk.length
+              if (total > MAX_WARMUP_RESPONSE_BYTES) {
+                upstreamRes.destroy()
+                failUpstream()
+                return
               }
-              out[name] = value
-            }
-            try {
-              res.writeHead(upstreamRes.statusCode ?? 502, out)
-              res.end(Buffer.concat(chunks))
-            } catch (error) {
-              deps.logger.warn('gateway warmup: response write failed (' + (error instanceof Error ? error.name : 'unknown') + ')')
-            } finally {
-              settle()
-            }
-          })
-        })
+              if (bufferedBytes + chunk.length > maxTotalBufferedBytes) {
+                upstreamRes.destroy()
+                failCapacity()
+                return
+              }
+              bufferedBytes += chunk.length
+              held += chunk.length
+              chunks.push(chunk)
+            })
+            upstreamRes.on('error', failUpstream)
+            upstreamRes.on('end', () => {
+              if (settled) return
+              const out: Record<string, string> = {}
+              for (const name of WARMUP_PASSED_RESPONSE_HEADERS) {
+                // `unknown`, not the declared union: TS narrows a
+                // string|string[]|undefined through Array.isArray to never here.
+                const raw: unknown = upstreamRes.headers[name]
+                const value = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.join(', ') : undefined
+                if (value === undefined) continue
+                if (name === 'vary') {
+                  const merged = mergeVary(res.getHeader?.('vary'), value)
+                  if (merged !== undefined) out.vary = merged
+                  continue
+                }
+                out[name] = value
+              }
+              try {
+                res.writeHead(upstreamRes.statusCode ?? 502, out)
+                res.end(Buffer.concat(chunks))
+              } catch (error) {
+                deps.logger.warn(
+                  'gateway warmup: response write failed (' + (error instanceof Error ? error.name : 'unknown') + ')',
+                )
+              } finally {
+                settle()
+              }
+            })
+          },
+        )
       } catch (error) {
-        deps.logger.warn('gateway warmup: upstream request setup failed (' + (error instanceof Error ? error.name : 'unknown') + ')')
+        deps.logger.warn(
+          'gateway warmup: upstream request setup failed (' + (error instanceof Error ? error.name : 'unknown') + ')',
+        )
         failUpstream()
         return
       }
       upstream.on('error', failUpstream)
-      upstream.setTimeout(WARMUP_UPSTREAM_TIMEOUT_MS, () => { upstream.destroy(new Error('warm-up upstream timeout')) })
+      upstream.setTimeout(WARMUP_UPSTREAM_TIMEOUT_MS, () => {
+        upstream.destroy(new Error('warm-up upstream timeout'))
+      })
       upstream.end()
     })
   }
@@ -651,7 +688,9 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
       try {
         secret = deps.getSecret()
       } catch (error) {
-        deps.logger.warn('gateway warmup: session secret unavailable (' + (error instanceof Error ? error.name : 'unknown') + ')')
+        deps.logger.warn(
+          'gateway warmup: session secret unavailable (' + (error instanceof Error ? error.name : 'unknown') + ')',
+        )
         return { urls: [] }
       }
       try {
@@ -663,12 +702,19 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
         // Discovery failures are owned by discover() above; this outer arm is
         // reachable only from the grant mint. It stays as the login-page
         // fail-soft guard: the login page must never fail because of warm-up.
-        deps.logger.warn('gateway warmup: link build failed (' + (error instanceof Error ? error.name : 'unknown') + ')')
+        deps.logger.warn(
+          'gateway warmup: link build failed (' + (error instanceof Error ? error.name : 'unknown') + ')',
+        )
         return { urls: [] }
       }
     },
 
-    async handle(req: WarmupHttpRequest, res: WarmupHttpResponse, url: URL, clientAddress?: string): Promise<WarmupHandleOutcome> {
+    async handle(
+      req: WarmupHttpRequest,
+      res: WarmupHttpResponse,
+      url: URL,
+      clientAddress?: string,
+    ): Promise<WarmupHandleOutcome> {
       if (!deps.enabled) return { kind: 'unclaimed' }
       // The RAW target when provided: a dot-segment target must not be
       // normalized into the allowlist before it is checked.
@@ -680,7 +726,8 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
       }
       // The boundary-derived client address, falling back to the socket peer:
       // the rate bucket and cookie binding must agree with dispatch's decision.
-      const requestClient = clientAddress !== undefined && clientAddress !== '' ? clientAddress : (req.socket?.remoteAddress ?? '')
+      const requestClient =
+        clientAddress !== undefined && clientAddress !== '' ? clientAddress : (req.socket?.remoteAddress ?? '')
       // CAPABILITY FIRST: spending the bucket before checking the cookie would
       // let a caller WITHOUT a grant drain it and 429 a legitimately logged-in
       // NAT client on this pre-auth leg, before the auth gate's verdict or its
@@ -693,7 +740,9 @@ export function createWarmupController(deps: WarmupDeps): WarmupController {
       try {
         granted = verifyWarmupCookie(deps.getSecret(), presented, nowSeconds(), requestClient)
       } catch (error) {
-        deps.logger.warn('gateway warmup: cookie verification unavailable (' + (error instanceof Error ? error.name : 'unknown') + ')')
+        deps.logger.warn(
+          'gateway warmup: cookie verification unavailable (' + (error instanceof Error ? error.name : 'unknown') + ')',
+        )
         granted = false
       }
       if (!granted) return { kind: 'unclaimed' }

@@ -3,6 +3,7 @@
 //  DSHChamberTests
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class RendererHangWatchdogTests: XCTestCase {
@@ -21,8 +22,10 @@ final class RendererHangWatchdogTests: XCTestCase {
     func testFrameProgressClearsStallsAndStaticFrameCounterReloads() {
         var watchdog = RendererHangWatchdog()
         watchdog.noteFirstLoadFinished()
-        for (second, frame) in [(0.0, 0), (5.0, 0), (10.0, 1),
-                                (15.0, 1), (20.0, 1), (25.0, 1)].enumerated() {
+        for (second, frame) in [
+            (0.0, 0), (5.0, 0), (10.0, 1),
+            (15.0, 1), (20.0, 1), (25.0, 1),
+        ].enumerated() {
             let id = UInt64(second + 1)
             XCTAssertEqual(watchdog.tick(now: t0 + frame.0), .probe(id))
             let outcome = watchdog.noteProbeSucceeded(id: id, frameCount: frame.1)
@@ -37,8 +40,9 @@ final class RendererHangWatchdogTests: XCTestCase {
             let start = t0 + Double(index) * 5
             let id = UInt64(index + 1)
             XCTAssertEqual(watchdog.tick(now: start), .probe(id))
-            XCTAssertEqual(watchdog.tick(now: start + 3),
-                           index == 2 ? .reload : .nothing)
+            XCTAssertEqual(
+                watchdog.tick(now: start + 3),
+                index == 2 ? .reload : .nothing)
             XCTAssertEqual(watchdog.noteProbeSucceeded(id: id, frameCount: 100), .nothing)
             XCTAssertEqual(watchdog.strikes, index == 2 ? 0 : index + 1)
         }
@@ -62,8 +66,9 @@ final class RendererHangWatchdogTests: XCTestCase {
         watchdog.noteFirstLoadFinished()
         XCTAssertEqual(watchdog.tick(now: t0), .probe(1))
         let slow = RendererHangWatchdog.inputBlockRtt + 0.5
-        XCTAssertEqual(watchdog.noteProbeSucceeded(id: 1, frameCount: 10, rtt: slow),
-                       .inputBlock(rtt: slow))
+        XCTAssertEqual(
+            watchdog.noteProbeSucceeded(id: 1, frameCount: 10, rtt: slow),
+            .inputBlock(rtt: slow))
         XCTAssertEqual(watchdog.strikes, 0, "首次回执尚无可比较的前一帧")
         XCTAssertEqual(watchdog.inputBlockStrikes, 1)
         // 帧计数仍然是进度：下一次静止样本才是第一次帧 strike。
@@ -99,8 +104,9 @@ final class RendererHangWatchdogTests: XCTestCase {
             let id = UInt64(index + 1)
             XCTAssertEqual(watchdog.tick(now: at), .probe(id))
             frames += 1
-            XCTAssertEqual(watchdog.noteProbeSucceeded(id: id, frameCount: frames, rtt: slow),
-                           .inputBlock(rtt: slow))
+            XCTAssertEqual(
+                watchdog.noteProbeSucceeded(id: id, frameCount: frames, rtt: slow),
+                .inputBlock(rtt: slow))
             at += 5
         }
         let healthyID = UInt64(RendererHangWatchdog.maxStrikes)
@@ -112,8 +118,9 @@ final class RendererHangWatchdogTests: XCTestCase {
         let nextID = healthyID + 1
         XCTAssertEqual(watchdog.tick(now: at), .probe(nextID))
         frames += 1
-        XCTAssertEqual(watchdog.noteProbeSucceeded(id: nextID, frameCount: frames, rtt: slow),
-                       .inputBlock(rtt: slow), "健康样本后连击窗口重开")
+        XCTAssertEqual(
+            watchdog.noteProbeSucceeded(id: nextID, frameCount: frames, rtt: slow),
+            .inputBlock(rtt: slow), "健康样本后连击窗口重开")
         XCTAssertEqual(watchdog.inputBlockStrikes, 1)
     }
 
@@ -126,8 +133,9 @@ final class RendererHangWatchdogTests: XCTestCase {
             let id = UInt64(index + 1)
             XCTAssertEqual(watchdog.tick(now: t0 + Double(index) * 5), .probe(id))
             let rtt = index == 3 ? slow : 0.05
-            XCTAssertEqual(watchdog.noteProbeSucceeded(id: id, frameCount: frame, rtt: rtt),
-                           index == 3 ? .inputBlock(rtt: slow) : .nothing)
+            XCTAssertEqual(
+                watchdog.noteProbeSucceeded(id: id, frameCount: frame, rtt: rtt),
+                index == 3 ? .inputBlock(rtt: slow) : .nothing)
             if index == 3 { XCTAssertEqual(watchdog.strikes, 0) }
         }
         XCTAssertEqual(watchdog.strikes, 1)
@@ -149,8 +157,9 @@ final class RendererHangWatchdogTests: XCTestCase {
                 XCTAssertEqual(watchdog.inputBlockStrikes, 0)
                 XCTAssertEqual(watchdog.strikes, 1)
             } else {
-                XCTAssertEqual(watchdog.noteProbeSucceeded(id: id, frameCount: index, rtt: slow),
-                               .inputBlock(rtt: slow))
+                XCTAssertEqual(
+                    watchdog.noteProbeSucceeded(id: id, frameCount: index, rtt: slow),
+                    .inputBlock(rtt: slow))
             }
         }
         XCTAssertEqual(watchdog.inputBlockStrikes, 1)

@@ -28,6 +28,8 @@ export function createBoundedList<V>(limit: number): BoundedList<V> {
     },
     toArray: () => [...items],
     size: () => items.length,
-    clear: () => { items.length = 0 },
+    clear: () => {
+      items.length = 0
+    },
   }
 }

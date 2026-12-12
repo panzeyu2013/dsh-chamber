@@ -8,10 +8,7 @@ export interface GracefulShutdownPlane {
   stop(): Promise<void> | void
 }
 
-export function installGracefulShutdown(
-  plane: GracefulShutdownPlane,
-  logger: { log(message: string): void },
-): void {
+export function installGracefulShutdown(plane: GracefulShutdownPlane, logger: { log(message: string): void }): void {
   let exiting = false
   const shutdown = async (signal: string, code: number): Promise<void> => {
     if (exiting) return

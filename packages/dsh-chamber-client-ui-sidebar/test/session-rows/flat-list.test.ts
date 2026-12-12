@@ -51,11 +51,11 @@ test('flat drag commits locally: manual → flatOrder, updated → the flatAccou
   assert.ok(DRAG.includes('updateViewPrefs(prev => ({ ...prev, updatedOrder: { ...prev.updatedOrder, [accountKey]: nextOrder } }))'))
   // 平铺账号分支必须**先于** workspace 解析：找不到 workspace 会提前 return，顺序即正确性。
   assert.ok(DRAG.indexOf('if (activeDrag.flat) {')
-    < DRAG.indexOf('const workspace = server.workspaces.find(candidate =>'))
+    < DRAG.search(/const workspace = server\.workspaces\.find\(\s*candidate =>/u))
   // flat 分支里不得出现 wire 提交（insertSessionBefore 只属于真实 workspace 分支）。
   const flatBlock = DRAG.slice(
     DRAG.indexOf('if (activeDrag.flat) {'),
-    DRAG.indexOf('const workspace = server.workspaces.find(candidate =>'),
+    DRAG.search(/const workspace = server\.workspaces\.find\(\s*candidate =>/u),
   )
   assert.equal(flatBlock.includes('insertSessionBefore'), false)
 })

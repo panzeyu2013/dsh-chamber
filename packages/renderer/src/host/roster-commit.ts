@@ -76,9 +76,9 @@ export type RosterCommitPlan =
   | ({ mode: 'degraded' } & RosterCommitPlanBase)
   | ({ mode: 'partial' } & RosterCommitPlanBase)
   | ({ mode: 'complete' } & RosterCommitPlanBase & {
-    /** 新的权威 live 集合（仅 complete 存在：partial/degraded 不写 live）。 */
-    live: Set<string>
-  })
+        /** 新的权威 live 集合（仅 complete 存在：partial/degraded 不写 live）。 */
+        live: Set<string>
+      })
 
 export interface RosterCommitInput {
   health: RosterHealth
@@ -143,12 +143,21 @@ function planPartialCommit(
     const sourceId = sourceIdForInstance(row)
     if (!fingerprints.has(sourceId)) continue
     const current = candidates.get(sourceId)?.instance
-    if (current?.statusOwner && current.statusOwner !== row.statusOwner
-      && current.sourceFingerprint === fingerprints.get(sourceId) && current.sourceFingerprint === row.sourceFingerprint
-      && current.transport === row.transport && current.host === row.host && current.user === row.user
-      && current.sshPort === row.sshPort && current.remotePort === row.remotePort
-      && current.insecureHttp === row.insecureHttp && current.spkiPin === row.spkiPin
-      && current.serviceName === row.serviceName && current.remoteDshHome === row.remoteDshHome) {
+    if (
+      current?.statusOwner &&
+      current.statusOwner !== row.statusOwner &&
+      current.sourceFingerprint === fingerprints.get(sourceId) &&
+      current.sourceFingerprint === row.sourceFingerprint &&
+      current.transport === row.transport &&
+      current.host === row.host &&
+      current.user === row.user &&
+      current.sshPort === row.sshPort &&
+      current.remotePort === row.remotePort &&
+      current.insecureHttp === row.insecureHttp &&
+      current.spkiPin === row.spkiPin &&
+      current.serviceName === row.serviceName &&
+      current.remoteDshHome === row.remoteDshHome
+    ) {
       const renewed = { ...row, statusOwner: current.statusOwner }
       display.push(renewed)
       refreshStatus.push({ instance: renewed, sourceId })

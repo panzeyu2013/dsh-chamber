@@ -11,11 +11,15 @@
  * 模块表与 bundle 注册表是页面级单例；bundle 通过 module-script 元素加载。
  */
 
-
-
 import {
-  AppWebEntry, ensureWebModuleSystem, FIBER_STATE, ISOLATED_REALM_PROVIDER_ROWS,
-  preloadIsolatedModule, registerExtraChunkOwners, removeExtraChunkOwners, type ExtraBootRow,
+  AppWebEntry,
+  ensureWebModuleSystem,
+  FIBER_STATE,
+  ISOLATED_REALM_PROVIDER_ROWS,
+  preloadIsolatedModule,
+  registerExtraChunkOwners,
+  removeExtraChunkOwners,
+  type ExtraBootRow,
 } from '@deepseek-ai/dsh-client-web'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SourcePresentation } from '@dsh-chamber/dsh-chamber-client-core'
@@ -31,8 +35,12 @@ import { WAIT_SCHEDULER } from './wait-scheduler.ts'
 // The settled-boot gap fact + its identity live in boot-gap.ts (a leaf) so the
 // chamber-entry producer / shell carrier / App renderer triangle stays acyclic.
 import {
-  bootGapClearMatchesFact, bootGapSignature, isShellDegradedClear, shouldReplaceBootGap,
-  type ShellDegradedFact, type ShellDegradedReport,
+  bootGapClearMatchesFact,
+  bootGapSignature,
+  isShellDegradedClear,
+  shouldReplaceBootGap,
+  type ShellDegradedFact,
+  type ShellDegradedReport,
 } from './boot-gap.ts'
 // The graph-channel decision (kind) is owned by source-readiness.ts; this module carries it.
 import type { GraphGapKind } from './source-readiness.ts'
@@ -40,29 +48,49 @@ import { scheduleTranscriptHistory } from './transcript-history-schedule.ts'
 import { createSessionOpenGate, type WaitForSessionOpen } from './session-open-pacer.ts'
 import { instanceBasePath, isChamberSourceId, rawInstanceIdFromSourceId } from './transport-source.ts'
 import {
-  collectExtraRows, failedIdsFromThrown, fetchHostGraph, restartRequiredMessage, usesModuleIsolation,
-  type CollectExtraRowsDeps, type ExtraModuleRow,
+  collectExtraRows,
+  failedIdsFromThrown,
+  fetchHostGraph,
+  restartRequiredMessage,
+  usesModuleIsolation,
+  type CollectExtraRowsDeps,
+  type ExtraModuleRow,
 } from './host-graph.ts'
 import { installSyncedConfigSupply, type SyncedConfigValues } from './synced-config.ts'
 import {
-  createClientPluginSyncStore, readLiveSyncEnabled, startLiveGraphSync,
-  type LiveGraphSync, type LiveLoaderFace,
+  createClientPluginSyncStore,
+  readLiveSyncEnabled,
+  startLiveGraphSync,
+  type LiveGraphSync,
+  type LiveLoaderFace,
 } from './live-graph.ts'
 import { readSafeModeFlag, SAFE_MODE_GLOBAL } from './safe-mode.ts'
 import {
-  applyDocumentPreviewHtmlFramePatch, applyDocumentPreviewPathImagesBasePatch,
-  bundlePackageIdOf, classifyClientPluginBundle, CLIENT_PLUGIN_PATCHES, DOCUMENT_PREVIEW_HTML_FRAME_BINDING, DOCUMENT_PREVIEW_PACKAGE_ID,
+  applyDocumentPreviewHtmlFramePatch,
+  applyDocumentPreviewPathImagesBasePatch,
+  bundlePackageIdOf,
+  classifyClientPluginBundle,
+  CLIENT_PLUGIN_PATCHES,
+  DOCUMENT_PREVIEW_HTML_FRAME_BINDING,
+  DOCUMENT_PREVIEW_PACKAGE_ID,
 } from './client-plugin-patches.ts'
 import { hasHtmlDocumentPreview, HtmlDocumentPreview } from './html-document-preview.ts'
 import { resolveChamberPackageAsset } from './package-assets.ts'
 import { classifyProfilePluginBundle } from './profile-plugin-adapters.ts'
 import { PROFILE_PLUGIN_ADAPTERS } from './profile-plugin-registry.ts'
 import {
-  BundlePatchRefusal, executePatchedBundle, fetchPluginBundleText, loadPatchedBundle, type LoadableBundlePatch,
+  BundlePatchRefusal,
+  executePatchedBundle,
+  fetchPluginBundleText,
+  loadPatchedBundle,
+  type LoadableBundlePatch,
 } from './patched-bundle-load.ts'
 import { wirePageModuleRealms } from './module-realms.ts'
 import {
-  BundleLoadTimeoutError, forgetInstanceGraphRelease, instanceGraphRelease, loadClientPluginRows,
+  BundleLoadTimeoutError,
+  forgetInstanceGraphRelease,
+  instanceGraphRelease,
+  loadClientPluginRows,
 } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
 import { chamberBridge, describeThrown, type PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
 import { evictHttpBudgetSource, HttpBudgetUnscheduledError } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
@@ -81,11 +109,12 @@ import {
 import { subscribeHmrPluginEvents, type HmrEventsSeams } from './hmr-events.ts'
 // Page-level machine catalog + the page-level instance client it reads through: pure
 // modules with no vendor/runtime links.
+import { createMachineCatalog, type MachineCatalog } from '@dsh-chamber/dsh-chamber-client-ui-open-in/machine-catalog'
 import {
-  createMachineCatalog, type MachineCatalog,
-} from '@dsh-chamber/dsh-chamber-client-ui-open-in/machine-catalog'
-import {
-  hasSessionStreamResync, resyncSessionStream, sessionOpenInFlight, sessionOpenState,
+  hasSessionStreamResync,
+  resyncSessionStream,
+  sessionOpenInFlight,
+  sessionOpenState,
   sessionStreamResyncInFlight,
   type SessionsLoose,
 } from '@dsh-chamber/dsh-chamber-client-ui-open-in/stream-health-probe'
@@ -111,7 +140,8 @@ let pageMachineCatalog: MachineCatalog | null = null
 
 function machineCatalogForPage(): MachineCatalog {
   pageMachineCatalog ??= createMachineCatalog({
-    call: (endpoint, args, signal, callOptions) => getInstanceClient('local').callUnary(endpoint, args, signal, callOptions),
+    call: (endpoint, args, signal, callOptions) =>
+      getInstanceClient('local').callUnary(endpoint, args, signal, callOptions),
   })
   return pageMachineCatalog
 }
@@ -195,7 +225,9 @@ function loadScriptElementBundle(url: string): Promise<void> {
     let scriptSettled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let settleOutcome!: (loaded: boolean) => void
-    const bundleOutcome = new Promise<boolean>(resolveOutcome => { settleOutcome = resolveOutcome })
+    const bundleOutcome = new Promise<boolean>(resolveOutcome => {
+      settleOutcome = resolveOutcome
+    })
     const settleScript = (loaded: boolean, action: () => void): void => {
       if (scriptSettled) return
       scriptSettled = true
@@ -213,15 +245,21 @@ function loadScriptElementBundle(url: string): Promise<void> {
     timer = setTimeout(() => {
       if (requestSettled) return
       requestSettled = true
-      reject(new BundleLoadTimeoutError(
-        `dsh-chamber: bundle script ${url} timed out after ${BUNDLE_LOAD_TIMEOUT_MS}ms`,
-        bundleOutcome,
-      ))
+      reject(
+        new BundleLoadTimeoutError(
+          `dsh-chamber: bundle script ${url} timed out after ${BUNDLE_LOAD_TIMEOUT_MS}ms`,
+          bundleOutcome,
+        ),
+      )
     }, BUNDLE_LOAD_TIMEOUT_MS)
     el.addEventListener('load', () => settleScript(true, resolve), { once: true })
-    el.addEventListener('error', () => {
-      settleScript(false, () => reject(new Error(`dsh-chamber: bundle script ${url} failed to load`)))
-    }, { once: true })
+    el.addEventListener(
+      'error',
+      () => {
+        settleScript(false, () => reject(new Error(`dsh-chamber: bundle script ${url} failed to load`)))
+      },
+      { once: true },
+    )
     try {
       document.head.append(el)
     } catch (error) {
@@ -248,11 +286,15 @@ function loadModuleBundle(url: string): Promise<void> {
 
 function loadModuleBundleIn(url: string, carrier: BundleCarrier): Promise<void> {
   const match = classifyClientPluginBundle(url)
-  if (match.kind === 'refuse') return Promise.reject(new BundlePatchRefusal(match.patch.packageId, match.message, match.patch.anchorMiss === 'refuse'))
+  if (match.kind === 'refuse')
+    return Promise.reject(
+      new BundlePatchRefusal(match.patch.packageId, match.message, match.patch.anchorMiss === 'refuse'),
+    )
   if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch, carrier)
   const profile = classifyProfilePluginBundle(url, PROFILE_PLUGIN_ADAPTERS)
   if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch, carrier)
-  if (profile.kind === 'refuse') return Promise.reject(new BundlePatchRefusal(profile.adapter.packageId, profile.message, true))
+  if (profile.kind === 'refuse')
+    return Promise.reject(new BundlePatchRefusal(profile.adapter.packageId, profile.message, true))
   if (profile.kind === 'unpatched') {
     console.error('[chamber] ' + profile.message)
   }
@@ -273,38 +315,56 @@ function loadModuleBundleIn(url: string, carrier: BundleCarrier): Promise<void> 
 function loadPatchedModuleBundle(url: string, patch: LoadableBundlePatch, carrier: BundleCarrier): Promise<void> {
   const documentPreview = patch.packageId === DOCUMENT_PREVIEW_PACKAGE_ID
   const isolatedPreview = documentPreview && hasHtmlDocumentPreview()
-  const activePatch = documentPreview ? {
-    ...patch,
-    apply(text: string) {
-      // An older host may match just one rewrite. Keep each compatible change;
-      // the pin gate still requires both sets of anchors in the shipped bundle.
-      const images = applyDocumentPreviewPathImagesBasePatch(text)
-      if (!isolatedPreview) return images
-      const html = applyDocumentPreviewHtmlFramePatch(images ?? text)
-      if ((images === null) !== (html === null)) {
-        console.warn(`[chamber] document preview: ${images === null ? 'Markdown images' : 'HTML frame'} adapter did not match ${url}`)
+  const activePatch = documentPreview
+    ? {
+        ...patch,
+        apply(text: string) {
+          // An older host may match just one rewrite. Keep each compatible change;
+          // the pin gate still requires both sets of anchors in the shipped bundle.
+          const images = applyDocumentPreviewPathImagesBasePatch(text)
+          if (!isolatedPreview) return images
+          const html = applyDocumentPreviewHtmlFramePatch(images ?? text)
+          if ((images === null) !== (html === null)) {
+            console.warn(
+              `[chamber] document preview: ${images === null ? 'Markdown images' : 'HTML frame'} adapter did not match ${url}`,
+            )
+          }
+          return html ?? images
+        },
       }
-      return html ?? images
-    },
-  } : patch
+    : patch
   const compile = isolatedPreview
-    ? (source: string) => carrier.compile(DOCUMENT_PREVIEW_HTML_FRAME_BINDING, source).bind(undefined, HtmlDocumentPreview)
+    ? (source: string) =>
+        carrier.compile(DOCUMENT_PREVIEW_HTML_FRAME_BINDING, source).bind(undefined, HtmlDocumentPreview)
     : carrier.compile
   return loadPatchedBundle(url, activePatch, {
-    readText: (target) => fetchPluginBundleText(target, {
-      budget: 'caller-held',
-      timeoutMs: PATCHED_BUNDLE_READ_TIMEOUT_MS,
-    }),
+    readText: target =>
+      fetchPluginBundleText(target, {
+        budget: 'caller-held',
+        timeoutMs: PATCHED_BUNDLE_READ_TIMEOUT_MS,
+      }),
     execute: (text, target) => executePatchedBundle(text, target, compile),
     loadUnpatched: carrier.loadScript,
     onAnchorMiss: info => {
-      console.error('[chamber] runtime patch for ' + info.packageId + ' matched no unique anchor (anchors: '
-        + info.anchors + ') in ' + info.url
-        + '; loading the served bundle through the untouched script path (degrade-unpatched) — this instance keeps upstream document-relative behaviour')
+      console.error(
+        '[chamber] runtime patch for ' +
+          info.packageId +
+          ' matched no unique anchor (anchors: ' +
+          info.anchors +
+          ') in ' +
+          info.url +
+          '; loading the served bundle through the untouched script path (degrade-unpatched) — this instance keeps upstream document-relative behaviour',
+      )
     },
     onFallback: info => {
-      console.error('[chamber] optional profile adapter for ' + info.packageId
-        + ' fell back to the untouched script path (' + info.reason + '): ' + info.url)
+      console.error(
+        '[chamber] optional profile adapter for ' +
+          info.packageId +
+          ' fell back to the untouched script path (' +
+          info.reason +
+          '): ' +
+          info.url,
+      )
     },
     // Pre-execution compile gate for optional-profile rows only (the loader asks for it
     // exclusively on 'degrade-unpatched-optional'): a rewritten classic script that cannot
@@ -314,7 +374,9 @@ function loadPatchedModuleBundle(url: string, patch: LoadableBundlePatch, carrie
     compile: carrier.compile,
     createTimeoutError: (message, bundleOutcome) => new BundleLoadTimeoutError(message, bundleOutcome),
     setTimeout: (callback, ms) => setTimeout(callback, ms),
-    clearTimeout: (handle) => { clearTimeout(handle as ReturnType<typeof setTimeout>) },
+    clearTimeout: handle => {
+      clearTimeout(handle as ReturnType<typeof setTimeout>)
+    },
     timeoutMs: BUNDLE_LOAD_TIMEOUT_MS,
   })
 }
@@ -336,17 +398,27 @@ async function loadIsolatedBundle(modules: object, row: ExtraBootRow): Promise<v
     ms: BUNDLE_LOAD_TIMEOUT_MS,
     scheduler: WAIT_SCHEDULER,
     onExpire: () => {
-      throw new BundleLoadTimeoutError(`dsh-chamber: isolated bundle ${row.id} timed out`, attempt.then(() => true, () => false))
+      throw new BundleLoadTimeoutError(
+        `dsh-chamber: isolated bundle ${row.id} timed out`,
+        attempt.then(
+          () => true,
+          () => false,
+        ),
+      )
     },
   })
 }
 
 async function loadExtraRowBundle(row: ExtraBootRow, modules: object | null = null): Promise<void> {
-  const requiresPagePatch = CLIENT_PLUGIN_PATCHES.some(patch => patch.anchorMiss === 'refuse' && patch.packageId === row.id)
-    || PROFILE_PLUGIN_ADAPTERS.some(adapter => adapter.requireHostRoute === true && adapter.packageId === row.id)
+  const requiresPagePatch =
+    CLIENT_PLUGIN_PATCHES.some(patch => patch.anchorMiss === 'refuse' && patch.packageId === row.id) ||
+    PROFILE_PLUGIN_ADAPTERS.some(adapter => adapter.requireHostRoute === true && adapter.packageId === row.id)
   if (requiresPagePatch && (row.isolation.script || bundlePackageIdOf(row.url) !== row.id)) {
-    throw new BundlePatchRefusal(row.id,
-      `dsh-chamber: client compatibility for ${row.id} requires its own single-id client.js bundle executed in the page`, true)
+    throw new BundlePatchRefusal(
+      row.id,
+      `dsh-chamber: client compatibility for ${row.id} requires its own single-id client.js bundle executed in the page`,
+      true,
+    )
   }
   if (!usesModuleIsolation(row)) return loadModuleBundle(row.url)
   if (modules === null) throw new Error('dsh-chamber: no page module system')
@@ -395,8 +467,34 @@ export interface ShellState {
  *  and the App without an import cycle); re-exported for this module's consumers. */
 export type { ShellDegradedFact } from './boot-gap.ts'
 
-/** One serialized boot queue shared by every instance (module/plugin discipline). */
+/** Only entry materialization is serialized across instances. Graph fetches and ordinary
+ *  bundle loads have their own budgets and shared factory ownership in the plugin loader. */
 let bootChain: Promise<void> = Promise.resolve()
+
+/** Join once the source is ready to construct its entry. Start the watchdog on admission,
+ *  so a queued boot cannot time out behind its predecessor and admit two entries together.
+ *  Expiry advances only this page queue. The instance tail still owns the actual boot. */
+function acquirePageBoot(): Promise<() => void> {
+  const previous = bootChain
+  let release!: () => void
+  const done = new Promise<void>(resolve => {
+    release = resolve
+  })
+  bootChain = previous
+    .then(() =>
+      withDeadline(done, {
+        ms: BOOT_TIMEOUT_MS,
+        onExpire: () => {
+          console.error(
+            `[shell] boot timed out after ${BOOT_TIMEOUT_MS}ms — queue continues (late settle remains generation-gated)`,
+          )
+        },
+        scheduler: WAIT_SCHEDULER,
+      }),
+    )
+    .then(() => undefined)
+  return previous.then(() => release)
+}
 
 /**
  * One automatic plugin-refresh reload at a time, bounded by the plugin-refresh domain of
@@ -427,19 +525,17 @@ function requestPluginRefreshReload(instanceId: string): boolean {
  * `restart-required` fact, which the reload gate above then ends.
  * Fenced on the boot generation so a superseded boot can never act.
  */
-function createPluginRefreshControl(
-  instanceId: string,
-  bootGeneration: number | undefined,
-): PluginRefreshControl {
+function createPluginRefreshControl(instanceId: string, bootGeneration: number | undefined): PluginRefreshControl {
   const isCurrentBoot = (): boolean =>
     bootGeneration === undefined || bootGenerations.get(instanceId) === bootGeneration
   return createPluginRefreshControlFromDeps({
     isCurrentBoot,
     resync: () => entries.get(instanceId)?.liveSync?.resync() ?? false,
-    subscribeDiagnostic: listener => chamberBridge.onPluginDiagnostic((sourceId, diagnostic) => {
-      if (sourceId !== instanceId) return
-      listener(diagnostic)
-    }),
+    subscribeDiagnostic: listener =>
+      chamberBridge.onPluginDiagnostic((sourceId, diagnostic) => {
+        if (sourceId !== instanceId) return
+        listener(diagnostic)
+      }),
     requestReload: () => requestPluginRefreshReload(instanceId),
   })
 }
@@ -447,7 +543,8 @@ function createPluginRefreshControl(
 function bootProxyPath(sourceId: string, fingerprint: string): string {
   const base = instanceBasePath(sourceId)
   return sourceId !== 'local' && typeof window !== 'undefined' && window.dshChamber?.desktopSsh
-    ? sourceBoundBasePath(base, fingerprint) : base
+    ? sourceBoundBasePath(base, fingerprint)
+    : base
 }
 
 /** Build the per-entry Context initializer: the closure owns immutable values.
@@ -469,12 +566,13 @@ export function createChamberContextSetup(
   sourcePresentation?: SourcePresentation,
 ): (ctx: Pick<Context, 'provide'> & Partial<Pick<Context, 'effect'>>) => void {
   if (instanceId.trim() === '') throw new Error('shell: empty instance id')
-  if (!isChamberSourceId(instanceId)
-    || (instanceId !== 'local' && rawInstanceIdFromSourceId(instanceId) === null)) {
+  if (!isChamberSourceId(instanceId) || (instanceId !== 'local' && rawInstanceIdFromSourceId(instanceId) === null)) {
     throw new Error(`shell: invalid instance id ${JSON.stringify(instanceId)}`)
   }
-  if ((instanceId === 'local' && transport !== 'local')
-    || (instanceId !== 'local' && transport !== 'ssh' && transport !== 'http')) {
+  if (
+    (instanceId === 'local' && transport !== 'local') ||
+    (instanceId !== 'local' && transport !== 'ssh' && transport !== 'http')
+  ) {
     throw new Error(`shell: invalid transport ${JSON.stringify(transport)} for ${JSON.stringify(instanceId)}`)
   }
   const expectedBasePath = `/api/i/${instanceId}`
@@ -484,7 +582,7 @@ export function createChamberContextSetup(
   if (parseAuthoritativeSourceFingerprint(instanceId, sourceFingerprint) === null) {
     throw new Error(`shell: invalid source fingerprint for ${JSON.stringify(instanceId)}`)
   }
-  return (ctx) => {
+  return ctx => {
     const managed = transport !== 'local' && typeof window !== 'undefined' && window.dshChamber?.desktopSsh
     ctx.provide('chamberInstanceId', instanceId)
     ctx.provide('chamberBasePath', basePath)
@@ -494,7 +592,12 @@ export function createChamberContextSetup(
       ctx.provide('chamberSourceBoundBasePath', bootProxyPath(instanceId, sourceFingerprint))
       const recovery = pageRecovery.forSource(instanceId, sourceFingerprint)
       ctx.provide('chamberRecovery', recovery)
-      ctx.effect?.(() => () => { recovery.dispose() }, 'shell: source recovery')
+      ctx.effect?.(
+        () => () => {
+          recovery.dispose()
+        },
+        'shell: source recovery',
+      )
     }
     if (stageWarmHistory !== undefined) ctx.provide('chamberStageWarmHistory', stageWarmHistory)
     if (sourcePresentation !== undefined) ctx.provide('chamberSourcePresentation', sourcePresentation)
@@ -514,12 +617,21 @@ export function createChamberContextSetup(
     // 控制面按 ctx 提供、结构消费，chamber 客户端插件无需新增包依赖；dispose 随 ctx 生命周期。
     const pluginRefresh = createPluginRefreshControl(instanceId, bootGeneration)
     ctx.provide('chamberPluginRefresh', {
-      requestRefresh: (startedAt: number) => { pluginRefresh.requestRefresh(startedAt) },
-      actionStarted: () => { pluginRefresh.actionStarted() },
+      requestRefresh: (startedAt: number) => {
+        pluginRefresh.requestRefresh(startedAt)
+      },
+      actionStarted: () => {
+        pluginRefresh.actionStarted()
+      },
       clientSync,
       retryClient: pluginRefresh.retryClient,
     })
-    ctx.effect?.(() => () => { pluginRefresh.dispose() }, 'shell: plugin refresh convergence')
+    ctx.effect?.(
+      () => () => {
+        pluginRefresh.dispose()
+      },
+      'shell: plugin refresh convergence',
+    )
   }
 }
 
@@ -651,19 +763,25 @@ const instanceBootStartedAt = new Map<string, number>()
 const instanceTeardownBarriers = new Map<string, Promise<void>>()
 
 /** One short-lived, read-only graph request while a cold target's create is in flight. */
-let preparedSessionGraph: {
-  sourceId: string
-  fingerprint: string
-  ownsSource: () => boolean
-  cancel: AbortController
-  answer: ReturnType<typeof fetchHostGraph>
-} | undefined
+let preparedSessionGraph:
+  | {
+      sourceId: string
+      fingerprint: string
+      ownsSource: () => boolean
+      cancel: AbortController
+      answer: ReturnType<typeof fetchHostGraph>
+    }
+  | undefined
 
 export function prepareSessionCreateGraph(sourceId: string, fingerprint: string, ownsSource: () => boolean): void {
   // Only fetching coordinates may overlap retirement. The boot still waits on
   // the same-id teardown barrier before any module from the graph can run.
-  if (bootTransports.has(sourceId) || readSafeModeFlag()
-    || parseAuthoritativeSourceFingerprint(sourceId, fingerprint) === null) return
+  if (
+    bootTransports.has(sourceId) ||
+    readSafeModeFlag() ||
+    parseAuthoritativeSourceFingerprint(sourceId, fingerprint) === null
+  )
+    return
   const existing = preparedSessionGraph
   if (existing?.sourceId === sourceId && existing.fingerprint === fingerprint && existing.ownsSource()) return
   existing?.cancel.abort()
@@ -671,12 +789,19 @@ export function prepareSessionCreateGraph(sourceId: string, fingerprint: string,
   const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(2_000)])
   const answer = fetchHostGraph(bootProxyPath(sourceId, fingerprint), signal).catch(() => null)
   preparedSessionGraph = { sourceId, fingerprint, ownsSource, cancel, answer }
-  signal.addEventListener('abort', () => {
-    if (preparedSessionGraph?.cancel === cancel) preparedSessionGraph = undefined
-  }, { once: true })
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (preparedSessionGraph?.cancel === cancel) preparedSessionGraph = undefined
+    },
+    { once: true },
+  )
 }
 
-function takePreparedSessionGraph(sourceId: string, fingerprint: string): ReturnType<typeof fetchHostGraph> | undefined {
+function takePreparedSessionGraph(
+  sourceId: string,
+  fingerprint: string,
+): ReturnType<typeof fetchHostGraph> | undefined {
   const prepared = preparedSessionGraph
   if (prepared?.sourceId !== sourceId) return
   preparedSessionGraph = undefined
@@ -684,7 +809,7 @@ function takePreparedSessionGraph(sourceId: string, fingerprint: string): Return
     prepared.cancel.abort()
     return
   }
-  return prepared.answer.then(answer => prepared.ownsSource() ? answer : null)
+  return prepared.answer.then(answer => (prepared.ownsSource() ? answer : null))
 }
 
 /** Reclaim per-id generation owners only after the exact current tail and teardown
@@ -693,10 +818,7 @@ function scheduleInstanceLifecycleOwnerCleanup(instanceId: string): void {
   const capturedGeneration = bootGenerations.get(instanceId)
   const capturedTail = instanceBootTails.get(instanceId)
   const capturedBarrier = instanceTeardownBarriers.get(instanceId)
-  void Promise.all([
-    capturedTail ?? Promise.resolve(),
-    capturedBarrier ?? Promise.resolve(),
-  ]).then(() => {
+  void Promise.all([capturedTail ?? Promise.resolve(), capturedBarrier ?? Promise.resolve()]).then(() => {
     if (bootGenerations.get(instanceId) !== capturedGeneration) return
     if (instanceBootTails.get(instanceId) !== undefined) return
     if (instanceTeardownBarriers.get(instanceId) !== undefined) return
@@ -728,7 +850,10 @@ const pendingOpens = new PendingOpenQueue(QUEUED_OPEN_TIMEOUT_MS)
  * A repeat shares the current request until it settles. Comparing request identity
  * also cancels the original A in A→B→A. Retirement clears the source's record.
  */
-const lastRequestedSession = new Map<string, { sessionId: string, signal: AbortSignal | undefined, task?: Promise<void> }>()
+const lastRequestedSession = new Map<
+  string,
+  { sessionId: string; signal: AbortSignal | undefined; task?: Promise<void> }
+>()
 
 /** Test-only seam: read one source's supersede record — its retirement is not observable
  *  through the public surface, so this is the only way to pin the map's stated invariant. */
@@ -818,9 +943,18 @@ export function bootInstanceShell(
   }
   const clientSync = createClientPluginSyncStore()
   const configureContext = createChamberContextSetup(
-    instanceId, basePath, sourceFingerprint, transport, gen, reportBootDegraded,
-    options.pageViewStore === undefined ? undefined : scopeWarmHistoryOpening(options.pageViewStore, instanceId, mayPublish),
-    clientSync.state, options.sourcePresentation)
+    instanceId,
+    basePath,
+    sourceFingerprint,
+    transport,
+    gen,
+    reportBootDegraded,
+    options.pageViewStore === undefined
+      ? undefined
+      : scopeWarmHistoryOpening(options.pageViewStore, instanceId, mayPublish),
+    clientSync.state,
+    options.sourcePresentation,
+  )
   const previousInstanceTail = instanceBootTails.get(instanceId)
   // 前代 boot 的起始时刻（绝对等待上限用）：必须在覆盖本代记录之前读取。
   const previousInstanceBootStartedAt = instanceBootStartedAt.get(instanceId)
@@ -857,14 +991,16 @@ export function bootInstanceShell(
       loadBundle: loadModuleBundle,
       resolveAsset: resolveChamberPackageAsset,
     })
-    wirePageModuleRealms(modulesSystem, (realm, script) => loadModuleBundleIn(script.url, {
-      loadScript: url => realm.execute({ url }),
-      compile: (...source) => {
-        const compile = realm.window?.Function
-        if (compile === undefined) throw new Error('dsh-chamber: the script Realm does not expose its compiler')
-        return compile(...source)
-      },
-    }))
+    wirePageModuleRealms(modulesSystem, (realm, script) =>
+      loadModuleBundleIn(script.url, {
+        loadScript: url => realm.execute({ url }),
+        compile: (...source) => {
+          const compile = realm.window?.Function
+          if (compile === undefined) throw new Error('dsh-chamber: the script Realm does not expose its compiler')
+          return compile(...source)
+        },
+      }),
+    )
   } catch (reason) {
     moduleSystemError = describeThrown(reason)
   }
@@ -904,45 +1040,51 @@ export function bootInstanceShell(
     const preparedGraph = graphFetchAttempted ? takePreparedSessionGraph(instanceId, sourceFingerprint) : undefined
     const promise = graphFetchAttempted
       ? collectExtraRows(instanceId, bootProxyPath(instanceId, sourceFingerprint), {
-        ...(preparedGraph === undefined ? {} : { preparedGraph }),
-        loadModuleBundle: (_url, row) => loadExtraRowBundle(row),
-        readPluginBundle: (url: string) => readPluginBundleText(instanceId, url),
-        awaitBeforeLoad: () => chamberEval ?? Promise.resolve(),
-        // A retry may start before the previous queued boot settled — the generation guard covers it.
-        reportDiagnostic: reportPluginDiagnostic,
-        // 503 = the source is still starting; wait for it instead of booting without client plugins.
-        ...(options.waitForServing === undefined ? {} : { waitForServing: options.waitForServing }),
-        ...(options.retry === undefined ? {} : { retry: options.retry }),
-        onGraphUnavailable: (message, kind) => { if (mayPublish()) graphUnavailable = { kind, message } },
-        onGraphAnswered: () => { graphAnswered = true },
-        // Covered rows' values must be captured before `dedupeCoveredRows` filters the rows
-        // out; this boot's composite mounts those plugins and needs THEIR values.
-        onCoveredConfig: (values) => { coveredSyncedConfig = values },
-      })
+          ...(preparedGraph === undefined ? {} : { preparedGraph }),
+          loadModuleBundle: (_url, row) => loadExtraRowBundle(row),
+          readPluginBundle: (url: string) => readPluginBundleText(instanceId, url),
+          awaitBeforeLoad: () => chamberEval ?? Promise.resolve(),
+          // A retry may start before the previous queued boot settled — the generation guard covers it.
+          reportDiagnostic: reportPluginDiagnostic,
+          // 503 = the source is still starting; wait for it instead of booting without client plugins.
+          ...(options.waitForServing === undefined ? {} : { waitForServing: options.waitForServing }),
+          ...(options.retry === undefined ? {} : { retry: options.retry }),
+          onGraphUnavailable: (message, kind) => {
+            if (mayPublish()) graphUnavailable = { kind, message }
+          },
+          onGraphAnswered: () => {
+            graphAnswered = true
+          },
+          // Covered rows' values must be captured before `dedupeCoveredRows` filters the rows
+          // out; this boot's composite mounts those plugins and needs THEIR values.
+          onCoveredConfig: values => {
+            coveredSyncedConfig = values
+          },
+        })
       : Promise.resolve<ExtraModuleRow[]>([])
-    // An eager different-id prefetch may reject while waiting for its global slot; run awaits it.
+    // An eager source may reject before the boot continuation awaits its result below.
     void promise.catch(() => undefined)
     return promise
   }
-  const eagerExtraRows = previousInstanceTail === undefined
-    && previousTeardownBarrier === undefined
-    && !hadLiveHolder
-    ? startExtraRows()
-    : undefined
-  const tailDeadlineAt = previousInstanceBootStartedAt === undefined
-    ? undefined
-    : previousInstanceBootStartedAt + INSTANCE_TAIL_WAIT_CAP_MS
-  const tailRemainingMs = previousInstanceBoot === undefined
-    ? 0
-    : tailWaitRemainingMs(tailDeadlineAt, Date.now())
-  const task = (tailRemainingMs <= 0
-    ? Promise.resolve()
-    : withDeadline<undefined>(
-      previousInstanceBoot.then(() => undefined, () => undefined),
-      { ms: tailRemainingMs, onExpire: () => undefined, scheduler: WAIT_SCHEDULER },
-    ).then(() => undefined)
-  ).then(() => {
-    const runTask = bootChain.then(async () => {
+  const eagerExtraRows =
+    previousInstanceTail === undefined && previousTeardownBarrier === undefined && !hadLiveHolder
+      ? startExtraRows()
+      : undefined
+  const tailDeadlineAt =
+    previousInstanceBootStartedAt === undefined ? undefined : previousInstanceBootStartedAt + INSTANCE_TAIL_WAIT_CAP_MS
+  const tailRemainingMs = previousInstanceBoot === undefined ? 0 : tailWaitRemainingMs(tailDeadlineAt, Date.now())
+  const task = (
+    tailRemainingMs <= 0
+      ? Promise.resolve()
+      : withDeadline<undefined>(
+          previousInstanceBoot.then(
+            () => undefined,
+            () => undefined,
+          ),
+          { ms: tailRemainingMs, onExpire: () => undefined, scheduler: WAIT_SCHEDULER },
+        ).then(() => undefined)
+  ).then(async () => {
+    let releasePageBoot: (() => void) | undefined
     let staleEntry: AppWebEntry | undefined
     // Hoisted so the catch arm can apply the SAME tolerated-row filter the failed-entry
     // sweep uses; it stays [] until the rows resolved, so the filter never guesses.
@@ -983,7 +1125,8 @@ export function bootInstanceShell(
       // Host boot-graph merge: the composite covers the whole official shell; client
       // plugins in the instance's profile arrive as rows the composite does not cover and
       // isolated bundles wait for the entry's Realm providers. Re-check for a
-      // remove/retry that began while graph fetch and ordinary preloading were in flight.
+      // remove/retry that began during preload or while waiting for page admission.
+      releasePageBoot = await acquirePageBoot()
       const stoppedAfterPreload = await retireSameIdPredecessors()
       if (stoppedAfterPreload !== undefined) return stoppedAfterPreload
 
@@ -1006,17 +1149,20 @@ export function bootInstanceShell(
         handle: undefined as ReturnType<typeof installSyncedConfigSupply> | undefined,
       }
       const deferredRows = createDeferredRowsScheduler(el, mayPublish)
-      const configureContextWithSyncedConfig = (
-        targetContext: Parameters<typeof configureContext>[0],
-      ): void => {
+      const configureContextWithSyncedConfig = (targetContext: Parameters<typeof configureContext>[0]): void => {
         configureContext(targetContext)
         targetContext.provide('chamberScheduleDeferredRows', deferredRows.schedule)
         const waitForSessionOpen = options.waitForSessionOpen
         const viewStore = options.pageViewStore
-        if (viewStore) targetContext.provide('chamberScheduleHistoryFill', (run: () => void) => scheduleTranscriptHistory(viewStore, instanceId, run))
+        if (viewStore)
+          targetContext.provide('chamberScheduleHistoryFill', (run: () => void) =>
+            scheduleTranscriptHistory(viewStore, instanceId, run),
+          )
         if (waitForSessionOpen !== undefined) {
-          targetContext.provide('chamberSessionOpenGate',
-            createSessionOpenGate(targetContext, instanceId, transport === 'local', waitForSessionOpen))
+          targetContext.provide(
+            'chamberSessionOpenGate',
+            createSessionOpenGate(targetContext, instanceId, transport === 'local', waitForSessionOpen),
+          )
         }
         syncedConfigSupply.handle = installSyncedConfigSupply(targetContext, supply)
       }
@@ -1027,24 +1173,44 @@ export function bootInstanceShell(
         prepareIsolatedRows: async rows => {
           const omitted = new Set<string>()
           const releaseVersion = instanceGraphRelease(instanceId)
-          await Promise.all(rows.map(async row => {
-            try {
-              const [outcome] = await loadClientPluginRows(instanceId, [row], {
-                loadBundle: () => loadExtraRowBundle(row, installedModulesSystem),
-              }, { ordinary: 'throw', timeout: 'throw', reuseForeignBuilds: true, ...(releaseVersion === undefined ? {} : { releaseVersion }) })
-              if (outcome?.state === 'rev-conflict') {
+          await Promise.all(
+            rows.map(async row => {
+              try {
+                const [outcome] = await loadClientPluginRows(
+                  instanceId,
+                  [row],
+                  {
+                    loadBundle: () => loadExtraRowBundle(row, installedModulesSystem),
+                  },
+                  {
+                    ordinary: 'throw',
+                    timeout: 'throw',
+                    reuseForeignBuilds: true,
+                    ...(releaseVersion === undefined ? {} : { releaseVersion }),
+                  },
+                )
+                if (outcome?.state === 'rev-conflict') {
+                  omitted.add(row.id)
+                  if (mayPublish())
+                    reportPluginDiagnostic(instanceId, {
+                      state: 'restart-required',
+                      pluginId: row.id,
+                      message: restartRequiredMessage(row.id),
+                      updatedAt: Date.now(),
+                    })
+                } else registerExtraChunkOwners(installedModulesSystem, [row])
+              } catch (error) {
                 omitted.add(row.id)
-                if (mayPublish()) reportPluginDiagnostic(instanceId, {
-                  state: 'restart-required', pluginId: row.id, message: restartRequiredMessage(row.id), updatedAt: Date.now(),
-                })
-              } else registerExtraChunkOwners(installedModulesSystem, [row])
-            } catch (error) {
-              omitted.add(row.id)
-              if (mayPublish() && !(error instanceof HttpBudgetUnscheduledError)) reportPluginDiagnostic(instanceId, {
-                state: 'bundle-load-failed', pluginId: row.id, message: describeThrown(error), updatedAt: Date.now(),
-              })
-            }
-          }))
+                if (mayPublish() && !(error instanceof HttpBudgetUnscheduledError))
+                  reportPluginDiagnostic(instanceId, {
+                    state: 'bundle-load-failed',
+                    pluginId: row.id,
+                    message: describeThrown(error),
+                    updatedAt: Date.now(),
+                  })
+              }
+            }),
+          )
           return omitted
         },
         nativeDragRegions: typeof window !== 'undefined' && window.dshChamber?.browser !== undefined,
@@ -1060,7 +1226,14 @@ export function bootInstanceShell(
         // Pending opens are keyed by instance, so an old generation must not reject its
         // replacement's queued requests; if still current, they must fail loud.
         if (bootGenerations.get(instanceId) === gen) rejectPendingOpens(instanceId, blocked.message)
-        return { instanceId, basePath, booted: false, booting: false, error: blocked.message, degraded: null } satisfies ShellState
+        return {
+          instanceId,
+          basePath,
+          booted: false,
+          booting: false,
+          error: blocked.message,
+          degraded: null,
+        } satisfies ShellState
       }
       // chamber: run() RESOLVES on boot-chain failures by design (the official loading page
       // renders the report), but the chamber needs the failure to show its own retry/server
@@ -1072,10 +1245,7 @@ export function bootInstanceShell(
         // overlay can list the same ids; guard a hostile runtimeCtx getter like every boundary.
         let failedEntries: string[] = []
         try {
-          failedEntries = collectFailedEntries(
-            entry.runtimeCtx,
-            new Set(extraRows.map(row => row.id)),
-          )
+          failedEntries = collectFailedEntries(entry.runtimeCtx, new Set(extraRows.map(row => row.id)))
         } catch (error) {
           console.error(`[shell] instance ${instanceId} failed-entry sweep unavailable:`, error)
         }
@@ -1086,7 +1256,12 @@ export function bootInstanceShell(
           perfMark(PERF_MARKS.shellBootFailed, instanceId)
         }
         return {
-          instanceId, basePath, booted: false, booting: false, error: bootFailure, degraded: null,
+          instanceId,
+          basePath,
+          booted: false,
+          booting: false,
+          error: bootFailure,
+          degraded: null,
           ...(failedEntries.length === 0 ? {} : { failedEntries }),
         } satisfies ShellState
       }
@@ -1102,7 +1277,14 @@ export function bootInstanceShell(
         if (blocked !== undefined) {
           await teardownEntry(instanceId, entry, 'superseded during registration')
           if (bootGenerations.get(instanceId) === gen) rejectPendingOpens(instanceId, blocked.message)
-          return { instanceId, basePath, booted: false, booting: false, error: blocked.message, degraded: null } satisfies ShellState
+          return {
+            instanceId,
+            basePath,
+            booted: false,
+            booting: false,
+            error: blocked.message,
+            degraded: null,
+          } satisfies ShellState
         }
         const displacedHolder = entries.get(instanceId)
         if (displacedHolder === undefined || displacedHolder.entry === entry) break
@@ -1110,14 +1292,21 @@ export function bootInstanceShell(
         await disposeHolder(instanceId, displacedHolder, 'shell replaced during registration')
       }
       const settled: ShellState = {
-        instanceId, basePath, booted: true, booting: false, error: null,
-        degraded: graphUnavailable === null
-          ? null
-          : { kind: graphUnavailable.kind, message: graphUnavailable.message },
+        instanceId,
+        basePath,
+        booted: true,
+        booting: false,
+        error: null,
+        degraded: graphUnavailable === null ? null : { kind: graphUnavailable.kind, message: graphUnavailable.message },
         ...(graphFetchAttempted ? { graphAnswered } : {}),
       }
       const holder: ShellHolder = {
-        entry, activeDispatchCancels: new Set(), serial, onState, onRepublish: options.onRepublish, lastState: settled,
+        entry,
+        activeDispatchCancels: new Set(),
+        serial,
+        onState,
+        onRepublish: options.onRepublish,
+        lastState: settled,
       }
       entries.set(instanceId, holder)
       // A verdict stashed while this boot was loading; the serial check keeps a dead incarnation out.
@@ -1134,56 +1323,70 @@ export function bootInstanceShell(
       // in normal mode, with an HMR transport available. The holder owns the subscription;
       // a successor boot or disposal disarms it (see the boot-entry fence above and
       // disposeHolder).
-      const pluginEventsSubscribe = options.pluginEventsSubscribe === undefined
-        ? subscribeHmrPluginEvents
-        : options.pluginEventsSubscribe
-      if (graphAnswered && !safeMode && installedModulesSystem !== null
-        && readLiveSyncEnabled() && pluginEventsSubscribe !== null) {
+      const pluginEventsSubscribe =
+        options.pluginEventsSubscribe === undefined ? subscribeHmrPluginEvents : options.pluginEventsSubscribe
+      if (
+        graphAnswered &&
+        !safeMode &&
+        installedModulesSystem !== null &&
+        readLiveSyncEnabled() &&
+        pluginEventsSubscribe !== null
+      ) {
         // 机会性通道：arm 自身的失败绝不把已 settle 的 boot 变成失败。
         try {
-        const liveCtx = entry.runtimeCtx
-        const liveLoader = readLiveLoaderFace(liveCtx)
-        if (liveLoader !== undefined && liveCtx !== undefined) {
-          const modules = installedModulesSystem
-          holder.liveSync = startLiveGraphSync({
-            sourceId: instanceId,
-            basePath: bootProxyPath(instanceId, sourceFingerprint),
-            initialRows: extraRows,
-            loader: liveLoader,
-            registerChunkOwners: rows => { registerExtraChunkOwners(modules, rows) },
-            removeChunkOwners: ids => { removeExtraChunkOwners(modules, ids) },
-            loadBundle: (_url, row) => loadExtraRowBundle(row, modules),
-            realmProviderIds: ISOLATED_REALM_PROVIDER_ROWS,
-            // A row the live graph adds later must be known to the per-instance supply
-            // BEFORE its entry materializes, or the internal/config listener (which only
-            // activates boot-known extra ids) lets a config-consuming plugin mount without
-            // its reference object — the silent-empty-shell failure W4-0 removed.
-            registerSyncedConfigRow: (id, config) => {
-              syncedConfigSupply.handle?.register(id, config as SyncedConfigValues | undefined)
-            },
-            updateSyncedConfigRow: (id, config) => { syncedConfigSupply.handle?.update(id, config) },
-            forgetSyncedConfigRow: id => {
-              syncedConfigSupply.handle?.forget(id)
-            },
-            diagnostics: {
-              read: () => chamberBridge.getPluginDiagnostics()[instanceId],
-              write: record => { reportPluginDiagnostic(instanceId, record) },
-            },
-            publishClientSync: clientSync.publish,
-            isCurrent: () => entries.get(instanceId) === holder && mayPublish(),
-            fiberIsActive: fiber => fiber?.state === FIBER_STATE.ACTIVE,
-            // A terminal fiber can never activate: live drops the entry and retries via the
-            // next frame's add, so a boot-tolerated apply failure reports its real error
-            // instead of "mount but inactive" forever (boot-tolerance.ts owns the verdict).
-            fiberIsTerminal: fiber => fiber?.state === FIBER_STATE.FAILED
-              || fiber?.state === FIBER_STATE.DISPOSED || fiber?.state === FIBER_STATE.UNLOADING,
-            // The SHELL binds THIS instance's runtime ctx: one authenticated
-            // `pluginEvents/follow` stream per shell, mounted from the HMR client's own
-            // generated Remote contribution and gated by remoteAccess (upstream's gate).
-            // The stream owns reconnection; this holder owns arm/disarm only.
-            subscribePluginGraph: handlers => pluginEventsSubscribe(liveCtx, handlers, options.pluginEventsSeams),
-          })
-        }
+          const liveCtx = entry.runtimeCtx
+          const liveLoader = readLiveLoaderFace(liveCtx)
+          if (liveLoader !== undefined && liveCtx !== undefined) {
+            const modules = installedModulesSystem
+            holder.liveSync = startLiveGraphSync({
+              sourceId: instanceId,
+              basePath: bootProxyPath(instanceId, sourceFingerprint),
+              initialRows: extraRows,
+              loader: liveLoader,
+              registerChunkOwners: rows => {
+                registerExtraChunkOwners(modules, rows)
+              },
+              removeChunkOwners: ids => {
+                removeExtraChunkOwners(modules, ids)
+              },
+              loadBundle: (_url, row) => loadExtraRowBundle(row, modules),
+              realmProviderIds: ISOLATED_REALM_PROVIDER_ROWS,
+              // A row the live graph adds later must be known to the per-instance supply
+              // BEFORE its entry materializes, or the internal/config listener (which only
+              // activates boot-known extra ids) lets a config-consuming plugin mount without
+              // its reference object — the silent-empty-shell failure W4-0 removed.
+              registerSyncedConfigRow: (id, config) => {
+                syncedConfigSupply.handle?.register(id, config as SyncedConfigValues | undefined)
+              },
+              updateSyncedConfigRow: (id, config) => {
+                syncedConfigSupply.handle?.update(id, config)
+              },
+              forgetSyncedConfigRow: id => {
+                syncedConfigSupply.handle?.forget(id)
+              },
+              diagnostics: {
+                read: () => chamberBridge.getPluginDiagnostics()[instanceId],
+                write: record => {
+                  reportPluginDiagnostic(instanceId, record)
+                },
+              },
+              publishClientSync: clientSync.publish,
+              isCurrent: () => entries.get(instanceId) === holder && mayPublish(),
+              fiberIsActive: fiber => fiber?.state === FIBER_STATE.ACTIVE,
+              // A terminal fiber can never activate: live drops the entry and retries via the
+              // next frame's add, so a boot-tolerated apply failure reports its real error
+              // instead of "mount but inactive" forever (boot-tolerance.ts owns the verdict).
+              fiberIsTerminal: fiber =>
+                fiber?.state === FIBER_STATE.FAILED ||
+                fiber?.state === FIBER_STATE.DISPOSED ||
+                fiber?.state === FIBER_STATE.UNLOADING,
+              // The SHELL binds THIS instance's runtime ctx: one authenticated
+              // `pluginEvents/follow` stream per shell, mounted from the HMR client's own
+              // generated Remote contribution and gated by remoteAccess (upstream's gate).
+              // The stream owns reconnection; this holder owns arm/disarm only.
+              subscribePluginGraph: handlers => pluginEventsSubscribe(liveCtx, handlers, options.pluginEventsSeams),
+            })
+          }
         } catch (error) {
           console.error(`[shell] instance ${instanceId} live plugin sync failed to arm:`, error)
         }
@@ -1201,10 +1404,7 @@ export function bootInstanceShell(
       let caughtFailedEntries: string[] = []
       const toleratedExtraRows = new Set(extraRows.map(row => row.id))
       try {
-        caughtFailedEntries = collectFailedEntries(
-          staleEntry?.runtimeCtx,
-          toleratedExtraRows,
-        )
+        caughtFailedEntries = collectFailedEntries(staleEntry?.runtimeCtx, toleratedExtraRows)
       } catch (error) {
         console.error(`[shell] instance ${instanceId} failed-entry sweep unavailable:`, error)
       }
@@ -1232,28 +1432,22 @@ export function bootInstanceShell(
       // The failure overlay owns the surface; a stashed verdict must not linger.
       pendingDegrades.delete(instanceId)
       return {
-        instanceId, basePath, booted: false, booting: false, error: message, degraded: null,
+        instanceId,
+        basePath,
+        booted: false,
+        booting: false,
+        error: message,
+        degraded: null,
         ...(caughtFailedEntries.length === 0 ? {} : { failedEntries: caughtFailedEntries }),
       } satisfies ShellState
+    } finally {
+      releasePageBoot?.()
     }
-    })
-    // 页面级链推进超时护栏：永不 settle 的 boot 在 BOOT_TIMEOUT_MS 后只放行其他 id；
-    // runTask 仍被本 id 的 instance tail 持有。never rejects；到期只 LOG，晚 settle
-    // 仍受代际门控。
-    bootChain = withDeadline<ShellState | undefined>(
-      runTask.then(value => value, () => undefined),
-      {
-        ms: BOOT_TIMEOUT_MS,
-        onExpire: () => {
-          console.error(`[shell] boot timed out after ${BOOT_TIMEOUT_MS}ms — queue continues (late settle remains generation-gated)`)
-          return undefined
-        },
-        scheduler: WAIT_SCHEDULER,
-      },
-    ).then(() => undefined)
-    return runTask
   })
-  const instanceTail = task.then(() => undefined, () => undefined)
+  const instanceTail = task.then(
+    () => undefined,
+    () => undefined,
+  )
   instanceBootTails.set(instanceId, instanceTail)
   instanceBootStartedAt.set(instanceId, Date.now())
   void instanceTail.then(() => {
@@ -1296,7 +1490,6 @@ export function tailWaitRemainingMs(deadlineAt: number | undefined, now: number)
   return Math.max(0, deadlineAt - now)
 }
 
-
 /**
  * Request opening one session: schedule dispatch when the shell already booted, else queue
  * for the boot-settle flush. Resolves once the runtime accepted the open (the sessions face and
@@ -1306,30 +1499,42 @@ export function tailWaitRemainingMs(deadlineAt: number | undefined, now: number)
 export function openInstanceSession(instanceId: string, sessionId: string, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.resolve()
   const previous = lastRequestedSession.get(instanceId)
-  if (previous?.sessionId === sessionId && previous.signal === signal && previous.task !== undefined) return previous.task
-  const request: { sessionId: string, signal: AbortSignal | undefined, task?: Promise<void> } = { sessionId, signal }
+  if (previous?.sessionId === sessionId && previous.signal === signal && previous.task !== undefined)
+    return previous.task
+  const request: { sessionId: string; signal: AbortSignal | undefined; task?: Promise<void> } = { sessionId, signal }
   lastRequestedSession.set(instanceId, request)
   const isCurrent = () => !signal?.aborted && lastRequestedSession.get(instanceId) === request
   const holder = entries.get(instanceId)
-  const task = holder === undefined
-    ? pendingOpens.enqueue(instanceId, sessionId, isCurrent, signal)
-    : dispatchOpen(instanceId, holder, sessionId, undefined, isCurrent, signal)
+  const task =
+    holder === undefined
+      ? pendingOpens.enqueue(instanceId, sessionId, isCurrent, signal)
+      : dispatchOpen(instanceId, holder, sessionId, undefined, isCurrent, signal)
   request.task = task
-  const clearTask = () => { delete request.task }
+  const clearTask = () => {
+    delete request.task
+  }
   void task.then(clearTask, clearTask)
   return task
 }
 
 export function currentSessionFace(instanceId: string): SessionsLoose | undefined {
-  try { return entries.get(instanceId)?.entry.runtimeCtx?.sessions as unknown as SessionsLoose | undefined }
-  catch { return undefined }
+  try {
+    return entries.get(instanceId)?.entry.runtimeCtx?.sessions as unknown as SessionsLoose | undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** A hidden source can cold-start only when its live UI owns no protected state. */
 export function mayReleaseIdleInstance(instanceId: string): boolean {
   const holder = entries.get(instanceId)
-  if (holder?.lastState?.booted !== true || holder.lastState.degraded !== null
-    || holder.activeDispatchCancels.size !== 0 || lastRequestedSession.get(instanceId)?.task !== undefined) return false
+  if (
+    holder?.lastState?.booted !== true ||
+    holder.lastState.degraded !== null ||
+    holder.activeDispatchCancels.size !== 0 ||
+    lastRequestedSession.get(instanceId)?.task !== undefined
+  )
+    return false
   const ctx = holder.entry.runtimeCtx
   return ctx !== undefined && canReleaseIdleView(ctx)
 }
@@ -1340,8 +1545,10 @@ export function sourceRetainsOpenSession(instanceId: string, fingerprint: string
   if (holder?.lastState?.booted !== true || holder.activeDispatchCancels.size !== 0) return false
   try {
     const ctx = holder.entry.runtimeCtx
-    return ctx?.get('chamberSourceFingerprint', false) === fingerprint
-      && sessionOpenState(ctx.sessions as unknown as SessionsLoose, sessionId) === 'open'
+    return (
+      ctx?.get('chamberSourceFingerprint', false) === fingerprint &&
+      sessionOpenState(ctx.sessions as unknown as SessionsLoose, sessionId) === 'open'
+    )
   } catch {
     return false
   }
@@ -1351,16 +1558,23 @@ export function sourceRetainsOpenSession(instanceId: string, fingerprint: string
  * including when a shell is rebuilt for the same source id. */
 export function readInstanceConnectionGeneration(instanceId: string, fingerprint: string): object | undefined {
   try {
-    const ctx = entries.get(instanceId)?.entry.runtimeCtx as {
-      chamberSourceFingerprint?: string
-      connection?: { generation: { getSnapshot(): object | undefined } }
-    } | undefined
+    const ctx = entries.get(instanceId)?.entry.runtimeCtx as
+      | {
+          chamberSourceFingerprint?: string
+          connection?: { generation: { getSnapshot(): object | undefined } }
+        }
+      | undefined
     return ctx?.chamberSourceFingerprint === fingerprint ? ctx.connection?.generation.getSnapshot() : undefined
-  } catch { return undefined }
+  } catch {
+    return undefined
+  }
 }
 
 /** The page-level recovery seat reads the same concrete session as the header seat. */
-export function readInstanceSessionStreamHealth(instanceId: string, sessionId: string): {
+export function readInstanceSessionStreamHealth(
+  instanceId: string,
+  sessionId: string,
+): {
   openState: 'cold' | 'loading' | 'open' | 'error'
   openInFlight: boolean | undefined
   resyncInFlight: boolean
@@ -1396,14 +1610,16 @@ function flushPendingOpens(instanceId: string): void {
   const holder = entries.get(instanceId)
   if (holder === undefined) return
   pendingOpens.flush(instanceId, (sessionId, deadline, isCurrent, signal) =>
-    dispatchOpen(instanceId, holder, sessionId, deadline, isCurrent, signal))
+    dispatchOpen(instanceId, holder, sessionId, deadline, isCurrent, signal),
+  )
 }
 
 /** Boot failed: the queued opens can never dispatch — drop them loud. */
 function rejectPendingOpens(instanceId: string, message: string): void {
   const error = new Error(`实例 ${instanceId} 无法打开会话：${message}`)
   const count = pendingOpens.reject(instanceId, error)
-  if (count > 0) console.error(`[shell] instance ${instanceId} failed to boot; ${count} queued session open(s) dropped: ${message}`)
+  if (count > 0)
+    console.error(`[shell] instance ${instanceId} failed to boot; ${count} queued session open(s) dropped: ${message}`)
 }
 
 /** The official view owner's navigation entry point (the ui-workspace service). */
@@ -1429,7 +1645,7 @@ function readSessionViewNavigation(ctx: object): SessionViewNavigation | undefin
   const found = reflect.get('uiWorkspace', false)
   if (found === null || found === undefined || typeof found !== 'object') return undefined
   const candidate = found as { openSession?: unknown }
-  return typeof candidate.openSession === 'function' ? candidate as SessionViewNavigation : undefined
+  return typeof candidate.openSession === 'function' ? (candidate as SessionViewNavigation) : undefined
 }
 
 /**
@@ -1508,11 +1724,15 @@ function dispatchOpen(
           // Swallow: the deadline report stands on the observed attempts.
         }
       }
-      fail(new Error(serviceSeen
-        ? (viewSeen
-          ? `会话 ${sessionId} 未出现在实例会话列表中（等待超时）`
-          : `实例会话导航服务不可用（boot 未完全就绪）：会话 ${sessionId} 未打开`)
-        : `实例会话服务不可用（boot 未完全就绪）：会话 ${sessionId} 未打开`))
+      fail(
+        new Error(
+          serviceSeen
+            ? viewSeen
+              ? `会话 ${sessionId} 未出现在实例会话列表中（等待超时）`
+              : `实例会话导航服务不可用（boot 未完全就绪）：会话 ${sessionId} 未打开`
+            : `实例会话服务不可用（boot 未完全就绪）：会话 ${sessionId} 未打开`,
+        ),
+      )
     }
 
     /** Schedule the next poll inside the remaining budget; at the deadline the report fires. */
@@ -1759,10 +1979,7 @@ export function disposeAllShells(): void {
  * console ring, which keeps error level); the durable trail stays the carrier's
  * `dsh-chamber:stream-forensics` facts plus the control-plane's WS close line.
  */
-export function reconnectInstanceConnection(
-  instanceId: string,
-  reason: 'fallback' | 'authority' | 'manual',
-): boolean {
+export function reconnectInstanceConnection(instanceId: string, reason: 'fallback' | 'authority' | 'manual'): boolean {
   const holder = entries.get(instanceId)
   if (holder === undefined) return false
   try {
@@ -1775,7 +1992,9 @@ export function reconnectInstanceConnection(
     connection.reconnect()
     try {
       console.warn(`[renderer] connection reconnect: ${instanceId} (${reason})`)
-    } catch { /* logging never decides the reconnect outcome */ }
+    } catch {
+      /* logging never decides the reconnect outcome */
+    }
     // ConnectionHandle.reconnect() is a silent no-op with no owner (deep no-op still reports
     // true here); unreachable for this caller.
     return true

@@ -6,6 +6,7 @@
 //  见 packages/renderer/index.html），页面事实到达后按主题换色。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class ThemedBackgroundTests: XCTestCase {
@@ -16,7 +17,8 @@ final class ThemedBackgroundTests: XCTestCase {
     }
 
     private func assertSameRGB(_ a: NSColor, _ b: NSColor, file: StaticString = #filePath, line: UInt = #line) {
-        let lhs = srgb(a), rhs = srgb(b)
+        let lhs = srgb(a)
+        let rhs = srgb(b)
         XCTAssertEqual(lhs.0, rhs.0, accuracy: 0.001, file: file, line: line)
         XCTAssertEqual(lhs.1, rhs.1, accuracy: 0.001, file: file, line: line)
         XCTAssertEqual(lhs.2, rhs.2, accuracy: 0.001, file: file, line: line)
@@ -24,10 +26,12 @@ final class ThemedBackgroundTests: XCTestCase {
 
     /// 无事实 / 暗色主题 → 与页面骨架常量同值（首帧不反向闪色）。
     func testSkeletonColorUntilFactsSayLight() {
-        assertSameRGB(MainWindowController.themedBackgroundColor(pageIsDark: nil),
-                      MainWindowController.windowBackgroundColor)
-        assertSameRGB(MainWindowController.themedBackgroundColor(pageIsDark: true),
-                      MainWindowController.windowBackgroundColor)
+        assertSameRGB(
+            MainWindowController.themedBackgroundColor(pageIsDark: nil),
+            MainWindowController.windowBackgroundColor)
+        assertSameRGB(
+            MainWindowController.themedBackgroundColor(pageIsDark: true),
+            MainWindowController.windowBackgroundColor)
         let skeleton = srgb(MainWindowController.windowBackgroundColor)
         XCTAssertEqual(skeleton.0, 15.0 / 255.0, accuracy: 0.001)
         XCTAssertEqual(skeleton.2, 21.0 / 255.0, accuracy: 0.001)

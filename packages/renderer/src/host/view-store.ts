@@ -28,6 +28,22 @@ export interface ViewSnapshot {
   sessionReveal?: SessionReveal
 }
 
+/**
+ * Keep the outgoing body alive through handoff. On the incoming shell the
+ * official workspace still owns its previous selection until dispatch accepts
+ * this intent. Waking a parked Chat earlier mounts that previous history only
+ * to discard it. The editor, navigation and shell stay mounted throughout.
+ */
+export function shouldPresentConversation(
+  view: ViewSnapshot,
+  sourceId: string,
+  openIntent: string | undefined,
+): boolean {
+  if (view.painted === sourceId) return true
+  if (view.active !== sourceId) return false
+  return view.sessionReveal === undefined || openIntent === undefined
+}
+
 export interface HiddenView {
   readonly sourceId: string
   readonly hiddenAt: number
@@ -46,11 +62,15 @@ export function scopeWarmHistoryOpening(
   ownsShell: () => boolean,
   schedule: typeof afterNextPaint = afterNextPaint,
 ): (sessionId: string) => WarmHistoryOpening | undefined {
-  return (sessionId) => {
+  return sessionId => {
     const requestFor = (view: ViewSnapshot): SessionReveal | undefined => {
       const request = view.sessionReveal
-      return view.active === sourceId && view.painted !== sourceId
-        && request?.sessionId === sessionId && !request.signal.aborted ? request : undefined
+      return view.active === sourceId &&
+        view.painted !== sourceId &&
+        request?.sessionId === sessionId &&
+        !request.signal.aborted
+        ? request
+        : undefined
     }
     if (!ownsShell() || requestFor(store.getSnapshot())?.stageHistory !== true) return undefined
 
@@ -82,14 +102,26 @@ export function scopeWarmHistoryOpening(
           cancel?.()
           cancel = undefined
           owner = view
-          if (!ownsShell()) { close(); return }
-          if (view.painted === sourceId) { publish(); return }
+          if (!ownsShell()) {
+            close()
+            return
+          }
+          if (view.painted === sourceId) {
+            publish()
+            return
+          }
           const request = requestFor(view)
-          if (request?.stageHistory === false) { publish(); return }
+          if (request?.stageHistory === false) {
+            publish()
+            return
+          }
           if (request !== undefined) {
             cancel = schedule(() => {
               if (disposed) return
-              if (!ownsShell()) { close(); return }
+              if (!ownsShell()) {
+                close()
+                return
+              }
               if (store.getSnapshot() === view && !request.signal.aborted) publish()
             })
           }
@@ -123,8 +155,12 @@ export function createViewStore(initial: string): ViewStore {
   let lastHidden: HiddenView | undefined
   const listeners = createListenerSet()
   const emit = (next: ViewSnapshot): void => {
-    if (next.active === snapshot.active && next.painted === snapshot.painted
-      && next.sessionReveal === snapshot.sessionReveal) return
+    if (
+      next.active === snapshot.active &&
+      next.painted === snapshot.painted &&
+      next.sessionReveal === snapshot.sessionReveal
+    )
+      return
     if (next.painted !== snapshot.painted) lastHidden = { sourceId: snapshot.painted, hiddenAt: monotonicNow() }
     snapshot = next
     listeners.notify()
@@ -138,11 +174,16 @@ export function createViewStore(initial: string): ViewStore {
       const reveal = painted === viewId || sessionReveal === undefined ? {} : { sessionReveal }
       emit({ active: viewId, painted, ...reveal })
     },
-    paint(viewId) { emit({ active: snapshot.active, painted: viewId }) },
+    paint(viewId) {
+      emit({ active: snapshot.active, painted: viewId })
+    },
     retire(retired, fallback) {
       const painted = retired.has(snapshot.painted) ? fallback : snapshot.painted
-      const active = !retired.has(snapshot.active) ? snapshot.active
-        : snapshot.sessionReveal === undefined ? fallback : painted
+      const active = !retired.has(snapshot.active)
+        ? snapshot.active
+        : snapshot.sessionReveal === undefined
+          ? fallback
+          : painted
       const sessionReveal = active === snapshot.active && active !== painted ? snapshot.sessionReveal : undefined
       emit({ active, painted, ...(sessionReveal === undefined ? {} : { sessionReveal }) })
     },

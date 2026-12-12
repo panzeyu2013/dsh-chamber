@@ -4,10 +4,24 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import { isRecord } from '@dsh-chamber/dsh-chamber-wire/json-guards'
-import { diagnosticCount, diagnosticId, diagnosticTime, LOCAL_PLUGIN_OPERATION, projectLocalPluginOperation,
-  type LocalPluginOperation } from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
-import { LOCAL_HOST_DIAGNOSTIC, projectLocalHostDiagnostic, type LocalHostDiagnostic } from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
-import { atomicWritePrivateFileNoFollow, ensurePrivateDirectoryNoFollow, readPrivateFileNoFollow } from './control-plane-module.ts'
+import {
+  diagnosticCount,
+  diagnosticId,
+  diagnosticTime,
+  LOCAL_PLUGIN_OPERATION,
+  projectLocalPluginOperation,
+  type LocalPluginOperation,
+} from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
+import {
+  LOCAL_HOST_DIAGNOSTIC,
+  projectLocalHostDiagnostic,
+  type LocalHostDiagnostic,
+} from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
+import {
+  atomicWritePrivateFileNoFollow,
+  ensurePrivateDirectoryNoFollow,
+  readPrivateFileNoFollow,
+} from './control-plane-module.ts'
 
 const HISTORY_LIMIT = 100
 const HISTORY_BYTES = 64 * 1024
@@ -33,9 +47,14 @@ function storedRecord(value: unknown): HistoryRecord | null {
   if (!isRecord(value)) return null
   const time = diagnosticTime(value.time)
   const operation = projectLocalPluginOperation(value.operation)
-  return time === undefined || operation === null ? null : {
-    time, operation, runId: diagnosticId(value.runId), transportDropped: diagnosticCount(value.transportDropped),
-  }
+  return time === undefined || operation === null
+    ? null
+    : {
+        time,
+        operation,
+        runId: diagnosticId(value.runId),
+        transportDropped: diagnosticCount(value.transportDropped),
+      }
 }
 
 export function recordLocalPluginOperation(userDataDir: string, value: unknown): void {
@@ -54,7 +73,10 @@ export function recordLocalPluginOperation(userDataDir: string, value: unknown):
     if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
   const records = Array.isArray(previous)
-    ? previous.slice(-(HISTORY_LIMIT - 1)).map(storedRecord).filter(record => record !== null)
+    ? previous
+        .slice(-(HISTORY_LIMIT - 1))
+        .map(storedRecord)
+        .filter(record => record !== null)
     : []
   records.push(record)
   let json = JSON.stringify(records)
@@ -103,8 +125,10 @@ export function createLocalRecoveryDiagnostics(userDataDir: string, report: (fai
   }
 
   function onExit(code: number | null, signal: NodeJS.Signals | null): void {
-    exit = { code: typeof code === 'number' && code >= 0 && code <= 255 ? code : null,
-      signal: signal !== null && SIGNALS.includes(signal) ? signal : null }
+    exit = {
+      code: typeof code === 'number' && code >= 0 && code <= 255 ? code : null,
+      signal: signal !== null && SIGNALS.includes(signal) ? signal : null,
+    }
   }
 
   function observeHostSpawn(next: ChildProcess): void {
@@ -132,7 +156,14 @@ export function createLocalRecoveryDiagnostics(userDataDir: string, report: (fai
         }
         if (!reported && (status === 'error' || status === 'restart-exhausted')) {
           reported = true
-          report({ phase: hasRun ? 'running' : 'startup', state: status, since: attemptStart, diagnostic, exit, historyIncomplete })
+          report({
+            phase: hasRun ? 'running' : 'startup',
+            state: status,
+            since: attemptStart,
+            diagnostic,
+            exit,
+            historyIncomplete,
+          })
         }
       })
     },

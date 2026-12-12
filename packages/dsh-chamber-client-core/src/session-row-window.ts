@@ -51,8 +51,6 @@ export function sessionRowWindow(params: SessionRowWindowParams): SessionRowWind
  * `collapsedSessionRows` 同构（同样不看 expanded），故同一个控件给出收起。
  * @param params - 不含 expanded（本函数的语义即「未展开的窗口」）。
  */
-export function sessionRowDisclosure(
-  params: Omit<SessionRowWindowParams, 'expanded'>,
-): SessionRowWindowResult {
+export function sessionRowDisclosure(params: Omit<SessionRowWindowParams, 'expanded'>): SessionRowWindowResult {
   return sessionRowWindow({ ...params, expanded: false })
 }

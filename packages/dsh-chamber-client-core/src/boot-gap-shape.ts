@@ -34,9 +34,7 @@ export function bootGapShape(gap: ServerBootGap): BootGapShape {
     }
     case 'deferred-registration-failed': {
       const failed = (gap.failedIds ?? []).length
-      return failed === 0
-        ? { key: 'generic' }
-        : { key: 'deferred-registration-failed', failed }
+      return failed === 0 ? { key: 'generic' } : { key: 'deferred-registration-failed', failed }
     }
   }
 }

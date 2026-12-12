@@ -17,7 +17,9 @@ const SECURITY_HEADERS = {
  * page's own origin); this layer never rebuilds it from listener configuration.
  */
 export function applyBrowserResponseHeaders(
-  res: ApiResponse, frameSources: readonly string[], htmlPreviewUrl?: string,
+  res: ApiResponse,
+  frameSources: readonly string[],
+  htmlPreviewUrl?: string,
 ): void {
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
   const nonce = randomBytes(18).toString('base64')

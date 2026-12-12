@@ -9,7 +9,7 @@
  *  1. `selected === painted` ⇒ 稳态不做事；2. 目标不可挂载（已回收/退役）⇒ 立即收敛
  *     （绝不把死视图留在屏上等一个永远不来的揭示）；3. 目标 boot 失败 ⇒ 立即揭示（失败覆盖层
  *     模态且不透明）；4. 壳已 settle 且指定会话正文可呈现 ⇒ 立即揭示；
- *  5. 目标是已绑定的非空会话且在加载历史 ⇒ 给正文一个短窗口，随后先展示目标输入栏；
+ *  5. 目标已绑定可编辑输入栏且等待网络历史 ⇒ 立即交接。仅 Markdown 和阅读位置恢复保留短窗口；
  *  6. 指定会话尚不能显示 ⇒ 保留旧界面，由共享呈现期限兜底。
  *  7. 只切来源或目标启动被推迟 ⇒ 沿用 1s 窗口，显示目标壳或连接/重试入口。
  * `holdStartedAtMs === null` 表示窗口未锚定，调用方在同一拍建立起点。
@@ -23,7 +23,7 @@ import { PRESENTATION_THRESHOLDS } from '@dsh-chamber/dsh-stream-state'
 
 /** Source-only hold bound. */
 export const REVEAL_HOLD_MAX_MS = 1_000
-/** Give fast opens time to show the transcript before revealing a loading conversation. */
+/** Let local Markdown and reading-position work settle before displaying an incomplete transcript. */
 const SESSION_LOADING_HOLD_MS = 200
 
 export interface RevealFacts {
@@ -37,7 +37,7 @@ export interface RevealFacts {
   targetSettled: boolean
   /** A clicked session is still missing a ready main conversation body. */
   targetSessionPending?: boolean
-  /** The requested session has its own docked composer while history loads. */
+  /** The requested editor is bound but local transcript rendering or reading restoration is unfinished. */
   targetSessionLoading?: boolean
   /** The target needs its existing connect/retry affordance before the shell can start. */
   targetBootDeferred?: boolean
@@ -52,9 +52,9 @@ export interface RevealFacts {
 export type RevealReason = 'steady' | 'painted' | 'unmountable' | 'settled' | 'failed' | 'loading' | 'expired'
 
 export type RevealVerdict =
-  | { reveal: true, reason: Exclude<RevealReason, 'steady' | 'painted'> }
-  | { reveal: false, reason: 'steady' }
-  | { reveal: false, reason: 'painted', wakeAfterMs: number }
+  | { reveal: true; reason: Exclude<RevealReason, 'steady' | 'painted'> }
+  | { reveal: false; reason: 'steady' }
+  | { reveal: false; reason: 'painted'; wakeAfterMs: number }
 
 /** 规则见文件头（顺序即优先级）。 */
 export function shouldReveal(facts: RevealFacts): RevealVerdict {
@@ -64,8 +64,11 @@ export function shouldReveal(facts: RevealFacts): RevealVerdict {
   if (facts.targetSettled && facts.targetSessionPending !== true) return { reveal: true, reason: 'settled' }
   const loading = facts.targetSettled && facts.targetSessionLoading === true
   const awaitingSession = facts.targetSessionPending === true && facts.targetBootDeferred !== true && !loading
-  const limit = loading ? SESSION_LOADING_HOLD_MS
-    : awaitingSession ? PRESENTATION_THRESHOLDS.surfaceMaxHoldMs : REVEAL_HOLD_MAX_MS
+  const limit = loading
+    ? SESSION_LOADING_HOLD_MS
+    : awaitingSession
+      ? PRESENTATION_THRESHOLDS.surfaceMaxHoldMs
+      : REVEAL_HOLD_MAX_MS
   const remaining = revealHoldRemainingMs(facts.holdStartedAtMs, facts.nowMs, limit)
   if (remaining === 0) return { reveal: true, reason: loading ? 'loading' : 'expired' }
   return { reveal: false, reason: 'painted', wakeAfterMs: remaining }
@@ -88,7 +91,11 @@ export function revealHoldStartedAt(
  * 距到期还有多久（ms；钳到 [0, limit]），调用方据此重臂一次性定时器。
  * 未锚定 ⇒ 返回满窗（不是 0）——锚定缺失绝不能变成提前揭示。
  */
-export function revealHoldRemainingMs(holdStartedAtMs: number | null, nowMs: number, limit = REVEAL_HOLD_MAX_MS): number {
+export function revealHoldRemainingMs(
+  holdStartedAtMs: number | null,
+  nowMs: number,
+  limit = REVEAL_HOLD_MAX_MS,
+): number {
   if (holdStartedAtMs === null) return limit
   const elapsed = nowMs - holdStartedAtMs
   return Math.min(limit, Math.max(0, limit - elapsed))

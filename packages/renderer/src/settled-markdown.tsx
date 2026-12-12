@@ -1,4 +1,14 @@
-import { Component, createContext, startTransition, useContext, useLayoutEffect, useState, type ContextType, type ReactNode, type RefObject } from 'react'
+import {
+  Component,
+  createContext,
+  startTransition,
+  useContext,
+  useLayoutEffect,
+  useState,
+  type ContextType,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import type { parseGfmWithMath } from '@deepseek-ai/dsh-client-ui-primitives/src/client/markdown/parse.ts'
 import { shouldRunBackgroundPhase, subscribeForegroundPhase } from './background-phase.ts'
 import { afterNextPaint } from './frame-coalescer.ts'
@@ -109,10 +119,13 @@ function watchViewport(column: HTMLElement, block: HTMLElement, update: (visible
   if (viewport === undefined) {
     const blocks = new Map<Element, (visible: boolean) => void>()
     const root = column.closest('[data-conversation-scroll]') ?? column.parentElement
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) blocks.get(entry.target)?.(entry.isIntersecting)
-      queue.changed()
-    }, { root })
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) blocks.get(entry.target)?.(entry.isIntersecting)
+        queue.changed()
+      },
+      { root },
+    )
     viewport = { observer, blocks }
     viewports.set(column, viewport)
   }
@@ -133,10 +146,16 @@ export const MarkdownSessionContext = createContext<string | undefined>(undefine
 
 /** Prepare one mounted assistant block. A hidden resident shell releases its queue share. */
 export function usePreparedMarkdown(
-  text: string, eligible: boolean, ref: RefObject<HTMLDivElement | null>,
+  text: string,
+  eligible: boolean,
+  ref: RefObject<HTMLDivElement | null>,
 ): MarkdownDelivery<Tree> | null {
   const sessionId = useContext(MarkdownSessionContext)
-  const [delivery, setDelivery] = useState<{ text: string; sessionId: string | undefined; value: MarkdownDelivery<Tree> }>()
+  const [delivery, setDelivery] = useState<{
+    text: string
+    sessionId: string | undefined
+    value: MarkdownDelivery<Tree>
+  }>()
   const offload = eligible && text.length >= WORKER_MIN_CHARS && typeof Worker === 'function'
   const cached = offload ? readTree(text) : undefined
   const delivered = delivery?.text === text && delivery.sessionId === sessionId
@@ -150,14 +169,19 @@ export function usePreparedMarkdown(
     const column = element.closest<HTMLElement>('[data-chat-flow]')
     let inView = false
     let unsubscribe: (() => void) | undefined
-    const presenting = (): boolean => source === undefined || (selection === undefined
-      ? !view?.matches('.instance-hidden, .instance-pending') : selection.painted === source)
-    const requested = (): boolean => source !== undefined && selection?.active === source
-      && (selection.sessionReveal === undefined || (!selection.sessionReveal.signal.aborted
-        && selection.sessionReveal.sessionId === boundSession))
-    const ownsBlock = (): boolean => element.isConnected && ref.current === element
-      && (session === null || (session.contains(element) && session.dataset.conversationSession === boundSession))
-      && (view === null || (view.contains(element) && view.dataset.instance === source))
+    const presenting = (): boolean =>
+      source === undefined ||
+      (selection === undefined ? !view?.matches('.instance-hidden, .instance-pending') : selection.painted === source)
+    const requested = (): boolean =>
+      source !== undefined &&
+      selection?.active === source &&
+      (selection.sessionReveal === undefined ||
+        (!selection.sessionReveal.signal.aborted && selection.sessionReveal.sessionId === boundSession))
+    const ownsBlock = (): boolean =>
+      element.isConnected &&
+      ref.current === element &&
+      (session === null || (session.contains(element) && session.dataset.conversationSession === boundSession)) &&
+      (view === null || (view.contains(element) && view.dataset.instance === source))
     const priority = (): number => {
       if (!ownsBlock()) return -1
       const painted = presenting()
@@ -171,7 +195,8 @@ export function usePreparedMarkdown(
         } else if (opening.direction === 'turn') {
           if (element.closest(`[data-chat-turn="${opening.turn}"]`) !== null) return 4
         } else if (opening.anchor.isConnected) {
-          const relation = opening.direction === 'after' ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING
+          const relation =
+            opening.direction === 'after' ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING
           if ((opening.anchor.compareDocumentPosition(element) & relation) !== 0) return 3
         }
       }
@@ -186,16 +211,22 @@ export function usePreparedMarkdown(
       unsubscribe ??= queue.subscribe(text, {
         priority,
         deliver: value => {
-          if (ownsBlock() && (presenting() || requested())) startTransition(() => setDelivery({ text, sessionId, value }))
+          if (ownsBlock() && (presenting() || requested()))
+            startTransition(() => setDelivery({ text, sessionId, value }))
         },
       })
     }
-    const bindings = source === undefined ? undefined : bindingsBySource.get(source) ?? new Set<() => void>()
+    const bindings = source === undefined ? undefined : (bindingsBySource.get(source) ?? new Set<() => void>())
     if (source !== undefined && bindings !== undefined) {
       bindings.add(refresh)
       bindingsBySource.set(source, bindings)
     }
-    const stopViewport = column === null ? undefined : watchViewport(column, element, visible => { inView = visible })
+    const stopViewport =
+      column === null
+        ? undefined
+        : watchViewport(column, element, visible => {
+            inView = visible
+          })
     refresh()
     return () => {
       bindings?.delete(refresh)
@@ -225,7 +256,7 @@ export class MarkdownCommit extends Component<MarkdownCommitProps> {
   override getSnapshotBeforeUpdate(previous: MarkdownCommitProps): (() => void) | null {
     const element = this.props.elementRef.current
     return element !== null && previous.readingPending && !this.props.readingPending
-      ? this.context?.(element) ?? null
+      ? (this.context?.(element) ?? null)
       : null
   }
 
@@ -233,5 +264,7 @@ export class MarkdownCommit extends Component<MarkdownCommitProps> {
     settle?.()
   }
 
-  override render(): ReactNode { return this.props.children }
+  override render(): ReactNode {
+    return this.props.children
+  }
 }

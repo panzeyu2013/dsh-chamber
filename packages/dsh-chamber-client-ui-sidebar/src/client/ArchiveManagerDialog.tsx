@@ -31,7 +31,11 @@ import {
 import cc from './sidebar-chamber.module.css'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { groupArchivedRows, workspaceAccentStyle, type ArchivedSessionGroup } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import {
+  groupArchivedRows,
+  workspaceAccentStyle,
+  type ArchivedSessionGroup,
+} from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { getInstanceClient, isInstanceUnavailable } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { unarchiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { actionErrorKeyForState } from './action-error-copy.ts'
@@ -98,7 +102,9 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
   // dialog (the shell unmounts us on close/source-loss).
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false }
+    return () => {
+      mountedRef.current = false
+    }
   }, [])
 
   useEffect(() => {
@@ -198,7 +204,9 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
       disarmConfirm(true)
     }
     document.addEventListener('keydown', onKeyDown, true)
-    return () => { document.removeEventListener('keydown', onKeyDown, true) }
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
   }, [confirming, disarmConfirm])
 
   // Keyboard lands on the SAFE default (取消 is the bar's first button); the risk
@@ -233,7 +241,7 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
 
   const toggleAll = (): void => {
     if (busy || confirming !== null) return
-    setSelected(prev => prev.size === rowIds.length && rowIds.length > 0 ? new Set() : new Set(rowIds))
+    setSelected(prev => (prev.size === rowIds.length && rowIds.length > 0 ? new Set() : new Set(rowIds)))
   }
 
   /** Select/deselect every row of one workspace group; a collapsed group keeps
@@ -331,7 +339,9 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
         // 事实（带英文尾巴），与行级动作共用同一套本地化（design 02 §3.5）。
         const friendly = message.startsWith('busy:')
           ? t('archive.manager.busyOther')
-          : isInstanceUnavailable(error) ? t(actionErrorKeyForState(error.state)) : message
+          : isInstanceUnavailable(error)
+            ? t(actionErrorKeyForState(error.state))
+            : message
         setNote({ kind: 'error', text: friendly })
       } finally {
         if (mountedRef.current) setBusyKind(null)
@@ -363,7 +373,9 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
             if (failure === null) {
               failure = isInstanceUnavailable(error)
                 ? t(actionErrorKeyForState(error.state))
-                : error instanceof Error ? error.message : String(error)
+                : error instanceof Error
+                  ? error.message
+                  : String(error)
             }
           }
         }
@@ -433,12 +445,10 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
       : titleText(row.title)
 
   const countKey: SidebarKey = rowIds.length === 1 ? 'archive.manager.rowCount.one' : 'archive.manager.rowCount.other'
-  const selectedCountKey: SidebarKey = selected.size === 1
-    ? 'archive.manager.deleteSelected.one'
-    : 'archive.manager.deleteSelected.other'
-  const selectedRestoreKey: SidebarKey = selected.size === 1
-    ? 'archive.manager.restoreSelected.one'
-    : 'archive.manager.restoreSelected.other'
+  const selectedCountKey: SidebarKey =
+    selected.size === 1 ? 'archive.manager.deleteSelected.one' : 'archive.manager.deleteSelected.other'
+  const selectedRestoreKey: SidebarKey =
+    selected.size === 1 ? 'archive.manager.restoreSelected.one' : 'archive.manager.restoreSelected.other'
 
   // View-mode derivation: the destructive surface is EXACTLY the listed view —
   // rows only render when the archive set is authoritative and non-empty, so a
@@ -471,9 +481,10 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
   // states it honestly instead of greying the controls out.
   const unprotected = server.runtime?.current === undefined
   // The armed confirm's message: single-row subject (title) or counted set.
-  const armedCountKey: SidebarKey = (confirming?.ids.length ?? 0) === 1
-    ? 'archive.manager.confirmSelected.one'
-    : 'archive.manager.confirmSelected.other'
+  const armedCountKey: SidebarKey =
+    (confirming?.ids.length ?? 0) === 1
+      ? 'archive.manager.confirmSelected.one'
+      : 'archive.manager.confirmSelected.other'
 
   return (
     <Modal
@@ -482,7 +493,7 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
       title={`${t('archive.manager.title')} · ${server.label}`}
       closeLabel={t('action.cancel')}
       className={cc.archiveManagerDialog}
-      footer={(
+      footer={
         <div className={cc.archiveManagerFootBar}>
           <span className={cc.archiveManagerFootStatus} role={busy ? 'status' : undefined}>
             {busy && (
@@ -499,7 +510,9 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
               <Button
                 variant="outline"
                 disabled={inputLocked || selected.size === 0}
-                onClick={() => { runRestore([...selected]) }}
+                onClick={() => {
+                  runRestore([...selected])
+                }}
               >
                 {t(selectedRestoreKey, { count: selected.size })}
               </Button>
@@ -507,14 +520,16 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
                 variant="outline"
                 className={cc.archiveManagerDanger}
                 disabled={inputLocked || selected.size === 0}
-                onClick={(event: ReactMouseEvent<HTMLButtonElement>) => { deleteSelected(event.currentTarget) }}
+                onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
+                  deleteSelected(event.currentTarget)
+                }}
               >
                 {t(selectedCountKey, { count: selected.size })}
               </Button>
             </>
           )}
         </div>
-      )}
+      }
     >
       <div ref={panelRef} tabIndex={-1} className={cc.archiveManagerPanel}>
         {confirming !== null && (
@@ -529,15 +544,16 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
                 ? t('archive.manager.confirmSingle', { title: confirming.title })
                 : t(armedCountKey, { count: confirming.ids.length })}
             </span>
-            <Button variant="outline" size="sm" onClick={() => { disarmConfirm(true) }}>
-              {t('action.cancel')}
-            </Button>
             <Button
               variant="outline"
               size="sm"
-              className={cc.archiveManagerDanger}
-              onClick={acceptConfirm}
+              onClick={() => {
+                disarmConfirm(true)
+              }}
             >
+              {t('action.cancel')}
+            </Button>
+            <Button variant="outline" size="sm" className={cc.archiveManagerDanger} onClick={acceptConfirm}>
               {t('archive.manager.confirmDelete')}
             </Button>
           </div>
@@ -548,15 +564,23 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
             {server.aggregateError !== '' ? ` ${server.aggregateError}` : ''}
           </div>
         ) : !landed ? (
-          <div className={cc.archiveManagerNoteRow} role="status">{t('archive.manager.loading')}</div>
+          <div className={cc.archiveManagerNoteRow} role="status">
+            {t('archive.manager.loading')}
+          </div>
         ) : degraded ? (
-          <div className={cc.archiveManagerNoteRow} role="status">{t('archive.manager.degraded')}</div>
+          <div className={cc.archiveManagerNoteRow} role="status">
+            {t('archive.manager.degraded')}
+          </div>
         ) : rows.length === 0 ? (
-          <div className={cc.archiveManagerEmpty} role="status">{t('archive.manager.empty')}</div>
+          <div className={cc.archiveManagerEmpty} role="status">
+            {t('archive.manager.empty')}
+          </div>
         ) : (
           <div className={cc.archiveManagerList}>
             {unprotected && (
-              <div className={cc.archiveManagerNoteRow} role="status">{t('archive.manager.unprotected')}</div>
+              <div className={cc.archiveManagerNoteRow} role="status">
+                {t('archive.manager.unprotected')}
+              </div>
             )}
             <div className={cc.archiveManagerRow}>
               <input
@@ -570,7 +594,7 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
                 // guarantee the native mapping); the next toggle still selects
                 // everything.
                 {...(selected.size > 0 && selected.size < rows.length ? { 'aria-checked': 'mixed' as const } : {})}
-                ref={(element) => {
+                ref={element => {
                   if (element !== null) {
                     element.indeterminate = selected.size > 0 && selected.size < rows.length
                   }
@@ -586,21 +610,18 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
               // Nav parity accent (same formula/seed and the "no accent before
               // git flags load" gate), so the group stays visually bound to its
               // workspace row; undefined for the ungrouped bucket.
-              const accent = realWorkspace && isSourceGitFlagsLoaded(server.id)
-                ? workspaceAccentStyle(server.id, group.key, getWorkspaceGitFlag(server.id, group.key))
-                : undefined
+              const accent =
+                realWorkspace && isSourceGitFlagsLoaded(server.id)
+                  ? workspaceAccentStyle(server.id, group.key, getWorkspaceGitFlag(server.id, group.key))
+                  : undefined
               const groupSelected = group.rows.length > 0 && group.rows.every(row => selected.has(row.sessionId))
               const groupPartial = !groupSelected && group.rows.some(row => selected.has(row.sessionId))
               const groupTitle = realWorkspace ? group.title : t('list.ungrouped')
-              const groupCountKey: SidebarKey = group.rows.length === 1
-                ? 'archive.manager.rowCount.one'
-                : 'archive.manager.rowCount.other'
+              const groupCountKey: SidebarKey =
+                group.rows.length === 1 ? 'archive.manager.rowCount.one' : 'archive.manager.rowCount.other'
               return (
                 <div key={group.key} className={cc.archiveManagerGroup}>
-                  <div
-                    className={cc.archiveManagerGroupHeader}
-                    style={accent}
-                  >
+                  <div className={cc.archiveManagerGroupHeader} style={accent}>
                     <input
                       type="checkbox"
                       className={cc.archiveManagerCheck}
@@ -614,10 +635,12 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
                       disabled={inputLocked}
                       // Half-checked group = some (not all) members selected; a
                       // native checkbox needs imperative indeterminate for that.
-                      ref={(element) => {
+                      ref={element => {
                         if (element !== null) element.indeterminate = groupPartial
                       }}
-                      onChange={() => { toggleGroup(group.key) }}
+                      onChange={() => {
+                        toggleGroup(group.key)
+                      }}
                     />
                     <button
                       type="button"
@@ -628,14 +651,19 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
                       )}
                       aria-expanded={!isGroupCollapsed}
                       aria-label={isGroupCollapsed ? t('workspace.expand') : t('workspace.collapse')}
-                      onClick={() => { toggleGroupFold(group.key) }}
+                      onClick={() => {
+                        toggleGroupFold(group.key)
+                      }}
                     >
                       <IconChevronRightOutlineRegular size={14} className={cc.foldChevron} />
                       {/* Same upstream-parity state glyph as the nav workspace header:
                           open folder while the group is expanded, closed while folded. */}
-                      {realWorkspace && (isGroupCollapsed
-                        ? <IconFolderCloseRegular size={14} className={cc.foldFolder} />
-                        : <IconFolderOpenOutlineRegular size={14} className={cc.foldFolder} />)}
+                      {realWorkspace &&
+                        (isGroupCollapsed ? (
+                          <IconFolderCloseRegular size={14} className={cc.foldFolder} />
+                        ) : (
+                          <IconFolderOpenOutlineRegular size={14} className={cc.foldFolder} />
+                        ))}
                     </button>
                     <span className={cc.archiveManagerGroupTitle} title={groupTitle}>
                       {groupTitle}
@@ -652,19 +680,15 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
                             checked={selected.has(row.sessionId)}
                             aria-label={rowAriaLabel(row)}
                             disabled={inputLocked}
-                            onChange={() => { toggle(row.sessionId) }}
+                            onChange={() => {
+                              toggle(row.sessionId)
+                            }}
                           />
-                          <span
-                            className={cc.archiveManagerRowTitle}
-                            title={titleText(row.title)}
-                          >
+                          <span className={cc.archiveManagerRowTitle} title={titleText(row.title)}>
                             {titleText(row.title)}
                           </span>
                           {residentPurged.has(row.sessionId) && (
-                            <span
-                              className={cc.archiveManagerRowTag}
-                              title={t('archive.manager.residentPurged')}
-                            >
+                            <span className={cc.archiveManagerRowTag} title={t('archive.manager.residentPurged')}>
                               {t('archive.manager.residentPurged')}
                             </span>
                           )}
@@ -679,7 +703,7 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
                             aria-label={t('archive.manager.rowRestoreAria', { title: titleText(row.title) })}
                             title={t('archive.manager.rowRestoreAria', { title: titleText(row.title) })}
                             disabled={inputLocked}
-                            onClick={(event) => {
+                            onClick={event => {
                               event.stopPropagation()
                               runRestore([row.sessionId])
                             }}
@@ -692,7 +716,7 @@ export function ArchiveManagerDialog({ server, t, onClose }: ArchiveManagerDialo
                             aria-label={t('archive.manager.rowDeleteAria', { title: titleText(row.title) })}
                             title={t('archive.manager.rowDeleteAria', { title: titleText(row.title) })}
                             disabled={inputLocked}
-                            onClick={(event) => {
+                            onClick={event => {
                               event.stopPropagation()
                               deleteSingle(event.currentTarget, row.sessionId, titleText(row.title))
                             }}

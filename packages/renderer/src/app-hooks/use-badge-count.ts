@@ -48,22 +48,21 @@ const reportedBadgeLegFailures = new Set<string>()
 
 /** 回执判定：只有**显式** false / applied:false 才算未派发（缺省 = 已应用，绝不误重试）。 */
 export function badgeLegApplied(value: unknown): boolean {
-  const record = typeof value === 'object' && value !== null ? value as { applied?: unknown } : undefined
+  const record = typeof value === 'object' && value !== null ? (value as { applied?: unknown }) : undefined
   const applied = typeof value === 'boolean' ? value : record?.applied
   return applied !== false
 }
 
 /** 未派发回执折成的可诊断错误（与 rejection 共用同一条 warn 出口）。 */
 export function badgeLegFailure(value: unknown): Error {
-  const record = typeof value === 'object' && value !== null ? value as { reason?: unknown } : undefined
+  const record = typeof value === 'object' && value !== null ? (value as { reason?: unknown }) : undefined
   const reason = typeof record?.reason === 'string' && record.reason.length > 0 ? record.reason : 'applied:false'
   return new Error('badge not applied: ' + reason)
 }
 
 export function reportBadgeLegResult(value: unknown): void {
-  const record = typeof value === 'object' && value !== null
-    ? value as { applied?: unknown; reason?: unknown }
-    : undefined
+  const record =
+    typeof value === 'object' && value !== null ? (value as { applied?: unknown; reason?: unknown }) : undefined
   const applied = typeof value === 'boolean' ? value : record?.applied
   if (applied !== false) return
   const reason = typeof record?.reason === 'string' ? record.reason : 'applied:false'
@@ -116,7 +115,9 @@ export function createBadgePushRetry(options: BadgePushRetryOptions): BadgePushR
         reportBadgeLegResult(value)
         retryAfter(token, count, attemptsLeft, retryMs, badgeLegFailure(value))
       },
-      error => { retryAfter(token, count, attemptsLeft, retryMs, error) },
+      error => {
+        retryAfter(token, count, attemptsLeft, retryMs, error)
+      },
     )
     return true
   }
@@ -160,7 +161,9 @@ export function useBadgeCount(deps: BadgeCountDeps): void {
         return badge.set(count)
       },
       setTimer: (callback, ms) => setTimeout(callback, ms),
-      clearTimer: handle => { clearTimeout(handle as ReturnType<typeof setTimeout>) },
+      clearTimer: handle => {
+        clearTimeout(handle as ReturnType<typeof setTimeout>)
+      },
       warn: error => {
         // W4：预算耗尽 ⇒ 释放计数变化闸（下一次 effect 重推同一计数）；主进程 show/finish 重放是第二条恢复路径。
         pushedCountRef.current = null
@@ -212,5 +215,10 @@ export function useBadgeCount(deps: BadgeCountDeps): void {
   }, [badgeRetry, retryLimit, retryMs])
 
   // 卸载清理：清 pending 重推 timer，并作废在途 reject 的续链（不只是一条 timer）。
-  useEffect(() => () => { badgeRetry.cancel() }, [badgeRetry])
+  useEffect(
+    () => () => {
+      badgeRetry.cancel()
+    },
+    [badgeRetry],
+  )
 }

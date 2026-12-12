@@ -35,11 +35,7 @@
  * the retirement condition).
  */
 import { hostKeyAliasFor, sshOptionValue, sshTrustPins } from './host-key.ts'
-import {
-  FORWARD_ALIAS_MAX_OCTET,
-  FORWARD_ALIAS_MIN_OCTET,
-  isForwardAliasHost,
-} from './remote-forward-namespace.ts'
+import { FORWARD_ALIAS_MAX_OCTET, FORWARD_ALIAS_MIN_OCTET, isForwardAliasHost } from './remote-forward-namespace.ts'
 
 /** The only remote host a browser forward may target in v1. */
 export const FORWARD_TARGET_HOST = '127.0.0.1'
@@ -156,8 +152,10 @@ export function buildForwardArgs(
 ): string[] {
   if (!isForwardAliasHost(localHost)) {
     throw new RangeError(
-      'invalid forward bind host: expected 127.0.0.'
-        + String(FORWARD_ALIAS_MIN_OCTET) + '..' + String(FORWARD_ALIAS_MAX_OCTET),
+      'invalid forward bind host: expected 127.0.0.' +
+        String(FORWARD_ALIAS_MIN_OCTET) +
+        '..' +
+        String(FORWARD_ALIAS_MAX_OCTET),
     )
   }
   assertPortRange(localPort, 1024, 65535, 'local port')
@@ -165,26 +163,14 @@ export function buildForwardArgs(
 }
 
 /** Current launch only: the supervisor creates this private socket directory. */
-export function buildBrowserSocketForwardArgs(
-  spec: ForwardSshSpec,
-  socketPath: string,
-  targetPort: number,
-): string[] {
+export function buildBrowserSocketForwardArgs(spec: ForwardSshSpec, socketPath: string, targetPort: number): string[] {
   if (!/^\/tmp\/dsh-br-[0-9a-f]{32}\/ssh\.sock$/u.test(socketPath)) {
     throw new TypeError('invalid Browser forward socket path')
   }
-  return buildArgs(spec, socketPath, targetPort, [
-    '-o', 'StreamLocalBindMask=0177',
-    '-o', 'ForkAfterAuthentication=no',
-  ])
+  return buildArgs(spec, socketPath, targetPort, ['-o', 'StreamLocalBindMask=0177', '-o', 'ForkAfterAuthentication=no'])
 }
 
-function buildArgs(
-  spec: ForwardSshSpec,
-  bindEndpoint: string,
-  targetPort: number,
-  socketArgs: string[],
-): string[] {
+function buildArgs(spec: ForwardSshSpec, bindEndpoint: string, targetPort: number, socketArgs: string[]): string[] {
   const rawSpec: unknown = spec
   if (typeof rawSpec !== 'object' || rawSpec === null) throw new TypeError('invalid ssh spec')
   const host = assertHost(spec.host)
@@ -195,25 +181,37 @@ function buildArgs(
 
   const knownHosts = assertKnownHosts(spec.knownHosts)
   const target = user === null ? host : user + '@' + host
-  const connectArgs = ['-o', 'ConnectTimeout=' + String(FORWARD_CONNECT_TIMEOUT_SECONDS), '-o', 'ExitOnForwardFailure=yes']
+  const connectArgs = [
+    '-o',
+    'ConnectTimeout=' + String(FORWARD_CONNECT_TIMEOUT_SECONDS),
+    '-o',
+    'ExitOnForwardFailure=yes',
+  ]
   const keepaliveArgs = [
-    '-o', 'ServerAliveInterval=' + String(FORWARD_SERVER_ALIVE_INTERVAL_SECONDS),
-    '-o', 'ServerAliveCountMax=' + String(FORWARD_SERVER_ALIVE_COUNT_MAX),
+    '-o',
+    'ServerAliveInterval=' + String(FORWARD_SERVER_ALIVE_INTERVAL_SECONDS),
+    '-o',
+    'ServerAliveCountMax=' + String(FORWARD_SERVER_ALIVE_COUNT_MAX),
   ]
   // v2: ControlMaster is OFF for every forward child (the user's ~/.ssh/config
   // must not multiplex our -L onto a master that ignores a new forward).
   const controlArgs = ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']
   // v2 host-key policy: the APP-OWNED known_hosts store + strict checking, the
   // same option set ssh-provider.ts passes to the tunnel (lockstep test).
-  const hostKeyArgs = knownHosts === null
-    ? []
-    : [
-      '-o', 'StrictHostKeyChecking=yes',
-      '-o', 'UserKnownHostsFile=' + sshOptionValue(knownHosts.knownHostsFile),
-      '-o', 'GlobalKnownHostsFile=' + sshOptionValue(knownHosts.globalKnownHostsFile),
-      '-o', 'HostKeyAlias=' + hostKeyAliasFor({ host, sshPort, user }),
-      ...sshTrustPins(),
-    ]
+  const hostKeyArgs =
+    knownHosts === null
+      ? []
+      : [
+          '-o',
+          'StrictHostKeyChecking=yes',
+          '-o',
+          'UserKnownHostsFile=' + sshOptionValue(knownHosts.knownHostsFile),
+          '-o',
+          'GlobalKnownHostsFile=' + sshOptionValue(knownHosts.globalKnownHostsFile),
+          '-o',
+          'HostKeyAlias=' + hostKeyAliasFor({ host, sshPort, user }),
+          ...sshTrustPins(),
+        ]
   const bind = bindEndpoint + ':' + FORWARD_TARGET_HOST + ':' + String(targetPort)
   const args = ['-N', ...connectArgs, ...keepaliveArgs, ...controlArgs, ...hostKeyArgs, ...socketArgs]
   if (sshPort !== null) args.push('-p', String(sshPort))

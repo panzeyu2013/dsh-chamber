@@ -16,9 +16,7 @@ export interface TestNotifyOutcome {
 }
 
 /** 设置页的一次测试通知结果：成功，或失败 + 可展示原因（可能缺失）。 */
-export type TestNotifyResult =
-  | { kind: 'sent' }
-  | { kind: 'failed'; error?: string }
+export type TestNotifyResult = { kind: 'sent' } | { kind: 'failed'; error?: string }
 
 /** 成功/失败 + 原因原文（空串/非字符串按「无原因」处理，绝不制造假原因）。 */
 export function testNotifyResult(outcome: TestNotifyOutcome): TestNotifyResult {

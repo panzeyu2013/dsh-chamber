@@ -86,7 +86,8 @@ final class HiddenPageStatePushes: @unchecked Sendable {
         guard case .object(let state) = push.payload else { return nil }
         if push.event == runtime { return push.payload }
         guard push.event == update, case .string(let phase) = state["phase"], updateSnapshotPhases.contains(phase),
-              state["restartFailureText"] == nil, state["failureKind"] == nil else { return nil }
+            state["restartFailureText"] == nil, state["failureKind"] == nil
+        else { return nil }
         return push.payload
     }
 
@@ -113,8 +114,7 @@ final class HiddenPageStatePushes: @unchecked Sendable {
             ready.removeFirst(pushes.count)
             // Popping a slice is constant time. Compact geometrically so a
             // sustained stream cannot retain an ever-growing consumed prefix.
-            if ready.isEmpty { ready = [] }
-            else if ready.startIndex >= ready.count { ready = Array(ready)[...] }
+            if ready.isEmpty { ready = [] } else if ready.startIndex >= ready.count { ready = Array(ready)[...] }
             return Batch(pushes: pushes, next: ready.isEmpty ? nil : schedule())
         }
     }

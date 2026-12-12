@@ -8,8 +8,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  retainConnectedNoticeSources, SOURCE_NOTICE_TTL_MS,
-  type SourceNoticeKind, type SourceNotices,
+  retainConnectedNoticeSources,
+  SOURCE_NOTICE_TTL_MS,
+  type SourceNoticeKind,
+  type SourceNotices,
 } from './sidebar-notices-model.ts'
 
 export type { SourceNotices } from './sidebar-notices-model.ts'
@@ -24,9 +26,7 @@ export interface SidebarNotices {
  * `servers` drives the disconnect prune: a warning whose source is not connected is
  * dropped (with its timer), so a reconnect inside the TTL cannot resurrect it.
  */
-export function useSidebarNotices(
-  servers: readonly { id: string; connected: boolean }[],
-): SidebarNotices {
+export function useSidebarNotices(servers: readonly { id: string; connected: boolean }[]): SidebarNotices {
   const [notices, setNotices] = useState<SourceNotices>({})
   // 实时连接集：点击可能在"已渲染断连"之后才回报，若此时仍创建警示，prune effect
   // （依赖 [servers]）不会再跑一次，重连后警示会复活。showNotice 直接按当前连接集拒绝。
@@ -45,19 +45,22 @@ export function useSidebarNotices(
     if (!connectedRef.current.has(sourceId)) return
     clearTimer(sourceId)
     setNotices(prev => ({ ...prev, [sourceId]: kind }))
-    timers.current.set(sourceId, setTimeout(() => {
-      timers.current.delete(sourceId)
-      setNotices((prev) => {
-        if (!(sourceId in prev)) return prev
-        const next = { ...prev }
-        delete next[sourceId]
-        return next
-      })
-    }, SOURCE_NOTICE_TTL_MS))
+    timers.current.set(
+      sourceId,
+      setTimeout(() => {
+        timers.current.delete(sourceId)
+        setNotices(prev => {
+          if (!(sourceId in prev)) return prev
+          const next = { ...prev }
+          delete next[sourceId]
+          return next
+        })
+      }, SOURCE_NOTICE_TTL_MS),
+    )
   }, [])
   useEffect(() => {
     const connected = new Set(servers.filter(server => server.connected).map(server => server.id))
-    setNotices((prev) => {
+    setNotices(prev => {
       const next = retainConnectedNoticeSources(prev, connected)
       if (next === prev) return prev
       for (const sourceId of Object.keys(prev)) {
@@ -66,9 +69,12 @@ export function useSidebarNotices(
       return next
     })
   }, [servers])
-  useEffect(() => () => {
-    for (const timer of timers.current.values()) clearTimeout(timer)
-    timers.current.clear()
-  }, [])
+  useEffect(
+    () => () => {
+      for (const timer of timers.current.values()) clearTimeout(timer)
+      timers.current.clear()
+    },
+    [],
+  )
   return { notices, showNotice }
 }

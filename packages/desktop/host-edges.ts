@@ -3,7 +3,7 @@
  * shell-core.ts (R4 P7 type-cycle break). Leaf module: it must never import
  * shell-core.ts or a shell-ipc-* registrar.
  */
-import type { NotificationOpenIntent, NotificationSourceToken } from './notifications.ts';
+import type { NotificationOpenIntent, NotificationSourceToken } from './notifications.ts'
 
 // HostEdges — the host side-effect seam (design 25 §4.1).
 // Core business code reaches every Electron/host side effect ONLY through
@@ -19,7 +19,7 @@ import type { NotificationOpenIntent, NotificationSourceToken } from './notifica
 
 /** 原生通知 open intent / 来源代际 token（design 19 §3.3）——re-export 自纯逻辑
  *  模块 notifications.ts（electron-free，结构类型可直接跨 core/edges 使用）。 */
-export type { NotificationOpenIntent, NotificationSourceToken };
+export type { NotificationOpenIntent, NotificationSourceToken }
 
 /** 原生通知构造规格（§4.1 NativeNotificationSpec 的最小结构形态：通知叶
  *  new Notification({title, body, silent, sound…}) 所需字段；平台分支
@@ -46,9 +46,7 @@ export interface HostMessageOptions {
 
 /** badge 应用结果。与 §4.1 草案 setBadge(count): boolean 的偏差：v2 用判别
  *  形态区分「已应用」与「未应用 + 原因」（reason 取 string）。 */
-export type HostSetBadgeResult =
-  | { applied: true }
-  | { applied: false; reason: string };
+export type HostSetBadgeResult = { applied: true } | { applied: false; reason: string }
 
 /** HostEdges — core 侧唯一可见的宿主边沿契约（design 25 §4.1 v2 字段集）。
  *  notifyClicked 与 resolveResource 两个**零消费者**成员不在契约内——Swift
@@ -102,7 +100,10 @@ export interface HostEdges {
   showNativeNotification(
     spec: NativeNotificationSpec,
     clickRoute: { token: NotificationSourceToken; onActivated(): void } | null,
-  ): { dispose(): void; shown: Promise<{ shown: true } | { shown: false; error: string; failureClass?: 'retryable' | 'permanent' }> }
+  ): {
+    dispose(): void
+    shown: Promise<{ shown: true } | { shown: false; error: string; failureClass?: 'retryable' | 'permanent' }>
+  }
   /** Notification.isSupported 平台探测（异常安全由实现侧保证）。 */
   notificationSupported(): boolean
   /** 未读徽标 apply 叶（design 19 §3.7；E5——平台门与 badgeEnabled 裁决留 core

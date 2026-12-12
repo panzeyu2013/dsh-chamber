@@ -26,21 +26,24 @@ export interface ProjectionWorkspaceBaseline {
 
 export interface ProjectionSessionBaseline {
   ids?: readonly string[]
-  byId?: Record<string, {
-    id: string
-    title?: string
-    /** The mounted vendor store resolves the official display label itself —
-     *  carried verbatim into the snapshot row. */
-    displayTitle?: string
-    cwd?: string
-    parentId?: string
-    origin?: SessionRow['origin']
-    running?: boolean
-    blank?: boolean
-    updatedAt?: number
-    /** The row's projection bag; read for the goal fact and the effective
-     *  working directory (checkout placement) only. */
-    projectionValues?: Readonly<Record<string, unknown>>
-  }>
+  byId?: Record<
+    string,
+    {
+      id: string
+      title?: string
+      /** The mounted vendor store resolves the official display label itself —
+       *  carried verbatim into the snapshot row. */
+      displayTitle?: string
+      cwd?: string
+      parentId?: string
+      origin?: SessionRow['origin']
+      running?: boolean
+      blank?: boolean
+      updatedAt?: number
+      /** The row's projection bag; read for the goal fact and the effective
+       *  working directory (checkout placement) only. */
+      projectionValues?: Readonly<Record<string, unknown>>
+    }
+  >
   phase?: string
 }

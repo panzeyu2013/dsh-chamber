@@ -22,17 +22,19 @@ export function isTrustedRendererUrl(url: string, controlPlaneOrigin: string): b
   try {
     const actual = new URL(url)
     const expected = new URL(controlPlaneOrigin)
-    return (expected.protocol === 'http:' || expected.protocol === 'https:')
+    return (
+      (expected.protocol === 'http:' || expected.protocol === 'https:') &&
       // A URL carrying userinfo has the same WHATWG origin but is a different trust class;
       // Swift TrustGuard rejects userinfo and this side must not be laxer — the
       // credential-bearing URL is never the shell document, so rejecting loses no capability.
-      && actual.username === ''
-      && actual.password === ''
-      && expected.username === ''
-      && expected.password === ''
-      && actual.origin === expected.origin
-      && actual.pathname === '/'
-      && actual.search === ''
+      actual.username === '' &&
+      actual.password === '' &&
+      expected.username === '' &&
+      expected.password === '' &&
+      actual.origin === expected.origin &&
+      actual.pathname === '/' &&
+      actual.search === ''
+    )
   } catch {
     return false
   }
@@ -86,11 +88,13 @@ export function isTrustedIpcSender(
   controlPlaneOrigin: string,
 ): boolean {
   const frame = event.senderFrame
-  return event.sender === webContents
-    && frame !== undefined
-    && frame !== null
-    && frame === webContents.mainFrame
-    && isTrustedRendererUrl(frame.url, controlPlaneOrigin)
+  return (
+    event.sender === webContents &&
+    frame !== undefined &&
+    frame !== null &&
+    frame === webContents.mainFrame &&
+    isTrustedRendererUrl(frame.url, controlPlaneOrigin)
+  )
 }
 
 /** The fence-wrapped invoke handler type: `trustedIpc(handler)` returns the listener

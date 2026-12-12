@@ -22,7 +22,11 @@ import {
   MIN_GATEWAY_PASSWORD_CHARS,
   MIN_GATEWAY_TOKEN_CHARS,
 } from './config.ts'
-import { GATEWAY_SESSION_COOKIE_NAME, GATEWAY_SESSION_TTL_SECONDS, GATEWAY_TOKEN_VISIBLE_ASCII_PATTERN } from '@dsh-chamber/control-plane'
+import {
+  GATEWAY_SESSION_COOKIE_NAME,
+  GATEWAY_SESSION_TTL_SECONDS,
+  GATEWAY_TOKEN_VISIBLE_ASCII_PATTERN,
+} from '@dsh-chamber/control-plane'
 import { headerValueSingle } from './http-utils.ts'
 
 export interface AuthPrincipal {
@@ -154,8 +158,8 @@ function verifyJwt(token: string, secret: string): Record<string, unknown> | nul
   } catch {
     return null
   }
-  if (headerValue === null || typeof headerValue !== 'object'
-    || (headerValue as { alg?: unknown }).alg !== 'HS256') return null
+  if (headerValue === null || typeof headerValue !== 'object' || (headerValue as { alg?: unknown }).alg !== 'HS256')
+    return null
   const expected = createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url')
   const a = Buffer.from(signature)
   const b = Buffer.from(expected)
@@ -168,7 +172,6 @@ function verifyJwt(token: string, secret: string): Record<string, unknown> | nul
     return null
   }
 }
-
 
 function parseCookie(header: string | undefined): Record<string, string> {
   const out: Record<string, string> = {}
@@ -190,9 +193,11 @@ const SESSION_TTL_SECONDS = GATEWAY_SESSION_TTL_SECONDS
 function validSessionExpiry(value: unknown, nowSeconds: number): value is number {
   // NumericDate is an integral epoch second kept inside the issued horizon: it
   // enforces the 12h contract on crafted payloads and avoids unsafe multiplication.
-  return Number.isSafeInteger(value)
-    && (value as number) > nowSeconds
-    && (value as number) <= nowSeconds + SESSION_TTL_SECONDS
+  return (
+    Number.isSafeInteger(value) &&
+    (value as number) > nowSeconds &&
+    (value as number) <= nowSeconds + SESSION_TTL_SECONDS
+  )
 }
 
 interface LoginRateLimiter {
@@ -273,7 +278,11 @@ function createPasswordWorkGate(maxActive = 2, maxQueued = 32) {
   }
   return async <T>(task: () => Promise<T>): Promise<T> => {
     await acquire()
-    try { return await task() } finally { release() }
+    try {
+      return await task()
+    } finally {
+      release()
+    }
   }
 }
 
@@ -298,7 +307,6 @@ function verifyCredentialAsync(plain: string, stored: string | null): Promise<bo
 
 const SILENT_LOGGER = { log() {}, warn() {}, error() {} }
 
-
 /** Compare a config/plaintext token against the persisted verifier using the
  * verifier's OWN shape: hmac through the token key, legacy scrypt through the
  * bounded scrypt verifier. Any other shape is false (fail-closed). */
@@ -318,7 +326,11 @@ function tokenVerifierMatches(plain: string, verifier: string, store: GatewaySto
  *   4. config absent AND source==='runtime' → keep, no warn.
  * Tokens follow the same rules without jwt-secret rotation.
  */
-export function seedCredentialsFromConfig(config: AuthConfig, store: GatewayStore, logger: GatewayStoreLogger = SILENT_LOGGER): void {
+export function seedCredentialsFromConfig(
+  config: AuthConfig,
+  store: GatewayStore,
+  logger: GatewayStoreLogger = SILENT_LOGGER,
+): void {
   const configPassword = config.password !== undefined && config.password !== '' ? config.password : null
   const configToken = config.token !== undefined && config.token !== '' ? config.token : null
 
@@ -332,9 +344,9 @@ export function seedCredentialsFromConfig(config: AuthConfig, store: GatewayStor
       }
     } else {
       logger.warn(
-        `gateway-auth: config password IGNORED — a runtime-set password is active `
-        + `(set ${new Date(passwordRecord.updatedAt).toISOString()}); revert it via the change API, `
-        + 'or remove the persisted credential and restart to restore the deployment-config password',
+        `gateway-auth: config password IGNORED — a runtime-set password is active ` +
+          `(set ${new Date(passwordRecord.updatedAt).toISOString()}); revert it via the change API, ` +
+          'or remove the persisted credential and restart to restore the deployment-config password',
       )
     }
   } else if (passwordRecord !== null && passwordRecord.source === 'config') {
@@ -353,16 +365,15 @@ export function seedCredentialsFromConfig(config: AuthConfig, store: GatewayStor
       if (!unchanged) store.setTokenHash(hashToken(configToken, store.ensureTokenKey()), 'config')
     } else {
       logger.warn(
-        `gateway-auth: config token IGNORED — a runtime-set token is active `
-        + `(set ${new Date(tokenRecord.updatedAt).toISOString()}); revert it via the change API, `
-        + 'or remove the persisted credential and restart to restore the deployment-config token',
+        `gateway-auth: config token IGNORED — a runtime-set token is active ` +
+          `(set ${new Date(tokenRecord.updatedAt).toISOString()}); revert it via the change API, ` +
+          'or remove the persisted credential and restart to restore the deployment-config token',
       )
     }
   } else if (tokenRecord !== null && tokenRecord.source === 'config') {
     store.setTokenHash(null)
   }
 }
-
 
 /** `token` leaf: shared bearer. The persisted verifier is the `hmac$…` shape
  * (O(1) verify) or a legacy `scrypt$…` record, which stays readable and is
@@ -393,7 +404,9 @@ function createTokenProvider(
     } catch (error) {
       // A failed migration must never deny an otherwise valid login: the legacy
       // verifier stays in force and the next boot retries.
-      logger.warn(`gateway-auth: token verifier upgrade failed; the legacy scrypt verifier stays in force: ${String(error)}`)
+      logger.warn(
+        `gateway-auth: token verifier upgrade failed; the legacy scrypt verifier stays in force: ${String(error)}`,
+      )
     }
   }
   return {
@@ -405,9 +418,12 @@ function createTokenProvider(
       // or entering the scrypt gate. One literal SP separates the case-insensitive
       // scheme; the token follows the same 32..4096 visible-ASCII contract.
       const prefix = 'Bearer '
-      if (value.length < prefix.length + MIN_GATEWAY_TOKEN_CHARS
-        || value.length > prefix.length + MAX_GATEWAY_TOKEN_CHARS
-        || value.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) return null
+      if (
+        value.length < prefix.length + MIN_GATEWAY_TOKEN_CHARS ||
+        value.length > prefix.length + MAX_GATEWAY_TOKEN_CHARS ||
+        value.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()
+      )
+        return null
       const candidate = value.slice(prefix.length)
       if (!GATEWAY_TOKEN_VISIBLE_ASCII_PATTERN.test(candidate)) return null
       const admittedGeneration = generation()
@@ -443,7 +459,10 @@ function createPasswordProvider(
   rateKey: (req: AuthRequest) => string,
   verifyAsync: (plain: string, stored: string | null) => Promise<boolean>,
   generation: () => number,
-): { verify(req: AuthRequest): Promise<AuthPrincipal | null>; login(body: unknown, req: AuthRequest): Promise<{ setCookie?: string; token?: string }> } {
+): {
+  verify(req: AuthRequest): Promise<AuthPrincipal | null>
+  login(body: unknown, req: AuthRequest): Promise<{ setCookie?: string; token?: string }>
+} {
   return {
     async verify(req: AuthRequest): Promise<AuthPrincipal | null> {
       const admittedGeneration = generation()
@@ -463,7 +482,10 @@ function createPasswordProvider(
       const key = rateKey(req)
       const check = rateLimit.consume(key)
       if (!check.allowed) {
-        const err = new Error(`too many login attempts; retry in ${Math.ceil(check.retryAfterMs / 1000)}s`) as Error & { code?: string; retryAfterMs?: number }
+        const err = new Error(`too many login attempts; retry in ${Math.ceil(check.retryAfterMs / 1000)}s`) as Error & {
+          code?: string
+          retryAfterMs?: number
+        }
         err.code = 'rate_limited'
         err.retryAfterMs = check.retryAfterMs
         throw err
@@ -471,8 +493,11 @@ function createPasswordProvider(
       const password = (body as { password?: unknown } | null | undefined)?.password
       const admittedGeneration = generation()
       const verifier = store.getPasswordCredential()
-      if (verifier === null || typeof password !== 'string'
-        || !(await verifyBounded(() => verifyAsync(password, verifier)))) {
+      if (
+        verifier === null ||
+        typeof password !== 'string' ||
+        !(await verifyBounded(() => verifyAsync(password, verifier)))
+      ) {
         throw new Error('invalid password')
       }
       // Never combine an old password verdict with the new jwt secret: a login
@@ -489,7 +514,6 @@ function createPasswordProvider(
     },
   }
 }
-
 
 /** Dynamic AuthProvider facade: effective kind and verify/login dispatch share
  * the current generation-bound presence snapshot; mutations are serialized and
@@ -517,7 +541,12 @@ function createDynamicAuthProvider(
     return addr !== undefined && addr !== '' ? addr : req.socketAddr
   }
   const passwordLeaf = createPasswordProvider(
-    store, rateLimit, verifyBounded, rateKey, verifyAsync, () => credentialGeneration,
+    store,
+    rateLimit,
+    verifyBounded,
+    rateKey,
+    verifyAsync,
+    () => credentialGeneration,
   )
   const tokenLeaf = createTokenProvider(store, verifyAsync, () => credentialGeneration, logger)
 
@@ -527,7 +556,11 @@ function createDynamicAuthProvider(
   let hasPassword = store.getPasswordCredential() !== null
   let hasToken = store.getTokenHash() !== null
   function reconcilePresence(read: () => string | null): boolean {
-    try { return read() !== null } catch { return true }
+    try {
+      return read() !== null
+    } catch {
+      return true
+    }
   }
 
   const configPassword = config.password !== undefined && config.password !== '' ? config.password : null
@@ -538,7 +571,10 @@ function createDynamicAuthProvider(
   let changeChain: Promise<unknown> = Promise.resolve()
   function serialize<T>(task: () => Promise<T>): Promise<T> {
     const run = changeChain.then(task, task)
-    changeChain = run.then(() => undefined, () => undefined)
+    changeChain = run.then(
+      () => undefined,
+      () => undefined,
+    )
     return run
   }
 
@@ -558,27 +594,38 @@ function createDynamicAuthProvider(
       // Direct-call fallback: callers that did not authenticate through dispatch still verify here.
       principal = await provider.verify(req)
     } else {
-      if (!issuedChangeProofs.has(proof)
-        || proof.generation !== credentialGeneration
-        || proof.principal.generation !== credentialGeneration) {
+      if (
+        !issuedChangeProofs.has(proof) ||
+        proof.generation !== credentialGeneration ||
+        proof.principal.generation !== credentialGeneration
+      ) {
         throw coded('invalid_credentials', 'authenticated credential proof is stale or invalid')
       }
       principal = proof.principal
     }
-    if (principal !== null && principal.kind === 'token'
-      && principal.generation === credentialGeneration) return
+    if (principal !== null && principal.kind === 'token' && principal.generation === credentialGeneration) return
     if (principal !== null && principal.kind !== 'password') {
       // Cookie-less mutation must fail closed, not silently succeed.
-      throw coded('invalid_credentials', 'this principal kind cannot change gateway credentials without the current password')
+      throw coded(
+        'invalid_credentials',
+        'this principal kind cannot change gateway credentials without the current password',
+      )
     }
     if (typeof currentPassword !== 'string') {
       if (principal !== null) {
-        throw coded('ambient_principal_rejected', 'a cookie-only principal must supply the current password to change gateway credentials')
+        throw coded(
+          'ambient_principal_rejected',
+          'a cookie-only principal must supply the current password to change gateway credentials',
+        )
       }
-      throw coded('invalid_credentials', 'changing gateway credentials requires a bearer-token principal or the current password')
+      throw coded(
+        'invalid_credentials',
+        'changing gateway credentials requires a bearer-token principal or the current password',
+      )
     }
     const verifier = store.getPasswordCredential()
-    if (verifier === null) throw coded('invalid_credentials', 'no password is configured; the current password cannot be validated')
+    if (verifier === null)
+      throw coded('invalid_credentials', 'no password is configured; the current password cannot be validated')
     const key = rateKey(req)
     const check = rateLimit.consume(key)
     if (!check.allowed) {
@@ -599,9 +646,11 @@ function createDynamicAuthProvider(
     proof?: AuthChangeProof,
   ): Promise<ChangePasswordResult> {
     return serialize(async () => {
-      if (input === null || typeof input !== 'object') throw coded('bad_request', 'changePassword body must be an object')
+      if (input === null || typeof input !== 'object')
+        throw coded('bad_request', 'changePassword body must be an object')
       const remove = input.remove === true
-      if (input.remove !== undefined && typeof input.remove !== 'boolean') throw coded('bad_request', 'remove must be a boolean')
+      if (input.remove !== undefined && typeof input.remove !== 'boolean')
+        throw coded('bad_request', 'remove must be a boolean')
       if (input.currentPassword !== undefined && typeof input.currentPassword !== 'string') {
         throw coded('bad_request', 'currentPassword must be a string')
       }
@@ -611,9 +660,15 @@ function createDynamicAuthProvider(
       }
       if (!remove) {
         const newPassword = input.newPassword
-        if (typeof newPassword !== 'string'
-          || newPassword.length < MIN_GATEWAY_PASSWORD_CHARS || newPassword.length > MAX_GATEWAY_PASSWORD_CHARS) {
-          throw coded('bad_request', `new password must be ${MIN_GATEWAY_PASSWORD_CHARS}-${MAX_GATEWAY_PASSWORD_CHARS} characters`)
+        if (
+          typeof newPassword !== 'string' ||
+          newPassword.length < MIN_GATEWAY_PASSWORD_CHARS ||
+          newPassword.length > MAX_GATEWAY_PASSWORD_CHARS
+        ) {
+          throw coded(
+            'bad_request',
+            `new password must be ${MIN_GATEWAY_PASSWORD_CHARS}-${MAX_GATEWAY_PASSWORD_CHARS} characters`,
+          )
         }
       }
 
@@ -625,7 +680,11 @@ function createDynamicAuthProvider(
         const tokenExists = store.getTokenHash() !== null
         if (!tokenExists) {
           if (configPassword !== null) revertToConfig = true
-          else throw coded('last_credential', 'refusing to remove the last gateway credential; configure a replacement first')
+          else
+            throw coded(
+              'last_credential',
+              'refusing to remove the last gateway credential; configure a replacement first',
+            )
         }
       }
 
@@ -633,7 +692,9 @@ function createDynamicAuthProvider(
       // publish its rename and only then report a parent fsync failure, so old
       // streams/proofs must not survive that uncertain commit.
       const nextVerifier = remove
-        ? (revertToConfig ? hashCredential(configPassword!) : null)
+        ? revertToConfig
+          ? hashCredential(configPassword!)
+          : null
         : hashCredential(input.newPassword!)
       credentialGeneration += 1
       try {
@@ -665,7 +726,8 @@ function createDynamicAuthProvider(
     return serialize(async () => {
       if (input === null || typeof input !== 'object') throw coded('bad_request', 'changeToken body must be an object')
       const remove = input.remove === true
-      if (input.remove !== undefined && typeof input.remove !== 'boolean') throw coded('bad_request', 'remove must be a boolean')
+      if (input.remove !== undefined && typeof input.remove !== 'boolean')
+        throw coded('bad_request', 'remove must be a boolean')
       if (input.currentPassword !== undefined && typeof input.currentPassword !== 'string') {
         throw coded('bad_request', 'currentPassword must be a string')
       }
@@ -681,9 +743,15 @@ function createDynamicAuthProvider(
         } else {
           tokenValue = randomBytes(32).toString('base64url')
         }
-        if (tokenValue.length < MIN_GATEWAY_TOKEN_CHARS || tokenValue.length > MAX_GATEWAY_TOKEN_CHARS
-          || !GATEWAY_TOKEN_VISIBLE_ASCII_PATTERN.test(tokenValue)) {
-          throw coded('bad_request', `new token must be ${MIN_GATEWAY_TOKEN_CHARS}-${MAX_GATEWAY_TOKEN_CHARS} visible ASCII characters`)
+        if (
+          tokenValue.length < MIN_GATEWAY_TOKEN_CHARS ||
+          tokenValue.length > MAX_GATEWAY_TOKEN_CHARS ||
+          !GATEWAY_TOKEN_VISIBLE_ASCII_PATTERN.test(tokenValue)
+        ) {
+          throw coded(
+            'bad_request',
+            `new token must be ${MIN_GATEWAY_TOKEN_CHARS}-${MAX_GATEWAY_TOKEN_CHARS} visible ASCII characters`,
+          )
         }
       }
 
@@ -694,7 +762,11 @@ function createDynamicAuthProvider(
         const passwordExists = store.getPasswordCredential() !== null
         if (!passwordExists) {
           if (configToken !== null) revertToConfig = true
-          else throw coded('last_credential', 'refusing to remove the last gateway credential; configure a replacement first')
+          else
+            throw coded(
+              'last_credential',
+              'refusing to remove the last gateway credential; configure a replacement first',
+            )
         }
       }
 
@@ -703,7 +775,9 @@ function createDynamicAuthProvider(
       // after the token namespace actually changed. The token key is ensured
       // BEFORE the fence: a key failure must not bump the generation.
       const nextHash = remove
-        ? (revertToConfig ? hashToken(configToken!, store.ensureTokenKey()) : null)
+        ? revertToConfig
+          ? hashToken(configToken!, store.ensureTokenKey())
+          : null
         : hashToken(tokenValue!, store.ensureTokenKey())
       credentialGeneration += 1
       let durabilityUnknown = false
@@ -736,7 +810,9 @@ function createDynamicAuthProvider(
   }
 
   provider = {
-    get generation(): number { return credentialGeneration },
+    get generation(): number {
+      return credentialGeneration
+    },
     get kind(): string {
       return hasPassword && hasToken ? 'password+token' : hasPassword ? 'password' : hasToken ? 'token' : 'none'
     },
@@ -747,9 +823,14 @@ function createDynamicAuthProvider(
         // "no-auth deployment" (anonymous) without touching the store.
         const tokenPrincipal = await tokenLeaf.verify(req)
         if (tokenPrincipal !== null) return issuePrincipal(tokenPrincipal)
-        return hasToken ? null : issuePrincipal({
-          kind: 'none', id: 'anonymous', issuedAt: Date.now(), generation: credentialGeneration,
-        })
+        return hasToken
+          ? null
+          : issuePrincipal({
+              kind: 'none',
+              id: 'anonymous',
+              issuedAt: Date.now(),
+              generation: credentialGeneration,
+            })
       }
       if (!hasToken) {
         return issuePrincipal(await passwordLeaf.verify(req))
@@ -757,7 +838,7 @@ function createDynamicAuthProvider(
       // password+token OR-composition: bearer first, cookie fallback; a saturated
       // bearer gate is not a verdict — keep auth_busy unless the cookie authenticates.
       try {
-        return issuePrincipal(await tokenLeaf.verify(req) ?? await passwordLeaf.verify(req))
+        return issuePrincipal((await tokenLeaf.verify(req)) ?? (await passwordLeaf.verify(req)))
       } catch (error) {
         if ((error as Error & { code?: string }).code !== 'auth_busy') throw error
         const cookiePrincipal = await passwordLeaf.verify(req)
@@ -783,7 +864,8 @@ function createDynamicAuthProvider(
       const passwordRecord = store.getPasswordCredentialRecord()
       const tokenRecord = store.getTokenCredential()
       return {
-        password: passwordRecord === null ? null : { source: passwordRecord.source, updatedAt: passwordRecord.updatedAt },
+        password:
+          passwordRecord === null ? null : { source: passwordRecord.source, updatedAt: passwordRecord.updatedAt },
         token: tokenRecord === null ? null : { source: tokenRecord.source, updatedAt: tokenRecord.updatedAt },
       }
     },
@@ -799,12 +881,23 @@ export function createAuth(
 ): AuthProvider {
   const hasPassword = config.password !== undefined && config.password !== ''
   const hasToken = config.token !== undefined && config.token !== ''
-  if (hasPassword && (config.password!.length < MIN_GATEWAY_PASSWORD_CHARS || config.password!.length > MAX_GATEWAY_PASSWORD_CHARS)) {
-    throw new TypeError(`gateway password must be ${MIN_GATEWAY_PASSWORD_CHARS}-${MAX_GATEWAY_PASSWORD_CHARS} characters`)
+  if (
+    hasPassword &&
+    (config.password!.length < MIN_GATEWAY_PASSWORD_CHARS || config.password!.length > MAX_GATEWAY_PASSWORD_CHARS)
+  ) {
+    throw new TypeError(
+      `gateway password must be ${MIN_GATEWAY_PASSWORD_CHARS}-${MAX_GATEWAY_PASSWORD_CHARS} characters`,
+    )
   }
-  if (hasToken && (config.token!.length < MIN_GATEWAY_TOKEN_CHARS || config.token!.length > MAX_GATEWAY_TOKEN_CHARS
-    || !GATEWAY_TOKEN_VISIBLE_ASCII_PATTERN.test(config.token!))) {
-    throw new TypeError(`gateway token must be ${MIN_GATEWAY_TOKEN_CHARS}-${MAX_GATEWAY_TOKEN_CHARS} visible ASCII characters`)
+  if (
+    hasToken &&
+    (config.token!.length < MIN_GATEWAY_TOKEN_CHARS ||
+      config.token!.length > MAX_GATEWAY_TOKEN_CHARS ||
+      !GATEWAY_TOKEN_VISIBLE_ASCII_PATTERN.test(config.token!))
+  ) {
+    throw new TypeError(
+      `gateway token must be ${MIN_GATEWAY_TOKEN_CHARS}-${MAX_GATEWAY_TOKEN_CHARS} visible ASCII characters`,
+    )
   }
   seedCredentialsFromConfig(config, store, logger)
   return createDynamicAuthProvider(config, store, deps, logger)

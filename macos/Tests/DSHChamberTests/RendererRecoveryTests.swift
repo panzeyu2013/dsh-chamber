@@ -5,6 +5,7 @@
 //  与深链缓冲/转发状态机（未就绪缓冲、就绪后 FIFO 补发、就绪后直通、
 //  有界丢弃、幂等 markReady）。
 import XCTest
+
 @testable import DSHChamber
 
 final class RendererRecoveryTests: XCTestCase {
@@ -15,7 +16,8 @@ final class RendererRecoveryTests: XCTestCase {
         let policy = RendererRecoveryPolicy()
         var attempts: [Double] = []
         for expected in 1...3 {
-            guard case .reload(let delay, let attempt) = policy.decide(now: Double(expected), attempts: &attempts) else {
+            guard case .reload(let delay, let attempt) = policy.decide(now: Double(expected), attempts: &attempts)
+            else {
                 return XCTFail("第 \(expected) 次崩溃应重载")
             }
             XCTAssertEqual(delay, 0.5, "main.ts installRendererRecovery 同款 500ms 延迟")
@@ -255,8 +257,8 @@ final class HostInboundMethodTests: XCTestCase {
         relay.enqueue("cold-start")
         XCTAssertEqual(relay.bufferedCount, 1)
 
-        relay.reset()                       // sidecar 换进程，新进程尚未 ready
-        relay.enqueue("during-restart")     // 重启窗口内到达 → 继续缓冲
+        relay.reset()  // sidecar 换进程，新进程尚未 ready
+        relay.enqueue("during-restart")  // 重启窗口内到达 → 继续缓冲
 
         XCTAssertEqual(relay.bufferedCount, 2, "重启不得丢弃已缓冲的深链")
         XCTAssertEqual(relay.markReady(), 2)

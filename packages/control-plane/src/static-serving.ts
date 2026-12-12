@@ -95,7 +95,10 @@ export interface StaticServing {
 /** Assemble the static frontend service over one dist directory; returns the
  *  serve(req, res, pathname) dispatch. */
 export function createStaticServing({
-  webDistDir, logger, safeMode = false, htmlDocumentPreview = false,
+  webDistDir,
+  logger,
+  safeMode = false,
+  htmlDocumentPreview = false,
 }: StaticServingOptions): StaticServing {
   /**
    * Tiny on-the-fly gzip cache keyed by path+mtime: immutable hash-named assets
@@ -177,11 +180,13 @@ export function createStaticServing({
     }
     const destination = header('sec-fetch-dest')?.toLowerCase()
     if (destination !== undefined) {
-      return destination === 'document'
-        || destination === 'iframe'
-        || destination === 'frame'
-        || destination === 'embed'
-        || destination === 'object'
+      return (
+        destination === 'document' ||
+        destination === 'iframe' ||
+        destination === 'frame' ||
+        destination === 'embed' ||
+        destination === 'object'
+      )
     }
     // Older/embedded engines may omit Fetch Metadata: a document navigation
     // still asks for HTML, while a plugin fetch defaults to */*.
@@ -218,9 +223,8 @@ export function createStaticServing({
     let gzipAttempted = false
     let gzipEncoded = false
     try {
-      const wantsCachedGzip = candidate !== '/index.html'
-        && COMPRESSIBLE_TYPES.has(extname(candidate).toLowerCase())
-        && acceptsGzip(req)
+      const wantsCachedGzip =
+        candidate !== '/index.html' && COMPRESSIBLE_TYPES.has(extname(candidate).toLowerCase()) && acceptsGzip(req)
       if (wantsCachedGzip) {
         gzipAttempted = true
         const payload = await readGzipCached(path)
@@ -327,12 +331,7 @@ export function createStaticServing({
     res.end(data)
   }
 
-  function jsonStaticError(
-    res: ApiResponse,
-    status: number,
-    code: string,
-    extraHeaders: Record<string, string> = {},
-  ) {
+  function jsonStaticError(res: ApiResponse, status: number, code: string, extraHeaders: Record<string, string> = {}) {
     const body = JSON.stringify({ error: code, code })
     res.writeHead(status, {
       ...extraHeaders,

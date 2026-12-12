@@ -57,9 +57,20 @@ import { join } from 'node:path'
  * 文件规则，所以 `docs/` 内的同名目录照样整体删除（design 18 §3.7 的已知
  * 例外）。 */
 const PRUNE_DIR_NAMES = new Set([
-  'test', 'tests', '__tests__', '__snapshots__', 'fixtures', 'test-fixtures',
-  'examples', 'example', 'benchmark', 'bench', 'perf', 'coverage',
-  '.github', '.nyc_output',
+  'test',
+  'tests',
+  '__tests__',
+  '__snapshots__',
+  'fixtures',
+  'test-fixtures',
+  'examples',
+  'example',
+  'benchmark',
+  'bench',
+  'perf',
+  'coverage',
+  '.github',
+  '.nyc_output',
 ])
 
 /**
@@ -78,7 +89,7 @@ function isOfficeAssetDirectory(path) {
 }
 
 /** @param name - 目录名。 */
-const isRuntimeMarkdownDir = (name) => RUNTIME_MARKDOWN_DIRS.has(name.toLowerCase())
+const isRuntimeMarkdownDir = name => RUNTIME_MARKDOWN_DIRS.has(name.toLowerCase())
 
 /**
  * 技能面目录：`skills/` 与 `references/`（`docs/` 由 `collectDeclaredDetailFiles`
@@ -87,7 +98,7 @@ const isRuntimeMarkdownDir = (name) => RUNTIME_MARKDOWN_DIRS.has(name.toLowerCas
 const SKILL_FACE_DIRS = new Set(['skills', 'references'])
 
 /** @param name - 目录名。 */
-const isSkillFaceDir = (name) => SKILL_FACE_DIRS.has(name.toLowerCase())
+const isSkillFaceDir = name => SKILL_FACE_DIRS.has(name.toLowerCase())
 
 /**
  * 裁剪规则集版本：保留面或删除面一变就递增。`bundle-dsh` 把它写进封装
@@ -134,7 +145,9 @@ export function pruneRuntimeArtifacts(root) {
     let pnpmEntries = []
     try {
       pnpmEntries = readdirSync(pnpmDir)
-    } catch { /* hoisted 布局可能没有 .pnpm 目录 */ }
+    } catch {
+      /* hoisted 布局可能没有 .pnpm 目录 */
+    }
     for (const entry of pnpmEntries) {
       const pkg = join(pnpmDir, entry, 'node_modules', rel)
       if (existsSync(pkg)) dirs.add(pkg)
@@ -162,7 +175,7 @@ export function pruneRuntimeArtifacts(root) {
 
   let removedFiles = 0
   let removedDirs = 0
-  const countFiles = (dir) => {
+  const countFiles = dir => {
     let n = 0
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
@@ -187,12 +200,10 @@ export function pruneRuntimeArtifacts(root) {
         }
         walk(full, inRuntimeDir || isRuntimeMarkdownDir(entry.name) || isOfficeAssetDirectory(full))
       } else if (
-        !(inRuntimeDir && MARKDOWN_FILE.test(entry.name))
-        && (
-          PRUNE_FILE_PATTERNS.some((pattern) => pattern.test(entry.name))
-          || /\.d\.(ts|cts|mts)$/.test(entry.name)
-          || entry.name.endsWith('.map')
-        )
+        !(inRuntimeDir && MARKDOWN_FILE.test(entry.name)) &&
+        (PRUNE_FILE_PATTERNS.some(pattern => pattern.test(entry.name)) ||
+          /\.d\.(ts|cts|mts)$/.test(entry.name) ||
+          entry.name.endsWith('.map'))
       ) {
         rmSync(full, { force: true })
         removedFiles += 1
@@ -231,13 +242,13 @@ export function collectDeclaredDetailFiles(root) {
       const detail = typeof meta === 'object' && meta !== null ? meta.detail : undefined
       if (typeof detail !== 'string' || detail.trim() === '') continue
       if (detail.includes('\\') || URL.canParse(detail)) continue
-      if (detail.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) continue
+      if (detail.split('/').some(segment => segment === '' || segment === '.' || segment === '..')) continue
       if (!/\.(?:md|markdown)$/iu.test(detail)) continue
       const file = join(packageDir, ...detail.split('/'))
       if (existsSync(file)) found.add(file)
     }
   }
-  const walk = (dir) => {
+  const walk = dir => {
     let entries
     try {
       entries = readdirSync(dir, { withFileTypes: true })
@@ -300,7 +311,7 @@ export function collectRuntimeSkillFiles(root) {
  */
 export function judgeRuntimeMarkdownRetention(declared, { exists = existsSync } = {}) {
   if (declared.length === 0) return { ok: false, kind: 'empty', missing: [] }
-  const missing = declared.filter((file) => !exists(file))
+  const missing = declared.filter(file => !exists(file))
   if (missing.length > 0) return { ok: false, kind: 'dropped', missing }
   return { ok: true, kind: 'kept', missing: [] }
 }

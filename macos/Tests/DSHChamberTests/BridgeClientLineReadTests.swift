@@ -15,6 +15,7 @@
 //  进程用 /bin/sh -c 'exec sleep 30'（真实子进程但绝不回应协议帧，也不在
 //  stop 时对抗 SIGTERM）；所有等待都有显式上限。
 import XCTest
+
 @testable import DSHChamber
 
 final class BridgeClientLineReadTests: XCTestCase {
@@ -33,21 +34,27 @@ final class BridgeClientLineReadTests: XCTestCase {
     /// 真实（但不应答）的子进程：exec 让 sh 被 sleep 替换，stop() 的 SIGTERM
     /// 直达 sleep，不会因 shell 等前台子进程而撑满 5s 宽限。
     private func makeSilentBridge(writerStallTimeout: TimeInterval = 20) throws -> BridgeClient {
-        let bridge = BridgeClient(nodePath: "/bin/sh",
-                                  arguments: ["-c", "exec sleep 30"],
-                                  environment: [:],
-                                  writerStallTimeout: writerStallTimeout)
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: ["-c", "exec sleep 30"],
+            environment: [:],
+            writerStallTimeout: writerStallTimeout)
         try bridge.start()
         XCTAssertTrue(bridge.isRunning)
         return bridge
     }
 
     func testBootTimingRecordsProcessRunAndOnlyOneFirstPipeRead() throws {
-        let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", """
-            printf '%s\\n' '{"notify":"ready","payload":{"port":17500,"shellVersion":"fixture"}}'
-            printf '%s\\n' 'sidecar diagnostic' >&2
-            exec sleep 30
-            """], environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: [
+                "-c",
+                """
+                printf '%s\\n' '{"notify":"ready","payload":{"port":17500,"shellVersion":"fixture"}}'
+                printf '%s\\n' 'sidecar diagnostic' >&2
+                exec sleep 30
+                """,
+            ], environment: [:])
         let before = expectation(description: "Process.run entry")
         let after = expectation(description: "Process.run return")
         let firstPipe = expectation(description: "exactly one first pipe observation")
@@ -77,16 +84,18 @@ final class BridgeClientLineReadTests: XCTestCase {
         let largePayload = AnyCodable.string(String(repeating: "x", count: 2 * 1024 * 1024))
         let started = Date()
         let request = Task {
-            try await bridge.invoke(method: "blocked-write", payload: largePayload,
-                                    timeout: 0.3)
+            try await bridge.invoke(
+                method: "blocked-write", payload: largePayload,
+                timeout: 0.3)
         }
         XCTAssertTrue(waitUntil { bridge.pendingRequestCount == 1 })
         try await Task.sleep(nanoseconds: 50_000_000)
 
         let edgeStarted = Date()
         bridge.handleIncomingLine(#"{"edge":"unknown","edgeId":42,"payload":null}"#)
-        XCTAssertLessThan(Date().timeIntervalSince(edgeStarted), 1.0,
-                          "edge 回调不可等待已满的 stdin 管道")
+        XCTAssertLessThan(
+            Date().timeIntervalSince(edgeStarted), 1.0,
+            "edge 回调不可等待已满的 stdin 管道")
 
         do {
             _ = try await request.value
@@ -96,19 +105,22 @@ final class BridgeClientLineReadTests: XCTestCase {
             XCTAssertEqual(failure.domain, BridgeClient.errorDomain)
             XCTAssertEqual(failure.code, BridgeClient.errorCodeTimedOut)
         }
-        XCTAssertLessThan(Date().timeIntervalSince(started), 2.0,
-                          "期限必须覆盖 FileHandle.write 的阻塞时间")
+        XCTAssertLessThan(
+            Date().timeIntervalSince(started), 2.0,
+            "期限必须覆盖 FileHandle.write 的阻塞时间")
         XCTAssertEqual(bridge.pendingRequestCount, 0)
-        XCTAssertTrue(waitUntil(timeout: 3) { !bridge.isRunning },
-                      "存活但不读 stdin 的 sidecar 必须在写期限后被终止并交给 Supervisor 重建")
+        XCTAssertTrue(
+            waitUntil(timeout: 3) { !bridge.isRunning },
+            "存活但不读 stdin 的 sidecar 必须在写期限后被终止并交给 Supervisor 重建")
     }
 
     func testHostEventsEnterWriterInCallOrderBeforeAnyReply() throws {
         let file = testTemporaryDirectory.appendingPathComponent("dsh-host-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
-        let bridge = BridgeClient(nodePath: "/bin/sh",
-                                  arguments: ["-c", "exec /bin/cat > \"$1\"", "cat", file.path],
-                                  environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: ["-c", "exec /bin/cat > \"$1\"", "cat", file.path],
+            environment: [:])
         try bridge.start()
         defer { bridge.stop() }
 
@@ -119,10 +131,11 @@ final class BridgeClientLineReadTests: XCTestCase {
         }
         XCTAssertEqual(bridge.pendingRequestCount, ids.count, "调用返回前必须登记，不能等待前一条响应")
         let cancelled = try XCTUnwrap(bridge.deadlineCancellationForTesting(id: 1))
-        XCTAssertTrue(waitUntil {
-            let data = (try? Data(contentsOf: file)) ?? Data()
-            return data.filter { $0 == 10 }.count == ids.count
-        })
+        XCTAssertTrue(
+            waitUntil {
+                let data = (try? Data(contentsOf: file)) ?? Data()
+                return data.filter { $0 == 10 }.count == ids.count
+            })
         let frames = try Data(contentsOf: file).split(separator: 10).map {
             try XCTUnwrap(JSONSerialization.jsonObject(with: $0) as? [String: Any])
         }
@@ -138,9 +151,10 @@ final class BridgeClientLineReadTests: XCTestCase {
     func testHostEventResetCannotOvertakeAnAcceptedReadinessCall() throws {
         let file = testTemporaryDirectory.appendingPathComponent("dsh-ready-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
-        let bridge = BridgeClient(nodePath: "/bin/sh",
-                                  arguments: ["-c", "exec /bin/cat > \"$1\"", "cat", file.path],
-                                  environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: ["-c", "exec /bin/cat > \"$1\"", "cat", file.path],
+            environment: [:])
         try bridge.start()
         defer { bridge.stop() }
         let expected = ["dsh-chamber:notifications-ready", "__host.rendererLifecycle", "dsh-chamber:deep-link-ready"]
@@ -188,8 +202,12 @@ final class BridgeClientLineReadTests: XCTestCase {
         bridge.stop()
         XCTAssertTrue(cancelled())
         post()
-        XCTAssertEqual(codes, [BridgeClient.errorCodeInvocationFailed,
-                               BridgeClient.errorCodePendingDropped, BridgeClient.errorCodeNotRunning])
+        XCTAssertEqual(
+            codes,
+            [
+                BridgeClient.errorCodeInvocationFailed,
+                BridgeClient.errorCodePendingDropped, BridgeClient.errorCodeNotRunning,
+            ])
         XCTAssertEqual(bridge.pendingRequestCount, 0)
     }
 
@@ -216,9 +234,10 @@ final class BridgeClientLineReadTests: XCTestCase {
     func testBrokenStdinTerminatesProtocolSession() async throws {
         // 子进程存活却主动关 stdin；Swift 写入必须失败并结束整个会话。
         // 否则 write 在半帧失败后继续写后续帧会破坏 NDJSON 边界。
-        let bridge = BridgeClient(nodePath: "/bin/sh",
-                                  arguments: ["-c", "exec 0<&-; exec sleep 30"],
-                                  environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: ["-c", "exec 0<&-; exec sleep 30"],
+            environment: [:])
         try bridge.start()
         defer { bridge.stop() }
         try await Task.sleep(nanoseconds: 100_000_000)
@@ -230,8 +249,9 @@ final class BridgeClientLineReadTests: XCTestCase {
             XCTAssertEqual(failure.domain, BridgeClient.errorDomain)
             XCTAssertEqual(failure.code, BridgeClient.errorCodeWriteFailed)
         }
-        XCTAssertTrue(waitUntil(timeout: 3) { !bridge.isRunning },
-                      "写错误后必须终止旧 sidecar，交给 Supervisor 重启")
+        XCTAssertTrue(
+            waitUntil(timeout: 3) { !bridge.isRunning },
+            "写错误后必须终止旧 sidecar，交给 Supervisor 重启")
     }
 
     /// 行字节 → 文本（断言便捷；LineReader 输出原始字节）。
@@ -257,8 +277,9 @@ final class BridgeClientLineReadTests: XCTestCase {
     func testMultipleFramesPerAppendAndCRLF() {
         var reader = LineReader()
         let outcome = reader.append(Data("one\ntwo\r\nthree\n".utf8))
-        XCTAssertEqual(texts(outcome), ["one", "two", "three"],
-                       "一次 append 必须切出全部完整帧；\r\n 的行尾 \r 应剥掉")
+        XCTAssertEqual(
+            texts(outcome), ["one", "two", "three"],
+            "一次 append 必须切出全部完整帧；\r\n 的行尾 \r 应剥掉")
         XCTAssertEqual(outcome.overflowResets, 0)
     }
 
@@ -266,11 +287,13 @@ final class BridgeClientLineReadTests: XCTestCase {
         var reader = LineReader()
         XCTAssertEqual(texts(reader.append(Data("no-newline".utf8))), [])
         let first = reader.finish()
-        XCTAssertEqual(texts(first), ["no-newline"],
-                       "EOF 收尾把无换行残尾按违约行上抛（调用方 loud）")
+        XCTAssertEqual(
+            texts(first), ["no-newline"],
+            "EOF 收尾把无换行残尾按违约行上抛（调用方 loud）")
         XCTAssertEqual(texts(reader.finish()), [], "finish 幂等：第二次不得重复产出")
-        XCTAssertEqual(texts(reader.append(Data("late\n".utf8))), [],
-                       "EOF 后的 append 必须拒收（防御）")
+        XCTAssertEqual(
+            texts(reader.append(Data("late\n".utf8))), [],
+            "EOF 后的 append 必须拒收（防御）")
     }
 
     func testInvalidUTF8LineIsEmittedAsBytesAndDroppedByConsumer() async throws {
@@ -288,10 +311,11 @@ final class BridgeClientLineReadTests: XCTestCase {
         let request = Task { try await bridge.invoke(method: "probe") }
         XCTAssertTrue(waitUntil { bridge.pendingRequestCount == 1 })
         BridgeClient.resetInboundParseCount()
-        bridge.handleIncomingLine(Data([0x41, 0xFF]))   // 生产形态：行尾 \n 已由 LineReader 剥除
+        bridge.handleIncomingLine(Data([0x41, 0xFF]))  // 生产形态：行尾 \n 已由 LineReader 剥除
         XCTAssertEqual(bridge.pendingRequestCount, 1, "非法 UTF-8 行不得作废或偷走未决请求")
-        XCTAssertEqual(BridgeClient.inboundParseCountSnapshot(), 1,
-                       "非法 UTF-8 行仍计一次解析尝试（判定交给 JSONSerialization）")
+        XCTAssertEqual(
+            BridgeClient.inboundParseCountSnapshot(), 1,
+            "非法 UTF-8 行仍计一次解析尝试（判定交给 JSONSerialization）")
         bridge.handleIncomingLine(#"{"id":1,"ok":true,"result":"ok"}"#)
         _ = try await request.value
         XCTAssertEqual(bridge.pendingRequestCount, 0)
@@ -308,8 +332,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         let tailOfOverlong = reader.append(Data("tail-of-overlong\n".utf8))
         XCTAssertEqual(texts(tailOfOverlong), [], "被丢弃行的残尾必须吞掉，不得上抛")
         XCTAssertEqual(tailOfOverlong.overflowResets, 0)
-        XCTAssertEqual(texts(reader.append(Data("ok\n".utf8))), ["ok"],
-                       "越过该换行后必须恢复切行")
+        XCTAssertEqual(
+            texts(reader.append(Data("ok\n".utf8))), ["ok"],
+            "越过该换行后必须恢复切行")
 
         // 游标化后溢出判定仍对「未消费窗口」成立——已切出的行不参与，
         // 残尾超限只计一次；finish() 只输出游标之后的残尾。
@@ -333,8 +358,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         let longLine = String(repeating: "a", count: 20) + "\n"
         let longOutcome = lineReader.append(Data(longLine.utf8))
         XCTAssertEqual(texts(longOutcome), [String(repeating: "a", count: 20)])
-        XCTAssertEqual(longOutcome.overflowResets, 0,
-                       "有换行的超长行由 handleIncomingLine 的超长护栏处理，不在 LineReader 层丢")
+        XCTAssertEqual(
+            longOutcome.overflowResets, 0,
+            "有换行的超长行由 handleIncomingLine 的超长护栏处理，不在 LineReader 层丢")
 
         // 未消费窗口恰好等于上限：不溢出；多一字节才溢出
         var boundaryReader = LineReader(maxBufferedBytes: 8)
@@ -351,8 +377,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         bridge.onReady = { port, version in ready = (port, version) }
         try bridge.start()
         defer { bridge.stop() }
-        XCTAssertTrue(waitUntil(timeout: 5) { ready != nil },
-                      "退出前写入的 ready 帧必须被送达（管道残帧抽干）")
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { ready != nil },
+            "退出前写入的 ready 帧必须被送达（管道残帧抽干）")
         XCTAssertEqual(ready?.0, 17520)
         XCTAssertEqual(ready?.1, "1.0")
     }
@@ -365,8 +392,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         defer { bridge.stop() }
         let request = Task { try await bridge.invoke(method: "probe") }
         XCTAssertTrue(waitUntil { bridge.pendingRequestCount == 1 })
-        bridge.processStdoutOutcome(LineReader.Outcome(lines: [], overflowResets: 1),
-                                    generation: bridge.readerGenerationSnapshot())
+        bridge.processStdoutOutcome(
+            LineReader.Outcome(lines: [], overflowResets: 1),
+            generation: bridge.readerGenerationSnapshot())
         XCTAssertEqual(bridge.pendingRequestCount, 0, "溢出重同步必须 fail-closed 作废未决请求")
         do {
             _ = try await request.value
@@ -414,12 +442,12 @@ final class BridgeClientLineReadTests: XCTestCase {
         let scriptPath = testTemporaryDirectory.appendingPathComponent("dsh-restart-\(UUID().uuidString).sh").path
         let counterPath = testTemporaryDirectory.appendingPathComponent("dsh-restart-count-\(UUID().uuidString)").path
         let script = """
-        n=$(cat "$1" 2>/dev/null || echo 0)
-        n=$((n+1))
-        echo "$n" > "$1"
-        printf '{"notify":"ready","payload":{"port":%s,"shellVersion":"s%s"}}\\n' "$n" "$n"
-        exec sleep 30
-        """
+            n=$(cat "$1" 2>/dev/null || echo 0)
+            n=$((n+1))
+            echo "$n" > "$1"
+            printf '{"notify":"ready","payload":{"port":%s,"shellVersion":"s%s"}}\\n' "$n" "$n"
+            exec sleep 30
+            """
         try script.write(toFile: scriptPath, atomically: true, encoding: .utf8)
         defer {
             try? FileManager.default.removeItem(atPath: scriptPath)
@@ -435,9 +463,10 @@ final class BridgeClientLineReadTests: XCTestCase {
         bridge.stop()
         XCTAssertFalse(bridge.isRunning)
 
-        try bridge.start()   // 干净重启（类契约）
-        XCTAssertTrue(waitUntil(timeout: 5) { ready.count == 2 },
-                      "重启后的新会话帧必须送达（旧收尾不得把新 reader 置 finished）")
+        try bridge.start()  // 干净重启（类契约）
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { ready.count == 2 },
+            "重启后的新会话帧必须送达（旧收尾不得把新 reader 置 finished）")
         XCTAssertEqual(ready.last?.0, 2, "第二个会话必须是新进程的 ready（不得重放旧帧）")
         XCTAssertEqual(ready.last?.1, "s2")
         bridge.stop()
@@ -458,19 +487,22 @@ final class BridgeClientLineReadTests: XCTestCase {
         stalePipe.fileHandleForWriting.write(Data(#"{"notify":"stale"}"#.utf8) + Data([0x0A]))
         bridge.finishStdoutReading(stalePipe, generation: generation + 1)
         XCTAssertEqual(notifies, [], "错代际收尾不得派发任何帧")
-        XCTAssertGreaterThan(bridge.bytesAvailableForTesting(stalePipe.fileHandleForReading), 0,
-                             "错代际收尾不得消费管道字节（用非阻塞探针：守卫失效时不挂测试）")
+        XCTAssertGreaterThan(
+            bridge.bytesAvailableForTesting(stalePipe.fileHandleForReading), 0,
+            "错代际收尾不得消费管道字节（用非阻塞探针：守卫失效时不挂测试）")
 
         // 正确代际：逐帧送达 + 幂等 + 再调错代际不重复派发
         let pipe = Pipe()
-        pipe.fileHandleForWriting.write(Data(#"{"notify":"a"}"#.utf8) + Data([0x0A])
-            + Data(#"{"notify":"b"}"#.utf8) + Data([0x0A]) + Data("tail-no-newline".utf8))
+        pipe.fileHandleForWriting.write(
+            Data(#"{"notify":"a"}"#.utf8) + Data([0x0A])
+                + Data(#"{"notify":"b"}"#.utf8) + Data([0x0A]) + Data("tail-no-newline".utf8))
         BridgeClient.resetInboundParseCount()
         bridge.finishStdoutReading(pipe, generation: generation)
         XCTAssertEqual(notifies, ["a", "b"], "抽干必须把管道残帧逐帧同步送达")
-        XCTAssertEqual(BridgeClient.inboundParseCountSnapshot(), 3,
-                       "两帧 + 无换行残尾各计一次解析尝试")
-        bridge.finishStdoutReading(pipe, generation: generation)     // 幂等
+        XCTAssertEqual(
+            BridgeClient.inboundParseCountSnapshot(), 3,
+            "两帧 + 无换行残尾各计一次解析尝试")
+        bridge.finishStdoutReading(pipe, generation: generation)  // 幂等
         bridge.finishStdoutReading(pipe, generation: generation + 1)
         XCTAssertEqual(notifies, ["a", "b"], "幂等/错代际收尾不得改动任何状态")
     }
@@ -481,13 +513,15 @@ final class BridgeClientLineReadTests: XCTestCase {
         let bridge = try makeSilentBridge()
         defer { bridge.stop() }
         var state = bridge.readerStateSnapshotForTesting()
-        XCTAssertTrue(state.hasStdoutHandle && state.hasStderrHandle,
-                      "会话发布后必须同时持有 stdout/stderr 读端句柄")
-        bridge.invalidateReaderStateForTesting(generation: state.generation + 1)   // 旧收尾迟到
+        XCTAssertTrue(
+            state.hasStdoutHandle && state.hasStderrHandle,
+            "会话发布后必须同时持有 stdout/stderr 读端句柄")
+        bridge.invalidateReaderStateForTesting(generation: state.generation + 1)  // 旧收尾迟到
         state = bridge.readerStateSnapshotForTesting()
-        XCTAssertTrue(state.hasStdoutHandle && state.hasStderrHandle,
-                      "错代际作废必须无副作用（否则新会话永久失聪）")
-        bridge.invalidateReaderStateForTesting(generation: state.generation)       // 本会话收尾
+        XCTAssertTrue(
+            state.hasStdoutHandle && state.hasStderrHandle,
+            "错代际作废必须无副作用（否则新会话永久失聪）")
+        bridge.invalidateReaderStateForTesting(generation: state.generation)  // 本会话收尾
         let after = bridge.readerStateSnapshotForTesting()
         XCTAssertFalse(after.hasStdoutHandle || after.hasStderrHandle, "本会话收尾必须作废句柄")
     }
@@ -501,13 +535,16 @@ final class BridgeClientLineReadTests: XCTestCase {
         let request = Task { try await bridge.invoke(method: "probe") }
         XCTAssertTrue(waitUntil { bridge.pendingRequestCount == 1 })
 
-        XCTAssertFalse(bridge.failAllPendingForTesting(reason: "旧会话收尾", generation: generation + 1),
-                       "代际已推进 → 终局上报必须被拒（返回 false）")
-        XCTAssertEqual(bridge.pendingRequestCount, 1,
-                       "旧代际的终局作废必须无副作用（不得误杀新会话 invoke）")
+        XCTAssertFalse(
+            bridge.failAllPendingForTesting(reason: "旧会话收尾", generation: generation + 1),
+            "代际已推进 → 终局上报必须被拒（返回 false）")
+        XCTAssertEqual(
+            bridge.pendingRequestCount, 1,
+            "旧代际的终局作废必须无副作用（不得误杀新会话 invoke）")
 
-        XCTAssertTrue(bridge.failAllPendingForTesting(reason: "本会话收尾", generation: generation),
-                      "本代际 → 终局动作生效")
+        XCTAssertTrue(
+            bridge.failAllPendingForTesting(reason: "本会话收尾", generation: generation),
+            "本代际 → 终局动作生效")
 
         XCTAssertEqual(bridge.pendingRequestCount, 0, "本代际作废必须生效")
         do {
@@ -548,8 +585,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         do { _ = try await oldRequest.value } catch { oldSettled = true }
         XCTAssertTrue(oldSettled, "旧代际的未决请求必须被结算（绝不悬挂）")
 
-        XCTAssertTrue(bridge.failAllPendingForTesting(
-            reason: "新会话收尾", generation: bridge.readerGenerationSnapshot()))
+        XCTAssertTrue(
+            bridge.failAllPendingForTesting(
+                reason: "新会话收尾", generation: bridge.readerGenerationSnapshot()))
         XCTAssertTrue(newCancelled())
         XCTAssertEqual(bridge.pendingRequestCount, 0)
         do {
@@ -583,16 +621,18 @@ final class BridgeClientLineReadTests: XCTestCase {
         let bytes = Data(#"{"notify":"a"}"#.utf8) + Data([0x0A])
         pipe.fileHandleForWriting.write(bytes)
         bridge.finishStdoutReading(pipe, generation: bridge.readerGenerationSnapshot())
-        XCTAssertEqual(pipe.fileHandleForReading.availableData.count, bytes.count,
-                       "上限命中必须停止抽干，未读字节留在管道（绝不静默吞掉）")
+        XCTAssertEqual(
+            pipe.fileHandleForReading.availableData.count, bytes.count,
+            "上限命中必须停止抽干，未读字节留在管道（绝不静默吞掉）")
     }
 
     /// 生命周期过渡互斥（lifecycleLock 而非标志+轮询）：过渡进行中 start()
     /// 在锁上有界等待、超时抛 code 6；过渡结束后同一实例可正常启动（锁无泄漏）。
     /// 真实路径的锁获取由 stop()/handleTermination 的 `defer` 保证，另有重启用例覆盖。
     func testStartDuringLifecycleTransitionTimesOutWithCode6() throws {
-        let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", "exec sleep 30"],
-                                  environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh", arguments: ["-c", "exec sleep 30"],
+            environment: [:])
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let hold = bridge.holdLifecycleLockForTesting(until: release)
@@ -601,13 +641,14 @@ final class BridgeClientLineReadTests: XCTestCase {
         XCTAssertThrowsError(try bridge.start()) { error in
             XCTAssertEqual((error as NSError).code, BridgeClient.errorCodeLifecycleBusy)
         }
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began),
-                                    BridgeClient.terminalTransitionTimeout)
+        XCTAssertGreaterThanOrEqual(
+            Date().timeIntervalSince(began),
+            BridgeClient.terminalTransitionTimeout)
         XCTAssertFalse(bridge.isRunning, "过渡未完成时不得启动会话")
 
         release.signal()
         XCTAssertEqual(hold.released.wait(timeout: .now() + 5), .success, "接缝必须释放锁")
-        try bridge.start()                      // 过渡结束后可正常启动
+        try bridge.start()  // 过渡结束后可正常启动
         XCTAssertTrue(bridge.isRunning)
         bridge.stop()
     }
@@ -668,39 +709,43 @@ final class BridgeClientLineReadTests: XCTestCase {
         let outPath = testTemporaryDirectory.appendingPathComponent("dsh-edge-\(UUID().uuidString).txt").path
         defer { try? FileManager.default.removeItem(atPath: outPath) }
         // 子进程把 stdin 原样抄进文件：任何写进 stdin 的协议帧都会出现在文件里。
-        let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", "/bin/cat > \"$1\"", "cat", outPath],
-                                  environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh", arguments: ["-c", "/bin/cat > \"$1\"", "cat", outPath],
+            environment: [:])
         var reply: ((AnyCodable?, String?) -> Void)?
         bridge.onEdgeRequest = { _, _, captured in reply = captured }
         try bridge.start()
         defer { bridge.stop() }
 
         let generation = bridge.readerGenerationSnapshot()
-        bridge.handleIncomingLine(Data(#"{"edge":"e","edgeId":42,"payload":null}"#.utf8),
-                                  generation: generation)
+        bridge.handleIncomingLine(
+            Data(#"{"edge":"e","edgeId":42,"payload":null}"#.utf8),
+            generation: generation)
         XCTAssertNotNil(reply, "edge 帧必须触发 onEdgeRequest")
-        bridge.advanceSessionGenerationForTesting()   // 模拟 stop + 新会话
+        bridge.advanceSessionGenerationForTesting()  // 模拟 stop + 新会话
         reply?(.null, nil)
         Thread.sleep(forTimeInterval: 0.25)
         let staleWritten = (try? String(contentsOfFile: outPath, encoding: .utf8)) ?? ""
         XCTAssertFalse(staleWritten.contains("42"), "旧代际应答不得写进新会话：\(staleWritten)")
 
         // 阳性对照：当前代际的应答必须写入（证明探针能检出写入）。
-        bridge.handleIncomingLine(Data(#"{"edge":"e","edgeId":43,"payload":null}"#.utf8),
-                                  generation: bridge.readerGenerationSnapshot())
+        bridge.handleIncomingLine(
+            Data(#"{"edge":"e","edgeId":43,"payload":null}"#.utf8),
+            generation: bridge.readerGenerationSnapshot())
         reply?(.null, nil)
-        XCTAssertTrue(waitUntil(timeout: 2) {
-            ((try? String(contentsOfFile: outPath, encoding: .utf8)) ?? "").contains("43")
-        }, "当前代际的 edge 应答必须写入（阳性对照）")
+        XCTAssertTrue(
+            waitUntil(timeout: 2) {
+                ((try? String(contentsOfFile: outPath, encoding: .utf8)) ?? "").contains("43")
+            }, "当前代际的 edge 应答必须写入（阳性对照）")
     }
-
 
     /// 自然退出收尾执行 onTerminated
     /// 期间，start() 必须等到回调结束（lifecycleLock）；去掉该锁时 start 会在回调仍
     /// 在执行时就返回。
     func testStartWaitsForTerminalCallbackCompletion() throws {
-        let bridge = BridgeClient(nodePath: "/bin/sh",
-                                  arguments: ["-c", "sleep 0.2; exit 7"], environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: ["-c", "sleep 0.2; exit 7"], environment: [:])
         let callbackBegan = DispatchSemaphore(value: 0)
         bridge.onTerminated = { _ in
             callbackBegan.signal()
@@ -709,17 +754,19 @@ final class BridgeClientLineReadTests: XCTestCase {
         try bridge.start()
         XCTAssertEqual(callbackBegan.wait(timeout: .now() + 5), .success, "自然退出必须触发收尾回调")
         let began = Date()
-        try bridge.start()          // 必须等旧会话终局回调结束
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began), 0.4,
-                                    "start() 不得与旧会话终局回调重叠")
+        try bridge.start()  // 必须等旧会话终局回调结束
+        XCTAssertGreaterThanOrEqual(
+            Date().timeIntervalSince(began), 0.4,
+            "start() 不得与旧会话终局回调重叠")
         XCTAssertTrue(bridge.isRunning)
         bridge.stop()
     }
 
     /// 同上：stop() 也必须等到自然退出的终局回调结束（否则会与新会话/回调交错）。
     func testStopWaitsForTerminalCallbackCompletion() throws {
-        let bridge = BridgeClient(nodePath: "/bin/sh",
-                                  arguments: ["-c", "sleep 0.2; exit 7"], environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: ["-c", "sleep 0.2; exit 7"], environment: [:])
         let callbackBegan = DispatchSemaphore(value: 0)
         bridge.onTerminated = { _ in
             callbackBegan.signal()
@@ -729,8 +776,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         XCTAssertEqual(callbackBegan.wait(timeout: .now() + 5), .success)
         let began = Date()
         bridge.stop()
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(began), 0.4,
-                                    "stop() 不得在终局回调结束前返回")
+        XCTAssertGreaterThanOrEqual(
+            Date().timeIntervalSince(began), 0.4,
+            "stop() 不得在终局回调结束前返回")
         XCTAssertFalse(bridge.isRunning)
     }
 
@@ -740,21 +788,23 @@ final class BridgeClientLineReadTests: XCTestCase {
     /// 先取 lifecycleLock 的锁序下与收尾成环。按全局锁序必须及时返回。
     /// 死锁表现为回调线程卡住 → 这里用超时信号量判决（绝不让测试进程整体挂死）。
     func testFrameCallbackStopDuringNaturalTerminationDoesNotDeadlock() throws {
-        let bridge = BridgeClient(nodePath: "/bin/sh",
-                                  arguments: ["-c", "sleep 0.2; exit 7"], environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: ["-c", "sleep 0.2; exit 7"], environment: [:])
         try bridge.start()
         let stopReturned = DispatchSemaphore(value: 0)
         bridge.onNotify = { _, _ in
-            Thread.sleep(forTimeInterval: 0.4)     // 此刻收尾已在等 dispatchLock
-            bridge.stop()                          // **同步**（旧锁序下此处确定性死锁）
+            Thread.sleep(forTimeInterval: 0.4)  // 此刻收尾已在等 dispatchLock
+            bridge.stop()  // **同步**（旧锁序下此处确定性死锁）
             stopReturned.signal()
         }
         let generation = bridge.readerGenerationSnapshot()
         DispatchQueue.global().async {
             bridge.dispatchStdoutForTesting([Data(#"{"notify":"e"}"#.utf8)], generation: generation)
         }
-        XCTAssertEqual(stopReturned.wait(timeout: .now() + 10), .success,
-                       "帧回调内同步 stop() 不得与收尾形成死锁")
+        XCTAssertEqual(
+            stopReturned.wait(timeout: .now() + 10), .success,
+            "帧回调内同步 stop() 不得与收尾形成死锁")
         XCTAssertFalse(bridge.isRunning)
     }
 
@@ -771,8 +821,9 @@ final class BridgeClientLineReadTests: XCTestCase {
             notifies.append(event)
             if event == "outer" {
                 // 与 handleTermination 的抽干同一调用形状（同一线程、持 dispatchLock）
-                bridge.dispatchStdoutForTesting([Data(#"{"notify":"inner"}"#.utf8)],
-                                                generation: bridge.readerGenerationSnapshot())
+                bridge.dispatchStdoutForTesting(
+                    [Data(#"{"notify":"inner"}"#.utf8)],
+                    generation: bridge.readerGenerationSnapshot())
                 reentered.signal()
             }
         }
@@ -780,8 +831,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         DispatchQueue.global().async {
             bridge.dispatchStdoutForTesting([Data(#"{"notify":"outer"}"#.utf8)], generation: generation)
         }
-        XCTAssertEqual(reentered.wait(timeout: .now() + 10), .success,
-                       "派发锁必须允许收尾抽干的同线程重入（NSRecursiveLock）")
+        XCTAssertEqual(
+            reentered.wait(timeout: .now() + 10), .success,
+            "派发锁必须允许收尾抽干的同线程重入（NSRecursiveLock）")
         XCTAssertEqual(notifies, ["outer", "inner"])
     }
 
@@ -791,15 +843,16 @@ final class BridgeClientLineReadTests: XCTestCase {
     func testLogSinkNeverBlocksCallerOnStalledStderr() async throws {
         let bridge = try makeSilentBridge()
         defer { bridge.stop() }
-        let pipe = Pipe()                        // 读端不消费 → 64KiB 管道很快写满
+        let pipe = Pipe()  // 读端不消费 → 64KiB 管道很快写满
         bridge.setLogSinkForTesting(pipe.fileHandleForWriting)
         let burstDone = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
-            bridge.logBurstForTesting(4000)      // ≈320KB 日志 >> 管道容量
+            bridge.logBurstForTesting(4000)  // ≈320KB 日志 >> 管道容量
             burstDone.signal()
         }
-        XCTAssertEqual(burstDone.wait(timeout: .now() + 5), .success,
-                       "日志入队不得被阻塞的 stderr 写拖住")
+        XCTAssertEqual(
+            burstDone.wait(timeout: .now() + 5), .success,
+            "日志入队不得被阻塞的 stderr 写拖住")
         // 让 stop() 的结算路径**真的写日志**（否则 drained 为空、log 不被调用，计时断言不承重）。
         // 子进程不响应，故该请求会一直驻留 pending。
         let pendingTask = Task { try? await bridge.invoke(method: "probe") }
@@ -808,8 +861,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         XCTAssertEqual(bridge.pendingRequestCount, 1, "stop() 前必须有一个未决请求")
         let stopBegan = Date()
         bridge.stop()
-        XCTAssertLessThan(Date().timeIntervalSince(stopBegan), 3.0,
-                          "stop() 不得被日志 I/O 拖住（锁内绝不做阻塞写）")
+        XCTAssertLessThan(
+            Date().timeIntervalSince(stopBegan), 3.0,
+            "stop() 不得被日志 I/O 拖住（锁内绝不做阻塞写）")
         _ = await pendingTask.value
         try? pipe.fileHandleForReading.close()
     }
@@ -851,7 +905,7 @@ final class BridgeClientLineReadTests: XCTestCase {
         var notifies: [String] = []
         bridge.onNotify = { event, _ in
             notifies.append(event)
-            if notifies.count == 1 { bridge.advanceSessionGenerationForTesting() }   // 批次中途 stop/重启
+            if notifies.count == 1 { bridge.advanceSessionGenerationForTesting() }  // 批次中途 stop/重启
         }
         let generation = bridge.readerGenerationSnapshot()
         let outcome = LineReader.Outcome(lines: [
@@ -899,15 +953,17 @@ final class BridgeClientLineReadTests: XCTestCase {
 
     /// FIONREAD 常量钉（写错会让抽干静默变 no-op、残帧全丢）。
     func testBytesAvailableProbeSeesPipeBytes() throws {
-        let probe = BridgeClient(nodePath: "/bin/sh", arguments: [], environment: [:])   // 不需要 start
+        let probe = BridgeClient(nodePath: "/bin/sh", arguments: [], environment: [:])  // 不需要 start
         let pipe = Pipe()
         defer { try? pipe.fileHandleForWriting.close() }
         pipe.fileHandleForWriting.write(Data("abcde".utf8))
-        XCTAssertEqual(probe.bytesAvailableForTesting(pipe.fileHandleForReading), 5,
-                       "探针必须看到管道里的 5 字节")
+        XCTAssertEqual(
+            probe.bytesAvailableForTesting(pipe.fileHandleForReading), 5,
+            "探针必须看到管道里的 5 字节")
         _ = pipe.fileHandleForReading.availableData
-        XCTAssertEqual(probe.bytesAvailableForTesting(pipe.fileHandleForReading), 0,
-                       "抽干后必须为 0（否则抽干循环会阻塞或空转）")
+        XCTAssertEqual(
+            probe.bytesAvailableForTesting(pipe.fileHandleForReading), 0,
+            "抽干后必须为 0（否则抽干循环会阻塞或空转）")
     }
 
     /// stderr 非 UTF-8 行计数丢弃、不入环形摘要；合法行照常中继。
@@ -916,8 +972,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", script], environment: [:])
         try bridge.start()
         defer { bridge.stop() }
-        XCTAssertTrue(waitUntil(timeout: 5) { bridge.recentStderrSummary.contains("ok-2") },
-                      "合法 stderr 行必须照常中继（实际：\(bridge.recentStderrSummary)")
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { bridge.recentStderrSummary.contains("ok-2") },
+            "合法 stderr 行必须照常中继（实际：\(bridge.recentStderrSummary)")
         XCTAssertFalse(bridge.recentStderrSummary.contains("bad"), "非 UTF-8 行不得进入环形摘要")
         let lines = bridge.recentStderrSummary.split(separator: "\n", omittingEmptySubsequences: false)
         XCTAssertEqual(lines.count, 2, "只应有两条合法行")
@@ -929,11 +986,11 @@ final class BridgeClientLineReadTests: XCTestCase {
         let blobBytes = 2 * 1024 * 1024
         let scriptPath = testTemporaryDirectory.appendingPathComponent("dsh-large-\(UUID().uuidString).sh").path
         let script = """
-        printf '{"notify":"ready","payload":{"port":17520,"shellVersion":"1.0","blob":"'
-        head -c \(blobBytes) /dev/zero | tr '\\000' x
-        printf '"}}\\n'
-        exec sleep 1
-        """
+            printf '{"notify":"ready","payload":{"port":17520,"shellVersion":"1.0","blob":"'
+            head -c \(blobBytes) /dev/zero | tr '\\000' x
+            printf '"}}\\n'
+            exec sleep 1
+            """
         try script.write(toFile: scriptPath, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(atPath: scriptPath) }
         let bridge = BridgeClient(nodePath: "/bin/sh", arguments: [scriptPath], environment: [:])
@@ -955,8 +1012,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         defer { bridge.stop() }
 
         let request = Task { try await bridge.invoke(method: "probe") }
-        XCTAssertTrue(waitUntil { bridge.pendingRequestCount == 1 },
-                      "invoke 应在写帧后登记一个未决请求（实际 \(bridge.pendingRequestCount)）")
+        XCTAssertTrue(
+            waitUntil { bridge.pendingRequestCount == 1 },
+            "invoke 应在写帧后登记一个未决请求（实际 \(bridge.pendingRequestCount)）")
 
         bridge.handleIncomingLine(String(repeating: "a", count: FrameCodec.maxFrameBytes + 1))
 
@@ -973,12 +1031,15 @@ final class BridgeClientLineReadTests: XCTestCase {
             // （不是缺键回落的键名），再钉「作废原因 == 该键的本地化整句」——
             // 裸 contains("4194304") 过松，证明不了本地化模板被使用。
             let localized = NativeText.format(.bridgeFrameTooLarge, Int32(FrameCodec.maxFrameBytes))
-            XCTAssertNotEqual(localized, NativeTextKey.bridgeFrameTooLarge.rawValue,
-                              "bridge.frameTooLarge 必须命中 .strings，不得回落键名")
-            XCTAssertTrue(localized.contains("\(FrameCodec.maxFrameBytes)"),
-                          "该键模板填参后必须带帧长上限数值：\(localized)")
-            XCTAssertEqual(nsError.localizedDescription, localized,
-                           "作废原因必须是 bridge.frameTooLarge 的本地化文案，实际：\(nsError.localizedDescription)")
+            XCTAssertNotEqual(
+                localized, NativeTextKey.bridgeFrameTooLarge.rawValue,
+                "bridge.frameTooLarge 必须命中 .strings，不得回落键名")
+            XCTAssertTrue(
+                localized.contains("\(FrameCodec.maxFrameBytes)"),
+                "该键模板填参后必须带帧长上限数值：\(localized)")
+            XCTAssertEqual(
+                nsError.localizedDescription, localized,
+                "作废原因必须是 bridge.frameTooLarge 的本地化文案，实际：\(nsError.localizedDescription)")
         }
     }
 
@@ -986,9 +1047,10 @@ final class BridgeClientLineReadTests: XCTestCase {
     /// 分发；id 族优先于 outbound。real-sidecar 集成用例在本环境不可运行（工作区
     /// 未安装 node workspace 依赖），本用例覆盖它们依赖的同一条分类路径。
     func testOutboundFramesDispatchThroughSingleParse() throws {
-        let bridge = BridgeClient(nodePath: "/bin/sh",
-                                  arguments: ["-c", "exec sleep 30"],
-                                  environment: [:])
+        let bridge = BridgeClient(
+            nodePath: "/bin/sh",
+            arguments: ["-c", "exec sleep 30"],
+            environment: [:])
         var notifies: [(String, AnyCodable?)] = []
         var edges: [String] = []
         var ready: (Int, String)?
@@ -1029,8 +1091,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         // event 行必须落地为未知帧丢弃，绝不误入 notify 出口——「路由已删」的回归钉。
         let notifiesBeforeRetiredEvent = notifies.count
         bridge.handleIncomingLine(#"{"event":"retired","payload":{"x":1}}"#)
-        XCTAssertEqual(notifies.count, notifiesBeforeRetiredEvent,
-                       "event 帧族不得进入 notify 出口（onEvent 路由已删除）")
+        XCTAssertEqual(
+            notifies.count, notifiesBeforeRetiredEvent,
+            "event 帧族不得进入 notify 出口（onEvent 路由已删除）")
 
         XCTAssertEqual(BridgeClient.inboundParseCountSnapshot(), 8, "八行各一次解析（含被丢弃的违约帧）")
     }
@@ -1038,17 +1101,20 @@ final class BridgeClientLineReadTests: XCTestCase {
     /// stderr 环形摘要的可观察契约（>40 行丢最旧、单行 400 字符截断、
     /// 独立 readerLock 下不丢最后一行）。
     func testStderrTailRingAndSummary() throws {
-        let script = "for i in $(seq 1 45); do echo \"line-$i\" >&2; done; "
+        let script =
+            "for i in $(seq 1 45); do echo \"line-$i\" >&2; done; "
             + "printf 'x%.0s' $(seq 1 500) >&2; echo >&2; exec sleep 1"
         let bridge = BridgeClient(nodePath: "/bin/sh", arguments: ["-c", script], environment: [:])
         try bridge.start()
         defer { bridge.stop() }
-        XCTAssertTrue(waitUntil(timeout: 5) { bridge.recentStderrSummary.contains("…") },
-                      "超长 stderr 行应截断入环（实际：\(bridge.recentStderrSummary.suffix(120))）")
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { bridge.recentStderrSummary.contains("…") },
+            "超长 stderr 行应截断入环（实际：\(bridge.recentStderrSummary.suffix(120))）")
         let lines = bridge.recentStderrSummary.split(separator: "\n", omittingEmptySubsequences: false)
         XCTAssertLessThanOrEqual(lines.count, 40, "环形上限 40 行")
-        XCTAssertFalse(bridge.recentStderrSummary.contains(String(repeating: "x", count: 500)),
-                       "超长行不得原样入环（400 字符上限）")
+        XCTAssertFalse(
+            bridge.recentStderrSummary.contains(String(repeating: "x", count: 500)),
+            "超长行不得原样入环（400 字符上限）")
         XCTAssertTrue(lines.contains { $0 == "line-45" }, "最后一行必须在环内")
         XCTAssertFalse(lines.contains { $0 == "line-1" }, "最旧行应被淘汰（46 行入环、保留 40）")
     }
@@ -1062,8 +1128,9 @@ final class BridgeClientLineReadTests: XCTestCase {
         bridge.handleIncomingLine(#"{"edge":"e","edgeId":1,"payload":null}"#)
         bridge.handleIncomingLine("not json")
         bridge.handleIncomingLine(String(repeating: "a", count: FrameCodec.maxFrameBytes + 1))
-        XCTAssertEqual(BridgeClient.inboundParseCountSnapshot(), 3,
-                       "三行进入解析；超长行在解析前被挡下（不计入）")
+        XCTAssertEqual(
+            BridgeClient.inboundParseCountSnapshot(), 3,
+            "三行进入解析；超长行在解析前被挡下（不计入）")
     }
 
     /// 非法 JSON / 非协议帧 / 未知 id 响应 / sidecar→Swift request（协议违约）
@@ -1075,12 +1142,13 @@ final class BridgeClientLineReadTests: XCTestCase {
         let request = Task { try await bridge.invoke(method: "probe") }
         XCTAssertTrue(waitUntil { bridge.pendingRequestCount == 1 })
 
-        bridge.handleIncomingLine("{not json")                                  // 非法 JSON
-        bridge.handleIncomingLine(#"{"hello":"world"}"#)                        // 非协议帧
-        bridge.handleIncomingLine(#"{"id":999,"ok":true,"result":null}"#)       // 未知 id 响应
-        bridge.handleIncomingLine(#"{"id":1,"method":"nope.unknown"}"#)         // request 违约帧
-        XCTAssertEqual(bridge.pendingRequestCount, 1,
-                       "非法/未知帧必须只丢弃自己，不得作废或偷走未决请求")
+        bridge.handleIncomingLine("{not json")  // 非法 JSON
+        bridge.handleIncomingLine(#"{"hello":"world"}"#)  // 非协议帧
+        bridge.handleIncomingLine(#"{"id":999,"ok":true,"result":null}"#)  // 未知 id 响应
+        bridge.handleIncomingLine(#"{"id":1,"method":"nope.unknown"}"#)  // request 违约帧
+        XCTAssertEqual(
+            bridge.pendingRequestCount, 1,
+            "非法/未知帧必须只丢弃自己，不得作废或偷走未决请求")
 
         // 真正的响应（id 自 1 起单调递增）：必须仍能配对并 settle。
         bridge.handleIncomingLine(#"{"id":1,"ok":true,"result":{"pair":"kept"}}"#)

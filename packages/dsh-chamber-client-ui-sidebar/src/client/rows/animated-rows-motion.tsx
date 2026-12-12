@@ -24,7 +24,8 @@ export class AnimatedRowsMotion extends AnimatedRows {
   override getSnapshotBeforeUpdate(previous: AnimatedRowsMotionProps): AnimatedRowsSnapshot {
     // The incoming blank's height animation already moves every following row.
     const { enteringKey, rowKeys } = this.props
-    if (enteringKey !== undefined && rowKeys.includes(enteringKey) && !previous.rowKeys.includes(enteringKey)) return null
+    if (enteringKey !== undefined && rowKeys.includes(enteringKey) && !previous.rowKeys.includes(enteringKey))
+      return null
     const now = performance.now()
     // Clicking away immediately after creation still gets the upstream exit.
     const blankRemoved = previous.blankKeys?.some(key => !rowKeys.includes(key)) === true

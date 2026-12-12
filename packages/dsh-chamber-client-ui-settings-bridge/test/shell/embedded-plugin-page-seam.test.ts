@@ -42,7 +42,7 @@ test('the embedded page keeps the upstream h1 + div.pageIntro shape the section 
 
 test('the chamber mounts the page as the plugin-manager settings section', () => {
   const start = index.search(/ctx\.slots\.inject\(\s*'settings\.section'/)
-  const end = index.indexOf('EmbeddedPluginManagerPage as never)')
+  const end = index.search(/EmbeddedPluginManagerPage as never,?\s*\)/u)
   assert.ok(start >= 0 && end > start, 'the settings.section registration must be present')
   const registration = index.slice(start, end)
   assert.match(registration, /name: 'settings\.section'/u)
@@ -57,7 +57,7 @@ test('the chamber mounts the page as the plugin-manager settings section', () =>
   // (createHeaderRef); the chamber synthesizes it onto the controller face like upstream does.
   // The page reads `InjectFace<ClientSyncFace>` at first render. The source's
   // boot context supplies both the snapshot and retry on the same injected face.
-  assert.match(registration, /inject: \(\) => \(\{[\s\S]*?\.\.\.face,[\s\S]*?createHeaderRef: createPluginHeaderRef,[\s\S]*?hooks: \{ \.\.\.face\.hooks, clientSync: pluginRefresh\?\.clientSync \?\? CLIENT_SYNC_FALLBACK \},[\s\S]*?retryClient: \(\) => \{ pluginRefresh\?\.retryClient\(\) \},/u,
+  assert.match(registration, /inject: \(\) =>\s+\(\{[\s\S]*?\.\.\.face,[\s\S]*?createHeaderRef: createPluginHeaderRef,[\s\S]*?hooks: \{ \.\.\.face\.hooks, clientSync: pluginRefresh\?\.clientSync \?\? CLIENT_SYNC_FALLBACK \},[\s\S]*?retryClient: \(\) => \{\s*pluginRefresh\?\.retryClient\(\)\s*\},/u,
     'the controller + header-layout + client-sync faces must ride the registration (the intersection is the type lock)')
   assert.match(registration, /as PluginManagerFace & PluginHeaderLayoutFace & ClientSyncFace/u,
     'the registration face intersection names the alpha.1 client-sync contract')

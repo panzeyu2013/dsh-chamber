@@ -1,6 +1,9 @@
 import { createElement, Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  HTML_PREVIEW_META, HTML_PREVIEW_PATH, HTML_PREVIEW_READY, HTML_PREVIEW_RENDERED,
+  HTML_PREVIEW_META,
+  HTML_PREVIEW_PATH,
+  HTML_PREVIEW_READY,
+  HTML_PREVIEW_RENDERED,
 } from '@dsh-chamber/dsh-chamber-wire/html-preview'
 
 export function hasHtmlDocumentPreview(): boolean {
@@ -23,7 +26,9 @@ const PREVIEW_LOAD_TIMEOUT_MS = 10_000
 
 /** Transfer a single upstream document to this frame and dispose of the handshake. */
 export function mountHtmlPreviewFrame(
-  frame: HTMLIFrameElement, html: string, onResult: (result: PreviewResult) => void,
+  frame: HTMLIFrameElement,
+  html: string,
+  onResult: (result: PreviewResult) => void,
 ): (() => void) | undefined {
   const owner = frame.ownerDocument
   const view = owner.defaultView
@@ -94,7 +99,13 @@ export function mountHtmlPreviewFrame(
 
 /** Receives the existing upstream HTML package from one mounted document tab. */
 export function HtmlDocumentPreview({
-  html, name, title, className, loading, failed, fallback,
+  html,
+  name,
+  title,
+  className,
+  loading,
+  failed,
+  fallback,
 }: HtmlDocumentPreviewProps) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [status, setStatus] = useState<'loading' | PreviewResult>('loading')
@@ -106,7 +117,11 @@ export function HtmlDocumentPreview({
 
   if (status === 'failed') return createElement(Fragment, null, failed, fallback)
   const iframe = createElement('iframe', {
-    ref: frameRef, name, title, className, sandbox: 'allow-scripts',
+    ref: frameRef,
+    name,
+    title,
+    className,
+    sandbox: 'allow-scripts',
     style: status === 'loading' ? { display: 'none' } : undefined,
     'data-html-preview': true,
   })

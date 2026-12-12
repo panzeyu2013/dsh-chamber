@@ -155,12 +155,7 @@ function parseManifestObject(text: string): Record<string, unknown> | null {
 /** The manifest fields the loader resolves/executes by. version/description (and every
  *  other field) are metadata, not load semantics, so they never make a restart pending. */
 function resolutionSubset(manifest: Record<string, unknown>): unknown[] {
-  return [
-    manifest['type'] ?? null,
-    manifest['main'] ?? null,
-    manifest['exports'] ?? null,
-    manifest['imports'] ?? null,
-  ]
+  return [manifest['type'] ?? null, manifest['main'] ?? null, manifest['exports'] ?? null, manifest['imports'] ?? null]
 }
 
 /** true = the copies differ in what the loader resolves/executes; false = equal;
@@ -206,7 +201,10 @@ function seedSnapshot(
   const cache = readCacheCopy(syncedSourceDir(stateDir, packageName))
   if (cache === null) return { version: null, restartPending: null }
   const manifest = parseManifestObject(cache['package.json'])
-  const version = manifest !== null && typeof manifest['version'] === 'string' && manifest['version'] !== '' ? manifest['version'] : null
+  const version =
+    manifest !== null && typeof manifest['version'] === 'string' && manifest['version'] !== ''
+      ? manifest['version']
+      : null
   if (safeMode) return { version, restartPending: null }
   const { legacy, fallback } = seededHostPackageDirs(dshHome, packageName)
   let seedDir: string | null = null
@@ -239,7 +237,10 @@ export function createChamberPluginsApply(options: ChamberPluginsApplyOptions): 
     // this boot: every pending fact is undeterminable. The host passes the SAME resolved
     // boolean it gives createControlPlane; the cache version is still reported.
     for (const descriptor of SYNCABLE_HOST_PACKAGES) {
-      items.push({ name: descriptor.name, ...seedSnapshot(options.stateDir, dshHome, descriptor.name, options.safeMode) })
+      items.push({
+        name: descriptor.name,
+        ...seedSnapshot(options.stateDir, dshHome, descriptor.name, options.safeMode),
+      })
     }
     // Sample the connection state LAST, still within this one request (the caller samples
     // once per call). The disk facts and the state are read non-atomically; a restart edge

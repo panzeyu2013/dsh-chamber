@@ -1,16 +1,20 @@
 import XCTest
+
 @testable import DSHChamber
 
 final class BrowserGuestFileUploadTests: XCTestCase {
     @MainActor
     func testOnlyTheCurrentGuestMainFrameCanOpenThePicker() async {
         let page = URL(string: "https://example.test:8443/upload")!
-        XCTAssertEqual(BrowserGuestFileUpload.siteLabel(documentURL: page, frameURL: page, mainFrame: true),
-                       "example.test:8443")
+        XCTAssertEqual(
+            BrowserGuestFileUpload.siteLabel(documentURL: page, frameURL: page, mainFrame: true),
+            "example.test:8443")
         XCTAssertNil(BrowserGuestFileUpload.siteLabel(documentURL: page, frameURL: page, mainFrame: false))
-        XCTAssertNil(BrowserGuestFileUpload.siteLabel(documentURL: page,
-                                                     frameURL: URL(string: "https://example.test/upload"),
-                                                     mainFrame: true))
+        XCTAssertNil(
+            BrowserGuestFileUpload.siteLabel(
+                documentURL: page,
+                frameURL: URL(string: "https://example.test/upload"),
+                mainFrame: true))
         let opaque = URL(string: "data:text/plain,page")
         XCTAssertNil(BrowserGuestFileUpload.siteLabel(documentURL: opaque, frameURL: opaque, mainFrame: true))
     }

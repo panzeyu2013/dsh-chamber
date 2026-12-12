@@ -16,7 +16,7 @@
 export function sanitizeErrorText(message: string, keep: readonly string[] = []): string {
   const held: string[] = []
   let masked = message
-  for (const token of keep.filter((entry) => entry !== '').sort((a, b) => b.length - a.length)) {
+  for (const token of keep.filter(entry => entry !== '').sort((a, b) => b.length - a.length)) {
     if (!masked.includes(token)) continue
     const index = held.push(token) - 1
     masked = masked.split(token).join(`__DSH_KEEP_${index}__`)

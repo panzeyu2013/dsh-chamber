@@ -25,15 +25,21 @@ export interface LatestSlot<T> {
 export function createLatestSlot<T>(): LatestSlot<T> {
   const slots = new Map<string, { value: T }>()
   return {
-    set(id, value) { slots.set(id, { value }) },
+    set(id, value) {
+      slots.set(id, { value })
+    },
     take(id) {
       const entry = slots.get(id)
       if (entry === undefined) return { found: false }
       slots.delete(id)
       return { found: true, value: entry.value }
     },
-    forget(id) { slots.delete(id) },
-    size() { return slots.size },
+    forget(id) {
+      slots.delete(id)
+    },
+    size() {
+      return slots.size
+    },
   }
 }
 
@@ -52,12 +58,23 @@ export function createStepPool(run: (id: string) => void, defer?: StepDefer): St
     request(id) {
       let gate = gates.get(id)
       if (gate === undefined) {
-        gate = defer === undefined ? createStepGate(() => { run(id) }) : createStepGate(() => { run(id) }, defer)
+        gate =
+          defer === undefined
+            ? createStepGate(() => {
+                run(id)
+              })
+            : createStepGate(() => {
+                run(id)
+              }, defer)
         gates.set(id, gate)
       }
       gate.request(id)
     },
-    forget(id) { gates.delete(id) },
-    size() { return gates.size },
+    forget(id) {
+      gates.delete(id)
+    },
+    size() {
+      return gates.size
+    },
   }
 }

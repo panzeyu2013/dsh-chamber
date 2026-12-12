@@ -15,10 +15,16 @@ interface FileMenuTarget {
 }
 
 export function registerRemoteFileOpen(
-  ctx: Context, adapter: OpenInSourceAdapter, injected: () => OpenInInjected, t: Translate,
+  ctx: Context,
+  adapter: OpenInSourceAdapter,
+  injected: () => OpenInInjected,
+  t: Translate,
 ): void {
-  if (adapter.source.transport !== 'ssh' ||
-      (window as Window & { dshChamber?: { artifactTransfer?: unknown } }).dshChamber?.artifactTransfer === undefined) return
+  if (
+    adapter.source.transport !== 'ssh' ||
+    (window as Window & { dshChamber?: { artifactTransfer?: unknown } }).dshChamber?.artifactTransfer === undefined
+  )
+    return
 
   ctx.inject(['contextMenus', 'remote', 'remote.workspaceFiles'], (child: Context) => {
     const lifetime = new AbortController()
@@ -28,7 +34,8 @@ export function registerRemoteFileOpen(
       try {
         const result = await child.remote.workspaceFiles.stat(sessionId, path, lifetime.signal)
         lifetime.signal.throwIfAborted()
-        if (!result.ok || typeof result.value.absolutePath !== 'string') return { ok: false, error: t('fileUnavailable') }
+        if (!result.ok || typeof result.value.absolutePath !== 'string')
+          return { ok: false, error: t('fileUnavailable') }
         return await adapter.launch(entry, result.value.absolutePath, 'file')
       } catch {
         return { ok: false, error: t('fileUnavailable') }
@@ -36,30 +43,40 @@ export function registerRemoteFileOpen(
     }
 
     for (const seat of [PREVIEW_ACTIONS, UNPREVIEWABLE_ACTIONS]) {
-      child.slots.inject(seat, () => child.slots.register({
-        name: seat,
-        id: 'chamber-remote-file-open',
-        label: () => t('openRemoteTooltip'),
-        inject: () => ({ ...injected(), target: 'file', launch }),
-      }, OpenInButton))
+      child.slots.inject(seat, () =>
+        child.slots.register(
+          {
+            name: seat,
+            id: 'chamber-remote-file-open',
+            label: () => t('openRemoteTooltip'),
+            inject: () => ({ ...injected(), target: 'file', launch }),
+          },
+          OpenInButton,
+        ),
+      )
     }
 
-    child.effect(() => child.contextMenus.register({
-      id: 'chamber.open-remote-file',
-      target: 'file',
-      order: 180,
-      resolve: ({ sessionId, path }: FileMenuTarget) => {
-        if (sessionId === undefined) return []
-        return adapter.getViewModel().entries.map(entry => ({
-          id: 'chamber.open-remote-file.' + entry.id,
-          label: t('openFileTitle', { app: t(OPEN_IN_APP_LABEL_KEY[entry.id] ?? 'app.vscode') }),
-          failureLabel: t('openError'),
-          run: async () => {
-            const result = await launch(entry, path, 'file', sessionId)
-            if (!result.ok && !lifetime.signal.aborted) child.contextMenus.notify(`${t('openFailed')}${result.error}`, false)
+    child.effect(
+      () =>
+        child.contextMenus.register({
+          id: 'chamber.open-remote-file',
+          target: 'file',
+          order: 180,
+          resolve: ({ sessionId, path }: FileMenuTarget) => {
+            if (sessionId === undefined) return []
+            return adapter.getViewModel().entries.map(entry => ({
+              id: 'chamber.open-remote-file.' + entry.id,
+              label: t('openFileTitle', { app: t(OPEN_IN_APP_LABEL_KEY[entry.id] ?? 'app.vscode') }),
+              failureLabel: t('openError'),
+              run: async () => {
+                const result = await launch(entry, path, 'file', sessionId)
+                if (!result.ok && !lifetime.signal.aborted)
+                  child.contextMenus.notify(`${t('openFailed')}${result.error}`, false)
+              },
+            }))
           },
-        }))
-      },
-    }), 'remote file open: file actions menu')
+        }),
+      'remote file open: file actions menu',
+    )
   })
 }

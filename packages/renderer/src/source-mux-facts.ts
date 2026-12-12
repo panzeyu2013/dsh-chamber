@@ -32,13 +32,26 @@
  * 快照与 gateway 事实源**同形**，直接喂 App 既有的 applySessionFacts 管线（同一份事实、
  * 同一套完成判定）。
  */
-import { factAtSignatureBucket, isRecord, observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import {
+  factAtSignatureBucket,
+  isRecord,
+  observePageScheduling,
+  recordEvidence,
+} from '@dsh-chamber/dsh-chamber-client-core'
 import type { CarrierPermit } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
 import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { shouldRunBackgroundPhase } from './background-phase.ts'
-import { HttpBudgetUnscheduledError, acquireHttpBudget, httpBudgetLaneFor, httpBudgetLeaseFor } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+import {
+  HttpBudgetUnscheduledError,
+  acquireHttpBudget,
+  httpBudgetLaneFor,
+  httpBudgetLeaseFor,
+} from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import type {
-  SessionFactsCompletedAtSource, SessionFactsRow, SessionFactsSnapshot, SessionFactsTurnEnd,
+  SessionFactsCompletedAtSource,
+  SessionFactsRow,
+  SessionFactsSnapshot,
+  SessionFactsTurnEnd,
 } from './session-facts-source.ts'
 // 行字段集的唯一 owner（gateway 平面同一份签名）：交付去重必须与 gateway 空发去重同规，
 // 行 wire 字段增删只改那一处，这里不另写第二份字段清单。
@@ -224,7 +237,7 @@ export function classifyTurnEndWire(reason: unknown): SessionTurnEndDisposition 
   if (reason === null || typeof reason !== 'object') return 'neutral'
   const value = reason as { kind?: unknown; cause?: unknown }
   if (typeof value.kind !== 'string') return 'neutral'
-  const cause = typeof value.cause === 'string' ? value.cause as SessionTurnEndCause : null
+  const cause = typeof value.cause === 'string' ? (value.cause as SessionTurnEndCause) : null
   return classifyTurnEnd({ kind: value.kind as SessionTurnEndKind, cause, at: 0, seq: null })
 }
 
@@ -254,23 +267,42 @@ export function parseMuxFrame(raw: unknown): ParsedFrame | null {
   if (frame.type === 'end') return { kind: 'stream-end', streamId: frame.streamId }
   if (frame.type === 'error') return { kind: 'stream-error', streamId: frame.streamId }
   if (frame.type !== 'item') return null
-  const value = frame.value as { type?: unknown; event?: unknown; args?: unknown; clientId?: unknown; eventId?: unknown; agentId?: unknown } | null
+  const value = frame.value as {
+    type?: unknown
+    event?: unknown
+    args?: unknown
+    clientId?: unknown
+    eventId?: unknown
+    agentId?: unknown
+  } | null
   if (value === null || typeof value !== 'object') return { kind: 'other', streamId: frame.streamId }
-  if (value.type === 'ready' && typeof value.clientId === 'string'
-      && value.clientId.length > 0) return { kind: 'ready', streamId: frame.streamId }
+  if (value.type === 'ready' && typeof value.clientId === 'string' && value.clientId.length > 0)
+    return { kind: 'ready', streamId: frame.streamId }
   if (value.type === 'emit' && typeof value.event === 'string' && value.event.length > 0) {
     // args 原样透传：冻结 wire 是数组，但 handler 各自承诺兼容历史对象形
     // （parseStatusArgs 的注释即契约）；在这里归一成 [] 会静默丢掉对象形边沿。
     return { kind: 'emit', streamId: frame.streamId, event: value.event, args: value.args }
   }
   // 瀑布只观察、永不回答（模块内没有任何 $events/result）：身份字段全留，请求载荷不读。
-  if (value.type === 'waterfall' && typeof value.event === 'string' && value.event.length > 0
-      && typeof value.eventId === 'string' && value.eventId.length > 0
-      && typeof value.agentId === 'string' && value.agentId.length > 0) {
-    return { kind: 'waterfall', streamId: frame.streamId, event: value.event, eventId: value.eventId, agentId: value.agentId }
+  if (
+    value.type === 'waterfall' &&
+    typeof value.event === 'string' &&
+    value.event.length > 0 &&
+    typeof value.eventId === 'string' &&
+    value.eventId.length > 0 &&
+    typeof value.agentId === 'string' &&
+    value.agentId.length > 0
+  ) {
+    return {
+      kind: 'waterfall',
+      streamId: frame.streamId,
+      event: value.event,
+      eventId: value.eventId,
+      agentId: value.agentId,
+    }
   }
-  if (value.type === 'cancel' && typeof value.eventId === 'string'
-      && value.eventId.length > 0) return { kind: 'cancel', streamId: frame.streamId, eventId: value.eventId }
+  if (value.type === 'cancel' && typeof value.eventId === 'string' && value.eventId.length > 0)
+    return { kind: 'cancel', streamId: frame.streamId, eventId: value.eventId }
   return { kind: 'other', streamId: frame.streamId, value: frame.value }
 }
 
@@ -449,7 +481,9 @@ export function parseStatusArgs(args: unknown): { sessionId: string; running: bo
  * 或 activation 不是 armed/disarmed = 形状漂移 ⇒ null（丢弃，绝不猜）。
  * `goalId` 供进程内缓存绑定目标身份；id 缺失/非串 = null（未绑定，镜像 P2a 宽松）。
  */
-export function parseGoalActivationArgs(args: unknown): { sessionId: string; activation: SourceMuxGoalActivation | null; goalId: string | null } | null {
+export function parseGoalActivationArgs(
+  args: unknown,
+): { sessionId: string; activation: SourceMuxGoalActivation | null; goalId: string | null } | null {
   // 形状规则（goal 缺席 = 无 goal、非对象/未知 activation = 漂移、缺 id = 未绑定）在 wire 叶，
   // 三个宿主共用一份；这里只做 emit args 的数组解包。
   return parseGoalActivationFact(Array.isArray(args) ? args[0] : args)
@@ -476,7 +510,10 @@ interface GoalActivationEdge {
  *   - 未绑定边（goalId === null）作用于当前已知 goal（镜像 P2a 的宽松解析）。
  * @returns null = 不匹配（边必须保留）；命中时返回 { row, changed }（边可消费）。
  */
-function matchGoalActivation(row: SourceMuxRow, edge: GoalActivationEdge): { row: SourceMuxRow; changed: boolean } | null {
+function matchGoalActivation(
+  row: SourceMuxRow,
+  edge: GoalActivationEdge,
+): { row: SourceMuxRow; changed: boolean } | null {
   const goal = row.goal
   if (goal === undefined || goal === null) return null
   if (edge.goalId !== null && edge.goalId !== goal.goalId) return null
@@ -520,9 +557,12 @@ export function turnEndFromRecord(record: unknown): FollowTailRead | null {
   const reason = data !== null && isRecord(data.reason) ? data.reason : null
   if (reason === null || typeof reason.kind !== 'string') return null
   const nested = isRecord(reason.reason) ? reason.reason : null
-  const rawCause = typeof reason.cause === 'string'
-    ? reason.cause
-    : nested !== null && typeof nested.kind === 'string' ? nested.kind : undefined
+  const rawCause =
+    typeof reason.cause === 'string'
+      ? reason.cause
+      : nested !== null && typeof nested.kind === 'string'
+        ? nested.kind
+        : undefined
   const hostTime = hostEpochMs(event.time)
   const seq = typeof event.seq === 'number' && Number.isSafeInteger(event.seq) && event.seq >= 0 ? event.seq : undefined
   return {
@@ -584,9 +624,8 @@ function mergeGoalFact(
 ): SourceMuxGoalFact | null | undefined {
   if (incoming === undefined) return previous
   if (incoming === null) return previous === null ? previous : null
-  const activation = previous !== undefined && previous !== null && previous.goalId === incoming.goalId
-    ? previous.activation
-    : undefined
+  const activation =
+    previous !== undefined && previous !== null && previous.goalId === incoming.goalId ? previous.activation : undefined
   const next: SourceMuxGoalFact = { goalId: incoming.goalId, revision: incoming.revision, phase: incoming.phase }
   if (incoming.updatedAt !== undefined) next.updatedAt = incoming.updatedAt
   if (activation !== undefined) next.activation = activation
@@ -627,9 +666,11 @@ export function mergeBaselineRow(previous: SourceMuxRow | undefined, row: Source
     //     列表确认过，`row.updatedAt > 0` 恒真，不是推进证据；否则列表事实首次确认一行
     //     就会无端撤销 status 边沿刚读到的完成）；
     //  ② 已武装的完成在 host 域且**严格早于**新水位（新提示落在完成之后 ⇒ 该完成过期）。
-    ...((previous.updatedAt > 0 && row.updatedAt > previous.updatedAt && !previous.running)
-      || (!previous.running && previous.completedAtDomain === 'host'
-        && previous.completedAt !== null && row.updatedAt > previous.completedAt)
+    ...((previous.updatedAt > 0 && row.updatedAt > previous.updatedAt && !previous.running) ||
+    (!previous.running &&
+      previous.completedAtDomain === 'host' &&
+      previous.completedAt !== null &&
+      row.updatedAt > previous.completedAt)
       ? { completedAt: null, completedAtSource: null, completedAtDomain: undefined, lastTurnEnd: null }
       : {}),
     factAt: at,
@@ -733,7 +774,10 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
   const runVersions = new Map<string, number>()
   const pendingTails = new Map<string, PendingTail>()
   const readingTails = new Map<string, PendingTail>()
-  const follows = new Map<string, { settle: (tail: FollowTailRead) => void; timer: ReturnType<typeof setTimeout>; carrier: MuxSocket }>()
+  const follows = new Map<
+    string,
+    { settle: (tail: FollowTailRead) => void; timer: ReturnType<typeof setTimeout>; carrier: MuxSocket }
+  >()
   let followSeq = 0
   // A complete baseline can briefly miss a row during host churn. P2b keeps its
   // own two-miss tolerance (the list's sampling point is not knowable here). The
@@ -859,8 +903,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
   }
   const instrument = (): SourceMuxStatus => currentStatus()
   /** 载波宽限是否仍然成立（掉线后的一小段「旧真相仍然可用」窗口）。 */
-  const carrierGraceActive = (): boolean =>
-    carrierLostAt !== null && now() - carrierLostAt <= carrierGraceMs
+  const carrierGraceActive = (): boolean => carrierLostAt !== null && now() - carrierLostAt <= carrierGraceMs
   /**
    * 可判唯一谓词：**不再要求套接字此刻连着**。旧基线 + 掉线宽限内仍可判（宿主的空闲关流不该
    * 变成每个来源每 45s 一次的「既不可判又不可恢复」）；从来没有基线时宽限不成立；退役（stopped）
@@ -946,7 +989,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     const usable = ready()
     const record: Record<string, SessionFactsRow> = {}
     const lineage = lineageFactsForRows(rows, {
-      edges: lineageEdges, verified: lineageVerified, children: lineageChildren,
+      edges: lineageEdges,
+      verified: lineageVerified,
+      children: lineageChildren,
       running: lineageRunning,
     })
     for (const [sessionId, row] of rows) {
@@ -957,8 +1002,12 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       const verified = facts?.verified === true ? true : undefined
       const known = facts?.known === true ? true : undefined
       let projected = projectedRows.get(row) ?? row
-      if (facts !== undefined && (projected.subagentCount !== facts.count
-        || projected.lineageVerified !== verified || projected.subagentKnown !== known)) {
+      if (
+        facts !== undefined &&
+        (projected.subagentCount !== facts.count ||
+          projected.lineageVerified !== verified ||
+          projected.subagentKnown !== known)
+      ) {
         projected = {
           ...row,
           subagentCount: facts.count,
@@ -1017,11 +1066,18 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     for (const row of Object.values(next.rows)) {
       let digest = rowDigests.get(row)
       if (digest === undefined) {
-        digest = JSON.stringify(row.sessionId) + '\u0000' + sessionFactsRowSignature(row)
-          + '|' + (row.completedAtDomain ?? '')
-          + '|' + factAtSignatureBucket(row.factAt)
-          + '|' + (row.firstSeenByDelta === true ? 'f' : '')
-          + '|' + (row.identityConfirmed === false ? '0' : '')
+        digest =
+          JSON.stringify(row.sessionId) +
+          '\u0000' +
+          sessionFactsRowSignature(row) +
+          '|' +
+          (row.completedAtDomain ?? '') +
+          '|' +
+          factAtSignatureBucket(row.factAt) +
+          '|' +
+          (row.firstSeenByDelta === true ? 'f' : '') +
+          '|' +
+          (row.identityConfirmed === false ? '0' : '')
         rowDigests.set(row, digest)
       }
       parts.push(digest)
@@ -1124,7 +1180,11 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
    * 既有降级路径计数，绝不永久挂起。
    */
   async function rpc(
-    method: string, payload: unknown, timeoutMs: number, controller: AbortController, onDispatched: () => void,
+    method: string,
+    payload: unknown,
+    timeoutMs: number,
+    controller: AbortController,
+    onDispatched: () => void,
   ): Promise<unknown> {
     const rpcId = 'mux-' + Math.random().toString(36).slice(2, 12)
     const { signal } = controller
@@ -1165,7 +1225,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
         // 'TimeoutError' is the evidence layer's machine word for "this observation
         // outlived its own budget": it separates a real deadline from cancellation
         // (superseded) and from a transport fault (channel). Never parse the text.
-        const deadline = new Error(method + ': timeout after ' + String(timeoutMs) + 'ms') as Error & { queuedMs?: number }
+        const deadline = new Error(method + ': timeout after ' + String(timeoutMs) + 'ms') as Error & {
+          queuedMs?: number
+        }
         deadline.name = 'TimeoutError'
         // Provenance for the ledger: the queue wait is a page-local fact, not part
         // of the carrier window that just expired.
@@ -1182,7 +1244,11 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
           })
           signal.throwIfAborted()
           if (!response.ok) throw new Error(method + ' http ' + response.status)
-          return response.json() as Promise<{ type?: unknown; rpcId?: unknown; result?: { ok?: unknown; value?: unknown } }>
+          return response.json() as Promise<{
+            type?: unknown
+            rpcId?: unknown
+            result?: { ok?: unknown; value?: unknown }
+          }>
         })(),
         interrupted,
       ])
@@ -1221,16 +1287,19 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     // 前台相位门（design 14 §D1）：隐藏/遮挡期不推进每源 30s 基线（SSH/远端唤醒的主要
     // 常态来源之一），只留 5 分钟自愈兜底；恢复边沿由可见性补偿立即 reconcile()。
     const deferred = typeof document !== 'undefined' && !shouldRunBackgroundPhase(document.visibilityState)
-    reconcileTimer = setTimeout(() => {
-      reconcileTimer = null
-      if (stopped || generation !== atGeneration) return
-      if (typeof document !== 'undefined' && !shouldRunBackgroundPhase(document.visibilityState)) {
+    reconcileTimer = setTimeout(
+      () => {
+        reconcileTimer = null
+        if (stopped || generation !== atGeneration) return
+        if (typeof document !== 'undefined' && !shouldRunBackgroundPhase(document.visibilityState)) {
+          armReconcile()
+          return
+        }
+        runBaseline()
         armReconcile()
-        return
-      }
-      runBaseline()
-      armReconcile()
-    }, deferred ? DEFAULT_HIDDEN_RECONCILE_MS : reconcileIntervalMs)
+      },
+      deferred ? DEFAULT_HIDDEN_RECONCILE_MS : reconcileIntervalMs,
+    )
   }
 
   function nextRunVersion(sessionId: string): number {
@@ -1257,7 +1326,11 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     follows.delete(streamId)
     clearTimeout(follow.timer)
     if (socket === follow.carrier) {
-      try { follow.carrier.send(JSON.stringify({ type: 'cancel', streamId })) } catch { /* Carrier may already be closed. */ }
+      try {
+        follow.carrier.send(JSON.stringify({ type: 'cancel', streamId }))
+      } catch {
+        /* Carrier may already be closed. */
+      }
     }
     follow.settle(tail)
   }
@@ -1275,7 +1348,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       const timer = setTimeout(() => settleFollow(streamId, EMPTY_FOLLOW_TAIL), followTimeoutMs)
       follows.set(streamId, { settle: resolve, timer, carrier })
       try {
-        carrier.send(JSON.stringify({ type: 'open', streamId, endpoint: 'session/follow', payload: followPayload(sessionId) }))
+        carrier.send(
+          JSON.stringify({ type: 'open', streamId, endpoint: 'session/follow', payload: followPayload(sessionId) }),
+        )
       } catch {
         settleFollow(streamId, EMPTY_FOLLOW_TAIL)
       }
@@ -1363,7 +1438,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       const neverDispatched = error instanceof HttpBudgetUnscheduledError
       const verdict = classifyObservation({
         outcome: 'error',
-        errorName: neverDispatched ? 'TimeoutError' : (error instanceof Error ? error.name : undefined),
+        errorName: neverDispatched ? 'TimeoutError' : error instanceof Error ? error.name : undefined,
         errorMessage: failureText(error),
         schedulingGap: pageSchedule?.hadGap(now()),
         dispatched: pageSchedule !== undefined,
@@ -1375,9 +1450,8 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
         windowMs: now() - startedAt,
         reason: failureText(error),
         dispatched: pageSchedule !== undefined,
-        queuedMs: typeof (error as { queuedMs?: unknown }).queuedMs === 'number'
-          ? (error as { queuedMs: number }).queuedMs
-          : 0,
+        queuedMs:
+          typeof (error as { queuedMs?: unknown }).queuedMs === 'number' ? (error as { queuedMs: number }).queuedMs : 0,
         ...(neverDispatched ? { queueReason: error.reason } : {}),
       }
       if (!isAdmissible(verdict)) {
@@ -1410,11 +1484,16 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       // A successful RPC envelope is not a successful facts baseline when its
       // required items list is absent. Treating null as [] would certify an
       // unobserved source and suppress the runtime completion fallback.
-      recordEvidence('mux-facts', 'channel', {
-        source: deps.sourceId,
-        method: 'session/list',
-        reason: 'items missing or not an array',
-      }, true)
+      recordEvidence(
+        'mux-facts',
+        'channel',
+        {
+          source: deps.sourceId,
+          method: 'session/list',
+          reason: 'items missing or not an array',
+        },
+        true,
+      )
       baselineFailures += 1
       baselineFailureReason = 'session/list: items missing or not an array'
       clearStable()
@@ -1439,8 +1518,12 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       // A partial list is not a trustworthy baseline. Reject it atomically so
       // no earlier row in this response can change running state or start a tail.
       baselineFailures += 1
-      baselineFailureReason = 'session/list: row shape rejected (' + String(items.filter(row => row === null).length)
-        + ' of ' + String(items.length) + ')'
+      baselineFailureReason =
+        'session/list: row shape rejected (' +
+        String(items.filter(row => row === null).length) +
+        ' of ' +
+        String(items.length) +
+        ')'
       clearStable()
       carrierOrBaselineLost()
       scheduleBaselineFailureRetry()
@@ -1468,12 +1551,17 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       // 日志面要能回答「什么时候好的」，不只是「什么时候坏的」。清空原因同样必要：原因不清空时
       // 每轮 30s 对账都会重发同一条 clearedReason=<旧原因>，把有界账本（内存 256 / 持久 128）刷掉；
       // 旧形态还在 RPC 返回时就记，被拒形状的响应会同时落 answered 与 channel 两条相反记录。
-      recordEvidence('mux-facts', 'answered', {
-        source: deps.sourceId,
-        method: 'session/list',
-        clearedReason: baselineFailureReason,
-        windowMs: now() - startedAt,
-      }, false)
+      recordEvidence(
+        'mux-facts',
+        'answered',
+        {
+          source: deps.sourceId,
+          method: 'session/list',
+          clearedReason: baselineFailureReason,
+          windowMs: now() - startedAt,
+        },
+        false,
+      )
       baselineFailureReason = null
     }
     // 一次失效重取真正落地：节拍回到起点（下一次失效仍从最小间隔开始）。
@@ -1507,17 +1595,17 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       if (previous !== undefined && previous.running === true && row.running === false) {
         edges += 1
         void readTail(row.sessionId, markObservedEdge(row.sessionId))
-      } else if (!row.running && previous !== undefined && !previous.running
-          && row.updatedAt > previous.updatedAt) {
+      } else if (!row.running && previous !== undefined && !previous.running && row.updatedAt > previous.updatedAt) {
         // Both status frames can fit between baselines. A newer lastPromptAt
         // proves new activity, but only a newer turn/end may prove completion.
         // 列表事实**首次**确认一行（previous.updatedAt === 0）时 `row.updatedAt > 0`
         // 不是「水位推进」：此前那条边沿仍是直接观察到的 status 边沿，重探必须保持边沿
         // 语义（读不到尾巴 ⇒ 武装 reconstructed/observer），不得降级成 prompt-gap 探针
         // ——prompt-gap 读不到尾巴只记一次失败，会把观察者已经看到的完成静默丢掉。
-        void readTail(row.sessionId, previous.updatedAt > 0
-          ? markPromptGap(row.sessionId, row.updatedAt)
-          : markObservedEdge(row.sessionId))
+        void readTail(
+          row.sessionId,
+          previous.updatedAt > 0 ? markPromptGap(row.sessionId, row.updatedAt) : markObservedEdge(row.sessionId),
+        )
       } else if (!row.running && pendingTails.has(row.sessionId)) {
         // A previously unreadable tail remains pending classification. A later
         // periodic baseline gives it another bounded follow attempt.
@@ -1556,10 +1644,13 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     readingTails.set(sessionId, expected)
     const currentRow = (): SourceMuxRow | undefined => {
       const row = rows.get(sessionId)
-      return row?.running === false && pendingTails.get(sessionId) === expected
-        && !missingBaselines.has(sessionId)
-        && runVersions.get(sessionId) === expected.runVersion
-        && row.updatedAt === expectedUpdatedAt ? row : undefined
+      return row?.running === false &&
+        pendingTails.get(sessionId) === expected &&
+        !missingBaselines.has(sessionId) &&
+        runVersions.get(sessionId) === expected.runVersion &&
+        row.updatedAt === expectedUpdatedAt
+        ? row
+        : undefined
     }
     pendingReads += 1
     try {
@@ -1572,8 +1663,8 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       // when its host prompt watermark is known: the tail must be strictly
       // newer before it can classify this run. A missing host timestamp may
       // still arm the reconstructed completion, but must never produce a notification.
-      const promptFloor = expected.afterPromptAt ??
-        (expectedUpdatedAt !== undefined && expectedUpdatedAt > 0 ? expectedUpdatedAt : null)
+      const promptFloor =
+        expected.afterPromptAt ?? (expectedUpdatedAt !== undefined && expectedUpdatedAt > 0 ? expectedUpdatedAt : null)
       // Unreadable (no turn/end at all), stale (a host time at or below the prompt
       // floor) and — for a prompt-gap probe only — unordered are the cases that must
       // not classify this run. A **status edge** (afterPromptAt === null) saw the
@@ -1610,17 +1701,16 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       pendingTails.delete(sessionId)
       if (expected.afterPromptAt !== null) edges += 1
       // 分类与 watcher 同规：completed 武装；用户停止/中立都不武装（但记录尾巴供诊断）。
-      const completedAt = disposition === 'completed' ? tail.hostTime ?? now() : null
-      const completedAtSource: SessionFactsCompletedAtSource | null = completedAt === null
-        ? null
-        : tail.hostTime !== null ? 'observed' : 'reconstructed'
+      const completedAt = disposition === 'completed' ? (tail.hostTime ?? now()) : null
+      const completedAtSource: SessionFactsCompletedAtSource | null =
+        completedAt === null ? null : tail.hostTime !== null ? 'observed' : 'reconstructed'
       rows.set(sessionId, {
         ...row,
         completedAt,
         completedAtSource,
         ...(completedAtSource === null
           ? {}
-          : { completedAtDomain: tail.hostTime !== null ? 'host' as const : 'observer' as const }),
+          : { completedAtDomain: tail.hostTime !== null ? ('host' as const) : ('observer' as const) }),
         lastTurnEnd: tail.turnEnd,
         factAt: now(),
       })
@@ -1678,7 +1768,16 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     // session-facts-source.applySessionFactsDelta）。
     const firstSeen = known === undefined ? { firstSeenByDelta: true } : {}
     const next = running
-      ? { ...previous, running: true, pendingKind: null, completedAt: null, completedAtSource: null, lastTurnEnd: null, factAt: now(), ...firstSeen }
+      ? {
+          ...previous,
+          running: true,
+          pendingKind: null,
+          completedAt: null,
+          completedAtSource: null,
+          lastTurnEnd: null,
+          factAt: now(),
+          ...firstSeen,
+        }
       : { ...previous, running: false, factAt: now(), ...firstSeen }
     rows.set(sessionId, next)
     if (previousRunning === true && running === false) {
@@ -1689,9 +1788,17 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     // A pending follow may still have unpublished changes on another row.
     // During carrier grace a repeat can also be the first sign of lost lineage.
     // Outside those windows, only the touched row can change the digest.
-    if (known !== undefined && socketReady && baselineTrusted && carrierLostAt === null
-      && publishedDigest !== null && pendingTails.size === 0 && sameRowFacts(known, next)
-      && factAtSignatureBucket(known.factAt) === factAtSignatureBucket(next.factAt)) return
+    if (
+      known !== undefined &&
+      socketReady &&
+      baselineTrusted &&
+      carrierLostAt === null &&
+      publishedDigest !== null &&
+      pendingTails.size === 0 &&
+      sameRowFacts(known, next) &&
+      factAtSignatureBucket(known.factAt) === factAtSignatureBucket(next.factAt)
+    )
+      return
     emit()
   }
 
@@ -1771,7 +1878,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     if (updatedAt <= prior.updatedAt) return
     if (previous !== undefined && !previous.running) markPromptGap(sessionId, updatedAt)
     rows.set(sessionId, {
-      ...prior, updatedAt, factAt: now(),
+      ...prior,
+      updatedAt,
+      factAt: now(),
       ...(previous !== undefined && !previous.running
         ? { completedAt: null, completedAtSource: null, completedAtDomain: undefined, lastTurnEnd: null }
         : {}),
@@ -1873,7 +1982,10 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       release?.()
       release = undefined
     }
-    const cancel = (): void => { attempt.abort(); finishOpening() }
+    const cancel = (): void => {
+      attempt.abort()
+      finishOpening()
+    }
     function failCarrier(): void {
       if (!ownsAttempt()) return
       generation++
@@ -1886,7 +1998,11 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       clearReconcile()
       clearStable()
       carrierOrBaselineLost()
-      try { previous?.close() } catch { /* Already closed or broken. */ }
+      try {
+        previous?.close()
+      } catch {
+        /* Already closed or broken. */
+      }
       scheduleReconnect()
     }
     cancelOpening = cancel
@@ -1900,7 +2016,10 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     carrierOrBaselineLost()
 
     const open = (granted?: CarrierPermit): void => {
-      if (!ownsAttempt() || attempt.signal.aborted) { granted?.(); return }
+      if (!ownsAttempt() || attempt.signal.aborted) {
+        granted?.()
+        return
+      }
       release = granted
       let next: MuxSocket
       try {
@@ -1921,7 +2040,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       next.onopen = () => {
         if (stopped || connectGeneration !== generation) return
         // 观察者开场：只开 $events；**永不**发 $events/result（不结算任何瀑布）。
-        try { next.send(openEventsFrame()) } catch {
+        try {
+          next.send(openEventsFrame())
+        } catch {
           socketErrors += 1
           failCarrier()
           return
@@ -1935,8 +2056,12 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
         if (frame === null) return
         if (frame.streamId !== 'events') {
           if (follows.has(frame.streamId)) {
-            if (frame.kind === 'stream-end' || frame.kind === 'stream-error'
-                || (isRecord(frame.value) && frame.value.type === 'error')) settleFollow(frame.streamId, EMPTY_FOLLOW_TAIL)
+            if (
+              frame.kind === 'stream-end' ||
+              frame.kind === 'stream-error' ||
+              (isRecord(frame.value) && frame.value.type === 'error')
+            )
+              settleFollow(frame.streamId, EMPTY_FOLLOW_TAIL)
             else {
               const tail = parseFollowTail(frame.value)
               if (tail.turnEnd !== null) settleFollow(frame.streamId, tail)
@@ -2018,22 +2143,37 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     clearBaselineFailureRetry()
     // 只保证「不静默」+ 重新判定可判性：不做失败记账——内部失败路径已经记过，消费者抛错再记
     // 一次会把一次失败计成两次、并用消费者错误覆盖真正的原因（探针实测 baselineFailures=2）。
-    void baseline(flight.controller).catch(() => {
-      if (stopped || generation !== owner) return
-      carrierOrBaselineLost()
-      scheduleBaselineFailureRetry()
-    }).finally(() => {
-      if (baselineInFlight === flight) baselineInFlight = null
-    })
+    void baseline(flight.controller)
+      .catch(() => {
+        if (stopped || generation !== owner) return
+        carrierOrBaselineLost()
+        scheduleBaselineFailureRetry()
+      })
+      .finally(() => {
+        if (baselineInFlight === flight) baselineInFlight = null
+      })
   }
 
   function currentStatus(): SourceMuxStatus {
     syncStaleSince()
-    return { ready: ready(), edges, lastEventAt, pendingReads,
-      pendingClassifications: pendingTails.size, reconnects, baselines,
-      baselineFailures, followFailures, socketErrors,
-      carrierLostAt, staleSince, baselineFailureReason, baselineResamples, lastTrustedBaselineAt,
-      rows: rows.size }
+    return {
+      ready: ready(),
+      edges,
+      lastEventAt,
+      pendingReads,
+      pendingClassifications: pendingTails.size,
+      reconnects,
+      baselines,
+      baselineFailures,
+      followFailures,
+      socketErrors,
+      carrierLostAt,
+      staleSince,
+      baselineFailureReason,
+      baselineResamples,
+      lastTrustedBaselineAt,
+      rows: rows.size,
+    }
   }
 
   return {

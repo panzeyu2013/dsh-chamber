@@ -42,11 +42,7 @@ export interface ShortcutRequestStamp {
  * @param now - monotonic clock reading.
  * @returns false only for the same kind inside the coalesce window.
  */
-export function shouldHandleShortcut(
-  stamp: ShortcutRequestStamp,
-  kind: ShortcutRequestKind,
-  now: number,
-): boolean {
+export function shouldHandleShortcut(stamp: ShortcutRequestStamp, kind: ShortcutRequestKind, now: number): boolean {
   return stamp.kind !== kind || now < stamp.at || now - stamp.at >= SHORTCUT_COALESCE_MS
 }
 

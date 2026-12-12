@@ -16,8 +16,13 @@ async function isLinkedCheckout(fs: WorktreeFileSystem, marker: string, director
     await fs.lstat(join(gitDir, 'commondir'))
     return true
   } catch (error) {
-    if (error !== null && typeof error === 'object' && 'code' in error
-      && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return false
+    if (
+      error !== null &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+    )
+      return false
     throw error
   }
 }
@@ -50,13 +55,19 @@ export async function assertNoNestedCheckout(fs: WorktreeFileSystem, root: strin
         }
         if (!entry.isFile()) throw new Error(`cannot inspect Git marker '${path}'`)
         if (await isLinkedCheckout(fs, path, directory)) {
-          throw new GitWorktreeError('nested-worktree', `worktree contains nested worktree(s): ${directory}`, { retryable: false })
+          throw new GitWorktreeError('nested-worktree', `worktree contains nested worktree(s): ${directory}`, {
+            retryable: false,
+          })
         }
       }
     }
     checkDeadline()
   } catch (error) {
     if (error instanceof GitWorktreeError) throw error
-    throw new GitWorktreeError('path-check-failed', `cannot check for nested worktrees under '${root}': ${safeErrorMessage(error)}`, { retryable: false })
+    throw new GitWorktreeError(
+      'path-check-failed',
+      `cannot check for nested worktrees under '${root}': ${safeErrorMessage(error)}`,
+      { retryable: false },
+    )
   }
 }

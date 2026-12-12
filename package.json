@@ -16,6 +16,11 @@
   ],
   "scripts": {
     "preinstall": "node scripts/dev/bootstrap/ensure-harness-vendor.mjs",
+    "doctor": "node scripts/dev/bootstrap/doctor.mjs",
+    "quality": "node scripts/dev/quality/check.mjs",
+    "lint": "node scripts/dev/quality/check.mjs --lint",
+    "fmt:check": "node scripts/dev/quality/check.mjs --format",
+    "lint:swift": "node scripts/dev/quality/check.mjs --swift",
     "dev:control-plane": "node packages/control-plane/src/standalone.ts",
     "build:renderer": "pnpm --filter @dsh-chamber/renderer run build",
     "build:host-graph": "pnpm --filter @dsh-chamber/dsh-chamber-seed-client-graph run build",
@@ -114,6 +119,8 @@
     "@types/ws": "^8.18.1",
     "immer": "^10.1.1",
     "node-pty": "1.2.0-beta.15",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.81.0",
     "typescript": "^7.0.2",
     "zustand": "~4.4.7"
   }

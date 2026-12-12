@@ -9,9 +9,7 @@ import { isFactsDecisionUsable, type SessionFactsSnapshot } from './session-fact
 /** 与侧栏 `SourceSessionFactsMode` 同词汇（结构性重复，避免 renderer → sidebar 反向依赖）。 */
 export type SourceSessionFactsMode = 'full' | 'degraded' | 'legacy' | 'disabled'
 
-export function sourceSessionFactsMode(
-  snapshot: SessionFactsSnapshot | undefined,
-): SourceSessionFactsMode | undefined {
+export function sourceSessionFactsMode(snapshot: SessionFactsSnapshot | undefined): SourceSessionFactsMode | undefined {
   if (snapshot === undefined) return undefined
   // 被明确关掉的观察者：不是"受限"，而是"没有这条能力"。
   if (snapshot.degradation === 'watcher-disabled') return 'disabled'

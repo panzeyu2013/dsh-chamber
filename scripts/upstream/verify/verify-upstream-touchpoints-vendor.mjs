@@ -33,14 +33,17 @@
  */
 
 /** Escape one literal for embedding in a RegExp. */
-const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** Index just past the quoted string whose opening quote is at `start`. */
 function skipQuoted(source, start) {
   const quote = source[start]
   let index = start + 1
   while (index < source.length) {
-    if (source[index] === '\\') { index += 2; continue }
+    if (source[index] === '\\') {
+      index += 2
+      continue
+    }
     if (source[index] === quote) return index + 1
     index += 1
   }
@@ -52,7 +55,10 @@ function skipTemplate(source, start) {
   let index = start + 1
   while (index < source.length) {
     const char = source[index]
-    if (char === '\\') { index += 2; continue }
+    if (char === '\\') {
+      index += 2
+      continue
+    }
     if (char === '`') return index + 1
     index += 1
   }
@@ -65,7 +71,10 @@ function skipRegex(source, start) {
   let inClass = false
   while (index < source.length) {
     const char = source[index]
-    if (char === '\\') { index += 2; continue }
+    if (char === '\\') {
+      index += 2
+      continue
+    }
     if (char === '\n') return -1
     if (char === '/' && !inClass) return index + 1
     if (char === '[') inClass = true
@@ -88,7 +97,7 @@ export function codeProjection(source) {
   let code = ''
   let index = 0
   let previous = ''
-  const placeholder = (value) => {
+  const placeholder = value => {
     literals.push(value)
     // Newlines inside a literal/comment are preserved so a later match still
     // reports the real source line.
@@ -152,7 +161,10 @@ const lineAt = (text, at) => text.slice(0, at).split('\n').length
  * @returns {string[]} sorted, de-duplicated source-side symbol names.
  */
 export function clauseSymbols(clause) {
-  const cleaned = clause.replace(/^\s*(?:import|export)\s+/u, '').replace(/^type\s+/u, '').trim()
+  const cleaned = clause
+    .replace(/^\s*(?:import|export)\s+/u, '')
+    .replace(/^type\s+/u, '')
+    .trim()
   const symbols = new Set()
   const braces = /\{([^}]*)\}/u.exec(cleaned)
   if (braces !== null) {
@@ -199,9 +211,17 @@ export function sourceModuleSpecifiers(text) {
   // dynamic/require forms have their digits in group 1).
   const patterns = [
     // import … from '<spec>' / import type … from '<spec>': clause 1, specifier 2
-    { expression: new RegExp(`\\bimport\\s+((?:type\\s+)?[\\w$*{},\\s:]*?)\\bfrom\\s*${stringRef}`, 'gu'), clauseGroup: 1, specifierGroup: 2 },
+    {
+      expression: new RegExp(`\\bimport\\s+((?:type\\s+)?[\\w$*{},\\s:]*?)\\bfrom\\s*${stringRef}`, 'gu'),
+      clauseGroup: 1,
+      specifierGroup: 2,
+    },
     // export … from '<spec>': clause 1, specifier 2
-    { expression: new RegExp(`\\bexport\\s+((?:type\\s+)?(?:\\*|\\{[\\w$,\\s]*\\}))\\s*from\\s*${stringRef}`, 'gu'), clauseGroup: 1, specifierGroup: 2 },
+    {
+      expression: new RegExp(`\\bexport\\s+((?:type\\s+)?(?:\\*|\\{[\\w$,\\s]*\\}))\\s*from\\s*${stringRef}`, 'gu'),
+      clauseGroup: 1,
+      specifierGroup: 2,
+    },
     // side-effect import '<spec>': specifier 1
     { expression: new RegExp(`\\bimport\\s*${stringRef}`, 'gu'), specifierGroup: 1 },
     // dynamic import('<spec>') / require('<spec>'): specifier 1
@@ -263,11 +283,13 @@ export function relativeVendorImports(file, text) {
 export function vendorSourceVerdict({ entries, imports, vendorSources }) {
   const failures = []
   if (!Array.isArray(entries)) {
-    failures.push('C16 registry 缺 vendorSourceConsumers 数组——vendor 源直穿必须登记（单一来源 scripts/upstream/registry/registry.json）')
+    failures.push(
+      'C16 registry 缺 vendorSourceConsumers 数组——vendor 源直穿必须登记（单一来源 scripts/upstream/registry/registry.json）',
+    )
     return { ok: false, failures, summary: '' }
   }
   const key = (consumer, vendorFile) => `${consumer}\u0000${vendorFile}`
-  const registered = new Set(entries.map((entry) => key(entry.consumer, entry.vendorFile)))
+  const registered = new Set(entries.map(entry => key(entry.consumer, entry.vendorFile)))
   if (registered.size !== entries.length) {
     failures.push('C16 registry vendorSourceConsumers 有重复的 (consumer, vendorFile) 条目——一对只允许登记一次')
   }
@@ -275,36 +297,36 @@ export function vendorSourceVerdict({ entries, imports, vendorSources }) {
   for (const item of imports) {
     if (!registered.has(key(item.consumer, item.vendorFile))) {
       failures.push(
-        `C16 未登记的 vendor 源相对 import: ${item.consumer}:${item.line} → '${item.specifier}'（${item.vendorFile}）——`
-        + 'vendor 直穿必须登记进 registry.vendorSourceConsumers（consumer/vendorFile/symbols/reason/retiresWhen），'
-        + '或改走包说明符；不得以「登记表之外」的形态存在',
+        `C16 未登记的 vendor 源相对 import: ${item.consumer}:${item.line} → '${item.specifier}'（${item.vendorFile}）——` +
+          'vendor 直穿必须登记进 registry.vendorSourceConsumers（consumer/vendorFile/symbols/reason/retiresWhen），' +
+          '或改走包说明符；不得以「登记表之外」的形态存在',
       )
     }
   }
 
-  const sourceCode = (text) => codeProjection(text).code
+  const sourceCode = text => codeProjection(text).code
   for (const entry of entries) {
-    const found = imports.filter((item) => item.consumer === entry.consumer && item.vendorFile === entry.vendorFile)
+    const found = imports.filter(item => item.consumer === entry.consumer && item.vendorFile === entry.vendorFile)
     if (found.length === 0) {
       failures.push(
-        `C16 过期登记: ${entry.consumer} 不再相对 import ${entry.vendorFile}——`
-        + '删除 registry.vendorSourceConsumers 条目（若已改走包说明符），或恢复该 import（双向一致，不许留孤儿登记）',
+        `C16 过期登记: ${entry.consumer} 不再相对 import ${entry.vendorFile}——` +
+          '删除 registry.vendorSourceConsumers 条目（若已改走包说明符），或恢复该 import（双向一致，不许留孤儿登记）',
       )
       continue
     }
-    const actual = [...new Set(found.flatMap((item) => item.symbols))].sort()
+    const actual = [...new Set(found.flatMap(item => item.symbols))].sort()
     const expected = [...new Set(entry.symbols)].sort()
     if (actual.join(',') !== expected.join(',')) {
       failures.push(
-        `C16 符号集合不一致: ${entry.consumer} 实际 import [${actual.join(', ')}]，`
-        + `登记 [${expected.join(', ')}]——多/少都是硬失败：同批更新 registry 登记（或恢复 import）`,
+        `C16 符号集合不一致: ${entry.consumer} 实际 import [${actual.join(', ')}]，` +
+          `登记 [${expected.join(', ')}]——多/少都是硬失败：同批更新 registry 登记（或恢复 import）`,
       )
     }
     const text = vendorSources?.[entry.vendorFile]
     if (typeof text !== 'string') {
       failures.push(
-        `C16 读不到 vendor 文件 ${entry.vendorFile}（pin 树未物化/文件被删/改名）——`
-        + '先 ensure-harness-vendor（子模块物化）后重跑；若上游确实删除/改名，按 entry.retiresWhen 裁决移植',
+        `C16 读不到 vendor 文件 ${entry.vendorFile}（pin 树未物化/文件被删/改名）——` +
+          '先 ensure-harness-vendor（子模块物化）后重跑；若上游确实删除/改名，按 entry.retiresWhen 裁决移植',
       )
       continue
     }
@@ -319,8 +341,8 @@ export function vendorSourceVerdict({ entries, imports, vendorSources }) {
       const pattern = new RegExp(`\\bexport\\s+${declaration}\\s+${escapeRegExp(symbol)}\\b`, 'u')
       if (!pattern.test(code)) {
         failures.push(
-          `C16 ${entry.vendorFile} 不再以 export ${kind} ${symbol} 导出（上游改名/重写？）——`
-          + '按登记条目的 retiresWhen 裁决：上游已把符号放上公开面则退役直穿并删除登记，否则更新本门与登记',
+          `C16 ${entry.vendorFile} 不再以 export ${kind} ${symbol} 导出（上游改名/重写？）——` +
+            '按登记条目的 retiresWhen 裁决：上游已把符号放上公开面则退役直穿并删除登记，否则更新本门与登记',
         )
       }
     }

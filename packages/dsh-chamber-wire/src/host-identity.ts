@@ -130,9 +130,12 @@ export const HOST_IDENTITY_METHODS = [currentArm.method, previousArm.method] as 
 /** Look up one arm by role; the closed role union makes a miss a type error at compile time. */
 export function hostIdentityArm(role: HostIdentityArmRole): HostIdentityArm {
   switch (role) {
-    case 'current': return currentArm
-    case 'previous': return previousArm
-    case 'legacy': return legacyArm
+    case 'current':
+      return currentArm
+    case 'previous':
+      return previousArm
+    case 'legacy':
+      return legacyArm
   }
 }
 

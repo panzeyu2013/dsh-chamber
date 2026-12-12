@@ -5,6 +5,7 @@
 //  基线以维持"单遍写出 == 老 JSONSerialization 口径"的等价断言。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class AnyCodableTests: XCTestCase {
@@ -24,7 +25,8 @@ final class AnyCodableTests: XCTestCase {
             return flag
         case .number(let number):
             if number.isFinite, number == number.rounded(),
-               let integer = Int64(exactly: number) {
+                let integer = Int64(exactly: number)
+            {
                 return NSNumber(value: integer)
             }
             return NSNumber(value: number)
@@ -60,8 +62,9 @@ final class AnyCodableTests: XCTestCase {
         XCTAssertEqual(AnyCodable.fromJSONObject(NSNumber(value: true)), .bool(true))
         XCTAssertEqual(AnyCodable.fromJSONObject("s" as NSString), .string("s"))
         XCTAssertEqual(AnyCodable.fromJSONObject(NSNull()), .null)
-        XCTAssertEqual(AnyCodable.fromJSONObject([1, "a"] as NSArray),
-                       .array([.number(1), .string("a")]))
+        XCTAssertEqual(
+            AnyCodable.fromJSONObject([1, "a"] as NSArray),
+            .array([.number(1), .string("a")]))
         XCTAssertEqual(AnyCodable.fromJSONObject(["k": 2] as NSDictionary), .object(["k": .number(2)]))
         XCTAssertNil(AnyCodable.fromJSONObject(Date()))
         // Swift 原生桥接
@@ -112,16 +115,19 @@ final class AnyCodableTests: XCTestCase {
         XCTAssertEqual(AnyCodable.number(0.1).jsonLiteralText, "0.1")
         XCTAssertEqual(AnyCodable.number(1e18).jsonLiteralText, "1000000000000000000")
         XCTAssertEqual(AnyCodable.number(1e21).jsonLiteralText, "1e+21")
-        XCTAssertEqual(AnyCodable.number(.nan).jsonLiteralText, "null",
-                       "非有限值诚实降级（旧路径 JSONSerialization 会抛 NSException 崩进程）")
+        XCTAssertEqual(
+            AnyCodable.number(.nan).jsonLiteralText, "null",
+            "非有限值诚实降级（旧路径 JSONSerialization 会抛 NSException 崩进程）")
         XCTAssertEqual(AnyCodable.string("a\"b\\c/d").jsonLiteralText, "\"a\\\"b\\\\c/d\"")
         XCTAssertEqual(AnyCodable.string("中文🚀").jsonLiteralText, "\"中文🚀\"")
         XCTAssertEqual(AnyCodable.string("\u{2028}x").jsonLiteralText, "\"\\u2028x\"")
         XCTAssertEqual(AnyCodable.string("\u{01}").jsonLiteralText, "\"\\u0001\"")
-        XCTAssertEqual(AnyCodable.array([.number(1), .bool(true), .null]).jsonLiteralText,
-                       "[1,true,null]")
-        XCTAssertEqual(AnyCodable.object(["k": .array([.number(1)])]).jsonLiteralText,
-                       "{\"k\":[1]}")
+        XCTAssertEqual(
+            AnyCodable.array([.number(1), .bool(true), .null]).jsonLiteralText,
+            "[1,true,null]")
+        XCTAssertEqual(
+            AnyCodable.object(["k": .array([.number(1)])]).jsonLiteralText,
+            "{\"k\":[1]}")
         // 空容器与嵌套 -0 的边界
         XCTAssertEqual(AnyCodable.array([]).jsonLiteralText, "[]")
         XCTAssertEqual(AnyCodable.object([:]).jsonLiteralText, "{}")
@@ -139,13 +145,16 @@ final class AnyCodableTests: XCTestCase {
             .object(["k": .array([.object(["n": .number(1)])]), "e": .string("🚀")]),
         ]
         for value in values {
-            let legacyData = try JSONSerialization.data(withJSONObject: legacyJSONObject(value),
-                                                        options: [.fragmentsAllowed])
+            let legacyData = try JSONSerialization.data(
+                withJSONObject: legacyJSONObject(value),
+                options: [.fragmentsAllowed])
             let legacy = try JSONSerialization.jsonObject(with: legacyData, options: [.fragmentsAllowed])
-            let custom = try JSONSerialization.jsonObject(with: Data(value.jsonLiteralText.utf8),
-                                                          options: [.fragmentsAllowed])
-            XCTAssertEqual(legacy as? NSObject, custom as? NSObject,
-                           "语义不等价：\(value) legacy=\(String(decoding: legacyData, as: UTF8.self)) custom=\(value.jsonLiteralText)")
+            let custom = try JSONSerialization.jsonObject(
+                with: Data(value.jsonLiteralText.utf8),
+                options: [.fragmentsAllowed])
+            XCTAssertEqual(
+                legacy as? NSObject, custom as? NSObject,
+                "语义不等价：\(value) legacy=\(String(decoding: legacyData, as: UTF8.self)) custom=\(value.jsonLiteralText)")
         }
     }
 
@@ -158,9 +167,10 @@ final class AnyCodableTests: XCTestCase {
         // testJsonLiteralTextSemantics 的注释与 fence ⑤ 的可表示性前置同因），
         // 故不进下面那条 legacy 比较。
         for nonFinite in [AnyCodable.number(.nan), .number(.infinity), .number(-.infinity)] {
-            XCTAssertGreaterThanOrEqual(nonFinite.jsonUpperBoundByteCount,
-                                        nonFinite.jsonLiteralText.utf8.count,
-                                        "上界小于单遍写出实际长度：\(nonFinite)")
+            XCTAssertGreaterThanOrEqual(
+                nonFinite.jsonUpperBoundByteCount,
+                nonFinite.jsonLiteralText.utf8.count,
+                "上界小于单遍写出实际长度：\(nonFinite)")
         }
         let values: [AnyCodable] = [
             .null, .bool(true), .bool(false), .number(0), .number(-0.0),
@@ -175,13 +185,17 @@ final class AnyCodableTests: XCTestCase {
         ]
         for value in values {
             let literal = value.jsonLiteralText.utf8.count
-            XCTAssertGreaterThanOrEqual(value.jsonUpperBoundByteCount, literal,
-                                        "上界小于单遍写出实际长度：\(value)")
+            XCTAssertGreaterThanOrEqual(
+                value.jsonUpperBoundByteCount, literal,
+                "上界小于单遍写出实际长度：\(value)")
             // 非有限值经 legacy 基线会让 JSONSerialization 抛异常（try? 拦下）→ 跳过该口径。
-            if let legacy = try? JSONSerialization.data(withJSONObject: legacyJSONObject(value),
-                                                        options: [.fragmentsAllowed]) {
-                XCTAssertGreaterThanOrEqual(value.jsonUpperBoundByteCount, legacy.count,
-                                            "上界小于 JSONSerialization 实际长度：\(value)")
+            if let legacy = try? JSONSerialization.data(
+                withJSONObject: legacyJSONObject(value),
+                options: [.fragmentsAllowed])
+            {
+                XCTAssertGreaterThanOrEqual(
+                    value.jsonUpperBoundByteCount, legacy.count,
+                    "上界小于 JSONSerialization 实际长度：\(value)")
             }
         }
     }

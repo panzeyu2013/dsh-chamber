@@ -4,8 +4,9 @@ import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-cor
 import type { SidebarSectionContextValue } from './sidebar-context.ts'
 import { workspaceArchiveRequest } from './workspace-archive.ts'
 
-type Actions = Pick<SidebarSectionContextValue, 't' | 'onArchiveWorkspace' | 'onDeleteWorkspace'>
-  & { armWorkspaceRename: (title: string) => void }
+type Actions = Pick<SidebarSectionContextValue, 't' | 'onArchiveWorkspace' | 'onDeleteWorkspace'> & {
+  armWorkspaceRename: (title: string) => void
+}
 
 export function workspaceMenuActions(
   server: ChamberServerAggregate,
@@ -14,20 +15,36 @@ export function workspaceMenuActions(
 ): MenuAction[] {
   const target = server.workspaces.find(row => row.id === workspaceId)
   if (target === undefined || target.ungrouped || target.synthetic || target.kind === 'checkout') return []
-  const actions: MenuAction[] = [{
-    id: 'rename', label: t('action.rename'), icon: { key: 'workspace.rename' },
-    run: () => { armWorkspaceRename(target.title) },
-  }]
+  const actions: MenuAction[] = [
+    {
+      id: 'rename',
+      label: t('action.rename'),
+      icon: { key: 'workspace.rename' },
+      run: () => {
+        armWorkspaceRename(target.title)
+      },
+    },
+  ]
   const request = workspaceArchiveRequest(server, target.id, target.title)
-  if (request) actions.push({
-    id: 'archiveAllSessions', label: t('menu.archiveAllSessions'), icon: { key: 'workspace.archive' },
-    disabled: request.count === 0 || target.hasUnarchivedMember === false,
-    run: () => { if (request.count > 0 && target.hasUnarchivedMember !== false) onArchiveWorkspace(request) },
-  })
+  if (request)
+    actions.push({
+      id: 'archiveAllSessions',
+      label: t('menu.archiveAllSessions'),
+      icon: { key: 'workspace.archive' },
+      disabled: request.count === 0 || target.hasUnarchivedMember === false,
+      run: () => {
+        if (request.count > 0 && target.hasUnarchivedMember !== false) onArchiveWorkspace(request)
+      },
+    })
   actions.push({
-    id: 'delete', label: t('delete.workspace'), icon: { key: 'workspace.delete' },
-    danger: true, separatorBefore: true,
-    run: () => { onDeleteWorkspace(server, target.id, target.title) },
+    id: 'delete',
+    label: t('delete.workspace'),
+    icon: { key: 'workspace.delete' },
+    danger: true,
+    separatorBefore: true,
+    run: () => {
+      onDeleteWorkspace(server, target.id, target.title)
+    },
   })
   return actions
 }

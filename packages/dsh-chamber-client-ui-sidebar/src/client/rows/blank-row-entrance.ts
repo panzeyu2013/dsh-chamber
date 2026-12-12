@@ -5,30 +5,54 @@ import { getSessionSelection, type SessionSelection } from '@dsh-chamber/dsh-cha
 const BLANK_ROW_GLIDE_MS = 200
 
 const closedSlot: Keyframe = {
-  height: '0px', paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px', opacity: 0, clipPath: 'inset(0)',
+  height: '0px',
+  paddingTop: '0px',
+  paddingBottom: '0px',
+  marginTop: '0px',
+  marginBottom: '0px',
+  opacity: 0,
+  clipPath: 'inset(0)',
 }
 const openSlot: Keyframe = { opacity: 1, clipPath: 'inset(0)' }
 
 let pendingEntrance: SessionSelection | undefined
 
 /** Called after dispatch, when the renderer owns the actual session navigation. */
-export function rememberCrossSourceBlankEntrance(fromSource: string | undefined, sourceId: string, sessionId: string): void {
+export function rememberCrossSourceBlankEntrance(
+  fromSource: string | undefined,
+  sourceId: string,
+  sessionId: string,
+): void {
   const selection = getSessionSelection()
-  if (fromSource !== undefined && fromSource !== sourceId && selection?.sourceId === sourceId && selection.sessionId === sessionId) {
+  if (
+    fromSource !== undefined &&
+    fromSource !== sourceId &&
+    selection?.sourceId === sourceId &&
+    selection.sessionId === sessionId
+  ) {
     pendingEntrance = selection
   }
 }
 
 /** The incoming shell can expand a newly created row without a prior layout. */
 export function useBlankRowEntrance(
-  server: ChamberServerAggregate, currentId: string | undefined, ready: boolean,
-  section: RefObject<HTMLElement | null>, onMotion: () => void,
+  server: ChamberServerAggregate,
+  currentId: string | undefined,
+  ready: boolean,
+  section: RefObject<HTMLElement | null>,
+  onMotion: () => void,
 ): string | undefined {
   const entrance = useRef<{ row: HTMLElement; animation: Animation } | undefined>(undefined)
   const target = pendingEntrance
-  const key = ready && target !== undefined && !target.signal.aborted && target.sourceId === server.id
-    && target.sourceFingerprint === server.sourceFingerprint && target.sessionId === currentId
-    ? `session:${target.sessionId}` : undefined
+  const key =
+    ready &&
+    target !== undefined &&
+    !target.signal.aborted &&
+    target.sourceId === server.id &&
+    target.sourceFingerprint === server.sourceFingerprint &&
+    target.sessionId === currentId
+      ? `session:${target.sessionId}`
+      : undefined
 
   useLayoutEffect(() => {
     const root = section.current
@@ -44,7 +68,11 @@ export function useBlankRowEntrance(
         pendingEntrance = undefined
         if (typeof row.animate === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
           previous?.animation.cancel()
-          const animation = row.animate([closedSlot, openSlot], { duration: BLANK_ROW_GLIDE_MS, easing: 'ease-out', fill: 'both' })
+          const animation = row.animate([closedSlot, openSlot], {
+            duration: BLANK_ROW_GLIDE_MS,
+            easing: 'ease-out',
+            fill: 'both',
+          })
           entrance.current = { row, animation }
           animation.onfinish = () => {
             animation.cancel()

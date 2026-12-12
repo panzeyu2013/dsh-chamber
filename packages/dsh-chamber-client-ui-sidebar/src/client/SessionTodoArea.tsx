@@ -14,7 +14,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { usePaintedExternalStore } from './sidebar-painted.ts'
 import clsx from 'clsx'
 import {
-  IconChecklistOutlineRegular, IconQuestionOutlineRegular, IconWarningOutlineRegular, Tooltip,
+  IconChecklistOutlineRegular,
+  IconQuestionOutlineRegular,
+  IconWarningOutlineRegular,
+  Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
@@ -48,11 +51,12 @@ export function SessionTodoArea({
   // 隐藏壳冻结设置镜像：页面级设置发布不重渲后台待办区。
   const prefs = usePaintedExternalStore(subscribeTodoPrefs, getTodoPrefs)
   const [expanded, setExpanded] = useState(false)
-  const select = useMemo(() => createSidebarTodoSelector(
-    prefs, chamberInstanceId, serverOrder, expanded ? Infinity : TODO_CAP,
-  ), [prefs, chamberInstanceId, serverOrder, expanded])
-  const { entries, total, showSourceDot } = usePaintedExternalStore(
-    chamberBridge.subscribe, () => select(chamberBridge.getServers()),
+  const select = useMemo(
+    () => createSidebarTodoSelector(prefs, chamberInstanceId, serverOrder, expanded ? Infinity : TODO_CAP),
+    [prefs, chamberInstanceId, serverOrder, expanded],
+  )
+  const { entries, total, showSourceDot } = usePaintedExternalStore(chamberBridge.subscribe, () =>
+    select(chamberBridge.getServers()),
   )
   const overCap = total > TODO_CAP
   // 计数回到 cap 或以下即折叠：沉寂后重新增长必须重新折叠，而非弹回展开。
@@ -66,7 +70,9 @@ export function SessionTodoArea({
     <div className={cc.todoArea} role="region" aria-label={t('todo.region.aria', { n: total })}>
       <div className={cc.todoHeader}>
         <span className={cc.todoTitle}>{t('todo.title')}</span>
-        <span className={cc.todoCount} aria-hidden="true">{total}</span>
+        <span className={cc.todoCount} aria-hidden="true">
+          {total}
+        </span>
       </div>
       {/* 展开的积压在盒内滚动，不挤压会话列表；下方切换钮保持固定可达。 */}
       <div className={cc.todoRows}>
@@ -82,11 +88,7 @@ export function SessionTodoArea({
         ))}
       </div>
       {overCap && (
-        <button
-          type="button"
-          className={cc.todoMore}
-          onClick={() => setExpanded(current => !current)}
-        >
+        <button type="button" className={cc.todoMore} onClick={() => setExpanded(current => !current)}>
           {expanded ? t('todo.fewer') : t('todo.more', { n: total - TODO_CAP })}
         </button>
       )}
@@ -96,10 +98,14 @@ export function SessionTodoArea({
 
 function kindStatusKey(kind: TodoAttentionKind): SidebarKey {
   switch (kind) {
-    case 'approval': return 'status.waitingApproval'
-    case 'plan-review': return 'status.planReview'
-    case 'question': return 'status.waitingAnswer'
-    case 'completed': return 'status.completed'
+    case 'approval':
+      return 'status.waitingApproval'
+    case 'plan-review':
+      return 'status.planReview'
+    case 'question':
+      return 'status.waitingAnswer'
+    case 'completed':
+      return 'status.completed'
   }
 }
 
@@ -108,7 +114,9 @@ function kindStatusKey(kind: TodoAttentionKind): SidebarKey {
 function titleOf(entry: TodoAttentionEntry, t: TodoTranslate): string {
   return entry.displayTitle !== undefined && entry.displayTitle !== ''
     ? entry.displayTitle
-    : (entry.title !== undefined && entry.title !== '' ? entry.title : t('list.unnamed'))
+    : entry.title !== undefined && entry.title !== ''
+      ? entry.title
+      : t('list.unnamed')
 }
 
 function TodoRow({
@@ -127,14 +135,13 @@ function TodoRow({
   const stateKey = kindStatusKey(entry.kind)
   const status = t(stateKey)
   const title = titleOf(entry, t)
-  const context = entry.workspaceTitle !== undefined
-    ? `${status} · ${sourceLabel} · ${entry.workspaceTitle}`
-    : `${status} · ${sourceLabel}`
+  const context =
+    entry.workspaceTitle !== undefined
+      ? `${status} · ${sourceLabel} · ${entry.workspaceTitle}`
+      : `${status} · ${sourceLabel}`
   // 远端来源用派生的 accent，本地来源保持默认墨色（source-header 身份纪律）。
   const accent = showSourceDot ? sourceAccentColor(entry.sourceId) : undefined
-  const dotStyle = accent === undefined
-    ? undefined
-    : { backgroundColor: accent, opacity: 1 }
+  const dotStyle = accent === undefined ? undefined : { backgroundColor: accent, opacity: 1 }
 
   // Tooltip 先给完整标题（截断的行标题否则不可恢复），再接 state·source·workspace。
   const hoverLabel = `${title} · ${context}`
@@ -160,7 +167,10 @@ function TodoRow({
       >
         <span className={cc.todoLeadSlot} aria-hidden="true">
           {showSourceDot && (
-            <span className={clsx(cc.todoSourceDot, dotStyle === undefined && cc.todoSourceDotLocal)} style={dotStyle} />
+            <span
+              className={clsx(cc.todoSourceDot, dotStyle === undefined && cc.todoSourceDotLocal)}
+              style={dotStyle}
+            />
           )}
         </span>
         <span className={cc.todoRowTitle}>{title}</span>

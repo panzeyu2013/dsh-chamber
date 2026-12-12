@@ -21,7 +21,9 @@ export function createWorkspacePickerSeat() {
   return {
     subscribe(listener: () => void) {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
     snapshot: () => current,
     mount(occurrence: Occurrence) {

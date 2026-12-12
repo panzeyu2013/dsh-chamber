@@ -12,35 +12,48 @@
 //
 import WebKit
 import XCTest
+
 @testable import DSHChamber
 
 final class BrowserGuestContentRuleCompileTests: XCTestCase {
     /// 文件后备 store：每个用例独立临时目录（不依赖 app bundle 的默认 store）。
     private func makeStore() throws -> WKContentRuleListStore {
-        let directory = testTemporaryDirectory
+        let directory =
+            testTemporaryDirectory
             .appendingPathComponent("chamber-content-rule-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return try XCTUnwrap(WKContentRuleListStore(url: directory),
-                             "WKContentRuleListStore(url:) 初始化失败：\(directory.path)")
+        return try XCTUnwrap(
+            WKContentRuleListStore(url: directory),
+            "WKContentRuleListStore(url:) 初始化失败：\(directory.path)")
     }
 
     /// base（local 来源）与 ssh（mayForward 来源）两个变体都必须编译成功。
     func testBothVariantsCompileOnRealWebKitStore() throws {
         let store = try makeStore()
         let variants: [(String, String)] = [
-            ("base", BrowserGuestContentRules.json(controlPlanePort: 17520,
-                                                   blocksDirectLoopback: false)),
-            ("ssh", BrowserGuestContentRules.json(controlPlanePort: 17520,
-                                                  blocksDirectLoopback: true)),
+            (
+                "base",
+                BrowserGuestContentRules.json(
+                    controlPlanePort: 17520,
+                    blocksDirectLoopback: false)
+            ),
+            (
+                "ssh",
+                BrowserGuestContentRules.json(
+                    controlPlanePort: 17520,
+                    blocksDirectLoopback: true)
+            ),
         ]
         var waits: [XCTestExpectation] = []
         for (variant, json) in variants {
             let identifier = "chamber-test-guest-apphost-\(variant)-\(UUID().uuidString)"
             let compiled = expectation(description: "WKContentRuleList 编译（\(variant)）")
             waits.append(compiled)
-            store.compileContentRuleList(forIdentifier: identifier,
-                                         encodedContentRuleList: json) { list, error in
+            store.compileContentRuleList(
+                forIdentifier: identifier,
+                encodedContentRuleList: json
+            ) { list, error in
                 if let error {
                     XCTFail("\(variant) 变体被 WebKit 拒绝：\(error.localizedDescription)")
                 } else {

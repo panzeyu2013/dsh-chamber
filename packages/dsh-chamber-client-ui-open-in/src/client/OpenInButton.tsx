@@ -20,7 +20,10 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  IconChevronDownOutlineRegular, Menu, Tooltip, type MenuItem,
+  IconChevronDownOutlineRegular,
+  Menu,
+  Tooltip,
+  type MenuItem,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useInstanceViewDismissal } from './instance-view-guard.ts'
 import type { Translate } from '../shared/coordinator.ts'
@@ -195,18 +198,23 @@ export function OpenInButton({
   const inFlight = useRef(false)
   const busyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const errorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-/** The menu’s anchor element — the wrapper the instance-view guard anchors on. */
+  /** The menu’s anchor element — the wrapper the instance-view guard anchors on. */
   const groupRef = useRef<HTMLSpanElement | null>(null)
 
-  useEffect(() => () => {
-    clearTimeout(busyTimer.current)
-    clearTimeout(errorTimer.current)
-  }, [])
+  useEffect(
+    () => () => {
+      clearTimeout(busyTimer.current)
+      clearTimeout(errorTimer.current)
+    },
+    [],
+  )
 
   // The one genuinely N-ctx piece: this shell keeps one `.instance-view` per
   // attached source and hides inactive ones, so an open menu must close when the
   // view that owns it goes inactive. Everything else comes from the primitive.
-  useInstanceViewDismissal(open, groupRef, () => { setOpen(false) })
+  useInstanceViewDismissal(open, groupRef, () => {
+    setOpen(false)
+  })
 
   // Hooks run unconditionally (before any gate's early return); the framework
   // delivers the workspace AND sessions selectors to every slot component in every scope.
@@ -223,54 +231,64 @@ export function OpenInButton({
   // session's CURRENT directory (checkout-aware projection), falling back to the
   // session's workspace only when no directory is projected yet. Either way the
   // launch channel decides ssh-remote vs local/instance semantics.
-  const path = target === 'file' ? absolutePath : resolveOpenInPath(absolutePath, workspaces, sessionId, sessionDirectory)
+  const path =
+    target === 'file' ? absolutePath : resolveOpenInPath(absolutePath, workspaces, sessionId, sessionDirectory)
   if (path === undefined || path === '') return null
 
   // Remembered selection when still usable, else the view-model default (first VS Code entry, else first).
   const choice = getChoice()
-  const activeEntry = entries.find(entry => entry.id === choice)
-    ?? entries.find(entry => entry.id === model.defaultEntryId)
-    ?? entries[0]
+  const activeEntry =
+    entries.find(entry => entry.id === choice) ?? entries.find(entry => entry.id === model.defaultEntryId) ?? entries[0]
 
   const openApp = (entry: OpenInViewEntry): void => {
     if (inFlight.current) return
     inFlight.current = true
     clearTimeout(errorTimer.current)
     clearTimeout(busyTimer.current)
-    busyTimer.current = setTimeout(() => { setPhase('busy') }, BUSY_DRESS_DELAY_MS)
-    void launch(entry, path, target, sessionId).then((result) => {
-      inFlight.current = false
-      clearTimeout(busyTimer.current)
-      if (result.ok) {
-        setPhase('idle')
-        setFailureReason(null)
-        return
-      }
-      setFailureReason(result.error)
-      setPhase('error')
-      errorTimer.current = setTimeout(() => {
-        setPhase('idle')
-        setFailureReason(null)
-      }, ERROR_DECAY_MS)
-    }).catch((error: unknown) => {
-      // Transport-level rejection (IPC fence / host route throw): surfaced in the app, never unhandled.
-      inFlight.current = false
-      clearTimeout(busyTimer.current)
-      setFailureReason(describeOpenInError(error))
-      setPhase('error')
-      errorTimer.current = setTimeout(() => {
-        setPhase('idle')
-        setFailureReason(null)
-      }, ERROR_DECAY_MS)
-    })
+    busyTimer.current = setTimeout(() => {
+      setPhase('busy')
+    }, BUSY_DRESS_DELAY_MS)
+    void launch(entry, path, target, sessionId)
+      .then(result => {
+        inFlight.current = false
+        clearTimeout(busyTimer.current)
+        if (result.ok) {
+          setPhase('idle')
+          setFailureReason(null)
+          return
+        }
+        setFailureReason(result.error)
+        setPhase('error')
+        errorTimer.current = setTimeout(() => {
+          setPhase('idle')
+          setFailureReason(null)
+        }, ERROR_DECAY_MS)
+      })
+      .catch((error: unknown) => {
+        // Transport-level rejection (IPC fence / host route throw): surfaced in the app, never unhandled.
+        inFlight.current = false
+        clearTimeout(busyTimer.current)
+        setFailureReason(describeOpenInError(error))
+        setPhase('error')
+        errorTimer.current = setTimeout(() => {
+          setPhase('idle')
+          setFailureReason(null)
+        }, ERROR_DECAY_MS)
+      })
   }
 
-/** The button’s accessible name: the action in the remembered app, or the failure state. */
-  const title = phase === 'error' ? t('openError') : t(target === 'file' ? 'openFileTitle' : 'openTitle', { app: appLabel(activeEntry, t, platform) })
-/** The tooltip carries a failed launch’s reason, and the neutral "opens locally" hint otherwise. */
-  const tooltip = phase === 'error' && failureReason !== null
-    ? `${t('openFailed')}${failureReason}`
-    : phase === 'error' ? t('openError') : t(source.transport === 'ssh' ? 'openRemoteTooltip' : 'openTooltip')
+  /** The button’s accessible name: the action in the remembered app, or the failure state. */
+  const title =
+    phase === 'error'
+      ? t('openError')
+      : t(target === 'file' ? 'openFileTitle' : 'openTitle', { app: appLabel(activeEntry, t, platform) })
+  /** The tooltip carries a failed launch’s reason, and the neutral "opens locally" hint otherwise. */
+  const tooltip =
+    phase === 'error' && failureReason !== null
+      ? `${t('openFailed')}${failureReason}`
+      : phase === 'error'
+        ? t('openError')
+        : t(source.transport === 'ssh' ? 'openRemoteTooltip' : 'openTooltip')
 
   // ≥1 usable entry → the official split button (main icon button + chevron
   // menu), the same form upstream renders for one app as for ten.
@@ -290,8 +308,10 @@ export function OpenInButton({
       align="end"
       items={items}
       selectedId={activeEntry.id}
-      onClose={() => { setOpen(false) }}
-      onSelect={(id) => {
+      onClose={() => {
+        setOpen(false)
+      }}
+      onSelect={id => {
         const chosen = entries.find(entry => entry.id === id)
         if (chosen === undefined) return
         setOpen(false)
@@ -300,7 +320,7 @@ export function OpenInButton({
         choose(id)
         openApp(chosen)
       }}
-      anchor={(
+      anchor={
         <span className={styles.split} ref={groupRef}>
           <Tooltip label={tooltip} side="bottom">
             <button
@@ -334,7 +354,7 @@ export function OpenInButton({
                 // The catalog is re-probed on every open.
                 if (next) void refresh()
               }}
-              onKeyDown={(event) => {
+              onKeyDown={event => {
                 // Arrow-key opening stays available (the primitive’s `autoFocus` moves focus into the list).
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   event.preventDefault()
@@ -348,7 +368,7 @@ export function OpenInButton({
             </button>
           </Tooltip>
         </span>
-      )}
+      }
     />
   )
 }

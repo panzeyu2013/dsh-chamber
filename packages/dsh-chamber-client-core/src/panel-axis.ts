@@ -85,7 +85,8 @@ function sameEntries(left: readonly PagePanelAxisEntry[], right: readonly PagePa
   for (let index = 0; index < left.length; index += 1) {
     const current = left[index] as PagePanelAxisEntry
     const candidate = right[index] as PagePanelAxisEntry
-    if (current.id !== candidate.id || current.order !== candidate.order || current.label !== candidate.label) return false
+    if (current.id !== candidate.id || current.order !== candidate.order || current.label !== candidate.label)
+      return false
   }
   return true
 }
@@ -95,11 +96,15 @@ function sameEntries(left: readonly PagePanelAxisEntry[], right: readonly PagePa
  * 数组/对象不会穿过共享快照（sidebar 的 store 每次 locale 变化都会重算一遍条目）。
  */
 function freezeEntries(entries: readonly PagePanelAxisEntry[]): readonly PagePanelAxisEntry[] {
-  return Object.freeze(entries.map(entry => Object.freeze({
-    id: entry.id,
-    order: entry.order,
-    label: entry.label,
-  })))
+  return Object.freeze(
+    entries.map(entry =>
+      Object.freeze({
+        id: entry.id,
+        order: entry.order,
+        label: entry.label,
+      }),
+    ),
+  )
 }
 
 /** 重建快照后逐监听器通知：一个 listener 抛错不得影响其余 listener，也不得冒泡给 publisher。 */

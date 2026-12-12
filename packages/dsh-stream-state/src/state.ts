@@ -24,11 +24,11 @@ export type OpeningPhase = 'sent' | 'itemReceived'
 /** Why a physical carrier rebuild was requested. At most ONE reason is stored at a
  * time, so only one call site may replace the same socket in one window. */
 export type RebuildReason =
-  | 'socketNoFrame'      // opening deadline expired with zero frames on this socket
-  | 'openingStall'       // same request unanswered twice (cooldown-guarded)
-  | 'teardownNoFrame'    // a logical stream lived >= silentTeardownMinMs with zero frames
-  | 'laneReconnect'      // the connection lane lost its generation
-  | 'handshakeTimeout'   // the WebSocket handshake never settled
+  | 'socketNoFrame' // opening deadline expired with zero frames on this socket
+  | 'openingStall' // same request unanswered twice (cooldown-guarded)
+  | 'teardownNoFrame' // a logical stream lived >= silentTeardownMinMs with zero frames
+  | 'laneReconnect' // the connection lane lost its generation
+  | 'handshakeTimeout' // the WebSocket handshake never settled
 
 /** Typed effects: the executor performs them; the reducer never does. */
 export type RecoveryEffect =

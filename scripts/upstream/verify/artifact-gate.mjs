@@ -94,16 +94,18 @@ export function artifactGateVerdict({ stale, skipped }) {
   if (skipped.length > 0) {
     return {
       ok: false,
-      message: `C8 无法重建产物（不能证明新鲜度）: ${skipped.join('; ')}`
-        + ' — 先 pnpm install（esbuild 经 renderer 的 vite 树解析）；'
-        + '确实无法构建时用 --no-artifact-rebuild 显式降级为 mtime advisory',
+      message:
+        `C8 无法重建产物（不能证明新鲜度）: ${skipped.join('; ')}` +
+        ' — 先 pnpm install（esbuild 经 renderer 的 vite 树解析）；' +
+        '确实无法构建时用 --no-artifact-rebuild 显式降级为 mtime advisory',
     }
   }
   if (stale.length > 0) {
     return {
       ok: false,
-      message: `C8 构建期生成物与 src 不一致（重建后字节不同）: ${stale.join(', ')}`
-        + ' — 跑 pnpm run build:host-packages / pnpm run build:dsh-runtime 重建工作树产物',
+      message:
+        `C8 构建期生成物与 src 不一致（重建后字节不同）: ${stale.join(', ')}` +
+        ' — 跑 pnpm run build:host-packages / pnpm run build:dsh-runtime 重建工作树产物',
     }
   }
   return { ok: true }

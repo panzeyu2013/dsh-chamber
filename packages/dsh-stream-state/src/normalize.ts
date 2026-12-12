@@ -66,9 +66,15 @@ export function equivalents(a: readonly RecoveryEffect[], b: readonly RecoveryEf
     return `${n.kind}:${n.target}:${n.reasonClass}`
   }
   const behavioral = (list: readonly RecoveryEffect[]): string[] =>
-    list.filter((e) => e.e !== 'forensic').map(key).sort()
+    list
+      .filter(e => e.e !== 'forensic')
+      .map(key)
+      .sort()
   const forensic = (list: readonly RecoveryEffect[]): string[] =>
-    list.filter((e) => e.e === 'forensic').map(key).sort()
+    list
+      .filter(e => e.e === 'forensic')
+      .map(key)
+      .sort()
   const bBehavioral = behavioral(b)
   const aBehavioral = behavioral(a)
   if (aBehavioral.length !== bBehavioral.length) return false

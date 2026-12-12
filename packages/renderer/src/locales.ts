@@ -87,15 +87,19 @@ export const zh = {
   /** Settled-boot gap notice: the source's interface is reachable, but part of its frontend never registered. */
   'bootGap.title': '该来源的前端能力受限',
   /** Gap body: the source never served its client plugin graph in the boot window. */
-  'bootGap.body.graphUnavailable': '该来源在启动窗口内没有提供客户端插件图，本次挂载没有加载它的前端插件；依赖这些插件的界面（例如会话正文）不会出现。',
+  'bootGap.body.graphUnavailable':
+    '该来源在启动窗口内没有提供客户端插件图，本次挂载没有加载它的前端插件；依赖这些插件的界面（例如会话正文）不会出现。',
   /** Gap body: the local graph endpoint answered 404/method-missing — a chamber-side
    *  installation/seed problem, so the copy must NOT send the user to a runtime
    *  upgrade (read-only on Windows). */
-  'bootGap.body.localGraphNotInjected': '本地实例没有注入客户端插件图（接口返回 404 或缺少该方法）。应用托管的本地 dsh 总会注入该图，因此这是安装/seed 产物不完整或未生效；本次挂载没有加载它的前端插件，依赖这些插件的界面（例如会话正文）不会出现。',
+  'bootGap.body.localGraphNotInjected':
+    '本地实例没有注入客户端插件图（接口返回 404 或缺少该方法）。应用托管的本地 dsh 总会注入该图，因此这是安装/seed 产物不完整或未生效；本次挂载没有加载它的前端插件，依赖这些插件的界面（例如会话正文）不会出现。',
   /** Gap body: a service the page's own frontend injects was never provided. */
-  'bootGap.body.requiredServicesMissing': '该来源没有提供本次页面所需的前端服务，等待这些服务的界面（例如会话正文）不会注册。',
+  'bootGap.body.requiredServicesMissing':
+    '该来源没有提供本次页面所需的前端服务，等待这些服务的界面（例如会话正文）不会注册。',
   /** Gap body: a deferred frontend plugin family never registered this boot. */
-  'bootGap.body.deferredRegistrationFailed': '本次挂载有前端插件家族没有注册成功，它们提供的界面与插槽在本次挂载里缺失。',
+  'bootGap.body.deferredRegistrationFailed':
+    '本次挂载有前端插件家族没有注册成功，它们提供的界面与插槽在本次挂载里缺失。',
   'bootGap.services': '缺少的服务',
   'bootGap.injectedBy': '等待它们的插件',
   'bootGap.failedPlugins': '未注册的插件',
@@ -104,10 +108,12 @@ export const zh = {
   /** Remote branch. Deliberately says 常见原因 — the app cannot prove the cause —
    *  and asserts no COMPLETED re-mount (it also renders in the frame between arming
    *  the self-heal and the re-mount resetting state). */
-  'bootGap.action.manual': '若仍然如此，需要在该来源上处理。常见原因：该来源的 dsh 运行时与本次页面所需的前端插件不匹配（版本较旧或缺少插件）——在该来源上升级或对齐 dsh 运行时。',
+  'bootGap.action.manual':
+    '若仍然如此，需要在该来源上处理。常见原因：该来源的 dsh 运行时与本次页面所需的前端插件不匹配（版本较旧或缺少插件）——在该来源上升级或对齐 dsh 运行时。',
   /** Local branch: runtime management is read-only on Windows, so the honest actions
    *  are restart / re-mount / diagnostics — never a runtime upgrade. */
-  'bootGap.action.manualLocal': '若仍然如此：先在 设置 → 连接 中重启本地 dsh，再重新挂载该来源；仍不恢复时，请在 设置 → 连接 中复制诊断信息反馈。本地实例的客户端插件图由应用自身注入，属于安装完整性问题。',
+  'bootGap.action.manualLocal':
+    '若仍然如此：先在 设置 → 连接 中重启本地 dsh，再重新挂载该来源；仍不恢复时，请在 设置 → 连接 中复制诊断信息反馈。本地实例的客户端插件图由应用自身注入，属于安装完整性问题。',
   /** Label of the raw producer diagnostic line shown under the gap copy. */
   'bootGap.detail': '诊断',
   /** Static first-frame skeleton hint (index.html; re-applied by main.tsx). */
@@ -180,31 +186,41 @@ export const en: Record<FrameKey, string> = {
   'boot.deferred': '{label} is not connected',
   'boot.deferredHint': 'This source is not connected yet. Connect it, then open the session again.',
   'boot.linkDown': '{label} link is unavailable',
-  'boot.linkDownHint': 'This source’s network link is temporarily down: new requests are fast-failed and it retries automatically once the link recovers.',
+  'boot.linkDownHint':
+    'This source’s network link is temporarily down: new requests are fast-failed and it retries automatically once the link recovers.',
   'boot.elapsed': 'Waiting {seconds}s',
   'boot.stuckHint': 'Still not ready: you can keep waiting, or leave this source for now.',
   'boot.sourceFailedHint': 'This source’s connection dropped: retry, or leave this source for now.',
-  'boot.retryQueued': 'This retry waits behind the previous attempt (up to about {seconds}s); it starts at once if that attempt has already ended.',
+  'boot.retryQueued':
+    'This retry waits behind the previous attempt (up to about {seconds}s); it starts at once if that attempt has already ended.',
   'boot.reloadHint': 'If the interface stays unresponsive, press ⌘R (Ctrl+R on Windows/Linux) to reload.',
   'action.connect': 'Connect',
   'bootGap.title': 'This source’s interface is limited',
-  'bootGap.body.graphUnavailable': 'This source did not serve its client plugin graph inside the boot window, so this mount loaded none of its frontend plugins; the surfaces that depend on them (the conversation body, for example) will not appear.',
-  'bootGap.body.localGraphNotInjected': 'This local instance did not inject its client plugin graph (the endpoint answered 404 or has no such method). The app-managed local dsh always injects that graph, so the installation/seed artifacts are incomplete or did not take effect; this mount loaded none of its frontend plugins, so the surfaces that depend on them (the conversation body, for example) will not appear.',
-  'bootGap.body.requiredServicesMissing': 'This source did not provide a frontend service this page needs, so the surfaces waiting on it (the conversation body, for example) never register.',
-  'bootGap.body.deferredRegistrationFailed': 'A frontend plugin family failed to register in this mount, so the surfaces and slots it provides are missing here.',
+  'bootGap.body.graphUnavailable':
+    'This source did not serve its client plugin graph inside the boot window, so this mount loaded none of its frontend plugins; the surfaces that depend on them (the conversation body, for example) will not appear.',
+  'bootGap.body.localGraphNotInjected':
+    'This local instance did not inject its client plugin graph (the endpoint answered 404 or has no such method). The app-managed local dsh always injects that graph, so the installation/seed artifacts are incomplete or did not take effect; this mount loaded none of its frontend plugins, so the surfaces that depend on them (the conversation body, for example) will not appear.',
+  'bootGap.body.requiredServicesMissing':
+    'This source did not provide a frontend service this page needs, so the surfaces waiting on it (the conversation body, for example) never register.',
+  'bootGap.body.deferredRegistrationFailed':
+    'A frontend plugin family failed to register in this mount, so the surfaces and slots it provides are missing here.',
   'bootGap.services': 'Missing services',
   'bootGap.injectedBy': 'Plugins waiting on them',
   'bootGap.failedPlugins': 'Plugins that did not register',
-  'bootGap.action.autoRetry': 'It will be re-mounted once automatically when the source becomes ready; if the gap survives that, it has to be handled on that source.',
-  'bootGap.action.manual': 'If the gap persists, it has to be handled on that source. Common cause: that source’s dsh runtime does not match the frontend plugins this page needs (older version, or plugins missing) — upgrade or align the dsh runtime there.',
-  'bootGap.action.manualLocal': 'If the gap persists: restart the local dsh in Settings → Connections, then re-mount this source; if it still does not recover, copy the diagnostics from Settings → Connections and report them. The local client plugin graph is injected by the app itself, so this is an installation-integrity problem.',
+  'bootGap.action.autoRetry':
+    'It will be re-mounted once automatically when the source becomes ready; if the gap survives that, it has to be handled on that source.',
+  'bootGap.action.manual':
+    'If the gap persists, it has to be handled on that source. Common cause: that source’s dsh runtime does not match the frontend plugins this page needs (older version, or plugins missing) — upgrade or align the dsh runtime there.',
+  'bootGap.action.manualLocal':
+    'If the gap persists: restart the local dsh in Settings → Connections, then re-mount this source; if it still does not recover, copy the diagnostics from Settings → Connections and report them. The local client plugin graph is injected by the app itself, so this is an installation-integrity problem.',
   'bootGap.detail': 'Diagnostic',
   'boot.starting': 'Starting…',
   'error.ui.title': 'Interface error',
   'error.unknown': 'Unknown error',
   'open.failed.sourceGone': 'Failed to open the session: source {source} is no longer registered',
   'open.failed.detail': 'Failed to open the session: {detail}',
-  'open.failed.sourceRebuilt': 'Source {source} was removed and rebuilt as a new generation; the stale notification was not opened',
+  'open.failed.sourceRebuilt':
+    'Source {source} was removed and rebuilt as a new generation; the stale notification was not opened',
   'fatal.boot.title': 'Instance failed to start',
   'fatal.entries.title': 'Failed to load plugins',
   'fatal.controlPlane.title': 'Cannot reach the control plane',
@@ -213,13 +229,15 @@ export const en: Record<FrameKey, string> = {
   'session.untitled': 'Untitled session',
   'sessionOpen.switching': 'Opening the selected conversation…',
   'sessionOpen.waiting': 'Still loading this conversation. You can keep waiting for the host.',
-  'sessionOpen.failed': 'Conversation content did not load. If the host is unresponsive, retries cannot recreate missing history either.',
+  'sessionOpen.failed':
+    'Conversation content did not load. If the host is unresponsive, retries cannot recreate missing history either.',
   'transcriptFind.label': 'Find in loaded conversation',
   'transcriptFind.previous': 'Previous matching entry',
   'transcriptFind.next': 'Next matching entry',
   'transcriptFind.close': 'Close Find',
   'transcriptFind.none': 'No matches in the loaded conversation',
-  'transcriptCopy.partial': 'The selection crosses text outside the rendered window. The clipboard is unchanged. Copy in smaller sections or use Copy Markdown in the session header menu.',
+  'transcriptCopy.partial':
+    'The selection crosses text outside the rendered window. The clipboard is unchanged. Copy in smaller sections or use Copy Markdown in the session header menu.',
   'notification.sessionComplete': 'Session complete',
   'notification.goalCompleted': 'Goal completed',
   'notification.goalBlocked': 'Goal blocked',
@@ -283,20 +301,20 @@ export function readDocumentLocale(): FrameLocale {
  */
 export function subscribeDocumentLocale(onChange: () => void): () => void {
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {}
-  const observer = new MutationObserver(() => { onChange() })
+  const observer = new MutationObserver(() => {
+    onChange()
+  })
   observer.observe(document.documentElement, {
     attributes: true,
     attributeFilter: [DOCUMENT_LANGUAGE_ATTRIBUTE],
   })
-  return () => { observer.disconnect() }
+  return () => {
+    observer.disconnect()
+  }
 }
 
 /** Render one dictionary entry, substituting `{name}` placeholders (unmatched stay verbatim). */
-export function frameText(
-  locale: FrameLocale,
-  key: FrameKey,
-  params?: Readonly<Record<string, string>>,
-): string {
+export function frameText(locale: FrameLocale, key: FrameKey, params?: Readonly<Record<string, string>>): string {
   const template = FRAME_DICTIONARIES[locale][key]
   if (params === undefined) return template
   return template.replace(/\{(\w+)\}/g, (match, name: string) => params[name] ?? match)

@@ -22,14 +22,17 @@ export class TransportRecoveryDemand {
 
   private readonly random: () => number
 
-  constructor(random: () => number) { this.random = random }
+  constructor(random: () => number) {
+    this.random = random
+  }
 
   clear(state: InstanceState | undefined): void {
     if (state) this.byState.delete(state)
   }
 
   advance(state: InstanceState, hint: RecoveryHint, focused: boolean, now = Date.now()): boolean {
-    if (state.phase === 'idle' || state.requiresUserAction || (state.phase === 'ready' && hint !== 'foreground')) return false
+    if (state.phase === 'idle' || state.requiresUserAction || (state.phase === 'ready' && hint !== 'foreground'))
+      return false
     const demand = this.byState.get(state) ?? {}
     this.byState.set(state, demand)
     const recent = (at: number | undefined, period: number) => at !== undefined && now >= at && now - at < period
@@ -62,13 +65,19 @@ export class TransportRecoveryDemand {
     const interactive = () => isFocused() && Date.now() < (demand?.interactiveUntil ?? 0)
     const followUp = isFocused() && demand?.retryAfterEpoch === state.tunnelEpoch
     if (demand) delete demand.retryAfterEpoch
-    const effective = followUp ? 0 : interactive() && delay > INTERACTIVE_RETRY_MAX_MS
-      ? jitteredBackoffMs(INTERACTIVE_RETRY_MAX_MS, this.random) : delay
+    const effective = followUp
+      ? 0
+      : interactive() && delay > INTERACTIVE_RETRY_MAX_MS
+        ? jitteredBackoffMs(INTERACTIVE_RETRY_MAX_MS, this.random)
+        : delay
     const schedule = (after: number, callback: () => void) => {
       state.reconnectTimer = setTimeout(callback, after)
       state.reconnectTimer.unref?.()
     }
-    const fire = () => { state.reconnectTimer = null; run() }
+    const fire = () => {
+      state.reconnectTimer = null
+      run()
+    }
     schedule(effective, () => {
       if (effective < delay && !(followUp ? isFocused() : interactive()) && deadline > Date.now()) {
         schedule(deadline - Date.now(), fire)

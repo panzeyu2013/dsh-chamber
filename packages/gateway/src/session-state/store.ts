@@ -7,22 +7,36 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
-  SESSION_STATE_PROTOCOL_VERSION, classifyTurnEnd, createJsonStore, ensurePrivateDirectoryNoFollow,
-  type JsonStore, type SessionStateCompletedAtSource, type SessionStateDelta,
-  type SessionStateGoalActivation, type SessionStateHostInfo,
-  type SessionStateMode, type SessionStateSnapshot,
+  SESSION_STATE_PROTOCOL_VERSION,
+  classifyTurnEnd,
+  createJsonStore,
+  ensurePrivateDirectoryNoFollow,
+  type JsonStore,
+  type SessionStateCompletedAtSource,
+  type SessionStateDelta,
+  type SessionStateGoalActivation,
+  type SessionStateHostInfo,
+  type SessionStateMode,
+  type SessionStateSnapshot,
 } from '@dsh-chamber/control-plane'
 import { isWatermark } from '@dsh-chamber/dsh-chamber-wire/json-guards'
 import type {
-  CompletionEdge, SessionStateStore, SessionStateStoreDeps, SessionStateStoreStatus,
+  CompletionEdge,
+  SessionStateStore,
+  SessionStateStoreDeps,
+  SessionStateStoreStatus,
 } from '../session-state-types.ts'
 import {
-  cloneGoalFact, createStoredRow, mergeGoalFact, persistedGoalFact, toWireRow,
-  type SessionStateDocument, type StoredHost, type StoredRow,
+  cloneGoalFact,
+  createStoredRow,
+  mergeGoalFact,
+  persistedGoalFact,
+  toWireRow,
+  type SessionStateDocument,
+  type StoredHost,
+  type StoredRow,
 } from './store-codec.ts'
-import {
-  SESSION_STATE_SCHEMA_VERSION, emptyDocument, persistedRow, validateDocument,
-} from './store-document.ts'
+import { SESSION_STATE_SCHEMA_VERSION, emptyDocument, persistedRow, validateDocument } from './store-document.ts'
 import { featuresForMode } from './features.ts'
 import { recomputeSubagentEvidence } from './subagent-evidence.ts'
 
@@ -43,7 +57,6 @@ export const PERSIST_DEBOUNCE_MS = 1_000
 
 const SESSION_STATE_DIR_MODE = 0o700
 const SESSION_STATE_FILE_MODE = 0o600
-
 
 /**
  * Create the session-state store. Loading is loud: a corrupt main falls back to
@@ -138,7 +151,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       logger: deps.logger,
       initial: emptyDocument(now(), epoch),
       fileMode: SESSION_STATE_FILE_MODE,
-      onLoadValidate: (raw) => {
+      onLoadValidate: raw => {
         const result = validateDocument(raw as Record<string, unknown>, { now, epoch })
         if (result.droppedSessions > 0) {
           warn('dropped ' + result.droppedSessions + ' unreadable session row(s) while loading; never silent')
@@ -149,9 +162,10 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     const loadedDoc = jsonStore.load() as unknown as SessionStateDocument
     const storeStatus = jsonStore.getStatus()
     integrity = storeStatus.recoveryState === null ? 'ok' : 'recovered'
-    recoveryDetail = storeStatus.recoveryState === null
-      ? null
-      : 'recovered session-state snapshot from ' + storeStatus.recoveryState.source
+    recoveryDetail =
+      storeStatus.recoveryState === null
+        ? null
+        : 'recovered session-state snapshot from ' + storeStatus.recoveryState.source
     if (integrity === 'recovered') warn(recoveryDetail + '; loading the last durable completion state')
     adoptDocument(loadedDoc)
     loaded = true
@@ -159,8 +173,11 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
     integrity = 'corrupt'
     recoveryDetail = error instanceof Error ? error.message : String(error)
     // Corrupt is never a fake-empty AND never an overwrite: serve cold, refuse persistence, stay loud.
-    warn('session-state snapshot is corrupt and will NOT be overwritten (' + recoveryDetail
-      + '); starting cold - unread may be lost, never fabricated')
+    warn(
+      'session-state snapshot is corrupt and will NOT be overwritten (' +
+        recoveryDetail +
+        '); starting cold - unread may be lost, never fabricated',
+    )
     doc = emptyDocument(now(), epoch)
     persistBlocked = true
     loaded = false
@@ -298,9 +315,7 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
   }
 
   function commitDelta(): void {
-    const sessions = [...deltaSessions.values()]
-      .filter(isDeliverable)
-      .map(toWireRow)
+    const sessions = [...deltaSessions.values()].filter(isDeliverable).map(toWireRow)
     if (sessions.length === 0 && deltaRemoved.size === 0 && !deltaHost && !deltaMode) {
       // 只有被过滤的行发生变化：游标不前进、payload 为空。
       deltaSessions.clear()
@@ -332,8 +347,17 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
   }
 
   let lineageInvalidWarned = false
-  const recomputeSubagentCounts = (): void => { // 实现见 ./subagent-evidence.ts
-    if (recomputeSubagentEvidence(rows, baselinesApplied, row => { deltaSessions.set(row.sessionId, rows.get(row.sessionId)!) }) && !lineageInvalidWarned) { lineageInvalidWarned = true; warn('subagent lineage unjudgeable (missing/self/cyclic parent edge); descendants fail closed') }
+  const recomputeSubagentCounts = (): void => {
+    // 实现见 ./subagent-evidence.ts
+    if (
+      recomputeSubagentEvidence(rows, baselinesApplied, row => {
+        deltaSessions.set(row.sessionId, rows.get(row.sessionId)!)
+      }) &&
+      !lineageInvalidWarned
+    ) {
+      lineageInvalidWarned = true
+      warn('subagent lineage unjudgeable (missing/self/cyclic parent edge); descendants fail closed')
+    }
   }
 
   function getOrCreate(sessionId: string, at: number): StoredRow {
@@ -537,8 +561,12 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       row.observedAt = at
       row.present = true
       if (running) {
-        const changed = row.running !== true || row.completedAt !== null || row.completedAtSource !== null
-          || row.lastTurnEnd !== null || row.pendingKind !== null
+        const changed =
+          row.running !== true ||
+          row.completedAt !== null ||
+          row.completedAtSource !== null ||
+          row.lastTurnEnd !== null ||
+          row.pendingKind !== null
         row.running = true
         row.lastRunningAt = at
         clearConclusion(row)
@@ -671,8 +699,12 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
       // projection, or a create that outran the baseline retains the edge until
       // a baseline/added brings the matching identity — never guessed onto the
       // previous goal's row (that produced complete+armed).
-      if (row === undefined || goal === undefined || goal === null
-        || (event.goalId !== null && event.goalId !== goal.goalId)) {
+      if (
+        row === undefined ||
+        goal === undefined ||
+        goal === null ||
+        (event.goalId !== null && event.goalId !== goal.goalId)
+      ) {
         retainPendingGoalActivation(sessionId, { goalId: event.goalId, activation: event.activation })
         return false
       }
@@ -753,10 +785,9 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
         : null
       // A missing turn/end proves only "stopped". Keep unread, but never
       // present it as a classified completion eligible for a notification.
-      const nextSource = completed ? input.unreadable ? 'reconstructed' : edge.source : null
-      const changed = row.completedAt !== nextCompletedAt
-        || row.completedAtSource !== nextSource
-        || row.lastTurnEnd !== input.turnEnd
+      const nextSource = completed ? (input.unreadable ? 'reconstructed' : edge.source) : null
+      const changed =
+        row.completedAt !== nextCompletedAt || row.completedAtSource !== nextSource || row.lastTurnEnd !== input.turnEnd
       row.completedAt = nextCompletedAt
       row.completedAtSource = nextSource
       row.lastTurnEnd = input.turnEnd
@@ -788,7 +819,9 @@ export function createSessionStateStore(deps: SessionStateStoreDeps): SessionSta
 
     subscribe(listener): () => void {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
 
     replayFrom(sinceCursor): SessionStateDelta[] | null {

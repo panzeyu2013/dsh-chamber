@@ -20,32 +20,47 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.
 import { createListenerSet, dismissVisibleRowCard } from '@dsh-chamber/dsh-chamber-client-core'
 import { useSourcePresentation } from '../app-hooks/use-source-presentation.ts'
 import {
-  bootInstanceShell, INSTANCE_TAIL_WAIT_CAP_MS, shellStateIdle,
-  readInstanceSessionStreamHealth, rebuildInstanceSessionStream,
-  type ChamberTransport, type ShellState,
+  bootInstanceShell,
+  INSTANCE_TAIL_WAIT_CAP_MS,
+  shellStateIdle,
+  readInstanceSessionStreamHealth,
+  rebuildInstanceSessionStream,
+  type ChamberTransport,
+  type ShellState,
   isSettledShellState,
 } from '../shell.ts'
 import { runViewTransition } from '../view-transition.ts'
 import { createFrameCoalescer } from '../frame-coalescer.ts'
 import type { WaitForSessionOpen } from '../session-open-pacer.ts'
 import {
-  deferredBootReason, isTerminalUnreadyPhase, shouldAnnounceRetryQueue,
+  deferredBootReason,
+  isTerminalUnreadyPhase,
+  shouldAnnounceRetryQueue,
   type BootDeferralReason,
 } from '../source-readiness.ts'
 import { decidePresentation, planVeilTimer, PRESENTATION_THRESHOLDS } from '@dsh-chamber/dsh-stream-state'
 import {
-  readSessionSurfacePhase, SESSION_PHASE_ATTRIBUTE,
+  readSessionSurfacePhase,
+  SESSION_PHASE_ATTRIBUTE,
   SURFACE_SAMPLE_MIN_INTERVAL_MS,
   type SessionSurfacePhase,
 } from '../session-surface.ts'
 import { frameText, type FrameLocale } from '../locales.ts'
 import { monotonicNow } from '../monotonic-now.ts'
 import {
-  advanceSessionOpenHealth, presentedSessionOpenRecoveryPhase,
-  type SessionOpenHealth, type SessionOpenRecoveryPhase,
+  advanceSessionOpenHealth,
+  presentedSessionOpenRecoveryPhase,
+  type SessionOpenHealth,
+  type SessionOpenRecoveryPhase,
 } from '../session-open-recovery.ts'
 import { createSessionDeliveryOwner } from '../session-delivery-state.ts'
-import { activeSymptomSinceMs, advanceContentStallStreak, openStallSymptomActive, upperTierStallEvidence, type ContentStallStreak } from '../session-content-stall.ts'
+import {
+  activeSymptomSinceMs,
+  advanceContentStallStreak,
+  openStallSymptomActive,
+  upperTierStallEvidence,
+  type ContentStallStreak,
+} from '../session-content-stall.ts'
 import { documentReloadBudgetStorage, shouldReloadDocument } from '../document-reload-budget.ts'
 import { readRendererStallStrikes } from '../renderer-stall-evidence.ts'
 import type { ViewStore } from '../host/view-store.ts'
@@ -84,7 +99,9 @@ function createInstanceViewStore(active: boolean, shell: ShellState): InstanceVi
       listeners.notify()
     },
     getActive: () => activeSnapshot,
-    setActive(next) { activeSnapshot = next },
+    setActive(next) {
+      activeSnapshot = next
+    },
   }
 }
 
@@ -105,7 +122,7 @@ interface InstanceViewProps {
   keepHiddenLayout?: boolean
   /** The displayed conversation belongs to the outgoing source. */
   holdOutgoingConversation?: boolean
-  sessionSwitchAction?: { signal: AbortSignal, reason: BootDeferralReason, run: () => void } | undefined
+  sessionSwitchAction?: { signal: AbortSignal; reason: BootDeferralReason; run: () => void } | undefined
   /** 服务器显示名（骨架屏文案）。 */
   label: string
   /** 框架文案语言：App 按文档语言解析后传入；本组件只渲染，不读文档语言。 */
@@ -161,16 +178,44 @@ interface InstanceViewProps {
 }
 
 export default function InstanceView({
-  instanceId, basePath, sourceFingerprint, transport, active, keepHiddenLayout, label, locale, onSettled, onStateChange,
-  retryToken, waitForServing, waitForSessionOpen, pageViewStore, holdVeil, openIntentId, onRebootInstance,
-  sourcePhase, bootDeferReason, failureOverlayVisible, switchTargets, onSwitchSource, onConnectSource, onRequestRetry,
-  currentSessionId, currentSessionKnownBlank,
+  instanceId,
+  basePath,
+  sourceFingerprint,
+  transport,
+  active,
+  keepHiddenLayout,
+  label,
+  locale,
+  onSettled,
+  onStateChange,
+  retryToken,
+  waitForServing,
+  waitForSessionOpen,
+  pageViewStore,
+  holdVeil,
+  openIntentId,
+  onRebootInstance,
+  sourcePhase,
+  bootDeferReason,
+  failureOverlayVisible,
+  switchTargets,
+  onSwitchSource,
+  onConnectSource,
+  onRequestRetry,
+  currentSessionId,
+  currentSessionKnownBlank,
   holdOutgoingConversation,
-  sessionSwitchAction, showConversation,
+  sessionSwitchAction,
+  showConversation,
 }: InstanceViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const sourcePresentation = useSourcePresentation({
-    shown: showConversation, sourceId: instanceId, sourceFingerprint, retryToken, viewStore: pageViewStore, container: containerRef,
+    shown: showConversation,
+    sourceId: instanceId,
+    sourceFingerprint,
+    retryToken,
+    viewStore: pageViewStore,
+    container: containerRef,
   })
   /** App 算好的推迟事实（undefined = 不推迟）：本组件只消费它，不再从 sourcePhase 反推。 */
   const bootDeferred = bootDeferReason !== undefined
@@ -182,13 +227,17 @@ export default function InstanceView({
   const aliveRef = useRef(true)
   useEffect(() => {
     aliveRef.current = true
-    return () => { aliveRef.current = false }
+    return () => {
+      aliveRef.current = false
+    }
   }, [])
   const [viewStore] = useState(() => createInstanceViewStore(active, shellStateIdle(instanceId, basePath)))
   const shell = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot, viewStore.getSnapshot)
   // settle 到达时读最新可见性（active = App 的 paintedView，不能吃闭包旧值）：prop 是唯一
   // 权威，layout effect 发布每个**已提交**的值——异步回调读 getSnapshot()，不做渲染期 ref 镜像。
-  useLayoutEffect(() => { viewStore.setActive(active) }, [active, viewStore])
+  useLayoutEffect(() => {
+    viewStore.setActive(active)
+  }, [active, viewStore])
   /** 本次尝试开始时刻；null 仅在尚未发起这次尝试（含 bootDeferred）时。 */
   const bootStartedAtRef = useRef<number | null>(null)
   /** 已等待毫秒（仅未 settle 时按秒推进）。 */
@@ -246,10 +295,11 @@ export default function InstanceView({
     if (previous !== undefined && previous !== currentSessionId) deliveryOwnerRef.current.forget(previous)
   }, [currentSessionId])
 
+  const settled = isSettledShellState(shell)
   // This seat belongs to the page frame, outside the vendor conversation
   // header. A header that never renders cannot hide the recovery controls.
   useEffect(() => {
-    if (!active || !isSettledShellState(shell) || currentSessionId === undefined) {
+    if (!active || !settled || currentSessionId === undefined) {
       // One lifetime policy for every transient: evidence collected while this view
       // was not the sampled seat is not usable after resume. Clearing only the open
       // clock let a pre-gap content streak fire the ladder the moment it was painted.
@@ -282,9 +332,7 @@ export default function InstanceView({
       // The phase is derived HERE, from the same inputs the render used to
       // recompute it from: storing it (and not the fresh per-second object) keeps
       // every sample inside a threshold window render-free.
-      const nextPhase = presentedSessionOpenRecoveryPhase(
-        health, currentSessionId, currentSessionKnownBlank === true,
-      )
+      const nextPhase = presentedSessionOpenRecoveryPhase(health, currentSessionId, currentSessionKnownBlank === true)
       setSessionOpenPhase(previous => {
         if (nextPhase === 'quiet') return null
         if (previous?.sessionId === currentSessionId && previous.phase === nextPhase) return previous
@@ -304,29 +352,38 @@ export default function InstanceView({
       const strikes = readRendererStallStrikes(strikeNow)
       const strikeAge = strikes.observedAt === undefined ? undefined : strikeNow - strikes.observedAt
       scheduleStallRef.current = advanceContentStallStreak(
-        scheduleStallRef.current, currentSessionId,
-        strikes.scheduleStrikes > 0 && strikeAge !== undefined ? strikeAge : undefined, at)
+        scheduleStallRef.current,
+        currentSessionId,
+        strikes.scheduleStrikes > 0 && strikeAge !== undefined ? strikeAge : undefined,
+        at,
+      )
       inputBlockStallRef.current = advanceContentStallStreak(
-        inputBlockStallRef.current, currentSessionId,
-        strikes.inputBlockStrikes > 0 && strikeAge !== undefined ? strikeAge : undefined, at)
-      const scheduleStallStart = scheduleStallRef.current?.sessionId === currentSessionId
-        ? scheduleStallRef.current.start : undefined
-      const inputBlockStart = inputBlockStallRef.current?.sessionId === currentSessionId
-        ? inputBlockStallRef.current.start : undefined
+        inputBlockStallRef.current,
+        currentSessionId,
+        strikes.inputBlockStrikes > 0 && strikeAge !== undefined ? strikeAge : undefined,
+        at,
+      )
+      const scheduleStallStart =
+        scheduleStallRef.current?.sessionId === currentSessionId ? scheduleStallRef.current.start : undefined
+      const inputBlockStart =
+        inputBlockStallRef.current?.sessionId === currentSessionId ? inputBlockStallRef.current.start : undefined
       // Only symptoms that are ACTIVE this tick contribute their streak. While the
       // session is open the open-health streak is not a symptom at all (it has no
       // age by construction), so a content stall must carry its own start.
-      const openEvidence = observed === null ? undefined : {
-        state: observed.openState,
-        openInFlight: observed.openInFlight,
-        resyncInFlight: observed.resyncInFlight,
-        resyncAvailable: observed.resyncAvailable,
-        // The header heals an error through the concrete per-session resync;
-        // when that route is unusable (target not on the presented main view, or
-        // no reachable face), the page's own resync is the automatic lever the
-        // delivery owner may dispatch.
-        healRoute: observed.healRoute,
-      }
+      const openEvidence =
+        observed === null
+          ? undefined
+          : {
+              state: observed.openState,
+              openInFlight: observed.openInFlight,
+              resyncInFlight: observed.resyncInFlight,
+              resyncAvailable: observed.resyncAvailable,
+              // The header heals an error through the concrete per-session resync;
+              // when that route is unusable (target not on the presented main view, or
+              // no reachable face), the page's own resync is the automatic lever the
+              // delivery owner may dispatch.
+              healRoute: observed.healRoute,
+            }
       // A parked `loading` face IS an automatic-recovery symptom now: the shared
       // classifier proves it with `openInFlight === false`, so the face reaches
       // the ladder unchanged and a resync may re-issue a parked open. An open in
@@ -356,21 +413,30 @@ export default function InstanceView({
         streakStart: symptomSinceMs,
         resyncDispatchedFor: resyncDispatchedForRef.current,
       })
-      const decision = deliveryOwnerRef.current.observe({
-        sessionId: currentSessionId,
-        chamberRun: { sourceFingerprint, generation: retryToken ?? 0, sessionId: currentSessionId, episode: tracked.episode },
-        evidence: {
-          symptomSinceMs,
-          ...(scheduleStallStart === undefined ? {} : { scheduleStalled: true }),
-          ...(inputBlockStart === undefined ? {} : { inputBlocked: true }),
-          ...(stuckEvidence ? { stuckEvidence: true } : {}),
-          ...(openEvidence === undefined ? {} : { open: openEvidence }),
+      const decision = deliveryOwnerRef.current.observe(
+        {
+          sessionId: currentSessionId,
+          chamberRun: {
+            sourceFingerprint,
+            generation: retryToken ?? 0,
+            sessionId: currentSessionId,
+            episode: tracked.episode,
+          },
+          evidence: {
+            symptomSinceMs,
+            ...(scheduleStallStart === undefined ? {} : { scheduleStalled: true }),
+            ...(inputBlockStart === undefined ? {} : { inputBlocked: true }),
+            ...(stuckEvidence ? { stuckEvidence: true } : {}),
+            ...(openEvidence === undefined ? {} : { open: openEvidence }),
+          },
+          // An in-flight open OR a disposing rebuild blocks every automatic tier:
+          // the parked-loading proof is `openInFlight === false`, so nothing
+          // automatic may cross a pending open or a second rebuild over one.
+          escalationBlocked: observed?.resyncInFlight === true || observed?.openInFlight === true,
         },
-        // An in-flight open OR a disposing rebuild blocks every automatic tier:
-        // the parked-loading proof is `openInFlight === false`, so nothing
-        // automatic may cross a pending open or a second rebuild over one.
-        escalationBlocked: observed?.resyncInFlight === true || observed?.openInFlight === true,
-      }, at, { commit: false })
+        at,
+        { commit: false },
+      )
       setHostStallSessions(previous => {
         const present = previous.has(currentSessionId)
         if (decision.hostStall) {
@@ -409,7 +475,16 @@ export default function InstanceView({
       onVisible: sample,
       onHidden: reanchorAfterHiddenGap,
     })
-  }, [active, shell.booted, shell.error, currentSessionId, currentSessionKnownBlank, instanceId])
+  }, [
+    active,
+    settled,
+    currentSessionId,
+    currentSessionKnownBlank,
+    instanceId,
+    sourceFingerprint,
+    retryToken,
+    onRebootInstance,
+  ])
 
   useEffect(() => {
     // 来源未连接时绝不启动 shell（一次注定吃满 503 预算的 boot 不该发生）。
@@ -433,7 +508,7 @@ export default function InstanceView({
       // onState 是本视图的 React setter，只发它 App 的 shellStates 镜像收不到，
       // 而横幅/侧栏投射/自愈都读它。只由过栅栏的结算后路径调用。
       onRepublish: onStateChange === undefined ? undefined : (id, next) => onStateChange(id, next),
-    }).then((next) => {
+    }).then(next => {
       // 卸载后到达或被更新尝试取代的迟到 settle 一律丢弃（避免污染重加视图判定）。
       if (!aliveRef.current || bootToken !== bootTokenRef.current) return
       // 屏上视图用 View Transition 落位，后台 boot 即时落位；键 'settle' 与切换流隔离
@@ -445,7 +520,21 @@ export default function InstanceView({
       // 失败呈现由 App 统一负责（覆盖层）：每次 settle 上报最终状态。
       onStateChange?.(instanceId, next)
     })
-  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, waitForSessionOpen, pageViewStore, bootDeferred, sourcePresentation])
+  }, [
+    instanceId,
+    basePath,
+    sourceFingerprint,
+    transport,
+    shell,
+    viewStore,
+    onSettled,
+    onStateChange,
+    waitForServing,
+    waitForSessionOpen,
+    pageViewStore,
+    bootDeferred,
+    sourcePresentation,
+  ])
 
   // 重试令牌：递增 → 复位 boot 状态 → boot effect 观察 shell 变化重新启动。
   const lastRetryTokenRef = useRef(retryToken)
@@ -464,15 +553,14 @@ export default function InstanceView({
 
   // 已等待时长：只在未 settle 且 boot 已发起时走秒（用户才能判断慢还是死）。
   useEffect(() => {
-    if (isSettledShellState(shell) || bootDeferred === true) return
+    if (settled || bootDeferred === true) return
     const updateElapsed = (): void => {
       const startedAt = bootStartedAtRef.current
       if (startedAt !== null) setWaitedMs(Date.now() - startedAt)
     }
     return startForegroundInterval(updateElapsed, 1_000, { onVisible: updateElapsed })
-  }, [shell.booted, shell.error, bootDeferred, retryToken])
+  }, [settled, bootDeferred, retryToken])
 
-  const settled = isSettledShellState(shell)
   // 遮罩 = boot 期（未 settle）**或** App 判定的打开意图揭示门。会话面绘制信号以壳
   // 自己的 DOM 事实为准（`session-surface.ts`）：会话根画到 `active` 即揭幕；
   // hero/settling 保持；absent（降级形态）以 2s 兜底、hero/settling 只留 70s 外层保险。
@@ -556,23 +644,22 @@ export default function InstanceView({
   // per-render clock read while surfaceFallbackTick is this effect's own output, so
   // arming 0 ms would re-enter this effect forever (contract + measurement live on
   // planVeilTimer).
+  const delay = planVeilTimer(presentation, frameNowMs)
   useEffect(() => {
-    const delay = planVeilTimer(presentation, frameNowMs)
     if (delay === null) return
-    const handle = setTimeout(
-      () => setSurfaceFallbackTick(tick => tick + 1),
-      delay,
-    )
-    return () => { clearTimeout(handle) }
-  }, [presentation.veil, presentation.releaseAtMonoMs, frameNowMs, surfaceFallbackTick])
+    const handle = setTimeout(() => setSurfaceFallbackTick(tick => tick + 1), delay)
+    return () => {
+      clearTimeout(handle)
+    }
+  }, [delay, presentation.releaseAtMonoMs, surfaceFallbackTick])
   const veilActions = presentation.actions
   // The veil is the frame's answer, verbatim: shellHeld covers the TENANT while the
   // veil is HELD, while the boot face stays until the shell settles even when actionable.
   const veilHeld = presentation.veil === 'held'
   const veilVisible = veilHeld || (!settled && presentation.veil === 'actionable')
   // 只有前一次尝试尚未 settle 时重试才排队；推迟态没有 boot 在跑，不播报。
-  const retryQueued = presentation.mode !== 'deferred'
-    && shouldAnnounceRetryQueue(queuedBehindPredecessorRef.current, settled)
+  const retryQueued =
+    presentation.mode !== 'deferred' && shouldAnnounceRetryQueue(queuedBehindPredecessorRef.current, settled)
   const waitedSeconds = String(Math.round(waitedMs / 1000))
   const retryQueueSeconds = String(Math.round(INSTANCE_TAIL_WAIT_CAP_MS / 1000))
   // hostStallSessions is the delivery ladder's exhaustion fact. The ladder can run
@@ -580,9 +667,8 @@ export default function InstanceView({
   // responsiveness, not content): the generic failed copy is the correct one, and
   // with no content producer there is no content-copy case at all.
   const sampledOpenPhase = sessionOpenPhase?.sessionId === currentSessionId ? sessionOpenPhase?.phase : undefined
-  const openRecovery: SessionOpenRecoveryPhase = currentSessionId !== undefined && hostStallSessions.has(currentSessionId)
-    ? 'failed'
-    : sampledOpenPhase ?? 'quiet'
+  const openRecovery: SessionOpenRecoveryPhase =
+    currentSessionId !== undefined && hostStallSessions.has(currentSessionId) ? 'failed' : (sampledOpenPhase ?? 'quiet')
   const sourceFailed = isTerminalUnreadyPhase(sourcePhase)
   // 推迟的两种来路（source-readiness.ts 纯判定）：手动断开 → 「连接」；ready+链路 down → 「重试」。
   const deferredReason = deferredBootReason(bootDeferred, bootDeferReason)
@@ -617,22 +703,35 @@ export default function InstanceView({
   }, [active, instanceId])
 
   const { selection, waiting: waitingForSelection } = useSessionSelectionPresentation({
-    containerRef, instanceId, sourceFingerprint, retryToken,
+    containerRef,
+    instanceId,
+    sourceFingerprint,
+    retryToken,
     visible: active && !veilVisible && failureOverlayVisible !== true,
     holdOutgoingConversation: holdOutgoingConversation === true,
     failedSessionId: openRecovery === 'failed' ? currentSessionId : undefined,
   })
   useEffect(() => {
     const root = containerRef.current
-    if (active && !veilVisible && shell.booted && root !== null
-      && CSS.supports('animation-timeline', 'scroll(self inline)')) return observeDockkitTabOverflow(root)
+    if (
+      active &&
+      !veilVisible &&
+      shell.booted &&
+      root !== null &&
+      CSS.supports('animation-timeline', 'scroll(self inline)')
+    )
+      return observeDockkitTabOverflow(root)
   }, [active, veilVisible, shell.booted, retryToken])
-  const switchAction = selection !== undefined && selection.signal === sessionSwitchAction?.signal
-    ? sessionSwitchAction : undefined
-  const showOpenRecovery = selection === undefined || (selection.sourceId === instanceId && selection.sessionId === currentSessionId)
+  const switchAction =
+    selection !== undefined && selection.signal === sessionSwitchAction?.signal ? sessionSwitchAction : undefined
+  const showOpenRecovery =
+    selection === undefined || (selection.sourceId === instanceId && selection.sessionId === currentSessionId)
   return (
-    <div className={shellHeld ? `${viewClass} instance-veil-held` : viewClass} data-instance={instanceId}
-      data-keep-hidden-layout={!active && shell.booted && keepHiddenLayout === true ? '' : undefined}>
+    <div
+      className={shellHeld ? `${viewClass} instance-veil-held` : viewClass}
+      data-instance={instanceId}
+      data-keep-hidden-layout={!active && shell.booted && keepHiddenLayout === true ? '' : undefined}
+    >
       {/* 每次重试换一个容器元素：挂死尝试的 AppWebEntry 仍持有旧容器，复用会让新 boot
           页追加进已有 root（"一容器一 root"不变量）；旧容器随 key 变更被摘除。 */}
       <div key={retryToken ?? 0} ref={containerRef} className="instance-shell" inert={!interactive} />
@@ -640,19 +739,33 @@ export default function InstanceView({
         <div className="instance-session-open-recovery" data-chamber-session-reveal-waiting="">
           <span role="status">{frameText(locale, 'sessionOpen.switching')}</span>
           {switchAction !== undefined && (
-            <Button variant="outline" onClick={() => { if (!switchAction.signal.aborted) switchAction.run() }}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (!switchAction.signal.aborted) switchAction.run()
+              }}
+            >
               {frameText(locale, switchAction.reason === 'manual-disconnect' ? 'action.connect' : 'action.retry')}
             </Button>
           )}
         </div>
       )}
-      {active && settled && !holdOutgoingConversation && !veilVisible && failureOverlayVisible !== true
-        && !waitingForSelection && showOpenRecovery && openRecovery !== 'quiet' && (
-        <div className="instance-session-open-recovery" data-chamber-session-open-recovery={openRecovery}
-          role={openRecovery === 'failed' ? 'alert' : 'status'}>
-          <span>{frameText(locale, openRecovery === 'failed' ? 'sessionOpen.failed' : 'sessionOpen.waiting')}</span>
-        </div>
-      )}
+      {active &&
+        settled &&
+        !holdOutgoingConversation &&
+        !veilVisible &&
+        failureOverlayVisible !== true &&
+        !waitingForSelection &&
+        showOpenRecovery &&
+        openRecovery !== 'quiet' && (
+          <div
+            className="instance-session-open-recovery"
+            data-chamber-session-open-recovery={openRecovery}
+            role={openRecovery === 'failed' ? 'alert' : 'status'}
+          >
+            <span>{frameText(locale, openRecovery === 'failed' ? 'sessionOpen.failed' : 'sessionOpen.waiting')}</span>
+          </div>
+        )}
       {/* a11y：动作出现后遮罩不是"纯忙"区域——aria-busy 会把区域的更新播报压后，
           正好盖住我们要用户看见的重试/连接/切换；排队文案在反馈窗之外，同样必须
           立刻播报（本节选位置必须是 JSX children，不能塞进条件表达式的表达式位置）。 */}
@@ -707,9 +820,7 @@ export default function InstanceView({
             )}
             {veilActions && presentation.mode === 'loading-stuck' && (
               <div className="instance-loading-note">
-                {sourceFailed
-                  ? frameText(locale, 'boot.sourceFailedHint')
-                  : frameText(locale, 'boot.stuckHint')}
+                {sourceFailed ? frameText(locale, 'boot.sourceFailedHint') : frameText(locale, 'boot.stuckHint')}
               </div>
             )}
             {veilActions && switchTargets !== undefined && switchTargets.length > 0 && (
@@ -722,9 +833,7 @@ export default function InstanceView({
                 ))}
               </div>
             )}
-            {veilActions && (
-              <div className="instance-loading-reload">{frameText(locale, 'boot.reloadHint')}</div>
-            )}
+            {veilActions && <div className="instance-loading-reload">{frameText(locale, 'boot.reloadHint')}</div>}
           </div>
         </div>
       )}

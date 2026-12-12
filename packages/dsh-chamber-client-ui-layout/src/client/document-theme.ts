@@ -27,28 +27,39 @@ interface ProjectedTheme {
 function isProjectedTheme(snapshot: unknown): snapshot is ProjectedTheme {
   if (typeof snapshot !== 'object' || snapshot === null) return false
   const { preference, active, fontSizes, fontFamilies } = snapshot as Partial<ProjectedTheme>
-  return typeof preference === 'string'
-    && (active?.colorScheme === 'light' || active?.colorScheme === 'dark')
-    && typeof active.tokens === 'object' && active.tokens !== null
-    && typeof fontSizes === 'object' && fontSizes !== null
-    && typeof fontFamilies === 'object' && fontFamilies !== null
+  return (
+    typeof preference === 'string' &&
+    (active?.colorScheme === 'light' || active?.colorScheme === 'dark') &&
+    typeof active.tokens === 'object' &&
+    active.tokens !== null &&
+    typeof fontSizes === 'object' &&
+    fontSizes !== null &&
+    typeof fontFamilies === 'object' &&
+    fontFamilies !== null
+  )
 }
 
 function sameProperties(left: ThemeProperties, right: ThemeProperties): boolean {
   if (left === right) return true
   const keys = Object.keys(left)
-  return keys.length === Object.keys(right).length
-    && keys.every(key => Object.hasOwn(right, key) && left[key] === right[key])
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every(key => Object.hasOwn(right, key) && left[key] === right[key])
+  )
 }
 
 /** Compare only the fields ThemePresenter applies to the document. */
 export function sameDocumentTheme(left: DocumentThemeSnapshot, right: DocumentThemeSnapshot): boolean {
-  return left === right || (isProjectedTheme(left) && isProjectedTheme(right)
-    && left.active.colorScheme === right.active.colorScheme
-    && (left.preference === 'system') === (right.preference === 'system')
-    && sameProperties(left.active.tokens, right.active.tokens)
-    && sameProperties(left.fontSizes, right.fontSizes)
-    && sameProperties(left.fontFamilies, right.fontFamilies))
+  return (
+    left === right ||
+    (isProjectedTheme(left) &&
+      isProjectedTheme(right) &&
+      left.active.colorScheme === right.active.colorScheme &&
+      (left.preference === 'system') === (right.preference === 'system') &&
+      sameProperties(left.active.tokens, right.active.tokens) &&
+      sameProperties(left.fontSizes, right.fontSizes) &&
+      sameProperties(left.fontFamilies, right.fontFamilies))
+  )
 }
 
 /** Page-wide facts the projector reads; the production wiring is chamberBridge. */

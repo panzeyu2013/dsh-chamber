@@ -108,22 +108,37 @@ function validateMaterializedConfig(config: GatewayConfig): void {
   }
   const hasPassword = typeof config.auth.password === 'string' && config.auth.password !== ''
   const hasToken = typeof config.auth.token === 'string' && config.auth.token !== ''
-  const actualKind = hasPassword && hasToken ? 'password+token'
-    : hasPassword ? 'password' : hasToken ? 'token' : 'none'
+  const actualKind = hasPassword && hasToken ? 'password+token' : hasPassword ? 'password' : hasToken ? 'token' : 'none'
   if (config.auth.kind !== actualKind) {
     throw new GatewayConfigError(`materialized auth kind ${config.auth.kind} does not match its credentials`)
   }
-  if (hasPassword && (config.auth.password!.length < MIN_GATEWAY_PASSWORD_CHARS
-    || config.auth.password!.length > MAX_GATEWAY_PASSWORD_CHARS)) {
-    throw new GatewayConfigError(`materialized password must be ${MIN_GATEWAY_PASSWORD_CHARS}-${MAX_GATEWAY_PASSWORD_CHARS} characters`)
+  if (
+    hasPassword &&
+    (config.auth.password!.length < MIN_GATEWAY_PASSWORD_CHARS ||
+      config.auth.password!.length > MAX_GATEWAY_PASSWORD_CHARS)
+  ) {
+    throw new GatewayConfigError(
+      `materialized password must be ${MIN_GATEWAY_PASSWORD_CHARS}-${MAX_GATEWAY_PASSWORD_CHARS} characters`,
+    )
   }
-  if (hasToken && (config.auth.token!.length < MIN_GATEWAY_TOKEN_CHARS
-    || config.auth.token!.length > MAX_GATEWAY_TOKEN_CHARS || !/^[\x20-\x7e]+$/.test(config.auth.token!))) {
-    throw new GatewayConfigError(`materialized token must be ${MIN_GATEWAY_TOKEN_CHARS}-${MAX_GATEWAY_TOKEN_CHARS} visible ASCII characters`)
+  if (
+    hasToken &&
+    (config.auth.token!.length < MIN_GATEWAY_TOKEN_CHARS ||
+      config.auth.token!.length > MAX_GATEWAY_TOKEN_CHARS ||
+      !/^[\x20-\x7e]+$/.test(config.auth.token!))
+  ) {
+    throw new GatewayConfigError(
+      `materialized token must be ${MIN_GATEWAY_TOKEN_CHARS}-${MAX_GATEWAY_TOKEN_CHARS} visible ASCII characters`,
+    )
   }
-  if ((config.plane.host !== '127.0.0.1' || config.publicOrigin !== undefined || config.trustedProxies.length > 0)
-    && actualKind === 'none' && config.allowAnonymousExternal !== true) {
-    throw new GatewayConfigError('refusing externally reachable gateway configuration without authentication (or --no-auth to override)')
+  if (
+    (config.plane.host !== '127.0.0.1' || config.publicOrigin !== undefined || config.trustedProxies.length > 0) &&
+    actualKind === 'none' &&
+    config.allowAnonymousExternal !== true
+  ) {
+    throw new GatewayConfigError(
+      'refusing externally reachable gateway configuration without authentication (or --no-auth to override)',
+    )
   }
   if (config.tls !== undefined) {
     throw new GatewayConfigError('materialized TLS config is not implemented; terminate TLS at a trusted reverse proxy')
@@ -151,7 +166,9 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
   // Getter-backed lazy manager reference for the plane's spawn checkpoint:
   // localConnectionDeps is captured BEFORE the manager exists; `current` reads it live.
   const runtimeManagerRef: { current: GatewayRuntimeManager | null } = {
-    get current() { return runtimeManager },
+    get current() {
+      return runtimeManager
+    },
   }
   let createdPlane!: PlaneHandle
   let chamberSurface!: ChamberSurface
@@ -182,16 +199,18 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
     // Loud warning for the explicit anonymous-external override. The verdict uses
     // the EFFECTIVE kind AFTER seeding: a persisted runtime credential makes the
     // deployment authenticated even though config.auth.kind is 'none'.
-    if (options.config.allowAnonymousExternal === true
-      && (options.config.plane.host !== '127.0.0.1'
-        || options.config.publicOrigin !== undefined
-        || options.config.trustedProxies.length > 0)) {
+    if (
+      options.config.allowAnonymousExternal === true &&
+      (options.config.plane.host !== '127.0.0.1' ||
+        options.config.publicOrigin !== undefined ||
+        options.config.trustedProxies.length > 0)
+    ) {
       if (auth.kind === 'none') {
         logger.warn(
-          'SECURITY WARNING: gateway is externally reachable with NO authentication '
-          + '(--no-auth). Any host that can reach this port has full, '
-          + 'unauthenticated access to the managed dsh instance and its /chamber/ '
-          + 'management surface. This overrides design 17 S1 — use only on trusted networks.',
+          'SECURITY WARNING: gateway is externally reachable with NO authentication ' +
+            '(--no-auth). Any host that can reach this port has full, ' +
+            'unauthenticated access to the managed dsh instance and its /chamber/ ' +
+            'management surface. This overrides design 17 S1 — use only on trusted networks.',
         )
       } else if (options.config.auth.kind === 'none') {
         logger.log('gateway: authentication is enabled by a runtime-managed credential (source: runtime)')
@@ -203,14 +222,11 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
     // Managed-profile plugin read projection: readManifest over
     // <stateDir>/dsh-home/profiles/web/package.json (bounded no-follow read;
     // file: values masked), judged with the SAME runtime facts as the write face.
-    const installed = createChamberInstalled(
-      options.config.plane.stateDir,
-      () => {
-        if (runtimeManager === null) return null
-        const workspace = runtimeManager.resolveWorkspace()
-        return { path: workspace.path, version: workspace.version }
-      },
-    )
+    const installed = createChamberInstalled(options.config.plane.stateDir, () => {
+      if (runtimeManager === null) return null
+      const workspace = runtimeManager.resolveWorkspace()
+      return { path: workspace.path, version: workspace.version }
+    })
     // The read-only session-state watcher: lazy getters like the proxy/chamber
     // surface, started only on the ready/degraded host edge and gated by the same
     // exposure quarantine (never a quarantined candidate tree). The waterfall
@@ -404,7 +420,9 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
         const recovery = startup.blockedReason === null ? null : startupBlockRecovery(startup.blockedReason)
         if (recovery !== null) {
           const { resume, fix } = recovery
-          logger.error(`gateway runtime startup blocked: ${startup.blockedReason}; managed dsh left stopped${resume === null ? fix : ` — resume via POST /chamber/runtime/${resume}`}`)
+          logger.error(
+            `gateway runtime startup blocked: ${startup.blockedReason}; managed dsh left stopped${resume === null ? fix : ` — resume via POST /chamber/runtime/${resume}`}`,
+          )
           // Production startupTransaction already stops a probe-left process;
           // repeat it so a custom manager cannot expose a blocked-but-ready verdict.
           await createdPlane.stopLocal()
@@ -418,13 +436,16 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
         // without the probe gate: keep the gateway up and resume via
         // recover-metadata. The preflight is fail-closed — ONLY `false` reaches
         // startLocal(), `'unknown'` counting as true.
-        const recoveryPreflight = (runtimeManager as { metadataRecoveryPending?: () => boolean | 'unknown' }).metadataRecoveryPending
+        const recoveryPreflight = (runtimeManager as { metadataRecoveryPending?: () => boolean | 'unknown' })
+          .metadataRecoveryPending
         if (startup.blockedReason === null && typeof recoveryPreflight === 'function') {
           const metadataRecovery = recoveryPreflight.call(runtimeManager)
           if (metadataRecovery !== false) {
-            logger.error(metadataRecovery === 'unknown'
-              ? 'gateway runtime metadata is unreadable (the recovery preflight could not read the state directory); managed dsh left stopped — fix the runtime state directory and restart the gateway'
-              : 'gateway runtime metadata recovery is pending (mid-recovery record or corrupt marker); managed dsh left stopped — resume via POST /chamber/runtime/recover-metadata')
+            logger.error(
+              metadataRecovery === 'unknown'
+                ? 'gateway runtime metadata is unreadable (the recovery preflight could not read the state directory); managed dsh left stopped — fix the runtime state directory and restart the gateway'
+                : 'gateway runtime metadata recovery is pending (mid-recovery record or corrupt marker); managed dsh left stopped — resume via POST /chamber/runtime/recover-metadata',
+            )
             await createdPlane.stopLocal()
             assertStartEpoch(epoch)
             unsubscribeLocalState = createdPlane.onLocalStateChange(snapshot => syncFeatures(snapshot.status))
@@ -467,7 +488,9 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
           dispatchQuiescenceError = drainError
           logger.warn(`gateway credential mutation drain failed; state-root lease retained: ${String(drainError)}`)
         }
-        await createdPlane.stop().catch(stopError => logger.warn(`gateway startup rollback failed: ${String(stopError)}`))
+        await createdPlane
+          .stop()
+          .catch(stopError => logger.warn(`gateway startup rollback failed: ${String(stopError)}`))
         // Release the state-root lease on the rollback path so a retry (or another
         // process) can take over the root. A failed runtime disposal retains it: letting
         // another gateway in would turn a cleanup failure into concurrent mutation.
@@ -529,11 +552,12 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
     })()
 
     // With no manager there is no runtime abort controller: ask the plane to interrupt a pending listen now; the final stop below stays authoritative.
-    const listenInterruption = managerAtStop === null
-      ? createdPlane.stop().catch(error => {
-          logger.warn(`gateway plane start interruption failed: ${String(error)}`)
-        })
-      : Promise.resolve()
+    const listenInterruption =
+      managerAtStop === null
+        ? createdPlane.stop().catch(error => {
+            logger.warn(`gateway plane start interruption failed: ${String(error)}`)
+          })
+        : Promise.resolve()
 
     const operation = (async () => {
       await pendingStart?.catch(() => {})
@@ -576,8 +600,9 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
           leaseReleaseError = error
         }
       }
-      const writerErrors = [runtimeDisposalError, dispatchQuiescenceError, leaseReleaseError]
-        .filter((error): error is {} => error !== null)
+      const writerErrors = [runtimeDisposalError, dispatchQuiescenceError, leaseReleaseError].filter(
+        (error): error is {} => error !== null,
+      )
       if (writerErrors.length > 0 && planeStopError !== null) {
         throw new AggregateError(
           [...writerErrors, planeStopError],
@@ -586,7 +611,10 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
       }
       if (writerErrors.length === 1) throw writerErrors[0]
       if (writerErrors.length > 1) {
-        throw new AggregateError(writerErrors, 'gateway state writers could not be proven quiescent; ownership retained')
+        throw new AggregateError(
+          writerErrors,
+          'gateway state writers could not be proven quiescent; ownership retained',
+        )
       }
       if (planeStopError !== null) throw planeStopError
     })()
@@ -600,11 +628,21 @@ export function createGateway(options: GatewayOptions): GatewayHandle {
   return {
     start,
     stop,
-    get port() { return createdPlane.port },
-    get connectionState() { return createdPlane.connectionState },
-    get localProcessAlive() { return createdPlane.localProcessAlive },
-    get instanceId() { return createdPlane.instanceId },
-    get authKind() { return auth.kind },
+    get port() {
+      return createdPlane.port
+    },
+    get connectionState() {
+      return createdPlane.connectionState
+    },
+    get localProcessAlive() {
+      return createdPlane.localProcessAlive
+    },
+    get instanceId() {
+      return createdPlane.instanceId
+    },
+    get authKind() {
+      return auth.kind
+    },
   }
 }
 

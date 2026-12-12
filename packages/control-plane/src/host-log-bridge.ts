@@ -27,11 +27,7 @@
  */
 
 import { join } from 'node:path'
-import {
-  assertHostSeedInsertNaming,
-  type HostPackageInsert,
-  type SeedEntry,
-} from './host-graph-seed.ts'
+import { assertHostSeedInsertNaming, type HostPackageInsert, type SeedEntry } from './host-graph-seed.ts'
 import {
   atomicWritePrivateFileNoFollow,
   ensurePrivateDirectoryNoFollow,
@@ -104,14 +100,22 @@ export interface HostLogBridgeSetting {
 export function parseHostLogBridgeEnv(raw: string | undefined): HostLogBridgeSetting {
   const value = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
   if (value === '' || HOST_LOG_BRIDGE_OFF.has(value)) {
-    return { enabled: false, levelName: DEFAULT_HOST_LOG_BRIDGE_LEVEL, level: HOST_LOG_BRIDGE_LEVELS[DEFAULT_HOST_LOG_BRIDGE_LEVEL] }
+    return {
+      enabled: false,
+      levelName: DEFAULT_HOST_LOG_BRIDGE_LEVEL,
+      level: HOST_LOG_BRIDGE_LEVELS[DEFAULT_HOST_LOG_BRIDGE_LEVEL],
+    }
   }
   if (Object.prototype.hasOwnProperty.call(HOST_LOG_BRIDGE_LEVELS, value)) {
     const levelName = value as HostLogBridgeLevelName
     return { enabled: true, levelName, level: HOST_LOG_BRIDGE_LEVELS[levelName] }
   }
   if (HOST_LOG_BRIDGE_ON.has(value)) {
-    return { enabled: true, levelName: DEFAULT_HOST_LOG_BRIDGE_LEVEL, level: HOST_LOG_BRIDGE_LEVELS[DEFAULT_HOST_LOG_BRIDGE_LEVEL] }
+    return {
+      enabled: true,
+      levelName: DEFAULT_HOST_LOG_BRIDGE_LEVEL,
+      level: HOST_LOG_BRIDGE_LEVELS[DEFAULT_HOST_LOG_BRIDGE_LEVEL],
+    }
   }
   return {
     enabled: true,
@@ -126,16 +130,21 @@ export const HOST_LOG_BRIDGE_SOURCE_DIRNAME = 'host-log-bridge-package'
 
 /** The generated plugin's package manifest (seeded verbatim). */
 function hostLogBridgePackageManifest(): string {
-  return `${JSON.stringify({
-    name: HOST_LOG_BRIDGE_PACKAGE_NAME,
-    version: '0.1.0',
-    private: true,
-    description: 'Chamber opt-in Cordis logger exporter: forwards managed-dsh application log lines to stderr (captured into host-logs/<port>.log)',
-    type: 'module',
-    main: 'dist/index.js',
-    exports: { '.': './dist/index.js' },
-    license: 'MIT',
-  }, null, 2)}\n`
+  return `${JSON.stringify(
+    {
+      name: HOST_LOG_BRIDGE_PACKAGE_NAME,
+      version: '0.1.0',
+      private: true,
+      description:
+        'Chamber opt-in Cordis logger exporter: forwards managed-dsh application log lines to stderr (captured into host-logs/<port>.log)',
+      type: 'module',
+      main: 'dist/index.js',
+      exports: { '.': './dist/index.js' },
+      license: 'MIT',
+    },
+    null,
+    2,
+  )}\n`
 }
 
 /**
@@ -271,10 +280,7 @@ export function ensureHostLogBridgeSource(stateDir: string, setting: HostLogBrid
   ensurePrivateDirectoryNoFollow(sourceDir, 0o700, { existingMode: 'preserve' })
   ensurePrivateDirectoryNoFollow(join(sourceDir, 'dist'), 0o700, { existingMode: 'preserve' })
   writeIfChanged(join(sourceDir, 'package.json'), hostLogBridgePackageManifest())
-  writeIfChanged(
-    join(sourceDir, 'dist', 'index.js'),
-    hostLogBridgeModuleSource(setting.level, setting.levelName),
-  )
+  writeIfChanged(join(sourceDir, 'dist', 'index.js'), hostLogBridgeModuleSource(setting.level, setting.levelName))
   return sourceDir
 }
 
@@ -293,8 +299,8 @@ export function planHostLogBridge(input: {
   if (!setting.enabled) return null
   if (setting.unrecognized !== undefined) {
     input.warn?.(
-      `host log bridge: ${HOST_LOG_BRIDGE_ENV}=${JSON.stringify(setting.unrecognized)} is not a level name `
-        + `(error|info|warn|debug) — mounting at the conservative default '${setting.levelName}'`,
+      `host log bridge: ${HOST_LOG_BRIDGE_ENV}=${JSON.stringify(setting.unrecognized)} is not a level name ` +
+        `(error|info|warn|debug) — mounting at the conservative default '${setting.levelName}'`,
     )
   }
   return {

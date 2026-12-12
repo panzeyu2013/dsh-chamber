@@ -8,7 +8,9 @@ const lifecycle = Symbol.for('dsh-chamber.local-host-lifecycle')
 export function installLocalHostLifecycle(ctx) {
   if (process.send === undefined || process[lifecycle]) return
   process[lifecycle] = true
-  ctx.effect(() => () => { delete process[lifecycle] })
+  ctx.effect(() => () => {
+    delete process[lifecycle]
+  })
   installLocalTaskProtection(ctx)
   observeLocalPluginOperations(ctx)
 }

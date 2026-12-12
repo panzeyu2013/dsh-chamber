@@ -34,28 +34,33 @@ export interface ServerProjectionRow extends ServerSelectorRow {
 /** Rendered settings-roster signature; excludes timestamp-only refreshes. */
 export function serverProjectionSignature(rows: readonly ServerProjectionRow[]): string {
   // JSON avoids collisions from user-controlled labels; pluginId is rendered in the plugins section.
-  return JSON.stringify(rows.map(row => ({
-    id: row.id,
-    sourceFingerprint: row.sourceFingerprint,
-    kind: row.kind,
-    transport: row.transport,
-    rawId: row.rawId ?? null,
-    label: row.label,
-    connected: row.connected,
-    phase: row.phase,
-    managedRuntimeDown: row.managedRuntimeDown === true,
-    dshVersion: row.dshVersion ?? null,
-    pluginDiagnostic: row.pluginDiagnostic === undefined ? null : {
-      state: row.pluginDiagnostic.state,
-      message: row.pluginDiagnostic.message ?? null,
-      pluginId: row.pluginDiagnostic.pluginId ?? null,
-    },
-    // The gap is rendered on the connections card, so a gap-only flip must wake this
-    // subscription — otherwise the card freezes on the previous mount's verdict.
-    // Encoded field-GENERICALLY (gapSignature): a payload field added later takes part
-    // without anyone remembering this line.
-    bootGap: gapSignature(row.bootGap),
-  })))
+  return JSON.stringify(
+    rows.map(row => ({
+      id: row.id,
+      sourceFingerprint: row.sourceFingerprint,
+      kind: row.kind,
+      transport: row.transport,
+      rawId: row.rawId ?? null,
+      label: row.label,
+      connected: row.connected,
+      phase: row.phase,
+      managedRuntimeDown: row.managedRuntimeDown === true,
+      dshVersion: row.dshVersion ?? null,
+      pluginDiagnostic:
+        row.pluginDiagnostic === undefined
+          ? null
+          : {
+              state: row.pluginDiagnostic.state,
+              message: row.pluginDiagnostic.message ?? null,
+              pluginId: row.pluginDiagnostic.pluginId ?? null,
+            },
+      // The gap is rendered on the connections card, so a gap-only flip must wake this
+      // subscription — otherwise the card freezes on the previous mount's verdict.
+      // Encoded field-GENERICALLY (gapSignature): a payload field added later takes part
+      // without anyone remembering this line.
+      bootGap: gapSignature(row.bootGap),
+    })),
+  )
 }
 
 export function filterServerRows<T extends ServerSelectorRow>(rows: readonly T[], query: string): T[] {

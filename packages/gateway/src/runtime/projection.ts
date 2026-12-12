@@ -62,7 +62,13 @@ export type GatewayRuntimeStatus = RuntimeStatusProjection & {
   diskLimitExceeded: boolean | null
   progress: RuntimeInstallProgress | null
   /** Desktop-shaped metadata health projection (recover-metadata). */
-  metadataHealth: 'unknown' | 'healthy' | 'selection-corrupt' | 'recovery-in-progress' | 'recovery-finalized' | 'recovery-marker-corrupt'
+  metadataHealth:
+    | 'unknown'
+    | 'healthy'
+    | 'selection-corrupt'
+    | 'recovery-in-progress'
+    | 'recovery-finalized'
+    | 'recovery-marker-corrupt'
   metadataComponents: string[]
   canRecoverMetadata: boolean
 }
@@ -186,27 +192,33 @@ export function createRuntimeStatusProjection(deps: RuntimeStatusProjectionDeps)
       snapshotError = override?.lastError ?? 'runtime data snapshot failed'
     }
     const failures = runtimeFailureSummary(baseDir)
-    const failure = failures.latest === null ? null : {
-      version: failures.latest.version,
-      at: failures.latest.lastFailedAt,
-      reason: failures.latest.error,
-    }
+    const failure =
+      failures.latest === null
+        ? null
+        : {
+            version: failures.latest.version,
+            at: failures.latest.lastFailedAt,
+            reason: failures.latest.error,
+          }
     const failureError = failures.kind === 'unknown' ? failures.detail : null
     // Full logical accounting is a batched async tree walk; cache it so the 3s UI poll
     // and identity probes never turn status into a hot 10 GiB filesystem walk
     // (mutations invalidate the cache).
     const { usage: diskUsage, error: diskError } = await diskCacheProjection.projection()
     const effectiveBlockedReason = getStartupBlockReason() ?? resolutionError
-    const effectivePending = envPath === null && override !== null && !shouldInvalidate(override, shellVersion) && override.pending !== null
-      ? override.pending : null
+    const effectivePending =
+      envPath === null && override !== null && !shouldInvalidate(override, shellVersion) && override.pending !== null
+        ? override.pending
+        : null
     // A FATAL/RECOVERABLE metadata block must also suppress the ordinary-pending
     // phase: journal-corrupt + stale pending would otherwise lock the only recovery
     // surface behind the pending gate (block-outranks-pending single source).
     const blockOutranksPending = startupBlockReasonOutranksPending(getStartupBlockReason())
-    const ordinaryPending = effectivePending !== null
-      && override?.swapAttempted !== true
-      && override?.lastOutcome !== 'snapshot-failed'
-      && !blockOutranksPending
+    const ordinaryPending =
+      effectivePending !== null &&
+      override?.swapAttempted !== true &&
+      override?.lastOutcome !== 'snapshot-failed' &&
+      !blockOutranksPending
     return {
       kind: GATEWAY_RUNTIME_STATUS_KIND,
       activeVersion: resolved?.version ?? null,
@@ -214,23 +226,33 @@ export function createRuntimeStatusProjection(deps: RuntimeStatusProjectionDeps)
       currentVersion: pointer,
       selectedVersion: override?.chosenVersion ?? null,
       hasOverride: overrideState.kind !== 'missing',
-      source: resolved === null
-        ? null
-        : resolved.source === 'override'
-          ? 'user-selected'
-          : resolved.source === 'env'
-            ? 'env'
-            : 'builtin-anchor',
+      source:
+        resolved === null
+          ? null
+          : resolved.source === 'override'
+            ? 'user-selected'
+            : resolved.source === 'env'
+              ? 'env'
+              : 'builtin-anchor',
       // apply-now remains applying through its post-quarantine recovery tail:
       // activationDepth alone would open a false idle window after the probe
       // verdict but before startLocal/error state settles.
-      phase: writeFence.activationInProgress() || writeFence.isApplyNowInFlight() || writeFence.isRestartExhaustedRollbackInFlight() ? 'applying'
-        : writeFence.isInstallInFlight() ? 'installing'
-        : getStartupBlockReason() === 'snapshot-failed' ? 'snapshot-failed'
-        : getStartupBlockReason() === 'swap-attempted' ? 'swap-attempted'
-        : getStartupBlockReason() === 'restore-half' || getStartupBlockReason() === 'restore-incomplete' ? 'restore-blocked'
-        : ordinaryPending ? 'pending'
-        : 'idle',
+      phase:
+        writeFence.activationInProgress() ||
+        writeFence.isApplyNowInFlight() ||
+        writeFence.isRestartExhaustedRollbackInFlight()
+          ? 'applying'
+          : writeFence.isInstallInFlight()
+            ? 'installing'
+            : getStartupBlockReason() === 'snapshot-failed'
+              ? 'snapshot-failed'
+              : getStartupBlockReason() === 'swap-attempted'
+                ? 'swap-attempted'
+                : getStartupBlockReason() === 'restore-half' || getStartupBlockReason() === 'restore-incomplete'
+                  ? 'restore-blocked'
+                  : ordinaryPending
+                    ? 'pending'
+                    : 'idle',
       // Projected so clients can see WHY the managed dsh is down and which resume route applies.
       startupBlockedReason: effectiveBlockedReason,
       pending: effectivePending,
@@ -257,9 +279,7 @@ export function createRuntimeStatusProjection(deps: RuntimeStatusProjectionDeps)
       diskUsage,
       diskError,
       diskLimitBytes: diskLimitBytes,
-      diskLimitExceeded: diskUsage === null
-        ? null
-        : diskUsage.totalBytes >= diskLimitBytes,
+      diskLimitExceeded: diskUsage === null ? null : diskUsage.totalBytes >= diskLimitBytes,
       progress: getInstallProgress(),
       metadataHealth: metadata.metadataHealth,
       metadataComponents: metadata.metadataComponents,

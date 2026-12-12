@@ -2,6 +2,7 @@
 //  BrowserGuestKeyboardTests.swift — guest 快捷键桥纯逻辑单测（design 28 v3 §4.5）
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class BrowserGuestKeyboardTests: XCTestCase {
@@ -44,8 +45,9 @@ final class BrowserGuestKeyboardTests: XCTestCase {
     func testBindingMatchIsExact() {
         let combos: Set<BrowserKeyboardCombo> = [combo("KeyT"), combo("KeyW"), combo("KeyR", primary: false)]
         XCTAssertEqual(KeyboardBridge.matches(stroke: stroke("KeyT"), combos: combos), combo("KeyT"))
-        XCTAssertEqual(KeyboardBridge.matches(stroke: stroke("KeyR", primary: false), combos: combos),
-                       combo("KeyR", primary: false))
+        XCTAssertEqual(
+            KeyboardBridge.matches(stroke: stroke("KeyR", primary: false), combos: combos),
+            combo("KeyR", primary: false))
         // 修饰位不同 = 不命中（表外不消费）。
         XCTAssertNil(KeyboardBridge.matches(stroke: stroke("KeyT", primary: false), combos: combos))
         XCTAssertNil(KeyboardBridge.matches(stroke: stroke("KeyL"), combos: combos))
@@ -56,8 +58,9 @@ final class BrowserGuestKeyboardTests: XCTestCase {
         let ctrlT = BrowserKeyboardCombo(code: "KeyT", primary: false, alt: false, shift: false, control: true)
         let cmdT = combo("KeyT")
         XCTAssertNotEqual(ctrlT, cmdT)
-        let strokeCtrl = BrowserKeyStroke(code: "KeyT", primary: false, alt: false,
-                                          shift: false, control: true, isRepeat: false)
+        let strokeCtrl = BrowserKeyStroke(
+            code: "KeyT", primary: false, alt: false,
+            shift: false, control: true, isRepeat: false)
         XCTAssertEqual(KeyboardBridge.matches(stroke: strokeCtrl, combos: [cmdT, ctrlT]), ctrlT)
         XCTAssertNil(KeyboardBridge.matches(stroke: strokeCtrl, combos: [cmdT]))
     }
@@ -71,30 +74,43 @@ extension BrowserGuestKeyboardTests {
     func testFocusGateBlocksWhenShellPageFocused() {
         // 回归：即使键位表命中、activeTabId 存在，只要 firstResponder 不在 guest 上，
         // 必须 pass-through（否则壳页输入 Cmd+T 会被吞）。
-        XCTAssertNil(KeyboardBridge.consumeDecision(activeTabId: "t1", guestFocused: false,
-                                                    stroke: stroke("KeyT"), combos: tab([combo("KeyT")])))
+        XCTAssertNil(
+            KeyboardBridge.consumeDecision(
+                activeTabId: "t1", guestFocused: false,
+                stroke: stroke("KeyT"), combos: tab([combo("KeyT")])))
     }
 
     func testFocusGateConsumesOnlyWhenGuestFocused() {
-        XCTAssertEqual(KeyboardBridge.consumeDecision(activeTabId: "t1", guestFocused: true,
-                                                      stroke: stroke("KeyT"),
-                                                      combos: tab([combo("KeyT")]))?.tabId, "t1")
-        XCTAssertEqual(KeyboardBridge.consumeDecision(activeTabId: "t1", guestFocused: true,
-                                                      stroke: stroke("KeyT"),
-                                                      combos: tab([combo("KeyT")]))?.combo, combo("KeyT"))
+        XCTAssertEqual(
+            KeyboardBridge.consumeDecision(
+                activeTabId: "t1", guestFocused: true,
+                stroke: stroke("KeyT"),
+                combos: tab([combo("KeyT")]))?.tabId, "t1")
+        XCTAssertEqual(
+            KeyboardBridge.consumeDecision(
+                activeTabId: "t1", guestFocused: true,
+                stroke: stroke("KeyT"),
+                combos: tab([combo("KeyT")]))?.combo, combo("KeyT"))
     }
 
     func testGateRequiresActiveTabAndBinding() {
-        XCTAssertNil(KeyboardBridge.consumeDecision(activeTabId: nil, guestFocused: true,
-                                                    stroke: stroke("KeyT"), combos: tab([combo("KeyT")])))
-        XCTAssertNil(KeyboardBridge.consumeDecision(activeTabId: "t1", guestFocused: true,
-                                                    stroke: stroke("KeyT"), combos: nil))
-        XCTAssertNil(KeyboardBridge.consumeDecision(activeTabId: "t1", guestFocused: true,
-                                                    stroke: stroke("KeyT"), combos: tab([combo("KeyW")])))
+        XCTAssertNil(
+            KeyboardBridge.consumeDecision(
+                activeTabId: nil, guestFocused: true,
+                stroke: stroke("KeyT"), combos: tab([combo("KeyT")])))
+        XCTAssertNil(
+            KeyboardBridge.consumeDecision(
+                activeTabId: "t1", guestFocused: true,
+                stroke: stroke("KeyT"), combos: nil))
+        XCTAssertNil(
+            KeyboardBridge.consumeDecision(
+                activeTabId: "t1", guestFocused: true,
+                stroke: stroke("KeyT"), combos: tab([combo("KeyW")])))
         // 修饰位不同（无 primary）→ 不命中。
-        XCTAssertNil(KeyboardBridge.consumeDecision(activeTabId: "t1", guestFocused: true,
-                                                    stroke: stroke("KeyT", primary: false),
-                                                    combos: tab([combo("KeyT")])))
+        XCTAssertNil(
+            KeyboardBridge.consumeDecision(
+                activeTabId: "t1", guestFocused: true,
+                stroke: stroke("KeyT", primary: false),
+                combos: tab([combo("KeyT")])))
     }
 }
-

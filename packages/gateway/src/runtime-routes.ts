@@ -39,26 +39,46 @@ async function readJsonBody(req: ApiRequest): Promise<unknown> {
 
 function codeToStatus(code: string | undefined): number {
   switch (code) {
-    case 'runtime_busy': return 409
-    case 'runtime_pending': return 409
-    case 'runtime_recovery_required': return 409
-    case 'connection_busy': return 409
-    case 'no_retry_target': return 409
-    case 'invalid_target': return 409
-    case 'noop_target': return 409
-    case 'platform_read_only': return 403
-    case 'bad_registry_origin': return 400
-    case 'no_selection': return 409
-    case 'env_override_active': return 409
-    case 'version_still_protected': return 409
-    case 'restore_failed': return 409
-    case 'runtime_disk_unavailable': return 409
-    case 'runtime_disk_limit': return 409
-    case 'runtime_activation_failed': return 409
-    case 'runtime_no_override': return 409
-    case 'body_too_large': return 413
-    case 'bad_request': return 400
-    default: return 500
+    case 'runtime_busy':
+      return 409
+    case 'runtime_pending':
+      return 409
+    case 'runtime_recovery_required':
+      return 409
+    case 'connection_busy':
+      return 409
+    case 'no_retry_target':
+      return 409
+    case 'invalid_target':
+      return 409
+    case 'noop_target':
+      return 409
+    case 'platform_read_only':
+      return 403
+    case 'bad_registry_origin':
+      return 400
+    case 'no_selection':
+      return 409
+    case 'env_override_active':
+      return 409
+    case 'version_still_protected':
+      return 409
+    case 'restore_failed':
+      return 409
+    case 'runtime_disk_unavailable':
+      return 409
+    case 'runtime_disk_limit':
+      return 409
+    case 'runtime_activation_failed':
+      return 409
+    case 'runtime_no_override':
+      return 409
+    case 'body_too_large':
+      return 413
+    case 'bad_request':
+      return 400
+    default:
+      return 500
   }
 }
 
@@ -117,10 +137,19 @@ export function createRuntimeRoutes(manager: () => GatewayRuntimeManager, logger
           return jsonResponse(res, 409, envPinnedRefusal('version mutations'))
         }
         if (status.mutationsAllowed === false) {
-          return jsonResponse(res, 403, { error: 'runtime mutations are read-only on this platform', code: 'platform_read_only' })
+          return jsonResponse(res, 403, {
+            error: 'runtime mutations are read-only on this platform',
+            code: 'platform_read_only',
+          })
         }
         // Async install job: 202 immediately; progress/failure via /status.
-        void m.select(body.version).catch(error => logger.error(`runtime select failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`))
+        void m
+          .select(body.version)
+          .catch(error =>
+            logger.error(
+              `runtime select failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
+            ),
+          )
         return jsonResponse(res, 202, { accepted: true, version: body.version })
       }
       if (suffix === '/apply' && req.method === 'POST') {
@@ -142,7 +171,10 @@ export function createRuntimeRoutes(manager: () => GatewayRuntimeManager, logger
           return jsonResponse(res, 409, envPinnedRefusal('version mutations'))
         }
         if (status.mutationsAllowed === false) {
-          return jsonResponse(res, 403, { error: 'runtime mutations are read-only on this platform', code: 'platform_read_only' })
+          return jsonResponse(res, 403, {
+            error: 'runtime mutations are read-only on this platform',
+            code: 'platform_read_only',
+          })
         }
         if (status.connectionState !== 'ready' && status.connectionState !== 'degraded') {
           // Mirror /restart: a never-ready dsh cannot be switched in-session
@@ -154,7 +186,13 @@ export function createRuntimeRoutes(manager: () => GatewayRuntimeManager, logger
           return jsonResponse(res, 409, { error: 'a runtime apply-now is already in flight', code: 'runtime_busy' })
         }
         const target = m.applyNowPreflight()
-        void m.applyNow().catch(error => logger.error(`runtime apply-now failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`))
+        void m
+          .applyNow()
+          .catch(error =>
+            logger.error(
+              `runtime apply-now failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
+            ),
+          )
         return jsonResponse(res, 202, { accepted: true, version: target })
       }
       if (suffix === '/rollback' && req.method === 'POST') {
@@ -234,13 +272,19 @@ export function createRuntimeRoutes(manager: () => GatewayRuntimeManager, logger
         const status = await m.status()
         if (rejectRecoveryGate(res, status, 'restart')) return true
         if (status.phase === 'applying' || status.phase === 'installing') {
-          return jsonResponse(res, 409, { error: 'runtime mutation in progress; restart refused', code: 'runtime_busy' })
+          return jsonResponse(res, 409, {
+            error: 'runtime mutation in progress; restart refused',
+            code: 'runtime_busy',
+          })
         }
         if (status.connectionState !== 'ready' && status.connectionState !== 'degraded') {
           // restartLocal rejects every non-ready state: the recovery surface for
           // stopped/error/restart-exhausted is POST /chamber/runtime/start, while
           // interrupted apply/restore windows keep their retry/restore routes.
-          return jsonResponse(res, 409, { error: `managed dsh is not running (${status.connectionState}); start the managed dsh (start applies to stopped/error/restart-exhausted) or retry the interrupted apply/restore`, code: 'runtime_busy' })
+          return jsonResponse(res, 409, {
+            error: `managed dsh is not running (${status.connectionState}); start the managed dsh (start applies to stopped/error/restart-exhausted) or retry the interrupted apply/restore`,
+            code: 'runtime_busy',
+          })
         }
         if (m.profileWriteInFlight?.()) {
           // A restart respawns the managed dsh and its seed thunk writes DSH_HOME — never while a plugin pnpm child holds the profile-write lease.
@@ -249,7 +293,13 @@ export function createRuntimeRoutes(manager: () => GatewayRuntimeManager, logger
         if (m.restartInFlight()) {
           return jsonResponse(res, 409, { error: 'a restart is already in flight', code: 'runtime_busy' })
         }
-        void m.restart().catch(error => logger.error(`runtime restart failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`))
+        void m
+          .restart()
+          .catch(error =>
+            logger.error(
+              `runtime restart failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
+            ),
+          )
         return jsonResponse(res, 202, { accepted: true })
       }
       if (suffix === '/start' && req.method === 'POST') {
@@ -270,12 +320,21 @@ export function createRuntimeRoutes(manager: () => GatewayRuntimeManager, logger
           // Same code/message as the manager start() head single-flight check.
           return jsonResponse(res, 409, startAlreadyInFlightRefusal())
         }
-        if (status.connectionState !== 'stopped' && status.connectionState !== 'error'
-          && status.connectionState !== 'restart-exhausted') {
+        if (
+          status.connectionState !== 'stopped' &&
+          status.connectionState !== 'error' &&
+          status.connectionState !== 'restart-exhausted'
+        ) {
           // Same code/message as the manager start() connection gate.
           return jsonResponse(res, 409, startNotApplicableRefusal(status.connectionState))
         }
-        void m.start().catch(error => logger.error(`runtime start failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`))
+        void m
+          .start()
+          .catch(error =>
+            logger.error(
+              `runtime start failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
+            ),
+          )
         return jsonResponse(res, 202, { accepted: true })
       }
       if (suffix === '/registry' && req.method === 'GET') {
@@ -291,7 +350,25 @@ export function createRuntimeRoutes(manager: () => GatewayRuntimeManager, logger
         return jsonResponse(res, 200, await m.setRegistry(body.origin))
       }
       if (suffix === '/' || suffix === '') {
-        return jsonResponse(res, 200, { routes: ['status', 'versions', 'select', 'apply', 'apply-now', 'rollback', 'cleanup-version', 'restore-pre-rollback', 'recover-metadata', 'restore-builtin', 'restart', 'start', 'retry-apply', 'retry-restore', 'registry'] })
+        return jsonResponse(res, 200, {
+          routes: [
+            'status',
+            'versions',
+            'select',
+            'apply',
+            'apply-now',
+            'rollback',
+            'cleanup-version',
+            'restore-pre-rollback',
+            'recover-metadata',
+            'restore-builtin',
+            'restart',
+            'start',
+            'retry-apply',
+            'retry-restore',
+            'registry',
+          ],
+        })
       }
       return jsonResponse(res, 404, { error: 'unknown /chamber/runtime route', code: 'not_found' })
     } catch (error) {
@@ -299,7 +376,11 @@ export function createRuntimeRoutes(manager: () => GatewayRuntimeManager, logger
       if ((error as Error & { code?: string }).code === 'body_too_large') {
         // The 413 was written above; the oversized body may still be streaming —
         // destroy the socket instead of draining it, like dispatch's readBody path.
-        try { req.destroy?.() } catch { /* socket already gone */ }
+        try {
+          req.destroy?.()
+        } catch {
+          /* socket already gone */
+        }
       }
       return true
     }

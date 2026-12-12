@@ -18,7 +18,7 @@ export interface VisibilityEvents {
 
 export const browserVisibility: VisibilityEvents = {
   read: () => document.visibilityState,
-  onChange: (listener) => {
+  onChange: listener => {
     document.addEventListener('visibilitychange', listener)
     return () => document.removeEventListener('visibilitychange', listener)
   },

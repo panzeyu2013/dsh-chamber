@@ -89,9 +89,11 @@ export function createMetadataStatusProjection(deps: MetadataStatusProjectionDep
     if (platform === 'win32') return null
     const now = Date.now()
     const fingerprint = metadataFingerprint()
-    if (metadataHealthCache !== null
-      && metadataHealthCache.fingerprint === fingerprint
-      && now - metadataHealthCache.checkedAt < METADATA_HEALTH_TTL_MS) {
+    if (
+      metadataHealthCache !== null &&
+      metadataHealthCache.fingerprint === fingerprint &&
+      now - metadataHealthCache.checkedAt < METADATA_HEALTH_TTL_MS
+    ) {
       return metadataHealthCache.facts
     }
     let facts: ReturnType<typeof metadataHealthFacts> = null
@@ -100,8 +102,8 @@ export function createMetadataStatusProjection(deps: MetadataStatusProjectionDep
       // The component set and needsRecovery are the shared projection; the marker
       // rescue stays here because it inspects THIS host's base directory.
       const projected = projectMetadataHealthFacts(health, {
-        markerRescueAvailable: health.status === 'recovery-marker-corrupt'
-          && inspectCorruptMetadataRecoveryMarker(baseDir).recoverable,
+        markerRescueAvailable:
+          health.status === 'recovery-marker-corrupt' && inspectCorruptMetadataRecoveryMarker(baseDir).recoverable,
       })
       facts = { status: health.status, components: projected.components, needsRecovery: projected.needsRecovery }
     } catch {
@@ -125,18 +127,18 @@ export function createMetadataStatusProjection(deps: MetadataStatusProjectionDep
     const startupBlockReason = deps.getStartupBlockReason()
     // The recover route may act only on a FATAL metadata block (or a recovery
     // attempt that kept its durable record); restore/swap phases resume via retry.
-    const recoverableBlock = startupBlockReason === null
-      || RECOVERABLE_METADATA_BLOCKS.has(startupBlockReason)
+    const recoverableBlock = startupBlockReason === null || RECOVERABLE_METADATA_BLOCKS.has(startupBlockReason)
     // No gate may advertise recovery while an activation/install/restart owns the writer.
     const writerBusy = deps.isWriterBusy()
     const builtinVersion = deps.getBuiltinVersion()
-    const canRecoverMetadata = (facts.needsRecovery || startupBlockReason === 'metadata-start-failed')
-      && recoverableBlock
-      && !writerBusy
-      && deps.getEnvPath() === null
-      && builtinVersion !== null
-      && isSafeVersion(builtinVersion)
-      && !deps.isDisposed()
+    const canRecoverMetadata =
+      (facts.needsRecovery || startupBlockReason === 'metadata-start-failed') &&
+      recoverableBlock &&
+      !writerBusy &&
+      deps.getEnvPath() === null &&
+      builtinVersion !== null &&
+      isSafeVersion(builtinVersion) &&
+      !deps.isDisposed()
     return {
       metadataHealth: facts.status,
       metadataComponents: facts.components,

@@ -33,6 +33,21 @@ If an existing checkout lacks the submodule, run `git submodule update --init` f
 
 After changing dependencies, run `pnpm install` explicitly to update the lockfile. Use the upgrade procedure to change the dsh source pin. Release builds use the official source, and local `.npmrc` is for development configuration. [Upgrade checklist](./checklists/upgrade/dsh-upgrade-checklist.md) · [Workspace configuration](../pnpm-workspace.yaml)
 
+Run `pnpm run doctor` after installation. If pnpm cannot start, use `node scripts/dev/bootstrap/doctor.mjs` directly to check the active Node runtime, pnpm executable permissions, Git, the dsh link, and local tool versions. Follow the installation steps above for missing dependencies. If the current pnpm store differs from the installed workspace, check the original `--store-dir` setting. To reuse the existing installation, set `PNPM_CONFIG_STORE_DIR` in the current shell to the original store directory without the trailing `v11` and rerun the diagnostics. On macOS the command also checks Swift and Xcode. [Environment diagnostics](../scripts/dev/bootstrap/doctor.mjs)
+
+Run `pnpm run quality` for a read-only review. These examples narrow the checks to specific directories.
+
+```bash
+pnpm run quality packages/renderer/src
+pnpm run lint packages/renderer/src
+pnpm run fmt:check scripts/dev
+pnpm run lint:swift macos/Sources
+```
+
+The summary previews a few findings. Individual commands show the full results. The root workspace installs Oxlint and Oxfmt. Swift checks prefer `swift format` on PATH. On Linux they also look for `/opt/swift/usr/bin/swift`. The summary skips Swift when the toolchain lacks that command. An explicit Swift check reports it as an error. Formatting differences and lint warnings are advisory. Tool failures and empty selections exit with a nonzero status. The checks leave files untouched and run independently of commit hooks and release gates.
+
+The scope covers Chamber client and server sources, shared desktop modules, development and verification scripts, and Swift sources and tests. Paths can only narrow the selection. Upstream copies, patched files, generated output, and archived entry points are excluded. [File selection](../scripts/dev/quality/check.mjs) · [Editor settings](../.editorconfig)
+
 ### 2.3 Bundle the dsh runtime
 
 `build:desktop` prepares the build-time artifacts (dsh-runtime, the four seed host packages, renderer, control-plane) and generates `packages/desktop/vendor/dsh`; it does not assemble the sidecar or the .app (see §4). To prepare only the runtime from a clean checkout, run the two commands below. [Runtime lockfile](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [Runtime design](./design/runtime/18-dsh-runtime-version.md)

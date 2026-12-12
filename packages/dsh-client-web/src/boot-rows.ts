@@ -32,10 +32,7 @@ export const REQUIRED_BOOT_ROW_IDS: readonly string[] = [MODULES_ID, UI_RENDERER
 
 /** Compose the loader rows in kernel order (two adopted entries, then manifest ids
  *  minus those, then extras); the caller owns the projections. */
-export function composeBootRows(
-  manifestIds: readonly string[],
-  extraIds: readonly string[] = [],
-): string[] {
+export function composeBootRows(manifestIds: readonly string[], extraIds: readonly string[] = []): string[] {
   const manifest = manifestIds.filter(id => id !== MODULES_ID && id !== UI_RENDERER_ID)
   // Dedupe WITHIN extras (a duplicate would reach loader.create twice); kernel/manifest
   // overlaps stay — the loader creates kernel rows first, first wins.

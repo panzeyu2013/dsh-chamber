@@ -41,7 +41,8 @@ export const ARTIFACT_GROUPS = [
     script: 'packages/dsh-runtime/scripts/build.mjs',
     build: 'pnpm run build:dsh-runtime',
     outputs: ['dist/index.js'],
-    reason: 'the shared runtime core bundle the desktop/gateway installer ships; a stale copy is as wrong as a stale seed bundle',
+    reason:
+      'the shared runtime core bundle the desktop/gateway installer ships; a stale copy is as wrong as a stale seed bundle',
   },
   {
     name: 'seed-client-graph',
@@ -77,7 +78,8 @@ export const ARTIFACT_GROUPS = [
     script: 'packages/dsh-chamber-seed-open-in/scripts/build.mjs',
     build: 'pnpm run build:host-open-in',
     outputs: ['dist/index.js'],
-    reason: 'design 20 §6: the open-in host domain (fork of upstream open-in-app) is seeded like the other host bundles; its built bundle must equal a fresh rebuild',
+    reason:
+      'design 20 §6: the open-in host domain (fork of upstream open-in-app) is seeded like the other host bundles; its built bundle must equal a fresh rebuild',
   },
 ]
 
@@ -90,11 +92,13 @@ export const ARTIFACT_GROUPS = [
  * @returns {{ id: string, path: string, build: string }[]} entries, manifest order.
  */
 export function artifactEntriesForGroups(groups = ARTIFACT_GROUPS) {
-  return groups.flatMap((group) => group.outputs.map((output) => ({
-    id: group.idPrefix + '/' + output,
-    path: group.packageDir + '/' + output,
-    build: group.build,
-  })))
+  return groups.flatMap(group =>
+    group.outputs.map(output => ({
+      id: group.idPrefix + '/' + output,
+      path: group.packageDir + '/' + output,
+      build: group.build,
+    })),
+  )
 }
 
 /**
@@ -107,10 +111,10 @@ export const ARTIFACTS = artifactEntriesForGroups()
  * C8 view: one entry per group with repo-relative output paths.
  * @type {readonly { id: string, script: string, outputs: readonly string[], reason: string }[]}
  */
-export const ARTIFACT_REBUILD_GROUPS = ARTIFACT_GROUPS.map((group) => ({
+export const ARTIFACT_REBUILD_GROUPS = ARTIFACT_GROUPS.map(group => ({
   id: group.name,
   script: group.script,
-  outputs: group.outputs.map((output) => group.packageDir + '/' + output),
+  outputs: group.outputs.map(output => group.packageDir + '/' + output),
   reason: group.reason,
 }))
 

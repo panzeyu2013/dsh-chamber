@@ -21,6 +21,16 @@ const RESULT: BranchCandidatesResult = {
   truncated: false,
 }
 
+test('replacing a repository in the same workspace invalidates even a fresh branch list', () => {
+  const before = branchQueryKey('local', 'ws-main', RESULT.repoId)
+  const after = branchQueryKey('local', 'ws-main', 'repo_' + 'b'.repeat(64))
+  const pending = beginBranchQuery(before, 1, 0)
+  const fresh = settleBranchQuery(pending, before, 1, { kind: 'ready', result: RESULT }, 1)
+  assert.equal(shouldRefetchBranches(fresh, after, 2), true)
+  const next = beginBranchQuery(after, 2, 2)
+  assert.equal(settleBranchQuery(next, before, 1, { kind: 'ready', result: RESULT }, 3), next)
+})
+
 function readyState(at = 1_000) {
   return settleBranchQuery(beginBranchQuery(KEY, 1, at - 100), KEY, 1, { kind: 'ready', result: RESULT }, at)
 }

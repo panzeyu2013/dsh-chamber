@@ -72,10 +72,7 @@ export const HEADLESS_CHECK_INTERVAL_MS = UPDATE_SCHEDULE_DEFAULTS.intervalMs
  * update-discovery.ts 的候选选择。返回无前导 v 的版本号或 null——调用点据此区分
  * 「本通道暂无发布物」（up-to-date）与「非空 feed 零可解析版本」（响亮 error）。
  */
-export function selectLatestReleaseVersion(
-  releases: unknown,
-  channel: 'stable' | 'beta',
-): string | null {
+export function selectLatestReleaseVersion(releases: unknown, channel: 'stable' | 'beta'): string | null {
   return selectReleaseCandidate(releases, channel)?.version ?? null
 }
 
@@ -104,9 +101,7 @@ export function resolveEffectiveUpdateChannel(
 /** 通道判定的旧导出面（v4 起 **env-only**：只有 DSH_CHAMBER_UPDATE_CHANNEL=beta 能把无偏好
  *  调用拉到 beta；版本后缀不再参与）。委托 resolveEffectiveUpdateChannel
  *  （betaSubscriptionAvailable=true、无 preference）——调用点不需要通道 URL/preference 事实。 */
-export function resolveHeadlessChannel(
-  env: Record<string, string | undefined> = process.env,
-): 'stable' | 'beta' {
+export function resolveHeadlessChannel(env: Record<string, string | undefined> = process.env): 'stable' | 'beta' {
   return resolveEffectiveUpdateChannel(env, { betaSubscriptionAvailable: true })
 }
 
@@ -188,15 +183,25 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
       const timer = setTimeout(() => resolve(null), timeoutMs)
       timer.unref?.()
       promise.then(
-        value => { clearTimeout(timer); resolve(value) },
-        error => { clearTimeout(timer); reject(error) },
+        value => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        error => {
+          clearTimeout(timer)
+          reject(error)
+        },
       )
     })
   }
 
   /** 统一拒绝出口：每次拒绝都留一行原因（页面「偶发」时靠它对账）。 */
   function refuse(reason: string): { ok: false; error: string } {
-    try { deps.logger.warn('[updater-headless] 拒绝更新动作：' + reason) } catch { /* logging boundary */ }
+    try {
+      deps.logger.warn('[updater-headless] 拒绝更新动作：' + reason)
+    } catch {
+      /* logging boundary */
+    }
     return { ok: false, error: reason }
   }
   let state: HeadlessUpdateState = {
@@ -265,7 +270,9 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
       } catch (error) {
         try {
           deps.logger.error('[updater-headless] state listener failed:', describeError(error))
-        } catch { /* logging boundary */ }
+        } catch {
+          /* logging boundary */
+        }
       }
     }
   }
@@ -310,7 +317,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
         // 区分「本通道暂无发布物」与「feed 形状异常」：存在可解析版本的条目（如全是
         // beta/draft）→ 本通道确实无升级 → up-to-date；feed 非空但一个可解析版本都没有
         // （tag 形状全坏）→ 响亮 error，绝不伪装「已是最新」。
-        const parseable = releases.some((entry) => hasParseableVersion(entry))
+        const parseable = releases.some(entry => hasParseableVersion(entry))
         if (releases.length > 0 && !parseable) {
           throw new Error('no usable release in the GitHub releases feed')
         }
@@ -331,7 +338,13 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     } catch (error) {
       const message = describeError(error)
       deps.logger.warn('[updater-headless] check failed:', message)
-      setState({ phase: 'error', latestVersion: null, downloadPercent: null, releaseUrl: null, error: sanitizeErrorText(message) })
+      setState({
+        phase: 'error',
+        latestVersion: null,
+        downloadPercent: null,
+        releaseUrl: null,
+        error: sanitizeErrorText(message),
+      })
     } finally {
       checking = false
     }
@@ -444,8 +457,10 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
             deps.logger.log('[updater-headless] 原生更新器（Sparkle）可用：安装腿交给壳，installBlockedReason 已清空')
           } else {
             // 壳给出的不可用原因必须被记录（坏密钥/坏 feed/启动失败）；check 被拒时页面拿到同一原因。
-            deps.logger.warn('[updater-headless] 壳声明了原生更新器但当前不可用（保持 blocked-available）：'
-              + (reason ?? '壳未提供原因（缺 feed/公钥）'))
+            deps.logger.warn(
+              '[updater-headless] 壳声明了原生更新器但当前不可用（保持 blocked-available）：' +
+                (reason ?? '壳未提供原因（缺 feed/公钥）'),
+            )
           }
         } catch (error) {
           const message = describeError(error)
@@ -466,10 +481,17 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
       arm(UPDATE_FIRST_CHECK_DELAY_MS)
       // A9: 与 Electron 同款分钟表述（±jitter% + 退避封顶）。
       deps.logger.log(
-        '[updater-headless] 更新检查已启动（channel=' + channel + '，' + HEADLESS_CHECK_DELAY_MS / 1000
-        + 's 后首次检查，之后每 ' + Math.round(schedule.intervalMs / 60_000) + 'min ±'
-        + Math.round(schedule.jitter * 100) + '%，失败退避封顶 '
-        + Math.round(schedule.maxBackoffMs / 60_000) + 'min）',
+        '[updater-headless] 更新检查已启动（channel=' +
+          channel +
+          '，' +
+          HEADLESS_CHECK_DELAY_MS / 1000 +
+          's 后首次检查，之后每 ' +
+          Math.round(schedule.intervalMs / 60_000) +
+          'min ±' +
+          Math.round(schedule.jitter * 100) +
+          '%，失败退避封顶 ' +
+          Math.round(schedule.maxBackoffMs / 60_000) +
+          'min）',
       )
     },
     stop() {
@@ -486,8 +508,8 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
       // （scheduleTimer === null && elapsed < interval 才查）⇒ 首检定时器在挂时
       // 永不触发，headless 的 focus/resume nudge 形同虚设。
       if (!started || stopped) return
-      if (state.phase === 'downloaded' || state.phase === 'downloading'
-        || state.phase === 'installing' || checking) return
+      if (state.phase === 'downloaded' || state.phase === 'downloading' || state.phase === 'installing' || checking)
+        return
       if (lastCheckCompletedAt !== null && Date.now() - lastCheckCompletedAt < schedule.intervalMs) return
       deps.logger.log('[updater-headless] 前台/唤醒触发静默检查（' + reason + '）')
       void runScheduledCheck()
@@ -503,8 +525,11 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     async download(expectedRevision?: number | null) {
       if (isStaleConfirmation(state.revision, expectedRevision)) {
         deps.logger.warn(
-          '[updater-headless] 拒绝过期的下载确认（回答 revision=' + String(expectedRevision)
-          + '，当前 revision=' + String(state.revision) + '）',
+          '[updater-headless] 拒绝过期的下载确认（回答 revision=' +
+            String(expectedRevision) +
+            '，当前 revision=' +
+            String(state.revision) +
+            '）',
         )
         return { ok: false, error: STALE_CONFIRMATION_ERROR }
       }
@@ -528,8 +553,11 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     restartAndInstall(expectedRevision?: number | null) {
       if (isStaleConfirmation(state.revision, expectedRevision)) {
         deps.logger.warn(
-          '[updater-headless] 拒绝过期的重启确认（回答 revision=' + String(expectedRevision)
-          + '，当前 revision=' + String(state.revision) + '）',
+          '[updater-headless] 拒绝过期的重启确认（回答 revision=' +
+            String(expectedRevision) +
+            '，当前 revision=' +
+            String(state.revision) +
+            '）',
         )
         return { ok: false, error: STALE_CONFIRMATION_ERROR }
       }
@@ -539,8 +567,11 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     async restartAndInstallAsync(expectedRevision?: number | null) {
       if (isStaleConfirmation(state.revision, expectedRevision)) {
         deps.logger.warn(
-          '[updater-headless] 拒绝过期的重启确认（回答 revision=' + String(expectedRevision)
-          + '，当前 revision=' + String(state.revision) + '）',
+          '[updater-headless] 拒绝过期的重启确认（回答 revision=' +
+            String(expectedRevision) +
+            '，当前 revision=' +
+            String(state.revision) +
+            '）',
         )
         return { ok: false, error: STALE_CONFIRMATION_ERROR }
       }
@@ -565,9 +596,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
             }
             return triggered
           } catch (error) {
-            const message = error instanceof Error && error.message !== ''
-              ? error.message
-              : 'native updater failed'
+            const message = error instanceof Error && error.message !== '' ? error.message : 'native updater failed'
             deps.logger.warn('[updater-headless] 原生安装触发失败，按拒绝回执透传：' + message)
             return { ok: false as const, error: message }
           }

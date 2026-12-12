@@ -41,9 +41,8 @@ export const RUNTIME_BADGE_TONE_CLASS: Record<RuntimeBadgeTone, string> = {
 export function formatTimestamp(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  const locale = typeof document !== 'undefined' && document.documentElement.lang !== ''
-    ? document.documentElement.lang
-    : 'zh-CN'
+  const locale =
+    typeof document !== 'undefined' && document.documentElement.lang !== '' ? document.documentElement.lang : 'zh-CN'
   try {
     return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
   } catch {
@@ -63,10 +62,15 @@ export function localizeRegistryError(code: string | undefined, error: string, t
 
 export function metadataComponentText(component: RuntimeMetadataComponent, t: RuntimeTranslate): string {
   switch (component) {
-    case 'current': return t('dshRuntimeMetadataComponentCurrent')
-    case 'override': return t('dshRuntimeMetadataComponentOverride')
-    case 'activation-journal': return t('dshRuntimeMetadataComponentJournal')
-    case 'recovery-marker': return t('dshRuntimeMetadataComponentRecoveryMarker')
-    case 'retained-evidence': return t('dshRuntimeMetadataComponentEvidence')
+    case 'current':
+      return t('dshRuntimeMetadataComponentCurrent')
+    case 'override':
+      return t('dshRuntimeMetadataComponentOverride')
+    case 'activation-journal':
+      return t('dshRuntimeMetadataComponentJournal')
+    case 'recovery-marker':
+      return t('dshRuntimeMetadataComponentRecoveryMarker')
+    case 'retained-evidence':
+      return t('dshRuntimeMetadataComponentEvidence')
   }
 }

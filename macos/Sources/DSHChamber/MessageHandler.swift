@@ -102,10 +102,12 @@ final class ChamberMessageHandler: NSObject, WKScriptMessageHandler {
 
     // MARK: - 初始化
 
-    init(whitelist: Set<String>,
-         expectedOrigin: @escaping () -> String?,
-         isQuitting: @escaping () -> Bool,
-         onInvoke: @escaping (String, Int, String, AnyCodable?) -> Void) {
+    init(
+        whitelist: Set<String>,
+        expectedOrigin: @escaping () -> String?,
+        isQuitting: @escaping () -> Bool,
+        onInvoke: @escaping (String, Int, String, AnyCodable?) -> Void
+    ) {
         self.whitelist = whitelist
         self.expectedOrigin = expectedOrigin
         self.isQuitting = isQuitting
@@ -121,33 +123,37 @@ final class ChamberMessageHandler: NSObject, WKScriptMessageHandler {
 
     // MARK: - WKScriptMessageHandler
 
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) {
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
         // 判定全部收敛到纯函数 fence（WKScriptMessage 不可构造的替代
         // 接缝）；本回调只做输入取值（实时 URL 优先、noteCommitted 兜底——
         // 进程终止后/测试桩无 webView 时用后者）与结果执行。
-        let decision = Self.fence(FenceInput(
-            messageName: message.name,
-            isMainFrame: message.frameInfo.isMainFrame,
-            body: message.body,
-            currentURL: message.webView?.url?.absoluteString ?? lastCommittedURL,
-            expectedOrigin: expectedOrigin(),
-            isQuitting: isQuitting(),
-            whitelist: whitelist
-        ))
+        let decision = Self.fence(
+            FenceInput(
+                messageName: message.name,
+                isMainFrame: message.frameInfo.isMainFrame,
+                body: message.body,
+                currentURL: message.webView?.url?.absoluteString ?? lastCommittedURL,
+                expectedOrigin: expectedOrigin(),
+                isQuitting: isQuitting(),
+                whitelist: whitelist
+            ))
         switch decision {
         case .accept(let id, let method, let payload):
             // 全过 → invoke 上行（controller → BridgeClient → sidecar；
             // 结果回写 __dshChamberResolve 属 controller/桥的职责，不在本文件）。
             let documentId = (message.body as? [String: Any])?["documentId"] as? String
-            guard let documentId else { return } // fence already validated this field
+            guard let documentId else { return }  // fence already validated this field
             onInvoke(documentId, id, method, payload)
         case .reject(let id, let code):
             // 仅当信封可解析出合法 id 时回执（否则无 Promise 可归因——静默
             // 丢弃，不向页面注入无法归因的 JS）。
             guard let id else { return }
             guard let documentId = (message.body as? [String: Any])?["documentId"] as? String,
-                  UUID(uuidString: documentId) != nil else { return }
+                UUID(uuidString: documentId) != nil
+            else { return }
             reject(documentId: documentId, id: id, code: code)
         case .drop:
             return
@@ -215,8 +221,9 @@ final class ChamberMessageHandler: NSObject, WKScriptMessageHandler {
             return .reject(id: addressableID, code: Self.codeAppQuitting)
         }
         guard let envelope, let id = addressableID, let method = envelope["method"] as? String,
-              let documentId = envelope["documentId"] as? String,
-              UUID(uuidString: documentId) != nil else {
+            let documentId = envelope["documentId"] as? String,
+            UUID(uuidString: documentId) != nil
+        else {
             return .reject(id: addressableID, code: Self.codeMalformedEnvelope)
         }
         // 把「JSON 可表示性/深度/有限性预扫」与「payload → AnyCodable 转换」合成
@@ -270,13 +277,13 @@ final class ChamberMessageHandler: NSObject, WKScriptMessageHandler {
     /// 错误码（A 桥版，与 renderer-trust / design 25 §4.4.1 拒绝语义同族：
     /// Electron 侧为 { code: 'ipc_sender_forbidden' } 等，web 侧 shim 据码
     /// reject Promise，UI 按既有错误投影呈现——loud，绝不静默吞错）。
-    static let codeSenderForbidden = "ipc_sender_forbidden"   // origin / 主 frame 信任失败
+    static let codeSenderForbidden = "ipc_sender_forbidden"  // origin / 主 frame 信任失败
     /// 就绪门：expectedOrigin 为 nil（sidecar 未 ready / 重启落闸）。
     /// 与信任拒绝分开编码——渲染端可安全重试，不是「这个发送方永远非法」。
     static let codeNotReady = "ipc_not_ready"
-    static let codeMethodNotAllowed = "method_not_allowed"    // method ∉ 白名单
-    static let codeFrameTooLarge = "frame_too_large"          // 信封 > 4 MiB
-    static let codeMalformedEnvelope = "malformed_envelope"   // 结构/JSON 表示不合法
+    static let codeMethodNotAllowed = "method_not_allowed"  // method ∉ 白名单
+    static let codeFrameTooLarge = "frame_too_large"  // 信封 > 4 MiB
+    static let codeMalformedEnvelope = "malformed_envelope"  // 结构/JSON 表示不合法
     /// 退出清理已开始：与 renderer-trust.ts createTrustedIpc 的
     /// error.code = 'app_quitting'（Error('app is quitting')）同码同语义；
     /// A 桥回执通道只传错误码字符串（与 ipc_sender_forbidden 同款编码）。
@@ -288,8 +295,9 @@ final class ChamberMessageHandler: NSObject, WKScriptMessageHandler {
             shellLog("[shell] 原生通道令牌未注入，无法回执 \(code)（S-06）")
             return
         }
-        evaluateJavaScript?("__dshChamberResolve(\(Self.jsStringLiteral(token)), \(Self.jsStringLiteral(documentId)), \(id), null, "
-            + "\(Self.jsStringLiteral(code)));")
+        evaluateJavaScript?(
+            "__dshChamberResolve(\(Self.jsStringLiteral(token)), \(Self.jsStringLiteral(documentId)), \(id), null, "
+                + "\(Self.jsStringLiteral(code)));")
     }
 
     /// 整值字段校验：JS 数字桥接为 NSNumber，仅接受非布尔、整值且在 Int

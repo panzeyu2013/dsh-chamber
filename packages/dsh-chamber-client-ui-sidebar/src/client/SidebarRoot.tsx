@@ -171,7 +171,9 @@ export function SidebarRoot({
       sidebarFocus.current = undefined
     }
   }, [column, painted])
-  useModalLayer(column, drawer && !collapsed, toggleSidebar)
+  // Hidden sources keep their drawer state, but the modal stack is document-wide.
+  const modalDrawer = painted && drawer && !collapsed
+  useModalLayer(column, modalDrawer, toggleSidebar)
   useLayoutEffect(() => {
     const element = column.current
     if (!painted || !collapsed || element === null) return
@@ -380,7 +382,7 @@ export function SidebarRoot({
       ref={column}
       role={drawer ? 'dialog' : undefined}
       data-shortcut-modal={drawer ? 'sidebar' : undefined}
-      aria-modal={drawer && !collapsed ? true : undefined}
+      aria-modal={modalDrawer || undefined}
       aria-label={drawer ? t('navigation.label') : undefined}
       tabIndex={drawer ? -1 : undefined}
       className={clsx(

@@ -62,8 +62,10 @@ export function presentedSessionFactsMode(
   if (snapshot === undefined) return undefined
   // Only the stale carrier shape (page queue, silence, 5xx) is transient. Version
   // facts (unversioned / forward-skew / watcher-disabled) pass regardless.
-  if (snapshot.stale === true
-    && (snapshot.degradation === undefined || snapshot.degradation === null || snapshot.degradation === 'unavailable')) {
+  if (
+    snapshot.stale === true &&
+    (snapshot.degradation === undefined || snapshot.degradation === null || snapshot.degradation === 'unavailable')
+  ) {
     return undefined
   }
   return mode

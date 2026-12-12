@@ -31,11 +31,11 @@ export const CHECKLIST_PATH = join(ROOT, 'docs', 'checklists', 'upgrade', 'upstr
 export const FORK_BLOCK_PREFIX = 'touchpoints.fork-mirror.'
 export const INDEX_BLOCK = 'touchpoints.index'
 
-const BEGIN = (id) => `<!-- GENERATED:registry:${id}:begin -->`
-const END = (id) => `<!-- GENERATED:registry:${id}:end -->`
+const BEGIN = id => `<!-- GENERATED:registry:${id}:begin -->`
+const END = id => `<!-- GENERATED:registry:${id}:end -->`
 
 /** 表格单元格：转义竖线，避免把行撑破。 */
-const cell = (value) => String(value).replace(/\|/gu, '\\|').replace(/\n/gu, ' ')
+const cell = value => String(value).replace(/\|/gu, '\\|').replace(/\n/gu, ' ')
 
 /** patched 原因串以 `[patch-*]` / `[own-divergent]` 开头，标记列直接从它取。 */
 function markerOf(reason, fallback) {
@@ -46,7 +46,7 @@ function markerOf(reason, fallback) {
 /** `ownNotes`/`droppedNotes` 的键可带通配（如 `README*`），先精确后前缀。 */
 function noteFor(notes, key) {
   if (notes[key] !== undefined) return notes[key]
-  const wildcard = Object.keys(notes).find((pattern) => pattern.endsWith('*') && key.startsWith(pattern.slice(0, -1)))
+  const wildcard = Object.keys(notes).find(pattern => pattern.endsWith('*') && key.startsWith(pattern.slice(0, -1)))
   return wildcard === undefined ? '' : notes[wildcard]
 }
 
@@ -63,10 +63,14 @@ export function renderForkTable(entry) {
     lines.push(`| \`${cell(file)}\` | [own] | ${cell(classify.own[file])} |`)
   }
   for (const file of classify.ownPrefix ?? []) {
-    lines.push(`| \`${cell(file)}\` | [own] | ${cell(noteFor(classify.ownNotes ?? {}, file) || 'chamber 自有（前缀/文件）')} |`)
+    lines.push(
+      `| \`${cell(file)}\` | [own] | ${cell(noteFor(classify.ownNotes ?? {}, file) || 'chamber 自有（前缀/文件）')} |`,
+    )
   }
   for (const file of classify.dropped ?? []) {
-    lines.push(`| \`${cell(file)}\` | [dropped] | ${cell(noteFor(classify.droppedNotes ?? {}, file) || '上游文件有意不镜像')} |`)
+    lines.push(
+      `| \`${cell(file)}\` | [dropped] | ${cell(noteFor(classify.droppedNotes ?? {}, file) || '上游文件有意不镜像')} |`,
+    )
   }
   return lines.join('\n')
 }
@@ -77,15 +81,20 @@ export function renderIndexTable(registry) {
   for (const entry of registry.entries) {
     const upstream = entry.upstream === null ? `（原 ${entry.upstreamFormer}）` : `\`${entry.upstream}\``
     const refs = [...(entry.deviations ?? []), ...(entry.relatedGates ?? [])]
-    lines.push([
-      `\`${entry.id}\``,
-      entry.type,
-      upstream,
-      `\`${entry.ours}\``,
-      (entry.criteria ?? []).join(', ') || '—',
-      refs.join(', ') || '—',
-      entry.status,
-    ].join(' | ').replace(/^/u, '| ').replace(/$/u, ' |'))
+    lines.push(
+      [
+        `\`${entry.id}\``,
+        entry.type,
+        upstream,
+        `\`${entry.ours}\``,
+        (entry.criteria ?? []).join(', ') || '—',
+        refs.join(', ') || '—',
+        entry.status,
+      ]
+        .join(' | ')
+        .replace(/^/u, '| ')
+        .replace(/$/u, ' |'),
+    )
   }
   return lines.join('\n')
 }
@@ -128,8 +137,9 @@ export function extractBlock(text, id) {
 export function applyBlocks(text, registry) {
   const blocks = renderBlocks(registry)
   const declared = new Set(registry.generatedBlocks)
-  const undeclaredViews = [...blocks.keys()].filter((id) => !declared.has(id))
-  if (undeclaredViews.length > 0) return { text: null, error: `generatedBlocks 未声明全部生成视图: ${undeclaredViews.join(', ')}` }
+  const undeclaredViews = [...blocks.keys()].filter(id => !declared.has(id))
+  if (undeclaredViews.length > 0)
+    return { text: null, error: `generatedBlocks 未声明全部生成视图: ${undeclaredViews.join(', ')}` }
   for (const id of markerIds(text)) {
     if (!declared.has(id)) return { text: null, error: `文档存在未声明的 GENERATED 标记: ${id}（先声明或删除）` }
   }
@@ -153,12 +163,19 @@ export function checkBlocks(text, registry) {
   const blocks = renderBlocks(registry)
   const declared = new Set(registry.generatedBlocks ?? [])
   // 声明必须与渲染面一一对应：否则删掉一条声明就能静默关掉对应视图的保鲜。
-  for (const id of blocks.keys()) if (!declared.has(id)) findings.push(`渲染面存在未声明的块: ${id}（generatedBlocks 必须覆盖全部生成视图）`)
+  for (const id of blocks.keys())
+    if (!declared.has(id)) findings.push(`渲染面存在未声明的块: ${id}（generatedBlocks 必须覆盖全部生成视图）`)
   for (const id of markerIds(text)) if (!declared.has(id)) findings.push(`文档里存在未声明的 GENERATED 块标记: ${id}`)
   for (const id of registry.generatedBlocks) {
-    if (!blocks.has(id)) { findings.push(`generatedBlocks 声明了未定义的块: ${id}`); continue }
+    if (!blocks.has(id)) {
+      findings.push(`generatedBlocks 声明了未定义的块: ${id}`)
+      continue
+    }
     const found = extractBlock(text, id)
-    if (found.error !== null) { findings.push(found.error); continue }
+    if (found.error !== null) {
+      findings.push(found.error)
+      continue
+    }
     const expected = '\n' + blocks.get(id) + '\n'
     if (found.content !== expected) findings.push(`块 ${id} 与 registry 不一致（跑 registry-views.mjs --write）`)
   }
@@ -174,8 +191,11 @@ const USAGE = [
 ].join('\n')
 
 function main(argv) {
-  if (argv.includes('--help') || argv.includes('-h')) { console.log(USAGE); return }
-  const unknown = argv.filter((arg) => !['--write', '--check'].includes(arg))
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log(USAGE)
+    return
+  }
+  const unknown = argv.filter(arg => !['--write', '--check'].includes(arg))
   if (unknown.length > 0) {
     console.error('registry-views: 未知参数 ' + unknown.join(' '))
     console.error(USAGE)
@@ -195,7 +215,9 @@ function main(argv) {
   const shapeFindings = validateRegistry(registry)
   if (shapeFindings.length > 0) {
     for (const finding of shapeFindings) console.error('✗ ' + finding)
-    console.error('\nregistry-views: registry.json schema 校验失败——先跑 node scripts/upstream/registry/verify-registry.mjs')
+    console.error(
+      '\nregistry-views: registry.json schema 校验失败——先跑 node scripts/upstream/registry/verify-registry.mjs',
+    )
     process.exitCode = 1
     return
   }

@@ -70,11 +70,13 @@ function isLoopbackIp(address: string): boolean {
 function isPrivateIp(address: string): boolean {
   const v4 = ipv4Octets(address)
   if (v4 !== null) {
-    return v4[0] === 10
-      || (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31)
-      || (v4[0] === 192 && v4[1] === 168)
-      || (v4[0] === 169 && v4[1] === 254)
-      || (v4[0] === 100 && v4[1] >= 64 && v4[1] <= 127)
+    return (
+      v4[0] === 10 ||
+      (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31) ||
+      (v4[0] === 192 && v4[1] === 168) ||
+      (v4[0] === 169 && v4[1] === 254) ||
+      (v4[0] === 100 && v4[1] >= 64 && v4[1] <= 127)
+    )
   }
   if (isIP(address) !== 6) return false
   return /^f[cd]/.test(address) || /^fe[89ab]/.test(address)
@@ -89,8 +91,15 @@ function parseAuthority(protocol: 'http:' | 'https:', rawHost: string | undefine
   if (rawHost === undefined || rawHost === '' || rawHost.includes(',') || /[\s/@]/.test(rawHost)) return null
   try {
     const parsed = new URL(`${protocol}//${rawHost}`)
-    if (parsed.username !== '' || parsed.password !== '' || parsed.pathname !== '/'
-      || parsed.search !== '' || parsed.hash !== '' || parsed.host !== rawHost.toLowerCase()) return null
+    if (
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      parsed.pathname !== '/' ||
+      parsed.search !== '' ||
+      parsed.hash !== '' ||
+      parsed.host !== rawHost.toLowerCase()
+    )
+      return null
     return parsed
   } catch {
     return null
@@ -102,11 +111,16 @@ function canonicalOrigin(raw: string | undefined): string | null {
   try {
     const parsed = new URL(raw)
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return raw === parsed.origin ? parsed.origin : null
-    if ((parsed.protocol === 'capacitor:' || parsed.protocol === 'openchamber-ui:')
-      && parsed.username === '' && parsed.password === ''
-      && (parsed.pathname === '' || parsed.pathname === '/')
-      && parsed.search === '' && parsed.hash === ''
-      && raw === `${parsed.protocol}//${parsed.host}`) return raw
+    if (
+      (parsed.protocol === 'capacitor:' || parsed.protocol === 'openchamber-ui:') &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      (parsed.pathname === '' || parsed.pathname === '/') &&
+      parsed.search === '' &&
+      parsed.hash === '' &&
+      raw === `${parsed.protocol}//${parsed.host}`
+    )
+      return raw
     return null
   } catch {
     return null
@@ -133,27 +147,64 @@ export function createGatewayRequestPolicy(config: GatewayConfig): GatewayReques
     // lines, so inspect the original pairs before any auth work: a valid first
     // value must never mask a second attacker-controlled one.
     if (hasDuplicateRawHeader(req, 'authorization')) {
-      return { allowed: false, status: 400, code: 'bad_request', headers: {}, clientAddress: '', secure: false, reason: { kind: 'malformed_headers' } }
+      return {
+        allowed: false,
+        status: 400,
+        code: 'bad_request',
+        headers: {},
+        clientAddress: '',
+        secure: false,
+        reason: { kind: 'malformed_headers' },
+      }
     }
-    if (hasDuplicateRawHeader(req, 'host')
-      || (trustedProxy && (hasDuplicateRawHeader(req, 'x-forwarded-host')
-        || hasDuplicateRawHeader(req, 'x-forwarded-proto')
-        || hasDuplicateRawHeader(req, 'x-forwarded-for')))) {
-      return { allowed: false, status: 421, code: 'misdirected_request', headers: {}, clientAddress: '', secure: false, reason: { kind: 'host_rejected' } }
+    if (
+      hasDuplicateRawHeader(req, 'host') ||
+      (trustedProxy &&
+        (hasDuplicateRawHeader(req, 'x-forwarded-host') ||
+          hasDuplicateRawHeader(req, 'x-forwarded-proto') ||
+          hasDuplicateRawHeader(req, 'x-forwarded-for')))
+    ) {
+      return {
+        allowed: false,
+        status: 421,
+        code: 'misdirected_request',
+        headers: {},
+        clientAddress: '',
+        secure: false,
+        reason: { kind: 'host_rejected' },
+      }
     }
     const forwardedHost = trustedProxy ? headerValueAnyCase(req.headers, 'x-forwarded-host') : undefined
     const forwardedProto = trustedProxy ? headerValueAnyCase(req.headers, 'x-forwarded-proto') : undefined
     const forwardedFor = trustedProxy ? headerValueAnyCase(req.headers, 'x-forwarded-for') : undefined
-    if ((forwardedHost !== undefined && forwardedHost.includes(','))
-      || (forwardedProto !== undefined && forwardedProto.includes(','))
-      || (forwardedFor !== undefined && (forwardedFor.includes(',') || normalizeIp(forwardedFor) === ''))) {
-      return { allowed: false, status: 421, code: 'misdirected_request', headers: {}, clientAddress: '', secure: false, reason: { kind: 'host_rejected' } }
+    if (
+      (forwardedHost !== undefined && forwardedHost.includes(',')) ||
+      (forwardedProto !== undefined && forwardedProto.includes(',')) ||
+      (forwardedFor !== undefined && (forwardedFor.includes(',') || normalizeIp(forwardedFor) === ''))
+    ) {
+      return {
+        allowed: false,
+        status: 421,
+        code: 'misdirected_request',
+        headers: {},
+        clientAddress: '',
+        secure: false,
+        reason: { kind: 'host_rejected' },
+      }
     }
 
     const socketSecure = req.socket?.encrypted === true
     const protocol: 'http:' | 'https:' = socketSecure || forwardedProto?.toLowerCase() === 'https' ? 'https:' : 'http:'
     if (forwardedProto !== undefined && forwardedProto !== 'http' && forwardedProto !== 'https') {
-      return { allowed: false, status: 421, code: 'misdirected_request', headers: {}, clientAddress: '', secure: false, reason: { kind: 'host_rejected' } }
+      return {
+        allowed: false,
+        status: 421,
+        code: 'misdirected_request',
+        headers: {},
+        clientAddress: '',
+        secure: false,
+        reason: { kind: 'host_rejected' },
+      }
     }
     const rawHost = forwardedHost ?? headerValueAnyCase(req.headers, 'host')
     const authority = parseAuthority(protocol, rawHost)
@@ -162,7 +213,15 @@ export function createGatewayRequestPolicy(config: GatewayConfig): GatewayReques
     // missing XFF is unknown, not a loopback/private fallback.
     const clientAddress = trustedProxy ? forwardedClient : peerAddress
     if (authority === null) {
-      return { allowed: false, status: 421, code: 'misdirected_request', headers: {}, clientAddress, secure: protocol === 'https:', reason: { kind: 'host_rejected', ...(rawHost !== undefined && rawHost !== '' ? { host: rawHost } : {}) } }
+      return {
+        allowed: false,
+        status: 421,
+        code: 'misdirected_request',
+        headers: {},
+        clientAddress,
+        secure: protocol === 'https:',
+        reason: { kind: 'host_rejected', ...(rawHost !== undefined && rawHost !== '' ? { host: rawHost } : {}) },
+      }
     }
 
     let requestOrigin: string | null = null
@@ -171,8 +230,10 @@ export function createGatewayRequestPolicy(config: GatewayConfig): GatewayReques
       const publicAddress = hostIp(explicitAuthority.hostname)
       const publicIsLoopback = explicitAuthority.hostname === 'localhost' || isLoopbackIp(publicAddress)
       const publicIsPrivate = isPrivateIp(publicAddress)
-      if ((!publicIsLoopback || isLoopbackIp(clientAddress))
-        && (!publicIsPrivate || isLoopbackIp(clientAddress) || isPrivateIp(clientAddress))) {
+      if (
+        (!publicIsLoopback || isLoopbackIp(clientAddress)) &&
+        (!publicIsPrivate || isLoopbackIp(clientAddress) || isPrivateIp(clientAddress))
+      ) {
         requestOrigin = explicitAuthority.origin
       }
     } else {
@@ -183,35 +244,62 @@ export function createGatewayRequestPolicy(config: GatewayConfig): GatewayReques
       const peerPrivate = isPrivateIp(clientAddress)
       const effectivePort = authority.port === '' ? (protocol === 'https:' ? 443 : 80) : Number(authority.port)
       const localPortMatches = effectivePort === listenPort
-      if (localPortMatches && ((authorityLoopback && peerLoopback)
-        || (authorityPrivate && (peerLoopback || peerPrivate)))) {
+      if (
+        localPortMatches &&
+        ((authorityLoopback && peerLoopback) || (authorityPrivate && (peerLoopback || peerPrivate)))
+      ) {
         requestOrigin = authority.origin
       }
     }
     if (requestOrigin === null) {
-      return { allowed: false, status: 421, code: 'misdirected_request', headers: {}, clientAddress, secure: protocol === 'https:', reason: { kind: 'host_rejected', host: authority.host } }
+      return {
+        allowed: false,
+        status: 421,
+        code: 'misdirected_request',
+        headers: {},
+        clientAddress,
+        secure: protocol === 'https:',
+        reason: { kind: 'host_rejected', host: authority.host },
+      }
     }
 
     const originHeader = headerValueAnyCase(req.headers, 'origin')
     const origin = canonicalOrigin(originHeader)
     if (originHeader !== undefined && (origin === null || (origin !== requestOrigin && !allowedOrigins.has(origin)))) {
       return {
-        allowed: false, status: 403, code: 'origin_forbidden', headers: {}, clientAddress, secure: protocol === 'https:',
-        reason: origin === null
-          ? { kind: 'origin_invalid', origin: originHeader }
-          : { kind: 'origin_mismatch', origin, authority: requestOrigin },
+        allowed: false,
+        status: 403,
+        code: 'origin_forbidden',
+        headers: {},
+        clientAddress,
+        secure: protocol === 'https:',
+        reason:
+          origin === null
+            ? { kind: 'origin_invalid', origin: originHeader }
+            : { kind: 'origin_mismatch', origin, authority: requestOrigin },
       }
     }
     // A cross-site browser request without an Origin must not bypass the Origin
     // check via a navigation or media load; allowlisted CORS calls carry Origin.
     if (originHeader === undefined && headerValueAnyCase(req.headers, 'sec-fetch-site') === 'cross-site') {
-      return { allowed: false, status: 403, code: 'origin_forbidden', headers: {}, clientAddress, secure: protocol === 'https:', reason: { kind: 'cross_site_no_origin' } }
+      return {
+        allowed: false,
+        status: 403,
+        code: 'origin_forbidden',
+        headers: {},
+        clientAddress,
+        secure: protocol === 'https:',
+        reason: { kind: 'cross_site_no_origin' },
+      }
     }
-    const headers: Record<string, string> = origin === null ? {} : {
-      'access-control-allow-origin': origin,
-      'access-control-allow-credentials': 'true',
-      vary: 'Origin',
-    }
+    const headers: Record<string, string> =
+      origin === null
+        ? {}
+        : {
+            'access-control-allow-origin': origin,
+            'access-control-allow-credentials': 'true',
+            vary: 'Origin',
+          }
     return { allowed: true, status: 200, code: 'ok', headers, clientAddress, secure: protocol === 'https:' }
   }
 
@@ -231,4 +319,3 @@ export function createGatewayRequestPolicy(config: GatewayConfig): GatewayReques
     },
   }
 }
-

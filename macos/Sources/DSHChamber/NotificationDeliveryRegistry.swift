@@ -165,7 +165,8 @@ public final class NotificationDeliveryRegistry {
             let wanted = Set(notificationIds)
             for entry in insertionOrder {
                 guard let last = entry.identifier.split(separator: ".").last,
-                      let id = Int(last), wanted.contains(id) else { continue }
+                    let id = Int(last), wanted.contains(id)
+                else { continue }
                 requestedByNotificationId.append(entry)
             }
         }
@@ -200,7 +201,9 @@ public final class NotificationDeliveryRegistry {
             // 按 (sourceId, identifier) 成对删除：identifier 会跨 sidecar 重启
             // 重用，只按 identifier 删会误删别的来源仍在册的插入序槽位，令 16 条
             // 上限名存实亡。
-            insertionOrder.removeAll { removedPairs.contains(Self.deliveryKey(sourceId: $0.sourceId, identifier: $0.identifier)) }
+            insertionOrder.removeAll {
+                removedPairs.contains(Self.deliveryKey(sourceId: $0.sourceId, identifier: $0.identifier))
+            }
             if retiredIdentifiers.count > Self.maxRetiredIdentifiers {
                 retiredIdentifiers.removeFirst(retiredIdentifiers.count - Self.maxRetiredIdentifiers)
             }

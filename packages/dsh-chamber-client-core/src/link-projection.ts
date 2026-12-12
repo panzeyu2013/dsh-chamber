@@ -61,20 +61,33 @@ interface OrderedTransportStatus {
 }
 
 function matchesRow(row: TransportRow | undefined, status: OrderedTransportStatus): boolean {
-  return !!row && row.kind === status.kind && row.transport === status.transport && row.statusOwner === status.order?.owner
+  return (
+    !!row && row.kind === status.kind && row.transport === status.transport && row.statusOwner === status.order?.owner
+  )
 }
 
 /** Pull results, operation replies and pushes all describe the same ordered status. */
-export function acceptsTransportStatus(row: TransportRow | undefined, next: OrderedTransportStatus, previous?: OrderedTransportStatus): boolean {
+export function acceptsTransportStatus(
+  row: TransportRow | undefined,
+  next: OrderedTransportStatus,
+  previous?: OrderedTransportStatus,
+): boolean {
   if (!matchesRow(row, next)) return false
   const order = next.order
   if (!order) return true
-  return Number.isSafeInteger(order.revision) && order.revision > 0 &&
+  return (
+    Number.isSafeInteger(order.revision) &&
+    order.revision > 0 &&
     (previous?.order?.owner !== order.owner || order.revision > previous.order.revision)
+  )
 }
 
 /** Install a roster atomically with the statuses it still owns. */
-export function retainTransportStatuses<T extends OrderedTransportStatus>(rows: readonly TransportRow[], statuses: Record<string, T>, sampled?: Record<string, T | null>): Record<string, T> {
+export function retainTransportStatuses<T extends OrderedTransportStatus>(
+  rows: readonly TransportRow[],
+  statuses: Record<string, T>,
+  sampled?: Record<string, T | null>,
+): Record<string, T> {
   const byId = new Map(rows.map(row => [row.id, row]))
   let kept = statuses
   for (const [id, status] of Object.entries(statuses)) {

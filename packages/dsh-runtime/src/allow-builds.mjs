@@ -17,7 +17,7 @@ export const ALLOW_BUILDS = [
   'protobufjs',
   '@google/genai',
   '@deepseek-ai/dsh-subprocess-local',
-];
+]
 
 /**
  * 显式否认的 build-script 依赖（design 18 §4）。
@@ -42,7 +42,7 @@ export const ALLOW_BUILDS = [
  * 是 no-op。运行时闭包的安装脚本集只能由真机首装验证，因此在对齐前保留放行；对齐需
  * 一次全新安装的门禁证据（属已知取舍，见 design 18 §4）。
  */
-export const DENY_BUILDS = ['msgpackr-extract', 'node-addon-require-builtin'];
+export const DENY_BUILDS = ['msgpackr-extract', 'node-addon-require-builtin']
 
 /**
  * 渲染 pnpm-workspace.yaml 的 allowBuilds 块（两个生成点共用，防漂移）：
@@ -51,7 +51,7 @@ export const DENY_BUILDS = ['msgpackr-extract', 'node-addon-require-builtin'];
  */
 export function renderAllowBuildsBlock() {
   return [
-    ...ALLOW_BUILDS.map((name) => `  ${JSON.stringify(name)}: true`),
-    ...DENY_BUILDS.map((name) => `  ${JSON.stringify(name)}: false`),
-  ].join('\n');
+    ...ALLOW_BUILDS.map(name => `  ${JSON.stringify(name)}: true`),
+    ...DENY_BUILDS.map(name => `  ${JSON.stringify(name)}: false`),
+  ].join('\n')
 }

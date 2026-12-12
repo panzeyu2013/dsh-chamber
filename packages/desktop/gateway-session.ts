@@ -110,9 +110,10 @@ export function gatewaySessionKeyFor(origin: GatewaySessionOrigin, protocol: 'ht
 export function gatewaySessionScopeForConnection(
   spec: Pick<TransportInstanceSpec, 'id' | 'transport' | 'host' | 'user' | 'sshPort' | 'remotePort'>,
 ): string {
-  const target = spec.transport === 'ssh'
-    ? ['ssh', spec.host, spec.user, spec.sshPort, spec.remotePort]
-    : ['http', spec.host, spec.remotePort]
+  const target =
+    spec.transport === 'ssh'
+      ? ['ssh', spec.host, spec.user, spec.sshPort, spec.remotePort]
+      : ['http', spec.host, spec.remotePort]
   const digest = createHash('sha256').update(JSON.stringify(target)).digest('hex')
   return `v1:${spec.id}:${digest}`
 }
@@ -150,7 +151,11 @@ export function gatewayRegistrationAuthHeaders(
  *  logged or persisted. */
 export type GatewaySessionResult =
   | { ok: true; cookie: string }
-  | { ok: false; error: string; code: 'invalid_credentials' | 'rate_limited' | 'auth_busy' | 'server' | 'network' | 'other' | 'stale' }
+  | {
+      ok: false
+      error: string
+      code: 'invalid_credentials' | 'rate_limited' | 'auth_busy' | 'server' | 'network' | 'other' | 'stale'
+    }
 
 /** The session manager surface. */
 export interface GatewaySessionManager {
@@ -160,7 +165,12 @@ export interface GatewaySessionManager {
    *  invalid origin (programmer error, mirroring instance-proxy's baseUrl gate). */
   ensureSession(origin: GatewaySessionOrigin, password: string, signal?: AbortSignal): Promise<GatewaySessionResult>
   /** Publish a successful renewal only if the current route accepts its Cookie synchronously. */
-  renewSession(origin: GatewaySessionOrigin, password: string, accept: (cookie: string) => boolean, signal?: AbortSignal): Promise<GatewaySessionResult>
+  renewSession(
+    origin: GatewaySessionOrigin,
+    password: string,
+    accept: (cookie: string) => boolean,
+    signal?: AbortSignal,
+  ): Promise<GatewaySessionResult>
   /** Exact-session generation. Invalidation and successful renewal supersede old credential flows. */
   generation(origin: GatewaySessionOrigin): number
   /** Current-generation proof from verification or an accepted renewal. */
@@ -214,7 +224,8 @@ export const GATEWAY_LOGIN_RETRY_AFTER_MAX_MS = 15 * 60 * 1000
 /** RFC 7231 IMF-fixdate only. Date.parse() accepts loose strings ("1.5", "-5"),
  *  which would silently become a 2001 timestamp; a non-date must fall back to the
  *  local 5min courtesy window instead. */
-const GATEWAY_RETRY_AFTER_HTTP_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
+const GATEWAY_RETRY_AFTER_HTTP_DATE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
 /** The session cookie name — shared wire-protocol single source with the gateway
  *  server and the proxy injection gate. */
 export const GATEWAY_SESSION_COOKIE_NAME = PROTO_SESSION_COOKIE_NAME
@@ -245,7 +256,10 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
   /** Login attempts whose late result could otherwise repopulate an invalidated
    *  generation: invalidation marks matching attempts stale, and they may still
    *  settle for their caller but cannot mutate shared cookie/backoff state. */
-  interface LoginAttempt { invalidated: boolean; generation: number }
+  interface LoginAttempt {
+    invalidated: boolean
+    generation: number
+  }
   const activeLogins = new Map<string, Set<LoginAttempt>>()
   let disposed = false
 
@@ -296,34 +310,46 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new TypeError('gateway baseUrl must be an http(s) origin')
     }
-    if (parsed.username !== '' || parsed.password !== ''
-      || (parsed.pathname !== '/' && parsed.pathname !== '')
-      || parsed.search !== '' || parsed.hash !== '') {
+    if (
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      (parsed.pathname !== '/' && parsed.pathname !== '') ||
+      parsed.search !== '' ||
+      parsed.hash !== ''
+    ) {
       throw new TypeError('gateway baseUrl must be an origin (no credentials/path/query)')
     }
     const expected = origin.insecureHttp ? 'http:' : 'https:'
     if (parsed.protocol !== expected) {
-      throw new TypeError(`gateway baseUrl scheme ${parsed.protocol} does not match insecureHttp=${origin.insecureHttp}`)
+      throw new TypeError(
+        `gateway baseUrl scheme ${parsed.protocol} does not match insecureHttp=${origin.insecureHttp}`,
+      )
     }
     if (origin.authority !== undefined) {
       // Host override shape guard (mirrors instance-proxy's authority gate):
       // host[:port], bracketed IPv6 allowed, no path/query/userinfo/fragment.
-      if (typeof origin.authority !== 'string' || origin.authority.length > 253
-        || !/^(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/.test(origin.authority)
-        || origin.authority.includes('://')) {
+      if (
+        typeof origin.authority !== 'string' ||
+        origin.authority.length > 253 ||
+        !/^(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:.]+\])(?::\d{1,5})?$/.test(origin.authority) ||
+        origin.authority.includes('://')
+      ) {
         throw new TypeError('gateway authority must be a host[:port] without path/query/credentials')
       }
     }
-    if (typeof origin.scope !== 'string'
-      || origin.scope.length > 160 || !/^[a-zA-Z0-9._:-]+$/.test(origin.scope)) {
+    if (typeof origin.scope !== 'string' || origin.scope.length > 160 || !/^[a-zA-Z0-9._:-]+$/.test(origin.scope)) {
       throw new TypeError('gateway session scope must be a bounded identifier')
     }
     if (origin.socketPath !== undefined) {
       // POSIX ssh-tunnel login target: an absolute filesystem path, no NUL, and
       // only for the plain-http origin a UDS tunnel always is (https over UDS is
       // not a shape this transport produces).
-      if (typeof origin.socketPath !== 'string' || !origin.socketPath.startsWith('/')
-        || origin.socketPath.includes('\0') || origin.socketPath.length > 200) {
+      if (
+        typeof origin.socketPath !== 'string' ||
+        !origin.socketPath.startsWith('/') ||
+        origin.socketPath.includes('\0') ||
+        origin.socketPath.length > 200
+      ) {
         throw new TypeError('gateway session socketPath must be an absolute filesystem path')
       }
       if (parsed.protocol !== 'http:') {
@@ -384,10 +410,18 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
   /** Classify a non-success login status; no secret ever appears in these messages. */
   function loginFailure(statusCode: number): Extract<GatewaySessionResult, { ok: false }> {
     if (statusCode === 401 || statusCode === 400 || statusCode === 413) {
-      return { ok: false, code: 'invalid_credentials', error: `the gateway rejected the password login (HTTP ${statusCode}) — re-enter the password` }
+      return {
+        ok: false,
+        code: 'invalid_credentials',
+        error: `the gateway rejected the password login (HTTP ${statusCode}) — re-enter the password`,
+      }
     }
     if (statusCode === 429) {
-      return { ok: false, code: 'rate_limited', error: 'the gateway is rate-limiting login attempts (429) — back off before retrying' }
+      return {
+        ok: false,
+        code: 'rate_limited',
+        error: 'the gateway is rate-limiting login attempts (429) — back off before retrying',
+      }
     }
     if (statusCode === 503) {
       return { ok: false, code: 'auth_busy', error: 'the gateway login service is overloaded (503) — retry shortly' }
@@ -407,7 +441,10 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
    *  when it is gone and resets when the remote port is closed.
    *  Only the socket's own code is surfaced — never a message that could embed a
    *  credential. */
-  function loginTransportFailure(error: NodeJS.ErrnoException, tunneled: boolean): Extract<GatewaySessionResult, { ok: false }> {
+  function loginTransportFailure(
+    error: NodeJS.ErrnoException,
+    tunneled: boolean,
+  ): Extract<GatewaySessionResult, { ok: false }> {
     const code = error.code ?? 'unknown'
     if (code === 'ECONNREFUSED') {
       return {
@@ -422,8 +459,11 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
       return {
         ok: false,
         code: 'network',
-        error: 'the gateway closed the login connection without answering (' + code + ') — the gateway process may have exited or failed to start'
-          + (tunneled ? '; check its service on the remote host' : ''),
+        error:
+          'the gateway closed the login connection without answering (' +
+          code +
+          ') — the gateway process may have exited or failed to start' +
+          (tunneled ? '; check its service on the remote host' : ''),
       }
     }
     if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
@@ -435,14 +475,23 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
     return { ok: false, code: 'network', error: 'the gateway login request failed (' + code + ')' }
   }
 
-  function login(origin: GatewaySessionOrigin, password: string, cacheCookie: boolean, signal?: AbortSignal): Promise<GatewaySessionResult> {
+  function login(
+    origin: GatewaySessionOrigin,
+    password: string,
+    cacheCookie: boolean,
+    signal?: AbortSignal,
+  ): Promise<GatewaySessionResult> {
     const { key, url } = resolveOrigin(origin)
     if (disposed || signal?.aborted === true) return Promise.resolve(staleResult())
     // 429 courtesy backoff: while throttled the manager answers the cached
     // rate_limited failure WITHOUT touching the network (a loop must not hammer).
     const until = throttledUntil.get(key)
     if (until !== undefined && now() < until) {
-      return Promise.resolve({ ok: false, code: 'rate_limited', error: 'the gateway is rate-limiting login attempts (429) — backing off before retrying' })
+      return Promise.resolve({
+        ok: false,
+        code: 'rate_limited',
+        error: 'the gateway is rate-limiting login attempts (429) — backing off before retrying',
+      })
     }
     if (until !== undefined) throttledUntil.delete(key)
     const request = deps.request ?? (origin.insecureHttp ? nodeHttpRequest : nodeHttpsRequest)
@@ -462,9 +511,12 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
         if (settled) return
         settled = true
         signal?.removeEventListener('abort', onAbort)
-        if (timer !== null) { clearTimeout(timer); timer = null }
-        const mayMutateSharedState = !disposed && signal?.aborted !== true && !attempt.invalidated
-          && generationForKey(key) === attempt.generation
+        if (timer !== null) {
+          clearTimeout(timer)
+          timer = null
+        }
+        const mayMutateSharedState =
+          !disposed && signal?.aborted !== true && !attempt.invalidated && generationForKey(key) === attempt.generation
         if (result.ok && mayMutateSharedState) {
           if (cacheCookie) storeSession(key, result.cookie)
           throttledUntil.delete(key)
@@ -483,7 +535,9 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
       const onResponse = (res: IncomingMessage): void => {
         // Always drain the body so the socket is released.
         res.resume()
-        res.on('error', () => done({ ok: false, code: 'network', error: 'the gateway login response was interrupted (network error)' }))
+        res.on('error', () =>
+          done({ ok: false, code: 'network', error: 'the gateway login response was interrupted (network error)' }),
+        )
         const status = res.statusCode ?? 0
         if (status === 0) {
           done({ ok: false, code: 'network', error: 'the gateway login response was interrupted (network error)' })
@@ -494,7 +548,11 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
           // Manual redirect handling: the 3xx carries the session cookie — never followed.
           const cookie = parseSessionCookie(res.headers['set-cookie'])
           if (cookie === null) {
-            done({ ok: false, code: 'other', error: 'the gateway answered a login redirect without a dsh_gateway_session cookie' })
+            done({
+              ok: false,
+              code: 'other',
+              error: 'the gateway answered a login redirect without a dsh_gateway_session cookie',
+            })
             return
           }
           done({ ok: true, cookie })
@@ -502,24 +560,28 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
         }
         done(loginFailure(status))
       }
-      req = request(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': String(Buffer.byteLength(body)),
-          accept: 'application/json',
-          // Tunnel Host override: present the REMOTE listener authority so the
-          // gateway's request policy (authority port == listen port) accepts it.
-          ...(origin.authority === undefined ? {} : { host: origin.authority }),
+      req = request(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(body)),
+            accept: 'application/json',
+            // Tunnel Host override: present the REMOTE listener authority so the
+            // gateway's request policy (authority port == listen port) accepts it.
+            ...(origin.authority === undefined ? {} : { host: origin.authority }),
+          },
+          // A configured pin turns the login into a PINNED connection exactly like
+          // the identity probe: rejectUnauthorized:false (pin replaces CA trust) +
+          // agent:false (a fresh socket, so secureConnect always fires); inert for
+          // http and pin-less https origins, exactly the probe's guard.
+          ...(origin.insecureHttp || origin.spkiPin === undefined ? {} : { rejectUnauthorized: false, agent: false }),
+          // POSIX ssh tunnel: the login is reachable only through the UDS listener.
+          ...(origin.socketPath === undefined ? {} : { socketPath: origin.socketPath }),
         },
-        // A configured pin turns the login into a PINNED connection exactly like
-        // the identity probe: rejectUnauthorized:false (pin replaces CA trust) +
-        // agent:false (a fresh socket, so secureConnect always fires); inert for
-        // http and pin-less https origins, exactly the probe's guard.
-        ...(origin.insecureHttp || origin.spkiPin === undefined ? {} : { rejectUnauthorized: false, agent: false }),
-        // POSIX ssh tunnel: the login is reachable only through the UDS listener.
-        ...(origin.socketPath === undefined ? {} : { socketPath: origin.socketPath }),
-      }, onResponse)
+        onResponse,
+      )
       req.on('error', (error: NodeJS.ErrnoException) => {
         if (error.code === SPKI_PIN_MISMATCH_CODE) {
           // A mismatched pin is DETERMINISTIC: classified 'other', which the
@@ -529,12 +591,28 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
         }
         done(loginTransportFailure(error, origin.authority !== undefined))
       })
-      if (settled) { req.destroy(); return }
-      if (signal?.aborted === true) { onAbort(); return }
+      if (settled) {
+        req.destroy()
+        return
+      }
+      if (signal?.aborted === true) {
+        onAbort()
+        return
+      }
       signal?.addEventListener('abort', onAbort, { once: true })
-      timer = setTimeout(() => done({ ok: false, code: 'network', error: `the gateway did not answer the login request within ${GATEWAY_LOGIN_TIMEOUT_MS}ms` }), GATEWAY_LOGIN_TIMEOUT_MS)
+      timer = setTimeout(
+        () =>
+          done({
+            ok: false,
+            code: 'network',
+            error: `the gateway did not answer the login request within ${GATEWAY_LOGIN_TIMEOUT_MS}ms`,
+          }),
+        GATEWAY_LOGIN_TIMEOUT_MS,
+      )
       timer.unref()
-      const dispatch = (): void => { if (!settled) req!.end(body) }
+      const dispatch = (): void => {
+        if (!settled) req!.end(body)
+      }
       // A pinned connection can write the password only after proving the peer key.
       if (!origin.insecureHttp && origin.spkiPin !== undefined) attachSpkiPinVerifier(req, origin.spkiPin, dispatch)
       else dispatch()
@@ -555,7 +633,11 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
       if (!isCurrent()) return staleResult()
       if (!result.ok) return result
       let accepted = false
-      try { accepted = accept(result.cookie) } catch { /* the existing route can still serve */ }
+      try {
+        accepted = accept(result.cookie)
+      } catch {
+        /* the existing route can still serve */
+      }
       if (!isCurrent()) return staleResult()
       if (!accepted) {
         return { ok: false, code: 'other', error: 'the renewed gateway session could not be registered' }
@@ -610,12 +692,24 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
         throw new TypeError('gateway session scope must be a bounded identifier')
       }
       const suffix = `|scope:${scope}`
-      const keys = new Set([...cache.keys(), ...throttledUntil.keys(), ...activeLogins.keys(), ...generations.keys(), ...registrationProofs.keys()])
+      const keys = new Set([
+        ...cache.keys(),
+        ...throttledUntil.keys(),
+        ...activeLogins.keys(),
+        ...generations.keys(),
+        ...registrationProofs.keys(),
+      ])
       for (const key of keys) if (key.endsWith(suffix)) invalidateKey(key)
     },
     dispose(): void {
       disposed = true
-      const keys = new Set([...cache.keys(), ...throttledUntil.keys(), ...activeLogins.keys(), ...generations.keys(), ...registrationProofs.keys()])
+      const keys = new Set([
+        ...cache.keys(),
+        ...throttledUntil.keys(),
+        ...activeLogins.keys(),
+        ...generations.keys(),
+        ...registrationProofs.keys(),
+      ])
       for (const key of keys) generations.set(key, generationForKey(key) + 1)
       for (const attempts of activeLogins.values()) {
         for (const attempt of attempts) attempt.invalidated = true

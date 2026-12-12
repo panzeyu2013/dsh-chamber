@@ -25,29 +25,32 @@ export function registerGatewayPluginHandlers(ctx: ShellIpcCtx): void {
   // SPKI pin/authority/UDS socket — never a renderer-supplied URL or credential, and never
   // the pre-refresh snapshot (the registry record is the one truth a session refresh updates).
   deps.ipc.handle(IPC_CHANNELS.GATEWAY_PLUGIN_SYNC, async (payload: unknown) => {
-    const { id } = payload as { id: unknown };
+    const { id } = payload as { id: unknown }
     if (typeof id !== 'string' || !INSTANCE_ID_PATTERN.test(id)) {
-      return { ok: false as const, error: 'invalid or unknown instance id' };
+      return { ok: false as const, error: 'invalid or unknown instance id' }
     }
     // Live-state re-check: the record is revoked when the transport leaves ready, but a
     // manual sync can still race a disconnect after the hit — a stale-ready dead
     // transport must never read as a completed sync.
     if (sm.status(id)?.phase !== 'ready') {
-      return { ok: false as const, error: 'gateway is not ready' };
+      return { ok: false as const, error: 'gateway is not ready' }
     }
     try {
       // The leg re-reads the committed record, re-verifies it at every checkpoint and
       // per-id joins a concurrent pass: null = no instance / not a gateway / no record.
-      const result = await syncGatewayChamberPluginsFor(id);
-      if (result === null) return { ok: false as const, error: 'no active gateway registration' };
+      const result = await syncGatewayChamberPluginsFor(id)
+      if (result === null) return { ok: false as const, error: 'no active gateway registration' }
       // A sync that failed on the wire (or was fenced off by a target change) is {ok:false}:
       // the both-false tuple must never masquerade as the "already up to date" answer.
       if (result.failed === true) {
-        return { ok: false as const, error: result.error ?? 'gateway plugin sync failed' };
+        return { ok: false as const, error: result.error ?? 'gateway plugin sync failed' }
       }
-      return { ok: true as const, uploaded: result.uploaded, skipped: result.skipped };
+      return { ok: true as const, uploaded: result.uploaded, skipped: result.skipped }
     } catch (error) {
-      return { ok: false as const, error: `gateway plugin sync failed: ${sanitizeErrorText(describeUnknownError(error))}` };
+      return {
+        ok: false as const,
+        error: `gateway plugin sync failed: ${sanitizeErrorText(describeUnknownError(error))}`,
+      }
     }
-  });
+  })
 }

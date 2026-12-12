@@ -56,7 +56,7 @@ test('menu owner guard fails closed for hidden, pending, or disconnected N-ctx s
 test('the official Menu primitive carries the chamber menu density', () => {
   assert.match(
     button,
-    /import \{\s*IconChevronDownOutlineRegular, Menu, Tooltip, type MenuItem,\s*\} from '@deepseek-ai\/dsh-client-ui-primitives\/client'/u,
+    /import \{\s*IconChevronDownOutlineRegular,\s+Menu,\s+Tooltip,\s+type MenuItem,\s*\} from '@deepseek-ai\/dsh-client-ui-primitives\/client'/u,
   )
   // Upstream's own menu composition (OpenInAppAction.tsx:181-198): fill
   // selection, end alignment, focus transfer + arrow navigation — with the
@@ -121,9 +121,9 @@ test('the header registration mirrors the official row (order), with our own id'
   // Block-scoped assertions: the pinned client has a second registration into the Files
   // hole, so file-wide includes can now be satisfied by the wrong block (or by
   // the slot constant alone). Deleting the header block must redden this test.
-  const header = client.slice(client.indexOf('OPEN_IN_HEADER_SLOT, () => ctx.slots.register'))
+  const header = client.slice(client.search(/OPEN_IN_HEADER_SLOT, \(\) =>\s+ctx\.slots\.register/u))
   assert.ok(header.length > 0, 'the header registration block must exist')
-  const headerEnd = header.indexOf('}, OpenInButton))')
+  const headerEnd = header.search(/\},\s+OpenInButton,?\s*\),?\s*\)/u)
   assert.ok(headerEnd > 0, 'the header registration block must close on its component')
   const headerBlock = header.slice(0, headerEnd)
   assert.ok(headerBlock.includes('order: -10'), "the header registration must keep upstream's -10 row order")
@@ -133,18 +133,18 @@ test('the header registration mirrors the official row (order), with our own id'
   assert.ok(headerBlock.includes("id: 'open-in'"), 'the entry keeps its own slot id')
   assert.ok(!client.includes("id: 'open-in-app'"), "the official row's id must not be reused")
   assert.ok(headerBlock.includes('inject: injected,'), 'the header seat keeps the shared adapter closure')
-  assert.ok(header.includes('}, OpenInButton))'), 'the header seat keeps its component')
+  assert.ok(/\},\s+OpenInButton,?\s*\),?\s*\)/u.test(header), 'the header seat keeps its component')
 })
 
 test('the .instance-view dismissal is the only bespoke menu behaviour kept', () => {
-  assert.match(button, /useInstanceViewDismissal\(open, groupRef, \(\) => \{ setOpen\(false\) \}\)/u)
+  assert.match(button, /useInstanceViewDismissal\(open, groupRef, \(\) => \{\s*setOpen\(false\)\s+\}\)/u)
   assert.ok(button.includes('ref={groupRef}'), 'the guard anchors on the element the Menu wraps')
   // The guard reads every N-ctx signal the shell publishes.
   for (const signal of ["'instance-hidden'", "'instance-pending'", "'hidden'", "'aria-hidden'"]) {
     assert.ok(guard.includes(signal), `the owner guard must keep watching ${signal}`)
   }
   // The primitive owns dismissal while the owner lives.
-  assert.ok(button.includes('onClose={() => { setOpen(false) }}'), 'the primitive dismissal closes the menu')
+  assert.ok(/onClose=\{\(\) => \{\s*setOpen\(false\)\s+\}\}/u.test(button), 'the primitive dismissal closes the menu')
   // Re-probe on open: the chevron refreshes the pools for BOTH the click and
   // arrow-key paths.
   assert.equal(
@@ -177,8 +177,8 @@ test('T5: the main button uses the design-system Tooltip and the existing dictio
   assert.equal([...button.matchAll(/\btitle=/gu)].length, 0, 'no native title bubble remains on the split control')
 
   // The copy rides the keys the dictionaries already carry.
-  assert.match(button, /const title = phase === 'error' \? t\('openError'\) : t\(target === 'file' \? 'openFileTitle' : 'openTitle', \{ app: appLabel\(activeEntry, t, platform\) \}\)/u)
-  assert.match(button, /phase === 'error' \? t\('openError'\) : t\(source.transport === 'ssh' \? 'openRemoteTooltip' : 'openTooltip'\)/u)
+  assert.match(button, /const title =\s+phase === 'error'\s+\? t\('openError'\)\s+: t\(target === 'file' \? 'openFileTitle' : 'openTitle', \{ app: appLabel\(activeEntry, t, platform\) \}\)/u)
+  assert.match(button, /phase === 'error'\s+\? t\('openError'\)\s+: t\(source.transport === 'ssh' \? 'openRemoteTooltip' : 'openTooltip'\)/u)
   assert.match(button, /`\$\{t\('openFailed'\)\}\$\{failureReason\}`/u)
   for (const key of ['openTitle', 'openTooltip', 'openError', 'openFailed', 'menuToggle'] as const) {
     assert.ok(key in zh && key in en, `${key} must exist in both dictionaries`)
@@ -205,7 +205,7 @@ test('T5: a launch failure is surfaced in the app, never console-logged', () => 
 test('the aligned launch semantics are unchanged (250ms busy dress, 2s error, in-flight pick)', () => {
   assert.match(button, /const BUSY_DRESS_DELAY_MS = 250/u)
   assert.match(button, /const ERROR_DECAY_MS = 2_000/u)
-  const pick = /onSelect=\{\(id\) => \{[\s\S]*?\n {6}\}\}/u.exec(button)
+  const pick = /onSelect=\{id => \{[\s\S]*?choose\(id\)\s+openApp\(chosen\)\s*\}\}/u.exec(button)
   assert.ok(pick !== null, 'the pick handler exists')
   const chooseAt = pick[0].indexOf('choose(id)')
   const inFlightAt = pick[0].indexOf('if (inFlight.current) return')
@@ -287,7 +287,7 @@ test('stream-health seat: the page delivery owner owns every rebuild', () => {
 test('stream-health chip: the ladder state is not component-local and the live region is the label alone', () => {
   assert.doesNotMatch(chip, /useRef/, 'the ladder state must not live in a component ref')
   assert.match(chip, /if \(face\.label === null\) return null/)
-  assert.match(chip, /<span role="status" aria-live="polite">\{label\}<\/span>/, 'the live region is the label alone')
+  assert.match(chip, /<span role="status" aria-live="polite">\s*\{label\}\s*<\/span>/, 'the live region is the label alone')
 })
 
 test('stream-health evidence: the page notice is timer-driven and the parked-loading arm is tri-state', () => {
@@ -326,10 +326,13 @@ test('only the outgoing conversation is inert and slow navigation has its own st
   const presentation = stripComments(source('../../../renderer/src/app-hooks/use-session-selection-presentation.ts'))
   assert.match(app, /const sessionReveal = view\.sessionReveal\b/)
   assert.match(app, /awaitingSession = sessionReveal !== undefined \|\| openIntents\[activeView\] !== undefined/)
-  assert.match(app, /holdOutgoingConversation=\{paintedView === viewId && activeView !== viewId && awaitingSession && sessionReveal === undefined\}/)
+  assert.match(app, /holdOutgoingConversation=\{\s*paintedView === viewId && activeView !== viewId && awaitingSession && sessionReveal === undefined\s*\}/)
   assert.match(view, /\(waitingForSelection \|\| switchAction !== undefined\) && \(\s*<div className="instance-session-open-recovery" data-chamber-session-reveal-waiting=/)
-  assert.match(view, /!waitingForSelection && showOpenRecovery && openRecovery !== 'quiet'/)
-  assert.match(presentation, /root\.querySelector<HTMLElement>\('\[data-conversation-content\]'\)/)
+  assert.match(view, /!waitingForSelection &&\s+showOpenRecovery &&\s+openRecovery !== 'quiet'/)
+  const surface = stripComments(source('../../../renderer/src/session-surface.ts'))
+  assert.match(surface, /MAIN_SESSION_BODY =\s*'\[data-conversation-content\]\[data-conversation-variant="main"\]:not\(\[hidden\], \[hidden\] \*\)'/)
+  assert.match(presentation, /root\.querySelector<HTMLElement>\(MAIN_SESSION_BODY\)/)
+  assert.match(presentation, /body\?\.dataset\.conversationSession === selection\.sessionId/)
   assert.match(presentation, /const lock = selection === undefined \? holdOutgoingConversation : !targetBody/)
   assert.match(presentation, /if \(held !== null\) held\.inert = true/)
   assert.match(presentation, /const observer = new MutationObserver\(reconcile\)[\s\S]*?observer\.disconnect\(\)[\s\S]*?if \(held !== null\) held\.inert = false/)

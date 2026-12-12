@@ -7,8 +7,9 @@
 //  window and performs the page action.
 //
 
-import XCTest
 import WebKit
+import XCTest
+
 @testable import DSHChamber
 
 final class FirstMouseWebViewTests: XCTestCase {
@@ -26,13 +27,15 @@ final class FirstMouseWebViewTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let raw = try String(contentsOf: macosRoot.appendingPathComponent("Sources/DSHChamber/BrowserGuestRegistry.swift"),
-                             encoding: .utf8)
+        let raw = try String(
+            contentsOf: macosRoot.appendingPathComponent("Sources/DSHChamber/BrowserGuestRegistry.swift"),
+            encoding: .utf8)
         let uncommented = raw.replacingOccurrences(of: "/\\*[\\s\\S]*?\\*/", with: "", options: .regularExpression)
         let source = uncommented.components(separatedBy: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
             .joined(separator: "\n")
-        XCTAssertTrue(source.contains("FirstMouseWebView(frame: .zero, configuration: configuration)"),
-                      "BrowserGuestRegistry must construct FirstMouseWebView, not plain WKWebView")
+        XCTAssertTrue(
+            source.contains("FirstMouseWebView(frame: .zero, configuration: configuration)"),
+            "BrowserGuestRegistry must construct FirstMouseWebView, not plain WKWebView")
     }
 }

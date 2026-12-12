@@ -5,7 +5,11 @@
  * Split out of host-assembly.ts (B4-2); every effect and clock arrives as a dependency.
  */
 import { withStatusOwners, projectInstanceSecrets, type ProjectedRegistryInstance } from './registry-projection.ts'
-import { notificationSourceIncarnations, resolveNotificationSources, synchronizeNotificationSources } from './notification-sources.ts'
+import {
+  notificationSourceIncarnations,
+  resolveNotificationSources,
+  synchronizeNotificationSources,
+} from './notification-sources.ts'
 import type { TransportManager } from './transport-manager.ts'
 import type { ActiveRegistrationRegistry } from './active-registration.ts'
 import { computeRosterChangeSet } from './roster-change.ts'
@@ -17,7 +21,12 @@ export interface RegistryTransitionDeps {
     retireNotificationsForSources(sources: ReadonlySet<string>): void
   }
   retireSources: (ids: readonly string[]) => void
-  publish: (payload: { removedIds: string[]; retiredIds: string[]; retiredSources: Array<{ sourceId: string; fingerprint: string }>; reconcileSources?: boolean }) => void
+  publish: (payload: {
+    removedIds: string[]
+    retiredIds: string[]
+    retiredSources: Array<{ sourceId: string; fingerprint: string }>
+    reconcileSources?: boolean
+  }) => void
   readySeedEdges: { forget(id: string): void }
   hostPackageSeeding: { revoke(id: string): void }
   startAutomaticHostSeed: (id: string) => void
@@ -26,7 +35,16 @@ export interface RegistryTransitionDeps {
 }
 
 export function createRegistryTransition(deps: RegistryTransitionDeps) {
-  const { sm, edges, publish, retireSources, readySeedEdges, hostPackageSeeding, startAutomaticHostSeed, registrations } = deps
+  const {
+    sm,
+    edges,
+    publish,
+    retireSources,
+    readySeedEdges,
+    hostPackageSeeding,
+    startAutomaticHostSeed,
+    registrations,
+  } = deps
   /**
    * Finish every committed registry transition through the source-lifecycle authority：旋转
    * renderer/native-notification 证明、撤销精确 plugin-seed owner、发布 committed roster。
@@ -54,10 +72,12 @@ export function createRegistryTransition(deps: RegistryTransitionDeps) {
       registrations.commit({ kind: 'revoke', id, reason: 'removed' })
     }
     const retiredIds = [...changeSet.retiredIds]
-    const retiredSources = before.filter(row => retiredIds.includes(row.id)).flatMap(row => {
-      const token = notificationSourceIncarnations.capture(`${row.kind}-${row.id}`)
-      return token === null ? [] : [{ sourceId: token.sourceId, fingerprint: token.fingerprint }]
-    })
+    const retiredSources = before
+      .filter(row => retiredIds.includes(row.id))
+      .flatMap(row => {
+        const token = notificationSourceIncarnations.capture(`${row.kind}-${row.id}`)
+        return token === null ? [] : [{ sourceId: token.sourceId, fingerprint: token.fingerprint }]
+      })
     // Seed owner revocation/reseed use the change set's operationalFingerprint dimensions
     // (service/home edit of a dsh×ssh target reseeds under the same owner; removal revokes),
     // so the old inline fingerprint loop here is gone rather than duplicated.
@@ -82,8 +102,13 @@ export function createRegistryTransition(deps: RegistryTransitionDeps) {
       if (sm.status(id)?.phase === 'ready') startAutomaticHostSeed(id)
     }
 
-    publish({ removedIds, retiredIds, retiredSources, ...(retiredSources.length < retiredIds.length ? { reconcileSources: true } : {}) })
-    return projectedSaved;
+    publish({
+      removedIds,
+      retiredIds,
+      retiredSources,
+      ...(retiredSources.length < retiredIds.length ? { reconcileSources: true } : {}),
+    })
+    return projectedSaved
   }
 
   return { publishRegistryTransition }

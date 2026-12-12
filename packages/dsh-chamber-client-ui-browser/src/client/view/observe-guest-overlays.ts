@@ -35,7 +35,10 @@ export function observeGuestOverlays(document: Document, listener: () => void): 
       if (records.some(changesOverlay)) for (const notify of listeners) notify()
     })
     observer.observe(document.documentElement, {
-      childList: true, subtree: true, attributes: true, attributeOldValue: true,
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeOldValue: true,
       attributeFilter: ['role', 'open', 'hidden', 'data-menu-popup', 'data-chamber-overlay', 'data-chamber-toast'],
     })
     entry = { listeners, observer }

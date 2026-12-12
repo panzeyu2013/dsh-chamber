@@ -1,5 +1,7 @@
 import {
-  chamberBridge, type ChamberServerAggregate, type InstanceRuntimeReport,
+  chamberBridge,
+  type ChamberServerAggregate,
+  type InstanceRuntimeReport,
 } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { gapSignature, orderServersForDisplay } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { goalSuppressesPresentation } from '@dsh-chamber/dsh-chamber-client-core/session-row-state'
@@ -17,10 +19,17 @@ export function keepOrderOverride(wireIds: readonly string[] | undefined, overri
 }
 
 function sameTodoRow(a: PublishedTodoEntry, b: PublishedTodoEntry): boolean {
-  return a.sourceId === b.sourceId && a.sourceFingerprint === b.sourceFingerprint
-    && a.sessionId === b.sessionId && a.kind === b.kind && a.stale === b.stale
-    && a.title === b.title && a.displayTitle === b.displayTitle
-    && a.workspaceTitle === b.workspaceTitle && a.sourceLabel === b.sourceLabel
+  return (
+    a.sourceId === b.sourceId &&
+    a.sourceFingerprint === b.sourceFingerprint &&
+    a.sessionId === b.sessionId &&
+    a.kind === b.kind &&
+    a.stale === b.stale &&
+    a.title === b.title &&
+    a.displayTitle === b.displayTitle &&
+    a.workspaceTitle === b.workspaceTitle &&
+    a.sourceLabel === b.sourceLabel
+  )
 }
 
 /** A collapsed strip subscribes only to its first rows and the full count.
@@ -40,9 +49,14 @@ export function createSidebarTodoSelector(
     const showSourceDot = servers.length > 1 && total > 0
     previous = sources
     const prior = selected
-    if (prior && prior.total === total && prior.showSourceDot === showSourceDot
-      && prior.entries.length === entries.length
-      && entries.every((entry, i) => sameTodoRow(entry, prior.entries[i]))) return prior
+    if (
+      prior &&
+      prior.total === total &&
+      prior.showSourceDot === showSourceDot &&
+      prior.entries.length === entries.length &&
+      entries.every((entry, i) => sameTodoRow(entry, prior.entries[i]))
+    )
+      return prior
     selected = { entries, total, showSourceDot }
     return selected
   }
@@ -67,8 +81,12 @@ export function createActivitySourceSelector() {
       if (prefs.orderBy?.[server.id] !== 'updated') continue
       next.set(server.id, server)
       const previous = prior.get(server.id)
-      if (priorPrefs !== prefs || previous?.sourceFingerprint !== server.sourceFingerprint
-        || previous.workspaces !== server.workspaces || previous.archivedSessions !== server.archivedSessions) {
+      if (
+        priorPrefs !== prefs ||
+        previous?.sourceFingerprint !== server.sourceFingerprint ||
+        previous.workspaces !== server.workspaces ||
+        previous.archivedSessions !== server.archivedSessions
+      ) {
         changed.push(server)
       }
     }
@@ -80,30 +98,45 @@ export function createActivitySourceSelector() {
 
 /** Compare just the runtime inputs read by a normal row and its hover card. */
 export function sameSidebarRowFacts(left: SidebarRowFacts | undefined, right: SidebarRowFacts | undefined): boolean {
-  return left === right || (
-    left?.completed === right?.completed && left?.failed === right?.failed
-    && left?.pending === right?.pending && left?.runningSubagents === right?.runningSubagents
-    && left?.subagentActivity === right?.subagentActivity && left?.factAt === right?.factAt
-    && goalSuppressesPresentation(left?.goal) === goalSuppressesPresentation(right?.goal)
+  return (
+    left === right ||
+    (left?.completed === right?.completed &&
+      left?.failed === right?.failed &&
+      left?.pending === right?.pending &&
+      left?.runningSubagents === right?.runningSubagents &&
+      left?.subagentActivity === right?.subagentActivity &&
+      left?.factAt === right?.factAt &&
+      goalSuppressesPresentation(left?.goal) === goalSuppressesPresentation(right?.goal))
   )
 }
 
 function samePinnedIds(left: readonly string[] | undefined, right: readonly string[] | undefined): boolean {
-  return left === right || (left !== undefined && right !== undefined
-    && left.length === right.length && left.every((id, index) => id === right[index]))
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.length === right.length &&
+      left.every((id, index) => id === right[index]))
+  )
 }
 
 /** Keep the source chrome, roster and current row. Runtime cells stay in the bridge. */
-function browseSource(source: ChamberServerAggregate, previous: ChamberServerAggregate | undefined): ChamberServerAggregate {
+function browseSource(
+  source: ChamberServerAggregate,
+  previous: ChamberServerAggregate | undefined,
+): ChamberServerAggregate {
   const { runtime, ...chrome } = source
   const current = runtime?.current
   const stale = runtime?.stale === true
   const samePins = samePinnedIds(previous?.pinnedSessionIds, source.pinnedSessionIds)
   if (previous?.pinnedSessionIds !== undefined && samePins) chrome.pinnedSessionIds = previous.pinnedSessionIds
-  if (previous !== undefined
-    && previous.runtime?.current === current && (previous.runtime?.stale === true) === stale
-    && samePins
-    && gapSignature(previous.bootGap) === gapSignature(source.bootGap)) {
+  if (
+    previous !== undefined &&
+    previous.runtime?.current === current &&
+    (previous.runtime?.stale === true) === stale &&
+    samePins &&
+    gapSignature(previous.bootGap) === gapSignature(source.bootGap)
+  ) {
     const { runtime: _runtime, ...previousChrome } = previous
     // Source updatedAt is a derivation stamp. Session updatedAt lives in the
     // roster and remains an input to the sidebar's activity ordering.
@@ -166,7 +199,9 @@ export function createSidebarProjectionStore(bridge: Pick<typeof chamberBridge, 
     rows.set(sourceId, sourceRows)
     const listeners = sourceRows.get(sessionId) ?? new Set<Listener>()
     let active = true
-    const notify = (): void => { if (active) listener() }
+    const notify = (): void => {
+      if (active) listener()
+    }
     listeners.add(notify)
     sourceRows.set(sessionId, listeners)
     if (detach === undefined) {

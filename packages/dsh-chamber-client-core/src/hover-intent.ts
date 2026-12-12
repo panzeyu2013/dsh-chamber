@@ -162,7 +162,9 @@ export function createHoverIntent(options: HoverIntentOptions = {}): HoverIntent
     isOpen: () => open,
     subscribe(listener: () => void): () => void {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 }

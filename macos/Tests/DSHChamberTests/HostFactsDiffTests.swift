@@ -7,15 +7,19 @@
 //  变化时产出推送载荷（幂等去重），且簿记合并 = 已推送（含意图）∪ 变化。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class HostFactsDiffTests: XCTestCase {
 
     /// 模拟调用方（与 pushHostFacts 同款簿记循环）：去重判定 + 空载荷跳过。
-    private func feed(_ changes: [String: Bool], last: inout [String: Bool],
-                      pushes: inout [[String: Bool]]) {
-        let (payload, merged) = MainWindowController.hostFactsDiff(last: last,
-                                                                   changes: changes)
+    private func feed(
+        _ changes: [String: Bool], last: inout [String: Bool],
+        pushes: inout [[String: Bool]]
+    ) {
+        let (payload, merged) = MainWindowController.hostFactsDiff(
+            last: last,
+            changes: changes)
         last = merged
         if !payload.isEmpty { pushes.append(payload) }
     }
@@ -73,24 +77,29 @@ final class HostFactsDiffTests: XCTestCase {
         var pushes: [[String: Bool]] = []
 
         // 启动（创建后）：alive 事实首推
-        feed(["mainWindowAlive": true, "webViewContentAlive": true],
-             last: &last, pushes: &pushes)
+        feed(
+            ["mainWindowAlive": true, "webViewContentAlive": true],
+            last: &last, pushes: &pushes)
         // 窗口成为 key：mainWindowAlive 未变 → 仅 focused 新推
-        feed(["mainWindowAlive": true, "focused": true],
-             last: &last, pushes: &pushes)
+        feed(
+            ["mainWindowAlive": true, "focused": true],
+            last: &last, pushes: &pushes)
         // 重复 becomeKey（同值）：不推
-        feed(["mainWindowAlive": true, "focused": true],
-             last: &last, pushes: &pushes)
+        feed(
+            ["mainWindowAlive": true, "focused": true],
+            last: &last, pushes: &pushes)
         // 导航开始
         feed(["webViewLoading": true], last: &last, pushes: &pushes)
         // 加载完成（webViewContentAlive 未变 → 只推 loading:false）
-        feed(["webViewLoading": false, "webViewContentAlive": true],
-             last: &last, pushes: &pushes)
+        feed(
+            ["webViewLoading": false, "webViewContentAlive": true],
+            last: &last, pushes: &pushes)
         // 渲染进程终止
         feed(["webViewContentAlive": false], last: &last, pushes: &pushes)
         // 恢复导航完成（loading:false 未变 → 只推 alive:true）
-        feed(["webViewLoading": false, "webViewContentAlive": true],
-             last: &last, pushes: &pushes)
+        feed(
+            ["webViewLoading": false, "webViewContentAlive": true],
+            last: &last, pushes: &pushes)
         // 窗口失去 key
         feed(["focused": false], last: &last, pushes: &pushes)
         // 重复 resignKey（同值）：不推
@@ -98,8 +107,9 @@ final class HostFactsDiffTests: XCTestCase {
         // 关窗
         feed(["mainWindowAlive": false], last: &last, pushes: &pushes)
         // Dock 重开 becomeKey（alive 回 true + focused）
-        feed(["mainWindowAlive": true, "focused": true],
-             last: &last, pushes: &pushes)
+        feed(
+            ["mainWindowAlive": true, "focused": true],
+            last: &last, pushes: &pushes)
 
         XCTAssertEqual(pushes.count, 9, "序列应恰推送 9 次（11 事件，2 次同值重复被去重）")
         XCTAssertEqual(pushes[0], ["mainWindowAlive": true, "webViewContentAlive": true])
@@ -113,12 +123,14 @@ final class HostFactsDiffTests: XCTestCase {
         XCTAssertEqual(pushes[8], ["mainWindowAlive": true, "focused": true])
         // 簿记收敛：末态 = 真实世界状态（窗口可用、可见聚焦、内容存活、
         // 无加载在途）
-        XCTAssertEqual(last, [
-            "mainWindowAlive": true,
-            "webViewContentAlive": true,
-            "focused": true,
-            "webViewLoading": false,
-        ])
+        XCTAssertEqual(
+            last,
+            [
+                "mainWindowAlive": true,
+                "webViewContentAlive": true,
+                "focused": true,
+                "webViewLoading": false,
+            ])
     }
 
     func testFailedPushIntentKeepsLaterConvergence() {
@@ -126,8 +138,8 @@ final class HostFactsDiffTests: XCTestCase {
         // 去重（不重复轰炸 sidecar）；值再次变化时照常推送收敛。
         var last: [String: Bool] = [:]
         var pushes: [[String: Bool]] = []
-        feed(["focused": true], last: &last, pushes: &pushes)   // 假想失败
-        feed(["focused": true], last: &last, pushes: &pushes)   // 同值：去重
+        feed(["focused": true], last: &last, pushes: &pushes)  // 假想失败
+        feed(["focused": true], last: &last, pushes: &pushes)  // 同值：去重
         feed(["focused": false], last: &last, pushes: &pushes)  // 异值：再推
         XCTAssertEqual(pushes.count, 2)
         XCTAssertEqual(pushes[0], ["focused": true])
@@ -158,14 +170,17 @@ final class HostFactsDiffTests: XCTestCase {
     // MARK: - 导航失败事实与重启快照（纯逻辑）
 
     func testNavigationFactsConvergeOnFailure() {
-        XCTAssertEqual(MainWindowController.navigationFacts(for: .started),
-                       ["webViewLoading": true])
-        XCTAssertEqual(MainWindowController.navigationFacts(for: .finished),
-                       ["webViewLoading": false, "webViewContentAlive": true])
+        XCTAssertEqual(
+            MainWindowController.navigationFacts(for: .started),
+            ["webViewLoading": true])
+        XCTAssertEqual(
+            MainWindowController.navigationFacts(for: .finished),
+            ["webViewLoading": false, "webViewContentAlive": true])
         // 失败（didFail / didFailProvisionalNavigation）必须推 loading:false，
         // 否则 sidecar 侧 webViewLoading 同步门永久 true、通知/深链 drain 被 hold。
-        XCTAssertEqual(MainWindowController.navigationFacts(for: .failed),
-                       ["webViewLoading": false])
+        XCTAssertEqual(
+            MainWindowController.navigationFacts(for: .failed),
+            ["webViewLoading": false])
         // 失败事实经去重后确实产生一次收敛推送（last=true → payload 非空）。
         let (payload, merged) = MainWindowController.hostFactsDiff(
             last: ["webViewLoading": true],
@@ -177,58 +192,84 @@ final class HostFactsDiffTests: XCTestCase {
     func testResetFactsCarryLiveFocusState() {
         // 重启快照必须取实时事实（漏 focused 时，缓存 focused=false 会粘滞到下一次
         // key 事件；相位/激活也不得吃默认值）。
-        XCTAssertEqual(MainWindowController.resetFacts(isKeyWindow: true,
-                                                       foregroundAllowed: true,
-                                                       appIsActive: true),
-                       ["mainWindowAlive": true, "webViewContentAlive": true, "focused": true])
-        XCTAssertEqual(MainWindowController.resetFacts(isKeyWindow: false,
-                                                       foregroundAllowed: true,
-                                                       appIsActive: true)["focused"], false)
-        XCTAssertEqual(MainWindowController.resetFacts(isKeyWindow: true,
-                                                       foregroundAllowed: true,
-                                                       appIsActive: false)["focused"], false,
-                       "an inactive app must not report focused even while the window stays key")
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: true,
+                foregroundAllowed: true,
+                appIsActive: true),
+            ["mainWindowAlive": true, "webViewContentAlive": true, "focused": true])
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: false,
+                foregroundAllowed: true,
+                appIsActive: true)["focused"], false)
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: true,
+                foregroundAllowed: true,
+                appIsActive: false)["focused"], false,
+            "an inactive app must not report focused even while the window stays key")
         // 关窗期间的重启快照不得谎报 alive=true：那会让新 sidecar 在窗口关着的整个时段
         // 「可投递」（willClose 的语义是同步门一律不过；重开由 didBecomeKey 恢复）。
-        XCTAssertEqual(MainWindowController.resetFacts(isKeyWindow: false, mainWindowAlive: false,
-                                                       foregroundAllowed: true, appIsActive: true),
-                       ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: false, mainWindowAlive: false,
+                foregroundAllowed: true, appIsActive: true),
+            ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
     }
 
     /// focused 派生真值表（v3 A7）：语义对齐 Electron isFocused 文档「可见且聚焦」——
     /// 窗口 key **且**前台相位允许（visible && !occluded）**且**应用激活；任一为 false
     /// 都不可算 focused（隐藏/最小化/遮挡/应用失活都 false）。
     func testFocusedFactCombinesWindowKeyForegroundPhaseAndAppActivation() {
-        XCTAssertTrue(MainWindowController.focusedFact(isKeyWindow: true, foregroundAllowed: true,
-                                                       appIsActive: true))
-        XCTAssertFalse(MainWindowController.focusedFact(isKeyWindow: true, foregroundAllowed: false,
-                                                        appIsActive: true),
-                       "an occluded/hidden window must not count as focused even while key")
-        XCTAssertFalse(MainWindowController.focusedFact(isKeyWindow: true, foregroundAllowed: true,
-                                                        appIsActive: false),
-                       "an inactive app must not count as focused even while the window stays key")
-        XCTAssertFalse(MainWindowController.focusedFact(isKeyWindow: false, foregroundAllowed: true,
-                                                        appIsActive: true),
-                       "a visible window without key is not focused")
-        XCTAssertFalse(MainWindowController.focusedFact(isKeyWindow: false, foregroundAllowed: false,
-                                                        appIsActive: false))
+        XCTAssertTrue(
+            MainWindowController.focusedFact(
+                isKeyWindow: true, foregroundAllowed: true,
+                appIsActive: true))
+        XCTAssertFalse(
+            MainWindowController.focusedFact(
+                isKeyWindow: true, foregroundAllowed: false,
+                appIsActive: true),
+            "an occluded/hidden window must not count as focused even while key")
+        XCTAssertFalse(
+            MainWindowController.focusedFact(
+                isKeyWindow: true, foregroundAllowed: true,
+                appIsActive: false),
+            "an inactive app must not count as focused even while the window stays key")
+        XCTAssertFalse(
+            MainWindowController.focusedFact(
+                isKeyWindow: false, foregroundAllowed: true,
+                appIsActive: true),
+            "a visible window without key is not focused")
+        XCTAssertFalse(
+            MainWindowController.focusedFact(
+                isKeyWindow: false, foregroundAllowed: false,
+                appIsActive: false))
     }
 
     /// resetFacts 的派生输入（v3 A7）：focused = key ∧ 前台相位 ∧ 应用激活；任一为 false
     /// 都必须推 focused=false（重启快照不得谎报「可打扰」）。
     func testResetFactsDeriveFocusedFromAllInputs() {
-        XCTAssertEqual(MainWindowController.resetFacts(isKeyWindow: true, foregroundAllowed: true,
-                                                       appIsActive: false),
-                       ["mainWindowAlive": true, "webViewContentAlive": true, "focused": false],
-                       "an inactive app must report focused=false in the restart snapshot")
-        XCTAssertEqual(MainWindowController.resetFacts(isKeyWindow: true, foregroundAllowed: false,
-                                                       appIsActive: true),
-                       ["mainWindowAlive": true, "webViewContentAlive": true, "focused": false])
-        XCTAssertEqual(MainWindowController.resetFacts(isKeyWindow: false, mainWindowAlive: false,
-                                                       foregroundAllowed: true, appIsActive: true),
-                       ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
-        XCTAssertEqual(MainWindowController.resetFacts(isKeyWindow: true, mainWindowAlive: false,
-                                                       foregroundAllowed: false, appIsActive: true),
-                       ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: true, foregroundAllowed: true,
+                appIsActive: false),
+            ["mainWindowAlive": true, "webViewContentAlive": true, "focused": false],
+            "an inactive app must report focused=false in the restart snapshot")
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: true, foregroundAllowed: false,
+                appIsActive: true),
+            ["mainWindowAlive": true, "webViewContentAlive": true, "focused": false])
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: false, mainWindowAlive: false,
+                foregroundAllowed: true, appIsActive: true),
+            ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: true, mainWindowAlive: false,
+                foregroundAllowed: false, appIsActive: true),
+            ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
     }
 }

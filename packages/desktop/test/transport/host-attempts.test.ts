@@ -217,7 +217,7 @@ test('wiring lock: sidecar reconciles after ready, host owns added rows, Swift i
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'reconcile runs after the ready frame and before the startup tail (legacy branch covered)')
   const assembly = read('../../host-assembly.ts')
   assert.ok(assembly.includes('onInstancesAdded: ids => {')
-    && assembly.includes("queueMicrotask(() => { void runHostAttempts(hostAttemptDeps(), { kind: 'added', ids }) })"),
+    && /queueMicrotask\(\(\) => \{\s*void runHostAttempts\(hostAttemptDeps\(\), \{ kind: 'added', ids \}\)\s+\}\)/u.test(assembly),
     'authoritative additions route through the host attempt scheduler, deferred past the save/publish transaction (registry stays timer-free)')
   assert.ok(assembly.includes('!transportManager.connectionIntents().suppressed.has(id)'),
     'the internal attempt gate reads the single intent authority')

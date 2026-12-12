@@ -97,18 +97,34 @@ export function validatePatchEntry(patch, label) {
   if (!Array.isArray(anchors) || anchors.length === 0) {
     problems.push(label + ': patch carries no anchorTexts (registry shape drift)')
   } else if (patch.anchors !== anchors.length) {
-    problems.push(label + ': patch.anchors ' + String(patch.anchors) + ' !== anchorTexts.length ' + String(anchors.length))
+    problems.push(
+      label + ': patch.anchors ' + String(patch.anchors) + ' !== anchorTexts.length ' + String(anchors.length),
+    )
   }
   if (patch?.anchorMiss !== 'refuse' && patch?.anchorMiss !== 'degrade-unpatched') {
-    problems.push(label + ': invalid anchorMiss ' + JSON.stringify(patch?.anchorMiss) + ' (expected refuse|degrade-unpatched)')
+    problems.push(
+      label + ': invalid anchorMiss ' + JSON.stringify(patch?.anchorMiss) + ' (expected refuse|degrade-unpatched)',
+    )
   } else if (patch.anchorMiss === 'degrade-unpatched' && !DEGRADE_ALLOWED_PACKAGE_IDS.includes(patch.packageId)) {
-    problems.push(label + ': degrade-unpatched is reserved for the core official row(s) '
-      + DEGRADE_ALLOWED_PACKAGE_IDS.join(', ') + ' (got ' + String(patch.packageId) + ')')
+    problems.push(
+      label +
+        ': degrade-unpatched is reserved for the core official row(s) ' +
+        DEGRADE_ALLOWED_PACKAGE_IDS.join(', ') +
+        ' (got ' +
+        String(patch.packageId) +
+        ')',
+    )
   }
   const probe = patch?.probe
-  if (probe === undefined || typeof probe !== 'object' || probe === null
-    || typeof probe.token !== 'string' || probe.token === ''
-    || !Number.isInteger(probe.count) || probe.count < 1) {
+  if (
+    probe === undefined ||
+    typeof probe !== 'object' ||
+    probe === null ||
+    typeof probe.token !== 'string' ||
+    probe.token === '' ||
+    !Number.isInteger(probe.count) ||
+    probe.count < 1
+  ) {
     problems.push(label + ': patch carries no valid probe { token, count } (registry shape drift)')
   }
   return problems
@@ -155,7 +171,10 @@ export function verifyPatchText(patch, text, label) {
   }
   anchors.forEach((anchor, index) => {
     const count = countOccurrences(text, anchor)
-    if (count !== 1) problems.push(label + ': anchor ' + (index + 1) + '/' + anchors.length + ' matched ' + count + ' times (expected exactly 1)')
+    if (count !== 1)
+      problems.push(
+        label + ': anchor ' + (index + 1) + '/' + anchors.length + ' matched ' + count + ' times (expected exactly 1)',
+      )
   })
   const patched = patch.apply(text)
   if (patched === null) {
@@ -171,7 +190,9 @@ export function verifyPatchText(patch, text, label) {
   } else {
     const probeCount = countOccurrences(patched, probe.token)
     if (probeCount !== probe.count) {
-      problems.push(label + ': patched text carries ' + probe.token + ' ' + probeCount + ' times (expected ' + probe.count + ')')
+      problems.push(
+        label + ': patched text carries ' + probe.token + ' ' + probeCount + ' times (expected ' + probe.count + ')',
+      )
     }
   }
   try {
@@ -181,8 +202,10 @@ export function verifyPatchText(patch, text, label) {
   }
   const first = anchors[0]
   const corrupted = text.replace(first, first.slice(0, -1) + ' ')
-  if (corrupted === text || patch.apply(corrupted) !== null) problems.push(label + ': a mutated anchor was not refused (drift control lost)')
-  if (patch.apply(text + '\n;' + text) !== null) problems.push(label + ': duplicated anchors were not refused (drift control lost)')
+  if (corrupted === text || patch.apply(corrupted) !== null)
+    problems.push(label + ': a mutated anchor was not refused (drift control lost)')
+  if (patch.apply(text + '\n;' + text) !== null)
+    problems.push(label + ': duplicated anchors were not refused (drift control lost)')
   return { problems, patched }
 }
 
@@ -210,7 +233,7 @@ export const MANIFEST_HEADER = [
   '/** One registered runtime patch row with its per-pin artifact evidence. */',
   'export interface RuntimePluginPatchManifestEntry {',
   '  readonly packageId: string',
-  '  readonly source: { readonly anchors: readonly string[]; readonly anchorMiss: \'refuse\' | \'degrade-unpatched\' }',
+  "  readonly source: { readonly anchors: readonly string[]; readonly anchorMiss: 'refuse' | 'degrade-unpatched' }",
   '  readonly payload: {',
   '    readonly rawBytes: number',
   '    readonly servedBytes: number',
@@ -230,20 +253,45 @@ export const MANIFEST_HEADER = [
  * @returns {string} the complete generated TypeScript module text.
  */
 export function renderManifest(rows) {
-  const literalArray = (values) => 'Object.freeze([' + values.map((value) => JSON.stringify(value)).join(', ') + '])'
-  const numberArray = (values) => 'Object.freeze([' + values.map((value) => String(value)).join(', ') + '])'
-  const entries = rows.map((row) => [
-    '  Object.freeze({',
-    '    packageId: ' + JSON.stringify(row.packageId) + ',',
-    '    source: Object.freeze({ anchors: ' + literalArray(row.anchors) + ' as readonly string[], anchorMiss: ' + JSON.stringify(row.anchorMiss) + ' }),',
-    '    payload: Object.freeze({ rawBytes: ' + String(row.rawBytes) + ', servedBytes: ' + String(row.servedBytes)
-      + ', rawAnchorCounts: ' + numberArray(row.rawAnchorCounts) + ', servedAnchorCounts: ' + numberArray(row.servedAnchorCounts)
-      + ', applies: ' + String(row.applies) + ' }),',
-    '    marker: Object.freeze({ token: ' + JSON.stringify(row.marker.token) + ', count: ' + String(row.marker.count) + ' }),',
-    '    retire: Object.freeze({ condition: ' + JSON.stringify(row.retire) + ' }),',
-    '  }),',
-  ].join('\n')).join('\n')
-  return MANIFEST_HEADER + 'export const RUNTIME_PLUGIN_PATCH_MANIFEST: readonly RuntimePluginPatchManifestEntry[] = [\n' + entries + '\n]\n'
+  const literalArray = values => 'Object.freeze([' + values.map(value => JSON.stringify(value)).join(', ') + '])'
+  const numberArray = values => 'Object.freeze([' + values.map(value => String(value)).join(', ') + '])'
+  const entries = rows
+    .map(row =>
+      [
+        '  Object.freeze({',
+        '    packageId: ' + JSON.stringify(row.packageId) + ',',
+        '    source: Object.freeze({ anchors: ' +
+          literalArray(row.anchors) +
+          ' as readonly string[], anchorMiss: ' +
+          JSON.stringify(row.anchorMiss) +
+          ' }),',
+        '    payload: Object.freeze({ rawBytes: ' +
+          String(row.rawBytes) +
+          ', servedBytes: ' +
+          String(row.servedBytes) +
+          ', rawAnchorCounts: ' +
+          numberArray(row.rawAnchorCounts) +
+          ', servedAnchorCounts: ' +
+          numberArray(row.servedAnchorCounts) +
+          ', applies: ' +
+          String(row.applies) +
+          ' }),',
+        '    marker: Object.freeze({ token: ' +
+          JSON.stringify(row.marker.token) +
+          ', count: ' +
+          String(row.marker.count) +
+          ' }),',
+        '    retire: Object.freeze({ condition: ' + JSON.stringify(row.retire) + ' }),',
+        '  }),',
+      ].join('\n'),
+    )
+    .join('\n')
+  return (
+    MANIFEST_HEADER +
+    'export const RUNTIME_PLUGIN_PATCH_MANIFEST: readonly RuntimePluginPatchManifestEntry[] = [\n' +
+    entries +
+    '\n]\n'
+  )
 }
 
 /**
@@ -259,7 +307,11 @@ export function writeFileAtomic(file, content, tempFile = file + '.tmp-' + proce
     writeFileSync(tempFile, content)
     renameSync(tempFile, file)
   } catch (error) {
-    try { rmSync(tempFile, { force: true }) } catch { /* the original failure is the one to report */ }
+    try {
+      rmSync(tempFile, { force: true })
+    } catch {
+      /* the original failure is the one to report */
+    }
     throw error
   }
 }
@@ -282,8 +334,8 @@ function manifestRow(patch, raw, served, applies) {
     anchorMiss: patch.anchorMiss,
     rawBytes: Buffer.byteLength(raw, 'utf8'),
     servedBytes: Buffer.byteLength(served, 'utf8'),
-    rawAnchorCounts: anchors.map((anchor) => countOccurrences(raw, anchor)),
-    servedAnchorCounts: anchors.map((anchor) => countOccurrences(served, anchor)),
+    rawAnchorCounts: anchors.map(anchor => countOccurrences(raw, anchor)),
+    servedAnchorCounts: anchors.map(anchor => countOccurrences(served, anchor)),
     applies,
     marker: patch.probe,
     retire: patch.reason,
@@ -305,7 +357,12 @@ export async function collectManifestRows({ root = ROOT, vendorRoot = DEFAULT_VE
   for (const patch of patchModule.CLIENT_PLUGIN_PATCHES) {
     const file = payloadPath(resolvedRoot, patch.packageId)
     let raw
-    try { raw = readFileSync(file, 'utf8') } catch { missing.push(patch.packageId); continue }
+    try {
+      raw = readFileSync(file, 'utf8')
+    } catch {
+      missing.push(patch.packageId)
+      continue
+    }
     const served = toServedComboText(raw)
     rows.push(manifestRow(patch, raw, served, patch.apply(raw) !== null && patch.apply(served) !== null))
   }
@@ -319,10 +376,22 @@ export function parseArgs(argv) {
   let vendorRoot = DEFAULT_VENDOR_ROOT
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
-    if (argument === '--help' || argument === '-h') { flags.help = true; continue }
-    if (argument === '--require') { flags.require = true; continue }
-    if (argument === '--check') { flags.check = true; continue }
-    if (argument === '--refresh') { flags.refresh = true; continue }
+    if (argument === '--help' || argument === '-h') {
+      flags.help = true
+      continue
+    }
+    if (argument === '--require') {
+      flags.require = true
+      continue
+    }
+    if (argument === '--check') {
+      flags.check = true
+      continue
+    }
+    if (argument === '--refresh') {
+      flags.refresh = true
+      continue
+    }
     if (argument === '--vendor-root') {
       vendorRoot = argv[index + 1]
       if (vendorRoot === undefined || vendorRoot === '' || vendorRoot.startsWith('-')) {
@@ -345,7 +414,9 @@ export function parseArgs(argv) {
 export const USAGE = [
   'Usage: node scripts/upstream/verify/verify-runtime-plugin-patches.mjs [--vendor-root <path>] [--require] [--check] [--refresh] [--help]',
   '',
-  '  --vendor-root <path>  runtime vendor root (default ' + DEFAULT_VENDOR_ROOT + '); payload = <root>/node_modules/<packageId>/lib/client.js',
+  '  --vendor-root <path>  runtime vendor root (default ' +
+    DEFAULT_VENDOR_ROOT +
+    '); payload = <root>/node_modules/<packageId>/lib/client.js',
   '  --require             ANY missing payload is a failure (exit 1), not only when none is found',
   '  --check               also fail when the generated manifest is stale (bundle:dsh tail)',
   '  --refresh             regenerate the manifest from the real payload (pin-upgrade writer;',
@@ -367,7 +438,12 @@ export const USAGE = [
  *   generated-manifest rows measured for the SAME payload reads (--refresh renders these,
  *   so it never re-reads the payload).
  */
-export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, requirePayload = false, checkManifest = false } = {}) {
+export async function runGate({
+  root = ROOT,
+  vendorRoot = DEFAULT_VENDOR_ROOT,
+  requirePayload = false,
+  checkManifest = false,
+} = {}) {
   const lines = []
   const rows = []
   const resolvedRoot = resolve(root, vendorRoot)
@@ -385,7 +461,9 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
     const url = '/api/i/verify' + '/plugins/??' + patch.packageId + '/client.js&rev=verify'
     const found = patchModule.findClientPluginPatch(url)
     if (found === null || found.packageId !== patch.packageId) {
-      problems.push('registry wiring: findClientPluginPatch(' + patch.packageId + ') did not return the registered patch')
+      problems.push(
+        'registry wiring: findClientPluginPatch(' + patch.packageId + ') did not return the registered patch',
+      )
       continue
     }
     if (patchModule.findClientPluginPatch('/api/i/verify/plugins/??a/client.js&rev=1,b/client.js&rev=1') !== null) {
@@ -398,7 +476,11 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
     } catch {
       skipped += 1
       lines.push('! verify-runtime-plugin-patches: SKIP ' + patch.packageId + ' payload missing: ' + file)
-      lines.push('  (source-only checkout or bundle:dsh not run; the gate is a loud skip' + (requirePayload ? ' but --require makes it fatal' : '') + ')')
+      lines.push(
+        '  (source-only checkout or bundle:dsh not run; the gate is a loud skip' +
+          (requirePayload ? ' but --require makes it fatal' : '') +
+          ')',
+      )
       continue
     }
     const rawProblems = verifyPatchText(patch, raw, patch.packageId + ' [raw]')
@@ -407,9 +489,23 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
     problems.push(...rawProblems.problems, ...servedProblems.problems)
     rows.push(manifestRow(patch, raw, served, rawProblems.patched !== null && servedProblems.patched !== null))
     verified += 1
-    lines.push('  ' + patch.packageId + ': raw ' + Buffer.byteLength(raw, 'utf8') + ' B, served ' + Buffer.byteLength(served, 'utf8') + ' B, '
-      + (patch.anchorTexts?.length ?? 0) + ' anchors, probe ' + patch.probe.token + ' x' + String(patch.probe.count)
-      + ', policy ' + patch.anchorMiss + ', apply ok')
+    lines.push(
+      '  ' +
+        patch.packageId +
+        ': raw ' +
+        Buffer.byteLength(raw, 'utf8') +
+        ' B, served ' +
+        Buffer.byteLength(served, 'utf8') +
+        ' B, ' +
+        (patch.anchorTexts?.length ?? 0) +
+        ' anchors, probe ' +
+        patch.probe.token +
+        ' x' +
+        String(patch.probe.count) +
+        ', policy ' +
+        patch.anchorMiss +
+        ', apply ok',
+    )
   }
   // --require means EVERY registered payload must be verifiable: one missing entry is as fatal
   // as none, otherwise a second entry could silently drop out of the pinned-artifact gate.
@@ -422,11 +518,19 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
   if (checkManifest && skipped === 0) {
     const expected = renderManifest(rows)
     let actual = null
-    try { actual = readFileSync(manifestPath(root), 'utf8') } catch { /* missing below */ }
+    try {
+      actual = readFileSync(manifestPath(root), 'utf8')
+    } catch {
+      /* missing below */
+    }
     if (actual === null) {
       problems.push('generated manifest missing: ' + manifestPath(root) + ' (run --refresh and commit it with the pin)')
     } else if (actual !== expected) {
-      problems.push('generated manifest is stale: ' + manifestPath(root) + ' differs from a fresh payload rendering (run --refresh and record the new evidence in the same change)')
+      problems.push(
+        'generated manifest is stale: ' +
+          manifestPath(root) +
+          ' differs from a fresh payload rendering (run --refresh and record the new evidence in the same change)',
+      )
     }
   } else if (checkManifest && skipped > 0) {
     lines.push('! verify-runtime-plugin-patches: --check skipped the manifest freshness comparison (payload missing)')
@@ -437,13 +541,19 @@ export async function runGate({ root = ROOT, vendorRoot = DEFAULT_VENDOR_ROOT, r
     return { code: 1, lines, rows }
   }
   if (verified === 0 && skipped > 0) {
-    lines.push(requirePayload
-      ? 'x verify-runtime-plugin-patches: --require set but no payload was found'
-      : '~ verify-runtime-plugin-patches: skipped (no bundled payload in this checkout; run bundle:dsh then re-run)')
+    lines.push(
+      requirePayload
+        ? 'x verify-runtime-plugin-patches: --require set but no payload was found'
+        : '~ verify-runtime-plugin-patches: skipped (no bundled payload in this checkout; run bundle:dsh then re-run)',
+    )
     return { code: requirePayload ? 1 : 0, lines, rows }
   }
-  lines.push('OK verify-runtime-plugin-patches: ' + verified + ' patch(es) x raw+served verified; anchors exact, apply ok,'
-    + ' drift/duplicate refused, per-entry probe/policy shape valid')
+  lines.push(
+    'OK verify-runtime-plugin-patches: ' +
+      verified +
+      ' patch(es) x raw+served verified; anchors exact, apply ok,' +
+      ' drift/duplicate refused, per-entry probe/policy shape valid',
+  )
   return { code: 0, lines, rows }
 }
 
@@ -463,19 +573,29 @@ if (isEntry) {
     const gate = await runGate({ vendorRoot: parsed.vendorRoot, requirePayload: true, checkManifest: false })
     if (gate.code !== 0) {
       for (const line of gate.lines) console.log(line)
-      console.error('[verify-runtime-plugin-patches] --refresh refused: payload/anchor/apply contract failed (see gate output above); the committed manifest was left untouched')
+      console.error(
+        '[verify-runtime-plugin-patches] --refresh refused: payload/anchor/apply contract failed (see gate output above); the committed manifest was left untouched',
+      )
       process.exitCode = 1
     } else {
       try {
         writeFileAtomic(manifestPath(), renderManifest(gate.rows))
         console.log('refreshed ' + manifestPath() + ' (' + gate.rows.length + ' row(s))')
       } catch (error) {
-        console.error('[verify-runtime-plugin-patches] --refresh write failed: ' + (error?.message ?? String(error)) + '; the committed manifest was left untouched')
+        console.error(
+          '[verify-runtime-plugin-patches] --refresh write failed: ' +
+            (error?.message ?? String(error)) +
+            '; the committed manifest was left untouched',
+        )
         process.exitCode = 1
       }
     }
   } else {
-    const outcome = await runGate({ vendorRoot: parsed.vendorRoot, requirePayload: parsed.require, checkManifest: parsed.check })
+    const outcome = await runGate({
+      vendorRoot: parsed.vendorRoot,
+      requirePayload: parsed.require,
+      checkManifest: parsed.check,
+    })
     for (const line of outcome.lines) console.log(line)
     process.exitCode = outcome.code
   }

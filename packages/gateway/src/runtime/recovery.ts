@@ -20,10 +20,7 @@ import {
   writeOverride,
 } from '@dsh-chamber/dsh-runtime'
 import { syncedHostDomainProbeNames } from '../plugins.ts'
-import {
-  RECOVERABLE_METADATA_BLOCKS,
-  RETRY_RESTORE_REASONS,
-} from '../runtime-refusals.ts'
+import { RECOVERABLE_METADATA_BLOCKS, RETRY_RESTORE_REASONS } from '../runtime-refusals.ts'
 import { refuseOnEnvPinned, refuseRuntimeMutationOnWindows, readOverrideForDecision } from './guards.ts'
 import { sanitizeRouteError } from '../sanitize-route-error.ts'
 import type { StartupTransactionRunner } from './startup-transaction.ts'
@@ -85,8 +82,8 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     if (platform === 'win32') return false
     try {
       const health = detectRuntimeMetadataHealth(baseDir, shellVersion)
-      const markerRescueAvailable = health.status === 'recovery-marker-corrupt'
-        && inspectCorruptMetadataRecoveryMarker(baseDir).recoverable
+      const markerRescueAvailable =
+        health.status === 'recovery-marker-corrupt' && inspectCorruptMetadataRecoveryMarker(baseDir).recoverable
       if (projectMetadataRecoveryGate(health, { markerRescueAvailable }).startupMustBlock) return true
       // A corrupt/unreadable known-good ledger makes the shared startup transaction
       // throw; without this preflight that tear-down would leave no recovery route,
@@ -107,27 +104,45 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     refuseOnEnvPinned(envPath, 'metadata recovery')
     const builtin = facts.requireBuiltinVersion()
     if (builtin === null || !isSafeVersion(builtin)) {
-      throw Object.assign(new Error('gateway builtin dsh anchor does not expose a stable version; metadata recovery refused'), { code: 'invalid_target' })
+      throw Object.assign(
+        new Error('gateway builtin dsh anchor does not expose a stable version; metadata recovery refused'),
+        { code: 'invalid_target' },
+      )
     }
     const builtinFloor = runtimeMeetsCompatibilityFloor(builtin, compatibilityFloor)
     if (!builtinFloor.ok) {
-      throw Object.assign(new Error(formatRuntimeFloorRefusal('metadata recovery builtin anchor below the gateway compatibility floor', builtinFloor)), { code: 'invalid_target' })
+      throw Object.assign(
+        new Error(
+          formatRuntimeFloorRefusal(
+            'metadata recovery builtin anchor below the gateway compatibility floor',
+            builtinFloor,
+          ),
+        ),
+        { code: 'invalid_target' },
+      )
     }
     const blockReason = getStartupBlockReason()
     if (blockReason !== null && !RECOVERABLE_METADATA_BLOCKS.has(blockReason)) {
-      throw Object.assign(new Error(`runtime recovery ${blockReason} is required first; only the matching retry applies`), { code: 'runtime_recovery_required' })
+      throw Object.assign(
+        new Error(`runtime recovery ${blockReason} is required first; only the matching retry applies`),
+        { code: 'runtime_recovery_required' },
+      )
     }
     let health: ReturnType<typeof detectRuntimeMetadataHealth>
     try {
       health = detectRuntimeMetadataHealth(baseDir, shellVersion)
     } catch (error) {
-      throw Object.assign(new Error(`cannot read runtime metadata for recovery: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`), { code: 'runtime_recovery_required' })
+      throw Object.assign(
+        new Error(
+          `cannot read runtime metadata for recovery: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
+        ),
+        { code: 'runtime_recovery_required' },
+      )
     }
-    const markerRescueAvailable = health.status === 'recovery-marker-corrupt'
-      && inspectCorruptMetadataRecoveryMarker(baseDir).recoverable
-    const needsRecovery = health.status === 'selection-corrupt'
-      || health.status === 'recovery-in-progress'
-      || markerRescueAvailable
+    const markerRescueAvailable =
+      health.status === 'recovery-marker-corrupt' && inspectCorruptMetadataRecoveryMarker(baseDir).recoverable
+    const needsRecovery =
+      health.status === 'selection-corrupt' || health.status === 'recovery-in-progress' || markerRescueAvailable
     if (getStartupBlockReason() === 'metadata-start-failed') {
       // Metadata is healthy behind a failed resume start — recover retries the plain start.
       if (!writeFence.isDisposed()) {
@@ -135,11 +150,24 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
         try {
           workspace = facts.resolveWorkspace()
         } catch (error) {
-          throw Object.assign(new Error(`cannot resolve the runtime for metadata-start retry: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`), { code: 'runtime_recovery_required' })
+          throw Object.assign(
+            new Error(
+              `cannot resolve the runtime for metadata-start retry: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
+            ),
+            { code: 'runtime_recovery_required' },
+          )
         }
         const retryFloor = runtimeMeetsCompatibilityFloor(workspace.version, compatibilityFloor)
         if (!retryFloor.ok) {
-          throw Object.assign(new Error(formatRuntimeFloorRefusal('metadata-start retry runtime below the gateway compatibility floor', retryFloor)), { code: 'invalid_target' })
+          throw Object.assign(
+            new Error(
+              formatRuntimeFloorRefusal(
+                'metadata-start retry runtime below the gateway compatibility floor',
+                retryFloor,
+              ),
+            ),
+            { code: 'invalid_target' },
+          )
         }
         await plane.startLocal()
         plane.refreshLocalExposure()
@@ -163,8 +191,14 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
         const probes = await startup.spawnAndProbeCandidate(builtin, true, hostDomainNames, writeFence.abortSignal)
         const passed = probes.length > 0 && probes.every(probe => probe.ok)
         if (passed) return { ok: true as const }
-        const failures = probes.filter(probe => !probe.ok).map(probe => probe.name ?? 'unknown probe').join(', ')
-        return { ok: false as const, error: failures === '' ? 'no probe results' : `builtin activation probes failed: ${failures}` }
+        const failures = probes
+          .filter(probe => !probe.ok)
+          .map(probe => probe.name ?? 'unknown probe')
+          .join(', ')
+        return {
+          ok: false as const,
+          error: failures === '' ? 'no probe results' : `builtin activation probes failed: ${failures}`,
+        }
       },
     }
     let result:
@@ -174,16 +208,19 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     try {
       await plane.stopLocal()
 
-      result = health.status === 'recovery-marker-corrupt'
-        ? await rescueCorruptMetadataRecoveryMarker(engineOptions)
-        : await recoverRuntimeMetadata(engineOptions)
+      result =
+        health.status === 'recovery-marker-corrupt'
+          ? await rescueCorruptMetadataRecoveryMarker(engineOptions)
+          : await recoverRuntimeMetadata(engineOptions)
     } catch (error) {
       setOperationError(sanitizeRouteError(error instanceof Error ? error.message : String(error)))
       // Engine invariants throw without a code: keep the failure loud but mapped
       // (409), never a bare 500 — the corrupt state stays readable and retryable.
       const code = (error as { code?: unknown }).code
       if (typeof code !== 'string') {
-        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { code: 'runtime_activation_failed' })
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+          code: 'runtime_activation_failed',
+        })
       }
       throw error
     } finally {
@@ -237,7 +274,9 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     }
     const stashes = await listPreRollbackStashes(baseDir)
     if (!stashes.includes(stashName)) {
-      throw Object.assign(new Error('pre-rollback stash no longer exists or is untrustworthy; refused'), { code: 'invalid_target' })
+      throw Object.assign(new Error('pre-rollback stash no longer exists or is untrustworthy; refused'), {
+        code: 'invalid_target',
+      })
     }
     let outcome: Awaited<ReturnType<typeof restorePreRollback>> | null = null
     let restoreError: string | null = null
@@ -283,7 +322,9 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
         // Untrustworthy/missing stash or unsupported marker: DSH_HOME was never
         // touched — restart the instance and refuse loudly.
         await resumeAfterBlockedStartup()
-        throw Object.assign(new Error('pre-rollback stash is missing or untrustworthy; restore refused'), { code: 'invalid_target' })
+        throw Object.assign(new Error('pre-rollback stash is missing or untrustworthy; restore refused'), {
+          code: 'invalid_target',
+        })
     }
   }
 
@@ -314,7 +355,9 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     const record = readOverrideForDecision(baseDir)
     const interrupted = record !== null && (record.swapAttempted === true || record.lastOutcome === 'snapshot-failed')
     if (!interrupted) {
-      throw Object.assign(new Error('no interrupted apply to retry (swap-attempted or snapshot-failed)'), { code: 'no_retry_target' })
+      throw Object.assign(new Error('no interrupted apply to retry (swap-attempted or snapshot-failed)'), {
+        code: 'no_retry_target',
+      })
     }
     // Clear the interrupted-switch markers, then re-run the startup transaction so
     // the pending switch proceeds (snapshot → pointer switch → spawn → probe gate).
@@ -338,5 +381,6 @@ export function createRuntimeRecoveryActions(deps: RuntimeRecoveryActionsDeps): 
     // The startup transaction itself performs the restore completion (its
     // completeInterruptedRestore dep); re-running it continues the durable journal.
     return { accepted: true, blockedReason: (await resumeAfterBlockedStartup()).blockedReason }
-  }  return { metadataRecoveryPending, recoverMetadata, restorePreRollbackStash, retryApply, retryRestore }
+  }
+  return { metadataRecoveryPending, recoverMetadata, restorePreRollbackStash, retryApply, retryRestore }
 }

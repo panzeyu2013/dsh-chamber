@@ -54,7 +54,7 @@ test('the runtime section renders the warning row and tags the below-baseline op
   assert.match(section, /const belowBaselineNotice = selectedBelowBaselineNotice\(versions, chosen, t\)/u,
     'the LOCAL managed-runtime branch computes the notice from the projected version list')
   assert.match(section,
-    /\{belowBaselineNotice !== null && <p className=\{css\.generalHint\} role="status">\{belowBaselineNotice\}<\/p>\}/u,
+    /\{belowBaselineNotice !== null && \(\s*<p className=\{css\.generalHint\} role="status">\s*\{belowBaselineNotice\}\s*<\/p>\s*\)\}/u,
     'the notice is a visible status row (hint tone), not console-only')
   const tagSites = (section.match(/dshRuntimeBelowBaselineTag/gu) ?? []).length
   assert.equal(tagSites, 2, 'both picker branches (local + gateway) tag the below-baseline option')
@@ -64,6 +64,6 @@ test('the runtime section renders the warning row and tags the below-baseline op
   assert.match(locales, /dshRuntimeBelowBaselineTag: '低于兼容基线'/u, 'zh tag copy')
   assert.match(locales, /dshRuntimeBelowBaselineTag: 'below baseline'/u, 'en tag copy')
   assert.match(locales, /dshRuntimeBelowBaselineHint: '所选版本 v\{version\} 低于兼容基线/u, 'zh notice copy')
-  assert.match(locales, /dshRuntimeBelowBaselineHint: 'The selected version v\{version\} is below the compatibility baseline/u,
+  assert.match(locales, /dshRuntimeBelowBaselineHint:\s*'The selected version v\{version\} is below the compatibility baseline/u,
     'en notice copy')
 })

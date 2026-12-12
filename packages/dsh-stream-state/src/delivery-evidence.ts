@@ -104,8 +104,7 @@ export function classifyDeliverySymptoms(evidence: DeliveryEvidence): readonly D
     // `!== true` (not `=== false`): the vendor writes 'error' only after its open
     // settled or failed, so unknown liveness is not an in-flight open - only a
     // provably pending promise is protected.
-    const unhealableError = open.state === 'error' && open.healRoute === false
-      && open.openInFlight !== true
+    const unhealableError = open.state === 'error' && open.healRoute === false && open.openInFlight !== true
     if (loadingStall || unhealableError) symptoms.push('open-stall')
   }
   if (evidence.authorityDiverged === true) symptoms.push('authority-divergence')
@@ -120,9 +119,30 @@ export function deliveryLadder(): Ladder {
     name: 'delivery',
     quotaWindowMs: table.rebootWindowMs,
     tiers: [
-      { name: 'resync', afterMs: table.resyncGraceMs, cooldownMs: table.resyncCooldownMs, quota: table.resyncMax, quotaWindowMs: table.resyncWindowMs, requiresStuckEvidence: false },
-      { name: 'instance-reboot', afterMs: table.rebootAfterMs, cooldownMs: table.rebootCooldownMs, quota: table.rebootMax, quotaWindowMs: table.rebootWindowMs, requiresStuckEvidence: true },
-      { name: 'document-reload', afterMs: table.reloadAfterMs, cooldownMs: table.reloadCooldownMs, quota: table.reloadMax, quotaWindowMs: table.reloadWindowMs, requiresStuckEvidence: true },
+      {
+        name: 'resync',
+        afterMs: table.resyncGraceMs,
+        cooldownMs: table.resyncCooldownMs,
+        quota: table.resyncMax,
+        quotaWindowMs: table.resyncWindowMs,
+        requiresStuckEvidence: false,
+      },
+      {
+        name: 'instance-reboot',
+        afterMs: table.rebootAfterMs,
+        cooldownMs: table.rebootCooldownMs,
+        quota: table.rebootMax,
+        quotaWindowMs: table.rebootWindowMs,
+        requiresStuckEvidence: true,
+      },
+      {
+        name: 'document-reload',
+        afterMs: table.reloadAfterMs,
+        cooldownMs: table.reloadCooldownMs,
+        quota: table.reloadMax,
+        quotaWindowMs: table.reloadWindowMs,
+        requiresStuckEvidence: true,
+      },
     ],
   }
 }
@@ -147,11 +167,12 @@ export function planDeliveryRecovery(input: {
   // "A resync still disposing must not start a second one" is a property of the
   // EVIDENCE, not of a caller remembering to pass a flag: derive it here so the
   // guarantee holds for every entry point (and without consuming quota).
-  const escalationBlocked = input.escalationBlocked === true
-    || input.evidence.open?.resyncInFlight === true
+  const escalationBlocked =
+    input.escalationBlocked === true ||
+    input.evidence.open?.resyncInFlight === true ||
     // An open already in flight is the recovery this page would ask for: acting on
     // top of it produced resyncs for sessions that were still opening.
-    || input.evidence.open?.openInFlight === true
+    input.evidence.open?.openInFlight === true
   const observations: Record<string, LadderObservation> = {}
   // A recovery action can make the symptom TEMPORARILY UNOBSERVABLE (a resync tears
   // the carrier down, so a gateway source reports disconnected and the content

@@ -19,5 +19,9 @@ export function makeOwnedTreeWritable(treePath: string): void {
       chmodSync(entryPath, info.mode | 0o600)
     }
   }
-  try { visit(treePath) } catch { /* rmSync below remains authoritative */ }
+  try {
+    visit(treePath)
+  } catch {
+    /* rmSync below remains authoritative */
+  }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import XCTest
+
 @testable import DSHChamber
 
 final class ArtifactTransferTests: XCTestCase {
@@ -84,13 +85,16 @@ final class ArtifactTransferTests: XCTestCase {
         let destination = directory.appendingPathComponent("artifact")
         let completed = expectation(description: "WebKit finished its download")
         var outcome: Result<Void, ArtifactTransferFailure>?
-        let transfer = ArtifactDownload(source: source, choose: { response, _, reply in
-            XCTAssertEqual(response.expectedContentLength, 4)
-            reply(destination)
-        }, completion: { result in
-            outcome = result
-            completed.fulfill()
-        })
+        let transfer = ArtifactDownload(
+            source: source,
+            choose: { response, _, reply in
+                XCTAssertEqual(response.expectedContentLength, 4)
+                reply(destination)
+            },
+            completion: { result in
+                outcome = result
+                completed.fulfill()
+            })
         transfer.begin(in: view, seconds: 5)
         await fulfillment(of: [completed], timeout: 8)
         try XCTUnwrap(outcome).get()
@@ -110,15 +114,21 @@ final class ArtifactTransferTests: XCTestCase {
         let presented = expectPresentation(from: presenter)
         let save = Task { await dispatchSaveAs(transfer, blob: blob) }
         await fulfillment(of: [presented], timeout: 8)
-        XCTAssertEqual(presenter.requests, [ArtifactSavePanelRequest(name: "artifact.bin",
-                                                                  canCreateDirectories: true,
-                                                                  isExtensionHidden: false)])
+        XCTAssertEqual(
+            presenter.requests,
+            [
+                ArtifactSavePanelRequest(
+                    name: "artifact.bin",
+                    canCreateDirectories: true,
+                    isExtensionHidden: false)
+            ])
         XCTAssertTrue(presenter.windows.first === window, "面板必须附在发起窗口上")
         if presenter.requests.isEmpty { transfer.invalidatePage() }
         presenter.complete(confirmed: false, url: nil)
         let outcome = await save.value
-        XCTAssertEqual(outcome, .success(.object(["status": .string("cancelled")])),
-                       "取消回执是 cancelled 成功态，不是错误")
+        XCTAssertEqual(
+            outcome, .success(.object(["status": .string("cancelled")])),
+            "取消回执是 cancelled 成功态，不是错误")
         XCTAssertEqual(presenter.handle.cancelCount, 0, "面板已回执收场，不再重复 cancel")
     }
 
@@ -144,8 +154,9 @@ final class ArtifactTransferTests: XCTestCase {
     func testSystemPresenterMapsTheRequestToThePanel() {
         _ = NSApplication.shared
         let panel = SystemArtifactSavePanelPresenter.makePanel(
-            ArtifactSavePanelRequest(name: "artifact.bin", canCreateDirectories: true,
-                                     isExtensionHidden: false))
+            ArtifactSavePanelRequest(
+                name: "artifact.bin", canCreateDirectories: true,
+                isExtensionHidden: false))
         XCTAssertEqual(panel.nameFieldStringValue, "artifact.bin")
         XCTAssertTrue(panel.canCreateDirectories)
         XCTAssertFalse(panel.isExtensionHidden)
@@ -166,18 +177,24 @@ final class ArtifactTransferTests: XCTestCase {
 
     @MainActor
     private func makeTransfer(_ view: WKWebView, presenter: FakeSavePanelPresenter) -> ArtifactTransfer {
-        ArtifactTransfer(view: view,
-                         temporaryDirectory: testTemporaryDirectory
-                             .appendingPathComponent(UUID().uuidString, isDirectory: true),
-                         savePanelPresenter: presenter)
+        ArtifactTransfer(
+            view: view,
+            temporaryDirectory:
+                testTemporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true),
+            savePanelPresenter: presenter)
     }
 
     @MainActor
     private func dispatchSaveAs(_ transfer: ArtifactTransfer, blob: String) async
-        -> Result<AnyCodable, ArtifactTransferFailure> {
-        await transfer.dispatch(method: "dsh-chamber:artifact-save",
-            payload: .object(["url": .string(blob), "name": .string("artifact.bin"),
-                              "mode": .string("saveAs")]),
+        -> Result<AnyCodable, ArtifactTransferFailure>
+    {
+        await transfer.dispatch(
+            method: "dsh-chamber:artifact-save",
+            payload: .object([
+                "url": .string(blob), "name": .string("artifact.bin"),
+                "mode": .string("saveAs"),
+            ]),
             documentId: UUID().uuidString, origin: Self.origin)
     }
 
@@ -216,8 +233,10 @@ private final class FakeSavePanelPresenter: ArtifactSavePanelPresenting {
     private(set) var windows: [NSWindow] = []
     private var completion: ((Bool, URL?) -> Void)?
 
-    func present(_ request: ArtifactSavePanelRequest, on window: NSWindow,
-                 completion: @escaping (Bool, URL?) -> Void) -> ArtifactSavePanelHandle {
+    func present(
+        _ request: ArtifactSavePanelRequest, on window: NSWindow,
+        completion: @escaping (Bool, URL?) -> Void
+    ) -> ArtifactSavePanelHandle {
         requests.append(request)
         windows.append(window)
         self.completion = completion
@@ -239,8 +258,9 @@ private final class SavePanelTestWindow: NSWindow {
 
     init() {
         _ = NSApplication.shared
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 360, height: 160),
-                   styleMask: [.titled], backing: .buffered, defer: true)
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 160),
+            styleMask: [.titled], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
     }
 

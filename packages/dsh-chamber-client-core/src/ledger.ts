@@ -36,7 +36,7 @@ export function mapLedgerRows<T>(ledger: Ledger<T>, sourceId: string, map: (row:
   const rows = ledger[sourceId]
   if (rows === undefined) return ledger
   let changed = false
-  const next = rows.map((row) => {
+  const next = rows.map(row => {
     const mapped = map(row)
     if (mapped !== row) changed = true
     return mapped

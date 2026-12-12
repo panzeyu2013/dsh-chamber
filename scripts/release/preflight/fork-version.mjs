@@ -27,7 +27,9 @@ export function deriveForkVersion(root) {
       if (pkg?.name === '@deepseek-ai/dsh' && typeof pkg.version === 'string' && pkg.version !== '') {
         return { version: pkg.version, source: 'vendor/harness-checkout/apps/cli (@deepseek-ai/dsh)' }
       }
-    } catch { /* fall through to the committed runtime lock */ }
+    } catch {
+      /* fall through to the committed runtime lock */
+    }
   }
   const runtimeLock = join(root, 'packages', 'desktop', 'vendor', 'dsh', 'pnpm-lock.yaml')
   if (existsSync(runtimeLock)) {
@@ -36,7 +38,9 @@ export function deriveForkVersion(root) {
       if (match !== null) {
         return { version: match[1], source: 'packages/desktop/vendor/dsh/pnpm-lock.yaml' }
       }
-    } catch { /* reported by the caller when null */ }
+    } catch {
+      /* reported by the caller when null */
+    }
   }
   return null
 }

@@ -1,9 +1,6 @@
 /**
  * source 账本的 live-view 适配层：容器（SourceRegistry）是唯一状态所有者，每个适配器只把
  * 「容器投影」翻译成可变只读视图（读走 project*，写翻译成一条 dispatchLifecycle 事件）。
- *
- * 声明顺序约束：前三个适配器声明在容器 ref 之前，readRegistry 是**延迟读**——闭包只在真正
- * 访问视图时才触及 App 的 const 绑定（否则渲染期求值会命中 TDZ）。
  */
 import { useMemo } from 'react'
 import {
@@ -25,7 +22,7 @@ import {
 export type LedgerLifecycleDispatch = (viewId: string, event: SourceEvent) => unknown
 
 export interface SourceLedgerViewDeps {
-  /** 延迟读容器（前三个适配器声明在容器 ref 之前，只能经闭包读）。 */
+  /** 稳定读取最新容器，事件派发后无需等待渲染。 */
   readRegistry: () => SourceRegistry
   dispatchLifecycle: LedgerLifecycleDispatch
 }
@@ -57,13 +54,16 @@ function prewarmSet(options: Parameters<typeof createSetLedgerView>[0]): SetLedg
 /** 空闲预热集（Set 视图）：读投影容器，add/delete 各成一条事件；迭代基于快照，边遍历边 delete 安全。 */
 export function useAutoPrewarmedView(deps: SourceLedgerViewDeps): { current: SetLedgerView } {
   const { readRegistry, dispatchLifecycle } = deps
-  return useMemo(() => ({
-    current: prewarmSet({
-      read: projection(readRegistry, projectAutoPrewarmed),
-      onAdd: (id) => dispatchLifecycle(id, { kind: 'prewarmStarted' }),
-      onDelete: (id) => dispatchLifecycle(id, { kind: 'prewarmForgotten' }),
+  return useMemo(
+    () => ({
+      current: prewarmSet({
+        read: projection(readRegistry, projectAutoPrewarmed),
+        onAdd: id => dispatchLifecycle(id, { kind: 'prewarmStarted' }),
+        onDelete: id => dispatchLifecycle(id, { kind: 'prewarmForgotten' }),
+      }),
     }),
-  }), [dispatchLifecycle])
+    [dispatchLifecycle, readRegistry],
+  )
 }
 
 /**
@@ -73,32 +73,40 @@ export function useAutoPrewarmedView(deps: SourceLedgerViewDeps): { current: Set
  */
 export function usePrewarmSuppressedView(deps: SourceLedgerViewDeps): { current: SetLedgerView } {
   const { readRegistry, dispatchLifecycle } = deps
-  return useMemo(() => ({
-    current: prewarmSet({
-      read: projection(readRegistry, projectPrewarmSuppressed),
-      onAdd: (id) => dispatchLifecycle(id, { kind: 'prewarmSuppressed' }),
-      onDelete: (id) => dispatchLifecycle(id, { kind: 'prewarmSuppressionForgotten' }),
+  return useMemo(
+    () => ({
+      current: prewarmSet({
+        read: projection(readRegistry, projectPrewarmSuppressed),
+        onAdd: id => dispatchLifecycle(id, { kind: 'prewarmSuppressed' }),
+        onDelete: id => dispatchLifecycle(id, { kind: 'prewarmSuppressionForgotten' }),
+      }),
     }),
-  }), [dispatchLifecycle])
+    [dispatchLifecycle, readRegistry],
+  )
 }
 
 /**
  * 首屏基线收割账本：每源尝试次数/退避/是否已满足。每个调用点读整条记录、跑纯判定、写回，
  * 所以视图接受**成品的记录**（策略函数留在原处，存储只有一个所有者）。
  */
-export function useHarvestStateView(deps: SourceLedgerViewDeps): { current: Record<string, { attempts: number; mountedAt: number; retryAt: number; satisfied: boolean }> } {
+export function useHarvestStateView(deps: SourceLedgerViewDeps): {
+  current: Record<string, { attempts: number; mountedAt: number; retryAt: number; satisfied: boolean }>
+} {
   const { readRegistry, dispatchLifecycle } = deps
-  return useMemo(() => ({
-    current: createHarvestView({
-      read: projection(readRegistry, projectHarvest),
-      // Each slot is replaced as a whole. Keep the caller's mutable record
-      // outside the immutable registry and its projected snapshots.
-      onWrite: (id, record) => dispatchLifecycle(id, { kind: 'harvestRecord', record: Object.freeze({ ...record }) }),
-      onDelete: (id) => dispatchLifecycle(id, { kind: 'harvestCleared' }),
-      // The initial value: an absent record reads as "nothing attempted yet".
-      initial: () => ({ attempts: 0, mountedAt: 0, retryAt: 0, satisfied: false }),
+  return useMemo(
+    () => ({
+      current: createHarvestView({
+        read: projection(readRegistry, projectHarvest),
+        // Each slot is replaced as a whole. Keep the caller's mutable record
+        // outside the immutable registry and its projected snapshots.
+        onWrite: (id, record) => dispatchLifecycle(id, { kind: 'harvestRecord', record: Object.freeze({ ...record }) }),
+        onDelete: id => dispatchLifecycle(id, { kind: 'harvestCleared' }),
+        // The initial value: an absent record reads as "nothing attempted yet".
+        initial: () => ({ attempts: 0, mountedAt: 0, retryAt: 0, satisfied: false }),
+      }),
     }),
-  }), [dispatchLifecycle])
+    [dispatchLifecycle, readRegistry],
+  )
 }
 
 /**
@@ -108,21 +116,27 @@ export function useHarvestStateView(deps: SourceLedgerViewDeps): { current: Reco
  */
 export function useDegradedRetriedView(deps: SourceLedgerViewDeps): { current: Record<string, boolean> } {
   const { readRegistry } = deps
-  return useMemo(() => ({
-    get current(): Record<string, boolean> {
-      return projectDegradedRetried(readRegistry())
-    },
-  }), [readRegistry])
+  return useMemo(
+    () => ({
+      get current(): Record<string, boolean> {
+        return projectDegradedRetried(readRegistry())
+      },
+    }),
+    [readRegistry],
+  )
 }
 
 /** 被放弃的视图账本（Map 视图）：只由遮罩的「切换来源」写入，selectView（用户点回）或落地回收删除。 */
 export function useAbandonedViewsView(deps: SourceLedgerViewDeps): { current: MapLedgerView } {
   const { readRegistry, dispatchLifecycle } = deps
-  return useMemo(() => ({
-    current: createMapLedgerView({
-      read: () => projectAbandonedTargets(readRegistry()),
-      onSet: (id, target) => dispatchLifecycle(id, { kind: 'abandoned', target }),
-      onDelete: (id) => dispatchLifecycle(id, { kind: 'abandonmentCleared' }),
+  return useMemo(
+    () => ({
+      current: createMapLedgerView({
+        read: () => projectAbandonedTargets(readRegistry()),
+        onSet: (id, target) => dispatchLifecycle(id, { kind: 'abandoned', target }),
+        onDelete: id => dispatchLifecycle(id, { kind: 'abandonmentCleared' }),
+      }),
     }),
-  }), [dispatchLifecycle])
+    [dispatchLifecycle, readRegistry],
+  )
 }

@@ -51,7 +51,8 @@ public final class SidecarDirectoryLock {
             case .heldByAnotherProcess(let pid):
                 // 本地化：lock.heldByAnotherProcess（%@ = who：pid=NNN 或
                 // pid=<lock.pidUnknown>）；pid 记录缺失时不猜进程，标未知。
-                let who = pid.map { "pid=\($0)" }
+                let who =
+                    pid.map { "pid=\($0)" }
                     ?? "pid=" + NativeText.string(.lockPidUnknown)
                 return NativeText.format(.lockHeldByAnotherProcess, who)
             case .ioFailure(let detail):
@@ -100,15 +101,17 @@ public final class SidecarDirectoryLock {
         switch PrivateFS.openLeaf(path: recordPath, flags: O_CREAT | O_RDWR) {
         case .failure(let error):
             throw LockError.ioFailure(Self.lockOpenFailureText(error, path: recordPath))
-        case .success(let (descriptor, snapshot)):
+        case .success((let descriptor, let snapshot)):
             opened = descriptor
             leaf = snapshot
         }
         // 属主校验 + 收紧权限（既有文件可能带宽松 mode）。
         if leaf.owner != getuid() {
             close(opened)
-            throw LockError.ioFailure(NativeText.format(.lockOwnerUnexpected,
-                                                         Int32(truncatingIfNeeded: leaf.owner), recordPath))
+            throw LockError.ioFailure(
+                NativeText.format(
+                    .lockOwnerUnexpected,
+                    Int32(truncatingIfNeeded: leaf.owner), recordPath))
         }
         if (leaf.mode & 0o777) != 0o600 {
             _ = fchmod(opened, 0o600)
@@ -135,8 +138,10 @@ public final class SidecarDirectoryLock {
                 return write(opened, base, data.count)
             }
             guard written == data.count else {
-                throw LockError.ioFailure(NativeText.format(.lockShortWrite,
-                                                             Int32(written), Int32(data.count)))
+                throw LockError.ioFailure(
+                    NativeText.format(
+                        .lockShortWrite,
+                        Int32(written), Int32(data.count)))
             }
         } catch let error as LockError {
             flock(opened, LOCK_UN)
@@ -183,7 +188,8 @@ public final class SidecarDirectoryLock {
     /// 读取锁记录（诊断用；不存在/不可解析 → nil）。
     public static func readRecord(at path: String) -> Record? {
         guard let data = FileManager.default.contents(atPath: path),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
             return nil
         }
         guard let pidNumber = object["pid"] as? NSNumber else { return nil }
@@ -225,8 +231,10 @@ public struct SidecarRestartPolicy: Equatable {
     /// `attempts`（调用方传入 inout 数组，窗口外的旧记录自动淘汰）。
     /// 窗口淘汰 / 上限判定 / 记账 = `RollingWindowLimiter` 单源。
     public func decide(now: Double, attempts: inout [Double]) -> Decision {
-        switch RollingWindowLimiter.decide(window: window, limit: maxRestarts,
-                                           now: now, events: &attempts) {
+        switch RollingWindowLimiter.decide(
+            window: window, limit: maxRestarts,
+            now: now, events: &attempts)
+        {
         case .allow(let count):
             return .restart(after: delay, attempt: count)
         case .deny:
@@ -250,8 +258,8 @@ public protocol SupervisedSidecar: AnyObject {
 }
 
 /// 无 stderr 捕获面的被守护进程（测试假体）取空串——协议级默认值。
-public extension SupervisedSidecar {
-    var recentStderrSummary: String { "" }
+extension SupervisedSidecar {
+    public var recentStderrSummary: String { "" }
 }
 
 // MARK: - Supervisor
@@ -341,7 +349,8 @@ public final class SidecarSupervisor {
         do {
             try directoryLock.acquire()
         } catch {
-            let message = (error as? SidecarDirectoryLock.LockError)?.description
+            let message =
+                (error as? SidecarDirectoryLock.LockError)?.description
                 ?? error.localizedDescription
             markFatal(message)
             throw error
@@ -431,9 +440,10 @@ public final class SidecarSupervisor {
         sidecar = created
         stateStorage = .running
         stateLock.unlock()
-        deps.log(isRestart
-            ? "[supervisor] sidecar 已重启（attempt=\(currentAttemptCount)）"
-            : "[supervisor] sidecar 已启动")
+        deps.log(
+            isRestart
+                ? "[supervisor] sidecar 已重启（attempt=\(currentAttemptCount)）"
+                : "[supervisor] sidecar 已启动")
         return .running
     }
 
@@ -461,8 +471,9 @@ public final class SidecarSupervisor {
         let now = Date().timeIntervalSince1970
         stateLock.unlock()
 
-        deps.log("[supervisor] sidecar 退出：status=\(status)"
-            + (committed ? "" : "（启动期退出，未提交）"))
+        deps.log(
+            "[supervisor] sidecar 退出：status=\(status)"
+                + (committed ? "" : "（启动期退出，未提交）"))
 
         if !committed {
             // 退出码 + stderr 摘要如实透出（EADDRINUSE host:port 等），
@@ -545,8 +556,9 @@ public final class SidecarSupervisor {
                 if busyRetries < 3 {
                     deps.log("[supervisor] 重启被生命周期过渡推迟（第 \(busyRetries + 1) 次，0.5s 后重试）")
                     deps.schedule(0.5) { [weak self] in
-                        self?.performScheduledRestart(token: token, attempt: attempt,
-                                                     busyRetries: busyRetries + 1)
+                        self?.performScheduledRestart(
+                            token: token, attempt: attempt,
+                            busyRetries: busyRetries + 1)
                     }
                     return
                 }

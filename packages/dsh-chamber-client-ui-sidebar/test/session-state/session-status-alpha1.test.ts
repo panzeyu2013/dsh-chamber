@@ -110,7 +110,7 @@ test('the mark action is the upstream direction with the Host clamp', () => {
     'read uses the clamp: the Host takes min(throughTurn, completedTurn)')
   const source = stripComments(read('../../src/client/session-status-marks.ts'))
   assert.match(source, /callUnary\(/u, 'the page-level unary carrier is the transport (a row may be rendered by a foreign shell)')
-  assert.match(source, /\{ mutation: true \}/u, 'a mark is a write: a lost answer is an unknown mutation, never a safe retry')
+  assert.match(source, /\{\s*mutation: true,?\s*\}/u, 'a mark is a write: a lost answer is an unknown mutation, never a safe retry')
 })
 
 test('the row menu offers the upstream mark item, gated by the source seat and the unread direction', () => {
@@ -118,7 +118,7 @@ test('the row menu offers the upstream mark item, gated by the source seat and t
   assert.match(ROWS, /label: t\(unread \? 'menu\.markRead' : 'menu\.markUnread'\)/u, 'the label flips with the row bit')
   assert.match(ROWS, /disabled: !readingReady/u, 'reading not ready disables the verb (upstream parity)')
   assert.match(ROWS, /const readingReady = readingReadyOf\(menuServer\.id\)/u)
-  assert.match(ROWS, /if \(!archived\) actions\.push\(\{\s*id: 'mark'/u,
+  assert.match(ROWS, /if \(!archived\)\s+actions\.push\(\{\s*id: 'mark'/u,
     'archived rows offer no reading mark (their reminders are suppressed)')
   assert.match(ROWS, /onMarkSessionRead\(menuServer, menuSession\.id, !unread\)/u,
     'the action carries the DESIRED state (upstream markSession(id, !unread))')
@@ -134,9 +134,9 @@ test('the row menu offers the upstream mark item, gated by the source seat and t
 test('the failed completion is presentation-only: red dot, failed label, machine attribute', () => {
   assert.match(LOCALES, /'status\.failed': '失败'/u)
   assert.match(LOCALES, /'status\.failed': 'Failed'/u)
-  assert.match(STATE, /case 'completed': return t\(failed \? 'status\.failed' : 'status\.completed'\)/u,
+  assert.match(STATE, /case 'completed':\s+return t\(failed \? 'status\.failed' : 'status\.completed'\)/u,
     'a presented completion flips its label to Failed')
-  assert.match(STATE, /case 'completed': return <span className=\{failed \? cc\.stateFailed : cc\.stateCompleted\}/u,
+  assert.match(STATE, /case 'completed':\s+return <span className=\{failed \? cc\.stateFailed : cc\.stateCompleted\}/u,
     'the same slot swaps the dot colour')
   assert.match(STATE, /marker\.state === 'completed' && failedFactOf\(facts\)/u,
     'only an actually PRESENTED completion turns red (pending/subagents/goal gates win)')
@@ -163,7 +163,7 @@ test('the notification edge never reads the failure bit (design 14 §D4 red line
 
 test('a sidebar session drag also writes the covered drop-zone MIME', () => {
   const drag = read('../../src/client/sidebar-drag.ts')
-  assert.match(ROWS, /beginSidebarDrag\(event, \{\s*kind: 'session'/u,
+  assert.match(ROWS, /beginSidebarDrag\(\s*event,\s+\{\s*kind: 'session'/u,
     'session rows use the session drag path')
   assert.match(drag, /setData\('application\/x-dsh-session', drag\.sessionId\)/u,
     'the row carries the shared session-drag type (upstream Rows.tsx contract)')

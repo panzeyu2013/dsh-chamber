@@ -161,6 +161,70 @@ test('a roster installs rows with statuses atomically and a stale sample leaves 
   assert.deepEqual(seen, [status, undefined])
 })
 
+const ordered = (owner: string, revision: number, phase: SshStatusProjection['phase'] = 'ready') =>
+  ({ ...projection(phase), order: { owner, revision } })
+
+test('a ready push between snapshot capture and first installation publishes with its row, once', () => {
+  const store = createRemotesStore()
+  const input = { id: 'a', live: new Set(['local']), push: true, ownerHeld: true } as const
+  const phases: unknown[] = []
+  store.subscribe(() => phases.push(store.getSnapshot().status.a?.phase))
+  const finish = store.beginRosterRead()
+  const ready = ordered('new', 3)
+  assert.equal(store.receiveStatus({ ...input, projection: ready }), false)
+  store.receiveStatus({ ...input, projection: ordered('new', 2, 'connecting') })
+  store.receiveStatus({ ...input, projection: ordered('retired', 21, 'error') })
+  assert.deepEqual(store.getSnapshot(), { instances: [], status: {} })
+  store.setInstances([{ ...spec('a'), statusOwner: 'new' }], { a: ordered('new', 2, 'connecting') })
+  finish()
+  assert.deepEqual(phases, ['ready'])
+  assert.equal(store.getSnapshot().status.a, ready)
+})
+
+test('a new transport replaces its predecessor without publishing the older sampled phase', () => {
+  const store = createRemotesStore()
+  const input = { id: 'a', live: new Set(['dsh-a']), push: true, ownerHeld: true } as const
+  store.setInstances([{ ...spec('a'), statusOwner: 'old' }], { a: ordered('old', 20) })
+  const finish = store.beginRosterRead()
+  store.receiveStatus({ ...input, projection: ordered('new', 2) })
+  assert.equal(store.getSnapshot().status.a?.order?.owner, 'old')
+  const later = ordered('new', 3, 'idle')
+  store.setInstances([{ ...spec('a'), statusOwner: 'new' }], { a: later })
+  finish()
+  assert.equal(store.getSnapshot().status.a, later, 'a later manual disconnect wins over a delayed ready')
+})
+
+test('failed, superseded or unrelated reads cannot carry a push into another source', () => {
+  const input = { id: 'a', live: new Set<string>(), push: true, ownerHeld: true } as const
+  const store = createRemotesStore()
+  const rows = [{ ...spec('a'), statusOwner: 'owner' }]
+  const failed = store.beginRosterRead()
+  store.receiveStatus({ ...input, projection: ordered('owner', 50) })
+  failed()
+  const first = store.beginRosterRead()
+  store.receiveStatus({ ...input, projection: ordered('owner', 49) })
+  const second = store.beginRosterRead()
+  first()
+  const ready = ordered('owner', 4)
+  store.receiveStatus({ ...input, projection: ready })
+  store.setInstances(rows, { a: null })
+  second()
+  assert.equal(store.getSnapshot().status.a, ready)
+  store.setInstances([])
+  const end = store.beginRosterRead()
+  for (const invalid of [
+    { id: 'other', projection: ordered('owner', 6) },
+    { projection: { ...ordered('owner', 7), transport: 'http' as const } },
+    { projection: ordered('owner', 8), ownerHeld: false },
+    { projection: ordered('owner', 9), push: undefined },
+    { projection: ordered('owner', Infinity) },
+    { projection: projection('ready') },
+  ]) store.receiveStatus({ ...input, ...invalid })
+  store.setInstances(rows, { a: null })
+  end()
+  assert.deepEqual(store.getSnapshot().status, {})
+})
+
 test('resume reads preserve the gateway probe owner across fresh copies and newer status samples', () => {
   const row: SshInstanceSpec = { ...spec('g'), kind: 'gateway', statusOwner: 'owner' }
   const status: SshStatusProjection = { ...projection('ready'), kind: 'gateway', order: { owner: 'owner', revision: 1 } }

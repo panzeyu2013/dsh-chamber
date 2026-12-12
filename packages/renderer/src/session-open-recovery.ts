@@ -26,14 +26,15 @@ export function advanceSessionOpenHealth(
     if (previous?.sessionId === sessionId && previous.state === 'error') {
       return { ...previous, now: at }
     }
-    const since = previous?.sessionId === sessionId && previous.state !== 'open'
-      ? previous.since : at
+    const since = previous?.sessionId === sessionId && previous.state !== 'open' ? previous.since : at
     return { sessionId, state: 'missing', since, now: at }
   }
   // Missing → loading is the same unresolved open. A short probe gap cannot
   // restart the deadline, while a genuinely open face resets it.
-  const since = previous?.sessionId === sessionId && previous.state !== 'open'
-    && observed.openState !== 'open' ? previous.since : at
+  const since =
+    previous?.sessionId === sessionId && previous.state !== 'open' && observed.openState !== 'open'
+      ? previous.since
+      : at
   return { sessionId, state: observed.openState, since, now: at }
 }
 

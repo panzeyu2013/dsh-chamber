@@ -75,16 +75,24 @@ let idleBudgetEnabled = false
  * 页面级常驻桥（唯一实例；vite shared chunk 去重由 {@link assertSingletonModule} 诊断）。
  */
 export const residentBridge = {
-  idleBudgetEnabled(): boolean { return idleBudgetEnabled },
+  idleBudgetEnabled(): boolean {
+    return idleBudgetEnabled
+  },
   subscribeIdleBudget(listener: () => void): () => void {
     idleBudgetListeners.add(listener)
-    return () => { idleBudgetListeners.delete(listener) }
+    return () => {
+      idleBudgetListeners.delete(listener)
+    }
   },
   setIdleBudget(enabled: boolean): void {
     if (idleBudgetEnabled === enabled) return
     idleBudgetEnabled = enabled
     for (const listener of [...idleBudgetListeners]) {
-      try { listener() } catch (error) { reportListenerError(error) }
+      try {
+        listener()
+      } catch (error) {
+        reportListenerError(error)
+      }
     }
   },
   /** 当前快照（返回最近一次 publish 的引用；未发布过 = 冻结空快照）。 */

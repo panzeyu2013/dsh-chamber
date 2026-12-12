@@ -93,12 +93,14 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
 
         /// 显式 init 只为给两条通道 URL 缺省值 nil：既有纯值构造（测试 / 未来的
         /// 装配输入）不必知道通道切换面的存在。
-        init(feedURL: String,
-             publicKey: String,
-             automaticChecks: Bool,
-             checkInterval: TimeInterval?,
-             stableFeedURL: String? = nil,
-             betaFeedURL: String? = nil) {
+        init(
+            feedURL: String,
+            publicKey: String,
+            automaticChecks: Bool,
+            checkInterval: TimeInterval?,
+            stableFeedURL: String? = nil,
+            betaFeedURL: String? = nil
+        ) {
             self.feedURL = feedURL
             self.publicKey = publicKey
             self.automaticChecks = automaticChecks
@@ -110,9 +112,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
 
     /// Info.plist → 配置；缺键 / 空白串 → nil（= 更新不可用）。
     static func configuration(from info: [String: Any]) -> Configuration? {
-        guard let feed = (info["SUFeedURL"] as? String)?
+        guard
+            let feed = (info["SUFeedURL"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines), !feed.isEmpty,
-              let key = (info["SUPublicEDKey"] as? String)?
+            let key = (info["SUPublicEDKey"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty
         else { return nil }
         // 两条通道 URL 是**成对**的可选注入面：模板的空串占位 / 缺键都读作「未注入」。
@@ -138,8 +141,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// 变成诚实不可用 + 原因，页面因此不会停在 checking。
     static func configurationError(for configuration: Configuration) -> String? {
         guard let url = URL(string: configuration.feedURL),
-              url.scheme?.lowercased() == "https",
-              url.host?.isEmpty == false
+            url.scheme?.lowercased() == "https",
+            url.host?.isEmpty == false
         else {
             // 本地化：updater.feedMustBeHTTPS（%@ = 当前 feed）；reason 追加在
             // native-updater-misconfigured: 前缀之后（前缀是页面侧机器可读协议，不动）。
@@ -181,9 +184,11 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// 3. 其余 stable。**版本后缀不参与**：beta 构建默认也走 stable 通道（开关关闭
     ///    时只收正式版，该系列 final 发布时仍会被推过来）。与 TS
     ///    update-headless.resolveEffectiveUpdateChannel 的入参集合一致（无版本参数）。
-    static func resolveUpdateChannel(betaUpdates: Bool?,
-                                     betaSubscriptionAvailable: Bool,
-                                     envBeta: Bool) -> UpdateChannel {
+    static func resolveUpdateChannel(
+        betaUpdates: Bool?,
+        betaSubscriptionAvailable: Bool,
+        envBeta: Bool
+    ) -> UpdateChannel {
         if envBeta { return .beta }
         return (betaSubscriptionAvailable && betaUpdates == true) ? .beta : .stable
     }
@@ -218,8 +223,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// 通道 feed 的运行期形状判据（与 SUFeedURL 同规）：https + 非空 host。纯函数。
     static func isUsableFeedURL(_ raw: String) -> Bool {
         guard let url = URL(string: raw),
-              url.scheme?.lowercased() == "https",
-              url.host?.isEmpty == false
+            url.scheme?.lowercased() == "https",
+            url.host?.isEmpty == false
         else { return false }
         return true
     }
@@ -238,13 +243,16 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     ///   SUFeedURL 是 beta appcast，必须显式换回稳定 feed）；
     /// - beta 通道 且 通道 URL 对可用 → beta URL；
     /// - 其余 nil = 走 Info.plist 的 SUFeedURL（旧构建 / 未注入 / 形状坏）。
-    static func resolvedFeedURL(channel: UpdateChannel,
-                                configuration: Configuration?) -> String? {
+    static func resolvedFeedURL(
+        channel: UpdateChannel,
+        configuration: Configuration?
+    ) -> String? {
         guard let configuration else { return nil }
         switch channel {
         case .stable:
             guard let stableFeedURL = configuration.stableFeedURL,
-                  isUsableFeedURL(stableFeedURL) else { return nil }
+                isUsableFeedURL(stableFeedURL)
+            else { return nil }
             return stableFeedURL
         case .beta:
             guard betaSubscriptionProblem(for: configuration) == nil else { return nil }
@@ -275,9 +283,11 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// app-update.yml 存在；形状校验 ≡ yml 可读；`started` ≡ updater 真的完成启动
     /// （Sparkle 特有；上游在读了 yml 之后才暴露失败，我们把它提前成显式一律失败）。
     /// 返回值沿用既有词表，消费面（sidecar capability / 动作拒绝 / 页面）零改动。
-    static func availabilityRefusal(configuration: Configuration?,
-                                    startError: String?,
-                                    started: Bool) -> String? {
+    static func availabilityRefusal(
+        configuration: Configuration?,
+        startError: String?,
+        started: Bool
+    ) -> String? {
         if let startError { return "native-updater-misconfigured:\(startError)" }
         guard let configuration else { return "native-updater-unavailable" }
         if let shapeError = configurationError(for: configuration) {
@@ -289,9 +299,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
 
     /// 不可用原因（能力面与动作拒绝共用；S-38）。可用时为 nil。
     var unavailableReason: String {
-        Self.availabilityRefusal(configuration: configuration,
-                                 startError: availabilityError,
-                                 started: controller != nil) ?? "native-updater-unavailable"
+        Self.availabilityRefusal(
+            configuration: configuration,
+            startError: availabilityError,
+            started: controller != nil) ?? "native-updater-unavailable"
     }
 
     /// 能力面：available=false 时携带诚实原因（配置错误/未装配），sidecar
@@ -335,9 +346,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// 只看 controller != nil 会漏掉 startUpdater 失败（或坏 EdDSA 公钥）：那种情况下
     /// 仍报 available=true，页面 check 被忙门静默吞掉后停在 checking。
     var isAvailable: Bool {
-        Self.availabilityRefusal(configuration: configuration,
-                                 startError: availabilityError,
-                                 started: controller != nil) == nil
+        Self.availabilityRefusal(
+            configuration: configuration,
+            startError: availabilityError,
+            started: controller != nil) == nil
     }
 
     /// Sparkle 自己的可用性门（检查中/安装中为 false）——菜单项据此 enable。
@@ -349,12 +361,15 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// betaUpdates = 启动期从 chamber-settings.json 读到的订阅偏好（缺省 false =
     /// 未订阅 / 文件缺失或损坏——损坏由调用方 loud 记录，本层按未订阅处理）。
     @discardableResult
-    func start(info: [String: Any] = Bundle.main.infoDictionary ?? [:],
-               startUpdater: Bool = true,
-               betaUpdates: Bool = false) -> Bool {
+    func start(
+        info: [String: Any] = Bundle.main.infoDictionary ?? [:],
+        startUpdater: Bool = true,
+        betaUpdates: Bool = false
+    ) -> Bool {
         guard let configuration = Self.configuration(from: info) else {
-            shellLog("[shell] Sparkle 更新不可用：Info.plist 缺 SUFeedURL/SUPublicEDKey"
-                + "（dev 或未配置密钥的装配）——「检查更新…」保持禁用")
+            shellLog(
+                "[shell] Sparkle 更新不可用：Info.plist 缺 SUFeedURL/SUPublicEDKey"
+                    + "（dev 或未配置密钥的装配）——「检查更新…」保持禁用")
             return false
         }
         // 形状校验先于启动。坏配置绝不进入「已装配」态——诚实不可用 +
@@ -376,9 +391,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         self.configuration = configuration
         self.appVersion = version
         self.channel = channel
-        let controller = SPUStandardUpdaterController(startingUpdater: false,
-                                                     updaterDelegate: self,
-                                                     userDriverDelegate: self)
+        let controller = SPUStandardUpdaterController(
+            startingUpdater: false,
+            updaterDelegate: self,
+            userDriverDelegate: self)
         controller.updater.automaticallyChecksForUpdates = configuration.automaticChecks
         controller.updater.automaticallyDownloadsUpdates = false
         if let interval = configuration.checkInterval, interval > 0 {
@@ -402,13 +418,16 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         }
         self.controller = controller
         availabilityError = nil
-        shellLog("[shell] Sparkle 更新已装配（feed=\(configuration.feedURL)，"
-            + "自动检查=\(configuration.automaticChecks)）")
-        shellLog("[shell] Sparkle 更新通道=\(channel.rawValue)（betaUpdates=\(betaUpdates)）"
-            + (subscriptionProblem.map { "——通道切换不可用：\($0)" } ?? ""))
+        shellLog(
+            "[shell] Sparkle 更新已装配（feed=\(configuration.feedURL)，"
+                + "自动检查=\(configuration.automaticChecks)）")
+        shellLog(
+            "[shell] Sparkle 更新通道=\(channel.rawValue)（betaUpdates=\(betaUpdates)）"
+                + (subscriptionProblem.map { "——通道切换不可用：\($0)" } ?? ""))
         if betaUpdates, let subscriptionProblem {
-            shellLog("[shell] 警告：已订阅预览版更新，但本构建的通道 URL 对不可用"
-                + "（\(subscriptionProblem)）——按稳定通道处理")
+            shellLog(
+                "[shell] 警告：已订阅预览版更新，但本构建的通道 URL 对不可用"
+                    + "（\(subscriptionProblem)）——按稳定通道处理")
         }
         if Self.shouldForceLaunchBackgroundCheck(configuration: configuration, startUpdater: startUpdater) {
             // 每启动一次的后台检查（不弹窗）。放在下一个 runloop 周期，让
@@ -438,8 +457,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
             envBeta: Self.envRequestsBeta(ProcessInfo.processInfo.environment))
         guard next != channel else { return }
         channel = next
-        shellLog("[shell] Sparkle 更新通道=\(next.rawValue)（betaUpdates=\(enabled)）"
-            + (problem.map { "——通道切换不可用：\($0)" } ?? ""))
+        shellLog(
+            "[shell] Sparkle 更新通道=\(next.rawValue)（betaUpdates=\(enabled)）"
+                + (problem.map { "——通道切换不可用：\($0)" } ?? ""))
         guard let controller else { return }
         if controller.updater.canCheckForUpdates {
             controller.updater.checkForUpdatesInBackground()
@@ -496,13 +516,16 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// - 距上次**完成**检查 < checkInterval（缺省 600s）→ false
     ///   （Sparkle 自己的调度器才是周期权威，这里只补一次即时性）；
     /// - 距上次 nudge < nudgeCoalescingWindow → false（唤醒+激活合并）。
-    static func shouldNudgeBackgroundCheck(phase: NativeUpdatePhase?,
-                                           lastCheckDate: Date?,
-                                           checkInterval: TimeInterval,
-                                           lastNudgeAt: Date?,
-                                           now: Date) -> Bool {
+    static func shouldNudgeBackgroundCheck(
+        phase: NativeUpdatePhase?,
+        lastCheckDate: Date?,
+        checkInterval: TimeInterval,
+        lastNudgeAt: Date?,
+        now: Date
+    ) -> Bool {
         if let phase,
-           [NativeUpdatePhase.checking, .downloading, .downloaded, .installing].contains(phase) {
+            [NativeUpdatePhase.checking, .downloading, .downloaded, .installing].contains(phase)
+        {
             return false
         }
         if let lastCheckDate, now.timeIntervalSince(lastCheckDate) < max(checkInterval, 0) {
@@ -522,17 +545,21 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         guard isAvailable, let controller, controller.updater.canCheckForUpdates else { return }
         let now = Date()
         let interval = configuration?.checkInterval ?? 600
-        guard Self.shouldNudgeBackgroundCheck(phase: phaseProjector.lastReport?.phase,
-                                              lastCheckDate: controller.updater.lastUpdateCheckDate,
-                                              checkInterval: interval,
-                                              lastNudgeAt: lastNudgeAt,
-                                              now: now) else { return }
+        guard
+            Self.shouldNudgeBackgroundCheck(
+                phase: phaseProjector.lastReport?.phase,
+                lastCheckDate: controller.updater.lastUpdateCheckDate,
+                checkInterval: interval,
+                lastNudgeAt: lastNudgeAt,
+                now: now)
+        else { return }
         lastNudgeAt = now
         let phase = phaseProjector.lastReport?.phase.rawValue ?? "nil"
         let lastCheck = controller.updater.lastUpdateCheckDate?.description ?? "nil"
         // interval 原样打印（不转 Int）：坏 plist 的 NaN/±inf 不能在这里 trap。
-        shellLog("[shell] 前台/唤醒触发静默检查（P03）：phase=\(phase)"
-            + " lastCheck=\(lastCheck) interval=\(interval)s")
+        shellLog(
+            "[shell] 前台/唤醒触发静默检查（P03）：phase=\(phase)"
+                + " lastCheck=\(lastCheck) interval=\(interval)s")
         controller.updater.checkForUpdatesInBackground()
     }
 
@@ -614,8 +641,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         guard let report = phaseProjector.apply(event) else { return }
         if let stalled = stalledVerdictPhase {
             stalledVerdictPhase = nil
-            shellLog("[shell] 更新停滞判定（\(stalled.rawValue)）之后收到迟到相位 "
-                + "\(report.phase.rawValue)——接受真实结果（E 同向：不隐藏真实成功）")
+            shellLog(
+                "[shell] 更新停滞判定（\(stalled.rawValue)）之后收到迟到相位 "
+                    + "\(report.phase.rawValue)——接受真实结果（E 同向：不隐藏真实成功）")
         }
         let version = report.version ?? "nil"
         let error = report.error ?? "nil"
@@ -698,40 +726,50 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// - 用户发起（userInitiated）→ 标准 Sparkle 窗；
     /// - scheduled 且我们接管（handleShowingUpdate=false）→ 页面投影，绝不弹窗。
     @discardableResult
-    func presentStandardUpdate(handleShowingUpdate: Bool,
-                               userInitiated: Bool,
-                               version: String) -> StandardUpdatePresentation {
-        let presentation = StandardUpdatePresentation.decide(handleShowingUpdate: handleShowingUpdate,
-                                                             userInitiated: userInitiated)
+    func presentStandardUpdate(
+        handleShowingUpdate: Bool,
+        userInitiated: Bool,
+        version: String
+    ) -> StandardUpdatePresentation {
+        let presentation = StandardUpdatePresentation.decide(
+            handleShowingUpdate: handleShowingUpdate,
+            userInitiated: userInitiated)
         switch presentation {
         case .standardWindow:
             // didFindValidUpdate 已把 available 投到页面；标准窗路径不追加阶段。
             shellLog("[shell] Sparkle 标准更新窗口：update=\(version) userInitiated=\(userInitiated)")
         case .pageProjection:
-            shellLog("[shell] scheduled 更新由原生壳展示（不弹 Sparkle 窗）："
-                + "update=\(version) → nativeUpdatePhase")
+            shellLog(
+                "[shell] scheduled 更新由原生壳展示（不弹 Sparkle 窗）："
+                    + "update=\(version) → nativeUpdatePhase")
             note(.validUpdate(version: version))
         }
         return presentation
     }
 
     /// Sparkle 询问 scheduled 更新是否由标准 driver 展示 → 我们接管（false）。
-    func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,
-                                                              andInImmediateFocus immediateFocus: Bool) -> Bool {
+    func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _ update: SUAppcastItem,
+        andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
         let handle = Self.shouldHandleShowingScheduledUpdate(immediateFocus: immediateFocus)
-        shellLog("[shell] Sparkle 询问 scheduled 更新展示权（immediateFocus=\(immediateFocus)）"
-            + " → \(handle ? "标准窗" : "原生壳接管（页面投影）")")
+        shellLog(
+            "[shell] Sparkle 询问 scheduled 更新展示权（immediateFocus=\(immediateFocus)）"
+                + " → \(handle ? "标准窗" : "原生壳接管（页面投影）")")
         return handle
     }
 
     /// Sparkle 通知展示归属：scheduled 我们接管时投影页面；用户发起走标准窗。
-    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool,
-                                                   forUpdate update: SUAppcastItem,
-                                                   state: SPUUserUpdateState) {
+    func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool,
+        forUpdate update: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
         if state.stage == .installing { installerMayBeStaged = true }
-        presentStandardUpdate(handleShowingUpdate: handleShowingUpdate,
-                              userInitiated: state.userInitiated,
-                              version: update.displayVersionString)
+        presentStandardUpdate(
+            handleShowingUpdate: handleShowingUpdate,
+            userInitiated: state.userInitiated,
+            version: update.displayVersionString)
     }
 
     // MARK: - SPUUpdaterDelegate
@@ -766,9 +804,11 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     }
 
     /// 下载开始 / 完成 / 失败 / 用户取消。
-    func updater(_ updater: SPUUpdater,
-                 willDownloadUpdate item: SUAppcastItem,
-                 with request: NSMutableURLRequest) {
+    func updater(
+        _ updater: SPUUpdater,
+        willDownloadUpdate item: SUAppcastItem,
+        with request: NSMutableURLRequest
+    ) {
         // 可观测性：这里能看到 Sparkle **实际选择**的产物——命中 delta
         // 时 URL 是 *.delta，否则回退整包 zip。只写壳日志，不进冻结线。
         shellLog(Self.downloadLogLine(version: item.displayVersionString, url: request.url))
@@ -779,9 +819,11 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         note(.downloadFinished(version: item.displayVersionString))
     }
 
-    func updater(_ updater: SPUUpdater,
-                 failedToDownloadUpdate item: SUAppcastItem,
-                 error: Error) {
+    func updater(
+        _ updater: SPUUpdater,
+        failedToDownloadUpdate item: SUAppcastItem,
+        error: Error
+    ) {
         note(.downloadFailed(error: error.localizedDescription))
     }
 
@@ -793,8 +835,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         installerMayBeStaged = true
     }
 
-    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
-                 untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
+    func updater(
+        _ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+        untilInvokingBlock installHandler: @escaping () -> Void
+    ) -> Bool {
         checkingInstallationTasks = true
         Task { @MainActor in
             let approved = await self.authorizeInstallation?() ?? false
@@ -815,8 +859,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     /// Sparkle 替换 bundle 前先停受管进程（安装路径不保证先走我们的退出链）。
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
         note(.installWillStart(version: item.displayVersionString))
-        shellLog("[shell] Sparkle 即将安装 \(item.displayVersionString)："
-            + "先停受管 sidecar / 收 keep-awake 与角标")
+        shellLog(
+            "[shell] Sparkle 即将安装 \(item.displayVersionString)："
+                + "先停受管 sidecar / 收 keep-awake 与角标")
         onWillInstall?()
     }
 
@@ -825,9 +870,11 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         handleUpdateAbort(error)
     }
 
-    func updater(_ updater: SPUUpdater,
-                 didFinishUpdateCycleFor updateCheck: SPUUpdateCheck,
-                 error: Error?) {
+    func updater(
+        _ updater: SPUUpdater,
+        didFinishUpdateCycleFor updateCheck: SPUUpdateCheck,
+        error: Error?
+    ) {
         if let error {
             handleUpdateAbort(error)
             return
@@ -842,7 +889,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     private func handleUpdateAbort(_ error: Error) {
         let nsError = error as NSError
         if nsError.domain == SUSparkleErrorDomain,
-           nsError.code == Int(SUError.noUpdateError.rawValue) {
+            nsError.code == Int(SUError.noUpdateError.rawValue)
+        {
             note(.noUpdate)
             return
         }
@@ -932,11 +980,13 @@ struct NativeUpdatePhaseProjector {
             next = NativeUpdatePhaseReport(phase: .installing, version: version, error: nil)
         case .downloadCancelled:
             // 取消下载不是失败：更新仍可用（保留已知版本）。
-            next = NativeUpdatePhaseReport(phase: .available,
-                                           version: lastReport?.version, error: nil)
+            next = NativeUpdatePhaseReport(
+                phase: .available,
+                version: lastReport?.version, error: nil)
         case .downloadFailed(let error):
-            next = NativeUpdatePhaseReport(phase: .failed,
-                                           version: lastReport?.version, error: error)
+            next = NativeUpdatePhaseReport(
+                phase: .failed,
+                version: lastReport?.version, error: error)
         case .checkFailed(let error):
             next = NativeUpdatePhaseReport(phase: .failed, version: nil, error: error)
         }

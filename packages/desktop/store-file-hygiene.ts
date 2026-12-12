@@ -27,7 +27,10 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
  * the actual aside path or the failure text; every corrupt/legacy preserve path
  * (credential mirrors, chamber settings, plugin journal) builds on this.
  */
-export function preserveFileAside(file: string, suffix: string): { ok: true; path: string } | { ok: false; error: string } {
+export function preserveFileAside(
+  file: string,
+  suffix: string,
+): { ok: true; path: string } | { ok: false; error: string } {
   const aside = `${file}${suffix}`
   try {
     renameSync(file, aside)
@@ -49,7 +52,6 @@ export function preserveInvalidCredentialFile(file: string, invalidFile: string)
     : `invalid ${invalidFile} at ${file}; preserve failed: ${result.error}`
 }
 
-
 /**
  * One-time crash-residue sweep: the legacy fixed-name `${file}.tmp` persist
  * (open 'w' + rename) can leave that exact-name 0600 residue behind after a
@@ -58,5 +60,9 @@ export function preserveInvalidCredentialFile(file: string, invalidFile: string)
  * ENOENT and any other failure (permissions…) must not break store configuration.
  */
 export function removeLegacyTmpResidue(file: string): void {
-  try { rmSync(`${file}.tmp`, { force: true }) } catch { /* best-effort hygiene only */ }
+  try {
+    rmSync(`${file}.tmp`, { force: true })
+  } catch {
+    /* best-effort hygiene only */
+  }
 }

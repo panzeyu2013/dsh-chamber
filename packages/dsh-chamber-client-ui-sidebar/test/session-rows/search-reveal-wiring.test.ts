@@ -52,8 +52,8 @@ test('open failure clears the pending reveal', () => {
 })
 
 test('the section exposes the reveal to the row window and rows', () => {
-  assert.match(SECTION, /const revealIndex = revealSessionId === undefined\s+\? -1\s+: sessions\.findIndex\(session => session\.id === revealSessionId\) - leadingBlank/)
-  assert.match(SECTION, /const requiredAttentionIndex = Math\.max\(revealIndex, windowAttention\.get\(workspace\.id\) \?\? -1\)/)
+  assert.match(SECTION, /const revealIndex =\s+revealSessionId === undefined\s+\? -1\s+: sessions\.findIndex\(session => session\.id === revealSessionId\) - leadingBlank/)
+  assert.match(SECTION, /const requiredAttentionIndex = Math\.max\(\s*revealIndex,\s+windowAttention\.get\(workspace\.id\) \?\? -1,?\s*\)/)
   assert.match(SECTION, /revealSessionId=\{revealSessionId\}/)
   assert.match(SECTION, /revealFocus=\{revealFocus\}/)
   assert.match(SECTION, /attentionIndex: attentionFloor/)
@@ -61,7 +61,7 @@ test('the section exposes the reveal to the row window and rows', () => {
 
 test('collapse ignores the historical reveal floor and resets it', () => {
   assert.match(SECTION, /sessionRowDisclosure\(\{[^}]*attentionIndex: requiredAttentionIndex/)
-  assert.match(SECTION, /if \(allRowsVisible\) delete sessionAttentionFloorRef\.current\[accountStateKey\]/)
+  assert.match(SECTION, /if \(allRowsVisible\)\s+delete sessionAttentionFloorRef\.current\[accountStateKey\]/)
   assert.match(SECTION, /aria-expanded=\{allRowsVisible\}/)
 })
 

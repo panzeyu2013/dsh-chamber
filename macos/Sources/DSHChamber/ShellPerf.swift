@@ -87,9 +87,11 @@ enum ShellPerf {
             try process.run()
             let now = ProcessInfo.processInfo.systemUptime
             if generation == 1 {
-                let lines = [ShellPerf.bootLine("sidecarProcessRunBegin", now: beganAt),
-                             ShellPerf.bootLine("sidecarProcessRunEnd", now: now),
-                             ShellPerf.bootLine("sidecarSpawned", now: now)]
+                let lines = [
+                    ShellPerf.bootLine("sidecarProcessRunBegin", now: beganAt),
+                    ShellPerf.bootLine("sidecarProcessRunEnd", now: now),
+                    ShellPerf.bootLine("sidecarSpawned", now: now),
+                ]
                 DispatchQueue.global(qos: .utility).async { lines.forEach(sink) }
             } else {
                 record("sidecarRestarted", now: now)

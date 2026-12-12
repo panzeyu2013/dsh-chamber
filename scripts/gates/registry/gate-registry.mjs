@@ -35,7 +35,10 @@ export const GATE_REGISTRY_PATH = fileURLToPath(new URL('./gate-surfaces.json', 
 /** The ci.yml jobs release-proof pins; workflows may only place a gate on one of these.
  *  The Windows/Linux desktop legs are ARCHIVED with the Electron flavor
  *  (frozen-surface registry) and do not exist in ci.yml. */
-export const CI_PACKAGE_JOB_IDS = Array.from({ length: CI_PACKAGE_SHARD_COUNT }, (_, index) => `test-packages-${index + 1}`)
+export const CI_PACKAGE_JOB_IDS = Array.from(
+  { length: CI_PACKAGE_SHARD_COUNT },
+  (_, index) => `test-packages-${index + 1}`,
+)
 export const CI_JOB_IDS = ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos']
 
 /** Modes the runner recognises; 'full' is derived, never stored. */
@@ -45,7 +48,15 @@ const GATE_MODES = Object.freeze(['static', 'typecheck', 'tests'])
 export const GATE_ID_PATTERN = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$/u
 
 /** Tier families: architecture gates are always release-blocking. */
-export const GATE_TIERS = Object.freeze(['architecture', 'policy', 'quality', 'upstream', 'test', 'typecheck', 'assembly'])
+export const GATE_TIERS = Object.freeze([
+  'architecture',
+  'policy',
+  'quality',
+  'upstream',
+  'test',
+  'typecheck',
+  'assembly',
+])
 
 /** Load the registry JSON. Throws on unreadable/invalid JSON (never silently empty). */
 export function loadGateRegistry(path = GATE_REGISTRY_PATH) {
@@ -68,18 +79,30 @@ export function validateGateRegistry(registry, { scripts = rootScripts(), exists
   const seen = new Set()
   for (const [index, gate] of registry.gates.entries()) {
     const at = 'gates[' + index + ']'
-    if (gate === null || typeof gate !== 'object') { problems.push(at + ' must be an object'); continue }
-    if (typeof gate.id !== 'string' || !GATE_ID_PATTERN.test(gate.id)) problems.push(at + '.id invalid: ' + JSON.stringify(gate.id))
+    if (gate === null || typeof gate !== 'object') {
+      problems.push(at + ' must be an object')
+      continue
+    }
+    if (typeof gate.id !== 'string' || !GATE_ID_PATTERN.test(gate.id))
+      problems.push(at + '.id invalid: ' + JSON.stringify(gate.id))
     else if (seen.has(gate.id)) problems.push(at + '.id duplicated: ' + gate.id)
     else seen.add(gate.id)
-    if (typeof gate.title !== 'string' || gate.title.trim() === '') problems.push(at + '.title must be a non-empty string')
-    if (typeof gate.command !== 'string' || gate.command.trim() === '') problems.push(at + '.command must be a non-empty string')
+    if (typeof gate.title !== 'string' || gate.title.trim() === '')
+      problems.push(at + '.title must be a non-empty string')
+    if (typeof gate.command !== 'string' || gate.command.trim() === '')
+      problems.push(at + '.command must be a non-empty string')
     if (!GATE_TIERS.includes(gate.tier)) problems.push(at + '.tier unknown: ' + JSON.stringify(gate.tier))
-    if (gate.platform !== undefined && gate.platform !== 'darwin') problems.push(at + '.platform must be "darwin" when present')
+    if (gate.platform !== undefined && gate.platform !== 'darwin')
+      problems.push(at + '.platform must be "darwin" when present')
     if (!Array.isArray(gate.modes) || gate.modes.length === 0) problems.push(at + '.modes must be a non-empty array')
-    else for (const mode of gate.modes) if (!GATE_MODES.includes(mode)) problems.push(at + '.modes has unknown mode: ' + JSON.stringify(mode))
+    else
+      for (const mode of gate.modes)
+        if (!GATE_MODES.includes(mode)) problems.push(at + '.modes has unknown mode: ' + JSON.stringify(mode))
     const surfaces = gate.surfaces
-    if (surfaces === null || typeof surfaces !== 'object') { problems.push(at + '.surfaces must be an object'); continue }
+    if (surfaces === null || typeof surfaces !== 'object') {
+      problems.push(at + '.surfaces must be an object')
+      continue
+    }
     for (const key of ['local', 'ci', 'release']) {
       if (typeof surfaces[key] !== 'boolean') problems.push(at + '.surfaces.' + key + ' must be boolean')
     }
@@ -87,34 +110,48 @@ export function validateGateRegistry(registry, { scripts = rootScripts(), exists
     if (omitted.length > 0 && (typeof gate.reason !== 'string' || gate.reason.trim() === '')) {
       problems.push(at + ' omits ' + omitted.join('/') + ' but carries no reason')
     }
-    if (surfaces.release === true && surfaces.ci !== true) problems.push(at + ' is release-blocking but not proven in CI')
-    if (gate.tier === 'architecture' && omitted.length > 0) problems.push(at + ' is an architecture gate and may never be local-only')
+    if (surfaces.release === true && surfaces.ci !== true)
+      problems.push(at + ' is release-blocking but not proven in CI')
+    if (gate.tier === 'architecture' && omitted.length > 0)
+      problems.push(at + ' is an architecture gate and may never be local-only')
     if (gate.workflow !== undefined) {
-      if (surfaces.ci !== true || surfaces.release !== true) problems.push(at + ': a workflow placement is generated into both workflows, so ci and release surfaces must be true')
+      if (surfaces.ci !== true || surfaces.release !== true)
+        problems.push(
+          at + ': a workflow placement is generated into both workflows, so ci and release surfaces must be true',
+        )
       const workflow = gate.workflow
       if (workflow === null || typeof workflow !== 'object' || Array.isArray(workflow)) {
         problems.push(at + '.workflow must be an object')
       } else {
-        if (typeof workflow.ciJob !== 'string' || workflow.ciJob === '') problems.push(at + '.workflow.ciJob must be a non-empty string')
-        else if (!CI_JOB_IDS.includes(workflow.ciJob)) problems.push(at + '.workflow.ciJob must be one of ' + CI_JOB_IDS.join('/'))
+        if (typeof workflow.ciJob !== 'string' || workflow.ciJob === '')
+          problems.push(at + '.workflow.ciJob must be a non-empty string')
+        else if (!CI_JOB_IDS.includes(workflow.ciJob))
+          problems.push(at + '.workflow.ciJob must be one of ' + CI_JOB_IDS.join('/'))
         if (workflow.releaseJob !== 'validation') problems.push(at + '.workflow.releaseJob must be validation')
-        if (workflow.order !== 'pre' && workflow.order !== 'post') problems.push(at + '.workflow.order must be pre or post')
+        if (workflow.order !== 'pre' && workflow.order !== 'post')
+          problems.push(at + '.workflow.order must be pre or post')
       }
     }
     // A static gate runs as its own CI step. Without a placement it is derived into
     // `run-checks static` and never appears in ci.yml while the registry still claims the ci
     // surface — exactly the drift a workflow-placement parity check must catch. A
     // hand-written composite step (the macOS payload lockstep) must name itself in coveredBy.
-    if (surfaces.ci === true && Array.isArray(gate.modes) && gate.modes.includes('static')
-      && gate.workflow === undefined
-      && (typeof gate.coveredBy !== 'string' || gate.coveredBy.trim() === '')) {
+    if (
+      surfaces.ci === true &&
+      Array.isArray(gate.modes) &&
+      gate.modes.includes('static') &&
+      gate.workflow === undefined &&
+      (typeof gate.coveredBy !== 'string' || gate.coveredBy.trim() === '')
+    ) {
       problems.push(at + ' is a static gate on the ci surface but has no workflow placement or coveredBy')
     }
-    if (gate.proof !== undefined && typeof gate.proof !== 'boolean') problems.push(at + '.proof must be boolean when present')
+    if (gate.proof !== undefined && typeof gate.proof !== 'boolean')
+      problems.push(at + '.proof must be boolean when present')
     if (gate.proof === true) {
       // A proof gate that is not placed on a job silently leaves REQUIRED_JOB_STEPS
       // (verify-release-ci-proof only collects placed proofs) while every gate stays green.
-      if (surfaces.ci !== true || surfaces.release !== true) problems.push(at + ' declares proof but is not proven on both ci and release surfaces')
+      if (surfaces.ci !== true || surfaces.release !== true)
+        problems.push(at + ' declares proof but is not proven on both ci and release surfaces')
       if (gate.workflow === undefined || gate.workflow === null) {
         problems.push(at + ' declares proof without a workflow placement (it would silently leave the release proof)')
       } else if (gate.workflow.releaseJob !== 'validation') {
@@ -132,7 +169,8 @@ export function validateGateRegistry(registry, { scripts = rootScripts(), exists
         if (filtered !== null) {
           // A package script (build:control-plane) is resolved by the package manifest at
           // run time; the filter must name a workspace package, never a path.
-          if (!/^[@a-z0-9][@a-z0-9/._-]*$/u.test(filtered[1])) problems.push(at + ' pnpm --filter target invalid: ' + filtered[1])
+          if (!/^[@a-z0-9][@a-z0-9/._-]*$/u.test(filtered[1]))
+            problems.push(at + ' pnpm --filter target invalid: ' + filtered[1])
         } else if (rootRun === null) {
           problems.push(at + ' pnpm command must be a run: ' + command)
         } else if (typeof scripts[rootRun[1]] !== 'string') {
@@ -181,7 +219,11 @@ export function batteryPlan(registry) {
   const eligible = registry.gates.filter(gate => gate.platform === undefined && typeof gate.command === 'string')
   const unique = list => [...new Set(list)]
   return {
-    unitTests: unique(eligible.filter(gate => gate.modes.includes('tests') && gate.command.startsWith('test:')).map(gate => gate.command)),
+    unitTests: unique(
+      eligible
+        .filter(gate => gate.modes.includes('tests') && gate.command.startsWith('test:'))
+        .map(gate => gate.command),
+    ),
     typechecks: unique(eligible.filter(gate => gate.modes.includes('typecheck')).map(gate => gate.command)),
   }
 }

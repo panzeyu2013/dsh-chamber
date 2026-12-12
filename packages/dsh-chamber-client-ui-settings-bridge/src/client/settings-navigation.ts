@@ -131,18 +131,20 @@ export function createSettingsNavigationSeat(): SettingsNavigationSeat {
   const listeners = new Set<() => void>()
   return {
     getRequest: () => request,
-    subscribe: (listener) => {
+    subscribe: listener => {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
-    open: (sectionId) => {
+    open: sectionId => {
       if (sectionId === '') return
       seq += 1
       request = { seq, sectionId }
       // Snapshot the listeners: a consumer may unsubscribe (or open again) inside.
       for (const listener of [...listeners]) listener()
     },
-    acknowledge: (consumedSeq) => {
+    acknowledge: consumedSeq => {
       if (request?.seq === consumedSeq) request = undefined
     },
   }

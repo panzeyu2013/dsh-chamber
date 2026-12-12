@@ -55,6 +55,8 @@ export function createPanelSelectPending(options: PanelSelectPendingOptions): Pa
     },
     tryResolve,
     pending: () => held,
-    clear: () => { held = undefined },
+    clear: () => {
+      held = undefined
+    },
   }
 }

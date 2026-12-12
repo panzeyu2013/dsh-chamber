@@ -13,19 +13,22 @@ export function useNativeHoverLeave(onLeave: () => void) {
   }, [onLeave])
   useLayoutEffect(() => leave, [leave])
 
-  const watch = useCallback((element: HTMLElement): void => {
-    stopWatching.current?.()
-    const view = element.ownerDocument.defaultView
-    const pointerLeave = (event: PointerEvent): void => {
-      if (event.pointerType !== 'touch') leave()
-    }
-    element.addEventListener('pointerleave', pointerLeave)
-    view?.addEventListener('blur', leave)
-    stopWatching.current = () => {
-      element.removeEventListener('pointerleave', pointerLeave)
-      view?.removeEventListener('blur', leave)
-    }
-  }, [leave])
+  const watch = useCallback(
+    (element: HTMLElement): void => {
+      stopWatching.current?.()
+      const view = element.ownerDocument.defaultView
+      const pointerLeave = (event: PointerEvent): void => {
+        if (event.pointerType !== 'touch') leave()
+      }
+      element.addEventListener('pointerleave', pointerLeave)
+      view?.addEventListener('blur', leave)
+      stopWatching.current = () => {
+        element.removeEventListener('pointerleave', pointerLeave)
+        view?.removeEventListener('blur', leave)
+      }
+    },
+    [leave],
+  )
 
   return { watch, leave }
 }

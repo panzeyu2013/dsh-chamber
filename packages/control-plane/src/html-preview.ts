@@ -1,4 +1,8 @@
-import { HTML_PREVIEW_PATH, HTML_PREVIEW_READY, HTML_PREVIEW_RENDERED } from '@dsh-chamber/dsh-chamber-wire/html-preview'
+import {
+  HTML_PREVIEW_PATH,
+  HTML_PREVIEW_READY,
+  HTML_PREVIEW_RENDERED,
+} from '@dsh-chamber/dsh-chamber-wire/html-preview'
 import type { ApiRequest, ApiResponse } from './api.ts'
 import { loopbackRequestOrigin } from './loopback.ts'
 

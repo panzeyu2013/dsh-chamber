@@ -11,13 +11,16 @@ export const zh = {
   currentBlocked: '当前会话所在工作树不能删除，请先切换到其他会话。',
   runningRemoveTitle: '有未归档的会话正在运行；可勾选归档后移除，或先结束这些会话。',
   runningRemoveLegacyTitle: '有会话正在运行；删除会被主机拒绝，请先结束这些会话。',
-  runningAgentBlocked: '该工作树下有正在运行的会话（可能是刚启动的），删除被主机拒绝。删除本身不会停止它们；可勾选“同时归档”后重试，或先结束这些会话。',
+  runningAgentBlocked:
+    '该工作树下有正在运行的会话（可能是刚启动的），删除被主机拒绝。删除本身不会停止它们；可勾选“同时归档”后重试，或先结束这些会话。',
   mainWorktreeBlocked: '主工作树不能删除。',
   lockedBlocked: '已锁定的工作树不能删除：请在仓库终端执行 git worktree unlock 后重试。',
-  unhealthyInvalidBlocked: '工作树不可用（.git 指向异常或非 Git 仓库）：请在仓库终端执行 git worktree repair 修复；确认废弃时删除该目录并执行 git worktree prune，即可正常删除。',
+  unhealthyInvalidBlocked:
+    '工作树不可用（.git 指向异常或非 Git 仓库）：请在仓库终端执行 git worktree repair 修复；确认废弃时删除该目录并执行 git worktree prune，即可正常删除。',
   dirtyBlocked: '有未提交改动，请先提交或清理后再删除。',
   dirtyUnknownBlocked: '无法确认工作树是否干净，不能删除。',
-  nestedWorktreeBlocked: '该工作树内还有另一棵活动工作树或已注册工作区；删除父树会连同其未提交文件/注册一起处理。请先删除嵌套工作树，或解除嵌套工作区注册。',
+  nestedWorktreeBlocked:
+    '该工作树内还有另一棵活动工作树或已注册工作区；删除父树会连同其未提交文件/注册一起处理。请先删除嵌套工作树，或解除嵌套工作区注册。',
   nestedWorkspaceBlocked: '该工作树包含已注册的工作区，不能直接删除；请先解除嵌套工作区的注册。',
   dirtyDiscardWarning: '该工作树有未提交的更改（已修改或未跟踪的文件）。移除将永久丢弃这些文件。',
   unhealthyTarget: '工作树不可用，不能作为会话目标。',
@@ -27,7 +30,8 @@ export const zh = {
   worktreeNotListed: '该工作树不在仓库的权威工作树列表中（可能已被外部删除或移动），请刷新后重试。',
   outsideWritableRoot: '目标工作树不在会话源目录之下，无法切换工作目录。',
   executionHostSelected: '此会话已选择其他执行主机。请使用在当前实例上执行的会话进入工作树。',
-  ignoreUnavailable: '无法写入工作树池的自忽略文件（.agents/worktrees/.gitignore），已拒绝创建；请检查仓库目录写权限后重试。',
+  ignoreUnavailable:
+    '无法写入工作树池的自忽略文件（.agents/worktrees/.gitignore），已拒绝创建；请检查仓库目录写权限后重试。',
   agentNotReady: '会话尚未就绪，暂时无法进入该工作树，请稍后重试。',
   sourceWorkspaceMissing: '该仓库的主检出尚未注册为工作区，无法从这里新建会话。',
   archiveFailed: '归档这些会话失败；工作树未删除（已归档的会话保持归档）。',
@@ -41,7 +45,8 @@ export const zh = {
   deleteBranchLabel: '同时删除本地分支',
   branchDeleteFailedNote: '工作树已删除，但本地分支删除失败（分支可能仍存在）。',
   archiveSessionsLabel: '同时归档这些会话（含子会话）',
-  archiveSessionsNote: '归档会由宿主停止这些会话里仍在运行的工作（回合 / 子代理 / 后台任务 / 定时提醒）；归档不是删除，可在归档管理器中恢复。',
+  archiveSessionsNote:
+    '归档会由宿主停止这些会话里仍在运行的工作（回合 / 子代理 / 后台任务 / 定时提醒）；归档不是删除，可在归档管理器中恢复。',
   archiveSessionsCount: '将归档 {n} 个会话',
   archiveSessionsCountUnknown: '最多归档 {n} 个会话',
   archiveStopTitle: '归档并停止运行中的工作？',
@@ -69,7 +74,8 @@ export const zh = {
   recoveryPending: '请先完成当前 Git 恢复操作。',
   freshFactsUnavailable: '无法取得最新的 Git 工作树事实，请稍后重试。',
   worktreeNotFound: '工作树不在当前拓扑中或已不存在，请刷新后重试。',
-  gitHostNotLoaded: 'Git 插件未在该实例加载（host 包缺失或未生效）。本地实例请重启桌面端；远程实例请在连接设置中重新下发 chamber host 包并点击“重启生效”后重试。',
+  gitHostNotLoaded:
+    'Git 插件未在该实例加载（host 包缺失或未生效）。本地实例请重启桌面端；远程实例请在连接设置中重新下发 chamber host 包并点击“重启生效”后重试。',
   notDispatched: '页面繁忙：请求未能派发，请稍后重试。',
   remoteCallFailed: 'Git 远端调用失败，请重试。',
   createTitle: '新建工作树',
@@ -94,11 +100,13 @@ export const zh = {
   unregisteredRemoveConfirm: '删除工作树「{name}」？仅移除 Git 工作树，会话与分支默认保留。',
   unregisteredRemoveAck: '我了解该移除不可撤销',
   unregisteredMissingRemoveTitle: '清理残留记录：目录已不存在，将仅移除仓库中的 Git 记录（等效 git worktree prune）',
-  unregisteredMissingRemoveConfirm: '工作树「{name}」的目录此前显示不存在。将清除其在仓库中的残留记录（等效 git worktree prune；目录仍缺失时不影响任何文件或分支）。若目录其实已被恢复，将按普通删除处理（含工作树文件；dirty 会被拒绝）？',
+  unregisteredMissingRemoveConfirm:
+    '工作树「{name}」的目录此前显示不存在。将清除其在仓库中的残留记录（等效 git worktree prune；目录仍缺失时不影响任何文件或分支）。若目录其实已被恢复，将按普通删除处理（含工作树文件；dirty 会被拒绝）？',
   unregisteredDirtyRemoveTitle: '删除工作树（丢弃其中未提交改动）',
   unregisteredDirtyRemoveConfirm: '工作树「{name}」有未提交改动。删除将丢弃这些改动，分支默认保留。',
   unregisteredDirtyDiscardAck: '我了解该删除会丢弃工作树内的改动且不可撤销',
-  submoduleDiscardWarning: '该工作树包含子模块检出，Git 拒绝普通删除；需要显式授权强制移除（会丢弃工作树中的子模块检出）。',
+  submoduleDiscardWarning:
+    '该工作树包含子模块检出，Git 拒绝普通删除；需要显式授权强制移除（会丢弃工作树中的子模块检出）。',
   submoduleDiscardAck: '我了解这会丢弃工作树中的子模块检出',
   branchMode: '创建模式',
   branchName: '分支名',
@@ -129,46 +137,66 @@ export const en: Record<GitSidebarKey, string> = {
   removeTitle: 'Remove this worktree?',
   removeConfirm: 'Remove',
   currentBlocked: 'The worktree containing the current session cannot be removed — switch to another session first.',
-  runningRemoveTitle: 'Non-archived sessions are running; check “also archive” to archive and remove, or end those sessions first.',
+  runningRemoveTitle:
+    'Non-archived sessions are running; check “also archive” to archive and remove, or end those sessions first.',
   runningRemoveLegacyTitle: 'Sessions are running; the host will refuse the removal — end those sessions first.',
-  runningAgentBlocked: 'Sessions under this worktree are running (possibly just started) and the host refused the removal. The removal itself does not stop them; check “also archive” and retry, or end those sessions first.',
+  runningAgentBlocked:
+    'Sessions under this worktree are running (possibly just started) and the host refused the removal. The removal itself does not stop them; check “also archive” and retry, or end those sessions first.',
   mainWorktreeBlocked: 'The main checkout cannot be removed.',
   lockedBlocked: 'A locked worktree cannot be removed — run git worktree unlock in the repository first.',
-  unhealthyInvalidBlocked: 'The worktree is unusable (broken .git pointer or not a Git repository): run git worktree repair in the repository; if you intend to discard it, delete the directory and run git worktree prune — removal works afterwards.',
+  unhealthyInvalidBlocked:
+    'The worktree is unusable (broken .git pointer or not a Git repository): run git worktree repair in the repository; if you intend to discard it, delete the directory and run git worktree prune — removal works afterwards.',
   dirtyBlocked: 'Uncommitted changes prevent removal — commit or clean up first.',
   dirtyUnknownBlocked: 'Removal is disabled because cleanliness is unknown.',
-  nestedWorktreeBlocked: 'Another live worktree or registered workspace is nested inside this one; removing the parent would delete the nested worktree and its uncommitted files or registration. Remove the nested worktree or unregister the nested workspace first.',
-  nestedWorkspaceBlocked: 'A registered workspace is nested inside this worktree, so it cannot be removed directly; unregister the nested workspace first.',
-  dirtyDiscardWarning: 'This worktree has uncommitted changes (modified or untracked files). Removing will permanently discard those files.',
+  nestedWorktreeBlocked:
+    'Another live worktree or registered workspace is nested inside this one; removing the parent would delete the nested worktree and its uncommitted files or registration. Remove the nested worktree or unregister the nested workspace first.',
+  nestedWorkspaceBlocked:
+    'A registered workspace is nested inside this worktree, so it cannot be removed directly; unregister the nested workspace first.',
+  dirtyDiscardWarning:
+    'This worktree has uncommitted changes (modified or untracked files). Removing will permanently discard those files.',
   unhealthyTarget: 'The worktree is unhealthy and cannot be a session target.',
   // checkout create/enter + source-rooted session copy.
-  sourceNotMainCheckout: 'Worktrees can only be created from the repository main checkout; the current source is a linked checkout or a subdirectory.',
+  sourceNotMainCheckout:
+    'Worktrees can only be created from the repository main checkout; the current source is a linked checkout or a subdirectory.',
   notARepoSource: 'The session source root is not a Git repository, so no session can be created in this worktree.',
-  worktreeNotListed: 'This worktree is not in the repository authoritative worktree list (it may have been removed or moved externally) — refresh and try again.',
-  outsideWritableRoot: 'The target worktree is outside the session source root, so the working directory cannot be changed to it.',
-  executionHostSelected: 'This session uses another execution host. Use a session that runs on this instance to enter the worktree.',
-  ignoreUnavailable: 'The worktree pool self-ignore file (.agents/worktrees/.gitignore) could not be written, so the create was refused; check the repository write permissions and retry.',
+  worktreeNotListed:
+    'This worktree is not in the repository authoritative worktree list (it may have been removed or moved externally) — refresh and try again.',
+  outsideWritableRoot:
+    'The target worktree is outside the session source root, so the working directory cannot be changed to it.',
+  executionHostSelected:
+    'This session uses another execution host. Use a session that runs on this instance to enter the worktree.',
+  ignoreUnavailable:
+    'The worktree pool self-ignore file (.agents/worktrees/.gitignore) could not be written, so the create was refused; check the repository write permissions and retry.',
   agentNotReady: 'The session is not ready yet, so the worktree cannot be entered — try again shortly.',
-  sourceWorkspaceMissing: 'The repository main checkout is not a registered workspace, so no session can be created here.',
-  archiveFailed: 'Archiving these sessions failed; the worktree was not removed (sessions already archived stay archived).',
-  checkoutNoMain: 'The repository main checkout is not a registered workspace, so no session can be created in this worktree.',
+  sourceWorkspaceMissing:
+    'The repository main checkout is not a registered workspace, so no session can be created here.',
+  archiveFailed:
+    'Archiving these sessions failed; the worktree was not removed (sessions already archived stay archived).',
+  checkoutNoMain:
+    'The repository main checkout is not a registered workspace, so no session can be created in this worktree.',
   // derived checkout row: its three actions (new session / remove / copy path).
   checkoutNewSession: 'New session',
-  checkoutNewSessionTitle: 'Create a session in this worktree (the session belongs to the source main checkout; only the working directory changes)',
+  checkoutNewSessionTitle:
+    'Create a session in this worktree (the session belongs to the source main checkout; only the working directory changes)',
   checkoutCopyPath: 'Copy worktree path',
   checkoutCopied: 'Path copied',
-  checkoutFactsUnavailable: 'The Git worktree facts are not available yet, so this action is unavailable — try again shortly.',
+  checkoutFactsUnavailable:
+    'The Git worktree facts are not available yet, so this action is unavailable — try again shortly.',
   deleteBranchLabel: 'Also delete the local branch',
-  branchDeleteFailedNote: 'The worktree was removed, but deleting the local branch failed (the branch may still exist).',
+  branchDeleteFailedNote:
+    'The worktree was removed, but deleting the local branch failed (the branch may still exist).',
   archiveSessionsLabel: 'Also archive these sessions (including forks)',
-  archiveSessionsNote: 'Archiving makes the host stop any work still running in these sessions (turns / subagents / jobs / schedules); it is not a delete and can be undone in the archive manager.',
+  archiveSessionsNote:
+    'Archiving makes the host stop any work still running in these sessions (turns / subagents / jobs / schedules); it is not a delete and can be undone in the archive manager.',
   archiveSessionsCount: 'Archiving {n} session(s)',
   archiveSessionsCountUnknown: 'Archiving up to {n} session(s)',
   archiveStopTitle: 'Archive and stop running work?',
-  archiveStopConfirm: 'These sessions still have running work ({n} in total). Continuing archives them — the host stops that work — and then removes the worktree.',
+  archiveStopConfirm:
+    'These sessions still have running work ({n} in total). Continuing archives them — the host stops that work — and then removes the worktree.',
   archiveStopAck: 'I understand archiving stops the work still running in these sessions',
   archiveStopAction: 'Archive and remove',
-  archiveStopCancelled: 'Stop confirmation cancelled; the worktree was not removed (sessions already archived stay archived).',
+  archiveStopCancelled:
+    'Stop confirmation cancelled; the worktree was not removed (sessions already archived stay archived).',
   archiveLoading: 'Counting sessions…',
   archiveRetry: 'Retry',
   archiveSessionsMore: '{n} more',
@@ -189,7 +217,8 @@ export const en: Record<GitSidebarKey, string> = {
   recoveryPending: 'Finish the pending Git recovery first.',
   freshFactsUnavailable: 'The latest Git worktree facts could not be read — try again shortly.',
   worktreeNotFound: 'The worktree is not in the current topology (it may be gone) — refresh and try again.',
-  gitHostNotLoaded: 'The Git plugin is not loaded in this instance (host package missing or inactive). For a local instance restart the desktop; for a remote instance re-send the chamber host package in the connection settings, click "restart to apply", then retry.',
+  gitHostNotLoaded:
+    'The Git plugin is not loaded in this instance (host package missing or inactive). For a local instance restart the desktop; for a remote instance re-send the chamber host package in the connection settings, click "restart to apply", then retry.',
   notDispatched: 'Page busy: the request was not dispatched; retry shortly.',
   remoteCallFailed: 'The Git remote call failed — try again.',
   createTitle: 'Create worktree',
@@ -207,18 +236,24 @@ export const en: Record<GitSidebarKey, string> = {
   branchCheckedOut: ' (checked out)',
   branchesTruncated: 'The candidate list is truncated (too many local or checked-out branches).',
   branchNotFound: 'That local branch no longer exists (deleted or renamed) — choose another.',
-  branchCheckedOutBlocked: 'That branch is checked out in another worktree — choose another, or remove that worktree first.',
+  branchCheckedOutBlocked:
+    'That branch is checked out in another worktree — choose another, or remove that worktree first.',
   branchExists: 'That local branch already exists — use the existing-branch tab or pick another name.',
   branchExisting: 'Use existing branch',
   branchNew: 'Create new branch',
-  unregisteredRemoveConfirm: 'Remove the worktree "{name}"? Only the Git worktree is removed; sessions and the branch are kept by default.',
+  unregisteredRemoveConfirm:
+    'Remove the worktree "{name}"? Only the Git worktree is removed; sessions and the branch are kept by default.',
   unregisteredRemoveAck: 'I understand this removal cannot be undone',
-  unregisteredMissingRemoveTitle: 'Clear the leftover record: the directory is gone, so only the Git metadata in the repository will be removed (equivalent to git worktree prune)',
-  unregisteredMissingRemoveConfirm: 'The directory of worktree "{name}" was reported missing. Clear its leftover record in the repository (equivalent to git worktree prune; no files or branches are affected while the directory stays gone). If the directory was actually restored, this becomes an ordinary removal (worktree files included; a dirty tree is refused)?',
+  unregisteredMissingRemoveTitle:
+    'Clear the leftover record: the directory is gone, so only the Git metadata in the repository will be removed (equivalent to git worktree prune)',
+  unregisteredMissingRemoveConfirm:
+    'The directory of worktree "{name}" was reported missing. Clear its leftover record in the repository (equivalent to git worktree prune; no files or branches are affected while the directory stays gone). If the directory was actually restored, this becomes an ordinary removal (worktree files included; a dirty tree is refused)?',
   unregisteredDirtyRemoveTitle: 'Remove the worktree (discarding its uncommitted changes)',
-  unregisteredDirtyRemoveConfirm: 'Worktree "{name}" has uncommitted changes. Removing it discards those changes; the branch is kept by default.',
+  unregisteredDirtyRemoveConfirm:
+    'Worktree "{name}" has uncommitted changes. Removing it discards those changes; the branch is kept by default.',
   unregisteredDirtyDiscardAck: 'I understand this removal discards the worktree changes and cannot be undone',
-  submoduleDiscardWarning: 'The worktree contains submodule checkouts, so Git refuses a plain removal; an explicit forced removal is required (it discards the submodule checkouts in the worktree).',
+  submoduleDiscardWarning:
+    'The worktree contains submodule checkouts, so Git refuses a plain removal; an explicit forced removal is required (it discards the submodule checkouts in the worktree).',
   submoduleDiscardAck: 'I understand this discards the submodule checkouts in the worktree',
   branchMode: 'Branch mode',
   branchName: 'Branch name',

@@ -56,7 +56,9 @@ const MIN_LINKS = 100
 function run(cmd, args, opts = {}) {
   const result = spawnSync(cmd, args, { encoding: 'utf8', ...opts })
   if (result.status !== 0) {
-    throw new Error(`${cmd} ${args.join(' ')} 失败: ${result.stderr?.trim() || result.stdout?.trim() || `exit ${result.status}`}`)
+    throw new Error(
+      `${cmd} ${args.join(' ')} 失败: ${result.stderr?.trim() || result.stdout?.trim() || `exit ${result.status}`}`,
+    )
   }
   return result.stdout.trim()
 }
@@ -66,9 +68,10 @@ function readPin() {
   if (!existsSync(PIN_FILE)) {
     throw new Error(`缺少固定提交文件 ${PIN_FILE}(与 submodule gitlink 同源,请提交)`)
   }
-  const line = readFileSync(PIN_FILE, 'utf8').split('\n')
-    .map((l) => l.trim())
-    .find((l) => l !== '' && !l.startsWith('#'))
+  const line = readFileSync(PIN_FILE, 'utf8')
+    .split('\n')
+    .map(l => l.trim())
+    .find(l => l !== '' && !l.startsWith('#'))
   if (line === undefined) throw new Error(`${PIN_FILE} 中没有有效的 commit 行`)
   return line
 }
@@ -90,15 +93,19 @@ function submoduleHead() {
 function verifyPin(options = {}) {
   const pin = readPin()
   if (!existsSync(MANAGED_DIR)) {
-    throw new Error(`submodule ${MANAGED_DIR} 不存在 — 请先物化：git submodule update --init(本地) 或 checkout submodules: true(CI)`)
+    throw new Error(
+      `submodule ${MANAGED_DIR} 不存在 — 请先物化：git submodule update --init(本地) 或 checkout submodules: true(CI)`,
+    )
   }
   const head = submoduleHead()
   if (head === null) {
     throw new Error(`${MANAGED_DIR} 不是 git 检出（submodule 未正确物化）`)
   }
   if (head !== pin) {
-    throw new Error(`submodule HEAD=${head.slice(0, 12)} != harness.commit pin=${pin.slice(0, 12)} — 禁止从漂移检出建链;` +
-      ` pin 升级请走 node scripts/upstream/pin/update-vendor.mjs <tag>`)
+    throw new Error(
+      `submodule HEAD=${head.slice(0, 12)} != harness.commit pin=${pin.slice(0, 12)} — 禁止从漂移检出建链;` +
+        ` pin 升级请走 node scripts/upstream/pin/update-vendor.mjs <tag>`,
+    )
   }
   // gitlink（index 里的 160000 条目）与声明 pin 一致：把"手改 harness.commit
   // 而 gitlink 未动"的洞从 CI（checkout 物化后硬失败）提前到本地。
@@ -109,10 +116,14 @@ function verifyPin(options = {}) {
   const gitlink = gitLinkCommit()
   if (gitlink !== null && gitlink !== pin) {
     if (options.skipGitlinkGuard !== true) {
-      throw new Error(`submodule gitlink=${gitlink.slice(0, 12)} != harness.commit pin=${pin.slice(0, 12)} — 请用 node scripts/upstream/pin/update-vendor.mjs <tag> 升级（gitlink 与 pin 同批提交）`)
+      throw new Error(
+        `submodule gitlink=${gitlink.slice(0, 12)} != harness.commit pin=${pin.slice(0, 12)} — 请用 node scripts/upstream/pin/update-vendor.mjs <tag> 升级（gitlink 与 pin 同批提交）`,
+      )
     }
     // Loud on purpose: the bypass is printed, never silent.
-    console.warn('[ensure-harness-vendor] 跳过 gitlink 对拍：升级中间态（DSH_CHAMBER_VENDOR_SKIP_GITLINK=1 且 --allow-lockfile-stale）；完成后必须 git add vendor/harness-checkout')
+    console.warn(
+      '[ensure-harness-vendor] 跳过 gitlink 对拍：升级中间态（DSH_CHAMBER_VENDOR_SKIP_GITLINK=1 且 --allow-lockfile-stale）；完成后必须 git add vendor/harness-checkout',
+    )
   }
   return pin
 }
@@ -120,7 +131,9 @@ function verifyPin(options = {}) {
 /** 读取 index 中 submodule 的 gitlink commit；未跟踪/无 submodule 时返回 null。 */
 function gitLinkCommit() {
   try {
-    const line = run('git', ['-C', REPO_ROOT, 'ls-files', '-s', '--', 'vendor/harness-checkout'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const line = run('git', ['-C', REPO_ROOT, 'ls-files', '-s', '--', 'vendor/harness-checkout'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     const m = /^160000\s+([0-9a-f]{40})\s/.exec(line)
     return m !== null ? m[1] : null
   } catch {
@@ -144,11 +157,15 @@ function expandPattern(source, pattern) {
   for (const seg of segments) {
     if (seg === '') continue
     if (seg === '*') {
-      dirs = dirs.flatMap((d) => existsSync(d)
-        ? readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(d, e.name))
-        : [])
+      dirs = dirs.flatMap(d =>
+        existsSync(d)
+          ? readdirSync(d, { withFileTypes: true })
+              .filter(e => e.isDirectory())
+              .map(e => join(d, e.name))
+          : [],
+      )
     } else {
-      dirs = dirs.map((d) => join(d, seg))
+      dirs = dirs.map(d => join(d, seg))
     }
   }
   return dirs
@@ -179,7 +196,7 @@ function collectPackages(source) {
     for (const dir of expandPattern(source, pattern)) {
       if (!existsSync(dir)) continue
       const rootRel = relative(source, dir)
-      if (SKIP_ROOT_PREFIXES.some((p) => rootRel === p || rootRel.startsWith(`${p}/`))) continue
+      if (SKIP_ROOT_PREFIXES.some(p => rootRel === p || rootRel.startsWith(`${p}/`))) continue
       const manifest = join(dir, 'package.json')
       if (!existsSync(manifest)) continue
       let name
@@ -226,16 +243,19 @@ function assertLockfileMatches(packages) {
   if (!existsSync(LOCKFILE)) {
     throw new Error(`pnpm-lock.yaml 缺失（${LOCKFILE}）— 请先 pnpm install 生成锁文件，或走 update-vendor.mjs 重生成`)
   }
-  const linked = new Set(packages.map((p) => p.suffix))
+  const linked = new Set(packages.map(p => p.suffix))
   const recorded = lockfileVendorMembers()
-  const missing = [...linked].filter((s) => !recorded.has(s))
-  const stale = [...recorded].filter((s) => !linked.has(s))
+  const missing = [...linked].filter(s => !recorded.has(s))
+  const stale = [...recorded].filter(s => !linked.has(s))
   if (missing.length > 0 || stale.length > 0) {
-    const hint = '运行 node scripts/upstream/pin/restore-lockfile-vendor-records.mjs 补回 importer 记录，' +
+    const hint =
+      '运行 node scripts/upstream/pin/restore-lockfile-vendor-records.mjs 补回 importer 记录，' +
       '或走 node scripts/upstream/pin/update-vendor.mjs <tag> 原子重生成锁文件'
-    throw new Error(`链接集合与 pnpm-lock.yaml importer 集合不一致（${hint}）` +
-      `${missing.length > 0 ? `\n  链接有、锁文件缺(${missing.length}): ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ' …' : ''}` : ''}` +
-      `${stale.length > 0 ? `\n  锁文件有、链接缺(${stale.length}): ${stale.slice(0, 5).join(', ')}${stale.length > 5 ? ' …' : ''}` : ''}`)
+    throw new Error(
+      `链接集合与 pnpm-lock.yaml importer 集合不一致（${hint}）` +
+        `${missing.length > 0 ? `\n  链接有、锁文件缺(${missing.length}): ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ' …' : ''}` : ''}` +
+        `${stale.length > 0 ? `\n  锁文件有、链接缺(${stale.length}): ${stale.slice(0, 5).join(', ')}${stale.length > 5 ? ' …' : ''}` : ''}`,
+    )
   }
   return linked.size
 }
@@ -278,7 +298,7 @@ function rebuildLinks(source, packages) {
     existing.set(entry, link)
   }
 
-  const toRemove = [...existing.keys()].filter((s) => !targets.has(s))
+  const toRemove = [...existing.keys()].filter(s => !targets.has(s))
   const toFix = []
   const toAdd = []
   for (const [suffix, t] of targets) {
@@ -381,7 +401,7 @@ function ensureManagedResolutionShim() {
   symlinkSync(
     process.platform === 'win32' ? target : relative(dirname(shim), target),
     shim,
-    process.platform === 'win32' ? 'junction' : 'dir'
+    process.platform === 'win32' ? 'junction' : 'dir',
   )
   console.log(`[ensure-harness-vendor] 解析 shim 就绪: ${relative(REPO_ROOT, shim)} -> ${relative(REPO_ROOT, target)}`)
 }
@@ -389,7 +409,9 @@ function ensureManagedResolutionShim() {
 /** --check：只校验不写盘。任一失败 throw。 */
 function checkOnly(pin, packages) {
   if (!existsSync(LINK_DIR)) {
-    throw new Error(`链接目录 ${LINK_DIR} 缺失 — 请先运行 node scripts/dev/bootstrap/ensure-harness-vendor.mjs（ensure 模式）建立链接`)
+    throw new Error(
+      `链接目录 ${LINK_DIR} 缺失 — 请先运行 node scripts/dev/bootstrap/ensure-harness-vendor.mjs（ensure 模式）建立链接`,
+    )
   }
   const targets = planTargets(packages)
   const linked = new Set()
@@ -419,7 +441,11 @@ function checkOnly(pin, packages) {
     } catch {
       current = null
     }
-    if (current === null || resolve(dirname(join(LINK_DIR, suffix)), current) !== resolve(dirname(join(LINK_DIR, suffix)), targets.get(suffix).rel)) {
+    if (
+      current === null ||
+      resolve(dirname(join(LINK_DIR, suffix)), current) !==
+        resolve(dirname(join(LINK_DIR, suffix)), targets.get(suffix).rel)
+    ) {
       problems.push(`链接目标错误 ${suffix}`)
     }
   }
@@ -455,26 +481,35 @@ function checkOnly(pin, packages) {
     if (shimState !== null) problems.push(`解析 shim ${relative(REPO_ROOT, shim)}: ${shimState}`)
   }
   if (problems.length > 0) {
-    throw new Error(`--check 失败（${problems.length}）:\n  ${problems.slice(0, 10).join('\n  ')}${problems.length > 10 ? '\n  …' : ''}`)
+    throw new Error(
+      `--check 失败（${problems.length}）:\n  ${problems.slice(0, 10).join('\n  ')}${problems.length > 10 ? '\n  …' : ''}`,
+    )
   }
   assertLockfileMatches(packages)
-  console.log(`[ensure-harness-vendor] --check 通过: submodule pin=${pin.slice(0, 12)}, 链接 ${targets.size} 个与锁文件 importer 集合一致`)
+  console.log(
+    `[ensure-harness-vendor] --check 通过: submodule pin=${pin.slice(0, 12)}, 链接 ${targets.size} 个与锁文件 importer 集合一致`,
+  )
 }
 
 function main() {
   const args = process.argv.slice(2)
   const checkMode = args.includes('--check')
-  const allowStaleLockfile = args.includes('--allow-lockfile-stale') || process.env.DSH_CHAMBER_VENDOR_ALLOW_STALE_LOCKFILE === '1'
+  const allowStaleLockfile =
+    args.includes('--allow-lockfile-stale') || process.env.DSH_CHAMBER_VENDOR_ALLOW_STALE_LOCKFILE === '1'
   // The gitlink bypass is NARROW: it needs the stale-lockfile upgrade mode too, so a stray
   // environment variable alone can never disable the drift guard in dev/CI/preinstall.
   if (process.env.DSH_CHAMBER_VENDOR_SKIP_GITLINK === '1' && !allowStaleLockfile) {
-    throw new Error('DSH_CHAMBER_VENDOR_SKIP_GITLINK=1 只允许与 --allow-lockfile-stale 同用（update-vendor 升级中间态）；日常开发/CI 不得关闭 gitlink 对拍')
+    throw new Error(
+      'DSH_CHAMBER_VENDOR_SKIP_GITLINK=1 只允许与 --allow-lockfile-stale 同用（update-vendor 升级中间态）；日常开发/CI 不得关闭 gitlink 对拍',
+    )
   }
   const skipGitlinkGuard = allowStaleLockfile && process.env.DSH_CHAMBER_VENDOR_SKIP_GITLINK === '1'
   const pin = verifyPin({ skipGitlinkGuard })
   const packages = collectPackages(MANAGED_DIR)
   if (packages.length < MIN_LINKS) {
-    throw new Error(`发现的 @deepseek-ai 包过少(${packages.length} < ${MIN_LINKS}),疑似 submodule 不完整: ${MANAGED_DIR}`)
+    throw new Error(
+      `发现的 @deepseek-ai 包过少(${packages.length} < ${MIN_LINKS}),疑似 submodule 不完整: ${MANAGED_DIR}`,
+    )
   }
   if (checkMode) {
     checkOnly(pin, packages)
@@ -484,13 +519,17 @@ function main() {
   if (!allowStaleLockfile) {
     assertLockfileMatches(packages)
   } else {
-    console.warn('[ensure-harness-vendor] 跳过锁文件一致性断言（--allow-lockfile-stale，仅限 update-vendor 重生成流程）')
+    console.warn(
+      '[ensure-harness-vendor] 跳过锁文件一致性断言（--allow-lockfile-stale，仅限 update-vendor 重生成流程）',
+    )
   }
   ensureManagedResolutionShim()
   const summary = result.changed
     ? `差量重建: 删 ${result.removed} / 修 ${result.fixed} / 补 ${result.added},共 ${result.count} 个链接`
     : `集合未变,零操作（${result.count} 个链接）`
-  console.log(`[ensure-harness-vendor] vendor/harness-packages/@deepseek-ai: ${summary} (source=submodule ${MANAGED_DIR}, pin=${pin.slice(0, 12)})`)
+  console.log(
+    `[ensure-harness-vendor] vendor/harness-packages/@deepseek-ai: ${summary} (source=submodule ${MANAGED_DIR}, pin=${pin.slice(0, 12)})`,
+  )
 }
 
 main()

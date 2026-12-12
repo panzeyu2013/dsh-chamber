@@ -59,7 +59,9 @@ export class TransportConnectionAdmission {
     this.onStart = options.onStart
   }
 
-  get preferred(): string | null { return this.focus }
+  get preferred(): string | null {
+    return this.focus
+  }
 
   prefer(id: string | null): void {
     this.focus = id
@@ -90,8 +92,13 @@ export class TransportConnectionAdmission {
     this.waiting.clear()
   }
 
-  run(id: string, action: TransportStartAction, isCurrent: () => boolean,
-    start: (markStarted: () => void) => Promise<void>, urgent = false): Promise<void> {
+  run(
+    id: string,
+    action: TransportStartAction,
+    isCurrent: () => boolean,
+    start: (markStarted: () => void) => Promise<void>,
+    urgent = false,
+  ): Promise<void> {
     if (this.disposed || !isCurrent()) return Promise.resolve()
     const active = this.active.get(id)
     if (active?.action === action && active.joinable && active.isCurrent()) return active.promise
@@ -108,22 +115,42 @@ export class TransportConnectionAdmission {
     }
     let resolve!: () => void
     let reject!: (error: unknown) => void
-    const promise = new Promise<void>((ok, fail) => { resolve = ok; reject = fail })
-    this.waiting.set(key, { id, action, isCurrent, start, urgent, joinable: true, queuedAt: this.clock.now(), promise, resolve, reject })
+    const promise = new Promise<void>((ok, fail) => {
+      resolve = ok
+      reject = fail
+    })
+    this.waiting.set(key, {
+      id,
+      action,
+      isCurrent,
+      start,
+      urgent,
+      joinable: true,
+      queuedAt: this.clock.now(),
+      promise,
+      resolve,
+      reject,
+    })
     this.drain()
     return promise
   }
 
   private next(now: number): [string, ReadyStart] | undefined {
-    const reserve = this.focus !== null && !this.active.has(this.focus)
-      && this.active.size === HANDSHAKE_LIMIT - 1 && ![...this.active.values()].some(job => job.urgent)
+    const reserve =
+      this.focus !== null &&
+      !this.active.has(this.focus) &&
+      this.active.size === HANDSHAKE_LIMIT - 1 &&
+      ![...this.active.values()].some(job => job.urgent)
     let best: [string, ReadyStart] | undefined
     let bestRank = Infinity
     for (const entry of this.waiting) {
       const job = entry[1]
       if (this.active.has(job.id) || (reserve && job.id !== this.focus && !job.urgent)) continue
       const rank = job.id === this.focus ? 0 : job.urgent || now - job.queuedAt >= BACKGROUND_AGING_MS ? 1 : 2
-      if (rank < bestRank) { best = entry; bestRank = rank }
+      if (rank < bestRank) {
+        best = entry
+        bestRank = rank
+      }
     }
     return best
   }
@@ -186,7 +213,11 @@ export class TransportConnectionAdmission {
           this.nextStartAt = this.clock.now() + START_INTERVAL_MS
           const event = { id: job.id, action: job.action, startedAt }
           if (startEvents.hasSubscribers) startEvents.publish(event)
-          try { this.onStart?.(event) } catch { /* Diagnostics do not own a handshake slot. */ }
+          try {
+            this.onStart?.(event)
+          } catch {
+            /* Diagnostics do not own a handshake slot. */
+          }
         } else this.active.delete(job.id) // local preparation ended without an external action
       }
       await work

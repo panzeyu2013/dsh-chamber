@@ -33,6 +33,21 @@ pnpm install --frozen-lockfile
 
 依赖变更后显式运行 `pnpm install` 更新锁文件。升级 dsh 源码 pin 走专用升级流程。正式构建使用官方源，本地 `.npmrc` 用于开发配置。 [升级清单](./checklists/upgrade/dsh-upgrade-checklist.md) · [工作区配置](../pnpm-workspace.yaml)
 
+安装后运行 `pnpm run doctor`。pnpm 无法启动时，直接运行 `node scripts/dev/bootstrap/doctor.mjs`，检查实际使用的 Node、pnpm 入口权限、Git、dsh 链接和本地工具版本。缺少依赖时先按上面的步骤安装。如果 pnpm store 路径与现有安装树不一致，先核对最初安装时的 `--store-dir` 参数。保留当前安装树时，在当前终端将 `PNPM_CONFIG_STORE_DIR` 指向原缓存的父目录（不含末尾的 `v11`），再运行诊断。macOS 还检查 Swift 和 Xcode。 [环境诊断](../scripts/dev/bootstrap/doctor.mjs)
+
+日常修改可用 `pnpm run quality` 做只读检查。下面的例子把扫描限制在给定目录。
+
+```bash
+pnpm run quality packages/renderer/src
+pnpm run lint packages/renderer/src
+pnpm run fmt:check scripts/dev
+pnpm run lint:swift macos/Sources
+```
+
+汇总命令只显示前几条提示，单项命令列出全部结果。Oxlint 和 Oxfmt 由根工作区安装。Swift 格式检查优先调用 PATH 中的 `swift format`。Linux 还会查找 `/opt/swift/usr/bin/swift`。汇总时缺少支持该命令的工具链会跳过，单独调用则报错。格式差异和规则提示供人工复核，工具故障或没有匹配文件会返回非零状态。检查不会改写文件，也没有接入提交钩子或发布门禁。
+
+扫描范围包括自有客户端和服务源码、共享桌面模块、开发与验证脚本、Swift 源码和测试。路径参数只能缩小范围。上游镜像、补丁文件、生成物和归档入口不参与检查。 [范围选择](../scripts/dev/quality/check.mjs) · [编辑器约定](../.editorconfig)
+
 ### 2.3 封装 dsh 运行时
 
 `build:desktop` 备齐构建期产物（dsh-runtime、四个 seed 宿主包、renderer、control-plane）并生成 `packages/desktop/vendor/dsh`；它不装配 sidecar 或 `.app`（见 §4）。只准备运行时时，从干净检出按下面两条命令构建。 [运行时锁文件](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [运行时设计](./design/runtime/18-dsh-runtime-version.md)

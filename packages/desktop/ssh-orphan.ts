@@ -151,7 +151,10 @@ function linuxProcessStartedAt(pid: number): number | null {
   // the first field after it is state (3), starttime is field 22 → rest index 19.
   const close = text.lastIndexOf(')')
   if (close < 0) return null
-  const rest = text.slice(close + 1).trim().split(/\s+/u)
+  const rest = text
+    .slice(close + 1)
+    .trim()
+    .split(/\s+/u)
   if (rest.length < 20) return null
   const startTicks = Number(rest[19])
   if (!Number.isSafeInteger(startTicks) || startTicks < 0) return null
@@ -167,7 +170,9 @@ function linuxBootEpochMs(): number | null {
       const seconds = Number(line.slice('btime '.length).trim())
       return Number.isSafeInteger(seconds) && seconds > 0 ? seconds * 1000 : null
     }
-  } catch { /* fall through to the uptime estimate */ }
+  } catch {
+    /* fall through to the uptime estimate */
+  }
   // Same estimate the state-root lease uses when btime is unreadable. The sweep
   // tolerance absorbs the jiffy/precision error.
   const uptimeSeconds = osUptime()
@@ -206,7 +211,12 @@ function syncSleep(ms: number): void {
 }
 
 /** Poll a signalled pid until `deadlineMs` elapses or it is gone (sync, short steps). */
-function waitForProcessExit(pid: number, deadlineMs: number, isAlive: (pid: number) => boolean, sleepMs: (ms: number) => void): void {
+function waitForProcessExit(
+  pid: number,
+  deadlineMs: number,
+  isAlive: (pid: number) => boolean,
+  sleepMs: (ms: number) => void,
+): void {
   const deadline = Date.now() + deadlineMs
   while (Date.now() < deadline && isAlive(pid)) sleepMs(25)
 }
@@ -245,7 +255,11 @@ export function sweepSshOrphans(options: SshOrphanSweepOptions): SshOrphanSweepR
     return result
   }
   const isAlive = options.isAlive ?? processIsAlive
-  const signal = options.signal ?? ((pid: number, sig: NodeJS.Signals) => { process.kill(pid, sig) })
+  const signal =
+    options.signal ??
+    ((pid: number, sig: NodeJS.Signals) => {
+      process.kill(pid, sig)
+    })
   const readStartedAt = options.readStartedAt ?? ((pid: number) => readProcessStartedAt(pid, options.platform))
   const toleranceMs = options.toleranceMs ?? SSH_ORPHAN_START_TOLERANCE_MS
   const exitWaitMs = options.exitWaitMs ?? 1_000
@@ -256,11 +270,21 @@ export function sweepSshOrphans(options: SshOrphanSweepOptions): SshOrphanSweepR
     const record = readRecord(path)
     if (record === null) {
       // A torn/corrupt record names no process we can prove: drop it.
-      try { unlinkSync(path); result.removed += 1 } catch { /* raced */ }
+      try {
+        unlinkSync(path)
+        result.removed += 1
+      } catch {
+        /* raced */
+      }
       continue
     }
     if (!isAlive(record.pid)) {
-      try { unlinkSync(path); result.removed += 1 } catch { /* raced */ }
+      try {
+        unlinkSync(path)
+        result.removed += 1
+      } catch {
+        /* raced */
+      }
       continue
     }
     const actualStartedAt = readStartedAt(record.pid)
@@ -270,7 +294,12 @@ export function sweepSshOrphans(options: SshOrphanSweepOptions): SshOrphanSweepR
     }
     if (Math.abs(actualStartedAt - record.startedAt) > toleranceMs) {
       // The pid now belongs to another process: never signal it, just retire the record.
-      try { unlinkSync(path); result.removed += 1 } catch { /* raced */ }
+      try {
+        unlinkSync(path)
+        result.removed += 1
+      } catch {
+        /* raced */
+      }
       continue
     }
     try {
@@ -282,7 +311,11 @@ export function sweepSshOrphans(options: SshOrphanSweepOptions): SshOrphanSweepR
       if (exitWaitMs > 0) {
         waitForProcessExit(record.pid, exitWaitMs, isAlive, sleepMs)
         if (isAlive(record.pid)) {
-          try { signal(record.pid, 'SIGKILL') } catch { /* raced with exit */ }
+          try {
+            signal(record.pid, 'SIGKILL')
+          } catch {
+            /* raced with exit */
+          }
           waitForProcessExit(record.pid, Math.min(exitWaitMs, 500), isAlive, sleepMs)
         }
       }
@@ -294,7 +327,12 @@ export function sweepSshOrphans(options: SshOrphanSweepOptions): SshOrphanSweepR
         continue
       }
     }
-    try { unlinkSync(path); result.removed += 1 } catch { /* raced */ }
+    try {
+      unlinkSync(path)
+      result.removed += 1
+    } catch {
+      /* raced */
+    }
   }
   if (result.killed > 0) options.log?.(`reclaimed ${String(result.killed)} orphaned ssh tunnel child(ren)`)
   return result

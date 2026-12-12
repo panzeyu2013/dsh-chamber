@@ -10,10 +10,7 @@
  */
 import { join } from 'node:path'
 
-import {
-  call as dshCall,
-  type Logger,
-} from '@dsh-chamber/control-plane'
+import { call as dshCall, type Logger } from '@dsh-chamber/control-plane'
 import {
   activationProbeNamesForDomains,
   clearActivationJournal,
@@ -88,7 +85,12 @@ export interface StartupTransactionDeps extends RuntimeModuleContext {
 }
 
 export interface StartupTransactionRunner {
-  spawnAndProbeCandidate(version: string, isBuiltin: boolean, hostDomainNames: readonly string[], signal?: AbortSignal): Promise<ProbeResult[]>
+  spawnAndProbeCandidate(
+    version: string,
+    isBuiltin: boolean,
+    hostDomainNames: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<ProbeResult[]>
   executeStartupTransaction(signal?: AbortSignal): Promise<Awaited<ReturnType<typeof runStartupPhase>>>
   startupTransaction(): Promise<{ blockedReason: string | null }>
   transactionWorkspace(): string | null
@@ -123,14 +125,20 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
 
   let transactionWorkspace: string | null = null
 
-  async function spawnAndProbeCandidate(version: string, isBuiltin: boolean, hostDomainNames: readonly string[], signal?: AbortSignal): Promise<ProbeResult[]> {
+  async function spawnAndProbeCandidate(
+    version: string,
+    isBuiltin: boolean,
+    hostDomainNames: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<ProbeResult[]> {
     const target = isBuiltin ? anchor : join(stateRoot, version)
     transactionWorkspace = target
     writeFence.beginInternalSpawn()
     try {
       await plane.startLocal()
       const port = plane.getLocalDshPort()
-      if (port === null || !Number.isInteger(port)) throw new Error('managed dsh did not reach readiness for runtime probes')
+      if (port === null || !Number.isInteger(port))
+        throw new Error('managed dsh did not reach readiness for runtime probes')
       const baseUrl = `http://127.0.0.1:${port}`
       return probeCandidate !== undefined
         ? await probeCandidate({ version, isBuiltin, baseUrl, dshHome, signal })
@@ -185,36 +193,42 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
         return 'managed dsh did not publish a probe port for the env runtime'
       }
       const baseUrl = `http://127.0.0.1:${port}`
-      const probes = probeCandidate !== undefined
-        ? await probeCandidate({
-            // Env override is active here, so envPath is set; '' is shape-only.
-            version: envPath ?? '',
-            isBuiltin: false,
-            baseUrl,
-            dshHome,
-            signal,
-          })
-        : await runRuntimeActivationProbes({
-            baseUrl,
-            dshHome,
-            signal,
-            hostDomainNames: syncedHostDomainProbeNames(stateDir),
-            // Same never-silent legacy fallback contract as the managed-tree probe.
-            warn: line => logger.warn(sanitizeErrorText(line, PROBE_TEXT_KEEP_TOKENS)),
-            call: async (url, method, payload, opts) => {
-              // Per-call response-cap forwarding, same as the managed-tree seam.
-              const response = await dshCall(url, method, payload, {
-                signal: opts?.signal,
-                timeoutMs: opts?.timeoutMs,
-                ...(opts?.maxResponseBytes === undefined ? {} : { maxResponseBytes: opts.maxResponseBytes }),
-              })
-              return { result: response.result }
-            },
-          })
+      const probes =
+        probeCandidate !== undefined
+          ? await probeCandidate({
+              // Env override is active here, so envPath is set; '' is shape-only.
+              version: envPath ?? '',
+              isBuiltin: false,
+              baseUrl,
+              dshHome,
+              signal,
+            })
+          : await runRuntimeActivationProbes({
+              baseUrl,
+              dshHome,
+              signal,
+              hostDomainNames: syncedHostDomainProbeNames(stateDir),
+              // Same never-silent legacy fallback contract as the managed-tree probe.
+              warn: line => logger.warn(sanitizeErrorText(line, PROBE_TEXT_KEEP_TOKENS)),
+              call: async (url, method, payload, opts) => {
+                // Per-call response-cap forwarding, same as the managed-tree seam.
+                const response = await dshCall(url, method, payload, {
+                  signal: opts?.signal,
+                  timeoutMs: opts?.timeoutMs,
+                  ...(opts?.maxResponseBytes === undefined ? {} : { maxResponseBytes: opts.maxResponseBytes }),
+                })
+                return { result: response.result }
+              },
+            })
       const failed = probes.filter(probe => !probe.ok)
       return failed.length === 0
         ? null
-        : failed.map(probe => `${probe.name}${probe.error === undefined ? '' : `: ${sanitizeErrorText(probe.error, PROBE_TEXT_KEEP_TOKENS)}`}`).join('; ')
+        : failed
+            .map(
+              probe =>
+                `${probe.name}${probe.error === undefined ? '' : `: ${sanitizeErrorText(probe.error, PROBE_TEXT_KEEP_TOKENS)}`}`,
+            )
+            .join('; ')
     } finally {
       writeFence.endInternalSpawn()
     }
@@ -232,20 +246,20 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
       evict: () => evictVersions(baseDir),
       completeInterruptedRestore: () => completeInterruptedRestore(baseDir, dshHome),
       readOverrideState: (): OverrideState => readOverrideState(baseDir),
-      writeOverride: (record) => writeOverride(baseDir, record),
+      writeOverride: record => writeOverride(baseDir, record),
       deleteOverride: () => deleteOverride(baseDir),
       readCurrentPointerState: (): CurrentPointerState => readCurrentPointerState(baseDir),
       readActivationJournal: (): ActivationJournalState => readActivationJournalState(baseDir),
-      writeActivationJournal: (journal) => writeActivationJournal(baseDir, journal),
+      writeActivationJournal: journal => writeActivationJournal(baseDir, journal),
       clearActivationJournal: () => clearActivationJournal(baseDir),
       envOverrideActive: () => envPath !== null,
       shellVersion,
       builtinVersion: facts.requireBuiltinVersion(),
       compatibilityFloor,
       activationFacts: () => facts.activationFacts(),
-      snapshot: (sourceVersion) => snapshotDshHome(baseDir, dshHome, sourceVersion),
-      resolveSnapshotName: (snapshotName) => resolveSnapshotName(baseDir, snapshotName),
-      prepareManualRollback: (targetVersion) => prepareManualRollbackData(baseDir, dshHome, targetVersion),
+      snapshot: sourceVersion => snapshotDshHome(baseDir, dshHome, sourceVersion),
+      resolveSnapshotName: snapshotName => resolveSnapshotName(baseDir, snapshotName),
+      prepareManualRollback: targetVersion => prepareManualRollbackData(baseDir, dshHome, targetVersion),
       validateTarget: (version, isBuiltin) => {
         if (isBuiltin) {
           return version === builtinVersion && readAnchorVersion(anchor) === builtinVersion
@@ -256,28 +270,34 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
           ? { ok: true as const }
           : { ok: false as const, error: `no valid version tree for ${version}` }
       },
-      switchPointer: (version) => {
+      switchPointer: version => {
         if (version === null) {
           clearCurrentPointer(baseDir)
         } else {
           writeCurrentPointer(baseDir, version)
         }
       },
-      spawnAndProbe: (version, isBuiltin, signal) => spawnAndProbeCandidate(version, isBuiltin, hostSeedDomains, signal),
+      spawnAndProbe: (version, isBuiltin, signal) =>
+        spawnAndProbeCandidate(version, isBuiltin, hostSeedDomains, signal),
       // Lazy seam resolved AFTER a probe attempt; the gateway's own probe does
       // not seed at spawn, so this returns the same snapshot as `hostSeedDomains`.
-      probeExpectedNames: () => (hostSeedDomains.length === 0
-        ? PROBE_NAMES_WITHOUT_HOST_DOMAINS
-        : activationProbeNamesForDomains(hostSeedDomains)),
-      stopHost: async () => { await plane.stopLocal() },
-      restore: (snapshotPath) => restoreSnapshot(baseDir, dshHome, snapshotPath),
-      recordProbePass: (version) => recordProbePass(baseDir, version),
-      recordFailure: (input) => recordRuntimeFailure(baseDir, input),
+      probeExpectedNames: () =>
+        hostSeedDomains.length === 0
+          ? PROBE_NAMES_WITHOUT_HOST_DOMAINS
+          : activationProbeNamesForDomains(hostSeedDomains),
+      stopHost: async () => {
+        await plane.stopLocal()
+      },
+      restore: snapshotPath => restoreSnapshot(baseDir, dshHome, snapshotPath),
+      recordProbePass: version => recordProbePass(baseDir, version),
+      recordFailure: input => recordRuntimeFailure(baseDir, input),
       ...(waitBeforeRetry !== undefined ? { waitBeforeRetry } : {}),
     }
   }
 
-  async function executeStartupTransaction(signal: AbortSignal = writeFence.abortSignal): Promise<Awaited<ReturnType<typeof runStartupPhase>>> {
+  async function executeStartupTransaction(
+    signal: AbortSignal = writeFence.abortSignal,
+  ): Promise<Awaited<ReturnType<typeof runStartupPhase>>> {
     // Persisted wall time is not uptime: every transaction closes the prior
     // process-health window; a new boot-qualified one opens at the ready edge.
     try {
@@ -309,27 +329,29 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
       // pre-arm rather than deriving "no override" from unreadable bytes.
       const overrideFactsReadable = overrideState.kind !== 'corrupt' && overrideState.kind !== 'unknown'
       if (!overrideFactsReadable) {
-        logger.warn('gateway runtime override metadata is ' + overrideState.kind + '; F4 pre-arm skipped (startup phase blocks on the same state)')
+        logger.warn(
+          'gateway runtime override metadata is ' +
+            overrideState.kind +
+            '; F4 pre-arm skipped (startup phase blocks on the same state)',
+        )
       }
       const record = overrideState.kind === 'valid' ? overrideState.record : null
-      const shellMismatch = record !== null
-        && record.invalidatedAt == null
-        && record.shellVersion !== shellVersion
-      const strandedInvalidation = record !== null
-        && record.invalidatedAt != null
-        && pointerState.kind === 'valid'
+      const shellMismatch = record !== null && record.invalidatedAt == null && record.shellVersion !== shellVersion
+      const strandedInvalidation = record !== null && record.invalidatedAt != null && pointerState.kind === 'valid'
       // Journal-present resume supersede: a failed F4 apply leaves an intent-phase
       // shell-invalidation journal PLUS a stale lastOutcome='snapshot-failed' /
       // swapAttempted marker. runStartupPhase blocks on the marker while the
       // spawn-time resolveWorkspace throws → permanent crash loop even after the
       // cause clears. Clear the markers so every boot retries and heals; gated to
       // shell-invalidation intents — other journals keep blocked-alive retries.
-      if (record !== null
-        && (record.lastOutcome === 'snapshot-failed' || record.swapAttempted || record.lastError !== null)
-        && existingJournal.kind === 'valid'
-        && existingJournal.journal.phase === 'intent'
-        && existingJournal.journal.targetIsBuiltin
-        && existingJournal.journal.intentKind === 'shell-invalidation') {
+      if (
+        record !== null &&
+        (record.lastOutcome === 'snapshot-failed' || record.swapAttempted || record.lastError !== null) &&
+        existingJournal.kind === 'valid' &&
+        existingJournal.journal.phase === 'intent' &&
+        existingJournal.journal.targetIsBuiltin &&
+        existingJournal.journal.intentKind === 'shell-invalidation'
+      ) {
         writeOverride(baseDir, {
           ...record,
           swapAttempted: false,
@@ -343,11 +365,11 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
       // those phases anyway); missing/applied-monitoring journals DO arm. A
       // STRANDED invalidation arms only when its journal was lost — with the
       // journal present the transaction simply resumes.
-      const journalLiveTransaction = existingJournal.kind === 'valid'
-        && existingJournal.journal.phase !== 'applied-monitoring'
-        && existingJournal.journal.phase !== 'intent'
-      if ((shellMismatch && !journalLiveTransaction)
-        || (strandedInvalidation && existingJournal.kind === 'missing')) {
+      const journalLiveTransaction =
+        existingJournal.kind === 'valid' &&
+        existingJournal.journal.phase !== 'applied-monitoring' &&
+        existingJournal.journal.phase !== 'intent'
+      if ((shellMismatch && !journalLiveTransaction) || (strandedInvalidation && existingJournal.kind === 'missing')) {
         writeActivationIntent(baseDir, {
           targetVersion: facts.requireBuiltinVersion(),
           targetIsBuiltin: true,
@@ -358,13 +380,14 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
         // failure markers that runStartupPhase blocks on BEFORE consuming the
         // re-armed intent (crash loop). invalidate() already resets
         // swapAttempted; clear the rest, keeping chosen/resolved/invalidated*.
-        if (record.invalidatedAt == null
-          || record.swapAttempted
-          || record.lastOutcome !== null
-          || record.lastError !== null) {
-          const superseded = record.invalidatedAt == null
-            ? invalidate(record, `gateway shell updated to ${shellVersion}`)
-            : record
+        if (
+          record.invalidatedAt == null ||
+          record.swapAttempted ||
+          record.lastOutcome !== null ||
+          record.lastError !== null
+        ) {
+          const superseded =
+            record.invalidatedAt == null ? invalidate(record, `gateway shell updated to ${shellVersion}`) : record
           writeOverride(baseDir, {
             ...superseded,
             swapAttempted: false,
@@ -426,9 +449,7 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
         } as unknown as Awaited<ReturnType<typeof runStartupPhase>>
       }
     }
-    const result = startup.blockedReason === 'env-override'
-      ? { ...startup, blockedReason: null }
-      : startup
+    const result = startup.blockedReason === 'env-override' ? { ...startup, blockedReason: null } : startup
     invalidateDiskCache()
     setStartupBlockReason(result.blockedReason)
     if (result.blockedReason !== null) {
@@ -456,20 +477,26 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
   async function maintenanceSnapshotPrune(): Promise<void> {
     try {
       const maintenance = await pruneRuntimeSnapshots(baseDir, dshHome, 3)
-      if (maintenance.removedSnapshots.length > 0
-        || maintenance.artifactCleanup.removedTemporaryEntries.length > 0
-        || maintenance.artifactCleanup.removedRestoreBackups.length > 0) {
+      if (
+        maintenance.removedSnapshots.length > 0 ||
+        maintenance.artifactCleanup.removedTemporaryEntries.length > 0 ||
+        maintenance.artifactCleanup.removedRestoreBackups.length > 0
+      ) {
         logger.log(
           `gateway runtime snapshot maintenance removed ${maintenance.removedSnapshots.length} snapshot(s), ${maintenance.artifactCleanup.removedTemporaryEntries.length} temporary entr${maintenance.artifactCleanup.removedTemporaryEntries.length === 1 ? 'y' : 'ies'} and ${maintenance.artifactCleanup.removedRestoreBackups.length} restore backup(s)`,
         )
       }
       if (maintenance.artifactCleanup.restoreBackupCleanup !== 'completed') {
-        logger.warn(`gateway runtime restore-backup cleanup skipped: ${maintenance.artifactCleanup.restoreBackupCleanup}`)
+        logger.warn(
+          `gateway runtime restore-backup cleanup skipped: ${maintenance.artifactCleanup.restoreBackupCleanup}`,
+        )
       } else if (maintenance.skippedReason === 'retention-corrupt') {
         logger.warn('gateway runtime snapshot retention metadata is corrupt; snapshots preserved (fail closed)')
       }
     } catch (error) {
-      logger.warn(`gateway runtime snapshot maintenance failed (bounded at the next transaction): ${sanitizeErrorText(String(error))}`)
+      logger.warn(
+        `gateway runtime snapshot maintenance failed (bounded at the next transaction): ${sanitizeErrorText(String(error))}`,
+      )
     }
   }
 
@@ -492,6 +519,8 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
     executeStartupTransaction,
     startupTransaction,
     transactionWorkspace: () => transactionWorkspace,
-    setTransactionWorkspace: (value) => { transactionWorkspace = value },
+    setTransactionWorkspace: value => {
+      transactionWorkspace = value
+    },
   }
 }

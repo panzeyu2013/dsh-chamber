@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import {
   AGGREGATE_UNVERIFIED_FACTS_MS,
   AggregateRefreshQueue,
+  type AggregateCoverage,
   archiveSetShrink,
-  drainAggregateWaves,
   commitAggregateFailure,
   commitAggregatePull,
   invalidateRemovedAggregateSources,
@@ -202,9 +202,11 @@ test('commitAggregatePull preserves the authoritative pin set through a mounted 
   assert.equal(Object.hasOwn(bare, 'pinSetKnown'), false)
 })
 
+const coverage = (producers: Record<string, true> = {}): AggregateCoverage => ({ producers, status: {} })
+
 test('watchdog × mounted-source invariant: a ready source with a complete producer is never re-pulled, and even if pulled the commit never degrades groups/archive', () => {
   // Edge path: mounted + previously ready → no unary pull at all.
-  const plan = planAggregateRefreshes(['local'], new Set(['local']), { local: true })
+  const plan = planAggregateRefreshes(['local'], new Set(['local']), coverage({ local: true }), coverage({ local: true }))
   assert.deepEqual(plan.refreshSourceIds, [])
   // Watchdog path (recency-driven, App.tsx): the pull DOES run, but the
   // commit preserves the mounted groups/archive — archived conversations
@@ -215,24 +217,27 @@ test('watchdog × mounted-source invariant: a ready source with a complete produ
 })
 
 test('a stable ready source with a complete producer needs no unary refresh', () => {
-  const plan = planAggregateRefreshes(['local'], new Set(['local']), { local: true })
+  const plan = planAggregateRefreshes(['local'], new Set(['local']), coverage({ local: true }), coverage({ local: true }))
   assert.deepEqual(plan.refreshSourceIds, [])
   assert.deepEqual([...plan.nextReady], ['local'])
 })
 
 test('a ready source without a complete producer keeps the unary fallback', () => {
-  const plan = planAggregateRefreshes(['local'], new Set(['local']), {})
+  const plan = planAggregateRefreshes(['local'], new Set(['local']), coverage({ local: true }), coverage())
   assert.deepEqual(plan.refreshSourceIds, ['local'])
+  const steady = planAggregateRefreshes(['local'], plan.nextReady, coverage(), coverage())
+  assert.deepEqual(steady.refreshSourceIds, [], 'the first fallback read is not repeated by every unrelated render')
 })
 
 test('disconnect then reconnect forces one pull even when the producer still owns an identical snapshot', () => {
-  const disconnected = planAggregateRefreshes([], new Set(['ssh-a']), { 'ssh-a': true })
+  const disconnected = planAggregateRefreshes([], new Set(['ssh-a']), coverage({ 'ssh-a': true }), coverage({ 'ssh-a': true }))
   assert.deepEqual([...disconnected.nextReady], [])
+  assert.deepEqual(disconnected.retireReads, ['ssh-a'])
 
-  const reconnected = planAggregateRefreshes(['ssh-a'], disconnected.nextReady, { 'ssh-a': true })
+  const reconnected = planAggregateRefreshes(['ssh-a'], disconnected.nextReady, coverage({ 'ssh-a': true }), coverage({ 'ssh-a': true }))
   assert.deepEqual(reconnected.refreshSourceIds, ['ssh-a'])
 
-  const stableAgain = planAggregateRefreshes(['ssh-a'], reconnected.nextReady, { 'ssh-a': true })
+  const stableAgain = planAggregateRefreshes(['ssh-a'], reconnected.nextReady, coverage({ 'ssh-a': true }), coverage({ 'ssh-a': true }))
   assert.deepEqual(stableAgain.refreshSourceIds, [])
 })
 
@@ -240,25 +245,172 @@ test('each source is planned independently across mixed connection generations',
   const plan = planAggregateRefreshes(
     ['local', 'ssh-a', 'ssh-b'],
     new Set(['local', 'ssh-a']),
-    { local: true, 'ssh-a': true, 'ssh-b': true },
+    coverage({ local: true, 'ssh-a': true }),
+    coverage({ local: true, 'ssh-a': true, 'ssh-b': true }),
   )
   assert.deepEqual(plan.refreshSourceIds, ['ssh-b'])
 })
 
-test('a refresh edge arriving during a wave is retained for the successor wave', () => {
+test('unrelated health and link verification events do not restart the fallback of a ready source', () => {
+  const ready = ['local', 'dsh-a', 'gateway-b']
+  const proof = (owner: string, linkEpoch: number, registrationEpoch: number, revision = 1) => ({
+    order: { owner, revision }, link: { state: 'healthy' as const, linkEpoch, registrationEpoch, verifiedAt: revision },
+  })
+  const first = { ...coverage(), localPort: 9000, status: { a: proof('a', 1, 1), b: proof('b', 1, 1) } }
+  const initial = planAggregateRefreshes(ready, new Set(), undefined, first)
+  assert.deepEqual(initial.refreshSourceIds, ready)
+  const after = { ...first, producers: { local: true as const }, status: { ...first.status, b: proof('b', 1, 1, 2) } }
+  const steady = planAggregateRefreshes(ready, initial.nextReady, first, after)
+  assert.deepEqual(steady.refreshSourceIds, [])
+  assert.deepEqual(steady.retireReads, [])
+  const parked = planAggregateRefreshes(['local', 'dsh-a'], steady.nextReady, after, after)
+  assert.deepEqual(parked.retireReads, ['gateway-b'], 'a parked route loses its outstanding reads only')
+  assert.deepEqual(parked.refreshSourceIds, [])
+  const recovered = planAggregateRefreshes(ready, parked.nextReady, after, after)
+  assert.deepEqual(recovered.refreshSourceIds, ['gateway-b'])
+  for (const changed of [proof('b', 2, 1), proof('b', 1, 2), proof('other', 1, 1)]) {
+    const result = planAggregateRefreshes(ready, steady.nextReady, after, { ...after, status: { ...after.status, b: changed } })
+    assert.deepEqual(result.refreshSourceIds, ['gateway-b'])
+    assert.deepEqual(result.retireReads, ['gateway-b'])
+  }
+  const restart = planAggregateRefreshes(ready, steady.nextReady, after, { ...after, localPort: 9001 })
+  assert.deepEqual(restart.refreshSourceIds, ['local'])
+  assert.deepEqual(restart.retireReads, ['local'])
+})
+
+test('an independent ready edge immediately uses an idle slot while the local list stalls', async () => {
   const queue = new AggregateRefreshQueue()
   queue.enqueue(['local'])
-  assert.deepEqual(queue.take(), ['local'])
-
-  // The first wave is now in flight. A newly-ready remote source is queued
-  // independently and therefore cannot be consumed by the first take().
-  queue.enqueue(['ssh-late', 'ssh-late'])
-  assert.equal(queue.size, 1)
-  assert.deepEqual(queue.take(), ['ssh-late'])
+  const starts: string[] = []
+  let resume!: () => void
+  const local = new Promise<void>(resolve => { resume = resolve })
+  const work = queue.drain(4, async sourceId => {
+    starts.push(sourceId)
+    if (sourceId === 'local') await local
+  })
+  try {
+    queue.enqueue(['ssh-late', 'ssh-late'])
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(starts, ['local', 'ssh-late'])
+  } finally {
+    resume()
+    await work
+  }
   assert.equal(queue.size, 0)
 })
 
-test('drainAggregateWaves: N>4 sources never exceed the 4-pull cap, and every source is pulled exactly once', async () => {
+test('one in-flight source retains one follow-up without blocking the next eligible source', async () => {
+  const queue = new AggregateRefreshQueue()
+  queue.enqueue(['a', 'b'])
+  const starts: string[] = []
+  let resume!: () => void
+  const stalled = new Promise<void>(resolve => { resume = resolve })
+  const work = queue.drain(2, async sourceId => {
+    starts.push(sourceId)
+    if (sourceId === 'a') await stalled
+  })
+  try {
+    queue.enqueue(['a', 'a', 'c', 'a'])
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(starts, ['a', 'b', 'c'])
+    assert.equal(queue.size, 1)
+  } finally {
+    resume()
+    await work
+  }
+  assert.deepEqual(starts, ['a', 'b', 'c', 'a'])
+})
+
+test('a pending source stays coalescible and cancellable until a real slot is available', async () => {
+  const queue = new AggregateRefreshQueue()
+  queue.enqueue(['a', 'retired', 'b'])
+  const starts: string[] = []
+  const work = queue.drain(1, async id => { starts.push(id) })
+  queue.delete(['retired'])
+  queue.enqueue(['b', 'b'])
+  await work
+  assert.deepEqual(starts, ['a', 'b'])
+})
+
+test('a reconnected source waits for its cancelled read, while another source takes the spare slot', async () => {
+  const queue = new AggregateRefreshQueue()
+  const starts: string[] = []
+  const signals: AbortSignal[] = []
+  let release!: () => void
+  const old = new Promise<void>(resolve => { release = resolve })
+  queue.enqueue(['a'])
+  const work = queue.drain(2, async (id, signal) => {
+    starts.push(id)
+    signals.push(signal)
+    if (starts.length === 1) await old
+  })
+  try {
+    queue.enqueue(['a'])
+    queue.delete(['a'])
+    assert.equal(signals[0].aborted, true)
+    assert.equal(queue.size, 0)
+    queue.enqueue(['a', 'b'])
+    // Multiple callers must share the same drain even if the requested limit changes.
+    assert.equal(queue.drain(4, async () => { starts.push('second pool') }), work)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(starts, ['a', 'b'])
+    assert.equal(signals[1].aborted, false)
+  } finally {
+    release()
+    await work
+  }
+  assert.deepEqual(starts, ['a', 'b', 'a'])
+  assert.equal(signals[2].aborted, false)
+})
+
+test('parking a link or tearing down cancels reads and removes pending hints without leaking into a new drain', async () => {
+  const queue = new AggregateRefreshQueue()
+  queue.enqueue(['parked', 'kept', 'waiting'])
+  const signals = new Map<string, AbortSignal>()
+  const failures: string[] = []
+  const work = queue.drain(2, async (id, signal) => {
+    signals.set(id, signal)
+    await new Promise<void>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+  }, id => failures.push(id))
+  queue.enqueue(['kept', 'parked'])
+  queue.delete(['parked', 'waiting'])
+  assert.equal(signals.get('kept')?.aborted, false)
+  assert.equal(signals.get('parked')?.aborted, true)
+  assert.equal(queue.size, 1)
+  queue.delete(['kept'])
+  await work
+  assert.equal(signals.get('kept')?.aborted, true)
+  assert.equal(signals.has('waiting'), false)
+  assert.equal(queue.size, 0)
+  assert.deepEqual(failures, [])
+
+  const starts: string[] = []
+  queue.enqueue(['kept'])
+  await queue.drain(1, async id => { starts.push(id) })
+  assert.deepEqual(starts, ['kept'])
+})
+
+test('a synchronous pull and a failing diagnostic can enqueue other sources without recursion or lost work', async () => {
+  const queue = new AggregateRefreshQueue()
+  const starts: string[] = []
+  queue.enqueue(['a'])
+  await queue.drain(1, id => {
+    starts.push(id)
+    if (id === 'a') {
+      queue.enqueue(['b'])
+      throw new Error('synchronous pull failure')
+    }
+    return Promise.resolve()
+  }, () => {
+    queue.enqueue(['c'])
+    throw new Error('diagnostic failure')
+  })
+  assert.deepEqual(starts, ['a', 'b', 'c'])
+})
+
+test('AggregateRefreshQueue: N>4 sources never exceed the 4-pull cap, and every source is pulled exactly once', async () => {
   const queue = new AggregateRefreshQueue()
   const sourceIds = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10']
   queue.enqueue(sourceIds)
@@ -272,67 +424,67 @@ test('drainAggregateWaves: N>4 sources never exceed the 4-pull cap, and every so
     pulls.push(sourceId)
     inFlight -= 1
   }
-  await drainAggregateWaves(queue, 4, pull)
+  await queue.drain(4, pull)
   assert.equal(maxInFlight, 4, '同时最多 4 个在途（跨源行提示共享同一个帽）')
   assert.deepEqual([...pulls].sort(), [...sourceIds].sort(), '每个来源恰好拉一次')
   assert.equal(queue.size, 0)
 })
 
-test('drainAggregateWaves: duplicate hints of a pending source coalesce into one pull', async () => {
+test('AggregateRefreshQueue: duplicate hints of a pending source coalesce into one pull', async () => {
   const queue = new AggregateRefreshQueue()
   // 同一来源被多次提示（facts 行提示可能连发）只该产生一次拉取。
   queue.enqueue(['a'])
   queue.enqueue(['a', 'a'])
   const pulls: string[] = []
-  await drainAggregateWaves(queue, 4, async (sourceId: string) => { pulls.push(sourceId) })
+  await queue.drain(4, async (sourceId: string) => { pulls.push(sourceId) })
   assert.deepEqual(pulls, ['a'])
 })
 
-test('drainAggregateWaves: an edge arriving mid-wave is drained by the successor wave, never lost', async () => {
+test('AggregateRefreshQueue: a new edge before the last promise settles is never lost', async () => {
   const queue = new AggregateRefreshQueue()
   queue.enqueue(['a'])
   let releaseA: () => void = () => {}
   const gateA = new Promise<void>(resolve => { releaseA = resolve })
   const pulls: string[] = []
-  const wave = drainAggregateWaves(queue, 4, async (sourceId: string) => {
+  const wave = queue.drain(4, async (sourceId: string) => {
     if (sourceId === 'a') await gateA
     pulls.push(sourceId)
   })
-  // Mid-wave hint (the wave already took its batch synchronously).
+  // A new edge while the first read is still pending.
   queue.enqueue(['b'])
   releaseA()
   await wave
   assert.deepEqual([...pulls].sort(), ['a', 'b'])
 })
 
-test('drainAggregateWaves: a rejected pull drops only its item; the wave and its successor waves still run (S5)', async () => {
+test('AggregateRefreshQueue: a rejected pull drops only its item, including during a reentrant enqueue (S5)', async () => {
   const queue = new AggregateRefreshQueue()
   queue.enqueue(['a', 'b', 'c', 'd', 'e'])
   const pulls: string[] = []
   const failures: string[] = []
   let successorQueued = false
-  await drainAggregateWaves(queue, 4, async (sourceId: string) => {
+  await queue.drain(4, async (sourceId: string) => {
     if (sourceId === 'a') {
-      // 中波入队（后继波输入）：拒绝路径若拆掉 drain，'f' 永远不会被拉。
+      // 在 pull 内入队：拒绝路径若拆掉 drain，'f' 永远不会被拉。
       if (!successorQueued) { successorQueued = true; queue.enqueue(['f']) }
       throw new Error('boom')
     }
     pulls.push(sourceId)
   }, (sourceId, error) => { failures.push(sourceId + ':' + (error as Error).message) })
   assert.deepEqual([...pulls].sort(), ['b', 'c', 'd', 'e', 'f'],
-    '本波剩余项与后继波都不丢（拒绝只丢弃失败项本身）')
+    '原有项与新加入项都不丢（拒绝只丢弃失败项本身）')
   assert.deepEqual(failures, ['a:boom'], '失败项计数诊断一次；绝不重入队（无界重入队 = 活锁）')
   assert.equal(queue.size, 0)
 })
 
-test('drainAggregateWaves: rejections never orphan workers — the cap holds and every item is attempted (S5)', async () => {
+test('AggregateRefreshQueue: rejections never orphan workers — the cap holds and every item is attempted (S5)', async () => {
   const queue = new AggregateRefreshQueue()
   const sourceIds = Array.from({ length: 10 }, (_, index) => 's' + String(index))
   queue.enqueue(sourceIds)
   let inFlight = 0
   let maxInFlight = 0
   const attempted: string[] = []
-  await drainAggregateWaves(queue, 4, async (sourceId: string) => {
+  await queue.drain(4, async (sourceId: string) => {
     inFlight += 1
     maxInFlight = Math.max(maxInFlight, inFlight)
     try {
@@ -347,14 +499,14 @@ test('drainAggregateWaves: rejections never orphan workers — the cap holds and
   assert.deepEqual([...attempted].sort(), sourceIds.filter(id => id !== 's0' && id !== 's5').sort())
 })
 
-test('drainAggregateWaves: an isolated pull rejection never becomes an unhandledRejection (S5)', async () => {
+test('AggregateRefreshQueue: an isolated pull rejection never becomes an unhandledRejection (S5)', async () => {
   const unhandled: unknown[] = []
   const onUnhandled = (reason: unknown): void => { unhandled.push(reason) }
   process.on('unhandledRejection', onUnhandled)
   try {
     const queue = new AggregateRefreshQueue()
     queue.enqueue(['x', 'y'])
-    await drainAggregateWaves(queue, 4, async (sourceId: string) => {
+    await queue.drain(4, async (sourceId: string) => {
       if (sourceId === 'x') throw new Error('boom')
     })
     await new Promise(resolve => setTimeout(resolve, 20))
@@ -364,11 +516,11 @@ test('drainAggregateWaves: an isolated pull rejection never becomes an unhandled
   }
 })
 
-test('drainAggregateWaves: a throwing onPullFailure sink cannot reject the drain (cap/queue discipline survives a broken diagnostic)', async () => {
+test('AggregateRefreshQueue: a throwing onPullFailure sink cannot reject the drain (cap/queue discipline survives a broken diagnostic)', async () => {
   const queue = new AggregateRefreshQueue()
   queue.enqueue(['a', 'b', 'c', 'd', 'e'])
   const attempted: string[] = []
-  await drainAggregateWaves(queue, 2, async (sourceId: string) => {
+  await queue.drain(2, async (sourceId: string) => {
     attempted.push(sourceId)
     if (sourceId === 'a') throw new Error('boom')
   }, () => { throw new Error('sink boom') })
@@ -377,11 +529,13 @@ test('drainAggregateWaves: a throwing onPullFailure sink cannot reject the drain
   assert.equal(queue.size, 0)
 })
 
-test('sources that become not-ready before the successor wave are removed', () => {
+test('a disconnected source is removed before the first slot opens', async () => {
   const queue = new AggregateRefreshQueue()
   queue.enqueue(['ssh-ready', 'ssh-dropped'])
   queue.delete(['ssh-dropped'])
-  assert.deepEqual(queue.take(), ['ssh-ready'])
+  const starts: string[] = []
+  await queue.drain(4, async id => { starts.push(id) })
+  assert.deepEqual(starts, ['ssh-ready'])
 })
 
 test('isSnapshotStale: never-pushed sources are stale (unmounted / dead push)', () => {

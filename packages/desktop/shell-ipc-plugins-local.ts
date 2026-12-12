@@ -18,9 +18,9 @@ export function registerLocalPluginHandlers(ctx: ShellIpcCtx): void {
   // rows[].spec）跨界前变成 MATERIALIZED_VALUE_MASK，本机绝对路径绝不进入 renderer。
   deps.ipc.handle(IPC_CHANNELS.LOCAL_PLUGIN_LIST, () => {
     try {
-      return { ok: true, manifest: redactLocalPluginManifest(localPluginList(localDshHome, localProtectionFacts())) };
+      return { ok: true, manifest: redactLocalPluginManifest(localPluginList(localDshHome, localProtectionFacts())) }
     } catch (error) {
-      return { ok: false, error: describeUnknownError(error) };
+      return { ok: false, error: describeUnknownError(error) }
     }
-  });
+  })
 }

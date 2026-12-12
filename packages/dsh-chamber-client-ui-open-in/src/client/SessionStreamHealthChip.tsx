@@ -15,11 +15,7 @@
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import type { Translate } from '../shared/coordinator.ts'
-import {
-  sessionStreamNoticeKey,
-  type SessionOpenState,
-  type SessionStreamHealthPlan,
-} from './session-stream-health.ts'
+import { sessionStreamNoticeKey, type SessionOpenState, type SessionStreamHealthPlan } from './session-stream-health.ts'
 import { isConversationSurfacePresented } from './session-stream-health-probe.ts'
 import {
   sameSessionStreamHealthPlan,
@@ -70,7 +66,9 @@ export function SessionStreamHealthChip(props: SessionStreamHealthProps): ReactE
       setTick(value => value + 1)
     }
     document.addEventListener('visibilitychange', onVisibility)
-    return () => { document.removeEventListener('visibilitychange', onVisibility) }
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [])
 
   // One ladder step per render-relevant change. The seat owns the state and the
@@ -84,11 +82,12 @@ export function SessionStreamHealthChip(props: SessionStreamHealthProps): ReactE
   // Age the ladder only while an arm is holding and the page is visible: an idle
   // session, an open stream, or a hidden page carries no timer. A visible NOTICE
   // also ticks — its threshold (or its clear condition) must be re-evaluated.
+  const holdsTick = sessionStreamHealthChipHoldsTick(plan, openState, visible)
   useEffect(() => {
-    if (!sessionStreamHealthChipHoldsTick(plan, openState, visible)) return
+    if (!holdsTick) return
     const timer = window.setInterval(() => setTick(value => value + 1), TICK_MS)
     return () => window.clearInterval(timer)
-  }, [plan.state.phase, plan.notice, openState, visible])
+  }, [holdsTick])
 
   // The visible surface is the pure projection (behaviour-tested without a DOM):
   // a null label means nothing renders. While the ladder holds an 'error' state it
@@ -101,7 +100,9 @@ export function SessionStreamHealthChip(props: SessionStreamHealthProps): ReactE
     <div className={styles.chip} data-chamber-stream-health={face.marker}>
       {/* The live region is the LABEL only: an interactive control must not be
           announced as part of every update (and the manual lever is retired). */}
-      <span role="status" aria-live="polite">{label}</span>
+      <span role="status" aria-live="polite">
+        {label}
+      </span>
     </div>
   )
 }

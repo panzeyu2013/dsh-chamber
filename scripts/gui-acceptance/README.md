@@ -227,7 +227,7 @@ sidecar 生命周期可终止（attach 不启动、也不终止运行中的壳�
 - **只用仓库已有的 DOM 契约**，不新增测试钩子、不靠文案匹配：
   `[data-instance]`（每实例壳）、`[data-chamber-section]` / `[data-chamber-row]`（多来源侧栏）、
   `[data-chamber-hovercard]` / `[data-chamber-hovercard-anchor]`（行悬停卡片与其锚点，`RowHoverCard.tsx`）、
-  `[data-slot]` / `[data-slot-error]`（设置面渲染位）、`dialog nav [class*="navList"] > button`（设置导航项）、
+  `[data-slot]` / `[data-slot-error]`（设置面渲染位）、`dialog nav [data-chamber-settings-nav] > button`（设置导航项）、
   以及 v2 内嵌面的全部锚点：`[data-sidebar-right-session]` / `[data-sidebar-right-open]` / `[data-sidebar-right-expand]`
   （右栏 surface 与其展开钮）、`[data-sidebar-right-guide-entry="<kind>"]`（guide 入口，按 kind 不按文案）、
   `[data-sidebar-right-tab]` / `iframe[data-sidebar-browser-frame="iframe"]`（上游 BrowserBody 座位体与唯一 iframe）、

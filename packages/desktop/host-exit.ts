@@ -32,17 +32,25 @@ export interface HostExitDeps {
 
 export function createHostExit(deps: HostExitDeps) {
   const {
-    runtimeState, transportManager, disposeRuntimeInstaller, sessionRefresh, authRecovery,
-    authRecoveryContext, gatewaySessions, registrations, plane, logTag,
+    runtimeState,
+    transportManager,
+    disposeRuntimeInstaller,
+    sessionRefresh,
+    authRecovery,
+    authRecoveryContext,
+    gatewaySessions,
+    registrations,
+    plane,
+    logTag,
   } = deps
   const dispose = async (): Promise<void> => {
     deps.markQuitting()
     deps.disposeRuntimeHost()
     try {
       await Promise.allSettled([
-        transportManager?.disposeAsync().catch((err) => console.error(`${logTag} 传输层关闭失败：`, err)),
-        disposeRuntimeInstaller().catch((err) => console.error(`${logTag} 运行时安装器关闭失败：`, err)),
-        runtimeState.operation?.catch((err) => console.error(`${logTag} 运行时事务关闭失败：`, err)),
+        transportManager?.disposeAsync().catch(err => console.error(`${logTag} 传输层关闭失败：`, err)),
+        disposeRuntimeInstaller().catch(err => console.error(`${logTag} 运行时安装器关闭失败：`, err)),
+        runtimeState.operation?.catch(err => console.error(`${logTag} 运行时事务关闭失败：`, err)),
       ])
     } finally {
       // 计时器先停：refresh 触发绝不可竞态已 dispose 的 manager。
@@ -62,9 +70,8 @@ export function createHostExit(deps: HostExitDeps) {
     updateDownloadReady: boolean
   } => {
     const livePlane = plane()
-    const localRunning = livePlane !== null
-      && LOCAL_RUNNING_STATES.has(livePlane.connectionState)
-      && livePlane.localProcessAlive
+    const localRunning =
+      livePlane !== null && LOCAL_RUNNING_STATES.has(livePlane.connectionState) && livePlane.localProcessAlive
     return {
       windowCloseBehavior: deps.settings.current().windowCloseBehavior,
       quitConfirmation: deps.settings.current().quitConfirmation,
@@ -72,7 +79,6 @@ export function createHostExit(deps: HostExitDeps) {
       updateDownloadReady: deps.updateQuitExempt(),
     }
   }
-
 
   return { dispose, quitFacts }
 }

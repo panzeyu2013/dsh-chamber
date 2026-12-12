@@ -17,7 +17,9 @@ export class RecoveryAdmission {
   private readonly queued = new Map<string, RecoveryJob>()
   preferred: string | null = null
 
-  constructor(limit: number) { this.limit = limit }
+  constructor(limit: number) {
+    this.limit = limit
+  }
 
   prefer(id: string | null): void {
     this.preferred = id
@@ -43,7 +45,9 @@ export class RecoveryAdmission {
     }
   }
 
-  private key(id: string, operation: string): string { return id + '\0' + operation }
+  private key(id: string, operation: string): string {
+    return id + '\0' + operation
+  }
 
   run(id: string, run: () => Promise<void>, urgent = false, operation = 'default'): Promise<void> {
     const key = this.key(id, operation)
@@ -56,16 +60,25 @@ export class RecoveryAdmission {
     }
     let resolveJob!: () => void
     let rejectJob!: (error: unknown) => void
-    const promise = new Promise<void>((resolve, reject) => { resolveJob = resolve; rejectJob = reject })
+    const promise = new Promise<void>((resolve, reject) => {
+      resolveJob = resolve
+      rejectJob = reject
+    })
     this.queued.set(key, { id, run, urgent, queuedAt: Date.now(), promise, resolve: resolveJob, reject: rejectJob })
     this.drain()
     return promise
   }
 
   private async execute(id: string, job: RecoveryJob): Promise<void> {
-    try { await job.run(); job.resolve() }
-    catch (error) { job.reject(error) }
-    finally { this.active.delete(id); this.drain() }
+    try {
+      await job.run()
+      job.resolve()
+    } catch (error) {
+      job.reject(error)
+    } finally {
+      this.active.delete(id)
+      this.drain()
+    }
   }
 
   private drain(): void {
@@ -82,8 +95,12 @@ export class RecoveryAdmission {
       // A manual job already occupies the reserved foreground slot. The remaining
       // slots can then serve aged background work ahead of subsequent manual jobs.
       const manualInFlight = [...this.active.values()].some(active => active.urgent)
-      const reserve = this.preferred !== null && !this.active.has(this.preferred)
-        && id !== this.preferred && !job.urgent && !manualInFlight
+      const reserve =
+        this.preferred !== null &&
+        !this.active.has(this.preferred) &&
+        id !== this.preferred &&
+        !job.urgent &&
+        !manualInFlight
       if (reserve && this.active.size >= this.limit - 1) continue
       this.queued.delete(key)
       this.active.set(id, job)

@@ -11,8 +11,10 @@ export function parseReleaseVersion(version) {
       throw new Error(`numeric prerelease identifier has a leading zero: ${identifier}`)
     }
   }
-  if (prerelease.length !== 0
-    && (prerelease.length !== 2 || prerelease[0] !== 'beta' || !/^(0|[1-9][0-9]*)$/.test(prerelease[1]))) {
+  if (
+    prerelease.length !== 0 &&
+    (prerelease.length !== 2 || prerelease[0] !== 'beta' || !/^(0|[1-9][0-9]*)$/.test(prerelease[1]))
+  ) {
     throw new Error(`unsupported release prerelease: ${version} (only X.Y.Z-beta.N is publishable)`)
   }
   return {

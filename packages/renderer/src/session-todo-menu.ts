@@ -2,7 +2,11 @@ import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-cha
 import { orderServersForDisplay } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { publishedTodoList, type TodoAttentionKind } from '@dsh-chamber/dsh-chamber-client-core/todo-attention'
-import { getTodoPrefs, subscribeTodoPrefs, type SidebarTodoPrefs } from '@dsh-chamber/dsh-chamber-client-core/todo-prefs'
+import {
+  getTodoPrefs,
+  subscribeTodoPrefs,
+  type SidebarTodoPrefs,
+} from '@dsh-chamber/dsh-chamber-client-core/todo-prefs'
 import { getViewPrefs, subscribeViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { deliveryMatchesCurrentSource, type SourceOwnershipRegistry } from './deep-link-activation.ts'
 import { currentPageForeground, subscribePageForeground } from './page-attention.ts'
@@ -59,10 +63,14 @@ export function hasSessionTodoMenuTarget(
   servers: readonly ChamberServerAggregate[],
   target: SessionTodoMenuTarget,
 ): boolean {
-  const source = servers.find(server => server.id === target.sourceId && server.sourceFingerprint === target.sourceFingerprint)
-  return source?.workspaces.some(workspace => workspace.sessions.some(session =>
-    session.id === target.sessionId && session.archived !== true,
-  )) === true
+  const source = servers.find(
+    server => server.id === target.sourceId && server.sourceFingerprint === target.sourceFingerprint,
+  )
+  return (
+    source?.workspaces.some(workspace =>
+      workspace.sessions.some(session => session.id === target.sessionId && session.archived !== true),
+    ) === true
+  )
 }
 
 /** One subscription set for the page, including when the AppKit window is hidden. */
@@ -83,8 +91,11 @@ export function attachSessionTodoMenu(
       scheduled = false
       if (disposed) return
       const servers = orderServersForDisplay(chamberBridge.getServers(), serverOrder)
-      const snapshot = projectSessionTodoMenu(servers, getTodoPrefs(),
-        currentPageForeground() ? getPaintedSource() : undefined)
+      const snapshot = projectSessionTodoMenu(
+        servers,
+        getTodoPrefs(),
+        currentPageForeground() ? getPaintedSource() : undefined,
+      )
       const signature = JSON.stringify(snapshot)
       if (signature === publication?.signature) return
       const attempt = { signature }
@@ -92,17 +103,27 @@ export function attachSessionTodoMenu(
       const discard = (): void => {
         if (publication === attempt) publication = undefined
       }
-      void bridge.publish(snapshot).then(ok => { if (!ok) discard() }, discard)
+      void bridge.publish(snapshot).then(ok => {
+        if (!ok) discard()
+      }, discard)
     })
   }
   const unsubscribes = [
     bridge.onOpen(target => {
       const owners = getOwners()
-      if (!target || owners === null || !deliveryMatchesCurrentSource(owners, target.sourceId, target.sourceFingerprint)) return
-      if (hasSessionTodoMenuTarget(chamberBridge.getServers(), target)) chamberBridge.requestOpenSession(target.sourceId, target.sessionId)
+      if (
+        !target ||
+        owners === null ||
+        !deliveryMatchesCurrentSource(owners, target.sourceId, target.sourceFingerprint)
+      )
+        return
+      if (hasSessionTodoMenuTarget(chamberBridge.getServers(), target))
+        chamberBridge.requestOpenSession(target.sourceId, target.sessionId)
     }),
-    chamberBridge.subscribe(publish), subscribeTodoPrefs(publish),
-    subscribePaintedSource(publish), subscribePageForeground(publish),
+    chamberBridge.subscribe(publish),
+    subscribeTodoPrefs(publish),
+    subscribePaintedSource(publish),
+    subscribePageForeground(publish),
     subscribeViewPrefs(() => {
       const next = getViewPrefs().serverOrder
       if (next === serverOrder) return

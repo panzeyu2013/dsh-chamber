@@ -89,7 +89,7 @@ test('the section applies the partition to every mode: workspace, tree and flat 
   assert.ok(ORDER.includes('const pinnedIds = hostPins === undefined ? undefined : new Set(hostPins)'))
   assert.ok(ORDER.includes('const sessionsOf = (workspace: ChamberServerWorkspace)'),
     'the raw mode order stays its own function; the partition is layered on top')
-  assert.ok(ORDER.includes("const ordered = partition(stored === undefined ? wire : orderUngroupedSessions(wire, stored), id + '/' + workspace.id)"),
+  assert.ok(/const ordered = partition\(\s*stored === undefined \? wire : orderUngroupedSessions\(wire, stored\),\s+id \+ '\/' \+ workspace\.id,?\s*\)/u.test(ORDER),
     'workspace and tree modes consume the partitioned order through sessionsOf')
   assert.ok(ORDER.includes('partition(flatOrder === undefined ? flatMembers : orderUngroupedSessions(flatMembers, flatOrder), flatKey)'),
     'the flat account is partitioned under its own key')

@@ -18,14 +18,18 @@ import type { ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-cor
 import { canonicalPathKey } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { checkoutOrderKey, orderCheckoutRows } from '@dsh-chamber/dsh-chamber-client-core/checkout-placement'
 import {
-  getSourceRepoLayouts, getWorkspaceGitFlag,
-  type RepoGitLayout, type UnregisteredWorktreeInfo, type WorkspaceGitFlag,
+  getSourceRepoLayouts,
+  getWorkspaceGitFlag,
+  type RepoGitLayout,
+  type UnregisteredWorktreeInfo,
+  type WorkspaceGitFlag,
 } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 
 /** Minimal structural row shape the helpers accept (tests pass literals). */
-type CheckoutRowShape = Pick<ChamberServerWorkspace, 'id' | 'kind'> & Partial<Pick<
-  ChamberServerWorkspace, 'path' | 'repoKey' | 'familyMainId' | 'synthetic' | 'ungrouped' | 'allSessionIds'
->>
+type CheckoutRowShape = Pick<ChamberServerWorkspace, 'id' | 'kind'> &
+  Partial<
+    Pick<ChamberServerWorkspace, 'path' | 'repoKey' | 'familyMainId' | 'synthetic' | 'ungrouped' | 'allSessionIds'>
+  >
 
 /** True for a row the App derive synthesized from a repo layout (never a host workspace). */
 export function isCheckoutRow(workspace: Pick<ChamberServerWorkspace, 'kind'>): boolean {
@@ -81,7 +85,10 @@ export function workspaceFlagOf(sourceId: string, workspace: CheckoutRowShape): 
 }
 
 /** One repository's unregistered worktrees for a source ([] when git facts are not published yet). */
-export function checkoutLayoutEntries(sourceId: string, layouts?: readonly RepoGitLayout[]): readonly UnregisteredWorktreeInfo[] {
+export function checkoutLayoutEntries(
+  sourceId: string,
+  layouts?: readonly RepoGitLayout[],
+): readonly UnregisteredWorktreeInfo[] {
   return (layouts ?? getSourceRepoLayouts(sourceId)).flatMap(layout => layout.unregistered)
 }
 

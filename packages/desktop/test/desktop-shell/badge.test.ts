@@ -131,7 +131,7 @@ test('quit clear: guarded by an existing intent, resets the holder, and is wired
   assert.notEqual(clear, shellCoreSource, 'clearBadgeIntentForQuit must stay exported from shell-core');
   assert.match(clear, /if \(badgeTarget !== null\)/, '曾有意图才触碰——无意图时不得写原生面（避免无谓日志）');
   assert.match(clear, /badgeTarget = null/, '清除后必须复位意图（第二次退出/重放不得再触碰）');
-  assert.match(clear, /applyNativeClear\(\); \} catch/, '退出路径 best-effort：清失败不得阻断退出');
+  assert.match(clear, /applyNativeClear\(\);?\s+\} catch/, '退出路径 best-effort：清失败不得阻断退出');
   assert.match(mainSource(), /clearBadgeIntentForQuit\(/, 'main.ts 的 will-quit 必须调用它（退出在途不留 Dock 残留）');
 });
 

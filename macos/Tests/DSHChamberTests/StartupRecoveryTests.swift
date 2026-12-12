@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DSHChamber
 
 final class StartupRecoveryTests: XCTestCase {
@@ -26,12 +27,15 @@ final class StartupRecoveryTests: XCTestCase {
     }
 
     func testRelaunchBundleGateNeedsAppBundleAndIdentifier() {
-        XCTAssertNil(AppDelegate.recoveryRelaunchBundleURL(
-            bundleURL: URL(fileURLWithPath: "/tmp/dsh"), bundleIdentifier: "com.dshchamber.app"))
-        XCTAssertNil(AppDelegate.recoveryRelaunchBundleURL(
-            bundleURL: URL(fileURLWithPath: "/Applications/dsh.app"), bundleIdentifier: nil))
-        XCTAssertNotNil(AppDelegate.recoveryRelaunchBundleURL(
-            bundleURL: URL(fileURLWithPath: "/Applications/dsh.app"), bundleIdentifier: "com.dshchamber.app"))
+        XCTAssertNil(
+            AppDelegate.recoveryRelaunchBundleURL(
+                bundleURL: URL(fileURLWithPath: "/tmp/dsh"), bundleIdentifier: "com.dshchamber.app"))
+        XCTAssertNil(
+            AppDelegate.recoveryRelaunchBundleURL(
+                bundleURL: URL(fileURLWithPath: "/Applications/dsh.app"), bundleIdentifier: nil))
+        XCTAssertNotNil(
+            AppDelegate.recoveryRelaunchBundleURL(
+                bundleURL: URL(fileURLWithPath: "/Applications/dsh.app"), bundleIdentifier: "com.dshchamber.app"))
     }
 
     func testRecoveryCleanupSummarySeparatesNeverLockedFromReleased() {
@@ -69,7 +73,11 @@ final class StartupRecoveryTests: XCTestCase {
     }
 
     func testSpawnFailureStopsSupervisorAndReleasesLockBeforeFatal() {
-        final class Probe: @unchecked Sendable { var stopped = 0; var presented = 0; var ordered: [String] = [] }
+        final class Probe: @unchecked Sendable {
+            var stopped = 0
+            var presented = 0
+            var ordered: [String] = []
+        }
         final class ProbeSidecar: SupervisedSidecar {
             var isRunning = false
             var onTerminated: ((Int32) -> Void)?
@@ -79,12 +87,19 @@ final class StartupRecoveryTests: XCTestCase {
         let probe = Probe()
         let supervisor = SidecarSupervisor(
             directoryLock: SidecarDirectoryLock(
-                userDataDir: testTemporaryDirectory.appendingPathComponent("dsh-recovery-probe-\(UUID().uuidString)").path),
+                userDataDir: testTemporaryDirectory.appendingPathComponent("dsh-recovery-probe-\(UUID().uuidString)")
+                    .path),
             dependencies: .init(makeSidecar: { ProbeSidecar() }, log: { _ in }))
         AppDelegate.recoverFailedStartup(
             supervisor: supervisor,
-            stop: { _ in probe.stopped += 1; probe.ordered.append("stop") },
-            presentFatal: { probe.presented += 1; probe.ordered.append("fatal") })
+            stop: { _ in
+                probe.stopped += 1
+                probe.ordered.append("stop")
+            },
+            presentFatal: {
+                probe.presented += 1
+                probe.ordered.append("fatal")
+            })
         XCTAssertEqual(probe.stopped, 1)
         XCTAssertEqual(probe.presented, 1)
         XCTAssertEqual(probe.ordered, ["stop", "fatal"], "必须先停 supervisor（放 flock）再进 fatal 分流")

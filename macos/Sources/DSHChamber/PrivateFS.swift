@@ -106,9 +106,12 @@ public enum PrivateFS {
     ///   O_NOFOLLOW 由本函数补，`creationMode` 只在 O_CREAT 时生效；
     /// - 带 O_CREAT：叶缺失 = 正常（创建）；不带：缺失 = `.missing`；
     /// - 成功返回 fd 与 fstat 快照，**fd 归调用方关闭**。
-    public static func openLeaf(path: String, flags: Int32,
-                                creationMode: mode_t = 0o600)
-        -> Result<(fd: Int32, leaf: Leaf), LeafError> {
+    public static func openLeaf(
+        path: String, flags: Int32,
+        creationMode: mode_t = 0o600
+    )
+        -> Result<(fd: Int32, leaf: Leaf), LeafError>
+    {
         let creates = (flags & O_CREAT) != 0
         var before = stat()
         var snapshot: stat?
@@ -145,13 +148,19 @@ public enum PrivateFS {
             return .failure(.multipleHardLinks)
         }
         if let before = snapshot,
-           before.st_dev != opened.st_dev || before.st_ino != opened.st_ino {
+            before.st_dev != opened.st_dev || before.st_ino != opened.st_ino
+        {
             close(descriptor)
             return .failure(.replacedBetweenStatAndOpen)
         }
-        return .success((descriptor, Leaf(device: opened.st_dev, inode: opened.st_ino,
-                                          size: opened.st_size, owner: opened.st_uid,
-                                          mode: opened.st_mode, linkCount: opened.st_nlink)))
+        return .success(
+            (
+                descriptor,
+                Leaf(
+                    device: opened.st_dev, inode: opened.st_ino,
+                    size: opened.st_size, owner: opened.st_uid,
+                    mode: opened.st_mode, linkCount: opened.st_nlink)
+            ))
     }
 
     /// 只读路径：openLeaf(O_RDONLY | O_NONBLOCK) + 尺寸上限 + 精确长度读取。
@@ -160,7 +169,7 @@ public enum PrivateFS {
         switch openLeaf(path: path, flags: O_RDONLY | O_NONBLOCK) {
         case .failure(let error):
             return .failure(error)
-        case .success(let (descriptor, leaf)):
+        case .success((let descriptor, let leaf)):
             defer { close(descriptor) }
             guard leaf.size <= off_t(limit) else {
                 return .failure(.tooLarge(bytes: Int64(leaf.size), limit: limit))

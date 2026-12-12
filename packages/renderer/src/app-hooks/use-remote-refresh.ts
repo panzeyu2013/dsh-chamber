@@ -28,8 +28,15 @@ export interface RemoteRefreshInputs {
 
 export function useRemoteRefresh(inputs: RemoteRefreshInputs) {
   const {
-    setConnections, setHealth, setHealthError, setHealthErrorAt,
-    remotesStore, sourceLifecyclesRef, liveServerIdsRef, rosterGate, remoteRosterRefreshSeqRef,
+    setConnections,
+    setHealth,
+    setHealthError,
+    setHealthErrorAt,
+    remotesStore,
+    sourceLifecyclesRef,
+    liveServerIdsRef,
+    rosterGate,
+    remoteRosterRefreshSeqRef,
   } = inputs
 
   const refreshConnections = useCallback(async () => {
@@ -38,54 +45,63 @@ export function useRemoteRefresh(inputs: RemoteRefreshInputs) {
     } catch {
       // 控制面不可达由页面通道的 health 推送与一次性 /health 回读呈现；连接行保持现状
     }
-  }, [])
+  }, [setConnections])
 
   const refreshHealth = useCallback(async () => {
     try {
       setHealth(await api.host.health())
       setHealthError(null)
       setHealthErrorAt(null)
-    } catch (err) { if (err instanceof Error && err.name === 'ControlPlaneBusyError') return
+    } catch (err) {
+      if (err instanceof Error && err.name === 'ControlPlaneBusyError') return
       setHealthError(errorMessage(err))
       setHealthErrorAt(prev => prev ?? Date.now())
     }
-  }, [])
+  }, [setHealth, setHealthError, setHealthErrorAt])
 
-  const refreshRemoteStatus = useCallback(async (id: string, expectedSourceId?: string, read?: () => Promise<SshStatusProjection | null | void>): Promise<'current' | 'roster-changed' | void> => {
-    const ssh = window.dshChamber?.desktopSsh
-    if (ssh === undefined) return
-    const sourceId = expectedSourceId ?? sourceIdForRawInstance(id, remotesStore.getSnapshot().instances)
-    if (sourceId === null) return
-    const sourceOwner = sourceLifecyclesRef.current!.capture(sourceId)
-    if (sourceOwner === null) return
-    const before = remotesStore.getSnapshot().status[id]
-    try {
-      const projection = await (read ? read() : ssh.status(id))
-      if (!sourceLifecyclesRef.current!.owns(sourceOwner)) return
-      // status(id) returns null only when the sidecar no longer has this
-      // registry row. A hint callback may also return null for its own reasons.
-      if (projection === null && read === undefined) return 'roster-changed'
-      if (!projection) return
-      const currentRow = remotesStore.getSnapshot().instances.find(row => row.id === id)
-      if (projection.order && currentRow?.statusOwner !== projection.order.owner) return 'roster-changed'
-      if (!projection.order && before !== remotesStore.getSnapshot().status[id]) return
-      // Write-time rows decide (design 06 §4.8): a projection from a replaced transport
-      // mechanism must never overwrite the installed row; the owner proof captured before
-      // the await still gates the write.
-      const accepted = remotesStore.receiveStatus({
-        id,
-        projection,
-        expectedSourceId,
-        live: liveServerIdsRef.current,
-        ownerHeld: sourceLifecyclesRef.current!.owns(sourceOwner),
-      })
-      if (accepted) return 'current'
-      const latest = remotesStore.getSnapshot().status[id]?.order
-      if (latest && projection.order?.owner === latest.owner && latest.revision >= projection.order.revision) return 'current'
-    } catch {
-      // A failed read leaves the last accepted projection in place.
-    }
-  }, [])
+  const refreshRemoteStatus = useCallback(
+    async (
+      id: string,
+      expectedSourceId?: string,
+      read?: () => Promise<SshStatusProjection | null | void>,
+    ): Promise<'current' | 'roster-changed' | void> => {
+      const ssh = window.dshChamber?.desktopSsh
+      if (ssh === undefined) return
+      const sourceId = expectedSourceId ?? sourceIdForRawInstance(id, remotesStore.getSnapshot().instances)
+      if (sourceId === null) return
+      const sourceOwner = sourceLifecyclesRef.current!.capture(sourceId)
+      if (sourceOwner === null) return
+      const before = remotesStore.getSnapshot().status[id]
+      try {
+        const projection = await (read ? read() : ssh.status(id))
+        if (!sourceLifecyclesRef.current!.owns(sourceOwner)) return
+        // status(id) returns null only when the sidecar no longer has this
+        // registry row. A hint callback may also return null for its own reasons.
+        if (projection === null && read === undefined) return 'roster-changed'
+        if (!projection) return
+        const currentRow = remotesStore.getSnapshot().instances.find(row => row.id === id)
+        if (projection.order && currentRow?.statusOwner !== projection.order.owner) return 'roster-changed'
+        if (!projection.order && before !== remotesStore.getSnapshot().status[id]) return
+        // Write-time rows decide (design 06 §4.8): a projection from a replaced transport
+        // mechanism must never overwrite the installed row; the owner proof captured before
+        // the await still gates the write.
+        const accepted = remotesStore.receiveStatus({
+          id,
+          projection,
+          expectedSourceId,
+          live: liveServerIdsRef.current,
+          ownerHeld: sourceLifecyclesRef.current!.owns(sourceOwner),
+        })
+        if (accepted) return 'current'
+        const latest = remotesStore.getSnapshot().status[id]?.order
+        if (latest && projection.order?.owner === latest.owner && latest.revision >= projection.order.revision)
+          return 'current'
+      } catch {
+        // A failed read leaves the last accepted projection in place.
+      }
+    },
+    [liveServerIdsRef, remotesStore, sourceLifecyclesRef],
+  )
 
   /** Invalidate the roster synchronously before an instances-changed refresh:
    * the gate opens a NEW generation, so an event-side push can never observe
@@ -93,6 +109,6 @@ export function useRemoteRefresh(inputs: RemoteRefreshInputs) {
   const invalidateRemoteRoster = useCallback(() => {
     remoteRosterRefreshSeqRef.current += 1
     rosterGate.invalidate()
-  }, [rosterGate])
+  }, [rosterGate, remoteRosterRefreshSeqRef])
   return { refreshConnections, refreshHealth, refreshRemoteStatus, invalidateRemoteRoster }
 }

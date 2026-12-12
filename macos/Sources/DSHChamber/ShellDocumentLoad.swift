@@ -55,7 +55,8 @@ struct ShellDocumentLoad {
 
     mutating func finish(_ navigation: AnyObject?, trusted: Bool) -> Bool {
         guard case .loading(let current) = installed,
-              current == navigation.map(ObjectIdentifier.init) else { return false }
+            current == navigation.map(ObjectIdentifier.init)
+        else { return false }
         installed = trusted ? .ready : .empty
         return true
     }

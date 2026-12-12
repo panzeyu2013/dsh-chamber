@@ -80,7 +80,16 @@ const UPSTREAM_THEME_STYLES = join(UPSTREAM, 'packages/client/ui-theme/src/style
  *  rebuild gate already pins that equality, so scanning them would only
  *  duplicate findings). */
 const SKIP_DIRS = new Set([
-  'node_modules', 'lib', 'dist', '.git', '.cache', 'release', 'vendor', 'coverage', '.vite', '.turbo',
+  'node_modules',
+  'lib',
+  'dist',
+  '.git',
+  '.cache',
+  'release',
+  'vendor',
+  'coverage',
+  '.vite',
+  '.turbo',
 ])
 
 /** File kinds that can carry CSS: stylesheets, CSS-in-TS template strings,
@@ -142,8 +151,11 @@ function fail(message) {
 function ignoredDirs() {
   const roots = new Set()
   try {
-    const out = execFileSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
-      { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    const out = execFileSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    })
     for (const entry of out.split('\0')) {
       if (entry !== '') roots.add(join(ROOT, entry))
     }
@@ -244,7 +256,8 @@ function collectUpstreamReference() {
 const RULE = /(?:^|(?<=[{}]))([^{}]*)\{([^{}]*)\}/g
 
 /** `border[-side]: <width>px solid var(--dsw-alias-…)`. */
-const SOLID_BORDER = /border(?:-(?:top|right|bottom|left))?\s*:\s*([0-9.]+)px\s+solid\s+var\(\s*(--dsw-alias-[a-z0-9-]+)/g
+const SOLID_BORDER =
+  /border(?:-(?:top|right|bottom|left))?\s*:\s*([0-9.]+)px\s+solid\s+var\(\s*(--dsw-alias-[a-z0-9-]+)/g
 
 /** A separator drawn as a filled box: a border-token background on a 1px-tall
  *  or 1px-wide element (upstream's `wideFilledDividers`). Only an exact `1px`
@@ -263,8 +276,9 @@ const BORDER_RADIUS = /border-radius\s*:\s*([^;]+)/g
  * @returns {boolean} true when some component is full-round.
  */
 function isFullRound(value) {
-  return value.split(/\s+/).some((part) =>
-    part === '50%' || part === '100%' || (part.endsWith('px') && Number.parseFloat(part) >= 99))
+  return value
+    .split(/\s+/)
+    .some(part => part === '50%' || part === '100%' || (part.endsWith('px') && Number.parseFloat(part) >= 99))
 }
 
 /** `var(--token, fallback…)` — the fallback's leading token decides whether it is a literal colour. */
@@ -286,7 +300,8 @@ const CSS_DECLARATION = /(?:^|[{;])[\s\n]*(--[a-z0-9-]+)\s*:/g
 const ELEVATION_SHADOW = /box-shadow\s*:[^;]*--dsw-(?:shadow-lv|elevation)/
 
 /** A neutral-token border wider than zero, the other half of the S5 pairing. */
-const NEUTRAL_BORDER_DECL = /border(?:-(?:top|right|bottom|left))?\s*:\s*(?!0(?:px)?\s*(?:;|$))[^;]*var\(\s*--dsw-alias-border-/
+const NEUTRAL_BORDER_DECL =
+  /border(?:-(?:top|right|bottom|left))?\s*:\s*(?!0(?:px)?\s*(?:;|$))[^;]*var\(\s*--dsw-alias-border-/
 
 /**
  * The CSS contexts inside a file. A stylesheet is all context; in `.ts`/`.tsx`
@@ -308,10 +323,18 @@ function cssContexts(file, text) {
 
 // ---------------------------------------------------------------------------
 
-const { sheetTokens, allTokens, hashes: upstreamHashes, consumed: upstreamConsumed, fileCount } = collectUpstreamReference()
+const {
+  sheetTokens,
+  allTokens,
+  hashes: upstreamHashes,
+  consumed: upstreamConsumed,
+  fileCount,
+} = collectUpstreamReference()
 
 if (allTokens.size === 0) {
-  fail(`上游 token 集为空——vendor 树未 bootstrap（缺 ${repoRel(UPSTREAM_THEME_STYLES)}）；先跑 scripts/dev/bootstrap/ensure-harness-vendor.mjs`)
+  fail(
+    `上游 token 集为空——vendor 树未 bootstrap（缺 ${repoRel(UPSTREAM_THEME_STYLES)}）；先跑 scripts/dev/bootstrap/ensure-harness-vendor.mjs`,
+  )
 } else if (args.has('--list')) {
   for (const token of [...allTokens].sort()) console.log(token)
   process.exit(0)
@@ -327,9 +350,8 @@ function collectChamberFiles() {
   return files
 }
 
-const chamberFiles = collectChamberFiles()
-  .filter((file) => statSync(file).isFile())
-const scannedFiles = chamberFiles.filter((file) => !TEST_FILE.test(repoRel(file)))
+const chamberFiles = collectChamberFiles().filter(file => statSync(file).isFile())
+const scannedFiles = chamberFiles.filter(file => !TEST_FILE.test(repoRel(file)))
 
 /** Names chamber actually uses as custom properties. A CLI flag such as
  *  `--dsh-path` is never referenced through `var()`, so this is what
@@ -428,7 +450,7 @@ for (const file of scannedFiles) {
 
     // S7 — a full-round radius must pair `corner-shape: round`, or the global
     // superellipse smoothing deforms the circle / squares off the capsule.
-    const radii = [...body.matchAll(BORDER_RADIUS)].map((match) => match[1].trim())
+    const radii = [...body.matchAll(BORDER_RADIUS)].map(match => match[1].trim())
     if (radii.some(isFullRound) && !/corner-shape\s*:\s*round/.test(body)) {
       findings.s7.push(`${rel}  ${selector}  border-radius: ${radii.join(' | ')}`)
     }
@@ -481,13 +503,19 @@ for (const key of ['s1', 's2', 's3', 's4', 's5', 's6', 's7']) {
 }
 
 if (hardFails === 0) {
-  console.log(`✓ 样式 token 门 S1–S7：扫描 ${scannedFiles.length - skippedMirrors} 个 chamber 文件`
-    + `（跳过 ${skippedMirrors} 个上游逐字节镜像、${chamberFiles.length - scannedFiles.length} 个测试夹具）`)
-  console.log(`  参照：上游 ${allTokens.size} 个 token（token sheet 声明 ${sheetTokens.size} 个，`
-    + `被读取 ${upstreamConsumed.size} 个），取自 ${fileCount} 个 vendor 文件`)
+  console.log(
+    `✓ 样式 token 门 S1–S7：扫描 ${scannedFiles.length - skippedMirrors} 个 chamber 文件` +
+      `（跳过 ${skippedMirrors} 个上游逐字节镜像、${chamberFiles.length - scannedFiles.length} 个测试夹具）`,
+  )
+  console.log(
+    `  参照：上游 ${allTokens.size} 个 token（token sheet 声明 ${sheetTokens.size} 个，` +
+      `被读取 ${upstreamConsumed.size} 个），取自 ${fileCount} 个 vendor 文件`,
+  )
   console.log(`  声明 ${declaredInCss.size} 个自定义属性，全部有读取点`)
-  console.log('  S1 未声明引用 0 · S2 命名空间越界 0 · S3 发丝线合规 · S4 无字面量 fallback'
-    + ' · S5 无边框+阴影配对 · S6 无死声明 · S7 圆角配对合规')
+  console.log(
+    '  S1 未声明引用 0 · S2 命名空间越界 0 · S3 发丝线合规 · S4 无字面量 fallback' +
+      ' · S5 无边框+阴影配对 · S6 无死声明 · S7 圆角配对合规',
+  )
 }
 
 process.exitCode = hardFails === 0 ? 0 : 1

@@ -91,11 +91,7 @@ export interface HttpBudgetRequest {
   readonly label?: string
 }
 
-export type HttpBudgetUnscheduledReason =
-  | 'queue-deadline'
-  | 'queue-full'
-  | 'aborted'
-  | 'source-retired'
+export type HttpBudgetUnscheduledReason = 'queue-deadline' | 'queue-full' | 'aborted' | 'source-retired'
 
 export interface HttpBudgetSlot {
   readonly id: number
@@ -110,17 +106,17 @@ export interface HttpBudgetSlot {
 
 export type HttpBudgetAcquire =
   | {
-    readonly kind: 'granted'
-    readonly slot: HttpBudgetSlot
-    readonly queuedMs: number
-    /** 非 `undefined` 表示走了旁路放行（kill switch / 内部 fail-open）。 */
-    readonly bypass?: 'kill-switch' | 'fail-open'
-  }
+      readonly kind: 'granted'
+      readonly slot: HttpBudgetSlot
+      readonly queuedMs: number
+      /** 非 `undefined` 表示走了旁路放行（kill switch / 内部 fail-open）。 */
+      readonly bypass?: 'kill-switch' | 'fail-open'
+    }
   | {
-    readonly kind: 'unscheduled'
-    readonly reason: HttpBudgetUnscheduledReason
-    readonly queuedMs: number
-  }
+      readonly kind: 'unscheduled'
+      readonly reason: HttpBudgetUnscheduledReason
+      readonly queuedMs: number
+    }
 
 /** Thrown by a budgeted caller when the request was settled without dispatch.
  *  The evidence layer maps it to \`unscheduled\` (never a source fact) and
@@ -196,7 +192,10 @@ const counters = {
   leaseExpired: 0,
   bypass: 0,
   evicted: 0,
-  unscheduled: { 'queue-deadline': 0, 'queue-full': 0, aborted: 0, 'source-retired': 0 } as Record<HttpBudgetUnscheduledReason, number>,
+  unscheduled: { 'queue-deadline': 0, 'queue-full': 0, aborted: 0, 'source-retired': 0 } as Record<
+    HttpBudgetUnscheduledReason,
+    number
+  >,
 }
 
 /** Monotonic source for every queue-wait measurement. A seam exists only for
@@ -303,9 +302,18 @@ function recordRefusalEvidence(
   const at = now()
   if (at - (refusalEvidenceAt.get(key) ?? 0) < 1_000) return
   refusalEvidenceAt.set(key, at)
-  recordEvidence('http-budget', 'unscheduled', {
-    sourceId: request.sourceId, reason, queuedMs, ...extra, label: request.label ?? null,
-  }, false)
+  recordEvidence(
+    'http-budget',
+    'unscheduled',
+    {
+      sourceId: request.sourceId,
+      reason,
+      queuedMs,
+      ...extra,
+      label: request.label ?? null,
+    },
+    false,
+  )
 }
 
 function settleUnscheduled(entry: QueueEntry, reason: HttpBudgetUnscheduledReason): void {
@@ -343,10 +351,19 @@ function armWatchdog(): void {
         if (slot.released) continue
         if (at - slot.startedAt > slot.leaseMs) {
           counters.leaseExpired += 1
-          recordEvidence('http-budget', 'deadline', {
-            sourceId: slot.record.sourceId, kind: slot.record.kind, leaseMs: slot.leaseMs,
-            ageMs: at - slot.startedAt, label: slot.label ?? null, dispatched: true,
-          }, false)
+          recordEvidence(
+            'http-budget',
+            'deadline',
+            {
+              sourceId: slot.record.sourceId,
+              kind: slot.record.kind,
+              leaseMs: slot.leaseMs,
+              ageMs: at - slot.startedAt,
+              label: slot.label ?? null,
+              dispatched: true,
+            },
+            false,
+          )
           releaseSlot(id)
         }
       }
@@ -483,7 +500,9 @@ export function acquireHttpBudget(request: HttpBudgetRequest): Promise<HttpBudge
     timer: null,
     detachAbort: null,
   }
-  const promise = new Promise<HttpBudgetAcquire>(resolve => { entry.resolve = resolve })
+  const promise = new Promise<HttpBudgetAcquire>(resolve => {
+    entry.resolve = resolve
+  })
   try {
     // 已过期/已取消：不排队，按 unscheduled 立即结算（kill switch 也不假放行已取消请求）。
     if (request.queueDeadlineAt !== undefined && now() >= request.queueDeadlineAt) {
@@ -510,9 +529,12 @@ export function acquireHttpBudget(request: HttpBudgetRequest): Promise<HttpBudge
     // Queue-depth refusal is a LAST resort: if a slot is free right now, admit the
     // request (a deep queue of undeadlined producers must not reject a bounded
     // caller while capacity sits idle — review M1).
-    if (!local && request.queueDeadlineAt !== undefined
-      && (queue.length >= limits.queueMax || sourceBoundedQueuedCount(request.sourceId) >= limits.perSourceQueueMax)
-      && !canStart(request)) {
+    if (
+      !local &&
+      request.queueDeadlineAt !== undefined &&
+      (queue.length >= limits.queueMax || sourceBoundedQueuedCount(request.sourceId) >= limits.perSourceQueueMax) &&
+      !canStart(request)
+    ) {
       counters.unscheduled['queue-full'] += 1
       recordRefusalEvidence(request, 'queue-full', 0, {
         cap: queue.length >= limits.queueMax ? 'queue' : 'per-source',
@@ -523,7 +545,10 @@ export function acquireHttpBudget(request: HttpBudgetRequest): Promise<HttpBudge
     queue.push(entry)
     counters.enqueued += 1
     if (request.queueDeadlineAt !== undefined) {
-      entry.timer = setTimeout(() => settleUnscheduled(entry, 'queue-deadline'), Math.max(0, request.queueDeadlineAt - now()))
+      entry.timer = setTimeout(
+        () => settleUnscheduled(entry, 'queue-deadline'),
+        Math.max(0, request.queueDeadlineAt - now()),
+      )
     }
     if (request.signal !== undefined) {
       const onAbort = (): void => settleUnscheduled(entry, 'aborted')
@@ -596,7 +621,7 @@ export function readHttpBudgetStats(): HttpBudgetStats {
   }
   const sorted = [...recentQueueMs].sort((left, right) => left - right)
   return Object.freeze({
-    mode: budgetDisabled() ? 'off' as const : 'on' as const,
+    mode: budgetDisabled() ? ('off' as const) : ('on' as const),
     inflight: inflightCount(),
     queued: queue.length,
     maxQueueWaitMs: counters.maxQueueWaitMs,
@@ -619,7 +644,9 @@ export function readHttpBudgetStats(): HttpBudgetStats {
 export function configureHttpBudgetForTests(partial: Partial<HttpBudgetLimits>): () => void {
   const previous = limits
   limits = { ...limits, ...partial }
-  return () => { limits = previous }
+  return () => {
+    limits = previous
+  }
 }
 
 /**
@@ -633,7 +660,9 @@ export function configureHttpBudgetForTests(partial: Partial<HttpBudgetLimits>):
 export function configureHttpBudgetClockForTests(next: () => number): () => void {
   const previous = clock
   clock = next
-  return () => { clock = previous }
+  return () => {
+    clock = previous
+  }
 }
 
 /** Test-only：清空队列、在飞、计时器与计数。 */

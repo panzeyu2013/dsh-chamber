@@ -25,8 +25,14 @@ let latest: RendererStallObservation | undefined
 export function publishRendererStallObservation(value: unknown): void {
   if (value === null || typeof value !== 'object') return
   const row = value as Partial<RendererStallObservation>
-  if (typeof row.scheduleStrikes !== 'number' || !Number.isSafeInteger(row.scheduleStrikes) || row.scheduleStrikes < 0) return
-  if (typeof row.inputBlockStrikes !== 'number' || !Number.isSafeInteger(row.inputBlockStrikes) || row.inputBlockStrikes < 0) return
+  if (typeof row.scheduleStrikes !== 'number' || !Number.isSafeInteger(row.scheduleStrikes) || row.scheduleStrikes < 0)
+    return
+  if (
+    typeof row.inputBlockStrikes !== 'number' ||
+    !Number.isSafeInteger(row.inputBlockStrikes) ||
+    row.inputBlockStrikes < 0
+  )
+    return
   if (typeof row.at !== 'number' || !Number.isSafeInteger(row.at) || row.at <= 0) return
   latest = { scheduleStrikes: row.scheduleStrikes, inputBlockStrikes: row.inputBlockStrikes, at: row.at }
 }

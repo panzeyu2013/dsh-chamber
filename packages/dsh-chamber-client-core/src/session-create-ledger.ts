@@ -13,7 +13,11 @@ import { assertSingletonModule } from './singleton.ts'
 export type SessionCreationOrigin = 'user' | 'boot-handoff' | 'boot-fallback' | 'prewarm' | 'unknown'
 
 export const SESSION_CREATION_ORIGINS: readonly SessionCreationOrigin[] = Object.freeze([
-  'boot-handoff', 'boot-fallback', 'prewarm', 'user', 'unknown',
+  'boot-handoff',
+  'boot-fallback',
+  'prewarm',
+  'user',
+  'unknown',
 ])
 
 export interface SessionCreationLedgerEntry {

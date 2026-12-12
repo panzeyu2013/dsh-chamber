@@ -71,9 +71,13 @@ export function createHoverMotionGate(): HoverMotionGate {
       // 侧栏壳列的 onPointerEnter（SidebarRoot 的 cancelLinger/setPointerInside）：指针确实
       // 还在侧栏内，语义一致，只是本机制唯一的跨组件副作用，记此备查。
       if (row.matches(':hover')) {
-        row.dispatchEvent(new PointerEvent('pointerover', {
-          bubbles: true, composed: true, relatedTarget: null,
-        }))
+        row.dispatchEvent(
+          new PointerEvent('pointerover', {
+            bubbles: true,
+            composed: true,
+            relatedTarget: null,
+          }),
+        )
       }
     }
     gated.clear()

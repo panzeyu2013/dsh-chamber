@@ -5,7 +5,12 @@
 
 import { Component, useCallback, useId, useState, type CSSProperties, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { IconEllipsisOutlineRegular, IconPinFillRegular, Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  IconEllipsisOutlineRegular,
+  IconPinFillRegular,
+  Menu,
+  Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PanelSelectorHook, SidebarPanelMetadata, SidebarRootComponentProps } from './contract/slots.ts'
 import { sourceAccentColor } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
@@ -38,7 +43,10 @@ type ListBoundaryState = Pick<ListBoundaryProps, 'owner' | 'wide'> & { error: Er
 export class ChamberListBoundary extends Component<ListBoundaryProps, ListBoundaryState> {
   state: ListBoundaryState = { error: null, owner: this.props.owner, wide: this.props.wide }
 
-  static getDerivedStateFromProps({ owner, wide }: ListBoundaryProps, state: ListBoundaryState): ListBoundaryState | null {
+  static getDerivedStateFromProps(
+    { owner, wide }: ListBoundaryProps,
+    state: ListBoundaryState,
+  ): ListBoundaryState | null {
     return owner === state.owner && wide === state.wide ? null : { error: null, owner, wide }
   }
 
@@ -48,7 +56,11 @@ export class ChamberListBoundary extends Component<ListBoundaryProps, ListBounda
 
   render(): ReactNode {
     if (this.state.error !== null) {
-      return <div className={cc.boundaryError} role="alert">{String(this.state.error.message || this.state.error)}</div>
+      return (
+        <div className={cc.boundaryError} role="alert">
+          {String(this.state.error.message || this.state.error)}
+        </div>
+      )
     }
     return this.props.children
   }
@@ -83,7 +95,9 @@ export function PanelRow({
         aria-label={label}
         aria-describedby={trailing}
         aria-current={active ? 'page' : undefined}
-        onClick={() => { selectPanel(id) }}
+        onClick={() => {
+          selectPanel(id)
+        }}
       >
         <span className={css.panelGlyph} aria-hidden="true">
           {renderFactorySlot('sidebar.panel.icon', { id, size: 18, active })}
@@ -132,7 +146,7 @@ export function PanelHeaderEntry({
         aria-label={label}
         aria-describedby={trailing}
         aria-current={active ? 'page' : undefined}
-        onClick={(event) => {
+        onClick={event => {
           event.stopPropagation()
           onSelect(id)
         }}
@@ -157,7 +171,12 @@ export interface PanelMoreControls {
   usePanelInfo: PanelSelectorHook
 }
 
-export function PanelMoreMenu({ controls, compact, t, canOpen }: {
+export function PanelMoreMenu({
+  controls,
+  compact,
+  t,
+  canOpen,
+}: {
   controls: PanelMoreControls
   compact: boolean
   t: SidebarRootComponentProps['t']
@@ -168,34 +187,73 @@ export function PanelMoreMenu({ controls, compact, t, canOpen }: {
   const activeId = usePanelInfo(info => info.activePanelId)
   // 与上游 ui-sidebar 的 PanelMoreMenu 同形：Menu 的 document 监听 effect 依赖 onClose
   // 身份，父组件重渲染时不得每次 teardown/re-add。
-  const onDismiss = useCallback((): void => { setOpen(false) }, [])
+  const onDismiss = useCallback((): void => {
+    setOpen(false)
+  }, [])
   const label = t('panels.more')
-  const entries = panels.filter(({ id }) => id !== FIXED_PANEL_ID).map(({ id, label }) => ({
-    id, label, pinned: !unpinned.includes(id), active: activeId === id,
-  }))
+  const entries = panels
+    .filter(({ id }) => id !== FIXED_PANEL_ID)
+    .map(({ id, label }) => ({
+      id,
+      label,
+      pinned: !unpinned.includes(id),
+      active: activeId === id,
+    }))
   const pinned = entries.filter(entry => entry.pinned)
-  return <span className={css.panelMore} onClick={event => event.stopPropagation()}>
-    <Menu open={open} onClose={onDismiss} portal autoFocus compact align={compact ? 'end' : 'start'}
-      listClassName={css.panelMoreMenu}
-      submenuBackLabel={t('panels.more')}
-      footer={pinned.length === 0 ? undefined : [{
-        id: 'panel-unpin', label: t('panels.unpin'), icon: <IconPinFillRegular size={14} />,
-        submenu: pinned.map(({ id, label }) => ({ id, label })),
-      }]}
-      onSelect={id => { setPinned(id, false); onDismiss() }}
-      anchor={<Tooltip label={label} side="bottom" delayMs={500}>
-        <button type="button" className={clsx(compact ? cc.actionIcon : css.panelRow, cc.panelMoreTrigger)}
-          aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => {
-            if (open || canOpen?.() !== false) setOpen(!open)
-          }}>
-          <IconEllipsisOutlineRegular size={compact ? 14 : 18} />
-        </button>
-      </Tooltip>}>
-      {open && renderSlot('sidebar.panellist.actions', {
-        entries, onOpen: selectPanel, onPinnedChange: setPinned, onDismiss,
-      })}
-    </Menu>
-  </span>
+  return (
+    <span className={css.panelMore} onClick={event => event.stopPropagation()}>
+      <Menu
+        open={open}
+        onClose={onDismiss}
+        portal
+        autoFocus
+        compact
+        align={compact ? 'end' : 'start'}
+        listClassName={css.panelMoreMenu}
+        submenuBackLabel={t('panels.more')}
+        footer={
+          pinned.length === 0
+            ? undefined
+            : [
+                {
+                  id: 'panel-unpin',
+                  label: t('panels.unpin'),
+                  icon: <IconPinFillRegular size={14} />,
+                  submenu: pinned.map(({ id, label }) => ({ id, label })),
+                },
+              ]
+        }
+        onSelect={id => {
+          setPinned(id, false)
+          onDismiss()
+        }}
+        anchor={
+          <Tooltip label={label} side="bottom" delayMs={500}>
+            <button
+              type="button"
+              className={clsx(compact ? cc.actionIcon : css.panelRow, cc.panelMoreTrigger)}
+              aria-label={label}
+              aria-haspopup="menu"
+              aria-expanded={open}
+              onClick={() => {
+                if (open || canOpen?.() !== false) setOpen(!open)
+              }}
+            >
+              <IconEllipsisOutlineRegular size={compact ? 14 : 18} />
+            </button>
+          </Tooltip>
+        }
+      >
+        {open &&
+          renderSlot('sidebar.panellist.actions', {
+            entries,
+            onOpen: selectPanel,
+            onPinnedChange: setPinned,
+            onDismiss,
+          })}
+      </Menu>
+    </span>
+  )
 }
 
 /**
@@ -225,7 +283,7 @@ export function ForeignPanelHeaderEntry({
         type="button"
         className={cc.actionIcon}
         aria-label={label}
-        onClick={(event) => {
+        onClick={event => {
           event.stopPropagation()
           onSelect()
         }}

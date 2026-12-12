@@ -67,9 +67,9 @@ const ROSTER_PLANNER = readFileSync(fileURLToPath(new URL('../../src/host/roster
 
 /** 从 marker 起的第一个花括号块（含嵌套）。先 stripComments：注释文本里的花括号
  *  不得参与深度计数（按既有惯例共享实现仍保留字符串/模板字面量；S6 收尾修正）。 */
-function bracedBlockFrom(source: string, marker: string): string {
+function bracedBlockFrom(source: string, marker: string | RegExp): string {
   const text = stripComments(source)
-  const start = text.indexOf(marker)
+  const start = typeof marker === 'string' ? text.indexOf(marker) : text.search(marker)
   assert.notEqual(start, -1, 'missing marker: ' + marker)
   const open = text.indexOf('{', start)
   assert.notEqual(open, -1, 'marker has no block: ' + marker)
@@ -120,9 +120,27 @@ test('F6 wiring: the durable notification prunes are all inside the roster-settl
   assert.equal(APP.split('pruneSourceLedger(sourceLedger, live)').length - 1, 1)
   // 放行判定翻转那一拍必须重跑 effect：isSettled() 只供同一次执行读，roster/state 才是重跑信号。
   assert.ok(
-    APP.includes('}, [servers, mountedViews, roster, bridgeVerdict, registryDegraded, rosterIncomplete])'),
+    /\}, \[\s*remoteInstances,\s+liveServerIds,\s+mountedViews,\s+roster,\s+bridgeVerdict,\s+registryDegraded,\s+rosterIncomplete,/.test(APP),
     'the prune effect must depend on the roster settle signal, the no-bridge verdict AND both veto bits (degraded + incomplete)',
   )
+})
+
+test('an earlier render cannot sweep a newer roster, its ready statuses or notification records', () => {
+  assert.match(APP, /const liveServerIds = useMemo\(\s*\(\) => new Set\(\[LOCAL_INSTANCE_ID, \.\.\.remoteInstances\.map\(sourceIdForInstance\)\]\),\s+\[remoteInstances\],?\s*\)/)
+  const sweep = APP.slice(APP.indexOf('if (remotesStore.getSnapshot().instances !== remoteInstances'),
+    APP.search(/\}, \[\s*remoteInstances,\s+liveServerIds,\s+mountedViews,\s+roster,/))
+  assert.match(sweep, /^if \(remotesStore\.getSnapshot\(\)\.instances !== remoteInstances \|\| rosterGate\.getSnapshot\(\) !== roster\) return\s+const live = liveServerIds/)
+  for (const action of ['disposeInstanceShell(id)', 'viewStore.select(LOCAL_INSTANCE_ID)', 'mountedSources.prune(live)',
+    'completedStore.prune(live)', 'notificationOutboxRef.current.pruneSources(live)']) {
+    assert.ok(sweep.includes(action), action)
+  }
+  assert.doesNotMatch(sweep, /remotesStore\.setStatus|servers\.map/)
+})
+
+test('bridge pushes are captured across a roster read and only a missing status needs a separate pull', () => {
+  assert.match(APP, /onStatusChanged[\s\S]*?remotesStore\.receiveStatus\(\{\s*id: payload\.id,\s+projection: payload\.status,\s+push: true/)
+  assert.match(ROSTER_COMMIT, /const finishRead = remotesStore\.beginRosterRead\(\)\s*try \{[\s\S]*?await ssh\.rosterSnapshot\(\)[\s\S]*?remotesStore\.setInstances\(rows, snapshot\?\.status\)[\s\S]*?finally \{\s*finishRead\(\)/)
+  assert.match(ROSTER_COMMIT, /if \(!snapshot \|\| !Object\.hasOwn\(remotesStore\.getSnapshot\(\)\.status, instance\.id\)\) \{\s*void refreshRemoteStatus/)
 })
 
 test('F11 wiring: the no-bridge verdict comes only from the bounded probe budget', () => {
@@ -182,7 +200,7 @@ test('A6: the probe budget exhausts into the 30s tail and a late bridge still ta
 
 test('F6 wiring: the roster gate settles only on a successful authoritative roster pull', () => {
   assert.equal(APP.split('rosterGate.settle()').length - 1, 0, 'App delegates the refresh (no settle call)')
-  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? await ssh.instances_get()')
+  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? (await ssh.instances_get())')
   const settle = ROSTER_COMMIT.indexOf('rosterGate.settle()')
   const install = ROSTER_COMMIT.indexOf('remotesStore.setInstances(rows, snapshot?.status)')
   assert.notEqual(pull, -1, 'the authoritative pull must exist')
@@ -368,13 +386,13 @@ test('F13 wiring: the registry-degraded probe gates the settle, recovers, and wa
   )
   // warn-once ref：声明+导出在 registry hook，守卫+写入在 roster commit hook；App 只做转发。
   assert.equal(REGISTRY.split('registryDegradedWarnedRef').length - 1, 2, 'declaration + returned contract')
-  assert.equal(ROSTER_COMMIT.split('registryDegradedWarnedRef').length - 1, 4, 'input slot + destructure + guard + write')
+  assert.equal(ROSTER_COMMIT.split('registryDegradedWarnedRef').length - 1, 5, 'input slot + destructure + guard + write + useCallback dep')
   assert.equal(APP.split('registryDegradedWarnedRef').length - 1, 2, 'App forwards the ref only')
   // 健康探针必须存在且先于权威 roster 读取（空 roster 在被信任之前先看健康位）。
   assert.equal(ROSTER_COMMIT.split('await ssh.instances_health()').length - 1, 1, 'one health probe')
   assert.equal(APP.split('await ssh.instances_health()').length - 1, 0, 'the probe lives in the extracted hook')
   const health = ROSTER_COMMIT.indexOf('await ssh.instances_health()')
-  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? await ssh.instances_get()')
+  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? (await ssh.instances_get())')
   assert.ok(health !== -1 && pull !== -1 && health < pull, 'the health probe must precede the roster pull')
   const healthToPull = ROSTER_COMMIT.slice(health, pull)
   // degraded：不安装 roster、不结算、置 state + warn（按 reason 去重 = 只喊一次）。
@@ -436,7 +454,7 @@ test('V5-A wiring: an incomplete health answer still installs the legal rows and
   const decide = ROSTER_COMMIT.indexOf('const incomplete = health.rosterIncomplete === true')
   const branch = bracedBlockFrom(ROSTER_COMMIT, 'if (incomplete) {')
   const setFlag = ROSTER_COMMIT.indexOf('setRosterIncomplete(incomplete)')
-  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? await ssh.instances_get()')
+  const pull = ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? (await ssh.instances_get())')
   const install = ROSTER_COMMIT.indexOf('remotesStore.setInstances(rows, snapshot?.status)')
   assert.ok(probe !== -1 && decide !== -1 && pull !== -1 && install !== -1, 'the incomplete branch and install path must exist')
   assert.ok(decide > probe, 'the incomplete bit is decided from the health probe, before the roster pull')
@@ -459,7 +477,7 @@ test('V5-A wiring: an incomplete health answer still installs the legal rows and
     'the incomplete bit must be React state (effect re-runs when it flips)',
   )
   assert.equal(REGISTRY.split('rosterIncompleteWarnedRef').length - 1, 2, 'declaration + returned contract')
-  assert.equal(ROSTER_COMMIT.split('rosterIncompleteWarnedRef').length - 1, 4, 'input slot + destructure + guard + write')
+  assert.equal(ROSTER_COMMIT.split('rosterIncompleteWarnedRef').length - 1, 5, 'input slot + destructure + guard + write + useCallback dep')
   assert.equal(APP.split('rosterIncompleteWarnedRef').length - 1, 2, 'App forwards the ref only')
   assert.equal(ROSTER_COMMIT.split('await ssh.instances_health()').length - 1, 1, 'still one health probe per pull')
 })
@@ -496,7 +514,7 @@ test('V5-A wiring: the incomplete bit comes only from the health probe and clear
   // 健康（缺省/完整）应答把位清零：同一分支无条件写入。
   const branch = ROSTER_COMMIT.slice(
     ROSTER_COMMIT.indexOf('const incomplete = health.rosterIncomplete === true'),
-    ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? await ssh.instances_get()'),
+    ROSTER_COMMIT.indexOf('const instances = snapshot?.instances ?? (await ssh.instances_get())'),
   )
   assert.ok(branch.includes('health.rosterIncomplete === true'), 'only an explicit true flips the bit on')
   assert.ok(branch.includes('setRosterIncomplete(incomplete)'), 'the same expression clears it when complete again')
@@ -523,7 +541,7 @@ test('V5-A wiring: an incomplete roster runs the partial commit — no retiremen
   assert.ok(ROSTER_PLANNER.includes('fingerprints.has(sourceId)'), 'confirmed identities are the preservation criterion')
   assert.ok(ROSTER_PLANNER.includes('? priorInstances : display'), 'identity-preserving install when nothing changed')
   assert.match(APP, /const durableFrozen = registryDegraded === true \|\| rosterIncomplete === true/)
-  const loopStart = APP.indexOf('if (!durableFrozen) for (')
+  const loopStart = APP.search(/if \(!durableFrozen\)\s+for \(/u)
   assert.notEqual(loopStart, -1, 'the observation prune loop is guarded by the freeze bit')
   const withdrawMarker = 'withdrawObservationState(completeLedgerRef.current, sourceId)'
   const loop = APP.slice(loopStart, APP.indexOf(withdrawMarker, loopStart) + withdrawMarker.length)
@@ -659,7 +677,7 @@ test('completion-arm wiring: the arm step is the one gate-protected, never-throw
   assert.ok(step.includes('if (!next.changed) return'), 'an equal step is silent')
   assert.ok(step.includes('completedStore.setSource(sourceId, next.arms)'), 'the step writes the one completed store')
   // 重入闸（React #185）：实体只经 createStepGate 补跑，公开入口是 request。
-  assert.ok(hook.includes('createStepGate(sourceId => { stepArmGuardedRef.current(sourceId) })'),
+  assert.ok(/createStepGate\(sourceId => \{\s*stepArmGuardedRef\.current\(sourceId\)\s+\}\)/u.test(hook),
     'the arm keeps its own re-entrancy gate')
   assert.ok(hook.includes('const applyPoolRef = useRef<StepPool | null>(null)'),
     'apply gets a per-source gate pool of its own')
@@ -685,7 +703,7 @@ test('completion-arm wiring: the arm step is the one gate-protected, never-throw
   // 注意力恢复只清屏上会话的修正臂，运行边沿仍由事实步进负责。
   assert.ok(hook.includes("import { currentPageForeground, subscribePageForeground } from '../page-attention.ts'"),
     'the page attention fact and its edge have one owner module')
-  const attentionEdge = bracedBlockFrom(hook, 'subscribePageForeground((foreground) => {')
+  const attentionEdge = bracedBlockFrom(hook, 'subscribePageForeground(foreground => {')
   assert.ok(attentionEdge.includes('if (!foreground) return'),
     'the return edge clears on false→true only; leaving the foreground is not a read')
   assert.ok(attentionEdge.includes('const painted = viewStore.getSnapshot().painted'),
@@ -704,6 +722,19 @@ test('completion-arm wiring: the arm step is the one gate-protected, never-throw
     'reconcile reads the same facts-only projection')
   assert.match(reconcile, /virtual === undefined \? \{\} : \{ shellReport: true \}/,
     'only the virtual batch is a NEW shell report')
+})
+
+test('route replacement invalidates post-write reads and retries before dispatching a new baseline', () => {
+  const aggregate = readFileSync(
+    fileURLToPath(new URL('../../src/app-hooks/use-aggregate-refresh.ts', import.meta.url)), 'utf8')
+  const retire = bracedBlockFrom(aggregate, 'const retireReads = useCallback(')
+  for (const fence of ['aggregatePollSeqRef.current[id]', 'mutationRefreshSeqRef.current[id]',
+    'clearAggregateRetry(id)', 'aggregateRefreshQueue.delete(ids)']) assert.ok(retire.includes(fence), fence)
+  const poll = bracedBlockFrom(aggregate, 'const pollAggregates = useCallback(')
+  assert.match(poll, /retireReads\(refreshPlan\.retireReads\)\s+runBoundedAggregateWave\(refreshPlan\.refreshSourceIds\)/)
+  const cleanup = bracedBlockFrom(aggregate, /useEffect\(\s*\(\) => \(\) => \{/u)
+  assert.ok(cleanup.includes('Object.keys(mutationRefreshSeqRef.current)'))
+  assert.ok(cleanup.includes('retireReads([...ids])'))
 })
 
 test('facts-only wiring: clearing runtime facts on notReady withdraws the source in the same tick (ctx → virtual)', () => {
@@ -810,7 +841,7 @@ test('R2 wiring: the facts row hint reaches the shared bounded wave through its 
   assert.ok(!hint.includes('refreshAggregate('), 'never a bare pull that bypasses the shared cap')
   const aggregate = readFileSync(
     fileURLToPath(new URL('../../src/app-hooks/use-aggregate-refresh.ts', import.meta.url)), 'utf8')
-  assert.ok(aggregate.includes('refreshAggregateRef.current = (sourceId: string): void => { runBoundedAggregateWave([sourceId]) }'),
+  assert.ok(/refreshAggregateRef\.current = \(sourceId: string\): void => \{\s*runBoundedAggregateWave\(\[sourceId\]\)\s+\}/u.test(aggregate),
     'the ref IS the bounded wave entry (queue dedupe + shared 4-pull cap)')
   assert.equal(stripComments(aggregate).split('runBoundedAggregateWave([sourceId])').length - 1, 1,
     'exactly one row-hint wave call site')

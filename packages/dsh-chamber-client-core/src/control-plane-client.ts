@@ -71,29 +71,33 @@ export async function request<T = unknown>(path: string, options: RequestOptions
     // work; a saturated chamber queue must not let it occupy origin slots ahead
     // of source reads. The body is consumed INSIDE the slot (a slow body is a
     // real in-flight connection); the lease bounds a hung request.
-    const result = await runWithHttpBudget({
-      sourceId: 'control-plane',
-      kind: 'unary',
-      lane: 'background',
-      leaseMs: httpBudgetLeaseFor(125_000),
-      queueDeadlineAt: Date.now() + 10_000,
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-      label: 'control-plane:' + path,
-    }, async () => {
-      const response = await fetch(url, {
-        ...options,
-        headers,
-        credentials: 'include',
-        // The caller's signal must not REPLACE the half-dead ceiling: compose them
-        // (a hung control plane has to release the slot even when the caller
-        // passed its own cancellation).
-        signal: options.signal === undefined
-          ? AbortSignal.timeout(CONTROL_PLANE_REQUEST_TIMEOUT_MS)
-          : AbortSignal.any([options.signal, AbortSignal.timeout(CONTROL_PLANE_REQUEST_TIMEOUT_MS)]),
-      })
-      const body: unknown = await response.json().catch(() => undefined)
-      return { response, body }
-    })
+    const result = await runWithHttpBudget(
+      {
+        sourceId: 'control-plane',
+        kind: 'unary',
+        lane: 'background',
+        leaseMs: httpBudgetLeaseFor(125_000),
+        queueDeadlineAt: Date.now() + 10_000,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        label: 'control-plane:' + path,
+      },
+      async () => {
+        const response = await fetch(url, {
+          ...options,
+          headers,
+          credentials: 'include',
+          // The caller's signal must not REPLACE the half-dead ceiling: compose them
+          // (a hung control plane has to release the slot even when the caller
+          // passed its own cancellation).
+          signal:
+            options.signal === undefined
+              ? AbortSignal.timeout(CONTROL_PLANE_REQUEST_TIMEOUT_MS)
+              : AbortSignal.any([options.signal, AbortSignal.timeout(CONTROL_PLANE_REQUEST_TIMEOUT_MS)]),
+        })
+        const body: unknown = await response.json().catch(() => undefined)
+        return { response, body }
+      },
+    )
     res = result.response
     data = result.body ?? null
   } catch (err) {
@@ -109,7 +113,7 @@ export async function request<T = unknown>(path: string, options: RequestOptions
     const code = body?.code
     const message = body?.error || body?.message
     const error = new Error(
-      `请求失败 ${res.status} ${path}${code ? `（${code}）` : ''}${message ? `：${message}` : ''}`
+      `请求失败 ${res.status} ${path}${code ? `（${code}）` : ''}${message ? `：${message}` : ''}`,
     ) as ApiError
     error.status = res.status
     error.body = body
@@ -124,7 +128,6 @@ export async function request<T = unknown>(path: string, options: RequestOptions
 export function post<T = unknown>(path: string, body: unknown): Promise<T> {
   return request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) })
 }
-
 
 /** GET /health → {ok, dsh:{status, port, error?}}（port 0 = 未就绪）。 */
 export interface HealthResponse {
@@ -155,7 +158,9 @@ export function subscribeHostHealth(): HealthEventsHandle {
     onmessage: null,
     onerror: null,
     // 订阅句柄自身的 close 已幂等（重复调用是 no-op），这里不再维护关闭位。
-    close: () => { subscription?.close() },
+    close: () => {
+      subscription?.close()
+    },
   }
   subscription = subscribePageChannel({
     family: 'health',
@@ -167,8 +172,12 @@ export function subscribeHostHealth(): HealthEventsHandle {
     },
     // 不传 onOpen：host 的（重）订阅从快照帧重新开始（控制面在 ready 之后立即发当前快照），
     // 调用方无需补拉。
-    onError: (_code, _message) => { handle.onerror?.() },
-    onDiagnostic: message => { console.warn('[renderer] page-channel health: ' + message) },
+    onError: (_code, _message) => {
+      handle.onerror?.()
+    },
+    onDiagnostic: message => {
+      console.warn('[renderer] page-channel health: ' + message)
+    },
   })
   return handle
 }
@@ -198,13 +207,15 @@ export function toLocalWriterDiagnosis(wire: unknown): LocalWriterDiagnosisWire 
     if (entry === null || typeof entry !== 'object') return []
     const row = entry as Partial<LocalWriterBlockerWire>
     if (typeof row.reason !== 'string') return []
-    return [{
-      name: typeof row.name === 'string' ? row.name : '—',
-      status: row.status === 'reclaimed' || row.status === 'removed' ? row.status : 'kept',
-      pid: typeof row.pid === 'number' ? row.pid : null,
-      reason: row.reason,
-      takeOverAvailable: row.takeOverAvailable === true,
-    } satisfies LocalWriterBlockerWire]
+    return [
+      {
+        name: typeof row.name === 'string' ? row.name : '—',
+        status: row.status === 'reclaimed' || row.status === 'removed' ? row.status : 'kept',
+        pid: typeof row.pid === 'number' ? row.pid : null,
+        reason: row.reason,
+        takeOverAvailable: row.takeOverAvailable === true,
+      } satisfies LocalWriterBlockerWire,
+    ]
   })
   return {
     quiescent: raw.quiescent,

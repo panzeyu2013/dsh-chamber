@@ -50,8 +50,7 @@ export type OnboardingSessionsSeat = SnapshotSelectorHook<OnboardingSessionsStat
  * contributed nothing yet.
  */
 export function onboardingActive(state: OnboardingSessionsState): boolean {
-  return state.phase === 'ready'
-    && (state.current === undefined || state.byId?.[state.current]?.blank === true)
+  return state.phase === 'ready' && (state.current === undefined || state.byId?.[state.current]?.blank === true)
 }
 
 /**
@@ -59,7 +58,8 @@ export function onboardingActive(state: OnboardingSessionsState): boolean {
  * @returns the steps, lowest `order` first (ties keep registration sequence).
  */
 export function onboardingSteps(ledger: OnboardingLedger): OnboardingStep[] {
-  return ledger.entries(ONBOARDING_SLOT)
+  return ledger
+    .entries(ONBOARDING_SLOT)
     .map(entry => ({ id: entry.options.id ?? '', order: entry.options.order ?? 0 }))
     .sort((a, b) => a.order - b.order)
 }
@@ -110,12 +110,13 @@ export interface OnboardingStage {
  * set is component-local, so a shell REMOUNT still starts a fresh run.
  */
 export function onboardingStage({
-  steps, completed, sessionsActive, inActiveView,
+  steps,
+  completed,
+  sessionsActive,
+  inActiveView,
 }: OnboardingStageInput): OnboardingStage {
   return {
-    step: sessionsActive && inActiveView
-      ? nextOnboardingStep(steps, completed)
-      : undefined,
+    step: sessionsActive && inActiveView ? nextOnboardingStep(steps, completed) : undefined,
     resetsCompleted: !sessionsActive,
   }
 }
@@ -128,5 +129,5 @@ export function onboardingStage({
  */
 export function sessionsSeatOf(props: object): OnboardingSessionsSeat | undefined {
   const seat = (props as Record<string, unknown>)['useSessions']
-  return typeof seat === 'function' ? seat as unknown as OnboardingSessionsSeat : undefined
+  return typeof seat === 'function' ? (seat as unknown as OnboardingSessionsSeat) : undefined
 }

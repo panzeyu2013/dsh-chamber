@@ -45,16 +45,11 @@ export function countWithin(stamps: readonly number[], now: number, windowMs: nu
  * Append `at` and drop every stamp that can no longer satisfy `stamp > now - windowMs`.
  * Returns a NEW array only when the set changed; an unusable `at` appends nothing.
  */
-export function pushWindowed(
-  stamps: readonly number[],
-  at: number,
-  now: number,
-  windowMs: number,
-): number[] {
+export function pushWindowed(stamps: readonly number[], at: number, now: number, windowMs: number): number[] {
   if (!Number.isFinite(at)) return stamps as number[]
   if (!Number.isFinite(now) || !Number.isFinite(windowMs) || windowMs < 0) return stamps as number[]
   const start = now - windowMs
-  const next = stamps.filter((stamp) => stamp > start)
+  const next = stamps.filter(stamp => stamp > start)
   next.push(at)
   return next
 }

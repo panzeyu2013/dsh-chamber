@@ -67,8 +67,12 @@ export function createPageRecovery() {
 
   function eligible(source: Source): boolean {
     const fact = routes.get(source.id)
-    return (sources.get(source.id) === source || observers.get(source.id) === source)
-      && fact?.route === 'ready' && !fact.authenticationRejected && fact.fingerprint === source.fingerprint
+    return (
+      (sources.get(source.id) === source || observers.get(source.id) === source) &&
+      fact?.route === 'ready' &&
+      !fact.authenticationRejected &&
+      fact.fingerprint === source.fingerprint
+    )
   }
 
   function selectedShell(source: Source): boolean {
@@ -145,7 +149,8 @@ export function createPageRecovery() {
   }
 
   function request(source: Source, signal: AbortSignal, abortCarrier?: () => void): Promise<CarrierPermit> {
-    if (source.lifetime.signal.aborted || signal.aborted) return Promise.reject(new Error('connection admission withdrawn'))
+    if (source.lifetime.signal.aborted || signal.aborted)
+      return Promise.reject(new Error('connection admission withdrawn'))
     return new Promise((resolve, reject) => {
       let released = false
       const release = (): void => {
@@ -156,7 +161,8 @@ export function createPageRecovery() {
         source.leases.delete(ticket)
         if (source.pending.size === 0) queue.delete(source)
         if (source.leases.size === 0) opening.delete(source)
-        if (!source.pending.size && !source.leases.size && observers.get(source.id) === source) observers.delete(source.id)
+        if (!source.pending.size && !source.leases.size && observers.get(source.id) === source)
+          observers.delete(source.id)
         schedule()
       }
       const cancel = (): void => {
@@ -172,14 +178,21 @@ export function createPageRecovery() {
           opening.add(source)
           const route = routes.get(source.id)
           if (!abortCarrier || !route) return resolve(release)
-          resolve(Object.assign(release, { rejectAuthentication() {
-            if (source.lifetime.signal.aborted || routes.get(source.id) !== route || route.authenticationRejected) return
-            route.authenticationRejected = true
-            // Let the physical close surface its typed error first. A waiting logical
-            // handshake must yield its shared slot even if its plugin has not settled.
-            queueMicrotask(() => { if (routes.get(source.id) === route) withdrawOpenings(source.id) })
-            notifyAuth(source.id, route)
-          } }))
+          resolve(
+            Object.assign(release, {
+              rejectAuthentication() {
+                if (source.lifetime.signal.aborted || routes.get(source.id) !== route || route.authenticationRejected)
+                  return
+                route.authenticationRejected = true
+                // Let the physical close surface its typed error first. A waiting logical
+                // handshake must yield its shared slot even if its plugin has not settled.
+                queueMicrotask(() => {
+                  if (routes.get(source.id) === route) withdrawOpenings(source.id)
+                })
+                notifyAuth(source.id, route)
+              },
+            }),
+          )
         },
         cancel() {
           abortCarrier?.()
@@ -209,7 +222,9 @@ export function createPageRecovery() {
     if (observer) return Promise.reject(new Error('observer handshake already queued'))
     observer = newSource(id, fingerprint)
     observers.set(id, observer)
-    return request(observer, attempt.signal, () => { attempt.abort() })
+    return request(observer, attempt.signal, () => {
+      attempt.abort()
+    })
   }
 
   function forSource(id: string, fingerprint: string): SourcePort {
@@ -224,7 +239,9 @@ export function createPageRecovery() {
     return {
       // Tie the exact binding to its root Context. A stale disposer must
       // neither erase the route level nor retire a successor with the same id.
-      dispose() { if (registered()) retire(source) },
+      dispose() {
+        if (registered()) retire(source)
+      },
       onDispose(listener) {
         const { signal } = source.lifetime
         if (signal.aborted) {
@@ -232,10 +249,15 @@ export function createPageRecovery() {
           return () => {}
         }
         signal.addEventListener('abort', listener, { once: true })
-        return () => { signal.removeEventListener('abort', listener) }
+        return () => {
+          signal.removeEventListener('abort', listener)
+        }
       },
       acquire: signal => request(source, signal),
-      acquireCarrier: attempt => request(source, attempt.signal, () => { attempt.abort() }),
+      acquireCarrier: attempt =>
+        request(source, attempt.signal, () => {
+          attempt.abort()
+        }),
       attach(owner) {
         if (!registered()) {
           owner.stop()
@@ -251,18 +273,27 @@ export function createPageRecovery() {
   }
 
   return {
-    forSource, acquireObserver, phase, reconcile,
+    forSource,
+    acquireObserver,
+    phase,
+    reconcile,
     authenticationRejection(id: string): Readonly<Pick<Route, 'fingerprint' | 'proof'>> | undefined {
       const route = routes.get(id)
       return route?.authenticationRejected ? route : undefined
     },
     subscribeAuthentication(listener: (id: string, fingerprint: string, rejected: boolean) => void): () => void {
       authListeners.add(listener)
-      return () => { authListeners.delete(listener) }
+      return () => {
+        authListeners.delete(listener)
+      }
     },
     retryAuthentication(id: string, expected?: Readonly<Pick<Route, 'fingerprint' | 'proof'>>): void {
       const route = routes.get(id)
-      if (!route?.authenticationRejected || (expected && (route.fingerprint !== expected.fingerprint || route.proof !== expected.proof))) return
+      if (
+        !route?.authenticationRejected ||
+        (expected && (route.fingerprint !== expected.fingerprint || route.proof !== expected.proof))
+      )
+        return
       const next = { ...route, authenticationRejected: false }
       routes.set(id, next)
       notifyAuth(id, next)
@@ -277,8 +308,8 @@ export function createPageRecovery() {
     setRoute(id: string, fingerprint: string, route: SourceRoute, proof = ''): void {
       const previous = routes.get(id)
       if (previous?.fingerprint === fingerprint && previous.route === route && previous.proof === proof) return
-      const authenticationRejected = previous?.fingerprint === fingerprint && previous.proof === proof
-        && previous.authenticationRejected
+      const authenticationRejected =
+        previous?.fingerprint === fingerprint && previous.proof === proof && previous.authenticationRejected
       const next = { fingerprint, route, proof, authenticationRejected }
       routes.set(id, next)
       if (previous?.authenticationRejected && !authenticationRejected) notifyAuth(id, next)

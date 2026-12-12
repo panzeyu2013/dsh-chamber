@@ -11,7 +11,10 @@
  */
 
 /** The one default sleep of the package (deps seams still override it). */
-export const sleepMs = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
+export const sleepMs = (ms: number): Promise<void> =>
+  new Promise<void>(resolve => {
+    setTimeout(resolve, ms)
+  })
 
 /** What one classified probe round means. */
 export type PollOutcome<T> =
@@ -50,12 +53,13 @@ export interface PollUntilOptions<Probe, Done = Probe> {
 
 /** Run the poll loop; resolve the classified value, or `undefined` when the budget
  *  runs out (the caller owns the timeout wording). */
-export async function pollUntil<Probe, Done = Probe>(options: PollUntilOptions<Probe, Done>): Promise<Done | undefined> {
+export async function pollUntil<Probe, Done = Probe>(
+  options: PollUntilOptions<Probe, Done>,
+): Promise<Done | undefined> {
   const now = options.now ?? (() => Date.now())
   const sleep = options.sleep ?? sleepMs
   const { attempts, deadline, intervalMs, probe, classify } = options
-  const exhausted = (): boolean =>
-    attempts !== undefined ? false : deadline !== undefined && now() >= deadline
+  const exhausted = (): boolean => (attempts !== undefined ? false : deadline !== undefined && now() >= deadline)
   let round = 0
   for (;;) {
     if (attempts !== undefined && round >= attempts) return undefined
@@ -65,9 +69,7 @@ export async function pollUntil<Probe, Done = Probe>(options: PollUntilOptions<P
       if (exhausted()) return undefined
     }
     round += 1
-    const last = attempts !== undefined
-      ? round >= attempts
-      : deadline !== undefined && now() + intervalMs >= deadline
+    const last = attempts !== undefined ? round >= attempts : deadline !== undefined && now() + intervalMs >= deadline
     let result: Probe
     try {
       result = await probe()

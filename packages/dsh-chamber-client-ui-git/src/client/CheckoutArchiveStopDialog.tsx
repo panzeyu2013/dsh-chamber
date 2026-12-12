@@ -28,9 +28,20 @@ export interface CheckoutArchiveStopDialogProps {
 }
 
 export function CheckoutArchiveStopDialog({
-  open, title, description, activityLead, lines, acknowledgeLabel,
-  cancelLabel, closeLabel, confirmLabel, acknowledged, disabled = false,
-  onAcknowledgedChange, onCancel, onConfirm,
+  open,
+  title,
+  description,
+  activityLead,
+  lines,
+  acknowledgeLabel,
+  cancelLabel,
+  closeLabel,
+  confirmLabel,
+  acknowledged,
+  disabled = false,
+  onAcknowledgedChange,
+  onCancel,
+  onConfirm,
 }: CheckoutArchiveStopDialogProps): ReactNode {
   return (
     <Modal
@@ -39,19 +50,16 @@ export function CheckoutArchiveStopDialog({
       title={title}
       closeLabel={closeLabel}
       className={css.dialog}
-      footer={(
+      footer={
         <>
-          <Button variant="outline" disabled={disabled} onClick={onCancel}>{cancelLabel}</Button>
-          <Button
-            variant="outline"
-            className={css.danger}
-            disabled={disabled || !acknowledged}
-            onClick={onConfirm}
-          >
+          <Button variant="outline" disabled={disabled} onClick={onCancel}>
+            {cancelLabel}
+          </Button>
+          <Button variant="outline" className={css.danger} disabled={disabled || !acknowledged} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </>
-      )}
+      }
     >
       <div className={css.removeFacts}>
         <p className={css.removeDescription}>{description}</p>
@@ -59,7 +67,9 @@ export function CheckoutArchiveStopDialog({
           <>
             <p className={css.removeDescription}>{activityLead}</p>
             <ul className={css.archiveActivityList}>
-              {lines.map((line, index) => <li key={String(index)}>{line}</li>)}
+              {lines.map((line, index) => (
+                <li key={String(index)}>{line}</li>
+              ))}
             </ul>
           </>
         )}

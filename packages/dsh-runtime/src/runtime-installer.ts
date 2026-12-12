@@ -154,7 +154,7 @@ export function scrubInstallEnv(base: NodeJS.ProcessEnv): Record<string, string>
  *  removed, then byte-bounded. The gateway plugin executor applies the same sanitizer family to
  *  child stderr before it can land in a journal/task projection served verbatim to clients. */
 export function sanitizeInstallerOutput(raw: string, limit: number): string {
-  const withoutUrlSecrets = raw.replace(/https?:\/\/[^\s"'<>]+/gi, (token) => {
+  const withoutUrlSecrets = raw.replace(/https?:\/\/[^\s"'<>]+/gi, token => {
     try {
       const url = new URL(token)
       // Signed registry URLs can carry a capability in userinfo, query, or a path segment;
@@ -170,7 +170,10 @@ export function sanitizeInstallerOutput(raw: string, limit: number): string {
   )
   const sanitized = sanitizeErrorText(withoutNamedSecrets, PROBE_TEXT_KEEP_TOKENS)
   if (Buffer.byteLength(sanitized) <= limit) return sanitized
-  return Buffer.from(sanitized).subarray(0, limit).toString('utf8').replace(/\uFFFD$/u, '')
+  return Buffer.from(sanitized)
+    .subarray(0, limit)
+    .toString('utf8')
+    .replace(/\uFFFD$/u, '')
 }
 
 function errorMessage(error: unknown): string {
@@ -199,7 +202,9 @@ function assertRuntimePackageIdentity(root: string, version: string): void {
   try {
     manifest = JSON.parse(readFileSync(criticalFilePath(root, CRITICAL_RUNTIME_FILES[0]), 'utf8')) as unknown
   } catch (error) {
-    throw new Error(`runtime package manifest is missing or invalid: ${sanitizeInstallerOutput(errorMessage(error), 300)}`)
+    throw new Error(
+      `runtime package manifest is missing or invalid: ${sanitizeInstallerOutput(errorMessage(error), 300)}`,
+    )
   }
   if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
     throw new Error('runtime package manifest has an invalid shape')
@@ -210,9 +215,14 @@ function assertRuntimePackageIdentity(root: string, version: string): void {
   }
 }
 
-function computeCriticalDigests(root: string, version: string): Record<typeof CRITICAL_RUNTIME_FILES[number], string> {
+function computeCriticalDigests(
+  root: string,
+  version: string,
+): Record<(typeof CRITICAL_RUNTIME_FILES)[number], string> {
   assertRuntimePackageIdentity(root, version)
-  return Object.fromEntries(CRITICAL_RUNTIME_FILES.map((relativePath) => [relativePath, sha256File(root, relativePath)])) as Record<typeof CRITICAL_RUNTIME_FILES[number], string>
+  return Object.fromEntries(
+    CRITICAL_RUNTIME_FILES.map(relativePath => [relativePath, sha256File(root, relativePath)]),
+  ) as Record<(typeof CRITICAL_RUNTIME_FILES)[number], string>
 }
 
 /** Re-read the published manifest and its execution-critical files; exported so startup
@@ -223,7 +233,9 @@ export function verifyRuntimeTreeCriticalFiles(root: string, version: string): v
   try {
     rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as unknown
   } catch (error) {
-    throw new Error(`published runtime manifest is missing or invalid: ${sanitizeInstallerOutput(errorMessage(error), 300)}`)
+    throw new Error(
+      `published runtime manifest is missing or invalid: ${sanitizeInstallerOutput(errorMessage(error), 300)}`,
+    )
   }
   if (rootManifest === null || typeof rootManifest !== 'object' || Array.isArray(rootManifest)) {
     throw new Error('published runtime manifest has an invalid shape')
@@ -265,9 +277,7 @@ function makeRuntimeTreeReadOnly(root: string): void {
     } else if (!info.isFile()) {
       throw new Error('runtime version tree contains an unsupported special file')
     }
-    const readOnlyMode = info.isDirectory()
-      ? (info.mode & ~0o222) | 0o500
-      : (info.mode & ~0o222) | 0o400
+    const readOnlyMode = info.isDirectory() ? (info.mode & ~0o222) | 0o500 : (info.mode & ~0o222) | 0o400
     chmodSync(entryPath, readOnlyMode)
   }
   visit(root)
@@ -298,18 +308,30 @@ async function writeFailedScene(
   try {
     createPrivateDirectoryNoFollow(tmp)
     const detail = sanitizeInstallerOutput(errorMessage(error), FAILED_ERROR_LIMIT)
-    writeFileSync(join(tmp, 'failure.json'), `${JSON.stringify({
-      schemaVersion: 1,
-      version,
-      stage,
-      failedAt: new Date().toISOString(),
-      error: detail,
-    }, null, 2)}\n`, { mode: 0o600 })
+    writeFileSync(
+      join(tmp, 'failure.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          version,
+          stage,
+          failedAt: new Date().toISOString(),
+          error: detail,
+        },
+        null,
+        2,
+      )}\n`,
+      { mode: 0o600 },
+    )
     removeOwnedTree(destination)
     await renameFn(tmp, destination)
     chmodSync(destination, 0o700)
   } catch {
-    try { removeOwnedTree(tmp) } catch { /* best effort */ }
+    try {
+      removeOwnedTree(tmp)
+    } catch {
+      /* best effort */
+    }
   }
 }
 
@@ -339,8 +361,9 @@ function existingRuntimeTreeIsValid(baseDir: string, version: string): ExistingR
  *  一律返回 undefined —— 安装判定把两者都当「可替换」，绝不复用为 valid。 */
 function readRecordedPruneRevision(treePath: string): number | undefined {
   try {
-    const manifest = JSON.parse(readFileSync(join(treePath, 'package.json'), 'utf8')) as
-      { dsh?: { pruneRevision?: unknown } }
+    const manifest = JSON.parse(readFileSync(join(treePath, 'package.json'), 'utf8')) as {
+      dsh?: { pruneRevision?: unknown }
+    }
     const revision = manifest.dsh?.pruneRevision
     return typeof revision === 'number' ? revision : undefined
   } catch {
@@ -400,7 +423,9 @@ function abortError(signal: AbortSignal): Error {
 function delay(ms: number): Promise<void> {
   // Reaping is a correctness barrier: a detached descendant must not outlive the process merely
   // because no other handle keeps the loop up.
-  return new Promise((resolve) => { setTimeout(resolve, ms) })
+  return new Promise(resolve => {
+    setTimeout(resolve, ms)
+  })
 }
 
 export const RUNTIME_INSTALLER_RESIDUAL_PROCESS_GROUP_ERROR = 'ERR_DSH_RESIDUAL_PROCESS_GROUP'
@@ -420,8 +445,7 @@ function writerUnsafeError(message: string, cause?: unknown): Error & { code: st
 
 export function isRuntimeInstallerWriterSafetyError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | null)?.code
-  return code === RUNTIME_INSTALLER_RESIDUAL_PROCESS_GROUP_ERROR
-    || code === RUNTIME_INSTALLER_WRITER_UNSAFE_ERROR
+  return code === RUNTIME_INSTALLER_RESIDUAL_PROCESS_GROUP_ERROR || code === RUNTIME_INSTALLER_WRITER_UNSAFE_ERROR
 }
 
 /**
@@ -453,7 +477,10 @@ export class RuntimeInstallerSupervisor {
       try {
         return killWindowsTreeWithResidual(pid) ? 'sent' : 'quiet'
       } catch (error) {
-        throw writerUnsafeError(`runtime installer could not terminate windows child tree (${(error as NodeJS.ErrnoException).code ?? 'unknown error'})`, error)
+        throw writerUnsafeError(
+          `runtime installer could not terminate windows child tree (${(error as NodeJS.ErrnoException).code ?? 'unknown error'})`,
+          error,
+        )
       }
     }
     try {
@@ -463,7 +490,10 @@ export class RuntimeInstallerSupervisor {
       const code = (error as NodeJS.ErrnoException).code
       if (code === 'ESRCH') return 'quiet'
       if (code === 'EPERM') return 'alive'
-      throw writerUnsafeError(`runtime installer could not signal child process group (${code ?? 'unknown error'})`, error)
+      throw writerUnsafeError(
+        `runtime installer could not signal child process group (${code ?? 'unknown error'})`,
+        error,
+      )
     }
   }
 
@@ -483,7 +513,10 @@ export class RuntimeInstallerSupervisor {
         return hasWindowsDescendants(pid) ? 'alive' : 'quiet'
       }
       if (code === 'EPERM') return 'alive'
-      throw writerUnsafeError(`runtime installer could not verify child process group (${code ?? 'unknown error'})`, error)
+      throw writerUnsafeError(
+        `runtime installer could not verify child process group (${code ?? 'unknown error'})`,
+        error,
+      )
     }
   }
 
@@ -504,10 +537,10 @@ export class RuntimeInstallerSupervisor {
     if (this.processGroupState(tracked) === 'quiet') return
 
     const term = this.sendSignal(tracked, 'SIGTERM')
-    if (term === 'quiet' || await this.waitForProcessGroupQuiet(tracked)) return
+    if (term === 'quiet' || (await this.waitForProcessGroupQuiet(tracked))) return
 
     const kill = this.sendSignal(tracked, 'SIGKILL')
-    if (kill === 'quiet' || await this.waitForProcessGroupQuiet(tracked)) return
+    if (kill === 'quiet' || (await this.waitForProcessGroupQuiet(tracked))) return
     throw residualProcessGroupError()
   }
 
@@ -580,7 +613,9 @@ export class RuntimeInstallerSupervisor {
     const tracked: TrackedChild = {
       child,
       pid: child.pid ?? null,
-      closed: new Promise<void>((resolve) => { resolveClosed = resolve }),
+      closed: new Promise<void>(resolve => {
+        resolveClosed = resolve
+      }),
       resolveClosed: () => resolveClosed(),
       childClosed: false,
       settled: false,
@@ -610,13 +645,16 @@ export class RuntimeInstallerSupervisor {
         // A failed TERM/KILL proof is itself the terminal result: waiting for the direct child's
         // `close` can hang forever while the group writer is unverified, so the tracked entry keeps
         // its evidence and rejects once quiescence is decided.
-        void this.terminate(tracked).then(() => {
-          cleanup()
-          reject(reason)
-        }, (quiescenceError: unknown) => {
-          cleanup()
-          reject(quiescenceError)
-        })
+        void this.terminate(tracked).then(
+          () => {
+            cleanup()
+            reject(reason)
+          },
+          (quiescenceError: unknown) => {
+            cleanup()
+            reject(quiescenceError)
+          },
+        )
       }
       const onAbort = (): void => {
         terminateFor(abortError(opts.signal!))
@@ -630,32 +668,39 @@ export class RuntimeInstallerSupervisor {
           terminateFor(new Error(`runtime installer child timed out after ${opts.timeoutMs}ms`))
         }, opts.timeoutMs)
       }
-      child.once('error', (error) => {
+      child.once('error', error => {
         cleanup()
         markChildClosed()
-        void this.reapResidualGroup(tracked).then(() => {
-          reject(forcedError ?? error)
-        }, (quiescenceError: unknown) => {
-          // An unknown writer is more important than the ordinary child error.
-          reject(quiescenceError)
-        })
+        void this.reapResidualGroup(tracked).then(
+          () => {
+            reject(forcedError ?? error)
+          },
+          (quiescenceError: unknown) => {
+            // An unknown writer is more important than the ordinary child error.
+            reject(quiescenceError)
+          },
+        )
       })
-      child.once('close', (code) => {
+      child.once('close', code => {
         cleanup()
         markChildClosed()
-        void this.reapResidualGroup(tracked).then(() => {
-          if (forcedError !== null) reject(forcedError)
-          else resolve({
-            status: code,
-            stdout: stdout.text(),
-            stderr: stderr.text(),
-            stdoutTruncated: stdout.truncated,
-            stderrTruncated: stderr.truncated,
-          })
-        }, (error: unknown) => {
-          // Abort/timeout must never hide a failed writer-quiescence proof.
-          reject(error)
-        })
+        void this.reapResidualGroup(tracked).then(
+          () => {
+            if (forcedError !== null) reject(forcedError)
+            else
+              resolve({
+                status: code,
+                stdout: stdout.text(),
+                stderr: stderr.text(),
+                stdoutTruncated: stdout.truncated,
+                stderrTruncated: stderr.truncated,
+              })
+          },
+          (error: unknown) => {
+            // Abort/timeout must never hide a failed writer-quiescence proof.
+            reject(error)
+          },
+        )
       })
     })
     try {
@@ -671,7 +716,10 @@ export class RuntimeInstallerSupervisor {
       }
       // Drain the completion path after the ESRCH proof; an independently discovered safety
       // failure still outranks onSpawn.
-      const completionError = await completion.then(() => null, error => error)
+      const completionError = await completion.then(
+        () => null,
+        error => error,
+      )
       if (isRuntimeInstallerWriterSafetyError(completionError)) throw completionError
       throw onSpawnError
     }
@@ -681,7 +729,7 @@ export class RuntimeInstallerSupervisor {
   /** App-quit hook: stop accepting work and reap every pnpm/process group. */
   async dispose(): Promise<void> {
     this.disposing = true
-    const results = await Promise.allSettled([...this.active].map((tracked) => this.disposeTracked(tracked)))
+    const results = await Promise.allSettled([...this.active].map(tracked => this.disposeTracked(tracked)))
     const failures = results
       .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
       .map(result => result.reason)
@@ -743,7 +791,7 @@ export function disposeRuntimeInstaller(deps: RuntimeInstallerDisposalDeps = {})
       for (const operation of operations) {
         operation.controller.abort(new Error('runtime installer is shutting down'))
       }
-      await Promise.allSettled(operations.map((operation) => operation.closed))
+      await Promise.allSettled(operations.map(operation => operation.closed))
     }
 
     // allSettled ordering is intentional: a supervisor proof failure must not skip the operation
@@ -865,27 +913,34 @@ export async function downloadVerifiedRegistryTarball(
 }
 
 async function defaultPrune(root: string): Promise<PruneResult> {
-  const mod = await import('./prune-runtime.mjs') as { pruneRuntimeArtifacts: (r: string) => PruneResult }
+  const mod = (await import('./prune-runtime.mjs')) as { pruneRuntimeArtifacts: (r: string) => PruneResult }
   return mod.pruneRuntimeArtifacts(root)
 }
 
-function createOperationDeadline(external: AbortSignal | undefined, timeoutMs: number): {
+function createOperationDeadline(
+  external: AbortSignal | undefined,
+  timeoutMs: number,
+): {
   signal: AbortSignal
   cleanup: () => void
 } {
   if (runtimeInstallerDisposing || runtimeInstallerPoisoned) {
     // Same classification as the supervisor's disposing guard: owners switching on
     // ERR_DSH_WRITER_UNSAFE see one consistent code for every 'shutting down' refusal.
-    throw writerUnsafeError(runtimeInstallerDisposing
-      ? 'runtime installer is shutting down'
-      : 'runtime installer writer quiescence is unproven')
+    throw writerUnsafeError(
+      runtimeInstallerDisposing
+        ? 'runtime installer is shutting down'
+        : 'runtime installer writer quiescence is unproven',
+    )
   }
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error(`invalid install timeout: ${timeoutMs}`)
   const controller = new AbortController()
   let resolveClosed!: () => void
   const tracked: ActiveInstallerOperation = {
     controller,
-    closed: new Promise<void>((resolve) => { resolveClosed = resolve }),
+    closed: new Promise<void>(resolve => {
+      resolveClosed = resolve
+    }),
     resolveClosed: () => resolveClosed(),
   }
   activeInstallerOperations.add(tracked)
@@ -972,15 +1027,7 @@ export async function pruneRuntimeStore(opts: PruneRuntimeStoreOptions): Promise
     atomicWriteRuntimeFileNoFollow(opts.baseDir, npmrc, '')
     const node = nodeFn()
     deadline.signal.throwIfAborted()
-    const result = await runFn([
-      node.file,
-      ...node.args,
-      opts.pnpmEntry,
-      'store',
-      'prune',
-      '--store-dir',
-      storeDir,
-    ], {
+    const result = await runFn([node.file, ...node.args, opts.pnpmEntry, 'store', 'prune', '--store-dir', storeDir], {
       cwd: runtimeDir,
       env: {
         ...node.env,
@@ -1114,13 +1161,25 @@ export async function installRuntimeVersion(opts: InstallOptions): Promise<Insta
     ensureRuntimeSubdirectoryNoFollow(opts.baseDir, '.xdg-cache')
     atomicWriteRuntimeFileNoFollow(opts.baseDir, npmrc, '')
     writeState('preparing')
-    atomicWriteRuntimeFileNoFollow(opts.baseDir, join(workDir, 'package.json'), `${JSON.stringify({
-      name: 'dsh-runtime-install',
-      version: INSTALL_STUB_VERSION,
-      private: true,
-      dependencies: { '@deepseek-ai/dsh': 'file:./dsh-runtime-package.tgz' },
-    }, null, 2)}\n`)
-    atomicWriteRuntimeFileNoFollow(opts.baseDir, join(workDir, 'pnpm-workspace.yaml'), `minimumReleaseAge: 0\nallowBuilds:\n${renderAllowBuildsBlock()}\n`)
+    atomicWriteRuntimeFileNoFollow(
+      opts.baseDir,
+      join(workDir, 'package.json'),
+      `${JSON.stringify(
+        {
+          name: 'dsh-runtime-install',
+          version: INSTALL_STUB_VERSION,
+          private: true,
+          dependencies: { '@deepseek-ai/dsh': 'file:./dsh-runtime-package.tgz' },
+        },
+        null,
+        2,
+      )}\n`,
+    )
+    atomicWriteRuntimeFileNoFollow(
+      opts.baseDir,
+      join(workDir, 'pnpm-workspace.yaml'),
+      `minimumReleaseAge: 0\nallowBuilds:\n${renderAllowBuildsBlock()}\n`,
+    )
 
     const nodeWithSandbox = () => {
       const resolved = nodeFn()
@@ -1133,16 +1192,22 @@ export async function installRuntimeVersion(opts: InstallOptions): Promise<Insta
         },
       }
     }
-    const smokeFn = opts.deps?.smoke ?? ((work: string, ver: string, context: SmokeContext) => (
-      defaultSmoke(nodeWithSandbox, runFn, work, ver, context)
-    ))
+    const smokeFn =
+      opts.deps?.smoke ??
+      ((work: string, ver: string, context: SmokeContext) => defaultSmoke(nodeWithSandbox, runFn, work, ver, context))
     const node = nodeWithSandbox()
     const installArgs = [
-      node.file, ...node.args, opts.pnpmEntry, 'install',
+      node.file,
+      ...node.args,
+      opts.pnpmEntry,
+      'install',
       '--config.node-linker=hoisted',
-      '--store-dir', storeDir,
-      '--cache-dir', cacheDir,
-      '--registry', resolution.registryOrigin,
+      '--store-dir',
+      storeDir,
+      '--cache-dir',
+      cacheDir,
+      '--registry',
+      resolution.registryOrigin,
       '--fetch-retries=0',
     ]
     const installEnv = { ...node.env, NPM_CONFIG_USERCONFIG: npmrc }
@@ -1193,7 +1258,11 @@ export async function installRuntimeVersion(opts: InstallOptions): Promise<Insta
       criticalFiles: computeCriticalDigests(workDir, version),
       pruneRevision: PRUNE_RULES_REVISION,
     }
-    atomicWriteRuntimeFileNoFollow(opts.baseDir, join(workDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+    atomicWriteRuntimeFileNoFollow(
+      opts.baseDir,
+      join(workDir, 'package.json'),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+    )
 
     rmSync(pidPath, { force: true })
     deadline.signal.throwIfAborted()
@@ -1221,7 +1290,10 @@ export async function installRuntimeVersion(opts: InstallOptions): Promise<Insta
       try {
         await restorePreviousTree(renameFn)
       } catch (restoreError) {
-        throw new Error(`runtime publish failed and the previous tree could not be restored: ${sanitizeInstallerOutput(errorMessage(restoreError), 500)}`, { cause: publishError })
+        throw new Error(
+          `runtime publish failed and the previous tree could not be restored: ${sanitizeInstallerOutput(errorMessage(restoreError), 500)}`,
+          { cause: publishError },
+        )
       }
       throw publishError
     }
@@ -1235,17 +1307,28 @@ export async function installRuntimeVersion(opts: InstallOptions): Promise<Insta
       try {
         await restorePreviousTree(renameFn)
       } catch (restoreError) {
-        throw new Error(`runtime finalization failed and the previous tree could not be restored: ${sanitizeInstallerOutput(errorMessage(restoreError), 500)}`, { cause: finalizeError })
+        throw new Error(
+          `runtime finalization failed and the previous tree could not be restored: ${sanitizeInstallerOutput(errorMessage(restoreError), 500)}`,
+          { cause: finalizeError },
+        )
       }
       throw finalizeError
     }
 
     completed = true
     if (previousTreeBackedUp) {
-      try { removeOwnedTree(backupDir) } catch { /* stale hidden backup is safer than failing a verified publish */ }
+      try {
+        removeOwnedTree(backupDir)
+      } catch {
+        /* stale hidden backup is safer than failing a verified publish */
+      }
       previousTreeBackedUp = false
     }
-    try { removeOwnedTree(failedScenePath(runtimeDir, version)) } catch { /* stale failure evidence is non-authoritative */ }
+    try {
+      removeOwnedTree(failedScenePath(runtimeDir, version))
+    } catch {
+      /* stale failure evidence is non-authoritative */
+    }
     reportStage({ stage: 'done' })
     return { versionTreeDir, resolvedVersion: version }
   } catch (error) {
@@ -1255,12 +1338,18 @@ export async function installRuntimeVersion(opts: InstallOptions): Promise<Insta
       // this covers unexpected exceptions after backup/publish without hiding the original failure.
       if (previousTreeBackedUp || workPublished) {
         const renameFn = opts.deps?.rename ?? renameWithWindowsRetry
-        try { await restorePreviousTree(renameFn) } catch { /* backup remains durable for manual recovery */ }
+        try {
+          await restorePreviousTree(renameFn)
+        } catch {
+          /* backup remains durable for manual recovery */
+        }
       }
       try {
         assertRuntimeRootNoFollow(opts.baseDir)
         await writeFailedScene(runtimeDir, version, stage, error, opts.deps?.rename ?? renameWithWindowsRetry)
-      } catch { /* never mask the original install failure */ }
+      } catch {
+        /* never mask the original install failure */
+      }
     }
     throw error
   } finally {
@@ -1269,7 +1358,9 @@ export async function installRuntimeVersion(opts: InstallOptions): Promise<Insta
       try {
         assertRuntimeRootNoFollow(opts.baseDir)
         removeOwnedTree(workDir)
-      } catch { /* startup stale-work cleanup is the final fallback */ }
+      } catch {
+        /* startup stale-work cleanup is the final fallback */
+      }
     }
   }
 }

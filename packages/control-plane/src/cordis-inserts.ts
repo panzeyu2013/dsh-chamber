@@ -113,7 +113,9 @@ export function renderCordisOverlay(
   const insertIds = new Set(inserts.map(entry => entry.id))
   for (const disable of disables) {
     if (insertIds.has(disable.id)) {
-      throw new Error(`cordis overlay render: disable row ${JSON.stringify(disable)} targets a row this overlay inserts`)
+      throw new Error(
+        `cordis overlay render: disable row ${JSON.stringify(disable)} targets a row this overlay inserts`,
+      )
     }
   }
   return (inserts.length > 0 ? renderCordisInserts(inserts) : '') + renderCordisDisablePatches(disables)
@@ -121,7 +123,8 @@ export function renderCordisOverlay(
 
 /** Drop YAML comments (full-line and trailing) before a line scanner reads a patch. */
 function stripPatchComments(existing: string): string {
-  return existing.split('\n')
+  return existing
+    .split('\n')
     .filter(line => !line.trimStart().startsWith('#'))
     .map(line => line.replace(/\s+#.*$/u, ''))
     .join('\n')
@@ -345,10 +348,9 @@ export function parsePatchRows(existing: string): ParsedLoaderRow[] {
 
 /** Match an id/name pair only when both fields belong to one loader row. */
 export function hasExactInsert(existing: string, insert: CordisInsert): boolean {
-  return parseLoaderRows(existing).some(row => row.ids.length === 1
-    && row.names.length === 1
-    && row.ids[0] === insert.id
-    && row.names[0] === insert.name)
+  return parseLoaderRows(existing).some(
+    row => row.ids.length === 1 && row.names.length === 1 && row.ids[0] === insert.id && row.names[0] === insert.name,
+  )
 }
 
 /** The conflict classes between an existing patch and one desired insert. */

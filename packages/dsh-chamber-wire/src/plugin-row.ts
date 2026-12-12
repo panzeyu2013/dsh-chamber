@@ -9,13 +9,7 @@
  */
 
 /** Row role (read-face projection; the renderer renders, never derives). */
-export type PluginRowRole =
-  | 'composition'
-  | 'seed'
-  | 'layer'
-  | 'third-party'
-  | 'materialized'
-  | 'unknown'
+export type PluginRowRole = 'composition' | 'seed' | 'layer' | 'third-party' | 'materialized' | 'unknown'
 
 /** One installed-fact row (design 21 wire shape). */
 export interface PluginRow {

@@ -94,8 +94,7 @@ export function forwardAliasHost(octet: number): string {
  * contract's copy over the full grid.
  */
 export function isForwardAliasHost(value: unknown): value is string {
-  return typeof value === 'string'
-    && /^127\.0\.0\.(?:[2-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$/u.test(value)
+  return typeof value === 'string' && /^127\.0\.0\.(?:[2-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$/u.test(value)
 }
 
 /** The namespace's first-choice alias octet. */
@@ -115,8 +114,7 @@ export function preferredAliasOctet(namespace: number): number {
 export function allocateForwardAlias(namespace: number, usedHosts: ReadonlySet<string>): string {
   const start = preferredAliasOctet(namespace)
   for (let step = 0; step < FORWARD_ALIAS_CAPACITY; step += 1) {
-    const octet = FORWARD_ALIAS_MIN_OCTET
-      + ((start - FORWARD_ALIAS_MIN_OCTET + step) % FORWARD_ALIAS_CAPACITY)
+    const octet = FORWARD_ALIAS_MIN_OCTET + ((start - FORWARD_ALIAS_MIN_OCTET + step) % FORWARD_ALIAS_CAPACITY)
     const host = forwardAliasHost(octet)
     if (!usedHosts.has(host)) return host
   }
@@ -205,7 +203,11 @@ function validateEntry(value: unknown, index: number): ForwardNamespaceEntry {
   if (typeof record.sourceId !== 'string' || !SOURCE_ID_PATTERN.test(record.sourceId)) {
     throw new ForwardNamespaceError('namespace_store_corrupt', at + '.sourceId is invalid')
   }
-  if (!Number.isSafeInteger(record.namespace) || (record.namespace as number) < 0 || (record.namespace as number) > 0xffff) {
+  if (
+    !Number.isSafeInteger(record.namespace) ||
+    (record.namespace as number) < 0 ||
+    (record.namespace as number) > 0xffff
+  ) {
     throw new ForwardNamespaceError('namespace_store_corrupt', at + '.namespace is not a 16-bit integer')
   }
   if (!isForwardAliasHost(record.aliasHost)) {
@@ -256,7 +258,10 @@ export function parseForwardNamespaceState(text: string | null): ForwardNamespac
     throw new ForwardNamespaceError('namespace_store_corrupt', 'namespace file has an unexpected key set')
   }
   if (root.version !== FORWARD_NAMESPACE_STATE_VERSION) {
-    throw new ForwardNamespaceError('namespace_store_corrupt', 'unsupported namespace schema version: ' + String(root.version))
+    throw new ForwardNamespaceError(
+      'namespace_store_corrupt',
+      'unsupported namespace schema version: ' + String(root.version),
+    )
   }
   if (!Array.isArray(root.entries)) {
     throw new ForwardNamespaceError('namespace_store_corrupt', 'namespace entries is not an array')
@@ -367,17 +372,21 @@ export class ForwardNamespaces {
     for (const input of validated) {
       const previous = seen.get(input.sourceId)
       if (previous !== undefined && previous !== input.identity) {
-        return Promise.reject(new ForwardNamespaceError(
-          'namespace_invalid_input',
-          'conflicting identities in one namespace batch: ' + input.sourceId,
-        ))
+        return Promise.reject(
+          new ForwardNamespaceError(
+            'namespace_invalid_input',
+            'conflicting identities in one namespace batch: ' + input.sourceId,
+          ),
+        )
       }
       seen.set(input.sourceId, input.identity)
     }
     return this.#run(async () => {
       await this.#loadLocked()
       const entries = this.#entries.map(entry => ({ ...entry }))
-      const ordered = [...validated].sort((left, right) => (left.sourceId < right.sourceId ? -1 : left.sourceId > right.sourceId ? 1 : 0))
+      const ordered = [...validated].sort((left, right) =>
+        left.sourceId < right.sourceId ? -1 : left.sourceId > right.sourceId ? 1 : 0,
+      )
       const result = this.#assignLocked(entries, ordered)
       if (result.changed) await this.#commit(entries)
       const bySource = new Map(result.assignments.map(assignment => [assignment.sourceId, assignment]))
@@ -395,7 +404,8 @@ export class ForwardNamespaces {
       const active = this.#activeEntry(sourceId)
       if (active === null) return false
       const entries: ForwardNamespaceEntry[] = this.#entries.map(entry =>
-        entry === active ? { ...entry, retiredAt: this.#now() } : { ...entry })
+        entry === active ? { ...entry, retiredAt: this.#now() } : { ...entry },
+      )
       await this.#commit(entries)
       return true
     })
@@ -420,7 +430,10 @@ export class ForwardNamespaces {
 
   async #run<T>(task: () => Promise<T>): Promise<T> {
     const result = this.#tail.then(task, task)
-    this.#tail = result.then(() => undefined, () => undefined)
+    this.#tail = result.then(
+      () => undefined,
+      () => undefined,
+    )
     return result
   }
 

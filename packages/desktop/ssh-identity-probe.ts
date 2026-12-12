@@ -5,12 +5,7 @@
  * ssh-provider.ts re-exports this module's public surface unchanged, so transport-manager
  * and the tests keep one import site.
  */
-import {
-  buildClientRequest,
-  mintRpcId,
-  parseServerResponse,
-  postClientRequest,
-} from './control-plane-module.ts'
+import { buildClientRequest, mintRpcId, parseServerResponse, postClientRequest } from './control-plane-module.ts'
 import {
   HOST_IDENTITY_FIXED_ARMS,
   HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES,
@@ -80,8 +75,7 @@ async function probeFixedIdentityArms(
     if (outcome.status !== 200) return { kind: 'http', status: outcome.status }
     if (outcome.oversized) return { kind: 'damaged', method: arm.method, oversized: true }
     const parsed = parseServerResponse(outcome.body, rpcId)
-    if (parsed.kind !== 'ok' || parsed.envelope.result.ok !== true
-      || !arm.accept(parsed.envelope.result.value)) {
+    if (parsed.kind !== 'ok' || parsed.envelope.result.ok !== true || !arm.accept(parsed.envelope.result.value)) {
       return { kind: 'damaged', method: arm.method, oversized: false }
     }
     return { kind: 'dsh', role: arm.role }
@@ -113,8 +107,9 @@ async function probeLegacySignature(
   })
   if (outcome.timeout || outcome.status === null || outcome.status !== 200 || outcome.oversized) return 'none'
   const parsed = parseServerResponse(outcome.body, rpcId)
-  return parsed.kind === 'ok' && parsed.envelope.result.ok === true
-    && arm.accept(parsed.envelope.result.value) ? 'dsh' : 'none'
+  return parsed.kind === 'ok' && parsed.envelope.result.ok === true && arm.accept(parsed.envelope.result.value)
+    ? 'dsh'
+    : 'none'
 }
 
 /**
@@ -178,7 +173,8 @@ export async function verifyDshEndpoint(
       return {
         ok: false,
         failureKind: 'protocol',
-        detail: 'the remote dsh answered the previous-generation host identity — this chamber build requires the current-generation wire',
+        detail:
+          'the remote dsh answered the previous-generation host identity — this chamber build requires the current-generation wire',
         terminal: true,
         terminalRetryable: true,
         ...(outcome.role === 'previous' ? { hostArm: 'previous' as const } : {}),
@@ -187,7 +183,11 @@ export async function verifyDshEndpoint(
     return { ok: true }
   }
   if (outcome.kind === 'timeout') {
-    return { ok: false, failureKind: 'network', detail: `the destination did not answer the dsh identity probe within ${timeoutMs}ms` }
+    return {
+      ok: false,
+      failureKind: 'network',
+      detail: `the destination did not answer the dsh identity probe within ${timeoutMs}ms`,
+    }
   }
   if (outcome.kind === 'connection') {
     return { ok: false, failureKind: 'network', detail: 'the destination did not answer the dsh identity probe' }
@@ -210,23 +210,46 @@ export async function verifyDshEndpoint(
     // tunnel. Fail loud with the honest reason instead of "not a dsh"; the signature probe is gated
     // the same way, so the message hedges the non-dsh 401 case.
     if (status === 401) {
-      return { ok: false, failureKind: 'auth', detail: 'the destination answered HTTP 401 — a 0.1.2 browser-auth-gated dsh (its launch token is unrecoverable over SSH; remote attach is blocked until upstream exposes a token retrieval mechanism) or a non-dsh server', terminal: true }
+      return {
+        ok: false,
+        failureKind: 'auth',
+        detail:
+          'the destination answered HTTP 401 — a 0.1.2 browser-auth-gated dsh (its launch token is unrecoverable over SSH; remote attach is blocked until upstream exposes a token retrieval mechanism) or a non-dsh server',
+        terminal: true,
+      }
     }
     // 5xx/408/425/429 prove the destination is REACHABLE but busy; they are
     // transient and must never become a terminal identity verdict. The link
     // probe's server-failure class deliberately does not count toward link down.
     if (classifyProbeFailure({ statusCode: status }) === 'server') {
-      return { ok: false, failureKind: 'server', detail: `the destination answered HTTP ${String(status)} to the dsh identity probe` }
+      return {
+        ok: false,
+        failureKind: 'server',
+        detail: `the destination answered HTTP ${String(status)} to the dsh identity probe`,
+      }
     }
   }
   // Two 404s already authorize the legacy diagnostic. Only an inconsistent HTTP
   // answer needs another full pass. Neither path can grant readiness.
-  const signature = outcome.kind === 'absent'
-    ? await probeLegacySignature(endpoint, Math.min(deadline, Date.now() + VERIFY_UP_SIGNATURE_TIMEOUT_MS), signal)
-    : await probeDshSignature(endpoint, Math.min(VERIFY_UP_SIGNATURE_TIMEOUT_MS, remaining()), signal)
+  const signature =
+    outcome.kind === 'absent'
+      ? await probeLegacySignature(endpoint, Math.min(deadline, Date.now() + VERIFY_UP_SIGNATURE_TIMEOUT_MS), signal)
+      : await probeDshSignature(endpoint, Math.min(VERIFY_UP_SIGNATURE_TIMEOUT_MS, remaining()), signal)
   if (signature !== 'none') {
-    return { ok: false, failureKind: 'protocol', detail: 'the destination is a dsh instance, but it did not answer the dsh identity probe — check or upgrade the remote dsh', terminal: true, terminalRetryable: true }
+    return {
+      ok: false,
+      failureKind: 'protocol',
+      detail:
+        'the destination is a dsh instance, but it did not answer the dsh identity probe — check or upgrade the remote dsh',
+      terminal: true,
+      terminalRetryable: true,
+    }
   }
   const status = outcome.kind === 'absent' ? 404 : outcome.status
-  return { ok: false, failureKind: 'protocol', detail: `the destination answered HTTP ${String(status)} to the dsh identity probe — it does not appear to be a dsh instance`, terminal: true }
+  return {
+    ok: false,
+    failureKind: 'protocol',
+    detail: `the destination answered HTTP ${String(status)} to the dsh identity probe — it does not appear to be a dsh instance`,
+    terminal: true,
+  }
 }

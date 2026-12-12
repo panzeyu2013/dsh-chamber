@@ -48,7 +48,6 @@ import { readFileSync } from 'node:fs'
 import { describeError } from './describe-error.ts'
 import { createInterface } from 'node:readline'
 
-
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json }
 
 interface RequestFrame {
@@ -86,7 +85,6 @@ class HandlerError extends Error {
   }
 }
 
-
 function preview(rawLine: string): string {
   const line = rawLine.length > 160 ? rawLine.slice(0, 160) + '…' : rawLine
   return JSON.stringify(line)
@@ -122,7 +120,6 @@ function parseRequestFrame(rawLine: string): RequestFrame | null {
   return { id: frame.id, method: frame.method, payload: payload }
 }
 
-
 function instancesPathFromArgv(argv: string[]): string | null {
   const flagIndex = argv.indexOf('--instances')
   if (flagIndex === -1 || flagIndex + 1 >= argv.length) return null
@@ -145,7 +142,6 @@ function instanceIdFromPayload(payload: Json | null): string | null {
   const instanceId = (payload as { [k: string]: Json }).instanceId
   return typeof instanceId === 'string' ? instanceId : null
 }
-
 
 type MethodHandler = (payload: Json | null) => Json | Promise<Json>
 
@@ -176,7 +172,13 @@ function readInstancesFile(instancesPath: string): string | null {
   try {
     return readFileSync(instancesPath, 'utf8')
   } catch (err) {
-    console.error('[sidecar-stub] desktop_ssh_instances_get: cannot read ' + instancesPath + ' (' + describeError(err) + ') — answering poc-no-registry')
+    console.error(
+      '[sidecar-stub] desktop_ssh_instances_get: cannot read ' +
+        instancesPath +
+        ' (' +
+        describeError(err) +
+        ') — answering poc-no-registry',
+    )
     return null
   }
 }
@@ -185,12 +187,22 @@ function parseInstancesJson(instancesPath: string, rawText: string): Json | null
   try {
     const parsed: unknown = JSON.parse(rawText)
     if (!Array.isArray(parsed)) {
-      console.error('[sidecar-stub] desktop_ssh_instances_get: content of ' + instancesPath + ' is not a JSON array — answering poc-no-registry')
+      console.error(
+        '[sidecar-stub] desktop_ssh_instances_get: content of ' +
+          instancesPath +
+          ' is not a JSON array — answering poc-no-registry',
+      )
       return null
     }
     return parsed as Json
   } catch (err) {
-    console.error('[sidecar-stub] desktop_ssh_instances_get: not valid JSON in ' + instancesPath + ' (' + describeError(err) + ') — answering poc-no-registry')
+    console.error(
+      '[sidecar-stub] desktop_ssh_instances_get: not valid JSON in ' +
+        instancesPath +
+        ' (' +
+        describeError(err) +
+        ') — answering poc-no-registry',
+    )
     return null
   }
 }
@@ -249,7 +261,10 @@ function settingsGetHandler(): Json {
 function settingsSetHandler(payload: Json | null): Json {
   // POC stub: the patch is accepted but never persisted.
   if (payload !== null) {
-    console.error('[sidecar-stub] dsh-chamber:settings-set (POC stub) — patch accepted, not persisted: ' + JSON.stringify(payload).slice(0, 200))
+    console.error(
+      '[sidecar-stub] dsh-chamber:settings-set (POC stub) — patch accepted, not persisted: ' +
+        JSON.stringify(payload).slice(0, 200),
+    )
   }
   return {}
 }
@@ -257,7 +272,9 @@ function settingsSetHandler(payload: Json | null): Json {
 function notificationClickedHandler(): Json {
   // Notification click loopback: Swift stub → edge:notification-clicked → this log line → push
   // dsh-chamber:notification-open back to the web. poc:true marks the fabricated delivery.
-  console.error('[sidecar-stub] edge:notification-clicked — Swift notification-click stub; pushing notification-open back to the web')
+  console.error(
+    '[sidecar-stub] edge:notification-clicked — Swift notification-click stub; pushing notification-open back to the web',
+  )
   pushNotify('dsh-chamber:notification-open', { sourceId: 'local', sessionId: 'poc', poc: true })
   return null
 }
@@ -267,15 +284,16 @@ function notificationClickedHandler(): Json {
  *  {error:'poc-unimplemented'} — never silence, never a fake success. */
 const handlers: { readonly [method: string]: MethodHandler | undefined } = {
   'dsh-chamber:info': infoHandler,
-  'desktop_ssh_instances_get': instancesGetHandler,
-  'desktop_ssh_instances_health': instancesHealthHandler,
-  'desktop_ssh_roster_snapshot': () => ({
-    degraded: false, rosterIncomplete: false,
+  desktop_ssh_instances_get: instancesGetHandler,
+  desktop_ssh_instances_health: instancesHealthHandler,
+  desktop_ssh_roster_snapshot: () => ({
+    degraded: false,
+    rosterIncomplete: false,
     snapshot: { version: 1, instances: instancesGetHandler(), status: {} },
   }),
-  'desktop_ssh_connect': connectHandler,
-  'desktop_ssh_disconnect': disconnectHandler,
-  'desktop_ssh_status': statusHandler,
+  desktop_ssh_connect: connectHandler,
+  desktop_ssh_disconnect: disconnectHandler,
+  desktop_ssh_status: statusHandler,
   'dsh-chamber:settings-get': settingsGetHandler,
   'dsh-chamber:settings-set': settingsSetHandler,
   'edge:notification-clicked': notificationClickedHandler,
@@ -300,9 +318,8 @@ async function dispatch(method: string, payload: Json | null, id: number): Promi
   }
 }
 
-
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     setTimeout(resolve, ms)
   })
 }

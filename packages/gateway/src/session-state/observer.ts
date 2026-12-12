@@ -1,13 +1,29 @@
 import {
-  DEFAULT_BASELINE_TIMEOUT_MS, DEFAULT_FOLLOW_TIMEOUT_MS, DEFAULT_MUX_RECONNECT_MAX_MS,
-  DEFAULT_MUX_RECONNECT_MIN_MS, DEFAULT_WATERFALL_GRACE_MS, SESSION_LIST_MAX_RESPONSE_BYTES,
-  SESSION_LIST_PAYLOAD, authCookieFor, call as controlPlaneCall, createSessionMux, parseSessionListBaselineItems,
-  type MuxKickReason, type MuxUnaryCall, type SessionListBaselineItem, type SessionMuxStatus,
-  type SessionStateHostInfo, type SessionStateHostState, type SessionTurnEnd,
+  DEFAULT_BASELINE_TIMEOUT_MS,
+  DEFAULT_FOLLOW_TIMEOUT_MS,
+  DEFAULT_MUX_RECONNECT_MAX_MS,
+  DEFAULT_MUX_RECONNECT_MIN_MS,
+  DEFAULT_WATERFALL_GRACE_MS,
+  SESSION_LIST_MAX_RESPONSE_BYTES,
+  SESSION_LIST_PAYLOAD,
+  authCookieFor,
+  call as controlPlaneCall,
+  createSessionMux,
+  parseSessionListBaselineItems,
+  type MuxKickReason,
+  type MuxUnaryCall,
+  type SessionListBaselineItem,
+  type SessionMuxStatus,
+  type SessionStateHostInfo,
+  type SessionStateHostState,
+  type SessionTurnEnd,
 } from '@dsh-chamber/control-plane'
 
 import type {
-  CompletionEdge, SessionStateObserver, SessionStateObserverDeps, SessionStateObserverStatus,
+  CompletionEdge,
+  SessionStateObserver,
+  SessionStateObserverDeps,
+  SessionStateObserverStatus,
 } from '../session-state-types.ts'
 /** Event-silence window handed to the mux (R21); the mux resubscribes. */
 export const DEFAULT_EVENT_SILENCE_MS = 45_000
@@ -134,7 +150,8 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
         maxResponseBytes: SESSION_LIST_MAX_RESPONSE_BYTES,
       })
       if (!ownsPoll()) return
-      if (response.result.ok !== true) throw new Error('session/list failed: ' + (response.result.error?.code ?? 'unknown'))
+      if (response.result.ok !== true)
+        throw new Error('session/list failed: ' + (response.result.error?.code ?? 'unknown'))
       const items = parseSessionListBaselineItems(response.result.value)
       if (items === null) throw new Error('session/list returned a malformed baseline')
       applyBaseline(items, now(), false)
@@ -189,43 +206,60 @@ export function createSessionStateObserver(deps: SessionStateObserverDeps): Sess
     store.settleCompletion(edge, { at: now(), turnEnd, unreadable })
   }
 
-  const mux = deps.mux ?? createSessionMux({
-    getBaseUrl: deps.getBaseUrl,
-    authCookieFor,
-    call: deps.call,
-    openSocket: deps.openSocket,
-    otherMuxClientsAttached: deps.otherMuxClientsAttached,
-    onBaseline: (items, info) => { applyBaseline(items, info.at, true) },
-    onBaselineError,
-    onStatus: (sessionId, running, at) => { onStatus(sessionId, running, at) },
-    onActivity: (sessionId, updatedAt, at) => { store.applyActivity(sessionId, updatedAt, at) },
-    onAdded: (item, at) => { store.applyAdded(item, at) },
-    onRemoved: (sessionId, at) => {
-      store.applyRemoved(sessionId, at)
-      releasePendingEventsFor(sessionId)
-    },
-    onGoalActivation: (event) => {
-      store.applyGoalActivation(event, now())
-    },
-    onPending: (sessionId, kind, eventId, at) => {
-      pendingEvents.set(eventId, sessionId)
-      store.applyPending(sessionId, kind, at)
-    },
-    onCancel: (eventId, at) => {
-      const sessionId = pendingEvents.get(eventId)
-      pendingEvents.delete(eventId)
-      if (sessionId !== undefined) store.clearPending(sessionId, at)
-    },
-    onStatusChange: () => { refreshMode(); refreshHost() },
-    onSilence: () => { degraded = true },
-    onWarn: (message) => { deps.logger.warn('gateway session-state: ' + message) },
-    now,
-    waterfallGraceMs: deps.waterfallGraceMs ?? DEFAULT_WATERFALL_GRACE_MS,
-    reconnectMinMs: deps.reconnectMinMs ?? DEFAULT_MUX_RECONNECT_MIN_MS,
-    reconnectMaxMs: deps.reconnectMaxMs ?? DEFAULT_MUX_RECONNECT_MAX_MS,
-    followTimeoutMs: DEFAULT_FOLLOW_TIMEOUT_MS,
-    silenceTimeoutMs: deps.silenceTimeoutMs ?? DEFAULT_EVENT_SILENCE_MS,
-  })
+  const mux =
+    deps.mux ??
+    createSessionMux({
+      getBaseUrl: deps.getBaseUrl,
+      authCookieFor,
+      call: deps.call,
+      openSocket: deps.openSocket,
+      otherMuxClientsAttached: deps.otherMuxClientsAttached,
+      onBaseline: (items, info) => {
+        applyBaseline(items, info.at, true)
+      },
+      onBaselineError,
+      onStatus: (sessionId, running, at) => {
+        onStatus(sessionId, running, at)
+      },
+      onActivity: (sessionId, updatedAt, at) => {
+        store.applyActivity(sessionId, updatedAt, at)
+      },
+      onAdded: (item, at) => {
+        store.applyAdded(item, at)
+      },
+      onRemoved: (sessionId, at) => {
+        store.applyRemoved(sessionId, at)
+        releasePendingEventsFor(sessionId)
+      },
+      onGoalActivation: event => {
+        store.applyGoalActivation(event, now())
+      },
+      onPending: (sessionId, kind, eventId, at) => {
+        pendingEvents.set(eventId, sessionId)
+        store.applyPending(sessionId, kind, at)
+      },
+      onCancel: (eventId, at) => {
+        const sessionId = pendingEvents.get(eventId)
+        pendingEvents.delete(eventId)
+        if (sessionId !== undefined) store.clearPending(sessionId, at)
+      },
+      onStatusChange: () => {
+        refreshMode()
+        refreshHost()
+      },
+      onSilence: () => {
+        degraded = true
+      },
+      onWarn: message => {
+        deps.logger.warn('gateway session-state: ' + message)
+      },
+      now,
+      waterfallGraceMs: deps.waterfallGraceMs ?? DEFAULT_WATERFALL_GRACE_MS,
+      reconnectMinMs: deps.reconnectMinMs ?? DEFAULT_MUX_RECONNECT_MIN_MS,
+      reconnectMaxMs: deps.reconnectMaxMs ?? DEFAULT_MUX_RECONNECT_MAX_MS,
+      followTimeoutMs: DEFAULT_FOLLOW_TIMEOUT_MS,
+      silenceTimeoutMs: deps.silenceTimeoutMs ?? DEFAULT_EVENT_SILENCE_MS,
+    })
 
   return {
     start(): void {

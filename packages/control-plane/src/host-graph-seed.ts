@@ -166,8 +166,8 @@ export function assertChamberHostRegistry(
     const method = descriptor.probe.method
     if (methods.has(method)) {
       throw new Error(
-        `CHAMBER_HOST_PACKAGES: probe method '${method}' is claimed by more than one host package `
-          + '(the per-package activation-probe map would be ambiguous)',
+        `CHAMBER_HOST_PACKAGES: probe method '${method}' is claimed by more than one host package ` +
+          '(the per-package activation-probe map would be ambiguous)',
       )
     }
     if (ids.has(id)) throw new Error(`CHAMBER_HOST_PACKAGES: duplicate loader insert id '${id}'`)
@@ -232,8 +232,8 @@ export function assertHostSeedInsertNaming(inserts: readonly HostPackageInsert[]
   for (const insert of inserts) {
     if (insert.name !== `${HOST_SEED_PACKAGE_PREFIX}${insert.id}`) {
       throw new Error(
-        `chamber host seed: insert ${JSON.stringify(insert)} must be named `
-          + `${HOST_SEED_PACKAGE_PREFIX}<loader-id> (kind 'host' ⇒ dsh-chamber-seed-<loader-id>)`,
+        `chamber host seed: insert ${JSON.stringify(insert)} must be named ` +
+          `${HOST_SEED_PACKAGE_PREFIX}<loader-id> (kind 'host' ⇒ dsh-chamber-seed-<loader-id>)`,
       )
     }
   }
@@ -341,10 +341,7 @@ const LEGACY_SEED_MODULES_SEGMENTS = ['profiles', 'web', 'node_modules'] as cons
  * existing directory decide (a read failure there is undeterminable, never a fall-through
  * to the next candidate).
  */
-export function seededHostPackageDirs(
-  dshHome: string,
-  packageName: string,
-): { legacy: string; fallback: string } {
+export function seededHostPackageDirs(dshHome: string, packageName: string): { legacy: string; fallback: string } {
   if (!/^@dsh-chamber\/(?!\.\.?$)[a-zA-Z0-9._-]+$/.test(packageName)) {
     throw new Error(`chamber seed: invalid chamber package name ${JSON.stringify(packageName)}`)
   }
@@ -396,9 +393,8 @@ export function buildPatchOverlay(
   startupOverlayText = '',
 ): string {
   const path = join(stateDir, HOST_GRAPH_PATCH_FILENAME)
-  const content = (inserts.length > 0 || disables.length > 0
-    ? renderCordisOverlay(inserts, disables)
-    : '') + startupOverlayText
+  const content =
+    (inserts.length > 0 || disables.length > 0 ? renderCordisOverlay(inserts, disables) : '') + startupOverlayText
   // Same failure the array renderer raised for a wholly empty overlay: an empty patch
   // file would look like "this spawn passes --patch" while mounting nothing.
   if (content === '') throw new Error('cordis overlay render: overlay requires at least one row')
@@ -433,14 +429,22 @@ export function ensureSeedPackage(
   const { fallback: packageDir } = seededHostPackageDirs(dshHome, packageName)
   const files = seedFiles ?? HOST_PACKAGE_SEED_FILES
   if (files.length === 0) {
-    throw new Error('chamber seed: seedFiles must not be empty (an empty set would seed nothing yet emit an overlay row)')
+    throw new Error(
+      'chamber seed: seedFiles must not be empty (an empty set would seed nothing yet emit an overlay row)',
+    )
   }
   let wrote = false
   for (const relative of files) {
     // Seed file paths are caller-trusted, but a malformed entry must fail loud instead of
     // escaping the package dir or silently seeding nothing.
-    if (typeof relative !== 'string' || relative === '' || relative.startsWith('/') || relative.includes('\\')
-      || relative.split('/').includes('..') || relative.split('/').includes('.')) {
+    if (
+      typeof relative !== 'string' ||
+      relative === '' ||
+      relative.startsWith('/') ||
+      relative.includes('\\') ||
+      relative.split('/').includes('..') ||
+      relative.split('/').includes('.')
+    ) {
       throw new Error(`chamber seed: invalid seed file path ${JSON.stringify(relative)}`)
     }
     const source = join(sourceDir, relative)

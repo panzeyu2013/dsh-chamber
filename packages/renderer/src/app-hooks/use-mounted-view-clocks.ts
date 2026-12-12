@@ -22,8 +22,13 @@ export interface MountedViewClocksInputs {
 
 export function useMountedViewClocks(inputs: MountedViewClocksInputs): void {
   const {
-    mountedViews, deferredBootSignature, deferredBootRef, viewBootStartedAtRef,
-    reclaimHiddenViewsRef, drainPrewarmRef, watchdogActive,
+    mountedViews,
+    deferredBootSignature,
+    deferredBootRef,
+    viewBootStartedAtRef,
+    reclaimHiddenViewsRef,
+    drainPrewarmRef,
+    watchdogActive,
   } = inputs
   // boot-start 键随挂载收敛（注册表删除 + 释放两条路径）。**被推迟的 boot 不起表**：还没有在途
   // boot，绝不能被 135s 绝对放弃臂判成"永不 settle"；相位离开 idle 后（deferredBootSignature
@@ -39,7 +44,7 @@ export function useMountedViewClocks(inputs: MountedViewClocksInputs): void {
     for (const id of Object.keys(viewBootStartedAtRef.current)) {
       if (!live.has(id)) delete viewBootStartedAtRef.current[id]
     }
-  }, [mountedViews, deferredBootSignature, deferredBootRef])
+  }, [mountedViews, deferredBootSignature, deferredBootRef, viewBootStartedAtRef])
 
   // 条件 watchdog：watchdogActive === false 不建定时器（常态：没有在途 boot、没有收割意图）。
   // 同 tick 补一次 drain：退避期满的重试不能只靠 30s roster 轮询带来的重渲染驱动

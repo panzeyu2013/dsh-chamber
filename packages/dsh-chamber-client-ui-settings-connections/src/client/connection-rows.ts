@@ -1,4 +1,8 @@
-import { acceptsTransportStatus, createListenerSet, retainTransportStatuses } from '@dsh-chamber/dsh-chamber-client-core'
+import {
+  acceptsTransportStatus,
+  createListenerSet,
+  retainTransportStatuses,
+} from '@dsh-chamber/dsh-chamber-client-core'
 import type { DesktopSshSurface, SshInstanceSpec, SshStatusProjection } from '../global.d.ts'
 
 export async function loadConnectionSnapshot(bridge: DesktopSshSurface) {
@@ -12,22 +16,33 @@ export async function loadConnectionSnapshot(bridge: DesktopSshSurface) {
  * committed rows. Credential edits may update their presentation fields locally. */
 export function createConnectionRows() {
   const listeners = createListenerSet()
-  let snapshot: { instances: SshInstanceSpec[]; statuses: Record<string, SshStatusProjection> } = { instances: [], statuses: {} }
+  let snapshot: { instances: SshInstanceSpec[]; statuses: Record<string, SshStatusProjection> } = {
+    instances: [],
+    statuses: {},
+  }
   let rosterRequest = 0
   const beginRead = () => ++rosterRequest
   const current = (ticket: number) => ticket === rosterRequest
   return {
     getSnapshot: () => snapshot,
     subscribe: listeners.subscribe,
-    beginRead, current,
-    setInstances(update: SshInstanceSpec[] | ((previous: SshInstanceSpec[]) => SshInstanceSpec[]), sampled?: Record<string, SshStatusProjection | null>) {
+    beginRead,
+    current,
+    setInstances(
+      update: SshInstanceSpec[] | ((previous: SshInstanceSpec[]) => SshInstanceSpec[]),
+      sampled?: Record<string, SshStatusProjection | null>,
+    ) {
       const instances = typeof update === 'function' ? update(snapshot.instances) : update
       snapshot = { instances, statuses: retainTransportStatuses(instances, snapshot.statuses, sampled) }
       listeners.notify()
     },
     owns(row: SshInstanceSpec): boolean {
       const installed = snapshot.instances.find(candidate => candidate.id === row.id)
-      return !!installed && installed.sourceFingerprint === row.sourceFingerprint && installed.statusOwner === row.statusOwner
+      return (
+        !!installed &&
+        installed.sourceFingerprint === row.sourceFingerprint &&
+        installed.statusOwner === row.statusOwner
+      )
     },
     publish(id: string, status: SshStatusProjection | null): boolean {
       const row = snapshot.instances.find(candidate => candidate.id === id)

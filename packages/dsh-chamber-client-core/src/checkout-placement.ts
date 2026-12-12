@@ -49,7 +49,10 @@ export function checkoutPathKey(path: string): string {
  * child of `/a/b` — a plain startsWith would place it there.
  */
 function pathSegments(path: string): string[] {
-  return checkoutPathKey(path).replaceAll('\\', '/').split('/').filter(segment => segment !== '')
+  return checkoutPathKey(path)
+    .replaceAll('\\', '/')
+    .split('/')
+    .filter(segment => segment !== '')
 }
 
 /**

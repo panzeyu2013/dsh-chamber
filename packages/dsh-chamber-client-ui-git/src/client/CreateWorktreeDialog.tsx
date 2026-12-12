@@ -6,17 +6,34 @@
  * opens a session and never registers a workspace: the checkout appears as an
  * unregistered row from the refreshed facts (design 08).
  */
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, IconChevronRightOutlineRegular, Input, Menu, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Button,
+  IconChevronRightOutlineRegular,
+  Input,
+  Menu,
+  Modal,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { basenameOf, getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core'
 import { createFromPreview, gitCoordinator, previewCreate } from '../shared/coordinator.ts'
 import { gitActionErrorCode, gitActionErrorText } from '../shared/action-error.ts'
 import {
-  beginBranchQuery, branchChoices, branchOptionCheckedOut, branchQueryKey, planBranchQuery, settleBranchQuery,
-  type BranchQueryOutcome, type BranchQueryState,
+  beginBranchQuery,
+  branchChoices,
+  branchOptionCheckedOut,
+  branchQueryKey,
+  planBranchQuery,
+  settleBranchQuery,
+  type BranchQueryOutcome,
+  type BranchQueryState,
 } from '../shared/branch-query.ts'
 import { NOT_DISPATCHED_CODE } from '../shared/not-dispatched.ts'
-import { gitWorktreeApi, isDeterministicGitRejection, isGitHostNotLoaded, isOldHostFallback } from '../shared/git-api.ts'
+import {
+  gitWorktreeApi,
+  isDeterministicGitRejection,
+  isGitHostNotLoaded,
+  isOldHostFallback,
+} from '../shared/git-api.ts'
 import { removeFailureCopyKey } from '../shared/remove-notes.ts'
 import { createSourceOptions } from '../shared/git-facts.ts'
 import type { GitSidebarKey } from '../locales.ts'
@@ -100,7 +117,14 @@ function slugifyBranchName(branch: string): string {
 }
 
 /** Custom dropdown built on the repo's own Menu primitive. */
-function MenuSelect({ value, placeholder, items, disabled, onChange, ariaLabel }: {
+function MenuSelect({
+  value,
+  placeholder,
+  items,
+  disabled,
+  onChange,
+  ariaLabel,
+}: {
   value: string
   placeholder: string
   items: readonly { id: string; label: string; disabled?: boolean }[]
@@ -118,13 +142,16 @@ function MenuSelect({ value, placeholder, items, disabled, onChange, ariaLabel }
       align="end"
       open={open}
       onClose={() => setOpen(false)}
-      onSelect={(id: string) => { setOpen(false); onChange(id) }}
+      onSelect={(id: string) => {
+        setOpen(false)
+        onChange(id)
+      }}
       items={items.map(item => ({
         id: item.id,
         label: item.label,
         ...(item.disabled === true ? { disabled: true } : {}),
       }))}
-      anchor={(
+      anchor={
         <button
           type="button"
           className={css.fieldSelect}
@@ -139,14 +166,19 @@ function MenuSelect({ value, placeholder, items, disabled, onChange, ariaLabel }
           </span>
           <IconChevronRightOutlineRegular size={14} className={css.fieldSelectChevron} />
         </button>
-      )}
+      }
     />
   )
 }
 
 /** One source-scoped create dialog; form state is local to the mount. */
 export function CreateWorktreeDialog({
-  open, onClose, sourceId, initialWorkspaceId, initialRepoId, t,
+  open,
+  onClose,
+  sourceId,
+  initialWorkspaceId,
+  initialRepoId,
+  t,
 }: CreateWorktreeDialogProps): React.ReactNode {
   useSyncExternalStore(gitCoordinator.subscribe, gitCoordinator.getVersion, gitCoordinator.getVersion)
   const source = gitCoordinator.getSource(sourceId)
@@ -167,18 +199,11 @@ export function CreateWorktreeDialog({
   const branchQueryCounter = useRef(0)
 
   const options = useMemo(
-    () => source?.snapshot === undefined ? [] : createSourceOptions(source.snapshot),
+    () => (source?.snapshot === undefined ? [] : createSourceOptions(source.snapshot)),
     [source?.snapshot],
   )
   const busy = source?.busy !== undefined
   const actionLocked = busy || source?.recovery !== undefined
-  // One query identity for the CURRENT repository: an answer for a previously chosen
-  // repository is never rendered (the planner re-reads for the new key instead).
-  const branchQueryKeyForRepo = sourceWorkspaceId === '' ? '' : branchQueryKey(sourceId, sourceWorkspaceId)
-  const currentBranchQuery = branchQuery !== undefined && branchQuery.key === branchQueryKeyForRepo
-    ? branchQuery
-    : undefined
-
   // (Re)initialize on open: fresh branch suggestion + synced directory, and the OpenChamber default of creating WITHOUT a session.
   const prevOpen = useRef(false)
   useEffect(() => {
@@ -206,11 +231,12 @@ export function CreateWorktreeDialog({
   useEffect(() => {
     if (!open) return
     if (options.some(option => option.workspaceId === sourceWorkspaceId)) return
-    const preferred = initialWorkspaceId !== undefined && options.some(option => option.workspaceId === initialWorkspaceId)
-      ? initialWorkspaceId
-      : initialRepoId !== undefined
-        ? (options.find(option => option.repoId === initialRepoId)?.workspaceId ?? options[0]?.workspaceId ?? '')
-        : (options[0]?.workspaceId ?? '')
+    const preferred =
+      initialWorkspaceId !== undefined && options.some(option => option.workspaceId === initialWorkspaceId)
+        ? initialWorkspaceId
+        : initialRepoId !== undefined
+          ? (options.find(option => option.repoId === initialRepoId)?.workspaceId ?? options[0]?.workspaceId ?? '')
+          : (options[0]?.workspaceId ?? '')
     setSourceWorkspaceId(preferred)
   }, [open, options, sourceWorkspaceId, initialWorkspaceId, initialRepoId])
 
@@ -226,49 +252,73 @@ export function CreateWorktreeDialog({
     if (snapshot === undefined || sourceWorkspaceId === '') return undefined
     return snapshot.repos.find(repo => repo.worktrees.some(worktree => worktree.workspaceId === sourceWorkspaceId))
   }, [source?.snapshot, sourceWorkspaceId])
-  const sourceBranch = sourceRepo?.worktrees.find(worktree => worktree.isMain)?.branch
-    ?? sourceRepo?.worktrees[0]?.branch
+  // One query identity for the CURRENT repository: an answer for a previously chosen
+  // repository is never rendered (the planner re-reads for the new key instead).
+  const branchQueryKeyForRepo =
+    sourceWorkspaceId === '' ? '' : branchQueryKey(sourceId, sourceWorkspaceId, sourceRepo?.repoId)
+  const currentBranchQuery =
+    branchQuery !== undefined && branchQuery.key === branchQueryKeyForRepo ? branchQuery : undefined
+
+  const sourceBranch =
+    sourceRepo?.worktrees.find(worktree => worktree.isMain)?.branch ?? sourceRepo?.worktrees[0]?.branch
   // Remember the last chosen source branch per repository (OpenChamber
   // localStorage parity), restored when the dialog opens.
   const sourceBranchStorageKey = sourceRepo === undefined ? null : `dsh-chamber.git.source-branch.${sourceRepo.repoId}`
 
-  const startBranchQuery = (workspaceId: string, expectedRepoId: string | undefined): void => {
-    branchQueryCounter.current += 1
-    const requestId = branchQueryCounter.current
-    const key = branchQueryKey(sourceId, workspaceId)
-    branchQueryFlight.current?.abort()
-    const controller = new AbortController()
-    branchQueryFlight.current = controller
-    setBranchQuery(beginBranchQuery(key, requestId, Date.now()))
-    void gitWorktreeApi.listBranches(sourceId, {
-      sourceWorkspaceId: workspaceId,
-      ...(expectedRepoId === undefined ? {} : { expectedRepoId }),
-    }, controller.signal).then(result => {
-      setBranchQuery(previous => previous === undefined
-        ? previous
-        : settleBranchQuery(previous, key, requestId, { kind: 'ready', result }, Date.now()))
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted) return
-      // An old host package does not serve the method. The snapshot this dialog is driven by
-      // proves the domain is mounted, so degrade to the snapshot candidates instead of
-      // claiming the plugin is missing (design 08 §6.3; the inference is a tested pure helper).
-      const outcome: BranchQueryOutcome = isOldHostFallback(error, gitCoordinator.getSource(sourceId).snapshot !== undefined)
-        ? { kind: 'unsupported' }
-        : {
-            kind: 'failed',
-            code: gitActionErrorCode(error),
-            message: error instanceof Error ? error.message : String(error),
-            // A deterministic host refusal (or a missing domain) cannot be fixed by re-reading;
-            // a transport/git failure can, so only the latter offers the retry affordance. The
-            // page-budget refusal is deterministic by classification but transient in fact.
-            retryable: !isGitHostNotLoaded(error)
-              && (gitActionErrorCode(error) === NOT_DISPATCHED_CODE || !isDeterministicGitRejection(error)),
-          }
-      setBranchQuery(previous => previous === undefined
-        ? previous
-        : settleBranchQuery(previous, key, requestId, outcome, Date.now()))
-    })
-  }
+  const startBranchQuery = useCallback(
+    (workspaceId: string, expectedRepoId: string | undefined): void => {
+      branchQueryCounter.current += 1
+      const requestId = branchQueryCounter.current
+      const key = branchQueryKey(sourceId, workspaceId, expectedRepoId)
+      branchQueryFlight.current?.abort()
+      const controller = new AbortController()
+      branchQueryFlight.current = controller
+      setBranchQuery(beginBranchQuery(key, requestId, Date.now()))
+      void gitWorktreeApi
+        .listBranches(
+          sourceId,
+          {
+            sourceWorkspaceId: workspaceId,
+            ...(expectedRepoId === undefined ? {} : { expectedRepoId }),
+          },
+          controller.signal,
+        )
+        .then(result => {
+          if (controller.signal.aborted) return
+          setBranchQuery(previous =>
+            previous === undefined
+              ? previous
+              : settleBranchQuery(previous, key, requestId, { kind: 'ready', result }, Date.now()),
+          )
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return
+          // An old host package does not serve the method. The snapshot this dialog is driven by
+          // proves the domain is mounted, so degrade to the snapshot candidates instead of
+          // claiming the plugin is missing (design 08 §6.3; the inference is a tested pure helper).
+          const outcome: BranchQueryOutcome = isOldHostFallback(
+            error,
+            gitCoordinator.getSource(sourceId).snapshot !== undefined,
+          )
+            ? { kind: 'unsupported' }
+            : {
+                kind: 'failed',
+                code: gitActionErrorCode(error),
+                message: error instanceof Error ? error.message : String(error),
+                // A deterministic host refusal (or a missing domain) cannot be fixed by re-reading;
+                // a transport/git failure can, so only the latter offers the retry affordance. The
+                // page-budget refusal is deterministic by classification but transient in fact.
+                retryable:
+                  !isGitHostNotLoaded(error) &&
+                  (gitActionErrorCode(error) === NOT_DISPATCHED_CODE || !isDeterministicGitRejection(error)),
+              }
+          setBranchQuery(previous =>
+            previous === undefined ? previous : settleBranchQuery(previous, key, requestId, outcome, Date.now()),
+          )
+        })
+    },
+    [sourceId],
+  )
 
   // ONE read plan (open / workspace resolution / Existing-tab staleness). A second effect used
   // to race this one on reopen and on a repository switch: both started the read in the same
@@ -289,33 +339,36 @@ export function CreateWorktreeDialog({
       return
     }
     if (plan === 'start') startBranchQuery(sourceWorkspaceId, sourceRepo?.repoId)
-    // sourceRepo is read at dispatch time; the plan identity is the effect's dependency set.
-  }, [open, mode, branchQueryKeyForRepo, currentBranchQuery])
+  }, [open, mode, branchQueryKeyForRepo, currentBranchQuery, sourceWorkspaceId, sourceRepo?.repoId, startBranchQuery])
 
   // Closing or unmounting cancels an in-flight read.
-  useEffect(() => () => {
-    branchQueryFlight.current?.abort()
-  }, [])
+  useEffect(
+    () => () => {
+      branchQueryFlight.current?.abort()
+    },
+    [],
+  )
 
   // Candidate choices: the on-demand read when it settled, else the snapshot fallback (old
   // host / failed read). The on-demand read is the primary source; the static list is the fallback.
   const existingBranchChoices = useMemo(
-    () => branchChoices(
-      currentBranchQuery,
-      sourceRepo?.branches ?? [],
-      sourceRepo?.worktrees
-        .filter(worktree => worktree.headState !== 'unborn')
-        .map(worktree => worktree.branch) ?? [],
-    ),
+    () =>
+      branchChoices(
+        currentBranchQuery,
+        sourceRepo?.branches ?? [],
+        sourceRepo?.worktrees.filter(worktree => worktree.headState !== 'unborn').map(worktree => worktree.branch) ??
+          [],
+      ),
     [currentBranchQuery, sourceRepo],
   )
   // No settled answer for the CURRENT repository yet = still reading (an old repo's list is
   // never rendered while the new read is in flight).
-  const branchLoading = open && sourceWorkspaceId !== ''
-    && (currentBranchQuery === undefined || currentBranchQuery.status === 'loading')
-  const branchErrorKey: GitSidebarKey | undefined = currentBranchQuery?.status === 'error'
-    ? removeFailureCopyKey(currentBranchQuery.error?.code) ?? 'branchesReadFailed'
-    : undefined
+  const branchLoading =
+    open && sourceWorkspaceId !== '' && (currentBranchQuery === undefined || currentBranchQuery.status === 'loading')
+  const branchErrorKey: GitSidebarKey | undefined =
+    currentBranchQuery?.status === 'error'
+      ? (removeFailureCopyKey(currentBranchQuery.error?.code) ?? 'branchesReadFailed')
+      : undefined
   // Deterministic refusals (missing domain, source-shape/workspace refusals) cannot be fixed
   // by re-reading; every transport/git failure can. The classifier is computed once when the
   // query fails (branch-query state), not re-derived from the code here.
@@ -421,8 +474,10 @@ export function CreateWorktreeDialog({
   const directoryReady = directoryDraft.trim() !== ''
   const formReady = sourceWorkspaceId !== '' && branchReady && directoryReady
   // Same-repo directory-collision precheck — the new worktree lands at <root>/<repo>/<dir>.
-  const directoryConflict = sourceRepo !== undefined && directoryDraft.trim() !== ''
-    && sourceRepo.worktrees
+  const directoryConflict =
+    sourceRepo !== undefined &&
+    directoryDraft.trim() !== '' &&
+    sourceRepo.worktrees
       .filter(worktree => !worktree.isMain)
       .some(worktree => basenameOf(worktree.path) === directoryDraft.trim())
   // Blur normalization on the branch name (new mode).
@@ -430,7 +485,8 @@ export function CreateWorktreeDialog({
     const normalized = normalizeBranchName(branchName)
     if (normalized !== branchName) {
       setBranchName(normalized)
-      if (!directoryTouched) setDirectoryDraft(uniqueDirectoryName(slugifyBranchName(normalized), takenNames(source?.snapshot)))
+      if (!directoryTouched)
+        setDirectoryDraft(uniqueDirectoryName(slugifyBranchName(normalized), takenNames(source?.snapshot)))
     }
   }
 
@@ -441,12 +497,22 @@ export function CreateWorktreeDialog({
       title={t('createTitle')}
       closeLabel={t('close')}
       className={css.dialog}
-      footer={(
+      footer={
         <>
-          <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
-          <Button variant="outline" disabled={actionLocked || !formReady} onClick={() => { void runCreate() }}>{busy ? t('creating') : t('createConfirm')}</Button>
+          <Button variant="outline" disabled={busy} onClick={close}>
+            {t('cancel')}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={actionLocked || !formReady}
+            onClick={() => {
+              void runCreate()
+            }}
+          >
+            {busy ? t('creating') : t('createConfirm')}
+          </Button>
         </>
-      )}
+      }
     >
       <div className={css.fields}>
         <div className={css.tabs} role="tablist" aria-label={t('branchMode')}>
@@ -491,126 +557,140 @@ export function CreateWorktreeDialog({
           className={css.tabPanel}
           aria-labelledby={mode === 'new' ? `${tabsId}-new` : `${tabsId}-existing`}
         >
-        {mode === 'new' ? (
-          <>
-            <label>
-              <span>{t('branchName')}</span>
-              <Input
-                className={css.fieldInput}
-                value={branchName}
-                disabled={actionLocked}
-                placeholder={t('branchPlaceholder')}
-                onChange={event => { setBranchName(event.target.value) }}
-                onBlur={normalizeOnBlur}
-              />
-            </label>
-            <label>
-              <span className={css.fieldRow}>
-                <span>{t('worktreeDirectory')}</span>
-                {directoryTouched && directoryDraft.trim() !== slugifyBranchName(branchName) && (
-                  <button
-                    type="button"
-                    className={css.resetDirectory}
-                    disabled={actionLocked}
-                    onClick={() => setDirectoryTouched(false)}
-                  >
-                    {t('resetDirectory')}
-                  </button>
-                )}
-              </span>
-              <Input
-                className={css.fieldInput}
-                value={directoryDraft}
-                disabled={actionLocked}
-                placeholder={t('worktreeDirectoryPlaceholder')}
-                onChange={event => { setDirectoryTouched(true); setDirectoryDraft(event.target.value) }}
-              />
-            </label>
-            {directoryConflict && (
-              // Outside the <label> — a label only accepts phrasing content.
-              <p className={css.directoryConflict} role="alert">{t('directoryConflictHint')}</p>
-            )}
-            <label>
-              <span>{t('sourceBranch')}</span>
-              <MenuSelect
-                value={startRef}
-                placeholder={branchLoading ? t('branchesLoading') : (sourceBranch ?? t('sourceBranchDefault'))}
-                // The main checkout's branch stays SELECTABLE: the host resolves it
-                // to that branch's HEAD, and filtering it out would leave a remembered
-                // pick shadowing main and single-branch repositories.
-                items={branchMenuItems}
-                disabled={actionLocked || branchLoading}
-                ariaLabel={t('sourceBranch')}
-                onChange={value => {
-                  setStartRef(value)
-                  try {
-                    if (sourceBranchStorageKey !== null) {
-                      localStorage.setItem(sourceBranchStorageKey, value)
-                    }
-                  } catch {
-                    // Persistence is best-effort; a failed write never blocks.
-                  }
-                }}
-              />
-            </label>
-            {startRef !== '' && sourceBranch !== undefined && startRef !== sourceBranch && (
-              <p className={css.sourceFrom}>{t('sourceFrom').replace('{source}', startRef)}</p>
-            )}
-          </>
-        ) : (
-          <>
-            <label>
-              <span>{t('existingBranch')}</span>
-              {branchLoading ? (
-                <MenuSelect
-                  value=""
-                  placeholder={t('branchesLoading')}
-                  items={[]}
-                  disabled
-                  ariaLabel={t('existingBranch')}
-                  onChange={() => {}}
-                />
-              ) : existingBranchChoices.length > 0 ? (
-                <MenuSelect
-                  value={branchName}
-                  placeholder={t('existingBranchPlaceholder')}
-                  items={branchMenuItems}
-                  disabled={actionLocked}
-                  ariaLabel={t('existingBranch')}
-                  onChange={value => { setBranchName(value) }}
-                />
-              ) : branchErrorKey !== undefined ? (
-                // A failed read with no snapshot fallback must not degrade into blind typing.
-                <MenuSelect
-                  value=""
-                  placeholder={t(branchErrorKey)}
-                  items={[]}
-                  disabled
-                  ariaLabel={t('existingBranch')}
-                  onChange={() => {}}
-                />
-              ) : (
+          {mode === 'new' ? (
+            <>
+              <label>
+                <span>{t('branchName')}</span>
                 <Input
                   className={css.fieldInput}
                   value={branchName}
                   disabled={actionLocked}
-                  placeholder={t('existingBranchPlaceholder')}
-                  onChange={event => { setBranchName(event.target.value) }}
+                  placeholder={t('branchPlaceholder')}
+                  onChange={event => {
+                    setBranchName(event.target.value)
+                  }}
+                  onBlur={normalizeOnBlur}
                 />
+              </label>
+              <label>
+                <span className={css.fieldRow}>
+                  <span>{t('worktreeDirectory')}</span>
+                  {directoryTouched && directoryDraft.trim() !== slugifyBranchName(branchName) && (
+                    <button
+                      type="button"
+                      className={css.resetDirectory}
+                      disabled={actionLocked}
+                      onClick={() => setDirectoryTouched(false)}
+                    >
+                      {t('resetDirectory')}
+                    </button>
+                  )}
+                </span>
+                <Input
+                  className={css.fieldInput}
+                  value={directoryDraft}
+                  disabled={actionLocked}
+                  placeholder={t('worktreeDirectoryPlaceholder')}
+                  onChange={event => {
+                    setDirectoryTouched(true)
+                    setDirectoryDraft(event.target.value)
+                  }}
+                />
+              </label>
+              {directoryConflict && (
+                // Outside the <label> — a label only accepts phrasing content.
+                <p className={css.directoryConflict} role="alert">
+                  {t('directoryConflictHint')}
+                </p>
               )}
-            </label>
-            <label>
-              <span>{t('worktreeDirectory')}</span>
-              <Input
-                className={css.fieldInput}
-                value={directoryDraft}
-                disabled={actionLocked}
-                placeholder={t('worktreeDirectoryPlaceholder')}
-                onChange={event => { setDirectoryTouched(true); setDirectoryDraft(event.target.value) }}
-              />
-            </label>
-          </>
-        )}
+              <label>
+                <span>{t('sourceBranch')}</span>
+                <MenuSelect
+                  value={startRef}
+                  placeholder={branchLoading ? t('branchesLoading') : (sourceBranch ?? t('sourceBranchDefault'))}
+                  // The main checkout's branch stays SELECTABLE: the host resolves it
+                  // to that branch's HEAD, and filtering it out would leave a remembered
+                  // pick shadowing main and single-branch repositories.
+                  items={branchMenuItems}
+                  disabled={actionLocked || branchLoading}
+                  ariaLabel={t('sourceBranch')}
+                  onChange={value => {
+                    setStartRef(value)
+                    try {
+                      if (sourceBranchStorageKey !== null) {
+                        localStorage.setItem(sourceBranchStorageKey, value)
+                      }
+                    } catch {
+                      // Persistence is best-effort; a failed write never blocks.
+                    }
+                  }}
+                />
+              </label>
+              {startRef !== '' && sourceBranch !== undefined && startRef !== sourceBranch && (
+                <p className={css.sourceFrom}>{t('sourceFrom').replace('{source}', startRef)}</p>
+              )}
+            </>
+          ) : (
+            <>
+              <label>
+                <span>{t('existingBranch')}</span>
+                {branchLoading ? (
+                  <MenuSelect
+                    value=""
+                    placeholder={t('branchesLoading')}
+                    items={[]}
+                    disabled
+                    ariaLabel={t('existingBranch')}
+                    onChange={() => {}}
+                  />
+                ) : existingBranchChoices.length > 0 ? (
+                  <MenuSelect
+                    value={branchName}
+                    placeholder={t('existingBranchPlaceholder')}
+                    items={branchMenuItems}
+                    disabled={actionLocked}
+                    ariaLabel={t('existingBranch')}
+                    onChange={value => {
+                      setBranchName(value)
+                    }}
+                  />
+                ) : branchErrorKey !== undefined ? (
+                  // A failed read with no snapshot fallback must not degrade into blind typing.
+                  <MenuSelect
+                    value=""
+                    placeholder={t(branchErrorKey)}
+                    items={[]}
+                    disabled
+                    ariaLabel={t('existingBranch')}
+                    onChange={() => {}}
+                  />
+                ) : (
+                  <Input
+                    className={css.fieldInput}
+                    value={branchName}
+                    disabled={actionLocked}
+                    placeholder={t('existingBranchPlaceholder')}
+                    onChange={event => {
+                      setBranchName(event.target.value)
+                    }}
+                  />
+                )}
+              </label>
+              <label>
+                <span>{t('worktreeDirectory')}</span>
+                <Input
+                  className={css.fieldInput}
+                  value={directoryDraft}
+                  disabled={actionLocked}
+                  placeholder={t('worktreeDirectoryPlaceholder')}
+                  onChange={event => {
+                    setDirectoryTouched(true)
+                    setDirectoryDraft(event.target.value)
+                  }}
+                />
+              </label>
+            </>
+          )}
         </div>
         {currentBranchQuery?.status === 'ready' && currentBranchQuery.result?.truncated === true && (
           <p className={css.sourceFrom}>{t('branchesTruncated')}</p>
@@ -635,7 +715,11 @@ export function CreateWorktreeDialog({
             )}
           </p>
         )}
-        {formError !== null && <p className={css.formError} role="alert">{formError}</p>}
+        {formError !== null && (
+          <p className={css.formError} role="alert">
+            {formError}
+          </p>
+        )}
       </div>
     </Modal>
   )

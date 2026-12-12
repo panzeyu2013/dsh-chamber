@@ -47,8 +47,8 @@ test('the per-workspace Git seat is declared in the SlotMap, declared in the sid
   // alert (workspaceId '') + per-workspace occupant rendered INSIDE the
   // workspace header row (before rowActions — OpenChamber-style, the row
   // itself is the git surface).
-  assert.match(mountCombined, /renderWorkspaceGit\('sidebar\.workspace\.git', \{ wide \}, \{\s*hookContext:\s*\{\s*sourceId:\s*server\.id,\s*workspaceId:\s*''/)
-  assert.match(mountCombined, /renderWorkspaceGit\('sidebar\.workspace\.git', \{ wide \}, \{\s*hookContext:\s*\{\s*sourceId:\s*server\.id,\s*workspaceId:\s*workspace\.id/)
+  assert.match(mountCombined, /renderWorkspaceGit\(\s*'sidebar\.workspace\.git',\s+\{ wide \},\s+\{\s*hookContext:\s*\{\s*sourceId:\s*server\.id,\s*workspaceId:\s*''/)
+  assert.match(mountCombined, /renderWorkspaceGit\(\s*'sidebar\.workspace\.git',\s+\{ wide \},\s+\{\s*hookContext:\s*\{\s*sourceId:\s*server\.id,\s*workspaceId:\s*workspace\.id/)
   // The per-workspace occupant (workspaceId: workspace.id) must sit after
   // the workspace title and before (left of) the row actions cluster. Locate
   // the workspace-scoped call specifically, in whichever file owns it.

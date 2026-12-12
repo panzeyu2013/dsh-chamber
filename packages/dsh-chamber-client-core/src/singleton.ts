@@ -17,8 +17,8 @@ export function assertSingletonModule(name: string): void {
   const registry = global[REGISTRY] ?? (global[REGISTRY] = {})
   if (registry[name] === true) {
     console.error(
-      `[dsh-chamber] 共享单例模块 "${name}" 被实例化多次——跨 ctx 共享已失效 `
-      + '(vite shared chunk 去重被破坏；chamberBridge/视图偏好/搜索的跨来源一致性将回归 per-shell 分裂)。请检查打包配置。',
+      `[dsh-chamber] 共享单例模块 "${name}" 被实例化多次——跨 ctx 共享已失效 ` +
+        '(vite shared chunk 去重被破坏；chamberBridge/视图偏好/搜索的跨来源一致性将回归 per-shell 分裂)。请检查打包配置。',
     )
   } else {
     registry[name] = true

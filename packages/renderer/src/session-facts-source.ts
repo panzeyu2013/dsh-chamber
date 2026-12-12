@@ -82,7 +82,12 @@ import { isWatermark } from './watermark.ts'
 import { isPlainRecord } from './plain-record.ts'
 import { hadSchedulingGap, observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import { isPageChannelKeepaliveItem } from '@dsh-chamber/dsh-chamber-client-core/page-channel'
-import { acquireHttpBudget, httpBudgetLaneFor, httpBudgetLeaseFor, type HttpBudgetUnscheduledReason } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+import {
+  acquireHttpBudget,
+  httpBudgetLaneFor,
+  httpBudgetLeaseFor,
+  type HttpBudgetUnscheduledReason,
+} from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import { classifyObservation, isAdmissible } from '@dsh-chamber/dsh-stream-state'
 
 export type SessionFactsVerdict = 'ok' | 'legacy-gateway' | 'degraded'
@@ -263,7 +268,6 @@ export function isFactsDecisionUsable(snapshot: SessionFactsSnapshot): boolean {
   return snapshot.verdict === 'ok' && snapshot.serviceable !== false && snapshot.stale !== true
 }
 
-
 /** 探测观测（只交事实，HTTP carrier 由本模块拥有）。 */
 export type SessionFactsProbeOutcome =
   | { kind: 'response'; status: number; body?: unknown }
@@ -344,7 +348,6 @@ export interface SessionFactsSource {
   getSnapshot(): SessionFactsSnapshot | undefined
 }
 
-
 function stringOrNull(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
 }
@@ -401,8 +404,8 @@ function warnGoalRowShape(): undefined {
   if (warnedGoalRowShape) return undefined
   warnedGoalRowShape = true
   console.warn(
-    '[session-facts] row goal has an unexpected shape — treating it as UNKNOWN '
-    + '(not as "no goal"); last-known goal facts stay in force',
+    '[session-facts] row goal has an unexpected shape — treating it as UNKNOWN ' +
+      '(not as "no goal"); last-known goal facts stay in force',
   )
   return undefined
 }
@@ -413,17 +416,22 @@ export function parseSessionFactsRow(value: unknown): SessionFactsRow | null {
   const sessionId = stringOrNull(value.sessionId)
   if (sessionId === null) return null
   const pending = value.pendingKind === 'approval' || value.pendingKind === 'question' ? value.pendingKind : null
-  const completedAtSource = value.completedAtSource === 'observed' || value.completedAtSource === 'reconstructed'
-    ? value.completedAtSource
-    : null
+  const completedAtSource =
+    value.completedAtSource === 'observed' || value.completedAtSource === 'reconstructed'
+      ? value.completedAtSource
+      : null
   let lastTurnEnd: SessionFactsTurnEnd | null = null
   if (isPlainRecord(value.lastTurnEnd) && typeof value.lastTurnEnd.kind === 'string') {
     // kind 词汇之外的值按「已知非完成」处理（完成判定语义）；cause 只接受 known 值。
     const rawCause = value.lastTurnEnd.cause
-    const cause = rawCause === 'user' || rawCause === 'parent' || rawCause === 'hook'
-      || rawCause === 'disposed' || rawCause === 'legacy'
-      ? rawCause
-      : undefined
+    const cause =
+      rawCause === 'user' ||
+      rawCause === 'parent' ||
+      rawCause === 'hook' ||
+      rawCause === 'disposed' ||
+      rawCause === 'legacy'
+        ? rawCause
+        : undefined
     lastTurnEnd = {
       kind: value.lastTurnEnd.kind as SessionFactsTurnEndKind,
       ...(cause !== undefined ? { cause } : {}),
@@ -435,15 +443,15 @@ export function parseSessionFactsRow(value: unknown): SessionFactsRow | null {
   // goal（保留）；对象经白名单解析，坏形状 = unknown + warn-once。必须先解析再
   // 决定写入：坏形状解析为 undefined 时**不得**写出 own property goal:undefined
   // （那会让未知行带上一个假字段，绕过 Object.hasOwn 判定）。
-  const goal = value.goal === undefined
-    ? undefined
-    : value.goal === null ? null : parseSessionFactsGoalFact(value.goal)
+  const goal = value.goal === undefined ? undefined : value.goal === null ? null : parseSessionFactsGoalFact(value.goal)
   return {
     sessionId,
     running: value.running === true,
     pendingKind: pending,
     subagentCount: nonNegativeInt(value.subagentCount),
-    ...(typeof value.subagentRunningCount === 'number' && Number.isSafeInteger(value.subagentRunningCount) && value.subagentRunningCount >= 0
+    ...(typeof value.subagentRunningCount === 'number' &&
+    Number.isSafeInteger(value.subagentRunningCount) &&
+    value.subagentRunningCount >= 0
       ? { subagentRunningCount: value.subagentRunningCount }
       : {}),
     ...(value.lineageVerified === true ? { lineageVerified: true } : {}),
@@ -491,10 +499,13 @@ export function parseSessionFactsSnapshotValue(value: unknown): {
   const host = isPlainRecord(value.host) ? value.host : {}
   // 诊断是加法描述字段：只看 baselines（完整基线数），其余键一概不解析。
   const diagnostics = isPlainRecord(value.diagnostics) ? value.diagnostics : null
-  const baselines = diagnostics !== null && typeof diagnostics.baselines === 'number'
-    && Number.isSafeInteger(diagnostics.baselines) && diagnostics.baselines >= 0
-    ? diagnostics.baselines
-    : undefined
+  const baselines =
+    diagnostics !== null &&
+    typeof diagnostics.baselines === 'number' &&
+    Number.isSafeInteger(diagnostics.baselines) &&
+    diagnostics.baselines >= 0
+      ? diagnostics.baselines
+      : undefined
   return {
     protocol: value.protocol,
     mode: value.mode === 'sse' || value.mode === 'poll' || value.mode === 'off' ? value.mode : null,
@@ -590,16 +601,23 @@ function bodyHasDisabledCode(body: unknown): boolean {
 export function sessionFactsRowSignature(row: SessionFactsRow): string {
   return JSON.stringify([
     // 缺席（旧网关）与 0（新网关）必须可区分：-1 是「没有这个证据」的哨兵。
-    row.running, row.pendingKind, row.subagentCount, row.subagentRunningCount ?? -1,
-    row.lineageVerified === true, row.subagentKnown === true, row.updatedAt,
-    row.completedAt, row.completedAtSource,
+    row.running,
+    row.pendingKind,
+    row.subagentCount,
+    row.subagentRunningCount ?? -1,
+    row.lineageVerified === true,
+    row.subagentKnown === true,
+    row.updatedAt,
+    row.completedAt,
+    row.completedAtSource,
     row.lastTurnEnd === null
       ? null
       : [row.lastTurnEnd.kind, row.lastTurnEnd.cause ?? null, row.lastTurnEnd.at, row.lastTurnEnd.seq ?? null],
-    row.goal === undefined ? 'u' : row.goal === null ? 'n' : [
-      row.goal.goalId, row.goal.revision, row.goal.phase,
-      row.goal.activation ?? null, row.goal.updatedAt ?? null,
-    ],
+    row.goal === undefined
+      ? 'u'
+      : row.goal === null
+        ? 'n'
+        : [row.goal.goalId, row.goal.revision, row.goal.phase, row.goal.activation ?? null, row.goal.updatedAt ?? null],
   ])
 }
 
@@ -613,30 +631,40 @@ export function sessionFactsRowSignature(row: SessionFactsRow): string {
 function sameTurnEnd(left: SessionFactsRow['lastTurnEnd'], right: SessionFactsRow['lastTurnEnd']): boolean {
   if (left === right) return true
   if (left === null || right === null) return false
-  return left.kind === right.kind && (left.cause ?? null) === (right.cause ?? null)
-    && left.at === right.at && (left.seq ?? null) === (right.seq ?? null)
+  return (
+    left.kind === right.kind &&
+    (left.cause ?? null) === (right.cause ?? null) &&
+    left.at === right.at &&
+    (left.seq ?? null) === (right.seq ?? null)
+  )
 }
 
 function sameGoalFact(left: SessionFactsRow['goal'], right: SessionFactsRow['goal']): boolean {
   if (left === right) return true
   if (left === undefined || left === null || right === undefined || right === null) return false
-  return left.goalId === right.goalId && left.revision === right.revision && left.phase === right.phase
-    && (left.activation ?? null) === (right.activation ?? null)
-    && (left.updatedAt ?? null) === (right.updatedAt ?? null)
+  return (
+    left.goalId === right.goalId &&
+    left.revision === right.revision &&
+    left.phase === right.phase &&
+    (left.activation ?? null) === (right.activation ?? null) &&
+    (left.updatedAt ?? null) === (right.updatedAt ?? null)
+  )
 }
 
 export function sameRowFacts(left: SessionFactsRow, right: SessionFactsRow): boolean {
-  return left.running === right.running
-    && left.pendingKind === right.pendingKind
-    && left.subagentCount === right.subagentCount
-    && (left.subagentRunningCount ?? -1) === (right.subagentRunningCount ?? -1)
-    && (left.lineageVerified === true) === (right.lineageVerified === true)
-    && (left.subagentKnown === true) === (right.subagentKnown === true)
-    && left.updatedAt === right.updatedAt
-    && left.completedAt === right.completedAt
-    && left.completedAtSource === right.completedAtSource
-    && sameTurnEnd(left.lastTurnEnd, right.lastTurnEnd)
-    && sameGoalFact(left.goal, right.goal)
+  return (
+    left.running === right.running &&
+    left.pendingKind === right.pendingKind &&
+    left.subagentCount === right.subagentCount &&
+    (left.subagentRunningCount ?? -1) === (right.subagentRunningCount ?? -1) &&
+    (left.lineageVerified === true) === (right.lineageVerified === true) &&
+    (left.subagentKnown === true) === (right.subagentKnown === true) &&
+    left.updatedAt === right.updatedAt &&
+    left.completedAt === right.completedAt &&
+    left.completedAtSource === right.completedAtSource &&
+    sameTurnEnd(left.lastTurnEnd, right.lastTurnEnd) &&
+    sameGoalFact(left.goal, right.goal)
+  )
 }
 
 /**
@@ -699,12 +727,17 @@ export function applySessionFactsDelta(current: SessionFactsSnapshot, value: unk
     // A7 ①：逐字段比较（不产生签名串）。字段集与 sessionFactsRowSignature 逐字一致，
     // 见该函数的契约注释；两处字段集必须同批修改。
     else if (!sameRowFacts(before, row)) changed += 1
-    else if (before.factAt === row.factAt && before.firstSeenByDelta === undefined
-      && before.identityConfirmed === undefined && before.completedAtDomain === undefined) continue
+    else if (
+      before.factAt === row.factAt &&
+      before.firstSeenByDelta === undefined &&
+      before.identityConfirmed === undefined &&
+      before.completedAtDomain === undefined
+    )
+      continue
     // 行来源位不在网关平面赋值（P1）：added/activity/tombstone 行都会误带该位；上游
     // observeRunning 的第二支只由 status 事件触发——该位只由无壳观察者的 status 首建
     // （source-mux-facts.handleStatus），增量帧只写 wire 行。
-    storeSessionFactsRow(nextRows ??= { ...current.rows }, row)
+    storeSessionFactsRow((nextRows ??= { ...current.rows }), row)
   }
   for (const sessionId of removed) {
     if (Object.hasOwn(nextRows ?? current.rows, sessionId)) {
@@ -730,7 +763,6 @@ export function applySessionFactsDelta(current: SessionFactsSnapshot, value: unk
   const hint = added > 0 ? 'added' : removedRows > 0 ? 'removed' : changed > 0 ? 'changed' : null
   return { next, refetch: false, hint }
 }
-
 
 interface ProbeFlight {
   controller: AbortController
@@ -780,7 +812,7 @@ interface SourceState {
 export function createSessionFactsSource(options: SessionFactsSourceOptions): SessionFactsSource {
   const fetchImpl = options.fetchImpl ?? fetch
   const now = options.now ?? (() => Date.now())
-  const basePath = options.basePath ?? ('/api/i/' + options.sourceId)
+  const basePath = options.basePath ?? '/api/i/' + options.sourceId
   const silenceMs = options.silenceMs ?? SESSION_FACTS_SILENCE_MS
   const pollIntervalMs = options.pollIntervalMs ?? SESSION_FACTS_POLL_MS
   const reconnectMs = options.reconnectMs ?? SESSION_FACTS_RECONNECT_MS
@@ -912,11 +944,17 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
    * + 多余 GET）。换代/断连/stop 的整表清理也经本函数，时钟所有权只有这一处。
    */
   const stopPollTimer = (): void => {
-    if (state.pollTimer !== null) { clearInterval(state.pollTimer); state.pollTimer = null }
+    if (state.pollTimer !== null) {
+      clearInterval(state.pollTimer)
+      state.pollTimer = null
+    }
   }
 
   const clearTimers = (): void => {
-    if (state.probeTimer !== null) { clearTimeout(state.probeTimer); state.probeTimer = null }
+    if (state.probeTimer !== null) {
+      clearTimeout(state.probeTimer)
+      state.probeTimer = null
+    }
     stopPollTimer()
     clearSilenceTimer()
   }
@@ -1008,14 +1046,29 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       if (timedOut) {
         // Page throttling is not a source answer: leave the facts untouched and retry.
         if (pageSchedule.hadGap(now())) {
-          recordEvidence('gateway-facts', 'unscheduled', {
-            source: options.sourceId, windowMs: now() - dispatchedAt, queuedMs, reason: 'scheduling-gap',
-          }, false)
+          recordEvidence(
+            'gateway-facts',
+            'unscheduled',
+            {
+              source: options.sourceId,
+              windowMs: now() - dispatchedAt,
+              queuedMs,
+              reason: 'scheduling-gap',
+            },
+            false,
+          )
           return { kind: 'unscheduled', reason: 'scheduling-gap', queuedMs }
         }
-        recordEvidence('gateway-facts', 'deadline', {
-          source: options.sourceId, windowMs: now() - dispatchedAt, queuedMs,
-        }, true)
+        recordEvidence(
+          'gateway-facts',
+          'deadline',
+          {
+            source: options.sourceId,
+            windowMs: now() - dispatchedAt,
+            queuedMs,
+          },
+          true,
+        )
       }
       return { kind: 'failure', reason: timedOut ? 'timeout' : 'network' }
     } finally {
@@ -1038,10 +1091,14 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
   const publishProbe = (
     outcome: SessionFactsProbeOutcome,
   ): { probe: SessionFactsProbe; parsed: ReturnType<typeof parseSessionFactsSnapshotValue> } => {
-    const parsed = outcome.kind === 'response' && outcome.status >= 200 && outcome.status < 300
-      ? parseSessionFactsSnapshotValue(outcome.body) : null
-    const probe = parsed !== null && outcome.kind === 'response'
-      ? classifyParsedSnapshot(parsed, outcome.status) : classifySessionFactsProbe(outcome)
+    const parsed =
+      outcome.kind === 'response' && outcome.status >= 200 && outcome.status < 300
+        ? parseSessionFactsSnapshotValue(outcome.body)
+        : null
+    const probe =
+      parsed !== null && outcome.kind === 'response'
+        ? classifyParsedSnapshot(parsed, outcome.status)
+        : classifySessionFactsProbe(outcome)
     // A version/service verdict cannot supply the missing authoritative rows.
     if (parsed !== null && (!state.gap || probe.verdict === 'ok')) {
       // 内容水位只认**游标前进**，不认「探测成功」：同游标的快照只是来源在复述既有状态，
@@ -1119,9 +1176,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
    * watcher-disabled 重试无意义。
    */
   const shouldRetryProbe = (probe: SessionFactsProbe): boolean =>
-    probe.degradation === 'unavailable'
-    || probe.degradation === 'unversioned'
-    || probe.degradation === 'legacy-gateway'
+    probe.degradation === 'unavailable' || probe.degradation === 'unversioned' || probe.degradation === 'legacy-gateway'
 
   const probeOnce = async (): Promise<void> => {
     if (state.probe || state.stopped || !state.connected) return
@@ -1146,7 +1201,10 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       const { probe, parsed } = publishProbe(outcome)
       if (signal.aborted) return
       if (probe.verdict === 'ok' && parsed !== null) {
-        if (state.gap) { scheduleProbe(reconnectMs); return }
+        if (state.gap) {
+          scheduleProbe(reconnectMs)
+          return
+        }
         startDelivery(parsed.mode, parsed.features)
         return
       }
@@ -1185,16 +1243,23 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     if (silenceMs <= 0 || state.stopSilenceWatchdog !== null) return
     // Keep receiving events during occlusion. Only the redundant snapshot
     // check pauses. The page resume pass owns the immediate reconciliation.
-    state.stopSilenceWatchdog = startForegroundInterval(() => {
-      if (state.stopped) return
-      const at = now()
-      if (at - state.lastFrameAt <= silenceMs) return
-      const transportAlive = state.lastLivenessAt > 0 && at - state.lastLivenessAt <= silenceMs
-      diagnostic('[session-facts] session-facts channel silent beyond ' + String(silenceMs) + 'ms; reconciling via snapshot'
-        + (transportAlive ? ' (transport alive; not marking stale)' : ''))
-      if (!transportAlive) markStale()
-      void probeOnce()
-    }, Math.max(1000, Math.floor(silenceMs / 3)))
+    state.stopSilenceWatchdog = startForegroundInterval(
+      () => {
+        if (state.stopped) return
+        const at = now()
+        if (at - state.lastFrameAt <= silenceMs) return
+        const transportAlive = state.lastLivenessAt > 0 && at - state.lastLivenessAt <= silenceMs
+        diagnostic(
+          '[session-facts] session-facts channel silent beyond ' +
+            String(silenceMs) +
+            'ms; reconciling via snapshot' +
+            (transportAlive ? ' (transport alive; not marking stale)' : ''),
+        )
+        if (!transportAlive) markStale()
+        void probeOnce()
+      },
+      Math.max(1000, Math.floor(silenceMs / 3)),
+    )
   }
 
   /**
@@ -1233,15 +1298,21 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     // scheduling gap; the carrier really died either way (design 14 §D4).
     if (schedulingGap) {
       recordEvidence('facts-stream', 'unscheduled', detail, false)
-      diagnostic('[session-facts] channel failed during an unscheduled window ('
-        + code + '); channel resubscribes, facts marked stale', new Error(message))
+      diagnostic(
+        '[session-facts] channel failed during an unscheduled window (' +
+          code +
+          '); channel resubscribes, facts marked stale',
+        new Error(message),
+      )
       markStale()
       return
     }
     const verdict = classifyObservation({ outcome: 'error', errorName: code, errorMessage: message })
     recordEvidence('facts-stream', verdict, detail, isAdmissible(verdict))
     diagnostic(
-      '[session-facts] session-facts channel failed (' + code + '); channel resubscribes, awaiting an admissible success',
+      '[session-facts] session-facts channel failed (' +
+        code +
+        '); channel resubscribes, awaiting an admissible success',
       new Error(message),
     )
     markStale()
@@ -1266,9 +1337,15 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     const { signal } = state.generationController
     try {
       const subscription = factory({
-        onItem: (event, data) => { if (!signal.aborted) applyItem(event, data) },
-        onOpen: () => { if (!signal.aborted) handleSubscriptionOpen() },
-        onError: (code, message) => { if (!signal.aborted) handleSubscriptionError(code, message) },
+        onItem: (event, data) => {
+          if (!signal.aborted) applyItem(event, data)
+        },
+        onOpen: () => {
+          if (!signal.aborted) handleSubscriptionOpen()
+        },
+        onError: (code, message) => {
+          if (!signal.aborted) handleSubscriptionError(code, message)
+        },
       })
       if (signal.aborted) {
         subscription.close()
@@ -1293,7 +1370,9 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     if (signal.aborted || pollIntervalMs <= 0 || state.pollTimer !== null) return
     // A polling-only source has no live stream to deliver background
     // notifications. Its delivery clock is independent of foreground sampling.
-    state.pollTimer = setInterval(() => { void probeOnce() }, pollIntervalMs)
+    state.pollTimer = setInterval(() => {
+      void probeOnce()
+    }, pollIntervalMs)
   }
 
   /** Keep subsequent deltas provisional until a compatible full snapshot arrives.
@@ -1331,12 +1410,21 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     }
     if (event === 'sync' || event === 'snapshot') {
       const parsed = parseSessionFactsSnapshotValue(value)
-      if (parsed === null) { requireSnapshot(); return }
-      if (classifyParsedSnapshot(parsed, 200).verdict !== 'ok') { requireSnapshot('incompatible'); return }
+      if (parsed === null) {
+        requireSnapshot()
+        return
+      }
+      if (classifyParsedSnapshot(parsed, 200).verdict !== 'ok') {
+        requireSnapshot('incompatible')
+        return
+      }
       // 整量帧与 probe/refetch 共用同一道游标单调门：旧 sync 帧不得回退快照。
       const pending = state.probe
-      if (publishCompleteSnapshot(parsed, 'ok', null, parsed.mode ?? state.snapshot?.mode ?? 'sse')
-        && pending && pending === state.probe) {
+      if (
+        publishCompleteSnapshot(parsed, 'ok', null, parsed.mode ?? state.snapshot?.mode ?? 'sse') &&
+        pending &&
+        pending === state.probe
+      ) {
         // A fresher authoritative stream snapshot supersedes this read. Its late
         // failure must neither mark the new snapshot stale nor re-arm a retry.
         state.probe = null
@@ -1345,7 +1433,10 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       return
     }
     const current = state.snapshot
-    if (current === undefined) { void probeOnce(); return }
+    if (current === undefined) {
+      void probeOnce()
+      return
+    }
     // One committed gateway batch increments the cursor by exactly one. A
     // missing removal or completion is not repaired by a later unrelated delta.
     const cursor = isPlainRecord(value) ? value.cursor : undefined
@@ -1353,8 +1444,12 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       const gap = state.gap
       const latest = gap ? gap.through + gap.tail.length : current.cursor
       if (cursor <= latest) return
-      if (!gap || cursor > latest + 1 || gap.tail.length >= MAX_REPAIR_TAIL_FRAMES
-        || gap.chars + data.length > MAX_REPAIR_TAIL_CHARS) {
+      if (
+        !gap ||
+        cursor > latest + 1 ||
+        gap.tail.length >= MAX_REPAIR_TAIL_FRAMES ||
+        gap.chars + data.length > MAX_REPAIR_TAIL_CHARS
+      ) {
         state.gap = { through: cursor, tail: [], chars: 0 }
       } else {
         gap.tail.push(value)
@@ -1365,7 +1460,10 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       return
     }
     const outcome = applySessionFactsDelta(current, value)
-    if (outcome.refetch) { requireSnapshot(); return }
+    if (outcome.refetch) {
+      requireSnapshot()
+      return
+    }
     if (outcome.next === null) return
     const next = outcome.next
     // 增量**空发去重**（P0 facts 发布风暴）：应用后的快照只在**内容**变化时发布——行集/行
@@ -1382,11 +1480,12 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     // 整量快照（probe/sync）；判定/通知字段不在 factAt 上，不受影响。发布速率量级由
     // runtimeReportSignature 的 factAt 1s 桶承担。stale 比较是必需的：增量帧是 admissible success，会把
     // stale true 翻回 false，那是一次真实的载体恢复，必须发布。
-    const changed = outcome.hint !== null
-      || next.hostState !== current.hostState
-      || next.serviceable !== current.serviceable
-      || next.mode !== current.mode
-      || next.stale !== current.stale
+    const changed =
+      outcome.hint !== null ||
+      next.hostState !== current.hostState ||
+      next.serviceable !== current.serviceable ||
+      next.mode !== current.mode ||
+      next.stale !== current.stale
     state.snapshot = { ...next, lastEventAt: now() }
     if (changed) {
       emit()
@@ -1477,27 +1576,45 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       // A brief loss of visibility does not invalidate a complete, recently
       // observed baseline with a live stream. The regular silence watchdog
       // still owns the next full read. Explicit recovery always probes.
-      if (reason === 'resume' && snapshot?.mode === 'sse' && state.subscription !== null
-        && isFactsDecisionUsable(snapshot) && (snapshot.baselines ?? 0) > 0 && snapshot.lastEventAt !== null) {
+      if (
+        reason === 'resume' &&
+        snapshot?.mode === 'sse' &&
+        state.subscription !== null &&
+        isFactsDecisionUsable(snapshot) &&
+        (snapshot.baselines ?? 0) > 0 &&
+        snapshot.lastEventAt !== null
+      ) {
         const at = now()
         const contentAge = at - snapshot.lastEventAt
         const linkAge = at - state.lastLivenessAt
         const freshForMs = silenceMs / 3
-        if (contentAge >= 0 && contentAge < freshForMs && state.lastLivenessAt > 0
-          && linkAge >= 0 && linkAge < freshForMs) return
+        if (
+          contentAge >= 0 &&
+          contentAge < freshForMs &&
+          state.lastLivenessAt > 0 &&
+          linkAge >= 0 &&
+          linkAge < freshForMs
+        )
+          return
       }
       void probeOnce()
     },
     stop,
     subscribe(listener) {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
     onRowHint(listener) {
       hintListeners.add(listener)
-      return () => { hintListeners.delete(listener) }
+      return () => {
+        hintListeners.delete(listener)
+      }
     },
     /** 仅测试缝（D4）：生产零调用，见接口注释。 */
-    getSnapshot() { return state.snapshot },
+    getSnapshot() {
+      return state.snapshot
+    },
   }
 }

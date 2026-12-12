@@ -9,7 +9,9 @@ export function watchOverlayDwell(anchor: HTMLElement, cancel: () => void, hover
   }
 
   const view = anchor.ownerDocument.defaultView
-  const leave = (event: PointerEvent): void => { if (event.pointerType !== 'touch') cancel() }
+  const leave = (event: PointerEvent): void => {
+    if (event.pointerType !== 'touch') cancel()
+  }
   if (hover) anchor.addEventListener('pointerleave', leave)
   view?.addEventListener('blur', cancel)
   return () => {

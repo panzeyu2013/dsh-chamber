@@ -17,15 +17,18 @@ import { PIN_TARGETS, RUNTIME_LOCK } from './apply-pin.mjs'
  * @returns {{required: string[], allowed: Map<string, {anchor: true, reason: string}>}}
  */
 export function c10AnchorFacts(targets = PIN_TARGETS) {
-  const versionTargets = targets.filter((target) => target.kind === 'version')
+  const versionTargets = targets.filter(target => target.kind === 'version')
   return {
-    required: [...versionTargets.map((target) => target.file), RUNTIME_LOCK],
+    required: [...versionTargets.map(target => target.file), RUNTIME_LOCK],
     allowed: new Map([
-      ...versionTargets.map((target) => [
+      ...versionTargets.map(target => [
         target.file,
         { anchor: true, reason: 'PIN_TARGETS 派生物（' + target.label + '）' },
       ]),
-      [RUNTIME_LOCK, { anchor: true, reason: '运行时版本的单一来源（C10 的 current 读自此处；bundle:dsh 生成且已提交）' }],
+      [
+        RUNTIME_LOCK,
+        { anchor: true, reason: '运行时版本的单一来源（C10 的 current 读自此处；bundle:dsh 生成且已提交）' },
+      ],
     ]),
   }
 }

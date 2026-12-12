@@ -79,10 +79,12 @@ struct LocalProfileRecovery {
 
     private func trustedBackup(_ path: String?) -> String? {
         guard let path else { return nil }
-        let expected = URL(fileURLWithPath: userDataDir).appendingPathComponent("state/dsh-home/profiles/web/plugin-recovery")
+        let expected = URL(fileURLWithPath: userDataDir).appendingPathComponent(
+            "state/dsh-home/profiles/web/plugin-recovery")
         let backup = URL(fileURLWithPath: path)
         guard backup.deletingLastPathComponent().standardizedFileURL.path == expected.standardizedFileURL.path,
-              backup.lastPathComponent.range(of: #"^\d+-[0-9a-f-]{36}$"#, options: .regularExpression) != nil else { return nil }
+            backup.lastPathComponent.range(of: #"^\d+-[0-9a-f-]{36}$"#, options: .regularExpression) != nil
+        else { return nil }
         return backup.path
     }
 }

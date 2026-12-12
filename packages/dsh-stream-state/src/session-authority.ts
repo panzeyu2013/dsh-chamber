@@ -155,11 +155,7 @@ function sorted(ids: readonly string[]): string[] {
   return [...ids].sort()
 }
 
-function ticketFor(
-  state: SessionAuthorityState,
-  ids: readonly string[],
-  id: number,
-): SessionAuthorityTicket {
+function ticketFor(state: SessionAuthorityState, ids: readonly string[], id: number): SessionAuthorityTicket {
   const episodes: Record<string, number> = {}
   for (const sessionId of sorted(ids)) {
     const record = state.sessions[sessionId]
@@ -232,8 +228,8 @@ export function reduceSessionAuthority(
   }
 
   if (observation.kind === 'authorityRead') {
-    if (!currentTicket(state, observation.ticket)
-      || state.pendingRead?.id !== observation.ticket.id) return { state, effects: [] }
+    if (!currentTicket(state, observation.ticket) || state.pendingRead?.id !== observation.ticket.id)
+      return { state, effects: [] }
     const withoutPending: SessionAuthorityState = { ...state, pendingRead: undefined }
     const activeIds = Object.entries(observation.ticket.episodes)
       .filter(([sessionId, episodeId]) => state.sessions[sessionId]?.episodeId === episodeId)
@@ -250,9 +246,7 @@ export function reduceSessionAuthority(
       if (record === undefined || record.episodeId !== episodeId) continue
       const value = observation.read.rows[sessionId]
       const provenComplete = observation.read.proof.kind !== 'none'
-      const denied = value !== undefined
-        ? value === false
-        : provenComplete
+      const denied = value !== undefined ? value === false : provenComplete
       const known = value !== undefined || provenComplete
       if (!known) {
         unresolved.push(sessionId)
@@ -262,7 +256,10 @@ export function reduceSessionAuthority(
         // The authority says it IS running: the bit converged, nothing to correct.
         if (record.deniedReads !== 0 || record.correctionTicket !== undefined) {
           sessions[sessionId] = {
-            ...record, deniedReads: 0, correctionTicket: undefined, lastReadAt: observation.now,
+            ...record,
+            deniedReads: 0,
+            correctionTicket: undefined,
+            lastReadAt: observation.now,
           }
         }
         continue
@@ -285,8 +282,10 @@ export function reduceSessionAuthority(
       const ticket = ticketFor(state, correct, nextId++)
       for (const sessionId of correct) {
         sessions[sessionId] = {
-          ...sessions[sessionId]!, deniedReads: state.sessions[sessionId]!.deniedReads + 1,
-          correctionTicket: ticket.id, lastReadAt: observation.now,
+          ...sessions[sessionId]!,
+          deniedReads: state.sessions[sessionId]!.deniedReads + 1,
+          correctionTicket: ticket.id,
+          lastReadAt: observation.now,
         }
       }
       effects.push({ kind: 'correct', sessionIds: sorted(correct), ticket })
@@ -305,9 +304,12 @@ export function reduceSessionAuthority(
   const effects: SessionAuthorityEffect[] = []
   for (const sessionId of sorted(Object.keys(observation.ticket.episodes))) {
     const record = sessions[sessionId]
-    if (record === undefined
-      || record.episodeId !== observation.ticket.episodes[sessionId]
-      || record.correctionTicket !== observation.ticket.id) continue
+    if (
+      record === undefined ||
+      record.episodeId !== observation.ticket.episodes[sessionId] ||
+      record.correctionTicket !== observation.ticket.id
+    )
+      continue
     if (!observation.ok) {
       // The write (or its self-verification) failed: this round may not claim a
       // correction. Reset the denials so a later probe must confirm again.

@@ -22,7 +22,8 @@ export const zh = {
   localRuntimeApplying: '正在应用新的 dsh 运行时；完成或恢复内建前不能启动本地实例。',
   localRuntimeBlocked: 'dsh 运行时尚未达到可安全启动状态。',
   writerBlockedTitle: '本地实例被 DSH_HOME 写者记录挡住，无法启动',
-  writerBlockedBody: '残留的托管 dsh 记录未能证明写者已退出（{detail}）。「清理并接管」会清除本状态目录自己的陈旧/孤儿记录后重启本地实例；仍在运行的其它应用实例不会被影响。',
+  writerBlockedBody:
+    '残留的托管 dsh 记录未能证明写者已退出（{detail}）。「清理并接管」会清除本状态目录自己的陈旧/孤儿记录后重启本地实例；仍在运行的其它应用实例不会被影响。',
   writerBlockedSticky: '上一次进程终止未能证实，扫描无法再证明写者已退出——请重启应用后再试。',
   writerReclaim: '清理并接管',
   writerReclaimBusy: '接管中…',
@@ -75,7 +76,8 @@ export const zh = {
   gatewayHostLogsModalHint: 'gateway 服务器进程与托管 dsh 启动/运行日志（服务器侧）。',
   restartManagedDsh: '重启 dsh',
   restartManagedDshConfirmTitle: '重启托管的 dsh？',
-  restartManagedDshConfirmDescription: '将受控重启 gateway 托管的 dsh：插件挂载随之刷新，本连接与该 Gateway 上其他用户的会话将短暂断开；运行时版本与数据不动。',
+  restartManagedDshConfirmDescription:
+    '将受控重启 gateway 托管的 dsh：插件挂载随之刷新，本连接与该 Gateway 上其他用户的会话将短暂断开；运行时版本与数据不动。',
   restartManagedDshBusy: '重启中…',
   restartManagedDshOk: '已重启并恢复就绪',
   restartManagedDshAccepted: '重启已接受，实例仍在恢复中…',
@@ -111,7 +113,8 @@ export const zh = {
   transportSsh: 'SSH 隧道',
   transportHttp: 'HTTP(S) 直连',
   // 组合级前置说明（不是错误）：裸 dsh 只有 ssh 传输，但带 browser-auth 门的远端宿主把探测挡在 HTTP 401。
-  dshSshBrowserAuthHint: '裸 dsh 的 SSH 接入仅在远端不带 browser-auth 门时可用：带门宿主对每个 /api 请求校验启动期 cookie，而换取它的 launch token 只出现在宿主启动输出里、桌面只在同机 spawn 时捕获（SSH 附着没有取得面），身份探测会以 HTTP 401 结束。认证远端请部署 Gateway，并以 gateway 目标接入。',
+  dshSshBrowserAuthHint:
+    '裸 dsh 的 SSH 接入仅在远端不带 browser-auth 门时可用：带门宿主对每个 /api 请求校验启动期 cookie，而换取它的 launch token 只出现在宿主启动输出里、桌面只在同机 spawn 时捕获（SSH 附着没有取得面），身份探测会以 HTTP 401 结束。认证远端请部署 Gateway，并以 gateway 目标接入。',
   configTitle: '从 ~/.ssh/config 选择',
   configLoading: '正在读取 ~/.ssh/config…',
   configEmpty: '~/.ssh/config 中没有可用的主机条目（跳过通配符与无别名条目）。',
@@ -130,9 +133,12 @@ export const zh = {
   fieldGatewayTokenPlaceholder: '粘贴 Gateway 共享令牌',
   fieldGatewayPassword: 'Gateway 密码',
   fieldGatewayPasswordPlaceholder: '粘贴 Gateway 登录密码',
-  gatewayCredentialsHintAdd: '凭据仅写入桌面端，不会回传或写入连接注册表；都留空 = 不带认证直接请求，由网关校验（--no-auth 部署直接放行）。',
-  gatewayCredentialsHintEdit: '凭据仅写入桌面端，不会回传或写入连接注册表；留空 = 保留已存凭据，「清除」按钮可显式删除。',
-  gatewayCredentialsHintRetarget: '凭据仅写入桌面端，不会回传或写入连接注册表；更改主机/端口会清除已存凭据，必须重新输入。',
+  gatewayCredentialsHintAdd:
+    '凭据仅写入桌面端，不会回传或写入连接注册表；都留空 = 不带认证直接请求，由网关校验（--no-auth 部署直接放行）。',
+  gatewayCredentialsHintEdit:
+    '凭据仅写入桌面端，不会回传或写入连接注册表；留空 = 保留已存凭据，「清除」按钮可显式删除。',
+  gatewayCredentialsHintRetarget:
+    '凭据仅写入桌面端，不会回传或写入连接注册表；更改主机/端口会清除已存凭据，必须重新输入。',
   targetChangedHint: '更改主机/端口会清除已存凭据，请重新输入。',
   gatewayTokenClear: '清除令牌',
   gatewayPasswordClear: '清除密码',
@@ -140,23 +146,31 @@ export const zh = {
   directActionHint: '直连端点不可用：请检查 URL、网络可达性和 dsh web profile 状态。',
   gatewayUrlHttpHint: '明文传输，加密由你自建（tailscale / SSH 隧道 / TLS 反代）。',
   secretStoragePlaintextHint: '凭据以 0600 明文存储（OS keychain 不可用）。',
-  secretStorageUnreadableHint: '部分凭据由另一 flavor 以 OS keychain（safeStorage）加密写入，本进程无法解密；文件已逐字节保留、未改写。请在此重新录入这些连接的凭据以继续使用，或回到写入它的 flavor。',
+  secretStorageUnreadableHint:
+    '部分凭据由另一 flavor 以 OS keychain（safeStorage）加密写入，本进程无法解密；文件已逐字节保留、未改写。请在此重新录入这些连接的凭据以继续使用，或回到写入它的 flavor。',
   fieldHost: '主机',
   fieldHostPlaceholder: 'example.com 或 ~/.ssh/config 别名',
   fieldUser: '用户名（可选）',
   fieldUserPlaceholder: '默认使用本机用户名',
   fieldPassword: 'SSH 密码（可选）',
   fieldPasswordPlaceholder: '留空 = 使用密钥 / ssh-agent',
-  passwordHint: '密码保存在本机安全存储：Electron 用系统钥匙串（safeStorage，无钥匙串时拒绝新保存）；Swift 壳无钥匙串适配时按本机 0600 文件保存。v1 不支持 keyboard-interactive/2FA，请使用 SSH 密钥。',
+  passwordHint:
+    '密码保存在本机安全存储：Electron 用系统钥匙串（safeStorage，无钥匙串时拒绝新保存）；Swift 壳无钥匙串适配时按本机 0600 文件保存。v1 不支持 keyboard-interactive/2FA，请使用 SSH 密钥。',
   passwordClear: '清除密码',
   environmentActionHint: 'SSH 可执行文件不可用或不可执行：请检查 PATH / 安装位置 / 权限（不是主机密钥或密码问题）。',
-  authActionHint: '认证失败：请在该主机的编辑表单中设置 SSH 密码（或改用密钥 / ssh-agent）；主机密钥问题请用下方指纹面板处理。',
-  endpointActionHint: 'SSH 隧道正常，但远端 dsh 实例未通过身份探测：远端 dsh 版本过旧（破坏性变更）或该端口并非 dsh 服务——请检查端口并升级远端 dsh。',
-  generationActionHint: '远端 dsh 仍是上一代宿主代次：本机只兼容当前代次的 wire，跨代混跑不受支持。SSH 隧道与凭据无需修改——请先升级远端 dsh；升级后本机将在滚动升级窗口内自动重试连接。',
-  browserAuthAttachHint: '远端 dsh 启用了 browser-auth 门：身份探测返回 HTTP 401，它的 launch token 只出现在远端宿主启动输出里，SSH 附着没有取得面，因此本组合无法接入。SSH 隧道本身正常，无需修改 SSH 凭据——请在该远端部署 Gateway，并以 gateway 目标接入。',
-  hostKeyActionHint: 'SSH 主机密钥未受信任：确认下方指纹后点「信任并连接」。应用只信任本机 known_hosts 中的密钥，绝不自动接受未知主机。',
+  authActionHint:
+    '认证失败：请在该主机的编辑表单中设置 SSH 密码（或改用密钥 / ssh-agent）；主机密钥问题请用下方指纹面板处理。',
+  endpointActionHint:
+    'SSH 隧道正常，但远端 dsh 实例未通过身份探测：远端 dsh 版本过旧（破坏性变更）或该端口并非 dsh 服务——请检查端口并升级远端 dsh。',
+  generationActionHint:
+    '远端 dsh 仍是上一代宿主代次：本机只兼容当前代次的 wire，跨代混跑不受支持。SSH 隧道与凭据无需修改——请先升级远端 dsh；升级后本机将在滚动升级窗口内自动重试连接。',
+  browserAuthAttachHint:
+    '远端 dsh 启用了 browser-auth 门：身份探测返回 HTTP 401，它的 launch token 只出现在远端宿主启动输出里，SSH 附着没有取得面，因此本组合无法接入。SSH 隧道本身正常，无需修改 SSH 凭据——请在该远端部署 Gateway，并以 gateway 目标接入。',
+  hostKeyActionHint:
+    'SSH 主机密钥未受信任：确认下方指纹后点「信任并连接」。应用只信任本机 known_hosts 中的密钥，绝不自动接受未知主机。',
   hostKeyTrustTitle: '主机密钥需要确认',
-  hostKeyTrustChanged: '注意：该主机的密钥与已信任的不一致（可能是指纹变更，也可能是中间人）——只有确认服务器确实更换过密钥时才应信任。',
+  hostKeyTrustChanged:
+    '注意：该主机的密钥与已信任的不一致（可能是指纹变更，也可能是中间人）——只有确认服务器确实更换过密钥时才应信任。',
   hostKeyTrustUnavailable: '无法在本机完成主机密钥探测（ssh 不可用、连接超时或认证被拒）。请确认主机可达后重试。',
   hostKeyTrustFingerprint: '主机指纹',
   hostKeyTrustPrevious: '原指纹',
@@ -185,7 +199,8 @@ export const zh = {
   validationGatewayCredentialsRequired: '更改主机/端口会清除已存凭据，必须重新输入共享令牌或登录密码。',
   validationDirectUrlRequired: '请填写 HTTP(S) 直连 URL。',
   validationDirectUrlHttps: '直连 URL 必须使用 HTTPS。',
-  validationDirectUrlOrigin: '直连 URL 只能是不含账号、路径、查询或片段的 HTTP(S) 源，且须以 http:// 或 https:// 开头。',
+  validationDirectUrlOrigin:
+    '直连 URL 只能是不含账号、路径、查询或片段的 HTTP(S) 源，且须以 http:// 或 https:// 开头。',
   validationDirectUrlHost: '直连主机名过长（最多 253 个字符）。',
   validationSpkiPinFormat: 'SPKI 指纹必须是 64 位十六进制字符（SPKI DER 的 SHA-256）。',
   validationGatewayTokenLength: 'Gateway 令牌至少需要 32 个可见 ASCII 字符；请使用密码学安全随机数生成。',
@@ -195,7 +210,8 @@ export const zh = {
   validationHostInvalid: '主机地址只能包含字母、数字、点、冒号、方括号与连字符，且不能以 - 开头。',
   validationUserInvalid: '用户名只能包含字母、数字、点、下划线与连字符，且不能以 - 开头。',
   validationPortRange: '端口必须是 1–65535 之间的十进制整数。',
-  validationServiceNameInvalid: 'systemd 服务名必须以字母或数字开头，其余只能是字母、数字、点、下划线与连字符（^[a-zA-Z0-9][a-zA-Z0-9_.-]*$）。',
+  validationServiceNameInvalid:
+    'systemd 服务名必须以字母或数字开头，其余只能是字母、数字、点、下划线与连字符（^[a-zA-Z0-9][a-zA-Z0-9_.-]*$）。',
   validationRemoteDshHomeInvalid: '远端 dsh home 须为 ~/.dsh 或绝对路径，且不含空格（^~?/[a-zA-Z0-9._/-]+$）。',
   loading: '加载中…',
   save: '保存',
@@ -214,12 +230,14 @@ export const zh = {
   bootGapLabel: '前端能力受限',
   bootGapGeneric: '部分界面可能缺席',
   bootGapGraphUnavailable: '本次挂载没有加载该实例的前端插件（会话正文等界面可能缺席）',
-  bootGapLocalGraphNotInjected: '本地实例没有注入客户端插件图（接口 404 或缺少该方法）——这是应用侧安装/seed 产物不完整，本次挂载没有加载它的前端插件',
+  bootGapLocalGraphNotInjected:
+    '本地实例没有注入客户端插件图（接口 404 或缺少该方法）——这是应用侧安装/seed 产物不完整，本次挂载没有加载它的前端插件',
   bootGapRequiredServicesMissing: '没有提供本页所需的前端服务（{services}）；等待它们的界面不会注册',
   bootGapDeferredRegistrationFailed: '{n} 个前端插件家族没有注册成功（它们的界面与插槽本次缺失）',
   // 本地实例的运行时管理在 win32 上是只读投影，所以本地分支只给可执行动作；"升级/对齐运行时"只出现在
   // 远程来源分支。本组件拿不到来源种类，故两个分支都写清楚，用户按自己的来源对号入座。
-  bootGapHint: '本地实例：先在 设置 → 连接 中重启本地 dsh，再重新挂载该来源；仍不恢复时复制诊断信息反馈（本地实例的客户端插件图由应用自身注入，属于安装完整性问题）。远程来源：常见原因是该实例的 dsh 运行时与本次页面所需的前端插件不匹配——在该连接的设置中打开 dsh 运行时 分节，升级/对齐到一致版本，然后重新挂载该来源（就绪来源通常会自动重挂一次，也可以在该来源页面上用「重试」）。',
+  bootGapHint:
+    '本地实例：先在 设置 → 连接 中重启本地 dsh，再重新挂载该来源；仍不恢复时复制诊断信息反馈（本地实例的客户端插件图由应用自身注入，属于安装完整性问题）。远程来源：常见原因是该实例的 dsh 运行时与本次页面所需的前端插件不匹配——在该连接的设置中打开 dsh 运行时 分节，升级/对齐到一致版本，然后重新挂载该来源（就绪来源通常会自动重挂一次，也可以在该来源页面上用「重试」）。',
   pluginsOpen: '管理插件',
   pluginsTitle: '插件',
   pluginsLoading: '正在读取插件清单…',
@@ -264,8 +282,10 @@ export const zh = {
   chamberSyncUpToDate: '已是最新，无需同步',
   chamberSyncFailed: '同步失败：',
   chamberSeedCacheAbsent: '网关尚未同步 chamber 组件',
-  pluginsOfficialPageHint: '插件安装 / 卸载 / 启停请在实例内的官方 Plugins 页面进行——chamber 只显示自己播种的宿主包状态。',
-  pluginsOfficialPageUnsupported: '该实例的运行时早于官方插件页（启动图没有 ui-plugin-manager 行）：chamber 不提供用户插件管理，也不为它恢复写面——请先在实例侧升级运行时。',
+  pluginsOfficialPageHint:
+    '插件安装 / 卸载 / 启停请在实例内的官方 Plugins 页面进行——chamber 只显示自己播种的宿主包状态。',
+  pluginsOfficialPageUnsupported:
+    '该实例的运行时早于官方插件页（启动图没有 ui-plugin-manager 行）：chamber 不提供用户插件管理，也不为它恢复写面——请先在实例侧升级运行时。',
   chamberVersionDrift: '版本漂移',
   chamberNotSynced: '未同步',
   // gateway 行级 apply 态（design 21 §6.6：hostState + per-package restartPending 矩阵，
@@ -279,9 +299,11 @@ export const zh = {
   // 行级 apply 提示（R2）：pending 分支指向既有动作；unknown 分支按 CAUSE 命名，不出现重启措辞。
   // 对话框不新增重启动作：pending+running 指向既有两个已确认入口（连接卡「重启 dsh」带多用户披露；
   // 该来源设置里「dsh 运行时」段的重启同样带多用户确认）。
-  chamberApplyHint: '让已同步的副本生效：用连接卡上的「重启 dsh」，或该来源设置中「dsh 运行时」段的重启（两者都会短暂断开该 Gateway 上其他用户的会话）。',
+  chamberApplyHint:
+    '让已同步的副本生效：用连接卡上的「重启 dsh」，或该来源设置中「dsh 运行时」段的重启（两者都会短暂断开该 Gateway 上其他用户的会话）。',
   chamberStartHint: '已同步的副本会在下次启动生效：用连接卡上的「启动实例」启动托管的 dsh。',
-  chamberApplyUnknownHint: 'Gateway 侧无法判定副本或主机状态（dist/manifest 不可读、torn、安全模式跳过 seed，或主机状态未识别）；下次普通启动会重新判定，刷新仅用于瞬时读失败。',
+  chamberApplyUnknownHint:
+    'Gateway 侧无法判定副本或主机状态（dist/manifest 不可读、torn、安全模式跳过 seed，或主机状态未识别）；下次普通启动会重新判定，刷新仅用于瞬时读失败。',
   chamberOldGatewayHint: '该 Gateway 未报告已加载版本；升级 Gateway 后可精确显示。',
   // 手动同步按钮的 title：只写缓存，不等同于生效（重启用行级 apply 态表达）。
   chamberSyncCacheOnlyHint: '只更新缓存，不会重启',
@@ -318,7 +340,8 @@ export const zh = {
   startManagedDshFailed: '启动失败：{error}',
   startManagedDshRefused: '启动被拒绝：当前状态不可启动或运行时正忙（409 {code}），请刷新后重试',
   // 版本冲突指引 / 服务提示。
-  pluginDiagnosticVersionConflictHint: '插件构建身份冲突：本页在整个生命周期内只保留先加载的那份 factory，所以跨实例的 rev 漂移会沿用该 factory 并在这里提示，不阻止实例启动。同 dsh 发布版本的 @deepseek-ai/* 插件、或内容逐字节一致的 profile 插件（boot 期按需校验）不产生这条提示；若该实例出现界面异常，请让两侧使用同一 dsh 发布版本与同一构建后重载页面（或重启应用）。',
+  pluginDiagnosticVersionConflictHint:
+    '插件构建身份冲突：本页在整个生命周期内只保留先加载的那份 factory，所以跨实例的 rev 漂移会沿用该 factory 并在这里提示，不阻止实例启动。同 dsh 发布版本的 @deepseek-ai/* 插件、或内容逐字节一致的 profile 插件（boot 期按需校验）不产生这条提示；若该实例出现界面异常，请让两侧使用同一 dsh 发布版本与同一构建后重载页面（或重启应用）。',
   serviceUnconfiguredHint: '未配置 systemd 服务：启动/停止/重启与「重启生效」不可用（编辑连接填写服务名后可启用）。',
 } satisfies Record<string, string>
 
@@ -328,7 +351,8 @@ export type SettingsConnectionsKey = keyof typeof zh
 /** English dictionary, checked complete against the zh key set. */
 export const en: Record<SettingsConnectionsKey, string> = {
   nav: 'Connections',
-  sectionIntro: 'Manage the local instance and remote connections: attach a bare dsh instance over an SSH tunnel, or a Gateway deployment over SSH or HTTP(S).',
+  sectionIntro:
+    'Manage the local instance and remote connections: attach a bare dsh instance over an SSH tunnel, or a Gateway deployment over SSH or HTTP(S).',
   desktopOnly: 'Connection management requires the desktop shell.',
   localTitle: 'Local instance',
   localPort: 'Port',
@@ -345,11 +369,14 @@ export const en: Record<SettingsConnectionsKey, string> = {
   localStart: 'Start',
   localStop: 'Stop',
   localRuntimeHydrating: 'Checking dsh runtime state before the local instance can start…',
-  localRuntimeApplying: 'A new dsh runtime is being applied; the local instance cannot start until it completes or the bundled runtime is restored.',
+  localRuntimeApplying:
+    'A new dsh runtime is being applied; the local instance cannot start until it completes or the bundled runtime is restored.',
   localRuntimeBlocked: 'The dsh runtime is not yet in a safe state for starting the local instance.',
   writerBlockedTitle: 'A DSH_HOME writer record is blocking the local instance',
-  writerBlockedBody: 'A leftover managed-dsh record could not prove its writer exited ({detail}). “Clear and take over” drops this state directory’s own stale/orphaned records and restarts the local instance; other running app instances are never touched.',
-  writerBlockedSticky: 'A previous termination could not be confirmed, and no scan can re-prove that the writer exited — restart the app and try again.',
+  writerBlockedBody:
+    'A leftover managed-dsh record could not prove its writer exited ({detail}). “Clear and take over” drops this state directory’s own stale/orphaned records and restarts the local instance; other running app instances are never touched.',
+  writerBlockedSticky:
+    'A previous termination could not be confirmed, and no scan can re-prove that the writer exited — restart the app and try again.',
   writerReclaim: 'Clear and take over',
   writerReclaimBusy: 'Taking over…',
   writerReclaimOk: 'Took over and started the local instance',
@@ -361,7 +388,8 @@ export const en: Record<SettingsConnectionsKey, string> = {
   writerReasonInvalidRecord: 'the record is corrupt or has an untrustworthy pid (manual step)',
   writerReasonClaim: 'a v2-era claim record',
   localStopTitle: 'Stop the local instance?',
-  localStopDescription: 'The instance is stopped gracefully and the sessions using it disconnect; it can be restarted any time.',
+  localStopDescription:
+    'The instance is stopped gracefully and the sessions using it disconnect; it can be restarted any time.',
   stopConfirm: 'Stop',
   stopping: 'Stopping…',
   hostLogs: 'Host logs',
@@ -379,7 +407,8 @@ export const en: Record<SettingsConnectionsKey, string> = {
   phaseDegraded: 'Degraded',
   phaseError: 'Connection error',
   phaseUnknown: 'Unknown',
-  linkDownHint: 'This connection’s transport link is temporarily down: new requests are fast-failed and it retries automatically once the link recovers. Mounted pages stay.',
+  linkDownHint:
+    'This connection’s transport link is temporarily down: new requests are fast-failed and it retries automatically once the link recovers. Mounted pages stay.',
   badgeHttpPlaintext: 'HTTP plaintext',
   badgeNoAuth: 'No auth',
   badgeSpkiPinned: 'SPKI pinned',
@@ -396,17 +425,20 @@ export const en: Record<SettingsConnectionsKey, string> = {
   serviceUnconfigured: 'No service configured',
   logs: 'Connection logs',
   gatewayHostLogs: 'Gateway host logs',
-  logsModalHint: 'Local connection-channel events: tunnel/probe/handshake records \u2014 for diagnosing connection issues; applies to HTTP-direct connections too.',
+  logsModalHint:
+    'Local connection-channel events: tunnel/probe/handshake records \u2014 for diagnosing connection issues; applies to HTTP-direct connections too.',
   gatewayHostLogsModalHint: 'Gateway server process and managed-dsh spawn logs (server side).',
   restartManagedDsh: 'Restart dsh',
   restartManagedDshConfirmTitle: 'Restart the managed dsh?',
-  restartManagedDshConfirmDescription: 'A controlled restart of the gateway-managed dsh will refresh plugin mounts; this connection’s sessions and other users’ sessions on this Gateway will briefly disconnect. Runtime version and data are unchanged.',
+  restartManagedDshConfirmDescription:
+    'A controlled restart of the gateway-managed dsh will refresh plugin mounts; this connection’s sessions and other users’ sessions on this Gateway will briefly disconnect. Runtime version and data are unchanged.',
   restartManagedDshBusy: 'Restarting…',
   restartManagedDshOk: 'Restarted and ready',
   restartManagedDshAccepted: 'Restart accepted; the instance is still recovering…',
   // Localized projection of the runtime routes' 409 refusals: the core's English body.error is
   // not shown verbatim — the code stays visible so a report is still diagnosable.
-  restartRefusedNotRunning: 'Restart refused: the managed dsh is not running (409 {code}) \u2014 use "Start instance" instead',
+  restartRefusedNotRunning:
+    'Restart refused: the managed dsh is not running (409 {code}) \u2014 use "Start instance" instead',
   restartRefusedBusy: 'Restart refused: the runtime is busy or recovering (409 {code}); retry shortly',
   // Page-level dispatch refusal (design 26 §D7): the request never left the page.
   restartNotDispatched: 'Page busy: the restart request was not dispatched; retry shortly',
@@ -422,11 +454,13 @@ export const en: Record<SettingsConnectionsKey, string> = {
   edit: 'Edit',
   delete: 'Delete',
   deleteTitle: 'Delete this connection?',
-  deleteDescription: 'The connection is removed from the registry, its transport disconnects, and its locally stored password or token is cleared; remote content is not touched.',
+  deleteDescription:
+    'The connection is removed from the registry, its transport disconnects, and its locally stored password or token is cleared; remote content is not touched.',
   // The "Delete" word family is reserved for connection deletion.
   deleteConfirm: 'Delete',
   deleting: 'Deleting…',
-  deleteNotEffective: 'Delete did not land: the main process refused the change (the connection state changed or the state directory is unwritable?)',
+  deleteNotEffective:
+    'Delete did not land: the main process refused the change (the connection state changed or the state directory is unwritable?)',
   addHost: 'Add connection',
   formAddTitle: 'Add remote connection',
   formEditTitle: 'Edit remote connection',
@@ -437,7 +471,8 @@ export const en: Record<SettingsConnectionsKey, string> = {
   transportSsh: 'SSH tunnel',
   transportHttp: 'HTTP(S) direct',
   // Combination-level caveat (not an error): a bare dsh's only transport is SSH, but a browser-auth-gated remote Host blocks the probe with HTTP 401.
-  dshSshBrowserAuthHint: 'Attaching a bare dsh over SSH works only while the remote Host has no browser-auth gate: a gated Host checks a spawn-time cookie on every /api request, while the launch token that mints it appears only in the Host\u2019s startup output and the desktop captures it only from a same-machine spawn (an SSH attach has no retrieval surface) \u2014 the identity probe ends with HTTP 401. For an authenticated remote, deploy the Gateway and attach it as a gateway target.',
+  dshSshBrowserAuthHint:
+    'Attaching a bare dsh over SSH works only while the remote Host has no browser-auth gate: a gated Host checks a spawn-time cookie on every /api request, while the launch token that mints it appears only in the Host\u2019s startup output and the desktop captures it only from a same-machine spawn (an SSH attach has no retrieval surface) \u2014 the identity probe ends with HTTP 401. For an authenticated remote, deploy the Gateway and attach it as a gateway target.',
   configTitle: 'Choose from ~/.ssh/config',
   configLoading: 'Reading ~/.ssh/config…',
   configEmpty: 'No usable host entries in ~/.ssh/config (wildcard and alias-less entries are skipped).',
@@ -450,40 +485,57 @@ export const en: Record<SettingsConnectionsKey, string> = {
   fieldGatewayUrlPlaceholder: 'https://gateway.example.com',
   fieldSpkiPin: 'SPKI fingerprint (optional)',
   fieldSpkiPinPlaceholder: '64-character hexadecimal SHA-256',
-  spkiPinHint: 'Gateway HTTPS direct only; uses the SHA-256 fingerprint of the server certificate SPKI as this connection’s trust anchor.',
+  spkiPinHint:
+    'Gateway HTTPS direct only; uses the SHA-256 fingerprint of the server certificate SPKI as this connection’s trust anchor.',
   spkiPinClear: 'Clear fingerprint',
   fieldGatewayToken: 'Gateway token',
   fieldGatewayTokenPlaceholder: 'Paste the shared gateway token',
   fieldGatewayPassword: 'Gateway password',
   fieldGatewayPasswordPlaceholder: 'Paste the gateway login password',
-  gatewayCredentialsHintAdd: 'Credentials are write-only to the desktop; never returned or stored in the connection registry. Leaving both empty sends the request without auth — the gateway decides (--no-auth deployments pass it through).',
-  gatewayCredentialsHintEdit: 'Credentials are write-only to the desktop; never returned or stored in the connection registry. Leave empty to keep the stored credential — the Clear button wipes it explicitly.',
-  gatewayCredentialsHintRetarget: 'Credentials are write-only to the desktop; never returned or stored in the connection registry. Changing the host/port clears the stored credentials — you must re-enter them.',
+  gatewayCredentialsHintAdd:
+    'Credentials are write-only to the desktop; never returned or stored in the connection registry. Leaving both empty sends the request without auth — the gateway decides (--no-auth deployments pass it through).',
+  gatewayCredentialsHintEdit:
+    'Credentials are write-only to the desktop; never returned or stored in the connection registry. Leave empty to keep the stored credential — the Clear button wipes it explicitly.',
+  gatewayCredentialsHintRetarget:
+    'Credentials are write-only to the desktop; never returned or stored in the connection registry. Changing the host/port clears the stored credentials — you must re-enter them.',
   targetChangedHint: 'Changing the host/port clears the stored credentials — please re-enter them.',
   gatewayTokenClear: 'Clear token',
   gatewayPasswordClear: 'Clear password',
-  gatewayAuthActionHint: 'The gateway rejected authentication: check its URL or re-enter the shared token or login password in the edit form.',
-  directActionHint: 'The direct endpoint is unavailable: check its URL, network reachability, and dsh web profile status.',
-  gatewayUrlHttpHint: 'Plaintext transport \u2014 encryption is yours to provide (tailscale / SSH tunnel / TLS reverse proxy).',
+  gatewayAuthActionHint:
+    'The gateway rejected authentication: check its URL or re-enter the shared token or login password in the edit form.',
+  directActionHint:
+    'The direct endpoint is unavailable: check its URL, network reachability, and dsh web profile status.',
+  gatewayUrlHttpHint:
+    'Plaintext transport \u2014 encryption is yours to provide (tailscale / SSH tunnel / TLS reverse proxy).',
   secretStoragePlaintextHint: 'Credentials are stored as 0600 plaintext (OS keychain unavailable).',
-  secretStorageUnreadableHint: 'Some credentials were written by the other flavor with OS-keychain (safeStorage) encryption and cannot be decrypted here; the file was preserved byte-for-byte and never rewritten. Re-enter credentials for those connections to continue in this flavor, or return to the flavor that wrote them.',
+  secretStorageUnreadableHint:
+    'Some credentials were written by the other flavor with OS-keychain (safeStorage) encryption and cannot be decrypted here; the file was preserved byte-for-byte and never rewritten. Re-enter credentials for those connections to continue in this flavor, or return to the flavor that wrote them.',
   fieldHost: 'Host',
   fieldHostPlaceholder: 'example.com or a ~/.ssh/config alias',
   fieldUser: 'User (optional)',
   fieldUserPlaceholder: 'Defaults to the local user',
   fieldPassword: 'SSH password (optional)',
   fieldPasswordPlaceholder: 'Leave empty to use a key / ssh-agent',
-  passwordHint: 'Stored in local secure storage: Electron uses the OS keychain (safeStorage; new saves are refused without one); the Swift shell falls back to a 0600 file when it has no keychain adapter. v1 does not support keyboard-interactive/2FA — use an SSH key.',
+  passwordHint:
+    'Stored in local secure storage: Electron uses the OS keychain (safeStorage; new saves are refused without one); the Swift shell falls back to a 0600 file when it has no keychain adapter. v1 does not support keyboard-interactive/2FA — use an SSH key.',
   passwordClear: 'Clear password',
-  environmentActionHint: 'The ssh executable is missing or not executable: check PATH / installation / permissions (not a host key or password problem).',
-  authActionHint: 'Authentication failed: set an SSH password in this host\u2019s edit form (or use a key/ssh-agent); host-key problems use the fingerprint panel below.',
-  endpointActionHint: 'The SSH tunnel is up, but the remote dsh instance did not pass the identity probe: the remote dsh is too old (a breaking change) or the port is not a dsh service \u2014 check the port and upgrade the remote dsh.',
-  generationActionHint: 'The remote dsh is still on the previous host generation: this shell only supports the current-generation wire (cross-generation mixing is unsupported). The SSH tunnel and credentials are fine \u2014 upgrade the remote dsh first; this host will then auto-retry within a rolling-upgrade window.',
-  browserAuthAttachHint: 'The remote dsh runs the browser-auth gate: the identity probe answered HTTP 401, and its launch token appears only in the remote Host\u2019s startup output — an SSH attach has no retrieval surface, so this combination cannot attach. The SSH tunnel itself is fine and no SSH credential change is needed — deploy the Gateway on that remote and attach it as a gateway target.',
-  hostKeyActionHint: 'The SSH host key is not trusted yet: review the fingerprint below and choose Trust and connect. Only keys in this app\u2019s own known_hosts are trusted; an unknown host is never auto-accepted.',
+  environmentActionHint:
+    'The ssh executable is missing or not executable: check PATH / installation / permissions (not a host key or password problem).',
+  authActionHint:
+    'Authentication failed: set an SSH password in this host\u2019s edit form (or use a key/ssh-agent); host-key problems use the fingerprint panel below.',
+  endpointActionHint:
+    'The SSH tunnel is up, but the remote dsh instance did not pass the identity probe: the remote dsh is too old (a breaking change) or the port is not a dsh service \u2014 check the port and upgrade the remote dsh.',
+  generationActionHint:
+    'The remote dsh is still on the previous host generation: this shell only supports the current-generation wire (cross-generation mixing is unsupported). The SSH tunnel and credentials are fine \u2014 upgrade the remote dsh first; this host will then auto-retry within a rolling-upgrade window.',
+  browserAuthAttachHint:
+    'The remote dsh runs the browser-auth gate: the identity probe answered HTTP 401, and its launch token appears only in the remote Host\u2019s startup output — an SSH attach has no retrieval surface, so this combination cannot attach. The SSH tunnel itself is fine and no SSH credential change is needed — deploy the Gateway on that remote and attach it as a gateway target.',
+  hostKeyActionHint:
+    'The SSH host key is not trusted yet: review the fingerprint below and choose Trust and connect. Only keys in this app\u2019s own known_hosts are trusted; an unknown host is never auto-accepted.',
   hostKeyTrustTitle: 'Host key confirmation required',
-  hostKeyTrustChanged: 'Warning: this host now presents a different key than the trusted one (a genuine rotation or a man-in-the-middle). Trust it only if the server was intentionally re-keyed.',
-  hostKeyTrustUnavailable: 'The host-key probe could not complete on this machine (ssh unavailable, connection timeout, or authentication refused). Check that the host is reachable and retry.',
+  hostKeyTrustChanged:
+    'Warning: this host now presents a different key than the trusted one (a genuine rotation or a man-in-the-middle). Trust it only if the server was intentionally re-keyed.',
+  hostKeyTrustUnavailable:
+    'The host-key probe could not complete on this machine (ssh unavailable, connection timeout, or authentication refused). Check that the host is reachable and retry.',
   hostKeyTrustFingerprint: 'Host fingerprint',
   hostKeyTrustPrevious: 'Previous fingerprint',
   hostKeyTrustAction: 'Trust and connect',
@@ -506,23 +558,29 @@ export const en: Record<SettingsConnectionsKey, string> = {
   validationIdDuplicate: 'That identifier is already used by another host.',
   validationLabelRequired: 'Give the host a name.',
   validationLabelTooLong: 'Name is limited to 128 characters.',
-  validationPasswordRequired: 'Changing the host/port clears the stored credentials — you must re-enter the SSH password.',
+  validationPasswordRequired:
+    'Changing the host/port clears the stored credentials — you must re-enter the SSH password.',
   validationPasswordTooLong: 'The SSH password is too long (limit {max} characters).',
-  validationGatewayCredentialsRequired: 'Changing the host/port clears the stored credentials — you must re-enter the shared token or login password.',
+  validationGatewayCredentialsRequired:
+    'Changing the host/port clears the stored credentials — you must re-enter the shared token or login password.',
   validationDirectUrlRequired: 'Give the direct HTTP(S) URL.',
   validationDirectUrlHttps: 'The direct URL must use HTTPS.',
-  validationDirectUrlOrigin: 'Use only an HTTP(S) origin without credentials, path, query, or fragment, starting with http:// or https://.',
+  validationDirectUrlOrigin:
+    'Use only an HTTP(S) origin without credentials, path, query, or fragment, starting with http:// or https://.',
   validationDirectUrlHost: 'The direct endpoint host name is too long (max 253 characters).',
   validationSpkiPinFormat: 'The SPKI fingerprint must be 64 hexadecimal characters (SHA-256 of SPKI DER).',
-  validationGatewayTokenLength: 'Gateway tokens require at least 32 visible ASCII characters; generate one with a cryptographically secure RNG.',
+  validationGatewayTokenLength:
+    'Gateway tokens require at least 32 visible ASCII characters; generate one with a cryptographically secure RNG.',
   validationGatewayTokenAscii: 'Gateway tokens may contain visible ASCII characters only.',
   validationGatewayPasswordLength: 'Gateway passwords require 12–1024 characters (Unicode is supported).',
   validationHostRequired: 'Give the host address.',
   validationHostInvalid: 'Use letters, digits, dots, colons, brackets, and hyphens only, not starting with -.',
   validationUserInvalid: 'Use letters, digits, dots, underscores, and hyphens only, not starting with -.',
   validationPortRange: 'Port must be a decimal integer between 1 and 65535.',
-  validationServiceNameInvalid: 'Start the systemd service name with a letter or digit; then use letters, digits, dots, underscores, or hyphens only (^[a-zA-Z0-9][a-zA-Z0-9_.-]*$).',
-  validationRemoteDshHomeInvalid: 'Remote dsh home must be ~/.dsh or an absolute path with no spaces (^~?/[a-zA-Z0-9._/-]+$).',
+  validationServiceNameInvalid:
+    'Start the systemd service name with a letter or digit; then use letters, digits, dots, underscores, or hyphens only (^[a-zA-Z0-9][a-zA-Z0-9_.-]*$).',
+  validationRemoteDshHomeInvalid:
+    'Remote dsh home must be ~/.dsh or an absolute path with no spaces (^~?/[a-zA-Z0-9._/-]+$).',
   loading: 'Loading…',
   save: 'Save',
   saving: 'Saving…',
@@ -537,11 +595,16 @@ export const en: Record<SettingsConnectionsKey, string> = {
   pluginDiagnosticInstanceVersionConflict: 'Plugin build revisions differ across instances',
   bootGapLabel: 'Interface limited',
   bootGapGeneric: 'Some surfaces may be missing',
-  bootGapGraphUnavailable: 'This mount loaded none of the instance’s frontend plugins (surfaces such as the conversation body may be missing)',
-  bootGapLocalGraphNotInjected: 'The local instance did not inject its client plugin graph (404 or missing method) — an app-side installation/seed problem, so this mount loaded none of its frontend plugins',
-  bootGapRequiredServicesMissing: 'It did not provide the frontend service(s) this page needs ({services}); the surfaces waiting on them never register',
-  bootGapDeferredRegistrationFailed: '{n} frontend plugin family/families did not register (their surfaces and slots are missing here)',
-  bootGapHint: 'Local instance: restart the local dsh in Settings → Connections, then re-mount this source; if it still does not recover, copy the diagnostics and report them (the local client plugin graph is injected by the app itself, so this is an installation-integrity problem). Remote source: the common cause is that the instance’s dsh runtime does not match the frontend plugins this page needs — open the dsh runtime section in that connection’s settings, upgrade/align to a matching version, then re-mount the source (a ready source usually re-mounts once by itself, and the source page offers “Retry”).',
+  bootGapGraphUnavailable:
+    'This mount loaded none of the instance’s frontend plugins (surfaces such as the conversation body may be missing)',
+  bootGapLocalGraphNotInjected:
+    'The local instance did not inject its client plugin graph (404 or missing method) — an app-side installation/seed problem, so this mount loaded none of its frontend plugins',
+  bootGapRequiredServicesMissing:
+    'It did not provide the frontend service(s) this page needs ({services}); the surfaces waiting on them never register',
+  bootGapDeferredRegistrationFailed:
+    '{n} frontend plugin family/families did not register (their surfaces and slots are missing here)',
+  bootGapHint:
+    'Local instance: restart the local dsh in Settings → Connections, then re-mount this source; if it still does not recover, copy the diagnostics and report them (the local client plugin graph is injected by the app itself, so this is an installation-integrity problem). Remote source: the common cause is that the instance’s dsh runtime does not match the frontend plugins this page needs — open the dsh runtime section in that connection’s settings, upgrade/align to a matching version, then re-mount the source (a ready source usually re-mounts once by itself, and the source page offers “Retry”).',
   pluginsOpen: 'Manage plugins',
   pluginsTitle: 'Plugins',
   pluginsLoading: 'Reading plugin manifests…',
@@ -586,8 +649,10 @@ export const en: Record<SettingsConnectionsKey, string> = {
   chamberSyncUpToDate: 'Already up to date',
   chamberSyncFailed: 'Sync failed: ',
   chamberSeedCacheAbsent: 'The gateway has no chamber packages synced yet',
-  pluginsOfficialPageHint: 'Install, remove or enable plugins on the instance’s own Plugins page — chamber only shows the host packages it seeds.',
-  pluginsOfficialPageUnsupported: 'This instance predates the official Plugins page (its boot graph has no ui-plugin-manager row): chamber does not manage user plugins and will not grow a second writer — update the instance runtime first.',
+  pluginsOfficialPageHint:
+    'Install, remove or enable plugins on the instance’s own Plugins page — chamber only shows the host packages it seeds.',
+  pluginsOfficialPageUnsupported:
+    'This instance predates the official Plugins page (its boot graph has no ui-plugin-manager row): chamber does not manage user plugins and will not grow a second writer — update the instance runtime first.',
   chamberVersionDrift: 'Version drift',
   chamberNotSynced: 'Not synced',
   // Gateway row-level apply state (design 21 §6.6 matrix over hostState + per-package
@@ -600,9 +665,12 @@ export const en: Record<SettingsConnectionsKey, string> = {
   chamberApplyUnknown: 'Apply state unknown',
   // Row-level apply hints (R2): the pending arms point at an EXISTING action; the unknown arms
   // name their CAUSE and carry no restart wording.
-  chamberApplyHint: 'To apply a synced package: use "Restart dsh" on the connection card, or the restart in this source’s "dsh runtime" settings section (both briefly disconnect other users’ sessions on this Gateway).',
-  chamberStartHint: 'The synced copy applies on the next start: use "Start instance" on the connection card to start the managed dsh.',
-  chamberApplyUnknownHint: 'The Gateway cannot determine the copy or the host state (dist/manifest unreadable, torn, safe mode skipped seeding, or the host state is unrecognized); the next normal start re-evaluates; refresh only helps a transient read failure.',
+  chamberApplyHint:
+    'To apply a synced package: use "Restart dsh" on the connection card, or the restart in this source’s "dsh runtime" settings section (both briefly disconnect other users’ sessions on this Gateway).',
+  chamberStartHint:
+    'The synced copy applies on the next start: use "Start instance" on the connection card to start the managed dsh.',
+  chamberApplyUnknownHint:
+    'The Gateway cannot determine the copy or the host state (dist/manifest unreadable, torn, safe mode skipped seeding, or the host state is unrecognized); the next normal start re-evaluates; refresh only helps a transient read failure.',
   chamberOldGatewayHint: 'This Gateway does not report the loaded version; upgrade the Gateway to show it precisely.',
   // The manual-sync button title: cache only, never an apply.
   chamberSyncCacheOnlyHint: 'Updates the cache only; never restarts',
@@ -616,11 +684,13 @@ export const en: Record<SettingsConnectionsKey, string> = {
   pluginsColVersion: 'Version',
   // Banner title/detail separator (en: colon + space; zh: full-width colon).
   partialSep: ': ',
-  profileAbsentBanner: 'The instance is not initialized yet; the install intent will be cached and applied when it becomes ready.',
+  profileAbsentBanner:
+    'The instance is not initialized yet; the install intent will be cached and applied when it becomes ready.',
   profileCorruptBanner: 'The managed profile is corrupted (profile_corrupt). Restore or retry on the gateway.',
   // Read/write fence: a 409 on a read is the retryable "the instance is changing plugins" busy state — its own key,
   // so it never renders as profile_absent/profile_corrupt nor as the gateway-unreachable/500 read failure.
-  gatewayReadFencedBusy: 'The instance is changing plugins (409 {code}); the plugin list is not readable right now \u2014 press Refresh to retry in a moment',
+  gatewayReadFencedBusy:
+    'The instance is changing plugins (409 {code}); the plugin list is not readable right now \u2014 press Refresh to retry in a moment',
   instanceNotReadyZone: 'Instance not ready \u2014 chamber zone degraded',
   installedFromMask: 'Local copy',
   installedTab: 'Installed',
@@ -638,8 +708,11 @@ export const en: Record<SettingsConnectionsKey, string> = {
   startManagedDshOk: 'Started and ready',
   startManagedDshAccepted: 'Start accepted; the instance is still recovering…',
   startManagedDshFailed: 'Start failed: {error}',
-  startManagedDshRefused: 'Start refused: the current state is not startable or the runtime is busy (409 {code}); refresh and retry',
+  startManagedDshRefused:
+    'Start refused: the current state is not startable or the runtime is busy (409 {code}); refresh and retry',
   // Version-conflict guidance / service hint.
-  pluginDiagnosticVersionConflictHint: 'A plugin build identity conflict: this page keeps only the first-loaded factory for its whole lifetime, so a cross-instance revision drift reuses that factory and is reported here without blocking the instance. The same dsh release for @deepseek-ai/* plugins, or byte-identical content for profile plugins (verified on demand at boot), produces no such hint; if the instance misbehaves, align both sides on the same dsh release and the same build, then reload the page (or restart the app).',
-  serviceUnconfiguredHint: 'No systemd service is configured: start/stop/restart and \u201cRestart to apply\u201d are unavailable (fill in the service name when editing the connection to enable them).',
+  pluginDiagnosticVersionConflictHint:
+    'A plugin build identity conflict: this page keeps only the first-loaded factory for its whole lifetime, so a cross-instance revision drift reuses that factory and is reported here without blocking the instance. The same dsh release for @deepseek-ai/* plugins, or byte-identical content for profile plugins (verified on demand at boot), produces no such hint; if the instance misbehaves, align both sides on the same dsh release and the same build, then reload the page (or restart the app).',
+  serviceUnconfiguredHint:
+    'No systemd service is configured: start/stop/restart and \u201cRestart to apply\u201d are unavailable (fill in the service name when editing the connection to enable them).',
 }

@@ -46,7 +46,12 @@ import {
 } from '../notification-store.ts'
 import { createStepGate, type StepGate } from '../step-gate.ts'
 import { createLatestSlot, createStepPool, type StepPool } from './facts-apply-pool.ts'
-import { createFactsHealthRecorder, createFactsStepGuard, type FactsHealthRecorder, type FactsStepGuard } from '../facts-health.ts'
+import {
+  createFactsHealthRecorder,
+  createFactsStepGuard,
+  type FactsHealthRecorder,
+  type FactsStepGuard,
+} from '../facts-health.ts'
 
 const MAX_NATIVE_NOTIFICATIONS_IN_FLIGHT = 2
 
@@ -143,11 +148,23 @@ type QueuedNotification = PendingNotification & {
 
 export function useNotifications(deps: NotificationsDeps): NotificationsProjection {
   const {
-    aggregates, serverLabels, viewStore, factsStore, liveServerIdsRef, openIntents,
-    sourceLifecyclesRef, prevRunningRef,
-    completedStore, completeLedgerRef, notificationOutboxRef,
-    completionObservationRef, bootToken, bootVerdict,
-    notificationStorageRef, notificationSaveTimerRef, flushNotificationsRef,
+    aggregates,
+    serverLabels,
+    viewStore,
+    factsStore,
+    liveServerIdsRef,
+    openIntents,
+    sourceLifecyclesRef,
+    prevRunningRef,
+    completedStore,
+    completeLedgerRef,
+    notificationOutboxRef,
+    completionObservationRef,
+    bootToken,
+    bootVerdict,
+    notificationStorageRef,
+    notificationSaveTimerRef,
+    flushNotificationsRef,
   } = deps
 
   // Native delivery reads the latest source and session labels.
@@ -187,12 +204,12 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
       outcomes: completeLedgerRef.current.outcomesTable(),
     }
     saveNotifications(notificationStorageRef.current, payload)
-  }, [])
+  }, [completeLedgerRef, notificationOutboxRef, notificationSaveTimerRef, notificationStorageRef])
   flushNotificationsRef.current = flushNotifications
   // Immediate updates coalesce in one task. Hidden/pagehide still flush synchronously.
   const notificationImmediateSave = useMemo(
     () => createNotificationSaveCoalescer(() => flushNotificationsRef.current()),
-    [],
+    [flushNotificationsRef],
   )
   const schedulePersistNotifications = useCallback((): void => {
     if (notificationSaveTimerRef.current !== null) return
@@ -200,12 +217,15 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
       notificationSaveTimerRef.current = null
       flushNotificationsRef.current()
     }, 1_000)
-  }, [])
+  }, [flushNotificationsRef, notificationSaveTimerRef])
   /** reconcile 批次的落盘出口（immediate ⇒ 微任务合并，否则 1s 节流）。 */
-  const persistCompletionLedger = useCallback((immediate: boolean): void => {
-    if (immediate) notificationImmediateSave.request()
-    else schedulePersistNotifications()
-  }, [schedulePersistNotifications, notificationImmediateSave])
+  const persistCompletionLedger = useCallback(
+    (immediate: boolean): void => {
+      if (immediate) notificationImmediateSave.request()
+      else schedulePersistNotifications()
+    },
+    [schedulePersistNotifications, notificationImmediateSave],
+  )
 
   /**
    * 一个来源的完成点步进（唯一出口的实体）：官方位经通道行呈现，本步只补 N-ctx 修正臂。
@@ -217,34 +237,36 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
    * 页面注意力缺 active（旧壳 / web 直开）时在 page-attention 层回退 document.hasFocus()。
    * 无 ctx 上报时行源是该 facts 快照的判定侧投影（virtual-runtime-report.ts，只读、不物化）。
    */
-  const stepArmNow = useCallback((sourceId: string): void => {
-    if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
-    const runtime = factsStore.getSnapshot().runtime[sourceId]
-    // 判定侧读回退：无 ctx 上报的来源用 facts 快照的虚拟投影（不物化、不新增写者）。
-    const virtual = runtime === undefined
-      ? virtualRuntimeReport(factsStore.getSnapshot().session[sourceId])
-      : undefined
-    const report = runtime ?? virtual
-    const next = stepCompletionArm(
-      completedStore.getSnapshot()[sourceId] ?? {},
-      prevRunningRef.current[sourceId] ?? {},
-      {
-        current: runtime?.current,
-        rows: report?.sessions,
-        painted: viewStore.getSnapshot().painted === sourceId,
-        foreground: currentPageForeground(),
-        listComplete: report?.listComplete === true,
-        // 基数已知位只属于虚拟投影（有壳路径无消费者，inert）。
-        listKnown: virtual?.listKnown === true,
-        stale: report?.stale === true,
-        factsOnly: runtime === undefined && virtual !== undefined,
-        readIntent: openIntentsRef.current[sourceId],
-      },
-    )
-    if (!next.changed) return
-    prevRunningRef.current[sourceId] = next.running
-    completedStore.setSource(sourceId, next.arms)
-  }, [])
+  const stepArmNow = useCallback(
+    (sourceId: string): void => {
+      if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
+      const runtime = factsStore.getSnapshot().runtime[sourceId]
+      // 判定侧读回退：无 ctx 上报的来源用 facts 快照的虚拟投影（不物化、不新增写者）。
+      const virtual =
+        runtime === undefined ? virtualRuntimeReport(factsStore.getSnapshot().session[sourceId]) : undefined
+      const report = runtime ?? virtual
+      const next = stepCompletionArm(
+        completedStore.getSnapshot()[sourceId] ?? {},
+        prevRunningRef.current[sourceId] ?? {},
+        {
+          current: runtime?.current,
+          rows: report?.sessions,
+          painted: viewStore.getSnapshot().painted === sourceId,
+          foreground: currentPageForeground(),
+          listComplete: report?.listComplete === true,
+          // 基数已知位只属于虚拟投影（有壳路径无消费者，inert）。
+          listKnown: virtual?.listKnown === true,
+          stale: report?.stale === true,
+          factsOnly: runtime === undefined && virtual !== undefined,
+          readIntent: openIntentsRef.current[sourceId],
+        },
+      )
+      if (!next.changed) return
+      prevRunningRef.current[sourceId] = next.running
+      completedStore.setSource(sourceId, next.arms)
+    },
+    [completedStore, factsStore, liveServerIdsRef, prevRunningRef, viewStore],
+  )
   /**
    * 完成修正臂的 never-throw 出口 + 它的重入闸（本步末尾写 completedStore，见 step-gate.ts）。
    */
@@ -253,7 +275,9 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
   stepArmGuardedRef.current = (sourceId: string): void => {
     factsStepGuard.guard(sourceId, 'completion-arm', () => stepArmNow(sourceId))
   }
-  stepArmGateRef.current ??= createStepGate(sourceId => { stepArmGuardedRef.current(sourceId) })
+  stepArmGateRef.current ??= createStepGate(sourceId => {
+    stepArmGuardedRef.current(sourceId)
+  })
   const stepCompletionArmFor = useCallback((sourceId: string): void => {
     stepArmGateRef.current?.request(sourceId)
   }, [])
@@ -264,14 +288,18 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
    * 无任何可见变化。行键控（绝不扫描）；仅读方向上报，mark-unread 由官方
    * `completionUnread` 位接手。清表后走同一出口重步进，保持 running 边沿记忆一致。
    */
-  useEffect(() => chamberBridge.onSessionMarkedRead((sourceId, sessionId, sourceFingerprint) => {
-    // 来源代栅栏：只清「当前发布代」的行——旧代迟到的 mark 回执不得清新代同 id 的臂。
-    const current = chamberBridge.getServers().find(server => server.id === sourceId)
-    if (current === undefined) return
-    if (sourceFingerprint !== undefined && current.sourceFingerprint !== sourceFingerprint) return
-    if (!clearSessionArm(completedStore, sourceId, sessionId)) return
-    stepCompletionArmFor(sourceId)
-  }), [completedStore, stepCompletionArmFor])
+  useEffect(
+    () =>
+      chamberBridge.onSessionMarkedRead((sourceId, sessionId, sourceFingerprint) => {
+        // 来源代栅栏：只清「当前发布代」的行——旧代迟到的 mark 回执不得清新代同 id 的臂。
+        const current = chamberBridge.getServers().find(server => server.id === sourceId)
+        if (current === undefined) return
+        if (sourceFingerprint !== undefined && current.sourceFingerprint !== sourceFingerprint) return
+        if (!clearSessionArm(completedStore, sourceId, sessionId)) return
+        stepCompletionArmFor(sourceId)
+      }),
+    [completedStore, stepCompletionArmFor],
+  )
   /**
    * facts 应用的**每来源重入闸**（React #185 环的唯一收口，新点）。
    *
@@ -295,7 +323,9 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     factsStepGuard.guard(sourceId, 'apply-session-facts', () => applySessionFactsNow(sourceId, slot.value))
   }
   const applyPoolRef = useRef<StepPool | null>(null)
-  applyPoolRef.current ??= createStepPool(sourceId => { runApplyRef.current(sourceId) })
+  applyPoolRef.current ??= createStepPool(sourceId => {
+    runApplyRef.current(sourceId)
+  })
   const pumpNotificationsRef = useRef<() => void>(() => {})
   const notificationRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const nativeInFlightRef = useRef(0)
@@ -329,12 +359,17 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     if (attempt === null) return true
     nativeInFlightRef.current += 1
     // Suppress only a visible session using the shared attention predicate.
-    const requireHidden = viewStore.getSnapshot().painted === entry.sourceId
-      && factsStore.getSnapshot().runtime[entry.sourceId]?.current === entry.sessionId
-      && currentPageForeground()
+    const requireHidden =
+      viewStore.getSnapshot().painted === entry.sourceId &&
+      factsStore.getSnapshot().runtime[entry.sourceId]?.current === entry.sessionId &&
+      currentPageForeground()
     const ledgerBase = {
-      at: Date.now(), sourceId: entry.sourceId, sessionId: entry.sessionId, kind: entry.kind,
-      ...(entry.watermark === undefined ? {} : { watermark: entry.watermark }), requireHidden,
+      at: Date.now(),
+      sourceId: entry.sourceId,
+      sessionId: entry.sessionId,
+      kind: entry.kind,
+      ...(entry.watermark === undefined ? {} : { watermark: entry.watermark }),
+      requireHidden,
       // 收敛器诊断随主进程回执入账（held/flushed 的来源与暂存时长可直接回读）。
       ...(entry.origin === undefined ? {} : { origin: entry.origin }),
       ...(entry.pendingAge === undefined ? {} : { pendingAge: entry.pendingAge }),
@@ -357,11 +392,14 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
         })
         // Association can add a host watermark after the delivery key was minted.
         identityDiagnostic = diagnosed
-        const identity = delivered.watermark === undefined && delivered.completionSeq === undefined
-          ? undefined
-          : diagnosed.runId
+        const identity =
+          delivered.watermark === undefined && delivered.completionSeq === undefined ? undefined : diagnosed.runId
         if (identity === undefined) {
-          completeLedgerRef.current.markRuntimeSettled(delivered.sourceId, delivered.sessionId, delivered.hostObservedAt)
+          completeLedgerRef.current.markRuntimeSettled(
+            delivered.sourceId,
+            delivered.sessionId,
+            delivered.hostObservedAt,
+          )
         } else {
           completeLedgerRef.current.setNotifiedRun(delivered.sourceId, delivered.sessionId, identity)
           schedulePersistNotifications()
@@ -394,18 +432,27 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
         return frameText(copyLocale, 'session.untitled')
       }
       const completeTitle =
-        entry.title === 'goal-completed' ? frameText(copyLocale, 'notification.goalCompleted')
-        : entry.title === 'goal-blocked' ? frameText(copyLocale, 'notification.goalBlocked')
-        : entry.title === 'goal-stopped' ? frameText(copyLocale, 'notification.goalStopped')
-        : frameText(copyLocale, 'notification.sessionComplete')
+        entry.title === 'goal-completed'
+          ? frameText(copyLocale, 'notification.goalCompleted')
+          : entry.title === 'goal-blocked'
+            ? frameText(copyLocale, 'notification.goalBlocked')
+            : entry.title === 'goal-stopped'
+              ? frameText(copyLocale, 'notification.goalStopped')
+              : frameText(copyLocale, 'notification.sessionComplete')
       const title =
-        entry.kind === 'complete' ? completeTitle
-        : entry.kind === 'ask' ? frameText(copyLocale, 'notification.awaitingAnswer')
-        : frameText(copyLocale, 'notification.awaitingApproval')
+        entry.kind === 'complete'
+          ? completeTitle
+          : entry.kind === 'ask'
+            ? frameText(copyLocale, 'notification.awaitingAnswer')
+            : frameText(copyLocale, 'notification.awaitingApproval')
       const native = bridge.notify({
-        sourceId: entry.sourceId, sourceFingerprint: entry.sourceFingerprint,
-        sessionId: entry.sessionId, kind: entry.kind, title,
-        body: label + ' · ' + sessionTitle(entry.sessionId), requireHidden,
+        sourceId: entry.sourceId,
+        sourceFingerprint: entry.sourceFingerprint,
+        sessionId: entry.sessionId,
+        kind: entry.kind,
+        title,
+        body: label + ' · ' + sessionTitle(entry.sessionId),
+        requireHidden,
         eventKey: entry.key,
         ...(entry.watermark === undefined ? {} : { watermark: entry.watermark }),
         ...(entry.origin === undefined ? {} : { origin: entry.origin }),
@@ -417,8 +464,13 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
         timer = setTimeout(() => reject(new Error('notification reply deadline')), 60_000)
       })
       void Promise.race([native, deadline])
-        .then(result => settle(result.outcome, result.error), error => settle('retryable', String(error)))
-        .finally(() => { if (timer !== undefined) clearTimeout(timer) })
+        .then(
+          result => settle(result.outcome, result.error),
+          error => settle('retryable', String(error)),
+        )
+        .finally(() => {
+          if (timer !== undefined) clearTimeout(timer)
+        })
     } catch (error) {
       settle('retryable', String(error))
     }
@@ -442,26 +494,36 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
     }
   }
   // Start independently of live events so a reload replays the persisted queue.
-  useEffect(() => { pumpNotificationsRef.current() }, [])
+  useEffect(() => {
+    pumpNotificationsRef.current()
+  }, [])
 
   /** Both runtime and facts edges enter the same durable delivery journal. */
-  const emitSessionNotification = useCallback((request: SessionNotificationRequest): boolean => {
-    if (request.kind === 'complete' && request.runId !== undefined) {
-      // One identity check: this exact run is already accounted for (a sentinel is
-      // never equal to a live run id, so a migrated session still emits once).
-      if (completeLedgerRef.current.notifiedRun(request.sourceId, request.sessionId) === request.runId) return true
-    }
-    if (notificationOutboxRef.current.enqueue(request) === null) {
-      notificationLedger.record({
-        at: Date.now(), sourceId: request.sourceId, sessionId: request.sessionId,
-        kind: request.kind, requireHidden: false, decision: 'skipped', error: 'notification-outbox-full',
-      })
-      publishNotificationInstrument()
-      return false
-    }
-    scheduleNotificationPump()
-    return true
-  }, [scheduleNotificationPump])
+  const emitSessionNotification = useCallback(
+    (request: SessionNotificationRequest): boolean => {
+      if (request.kind === 'complete' && request.runId !== undefined) {
+        // One identity check: this exact run is already accounted for (a sentinel is
+        // never equal to a live run id, so a migrated session still emits once).
+        if (completeLedgerRef.current.notifiedRun(request.sourceId, request.sessionId) === request.runId) return true
+      }
+      if (notificationOutboxRef.current.enqueue(request) === null) {
+        notificationLedger.record({
+          at: Date.now(),
+          sourceId: request.sourceId,
+          sessionId: request.sessionId,
+          kind: request.kind,
+          requireHidden: false,
+          decision: 'skipped',
+          error: 'notification-outbox-full',
+        })
+        publishNotificationInstrument()
+        return false
+      }
+      scheduleNotificationPump()
+      return true
+    },
+    [scheduleNotificationPump, completeLedgerRef, notificationOutboxRef],
+  )
 
   /**
    * 完成观测组装 + 收敛的**实体**（facts 轨的唯一入口；壳轨在桥的 onRuntimeReport 里用同一
@@ -472,138 +534,162 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
    * 已交付过的 run 不再发；被本拍 pending 壳边沿认领的会话让行；无 host 身份的运行时
    * 完成已获原生回执（runtimeSettled）且 facts 行不晚于锚点 ⇒ 只认领身份不重发。
    */
-  const reconcileCompletionsNow = useCallback((sourceId: string): void => {
-    const owner = sourceLifecyclesRef.current?.capture(sourceId)
-    if (owner === null || owner === undefined) return
-    const pendingClaims = pendingOutboxClaimsRef.current
-    pendingOutboxClaimsRef.current = new Set()
-    const snapshot = factsStore.getSnapshot()
-    const runtime = snapshot.runtime[sourceId]
-    // 同一读回退：facts-only 来源的虚拟上报在本批充当壳报（唯一的壳边沿裁决点仍在本函数）。
-    const virtual = runtime === undefined ? virtualRuntimeReport(snapshot.session[sourceId]) : undefined
-    const shellReport = runtime ?? virtual
-    const batch = observeSource({
-      state: completionObservationRef.current.get(sourceId),
-      sourceId,
-      identity: completionIdentity(owner.fingerprint, bootToken),
-      pageBoot: bootVerdict,
-      ...(shellReport === undefined
-        ? {}
-        : {
-            shell: {
-              rows: shellReport.sessions,
-              ...(shellReport.stale === true ? { stale: true } : {}),
-            },
-            // 有壳路径保持"复用当前壳行"（无 shellReport）；只有虚拟批是新"壳报"。
-            ...(virtual === undefined ? {} : { shellReport: true }),
-          }),
-      facts: factsChannelOf(snapshot.session[sourceId]),
-    })
-    completionObservationRef.current.set(sourceId, batch.state)
-    applyObservationBatch({
-      ledger: completeLedgerRef.current,
-      sourceId,
-      batch,
-      sink: {
-        emitNotification: (notification, result) => {
-          const runId = notification.kind !== 'complete' ? undefined : notificationRunId({
-            sourceFingerprint: owner.fingerprint,
-            sessionId: notification.sessionId,
-            ...(notification.completionSeq === undefined ? {} : { completionSeq: notification.completionSeq }),
-            ...(notification.watermark === undefined ? {} : { watermark: notification.watermark }),
-          })
-          if (notification.kind === 'complete' && runId !== undefined) {
-            // 身份门：同一运行已经交付过（迁移哨兵绝不等值于活身份，迁移会话仍发一次）。
-            if (completeLedgerRef.current.notifiedRun(sourceId, notification.sessionId) === runId) return
-            // 本拍 pending 壳边沿已认领这次完成：它自己会投递（同 key 幂等），facts 侧让行。
-            if (pendingClaims.has(notification.sessionId)) return
-            const settled = completeLedgerRef.current.runtimeSettled(sourceId)
-            if (settled.has(notification.sessionId)) {
-              const anchor = settled.get(notification.sessionId)
-              // 刻意的**原始行**读（不经 factsDecisionInput）：这一处只做「同一次完成的抑制」，
-              // 既不能武装也不能推进任何账本，可判性门对它没有语义（缺行/不可判时 factsRow
-              // undefined ⇒ 早退条件为假 ⇒ 让行，与 suppress-only 的方向一致）。任何会**武装**
-              // 分叉的读必须走 session-facts-source 的判据元组。
-              const factsRow = snapshot.session[sourceId]?.rows[notification.sessionId]
-              // 锚点缺失（无 host 时间）或 facts 行不晚于锚点 = 同一次完成：认领不重发。
-              // 行严格更新 ⇒ 属于下一轮运行，照常通知。比较本体与壳 sink 共用
-              // completionAlreadySettled；anchor 缺失的 legacy 抑制是 facts 侧语义，留在本处。
-              if (anchor === undefined || completionAlreadySettled(settled, notification.sessionId, factsRow?.updatedAt)) {
-                completeLedgerRef.current.setNotifiedRun(sourceId, notification.sessionId, runId)
-                persistCompletionLedger(true)
-                return
+  const reconcileCompletionsNow = useCallback(
+    (sourceId: string): void => {
+      const owner = sourceLifecyclesRef.current?.capture(sourceId)
+      if (owner === null || owner === undefined) return
+      const pendingClaims = pendingOutboxClaimsRef.current
+      pendingOutboxClaimsRef.current = new Set()
+      const snapshot = factsStore.getSnapshot()
+      const runtime = snapshot.runtime[sourceId]
+      // 同一读回退：facts-only 来源的虚拟上报在本批充当壳报（唯一的壳边沿裁决点仍在本函数）。
+      const virtual = runtime === undefined ? virtualRuntimeReport(snapshot.session[sourceId]) : undefined
+      const shellReport = runtime ?? virtual
+      const batch = observeSource({
+        state: completionObservationRef.current.get(sourceId),
+        sourceId,
+        identity: completionIdentity(owner.fingerprint, bootToken),
+        pageBoot: bootVerdict,
+        ...(shellReport === undefined
+          ? {}
+          : {
+              shell: {
+                rows: shellReport.sessions,
+                ...(shellReport.stale === true ? { stale: true } : {}),
+              },
+              // 有壳路径保持"复用当前壳行"（无 shellReport）；只有虚拟批是新"壳报"。
+              ...(virtual === undefined ? {} : { shellReport: true }),
+            }),
+        facts: factsChannelOf(snapshot.session[sourceId]),
+      })
+      completionObservationRef.current.set(sourceId, batch.state)
+      applyObservationBatch({
+        ledger: completeLedgerRef.current,
+        sourceId,
+        batch,
+        sink: {
+          emitNotification: (notification, result) => {
+            const runId =
+              notification.kind !== 'complete'
+                ? undefined
+                : notificationRunId({
+                    sourceFingerprint: owner.fingerprint,
+                    sessionId: notification.sessionId,
+                    ...(notification.completionSeq === undefined ? {} : { completionSeq: notification.completionSeq }),
+                    ...(notification.watermark === undefined ? {} : { watermark: notification.watermark }),
+                  })
+            if (notification.kind === 'complete' && runId !== undefined) {
+              // 身份门：同一运行已经交付过（迁移哨兵绝不等值于活身份，迁移会话仍发一次）。
+              if (completeLedgerRef.current.notifiedRun(sourceId, notification.sessionId) === runId) return
+              // 本拍 pending 壳边沿已认领这次完成：它自己会投递（同 key 幂等），facts 侧让行。
+              if (pendingClaims.has(notification.sessionId)) return
+              const settled = completeLedgerRef.current.runtimeSettled(sourceId)
+              if (settled.has(notification.sessionId)) {
+                const anchor = settled.get(notification.sessionId)
+                // 刻意的**原始行**读（不经 factsDecisionInput）：这一处只做「同一次完成的抑制」，
+                // 既不能武装也不能推进任何账本，可判性门对它没有语义（缺行/不可判时 factsRow
+                // undefined ⇒ 早退条件为假 ⇒ 让行，与 suppress-only 的方向一致）。任何会**武装**
+                // 分叉的读必须走 session-facts-source 的判据元组。
+                const factsRow = snapshot.session[sourceId]?.rows[notification.sessionId]
+                // 锚点缺失（无 host 时间）或 facts 行不晚于锚点 = 同一次完成：认领不重发。
+                // 行严格更新 ⇒ 属于下一轮运行，照常通知。比较本体与壳 sink 共用
+                // completionAlreadySettled；anchor 缺失的 legacy 抑制是 facts 侧语义，留在本处。
+                if (
+                  anchor === undefined ||
+                  completionAlreadySettled(settled, notification.sessionId, factsRow?.updatedAt)
+                ) {
+                  completeLedgerRef.current.setNotifiedRun(sourceId, notification.sessionId, runId)
+                  persistCompletionLedger(true)
+                  return
+                }
               }
             }
-          }
-          emitSessionNotification({
-            sourceId,
-            sourceFingerprint: owner.fingerprint,
-            sessionId: notification.sessionId,
-            kind: notification.kind,
-            ...(notification.watermark === undefined ? {} : { watermark: notification.watermark }),
-            ...(notification.completionSeq === undefined ? {} : { completionSeq: notification.completionSeq }),
-            ...(notification.title === undefined ? {} : { title: notification.title }),
-            ...(notification.origin === undefined ? {} : { origin: notification.origin }),
-            ...(result.pendingAge === undefined ? {} : { pendingAge: result.pendingAge }),
-            ...(runId === undefined ? {} : { runId }),
-          })
+            emitSessionNotification({
+              sourceId,
+              sourceFingerprint: owner.fingerprint,
+              sessionId: notification.sessionId,
+              kind: notification.kind,
+              ...(notification.watermark === undefined ? {} : { watermark: notification.watermark }),
+              ...(notification.completionSeq === undefined ? {} : { completionSeq: notification.completionSeq }),
+              ...(notification.title === undefined ? {} : { title: notification.title }),
+              ...(notification.origin === undefined ? {} : { origin: notification.origin }),
+              ...(result.pendingAge === undefined ? {} : { pendingAge: result.pendingAge }),
+              ...(runId === undefined ? {} : { runId }),
+            })
+          },
+          countDisposition: outcome => notificationLedger.countReconcile(outcome),
+          persist: immediate => persistCompletionLedger(immediate),
         },
-        countDisposition: outcome => notificationLedger.countReconcile(outcome),
-        persist: immediate => persistCompletionLedger(immediate),
-      },
-    })
-  }, [emitSessionNotification, persistCompletionLedger, factsStore, completionObservationRef, completeLedgerRef, sourceLifecyclesRef, bootToken, bootVerdict])
+      })
+    },
+    [
+      emitSessionNotification,
+      persistCompletionLedger,
+      factsStore,
+      completionObservationRef,
+      completeLedgerRef,
+      sourceLifecyclesRef,
+      bootToken,
+      bootVerdict,
+    ],
+  )
 
   /** never-throw 出口（**不经闸**：它必须与 apply 的认领写入同栈配对，见上方 applyPoolRef 注释）。 */
-  const reconcileCompletions = useCallback((sourceId: string): void => {
-    factsStepGuard.guard(sourceId, 'reconcile-completions', () => reconcileCompletionsNow(sourceId))
-  }, [reconcileCompletionsNow, factsStepGuard])
+  const reconcileCompletions = useCallback(
+    (sourceId: string): void => {
+      factsStepGuard.guard(sourceId, 'reconcile-completions', () => reconcileCompletionsNow(sourceId))
+    },
+    [reconcileCompletionsNow, factsStepGuard],
+  )
 
   /** facts 快照到达的**实体**（probe / SSE delta / resync 共用）：先按可判快照补通知证据，再走同一观测组装 + reconcile，最后推进完成点（修正臂）。 */
-  const applySessionFactsNow = useCallback((sourceId: string, snapshot: SessionFactsSnapshot | undefined): void => {
-    if (snapshot === undefined) {
-      factsStore.dropSession(sourceId)
-      // facts 通道消失 = 一次观测（running 权威回落壳行，goal 回落壳行/unknown）；不 emit，
-      // 只让收敛器看到最新事实。
-      reconcileCompletions(sourceId)
-      stepCompletionArmFor(sourceId)
-      return
-    }
-    // 完成证据关联只认可判快照（stale 快照不作证据）。
-    const usable = isFactsDecisionUsable(snapshot)
-    factsStore.setSession(prev => (prev[sourceId] === snapshot ? prev : { ...prev, [sourceId]: snapshot }))
-    if (usable) {
-      // 同代 outbox 条目认领宿主证据后，由原待发边沿投递这次完成。
-      const lifecycle = sourceLifecyclesRef.current?.capture(sourceId)
-      const pendingSessions = new Set<string>()
-      if (lifecycle != null) {
-        const outbox = notificationOutboxRef.current
-        for (const sessionId of outbox.completionSessions(sourceId, lifecycle.fingerprint)) {
-          const row = snapshot.rows[sessionId]
-          if (row?.completedAtSource !== 'observed' || row.completedAt === null) continue
-          const watermark = completionWatermark(row)
-          if (watermark === undefined) continue
-          const seq = row.lastTurnEnd?.seq
-          const completionSeq = typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined
-          const observed = {
-            watermark,
-            ...(completionSeq === undefined ? {} : { completionSeq }),
-            hostUpdatedAt: row.updatedAt,
-          }
-          if (outbox.associateCompletion(sourceId, lifecycle.fingerprint, sessionId, observed)) {
-            pendingSessions.add(sessionId)
+  const applySessionFactsNow = useCallback(
+    (sourceId: string, snapshot: SessionFactsSnapshot | undefined): void => {
+      if (snapshot === undefined) {
+        factsStore.dropSession(sourceId)
+        // facts 通道消失 = 一次观测（running 权威回落壳行，goal 回落壳行/unknown）；不 emit，
+        // 只让收敛器看到最新事实。
+        reconcileCompletions(sourceId)
+        stepCompletionArmFor(sourceId)
+        return
+      }
+      // 完成证据关联只认可判快照（stale 快照不作证据）。
+      const usable = isFactsDecisionUsable(snapshot)
+      factsStore.setSession(prev => (prev[sourceId] === snapshot ? prev : { ...prev, [sourceId]: snapshot }))
+      if (usable) {
+        // 同代 outbox 条目认领宿主证据后，由原待发边沿投递这次完成。
+        const lifecycle = sourceLifecyclesRef.current?.capture(sourceId)
+        const pendingSessions = new Set<string>()
+        if (lifecycle != null) {
+          const outbox = notificationOutboxRef.current
+          for (const sessionId of outbox.completionSessions(sourceId, lifecycle.fingerprint)) {
+            const row = snapshot.rows[sessionId]
+            if (row?.completedAtSource !== 'observed' || row.completedAt === null) continue
+            const watermark = completionWatermark(row)
+            if (watermark === undefined) continue
+            const seq = row.lastTurnEnd?.seq
+            const completionSeq = typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined
+            const observed = {
+              watermark,
+              ...(completionSeq === undefined ? {} : { completionSeq }),
+              hostUpdatedAt: row.updatedAt,
+            }
+            if (outbox.associateCompletion(sourceId, lifecycle.fingerprint, sessionId, observed)) {
+              pendingSessions.add(sessionId)
+            }
           }
         }
+        pendingOutboxClaimsRef.current = pendingSessions
       }
-      pendingOutboxClaimsRef.current = pendingSessions
-    }
-    // 同一观测组装缝：facts 候选（observed + 播种 + 水位严格前进）与壳行 goal 的结算都在
-    // reconcile 里裁决——接线层不再有第二 planner。
-    reconcileCompletions(sourceId)
-    // 同一同步单元里步进修正臂：无 ctx 来源没有桥报告驱动这一步，facts 到达就是它的
-    // "报告到达"。顺序在 reconcile 之后（判定读取 factsStore 已写完）。
-    stepCompletionArmFor(sourceId)
-  }, [reconcileCompletions, stepCompletionArmFor])
+      // 同一观测组装缝：facts 候选（observed + 播种 + 水位严格前进）与壳行 goal 的结算都在
+      // reconcile 里裁决——接线层不再有第二 planner。
+      reconcileCompletions(sourceId)
+      // 同一同步单元里步进修正臂：无 ctx 来源没有桥报告驱动这一步，facts 到达就是它的
+      // "报告到达"。顺序在 reconcile 之后（判定读取 factsStore 已写完）。
+      stepCompletionArmFor(sourceId)
+    },
+    [reconcileCompletions, stepCompletionArmFor, factsStore, notificationOutboxRef, sourceLifecyclesRef],
+  )
 
   /**
    * facts 快照的**唯一入口**（gateway 订阅 / 无壳观察者 / dropSession 共用）：登记最新快照 +
@@ -636,23 +722,26 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
    * 它们没有「纯壳轨」子集：清任何一个都会让同一完成在窗口内被二次通知；壳轨的遗忘已由
    * shellSeeded 复位精确表达（恢复后首份壳报只播种），无需再动账本。
    */
-  const withdrawSource = useCallback((sourceId: string, scope: WithdrawScope = 'all'): void => {
-    if (scope === 'shell') {
-      const state = completionObservationRef.current.get(sourceId)
-      if (state !== undefined) withdrawShellTrack(state)
+  const withdrawSource = useCallback(
+    (sourceId: string, scope: WithdrawScope = 'all'): void => {
+      if (scope === 'shell') {
+        const state = completionObservationRef.current.get(sourceId)
+        if (state !== undefined) withdrawShellTrack(state)
+        stepCompletionArmFor(sourceId)
+        return
+      }
+      delete prevRunningRef.current[sourceId]
+      completionObservationRef.current.delete(sourceId)
+      // 撤回即作废待排空 facts：否则闸活跃期内登记的快照会在 dropSession 之后跑，
+      // 把已删来源的 facts 行复活。
+      pendingFactsRef.current.forget(sourceId)
+      applyPoolRef.current?.forget(sourceId)
+      completeLedgerRef.current.withdraw(sourceId)
+      persistCompletionLedger(true)
       stepCompletionArmFor(sourceId)
-      return
-    }
-    delete prevRunningRef.current[sourceId]
-    completionObservationRef.current.delete(sourceId)
-    // 撤回即作废待排空 facts：否则闸活跃期内登记的快照会在 dropSession 之后跑，
-    // 把已删来源的 facts 行复活。
-    pendingFactsRef.current.forget(sourceId)
-    applyPoolRef.current?.forget(sourceId)
-    completeLedgerRef.current.withdraw(sourceId)
-    persistCompletionLedger(true)
-    stepCompletionArmFor(sourceId)
-  }, [persistCompletionLedger, stepCompletionArmFor])
+    },
+    [persistCompletionLedger, stepCompletionArmFor, completeLedgerRef, completionObservationRef, prevRunningRef],
+  )
 
   /**
    * 打开意图变化 = 无壳来源的"已读"边沿：立即步进一次（点开即消点；即便该来源的壳 boot
@@ -670,7 +759,7 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
   // Returning to the foreground acknowledges the one session being read (design 06 §4.2).
   // Facts reports still own running memory and list retirement.
   useEffect(() => {
-    return subscribePageForeground((foreground) => {
+    return subscribePageForeground(foreground => {
       if (!foreground) return
       const painted = viewStore.getSnapshot().painted
       if (painted === undefined || (painted !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(painted))) return
@@ -678,10 +767,16 @@ export function useNotifications(deps: NotificationsDeps): NotificationsProjecti
         clearAttendedSessionArm(completedStore, painted, factsStore.getSnapshot(), openIntentsRef.current[painted])
       })
     })
-  }, [completedStore, factsStore, factsStepGuard, viewStore])
+  }, [completedStore, factsStore, factsStepGuard, viewStore, liveServerIdsRef])
 
   return {
-    schedulePersistNotifications, stepCompletionArmFor, emitSessionNotification, applySessionFacts,
-    persistCompletionLedger, notificationImmediateSave, guardStep: factsStepGuard, withdrawSource,
+    schedulePersistNotifications,
+    stepCompletionArmFor,
+    emitSessionNotification,
+    applySessionFacts,
+    persistCompletionLedger,
+    notificationImmediateSave,
+    guardStep: factsStepGuard,
+    withdrawSource,
   }
 }

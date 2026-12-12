@@ -13,7 +13,7 @@ import { PROBE_TEXT_KEEP_TOKENS, sanitizeErrorText as sanitizeRuntimeErrorText }
  */
 export function sanitizeErrorText(message: string): string {
   const urls: string[] = []
-  const protectedMessage = message.replace(/https?:\/\/[^\s]+/g, (url) => {
+  const protectedMessage = message.replace(/https?:\/\/[^\s]+/g, url => {
     const index = urls.push(url) - 1
     return `__DSH_PUBLIC_URL_${index}__`
   })

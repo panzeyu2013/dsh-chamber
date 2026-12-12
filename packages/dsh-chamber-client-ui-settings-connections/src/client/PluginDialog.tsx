@@ -1,21 +1,10 @@
 /**
- * PluginDialog.tsx — the READ-ONLY plugin view (D1 plugin write-face retirement): one
- * component whose backend fork is confined to data sources. Zones: ① diagnostic banner
- * (bannerProjection) + the settled-boot gap; ② chamber built-in table (rows DERIVED by the
- * pure `deriveChamberRows`) with the RETAINED chamber host-package provisioning actions
- * (ssh 「注入」 seed_host_graph / gateway 「重新同步」 gateway_plugin_sync / the ssh
- * restart-to-apply hint); ③ installed plugin rows, READ-ONLY (name, spec/version masked,
- * role + protected badges, live state, unsyncable marker) and the official client-plugin
- * inventory (loadPluginInventory + plugin-inventory-text projections); ④ http-direct stays a
- * read-only Loader list.
- *
- * Backends: local (local manifest read), ssh (plugin_list / local_plugin_list reads),
- * gateway (gatewayInstalled + seed-cache + Loader inventory reads), http (Loader inventory
- * read only). Every USER plugin write surface (add/import/npm search/diff/apply/remove/undo/
- * materialize/task journal); only chamber provisioning remains.
+ * Read-only plugin inventory and boot diagnostics for the selected source.
+ * Local and SSH use manifests, gateway adds installed/seed-cache facts, HTTP
+ * uses the loader. Chamber provisioning and its restart hint remain separate
+ * from user plugin management.
  */
-
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import { Button, IconRefreshOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -79,7 +68,14 @@ export type PluginDialogTarget =
  * The read-only plugin dialog.
  * @param props.diagnostic - this instance's client-plugin runtime diagnostic; the dialog is its detail surface.
  */
-export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnostic, onClose }: {
+export function PluginDialog({
+  t,
+  target,
+  diagnostic,
+  bootGap,
+  onRecheckDiagnostic,
+  onClose,
+}: {
   t: (key: SettingsConnectionsKey) => string
   target: PluginDialogTarget
   diagnostic?: PluginDiagnostic | undefined
@@ -111,10 +107,12 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   useEffect(() => {
     let cancelled = false
     setOfficialPage('probing')
-    void probeOfficialPluginsPage(officialPageSourceId).then((verdict) => {
+    void probeOfficialPluginsPage(officialPageSourceId).then(verdict => {
       if (!cancelled) setOfficialPage(verdict)
     })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [officialPageProbeKey, officialPageSourceId])
 
   const [sshPhase, setSshPhase] = useState<ViewPhase>('loading')
@@ -173,10 +171,14 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   // Diagnostic self-heal: whenever the banner shows a problem, ask the host to
   // re-check — the host re-verifies CHANNEL-class states only and skips boot-fact
   // classes without fetching, so this cannot loop.
+  const diagnosticState = diagnostic?.state
+  const recheck = useEffectEvent(() => onRecheckDiagnostic?.())
   useEffect(() => {
-    if (diagnostic === undefined || diagnostic.state === 'ok') return
-    onRecheckDiagnostic?.()
-  }, [diagnostic?.state])
+    if (diagnosticState !== undefined && diagnosticState !== 'ok') recheck()
+  }, [officialPageSourceId, diagnosticState])
+
+  // Use the committed language at completion without restarting a remote inventory read.
+  const describeInventoryFailure = useEffectEvent((error: unknown) => inventoryErrorText(error, t))
 
   const loadLocalList = useCallback(async (): Promise<void> => {
     setLocalLoading(true)
@@ -303,12 +305,16 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   useEffect(() => {
     if (sshLiveSourceId === null) return
     let cancelled = false
-    loadPluginInventory(sshLiveSourceId).then((next) => {
-      if (!cancelled) setSshLive(next)
-    }).catch(() => {
-      if (!cancelled) setSshLive(null)
-    })
-    return () => { cancelled = true }
+    loadPluginInventory(sshLiveSourceId)
+      .then(next => {
+        if (!cancelled) setSshLive(next)
+      })
+      .catch(() => {
+        if (!cancelled) setSshLive(null)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [sshLiveSourceId, reloadNonce])
 
   useEffect(() => {
@@ -322,27 +328,31 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
     } else {
       setReloading(true)
     }
-    loadPluginInventory(sourceId).then(next => {
-      if (cancelled) return
-      setReloading(false)
-      snapshotRef.current = next
-      setSnapshot(next)
-      setViewError(null)
-      setViewPhase('ready')
-    }).catch(err => {
-      if (cancelled) return
-      setReloading(false)
-      if (hadData) {
-        // reload 失败：保留旧帧并如实显示错误（不闪 loading、不谎报状态）。
-        setViewError(inventoryErrorText(err, t))
-      } else {
-        snapshotRef.current = null
-        setSnapshot(null)
-        setViewError(inventoryErrorText(err, t))
-        setViewPhase('error')
-      }
-    })
-    return () => { cancelled = true }
+    loadPluginInventory(sourceId)
+      .then(next => {
+        if (cancelled) return
+        setReloading(false)
+        snapshotRef.current = next
+        setSnapshot(next)
+        setViewError(null)
+        setViewPhase('ready')
+      })
+      .catch(err => {
+        if (cancelled) return
+        setReloading(false)
+        if (hadData) {
+          // reload 失败：保留旧帧并如实显示错误（不闪 loading、不谎报状态）。
+          setViewError(describeInventoryFailure(err))
+        } else {
+          snapshotRef.current = null
+          setSnapshot(null)
+          setViewError(describeInventoryFailure(err))
+          setViewPhase('error')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
   }, [sourceId, reloadNonce])
 
   // local: Loader 快照（第三方行生效状态）——本对话框打开时与每次 zone reload 加载；
@@ -350,57 +360,69 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   useEffect(() => {
     if (!isLocal) return
     let cancelled = false
-    loadPluginInventory('local').then(next => {
-      if (cancelled) return
-      setLocalSnapshot(next)
-    }).catch(() => {
-      if (cancelled) return
-      // 本地实例未运行/清单不可读 → 快照置 null：状态列中性显示，绝不因读失败谎报状态。
-      setLocalSnapshot(null)
-    })
-    return () => { cancelled = true }
+    loadPluginInventory('local')
+      .then(next => {
+        if (cancelled) return
+        setLocalSnapshot(next)
+      })
+      .catch(() => {
+        if (cancelled) return
+        // 本地实例未运行/清单不可读 → 快照置 null：状态列中性显示，绝不因读失败谎报状态。
+        setLocalSnapshot(null)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [isLocal, reloadNonce])
 
   useEffect(() => {
     if (sourceId === null) return
     let cancelled = false
-    localPluginList().then(res => {
-      if (cancelled) return
-      if ('error' in res) {
+    localPluginList()
+      .then(res => {
+        if (cancelled) return
+        if ('error' in res) {
+          setLocalSideFailed(true)
+          setLocalChamberPackages(null)
+          return
+        }
+        const chamber = res.manifest.chamber
+        if (chamber.ok !== true) {
+          setLocalSideFailed(true)
+          setLocalChamberPackages(null)
+          return
+        }
+        setLocalSideFailed(false)
+        setLocalChamberPackages([...chamber.packages])
+      })
+      .catch(() => {
+        if (cancelled) return
         setLocalSideFailed(true)
         setLocalChamberPackages(null)
-        return
-      }
-      const chamber = res.manifest.chamber
-      if (chamber.ok !== true) {
-        setLocalSideFailed(true)
-        setLocalChamberPackages(null)
-        return
-      }
-      setLocalSideFailed(false)
-      setLocalChamberPackages([...chamber.packages])
-    }).catch(() => {
-      if (cancelled) return
-      setLocalSideFailed(true)
-      setLocalChamberPackages(null)
-    })
-    return () => { cancelled = true }
+      })
+    return () => {
+      cancelled = true
+    }
   }, [sourceId, reloadNonce])
 
   // Gateway-only chamber seed-cache read: load on open and re-run on every reload / after a manual sync.
   useEffect(() => {
     if (gatewayId === null) return
     let cancelled = false
-    gatewayChamberSeedCache(gatewayId).then(next => {
-      if (cancelled) return
-      setSeedCache(next)
-      setSeedCacheError(null)
-    }).catch(err => {
-      if (cancelled) return
-      setSeedCache(null)
-      setSeedCacheError(inventoryErrorText(err, t))
-    })
-    return () => { cancelled = true }
+    gatewayChamberSeedCache(gatewayId)
+      .then(next => {
+        if (cancelled) return
+        setSeedCache(next)
+        setSeedCacheError(null)
+      })
+      .catch(err => {
+        if (cancelled) return
+        setSeedCache(null)
+        setSeedCacheError(describeInventoryFailure(err))
+      })
+    return () => {
+      cancelled = true
+    }
   }, [gatewayId, reloadNonce])
 
   // Gateway-only management projection: the installed list (READ-ONLY) loads on open and
@@ -410,16 +432,21 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
     if (gatewayId === null) return
     let cancelled = false
     const controller = new AbortController()
-    gatewayInstalled(gatewayId, { signal: controller.signal }).then(next => {
-      if (cancelled) return
-      setInstalled(next)
-      setInstalledError(null)
-    }).catch(err => {
-      if (cancelled) return
-      setInstalled(null)
-      setInstalledError(inventoryErrorText(err, t))
-    })
-    return () => { cancelled = true; controller.abort() }
+    gatewayInstalled(gatewayId, { signal: controller.signal })
+      .then(next => {
+        if (cancelled) return
+        setInstalled(next)
+        setInstalledError(null)
+      })
+      .catch(err => {
+        if (cancelled) return
+        setInstalled(null)
+        setInstalledError(describeInventoryFailure(err))
+      })
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
   }, [gatewayId, reloadNonce])
 
   /** 手动 chamber 同步：把桌面本机 chamber 两包重新上传进 gateway 种子缓存——ready 自动
@@ -454,13 +481,18 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
     onClose()
   }, [onClose, seedBusy, restartBusy, syncing])
 
-  const label = isLocal ? t('localTitle') : isSsh && sshSpec !== null ? sshSpec.label : target.kind === 'gateway' || target.kind === 'http' ? target.label : ''
+  const label = isLocal
+    ? t('localTitle')
+    : isSsh && sshSpec !== null
+      ? sshSpec.label
+      : target.kind === 'gateway' || target.kind === 'http'
+        ? target.label
+        : ''
   const title = `${t('pluginsTitle')} · ${label}`
 
   // diagnostic banner (bannerProjection de-dup)
-  const diagnosticBanner = diagnostic !== undefined && diagnostic.state !== 'ok'
-    ? bannerProjection(diagnostic, t)
-    : null
+  const diagnosticBanner =
+    diagnostic !== undefined && diagnostic.state !== 'ok' ? bannerProjection(diagnostic, t) : null
 
   // ---- ② chamber built-in table ----
   /** Rows are DERIVED by the pure, tested `deriveChamberRows` (plugin-inventory-text.ts) —
@@ -476,13 +508,16 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
    *  gated on a gateway/http `sourceId`, so it never runs for ssh; that arm reads the same
    *  projection from the local manifest loadRemoteList fetched (本地 column must not sit on 未知,
    *  and a failed probe must not leave the table empty). */
-  const desktopChamberPackages = isSsh && localManifest !== null && localManifest.chamber.ok === true
-    ? localManifest.chamber.packages
-    : localChamberPackages
+  const desktopChamberPackages =
+    isSsh && localManifest !== null && localManifest.chamber.ok === true
+      ? localManifest.chamber.packages
+      : localChamberPackages
   const chamberRows: ChamberRowDescriptor[] = deriveChamberRows({
     target: target.kind,
     expected: isLocal
-      ? (localList !== null && localList.chamber.ok === true ? localList.chamber.packages : null)
+      ? localList !== null && localList.chamber.ok === true
+        ? localList.chamber.packages
+        : null
       : desktopChamberPackages,
     localManifestChamber: desktopChamberPackages,
     remoteChamber: isSsh ? (sshRemoteChamber ?? null) : null,
@@ -509,19 +544,29 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
         {t('chamberInjectedTitle')}
         <span className={css.dim}> · {t('chamberInjectedHint')}</span>
         {/* chamber 区降级标签：seed-cache 读失败 = 该区数据源不可达——区标题如实标注，不静默。 */}
-        {isGateway && seedCacheError !== null
-          ? <span className={css.error}> · {t('instanceNotReadyZone')}</span>
-          : null}
+        {isGateway && seedCacheError !== null ? (
+          <span className={css.error}> · {t('instanceNotReadyZone')}</span>
+        ) : null}
       </p>
-      {isGateway && seedCacheError !== null ? <p className={css.error} role="alert">{seedCacheError}</p> : null}
-      {isGateway && chamberCacheAbsent ? <p className={css.hint} role="status">{t('chamberSeedCacheAbsent')}</p> : null}
+      {isGateway && seedCacheError !== null ? (
+        <p className={css.error} role="alert">
+          {seedCacheError}
+        </p>
+      ) : null}
+      {isGateway && chamberCacheAbsent ? (
+        <p className={css.hint} role="status">
+          {t('chamberSeedCacheAbsent')}
+        </p>
+      ) : null}
       {/* C 分层：用户插件管理交还实例内官方 Plugins 页（2026-09 裁决）。能力门：
           该页只在实例启动图带 ui-plugin-manager 行时存在；不可用就只提示（绝不恢复
           chamber 写面），探测失败不表态。 */}
       {officialPage === 'available' ? <p className={css.hint}>{t('pluginsOfficialPageHint')}</p> : null}
-      {officialPage === 'unavailable'
-        ? <p className={css.hint} role="status">{t('pluginsOfficialPageUnsupported')}</p>
-        : null}
+      {officialPage === 'unavailable' ? (
+        <p className={css.hint} role="status">
+          {t('pluginsOfficialPageUnsupported')}
+        </p>
+      ) : null}
       <div className={css.chamberTable}>
         <div className={clsx(css.chamberTableRow, css.chamberTableHead)}>
           <span>{t('pluginsColName')}</span>
@@ -533,73 +578,102 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
           <div key={row.key} className={css.chamberTableRow}>
             <span className={css.chamberCell}>
               {row.nameLabelKey !== null ? t(row.nameLabelKey) : null}
-              {row.name !== null
-                ? <code className={css.pluginName}>{row.name}</code>
-                : <span className={css.dim}>—</span>}
+              {row.name !== null ? (
+                <code className={css.pluginName}>{row.name}</code>
+              ) : (
+                <span className={css.dim}>—</span>
+              )}
             </span>
             <span className={css.chamberCell}>
-              {row.localBadge !== null
-                ? <span className={chamberBadgeClass(row.localBadge.tone)}>{t(row.localBadge.labelKey)}</span>
-                : <span className={css.dim}>—</span>}
+              {row.localBadge !== null ? (
+                <span className={chamberBadgeClass(row.localBadge.tone)}>{t(row.localBadge.labelKey)}</span>
+              ) : (
+                <span className={css.dim}>—</span>
+              )}
             </span>
             <span className={css.chamberCell}>
-              {row.remoteBadge !== null
-                ? <span className={chamberBadgeClass(row.remoteBadge.tone)}>{t(row.remoteBadge.labelKey)}</span>
-                : <span className={css.dim}>—</span>}
+              {row.remoteBadge !== null ? (
+                <span className={chamberBadgeClass(row.remoteBadge.tone)}>{t(row.remoteBadge.labelKey)}</span>
+              ) : (
+                <span className={css.dim}>—</span>
+              )}
             </span>
             <ChamberVersionCell row={row} t={t} />
           </div>
         ))}
       </div>
-      {isGateway
-        ? (
-          <p className={css.hint}>
-            <button
-              type="button"
-              className={css.chamberSeedButton}
-              disabled={syncing}
-              title={t('chamberSyncCacheOnlyHint')}
-              onClick={() => { void chamberSyncNow() }}
-            >
-              {syncing ? t('chamberSyncBusy') : t('chamberSyncNow')}
-            </button>
-          </p>
-        )
-        : null}
-      {isGateway && syncError !== null
-        ? <p className={css.error} role="alert">{t('chamberSyncFailed')}{syncError}</p>
-        : null}
-      {isGateway && syncNote !== null ? <p className={css.hint} role="status">{syncNote}</p> : null}
-      {/* No new action here: the derived key names the existing action/cause (restart card + settings section / start card / refresh / upgrade). */}
-      {applyHintKey !== null ? <p className={css.hint} role="status">{t(applyHintKey)}</p> : null}
-      {isSsh && remoteNeedsSeed
-        ? (
+      {isGateway ? (
+        <p className={css.hint}>
           <button
             type="button"
             className={css.chamberSeedButton}
-            disabled={seedBusy}
-            onClick={() => { void doSeedHostGraph() }}
+            disabled={syncing}
+            title={t('chamberSyncCacheOnlyHint')}
+            onClick={() => {
+              void chamberSyncNow()
+            }}
           >
-            {seedBusy ? t('chamberSeeding') : t('chamberSeed')}
+            {syncing ? t('chamberSyncBusy') : t('chamberSyncNow')}
           </button>
-        )
-        : isSsh && restartPending
-          ? (
-            <button
-              type="button"
-              className={css.chamberSeedButton}
-              disabled={restartBusy || seedBusy}
-              onClick={() => { void doRestartNow() }}
-            >
-              {restartBusy ? t('restartManagedDshBusy') : t('restartApplyInPanel')}
-            </button>
-          )
-          : null}
-      {isSsh && seedError !== null ? <p className={css.error} role="alert">{t('chamberSeedFailed')}{seedError}</p> : null}
-      {isSsh && restartError !== null ? <p className={css.error} role="alert">{t('chamberRestartFailed')}{restartError}</p> : null}
-      {isSsh && sshRemoteChamber !== undefined && !sshRemoteChamber.ok
-        ? <p className={css.error} role="alert">{sshRemoteChamber.error}</p>
-        : null}
+        </p>
+      ) : null}
+      {isGateway && syncError !== null ? (
+        <p className={css.error} role="alert">
+          {t('chamberSyncFailed')}
+          {syncError}
+        </p>
+      ) : null}
+      {isGateway && syncNote !== null ? (
+        <p className={css.hint} role="status">
+          {syncNote}
+        </p>
+      ) : null}
+      {/* No new action here: the derived key names the existing action/cause (restart card + settings section / start card / refresh / upgrade). */}
+      {applyHintKey !== null ? (
+        <p className={css.hint} role="status">
+          {t(applyHintKey)}
+        </p>
+      ) : null}
+      {isSsh && remoteNeedsSeed ? (
+        <button
+          type="button"
+          className={css.chamberSeedButton}
+          disabled={seedBusy}
+          onClick={() => {
+            void doSeedHostGraph()
+          }}
+        >
+          {seedBusy ? t('chamberSeeding') : t('chamberSeed')}
+        </button>
+      ) : isSsh && restartPending ? (
+        <button
+          type="button"
+          className={css.chamberSeedButton}
+          disabled={restartBusy || seedBusy}
+          onClick={() => {
+            void doRestartNow()
+          }}
+        >
+          {restartBusy ? t('restartManagedDshBusy') : t('restartApplyInPanel')}
+        </button>
+      ) : null}
+      {isSsh && seedError !== null ? (
+        <p className={css.error} role="alert">
+          {t('chamberSeedFailed')}
+          {seedError}
+        </p>
+      ) : null}
+      {isSsh && restartError !== null ? (
+        <p className={css.error} role="alert">
+          {t('chamberRestartFailed')}
+          {restartError}
+        </p>
+      ) : null}
+      {isSsh && sshRemoteChamber !== undefined && !sshRemoteChamber.ok ? (
+        <p className={css.error} role="alert">
+          {sshRemoteChamber.error}
+        </p>
+      ) : null}
       {(isGateway || isHttp) && localSideFailed ? <p className={css.hint}>{t('pluginsStartLocalFirst')}</p> : null}
     </div>
   )
@@ -608,11 +682,12 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   /** One row's live-state cell (thirdPartyLiveState): a badge-family chip when the Loader
    *  snapshot answers, a neutral dash when it is unavailable — never a state claim from an
    *  unreadable snapshot. */
-  const liveStateCell = (state: ThirdPartyLiveState | null): ReactNode => (
-    state === null
-      ? <span className={css.dim}>—</span>
-      : <span className={chamberBadgeClass(state.tone)}>{t(state.labelKey)}</span>
-  )
+  const liveStateCell = (state: ThirdPartyLiveState | null): ReactNode =>
+    state === null ? (
+      <span className={css.dim}>—</span>
+    ) : (
+      <span className={chamberBadgeClass(state.tone)}>{t(state.labelKey)}</span>
+    )
 
   /** 一行安装列表的角色徽标：角色来自后端 rows 投影，渲染端只渲染；受保护行的 title 指向 protectedHint。 */
   const roleBadge = (row: InstalledRowView): ReactNode => {
@@ -629,22 +704,31 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   }
 
   /** 受保护行的只读提示：受保护 = 安装组合 / chamber 播种 / 运行时线族成员（后端判定），与「无移除按钮」一起构成只读语义。 */
-  const protectedHint = (row: InstalledRowView): ReactNode => (
-    row.protected
-      ? <span className={css.dim} title={t('pluginsProtectedHint')}>{t('pluginsProtectedHint')}</span>
-      : null
-  )
+  const protectedHint = (row: InstalledRowView): ReactNode =>
+    row.protected ? (
+      <span className={css.dim} title={t('pluginsProtectedHint')}>
+        {t('pluginsProtectedHint')}
+      </span>
+    ) : null
 
   /** 一行的 spec 格：依赖值优先（file: 值掩码芯片化，不直显本地路径）；掩码后无值落到已装版本，两者都有时版本作 dim 后缀。 */
   const installedSpecCell = (row: InstalledRowView, unsyncReason?: string | undefined): ReactNode => (
     <>
-      {row.spec !== null && row.spec.startsWith('file:')
-        ? <span className={clsx(css.pluginKindBadge, css.pluginKindPlain)} title={unsyncReason ?? t('installedFromMask')}>{t('installedFromMask')}</span>
-        : row.spec !== null
-          ? <code className={css.pluginSpec} title={unsyncReason}>{row.spec}</code>
-          : row.version !== null
-            ? <code className={css.pluginSpec} title={unsyncReason}>{row.version}</code>
-            : <span className={css.dim}>—</span>}
+      {row.spec !== null && row.spec.startsWith('file:') ? (
+        <span className={clsx(css.pluginKindBadge, css.pluginKindPlain)} title={unsyncReason ?? t('installedFromMask')}>
+          {t('installedFromMask')}
+        </span>
+      ) : row.spec !== null ? (
+        <code className={css.pluginSpec} title={unsyncReason}>
+          {row.spec}
+        </code>
+      ) : row.version !== null ? (
+        <code className={css.pluginSpec} title={unsyncReason}>
+          {row.version}
+        </code>
+      ) : (
+        <span className={css.dim}>—</span>
+      )}
       {row.spec !== null && row.version !== null ? <span className={css.dim}> · {row.version}</span> : null}
     </>
   )
@@ -652,27 +736,37 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
   /** Local installed list (READ-ONLY: no add area, no per-row remove). */
   const localZone = isLocal
     ? ((): ReactNode => {
-      if (localLoading) return <p className={css.dim}>{t('pluginsLoading')}</p>
-      if (localListError !== null) {
+        if (localLoading) return <p className={css.dim}>{t('pluginsLoading')}</p>
+        if (localListError !== null) {
+          return (
+            <div className={css.pluginStack}>
+              <p className={css.error} role="alert">
+                {localListError}
+              </p>
+              <div>
+                <Button
+                  variant="ghost"
+                  icon={<IconRefreshOutlineRegular />}
+                  onClick={() => {
+                    void loadLocalList()
+                  }}
+                >
+                  {t('pluginsRetry')}
+                </Button>
+              </div>
+            </div>
+          )
+        }
+        if (localList === null) return null
+        // 已安装 = 本 profile 的依赖表，后端投影只做 role/protected 标注——安装自带组合（B₀）
+        // 与 chamber 播种物（S）不造行（官方组合是运行时基线）。受保护名若在依赖表里仍只读可见。
+        const installedRows = projectInstalledRows(localList.dependencies, pluginRowsOf(localList))
         return (
           <div className={css.pluginStack}>
-            <p className={css.error} role="alert">{localListError}</p>
-            <div>
-              <Button variant="ghost" icon={<IconRefreshOutlineRegular />} onClick={() => { void loadLocalList() }}>{t('pluginsRetry')}</Button>
-            </div>
-          </div>
-        )
-      }
-      if (localList === null) return null
-      // 已安装 = 本 profile 的依赖表，后端投影只做 role/protected 标注——安装自带组合（B₀）
-      // 与 chamber 播种物（S）不造行（官方组合是运行时基线）。受保护名若在依赖表里仍只读可见。
-      const installedRows = projectInstalledRows(localList.dependencies, pluginRowsOf(localList))
-      return (
-        <div className={css.pluginStack}>
-          <p className={css.pluginChamberTitle}>{t('installedTab')}</p>
-          {installedRows.length === 0 && localList.unsyncable.length === 0
-            ? <p className={css.pluginEmptyLead}>{t('pluginsNoLocalPlugins')}</p>
-            : (
+            <p className={css.pluginChamberTitle}>{t('installedTab')}</p>
+            {installedRows.length === 0 && localList.unsyncable.length === 0 ? (
+              <p className={css.pluginEmptyLead}>{t('pluginsNoLocalPlugins')}</p>
+            ) : (
               <div className={clsx(css.pluginRows, css.pluginRowsColsLocalLive)}>
                 <div className={clsx(css.pluginRow, css.pluginRowHead)}>
                   <span className={css.pluginCellName}>{t('pluginsColName')}</span>
@@ -682,7 +776,11 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
                 </div>
                 <div className={css.pluginRowsBody}>
                   {installedRows.map(row => {
-                    const rowCategory: InstalledCategory = localList.bundles.includes(row.name) ? 'bundle' : localList.clientLines.includes(row.name) ? 'client' : 'plain'
+                    const rowCategory: InstalledCategory = localList.bundles.includes(row.name)
+                      ? 'bundle'
+                      : localList.clientLines.includes(row.name)
+                        ? 'client'
+                        : 'plain'
                     const unsync = localList.unsyncable.find(item => item.name === row.name)
                     return (
                       <div key={row.name} className={clsx(css.pluginRow, unsync !== undefined && css.pluginRowGray)}>
@@ -692,14 +790,23 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
                           {protectedHint(row)}
                         </span>
                         <span className={clsx(css.pluginCell, css.pluginCellCat)}>
-                          <span className={clsx(css.pluginKindBadge, rowCategory === 'bundle' && css.pluginKindBundle, rowCategory === 'client' && css.pluginKindClient, rowCategory === 'plain' && css.pluginKindPlain)}>
+                          <span
+                            className={clsx(
+                              css.pluginKindBadge,
+                              rowCategory === 'bundle' && css.pluginKindBundle,
+                              rowCategory === 'client' && css.pluginKindClient,
+                              rowCategory === 'plain' && css.pluginKindPlain,
+                            )}
+                          >
                             {t(categoryLabel(rowCategory))}
                           </span>
                         </span>
                         <span className={clsx(css.pluginCell, css.pluginCellSpec)}>
                           {/* 与 gateway 列表对称：file: 掩码芯片化，不直显本地路径。 */}
                           {installedSpecCell(row, unsync?.reason)}
-                          {unsync !== undefined && !(row.spec ?? '').startsWith('file:') ? <span className={css.pluginKindUnsync}> · {t('pluginsRowUnsyncable')}</span> : null}
+                          {unsync !== undefined && !(row.spec ?? '').startsWith('file:') ? (
+                            <span className={css.pluginKindUnsync}> · {t('pluginsRowUnsyncable')}</span>
+                          ) : null}
                         </span>
                         <span className={clsx(css.pluginCell, css.pluginCellKind)}>
                           {/* 状态格只读运行实例的 Loader 快照：只有同名行才给出生效状态（bundle 层本身不是
@@ -712,77 +819,76 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
                 </div>
               </div>
             )}
-        </div>
-      )
-    })()
+          </div>
+        )
+      })()
     : null
 
   /** The gateway third-party zone: the installed list, READ-ONLY (no per-row remove, no add area). */
   const gatewayZone = isGateway
     ? ((): ReactNode => {
-      // 行集 = 服务端投影的依赖行（受保护判定权威在服务端，渲染端只消费；B₀/S 不造行）。
-      const installedRows = installed !== null && installed.ok === true
-        ? projectInstalledRows(installed.dependencies, pluginRowsOf(installed))
-        : []
-      return (
-        <div className={css.pluginStack}>
-          <p className={css.pluginChamberTitle}>{t('installedTab')}</p>
-          {installedError !== null
-            ? <p className={css.error} role="alert">{installedError}</p>
-            : installed === null
-              ? <p className={css.dim}>{t('pluginsLoading')}</p>
-              : installed.ok
-                ? (
-                  installedRows.length === 0
-                    ? <p className={css.pluginEmptyLead}>{t('installedEmpty')}</p>
-                    : (
-                      <div className={clsx(css.pluginRows, css.pluginRowsColsRemoteLive)}>
-                        <div className={clsx(css.pluginRow, css.pluginRowHead)}>
-                          <span className={css.pluginCellName}>{t('pluginsColName')}</span>
-                          <span className={css.pluginCellSpec}>{t('pluginsRemoteCol')}</span>
-                          <span className={css.pluginCellKind}>{t('pluginsColLiveState')}</span>
-                        </div>
-                        <div className={css.pluginRowsBody}>
-                          {installedRows.map(row => (
-                            <div key={row.name} className={css.pluginRow}>
-                              <span className={clsx(css.pluginCell, css.pluginCellName)}>
-                                <code className={css.pluginName}>{row.name}</code>
-                                {roleBadge(row)}
-                                {protectedHint(row)}
-                              </span>
-                              <span className={clsx(css.pluginCell, css.pluginCellSpec)}>
-                                {/* file: values are the server-side mask of materialized copies. */}
-                                {installedSpecCell(row)}
-                              </span>
-                              <span className={clsx(css.pluginCell, css.pluginCellKind)}>
-                                {/* 与 local 同一判据（installedRowLiveState）：同名 Loader 行才给状态，无同名行即中性——绝不承诺「重启后生效」。 */}
-                                {liveStateCell(installedRowLiveState(snapshot, row))}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+        // 行集 = 服务端投影的依赖行（受保护判定权威在服务端，渲染端只消费；B₀/S 不造行）。
+        const installedRows =
+          installed !== null && installed.ok === true
+            ? projectInstalledRows(installed.dependencies, pluginRowsOf(installed))
+            : []
+        return (
+          <div className={css.pluginStack}>
+            <p className={css.pluginChamberTitle}>{t('installedTab')}</p>
+            {installedError !== null ? (
+              <p className={css.error} role="alert">
+                {installedError}
+              </p>
+            ) : installed === null ? (
+              <p className={css.dim}>{t('pluginsLoading')}</p>
+            ) : installed.ok ? (
+              installedRows.length === 0 ? (
+                <p className={css.pluginEmptyLead}>{t('installedEmpty')}</p>
+              ) : (
+                <div className={clsx(css.pluginRows, css.pluginRowsColsRemoteLive)}>
+                  <div className={clsx(css.pluginRow, css.pluginRowHead)}>
+                    <span className={css.pluginCellName}>{t('pluginsColName')}</span>
+                    <span className={css.pluginCellSpec}>{t('pluginsRemoteCol')}</span>
+                    <span className={css.pluginCellKind}>{t('pluginsColLiveState')}</span>
+                  </div>
+                  <div className={css.pluginRowsBody}>
+                    {installedRows.map(row => (
+                      <div key={row.name} className={css.pluginRow}>
+                        <span className={clsx(css.pluginCell, css.pluginCellName)}>
+                          <code className={css.pluginName}>{row.name}</code>
+                          {roleBadge(row)}
+                          {protectedHint(row)}
+                        </span>
+                        <span className={clsx(css.pluginCell, css.pluginCellSpec)}>
+                          {/* file: values are the server-side mask of materialized copies. */}
+                          {installedSpecCell(row)}
+                        </span>
+                        <span className={clsx(css.pluginCell, css.pluginCellKind)}>
+                          {/* 与 local 同一判据（installedRowLiveState）：同名 Loader 行才给状态，无同名行即中性——绝不承诺「重启后生效」。 */}
+                          {liveStateCell(installedRowLiveState(snapshot, row))}
+                        </span>
                       </div>
-                    )
-                )
-                : installed.code === 'runtime_busy'
-                  ? (
-                    // The read/write fence: the READ is fine — the instance is mid plugin-change,
-                    // so the gateway withheld the projection instead of publishing a torn one.
-                    // A retryable busy banner (warn-toned, role="status") — never the read-error
-                    // alert and never profile_absent/corrupt.
-                    <p className={css.pluginBanner} role="status">
-                      {gatewayReadFenceText(installed.refusalCode, 409, 'gatewayReadFencedBusy', t)}
-                    </p>
-                  )
-                  : (
-                    // profile_absent / profile_corrupt: the zone banner shows the code and the rows hide; reload retries.
-                    <p className={css.pluginBanner} role="status">
-                      {installed.code === 'profile_absent' ? t('profileAbsentBanner') : t('profileCorruptBanner')}
-                    </p>
-                  )}
-        </div>
-      )
-    })()
+                    ))}
+                  </div>
+                </div>
+              )
+            ) : installed.code === 'runtime_busy' ? (
+              // The read/write fence: the READ is fine — the instance is mid plugin-change,
+              // so the gateway withheld the projection instead of publishing a torn one.
+              // A retryable busy banner (warn-toned, role="status") — never the read-error
+              // alert and never profile_absent/corrupt.
+              <p className={css.pluginBanner} role="status">
+                {gatewayReadFenceText(installed.refusalCode, 409, 'gatewayReadFencedBusy', t)}
+              </p>
+            ) : (
+              // profile_absent / profile_corrupt: the zone banner shows the code and the rows hide; reload retries.
+              <p className={css.pluginBanner} role="status">
+                {installed.code === 'profile_absent' ? t('profileAbsentBanner') : t('profileCorruptBanner')}
+              </p>
+            )}
+          </div>
+        )
+      })()
     : null
 
   /** http-direct: read-only Loader third-party entries (no /chamber surface, no add).
@@ -791,24 +897,31 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
    *  package cannot leak into this zone. Each row carries its live-state chip. */
   const httpZone = isHttp
     ? ((): ReactNode => {
-      if (viewPhase === 'loading') return <p className={css.dim}>{t('pluginsLoading')}</p>
-      if (viewPhase === 'error') {
-        return <p className={css.error} role="alert">{viewError !== null ? viewError : t('inventoryError')}</p>
-      }
-      if (snapshot === null) return <p className={css.dim}>{t('inventoryError')}</p>
-      const thirdParty = thirdPartyEntries(snapshot, chamberRows.flatMap(row => (row.name === null ? [] : [row.name])))
-      if (thirdParty.length === 0) return <p className={css.dim}>{t('inventoryNoThirdParty')}</p>
-      return (
-        <div className={css.pluginStack}>
-          {thirdParty.map(entry => (
-            <div key={entry.entryId} className={css.pluginChamberRow}>
-              <code className={css.pluginName}>{entry.moduleName}</code>
-              {liveStateCell(thirdPartyLiveState(snapshot, entry.moduleName))}
-            </div>
-          ))}
-        </div>
-      )
-    })()
+        if (viewPhase === 'loading') return <p className={css.dim}>{t('pluginsLoading')}</p>
+        if (viewPhase === 'error') {
+          return (
+            <p className={css.error} role="alert">
+              {viewError !== null ? viewError : t('inventoryError')}
+            </p>
+          )
+        }
+        if (snapshot === null) return <p className={css.dim}>{t('inventoryError')}</p>
+        const thirdParty = thirdPartyEntries(
+          snapshot,
+          chamberRows.flatMap(row => (row.name === null ? [] : [row.name])),
+        )
+        if (thirdParty.length === 0) return <p className={css.dim}>{t('inventoryNoThirdParty')}</p>
+        return (
+          <div className={css.pluginStack}>
+            {thirdParty.map(entry => (
+              <div key={entry.entryId} className={css.pluginChamberRow}>
+                <code className={css.pluginName}>{entry.moduleName}</code>
+                {liveStateCell(thirdPartyLiveState(snapshot, entry.moduleName))}
+              </div>
+            ))}
+          </div>
+        )
+      })()
     : null
 
   /** ssh: the remote installed list (READ-ONLY) beside the chamber table. No diff/apply
@@ -819,7 +932,11 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
       return (
         <div className={css.pluginStack}>
           {localFailed ? <p className={css.hint}>{t('pluginsStartLocalFirst')}</p> : null}
-          {loadError !== null ? <p className={css.error} role="alert">{loadError}</p> : null}
+          {loadError !== null ? (
+            <p className={css.error} role="alert">
+              {loadError}
+            </p>
+          ) : null}
         </div>
       )
     }
@@ -828,54 +945,61 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
     const rows = projectInstalledRows(remoteManifest.dependencies, pluginRowsOf(remoteManifest))
     return (
       <div className={css.pluginStack}>
-        {profileNotInit ? <p className={css.pluginBanner} role="status">{t('pluginsProfileNotInitialized')}</p> : null}
-        {profileNotInit
-          ? null
-          : rows.length === 0
-            ? <p className={css.pluginEmptyLead}>{t('installedEmpty')}</p>
-            : (
-              <div className={clsx(css.pluginRows, css.pluginRowsColsRemote)}>
-                <div className={clsx(css.pluginRow, css.pluginRowHead)}>
-                  <span className={css.pluginCellName}>{t('pluginsColName')}</span>
-                  <span className={css.pluginCellSpec}>{t('pluginsRemoteCol')}</span>
+        {profileNotInit ? (
+          <p className={css.pluginBanner} role="status">
+            {t('pluginsProfileNotInitialized')}
+          </p>
+        ) : null}
+        {profileNotInit ? null : rows.length === 0 ? (
+          <p className={css.pluginEmptyLead}>{t('installedEmpty')}</p>
+        ) : (
+          <div className={clsx(css.pluginRows, css.pluginRowsColsRemote)}>
+            <div className={clsx(css.pluginRow, css.pluginRowHead)}>
+              <span className={css.pluginCellName}>{t('pluginsColName')}</span>
+              <span className={css.pluginCellSpec}>{t('pluginsRemoteCol')}</span>
+            </div>
+            <div className={css.pluginRowsBody}>
+              {rows.map(row => (
+                <div key={row.name} className={css.pluginRow}>
+                  <span className={clsx(css.pluginCell, css.pluginCellName)}>
+                    <code className={css.pluginName}>{row.name}</code>
+                    {roleBadge(row)}
+                    {protectedHint(row)}
+                  </span>
+                  <span className={clsx(css.pluginCell, css.pluginCellSpec)}>
+                    {installedSpecCell(row)}
+                    {/* live 状态来自实例自己的 Loader 快照（读不到就不显示，不臆造判词）。 */}
+                    {sshLive === null ? null : liveStateCell(installedRowLiveState(sshLive, row))}
+                  </span>
                 </div>
-                <div className={css.pluginRowsBody}>
-                  {rows.map(row => (
-                    <div key={row.name} className={css.pluginRow}>
-                      <span className={clsx(css.pluginCell, css.pluginCellName)}>
-                        <code className={css.pluginName}>{row.name}</code>
-                        {roleBadge(row)}
-                        {protectedHint(row)}
-                      </span>
-                      <span className={clsx(css.pluginCell, css.pluginCellSpec)}>
-                        {installedSpecCell(row)}
-                        {/* live 状态来自实例自己的 Loader 快照（读不到就不显示，不臆造判词）。 */}
-                        {sshLive === null ? null : liveStateCell(installedRowLiveState(sshLive, row))}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     )
   }
 
-  const sshZone = isSsh
-    ? (
-      <div className={css.pluginStack}>
-        <p className={css.pluginChamberTitle}>{t('installedTab')}</p>
-        {renderRemoteList()}
-      </div>
-    )
-    : null
+  const sshZone = isSsh ? (
+    <div className={css.pluginStack}>
+      <p className={css.pluginChamberTitle}>{t('installedTab')}</p>
+      {renderRemoteList()}
+    </div>
+  ) : null
 
   const footer = ((): ReactNode => {
     if (isLocal) return undefined
     if (isSsh) {
       if (sshPhase === 'loading') return undefined
       return (
-        <Button variant="ghost" icon={<IconRefreshOutlineRegular />} onClick={() => { void loadRemoteList(); onRecheckDiagnostic?.() }}>
+        <Button
+          variant="ghost"
+          icon={<IconRefreshOutlineRegular />}
+          onClick={() => {
+            void loadRemoteList()
+            onRecheckDiagnostic?.()
+          }}
+        >
           {sshPhase === 'error' ? t('pluginsRetry') : t('pluginsRefresh')}
         </Button>
       )
@@ -887,7 +1011,9 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
         variant="ghost"
         icon={<IconRefreshOutlineRegular />}
         disabled={reloading}
-        onClick={() => { setReloadNonce(n => n + 1) }}
+        onClick={() => {
+          setReloadNonce(n => n + 1)
+        }}
       >
         {viewPhase === 'error' ? t('pluginsRetry') : t('pluginsRefresh')}
       </Button>
@@ -904,39 +1030,51 @@ export function PluginDialog({ t, target, diagnostic, bootGap, onRecheckDiagnost
       contentClassName={css.dialogContent}
       footer={footer}
     >
-      {diagnosticBanner !== null
-        ? (
-          <p
-            className={clsx(css.pluginDiagnostic, css.pluginDiagnosticDetail, css.pluginDiagnosticProblem)}
-            role="status"
-          >
-            <strong>{diagnosticBanner.title}</strong>
-            {diagnosticBanner.detail !== null ? <span>{t('partialSep')}{diagnosticBanner.detail}</span> : null}
+      {diagnosticBanner !== null ? (
+        <p
+          className={clsx(css.pluginDiagnostic, css.pluginDiagnosticDetail, css.pluginDiagnosticProblem)}
+          role="status"
+        >
+          <strong>{diagnosticBanner.title}</strong>
+          {diagnosticBanner.detail !== null ? (
+            <span>
+              {t('partialSep')}
+              {diagnosticBanner.detail}
+            </span>
+          ) : null}
+        </p>
+      ) : null}
+      {bootGap !== undefined ? (
+        <>
+          <p className={clsx(css.pluginDiagnostic, css.pluginDiagnosticDetail, css.pluginDiagnosticWarn)} role="status">
+            <strong>
+              {t('bootGapLabel')}：{bootGapText(bootGap, t)}
+            </strong>
+            {/* Services already ride the sentence; only the failed-id list is appended (sentence = count, span = ids). */}
+            {(bootGap.failedIds ?? []).length > 0 ? (
+              <span>
+                {t('partialSep')}
+                {(bootGap.failedIds ?? []).join(', ')}
+              </span>
+            ) : null}
           </p>
-        )
-        : null}
-      {bootGap !== undefined
-        ? (
-          <>
-            <p className={clsx(css.pluginDiagnostic, css.pluginDiagnosticDetail, css.pluginDiagnosticWarn)} role="status">
-              <strong>{t('bootGapLabel')}：{bootGapText(bootGap, t)}</strong>
-              {/* Services already ride the sentence; only the failed-id list is appended (sentence = count, span = ids). */}
-              {(bootGap.failedIds ?? []).length > 0 ? <span>{t('partialSep')}{(bootGap.failedIds ?? []).join(', ')}</span> : null}
-            </p>
-            <p className={css.hint}>{t('bootGapHint')}</p>
-          </>
-        )
-        : null}
-      {diagnostic !== undefined && diagnostic.state === 'instance-version-conflict' && (isLocal || isGateway)
-        ? <p className={css.hint}>{t('pluginDiagnosticVersionConflictHint')}</p>
-        : null}
+          <p className={css.hint}>{t('bootGapHint')}</p>
+        </>
+      ) : null}
+      {diagnostic !== undefined && diagnostic.state === 'instance-version-conflict' && (isLocal || isGateway) ? (
+        <p className={css.hint}>{t('pluginDiagnosticVersionConflictHint')}</p>
+      ) : null}
       {/* Loader 读失败横幅：gateway 任何非 loading 相位都显示；http 直连仅 reload 失败
           （首载错误已在 httpZone 内渲染，避免重复）。 */}
-      {isGateway && viewError !== null && viewPhase !== 'loading'
-        ? <p className={css.error} role="alert">{viewError}</p>
-        : isHttp && viewError !== null && viewPhase === 'ready'
-          ? <p className={css.error} role="alert">{viewError}</p>
-          : null}
+      {isGateway && viewError !== null && viewPhase !== 'loading' ? (
+        <p className={css.error} role="alert">
+          {viewError}
+        </p>
+      ) : isHttp && viewError !== null && viewPhase === 'ready' ? (
+        <p className={css.error} role="alert">
+          {viewError}
+        </p>
+      ) : null}
 
       <div className={css.pluginManageSections}>
         {chamberZone}

@@ -6,12 +6,21 @@ import type { RemotesStore } from './host/remotes-store.ts'
 import type { ViewStore } from './host/view-store.ts'
 import type { DesktopSshSurface, SshInstanceSpec, SshStatusProjection } from './global.d.ts'
 
-export type RefreshStatus = (id: string, source: string, read?: () => Promise<SshStatusProjection | null | void>) => Promise<'current' | 'roster-changed' | void>
+export type RefreshStatus = (
+  id: string,
+  source: string,
+  read?: () => Promise<SshStatusProjection | null | void>,
+) => Promise<'current' | 'roster-changed' | void>
 
 /** Source snapshots authorize handshakes. Focus and lifecycle hints only accelerate an
  * existing demand. The sidecar and page controller retain their independent retry clocks. */
-export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ssh: DesktopSshSurface,
-  refreshStatus: RefreshStatus, refreshRoster: () => Promise<boolean>): () => void {
+export function observeSourceRecovery(
+  view: ViewStore,
+  remotes: RemotesStore,
+  ssh: DesktopSshSurface,
+  refreshStatus: RefreshStatus,
+  refreshRoster: () => Promise<boolean>,
+): () => void {
   let indexedRows: SshInstanceSpec[] | undefined
   let bySource = new Map<string, SshInstanceSpec>()
   let selected: string | undefined
@@ -37,10 +46,13 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
   }
   const scheduleRead = (): void => {
     if (timer || flight || !wantsRead()) return
-    timer = setTimeout(() => {
-      timer = undefined
-      if (wantsRead()) void readCurrent(false)
-    }, (selected && pageRecovery.authenticationRejection(selected) ? 30_000 : backoff) * (0.85 + Math.random() * 0.3))
+    timer = setTimeout(
+      () => {
+        timer = undefined
+        if (wantsRead()) void readCurrent(false)
+      },
+      (selected && pageRecovery.authenticationRejection(selected) ? 30_000 : backoff) * (0.85 + Math.random() * 0.3),
+    )
     backoff = Math.min(backoff * 2, 30_000)
   }
   const resetRead = (): void => {
@@ -64,7 +76,10 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
       // handshake. It costs no remote RTT. A slow identity probe can then run in parallel.
       const fresh = await refreshStatus(row.id, source)
       if (disposed || flight !== token) return
-      if (fresh === 'roster-changed') { await refreshRoster(); return }
+      if (fresh === 'roster-changed') {
+        await refreshRoster()
+        return
+      }
       if (!expedite || fresh !== 'current' || !currentPageForeground()) return
       const status = remotes.getSnapshot().status[row.id]
       if (!retryable(status) || pageRecovery.authenticationRejection(source)) return
@@ -87,8 +102,12 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
   const projectRoute = (source: string, row: SshInstanceSpec): void => {
     const status = remotes.getSnapshot().status[row.id]
     const proof = [row.statusOwner, status?.link?.registrationEpoch ?? status?.link?.linkEpoch].join(':')
-    pageRecovery.setRoute(source, row.sourceFingerprint, !status ? 'unknown'
-      : !status.requiresUserAction && linkReady(status) ? 'ready' : 'blocked', proof)
+    pageRecovery.setRoute(
+      source,
+      row.sourceFingerprint,
+      !status ? 'unknown' : !status.requiresUserAction && linkReady(status) ? 'ready' : 'blocked',
+      proof,
+    )
   }
   const project = (changed?: string): void => {
     const { instances } = remotes.getSnapshot()
@@ -105,7 +124,8 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
       }
       for (const [source, current] of bySource) projectRoute(source, current)
       if (previous !== bySource) {
-        for (const [source, prior] of previous) if (!bySource.has(source)) pageRecovery.forget(source, prior.sourceFingerprint)
+        for (const [source, prior] of previous)
+          if (!bySource.has(source)) pageRecovery.forget(source, prior.sourceFingerprint)
       }
     }
     focus()
@@ -127,7 +147,10 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
     void ssh.recoveryHint?.(row?.id ?? null, 'selection', row?.statusOwner).catch(() => {})
     void readCurrent(true)
   }
-  const resume = (): void => { resetRead(); void readCurrent(true) }
+  const resume = (): void => {
+    resetRead()
+    void readCurrent(true)
+  }
   const online = (): void => {
     const row = selected ? rowFor(selected) : undefined
     void ssh.recoveryHint?.(row?.id ?? null, 'online', row?.statusOwner).catch(() => {})
@@ -148,14 +171,22 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
     if (row?.sourceFingerprint !== fingerprint) return
     // The reply is also an ordered local observation. A lost push must not
     // hide a replacing registration or an authoritative terminal status.
-    void refreshStatus(row.id, source, () => ssh.reverify(row.id, 'online')).then(result => {
-      if (!disposed && result === 'roster-changed') return refreshRoster()
-    }).catch(() => {})
-    if (source === selected) { resetRead(); scheduleRead() }
+    void refreshStatus(row.id, source, () => ssh.reverify(row.id, 'online'))
+      .then(result => {
+        if (!disposed && result === 'roster-changed') return refreshRoster()
+      })
+      .catch(() => {})
+    if (source === selected) {
+      resetRead()
+      scheduleRead()
+    }
   })
   const stopView = view.subscribe(focus)
   const stopStatus = remotes.subscribe(project)
-  const stopFocus = subscribePageForeground(foreground => { if (foreground) resume(); else resetRead() })
+  const stopFocus = subscribePageForeground(foreground => {
+    if (foreground) resume()
+    else resetRead()
+  })
   window.addEventListener('online', online)
   window.addEventListener('dsh-chamber:system-resume', resume)
   window.addEventListener('dsh-chamber:stream-forensics', stream)
@@ -163,7 +194,10 @@ export function observeSourceRecovery(view: ViewStore, remotes: RemotesStore, ss
   return () => {
     disposed = true
     resetRead()
-    stopView(); stopStatus(); stopFocus(); stopAuth()
+    stopView()
+    stopStatus()
+    stopFocus()
+    stopAuth()
     window.removeEventListener('online', online)
     window.removeEventListener('dsh-chamber:system-resume', resume)
     window.removeEventListener('dsh-chamber:stream-forensics', stream)

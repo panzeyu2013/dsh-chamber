@@ -55,13 +55,18 @@ const armExpiryListeners = new Set<() => void>()
 /** 「重启武装超时」订阅（组件用它清 busy 并把拒绝换成超时文案）。 */
 export function subscribeUpdateArmExpiry(listener: () => void): () => void {
   armExpiryListeners.add(listener)
-  return () => { armExpiryListeners.delete(listener) }
+  return () => {
+    armExpiryListeners.delete(listener)
+  }
 }
 
 let restartArmTimer: ReturnType<typeof setTimeout> | null = null
 
 function clearRestartArmTimer(): void {
-  if (restartArmTimer !== null) { clearTimeout(restartArmTimer); restartArmTimer = null }
+  if (restartArmTimer !== null) {
+    clearTimeout(restartArmTimer)
+    restartArmTimer = null
+  }
 }
 
 /** 武装超时：释放模块门并通知组件；只在「仍存活」时触发（真退出就无从执行了）。 */
@@ -71,10 +76,17 @@ function armRestartExpiry(): void {
     restartArmTimer = null
     // Sparkle 已进入 installing（正在替换 bundle）：此时放开会让用户重试并触发第二次安装。
     // 继续武装，等下一轮；真正的失败仍由推送（restartFailureText / phase 离开）释放。
-    if (restartInFlight?.installing) { armRestartExpiry(); return }
+    if (restartInFlight?.installing) {
+      armRestartExpiry()
+      return
+    }
     restartInFlight = null
     for (const listener of armExpiryListeners) {
-      try { listener() } catch { /* listener boundary */ }
+      try {
+        listener()
+      } catch {
+        /* listener boundary */
+      }
     }
   }, RESTART_ARM_TIMEOUT_MS)
   restartArmTimer.unref?.()
@@ -86,8 +98,14 @@ function withInvokeTimeout<T>(promise: Promise<T>): Promise<T | null> {
     const timer = setTimeout(() => resolve(null), UPDATE_INVOKE_TIMEOUT_MS)
     timer.unref?.()
     promise.then(
-      value => { clearTimeout(timer); resolve(value) },
-      error => { clearTimeout(timer); reject(error) },
+      value => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      error => {
+        clearTimeout(timer)
+        reject(error)
+      },
     )
   })
 }
@@ -103,15 +121,19 @@ function observeUpdate(state: UpdateState, pushed: boolean): void {
       clearRestartArmTimer()
     }
   }
-  if (downloadInFlight && (pushed || downloadInFlight.sidecar !== sidecar) && state.failureKind === 'download-network') {
+  if (
+    downloadInFlight &&
+    (pushed || downloadInFlight.sidecar !== sidecar) &&
+    state.failureKind === 'download-network'
+  ) {
     downloadInFlight = null
   }
 }
 
 const hydration = createBridgeHydration<UpdateState, UpdateSurface>({
-  surface: () => (typeof window !== 'undefined' ? window.dshChamber?.update ?? null : null),
+  surface: () => (typeof window !== 'undefined' ? (window.dshChamber?.update ?? null) : null),
   onChanged: (api, listener) => api.onChanged(listener),
-  query: (api) => api.state(),
+  query: api => api.state(),
   onPush: state => observeUpdate(state, true),
   onQuery: state => observeUpdate(state, false),
   slowReProbe: false,

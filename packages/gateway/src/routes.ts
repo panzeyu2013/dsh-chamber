@@ -8,12 +8,7 @@
  * state; authoritative dsh facts stay on dsh.
  */
 
-import {
-  SESSION_STATE_PATH,
-  type ApiRequest,
-  type ApiResponse,
-  type Logger,
-} from '@dsh-chamber/control-plane'
+import { SESSION_STATE_PATH, type ApiRequest, type ApiResponse, type Logger } from '@dsh-chamber/control-plane'
 import type { ChamberPlugins } from './plugins.ts'
 import type { ChamberPluginsApply } from './plugins-apply.ts'
 import type { ChamberInstalled } from './plugins-installed.ts'
@@ -69,7 +64,8 @@ async function readUploadJsonBody(req: ApiRequest): Promise<unknown> {
 // Gateway-owned browser assets: the full dsh frontend stays proxied at `/`;
 // `/chamber/` is a deliberately small gateway-owned operations surface.
 
-const CHAMBER_APP_CSP = "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'"
+const CHAMBER_APP_CSP =
+  "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'"
 
 function serveAsset(
   res: ApiResponse,
@@ -165,7 +161,10 @@ export function createChamberSurface(deps: ChamberSurfaceDeps): ChamberSurface {
             const detail = error instanceof Error && error.message !== '' ? error.message : 'invalid_input'
             const keep = (error as { keep?: unknown }).keep
             jsonResponse(res, 400, {
-              error: sanitizeRouteError(detail, Array.isArray(keep) ? keep.filter(entry => typeof entry === 'string') as string[] : []),
+              error: sanitizeRouteError(
+                detail,
+                Array.isArray(keep) ? (keep.filter(entry => typeof entry === 'string') as string[]) : [],
+              ),
               code: 'invalid_input',
             })
             return true
@@ -229,8 +228,10 @@ export function createChamberSurface(deps: ChamberSurfaceDeps): ChamberSurface {
     // match only — '/chamber/session-stateevil' must NOT be claimed. Host-down
     // still answers 200 with host.serviceable=false; the disabled switch answers
     // 503 session_state_disabled.
-    if (deps.sessionState !== undefined
-      && (pathname === SESSION_STATE_PATH || pathname.startsWith(SESSION_STATE_PATH + '/'))) {
+    if (
+      deps.sessionState !== undefined &&
+      (pathname === SESSION_STATE_PATH || pathname.startsWith(SESSION_STATE_PATH + '/'))
+    ) {
       return await deps.sessionState.handle(req, res, pathname)
     }
 

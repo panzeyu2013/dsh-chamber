@@ -121,7 +121,7 @@ export function makeHostBinding(ctx: HostCtxServices): ArchiveCleanupHost {
   return {
     async listArchivedSessionIds() {
       const reg = requireRegistry()
-      return [...reg.archivedSessionIds as readonly string[]]
+      return [...(reg.archivedSessionIds as readonly string[])]
     },
 
     async listSessionStates() {
@@ -233,9 +233,12 @@ export function makeHostBinding(ctx: HostCtxServices): ArchiveCleanupHost {
         if (dirStat === undefined) return { outcome: 'missing', resident }
         // Fail closed on symlinked session dirs/artifacts: a symlink component
         // would let a same-user writable redirection delete an unrelated file.
-        
+
         if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-          throw new ArchiveCleanupError('storage', `archiveCleanup: refusing a non-directory/symlinked session path for ${sessionId}`)
+          throw new ArchiveCleanupError(
+            'storage',
+            `archiveCleanup: refusing a non-directory/symlinked session path for ${sessionId}`,
+          )
         }
         // CROSS-PROCESS NOTE: removing `session.lock` forfeits the jsonl lease's
         // cross-process exclusion, so this purge must never run while another
@@ -256,8 +259,12 @@ export function makeHostBinding(ctx: HostCtxServices): ArchiveCleanupHost {
               `archiveCleanup: refusing to purge ${sessionId}: unexpected ${entry.isDirectory() ? 'directory' : entry.isSymbolicLink() ? 'symlink' : 'special file'} ${entry.name} in the session directory`,
             )
           }
-          if (entry.name === LEASE_FILENAME || isGenerationFilename(entry.name)
-            || isGenerationTempFilename(entry.name) || isMigrationTempFilename(entry.name)) {
+          if (
+            entry.name === LEASE_FILENAME ||
+            isGenerationFilename(entry.name) ||
+            isGenerationTempFilename(entry.name) ||
+            isMigrationTempFilename(entry.name)
+          ) {
             removable.push(join(dir, entry.name))
             continue
           }
@@ -300,7 +307,7 @@ export function makeHostBinding(ctx: HostCtxServices): ArchiveCleanupHost {
     async removeArchivedSessionIds(ids: readonly string[]) {
       const reg = requireRegistry()
       const mutate = async (): Promise<void> => {
-        const current = [...reg.archivedSessionIds as readonly string[]]
+        const current = [...(reg.archivedSessionIds as readonly string[])]
         const wanted = new Set(ids)
         const next = current.filter(id => !wanted.has(id))
         if (next.length === current.length) return
@@ -351,13 +358,9 @@ export function makeHostBinding(ctx: HostCtxServices): ArchiveCleanupHost {
         await reg.enqueueOperation(mutate)
       } catch (error) {
         if (error instanceof ArchiveCleanupError) throw error
-        throw new ArchiveCleanupError(
-          'storage',
-          `archiveCleanup: archived-set removal failed: ${errorText(error)}`,
-        )
+        throw new ArchiveCleanupError('storage', `archiveCleanup: archived-set removal failed: ${errorText(error)}`)
       }
     },
-
   }
 }
 
@@ -376,4 +379,3 @@ export class RunGate {
     }
   }
 }
-

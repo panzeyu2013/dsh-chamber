@@ -15,11 +15,7 @@
 import { readdir, readFile, readlink } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { isAbsolute, join, normalize, sep } from 'node:path'
-import {
-  readPrivateFileNoFollow,
-  removePrivateFileNoFollow,
-  type PrivateFileIdentity,
-} from './private-file.ts'
+import { readPrivateFileNoFollow, removePrivateFileNoFollow, type PrivateFileIdentity } from './private-file.ts'
 import type { Logger } from './types.ts'
 import {
   cimPidLiveness,
@@ -50,18 +46,14 @@ function commandHasToken(command: string, token: string): boolean {
 
 /** Require an exact adjacent `--flag value` pair in ps's command rendering. */
 function commandHasFlagValue(command: string, flag: string, value: string): boolean {
-  return new RegExp(
-    `(?:^|[\\s"'])${escapeRegExp(flag)}[\\s"']+${escapeRegExp(value)}(?=$|[\\s"'])`,
-    'u',
-  ).test(command)
+  return new RegExp(`(?:^|[\\s"'])${escapeRegExp(flag)}[\\s"']+${escapeRegExp(value)}(?=$|[\\s"'])`, 'u').test(command)
 }
 
 /** Only the two entry shapes spawn-dsh.ts can record are eligible to kill. */
 function recognizedDshEntry(binary: unknown): binary is string {
   if (typeof binary !== 'string' || !isAbsolute(binary)) return false
   const entry = normalize(binary)
-  return entry.endsWith(`${sep}${INSTALLED_ENTRY_SUFFIX}`)
-    || entry.endsWith(`${sep}${SOURCE_ENTRY_SUFFIX}`)
+  return entry.endsWith(`${sep}${INSTALLED_ENTRY_SUFFIX}`) || entry.endsWith(`${sep}${SOURCE_ENTRY_SUFFIX}`)
 }
 
 /** Injectable reaper dependencies (all optional; defaults are the real implementations). */
@@ -260,8 +252,7 @@ function resolveDeps(deps?: ReaperDeps): Required<ReaperDeps> {
     alive: resolvedAlive,
     // Focused tests inject a synthetic pid-liveness function; use it for tree liveness
     // too unless they explicitly model a residual group.
-    managedTreeAlive: deps?.managedTreeAlive
-      ?? (deps?.alive === undefined ? realManagedTreeAlive : resolvedAlive),
+    managedTreeAlive: deps?.managedTreeAlive ?? (deps?.alive === undefined ? realManagedTreeAlive : resolvedAlive),
     sleep: deps?.sleep ?? realSleep,
     termWaitMs: deps?.termWaitMs ?? TERM_WAIT_MS,
     termPollMs: deps?.termPollMs ?? TERM_POLL_MS,
@@ -296,9 +287,11 @@ function assertRecordStillOwned(file: string, expected: PrivateFileIdentity, exp
   // unlink+replacement; re-read the exact bytes as well so a successor record cannot be
   // mistaken for the one we inspected.
   const current = readPrivateFileNoFollow(file, { maxBytes: 64 * 1024 })
-  if (current.value !== expectedValue
-    || current.identity.dev !== expected.dev
-    || current.identity.ino !== expected.ino) {
+  if (
+    current.value !== expectedValue ||
+    current.identity.dev !== expected.dev ||
+    current.identity.ino !== expected.ino
+  ) {
     throw new Error(`private state leaf is unsafe or no longer owned: ${file}`)
   }
 }
@@ -372,14 +365,27 @@ interface ProcessEntryOptions {
 export function commandMatchesEntry(command: string, entry: string | null, binary: string | null): boolean {
   const recordedEntry = recognizedDshEntry(entry)
     ? normalize(entry)
-    : recognizedDshEntry(binary) ? normalize(binary) : null
+    : recognizedDshEntry(binary)
+      ? normalize(binary)
+      : null
   return recordedEntry !== null && commandHasToken(command, recordedEntry)
 }
 
-async function processEntry(dir: string, name: string, log: LogFn, deps: Required<ReaperDeps>, options: ProcessEntryOptions): Promise<ReaperEntryOutcome> {
+async function processEntry(
+  dir: string,
+  name: string,
+  log: LogFn,
+  deps: Required<ReaperDeps>,
+  options: ProcessEntryOptions,
+): Promise<ReaperEntryOutcome> {
   const file = join(dir, name)
   const label = name.slice(0, -5)
-  const done = (status: EntryStatus, pid: number | null, reason: ReaperEntryReason, takeOverAvailable = false): ReaperEntryOutcome => {
+  const done = (
+    status: EntryStatus,
+    pid: number | null,
+    reason: ReaperEntryReason,
+    takeOverAvailable = false,
+  ): ReaperEntryOutcome => {
     const outcome: ReaperEntryOutcome = { name, status, pid, reason, takeOverAvailable }
     options.onEntry?.(outcome)
     return outcome
@@ -459,19 +465,19 @@ async function processEntry(dir: string, name: string, log: LogFn, deps: Require
   // Exact identity: the record carries the absolute entry path spawn-dsh passed to Node.
   // Requiring that token plus the exact profile and port flags makes stale-record PID
   // reuse fail closed even when the unrelated process also runs `bin.ts`.
-  const commandOk = identity !== null
-    && profile === 'web'
-    && portKnown
-    && commandMatchesEntry(identity.command, entry, binary)
-    && commandHasFlagValue(identity.command, '--profile', profile)
-    && commandHasFlagValue(identity.command, '--port', String(portNum))
+  const commandOk =
+    identity !== null &&
+    profile === 'web' &&
+    portKnown &&
+    commandMatchesEntry(identity.command, entry, binary) &&
+    commandHasFlagValue(identity.command, '--profile', profile) &&
+    commandHasFlagValue(identity.command, '--port', String(portNum))
   // Missing/invalid port ⇒ cannot verify the listener belongs to this pid: fail closed
   // (kept). The raw verdict is kept too, so takeover can distinguish "no probe answered"
   // (null) from "the listener is not his" (false).
   const listenerVerdict = portKnown ? await portVerdict(pid, portNum, deps) : false
   const portOk = listenerVerdict === true
-  const orphan = (identity !== null && identity.ppid === '1')
-    || (ownerPid !== null && !ownerAlive)
+  const orphan = (identity !== null && identity.ppid === '1') || (ownerPid !== null && !ownerAlive)
   /** Kill the verified orphan and drop its record (shared by both proofs). */
   const reclaim = async (how: string, reason: ReaperEntryReason): Promise<ReaperEntryOutcome> => {
     log(`reaper: ${pid} ${how}; SIGTERM`)
@@ -491,8 +497,10 @@ async function processEntry(dir: string, name: string, log: LogFn, deps: Require
   if (commandOk) {
     // ps proved this pid IS the recorded managed host; only the listener probe could not confirm it.
     if (options.takeover && ownerProvenGone && listenerVerdict === null) {
-      return await reclaim(`orphaned (owner ${String(ownerPid)} dead, listener unverifiable); takeover`,
-        'takeover-reclaimed')
+      return await reclaim(
+        `orphaned (owner ${String(ownerPid)} dead, listener unverifiable); takeover`,
+        'takeover-reclaimed',
+      )
     }
     log(`reaper: ${pid} listener not verified (${String(listenerVerdict)}); record kept`)
     return done('kept', pid, 'port-unverified')
@@ -503,9 +511,7 @@ async function processEntry(dir: string, name: string, log: LogFn, deps: Require
     // gone; an UNRECOGNIZABLE record token (legacy binary "dsh") proves nothing about our
     // host. Concluding "provably not ours" from the latter would delete the only durable
     // evidence for a host that may still be running — fail closed.
-    const recordedToken = recognizedDshEntry(entry)
-      ? entry
-      : (recognizedDshEntry(binary) ? binary : null)
+    const recordedToken = recognizedDshEntry(entry) ? entry : recognizedDshEntry(binary) ? binary : null
     if (recordedToken === null) {
       log(`reaper: ${pid} recorded token is not recognizable (legacy record); record kept`)
       return done('kept', pid, 'identity-unverified', ownerProvenGone && portKnown)
@@ -522,8 +528,10 @@ async function processEntry(dir: string, name: string, log: LogFn, deps: Require
   // plane must be provably dead AND the recorded pid must still own the recorded listener
   // — same state directory ⇒ same DSH_HOME family ⇒ our own orphaned host.
   if (options.takeover && ownerProvenGone && portOk) {
-    return await reclaim(`orphaned (owner ${String(ownerPid)} dead, listener ${String(portNum)} verified); takeover`,
-      'takeover-reclaimed')
+    return await reclaim(
+      `orphaned (owner ${String(ownerPid)} dead, listener ${String(portNum)} verified); takeover`,
+      'takeover-reclaimed',
+    )
   }
   log(`reaper: ${pid} identity probe unavailable (${String(probeError)}); record kept`)
   return done('kept', pid, 'identity-unverified', ownerProvenGone && portKnown)
@@ -561,9 +569,7 @@ export async function runReaper({
   onEntry?: (outcome: ReaperEntryOutcome) => void
 }): Promise<ReaperResult> {
   const resolved = resolveDeps(deps)
-  const log: LogFn = typeof logger?.log === 'function'
-    ? (message) => logger.log(message)
-    : () => {}
+  const log: LogFn = typeof logger?.log === 'function' ? message => logger.log(message) : () => {}
   const dir = join(stateDir, 'managed-dsh')
   let names
   try {
@@ -578,7 +584,10 @@ export async function runReaper({
   for (const name of names) {
     if (!name.endsWith('.json')) continue
     try {
-      const outcome = await processEntry(dir, name, log, resolved, { takeover, ...(onEntry === undefined ? {} : { onEntry }) })
+      const outcome = await processEntry(dir, name, log, resolved, {
+        takeover,
+        ...(onEntry === undefined ? {} : { onEntry }),
+      })
       if (outcome.status === 'reclaimed') reclaimed++
       else if (outcome.status === 'kept') kept++
     } catch (error) {

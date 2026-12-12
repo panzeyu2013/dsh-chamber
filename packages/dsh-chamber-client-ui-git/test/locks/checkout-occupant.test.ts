@@ -61,7 +61,7 @@ test('the occurrence context consumes the frozen checkout fields without touchin
 test('checkout facts resolve by path and stay scoped to the row repository', () => {
   assert.match(flat(checkoutBranch), /findCheckout\(snapshot, checkout\.path, context\.repoKey\)/,
     'the checkout row resolves its snapshot row by canonical path')
-  assert.match(flat(checkoutBranch), /checkoutRemoveBlockReason\(worktree, currentSessionId, snapshot\?\.repos\.flatMap\(repo => repo\.worktrees\)\)/,
+  assert.match(flat(checkoutBranch), /checkoutRemoveBlockReason\(\s*worktree,\s+currentSessionId,\s+snapshot\?\.repos\.flatMap\(repo => repo\.worktrees\),?\s*\)/,
     'the checkout-specific guard sees nested rows from any repository in the source snapshot')
 })
 
@@ -70,7 +70,7 @@ test('the checkout row offers exactly its three actions behind the host reveal h
     'new session: session.create(source) + enter(path) — PR1 createSessionHere')
   assert.match(flat(checkoutBranch), /\{removal\.dialog\}/,
     'the checkout row renders the shared path-based removal confirmation')
-  assert.match(flat(REMOVAL), /removeUnregisteredWorktree\(client, \{/,
+  assert.match(flat(REMOVAL), /removeUnregisteredWorktree\(\s*client,\s+\{/,
     'removal goes through the path-based unregistered removal (no workspace.delete)')
   assert.match(flat(checkoutBranch), /copyCheckoutPath\(checkout\.path\)/,
     'copy path: the row canonical path through the clipboard affordance')

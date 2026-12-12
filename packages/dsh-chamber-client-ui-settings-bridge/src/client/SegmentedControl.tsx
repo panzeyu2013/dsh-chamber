@@ -51,24 +51,25 @@ export function SegmentedControl<T extends string>({
   const containerRef = useRef<HTMLDivElement>(null)
   const [columnWidths, setColumnWidths] = useState<number[]>([])
   // 选项文案签名：仅 value/label 序列变化时重测（disabled 不影响列宽）。
-  const optionSignature = options.map((option) => `${option.value}\u0000${option.label}`).join('\u0001')
+  const optionSignature = options.map(option => `${option.value}\u0000${option.label}`).join('\u0001')
 
   useLayoutEffect(() => {
     const container = containerRef.current
     if (container === null) return
-    const widths = Array.from(container.querySelectorAll<HTMLElement>(':scope > [data-segment]'))
-      .map((segment) => segment.getBoundingClientRect().width)
+    const widths = Array.from(container.querySelectorAll<HTMLElement>(':scope > [data-segment]')).map(
+      segment => segment.getBoundingClientRect().width,
+    )
     setColumnWidths(widths)
   }, [optionSignature])
 
-  const selectedIndex = options.findIndex((option) => option.value === value)
+  const selectedIndex = options.findIndex(option => option.value === value)
   const matched = selectedIndex !== -1
   const safeIndex = Math.max(0, selectedIndex)
   const measured = columnWidths.length === options.length
   const thumbLeft = measured
     ? TRACK_PADDING + columnWidths.slice(0, safeIndex).reduce((sum, width) => sum + width + SEGMENT_GAP, 0)
     : TRACK_PADDING
-  const thumbWidth = measured ? columnWidths[safeIndex] ?? 0 : 0
+  const thumbWidth = measured ? (columnWidths[safeIndex] ?? 0) : 0
 
   return (
     <div
@@ -85,7 +86,7 @@ export function SegmentedControl<T extends string>({
           style={measured ? { left: thumbLeft, width: thumbWidth } : undefined}
         />
       )}
-      {options.map((option) => (
+      {options.map(option => (
         <label key={option.value} data-segment className={css.segment}>
           <input
             type="radio"

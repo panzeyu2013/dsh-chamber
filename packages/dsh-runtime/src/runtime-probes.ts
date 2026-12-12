@@ -22,16 +22,9 @@ import {
   activationProbeNamesForDomains,
   type ProbeResult,
 } from './activation-gate.ts'
-import {
-  openPrivateNoFollowReadAsync,
-  PrivateNoFollowOpenError,
-  type NoFollowConstantsLike,
-} from './private-fs.ts'
+import { openPrivateNoFollowReadAsync, PrivateNoFollowOpenError, type NoFollowConstantsLike } from './private-fs.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
-import {
-  HOST_IDENTITY_ARMS,
-  HOST_IDENTITY_PROBE_ROLE,
-} from '@dsh-chamber/dsh-chamber-wire/host-identity'
+import { HOST_IDENTITY_ARMS, HOST_IDENTITY_PROBE_ROLE } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 
 export interface RuntimeProbeRpcOptions {
   signal?: AbortSignal
@@ -110,8 +103,7 @@ const resultError = (error: unknown, method = ''): string => {
   // Strip quoted absolute paths first so spaces cannot defeat the shared token-oriented
   // sanitizer; the probe's method name is kept as RPC vocabulary, not path material.
   // `method` is empty only for the data.settings probe, which holds no method name.
-  const withoutQuotedPaths = renderError(error)
-    .replace(/(['"])(?:[A-Za-z]:[\\/]|\/)[^'"\r\n]*\1/gu, '[path]')
+  const withoutQuotedPaths = renderError(error).replace(/(['"])(?:[A-Za-z]:[\\/]|\/)[^'"\r\n]*\1/gu, '[path]')
   return sanitizeErrorText(withoutQuotedPaths, method === '' ? [] : [method]).slice(0, 2_000)
 }
 
@@ -130,7 +122,7 @@ function raceWithSignal<T>(operation: Promise<T>, signal: AbortSignal): Promise<
     }
     signal.addEventListener('abort', onAbort, { once: true })
     operation.then(
-      (value) => {
+      value => {
         signal.removeEventListener('abort', onAbort)
         resolve(value)
       },
@@ -143,9 +135,8 @@ function raceWithSignal<T>(operation: Promise<T>, signal: AbortSignal): Promise<
 }
 
 function safeFsCode(error: unknown): string {
-  const code = error !== null && typeof error === 'object' && 'code' in error
-    ? (error as { code?: unknown }).code
-    : undefined
+  const code =
+    error !== null && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined
   return typeof code === 'string' && /^[A-Z0-9_]{1,32}$/u.test(code) ? ` (${code})` : ''
 }
 
@@ -296,16 +287,15 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
     // short-lived probe process alive until an injected forever-pending call
     // has been rejected, then is always cleared.
     const rpcDeadline = new AbortController()
-    const timer = setTimeout(
-      () => rpcDeadline.abort(new Error('runtime RPC probe timed out')),
-      perCallTimeoutMs,
-    )
+    const timer = setTimeout(() => rpcDeadline.abort(new Error('runtime RPC probe timed out')), perCallTimeoutMs)
     const rpcSignal = AbortSignal.any([signal, rpcDeadline.signal])
-    const operation = Promise.resolve().then(() => opts.call(opts.baseUrl, method, payload, {
-      signal: rpcSignal,
-      timeoutMs: perCallTimeoutMs,
-      ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
-    }))
+    const operation = Promise.resolve().then(() =>
+      opts.call(opts.baseUrl, method, payload, {
+        signal: rpcSignal,
+        timeoutMs: perCallTimeoutMs,
+        ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
+      }),
+    )
     return raceWithSignal(operation, rpcSignal).finally(() => clearTimeout(timer))
   }
 
@@ -353,10 +343,12 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
             }
           }
           if (arm.role === 'legacy') {
-            const fixedMethods = HOST_IDENTITY_ARMS
-              .filter(candidate => candidate.role !== 'legacy')
-              .map(candidate => candidate.method)
-            opts.warn(`runtime activation session probe: the fixed-size identity methods (${fixedMethods.join(', ')}) are absent (HTTP 404); the legacy ${arm.method} probe answered — its response grows with session data`)
+            const fixedMethods = HOST_IDENTITY_ARMS.filter(candidate => candidate.role !== 'legacy').map(
+              candidate => candidate.method,
+            )
+            opts.warn(
+              `runtime activation session probe: the fixed-size identity methods (${fixedMethods.join(', ')}) are absent (HTTP 404); the legacy ${arm.method} probe answered — its response grows with session data`,
+            )
           }
           return { name: arm.method, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
         } catch (error) {
@@ -383,11 +375,17 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
     (async () => {
       // Cap aligned with SETTINGS_FILE_MAX_BYTES: a legitimately large settings response
       // must never be misread as a misbehaving host.
-      const outcome = await probe('settings/describe', 'settings/describe', { args: {} }, (value) => {
-        if (!settingsValue(value)) return false
-        settingsHasDocument = typeof value.hasDocument === 'boolean' ? value.hasDocument : null
-        return true
-      }, SETTINGS_FILE_MAX_BYTES)
+      const outcome = await probe(
+        'settings/describe',
+        'settings/describe',
+        { args: {} },
+        value => {
+          if (!settingsValue(value)) return false
+          settingsHasDocument = typeof value.hasDocument === 'boolean' ? value.hasDocument : null
+          return true
+        },
+        SETTINGS_FILE_MAX_BYTES,
+      )
       settingsRpcOk = outcome.ok
       return outcome
     })(),
@@ -396,49 +394,49 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
     // on the side-effect-free path.
     wantsDomain('gitWorktree/previewCreate')
       ? probe(
-        'gitWorktree/previewCreate',
-        'gitWorktree/previewCreate',
-        { args: { input: {} } },
-        expectedGitValidationMiss,
-      )
+          'gitWorktree/previewCreate',
+          'gitWorktree/previewCreate',
+          { args: { input: {} } },
+          expectedGitValidationMiss,
+        )
       : Promise.resolve(null),
     // archiveCleanup/probe: zero-arg, no side effects. A well-formed business failure means the
     // domain IS mounted but abnormal (binding-pending / registry-unreadable / busy) → fail-closed;
     // a success without an object value is malformed. No legacy fallback.
     wantsDomain('archiveCleanup/probe')
       ? (async (): Promise<ProbeResult> => {
-        const name = 'archiveCleanup/probe'
-        try {
-          const response = await call(name, { args: {} })
-          const shape = archiveCleanupProbeShape(response.result?.value)
-          if (shape === 'ok') return { name, ok: true }
-          if (shape === 'business-failure') {
-            return { name, ok: false, error: 'archiveCleanup domain answered a business failure on empty input' }
+          const name = 'archiveCleanup/probe'
+          try {
+            const response = await call(name, { args: {} })
+            const shape = archiveCleanupProbeShape(response.result?.value)
+            if (shape === 'ok') return { name, ok: true }
+            if (shape === 'business-failure') {
+              return { name, ok: false, error: 'archiveCleanup domain answered a business failure on empty input' }
+            }
+            return { name, ok: false, error: 'malformed probe response' }
+          } catch (error) {
+            return { name, ok: false, error: resultError(error, name) }
           }
-          return { name, ok: false, error: 'malformed probe response' }
-        } catch (error) {
-          return { name, ok: false, error: resultError(error, name) }
-        }
-      })()
+        })()
       : Promise.resolve(null),
     // openInApp/probe: zero-arg and zero-cost (platform only — no detection, no spawn). A
     // well-formed business failure = mounted but abnormal → fail-closed; no legacy fallback
     // (chamber host domains never downgrade).
     wantsDomain('openInApp/probe')
       ? (async (): Promise<ProbeResult> => {
-        const name = 'openInApp/probe'
-        try {
-          const response = await call(name, { args: {} })
-          const shape = openInAppProbeShape(response.result?.value)
-          if (shape === 'ok') return { name, ok: true }
-          if (shape === 'business-failure') {
-            return { name, ok: false, error: 'openInApp domain answered a business failure on empty input' }
+          const name = 'openInApp/probe'
+          try {
+            const response = await call(name, { args: {} })
+            const shape = openInAppProbeShape(response.result?.value)
+            if (shape === 'ok') return { name, ok: true }
+            if (shape === 'business-failure') {
+              return { name, ok: false, error: 'openInApp domain answered a business failure on empty input' }
+            }
+            return { name, ok: false, error: 'malformed probe response' }
+          } catch (error) {
+            return { name, ok: false, error: resultError(error, name) }
           }
-          return { name, ok: false, error: 'malformed probe response' }
-        } catch (error) {
-          return { name, ok: false, error: resultError(error, name) }
-        }
-      })()
+        })()
       : Promise.resolve(null),
   ])
 
@@ -458,14 +456,13 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
     })
     commands = { name: 'commands/execute', ok: false, error: 'missing-session command probe unexpectedly executed' }
   } catch (error) {
-    const code = typeof error === 'object' && error !== null
-      ? (error as { code?: unknown }).code
-      : undefined
+    const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
     // The exact domain miss proves the execute Remote decoded its Agent argument while
     // guaranteeing CommandRuntime itself was never entered.
-    commands = code === 'session/not-found'
-      ? { name: 'commands/execute', ok: true }
-      : { name: 'commands/execute', ok: false, error: resultError(error, 'commands/execute') }
+    commands =
+      code === 'session/not-found'
+        ? { name: 'commands/execute', ok: true }
+        : { name: 'commands/execute', ok: false, error: resultError(error, 'commands/execute') }
   }
 
   let dataSettings: ProbeResult
@@ -511,5 +508,5 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
   // actually expected chamber domains, matching a caller's probeExpectedNames to
   // activationProbeNamesForDomains of the same list.
   const expected = activationProbeNamesForDomains(hostDomainNames)
-  return expected.map(key => byKey.get(key) ?? ({ name: key, ok: false, error: 'probe not wired' }))
+  return expected.map(key => byKey.get(key) ?? { name: key, ok: false, error: 'probe not wired' })
 }

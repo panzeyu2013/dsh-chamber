@@ -3,6 +3,7 @@
 //  纯逻辑单测：origin 精确匹配（fail-closed）、方法白名单、帧尺寸上限。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class TrustGuardTests: XCTestCase {
@@ -64,12 +65,15 @@ final class TrustGuardTests: XCTestCase {
     /// origin(of:) 的 origin 串构造（归一化与 cpOrigin 共用）：IPv6 必须补回
     /// 方括号（否则 `[::1]` 会生成 `http://::1:17520` 不可解析）。
     func testOriginStringConstruction() {
-        XCTAssertEqual(MainWindowController.origin(of: URL(string: "http://127.0.0.1:17520/")!),
-                       "http://127.0.0.1:17520")
-        XCTAssertEqual(MainWindowController.origin(of: URL(string: "https://Example.COM")!),
-                       "https://example.com")
-        XCTAssertEqual(MainWindowController.origin(of: URL(string: "http://[::1]:17520/")!),
-                       "http://[::1]:17520")
+        XCTAssertEqual(
+            MainWindowController.origin(of: URL(string: "http://127.0.0.1:17520/")!),
+            "http://127.0.0.1:17520")
+        XCTAssertEqual(
+            MainWindowController.origin(of: URL(string: "https://Example.COM")!),
+            "https://example.com")
+        XCTAssertEqual(
+            MainWindowController.origin(of: URL(string: "http://[::1]:17520/")!),
+            "http://[::1]:17520")
         XCTAssertNil(MainWindowController.origin(of: URL(string: "file:///tmp/x")!))
         // 补回括号后，IPv6 origin 与 URL 往返可解析（归一化路径不会静默跳过）。
         let ipv6 = MainWindowController.origin(of: URL(string: "http://[::1]:17520/api")!)
@@ -87,7 +91,8 @@ final class TrustGuardTests: XCTestCase {
         XCTAssertFalse(TrustGuard.isTrustedOrigin("http://example.com:81/", expectedOrigin: "http://example.com"))
         // expectedOrigin 带 userinfo → 一律拒绝（fail-closed）。
         XCTAssertFalse(TrustGuard.isTrustedOrigin("http://u:p@example.com/", expectedOrigin: "http://u:p@example.com"))
-        XCTAssertFalse(TrustGuard.isTrustedDocument("http://u:p@example.com/", expectedOrigin: "http://u:p@example.com"))
+        XCTAssertFalse(
+            TrustGuard.isTrustedDocument("http://u:p@example.com/", expectedOrigin: "http://u:p@example.com"))
         // 非 http(s) scheme 缺省端口为 nil，不折叠。
         XCTAssertEqual(TrustGuard.effectivePort(scheme: "http", port: nil), 80)
         XCTAssertEqual(TrustGuard.effectivePort(scheme: "https", port: nil), 443)
@@ -136,7 +141,8 @@ final class TrustGuardTests: XCTestCase {
         XCTAssertFalse(TrustGuard.envelopeSizeOK(Data(repeating: 0x61, count: TrustGuard.maxMessageBytes + 1)))
         // 等价性：JSONSerialization 产出的字节，两种口径一致
         let json = try! JSONSerialization.data(withJSONObject: ["k": String(repeating: "中", count: 1000)])
-        XCTAssertEqual(TrustGuard.envelopeSizeOK(json),
-                       TrustGuard.envelopeSizeOK(String(decoding: json, as: UTF8.self)))
+        XCTAssertEqual(
+            TrustGuard.envelopeSizeOK(json),
+            TrustGuard.envelopeSizeOK(String(decoding: json, as: UTF8.self)))
     }
 }

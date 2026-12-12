@@ -34,8 +34,10 @@ public struct SidecarStartupFailure: Equatable {
     /// 本地化：sidecar.checkConfig。
     public static var genericHint: String { NativeText.string(.sidecarCheckConfig) }
 
-    public init(exitCode: Int32?, stderrSummary: String,
-                addressInUse: String?, hint: String?) {
+    public init(
+        exitCode: Int32?, stderrSummary: String,
+        addressInUse: String?, hint: String?
+    ) {
         self.exitCode = exitCode
         self.stderrSummary = stderrSummary
         self.addressInUse = addressInUse
@@ -77,14 +79,16 @@ public struct SidecarStartupFailure: Equatable {
         let portInUse = isPortInUseEvidence(summary)
         let address = addressInUse(in: summary)
         let hint = portInUse ? hint(for: address) : nil
-        return SidecarStartupFailure(exitCode: exitCode, stderrSummary: summary,
-                                     addressInUse: address, hint: hint)
+        return SidecarStartupFailure(
+            exitCode: exitCode, stderrSummary: summary,
+            addressInUse: address, hint: hint)
     }
 
     /// 摘要压缩：去空行/行首尾空白 → 取末 summaryLineLimit 行 → 截断到
     /// summaryCharLimit 字符（超长加省略号）。
     public static func compress(stderr: String) -> String {
-        let lines = stderr
+        let lines =
+            stderr
             .split(whereSeparator: { $0.isNewline })
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -131,10 +135,11 @@ public struct SidecarStartupFailure: Equatable {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         guard let match = regex.firstMatch(in: text, range: range),
-              match.numberOfRanges == 3,
-              let full = Range(match.range(at: 0), in: text),
-              let port = Range(match.range(at: 2), in: text),
-              let portNumber = Int(text[port]), (1...65535).contains(portNumber) else {
+            match.numberOfRanges == 3,
+            let full = Range(match.range(at: 0), in: text),
+            let port = Range(match.range(at: 2), in: text),
+            let portNumber = Int(text[port]), (1...65535).contains(portNumber)
+        else {
             return nil
         }
         return String(text[full])

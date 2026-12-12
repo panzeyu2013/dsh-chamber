@@ -49,7 +49,10 @@ let socketNamespace = ''
  *  would bind the same <id> socket and the later one would steal the listener.
  *  Call once during host assembly, before any transport spawns. */
 export function configureSshSocketNamespace(runtimeBaseDir: string | null): void {
-  if (runtimeBaseDir === null || runtimeBaseDir === '') { socketNamespace = ''; return }
+  if (runtimeBaseDir === null || runtimeBaseDir === '') {
+    socketNamespace = ''
+    return
+  }
   socketNamespace = createHash('sha256').update(runtimeBaseDir, 'utf8').digest('hex').slice(0, 8)
 }
 
@@ -93,7 +96,9 @@ export function sshSocketPath(id: string, options: SshSocketPathOptions = {}): s
   if (bytes > SSH_SOCKET_PATH_MAX_BYTES) {
     // Never echo the full path (it contains the user's tmpdir) — the dir is enough
     // to diagnose, and the instance id is already in the caller's context.
-    throw new Error(`ssh UDS path is too long: ${String(bytes)} bytes exceeds the ${String(SSH_SOCKET_PATH_MAX_BYTES)}-byte sockaddr_un budget (tmpdir too deep)`)
+    throw new Error(
+      `ssh UDS path is too long: ${String(bytes)} bytes exceeds the ${String(SSH_SOCKET_PATH_MAX_BYTES)}-byte sockaddr_un budget (tmpdir too deep)`,
+    )
   }
   return path
 }
@@ -111,7 +116,9 @@ export function ensureSshSocketDirectory(path: string): string {
   }
   const bytes = Buffer.byteLength(path, 'utf8')
   if (bytes > SSH_SOCKET_PATH_MAX_BYTES) {
-    throw new Error(`ssh UDS path is too long: ${String(bytes)} bytes exceeds the ${String(SSH_SOCKET_PATH_MAX_BYTES)}-byte sockaddr_un budget (tmpdir too deep)`)
+    throw new Error(
+      `ssh UDS path is too long: ${String(bytes)} bytes exceeds the ${String(SSH_SOCKET_PATH_MAX_BYTES)}-byte sockaddr_un budget (tmpdir too deep)`,
+    )
   }
   const dir = dirname(path)
   let stat: ReturnType<typeof lstatSync> | null = null

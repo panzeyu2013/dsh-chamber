@@ -39,12 +39,12 @@ function parseIntegrity(raw: unknown): ParsedIntegrity | null {
     parsed.push({ algorithm, digest })
   }
   if (parsed.length === 0) return null
-  const strongest = parsed.reduce((best, item) => (
-    ALGORITHM_STRENGTH[item.algorithm] > ALGORITHM_STRENGTH[best.algorithm] ? item : best
-  )).algorithm
+  const strongest = parsed.reduce((best, item) =>
+    ALGORITHM_STRENGTH[item.algorithm] > ALGORITHM_STRENGTH[best.algorithm] ? item : best,
+  ).algorithm
   return {
     algorithm: strongest,
-    digests: parsed.filter((item) => item.algorithm === strongest).map((item) => item.digest),
+    digests: parsed.filter(item => item.algorithm === strongest).map(item => item.digest),
   }
 }
 
@@ -70,9 +70,7 @@ export function createIntegrityVerifier(raw: string): {
       if (finished) throw new Error('integrity verifier already finalized')
       finished = true
       const actual = hash.digest()
-      if (!parsed.digests.some((expected) => (
-        expected.length === actual.length && timingSafeEqual(expected, actual)
-      ))) {
+      if (!parsed.digests.some(expected => expected.length === actual.length && timingSafeEqual(expected, actual))) {
         throw new Error(`registry tarball integrity mismatch (${parsed.algorithm})`)
       }
     },

@@ -134,8 +134,11 @@ export function reconcilePendingWorkspaces(
     realIds.add(row.workspaceId)
     realPaths.add(canonicalPathKey(row.path))
   }
-  return filterLedgerRows(ledger, sourceId, row =>
-    !realIds.has(row.workspaceId) && !realPaths.has(canonicalPathKey(row.path)))
+  return filterLedgerRows(
+    ledger,
+    sourceId,
+    row => !realIds.has(row.workspaceId) && !realPaths.has(canonicalPathKey(row.path)),
+  )
 }
 
 /**
@@ -153,9 +156,11 @@ export function removePendingWorkspace(
 ): WorkspaceEchoLedger {
   if (ledger[sourceId] === undefined) return ledger
   const pathKey = key.path === '' ? undefined : canonicalPathKey(key.path)
-  return filterLedgerRows(ledger, sourceId, row =>
-    row.workspaceId !== key.workspaceId
-    && (pathKey === undefined || canonicalPathKey(row.path) !== pathKey))
+  return filterLedgerRows(
+    ledger,
+    sourceId,
+    row => row.workspaceId !== key.workspaceId && (pathKey === undefined || canonicalPathKey(row.path) !== pathKey),
+  )
 }
 
 /**
@@ -171,7 +176,8 @@ export function renamePendingWorkspace(
   title: string,
 ): WorkspaceEchoLedger {
   return mapLedgerRows(ledger, sourceId, row =>
-    row.workspaceId !== workspaceId || row.title === title ? row : { ...row, title })
+    row.workspaceId !== workspaceId || row.title === title ? row : { ...row, title },
+  )
 }
 
 /** Retire the echoes of sources that left the registry (same-id re-add = new generation). */

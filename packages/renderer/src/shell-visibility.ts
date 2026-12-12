@@ -79,7 +79,9 @@ const visibilitySubscribers = new Set<ShellVisibilitySubscriber>()
  */
 export function subscribeShellVisibility(subscriber: ShellVisibilitySubscriber): () => void {
   visibilitySubscribers.add(subscriber)
-  return () => { visibilitySubscribers.delete(subscriber) }
+  return () => {
+    visibilitySubscribers.delete(subscriber)
+  }
 }
 
 /** 事件监听目标的最小面（window 或测试假体；不依赖 DOM 全局）。 */
@@ -94,7 +96,11 @@ export function installShellVisibilityListener(target: ShellVisibilityEventTarge
     const detail = normalizeShellVisibilityDetail(event.detail)
     currentDetail = detail
     for (const subscriber of [...visibilitySubscribers]) {
-      try { subscriber(detail) } catch { /* 订阅者异常不得打断事实管道 */ }
+      try {
+        subscriber(detail)
+      } catch {
+        /* 订阅者异常不得打断事实管道 */
+      }
     }
   }
   target.addEventListener(SHELL_VISIBILITY_EVENT, listener)

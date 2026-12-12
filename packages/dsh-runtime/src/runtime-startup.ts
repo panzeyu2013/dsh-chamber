@@ -134,8 +134,10 @@ function outcomeError(outcome: ApplyOutcome): string {
 }
 
 function reachedSafeFallback(outcome: ApplyOutcome): boolean {
-  return outcome.status === 'rolled-back'
-    || (outcome.status === 'failed' && outcome.failureKind === 'terminal' && !outcome.runtimeBlocked)
+  return (
+    outcome.status === 'rolled-back' ||
+    (outcome.status === 'failed' && outcome.failureKind === 'terminal' && !outcome.runtimeBlocked)
+  )
 }
 
 function resultBase(
@@ -177,17 +179,18 @@ function convertMonitoringToIntent(_journal: ActivationJournal, intent: Activati
 }
 
 function resumedRestorePhase(journal: ActivationJournal): ActivationJournal | null {
-  const phase = journal.phase === 'restoring'
-    ? 'restore-complete'
-    : journal.phase === 'manual-restoring'
-      ? 'manual-restored'
-      : null
+  const phase =
+    journal.phase === 'restoring' ? 'restore-complete' : journal.phase === 'manual-restoring' ? 'manual-restored' : null
   if (phase === null) return null
   return { ...journal, phase, updatedAt: new Date().toISOString() }
 }
 
 function safeClearJournal(deps: StartupDeps): void {
-  try { deps.clearActivationJournal() } catch { /* stale evidence remains fail-closed */ }
+  try {
+    deps.clearActivationJournal()
+  } catch {
+    /* stale evidence remains fail-closed */
+  }
 }
 
 function pointerVersion(state: CurrentPointerState): string | null {
@@ -278,9 +281,7 @@ export const DELAYED_ROLLBACK_VERDICT_POLICY: VerdictPolicy = {
  * parameterized (see VerdictPolicy.commitAppliedOverride).
  */
 export function commitApplyVerdict(input: VerdictInput, policy: VerdictPolicy): VerdictCommit {
-  const {
-    applyOutcome, journal, queuedIntent, current, targetVersion, targetIsBuiltin, intentKind,
-  } = input
+  const { applyOutcome, journal, queuedIntent, current, targetVersion, targetIsBuiltin, intentKind } = input
 
   if (targetIsBuiltin && !policy.allowBuiltin) {
     return {
@@ -299,9 +300,7 @@ export function commitApplyVerdict(input: VerdictInput, policy: VerdictPolicy): 
     }
   }
 
-  const resetBuiltinApplied = targetIsBuiltin
-    && intentKind === 'reset-builtin'
-    && applyOutcome.status === 'applied'
+  const resetBuiltinApplied = targetIsBuiltin && intentKind === 'reset-builtin' && applyOutcome.status === 'applied'
 
   // The applied-override commit is the A-only policy dimension: B's journal is always
   // rollback-needed, so its outcome can never be 'applied'.
@@ -314,13 +313,16 @@ export function commitApplyVerdict(input: VerdictInput, policy: VerdictPolicy): 
   } else if (current !== null) {
     const next: OverrideRecord = {
       ...current,
-      pending: queuedIntent !== null && !queuedIntent.targetIsBuiltin
-        ? current.pending
-        : targetIsBuiltin
+      pending:
+        queuedIntent !== null && !queuedIntent.targetIsBuiltin
           ? current.pending
-          : applyOutcome.retainPending
-            ? policy.pendingOnRetain === 'target' ? targetVersion : current.pending
-            : null,
+          : targetIsBuiltin
+            ? current.pending
+            : applyOutcome.retainPending
+              ? policy.pendingOnRetain === 'target'
+                ? targetVersion
+                : current.pending
+              : null,
       swapAttempted: applyOutcome.retryAction === 'apply' && applyOutcome.status === 'failed',
       lastOutcome: applyOutcome.status,
       lastError: applyOutcome.error,
@@ -337,31 +339,29 @@ export function commitApplyVerdict(input: VerdictInput, policy: VerdictPolicy): 
       next.invalidatedReason = current.invalidatedReason ?? 'shell-version-changed'
       next.lastInvalidatedAt = current.lastInvalidatedAt ?? next.invalidatedAt
       next.lastInvalidatedReason = current.lastInvalidatedReason ?? next.invalidatedReason
-      next.lastInvalidatedFromVersion = current.lastInvalidatedFromVersion
-        ?? current.resolvedVersion
-        ?? current.chosenVersion
+      next.lastInvalidatedFromVersion =
+        current.lastInvalidatedFromVersion ?? current.resolvedVersion ?? current.chosenVersion
       next.lastInvalidationRecovered = false
       next.swapAttempted = false
     } else if (applyOutcome.status === 'rolled-back' && applyOutcome.rollbackTarget !== null) {
       next.chosenVersion = applyOutcome.rollbackTarget
       next.resolvedVersion = applyOutcome.rollbackTarget
     }
-    if (policy.clearInvalidationOnBuiltinRollback
-      && targetIsBuiltin
-      && applyOutcome.status === 'rolled-back'
-      && applyOutcome.rollbackTarget !== null) {
+    if (
+      policy.clearInvalidationOnBuiltinRollback &&
+      targetIsBuiltin &&
+      applyOutcome.status === 'rolled-back' &&
+      applyOutcome.rollbackTarget !== null
+    ) {
       // The startup-time current pointer is the only authoritative old override;
       // reactivation clears persisted invalidation, not history.
       next.shellVersion = input.shellVersion
       next.invalidatedAt = null
       next.invalidatedReason = null
       next.lastInvalidatedAt = current.lastInvalidatedAt ?? current.invalidatedAt ?? new Date().toISOString()
-      next.lastInvalidatedReason = current.lastInvalidatedReason
-        ?? current.invalidatedReason
-        ?? 'shell-version-changed'
-      next.lastInvalidatedFromVersion = current.lastInvalidatedFromVersion
-        ?? current.resolvedVersion
-        ?? current.chosenVersion
+      next.lastInvalidatedReason = current.lastInvalidatedReason ?? current.invalidatedReason ?? 'shell-version-changed'
+      next.lastInvalidatedFromVersion =
+        current.lastInvalidatedFromVersion ?? current.resolvedVersion ?? current.chosenVersion
       next.lastInvalidationRecovered = true
       next.pending = null
       next.chosenVersion = applyOutcome.rollbackTarget
@@ -371,9 +371,7 @@ export function commitApplyVerdict(input: VerdictInput, policy: VerdictPolicy): 
     override = next
   }
 
-  const monitoringRetained = !policy.clearJournalWhenApplied
-    && applyOutcome.status === 'applied'
-    && !targetIsBuiltin
+  const monitoringRetained = !policy.clearJournalWhenApplied && applyOutcome.status === 'applied' && !targetIsBuiltin
   let journalAction: VerdictCommit['journalAction'] = 'none'
   let mismatch = false
   let failOutcome: ApplyOutcome | undefined
@@ -442,12 +440,7 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
   const evicted = deps.evict()
   const restored = await deps.completeInterruptedRestore()
   if (restored === 'half' || restored === 'incomplete') {
-    return resultBase(
-      restored,
-      restored === 'half' ? 'restore-half' : 'restore-incomplete',
-      cleanedWorkDirs,
-      evicted,
-    )
+    return resultBase(restored, restored === 'half' ? 'restore-half' : 'restore-incomplete', cleanedWorkDirs, evicted)
   }
 
   journalState = deps.readActivationJournal()
@@ -477,9 +470,8 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
   // Env wins over every persisted choice; no pointer/snapshot/probe may masquerade as
   // applying pending.
   if (deps.envOverrideActive?.() === true) {
-    const monitoring = journalState.kind === 'valid' && journalState.journal.phase === 'applied-monitoring'
-      ? journalState.journal
-      : null
+    const monitoring =
+      journalState.kind === 'valid' && journalState.journal.phase === 'applied-monitoring' ? journalState.journal : null
     return resultBase(restored, 'env-override', cleanedWorkDirs, evicted, monitoring)
   }
 
@@ -526,10 +518,10 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
             invalidatedAt: override.invalidatedAt ?? new Date().toISOString(),
             invalidatedReason: override.invalidatedReason ?? 'shell-version-changed',
             lastInvalidatedAt: override.lastInvalidatedAt ?? override.invalidatedAt ?? new Date().toISOString(),
-            lastInvalidatedReason: override.lastInvalidatedReason ?? override.invalidatedReason ?? 'shell-version-changed',
-            lastInvalidatedFromVersion: override.lastInvalidatedFromVersion
-              ?? override.resolvedVersion
-              ?? override.chosenVersion,
+            lastInvalidatedReason:
+              override.lastInvalidatedReason ?? override.invalidatedReason ?? 'shell-version-changed',
+            lastInvalidatedFromVersion:
+              override.lastInvalidatedFromVersion ?? override.resolvedVersion ?? override.chosenVersion,
             lastInvalidationRecovered: false,
             lastOutcome: 'applied',
             lastError: null,
@@ -578,25 +570,34 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
     }
   }
 
-  const overrideInvalidated = override !== null
-    && (override.invalidatedAt != null || override.shellVersion !== deps.shellVersion)
+  const overrideInvalidated =
+    override !== null && (override.invalidatedAt != null || override.shellVersion !== deps.shellVersion)
   const journalIsRollbackContinuation = journal !== null && ROLLBACK_CONTINUATION_PHASES.has(journal.phase)
-  if (overrideInvalidated
-    && journal?.intentKind === 'version-switch'
-    && !journalIsRollbackContinuation) {
+  if (overrideInvalidated && journal?.intentKind === 'version-switch' && !journalIsRollbackContinuation) {
     // An app update invalidates override and pending; a pre-verdict old-shell
     // transaction may already have touched the pointer, so leave its evidence and block.
-    return resultBase(restored, 'journal-mismatch', cleanedWorkDirs, evicted,
-      journal.phase === 'applied-monitoring' ? journal : null)
+    return resultBase(
+      restored,
+      'journal-mismatch',
+      cleanedWorkDirs,
+      evicted,
+      journal.phase === 'applied-monitoring' ? journal : null,
+    )
   }
 
   if (journal !== null && effectivePending !== null && !journal.targetIsBuiltin) {
-    const expectedPending = journal.nextIntent !== null && !journal.nextIntent.targetIsBuiltin
-      ? journal.nextIntent.targetVersion
-      : journal.targetVersion
+    const expectedPending =
+      journal.nextIntent !== null && !journal.nextIntent.targetIsBuiltin
+        ? journal.nextIntent.targetVersion
+        : journal.targetVersion
     if (expectedPending !== effectivePending) {
-      return resultBase(restored, 'journal-mismatch', cleanedWorkDirs, evicted,
-        journal.phase === 'applied-monitoring' ? journal : null)
+      return resultBase(
+        restored,
+        'journal-mismatch',
+        cleanedWorkDirs,
+        evicted,
+        journal.phase === 'applied-monitoring' ? journal : null,
+      )
     }
   }
 
@@ -618,10 +619,11 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
 
   // Explicit retry clears swapAttempted/lastOutcome before entry; restore phases always
   // continue, while an operational pointer/stop failure is not repeated on every launch.
-  const restoreRecovery = journal?.phase === 'restoring'
-    || journal?.phase === 'restore-complete'
-    || journal?.phase === 'manual-restoring'
-    || journal?.phase === 'manual-restored'
+  const restoreRecovery =
+    journal?.phase === 'restoring' ||
+    journal?.phase === 'restore-complete' ||
+    journal?.phase === 'manual-restoring' ||
+    journal?.phase === 'manual-restored'
   if (!restoreRecovery && override !== null) {
     if (override.lastOutcome === 'snapshot-failed') {
       return resultBase(restored, 'snapshot-failed', cleanedWorkDirs, evicted)
@@ -631,9 +633,8 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
     }
   }
 
-  const facts: StartupActivationFacts = journal !== null && journal.phase !== 'intent'
-    ? activationFactsFromJournal(journal)
-    : deps.activationFacts()
+  const facts: StartupActivationFacts =
+    journal !== null && journal.phase !== 'intent' ? activationFactsFromJournal(journal) : deps.activationFacts()
 
   const applyOutcome = await applyPendingVersion({
     pendingVersion: targetVersion,
@@ -691,16 +692,19 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
     }
   }
   const current = currentState.kind === 'valid' ? currentState.record : null
-  const commit = commitApplyVerdict({
-    shellVersion: deps.shellVersion,
-    applyOutcome,
-    journal: verdictJournal,
-    queuedIntent,
-    current,
-    targetVersion,
-    targetIsBuiltin,
-    intentKind,
-  }, STARTUP_VERDICT_POLICY)
+  const commit = commitApplyVerdict(
+    {
+      shellVersion: deps.shellVersion,
+      applyOutcome,
+      journal: verdictJournal,
+      queuedIntent,
+      current,
+      targetVersion,
+      targetIsBuiltin,
+      intentKind,
+    },
+    STARTUP_VERDICT_POLICY,
+  )
   if (commit.deleteOverride) deps.deleteOverride()
   else if (commit.override !== null) deps.writeOverride(commit.override)
   if (commit.journalAction === 'convert' && verdictJournal !== null && queuedIntent !== null) {
@@ -728,22 +732,24 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
   }
 
   const latestJournal = deps.readActivationJournal()
-  const monitoringJournal = latestJournal.kind === 'valid' && latestJournal.journal.phase === 'applied-monitoring'
-    ? latestJournal.journal
-    : null
-  const blockedReason: StartupBlockedReason | null = latestJournal.kind === 'corrupt'
-    ? 'journal-corrupt'
-    : postApplyJournalMismatch
-    ? 'journal-mismatch'
-    : applyOutcome.status === 'snapshot-failed'
-      ? 'snapshot-failed'
-    : applyOutcome.runtimeBlocked && applyOutcome.restoreOutcome === 'half'
-      ? 'restore-half'
-      : applyOutcome.runtimeBlocked && applyOutcome.restoreOutcome === 'incomplete'
-        ? 'restore-incomplete'
-        : applyOutcome.retryAction === 'apply' && applyOutcome.status === 'failed'
-          ? 'swap-attempted'
-          : null
+  const monitoringJournal =
+    latestJournal.kind === 'valid' && latestJournal.journal.phase === 'applied-monitoring'
+      ? latestJournal.journal
+      : null
+  const blockedReason: StartupBlockedReason | null =
+    latestJournal.kind === 'corrupt'
+      ? 'journal-corrupt'
+      : postApplyJournalMismatch
+        ? 'journal-mismatch'
+        : applyOutcome.status === 'snapshot-failed'
+          ? 'snapshot-failed'
+          : applyOutcome.runtimeBlocked && applyOutcome.restoreOutcome === 'half'
+            ? 'restore-half'
+            : applyOutcome.runtimeBlocked && applyOutcome.restoreOutcome === 'incomplete'
+              ? 'restore-incomplete'
+              : applyOutcome.retryAction === 'apply' && applyOutcome.status === 'failed'
+                ? 'swap-attempted'
+                : null
 
   return {
     applyOutcome,
@@ -769,8 +775,10 @@ export async function runDelayedRollback(
   if (durableState.kind !== 'valid' || durableState.journal.phase !== 'applied-monitoring') {
     throw new Error('F7 rollback requires a durable applied-monitoring journal')
   }
-  if (durableState.journal.startedAt !== monitoring.startedAt
-    || durableState.journal.targetVersion !== monitoring.targetVersion) {
+  if (
+    durableState.journal.startedAt !== monitoring.startedAt ||
+    durableState.journal.targetVersion !== monitoring.targetVersion
+  ) {
     throw new Error('F7 monitoring handle is stale')
   }
   if (durableState.journal.targetIsBuiltin) throw new Error('builtin runtime is not an F7 override target')
@@ -839,16 +847,19 @@ export async function runDelayedRollback(
     }
   }
   const current = currentState.kind === 'valid' ? currentState.record : null
-  const commit = commitApplyVerdict({
-    shellVersion: deps.shellVersion,
-    applyOutcome,
-    journal: verdictJournal,
-    queuedIntent,
-    current,
-    targetVersion,
-    targetIsBuiltin: journal.targetIsBuiltin,
-    intentKind: journal.intentKind,
-  }, DELAYED_ROLLBACK_VERDICT_POLICY)
+  const commit = commitApplyVerdict(
+    {
+      shellVersion: deps.shellVersion,
+      applyOutcome,
+      journal: verdictJournal,
+      queuedIntent,
+      current,
+      targetVersion,
+      targetIsBuiltin: journal.targetIsBuiltin,
+      intentKind: journal.intentKind,
+    },
+    DELAYED_ROLLBACK_VERDICT_POLICY,
+  )
   if (commit.deleteOverride) deps.deleteOverride()
   else if (commit.override !== null) deps.writeOverride(commit.override)
   if (commit.journalAction === 'convert' && verdictJournal !== null && queuedIntent !== null) {
@@ -865,6 +876,8 @@ export async function runDelayedRollback(
       restoreOutcome: finalOutcome.restoreOutcome,
       snapshotPath: finalOutcome.snapshotPath,
     })
-  } catch { /* diagnostic only */ }
+  } catch {
+    /* diagnostic only */
+  }
   return finalOutcome
 }

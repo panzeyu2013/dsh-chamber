@@ -67,7 +67,7 @@ export function updateJournalState(state: UpdateJournalState): Record<string, un
       : {}),
     ...(state.phase === 'error'
       ? {
-          errorCode: UPDATE_JOURNAL_ERROR_CODES.find((code) => state.error?.includes(code)) ?? 'UNCLASSIFIED',
+          errorCode: UPDATE_JOURNAL_ERROR_CODES.find(code => state.error?.includes(code)) ?? 'UNCLASSIFIED',
         }
       : {}),
   }

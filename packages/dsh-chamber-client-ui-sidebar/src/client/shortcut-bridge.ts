@@ -36,8 +36,12 @@ function readSnapshot(store: WorkspaceShortcutStore): WorkspaceShortcutSnapshot 
   const value = store.getSnapshot()
   if (value !== null && typeof value === 'object') {
     const { searchRequest, addRequested } = value as Partial<Record<keyof WorkspaceShortcutSnapshot, unknown>>
-    if (typeof searchRequest === 'number' && Number.isSafeInteger(searchRequest) && searchRequest >= 0
-      && typeof addRequested === 'boolean') {
+    if (
+      typeof searchRequest === 'number' &&
+      Number.isSafeInteger(searchRequest) &&
+      searchRequest >= 0 &&
+      typeof addRequested === 'boolean'
+    ) {
       return { searchRequest, addRequested }
     }
   }
@@ -108,7 +112,11 @@ export interface ShortcutBridge {
  * @returns the bridge with a stable `ready` observable and lifecycle methods.
  */
 export function createShortcutBridge(options: CreateShortcutBridgeOptions): ShortcutBridge {
-  const warn = options.warn ?? ((message: string) => { console.warn(message) })
+  const warn =
+    options.warn ??
+    ((message: string) => {
+      console.warn(message)
+    })
   const readyListeners = new Set<() => void>()
   const none: ShortcutBridgeReady = { search: false, add: false }
   let ready: ShortcutBridgeReady = none
@@ -215,7 +223,7 @@ export function createShortcutBridge(options: CreateShortcutBridgeOptions): Shor
 
   const readyStore: HostObservable<ShortcutBridgeReady> = {
     getSnapshot: () => ready,
-    subscribe: (listener) => {
+    subscribe: listener => {
       readyListeners.add(listener)
       return () => {
         readyListeners.delete(listener)
@@ -237,7 +245,9 @@ export function createShortcutBridge(options: CreateShortcutBridgeOptions): Shor
     started = true
     attach()
     offSlots = options.subscribeSlots(attach)
-    return () => { dispose() }
+    return () => {
+      dispose()
+    }
   }
 
   return { ready: readyStore, start, dispose }

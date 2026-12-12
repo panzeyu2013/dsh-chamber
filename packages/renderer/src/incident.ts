@@ -21,7 +21,9 @@ installIncidentInstrument(globalThis, incidentInstrument)
 export function recordIncident(draft: IncidentDraft): void {
   try {
     incidentInstrument.record(draft)
-  } catch { /* the instrument must never break the path it observes */ }
+  } catch {
+    /* the instrument must never break the path it observes */
+  }
 }
 
 export const injectionHarness = createInjectionHarness()

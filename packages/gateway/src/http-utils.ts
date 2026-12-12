@@ -49,11 +49,7 @@ export type BoundedBodyOutcome =
  * bytes drop on the first settle (no memory pinning, no double settle); the kernel
  * never destroys the request — routes write 413 BEFORE destroying it.
  */
-export function readBoundedBody(
-  req: ApiRequest,
-  maxBytes: number,
-  deadlineMs = 60_000,
-): Promise<BoundedBodyOutcome> {
+export function readBoundedBody(req: ApiRequest, maxBytes: number, deadlineMs = 60_000): Promise<BoundedBodyOutcome> {
   return new Promise(resolve => {
     const chunks: Buffer[] = []
     let size = 0

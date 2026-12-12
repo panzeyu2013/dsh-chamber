@@ -194,11 +194,11 @@ test('Server Add workspace renders the browse Factory with the selected source o
   assert.match(header, /openWorkspaceBrowser\(server\)/u)
   assert.match(dialogs, /try \{\s*client = getInstanceClient\(sourceId, sourceFingerprint\)\s*\} catch \{\s*setRowErrors\([^\n]+\)\s*return\s*\}/u)
   assert.match(sidebar, /<SidebarRootDialogs[^>]*renderFactorySlot=\{renderFactorySlot\}/u)
-  const props = /browseClient !== null && renderFactorySlot\('directory\.browser\.dialog', \{([\s\S]*?)\}\)\}/u.exec(dialogs)?.[1]
+  const props = /browseClient !== null &&\s+renderFactorySlot\('directory\.browser\.dialog', \{([\s\S]*?)\}\)\}/u.exec(dialogs)?.[1]
   assert.ok(props, 'opening the dialog uses the public Factory instead of mounting the private component')
   assert.match(props, /listDirectory: browseListDirectory/u)
   assert.match(props, /createDirectory: browseCreateDirectory/u)
-  assert.match(props, /onOpen: path => \{ browsePick\(path, onNewSession\) \}/u)
+  assert.match(props, /onOpen: path => \{\s*browsePick\(path, onNewSession\)\s+\}/u)
   assert.match(props, /onClose: browseClose/u)
 })
 

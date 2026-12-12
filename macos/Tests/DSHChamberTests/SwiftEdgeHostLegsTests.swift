@@ -1,3 +1,4 @@
+import UserNotifications
 //
 //  SwiftEdgeHostLegsTests.swift
 //  DSHChamberTests
@@ -6,7 +7,7 @@
 //  + 实机硬门禁，见 SwiftEdgeHostLegs.swift 各腿守卫注释）。
 //
 import XCTest
-import UserNotifications
+
 @testable import DSHChamber
 
 final class SwiftEdgeHostLegsTests: XCTestCase {
@@ -20,8 +21,10 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     func testHeadlessUIAvailableLegsDegradeHonestly() {
         // canShowUI=false：UI 腿一律 ui-unavailable（绝不静默假装成功）。
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { false }))
-        for method in ["focusMainWindow", "showMessage", "openExternal", "openPath",
-                       "setLoginItem"] {
+        for method in [
+            "focusMainWindow", "showMessage", "openExternal", "openPath",
+            "setLoginItem",
+        ] {
             let outcome = legs.respond(method: method, payload: nil)
             XCTAssertNotNil(outcome.error, method)
             XCTAssertTrue(
@@ -37,7 +40,7 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
             // edge 面退役腿：node-edges 的退役经 notify 发送（不经 edge）——
             // 消费在 MainWindowController 的 notify 路由（POC 无登记表 → 诚实
             // no-op）；edge 面保持 unimplemented（回落默认表 loud）。
-            "retireNotifications",
+            "retireNotifications"
         ] {
             let outcome = legs.respond(method: method, payload: nil)
             XCTAssertEqual(outcome.error, "swift-edge-unimplemented:\(method)")
@@ -67,19 +70,19 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         }
     }
 
-
     /// W4：Dock 角标叶——不需要主窗、同值跳过、写后真读回。
     func testSetBadgeNeedsNoWindowSkipsSameValueAndReportsReadback() {
         var label: String?
         var writes = 0
-        let legs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            badgeLabel: { label },
-            setBadgeLabel: { next in
-                writes += 1
-                label = next
-            }
-        ))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                badgeLabel: { label },
+                setBadgeLabel: { next in
+                    writes += 1
+                    label = next
+                }
+            ))
         // 未接 mainWindowProvider（无主窗）：写仍必须落地。
         let count3: AnyCodable = .object(["count": .number(3)])
         let first = legs.respond(method: "setBadge", payload: count3)
@@ -87,8 +90,9 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         XCTAssertEqual(label, "3")
         XCTAssertEqual(writes, 1)
         guard case .object(let readback)? = first.result,
-              case .number(let reported)? = readback["count"],
-              case .bool(let applied)? = readback["applied"] else {
+            case .number(let reported)? = readback["count"],
+            case .bool(let applied)? = readback["applied"]
+        else {
             return XCTFail("读回应为 {count, applied} 对象（实际 \(String(describing: first.result))）")
         }
         XCTAssertEqual(reported, 3)
@@ -109,15 +113,17 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
 
     /// W4：宿主写后读不一致（别处改了角标）⇒ applied:false 如实回，不得谎报。
     func testSetBadgeReadbackMismatchIsReported() {
-        let legs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            badgeLabel: { "999" },
-            setBadgeLabel: { _ in }
-        ))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                badgeLabel: { "999" },
+                setBadgeLabel: { _ in }
+            ))
         let outcome = legs.respond(method: "setBadge", payload: .object(["count": .number(4)]))
         XCTAssertNil(outcome.error)
         guard case .object(let payload)? = outcome.result,
-              case .bool(let applied)? = payload["applied"] else { return XCTFail("读回缺失") }
+            case .bool(let applied)? = payload["applied"]
+        else { return XCTFail("读回缺失") }
         XCTAssertFalse(applied, "写后读不一致必须如实回未应用（调用方据此重试）")
     }
 
@@ -126,14 +132,15 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     func testSetBadgeRejectsMalformedPayloadWithoutClearing() {
         var label: String? = "5"
         var writes = 0
-        let legs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            badgeLabel: { label },
-            setBadgeLabel: { next in
-                writes += 1
-                label = next
-            }
-        ))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                badgeLabel: { label },
+                setBadgeLabel: { next in
+                    writes += 1
+                    label = next
+                }
+            ))
         let missing = legs.respond(method: "setBadge", payload: .object([:]))
         XCTAssertEqual(missing.error, "swift-edge-unimplemented:setBadge:payload")
         let wrong = legs.respond(method: "setBadge", payload: .object(["count": .string("3")]))
@@ -146,15 +153,17 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     /// 「跳过」会把写永久锁死（每次读回不一致、却每次都不写 ⇒ applied:false 死循环）。
     func testSetBadgeSkipsByReadbackNotByMemory() {
         var label: String? = "7"
-        let legs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            badgeLabel: { label },
-            setBadgeLabel: { label = $0 }
-        ))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                badgeLabel: { label },
+                setBadgeLabel: { label = $0 }
+            ))
         let outcome = legs.respond(method: "setBadge", payload: .object(["count": .number(4)]))
         XCTAssertEqual(label, "4", "读回分叉时必须真的改写（不得因本地记忆相同而跳过）")
         guard case .object(let payload)? = outcome.result,
-              case .bool(let applied)? = payload["applied"] else { return XCTFail("读回缺失") }
+            case .bool(let applied)? = payload["applied"]
+        else { return XCTFail("读回缺失") }
         XCTAssertTrue(applied)
     }
 
@@ -201,11 +210,14 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     /// 会把 false 当合法回读记进投影）。
     func testDebugModePayloadRequiresBooleanEnabled() {
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
-        for payload: AnyCodable? in [.object([:]), .object(["enabled": .number(1)]),
-                                     .object(["enabled": .string("true")]), .null, nil] {
+        for payload: AnyCodable? in [
+            .object([:]), .object(["enabled": .number(1)]),
+            .object(["enabled": .string("true")]), .null, nil,
+        ] {
             let outcome = legs.respond(method: "setDebugMode", payload: payload)
-            XCTAssertEqual(outcome.error, "swift-edge-unimplemented:setDebugMode:payload",
-                           "坏载荷必须 loud 拒绝：\(String(describing: payload))")
+            XCTAssertEqual(
+                outcome.error, "swift-edge-unimplemented:setDebugMode:payload",
+                "坏载荷必须 loud 拒绝：\(String(describing: payload))")
             XCTAssertNil(outcome.result)
         }
     }
@@ -218,7 +230,10 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         // 施加即达成：请求 true → 回读 true，无原因。
         let achieved = SwiftEdgeHostLegs.applyDebugMode(
             enabled: true, windowAvailable: true,
-            setInspectable: { calls.append($0); return $0 }, noWindowReason: "no-window")
+            setInspectable: {
+                calls.append($0)
+                return $0
+            }, noWindowReason: "no-window")
         XCTAssertNil(achieved.error)
         XCTAssertEqual(calls, [true], "腿必须把请求值原样交给宿主")
         XCTAssertEqual(achieved.result, .object(["inspectable": .bool(true), "apiAvailable": .bool(true)]))
@@ -226,7 +241,10 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         var stubbornCalls: [Bool] = []
         let stubborn = SwiftEdgeHostLegs.applyDebugMode(
             enabled: true, windowAvailable: true,
-            setInspectable: { stubbornCalls.append($0); return false }, noWindowReason: "no-window")
+            setInspectable: {
+                stubbornCalls.append($0)
+                return false
+            }, noWindowReason: "no-window")
         XCTAssertEqual(stubbornCalls, [true])
         guard case .object(let fields)? = stubborn.result else { return XCTFail("应答应为对象") }
         XCTAssertEqual(fields["inspectable"], .bool(false), "意图 true、实测 false → 上报实测")
@@ -235,7 +253,10 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         var untouched: [Bool] = []
         let noWindow = SwiftEdgeHostLegs.applyDebugMode(
             enabled: true, windowAvailable: false,
-            setInspectable: { untouched.append($0); return true },
+            setInspectable: {
+                untouched.append($0)
+                return true
+            },
             noWindowReason: "swift-edge-ui-unavailable:setDebugMode:no-window")
         XCTAssertEqual(untouched, [], "无窗绝不触碰施加体")
         guard case .object(let degraded)? = noWindow.result else { return XCTFail("应答应为对象") }
@@ -269,7 +290,8 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         XCTAssertTrue(reason.contains("no-inspectable-fact"), reason)
         // 空串也回落到默认原因（否则「有失败、无原因」）。
         guard case .object(let emptyReason) = SwiftEdgeHostLegs.debugModeResult(readBack: nil, reason: ""),
-              case .string(let fallback)? = emptyReason["reason"] else {
+            case .string(let fallback)? = emptyReason["reason"]
+        else {
             return XCTFail("空串原因必须回落默认")
         }
         XCTAssertTrue(fallback.contains("no-inspectable-fact"), fallback)
@@ -287,7 +309,6 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         XCTAssertTrue(malformed.error?.hasPrefix(SwiftEdgeHostLegs.unimplementedPrefix) ?? false)
         XCTAssertTrue(legs.respond(method: "openExternal", payload: .object([:])).error != nil)
     }
-
 
     func testShowMessageRequiresMainWindow() {
         // canShowUI=true 但未接主窗：模态 alert 腿诚实降级（绝不无窗弹窗）。
@@ -307,32 +328,44 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         // ServiceManagement——SMAppService.mainApp 需 Info.plist 注册）。
         // setLoginItem 无需窗口（Electron setLoginItemSettings 无窗照常）——
         // 未接主窗也应先报 no-bundle。
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                   isAppBundled: { false }))
-        let outcome = legs.respond(method: "setLoginItem",
-                                   payload: .object(["enabled": .bool(true)]))
-        XCTAssertEqual(outcome.error,
-                       "swift-edge-ui-unavailable:setLoginItem:no-bundle")
-        let outcome2 = legs.respond(method: "setLoginItem",
-                                    payload: .object(["enabled": .bool(false)]))
-        XCTAssertEqual(outcome2.error,
-                       "swift-edge-ui-unavailable:setLoginItem:no-bundle",
-                       "禁用方向同样无 bundle 守卫（对称诚实）")
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                isAppBundled: { false }))
+        let outcome = legs.respond(
+            method: "setLoginItem",
+            payload: .object(["enabled": .bool(true)]))
+        XCTAssertEqual(
+            outcome.error,
+            "swift-edge-ui-unavailable:setLoginItem:no-bundle")
+        let outcome2 = legs.respond(
+            method: "setLoginItem",
+            payload: .object(["enabled": .bool(false)]))
+        XCTAssertEqual(
+            outcome2.error,
+            "swift-edge-ui-unavailable:setLoginItem:no-bundle",
+            "禁用方向同样无 bundle 守卫（对称诚实）")
     }
 
     func testSetLoginItemHeadlessAndPayloadShapes() {
         // canShowUI=false → ui-unavailable（performUI 先于 bundle/其它守卫）。
-        let headless = SwiftEdgeHostLegs(config: .init(canShowUI: { false },
-                                                       isAppBundled: { true }))
-        let headlessOutcome = headless.respond(method: "setLoginItem",
-                                               payload: .object(["enabled": .bool(true)]))
-        XCTAssertEqual(headlessOutcome.error,
-                       "swift-edge-ui-unavailable:setLoginItem")
+        let headless = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { false },
+                isAppBundled: { true }))
+        let headlessOutcome = headless.respond(
+            method: "setLoginItem",
+            payload: .object(["enabled": .bool(true)]))
+        XCTAssertEqual(
+            headlessOutcome.error,
+            "swift-edge-ui-unavailable:setLoginItem")
         // enabled 缺省/非布尔 → 按 false（清除方向）处理（EdgePayload.bool
         // 缺省语义，与既有腿一致）；bundle 守卫先拦 —— 此处只验证 no-bundle
         // 不因载荷形状改变而旁路。
-        let unbundled = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                        isAppBundled: { false }))
+        let unbundled = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                isAppBundled: { false }))
         let payloads: [AnyCodable?] = [nil, .object([:]), .object(["enabled": .string("yes")])]
         for payload in payloads {
             let outcome = unbundled.respond(method: "setLoginItem", payload: payload)
@@ -347,9 +380,12 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     /// 因此一致（本地 open 由实例内 host 包负责，壳只执行 openExternal）。
     func testLaunchAppIsUnimplementedLikeElectron() {
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
-        let outcome = legs.respond(method: "launchApp",
-                                   payload: .object(["appId": .string("vscode"),
-                                                     "path": .string("/tmp")]))
+        let outcome = legs.respond(
+            method: "launchApp",
+            payload: .object([
+                "appId": .string("vscode"),
+                "path": .string("/tmp"),
+            ]))
         XCTAssertNil(outcome.result)
         XCTAssertEqual(outcome.error, "swift-edge-unimplemented:launchApp")
     }
@@ -360,26 +396,34 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     /// 两条腿都必回诚实拒绝（native-updater-unavailable，绝不假 accepted）。
     func testUpdateNativeActionInstallUsesAsyncLeg() {
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
-        XCTAssertTrue(legs.canHandleAsync(method: "updateNativeAction"),
-                      "install 的 5s 全屏等待不能在同步 respond 里做")
-        XCTAssertFalse(SwiftEdgeHostLegs().canHandleAsync(method: "updateNativeAction"),
-                       "UI 不可用（headless）时保持既有同步面诚实降级")
+        XCTAssertTrue(
+            legs.canHandleAsync(method: "updateNativeAction"),
+            "install 的 5s 全屏等待不能在同步 respond 里做")
+        XCTAssertFalse(
+            SwiftEdgeHostLegs().canHandleAsync(method: "updateNativeAction"),
+            "UI 不可用（headless）时保持既有同步面诚实降级")
 
         let installBox = SyncBox<(AnyCodable?, String?)>()
-        legs.respondAsync(method: "updateNativeAction",
-                          payload: .object(["kind": .string("install")])) { result, error in
+        legs.respondAsync(
+            method: "updateNativeAction",
+            payload: .object(["kind": .string("install")])
+        ) { result, error in
             installBox.set((result, error))
         }
-        XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(2.0),
-                                      condition: { installBox.value != nil }),
-                      "install 腿未在 2s 内应答")
+        XCTAssertTrue(
+            pumpMainRunLoop(
+                until: Date().addingTimeInterval(2.0),
+                condition: { installBox.value != nil }),
+            "install 腿未在 2s 内应答")
         XCTAssertNil(installBox.value?.0, "无更新器时不得假 ok")
         XCTAssertEqual(installBox.value?.1, "native-updater-unavailable")
 
         // 主线程直接调用 check 时仍同步响应，拒绝词表不变。
         let checkBox = SyncBox<(AnyCodable?, String?)>()
-        legs.respondAsync(method: "updateNativeAction",
-                          payload: .object(["kind": .string("check")])) { result, error in
+        legs.respondAsync(
+            method: "updateNativeAction",
+            payload: .object(["kind": .string("check")])
+        ) { result, error in
             checkBox.set((result, error))
         }
         XCTAssertNotNil(checkBox.value, "check 的同步回落必须当场应答")
@@ -434,13 +478,14 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     func testReaderContinuesPastQueuedBadgeAndPreservesDockWriteOrder() {
         let bridge = BridgeClient(nodePath: "/unused", arguments: [], environment: [:])
         var writes: [String] = []
-        bridge.edgeHostLegs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            badgeLabel: { writes.last },
-            setBadgeLabel: { value in
-                XCTAssertTrue(Thread.isMainThread)
-                writes.append(value ?? "")
-            }))
+        bridge.edgeHostLegs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                badgeLabel: { writes.last },
+                setBadgeLabel: { value in
+                    XCTAssertTrue(Thread.isMainThread)
+                    writes.append(value ?? "")
+                }))
         let received = DispatchSemaphore(value: 0)
         bridge.onNotify = { event, _ in
             if event == "after" { received.signal() }
@@ -453,8 +498,9 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
             ]
             bridge.dispatchStdoutForTesting(lines.map { Data($0.utf8) }, generation: 0)
         }
-        XCTAssertEqual(received.wait(timeout: .now() + 0.5), .success,
-                       "the reader should return to stdout before AppKit runs the first body")
+        XCTAssertEqual(
+            received.wait(timeout: .now() + 0.5), .success,
+            "the reader should return to stdout before AppKit runs the first body")
         XCTAssertTrue(writes.isEmpty)
         XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(1)) { writes.count == 2 })
         XCTAssertEqual(writes, ["1", "2"])
@@ -463,11 +509,15 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     func testReplacingSidecarCancelsQueuedUIBeforeItCanMutateTheWindow() {
         let bridge = BridgeClient(nodePath: "/unused", arguments: [], environment: [:])
         var writes: [String] = []
-        bridge.edgeHostLegs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            uiLegBodyOverride: { _, _ in writes.append("dialog"); return (.number(0), nil) },
-            badgeLabel: { writes.last },
-            setBadgeLabel: { writes.append($0 ?? "") }))
+        bridge.edgeHostLegs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                uiLegBodyOverride: { _, _ in
+                    writes.append("dialog")
+                    return (.number(0), nil)
+                },
+                badgeLabel: { writes.last },
+                setBadgeLabel: { writes.append($0 ?? "") }))
         let owner = bridge.readerGenerationSnapshot()
         let old = [
             #"{"edge":"setBadge","edgeId":1,"payload":{"count":1}}"#,
@@ -487,8 +537,9 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
         for kind in ["check", "download", "install"] {
             let box = SyncBox<String>()
-            legs.respondAsync(method: "updateNativeAction", payload: .object(["kind": .string(kind)]),
-                              isCurrent: { false }) { _, error in box.set(error ?? "unexpected success") }
+            legs.respondAsync(
+                method: "updateNativeAction", payload: .object(["kind": .string(kind)]),
+                isCurrent: { false }, completion: { _, error in box.set(error ?? "unexpected success") })
             XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(1)) { box.value != nil })
             XCTAssertEqual(box.value, "sidecar-retired", kind)
         }
@@ -496,8 +547,10 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
 
     func testQueuedBadgeRetainsShortTimeoutAndCannotWriteAfterAbandonment() {
         var writes = 0
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }, badgeLabel: { nil },
-                                                 setBadgeLabel: { _ in writes += 1 }))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true }, badgeLabel: { nil },
+                setBadgeLabel: { _ in writes += 1 }))
         let submitted = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
         let box = SyncBox<String>()
@@ -518,10 +571,14 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
 
     func testQueuedUIUsesTheSameErrorsAndReadbackAsTheBridge() {
         var label: String?
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                 badgeLabel: { label }, setBadgeLabel: { label = $0 }))
-        for method in ["setBadge", "focusMainWindow", "setKeepAwake", "setDebugMode", "setLoginItem",
-                       "showItemInFolder", "showError", "openExternal", "openPath"] {
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                badgeLabel: { label }, setBadgeLabel: { label = $0 }))
+        for method in [
+            "setBadge", "focusMainWindow", "setKeepAwake", "setDebugMode", "setLoginItem",
+            "showItemInFolder", "showError", "openExternal", "openPath",
+        ] {
             XCTAssertTrue(legs.canHandleAsync(method: method), method)
             XCTAssertFalse(SwiftEdgeHostLegs().canHandleAsync(method: method), method)
         }
@@ -541,41 +598,48 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     /// 在模态完成时交付。调用形态 = 后台线程（BridgeClient 管道读取线程的真实
     /// 形态）→ body 派主线程；不得在 1s 处回 main-thread-busy 并丢弃结果。
     func testInteractiveLegNotFailedAtOneSecondAndDeliversResult() {
-        let legs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            uiLegBodyOverride: { method, _ in
-                XCTAssertEqual(method, "showMessage")
-                Thread.sleep(forTimeInterval: 1.5)
-                return (.number(1), nil)
-            }))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                uiLegBodyOverride: { method, _ in
+                    XCTAssertEqual(method, "showMessage")
+                    Thread.sleep(forTimeInterval: 1.5)
+                    return (.number(1), nil)
+                }))
         let box = SyncBox<(AnyCodable?, String?, Date)>()
         let start = Date()
         DispatchQueue.global().async {
-            legs.respondAsync(method: "showMessage",
-                              payload: .object(["message": .string("x")])) { result, error in
+            legs.respondAsync(
+                method: "showMessage",
+                payload: .object(["message": .string("x")])
+            ) { result, error in
                 box.set((result, error, Date()))
             }
         }
-        XCTAssertTrue(pumpMainRunLoop(until: start.addingTimeInterval(5.0),
-                                      condition: { box.value != nil }),
-                      "交互腿结果未在 5s 内交付")
+        XCTAssertTrue(
+            pumpMainRunLoop(
+                until: start.addingTimeInterval(5.0),
+                condition: { box.value != nil }),
+            "交互腿结果未在 5s 内交付")
         guard let outcome = box.value else { return }
         XCTAssertNil(outcome.1, "不得在 1s 处失败（旧实现回 main-thread-busy，模态结果被丢弃）")
         XCTAssertEqual(outcome.0, .number(1), "模态完成后的结果必须交付")
-        XCTAssertGreaterThanOrEqual(outcome.2.timeIntervalSince(start), 1.0,
-                                   "结果在慢 body（1.5s）完成时才交付：证明未被 1s 上限截断")
+        XCTAssertGreaterThanOrEqual(
+            outcome.2.timeIntervalSince(start), 1.0,
+            "结果在慢 body（1.5s）完成时才交付：证明未被 1s 上限截断")
     }
 
     /// 超时后仍在主队列排队的 body 绝不补执行（无双重执行），回执恰一次。
     func testInteractiveTimeoutNeverExecutesQueuedBodyLater() {
         let box = SyncBox<(AnyCodable?, String?)>()
         var bodyRan = false
-        let legs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            uiLegBodyOverride: { _, _ in
-                bodyRan = true
-                return (nil, nil)
-            }))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                uiLegBodyOverride: { _, _ in
+                    bodyRan = true
+                    return (nil, nil)
+                }))
         // 主线程刻意不泵 RunLoop：body 保持排队，50ms 后注入超时。
         DispatchQueue.global().async {
             legs.performInteractiveUI(method: "showMessage", payload: nil, timeout: 0.05) { result, error in
@@ -591,8 +655,9 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         // 放行主队列：已排定 body 必须见弃权位退出，绝不补执行。
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         XCTAssertFalse(bodyRan, "超时后 body 不得再执行（不得双执行）")
-        XCTAssertEqual(box.value?.1, "swift-edge-ui-unavailable:showMessage:main-thread-busy",
-                       "超时回执恰一次（body 弃权不覆盖）")
+        XCTAssertEqual(
+            box.value?.1, "swift-edge-ui-unavailable:showMessage:main-thread-busy",
+            "超时回执恰一次（body 弃权不覆盖）")
     }
 
     /// 非交互腿保留 1s 短界（不与交互腿一并拉长）。
@@ -601,10 +666,12 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         let box = SyncBox<(AnyCodable?, String?)>()
         let bodyRan = SyncBox<Bool>()
         DispatchQueue.global().async {
-            let outcome = legs.performUI(method: "setBadge", body: {
-                bodyRan.set(true)
-                return (nil, nil)
-            })
+            let outcome = legs.performUI(
+                method: "setBadge",
+                body: {
+                    bodyRan.set(true)
+                    return (nil, nil)
+                })
             box.set(outcome)
         }
         // 主线程刻意忙 >1s（阻塞主队列、不泵 RunLoop）→ 1s 有界等待必须超时。
@@ -678,12 +745,22 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     private final class ReplyCounter {
         private let lock = NSLock()
         private var count = 0
-        func increment() { lock.lock(); count += 1; lock.unlock() }
-        var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+        func increment() {
+            lock.lock()
+            count += 1
+            lock.unlock()
+        }
+        var value: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return count
+        }
     }
 
-    private func notificationPayload(notificationId: Int = 1,
-                                     sourceId: String? = "local") -> AnyCodable {
+    private func notificationPayload(
+        notificationId: Int = 1,
+        sourceId: String? = "local"
+    ) -> AnyCodable {
         var dict: [String: AnyCodable] = [
             "notificationId": .number(Double(notificationId)),
             "spec": .object(["title": .string("T"), "body": .string("B")]),
@@ -714,23 +791,29 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     /// 授权 granted + add 成功 → 显式 {shown:true}（绝不依赖旧协议的 null）。
     func testNotificationAddCompletedRepliesShownTrue() {
         let center = FakeNotificationCenter()
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                   notificationCenter: { center }))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                notificationCenter: { center }))
         let reply = deliverNotification(legs, payload: notificationPayload())
         XCTAssertEqual(reply.result, .object(["shown": .bool(true)]))
         XCTAssertNil(reply.error)
         XCTAssertEqual(center.addRequests.count, 1)
-        XCTAssertTrue(center.addRequests[0].identifier.hasPrefix("chamber-edge-"),
-                      "identifier 必须进 OS 标识（P-07 逐条退役依赖末段 id）")
-        XCTAssertEqual(legs.notificationRegistry.trackedCount, 1,
-                       "成功后保留登记（供来源/逐条退役）")
+        XCTAssertTrue(
+            center.addRequests[0].identifier.hasPrefix("chamber-edge-"),
+            "identifier 必须进 OS 标识（P-07 逐条退役依赖末段 id）")
+        XCTAssertEqual(
+            legs.notificationRegistry.trackedCount, 1,
+            "成功后保留登记（供来源/逐条退役）")
     }
 
     func testNotificationSuccessReleasesDeadlineAndCompletion() {
         let center = FakeNotificationCenter()
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                   notificationCenter: { center },
-                                                   notificationAddTimeout: 30))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                notificationCenter: { center },
+                notificationAddTimeout: 30))
         weak var retained: NSObject?
         do {
             let lifetime = NSObject()
@@ -740,8 +823,9 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
             }
         }
         XCTAssertEqual(center.addRequests.count, 1)
-        XCTAssertTrue(pumpMainRunLoop(until: Date().addingTimeInterval(1)) { retained == nil },
-                      "a completed delivery must not retain the callback until the add timeout")
+        XCTAssertTrue(
+            pumpMainRunLoop(until: Date().addingTimeInterval(1)) { retained == nil },
+            "a completed delivery must not retain the callback until the add timeout")
     }
 
     func testRetiredNotificationIsCancelledWhileAwaitingAuthorization() {
@@ -751,13 +835,20 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         center.onRequestAuthorization = { current = false }
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }, notificationCenter: { center }))
         var replies: [AnyCodable?] = []
-        legs.respondAsync(method: "showNativeNotification", payload: notificationPayload(),
-                          isCurrent: { current }) { result, _ in replies.append(result) }
+        legs.respondAsync(
+            method: "showNativeNotification", payload: notificationPayload(),
+            isCurrent: { current }, completion: { result, _ in replies.append(result) })
         XCTAssertEqual(center.requestAuthorizationCount, 1)
         XCTAssertTrue(center.addRequests.isEmpty)
         XCTAssertEqual(legs.notificationRegistry.trackedCount, 0)
-        XCTAssertEqual(replies, [.object(["shown": .bool(false), "error": .string("sidecar-retired"),
-                                          "failureClass": .string("retryable")])])
+        XCTAssertEqual(
+            replies,
+            [
+                .object([
+                    "shown": .bool(false), "error": .string("sidecar-retired"),
+                    "failureClass": .string("retryable"),
+                ])
+            ])
     }
 
     func testSidecarReplacementDuringNotificationAddRemovesOnlyItsLateBanner() {
@@ -766,15 +857,22 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }, notificationCenter: { center }))
         var current = true
         var replies: [AnyCodable?] = []
-        legs.respondAsync(method: "showNativeNotification", payload: notificationPayload(),
-                          isCurrent: { current }) { result, _ in replies.append(result) }
+        legs.respondAsync(
+            method: "showNativeNotification", payload: notificationPayload(),
+            isCurrent: { current }, completion: { result, _ in replies.append(result) })
         current = false
         center.completeAddImmediately = true
         let fresh = deliverNotification(legs, payload: notificationPayload())
         XCTAssertEqual(fresh.result, .object(["shown": .bool(true)]))
         center.completePendingAdd()
-        XCTAssertEqual(replies, [.object(["shown": .bool(false), "error": .string("sidecar-retired"),
-                                          "failureClass": .string("retryable")])])
+        XCTAssertEqual(
+            replies,
+            [
+                .object([
+                    "shown": .bool(false), "error": .string("sidecar-retired"),
+                    "failureClass": .string("retryable"),
+                ])
+            ])
         XCTAssertEqual(center.removedIdentifierBatches, [[center.addRequests[0].identifier]])
         XCTAssertEqual(legs.notificationRegistry.retire(sourceIds: ["local"]), [center.addRequests[1].identifier])
     }
@@ -784,11 +882,14 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     func testNotificationDeniedRepliesShownFalseWithoutAdd() {
         let center = FakeNotificationCenter()
         center.status = .denied
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                   notificationCenter: { center }))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                notificationCenter: { center }))
         let reply = deliverNotification(legs, payload: notificationPayload())
         guard case .object(let fields)? = reply.result,
-              case .bool(false)? = fields["shown"] else {
+            case .bool(false)? = fields["shown"]
+        else {
             return XCTFail("denied 必须回 {shown:false}（实际 \(String(describing: reply.result))）")
         }
         XCTAssertTrue((EdgePayload.string(fields["error"]) ?? "").contains("not-authorized"))
@@ -802,24 +903,31 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         let deniedCenter = FakeNotificationCenter()
         deniedCenter.status = .notDetermined
         deniedCenter.granted = false
-        let deniedLegs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                         notificationCenter: { deniedCenter }))
+        let deniedLegs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                notificationCenter: { deniedCenter }))
         let deniedReply = deliverNotification(deniedLegs, payload: notificationPayload())
         XCTAssertEqual(deniedCenter.requestAuthorizationCount, 1)
         XCTAssertTrue(deniedCenter.addRequests.isEmpty, "未授权不得 add")
         // 失败回执携带 failureClass（notifications.ts 的
         // interpretNativeNotificationReply 据 permanent/retryable 决定去重
         // claim 的释放/重试语义）；denied 是终态 → permanent。
-        XCTAssertEqual(deniedReply.result,
-                       .object(["shown": .bool(false),
-                                "error": .string("swift-edge-notification-not-authorized:denied"),
-                                "failureClass": .string("permanent")]))
+        XCTAssertEqual(
+            deniedReply.result,
+            .object([
+                "shown": .bool(false),
+                "error": .string("swift-edge-notification-not-authorized:denied"),
+                "failureClass": .string("permanent"),
+            ]))
 
         let grantedCenter = FakeNotificationCenter()
         grantedCenter.status = .notDetermined
         grantedCenter.granted = true
-        let grantedLegs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                          notificationCenter: { grantedCenter }))
+        let grantedLegs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                notificationCenter: { grantedCenter }))
         let grantedReply = deliverNotification(grantedLegs, payload: notificationPayload())
         XCTAssertEqual(grantedCenter.requestAuthorizationCount, 1)
         XCTAssertEqual(grantedCenter.addRequests.count, 1)
@@ -829,13 +937,17 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     /// add 错误：回 {shown:false,error}（含原始描述），绝不上报 shown:true。
     func testNotificationAddErrorRepliesShownFalse() {
         let center = FakeNotificationCenter()
-        center.addError = NSError(domain: "test", code: 1,
-                                  userInfo: [NSLocalizedDescriptionKey: "boom"])
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true },
-                                                   notificationCenter: { center }))
+        center.addError = NSError(
+            domain: "test", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "boom"])
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                notificationCenter: { center }))
         let reply = deliverNotification(legs, payload: notificationPayload())
         guard case .object(let fields)? = reply.result,
-              case .bool(false)? = fields["shown"] else {
+            case .bool(false)? = fields["shown"]
+        else {
             return XCTFail("add 错误必须回 {shown:false}（实际 \(String(describing: reply.result))）")
         }
         XCTAssertTrue((EdgePayload.string(fields["error"]) ?? "").contains("schedule-failed"))
@@ -848,14 +960,16 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
     func testNotificationAddTimeoutRepliesShownFalseOnceAndClearsLateBanner() {
         let center = FakeNotificationCenter()
         center.completeAddImmediately = false
-        let legs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            notificationCenter: { center },
-            notificationAddTimeout: 0.05))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                notificationCenter: { center },
+                notificationAddTimeout: 0.05))
         let counter = ReplyCounter()
         let reply = deliverNotification(legs, payload: notificationPayload(), counter: counter)
         guard case .object(let fields)? = reply.result,
-              case .bool(false)? = fields["shown"] else {
+            case .bool(false)? = fields["shown"]
+        else {
             return XCTFail("超时必须回 {shown:false}（实际 \(String(describing: reply.result))）")
         }
         XCTAssertTrue((EdgePayload.string(fields["error"]) ?? "").contains("timeout"))
@@ -864,22 +978,25 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.1)
         XCTAssertEqual(counter.value, 1, "超时后晚到的完成不得补发第二个回执")
         XCTAssertEqual(legs.notificationRegistry.trackedCount, 0)
-        XCTAssertEqual(center.removedIdentifierBatches,
-                       [[center.addRequests[0].identifier]],
-                       "晚到的成功横幅必须按 identifier 立即清除")
+        XCTAssertEqual(
+            center.removedIdentifierBatches,
+            [[center.addRequests[0].identifier]],
+            "晚到的成功横幅必须按 identifier 立即清除")
     }
 
     /// 超时回执后，未完成的投递仍留在登记表：随后按来源退役仍能取到它并清除。
     func testNotificationTimeoutKeepsRegistryEntryForRetirement() {
         let center = FakeNotificationCenter()
         center.completeAddImmediately = false
-        let legs = SwiftEdgeHostLegs(config: .init(
-            canShowUI: { true },
-            notificationCenter: { center },
-            notificationAddTimeout: 0.05))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: { true },
+                notificationCenter: { center },
+                notificationAddTimeout: 0.05))
         _ = deliverNotification(legs, payload: notificationPayload(sourceId: "local"))
-        XCTAssertEqual(legs.notificationRegistry.trackedCount, 1,
-                       "超时不是投递失败（add 可能仍在途）：登记留给退役端")
+        XCTAssertEqual(
+            legs.notificationRegistry.trackedCount, 1,
+            "超时不是投递失败（add 可能仍在途）：登记留给退役端")
         XCTAssertEqual(legs.notificationRegistry.retire(sourceIds: ["local"]).count, 1)
     }
 }

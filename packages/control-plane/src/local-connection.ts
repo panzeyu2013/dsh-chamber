@@ -12,7 +12,13 @@
  * is always managed; there is no external/claim takeover mode.
  */
 
-import { DSH_WRITER_QUIESCENCE_UNKNOWN_CODE, isWriterQuiescenceUnknown, SpawnLifecycleError, spawnDsh, type SpawnDshOptions } from './spawn-dsh.ts'
+import {
+  DSH_WRITER_QUIESCENCE_UNKNOWN_CODE,
+  isWriterQuiescenceUnknown,
+  SpawnLifecycleError,
+  spawnDsh,
+  type SpawnDshOptions,
+} from './spawn-dsh.ts'
 import type { LocalHostIpc } from './spawn-dsh.ts'
 import { clearAuthCookie } from './browser-auth-cookie.ts'
 import { probeHostIdentity as probeHostIdentityFn } from './dsh-client.ts'
@@ -22,8 +28,13 @@ import type { Logger } from './types.ts'
 
 /** The connection state machine vocabulary (the REST dsh.status contract). */
 export type ConnectionState =
-  | 'stopped' | 'starting' | 'ready' | 'degraded'
-  | 'restarting' | 'restart-exhausted' | 'error'
+  | 'stopped'
+  | 'starting'
+  | 'ready'
+  | 'degraded'
+  | 'restarting'
+  | 'restart-exhausted'
+  | 'error'
 
 /**
  * Whether the managed local dsh is alive and still serving. `degraded` means at
@@ -70,7 +81,12 @@ export interface LocalWriterSuspect {
  *  handshake (both boolean answers and the legacy fallback are healthy); failures throw. */
 export type ProbeIdentityFn = (
   baseUrl: string,
-  options: { signal?: AbortSignal; generationSignal?: AbortSignal; timeoutMs?: number | null; logger: { warn(line: string): void } },
+  options: {
+    signal?: AbortSignal
+    generationSignal?: AbortSignal
+    timeoutMs?: number | null
+    logger: { warn(line: string): void }
+  },
 ) => Promise<boolean>
 
 /** Injectable connection-adapter dependencies. */
@@ -244,10 +260,18 @@ export const MAX_RESTARTS_IN_WINDOW = 5
  * an unproven writer or another terminal loop failure. The quarantine projection may show
  * it while the writer latch is closed; the raw cause stays in the host log.
  */
-const RESTART_TERMINAL_FAILURE = 'local dsh restart failed: the host did not reach ready; restart the app to re-prove writer quiescence'
+const RESTART_TERMINAL_FAILURE =
+  'local dsh restart failed: the host did not reach ready; restart the app to re-prove writer quiescence'
 
 /** Create the local connection adapter (options + injectable deps). */
-export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, logger, options = {}, deps = {} }: {
+export function createLocalConnection({
+  stateDir,
+  dshHome,
+  dshWorkspacePath,
+  logger,
+  options = {},
+  deps = {},
+}: {
   stateDir: string
   dshHome: string
   /**
@@ -352,7 +376,9 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
       }
     }
     try {
-      options.onWriterQuiescenceUnknown?.(writerUnknownError(writerSuspect ?? { pid, since: Date.now(), lastError }, value))
+      options.onWriterQuiescenceUnknown?.(
+        writerUnknownError(writerSuspect ?? { pid, since: Date.now(), lastError }, value),
+      )
     } catch (callbackError) {
       logger.error(`writer-quiescence latch callback failed: ${String(callbackError)}`)
     }
@@ -385,9 +411,12 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
       await current.stop()
     } catch (retireError) {
       const pid = childPid(current) ?? errorPid(retireError)
-      const typed = annotateWriterUnknown(isWriterQuiescenceUnknown(retireError)
-        ? retireError as Error
-        : writerUnknownError({ pid, since: Date.now(), lastError: errorMessage(retireError) }, retireError), pid)
+      const typed = annotateWriterUnknown(
+        isWriterQuiescenceUnknown(retireError)
+          ? (retireError as Error)
+          : writerUnknownError({ pid, since: Date.now(), lastError: errorMessage(retireError) }, retireError),
+        pid,
+      )
       noteWriterQuiescenceUnknown(typed, current)
       logger.error(`local connection: ${context} could not prove the dsh process group is gone: ${errorMessage(typed)}`)
       return typed
@@ -406,9 +435,12 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
       await spawned.stop()
     } catch (retireError) {
       const pid = childPid(spawned) ?? errorPid(retireError)
-      const typed = annotateWriterUnknown(isWriterQuiescenceUnknown(retireError)
-        ? retireError as Error
-        : writerUnknownError({ pid, since: Date.now(), lastError: errorMessage(retireError) }, retireError), pid)
+      const typed = annotateWriterUnknown(
+        isWriterQuiescenceUnknown(retireError)
+          ? (retireError as Error)
+          : writerUnknownError({ pid, since: Date.now(), lastError: errorMessage(retireError) }, retireError),
+        pid,
+      )
       noteWriterQuiescenceUnknown(typed, spawned)
       logger.error(`local connection: ${context} could not prove the dsh process group is gone: ${errorMessage(typed)}`)
       return typed
@@ -422,7 +454,7 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
    */
   function resolvePatchPath(): string | null {
     const value = options.patchPath
-    return typeof value === 'function' ? value() : value ?? null
+    return typeof value === 'function' ? value() : (value ?? null)
   }
 
   function resolveDshWorkspacePath(): string {
@@ -621,7 +653,9 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
     countFailure()
     if (state === 'ready' || state === 'starting') setState('degraded', reason)
     if (consecutiveFailures >= restartFailureThreshold) {
-      void triggerRestart(`health failed ${consecutiveFailures} consecutive times (threshold ${restartFailureThreshold}): ${reason}`)
+      void triggerRestart(
+        `health failed ${consecutiveFailures} consecutive times (threshold ${restartFailureThreshold}): ${reason}`,
+      )
     }
   }
 
@@ -781,7 +815,10 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
             dshPort = null
             // The child is proven gone — the browser-auth cookie must not linger (a later start re-mints).
             if (exhaustedPort !== null) clearAuthCookie(`http://127.0.0.1:${exhaustedPort}`)
-            setState('restart-exhausted', `restarted ${restartTimes.length} times within ${restartWindowMs}ms; automatic restarting stopped, manual start() required`)
+            setState(
+              'restart-exhausted',
+              `restarted ${restartTimes.length} times within ${restartWindowMs}ms; automatic restarting stopped, manual start() required`,
+            )
             return
           }
           restartTimes.push(now)
@@ -863,7 +900,11 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
         // loop failure keeps the historical projection (error state, resolved promise).
         if (isWriterQuiescenceUnknown(loopError)) throw loopError
         startFailure = RESTART_TERMINAL_FAILURE
-        try { setState('error', errorMessage(loopError)) } catch { /* nothing left to write */ }
+        try {
+          setState('error', errorMessage(loopError))
+        } catch {
+          /* nothing left to write */
+        }
       }
     })()
     const tracked = run.finally(() => {
@@ -945,7 +986,11 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
         // A prior restart may have ended on an unproven writer; its coded failure must not
         // escape this start leg as an anonymous rejection — the retire below re-proves it and
         // the start reports the same typed failure.
-        try { await restartPromise } catch (restartError) { noteWriterQuiescenceUnknown(restartError) }
+        try {
+          await restartPromise
+        } catch (restartError) {
+          noteWriterQuiescenceUnknown(restartError)
+        }
       }
       if (stopping || epoch !== startEpoch) {
         throw connectionBusy('local start was invalidated by stop')
@@ -1073,7 +1118,7 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
     },
 
     getHostIpc() {
-      return acceptingNewRequests && isChildAlive(child) ? child?.ipc ?? null : null
+      return acceptingNewRequests && isChildAlive(child) ? (child?.ipc ?? null) : null
     },
 
     /** Whether a new request may be admitted (see the interface docblock). */
@@ -1117,7 +1162,13 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
      */
     stop(): Promise<void> {
       if (stopPromise !== null) return stopPromise
-      if (state === 'stopped' && child === null && startPromise === null && restartPromise === null && writerSuspect === null) {
+      if (
+        state === 'stopped' &&
+        child === null &&
+        startPromise === null &&
+        restartPromise === null &&
+        writerSuspect === null
+      ) {
         return Promise.resolve()
       }
       stopping = true
@@ -1137,7 +1188,9 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
           if (pendingProbe !== null) {
             try {
               await pendingProbe.promise
-            } catch { /* defensive — runHealthCheck swallows */ }
+            } catch {
+              /* defensive — runHealthCheck swallows */
+            }
           }
           // start/restart own cleanup for any process launched before the abort. Await both
           // owners without a timeout: stopLocal is the writer barrier and must not claim quiescence early.
@@ -1145,8 +1198,10 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
             ...(pendingStart === null ? [] : [pendingStart]),
             ...(pendingRestart === null ? [] : [pendingRestart]),
           ])
-          const unknownOwner = ownerResults.find((result): result is PromiseRejectedResult =>
-            result.status === 'rejected' && isWriterQuiescenceUnknown(result.reason))
+          const unknownOwner = ownerResults.find(
+            (result): result is PromiseRejectedResult =>
+              result.status === 'rejected' && isWriterQuiescenceUnknown(result.reason),
+          )
           // Second (and final) reclamation through the single primitive: unconditional group
           // proof — a leader already observed dead (exitCode/signalCode) still leaves a group.
           const retired = await retireCurrentChild('stop')
@@ -1220,15 +1275,21 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
       }
       if (restartPromise !== null) return restartPromise
       if (state === 'restart-exhausted') {
-        return Promise.reject(connectionBusy('restart-exhausted: automatic restarting stopped; recover with start() before restarting'))
+        return Promise.reject(
+          connectionBusy('restart-exhausted: automatic restarting stopped; recover with start() before restarting'),
+        )
       }
       return triggerRestart('user-requested dsh restart')
     },
 
     /** Subscribe to lifecycle transitions (see the interface docblock). */
-    onStateChange(listener: (snapshot: { status: string; port: number | null; error: string | null }) => void): () => void {
+    onStateChange(
+      listener: (snapshot: { status: string; port: number | null; error: string | null }) => void,
+    ): () => void {
       stateListeners.add(listener)
-      return () => { stateListeners.delete(listener) }
+      return () => {
+        stateListeners.delete(listener)
+      }
     },
   }
 }

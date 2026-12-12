@@ -10,11 +10,7 @@
  * 构造期自取；失败诊断（sidecar stderr / desktop 对话框共用）= code + root 路径 + holder
  * pid/flavor + 操作提示，调用方 fail-closed 退出。
  */
-import {
-  StateRootLeaseError,
-  acquireStateRootLease,
-  type StateRootLease,
-} from './control-plane-module.ts'
+import { StateRootLeaseError, acquireStateRootLease, type StateRootLease } from './control-plane-module.ts'
 import { describeError } from './describe-error.ts'
 
 /** desktop / Swift sidecar 两个宿主 flavor（租约记录的诊断字段）。 */
@@ -41,8 +37,9 @@ export function describeStateRootLeaseError(error: unknown): string | null {
 export function describeHostRootLeaseFailure(error: unknown): string {
   const detail = describeStateRootLeaseError(error)
   if (detail === null) return 'host-root 租约获取失败：' + describeError(error)
-  const hint = error instanceof StateRootLeaseError && error.code === 'state_root_locked'
-    ? '；另一写者占用该 userData，停掉它或换路径'
-    : ''
+  const hint =
+    error instanceof StateRootLeaseError && error.code === 'state_root_locked'
+      ? '；另一写者占用该 userData，停掉它或换路径'
+      : ''
   return detail + hint
 }

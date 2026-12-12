@@ -30,7 +30,10 @@ export function afterBackgroundPaint(viewStore: ViewStore | undefined, sourceId:
     })
   }
   let cancelPaint = afterNextPaint(afterPaint)
-  return () => { cancelPaint(); stopWaiting() }
+  return () => {
+    cancelPaint()
+    stopWaiting()
+  }
 }
 
 /** Keep the last displayed Chat body briefly while its main slot fits the DOM budget. */
@@ -42,8 +45,14 @@ export function retainWarmConversation(
 ): (() => void) | undefined {
   const page = container.ownerDocument
   const remaining = hidden.hiddenAt + WARM_CONVERSATION_MS - monotonicNow()
-  if (remaining <= 0 || viewStore.getLastHidden() !== hidden
-    || !isOffscreen(viewStore, hidden.sourceId) || !shouldRunBackgroundPhase(page.visibilityState) || typeof MutationObserver !== 'function') return undefined
+  if (
+    remaining <= 0 ||
+    viewStore.getLastHidden() !== hidden ||
+    !isOffscreen(viewStore, hidden.sourceId) ||
+    !shouldRunBackgroundPhase(page.visibilityState) ||
+    typeof MutationObserver !== 'function'
+  )
+    return undefined
 
   const main = container.querySelector(':scope > [data-slot="root"] [data-slot="main"]')
   if (main === null) return undefined
@@ -71,13 +80,18 @@ export function retainWarmConversation(
     park()
   }
   const observer = new MutationObserver(records => {
-    if (!container.contains(main) || !main.contains(conversation)
-      || conversation.getAttribute('data-conversation-session') !== sessionId
-      || conversation.getAttribute('data-content-phase') !== 'active'
-      || (records.some(record => main.contains(record.target)) && elements.length > MAX_WARM_CONVERSATION_ELEMENTS)) expire()
+    if (
+      !container.contains(main) ||
+      !main.contains(conversation) ||
+      conversation.getAttribute('data-conversation-session') !== sessionId ||
+      conversation.getAttribute('data-content-phase') !== 'active' ||
+      (records.some(record => main.contains(record.target)) && elements.length > MAX_WARM_CONVERSATION_ELEMENTS)
+    )
+      expire()
   })
   observer.observe(container, {
-    childList: true, subtree: true,
+    childList: true,
+    subtree: true,
     attributeFilter: ['data-conversation-session', 'data-content-phase'],
   })
   const unsubscribeView = viewStore.subscribe(() => {
@@ -85,7 +99,9 @@ export function retainWarmConversation(
     // source takes over or the pending return leaves it offscreen again.
     if (expired || viewStore.getLastHidden() !== hidden) expire()
   })
-  const unsubscribeVisibility = subscribeBackgroundPhase(page, visible => { if (!visible) expire() })
+  const unsubscribeVisibility = subscribeBackgroundPhase(page, visible => {
+    if (!visible) expire()
+  })
   const timer = setTimeout(expire, remaining)
   return cancel
 }

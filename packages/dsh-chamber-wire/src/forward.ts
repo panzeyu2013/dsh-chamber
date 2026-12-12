@@ -72,15 +72,7 @@ export const FORWARD_TARGET_HOST = '127.0.0.1'
  *   closed      - terminal; the manager removes the record after this state
  *   error       - terminal failure; the record stays for display until released
  */
-export const FORWARD_STATES = [
-  'requested',
-  'starting',
-  'bound',
-  'reconnecting',
-  'closing',
-  'closed',
-  'error',
-] as const
+export const FORWARD_STATES = ['requested', 'starting', 'bound', 'reconnecting', 'closing', 'closed', 'error'] as const
 
 /** Forward states as a TS union. */
 export type ForwardState = (typeof FORWARD_STATES)[number]
@@ -368,10 +360,10 @@ export interface ForwardLimitsSnapshot {
 /** `forward.list` result: newest-last record order is the manager's contract. */
 export type ForwardListResult =
   | {
-    readonly ok: true
-    readonly records: readonly ForwardRecord[]
-    readonly limits: ForwardLimitsSnapshot
-  }
+      readonly ok: true
+      readonly records: readonly ForwardRecord[]
+      readonly limits: ForwardLimitsSnapshot
+    }
   | { readonly ok: false; readonly error: ForwardError }
 
 /**
@@ -383,17 +375,15 @@ export type ForwardListResult =
  */
 export type ForwardRequestResult =
   | {
-    readonly ok: true
-    readonly record: ForwardRecord
-    /** v2: main-composed iframe URL; present only for an attached+bound record. */
-    readonly frameUrl?: string
-  }
+      readonly ok: true
+      readonly record: ForwardRecord
+      /** v2: main-composed iframe URL; present only for an attached+bound record. */
+      readonly frameUrl?: string
+    }
   | { readonly ok: false; readonly error: ForwardError }
 
 /** `forward.release` result. */
-export type ForwardReleaseResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: ForwardError }
+export type ForwardReleaseResult = { readonly ok: true } | { readonly ok: false; readonly error: ForwardError }
 
 /** `forward.openInBrowser` arguments: main composes the URL, never the renderer. */
 export interface ForwardOpenArgs {
@@ -405,9 +395,7 @@ export interface ForwardOpenArgs {
 }
 
 /** `forward.openInBrowser` result: honest "handed to the OS" vs a typed refusal. */
-export type ForwardOpenResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: ForwardError }
+export type ForwardOpenResult = { readonly ok: true } | { readonly ok: false; readonly error: ForwardError }
 
 /**
  * Reserved change-event shape (v2 push; v1 polls and never emits it).
@@ -464,14 +452,22 @@ export function isForwardFingerprint(value: unknown): value is string {
 
 /** Bounded target port (1..65535). */
 export function isForwardTargetPort(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-    && value >= FORWARD_LIMITS.minTargetPort && value <= FORWARD_LIMITS.maxTargetPort
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= FORWARD_LIMITS.minTargetPort &&
+    value <= FORWARD_LIMITS.maxTargetPort
+  )
 }
 
 /** Bounded local port (>= 1024; 65535 max). */
 export function isForwardLocalPort(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-    && value >= FORWARD_LIMITS.minLocalPort && value <= FORWARD_LIMITS.maxLocalPort
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= FORWARD_LIMITS.minLocalPort &&
+    value <= FORWARD_LIMITS.maxLocalPort
+  )
 }
 
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -480,10 +476,13 @@ function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): 
 }
 
 /** Required keys present and no key outside required ∪ optional (v2 additive fields). */
-function hasOnlyKeys(value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): boolean {
+function hasOnlyKeys(
+  value: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): boolean {
   const allowed = new Set(required.concat(optional))
-  return required.every(key => Object.hasOwn(value, key))
-    && Object.keys(value).every(key => allowed.has(key))
+  return required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => allowed.has(key))
 }
 
 /**
@@ -495,9 +494,14 @@ export const FORWARD_PATH_MAX_CHARS = 4096
 
 /** Bounded same-origin relative path argument (main normalizes the final URL). */
 function isForwardPathArgument(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= FORWARD_PATH_MAX_CHARS
-    && value.startsWith('/') && !value.startsWith('//')
-    && !/[\u0000-\u0020\u007f\\#]/u.test(value)
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= FORWARD_PATH_MAX_CHARS &&
+    value.startsWith('/') &&
+    !value.startsWith('//') &&
+    !/[\u0000-\u0020\u007f\\#]/u.test(value)
+  )
 }
 
 /** Main-composed iframe URL: http(s) absolute, bounded, no credentials/control bytes. */
@@ -520,29 +524,53 @@ function isNullableWatermark(value: unknown): value is number | null {
 export function isForwardError(value: unknown): value is ForwardError {
   if (!isRecord(value)) return false
   if (!hasExactKeys(value, ['code', 'detail'])) return false
-  return isForwardErrorCode(value.code)
-    && (value.detail === null || (typeof value.detail === 'string' && value.detail.length <= 512))
+  return (
+    isForwardErrorCode(value.code) &&
+    (value.detail === null || (typeof value.detail === 'string' && value.detail.length <= 512))
+  )
 }
 
 /** Narrow an untrusted value to a forward target. */
 export function isForwardTarget(value: unknown): value is ForwardTarget {
   if (!isRecord(value)) return false
   if (!hasExactKeys(value, ['host', 'port', 'scheme'])) return false
-  return value.host === FORWARD_TARGET_HOST
-    && isForwardTargetPort(value.port)
-    && isForwardScheme(value.scheme)
+  return value.host === FORWARD_TARGET_HOST && isForwardTargetPort(value.port) && isForwardScheme(value.scheme)
 }
 
 /** Narrow an untrusted value to a complete forward record. */
 export function isForwardRecord(value: unknown): value is ForwardRecord {
   if (!isRecord(value)) return false
-  if (!hasOnlyKeys(value, [
-    'id', 'sourceId', 'namespace', 'aliasHost', 'localPort', 'scheme', 'targetHost',
-    'targetPort', 'state', 'stale', 'error', 'createdAt', 'updatedAt', 'boundAt',
-  ], ['frameError'])) return false
+  if (
+    !hasOnlyKeys(
+      value,
+      [
+        'id',
+        'sourceId',
+        'namespace',
+        'aliasHost',
+        'localPort',
+        'scheme',
+        'targetHost',
+        'targetPort',
+        'state',
+        'stale',
+        'error',
+        'createdAt',
+        'updatedAt',
+        'boundAt',
+      ],
+      ['frameError'],
+    )
+  )
+    return false
   if (!isForwardId(value.id) || !isForwardSourceId(value.sourceId)) return false
-  if (typeof value.namespace !== 'number' || !Number.isSafeInteger(value.namespace)
-    || value.namespace < 0 || value.namespace > 0xffff) return false
+  if (
+    typeof value.namespace !== 'number' ||
+    !Number.isSafeInteger(value.namespace) ||
+    value.namespace < 0 ||
+    value.namespace > 0xffff
+  )
+    return false
   if (!isForwardAliasHost(value.aliasHost)) return false
   if (!isForwardLocalPort(value.localPort)) return false
   if (!isForwardScheme(value.scheme)) return false
@@ -557,7 +585,8 @@ export function isForwardRecord(value: unknown): value is ForwardRecord {
   if (value.updatedAt < value.createdAt) return false
   if (value.boundAt !== null && (value.boundAt < value.createdAt || value.boundAt > value.updatedAt)) return false
   if ((value.state === 'error') !== (value.error !== null)) return false
-  if (value.frameError !== undefined && value.frameError !== null && !isForwardFrameError(value.frameError)) return false
+  if (value.frameError !== undefined && value.frameError !== null && !isForwardFrameError(value.frameError))
+    return false
   return true
 }
 
@@ -575,10 +604,12 @@ export function isForwardRequestArgs(value: unknown): value is ForwardRequestArg
 /** Narrow an untrusted value to `forward.release` arguments. */
 export function isForwardReleaseArgs(value: unknown): value is ForwardReleaseArgs {
   if (!isRecord(value)) return false
-  return isForwardSourceId(value.sourceId)
-    && isForwardFingerprint(value.sourceFingerprint)
-    && isForwardId(value.id)
-    && (value.consumer === undefined || isForwardConsumer(value.consumer))
+  return (
+    isForwardSourceId(value.sourceId) &&
+    isForwardFingerprint(value.sourceFingerprint) &&
+    isForwardId(value.id) &&
+    (value.consumer === undefined || isForwardConsumer(value.consumer))
+  )
 }
 
 /**
@@ -611,20 +642,25 @@ export function isForwardOpenArgs(value: unknown): value is ForwardOpenArgs {
 export function isForwardLimitsSnapshot(value: unknown): value is ForwardLimitsSnapshot {
   if (!isRecord(value)) return false
   if (!hasExactKeys(value, ['perSource', 'global', 'perSourceUsed', 'globalUsed'])) return false
-  return Number.isSafeInteger(value.perSource) && Number.isSafeInteger(value.global)
-    && Number.isSafeInteger(value.perSourceUsed) && Number.isSafeInteger(value.globalUsed)
-    && (value.perSourceUsed as number) >= 0 && (value.globalUsed as number) >= 0
-    && (value.perSourceUsed as number) <= (value.perSource as number)
-    && (value.globalUsed as number) <= (value.global as number)
-    && (value.perSource as number) >= 0 && (value.global as number) >= 0
+  return (
+    Number.isSafeInteger(value.perSource) &&
+    Number.isSafeInteger(value.global) &&
+    Number.isSafeInteger(value.perSourceUsed) &&
+    Number.isSafeInteger(value.globalUsed) &&
+    (value.perSourceUsed as number) >= 0 &&
+    (value.globalUsed as number) >= 0 &&
+    (value.perSourceUsed as number) <= (value.perSource as number) &&
+    (value.globalUsed as number) <= (value.global as number) &&
+    (value.perSource as number) >= 0 &&
+    (value.global as number) >= 0
+  )
 }
 
 /** Narrow an untrusted value to a `forward.list` result. */
 export function isForwardListResult(value: unknown): value is ForwardListResult {
   if (!isRecord(value)) return false
   if (value.ok === true) {
-    return Array.isArray(value.records) && value.records.every(isForwardRecord)
-      && isForwardLimitsSnapshot(value.limits)
+    return Array.isArray(value.records) && value.records.every(isForwardRecord) && isForwardLimitsSnapshot(value.limits)
   }
   if (value.ok === false) return isForwardError(value.error)
   return false
@@ -634,8 +670,7 @@ export function isForwardListResult(value: unknown): value is ForwardListResult 
 export function isForwardRequestResult(value: unknown): value is ForwardRequestResult {
   if (!isRecord(value)) return false
   if (value.ok === true) {
-    return isForwardRecord(value.record)
-      && (value.frameUrl === undefined || isForwardFrameUrl(value.frameUrl))
+    return isForwardRecord(value.record) && (value.frameUrl === undefined || isForwardFrameUrl(value.frameUrl))
   }
   if (value.ok === false) return isForwardError(value.error)
   return false
@@ -653,7 +688,10 @@ export function isForwardOpenResult(value: unknown): value is ForwardOpenResult 
 export function isForwardChangedEvent(value: unknown): value is ForwardChangedEvent {
   if (!isRecord(value)) return false
   if (!hasExactKeys(value, ['sourceId', 'revision', 'records'])) return false
-  return isForwardSourceId(value.sourceId)
-    && isWatermark(value.revision)
-    && Array.isArray(value.records) && value.records.every(isForwardRecord)
+  return (
+    isForwardSourceId(value.sourceId) &&
+    isWatermark(value.revision) &&
+    Array.isArray(value.records) &&
+    value.records.every(isForwardRecord)
+  )
 }

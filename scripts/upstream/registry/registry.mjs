@@ -33,8 +33,38 @@ export const ENTRY_STATUSES = Object.freeze(['aligned', 'open', 'accepted', 'not
 /** 需要 `classify` 块（文件级分类）的类型。 */
 export const CLASSIFIED_TYPES = Object.freeze(['fork', 'seed'])
 
-const TOP_KEYS = ['schema', 'pins', 'authorityEnum', 'chamberNamedForks', 'excludedUpstreamDirs', 'criteriaCodeOnly', 'vendorSourceConsumers', 'patches', 'generatedBlocks', 'entries', 'notes']
-const ENTRY_KEYS = ['id', 'type', 'name', 'ours', 'upstream', 'upstreamFormer', 'versionAnchor', 'classify', 'authority', 'retireWhen', 'criteria', 'deviations', 'relatedGates', 'symbols', 'evidence', 'status', 'rationale']
+const TOP_KEYS = [
+  'schema',
+  'pins',
+  'authorityEnum',
+  'chamberNamedForks',
+  'excludedUpstreamDirs',
+  'criteriaCodeOnly',
+  'vendorSourceConsumers',
+  'patches',
+  'generatedBlocks',
+  'entries',
+  'notes',
+]
+const ENTRY_KEYS = [
+  'id',
+  'type',
+  'name',
+  'ours',
+  'upstream',
+  'upstreamFormer',
+  'versionAnchor',
+  'classify',
+  'authority',
+  'retireWhen',
+  'criteria',
+  'deviations',
+  'relatedGates',
+  'symbols',
+  'evidence',
+  'status',
+  'rationale',
+]
 const CLASSIFY_KEYS = ['patched', 'own', 'ownPrefix', 'ownNotes', 'dropped', 'droppedNotes']
 /** `vendorSourceConsumers[]` 的字段集（C16：登记一条 vendor 源直穿的最小机械事实）。 */
 const VENDOR_CONSUMER_KEYS = ['consumer', 'vendorFile', 'symbols', 'exportKinds', 'reason', 'retiresWhen']
@@ -55,8 +85,8 @@ export const GATE_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._/@-]*$/
 const BLOCK_ID_PATTERN = /^[a-z0-9][a-z0-9.-]*$/
 export const SYMBOL_PATTERN = /^[^#]+#(=literal:.+|[A-Za-z_$][A-Za-z0-9_$.-]*)$/
 
-const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
-const sortedStrings = (list) => [...list].sort()
+const isPlainObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
+const sortedStrings = list => [...list].sort()
 
 /** 读取并解析 registry.json（保留原始文本供 canonical 比对）。 */
 export function readRegistrySource(path = REGISTRY_PATH) {
@@ -70,14 +100,19 @@ export function loadRegistry(path = REGISTRY_PATH) {
 }
 
 function sortMap(map) {
-  return Object.fromEntries(Object.keys(map).sort().map((key) => [key, map[key]]))
+  return Object.fromEntries(
+    Object.keys(map)
+      .sort()
+      .map(key => [key, map[key]]),
+  )
 }
 
 function canonicalizeClassify(classify) {
   const out = {}
   for (const key of CLASSIFY_KEYS) {
     if (classify[key] === undefined) continue
-    if (key === 'patched' || key === 'own' || key === 'ownNotes' || key === 'droppedNotes') out[key] = sortMap(classify[key])
+    if (key === 'patched' || key === 'own' || key === 'ownNotes' || key === 'droppedNotes')
+      out[key] = sortMap(classify[key])
     else out[key] = sortedStrings(classify[key])
   }
   return out
@@ -86,7 +121,7 @@ function canonicalizeClassify(classify) {
 /** canonical 形态：按 (consumer, vendorFile) 排序，符号数组排序（集合语义，作者顺序不算事实）。 */
 function canonicalizeVendorConsumers(consumers) {
   return consumers
-    .map((entry) => ({
+    .map(entry => ({
       consumer: entry.consumer,
       vendorFile: entry.vendorFile,
       symbols: sortedStrings(entry.symbols ?? []),
@@ -94,9 +129,17 @@ function canonicalizeVendorConsumers(consumers) {
       reason: entry.reason,
       retiresWhen: entry.retiresWhen,
     }))
-    .sort((a, b) => (a.consumer === b.consumer
-      ? (a.vendorFile < b.vendorFile ? -1 : a.vendorFile > b.vendorFile ? 1 : 0)
-      : (a.consumer < b.consumer ? -1 : 1)))
+    .sort((a, b) =>
+      a.consumer === b.consumer
+        ? a.vendorFile < b.vendorFile
+          ? -1
+          : a.vendorFile > b.vendorFile
+            ? 1
+            : 0
+        : a.consumer < b.consumer
+          ? -1
+          : 1,
+    )
 }
 
 function canonicalizeEntry(entry) {
@@ -136,7 +179,7 @@ export function renderRegistryText(registry) {
 
 /** fork/seed 条目（verifier 的 FORKS 面）。 */
 export function classifiedEntries(registry) {
-  return registry.entries.filter((entry) => CLASSIFIED_TYPES.includes(entry.type))
+  return registry.entries.filter(entry => CLASSIFIED_TYPES.includes(entry.type))
 }
 
 /**
@@ -144,7 +187,7 @@ export function classifiedEntries(registry) {
  * patched/own/ownPrefix/dropped；ownNotes/droppedNotes 是纯文档字段，不进 verifier。
  */
 export function verifierForks(registry) {
-  return classifiedEntries(registry).map((entry) => {
+  return classifiedEntries(registry).map(entry => {
     const fork = {
       name: entry.name,
       rel: entry.ours,
@@ -174,22 +217,37 @@ export function criteriaPartition(registry) {
  */
 export function validateRegistry(registry) {
   const findings = []
-  const push = (message) => findings.push(message)
+  const push = message => findings.push(message)
   if (!isPlainObject(registry)) return ['registry 不是对象']
 
   for (const key of Object.keys(registry)) if (!TOP_KEYS.includes(key)) push(`未知顶层字段: ${key}`)
   if (registry.schema !== 1) push(`schema 必须是 1（实际 ${JSON.stringify(registry.schema)}）`)
   if (!isPlainObject(registry.pins)) push('pins 缺失或不是对象')
   else {
-    for (const key of Object.keys(registry.pins)) if (!['sourceLine', 'runtimeLine', 'forkAnchors'].includes(key)) push(`pins 未知字段: ${key}`)
-    for (const key of ['sourceLine', 'runtimeLine']) if (typeof registry.pins[key] !== 'string' || registry.pins[key] === '') push(`pins.${key} 必须是非空字符串`)
-    if (!Array.isArray(registry.pins.forkAnchors) || registry.pins.forkAnchors.some((item) => typeof item !== 'string')) push('pins.forkAnchors 必须是字符串数组')
+    for (const key of Object.keys(registry.pins))
+      if (!['sourceLine', 'runtimeLine', 'forkAnchors'].includes(key)) push(`pins 未知字段: ${key}`)
+    for (const key of ['sourceLine', 'runtimeLine'])
+      if (typeof registry.pins[key] !== 'string' || registry.pins[key] === '') push(`pins.${key} 必须是非空字符串`)
+    if (!Array.isArray(registry.pins.forkAnchors) || registry.pins.forkAnchors.some(item => typeof item !== 'string'))
+      push('pins.forkAnchors 必须是字符串数组')
   }
-  for (const key of ['authorityEnum', 'chamberNamedForks', 'excludedUpstreamDirs', 'criteriaCodeOnly', 'generatedBlocks']) {
-    if (!Array.isArray(registry[key])) { push(`${key} 必须是数组`); continue }
-    if (registry[key].some((item) => typeof item !== 'string' || item === '')) push(`${key} 必须是字符串数组`)
+  for (const key of [
+    'authorityEnum',
+    'chamberNamedForks',
+    'excludedUpstreamDirs',
+    'criteriaCodeOnly',
+    'generatedBlocks',
+  ]) {
+    if (!Array.isArray(registry[key])) {
+      push(`${key} 必须是数组`)
+      continue
+    }
+    if (registry[key].some(item => typeof item !== 'string' || item === '')) push(`${key} 必须是字符串数组`)
   }
-  if (Array.isArray(registry.authorityEnum) && !(registry.authorityEnum.includes('upstream') && registry.authorityEnum.includes('chamber'))) {
+  if (
+    Array.isArray(registry.authorityEnum) &&
+    !(registry.authorityEnum.includes('upstream') && registry.authorityEnum.includes('chamber'))
+  ) {
     push('authorityEnum 必须包含 upstream 与 chamber')
   }
   if (Array.isArray(registry.generatedBlocks)) {
@@ -206,7 +264,10 @@ export function validateRegistry(registry) {
       const seenConsumers = new Set()
       for (const [index, item] of registry.vendorSourceConsumers.entries()) {
         const at = `vendorSourceConsumers[${index}]`
-        if (!isPlainObject(item)) { push(`${at} 不是对象`); continue }
+        if (!isPlainObject(item)) {
+          push(`${at} 不是对象`)
+          continue
+        }
         for (const key of Object.keys(item)) if (!VENDOR_CONSUMER_KEYS.includes(key)) push(`${at} 未知字段: ${key}`)
         for (const key of ['consumer', 'vendorFile', 'reason', 'retiresWhen']) {
           if (typeof item[key] !== 'string' || item[key] === '') push(`${at}.${key} 必须是非空字符串`)
@@ -221,16 +282,22 @@ export function validateRegistry(registry) {
           push(`${at}.symbols 必须是非空字符串数组（清空符号 = 直穿的消费面不可证明）`)
         } else {
           for (const symbol of item.symbols) {
-            if (typeof symbol !== 'string' || !VENDOR_SYMBOL_PATTERN.test(symbol)) push(`${at}.symbols 非法符号: ${JSON.stringify(symbol)}`)
+            if (typeof symbol !== 'string' || !VENDOR_SYMBOL_PATTERN.test(symbol))
+              push(`${at}.symbols 非法符号: ${JSON.stringify(symbol)}`)
           }
           if (new Set(item.symbols).size !== item.symbols.length) push(`${at}.symbols 有重复`)
         }
         if (item.exportKinds !== undefined) {
           if (!isPlainObject(item.exportKinds)) push(`${at}.exportKinds 必须是对象`)
-          else for (const [symbol, kind] of Object.entries(item.exportKinds)) {
-            if (!Array.isArray(item.symbols) || !item.symbols.includes(symbol)
-              || !['class', 'const', 'interface', 'type'].includes(kind)) push(`${at}.exportKinds 非法: ${symbol}`)
-          }
+          else
+            for (const [symbol, kind] of Object.entries(item.exportKinds)) {
+              if (
+                !Array.isArray(item.symbols) ||
+                !item.symbols.includes(symbol) ||
+                !['class', 'const', 'interface', 'type'].includes(kind)
+              )
+                push(`${at}.exportKinds 非法: ${symbol}`)
+            }
         }
         if (typeof item.consumer === 'string' && typeof item.vendorFile === 'string') {
           const pair = item.consumer + ' -> ' + item.vendorFile
@@ -251,13 +318,21 @@ export function validateRegistry(registry) {
       const seenSpecs = new Set()
       for (const [index, patch] of registry.patches.entries()) {
         const at = `patches[${index}]`
-        if (!isPlainObject(patch)) { push(`${at} 不是对象`); continue }
+        if (!isPlainObject(patch)) {
+          push(`${at} 不是对象`)
+          continue
+        }
         for (const key of Object.keys(patch)) if (!PATCH_KEYS.includes(key)) push(`${at} 未知字段: ${key}`)
-        if (typeof patch.spec !== 'string' || !PATCH_SPEC_PATTERN.test(patch.spec)) push(`${at}.spec 非法: ${JSON.stringify(patch.spec)}`)
-        if (typeof patch.file !== 'string' || !PATCH_FILE_PATTERN.test(patch.file)) push(`${at}.file 必须是 patches/*.patch: ${JSON.stringify(patch.file)}`)
-        if (typeof patch.runtimeClosure !== 'boolean') push(`${at}.runtimeClosure 必须是布尔（运行期锁是否记录该 patch）`)
-        if (!PATCH_ORIGINS.includes(patch.origin)) push(`${at}.origin 必须是 ${PATCH_ORIGINS.join(' | ')}（字节所有权：镜像上游 vs chamber 增量）`)
-        if (patch.note !== undefined && (typeof patch.note !== 'string' || patch.note === '')) push(`${at}.note 必须是非空字符串`)
+        if (typeof patch.spec !== 'string' || !PATCH_SPEC_PATTERN.test(patch.spec))
+          push(`${at}.spec 非法: ${JSON.stringify(patch.spec)}`)
+        if (typeof patch.file !== 'string' || !PATCH_FILE_PATTERN.test(patch.file))
+          push(`${at}.file 必须是 patches/*.patch: ${JSON.stringify(patch.file)}`)
+        if (typeof patch.runtimeClosure !== 'boolean')
+          push(`${at}.runtimeClosure 必须是布尔（运行期锁是否记录该 patch）`)
+        if (!PATCH_ORIGINS.includes(patch.origin))
+          push(`${at}.origin 必须是 ${PATCH_ORIGINS.join(' | ')}（字节所有权：镜像上游 vs chamber 增量）`)
+        if (patch.note !== undefined && (typeof patch.note !== 'string' || patch.note === ''))
+          push(`${at}.note 必须是非空字符串`)
         if (typeof patch.spec === 'string') {
           if (seenSpecs.has(patch.spec)) push(`${at}.spec 重复: ${patch.spec}`)
           seenSpecs.add(patch.spec)
@@ -273,15 +348,20 @@ export function validateRegistry(registry) {
   const seenNames = new Set()
   for (const [index, entry] of registry.entries.entries()) {
     const at = `entries[${index}]`
-    if (!isPlainObject(entry)) { push(`${at} 不是对象`); continue }
+    if (!isPlainObject(entry)) {
+      push(`${at} 不是对象`)
+      continue
+    }
     for (const key of Object.keys(entry)) if (!ENTRY_KEYS.includes(key)) push(`${at} 未知字段: ${key}`)
-    if (typeof entry.id !== 'string' || !ID_PATTERN.test(entry.id)) push(`${at}.id 非法（要求 <域>.<名>）: ${JSON.stringify(entry.id)}`)
+    if (typeof entry.id !== 'string' || !ID_PATTERN.test(entry.id))
+      push(`${at}.id 非法（要求 <域>.<名>）: ${JSON.stringify(entry.id)}`)
     else if (seen.has(entry.id)) push(`${at}.id 重复: ${entry.id}`)
     else seen.add(entry.id)
     if (!ENTRY_TYPES.includes(entry.type)) push(`${at}.type 非法: ${JSON.stringify(entry.type)}`)
     if (entry.type === 'fork' || entry.type === 'seed') {
       if (typeof entry.name !== 'string' || entry.name === '') push(`${at}.name 缺失（fork/seed 需要人类可读短名）`)
-      else if (seenNames.has(entry.name)) push(`${at}.name 重复: ${entry.name}（生成块 id 以 name 为键，重复会静默顶掉一张表）`)
+      else if (seenNames.has(entry.name))
+        push(`${at}.name 重复: ${entry.name}（生成块 id 以 name 为键，重复会静默顶掉一张表）`)
       else seenNames.add(entry.name)
       if (!isPlainObject(entry.classify)) push(`${at}.classify 缺失（fork/seed 需要文件级分类）`)
       if (Array.isArray(entry.criteria) && entry.criteria.length === 0) {
@@ -292,10 +372,13 @@ export function validateRegistry(registry) {
       // 退役形态（upstream: null + upstreamFormer + status accepted/not-applicable）豁免此不变量：
       // 那时上游目录可能已不存在，强行二选一会让"退役"本身不可能。
       if (entry.upstream !== null) {
-        const isExcluded = Array.isArray(registry.excludedUpstreamDirs) && registry.excludedUpstreamDirs.includes(entry.upstream)
+        const isExcluded =
+          Array.isArray(registry.excludedUpstreamDirs) && registry.excludedUpstreamDirs.includes(entry.upstream)
         const isNamed = Array.isArray(registry.chamberNamedForks) && registry.chamberNamedForks.includes(entry.ours)
         if (isExcluded === isNamed) {
-          push(`${at}: 分类条目必须恰好属于一类——shadow（upstream ∈ excludedUpstreamDirs）或 chamber-named（ours ∈ chamberNamedForks）`)
+          push(
+            `${at}: 分类条目必须恰好属于一类——shadow（upstream ∈ excludedUpstreamDirs）或 chamber-named（ours ∈ chamberNamedForks）`,
+          )
         }
       }
       if (Array.isArray(entry.symbols) && entry.symbols.length === 0) {
@@ -304,60 +387,86 @@ export function validateRegistry(registry) {
     }
     if (entry.type === 'seed' && entry.versionAnchor !== 'chamber') push(`${at}: type=seed 必须 versionAnchor=chamber`)
     if (isPlainObject(entry.classify)) {
-      for (const key of Object.keys(entry.classify)) if (!CLASSIFY_KEYS.includes(key)) push(`${at}.classify 未知字段: ${key}`)
+      for (const key of Object.keys(entry.classify))
+        if (!CLASSIFY_KEYS.includes(key)) push(`${at}.classify 未知字段: ${key}`)
       for (const key of ['patched', 'own']) {
-        if (!isPlainObject(entry.classify[key])) push(`${at}.classify.${key} 必须是对象（fork/seed 必填；缺省会让生成器与 verifier 抛 TypeError 而不是给出可行动结论）`)
+        if (!isPlainObject(entry.classify[key]))
+          push(
+            `${at}.classify.${key} 必须是对象（fork/seed 必填；缺省会让生成器与 verifier 抛 TypeError 而不是给出可行动结论）`,
+          )
       }
       for (const key of ['ownNotes', 'droppedNotes']) {
-        if (entry.classify[key] !== undefined && !isPlainObject(entry.classify[key])) push(`${at}.classify.${key} 必须是对象`)
+        if (entry.classify[key] !== undefined && !isPlainObject(entry.classify[key]))
+          push(`${at}.classify.${key} 必须是对象`)
       }
       for (const key of ['ownPrefix', 'dropped']) {
-        if (entry.classify[key] !== undefined && (!Array.isArray(entry.classify[key]) || entry.classify[key].some((item) => typeof item !== 'string'))) push(`${at}.classify.${key} 必须是字符串数组`)
+        if (
+          entry.classify[key] !== undefined &&
+          (!Array.isArray(entry.classify[key]) || entry.classify[key].some(item => typeof item !== 'string'))
+        )
+          push(`${at}.classify.${key} 必须是字符串数组`)
       }
     }
     if (typeof entry.ours !== 'string' || entry.ours === '') push(`${at}.ours 必须是非空字符串`)
     if (entry.upstream === null) {
-      if (typeof entry.upstreamFormer !== 'string' || entry.upstreamFormer === '') push(`${at}: upstream 为 null 时必须给 upstreamFormer`)
-      if (!['not-applicable', 'accepted'].includes(entry.status)) push(`${at}: upstream 为 null 只允许 status ∈ {not-applicable, accepted}`)
+      if (typeof entry.upstreamFormer !== 'string' || entry.upstreamFormer === '')
+        push(`${at}: upstream 为 null 时必须给 upstreamFormer`)
+      if (!['not-applicable', 'accepted'].includes(entry.status))
+        push(`${at}: upstream 为 null 只允许 status ∈ {not-applicable, accepted}`)
     } else if (typeof entry.upstream !== 'string' || entry.upstream === '') {
       push(`${at}.upstream 必须是字符串或 null`)
     }
-    if (entry.versionAnchor !== undefined && !['upstream', 'chamber'].includes(entry.versionAnchor)) push(`${at}.versionAnchor 非法: ${entry.versionAnchor}`)
-    if (entry.authority !== undefined && !(registry.authorityEnum ?? []).includes(entry.authority)) push(`${at}.authority 不在 authorityEnum: ${entry.authority}`)
+    if (entry.versionAnchor !== undefined && !['upstream', 'chamber'].includes(entry.versionAnchor))
+      push(`${at}.versionAnchor 非法: ${entry.versionAnchor}`)
+    if (entry.authority !== undefined && !(registry.authorityEnum ?? []).includes(entry.authority))
+      push(`${at}.authority 不在 authorityEnum: ${entry.authority}`)
     // I-6：authority=chamber 的条目 = 我方维护的本地实现，必须给退役触发（retireWhen）；
     // 该字段只对 chamber 条目开放——上游权威条目没有「何时退役」的语义。
     if (entry.authority === 'chamber') {
-      if (typeof entry.retireWhen !== 'string' || entry.retireWhen === '') push(`${at}.retireWhen 对 authority=chamber 的条目必填（本地实现的退役触发）`)
+      if (typeof entry.retireWhen !== 'string' || entry.retireWhen === '')
+        push(`${at}.retireWhen 对 authority=chamber 的条目必填（本地实现的退役触发）`)
     } else if (entry.retireWhen !== undefined) {
       push(`${at}.retireWhen 只允许 authority=chamber 的条目（上游权威条目没有退役语义）`)
     }
     if (!Array.isArray(entry.criteria)) push(`${at}.criteria 必须是数组`)
     else for (const id of entry.criteria) if (!CRITERIA_IDS.includes(id)) push(`${at}.criteria 未知判据 id: ${id}`)
     if (!Array.isArray(entry.deviations)) push(`${at}.deviations 必须是数组`)
-    else for (const id of entry.deviations) if (typeof id !== 'string' || !DEVIATION_ID_PATTERN.test(id)) push(`${at}.deviations id 非法: ${JSON.stringify(id)}`)
+    else
+      for (const id of entry.deviations)
+        if (typeof id !== 'string' || !DEVIATION_ID_PATTERN.test(id))
+          push(`${at}.deviations id 非法: ${JSON.stringify(id)}`)
     if (!Array.isArray(entry.relatedGates)) push(`${at}.relatedGates 必须是数组`)
-    else for (const ref of entry.relatedGates) if (typeof ref !== 'string' || !GATE_REF_PATTERN.test(ref)) push(`${at}.relatedGates 门引用非法（要求根 package.json script 名或仓内脚本路径）: ${JSON.stringify(ref)}`)
+    else
+      for (const ref of entry.relatedGates)
+        if (typeof ref !== 'string' || !GATE_REF_PATTERN.test(ref))
+          push(`${at}.relatedGates 门引用非法（要求根 package.json script 名或仓内脚本路径）: ${JSON.stringify(ref)}`)
     if (!Array.isArray(entry.symbols)) push(`${at}.symbols 必须是数组`)
-    else for (const symbol of entry.symbols) if (typeof symbol !== 'string' || !SYMBOL_PATTERN.test(symbol)) push(`${at}.symbols 格式非法（要求 path#symbol 或 path#=literal:…）: ${JSON.stringify(symbol)}`)
+    else
+      for (const symbol of entry.symbols)
+        if (typeof symbol !== 'string' || !SYMBOL_PATTERN.test(symbol))
+          push(`${at}.symbols 格式非法（要求 path#symbol 或 path#=literal:…）: ${JSON.stringify(symbol)}`)
     if (!ENTRY_STATUSES.includes(entry.status)) push(`${at}.status 非法: ${JSON.stringify(entry.status)}`)
-    if (entry.status === 'accepted' && (typeof entry.rationale !== 'string' || entry.rationale === '')) push(`${at}: status=accepted 必须给 rationale（理由随条目走）`)
+    if (entry.status === 'accepted' && (typeof entry.rationale !== 'string' || entry.rationale === ''))
+      push(`${at}: status=accepted 必须给 rationale（理由随条目走）`)
     if (typeof entry.evidence !== 'string' || entry.evidence === '') push(`${at}.evidence 必须是非空字符串`)
   }
 
   const { used, codeOnly } = criteriaPartition(registry)
   for (const id of used) if (!CRITERIA_IDS.includes(id)) push(`criteria 用了未知 id: ${id}`)
-  const both = used.filter((id) => codeOnly.includes(id))
+  const both = used.filter(id => codeOnly.includes(id))
   for (const id of both) push(`判据 ${id} 同时出现在 entries.criteria 与 criteriaCodeOnly`)
   const covered = new Set([...used, ...codeOnly])
-  const missing = CRITERIA_IDS.filter((id) => !covered.has(id))
+  const missing = CRITERIA_IDS.filter(id => !covered.has(id))
   if (missing.length > 0) push(`判据未被任何条目或 criteriaCodeOnly 覆盖: ${missing.join(', ')}`)
-  const stray = codeOnly.filter((id) => !CRITERIA_IDS.includes(id))
+  const stray = codeOnly.filter(id => !CRITERIA_IDS.includes(id))
   for (const id of stray) push(`criteriaCodeOnly 含未知判据: ${id}`)
 
-  const chamberEntries = registry.entries.filter((entry) => entry.versionAnchor === 'chamber').map((entry) => entry.ours)
+  const chamberEntries = registry.entries.filter(entry => entry.versionAnchor === 'chamber').map(entry => entry.ours)
   const named = registry.chamberNamedForks ?? []
-  for (const path of named) if (!chamberEntries.includes(path)) push(`chamberNamedForks 列出的 ${path} 不是 versionAnchor=chamber 的条目`)
-  for (const path of chamberEntries) if (!named.includes(path)) push(`versionAnchor=chamber 的条目 ${path} 未登记进 chamberNamedForks`)
+  for (const path of named)
+    if (!chamberEntries.includes(path)) push(`chamberNamedForks 列出的 ${path} 不是 versionAnchor=chamber 的条目`)
+  for (const path of chamberEntries)
+    if (!named.includes(path)) push(`versionAnchor=chamber 的条目 ${path} 未登记进 chamberNamedForks`)
   for (const entry of registry.entries) {
     // chamber-named fork 面 = 不覆盖上游包名的分类条目；type 描述它是哪一种：
     // fork（上游派生的 chamber 名 fork，如两个 UI fork）或 seed（播种进实例的宿主包，

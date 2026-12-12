@@ -180,7 +180,9 @@ export type BrowserGuestAck = { readonly ok: true } | { readonly ok: false; read
 
 /** The carrier surface the launcher consumes (implemented by the renderer adapter). */
 export interface BrowserBridge {
-  acquire(input: BrowserGuestAcquireInput): Promise<{ readonly ok: true; readonly lease: string } | { readonly ok: false; readonly code: string }>
+  acquire(
+    input: BrowserGuestAcquireInput,
+  ): Promise<{ readonly ok: true; readonly lease: string } | { readonly ok: false; readonly code: string }>
   release(input: BrowserGuestLease): Promise<BrowserGuestAck>
   navigate(input: BrowserGuestLease & { readonly target: BrowserGuestTarget }): Promise<BrowserGuestAck>
   command(input: BrowserGuestLease & { readonly command: BrowserGuestCommand }): Promise<BrowserGuestAck>
@@ -240,8 +242,21 @@ export function parseBrowserGuestState(value: unknown): BrowserGuestState | null
   if (visible !== undefined && typeof visible !== 'boolean') return null
   if (occluded !== undefined && typeof occluded !== 'boolean') return null
   const parsed: BrowserGuestState = {
-    tabId, lease, url: typeof url === 'string' ? url : '', title: typeof title === 'string' ? title : '', canGoBack, canGoForward, loading,
-    ...(isRecord(error) ? { error: { ...(typeof error.code === 'number' ? { code: error.code } : {}), ...(typeof error.description === 'string' ? { description: error.description } : {}) } } : {}),
+    tabId,
+    lease,
+    url: typeof url === 'string' ? url : '',
+    title: typeof title === 'string' ? title : '',
+    canGoBack,
+    canGoForward,
+    loading,
+    ...(isRecord(error)
+      ? {
+          error: {
+            ...(typeof error.code === 'number' ? { code: error.code } : {}),
+            ...(typeof error.description === 'string' ? { description: error.description } : {}),
+          },
+        }
+      : {}),
     ...(typeof visible === 'boolean' ? { visible } : {}),
     ...(typeof occluded === 'boolean' ? { occluded } : {}),
   }
@@ -252,7 +267,8 @@ export function parseBrowserGuestState(value: unknown): BrowserGuestState | null
 export function parseBrowserOpenRequest(value: unknown): BrowserGuestOpenRequest | null {
   if (!isRecord(value)) return null
   if (!isBoundedString(value.tabId, 128) || typeof value.url !== 'string' || value.url.length > 4096) return null
-  if (value.lease !== undefined && (typeof value.lease !== 'string' || value.lease === '' || value.lease.length > 128)) return null
+  if (value.lease !== undefined && (typeof value.lease !== 'string' || value.lease === '' || value.lease.length > 128))
+    return null
   return { tabId: value.tabId, url: value.url, ...(typeof value.lease === 'string' ? { lease: value.lease } : {}) }
 }
 
@@ -260,7 +276,8 @@ export function parseBrowserOpenRequest(value: unknown): BrowserGuestOpenRequest
 export function parseBrowserForwardNeeded(value: unknown): BrowserGuestForwardNeeded | null {
   if (!isRecord(value)) return null
   if (!isBoundedString(value.tabId, 128) || typeof value.url !== 'string' || value.url.length > 4096) return null
-  if (value.lease !== undefined && (typeof value.lease !== 'string' || value.lease === '' || value.lease.length > 128)) return null
+  if (value.lease !== undefined && (typeof value.lease !== 'string' || value.lease === '' || value.lease.length > 128))
+    return null
   return { tabId: value.tabId, url: value.url, ...(typeof value.lease === 'string' ? { lease: value.lease } : {}) }
 }
 
@@ -273,20 +290,34 @@ export function asBrowserBridge(value: unknown): BrowserBridge | null {
   if (!isRecord(value)) return null
   for (const method of REQUIRED_BROWSER_INVOKES) {
     let member: unknown
-    try { member = value[method] } catch { return null }
+    try {
+      member = value[method]
+    } catch {
+      return null
+    }
     if (typeof member !== 'function') return null
   }
   // Optional `keymap`: when present it must be a function (never a broken face).
   try {
     const keymap = value.keymap
     if (keymap !== undefined && typeof keymap !== 'function') return null
-  } catch { return null }
+  } catch {
+    return null
+  }
   let events: unknown
-  try { events = value.events } catch { return null }
+  try {
+    events = value.events
+  } catch {
+    return null
+  }
   if (!isRecord(events)) return null
   for (const name of BROWSER_PUSHES) {
     let member: unknown
-    try { member = events[name] } catch { return null }
+    try {
+      member = events[name]
+    } catch {
+      return null
+    }
     if (typeof member !== 'function') return null
   }
   return value as unknown as BrowserBridge

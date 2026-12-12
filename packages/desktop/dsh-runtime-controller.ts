@@ -24,7 +24,13 @@ import {
   runtimeMeetsCompatibilityFloor,
   formatRuntimeFloorRefusal,
 } from '@dsh-chamber/dsh-runtime'
-import type { ActivationIntentInput, CurrentPointerState, OverrideRecord, OverrideState, RuntimeDiskSummary } from '@dsh-chamber/dsh-runtime'
+import type {
+  ActivationIntentInput,
+  CurrentPointerState,
+  OverrideRecord,
+  OverrideState,
+  RuntimeDiskSummary,
+} from '@dsh-chamber/dsh-runtime'
 import type { InstallOptions, InstallResult, RuntimeInstallProgress } from '@dsh-chamber/dsh-runtime'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { allowedActions, transition, transitionLifecycleProjection, type RuntimePhase } from '@dsh-chamber/dsh-runtime'
@@ -159,9 +165,7 @@ export interface RuntimeLifecycleProjection {
  *  resolves to the bundled default, and a valid applied override that lost its
  *  authoritative current pointer is blocked instead of folded to bundled. Mirrors
  *  shell-core resolveActiveRuntime and the shared core's apply-phase throw semantics. */
-type ActiveVersionResolution =
-  | { kind: 'ok'; version: string | null }
-  | { kind: 'blocked'; reason: string }
+type ActiveVersionResolution = { kind: 'ok'; version: string | null } | { kind: 'blocked'; reason: string }
 
 export interface ControllerDeps {
   fetchMetadata: (packageName: string, origin: string) => Promise<RegistryMetadata>
@@ -312,9 +316,8 @@ export class DshRuntimeController {
     // Selection semantics unchanged: an orphan pointer (no override) is still ignored;
     // only READ MATERIAL changed — corrupt/unknown bytes are a blocked verdict, not a
     // bundled fallback.
-    const pointer = invalidated || override === null
-      ? null
-      : (pointerState.kind === 'valid' ? pointerState.version : null)
+    const pointer =
+      invalidated || override === null ? null : pointerState.kind === 'valid' ? pointerState.version : null
     if (pointer !== null && this.isUsableTree(pointer)) return { kind: 'ok', version: pointer }
     // A valid APPLIED user override with a missing authoritative current pointer fails
     // closed with shell-core's exact predicate (pending/chosenVersion/resolvedVersion
@@ -322,11 +325,12 @@ export class DshRuntimeController {
     // Folding to bundled here would silently boot the builtin tree over a user-migrated
     // DSH_HOME.
     if (override !== null && !invalidated && pointer === null) {
-      const builtinIsAuthoritative = override.pending !== null
-        || override.chosenVersion === null
-        || override.resolvedVersion === null
-        || override.lastOutcome === 'rolled-back'
-        || override.lastOutcome === 'failed'
+      const builtinIsAuthoritative =
+        override.pending !== null ||
+        override.chosenVersion === null ||
+        override.resolvedVersion === null ||
+        override.lastOutcome === 'rolled-back' ||
+        override.lastOutcome === 'failed'
       if (!builtinIsAuthoritative) {
         return {
           kind: 'blocked',
@@ -394,35 +398,33 @@ export class DshRuntimeController {
     const active = resolution.kind === 'ok' ? resolution.version : null
     const override = overrideState.kind === 'valid' ? overrideState.record : null
     const pointer = pointerState.kind === 'valid' ? pointerState.version : null
-    const effectiveUserPointer = resolution.kind === 'ok'
-      && !this.envOverrideActive
-      && override !== null
-      && !shouldInvalidate(override, this.deps.shellVersion)
-      && pointer !== null
-      && this.isUsableTree(pointer)
-    const source: RuntimeState['source'] = this.envOverrideActive
-      ? 'env'
-      : effectiveUserPointer
-        ? 'user'
-        : 'bundled'
+    const effectiveUserPointer =
+      resolution.kind === 'ok' &&
+      !this.envOverrideActive &&
+      override !== null &&
+      !shouldInvalidate(override, this.deps.shellVersion) &&
+      pointer !== null &&
+      this.isUsableTree(pointer)
+    const source: RuntimeState['source'] = this.envOverrideActive ? 'env' : effectiveUserPointer ? 'user' : 'bundled'
     const cachedVersions = this.cachedVersions()
     // Offline cached rollback: no registry metadata → list the local trees.
-    const versions = this.lastMeta === null
-      ? buildCachedVersionList(cachedVersions, active)
-      : buildVersionList(this.lastMeta, {
-          active,
-          cachedVersions,
-          compatibilityBaseline: this.compatibilityBaseline,
-        })
-    const invalidationNotice: RuntimeInvalidationNotice | null = override?.lastInvalidatedAt != null
-      && override.lastInvalidatedReason != null
-      ? {
-          at: override.lastInvalidatedAt,
-          reason: sanitizeErrorText(override.lastInvalidatedReason),
-          fromVersion: override.lastInvalidatedFromVersion ?? null,
-          recovered: override.lastInvalidationRecovered === true,
-        }
-      : null
+    const versions =
+      this.lastMeta === null
+        ? buildCachedVersionList(cachedVersions, active)
+        : buildVersionList(this.lastMeta, {
+            active,
+            cachedVersions,
+            compatibilityBaseline: this.compatibilityBaseline,
+          })
+    const invalidationNotice: RuntimeInvalidationNotice | null =
+      override?.lastInvalidatedAt != null && override.lastInvalidatedReason != null
+        ? {
+            at: override.lastInvalidatedAt,
+            reason: sanitizeErrorText(override.lastInvalidatedReason),
+            fromVersion: override.lastInvalidatedFromVersion ?? null,
+            recovered: override.lastInvalidationRecovered === true,
+          }
+        : null
     return {
       active,
       bundled: this.bundledVersion,
@@ -430,9 +432,7 @@ export class DshRuntimeController {
       latest: this.lastMeta?.latest ?? null,
       versions,
       // effectivePending projects "pending is in effect" (override valid AND not invalidated) — the shared core predicate.
-      pending: !this.envOverrideActive
-        ? effectivePending(override, this.deps.shellVersion)
-        : null,
+      pending: !this.envOverrideActive ? effectivePending(override, this.deps.shellVersion) : null,
       phase: this.phase,
       error: this.error,
       connectionState: this.deps.connectionState?.() ?? 'unknown',
@@ -472,7 +472,9 @@ export class DshRuntimeController {
 
   onChanged(cb: (s: RuntimeState) => void): () => void {
     this.listeners.add(cb)
-    return () => { this.listeners.delete(cb) }
+    return () => {
+      this.listeners.delete(cb)
+    }
   }
 
   async check(): Promise<RuntimeState> {
@@ -492,9 +494,12 @@ export class DshRuntimeController {
       const resolution = this.activeVersion()
       const active = resolution.kind === 'ok' ? resolution.version : null
       // A blocked authority verdict is never "no active version", so it can never manufacture an available update either (getState publishes the blocked state and reason).
-      this.phase = transition(this.phase, { type: 'check-done', available: resolution.kind === 'ok'
-        && this.lastMeta.latest !== null
-        && (active === null || compareRuntimeVersions(this.lastMeta.latest, active) === 1)
+      this.phase = transition(this.phase, {
+        type: 'check-done',
+        available:
+          resolution.kind === 'ok' &&
+          this.lastMeta.latest !== null &&
+          (active === null || compareRuntimeVersions(this.lastMeta.latest, active) === 1),
       })
     } catch (err) {
       this.error = sanitizeErrorText(err instanceof Error ? err.message : String(err))
@@ -637,7 +642,7 @@ export class DshRuntimeController {
           baseDir: this.baseDir,
           resolution,
           pnpmEntry: this.pnpmEntry,
-          onProgress: (progress) => this.publishInstallProgress(progress),
+          onProgress: progress => this.publishInstallProgress(progress),
         })
         resolvedVersion = result.resolvedVersion
       }
@@ -679,8 +684,14 @@ export class DshRuntimeController {
   }
 
   resetBuiltin(): RuntimeState {
-    if (!this.managementSupported || this.envOverrideActive || this.flight.inFlight
-      || this.phase === 'checking' || this.phase === 'installing' || this.phase === 'downloading') {
+    if (
+      !this.managementSupported ||
+      this.envOverrideActive ||
+      this.flight.inFlight ||
+      this.phase === 'checking' ||
+      this.phase === 'installing' ||
+      this.phase === 'downloading'
+    ) {
       return this.getState()
     }
     this.error = '恢复内建必须由主进程运行时事务协调器执行'

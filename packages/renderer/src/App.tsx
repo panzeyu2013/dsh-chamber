@@ -2,17 +2,21 @@
  * 编排来源连接、聚合与各来源的 dsh ctx（design 05）。离屏时保留来源运行时，
  * 普通 Chat 正文由呈现层按需挂卸。
  */
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import {
-  retainSourceIds,
-  LADDER_TABLES,
-  sessionAuthorityEscalationLadder,
-} from '@dsh-chamber/dsh-stream-state'
+import React, {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
+import { retainSourceIds, LADDER_TABLES, sessionAuthorityEscalationLadder } from '@dsh-chamber/dsh-stream-state'
 import { type ConnectionSummary, type HealthResponse } from './api.ts'
 import {
   chamberBridge,
   clearOpenIntents,
-
   configurePageChannelLink,
   emptyIntentPrewarmBudget,
   forgetForkTitleReservations,
@@ -54,7 +58,15 @@ import type { SessionFactsSource } from './session-facts-source.ts'
 import { pruneSourceList, pruneSourceRecord } from './source-registry.ts'
 import { LOCAL_INSTANCE_ID } from './local-instance.ts'
 import { bindDeliveryReadiness } from './delivery-readiness.ts'
-import {classifyRosterGatedSource, deliveryMatchesCurrentSource, enqueueBoundedRosterIntent, SerialIntentRunner, SourceOwnershipRegistry, subscribeRosterBeforeRefresh, type SourceOwnershipToken} from './deep-link-activation.ts'
+import {
+  classifyRosterGatedSource,
+  deliveryMatchesCurrentSource,
+  enqueueBoundedRosterIntent,
+  SerialIntentRunner,
+  SourceOwnershipRegistry,
+  subscribeRosterBeforeRefresh,
+  type SourceOwnershipToken,
+} from './deep-link-activation.ts'
 import { useAppRegistry } from './app-hooks/use-app-registry.ts'
 import { useConnectionRecovery } from './app-hooks/use-connection-recovery.ts'
 import { useRemoteRefresh } from './app-hooks/use-remote-refresh.ts'
@@ -62,7 +74,10 @@ import { useRosterCommit } from './app-hooks/use-roster-commit.ts'
 import { useViewSelection } from './app-hooks/use-view-selection.ts'
 import { useSessionNavigation } from './app-hooks/use-session-navigation.ts'
 import { useDeepLinkDelivery, type PendingDeepLinkDelivery } from './app-hooks/use-deep-link-delivery.ts'
-import { useNotificationOpenReplay, type NotificationOpenDelivery as ReplayNotificationOpenDelivery } from './app-hooks/use-notification-open-replay.ts'
+import {
+  useNotificationOpenReplay,
+  type NotificationOpenDelivery as ReplayNotificationOpenDelivery,
+} from './app-hooks/use-notification-open-replay.ts'
 import { useMountedViewClocks } from './app-hooks/use-mounted-view-clocks.ts'
 import { useRosterAcquisition } from './app-hooks/use-roster-acquisition.ts'
 import { useVisibilityCompensation } from './app-hooks/use-visibility-compensation.ts'
@@ -76,16 +91,26 @@ import { useProjectionPublish } from './app-hooks/use-projection-publish.ts'
 import { useDeliveryAcks } from './app-hooks/use-delivery-acks.ts'
 import { useSourceLifecycle } from './app-hooks/use-source-lifecycle.ts'
 import { useNotificationBoot } from './app-hooks/use-notification-boot.ts'
-import { reconnectInstanceConnection, disposeAllShells, disposeInstanceShell, mayReleaseIdleInstance, type ShellState } from './shell.ts'
+import {
+  reconnectInstanceConnection,
+  disposeAllShells,
+  disposeInstanceShell,
+  mayReleaseIdleInstance,
+  type ShellState,
+} from './shell.ts'
 // 官方 Button atom，按 DEEP SOURCE PATH 导入：package BARREL 还会把 primitives 的
 // markdown / CodeBlock 家族带进 main graph（它在 App mount 前求值），deep path 只把
 // 它们留在 chamber entry。
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
+import { frameText, readDocumentLocale, subscribeDocumentLocale, type FrameKey } from './locales.ts'
 import {
-  frameText, readDocumentLocale, subscribeDocumentLocale,
-  type FrameKey,
-} from './locales.ts'
-import {AGGREGATE_RECONNECT_BACKOFF_MS, HEALTH_ERROR_GRACE_MS, LISTENER_READY_RETRY_LIMIT, LISTENER_READY_RETRY_MS, MAX_PENDING_ROSTER_NOTIFICATION_OPENS, MAX_PREWARMED_REMOTE_VIEWS} from './host/budgets.ts'
+  AGGREGATE_RECONNECT_BACKOFF_MS,
+  HEALTH_ERROR_GRACE_MS,
+  LISTENER_READY_RETRY_LIMIT,
+  LISTENER_READY_RETRY_MS,
+  MAX_PENDING_ROSTER_NOTIFICATION_OPENS,
+  MAX_PREWARMED_REMOTE_VIEWS,
+} from './host/budgets.ts'
 import type { HostFacts } from './host/servers.ts'
 import { createSourceLedger, pruneSourceLedger } from './host/source-ledger.ts'
 import { useDeadline } from './host/use-deadline.ts'
@@ -93,7 +118,7 @@ import { createEchoStore } from './host/echo-store.ts'
 import { createCompletedStore } from './host/completed-store.ts'
 import { createFactsStore } from './host/facts-store.ts'
 import { createMountedSourcesStore } from './host/mounted-sources-store.ts'
-import { createViewStore } from './host/view-store.ts'
+import { createViewStore, shouldPresentConversation } from './host/view-store.ts'
 import { createSessionOpenPacer } from './session-open-pacer.ts'
 import { useManagedRuntime } from './host/use-managed-runtime.ts'
 // Settled-boot gap → render decision: the pure module owns the copy key, the retry verdict
@@ -106,7 +131,8 @@ import { bindMarkdownViewStore } from './settled-markdown.tsx'
 import {
   AggregateRefreshQueue,
   invalidateRemovedAggregateSources,
-  remoteRetiredSourceIds, matchingRetiredSources,
+  remoteRetiredSourceIds,
+  matchingRetiredSources,
   retireSelectedSource,
   withoutRemovedSourceIds,
   withoutRemovedSourceKeys,
@@ -197,20 +223,31 @@ export default function App() {
   // locales.ts, in the locale the DOCUMENT declares (`<html lang>`, written by the booted
   // shell's official locale service); the subscription re-renders the frame chrome on change.
   const locale = useSyncExternalStore(subscribeDocumentLocale, readDocumentLocale)
-  const t = useCallback((key: FrameKey, params?: Readonly<Record<string, string>>) =>
-    frameText(locale, key, params), [locale])
+  const t = useCallback(
+    (key: FrameKey, params?: Readonly<Record<string, string>>) => frameText(locale, key, params),
+    [locale],
+  )
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
   // 健康失败首次出现的时间戳：致命屏要求错误**持续**存在（宽容瞬时抖动/SSE 重连），否则中途失联会被陈旧 health 永远掩盖。
   const [healthErrorAt, setHealthErrorAt] = useState<number | null>(null)
   // 连接行初始 null = "尚未拉到首轮"（404 = 权威"无本地行"）；首启（无行）才触发本地实例自动启动。
   const [connections, setConnections] = useState<ConnectionSummary[] | null>(null)
-  // 注册表投影 + 闸门 + 两个降级位 + 桥面判定：实现在 app-hooks/use-app-registry.ts。
   const {
-    remotesStore, remotes, remoteInstances, rosterGate, roster,
-    registryDegraded, setRegistryDegraded, registryDegradedWarnedRef,
-    rosterIncomplete, setRosterIncomplete, rosterIncompleteWarnedRef,
-    healthUnavailableWarnedRef, bridgeVerdict, setBridgeVerdict,
+    remotesStore,
+    remotes,
+    remoteInstances,
+    rosterGate,
+    roster,
+    registryDegraded,
+    setRegistryDegraded,
+    registryDegradedWarnedRef,
+    rosterIncomplete,
+    setRosterIncomplete,
+    rosterIncompleteWarnedRef,
+    healthUnavailableWarnedRef,
+    bridgeVerdict,
+    setBridgeVerdict,
   } = useAppRegistry()
 
   // At most one renderer activation is useful (view switching is last-intent-wins), so this
@@ -229,12 +266,8 @@ export default function App() {
   const sourceLifecyclesRef = useRef<SourceOwnershipRegistry | null>(null)
   sourceLifecyclesRef.current ??= new SourceOwnershipRegistry([LOCAL_INSTANCE_ID])
 
-  // 投递 ACK（deep link / notification open）与失败上报的稳定回调：实现在
-  // app-hooks/use-delivery-acks.ts（空依赖列表，逐次投递语义不变）。
-  const {
-    acknowledgeDeepLink, acknowledgeNotificationOpen,
-    reportDeepLinkAckFailure, reportNotificationAckFailure,
-  } = useDeliveryAcks()
+  const { acknowledgeDeepLink, acknowledgeNotificationOpen, reportDeepLinkAckFailure, reportNotificationAckFailure } =
+    useDeliveryAcks()
   const remoteStatus = remotes.status
   // 已装配来源在普通切换时保持挂载。实例连接和后台任务独立于壳。
   // ViewStore 持有 active（选择）与 painted（屏上）。揭示、常驻守卫和正文准备
@@ -244,7 +277,9 @@ export default function App() {
   const [waitForSessionOpen] = useState(() => createSessionOpenPacer(viewStore))
   const view = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot, viewStore.getSnapshot)
   const activeView = view.active
-  const auth = useSyncExternalStore(pageRecovery.subscribeAuthentication, () => pageRecovery.authenticationRejection(activeView))
+  const auth = useSyncExternalStore(pageRecovery.subscribeAuthentication, () =>
+    pageRecovery.authenticationRejection(activeView),
+  )
   /**
    * 延迟揭示：**屏上真正可见的那个视图**，与 activeView（选择）分离——点击只改选择，painted 由
    * use-view-reveal（温壳等正文、其余等首帧可用）收敛。相等 = 稳态；不等 = 一次在途揭示（至多一个）。
@@ -261,14 +296,19 @@ export default function App() {
     setPageActiveSource(paintedView)
   }, [paintedView])
   const [mountedViews, setMountedViews] = useState<string[]>([LOCAL_INSTANCE_ID])
-  // 来源生命周期账本 + 派发 + 四个 live view（预热抑制 / 收割 / 隐藏窗）：实现在
-  // app-hooks/use-source-lifecycle.ts；hook 次序与内部声明次序不变。
   const {
-    sourceLedgerStoreRef, dispatchLifecycle, forgetDegradedRetry, autoPrewarmedRef, prewarmSuppressedRef,
-    settingsTargetRef, harvestStateRef, harvestIntentRef, harvestCandidatesRef,
+    sourceLedgerStoreRef,
+    readRegistry,
+    dispatchLifecycle,
+    forgetDegradedRetry,
+    autoPrewarmedRef,
+    prewarmSuppressedRef,
+    settingsTargetRef,
+    harvestStateRef,
+    harvestIntentRef,
+    harvestCandidatesRef,
   } = useSourceLifecycle(sourceLifecyclesRef)
-  // reclaimView 的 ref 镜像：定义在下方（依赖 mountedViews），而 handleShellState / onInstanceSnapshot
-  // 是 [] 依赖的回调——它们只能经此拿到最新闭包（同 reclaimHiddenViewsRef 纪律）。
+  // Stable subscribers must reclaim against the latest set of mounted views.
   const reclaimViewRef = useRef<(id: string, reason: ViewReclaimReason) => boolean>(() => false)
   // chamber：每视图 shell 终态（InstanceView 经 onStateChange 上报）——活动视图 boot 失败时由 App
   // 渲染统一失败覆盖层（失败报告 + 重试 + 服务器切换）。retryTokens 递增驱动 InstanceView 重 boot。
@@ -277,7 +317,7 @@ export default function App() {
   // The once-per-ready-epoch self-heal mark, projected from the SAME container: the scheduler's
   // clear (`[id] = false`) translates to the container's `retryForgotten`, so it has one owner.
   const degradedRetriedRef = useDegradedRetriedView({
-    readRegistry: () => sourceLedgerStoreRef.current,
+    readRegistry,
     dispatchLifecycle,
   })
   const [retryTokens, setRetryTokens] = useState<Record<string, number>>({})
@@ -288,10 +328,18 @@ export default function App() {
   // recovered baseline is re-published. Complete sources need no periodic unary aggregation.
   // mounted 表单一权威：host/mounted-sources-store.ts（渲染值与事件侧同步读同一份）。
   const [mountedSources] = useState(createMountedSourcesStore)
-  const snapshotSources = useSyncExternalStore(mountedSources.subscribe, mountedSources.getSnapshot, mountedSources.getSnapshot)
+  const snapshotSources = useSyncExternalStore(
+    mountedSources.subscribe,
+    mountedSources.getSnapshot,
+    mountedSources.getSnapshot,
+  )
   // 完成点修正臂（唯一 App 侧状态）：官方位走通道行；这里放有壳 current 行 ∪ 无壳（facts-only provenance）逐行边沿的补臂（design 06 §4.2）。
   const [completedStore] = useState(createCompletedStore)
-  const correctionArms = useSyncExternalStore(completedStore.subscribe, completedStore.getSnapshot, completedStore.getSnapshot)
+  const correctionArms = useSyncExternalStore(
+    completedStore.subscribe,
+    completedStore.getSnapshot,
+    completedStore.getSnapshot,
+  )
   // 每来源记账账本：字段表与单一 prune 清单都在 host/source-ledger.ts。
   // 以下别名保持既有接线（app-hooks 收到的是同一批 ref 盒，形状不变）。
   const [sourceLedger] = useState(createSourceLedger)
@@ -318,7 +366,7 @@ export default function App() {
   const mutationRefreshSeqRef = useRef<Record<string, number>>({})
   const aggregateFailuresRef = useRef<Record<string, number>>({})
   const aggregateRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  const aggregateRefreshQueueRef = useRef(new AggregateRefreshQueue())
+  const [aggregateRefreshQueue] = useState(() => new AggregateRefreshQueue())
   const clearAggregateRetry = useCallback((sourceId: string): void => {
     const timer = aggregateRetryTimersRef.current.get(sourceId)
     if (timer === undefined) return
@@ -403,14 +451,11 @@ export default function App() {
     const unsubscribeStall = window.dshChamber?.rendererStall?.onEvidence(observation => {
       publishRendererStallObservation(observation)
     })
-    return () => { unsubscribeStall?.() }
+    return () => {
+      unsubscribeStall?.()
+    }
   }, [])
-  // 通知引导簇（持久存储 / complete 账本 / native outbox）：实现在
-  // app-hooks/use-notification-boot.ts，调用次序与一次性初始化语义不变。
-  const {
-    notificationsBoot, notificationStorageRef, completeLedgerRef, notificationOutboxRef,
-  } = useNotificationBoot()
-
+  const { notificationsBoot, notificationStorageRef, completeLedgerRef, notificationOutboxRef } = useNotificationBoot()
 
   /** 每来源 facts 快照（判定输入：completedAt/updatedAt/lastTurnEnd/pendingKind）。 */
   const sessionFacts = facts.session
@@ -440,12 +485,23 @@ export default function App() {
   const schedulePersistNotificationsRef = useRef<() => void>(() => undefined)
   const persistNotificationsImmediatelyRef = useRef<() => void>(() => undefined)
 
-  // 投影输入（归档筛选）→ 派生 servers → chamberBridge 发布：实现在
-  // app-hooks/use-projection-publish.ts（输入类型取自 deriveServers 本身）。
   const { servers } = useProjectionPublish({
-    health, connections, remoteInstances, remoteStatus, aggregates, hostFacts, runtimeFacts,
-    correctionArms, paintedView, pluginDiagnostics, shellStates, managedRuntime, echoes,
-    openIntents, locale, sessionFacts,
+    health,
+    connections,
+    remoteInstances,
+    remoteStatus,
+    aggregates,
+    hostFacts,
+    runtimeFacts,
+    correctionArms,
+    paintedView,
+    pluginDiagnostics,
+    shellStates,
+    managedRuntime,
+    echoes,
+    openIntents,
+    locale,
+    sessionFacts,
   })
 
   // 就绪门相位镜像（waitForServing 读它；语义见 app-hooks/use-serving-gate-phases.ts）。
@@ -465,7 +521,10 @@ export default function App() {
       const rawId = rawInstanceIdFromSourceId(server.id)
       if (rawId === null) continue
       const raw = remoteStatus[rawId]
-      const reason = bootDeferralReasonForSource(raw?.kind === server.kind ? raw.phase : undefined, server.linkState === 'down')
+      const reason = bootDeferralReasonForSource(
+        raw?.kind === server.kind ? raw.phase : undefined,
+        server.linkState === 'down',
+      )
       if (reason !== null) reasons.set(server.id, reason)
     }
     return reasons
@@ -481,14 +540,18 @@ export default function App() {
   // 降级自愈的唯一判定者，本处只传状态容器与 App 唯一的重挂 sink（retryTokens）。
   useShellRetry({ servers, shellStates, pluginDiagnostics, dispatchLifecycle, setRetryTokens })
 
-
   // 托管 dsh 探针 effect（15s/仅前台/单飞+超时/退役收敛）见
   // host/use-managed-runtime.ts；probeManagedRuntimeRef 由该 hook 返回。
   // 注册表 id 的命令式权威集合：selectView 与 openSession 在 apply 时用它拒绝已回收来源
   // （视图生命周期 = 注册表条目生命周期）。这不是 render mirror：事件侧的 invalidate/success
   // 边沿不得被并发/陈旧渲染覆盖；refreshRemotes 在世代成功时同步替换它，local 恒权威。
   const liveServerIdsRef = useRef<Set<string>>(new Set([LOCAL_INSTANCE_ID]))
-  const liveServerIds = useMemo(() => new Set(servers.map(server => server.id)), [servers])
+  // Roster membership changes only with the installed rows. Stream and sidebar
+  // projection updates must not schedule source cleanup or delivery replay.
+  const liveServerIds = useMemo(
+    () => new Set([LOCAL_INSTANCE_ID, ...remoteInstances.map(sourceIdForInstance)]),
+    [remoteInstances],
+  )
 
   // 切换在途时页面仍显示原视图，选择命令从 viewStore 读取最新状态判断是否取消。
   const pendingViewRef = useRef<string | null>(null)
@@ -498,13 +561,23 @@ export default function App() {
    * A Map LEDGER view: reads project the container, set/delete become events; sweeps snapshot.
    */
   const abandonedViewsRef = useAbandonedViewsView({
-    readRegistry: () => sourceLedgerStoreRef.current,
+    readRegistry,
     dispatchLifecycle,
+  })
+
+  // The aggregate hook owns both setters and is initialized after this sweep.
+  const pruneAggregateNotices = useEffectEvent((live: ReadonlySet<string>) => {
+    setUnverified(prev => pruneSourceList(prev, live) ?? prev)
+    // 用户忽略（dismiss）也随来源退役：否则 same-id 再挂载的新代际会在下一个 liveness tick 前被旧忽略静默压住。
+    setDismissedStalls(prev => pruneSourceList(prev, live) ?? prev)
   })
 
   /** Sweep views and source records when they leave the authoritative roster. */
   useEffect(() => {
-    const live = new Set(servers.map(server => server.id))
+    // A roster reply can land between commit and this passive effect. The next
+    // render owns cleanup, including durable notification and selection state.
+    if (remotesStore.getSnapshot().instances !== remoteInstances || rosterGate.getSnapshot() !== roster) return
+    const live = liveServerIds
     const durableFrozen = registryDegraded === true || rosterIncomplete === true
     // dispose 是副作用，不能放进 setState updater（渲染期可能急切求值，StrictMode 还会双调用）——先从当前 mountedViews 算出被回收的 id 再统一处置。
     const removed = mountedViews.filter(id => !live.has(id))
@@ -536,33 +609,31 @@ export default function App() {
       })
     }
     const currentActive = viewStore.getSnapshot().active
-    if (currentActive !== LOCAL_INSTANCE_ID && !servers.some(candidate => candidate.id === currentActive)) {
+    if (currentActive !== LOCAL_INSTANCE_ID && !live.has(currentActive)) {
       viewStore.select(LOCAL_INSTANCE_ID)
     }
-    // 注册表删除的实例同时清掉数据面残留（聚合/运行时事实/状态投影）：键空间随注册表收敛；全部走 source-registry.ts 内核。
+    // 注册表删除的实例同时清掉数据面残留（聚合/运行时事实）：键空间随注册表收敛；全部走 source-registry.ts 内核。
     setAggregates(prev => pruneSourceRecord(prev, live) ?? prev)
     factsStore.setRuntime(prev => pruneSourceRecord(prev, live) ?? prev)
     // 每来源账本一次收敛（字段表在 host/source-ledger.ts）；mounted 表由 store
     // 自洁，其 dropped ids 承接 snapshotAt 的 lockstep：same-id 重加必须从
     // 「从未推送」开始（首启窗口回退），不得继承被删来源的最后推送时刻。
     for (const id of mountedSources.prune(live)) delete snapshotAtRef.current[id]
-    setUnverified(prev => pruneSourceList(prev, live) ?? prev)
-    // 用户忽略（dismiss）也随来源退役：否则 same-id 再挂载的新代际会在下一个 liveness tick 前被旧忽略静默压住。
-    setDismissedStalls(prev => pruneSourceList(prev, live) ?? prev)
-
+    pruneAggregateNotices(live)
     setPluginDiagnostics(prev => pruneSourceRecord(prev, live) ?? prev)
     // 完成观测状态同款收敛（v5 §3.2）：与 prevRunningRef 对称，重加同名 id 由刷新重建
     // （freshState 播种）。观测状态删除 = 该来源观测代终结：账本里的旧代易失轨
     // （armed/armedFloor/settleFence/goalKnown）与 pending 必须同拍 scoped withdraw——门关窗口
     // （未结算/degraded/rosterIncomplete）下 durable 剪枝不执行，残留旧 pending 会被重建的新代
     // 首个 outcome 以旧 watermark flush。notifiedRuns/outcomes 保持 durable；pending 有内容时落盘。
-    if (!durableFrozen) for (const sourceId of [...completionObservationRef.current.keys()]) {
-      if (live.has(sourceId)) continue
-      completionObservationRef.current.delete(sourceId)
-      if (withdrawObservationState(completeLedgerRef.current, sourceId)) {
-        schedulePersistNotificationsRef.current()
+    if (!durableFrozen)
+      for (const sourceId of [...completionObservationRef.current.keys()]) {
+        if (live.has(sourceId)) continue
+        completionObservationRef.current.delete(sourceId)
+        if (withdrawObservationState(completeLedgerRef.current, sourceId)) {
+          schedulePersistNotificationsRef.current()
+        }
       }
-    }
     // ── durable（旧载荷载入）四类剪枝：权威 roster / 无桥形态门控（F6+F11） ────
     // complete 通知账本的 notifiedRuns/pending/outcomes 在 App 首帧
     // **同步**载入，而权威远端 roster 是异步事实（桥探测 + IPC 往返）：未结算前按 live={local}
@@ -581,193 +652,234 @@ export default function App() {
         factsStore.setSession(prev => pruneSourceRecord(prev, live) ?? prev)
       }
     }
-    remotesStore.setStatus(prev => {
-      // remoteStatus 按原始注册表 id 键控（deriveServers 的 statusKey），与 servers 的 <kind>-<id> 不同——按 kind 前缀还原再比较。
-      const liveRaw = new Set<string>()
-      for (const server of servers) {
-        const rawId = server.kind === 'local' ? 'local' : rawInstanceIdFromSourceId(server.id)
-        if (rawId !== null) liveRaw.add(rawId)
-      }
-      return pruneSourceRecord(prev, liveRaw) ?? prev
-    })
+    // Transport statuses are pruned atomically with the roster in remotesStore.
     // roster 结算 / 无桥判定 / 两档否决位任一翻到放行态的那一拍必须重跑本 effect，
     // durable 四类剪枝才按完整 live / 无桥形态收敛（见上方门控注释）。
-  }, [servers, mountedViews, roster, bridgeVerdict, registryDegraded, rosterIncomplete])
+  }, [
+    remoteInstances,
+    liveServerIds,
+    mountedViews,
+    roster,
+    bridgeVerdict,
+    registryDegraded,
+    rosterIncomplete,
+    autoPrewarmedRef,
+    completeLedgerRef,
+    completedStore,
+    factsStore,
+    harvestIntentRef,
+    harvestStateRef,
+    mountedSources,
+    notificationOutboxRef,
+    prewarmSuppressedRef,
+    remotesStore,
+    rosterGate,
+    snapshotAtRef,
+    sourceLedger,
+    viewStore,
+  ])
 
-  // 连接行 / 健康探针 / 单条隧道状态 / roster 失效：实现在 app-hooks/use-remote-refresh.ts。
   const { refreshConnections, refreshHealth, refreshRemoteStatus, invalidateRemoteRoster } = useRemoteRefresh({
-    setConnections, setHealth, setHealthError, setHealthErrorAt,
-    remotesStore, sourceLifecyclesRef, liveServerIdsRef, rosterGate, remoteRosterRefreshSeqRef,
+    setConnections,
+    setHealth,
+    setHealthError,
+    setHealthErrorAt,
+    remotesStore,
+    sourceLifecyclesRef,
+    liveServerIdsRef,
+    rosterGate,
+    remoteRosterRefreshSeqRef,
   })
 
   /** Synchronously retire every renderer owner of an authoritative lifecycle edge (deletion or
    *  transport-identity edit), event-side on purpose: passive effects may be skipped on a same-id replacement. */
-  const retireSources = useCallback((sourceIds: ReadonlySet<string>): void => {
-    const retired = new Set([...sourceIds].filter(sourceId => sourceId !== LOCAL_INSTANCE_ID))
-    if (retired.size === 0) return
-    if (settingsTargetRef.current !== undefined && retired.has(settingsTargetRef.current)) settingsTargetRef.current = undefined
-    sourceLifecyclesRef.current!.retire(retired, { evict: true })
-    for (const sourceId of retired) releaseInstanceClient(sourceId)
-    const selection = getSessionSelection()
-    if (selection !== undefined && retired.has(selection.sourceId)) cancelSessionNavigation(selection.signal)
-    // A retired source's generation leaves the registry with it, so a same-id re-add starts from a clean epoch.
-    const liveSourceIds = new Set(
-      Object.keys(sourceLedgerStoreRef.current).filter((sourceId) => !retired.has(sourceId)),
-    )
-    sourceLedgerStoreRef.current = retainSourceIds(sourceLedgerStoreRef.current, liveSourceIds)
-    aggregateRequestOwnersRef.current!.retire(retired)
-    for (const sourceId of retired) {
-      delete aggregatePollSeqRef.current[sourceId]
-      delete mutationRefreshSeqRef.current[sourceId]
-      // Last-reconnect recency retires with the source (same-id re-add starts a fresh backoff window).
-      delete lastReconnectAtRef.current[sourceId]
-    }
+  const retireSources = useCallback(
+    (sourceIds: ReadonlySet<string>): void => {
+      const retired = new Set([...sourceIds].filter(sourceId => sourceId !== LOCAL_INSTANCE_ID))
+      if (retired.size === 0) return
+      if (settingsTargetRef.current !== undefined && retired.has(settingsTargetRef.current))
+        settingsTargetRef.current = undefined
+      sourceLifecyclesRef.current!.retire(retired, { evict: true })
+      for (const sourceId of retired) releaseInstanceClient(sourceId)
+      const selection = getSessionSelection()
+      if (selection !== undefined && retired.has(selection.sourceId)) cancelSessionNavigation(selection.signal)
+      // A retired source's generation leaves the registry with it, so a same-id re-add starts from a clean epoch.
+      const liveSourceIds = new Set(
+        Object.keys(sourceLedgerStoreRef.current).filter(sourceId => !retired.has(sourceId)),
+      )
+      sourceLedgerStoreRef.current = retainSourceIds(sourceLedgerStoreRef.current, liveSourceIds)
+      aggregateRequestOwnersRef.current!.retire(retired)
+      for (const sourceId of retired) {
+        delete aggregatePollSeqRef.current[sourceId]
+        delete mutationRefreshSeqRef.current[sourceId]
+        // Last-reconnect recency retires with the source (same-id re-add starts a fresh backoff window).
+        delete lastReconnectAtRef.current[sourceId]
+      }
 
-    // Force the supplied authoritative delta through the aggregate generation transition even when
-    // a newer roster snapshot already contains the same id: the exact two-pull remove/re-add race.
-    const previousLive = new Set(liveServerIdsRef.current)
-    const nextLive = new Set(liveServerIdsRef.current)
-    for (const sourceId of retired) {
-      previousLive.add(sourceId)
-      nextLive.delete(sourceId)
-    }
-    const aggregateInvalidation = invalidateRemovedAggregateSources(
-      previousLive,
-      nextLive,
-      {
+      // Force the supplied authoritative delta through the aggregate generation transition even when
+      // a newer roster snapshot already contains the same id: the exact two-pull remove/re-add race.
+      const previousLive = new Set(liveServerIdsRef.current)
+      const nextLive = new Set(liveServerIdsRef.current)
+      for (const sourceId of retired) {
+        previousLive.add(sourceId)
+        nextLive.delete(sourceId)
+      }
+      const aggregateInvalidation = invalidateRemovedAggregateSources(previousLive, nextLive, {
         failuresBySource: aggregateFailuresRef.current,
         snapshotAtBySource: snapshotAtRef.current,
         readySources: readyAggregateSourcesRef.current,
-      },
-    )
-    aggregateFailuresRef.current = aggregateInvalidation.failuresBySource
-    snapshotAtRef.current = aggregateInvalidation.snapshotAtBySource
-    mountedSources.retire(aggregateInvalidation.removedSourceIds)
-    readyAggregateSourcesRef.current = aggregateInvalidation.readySources
-    // Event-side, immediate ledger prune: passive effects may be SKIPPED on a same-id
-    // replacement, so the retired generation's refresh bookkeeping (sessionListRefresh*)
-    // and authoritative archive set must not leak into the replacement. The field list is
-    // whatever host/source-ledger.ts owns, so a new per-source table cannot drift here.
-    pruneSourceLedger(sourceLedger, liveSourceIds)
-    // Event authority is immediate: delayed view/deep-link callbacks must see the source absent before the replacement resolves.
-    liveServerIdsRef.current = nextLive
+      })
+      aggregateFailuresRef.current = aggregateInvalidation.failuresBySource
+      snapshotAtRef.current = aggregateInvalidation.snapshotAtBySource
+      mountedSources.retire(aggregateInvalidation.removedSourceIds)
+      readyAggregateSourcesRef.current = aggregateInvalidation.readySources
+      // Event-side, immediate ledger prune: passive effects may be SKIPPED on a same-id
+      // replacement, so the retired generation's refresh bookkeeping (sessionListRefresh*)
+      // and authoritative archive set must not leak into the replacement. The field list is
+      // whatever host/source-ledger.ts owns, so a new per-source table cannot drift here.
+      pruneSourceLedger(sourceLedger, liveSourceIds)
+      // Event authority is immediate: delayed view/deep-link callbacks must see the source absent before the replacement resolves.
+      liveServerIdsRef.current = nextLive
 
-    // Record shell.ts's async teardown barrier before any replacement mount. Identity edits reach
-    // this path even though the registry id remains present; label/service/home-only edits do not.
-    for (const sourceId of retired) {
-      clearAggregateRetry(sourceId)
-      forgetForkTitleReservations(sourceId)
-      aggregateRefreshQueueRef.current.delete([sourceId])
-      autoPrewarmedRef.current.delete(sourceId)
-      // 保留策略：注册表删除的源不占用"回收后不自动预热"键（ref 键空间随生命周期收敛）。
-      prewarmSuppressedRef.current.delete(sourceId)
-      // 收割账本/意图随来源生命周期收敛（同 id 重新注册 = 新来源代）。
-      delete harvestStateRef.current[sourceId]
-      harvestIntentRef.current.delete(sourceId)
-      chamberBridge.retireInstanceProducers(sourceId)
-      disposeInstanceShell(sourceId)
-      chamberBridge.clearPluginDiagnostic(sourceId)
-      delete prevRunningRef.current[sourceId]
-      completionObservationRef.current.delete(sourceId)
-      // 退役 = 四表同拍删除；durable 三表（notifiedRuns/pending/outcomes）有内容时必须落盘
-      // （易失轨不入盘）。先查再删，避免给空账本白排一次写。
-      const ledger = completeLedgerRef.current
-      const ledgerHadDurable = ledger.hasDurable(sourceId)
-      ledger.forget(sourceId)
-      if (ledgerHadDurable) persistNotificationsImmediatelyRef.current()
-      // native 投递 journal 中该来源的未完成条目同拍退役（durable；重加 = 新来源代）。
-      notificationOutboxRef.current.forgetSource(sourceId)
-      // facts wiring：事实源实例与完成点/通知数据面键随退役同拍收敛（reclaimView 刻意不碰——拆壳不等于来源消失）。
-      sessionFactsTeardownRef.current.get(sourceId)?.()
-      sessionFactsTeardownRef.current.delete(sourceId)
-      sessionFactsSourcesRef.current.delete(sourceId)
-      // 无壳观察者与身份记录同样随退役收敛（只拆 gateway 事实源会留下孤观察者）。
-      sourceMuxTeardownRef.current.get(sourceId)?.()
-      sourceMuxTeardownRef.current.delete(sourceId)
-      sourceMuxIdentityRef.current.delete(sourceId)
-      delete refreshHintAtRef.current[sourceId]
-      delete factsPullInFlightRef.current[sourceId]
-    }
-    // 上一代 host facts（dshVersion 等）随来源代退役：否则同 id 重加后、新聚合到达前会显示上一代的版本事实。
-    setHostFacts(prev => {
-      let next: typeof prev | null = null
+      // Record shell.ts's async teardown barrier before any replacement mount. Identity edits reach
+      // this path even though the registry id remains present; label/service/home-only edits do not.
       for (const sourceId of retired) {
-        if (prev[sourceId] === undefined) continue
-        next ??= { ...prev }
-        delete next[sourceId]
+        clearAggregateRetry(sourceId)
+        forgetForkTitleReservations(sourceId)
+        aggregateRefreshQueue.delete([sourceId])
+        autoPrewarmedRef.current.delete(sourceId)
+        // 保留策略：注册表删除的源不占用"回收后不自动预热"键（ref 键空间随生命周期收敛）。
+        prewarmSuppressedRef.current.delete(sourceId)
+        // 收割账本/意图随来源生命周期收敛（同 id 重新注册 = 新来源代）。
+        delete harvestStateRef.current[sourceId]
+        harvestIntentRef.current.delete(sourceId)
+        chamberBridge.retireInstanceProducers(sourceId)
+        disposeInstanceShell(sourceId)
+        chamberBridge.clearPluginDiagnostic(sourceId)
+        delete prevRunningRef.current[sourceId]
+        completionObservationRef.current.delete(sourceId)
+        // 退役 = 四表同拍删除；durable 三表（notifiedRuns/pending/outcomes）有内容时必须落盘
+        // （易失轨不入盘）。先查再删，避免给空账本白排一次写。
+        const ledger = completeLedgerRef.current
+        const ledgerHadDurable = ledger.hasDurable(sourceId)
+        ledger.forget(sourceId)
+        if (ledgerHadDurable) persistNotificationsImmediatelyRef.current()
+        // native 投递 journal 中该来源的未完成条目同拍退役（durable；重加 = 新来源代）。
+        notificationOutboxRef.current.forgetSource(sourceId)
+        // facts wiring：事实源实例与完成点/通知数据面键随退役同拍收敛（reclaimView 刻意不碰——拆壳不等于来源消失）。
+        sessionFactsTeardownRef.current.get(sourceId)?.()
+        sessionFactsTeardownRef.current.delete(sourceId)
+        sessionFactsSourcesRef.current.delete(sourceId)
+        // 无壳观察者与身份记录同样随退役收敛（只拆 gateway 事实源会留下孤观察者）。
+        sourceMuxTeardownRef.current.get(sourceId)?.()
+        sourceMuxTeardownRef.current.delete(sourceId)
+        sourceMuxIdentityRef.current.delete(sourceId)
+        delete refreshHintAtRef.current[sourceId]
+        delete factsPullInFlightRef.current[sourceId]
       }
-      return next ?? prev
-    })
-    // 工作区创建回声账本随来源生命周期收敛：同 id 重新注册 = 新来源代，上一代的回声不得残留成幽灵行。
-    updateWorkspaceEcho(forgetPendingWorkspaces(echoStore.getSnapshot().workspace, retired))
-    // 位置意图同纪律：上一代的意图不得在新来源代的列表里搬动行。
-    updatePlacement(forgetPendingPlacements(echoStore.getSnapshot().placement, retired))
-    // 删除意图同纪律：上一代的删除不得在新来源代的列表里摘掉同 id 的行。
-    updateRemoval(forgetPendingRemovals(echoStore.getSnapshot().removal, retired))
-    // 会话创建回声同纪律：上一代记账的会话不得在新来源代的列表里幽灵复现。
-    updateSessionEcho(forgetPendingSessions(echoStore.getSnapshot().session, retired))
-    // 归档墓碑同纪律：新一代来源必须是干净的（旧代的本地归档不得藏住新代的会话）。
-    updateSessionArchive(forgetPendingArchives(echoStore.getSnapshot().archive, retired))
-    // 打开意图同纪律：被删除来源的在途意图必须撤掉，否则新一代会在投影门/揭示门上被上一代的 open 永久压住。
-    clearOpenIntents(retired)
-    const pendingDeepLink = pendingDeepLinkDeliveryRef.current
-    if (
-      pendingDeepLink !== null
-      && pendingDeepLink.sourceId !== null
-      && retired.has(pendingDeepLink.sourceId)
-    ) {
-      pendingDeepLinkDeliveryRef.current = null
-      void acknowledgeDeepLink(pendingDeepLink).catch(error => {
-        reportDeepLinkAckFailure(pendingDeepLink, error)
+      // 上一代 host facts（dshVersion 等）随来源代退役：否则同 id 重加后、新聚合到达前会显示上一代的版本事实。
+      setHostFacts(prev => {
+        let next: typeof prev | null = null
+        for (const sourceId of retired) {
+          if (prev[sourceId] === undefined) continue
+          next ??= { ...prev }
+          delete next[sourceId]
+        }
+        return next ?? prev
       })
-    }
-    const retainedNotificationOpens: NotificationOpenDelivery[] = []
-    for (const open of pendingRosterNotificationOpensRef.current) {
-      if (!retired.has(open.sourceId)) {
-        retainedNotificationOpens.push(open)
-        continue
+      // 工作区创建回声账本随来源生命周期收敛：同 id 重新注册 = 新来源代，上一代的回声不得残留成幽灵行。
+      updateWorkspaceEcho(forgetPendingWorkspaces(echoStore.getSnapshot().workspace, retired))
+      // 位置意图同纪律：上一代的意图不得在新来源代的列表里搬动行。
+      updatePlacement(forgetPendingPlacements(echoStore.getSnapshot().placement, retired))
+      // 删除意图同纪律：上一代的删除不得在新来源代的列表里摘掉同 id 的行。
+      updateRemoval(forgetPendingRemovals(echoStore.getSnapshot().removal, retired))
+      // 会话创建回声同纪律：上一代记账的会话不得在新来源代的列表里幽灵复现。
+      updateSessionEcho(forgetPendingSessions(echoStore.getSnapshot().session, retired))
+      // 归档墓碑同纪律：新一代来源必须是干净的（旧代的本地归档不得藏住新代的会话）。
+      updateSessionArchive(forgetPendingArchives(echoStore.getSnapshot().archive, retired))
+      // 打开意图同纪律：被删除来源的在途意图必须撤掉，否则新一代会在投影门/揭示门上被上一代的 open 永久压住。
+      clearOpenIntents(retired)
+      const pendingDeepLink = pendingDeepLinkDeliveryRef.current
+      if (pendingDeepLink !== null && pendingDeepLink.sourceId !== null && retired.has(pendingDeepLink.sourceId)) {
+        pendingDeepLinkDeliveryRef.current = null
+        void acknowledgeDeepLink(pendingDeepLink).catch(error => {
+          reportDeepLinkAckFailure(pendingDeepLink, error)
+        })
       }
-      void acknowledgeNotificationOpen(open).catch(error => {
-        reportNotificationAckFailure(open, error)
-      })
-    }
-    pendingRosterNotificationOpensRef.current = retainedNotificationOpens
-    pendingViewRef.current = retireSelectedSource(pendingViewRef.current, retired, null)
-    // 屏上视图随注册表退役**同帧**回落 local（揭示门的 unmountable 分支是第二道保险）。
-    // 回落 local 而不是 selected：选择可能是同一来源、也可能尚未 settle，直接画上去会露出 pending 壳。
-    prewarmQueueRef.current = withoutRemovedSourceIds(prewarmQueueRef.current, retired)
-    prewarmEligibleRef.current = new Set(
-      [...prewarmEligibleRef.current].filter(sourceId => !retired.has(sourceId)),
-    )
-    if (prewarmInflightRef.current !== null && retired.has(prewarmInflightRef.current)) {
-      // 在途预热随来源退役作废（还没被任何人用上）。
-      recordPrewarm('cancelled', prewarmInflightRef.current)
-      prewarmInflightRef.current = null
-    }
+      const retainedNotificationOpens: NotificationOpenDelivery[] = []
+      for (const open of pendingRosterNotificationOpensRef.current) {
+        if (!retired.has(open.sourceId)) {
+          retainedNotificationOpens.push(open)
+          continue
+        }
+        void acknowledgeNotificationOpen(open).catch(error => {
+          reportNotificationAckFailure(open, error)
+        })
+      }
+      pendingRosterNotificationOpensRef.current = retainedNotificationOpens
+      pendingViewRef.current = retireSelectedSource(pendingViewRef.current, retired, null)
+      // 屏上视图随注册表退役**同帧**回落 local（揭示门的 unmountable 分支是第二道保险）。
+      // 回落 local 而不是 selected：选择可能是同一来源、也可能尚未 settle，直接画上去会露出 pending 壳。
+      prewarmQueueRef.current = withoutRemovedSourceIds(prewarmQueueRef.current, retired)
+      prewarmEligibleRef.current = new Set([...prewarmEligibleRef.current].filter(sourceId => !retired.has(sourceId)))
+      if (prewarmInflightRef.current !== null && retired.has(prewarmInflightRef.current)) {
+        // 在途预热随来源退役作废（还没被任何人用上）。
+        recordPrewarm('cancelled', prewarmInflightRef.current)
+        prewarmInflightRef.current = null
+      }
 
-    // Queue every React owner deletion before any roster render; a replacement id only returns through a fresh view mount.
-    setMountedViews(prev => withoutRemovedSourceIds(prev, retired))
-    viewStore.retire(retired, LOCAL_INSTANCE_ID)
-    setShellStates(prev => withoutRemovedSourceKeys(prev, retired))
-    setRetryTokens(prev => withoutRemovedSourceKeys(prev, retired))
-    setAggregates(prev => withoutRemovedSourceKeys(prev, retired))
-    mountedSources.retire(retired)
-    factsStore.setRuntime(prev => withoutRemovedSourceKeys(prev, retired))
-    setPluginDiagnostics(prev => withoutRemovedSourceKeys(prev, retired))
-    // 托管 dsh 状态同源收敛：轮询 effect 的 roster 差分是异步的，同 id 重新注册在那一拍前会读到上一代状态。
-    retireManagedRuntime(retired)
-    completedStore.retire(retired)
-    const removedRawIds = new Set([...retired]
-      .map(rawInstanceIdFromSourceId)
-      .filter((rawId): rawId is string => rawId !== null))
-    remotesStore.setStatus(prev => withoutRemovedSourceKeys(prev, removedRawIds))
-  }, [
-    acknowledgeDeepLink,
-    acknowledgeNotificationOpen,
-    clearAggregateRetry,
-    reportDeepLinkAckFailure,
-    reportNotificationAckFailure,
-  ])
+      // Queue every React owner deletion before any roster render; a replacement id only returns through a fresh view mount.
+      setMountedViews(prev => withoutRemovedSourceIds(prev, retired))
+      viewStore.retire(retired, LOCAL_INSTANCE_ID)
+      setShellStates(prev => withoutRemovedSourceKeys(prev, retired))
+      setRetryTokens(prev => withoutRemovedSourceKeys(prev, retired))
+      setAggregates(prev => withoutRemovedSourceKeys(prev, retired))
+      mountedSources.retire(retired)
+      factsStore.setRuntime(prev => withoutRemovedSourceKeys(prev, retired))
+      setPluginDiagnostics(prev => withoutRemovedSourceKeys(prev, retired))
+      // 托管 dsh 状态同源收敛：轮询 effect 的 roster 差分是异步的，同 id 重新注册在那一拍前会读到上一代状态。
+      retireManagedRuntime(retired)
+      completedStore.retire(retired)
+      const removedRawIds = new Set(
+        [...retired].map(rawInstanceIdFromSourceId).filter((rawId): rawId is string => rawId !== null),
+      )
+      remotesStore.setStatus(prev => withoutRemovedSourceKeys(prev, removedRawIds))
+    },
+    [
+      acknowledgeDeepLink,
+      acknowledgeNotificationOpen,
+      clearAggregateRetry,
+      reportDeepLinkAckFailure,
+      reportNotificationAckFailure,
+      aggregateRefreshQueue,
+      autoPrewarmedRef,
+      completeLedgerRef,
+      completedStore,
+      echoStore,
+      factsPullInFlightRef,
+      factsStore,
+      harvestIntentRef,
+      harvestStateRef,
+      lastReconnectAtRef,
+      mountedSources,
+      notificationOutboxRef,
+      prevRunningRef,
+      prewarmSuppressedRef,
+      refreshHintAtRef,
+      remotesStore,
+      retireManagedRuntime,
+      settingsTargetRef,
+      snapshotAtRef,
+      sourceLedger,
+      sourceLedgerStoreRef,
+      updatePlacement,
+      updateRemoval,
+      updateSessionArchive,
+      updateSessionEcho,
+      updateWorkspaceEcho,
+      viewStore,
+    ],
+  )
 
   /**
    * 窄重挂一个来源的壳：传输**机制**（ssh↔http）变化时只换壳——来源身份未终结，绝不走
@@ -777,45 +889,87 @@ export default function App() {
    * 并换 div key，新壳按已安装权威行的 transport 冷 boot。浏览器 guest 随旧 ctx teardown
    * 释放（NativeGuestImpl.dispose → releaseLease），不依赖任何退役边。
    */
-  const remountSourceShell = useCallback((sourceId: string): void => {
-    if (sourceId === LOCAL_INSTANCE_ID) return
-    if (!liveServerIdsRef.current.has(sourceId)) return
-    disposeInstanceShell(sourceId)
-    // 与 reclaimView 同款收敛：新挂载必须能在同一 ready 世代里继续自愈（诊断同源清除）。
-    forgetDegradedRetry(sourceId)
-    chamberBridge.clearPluginDiagnostic(sourceId)
-    setRetryTokens(prev => ({ ...prev, [sourceId]: (prev[sourceId] ?? 0) + 1 }))
-  }, [forgetDegradedRetry])
+  const remountSourceShell = useCallback(
+    (sourceId: string): void => {
+      if (sourceId === LOCAL_INSTANCE_ID) return
+      if (!liveServerIdsRef.current.has(sourceId)) return
+      disposeInstanceShell(sourceId)
+      // 与 reclaimView 同款收敛：新挂载必须能在同一 ready 世代里继续自愈（诊断同源清除）。
+      forgetDegradedRetry(sourceId)
+      chamberBridge.clearPluginDiagnostic(sourceId)
+      setRetryTokens(prev => ({ ...prev, [sourceId]: (prev[sourceId] ?? 0) + 1 }))
+    },
+    [forgetDegradedRetry],
+  )
 
   /** 远端 roster 刷新（health → instances_get 逻辑快照对 + 提交规划/执行）：实现在
    * app-hooks/use-roster-commit.ts；这里只注入 App 拥有的状态容器与同步退役/重挂实体。 */
   const refreshRemotes = useRosterCommit({
-    remotesStore, rosterGate, remoteRosterRefreshSeqRef, liveServerIdsRef,
-    sourceLifecyclesRef, sourceLedgerStoreRef, refreshRemoteStatus, retireSources,
+    remotesStore,
+    rosterGate,
+    remoteRosterRefreshSeqRef,
+    liveServerIdsRef,
+    sourceLifecyclesRef,
+    sourceLedgerStoreRef,
+    refreshRemoteStatus,
+    retireSources,
     remountShell: remountSourceShell,
-    setRegistryDegraded, registryDegradedWarnedRef, setRosterIncomplete,
-    rosterIncompleteWarnedRef, healthUnavailableWarnedRef,
+    setRegistryDegraded,
+    registryDegradedWarnedRef,
+    setRosterIncomplete,
+    rosterIncompleteWarnedRef,
+    healthUnavailableWarnedRef,
   })
 
   /**
    * 聚合刷新簇（unary 快照拉取 / 有界刷新波 / 边沿轮询 / 陈旧 watchdog + 会话权威升级
    * ladder）是命名 hook（use-aggregate-refresh.ts）；App 只注入状态容器与常量，取回调用面接线。
    */
-  const aggregatePollRunningRef = useRef(false)
   const {
-    refreshAggregate, refreshAggregateRef, pollAggregatesRef, runStalenessWatchdogRef, stalledSources, dismissedStalls, setDismissedStalls, unverifiedSources, setUnverified, unverifiedSourcesRef, watchdogAggregatesRef, withdrawSourceRef,
+    refreshAggregate,
+    refreshAggregateRef,
+    pollAggregatesRef,
+    runStalenessWatchdogRef,
+    stalledSources,
+    dismissedStalls,
+    setDismissedStalls,
+    unverifiedSources,
+    setUnverified,
+    unverifiedSourcesRef,
+    watchdogAggregatesRef,
+    withdrawSourceRef,
   } = useAggregateRefresh({
-    aggregates, health, remoteInstances, remoteStatus, snapshotSources,
+    aggregates,
+    health,
+    remoteInstances,
+    remoteStatus,
+    snapshotSources,
     escalationLadder: SESSION_AUTHORITY_ESCALATION_LADDER,
     reconnectBackoffMs: AGGREGATE_RECONNECT_BACKOFF_MS,
-    setAggregates, setHostFacts, factsStore,
-    clearAggregateRetry, refreshHealth, sweepSessionArchive, sweepSessionEcho,
-    sweepWorkspaceEcho, updateSessionArchive, updateSessionEcho,
-    aggregateFailuresRef, aggregatePollRunningRef, aggregatePollSeqRef,
-    aggregateRefreshQueueRef, aggregateRequestOwnersRef, aggregateRetryTimersRef,
-    authoritativeArchiveSetRef, factsAtRef, factsPullInFlightRef,
-    lastReconnectAtRef, mutationRefreshSeqRef, readyAggregateSourcesRef,
-    echoStore, snapshotAtRef, mountedSources,
+    setAggregates,
+    setHostFacts,
+    factsStore,
+    clearAggregateRetry,
+    refreshHealth,
+    sweepSessionArchive,
+    sweepSessionEcho,
+    sweepWorkspaceEcho,
+    updateSessionArchive,
+    updateSessionEcho,
+    aggregateFailuresRef,
+    aggregatePollSeqRef,
+    aggregateRefreshQueue,
+    aggregateRequestOwnersRef,
+    aggregateRetryTimersRef,
+    authoritativeArchiveSetRef,
+    factsAtRef,
+    factsPullInFlightRef,
+    lastReconnectAtRef,
+    mutationRefreshSeqRef,
+    readyAggregateSourcesRef,
+    echoStore,
+    snapshotAtRef,
+    mountedSources,
     sourceLifecyclesRef,
   })
   // 前台恢复补偿：hidden → visible 立即推进一轮聚合 watchdog（隐藏期暂停的 30s 兜底/stale 拉取
@@ -827,11 +981,6 @@ export default function App() {
     refreshConnectionsRef.current = refreshConnections
     refreshRemotesRef.current = refreshRemotes
   })
-
-  useEffect(() => () => {
-    for (const timer of aggregateRetryTimersRef.current.values()) clearTimeout(timer)
-    aggregateRetryTimersRef.current.clear()
-  }, [])
 
   // perf 埋点（User Timing；标记注册表见 perf-marks.ts）：页面壳挂载与本地实例 ready 首达；
   // settle/boot-failed 由 shell.ts 统一打点，本组件不重复。
@@ -848,10 +997,16 @@ export default function App() {
     perfMark(PERF_MARKS.appLocalReady)
   }, [health])
 
-  // 宿主健康流 + 连接行/注册表低频轮询：实现在 app-hooks/use-host-health-stream.ts。
   useHostHealthStream({
-    refreshHealth, refreshConnections, refreshRemotes, pollAggregatesRef,
-    setHealth, setHealthError, setHealthErrorAt, rosterGate, disposeAllShells,
+    refreshHealth,
+    refreshConnections,
+    refreshRemotes,
+    pollAggregatesRef,
+    setHealth,
+    setHealthError,
+    setHealthErrorAt,
+    rosterGate,
+    disposeAllShells,
   })
 
   /**
@@ -863,20 +1018,28 @@ export default function App() {
   const [sshBridgeReady, setSshBridgeReady] = useState(false)
   useConnectionRecovery(viewStore, remotesStore, factsStore, sshBridgeReady, refreshRemoteStatus, refreshRemotes)
   useSshBridgeProbe({
-    ready: sshBridgeReady, setReady: setSshBridgeReady, setVerdict: setBridgeVerdict,
+    ready: sshBridgeReady,
+    setReady: setSshBridgeReady,
+    setVerdict: setBridgeVerdict,
   })
 
-  // 首次权威 roster 获取的有界重试：实现在 app-hooks/use-roster-acquisition.ts（依赖显式入参）。
   useRosterAcquisition({ sshBridgeReady, rosterGate, refreshRemotes, roster })
 
+  // The desktop subscription outlives individual shell boots and session selections.
+  const deliverLiveOpen = useEffectEvent((open: NotificationOpenDelivery) => {
+    void enqueueNotificationOpen(open, 'live')
+  })
   useEffect(() => {
     if (!sshBridgeReady) return
     const ssh = window.dshChamber?.desktopSsh
     if (ssh === undefined) return
-    const unsubscribe = ssh.onStatusChanged((payload) => {
+    const unsubscribe = ssh.onStatusChanged(payload => {
       remotesStore.receiveStatus({
-        id: payload.id, projection: payload.status,
-        live: liveServerIdsRef.current, ownerHeld: true,
+        id: payload.id,
+        projection: payload.status,
+        push: true,
+        live: liveServerIdsRef.current,
+        ownerHeld: true,
       })
     })
     // Invalidate synchronously. The gate's acquisition effect owns the first
@@ -884,12 +1047,20 @@ export default function App() {
     // Listener-before-snapshot closes the bridge-hydration lost-update window: a registry mutation
     // cannot land between a successful initial instances_get and the onInstancesChanged subscription.
     const unsubscribeInstances = subscribeRosterBeforeRefresh(
-      listener => ssh.onInstancesChanged(({ retiredIds, retiredSources }) => {
-        // The trusted desktop delta is the only observation that survives two overlapping pulls both
-        // seeing the final same-id re-add; retirement must precede invalidating/refreshing the roster.
-        retireSources(retiredSources === undefined ? remoteRetiredSourceIds(retiredIds) : matchingRetiredSources(retiredSources, sourceId => sourceLifecyclesRef.current!.capture(sourceId)?.fingerprint))
-        listener()
-      }),
+      listener =>
+        ssh.onInstancesChanged(({ retiredIds, retiredSources }) => {
+          // The trusted desktop delta is the only observation that survives two overlapping pulls both
+          // seeing the final same-id re-add; retirement must precede invalidating/refreshing the roster.
+          retireSources(
+            retiredSources === undefined
+              ? remoteRetiredSourceIds(retiredIds)
+              : matchingRetiredSources(
+                  retiredSources,
+                  sourceId => sourceLifecyclesRef.current!.capture(sourceId)?.fingerprint,
+                ),
+          )
+          listener()
+        }),
       invalidateRemoteRoster,
     )
     rosterGate.setListenerReady(true)
@@ -899,18 +1070,14 @@ export default function App() {
       window.dispatchEvent(new Event('dsh-chamber:system-resume'))
     })
     const notifications = window.dshChamber?.notifications
-    const unsubscribeNotifications = notifications?.onOpen((open) => {
+    const unsubscribeNotifications = notifications?.onOpen(open => {
       const { sourceId } = open
-      const classification = classifyRosterGatedSource(
-        sourceId,
-        rosterGate.isSettled(),
-        liveServerIdsRef.current,
-      )
+      const classification = classifyRosterGatedSource(sourceId, rosterGate.isSettled(), liveServerIdsRef.current)
       // A successful roster pull updates the imperative authority ref before React commits the replay
       // effect; keep a later remote click behind already-held payloads during that window (local stays immediate).
       if (
-        classification === 'hold'
-        || (sourceId !== LOCAL_INSTANCE_ID && pendingRosterNotificationOpensRef.current.length > 0)
+        classification === 'hold' ||
+        (sourceId !== LOCAL_INSTANCE_ID && pendingRosterNotificationOpensRef.current.length > 0)
       ) {
         const queued = enqueueBoundedRosterIntent(
           pendingRosterNotificationOpensRef.current,
@@ -919,7 +1086,9 @@ export default function App() {
         )
         pendingRosterNotificationOpensRef.current = queued.pending
         if (queued.dropped !== null) {
-          console.warn(`[notifications] roster pending queue full; dropped oldest open (${queued.dropped.sourceId}/${queued.dropped.sessionId})`)
+          console.warn(
+            `[notifications] roster pending queue full; dropped oldest open (${queued.dropped.sourceId}/${queued.dropped.sessionId})`,
+          )
           void acknowledgeNotificationOpen(queued.dropped).catch(error => {
             reportNotificationAckFailure(queued.dropped!, error)
           })
@@ -933,11 +1102,12 @@ export default function App() {
         })
         return
       }
-      void enqueueNotificationOpen(open, 'live')
+      deliverLiveOpen(open)
     })
-    const stopNotificationReady = unsubscribeNotifications && notifications?.ready
-      ? bindDeliveryReadiness(window, 'notifications', () => notifications.ready())
-      : undefined
+    const stopNotificationReady =
+      unsubscribeNotifications && notifications?.ready
+        ? bindDeliveryReadiness(window, 'notifications', () => notifications.ready())
+        : undefined
     window.addEventListener('dsh-chamber:sidecar-ready', invalidateRemoteRoster)
     return () => {
       window.removeEventListener('dsh-chamber:sidecar-ready', invalidateRemoteRoster)
@@ -948,15 +1118,14 @@ export default function App() {
       unsubscribeResume?.()
       unsubscribeNotifications?.()
     }
-    // openSession 的依赖（viewStore/stepCompletionArmFor/shellStates）声明在其后，不能列入此处
-    // 立即求值的 deps（TDZ）；本 effect 单次订阅捕获的是订阅时那次渲染的闭包——shellStates
-    // 会在壳 settle 后换新，因此通知打开的 hotOpen 恒 false（永远走完整 intent，fail-safe）。
-    // 若要让通知路径也命中热开，应在 effect 内读每次渲染刷新的 ref，而不是把会变的回调塞进单次订阅。
   }, [
     sshBridgeReady,
     acknowledgeNotificationOpen,
     invalidateRemoteRoster,
     reportNotificationAckFailure,
+    remotesStore,
+    retireSources,
+    rosterGate,
   ])
 
   // Page-channel source-link selector: a subscription must not burn its 3/5/10/20/30s
@@ -968,8 +1137,11 @@ export default function App() {
   const localNotifiedEpochRef = useRef(-1)
   const localReadyRef = useRef(false)
   const healthRef = useRef(health)
-  useEffect(() => { healthRef.current = health }, [health])
   useEffect(() => {
+    healthRef.current = health
+  }, [health])
+  useEffect(() => {
+    const listeners = pageChannelLinkListenersRef.current
     const link = {
       focus: viewStore,
       ready(sourceId: string): boolean {
@@ -992,19 +1164,29 @@ export default function App() {
         return linkEpochOf(remotesStore.getSnapshot().status[rawId])
       },
       subscribe(listener: (sourceId: string) => void): () => void {
-        pageChannelLinkListenersRef.current.add(listener)
-        return () => { pageChannelLinkListenersRef.current.delete(listener) }
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
       },
     }
     configurePageChannelLink(link)
-    return () => { configurePageChannelLink(null) }
-  }, [])
+    return () => {
+      configurePageChannelLink(null)
+    }
+  }, [remotesStore, viewStore])
   // Reference-diff the status map: one instance's health push must reconcile only
   // that source, not every subscription of every source (O(N×S) per push).
   const notifiedStatusRef = useRef<Record<string, unknown>>({})
   usePageChannelLinkNotify({
-    notifiedStatusRef, remotesStore, pageChannelLinkListenersRef, remoteStatus, health,
-    localReadyRef, localLinkEpochRef, localNotifiedEpochRef,
+    notifiedStatusRef,
+    remotesStore,
+    pageChannelLinkListenersRef,
+    remoteStatus,
+    health,
+    localReadyRef,
+    localLinkEpochRef,
+    localNotifiedEpochRef,
   })
 
   // 首触连接引导只保本地幂等启动（可服务 = ready|degraded，失败不置位、下个轮询重试）；
@@ -1017,19 +1199,33 @@ export default function App() {
    * 从不触发隧道 connect——error/degraded 的来源需要点击立刻再试，不等慢速重探周期。idle（手动断开）
    * 绝不触碰；requiresUserAction 终态同样放行。connect 对 connecting/ready 幂等，重复点击无副作用。
    */
-  const {
-    retryView, selectView, switchSourceFromVeil, connectSourceFromVeil,
-  } = useViewSelection({
-    remotesStore, viewStore, liveServerIdsRef, abandonedViewsRef, autoPrewarmedRef,
-    prewarmSuppressedRef, harvestStateRef, harvestIntentRef, pendingViewRef, setMountedViews, setRetryTokens,
-    recordPrewarm, harvestSatisfied,
+  const { retryView, selectView, switchSourceFromVeil, connectSourceFromVeil } = useViewSelection({
+    remotesStore,
+    viewStore,
+    liveServerIdsRef,
+    abandonedViewsRef,
+    autoPrewarmedRef,
+    prewarmSuppressedRef,
+    harvestStateRef,
+    harvestIntentRef,
+    pendingViewRef,
+    setMountedViews,
+    setRetryTokens,
+    recordPrewarm,
+    harvestSatisfied,
   })
 
-
-  // 冷启动 deep-link 的一次性重放：实现在 app-hooks/use-deep-link-delivery.ts（依赖显式入参）。
   useDeepLinkDelivery({
-    rosterGate, pendingDeepLinkDeliveryRef, remotesStore, liveServerIdsRef, sourceLifecyclesRef,
-    selectView, acknowledgeDeepLink, reportDeepLinkAckFailure, roster, liveServerIds,
+    rosterGate,
+    pendingDeepLinkDeliveryRef,
+    remotesStore,
+    liveServerIdsRef,
+    sourceLifecyclesRef,
+    selectView,
+    acknowledgeDeepLink,
+    reportDeepLinkAckFailure,
+    roster,
+    liveServerIds,
   })
 
   /** 服务器显示名（骨架屏文案；缺失回落 instanceId）。 */
@@ -1051,13 +1247,32 @@ export default function App() {
 
   /** 通知簇（完成观测 / 完成账本 / native 投递 / 预读点消解）是命名 hook；App 只注入状态容器与回调。 */
   const {
-    schedulePersistNotifications, stepCompletionArmFor, emitSessionNotification,
-    persistCompletionLedger, guardStep, withdrawSource, applySessionFacts, notificationImmediateSave,
+    schedulePersistNotifications,
+    stepCompletionArmFor,
+    emitSessionNotification,
+    persistCompletionLedger,
+    guardStep,
+    withdrawSource,
+    applySessionFacts,
+    notificationImmediateSave,
   } = useNotifications({
-    aggregates, serverLabels, viewStore, liveServerIdsRef, factsStore, sourceLifecyclesRef,
-    openIntents, prevRunningRef, completedStore, completeLedgerRef, notificationOutboxRef,
-    completionObservationRef, notificationStorageRef, notificationSaveTimerRef,
-    flushNotificationsRef, bootToken: notificationsBoot.boot.token, bootVerdict: notificationsBoot.boot.verdict,
+    aggregates,
+    serverLabels,
+    viewStore,
+    liveServerIdsRef,
+    factsStore,
+    sourceLifecyclesRef,
+    openIntents,
+    prevRunningRef,
+    completedStore,
+    completeLedgerRef,
+    notificationOutboxRef,
+    completionObservationRef,
+    notificationStorageRef,
+    notificationSaveTimerRef,
+    flushNotificationsRef,
+    bootToken: notificationsBoot.boot.token,
+    bootVerdict: notificationsBoot.boot.verdict,
   })
 
   // 聚合簇的撤回入口回填（该 hook 先于 useNotifications 调用，只能走 ref）：notReady 分支
@@ -1066,10 +1281,21 @@ export default function App() {
 
   const reconcileFactsRef = useRef<() => void>(() => {})
   useSessionFactsLifecycle({
-    servers, applySessionFacts, notificationImmediateSave, reconcileFactsRef,
-    unverifiedSourcesRef, factsPullInFlightRef, refreshHintAtRef, refreshAggregateRef,
-    mountedSources, factsStore, sessionFactsSourcesRef, sessionFactsTeardownRef,
-    sourceMuxTeardownRef, sourceMuxIdentityRef, withdrawSource,
+    servers,
+    applySessionFacts,
+    notificationImmediateSave,
+    reconcileFactsRef,
+    unverifiedSourcesRef,
+    factsPullInFlightRef,
+    refreshHintAtRef,
+    refreshAggregateRef,
+    mountedSources,
+    factsStore,
+    sessionFactsSourcesRef,
+    sessionFactsTeardownRef,
+    sourceMuxTeardownRef,
+    sourceMuxIdentityRef,
+    withdrawSource,
   })
 
   // 落盘节流的 ref 镜像：来源剪枝/退役的早期 effect 在 hook 返回之前声明，靠它拿到稳定实现。
@@ -1093,55 +1319,114 @@ export default function App() {
   // settle 微任务先于 effect 到达时，预热读取最新资格以跳过已撤回或已采用的来源。
   const prewarmEligibleRef = useRef<Set<string>>(new Set())
   const {
-    prewarmEligible, drainPrewarm, reclaimView,
-    handleInstanceSettled, handleShellState, watchdogNeeded,
-    reclaimHiddenViewsRef, drainPrewarmRef,
+    prewarmEligible,
+    drainPrewarm,
+    reclaimView,
+    handleInstanceSettled,
+    handleShellState,
+    watchdogNeeded,
+    reclaimHiddenViewsRef,
+    drainPrewarmRef,
   } = useViewScheduler({
-    activeView, paintedView, health, managedRuntime,
-    mountedViews, remoteInstances, remoteStatus, shellStates,
-    setMountedViews, setRetryTokens, setShellStates, abandonedViewsRef,
-    viewStore, autoPrewarmedRef, forgetDegradedRetry,
-    harvestCandidatesRef, harvestIntentRef, harvestStateRef,
-    intentBudgetRef, intentPriorityRef, localSettledRef,
-    pendingViewRef, prewarmEligibleRef, prewarmInflightRef,
-    prewarmQueueRef, prewarmSuppressedRef, reclaimViewRef, settingsTargetRef,
-    viewBootStartedAtRef, MAX_PREWARMED_REMOTE_VIEWS,
+    activeView,
+    paintedView,
+    managedRuntime,
+    mountedViews,
+    remoteInstances,
+    remoteStatus,
+    shellStates,
+    setMountedViews,
+    setRetryTokens,
+    setShellStates,
+    abandonedViewsRef,
+    viewStore,
+    autoPrewarmedRef,
+    forgetDegradedRetry,
+    harvestCandidatesRef,
+    harvestIntentRef,
+    harvestStateRef,
+    intentBudgetRef,
+    intentPriorityRef,
+    localSettledRef,
+    pendingViewRef,
+    prewarmEligibleRef,
+    prewarmInflightRef,
+    prewarmQueueRef,
+    prewarmSuppressedRef,
+    reclaimViewRef,
+    settingsTargetRef,
+    viewBootStartedAtRef,
+    MAX_PREWARMED_REMOTE_VIEWS,
   })
   useResidentGuard({
-    mountedViews, activeView, paintedView, viewStore,
-    pendingView: pendingViewRef, settingsTarget: settingsTargetRef,
-    shellStates, localId: LOCAL_INSTANCE_ID,
-    labels: serverLabels, reclaimView, mayReleaseIdleInstance,
+    mountedViews,
+    activeView,
+    paintedView,
+    viewStore,
+    pendingView: pendingViewRef,
+    settingsTarget: settingsTargetRef,
+    shellStates,
+    localId: LOCAL_INSTANCE_ID,
+    labels: serverLabels,
+    reclaimView,
+    mayReleaseIdleInstance,
   })
   useVisibilityCompensation({
-    runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
-    probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
+    runStalenessWatchdogRef,
+    reconcileFactsRef,
+    refreshConnectionsRef,
+    refreshRemotesRef,
+    probeManagedRuntimeRef,
+    drainPrewarmRef,
+    reclaimHiddenViewsRef,
   })
 
-  useViewReveal(viewStore, view, shellStates, mountedViews,
-    liveServerIdsRef, deferredBootIds.has(activeView))
+  useViewReveal(viewStore, view, shellStates, mountedViews, liveServerIdsRef, deferredBootReasons.get(activeView))
 
   // boot watchdog 只在未 settle 或待采集基线时运行。
   useMountedViewClocks({
-    mountedViews, deferredBootSignature, deferredBootRef, viewBootStartedAtRef,
-    reclaimHiddenViewsRef, drainPrewarmRef, watchdogActive: watchdogNeeded,
+    mountedViews,
+    deferredBootSignature,
+    deferredBootRef,
+    viewBootStartedAtRef,
+    reclaimHiddenViewsRef,
+    drainPrewarmRef,
+    watchdogActive: watchdogNeeded,
   })
 
   // A speculative source that supplied its baseline can yield to another baseline request.
   useEffect(() => {
     if (!shouldRunBackgroundPhase(document.visibilityState) || harvestCandidatesRef.current.size === 0) return
-    const warm = mountedViews.find(id => id !== LOCAL_INSTANCE_ID && id !== activeView
-      && autoPrewarmedRef.current.has(id) && harvestStateRef.current[id]?.satisfied === true)
+    const warm = mountedViews.find(
+      id =>
+        id !== LOCAL_INSTANCE_ID &&
+        id !== activeView &&
+        autoPrewarmedRef.current.has(id) &&
+        harvestStateRef.current[id]?.satisfied === true,
+    )
     if (warm !== undefined) reclaimView(warm, 'harvest')
-  }, [mountedViews, activeView, prewarmEligible, reclaimView])
+  }, [mountedViews, activeView, prewarmEligible, reclaimView, autoPrewarmedRef, harvestCandidatesRef, harvestStateRef])
 
   usePrewarmQueue({
-    remoteInstances, remoteStatus, mountedViews, activeView, drainPrewarm,
-    prewarmEligible, prewarmQueueRef, intentPriorityRef,
+    remoteInstances,
+    remoteStatus,
+    mountedViews,
+    activeView,
+    drainPrewarm,
+    prewarmEligible,
+    prewarmQueueRef,
+    intentPriorityRef,
   })
 
   const openSession = useSessionNavigation({
-    selectView, retryView, viewStore, factsStore, shellStates, sourceLifecyclesRef, stepCompletionArmFor,
+    selectView,
+    retryView,
+    viewStore,
+    factsStore,
+    shellStates,
+    deferredBootReasons,
+    sourceLifecyclesRef,
+    stepCompletionArmFor,
   })
 
   type NotificationOpen = NotificationOpenDelivery & {
@@ -1150,70 +1435,112 @@ export default function App() {
   }
   const notificationOpenRunnerRef = useRef<SerialIntentRunner<NotificationOpen> | null>(null)
   notificationOpenRunnerRef.current ??= new SerialIntentRunner<NotificationOpen>()
-  const enqueueNotificationOpen = useCallback((delivery: NotificationOpenDelivery, phase: NotificationOpen['phase']) => {
-    const sourceOwner = sourceLifecyclesRef.current!.capture(delivery.sourceId)
-    if (!deliveryMatchesCurrentSource(
-      sourceLifecyclesRef.current!,
-      delivery.sourceId,
-      delivery.sourceFingerprint,
-    )) {
-      console.warn(`[notifications] ignored stale source proof (${delivery.sourceId}/${delivery.sessionId})`)
-      return acknowledgeNotificationOpen(delivery).catch(error => {
-        reportNotificationAckFailure(delivery, error)
-      })
-    }
-    const settled = notificationOpenRunnerRef.current!.enqueue(
-      {
-        ...delivery,
-        phase,
-        sourceOwner,
-      },
-      open => {
-        if (!sourceLifecyclesRef.current!.owns(open.sourceOwner)) {
-          // Same dictionary rule as the open-failure texts above: the notification runner's rejection text is surfaced by the sidebar, so the frame's half is dictionary copy.
-          throw new Error(frameText(readDocumentLocale(), 'open.failed.sourceRebuilt', { source: open.sourceId }))
-        }
-        return openSession(open.sourceId, open.sessionId)
-      },
-      (error, open) => {
-        console.error(`[notifications] 打开 ${open.phase} 会话失败 (${open.sourceId}/${open.sessionId}):`, error)
-      },
-    )
-    return settled.then(async () => {
-      try {
-        await acknowledgeNotificationOpen(delivery)
-      } catch (error) {
-        reportNotificationAckFailure(delivery, error)
+  const enqueueNotificationOpen = useCallback(
+    (delivery: NotificationOpenDelivery, phase: NotificationOpen['phase']) => {
+      const sourceOwner = sourceLifecyclesRef.current!.capture(delivery.sourceId)
+      if (!deliveryMatchesCurrentSource(sourceLifecyclesRef.current!, delivery.sourceId, delivery.sourceFingerprint)) {
+        console.warn(`[notifications] ignored stale source proof (${delivery.sourceId}/${delivery.sessionId})`)
+        return acknowledgeNotificationOpen(delivery).catch(error => {
+          reportNotificationAckFailure(delivery, error)
+        })
       }
-    })
-  }, [acknowledgeNotificationOpen, openSession, reportNotificationAckFailure])
+      const settled = notificationOpenRunnerRef.current!.enqueue(
+        {
+          ...delivery,
+          phase,
+          sourceOwner,
+        },
+        open => {
+          if (!sourceLifecyclesRef.current!.owns(open.sourceOwner)) {
+            // Same dictionary rule as the open-failure texts above: the notification runner's rejection text is surfaced by the sidebar, so the frame's half is dictionary copy.
+            throw new Error(frameText(readDocumentLocale(), 'open.failed.sourceRebuilt', { source: open.sourceId }))
+          }
+          return openSession(open.sourceId, open.sessionId)
+        },
+        (error, open) => {
+          console.error(`[notifications] 打开 ${open.phase} 会话失败 (${open.sourceId}/${open.sessionId}):`, error)
+        },
+      )
+      return settled.then(async () => {
+        try {
+          await acknowledgeNotificationOpen(delivery)
+        } catch (error) {
+          reportNotificationAckFailure(delivery, error)
+        }
+      })
+    },
+    [acknowledgeNotificationOpen, openSession, reportNotificationAckFailure],
+  )
 
-  // 通知点击在权威 roster 结算后重放：实现在 app-hooks/use-notification-open-replay.ts（依赖显式入参）。
   useNotificationOpenReplay({
-    rosterGate, pendingRosterNotificationOpensRef, liveServerIdsRef,
-    acknowledgeNotificationOpen, enqueueNotificationOpen, reportNotificationAckFailure,
-    roster, liveServerIds,
+    rosterGate,
+    pendingRosterNotificationOpensRef,
+    liveServerIdsRef,
+    acknowledgeNotificationOpen,
+    enqueueNotificationOpen,
+    reportNotificationAckFailure,
+    roster,
+    liveServerIds,
   })
 
   // 桥订阅簇（深链 / 回声 / 挂载快照 / 运行时上报…）是命名 hook；App 只传当前 ref/state/回调与预算常量。
   useBridgeSubscriptions({
-    acknowledgeDeepLink, emitSessionNotification, openSession,
-    stepCompletionArmFor, withdrawSource, guardStep, refreshAggregate, reportDeepLinkAckFailure, selectView,
-    updatePlacement, updateRemoval, updateSessionArchive, updateSessionEcho, updateWorkspaceEcho, aggregatePollSeqRef,
-    aggregateRequestOwnersRef, authoritativeArchiveSetRef, autoPrewarmedRef, completeLedgerRef,
-    drainPrewarmRef, factsAtRef, harvestCandidatesRef, harvestIntentRef,
-    harvestStateRef, intentBudgetRef, intentPriorityRef, liveServerIdsRef,
-    mutationRefreshSeqRef, pendingDeepLinkDeliveryRef,
-    prewarmEligibleRef, prewarmQueueRef, prewarmSuppressedRef, readyAggregateSourcesRef,
-    reclaimViewRef, remotesStore, isRosterSettled: () => rosterGate.isSettled(), echoStore,
-    factsStore, sessionListRefreshAtRef, sessionListRefreshPendingRef,
-    settingsTargetRef, snapshotAtRef, mountedSources, sourceLifecyclesRef,
-    watchdogAggregatesRef, setAggregates, setHostFacts,
-    setMountedViews, setPluginDiagnostics,
-    setUnverified, sshBridgeReady,
+    acknowledgeDeepLink,
+    emitSessionNotification,
+    openSession,
+    stepCompletionArmFor,
+    withdrawSource,
+    guardStep,
+    refreshAggregate,
+    reportDeepLinkAckFailure,
+    selectView,
+    updatePlacement,
+    updateRemoval,
+    updateSessionArchive,
+    updateSessionEcho,
+    updateWorkspaceEcho,
+    aggregatePollSeqRef,
+    aggregateRequestOwnersRef,
+    authoritativeArchiveSetRef,
+    autoPrewarmedRef,
+    completeLedgerRef,
+    drainPrewarmRef,
+    factsAtRef,
+    harvestCandidatesRef,
+    harvestIntentRef,
+    harvestStateRef,
+    intentBudgetRef,
+    intentPriorityRef,
+    liveServerIdsRef,
+    mutationRefreshSeqRef,
+    pendingDeepLinkDeliveryRef,
+    prewarmEligibleRef,
+    prewarmQueueRef,
+    prewarmSuppressedRef,
+    readyAggregateSourcesRef,
+    reclaimViewRef,
+    remotesStore,
+    isRosterSettled: rosterGate.isSettled,
+    echoStore,
+    factsStore,
+    sessionListRefreshAtRef,
+    sessionListRefreshPendingRef,
+    settingsTargetRef,
+    snapshotAtRef,
+    mountedSources,
+    sourceLifecyclesRef,
+    watchdogAggregatesRef,
+    setAggregates,
+    setHostFacts,
+    setMountedViews,
+    setPluginDiagnostics,
+    setUnverified,
+    sshBridgeReady,
     // goal-aware v5：观测状态/落盘出口 + 页代判定（reconcile 迁移件）。
-    completionObservationRef, persistCompletionLedger,
-    bootToken: notificationsBoot.boot.token, bootVerdict: notificationsBoot.boot.verdict,
+    completionObservationRef,
+    persistCompletionLedger,
+    bootToken: notificationsBoot.boot.token,
+    bootVerdict: notificationsBoot.boot.verdict,
   })
 
   /** chamber：**屏上**来源（paintedView，非选择）的已读边沿 ⇒ 步进修正臂做清除。
@@ -1248,19 +1575,24 @@ export default function App() {
   const activeShellState = shellStates[activeView]
   const sessionReveal = view.sessionReveal
   const retainedSidebar = sessionReveal !== undefined && shellStates[paintedView]?.booted === true
-  const activeShellError = retainedSidebar ? null : activeShellState?.error ?? null
+  const activeShellError = retainedSidebar ? null : (activeShellState?.error ?? null)
   const deferredSession = retainedSidebar ? deferredBootReasons.get(activeView) : undefined
-  const sessionSwitchAction = deferredSession === undefined || sessionReveal === undefined ? undefined : {
-    signal: sessionReveal.signal, reason: deferredSession,
-    run: () => deferredSession === 'manual-disconnect' ? connectSourceFromVeil(activeView) : retryView(activeView),
-  }
+  const sessionSwitchAction =
+    deferredSession === undefined || sessionReveal === undefined
+      ? undefined
+      : {
+          signal: sessionReveal.signal,
+          reason: deferredSession,
+          run: () =>
+            deferredSession === 'manual-disconnect' ? connectSourceFromVeil(activeView) : retryView(activeView),
+        }
   // A blocking failure owns the screen while its selection is still current.
   useEffect(() => {
     if (activeShellError === null && !controlUnreachable) return
     const selection = viewStore.getSnapshot()
     if (selection.active !== activeView || selection.painted === activeView) return
     viewStore.paint(activeView)
-  }, [activeShellError, controlUnreachable, activeView])
+  }, [activeShellError, controlUnreachable, activeView, viewStore])
   // The failed boot's plugin ids as the official report lists them (shell.ts collectFailedEntries reads
   // the failed boot's own loader sweep); empty for failures with no loader entry (module-system/manifest).
   const activeShellFailedEntries = activeShellState?.failedEntries ?? NO_FAILED_ENTRIES
@@ -1268,28 +1600,32 @@ export default function App() {
   // 失败覆盖层已独占失败态（settled 的 degraded 蕴含 booted && error === null）。控制面不可达覆盖层
   // 与壳状态无关，故渲染处再加一道 `!controlUnreachable`，否则横幅会被不透明覆盖层盖住却仍可聚焦/播报。
   // 「会自动重挂吗」由 boot-gap.ts 的纯判定给出（来源 ready 且本 ready 世代还没重挂过）。
-  const activeShellGap = activeShellState !== undefined && activeShellState.error === null
-    ? activeShellState.degraded
-    : null
-  const activeBootGap = activeShellGap === null
-    ? null
-    : bootGapNotice(activeShellGap, {
-        phase: servers.find(server => server.id === activeView)?.phase,
-        retried: degradedRetriedRef.current[activeView] === true,
-        // Keyed on the frame fact (local runtime management is read-only on Windows), never on the producer's diagnostic sentence.
-        instanceId: activeView,
-      })
+  const activeShellGap =
+    activeShellState !== undefined && activeShellState.error === null ? activeShellState.degraded : null
+  const activeBootGap =
+    activeShellGap === null
+      ? null
+      : bootGapNotice(activeShellGap, {
+          phase: servers.find(server => server.id === activeView)?.phase,
+          retried: degradedRetriedRef.current[activeView] === true,
+          // Keyed on the frame fact (local runtime management is read-only on Windows), never on the producer's diagnostic sentence.
+          instanceId: activeView,
+        })
 
   // 停滞提示的可见集合（用户已忽略的来源不再提示；来源恢复即自动解除忽略）；停滞来源与「事实无法验证」来源共用同一横幅。
-  const visibleStalls = [...new Set([...stalledSources, ...unverifiedSources])]
-    .filter(id => !dismissedStalls.includes(id))
+  const visibleStalls = [...new Set([...stalledSources, ...unverifiedSources])].filter(
+    id => !dismissedStalls.includes(id),
+  )
   return (
     <ErrorBoundary>
       <div className="app">
         <SidebarNavigationHost sourceId={paintedView} />
         {auth && !controlUnreachable && activeShellError === null && (
-          <AuthenticationRetryNotice message={t('sourceAuth.rejected', { source: servers.find(s => s.id === activeView)?.label ?? activeView })}
-            action={t('sourceAuth.retry')} retry={() => pageRecovery.retryAuthentication(activeView, auth)} />
+          <AuthenticationRetryNotice
+            message={t('sourceAuth.rejected', { source: servers.find(s => s.id === activeView)?.label ?? activeView })}
+            action={t('sourceAuth.retry')}
+            retry={() => pageRecovery.retryAuthentication(activeView, auth)}
+          />
         )}
         {!auth && visibleStalls.length > 0 && !controlUnreachable && activeShellError === null && (
           <div className="session-stall-layer">
@@ -1313,7 +1649,8 @@ export default function App() {
                     const at = Date.now()
                     for (const id of visibleStalls) {
                       const lastReconnectAt = lastReconnectAtRef.current[id]
-                      if (lastReconnectAt !== undefined && at - lastReconnectAt < AGGREGATE_RECONNECT_BACKOFF_MS) continue
+                      if (lastReconnectAt !== undefined && at - lastReconnectAt < AGGREGATE_RECONNECT_BACKOFF_MS)
+                        continue
                       if (!reconnectInstanceConnection(id, 'manual')) continue
                       lastReconnectAtRef.current = { ...lastReconnectAtRef.current, [id]: at }
                     }
@@ -1324,7 +1661,9 @@ export default function App() {
                 <ReloadPageButton label={t('sessionStall.reload')} />
                 <Button
                   variant="outline"
-                  onClick={() => { setDismissedStalls(prev => [...prev, ...visibleStalls]) }}
+                  onClick={() => {
+                    setDismissedStalls(prev => [...prev, ...visibleStalls])
+                  }}
                 >
                   {t('sessionStall.dismiss')}
                 </Button>
@@ -1334,26 +1673,28 @@ export default function App() {
         )}
         {/* 视图始终挂载：致命屏改为覆盖层——卸载视图而不 dispose shell 会遗留僵尸 ctx
             （entries 被新 boot 覆盖、旧 ctx 永不清除），且恢复后要重 boot 丢会话连续性。 */}
-        {mountedViews.map((viewId) => {
+        {mountedViews.map(viewId => {
           const sourceFingerprint = sourceLifecyclesRef.current!.capture(viewId)?.fingerprint
           const transport = servers.find(server => server.id === viewId)?.transport
           if (sourceFingerprint === undefined || transport === undefined) return null
           // The veil reads raw current and treats an unknown session as blank.
           const currentSessionId = runtimeFacts[viewId]?.current
           const currentSummary = aggregates[viewId]?.sessions.find(session => session.sessionId === currentSessionId)
-          const blankCurrent = currentSessionId === undefined
-            || (currentSummary?.blank ?? true)
+          const blankCurrent = currentSessionId === undefined || (currentSummary?.blank ?? true)
           const awaitingSession = sessionReveal !== undefined || openIntents[activeView] !== undefined
           return (
             <InstanceView
               key={viewId}
               instanceId={viewId}
-              basePath={instanceBasePath(viewId)} pageViewStore={viewStore}
+              basePath={instanceBasePath(viewId)}
+              pageViewStore={viewStore}
               sourceFingerprint={sourceFingerprint}
               transport={transport}
-              showConversation={activeView === viewId || paintedView === viewId}
+              showConversation={shouldPresentConversation(view, viewId, openIntents[viewId])}
               active={paintedView === viewId}
-              holdOutgoingConversation={paintedView === viewId && activeView !== viewId && awaitingSession && sessionReveal === undefined}
+              holdOutgoingConversation={
+                paintedView === viewId && activeView !== viewId && awaitingSession && sessionReveal === undefined
+              }
               sessionSwitchAction={paintedView === viewId ? sessionSwitchAction : undefined}
               keepHiddenLayout={activeView === viewId}
               label={serverLabels[viewId] ?? (viewId === LOCAL_INSTANCE_ID ? t('source.local') : viewId)}
@@ -1383,9 +1724,10 @@ export default function App() {
                 failed: (shellStates[viewId]?.error ?? null) !== null,
                 pendingIntent: openIntents[viewId] !== undefined,
                 blankCurrent,
-                showsRequestedSession: openIntents[viewId] !== undefined
-                  && shellStates[viewId]?.booted === true
-                  && runtimeFacts[viewId]?.current === openIntents[viewId],
+                showsRequestedSession:
+                  openIntents[viewId] !== undefined &&
+                  shellStates[viewId]?.booted === true &&
+                  runtimeFacts[viewId]?.current === openIntents[viewId],
               })}
               // 持有窗的请求身份：同视图 A→B 换代时窗口必须重新起算，否则新请求会继承 A 的起点（极端时立即过期）。
               openIntentId={openIntents[viewId]}
@@ -1425,7 +1767,9 @@ export default function App() {
                 {t(activeBootGap.autoRetryArmed ? 'bootGap.action.autoRetry' : activeBootGap.manualKey)}
               </div>
               {activeBootGap.detail !== '' && (
-                <div className="boot-gap-detail">{t('bootGap.detail')}: {activeBootGap.detail}</div>
+                <div className="boot-gap-detail">
+                  {t('bootGap.detail')}: {activeBootGap.detail}
+                </div>
               )}
               {activeBootGap.retryable && (
                 <Button variant="outline" onClick={() => retryView(activeView)}>
@@ -1448,7 +1792,9 @@ export default function App() {
                 <div className="fatal-entries">
                   <div className="fatal-entries-title">{t('fatal.entries.title')}</div>
                   {activeShellFailedEntries.map(entryId => (
-                    <div key={entryId} className="fatal-entry">{entryId}</div>
+                    <div key={entryId} className="fatal-entry">
+                      {entryId}
+                    </div>
                   ))}
                 </div>
               )}
@@ -1467,18 +1813,14 @@ export default function App() {
             {servers.length > 1 && (
               <div className="fatal-servers">
                 <span className="muted small">{t('action.switchServer')}</span>
-                {servers.map(server => (
+                {servers.map(server =>
                   server.id === activeView ? null : (
-                    <Button
-                      key={server.id}
-                      variant="outline"
-                      onClick={() => selectView(server.id)}
-                    >
+                    <Button key={server.id} variant="outline" onClick={() => selectView(server.id)}>
                       {/* 空 label 回退 id，避免出现无标签的切换按钮 */}
                       {server.label !== '' ? server.label : server.id}
                     </Button>
-                  )
-                ))}
+                  ),
+                )}
               </div>
             )}
           </div>

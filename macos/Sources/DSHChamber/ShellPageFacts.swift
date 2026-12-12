@@ -80,19 +80,19 @@ public enum ShellPageFactsScript {
     /// （ShellPageFactsTests.testSharedDarkPredicateIsSingleSource 钉住两份产物
     /// 都含本实现，且各自的 body 深色判定各只出现一次）。
     private static let readDarkJS = """
-    function readDark() {
-      try {
-        if (document.body && document.body.hasAttribute('data-ds-dark-theme')) {
-          return true;
+        function readDark() {
+          try {
+            if (document.body && document.body.hasAttribute('data-ds-dark-theme')) {
+              return true;
+            }
+            var root = document.documentElement;
+            var inline = root && root.style ? root.style.colorScheme : '';
+            if (typeof inline !== 'string') { return false; }
+            var lead = inline.replace(/^\\s+/, '').slice(0, 4).toLowerCase();
+            return lead === 'dark';
+          } catch (e) { return false; }
         }
-        var root = document.documentElement;
-        var inline = root && root.style ? root.style.colorScheme : '';
-        if (typeof inline !== 'string') { return false; }
-        var lead = inline.replace(/^\\s+/, '').slice(0, 4).toLowerCase();
-        return lead === 'dark';
-      } catch (e) { return false; }
-    }
-    """
+        """
 
     /// 注入源码：安装一次 MutationObserver，首次与每次变化上报。
     ///
@@ -276,8 +276,9 @@ public final class ShellPageFactsStore {
         // lang：先过纯防御长度闸——超长一律忽略、保留旧值。长度检查先于
         // trimming，5 MiB 级输入不做无谓的副本分配；再按既有契约「非空白才构成事实」。
         if let rawLang = payload["lang"] as? String,
-           rawLang.count <= Self.maxLangLength,
-           !rawLang.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            rawLang.count <= Self.maxLangLength,
+            !rawLang.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
             language = ShellPageLanguage.resolve(lang: rawLang)
         }
         if let value = payload["dark"] as? Bool {
@@ -298,35 +299,40 @@ public final class ShellPageFactsStore {
         let previous = current?.revision ?? 0
         let next = previous >= Self.maxRevision ? Self.maxRevision : previous + 1
         let revision = max(reported, next)
-        let facts = ShellPageFacts(language: resolvedLanguage,
-                                   pageIsDark: resolvedDark,
-                                   revision: revision)
+        let facts = ShellPageFacts(
+            language: resolvedLanguage,
+            pageIsDark: resolvedDark,
+            revision: revision)
         current = facts
         persist(facts)
         return true
     }
 
     private func persist(_ facts: ShellPageFacts) {
-        defaults.set([
-            "language": facts.language.rawValue,
-            "pageIsDark": facts.pageIsDark,
-            "revision": facts.revision,
-        ], forKey: Self.defaultsKey)
+        defaults.set(
+            [
+                "language": facts.language.rawValue,
+                "pageIsDark": facts.pageIsDark,
+                "revision": facts.revision,
+            ], forKey: Self.defaultsKey)
     }
 
     private static func load(from defaults: UserDefaults) -> ShellPageFacts? {
         guard let record = defaults.dictionary(forKey: defaultsKey),
-              let rawLanguage = record["language"] as? String,
-              let language = ShellPageLanguage(rawValue: rawLanguage) else {
+            let rawLanguage = record["language"] as? String,
+            let language = ShellPageLanguage(rawValue: rawLanguage)
+        else {
             return nil
         }
-        let isDark = (record["pageIsDark"] as? Bool)
+        let isDark =
+            (record["pageIsDark"] as? Bool)
             ?? (record["pageIsDark"] as? NSNumber)?.boolValue
             ?? false
         // 落盘值同样夹紧：落盘记录可能含被污染的上界值，
         // 载入时不夹紧会让下一次 ingest 直接踩溢出陷阱。
-        let revision = min(max((record["revision"] as? NSNumber)?.intValue ?? 0, 0),
-                           maxRevision)
+        let revision = min(
+            max((record["revision"] as? NSNumber)?.intValue ?? 0, 0),
+            maxRevision)
         return ShellPageFacts(language: language, pageIsDark: isDark, revision: revision)
     }
 }
@@ -335,11 +341,15 @@ public final class ShellPageFactsStore {
 /// 跟随系统）。系统语言取第一个非空项；没有任何系统语言事实 → nil（无据不覆盖，
 /// 保守跟随系统）。
 public enum ShellLanguagePolicy {
-    public static func appleLanguagesOverride(page: ShellPageLanguage,
-                                              systemLanguages: [String]) -> [String]? {
-        guard let first = systemLanguages.first(where: {
-            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }) else {
+    public static func appleLanguagesOverride(
+        page: ShellPageLanguage,
+        systemLanguages: [String]
+    ) -> [String]? {
+        guard
+            let first = systemLanguages.first(where: {
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            })
+        else {
             return nil
         }
         guard ShellPageLanguage.resolve(lang: first) != page else { return nil }

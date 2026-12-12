@@ -131,10 +131,10 @@ test('the projection hook subscribes the Git layout version and feeds it to deri
   const publish = read('../../src/app-hooks/use-server-projection-publish.ts')
   const servers = read('../../src/host/servers.ts')
 
-  assert.match(hook, /useSyncExternalStore\(\s*subscribeWorkspaceGitFlags, getWorkspaceGitFlagsVersion, getWorkspaceGitFlagsVersion,\s*\)/u,
+  assert.match(hook, /useSyncExternalStore\(\s*subscribeWorkspaceGitFlags,\s+getWorkspaceGitFlagsVersion,\s+getWorkspaceGitFlagsVersion,\s*\)/u,
     'the App re-derives on a Git layout publication (external creation must not wait for a poll)')
-  assert.match(hook, /echoes\.removal, gitFlagsVersion\)/u, 'the version is the last deriveServers argument')
-  assert.match(hook, /projectionCaches, archivedFilters, gitFlagsVersion\]/u, 'and a memo dependency')
+  assert.match(hook, /echoes\.removal,\s+gitFlagsVersion,?\s*\)/u, 'the version is the last deriveServers argument')
+  assert.match(hook, /projectionCaches,\s+archivedFilters,\s+gitFlagsVersion,?\s*\]/u, 'and a memo dependency')
   assert.match(hook, /usePublishServerProjection\(servers, projectionCaches, gitFlagsVersion\)/u,
     'the publish gate receives the version too')
   assert.match(publish, /const gate = `\$\{gitFlagsVersion\}\\u0000\$\{signature\}`/u,

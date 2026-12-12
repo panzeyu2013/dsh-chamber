@@ -55,12 +55,8 @@ export async function readNotFoundBody(response: Response): Promise<{
     // both to classify a lost answer and to localize the not-ready phase, so the
     // bounded read carries exactly those two fields.
     const details = (parsed as { details?: unknown }).details
-    const phase = details !== null && typeof details === 'object'
-      ? (details as { phase?: unknown }).phase
-      : undefined
-    const state = details !== null && typeof details === 'object'
-      ? (details as { state?: unknown }).state
-      : undefined
+    const phase = details !== null && typeof details === 'object' ? (details as { phase?: unknown }).phase : undefined
+    const state = details !== null && typeof details === 'object' ? (details as { state?: unknown }).state : undefined
     const message = (parsed as { error?: unknown }).error
     const carriedDetails = {
       ...(typeof phase === 'string' ? { phase } : {}),

@@ -43,7 +43,12 @@ export function noteSessionRowClick(sourceId: string, sessionId: string, now = p
 
 /** Complete a click pair begun on a title in a different shell without arming a new pair. */
 export function consumePendingSessionRowClick(sourceId: string, sessionId: string, now = performance.now()): boolean {
-  if (pending !== null && pending.sourceId === sourceId && pending.sessionId === sessionId && now - pending.at <= DOUBLE_CLICK_WINDOW_MS) {
+  if (
+    pending !== null &&
+    pending.sourceId === sourceId &&
+    pending.sessionId === sessionId &&
+    now - pending.at <= DOUBLE_CLICK_WINDOW_MS
+  ) {
     pending = null
     return true
   }

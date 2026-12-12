@@ -57,9 +57,7 @@ function defaultDocFacts(): PageDocFacts {
  * @returns 用户此刻是否在页面前台。
  */
 export function pageForegroundOf(detail: ShellVisibilityDetail, docFacts: PageDocFacts): boolean {
-  return docFacts.visibilityState === 'visible'
-    && isShellVisible(detail)
-    && (detail.active ?? docFacts.hasFocus)
+  return docFacts.visibilityState === 'visible' && isShellVisible(detail) && (detail.active ?? docFacts.hasFocus)
 }
 
 /** 当前页面注意力（同步读；无 DOM 安全返回，壳事实缺席默认前台）。 */
@@ -82,11 +80,12 @@ export function subscribePageForeground(
   listener: (foreground: boolean) => void,
   deps: PageAttentionSubscribeDeps = {},
 ): () => void {
-  const focusTarget = deps.focusTarget
-    ?? (typeof window === 'undefined' ? undefined : (window as unknown as PageAttentionEventTarget))
+  const focusTarget =
+    deps.focusTarget ?? (typeof window === 'undefined' ? undefined : (window as unknown as PageAttentionEventTarget))
   if (focusTarget === undefined) return () => {}
-  const visibilityTarget = deps.focusTarget
-    ?? (typeof document === 'undefined' ? undefined : (document as unknown as PageAttentionEventTarget))
+  const visibilityTarget =
+    deps.focusTarget ??
+    (typeof document === 'undefined' ? undefined : (document as unknown as PageAttentionEventTarget))
   const docFacts = deps.docFacts ?? defaultDocFacts
   let last = pageForegroundOf(currentShellVisibility(), docFacts())
   const notify = (): void => {
@@ -95,7 +94,9 @@ export function subscribePageForeground(
     last = next
     listener(next)
   }
-  const unsubscribeShell = subscribeShellVisibility(() => { notify() })
+  const unsubscribeShell = subscribeShellVisibility(() => {
+    notify()
+  })
   focusTarget.addEventListener('focus', notify)
   focusTarget.addEventListener('blur', notify)
   visibilityTarget?.addEventListener('visibilitychange', notify)

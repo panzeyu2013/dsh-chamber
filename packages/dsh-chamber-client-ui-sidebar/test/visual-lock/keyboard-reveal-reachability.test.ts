@@ -59,13 +59,13 @@ test('the workspace row arms .rowActionsVisible from keyboard focus', () => {
   )
   assert.match(
     section,
-    /if \(keyboardFocusKey !== null && !liveWorkspaceKeys\.current\.has\(keyboardFocusKey\)\) setKeyboardFocusKey\(null\)/u,
+    /if \(focusMissing\) setKeyboardFocusKey\(null\)/u,
     'a row removed while focused fires no blur in Blink: the stale key must be dropped once its row is gone',
   )
   assert.match(
     section,
-    /liveWorkspaceKeys\.current\.add\(workspaceKey\)/u,
-    'every rendered workspace row registers its key for that post-render check',
+    /focusMissing =\s+keyboardFocusKey !== null &&[\s\S]{0,250}!visibleOrderedWorkspaces\.some\(row => `\$\{server\.id\}\/\$\{row\.id\}` === keyboardFocusKey\)/u,
+    'only the visible workspace list may retain the focused key',
   )
   assert.match(
     section,
@@ -78,7 +78,7 @@ test('the source header arms .sourceActionsVisible from keyboard focus', () => {
   assert.match(header, /const \[keyboardFocus, setKeyboardFocus\] = useState\(false\)/u)
   assert.match(
     header,
-    /search\?\.expanded === true \|\| sortMenuOpen === server\.id \|\| keyboardFocus\)\s*\n\s*&& cc\.sourceActionsVisible/u,
+    /search\?\.expanded === true \|\| sortMenuOpen === server\.id \|\| keyboardFocus\)\s+&&\s+cc\.sourceActionsVisible/u,
     'capsule-open, sort-menu-open and keyboard focus share one reveal class',
   )
   assert.match(header, /event\.target\.matches\(':focus-visible'\)[\s\S]{0,120}?setKeyboardFocus\(true\)/u)

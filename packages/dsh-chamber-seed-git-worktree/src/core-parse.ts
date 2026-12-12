@@ -26,7 +26,7 @@ export function parseBranchLine(line: string): { upstream: string | null; ahead:
   // Git rejects ref names containing '..', so '...' cannot appear inside a branch name.
   const sep = namePart.indexOf('...')
   return {
-    upstream: sep >= 0 ? (namePart.slice(sep + 3) || null) : null,
+    upstream: sep >= 0 ? namePart.slice(sep + 3) || null : null,
     ahead,
     behind,
   }
@@ -42,8 +42,12 @@ export function parseWorktreePorcelain(output: string, delimiter: '\0' | '\n' = 
   let current: RawWorktree | undefined
   const flush = (): void => {
     if (current === undefined) return
-    if (current.path.length === 0 || current.path.length > MAX_PATH_LENGTH
-      || /[\0\r\n]/u.test(current.path) || !isAbsolute(current.path)) {
+    if (
+      current.path.length === 0 ||
+      current.path.length > MAX_PATH_LENGTH ||
+      /[\0\r\n]/u.test(current.path) ||
+      !isAbsolute(current.path)
+    ) {
       fail('git-protocol-error', 'Git returned an invalid or overlong worktree path')
     }
     if (!/^[0-9a-fA-F]{40,64}$/u.test(current.head)) fail('git-protocol-error', 'Git returned an invalid worktree HEAD')

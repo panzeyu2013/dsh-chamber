@@ -9,6 +9,7 @@
 //  纪律：覆盖是进程级静态状态，测试必须自清（tearDown），否则污染同进程的其它用例。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class NativeTextLanguageOverrideTests: XCTestCase {
@@ -20,8 +21,9 @@ final class NativeTextLanguageOverrideTests: XCTestCase {
 
     /// 覆盖即可切语言（两个方向的资源都必须随包可解析）。
     func testOverrideSwitchesResolvedCopyImmediately() {
-        XCTAssertTrue(NativeText.setLanguageOverride(.zh),
-                      "zh-Hans 资源必须可解析（打包态 Contents/Resources 或 SwiftPM 资源包）")
+        XCTAssertTrue(
+            NativeText.setLanguageOverride(.zh),
+            "zh-Hans 资源必须可解析（打包态 Contents/Resources 或 SwiftPM 资源包）")
         XCTAssertEqual(NativeText.string(.menuFile), "文件")
         XCTAssertEqual(NativeText.string(.commonOk), "好")
 
@@ -36,8 +38,9 @@ final class NativeTextLanguageOverrideTests: XCTestCase {
         XCTAssertEqual(NativeText.string(.menuFile), "文件")
         XCTAssertTrue(NativeText.setLanguageOverride(nil))
         let resolved = NativeText.string(.menuFile)
-        XCTAssertTrue(resolved == "文件" || resolved == "File",
-                      "清除覆盖后必须回到 bundle 解析，而不是回落键名：\(resolved)")
+        XCTAssertTrue(
+            resolved == "文件" || resolved == "File",
+            "清除覆盖后必须回到 bundle 解析，而不是回落键名：\(resolved)")
     }
 
     /// 占位符仍按 printf 填参（覆盖只换 bundle，不换格式语义）。

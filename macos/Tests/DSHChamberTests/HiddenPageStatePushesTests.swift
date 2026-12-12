@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DSHChamber
 
 final class HiddenPageStatePushesTests: XCTestCase {
@@ -210,11 +211,10 @@ final class HiddenPageStatePushesTests: XCTestCase {
     }
 }
 
-
 // Exercise the same resume ticket and commit as the worker without an
 // asynchronous WebKit boundary in the pure inbox tests.
-private extension HiddenPageStatePushes {
-    func takeDeferred() -> [Push] {
+extension HiddenPageStatePushes {
+    fileprivate func takeDeferred() -> [Push] {
         guard let ticket = resume() else { return [] }
         return deliver(ticket).pushes
     }

@@ -49,8 +49,9 @@ enum BridgeShimInjector {
     /// 把占位符替换为令牌（fail-closed：替换后仍含占位符说明注入失败）。
     static func injectNativeToken(_ token: String, into source: String) -> String {
         let injected = source.replacingOccurrences(of: nativeTokenPlaceholder, with: token)
-        precondition(!injected.contains(nativeTokenPlaceholder),
-                     "shim 源码仍含原生通道令牌占位符：token 注入失败会退化为可伪造")
+        precondition(
+            !injected.contains(nativeTokenPlaceholder),
+            "shim 源码仍含原生通道令牌占位符：token 注入失败会退化为可伪造")
         return injected
     }
 
@@ -62,8 +63,9 @@ enum BridgeShimInjector {
     static let installedMarker = "/* dsh-chamber-bridge-shim-installed */"
 
     static func makeUserScript(source: String) -> WKUserScript {
-        WKUserScript(source: installedMarker + "\n" + source,
-                     injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        WKUserScript(
+            source: installedMarker + "\n" + source,
+            injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 
     /// 该 configuration 是否已注册过本注入器的 shim。

@@ -42,10 +42,7 @@ export type BootDeferralReason = 'manual-disconnect' | 'link-down'
  * 带 gateway 托管折叠（stopped/starting/restarting），拿它当输入会把一次投影延迟/托管停机误读成
  * 手动断开。来路只在这里一次判定，遮罩（InstanceView）绝不从相位反推。
  */
-export function bootDeferralReasonForSource(
-  phase: string | undefined,
-  linkDown: boolean,
-): BootDeferralReason | null {
+export function bootDeferralReasonForSource(phase: string | undefined, linkDown: boolean): BootDeferralReason | null {
   if (phase === 'idle') return 'manual-disconnect'
   if (phase === 'ready' && linkDown) return 'link-down'
   return null

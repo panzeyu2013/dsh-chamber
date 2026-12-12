@@ -214,10 +214,14 @@ function planHealthEngine(
   // future: they still spend budget, so a window-edge sentinel rides the tail.
   const stamps = state.healStamps
   const anchor = state.lastHealAt !== undefined && state.lastHealAt <= now ? state.lastHealAt : undefined
-  const tail = anchor ?? (stamps.length === 0 ? undefined : now - Math.max(config.healBudgetWindowMs, config.healCooldownMs))
-  const history = anchor === undefined
-    ? (tail === undefined ? [] : [...stamps, tail])
-    : [...stamps.filter(stamp => stamp !== anchor), anchor]
+  const tail =
+    anchor ?? (stamps.length === 0 ? undefined : now - Math.max(config.healBudgetWindowMs, config.healCooldownMs))
+  const history =
+    anchor === undefined
+      ? tail === undefined
+        ? []
+        : [...stamps, tail]
+      : [...stamps.filter(stamp => stamp !== anchor), anchor]
   const record = { symptomSinceMs, progressStamp: 0, dispatches: { heal: history } }
   const observation = { sticky: true, symptomSinceMs, progressStamp: 0, stuckEvidence: false, escalationBlocked }
   return planLadder(streamHealthLadder(config), { session: record }, { session: observation }, now)
@@ -298,15 +302,17 @@ export function planSessionStreamHealth(
     // still in `error` proves the executed heal did not settle; recovery marks
     // the episode (`recoveredSinceHeal`) so a fresh error cannot inherit this
     // clock, and a negative delta (clock step) must NOT latch.
-    if (state.recoveredSinceHeal !== true
-        && sinceHeal !== undefined && sinceHeal >= config.healSettleMs) latched = true
+    if (state.recoveredSinceHeal !== true && sinceHeal !== undefined && sinceHeal >= config.healSettleMs) latched = true
 
     // One engine call answers grace + cooldown + budget + executability; its `exhausted` is what the notice projection reads.
     // The automatic heal executes the concrete resync, so BOTH the presented target
     // (`healRoute`) and the reachable face (`resyncAvailable`) are prerequisites;
     // without them the tier is blocked and the page's delivery resync owns the error.
     const engine = planHealthEngine(
-      state, now, config, since,
+      state,
+      now,
+      config,
+      since,
       !observation.healRoute || observation.resyncAvailable !== true,
     )
     if (engine.actions.some(action => action.tier === 'heal')) {
@@ -328,10 +334,8 @@ export function planSessionStreamHealth(
     // it: the page's own bounded ladder escalates (resync →
     // instance reboot → document reload) while this notice reports the state.
     // The arm threshold only times the notice; no control is opened.
-    const armReached = held >= config.errorGraceMs
-      && observation.resyncAvailable === true
-    const hopeless = held >= config.errorGraceMs + config.healSettleMs
-      && observation.resyncAvailable !== true
+    const armReached = held >= config.errorGraceMs && observation.resyncAvailable === true
+    const hopeless = held >= config.errorGraceMs + config.healSettleMs && observation.resyncAvailable !== true
     return {
       state: {
         phase,
@@ -373,8 +377,12 @@ export function planSessionStreamHealth(
       // A dwell that outlived every recovery attempt reads as a failure; a
       // latched 'heal-failed' still wins before the threshold.
       notice: stalled
-        ? (now - since >= config.loadingFailedMs ? 'loading-failed' : 'loading-stall')
-        : (latched ? 'heal-failed' : null),
+        ? now - since >= config.loadingFailedMs
+          ? 'loading-failed'
+          : 'loading-stall'
+        : latched
+          ? 'heal-failed'
+          : null,
     }
   }
 
@@ -390,9 +398,7 @@ export function planSessionStreamHealth(
       healStamps,
       // The cooldown anchor survives recovery (the flapping bound), but the
       // EPISODE does not: a fresh error must not inherit this heal's settle clock.
-      ...(state.lastHealAt === undefined
-        ? {}
-        : { lastHealAt: state.lastHealAt, recoveredSinceHeal: true }),
+      ...(state.lastHealAt === undefined ? {} : { lastHealAt: state.lastHealAt, recoveredSinceHeal: true }),
     },
     action: 'none',
     notice: null,
@@ -416,10 +422,7 @@ export function markSessionStreamHeal(state: SessionStreamHealthState, now: numb
 }
 
 /** The notice's own label key (the seat's single copy lookup). */
-type SessionStreamNoticeKey =
-  | 'streamHealth.loadingStall'
-  | 'streamHealth.loadingFailed'
-  | 'streamHealth.healFailed'
+type SessionStreamNoticeKey = 'streamHealth.loadingStall' | 'streamHealth.loadingFailed' | 'streamHealth.healFailed'
 
 const SESSION_STREAM_NOTICE_KEYS: Record<SessionStreamNotice, SessionStreamNoticeKey> = {
   'loading-stall': 'streamHealth.loadingStall',

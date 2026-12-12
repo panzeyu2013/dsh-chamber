@@ -11,11 +11,7 @@
  */
 import { basename } from 'node:path'
 import { shouldAutoRollback } from './activation-gate.ts'
-import type {
-  ActivationJournal,
-  ActivationJournalIntent,
-  ActivationJournalState,
-} from './dsh-runtime-store.ts'
+import type { ActivationJournal, ActivationJournalIntent, ActivationJournalState } from './dsh-runtime-store.ts'
 import { ROLLBACK_CONTINUATION_PHASES, delayedRollbackTarget } from './rollback-facts.ts'
 import { isSafeVersion } from './version-safety.ts'
 
@@ -65,13 +61,15 @@ export type RestartExhaustedRollbackPlan =
     }
 
 function isSafeStoredBasename(value: string | null): value is string {
-  return value !== null
-    && value.length > 0
-    && value.length <= 255
-    && basename(value) === value
-    && value !== '.'
-    && value !== '..'
-    && !value.includes('\0')
+  return (
+    value !== null &&
+    value.length > 0 &&
+    value.length <= 255 &&
+    basename(value) === value &&
+    value !== '.' &&
+    value !== '..' &&
+    !value.includes('\0')
+  )
 }
 
 function monitoringFactsAreUsable(journal: ActivationJournal): boolean {
@@ -100,9 +98,7 @@ function targetForDelayedRollback(journal: ActivationJournal, failedVersion: str
 
 /** Produce the durable rollback intent. Pure: neither mutates the supplied journal nor
  *  performs an injected callback. */
-export function planRestartExhaustedRollback(
-  opts: RestartExhaustedRollbackPlanOptions,
-): RestartExhaustedRollbackPlan {
+export function planRestartExhaustedRollback(opts: RestartExhaustedRollbackPlanOptions): RestartExhaustedRollbackPlan {
   if (!opts.restartExhausted) {
     return { status: 'not-triggered', reason: 'not-restart-exhausted' }
   }

@@ -62,7 +62,12 @@ function isProse(path) {
  */
 export function classifyChangedPaths(paths) {
   if (!Array.isArray(paths) || paths.length === 0) {
-    return { code: true, reason: 'no changed-path list available — fail-safe: run the full chain', prose: [], codePaths: [] }
+    return {
+      code: true,
+      reason: 'no changed-path list available — fail-safe: run the full chain',
+      prose: [],
+      codePaths: [],
+    }
   }
   const prose = []
   const codePaths = []
@@ -71,9 +76,17 @@ export function classifyChangedPaths(paths) {
     else codePaths.push(String(path))
   }
   if (codePaths.length === 0) {
-    return { code: false, reason: `prose-only change (${prose.length} file(s), all inside the prose allowlist)`, prose, codePaths }
+    return {
+      code: false,
+      reason: `prose-only change (${prose.length} file(s), all inside the prose allowlist)`,
+      prose,
+      codePaths,
+    }
   }
-  const shown = codePaths.slice(0, 3).join(', ').replace(/[\r\n]/gu, ' ')
+  const shown = codePaths
+    .slice(0, 3)
+    .join(', ')
+    .replace(/[\r\n]/gu, ' ')
   return {
     code: true,
     reason: `code change: ${shown}${codePaths.length > 3 ? ` (+${codePaths.length - 3} more)` : ''}`,
@@ -113,9 +126,17 @@ export function changedPathsForEvent({ eventName, before, after, baseSha, fetchB
     if (fetch.status !== 0) return { paths: null, note: 'could not fetch the exact base commit' }
     result = run(diff)
   }
-  if (result.status !== 0) return { paths: null, note: `git diff failed: ${String(result.stderr ?? '').trim().slice(0, 200)}` }
+  if (result.status !== 0)
+    return {
+      paths: null,
+      note: `git diff failed: ${String(result.stderr ?? '')
+        .trim()
+        .slice(0, 200)}`,
+    }
   return {
-    paths: String(result.stdout ?? '').split('\0').filter(Boolean),
+    paths: String(result.stdout ?? '')
+      .split('\0')
+      .filter(Boolean),
     note: `${range[0].slice(0, 8)}..${range[1].slice(0, 8)}`,
   }
 }
@@ -132,7 +153,12 @@ function main() {
   let classification
   let note = 'inline path list'
   if (inlinePaths !== undefined) {
-    classification = classifyChangedPaths(inlinePaths.split(',').map(part => part.trim()).filter(Boolean))
+    classification = classifyChangedPaths(
+      inlinePaths
+        .split(',')
+        .map(part => part.trim())
+        .filter(Boolean),
+    )
   } else {
     const diff = changedPathsForEvent({
       eventName: flag(args, 'event') ?? env.GITHUB_EVENT_NAME ?? '',
@@ -148,7 +174,12 @@ function main() {
   console.log(`ci change classifier: code=${classification.code} (${classification.reason}) [${note}]`)
   const list = (label, entries) => {
     if (entries.length === 0) return
-    console.log(`  ${label}: ${entries.slice(0, 8).map(entry => JSON.stringify(entry)).join(', ')}${entries.length > 8 ? ` (+${entries.length - 8})` : ''}`)
+    console.log(
+      `  ${label}: ${entries
+        .slice(0, 8)
+        .map(entry => JSON.stringify(entry))
+        .join(', ')}${entries.length > 8 ? ` (+${entries.length - 8})` : ''}`,
+    )
   }
   list('prose', classification.prose)
   list('code', classification.codePaths)

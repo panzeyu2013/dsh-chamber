@@ -16,7 +16,7 @@
  *   - `[data-sidebar-collapsed]`             official frame attribute: the sidebar rail state
  *   - `[data-chamber-hovercard]` / `[data-chamber-hovercard-anchor]`  hover card + its anchor
  *   - `[data-slot]` / `[data-slot-error]`     settings-bridge render sites
- *   - `dialog nav [class*="navList"] > button`  settings nav items (aria-current = active)
+ *   - `dialog nav [data-chamber-settings-nav] > button`  settings nav items (aria-current = active)
  *
  * SAFETY: the run never clicks a control that is not one of the above (no
  * 启动/停止/保存/删除 can be reached). Two legs are located STRUCTURALLY and are
@@ -63,7 +63,7 @@ const ONBOARDING_DISMISS_LABELS = ['稍后配置', '稍后', 'Later', 'Skip', '�
 const CLICK_FIRST_DIALOG_BUTTON = `(() => {
   const visible = el => { const rect = el.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 }
   const others = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')]
-    .filter(el => visible(el) && el.querySelector('nav [class*="navList"]') === null)
+    .filter(el => visible(el) && el.querySelector('nav [data-chamber-settings-nav]') === null)
   const dialog = others[0]
   if (dialog === undefined) return null
   const button = [...dialog.querySelectorAll('button')].filter(visible)[0]
@@ -81,9 +81,9 @@ const DOM_FACTS = `(() => {
   const dialogs = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].filter(visible)
   // The settings surface is identified structurally (its nav rail), never by
   // title text: other modals (first-run onboarding) must not be mistaken for it.
-  const settingsDialog = dialogs.find(dialog => dialog.querySelector('nav [class*="navList"]') !== null)
+  const settingsDialog = dialogs.find(dialog => dialog.querySelector('nav [data-chamber-settings-nav]') !== null)
   const others = dialogs.filter(dialog => dialog !== settingsDialog)
-  const navItems = settingsDialog === undefined ? [] : [...settingsDialog.querySelectorAll('nav [class*="navList"] > button')].filter(visible)
+  const navItems = settingsDialog === undefined ? [] : [...settingsDialog.querySelectorAll('nav [data-chamber-settings-nav] > button')].filter(visible)
   return {
     title: document.title,
     viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -153,7 +153,7 @@ function clickNavItem(index) {
     const visible = el => { const rect = el.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 }
     const dialog = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].find(visible)
     if (dialog === undefined) return null
-    const items = [...dialog.querySelectorAll('nav [class*="navList"] > button')].filter(visible)
+    const items = [...dialog.querySelectorAll('nav [data-chamber-settings-nav] > button')].filter(visible)
     const item = items[${index}]
     if (item === undefined) return null
     item.scrollIntoView({ block: 'center' })

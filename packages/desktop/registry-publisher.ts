@@ -1,7 +1,12 @@
 import { IPC_CHANNELS } from './ipc-events.ts'
 import { attemptCommittedRegistryPush } from './transport-manager.ts'
 
-export type RegistryDelta = { removedIds: string[]; retiredIds: string[]; retiredSources: Array<{ sourceId: string; fingerprint: string }>; reconcileSources?: boolean }
+export type RegistryDelta = {
+  removedIds: string[]
+  retiredIds: string[]
+  retiredSources: Array<{ sourceId: string; fingerprint: string }>
+  reconcileSources?: boolean
+}
 type PublisherEdges = { mainWindowAlive(): boolean; rendererPush(channel: string, payload: unknown): boolean }
 const MAX_PENDING_IDENTITIES = 1024
 
@@ -14,12 +19,25 @@ export function createRegistryPublisher(edges: PublisherEdges, logTag: string) {
   let reconcileSources = false
   function retry(): void {
     if (!dirty || !edges.mainWindowAlive()) return
-    const payload: RegistryDelta = { removedIds: [...removed], retiredIds: [...retired], retiredSources: [...pending.values()], ...(reconcileSources ? { reconcileSources: true } : {}) }
+    const payload: RegistryDelta = {
+      removedIds: [...removed],
+      retiredIds: [...retired],
+      retiredSources: [...pending.values()],
+      ...(reconcileSources ? { reconcileSources: true } : {}),
+    }
     const result = attemptCommittedRegistryPush(() => {
-      if (!edges.mainWindowAlive() || !edges.rendererPush(IPC_CHANNELS.SSH_INSTANCES_CHANGED, payload)) throw new Error('renderer unavailable')
+      if (!edges.mainWindowAlive() || !edges.rendererPush(IPC_CHANNELS.SSH_INSTANCES_CHANGED, payload))
+        throw new Error('renderer unavailable')
     })
-    if (!result.sent) { console.warn(`${logTag} committed registry push deferred: ${result.error}`); return }
-    dirty = false; reconcileSources = false; pending.clear(); removed.clear(); retired.clear()
+    if (!result.sent) {
+      console.warn(`${logTag} committed registry push deferred: ${result.error}`)
+      return
+    }
+    dirty = false
+    reconcileSources = false
+    pending.clear()
+    removed.clear()
+    retired.clear()
   }
   function publish(delta: RegistryDelta): void {
     dirty = true
@@ -56,4 +74,6 @@ export function configureRegistryPublisher(edges: PublisherEdges, logTag: string
   publisher = createRegistryPublisher(edges, logTag)
   return publisher
 }
-export function retryRegistryPublication(): void { publisher?.retry() }
+export function retryRegistryPublication(): void {
+  publisher?.retry()
+}

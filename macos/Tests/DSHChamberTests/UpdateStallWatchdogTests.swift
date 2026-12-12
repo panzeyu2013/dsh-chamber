@@ -10,6 +10,7 @@
  * （E：不隐藏真实成功）。
  */
 import XCTest
+
 @testable import DSHChamber
 
 final class UpdateStallWatchdogTests: XCTestCase {
@@ -58,8 +59,9 @@ final class UpdateStallWatchdogTests: XCTestCase {
         let quiet = expectation(description: "慢下载不得被检查 deadline 误杀")
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { quiet.fulfill() }
         wait(for: [quiet], timeout: 3)
-        XCTAssertEqual(phases, [.downloading],
-                       "正常慢下载（远超检查 deadline）绝不能被判 failed（B4）")
+        XCTAssertEqual(
+            phases, [.downloading],
+            "正常慢下载（远超检查 deadline）绝不能被判 failed（B4）")
     }
 
     /// 悬挂下载仍由下载自己的 deadline 兜底（不是取消判据）。
@@ -93,8 +95,9 @@ final class UpdateStallWatchdogTests: XCTestCase {
         AppUpdater.shared.note(.downloadWillStart(version: "9.9.9"))
         wait(for: [failed], timeout: 3)
         AppUpdater.shared.note(.downloadFinished(version: "9.9.9"))
-        XCTAssertEqual(phases, [.downloading, .failed, .downloaded],
-                       "迟到下载完成必须被接受（E：接受真实成功）")
+        XCTAssertEqual(
+            phases, [.downloading, .failed, .downloaded],
+            "迟到下载完成必须被接受（E：接受真实成功）")
     }
 
     /// 检查被判定停滞之后，被放弃检查的迟到结果一律抑制到下一次 checkStarted
@@ -113,8 +116,9 @@ final class UpdateStallWatchdogTests: XCTestCase {
         AppUpdater.shared.note(.validUpdate(version: "9.9.9"))
         AppUpdater.shared.note(.noUpdate)
         AppUpdater.shared.note(.checkFailed(error: "abandoned"))
-        XCTAssertEqual(phases, [.checking, .failed],
-                       "停滞判定后被放弃检查的迟到结果必须被抑制（B4）")
+        XCTAssertEqual(
+            phases, [.checking, .failed],
+            "停滞判定后被放弃检查的迟到结果必须被抑制（B4）")
 
         AppUpdater.shared.note(.checkStarted)
         XCTAssertEqual(phases.last, .checking, "新一次检查复位抑制门")

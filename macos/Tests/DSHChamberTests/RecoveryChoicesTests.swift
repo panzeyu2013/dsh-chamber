@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DSHChamber
 
 final class RecoveryChoicesTests: XCTestCase {
@@ -15,7 +16,8 @@ final class RecoveryChoicesTests: XCTestCase {
         XCTAssertNil(RecoveryDialog.action(forKeyCode: 0))
         XCTAssertEqual(alert.buttons.map(\.title), actions.map { NativeText.string($0.title) })
         for (index, action) in actions.enumerated() {
-            let response = NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index)
+            let response = NSApplication.ModalResponse(
+                rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index)
             XCTAssertEqual(RecoveryDialog.action(for: response, actions: actions), action)
         }
         for response: NSApplication.ModalResponse in [.abort, .cancel, .stop, .init(rawValue: 1005)] {
@@ -24,13 +26,16 @@ final class RecoveryChoicesTests: XCTestCase {
     }
 
     func testAddressAndDirectoryLockConflictsOnlyOfferQuitRestartAndReport() {
-        let port = FatalRecoveryIncident(message: "Error: listen EADDRINUSE: address already in use 127.0.0.1:7010",
-                                         phase: .startup, source: .sidecar)
-        let lock = FatalRecoveryIncident(message: "Directory in use", phase: .startup, source: .appStartup, lockConflict: true)
+        let port = FatalRecoveryIncident(
+            message: "Error: listen EADDRINUSE: address already in use 127.0.0.1:7010",
+            phase: .startup, source: .sidecar)
+        let lock = FatalRecoveryIncident(
+            message: "Directory in use", phase: .startup, source: .appStartup, lockConflict: true)
         XCTAssertEqual(port.reportDetail, "address-in-use")
         for incident in [port, lock] {
-            XCTAssertEqual(RecoveryDialog.actions(for: incident, canRestart: true, canDisablePlugins: true, report: .pending),
-                           [.quit, .restart, .diagnosticReport])
+            XCTAssertEqual(
+                RecoveryDialog.actions(for: incident, canRestart: true, canDisablePlugins: true, report: .pending),
+                [.quit, .restart, .diagnosticReport])
         }
         let other = FatalRecoveryIncident(message: "Unknown option EADDRINUSE_HELP", phase: .startup, source: .sidecar)
         XCTAssertFalse(other.addressInUse)
@@ -38,10 +43,12 @@ final class RecoveryChoicesTests: XCTestCase {
 
     func testDevelopmentAndFailedReportOnlyOfferAvailableActions() {
         let incident = FatalRecoveryIncident(message: "failure", phase: .startup, source: .sidecar)
-        XCTAssertEqual(RecoveryDialog.actions(for: incident, canRestart: false, canDisablePlugins: true, report: .pending),
-                       [.quit, .diagnosticReport])
-        XCTAssertEqual(RecoveryDialog.actions(for: incident, canRestart: true, canDisablePlugins: false, report: .unavailable),
-                       [.quit, .restart, .safeModeRestart])
+        XCTAssertEqual(
+            RecoveryDialog.actions(for: incident, canRestart: false, canDisablePlugins: true, report: .pending),
+            [.quit, .diagnosticReport])
+        XCTAssertEqual(
+            RecoveryDialog.actions(for: incident, canRestart: true, canDisablePlugins: false, report: .unavailable),
+            [.quit, .restart, .safeModeRestart])
     }
 
     func testDetailBoundsOriginalErrorAndKeepsBothReportAndOperationFailure() {

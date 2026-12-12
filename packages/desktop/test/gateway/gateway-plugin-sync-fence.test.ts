@@ -432,7 +432,7 @@ test('⑥ wiring lock: both entries consume the ONE leg; the sync execution keep
   const hostAssemblyWiringSites = hostAssembly.split('syncGatewayChamberPluginsFor').length - 1
   assert.ok(hostAssemblyWiringSites >= 3, 'the leg feeds the auto subscription AND the manual ctx (declaration + two injections)')
   const ctx = source('../../shell-assembly-ctx.ts')
-  assert.ok(ctx.includes('syncGatewayChamberPluginsFor(id: string): Promise<'),
+  assert.match(ctx, /syncGatewayChamberPluginsFor\(\s*id: string,?\s*\): Promise</u,
     'the manual ctx passes ONLY the instance id (no URL/header/spki mirror)')
   const syncModule = source('../../gateway-plugin-sync.ts')
   assert.ok(syncModule.includes('if (!fence()) {'), 'pre-network fence after the local package read')

@@ -32,10 +32,7 @@ import {
   type SessionStreamHealthPlan,
   type SessionStreamHealthState,
 } from './session-stream-health.ts'
-import {
-  hasSessionStreamResync, resyncSessionStream,
-  type SessionsLoose,
-} from './session-stream-health-probe.ts'
+import { hasSessionStreamResync, resyncSessionStream, type SessionsLoose } from './session-stream-health-probe.ts'
 import { SessionStreamHealthChip, type SessionStreamHealthInjected } from './SessionStreamHealthChip.tsx'
 
 /** The official conversation header actions row (list, session scope). */
@@ -132,12 +129,17 @@ export function registerSessionStreamHealthSeat(ctx: ClientContext, t: Translate
     // side effect is the automatic heal executed by `step`.
   }
 
-  ctx.slots.inject(STREAM_HEALTH_HEADER_SLOT, () => ctx.slots.register({
-    name: STREAM_HEALTH_HEADER_SLOT,
-    id: SLOT_ID,
-    // Same row as the vendor session actions; 0 keeps their order and leaves room on either side.
-    order: 0,
-    label: () => t('streamHealth.label'),
-    inject: () => face,
-  }, SessionStreamHealthChip))
+  ctx.slots.inject(STREAM_HEALTH_HEADER_SLOT, () =>
+    ctx.slots.register(
+      {
+        name: STREAM_HEALTH_HEADER_SLOT,
+        id: SLOT_ID,
+        // Same row as the vendor session actions; 0 keeps their order and leaves room on either side.
+        order: 0,
+        label: () => t('streamHealth.label'),
+        inject: () => face,
+      },
+      SessionStreamHealthChip,
+    ),
+  )
 }

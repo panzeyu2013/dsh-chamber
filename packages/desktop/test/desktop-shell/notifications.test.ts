@@ -297,12 +297,17 @@ test('fresh proof entries are always written under the current identity scheme',
 })
 test('the proof store attaches before the first sync and flushes before the renderer push', () => {
   const store = stripComments(readFileSync(new URL('../../notification-sources.ts', import.meta.url), 'utf8')).split('export function initializeNotificationSourceRegistry')[1]!
-  assert.ok(store.indexOf('notificationSourceProofs.attach(') < store.indexOf('synchronizeNotificationSources('), 'attach must precede the first sync')
-  assert.equal((store.match(/retainMissing: unhealthy/gu) ?? []).length, 1,
+  const attached = store.indexOf('notificationSourceProofs.attach(')
+  assert.ok(attached >= 0 && attached < store.indexOf('synchronizeNotificationSources('), 'attach must precede the first sync')
+  assert.match(store, /const options = \{ retainMissing: unhealthy \}/u)
+  assert.match(store, /synchronizeNotificationSources\(\s*resolveNotificationSources\(sm\.listInstances\(\), options\),\s*options,?\s*\)/u,
     'BOTH the projection and the sync must retain missing rows (dropping either deletes proofs on a degraded roster)')
   assert.match(store, /if \(!unhealthy\) notificationSourceProofs\.persist\(\)/)
   const transition = stripComments(readFileSync(new URL('../../host-registry-transition.ts', import.meta.url), 'utf8'))
-  assert.ok(transition.indexOf('persistNotificationSourceProofs()') < transition.indexOf('publish({ removedIds'), 'the roster is flushed before the renderer push')
+  const synced = transition.indexOf('synchronizeNotificationSources(projected)')
+  const flushed = transition.indexOf('persistNotificationSourceProofs()', synced)
+  const published = transition.search(/publish\(\{\s*removedIds/u)
+  assert.ok(synced >= 0 && synced < flushed && flushed < published, 'the updated roster is flushed after sync and before the renderer push')
 })
 
 test('a renderer navigation drops claims the previous document can never settle', () => {

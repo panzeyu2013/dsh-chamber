@@ -37,7 +37,7 @@ export interface PrimeInput {
   hasFallback: boolean
 }
 
-export type PrimeDecision = "self" | "cached" | "fallback" | "none"
+export type PrimeDecision = 'self' | 'cached' | 'fallback' | 'none'
 
 /**
  * Decide what one instance should project when the active source changes.
@@ -47,12 +47,12 @@ export type PrimeDecision = "self" | "cached" | "fallback" | "none"
  * - `none`: already primed, or a mounted target whose projector repaints itself.
  */
 export function decidePrime(input: PrimeInput): PrimeDecision {
-  if (input.active === undefined || input.active === input.self) return "self"
-  if (input.primedFor === input.active) return "none"
-  if (input.activeMounted) return "none"
-  if (input.hasCached) return "cached"
-  if (input.hasFallback) return "fallback"
-  return "none"
+  if (input.active === undefined || input.active === input.self) return 'self'
+  if (input.primedFor === input.active) return 'none'
+  if (input.activeMounted) return 'none'
+  if (input.hasCached) return 'cached'
+  if (input.hasFallback) return 'fallback'
+  return 'none'
 }
 
 /** Default bound on remembered sources (one document, a handful of sources). */
@@ -82,24 +82,30 @@ export function createSourceThemeCache(limit: number = SOURCE_THEME_CACHE_LIMIT)
       else mounted.delete(sourceId)
     },
     isMounted: sourceId => mounted.has(sourceId),
-    markPrimed: sourceId => { primed = sourceId },
+    markPrimed: sourceId => {
+      primed = sourceId
+    },
     primedFor: () => primed,
-    clearPrimed: () => { primed = undefined },
+    clearPrimed: () => {
+      primed = undefined
+    },
   }
 }
 
-const CACHE_SLOT = "__dshChamberSourceThemeCache__"
+const CACHE_SLOT = '__dshChamberSourceThemeCache__'
 
 /** Page-scoped bag for the cache slot. */
 const pageGlobal = globalThis as unknown as Record<string, unknown>
 
 /** Accepts a cache installed by another evaluation of this module. */
 function isSourceThemeCache(value: unknown): value is SourceThemeCache {
-  if (typeof value !== "object" || value === null) return false
+  if (typeof value !== 'object' || value === null) return false
   const candidate = value as Partial<SourceThemeCache>
-  return typeof candidate.remember === "function"
-    && typeof candidate.snapshotOf === "function"
-    && typeof candidate.markPrimed === "function"
+  return (
+    typeof candidate.remember === 'function' &&
+    typeof candidate.snapshotOf === 'function' &&
+    typeof candidate.markPrimed === 'function'
+  )
 }
 
 /** The page cache, created on first use. */

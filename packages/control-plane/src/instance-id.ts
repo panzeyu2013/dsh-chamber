@@ -56,9 +56,11 @@ function isTransientCompetingRead(error: unknown): boolean {
     return (error as { transient?: unknown }).transient === true
   }
   const message = error instanceof Error ? error.message : ''
-  return message.includes('changed while opening')
-    || message.includes('changed during read')
-    || message.includes('became unsafe before read')
+  return (
+    message.includes('changed while opening') ||
+    message.includes('changed during read') ||
+    message.includes('became unsafe before read')
+  )
 }
 
 /** Read or exclusively create the process owner's durable instance UUID. */
@@ -66,13 +68,14 @@ export function ensureInstanceId(stateDir: string, deps: InstanceIdDeps = {}): s
   const file = join(stateDir, 'instance-id')
   const retryAttempts = deps.retryAttempts ?? DEFAULT_RETRY_ATTEMPTS
   const retryDelayMs = deps.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
-  if (!Number.isInteger(retryAttempts) || retryAttempts < 0
-    || !Number.isInteger(retryDelayMs) || retryDelayMs < 0) {
+  if (!Number.isInteger(retryAttempts) || retryAttempts < 0 || !Number.isInteger(retryDelayMs) || retryDelayMs < 0) {
     throw new Error('instance-id retry policy must use non-negative integers')
   }
-  const sleep = deps.sleep ?? ((delayMs: number) => {
-    if (delayMs > 0) Atomics.wait(sleepCell, 0, 0, delayMs)
-  })
+  const sleep =
+    deps.sleep ??
+    ((delayMs: number) => {
+      if (delayMs > 0) Atomics.wait(sleepCell, 0, 0, delayMs)
+    })
 
   // Owns a newly-created root (0700); never chmods an existing caller-selected root as a read side effect.
   ensurePrivateDirectoryNoFollow(stateDir, 0o700, { existingMode: 'preserve' })
@@ -104,8 +107,7 @@ export function ensureInstanceId(stateDir: string, deps: InstanceIdDeps = {}): s
     }
     if (attempt < retryAttempts) sleep(retryDelayMs)
   }
-  throw new Error(
-    `instance-id did not settle to a valid UUID after ${retryAttempts + 1} reads: ${file}`,
-    { cause: lastError },
-  )
+  throw new Error(`instance-id did not settle to a valid UUID after ${retryAttempts + 1} reads: ${file}`, {
+    cause: lastError,
+  })
 }

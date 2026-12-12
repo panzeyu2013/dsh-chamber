@@ -86,7 +86,9 @@ export function createNotificationLedger(options: { limit?: number } = {}) {
           entry.identity === undefined
             ? undefined
             : 'identity=' + entry.identity + ' (' + String(entry.identitySource ?? '?') + ')',
-        ].filter((part): part is string => part !== undefined).join(' '),
+        ]
+          .filter((part): part is string => part !== undefined)
+          .join(' '),
       })
     },
     /**

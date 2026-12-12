@@ -6,8 +6,10 @@ const FIRST_ITEM_LEASE_MS = 1_200
 const MAX_BACKGROUND_OPENINGS = 2
 
 type ReleaseOpening = () => void
-export type WaitForSessionOpen = (sourceId: string, signal: AbortSignal) =>
-  ReleaseOpening | Promise<ReleaseOpening | undefined> | undefined
+export type WaitForSessionOpen = (
+  sourceId: string,
+  signal: AbortSignal,
+) => ReleaseOpening | Promise<ReleaseOpening | undefined> | undefined
 
 interface WaitingOpen {
   sourceId: string
@@ -84,7 +86,10 @@ export function createSessionOpenPacer(viewStore: ViewStore): WaitForSessionOpen
       }
       const waiter: WaitingOpen = {
         sourceId,
-        settle(release) { cleanup(); resolve(release) },
+        settle(release) {
+          cleanup()
+          resolve(release)
+        },
       }
       queued.add(waiter)
       signal.addEventListener('abort', abort, { once: true })
@@ -100,10 +105,15 @@ interface Observable<T> {
 }
 
 interface SessionCatalog {
-  list: Observable<{ byId: Record<string, {
-    running: boolean
-    retainedBy: Record<string, number>
-  }> }>
+  list: Observable<{
+    byId: Record<
+      string,
+      {
+        running: boolean
+        retainedBy: Record<string, number>
+      }
+    >
+  }>
   binding(id: string): { session: { getSnapshot(): { openState: string } } } | undefined
 }
 
@@ -119,13 +129,22 @@ function isIdleRecentView({ sessions, attention }: DemandSource, id: string): bo
     const row = sessions.list.getSnapshot().byId[id]
     // Slash-command warmup temporarily retains every cached session during
     // reconnect. It uses commands.list independently of the event journal.
-    if (row?.running !== false || !(row.retainedBy.recentViews > 0)
-      || Object.keys(row.retainedBy).some(key =>
-        key !== 'recentViews' && key !== 'draft' && key !== 'commandCatalog')) return false
+    if (
+      row?.running !== false ||
+      !(row.retainedBy.recentViews > 0) ||
+      Object.keys(row.retainedBy).some(key => key !== 'recentViews' && key !== 'draft' && key !== 'commandCatalog')
+    )
+      return false
     const status = attention.getSnapshot().get(id)
-    return !status?.running && status?.pendingInteraction === undefined && !status?.completionUnread
-      && sessions.binding(id)?.session.getSnapshot().openState === 'open'
-  } catch { return false }
+    return (
+      !status?.running &&
+      status?.pendingInteraction === undefined &&
+      !status?.completionUnread &&
+      sessions.binding(id)?.session.getSnapshot().openState === 'open'
+    )
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -133,9 +152,7 @@ function isIdleRecentView({ sessions, attention }: DemandSource, id: string): bo
  * one pair of observers, but keep independent cancellation. The watchdog asks
  * before starting its deadline. Ordinary passive reads never enter this wait.
  */
-export function createSessionOpenGate(
-  ctx: object, sourceId: string, local: boolean, pace: WaitForSessionOpen,
-) {
+export function createSessionOpenGate(ctx: object, sourceId: string, local: boolean, pace: WaitForSessionOpen) {
   const waiting = new Set<{ id: string; finish(): void }>()
   let watching: DemandSource | undefined
   let stops: (() => void)[] = []
@@ -160,7 +177,9 @@ export function createSessionOpenGate(
           sessions: reflect?.get('sessions', false) as SessionCatalog,
           attention: reflect?.get('uiSession.sessionStatus', false) as Observable<Attention>,
         }
-      } catch { return }
+      } catch {
+        return
+      }
     }
     if (!isIdleRecentView(source, id)) return
     return new Promise<void>((resolve, reject) => {
@@ -173,7 +192,11 @@ export function createSessionOpenGate(
           const cleanup = stops
           stops = []
           for (const stop of cleanup) {
-            try { stop() } catch { /* a disposed context must not strand this wait */ }
+            try {
+              stop()
+            } catch {
+              /* a disposed context must not strand this wait */
+            }
           }
         }
         if (signal.aborted) reject(signal.reason)
@@ -189,7 +212,9 @@ export function createSessionOpenGate(
         }
         signal.addEventListener('abort', finish, { once: true })
         if (signal.aborted || !isIdleRecentView(source, id)) finish()
-      } catch { finish() }
+      } catch {
+        finish()
+      }
     })
   }
 
@@ -197,8 +222,8 @@ export function createSessionOpenGate(
     waitForProbe: waitForDemand,
     wait(signal: AbortSignal, request: unknown) {
       const follow = request as { address?: unknown; activate?: boolean; assistantStream?: boolean } | undefined
-      const resume = follow?.activate === true && follow.assistantStream === true
-        ? waitForDemand(signal, follow.address) : undefined
+      const resume =
+        follow?.activate === true && follow.assistantStream === true ? waitForDemand(signal, follow.address) : undefined
       return resume ? resume.then(() => pace(sourceId, signal)) : pace(sourceId, signal)
     },
   }

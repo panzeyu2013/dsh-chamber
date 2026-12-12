@@ -41,7 +41,9 @@ export function useDeadline(deadline: number | null): boolean {
       timer = setTimeout(arm, Math.min(remaining, MAX_TIMEOUT_MS))
     }
     arm()
-    return () => { if (timer !== undefined) clearTimeout(timer) }
+    return () => {
+      if (timer !== undefined) clearTimeout(timer)
+    }
   }, [deadline])
   return deadlineFired(deadline, Date.now(), firedFor)
 }

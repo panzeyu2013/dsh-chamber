@@ -30,11 +30,12 @@
  */
 import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 
+import { isRecord, postUnary, type UnaryPostOutcome } from '@dsh-chamber/dsh-chamber-client-core'
 import {
-  isRecord, postUnary,
-  type UnaryPostOutcome,
-} from '@dsh-chamber/dsh-chamber-client-core'
-import { httpBudgetLaneFor, httpBudgetLeaseFor, runWithHttpBudget } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+  httpBudgetLaneFor,
+  httpBudgetLeaseFor,
+  runWithHttpBudget,
+} from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 
 /** The upstream row id that makes the instance's official Plugins page reachable. */
 export const PLUGIN_MANAGER_ROW_ID = '@deepseek-ai/dsh-client-ui-plugin-manager'
@@ -114,17 +115,26 @@ export async function probeOfficialPluginsPage(
   let outcome: UnaryPostOutcome
   try {
     const { basePath } = getInstanceClient(sourceId)
-    outcome = await runWithHttpBudget({
-      sourceId,
-      kind: 'unary',
-      lane: httpBudgetLaneFor(sourceId),
-      leaseMs: httpBudgetLeaseFor(30_000),
-      queueDeadlineAt: Date.now() + 10_000,
-      label: 'plugin-capability',
-    }, () => postUnary(basePath, 'clientGraph/graph', {}, {
-      fetchImpl: deps.fetchImpl,
-      origin: deps.origin,
-    }))
+    outcome = await runWithHttpBudget(
+      {
+        sourceId,
+        kind: 'unary',
+        lane: httpBudgetLaneFor(sourceId),
+        leaseMs: httpBudgetLeaseFor(30_000),
+        queueDeadlineAt: Date.now() + 10_000,
+        label: 'plugin-capability',
+      },
+      () =>
+        postUnary(
+          basePath,
+          'clientGraph/graph',
+          {},
+          {
+            fetchImpl: deps.fetchImpl,
+            origin: deps.origin,
+          },
+        ),
+    )
   } catch {
     return 'unknown'
   }

@@ -14,7 +14,7 @@ export const CRITICAL_RUNTIME_FILES = [
   'node_modules/@deepseek-ai/dsh/lib/bin.js',
 ] as const
 
-export type CriticalRuntimeFile = typeof CRITICAL_RUNTIME_FILES[number]
+export type CriticalRuntimeFile = (typeof CRITICAL_RUNTIME_FILES)[number]
 
 /** Digest wire shape: `sha256-` + standard base64 (43 chars + trailing `=`). */
 export const CRITICAL_FILE_DIGEST_PATTERN = /^sha256-[A-Za-z0-9+/]{43}=$/
@@ -31,7 +31,12 @@ export function openCriticalRuntimeFile(rootReal: string, candidate: string): Cr
   if (!info.isFile() || info.isSymbolicLink()) return { kind: 'not-regular-file' }
   const fileReal = realpathSync(candidate)
   const fromRoot = relative(rootReal, fileReal)
-  if (fromRoot === '' || fromRoot === '..' || fromRoot.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) || isAbsolute(fromRoot)) {
+  if (
+    fromRoot === '' ||
+    fromRoot === '..' ||
+    fromRoot.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) ||
+    isAbsolute(fromRoot)
+  ) {
     return { kind: 'escapes-tree' }
   }
   return { kind: 'file', path: candidate }

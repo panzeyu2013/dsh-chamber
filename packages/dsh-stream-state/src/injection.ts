@@ -102,17 +102,13 @@ export function readInjectionHarness(target: unknown = globalThis): InjectionHar
   const candidate = (target as Record<string, unknown> | null | undefined)?.[INJECTION_GLOBAL_KEY]
   if (candidate === null || typeof candidate !== 'object') return undefined
   const view = candidate as Partial<InjectionHarness>
-  if (typeof view.poll !== 'function' || typeof view.consume !== 'function'
-      || typeof view.armed !== 'function') return undefined
+  if (typeof view.poll !== 'function' || typeof view.consume !== 'function' || typeof view.armed !== 'function')
+    return undefined
   return candidate as InjectionHarness
 }
 
 /** One scenario's fault, consumed once (the per-item carrier read). */
-function injectedFault(
-  harness: InjectionHarness | undefined,
-  scenario: InjectionScenario,
-  at: number,
-): boolean {
+function injectedFault(harness: InjectionHarness | undefined, scenario: InjectionScenario, at: number): boolean {
   if (harness === undefined) return false
   return harness.consume(scenario, at)
 }

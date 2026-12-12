@@ -30,14 +30,16 @@ enum StatusItemIcon {
         let image = NSImage(size: size)
         for scale in [1, 2] {
             let pixels = Int(size.width) * scale
-            guard let rep = NSBitmapImageRep(
-                bitmapDataPlanes: nil,
-                pixelsWide: pixels, pixelsHigh: pixels,
-                bitsPerSample: 8, samplesPerPixel: 4,
-                hasAlpha: true, isPlanar: false,
-                colorSpaceName: .deviceRGB,
-                bytesPerRow: 0, bitsPerPixel: 0
-            ) else { continue }
+            guard
+                let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: pixels, pixelsHigh: pixels,
+                    bitsPerSample: 8, samplesPerPixel: 4,
+                    hasAlpha: true, isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0, bitsPerPixel: 0
+                )
+            else { continue }
             // rep.size 必须先定：绘制域 = rep.size，否则 18pt 只会落在 rep 的一角。
             rep.size = size
             NSGraphicsContext.saveGraphicsState()

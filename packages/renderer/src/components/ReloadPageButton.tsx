@@ -13,7 +13,12 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.
 
 export function ReloadPageButton({ label }: { label: string }): ReactNode {
   return (
-    <Button variant="outline" onClick={() => { window.location.reload() }}>
+    <Button
+      variant="outline"
+      onClick={() => {
+        window.location.reload()
+      }}
+    >
       {label}
     </Button>
   )

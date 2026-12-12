@@ -78,9 +78,10 @@ export interface ForensicsRing {
  * {@link FORENSICS_RING_CAP}, since a ring that cannot hold anything is not a buffer.
  */
 export function createForensicsRing(options: { readonly cap?: number } = {}): ForensicsRing {
-  const cap = Number.isFinite(options.cap) && (options.cap as number) >= 1
-    ? Math.floor(options.cap as number)
-    : FORENSICS_RING_CAP
+  const cap =
+    Number.isFinite(options.cap) && (options.cap as number) >= 1
+      ? Math.floor(options.cap as number)
+      : FORENSICS_RING_CAP
   const entries: ForensicsEntry[] = []
   let seq = 0
   return {
@@ -98,7 +99,7 @@ export function createForensicsRing(options: { readonly cap?: number } = {}): Fo
     },
     snapshot(): readonly ForensicsEntry[] {
       // Copies, not references: a reader or sink must not corrupt the retained tail.
-      return entries.map((entry) => ({ ...entry }))
+      return entries.map(entry => ({ ...entry }))
     },
     flush(sink: ForensicsSink): number {
       const flushed = entries.splice(0, entries.length)

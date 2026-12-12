@@ -7,7 +7,30 @@
 export type * from './instance-api.ts'
 export type * from './instance-rpc-error.ts'
 export { InstanceRpcError } from './instance-rpc-error.ts'
-export { InstanceDomainMissingError, MutationOutcomeUnknownError, ResponseLostError, archiveSession, createHostDirectory, createSession, createWorkspace, deleteWorkspace, emptyAggregate, fetchInstanceSnapshot, forkSession, getInstanceClient, insertSessionBefore, insertWorkspaceBefore, isInstanceUnavailable, listHostDirectory, purgeArchivedSessions, releaseInstanceClient, renameSession, renameWorkspace, searchSessions, stopSessionsForPurge } from './instance-api.ts'
+export {
+  InstanceDomainMissingError,
+  MutationOutcomeUnknownError,
+  ResponseLostError,
+  archiveSession,
+  createHostDirectory,
+  createSession,
+  createWorkspace,
+  deleteWorkspace,
+  emptyAggregate,
+  fetchInstanceSnapshot,
+  forkSession,
+  getInstanceClient,
+  insertSessionBefore,
+  insertWorkspaceBefore,
+  isInstanceUnavailable,
+  listHostDirectory,
+  purgeArchivedSessions,
+  releaseInstanceClient,
+  renameSession,
+  renameWorkspace,
+  searchSessions,
+  stopSessionsForPurge,
+} from './instance-api.ts'
 export { readSessionWorkingDirectory } from './instance-api.ts'
 export type * from './workspace-mutations.ts'
 export { createWorkspaceForSource, deleteWorkspaceForSource, renameWorkspaceForSource } from './workspace-mutations.ts'
@@ -17,29 +40,90 @@ export type * from './wire-error.ts'
 export type { InstanceUnavailableError } from './wire-error.ts'
 export { throwIfInstanceUnavailable, wrapWireError } from './wire-error.ts'
 export type * from './control-plane-client.ts'
-export { controlPlaneUrl, post, request, subscribeHostHealth, toConnectionSummary, toLocalWriterDiagnosis } from './control-plane-client.ts'
+export {
+  controlPlaneUrl,
+  post,
+  request,
+  subscribeHostHealth,
+  toConnectionSummary,
+  toLocalWriterDiagnosis,
+} from './control-plane-client.ts'
 export type * from './aggregate-store.ts'
 export { SOURCE_PHASE_UNKNOWN, chamberBridge, isValidProducerSourceFingerprint } from './aggregate-store.ts'
 export type * from './client-plugin-loader.ts'
-export { BundleLoadTimeoutError, clientPluginRowOwner, dedupeCoveredRows, loadClientPluginRows } from './client-plugin-loader.ts'
+export {
+  BundleLoadTimeoutError,
+  clientPluginRowOwner,
+  dedupeCoveredRows,
+  loadClientPluginRows,
+} from './client-plugin-loader.ts'
 export type * from './plugin-graph-recheck.ts'
 export { isChannelClassDiagnostic, recheckPluginGraphDiagnostic } from './plugin-graph-recheck.ts'
 export type * from './settings-shell.ts'
 export type { SourcePresentation } from './source-presentation.ts'
-export { SETTINGS_SHELL_ENTRY_ID, SETTINGS_SHELL_SHADOW_PRIORITY, classifySettingsSeatOccupant, settingsSeatTakeoverMessage } from './settings-shell.ts'
+export {
+  SETTINGS_SHELL_ENTRY_ID,
+  SETTINGS_SHELL_SHADOW_PRIORITY,
+  classifySettingsSeatOccupant,
+  settingsSeatTakeoverMessage,
+} from './settings-shell.ts'
 export type * from './derive.ts'
-export { SEARCH_QUERY_MAX_CODE_UNITS, basenameOf, canonicalPathKey, deriveArchivedSessions, deriveLocalSearchMatches, deriveServerWorkspaces, factAtSignatureBucket, gapSignature, groupArchivedRows, instanceSnapshotSignature, mergeRuntimeFacts, mergeSearchResults, nextServerOrder, nextUpdatedOrder, orderServersForDisplay, orderUngroupedSessions, projectInstanceSnapshot, projectRuntimeFacts, reconciledSessionOrder, relativeTimeBucket, runningRingVisible, runtimeReportSignature, sanitizeSearchQuery, serversProjectionSignature, sessionDisplayTitle, sourceAccentColor, workspaceAccentStyle } from './derive.ts'
+export {
+  SEARCH_QUERY_MAX_CODE_UNITS,
+  basenameOf,
+  canonicalPathKey,
+  deriveArchivedSessions,
+  deriveLocalSearchMatches,
+  deriveServerWorkspaces,
+  factAtSignatureBucket,
+  gapSignature,
+  groupArchivedRows,
+  instanceSnapshotSignature,
+  mergeRuntimeFacts,
+  mergeSearchResults,
+  nextServerOrder,
+  nextUpdatedOrder,
+  orderServersForDisplay,
+  orderUngroupedSessions,
+  projectInstanceSnapshot,
+  projectRuntimeFacts,
+  reconciledSessionOrder,
+  relativeTimeBucket,
+  runningRingVisible,
+  runtimeReportSignature,
+  sanitizeSearchQuery,
+  serversProjectionSignature,
+  sessionDisplayTitle,
+  sourceAccentColor,
+  workspaceAccentStyle,
+} from './derive.ts'
 // Checkout-row placement leaf (design 08): derive owns visibility, this leaf
 // owns identity/placement. `orderCheckoutRows`/`checkoutRowId` stay on the
 // ./checkout-placement subpath (the sidebar drag consumes them there).
 export type * from './checkout-placement.ts'
-export { checkoutOrderKey, checkoutPathKey, checkoutWorkspaceOf, parseCheckoutOrderKey, pathIsWithin, planCheckoutPlacements } from './checkout-placement.ts'
-export { cachedServersProjectionSignature, createChamberProjectionSignatureCache, rememberServersProjectionSignature, type ChamberProjectionSignatureCache } from './projection-signature-cache.ts'
+export {
+  checkoutOrderKey,
+  checkoutPathKey,
+  checkoutWorkspaceOf,
+  parseCheckoutOrderKey,
+  pathIsWithin,
+  planCheckoutPlacements,
+} from './checkout-placement.ts'
+export {
+  cachedServersProjectionSignature,
+  createChamberProjectionSignatureCache,
+  rememberServersProjectionSignature,
+  type ChamberProjectionSignatureCache,
+} from './projection-signature-cache.ts'
 export type * from './projection-signature-cache.ts'
 // 仅开发档（devtools 页面全局）的页面渲染计数器（design 05 §3）：发布栅与投影派生各记
 // 一处；读面是 `globalThis.__dshChamberRenderCounters`，不是用户可见 UI、不持久化。
 export type * from './render-counters.ts'
-export { countChangedProjectionSources, recordProjectionPublish, recordSidebarRowDerivations } from './render-counters.ts'
+export {
+  countChangedProjectionSources,
+  recordProjectionPublish,
+  recordSidebarRowDerivations,
+} from './render-counters.ts'
 export type * from './completion-arm.ts'
 export { stepCompletionArm, sameTrueTable } from './completion-arm.ts'
 export type * from './workspace-echo.ts'
@@ -48,16 +132,54 @@ export { FLAT_ACCOUNT_KEY } from './flat-account.ts'
 export type * from './pin-partition.ts'
 export { partitionPinnedSessions } from './pin-partition.ts'
 export { workspaceTreeDepths, workspaceTreeParents } from './workspace-tree.ts'
-export { forgetPendingWorkspaces, reconcilePendingWorkspaces, recordPendingWorkspace, removePendingWorkspace, renamePendingWorkspace, sweepPendingWorkspaces, withWorkspaceEcho } from './workspace-echo.ts'
+export {
+  forgetPendingWorkspaces,
+  reconcilePendingWorkspaces,
+  recordPendingWorkspace,
+  removePendingWorkspace,
+  renamePendingWorkspace,
+  sweepPendingWorkspaces,
+  withWorkspaceEcho,
+} from './workspace-echo.ts'
 // 位置意图（pre-create 半边）：宿主 create 的 PREPEND 短暂态在回声能存在之前就已渲染。
 export type * from './workspace-placement.ts'
-export { forgetPendingPlacements, reconcilePendingPlacements, recordWorkspacePlacement, removePendingPlacement, removeUnclaimedPlacements, sweepPendingPlacements, withWorkspacePlacements } from './workspace-placement.ts'
+export {
+  forgetPendingPlacements,
+  reconcilePendingPlacements,
+  recordWorkspacePlacement,
+  removePendingPlacement,
+  removeUnclaimedPlacements,
+  sweepPendingPlacements,
+  withWorkspacePlacements,
+} from './workspace-placement.ts'
 // 删除意图（pre-delete 半边）：宿主删除的 order 帧把被删行沉到列表尾部（pinned client store 的
 // unranked-sink），本账本在**观察到下沉**的那一帧把它摘掉，权威 remove 帧再带走行。
 export type * from './workspace-removal.ts'
-export { forgetPendingRemovals, reconcilePendingRemovals, recordPendingWorkspaceRemoval, removePendingWorkspaceRemoval, sweepPendingRemovals, withoutPendingWorkspaceRemovals } from './workspace-removal.ts'
+export {
+  forgetPendingRemovals,
+  reconcilePendingRemovals,
+  recordPendingWorkspaceRemoval,
+  removePendingWorkspaceRemoval,
+  sweepPendingRemovals,
+  withoutPendingWorkspaceRemovals,
+} from './workspace-removal.ts'
 export type * from './session-echo.ts'
-export { forgetPendingArchives, forgetPendingSessions, reconcilePendingArchives, reconcilePendingSessions, recordPendingArchive, recordPendingSession, refreshPendingArchives, removePendingArchive, removePendingSession, sweepPendingArchives, sweepPendingSessions, voidPendingSessionPlacement, withPendingArchives, withSessionEcho } from './session-echo.ts'
+export {
+  forgetPendingArchives,
+  forgetPendingSessions,
+  reconcilePendingArchives,
+  reconcilePendingSessions,
+  recordPendingArchive,
+  recordPendingSession,
+  refreshPendingArchives,
+  removePendingArchive,
+  removePendingSession,
+  sweepPendingArchives,
+  sweepPendingSessions,
+  voidPendingSessionPlacement,
+  withPendingArchives,
+  withSessionEcho,
+} from './session-echo.ts'
 export type * from './session-restore.ts'
 export { onSessionRestored } from './session-restore.ts'
 export type * from './session-row-state.ts'
@@ -66,15 +188,54 @@ export { sessionOpenPromiseInFlight } from './session-open.ts'
 export type * from './session-create-ledger.ts'
 export { publishSessionCreationInstrument, sessionCreationLedger } from './session-create-ledger.ts'
 export type * from './session-mutations.ts'
-export { archiveSessionForSource, createSessionForSource, forgetForkTitleReservations, forkSessionForSource, pinSessionForSource, unarchiveSessionForSource, unpinSessionForSource } from './session-mutations.ts'
+export {
+  archiveSessionForSource,
+  createSessionForSource,
+  forgetForkTitleReservations,
+  forkSessionForSource,
+  pinSessionForSource,
+  unarchiveSessionForSource,
+  unpinSessionForSource,
+} from './session-mutations.ts'
 export type * from './open-intent.ts'
-export { EARLY_OPEN_BUDGET_MS, EARLY_OPEN_RETRY_MS, armOpenIntent, clearOpenIntents, getOpenIntent, getOpenIntentsSnapshot, projectableCurrent, releaseOpenIntent, shouldEarlyOpenSession, shouldHoldViewVeil, subscribeOpenIntent } from './open-intent.ts'
+export {
+  EARLY_OPEN_BUDGET_MS,
+  EARLY_OPEN_RETRY_MS,
+  armOpenIntent,
+  clearOpenIntents,
+  getOpenIntent,
+  getOpenIntentsSnapshot,
+  projectableCurrent,
+  releaseOpenIntent,
+  shouldEarlyOpenSession,
+  shouldHoldViewVeil,
+  subscribeOpenIntent,
+} from './open-intent.ts'
 export type * from './gateway-runtime.ts'
-export { REMOTE_PHASES, REMOTE_RESTART, REMOTE_RUNTIME_CONTROL_TIMEOUT_MS, REMOTE_SOURCES, REMOTE_STATUS_POLL_TIMEOUT_MS, fetchRemoteRuntimeStatus, fetchRemoteRuntimeVersions, pollRemoteRuntimeUntilSettled, remoteRuntimeAction, remoteRuntimeActionGates, remoteRuntimeControl, remoteRuntimeSetRegistry, resetRemoteRuntimeActivityOwners } from './gateway-runtime.ts'
+export {
+  REMOTE_PHASES,
+  REMOTE_RESTART,
+  REMOTE_RUNTIME_CONTROL_TIMEOUT_MS,
+  REMOTE_SOURCES,
+  REMOTE_STATUS_POLL_TIMEOUT_MS,
+  fetchRemoteRuntimeStatus,
+  fetchRemoteRuntimeVersions,
+  pollRemoteRuntimeUntilSettled,
+  remoteRuntimeAction,
+  remoteRuntimeActionGates,
+  remoteRuntimeControl,
+  remoteRuntimeSetRegistry,
+  resetRemoteRuntimeActivityOwners,
+} from './gateway-runtime.ts'
 export type * from './gateway-runtime-poll.ts'
 export { pollGatewayReady } from './gateway-runtime-poll.ts'
 export type * from './managed-runtime.ts'
-export { MANAGED_RUNTIME_TRANSIENT_STATES, fetchManagedRuntimeState, managedRuntimeDown, managedRuntimeUnusable } from './managed-runtime.ts'
+export {
+  MANAGED_RUNTIME_TRANSIENT_STATES,
+  fetchManagedRuntimeState,
+  managedRuntimeDown,
+  managedRuntimeUnusable,
+} from './managed-runtime.ts'
 export type * from './runtime-refusal.ts'
 export { classifyRuntimeRefusal, serverRefusalText } from './runtime-refusal.ts'
 export type * from './error-text.ts'
@@ -84,17 +245,50 @@ export { createListenerSet } from './listener-set.ts'
 export type * from './boot-gap-shape.ts'
 export { bootGapShape } from './boot-gap-shape.ts'
 export type * from './view-prefs.ts'
-export { clearSourceBookkeeping, flushScheduledActivityWrites, getViewPrefs, scheduleUpdatedOrderWrite, subscribeViewPrefs, updateViewPrefs } from './view-prefs.ts'
+export {
+  clearSourceBookkeeping,
+  flushScheduledActivityWrites,
+  getViewPrefs,
+  scheduleUpdatedOrderWrite,
+  subscribeViewPrefs,
+  updateViewPrefs,
+} from './view-prefs.ts'
 export type * from './search-state.ts'
-export { clearSearch, collapseSearch, expandSearch, getSearchStates, setSearchFetcher, setSearchQuery, subscribeSearch } from './search-state.ts'
+export {
+  clearSearch,
+  collapseSearch,
+  expandSearch,
+  getSearchStates,
+  setSearchFetcher,
+  setSearchQuery,
+  subscribeSearch,
+} from './search-state.ts'
 export type * from './pending-click.ts'
 export { clearPendingClick, isClickInsidePendingRow, noteSessionRowClick } from './pending-click.ts'
 export type * from './hover-intent.ts'
 export { HOVER_OPEN_DELAY_MS, createHoverIntent, dismissVisibleRowCard } from './hover-intent.ts'
 export type * from './prewarm-intent.ts'
-export { createPrewarmIntent, emptyIntentPrewarmBudget, intentPrewarmAllowed, intentPrewarmSpent, prioritizePrewarmSource } from './prewarm-intent.ts'
+export {
+  createPrewarmIntent,
+  emptyIntentPrewarmBudget,
+  intentPrewarmAllowed,
+  intentPrewarmSpent,
+  prioritizePrewarmSource,
+} from './prewarm-intent.ts'
 export type * from './workspace-git-flags.ts'
-export { clearWorkspaceGitFlags, getSourceRepoLayouts, getWorkspaceGitFlag, getWorkspaceGitFlagsVersion, hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded, markSourceGitFlagsLoaded, retainSourceWorkspaceFlags, setSourceRepoLayouts, setWorkspaceGitFlag, subscribeWorkspaceGitFlags } from './workspace-git-flags.ts'
+export {
+  clearWorkspaceGitFlags,
+  getSourceRepoLayouts,
+  getWorkspaceGitFlag,
+  getWorkspaceGitFlagsVersion,
+  hiddenByMainWorkspaceFold,
+  isSourceGitFlagsLoaded,
+  markSourceGitFlagsLoaded,
+  retainSourceWorkspaceFlags,
+  setSourceRepoLayouts,
+  setWorkspaceGitFlag,
+  subscribeWorkspaceGitFlags,
+} from './workspace-git-flags.ts'
 export type * from './workspace-drag-order.ts'
 export { resolveWorkspaceDrop } from './workspace-drag-order.ts'
 export type * from './todo-attention.ts'
@@ -115,7 +309,13 @@ export { recordEvidence } from './evidence-log.ts'
 // page-schedule / evidence-log 同规，见 verify:no-dead-exports 的判定口径）。
 export type * from './page-channel.ts'
 export { subscribePageChannel, installPageChannelEventSourceAudit, configurePageChannelLink } from './page-channel.ts'
-export { acceptsTransportStatus, linkEpochOf, linkHealthOf, linkReady, retainTransportStatuses } from './link-projection.ts'
+export {
+  acceptsTransportStatus,
+  linkEpochOf,
+  linkHealthOf,
+  linkReady,
+  retainTransportStatuses,
+} from './link-projection.ts'
 // 页面级插件刷新请求（design 09 §3.7 / design 15 §3）：设置面按来源请求一次
 // 客户端插件图重同步。请求面只经桶导出，两个符号分别被 renderer 的桥订阅与
 // settings-bridge 的重试动作消费（fan-out 复用 aggregate-store 的 createChannel）。
@@ -131,4 +331,13 @@ export { residentBridge } from './resident-store.ts'
 // 唯一生产消费者是 sidebar 包（发布/订阅/选中意图）；测试直接 import './panel-axis.ts'
 // （本模块的内部复位面不经桶导出）。
 export type * from './panel-axis.ts'
-export { PANEL_SELECT_INTENT_TTL_MS, consumePanelSelect, getPanelAxesSnapshot, onPanelSelectRequest, publishPanelAxis, requestPanelSelect, retirePanelAxis, subscribePanelAxes } from './panel-axis.ts'
+export {
+  PANEL_SELECT_INTENT_TTL_MS,
+  consumePanelSelect,
+  getPanelAxesSnapshot,
+  onPanelSelectRequest,
+  publishPanelAxis,
+  requestPanelSelect,
+  retirePanelAxis,
+  subscribePanelAxes,
+} from './panel-axis.ts'

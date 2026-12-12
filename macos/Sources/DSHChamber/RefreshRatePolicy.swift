@@ -60,8 +60,9 @@ enum RefreshRatePolicy {
         guard let screen else { return (nil, false) }
         let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         if let screenNumber,
-           let mode = CGDisplayCopyDisplayMode(CGDirectDisplayID(truncating: screenNumber)),
-           mode.refreshRate > 0 {
+            let mode = CGDisplayCopyDisplayMode(CGDirectDisplayID(truncating: screenNumber)),
+            mode.refreshRate > 0
+        {
             return (Int(mode.refreshRate.rounded()), false)
         }
         return (screen.maximumFramesPerSecond, true)
@@ -89,9 +90,11 @@ enum RefreshRatePolicy {
     /// 60 / 30**（preferredFramesPerSecond()，以及 preferredFramesPerSecondFromInterval()
     /// 把这两个 interval 归一回 60/30）；15ms/30ms 只是调度松弛量。不要「修正」成
     /// 66.7 / 33.3——那不是 WebKit 的 fps 口径。
-    static func effectiveCeiling(displayRefreshRate: Int?,
-                                 lowPowerMode: Bool,
-                                 preference: RefreshRatePreference) -> Int? {
+    static func effectiveCeiling(
+        displayRefreshRate: Int?,
+        lowPowerMode: Bool,
+        preference: RefreshRatePreference
+    ) -> Int? {
         guard let display = displayRefreshRate, display > 0 else { return nil }
         let base = preference == .displayRate ? display : nearestFullSpeedFramesPerSecond(display)
         return lowPowerMode ? max(1, base / lowPowerModeIntervalFactor) : base
@@ -105,10 +108,12 @@ enum RefreshRatePolicy {
 
     /// 启动日志：把「显示器刷新率 / 偏好状态 / 低电量模式 / 折算上限」写成一行，
     /// 该行是实机对表的基准（见 design 25 §5.1）。
-    static func startupLogLine(preference: RefreshRatePreference,
-                               displayRefreshRate: Int?,
-                               displayRefreshRateIsPanelMaximum: Bool,
-                               lowPowerMode: Bool) -> String {
+    static func startupLogLine(
+        preference: RefreshRatePreference,
+        displayRefreshRate: Int?,
+        displayRefreshRateIsPanelMaximum: Bool,
+        lowPowerMode: Bool
+    ) -> String {
         let preferenceText: String
         switch preference {
         case .displayRate: preferenceText = "已关闭(跟随显示器刷新率)"
@@ -117,13 +122,17 @@ enum RefreshRatePolicy {
         }
         // 回落取面板上限时必须显式标注，不能写成「当前模式」（SDK: maximumFramesPerSecond
         // 是屏幕支持的最大值，不是当前模式值）。
-        let displayText = displayRefreshRate.map {
-            "\($0)fps（\(displayRefreshRateIsPanelMaximum ? "面板上限" : "当前模式")）"
-        } ?? "未知"
-        var line = "[shell] 刷新率：显示器刷新率 \(displayText)；prefer-60fps 偏好=\(preferenceText)；低电量模式=\(lowPowerMode ? "开" : "关")"
-        if let ceiling = effectiveCeiling(displayRefreshRate: displayRefreshRate,
-                                          lowPowerMode: lowPowerMode,
-                                          preference: preference) {
+        let displayText =
+            displayRefreshRate.map {
+                "\($0)fps（\(displayRefreshRateIsPanelMaximum ? "面板上限" : "当前模式")）"
+            } ?? "未知"
+        var line =
+            "[shell] 刷新率：显示器刷新率 \(displayText)；prefer-60fps 偏好=\(preferenceText)；低电量模式=\(lowPowerMode ? "开" : "关")"
+        if let ceiling = effectiveCeiling(
+            displayRefreshRate: displayRefreshRate,
+            lowPowerMode: lowPowerMode,
+            preference: preference)
+        {
             line += " → 页面更新上限约 \(ceiling)fps"
         }
         if lowPowerMode {

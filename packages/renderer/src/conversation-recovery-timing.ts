@@ -36,18 +36,24 @@ interface Episode {
 /** Only an interrupted, presented remote conversation is measured. The read uses
  * the normal authenticated source API and never submits user input. User Timing
  * keeps the latest result per outcome; observers can collect a longer timeline. */
-export function observeConversationRecovery(view: ViewStore, remotes: RemotesStore, facts: FactsStore, runtime = {
-  generation: readInstanceConnectionGeneration,
-  health: readInstanceSessionStreamHealth,
-  read: (source: string, sessionId: string, signal: AbortSignal, onDispatched: () => void) =>
-    getInstanceClient(source).callUnary('session/projections', { request: { sessionId } }, signal, { onDispatched }),
-}): () => void {
+export function observeConversationRecovery(
+  view: ViewStore,
+  remotes: RemotesStore,
+  facts: FactsStore,
+  runtime = {
+    generation: readInstanceConnectionGeneration,
+    health: readInstanceSessionStreamHealth,
+    read: (source: string, sessionId: string, signal: AbortSignal, onDispatched: () => void) =>
+      getInstanceClient(source).callUnary('session/projections', { request: { sessionId } }, signal, { onDispatched }),
+  },
+): () => void {
   let episode: Episode | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
   let checkTimer: ReturnType<typeof setTimeout> | undefined
   let frame: number | undefined
   let foreground = currentPageForeground()
-  const attended = (e: Episode): number => e.attendedMs + (e.attendedSince === undefined ? 0 : performance.now() - e.attendedSince)
+  const attended = (e: Episode): number =>
+    e.attendedMs + (e.attendedSince === undefined ? 0 : performance.now() - e.attendedSince)
   const content = (source: string): HTMLElement | null =>
     document.querySelector(`[data-instance="${CSS.escape(source)}"] [data-conversation-session]`)
   const clearChecks = (): void => {
@@ -68,7 +74,9 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
     delete e.readFailed
   }
   const ownerRow = (rawId: string) => remotes.getSnapshot().instances.find(row => row.id === rawId)
-  const finish = (outcome: 'operable' | 'timeout' | 'superseded' | 'read-failed' | 'disposed' | 'waiting-timeout'): void => {
+  const finish = (
+    outcome: 'operable' | 'timeout' | 'superseded' | 'read-failed' | 'disposed' | 'waiting-timeout',
+  ): void => {
     const e = episode
     const expired = outcome === 'waiting-timeout' || outcome === 'timeout'
     if (!expired && outcome !== 'read-failed') episode = undefined
@@ -84,23 +92,34 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
     const name = 'dsh:recovery:conversation-' + outcome
     try {
       performance.clearMeasures(name)
-      performance.measure(name, { start: startAt, end, detail: {
-        sourceId: e.source, sessionId: e.session, startEvidence: e.start?.evidence ?? 'interruption',
-        interruptionMs: end - e.lostAt,
-        foregroundWaitMs: e.foregroundWaitAt === undefined ? null : end - e.foregroundWaitAt,
-        attendedMs: attended(e),
-        generationMs: e.generationAt === undefined ? null : e.generationAt - startAt,
-        dispatchedMs: e.dispatchedAt === undefined ? null : e.dispatchedAt - startAt,
-        sessionReadMs: e.acknowledgedAt === undefined ? null : e.acknowledgedAt - startAt,
-      } })
-    } catch { /* Timing is observational. */ }
+      performance.measure(name, {
+        start: startAt,
+        end,
+        detail: {
+          sourceId: e.source,
+          sessionId: e.session,
+          startEvidence: e.start?.evidence ?? 'interruption',
+          interruptionMs: end - e.lostAt,
+          foregroundWaitMs: e.foregroundWaitAt === undefined ? null : end - e.foregroundWaitAt,
+          attendedMs: attended(e),
+          generationMs: e.generationAt === undefined ? null : e.generationAt - startAt,
+          dispatchedMs: e.dispatchedAt === undefined ? null : e.dispatchedAt - startAt,
+          sessionReadMs: e.acknowledgedAt === undefined ? null : e.acknowledgedAt - startAt,
+        },
+      })
+    } catch {
+      /* Timing is observational. */
+    }
   }
   const arm = (e: Episode): void => {
     clearTimeout(deadline)
-    if (foreground && !e.timedOut) deadline = setTimeout(
-      () => { if (episode === e) finish(e.start ? 'timeout' : 'waiting-timeout') },
-      Math.max(0, 60_000 - attended(e)),
-    )
+    if (foreground && !e.timedOut)
+      deadline = setTimeout(
+        () => {
+          if (episode === e) finish(e.start ? 'timeout' : 'waiting-timeout')
+        },
+        Math.max(0, 60_000 - attended(e)),
+      )
   }
   const start = (e: Episode, evidence: StartEvidence): void => {
     if (e.start !== undefined) return
@@ -120,14 +139,24 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
     const status = remotes.getSnapshot().status[e.rawId]
     const sessionFacts = facts.getSnapshot().runtime[e.source]
     const target = content(e.source)
-    if (selected.active !== e.source || selected.painted !== e.source || !row
-      || row.sourceFingerprint !== e.fingerprint || row.statusOwner !== e.statusOwner || sourceIdForInstance(row) !== e.source
-      || (sessionFacts && sessionFacts.current !== e.session) || (target && target.dataset.conversationSession !== e.session)) {
+    if (
+      selected.active !== e.source ||
+      selected.painted !== e.source ||
+      !row ||
+      row.sourceFingerprint !== e.fingerprint ||
+      row.statusOwner !== e.statusOwner ||
+      sourceIdForInstance(row) !== e.source ||
+      (sessionFacts && sessionFacts.current !== e.session) ||
+      (target && target.dataset.conversationSession !== e.session)
+    ) {
       return finish('superseded')
     }
     const generation = runtime.generation(e.source, e.fingerprint)
-    const routable = status?.order?.owner === row.statusOwner && status?.kind === row.kind
-      && status.transport === row.transport && linkReady(status)
+    const routable =
+      status?.order?.owner === row.statusOwner &&
+      status?.kind === row.kind &&
+      status.transport === row.transport &&
+      linkReady(status)
     if (!routable || !generation || (e.generation !== undefined && e.generation !== generation)) invalidate(e)
     if (!routable || !generation) return
     if (!e.generation) {
@@ -140,19 +169,27 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
       if (e.request !== undefined || e.readFailed) return
       const request = new AbortController()
       e.request = request
-      void runtime.read(e.source, e.session, request.signal, () => {
-        if (!request.signal.aborted) e.dispatchedAt = performance.now()
-      })
+      void runtime
+        .read(e.source, e.session, request.signal, () => {
+          if (!request.signal.aborted) e.dispatchedAt = performance.now()
+        })
         .then(result => {
           if (episode !== e || request.signal.aborted) return
           if (runtime.generation(e.source, e.fingerprint) !== generation) return check()
           const value: unknown = result.ok ? result.value : undefined
-          if (!isRecord(value) || value.kind !== 'sequenced' || !isRecord(value.values)
-            || !Number.isSafeInteger(value.asOfSeq) || Number(value.asOfSeq) < -1) return finish('read-failed')
+          if (
+            !isRecord(value) ||
+            value.kind !== 'sequenced' ||
+            !isRecord(value.values) ||
+            !Number.isSafeInteger(value.asOfSeq) ||
+            Number(value.asOfSeq) < -1
+          )
+            return finish('read-failed')
           e.acknowledgedAt = performance.now()
           e.acknowledgedAttendedMs = attended(e)
           check()
-        }).catch(() => {
+        })
+        .catch(() => {
           if (episode !== e || request.signal.aborted) return
           if (runtime.generation(e.source, e.fingerprint) !== generation) return check()
           finish('read-failed')
@@ -160,10 +197,11 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
       return
     }
     if (!inFrame) {
-      if (frame === undefined) frame = requestAnimationFrame(() => {
-        frame = undefined
-        if (episode === e) check(true)
-      })
+      if (frame === undefined)
+        frame = requestAnimationFrame(() => {
+          frame = undefined
+          if (episode === e) check(true)
+        })
       return
     }
     const health = runtime.health(e.source, e.session)
@@ -172,7 +210,8 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
     }
     // A real acknowledgement may arrive well after the original timeout.
     // Give its local surface one bounded attended window to finish mounting.
-    if (!e.timedOut || attended(e) - (e.acknowledgedAttendedMs ?? 0) < 60_000) checkTimer = setTimeout(() => check(), 250)
+    if (!e.timedOut || attended(e) - (e.acknowledgedAttendedMs ?? 0) < 60_000)
+      checkTimer = setTimeout(() => check(), 250)
   }
   const lost = (source: string): void => {
     const rawId = rawInstanceIdFromSourceId(source)
@@ -182,8 +221,17 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
     if (!row || sourceIdForInstance(row) !== source) return
     const status = remotes.getSnapshot().status[rawId]
     const lostAt = performance.now()
-    episode = { source, rawId, fingerprint: row.sourceFingerprint, statusOwner: row.statusOwner, session, status, lostAt, attendedMs: 0,
-      ...(foreground ? { attendedSince: lostAt, foregroundWaitAt: lostAt } : {}) }
+    episode = {
+      source,
+      rawId,
+      fingerprint: row.sourceFingerprint,
+      statusOwner: row.statusOwner,
+      session,
+      status,
+      lostAt,
+      attendedMs: 0,
+      ...(foreground ? { attendedSince: lostAt, foregroundWaitAt: lostAt } : {}),
+    }
     arm(episode)
   }
   const stream = (event: Event): void => {
@@ -195,7 +243,11 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
         return
       }
       lost(source)
-    } else if (kind === 'generation-ready' && episode?.source === source && runtime.generation(source, episode.fingerprint)) {
+    } else if (
+      kind === 'generation-ready' &&
+      episode?.source === source &&
+      runtime.generation(source, episode.fingerprint)
+    ) {
       start(episode, 'generation-ready')
       episode.readFailed = false
       check()
@@ -212,7 +264,12 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
     }
     check()
   })
-  const online = (): void => { if (episode) { start(episode, 'browser-online'); check() } }
+  const online = (): void => {
+    if (episode) {
+      start(episode, 'browser-online')
+      check()
+    }
+  }
   let previousSnapshot = remotes.getSnapshot()
   const unsubscribeStatus = remotes.subscribe(() => {
     const previous = previousSnapshot
@@ -222,14 +279,25 @@ export function observeConversationRecovery(view: ViewStore, remotes: RemotesSto
       const source = view.getSnapshot().painted
       const id = rawInstanceIdFromSourceId(source)
       const status = id && next.status[id]
-      if (id && status && linkReady(previous.status[id]) && !linkReady(status) && status.phase !== 'idle' && !status.requiresUserAction) lost(source)
+      if (
+        id &&
+        status &&
+        linkReady(previous.status[id]) &&
+        !linkReady(status) &&
+        status.phase !== 'idle' &&
+        !status.requiresUserAction
+      )
+        lost(source)
       return
     }
     const e = episode
     const status = next.status[e.rawId]
     if (next.instances === previous.instances && previous.status[e.rawId] === status) return
     if (linkEpochOf(e.status) !== linkEpochOf(status)) invalidate(e)
-    if (transportRecovered(e.status, status)) { e.readFailed = false; start(e, 'transport-ready') }
+    if (transportRecovered(e.status, status)) {
+      e.readFailed = false
+      start(e, 'transport-ready')
+    }
     e.status = status
     check()
   })

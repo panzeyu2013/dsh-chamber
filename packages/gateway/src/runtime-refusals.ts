@@ -52,11 +52,12 @@ export type EnvPinnedOperation = 'version mutations' | 'metadata recovery' | 're
  *  data recovery stays allowed) and setRegistry. */
 export function envPinnedRefusal(op: EnvPinnedOperation): RuntimeRefusal<'env_override_active'> {
   // The tails differ in verb number; each variant reproduces its exact bytes.
-  const error = op === 'version mutations'
-    ? 'runtime is pinned by DSH_GATEWAY_DSH_PATH (env always wins); version mutations are disabled'
-    : op === 'metadata recovery'
-      ? 'runtime is pinned by DSH_GATEWAY_DSH_PATH (env always wins); metadata recovery is disabled'
-      : 'runtime is pinned by DSH_GATEWAY_DSH_PATH (env always wins); registry mutation is disabled'
+  const error =
+    op === 'version mutations'
+      ? 'runtime is pinned by DSH_GATEWAY_DSH_PATH (env always wins); version mutations are disabled'
+      : op === 'metadata recovery'
+        ? 'runtime is pinned by DSH_GATEWAY_DSH_PATH (env always wins); metadata recovery is disabled'
+        : 'runtime is pinned by DSH_GATEWAY_DSH_PATH (env always wins); registry mutation is disabled'
   return { error, code: 'env_override_active' }
 }
 
@@ -67,11 +68,12 @@ export type ProfileWriteRefusedOperation = 'runtime mutations' | 'restart' | 'st
  *  /select, /restart, /start pre-gates and manager assertMutationIdle. Each tail is
  *  preserved exactly. */
 export function profileWriteBusyRefusal(refused: ProfileWriteRefusedOperation): RuntimeRefusal<'runtime_busy'> {
-  const error = refused === 'runtime mutations'
-    ? 'managed profile write in flight (plugin mutation); runtime mutations are refused'
-    : refused === 'restart'
-      ? 'managed profile write in flight (plugin mutation); restart refused'
-      : 'managed profile write in flight (plugin mutation); start refused'
+  const error =
+    refused === 'runtime mutations'
+      ? 'managed profile write in flight (plugin mutation); runtime mutations are refused'
+      : refused === 'restart'
+        ? 'managed profile write in flight (plugin mutation); restart refused'
+        : 'managed profile write in flight (plugin mutation); start refused'
   return { error, code: 'runtime_busy' }
 }
 
@@ -153,7 +155,5 @@ export const RECOVERABLE_METADATA_BLOCKS: ReadonlySet<string> = new Set([
  *  stays at its site and must not call this predicate. */
 export function startupBlockReasonOutranksPending(reason: string | null): boolean {
   if (reason === null) return false
-  return RECOVERABLE_METADATA_BLOCKS.has(reason)
-    || RETRY_APPLY_REASONS.has(reason)
-    || RETRY_RESTORE_REASONS.has(reason)
+  return RECOVERABLE_METADATA_BLOCKS.has(reason) || RETRY_APPLY_REASONS.has(reason) || RETRY_RESTORE_REASONS.has(reason)
 }

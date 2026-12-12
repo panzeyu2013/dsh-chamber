@@ -46,7 +46,9 @@ export function attachSpkiPinVerifier(req: ClientRequest, pin: string, dispatch:
       try {
         digest = spkiPinOfPeerCertificate((socket as TLSSocket).getPeerCertificate().raw)
       } catch {
-        const error: NodeJS.ErrnoException = new Error('the gateway certificate could not be read for the SPKI pin check')
+        const error: NodeJS.ErrnoException = new Error(
+          'the gateway certificate could not be read for the SPKI pin check',
+        )
         error.code = SPKI_PIN_MISMATCH_CODE
         req.destroy(error)
         return

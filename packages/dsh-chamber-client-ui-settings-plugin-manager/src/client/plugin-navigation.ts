@@ -127,17 +127,23 @@ export function createPluginNavigation(deps: PluginNavigationDeps): PluginNaviga
 
   return {
     provider: {
-      openList: () => { request('list') },
-      openBundle: (packageName) => { request({ kind: 'package', name: packageName }) },
+      openList: () => {
+        request('list')
+      },
+      openBundle: packageName => {
+        request({ kind: 'package', name: packageName })
+      },
     },
-    attach: (next) => {
+    attach: next => {
       navigate = next
       if (pending !== undefined) {
         const target = pending
         pending = undefined
         next(target)
       }
-      return () => { if (navigate === next) navigate = undefined }
+      return () => {
+        if (navigate === next) navigate = undefined
+      }
     },
     retryOpen: () => {
       if (!openPending) return false

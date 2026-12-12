@@ -18,6 +18,7 @@
 //  （DSHChamber target 内随编译接线；scripts/emit-bridge-manifest.mjs
 //  产出，生成器头注释含重新生成命令与迁移说明）。
 import XCTest
+
 @testable import DSHChamber
 
 final class BridgeManifestConsistencyTests: XCTestCase {
@@ -38,7 +39,10 @@ final class BridgeManifestConsistencyTests: XCTestCase {
 
     func testInvokeDirectionSamples() {
         // 抽样：main 侧 handle 注册事实的代表（桥面/连接管理/运行时三族）。
-        for channel in ["dsh-chamber:info", "desktop_ssh_instances_get", "desktop_ssh_connect", "desktop_ssh_recovery_hint", "desktop_ssh_roster_snapshot"] {
+        for channel in [
+            "dsh-chamber:info", "desktop_ssh_instances_get", "desktop_ssh_connect", "desktop_ssh_recovery_hint",
+            "desktop_ssh_roster_snapshot",
+        ] {
             XCTAssertTrue(
                 BridgeManifest.invokeChannels.contains(channel),
                 "通道 \(channel) 应属 invoke 面（main 侧 handle 注册）"

@@ -1,16 +1,25 @@
 /** Persisted transport registry: load/save/list, corrupt-aside recovery and load-health. */
 import { existsSync, readFileSync } from 'node:fs'
 import {
-  MAX_TRANSPORT_INSTANCES, type TransportInstanceInput, type TransportInstanceSpec,
+  MAX_TRANSPORT_INSTANCES,
+  type TransportInstanceInput,
+  type TransportInstanceSpec,
   type TransportProvider,
 } from './transport-provider.ts'
 import { computeRosterChangeSet } from './roster-change.ts'
-import { createIntentStore, type AppSessionId, type ConnectionIntentSnapshot, type IntentWriteResult } from './connection-intent.ts'
+import {
+  createIntentStore,
+  type AppSessionId,
+  type ConnectionIntentSnapshot,
+  type IntentWriteResult,
+} from './connection-intent.ts'
 import { describeError } from './describe-error.ts'
 import type { InstanceState } from './transport-instance-state.ts'
 
 /** Coded error shape the registry throws (the ssh_instances_* codes are public contract). */
-interface CodedError extends Error { code?: string }
+interface CodedError extends Error {
+  code?: string
+}
 
 export type SaveInstancesProvenance = 'authoritative' | 'compensation'
 
@@ -33,8 +42,18 @@ export interface TransportRegistryDeps {
 
 export function createTransportRegistry(deps: TransportRegistryDeps) {
   const {
-    instances, states, instancesFile, state, log, warn, writeFileAtomic, resolveProvider,
-    connect, disconnect, lastFailureProbeAt, onSourceRetired,
+    instances,
+    states,
+    instancesFile,
+    state,
+    log,
+    warn,
+    writeFileAtomic,
+    resolveProvider,
+    connect,
+    disconnect,
+    lastFailureProbeAt,
+    onSourceRetired,
   } = deps
   /** 行内意图元数据的单实现（connection-intent.ts）：load/save/intent-write 共用同一序列化面。 */
   const intentStore = createIntentStore({
@@ -120,8 +139,10 @@ export function createTransportRegistry(deps: TransportRegistryDeps) {
       intentStore.observeRow(entry, normalized.id)
       instances.set(normalized.id, normalized)
     }
-    if (dropped.length > 0) warn(`transport-manager: dropped ${dropped.length} invalid instance(s) from ${instancesFile}`)
-    if (duplicates > 0) warn(`transport-manager: dropped ${duplicates} duplicate id(s) from ${instancesFile} (first wins)`)
+    if (dropped.length > 0)
+      warn(`transport-manager: dropped ${dropped.length} invalid instance(s) from ${instancesFile}`)
+    if (duplicates > 0)
+      warn(`transport-manager: dropped ${duplicates} duplicate id(s) from ${instancesFile} (first wins)`)
     // V5-A: the parse succeeded, but rows were dropped — the disk file HAS
     // content this process cannot represent (a provider-rejected entry, or a
     // duplicate id), so the in-memory roster is a PARTIAL view. The health
@@ -207,9 +228,13 @@ export function createTransportRegistry(deps: TransportRegistryDeps) {
     // cannot trust. Memory still accepts `next` so connection-save.ts can verify
     // the rollback against the pre-transaction snapshot.
     if (provenance === 'compensation' && state.loadFailure !== null) {
-      warn(`transport-manager: registry load is degraded; skipping the compensation write of ${kept.length} instance(s) (live file left untouched, degraded gate stays closed)`)
+      warn(
+        `transport-manager: registry load is degraded; skipping the compensation write of ${kept.length} instance(s) (live file left untouched, degraded gate stays closed)`,
+      )
     } else if (provenance === 'compensation' && state.incomplete) {
-      warn(`transport-manager: registry roster is incomplete; skipping the compensation write of ${kept.length} instance(s) (live file left untouched, incomplete gate stays closed)`)
+      warn(
+        `transport-manager: registry roster is incomplete; skipping the compensation write of ${kept.length} instance(s) (live file left untouched, incomplete gate stays closed)`,
+      )
     } else {
       // 唯一的行文件序列化面：spec + 编辑行回填 previous 意图（与 intent 写共用写作纪律）。
       intentStore.writeSave(kept, intentSave)

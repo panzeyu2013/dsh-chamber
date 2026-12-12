@@ -8,12 +8,7 @@
  * archive set whose rows may still linger in the official summaries (`purged`).
  * Verification is delegated to `purged-convergence.ts`.
  */
-import {
-  filterPurgedRows,
-  lingeringPurgedIds,
-  reconcilePurgedRows,
-  trackArchiveSetShrink,
-} from './purged-rows.ts'
+import { filterPurgedRows, lingeringPurgedIds, reconcilePurgedRows, trackArchiveSetShrink } from './purged-rows.ts'
 import { createPurgedConvergence, type PurgedConvergenceChain } from './purged-convergence.ts'
 
 /** Injectable seams. */
@@ -33,7 +28,7 @@ interface PurgeTrackerDeps {
   restore?: () => PurgeTrackerState | undefined
   /** Persist the current tombstones and last authoritative session ids. */
   persist?: (state: PurgeTrackerState) => void
-/** Forwarded to the convergence chain. */
+  /** Forwarded to the convergence chain. */
   schedule?: (run: () => void, ms: number) => unknown
   cancel?: (handle: unknown) => void
   maxAttempts?: number
@@ -105,7 +100,7 @@ export function createPurgeTracker(deps: PurgeTrackerDeps): PurgeTracker {
   const chain: PurgedConvergenceChain = createPurgedConvergence({
     refresh: deps.refresh,
     lingering: () => lingeringPurgedIds([...purged], deps.listedSummaryIds()),
-    release: (ids) => {
+    release: ids => {
       let changed = false
       for (const id of ids) changed = purged.delete(id) || changed
       if (changed) persist()
@@ -165,8 +160,7 @@ export function createPurgeTracker(deps: PurgeTrackerDeps): PurgeTracker {
       for (const id of summaryIds) {
         const wasKnown = previouslyKnown.has(id)
         const isLegacyCandidate = legacyCandidates.has(id)
-        if ((wasKnown || isLegacyCandidate)
-          && !authoritativeIds.has(id) && !archived.has(id) && !purged.has(id)) {
+        if ((wasKnown || isLegacyCandidate) && !authoritativeIds.has(id) && !archived.has(id) && !purged.has(id)) {
           purged.add(id)
           removed.push(id)
         }

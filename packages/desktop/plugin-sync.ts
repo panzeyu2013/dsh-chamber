@@ -32,17 +32,19 @@ import {
   readInstalledVersion,
   readManifestVersion,
 } from './control-plane-module.ts'
-import type {
-  PluginManifestParseResult,
-  PluginRow,
-  ProtectedSet,
-} from './control-plane-module.ts'
+import type { PluginManifestParseResult, PluginRow, ProtectedSet } from './control-plane-module.ts'
 // Chamber host-package insert facts derive from control-plane host-graph-seed.ts
 // via the facade — the constants below are never re-typed here.
 import {
-  CHAMBER_HOST_PACKAGES, HOST_ARCHIVE_CLEANUP_INSERT, HOST_GIT_WORKTREE_INSERT, HOST_GRAPH_INSERT,
-  HOST_GRAPH_PATCH_FILENAME, HOST_PACKAGE_SEED_FILES,
-  type ChamberHostPackageDescriptor, type HostPackageInsert, type HostPackageSeedFile,
+  CHAMBER_HOST_PACKAGES,
+  HOST_ARCHIVE_CLEANUP_INSERT,
+  HOST_GIT_WORKTREE_INSERT,
+  HOST_GRAPH_INSERT,
+  HOST_GRAPH_PATCH_FILENAME,
+  HOST_PACKAGE_SEED_FILES,
+  type ChamberHostPackageDescriptor,
+  type HostPackageInsert,
+  type HostPackageSeedFile,
 } from './control-plane-module.ts'
 // ENOENT_PATTERN is shared the same way: ssh-provider classifies the RAW stderr
 // line (redaction can hide a `.ssh*`-named home path), so provider-side
@@ -78,10 +80,7 @@ export function sshProtectionFacts(): PluginProtectionFacts {
  * 用户选装或 DSH_CHAMBER_DSH_PATH 的树可能是另一条线，交给它会误判跨代副本。
  * 判据用**版本相等**（而非来源是 bundled）：dev/env 活动树与内建同版时锚更好，
  * 而源码线活动锁文件含 opt-in 段会被判据拒掉。 */
-export function shouldPreferPinnedRuntimeLockfile(
-  activeVersion: string | null,
-  pinnedVersion: string | null,
-): boolean {
+export function shouldPreferPinnedRuntimeLockfile(activeVersion: string | null, pinnedVersion: string | null): boolean {
   return activeVersion !== null && pinnedVersion !== null && activeVersion === pinnedVersion
 }
 
@@ -102,9 +101,7 @@ export function protectedSetState(facts: PluginProtectionFacts): { set: Protecte
   return { set: derived.ok ? derived.set : null, degraded }
 }
 
-
 // Contract A types imported from transport-provider.ts (single source).
-
 
 /** The non-secret status surface `applyPlugins` needs for the ready recheck. */
 export interface StatusLike {
@@ -141,9 +138,10 @@ export class ExactOwnershipRegistry {
   #generation = 0
   readonly #owners = new Map<string, ExactOwnershipToken>()
 
-  begin(id: string, fingerprint: string):
-    | { accepted: true; token: ExactOwnershipToken }
-    | { accepted: false; token: ExactOwnershipToken } {
+  begin(
+    id: string,
+    fingerprint: string,
+  ): { accepted: true; token: ExactOwnershipToken } | { accepted: false; token: ExactOwnershipToken } {
     const current = this.#owners.get(id)
     if (current !== undefined && current.fingerprint === fingerprint) {
       return { accepted: false, token: current }
@@ -202,22 +200,20 @@ export async function runWithFinalOwnership<T>(
     result = await operation()
   } catch (error) {
     let detail = 'unknown error'
-    try { detail = String(error) } catch { /* hostile thrown value */ }
+    try {
+      detail = String(error)
+    } catch {
+      /* hostile thrown value */
+    }
     return { ok: false, error: `remote operation failed: ${detail}` }
   }
-  return owns()
-    ? result
-    : { ok: false, error: 'ssh instance changed while operation was in progress' }
+  return owns() ? result : { ok: false, error: 'ssh instance changed while operation was in progress' }
 }
 
 /** Wrap every exec step in an ownership check: a multi-step saga must not
  * continue on a same-id replacement after an await (the transport also
  * terminates the running step). */
-export function scopeExecToOwnership(
-  exec: ExecFn,
-  id: string,
-  owns: () => boolean,
-): ExecFn {
+export function scopeExecToOwnership(exec: ExecFn, id: string, owns: () => boolean): ExecFn {
   return async (execId, action, payload) => {
     if (execId !== id || !owns()) return { ok: false, error: 'ssh instance changed while operation was in progress' }
     let result: ExecResult
@@ -225,7 +221,11 @@ export function scopeExecToOwnership(
       result = await exec(execId, action, payload)
     } catch (error) {
       let detail = 'unknown error'
-      try { detail = String(error) } catch { /* hostile thrown value */ }
+      try {
+        detail = String(error)
+      } catch {
+        /* hostile thrown value */
+      }
       return { ok: false, error: `exec failed: ${detail}` }
     }
     if (!owns()) return { ok: false, error: 'ssh instance changed while operation was in progress' }
@@ -236,7 +236,6 @@ export function scopeExecToOwnership(
 // Whitelists imported from the control-plane shared module (plugin-spec.ts via
 // control-plane-module.ts) and re-exported for main-process consumers.
 
-
 export const DEFAULT_REMOTE_DSH_HOME = '~/.dsh'
 export const WEB_PROFILE = 'web'
 // Chamber host-package seed facts: id/name pairs are control-plane own (host-graph-seed.ts
@@ -245,9 +244,9 @@ export const CLIENT_GRAPH_PACKAGE_NAME = HOST_GRAPH_INSERT.name
 export const GIT_WORKTREE_PACKAGE_NAME = HOST_GIT_WORKTREE_INSERT.name
 export const ARCHIVE_CLEANUP_PACKAGE_NAME = HOST_ARCHIVE_CLEANUP_INSERT.name
 /**
-  * The module-A seed files: the install-level flat fallback carries the SAME set the local
-  * seed (HOST_PACKAGE_SEED_FILES) and both probes agree on — DERIVED via the facade, never
-  * re-typed (a hand-copied pair is how the remote writer and the gateway upload drift apart).
+ * The module-A seed files: the install-level flat fallback carries the SAME set the local
+ * seed (HOST_PACKAGE_SEED_FILES) and both probes agree on — DERIVED via the facade, never
+ * re-typed (a hand-copied pair is how the remote writer and the gateway upload drift apart).
  * `installed` requires EVERY declared file: package.json alone is a half-injected
  * module A (the boot row could not resolve).
  */
@@ -276,14 +275,12 @@ export function sha256hex(data: Buffer | string): string {
   return createHash('sha256').update(data).digest('hex')
 }
 
-export type SpecClass =
-  | { kind: 'sync' }
-  | { kind: 'materialize' }
-  | { kind: 'unsyncable'; reason: string }
+export type SpecClass = { kind: 'sync' } | { kind: 'materialize' } | { kind: 'unsyncable'; reason: string }
 
 export function unsyncableReason(spec: string): string {
   if (/^workspace:/i.test(spec)) return 'workspace:* spec is monorepo-internal and cannot be transferred directly'
-  if (/^(git\+|git:|github:|gitlab:|bitbucket:)/i.test(spec)) return 'git dependency is not synced directly (install manually over ssh)'
+  if (/^(git\+|git:|github:|gitlab:|bitbucket:)/i.test(spec))
+    return 'git dependency is not synced directly (install manually over ssh)'
   if (/^npm:/i.test(spec)) return 'npm: alias spec is not synced directly'
   if (/^https?:\/\//i.test(spec)) return 'URL spec is not synced directly'
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(spec)
@@ -303,7 +300,11 @@ export const PLUGIN_VERSION_VALUE_PATTERN = /^(\^|~)?([0-9A-Za-z][0-9A-Za-z._+-]
 export function classifyDependencyValue(spec: string): SpecClass {
   if (isMaterializedValue(spec)) return { kind: 'materialize' }
   if (PLUGIN_VERSION_VALUE_PATTERN.test(spec)) {
-    if (hasXWildcard(spec)) return { kind: 'unsyncable', reason: 'x-wildcard version is a range, not a locked version (use an exact version)' }
+    if (hasXWildcard(spec))
+      return {
+        kind: 'unsyncable',
+        reason: 'x-wildcard version is a range, not a locked version (use an exact version)',
+      }
     return { kind: 'sync' }
   }
   return { kind: 'unsyncable', reason: unsyncableReason(spec) }
@@ -344,9 +345,7 @@ export interface ChamberHostPackageState {
  * not-injected). The projection is PER REGISTRY PACKAGE: every loader row lives in
  * the SAME cordis.patch.yml, so `patched` and `live` are judged per package (one
  * insert present does not prove that another row exists). */
-export type ChamberInjectionState =
-  | { ok: true; packages: ChamberHostPackageState[] }
-  | { ok: false; error: string }
+export type ChamberInjectionState = { ok: true; packages: ChamberHostPackageState[] } | { ok: false; error: string }
 
 export interface RemotePluginManifest {
   dependencies: Record<string, string>
@@ -380,22 +379,26 @@ export interface LocalPluginManifest {
 
 export type RemotePluginListResult = { ok: true; manifest: RemotePluginManifest } | { ok: false; error: string }
 
-
 /**
  * Parse a remote profile package.json into dependencies + bundles; the model
  * projection has exactly ONE definition (the shared wire `parsePluginManifest`),
  * while JSON faults stay classified the desktop way (`invalid-json`,
  * `not-an-object`).
  */
-export function parseRemoteManifest(text: string): { dependencies: Record<string, string>; bundles: string[]; error?: string } {
+export function parseRemoteManifest(text: string): {
+  dependencies: Record<string, string>
+  bundles: string[]
+  error?: string
+} {
   const parsed: PluginManifestParseResult = parsePluginManifest(text)
   if (!parsed.ok) {
     return {
       dependencies: {},
       bundles: [],
-      error: parsed.fault === 'invalid-json'
-        ? `failed to parse remote package.json: ${parsed.detail}`
-        : 'remote package.json is not a JSON object',
+      error:
+        parsed.fault === 'invalid-json'
+          ? `failed to parse remote package.json: ${parsed.detail}`
+          : 'remote package.json is not a JSON object',
     }
   }
   return { dependencies: parsed.dependencies, bundles: parsed.bundles }
@@ -421,15 +424,18 @@ export function classifyLocalDependency(pkg: unknown): LocalPluginKind {
   if (dsh === null || typeof dsh !== 'object' || Array.isArray(dsh)) return 'plain'
   const d = dsh as Record<string, unknown>
   const bundle = d.bundle
-  if (bundle !== null && typeof bundle === 'object' && !Array.isArray(bundle)
-    && (bundle as Record<string, unknown>).patch !== undefined) {
+  if (
+    bundle !== null &&
+    typeof bundle === 'object' &&
+    !Array.isArray(bundle) &&
+    (bundle as Record<string, unknown>).patch !== undefined
+  ) {
     return 'bundle'
   }
   const client = d.client
   if (client !== null && typeof client === 'object' && !Array.isArray(client)) return 'client'
   return 'plain'
 }
-
 
 /**
  * Read the LOCAL profile manifest from the authoritative local dsh home, project
@@ -442,9 +448,10 @@ export function classifyLocalDependency(pkg: unknown): LocalPluginKind {
 export function localPluginList(localDshHome: string, facts?: PluginProtectionFacts): LocalPluginManifest {
   // The protected flags come from CALLER-supplied runtime facts; without them F is
   // unknown, but B₀ ∪ S is a CONSTANT and always applied — `protected` is `name ∈ P`.
-  const protectedSet = facts === undefined
-    ? protectedSetState({ familyNames: null, familySource: 'none' }).set
-    : protectedSetFromFacts(facts)
+  const protectedSet =
+    facts === undefined
+      ? protectedSetState({ familyNames: null, familySource: 'none' }).set
+      : protectedSetFromFacts(facts)
   const profileDir = join(localDshHome, 'profiles', WEB_PROFILE)
   const manifestPath = join(profileDir, 'package.json')
   let text: string
@@ -457,9 +464,11 @@ export function localPluginList(localDshHome: string, facts?: PluginProtectionFa
   // `dsh.profile.bundles` walk are defined once there, never mirrored here.
   const parsed: PluginManifestParseResult = parsePluginManifest(text)
   if (!parsed.ok) {
-    throw new Error(parsed.fault === 'invalid-json'
-      ? `cannot read local profile manifest (${manifestPath}): ${parsed.detail}`
-      : `local profile manifest is not a JSON object (${manifestPath})`)
+    throw new Error(
+      parsed.fault === 'invalid-json'
+        ? `cannot read local profile manifest (${manifestPath}): ${parsed.detail}`
+        : `local profile manifest is not a JSON object (${manifestPath})`,
+    )
   }
   const { dependencies, bundles } = parsed
   const clientLines: string[] = []
@@ -512,9 +521,12 @@ export function localPluginList(localDshHome: string, facts?: PluginProtectionFa
         // remote probe and the seed writer: a package.json without dist/index.js is a
         // half-injected package (the boot row could not resolve) and reports 未注入.
         installed: SEED_FILES.every(relative =>
-          existsSync(join(localDshHome, 'profiles', 'node_modules', descriptor.insert.name, relative))),
+          existsSync(join(localDshHome, 'profiles', 'node_modules', descriptor.insert.name, relative)),
+        ),
         patched: localChamberRowPatched(localDshHome, descriptor.insert),
-        version: readManifestVersion(readDependencyManifest(join(localDshHome, 'profiles', 'node_modules'), descriptor.insert.name)),
+        version: readManifestVersion(
+          readDependencyManifest(join(localDshHome, 'profiles', 'node_modules'), descriptor.insert.name),
+        ),
         live: null,
         // A local-shape-only row is reported as the registry declares it; the view lists it
         // here and omits it remotely. The field is written only when true (normal rows have no key).
@@ -523,7 +535,6 @@ export function localPluginList(localDshHome: string, facts?: PluginProtectionFa
     },
   }
 }
-
 
 /**
  * Mask local-path dependency values in the renderer projection: IPC must never echo
@@ -570,7 +581,6 @@ export function redactRemotePluginManifest(manifest: RemotePluginManifest): Remo
   return { ...manifest, dependencies }
 }
 
-
 /**
  * Whether the local `--patch` overlay carries one chamber loader row. The filename is
  * control-plane own export (`HOST_GRAPH_PATCH_FILENAME`, via the facade) and lives
@@ -610,10 +620,8 @@ function localProfilePatchCarriesInsert(localDshHome: string, insert: HostPackag
  * whole mount set, and the probe never infers from time or mere file presence.
  */
 function localChamberRowPatched(localDshHome: string, insert: HostPackageInsert): boolean {
-  return localProfilePatchCarriesInsert(localDshHome, insert)
-    || localOverlayCarriesInsert(localDshHome, insert)
+  return localProfilePatchCarriesInsert(localDshHome, insert) || localOverlayCarriesInsert(localDshHome, insert)
 }
-
 
 /** Read `<modulesDir>/<name>/package.json`; null when absent/unreadable. */
 function readDependencyManifest(modulesDir: string, name: string): unknown {
@@ -623,7 +631,6 @@ function readDependencyManifest(modulesDir: string, name: string): unknown {
     return null
   }
 }
-
 
 export async function remotePluginList(
   exec: ExecFn,
@@ -695,7 +702,12 @@ async function probeRemoteChamber(
 ): Promise<ChamberInjectionState> {
   const home = remoteHome(spec.remoteDshHome)
   // One patch read for the whole registry; each package row is judged individually.
-  const patchRes = await exec(spec.id, 'run', { op: 'exec', command: 'cat', argv: [remotePatchPath(spec.remoteDshHome)], quiet: true })
+  const patchRes = await exec(spec.id, 'run', {
+    op: 'exec',
+    command: 'cat',
+    argv: [remotePatchPath(spec.remoteDshHome)],
+    quiet: true,
+  })
   let patchContent: string | null = null
   if (patchRes.ok) {
     patchContent = patchRes.stdout ?? ''
@@ -750,9 +762,7 @@ async function probeRemoteChamber(
     // Live only when BOTH halves are present AND a probe was supplied: a
     // half-injected package cannot be live, and with no ready tunnel the result is
     // null (honest not-probed).
-    const live = installed && patched && opts?.liveProbe !== undefined
-      ? await opts.liveProbe(descriptor)
-      : null
+    const live = installed && patched && opts?.liveProbe !== undefined ? await opts.liveProbe(descriptor) : null
 
     packages.push({
       insertId: descriptor.insert.id,
@@ -767,7 +777,6 @@ async function probeRemoteChamber(
 
   return { ok: true, packages }
 }
-
 
 export interface ChamberHostPackageSeed {
   insertId: string
@@ -823,10 +832,10 @@ export function chamberHostPackageSeedsFrom(
     const sourceDir = sourceDirs[descriptor.insert.name]
     if (sourceDir === undefined || sourceDir === '') {
       throw new Error(
-        `chamber host 包 '${descriptor.insert.name}' (insert id '${descriptor.insert.id}', `
-        + `probe '${descriptor.probe.method}') 在注册表里非 localOnly，但源目录映射缺少 sourceDir 键 `
-        + `'${descriptor.insert.name}'：远端 seed 与 gateway 上传都会跳过该域。补上该键（值 = 该 flavor 的包源目录；`
-        + '包未构建时键仍须在，只允许 builtChamberHostPackageSeeds 按 dist/index.js 的 existsSync 结果跳过）',
+        `chamber host 包 '${descriptor.insert.name}' (insert id '${descriptor.insert.id}', ` +
+          `probe '${descriptor.probe.method}') 在注册表里非 localOnly，但源目录映射缺少 sourceDir 键 ` +
+          `'${descriptor.insert.name}'：远端 seed 与 gateway 上传都会跳过该域。补上该键（值 = 该 flavor 的包源目录；` +
+          '包未构建时键仍须在，只允许 builtChamberHostPackageSeeds 按 dist/index.js 的 existsSync 结果跳过）',
       )
     }
     return {
@@ -853,9 +862,9 @@ export function builtChamberHostPackageSeeds(
     if (seed.localOnly === true) return false
     if (seed.sourceDir === '') {
       throw new Error(
-        `chamber host 包 '${seed.packageName}' (insert id '${seed.insertId}') 非 localOnly 但 sourceDir 键为空：`
-        + '这是接线缺陷（源目录映射漏登记），不是「未构建」——未构建由 dist/index.js 的 existsSync 判定；'
-        + '远端 seed 与 gateway 上传绝不静默跳过该域',
+        `chamber host 包 '${seed.packageName}' (insert id '${seed.insertId}') 非 localOnly 但 sourceDir 键为空：` +
+          '这是接线缺陷（源目录映射漏登记），不是「未构建」——未构建由 dist/index.js 的 existsSync 判定；' +
+          '远端 seed 与 gateway 上传绝不静默跳过该域',
       )
     }
     return existsSync(join(seed.sourceDir, 'dist', 'index.js'))
@@ -882,10 +891,7 @@ function registryInsertToLocal(insert: HostPackageInsert): ChamberHostInsert {
   return { insertId: insert.id, packageName: insert.name }
 }
 
-export type CordisPatchUpdate =
-  | { write: false }
-  | { write: true; content: string }
-  | { error: string }
+export type CordisPatchUpdate = { write: false } | { write: true; content: string } | { error: string }
 
 /**
  * Decide how to fold the chamber loader inserts into an existing
@@ -917,7 +923,6 @@ function cordisConflictMessage(conflict: InsertConflictKind, insert: ChamberHost
   return `cordis.patch.yml package '${insert.packageName}' is already mounted under a different loader id`
 }
 
-
 export function computeCordisPatchUpdate(
   existing: string | null,
   inserts: readonly ChamberHostInsert[],
@@ -933,7 +938,8 @@ export function computeCordisPatchUpdate(
   const missing = inserts.filter(insert => !hasExactInsert(foldedPatch, toCordisInsert(insert)))
   if (missing.length === 0) return { write: false }
   const rendered = renderCordisInserts(missing.map(toCordisInsert))
-  const significant = foldedPatch.split('\n')
+  const significant = foldedPatch
+    .split('\n')
     .map(line => line.trim())
     .filter(line => line !== '' && !line.startsWith('#'))
   // Empty list (initProfile template or comments-only file): deterministic rewrite,
@@ -979,7 +985,11 @@ export async function seedRemoteChamberHostPackages(
   // Defense-in-depth for M02 (the ready edge already gates previous; the manual seed IPC
   // could still hit a terminal old host): a previous arm writes nothing at all.
   if (options.hostArm === 'previous') {
-    return { ok: false, error: '远端 dsh 仍是上一代宿主代次（identity previous）：chamber 宿主包要求当前代次，未写入任何文件——请先升级远端 dsh；升级后连接会自动重试' }
+    return {
+      ok: false,
+      error:
+        '远端 dsh 仍是上一代宿主代次（identity previous）：chamber 宿主包要求当前代次，未写入任何文件——请先升级远端 dsh；升级后连接会自动重试',
+    }
   }
 
   const seenInsertIds = new Set<string>()
@@ -989,12 +999,17 @@ export async function seedRemoteChamberHostPackages(
   // preflight and every remote call — keeps the rule in one place.
   const portable = portableChamberHostPackageSeeds(seeds)
   for (const seed of portable) {
-    if (!/^[a-zA-Z0-9._-]+$/.test(seed.insertId)
-      || !/^@dsh-chamber\/[a-zA-Z0-9._-]+$/.test(seed.packageName)) {
-      return { ok: false, error: `invalid chamber host package seed: ${JSON.stringify({ id: seed.insertId, name: seed.packageName })}` }
+    if (!/^[a-zA-Z0-9._-]+$/.test(seed.insertId) || !/^@dsh-chamber\/[a-zA-Z0-9._-]+$/.test(seed.packageName)) {
+      return {
+        ok: false,
+        error: `invalid chamber host package seed: ${JSON.stringify({ id: seed.insertId, name: seed.packageName })}`,
+      }
     }
     if (seenInsertIds.has(seed.insertId) || seenPackageNames.has(seed.packageName)) {
-      return { ok: false, error: `duplicate chamber host package seed: ${JSON.stringify({ id: seed.insertId, name: seed.packageName })}` }
+      return {
+        ok: false,
+        error: `duplicate chamber host package seed: ${JSON.stringify({ id: seed.insertId, name: seed.packageName })}`,
+      }
     }
     seenInsertIds.add(seed.insertId)
     seenPackageNames.add(seed.packageName)
@@ -1009,7 +1024,7 @@ export async function seedRemoteChamberHostPackages(
   // cannot leave the first half-seeded.
   const staged: Array<{
     seed: ChamberHostPackageSeed
-    relative: typeof SEED_FILES[number]
+    relative: (typeof SEED_FILES)[number]
     bytes: Buffer
     sha256: string
     remotePath: string
@@ -1059,7 +1074,10 @@ export async function seedRemoteChamberHostPackages(
   let batched = false
   if (staged.length > 1 && staged.length <= SEED_BATCH_MAX_FILES && batchTotal <= SEED_BATCH_MAX_BYTES) {
     const batchRes = await exec(id, 'run', {
-      op: 'exec', command: 'cat', argv: staged.map(file => file.remotePath), quiet: true,
+      op: 'exec',
+      command: 'cat',
+      argv: staged.map(file => file.remotePath),
+      quiet: true,
     })
     const bytes = batchRes.ok ? batchRes.stdoutBytes : undefined
     if (bytes !== undefined && bytes.length === batchTotal) {
@@ -1088,7 +1106,8 @@ export async function seedRemoteChamberHostPackages(
         // Hash-skip: a cat read-back whose bytes match skips the write — the comparison is
         // byte-domain (`stdoutBytes`), so binary files never false-mismatch through the
         // lossy UTF-8 view; a mismatch still falls through to the write. ENOENT =
-        if (sha256hex(catRes.stdoutBytes ?? Buffer.from(catRes.stdout ?? '', 'utf8')) === file.sha256) file.write = false
+        if (sha256hex(catRes.stdoutBytes ?? Buffer.from(catRes.stdout ?? '', 'utf8')) === file.sha256)
+          file.write = false
       } else if (!ENOENT_PATTERN.test(catRes.error)) {
         // genuinely absent → write; ANY other ssh failure is loud, since a write that
         // would also fail masks the real cause. Probe cats are quiet (ENOENT by design).
@@ -1111,9 +1130,12 @@ export async function seedRemoteChamberHostPackages(
       contentBase64: file.bytes.toString('base64'),
       sha256: file.sha256,
     })
-    if (!writeRes.ok) return { ok: false, error: `${file.seed.label} seed write-file failed for ${file.relative}: ${writeRes.error}` }
+    if (!writeRes.ok)
+      return { ok: false, error: `${file.seed.label} seed write-file failed for ${file.relative}: ${writeRes.error}` }
     wrote = true
-    const state = states.find(entry => entry.insertId === file.seed.insertId && entry.packageName === file.seed.packageName)
+    const state = states.find(
+      entry => entry.insertId === file.seed.insertId && entry.packageName === file.seed.packageName,
+    )
     if (state !== undefined) state.wrote = true
   }
 

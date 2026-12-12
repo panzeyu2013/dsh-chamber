@@ -42,7 +42,9 @@ export function classifySettingsSeatOccupant(winner: SettingsSeatOccupant | unde
 
 /** The takeover report text (single source for the console watchdog). */
 export function settingsSeatTakeoverMessage(occupantId: string): string {
-  return `[dsh-chamber] sidebar.settings 被 "${occupantId}" 取代（预期 "${SETTINGS_SHELL_ENTRY_ID}"）：`
-    + '桌面设置壳（服务器下拉 + 每实例插件设置）不会渲染。请检查第三方插件是否注册了低于保留区间'
-    + `（${SETTINGS_SHELL_SHADOW_PRIORITY}）的 sidebar.settings。`
+  return (
+    `[dsh-chamber] sidebar.settings 被 "${occupantId}" 取代（预期 "${SETTINGS_SHELL_ENTRY_ID}"）：` +
+    '桌面设置壳（服务器下拉 + 每实例插件设置）不会渲染。请检查第三方插件是否注册了低于保留区间' +
+    `（${SETTINGS_SHELL_SHADOW_PRIORITY}）的 sidebar.settings。`
+  )
 }

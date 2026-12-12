@@ -20,20 +20,21 @@ import { fileURLToPath } from 'node:url'
 
 export const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)))
 const TSC = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
-const VENDOR_ROOT_PATHS = [
-  join(ROOT, 'vendor', 'harness-checkout'),
-  join(ROOT, 'vendor', 'harness-packages'),
-]
+const VENDOR_ROOT_PATHS = [join(ROOT, 'vendor', 'harness-checkout'), join(ROOT, 'vendor', 'harness-packages')]
 // A git worktree may symlink the vendor submodule to another checkout; tsc
 // reports the RESOLVED path, so the vendor tolerance must follow the link or
 // every pinned-vendor diagnostic in that program counts as unexpected.
-const VENDOR_ROOTS = [...new Set(VENDOR_ROOT_PATHS.flatMap((root) => {
-  try {
-    return [root, realpathSync(root)]
-  } catch {
-    return [root]
-  }
-}))]
+const VENDOR_ROOTS = [
+  ...new Set(
+    VENDOR_ROOT_PATHS.flatMap(root => {
+      try {
+        return [root, realpathSync(root)]
+      } catch {
+        return [root]
+      }
+    }),
+  ),
+]
 const DIAGNOSTIC = /^(.*)\(\d+,\d+\): error TS\d+:/
 const GLOBAL_DIAGNOSTIC = /^error TS\d+:/
 
@@ -88,17 +89,30 @@ export function evaluateProject(result, ownedRoot) {
   // results (tests) on the same path instead of misreading a missing field as a
   // crash.
   if (result.error !== undefined || (result.signal ?? null) !== null) {
-    return { crashed: true, ok: false, reason: result.error ?? ('terminated by ' + String(result.signal)), diagnostics: [], infrastructure: [] }
+    return {
+      crashed: true,
+      ok: false,
+      reason: result.error ?? 'terminated by ' + String(result.signal),
+      diagnostics: [],
+      infrastructure: [],
+    }
   }
-  const { diagnostics, infrastructure } = parseTypecheckOutput(String(result.stdout ?? '') + String(result.stderr ?? ''))
+  const { diagnostics, infrastructure } = parseTypecheckOutput(
+    String(result.stdout ?? '') + String(result.stderr ?? ''),
+  )
   const owned = diagnostics.filter(item => item.path !== undefined && inside(item.path, ownedRoot))
-  const vendor = diagnostics.filter(item => item.path !== undefined
-    && VENDOR_ROOTS.some(root => inside(item.path, root)))
-  const unexpected = diagnostics.filter(item => item.path === undefined
-    || (!inside(item.path, ownedRoot)
-      && !VENDOR_ROOTS.some(root => inside(item.path, root))))
-  const ok = owned.length === 0 && unexpected.length === 0 && infrastructure.length === 0
-    && !(result.status !== 0 && diagnostics.length === 0)
+  const vendor = diagnostics.filter(
+    item => item.path !== undefined && VENDOR_ROOTS.some(root => inside(item.path, root)),
+  )
+  const unexpected = diagnostics.filter(
+    item =>
+      item.path === undefined || (!inside(item.path, ownedRoot) && !VENDOR_ROOTS.some(root => inside(item.path, root))),
+  )
+  const ok =
+    owned.length === 0 &&
+    unexpected.length === 0 &&
+    infrastructure.length === 0 &&
+    !(result.status !== 0 && diagnostics.length === 0)
   return {
     crashed: false,
     ok,
@@ -155,23 +169,31 @@ export function runTypecheckProgram({ config, ownedRoot, label, showFiltered = f
       console.error(outcome.lines.split('\n').filter(Boolean).join('\n'))
     }
     if (showFiltered && outcome.vendor.length > 0) {
-      console.error(label + ': ' + String(outcome.vendor.length) + ' vendor-source diagnostic(s) filtered (not chamber-owned):')
+      console.error(
+        label + ': ' + String(outcome.vendor.length) + ' vendor-source diagnostic(s) filtered (not chamber-owned):',
+      )
       for (const item of outcome.vendor) console.error(item.lines.map(defuseDiagnosticLine).join('\n'))
     }
     console.error(
-      label + ' FAILED — ' + String(outcome.owned.length) + ' owned, '
-      + String(outcome.unexpected.length) + ' unexpected diagnostic(s), '
-      + String(outcome.infrastructure.length) + ' compiler output line(s)',
+      label +
+        ' FAILED — ' +
+        String(outcome.owned.length) +
+        ' owned, ' +
+        String(outcome.unexpected.length) +
+        ' unexpected diagnostic(s), ' +
+        String(outcome.infrastructure.length) +
+        ' compiler output line(s)',
     )
     return false
   }
   if (showFiltered && outcome.vendor.length > 0) {
-    console.log(label + ': ' + String(outcome.vendor.length) + ' vendor-source diagnostic(s) filtered (not chamber-owned):')
+    console.log(
+      label + ': ' + String(outcome.vendor.length) + ' vendor-source diagnostic(s) filtered (not chamber-owned):',
+    )
     for (const item of outcome.vendor) console.log(item.lines.map(defuseDiagnosticLine).join('\n'))
   }
   console.log(
-    label + ' OK (owned files clean; '
-    + String(outcome.vendor.length) + ' vendor-source diagnostic(s) filtered)',
+    label + ' OK (owned files clean; ' + String(outcome.vendor.length) + ' vendor-source diagnostic(s) filtered)',
   )
   return true
 }

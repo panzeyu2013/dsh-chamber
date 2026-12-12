@@ -113,9 +113,9 @@ test('⑦ shell wiring: each confirmation handler parses, fails closed and re-pu
   for (const marker of ['IPC_CHANNELS.UPDATE_DOWNLOAD', 'IPC_CHANNELS.UPDATE_RESTART']) {
     const body = slice(marker)
     assert.match(body, /parseConfirmationRevision\(payload\)/, marker + ' must parse the confirmation')
-    assert.match(body, /if \(revision === null\) \{[\s\S]*?pushState\(updater\.state\(\)\);[\s\S]*?return refuseInvalidConfirmation\(\);/,
+    assert.match(body, /if \(revision === null\) \{\s*pushState\(updater\.state\(\)\);?\s*return refuseInvalidConfirmation\(\);?\s*\}/,
       marker + ' must fail closed AND re-push the current state on a malformed payload')
-    assert.match(body, /if \(!result\.ok\) pushState\(updater\.state\(\)\);/,
+    assert.match(body, /if \(!result\.ok\) pushState\(updater\.state\(\)\);?\s*return result\b/,
       marker + ' must re-push the current state on a refusal')
   }
   assert.match(slice('IPC_CHANNELS.UPDATE_DOWNLOAD'), /await updater\.download\(revision\)/,

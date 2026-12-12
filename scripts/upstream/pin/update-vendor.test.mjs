@@ -25,7 +25,10 @@ test('the gitlink guard stays on unless the upgrade pipeline opts out', () => {
   // The bypass is NARROW: it needs the stale-lockfile upgrade mode too, so a stray env
   // variable alone fails closed instead of silently disabling the drift guard.
   assert.match(ensure, /allowStaleLockfile && process\.env\.DSH_CHAMBER_VENDOR_SKIP_GITLINK === '1'/)
-  assert.match(ensure, /!allowStaleLockfile[\s\S]{0,120}不得关闭 gitlink 对拍/)
+  assert.match(
+    ensure,
+    /if \(process\.env\.DSH_CHAMBER_VENDOR_SKIP_GITLINK === '1' && !allowStaleLockfile\) \{\s*throw new Error\(\s*'[^']*不得关闭 gitlink 对拍'/u,
+  )
   assert.match(ensure, /if \(options\.skipGitlinkGuard !== true\)/, 'default paths must still fail on a drifted gitlink')
   assert.match(ensure, /跳过 gitlink 对拍/, 'the bypass must be logged, never silent')
 })

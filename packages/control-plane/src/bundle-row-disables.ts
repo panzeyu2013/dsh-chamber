@@ -76,9 +76,7 @@ export const WEB_APP_REMOTE_CONNECTION_ROW: BundleRowDisableTarget = {
 }
 
 /** The default bundle-row disables for a managed host. */
-export const BUNDLE_ROW_DISABLES: readonly BundleRowDisableTarget[] = [
-  WEB_APP_REMOTE_CONNECTION_ROW,
-]
+export const BUNDLE_ROW_DISABLES: readonly BundleRowDisableTarget[] = [WEB_APP_REMOTE_CONNECTION_ROW]
 
 /**
  * The disable targets one LOCAL spawn must carry. `mountsLocalOfficeSkills` is the
@@ -108,9 +106,11 @@ const TARGET_PACKAGE_PATTERN = /^@[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/
 export function assertBundleRowDisableTargets(targets: readonly BundleRowDisableTarget[] = BUNDLE_ROW_DISABLES): void {
   const seen = new Set<string>()
   for (const target of targets) {
-    if (!TARGET_PACKAGE_PATTERN.test(target.bundle)
-      || !TARGET_ID_PATTERN.test(target.id)
-      || !TARGET_PACKAGE_PATTERN.test(target.name)) {
+    if (
+      !TARGET_PACKAGE_PATTERN.test(target.bundle) ||
+      !TARGET_ID_PATTERN.test(target.id) ||
+      !TARGET_PACKAGE_PATTERN.test(target.name)
+    ) {
       throw new Error(`bundle row disable: invalid target ${JSON.stringify(target)}`)
     }
     const key = `${target.bundle}#${target.id}`
@@ -163,7 +163,9 @@ export function resolveBundleRowDisables(input: BundleRowDisableInput): CordisDi
   const disables: CordisDisablePatch[] = []
   for (const target of targets) {
     if (!enabled.has(target.bundle)) {
-      log(`bundle row disable: bundle '${target.bundle}' is not enabled; the id-targeted disable for '${target.id}' is skipped (the row does not exist at boot — idempotent)`)
+      log(
+        `bundle row disable: bundle '${target.bundle}' is not enabled; the id-targeted disable for '${target.id}' is skipped (the row does not exist at boot — idempotent)`,
+      )
       continue
     }
     let read = reads.get(target.bundle)
@@ -173,8 +175,8 @@ export function resolveBundleRowDisables(input: BundleRowDisableInput): CordisDi
     }
     if (!read.ok) {
       throw new Error(
-        `bundle row disable: bundle '${target.bundle}' is enabled but its patch could not be read (${read.reason}); `
-          + `cannot prove row '${target.id}' — refusing to start (fail-closed)`,
+        `bundle row disable: bundle '${target.bundle}' is enabled but its patch could not be read (${read.reason}); ` +
+          `cannot prove row '${target.id}' — refusing to start (fail-closed)`,
       )
     }
     const allRows = parsePatchRows(read.patches.join('\n'))
@@ -187,30 +189,34 @@ export function resolveBundleRowDisables(input: BundleRowDisableInput): CordisDi
       const renamed = allRows.filter(row => row.names.includes(target.name))
       if (renamed.length > 0) {
         throw new Error(
-          `bundle row disable: bundle '${target.bundle}' binds package '${target.name}' to loader id(s) `
-            + `${JSON.stringify(renamed.map(row => row.id))} instead of '${target.id}' — the row was renamed; `
-            + 'an id-targeted disable would silently no-op (fail-closed)',
+          `bundle row disable: bundle '${target.bundle}' binds package '${target.name}' to loader id(s) ` +
+            `${JSON.stringify(renamed.map(row => row.id))} instead of '${target.id}' — the row was renamed; ` +
+            'an id-targeted disable would silently no-op (fail-closed)',
         )
       }
-      log(`bundle row disable: bundle '${target.bundle}' mounts no row with id '${target.id}' `
-        + '(older runtime/pin, or the row was retired); nothing to disable — skipped')
+      log(
+        `bundle row disable: bundle '${target.bundle}' mounts no row with id '${target.id}' ` +
+          '(older runtime/pin, or the row was retired); nothing to disable — skipped',
+      )
       continue
     }
     if (rows.length > 1) {
       throw new Error(
-        `bundle row disable: bundle '${target.bundle}' mounts the loader id '${target.id}' ${rows.length} times; `
-          + 'refusing to choose one (fail-closed)',
+        `bundle row disable: bundle '${target.bundle}' mounts the loader id '${target.id}' ${rows.length} times; ` +
+          'refusing to choose one (fail-closed)',
       )
     }
     const names = rows[0]!.names
     if (names.length !== 1 || names[0] !== target.name) {
       throw new Error(
-        `bundle row disable: bundle '${target.bundle}' binds '${target.id}' to ${describeNames(names)} instead of `
-          + `'${target.name}' — the loader would skip the disable as a name mismatch (fail-closed)`,
+        `bundle row disable: bundle '${target.bundle}' binds '${target.id}' to ${describeNames(names)} instead of ` +
+          `'${target.name}' — the loader would skip the disable as a name mismatch (fail-closed)`,
       )
     }
     if (claimed.has(target.id)) {
-      throw new Error(`bundle row disable: loader id '${target.id}' is targeted twice; the overlay would carry a duplicate row`)
+      throw new Error(
+        `bundle row disable: loader id '${target.id}' is targeted twice; the overlay would carry a duplicate row`,
+      )
     }
     claimed.add(target.id)
     disables.push({ id: target.id, name: target.name })
@@ -264,9 +270,12 @@ function bundlePatchFiles(packageDir: string): { files: string[] } | { reason: s
   const bundle = (manifest as { dsh?: { bundle?: { patch?: unknown } } } | null)?.dsh?.bundle
   if (bundle === null || typeof bundle !== 'object') return { reason: 'its package.json declares no dsh.bundle' }
   const declared = bundle.patch
-  const files = typeof declared === 'string'
-    ? [declared]
-    : Array.isArray(declared) && declared.every(file => typeof file === 'string') ? declared : null
+  const files =
+    typeof declared === 'string'
+      ? [declared]
+      : Array.isArray(declared) && declared.every(file => typeof file === 'string')
+        ? declared
+        : null
   if (files === null || files.length === 0) {
     return { reason: 'its package.json declares dsh.bundle.patch as neither a file path nor a list of file paths' }
   }
@@ -280,9 +289,10 @@ function bundlePatchFiles(packageDir: string): { files: string[] } | { reason: s
  * Anything unreadable is reported as a reason (the caller decides fail-closed), never a
  * silent empty read.
  */
-export function profileBundlePatchReader(
-  input: { readonly dshHome: string; readonly dshWorkspacePath?: string | null },
-): (bundleName: string) => BundlePatchRead {
+export function profileBundlePatchReader(input: {
+  readonly dshHome: string
+  readonly dshWorkspacePath?: string | null
+}): (bundleName: string) => BundlePatchRead {
   const profileAnchor = join(profileDirOf(input.dshHome), 'package.json')
   const anchors = [...installationAnchors(input.dshWorkspacePath), profileAnchor].filter(anchor => existsSync(anchor))
   return bundleName => {
@@ -302,7 +312,10 @@ export function profileBundlePatchReader(
       try {
         patches.push(readFileSync(path, 'utf8'))
       } catch (error) {
-        return { ok: false, reason: `its declared patch ${path} is unreadable (${error instanceof Error ? error.message : String(error)})` }
+        return {
+          ok: false,
+          reason: `its declared patch ${path} is unreadable (${error instanceof Error ? error.message : String(error)})`,
+        }
       }
     }
     return { ok: true, patches }

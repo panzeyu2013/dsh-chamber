@@ -7,6 +7,7 @@
 //  坏值收敛，以及装配恢复/菜单写回的接线（不构造真实 WKWebView）。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class ZoomPersistenceTests: XCTestCase {
@@ -24,11 +25,13 @@ final class ZoomPersistenceTests: XCTestCase {
     }
 
     func testDefaultsKeyIsOriginScoped() {
-        XCTAssertEqual(ZoomPersistence.defaultsKey(cpOrigin: "http://127.0.0.1:17500"),
-                       "native-shell.page-zoom.http://127.0.0.1:17500")
-        XCTAssertNotEqual(ZoomPersistence.defaultsKey(cpOrigin: "http://127.0.0.1:17500"),
-                          ZoomPersistence.defaultsKey(cpOrigin: "http://127.0.0.1:17520"),
-                          "不同 origin（端口）必须是不同键，绝不互相串台")
+        XCTAssertEqual(
+            ZoomPersistence.defaultsKey(cpOrigin: "http://127.0.0.1:17500"),
+            "native-shell.page-zoom.http://127.0.0.1:17500")
+        XCTAssertNotEqual(
+            ZoomPersistence.defaultsKey(cpOrigin: "http://127.0.0.1:17500"),
+            ZoomPersistence.defaultsKey(cpOrigin: "http://127.0.0.1:17520"),
+            "不同 origin（端口）必须是不同键，绝不互相串台")
     }
 
     func testLoadAbsentKeyReturnsOneHundredPercent() {
@@ -39,8 +42,9 @@ final class ZoomPersistenceTests: XCTestCase {
     func testSaveThenLoadRoundTripsWithinRange() {
         let key = ZoomPersistence.defaultsKey(cpOrigin: "http://127.0.0.1:17500")
         ZoomPersistence.save(defaults: defaults, key: key, zoom: 1.3, range: 0.5...3.0)
-        XCTAssertEqual(ZoomPersistence.load(defaults: defaults, key: key, range: 0.5...3.0),
-                       1.3, accuracy: 0.0001)
+        XCTAssertEqual(
+            ZoomPersistence.load(defaults: defaults, key: key, range: 0.5...3.0),
+            1.3, accuracy: 0.0001)
     }
 
     func testSaveNormalizesAndLoadConvergesBadValues() {
@@ -53,8 +57,9 @@ final class ZoomPersistenceTests: XCTestCase {
         defaults.set(0.01, forKey: key)
         XCTAssertEqual(ZoomPersistence.load(defaults: defaults, key: key, range: 0.5...3.0), 0.5)
         defaults.set("not-a-number", forKey: key)
-        XCTAssertEqual(ZoomPersistence.load(defaults: defaults, key: key, range: 0.5...3.0), 1.0,
-                       "类型不符 → 回 100%，绝不把坏数据灌进 pageZoom")
+        XCTAssertEqual(
+            ZoomPersistence.load(defaults: defaults, key: key, range: 0.5...3.0), 1.0,
+            "类型不符 → 回 100%，绝不把坏数据灌进 pageZoom")
     }
 
     func testNormalizePureFunction() {
@@ -73,11 +78,14 @@ final class ZoomPersistenceTests: XCTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("Sources/DSHChamber/MainWindowController.swift")
         let source = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(source.contains("webView.pageZoom = ZoomPersistence.load("),
-                      "装配时必须恢复本 origin 的缩放（A3-3）")
-        XCTAssertTrue(source.contains("persistPageZoom("),
-                      "菜单缩放动作必须写回 UserDefaults")
-        XCTAssertTrue(source.contains("ZoomPersistence.save(defaults: .standard"),
-                      "写回必须落在标准 UserDefaults（读侧同一介质）")
+        XCTAssertTrue(
+            source.contains("webView.pageZoom = ZoomPersistence.load("),
+            "装配时必须恢复本 origin 的缩放（A3-3）")
+        XCTAssertTrue(
+            source.contains("persistPageZoom("),
+            "菜单缩放动作必须写回 UserDefaults")
+        XCTAssertTrue(
+            source.joiningSwiftLines.contains("ZoomPersistence.save(defaults: .standard"),
+            "写回必须落在标准 UserDefaults（读侧同一介质）")
     }
 }

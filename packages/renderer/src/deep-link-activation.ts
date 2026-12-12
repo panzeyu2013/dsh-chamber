@@ -49,11 +49,7 @@ export function enqueueBoundedRosterIntent<T>(
 export class SerialIntentRunner<T> {
   #tail: Promise<void> = Promise.resolve()
 
-  enqueue(
-    intent: T,
-    run: (intent: T) => Promise<void>,
-    onError: (error: unknown, intent: T) => void,
-  ): Promise<void> {
+  enqueue(intent: T, run: (intent: T) => Promise<void>, onError: (error: unknown, intent: T) => void): Promise<void> {
     const execute = async (): Promise<void> => {
       try {
         await run(intent)
@@ -167,9 +163,7 @@ export function authoritativeSourceRetirements(
   nextSources: readonly AuthoritativeSourceFingerprint[],
 ): Set<string> {
   const nextSourceIds = new Set(nextSources.map(source => source.sourceId))
-  const retired = new Set(
-    [...previousLiveSourceIds].filter(sourceId => !nextSourceIds.has(sourceId)),
-  )
+  const retired = new Set([...previousLiveSourceIds].filter(sourceId => !nextSourceIds.has(sourceId)))
   for (const source of nextSources) {
     const current = currentFingerprints.get(source.sourceId)
     if (current !== undefined && current !== source.fingerprint) retired.add(source.sourceId)
@@ -218,8 +212,12 @@ export async function acknowledgeRendererDelivery(
     wait?: (delayMs: number) => Promise<void>
   } = {},
 ): Promise<boolean> {
-  if (!Number.isSafeInteger(delivery.deliveryId) || delivery.deliveryId < 1
-    || !Number.isSafeInteger(delivery.attempt) || delivery.attempt < 1) {
+  if (
+    !Number.isSafeInteger(delivery.deliveryId) ||
+    delivery.deliveryId < 1 ||
+    !Number.isSafeInteger(delivery.attempt) ||
+    delivery.attempt < 1
+  ) {
     throw new TypeError('invalid renderer delivery coordinates')
   }
   const maxAttempts = options.maxAttempts ?? 5
@@ -269,9 +267,7 @@ export function routeDeepLinkActivation(
     return {
       pendingSourceId: null,
       activateSourceId: sourceId,
-      discarded: pendingSourceId === null
-        ? null
-        : { sourceId: pendingSourceId, reason: 'superseded' },
+      discarded: pendingSourceId === null ? null : { sourceId: pendingSourceId, reason: 'superseded' },
     }
   }
 
@@ -279,9 +275,10 @@ export function routeDeepLinkActivation(
     return {
       pendingSourceId: sourceId,
       activateSourceId: null,
-      discarded: pendingSourceId === null || pendingSourceId === sourceId
-        ? null
-        : { sourceId: pendingSourceId, reason: 'superseded' },
+      discarded:
+        pendingSourceId === null || pendingSourceId === sourceId
+          ? null
+          : { sourceId: pendingSourceId, reason: 'superseded' },
     }
   }
 

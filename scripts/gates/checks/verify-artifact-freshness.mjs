@@ -50,7 +50,18 @@
  *                     静默退化成普通检查）。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -58,7 +69,10 @@ import { isCliEntry } from '../../lib/cli.mjs'
 // The C4 mount-order table is the single source for the generated artifact set
 // (shared with the upgrade touchpoint gate); the freshness gate imports it and
 // never re-types the roster names.
-import { EXPECTED_GENERATED_REMOTES, REMOTE_CLIENT_ARTIFACTS } from '../../../packages/renderer/scripts/typert-remote-contract.mjs'
+import {
+  EXPECTED_GENERATED_REMOTES,
+  REMOTE_CLIENT_ARTIFACTS,
+} from '../../../packages/renderer/scripts/typert-remote-contract.mjs'
 import { HOST_PACKAGE_BUILD_ROWS } from '../../../packages/desktop/scripts/build-host-graph-package.mjs'
 import {
   HOST_PACKAGE_REBUILD_COMMAND,
@@ -86,7 +100,11 @@ const results = []
 const note = (id, status, detail = '') => results.push({ id, status, detail })
 
 const sameBytes = (a, b) => {
-  try { return readFileSync(a).equals(readFileSync(b)) } catch { return false }
+  try {
+    return readFileSync(a).equals(readFileSync(b))
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -120,13 +138,28 @@ export function canonRungs(line) {
 /** 2. preload.cjs：tsc -p tsconfig.preload.build.json --outDir <tmp> 后比对。 */
 function checkPreload() {
   const dist = join(ROOT, 'packages', 'desktop', 'dist', 'preload.cjs')
-  if (!existsSync(dist)) { note('desktop/preload.cjs', 'skip', '未构建（无 dist/preload.cjs）'); return }
+  if (!existsSync(dist)) {
+    note('desktop/preload.cjs', 'skip', '未构建（无 dist/preload.cjs）')
+    return
+  }
   const work = mkdtempSync(join(tmpdir(), 'dsh-preload-fresh-'))
   try {
-    execFileSync(process.execPath, [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.preload.build.json', '--outDir', work], { cwd: join(ROOT, 'packages', 'desktop'), stdio: 'pipe' })
+    execFileSync(
+      process.execPath,
+      [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.preload.build.json', '--outDir', work],
+      { cwd: join(ROOT, 'packages', 'desktop'), stdio: 'pipe' },
+    )
     const emitted = join(work, 'electron', 'preload.cjs')
-    if (!existsSync(emitted)) { note('desktop/preload.cjs', 'skip', 'tsc 未产出 preload.cjs（配置变了？）'); return }
-    if (!sameBytes(emitted, dist)) note('desktop/preload.cjs', 'stale', '与 preload.cts 的编译结果不一致（重建：pnpm --filter @dsh-chamber/desktop run build:preload）')
+    if (!existsSync(emitted)) {
+      note('desktop/preload.cjs', 'skip', 'tsc 未产出 preload.cjs（配置变了？）')
+      return
+    }
+    if (!sameBytes(emitted, dist))
+      note(
+        'desktop/preload.cjs',
+        'stale',
+        '与 preload.cts 的编译结果不一致（重建：pnpm --filter @dsh-chamber/desktop run build:preload）',
+      )
     else note('desktop/preload.cjs', 'ok', '与 preload.cts 编译结果逐字节一致')
   } catch (error) {
     note('desktop/preload.cjs', 'skip', 'tsc 不可用：' + String(error.message ?? error).split('\n')[0])
@@ -149,10 +182,13 @@ function checkPreload() {
 function generatedTreeVerdict(before, after, roster = EXPECTED_GENERATED_REMOTES) {
   const beforeSet = new Set(before)
   const afterSet = new Set(after)
-  const expected = new Set(roster.flatMap(name => Object.values(REMOTE_CLIENT_ARTIFACTS)
-    .map(file => name.slice('@deepseek-ai/'.length) + '/' + file)))
-  const added = after.filter((file) => !beforeSet.has(file))
-  const removed = before.filter((file) => !afterSet.has(file))
+  const expected = new Set(
+    roster.flatMap(name =>
+      Object.values(REMOTE_CLIENT_ARTIFACTS).map(file => name.slice('@deepseek-ai/'.length) + '/' + file),
+    ),
+  )
+  const added = after.filter(file => !beforeSet.has(file))
+  const removed = before.filter(file => !afterSet.has(file))
   const missing = [...expected].filter(file => !afterSet.has(file))
   const unexpected = after.filter(file => !expected.has(file))
   const stale = added.length > 0 || removed.length > 0 || missing.length > 0 || unexpected.length > 0
@@ -166,10 +202,11 @@ export function compareGeneratedTree(tree, generator, roster = EXPECTED_GENERATE
   try {
     execFileSync(process.execPath, [generator, '--scratch', work], { cwd: ROOT, stdio: 'pipe' })
     const staged = join(work, 'typert')
-    const files = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true })
-      .filter(entry => !entry.isDirectory())
-      .map(entry => relative(dir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
-      .sort()
+    const files = dir =>
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter(entry => !entry.isDirectory())
+        .map(entry => relative(dir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
+        .sort()
     const before = files(tree)
     const now = files(staged)
     const verdict = generatedTreeVerdict(before, now, roster)
@@ -188,7 +225,10 @@ export function compareGeneratedTree(tree, generator, roster = EXPECTED_GENERATE
 
 function checkGenerated() {
   const tree = join(ROOT, 'packages', 'renderer', 'src', 'generated', 'typert')
-  if (!existsSync(tree)) { note('renderer/src/generated/typert', 'skip', '未生成（无 src/generated/typert）'); return }
+  if (!existsSync(tree)) {
+    note('renderer/src/generated/typert', 'skip', '未生成（无 src/generated/typert）')
+    return
+  }
   try {
     const generator = join(ROOT, 'packages', 'renderer', 'scripts', 'gen-typert-remotes.mjs')
     const { count, details } = compareGeneratedTree(tree, generator)
@@ -205,15 +245,22 @@ function checkGenerated() {
 /** 4. gateway/dist/index.js：用包自己的 build.mjs 在临时副本里重建后逐字节比对。 */
 function checkGatewayDist() {
   const dist = join(ROOT, 'packages', 'gateway', 'dist', 'index.js')
-  if (!existsSync(dist)) { note('gateway/dist/index.js', 'skip', '未构建（无 dist/index.js）（重建：pnpm run build:gateway）'); return }
+  if (!existsSync(dist)) {
+    note('gateway/dist/index.js', 'skip', '未构建（无 dist/index.js）（重建：pnpm run build:gateway）')
+    return
+  }
   const pkgDir = join(ROOT, 'packages', 'gateway')
   const prerequisites = [
     join(pkgDir, 'node_modules', 'pnpm', 'package.json'),
     join(pkgDir, 'node_modules', 'esbuild', 'package.json'),
   ]
-  const missingPrerequisite = prerequisites.find((path) => !existsSync(path))
+  const missingPrerequisite = prerequisites.find(path => !existsSync(path))
   if (missingPrerequisite !== undefined) {
-    note('gateway/dist/index.js', 'skip', '重建前置缺失：' + relative(ROOT, missingPrerequisite) + '（重建：pnpm run build:gateway）')
+    note(
+      'gateway/dist/index.js',
+      'skip',
+      '重建前置缺失：' + relative(ROOT, missingPrerequisite) + '（重建：pnpm run build:gateway）',
+    )
     return
   }
   // Stage a copy of the package so the package's OWN build script (single
@@ -232,7 +279,9 @@ function checkGatewayDist() {
     symlinkSync(join(pkgDir, 'node_modules'), join(stage, 'node_modules'), linkType)
     const result = spawnSync(process.execPath, [join(stage, 'scripts', 'build.mjs')], { cwd: stage, stdio: 'pipe' })
     if (result.status !== 0) {
-      const lines = String(result.stderr ?? '').trim().split('\n')
+      const lines = String(result.stderr ?? '')
+        .trim()
+        .split('\n')
       const detail = lines[lines.length - 1]
       note('gateway/dist/index.js', 'skip', '重建不可用：' + (detail === '' ? 'exit ' + String(result.status) : detail))
       return
@@ -251,7 +300,7 @@ function checkGatewayDist() {
     // collapse RUNG RUNS on module-comment lines only (canonRungs). The module
     // list, every referenced file and all code still compare byte for byte, and
     // code strings are never rewritten, so a stale bundle cannot hide here.
-    const canonicalRungs = (text) => text.split('\n').map(canonRungs).join('\n')
+    const canonicalRungs = text => text.split('\n').map(canonRungs).join('\n')
     let rebuilt = readFileSync(join(stage, 'dist', 'index.js'), 'utf8')
     if (stagedRoot !== inPlaceRoot) rebuilt = rebuilt.split(stagedRoot).join(inPlaceRoot)
     rebuilt = canonicalRungs(rebuilt.split(inPlaceRoot + '/packages/').join('../../'))
@@ -291,9 +340,21 @@ function checkWebDistBuildManifest() {
       note('desktop/dist/web', 'stale', formatManifestVerdict(verdict, rebuild))
       return
     }
-    note('desktop/dist/web', 'ok', '构建清单一致（' + String(verdict.manifest.inputsCount) + ' 输入 / ' + String(verdict.manifest.outputs.length) + ' 输出）')
+    note(
+      'desktop/dist/web',
+      'ok',
+      '构建清单一致（' +
+        String(verdict.manifest.inputsCount) +
+        ' 输入 / ' +
+        String(verdict.manifest.outputs.length) +
+        ' 输出）',
+    )
   } catch (error) {
-    note('desktop/dist/web', 'stale', '无法重算输入集：' + String(error.message ?? error).split('\n')[0] + '（重建：' + rebuild + '）')
+    note(
+      'desktop/dist/web',
+      'stale',
+      '无法重算输入集：' + String(error.message ?? error).split('\n')[0] + '（重建：' + rebuild + '）',
+    )
   }
 }
 
@@ -310,9 +371,10 @@ export function hostPackageFreshnessArm({ includeElectron = false } = {}) {
   if (includeElectron) return { compare: true, detail: '' }
   return {
     compare: false,
-    detail: 'Electron 冻结腿的打包副本（docs/progress/electron-frozen.md §2；design 25 §3.2：'
-      + 'Swift sidecar 读 packages/dsh-chamber-seed-* 现役目录、不读本副本）——按冻结归档 SKIP，'
-      + '不判陈旧；复活/核验时用 --include-electron 严格档逐行比对（缺目录/旧摘要=陈旧）',
+    detail:
+      'Electron 冻结腿的打包副本（docs/progress/electron-frozen.md §2；design 25 §3.2：' +
+      'Swift sidecar 读 packages/dsh-chamber-seed-* 现役目录、不读本副本）——按冻结归档 SKIP，' +
+      '不判陈旧；复活/核验时用 --include-electron 严格档逐行比对（缺目录/旧摘要=陈旧）',
   }
 }
 
@@ -331,8 +393,8 @@ function checkHostPackageBuildManifests({ includeElectron = false } = {}) {
   }
   const rebuild = HOST_PACKAGE_REBUILD_COMMAND
   const desktopDir = join(ROOT, 'packages', 'desktop')
-  const rows = HOST_PACKAGE_BUILD_ROWS.map((row) => ({ row, dir: join(desktopDir, 'dist', basename(row.outDir)) }))
-  const present = rows.filter((entry) => existsSync(entry.dir))
+  const rows = HOST_PACKAGE_BUILD_ROWS.map(row => ({ row, dir: join(desktopDir, 'dist', basename(row.outDir)) }))
+  const present = rows.filter(entry => existsSync(entry.dir))
   if (present.length === 0) {
     note('desktop/dist/host-*-package', 'skip', '未构建（无 dist/host-*-package）（重建：' + rebuild + '）')
     return
@@ -384,9 +446,9 @@ const USAGE = [
  * @returns {{ compared: number, skipped: number, stale: number, strictFailure: boolean }}
  */
 export function summarizeResults(results, { requireCompare = false } = {}) {
-  const compared = results.filter((result) => result.status === 'ok' || result.status === 'stale').length
-  const skipped = results.filter((result) => result.status === 'skip').length
-  const stale = results.filter((result) => result.status === 'stale').length
+  const compared = results.filter(result => result.status === 'ok' || result.status === 'stale').length
+  const skipped = results.filter(result => result.status === 'skip').length
+  const stale = results.filter(result => result.status === 'stale').length
   return { compared, skipped, stale, strictFailure: requireCompare && compared === 0 }
 }
 
@@ -395,7 +457,9 @@ function main(argv) {
     console.log(USAGE)
     return
   }
-  const unknown = argv.filter((argument) => !['--require-compare', '--include-electron', '--self-test'].includes(argument))
+  const unknown = argv.filter(
+    argument => !['--require-compare', '--include-electron', '--self-test'].includes(argument),
+  )
   if (unknown.length > 0) {
     console.error('artifact-freshness: 未知参数 ' + unknown.join(' '))
     console.error(USAGE)
@@ -418,30 +482,44 @@ function main(argv) {
     cpSync(join(ROOT, 'package.json'), a)
     cpSync(join(ROOT, 'package.json'), b)
     const identical = sameBytes(a, b)
-    execFileSync(process.execPath, ['-e', 'require("node:fs").appendFileSync(process.argv[1], String.fromCharCode(10))', b])
+    execFileSync(process.execPath, [
+      '-e',
+      'require("node:fs").appendFileSync(process.argv[1], String.fromCharCode(10))',
+      b,
+    ])
     const detected = !sameBytes(a, b)
-    rmSync(a, { force: true }); rmSync(b, { force: true })
+    rmSync(a, { force: true })
+    rmSync(b, { force: true })
     // Set arm (the checkGenerated instrument): an EXTRA artifact the rerun does
     // not emit must read as stale (removed), a missing one as stale too, and the
     // output names and directories must match the roster.
     const roster = ['@deepseek-ai/dsh-a', '@deepseek-ai/dsh-b']
     const emitted = [
-      'dsh-a/typert.remote-client.js', 'dsh-a/typert.remote-client.d.ts',
-      'dsh-b/typert.remote-client.js', 'dsh-b/typert.remote-client.d.ts',
+      'dsh-a/typert.remote-client.js',
+      'dsh-a/typert.remote-client.d.ts',
+      'dsh-b/typert.remote-client.js',
+      'dsh-b/typert.remote-client.d.ts',
     ]
     const clean = generatedTreeVerdict(emitted, emitted, roster)
     const extra = generatedTreeVerdict([...emitted, 'dsh-stale/f.js'], emitted, roster)
     const missing = generatedTreeVerdict(emitted, emitted.slice(0, -1), roster)
     const wrongOutput = [...emitted.slice(0, -1), 'dsh-b/wrong.d.ts']
     const wrongName = generatedTreeVerdict(wrongOutput, wrongOutput, roster)
-    const setArm = clean.stale === false
-      && extra.stale && extra.removed.length === 1 && extra.added.length === 0
-      && missing.stale && missing.missing.length === 1
-      && wrongName.stale && wrongName.missing.length === 1 && wrongName.unexpected.length === 1
+    const setArm =
+      clean.stale === false &&
+      extra.stale &&
+      extra.removed.length === 1 &&
+      extra.added.length === 0 &&
+      missing.stale &&
+      missing.missing.length === 1 &&
+      wrongName.stale &&
+      wrongName.missing.length === 1 &&
+      wrongName.unexpected.length === 1
     // Strict arm (the --require-compare instrument): an all-SKIP result set must
     // read as a failure, one compared class must not.
-    const strictArm = summarizeResults([{ status: 'skip' }, { status: 'skip' }], { requireCompare: true }).strictFailure
-      && !summarizeResults([{ status: 'ok' }], { requireCompare: true }).strictFailure
+    const strictArm =
+      summarizeResults([{ status: 'skip' }, { status: 'skip' }], { requireCompare: true }).strictFailure &&
+      !summarizeResults([{ status: 'ok' }], { requireCompare: true }).strictFailure
     // G3 arm (the build-manifest instrument): a manifest written for a fixture
     // artifact must read ok; a mutated output OR a mutated input must read
     // stale. Same negative-control discipline as the arms above: the new
@@ -453,9 +531,20 @@ function main(argv) {
       mkdirSync(artifact, { recursive: true })
       writeFileSync(join(artifact, 'index.html'), 'html\n')
       writeFileSync(join(manifestWork, 'src.txt'), 'source\n')
-      const currentInputs = () => [{ path: 'src.txt', bytes: 7, sha256: sha256File(join(manifestWork, 'src.txt')), mtimeMs: Date.now() }]
-      const expected = { artifactId: 'fixture/artifact', inputs: currentInputs(), toolVersion: 'fixture/1', rebuildCommand: 'pnpm run build:renderer' }
-      writeBuildManifest(artifact, { artifactId: expected.artifactId, inputs: expected.inputs, toolVersion: expected.toolVersion })
+      const currentInputs = () => [
+        { path: 'src.txt', bytes: 7, sha256: sha256File(join(manifestWork, 'src.txt')), mtimeMs: Date.now() },
+      ]
+      const expected = {
+        artifactId: 'fixture/artifact',
+        inputs: currentInputs(),
+        toolVersion: 'fixture/1',
+        rebuildCommand: 'pnpm run build:renderer',
+      }
+      writeBuildManifest(artifact, {
+        artifactId: expected.artifactId,
+        inputs: expected.inputs,
+        toolVersion: expected.toolVersion,
+      })
       const ok = verifyBuildManifest(artifact, expected).status === 'ok'
       writeFileSync(join(artifact, 'index.html'), 'mutated\n')
       const outputDrift = verifyBuildManifest(artifact, expected).status === 'stale'
@@ -471,15 +560,19 @@ function main(argv) {
     // into a silent pass, nor may the strict arm stop judging staleness.
     const electronFrozen = hostPackageFreshnessArm()
     const electronStrict = hostPackageFreshnessArm({ includeElectron: true })
-    const electronArm = electronFrozen.compare === false
-      && /冻结归档/.test(electronFrozen.detail)
-      && /--include-electron/.test(electronFrozen.detail)
-      && /缺目录\/旧摘要/.test(electronFrozen.detail)
-      && electronStrict.compare === true
+    const electronArm =
+      electronFrozen.compare === false &&
+      /冻结归档/.test(electronFrozen.detail) &&
+      /--include-electron/.test(electronFrozen.detail) &&
+      /缺目录\/旧摘要/.test(electronFrozen.detail) &&
+      electronStrict.compare === true
     const selfTestOk = identical && detected && setArm && strictArm && manifestArm && electronArm
-    console.log('artifact-freshness self-test: ' + (selfTestOk
-      ? 'ok（同内容=一致，追加一字节=陈旧，多余/缺失/错名产物=陈旧，全 SKIP 严格档=红，构建清单输出/输入漂移=陈旧，冻结归档默认 SKIP/--include-electron 比对）'
-      : 'FAIL'))
+    console.log(
+      'artifact-freshness self-test: ' +
+        (selfTestOk
+          ? 'ok（同内容=一致，追加一字节=陈旧，多余/缺失/错名产物=陈旧，全 SKIP 严格档=红，构建清单输出/输入漂移=陈旧，冻结归档默认 SKIP/--include-electron 比对）'
+          : 'FAIL'),
+    )
     process.exit(selfTestOk ? 0 : 1)
   }
   console.log('  ' + artifactFreshnessSummary())
@@ -511,14 +604,32 @@ function main(argv) {
   }
   const summary = summarizeResults(results, { requireCompare })
   if (summary.stale > 0) {
-    console.error('artifact freshness: ' + summary.stale + ' 类产物陈旧或缺失（比较 ' + summary.compared + ' 类 / 跳过 ' + summary.skipped + ' 类无法比对；缺失类先跑 pnpm run build:artifacts）')
+    console.error(
+      'artifact freshness: ' +
+        summary.stale +
+        ' 类产物陈旧或缺失（比较 ' +
+        summary.compared +
+        ' 类 / 跳过 ' +
+        summary.skipped +
+        ' 类无法比对；缺失类先跑 pnpm run build:artifacts）',
+    )
     process.exit(1)
   }
   if (summary.strictFailure) {
-    console.error('artifact freshness: --require-compare 要求至少比较一类产物，但全部 ' + summary.skipped + ' 类都 SKIP（未 build 的环境——先跑 pnpm run build:artifacts）')
+    console.error(
+      'artifact freshness: --require-compare 要求至少比较一类产物，但全部 ' +
+        summary.skipped +
+        ' 类都 SKIP（未 build 的环境——先跑 pnpm run build:artifacts）',
+    )
     process.exit(1)
   }
-  console.log('artifact freshness: 全部已构建产物与当前 src 一致（比较 ' + summary.compared + ' 类 / 跳过 ' + summary.skipped + ' 类无法比对）')
+  console.log(
+    'artifact freshness: 全部已构建产物与当前 src 一致（比较 ' +
+      summary.compared +
+      ' 类 / 跳过 ' +
+      summary.skipped +
+      ' 类无法比对）',
+  )
 }
 
 const entry = process.argv[1]

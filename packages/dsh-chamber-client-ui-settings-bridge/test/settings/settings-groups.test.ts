@@ -182,7 +182,7 @@ const desktopChamberSettingsSource = readFileSync(
   'utf8',
 );
 const desktopDefaultsBlock = (() => {
-  const captured = /const DEFAULT_CHAMBER_SETTINGS: ChamberSettings = \{([\s\S]*?)\n\};/.exec(desktopChamberSettingsSource);
+  const captured = /const DEFAULT_CHAMBER_SETTINGS: ChamberSettings = \{([\s\S]*?)\n\};?$/m.exec(desktopChamberSettingsSource);
   assert.ok(captured !== null, 'desktop chamber-settings.ts must declare DEFAULT_CHAMBER_SETTINGS');
   return captured[1];
 })();
@@ -207,8 +207,8 @@ test('badge capability: GeneralView disables the badge toggle and shows the reas
   assert.match(generalViewSource, /disabled=\{!hydrated \|\| !badgeSupported\}/);
   // 行变淡，且标签旁渲染一条短原因。
   assert.match(generalViewSource, /\(!hydrated \|\| !badgeSupported\) && css\.generalDisabled/);
-  assert.match(generalViewSource, /!badgeSupported && \(/);
-  assert.match(generalViewSource, /t\('generalNotificationsBadgeUnsupported'\)/);
+  assert.match(generalViewSource,
+    /\{!badgeSupported && \(?\s*<p className=\{css\.generalHint\}>\s*\{t\('generalNotificationsBadgeUnsupported'\)\}\s*<\/p>\s*\)?\}/);
 });
 
 // --- 调试模式（T-10：Swift 原生壳的 WKWebView.isInspectable；落点在「更新」组内） ---

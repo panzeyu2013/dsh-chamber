@@ -16,10 +16,7 @@
  * drift. Every gate is the section's existing pure projection recomputed over the
  * snapshot; this module is pure and plain-node testable.
  */
-import {
-  remoteRuntimeActionGates,
-  type RemoteRuntimeStatus,
-} from '@dsh-chamber/dsh-chamber-client-core'
+import { remoteRuntimeActionGates, type RemoteRuntimeStatus } from '@dsh-chamber/dsh-chamber-client-core'
 
 /**
  * The live facts one armed gateway request is re-validated against. The section
@@ -95,11 +92,13 @@ export function cleanupVersionStillValid(facts: GatewayConfirmFacts, version: st
  * @param status - the live status projection.
  */
 export function preRollbackOfferable(status: RemoteRuntimeStatus | null): boolean {
-  return status !== null
-    && status.phase === 'idle'
-    && status.startupBlockedReason === null
-    && (status.preRollbackCount ?? 0) > 0
-    && status.preRollbackLatestName !== null
+  return (
+    status !== null &&
+    status.phase === 'idle' &&
+    status.startupBlockedReason === null &&
+    (status.preRollbackCount ?? 0) > 0 &&
+    status.preRollbackLatestName !== null
+  )
 }
 
 /**
@@ -109,7 +108,9 @@ export function preRollbackOfferable(status: RemoteRuntimeStatus | null): boolea
  * @param stashName - the stash captured when the dialog was armed.
  */
 export function restorePreRollbackStillValid(facts: GatewayConfirmFacts, stashName: string): boolean {
-  return !gatewayConfirmGates(facts).mutationDisabled
-    && preRollbackOfferable(facts.status)
-    && facts.status?.preRollbackLatestName === stashName
+  return (
+    !gatewayConfirmGates(facts).mutationDisabled &&
+    preRollbackOfferable(facts.status) &&
+    facts.status?.preRollbackLatestName === stashName
+  )
 }

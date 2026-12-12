@@ -53,7 +53,9 @@ export class SettledMarkdownQueue<Tree> {
 
   private readonly options: MarkdownQueueOptions<Tree>
 
-  constructor(options: MarkdownQueueOptions<Tree>) { this.options = options }
+  constructor(options: MarkdownQueueOptions<Tree>) {
+    this.options = options
+  }
 
   subscribe(text: string, subscriber: Subscriber<Tree>): () => void {
     const cached = this.options.read(text)
@@ -70,8 +72,8 @@ export class SettledMarkdownQueue<Tree> {
     this.changed()
     return () => {
       job.subscribers.delete(subscriber)
-      if (job !== this.running && job !== this.parked?.job && job.subscribers.size === 0
-        && this.jobs.get(text) === job) this.jobs.delete(text)
+      if (job !== this.running && job !== this.parked?.job && job.subscribers.size === 0 && this.jobs.get(text) === job)
+        this.jobs.delete(text)
       this.changed()
     }
   }
@@ -150,7 +152,10 @@ export class SettledMarkdownQueue<Tree> {
       if (orphan.subscribers.size === 0) this.jobs.delete(orphan.text)
     }
 
-    if (this.worker === undefined) { this.start(); return }
+    if (this.worker === undefined) {
+      this.start()
+      return
+    }
     if (!this.worker.ready) return
     this.running = next
     const current = this.worker
@@ -190,7 +195,10 @@ export class SettledMarkdownQueue<Tree> {
 
   private complete(job: ParseJob<Tree>, tree: Tree | undefined): void {
     this.clearDeadline()
-    if (!this.options.visible()) { this.parked = { job, tree }; return }
+    if (!this.options.visible()) {
+      this.parked = { job, tree }
+      return
+    }
     this.running = undefined
     this.finish(job, tree === undefined ? MARKDOWN_PLAIN_TEXT : this.options.remember(job.text, tree))
     this.changed()
@@ -200,7 +208,10 @@ export class SettledMarkdownQueue<Tree> {
     if (this.worker !== worker) return
     const failed = this.running
     this.retireWorker()
-    if (!worker.ready) { this.startupFailed(); return }
+    if (!worker.ready) {
+      this.startupFailed()
+      return
+    }
     if (failed !== undefined && this.parked === undefined) this.complete(failed, undefined)
     this.changed()
   }

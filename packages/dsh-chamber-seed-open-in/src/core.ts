@@ -13,11 +13,20 @@
 
 import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { OPEN_IN_APP_CATALOG, type OpenInAppApp } from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/catalog.ts'
-import { extractAppIcon, type OpenInAppIcon } from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/icons.ts'
 import {
-  launchResolved, resolveLaunch, resolveOpenInAppApps,
-  type OpenInAppInternals, type OpenInAppResolvedLaunch,
+  OPEN_IN_APP_CATALOG,
+  type OpenInAppApp,
+} from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/catalog.ts'
+import {
+  extractAppIcon,
+  type OpenInAppIcon,
+} from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/icons.ts'
+import {
+  launchResolved,
+  resolveLaunch,
+  resolveOpenInAppApps,
+  type OpenInAppInternals,
+  type OpenInAppResolvedLaunch,
 } from '../../../vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/resolver.ts'
 import {
   type OpenInAppAppsValue,
@@ -30,7 +39,6 @@ import {
 /** Per-command deadline for catalog-resolution host commands (upstream's deployed
  *  value, kept as a constant because a seed row carries no config). */
 export const OPEN_IN_APP_PROBE_TIMEOUT_MS = 10_000
-
 
 export const OPEN_IN_APP_ICON_TIMEOUT_MS = 10_000
 
@@ -147,9 +155,7 @@ export class OpenInAppCore {
     if (outcome === 'missing') {
       // The verified launcher is gone: refresh this one entry and retry once.
       const fresh = await this.refreshResolution(entry)
-      outcome = fresh === undefined
-        ? 'failed'
-        : await launchResolved(fresh, path, this.launchWatchMs, this.internals())
+      outcome = fresh === undefined ? 'failed' : await launchResolved(fresh, path, this.launchWatchMs, this.internals())
     }
     if (outcome !== 'launched') {
       throw new OpenInAppError('launch-failed', `failed to launch ${entry.id}`, true)
@@ -187,7 +193,7 @@ export class OpenInAppCore {
 
   /** Lazy once-per-plugin-life catalog resolution. */
   private availability(): Promise<Map<string, OpenInAppResolvedLaunch>> {
-    return this.resolutions ??= resolveOpenInAppApps(this.probeTimeoutMs, this.internals())
+    return (this.resolutions ??= resolveOpenInAppApps(this.probeTimeoutMs, this.internals()))
   }
 
   private iconOf(app: OpenInAppApp, resolved: OpenInAppResolvedLaunch): Promise<OpenInAppIcon | null> {

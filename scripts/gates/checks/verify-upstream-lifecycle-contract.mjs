@@ -106,7 +106,7 @@ export function documentedRetirement(contract) {
   const lines = String(contract ?? '').split(/\r?\n/u)
   // Registration needs the gate identifier and the tripwire label on the SAME line:
   // a passing mention elsewhere in the page must not register the contract.
-  const at = lines.findIndex((line) => line.includes(LIFECYCLE_GATE_NAME) && /[tT]ripwire/u.test(line))
+  const at = lines.findIndex(line => line.includes(LIFECYCLE_GATE_NAME) && /[tT]ripwire/u.test(line))
   if (at === -1) return { registered: false, statesRetirement: false }
   const stanza = [lines[at]]
   for (let index = at + 1; index < lines.length; index += 1) {
@@ -122,7 +122,10 @@ export function documentedRetirement(contract) {
   // near the retirement verb keeps a deleted condition (or a title-only stanza)
   // from silently passing.
   const body = stanza.slice(1).join('\n')
-  const statesRetirement = /(?:首帧期限|first-frame)[^\n]{0,80}(?:退役|retire)|(?:退役|retire)[^\n]{0,80}(?:首帧期限|first-frame)|(?:客户端期限|client deadline)[^\n]{0,60}(?:退役|retire)/iu.test(body)
+  const statesRetirement =
+    /(?:首帧期限|first-frame)[^\n]{0,80}(?:退役|retire)|(?:退役|retire)[^\n]{0,80}(?:首帧期限|first-frame)|(?:客户端期限|client deadline)[^\n]{0,60}(?:退役|retire)/iu.test(
+      body,
+    )
   return { registered: true, statesRetirement }
 }
 
@@ -132,7 +135,7 @@ export function documentedRetirement(contract) {
  * @returns {{ failures: string[], warnings: string[] }} empty failures mean the
  *   pinned code contract still holds; warnings flag a stale documentation sentence.
  */
-export function evaluate(read = (path) => readFileSync(path, 'utf8')) {
+export function evaluate(read = path => readFileSync(path, 'utf8')) {
   const failures = []
   const warnings = []
   const host = hostFirstFrameContract(read(FILES.hostFollow))
@@ -140,7 +143,9 @@ export function evaluate(read = (path) => readFileSync(path, 'utf8')) {
     failures.push('the host session/follow no longer yields an opening snapshot first')
   }
   if (host.hasBound) {
-    failures.push('UPSTREAM LANDED A FIRST-FRAME BOUND: re-evaluate retiring the client opening deadline (design 14 §D4) and update this gate')
+    failures.push(
+      'UPSTREAM LANDED A FIRST-FRAME BOUND: re-evaluate retiring the client opening deadline (design 14 §D4) and update this gate',
+    )
   }
   const client = clientOpenContract(read(FILES.clientSession))
   if (!client.hasDoOpen || !client.awaitsOpen) {
@@ -159,9 +164,17 @@ export function evaluate(read = (path) => readFileSync(path, 'utf8')) {
   }
   const documentation = documentedRetirement(contract)
   if (!documentation.registered) {
-    failures.push('the design 14 §D4 retirement contract no longer registers ' + LIFECYCLE_GATE_NAME + ': restore the tripwire stanza, or update this gate and the design together')
+    failures.push(
+      'the design 14 §D4 retirement contract no longer registers ' +
+        LIFECYCLE_GATE_NAME +
+        ': restore the tripwire stanza, or update this gate and the design together',
+    )
   } else if (!documentation.statesRetirement) {
-    warnings.push('the design 14 §D4 tripwire stanza registers ' + LIFECYCLE_GATE_NAME + ' but no longer states the retirement condition (upstream first-frame bound ⇒ re-evaluate retiring the client deadline): review design 14 §D4 and this gate')
+    warnings.push(
+      'the design 14 §D4 tripwire stanza registers ' +
+        LIFECYCLE_GATE_NAME +
+        ' but no longer states the retirement condition (upstream first-frame bound ⇒ re-evaluate retiring the client deadline): review design 14 §D4 and this gate',
+    )
   }
   return { failures, warnings }
 }
@@ -184,7 +197,10 @@ function main() {
   const { failures, warnings } = evaluate()
   for (const warning of warnings) console.error('upstream lifecycle contract: WARNING ' + warning)
   if (failures.length === 0) {
-    console.log('upstream lifecycle contract: host follow yields an opening snapshot with no first-frame bound; the fork opening deadline is the only owner' + (warnings.length > 0 ? '; documentation needs review (warning above)' : ''))
+    console.log(
+      'upstream lifecycle contract: host follow yields an opening snapshot with no first-frame bound; the fork opening deadline is the only owner' +
+        (warnings.length > 0 ? '; documentation needs review (warning above)' : ''),
+    )
     process.exit(0)
   }
   for (const failure of failures) console.error('upstream lifecycle contract: ' + failure)

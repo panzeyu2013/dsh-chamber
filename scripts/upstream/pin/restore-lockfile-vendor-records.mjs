@@ -69,7 +69,9 @@ function readHeadLockfile() {
       maxBuffer: 64 * 1024 * 1024,
     })
   } catch (err) {
-    throw new Error(`无法读取 git HEAD 的 pnpm-lock.yaml（${err.message}）。本脚本依赖提交版 lockfile 作为 vendor importer 记录的唯一权威来源。`)
+    throw new Error(
+      `无法读取 git HEAD 的 pnpm-lock.yaml（${err.message}）。本脚本依赖提交版 lockfile 作为 vendor importer 记录的唯一权威来源。`,
+    )
   }
 }
 
@@ -108,7 +110,9 @@ const DEP_GROUPS = ['dependencies', 'devDependencies', 'optionalDependencies']
 /** One workspace member's manifest through the link tree; null when absent/unreadable. */
 /** Lockfile TEXT is not trusted path input: only a flat member name may address the link tree. */
 function isSafeMemberName(name) {
-  return name !== '' && name !== '.' && !name.includes('/') && !name.includes('\\') && !name.split(path.sep).includes('..')
+  return (
+    name !== '' && name !== '.' && !name.includes('/') && !name.includes('\\') && !name.split(path.sep).includes('..')
+  )
 }
 function readMemberManifest(member) {
   // Treat a path-escaping key as "no manifest" (byte-identical block, never an invented edge)
@@ -201,7 +205,10 @@ function unionImporterEdges(lines, manifest) {
     if (header === null) continue
     let end = lines.length
     for (let next = index + 1; next < lines.length; next += 1) {
-      if (/^    [A-Za-z]+:( \{\})?$/.test(lines[next])) { end = next; break }
+      if (/^    [A-Za-z]+:( \{\})?$/.test(lines[next])) {
+        end = next
+        break
+      }
     }
     const names = []
     for (let cursor = index + 1; cursor < end; cursor += 1) {
@@ -218,7 +225,7 @@ function unionImporterEdges(lines, manifest) {
   for (const group of groups.values()) for (const entry of group.names) recordedNames.add(entry.name)
   const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
   const buckets = new Map()
-  const bucketFor = (at) => {
+  const bucketFor = at => {
     if (!buckets.has(at)) buckets.set(at, { entries: [], groups: [] })
     return buckets.get(at)
   }
@@ -257,7 +264,10 @@ function unionImporterEdges(lines, manifest) {
   for (const [groupName, edgesToAdd] of missingGroups) {
     let at = lines.length
     for (const [name, group] of groups) {
-      if (name > groupName) { at = group.headerIndex; break }
+      if (name > groupName) {
+        at = group.headerIndex
+        break
+      }
     }
     const block = ['    ' + groupName + ':']
     for (const edge of [...edgesToAdd].sort(byName)) block.push(...buildEdgeLines(edge))
@@ -365,15 +375,15 @@ function serialize(parsed) {
 function merge(currentText, headText) {
   const cur = parse(currentText)
   const head = parse(headText)
-  const curSections = new Map(cur.sections.map((s) => [s.name, s]))
-  const headSections = new Map(head.sections.map((s) => [s.name, s]))
+  const curSections = new Map(cur.sections.map(s => [s.name, s]))
+  const headSections = new Map(head.sections.map(s => [s.name, s]))
 
   let addedImporters = 0
   const skippedRemovedMembers = []
   const curImporters = curSections.get('importers')
   const headImporters = headSections.get('importers')
   if (curImporters && headImporters) {
-    const keys = new Set(curImporters.blocks.map((b) => normalizeKey(b.key)))
+    const keys = new Set(curImporters.blocks.map(b => normalizeKey(b.key)))
     for (const block of headImporters.blocks) {
       const key = normalizeKey(block.key)
       if (!key.startsWith(VENDOR_IMPORTER_PREFIX) || keys.has(key)) continue
@@ -412,16 +422,22 @@ function merge(currentText, headText) {
   if (addedImporters > 0) {
     // frozen 也会检查未被引用的 patch_hash。哈希还可能嵌入 importer 的
     // version 或其他快照的依赖边，单独跳过带哈希的快照键不能保证一致。
-    const patches = sections => sections.get('patchedDependencies')?.blocks.flatMap(block => block.lines).join('\n') ?? ''
+    const patches = sections =>
+      sections
+        .get('patchedDependencies')
+        ?.blocks.flatMap(block => block.lines)
+        .join('\n') ?? ''
     if (patches(curSections) !== patches(headSections)) {
-      console.error('[restore-lockfile] vendor importer 缺失且 patchedDependencies 与 HEAD 不同。旧依赖图可能含失效的 patch_hash，未写入锁文件。请按当前补丁重新解析缺失的 importer。')
+      console.error(
+        '[restore-lockfile] vendor importer 缺失且 patchedDependencies 与 HEAD 不同。旧依赖图可能含失效的 patch_hash，未写入锁文件。请按当前补丁重新解析缺失的 importer。',
+      )
       process.exit(1)
     }
     for (const sectionName of ['packages', 'snapshots']) {
       const curSection = curSections.get(sectionName)
       const headSection = headSections.get(sectionName)
       if (!curSection || !headSection) continue
-      const keys = new Set(curSection.blocks.map((b) => normalizeKey(b.key)))
+      const keys = new Set(curSection.blocks.map(b => normalizeKey(b.key)))
       for (const block of headSection.blocks) {
         const key = normalizeKey(block.key)
         if (!keys.has(key)) {
@@ -456,12 +472,15 @@ if (!existsSync(lockfilePath)) {
 const currentText = readFileSync(lockfilePath, 'utf8')
 const headText = readHeadLockfile()
 
-const { parsed, addedImporters, unionedEdges, addedPackages, addedSnapshots, skippedRemovedMembers } = merge(currentText, headText)
+const { parsed, addedImporters, unionedEdges, addedPackages, addedSnapshots, skippedRemovedMembers } = merge(
+  currentText,
+  headText,
+)
 
 if (skippedRemovedMembers.length > 0) {
   console.log(
-    `[restore-lockfile] 跳过 ${skippedRemovedMembers.length} 条已从上游 workspace 移除的成员记录（当前链接树中不存在）：`
-      + `${skippedRemovedMembers.slice(0, 6).join(', ')}${skippedRemovedMembers.length > 6 ? ' …' : ''}`,
+    `[restore-lockfile] 跳过 ${skippedRemovedMembers.length} 条已从上游 workspace 移除的成员记录（当前链接树中不存在）：` +
+      `${skippedRemovedMembers.slice(0, 6).join(', ')}${skippedRemovedMembers.length > 6 ? ' …' : ''}`,
   )
 }
 
@@ -471,12 +490,18 @@ if (addedImporters === 0 && unionedEdges === 0 && addedPackages === 0 && addedSn
 }
 
 if (checkOnly) {
-  console.error(`[restore-lockfile] 检测到缺失：vendor importer ${addedImporters} 条、specifier 边 ${unionedEdges} 条（同一包名跨依赖组只补一条，dependencies 优先）、packages ${addedPackages} 条、snapshots ${addedSnapshots} 条。`)
-  console.error('[restore-lockfile] 请执行 node scripts/upstream/pin/restore-lockfile-vendor-records.mjs 修复后再提交。')
+  console.error(
+    `[restore-lockfile] 检测到缺失：vendor importer ${addedImporters} 条、specifier 边 ${unionedEdges} 条（同一包名跨依赖组只补一条，dependencies 优先）、packages ${addedPackages} 条、snapshots ${addedSnapshots} 条。`,
+  )
+  console.error(
+    '[restore-lockfile] 请执行 node scripts/upstream/pin/restore-lockfile-vendor-records.mjs 修复后再提交。',
+  )
   process.exit(1)
 }
 
 const mergedText = serialize(parsed)
 writeFileSync(lockfilePath, mergedText)
-console.log(`[restore-lockfile] 已补回 vendor importer ${addedImporters} 条、specifier 边 ${unionedEdges} 条、packages ${addedPackages} 条、snapshots ${addedSnapshots} 条。`)
+console.log(
+  `[restore-lockfile] 已补回 vendor importer ${addedImporters} 条、specifier 边 ${unionedEdges} 条、packages ${addedPackages} 条、snapshots ${addedSnapshots} 条。`,
+)
 console.log('[restore-lockfile] 请运行 pnpm install --frozen-lockfile 验证。')

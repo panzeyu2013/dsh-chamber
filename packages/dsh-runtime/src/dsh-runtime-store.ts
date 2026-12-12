@@ -8,16 +8,7 @@
  * fails closed (trees kept, not guessed); deleting a hard-linked tree marks the pnpm store as
  * needing prune, closing the physical-disk loop.
  */
-import {
-  existsSync,
-  lstatSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  type Stats,
-} from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, type Stats } from 'node:fs'
 import { lstat as lstatP, readdir as readdirP } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -247,7 +238,6 @@ function atomicWriteJson(baseDir: string, filePath: string, payload: unknown): v
 
 type AuthorityRead = ArtifactReadState<{ raw: string; identity: FileIdentity }>
 
-
 /**
  * Read one authority leaf without ever following it: runtime-directory and leaf identities are
  * checked around the operation, the file must have a single link, and tightening goes through the
@@ -261,14 +251,20 @@ function readAuthorityMetadata(filePath: string, maxBytes: number): AuthorityRea
 function hasCorruptOverrideSentinel(filePath: string): boolean {
   const parent = dirname(filePath)
   let parentBefore: ReturnType<typeof lstatSync>
-  try { parentBefore = lstatSync(parent) } catch { return false }
+  try {
+    parentBefore = lstatSync(parent)
+  } catch {
+    return false
+  }
   if (parentBefore.isSymbolicLink() || !parentBefore.isDirectory()) return false
-  try { lstatSync(`${filePath}.corrupt`) } catch { return false }
+  try {
+    lstatSync(`${filePath}.corrupt`)
+  } catch {
+    return false
+  }
   try {
     const parentAfter = lstatSync(parent)
-    return parentAfter.isDirectory()
-      && !parentAfter.isSymbolicLink()
-      && sameIdentity(parentBefore, parentAfter)
+    return parentAfter.isDirectory() && !parentAfter.isSymbolicLink() && sameIdentity(parentBefore, parentAfter)
   } catch {
     return false
   }
@@ -279,9 +275,7 @@ function hasCorruptOverrideSentinel(filePath: string): boolean {
 function preserveSafeCorruptAuthority(baseDir: string, filePath: string, expected: FileIdentity): boolean {
   try {
     const preferred = `${filePath}.corrupt`
-    const dest = existsSync(preferred)
-      ? `${preferred}-${Date.now()}-${randomBytes(3).toString('hex')}`
-      : preferred
+    const dest = existsSync(preferred) ? `${preferred}-${Date.now()}-${randomBytes(3).toString('hex')}` : preferred
     quarantineRuntimeFileNoFollow(baseDir, filePath, dest, { expectedIdentity: expected })
     return true
   } catch (error) {
@@ -306,9 +300,7 @@ export function readCurrentPointerState(baseDir: string): CurrentPointerState {
     const parsed = JSON.parse(read.value.raw) as unknown
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { kind: 'corrupt' }
     const version = (parsed as Record<string, unknown>).version
-    return typeof version === 'string' && isSafeVersion(version)
-      ? { kind: 'valid', version }
-      : { kind: 'corrupt' }
+    return typeof version === 'string' && isSafeVersion(version) ? { kind: 'valid', version } : { kind: 'corrupt' }
   } catch {
     return { kind: 'corrupt' }
   }
@@ -337,7 +329,12 @@ function parseOverrideRecord(parsed: unknown): OverrideRecord | null {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const record = parsed as Record<string, unknown>
   if (typeof record.shellVersion !== 'string' || !isSafeVersion(record.shellVersion)) return null
-  if (!Object.prototype.hasOwnProperty.call(record, 'chosenVersion') || !Object.prototype.hasOwnProperty.call(record, 'resolvedVersion') || !Object.prototype.hasOwnProperty.call(record, 'pending')) return null
+  if (
+    !Object.prototype.hasOwnProperty.call(record, 'chosenVersion') ||
+    !Object.prototype.hasOwnProperty.call(record, 'resolvedVersion') ||
+    !Object.prototype.hasOwnProperty.call(record, 'pending')
+  )
+    return null
   const chosenVersion = nullableString(record, 'chosenVersion')
   const resolvedVersion = nullableString(record, 'resolvedVersion')
   const pending = nullableString(record, 'pending')
@@ -377,7 +374,14 @@ function parseOverrideRecord(parsed: unknown): OverrideRecord | null {
     out.lastInvalidationRecovered = record.lastInvalidationRecovered as boolean | null
   }
   if (record.restoreOutcome !== undefined) {
-    if (record.restoreOutcome !== null && record.restoreOutcome !== 'none' && record.restoreOutcome !== 'complete' && record.restoreOutcome !== 'half' && record.restoreOutcome !== 'incomplete') return null
+    if (
+      record.restoreOutcome !== null &&
+      record.restoreOutcome !== 'none' &&
+      record.restoreOutcome !== 'complete' &&
+      record.restoreOutcome !== 'half' &&
+      record.restoreOutcome !== 'incomplete'
+    )
+      return null
     out.restoreOutcome = record.restoreOutcome as RestoreOutcomeRecord | null
   }
   return out
@@ -436,14 +440,20 @@ export function writeOverride(baseDir: string, record: OverrideRecord): void {
   assertOptionalText(record.lastInvalidatedReason, 'lastInvalidatedReason')
   assertOptionalText(record.lastInvalidatedFromVersion, 'lastInvalidatedFromVersion')
   if (record.lastInvalidatedFromVersion != null) assertSafeVersion(record.lastInvalidatedFromVersion)
-  if (record.lastInvalidationRecovered !== undefined
-    && record.lastInvalidationRecovered !== null
-    && typeof record.lastInvalidationRecovered !== 'boolean') {
+  if (
+    record.lastInvalidationRecovered !== undefined &&
+    record.lastInvalidationRecovered !== null &&
+    typeof record.lastInvalidationRecovered !== 'boolean'
+  ) {
     throw new Error('override.lastInvalidationRecovered 必须是 boolean 或 null')
   }
   assertOptionalText(record.lastOutcome, 'lastOutcome')
   assertOptionalText(record.lastError, 'lastError')
-  if (record.restoreOutcome !== undefined && record.restoreOutcome !== null && !['none', 'complete', 'half', 'incomplete'].includes(record.restoreOutcome)) {
+  if (
+    record.restoreOutcome !== undefined &&
+    record.restoreOutcome !== null &&
+    !['none', 'complete', 'half', 'incomplete'].includes(record.restoreOutcome)
+  ) {
     throw new Error('override.restoreOutcome 非法')
   }
 
@@ -490,13 +500,15 @@ function isIsoTimestamp(value: unknown): value is string {
 }
 
 function isSafeStoredBasename(value: unknown): value is string {
-  return typeof value === 'string'
-    && value.length > 0
-    && value.length <= 255
-    && basename(value) === value
-    && value !== '.'
-    && value !== '..'
-    && !value.includes('\0')
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 255 &&
+    basename(value) === value &&
+    value !== '.' &&
+    value !== '..' &&
+    !value.includes('\0')
+  )
 }
 
 function parseNullableSafeVersion(value: unknown): string | null | undefined {
@@ -526,10 +538,15 @@ function parseJournalIntent(value: unknown): ActivationJournalIntent | null | un
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
   const record = value as Record<string, unknown>
   if (typeof record.targetIsBuiltin !== 'boolean' || typeof record.manualRollback !== 'boolean') return undefined
-  if (typeof record.targetVersion !== 'string'
-    || (!(record.targetIsBuiltin && record.targetVersion === BUILTIN_ANCHOR_VERSION_TOKEN) && !isSafeVersion(record.targetVersion))) return undefined
+  if (
+    typeof record.targetVersion !== 'string' ||
+    (!(record.targetIsBuiltin && record.targetVersion === BUILTIN_ANCHOR_VERSION_TOKEN) &&
+      !isSafeVersion(record.targetVersion))
+  )
+    return undefined
   const intentKind = parseIntentKind(record.intentKind)
-  if (intentKind === null || !validIntentShape(intentKind, record.targetIsBuiltin, record.manualRollback)) return undefined
+  if (intentKind === null || !validIntentShape(intentKind, record.targetIsBuiltin, record.manualRollback))
+    return undefined
   return {
     targetVersion: record.targetVersion,
     targetIsBuiltin: record.targetIsBuiltin,
@@ -542,9 +559,7 @@ function parseIntentKind(value: unknown): ActivationIntentKind | null {
   // Schema-1 journals predate intentKind and were exclusively version switches; never
   // reinterpret them as reset/invalidation.
   if (value === undefined) return 'version-switch'
-  return value === 'version-switch' || value === 'reset-builtin' || value === 'shell-invalidation'
-    ? value
-    : null
+  return value === 'version-switch' || value === 'reset-builtin' || value === 'shell-invalidation' ? value : null
 }
 
 function validIntentShape(kind: ActivationIntentKind, targetIsBuiltin: boolean, manualRollback: boolean): boolean {
@@ -557,8 +572,12 @@ function parseActivationJournal(parsed: unknown): ActivationJournal | null {
   const record = parsed as Record<string, unknown>
   if (record.schemaVersion !== 1 || !isActivationJournalPhase(record.phase)) return null
   if (typeof record.targetIsBuiltin !== 'boolean') return null
-  if (typeof record.targetVersion !== 'string'
-    || (!(record.targetIsBuiltin && record.targetVersion === BUILTIN_ANCHOR_VERSION_TOKEN) && !isSafeVersion(record.targetVersion))) return null
+  if (
+    typeof record.targetVersion !== 'string' ||
+    (!(record.targetIsBuiltin && record.targetVersion === BUILTIN_ANCHOR_VERSION_TOKEN) &&
+      !isSafeVersion(record.targetVersion))
+  )
+    return null
   if (typeof record.manualRollback !== 'boolean') return null
   const intentKind = parseIntentKind(record.intentKind)
   if (intentKind === null || !validIntentShape(intentKind, record.targetIsBuiltin, record.manualRollback)) return null
@@ -570,13 +589,20 @@ function parseActivationJournal(parsed: unknown): ActivationJournal | null {
   const preRollbackStashName = parseNullablePreRollbackName(record.preRollbackStashName)
   const nextIntent = parseJournalIntent(record.nextIntent)
   if (sourceVersion === undefined || knownGoodVersion === undefined || rollbackTarget === undefined) return null
-  if (preSwapSnapshotName === undefined || manualDataSnapshotName === undefined || preRollbackStashName === undefined) return null
+  if (preSwapSnapshotName === undefined || manualDataSnapshotName === undefined || preRollbackStashName === undefined)
+    return null
   if (nextIntent === undefined) return null
   if (!isIsoTimestamp(record.startedAt) || !isIsoTimestamp(record.updatedAt)) return null
 
   if (record.phase === 'intent') {
     if (record.sourceIsBuiltin !== null || record.sourceWasKnownGood !== null) return null
-    if (sourceVersion !== null || preSwapSnapshotName !== null || manualDataSnapshotName !== null || preRollbackStashName !== null) return null
+    if (
+      sourceVersion !== null ||
+      preSwapSnapshotName !== null ||
+      manualDataSnapshotName !== null ||
+      preRollbackStashName !== null
+    )
+      return null
     if (knownGoodVersion !== null || rollbackTarget !== null) return null
   } else {
     if (typeof record.sourceIsBuiltin !== 'boolean' || typeof record.sourceWasKnownGood !== 'boolean') return null
@@ -647,16 +673,18 @@ export function writeActivationIntent(
   // Builtin targets may name the exact sentinel token ('builtin-anchor') instead of a semver;
   // anything else must still pass the strict path-safe semver gate.
   const targetVersion = input.targetIsBuiltin
-    ? (input.targetVersion === BUILTIN_ANCHOR_VERSION_TOKEN
+    ? input.targetVersion === BUILTIN_ANCHOR_VERSION_TOKEN
       ? input.targetVersion
-      : assertSafeVersion(input.targetVersion))
+      : assertSafeVersion(input.targetVersion)
     : assertSafeVersion(input.targetVersion)
   const targetIsBuiltin = input.targetIsBuiltin ?? false
   if (typeof targetIsBuiltin !== 'boolean') throw new Error('targetIsBuiltin 必须是 boolean')
   if (typeof input.manualRollback !== 'boolean') throw new Error('manualRollback 必须是 boolean')
-  if (input.intentKind !== 'version-switch'
-    && input.intentKind !== 'reset-builtin'
-    && input.intentKind !== 'shell-invalidation') {
+  if (
+    input.intentKind !== 'version-switch' &&
+    input.intentKind !== 'reset-builtin' &&
+    input.intentKind !== 'shell-invalidation'
+  ) {
     throw new Error('intentKind 非法')
   }
   if (!validIntentShape(input.intentKind, targetIsBuiltin, input.manualRollback)) {
@@ -668,17 +696,24 @@ export function writeActivationIntent(
   if (existing.kind === 'valid' && existing.journal.phase === 'applied-monitoring') {
     if (existing.journal.nextIntent !== null) {
       const queued = existing.journal.nextIntent
-      if (queued.targetVersion !== targetVersion
-        || queued.targetIsBuiltin !== targetIsBuiltin
-        || queued.manualRollback !== input.manualRollback
-        || queued.intentKind !== input.intentKind) {
+      if (
+        queued.targetVersion !== targetVersion ||
+        queued.targetIsBuiltin !== targetIsBuiltin ||
+        queued.manualRollback !== input.manualRollback ||
+        queued.intentKind !== input.intentKind
+      ) {
         throw new Error('已有 queued activation intent，拒绝覆盖用户选择')
       }
       return existing.journal
     }
     const journal: ActivationJournal = {
       ...existing.journal,
-      nextIntent: { targetVersion, targetIsBuiltin, manualRollback: input.manualRollback, intentKind: input.intentKind },
+      nextIntent: {
+        targetVersion,
+        targetIsBuiltin,
+        manualRollback: input.manualRollback,
+        intentKind: input.intentKind,
+      },
       updatedAt: now.toISOString(),
     }
     writeActivationJournal(baseDir, journal)
@@ -719,17 +754,20 @@ export function queueActivationIntent(
   now = new Date(),
 ): ActivationJournal {
   const targetVersion = input.targetIsBuiltin
-    ? (input.targetVersion === BUILTIN_ANCHOR_VERSION_TOKEN
+    ? input.targetVersion === BUILTIN_ANCHOR_VERSION_TOKEN
       ? input.targetVersion
-      : assertSafeVersion(input.targetVersion))
+      : assertSafeVersion(input.targetVersion)
     : assertSafeVersion(input.targetVersion)
   const targetIsBuiltin = input.targetIsBuiltin ?? false
   if (typeof targetIsBuiltin !== 'boolean' || typeof input.manualRollback !== 'boolean') {
     throw new Error('queued activation intent 形状无效')
   }
-  if (input.intentKind !== 'version-switch'
-    && input.intentKind !== 'reset-builtin'
-    && input.intentKind !== 'shell-invalidation') throw new Error('queued activation intent kind 非法')
+  if (
+    input.intentKind !== 'version-switch' &&
+    input.intentKind !== 'reset-builtin' &&
+    input.intentKind !== 'shell-invalidation'
+  )
+    throw new Error('queued activation intent kind 非法')
   if (!validIntentShape(input.intentKind, targetIsBuiltin, input.manualRollback)) {
     throw new Error('queued activation intent kind/target/manualRollback 组合无效')
   }
@@ -744,10 +782,13 @@ export function queueActivationIntent(
   }
   if (existing.journal.nextIntent !== null) {
     const current = existing.journal.nextIntent
-    if (current.targetVersion === queued.targetVersion
-      && current.targetIsBuiltin === queued.targetIsBuiltin
-      && current.manualRollback === queued.manualRollback
-      && current.intentKind === queued.intentKind) return existing.journal
+    if (
+      current.targetVersion === queued.targetVersion &&
+      current.targetIsBuiltin === queued.targetIsBuiltin &&
+      current.manualRollback === queued.manualRollback &&
+      current.intentKind === queued.intentKind
+    )
+      return existing.journal
     throw new Error('已有 queued activation intent，拒绝覆盖用户选择')
   }
   const journal: ActivationJournal = {
@@ -776,8 +817,8 @@ export function listVersionTrees(baseDir: string): string[] {
     throw error
   }
   return entries
-    .filter((entry) => isVersionTreeEntry(entry.name, entry.isDirectory()))
-    .map((entry) => entry.name)
+    .filter(entry => isVersionTreeEntry(entry.name, entry.isDirectory()))
+    .map(entry => entry.name)
     .sort()
 }
 
@@ -815,9 +856,11 @@ function validateCriticalRuntimeFiles(
     const candidate = join(treePath, relativePath)
     try {
       const opened = openCriticalRuntimeFile(rootReal, candidate)
-      if (opened.kind === 'not-regular-file') return validationFailure('invalid', '版本树关键文件不是实体文件：' + relativePath)
+      if (opened.kind === 'not-regular-file')
+        return validationFailure('invalid', '版本树关键文件不是实体文件：' + relativePath)
       if (opened.kind === 'escapes-tree') return validationFailure('invalid', '版本树关键文件逃逸目录：' + relativePath)
-      if (sha256FileDigest(opened.path) !== expected) return validationFailure('invalid', '版本树关键文件摘要不匹配：' + relativePath)
+      if (sha256FileDigest(opened.path) !== expected)
+        return validationFailure('invalid', '版本树关键文件摘要不匹配：' + relativePath)
     } catch (error) {
       // ENOENT and digest/shape drift mean damaged content; EACCES/EIO only means the bytes are
       // unreadable and must be reported as unknown.
@@ -891,13 +934,21 @@ export function validateVersionTree(
   }
   const root = manifest as Record<string, unknown>
   const dependencies = root.dependencies
-  if (dependencies === null || typeof dependencies !== 'object' || Array.isArray(dependencies)
-    || (dependencies as Record<string, unknown>)['@deepseek-ai/dsh'] !== version) {
+  if (
+    dependencies === null ||
+    typeof dependencies !== 'object' ||
+    Array.isArray(dependencies) ||
+    (dependencies as Record<string, unknown>)['@deepseek-ai/dsh'] !== version
+  ) {
     return { ok: false, kind: 'invalid', error: '版本树 manifest 未精确钉住 @deepseek-ai/dsh@' + version }
   }
   const dsh = root.dsh
-  if (dsh === null || typeof dsh !== 'object' || Array.isArray(dsh)
-    || (dsh as Record<string, unknown>).platform !== platform) {
+  if (
+    dsh === null ||
+    typeof dsh !== 'object' ||
+    Array.isArray(dsh) ||
+    (dsh as Record<string, unknown>).platform !== platform
+  ) {
     return { ok: false, kind: 'invalid', error: '版本树平台不匹配（需要 ' + platform + '）' }
   }
   const criticalFailure = validateCriticalRuntimeFiles(treePath, version, dsh as Record<string, unknown>)
@@ -908,7 +959,7 @@ export function validateVersionTree(
 }
 
 export function listValidVersionTrees(baseDir: string, platform = `${process.platform}-${process.arch}`): string[] {
-  return listVersionTrees(baseDir).filter((version) => validateVersionTree(baseDir, version, platform).ok)
+  return listVersionTrees(baseDir).filter(version => validateVersionTree(baseDir, version, platform).ok)
 }
 
 function explicitInstallsPath(baseDir: string): string {
@@ -965,7 +1016,7 @@ function seedExplicitInstalls(baseDir: string, state: VersionTimestampMapState):
   // With no retention ledger every runtime installation counts as a user action, so a
   // missing/corrupt/unreadable ledger preserves all existing trees.
   const timestamp = new Date().toISOString()
-  return Object.fromEntries(listVersionTrees(baseDir).map((version) => [version, timestamp]))
+  return Object.fromEntries(listVersionTrees(baseDir).map(version => [version, timestamp]))
 }
 
 export function listExplicitlyInstalledVersions(baseDir: string): string[] {
@@ -1065,13 +1116,26 @@ function validFailurePhase(phase: string): boolean {
 function parseFailureRecord(parsed: unknown, expectedVersion?: string): RuntimeFailureRecord | null {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const record = parsed as Record<string, unknown>
-  if (typeof record.version !== 'string' || !isSafeVersion(record.version) || (expectedVersion !== undefined && record.version !== expectedVersion)) return null
+  if (
+    typeof record.version !== 'string' ||
+    !isSafeVersion(record.version) ||
+    (expectedVersion !== undefined && record.version !== expectedVersion)
+  )
+    return null
   if (typeof record.phase !== 'string' || !validFailurePhase(record.phase)) return null
   if (typeof record.firstFailedAt !== 'string' || Number.isNaN(Date.parse(record.firstFailedAt))) return null
   if (typeof record.lastFailedAt !== 'string' || Number.isNaN(Date.parse(record.lastFailedAt))) return null
-  if (typeof record.occurrences !== 'number' || !Number.isInteger(record.occurrences) || record.occurrences < 1) return null
+  if (typeof record.occurrences !== 'number' || !Number.isInteger(record.occurrences) || record.occurrences < 1)
+    return null
   if (typeof record.error !== 'string') return null
-  if (record.restoreOutcome !== null && record.restoreOutcome !== 'none' && record.restoreOutcome !== 'complete' && record.restoreOutcome !== 'half' && record.restoreOutcome !== 'incomplete') return null
+  if (
+    record.restoreOutcome !== null &&
+    record.restoreOutcome !== 'none' &&
+    record.restoreOutcome !== 'complete' &&
+    record.restoreOutcome !== 'half' &&
+    record.restoreOutcome !== 'incomplete'
+  )
+    return null
   const snapshotName = parseNullableSnapshotName(record.snapshotName)
   if (snapshotName === undefined) return null
   return {
@@ -1100,14 +1164,20 @@ export function readRuntimeFailureState(baseDir: string, version: string): Runti
   if (read.kind === 'corrupt') return { kind: 'unsafe' }
   if (read.kind === 'unknown') return { kind: 'unknown', detail: read.detail }
   let parsed: unknown
-  try { parsed = JSON.parse(read.value.raw) } catch { parsed = null }
+  try {
+    parsed = JSON.parse(read.value.raw)
+  } catch {
+    parsed = null
+  }
   const record = parseFailureRecord(parsed, safe)
-  return record === null
-    ? { kind: 'corrupt', identity: read.value.identity }
-    : { kind: 'valid', record }
+  return record === null ? { kind: 'corrupt', identity: read.value.identity } : { kind: 'valid', record }
 }
 
-export function recordRuntimeFailure(baseDir: string, input: RuntimeFailureInput, now = new Date()): RuntimeFailureRecord {
+export function recordRuntimeFailure(
+  baseDir: string,
+  input: RuntimeFailureInput,
+  now = new Date(),
+): RuntimeFailureRecord {
   ensureRuntimeRootNoFollow(baseDir)
   const version = assertSafeVersion(input.version)
   if (!validFailurePhase(input.phase)) throw new Error('failure.phase 必须是安全的短横线标识符')
@@ -1119,8 +1189,7 @@ export function recordRuntimeFailure(baseDir: string, input: RuntimeFailureInput
   if (previousState.kind === 'unsafe') {
     throw new Error('runtime failure 元数据不安全，拒绝覆盖：' + basename(filePath))
   }
-  if (previousState.kind === 'corrupt'
-    && !preserveSafeCorruptAuthority(baseDir, filePath, previousState.identity)) {
+  if (previousState.kind === 'corrupt' && !preserveSafeCorruptAuthority(baseDir, filePath, previousState.identity)) {
     throw new Error(`runtime failure 损坏元数据无法安全隔离，拒绝覆盖：${basename(filePath)}`)
   }
   const previous = previousState.kind === 'valid' ? previousState.record : null
@@ -1131,7 +1200,10 @@ export function recordRuntimeFailure(baseDir: string, input: RuntimeFailureInput
     firstFailedAt: previous?.firstFailedAt ?? timestamp,
     lastFailedAt: timestamp,
     occurrences: (previous?.occurrences ?? 0) + 1,
-    error: sanitizeErrorText(input.error instanceof Error ? input.error.message : String(input.error), PROBE_TEXT_KEEP_TOKENS).slice(0, 2_000),
+    error: sanitizeErrorText(
+      input.error instanceof Error ? input.error.message : String(input.error),
+      PROBE_TEXT_KEEP_TOKENS,
+    ).slice(0, 2_000),
     restoreOutcome: input.restoreOutcome ?? null,
     snapshotName: input.snapshotPath ? basename(input.snapshotPath) : null,
   }
@@ -1152,7 +1224,10 @@ export function listRuntimeFailuresState(baseDir: string): RuntimeFailuresState 
     entries = readdirSync(dir, { withFileTypes: true })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'ok', failures: [] }
-    return { kind: 'unknown', detail: 'runtime failures 目录不可读：' + String((error as NodeJS.ErrnoException).code ?? 'unknown') }
+    return {
+      kind: 'unknown',
+      detail: 'runtime failures 目录不可读：' + String((error as NodeJS.ErrnoException).code ?? 'unknown'),
+    }
   }
   const records: RuntimeFailureRecord[] = []
   for (const entry of entries) {
@@ -1198,10 +1273,12 @@ export function runtimeSnapshotRetentionState(baseDir: string): RuntimeSnapshotR
   if (pointer.kind === 'unknown') return { kind: 'unknown', detail: pointer.detail }
   if (override.kind === 'unknown') return { kind: 'unknown', detail: override.detail }
   if (knownGood.kind === 'unknown') return { kind: 'unknown', detail: knownGood.detail }
-  if (pointer.kind === 'corrupt'
-    || override.kind === 'corrupt'
-    || activation.kind === 'corrupt'
-    || knownGood.kind === 'corrupt') {
+  if (
+    pointer.kind === 'corrupt' ||
+    override.kind === 'corrupt' ||
+    activation.kind === 'corrupt' ||
+    knownGood.kind === 'corrupt'
+  ) {
     return { kind: 'corrupt', detail: 'runtime 保留元数据损坏；拒绝 prune' }
   }
 
@@ -1241,7 +1318,7 @@ export function runtimeSnapshotRetentionState(baseDir: string): RuntimeSnapshotR
       return { kind: 'unknown', detail: 'runtime failures 目录不可读；拒绝 prune' }
     }
   }
-  if (failureEntries.some((name) => name.includes('.json.corrupt'))) {
+  if (failureEntries.some(name => name.includes('.json.corrupt'))) {
     return { kind: 'corrupt', detail: 'failure evidence 已损坏；拒绝 prune' }
   }
   for (const name of failureEntries) {
@@ -1271,8 +1348,11 @@ function isKnownGoodProtected(baseDir: string, version: string): boolean {
   const state = readVersionTimestampMap(knownGoodPath(baseDir))
   // Corruption or an unreadable ledger makes the protected set unknowable: preserve all trees
   // rather than evicting a possibly protected version.
-  return state.kind === 'corrupt' || state.kind === 'unknown'
-    || (state.kind === 'valid' && Object.prototype.hasOwnProperty.call(state.versions, version))
+  return (
+    state.kind === 'corrupt' ||
+    state.kind === 'unknown' ||
+    (state.kind === 'valid' && Object.prototype.hasOwnProperty.call(state.versions, version))
+  )
 }
 
 function isKnownGoodCandidateProtected(baseDir: string, version: string): boolean {
@@ -1283,7 +1363,11 @@ function isKnownGoodCandidateProtected(baseDir: string, version: string): boolea
   // candidate-referenced tree.
   if (read.kind !== 'present') return true
   let parsed: unknown
-  try { parsed = JSON.parse(read.value.raw) } catch { return true }
+  try {
+    parsed = JSON.parse(read.value.raw)
+  } catch {
+    return true
+  }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return true
   const versions = (parsed as Record<string, unknown>).versions
   if (versions === null || typeof versions !== 'object' || Array.isArray(versions)) return true
@@ -1298,8 +1382,7 @@ function hasFailureEvidence(baseDir: string, version: string): boolean {
     // A symlink/non-directory is not an empty evidence set: treat the whole protection class as
     // unknowable so cleanup and eviction keep every possibly referenced runtime tree.
     if (info.isSymbolicLink() || !info.isDirectory()) return true
-    return readdirSync(failureDir)
-      .some((name) => name === prefix || name.startsWith(`${prefix}.corrupt`))
+    return readdirSync(failureDir).some(name => name === prefix || name.startsWith(`${prefix}.corrupt`))
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== 'ENOENT'
   }
@@ -1319,11 +1402,14 @@ export function isProtectedVersion(
   if (activation.kind === 'corrupt') return true
   if (activation.kind === 'valid') {
     const journal = activation.journal
-    if (journal.targetVersion === version
-      || journal.sourceVersion === version
-      || journal.rollbackTarget === version
-      || journal.knownGoodVersion === version
-      || journal.nextIntent?.targetVersion === version) return true
+    if (
+      journal.targetVersion === version ||
+      journal.sourceVersion === version ||
+      journal.rollbackTarget === version ||
+      journal.knownGoodVersion === version ||
+      journal.nextIntent?.targetVersion === version
+    )
+      return true
   }
   const pointer = readCurrentPointerState(baseDir)
   // unknown is as protective as corrupt: bytes never proven absent/illegal must not be deleted.
@@ -1333,10 +1419,13 @@ export function isProtectedVersion(
   if (isKnownGoodCandidateProtected(baseDir, version)) return true
   const override = readOverrideState(baseDir)
   if (override.kind === 'corrupt' || override.kind === 'unknown') return true
-  if (override.kind === 'valid'
-    && (override.record.pending === version
-      || override.record.chosenVersion === version
-      || override.record.resolvedVersion === version)) return true
+  if (
+    override.kind === 'valid' &&
+    (override.record.pending === version ||
+      override.record.chosenVersion === version ||
+      override.record.resolvedVersion === version)
+  )
+    return true
   if (hasFailureEvidence(baseDir, version)) return true
   if (existsSync(join(runtimeDir, `${version}.failed`))) return true
   if (options.ignoreExplicitInstall !== true && isExplicitInstall(baseDir, version)) return true
@@ -1346,10 +1435,7 @@ export function isProtectedVersion(
 /** User-authorized cleanup of one explicitly retained tree: every recovery, active, pending,
  *  known-good, candidate and failure protection is re-read at the deletion point; a protected tree
  *  is left byte-for-byte intact and keeps its retention record, and a removal failure never drops it. */
-export function cleanupExplicitRuntimeVersion(
-  baseDir: string,
-  version: string,
-): ExplicitRuntimeCleanupResult {
+export function cleanupExplicitRuntimeVersion(baseDir: string, version: string): ExplicitRuntimeCleanupResult {
   ensureRuntimeRootNoFollow(baseDir)
   const safe = assertSafeVersion(version)
   if (isProtectedVersion(baseDir, safe, { ignoreExplicitInstall: true })) {
@@ -1379,10 +1465,19 @@ export function readStorePruneRequest(baseDir: string): StorePruneRequest | null
   const read = readAuthorityMetadata(storePruneMarkerPath(baseDir), 64 * 1024)
   if (read.kind !== 'present') return null
   let parsed: unknown
-  try { parsed = JSON.parse(read.value.raw) } catch { return null }
+  try {
+    parsed = JSON.parse(read.value.raw)
+  } catch {
+    return null
+  }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const rec = parsed as Record<string, unknown>
-  if (typeof rec.requestedAt !== 'string' || !Array.isArray(rec.reasons) || !rec.reasons.every((v) => typeof v === 'string')) return null
+  if (
+    typeof rec.requestedAt !== 'string' ||
+    !Array.isArray(rec.reasons) ||
+    !rec.reasons.every(v => typeof v === 'string')
+  )
+    return null
   return { requestedAt: rec.requestedAt, reasons: rec.reasons as string[] }
 }
 
@@ -1398,7 +1493,11 @@ export function clearStorePruneRequest(baseDir: string): void {
 }
 
 function versionTreeMtimeMs(baseDir: string, version: string): number {
-  try { return statSync(join(runtimeDirPath(baseDir), version)).mtimeMs } catch { return 0 }
+  try {
+    return statSync(join(runtimeDirPath(baseDir), version)).mtimeMs
+  } catch {
+    return 0
+  }
 }
 
 /** Evict only unprotected automatic cache trees, oldest first. */
@@ -1408,7 +1507,7 @@ export function evictVersions(baseDir: string, keep = 3): string[] {
   const trees = listVersionTrees(baseDir)
   if (trees.length <= keep) return []
   const removable = trees
-    .filter((version) => !isProtectedVersion(baseDir, version))
+    .filter(version => !isProtectedVersion(baseDir, version))
     .sort((a, b) => versionTreeMtimeMs(baseDir, a) - versionTreeMtimeMs(baseDir, b))
   const evicted: string[] = []
   let total = trees.length
@@ -1515,7 +1614,9 @@ export function cleanupStaleInstalls(baseDir: string, deps: StaleInstallCleanupD
         removed.push(entry.name)
         continue
       }
-      throw new Error(`运行时安装现场的 PID/PGID 证据${pidEvidence === 'missing' ? '缺失' : '损坏'}（${entry.name}）；拒绝清理并阻止启动`)
+      throw new Error(
+        `运行时安装现场的 PID/PGID 证据${pidEvidence === 'missing' ? '缺失' : '损坏'}（${entry.name}）；拒绝清理并阻止启动`,
+      )
     }
     const probe = {
       bootId: deps.bootId ?? readBootId,
@@ -1569,9 +1670,18 @@ export interface RuntimeDiskWalkOptions {
 }
 
 type AsyncWalkTarget =
-  | 'versionTree' | 'store' | 'cache' | 'installHome' | 'xdgCache'
-  | 'work' | 'failure' | 'snapshot' | 'preRollback' | 'restoreBackup'
-  | 'unclassified' | 'none'
+  | 'versionTree'
+  | 'store'
+  | 'cache'
+  | 'installHome'
+  | 'xdgCache'
+  | 'work'
+  | 'failure'
+  | 'snapshot'
+  | 'preRollback'
+  | 'restoreBackup'
+  | 'unclassified'
+  | 'none'
 
 interface AsyncDiskAcc {
   versionTreeBytes: number
@@ -1594,24 +1704,45 @@ interface AsyncDiskAcc {
 }
 
 async function yieldToEventLoop(): Promise<void> {
-  await new Promise<void>((resolve) => setImmediate(resolve))
+  await new Promise<void>(resolve => setImmediate(resolve))
 }
 
 function chargeNode(info: Stats, target: AsyncWalkTarget, acc: AsyncDiskAcc): void {
   const key = `${info.dev}:${info.ino}`
   // 类别逐路径求和：每处出现都计；去重只作用于 unclassified/total identity 集。
   switch (target) {
-    case 'versionTree': acc.versionTreeBytes += info.size; break
-    case 'store': acc.storeBytes += info.size; break
-    case 'cache': acc.cacheBytes += info.size; break
-    case 'installHome': acc.installHomeBytes += info.size; break
-    case 'xdgCache': acc.xdgCacheBytes += info.size; break
-    case 'work': acc.workBytes += info.size; break
-    case 'failure': acc.failureBytes += info.size; break
-    case 'snapshot': acc.snapshotBytes += info.size; break
-    case 'preRollback': acc.preRollbackBytes += info.size; break
-    case 'restoreBackup': acc.restoreBackupBytes += info.size; break
-    default: break // 'unclassified' / 'none' 无逐路径类别和
+    case 'versionTree':
+      acc.versionTreeBytes += info.size
+      break
+    case 'store':
+      acc.storeBytes += info.size
+      break
+    case 'cache':
+      acc.cacheBytes += info.size
+      break
+    case 'installHome':
+      acc.installHomeBytes += info.size
+      break
+    case 'xdgCache':
+      acc.xdgCacheBytes += info.size
+      break
+    case 'work':
+      acc.workBytes += info.size
+      break
+    case 'failure':
+      acc.failureBytes += info.size
+      break
+    case 'snapshot':
+      acc.snapshotBytes += info.size
+      break
+    case 'preRollback':
+      acc.preRollbackBytes += info.size
+      break
+    case 'restoreBackup':
+      acc.restoreBackupBytes += info.size
+      break
+    default:
+      break // 'unclassified' / 'none' 无逐路径类别和
   }
   if (target === 'unclassified' && !acc.unclassSeen.has(key)) {
     acc.unclassSeen.add(key)
@@ -1682,8 +1813,11 @@ const ENTRY_TARGET_RULES: ReadonlyArray<{
   { test: (name, isDirectory) => isDirectory && name.endsWith('.failed'), target: 'failure' },
   { test: name => isRuntimePublishBackupName(name), target: 'failure' },
   {
-    test: name => name === 'failures' || name === 'metadata-recovery-data'
-      || name === 'metadata-recovery-rescue-data' || name === 'metadata-recovery.json',
+    test: name =>
+      name === 'failures' ||
+      name === 'metadata-recovery-data' ||
+      name === 'metadata-recovery-rescue-data' ||
+      name === 'metadata-recovery.json',
     target: 'failure',
   },
   { test: name => name === '.pnpm-store', target: 'store' },
@@ -1716,9 +1850,17 @@ export async function runtimeDiskSummaryAsync(
   const runtime = runtimeDirPath(baseDir)
   let versionTrees = 0
   const acc: AsyncDiskAcc = {
-    versionTreeBytes: 0, storeBytes: 0, cacheBytes: 0, installHomeBytes: 0,
-    xdgCacheBytes: 0, workBytes: 0, failureBytes: 0, snapshotBytes: 0,
-    preRollbackBytes: 0, restoreBackupBytes: 0, unclassifiedBytes: 0,
+    versionTreeBytes: 0,
+    storeBytes: 0,
+    cacheBytes: 0,
+    installHomeBytes: 0,
+    xdgCacheBytes: 0,
+    workBytes: 0,
+    failureBytes: 0,
+    snapshotBytes: 0,
+    preRollbackBytes: 0,
+    restoreBackupBytes: 0,
+    unclassifiedBytes: 0,
     totalBytes: 0,
     totalSeen: new Set(),
     unclassSeen: new Set(),
@@ -1729,8 +1871,10 @@ export async function runtimeDiskSummaryAsync(
   const dshHomeName = basename(dshHome)
   let runtimeEntries: Array<{ name: string; isDirectory: boolean }>
   try {
-    runtimeEntries = (await readdirP(runtime, { withFileTypes: true }))
-      .map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory() }))
+    runtimeEntries = (await readdirP(runtime, { withFileTypes: true })).map(entry => ({
+      name: entry.name,
+      isDirectory: entry.isDirectory(),
+    }))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') runtimeEntries = []
     else throw error
@@ -1738,9 +1882,11 @@ export async function runtimeDiskSummaryAsync(
   let restoreBackups: string[] = []
   try {
     restoreBackups = (await readdirP(dshHomeParent, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory()
-        && (entry.name === `${dshHomeName}.old` || entry.name.startsWith(`${dshHomeName}.old-`)))
-      .map((entry) => join(dshHomeParent, entry.name))
+      .filter(
+        entry =>
+          entry.isDirectory() && (entry.name === `${dshHomeName}.old` || entry.name.startsWith(`${dshHomeName}.old-`)),
+      )
+      .map(entry => join(dshHomeParent, entry.name))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }

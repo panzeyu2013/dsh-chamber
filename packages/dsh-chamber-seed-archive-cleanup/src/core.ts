@@ -232,7 +232,6 @@ export function subtreeLiveness(
   return sawLoaded ? 'loaded' : 'clear'
 }
 
-
 interface DeletableTree {
   readonly rootSessionId: string
   /** Children-first deletion order (descendants before the root). */
@@ -241,9 +240,7 @@ interface DeletableTree {
 }
 
 /** Index uninterrupted subagent-origin children under every session. */
-export function indexChildren(
-  states: readonly ArchivedSessionState[],
-): ReadonlyMap<string, readonly string[]> {
+export function indexChildren(states: readonly ArchivedSessionState[]): ReadonlyMap<string, readonly string[]> {
   const childrenOf = new Map<string, string[]>()
   for (const state of states) {
     if (state.origin !== 'subagent') continue
@@ -258,10 +255,7 @@ export function indexChildren(
 /** The registry can archive descendants first. Walk each parent edge at most
  *  once, including intervening unselected subagents, but emit only candidates.
  *  Reaching a known path (or a cycle) ends the walk without recursion. */
-function ancestorsFirst(
-  candidateIds: readonly string[],
-  states: ReadonlyMap<string, ArchivedSessionState>,
-): string[] {
+function ancestorsFirst(candidateIds: readonly string[], states: ReadonlyMap<string, ArchivedSessionState>): string[] {
   const candidates = new Set(candidateIds)
   const seen = new Set<string>()
   const ordered: string[] = []
@@ -283,17 +277,12 @@ function ancestorsFirst(
 /** Children-first post-order over one subtree (cycle-guarded, iterative);
  *  `order[0]` is the deepest leaf, the root last. Needs the closure BEFORE the
  *  liveness gates so a PROTECTED tree is recognised even when running/loaded. */
-function subtreeOrder(
-  rootSessionId: string,
-  childrenOf: ReadonlyMap<string, readonly string[]>,
-): string[] {
+function subtreeOrder(rootSessionId: string, childrenOf: ReadonlyMap<string, readonly string[]>): string[] {
   const order: string[] = []
   const visited = new Set<string>()
   // Iterative post-order: an explicit stack keeps arbitrarily deep lineage
   // chains safe; the cycle guard skips an edge back to a visited ancestor.
-  const stack: Array<{ sessionId: string; expanded: boolean }> = [
-    { sessionId: rootSessionId, expanded: false },
-  ]
+  const stack: Array<{ sessionId: string; expanded: boolean }> = [{ sessionId: rootSessionId, expanded: false }]
   while (stack.length > 0) {
     const { sessionId, expanded } = stack.pop() as { sessionId: string; expanded: boolean }
     if (expanded) {
@@ -316,12 +305,10 @@ function subtreeOrder(
  * either state means a real writer or an attached agent, so the membership must
  * never be swept even if the durable corpus momentarily fails to list a record.
  */
-export function liveSessionIdsOf(
-  facts: {
-    readonly running: readonly string[] | ReadonlySet<string>
-    readonly loaded: readonly string[] | ReadonlySet<string>
-  },
-): Set<string> {
+export function liveSessionIdsOf(facts: {
+  readonly running: readonly string[] | ReadonlySet<string>
+  readonly loaded: readonly string[] | ReadonlySet<string>
+}): Set<string> {
   return new Set<string>([...facts.running, ...facts.loaded])
 }
 
@@ -494,12 +481,20 @@ export class ArchiveCleanupCore {
     if (candidateIds.length === 0) return []
     const probe = this.host.hasStoredContent as ((sessionId: string) => Promise<boolean>) | undefined
     if (typeof probe !== 'function') {
-      recordNote('', 'archive-set', `archiveCleanup: orphan sweep skipped — the host has no hasStoredContent capability (${candidateIds.length} record-less member(s) kept archived)`)
+      recordNote(
+        '',
+        'archive-set',
+        `archiveCleanup: orphan sweep skipped — the host has no hasStoredContent capability (${candidateIds.length} record-less member(s) kept archived)`,
+      )
       return []
     }
     const bounded = candidateIds.slice(0, MAX_SWEEP_CONTENT_PROBES)
     if (candidateIds.length > bounded.length) {
-      recordNote('', 'archive-set', `archiveCleanup: orphan sweep truncated at ${MAX_SWEEP_CONTENT_PROBES} content-existence probes — ${candidateIds.length - bounded.length} member(s) kept archived for a later run`)
+      recordNote(
+        '',
+        'archive-set',
+        `archiveCleanup: orphan sweep truncated at ${MAX_SWEEP_CONTENT_PROBES} content-existence probes — ${candidateIds.length - bounded.length} member(s) kept archived for a later run`,
+      )
     }
     const swept: string[] = []
     let probeFailures = 0
@@ -522,7 +517,11 @@ export class ArchiveCleanupCore {
       if (hasContent === false) swept.push(sessionId)
     }
     if (probeFailures > 0) {
-      recordNote('', 'archive-set', `archiveCleanup: orphan sweep kept ${probeFailures} member(s) — content-existence probe failed (fail-closed): ${firstProbeFailure}`)
+      recordNote(
+        '',
+        'archive-set',
+        `archiveCleanup: orphan sweep kept ${probeFailures} member(s) — content-existence probe failed (fail-closed): ${firstProbeFailure}`,
+      )
     }
     return swept
   }
@@ -553,11 +552,15 @@ export class ArchiveCleanupCore {
     // The protected set can only ever SHRINK the deletion set, so an unknown or
     // stale id is a silent no-op — the same fail-closed direction as the filter.
     const protectedIds = new Set<string>(protectSessionIds ?? [])
-    const { archivedIds, statesBySession, childrenOf, liveFacts, snapshotRecordCount } = await this.readAuthoritativeState()
+    const { archivedIds, statesBySession, childrenOf, liveFacts, snapshotRecordCount } =
+      await this.readAuthoritativeState()
     let candidates: readonly string[]
     if (sessionIds === undefined) {
       if (archivedIds.length > MAX_PURGE_SESSIONS) {
-        throw new ArchiveCleanupError('purge-capacity', `archived set exceeds the ${MAX_PURGE_SESSIONS}-session purge capacity`)
+        throw new ArchiveCleanupError(
+          'purge-capacity',
+          `archived set exceeds the ${MAX_PURGE_SESSIONS}-session purge capacity`,
+        )
       }
       candidates = archivedIds
     } else {
@@ -573,10 +576,12 @@ export class ArchiveCleanupCore {
     // subset filter does not limit this), same authoritative snapshot. The
     // capacity bounds it exactly like a full-set purge; PROTECTED ids are
     // excluded (a sweep must never un-archive a row the client is viewing).
-    const sweepCandidates = archivedIds.length <= MAX_PURGE_SESSIONS
-      ? orphanArchivedMembers(archivedIds, statesBySession, liveSessionIdsOf(liveFacts))
-        .filter(id => !protectedIds.has(id))
-      : []
+    const sweepCandidates =
+      archivedIds.length <= MAX_PURGE_SESSIONS
+        ? orphanArchivedMembers(archivedIds, statesBySession, liveSessionIdsOf(liveFacts)).filter(
+            id => !protectedIds.has(id),
+          )
+        : []
     const plan = this.resolvePlan(candidates, statesBySession, childrenOf, liveFacts, force, protectedIds)
     let deletedSessions = 0
     let deletedSubagents = 0
@@ -715,7 +720,11 @@ export class ArchiveCleanupCore {
       if (snapshotRecordCount === 0) {
         // G1a: an empty corpus while the archived set is non-empty is a
         // broken/narrowed enumeration — acting on it would clear everything.
-        recordError('', 'archive-set', `archiveCleanup: orphan sweep skipped — the snapshot session corpus is empty while ${archivedIds.length} archived member(s) exist; an empty corpus is not credible evidence of absent content`)
+        recordError(
+          '',
+          'archive-set',
+          `archiveCleanup: orphan sweep skipped — the snapshot session corpus is empty while ${archivedIds.length} archived member(s) exist; an empty corpus is not credible evidence of absent content`,
+        )
       } else {
         try {
           const [freshArchivedIds, freshStates, freshLiveFacts] = await Promise.all([
@@ -725,15 +734,20 @@ export class ArchiveCleanupCore {
           ])
           if (freshStates.length === 0) {
             // G1b: the confirmation corpus collapsed to empty — equally non-credible; clear nothing.
-            recordError('', 'archive-set', `archiveCleanup: orphan sweep skipped — the confirmation read's session corpus collapsed to empty (snapshot had ${snapshotRecordCount} record(s)); a collapsed corpus is not credible evidence of absent content`)
+            recordError(
+              '',
+              'archive-set',
+              `archiveCleanup: orphan sweep skipped — the confirmation read's session corpus collapsed to empty (snapshot had ${snapshotRecordCount} record(s)); a collapsed corpus is not credible evidence of absent content`,
+            )
           } else {
             const freshArchived = new Set(freshArchivedIds.map(String))
             const freshRecordIds = new Set(freshStates.map(state => state.sessionId))
             const freshLiveIds = liveSessionIdsOf(freshLiveFacts)
             // G2: both reads must agree the id is record-less, still archived
             // and not live.
-            const confirmed = sweepCandidates.filter(id => freshArchived.has(id)
-              && !freshRecordIds.has(id) && !freshLiveIds.has(id))
+            const confirmed = sweepCandidates.filter(
+              id => freshArchived.has(id) && !freshRecordIds.has(id) && !freshLiveIds.has(id),
+            )
             // G3: the decisive per-candidate authoritative existence probe.
             sweptOrphanMembers = await this.selectContentFreeCandidates(confirmed, recordError)
           }

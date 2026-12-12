@@ -1,15 +1,117 @@
 /**
- * Same-id tail-wait cap and teardown-barrier tests.
+ * Page admission, same-id tail-wait cap and teardown-barrier tests.
  * Shared harness: test/support/shell-harness.ts.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  __testDisposedCount, __testEntryStates, __testOpenedSessions,
+  __testDisposedCount, __testEntryStates, __testEventLog, __testOpenedSessions,
   __testQueueDisposeGate, __testQueueRunGate,
   bootInstanceShell, disposeAllShells, disposeInstanceShell, INSTANCE_TAIL_WAIT_CAP_MS,
   openInstanceSession, shellModule, shellTestScope, tailWaitRemainingMs,
 } from '../support/shell-harness.ts'
+
+const boot = (id: string) => bootInstanceShell(id, `/api/i/${id}`, {} as HTMLElement, () => {})
+// Allow all ready graph and boot continuations to drain without advancing fake deadlines.
+const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve))
+
+test('bootInstanceShell: a slow background graph cannot delay a click on a different server', async t => {
+  shellTestScope(t, { timers: false })
+  const readyGraph = globalThis.fetch
+  let releaseGraph!: () => void
+  const graph = new Promise<void>(resolve => { releaseGraph = resolve })
+  let fetching = false
+  globalThis.fetch = async (input, init) => {
+    if (String(input).includes('/api/i/ssh-background/')) {
+      fetching = true
+      await graph
+    }
+    return readyGraph(input, init)
+  }
+  await boot('ssh-active')
+  await openInstanceSession('ssh-active', 'initial')
+  const background = boot('ssh-background')
+  await nextTurn()
+  const target = boot('ssh-target')
+  const click = openInstanceSession('ssh-target', 'selected')
+  try {
+    await nextTurn()
+    assert.ok(fetching)
+    assert.deepEqual(__testOpenedSessions().map(open => open.sessionId), ['initial', 'selected'])
+  } finally {
+    releaseGraph()
+    await Promise.allSettled([background, target, click])
+  }
+  assert.equal((await background).booted, true)
+  assert.equal((await target).booted, true)
+  await click
+})
+
+test('bootInstanceShell: a shared plugin wait blocks only consumers and isolated rows still wait for entry admission', async t => {
+  shellTestScope(t, { timers: false })
+  const { loadClientPluginRows, clientPluginRowOwner } = await import('../../../dsh-chamber-client-core/src/client-plugin-loader.ts')
+  const shared = { id: '@scope/boot-shared', rev: 'v1', url: '/shared.js' }
+  const isolated = '@scope/boot-isolated'
+  let releaseBundle!: () => void
+  const bundle = new Promise<void>(resolve => { releaseBundle = resolve })
+  const owner = loadClientPluginRows('ssh-owner', [shared], { loadBundle: () => bundle },
+    { ordinary: 'throw', timeout: 'throw' })
+  const readyGraph = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).includes('/api/i/ssh-consumer/')) return readyGraph(input, init)
+    return Response.json({ rpcId: 'consumer', result: { ok: true, value: { entries: [
+      shared, { id: isolated, rev: 'v1', isolation: 'style', url: `/plugins/??${isolated}/client.js&rev=v1` },
+    ] } } })
+  }
+  const consumer = boot('ssh-consumer')
+  await nextTurn()
+  const gate = __testQueueRunGate('unrelated')
+  const other = boot('ssh-other')
+  try {
+    await nextTurn()
+    assert.deepEqual(__testEntryStates(), [{ label: 'unrelated', disposed: false }])
+    releaseBundle()
+    await owner
+    await nextTurn()
+    assert.deepEqual(__testEntryStates(), [{ label: 'unrelated', disposed: false }])
+    assert.ok(!__testEventLog().includes(`prefetch:${isolated}`))
+  } finally {
+    releaseBundle()
+    gate.release()
+    await Promise.allSettled([owner, consumer, other])
+  }
+  assert.equal((await other).booted, true)
+  assert.equal((await consumer).booted, true)
+  assert.equal(clientPluginRowOwner(shared.id), 'ssh-owner')
+  assert.ok(__testEventLog().includes(`prefetch:${isolated}`))
+})
+
+test('bootInstanceShell: timing out one entry admits only the next ready source with its own watchdog', async t => {
+  shellTestScope(t)
+  const first = __testQueueRunGate('first')
+  const second = __testQueueRunGate('second')
+  const active = boot('ssh-first')
+  await first.started
+  const waiting = [boot('ssh-second'), boot('ssh-third')]
+  const labels = () => __testEntryStates().map(entry => entry.label)
+  try {
+    await nextTurn()
+    assert.deepEqual(labels(), ['first'])
+    t.mock.timers.tick(60_000)
+    await nextTurn()
+    assert.deepEqual(labels(), ['first', 'second'])
+    t.mock.timers.tick(59_999)
+    await nextTurn()
+    assert.deepEqual(labels(), ['first', 'second'])
+    t.mock.timers.tick(1)
+    await nextTurn()
+    assert.equal(labels().length, 3)
+  } finally {
+    first.release()
+    second.release()
+    await Promise.allSettled([active, ...waiting])
+  }
+})
 
 test('bootInstanceShell: a never-settling same-id predecessor stops pinning the id at the wait cap', async (t) => {
   // 严格同 id 尾必须保留（它是 generation 记录的持有者），

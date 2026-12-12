@@ -116,7 +116,7 @@ test('the wide mount is connection-independent: neither the header nor its clust
   // AROUND that gate; these locks pin the shape around it:
   // 1. between the header element and the mount there is no server.connected.
   const headerOpenAt = header.indexOf('<header')
-  const mountAt = header.indexOf('{server.id === chamberInstanceId && panels.map')
+  const mountAt = header.search(/\{server\.id === chamberInstanceId &&\s+panels\.map/u)
   assert.ok(headerOpenAt !== -1 && mountAt > headerOpenAt,
     'the panel-axis mount lives inside the header element')
   assert.ok(!header.slice(headerOpenAt, mountAt).includes('server.connected'),
@@ -170,17 +170,17 @@ test('the wide entry keeps the list contract, the compact box and the header cli
     'the active entry keeps the upstream aria state')
   assert.match(chrome, /<Tooltip label=\{label\} side="bottom" delayMs=\{500\}>/,
     'the header tooltip form (label / bottom / 500ms)')
-  assert.match(chrome, /onClick=\{\(event\) => \{\s*event\.stopPropagation\(\)\s*onSelect\(id\)\s*\}\}/,
+  assert.match(chrome, /onClick=\{event => \{\s*event\.stopPropagation\(\)\s*onSelect\(id\)\s*\}\}/,
     'the click stops the header-activation bubble and forwards to the injected selector')
   assert.match(normalize(header),
-    /onSelect=\{\(id\) => \{ clearPendingClick\(\) selectPanel\(id\) \}\}/,
+    /onSelect=\{id => \{ clearPendingClick\(\) selectPanel\(id\) \}\}/,
     'the header passes the same pending-click cleanup its sibling actions use')
 
   // The rail row keeps the upstream RAIL form (the wide half moved away with the
   // entry): 18px glyph, the 500ms tooltip, and no disabled/title branch left.
   assert.match(chrome, /className=\{clsx\(css\.panelRow, active && css\.panelActive\)\}/,
     'the rail row keeps the upstream row class pair')
-  assert.match(chrome, /onClick=\{\(\) => \{ selectPanel\(id\) \}\}/,
+  assert.match(chrome, /onClick=\{\(\) => \{\s*selectPanel\(id\)\s+\}\}/,
     'the rail row click forwards to the injected selectPanel')
   assert.match(chrome, /<Tooltip label=\{label\} delayMs=\{500\}>/,
     'the upstream rail tooltip contract')

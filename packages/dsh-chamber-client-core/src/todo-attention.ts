@@ -171,8 +171,13 @@ const bySource = new WeakMap<ChamberServerAggregate, TodoIndex>()
 
 function indexFor(server: ChamberServerAggregate, prefs: SidebarTodoPrefs): TodoIndex {
   const cached = bySource.get(server)
-  if (cached && cached.prefs.onAsk === prefs.onAsk && cached.prefs.onRequest === prefs.onRequest
-    && cached.prefs.onComplete === prefs.onComplete) return cached
+  if (
+    cached &&
+    cached.prefs.onAsk === prefs.onAsk &&
+    cached.prefs.onRequest === prefs.onRequest &&
+    cached.prefs.onComplete === prefs.onComplete
+  )
+    return cached
   const groups = todoGroups([server], {
     filters: { ask: prefs.onAsk, request: prefs.onRequest, completed: prefs.onComplete },
   })

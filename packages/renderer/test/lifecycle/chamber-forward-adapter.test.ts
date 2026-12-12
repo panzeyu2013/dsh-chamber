@@ -444,9 +444,9 @@ test('records are de-duplicated by id (a repeated poll cannot double a row)', as
 })
 
 test('the projection reads exactly the wire record fields (rename lockstep)', () => {
-  const match = /isForwardRecord\(value: unknown\): value is ForwardRecord \{[\s\S]*?hasOnlyKeys\(value, \[[\s\S]*?\], \[([\s\S]*?)\]\)/u.exec(WIRE_SOURCE)
+  const match = /isForwardRecord\(value: unknown\): value is ForwardRecord \{[\s\S]*?hasOnlyKeys\(\s*value,\s+\[[\s\S]*?\],\s+\[([\s\S]*?)\],?\s*\)/u.exec(WIRE_SOURCE)
   assert.ok(match !== null, 'the wire record guard moved; re-read its key list')
-  const required = /hasOnlyKeys\(value, \[([\s\S]*?)\],/u.exec(WIRE_SOURCE)
+  const required = /hasOnlyKeys\(\s*value,\s+\[([\s\S]*?)\],/u.exec(WIRE_SOURCE)
   assert.ok(required !== null, 'the wire record required-key list moved')
   const wireFields = [
     ...[...required[1].matchAll(/'([A-Za-z]+)'/gu)].map((entry) => entry[1]),

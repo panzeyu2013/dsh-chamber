@@ -44,9 +44,7 @@ export type InventoryEntryKind =
 
 /** Strip the raw patch-insert syntax the gateway's cordis.patch.yml rows are reported under. */
 function stripCordisInclude(moduleName: string): string {
-  return moduleName.startsWith(CORDIS_INCLUDE_PREFIX)
-    ? moduleName.slice(CORDIS_INCLUDE_PREFIX.length)
-    : moduleName
+  return moduleName.startsWith(CORDIS_INCLUDE_PREFIX) ? moduleName.slice(CORDIS_INCLUDE_PREFIX.length) : moduleName
 }
 
 /** Chamber CLIENT plugin scope: classification is scope-based — never a literal
@@ -132,15 +130,20 @@ export function chamberRemoteKey(
   // are reported under the raw 'cordis:include <name>' prefix; non-chamber names
   // keep exact-name equality.
   const kind = chamberKindOf(packageName)
-  const entry = kind === 'third-party'
-    ? entries.find(candidate => candidate.moduleName === packageName)
-    : entries.find(candidate => classifyInventoryEntry(candidate.moduleName) === kind)
+  const entry =
+    kind === 'third-party'
+      ? entries.find(candidate => candidate.moduleName === packageName)
+      : entries.find(candidate => classifyInventoryEntry(candidate.moduleName) === kind)
   switch (entryLiveness(entry)) {
-    case 'absent': return 'chamberRemoteNotInjected'
-    case 'active': return 'chamberRemoteLive'
-    case 'failed': return 'chamberRemoteFailed'
+    case 'absent':
+      return 'chamberRemoteNotInjected'
+    case 'active':
+      return 'chamberRemoteLive'
+    case 'failed':
+      return 'chamberRemoteFailed'
     // disabled / starting: presence is a fact, effectiveness is not.
-    default: return 'chamberRemoteInjectedUnknown'
+    default:
+      return 'chamberRemoteInjectedUnknown'
   }
 }
 
@@ -189,12 +192,17 @@ export function thirdPartyLiveState(
   if (snapshot === null) return null
   const entry = snapshot.entries.find(candidate => candidate.moduleName === packageName)
   switch (entryLiveness(entry)) {
-    case 'absent': return null
-    case 'disabled': return { labelKey: 'pluginDisabled', tone: 'muted' }
-    case 'active': return { labelKey: 'thirdPartyLiveActive', tone: 'ok' }
+    case 'absent':
+      return null
+    case 'disabled':
+      return { labelKey: 'pluginDisabled', tone: 'muted' }
+    case 'active':
+      return { labelKey: 'thirdPartyLiveActive', tone: 'ok' }
     // The failed-load label is the shared badge copy; the tone carries the danger color.
-    case 'failed': return { labelKey: 'chamberBadgeFailed', tone: 'danger' }
-    default: return { labelKey: 'thirdPartyLiveStarting', tone: 'muted' }
+    case 'failed':
+      return { labelKey: 'chamberBadgeFailed', tone: 'danger' }
+    default:
+      return { labelKey: 'thirdPartyLiveStarting', tone: 'muted' }
   }
 }
 
@@ -219,9 +227,7 @@ export interface ChamberBadge {
 export function localChamberBadge(injected: boolean | null, failed: boolean): ChamberBadge {
   if (injected === true) return { labelKey: 'chamberBadgeInjected', tone: 'ok' }
   if (injected === false) return { labelKey: 'chamberBadgeNotInjected', tone: 'muted' }
-  return failed
-    ? { labelKey: 'chamberBadgeUnknown', tone: 'warn' }
-    : { labelKey: 'chamberBadgeUnknown', tone: 'muted' }
+  return failed ? { labelKey: 'chamberBadgeUnknown', tone: 'warn' } : { labelKey: 'chamberBadgeUnknown', tone: 'muted' }
 }
 
 /**
@@ -269,9 +275,7 @@ export function chamberSeedDrift(
   local: readonly { readonly name: string; readonly version: string | null }[],
   cached: Record<string, string | null>,
 ): Record<string, ChamberSeedDriftState> {
-  return Object.fromEntries(
-    local.map(pkg => [pkg.name, chamberSeedState(pkg.version, cached[pkg.name] ?? null)]),
-  )
+  return Object.fromEntries(local.map(pkg => [pkg.name, chamberSeedState(pkg.version, cached[pkg.name] ?? null)]))
 }
 
 /* ---- Gateway seed-cache projection + row apply state (design 21 §6.2/§6.6) ----
@@ -345,15 +349,22 @@ export function chamberApplyState(input: {
  *  marker can never infer "applied" from an upload. */
 export function chamberApplyBadge(state: ChamberApplyState | null): ChamberBadge | null {
   switch (state) {
-    case 'restart-pending': return { labelKey: 'chamberRestartPending', tone: 'warn' }
+    case 'restart-pending':
+      return { labelKey: 'chamberRestartPending', tone: 'warn' }
     // A DISTINCT label: the Loader's live badge is a different fact (room for both, no
     // duplicate "已生效" in adjacent cells). Proven by hostState + an equal seeded copy.
-    case 'applied': return { labelKey: 'chamberApplied', tone: 'ok' }
-    case 'synced-next-start': return { labelKey: 'chamberNextStart', tone: 'muted' }
-    case 'seeded': return { labelKey: 'chamberSeeded', tone: 'muted' }
-    case 'transitional': return { labelKey: 'chamberApplyTransitional', tone: 'muted' }
-    case 'unknown': return { labelKey: 'chamberApplyUnknown', tone: 'muted' }
-    default: return null
+    case 'applied':
+      return { labelKey: 'chamberApplied', tone: 'ok' }
+    case 'synced-next-start':
+      return { labelKey: 'chamberNextStart', tone: 'muted' }
+    case 'seeded':
+      return { labelKey: 'chamberSeeded', tone: 'muted' }
+    case 'transitional':
+      return { labelKey: 'chamberApplyTransitional', tone: 'muted' }
+    case 'unknown':
+      return { labelKey: 'chamberApplyUnknown', tone: 'muted' }
+    default:
+      return null
   }
 }
 
@@ -609,22 +620,23 @@ export function deriveChamberRows(input: ChamberRowsInput): ChamberRowDescriptor
   const entries = inventory === null ? null : inventory.entries
   // The projection's cache half, keyed by package name; a stray entry for a local-only row
   // never reaches the accounting below because the expected list was applicability-filtered.
-  const cacheItems = seedCache === null
-    ? null
-    : new Map(seedCache.items.map(item => [item.name, item] as const))
-  const cacheVersions = cacheItems === null
-    ? null
-    : Object.fromEntries([...cacheItems].map(([name, item]): [string, string | null] => [name, item.version ?? null]))
+  const cacheItems = seedCache === null ? null : new Map(seedCache.items.map(item => [item.name, item] as const))
+  const cacheVersions =
+    cacheItems === null
+      ? null
+      : Object.fromEntries([...cacheItems].map(([name, item]): [string, string | null] => [name, item.version ?? null]))
   // A KNOWN, non-empty expected set is a precondition: an unreadable manifest must never
   // claim "the gateway has nothing synced". Read over the APPLICABLE rows — a local-only
   // row is never cached, so a stray cache entry for one must not suppress this claim.
-  const cacheAbsent = isGateway && cacheVersions !== null && expectedList.length > 0
-    && expectedList.every(pkg => (cacheVersions[pkg.name] ?? null) === null)
-  const driftStates = isGateway && cacheVersions !== null && localList !== null
-    ? chamberSeedDrift(localList, cacheVersions)
-    : null
+  const cacheAbsent =
+    isGateway &&
+    cacheVersions !== null &&
+    expectedList.length > 0 &&
+    expectedList.every(pkg => (cacheVersions[pkg.name] ?? null) === null)
+  const driftStates =
+    isGateway && cacheVersions !== null && localList !== null ? chamberSeedDrift(localList, cacheVersions) : null
   const unknownBadge: ChamberBadge = { labelKey: 'chamberBadgeUnknown', tone: 'muted' }
-  const versionTextOf = (version: string | null): string | null => version === null ? null : `v${version}`
+  const versionTextOf = (version: string | null): string | null => (version === null ? null : `v${version}`)
 
   const rows = expectedList.map((pkg): ChamberRowDescriptor => {
     const local = localByName.get(pkg.name)
@@ -643,7 +655,9 @@ export function deriveChamberRows(input: ChamberRowsInput): ChamberRowDescriptor
       remoteBadge: isSsh
         ? sshChamberBadge(remote ?? null)
         : isGateway || target === 'http'
-          ? (entries === null ? unknownBadge : remoteChamberBadge(entries, pkg.name))
+          ? entries === null
+            ? unknownBadge
+            : remoteChamberBadge(entries, pkg.name)
           : null,
       versionText: versionTextOf(isSsh ? (remote?.version ?? null) : (local?.version ?? null)),
       versionHintKey: null,
@@ -653,14 +667,14 @@ export function deriveChamberRows(input: ChamberRowsInput): ChamberRowDescriptor
       driftState,
       applyState: isGateway
         ? chamberApplyState({
-          target,
-          cacheRead: seedCache !== null,
-          hostState: seedCache?.hostState,
-          restartPending: cacheItem?.restartPending,
-          driftState,
-          cacheNotSynced,
-          cacheAbsent,
-        })
+            target,
+            cacheRead: seedCache !== null,
+            hostState: seedCache?.hostState,
+            restartPending: cacheItem?.restartPending,
+            driftState,
+            cacheNotSynced,
+            cacheAbsent,
+          })
         : null,
     }
   })

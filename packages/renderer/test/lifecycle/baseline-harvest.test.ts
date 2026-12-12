@@ -202,7 +202,7 @@ test('the App arms an absolute cap for the in-flight background mount', () => {
 test('the managed-runtime probe keeps its foreground cadence and single-flight seam', () => {
   // 探针是托管停机可见性的整个数据源：删掉轮询/可见性门控会让托管停机重新变成不可见，
   // 而其余门全绿。
-  assert.match(runtimeHookSource, /startForegroundInterval\(\(\) => \{ void probe\(\) \}, MANAGED_RUNTIME_POLL_MS\)/,
+  assert.match(runtimeHookSource, /startForegroundInterval\(\(\) => \{\s*void probe\(\)\s+\}, MANAGED_RUNTIME_POLL_MS\)/,
     'the probe must run on the documented foreground cadence')
   assert.match(runtimeHookSource, /probeManagedRuntimeRef\.current = probe/,
     'the compensation path must be able to await the current probe')
@@ -215,7 +215,7 @@ test('the App excludes managed-down gateways from harvest/prewarm', () => {
   assert.match(schedulerSource,
     /managedRuntimeUnusable\(managedRuntime\[sourceIdForInstance\(instance\)\]\)/,
     'a down/starting managed dsh can never boot a shell — it must not burn attempts/slots')
-  assert.match(schedulerSource, /instance\.kind === 'gateway'\s*\n\s*&& managedRuntimeUnusable/,
+  assert.match(schedulerSource, /instance\.kind === 'gateway'\s+&&\s+managedRuntimeUnusable/,
     'the managed exclusion must stay kind-scoped to gateways')
   // 投影本体已迁出 App（host/servers.ts）；断言跟随实现落点，语义不变。
   assert.match(serversSource,
@@ -223,7 +223,7 @@ test('the App excludes managed-down gateways from harvest/prewarm', () => {
     'the projection must gate the managed fact on a usable transport')
   assert.match(serversSource, /const phase = managedDown \|\| managedTransient \? runtimeState! : transportPhase/,
     'both the terminal and the transient managed states must project into phase')
-  assert.match(serversSource, /const connected = !managedDown && !managedTransient && instanceConnected\(/,
+  assert.match(serversSource, /const connected =\s+!managedDown &&\s+!managedTransient &&\s+instanceConnected\(/,
     'connected must fold the managed facts (terminal and transient), which is what makes the two notes mutually exclusive')
 })
 

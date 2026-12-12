@@ -72,35 +72,50 @@ export interface GraphReturnFacts {
   reboot: GraphRebootMark | undefined
 }
 
-export type GraphReturnDecision =
-  | { kind: 'none' }
-  | { kind: 'probe' }
-  | { kind: 'reboot' }
+export type GraphReturnDecision = { kind: 'none' } | { kind: 'probe' } | { kind: 'reboot' }
 
 /** Time can only change a decision for a ready source with a clean,
  * graphless boot. Other sources wait for new state, with no periodic work. */
 function graphReturnCandidate(
-  shell: GraphReturnShellFacts | undefined, phase: string | undefined, diagnostic: PluginGraphDiagnostic | undefined,
+  shell: GraphReturnShellFacts | undefined,
+  phase: string | undefined,
+  diagnostic: PluginGraphDiagnostic | undefined,
 ): GraphReturnDecision['kind'] {
-  if (phase !== 'ready' || shell?.booted !== true || shell.error !== null
-    || shell.degraded !== null || shell.graphAnswered !== false) return 'none'
+  if (
+    phase !== 'ready' ||
+    shell?.booted !== true ||
+    shell.error !== null ||
+    shell.degraded !== null ||
+    shell.graphAnswered !== false
+  )
+    return 'none'
   if (diagnostic?.state === 'ok') return 'reboot'
   return diagnostic?.state === 'not-injected' || diagnostic?.state === 'graph-unreachable' ? 'probe' : 'none'
 }
 
-export function needsGraphReturnTimer(
-  { servers, shells, diagnostics }: Pick<GraphReturnPassFacts, 'servers' | 'shells' | 'diagnostics'>,
-): boolean {
+export function needsGraphReturnTimer({
+  servers,
+  shells,
+  diagnostics,
+}: Pick<GraphReturnPassFacts, 'servers' | 'shells' | 'diagnostics'>): boolean {
   return servers.some(({ id, phase }) => graphReturnCandidate(shells[id], phase, diagnostics[id]) !== 'none')
 }
 
 /** Decide the one graph-return action for one source (see the module header for the bounds). */
 export function decideGraphReturn(facts: GraphReturnFacts): GraphReturnDecision {
   const kind = graphReturnCandidate(facts.shell, facts.phase, facts.diagnostic)
-  if (kind === 'reboot' && facts.reboot !== undefined
-    && facts.nowMs - facts.reboot.at < rebootRetryWindowMs(facts.reboot.attempts)) return { kind: 'none' }
-  if (kind === 'probe' && facts.lastProbeAt !== undefined
-    && facts.nowMs - facts.lastProbeAt < GRAPH_RETURN_PROBE_INTERVAL_MS) return { kind: 'none' }
+  if (
+    kind === 'reboot' &&
+    facts.reboot !== undefined &&
+    facts.nowMs - facts.reboot.at < rebootRetryWindowMs(facts.reboot.attempts)
+  )
+    return { kind: 'none' }
+  if (
+    kind === 'probe' &&
+    facts.lastProbeAt !== undefined &&
+    facts.nowMs - facts.lastProbeAt < GRAPH_RETURN_PROBE_INTERVAL_MS
+  )
+    return { kind: 'none' }
   return { kind }
 }
 
@@ -179,9 +194,7 @@ export function planGraphReturn(facts: GraphReturnPassFacts): GraphReturnPass {
   // Rotation by recency: the 60s interval equals the timer cadence, so a stable
   // head order would re-claim the quota every pass and starve the tail (review
   // M3/M4). Oldest due first; never-probed sources count as oldest.
-  due.sort((left, right) => (
-    left.lastProbeAt < right.lastProbeAt ? -1 : left.lastProbeAt > right.lastProbeAt ? 1 : 0
-  ))
+  due.sort((left, right) => (left.lastProbeAt < right.lastProbeAt ? -1 : left.lastProbeAt > right.lastProbeAt ? 1 : 0))
   for (const entry of due.slice(0, GRAPH_RETURN_PROBE_PER_PASS)) {
     probedAt.set(entry.id, facts.nowMs)
     probes.push(entry.id)

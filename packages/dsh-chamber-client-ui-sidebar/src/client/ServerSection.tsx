@@ -14,18 +14,28 @@ import { Fragment, memo, useEffect, useId, useRef, useState, type CSSProperties 
 import clsx from 'clsx'
 import { SESSION_SEARCH_RESULT_LIMIT } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
-  IconBranchOutlineRegular, IconChevronRightOutlineRegular,
-  IconFolderCloseRegular, IconFolderOpenOutlineRegular, IconTrashOutlineRegular, isBehindModal,
+  IconBranchOutlineRegular,
+  IconChevronRightOutlineRegular,
+  IconFolderCloseRegular,
+  IconFolderOpenOutlineRegular,
+  IconTrashOutlineRegular,
+  isBehindModal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { RowHoverCard } from './RowHoverCard.tsx'
 import { SidebarRowMenuButton } from './SidebarRowMenuButton.tsx'
 import { noticeLocaleKey } from './sidebar-notices-model.ts'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
 import { workspaceMenuActions } from './workspace-menu.ts'
-import { chamberBridge, type ChamberServerAggregate, type ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
-  deriveLocalSearchMatches, mergeSearchResults,
-  sanitizeSearchQuery, workspaceAccentStyle,
+  chamberBridge,
+  type ChamberServerAggregate,
+  type ChamberServerWorkspace,
+} from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import {
+  deriveLocalSearchMatches,
+  mergeSearchResults,
+  sanitizeSearchQuery,
+  workspaceAccentStyle,
 } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { type SearchRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { collapseSearch, getSourceSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
@@ -33,14 +43,23 @@ import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-
 import { FLAT_ACCOUNT_KEY, flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import { createPrewarmIntent, type PrewarmIntent } from '@dsh-chamber/dsh-chamber-client-core/prewarm-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
-import { hiddenByMainWorkspaceFold, isSourceGitFlagsLoaded } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
+import {
+  hiddenByMainWorkspaceFold,
+  isSourceGitFlagsLoaded,
+} from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { usePaintedSourceSearch, useSidebarPainted } from './sidebar-painted.ts'
 import { resolveWorkspaceDrop } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
 import {
-  checkoutFamilyMainOf, checkoutPathOf, checkoutRowFacts, isCheckoutRow, isRealWorkspaceRow, workspaceFlagOf,
+  checkoutFamilyMainOf,
+  checkoutPathOf,
+  checkoutRowFacts,
+  isCheckoutRow,
+  isRealWorkspaceRow,
+  workspaceFlagOf,
 } from './checkout-row.ts'
 import {
-  sessionRowDisclosure, sessionRowWindow,
+  sessionRowDisclosure,
+  sessionRowWindow,
   SESSION_ROWS_VISIBLE_FIRST,
 } from '@dsh-chamber/dsh-chamber-client-core/session-row-window'
 import { useSidebarSection, workspaceDropEnv } from './sidebar-context.ts'
@@ -54,7 +73,14 @@ import { AnimatedRowsMotion } from './rows/animated-rows-motion.tsx'
 import { useBlankRowEntrance } from './rows/blank-row-entrance.ts'
 import { useHoverMotionGate } from './use-hover-motion-gate.ts'
 import { ServerSectionNewSessionButton, ServerSectionRenameForm } from './server-section-controls.tsx'
-import { ROW_CARD_OPEN_DELAY_MS, createdLabel, hasCreationFact, projectionHasSession, projectionToLocalSearchSnapshot, rowHalf } from './server-section-model.ts'
+import {
+  ROW_CARD_OPEN_DELAY_MS,
+  createdLabel,
+  hasCreationFact,
+  projectionHasSession,
+  projectionToLocalSearchSnapshot,
+  rowHalf,
+} from './server-section-model.ts'
 import cc from './sidebar-chamber.module.css'
 
 export const ServerSection = memo(function ServerSection({ server }: { server: ChamberServerAggregate }) {
@@ -92,9 +118,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   // 归档筛选三态（per-source 视图选项）：搜索腿、only 空态与行集都由它决定。
   // **降级出处门**：归档集未知（archiveSetKnown !== true）时按 default 渲染、存储值保留
   // （菜单侧同样把选中呈现为 default 并禁用整轴，两边同一条规则，design 06 §3.4）。
-  const archivedFilter = server.archiveSetKnown === true
-    ? (viewPrefs.archivedFilter?.[server.id] ?? 'default')
-    : 'default'
+  const archivedFilter =
+    server.archiveSetKnown === true ? (viewPrefs.archivedFilter?.[server.id] ?? 'default') : 'default'
   // 分组轴（per-source）：'workspace'（默认）| 'workspace-tree' | 'flat'。
   const groupByMode = viewPrefs.groupBy?.[server.id] ?? 'workspace'
   const flatGroupBy = groupByMode === 'flat'
@@ -102,7 +127,10 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   // the file-budgeted section does not grow; the reveal is gated on painted +
   // owning source and expands folds without touching the shell's actions.
   const { treeDepths, revealSessionId, revealFocus } = useServerSectionReveal(
-    server, groupByMode, chamberInstanceId, viewPrefs,
+    server,
+    groupByMode,
+    chamberInstanceId,
+    viewPrefs,
   )
 
   const painted = useSidebarPainted()
@@ -127,8 +155,13 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   const sectionRef = useRef<HTMLElement | null>(null)
   const gateRowMotion = useHoverMotionGate(sectionRef)
   const currentId = server.id === chamberInstanceId ? server.runtime?.current : undefined
-  const motionReady = painted && server.aggregateReady === true
-    && workspaceDrag === null && sessionDrag === null && checkoutDrag === null && serverDrag === null
+  const motionReady =
+    painted &&
+    server.aggregateReady === true &&
+    workspaceDrag === null &&
+    sessionDrag === null &&
+    checkoutDrag === null &&
+    serverDrag === null
   const enteringKey = useBlankRowEntrance(server, currentId, motionReady, sectionRef, gateRowMotion)
   /**
    * 键盘焦点揭示态（design 08 §3.2）：键盘揭示**只能**落在 JS 驱动的
@@ -142,18 +175,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   const [keyboardFocusKey, setKeyboardFocusKey] = useState<string | null>(null)
 
   /**
-   * 本轮渲染实际出现的 workspace 行键。Chromium 在"持焦行被移除"时不发 blur（键盘触发
-   * 的清理、来源消失……），悬留的键会在该 workspace 再现的瞬间把簇点亮；故每轮渲染后核对
-   * 一次：键还在、行没了就归零（design 08 §3.2 的键盘揭示态）。
-   */
-  // 集合本体驻留 ref（不再每渲染新建 Set）；walk 每渲染重填，填前先清空。
-  const liveWorkspaceKeys = useRef<Set<string>>(new Set())
-  liveWorkspaceKeys.current.clear()
-  useEffect(() => {
-    if (keyboardFocusKey !== null && !liveWorkspaceKeys.current.has(keyboardFocusKey)) setKeyboardFocusKey(null)
-  })
-
-  /**
    * 行内重命名表单的 input 带 autoFocus（文本输入聚焦即匹配 `:focus-visible`，本行的
    * `onFocus` 因此会把键置为本行），而四条结束路径（提交 / Escape / 取消 / 保存）都在焦点
    * 仍在行内时卸载表单：Chromium 不发 blur、React 也不为被移除的 target 合成 onBlur，悬留
@@ -164,7 +185,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   useEffect(() => {
     if (prevInlineRenameActive.current && !inlineRenameActive) setKeyboardFocusKey(null)
     prevInlineRenameActive.current = inlineRenameActive
-  })
+  }, [inlineRenameActive])
 
   /**
    * 意图预热：**本来源头部** hover 的 120ms dwell 机器，一台机器一个来源，
@@ -176,21 +197,27 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
   const prewarmIntent = (): PrewarmIntent => {
     if (prewarmIntentRef.current === null) {
       prewarmIntentRef.current = createPrewarmIntent({
-        onIntent: () => { chamberBridge.requestIntentPrewarm(server.id) },
+        onIntent: () => {
+          chamberBridge.requestIntentPrewarm(server.id)
+        },
       })
     }
     return prewarmIntentRef.current
   }
   // StrictMode（dev）会 setup→cleanup→setup：dispose 后必须把 ref 置空，否则
   // 第二次挂载会复用一台永久 inert 的机器，hover 意图静默失效。
-  useEffect(() => () => {
-    prewarmIntentRef.current?.dispose()
-    prewarmIntentRef.current = null
-  }, [])
+  useEffect(
+    () => () => {
+      prewarmIntentRef.current?.dispose()
+      prewarmIntentRef.current = null
+    },
+    [],
+  )
 
   // 会话行渲染窗口的"已展开"标记：每工作区一个本地浏览态布尔（不持久化、不跨 ctx 同步）。
   const [sessionDisclosure, setSessionDisclosure] = useState<{ expanded: Record<string, boolean>; revision: number }>({
-    expanded: {}, revision: 0,
+    expanded: {},
+    revision: 0,
   })
 
   const dismissEmptySearch = painted && wide && search?.expanded === true && search.query === ''
@@ -202,871 +229,1077 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
       if (getSourceSearch(server.id)?.query === '') collapseSearch(server.id)
     }
     document.addEventListener('click', onClick)
-    return () => { document.removeEventListener('click', onClick) }
+    return () => {
+      document.removeEventListener('click', onClick)
+    }
   }, [dismissEmptySearch, server.id])
 
-              // The query is sanitized by construction; the loading fallback covers expand-without-query.
-              const query = sanitizeSearchQuery(search?.query ?? '')
-              // 胶囊卸载（托管 dsh 停机）会让焦点掉到 body（键盘用户迷路）：把焦点
-              // 交还给折叠按钮——该头部唯一恒在的键盘入口。
-              const searchCapsuleMounted = server.connected
-                && viewPrefs.sourceFolded?.[server.id] !== true
-                && search?.expanded === true
-              // 展开后聚焦输入框：挂载前 ref 为空，必须等这一轮提交后再聚焦。flag 在提交后的
-              // effect 里消费——渲染期消费会在被丢弃的并发渲染里把 flag 花掉（微任务还可能早于
-              // 提交），胶囊展开却不聚焦。
-              useEffect(() => {
-                if (!searchCapsuleMounted || !focusSearchOnMount.current) return
-                focusSearchOnMount.current = false
-                searchInput.current?.focus()
-              }, [searchCapsuleMounted])
-              useEffect(() => {
-                // 仅当焦点确实落在胶囊里才回交给折叠按钮：任何断连都不该把用户从
-                // 别处抢回头部。判定必须在卸载之后（activeElement 已回落到 body），
-                // 用卸载前记录的"胶囊是否持有焦点"。断连会在同一批清掉搜索状态，
-                // 判定条件必须是"连接事实"而不是 expanded——折叠路径不会误抢。
-                // wasMounted 必须在更新 prev 之前取：胶囊挂载的那次提交里自动聚焦会让
-                // onFocusCapture 记下 held=true，旧写法在同一次提交里又把记录清掉，导致断连
-                // 卸载时焦点掉到 body。只在"挂载 → 卸载"的转换上清记录。
-                const wasMounted = prevSearchCapsuleMounted.current
-                prevSearchCapsuleMounted.current = searchCapsuleMounted
-                if (wasMounted && !searchCapsuleMounted
-                  && capsuleHeldFocus.current && server.connected !== true) {
-                  foldToggleRef.current?.focus()
-                }
-                if (wasMounted && !searchCapsuleMounted) capsuleHeldFocus.current = false
-              }, [searchCapsuleMounted, server.connected])
-              const currentRemote = search !== undefined && search.query === query
-                ? search
-                : { query, status: 'loading' as const, items: [] as SearchRow[], hasMore: false }
-              // Render-side merge: the aggregate's LOCAL metadata matches
-              // (title/workspace-label substring over the visible projection)
-              // plus the remote content-search page. 远程腿按可见集过滤——投影已
-              // 过滤 subagent 与 blank-non-current；归档行按 archivedFilter 进出投影，
-              // 因此 show/only 下归档命中同样进入可见集（搜索跟随筛选，上游同规则）；
-              // 空集（断连/未就绪）时 mergeSearchResults 降级为不过滤。
-              // 空 query 短路在调用点：结果树只由 query !== '' 渲染，整投影快照
-              // （projectionToLocalSearchSnapshot）与可见集都只在这条分支里构建。
-              let merged: { items: SearchRow[]; hasMore: boolean } | undefined
-              if (query !== '') {
-                const visibleIds = new Set<string>()
-                for (const workspace of server.workspaces) {
-                  for (const session of workspace.sessions) visibleIds.add(session.id)
-                }
-                merged = mergeSearchResults(
-                  deriveLocalSearchMatches(projectionToLocalSearchSnapshot(server), query, archivedFilter),
-                  currentRemote,
-                  SESSION_SEARCH_RESULT_LIMIT,
-                  visibleIds,
-                  server.aggregateReady === true,
-                )
-              }
-              // Server-level fold hides the ENTIRE workspace list; per-workspace
-              // folds are untouched (see toggleSourceFold), so expand restores them.
-              const sourceFolded = viewPrefs.sourceFolded?.[server.id] === true
-              // This server's open-failure rows from the outcome channel. Both
-              // key ends are anchored literals (`${server.id}/session/` … '/open'),
-              // so the slice recovers any embedded session id verbatim; the
-              // rename/archive/fork family shares the prefix but ends in its own
-              // suffix, and no other key family ends in '/open'.
-              const serverOpenFailures: { sessionId: string; message: string }[] = []
-              // 空错误账本直接留下空数组：绝大多数渲染没有任何行失败，不扫描全表。
-              const hasRowErrors = Object.keys(rowErrors).length > 0
-              if (hasRowErrors) {
-                const openErrorPrefix = `${server.id}/session/`
-                for (const [key, message] of Object.entries(rowErrors)) {
-                  if (!key.startsWith(openErrorPrefix) || !key.endsWith('/open')) continue
-                  serverOpenFailures.push({
-                    sessionId: key.slice(openErrorPrefix.length, key.length - '/open'.length),
-                    message,
-                  })
-                }
-              }
-              const { orderedWorkspaces, orderBy, sessionsOf, flatWorkspace, flatSessions } = useServerSectionOrder(
-                server, viewPrefs, workspaceOrderOverride[server.id], sessionOrderOverride, flatGroupBy,
-              )
-              // Folding a git MAIN workspace folds the WHOLE repository group: derived
-              // (worktree) rows — those whose git flag carries mainWorkspaceId — hide
-              // while the main is folded and return on expand; worktrees of an
-              // unregistered main stay visible. Once the main's registration vanishes
-              // (external deletion) the stale fold pref must not lock derived rows
-              // hidden with no expand control. Rows carry no destructive in-flight
-              // state (git saga surfaces at source level, rowErrors restore on expand).
-              const visibleOrderedWorkspaces = (() => {
-                const liveWorkspaceIds = new Set(server.workspaces.map(row => row.id))
-                return orderedWorkspaces.filter(workspace => {
-                  if (workspace.ungrouped === true || workspace.synthetic === true) return true
-                  // 派生 checkout 行的 git flag 由行自身合成（flags store 不发布合成行），
-                  // 主行折叠据此一并隐藏同族 checkout 行（design 08 §3.2-§3.3「折叠」）。
-                  const flag = workspaceFlagOf(server.id, workspace)
-                  const mainId = flag?.mainWorkspaceId
-                  if (mainId === undefined) return true
-                  const foldedMain = viewPrefs.folded[`${server.id}/${mainId}`] === true
-                  const mainPresent = liveWorkspaceIds.has(mainId)
-                  return !hiddenByMainWorkspaceFold(flag, foldedMain, mainPresent)
-                })
-              })()
-              // The first insertion boundary of the list draws a top indicator while
-              // the marker on the first real group is suppressed. The boundary is the
-              // first VISIBLE row of the DISPLAY order (override- and fold-aware);
-              // synthetic cwd-derived groups are never drop targets.
-              // 拖拽环境只为**本来源正在拖工作区**时构建（Set + 序数组 + 两个闭包 + 线性
-              // hidden() 扫描否则每渲染白付）；消费方都已在 workspaceDrag 门内。
-              const workspaceDragLive = workspaceDrag !== null && workspaceDrag.sourceId === server.id
-              const dropEnv = workspaceDragLive
-                ? workspaceDropEnv(
-                  server.id,
-                  server.workspaces
-                    // 派生 checkout 行不是宿主 workspace：它不参与族 resolver 的
-                    // 成员集合（自己的子序由 commitCheckoutDrag 落 view-prefs）。
-                    .filter(workspace => isRealWorkspaceRow(workspace))
-                    .map(workspace => workspace.id),
-                  workspaceOrderOverride[server.id],
-                  viewPrefs.folded,
-                )
-                : undefined
-              const firstDropRow = dropEnv?.order.find(id => !dropEnv.hidden(id))
-              const workspaceDropAtListStart = firstDropRow !== undefined
-                && workspaceDrag !== null
-                && workspaceDrag.sourceId === server.id
-                && workspaceDrag.over !== null
-                && workspaceDrag.over.id === firstDropRow
-                && workspaceDrag.over.half === 'before'
-              // shared/workspace-drag-order.ts is the single authority every surface
-              // asks (marker, onDragOver gate, top indicator, commit): blocked
-              // positions — a drop splitting a contiguous repo family — never render
-              // a marker and never become the target.
-              const workspaceDropBlocked = (targetId: string, half: 'before' | 'after'): boolean => {
-                if (dropEnv === undefined || workspaceDrag === null || workspaceDrag.sourceId !== server.id) return false
-                const verdict = resolveWorkspaceDrop(dropEnv, workspaceDrag.workspaceId, { id: targetId, half })
-                return verdict.kind === 'blocked'
-              }
-              const workspaceDragMarker = (workspace: ChamberServerWorkspace): 'before' | 'after' | null => {
-                if (workspace.ungrouped === true || workspace.synthetic === true || workspaceDrag === null
-                  || workspaceDrag.sourceId !== server.id || workspaceDrag.over === null) return null
-                // Derived checkout rows never take a family-drop marker: they are not
-                // members of the host order the resolver permutes.
-                if (isCheckoutRow(workspace)) return null
-                if (workspaceDrag.over.id !== workspace.id) return null
-                if (workspaceDropAtListStart && workspace.id === firstDropRow) return null
-                if (workspaceDropBlocked(workspace.id, workspaceDrag.over.half)) return null
-                return workspaceDrag.over.half
-              }
-              // Derived checkout-row drag: the drop may only land INSIDE the same family's
-              // checkout sub-order. Every other target (other families/repos, real rows, the
-              // main row) is blocked before a marker is drawn — no resolver, no wire order.
-              const checkoutDragLive = checkoutDrag !== null && checkoutDrag.sourceId === server.id
-              const checkoutDropHere = (workspace: ChamberServerWorkspace): boolean =>
-                isCheckoutRow(workspace)
-                && checkoutFamilyMainOf(workspace) === checkoutDrag?.mainId
-                && checkoutPathOf(workspace) !== checkoutDrag?.path
-              const checkoutDragMarker = (workspace: ChamberServerWorkspace): 'before' | 'after' | null => {
-                if (!checkoutDragLive || checkoutDrag.over === null) return null
-                if (checkoutDrag.over.id !== workspace.id) return null
-                if (!checkoutDropHere(workspace)) return null
-                return checkoutDrag.over.half
-              }
-              const browseWorkspaces = flatGroupBy ? [flatWorkspace] : visibleOrderedWorkspaces
-              const windowAttention = useServerSectionAttention(
-                server, browseWorkspaces, sessionsOf, currentId,
-                server.connected && !sourceFolded && query === '' && server.aggregateError === undefined,
-              )
-              // 空态种子键与空态门同一条表达式（flat 下工作区可能都在、可见行却为零）。
-              const rowKeys: string[] = (flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0)
-                ? ['empty']
-                : []
-              const blankKeys: string[] = []
-              const addWorkspaceError = rowErrors[`${server.id}/add-workspace`]
-              return (
-              <section
-                ref={sectionRef}
-                key={server.id}
-                className={clsx(
-                  cc.sourceGroup,
-                  // Server-group drag marker on the SECTION boundary (before = above
-                  // the header, after = below the whole group).
-                  serverDrag !== null && serverDrag.over?.id === server.id && serverDrag.over.half === 'before' && cc.dropBefore,
-                  serverDrag !== null && serverDrag.over?.id === server.id && serverDrag.over.half === 'after' && cc.dropAfter,
-                )}
-                role="group"
-                aria-label={server.label}
-                // Marks a source SECTION for the server-drag outside-list
-                // cancel; any descendant counts as "inside the list".
-                data-chamber-section={server.id}
-                // The fold state's a11y surface is the fold BUTTON's own
-                // aria-expanded — the group carries no expand semantics.
-                onDragOver={serverDrag === null ? undefined : event => {
-                  hoverSidebarDrag(event, serverDrag.dragId, { id: server.id, half: rowHalf(event) })
-                }}
-                onDrop={serverDrag === null ? undefined : event => {
-                  dropSidebarDrag(event, serverDrag.dragId, { id: server.id, half: rowHalf(event) })
-                }}
-              >
-                <ServerSectionHeader
-                  server={server}
-                  sourceFolded={sourceFolded}
-                  search={search}
-                  query={query}
-                  serverOpenFailures={serverOpenFailures}
-                  prewarmIntent={prewarmIntent}
-                  foldToggleRef={foldToggleRef}
-                  searchButton={searchButton}
-                  searchInput={searchInput}
-                  focusSearchOnMount={focusSearchOnMount}
-                />
-                {addWorkspaceError !== undefined && (
-                  <div className={cc.rowError} role="alert">{addWorkspaceError}</div>
-                )}
-                {/* The source-level fold hides only the BROWSING region below
+  // The query is sanitized by construction; the loading fallback covers expand-without-query.
+  const query = sanitizeSearchQuery(search?.query ?? '')
+  // 胶囊卸载（托管 dsh 停机）会让焦点掉到 body（键盘用户迷路）：把焦点
+  // 交还给折叠按钮——该头部唯一恒在的键盘入口。
+  const searchCapsuleMounted =
+    server.connected && viewPrefs.sourceFolded?.[server.id] !== true && search?.expanded === true
+  // 展开后聚焦输入框：挂载前 ref 为空，必须等这一轮提交后再聚焦。flag 在提交后的
+  // effect 里消费——渲染期消费会在被丢弃的并发渲染里把 flag 花掉（微任务还可能早于
+  // 提交），胶囊展开却不聚焦。
+  useEffect(() => {
+    if (!searchCapsuleMounted || !focusSearchOnMount.current) return
+    focusSearchOnMount.current = false
+    searchInput.current?.focus()
+  }, [searchCapsuleMounted])
+  useEffect(() => {
+    // 仅当焦点确实落在胶囊里才回交给折叠按钮：任何断连都不该把用户从
+    // 别处抢回头部。判定必须在卸载之后（activeElement 已回落到 body），
+    // 用卸载前记录的"胶囊是否持有焦点"。断连会在同一批清掉搜索状态，
+    // 判定条件必须是"连接事实"而不是 expanded——折叠路径不会误抢。
+    // wasMounted 必须在更新 prev 之前取：胶囊挂载的那次提交里自动聚焦会让
+    // onFocusCapture 记下 held=true，旧写法在同一次提交里又把记录清掉，导致断连
+    // 卸载时焦点掉到 body。只在"挂载 → 卸载"的转换上清记录。
+    const wasMounted = prevSearchCapsuleMounted.current
+    prevSearchCapsuleMounted.current = searchCapsuleMounted
+    if (wasMounted && !searchCapsuleMounted && capsuleHeldFocus.current && server.connected !== true) {
+      foldToggleRef.current?.focus()
+    }
+    if (wasMounted && !searchCapsuleMounted) capsuleHeldFocus.current = false
+  }, [searchCapsuleMounted, server.connected])
+  const currentRemote =
+    search !== undefined && search.query === query
+      ? search
+      : { query, status: 'loading' as const, items: [] as SearchRow[], hasMore: false }
+  // Render-side merge: the aggregate's LOCAL metadata matches
+  // (title/workspace-label substring over the visible projection)
+  // plus the remote content-search page. 远程腿按可见集过滤——投影已
+  // 过滤 subagent 与 blank-non-current；归档行按 archivedFilter 进出投影，
+  // 因此 show/only 下归档命中同样进入可见集（搜索跟随筛选，上游同规则）；
+  // 空集（断连/未就绪）时 mergeSearchResults 降级为不过滤。
+  // 空 query 短路在调用点：结果树只由 query !== '' 渲染，整投影快照
+  // （projectionToLocalSearchSnapshot）与可见集都只在这条分支里构建。
+  let merged: { items: SearchRow[]; hasMore: boolean } | undefined
+  if (query !== '') {
+    const visibleIds = new Set<string>()
+    for (const workspace of server.workspaces) {
+      for (const session of workspace.sessions) visibleIds.add(session.id)
+    }
+    merged = mergeSearchResults(
+      deriveLocalSearchMatches(projectionToLocalSearchSnapshot(server), query, archivedFilter),
+      currentRemote,
+      SESSION_SEARCH_RESULT_LIMIT,
+      visibleIds,
+      server.aggregateReady === true,
+    )
+  }
+  // Server-level fold hides the ENTIRE workspace list; per-workspace
+  // folds are untouched (see toggleSourceFold), so expand restores them.
+  const sourceFolded = viewPrefs.sourceFolded?.[server.id] === true
+  // This server's open-failure rows from the outcome channel. Both
+  // key ends are anchored literals (`${server.id}/session/` … '/open'),
+  // so the slice recovers any embedded session id verbatim; the
+  // rename/archive/fork family shares the prefix but ends in its own
+  // suffix, and no other key family ends in '/open'.
+  const serverOpenFailures: { sessionId: string; message: string }[] = []
+  // 空错误账本直接留下空数组：绝大多数渲染没有任何行失败，不扫描全表。
+  const hasRowErrors = Object.keys(rowErrors).length > 0
+  if (hasRowErrors) {
+    const openErrorPrefix = `${server.id}/session/`
+    for (const [key, message] of Object.entries(rowErrors)) {
+      if (!key.startsWith(openErrorPrefix) || !key.endsWith('/open')) continue
+      serverOpenFailures.push({
+        sessionId: key.slice(openErrorPrefix.length, key.length - '/open'.length),
+        message,
+      })
+    }
+  }
+  const { orderedWorkspaces, orderBy, sessionsOf, flatWorkspace, flatSessions } = useServerSectionOrder(
+    server,
+    viewPrefs,
+    workspaceOrderOverride[server.id],
+    sessionOrderOverride,
+    flatGroupBy,
+  )
+  // Folding a git MAIN workspace folds the WHOLE repository group: derived
+  // (worktree) rows — those whose git flag carries mainWorkspaceId — hide
+  // while the main is folded and return on expand; worktrees of an
+  // unregistered main stay visible. Once the main's registration vanishes
+  // (external deletion) the stale fold pref must not lock derived rows
+  // hidden with no expand control. Rows carry no destructive in-flight
+  // state (git saga surfaces at source level, rowErrors restore on expand).
+  const visibleOrderedWorkspaces = (() => {
+    const liveWorkspaceIds = new Set(server.workspaces.map(row => row.id))
+    return orderedWorkspaces.filter(workspace => {
+      if (workspace.ungrouped === true || workspace.synthetic === true) return true
+      // 派生 checkout 行的 git flag 由行自身合成（flags store 不发布合成行），
+      // 主行折叠据此一并隐藏同族 checkout 行（design 08 §3.2-§3.3「折叠」）。
+      const flag = workspaceFlagOf(server.id, workspace)
+      const mainId = flag?.mainWorkspaceId
+      if (mainId === undefined) return true
+      const foldedMain = viewPrefs.folded[`${server.id}/${mainId}`] === true
+      const mainPresent = liveWorkspaceIds.has(mainId)
+      return !hiddenByMainWorkspaceFold(flag, foldedMain, mainPresent)
+    })
+  })()
+  // The first insertion boundary of the list draws a top indicator while
+  // the marker on the first real group is suppressed. The boundary is the
+  // first VISIBLE row of the DISPLAY order (override- and fold-aware);
+  // synthetic cwd-derived groups are never drop targets.
+  // 拖拽环境只为**本来源正在拖工作区**时构建（Set + 序数组 + 两个闭包 + 线性
+  // hidden() 扫描否则每渲染白付）；消费方都已在 workspaceDrag 门内。
+  const workspaceDragLive = workspaceDrag !== null && workspaceDrag.sourceId === server.id
+  const dropEnv = workspaceDragLive
+    ? workspaceDropEnv(
+        server.id,
+        server.workspaces
+          // 派生 checkout 行不是宿主 workspace：它不参与族 resolver 的
+          // 成员集合（自己的子序由 commitCheckoutDrag 落 view-prefs）。
+          .filter(workspace => isRealWorkspaceRow(workspace))
+          .map(workspace => workspace.id),
+        workspaceOrderOverride[server.id],
+        viewPrefs.folded,
+      )
+    : undefined
+  const firstDropRow = dropEnv?.order.find(id => !dropEnv.hidden(id))
+  const workspaceDropAtListStart =
+    firstDropRow !== undefined &&
+    workspaceDrag !== null &&
+    workspaceDrag.sourceId === server.id &&
+    workspaceDrag.over !== null &&
+    workspaceDrag.over.id === firstDropRow &&
+    workspaceDrag.over.half === 'before'
+  // shared/workspace-drag-order.ts is the single authority every surface
+  // asks (marker, onDragOver gate, top indicator, commit): blocked
+  // positions — a drop splitting a contiguous repo family — never render
+  // a marker and never become the target.
+  const workspaceDropBlocked = (targetId: string, half: 'before' | 'after'): boolean => {
+    if (dropEnv === undefined || workspaceDrag === null || workspaceDrag.sourceId !== server.id) return false
+    const verdict = resolveWorkspaceDrop(dropEnv, workspaceDrag.workspaceId, { id: targetId, half })
+    return verdict.kind === 'blocked'
+  }
+  const workspaceDragMarker = (workspace: ChamberServerWorkspace): 'before' | 'after' | null => {
+    if (
+      workspace.ungrouped === true ||
+      workspace.synthetic === true ||
+      workspaceDrag === null ||
+      workspaceDrag.sourceId !== server.id ||
+      workspaceDrag.over === null
+    )
+      return null
+    // Derived checkout rows never take a family-drop marker: they are not
+    // members of the host order the resolver permutes.
+    if (isCheckoutRow(workspace)) return null
+    if (workspaceDrag.over.id !== workspace.id) return null
+    if (workspaceDropAtListStart && workspace.id === firstDropRow) return null
+    if (workspaceDropBlocked(workspace.id, workspaceDrag.over.half)) return null
+    return workspaceDrag.over.half
+  }
+  // Derived checkout-row drag: the drop may only land INSIDE the same family's
+  // checkout sub-order. Every other target (other families/repos, real rows, the
+  // main row) is blocked before a marker is drawn — no resolver, no wire order.
+  const checkoutDragLive = checkoutDrag !== null && checkoutDrag.sourceId === server.id
+  const checkoutDropHere = (workspace: ChamberServerWorkspace): boolean =>
+    isCheckoutRow(workspace) &&
+    checkoutFamilyMainOf(workspace) === checkoutDrag?.mainId &&
+    checkoutPathOf(workspace) !== checkoutDrag?.path
+  const checkoutDragMarker = (workspace: ChamberServerWorkspace): 'before' | 'after' | null => {
+    if (!checkoutDragLive || checkoutDrag.over === null) return null
+    if (checkoutDrag.over.id !== workspace.id) return null
+    if (!checkoutDropHere(workspace)) return null
+    return checkoutDrag.over.half
+  }
+  const browseWorkspaces = flatGroupBy ? [flatWorkspace] : visibleOrderedWorkspaces
+  // Removal of a focused row need not fire blur. Check only the focused key,
+  // using the same display filters as the workspace headers below.
+  const focusMissing =
+    keyboardFocusKey !== null &&
+    (!server.connected ||
+      sourceFolded ||
+      merged !== undefined ||
+      server.aggregateError !== undefined ||
+      flatGroupBy ||
+      !visibleOrderedWorkspaces.some(row => `${server.id}/${row.id}` === keyboardFocusKey))
+  useEffect(() => {
+    if (focusMissing) setKeyboardFocusKey(null)
+  }, [focusMissing])
+  const windowAttention = useServerSectionAttention(
+    server,
+    browseWorkspaces,
+    sessionsOf,
+    currentId,
+    server.connected && !sourceFolded && query === '' && server.aggregateError === undefined,
+  )
+  // 空态种子键与空态门同一条表达式（flat 下工作区可能都在、可见行却为零）。
+  const rowKeys: string[] = (flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0) ? ['empty'] : []
+  const blankKeys: string[] = []
+  const addWorkspaceError = rowErrors[`${server.id}/add-workspace`]
+  return (
+    <section
+      ref={sectionRef}
+      key={server.id}
+      className={clsx(
+        cc.sourceGroup,
+        // Server-group drag marker on the SECTION boundary (before = above
+        // the header, after = below the whole group).
+        serverDrag !== null && serverDrag.over?.id === server.id && serverDrag.over.half === 'before' && cc.dropBefore,
+        serverDrag !== null && serverDrag.over?.id === server.id && serverDrag.over.half === 'after' && cc.dropAfter,
+      )}
+      role="group"
+      aria-label={server.label}
+      // Marks a source SECTION for the server-drag outside-list
+      // cancel; any descendant counts as "inside the list".
+      data-chamber-section={server.id}
+      // The fold state's a11y surface is the fold BUTTON's own
+      // aria-expanded — the group carries no expand semantics.
+      onDragOver={
+        serverDrag === null
+          ? undefined
+          : event => {
+              hoverSidebarDrag(event, serverDrag.dragId, { id: server.id, half: rowHalf(event) })
+            }
+      }
+      onDrop={
+        serverDrag === null
+          ? undefined
+          : event => {
+              dropSidebarDrag(event, serverDrag.dragId, { id: server.id, half: rowHalf(event) })
+            }
+      }
+    >
+      <ServerSectionHeader
+        server={server}
+        sourceFolded={sourceFolded}
+        search={search}
+        query={query}
+        serverOpenFailures={serverOpenFailures}
+        prewarmIntent={prewarmIntent}
+        foldToggleRef={foldToggleRef}
+        searchButton={searchButton}
+        searchInput={searchInput}
+        focusSearchOnMount={focusSearchOnMount}
+      />
+      {addWorkspaceError !== undefined && (
+        <div className={cc.rowError} role="alert">
+          {addWorkspaceError}
+        </div>
+      )}
+      {/* The source-level fold hides only the BROWSING region below
                     (capsule, source-scope git alert, workspace list); the panel
                     axis lives in the header itself (design 06 §4.7), and the
                     search state is untouched, so expanding remounts the capsule
                     with its query intact. */}
-                {!sourceFolded && (
-                <>
-                {/* The search capsule row beneath the header; Escape clears and
+      {!sourceFolded && (
+        <>
+          {/* The search capsule row beneath the header; Escape clears and
                     collapses, the clear button does the same. */}
-                {/* 断连/托管停机的源不渲染搜索胶囊：留一个活输入框是键盘死路，
+          {/* 断连/托管停机的源不渲染搜索胶囊：留一个活输入框是键盘死路，
                     结果与状态分支本就被 connected 门挡住。 */}
-                {server.connected && search?.expanded === true && (
-                  <ServerSectionSearchCapsule
-                    server={server}
-                    search={search}
-                    searchRoot={searchRoot}
-                    searchInput={searchInput}
-                    capsuleHeldFocus={capsuleHeldFocus}
-                  />
-                )}
-                {server.connected ? (() => {
-                  // Derived checkout rows read the layout store through the row facts;
-                  // the orphan badge reads the per-workspace git flag.
-                  const notice = notices[server.id]
-                  return (
+          {server.connected && search?.expanded === true && (
+            <ServerSectionSearchCapsule
+              server={server}
+              search={search}
+              searchRoot={searchRoot}
+              searchInput={searchInput}
+              capsuleHeldFocus={capsuleHeldFocus}
+            />
+          )}
+          {server.connected
+            ? (() => {
+                // Derived checkout rows read the layout store through the row facts;
+                // the orphan badge reads the per-workspace git flag.
+                const notice = notices[server.id]
+                return (
                   <>
-                  {/* Source-level Git alert mount (workspaceId '' = source
+                    {/* Source-level Git alert mount (workspaceId '' = source
                       scope), OUTSIDE the list tree (a tree must not carry
                       non-treeitem direct children): the Git plugin renders the
                       source's recovery/action errors here — visible even when
                       no workspace has git rows, so the source can never
                       silently lock or lie. */}
-                  {renderWorkspaceGit('sidebar.workspace.git', { wide }, {
-                    hookContext: { sourceId: server.id, workspaceId: '' },
-                  })}
-                  {/* Open failures whose session has NO row in the current
+                    {renderWorkspaceGit(
+                      'sidebar.workspace.git',
+                      { wide },
+                      {
+                        hookContext: { sourceId: server.id, workspaceId: '' },
+                      },
+                    )}
+                    {/* Open failures whose session has NO row in the current
                       projection (e.g. a child that never surfaced while the
                       runtime was wedged) surface above the list, outside the
                       tree. Known bound: a failure whose session IS in the
                       projection but whose only render anchor vanished stays
                       invisible for the 10s window (the inline slot is
                       suppressed identically). */}
-                  {serverOpenFailures.filter(failure => !projectionHasSession(server, failure.sessionId)).map(failure => (
-                    <div key={failure.sessionId} className={cc.rowError} role="alert">{failure.message}</div>
-                  ))}
-                  {/* 来源级普通警示（上游 RowActionToast 的 section 内实例化，design 06 §3.4）：
+                    {serverOpenFailures
+                      .filter(failure => !projectionHasSession(server, failure.sessionId))
+                      .map(failure => (
+                        <div key={failure.sessionId} className={cc.rowError} role="alert">
+                          {failure.message}
+                        </div>
+                      ))}
+                    {/* 来源级普通警示（上游 RowActionToast 的 section 内实例化，design 06 §3.4）：
                       点击归档行不可打开、SessionId 复制反馈与批量归档四态；纯提示、自动过期、
                       per-shell 瞬态。上游 archived/stoppedAndArchived 两态就地条仍不在此面。 */}
-                  {notice !== undefined && (<div className={cc.archiveNotice} role="alert"><span className={cc.archiveNoticeText}>{t(noticeLocaleKey(notice))}</span></div>)}
-                  {merged !== undefined ? (
-                    // An active query (query !== '', the only branch that builds
-                    // 'merged') replaces the whole workspace list (header/status
-                    // stay; fold and add-workspace hidden). Results outrank the
-                    // snapshot-fetch error: a content-search failure still shows the
-                    // local metadata hits, with the error banner below them. The
-                    // search list names its own tree, so no motion wrapper here.
-                    <div className={cc.workspaceList}>
-                      <ServerSectionSearchResults
-                        server={server}
-                        merged={merged}
-                        currentRemote={currentRemote}
-                        currentId={currentId}
-                      />
-                    </div>
-                  ) : server.aggregateError !== undefined ? (
-                    <div className={cc.workspaceList}>
-                      <div className={cc.aggregateError} role="alert">{server.aggregateError}</div>
-                    </div>
-                  ) : (
-                    <AnimatedRowsMotion
-                      className={cc.workspaceList}
-                      onMotion={gateRowMotion}
-                      // The browse tree keeps the tree/treeitem semantics the search
-                      // branch replaces with its own named tree (upstream: caller props).
-                      role="tree" label={t('section.sessions')}
-                      rowKeys={rowKeys}
-                      blankKeys={blankKeys}
-                      enteringKey={enteringKey}
-                      // A hidden/revealing list settles its rows without FLIP measurement.
-                      // A drag in flight moves rows by hand, not by data.
-                      ready={motionReady}
-                      // As upstream, automatic window changes are animated row updates.
-                      resetKey={JSON.stringify([orderBy, groupByMode, archivedFilter, sessionDisclosure.revision])}
-                    >
-                      <>
-                        {workspaceDropAtListStart && firstDropRow !== undefined
-                          && !workspaceDropBlocked(firstDropRow, 'before') && (
-                          <span className={cc.listTopDropIndicator} aria-hidden="true" />
-                        )}
-                        {(() => {
-                          // flat：整个来源是一条平铺列表（伪账号替换分组列表，标题/表头不渲染）。
-                          const groups = browseWorkspaces.map(workspace => {
-                          const workspaceKey = `${server.id}/${workspace.id}`
-                          // 树模式下的缩进层级（0 = 顶级；家族优先的结果已折进 parents）。
-                          const treeDepth = treeDepths?.get(workspace.id) ?? 0
-                          // flat 伪账号：不渲染工作区表头，也不接工作区拖拽（会话行拖拽照常）。
-                          const flatAccount = flatGroupBy && workspace.id === FLAT_ACCOUNT_KEY
-                          // 视图状态键：flat 伪账号不得与真实 __flat__ 工作区共享 key（同 flatAccountKey
-                          // 的理由）——folded / 窗口展开都走哨兵键；DOM/motion 键仍用 workspaceKey
-                          // （与 data-row-key/rowKeys 同一套）。
-                          const accountStateKey = flatAccount ? flatAccountKey(server.id) : workspaceKey
-                          liveWorkspaceKeys.current.add(workspaceKey)
-                          // 派生 checkout 行（design 08 §3.2-§3.3）：与旧 worktree 行同形——可独立折叠
-                          // （branch 字形 ↔ chevron），无 kebab/rename，动作全在 Git 座席；会话按放置结果渲染。
-                          const checkout = isCheckoutRow(workspace)
-                          const folded = viewPrefs.folded[accountStateKey] === true
-                          // While THIS workspace's inline rename is active the header row
-                          // hosts the edit form in place (no added list row); the flag
-                          // gates form embedding, drag-off, double-click re-entry,
-                          // HoverCard off while typing and .workspaceRenaming.
-                          const renamingThisWorkspace = inlineRenameActive && renaming.id === workspace.id
-                          // Derived (worktree) workspaces drop the kebab and rename (only
-                          // delete + new-session remain) and seed the icon accent. A derived
-                          // checkout row carries its own flag (the flags store publishes real
-                          // workspaces only) — one lookup, no half-populated store.
-                          const gitFlag = workspaceFlagOf(server.id, workspace)
-                          // The accent waits for the source's git identity to be RESOLVED
-                          // (first snapshot): until then a git workspace would flash an
-                          // independent hue before flipping to its family hue, so default
-                          // ink renders; every workspace settles at the resolve moment.
-                          const workspaceAccent = isSourceGitFlagsLoaded(server.id)
-                            ? workspaceAccentStyle(server.id, workspace.id, gitFlag)
-                            : undefined
-                          const isWorktree = gitFlag?.isWorktree === true && !checkout
-                          // 视觉同形判据：注册 worktree 行与派生 checkout 行共用分支字形/次级标题。
-                          const gitRow = isWorktree || checkout
-                          // 行健康（fail-closed）：布局快照未到 = status-unknown，绝不宣称健康；
-                          // 分支/路径/健康同时进 Git 座席的 occurrence context 与行 tooltip。
-                          const checkoutFacts = checkout
-                            ? checkoutRowFacts(server.id, workspace, workspace.title)
-                            : undefined
-                          // flat 直接用已对账+已分区的 flatSessions，不再走 sessionsOf（否则同一
-                          // 账号在本渲染里被 reconcile+partition 第二遍，见性能修订）。
-                          const sessions = flatAccount ? flatSessions : sessionsOf(workspace)
-                          // The upstream window counts regular sessions. Its leading current blank is extra.
-                          const leadingBlank = sessions[0]?.blank === true ? 1 : 0
-                          const total = sessions.length - leadingBlank
-                          const rowsExpanded = sessionDisclosure.expanded[accountStateKey] === true
-                          const currentSessionIndex = currentId === undefined ? -1
-                            : sessions.findIndex(row => row.id === currentId) - leadingBlank
-                          // Keep search reveals and bounded attention beyond the default window visible.
-                          const revealIndex = revealSessionId === undefined
-                            ? -1
-                            : sessions.findIndex(session => session.id === revealSessionId) - leadingBlank
-                          const requiredAttentionIndex = Math.max(revealIndex, windowAttention.get(workspace.id) ?? -1)
-                          const previousAttentionFloor = sessionAttentionFloorRef.current[accountStateKey] ?? -1
-                          const attentionFloor = Math.max(previousAttentionFloor, requiredAttentionIndex)
-                          if (attentionFloor !== previousAttentionFloor) {
-                            sessionAttentionFloorRef.current = {
-                              ...sessionAttentionFloorRef.current, [accountStateKey]: attentionFloor,
-                            }
-                          }
-                          const sessionWindow = sessionRowWindow({
-                            total,
-                            currentIndex: currentSessionIndex,
-                            expanded: rowsExpanded,
-                            visibleFirst: SESSION_ROWS_VISIBLE_FIRST,
-                            attentionIndex: attentionFloor,
-                          })
-                          const visibleSessions = sessionWindow.hiddenCount === 0
-                            ? sessions
-                            : sessions.slice(0, leadingBlank + sessionWindow.renderCount)
-                          // Like upstream, disclosure compares the current window with
-                          // the live baseline. Past reveals never raise the collapse target.
-                          const disclosureWindow = sessionRowDisclosure({
-                            total,
-                            currentIndex: currentSessionIndex,
-                            attentionIndex: requiredAttentionIndex,
-                            visibleFirst: SESSION_ROWS_VISIBLE_FIRST,
-                          })
-                          const showDisclosure = disclosureWindow.hiddenCount > 0
-                          const hiddenVisibleCount = sessionWindow.hiddenCount
-                          const allRowsVisible = hiddenVisibleCount === 0
-                          const marker = workspaceDragMarker(workspace) ?? checkoutDragMarker(workspace)
-                          // 会话拖拽的**放置**身份：一个账号可以渲染成两行（源行 + 它的
-                          // checkout 行），marker 与提交都按行判定，不按 accountKey。
-                          const activeSessionDrag = sessionDrag !== null
-                            && sessionDrag.sourceId === server.id
-                            && sessionDrag.placementId === workspace.id
-                          const sessionMarker = (sessionId: string): 'before' | 'after' | null =>
-                            activeSessionDrag && sessionDrag.over !== null && sessionDrag.over.id === sessionId
-                              ? sessionDrag.over.half
-                              : null
-                          // Action-keyed errors (new/rename/delete share the workspace key family).
-                          const workspaceError = rowErrors[`${server.id}/workspace/${workspace.id}/new`]
-                            ?? rowErrors[`${server.id}/workspace/${workspace.id}/rename`]
-                            ?? rowErrors[`${server.id}/workspace/${workspace.id}/delete`]
-                          const workspaceDragError = rowErrors[`${server.id}/workspace-drag/${workspace.id}`]
-                          // Session open failures whose row the fold/window gate hides
-                          // are hoisted below the header (a failure survives a
-                          // mid-flight fold); visible rows render the error inline.
-                          const hoistedOpenErrors = !hasRowErrors ? [] : sessions.filter(session =>
-                            rowErrors[openErrorKey(server.id, session.id)] !== undefined
-                            && (folded || !visibleSessions.some(visible => visible.id === session.id)))
-                          const sessionErrors = !folded && hasRowErrors ? collectSessionRowErrors(server.id, visibleSessions, rowErrors) : undefined
-                          // AnimatedRows keys follow the same DOM order, including each error banner.
-                          if (!flatAccount) rowKeys.push(`workspace:${workspace.id}`)
-                          if (workspaceError !== undefined) rowKeys.push(`error:workspace:${workspace.id}`)
-                          if (workspaceDragError !== undefined) rowKeys.push(`error:workspace-drag:${workspace.id}`)
-                          for (const session of hoistedOpenErrors) rowKeys.push(`error:open:${session.id}`)
-                          if (!folded) {
-                            for (const session of visibleSessions) {
-                              rowKeys.push(`session:${session.id}`)
-                              if (session.blank === true) blankKeys.push(`session:${session.id}`)
-                              const error = sessionErrors?.get(session.id)
-                              if (error?.drag !== undefined) rowKeys.push(`error:session-drag:${session.id}`)
-                              if (error?.action !== undefined) rowKeys.push(`error:session-action:${session.id}`)
-                            }
-                            if (showDisclosure) rowKeys.push(`more:${workspace.id}`)
-                          }
-                          const menuOpener = `${menuPrefix}:${workspace.id}`
-                          const menuOpen = rowMenuOpener === menuOpener
-                          const armWorkspaceRename = (title = workspace.title): void => {
-                            setRenaming({ sourceId: server.id, sourceFingerprint: server.sourceFingerprint, kind: 'workspace', id: workspace.id, value: title })
-                          }
-                          const workspaceMenu = checkout || workspace.ungrouped || workspace.synthetic
-                            || isWorktree || renamingThisWorkspace ? undefined : sidebarRowMenu(menuOpener, server, menuServer =>
-                              workspaceMenuActions(menuServer, workspace.id, {
-                                t, armWorkspaceRename, onArchiveWorkspace, onDeleteWorkspace,
-                              }))
-                          const toggleFold = (): void => {
-
-                            clearPendingClick()
-                            setWorkspaceFold(server.id, workspace.id, !folded)
-                          }
-                          const workspaceHeader = (
-                            <WorkspaceDragRow
-                              id={menuOpener}
-                              className={clsx(cc.workspaceHeader, menuOpen && cc.workspaceMenuOpen, renamingThisWorkspace && cc.workspaceRenaming)}
-                              // Per-workspace icon accent: deterministic and
-                              // selection-independent (the current-session row carries its
-                              // own selected tint); undefined for the ungrouped bucket, so
-                              // CSS falls back to the default ink.
-                              style={workspaceAccent}
-                              data-chamber-row={workspaceKey}
-                              data-row-key={`workspace:${workspace.id}`}
-                              // 派生 checkout 行头：与旧 worktree 行同形——整行可折叠（Tab 可达，
-                              // 焦点揭示 Git 座席），无 kebab/rename；主行折叠仍隐藏整族。
-                              data-checkout-row={checkout ? '' : undefined}
-                              role="treeitem"
-                              aria-expanded={!folded}
-                              {...getTriggerProps(workspaceMenu, {
-                                tabIndex: 0,
-                                onContextMenu(event) {
-                                  clearPendingClick()
-                                  if (workspaceMenu !== undefined && isBehindModal(event.currentTarget)) event.preventDefault()
-                                },
-                                onKeyDown(event) {
-                                  if (isBehindModal(event.currentTarget)) {
-                                    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) event.preventDefault()
-                                    return
-                                  }
-                                  if (event.defaultPrevented || renamingThisWorkspace || event.target !== event.currentTarget
-                                    || (event.key !== 'Enter' && event.key !== ' ')
-                                    || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
-                                  event.preventDefault()
-                                  toggleFold()
-                                },
-                              }, menuOpener)}
-                              onClick={(event) => {
-                                if (event.button !== 0 || event.defaultPrevented || renamingThisWorkspace
-                                  || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)
-                                  || isBehindModal(event.currentTarget) || event.target.closest('button,a,input,select,textarea,[role="button"],[contenteditable]')) return
-                                toggleFold()
-                              }}
-                              draggable={!renamingThisWorkspace
-                                && workspace.ungrouped !== true && workspace.synthetic !== true}
-                              onDoubleClick={(event) => {
-
-                                // While this workspace's rename is active a second double
-                                // click must not re-arm from the stale title (it would wipe
-                                // the text being typed).
-                                if (renamingThisWorkspace) return
-                                if (menuOpen || workspaceMenu === undefined || isBehindModal(event.currentTarget)) return
-                                if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,[role="button"],[contenteditable]')) return
-                                armWorkspaceRename()
-                              }}
-                              // 键盘焦点揭示（design 08 §3.2）：Tab 进入本行、以及随后进入簇内按钮时
-                              // 把 `.rowActionsVisible` 置位；焦点离开整行才收。React 的 onFocus/onBlur
-                              // 就是 focusin/focusout，后代按钮获得的焦点同样会冒泡到这里。
-                              onFocus={(event) => {
-                                if (event.target instanceof Element && event.target.matches(':focus-visible')) {
-                                  setKeyboardFocusKey(workspaceKey)
+                    {notice !== undefined && (
+                      <div className={cc.archiveNotice} role="alert">
+                        <span className={cc.archiveNoticeText}>{t(noticeLocaleKey(notice))}</span>
+                      </div>
+                    )}
+                    {merged !== undefined ? (
+                      // An active query (query !== '', the only branch that builds
+                      // 'merged') replaces the whole workspace list (header/status
+                      // stay; fold and add-workspace hidden). Results outrank the
+                      // snapshot-fetch error: a content-search failure still shows the
+                      // local metadata hits, with the error banner below them. The
+                      // search list names its own tree, so no motion wrapper here.
+                      <div className={cc.workspaceList}>
+                        <ServerSectionSearchResults
+                          server={server}
+                          merged={merged}
+                          currentRemote={currentRemote}
+                          currentId={currentId}
+                        />
+                      </div>
+                    ) : server.aggregateError !== undefined ? (
+                      <div className={cc.workspaceList}>
+                        <div className={cc.aggregateError} role="alert">
+                          {server.aggregateError}
+                        </div>
+                      </div>
+                    ) : (
+                      <AnimatedRowsMotion
+                        className={cc.workspaceList}
+                        onMotion={gateRowMotion}
+                        // The browse tree keeps the tree/treeitem semantics the search
+                        // branch replaces with its own named tree (upstream: caller props).
+                        role="tree"
+                        label={t('section.sessions')}
+                        rowKeys={rowKeys}
+                        blankKeys={blankKeys}
+                        enteringKey={enteringKey}
+                        // A hidden/revealing list settles its rows without FLIP measurement.
+                        // A drag in flight moves rows by hand, not by data.
+                        ready={motionReady}
+                        // As upstream, automatic window changes are animated row updates.
+                        resetKey={JSON.stringify([orderBy, groupByMode, archivedFilter, sessionDisclosure.revision])}
+                      >
+                        <>
+                          {workspaceDropAtListStart &&
+                            firstDropRow !== undefined &&
+                            !workspaceDropBlocked(firstDropRow, 'before') && (
+                              <span className={cc.listTopDropIndicator} aria-hidden="true" />
+                            )}
+                          {(() => {
+                            // flat：整个来源是一条平铺列表（伪账号替换分组列表，标题/表头不渲染）。
+                            const groups = browseWorkspaces.map(workspace => {
+                              const workspaceKey = `${server.id}/${workspace.id}`
+                              // 树模式下的缩进层级（0 = 顶级；家族优先的结果已折进 parents）。
+                              const treeDepth = treeDepths?.get(workspace.id) ?? 0
+                              // flat 伪账号：不渲染工作区表头，也不接工作区拖拽（会话行拖拽照常）。
+                              const flatAccount = flatGroupBy && workspace.id === FLAT_ACCOUNT_KEY
+                              // 视图状态键：flat 伪账号不得与真实 __flat__ 工作区共享 key（同 flatAccountKey
+                              // 的理由）——folded / 窗口展开都走哨兵键；DOM/motion 键仍用 workspaceKey
+                              // （与 data-row-key/rowKeys 同一套）。
+                              const accountStateKey = flatAccount ? flatAccountKey(server.id) : workspaceKey
+                              // 派生 checkout 行（design 08 §3.2-§3.3）：与旧 worktree 行同形——可独立折叠
+                              // （branch 字形 ↔ chevron），无 kebab/rename，动作全在 Git 座席；会话按放置结果渲染。
+                              const checkout = isCheckoutRow(workspace)
+                              const folded = viewPrefs.folded[accountStateKey] === true
+                              // While THIS workspace's inline rename is active the header row
+                              // hosts the edit form in place (no added list row); the flag
+                              // gates form embedding, drag-off, double-click re-entry,
+                              // HoverCard off while typing and .workspaceRenaming.
+                              const renamingThisWorkspace = inlineRenameActive && renaming.id === workspace.id
+                              // Derived (worktree) workspaces drop the kebab and rename (only
+                              // delete + new-session remain) and seed the icon accent. A derived
+                              // checkout row carries its own flag (the flags store publishes real
+                              // workspaces only) — one lookup, no half-populated store.
+                              const gitFlag = workspaceFlagOf(server.id, workspace)
+                              // The accent waits for the source's git identity to be RESOLVED
+                              // (first snapshot): until then a git workspace would flash an
+                              // independent hue before flipping to its family hue, so default
+                              // ink renders; every workspace settles at the resolve moment.
+                              const workspaceAccent = isSourceGitFlagsLoaded(server.id)
+                                ? workspaceAccentStyle(server.id, workspace.id, gitFlag)
+                                : undefined
+                              const isWorktree = gitFlag?.isWorktree === true && !checkout
+                              // 视觉同形判据：注册 worktree 行与派生 checkout 行共用分支字形/次级标题。
+                              const gitRow = isWorktree || checkout
+                              // 行健康（fail-closed）：布局快照未到 = status-unknown，绝不宣称健康；
+                              // 分支/路径/健康同时进 Git 座席的 occurrence context 与行 tooltip。
+                              const checkoutFacts = checkout
+                                ? checkoutRowFacts(server.id, workspace, workspace.title)
+                                : undefined
+                              // flat 直接用已对账+已分区的 flatSessions，不再走 sessionsOf（否则同一
+                              // 账号在本渲染里被 reconcile+partition 第二遍，见性能修订）。
+                              const sessions = flatAccount ? flatSessions : sessionsOf(workspace)
+                              // The upstream window counts regular sessions. Its leading current blank is extra.
+                              const leadingBlank = sessions[0]?.blank === true ? 1 : 0
+                              const total = sessions.length - leadingBlank
+                              const rowsExpanded = sessionDisclosure.expanded[accountStateKey] === true
+                              const currentSessionIndex =
+                                currentId === undefined
+                                  ? -1
+                                  : sessions.findIndex(row => row.id === currentId) - leadingBlank
+                              // Keep search reveals and bounded attention beyond the default window visible.
+                              const revealIndex =
+                                revealSessionId === undefined
+                                  ? -1
+                                  : sessions.findIndex(session => session.id === revealSessionId) - leadingBlank
+                              const requiredAttentionIndex = Math.max(
+                                revealIndex,
+                                windowAttention.get(workspace.id) ?? -1,
+                              )
+                              const previousAttentionFloor = sessionAttentionFloorRef.current[accountStateKey] ?? -1
+                              const attentionFloor = Math.max(previousAttentionFloor, requiredAttentionIndex)
+                              if (attentionFloor !== previousAttentionFloor) {
+                                sessionAttentionFloorRef.current = {
+                                  ...sessionAttentionFloorRef.current,
+                                  [accountStateKey]: attentionFloor,
                                 }
-                              }}
-                              onBlur={(event) => {
-                                const next = event.relatedTarget
-                                if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
-                                  setKeyboardFocusKey(current => (current === workspaceKey ? null : current))
+                              }
+                              const sessionWindow = sessionRowWindow({
+                                total,
+                                currentIndex: currentSessionIndex,
+                                expanded: rowsExpanded,
+                                visibleFirst: SESSION_ROWS_VISIBLE_FIRST,
+                                attentionIndex: attentionFloor,
+                              })
+                              const visibleSessions =
+                                sessionWindow.hiddenCount === 0
+                                  ? sessions
+                                  : sessions.slice(0, leadingBlank + sessionWindow.renderCount)
+                              // Like upstream, disclosure compares the current window with
+                              // the live baseline. Past reveals never raise the collapse target.
+                              const disclosureWindow = sessionRowDisclosure({
+                                total,
+                                currentIndex: currentSessionIndex,
+                                attentionIndex: requiredAttentionIndex,
+                                visibleFirst: SESSION_ROWS_VISIBLE_FIRST,
+                              })
+                              const showDisclosure = disclosureWindow.hiddenCount > 0
+                              const hiddenVisibleCount = sessionWindow.hiddenCount
+                              const allRowsVisible = hiddenVisibleCount === 0
+                              const marker = workspaceDragMarker(workspace) ?? checkoutDragMarker(workspace)
+                              // 会话拖拽的**放置**身份：一个账号可以渲染成两行（源行 + 它的
+                              // checkout 行），marker 与提交都按行判定，不按 accountKey。
+                              const activeSessionDrag =
+                                sessionDrag !== null &&
+                                sessionDrag.sourceId === server.id &&
+                                sessionDrag.placementId === workspace.id
+                              const sessionMarker = (sessionId: string): 'before' | 'after' | null =>
+                                activeSessionDrag && sessionDrag.over !== null && sessionDrag.over.id === sessionId
+                                  ? sessionDrag.over.half
+                                  : null
+                              // Action-keyed errors (new/rename/delete share the workspace key family).
+                              const workspaceError =
+                                rowErrors[`${server.id}/workspace/${workspace.id}/new`] ??
+                                rowErrors[`${server.id}/workspace/${workspace.id}/rename`] ??
+                                rowErrors[`${server.id}/workspace/${workspace.id}/delete`]
+                              const workspaceDragError = rowErrors[`${server.id}/workspace-drag/${workspace.id}`]
+                              // Session open failures whose row the fold/window gate hides
+                              // are hoisted below the header (a failure survives a
+                              // mid-flight fold); visible rows render the error inline.
+                              const hoistedOpenErrors = !hasRowErrors
+                                ? []
+                                : sessions.filter(
+                                    session =>
+                                      rowErrors[openErrorKey(server.id, session.id)] !== undefined &&
+                                      (folded || !visibleSessions.some(visible => visible.id === session.id)),
+                                  )
+                              const sessionErrors =
+                                !folded && hasRowErrors
+                                  ? collectSessionRowErrors(server.id, visibleSessions, rowErrors)
+                                  : undefined
+                              // AnimatedRows keys follow the same DOM order, including each error banner.
+                              if (!flatAccount) rowKeys.push(`workspace:${workspace.id}`)
+                              if (workspaceError !== undefined) rowKeys.push(`error:workspace:${workspace.id}`)
+                              if (workspaceDragError !== undefined) rowKeys.push(`error:workspace-drag:${workspace.id}`)
+                              for (const session of hoistedOpenErrors) rowKeys.push(`error:open:${session.id}`)
+                              if (!folded) {
+                                for (const session of visibleSessions) {
+                                  rowKeys.push(`session:${session.id}`)
+                                  if (session.blank === true) blankKeys.push(`session:${session.id}`)
+                                  const error = sessionErrors?.get(session.id)
+                                  if (error?.drag !== undefined) rowKeys.push(`error:session-drag:${session.id}`)
+                                  if (error?.action !== undefined) rowKeys.push(`error:session-action:${session.id}`)
                                 }
-                              }}
-                              onMouseDown={workspace.ungrouped === true || workspace.synthetic === true
-                                ? undefined
-                                : (event) => {
-                                  // Same press-target guard as the source header: a gesture
-                                  // that STARTED on a workspace-header button never initiates
-                                  // the drag (a >4px micro-drag on the fold toggle must not
-                                  // swallow its click).
-                                  dragPressOnButtonRef.current = event.target instanceof Element && event.target.closest('button') !== null
-                                }}
-                              beginDrag={workspace.ungrouped === true || workspace.synthetic === true
-                                ? undefined
-                                : (event, preview) => {
-                                  if (dragPressOnButtonRef.current) {
-                                    dragPressOnButtonRef.current = false
-                                    event.preventDefault()
-                                    return
-                                  }
-                                  const source = { sourceId: server.id, sourceFingerprint: server.sourceFingerprint, over: null }
-                                  if (checkout) {
-                                    const path = checkoutPathOf(workspace)
-                                    const mainId = checkoutFamilyMainOf(workspace)
-                                    if (path === undefined || mainId === undefined) {
-                                      event.preventDefault()
+                                if (showDisclosure) rowKeys.push(`more:${workspace.id}`)
+                              }
+                              const menuOpener = `${menuPrefix}:${workspace.id}`
+                              const menuOpen = rowMenuOpener === menuOpener
+                              const armWorkspaceRename = (title = workspace.title): void => {
+                                setRenaming({
+                                  sourceId: server.id,
+                                  sourceFingerprint: server.sourceFingerprint,
+                                  kind: 'workspace',
+                                  id: workspace.id,
+                                  value: title,
+                                })
+                              }
+                              const workspaceMenu =
+                                checkout ||
+                                workspace.ungrouped ||
+                                workspace.synthetic ||
+                                isWorktree ||
+                                renamingThisWorkspace
+                                  ? undefined
+                                  : sidebarRowMenu(menuOpener, server, menuServer =>
+                                      workspaceMenuActions(menuServer, workspace.id, {
+                                        t,
+                                        armWorkspaceRename,
+                                        onArchiveWorkspace,
+                                        onDeleteWorkspace,
+                                      }),
+                                    )
+                              const toggleFold = (): void => {
+                                clearPendingClick()
+                                setWorkspaceFold(server.id, workspace.id, !folded)
+                              }
+                              const workspaceHeader = (
+                                <WorkspaceDragRow
+                                  id={menuOpener}
+                                  className={clsx(
+                                    cc.workspaceHeader,
+                                    menuOpen && cc.workspaceMenuOpen,
+                                    renamingThisWorkspace && cc.workspaceRenaming,
+                                  )}
+                                  // Per-workspace icon accent: deterministic and
+                                  // selection-independent (the current-session row carries its
+                                  // own selected tint); undefined for the ungrouped bucket, so
+                                  // CSS falls back to the default ink.
+                                  style={workspaceAccent}
+                                  data-chamber-row={workspaceKey}
+                                  data-row-key={`workspace:${workspace.id}`}
+                                  // 派生 checkout 行头：与旧 worktree 行同形——整行可折叠（Tab 可达，
+                                  // 焦点揭示 Git 座席），无 kebab/rename；主行折叠仍隐藏整族。
+                                  data-checkout-row={checkout ? '' : undefined}
+                                  role="treeitem"
+                                  aria-expanded={!folded}
+                                  {...getTriggerProps(
+                                    workspaceMenu,
+                                    {
+                                      tabIndex: 0,
+                                      onContextMenu(event) {
+                                        clearPendingClick()
+                                        if (workspaceMenu !== undefined && isBehindModal(event.currentTarget))
+                                          event.preventDefault()
+                                      },
+                                      onKeyDown(event) {
+                                        if (isBehindModal(event.currentTarget)) {
+                                          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+                                            event.preventDefault()
+                                          return
+                                        }
+                                        if (
+                                          event.defaultPrevented ||
+                                          renamingThisWorkspace ||
+                                          event.target !== event.currentTarget ||
+                                          (event.key !== 'Enter' && event.key !== ' ') ||
+                                          event.altKey ||
+                                          event.ctrlKey ||
+                                          event.metaKey ||
+                                          event.shiftKey ||
+                                          event.nativeEvent.isComposing
+                                        )
+                                          return
+                                        event.preventDefault()
+                                        toggleFold()
+                                      },
+                                    },
+                                    menuOpener,
+                                  )}
+                                  onClick={event => {
+                                    if (
+                                      event.button !== 0 ||
+                                      event.defaultPrevented ||
+                                      renamingThisWorkspace ||
+                                      !(event.target instanceof Element) ||
+                                      !event.currentTarget.contains(event.target) ||
+                                      isBehindModal(event.currentTarget) ||
+                                      event.target.closest(
+                                        'button,a,input,select,textarea,[role="button"],[contenteditable]',
+                                      )
+                                    )
                                       return
-                                    }
-                                    beginSidebarDrag(event, { ...source, kind: 'checkout', rowId: workspace.id, path, mainId }, preview)
-                                  } else {
-                                    beginSidebarDrag(event, { ...source, kind: 'workspace', workspaceId: workspace.id }, preview)
+                                    toggleFold()
+                                  }}
+                                  draggable={
+                                    !renamingThisWorkspace &&
+                                    workspace.ungrouped !== true &&
+                                    workspace.synthetic !== true
                                   }
-                                }}
-                            >
-                              {/* 派生 checkout 行与旧 worktree 行同形（design 08 §3.2-§3.3）：可独立折叠。
+                                  onDoubleClick={event => {
+                                    // While this workspace's rename is active a second double
+                                    // click must not re-arm from the stale title (it would wipe
+                                    // the text being typed).
+                                    if (renamingThisWorkspace) return
+                                    if (menuOpen || workspaceMenu === undefined || isBehindModal(event.currentTarget))
+                                      return
+                                    if (
+                                      !(event.target instanceof Element) ||
+                                      event.target.closest(
+                                        'button,a,input,select,textarea,[role="button"],[contenteditable]',
+                                      )
+                                    )
+                                      return
+                                    armWorkspaceRename()
+                                  }}
+                                  // 键盘焦点揭示（design 08 §3.2）：Tab 进入本行、以及随后进入簇内按钮时
+                                  // 把 `.rowActionsVisible` 置位；焦点离开整行才收。React 的 onFocus/onBlur
+                                  // 就是 focusin/focusout，后代按钮获得的焦点同样会冒泡到这里。
+                                  onFocus={event => {
+                                    if (event.target instanceof Element && event.target.matches(':focus-visible')) {
+                                      setKeyboardFocusKey(workspaceKey)
+                                    }
+                                  }}
+                                  onBlur={event => {
+                                    const next = event.relatedTarget
+                                    if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
+                                      setKeyboardFocusKey(current => (current === workspaceKey ? null : current))
+                                    }
+                                  }}
+                                  onMouseDown={
+                                    workspace.ungrouped === true || workspace.synthetic === true
+                                      ? undefined
+                                      : event => {
+                                          // Same press-target guard as the source header: a gesture
+                                          // that STARTED on a workspace-header button never initiates
+                                          // the drag (a >4px micro-drag on the fold toggle must not
+                                          // swallow its click).
+                                          dragPressOnButtonRef.current =
+                                            event.target instanceof Element && event.target.closest('button') !== null
+                                        }
+                                  }
+                                  beginDrag={
+                                    workspace.ungrouped === true || workspace.synthetic === true
+                                      ? undefined
+                                      : (event, preview) => {
+                                          if (dragPressOnButtonRef.current) {
+                                            dragPressOnButtonRef.current = false
+                                            event.preventDefault()
+                                            return
+                                          }
+                                          const source = {
+                                            sourceId: server.id,
+                                            sourceFingerprint: server.sourceFingerprint,
+                                            over: null,
+                                          }
+                                          if (checkout) {
+                                            const path = checkoutPathOf(workspace)
+                                            const mainId = checkoutFamilyMainOf(workspace)
+                                            if (path === undefined || mainId === undefined) {
+                                              event.preventDefault()
+                                              return
+                                            }
+                                            beginSidebarDrag(
+                                              event,
+                                              { ...source, kind: 'checkout', rowId: workspace.id, path, mainId },
+                                              preview,
+                                            )
+                                          } else {
+                                            beginSidebarDrag(
+                                              event,
+                                              { ...source, kind: 'workspace', workspaceId: workspace.id },
+                                              preview,
+                                            )
+                                          }
+                                        }
+                                  }
+                                >
+                                  {/* 派生 checkout 行与旧 worktree 行同形（design 08 §3.2-§3.3）：可独立折叠。
                                   主行折叠仍隐藏整族；checkout 行自己的 folded 只隐藏本行会话。 */}
-                              <button
-                                type="button"
-                                className={clsx(
-                                  cc.foldToggle,
-                                  folded && cc.foldToggleFolded,
-                                  // A worktree/checkout row shows the git-branch glyph
-                                  // at rest and the collapse chevron on hover; a normal
-                                  // workspace shows a FOLDER glyph whose artwork carries the
-                                  // fold state (open / closed, upstream ui-workspace parity);
-                                  // the ungrouped bucket keeps the plain chevron.
-                                  gitRow
-                                    ? cc.foldToggleGit
-                                    : (workspace.ungrouped !== true && cc.foldToggleFolder),
-                                )}
-                                aria-label={folded ? t('workspace.expand') : t('workspace.collapse')}
-                                tabIndex={-1}
-                                onClick={toggleFold}
-                              >
-                                <IconChevronRightOutlineRegular size={14} className={cc.foldChevron} />
-                                {gitRow && (
-                                  <IconBranchOutlineRegular size={14} className={cc.foldBranch} />
-                                )}
-                                {/* Upstream ui-workspace ProjectRowItem STATE-MECHANISM parity:
+                                  <button
+                                    type="button"
+                                    className={clsx(
+                                      cc.foldToggle,
+                                      folded && cc.foldToggleFolded,
+                                      // A worktree/checkout row shows the git-branch glyph
+                                      // at rest and the collapse chevron on hover; a normal
+                                      // workspace shows a FOLDER glyph whose artwork carries the
+                                      // fold state (open / closed, upstream ui-workspace parity);
+                                      // the ungrouped bucket keeps the plain chevron.
+                                      gitRow ? cc.foldToggleGit : workspace.ungrouped !== true && cc.foldToggleFolder,
+                                    )}
+                                    aria-label={folded ? t('workspace.expand') : t('workspace.collapse')}
+                                    tabIndex={-1}
+                                    onClick={toggleFold}
+                                  >
+                                    <IconChevronRightOutlineRegular size={14} className={cc.foldChevron} />
+                                    {gitRow && <IconBranchOutlineRegular size={14} className={cc.foldBranch} />}
+                                    {/* Upstream ui-workspace ProjectRowItem STATE-MECHANISM parity:
                                     the resting folder glyph itself carries the group's state —
                                     OPEN while the group is expanded, CLOSED while folded. The
                                     open artwork stays the primitives' 1px-stroke
                                     IconFolderOpenOutlineRegular (upstream's pair is fill open /
                                     stroke close); the hover chevron swap above stays exactly as
                                     it was. */}
-                                {!gitRow && workspace.ungrouped !== true && (
-                                  folded
-                                    ? <IconFolderCloseRegular size={14} className={cc.foldFolder} />
-                                    : <IconFolderOpenOutlineRegular size={14} className={cc.foldFolder} />
-                                )}
-                              </button>
-                              {renamingThisWorkspace ? (
-                                // In-place rename: the form replaces the header's trailing
-                                // content INSIDE the row — fold toggle + gutter stay, so the
-                                // row keeps its identity and no input row is appended.
-                                <ServerSectionRenameForm placeholder={workspace.title} />
-                              ) : (
-                                <>
-                                  <span
-                                    className={clsx(cc.workspaceTitle, gitRow && cc.workspaceTitleGit)}
-                                    // 分支/路径 tooltip（design 06 §1.2）：checkout 行没有创建时间，
-                                    // 因此没有悬停卡，tooltip 是它唯一的路径可见面。
-                                    title={checkoutFacts === undefined
-                                      ? undefined
-                                      : [checkoutFacts.branch, checkoutFacts.path ?? ''].filter(part => part !== '').join(' · ')}
+                                    {!gitRow &&
+                                      workspace.ungrouped !== true &&
+                                      (folded ? (
+                                        <IconFolderCloseRegular size={14} className={cc.foldFolder} />
+                                      ) : (
+                                        <IconFolderOpenOutlineRegular size={14} className={cc.foldFolder} />
+                                      ))}
+                                  </button>
+                                  {renamingThisWorkspace ? (
+                                    // In-place rename: the form replaces the header's trailing
+                                    // content INSIDE the row — fold toggle + gutter stay, so the
+                                    // row keeps its identity and no input row is appended.
+                                    <ServerSectionRenameForm placeholder={workspace.title} />
+                                  ) : (
+                                    <>
+                                      <span
+                                        className={clsx(cc.workspaceTitle, gitRow && cc.workspaceTitleGit)}
+                                        // 分支/路径 tooltip（design 06 §1.2）：checkout 行没有创建时间，
+                                        // 因此没有悬停卡，tooltip 是它唯一的路径可见面。
+                                        title={
+                                          checkoutFacts === undefined
+                                            ? undefined
+                                            : [checkoutFacts.branch, checkoutFacts.path ?? '']
+                                                .filter(part => part !== '')
+                                                .join(' · ')
+                                        }
+                                      >
+                                        {workspace.ungrouped ? t('list.ungrouped') : workspace.title}
+                                      </span>
+                                      {gitFlag?.orphaned === true && (
+                                        // The workspace's path no longer exists (externally
+                                        // deleted worktree left a ghost). The badge is the
+                                        // resident status marker AND one of the two cleanup
+                                        // entries; both call the same opener.
+                                        <button
+                                          type="button"
+                                          className={cc.orphanBadge}
+                                          title={t('confirm.deleteOrphan', { title: workspace.title })}
+                                          onClick={() => {
+                                            onDeleteWorkspace(server, workspace.id, workspace.title)
+                                          }}
+                                        >
+                                          {t('list.orphaned')}
+                                        </button>
+                                      )}
+                                      {gitFlag?.orphaned === true &&
+                                        isWorktree &&
+                                        !workspace.ungrouped &&
+                                        !workspace.synthetic && (
+                                          // The conventional half of the same cleanup, and the
+                                          // one that matters here: a worktree row has no kebab
+                                          // (design 08 §3.2), and the Git occupant renders
+                                          // NOTHING once the worktree record is gone (no snapshot
+                                          // row -> no Git-side delete control), so without this
+                                          // button the "Missing" capsule was the row's only exit.
+                                          //
+                                          // Resident ON PURPOSE - never inside the hover cluster:
+                                          // a broken row must not hide its only delete behind
+                                          // hover (design 06 §7). Same opener as the badge, so the
+                                          // orphan confirm copy and the single-Modal gate apply.
+                                          //
+                                          // Flag history can be absent (cold start AFTER the record was
+                                          // pruned): isWorktree then falls back to false, this button
+                                          // does not render, and the row keeps its kebab instead - the
+                                          // entry survives, only the row's shape differs (design 06 §11).
+                                          <button
+                                            type="button"
+                                            className={clsx(cc.actionIcon, cc.actionIconDanger, cc.orphanCleanup)}
+                                            title={t('confirm.deleteOrphan', { title: workspace.title })}
+                                            aria-label={t('action.orphanedCleanup.aria', { name: workspace.title })}
+                                            onClick={() => {
+                                              onDeleteWorkspace(server, workspace.id, workspace.title)
+                                            }}
+                                          >
+                                            <IconTrashOutlineRegular size={14} />
+                                          </button>
+                                        )}
+                                      {checkout &&
+                                        checkoutFacts?.path !== undefined &&
+                                        // 派生 checkout 行：workspaceId 仍是**源 main workspace** id（动作落在它上面），
+                                        // checkout 只带 display 身份。带 path 的派生行在表头挂载 Git 动作簇。
+                                        renderWorkspaceGit(
+                                          'sidebar.workspace.git',
+                                          { wide },
+                                          {
+                                            hookContext: {
+                                              sourceId: server.id,
+                                              workspaceId: workspace.familyMainId ?? workspace.id,
+                                              ...(workspace.repoKey === undefined
+                                                ? {}
+                                                : { repoKey: workspace.repoKey }),
+                                              checkout: {
+                                                path: checkoutFacts.path,
+                                                branch: checkoutFacts.branch,
+                                                title: checkoutFacts.title,
+                                              },
+                                            },
+                                          },
+                                        )}
+                                      {!checkout &&
+                                        workspace.ungrouped !== true &&
+                                        workspace.synthetic !== true &&
+                                        // The per-workspace Git occupant sits INSIDE the header row
+                                        // as the `.rowActions` cluster's SIBLING right before it (the
+                                        // worktree/branch surface is the row itself): the mount renders
+                                        // the create/delete action, and a workspace with no git facts
+                                        // renders nothing at all. The mount carries `data-git-occupant`
+                                        // so the sidebar keeps it OUT of the layout at rest — an in-flow
+                                        // zero-width item still consumes 4px of title space (design 08 §3.2).
+                                        renderWorkspaceGit(
+                                          'sidebar.workspace.git',
+                                          { wide },
+                                          {
+                                            hookContext: { sourceId: server.id, workspaceId: workspace.id },
+                                          },
+                                        )}
+                                      {checkout && (
+                                        // 该行没有 kebab（动作全在 Git 座席）：这个空簇复用同一条键盘揭示路径
+                                        // ——行头 Tab 进入 → `.rowActionsVisible` → `:has(...)` 揭示座席
+                                        // （座席 rest 态 display:none，否则键盘永远进不去；design 08 §3.2）。
+                                        <span
+                                          className={clsx(
+                                            cc.rowActions,
+                                            (menuOpen || keyboardFocusKey === workspaceKey) && cc.rowActionsVisible,
+                                          )}
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                      {!checkout && !workspace.ungrouped && !workspace.synthetic && (
+                                        <span
+                                          className={clsx(
+                                            cc.rowActions,
+                                            (menuOpen || keyboardFocusKey === workspaceKey) && cc.rowActionsVisible,
+                                          )}
+                                          onClickCapture={clearPendingClick}
+                                          onClick={event => {
+                                            event.stopPropagation()
+                                          }}
+                                        >
+                                          {workspaceMenu !== undefined && (
+                                            <SidebarRowMenuButton
+                                              target={workspaceMenu}
+                                              label={t('action.menu.workspace', { name: workspace.title })}
+                                              opener={menuOpener}
+                                              expanded={menuOpen}
+                                            />
+                                          )}
+                                          <ServerSectionNewSessionButton
+                                            sourceId={server.id}
+                                            workspace={workspace}
+                                            shortcut={newSessionShortcut}
+                                          />
+                                        </span>
+                                      )}
+                                    </>
+                                  )}
+                                </WorkspaceDragRow>
+                              )
+                              return (
+                                <Fragment key={workspace.id}>
+                                  <div
+                                    key={workspace.id}
+                                    className={clsx(
+                                      cc.workspaceGroup,
+                                      workspace.ungrouped && cc.ungroupedGroup,
+                                      treeDepth > 0 && cc.workspaceTreeNested,
+                                      marker === 'before' && cc.dropBefore,
+                                      marker === 'after' && cc.dropAfter,
+                                    )}
+                                    // 缩进深度走 CSS 变量（同一规则服务任意层数），并留机器可读锚点。
+                                    style={
+                                      treeDepth > 0
+                                        ? ({ '--chamber-tree-depth': String(treeDepth) } as CSSProperties)
+                                        : undefined
+                                    }
+                                    data-chamber-tree-depth={treeDepth > 0 ? treeDepth : undefined}
+                                    role="group"
+                                    onDragOver={
+                                      flatAccount || workspace.ungrouped === true || workspace.synthetic === true
+                                        ? undefined
+                                        : checkoutDragLive && checkoutDrag !== null
+                                          ? event => {
+                                              const over = checkoutDropHere(workspace)
+                                                ? { id: workspace.id, half: rowHalf(event) }
+                                                : undefined
+                                              hoverSidebarDrag(event, checkoutDrag.dragId, over)
+                                            }
+                                          : workspaceDrag === null || workspaceDrag.sourceId !== server.id
+                                            ? undefined
+                                            : event => {
+                                                const half = rowHalf(event)
+                                                const over = workspaceDropBlocked(workspace.id, half)
+                                                  ? undefined
+                                                  : { id: workspace.id, half }
+                                                hoverSidebarDrag(event, workspaceDrag.dragId, over)
+                                              }
+                                    }
+                                    onDrop={
+                                      flatAccount || workspace.ungrouped === true || workspace.synthetic === true
+                                        ? undefined
+                                        : checkoutDragLive && checkoutDrag !== null
+                                          ? event => {
+                                              const over = checkoutDropHere(workspace)
+                                                ? { id: workspace.id, half: rowHalf(event) }
+                                                : null
+                                              dropSidebarDrag(event, checkoutDrag.dragId, over)
+                                            }
+                                          : workspaceDrag === null || workspaceDrag.sourceId !== server.id
+                                            ? undefined
+                                            : event => {
+                                                const half = rowHalf(event)
+                                                const over = workspaceDropBlocked(workspace.id, half)
+                                                  ? null
+                                                  : { id: workspace.id, half }
+                                                dropSidebarDrag(event, workspaceDrag.dragId, over)
+                                              }
+                                    }
                                   >
-                                    {workspace.ungrouped ? t('list.ungrouped') : workspace.title}
-                                  </span>
-                                  {gitFlag?.orphaned === true && (
-                                    // The workspace's path no longer exists (externally
-                                    // deleted worktree left a ghost). The badge is the
-                                    // resident status marker AND one of the two cleanup
-                                    // entries; both call the same opener.
-                                    <button
-                                      type="button"
-                                      className={cc.orphanBadge}
-                                      title={t('confirm.deleteOrphan', { title: workspace.title })}
-                                      onClick={() => {
-
-                                        onDeleteWorkspace(server, workspace.id, workspace.title)
-                                      }}
-                                    >
-                                      {t('list.orphaned')}
-                                    </button>
-                                  )}
-                                  {gitFlag?.orphaned === true && isWorktree
-                                    && !workspace.ungrouped && !workspace.synthetic && (
-                                    // The conventional half of the same cleanup, and the
-                                    // one that matters here: a worktree row has no kebab
-                                    // (design 08 §3.2), and the Git occupant renders
-                                    // NOTHING once the worktree record is gone (no snapshot
-                                    // row -> no Git-side delete control), so without this
-                                    // button the "Missing" capsule was the row's only exit.
-                                    //
-                                    // Resident ON PURPOSE - never inside the hover cluster:
-                                    // a broken row must not hide its only delete behind
-                                    // hover (design 06 §7). Same opener as the badge, so the
-                                    // orphan confirm copy and the single-Modal gate apply.
-                                    //
-                                    // Flag history can be absent (cold start AFTER the record was
-                                    // pruned): isWorktree then falls back to false, this button
-                                    // does not render, and the row keeps its kebab instead - the
-                                    // entry survives, only the row's shape differs (design 06 §11).
-                                    <button
-                                      type="button"
-                                      className={clsx(cc.actionIcon, cc.actionIconDanger, cc.orphanCleanup)}
-                                      title={t('confirm.deleteOrphan', { title: workspace.title })}
-                                      aria-label={t('action.orphanedCleanup.aria', { name: workspace.title })}
-                                      onClick={() => {
-
-                                        onDeleteWorkspace(server, workspace.id, workspace.title)
-                                      }}
-                                    >
-                                      <IconTrashOutlineRegular size={14} />
-                                    </button>
-                                  )}
-                                  {checkout && checkoutFacts?.path !== undefined && (
-                                    // 派生 checkout 行：workspaceId 仍是**源 main workspace** id（动作落在它上面），
-                                    // checkout 只带 display 身份。带 path 的派生行在表头挂载 Git 动作簇。
-                                    renderWorkspaceGit('sidebar.workspace.git', { wide }, {
-                                      hookContext: {
-                                        sourceId: server.id,
-                                        workspaceId: workspace.familyMainId ?? workspace.id,
-                                        ...(workspace.repoKey === undefined ? {} : { repoKey: workspace.repoKey }),
-                                        checkout: {
-                                          path: checkoutFacts.path,
-                                          branch: checkoutFacts.branch,
-                                          title: checkoutFacts.title,
-                                        },
-                                      },
-                                    })
-                                  )}
-                                  {!checkout && workspace.ungrouped !== true && workspace.synthetic !== true && (
-                                    // The per-workspace Git occupant sits INSIDE the header row
-                                    // as the `.rowActions` cluster's SIBLING right before it (the
-                                    // worktree/branch surface is the row itself): the mount renders
-                                    // the create/delete action, and a workspace with no git facts
-                                    // renders nothing at all. The mount carries `data-git-occupant`
-                                    // so the sidebar keeps it OUT of the layout at rest — an in-flow
-                                    // zero-width item still consumes 4px of title space (design 08 §3.2).
-                                    renderWorkspaceGit('sidebar.workspace.git', { wide }, {
-                                      hookContext: { sourceId: server.id, workspaceId: workspace.id },
-                                    })
-                                  )}
-                                  {checkout && (
-                                    // 该行没有 kebab（动作全在 Git 座席）：这个空簇复用同一条键盘揭示路径
-                                    // ——行头 Tab 进入 → `.rowActionsVisible` → `:has(...)` 揭示座席
-                                    // （座席 rest 态 display:none，否则键盘永远进不去；design 08 §3.2）。
-                                    <span
-                                      className={clsx(
-                                        cc.rowActions,
-                                        (menuOpen || keyboardFocusKey === workspaceKey)
-                                          && cc.rowActionsVisible,
-                                      )}
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                  {!checkout && !workspace.ungrouped && !workspace.synthetic && (
-                                    <span
-                                      className={clsx(
-                                        cc.rowActions,
-                                        (menuOpen || keyboardFocusKey === workspaceKey)
-                                          && cc.rowActionsVisible,
-                                      )}
-                                      onClickCapture={clearPendingClick}
-                                      onClick={event => { event.stopPropagation() }}
-                                    >
-                                      {workspaceMenu !== undefined && <SidebarRowMenuButton target={workspaceMenu}
-                                        label={t('action.menu.workspace', { name: workspace.title })}
-                                        opener={menuOpener} expanded={menuOpen} />}
-                                      <ServerSectionNewSessionButton sourceId={server.id} workspace={workspace} shortcut={newSessionShortcut} />
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                            </WorkspaceDragRow>
-                            )
-                            return (
-                            <Fragment key={workspace.id}>
-                            <div
-                              key={workspace.id}
-                              className={clsx(
-                                cc.workspaceGroup,
-                                workspace.ungrouped && cc.ungroupedGroup,
-                                treeDepth > 0 && cc.workspaceTreeNested,
-                                marker === 'before' && cc.dropBefore,
-                                marker === 'after' && cc.dropAfter,
-                              )}
-                              // 缩进深度走 CSS 变量（同一规则服务任意层数），并留机器可读锚点。
-                              style={treeDepth > 0 ? ({ '--chamber-tree-depth': String(treeDepth) } as CSSProperties) : undefined}
-                              data-chamber-tree-depth={treeDepth > 0 ? treeDepth : undefined}
-                              role="group"
-                              onDragOver={flatAccount || workspace.ungrouped === true || workspace.synthetic === true
-                                ? undefined
-                                : checkoutDragLive && checkoutDrag !== null ? event => {
-                                  const over = checkoutDropHere(workspace) ? { id: workspace.id, half: rowHalf(event) } : undefined
-                                  hoverSidebarDrag(event, checkoutDrag.dragId, over)
-                                } : workspaceDrag === null || workspaceDrag.sourceId !== server.id ? undefined : event => {
-                                  const half = rowHalf(event)
-                                  const over = workspaceDropBlocked(workspace.id, half) ? undefined : { id: workspace.id, half }
-                                  hoverSidebarDrag(event, workspaceDrag.dragId, over)
-                                }}
-                              onDrop={flatAccount || workspace.ungrouped === true || workspace.synthetic === true
-                                ? undefined
-                                : checkoutDragLive && checkoutDrag !== null ? event => {
-                                  const over = checkoutDropHere(workspace) ? { id: workspace.id, half: rowHalf(event) } : null
-                                  dropSidebarDrag(event, checkoutDrag.dragId, over)
-                                } : workspaceDrag === null || workspaceDrag.sourceId !== server.id ? undefined : event => {
-                                  const half = rowHalf(event)
-                                  const over = workspaceDropBlocked(workspace.id, half) ? null : { id: workspace.id, half }
-                                  dropSidebarDrag(event, workspaceDrag.dragId, over)
-                                }}
-                            >
-                              {flatAccount ? null : !hasCreationFact(workspace.createdAt) ? (
-                                // Upstream's own gate (`row.createdAt === void 0`): no
-                                // creation fact, no card. The sparse wire contract keeps
-                                // today's writers at undefined, but a second writer must
-                                // not turn an unparseable value into NaN: createdLabel
-                                // formats any number verbatim, so the gate admits only a
-                                // FINITE creation instant.
-                                workspaceHeader
-                              ) : (
-                                <RowHoverCard
-                                  anchor={workspaceHeader}
-                                  // Upstream WorkspaceHoverContent: title, display path,
-                                  // absolute creation time; the whole card copies the cwd.
-                                  content={(
-                                    <div className={cc.hoverContent}>
-                                      <div className={cc.hoverTitle}>{workspace.title}</div>
-                                      <div className={cc.hoverPath}>{workspace.path}</div>
-                                      <div className={cc.hoverTime}>{createdLabel(workspace.createdAt, t)}</div>
-                                    </div>
-                                  )}
-                                  openDelayMs={ROW_CARD_OPEN_DELAY_MS}
-                                  disabled={menuOpen || renamingThisWorkspace
-                                    || workspaceDrag !== null || sessionDrag !== null || serverDrag !== null}
-                                  copyText={workspace.path}
-                                  copyLabel={t('action.copy')}
-                                  copiedLabel={t('hover.copied')}
-                                />
-                              )}
-                            {/* Workspace-scoped failures are hoisted OUT of the
+                                    {flatAccount ? null : !hasCreationFact(workspace.createdAt) ? (
+                                      // Upstream's own gate (`row.createdAt === void 0`): no
+                                      // creation fact, no card. The sparse wire contract keeps
+                                      // today's writers at undefined, but a second writer must
+                                      // not turn an unparseable value into NaN: createdLabel
+                                      // formats any number verbatim, so the gate admits only a
+                                      // FINITE creation instant.
+                                      workspaceHeader
+                                    ) : (
+                                      <RowHoverCard
+                                        anchor={workspaceHeader}
+                                        // Upstream WorkspaceHoverContent: title, display path,
+                                        // absolute creation time; the whole card copies the cwd.
+                                        content={
+                                          <div className={cc.hoverContent}>
+                                            <div className={cc.hoverTitle}>{workspace.title}</div>
+                                            <div className={cc.hoverPath}>{workspace.path}</div>
+                                            <div className={cc.hoverTime}>{createdLabel(workspace.createdAt, t)}</div>
+                                          </div>
+                                        }
+                                        openDelayMs={ROW_CARD_OPEN_DELAY_MS}
+                                        disabled={
+                                          menuOpen ||
+                                          renamingThisWorkspace ||
+                                          workspaceDrag !== null ||
+                                          sessionDrag !== null ||
+                                          serverDrag !== null
+                                        }
+                                        copyText={workspace.path}
+                                        copyLabel={t('action.copy')}
+                                        copiedLabel={t('hover.copied')}
+                                      />
+                                    )}
+                                    {/* Workspace-scoped failures are hoisted OUT of the
                                 fold gate: new-session/rename/delete/drag
                                 failures must surface even while the group is
                                 folded, since all of those are reachable from a
                                 folded header. */}
-                            {workspaceError !== undefined && (
-                              <div className={cc.rowError} role="alert"
-                                data-row-key={`error:workspace:${workspace.id}`}>{workspaceError}</div>
-                            )}
-                            {workspaceDragError !== undefined && (
-                              <div className={cc.rowError} role="alert"
-                                data-row-key={`error:workspace-drag:${workspace.id}`}>{workspaceDragError}</div>
-                            )}
-                            {/* The hoisted open failures (see the key block above);
+                                    {workspaceError !== undefined && (
+                                      <div
+                                        className={cc.rowError}
+                                        role="alert"
+                                        data-row-key={`error:workspace:${workspace.id}`}
+                                      >
+                                        {workspaceError}
+                                      </div>
+                                    )}
+                                    {workspaceDragError !== undefined && (
+                                      <div
+                                        className={cc.rowError}
+                                        role="alert"
+                                        data-row-key={`error:workspace-drag:${workspace.id}`}
+                                      >
+                                        {workspaceDragError}
+                                      </div>
+                                    )}
+                                    {/* The hoisted open failures (see the key block above);
                                 visible rows render the error inline below. */}
-                            {hoistedOpenErrors.map(session => (
-                              <div key={session.id} className={clsx(cc.rowError, cc.sessionNested)} role="alert"
-                                data-row-key={`error:open:${session.id}`}>
-                                {rowErrors[openErrorKey(server.id, session.id)]}
-                              </div>
-                            ))}
-                            {!folded && (
-                            <>
-                              <ServerSectionSessionRows
-                                server={server}
-                                workspace={workspace}
-                                sessions={visibleSessions}
-                                currentId={currentId}
-                                revealSessionId={revealSessionId}
-                                revealFocus={revealFocus}
-                                sessionMarker={sessionMarker}
-                                activeSessionDrag={activeSessionDrag}
-                                errors={sessionErrors}
-                                flat={flatAccount}
-                                // 拖动提交的 account（源 workspace id）与放置身份（本行 id）：
-                                // 一个账号可渲染成两行，锚点空间与 no-op 门都按行判定。
-                                dragAccountKey={checkout ? (workspace.familyMainId ?? workspace.id) : workspace.id}
-                                dragPlacementId={workspace.id}
-
-                              />
-                              {showDisclosure && (
-                                <button
-                                  type="button"
-                                  className={cc.sessionRowsMore}
-                                  data-row-key={`more:${workspace.id}`}
-                                  aria-expanded={allRowsVisible}
-                                  onClick={() => {
-                                    if (allRowsVisible) delete sessionAttentionFloorRef.current[accountStateKey]
-                                    setSessionDisclosure(prev => ({
-                                      expanded: { ...prev.expanded, [accountStateKey]: !allRowsVisible }, revision: prev.revision + 1,
-                                    }))
-                                  }}
-                                >
-                                  {allRowsVisible
-                                    ? t('sessions.collapse')
-                                    : t('sessions.expand', { n: hiddenVisibleCount })}
-                                </button>
-                              )}
-                            </>
-                            )}
-                          </div>
-                          </Fragment>
-                          )
-                          })
-                          return groups
-                        })()}
-                        {(flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0) && (
-                          // 空态键在**渲染行数**上（上游同规则）：flat 模式下工作区可能都在、
-                          // 但没有任何可见行（全部被折叠/筛选隐藏），此时同样要给空态。
-                          // 空态只有一个键位（AnimatedRows 的种子键只有一份）：only 空态
-                          // 在这唯一的 empty 元素内分支，绝不渲染第二个键。
-                          <div className={cc.empty} data-row-key="empty">
-                            {archivedFilter === 'only'
-                              ? (
+                                    {hoistedOpenErrors.map(session => (
+                                      <div
+                                        key={session.id}
+                                        className={clsx(cc.rowError, cc.sessionNested)}
+                                        role="alert"
+                                        data-row-key={`error:open:${session.id}`}
+                                      >
+                                        {rowErrors[openErrorKey(server.id, session.id)]}
+                                      </div>
+                                    ))}
+                                    {!folded && (
+                                      <>
+                                        <ServerSectionSessionRows
+                                          server={server}
+                                          workspace={workspace}
+                                          sessions={visibleSessions}
+                                          currentId={currentId}
+                                          revealSessionId={revealSessionId}
+                                          revealFocus={revealFocus}
+                                          sessionMarker={sessionMarker}
+                                          activeSessionDrag={activeSessionDrag}
+                                          errors={sessionErrors}
+                                          flat={flatAccount}
+                                          // 拖动提交的 account（源 workspace id）与放置身份（本行 id）：
+                                          // 一个账号可渲染成两行，锚点空间与 no-op 门都按行判定。
+                                          dragAccountKey={
+                                            checkout ? (workspace.familyMainId ?? workspace.id) : workspace.id
+                                          }
+                                          dragPlacementId={workspace.id}
+                                        />
+                                        {showDisclosure && (
+                                          <button
+                                            type="button"
+                                            className={cc.sessionRowsMore}
+                                            data-row-key={`more:${workspace.id}`}
+                                            aria-expanded={allRowsVisible}
+                                            onClick={() => {
+                                              if (allRowsVisible)
+                                                delete sessionAttentionFloorRef.current[accountStateKey]
+                                              setSessionDisclosure(prev => ({
+                                                expanded: { ...prev.expanded, [accountStateKey]: !allRowsVisible },
+                                                revision: prev.revision + 1,
+                                              }))
+                                            }}
+                                          >
+                                            {allRowsVisible
+                                              ? t('sessions.collapse')
+                                              : t('sessions.expand', { n: hiddenVisibleCount })}
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                </Fragment>
+                              )
+                            })
+                            return groups
+                          })()}
+                          {(flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0) && (
+                            // 空态键在**渲染行数**上（上游同规则）：flat 模式下工作区可能都在、
+                            // 但没有任何可见行（全部被折叠/筛选隐藏），此时同样要给空态。
+                            // 空态只有一个键位（AnimatedRows 的种子键只有一份）：only 空态
+                            // 在这唯一的 empty 元素内分支，绝不渲染第二个键。
+                            <div className={cc.empty} data-row-key="empty">
+                              {archivedFilter === 'only' ? (
                                 <>
                                   <span>{t('empty.noneArchived')}</span>
                                   <button
                                     type="button"
                                     className={cc.archiveNoticeAction}
-                                    onClick={() => { setArchivedFilter(server, 'default') }}
+                                    onClick={() => {
+                                      setArchivedFilter(server, 'default')
+                                    }}
                                   >
                                     {t('empty.viewOthers')}
                                   </button>
                                 </>
-                              )
-                              : t('list.noWorkspaces')}
-                          </div>
-                        )}
-                      </>
-                    </AnimatedRowsMotion>
-                  )}
+                              ) : (
+                                t('list.noWorkspaces')
+                              )}
+                            </div>
+                          )}
+                        </>
+                      </AnimatedRowsMotion>
+                    )}
                   </>
-                  )
-                })() : (
-                  // Disconnected source: header + status icon only (phase on hover/aria);
-                  // the settings page carries the detailed logSummary.
-                  null
-                )}
-                </>
-                )}
-              </section>
-              )
-
+                )
+              })()
+            : // Disconnected source: header + status icon only (phase on hover/aria);
+              // the settings page carries the detailed logSummary.
+              null}
+        </>
+      )}
+    </section>
+  )
 })

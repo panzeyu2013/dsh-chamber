@@ -20,9 +20,7 @@ import { chamberBridge } from './aggregate-store.ts'
 import type { PluginGraphDiagnostic, PluginGraphDiagnosticState } from './aggregate-store.ts'
 import { postUnary, type UnaryPostOutcome } from './wire-common.ts'
 import { HttpBudgetUnscheduledError, httpBudgetLaneFor, httpBudgetLeaseFor, runWithHttpBudget } from './http-budget.ts'
-import {
-  classifyPluginGraphOutcome, wrapGraphTransportFailure,
-} from './plugin-graph-classify.ts'
+import { classifyPluginGraphOutcome, wrapGraphTransportFailure } from './plugin-graph-classify.ts'
 
 /** Channel facts a recheck may heal; boot facts never. */
 const CHANNEL_CLASS_STATES: ReadonlySet<PluginGraphDiagnosticState> = new Set(['not-injected', 'graph-unreachable'])
@@ -73,11 +71,14 @@ export async function recheckPluginGraphDiagnostic(
   // only a STATE change writes (a message-only drift would ping-pong).
   const report = (state: PluginGraphDiagnostic['state'], message?: string): PluginGraphRecheckOutcome => {
     const recorded = chamberBridge.getPluginDiagnostics()[sourceId]
-    if (recorded === undefined
-      || recorded.state !== current.state
-      || recorded.message !== current.message
-      || recorded.updatedAt !== current.updatedAt
-      || recorded.pluginId !== current.pluginId) return 'unchanged'
+    if (
+      recorded === undefined ||
+      recorded.state !== current.state ||
+      recorded.message !== current.message ||
+      recorded.updatedAt !== current.updatedAt ||
+      recorded.pluginId !== current.pluginId
+    )
+      return 'unchanged'
     if (state === recorded.state) return 'unchanged'
     chamberBridge.reportPluginDiagnostic(sourceId, {
       state,
@@ -85,8 +86,10 @@ export async function recheckPluginGraphDiagnostic(
       updatedAt: now(),
       ...(recorded.pluginId === undefined ? {} : { pluginId: recorded.pluginId }),
     })
-    return state === 'ok' ? 'reported-ok'
-      : state === 'not-injected' ? 'reported-not-injected'
+    return state === 'ok'
+      ? 'reported-ok'
+      : state === 'not-injected'
+        ? 'reported-not-injected'
         : 'reported-graph-unreachable'
   }
 
@@ -96,17 +99,26 @@ export async function recheckPluginGraphDiagnostic(
   let outcome: UnaryPostOutcome
   try {
     const { basePath } = getInstanceClient(sourceId)
-    outcome = await runWithHttpBudget({
-      sourceId,
-      kind: 'unary',
-      lane: httpBudgetLaneFor(sourceId, 'background'),
-      leaseMs: httpBudgetLeaseFor(30_000),
-      queueDeadlineAt: Date.now() + 10_000,
-      label: 'graph-return:clientGraph/graph',
-    }, () => postUnary(basePath, 'clientGraph/graph', {}, {
-      fetchImpl: deps.fetchImpl,
-      origin: deps.origin,
-    }))
+    outcome = await runWithHttpBudget(
+      {
+        sourceId,
+        kind: 'unary',
+        lane: httpBudgetLaneFor(sourceId, 'background'),
+        leaseMs: httpBudgetLeaseFor(30_000),
+        queueDeadlineAt: Date.now() + 10_000,
+        label: 'graph-return:clientGraph/graph',
+      },
+      () =>
+        postUnary(
+          basePath,
+          'clientGraph/graph',
+          {},
+          {
+            fetchImpl: deps.fetchImpl,
+            origin: deps.origin,
+          },
+        ),
+    )
   } catch (error) {
     // A budget refusal is page-local (the request was never dispatched): treat
     // it like the 503 "cannot judge" path and write no source state.

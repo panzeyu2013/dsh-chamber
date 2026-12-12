@@ -94,17 +94,17 @@ export const PAGE_CHANNEL_KEEPALIVE_EVENT = 'keepalive'
  */
 export type PageChannelSubscribe =
   | {
-    readonly type: 'subscribe'
-    readonly id: string
-    readonly family: 'health'
-  }
+      readonly type: 'subscribe'
+      readonly id: string
+      readonly family: 'health'
+    }
   | {
-    readonly type: 'subscribe'
-    readonly id: string
-    readonly family: Exclude<PageChannelFamily, 'health'>
-    readonly instanceId: string
-    readonly sourceFingerprint?: string
-  }
+      readonly type: 'subscribe'
+      readonly id: string
+      readonly family: Exclude<PageChannelFamily, 'health'>
+      readonly instanceId: string
+      readonly sourceFingerprint?: string
+    }
 
 /** Client -> host: close one logical subscription. */
 export interface PageChannelUnsubscribe {

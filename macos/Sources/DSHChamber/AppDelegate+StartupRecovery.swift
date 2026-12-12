@@ -9,8 +9,9 @@ private struct RecoveryStop: @unchecked Sendable {
         if let supervisor { supervisor.stop() } else { bridge?.stop() }
         let state = supervisor?.state
         guard supervisor?.directoryLock.isHeld != true else { return false }
-        shellLog(AppDelegate.recoveryCleanupSummary(
-            supervisorState: state, lockRecordPath: supervisor?.directoryLock.recordPath ?? ""))
+        shellLog(
+            AppDelegate.recoveryCleanupSummary(
+                supervisorState: state, lockRecordPath: supervisor?.directoryLock.recordPath ?? ""))
         return AppDelegate.canRelaunchAfterCleanup(supervisorState: state)
     }
 }
@@ -40,10 +41,12 @@ extension AppDelegate {
 
     /// 所有致命入口的统一封装：claim → present。claim 失败只 loud 记录并返回 false。
     @discardableResult
-    static func enterRecoveryPresentation(message: String,
-                                          gate: RecoveryPresentationGate = .shared,
-                                          log: (String) -> Void = { shellLog($0) },
-                                          present: () -> Void) -> Bool {
+    static func enterRecoveryPresentation(
+        message: String,
+        gate: RecoveryPresentationGate = .shared,
+        log: (String) -> Void = { shellLog($0) },
+        present: () -> Void
+    ) -> Bool {
         guard gate.claim() else {
             log("[shell] 重复致命事件（恢复框已在呈现/已决策）：只记录，不二次进入 —— \(message)")
             return false
@@ -54,9 +57,11 @@ extension AppDelegate {
 
     /// spawn 失败的启动 fatal 之前必须先回收局部 supervisor（幂等 stop()：停受管
     /// 进程并释放 flock），再交给 fatal 分流——绝不带锁弹框。
-    static func recoverFailedStartup(supervisor: SidecarSupervisor,
-                                     stop: (SidecarSupervisor) -> Void = { $0.stop() },
-                                     presentFatal: () -> Void) {
+    static func recoverFailedStartup(
+        supervisor: SidecarSupervisor,
+        stop: (SidecarSupervisor) -> Void = { $0.stop() },
+        presentFatal: () -> Void
+    ) {
         stop(supervisor)
         shellLog("[shell] 启动失败：已先停 supervisor（进程回收、目录锁释放）再进入 fatal 分流")
         presentFatal()
@@ -68,8 +73,10 @@ extension AppDelegate {
     }
 
     /// 清理完成/不成立的 loud 文案：把「未取过锁」与「已 stopped（锁已释放）」显式分开。
-    static func recoveryCleanupSummary(supervisorState: SidecarSupervisor.State?,
-                                       lockRecordPath: String = "") -> String {
+    static func recoveryCleanupSummary(
+        supervisorState: SidecarSupervisor.State?,
+        lockRecordPath: String = ""
+    ) -> String {
         guard let supervisorState else {
             return "[shell] 清理完成：本进程未创建 supervisor（自定义 sidecar 形状，未取过目录锁）——直接重启"
         }
@@ -120,7 +127,8 @@ extension AppDelegate {
     @MainActor
     func authorizeRecoveryInspection() throws {
         guard !quitGate.isConfirmed, !quitGate.isConfirming, !quitGate.isDecisionInFlight,
-              !AppUpdater.shared.checkingInstallationTasks, !AppUpdater.shared.mayInstallOnQuit else {
+            !AppUpdater.shared.checkingInstallationTasks, !AppUpdater.shared.mayInstallOnQuit
+        else {
             throw LocalProfileRecovery.Failure("update-pending")
         }
     }
@@ -130,8 +138,9 @@ extension AppDelegate {
         try authorizeRecoveryInspection()
         guard hasRecoverySidecar else { return nil }
         guard let bridge else { throw UpdateTaskProtection.Refusal.unavailable }
-        do { return try await UpdateTaskProtection.inspect(using: bridge, includingReminders: true) }
-        catch { throw UpdateTaskProtection.Refusal(error: error) }
+        do { return try await UpdateTaskProtection.inspect(using: bridge, includingReminders: true) } catch {
+            throw UpdateTaskProtection.Refusal(error: error)
+        }
     }
 
     @MainActor
@@ -139,8 +148,9 @@ extension AppDelegate {
         try authorizeRecoveryInspection()
         if let inspection {
             guard let bridge else { throw UpdateTaskProtection.Refusal.unavailable }
-            do { try await UpdateTaskProtection.prepare(token: inspection.token, using: bridge) }
-            catch { throw UpdateTaskProtection.Refusal(error: error) }
+            do { try await UpdateTaskProtection.prepare(token: inspection.token, using: bridge) } catch {
+                throw UpdateTaskProtection.Refusal(error: error)
+            }
         } else if hasRecoverySidecar {
             throw UpdateTaskProtection.Refusal.changed
         }
@@ -163,8 +173,9 @@ extension AppDelegate {
         guard !quitGate.isConfirmed else { return }
         Self.enterRecoveryPresentation(message: incident.message) {
             let phase: RecoveryReportPhase = incident.phase == .startup ? .startup : .running
-            let report = saveRecoveryReport(incident.source, phase: phase, detail: incident.reportDetail,
-                                            evidence: incident.evidence)
+            let report = saveRecoveryReport(
+                incident.source, phase: phase, detail: incident.reportDetail,
+                evidence: incident.evidence)
             pendingFatalRecovery = (incident, report)
             presentPendingFatalRecovery()
         }
@@ -173,7 +184,8 @@ extension AppDelegate {
     @MainActor
     func presentPendingFatalRecovery() {
         guard !recoveryInProgress, !quitGate.isConfirmed, !quitGate.isConfirming,
-              !quitGate.isDecisionInFlight, let (incident, report) = pendingFatalRecovery else { return }
+            !quitGate.isDecisionInFlight, let (incident, report) = pendingFatalRecovery
+        else { return }
         pendingFatalRecovery = nil
         recoveryInProgress = true
         Task { @MainActor in
@@ -189,8 +201,9 @@ extension AppDelegate {
         var failure: String?
         while !quitGate.isConfirmed {
             let status = report.state
-            let actions = RecoveryDialog.actions(for: incident, canRestart: recoveryAppURL != nil,
-                                                 canDisablePlugins: localProfileRecovery != nil, report: status)
+            let actions = RecoveryDialog.actions(
+                for: incident, canRestart: recoveryAppURL != nil,
+                canDisablePlugins: localProfileRecovery != nil, report: status)
             let detail = RecoveryDialog.detail(for: incident, report: status, failure: failure)
             let alert = RecoveryDialog.makeAlert(title: title, detail: detail, actions: actions)
             let window = incident.phase == .runtime ? mainWindowController?.window : nil
@@ -205,7 +218,9 @@ extension AppDelegate {
                 case .restart, .safeModeRestart:
                     guard let url = recoveryAppURL else { throw LocalProfileRecovery.Failure("restart-failed") }
                     let inspection = try await inspectRecoveryTasks()
-                    if let inspection, !inspection.quitReasons.isEmpty, !confirmTaskInterruption(inspection) { continue }
+                    if let inspection, !inspection.quitReasons.isEmpty, !confirmTaskInterruption(inspection) {
+                        continue
+                    }
                     try await prepareRecoveryStop(inspection)
                     try await restartForRecovery(at: url, safeMode: action == .safeModeRestart)
                 case .disablePlugins:
@@ -233,7 +248,8 @@ extension AppDelegate {
         try authorizeRecoveryInspection()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
-        configuration.environment = Self.recoveryRelaunchEnvironment(base: ProcessInfo.processInfo.environment, safeMode: safeMode)
+        configuration.environment = Self.recoveryRelaunchEnvironment(
+            base: ProcessInfo.processInfo.environment, safeMode: safeMode)
         let replacement: NSRunningApplication
         do {
             replacement = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
@@ -276,8 +292,9 @@ extension AppDelegate {
             let failure = error as? LocalProfileRecovery.Failure ?? .init("write-failed")
             let backup = failure.backup ?? backup
             if shouldRestoreService {
-                do { try resumeAfterRecoveryFailure() }
-                catch { throw LocalProfileRecovery.Failure("resume-failed", backup: backup) }
+                do { try resumeAfterRecoveryFailure() } catch {
+                    throw LocalProfileRecovery.Failure("resume-failed", backup: backup)
+                }
             }
             throw LocalProfileRecovery.Failure(failure.reason, backup: backup)
         }
@@ -318,18 +335,27 @@ extension AppDelegate {
 
     @MainActor
     @discardableResult
-    func saveRecoveryReport(_ source: RecoveryReportSource, phase: RecoveryReportPhase,
-                            detail: String, hostAttemptSince: Date? = nil,
-                            evidence: [String] = []) -> RecoveryReportReceipt {
+    func saveRecoveryReport(
+        _ source: RecoveryReportSource, phase: RecoveryReportPhase,
+        detail: String, hostAttemptSince: Date? = nil,
+        evidence: [String] = []
+    ) -> RecoveryReportReceipt {
         let receipt = RecoveryReportReceipt()
-        guard let root = shellUserDataDir else { receipt.complete(nil); return receipt }
+        guard let root = shellUserDataDir else {
+            receipt.complete(nil)
+            return receipt
+        }
         let rendererErrors = mainWindowController?.rendererDiagnostics?.reportLines ?? []
         let now = Date()
         RecoveryReports.queue.async {
-            let file = RecoveryReports(userDataDir: root).write(source, phase: phase, detail: detail,
+            let file = RecoveryReports(userDataDir: root).write(
+                source, phase: phase, detail: detail,
                 hostAttemptSince: hostAttemptSince, evidence: evidence, rendererErrors: rendererErrors, now: now)
-            if let file { shellLog("[shell] 已保存诊断报告 \(file.lastPathComponent)") }
-            else { shellLog("[shell] 无法保存诊断报告（来源 \(source.rawValue)）") }
+            if let file {
+                shellLog("[shell] 已保存诊断报告 \(file.lastPathComponent)")
+            } else {
+                shellLog("[shell] 无法保存诊断报告（来源 \(source.rawValue)）")
+            }
             DispatchQueue.main.async { receipt.complete(file) }
         }
         return receipt
@@ -338,14 +364,16 @@ extension AppDelegate {
     @MainActor
     func recordLocalHostFailure(_ payload: AnyCodable?) {
         guard case .object(let fields)? = payload, case .string(let phase)? = fields["phase"],
-              let reportPhase = RecoveryReportPhase(rawValue: phase), reportPhase != .unknown,
-              case .string(let state)? = fields["state"], state == "error" || state == "restart-exhausted",
-              case .number(let since)? = fields["since"], since.isFinite, since > 0 else { return }
+            let reportPhase = RecoveryReportPhase(rawValue: phase), reportPhase != .unknown,
+            case .string(let state)? = fields["state"], state == "error" || state == "restart-exhausted",
+            case .number(let since)? = fields["since"], since.isFinite, since > 0
+        else { return }
         var evidence = RecoveryEvidence.hostLines(fields["diagnostic"])
         if let exit = RecoveryEvidence.exitLine(fields["exit"]) { evidence.insert(exit, at: 0) }
         if case .bool(true)? = fields["historyIncomplete"] { evidence.append("Plugin history: a journal write failed") }
-        saveRecoveryReport(.localHost, phase: reportPhase, detail: state,
-                           hostAttemptSince: Date(timeIntervalSince1970: since / 1000), evidence: evidence)
+        saveRecoveryReport(
+            .localHost, phase: reportPhase, detail: state,
+            hostAttemptSince: Date(timeIntervalSince1970: since / 1000), evidence: evidence)
     }
 
     @MainActor
@@ -354,7 +382,9 @@ extension AppDelegate {
         let phase = RecoveryReportPhase.allRecordedPhases.first { record.contains("phase=\($0.rawValue)") } ?? .unknown
         let signal = CrashDiagnostics.defaultSignals.map(CrashDiagnostics.signalName)
             .first { record.contains("kind=signal name=\($0) ") }
-        saveRecoveryReport(.nativeShell, phase: phase, detail: signal ?? (record.contains("kind=exception ") ? "native-exception" : "unavailable"))
+        saveRecoveryReport(
+            .nativeShell, phase: phase,
+            detail: signal ?? (record.contains("kind=exception ") ? "native-exception" : "unavailable"))
     }
 
     @MainActor
@@ -392,18 +422,19 @@ extension AppDelegate {
                 self.recoveryInProgress = false
                 self.presentPendingFatalRecovery()
             }
-            do { try await self.recoverPluginsAndRestart(restoreOnFailure: true) }
-            catch {
+            do { try await self.recoverPluginsAndRestart(restoreOnFailure: true) } catch {
                 if !self.quitGate.isConfirmed { self.presentRecoveryMessage(self.recoveryErrorText(error)) }
             }
         }
     }
 
     static func addRecoveryItems(to menu: NSMenu) {
-        menu.addItem(withTitle: NativeText.string(.recoveryDiagnosticReport),
-                     action: #selector(AppDelegate.showLatestRecoveryReport(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: NativeText.string(.recoveryDisablePlugins),
-                     action: #selector(AppDelegate.recoverLocalPlugins(_:)), keyEquivalent: "")
+        menu.addItem(
+            withTitle: NativeText.string(.recoveryDiagnosticReport),
+            action: #selector(AppDelegate.showLatestRecoveryReport(_:)), keyEquivalent: "")
+        menu.addItem(
+            withTitle: NativeText.string(.recoveryDisablePlugins),
+            action: #selector(AppDelegate.recoverLocalPlugins(_:)), keyEquivalent: "")
     }
 
     private func presentRecoveryMessage(_ message: String) {

@@ -168,7 +168,7 @@ export function reduceCarrier(state: CarrierState, event: CarrierEvent, env: Car
 function pruneCarrierLedger(state: CarrierState, at: number, env: CarrierEnv): CarrierState {
   if (!isUsableAt(at) || state.rebuildsAt.length === 0) return state
   const start = at - env.rebuildWindowMs
-  const next = state.rebuildsAt.filter((stamp) => stamp > start)
+  const next = state.rebuildsAt.filter(stamp => stamp > start)
   return next.length === state.rebuildsAt.length ? state : { ...state, rebuildsAt: next }
 }
 
@@ -200,14 +200,18 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
     case 'streamFrame':
       // Frames are the only in-band evidence the socket is alive, so they leave `silent`.
       return {
-        state: { ...state, framesOnSocket: state.framesOnSocket + 1, phase: state.phase === 'silent' ? 'open' : state.phase },
+        state: {
+          ...state,
+          framesOnSocket: state.framesOnSocket + 1,
+          phase: state.phase === 'silent' ? 'open' : state.phase,
+        },
         effects: [],
       }
 
     case 'streamClosed': {
       const id = event.streamId
       if (id === undefined) return { state, effects: [] }
-      const next = state.openStreams.filter((s) => s !== id)
+      const next = state.openStreams.filter(s => s !== id)
       if (next.length === state.openStreams.length) return { state, effects: [] }
       return { state: withStreams(state, next), effects: [] }
     }
@@ -223,9 +227,18 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
       return {
         state: {
           ...state,
-          streamRequestKeys: touchOpeningKey(state.streamRequestKeys, streamId, key, env.openingEpisodeKeysMax) as Readonly<Record<string, string>>,
-          openingPhases: touchOpeningKey(state.openingPhases, streamId, 'sent', env.openingEpisodeKeysMax) as Readonly<Record<string, OpeningPhase>>,
-          openingLatest: touchOpeningKey(state.openingLatest, key, streamId, env.openingEpisodeKeysMax) as Readonly<Record<string, string>>,
+          streamRequestKeys: touchOpeningKey(
+            state.streamRequestKeys,
+            streamId,
+            key,
+            env.openingEpisodeKeysMax,
+          ) as Readonly<Record<string, string>>,
+          openingPhases: touchOpeningKey(state.openingPhases, streamId, 'sent', env.openingEpisodeKeysMax) as Readonly<
+            Record<string, OpeningPhase>
+          >,
+          openingLatest: touchOpeningKey(state.openingLatest, key, streamId, env.openingEpisodeKeysMax) as Readonly<
+            Record<string, string>
+          >,
         },
         effects: [{ e: 'armOpeningDeadline', streamId, budgetMs: OPENING_TIMEOUT_MS, streak }],
       }
@@ -239,7 +252,9 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
       const streak = (state.openingStreaks[key] ?? 0) + 1
       const withStreak: CarrierState = {
         ...state,
-        openingStreaks: touchOpeningKey(state.openingStreaks, key, streak, env.openingEpisodeKeysMax) as Readonly<Record<string, number>>,
+        openingStreaks: touchOpeningKey(state.openingStreaks, key, streak, env.openingEpisodeKeysMax) as Readonly<
+          Record<string, number>
+        >,
       }
       // Every expiry re-enters the rebuild path: the single-tier deadline has no
       // exhausted state, so the episode gets its retry path (a rebuild once the streak
@@ -271,7 +286,12 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
         state: {
           ...state,
           openingStreaks,
-          openingPhases: touchOpeningKey(state.openingPhases, id, 'itemReceived', env.openingEpisodeKeysMax) as Readonly<Record<string, OpeningPhase>>,
+          openingPhases: touchOpeningKey(
+            state.openingPhases,
+            id,
+            'itemReceived',
+            env.openingEpisodeKeysMax,
+          ) as Readonly<Record<string, OpeningPhase>>,
         },
         effects: [],
       }
@@ -282,9 +302,7 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
       // INVARIANT (no exitless spinner): whatever the verdict, a rebuild request must
       // produce a path forward; denied requests reopen their logical stream.
       const reopen = (why: string): RecoveryEffect[] =>
-        event.streamId === undefined
-          ? []
-          : [{ e: 'reopenLogicalStream', streamId: event.streamId, reason: why }]
+        event.streamId === undefined ? [] : [{ e: 'reopenLogicalStream', streamId: event.streamId, reason: why }]
       // The silent-carrier VERDICT belongs here: with a caller-reported frame delta, a
       // socket that delivered nothing across a whole budget is a dead carrier, so the
       // stall is really `socketNoFrame` and the threshold must not gate it; a socket that
@@ -348,12 +366,14 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
       // bounded tables (V8 dictionary mode from ~64 keys: measured 13-61us at 64/256)
       // to answer "nothing changed". This conjunction is exactly the no-change test
       // below, evaluated before the copies.
-      if (state.streamRequestKeys[id] === undefined
-        && state.openingPhases[id] === undefined
-        && (key === undefined || state.openingLatest[key] !== id)
-        && (key === undefined || state.openingStreaks[key] === undefined)
-        && state.pendingRebuildBy !== id
-        && !state.openStreams.includes(id)) {
+      if (
+        state.streamRequestKeys[id] === undefined &&
+        state.openingPhases[id] === undefined &&
+        (key === undefined || state.openingLatest[key] !== id) &&
+        (key === undefined || state.openingStreaks[key] === undefined) &&
+        state.pendingRebuildBy !== id &&
+        !state.openStreams.includes(id)
+      ) {
         return { state, effects: [] }
       }
       const streamRequestKeys = { ...state.streamRequestKeys }
@@ -367,7 +387,7 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
       if (hadLatest && key !== undefined) delete openingLatest[key]
       let openingStreaks: Readonly<Record<string, number>> = state.openingStreaks
       if (event.timedOut !== true && key !== undefined && openingStreaks[key] !== undefined) {
-        const shared = Object.values(streamRequestKeys).some((other) => other === key)
+        const shared = Object.values(streamRequestKeys).some(other => other === key)
         // A CARRIER-ended episode keeps its streak: a replaced socket, a lost carrier or
         // a denied reopen may not reset what the retry lane already spent. A
         // consumer-ended episode releases the key unless a live sibling still owns it.
@@ -378,9 +398,15 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
         }
       }
       const owned = state.pendingRebuildBy === id
-      const nextStreams = state.openStreams.filter((s) => s !== id)
-      if (!owned && nextStreams.length === state.openStreams.length && !hadKey
-        && !hadPhase && !hadLatest && openingStreaks === state.openingStreaks) {
+      const nextStreams = state.openStreams.filter(s => s !== id)
+      if (
+        !owned &&
+        nextStreams.length === state.openStreams.length &&
+        !hadKey &&
+        !hadPhase &&
+        !hadLatest &&
+        openingStreaks === state.openingStreaks
+      ) {
         return { state, effects: [] }
       }
       return {
@@ -394,9 +420,7 @@ function reduceCarrierStep(state: CarrierState, event: CarrierEvent, env: Carrie
           pendingRebuild: owned ? null : state.pendingRebuild,
           pendingRebuildBy: owned ? null : state.pendingRebuildBy,
         },
-        effects: owned
-          ? [{ e: 'forensic', name: 'episode-claim-released', detail: id }]
-          : [],
+        effects: owned ? [{ e: 'forensic', name: 'episode-claim-released', detail: id }] : [],
       }
     }
 

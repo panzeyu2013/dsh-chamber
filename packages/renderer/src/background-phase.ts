@@ -16,10 +16,7 @@ interface PhaseDocument {
 }
 
 /** Observe changes to the combined phase from either visibility owner. */
-export function subscribeBackgroundPhase(
-  page: PhaseDocument,
-  listener: (runnable: boolean) => void,
-): () => void {
+export function subscribeBackgroundPhase(page: PhaseDocument, listener: (runnable: boolean) => void): () => void {
   let runnable = shouldRunBackgroundPhase(page.visibilityState)
   let stopped = false
   const onVisibility = (): void => {
@@ -72,7 +69,10 @@ export function startForegroundInterval(
     const handle = window.setInterval(() => {
       if (timer !== handle) return
       // Visibility can change before the queued visibilitychange event.
-      if (!shouldRunBackgroundPhase(document.visibilityState)) { edges?.onHidden?.(); return }
+      if (!shouldRunBackgroundPhase(document.visibilityState)) {
+        edges?.onHidden?.()
+        return
+      }
       tick()
     }, periodMs)
     timer = handle
@@ -82,7 +82,10 @@ export function startForegroundInterval(
     sync(visible)
     if (visible) edges?.onResume?.()
   })
-  const stop = (): void => { unsubscribe(); clear() }
+  const stop = (): void => {
+    unsubscribe()
+    clear()
+  }
   try {
     sync(shouldRunBackgroundPhase(document.visibilityState))
   } catch (error) {

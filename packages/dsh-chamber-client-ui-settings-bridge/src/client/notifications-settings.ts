@@ -69,9 +69,7 @@ export function notificationsOf(settings: ChamberSettings | undefined): Notifica
 /** Build a PARTIAL nested notifications patch — validatePatch accepts partial nested
  *  keys and applySettingsPatch deep-merges them, so only the changed key rides the
  *  wire and sibling switches can never be clobbered by a stale full-object snapshot. */
-export function notificationsPatch(
-  patch: Partial<NotificationsSettings>,
-): Partial<ChamberSettings> {
+export function notificationsPatch(patch: Partial<NotificationsSettings>): Partial<ChamberSettings> {
   // Partial<NotificationsSettings> 的键全可选，与 ChamberSettings.notifications
   // （必填块）结构不匹配——经 Partial<ChamberSettings> 断言（partial 语义下
   // 主进程 deep-merge 接受缺键）。

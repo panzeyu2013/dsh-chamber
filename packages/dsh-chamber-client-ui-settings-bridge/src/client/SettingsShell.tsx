@@ -11,39 +11,62 @@
  * (./onboarding.ts): the active-view fact gates MOUNTING only, the completed set
  * resets on the sessions fact alone.
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { FocusEvent as ReactFocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import { Button, IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconDataOutlineRegular, IconLinkOutlineRegular, IconLoadingOutlineRegular, IconPersonalizationOutlineRegular, IconPluginPinwheelOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  Button,
+  IconAgentPresetOutlineRegular,
+  IconChevronDownOutlineRegular,
+  IconCloseOutlineRegular,
+  IconDataOutlineRegular,
+  IconLinkOutlineRegular,
+  IconLoadingOutlineRegular,
+  IconPersonalizationOutlineRegular,
+  IconPluginPinwheelOutlineRegular,
+  IconSettingsOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SettingsBridgeKey } from '../locales.ts'
 import { ConnectionsSection } from '@dsh-chamber/dsh-chamber-client-ui-settings-connections/section'
 import { createWorkspacePickerSeat } from './workspace-picker-seat.ts'
 import { WorkspacePickerHost } from './WorkspacePickerPortal.tsx'
 import { GeneralView } from './GeneralView.tsx'
+import { CONNECTIONS_SECTION_ID, GENERAL_SECTION_ID, resolveActiveSection } from './nav-active.ts'
+import { getServers, subscribeServers, type BridgeServerRow } from './bridge-servers.ts'
 import {
-  CONNECTIONS_SECTION_ID,
-  GENERAL_SECTION_ID,
-  resolveActiveSection,
-  type SectionNavRow,
-} from './nav-active.ts'
-import {
-  getServers, subscribeServers, type BridgeServerRow,
-} from './bridge-servers.ts'
-import {
-  chamberBridge, isChannelClassDiagnostic, recheckPluginGraphDiagnostic, requestClientGraphResync,
+  chamberBridge,
+  isChannelClassDiagnostic,
+  recheckPluginGraphDiagnostic,
+  requestClientGraphResync,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { sectionRows } from './section-rows.ts'
 import { pluginNotice, type PluginNotice } from './plugin-notice.ts'
 import { nestedModalOwnsEscape } from './escape-owner.ts'
 import {
-  getSettingsSourceFace, publishSettingsSourceSeats, settingsSourceFaceReady,
-  settingsSourceFaceRevision, subscribeSettingsSourceFaces,
+  getSettingsSourceFace,
+  publishSettingsSourceSeats,
+  settingsSourceFaceReady,
+  settingsSourceFaceRevision,
+  subscribeSettingsSourceFaces,
   type RenderableSettingsSourceFace,
 } from './settings-source-face.ts'
 import {
-  settingsAckPlan, settingsOpenCommand, type SettingsNavigationSeat, type SettingsOpenCommand,
+  settingsAckPlan,
+  settingsOpenCommand,
+  type SettingsNavigationSeat,
+  type SettingsOpenCommand,
 } from './settings-navigation.ts'
 import { BridgeEntryBoundary, BridgeOutlet, useLocaleRevision } from './bridge-outlet.tsx'
 import type { BridgeStandardSeats } from './bridge-outlet.tsx'
@@ -51,15 +74,10 @@ import { rootStandardSeats, sameStandardSeats } from './standard-seats.ts'
 import { getUpdateState, subscribeUpdateState } from './update-store.ts'
 import { updateIndicatorView } from './update-gate.ts'
 import { UpdateIndicator } from './UpdateIndicator.tsx'
-import {
-  onboardingStage, sessionsSeatOf,
-} from './onboarding.ts'
+import { onboardingStage, sessionsSeatOf } from './onboarding.ts'
 import { useActiveView, useOnboardingActive, useOnboardingSteps } from './onboarding-hooks.ts'
 import css from './SettingsShell.module.css'
-import {
-  filterServerRows,
-  serverDropdownPlacement,
-} from './server-selector.ts'
+import { filterServerRows, serverDropdownPlacement } from './server-selector.ts'
 
 export interface SettingsShellInjected {
   /** Bound translate over the shell's own dictionary namespace ({param} interpolation supported). */
@@ -76,9 +94,7 @@ export interface SettingsShellInjected {
   readonly navigation?: SettingsNavigationSeat
 }
 
-export type SettingsShellProps =
-  PropsRuntime<'sidebar.settings'>
-  & InjectFace<SettingsShellInjected>
+export type SettingsShellProps = PropsRuntime<'sidebar.settings'> & InjectFace<SettingsShellInjected>
 
 /** The local instance id (always selectable, even while its host is not ready). */
 const LOCAL_INSTANCE_ID = 'local'
@@ -128,7 +144,11 @@ function defaultSelection(
  * keyboard/outside-click/focus-return semantics.
  */
 function ServerDropdown({
-  servers, selectedId, chamberInstanceId, t, onSelect,
+  servers,
+  selectedId,
+  chamberInstanceId,
+  t,
+  onSelect,
 }: {
   servers: readonly BridgeServerRow[]
   selectedId: string | undefined
@@ -184,8 +204,11 @@ function ServerDropdown({
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: PointerEvent): void => {
-      if (rootRef.current !== null && !rootRef.current.contains(event.target as Node)
-        && !popupRef.current?.contains(event.target as Node)) {
+      if (
+        rootRef.current !== null &&
+        !rootRef.current.contains(event.target as Node) &&
+        !popupRef.current?.contains(event.target as Node)
+      ) {
         close(false)
       }
     }
@@ -197,9 +220,8 @@ function ServerDropdown({
     const items = listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []
     if (items.length === 0) return
     const current = Array.from(items).findIndex(item => item === document.activeElement)
-    const next = current === -1
-      ? (direction === 1 ? 0 : items.length - 1)
-      : (current + direction + items.length) % items.length
+    const next =
+      current === -1 ? (direction === 1 ? 0 : items.length - 1) : (current + direction + items.length) % items.length
     items[next]?.focus()
   }
 
@@ -260,59 +282,87 @@ function ServerDropdown({
           <IconChevronDownOutlineRegular />
         </span>
       </button>
-      {open && servers.length > 0 ? (createPortal(
-        <div
-          ref={popupRef}
-          className={css.dropdownList}
-          style={{ top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight }}
-        >
-          <input
-            ref={searchRef}
-            className={css.dropdownSearch}
-            value={query}
-            placeholder={t('serverSearchPlaceholder')}
-            aria-label={t('serverSearchLabel')}
-            onChange={event => setQuery(event.target.value)}
-          />
-          <div id={menuId} ref={listRef} role="listbox" className={css.dropdownItems} aria-label={t('serverDropdownLabel')}>
-          {filteredServers.map(server => {
-            return (
-              <button
-                key={server.id}
-                type="button"
-                role="option"
-                aria-selected={selectedId === server.id}
-                aria-label={`${server.label}, ${server.connected ? t('serverConnected') : t('serverOffline')}${server.id === chamberInstanceId ? `, ${t('current')}` : ''}`}
-                className={clsx(css.dropdownItem, selectedId === server.id && css.selected)}
-                // WebKit does not focus a <button> on mouse-down, so pressing this row
-                // would blur the search input with `relatedTarget: null`; onRootBlur
-                // would then close the portal and unmount the row BEFORE the click
-                // landed. Suppressing the default keeps the row alive until the click.
-                onMouseDown={event => event.preventDefault()}
-                onClick={() => {
-                  onSelect(server.id)
-                  close(true)
-                }}
+      {open && servers.length > 0
+        ? (createPortal(
+            <div
+              ref={popupRef}
+              className={css.dropdownList}
+              style={{ top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight }}
+            >
+              <input
+                ref={searchRef}
+                className={css.dropdownSearch}
+                value={query}
+                placeholder={t('serverSearchPlaceholder')}
+                aria-label={t('serverSearchLabel')}
+                onChange={event => setQuery(event.target.value)}
+              />
+              <div
+                id={menuId}
+                ref={listRef}
+                role="listbox"
+                className={css.dropdownItems}
+                aria-label={t('serverDropdownLabel')}
               >
-                <span className={clsx(css.dot, server.connected ? css.dotOk : css.dotErr)} />
-                <span className={css.dropdownItemName}>{server.label}</span>
-                <span className={css.connectionState}>{server.connected ? t('serverConnected') : t('serverOffline')}</span>
-                {server.id === chamberInstanceId && <span className={css.current}>{t('current')}</span>}
-                {selectedId === server.id && <span className={css.selectedCheck} aria-hidden="true">✓</span>}
-              </button>
-            )
-          })}
-          </div>
-          {filteredServers.length === 0 && <p role="status" className={css.dropdownEmpty}>{t('serverSearchEmpty')}</p>}
-        </div>
-      , document.body) as unknown as ReactNode) : null}
+                {filteredServers.map(server => {
+                  return (
+                    <button
+                      key={server.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selectedId === server.id}
+                      aria-label={`${server.label}, ${server.connected ? t('serverConnected') : t('serverOffline')}${server.id === chamberInstanceId ? `, ${t('current')}` : ''}`}
+                      className={clsx(css.dropdownItem, selectedId === server.id && css.selected)}
+                      // WebKit does not focus a <button> on mouse-down, so pressing this row
+                      // would blur the search input with `relatedTarget: null`; onRootBlur
+                      // would then close the portal and unmount the row BEFORE the click
+                      // landed. Suppressing the default keeps the row alive until the click.
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => {
+                        onSelect(server.id)
+                        close(true)
+                      }}
+                    >
+                      <span className={clsx(css.dot, server.connected ? css.dotOk : css.dotErr)} />
+                      <span className={css.dropdownItemName}>{server.label}</span>
+                      <span className={css.connectionState}>
+                        {server.connected ? t('serverConnected') : t('serverOffline')}
+                      </span>
+                      {server.id === chamberInstanceId && <span className={css.current}>{t('current')}</span>}
+                      {selectedId === server.id && (
+                        <span className={css.selectedCheck} aria-hidden="true">
+                          ✓
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+              {filteredServers.length === 0 && (
+                <p role="status" className={css.dropdownEmpty}>
+                  {t('serverSearchEmpty')}
+                </p>
+              )}
+            </div>,
+            document.body,
+          ) as unknown as ReactNode)
+        : null}
     </div>
   )
 }
 
 function SettingsPanel({
-  servers, selectedId, face, faceStarting, activeId, onSelectSection, onClose,
-  onSelectServer, chamberInstanceId, t, connectionsT,
+  servers,
+  selectedId,
+  face,
+  faceStarting,
+  activeId,
+  onSelectSection,
+  onClose,
+  onSelectServer,
+  chamberInstanceId,
+  t,
+  connectionsT,
 }: {
   servers: readonly BridgeServerRow[]
   selectedId: string | undefined
@@ -348,7 +398,9 @@ function SettingsPanel({
   }, [onClose])
 
   const closeButton = useRef<HTMLButtonElement | null>(null)
-  useEffect(() => { closeButton.current?.focus() }, [])
+  useEffect(() => {
+    closeButton.current?.focus()
+  }, [])
 
   const selected = servers.find(server => server.id === selectedId)
 
@@ -356,16 +408,17 @@ function SettingsPanel({
   // while the panel is open); stable subscribe/getSnapshot closures per face.
   const sourceSlots = face?.slots
   const sectionSubscribe = useMemo(
-    () => (fn: () => void) => sourceSlots === undefined ? () => {} : sourceSlots.subscribe('settings.section', fn),
+    () => (fn: () => void) => (sourceSlots === undefined ? () => {} : sourceSlots.subscribe('settings.section', fn)),
     [sourceSlots],
   )
   const sectionVersion = useSyncExternalStore(
     sectionSubscribe,
-    useMemo(() => () => sourceSlots === undefined ? 0 : sourceSlots.getVersion('settings.section'), [sourceSlots]),
+    useMemo(() => () => (sourceSlots === undefined ? 0 : sourceSlots.getVersion('settings.section')), [sourceSlots]),
   )
   const localeRevision = useLocaleRevision(face?.locale)
-  const rows: SectionNavRow[] = useMemo(
-    () => (sourceSlots === undefined ? [] : sectionRows(sourceSlots)),
+  // The slot ledger and its localized label functions both mutate in place.
+  const { rows } = useMemo(
+    () => ({ sectionVersion, localeRevision, rows: sourceSlots === undefined ? [] : sectionRows(sourceSlots) }),
     [sourceSlots, sectionVersion, localeRevision],
   )
   // Active resolution (nav-active.ts): chamber-global ids win; a server-section id that left the ledger falls back to the first row.
@@ -374,9 +427,7 @@ function SettingsPanel({
   // server-owned content (chamber-global pages are server-independent — implying
   // a server there would mislead). The active section's TITLE is not repeated:
   // every content branch renders its own heading, one title per page.
-  const headerSub = active !== CONNECTIONS_SECTION_ID && active !== GENERAL_SECTION_ID
-    ? selected?.label ?? ''
-    : ''
+  const headerSub = active !== CONNECTIONS_SECTION_ID && active !== GENERAL_SECTION_ID ? (selected?.label ?? '') : ''
   // Per-source client-plugin runtime diagnostics, keyed by source id
   // ('local' | '<kind>-<id>'), handed to the chamber-global connections surface:
   // a chamber-owned fact, so it belongs in the connections page, NOT on top of
@@ -401,8 +452,12 @@ function SettingsPanel({
   }, [selectedId, selected?.pluginDiagnostic?.updatedAt])
   useEffect(() => {
     if (!retrying) return
-    const handle = window.setTimeout(() => { setRetrying(false) }, PLUGIN_RETRY_PENDING_MS)
-    return () => { window.clearTimeout(handle) }
+    const handle = window.setTimeout(() => {
+      setRetrying(false)
+    }, PLUGIN_RETRY_PENDING_MS)
+    return () => {
+      window.clearTimeout(handle)
+    }
   }, [retrying])
 
   // Per-source settled-boot gaps, keyed like the diagnostics: the graph channel
@@ -422,16 +477,18 @@ function SettingsPanel({
   // once per channel-diagnostic change. Loop-freedom comes from the recheck contract
   // itself: it writes back only on a verdict STATE change.
   const channelDiagnosticsSignature = useMemo(
-    () => servers
-      .filter(server => server.pluginDiagnostic !== undefined && isChannelClassDiagnostic(server.pluginDiagnostic.state))
-      .map(server => `${server.id}:${server.pluginDiagnostic?.state}:${server.pluginDiagnostic?.message ?? ''}`)
-      .join('|'),
+    () =>
+      servers
+        .filter(
+          server => server.pluginDiagnostic !== undefined && isChannelClassDiagnostic(server.pluginDiagnostic.state),
+        )
+        .map(server => `${server.id}:${server.pluginDiagnostic?.state}:${server.pluginDiagnostic?.message ?? ''}`)
+        .join('|'),
     [servers],
   )
   const recheckInFlight = useRef<ReadonlySet<string>>(new Set())
   const activeConnections = active === CONNECTIONS_SECTION_ID
-  useEffect(() => {
-    if (!activeConnections) return
+  const recheckChannels = useEffectEvent(() => {
     for (const server of servers) {
       const diagnostic = server.pluginDiagnostic
       if (diagnostic === undefined || !isChannelClassDiagnostic(diagnostic.state)) continue
@@ -445,6 +502,9 @@ function SettingsPanel({
         recheckInFlight.current = after
       })
     }
+  })
+  useEffect(() => {
+    if (activeConnections) recheckChannels()
   }, [activeConnections, channelDiagnosticsSignature])
 
   // Explicit dialog-triggered rechecks (plugin dialogs ask for their own source on open/refresh) — same host-owned write-back.
@@ -457,7 +517,9 @@ function SettingsPanel({
       <div className={css.mask} aria-hidden="true" onClick={onClose} />
       <div ref={panelRef} className={css.panel} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <nav className={css.nav}>
-          <div className={css.navTitle} id={titleId}>{t('title')}</div>
+          <div className={css.navTitle} id={titleId}>
+            {t('title')}
+          </div>
           <ServerDropdown
             servers={servers}
             selectedId={selectedId}
@@ -465,7 +527,7 @@ function SettingsPanel({
             t={t}
             onSelect={onSelectServer}
           />
-          <div className={css.navList}>
+          <div className={css.navList} data-chamber-settings-nav="">
             {rows.map(row => (
               <button
                 key={row.id}
@@ -480,7 +542,7 @@ function SettingsPanel({
             ))}
           </div>
           <div className={css.navDivider} />
-          <div className={css.navList}>
+          <div className={css.navList} data-chamber-settings-nav="">
             <button
               key={CONNECTIONS_SECTION_ID}
               type="button"
@@ -540,7 +602,14 @@ function SettingsPanel({
               {notice.action === 'reload' && (
                 // Manual consent: deliberately bypasses the shell's automatic reload
                 // budget/single-flight (those gate the relay, not a user's click).
-                <Button variant="outline" size="sm" className={css.noticeAction} onClick={() => { window.location.reload() }}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={css.noticeAction}
+                  onClick={() => {
+                    window.location.reload()
+                  }}
+                >
                   {t('pluginNoticeReloadAction')}
                 </Button>
               )}
@@ -586,12 +655,12 @@ function SettingsPanel({
                   {selected.id === LOCAL_INSTANCE_ID
                     ? t('localNotReady')
                     : selected.managedRuntimeDown === true
-                      // 隧道正常、托管 dsh 停机——「不可达」不准确，必须说清是哪一层停了。
-                      ? t('managedDshDown')
-                      : selected.kind === 'gateway'
-                        && (selected.phase === 'starting' || selected.phase === 'restarting')
-                        // 瞬态同理：不是「不可达」，只是还没起来。
-                        ? t('managedDshStarting')
+                      ? // 隧道正常、托管 dsh 停机——「不可达」不准确，必须说清是哪一层停了。
+                        t('managedDshDown')
+                      : selected.kind === 'gateway' &&
+                          (selected.phase === 'starting' || selected.phase === 'restarting')
+                        ? // 瞬态同理：不是「不可达」，只是还没起来。
+                          t('managedDshStarting')
                         : t('targetUnavailable')}
                 </p>
                 {/* Every action pill in this panel is the official Button (`variant="outline"`, size sm). */}
@@ -683,7 +752,8 @@ export function SettingsShell(props: SettingsShellProps) {
   const [activeId, setActiveId] = useState<string | undefined>(undefined)
   const [servers, setServers] = useState<BridgeServerRow[]>(() => getServers())
   const [selectedId, setSelectedId] = useState<string | undefined>(() =>
-    defaultSelection(getServers(), chamberInstanceId))
+    defaultSelection(getServers(), chamberInstanceId),
+  )
 
   useEffect(() => subscribeServers(() => setServers(getServers())), [])
 
@@ -711,10 +781,8 @@ export function SettingsShell(props: SettingsShellProps) {
     standardCache.current = { seats: projectedStandard }
   }
   const [workspacePicker] = useState(createWorkspacePickerSeat)
-  const ownSeats = useMemo<BridgeStandardSeats>(
-    () => ({ standard: standardCache.current.seats, workspacePicker }),
-    [standardCache.current, workspacePicker],
-  )
+  const standard = standardCache.current.seats
+  const ownSeats = useMemo<BridgeStandardSeats>(() => ({ standard, workspacePicker }), [standard, workspacePicker])
   useEffect(() => {
     if (chamberInstanceId === undefined) return () => {}
     return publishSettingsSourceSeats(chamberInstanceId, ownSeats)
@@ -759,9 +827,8 @@ export function SettingsShell(props: SettingsShellProps) {
     consume()
     return navigation.subscribe(consume)
   }, [navigation, chamberInstanceId])
-  const ackPlan = pendingAck === undefined || navigation === undefined
-    ? undefined
-    : settingsAckPlan(pendingAck, open, activeId)
+  const ackPlan =
+    pendingAck === undefined || navigation === undefined ? undefined : settingsAckPlan(pendingAck, open, activeId)
   useLayoutEffect(() => {
     if (ackPlan === undefined || navigation === undefined) return
     if (ackPlan.kind !== 'ack' && ackPlan.kind !== 'drop') return
@@ -774,7 +841,9 @@ export function SettingsShell(props: SettingsShellProps) {
   useEffect(() => {
     if (!open) return () => {}
     chamberBridge.setSettingsTarget(selectedId)
-    return () => { chamberBridge.setSettingsTarget(undefined) }
+    return () => {
+      chamberBridge.setSettingsTarget(undefined)
+    }
   }, [open, selectedId])
 
   // No active-reset on server switch — the connections page is server-independent;
@@ -787,12 +856,13 @@ export function SettingsShell(props: SettingsShellProps) {
   // A face is renderable only for the exact authoritative source incarnation:
   // delete/re-add or a transport-identity edit replaces the source under the same
   // id, and the previous ctx's ledger must never render for the new one.
-  const faceMatchesIncarnation = face !== undefined
-    && face.sourceFingerprint !== undefined
-    && face.sourceFingerprint === selected?.sourceFingerprint
+  const faceMatchesIncarnation =
+    face !== undefined && face.sourceFingerprint !== undefined && face.sourceFingerprint === selected?.sourceFingerprint
   const usableFace = faceMatchesIncarnation && settingsSourceFaceReady(face) ? face : undefined
 
-  const selectServer = useCallback((id: string) => { setSelectedId(id) }, [])
+  const selectServer = useCallback((id: string) => {
+    setSelectedId(id)
+  }, [])
 
   const close = useCallback(() => {
     setOpen(false)
@@ -837,7 +907,7 @@ export function SettingsShell(props: SettingsShellProps) {
     setCompletedOnboarding(new Set())
   }, [onboardingStageState.resetsCompleted])
   const completeOnboardingStep = useCallback((id: string) => {
-    setCompletedOnboarding((previous) => {
+    setCompletedOnboarding(previous => {
       if (previous.has(id)) return previous
       return new Set([...previous, id])
     })
@@ -867,7 +937,9 @@ export function SettingsShell(props: SettingsShellProps) {
             aria-label={t('trigger')}
             aria-haspopup="dialog"
             aria-expanded={open}
-            onClick={() => { setOpen(true) }}
+            onClick={() => {
+              setOpen(true)
+            }}
           >
             <IconSettingsOutlineRegular size={16} />
             <span className={css.triggerLabel}>{t('trigger')}</span>
@@ -884,7 +956,9 @@ export function SettingsShell(props: SettingsShellProps) {
           aria-label={t('trigger')}
           aria-haspopup="dialog"
           aria-expanded={open}
-          onClick={() => { setOpen(true) }}
+          onClick={() => {
+            setOpen(true)
+          }}
         >
           <IconSettingsOutlineRegular size={18} />
         </button>
@@ -916,7 +990,9 @@ export function SettingsShell(props: SettingsShellProps) {
             slotKey="settings.onboarding"
             ownerProps={{
               stepId: onboardingStep.id,
-              complete: () => { completeOnboardingStep(onboardingStep.id) },
+              complete: () => {
+                completeOnboardingStep(onboardingStep.id)
+              },
               openSection,
             }}
             opts={{ only: onboardingStep.id }}

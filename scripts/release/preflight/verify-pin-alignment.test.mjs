@@ -82,6 +82,7 @@ function fixture() {
   write(root, 'vendor/harness-checkout/apps/cli/package.json', JSON.stringify({ name: '@deepseek-ai/dsh', version: DSH }))
   write(root, 'vendor/harness-checkout/pnpm-lock.yaml', kitLines + '\n')
   mkdirSync(path.join(root, 'scripts', 'release', 'preflight'), { recursive: true })
+  write(root, 'scripts/lib/node-engine.mjs', readFileSync(path.join(here, '../../lib/node-engine.mjs')))
   copyFileSync(SCRIPT, path.join(root, 'scripts', 'release', 'preflight', 'verify-pin-alignment.mjs'))
   return root
 }

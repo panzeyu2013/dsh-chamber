@@ -53,9 +53,7 @@ export function workspaceMembershipGraceKey(sourceId: string, now: number): stri
   if (created === undefined && forked === undefined) return ''
   const forkIds: string[] = []
   for (const [sessionId, expiry] of forked ?? []) if (expiry > now) forkIds.push(sessionId)
-  return created === undefined && forkIds.length === 0
-    ? ''
-    : JSON.stringify([[...(created?.keys() ?? [])], forkIds])
+  return created === undefined && forkIds.length === 0 ? '' : JSON.stringify([[...(created?.keys() ?? [])], forkIds])
 }
 
 export function retainMembershipGraceSources(liveSourceIds: ReadonlySet<string>): void {

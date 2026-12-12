@@ -67,8 +67,14 @@ export { IGNORED_DIRECTORIES } from '../../lib/walk.mjs'
  * @type {ReadonlyMap<string, string>}
  */
 export const MIRRORED_DOCUMENTS = new Map([
-  ['packages/dsh-client-connection/README.md', 'chamber-frozen upstream-derived README (own-divergent): links are upstream-relative'],
-  ['packages/dsh-client-connection/README.zh.md', 'chamber-frozen upstream-derived README (own-divergent): links are upstream-relative'],
+  [
+    'packages/dsh-client-connection/README.md',
+    'chamber-frozen upstream-derived README (own-divergent): links are upstream-relative',
+  ],
+  [
+    'packages/dsh-client-connection/README.zh.md',
+    'chamber-frozen upstream-derived README (own-divergent): links are upstream-relative',
+  ],
 ])
 
 /** Link targets that are never filesystem paths. */
@@ -104,10 +110,7 @@ export function stripInlineMarkup(text) {
  * @returns {string} slug without the duplicate suffix.
  */
 export function slugify(heading) {
-  const stripped = stripInlineMarkup(heading)
-    .trim()
-    .toLowerCase()
-    .replace(/[{}]/gu, '')
+  const stripped = stripInlineMarkup(heading).trim().toLowerCase().replace(/[{}]/gu, '')
   const kept = []
   for (const character of stripped) {
     if (/[\p{L}\p{N}\s_-]/u.test(character)) kept.push(character)
@@ -267,7 +270,9 @@ function main() {
     process.exit(1)
   }
   if (failures.length > 0) {
-    const report = failures.map(failure => `  - ${failure.file}:${String(failure.line)} → ${failure.target} (${failure.reason})`)
+    const report = failures.map(
+      failure => `  - ${failure.file}:${String(failure.line)} → ${failure.target} (${failure.reason})`,
+    )
     if (listOnly) {
       console.log(`markdown links: ${documents} document(s), ${links} link(s), ${failures.length} dead`)
       console.log(report.join('\n'))

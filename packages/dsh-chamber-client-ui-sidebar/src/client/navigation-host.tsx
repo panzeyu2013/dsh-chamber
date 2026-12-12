@@ -1,4 +1,14 @@
-import { Activity, createContext, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import {
+  Activity,
+  createContext,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { markSvgScopeMovableRoot } from '@dsh-chamber/dsh-chamber-client-core/svg-resource-scope'
 import { createNavigationRegistry, placeNavigation } from './navigation-placement.ts'
@@ -31,7 +41,11 @@ export function useSidebarNavigation(
   }, [sourceId, region, wide, render])
 }
 
-function NavigationPlacement({ target, anchor, scrollTop }: {
+function NavigationPlacement({
+  target,
+  anchor,
+  scrollTop,
+}: {
   target: HTMLDivElement
   anchor: HTMLElement | undefined
   scrollTop: RefObject<number>
@@ -68,7 +82,11 @@ export function SidebarNavigationHost({ sourceId }: { sourceId: string }) {
   useLayoutEffect(() => {
     const onScroll = (event: Event): void => {
       const scrollport = event.target
-      if (target.isConnected && scrollport instanceof HTMLElement && scrollport.hasAttribute('data-chamber-sidebar-scroll')) {
+      if (
+        target.isConnected &&
+        scrollport instanceof HTMLElement &&
+        scrollport.hasAttribute('data-chamber-sidebar-scroll')
+      ) {
         scrollTop.current = scrollport.scrollTop
       }
     }
@@ -78,16 +96,19 @@ export function SidebarNavigationHost({ sourceId }: { sourceId: string }) {
       target.remove()
     }
   }, [target])
-  return createPortal(<>
-    <NavigationPlacement target={target} anchor={anchor} scrollTop={scrollTop} />
-    {presentation !== undefined && (
-      // Keep list state and DOM through a missing destination. Effects and portals
-      // stay hidden until the list has a real source seat again.
-      <Activity mode={anchor === undefined ? 'hidden' : 'visible'}>
-        <NavigationScrollRef.Provider value={restoreScroll}>
-          {presentation.content(anchor !== undefined, wide)}
-        </NavigationScrollRef.Provider>
-      </Activity>
-    )}
-  </>, target)
+  return createPortal(
+    <>
+      <NavigationPlacement target={target} anchor={anchor} scrollTop={scrollTop} />
+      {presentation !== undefined && (
+        // Keep list state and DOM through a missing destination. Effects and portals
+        // stay hidden until the list has a real source seat again.
+        <Activity mode={anchor === undefined ? 'hidden' : 'visible'}>
+          <NavigationScrollRef.Provider value={restoreScroll}>
+            {presentation.content(anchor !== undefined, wide)}
+          </NavigationScrollRef.Provider>
+        </Activity>
+      )}
+    </>,
+    target,
+  )
 }

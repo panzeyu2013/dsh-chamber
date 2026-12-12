@@ -48,28 +48,29 @@ enum ShellOverscrollPolicy {
     /// 再落，是 DOM 就绪防护而非第二套行为。已有标记则不重复插入（重载/二次执行
     /// 幂等）。
     static let source: String = """
-    (function () {
-      var CSS = '\(rootOverscrollCSS)';
-      var MARKER = '\(styleElementAttribute)';
-      var VALUE = '\(styleElementMarkerValue)';
-      function apply() {
-        if (document.querySelector('style[' + MARKER + ']')) { return; }
-        var host = document.documentElement || document.head;
-        if (!host) { document.addEventListener('DOMContentLoaded', apply, { once: true }); return; }
-        var style = document.createElement('style');
-        style.setAttribute(MARKER, VALUE);
-        style.textContent = CSS;
-        host.appendChild(style);
-      }
-      apply();
-    })();
-    """
+        (function () {
+          var CSS = '\(rootOverscrollCSS)';
+          var MARKER = '\(styleElementAttribute)';
+          var VALUE = '\(styleElementMarkerValue)';
+          function apply() {
+            if (document.querySelector('style[' + MARKER + ']')) { return; }
+            var host = document.documentElement || document.head;
+            if (!host) { document.addEventListener('DOMContentLoaded', apply, { once: true }); return; }
+            var style = document.createElement('style');
+            style.setAttribute(MARKER, VALUE);
+            style.textContent = CSS;
+            host.appendChild(style);
+          }
+          apply();
+        })();
+        """
 
     /// 由策略源码构造用户脚本：documentStart 注入、仅主 frame（iframe 子文档
     /// 保持自己的越界行为；视口效果本就只属于主文档）。
     static func makeUserScript() -> WKUserScript {
-        WKUserScript(source: installedMarker + "\n" + source,
-                     injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        WKUserScript(
+            source: installedMarker + "\n" + source,
+            injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
 
     /// 该 configuration 是否已注册过本策略（幂等判据）。

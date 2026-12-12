@@ -87,13 +87,22 @@ export const SWIFT_ONLY_ADDITIONS_FILE = 'packages/desktop/bridge-swift-only-add
 export function loadSwiftOnlyAdditions(file = SWIFT_ONLY_ADDITIONS_FILE, root = REPO_ROOT) {
   const parsed = JSON.parse(readFileSync(join(root, file), 'utf8'))
   if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.entries)) {
-    throw new Error('Swift-only whitelist must be { version: 1, entries: [...] } (frozen-surface A-bridge whitelist policy)')
+    throw new Error(
+      'Swift-only whitelist must be { version: 1, entries: [...] } (frozen-surface A-bridge whitelist policy)',
+    )
   }
   for (const entry of parsed.entries) {
-    if (entry === null || typeof entry !== 'object'
-      || typeof entry.channel !== 'string' || typeof entry.namespace !== 'string'
-      || typeof entry.method !== 'string' || (entry.direction !== 'invoke' && entry.direction !== 'push')) {
-      throw new Error('Swift-only whitelist entry is missing channel/direction/namespace/method: ' + JSON.stringify(entry))
+    if (
+      entry === null ||
+      typeof entry !== 'object' ||
+      typeof entry.channel !== 'string' ||
+      typeof entry.namespace !== 'string' ||
+      typeof entry.method !== 'string' ||
+      (entry.direction !== 'invoke' && entry.direction !== 'push')
+    ) {
+      throw new Error(
+        'Swift-only whitelist entry is missing channel/direction/namespace/method: ' + JSON.stringify(entry),
+      )
     }
   }
   return parsed.entries
@@ -171,8 +180,10 @@ export function assertSurfaceCounts(observed, expected = EXPECTED_SURFACE) {
   const report = (what, got, want) => problems.push(String(what) + ' ' + String(got) + ' != ' + String(want))
   if (observed.namespaces !== expected.namespaces) report('namespaces', observed.namespaces, expected.namespaces)
   if (observed.members !== expected.members) report('members', observed.members, expected.members)
-  if (observed.invoke !== undefined && observed.invoke !== expected.invoke) report('invoke members', observed.invoke, expected.invoke)
-  if (observed.push !== undefined && observed.push !== expected.push) report('push members', observed.push, expected.push)
+  if (observed.invoke !== undefined && observed.invoke !== expected.invoke)
+    report('invoke members', observed.invoke, expected.invoke)
+  if (observed.push !== undefined && observed.push !== expected.push)
+    report('push members', observed.push, expected.push)
   if (observed.perNamespace !== undefined) {
     for (const [namespace, count] of Object.entries(expected.perNamespace)) {
       if (observed.perNamespace[namespace] !== count) {
@@ -259,7 +270,9 @@ export function makeNativeToken() {
  * @returns {string} injected source.
  */
 export function injectShimToken(shimText, token) {
-  const injected = String(shimText ?? '').split(NATIVE_TOKEN_PLACEHOLDER).join(token)
+  const injected = String(shimText ?? '')
+    .split(NATIVE_TOKEN_PLACEHOLDER)
+    .join(token)
   if (injected.includes(NATIVE_TOKEN_PLACEHOLDER)) {
     throw new Error('shim source still contains the native token placeholder after injection')
   }
@@ -290,8 +303,12 @@ export function createShimHarness({ shimText, token = makeNativeToken(), onEnvel
     dispatchEvent: () => true,
     console: {
       log: () => {},
-      warn: (...args) => { warnings.push(args.map(String).join(' ')) },
-      error: (...args) => { errors.push(args.map(String).join(' ')) },
+      warn: (...args) => {
+        warnings.push(args.map(String).join(' '))
+      },
+      error: (...args) => {
+        errors.push(args.map(String).join(' '))
+      },
     },
     setTimeout,
     clearTimeout,
@@ -306,8 +323,13 @@ export function createShimHarness({ shimText, token = makeNativeToken(), onEnvel
     surface: () => (sandbox.dshChamber === undefined ? null : sandbox.dshChamber),
     reply(id, result, error, documentId) {
       const posted = [...envelopes].reverse().find(message => message.id === id)
-      sandbox.__dshChamberResolve(token, documentId ?? posted?.documentId, id,
-        result === undefined ? null : result, error === undefined ? null : error)
+      sandbox.__dshChamberResolve(
+        token,
+        documentId ?? posted?.documentId,
+        id,
+        result === undefined ? null : result,
+        error === undefined ? null : error,
+      )
     },
     emit(event, payload) {
       sandbox.__dshChamberEmit(token, event, payload === undefined ? null : payload)
@@ -354,7 +376,7 @@ export async function runShimRuntime({ shimText, token = makeNativeToken(), info
   })
   const deadline = Date.now() + 2_000
   while (harness.surface() === null && Date.now() < deadline) {
-    await new Promise((resolveWait) => setTimeout(resolveWait, 10))
+    await new Promise(resolveWait => setTimeout(resolveWait, 10))
   }
   if (harness.surface() === null) {
     throw new Error('shim never exposed its public surface after the info reply')
@@ -394,9 +416,7 @@ export function preloadApiBlock(preloadText, factory) {
  * @returns {string} block text.
  */
 export function shimNamespaceBlock(shimText, namespace) {
-  const match = String(shimText ?? '').match(
-    new RegExp('^  var ' + namespace + ' = \\{([\\s\\S]*?)\\n  \\}', 'm'),
-  )
+  const match = String(shimText ?? '').match(new RegExp('^  var ' + namespace + ' = \\{([\\s\\S]*?)\\n  \\}', 'm'))
   if (match === null) throw new Error('bridge-shim.js has no var ' + namespace + ' = { } block')
   return match[1]
 }
@@ -533,8 +553,15 @@ export function describeShape(shape) {
  * @returns {boolean} true when the entry is implemented and manifest-covered.
  */
 function checkSwiftOnlyImplementation({
-  entry, shimSpan, pushEvents, manifestInvoke, manifestPush,
-  preloadInvokeChannels, preloadPushChannels, shimInvokeChannels, mismatches,
+  entry,
+  shimSpan,
+  pushEvents,
+  manifestInvoke,
+  manifestPush,
+  preloadInvokeChannels,
+  preloadPushChannels,
+  shimInvokeChannels,
+  mismatches,
 }) {
   const where = entry.namespace + '.' + entry.method
   if (shimSpan === undefined) {
@@ -597,9 +624,7 @@ export function comparePayloadShapes({ preloadText, shimText, manifest, swiftOnl
   const factories = declared.filter(name => !DESKTOP_CARRIER_FUNCTIONS.has(name))
   const expectedFactories = Object.keys(FACTORY_TO_NAMESPACE).sort()
   if (JSON.stringify([...factories].sort()) !== JSON.stringify(expectedFactories)) {
-    throw new Error(
-      'preload API factories drifted from the namespace mapping: ' + factories.join(', '),
-    )
+    throw new Error('preload API factories drifted from the namespace mapping: ' + factories.join(', '))
   }
   const manifestInvoke = new Set((manifest.invoke ?? []).map(entry => entry.channel))
   const manifestPush = new Set((manifest.push ?? []).map(entry => entry.channel))
@@ -626,14 +651,23 @@ export function comparePayloadShapes({ preloadText, shimText, manifest, swiftOnl
     perNamespace[namespace] = preloadMembers.size
     const preloadSwiftOnly = preloadNames.filter(name => swift.methods.has(namespace + '.' + name))
     if (preloadSwiftOnly.length > 0) {
-      mismatches.push(namespace + ': preload must not expose Swift-only whitelist member(s): ' + preloadSwiftOnly.join(', '))
+      mismatches.push(
+        namespace + ': preload must not expose Swift-only whitelist member(s): ' + preloadSwiftOnly.join(', '),
+      )
       continue
     }
     // Whitelist methods are shim-only by definition: exempt them from the set
     // equality, then prove each declared one below.
     const sharedShimNames = shimNames.filter(name => !swift.methods.has(namespace + '.' + name))
     if (JSON.stringify([...sharedShimNames].sort()) !== JSON.stringify([...preloadNames].sort())) {
-      mismatches.push(namespace + ': method set differs (preload=[' + preloadNames.join(', ') + '] shim=[' + shimNames.join(', ') + '])')
+      mismatches.push(
+        namespace +
+          ': method set differs (preload=[' +
+          preloadNames.join(', ') +
+          '] shim=[' +
+          shimNames.join(', ') +
+          '])',
+      )
       continue
     }
     for (const name of preloadNames) {
@@ -655,7 +689,9 @@ export function comparePayloadShapes({ preloadText, shimText, manifest, swiftOnl
         } else {
           preloadPushChannels.add(preloadCall.channel)
           if (!manifestPush.has(preloadCall.channel)) {
-            mismatches.push(namespace + '.' + name + ': push channel ' + preloadCall.channel + ' is not in bridge-manifest.json')
+            mismatches.push(
+              namespace + '.' + name + ': push channel ' + preloadCall.channel + ' is not in bridge-manifest.json',
+            )
           }
         }
         continue
@@ -663,14 +699,24 @@ export function comparePayloadShapes({ preloadText, shimText, manifest, swiftOnl
       preloadInvokeChannels.add(preloadCall.channel)
       shimInvokeChannels.add(shimCall.channel)
       if (!manifestInvoke.has(preloadCall.channel)) {
-        mismatches.push(namespace + '.' + name + ': invoke channel ' + preloadCall.channel + ' is not in bridge-manifest.json')
+        mismatches.push(
+          namespace + '.' + name + ': invoke channel ' + preloadCall.channel + ' is not in bridge-manifest.json',
+        )
       }
       const preloadShape = parsePayloadShape(preloadCall.after)
       const shimShape = parsePayloadShape(shimCall.after)
       if (describeShape(preloadShape) !== describeShape(shimShape)) {
         mismatches.push(
-          namespace + '.' + name + ' (' + preloadCall.channel + '): payload shape '
-          + describeShape(preloadShape) + ' (preload) != ' + describeShape(shimShape) + ' (shim)',
+          namespace +
+            '.' +
+            name +
+            ' (' +
+            preloadCall.channel +
+            '): payload shape ' +
+            describeShape(preloadShape) +
+            ' (preload) != ' +
+            describeShape(shimShape) +
+            ' (shim)',
         )
       }
     }
@@ -732,8 +778,10 @@ export function comparePayloadShapes({ preloadText, shimText, manifest, swiftOnl
   const methodInvokeChannels = new Set([...preloadInvokeChannels, ...shimInvokeChannels])
   const missingFromManifest = [...methodInvokeChannels].filter(channel => !manifestInvoke.has(channel))
   const unexposedManifestChannels = [...manifestInvoke].filter(
-    channel => !methodInvokeChannels.has(channel) && !INTERNAL_INVOKE_CHANNELS.has(channel)
-      && !swift.invokeChannels.has(channel),
+    channel =>
+      !methodInvokeChannels.has(channel) &&
+      !INTERNAL_INVOKE_CHANNELS.has(channel) &&
+      !swift.invokeChannels.has(channel),
   )
   return { checked, mismatches, missingFromManifest, unexposedManifestChannels, namespaces, perNamespace }
 }
@@ -797,11 +845,23 @@ export function describeRuntimePayload(payload) {
  * purpose). Passthrough channels take any object.
  */
 export const PUSH_PAYLOAD_FIXTURES = {
-  'desktop_ssh_status_changed': { id: 'local', status: { status: 'ready' } },
-  'desktop_ssh_instances_changed': { removedIds: [], retiredIds: [] },
+  desktop_ssh_status_changed: { id: 'local', status: { status: 'ready' } },
+  desktop_ssh_instances_changed: { removedIds: [], retiredIds: [] },
   'dsh-chamber:settings-changed': { settings: {}, supported: {} },
-  'dsh-chamber:notification-open': { sourceId: 'local', sourceFingerprint: 'local', sessionId: 'session', deliveryId: 1, attempt: 1 },
-  'dsh-chamber:deep-link-intent': { instanceId: 'local', path: '/', sourceFingerprint: 'local', deliveryId: 1, attempt: 1 },
+  'dsh-chamber:notification-open': {
+    sourceId: 'local',
+    sourceFingerprint: 'local',
+    sessionId: 'session',
+    deliveryId: 1,
+    attempt: 1,
+  },
+  'dsh-chamber:deep-link-intent': {
+    instanceId: 'local',
+    path: '/',
+    sourceFingerprint: 'local',
+    deliveryId: 1,
+    attempt: 1,
+  },
   'dsh-chamber:runtime-state-changed': { phase: 'idle' },
   'dsh-chamber:system-resume': { timestamp: 1 },
   'dsh-chamber:update-state-changed': { phase: 'idle' },
@@ -825,7 +885,12 @@ function argsForMember(fn, shape) {
  * @param {{ preloadText: string, shimText: string, token?: string, swiftOnly?: object[] }} input - sources + optional token + whitelist.
  * @returns {Promise<{ checked: number, invoked: number, subscribed: number, mismatches: string[], namespaces: number, perNamespace: Record<string, number> }>} verdict.
  */
-export async function compareRuntimePayloads({ preloadText, shimText, token = makeNativeToken(), swiftOnly = [] } = {}) {
+export async function compareRuntimePayloads({
+  preloadText,
+  shimText,
+  token = makeNativeToken(),
+  swiftOnly = [],
+} = {}) {
   const expected = preloadMemberCalls(preloadText, shimText)
   const swift = swiftOnlySurfaceSets(swiftOnly)
   const harness = await runShimRuntime({ shimText, token })
@@ -846,8 +911,7 @@ export async function compareRuntimePayloads({ preloadText, shimText, token = ma
     // shim stopped exposing cannot hide behind the per-member comparison. The
     // Swift-only whitelist members are shim-only by definition and excluded here.
     namespaces += 1
-    perNamespace[namespace] = Object.keys(members)
-      .filter(name => !swift.methods.has(namespace + '.' + name)).length
+    perNamespace[namespace] = Object.keys(members).filter(name => !swift.methods.has(namespace + '.' + name)).length
     for (const [name, member] of Object.entries(members)) {
       const key = namespace + '.' + name
       if (swift.methods.has(key)) {
@@ -868,7 +932,9 @@ export async function compareRuntimePayloads({ preloadText, shimText, token = ma
       }
       if (call.kind === 'push') {
         const received = []
-        const unsubscribe = member((value) => { received.push(value) })
+        const unsubscribe = member(value => {
+          received.push(value)
+        })
         if (typeof unsubscribe !== 'function') {
           mismatches.push(key + ': subscribe did not return an unsubscribe function')
           continue
@@ -903,8 +969,13 @@ export async function compareRuntimePayloads({ preloadText, shimText, token = ma
       }
       if (!payloadShapeMatches(call.shape, envelope.payload)) {
         mismatches.push(
-          key + ' (' + call.channel + '): runtime payload ' + describeRuntimePayload(envelope.payload)
-          + ' != preload ' + describeShape(call.shape),
+          key +
+            ' (' +
+            call.channel +
+            '): runtime payload ' +
+            describeRuntimePayload(envelope.payload) +
+            ' != preload ' +
+            describeShape(call.shape),
         )
       }
     }
@@ -950,7 +1021,13 @@ export async function compareRuntimePayloads({ preloadText, shimText, token = ma
  * @param {{ shimText: string, token?: string, attempts?: number, retryMs?: number }} input - inputs.
  * @returns {Promise<{ attempts: number, scalars: Record<string, null>, namespaces: string[], warnings: string[] }>} observed facts.
  */
-export async function runShimFailureBranch({ shimText, swiftOnly = [], token = makeNativeToken(), attempts = 11, retryMs = 50 } = {}) {
+export async function runShimFailureBranch({
+  shimText,
+  swiftOnly = [],
+  token = makeNativeToken(),
+  attempts = 11,
+  retryMs = 50,
+} = {}) {
   const harness = createShimHarness({ shimText, token })
   const answered = new Set()
   const deadline = Date.now() + attempts * retryMs + 3_000
@@ -961,20 +1038,24 @@ export async function runShimFailureBranch({ shimText, swiftOnly = [], token = m
         harness.reply(envelope.id, null, 'ipc_not_ready')
       }
     }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 10))
+    await new Promise(resolveWait => setTimeout(resolveWait, 10))
   }
   const surface = harness.surface()
   if (surface === null) {
-    throw new Error('shim failure branch never exposed the public surface after ' + answered.size + ' rejected info attempt(s)')
+    throw new Error(
+      'shim failure branch never exposed the public surface after ' + answered.size + ' rejected info attempt(s)',
+    )
   }
   const scalars = {}
   for (const key of ['controlPlaneUrl', 'dshVersion', 'version', 'platform']) {
     if (surface[key] !== null) {
-      throw new Error('failure branch exposed scalar ' + key + ' = ' + JSON.stringify(surface[key]) + ', expected null (T-12)')
+      throw new Error(
+        'failure branch exposed scalar ' + key + ' = ' + JSON.stringify(surface[key]) + ', expected null (T-12)',
+      )
     }
     scalars[key] = null
   }
-  const namespaces = [...new Set(Object.values(FACTORY_TO_NAMESPACE))].sort().filter((namespace) => {
+  const namespaces = [...new Set(Object.values(FACTORY_TO_NAMESPACE))].sort().filter(namespace => {
     return surface[namespace] !== null && typeof surface[namespace] === 'object'
   })
   // Swift-only whitelist namespaces exist on the shim surface but have no preload
@@ -986,7 +1067,9 @@ export async function runShimFailureBranch({ shimText, swiftOnly = [], token = m
     }
   }
   if (namespaces.length !== EXPECTED_SURFACE.namespaces) {
-    throw new Error('failure branch exposed ' + namespaces.length + ' namespace(s), expected ' + EXPECTED_SURFACE.namespaces)
+    throw new Error(
+      'failure branch exposed ' + namespaces.length + ' namespace(s), expected ' + EXPECTED_SURFACE.namespaces,
+    )
   }
   if (harness.warnings.length === 0) {
     throw new Error('failure branch did not warn (a silent null surface is not the preload degradation contract)')
@@ -1006,25 +1089,32 @@ export async function assertShimReinjectionNoop({ shimText, token = makeNativeTo
     shimText,
     token,
     onEnvelope: (message, api) => {
-      api.reply(message.id, { controlPlaneUrl: 'http://127.0.0.1:1', dshVersion: 'gate', version: 'gate', platform: 'darwin' })
+      api.reply(message.id, {
+        controlPlaneUrl: 'http://127.0.0.1:1',
+        dshVersion: 'gate',
+        version: 'gate',
+        platform: 'darwin',
+      })
     },
   })
-  await new Promise((resolveTick) => setImmediate(resolveTick))
+  await new Promise(resolveTick => setImmediate(resolveTick))
   const first = {
     envelopes: harness.envelopes.length,
     resolve: harness.sandbox.__dshChamberResolve,
     surface: harness.surface(),
   }
   vm.runInContext(injectShimToken(shimText, token), harness.sandbox, { filename: 'bridge-shim.js' })
-  await new Promise((resolveTick) => setImmediate(resolveTick))
+  await new Promise(resolveTick => setImmediate(resolveTick))
   const second = {
     envelopes: harness.envelopes.length,
     resolve: harness.sandbox.__dshChamberResolve,
     surface: harness.surface(),
   }
   const conflicts = []
-  if (harness.sandbox.__dshChamberShimInstalled !== true) conflicts.push('installed marker missing after the first injection')
-  if (second.envelopes !== first.envelopes) conflicts.push('re-injection posted ' + (second.envelopes - first.envelopes) + ' new envelope(s)')
+  if (harness.sandbox.__dshChamberShimInstalled !== true)
+    conflicts.push('installed marker missing after the first injection')
+  if (second.envelopes !== first.envelopes)
+    conflicts.push('re-injection posted ' + (second.envelopes - first.envelopes) + ' new envelope(s)')
   if (second.resolve !== first.resolve) conflicts.push('re-injection replaced __dshChamberResolve')
   if (second.surface !== first.surface) conflicts.push('re-injection replaced the public surface')
   if (first.surface === null) conflicts.push('the first injection never exposed the public surface')
@@ -1048,7 +1138,9 @@ async function main() {
   try {
     swiftOnly = loadSwiftOnlyAdditions()
   } catch (error) {
-    console.error('shim payload shape: FAILED — Swift-only whitelist: ' + (error instanceof Error ? error.message : String(error)))
+    console.error(
+      'shim payload shape: FAILED — Swift-only whitelist: ' + (error instanceof Error ? error.message : String(error)),
+    )
     return 1
   }
   let verdict
@@ -1064,14 +1156,17 @@ async function main() {
     return 1
   }
   if (verdict.mismatches.length > 0) {
-    console.error('shim payload shape: ' + verdict.mismatches.length + ' mismatch(es) across ' + verdict.checked + ' member(s):')
+    console.error(
+      'shim payload shape: ' + verdict.mismatches.length + ' mismatch(es) across ' + verdict.checked + ' member(s):',
+    )
     for (const mismatch of verdict.mismatches) console.error('  - ' + mismatch)
     return 1
   }
   if (verdict.missingFromManifest.length > 0 || verdict.unexposedManifestChannels.length > 0) {
     console.error('shim payload shape: manifest coverage mismatch')
     for (const channel of verdict.missingFromManifest) console.error('  - method channel not in manifest: ' + channel)
-    for (const channel of verdict.unexposedManifestChannels) console.error('  - manifest invoke channel has no method: ' + channel)
+    for (const channel of verdict.unexposedManifestChannels)
+      console.error('  - manifest invoke channel has no method: ' + channel)
     return 1
   }
   if (verdict.checked === 0) {
@@ -1107,7 +1202,13 @@ async function main() {
     return 1
   }
   if (runtime.mismatches.length > 0) {
-    console.error('shim payload shape (runtime): ' + runtime.mismatches.length + ' mismatch(es) across ' + runtime.checked + ' member(s):')
+    console.error(
+      'shim payload shape (runtime): ' +
+        runtime.mismatches.length +
+        ' mismatch(es) across ' +
+        runtime.checked +
+        ' member(s):',
+    )
     for (const mismatch of runtime.mismatches) console.error('  - ' + mismatch)
     return 1
   }
@@ -1127,7 +1228,9 @@ async function main() {
   }
   const runtimeProblems = []
   if (failure.attempts !== 11) {
-    runtimeProblems.push('failure branch made ' + failure.attempts + ' info attempt(s), expected 11 (1 + INFO_MAX_ATTEMPTS)')
+    runtimeProblems.push(
+      'failure branch made ' + failure.attempts + ' info attempt(s), expected 11 (1 + INFO_MAX_ATTEMPTS)',
+    )
   }
   runtimeProblems.push(...reinjection.conflicts)
   if (runtimeProblems.length > 0) {
@@ -1135,11 +1238,21 @@ async function main() {
     for (const problem of runtimeProblems) console.error('  - ' + problem)
     return 1
   }
-  console.log('shim payload shape: ' + verdict.checked + ' member(s) match preload ↔ shim (invoke payload keys + channels, manifest-locked)')
   console.log(
-    'shim runtime: ' + runtime.checked + ' member(s) executed in node:vm (' + runtime.invoked + ' invoke / '
-    + runtime.subscribed + ' push) with payloads equal to the preload call sites; failure branch exposed null scalars after '
-    + failure.attempts + ' rejections; re-injection is a no-op',
+    'shim payload shape: ' +
+      verdict.checked +
+      ' member(s) match preload ↔ shim (invoke payload keys + channels, manifest-locked)',
+  )
+  console.log(
+    'shim runtime: ' +
+      runtime.checked +
+      ' member(s) executed in node:vm (' +
+      runtime.invoked +
+      ' invoke / ' +
+      runtime.subscribed +
+      ' push) with payloads equal to the preload call sites; failure branch exposed null scalars after ' +
+      failure.attempts +
+      ' rejections; re-injection is a no-op',
   )
   return 0
 }

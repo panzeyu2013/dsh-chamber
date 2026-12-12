@@ -41,12 +41,7 @@ export interface ResolveScheduleResult {
 
 const MAX_TIMER_MS = 2_147_483_647
 
-function duration(
-  env: Record<string, string | undefined>,
-  name: string,
-  fallback: number,
-  problems: string[],
-): number {
+function duration(env: Record<string, string | undefined>, name: string, fallback: number, problems: string[]): number {
   const raw = env[name]
   if (raw === undefined || raw === '') return fallback
   const value = Number(raw)
@@ -62,11 +57,14 @@ function duration(
  * @param env - 进程环境（默认 process.env；测试注入）。
  * @returns 校验后的配置 + 非法项说明。
  */
-export function resolveUpdateScheduleConfig(
-  env: Record<string, string | undefined>,
-): ResolveScheduleResult {
+export function resolveUpdateScheduleConfig(env: Record<string, string | undefined>): ResolveScheduleResult {
   const problems: string[] = []
-  const intervalMs = duration(env, 'DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS', UPDATE_SCHEDULE_DEFAULTS.intervalMs, problems)
+  const intervalMs = duration(
+    env,
+    'DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS',
+    UPDATE_SCHEDULE_DEFAULTS.intervalMs,
+    problems,
+  )
   const maxBackoffMs = duration(
     env,
     'DSH_DESKTOP_UPDATE_CHECK_MAX_BACKOFF_MS',
@@ -104,11 +102,7 @@ export function resolveUpdateScheduleConfig(
  * @param input.random - [0,1) 随机源（测试注入固定值）。
  * @returns 毫秒延迟，≥ UPDATE_MIN_DELAY_MS。
  */
-export function nextCheckDelay(input: {
-  attempt: number
-  config: UpdateScheduleConfig
-  random: () => number
-}): number {
+export function nextCheckDelay(input: { attempt: number; config: UpdateScheduleConfig; random: () => number }): number {
   const attempt = Math.max(0, Math.floor(input.attempt))
   const base = Math.min(input.config.maxBackoffMs, input.config.intervalMs * 2 ** attempt)
   const span = base * input.config.jitter

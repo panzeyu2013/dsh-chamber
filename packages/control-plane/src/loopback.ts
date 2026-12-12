@@ -45,8 +45,14 @@ export function loopbackRequestOrigin(hostHeader: unknown): string | undefined {
     return undefined
   }
   if (!isLoopbackHostname(authority.hostname)) return undefined
-  if (authority.username !== '' || authority.password !== '' || authority.pathname !== '/'
-    || authority.search !== '' || authority.hash !== '' || authority.host !== hostHeader.toLowerCase()) {
+  if (
+    authority.username !== '' ||
+    authority.password !== '' ||
+    authority.pathname !== '/' ||
+    authority.search !== '' ||
+    authority.hash !== '' ||
+    authority.host !== hostHeader.toLowerCase()
+  ) {
     return undefined
   }
   return authority.origin

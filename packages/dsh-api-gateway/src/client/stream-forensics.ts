@@ -187,9 +187,11 @@ function pageSnapshotSink(instanceId?: string): ForensicsSink {
   return (entry: ForensicsEntry): void => {
     const page = pageGlobal()
     if (page?.dispatchEvent === undefined || page.CustomEvent === undefined) return
-    page.dispatchEvent(new page.CustomEvent(STREAM_FORENSICS_SNAPSHOT_EVENT, {
-      detail: { instanceId, entry },
-    }))
+    page.dispatchEvent(
+      new page.CustomEvent(STREAM_FORENSICS_SNAPSHOT_EVENT, {
+        detail: { instanceId, entry },
+      }),
+    )
   }
 }
 

@@ -104,26 +104,30 @@ interface PinnedDirectory {
 }
 
 function sameFileSnapshot(left: Stats, right: Stats): boolean {
-  return sameIdentity(left, right)
-    && left.isFile()
-    && right.isFile()
-    && left.nlink === 1
-    && right.nlink === 1
-    && left.size === right.size
-    && left.mtimeMs === right.mtimeMs
-    && left.ctimeMs === right.ctimeMs
+  return (
+    sameIdentity(left, right) &&
+    left.isFile() &&
+    right.isFile() &&
+    left.nlink === 1 &&
+    right.nlink === 1 &&
+    left.size === right.size &&
+    left.mtimeMs === right.mtimeMs &&
+    left.ctimeMs === right.ctimeMs
+  )
 }
 
 function samePreciseFileSnapshot(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev
-    && left.ino === right.ino
-    && left.isFile()
-    && right.isFile()
-    && left.nlink === 1n
-    && right.nlink === 1n
-    && left.size === right.size
-    && left.mtimeNs === right.mtimeNs
-    && left.ctimeNs === right.ctimeNs
+  return (
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.isFile() &&
+    right.isFile() &&
+    left.nlink === 1n &&
+    right.nlink === 1n &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs
+  )
 }
 
 /** The node:fs `constants` subset the no-follow strategy reads, injectable so both
@@ -163,16 +167,12 @@ export function resolveNoFollowFlags(
     // O_WRONLY|O_CREAT|O_EXCL mirrors the historical writer flags and is also the
     // fallback freshness proof: an already-present leaf fails the open with raw EEXIST.
     return {
-      flags: (constantsLike.O_WRONLY ?? 0)
-        | (constantsLike.O_CREAT ?? 0)
-        | (constantsLike.O_EXCL ?? 0)
-        | noFollow,
+      flags: (constantsLike.O_WRONLY ?? 0) | (constantsLike.O_CREAT ?? 0) | (constantsLike.O_EXCL ?? 0) | noFollow,
       kernelNoFollow: noFollow !== 0,
     }
   }
-  const directory = kind === 'directory' && typeof constantsLike.O_DIRECTORY === 'number'
-    ? constantsLike.O_DIRECTORY
-    : 0
+  const directory =
+    kind === 'directory' && typeof constantsLike.O_DIRECTORY === 'number' ? constantsLike.O_DIRECTORY : 0
   return {
     flags: (constantsLike.O_RDONLY ?? 0) | directory | noFollow,
     kernelNoFollow: noFollow !== 0,
@@ -206,9 +206,7 @@ export function openPrivateNoFollowSync(
       throw new Error(`私有路径的最终组件是符号链接，拒绝打开：${basename(path)}`)
     }
   }
-  const fd = kind === 'write'
-    ? openSync(path, flags, options.mode ?? PRIVATE_RUNTIME_FILE_MODE)
-    : openSync(path, flags)
+  const fd = kind === 'write' ? openSync(path, flags, options.mode ?? PRIVATE_RUNTIME_FILE_MODE) : openSync(path, flags)
   try {
     const stats = fstatSync(fd)
     if (!kernelNoFollow) {
@@ -219,7 +217,11 @@ export function openPrivateNoFollowSync(
     }
     return { fd, stats }
   } catch (error) {
-    try { closeSync(fd) } catch { /* already closed */ }
+    try {
+      closeSync(fd)
+    } catch {
+      /* already closed */
+    }
     throw error
   }
 }
@@ -233,14 +235,16 @@ function verifyPinnedDirectory(pin: PinnedDirectory, message: string): Stats {
   const opened = fstatSync(pin.fd)
   const atPath = lstatSync(pin.path)
   const parent = lstatSync(pin.parentPath)
-  if (!opened.isDirectory()
-    || atPath.isSymbolicLink()
-    || !atPath.isDirectory()
-    || !sameIdentity(pin.identity, opened)
-    || !sameIdentity(opened, atPath)
-    || parent.isSymbolicLink()
-    || !parent.isDirectory()
-    || !sameIdentity(pin.parentIdentity, parent)) {
+  if (
+    !opened.isDirectory() ||
+    atPath.isSymbolicLink() ||
+    !atPath.isDirectory() ||
+    !sameIdentity(pin.identity, opened) ||
+    !sameIdentity(opened, atPath) ||
+    parent.isSymbolicLink() ||
+    !parent.isDirectory() ||
+    !sameIdentity(pin.parentIdentity, parent)
+  ) {
     throw new Error(message)
   }
   return atPath
@@ -416,10 +420,7 @@ function removePinnedLeafBestEffort(
   try {
     verifyPinnedDirectory(parentPin, 'runtime 临时文件清理前父目录身份复验失败')
     const leaf = lstatSync(filePath)
-    if (leaf.isSymbolicLink()
-      || !leaf.isFile()
-      || leaf.nlink !== 1
-      || !sameIdentity(identity, leaf)) return
+    if (leaf.isSymbolicLink() || !leaf.isFile() || leaf.nlink !== 1 || !sameIdentity(identity, leaf)) return
     unlinkSync(filePath)
     verifyPinnedDirectory(parentPin, 'runtime 临时文件清理后父目录身份复验失败')
   } catch {
@@ -459,35 +460,45 @@ export function atomicWriteRuntimeFileNoFollow(
 
     verifyPinnedDirectory(parentPin, 'runtime 原子写提交前父目录身份复验失败')
     const tmpAtCommit = lstatSync(tmp)
-    if (tmpAtCommit.isSymbolicLink()
-      || !tmpAtCommit.isFile()
-      || tmpAtCommit.nlink !== 1
-      || !sameIdentity(tmpIdentity, tmpAtCommit)) {
+    if (
+      tmpAtCommit.isSymbolicLink() ||
+      !tmpAtCommit.isFile() ||
+      tmpAtCommit.nlink !== 1 ||
+      !sameIdentity(tmpIdentity, tmpAtCommit)
+    ) {
       throw new Error('runtime 原子写提交前身份复验失败')
     }
     ;(deps?.rename ?? renameSync)(tmp, filePath)
     const published = lstatSync(filePath)
     const parentAfter = lstatSync(parent)
-    if (published.isSymbolicLink()
-      || !published.isFile()
-      || published.nlink !== 1
-      || !sameIdentity(tmpIdentity, published)
-      || parentAfter.isSymbolicLink()
-      || !parentAfter.isDirectory()
-      || !sameIdentity(parentPin.identity, parentAfter)) {
+    if (
+      published.isSymbolicLink() ||
+      !published.isFile() ||
+      published.nlink !== 1 ||
+      !sameIdentity(tmpIdentity, published) ||
+      parentAfter.isSymbolicLink() ||
+      !parentAfter.isDirectory() ||
+      !sameIdentity(parentPin.identity, parentAfter)
+    ) {
       throw new Error('runtime 原子写发布后身份复验失败')
     }
     syncPinnedDirectory(parentPin, deps)
     const publishedAfterSync = lstatSync(filePath)
-    if (publishedAfterSync.isSymbolicLink()
-      || !publishedAfterSync.isFile()
-      || publishedAfterSync.nlink !== 1
-      || !sameIdentity(tmpIdentity, publishedAfterSync)) {
+    if (
+      publishedAfterSync.isSymbolicLink() ||
+      !publishedAfterSync.isFile() ||
+      publishedAfterSync.nlink !== 1 ||
+      !sameIdentity(tmpIdentity, publishedAfterSync)
+    ) {
       throw new Error('runtime 原子写 fsync 后文件身份复验失败')
     }
   } catch (error) {
     if (fd !== null) {
-      try { closeSync(fd) } catch { /* already closed */ }
+      try {
+        closeSync(fd)
+      } catch {
+        /* already closed */
+      }
       fd = null
     }
     removePinnedLeafBestEffort(parentPin, tmp, tmpIdentity)
@@ -530,13 +541,15 @@ export function createRuntimeFileExclusiveNoFollow(
 
     const written = fstatSync(fd)
     const atPath = lstatSync(filePath)
-    if (!written.isFile()
-      || written.nlink !== 1
-      || !sameIdentity(identity, written)
-      || atPath.isSymbolicLink()
-      || !atPath.isFile()
-      || atPath.nlink !== 1
-      || !sameIdentity(identity, atPath)) {
+    if (
+      !written.isFile() ||
+      written.nlink !== 1 ||
+      !sameIdentity(identity, written) ||
+      atPath.isSymbolicLink() ||
+      !atPath.isFile() ||
+      atPath.nlink !== 1 ||
+      !sameIdentity(identity, atPath)
+    ) {
       throw new Error('runtime 独占创建文件写入后身份复验失败')
     }
     verifyPinnedDirectory(parentPin, 'runtime 独占创建后父目录身份复验失败')
@@ -544,13 +557,15 @@ export function createRuntimeFileExclusiveNoFollow(
 
     const after = fstatSync(fd)
     const atPathAfterSync = lstatSync(filePath)
-    if (!after.isFile()
-      || after.nlink !== 1
-      || !sameIdentity(identity, after)
-      || atPathAfterSync.isSymbolicLink()
-      || !atPathAfterSync.isFile()
-      || atPathAfterSync.nlink !== 1
-      || !sameIdentity(identity, atPathAfterSync)) {
+    if (
+      !after.isFile() ||
+      after.nlink !== 1 ||
+      !sameIdentity(identity, after) ||
+      atPathAfterSync.isSymbolicLink() ||
+      !atPathAfterSync.isFile() ||
+      atPathAfterSync.nlink !== 1 ||
+      !sameIdentity(identity, atPathAfterSync)
+    ) {
       throw new Error('runtime 独占创建 fsync 后文件身份复验失败')
     }
   } finally {
@@ -570,11 +585,7 @@ function assertLeafMissing(filePath: string, message: string): void {
 }
 
 /** Remove only a verified, single-link regular file below a real runtime root. */
-export function removeRuntimeFileNoFollow(
-  baseDir: string,
-  filePath: string,
-  deps?: PrivateFsRemoveDeps,
-): void {
+export function removeRuntimeFileNoFollow(baseDir: string, filePath: string, deps?: PrivateFsRemoveDeps): void {
   inspectRealDirectory(baseDir, false)
   const root = runtimeRootPath(baseDir)
   let rootInfo: Stats
@@ -614,11 +625,13 @@ export function removeRuntimeFileNoFollow(
     }
     verifyPinnedDirectory(parentPin, 'runtime 私有文件删除前父目录身份复验失败')
     const leafAtCommit = lstatSync(filePath)
-    if (leafAtCommit.isSymbolicLink()
-      || !leafAtCommit.isFile()
-      || leafAtCommit.nlink !== 1
-      || !sameIdentity(leaf, leafAtCommit)
-      || (deps?.expectedIdentity !== undefined && !sameIdentity(leafAtCommit, deps.expectedIdentity))) {
+    if (
+      leafAtCommit.isSymbolicLink() ||
+      !leafAtCommit.isFile() ||
+      leafAtCommit.nlink !== 1 ||
+      !sameIdentity(leaf, leafAtCommit) ||
+      (deps?.expectedIdentity !== undefined && !sameIdentity(leafAtCommit, deps.expectedIdentity))
+    ) {
       throw new Error(`runtime 私有文件删除提交前身份已替换：${basename(filePath)}`)
     }
     unlinkSync(filePath)
@@ -632,9 +645,11 @@ export function removeRuntimeFileNoFollow(
 }
 
 function sameLeafKind(left: Stats, right: Stats): boolean {
-  return left.isFile() === right.isFile()
-    && left.isSymbolicLink() === right.isSymbolicLink()
-    && left.isDirectory() === right.isDirectory()
+  return (
+    left.isFile() === right.isFile() &&
+    left.isSymbolicLink() === right.isSymbolicLink() &&
+    left.isDirectory() === right.isDirectory()
+  )
 }
 
 /**
@@ -743,9 +758,7 @@ export function readPrivateFileStateNoFollow(
     }
     try {
       const parentAfter = lstatSync(parent)
-      return parentAfter.isDirectory()
-        && !parentAfter.isSymbolicLink()
-        && sameIdentity(parentBefore, parentAfter)
+      return parentAfter.isDirectory() && !parentAfter.isSymbolicLink() && sameIdentity(parentBefore, parentAfter)
         ? { kind: 'missing' }
         : { kind: 'corrupt', detail: '私有文件父目录身份不稳定：' + basename(parent) }
     } catch (error) {
@@ -787,12 +800,14 @@ export function readPrivateFileStateNoFollow(
     const afterPrecise = fstatSync(fd, { bigint: true })
     const leafAfter = lstatSync(filePath)
     const parentAfter = lstatSync(parent)
-    if (!sameFileSnapshot(beforeRead, after)
-      || !samePreciseFileSnapshot(beforeReadPrecise, afterPrecise)
-      || !sameIdentity(after, leafAfter)
-      || parentAfter.isSymbolicLink()
-      || !parentAfter.isDirectory()
-      || !sameIdentity(parentBefore, parentAfter)) {
+    if (
+      !sameFileSnapshot(beforeRead, after) ||
+      !samePreciseFileSnapshot(beforeReadPrecise, afterPrecise) ||
+      !sameIdentity(after, leafAfter) ||
+      parentAfter.isSymbolicLink() ||
+      !parentAfter.isDirectory() ||
+      !sameIdentity(parentBefore, parentAfter)
+    ) {
       return { kind: 'corrupt', detail: '私有文件读取后身份复验失败：' + basename(filePath) }
     }
     return {
@@ -811,7 +826,11 @@ export function readPrivateFileStateNoFollow(
     return { kind: 'corrupt', detail: '私有文件读取失败：' + basename(filePath) }
   } finally {
     if (fd !== null) {
-      try { closeSync(fd) } catch { /* best effort */ }
+      try {
+        closeSync(fd)
+      } catch {
+        /* best effort */
+      }
     }
   }
 }
@@ -863,12 +882,14 @@ export function syncPrivateFileNoFollow(
     syncFd(opened.fd, deps)
     const after = fstatSync(opened.fd)
     const atPath = lstatSync(filePath)
-    if (!after.isFile()
-      || after.nlink !== 1
-      || atPath.isSymbolicLink()
-      || !atPath.isFile()
-      || atPath.nlink !== 1
-      || !sameIdentity(after, atPath)) {
+    if (
+      !after.isFile() ||
+      after.nlink !== 1 ||
+      atPath.isSymbolicLink() ||
+      !atPath.isFile() ||
+      atPath.nlink !== 1 ||
+      !sameIdentity(after, atPath)
+    ) {
       throw new Error(`${label} fsync 后身份复验失败`)
     }
   } finally {
@@ -969,7 +990,9 @@ export async function openPrivateNoFollowReadAsync(
     }
     return { handle, stats }
   } catch (error) {
-    await handle.close().catch(() => { /* best effort */ })
+    await handle.close().catch(() => {
+      /* best effort */
+    })
     throw error
   }
 }

@@ -29,17 +29,8 @@ import { registerSessionStreamHealthSeat } from './session-stream-health-seat.ts
 import type { MachineCatalog } from './machine-catalog.ts'
 import { getOpenInChoice, setOpenInChoice, subscribeOpenInChoice } from './choice-store.ts'
 import { en, zh, type OpenInKey } from '../locales.ts'
-import {
-  parseOpenInSource,
-  parseOpenInSourceFingerprint,
-} from '../shared/capabilities.ts'
-import {
-  bridgePlatform,
-  getOpenInApps,
-  refreshApps,
-  subscribeOpenIn,
-  type Translate,
-} from '../shared/coordinator.ts'
+import { parseOpenInSource, parseOpenInSourceFingerprint } from '../shared/capabilities.ts'
+import { bridgePlatform, getOpenInApps, refreshApps, subscribeOpenIn, type Translate } from '../shared/coordinator.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -118,7 +109,9 @@ export function apply(ctx: ClientContext): void {
     // key would let a remote target overwrite the local choice (and vice versa).
     choice: {
       get: () => getOpenInChoice(source.sourceId),
-      set: (appId: string) => { setOpenInChoice(source.sourceId, appId) },
+      set: (appId: string) => {
+        setOpenInChoice(source.sourceId, appId)
+      },
       subscribe: subscribeOpenInChoice,
     },
     platform: bridgePlatform(),
@@ -144,23 +137,28 @@ export function apply(ctx: ClientContext): void {
 
   registerRemoteFileOpen(ctx, adapter, injected, t)
 
-  ctx.slots.inject(OPEN_IN_HEADER_SLOT, () => ctx.slots.register({
-    name: OPEN_IN_HEADER_SLOT,
-    // Our own id, deliberately NOT the official row's `open-in-app`. The official
-    // client row loads from the host graph (chamber-covered.ts does not skip
-    // it) for its file-level seats; its own header entry stays inert on this page
-    // because it reads document-relative `open-in-app/*` routes that resolve to
-    // the control-plane origin. Distinct list ids are what let both entries
-    // coexist: the registry THROWS on a duplicate id at one priority.
-    id: 'open-in',
-    // Row order ascends by `order` (default 0). -10 is the official `open-in-app`
-    // row's own value; the vendor Session-log header action is gone upstream, so
-    // the button sorts left of default-0 entries.
-    order: -10,
-    // Neutral entry label (slot diagnostics — the user-facing copy comes from the component).
-    label: () => t('titleOpen'),
-    inject: injected,
-  }, OpenInButton))
+  ctx.slots.inject(OPEN_IN_HEADER_SLOT, () =>
+    ctx.slots.register(
+      {
+        name: OPEN_IN_HEADER_SLOT,
+        // Our own id, deliberately NOT the official row's `open-in-app`. The official
+        // client row loads from the host graph (chamber-covered.ts does not skip
+        // it) for its file-level seats; its own header entry stays inert on this page
+        // because it reads document-relative `open-in-app/*` routes that resolve to
+        // the control-plane origin. Distinct list ids are what let both entries
+        // coexist: the registry THROWS on a duplicate id at one priority.
+        id: 'open-in',
+        // Row order ascends by `order` (default 0). -10 is the official `open-in-app`
+        // row's own value; the vendor Session-log header action is gone upstream, so
+        // the button sorts left of default-0 entries.
+        order: -10,
+        // Neutral entry label (slot diagnostics — the user-facing copy comes from the component).
+        label: () => t('titleOpen'),
+        inject: injected,
+      },
+      OpenInButton,
+    ),
+  )
   // The official rc.2 Files-tab seat, same entry with the owner's directory:
   // the file tree hands over the displayed root, so the button opens exactly
   // what the reader is looking at. Adopted (ruling D-01 = B) after the official
@@ -168,14 +166,19 @@ export function apply(ctx: ClientContext): void {
   // our per-source view-model and launch carrier are what make the seat usable
   // across sources. Distinct id from the official 'open-in-app', same as the
   // header seat: list entries may coexist, duplicate ids at one priority throw.
-  ctx.slots.inject(FILES_ACTIONS_SLOT, () => ctx.slots.register({
-    name: FILES_ACTIONS_SLOT,
-    id: 'open-in',
-    // No order: the official occupant keeps the default 0 and this hole has no
-    // default-0 neighbour to sort against — list rows otherwise render in ledger
-    // order. Same inject closure as the header seat, so both
-    // seats share one per-source adapter and one per-source choice.
-    label: () => t('titleOpen'),
-    inject: injected,
-  }, OpenInButton))
+  ctx.slots.inject(FILES_ACTIONS_SLOT, () =>
+    ctx.slots.register(
+      {
+        name: FILES_ACTIONS_SLOT,
+        id: 'open-in',
+        // No order: the official occupant keeps the default 0 and this hole has no
+        // default-0 neighbour to sort against — list rows otherwise render in ledger
+        // order. Same inject closure as the header seat, so both
+        // seats share one per-source adapter and one per-source choice.
+        label: () => t('titleOpen'),
+        inject: injected,
+      },
+      OpenInButton,
+    ),
+  )
 }

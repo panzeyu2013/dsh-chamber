@@ -51,7 +51,7 @@ export function pluginNotice(diagnostic: PluginGraphDiagnostic | undefined): Plu
         kind: 'load-failed',
         action: 'retry',
         ...id,
-        ...diagnostic.message === undefined ? {} : { message: diagnostic.message },
+        ...(diagnostic.message === undefined ? {} : { message: diagnostic.message }),
       }
     // `ok`, channel facts and the cross-instance drift (whose surface is the connections
     // page's per-instance diagnostic line) carry no strip fact.

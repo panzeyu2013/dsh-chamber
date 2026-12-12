@@ -134,9 +134,7 @@ async function gatewayJsonRequest(
     ...(options.socketPath === undefined ? {} : { socketPath: options.socketPath }),
   })
   if (outcome.kind === 'response') return { status: outcome.status, payload: outcome.payload }
-  throw outcome.kind === 'oversize'
-    ? new Error('gateway plugin sync response exceeds the size bound')
-    : outcome.error
+  throw outcome.kind === 'oversize' ? new Error('gateway plugin sync response exceeds the size bound') : outcome.error
 }
 
 /** Sync the local chamber host packages into the gateway seed cache. */
@@ -192,17 +190,26 @@ export async function syncGatewayChamberPlugins(options: {
       ...(options.socketPath === undefined ? {} : { socketPath: options.socketPath }),
     })
     if (status.status !== 200) {
-      options.logger.warn(`[dsh-chamber] gateway plugin sync: status projection failed (HTTP ${status.status}); skipped`)
-      return { uploaded: false, skipped: false, failed: true, error: `gateway plugin status projection failed (HTTP ${status.status})` }
+      options.logger.warn(
+        `[dsh-chamber] gateway plugin sync: status projection failed (HTTP ${status.status}); skipped`,
+      )
+      return {
+        uploaded: false,
+        skipped: false,
+        failed: true,
+        error: `gateway plugin status projection failed (HTTP ${status.status})`,
+      }
     }
     // C1 — the target may have been revoked/re-bound while the GET was in flight: no
     // upload may ride the status answer (design 21 §6.5, fence checkpoint 1).
     const afterGet = fenceFailure()
     if (afterGet !== null) return afterGet
     const rows = (status.payload as { items?: Array<{ name?: unknown; version?: unknown }> })?.items ?? []
-    const cached = new Map(rows
-      .filter(row => typeof row?.name === 'string' && typeof row?.version === 'string')
-      .map(row => [row.name as string, row.version as string]))
+    const cached = new Map(
+      rows
+        .filter(row => typeof row?.name === 'string' && typeof row?.version === 'string')
+        .map(row => [row.name as string, row.version as string]),
+    )
 
     for (const pkg of options.packages) {
       let localVersion: string | null = null
@@ -214,7 +221,9 @@ export async function syncGatewayChamberPlugins(options: {
         continue
       }
       if (localVersion === null) {
-        options.logger.warn(`[dsh-chamber] gateway plugin sync: local ${pkg.name} package.json has no string version; skipped`)
+        options.logger.warn(
+          `[dsh-chamber] gateway plugin sync: local ${pkg.name} package.json has no string version; skipped`,
+        )
         continue
       }
       if (cached.get(pkg.name) === localVersion) continue
@@ -231,9 +240,10 @@ export async function syncGatewayChamberPlugins(options: {
         // Carry the gateway's own refusal reason when it sent one (a bare "HTTP 400"
         // leaves no remediation); it is re-sanitized before reaching any renderer.
         const refused = put.payload as { error?: unknown } | null
-        const reason = refused !== null && typeof refused.error === 'string' && refused.error !== ''
-          ? sanitizeErrorText(refused.error).slice(0, 300)
-          : null
+        const reason =
+          refused !== null && typeof refused.error === 'string' && refused.error !== ''
+            ? sanitizeErrorText(refused.error).slice(0, 300)
+            : null
         const failure = `uploading ${pkg.name} failed (HTTP ${put.status}${reason === null ? '' : `: ${reason}`})`
         options.logger.warn(`[dsh-chamber] gateway plugin sync: ${failure}; the managed dsh keeps running without it`)
         if (firstFailure === null) firstFailure = failure
@@ -313,7 +323,9 @@ function captureSyncTarget(
 }
 
 /** The dial binding (no headers, no recordGen): a session renewal keeps it equal. */
-function dialBindingKeyOf(facts: Pick<ActiveRegistration['facts'], 'url' | 'transport' | 'authority' | 'spkiPin' | 'socketPath'>): string {
+function dialBindingKeyOf(
+  facts: Pick<ActiveRegistration['facts'], 'url' | 'transport' | 'authority' | 'spkiPin' | 'socketPath'>,
+): string {
   return registrationKey({
     url: facts.url,
     transport: facts.transport,
@@ -325,11 +337,7 @@ function dialBindingKeyOf(facts: Pick<ActiveRegistration['facts'], 'url' | 'tran
 }
 
 /** True while the committed target still matches the captured dial binding + incarnation. */
-function syncTargetStillBound(
-  deps: GatewaySyncLegDeps,
-  id: string,
-  captured: SyncTargetCapture,
-): boolean {
+function syncTargetStillBound(deps: GatewaySyncLegDeps, id: string, captured: SyncTargetCapture): boolean {
   const view = deps.registrations.snapshot(id)
   if (view === undefined) return false
   if (view.transportGen !== captured.transportGen) return false
@@ -345,7 +353,14 @@ function syncTargetStillBound(
  * (a rejected promise is observed here so a join can never leak it as unhandled).
  */
 export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
-  const logger = deps.logger ?? { warn(message: string): void { console.warn(message) }, log(message: string): void { console.log(message) } }
+  const logger = deps.logger ?? {
+    warn(message: string): void {
+      console.warn(message)
+    },
+    log(message: string): void {
+      console.log(message)
+    },
+  }
   const inFlight = new Map<string, Promise<GatewayPluginSyncResult | null>>()
 
   const runPass = async (
@@ -375,9 +390,7 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
         })
       } catch (error) {
         // Not built/bundled in this runtime — still loud：静默跳过会表现成「gateway 缺少 chamber host 包」而无诊断。
-        logger.warn(
-          `chamber host package source skipped (${source.name}): ${sanitizeErrorText(describeError(error))}`,
-        )
+        logger.warn(`chamber host package source skipped (${source.name}): ${sanitizeErrorText(describeError(error))}`)
       }
     }
     const fence = (): boolean => syncTargetStillBound(deps, id, captured)
@@ -408,7 +421,9 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
    *  loop (one re-run max, and a revoked target keeps the first answer). */
   const runPassWithFenceRetry = async (id: string): Promise<GatewayPluginSyncResult | null> => {
     const capturedBox: SyncTargetCapture[] = []
-    const first = await runPass(id, value => { capturedBox.push(value) })
+    const first = await runPass(id, value => {
+      capturedBox.push(value)
+    })
     if (first === null) return first
     const captured = capturedBox[0]
     const current = deps.registrations.snapshot(id)
@@ -427,8 +442,8 @@ export function createGatewaySyncLeg(deps: GatewaySyncLegDeps): GatewaySyncLeg {
     // incarnation-only change it already aborted on is left to the next ready edge.
     const attemptNow = deps.attemptFactsFor(id)
     const incarnationMoved = attemptNow !== null && attemptNow.state !== captured.incarnation
-    const dialMoved = current.transportGen !== captured.transportGen
-      || dialBindingKeyOf(current.facts) !== captured.bindingKey
+    const dialMoved =
+      current.transportGen !== captured.transportGen || dialBindingKeyOf(current.facts) !== captured.bindingKey
     const completedMoved = dialMoved || incarnationMoved
     // A failed pass re-runs on any committed movement (a re-registration that keeps the dial
     // binding may still recover a wire failure); a completed pass never re-runs for a bare

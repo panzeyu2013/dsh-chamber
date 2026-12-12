@@ -32,7 +32,9 @@ export function createSnapshotStore<T>(initial: T): SnapshotStore<T> {
     },
     subscribe: (listener: SnapshotListener) => {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 }

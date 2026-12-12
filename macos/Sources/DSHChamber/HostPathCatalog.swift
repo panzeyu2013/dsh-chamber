@@ -50,12 +50,13 @@ struct HostPathCatalogModel: Equatable {
             // 的降级（页面按精确 size 配对会失配 → 文件回退上传），不是静默放行。
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
             let isDirectory = values?.isDirectory ?? false
-            next.append(HostPathCatalogEntry(
-                path: path,
-                name: url.lastPathComponent,
-                size: isDirectory ? -1 : Int64(values?.fileSize ?? 0),
-                isDirectory: isDirectory
-            ))
+            next.append(
+                HostPathCatalogEntry(
+                    path: path,
+                    name: url.lastPathComponent,
+                    size: isDirectory ? -1 : Int64(values?.fileSize ?? 0),
+                    isDirectory: isDirectory
+                ))
             if next.count >= Self.maxEntries { break }
         }
         entries = next
@@ -104,20 +105,22 @@ final class HostPathCatalogService {
     private var pendingPick: PendingPick?
 
     /// 可注入探针：测试直接驱动 `poll()`（同步执行器），不依赖真实拖拽。
-    init(changeCount: @escaping () -> Int = { NSPasteboard(name: .drag).changeCount },
-         readFileURLs: @escaping () -> [URL] = { HostPathCatalogService.dragPasteboardFileURLs() },
-         scheduleAdopt: @escaping (@escaping () -> Void) -> Void = { work in
-             // 串行队列：同一时刻只允许一次 read+stat 在飞（adoptRequest 只丢弃过期发布、
-             // 不约束读；并发全局队列会在连续 changeCount 跳变时重入拖拽板/网络卷 stat）。
-             HostPathCatalogService.adoptQueue.async(execute: work)
-         },
-         schedulePickedAdopt: @escaping (@escaping () -> Void) -> Void = { work in
-             HostPathCatalogService.pickedQueue.async(execute: work)
-         },
-         deliver: @escaping (@escaping () -> Void) -> Void = { work in
-             DispatchQueue.main.async(execute: work)
-         },
-         pollInterval: TimeInterval = 0.15) {
+    init(
+        changeCount: @escaping () -> Int = { NSPasteboard(name: .drag).changeCount },
+        readFileURLs: @escaping () -> [URL] = { HostPathCatalogService.dragPasteboardFileURLs() },
+        scheduleAdopt: @escaping (@escaping () -> Void) -> Void = { work in
+            // 串行队列：同一时刻只允许一次 read+stat 在飞（adoptRequest 只丢弃过期发布、
+            // 不约束读；并发全局队列会在连续 changeCount 跳变时重入拖拽板/网络卷 stat）。
+            HostPathCatalogService.adoptQueue.async(execute: work)
+        },
+        schedulePickedAdopt: @escaping (@escaping () -> Void) -> Void = { work in
+            HostPathCatalogService.pickedQueue.async(execute: work)
+        },
+        deliver: @escaping (@escaping () -> Void) -> Void = { work in
+            DispatchQueue.main.async(execute: work)
+        },
+        pollInterval: TimeInterval = 0.15
+    ) {
         self.changeCount = changeCount
         self.readFileURLs = readFileURLs
         self.scheduleAdopt = scheduleAdopt
@@ -288,17 +291,19 @@ final class HostPathCatalogService {
         let currentGeneration = generation
         // 原生侧唯一诊断：实机验收时可在 shell.log 看到每次换代与条目数。
         shellLog("[shell] 宿主路径快照 gen=\(currentGeneration) entries=\(entries.count) source=\(source)")
-        push?(AnyCodable.object([
-            "generation": .number(Double(currentGeneration)),
-            "source": .string(source.rawValue),
-            "entries": .array(entries.map { entry in
-                .object([
-                    "path": .string(entry.path),
-                    "name": .string(entry.name),
-                    "size": .number(Double(entry.size)),
-                    "isDirectory": .bool(entry.isDirectory),
-                ])
-            }),
-        ]))
+        push?(
+            AnyCodable.object([
+                "generation": .number(Double(currentGeneration)),
+                "source": .string(source.rawValue),
+                "entries": .array(
+                    entries.map { entry in
+                        .object([
+                            "path": .string(entry.path),
+                            "name": .string(entry.name),
+                            "size": .number(Double(entry.size)),
+                            "isDirectory": .bool(entry.isDirectory),
+                        ])
+                    }),
+            ]))
     }
 }

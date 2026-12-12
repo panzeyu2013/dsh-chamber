@@ -12,12 +12,7 @@
  */
 import { createRequire as nodeCreateRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import {
-  acquireStateRootLease,
-  type Logger,
-  type PlaneHandle,
-  type StateRootLease,
-} from '@dsh-chamber/control-plane'
+import { acquireStateRootLease, type Logger, type PlaneHandle, type StateRootLease } from '@dsh-chamber/control-plane'
 import {
   canonicalRegistryOrigin,
   DEFAULT_REGISTRY_ORIGIN,
@@ -91,7 +86,12 @@ export interface GatewayRuntimeManager {
   transactionWorkspace: string | null
   startupTransaction(): Promise<{ blockedReason: string | null }>
   status(): Promise<GatewayRuntimeStatus>
-  activationFacts(): { sourceVersion: string | null; sourceIsBuiltin: boolean; sourceWasKnownGood: boolean; knownGoodVersion: string | null }
+  activationFacts(): {
+    sourceVersion: string | null
+    sourceIsBuiltin: boolean
+    sourceWasKnownGood: boolean
+    knownGoodVersion: string | null
+  }
   /** All runtime writers are single-flight, but only activation transactions
    * quarantine the already-running dsh from proxy/feature exposure. */
   mutationInProgress(): boolean
@@ -192,9 +192,7 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
   const platform = options.platform ?? process.platform
   // Windows is an explicitly read-only projection: do not enter the POSIX
   // O_NOFOLLOW/O_DIRECTORY writer primitives (no equivalent Node open flags).
-  const stateRoot = platform === 'win32'
-    ? join(baseDir, 'dsh-runtime')
-    : ensureRuntimeRootNoFollow(baseDir)
+  const stateRoot = platform === 'win32' ? join(baseDir, 'dsh-runtime') : ensureRuntimeRootNoFollow(baseDir)
   const dshHome = join(baseDir, 'dsh-home')
   const anchor = config.plane.dshWorkspacePath
   const envPath = process.env.DSH_GATEWAY_DSH_PATH?.trim() || null
@@ -214,9 +212,10 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     }
     adoptedLease.assertCurrent()
   }
-  const selfLease = adoptedLease === undefined && platform !== 'win32'
-    ? acquireStateRootLease(baseDir, { scope: 'state-root', flavor: 'gateway', logger })
-    : null
+  const selfLease =
+    adoptedLease === undefined && platform !== 'win32'
+      ? acquireStateRootLease(baseDir, { scope: 'state-root', flavor: 'gateway', logger })
+      : null
 
   // Projection facts: runtime modules write through these handles; status() reads them back.
   let startupBlockReason: string | null = null
@@ -235,7 +234,9 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     logger,
     getStartupBlockReason: () => startupBlockReason,
     // Read through `options` at call time: a host may install the hook after construction.
-    onQuarantineChange: (active) => { options.onActivationQuarantineChange?.(active) },
+    onQuarantineChange: active => {
+      options.onActivationQuarantineChange?.(active)
+    },
   })
 
   const facts = createRuntimeWorkspaceFacts({
@@ -318,8 +319,12 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     assertMutationIdle,
     hooks: {
       invalidateDiskCache,
-      setStartupBlockReason: (value) => { startupBlockReason = value },
-      setOperationError: (value) => { operationError = value },
+      setStartupBlockReason: value => {
+        startupBlockReason = value
+      },
+      setOperationError: value => {
+        operationError = value
+      },
     },
   })
 
@@ -337,12 +342,20 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     pnpmEntry,
     scheduleKnownGoodPromotion: options.scheduleKnownGoodPromotion,
     rollbackLeaseWaitMs: options.rollbackLeaseWaitMs ?? ROLLBACK_LEASE_WAIT_MS,
-    releaseSelfLease: () => { selfLease?.release() },
+    releaseSelfLease: () => {
+      selfLease?.release()
+    },
     hooks: {
       invalidateDiskCache,
-      setOperationError: (value) => { operationError = value },
-      setRestartOutcome: (value) => { restartOutcome = value },
-      setStartOutcome: (value) => { startOutcome = value },
+      setOperationError: value => {
+        operationError = value
+      },
+      setRestartOutcome: value => {
+        restartOutcome = value
+      },
+      setStartOutcome: value => {
+        startOutcome = value
+      },
     },
   })
   // Version selection/apply/rollback/cleanup and builtin restore: mutation bodies
@@ -366,11 +379,21 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     hooks: {
       invalidateDiskCache,
       runStorePruneIfNeeded: lifecycle.pruneStoreIfNeeded,
-      setStartupBlockReason: (value) => { startupBlockReason = value },
-      setOperationError: (value) => { operationError = value },
-      setRestartOutcome: (value) => { restartOutcome = value },
-      setStartOutcome: (value) => { startOutcome = value },
-      setInstallProgress: (value) => { installProgress = value },
+      setStartupBlockReason: value => {
+        startupBlockReason = value
+      },
+      setOperationError: value => {
+        operationError = value
+      },
+      setRestartOutcome: value => {
+        restartOutcome = value
+      },
+      setStartOutcome: value => {
+        startOutcome = value
+      },
+      setInstallProgress: value => {
+        installProgress = value
+      },
     },
   })
 
@@ -386,12 +409,17 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     startup,
     hooks: {
       invalidateDiskCache,
-      setStartupBlockReason: (value) => { startupBlockReason = value },
-      setOperationError: (value) => { operationError = value },
-      setRestartOutcome: (value) => { restartOutcome = value },
+      setStartupBlockReason: value => {
+        startupBlockReason = value
+      },
+      setOperationError: value => {
+        operationError = value
+      },
+      setRestartOutcome: value => {
+        restartOutcome = value
+      },
     },
   })
-
 
   // Status projection: read-only over every module handle.
   const projection = createRuntimeStatusProjection({
@@ -438,8 +466,12 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
       writeFence.assertManagerReadable()
       return facts.resolveWorkspace()
     },
-    get transactionWorkspace() { return startup.transactionWorkspace() },
-    set transactionWorkspace(value: string | null) { startup.setTransactionWorkspace(value) },
+    get transactionWorkspace() {
+      return startup.transactionWorkspace()
+    },
+    set transactionWorkspace(value: string | null) {
+      startup.setTransactionWorkspace(value)
+    },
     startupTransaction: () => writeFence.trackOperation(startup.startupTransaction()),
     status: projection.status,
     activationFacts: () => {
@@ -453,13 +485,13 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     internalSpawnActive: writeFence.internalSpawnActive,
     observeLocalState: lifecycle.observeLocalState,
     listVersions: versions.listVersions,
-    select: (version) => writeFence.trackOperation(versions.select(version)),
+    select: version => writeFence.trackOperation(versions.select(version)),
     apply: () => writeFence.trackOperation(versions.apply()),
     applyNow: versions.applyNow,
     applyNowPreflight: versions.applyNowPreflight,
-    rollback: (version) => writeFence.trackOperation(versions.rollback(version)),
-    cleanupVersion: (version) => writeFence.trackOperation(versions.cleanupVersion(version)),
-    restorePreRollback: (stashName) => writeFence.trackOperation(recovery.restorePreRollbackStash(stashName)),
+    rollback: version => writeFence.trackOperation(versions.rollback(version)),
+    cleanupVersion: version => writeFence.trackOperation(versions.cleanupVersion(version)),
+    restorePreRollback: stashName => writeFence.trackOperation(recovery.restorePreRollbackStash(stashName)),
     recoverMetadata: () => writeFence.trackOperation(recovery.recoverMetadata()),
     metadataRecoveryPending: recovery.metadataRecoveryPending,
     pruneStoreIfNeeded: lifecycle.pruneStoreIfNeeded,
@@ -474,7 +506,7 @@ export function createGatewayRuntimeManager(options: GatewayRuntimeManagerOption
     beginProfileWrite,
     applyNowInFlight: () => writeFence.isApplyNowInFlight(),
     getRegistry,
-    setRegistry: (origin) => writeFence.trackOperation(setRegistry(origin)),
+    setRegistry: origin => writeFence.trackOperation(setRegistry(origin)),
     dispose: lifecycle.dispose,
   }
 }

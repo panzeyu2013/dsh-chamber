@@ -36,9 +36,7 @@ export interface CarrierFailureEnvironment {
 export const CARRIER_FACT_MESSAGE_MAX = 200
 
 /** Build the per-ctx reporter: counts, bounds and publishes every carrier failure. */
-export function createCarrierFailureReporter(
-  env: CarrierFailureEnvironment = {},
-): (error: unknown) => void {
+export function createCarrierFailureReporter(env: CarrierFailureEnvironment = {}): (error: unknown) => void {
   const now = env.now ?? ((): number => Date.now())
   const dispatch = env.dispatch ?? dispatchPageEvent
   const reported = new WeakSet<object>()
@@ -49,9 +47,10 @@ export function createCarrierFailureReporter(
       reported.add(error)
     }
     count += 1
-    const name = typeof error === 'object' && error !== null && 'name' in error
-      ? String((error as { name?: unknown }).name ?? '')
-      : ''
+    const name =
+      typeof error === 'object' && error !== null && 'name' in error
+        ? String((error as { name?: unknown }).name ?? '')
+        : ''
     const message = error instanceof Error ? error.message : String(error ?? '')
     const fact: CarrierFailureFact = {
       instanceId: env.instanceId,
@@ -90,7 +89,7 @@ export async function* reportStreamCarrierFailures<Item>(
   report: (error: unknown) => void,
 ): AsyncGenerator<Item> {
   try {
-    yield * source
+    yield* source
   } catch (error) {
     if (isCarrierFailure(error)) report(error)
     throw error

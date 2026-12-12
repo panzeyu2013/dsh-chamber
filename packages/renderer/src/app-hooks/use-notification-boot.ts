@@ -11,7 +11,10 @@ import { browserBootTokenStorage, loadBootToken } from '../boot-token.ts'
 import { createCompleteLedger } from '../complete-ledger.ts'
 import { createNotificationOutbox } from '../notification-outbox.ts'
 import {
-  browserNotificationStorage, loadNotifications, notificationOutcomeTable, notificationPendingTable,
+  browserNotificationStorage,
+  loadNotifications,
+  notificationOutcomeTable,
+  notificationPendingTable,
   type NotificationStorageLike,
 } from '../notification-store.ts'
 
@@ -30,16 +33,22 @@ export function useNotificationBoot() {
   // durable 三表（notifiedRuns 身份哨兵 / pending 压制结算位 / outcomes 标题一次性身份）从 v4 落盘
   // 恢复；armed/settleFence/generation/goalKnown 易失。fresh 丢弃 pending（loud），same 只做
   // 上界卫生。身份面与水位面并列、互不混写。
-  const completeLedgerRef = useRef(createCompleteLedger(notificationsBoot.payload.notifiedRuns, {
-    pending: notificationPendingTable(notificationsBoot.payload),
-    outcomes: notificationOutcomeTable(notificationsBoot.payload),
-    boot: notificationsBoot.boot.verdict,
-    onDiagnostic: (message, detail) => console.warn('[renderer] complete-ledger: ' + message, detail ?? ''),
-  }))
+  const completeLedgerRef = useRef(
+    createCompleteLedger(notificationsBoot.payload.notifiedRuns, {
+      pending: notificationPendingTable(notificationsBoot.payload),
+      outcomes: notificationOutcomeTable(notificationsBoot.payload),
+      boot: notificationsBoot.boot.verdict,
+      onDiagnostic: (message, detail) => console.warn('[renderer] complete-ledger: ' + message, detail ?? ''),
+    }),
+  )
   // native 投递 journal（唯一 native 调用层）：pending 行 durable，跨 reload 继续投递。
   const [notificationOutbox] = useState(() => createNotificationOutbox(notificationsBoot.storage, Date.now, true))
   const notificationOutboxRef = useRef(notificationOutbox)
   return {
-    notificationsBoot, notificationStorageRef, completeLedgerRef, notificationOutbox, notificationOutboxRef,
+    notificationsBoot,
+    notificationStorageRef,
+    completeLedgerRef,
+    notificationOutbox,
+    notificationOutboxRef,
   }
 }

@@ -11,8 +11,12 @@ import { isAbsolute, resolve } from 'node:path'
 export const nodeFileSystem: WorktreeFileSystem = {
   realpath,
   lstat,
-  async *readDirectory(path) { yield* await opendir(path) },
-  mkdir: async path => { await mkdir(path, { recursive: true }) },
+  async *readDirectory(path) {
+    yield* await opendir(path)
+  },
+  mkdir: async path => {
+    await mkdir(path, { recursive: true })
+  },
   exists: async path => {
     try {
       await access(path)
@@ -35,7 +39,9 @@ export const nodeFileSystem: WorktreeFileSystem = {
   },
   // CREATE-ONLY: `wx` fails with EEXIST instead of truncating, so an existing pool ignore
   // file (or any pre-existing path) is never rewritten.
-  writeFile: async (path, content) => { await writeFile(path, content, { encoding: 'utf8', flag: 'wx' }) },
+  writeFile: async (path, content) => {
+    await writeFile(path, content, { encoding: 'utf8', flag: 'wx' })
+  },
 }
 
 export function fail(code: string, message: string): never {
@@ -191,30 +197,27 @@ export function parseRemoveInput(value: RemoveInput): RemoveInput {
   if (!/^[0-9a-fA-F]{40,64}$/u.test(head)) fail('invalid-input', 'input.expected.head is not an object id')
   return {
     operationId: operationId(value.operationId),
-    workspaceId: value.workspaceId === undefined
-      ? undefined
-      : requiredString(value.workspaceId, 'workspaceId', 256),
+    workspaceId: value.workspaceId === undefined ? undefined : requiredString(value.workspaceId, 'workspaceId', 256),
     expected: {
       repoId: expectedOpaqueId(value.expected.repoId, 'repo'),
       worktreeId: expectedOpaqueId(value.expected.worktreeId, 'worktree'),
-      branch: value.expected.branch === null
-        ? null
-        : safeBranchName(value.expected.branch, 'input.expected.branch'),
+      branch: value.expected.branch === null ? null : safeBranchName(value.expected.branch, 'input.expected.branch'),
       head: head.toLowerCase(),
     },
-    deleteBranch: value.deleteBranch === undefined
-      ? undefined
-      : safeBranchName(value.deleteBranch, 'input.deleteBranch'),
-    discardChanges: value.discardChanges === undefined
-      ? undefined
-      : (typeof value.discardChanges === 'boolean'
+    deleteBranch:
+      value.deleteBranch === undefined ? undefined : safeBranchName(value.deleteBranch, 'input.deleteBranch'),
+    discardChanges:
+      value.discardChanges === undefined
+        ? undefined
+        : typeof value.discardChanges === 'boolean'
           ? value.discardChanges
-          : fail('invalid-input', 'input.discardChanges must be a boolean')),
-    path: value.path === undefined
-      ? undefined
-      : (value.workspaceId !== undefined
-          ? fail('invalid-input', "input.path and input.workspaceId are mutually exclusive")
-          : absoluteExpectedPath(value.path, 'input.path')),
+          : fail('invalid-input', 'input.discardChanges must be a boolean'),
+    path:
+      value.path === undefined
+        ? undefined
+        : value.workspaceId !== undefined
+          ? fail('invalid-input', 'input.path and input.workspaceId are mutually exclusive')
+          : absoluteExpectedPath(value.path, 'input.path'),
   }
 }
 
@@ -240,17 +243,34 @@ export function assertSafeGitArgv(args: readonly string[]): void {
   const exact = (...expected: string[]) => sameArray(rest, expected)
   // The `--git-dir` probe distinguishes a submodule (its own git dir IS its common dir)
   // from a linked worktree (a per-worktree gitdir under the shared common dir).
-  if (verb === 'rev-parse' && (exact('--show-toplevel')
-    || exact('--path-format=absolute', '--git-common-dir')
-    || exact('--path-format=absolute', '--git-dir'))) return
+  if (
+    verb === 'rev-parse' &&
+    (exact('--show-toplevel') ||
+      exact('--path-format=absolute', '--git-common-dir') ||
+      exact('--path-format=absolute', '--git-dir'))
+  )
+    return
   if (verb === 'check-ref-format' && rest.length === 2 && rest[0] === '--branch' && !rest[1]!.startsWith('-')) return
-  if (verb === 'show-ref' && rest.length === 3 && rest[0] === '--hash' && rest[1] === '--verify'
-    && rest[2]!.startsWith('refs/heads/') && !rest[2]!.slice('refs/heads/'.length).startsWith('-')) return
+  if (
+    verb === 'show-ref' &&
+    rest.length === 3 &&
+    rest[0] === '--hash' &&
+    rest[1] === '--verify' &&
+    rest[2]!.startsWith('refs/heads/') &&
+    !rest[2]!.slice('refs/heads/'.length).startsWith('-')
+  )
+    return
   // Branch enumeration for the create dialog: a fixed flag only, no user input.
   if (verb === 'show-ref' && exact('--heads')) return
   // Optional branch deletion after removal: fixed flags + a validated local branch name.
-  if (verb === 'branch' && rest.length === 2 && rest[0] === '-D'
-    && !rest[1]!.startsWith('-') && !rest[1]!.startsWith('/')) return
+  if (
+    verb === 'branch' &&
+    rest.length === 2 &&
+    rest[0] === '-D' &&
+    !rest[1]!.startsWith('-') &&
+    !rest[1]!.startsWith('/')
+  )
+    return
   if (verb === 'status' && exact('--porcelain=v1', '-z', '--untracked-files=normal')) return
   // Status with the branch header: local-ref upstream/ahead/behind facts (no network).
   if (verb === 'status' && exact('--porcelain=v1', '-z', '--branch', '--untracked-files=normal')) return
@@ -260,24 +280,54 @@ export function assertSafeGitArgv(args: readonly string[]): void {
   // Two-step checkout, parity with the forge worktree service: `add --no-checkout`
   // writes only the admin record, then the filter-enumerating reset below populates
   // the worktree with every configured clean/smudge/process driver disabled.
-  if (verb === 'worktree' && rest.length === 5 && rest[0] === 'add' && rest[1] === '--no-checkout'
-    && rest[2] === '--' && isAbsolute(rest[3]!) && !rest[4]!.startsWith('-')) return
-  if (verb === 'worktree' && rest.length === 7 && rest[0] === 'add' && rest[1] === '--no-checkout'
-    && rest[2] === '-b' && !rest[3]!.startsWith('-') && rest[4] === '--' && isAbsolute(rest[5]!)
-    && /^[0-9a-fA-F]{40,64}$/u.test(rest[6]!)) return
-  if (verb === 'worktree' && rest.length === 3 && rest[0] === 'remove' && rest[1] === '--'
-    && isAbsolute(rest[2]!)) return
+  if (
+    verb === 'worktree' &&
+    rest.length === 5 &&
+    rest[0] === 'add' &&
+    rest[1] === '--no-checkout' &&
+    rest[2] === '--' &&
+    isAbsolute(rest[3]!) &&
+    !rest[4]!.startsWith('-')
+  )
+    return
+  if (
+    verb === 'worktree' &&
+    rest.length === 7 &&
+    rest[0] === 'add' &&
+    rest[1] === '--no-checkout' &&
+    rest[2] === '-b' &&
+    !rest[3]!.startsWith('-') &&
+    rest[4] === '--' &&
+    isAbsolute(rest[5]!) &&
+    /^[0-9a-fA-F]{40,64}$/u.test(rest[6]!)
+  )
+    return
+  if (verb === 'worktree' && rest.length === 3 && rest[0] === 'remove' && rest[1] === '--' && isAbsolute(rest[2]!))
+    return
   // Explicit discard: `worktree remove --force` is authorized only by the
   // `discardChanges` flag - this fixed grammar is the last line of defense.
-  if (verb === 'worktree' && rest.length === 4 && rest[0] === 'remove' && rest[1] === '--force'
-    && rest[2] === '--' && isAbsolute(rest[3]!)) return
+  if (
+    verb === 'worktree' &&
+    rest.length === 4 &&
+    rest[0] === 'remove' &&
+    rest[1] === '--force' &&
+    rest[2] === '--' &&
+    isAbsolute(rest[3]!)
+  )
+    return
   // Read-only filter-driver enumeration inside the fresh checkout (forge parity).
   if (verb === 'config' && exact('--null', '--name-only', '--get-regexp', '^filter\\.')) return
   // Populate the --no-checkout worktree from its own HEAD: fixed flags only. `HEAD` is
   // deliberate (an existing branch must never be rewound by a pinned older id); the filter
   // overrides travel through GIT_CONFIG_* env, never through argv.
-  if (verb === 'reset' && rest.length === 3 && rest[0] === '--hard'
-    && rest[1] === '--no-recurse-submodules' && rest[2] === 'HEAD') return
+  if (
+    verb === 'reset' &&
+    rest.length === 3 &&
+    rest[0] === '--hard' &&
+    rest[1] === '--no-recurse-submodules' &&
+    rest[2] === 'HEAD'
+  )
+    return
 
   fail('unsafe-git-argv', `Git command '${verb ?? '<empty>'}' is outside the worktree allowlist`)
 }
@@ -294,11 +344,9 @@ export interface WorkingDirectoryReader {
  *  entered record prevents switching back. Never do either on such a Session. */
 export function assertLocalWorktreeSession(source: WorkingDirectoryReader, session: object): void {
   if (source.host?.(session) !== undefined) {
-    throw new GitWorktreeError(
-      'execution-host-selected',
-      'select local execution before entering a worktree',
-      { retryable: false },
-    )
+    throw new GitWorktreeError('execution-host-selected', 'select local execution before entering a worktree', {
+      retryable: false,
+    })
   }
 }
 
@@ -311,10 +359,7 @@ export function assertLocalWorktreeSession(source: WorkingDirectoryReader, sessi
  *  non-string value is absent. A throwing read collapses to undefined so the immutable
  *  header cwd stays authoritative instead of darkening the whole source.
  */
-export function readWorkingDirectory(
-  source: WorkingDirectoryReader | undefined,
-  session: object,
-): string | undefined {
+export function readWorkingDirectory(source: WorkingDirectoryReader | undefined, session: object): string | undefined {
   if (source === undefined) return undefined
   try {
     const value = source.get(session)
@@ -338,4 +383,3 @@ export function pickEffectiveCwd(committed: unknown, headerCwd: unknown): string
   if (typeof committed === 'string' && committed !== '') return committed
   return typeof headerCwd === 'string' ? headerCwd : undefined
 }
-

@@ -8,11 +8,20 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { configLedgerSource } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/config-ledger.ts'
 import { tabLedgerSource } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/tab-ledger.ts'
 import { en, zh } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/locales.ts'
-import { PluginManagerController, isInstallPending } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/manager-store.ts'
-import { PluginRefreshToast, type PluginRefreshToastFace } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/PluginRefreshToast.tsx'
+import {
+  PluginManagerController,
+  isInstallPending,
+} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/manager-store.ts'
+import {
+  PluginRefreshToast,
+  type PluginRefreshToastFace,
+} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/PluginRefreshToast.tsx'
 // 0.2.2: the page drives its sticky/compact header from this face (header-scroll.ts); the
 // upstream registration synthesizes it onto the manager face the same way.
-import { createPluginHeaderRef, type PluginHeaderLayoutFace } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/header-scroll.ts'
+import {
+  createPluginHeaderRef,
+  type PluginHeaderLayoutFace,
+} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/header-scroll.ts'
 import { createNavigationStore } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/navigation-store.ts'
 import { installPluginReference } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/plugin-reference.ts'
 import type { PluginManagerFace } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/manager-store.ts'
@@ -53,8 +62,13 @@ const SECTION_NS = 'settings.pluginManagerSection'
 const PLUGIN_SECTION_ID = 'plugin-manager'
 
 export const inject = [
-  'slots', 'locale', 'remote', 'remote.pluginManager', 'remote.pluginInventory',
-  'remote.pluginRegistryProbe', 'configForms',
+  'slots',
+  'locale',
+  'remote',
+  'remote.pluginManager',
+  'remote.pluginInventory',
+  'remote.pluginRegistryProbe',
+  'configForms',
 ]
 
 /**
@@ -106,10 +120,19 @@ export function apply(ctx: ClientContext): void {
   installPluginReference(ctx, ctx.locale.bind(MANAGER_NS))
 
   const controller = new PluginManagerController(ctx)
-  ctx.effect(() => () => { controller.dispose() }, 'settings-plugin-manager: controller')
-  ctx.effect(() => ctx.reflect.provide('pluginChanges', {
-    bundle: (packageName: string) => controller.observeChanges(packageName),
-  }), 'settings-plugin-manager: plugin changes service')
+  ctx.effect(
+    () => () => {
+      controller.dispose()
+    },
+    'settings-plugin-manager: controller',
+  )
+  ctx.effect(
+    () =>
+      ctx.reflect.provide('pluginChanges', {
+        bundle: (packageName: string) => controller.observeChanges(packageName),
+      }),
+    'settings-plugin-manager: plugin changes service',
+  )
 
   ctx.effect(() => {
     const refresh = (): void => {
@@ -118,12 +141,26 @@ export function apply(ctx: ClientContext): void {
     }
     const disposers = [
       ctx.remote.$on('plugin-manager/changed', refresh),
-      ctx.remote.$on('plugin-manager/install-log', (chunk: Parameters<PluginManagerController['appendLog']>[0]) => { controller.appendLog(chunk) }),
-      ctx.remote.$on('plugin-manager/install-state', (progress: Parameters<PluginManagerController['installProgress']>[0]) => { controller.installProgress(progress) }),
-      ctx.remote.$on('plugin-manager/update-state', (progress: Parameters<PluginManagerController['updateProgress']>[0]) => { controller.updateProgress(progress) }),
+      ctx.remote.$on('plugin-manager/install-log', (chunk: Parameters<PluginManagerController['appendLog']>[0]) => {
+        controller.appendLog(chunk)
+      }),
+      ctx.remote.$on(
+        'plugin-manager/install-state',
+        (progress: Parameters<PluginManagerController['installProgress']>[0]) => {
+          controller.installProgress(progress)
+        },
+      ),
+      ctx.remote.$on(
+        'plugin-manager/update-state',
+        (progress: Parameters<PluginManagerController['updateProgress']>[0]) => {
+          controller.updateProgress(progress)
+        },
+      ),
       ctx.on('connection/reset', refresh),
     ]
-    return () => { for (const dispose of disposers) dispose() }
+    return () => {
+      for (const dispose of disposers) dispose()
+    }
   }, 'settings-plugin-manager: host invalidations')
 
   const configLedger = configLedgerSource(ctx)
@@ -137,7 +174,8 @@ export function apply(ctx: ClientContext): void {
   // 插件刷新收敛触发（design 09 §3.7 / design 15 §3）：本页控制器的一次
   // 「动作在途 → 结算」边沿 = 一次用户发起的插件/组合包变更，通知所属实例的壳做
   // client 图重同步 + 有界 restart 窗口。控制面缺席（测试夹具/非 chamber 壳）即 no-op。
-  const pluginRefresh = (ctx as ClientContext & { chamberPluginRefresh?: ChamberPluginRefreshControl }).chamberPluginRefresh
+  const pluginRefresh = (ctx as ClientContext & { chamberPluginRefresh?: ChamberPluginRefreshControl })
+    .chamberPluginRefresh
   if (pluginRefresh !== undefined) {
     ctx.effect(() => {
       // The vendor predicate travels in: this plugin already imports the manager store,
@@ -148,23 +186,32 @@ export function apply(ctx: ClientContext): void {
         if (transition?.kind === 'started') pluginRefresh.actionStarted()
         else if (transition?.kind === 'settled') pluginRefresh.requestRefresh(transition.startedAt)
       })
-      return () => { unsubscribe() }
+      return () => {
+        unsubscribe()
+      }
     }, 'settings-plugin-manager: plugin refresh convergence')
   } else if ((ctx as ClientContext & { chamberInstanceId?: unknown }).chamberInstanceId !== undefined) {
     // A chamber shell lacking the seam would silently stop converging (the seam is
     // wired by string key + structural type across packages): stay loud, like other
     // missing-seat diagnostics in this package.
-    console.warn('[dsh-chamber] settings-plugin-manager: chamberPluginRefresh control missing; plugin refresh will not converge')
+    console.warn(
+      '[dsh-chamber] settings-plugin-manager: chamberPluginRefresh control missing; plugin refresh will not converge',
+    )
   }
-  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-    name: 'shell.overlay',
-    id: 'plugin-manager.refresh-toast',
-    locale: MANAGER_NS,
-    inject: (): PluginRefreshToastFace => ({
-      hooks: { pluginManager: face.hooks.pluginManager },
-      dismissNotice: face.dismissNotice,
-    }),
-  }, PluginRefreshToast as never))
+  ctx.slots.inject('shell.overlay', () =>
+    ctx.slots.register(
+      {
+        name: 'shell.overlay',
+        id: 'plugin-manager.refresh-toast',
+        locale: MANAGER_NS,
+        inject: (): PluginRefreshToastFace => ({
+          hooks: { pluginManager: face.hooks.pluginManager },
+          dismissNotice: face.dismissNotice,
+        }),
+      },
+      PluginRefreshToast as never,
+    ),
+  )
   // Navigation service (design 05 §5): the page's view half binds when its
   // `settings.section` declaration lands; the dialog half goes through the per-ctx
   // `chamberSettingsNavigation` seat the settings shell provides. Both peers are
@@ -199,7 +246,9 @@ export function apply(ctx: ClientContext): void {
         return () => clearTimeout(timer)
       },
     })
-    armOpenRetry = () => { retry.request() }
+    armOpenRetry = () => {
+      retry.request()
+    }
     return () => {
       armOpenRetry = undefined
       retry.cancel()
@@ -207,8 +256,13 @@ export function apply(ctx: ClientContext): void {
   }, 'settings-plugin-manager: navigation open retry')
   // Dynamic dependency: the callback runs now when the seat is already provided and
   // when it appears later (cordis keeps the child Fiber until this plugin ctx dies).
-  ctx.inject(['chamberSettingsNavigation'], () => { navigation.retryOpen() })
-  ctx.effect(() => ctx.reflect.provide('pluginNavigation', navigation.provider), 'settings-plugin-manager: navigation service')
+  ctx.inject(['chamberSettingsNavigation'], () => {
+    navigation.retryOpen()
+  })
+  ctx.effect(
+    () => ctx.reflect.provide('pluginNavigation', navigation.provider),
+    'settings-plugin-manager: navigation service',
+  )
   ctx.slots.inject('settings.section', function* () {
     const handle = createNavigationStore()
     const instance = handle.create()
@@ -219,24 +273,30 @@ export function apply(ctx: ClientContext): void {
       instance.actions.setView(target === 'list' ? { kind: 'list' } : { kind: 'package', name: target.name })
     }
     yield navigation.attach(applyNavigation)
-    yield ctx.slots.register({
-      name: 'settings.section',
-      id: PLUGIN_SECTION_ID,
-      order: 16,
-      label: () => sectionLabel('nav'),
-      locale: MANAGER_NS,
-      store,
-      // The page drives its sticky/compact header through a face that is not part of
-      // `PluginManagerFace`; the intersection keeps that member typed so an upstream
-      // rename turns this line red instead of being erased by a cast.
-      // The live graph and its retry belong to this boot context.
-      inject: () => ({
-        ...face,
-        createHeaderRef: createPluginHeaderRef,
-        hooks: { ...face.hooks, clientSync: pluginRefresh?.clientSync ?? CLIENT_SYNC_FALLBACK },
-        retryClient: () => { pluginRefresh?.retryClient() },
-      }) as PluginManagerFace & PluginHeaderLayoutFace & ClientSyncFace,
-      children: MANAGER_CHILDREN,
-    }, EmbeddedPluginManagerPage as never)
+    yield ctx.slots.register(
+      {
+        name: 'settings.section',
+        id: PLUGIN_SECTION_ID,
+        order: 16,
+        label: () => sectionLabel('nav'),
+        locale: MANAGER_NS,
+        store,
+        // The page drives its sticky/compact header through a face that is not part of
+        // `PluginManagerFace`; the intersection keeps that member typed so an upstream
+        // rename turns this line red instead of being erased by a cast.
+        // The live graph and its retry belong to this boot context.
+        inject: () =>
+          ({
+            ...face,
+            createHeaderRef: createPluginHeaderRef,
+            hooks: { ...face.hooks, clientSync: pluginRefresh?.clientSync ?? CLIENT_SYNC_FALLBACK },
+            retryClient: () => {
+              pluginRefresh?.retryClient()
+            },
+          }) as PluginManagerFace & PluginHeaderLayoutFace & ClientSyncFace,
+        children: MANAGER_CHILDREN,
+      },
+      EmbeddedPluginManagerPage as never,
+    )
   })
 }

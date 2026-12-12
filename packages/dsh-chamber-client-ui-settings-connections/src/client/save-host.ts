@@ -1,8 +1,4 @@
-import type {
-  DesktopSshSurface,
-  SshInstanceInput,
-  SshInstanceSpec,
-} from '../global.d.ts'
+import type { DesktopSshSurface, SshInstanceInput, SshInstanceSpec } from '../global.d.ts'
 import { credentialCapabilitiesFor } from './connection-form.ts'
 
 type ConnectionSaveBridge = Pick<DesktopSshSurface, 'save_connection'>
@@ -38,19 +34,22 @@ export function credentialReentryFor(previous: SshInstanceSpec, next: SshInstanc
   const kind = next.kind ?? 'dsh'
   const transport = next.transport ?? (kind === 'gateway' ? 'http' : 'ssh')
   const capabilities = credentialCapabilitiesFor(kind, transport)
-  const sshEndpointChanged = previous.transport === 'ssh' && transport === 'ssh'
-    && (previous.host !== next.host
-      || previous.user !== (next.user ?? null)
-      || previous.sshPort !== (next.sshPort ?? null))
-  const gatewayTargetChanged = previous.kind === 'gateway' && kind === 'gateway'
-    && (previous.host !== next.host || previous.remotePort !== next.remotePort)
+  const sshEndpointChanged =
+    previous.transport === 'ssh' &&
+    transport === 'ssh' &&
+    (previous.host !== next.host ||
+      previous.user !== (next.user ?? null) ||
+      previous.sshPort !== (next.sshPort ?? null))
+  const gatewayTargetChanged =
+    previous.kind === 'gateway' &&
+    kind === 'gateway' &&
+    (previous.host !== next.host || previous.remotePort !== next.remotePort)
   return {
-    sshPassword: capabilities.sshPassword && previous.sshPasswordSet === true
-      && sshEndpointChanged,
-    gatewayToken: capabilities.gatewayAuth && previous.kind === 'gateway'
-      && previous.tokenSet === true && gatewayTargetChanged,
-    gatewayPassword: capabilities.gatewayAuth && previous.kind === 'gateway'
-      && previous.passwordSet === true && gatewayTargetChanged,
+    sshPassword: capabilities.sshPassword && previous.sshPasswordSet === true && sshEndpointChanged,
+    gatewayToken:
+      capabilities.gatewayAuth && previous.kind === 'gateway' && previous.tokenSet === true && gatewayTargetChanged,
+    gatewayPassword:
+      capabilities.gatewayAuth && previous.kind === 'gateway' && previous.passwordSet === true && gatewayTargetChanged,
   }
 }
 
@@ -80,14 +79,8 @@ export async function saveHostWithConnectionCredentials(
   // One IPC call is the transaction boundary. Old values never enter this process: main snapshots
   // them, writes gateway+SSH stores and registry, and compensates every dimension on failure.
   return bridge.save_connection(previousId, input, {
-    ...(capabilities.sshPassword && credentials.sshPassword !== ''
-      ? { sshPassword: credentials.sshPassword }
-      : {}),
-    ...(capabilities.gatewayAuth && credentials.token !== ''
-      ? { gatewayToken: credentials.token }
-      : {}),
-    ...(capabilities.gatewayAuth && credentials.password !== ''
-      ? { gatewayPassword: credentials.password }
-      : {}),
+    ...(capabilities.sshPassword && credentials.sshPassword !== '' ? { sshPassword: credentials.sshPassword } : {}),
+    ...(capabilities.gatewayAuth && credentials.token !== '' ? { gatewayToken: credentials.token } : {}),
+    ...(capabilities.gatewayAuth && credentials.password !== '' ? { gatewayPassword: credentials.password } : {}),
   })
 }

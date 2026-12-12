@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DSHChamber
 
 final class RendererProbeTimingTests: XCTestCase {
@@ -12,8 +13,9 @@ final class RendererProbeTimingTests: XCTestCase {
             let sample = RendererProbeTiming(uptime: start, wall: 100)
                 .sample(executedAt: 100.01, uptime: start + 1.25, wall: 101.25)
             XCTAssertTrue(sample.slowReturn)
-            let action = watchdog.noteProbeSucceeded(id: id, frameCount: frame,
-                                                      rtt: sample.slowReturn ? nil : sample.rtt)
+            let action = watchdog.noteProbeSucceeded(
+                id: id, frameCount: frame,
+                rtt: sample.slowReturn ? nil : sample.rtt)
             XCTAssertEqual(action, index == 5 ? .reload : .nothing)
         }
     }

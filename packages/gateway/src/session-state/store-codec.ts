@@ -6,8 +6,13 @@
  */
 import { evidenceWireFields } from './subagent-evidence.ts'
 import {
-  type SessionStateCompletedAtSource, type SessionStateGoalFact, type SessionStateHostState,
-  type SessionStateMode, type SessionStatePendingKind, type SessionStateRow, type SessionTurnEnd,
+  type SessionStateCompletedAtSource,
+  type SessionStateGoalFact,
+  type SessionStateHostState,
+  type SessionStateMode,
+  type SessionStatePendingKind,
+  type SessionStateRow,
+  type SessionTurnEnd,
 } from '@dsh-chamber/control-plane'
 /** Internal row = wire row + persistence/observer-only fields (toWireRow projects it; nothing sensitive is added). */
 export interface StoredRow {
@@ -74,8 +79,6 @@ export interface SessionStateDocument {
   [key: string]: unknown
 }
 
-
-
 /** Whitelisted clone of one goal fact. Only the five contract fields can
  *  survive, so a smuggled `objective`/`blockedReason` (or any future host
  *  field) can never reach the wire or the persisted document. */
@@ -101,11 +104,13 @@ function sameGoalFact(
   right: SessionStateGoalFact | null | undefined,
 ): boolean {
   if (left === null || left === undefined || right === null || right === undefined) return left === right
-  return left.goalId === right.goalId
-    && left.revision === right.revision
-    && left.phase === right.phase
-    && left.updatedAt === right.updatedAt
-    && left.activation === right.activation
+  return (
+    left.goalId === right.goalId &&
+    left.revision === right.revision &&
+    left.phase === right.phase &&
+    left.updatedAt === right.updatedAt &&
+    left.activation === right.activation
+  )
 }
 
 /**
@@ -126,9 +131,8 @@ export function mergeGoalFact(row: StoredRow, goal: SessionStateGoalFact | null 
     row.goal = null
     return true
   }
-  const activation = previous !== undefined && previous !== null && previous.goalId === goal.goalId
-    ? previous.activation
-    : undefined
+  const activation =
+    previous !== undefined && previous !== null && previous.goalId === goal.goalId ? previous.activation : undefined
   const next = cloneGoalFact(goal)
   if (activation !== undefined) next.activation = activation
   if (sameGoalFact(previous, next)) return false
@@ -151,9 +155,7 @@ export function toWireRow(row: StoredRow): SessionStateRow {
     completedAtSource: row.completedAtSource,
     lastRunningAt: row.lastRunningAt,
     lastTurnEnd: row.lastTurnEnd,
-    ...(row.goal === undefined
-      ? {}
-      : { goal: row.goal === null ? null : cloneGoalFact(row.goal) }),
+    ...(row.goal === undefined ? {} : { goal: row.goal === null ? null : cloneGoalFact(row.goal) }),
     // 这一行事实的观察时刻（观察者时钟，host 域）。
     factAt: row.observedAt,
   }
@@ -180,4 +182,3 @@ export function createStoredRow(sessionId: string, at: number): StoredRow {
     originKnown: false,
   }
 }
-

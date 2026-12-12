@@ -24,7 +24,9 @@ export const WS_CONTROL_PAYLOAD_MAX = 125
 
 /** RFC 6455 §4.2.2 accept token: base64(SHA1(key + GUID)). */
 export function secWebSocketAccept(key: string): string {
-  return createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  return createHash('sha1')
+    .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+    .digest('base64')
 }
 
 /** Encode one complete unmasked ping frame (server→client); payload ≤ 125
@@ -135,7 +137,10 @@ export class ControlFrameScanner {
             const take = Math.min(chunk.length - index, this.payloadRemaining)
             // 不可达（stage==='payload' 时 payloadRemaining>0），但「原地不前进」会把代理变成
             // 事件循环停摆；防御性收帧比静默死循环好诊断。
-            if (take === 0) { this.finishFrame(); break }
+            if (take === 0) {
+              this.finishFrame()
+              break
+            }
             this.payloadConsumed += take
             this.payloadRemaining -= take
             index += take - 1

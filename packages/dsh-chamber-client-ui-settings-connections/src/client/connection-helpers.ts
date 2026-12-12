@@ -9,10 +9,16 @@ import { parseGatewayUrl } from './gateway-url.ts'
 import { credentialReentryFor } from './save-host.ts'
 
 export function slugifyAlias(alias: string): string {
-  return alias.toLowerCase().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '')
+  return alias
+    .toLowerCase()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
 }
 
-export function credentialReentryEdit(editing: SshInstanceSpec | 'new' | null, value: HostDraft): { sshPassword: boolean; gatewayToken: boolean; gatewayPassword: boolean } {
+export function credentialReentryEdit(
+  editing: SshInstanceSpec | 'new' | null,
+  value: HostDraft,
+): { sshPassword: boolean; gatewayToken: boolean; gatewayPassword: boolean } {
   if (editing === null || editing === 'new') return { sshPassword: false, gatewayToken: false, gatewayPassword: false }
   if (value.transport === 'http' && !parseGatewayUrl(value.gatewayUrl).ok) {
     return { sshPassword: false, gatewayToken: false, gatewayPassword: false }
@@ -21,7 +27,10 @@ export function credentialReentryEdit(editing: SshInstanceSpec | 'new' | null, v
 }
 
 /** Localize a URL-parse failure — shared by validation and the defensive save-time re-check so both report the same loud error. */
-export function gatewayUrlErrorText(parsed: Extract<ReturnType<typeof parseGatewayUrl>, { ok: false }>, t: (key: SettingsConnectionsKey) => string): string {
+export function gatewayUrlErrorText(
+  parsed: Extract<ReturnType<typeof parseGatewayUrl>, { ok: false }>,
+  t: (key: SettingsConnectionsKey) => string,
+): string {
   return parsed.error === 'required'
     ? t('validationDirectUrlRequired')
     : parsed.error === 'https'
@@ -34,26 +43,40 @@ export function gatewayUrlErrorText(parsed: Extract<ReturnType<typeof parseGatew
 /** /health dsh 状态 → 本地化徽标键（03 七态）。 */
 export function localStatusKey(status: string): SettingsConnectionsKey {
   switch (status) {
-    case 'ready': return 'statusReady'
-    case 'starting': return 'statusStarting'
-    case 'degraded': return 'statusDegraded'
-    case 'restarting': return 'statusRestarting'
-    case 'restart-exhausted': return 'statusRestartExhausted'
-    case 'stopped': return 'statusStopped'
-    case 'error': return 'statusError'
-    default: return 'statusUnknown'
+    case 'ready':
+      return 'statusReady'
+    case 'starting':
+      return 'statusStarting'
+    case 'degraded':
+      return 'statusDegraded'
+    case 'restarting':
+      return 'statusRestarting'
+    case 'restart-exhausted':
+      return 'statusRestartExhausted'
+    case 'stopped':
+      return 'statusStopped'
+    case 'error':
+      return 'statusError'
+    default:
+      return 'statusUnknown'
   }
 }
 
 /** 隧道 phase → 本地化徽标键（非秘密投影）。 */
 export function phaseKey(phase: SshPhase | undefined): SettingsConnectionsKey {
   switch (phase) {
-    case 'idle': return 'phaseIdle'
-    case 'connecting': return 'phaseConnecting'
-    case 'ready': return 'phaseReady'
-    case 'degraded': return 'phaseDegraded'
-    case 'error': return 'phaseError'
-    default: return 'phaseUnknown'
+    case 'idle':
+      return 'phaseIdle'
+    case 'connecting':
+      return 'phaseConnecting'
+    case 'ready':
+      return 'phaseReady'
+    case 'degraded':
+      return 'phaseDegraded'
+    case 'error':
+      return 'phaseError'
+    default:
+      return 'phaseUnknown'
   }
 }
 

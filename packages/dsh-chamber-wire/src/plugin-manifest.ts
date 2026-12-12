@@ -24,12 +24,12 @@ export const PLUGIN_MATERIALIZED_VALUE_MASK = 'file:<hidden>'
  * a bare `.foo` is not a path either.
  */
 export function isMaterializedValue(value: string): boolean {
- if (typeof value !== 'string' || value === '') return false
- if (/^(file|link):/i.test(value)) return true
- if (/^\.\.?([/\\]|$)/.test(value)) return true
- if (value.startsWith('/') || value.startsWith('\\')) return true
- if (value === '~' || /^~[/\\]/.test(value)) return true
- return /^[a-zA-Z]:[\\/]/.test(value)
+  if (typeof value !== 'string' || value === '') return false
+  if (/^(file|link):/i.test(value)) return true
+  if (/^\.\.?([/\\]|$)/.test(value)) return true
+  if (value.startsWith('/') || value.startsWith('\\')) return true
+  if (value === '~' || /^~[/\\]/.test(value)) return true
+  return /^[a-zA-Z]:[\\/]/.test(value)
 }
 
 /**
@@ -39,18 +39,18 @@ export function isMaterializedValue(value: string): boolean {
  * stay masked (idempotent).
  */
 export function maskMaterializedDependencies(dependencies: Record<string, string>): Record<string, string> {
- const masked: Record<string, string> = {}
- for (const [name, spec] of Object.entries(dependencies)) {
- masked[name] = isMaterializedValue(spec) ? PLUGIN_MATERIALIZED_VALUE_MASK : spec
- }
- return masked
+  const masked: Record<string, string> = {}
+  for (const [name, spec] of Object.entries(dependencies)) {
+    masked[name] = isMaterializedValue(spec) ? PLUGIN_MATERIALIZED_VALUE_MASK : spec
+  }
+  return masked
 }
 
 /** Read the `version` string; null when absent (not a non-empty string) or the manifest is not an object — never a guessed default. */
 export function readManifestVersion(manifest: unknown): string | null {
- if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) return null
- const version = (manifest as Record<string, unknown>).version
- return typeof version === 'string' && version !== '' ? version : null
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) return null
+  const version = (manifest as Record<string, unknown>).version
+  return typeof version === 'string' && version !== '' ? version : null
 }
 
 /**
@@ -59,18 +59,18 @@ export function readManifestVersion(manifest: unknown): string | null {
  * and the UI classifier refuse it. Segment-anchored: `lexical` is not one.
  */
 export function hasXWildcard(versionOrValue: string): boolean {
- const bare = versionOrValue.replace(/^[\^~]/, '')
- return /(^|\.)x(\.|$)/i.test(bare)
+  const bare = versionOrValue.replace(/^[\^~]/, '')
+  return /(^|\.)x(\.|$)/i.test(bare)
 }
 
 /** Parsed profile-manifest model: declared dependencies plus the live bundle
  *  layer. Dependency VALUES stay RAW — masking is a separate step, so a backend
  *  returning the manifest to its own process keeps the raw text. */
 export interface PluginManifestModel {
- /** `dependencies`: string values only (non-string dropped, not stringified), declaration order. */
- dependencies: Record<string, string>
- /** `dsh.profile.bundles`: string members only; an absent/non-array path yields []. */
- bundles: string[]
+  /** `dependencies`: string values only (non-string dropped, not stringified), declaration order. */
+  dependencies: Record<string, string>
+  /** `dsh.profile.bundles`: string members only; an absent/non-array path yields []. */
+  bundles: string[]
 }
 
 /** Why a manifest text did not parse: `invalid-json` (`JSON.parse` threw) or `not-an-object` (null/array/primitive). */
@@ -78,8 +78,8 @@ export type PluginManifestFault = 'invalid-json' | 'not-an-object'
 
 /** `detail` carries the JSON error text for `invalid-json` and '' for `not-an-object`. */
 export type PluginManifestParseResult =
- | ({ ok: true } & PluginManifestModel)
- | { ok: false; fault: PluginManifestFault; detail: string }
+  | ({ ok: true } & PluginManifestModel)
+  | { ok: false; fault: PluginManifestFault; detail: string }
 
 /**
  * The manifest read algorithm over TEXT (the backend owns byte acquisition):
@@ -88,35 +88,35 @@ export type PluginManifestParseResult =
  * members only (absent path → []).
  */
 export function parsePluginManifest(text: string): PluginManifestParseResult {
- let parsed: unknown
- try {
- parsed = JSON.parse(text)
- } catch (error) {
- return { ok: false, fault: 'invalid-json', detail: String(error) }
- }
- if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
- return { ok: false, fault: 'not-an-object', detail: '' }
- }
- const record = parsed as Record<string, unknown>
- const dependencies: Record<string, string> = {}
- const rawDeps = record.dependencies
- if (rawDeps !== null && typeof rawDeps === 'object' && !Array.isArray(rawDeps)) {
- for (const [name, spec] of Object.entries(rawDeps as Record<string, unknown>)) {
- if (typeof spec === 'string') dependencies[name] = spec
- }
- }
- return { ok: true, dependencies, bundles: readBundleLayer(record) }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (error) {
+    return { ok: false, fault: 'invalid-json', detail: String(error) }
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, fault: 'not-an-object', detail: '' }
+  }
+  const record = parsed as Record<string, unknown>
+  const dependencies: Record<string, string> = {}
+  const rawDeps = record.dependencies
+  if (rawDeps !== null && typeof rawDeps === 'object' && !Array.isArray(rawDeps)) {
+    for (const [name, spec] of Object.entries(rawDeps as Record<string, unknown>)) {
+      if (typeof spec === 'string') dependencies[name] = spec
+    }
+  }
+  return { ok: true, dependencies, bundles: readBundleLayer(record) }
 }
 
 /** `dsh.profile.bundles` walk: absent path, non-array and non-string members all mean "not there". */
 function readBundleLayer(record: Record<string, unknown>): string[] {
- let current: unknown = record
- for (const key of ['dsh', 'profile', 'bundles'] as const) {
- if (current === null || typeof current !== 'object') return []
- current = (current as Record<string, unknown>)[key]
- }
- if (!Array.isArray(current)) return []
- return current.filter((item): item is string => typeof item === 'string')
+  let current: unknown = record
+  for (const key of ['dsh', 'profile', 'bundles'] as const) {
+    if (current === null || typeof current !== 'object') return []
+    current = (current as Record<string, unknown>)[key]
+  }
+  if (!Array.isArray(current)) return []
+  return current.filter((item): item is string => typeof item === 'string')
 }
 
 /** `profile_absent` = no manifest yet (fresh instance); `profile_corrupt` =

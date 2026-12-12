@@ -7,8 +7,11 @@
 
 import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
 import {
-  describeUnknownError, detectVscodeInsidersAvailability, runVscodeLaunch,
-  validateLocalPath, validateRemotePath,
+  describeUnknownError,
+  detectVscodeInsidersAvailability,
+  runVscodeLaunch,
+  validateLocalPath,
+  validateRemotePath,
 } from './deep-link.ts'
 
 /** A normalized open-in launch request (renderer IPC payload, untrusted). */
@@ -27,7 +30,9 @@ export interface OpenInLaunchContext {
   platform: string
   /** Registry lookup; null = the instance does not exist. `transport` must be
    * 'ssh' for the vscode provider (re-checked by runVscodeLaunch). */
-  lookupInstance(id: string): { id: string; host: string; user: string | null; sshPort: number | null; transport: string } | null
+  lookupInstance(
+    id: string,
+  ): { id: string; host: string; user: string | null; sshPort: number | null; transport: string } | null
   vscodeAvailable(): boolean
   /** Open a vscode:// URL (main-process shell.openExternal wrapper; loud failure). */
   openVscodeUrl(url: string): Promise<{ ok: true } | { ok: false; error: string }>
@@ -94,7 +99,7 @@ const vscodeApp = Object.freeze<OpenInApp>({
   displayKind: 'vscode',
   remoteCapable: true,
   // Same injected main-process fact as apps() negotiation — the two cannot diverge.
-  available: (ctx) => ctx.vscodeAvailable(),
+  available: ctx => ctx.vscodeAvailable(),
   open: (req, ctx) => runVscodeLaunch(req, ctx),
 })
 
@@ -146,7 +151,11 @@ export function listOpenInApps(
         return app.available(ctx)
       } catch (error) {
         // apps() has no per-entry error field; fail closed for that one app.
-        try { reportProbeError(app.id, describeUnknownError(error)) } catch { /* logging must not erase the list */ }
+        try {
+          reportProbeError(app.id, describeUnknownError(error))
+        } catch {
+          /* logging must not erase the list */
+        }
         return false
       }
     })(),
@@ -165,10 +174,7 @@ export function listOpenInApps(
  *    runVscodeLaunch re-checks inside, keeping the double guard);
  * 6. delegate to the provider. Every failure is loud; no silent success path.
  */
-export async function runOpenInLaunch(
-  req: OpenInRequest,
-  ctx: OpenInLaunchContext,
-): Promise<OpenInResult> {
+export async function runOpenInLaunch(req: OpenInRequest, ctx: OpenInLaunchContext): Promise<OpenInResult> {
   const app = getOpenInApp(req.appId)
   if (app === null) {
     // Never stringify an untrusted non-string value (Proxy/toString trap).
@@ -182,9 +188,7 @@ export async function runOpenInLaunch(
     return { ok: false, error: 'invalid open-in target' }
   }
   // Local workspaces may be Windows drive/UNC paths; remote session paths are POSIX.
-  const validatedPath = req.instanceId === 'local'
-    ? validateLocalPath(req.path)
-    : validateRemotePath(req.path)
+  const validatedPath = req.instanceId === 'local' ? validateLocalPath(req.path) : validateRemotePath(req.path)
   if (!validatedPath.ok) return validatedPath
   if (req.instanceId !== 'local' && !app.remoteCapable) {
     return { ok: false, error: `${app.id} is not available for remote instances` }
@@ -199,8 +203,14 @@ export async function runOpenInLaunch(
     return { ok: false, error: `${app.id} not detected` }
   }
   try {
-    return await app.open({ instanceId: req.instanceId, path: validatedPath.path,
-      ...(req.target === undefined ? {} : { target: req.target }) }, ctx)
+    return await app.open(
+      {
+        instanceId: req.instanceId,
+        path: validatedPath.path,
+        ...(req.target === undefined ? {} : { target: req.target }),
+      },
+      ctx,
+    )
   } catch (error) {
     return { ok: false, error: `${app.id} open failed: ${describeUnknownError(error)}` }
   }

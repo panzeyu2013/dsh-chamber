@@ -331,12 +331,12 @@ test('merge parity: both runtime shapes share ONE armed-confirmation controller'
   assert.match(section, /const onRestartDsh = useCallback\(\(\): void => \{\n    if \(restartingRef\.current\) return\n    askConfirm\(\{/);
   // ARM is refused synchronously while the accepted action is pending: the
   // single-flight fence is the store snapshot, never React state.
-  assert.match(section, /const askConfirm = useCallback\(\(request: RuntimeConfirmRequest\) => \{\n    if \(confirmStore\.getSnapshot\(\)\.pending\) return\n    confirmStore\.arm\(request\)/);
+  assert.match(section, /const askConfirm = useCallback\(\s*\(request: RuntimeConfirmRequest\) => \{\s+if \(confirmStore\.getSnapshot\(\)\.pending\) return\s+confirmStore\.arm\(request\)/);
   // The accept re-validates the LIVE-armed request, marks pending BEFORE the
   // runner's first synchronous step, and returns the machine to idle on settle.
-  assert.match(section, /const result = acceptConfirmStep\(confirmStore\.getSnapshot\(\), \(run\) => \{/);
+  assert.match(section, /const result = acceptConfirmStep\(confirmStore\.getSnapshot\(\), run => \{/);
   assert.match(section, /confirmStore\.beginLaunch\(\)/);
-  assert.match(section, /\.finally\(\(\) => \{ confirmStore\.settle\(\) \}\)/);
+  assert.match(section, /\.finally\(\(\) => \{\s*confirmStore\.settle\(\)\s+\}\)/);
   // No native dialog: the in-app Modal is the only confirmation surface.
   assert.doesNotMatch(section, /window\.confirm\(|globalThis\.confirm\(/);
 });
@@ -359,8 +359,8 @@ test('merge parity: action-runner policies stay per-shape by design (NOT unified
   // superseded abort kept silent.
   assert.match(section, /const REMOTE_ACTION_TIMEOUT_MS = REMOTE_STATUS_POLL_TIMEOUT_MS \+ 60_000/);
   assert.match(section, /if \(actionInFlight\.current \|\| checkIntent\.current\) return/);
-  assert.match(section, /timedOut = true\n      controller\.abort\(\)\n    \}, REMOTE_ACTION_TIMEOUT_MS\)/);
-  assert.match(section, /if \(timedOut\) \{\n        if \(componentActive\.current\) setActionError\(tRef\.current\('dshRuntimeActionTimeout'\)\)/);
+  assert.match(section, /timedOut = true\s+controller\.abort\(\)\n    \s*\}, REMOTE_ACTION_TIMEOUT_MS\)/);
+  assert.match(section, /if \(timedOut\) \{\s+if \(componentActive\.current\) setActionError\(tRef\.current\('dshRuntimeActionTimeout'\)\)/);
   assert.match(section, /else if \(!controller\.signal\.aborted && componentActive\.current\)/);
   // LOCAL: the main-process transaction owns the budget; the client only mirrors
   // the busy window (no controller, no client clock). This difference is the

@@ -276,7 +276,7 @@ test('wiring: the shell captures covered config before the merge and publishes t
   assert.ok(captureCall > 0, 'collectExtraRows must capture the covered rows\' config')
   assert.ok(dedupeCall > captureCall, 'the capture MUST precede the covered-row dedupe')
   // The shell forwards the capture and installs the per-instance supply before plugins mount.
-  assert.match(shell, /onCoveredConfig: \(values\) => \{ coveredSyncedConfig = values \}/)
+  assert.match(shell, /onCoveredConfig: values => \{\s*coveredSyncedConfig = values\s+\}/)
   assert.match(shell, /installSyncedConfigSupply\(targetContext, supply\)/)
   assert.match(shell, /extraRowIds: new Set\(extraRows\.map\(row => row\.id\)\)/)
 })

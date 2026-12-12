@@ -25,7 +25,7 @@ export function safeStringify(value: unknown): string {
 /** stderr 行写（[sidecar] 前缀 + 单行；字符串原样、其余经 JSON）。 */
 function stderrLine(prefix: string, args: readonly unknown[]): void {
   process.stderr.write(
-    `[sidecar] ${prefix} ${args.map((a) => (typeof a === 'string' ? a : safeStringify(a))).join(' ')}
+    `[sidecar] ${prefix} ${args.map(a => (typeof a === 'string' ? a : safeStringify(a))).join(' ')}
 `,
   )
 }

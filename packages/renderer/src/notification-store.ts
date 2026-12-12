@@ -135,18 +135,28 @@ function sanitizePendingTables(value: Record<string, unknown>, payload: Notifica
         }
         const sanitized: PendingCompletion = { at: entry.at }
         if (isWatermark(entry.watermark)) sanitized.watermark = entry.watermark
-        else if (entry.watermark !== undefined) warn('payload.pending entry ' + sourceId + '/' + sessionId + ' has an invalid watermark; field dropped')
+        else if (entry.watermark !== undefined)
+          warn('payload.pending entry ' + sourceId + '/' + sessionId + ' has an invalid watermark; field dropped')
         if (typeof entry.goalId === 'string' && entry.goalId.length > 0) sanitized.goalId = entry.goalId
-        else if (entry.goalId !== undefined) warn('payload.pending entry ' + sourceId + '/' + sessionId + ' has an invalid goalId; field dropped')
+        else if (entry.goalId !== undefined)
+          warn('payload.pending entry ' + sourceId + '/' + sessionId + ' has an invalid goalId; field dropped')
         // 身份：turn/end.seq 的数值域与水位同（非负安全整数）；非法只丢字段，绝不整条丢弃。
-        if (typeof entry.completionSeq === 'number' && Number.isSafeInteger(entry.completionSeq) && entry.completionSeq >= 0) {
+        if (
+          typeof entry.completionSeq === 'number' &&
+          Number.isSafeInteger(entry.completionSeq) &&
+          entry.completionSeq >= 0
+        ) {
           sanitized.completionSeq = entry.completionSeq
         } else if (entry.completionSeq !== undefined) {
           warn('payload.pending entry ' + sourceId + '/' + sessionId + ' has an invalid completionSeq; field dropped')
         }
         // 被吸收的更晚完成身份（supersede）：与 completionSeq 同数值域；丢了它同页 reload
         // 后延迟位会在结清时误判为「常规派出前半段」而静默吞掉已经到达的收尾完成。
-        if (typeof entry.absorbedSeq === 'number' && Number.isSafeInteger(entry.absorbedSeq) && entry.absorbedSeq >= 0) {
+        if (
+          typeof entry.absorbedSeq === 'number' &&
+          Number.isSafeInteger(entry.absorbedSeq) &&
+          entry.absorbedSeq >= 0
+        ) {
           sanitized.absorbedSeq = entry.absorbedSeq
         } else if (entry.absorbedSeq !== undefined) {
           warn('payload.pending entry ' + sourceId + '/' + sessionId + ' has an invalid absorbedSeq; field dropped')
@@ -154,7 +164,8 @@ function sanitizePendingTables(value: Record<string, unknown>, payload: Notifica
         // G4 延迟来源：deferred 是 pending 的 durable 身份，丢了它同页 reload 后 busy 延迟的
         // 完成既不会被结清、又可能被静默 drop——严格按合法值拷贝。
         if (entry.deferred === 'subagent-busy') sanitized.deferred = 'subagent-busy'
-        else if (entry.deferred !== undefined) warn('payload.pending entry ' + sourceId + '/' + sessionId + ' has an invalid deferred; field dropped')
+        else if (entry.deferred !== undefined)
+          warn('payload.pending entry ' + sourceId + '/' + sessionId + ' has an invalid deferred; field dropped')
         table[sessionId] = sanitized
       }
       if (Object.keys(table).length > 0) payload.pending[sourceId] = table
@@ -235,7 +246,10 @@ export function pruneEmptyNotificationTables(payload: NotificationPayload): Noti
  * 有界化：每来源身份表与 pending 表按插入序保留最近 maxPerSource 条（新增条目总在尾部），
  * outcomes 按水位 LRU。返回新对象（调用方负责写盘）。
  */
-export function pruneNotificationPayload(payload: NotificationPayload, maxPerSource = NOTIFICATION_MAX_SESSIONS_PER_SOURCE): NotificationPayload {
+export function pruneNotificationPayload(
+  payload: NotificationPayload,
+  maxPerSource = NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
+): NotificationPayload {
   if (maxPerSource <= 0) return emptyNotificationPayload()
   const next = emptyNotificationPayload()
   // 界与内存侧共用 notification-bounds 的单一实现；逐来源浅拷贝保持原「返回新对象」契约。
@@ -264,7 +278,9 @@ export function loadNotifications(storage: NotificationStorageLike | undefined):
       if (raw === null || raw === '') return null
       const value: unknown = JSON.parse(raw)
       return isPlainRecord(value) && value.v === expected ? value : null
-    } catch { return null }
+    } catch {
+      return null
+    }
   }
   const current = version(NOTIFICATIONS_V1_KEY, 1)
   if (current !== null) {
@@ -297,10 +313,18 @@ export function loadNotifications(storage: NotificationStorageLike | undefined):
  */
 function removeLegacyKeys(storage: NotificationStorageLike): void {
   for (const key of [
-    LEGACY_UNREAD_V4_KEY, LEGACY_UNREAD_V3_KEY, LEGACY_UNREAD_V2_KEY, LEGACY_UNREAD_V1_KEY,
-    LEGACY_UNREAD_V5_KEY, LEGACY_CLIENT_INSTALL_ID_KEY,
+    LEGACY_UNREAD_V4_KEY,
+    LEGACY_UNREAD_V3_KEY,
+    LEGACY_UNREAD_V2_KEY,
+    LEGACY_UNREAD_V1_KEY,
+    LEGACY_UNREAD_V5_KEY,
+    LEGACY_CLIENT_INSTALL_ID_KEY,
   ]) {
-    try { storage.removeItem(key) } catch { /* best effort */ }
+    try {
+      storage.removeItem(key)
+    } catch {
+      /* best effort */
+    }
   }
 }
 
@@ -308,7 +332,10 @@ function removeLegacyKeys(storage: NotificationStorageLike): void {
 export function saveNotifications(storage: NotificationStorageLike | undefined, payload: NotificationPayload): boolean {
   if (storage === undefined) return false
   try {
-    storage.setItem(NOTIFICATIONS_V1_KEY, JSON.stringify(pruneNotificationPayload(pruneEmptyNotificationTables(payload))))
+    storage.setItem(
+      NOTIFICATIONS_V1_KEY,
+      JSON.stringify(pruneNotificationPayload(pruneEmptyNotificationTables(payload))),
+    )
     return true
   } catch (error) {
     warn('cannot persist notifications', error)
@@ -359,7 +386,9 @@ export function createNotificationSaveCoalescer(
       if (scheduled) return
       scheduled = true
       const at = ++ticket
-      defer(() => { runScheduled(at) })
+      defer(() => {
+        runScheduled(at)
+      })
     },
     flush(): void {
       scheduled = false

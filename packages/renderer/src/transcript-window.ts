@@ -30,37 +30,47 @@ export interface TranscriptGroupMemory {
 /** Keep disclosure state by group key when its seat leaves the window. */
 export function useTranscriptGroupOpen(memory: TranscriptGroupMemory | undefined, groupKey: string) {
   const [open, setOpenState] = useState(() => memory?.open.has(groupKey) === true)
-  const setOpen = useCallback((next: boolean) => {
-    if (memory !== undefined) {
-      if (!next) memory.open.delete(groupKey)
-      else if (!memory.open.has(groupKey)) memory.open.set(groupKey, { top: 0 })
-    }
-    setOpenState(next)
-  }, [memory, groupKey])
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (memory !== undefined) {
+        if (!next) memory.open.delete(groupKey)
+        else if (!memory.open.has(groupKey)) memory.open.set(groupKey, { top: 0 })
+      }
+      setOpenState(next)
+    },
+    [memory, groupKey],
+  )
   return { open, setOpen }
 }
 
 /** Keep visible members through the fold motion and release them once it hides the body. */
 function useTranscriptGroupMembers(
-  rootRef: RefObject<HTMLElement | null>, bodyRef: RefObject<HTMLElement | null>,
-  outerHidden: boolean, bodyHidden: boolean,
+  rootRef: RefObject<HTMLElement | null>,
+  bodyRef: RefObject<HTMLElement | null>,
+  outerHidden: boolean,
+  bodyHidden: boolean,
 ): boolean {
   const visible = !outerHidden && !bodyHidden
   const [retained, setRetained] = useState(visible)
   if (visible && !retained) setRetained(true)
   useLayoutEffect(() => {
     if (visible || !retained) return
-    const roots = [outerHidden ? rootRef.current : null, bodyHidden ? bodyRef.current : null]
-      .filter(root => root !== null)
+    const roots = [outerHidden ? rootRef.current : null, bodyHidden ? bodyRef.current : null].filter(
+      root => root !== null,
+    )
     const release = (): boolean => {
       if (roots.length > 0 && !roots.some(root => root.hasAttribute('hidden'))) return false
       setRetained(false)
       return true
     }
     if (release()) return
-    const observer = new MutationObserver(() => { if (release()) observer.disconnect() })
+    const observer = new MutationObserver(() => {
+      if (release()) observer.disconnect()
+    })
     for (const root of roots) observer.observe(root, { attributes: true, attributeFilter: ['hidden'] })
-    return () => { observer.disconnect() }
+    return () => {
+      observer.disconnect()
+    }
   }, [rootRef, bodyRef, outerHidden, bodyHidden, visible, retained])
   return visible || retained
 }
@@ -81,8 +91,17 @@ interface TranscriptGroupBodyInput {
 
 /** Restore the open body's position and expose its members to transcript find and restore. */
 export function useTranscriptGroupBody({
-  memory, groupKey, rootRef, bodyRef, completed, outerHidden, bodyHidden,
-  scrollable, revealOuter, revealBody, onProcessScroll,
+  memory,
+  groupKey,
+  rootRef,
+  bodyRef,
+  completed,
+  outerHidden,
+  bodyHidden,
+  scrollable,
+  revealOuter,
+  revealBody,
+  onProcessScroll,
 }: TranscriptGroupBodyInput) {
   const mountMembers = useTranscriptGroupMembers(rootRef, bodyRef, completed && outerHidden, completed && bodyHidden)
   useLayoutEffect(() => {
@@ -101,11 +120,14 @@ export function useTranscriptGroupBody({
       if (memory.reveal.get(groupKey) === reveal) memory.reveal.delete(groupKey)
     }
   }, [bodyHidden, groupKey, memory, outerHidden, revealBody, revealOuter])
-  const onScroll = useCallback<UIEventHandler<HTMLDivElement>>(event => {
-    onProcessScroll?.(event)
-    const saved = memory?.open.get(groupKey)
-    if (scrollable && saved !== undefined) saved.top = event.currentTarget.scrollTop
-  }, [groupKey, memory, onProcessScroll, scrollable])
+  const onScroll = useCallback<UIEventHandler<HTMLDivElement>>(
+    event => {
+      onProcessScroll?.(event)
+      const saved = memory?.open.get(groupKey)
+      if (scrollable && saved !== undefined) saved.top = event.currentTarget.scrollTop
+    },
+    [groupKey, memory, onProcessScroll, scrollable],
+  )
   return { mountMembers, onScroll }
 }
 
@@ -127,13 +149,17 @@ interface TranscriptWindowInput {
 }
 
 function flowKey(entry: TranscriptEntry): string {
-  return entry.kind === 'group' ? `group:${entry.key}`
-    : entry.groupPart === undefined || entry.groupPart === 'response' ? entry.key
-    : JSON.stringify([entry.key, entry.groupPart])
+  return entry.kind === 'group'
+    ? `group:${entry.key}`
+    : entry.groupPart === undefined || entry.groupPart === 'response'
+      ? entry.key
+      : JSON.stringify([entry.key, entry.groupPart])
 }
 
 function renderPlan(
-  keys: readonly string[], sizes: ReadonlyMap<string, number>, middle: number | undefined,
+  keys: readonly string[],
+  sizes: ReadonlyMap<string, number>,
+  middle: number | undefined,
   retain: readonly RowRange[],
 ): TranscriptWindowPlan {
   const count = keys.length
@@ -195,7 +221,14 @@ const INITIAL_STATE: TranscriptState = {}
 
 /** Keep the real keyed seats near the reader. Space for other seats is represented by merged gaps. */
 export function useTranscriptWindow({
-  entries, columnRef, listRef, sessionId, presentation, restoreKey, groupIndex, motionActive,
+  entries,
+  columnRef,
+  listRef,
+  sessionId,
+  presentation,
+  restoreKey,
+  groupIndex,
+  motionActive,
 }: TranscriptWindowInput): {
   readonly plan: TranscriptWindowPlan | undefined
   readonly reveal: (key: string) => boolean
@@ -205,33 +238,55 @@ export function useTranscriptWindow({
   const [position, setPosition] = useState({ sessionId, state: INITIAL_STATE })
   const [copyLimitedSession, setCopyLimitedSession] = useState<string>()
   const state = position.sessionId === sessionId ? position.state : INITIAL_STATE
-  const update = useCallback((change: (current: TranscriptState) => TranscriptState) => {
-    setPosition(previous => {
-      const current = previous.sessionId === sessionId ? previous.state : INITIAL_STATE
-      const next = change(current)
-      return previous.sessionId === sessionId && next === current ? previous : { sessionId, state: next }
-    })
-  }, [sessionId])
-  const sizes = useMemo(() => new Map<string, number>(), [sessionId, presentation])
-  const groups = useMemo<TranscriptGroupMemory>(() => ({ open: new Map(), reveal: new Map() }), [sessionId])
-  const geometry = useMemo(() => ({ width: 0 }), [sizes])
+  const update = useCallback(
+    (change: (current: TranscriptState) => TranscriptState) => {
+      setPosition(previous => {
+        const current = previous.sessionId === sessionId ? previous.state : INITIAL_STATE
+        const next = change(current)
+        return previous.sessionId === sessionId && next === current ? previous : { sessionId, state: next }
+      })
+    },
+    [sessionId],
+  )
+  // A presentation change invalidates measured heights and width together.
+  // The reader's expansion choices survive layout changes within one session.
+  const geometry = useMemo(
+    () => ({ sessionId, presentation, sizes: new Map<string, number>(), width: 0 }),
+    [sessionId, presentation],
+  )
+  const { sizes } = geometry
+  const groups = useMemo(
+    () =>
+      ({
+        sessionId,
+        open: new Map(),
+        reveal: new Map(),
+      }) satisfies TranscriptGroupMemory & { sessionId: string },
+    [sessionId],
+  )
   // The assembler publishes new entries as a reply streams, even when the
   // rendered row order stays the same. Preserve the layout plan for that order.
   const nextKeys = useMemo(() => entries.map(flowKey), [entries])
   const [rowOrder, setRowOrder] = useState(nextKeys)
-  const sameOrder = rowOrder === nextKeys || (rowOrder.length === nextKeys.length
-    && nextKeys.every((key, index) => rowOrder[index] === key))
+  const sameOrder =
+    rowOrder === nextKeys ||
+    (rowOrder.length === nextKeys.length && nextKeys.every((key, index) => rowOrder[index] === key))
   const keys = sameOrder ? rowOrder : nextKeys
   if (!sameOrder) setRowOrder(nextKeys)
   const indices = useMemo(() => {
     const result = new Map<string, number>()
-    keys.forEach((key, index) => { result.set(key, index) })
+    keys.forEach((key, index) => {
+      result.set(key, index)
+    })
     return result
   }, [keys])
-  const indexOf = useCallback((key: string | undefined) => key === undefined ? undefined
-    : indices.get(key) ?? groupIndex(key), [indices, groupIndex])
-  const enabled = entries.length > WINDOW_ROWS
-    && (globalThis as { __dshChamberTranscriptWindow?: boolean }).__dshChamberTranscriptWindow !== false
+  const indexOf = useCallback(
+    (key: string | undefined) => (key === undefined ? undefined : (indices.get(key) ?? groupIndex(key))),
+    [indices, groupIndex],
+  )
+  const enabled =
+    entries.length > WINDOW_ROWS &&
+    (globalThis as { __dshChamberTranscriptWindow?: boolean }).__dshChamberTranscriptWindow !== false
   const anchor = indexOf(state.selection?.[0])
   const endpoint = indexOf(state.selection?.[1])
   const focus = indexOf(state.focus)
@@ -253,19 +308,22 @@ export function useTranscriptWindow({
   }, [enabled, keys, sizes, anchor, endpoint, focus, middle])
   useLayoutEffect(() => {
     const index = indexOf(restoreKey)
-    if (enabled && index !== undefined) update(current => current.middle === undefined
-      ? { ...current, middle: keys[index] } : current)
+    if (enabled && index !== undefined)
+      update(current => (current.middle === undefined ? { ...current, middle: keys[index] } : current))
   }, [enabled, indexOf, keys, restoreKey, update])
-  const reveal = useCallback((key: string): boolean => {
-    const index = indexOf(key)
-    if (index === undefined) return false
-    if (plan !== undefined && !plan.ranges.some(({ start, end }) => index >= start && index < end)) {
-      update(current => current.middle === keys[index] ? current : { ...current, middle: keys[index] })
-      return true
-    }
-    const entry = entries[index]
-    return entry?.kind === 'group' && key !== keys[index] && groups.reveal.get(entry.key)?.() === true
-  }, [entries, groups, indexOf, keys, plan, update])
+  const reveal = useCallback(
+    (key: string): boolean => {
+      const index = indexOf(key)
+      if (index === undefined) return false
+      if (plan !== undefined && !plan.ranges.some(({ start, end }) => index >= start && index < end)) {
+        update(current => (current.middle === keys[index] ? current : { ...current, middle: keys[index] }))
+        return true
+      }
+      const entry = entries[index]
+      return entry?.kind === 'group' && key !== keys[index] && groups.reveal.get(entry.key)?.() === true
+    },
+    [entries, groups, indexOf, keys, plan, update],
+  )
 
   // Keep one page-level selection and clipboard listener pair for the on-screen transcript.
   useLayoutEffect(() => {
@@ -280,18 +338,25 @@ export function useTranscriptWindow({
       if (node === null || !column.contains(node)) return undefined
       const element = node instanceof Element ? node : node.parentElement
       // A group is one outer row, including selection within its process body.
-      return element?.closest<HTMLElement>('[data-chat-group-key]')?.dataset.chatAnchorKey
-        ?? element?.closest<HTMLElement>('[data-chat-anchor-key]')?.dataset.chatAnchorKey
+      return (
+        element?.closest<HTMLElement>('[data-chat-group-key]')?.dataset.chatAnchorKey ??
+        element?.closest<HTMLElement>('[data-chat-anchor-key]')?.dataset.chatAnchorKey
+      )
     }
     const retainInteraction = (): void => {
       const selection = page.getSelection()
       const start = rowKey(selection?.anchorNode ?? null)
       const end = rowKey(selection?.focusNode ?? null)
-      const selected = selection?.isCollapsed === false && (start !== undefined || end !== undefined)
-        ? [start, end] as const : undefined
+      const selected =
+        selection?.isCollapsed === false && (start !== undefined || end !== undefined)
+          ? ([start, end] as const)
+          : undefined
       const focus = rowKey(page.activeElement)
-      update(current => current.focus === focus && selected?.[0] === current.selection?.[0]
-        && selected?.[1] === current.selection?.[1] ? current : { ...current, selection: selected, focus })
+      update(current =>
+        current.focus === focus && selected?.[0] === current.selection?.[0] && selected?.[1] === current.selection?.[1]
+          ? current
+          : { ...current, selection: selected, focus },
+      )
     }
     const selectionChanged = (): void => {
       setCopyLimitedSession(undefined)
@@ -306,8 +371,9 @@ export function useTranscriptWindow({
       const range = selection.getRangeAt(0)
       if (!range.intersectsNode(column)) return
       const flow = column.querySelector(':scope > [data-slot="conversation.chat.flow"]') ?? column
-      const incomplete = Array.from(flow.querySelectorAll(':scope > [data-chamber-transcript-gap]'))
-        .some(gap => range.intersectsNode(gap))
+      const incomplete = Array.from(flow.querySelectorAll(':scope > [data-chamber-transcript-gap]')).some(gap =>
+        range.intersectsNode(gap),
+      )
       if (incomplete) event.preventDefault()
       setCopyLimitedSession(incomplete ? sessionId : undefined)
     }
@@ -324,8 +390,9 @@ export function useTranscriptWindow({
         column.removeEventListener('focusout', retainInteraction)
         if (!disposed) {
           setCopyLimitedSession(undefined)
-          update(current => current.focus === undefined && current.selection === undefined
-            ? current : { middle: current.middle })
+          update(current =>
+            current.focus === undefined && current.selection === undefined ? current : { middle: current.middle },
+          )
         }
       }
     })
@@ -369,8 +436,13 @@ export function useTranscriptWindow({
         } else if (row.dataset.chamberTranscriptGap !== undefined && !row.hidden) {
           const rect = row.getBoundingClientRect()
           farthestBottom = Math.max(farthestBottom, rect.bottom - origin)
-          positions.push({ kind: 'gap', index: Number(row.dataset.chamberTranscriptGap),
-            next: Number(row.dataset.chamberTranscriptNext), top: rect.top - origin, bottom: farthestBottom })
+          positions.push({
+            kind: 'gap',
+            index: Number(row.dataset.chamberTranscriptGap),
+            next: Number(row.dataset.chamberTranscriptNext),
+            top: rect.top - origin,
+            bottom: farthestBottom,
+          })
         }
       }
       // A row can resize while another shrinks by the same amount, leaving
@@ -395,20 +467,28 @@ export function useTranscriptWindow({
       const line = scroller.getBoundingClientRect().top + Math.min(64, height / 5) - origin
       const position = firstPositionAfter(positions, line)
       if (position === undefined) return
-      const visible = position.kind === 'row' ? position.index
-        : gapIndex(plan, position.index, position.next, Math.max(0, line - position.top))
+      const visible =
+        position.kind === 'row'
+          ? position.index
+          : gapIndex(plan, position.index, position.next, Math.max(0, line - position.top))
       const index = visible
       const main = plan.ranges.find(range => index >= range.start && index < range.end)
-      if (main !== undefined && (main.start === 0 || visible - main.start >= WINDOW_MARGIN)
-        && (main.end === keys.length || main.end - visible > WINDOW_MARGIN)) return
+      if (
+        main !== undefined &&
+        (main.start === 0 || visible - main.start >= WINDOW_MARGIN) &&
+        (main.end === keys.length || main.end - visible > WINDOW_MARGIN)
+      )
+        return
       const middle = keys[visible]
-      if (middle !== undefined) update(current => current.middle === middle ? current : { ...current, middle })
+      if (middle !== undefined) update(current => (current.middle === middle ? current : { ...current, middle }))
     }
 
     return bindPaintedSource(source, () => {
       const page = column.ownerDocument
       let flow = column
-      const schedule = (): void => { frame ??= requestAnimationFrame(() => sample(flow, observer)) }
+      const schedule = (): void => {
+        frame ??= requestAnimationFrame(() => sample(flow, observer))
+      }
       const invalidate = (): void => {
         measure = true
         schedule()
@@ -423,21 +503,35 @@ export function useTranscriptWindow({
       const observeFlow = (): void => {
         flowObserver.disconnect()
         flow = column.querySelector<HTMLElement>(':scope > [data-slot="conversation.chat.flow"]') ?? column
-        flowObserver.observe(column, { childList: true, attributes: true,
-          attributeFilter: ['data-chat-motion', 'data-input-fold'] })
+        flowObserver.observe(column, {
+          childList: true,
+          attributes: true,
+          attributeFilter: ['data-chat-motion', 'data-input-fold'],
+        })
         if (flow !== column) flowObserver.observe(flow, { childList: true })
         const rowChanges: MutationObserverInit = {
           attributes: true,
           attributeFilter: [
-            'class', 'style', 'hidden', 'data-chat-anchor-key', 'data-chat-group-key',
-            'data-chat-group-part', 'data-chat-flow-kind', 'data-chamber-transcript-gap', 'data-chamber-transcript-next',
+            'class',
+            'style',
+            'hidden',
+            'data-chat-anchor-key',
+            'data-chat-group-key',
+            'data-chat-group-part',
+            'data-chat-flow-kind',
+            'data-chamber-transcript-gap',
+            'data-chamber-transcript-next',
           ],
         }
         for (const row of Array.from(flow.children)) flowObserver.observe(row, rowChanges)
       }
       const spacingSettled = (event: TransitionEvent): void => {
-        if (event.propertyName === 'margin-top' && event.target instanceof HTMLElement
-          && event.target.parentElement === flow) invalidate()
+        if (
+          event.propertyName === 'margin-top' &&
+          event.target instanceof HTMLElement &&
+          event.target.parentElement === flow
+        )
+          invalidate()
       }
       const setVisible = (visible: boolean): void => {
         if (visible) {
@@ -470,7 +564,7 @@ export function useTranscriptWindow({
     })
   }, [columnRef, geometry, indices, keys, listRef, motionActive, plan, sizes, update])
 
-  const copyNotice = enabled && copyLimitedSession === sessionId
-    ? frameText(readDocumentLocale(), 'transcriptCopy.partial') : undefined
+  const copyNotice =
+    enabled && copyLimitedSession === sessionId ? frameText(readDocumentLocale(), 'transcriptCopy.partial') : undefined
   return { plan, reveal, groups, copyNotice }
 }

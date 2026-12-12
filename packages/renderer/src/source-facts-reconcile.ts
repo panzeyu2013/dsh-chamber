@@ -43,3 +43,41 @@ export function createFactsReconcileQueue(facts: ReconcileSources, mux: Reconcil
   }
   return { reconcile: () => reconcile(), reconcileOnResume: () => reconcile('resume'), cancel }
 }
+
+interface Observer {
+  reconcile(reason?: 'resume'): void
+  stop(): void
+}
+
+/** A page owns the queue, readiness listener and both sets of observers.
+ * Closing the page must not execute the source-retirement side effects. */
+export function bindFactsReconciliation(
+  events: EventTarget,
+  gateways: Map<string, Observer>,
+  mux: Map<string, Observer>,
+  gatewayTeardown: Map<string, () => void>,
+  muxTeardown: Map<string, () => void>,
+  identities: Map<string, string>,
+) {
+  const queue = createFactsReconcileQueue(gateways, mux)
+  events.addEventListener('dsh-chamber:sidecar-ready', queue.reconcile)
+  let disposed = false
+  return {
+    reconcileOnResume() {
+      if (!disposed) queue.reconcileOnResume()
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      events.removeEventListener('dsh-chamber:sidecar-ready', queue.reconcile)
+      queue.cancel()
+      for (const observers of [gateways, mux]) {
+        for (const observer of observers.values()) observer.stop()
+        observers.clear()
+      }
+      gatewayTeardown.clear()
+      muxTeardown.clear()
+      identities.clear()
+    },
+  }
+}

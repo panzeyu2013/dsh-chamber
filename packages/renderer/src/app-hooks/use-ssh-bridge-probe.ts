@@ -67,8 +67,12 @@ export function useSshBridgeProbe({ ready, setReady, setVerdict }: SshBridgeProb
       if (step.nextDelayMs !== null) timer = setTimeout(poll, step.nextDelayMs)
       return false
     }
-    const poll = (): void => { check(true) }
-    const onExposed = (): void => { check(false) }
+    const poll = (): void => {
+      check(true)
+    }
+    const onExposed = (): void => {
+      check(false)
+    }
     const stop = (): void => {
       window.removeEventListener(BRIDGE_EXPOSED_EVENT, onExposed)
       if (timer !== null) clearTimeout(timer)

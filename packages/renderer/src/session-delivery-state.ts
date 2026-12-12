@@ -107,11 +107,12 @@ export function createSessionDeliveryOwner(): SessionDeliveryOwner {
           ...(runId === undefined ? {} : { runId }),
           ...input.evidence,
         },
-        records: records.has(input.sessionId) ? { [input.sessionId]: records.get(input.sessionId) as LadderRecord } : {},
+        records: records.has(input.sessionId)
+          ? { [input.sessionId]: records.get(input.sessionId) as LadderRecord }
+          : {},
         now,
-        escalationBlocked: input.escalationBlocked === true
-          || open?.openInFlight === true
-          || open?.resyncInFlight === true,
+        escalationBlocked:
+          input.escalationBlocked === true || open?.openInFlight === true || open?.resyncInFlight === true,
       })
       if (options?.commit !== false) {
         const nextRecord = outcome.plan.records[input.sessionId]
@@ -124,11 +125,14 @@ export function createSessionDeliveryOwner(): SessionDeliveryOwner {
       return {
         runId,
         symptoms: outcome.symptoms,
-        action: action === undefined ? undefined : {
-          sessionId: input.sessionId,
-          tier: action.tier as DeliveryAction['tier'],
-          symptoms: outcome.symptoms,
-        },
+        action:
+          action === undefined
+            ? undefined
+            : {
+                sessionId: input.sessionId,
+                tier: action.tier as DeliveryAction['tier'],
+                symptoms: outcome.symptoms,
+              },
         hostStall: outcome.plan.exhausted.includes(input.sessionId),
         runIdConflict: conflict,
       }
@@ -139,7 +143,11 @@ export function createSessionDeliveryOwner(): SessionDeliveryOwner {
       const stamps = (record.dispatches[tier] ?? []).filter(at => now - at < LADDER_TABLES.delivery.rebootWindowMs)
       records.set(sessionId, { ...record, dispatches: { ...record.dispatches, [tier]: [...stamps, now] } })
       recordIncident({
-        at: now, source: 'renderer', kind: 'delivery-dispatch', sessionId, action: tier,
+        at: now,
+        source: 'renderer',
+        kind: 'delivery-dispatch',
+        sessionId,
+        action: tier,
         ...(lastRuns.get(sessionId) === undefined ? {} : { runId: lastRuns.get(sessionId) as string }),
       })
     },
@@ -152,10 +160,13 @@ export function createSessionDeliveryOwner(): SessionDeliveryOwner {
       const record = records.get(sessionId)
       const run = lastRuns.get(sessionId)
       const conflict = conflicts.has(sessionId) ? ' conflict' : ''
-      return 'delivery:' + sessionId + (record === undefined ? ' idle' : ' streak')
-        + (run === undefined ? '' : ' ' + runIdFamily(run)) + conflict
+      return (
+        'delivery:' +
+        sessionId +
+        (record === undefined ? ' idle' : ' streak') +
+        (run === undefined ? '' : ' ' + runIdFamily(run)) +
+        conflict
+      )
     },
   }
 }
-
-

@@ -38,8 +38,9 @@ public struct QuitFacts: Equatable {
     /// 从 B 桥 result 解码；形状不符 → nil（调用方走保守路径：不退出/不关窗）。
     public static func decode(_ value: AnyCodable?) -> QuitFacts? {
         guard case .object(let object)? = value,
-              case .bool(let hideOnClose)? = object["hideOnClose"],
-              case .bool(let needsConfirm)? = object["quitNeedsConfirm"] else {
+            case .bool(let hideOnClose)? = object["hideOnClose"],
+            case .bool(let needsConfirm)? = object["quitNeedsConfirm"]
+        else {
             return nil
         }
         var reasons: [String] = []
@@ -50,8 +51,9 @@ public struct QuitFacts: Equatable {
         }
         let installToken: String?
         if case .string(let token)? = object["installToken"] { installToken = token } else { installToken = nil }
-        return QuitFacts(hideOnClose: hideOnClose, quitNeedsConfirm: needsConfirm,
-                         quitReasons: reasons, installToken: installToken)
+        return QuitFacts(
+            hideOnClose: hideOnClose, quitNeedsConfirm: needsConfirm,
+            quitReasons: reasons, installToken: installToken)
     }
 }
 
@@ -128,8 +130,9 @@ public enum QuitCoordinator {
             default: return reason
             }
         }
-        return NativeText.format(.quitConfirmDetail,
-                                 labels.joined(separator: NativeText.string(.quitReasonsSeparator)))
+        return NativeText.format(
+            .quitConfirmDetail,
+            labels.joined(separator: NativeText.string(.quitReasonsSeparator)))
     }
 
     /// 退出决策不可得（`__host.quitFacts` 超时/调用失败/解码失败）时的动作

@@ -51,8 +51,18 @@ const HREF_ATTRIBUTES = ['href', 'xlink:href'] as const
  * 也不复制（否则会把任意 DOM 拷进 svg）。
  */
 const HREF_RESOURCE_ELEMENTS = [
-  'use', 'textpath', 'mpath', 'feimage', 'image', 'pattern',
-  'lineargradient', 'radialgradient', 'filter', 'clippath', 'mask', 'marker',
+  'use',
+  'textpath',
+  'mpath',
+  'feimage',
+  'image',
+  'pattern',
+  'lineargradient',
+  'radialgradient',
+  'filter',
+  'clippath',
+  'mask',
+  'marker',
 ] as const
 
 /**
@@ -60,8 +70,15 @@ const HREF_RESOURCE_ELEMENTS = [
  * （<g>/<path>）不在内——复制它会重复绘制，且它不是资源定义。
  */
 const DEFINITION_ELEMENTS = [
-  'clippath', 'mask', 'filter', 'marker', 'pattern',
-  'lineargradient', 'radialgradient', 'meshgradient', 'symbol',
+  'clippath',
+  'mask',
+  'filter',
+  'marker',
+  'pattern',
+  'lineargradient',
+  'radialgradient',
+  'meshgradient',
+  'symbol',
 ] as const
 
 /** 一次 flush 里最多复制多少份外部定义（传递闭包的预算，防御病态图）。 */
@@ -198,10 +215,13 @@ export function urlReferenceIds(value: string): readonly string[] {
 /** 纯函数：把一个属性值里的 url(#old) 换成 url(#new)（未登记的原样保留）。 */
 export function rewriteUrlReferences(value: string, renames: ReadonlyMap<string, string>): string {
   URL_REFERENCE_PATTERN.lastIndex = 0
-  const next = value.replace(URL_REFERENCE_PATTERN, (match, name: string, leading: string, quote: string, id: string, trailing: string) => {
-    const renamed = renames.get(id.trim())
-    return renamed === undefined ? match : name + '(' + leading + quote + '#' + renamed + quote + trailing + ')'
-  })
+  const next = value.replace(
+    URL_REFERENCE_PATTERN,
+    (match, name: string, leading: string, quote: string, id: string, trailing: string) => {
+      const renamed = renames.get(id.trim())
+      return renamed === undefined ? match : name + '(' + leading + quote + '#' + renamed + quote + trailing + ')'
+    },
+  )
   URL_REFERENCE_PATTERN.lastIndex = 0
   return next
 }
@@ -387,7 +407,11 @@ function copyExternalDefinitions(svg: Element, ids: readonly string[], token: st
     const innerFacts = collectScopeFacts(clone)
     const innerToken = token + '-i' + String(copies.size + 1)
     const innerPlan = resourceRenamePlan(
-      innerFacts.defined, innerFacts.defined, innerToken, innerFacts.preserved, documentPreservedIds,
+      innerFacts.defined,
+      innerFacts.defined,
+      innerToken,
+      innerFacts.preserved,
+      documentPreservedIds,
     )
     if (innerPlan.size > 0) applyRenames(clone, innerPlan)
     // 只有「永不直接渲染」的定义元素可以落在不包 <defs> 的 svg 根上。
@@ -465,12 +489,10 @@ function applyScopeToSvg(svg: Element, token: string): number {
     for (const [from, to] of renames) advanceRenamedResourceId(from, to)
   }
   const definedSet = new Set(defined)
-  const externallyReferenced = [...new Set(referenced)]
-    .filter(id => id !== ''
-      && !definedSet.has(id)
-      && !renames.has(id)
-      && !localPreserved.has(id)
-      && !documentPreservedIds.has(id))
+  const externallyReferenced = [...new Set(referenced)].filter(
+    id =>
+      id !== '' && !definedSet.has(id) && !renames.has(id) && !localPreserved.has(id) && !documentPreservedIds.has(id),
+  )
   const copies = copyExternalDefinitions(svg, externallyReferenced, token)
   if (copies.size > 0) applyRenames(svg, copies)
   svg.setAttribute(SVG_SCOPE_ATTRIBUTE, token)
@@ -546,9 +568,9 @@ function collectPendingFacts(node: Element, watchedLinks: WeakSet<Element>): Pen
     if (name === STYLE_ELEMENT || name === 'link') hasStyleSheet = true
     if (name === 'svg') svgs.push(element)
     if (
-      name === 'link'
-      && typeof (element as { addEventListener?: unknown }).addEventListener === 'function'
-      && !watchedLinks.has(element)
+      name === 'link' &&
+      typeof (element as { addEventListener?: unknown }).addEventListener === 'function' &&
+      !watchedLinks.has(element)
     ) {
       // 认领放在 DFS 里：同一 <link> 落在重叠 pending 根下也只挂一次监听。
       watchedLinks.add(element)
@@ -597,10 +619,7 @@ export interface SvgResourceScopeDeps {
   /** 观察根；默认 document.body（实例壳与 portal 到 body 的浮层都在其下）。 */
   readonly root?: ParentNode
   /** 观察器工厂；测试注入假实现。默认 MutationObserver(childList+subtree)。 */
-  readonly observe?: (
-    target: Node,
-    callback: (records: readonly SvgScopeRecord[]) => void,
-  ) => SvgScopeObserver
+  readonly observe?: (target: Node, callback: (records: readonly SvgScopeRecord[]) => void) => SvgScopeObserver
   /**
    * 批处理调度；默认微任务。必须是「首次绘制之前」的钩子：新图标的第一次绘制若解析到
    * 坏 clipper，失绘结果会被缓存，改名机会只有插入后的同一个微任务检查点。因此**刻意
@@ -612,11 +631,10 @@ export interface SvgResourceScopeDeps {
   readonly tokenPrefix?: string
 }
 
-function defaultObserve(
-  target: Node,
-  callback: (records: readonly SvgScopeRecord[]) => void,
-): SvgScopeObserver {
-  const native = new MutationObserver(records => { callback(records) })
+function defaultObserve(target: Node, callback: (records: readonly SvgScopeRecord[]) => void): SvgScopeObserver {
+  const native = new MutationObserver(records => {
+    callback(records)
+  })
   native.observe(target, { childList: true, subtree: true })
   return native
 }

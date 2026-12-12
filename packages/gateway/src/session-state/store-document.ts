@@ -3,7 +3,11 @@
  * load-time validators (R1-A + validation layer). Split from store-codec.ts so the row
  * codec stays one screen; store.ts is this module's only importer (it imports both).
  */
-import { SESSION_STATE_SESSION_ID_MAX_CHARS, type SessionStateGoalFact, type SessionTurnEnd } from '@dsh-chamber/control-plane'
+import {
+  SESSION_STATE_SESSION_ID_MAX_CHARS,
+  type SessionStateGoalFact,
+  type SessionTurnEnd,
+} from '@dsh-chamber/control-plane'
 import { persistedGoalFact } from './store-codec.ts'
 import { isPlainRecord, isWatermark } from '@dsh-chamber/dsh-chamber-wire/json-guards'
 import { normalizeHostState } from './features.ts'
@@ -12,7 +16,10 @@ import type { PersistedStoredRow, SessionStateDocument, StoredRow } from './stor
 export const SESSION_STATE_SCHEMA_VERSION = 1
 
 /** The two process-scoped values the validators need (never module state). */
-export interface DocumentClock { now: () => number; epoch: string }
+export interface DocumentClock {
+  now: () => number
+  epoch: string
+}
 
 /** 持久化投影：派生谱系证据（运行数/认证位/保留位）不落盘——它们由行集重建，且认证位是
  *  进程内结论（重启后等首份基线）；goal 只留 durable 白名单。 */
@@ -34,7 +41,10 @@ export function emptyDocument(at: number, epoch: string): SessionStateDocument {
   }
 }
 
-export function validateDocument(raw: Record<string, unknown>, clock: DocumentClock): { doc: SessionStateDocument; droppedSessions: number } {
+export function validateDocument(
+  raw: Record<string, unknown>,
+  clock: DocumentClock,
+): { doc: SessionStateDocument; droppedSessions: number } {
   if (raw.schemaVersion !== SESSION_STATE_SCHEMA_VERSION) {
     throw new Error('unsupported session-state schemaVersion ' + String(raw.schemaVersion))
   }
@@ -75,10 +85,12 @@ export function validateDocument(raw: Record<string, unknown>, clock: DocumentCl
 function validateRow(value: unknown): StoredRow | null {
   if (!isPlainRecord(value)) return null
   const sessionId = value.sessionId
-  if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > SESSION_STATE_SESSION_ID_MAX_CHARS) return null
-  const completedAtSource = value.completedAtSource === 'observed' || value.completedAtSource === 'reconstructed'
-    ? value.completedAtSource
-    : null
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > SESSION_STATE_SESSION_ID_MAX_CHARS)
+    return null
+  const completedAtSource =
+    value.completedAtSource === 'observed' || value.completedAtSource === 'reconstructed'
+      ? value.completedAtSource
+      : null
   return {
     sessionId,
     running: value.running === true,
@@ -120,12 +132,22 @@ function validateGoalFact(value: unknown): SessionStateGoalFact | null | undefin
 function validateTurnEnd(value: unknown): SessionTurnEnd | null {
   if (!isPlainRecord(value)) return null
   const kind = value.kind
-  if (kind !== 'completed' && kind !== 'aborted' && kind !== 'blocked' && kind !== 'error'
-    && kind !== 'max-tokens' && kind !== 'interrupted') return null
+  if (
+    kind !== 'completed' &&
+    kind !== 'aborted' &&
+    kind !== 'blocked' &&
+    kind !== 'error' &&
+    kind !== 'max-tokens' &&
+    kind !== 'interrupted'
+  )
+    return null
   const cause = value.cause
   return {
     kind,
-    cause: cause === 'user' || cause === 'parent' || cause === 'hook' || cause === 'disposed' || cause === 'legacy' ? cause : null,
+    cause:
+      cause === 'user' || cause === 'parent' || cause === 'hook' || cause === 'disposed' || cause === 'legacy'
+        ? cause
+        : null,
     at: isWatermark(value.at) ? value.at : 0,
     seq: isWatermark(value.seq) ? value.seq : null,
   }

@@ -23,9 +23,10 @@ function basename(path: string): string {
 export function createSourceOptions(snapshot: GitWorktreeSnapshot): CreateSourceOption[] {
   const out: CreateSourceOption[] = []
   for (const repo of snapshot.repos) {
-    const main = repo.worktrees.find((worktree): worktree is GitWorktreeInfo & { workspaceId: string } => (
-      worktree.isMain && worktree.workspaceId !== null
-    ))
+    const main = repo.worktrees.find(
+      (worktree): worktree is GitWorktreeInfo & { workspaceId: string } =>
+        worktree.isMain && worktree.workspaceId !== null,
+    )
     if (main === undefined) continue
     out.push({ workspaceId: main.workspaceId, repoId: repo.repoId, label: basename(repo.mainPath) })
   }
@@ -90,10 +91,7 @@ export interface WorktreeWithRepo {
 /** All git rows registered to one workspace. The only production caller is the
  *  registered MAIN checkout's create entry (a registered worktree renders no Git
  *  action after the path-based removal switch); kept as the single workspace-id lookup for that mount. */
-export function gitFactsForWorkspace(
-  snapshot: GitWorktreeSnapshot,
-  workspaceId: string,
-): WorktreeWithRepo[] {
+export function gitFactsForWorkspace(snapshot: GitWorktreeSnapshot, workspaceId: string): WorktreeWithRepo[] {
   const out: WorktreeWithRepo[] = []
   for (const repo of snapshot.repos) {
     for (const worktree of repo.worktrees) {

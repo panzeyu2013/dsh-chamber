@@ -40,8 +40,8 @@ export type SessionStatusMarkAction =
 export function sessionStatusMarkAction(unread: boolean): SessionStatusMarkAction {
   return unread
     ? { type: 'unread' }
-    // Host clamps: readTurn = max(readTurn, min(throughTurn, completedTurn)).
-    : { type: 'read', throughTurn: Number.MAX_SAFE_INTEGER }
+    : // Host clamps: readTurn = max(readTurn, min(throughTurn, completedTurn)).
+      { type: 'read', throughTurn: Number.MAX_SAFE_INTEGER }
 }
 
 /**
@@ -54,10 +54,9 @@ export function sessionStatusMarkAction(unread: boolean): SessionStatusMarkActio
 export async function markSessionForSource(sourceId: string, sessionId: string, unread: boolean): Promise<void> {
   const client = getInstanceClient(sourceId)
   // A mark is a write: classify a lost answer as an unknown mutation, not a safe read retry.
-  await callAndThrow(() => client.callUnary(
-    SESSION_STATUS_MARK_ENDPOINT,
-    { sessionId, action: sessionStatusMarkAction(unread) },
-    undefined,
-    { mutation: true },
-  ))
+  await callAndThrow(() =>
+    client.callUnary(SESSION_STATUS_MARK_ENDPOINT, { sessionId, action: sessionStatusMarkAction(unread) }, undefined, {
+      mutation: true,
+    }),
+  )
 }

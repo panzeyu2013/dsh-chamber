@@ -32,8 +32,7 @@ export function dragEdgeVelocity(bounds: DragEdgeBounds, y: number): number {
   const height = bounds.bottom - bounds.top
   const band = Math.min(DRAG_EDGE_PX, height / 2)
   if (!Number.isFinite(y) || !(band > 0)) return 0
-  const speed = (depth: number): number =>
-    DRAG_MAX_SPEED_PX_PER_MS * Math.min(1, depth / band)
+  const speed = (depth: number): number => DRAG_MAX_SPEED_PX_PER_MS * Math.min(1, depth / band)
   if (y < bounds.top + band) return -speed(bounds.top + band - y)
   if (y > bounds.bottom - band) return speed(y - (bounds.bottom - band))
   return 0
@@ -61,8 +60,7 @@ export function installDragEdgeScroll(list: HTMLElement, owns: (transfer: DataTr
 
   const step = (now: number): void => {
     frame = 0
-    if (pointerY === null || !list.isConnected
-        || now - lastDragOverAt > DRAG_STALE_MS) {
+    if (pointerY === null || !list.isConnected || now - lastDragOverAt > DRAG_STALE_MS) {
       stop()
       return
     }

@@ -6,7 +6,13 @@ import { orderServersForDisplay } from '@dsh-chamber/dsh-chamber-client-core/der
 import { ServerSection } from './ServerSection.tsx'
 import { SessionTodoArea } from './SessionTodoArea.tsx'
 import { sourceHeaderActivatable, sourceHeaderTitle } from './server-section-model.ts'
-import { SidebarRowContext, SidebarSectionContext, sourceAccentStyle, useSidebarRowContextValue, type SidebarSectionContextValue } from './sidebar-context.ts'
+import {
+  SidebarRowContext,
+  SidebarSectionContext,
+  sourceAccentStyle,
+  useSidebarRowContextValue,
+  type SidebarSectionContextValue,
+} from './sidebar-context.ts'
 import { SidebarPaintedContext, useSidebarBrowseSnapshot } from './sidebar-painted.ts'
 import { NavigationScrollRef } from './navigation-host.tsx'
 import { ChamberListBoundary, sourceDotStyle } from './sidebar-root-chrome.tsx'
@@ -21,24 +27,50 @@ export interface SidebarNavigationProps {
   requestTodoOpen: (sourceId: string, sessionId: string) => void
 }
 
-export function SharedSidebarNavigation({ owner, scope, painted, wide, ctxValue, requestTodoOpen }:
-  Omit<SidebarNavigationProps, 'servers' | 'viewPrefs'> & {
-    owner: string
-    scope: (children: ReactNode) => ReactNode
-  }) {
+export function SharedSidebarNavigation({
+  owner,
+  scope,
+  painted,
+  wide,
+  ctxValue,
+  requestTodoOpen,
+}: Omit<SidebarNavigationProps, 'servers' | 'viewPrefs'> & {
+  owner: string
+  scope: (children: ReactNode) => ReactNode
+}) {
   const { servers, viewPrefs } = useSidebarBrowseSnapshot(painted)
-  return <ChamberListBoundary owner={owner} wide={wide}>
-    {scope(<SidebarNavigation painted={painted} wide={wide} ctxValue={ctxValue} servers={servers}
-      viewPrefs={viewPrefs} requestTodoOpen={requestTodoOpen} />)}
-  </ChamberListBoundary>
+  return (
+    <ChamberListBoundary owner={owner} wide={wide}>
+      {scope(
+        <SidebarNavigation
+          painted={painted}
+          wide={wide}
+          ctxValue={ctxValue}
+          servers={servers}
+          viewPrefs={viewPrefs}
+          requestTodoOpen={requestTodoOpen}
+        />,
+      )}
+    </ChamberListBoundary>
+  )
 }
 
-export function SidebarNavigation({ painted, wide, ctxValue, servers, viewPrefs, requestTodoOpen }: SidebarNavigationProps) {
+export function SidebarNavigation({
+  painted,
+  wide,
+  ctxValue,
+  servers,
+  viewPrefs,
+  requestTodoOpen,
+}: SidebarNavigationProps) {
   const { t, chamberInstanceId } = ctxValue
   const scrollRef = useContext(NavigationScrollRef)
   const sectionContext = useMemo(() => ({ ...ctxValue, wide, viewPrefs }), [ctxValue, wide, viewPrefs])
   const rowContext = useSidebarRowContextValue(sectionContext)
-  const orderedServers = useMemo(() => orderServersForDisplay(servers, viewPrefs.serverOrder), [servers, viewPrefs.serverOrder])
+  const orderedServers = useMemo(
+    () => orderServersForDisplay(servers, viewPrefs.serverOrder),
+    [servers, viewPrefs.serverOrder],
+  )
   return wide ? (
     <SidebarPaintedContext.Provider value={painted}>
       <SessionTodoArea
@@ -77,8 +109,11 @@ export function SidebarNavigation({ painted, wide, ctxValue, servers, viewPrefs,
                 if (activatable) chamberBridge.requestActivateSource(server.id)
               }}
             >
-              <span className={clsx(cc.railDot, active && cc.railDotActive)}
-                style={{ ...sourceDotStyle(server), ...sourceAccentStyle(server) }} aria-hidden="true" />
+              <span
+                className={clsx(cc.railDot, active && cc.railDotActive)}
+                style={{ ...sourceDotStyle(server), ...sourceAccentStyle(server) }}
+                aria-hidden="true"
+              />
             </button>
           </Tooltip>
         )

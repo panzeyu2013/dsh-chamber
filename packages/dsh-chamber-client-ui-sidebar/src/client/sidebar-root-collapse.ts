@@ -16,9 +16,16 @@ export function useSidebarCollapse(collapsed: boolean, width: number, painted: b
   // Wide content stays mounted while the collapse settles (class-driven fade), then unmounts; it remounts right away on expand.
   const [settled, setSettled] = useState(collapsed)
   useEffect(() => {
-    if (!collapsed) { setSettled(false); return }
-    const timer = window.setTimeout(() => { setSettled(true) }, COLLAPSE_SETTLE_MS)
-    return () => { window.clearTimeout(timer) }
+    if (!collapsed) {
+      setSettled(false)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setSettled(true)
+    }, COLLAPSE_SETTLE_MS)
+    return () => {
+      window.clearTimeout(timer)
+    }
   }, [collapsed])
   const wide = !collapsed || !settled
 
@@ -46,7 +53,10 @@ export function useSidebarCollapse(collapsed: boolean, width: number, painted: b
     const element = column.current
     if (!painted || element === null) return
     // Shared navigation lives in a separate React tree inside this DOM column.
-    const enter = (): void => { cancelLinger(); setPointerInside(true) }
+    const enter = (): void => {
+      cancelLinger()
+      setPointerInside(true)
+    }
     element.addEventListener('pointerenter', enter)
     element.addEventListener('pointerleave', armLinger)
     return () => {
@@ -92,8 +102,11 @@ export function useSidebarCollapse(collapsed: boolean, width: number, painted: b
     const onMove = (event: PointerEvent): void => {
       if (drawer || resize === undefined) scheduleMeasure()
       if (rect === undefined) return
-      const inside = event.clientX >= rect.left && event.clientX < rect.right
-        && event.clientY >= rect.top && event.clientY < rect.bottom
+      const inside =
+        event.clientX >= rect.left &&
+        event.clientX < rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY < rect.bottom
       if (inside) cancelLinger()
       else armLinger()
     }

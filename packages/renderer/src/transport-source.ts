@@ -72,9 +72,7 @@ export function sourceIdForRawInstance(rawId: string, instances: readonly Kinded
 }
 
 export function isChamberSourceId(sourceId: string | undefined): boolean {
-  return sourceId === undefined
-    || sourceId === LOCAL_INSTANCE_ID
-    || rawInstanceIdFromSourceId(sourceId) !== null
+  return sourceId === undefined || sourceId === LOCAL_INSTANCE_ID || rawInstanceIdFromSourceId(sourceId) !== null
 }
 
 export function instanceBasePath(sourceId: string): string {
@@ -127,7 +125,13 @@ interface StatusAcceptanceInput {
  * Ordered observations also require a strictly newer revision within that incarnation.
  * Unstamped projections remain compatible with an unstamped roster. */
 export function statusWriteAccepted({
-  id, projection, previous, instances, expectedSourceId, live, ownerHeld,
+  id,
+  projection,
+  previous,
+  instances,
+  expectedSourceId,
+  live,
+  ownerHeld,
 }: StatusAcceptanceInput): boolean {
   if (projection === null || !ownerHeld) return false
   const row = instances.find(candidate => candidate.id === id)

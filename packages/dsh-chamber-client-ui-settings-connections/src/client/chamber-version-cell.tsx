@@ -16,7 +16,10 @@ import css from './ConnectionsSection.module.css'
  * The badge comes from the pure matrix; drift and not-synced stay with the version markers they
  * already have (no second claim, no restart prompt).
  */
-export function ChamberVersionCell({ row, t }: {
+export function ChamberVersionCell({
+  row,
+  t,
+}: {
   row: ChamberRowDescriptor
   t: (key: SettingsConnectionsKey) => string
 }): ReactNode {
@@ -27,19 +30,17 @@ export function ChamberVersionCell({ row, t }: {
       <span className={css.dim}>{row.versionText ?? '—'}</span>
       {row.cacheVersionText !== null ? <span className={css.dim}> · gateway {row.cacheVersionText}</span> : null}
       {row.cacheNotSynced ? <span className={css.dim}> · {t('chamberNotSynced')}</span> : null}
-      {row.driftState === 'drift'
-        ? (
-          <span
-            className={css.pluginWarn}
-            title={`${t('chamberVersionDrift')}: ${row.versionText ?? 'v?'} ≠ gateway ${row.cacheVersionText ?? 'v?'}`}
-          >
-            · {t('chamberVersionDrift')}
-          </span>
-        )
-        : null}
-      {applyBadge !== null
-        ? <span className={chamberBadgeClass(applyBadge.tone)}>{t(applyBadge.labelKey)}</span>
-        : null}
+      {row.driftState === 'drift' ? (
+        <span
+          className={css.pluginWarn}
+          title={`${t('chamberVersionDrift')}: ${row.versionText ?? 'v?'} ≠ gateway ${row.cacheVersionText ?? 'v?'}`}
+        >
+          · {t('chamberVersionDrift')}
+        </span>
+      ) : null}
+      {applyBadge !== null ? (
+        <span className={chamberBadgeClass(applyBadge.tone)}>{t(applyBadge.labelKey)}</span>
+      ) : null}
     </span>
   )
 }

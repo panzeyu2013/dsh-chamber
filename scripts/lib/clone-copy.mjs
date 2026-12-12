@@ -108,9 +108,8 @@ export function copyFileClone(source, dest, { deps = {} } = {}) {
   } = deps
   mkdirSync(dirname(dest), { recursive: true })
   rmSync(dest, { force: true })
-  const args = platform === 'darwin'
-    ? ['-c', source, dest]
-    : platform === 'linux' ? ['--reflink=auto', source, dest] : null
+  const args =
+    platform === 'darwin' ? ['-c', source, dest] : platform === 'linux' ? ['--reflink=auto', source, dest] : null
   if (args !== null && sameDeviceFn(source, dest)) {
     let status = null
     try {

@@ -50,16 +50,15 @@ export interface DebugFactsCard {
   reason?: string
 }
 
-export function debugFactsCard(input: {
-  kind: DebugStatusKind
-  saving: boolean
-  reason?: string
-}): DebugFactsCard {
+export function debugFactsCard(input: { kind: DebugStatusKind; saving: boolean; reason?: string }): DebugFactsCard {
   if (input.kind === 'off') return { statusKey: null, showEnableHints: false }
   if (input.saving) return { statusKey: null, showEnableHints: true }
-  const statusKey = input.kind === 'on'
-    ? 'debugModeStatusOn'
-    : input.kind === 'error' ? 'debugModeStatusError' : 'debugModeStatusUnknown'
+  const statusKey =
+    input.kind === 'on'
+      ? 'debugModeStatusOn'
+      : input.kind === 'error'
+        ? 'debugModeStatusError'
+        : 'debugModeStatusUnknown'
   return {
     statusKey,
     showEnableHints: true,
@@ -70,11 +69,7 @@ export function debugFactsCard(input: {
 /** 开关禁用门：未水合、当前壳不支持、或一次保存在飞。
  *  在飞门是必需的——宿主回读是**跨进程 await**，两次快速点击的落盘/推送顺序不保证
  *  与点击顺序一致（末次点击可能不生效），所以一次只允许一个意图在途。 */
-export function debugToggleDisabled(input: {
-  hydrated: boolean
-  supported: boolean
-  saving: boolean
-}): boolean {
+export function debugToggleDisabled(input: { hydrated: boolean; supported: boolean; saving: boolean }): boolean {
   return !input.hydrated || !input.supported || input.saving
 }
 

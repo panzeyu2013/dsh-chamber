@@ -11,6 +11,7 @@
 //
 import AppKit
 import XCTest
+
 @testable import DSHChamber
 
 final class MainWindowShownGateTests: XCTestCase {
@@ -20,8 +21,9 @@ final class MainWindowShownGateTests: XCTestCase {
     func testActivationThenWindowKeyEdgeEmitsOnce() {
         var gate = MainWindowShownGate()
         XCTAssertTrue(gate.shouldEmit(windowVisible: true), "应用激活腿必须发送")
-        XCTAssertFalse(gate.shouldEmit(windowVisible: true),
-                       "同一可见周期内的窗口在屏腿绝不双发（core 边沿不是事件计数）")
+        XCTAssertFalse(
+            gate.shouldEmit(windowVisible: true),
+            "同一可见周期内的窗口在屏腿绝不双发（core 边沿不是事件计数）")
         XCTAssertFalse(gate.shouldEmit(windowVisible: true), "重复激活同样不得补发第二次")
     }
 
@@ -44,11 +46,12 @@ final class MainWindowShownGateTests: XCTestCase {
     /// 已激活态恢复隐藏/最小化窗口只有窗口一条腿——离屏复位后必须发送。
     func testOffScreenResetsSoAlreadyActiveRestoreStillEmits() {
         var gate = MainWindowShownGate()
-        XCTAssertTrue(gate.shouldEmit(windowVisible: true))      // 之前的可见周期
-        gate.windowDidLeaveScreen()           // close-to-hide orderOut / 最小化
-        XCTAssertTrue(gate.shouldEmit(windowVisible: true),
-                      "已激活态经 Dock/托盘/通知恢复隐藏窗口不产生 didBecomeActive——"
-                      + "窗口在屏腿必须补上 held-resume 补发")
+        XCTAssertTrue(gate.shouldEmit(windowVisible: true))  // 之前的可见周期
+        gate.windowDidLeaveScreen()  // close-to-hide orderOut / 最小化
+        XCTAssertTrue(
+            gate.shouldEmit(windowVisible: true),
+            "已激活态经 Dock/托盘/通知恢复隐藏窗口不产生 didBecomeActive——"
+                + "窗口在屏腿必须补上 held-resume 补发")
         // 复位幂等：orderOut 与 miniaturize 两条离屏通知都到也只影响一次状态。
         gate.windowDidLeaveScreen()
         gate.windowDidLeaveScreen()
@@ -142,25 +145,30 @@ final class MainWindowShownGateTests: XCTestCase {
     /// didDeminiaturize，orderOut 型隐藏没有通知可挂，必须由隐藏入口手动复位。
     func testControllerWiresBothEdgesThroughTheSingleSendPoint() throws {
         let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // DSHChamberTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // macos
-            .deletingLastPathComponent()   // repo root
-        let source = try String(contentsOf: root
-            .appendingPathComponent("macos/Sources/DSHChamber/MainWindowController.swift"),
+            .deletingLastPathComponent()  // DSHChamberTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // macos
+            .deletingLastPathComponent()  // repo root
+        let source = try String(
+            contentsOf:
+                root
+                .appendingPathComponent("macos/Sources/DSHChamber/MainWindowController.swift"),
             encoding: .utf8)
-        for anchor in ["NSWindow.didBecomeKeyNotification",
-                       "NSWindow.didDeminiaturizeNotification",
-                       "NSWindow.didMiniaturizeNotification",
-                       "NSApplication.didHideNotification",
-                       "NSApplication.didBecomeActiveNotification"] {
+        for anchor in [
+            "NSWindow.didBecomeKeyNotification",
+            "NSWindow.didDeminiaturizeNotification",
+            "NSWindow.didMiniaturizeNotification",
+            "NSApplication.didHideNotification",
+            "NSApplication.didBecomeActiveNotification",
+        ] {
             XCTAssertTrue(source.contains(anchor), "MainWindowController 必须保留观察者：\(anchor)")
         }
         for (notifications, object) in [
             ("NSApplication.didHideNotification, NSApplication.didUnhideNotification", "nil"),
-            ("NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification", "window")
+            ("NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification", "window"),
         ] {
-            let registration = try XCTUnwrap(source.components(separatedBy: "for name in [\(notifications)] {").dropFirst().first)
+            let registration = try XCTUnwrap(
+                source.components(separatedBy: "for name in [\(notifications)] {").dropFirst().first)
             let body = try XCTUnwrap(registration.components(separatedBy: "}").first)
             XCTAssertTrue(body.contains("#selector(windowBackdropVisibilityDidChange(_:))"))
             XCTAssertTrue(body.contains("name: name, object: \(object))"))
@@ -169,25 +177,32 @@ final class MainWindowShownGateTests: XCTestCase {
         XCTAssertTrue(source.contains("restoreWindowVisibility(becameKey: true)"))
         XCTAssertTrue(source.contains("if needsDisplaySample { logRefreshRateIfChanged() }"))
         XCTAssertFalse(source.contains("windowDidRestoreToScreen"))
-        XCTAssertTrue(source.contains("mainWindowShownGate.shouldEmit(windowVisible: visible)"),
-                      "两条恢复腿必须经去重门放行")
-        XCTAssertTrue(source.contains("mainWindowShownGate.windowDidLeaveScreen()"),
-                      "离屏通知必须复位去重门")
+        XCTAssertTrue(
+            source.contains("mainWindowShownGate.shouldEmit(windowVisible: visible)"),
+            "两条恢复腿必须经去重门放行")
+        XCTAssertTrue(
+            source.contains("mainWindowShownGate.windowDidLeaveScreen()"),
+            "离屏通知必须复位去重门")
         // 唯一发送点：HostInboundMethod.mainWindowShown 在源文本里只允许出现一次。
         let invokeSites = source.components(separatedBy: "HostInboundMethod.mainWindowShown")
-        XCTAssertEqual(invokeSites.count - 1, 1,
-                       "mainWindowShown 只允许一个 invoke 发送点（双发风险即在此）")
+        XCTAssertEqual(
+            invokeSites.count - 1, 1,
+            "mainWindowShown 只允许一个 invoke 发送点（双发风险即在此）")
 
         // orderOut 型隐藏（关窗 hide-to-tray / 托盘）没有 AppKit 通知：三处
         // hide 分支都必须在 orderOut 前显式复位，否则再次 orderFront 时恢复腿
         // 会被门当成重复而抑制（隐藏期间的 held-resume 永远不补发）。
-        let appDelegate = try String(contentsOf: root
-            .appendingPathComponent("macos/Sources/DSHChamber/AppDelegate.swift"),
+        let appDelegate = try String(
+            contentsOf:
+                root
+                .appendingPathComponent("macos/Sources/DSHChamber/AppDelegate.swift"),
             encoding: .utf8)
-        XCTAssertEqual(appDelegate.components(separatedBy: "noteWindowHiddenExplicitly()").count - 1, 3,
-                       "三处 orderOut 隐藏分支必须各调一次 noteWindowHiddenExplicitly()")
-        XCTAssertEqual(appDelegate.components(separatedBy: "window?.orderOut(nil)").count - 1, 3,
-                       "hide-to-tray 的 orderOut 点必须仍是三处（新增隐藏点必须同步复位门）")
+        XCTAssertEqual(
+            appDelegate.components(separatedBy: "noteWindowHiddenExplicitly()").count - 1, 3,
+            "三处 orderOut 隐藏分支必须各调一次 noteWindowHiddenExplicitly()")
+        XCTAssertEqual(
+            appDelegate.components(separatedBy: "window?.orderOut(nil)").count - 1, 3,
+            "hide-to-tray 的 orderOut 点必须仍是三处（新增隐藏点必须同步复位门）")
     }
 }
 
@@ -201,8 +216,9 @@ private final class ApplicationHideTestWindow: NSWindow {
 
     init() {
         _ = NSApplication.shared
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
-                   styleMask: .titled, backing: .buffered, defer: true)
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+            styleMask: .titled, backing: .buffered, defer: true)
     }
 
     override var isVisible: Bool { isOnScreen }

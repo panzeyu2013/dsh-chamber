@@ -103,12 +103,20 @@ export function runtimeFamilyNames(lockfileText) {
  *   不传（合成夹具）则跳过。
  * @returns {{ violations: string[], notes: string[] }}
  */
-export function familyFindings({ names, treeNames, sourceTreeNames = null, lockfileText = null, officialOptInNames = null }) {
+export function familyFindings({
+  names,
+  treeNames,
+  sourceTreeNames = null,
+  lockfileText = null,
+  officialOptInNames = null,
+}) {
   const violations = []
   const notes = []
 
   if (names.length < MIN_FAMILY_SIZE) {
-    violations.push(`运行时线闭包只解析出 ${names.length} 个 @deepseek-ai/*（< ${MIN_FAMILY_SIZE}）——锁文件格式变了或解析失配`)
+    violations.push(
+      `运行时线闭包只解析出 ${names.length} 个 @deepseek-ai/*（< ${MIN_FAMILY_SIZE}）——锁文件格式变了或解析失配`,
+    )
     return { violations, notes }
   }
 
@@ -121,7 +129,9 @@ export function familyFindings({ names, treeNames, sourceTreeNames = null, lockf
     } else if (finding.kind === 'forbidden') {
       violations.push(`运行时线闭包混入${finding.label}：${finding.name}（dev/test 与源码线 harness 段必须不在 F 内）`)
     } else {
-      violations.push(`运行时线闭包混入未登记的官方 opt-in 包：${finding.name}（要么取错来源，要么上游把新 opt-in 层提成了运行时依赖——必须重新裁决后登记）`)
+      violations.push(
+        `运行时线闭包混入未登记的官方 opt-in 包：${finding.name}（要么取错来源，要么上游把新 opt-in 层提成了运行时依赖——必须重新裁决后登记）`,
+      )
     }
   }
   // Vendor-derived experimental names (packages/experimental/**): the runtime leaf's
@@ -130,16 +140,23 @@ export function familyFindings({ names, treeNames, sourceTreeNames = null, lockf
   // closes the no-prefix blind spot without duplicating the pattern diagnostics.
   if (officialOptInNames !== null) {
     for (const name of names) {
-      if (officialOptInNames.has(name) && !RUNTIME_FAMILY_OPT_IN_PATTERN.test(name)
-        && !FAMILY_OPT_IN_ALLOWED.includes(name)) {
-        violations.push(`运行时线闭包混入未登记的官方 opt-in/experimental 包（vendor packages/experimental/**）：${name}——从锁文件 derive 后显式登记，或修正来源`)
+      if (
+        officialOptInNames.has(name) &&
+        !RUNTIME_FAMILY_OPT_IN_PATTERN.test(name) &&
+        !FAMILY_OPT_IN_ALLOWED.includes(name)
+      ) {
+        violations.push(
+          `运行时线闭包混入未登记的官方 opt-in/experimental 包（vendor packages/experimental/**）：${name}——从锁文件 derive 后显式登记，或修正来源`,
+        )
       }
     }
   }
   // 白名单保鲜的第二臂：已登记名字必须仍出现在闭包里（上游移除/改名 ⇒ 删登记，不静默留白名单）。
   for (const allowed of FAMILY_OPT_IN_ALLOWED) {
     if (!nameSet.has(allowed)) {
-      violations.push(`运行时线闭包不再包含已登记的官方 opt-in 包 ${allowed}——上游已移除/改名；重新从锁文件 derive 并删除本登记（白名单只登记实测在闭包里的名字）`)
+      violations.push(
+        `运行时线闭包不再包含已登记的官方 opt-in 包 ${allowed}——上游已移除/改名；重新从锁文件 derive 并删除本登记（白名单只登记实测在闭包里的名字）`,
+      )
     }
   }
   // F 的来源本身必须是上游锁文件。解析器按 scope 只取 `@deepseek-ai/*`，所以
@@ -147,22 +164,26 @@ export function familyFindings({ names, treeNames, sourceTreeNames = null, lockf
   // `@dsh-chamber/` 引用（取错锁文件 / 被 chamber workspace 锁文件覆盖），故这里扫原文。
   // 不传文本（合成夹具）即跳过：没有原文就无法区分「干净」与「没检查」以外的结论。
   if (lockfileText !== null && lockfileText.includes('@dsh-chamber/')) {
-    violations.push('运行时线锁文件的文本里出现 @dsh-chamber/ 引用——F 的唯一来源被污染（取错锁文件/混入 chamber workspace 条目）；恢复上游运行时锁文件后重跑')
+    violations.push(
+      '运行时线锁文件的文本里出现 @dsh-chamber/ 引用——F 的唯一来源被污染（取错锁文件/混入 chamber workspace 条目）；恢复上游运行时锁文件后重跑',
+    )
   }
 
   if (treeNames !== null) {
     const treeSet = new Set(treeNames)
-    const missing = names.filter((name) => !treeSet.has(name))
-    const extra = treeNames.filter((name) => !nameSet.has(name))
-    const unexpectedMissing = missing.filter((name) => !PLATFORM_PACK_RE.test(name))
+    const missing = names.filter(name => !treeSet.has(name))
+    const extra = treeNames.filter(name => !nameSet.has(name))
+    const unexpectedMissing = missing.filter(name => !PLATFORM_PACK_RE.test(name))
     if (unexpectedMissing.length > 0) {
       violations.push(`运行时树缺少闭包中的非平台分包：${unexpectedMissing.join(', ')}（枚举派生与锁文件派生不等价）`)
     }
     if (extra.length > 0) {
       violations.push(`运行时树出现闭包外的 @deepseek-ai/*：${extra.join(', ')}`)
     }
-    const platformOnly = missing.filter((name) => PLATFORM_PACK_RE.test(name))
-    notes.push(`C11 等价性校验：闭包 ${names.length} / 树 ${treeNames.length}（允许的平台分包差：${platformOnly.length}）`)
+    const platformOnly = missing.filter(name => PLATFORM_PACK_RE.test(name))
+    notes.push(
+      `C11 等价性校验：闭包 ${names.length} / 树 ${treeNames.length}（允许的平台分包差：${platformOnly.length}）`,
+    )
   } else {
     notes.push('C11 等价性校验跳过：活动运行时树未物化（仅校验锁文件闭包；CI 打包腿会交叉校验）')
   }
@@ -170,10 +191,13 @@ export function familyFindings({ names, treeNames, sourceTreeNames = null, lockf
   if (sourceTreeNames !== null) {
     // 源码线是 opt-in 层的家，也是 dev/test 包的家——两者都算进这条提醒（运行时闭包侧
     // 才需要白名单判定）。
-    const optIn = sourceTreeNames.filter((name) => RUNTIME_FAMILY_OPT_IN_PATTERN.test(name)
-      || FAMILY_FORBIDDEN.some((rule) => rule.pattern.test(name)))
+    const optIn = sourceTreeNames.filter(
+      name => RUNTIME_FAMILY_OPT_IN_PATTERN.test(name) || FAMILY_FORBIDDEN.some(rule => rule.pattern.test(name)),
+    )
     if (optIn.length > 0) {
-      notes.push(`C11 提醒：源码线 vendor 树含 ${optIn.length} 个 opt-in/dev 包（${optIn.slice(0, 3).join(', ')}…）——**它绝不是 F 的来源**`)
+      notes.push(
+        `C11 提醒：源码线 vendor 树含 ${optIn.length} 个 opt-in/dev 包（${optIn.slice(0, 3).join(', ')}…）——**它绝不是 F 的来源**`,
+      )
     }
   }
 
@@ -196,13 +220,21 @@ export function familyFindings({ names, treeNames, sourceTreeNames = null, lockf
  * - `plugin` = `apps/cli/src/plugin.ts`（CLI 入口：init 走模板组合）。
  */
 export const PROFILE_CONTRACT_ANCHORS = [
-  { file: 'bundles', label: 'web 模板默认组合（B₀ 快照的对拍对象）', needles: ["web: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']"] },
+  {
+    file: 'bundles',
+    label: 'web 模板默认组合（B₀ 快照的对拍对象）',
+    needles: ["web: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']"],
+  },
   { file: 'profile', label: '模板表存在', needles: ['PROFILE_TEMPLATES'] },
   { file: 'bundles', label: '无模板 profile 的默认组合常量', needles: ['DEFAULT_PROFILE_BUNDLES'] },
   { file: 'profile', label: 'profile workspace 链接器', needles: ['nodeLinker: hoisted'] },
   { file: 'profile', label: 'profile workspace 不自动装 peer', needles: ['autoInstallPeers: false'] },
   { file: 'profile', label: '层列表落盘键 dsh.profile.bundles', needles: ['dsh: { profile: { bundles:'] },
-  { file: 'profile', label: 'bundle 的层声明键 dsh.bundle.patch（profile 加载侧）', needles: ['dsh?.bundle', 'dsh.bundle.patch must be a file path or a list of file paths'] },
+  {
+    file: 'profile',
+    label: 'bundle 的层声明键 dsh.bundle.patch（profile 加载侧）',
+    needles: ['dsh?.bundle', 'dsh.bundle.patch must be a file path or a list of file paths'],
+  },
   { file: 'manager', label: '层由 dsh.bundle.patch 声明', needles: ['dsh?.bundle?.patch'] },
   { file: 'manager', label: '层列表按已安装状态 reconcile', needles: ['dsh?.profile?.bundles'] },
   { file: 'manager', label: '非层依赖的既有告警语义', needles: ['declares no dsh.bundle'] },
@@ -227,7 +259,13 @@ function normalizeWhitespace(text) {
  *   会被静默丢掉且连 note 都没有）。
  * @returns {{ violations: string[], notes: string[] }}
  */
-export function profileContractFindings({ profileSource, pluginSource, managerSource, bundlesSource, installedProfileSource }) {
+export function profileContractFindings({
+  profileSource,
+  pluginSource,
+  managerSource,
+  bundlesSource,
+  installedProfileSource,
+}) {
   const violations = []
   const notes = []
   const sources = { profile: profileSource, plugin: pluginSource, manager: managerSource, bundles: bundlesSource }
@@ -238,20 +276,23 @@ export function profileContractFindings({ profileSource, pluginSource, managerSo
   if (typeof profileSource === 'string' && forgeProfileInsertionOffset(profileSource) < 0) {
     violations.push('上游 app-boot profile.ts 的 Forge 工作树挂载锚点缺失、重复或作用域漂移')
   }
-  if (installedProfileSource === null
-    || (installedProfileSource !== undefined && forgeProfileInsertionOffset(installedProfileSource) < 0)) {
+  if (
+    installedProfileSource === null ||
+    (installedProfileSource !== undefined && forgeProfileInsertionOffset(installedProfileSource) < 0)
+  ) {
     violations.push('运行时 app-boot lib/index.js 缺失或 Forge 工作树挂载锚点漂移')
   }
-  const unreadable = [...owners.keys()]
-    .filter((file) => sources[file] === null || sources[file] === undefined)
+  const unreadable = [...owners.keys()].filter(file => sources[file] === null || sources[file] === undefined)
   let checked = 0
   for (const anchor of PROFILE_CONTRACT_ANCHORS) {
     const raw = sources[anchor.file]
     if (raw === null || raw === undefined) continue
     checked += 1
     const haystack = normalizeWhitespace(raw)
-    if (!anchor.needles.some((needle) => haystack.includes(normalizeWhitespace(needle)))) {
-      violations.push(`上游 ${anchor.file} 源码缺少 profile 契约锚「${anchor.label}」（候选：${anchor.needles.join(' | ')}）`)
+    if (!anchor.needles.some(needle => haystack.includes(normalizeWhitespace(needle)))) {
+      violations.push(
+        `上游 ${anchor.file} 源码缺少 profile 契约锚「${anchor.label}」（候选：${anchor.needles.join(' | ')}）`,
+      )
     }
   }
   if (checked === 0) {
@@ -259,9 +300,9 @@ export function profileContractFindings({ profileSource, pluginSource, managerSo
   } else if (unreadable.length > 0) {
     const lost = unreadable.reduce((sum, file) => sum + (owners.get(file) ?? 0), 0)
     violations.push(
-      `C12 上游锚点所属文件读不到（${unreadable.join(', ')}）——${lost} 条锚点无法判定；`
-      + '树已部分物化，故按改名/搬移处理：核对 docs/checklists/upgrade/upstream-touchpoints.md §6 的锚点登记'
-      + '与上游新路径后更新本门，绝不按通过处理',
+      `C12 上游锚点所属文件读不到（${unreadable.join(', ')}）——${lost} 条锚点无法判定；` +
+        '树已部分物化，故按改名/搬移处理：核对 docs/checklists/upgrade/upstream-touchpoints.md §6 的锚点登记' +
+        '与上游新路径后更新本门，绝不按通过处理',
     )
   }
   return { violations, notes }
@@ -302,7 +343,8 @@ export function seedRegistryFindings({ seedSource }) {
 
   const inserts = new Map()
   // 行形态容忍换行/缩进（真实源是多行字面量）：只钉 id/name 两个键与它们的取值。
-  const insertRe = /export const (HOST_[A-Z0-9_]+_INSERT): HostPackageInsert = \{\s*id:\s*[A-Z0-9_]+,\s*name:\s*([A-Z0-9_]+),?\s*\}/g
+  const insertRe =
+    /export const (HOST_[A-Z0-9_]+_INSERT): HostPackageInsert = \{\s*id:\s*[A-Z0-9_]+,\s*name:\s*([A-Z0-9_]+),?\s*\}/g
   for (const match of seedSource.matchAll(insertRe)) {
     inserts.set(match[1], match[2])
   }
@@ -338,7 +380,10 @@ export function seedRegistryFindings({ seedSource }) {
     if (ch === '[') depth += 1
     else if (ch === ']') {
       depth -= 1
-      if (depth === 0) { bodyEnd = i; break }
+      if (depth === 0) {
+        bodyEnd = i
+        break
+      }
     }
   }
   if (bodyEnd === -1) {
@@ -346,9 +391,10 @@ export function seedRegistryFindings({ seedSource }) {
     return { violations, notes }
   }
   const body = seedSource.slice(bodyStart, bodyEnd)
-  const registered = new Set([...body.matchAll(/insert:\s*(HOST_[A-Z0-9_]+_INSERT)/g)].map((m) => m[1]))
+  const registered = new Set([...body.matchAll(/insert:\s*(HOST_[A-Z0-9_]+_INSERT)/g)].map(m => m[1]))
   for (const insert of inserts.keys()) {
-    if (!registered.has(insert)) violations.push(`${insert} 未出现在 CHAMBER_HOST_PACKAGES 注册表（播种了但 S 分量看不到）`)
+    if (!registered.has(insert))
+      violations.push(`${insert} 未出现在 CHAMBER_HOST_PACKAGES 注册表（播种了但 S 分量看不到）`)
   }
   for (const name of registered) {
     if (!inserts.has(name)) violations.push(`CHAMBER_HOST_PACKAGES 引用了未声明的行 ${name}`)
@@ -374,11 +420,19 @@ export function stripComments(source) {
     const next = source[i + 1]
     if (quote !== null) {
       out += ch
-      if (ch === '\\') { out += next ?? ''; i += 1; continue }
+      if (ch === '\\') {
+        out += next ?? ''
+        i += 1
+        continue
+      }
       if (ch === quote) quote = null
       continue
     }
-    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; out += ch; continue }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      out += ch
+      continue
+    }
     if (ch === '/' && next === '/') {
       while (i < source.length && source[i] !== '\n') i += 1
       out += '\n'
@@ -419,7 +473,10 @@ export function interfaceMembers(source, interfaceName) {
     if (ch === '{' || ch === '[' || ch === '(') depth += 1
     else if (ch === '}' || ch === ']' || ch === ')') {
       depth -= 1
-      if (depth === 0) { end = i; break }
+      if (depth === 0) {
+        end = i
+        break
+      }
     }
   }
   if (end === -1) return null
@@ -429,7 +486,7 @@ export function interfaceMembers(source, interfaceName) {
 /** 顶层成员分段（`;`/`,`/换行，括号深度 0 处）——interfaceFields 与 interfaceMembers 共用。 */
 function splitMembers(body) {
   const segments = []
-  const push = (segment) => {
+  const push = segment => {
     const trimmed = segment.trim()
     if (/^(?:readonly\s+)?[A-Za-z_$][\w$]*\s*\??\s*:/.test(trimmed)) segments.push(trimmed)
   }
@@ -470,7 +527,10 @@ export function interfaceFields(source, interfaceName) {
     if (ch === '{' || ch === '[' || ch === '(') depth += 1
     else if (ch === '}' || ch === ']' || ch === ')') {
       depth -= 1
-      if (depth === 0) { end = i; break }
+      if (depth === 0) {
+        end = i
+        break
+      }
     }
   }
   if (end === -1) return null
@@ -482,8 +542,18 @@ export function interfaceFields(source, interfaceName) {
  *  行类型（rows 元素）不再三方对照——它已收敛为单源，由
  *  {@link pluginRowSingleSourceFindings} 按「单源 + 消费方只引用不重声明」判定。 */
 export const MANIFEST_MIRRORS = [
-  { fact: 'RemotePluginManifest', producer: 'RemotePluginManifest', preload: 'SshRemotePluginManifest', renderer: 'RemotePluginManifest' },
-  { fact: 'LocalPluginManifest', producer: 'LocalPluginManifest', preload: 'SshLocalPluginManifest', renderer: 'LocalPluginManifest' },
+  {
+    fact: 'RemotePluginManifest',
+    producer: 'RemotePluginManifest',
+    preload: 'SshRemotePluginManifest',
+    renderer: 'RemotePluginManifest',
+  },
+  {
+    fact: 'LocalPluginManifest',
+    producer: 'LocalPluginManifest',
+    preload: 'SshLocalPluginManifest',
+    renderer: 'LocalPluginManifest',
+  },
 ]
 
 /**
@@ -574,10 +644,12 @@ function quoteSpecifier(specifier) {
 function typeAliasLiterals(source, aliasName) {
   const code = stripComments(source)
   const decl = new RegExp(
-    '\\btype\\s+' + aliasName + '\\b\\s*=([\\s\\S]*?)(?=\\n\\s*\\n|\\n\\s*(?:export|type|interface|declare|const|function|\\/\\*)|$)',
+    '\\btype\\s+' +
+      aliasName +
+      '\\b\\s*=([\\s\\S]*?)(?=\\n\\s*\\n|\\n\\s*(?:export|type|interface|declare|const|function|\\/\\*)|$)',
   ).exec(code)
   if (decl === null) return null
-  const literals = [...decl[1].matchAll(/'([^']*)'/g)].map((match) => match[1])
+  const literals = [...decl[1].matchAll(/'([^']*)'/g)].map(match => match[1])
   return literals.length === 0 ? null : literals
 }
 
@@ -620,16 +692,25 @@ export function pluginRowSingleSourceFindings({ singleSource, consumers }) {
   const anchor = PLUGIN_ROW_SINGLE_SOURCE
   const members = interfaceMembers(singleSource, anchor.interface)
   if (members === null) {
-    violations.push('C14 plugin-row 单源：' + anchor.path + ' 里找不到 interface ' + anchor.interface + ' 声明——唯一来源被改名/搬走')
+    violations.push(
+      'C14 plugin-row 单源：' + anchor.path + ' 里找不到 interface ' + anchor.interface + ' 声明——唯一来源被改名/搬走',
+    )
   } else {
     const actual = members.map(normalizeMember)
     const expected = anchor.members.map(normalizeMember)
-    const missing = expected.filter((member) => !actual.includes(member))
-    const extra = actual.filter((member) => !expected.includes(member))
+    const missing = expected.filter(member => !actual.includes(member))
+    const extra = actual.filter(member => !expected.includes(member))
     if (missing.length > 0 || extra.length > 0 || actual.join('|') !== expected.join('|')) {
       violations.push(
-        'C14 plugin-row 单源：' + anchor.interface + ' 字段集与预期不一致（缺失 ' + (missing.join(' / ') || '—')
-        + '；漂移/多出 ' + (extra.join(' / ') || '—') + '；实际 ' + actual.join(' / ') + '）',
+        'C14 plugin-row 单源：' +
+          anchor.interface +
+          ' 字段集与预期不一致（缺失 ' +
+          (missing.join(' / ') || '—') +
+          '；漂移/多出 ' +
+          (extra.join(' / ') || '—') +
+          '；实际 ' +
+          actual.join(' / ') +
+          '）',
       )
     }
   }
@@ -650,19 +731,26 @@ export function pluginRowSingleSourceFindings({ singleSource, consumers }) {
     const bound = boundNamesFromFace(code, consumer.specifier)
     if (bound.size === 0) {
       violations.push(
-        'C14 plugin-row 消费方 ' + consumer.side + '：引用面漂移——没有从 \'' + consumer.specifier
-        + '\' 的 import/export type（单源只能经该面到达）',
+        'C14 plugin-row 消费方 ' +
+          consumer.side +
+          "：引用面漂移——没有从 '" +
+          consumer.specifier +
+          "' 的 import/export type（单源只能经该面到达）",
       )
     } else {
       for (const name of consumer.names) {
         if (!bound.has(name)) {
-          violations.push('C14 plugin-row 消费方 ' + consumer.side + '：\'' + consumer.specifier + '\' 面未绑定本地名 ' + name)
+          violations.push(
+            'C14 plugin-row 消费方 ' + consumer.side + "：'" + consumer.specifier + "' 面未绑定本地名 " + name,
+          )
         }
       }
     }
     for (const name of PLUGIN_ROW_LOCAL_DECLARATION_NAMES) {
       if (new RegExp('\\b(?:interface|type)\\s+' + name + '\\b').test(code)) {
-        violations.push('C14 plugin-row 消费方 ' + consumer.side + '：本地重声明 ' + name + '——字段集只允许存在于单源文件')
+        violations.push(
+          'C14 plugin-row 消费方 ' + consumer.side + '：本地重声明 ' + name + '——字段集只允许存在于单源文件',
+        )
       }
     }
   }
@@ -688,20 +776,40 @@ export function manifestMirrorFindings({ producerSource, preloadSource, renderer
     const producer = interfaceFields(producerSource, mirror.producer)
     const preload = interfaceFields(preloadSource, mirror.preload)
     const renderer = interfaceFields(rendererSource, mirror.renderer)
-    for (const [side, fields] of [['producer', producer], ['preload', preload], ['renderer', renderer]]) {
+    for (const [side, fields] of [
+      ['producer', producer],
+      ['preload', preload],
+      ['renderer', renderer],
+    ]) {
       if (fields === null) violations.push('C14 ' + mirror.fact + '：' + side + ' 侧找不到接口声明')
     }
     if (producer === null || preload === null || renderer === null) continue
     const producerSet = new Set(producer)
     const preloadSet = new Set(preload)
-    const diff = (a, b) => [...a].filter((field) => !b.has(field))
+    const diff = (a, b) => [...a].filter(field => !b.has(field))
     const onlyProducer = diff(producerSet, preloadSet)
     const onlyPreload = diff(preloadSet, producerSet)
     if (onlyProducer.length > 0 || onlyPreload.length > 0) {
-      violations.push('C14 ' + mirror.fact + '：producer ↔ preload 字段集漂移（producer 独有 ' + (onlyProducer.join(',') || '—') + '；preload 独有 ' + (onlyPreload.join(',') || '—') + '）')
+      violations.push(
+        'C14 ' +
+          mirror.fact +
+          '：producer ↔ preload 字段集漂移（producer 独有 ' +
+          (onlyProducer.join(',') || '—') +
+          '；preload 独有 ' +
+          (onlyPreload.join(',') || '—') +
+          '）',
+      )
     }
     if (preload.join('|') !== renderer.join('|')) {
-      violations.push('C14 ' + mirror.fact + '：preload ↔ renderer 字段集/顺序漂移（preload ' + preload.join(',') + '；renderer ' + renderer.join(',') + '）')
+      violations.push(
+        'C14 ' +
+          mirror.fact +
+          '：preload ↔ renderer 字段集/顺序漂移（preload ' +
+          preload.join(',') +
+          '；renderer ' +
+          renderer.join(',') +
+          '）',
+      )
     }
   }
   if (violations.length === 0) {

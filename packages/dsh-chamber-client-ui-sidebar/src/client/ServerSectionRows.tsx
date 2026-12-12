@@ -2,18 +2,48 @@
  * A workspace's session rows. Each memoized row receives scalar roster fields
  * and subscribes to its own runtime cell and selected state.
  */
-import { Fragment, memo, useCallback, useEffect, useId, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type DragEvent,
+  type HTMLAttributes,
+} from 'react'
 import clsx from 'clsx'
 import {
-  IconArchiveOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, MarqueeText,
-  StateDot, Tooltip, isBehindModal, useHoverMarquee, useRowDragPreview, writeClipboard,
+  IconArchiveOutlineRegular,
+  IconPinFillRegular,
+  IconPinOutlineRegular,
+  IconUnarchiveOutlineRegular,
+  MarqueeText,
+  StateDot,
+  Tooltip,
+  isBehindModal,
+  useHoverMarquee,
+  useRowDragPreview,
+  writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
-import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import type {
+  ChamberServerAggregate,
+  ChamberServerWorkspace,
+} from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { relativeTimeBucket } from '@dsh-chamber/dsh-chamber-client-core/derive'
-import { getSessionSelection, subscribeSessionSelection, subscribeSessionSelectionTarget } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
+import {
+  getSessionSelection,
+  subscribeSessionSelection,
+  subscribeSessionSelectionTarget,
+} from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { openErrorKey } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
-import { clearPendingClick, consumePendingSessionRowClick, noteSessionRowClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
+import {
+  clearPendingClick,
+  consumePendingSessionRowClick,
+  noteSessionRowClick,
+} from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { acknowledgeSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
 import { RowHoverCard } from './RowHoverCard.tsx'
@@ -59,16 +89,19 @@ interface SessionRowErrors {
 
 /** The browse tree and its animator share the row error membership. */
 export function collectSessionRowErrors(
-  sourceId: string, sessions: readonly SidebarSession[], rowErrors: Readonly<Record<string, string>>,
+  sourceId: string,
+  sessions: readonly SidebarSession[],
+  rowErrors: Readonly<Record<string, string>>,
 ): ReadonlyMap<string, SessionRowErrors> {
   const errors = new Map<string, SessionRowErrors>()
   for (const { id } of sessions) {
     const sessionDragError = rowErrors[`${sourceId}/session-drag/${id}`]
-    const sessionActionError = rowErrors[`${sourceId}/session/${id}/archive`]
-      ?? rowErrors[`${sourceId}/session/${id}/unarchive`]
-      ?? rowErrors[`${sourceId}/session/${id}/pin`]
-      ?? rowErrors[`${sourceId}/session/${id}/fork`]
-      ?? rowErrors[openErrorKey(sourceId, id)]
+    const sessionActionError =
+      rowErrors[`${sourceId}/session/${id}/archive`] ??
+      rowErrors[`${sourceId}/session/${id}/unarchive`] ??
+      rowErrors[`${sourceId}/session/${id}/pin`] ??
+      rowErrors[`${sourceId}/session/${id}/fork`] ??
+      rowErrors[openErrorKey(sourceId, id)]
     if (sessionDragError !== undefined || sessionActionError !== undefined) {
       errors.set(id, { drag: sessionDragError, action: sessionActionError })
     }
@@ -105,9 +138,22 @@ interface SessionRowProps extends SidebarSession {
 }
 
 const SessionRow = memo(function SessionRow({
-  sourceId, sourceFingerprint, sourceStale, current, marker, activeSessionDrag,
-  sessionDragError, sessionActionError, accountKey, placementId, synthetic, ungrouped,
-  flat, reveal, revealFocus, ...session
+  sourceId,
+  sourceFingerprint,
+  sourceStale,
+  current,
+  marker,
+  activeSessionDrag,
+  sessionDragError,
+  sessionActionError,
+  accountKey,
+  placementId,
+  synthetic,
+  ungrouped,
+  flat,
+  reveal,
+  revealFocus,
+  ...session
 }: SessionRowProps) {
   const {
     t,
@@ -133,15 +179,19 @@ const SessionRow = memo(function SessionRow({
     onMarkSessionRead,
   } = useSidebarRow()
   // A committed current row is masked by any open. Other rows only follow their own target.
-  const subscribeSelection = useCallback((listener: () => void) => current
-    ? subscribeSessionSelection(listener)
-    : subscribeSessionSelectionTarget({ sourceId, sourceFingerprint, sessionId: session.id }, listener),
-  [current, sourceId, sourceFingerprint, session.id])
+  const subscribeSelection = useCallback(
+    (listener: () => void) =>
+      current
+        ? subscribeSessionSelection(listener)
+        : subscribeSessionSelectionTarget({ sourceId, sourceFingerprint, sessionId: session.id }, listener),
+    [current, sourceId, sourceFingerprint, session.id],
+  )
   const selected = usePaintedExternalStore(subscribeSelection, () => {
     const target = getSessionSelection()
     if (target === undefined) return current
-    return sourceId === target.sourceId && sourceFingerprint === target.sourceFingerprint
-      && session.id === target.sessionId
+    return (
+      sourceId === target.sourceId && sourceFingerprint === target.sourceFingerprint && session.id === target.sessionId
+    )
   })
   const rowRef = useRef<HTMLDivElement | null>(null)
   const menuOpener = useId()
@@ -151,7 +201,9 @@ const SessionRow = memo(function SessionRow({
   // The click that activates a macOS window can be omitted. Require the first
   // press to have reached this title before accepting a native double-click.
   const renameArmed = useRef(false)
-  const disarmRename = useRef(() => { renameArmed.current = false }).current
+  const disarmRename = useRef(() => {
+    renameArmed.current = false
+  }).current
   useEffect(() => () => window.removeEventListener('blur', disarmRename), [disarmRename])
   const titleRef = useRef<HTMLSpanElement | null>(null)
   const marquee = useHoverMarquee(titleRef, { hold: menuOpenRow })
@@ -187,53 +239,79 @@ const SessionRow = memo(function SessionRow({
     const source = liveSource()
     if (source !== undefined) onRenameSession(source, target.id, target.title)
   }
-  const rowMenu = session.blank === true ? undefined : sidebarRowMenu(menuOpener, { id: sourceId, sourceFingerprint }, menuServer => {
-    const menuSession = findProjectedRow(menuServer, session.id)?.session
-    if (menuSession === undefined || menuSession.blank === true) return []
-    const archived = menuSession.archived === true
-    const pinned = menuSession.pinned === true
-    // Reading marks follow the merged bit even when the resting row shows activity instead.
-    const unread = menuServer.runtime?.sessions[menuSession.id]?.completed === true
-    const readingReady = readingReadyOf(menuServer.id)
-    const actions: MenuAction[] = []
-    if (!archived) actions.push({
-      id: 'pin',
-      label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession'),
-      icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
-      run: () => { onPinSession(menuServer, menuSession.id, pinned) },
-    })
-    actions.push({
-      id: 'rename', label: t('action.rename'), commandId: 'session.rename',
-      icon: { key: 'workspace.rename' }, run: () => { requestRename(menuSession) },
-    })
-    if (!archived) actions.push({
-      id: 'mark', label: t(unread ? 'menu.markRead' : 'menu.markUnread'),
-      commandId: 'session.toggleRead', disabled: !readingReady,
-      icon: { key: unread ? 'workspace.markRead' : 'workspace.markUnread' },
-      run: () => { onMarkSessionRead(menuServer, menuSession.id, !unread) },
-    })
-    actions.push(
-      {
-        id: 'fork', label: t('menu.fork'), commandId: 'session.fork',
-        icon: { key: 'workspace.fork' }, run: () => { onForkSession(menuServer, menuSession) },
-      },
-      {
-        id: 'copy', label: t('menu.sessionId'), icon: { key: 'workspace.copy' }, separatorBefore: true,
-        run: () => copySessionId(menuServer.id, menuSession.id),
-      },
-      {
-        id: 'archive', label: t(archived ? 'menu.unarchiveSession' : 'menu.archiveSession'),
-        ...archived ? {} : { commandId: 'session.archive' },
-        icon: { key: archived ? 'workspace.unarchive' : 'workspace.archive' },
-        separatorBefore: true, afterContent: true,
-        run: () => {
-          if (archived) onUnarchiveSession(menuServer, menuSession.id)
-          else onArchiveSession(menuServer, menuSession.id, menuSession.displayTitle)
-        },
-      },
-    )
-    return actions
-  })
+  const rowMenu =
+    session.blank === true
+      ? undefined
+      : sidebarRowMenu(menuOpener, { id: sourceId, sourceFingerprint }, menuServer => {
+          const menuSession = findProjectedRow(menuServer, session.id)?.session
+          if (menuSession === undefined || menuSession.blank === true) return []
+          const archived = menuSession.archived === true
+          const pinned = menuSession.pinned === true
+          // Reading marks follow the merged bit even when the resting row shows activity instead.
+          const unread = menuServer.runtime?.sessions[menuSession.id]?.completed === true
+          const readingReady = readingReadyOf(menuServer.id)
+          const actions: MenuAction[] = []
+          if (!archived)
+            actions.push({
+              id: 'pin',
+              label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession'),
+              icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
+              run: () => {
+                onPinSession(menuServer, menuSession.id, pinned)
+              },
+            })
+          actions.push({
+            id: 'rename',
+            label: t('action.rename'),
+            commandId: 'session.rename',
+            icon: { key: 'workspace.rename' },
+            run: () => {
+              requestRename(menuSession)
+            },
+          })
+          if (!archived)
+            actions.push({
+              id: 'mark',
+              label: t(unread ? 'menu.markRead' : 'menu.markUnread'),
+              commandId: 'session.toggleRead',
+              disabled: !readingReady,
+              icon: { key: unread ? 'workspace.markRead' : 'workspace.markUnread' },
+              run: () => {
+                onMarkSessionRead(menuServer, menuSession.id, !unread)
+              },
+            })
+          actions.push(
+            {
+              id: 'fork',
+              label: t('menu.fork'),
+              commandId: 'session.fork',
+              icon: { key: 'workspace.fork' },
+              run: () => {
+                onForkSession(menuServer, menuSession)
+              },
+            },
+            {
+              id: 'copy',
+              label: t('menu.sessionId'),
+              icon: { key: 'workspace.copy' },
+              separatorBefore: true,
+              run: () => copySessionId(menuServer.id, menuSession.id),
+            },
+            {
+              id: 'archive',
+              label: t(archived ? 'menu.unarchiveSession' : 'menu.archiveSession'),
+              ...(archived ? {} : { commandId: 'session.archive' }),
+              icon: { key: archived ? 'workspace.unarchive' : 'workspace.archive' },
+              separatorBefore: true,
+              afterContent: true,
+              run: () => {
+                if (archived) onUnarchiveSession(menuServer, menuSession.id)
+                else onArchiveSession(menuServer, menuSession.id, menuSession.displayTitle)
+              },
+            },
+          )
+          return actions
+        })
   const activate = (): void => {
     if (session.archived === true) {
       showNotice(sourceId)
@@ -257,36 +335,49 @@ const SessionRow = memo(function SessionRow({
       )}
       role="treeitem"
       aria-selected={selected}
-      {...getTriggerProps(rowMenu, {
-        tabIndex: 0,
-        onContextMenu(event) {
-          clearPendingClick()
-          disarmRename()
-          if (isBehindModal(event.currentTarget)) event.preventDefault()
-        },
-        onKeyDown(event) {
-          const menuKey = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
-          if (menuKey) {
+      {...getTriggerProps(
+        rowMenu,
+        {
+          tabIndex: 0,
+          onContextMenu(event) {
             clearPendingClick()
             disarmRename()
-          }
-          if (isBehindModal(event.currentTarget)) {
-            if (menuKey) event.preventDefault()
-            return
-          }
-          if (event.defaultPrevented || event.target !== event.currentTarget
-            || (event.key !== 'Enter' && event.key !== ' ')
-            || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          clearPendingClick()
-          activate()
+            if (isBehindModal(event.currentTarget)) event.preventDefault()
+          },
+          onKeyDown(event) {
+            const menuKey = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
+            if (menuKey) {
+              clearPendingClick()
+              disarmRename()
+            }
+            if (isBehindModal(event.currentTarget)) {
+              if (menuKey) event.preventDefault()
+              return
+            }
+            if (
+              event.defaultPrevented ||
+              event.target !== event.currentTarget ||
+              (event.key !== 'Enter' && event.key !== ' ') ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              event.nativeEvent.isComposing
+            )
+              return
+            event.preventDefault()
+            clearPendingClick()
+            activate()
+          },
         },
-      }, menuOpener)}
-      onFocus={(event) => {
+        menuOpener,
+      )}
+      onFocus={event => {
         if (event.target instanceof Element && event.target.matches(':focus-visible')) setKeyboardFocus(true)
       }}
-      onBlur={(event) => {
-        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setKeyboardFocus(false)
+      onBlur={event => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+          setKeyboardFocus(false)
       }}
       // 归档行不可打开（上游 aria-description 同键）：点击就地提示，不进入打开流程。
       aria-description={session.archived === true ? t('toast.archivedNotOpenable') : undefined}
@@ -301,35 +392,70 @@ const SessionRow = memo(function SessionRow({
       // 归档行是一个不可拖的落点（上游 draggable 同样排除 archived）；blank（暂存新会话）行
       // 同样不可拖（上游 Rows.tsx: draggable = ... && !row.blank）。
       draggable={!synthetic && session.archived !== true && session.blank !== true}
-      onDragStart={synthetic || session.archived === true || session.blank === true
-        ? undefined
-        : (event) => {
-          disarmRename()
-          beginSidebarDrag(event, {
-            kind: 'session', sourceId, sourceFingerprint, accountKey, placementId, ungrouped, flat,
-            referenceAllowed: allowSessionDrop(event.currentTarget.ownerDocument, sourceId, sourceFingerprint,
-              chamberInstanceId, chamberSourceFingerprint),
-            pinned: session.pinned === true,
-            sessionId: session.id,
-            over: null,
-          }, dragPreview)
-        }}
-      onDragOver={!activeSessionDrag || sessionDrag === null ? undefined : event => {
-        const over = sessionDrag.pinned !== (session.pinned === true) ? null
-          : { id: session.id, half: session.blank === true ? 'after' as const : rowHalf(event) }
-        hoverSidebarDrag(event, sessionDrag.dragId, over)
-      }}
-      onDrop={!activeSessionDrag || sessionDrag === null ? undefined : event => {
-        const over = sessionDrag.pinned !== (session.pinned === true) ? null
-          : { id: session.id, half: session.blank === true ? 'after' as const : rowHalf(event) }
-        dropSidebarDrag(event, sessionDrag.dragId, over)
-      }}
-      onClick={(event) => {
-        if (event.button !== 0 || event.defaultPrevented || menuOpenRow || isBehindModal(event.currentTarget)
-          || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
+      onDragStart={
+        synthetic || session.archived === true || session.blank === true
+          ? undefined
+          : event => {
+              disarmRename()
+              beginSidebarDrag(
+                event,
+                {
+                  kind: 'session',
+                  sourceId,
+                  sourceFingerprint,
+                  accountKey,
+                  placementId,
+                  ungrouped,
+                  flat,
+                  referenceAllowed: allowSessionDrop(
+                    event.currentTarget.ownerDocument,
+                    sourceId,
+                    sourceFingerprint,
+                    chamberInstanceId,
+                    chamberSourceFingerprint,
+                  ),
+                  pinned: session.pinned === true,
+                  sessionId: session.id,
+                  over: null,
+                },
+                dragPreview,
+              )
+            }
+      }
+      onDragOver={
+        !activeSessionDrag || sessionDrag === null
+          ? undefined
+          : event => {
+              const over =
+                sessionDrag.pinned !== (session.pinned === true)
+                  ? null
+                  : { id: session.id, half: session.blank === true ? ('after' as const) : rowHalf(event) }
+              hoverSidebarDrag(event, sessionDrag.dragId, over)
+            }
+      }
+      onDrop={
+        !activeSessionDrag || sessionDrag === null
+          ? undefined
+          : event => {
+              const over =
+                sessionDrag.pinned !== (session.pinned === true)
+                  ? null
+                  : { id: session.id, half: session.blank === true ? ('after' as const) : rowHalf(event) }
+              dropSidebarDrag(event, sessionDrag.dragId, over)
+            }
+      }
+      onClick={event => {
+        if (
+          event.button !== 0 ||
+          event.defaultPrevented ||
+          menuOpenRow ||
+          isBehindModal(event.currentTarget) ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        )
+          return
         const titleClick = canRename && event.detail > 0 && titleRef.current?.contains(event.target)
-        if (titleClick && sourceId === chamberInstanceId
-          && consumePendingSessionRowClick(sourceId, session.id)) {
+        if (titleClick && sourceId === chamberInstanceId && consumePendingSessionRowClick(sourceId, session.id)) {
           requestRename(session)
           return
         }
@@ -345,7 +471,7 @@ const SessionRow = memo(function SessionRow({
         }
         activate()
       }}
-      onPointerEnter={(event) => {
+      onPointerEnter={event => {
         // 行位移把本行搬到静止指针下时浏览器会合成 pointerenter（hover-motion-gate.ts 头注
         // 的实测），门控行不 arm 跑马灯——否则用户没指向它，标题却自己开始爬行。
         if (event.pointerType === 'touch' || event.currentTarget.hasAttribute(HOVER_GATE_ATTR)) return
@@ -363,88 +489,118 @@ const SessionRow = memo(function SessionRow({
           上游同址守卫照搬（Rows.tsx: `!row.archived && !row.blank`）：本仓行数据带稀疏 archived
           标记（归档筛选落地后），两半都照搬——归档行与空白占位行的行首座席都不求值
           （上游「归档/空白行槽留空」同语义）。 */}
-      {session.archived !== true && session.blank !== true && sourceId === chamberInstanceId
-        && renderSessionSeat('sidebar.session.row.leading', { sessionId: session.id })}
+      {session.archived !== true &&
+        session.blank !== true &&
+        sourceId === chamberInstanceId &&
+        renderSessionSeat('sidebar.session.row.leading', { sessionId: session.id })}
       <MarqueeText
         ref={titleRef}
         className={cc.sessionTitle}
-        onMouseDown={(event) => {
+        onMouseDown={event => {
           if (!canRename || event.button !== 0 || event.detail !== 1) return
           renameArmed.current = true
           window.addEventListener('blur', disarmRename, { once: true })
         }}
-        onDoubleClick={canRename ? (event) => {
-          event.stopPropagation()
-          if (renameArmed.current && !isBehindModal(event.currentTarget)) requestRename(session)
-        } : undefined}
+        onDoubleClick={
+          canRename
+            ? event => {
+                event.stopPropagation()
+                if (renameArmed.current && !isBehindModal(event.currentTarget)) requestRename(session)
+              }
+            : undefined
+        }
       >
         {session.blank === true ? t('session.new') : sessionTitleText}
       </MarqueeText>
-      {session.archived !== true && session.blank !== true && sourceId === chamberInstanceId
-        && renderSessionSeat('sidebar.session.row.trailing', { sessionId: session.id })}
+      {session.archived !== true &&
+        session.blank !== true &&
+        sourceId === chamberInstanceId &&
+        renderSessionSeat('sidebar.session.row.trailing', { sessionId: session.id })}
       {/* 空白（新建）行是临时占位：kebab（含 fork/归档）作用于不存在的内容，整簇隐藏。 */}
       {rowMenu !== undefined && (
-      <span
-        className={clsx(cc.rowActions, (menuOpenRow || keyboardFocus) && cc.rowActionsVisible)}
-        onClickCapture={(event) => {
-          clearPendingClick()
-          disarmRename()
-          if (!isBehindModal(event.currentTarget)) return
-          event.preventDefault()
-          event.stopPropagation()
-        }}
-        onClick={(event) => { event.stopPropagation() }}
-      >
-        <SidebarRowMenuButton target={rowMenu} label={t('action.menu.session', { name: sessionTitleText })}
-          opener={menuOpener} expanded={menuOpenRow} />
-        {/* 独立归档钮：上游 `session-actions/ArchiveSession.tsx` 的
+        <span
+          className={clsx(cc.rowActions, (menuOpenRow || keyboardFocus) && cc.rowActionsVisible)}
+          onClickCapture={event => {
+            clearPendingClick()
+            disarmRename()
+            if (!isBehindModal(event.currentTarget)) return
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+          onClick={event => {
+            event.stopPropagation()
+          }}
+        >
+          <SidebarRowMenuButton
+            target={rowMenu}
+            label={t('action.menu.session', { name: sessionTitleText })}
+            opener={menuOpener}
+            expanded={menuOpenRow}
+          />
+          {/* 独立归档钮：上游 `session-actions/ArchiveSession.tsx` 的
             `ArchiveSessionRowButton`（注册进 `sidebar.workspaces.session.row.action`，
             order 100）——同一动作簇里 kebab 之后的第二个成员。归档行上该钮翻转为
             「恢复」（上游同文件 unarchive 半边：tooltip `actions.unarchive`、unarchive
             字形；无障碍名按本仓行级政策仍参数化行名——有意分歧，design 06 §7）。
             本仓不渲染官方座席，故按该文件逐字移植按钮形态（类名换成本仓 `.actionIcon`）。 */}
-        <Tooltip label={t(session.archived === true ? 'actions.unarchive' : 'actions.archive')} side="bottom" align="end" delayMs={500}>
-          <button
-            type="button"
-            className={cc.actionIcon}
-            aria-label={t(session.archived === true ? 'action.unarchive.aria' : 'action.archive.aria', { name: session.displayTitle })}
-            onClick={() => {
-              const source = liveSource()
-              if (source === undefined) return
-              if (session.archived === true) {
-                onUnarchiveSession(source, session.id)
-                return
-              }
-              onArchiveSession(source, session.id, session.displayTitle)
-            }}
+          <Tooltip
+            label={t(session.archived === true ? 'actions.unarchive' : 'actions.archive')}
+            side="bottom"
+            align="end"
+            delayMs={500}
           >
-            {session.archived === true ? <IconUnarchiveOutlineRegular size={14} /> : <IconArchiveOutlineRegular size={14} />}
-          </button>
-        </Tooltip>
-        {/* 独立置顶钮：上游 `session-actions/PinSession.tsx` 的 `PinSessionRowButton`（注册进
+            <button
+              type="button"
+              className={cc.actionIcon}
+              aria-label={t(session.archived === true ? 'action.unarchive.aria' : 'action.archive.aria', {
+                name: session.displayTitle,
+              })}
+              onClick={() => {
+                const source = liveSource()
+                if (source === undefined) return
+                if (session.archived === true) {
+                  onUnarchiveSession(source, session.id)
+                  return
+                }
+                onArchiveSession(source, session.id, session.displayTitle)
+              }}
+            >
+              {session.archived === true ? (
+                <IconUnarchiveOutlineRegular size={14} />
+              ) : (
+                <IconArchiveOutlineRegular size={14} />
+              )}
+            </button>
+          </Tooltip>
+          {/* 独立置顶钮：上游 `session-actions/PinSession.tsx` 的 `PinSessionRowButton`（注册进
             `sidebar.workspaces.session.row.action`，order 200 = 归档之后的最右成员）——
             tooltip 用 `actions.pin/unpin`、无障碍名照上游用行菜单同款 `menu.pinSession/
             unpinSession`（本仓的行名参数化只用在归档钮上，见上），字形 14。本仓不渲染官方
             座席，故按该文件逐字移植按钮形态（类名换 `.actionIcon`）。置顶集未知
             （`pinSetKnown !== true`）时行不宣称任何置顶事实：无标记，钮按 pin 方向出——
             宿主 pin 幂等，重复 pin 无害，反向才有假断言。 */}
-        {/* 归档行不给 pin 入口（上游 PinSession 的 archived 早退）。 */}
-        {session.archived !== true && (
-        <Tooltip label={t(session.pinned === true ? 'actions.unpin' : 'actions.pin')} side="bottom" align="end" delayMs={500}>
-          <button
-            type="button"
-            className={cc.actionIcon}
-            aria-label={t(session.pinned === true ? 'menu.unpinSession' : 'menu.pinSession')}
-            onClick={() => {
-              const source = liveSource()
-              if (source !== undefined) onPinSession(source, session.id, session.pinned === true)
-            }}
-          >
-            {session.pinned === true ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />}
-          </button>
-        </Tooltip>
-        )}
-      </span>
+          {/* 归档行不给 pin 入口（上游 PinSession 的 archived 早退）。 */}
+          {session.archived !== true && (
+            <Tooltip
+              label={t(session.pinned === true ? 'actions.unpin' : 'actions.pin')}
+              side="bottom"
+              align="end"
+              delayMs={500}
+            >
+              <button
+                type="button"
+                className={cc.actionIcon}
+                aria-label={t(session.pinned === true ? 'menu.unpinSession' : 'menu.pinSession')}
+                onClick={() => {
+                  const source = liveSource()
+                  if (source !== undefined) onPinSession(source, session.id, session.pinned === true)
+                }}
+              >
+                {session.pinned === true ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />}
+              </button>
+            </Tooltip>
+          )}
+        </span>
       )}
       {/* 尾部状态槽：行右缘的圆环/圆点。hover 时行动作簇换入、本槽换出
           （真正的替换，无占位）；role 条件式，空槽不得注册 live region。 */}
@@ -483,53 +639,76 @@ const SessionRow = memo(function SessionRow({
   return (
     <Fragment>
       <RowHoverCard
-          anchor={sessionRow}
-          content={(now: number) => (
-            <div className={cc.hoverContent}>
-              <div className={cc.hoverTitle}>{session.blank === true ? t('session.new') : sessionTitleText}</div>
-              {session.blank !== true && session.updatedAt !== undefined && session.updatedAt > 0 && (
-                <div className={cc.hoverTime}>{hoverTimeLabel(session.updatedAt, now)}</div>
-              )}
-              {/* 座席转移（补丁 13）：上游把座席放在状态行**之前**（状态行保持尾行，Rows.tsx:442）；
+        anchor={sessionRow}
+        content={(now: number) => (
+          <div className={cc.hoverContent}>
+            <div className={cc.hoverTitle}>{session.blank === true ? t('session.new') : sessionTitleText}</div>
+            {session.blank !== true && session.updatedAt !== undefined && session.updatedAt > 0 && (
+              <div className={cc.hoverTime}>{hoverTimeLabel(session.updatedAt, now)}</div>
+            )}
+            {/* 座席转移（补丁 13）：上游把座席放在状态行**之前**（状态行保持尾行，Rows.tsx:442）；
                   只对本实例的行求值（外来源行没有本实例 occupant 的事实面）。 */}
-              {sourceId === chamberInstanceId && renderSessionSeat('sidebar.session.row.hover', { sessionId: session.id })}
-              {sessionHoverStatuses(facts, session, sourceStale, workspaceT).map(status => (
-                <div className={cc.hoverStatus} key={status.label}>
-                  <StateDot state={status.state} />
-                  <span>{status.label}</span>
-                </div>
-              ))}
-              {session.archived === true && (
-                <div className={clsx(cc.hoverStatus, cc.hoverArchived)}>
-                  <IconArchiveOutlineRegular size={14} />
-                  <span>{workspaceT('row.archived')}</span>
-                </div>
-              )}
-            </div>
-          )}
-          openDelayMs={ROW_CARD_OPEN_DELAY_MS}
-          disabled={menuOpenRow || sessionDrag !== null || workspaceDrag !== null || serverDrag !== null}
-          copyText={session.blank === true ? undefined : sessionTitleText}
-          copyLabel={t('action.copy')}
-          copiedLabel={t('hover.copied')}
+            {sourceId === chamberInstanceId &&
+              renderSessionSeat('sidebar.session.row.hover', { sessionId: session.id })}
+            {sessionHoverStatuses(facts, session, sourceStale, workspaceT).map(status => (
+              <div className={cc.hoverStatus} key={status.label}>
+                <StateDot state={status.state} />
+                <span>{status.label}</span>
+              </div>
+            ))}
+            {session.archived === true && (
+              <div className={clsx(cc.hoverStatus, cc.hoverArchived)}>
+                <IconArchiveOutlineRegular size={14} />
+                <span>{workspaceT('row.archived')}</span>
+              </div>
+            )}
+          </div>
+        )}
+        openDelayMs={ROW_CARD_OPEN_DELAY_MS}
+        disabled={menuOpenRow || sessionDrag !== null || workspaceDrag !== null || serverDrag !== null}
+        copyText={session.blank === true ? undefined : sessionTitleText}
+        copyLabel={t('action.copy')}
+        copiedLabel={t('hover.copied')}
       />
       {sessionDragError !== undefined && (
-        <div className={clsx(cc.rowError, cc.sessionNested)} role="alert" data-row-key={`error:session-drag:${session.id}`}>{sessionDragError}</div>
+        <div
+          className={clsx(cc.rowError, cc.sessionNested)}
+          role="alert"
+          data-row-key={`error:session-drag:${session.id}`}
+        >
+          {sessionDragError}
+        </div>
       )}
       {sessionActionError !== undefined && (
-        <div className={clsx(cc.rowError, cc.sessionNested)} role="alert" data-row-key={`error:session-action:${session.id}`}>{sessionActionError}</div>
+        <div
+          className={clsx(cc.rowError, cc.sessionNested)}
+          role="alert"
+          data-row-key={`error:session-action:${session.id}`}
+        >
+          {sessionActionError}
+        </div>
       )}
     </Fragment>
   )
 })
 
 export function ServerSectionSessionRows({
-  server, workspace, sessions, currentId, sessionMarker, activeSessionDrag, errors, flat,
-  dragAccountKey, dragPlacementId, revealSessionId, revealFocus,
+  server,
+  workspace,
+  sessions,
+  currentId,
+  sessionMarker,
+  activeSessionDrag,
+  errors,
+  flat,
+  dragAccountKey,
+  dragPlacementId,
+  revealSessionId,
+  revealFocus,
 }: ServerSectionSessionRowsProps) {
   return (
     <>
-      {sessions.map((session) => {
+      {sessions.map(session => {
         const error = errors?.get(session.id)
         return (
           <SessionRow
@@ -558,7 +737,10 @@ export function ServerSectionSessionRows({
 }
 
 /** Workspace headers share the drag owner's preview cleanup. */
-export function WorkspaceDragRow({ beginDrag, ...props }: HTMLAttributes<HTMLDivElement> & {
+export function WorkspaceDragRow({
+  beginDrag,
+  ...props
+}: HTMLAttributes<HTMLDivElement> & {
   beginDrag: ((event: DragEvent<HTMLDivElement>, preview: ReturnType<typeof useRowDragPreview>) => void) | undefined
 }) {
   const preview = useRowDragPreview(cc.rowDragPreview)

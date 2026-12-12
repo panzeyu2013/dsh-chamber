@@ -44,10 +44,12 @@ type PluginActionTransition =
 
 /** Whether the upstream snapshot reports one manager action in flight. */
 function actionInFlight(state: PluginManagerActionSnapshot, isInstallPending: InstallPendingPredicate): boolean {
-  return state.busy.length > 0
-    || state.install.enabling === true
-    || isInstallPending(state.install.phase)
-    || state.update?.phase === 'running'
+  return (
+    state.busy.length > 0 ||
+    state.install.enabling === true ||
+    isInstallPending(state.install.phase) ||
+    state.update?.phase === 'running'
+  )
 }
 
 /**

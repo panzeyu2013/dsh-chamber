@@ -7,7 +7,12 @@ import { renameWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/w
 import type { RenameTarget } from './sidebar-context.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
 
-export function useSidebarMenus({ servers, runAction, painted, collapsed }: {
+export function useSidebarMenus({
+  servers,
+  runAction,
+  painted,
+  collapsed,
+}: {
   servers: readonly ChamberServerAggregate[]
   runAction: RunAction
   /** Shell-level hook: it runs ABOVE SidebarPaintedContext, so the gate is passed in. */
@@ -39,7 +44,9 @@ export function useSidebarMenus({ servers, runAction, painted, collapsed }: {
   useEffect(() => {
     if (renaming === null) return
     const server = servers.find(candidate => candidate.id === renaming.sourceId)
-    const alive = server?.sourceFingerprint === renaming.sourceFingerprint && server.workspaces.some(workspace => workspace.id === renaming.id)
+    const alive =
+      server?.sourceFingerprint === renaming.sourceFingerprint &&
+      server.workspaces.some(workspace => workspace.id === renaming.id)
     if (!alive) setRenaming(null)
   }, [servers, renaming])
 
@@ -56,6 +63,10 @@ export function useSidebarMenus({ servers, runAction, painted, collapsed }: {
     })
   }
   return {
-    renaming, setRenaming, sortMenuOpen: canShowMenu ? sortMenuOpen : null, setSortMenuOpen, commitRename,
+    renaming,
+    setRenaming,
+    sortMenuOpen: canShowMenu ? sortMenuOpen : null,
+    setSortMenuOpen,
+    commitRename,
   }
 }

@@ -65,9 +65,10 @@ struct ShellPhasePlan: Equatable {
     }
 
     static func plan(for facts: ShellVisibilityFacts) -> ShellPhasePlan {
-        ShellPhasePlan(observeHostPaths: facts.foregroundAllowed,
-                       runHangWatchdog: facts.foregroundAllowed && facts.active,
-                       clearDragSnapshot: !facts.visible)
+        ShellPhasePlan(
+            observeHostPaths: facts.foregroundAllowed,
+            runHangWatchdog: facts.foregroundAllowed && facts.active,
+            clearDragSnapshot: !facts.visible)
     }
 }
 
@@ -100,10 +101,13 @@ struct ShellVisibilityDispatchPlan: Equatable {
     let changed: Bool
     let phaseChanged: Bool
 
-    static func plan(previous: ShellVisibilityFacts?, next: ShellVisibilityFacts,
-                     force: Bool = false) -> ShellVisibilityDispatchPlan {
+    static func plan(
+        previous: ShellVisibilityFacts?, next: ShellVisibilityFacts,
+        force: Bool = false
+    ) -> ShellVisibilityDispatchPlan {
         let changed = force || next != previous
-        let phaseChanged = previous == nil
+        let phaseChanged =
+            previous == nil
             || previous?.visible != next.visible
             || previous?.occluded != next.occluded
         return ShellVisibilityDispatchPlan(changed: changed, phaseChanged: phaseChanged)
@@ -124,11 +128,13 @@ final class ShellVisibilityDelivery {
     private let uptime: () -> TimeInterval
     private let slowReturn: (TimeInterval, Int, Int?) -> Void
 
-    init(uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         slowReturn: @escaping (TimeInterval, Int, Int?) -> Void = { _, _, _ in },
-         schedule: @escaping Schedule = { delay, action in
-             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { action() }
-         }) {
+    init(
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        slowReturn: @escaping (TimeInterval, Int, Int?) -> Void = { _, _, _ in },
+        schedule: @escaping Schedule = { delay, action in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { action() }
+        }
+    ) {
         self.uptime = uptime
         self.slowReturn = slowReturn
         self.schedule = schedule
@@ -143,14 +149,17 @@ final class ShellVisibilityDelivery {
         delivered = nil
     }
 
-    func publish(_ facts: ShellVisibilityFacts, force: Bool, documentReady: Bool = true,
-                 didDeliver: (() -> Void)? = nil, send: @escaping Send) {
+    func publish(
+        _ facts: ShellVisibilityFacts, force: Bool, documentReady: Bool = true,
+        didDeliver: (() -> Void)? = nil, send: @escaping Send
+    ) {
         let previous = pending ?? delivered
         guard force || previous != facts else { return }
         // JS performance marks begin only after the page can process this event.
         // Measure through its existing acknowledgement, including any delivery
         // retries. Startup, navigation replays and superseded returns don't count.
-        let started = documentReady && !force && previous != nil && facts.active && facts.foregroundAllowed
+        let started =
+            documentReady && !force && previous != nil && facts.active && facts.foregroundAllowed
             ? uptime() : nil
         revision &+= 1
         pending = facts

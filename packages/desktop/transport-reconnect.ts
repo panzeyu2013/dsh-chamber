@@ -147,8 +147,8 @@ export async function runHostAttempts(deps: HostAttemptDeps, options: HostAttemp
 }
 
 /** runHostAttempts 的 manager 结构面（host-assembly 用完整 manager，测试可替身）。 */
-export type HostAttemptSm = Pick<TransportManager, 'listInstances' | 'status' | 'connect'>
-  & Partial<Pick<TransportManager, 'connectionIntents' | 'recoveryFocus'>>
+export type HostAttemptSm = Pick<TransportManager, 'listInstances' | 'status' | 'connect'> &
+  Partial<Pick<TransportManager, 'connectionIntents' | 'recoveryFocus'>>
 
 export function reconnectStaleTransports(
   sm: HostAttemptSm | null,
@@ -162,7 +162,9 @@ export function reconnectStaleTransports(
     ...(sm.recoveryFocus ? { recoveryFocus: () => sm.recoveryFocus!() } : {}),
     listInstances: () => sm.listInstances(),
     status: id => sm.status(id),
-    connect: (id) => { sm.connect(id, 'wake') },
+    connect: id => {
+      sm.connect(id, 'wake')
+    },
     ...(sm.connectionIntents === undefined ? {} : { connectionIntents: () => sm.connectionIntents!() }),
     isQuitting,
     planeBound: () => true,
@@ -170,7 +172,9 @@ export function reconnectStaleTransports(
       if (level === 'warn') console.warn(`${label} ${message}`)
       else console.log(`${label} ${message}`)
     },
-    warnConnect: (id, error) => { warn(label + ' 唤醒重探 ' + id + ' 失败：', error) },
+    warnConnect: (id, error) => {
+      warn(label + ' 唤醒重探 ' + id + ' 失败：', error)
+    },
   }
   void runHostAttempts(deps, { kind: 'wake' })
 }

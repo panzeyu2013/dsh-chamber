@@ -173,17 +173,22 @@ export async function loadDesktopShortcutProtocol(
     try {
       const requireFromTree = createRequire(join(workspaceDir, 'package.json'))
       const resolved = requireFromTree.resolve('@deepseek-ai/dsh-client-shortcuts/protocol')
-      const protocol = await import(pathToFileURL(resolved).href) as DesktopShortcutProtocol
+      const protocol = (await import(pathToFileURL(resolved).href)) as DesktopShortcutProtocol
       const missing = PROTOCOL_MEMBERS.filter(member => typeof protocol[member] !== 'function')
       if (missing.length > 0) {
-        console.error('[dsh-chamber] dsh-client-shortcuts/protocol 形状不完整（缺 '
-          + missing.join(', ') + '）：' + resolved)
+        console.error(
+          '[dsh-chamber] dsh-client-shortcuts/protocol 形状不完整（缺 ' + missing.join(', ') + '）：' + resolved,
+        )
         continue
       }
       return protocol
     } catch (error) {
-      console.warn('[dsh-chamber] 无法从 ' + workspaceDir + ' 加载 dsh-client-shortcuts/protocol：'
-        + (error instanceof Error ? error.message : String(error)))
+      console.warn(
+        '[dsh-chamber] 无法从 ' +
+          workspaceDir +
+          ' 加载 dsh-client-shortcuts/protocol：' +
+          (error instanceof Error ? error.message : String(error)),
+      )
     }
   }
   return null
@@ -193,16 +198,16 @@ export async function loadDesktopShortcutProtocol(
 export type DesktopShortcutInput = { readonly revision: string } & (
   | { readonly kind: 'menu'; readonly commandId: string }
   | {
-    readonly kind: 'keyboard' | 'iframe'
-    readonly frameName: string
-    readonly code: string
-    readonly secondCode?: string
-    readonly control: boolean
-    readonly alt: boolean
-    readonly shift: boolean
-    readonly meta: boolean
-    readonly repeat: boolean
-  }
+      readonly kind: 'keyboard' | 'iframe'
+      readonly frameName: string
+      readonly code: string
+      readonly secondCode?: string
+      readonly control: boolean
+      readonly alt: boolean
+      readonly shift: boolean
+      readonly meta: boolean
+      readonly repeat: boolean
+    }
 )
 
 /** One Electron before-input-event fact, detached from the Electron type. */
@@ -266,8 +271,15 @@ export class DesktopShortcutsBridge {
     this.send = deps.send
     // rereadBeforeWrite=false: the Electron file adapter is the only writer
     // (upstream desktopKeybindings uses the same flag).
-    this.persistence = new this.protocol.ShortcutPersistence(deps.storage, 'desktop', deps.platform, false,
-      (snapshot) => { this.publish(snapshot) })
+    this.persistence = new this.protocol.ShortcutPersistence(
+      deps.storage,
+      'desktop',
+      deps.platform,
+      false,
+      snapshot => {
+        this.publish(snapshot)
+      },
+    )
   }
 
   /**
@@ -311,8 +323,13 @@ export class DesktopShortcutsBridge {
    */
   closeWindow(expected: unknown, state: { focused: boolean; enabled: boolean }): boolean {
     if (typeof expected !== 'string') throw new Error('desktop shortcuts: invalid revision')
-    return expected === this.revision && this.revision !== undefined && !this.recordingActive
-      && state.focused && state.enabled
+    return (
+      expected === this.revision &&
+      this.revision !== undefined &&
+      !this.recordingActive &&
+      state.focused &&
+      state.enabled
+    )
   }
 
   /**
@@ -353,17 +370,20 @@ export class DesktopShortcutsBridge {
       return {
         preventDefault: true,
         ignoreMenuShortcuts,
-        input: event.type === 'keyDown' ? {
-          revision: this.revision,
-          kind: 'iframe',
-          frameName: event.frameName,
-          code: event.code,
-          repeat: event.isAutoRepeat,
-          control: event.control,
-          alt: event.alt,
-          shift: event.shift,
-          meta: event.meta,
-        } : null,
+        input:
+          event.type === 'keyDown'
+            ? {
+                revision: this.revision,
+                kind: 'iframe',
+                frameName: event.frameName,
+                code: event.code,
+                repeat: event.isAutoRepeat,
+                control: event.control,
+                alt: event.alt,
+                shift: event.shift,
+                meta: event.meta,
+              }
+            : null,
       }
     }
     if (this.inputFrame !== event.frameName || this.inputRevision !== this.revision) {
@@ -460,12 +480,17 @@ export class DesktopShortcutsBridge {
   private publish(snapshot: ShortcutConfigSnapshot): void {
     const previousRevision = this.revision
     this.revision = this.definitions.length === 0 || snapshot.status === 'loading' ? undefined : snapshot.revision
-    const rows = snapshot.status === 'loading'
-      ? []
-      : this.protocol.effectiveShortcuts(this.definitions, snapshot.document, 'desktop', this.platform)
-    this.keys = new Set(rows.flatMap(row => row.binding !== null && row.issue === null && row.conflicts.length === 0
-      ? [this.protocol.bindingKey(row.binding)]
-      : []))
+    const rows =
+      snapshot.status === 'loading'
+        ? []
+        : this.protocol.effectiveShortcuts(this.definitions, snapshot.document, 'desktop', this.platform)
+    this.keys = new Set(
+      rows.flatMap(row =>
+        row.binding !== null && row.issue === null && row.conflicts.length === 0
+          ? [this.protocol.bindingKey(row.binding)]
+          : [],
+      ),
+    )
     if (this.revision !== previousRevision) this.resetInput()
     this.send(DESKTOP_SHORTCUTS_CHANNELS.CHANGED, snapshot)
   }
@@ -493,8 +518,11 @@ export interface ElectronKeyInputLike {
  * @param windowActive - owning window focused and enabled.
  * @returns the detached key fact.
  */
-export function desktopKeyEvent(input: ElectronKeyInputLike, frameName: string | null,
-  windowActive: boolean): DesktopKeyEvent {
+export function desktopKeyEvent(
+  input: ElectronKeyInputLike,
+  frameName: string | null,
+  windowActive: boolean,
+): DesktopKeyEvent {
   return {
     type: input.type === 'keyDown' || input.type === 'keyUp' || input.type === 'char' ? input.type : 'char',
     key: input.key,

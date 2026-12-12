@@ -56,13 +56,19 @@ function scheduleExpiry(sourceId: string, reveal: SearchReveal): void {
 
 function notify(): void {
   for (const listener of [...listeners]) {
-    try { listener() } catch (error) { console.error('[chamber] search-reveal listener threw:', error) }
+    try {
+      listener()
+    } catch (error) {
+      console.error('[chamber] search-reveal listener threw:', error)
+    }
   }
 }
 
 export function subscribeSearchReveal(listener: () => void): () => void {
   listeners.add(listener)
-  return () => { listeners.delete(listener) }
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
 export function getSearchReveal(sourceId: string): SearchReveal | undefined {
@@ -115,7 +121,7 @@ chamberBridge.onOpenSession(({ sourceId, sessionId }) => {
   retainOnly((id, reveal) => id === sourceId && reveal.sessionId === sessionId)
 })
 
-chamberBridge.onActivateSource((sourceId) => {
+chamberBridge.onActivateSource(sourceId => {
   retainOnly(id => id === sourceId)
 })
 

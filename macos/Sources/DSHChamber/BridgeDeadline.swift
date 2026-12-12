@@ -2,8 +2,10 @@ import Foundation
 
 /// The caller holds the owning lock through registration. A short deadline
 /// can race publication, but its handler must take that lock before settling.
-func makeBridgeDeadline(after seconds: TimeInterval, queue: DispatchQueue = .global(),
-                        fire: @escaping () -> Void) -> DispatchSourceTimer {
+func makeBridgeDeadline(
+    after seconds: TimeInterval, queue: DispatchQueue = .global(),
+    fire: @escaping () -> Void
+) -> DispatchSourceTimer {
     let timer = DispatchSource.makeTimerSource(queue: queue)
     timer.setEventHandler(handler: fire)
     timer.schedule(deadline: .now() + seconds)
@@ -20,8 +22,10 @@ struct BridgePendingRequest {
     let generation: Int
     let deadline: DispatchSourceTimer
 
-    init(_ completion: @escaping Completion, generation: Int, timeout: TimeInterval?,
-         expire: @escaping () -> Void) {
+    init(
+        _ completion: @escaping Completion, generation: Int, timeout: TimeInterval?,
+        expire: @escaping () -> Void
+    ) {
         self.completion = completion
         self.generation = generation
         deadline = makeBridgeDeadline(after: max(timeout ?? 60, 0.01), fire: expire)

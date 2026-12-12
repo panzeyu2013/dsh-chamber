@@ -77,22 +77,33 @@ export function createEchoStore(): EchoStore {
   const emit = (next: Partial<EchoSnapshot>): void => {
     const merged = { ...snapshot, ...next }
     if (
-      merged.placement === snapshot.placement
-      && merged.removal === snapshot.removal
-      && merged.workspace === snapshot.workspace
-      && merged.session === snapshot.session
-      && merged.archive === snapshot.archive
-    ) return
+      merged.placement === snapshot.placement &&
+      merged.removal === snapshot.removal &&
+      merged.workspace === snapshot.workspace &&
+      merged.session === snapshot.session &&
+      merged.archive === snapshot.archive
+    )
+      return
     snapshot = merged
     listeners.notify()
   }
   return {
     subscribe: listeners.subscribe,
     getSnapshot: () => snapshot,
-    updatePlacement(next) { emit({ placement: next }) },
-    updateRemoval(next) { emit({ removal: next }) },
-    updateWorkspace(next) { emit({ workspace: next }) },
-    updateSession(next) { emit({ session: next }) },
-    updateArchive(next) { emit({ archive: next }) },
+    updatePlacement(next) {
+      emit({ placement: next })
+    },
+    updateRemoval(next) {
+      emit({ removal: next })
+    },
+    updateWorkspace(next) {
+      emit({ workspace: next })
+    },
+    updateSession(next) {
+      emit({ session: next })
+    },
+    updateArchive(next) {
+      emit({ archive: next })
+    },
   }
 }

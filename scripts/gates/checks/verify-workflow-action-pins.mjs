@@ -20,14 +20,10 @@ const workflows = readdirSync(workflowDir)
 const actionDir = resolve(root, '.github/actions')
 const localActions = existsSync(actionDir)
   ? readdirSync(actionDir, { recursive: true, withFileTypes: true })
-    .filter(entry => entry.isFile() && /^action\.ya?ml$/u.test(entry.name))
-    .map(entry => resolve(entry.parentPath, entry.name))
+      .filter(entry => entry.isFile() && /^action\.ya?ml$/u.test(entry.name))
+      .map(entry => resolve(entry.parentPath, entry.name))
   : []
-const sharedActions = [
-  'actions/checkout',
-  'pnpm/action-setup',
-  'actions/setup-node',
-]
+const sharedActions = ['actions/checkout', 'pnpm/action-setup', 'actions/setup-node']
 
 const sources = [...workflows, ...localActions].map(path => ({ path, text: readFileSync(path, 'utf8') }))
 
@@ -111,5 +107,10 @@ assert.match(
 const pnpmSites = readPnpmPinSites(root)
 const pnpmFindings = pnpmPinFindings(pnpmSites)
 assert.deepEqual(pnpmFindings, [], pnpmFindings.join('; '))
-console.log('workflow action pins: OK (pnpm ' + String(pnpmSites.workflowPins.length)
-  + ' workflow pin(s) + ' + String(pnpmSites.mirrors.length) + ' mirror(s) agree with packageManager)')
+console.log(
+  'workflow action pins: OK (pnpm ' +
+    String(pnpmSites.workflowPins.length) +
+    ' workflow pin(s) + ' +
+    String(pnpmSites.mirrors.length) +
+    ' mirror(s) agree with packageManager)',
+)

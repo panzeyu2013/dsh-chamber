@@ -59,10 +59,7 @@ import type { NotificationSourceToken } from './notifications.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
 import { isValidNotificationSourceFingerprint } from './notifications.ts'
 import { isForwardConsumer, normalizeForwardPath } from './remote-forward-manager.ts'
-import {
-  FORWARD_MAX_GLOBAL,
-  FORWARD_MAX_PER_SOURCE,
-} from './remote-forward-manager.ts'
+import { FORWARD_MAX_GLOBAL, FORWARD_MAX_PER_SOURCE } from './remote-forward-manager.ts'
 import type {
   ForwardError,
   ForwardErrorCode,
@@ -96,10 +93,10 @@ type ForwardFailure = { readonly ok: false; readonly error: ForwardError }
 /** The list reply: the remote manager snapshot (wire v3; no retired local paper fields). */
 export type ForwardListIpcResult =
   | {
-    readonly ok: true
-    readonly records: readonly ForwardRecord[]
-    readonly limits: ForwardLimitsSnapshot
-  }
+      readonly ok: true
+      readonly records: readonly ForwardRecord[]
+      readonly limits: ForwardLimitsSnapshot
+    }
   | ForwardFailure
 
 /** The local instance's list identity (wire constants; local never forwards). */
@@ -134,8 +131,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isTargetPort(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-    && value >= MIN_TARGET_PORT && value <= MAX_TARGET_PORT
+  return (
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= MIN_TARGET_PORT && value <= MAX_TARGET_PORT
+  )
 }
 
 function isScheme(value: unknown): value is ForwardScheme {
@@ -181,8 +179,7 @@ function proveSource(ctx: ShellIpcCtx, sourceId: unknown, fingerprint: unknown):
 
 /** Post-await re-proof: same incarnation AND same live fingerprint. */
 function stillOwns(ctx: ShellIpcCtx, source: ProvenSource): boolean {
-  return ctx.ownsNotificationSource(source.token)
-    && ctx.matchesNotificationSource(source.sourceId, source.fingerprint)
+  return ctx.ownsNotificationSource(source.token) && ctx.matchesNotificationSource(source.sourceId, source.fingerprint)
 }
 
 /** `request`: idempotent manager call, record ownership re-checked. */
@@ -219,12 +216,14 @@ async function requestForward(
     // OUR consumer claim here (a no-op if the manager's own source guard already
     // closed/refused the record); only a consumer-scoped release is safe.
     if (result.ok && input.consumer !== undefined) {
-      void service.release({
-        sourceId: proof.source.sourceId,
-        sourceFingerprint: proof.source.fingerprint,
-        id: result.record.id,
-        consumer: input.consumer,
-      }).catch(() => undefined)
+      void service
+        .release({
+          sourceId: proof.source.sourceId,
+          sourceFingerprint: proof.source.fingerprint,
+          id: result.record.id,
+          consumer: input.consumer,
+        })
+        .catch(() => undefined)
     }
     return failure('source_changed')
   }
@@ -332,10 +331,7 @@ async function openForward(
  * adapters are absent — null keeps the channels present and answers a typed
  * refusal instead of disappearing from the bridge surface.
  */
-export function registerForwardHandlers(
-  ctx: ShellIpcCtx,
-  service: ForwardIpcService | null = null,
-): void {
+export function registerForwardHandlers(ctx: ShellIpcCtx, service: ForwardIpcService | null = null): void {
   ctx.deps.ipc.handle(IPC_CHANNELS.FORWARD_REQUEST, (payload: unknown) => requestForward(ctx, service, payload))
   ctx.deps.ipc.handle(IPC_CHANNELS.FORWARD_RELEASE, (payload: unknown) => releaseForward(ctx, service, payload))
   ctx.deps.ipc.handle(IPC_CHANNELS.FORWARD_LIST, (payload: unknown) => listForwards(ctx, service, payload))

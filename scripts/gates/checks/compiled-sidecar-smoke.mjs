@@ -42,7 +42,6 @@ import { SIDECAR_COMPILED_ENV, launchSidecarProbe, sidecarLaunchArgs } from '../
 export const COMPILED_ENV = SIDECAR_COMPILED_ENV
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
-
 /**
  * Decide whether the smoke runs, skips loudly, or fails.
  * @param {{ enabled: boolean, entryPath: string, entryExists: boolean, controlPlanePath: string, controlPlaneExists: boolean }} input - observed facts.
@@ -56,14 +55,19 @@ export function smokeDecision({ enabled, entryPath, entryExists, controlPlanePat
     }
   }
   if (!entryExists) {
-    return { action: 'fail', reason: `missing compiled sidecar entry: ${entryPath} (build it first: pnpm run build:sidecar)` }
+    return {
+      action: 'fail',
+      reason: `missing compiled sidecar entry: ${entryPath} (build it first: pnpm run build:sidecar)`,
+    }
   }
   if (!controlPlaneExists) {
-    return { action: 'fail', reason: `missing compiled control-plane: ${controlPlanePath} (build:control-plane must run before build:sidecar)` }
+    return {
+      action: 'fail',
+      reason: `missing compiled control-plane: ${controlPlanePath} (build:control-plane must run before build:sidecar)`,
+    }
   }
   return { action: 'run' }
 }
-
 
 /** Boot the actual sidecar and check its protocol until graceful shutdown. */
 async function runSmoke({ nodeBinary, entryPath }) {

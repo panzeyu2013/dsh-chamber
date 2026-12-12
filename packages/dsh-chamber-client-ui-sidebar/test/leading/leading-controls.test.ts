@@ -23,10 +23,10 @@ test('the reopen toggle comes first and runs the layout toggle; New Session foll
   const [toggle, newSession] = rendered
   assert.equal(rendered.length, 2, 'the seat renders exactly two controls')
   assert.match(toggle as string, /aria-label=\{t\('toggle\.open'\)\}/u)
-  assert.match(toggle as string, /onClick=\{\(\) => \{ toggleSidebar\(\) \}\}/u, 'the reopen toggle must not reuse the New Session action')
+  assert.match(toggle as string, /onClick=\{\(\) => \{\s*toggleSidebar\(\)\s+\}\}/u, 'the reopen toggle must not reuse the New Session action')
   assert.match(toggle as string, /IconPanelLeftOutlineRegular/u)
   assert.match(newSession as string, /aria-label=\{t\('session\.new\.label'\)\}/u)
-  assert.match(newSession as string, /onClick=\{\(\) => \{ startSession\(\) \}\}/u)
+  assert.match(newSession as string, /onClick=\{\(\) => \{\s*startSession\(\)\s+\}\}/u)
   assert.match(newSession as string, /IconNewChatOutlineRegular/u)
   assert.doesNotMatch(component, /SIDEBAR_LEADING_CONTROLS/u,
     'the seat is a fixed two-control projection, not a table')

@@ -130,7 +130,7 @@ test('the baseline-pending note is gated on the aggregate facts, not on the phas
 test('the sidebar renders ONE persistent live region per source', () => {
   // 插入即带内容的 role="status" 不会被 AT 播报；说明行也必须互斥（同一时刻至多一条）——单一常驻区域 +
   // 换文本才是正确形态。降级说明（boot 缺口）是这条 note 的一个分支 + 修饰类，不是第二个 live region。
-  sLock(/const sourceNote = server\.managedRuntimeDown === true/, 'the note text must be derived once')
+  sLock(/const sourceNote =\s+server\.managedRuntimeDown === true/, 'the note text must be derived once')
   assert.match(
     serverSection,
     /<div\s+id=\{sourceNoteId\}\s+className=\{clsx\(cc\.sourceNote, noteIsBootGap && cc\.sourceNoteBootGap\)\}\s+role="status"\s+aria-live=\{noteIsBootGap && server\.id === chamberInstanceId \? 'off' : 'polite'\}\s*>/,
@@ -198,9 +198,9 @@ test('the transient managed state gets its own honest note and the dot keeps its
   // 瞬态（starting/restarting）会把 connected 折叠为 false ⇒ 会话子树隐藏；没有说明行就是"整组凭空消失"
   // 瞬态集合共用 managed-runtime 的常量：锁的是「kind 限定 + 相位在瞬态集合里」，
   // 不再钉字面量拼写（集合增长时头部无需第二次编辑）。
-  sLock(/const managedTransient = server\.kind === 'gateway'\s*\n\s*&& \(MANAGED_RUNTIME_TRANSIENT_STATES as readonly string\[\]\)\.includes\(server\.phase\)/,
+  sLock(/const managedTransient =\s+server\.kind === 'gateway'\s+&&\s+\(MANAGED_RUNTIME_TRANSIENT_STATES as readonly string\[\]\)\.includes\(server\.phase\)/,
     'the transient note must be kind-scoped (local /health shares the vocabulary)')
-  sLock(/const managedUnusable = server\.managedRuntimeDown === true/,
+  sLock(/const managedUnusable =\s+server\.managedRuntimeDown === true/,
     'the transient state must also stop promising an activation that 503s')
   sLock(/t\('source\.managedStarting', \{ state: t\(sourceStatusLabelKey\(server\)\) \}\)/,
     'the transient note must use the dictionary key and carry the state word')

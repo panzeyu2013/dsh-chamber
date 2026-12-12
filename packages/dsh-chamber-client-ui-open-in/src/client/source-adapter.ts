@@ -23,11 +23,7 @@ import {
   type OpenInResult,
   type OpenInSource,
 } from '../shared/capabilities.ts'
-import {
-  buildOpenInViewModel,
-  type OpenInViewEntry,
-  type OpenInViewModel,
-} from '../shared/open-in-view-model.ts'
+import { buildOpenInViewModel, type OpenInViewEntry, type OpenInViewModel } from '../shared/open-in-view-model.ts'
 import type { MachineCatalog } from './machine-catalog.ts'
 import type { OpenInBridgeSurface, Translate } from '../shared/coordinator.ts'
 
@@ -93,10 +89,7 @@ export function createOpenInSourceAdapter(deps: OpenInSourceAdapterDeps): OpenIn
   }
 
   const refresh = async (): Promise<void> => {
-    await Promise.all([
-      deps.mainPool.refresh(),
-      machine === null ? Promise.resolve() : machine.refresh(),
-    ])
+    await Promise.all([deps.mainPool.refresh(), machine === null ? Promise.resolve() : machine.refresh()])
   }
 
   const unsubscribeMain = deps.mainPool.subscribe(emit)
@@ -106,15 +99,15 @@ export function createOpenInSourceAdapter(deps: OpenInSourceAdapterDeps): OpenIn
   // Only the menu also forces a fresh desktop probe.
   void machine?.refresh()
 
-  const getViewModel = (): OpenInViewModel => model ??= buildOpenInViewModel({
-    source: deps.source,
-    localEntries: machine === null ? null : machine.entries(),
-    mainEntries: deps.mainPool.get(),
-  })
+  const getViewModel = (): OpenInViewModel =>
+    (model ??= buildOpenInViewModel({
+      source: deps.source,
+      localEntries: machine === null ? null : machine.entries(),
+      mainEntries: deps.mainPool.get(),
+    }))
 
-  const bridgeAccessor = deps.bridge ?? ((): OpenInBridgeSurface['dshChamber'] => (
-    window as unknown as OpenInBridgeSurface
-  ).dshChamber)
+  const bridgeAccessor =
+    deps.bridge ?? ((): OpenInBridgeSurface['dshChamber'] => (window as unknown as OpenInBridgeSurface).dshChamber)
 
   const launch = async (entry: OpenInViewEntry, path: string, target?: 'file'): Promise<OpenInResult> => {
     if (target === 'file' && (entry.channel !== 'main' || deps.source.transport !== 'ssh')) {
@@ -147,15 +140,19 @@ export function createOpenInSourceAdapter(deps: OpenInSourceAdapterDeps): OpenIn
     sourceFingerprint: deps.sourceFingerprint,
     platform: deps.platform ?? null,
     getViewModel,
-    subscribe: (listener) => {
+    subscribe: listener => {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
     refresh,
     launch,
     iconUrl: appId => (machine === null ? null : machine.iconUrl(appId)),
     getChoice: () => deps.choice.get(),
-    choose: appId => { deps.choice.set(appId) },
+    choose: appId => {
+      deps.choice.set(appId)
+    },
     dispose: () => {
       unsubscribeMain()
       unsubscribeChoice()

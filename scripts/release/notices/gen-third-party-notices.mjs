@@ -29,7 +29,9 @@ function record(pkgPath) {
   let pkg
   try {
     pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
-  } catch { return }
+  } catch {
+    return
+  }
   if (typeof pkg.name !== 'string' || pkg.name.startsWith('@dsh-chamber/')) return
   found.set(pkg.name, { version: pkg.version ?? 'unknown', license: licenseOf(pkg) })
 }
@@ -38,7 +40,9 @@ function scanDeclared(packageDir, nodeModulesDir) {
   let pkg
   try {
     pkg = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
-  } catch { return }
+  } catch {
+    return
+  }
   const names = new Set([
     ...Object.keys(pkg.dependencies ?? {}),
     ...Object.keys(pkg.devDependencies ?? {}),
@@ -58,9 +62,7 @@ const rows = [...found.entries()]
 
 // macOS 原生壳的第三方依赖与打包资产（SwiftPM 不在 npm 树里）。
 // 版本与 macos/Package.swift 的钉值同步——改钉值时这里同改（许可证取自包自身 LICENSE）。
-const nativeRows = [
-  '| `Sparkle` | 2.10.0 | MIT |',
-]
+const nativeRows = ['| `Sparkle` | 2.10.0 | MIT |']
 
 const bodyZh = `# 第三方声明（Third-Party Notices）
 

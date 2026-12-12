@@ -79,7 +79,11 @@ export interface ForwardedTransition {
  * @param url - the pushed guest URL.
  * @returns the next forwarded state and whether to adopt the URL into history.
  */
-export function transitionForwarded(forwarded: boolean, aliasOrigin: string | undefined, url: string): ForwardedTransition {
+export function transitionForwarded(
+  forwarded: boolean,
+  aliasOrigin: string | undefined,
+  url: string,
+): ForwardedTransition {
   const origin = canonicalOrigin(url)
   if (forwarded && aliasOrigin !== undefined && origin === aliasOrigin) {
     return { forwarded: true, origin: aliasOrigin, adopt: false }
@@ -157,7 +161,11 @@ const NEGOTIATION_HOSTS: ReadonlySet<string> = new Set([
  */
 export function isLoopbackNegotiationTarget(url: string): boolean {
   let parsed: URL
-  try { parsed = new URL(url) } catch { return false }
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
   return NEGOTIATION_HOSTS.has(normalizeForwardHost(parsed.hostname))
 }

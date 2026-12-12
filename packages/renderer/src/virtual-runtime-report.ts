@@ -45,9 +45,7 @@ export interface VirtualRuntimeReport {
  * 判定侧投影：`undefined` = 无可判事实（来源无 facts / verdict 非 ok / 服务不可用）。
  * `stale` 的快照仍投影（臂需要冻结输入），只是 `stale: true`。
  */
-export function virtualRuntimeReport(
-  snapshot: SessionFactsSnapshot | undefined,
-): VirtualRuntimeReport | undefined {
+export function virtualRuntimeReport(snapshot: SessionFactsSnapshot | undefined): VirtualRuntimeReport | undefined {
   if (snapshot === undefined || !isFactsUsable(snapshot)) return undefined
   const sessions: Record<string, VirtualRuntimeRow> = {}
   // for..in（不建 entries 数组）：投影在每次 facts 发布与每次臂步进都被调用，行数千级时

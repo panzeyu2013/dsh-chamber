@@ -545,7 +545,9 @@ test('the App delegates the roster refresh to the one hook (no second commit pat
   // the durable notification ledger/outbox/facts/owner). Lock the sink body's shape.
   const remountStart = app.indexOf('const remountSourceShell = useCallback')
   assert.ok(remountStart !== -1, 'App owns the narrow remount sink');
-  const remountBody = app.slice(remountStart, app.indexOf('}, [forgetDegradedRetry])', remountStart))
+  const remountEnd = app.indexOf('[forgetDegradedRetry]', remountStart)
+  assert.ok(remountEnd > remountStart, 'the remount sink must have a bounded body')
+  const remountBody = app.slice(remountStart, remountEnd)
   assert.equal(remountBody.includes('retireSources'), false,
     'the remount sink must not call retireSources (durable state survives a mechanism switch)');
   assert.ok(remountBody.includes('disposeInstanceShell(sourceId)'), 'the old shell is disposed first')

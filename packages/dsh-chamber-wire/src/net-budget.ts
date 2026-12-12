@@ -62,7 +62,11 @@ export function proxyInboundBudgetMs(bytes: number, options: ProxyUploadBudgetOp
  *  inbound read. Buffered transfers pay inbound + flush; streaming overlaps
  *  them, so only the larger leg plus the header window is charged. */
 export type ProxyBudgetMode = 'buffered' | 'streaming'
-export function proxyTotalWorstCaseMs(bytes: number, options: ProxyUploadBudgetOptions = {}, mode: ProxyBudgetMode = 'buffered'): number {
+export function proxyTotalWorstCaseMs(
+  bytes: number,
+  options: ProxyUploadBudgetOptions = {},
+  mode: ProxyBudgetMode = 'buffered',
+): number {
   const inbound = proxyInboundBudgetMs(bytes, options)
   const flush = proxyUploadBudgetMs(bytes, options)
   const header = NET_BUDGET.upstreamHeaderWindowMs

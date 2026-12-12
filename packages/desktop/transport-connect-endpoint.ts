@@ -11,9 +11,14 @@ export interface PreparedConnectEndpoint {
 
 /** All local endpoint preparation precedes admission. No remote I/O or
  * authentication takes place here. Recheck ownership after port allocation. */
-export async function prepareConnectEndpoint(spec: TransportInstanceSpec, provider: TransportProvider,
-  hostKey: HostKeyGuard | undefined, allocate: () => Promise<number>, valid: () => boolean,
-  failed: (stage: EndpointPreparationStage, error: unknown) => void): Promise<PreparedConnectEndpoint | null> {
+export async function prepareConnectEndpoint(
+  spec: TransportInstanceSpec,
+  provider: TransportProvider,
+  hostKey: HostKeyGuard | undefined,
+  allocate: () => Promise<number>,
+  valid: () => boolean,
+  failed: (stage: EndpointPreparationStage, error: unknown) => void,
+): Promise<PreparedConnectEndpoint | null> {
   let stage: EndpointPreparationStage = 'socket'
   try {
     if (provider.buildStartArgs) {
@@ -25,14 +30,20 @@ export async function prepareConnectEndpoint(spec: TransportInstanceSpec, provid
       stage = 'argv'
       const args = provider.buildStartArgs(spec, localPort, hostKey?.knownHostsArgs(), socketPath)
       if (args !== null) {
-        const probeTarget = socketPath === null ? { host: '127.0.0.1', port: localPort! }
-          : { host: '127.0.0.1', port: spec.remotePort, socketPath }
+        const probeTarget =
+          socketPath === null
+            ? { host: '127.0.0.1', port: localPort! }
+            : { host: '127.0.0.1', port: spec.remotePort, socketPath }
         return { args, localPort, socketPath, probeTarget }
       }
     }
     stage = 'target'
-    return { args: null, localPort: null, socketPath: null,
-      probeTarget: provider.probeTarget?.(spec) ?? { host: spec.host, port: spec.remotePort } }
+    return {
+      args: null,
+      localPort: null,
+      socketPath: null,
+      probeTarget: provider.probeTarget?.(spec) ?? { host: spec.host, port: spec.remotePort },
+    }
   } catch (error) {
     if (valid()) failed(stage, error)
     return null

@@ -141,7 +141,7 @@ export function dispatchSource(
       { ...registry, [sourceId]: { ...entry, state: reduction.state } },
       highWaterAfter(registry, [[sourceId, entry.epoch]]),
     ),
-    effects: reduction.effects.map((effect) => ({ sourceId, effect })),
+    effects: reduction.effects.map(effect => ({ sourceId, effect })),
     accepted: true,
   }
 }
@@ -151,10 +151,7 @@ export function dispatchSource(
  * re-render. Dropping an entry must NOT drop its epoch high-water mark: a same-id re-entry
  * continues the sequence (see {@link reincarnate}).
  */
-export function retainSourceIds(
-  registry: SourceRegistry,
-  liveSourceIds: ReadonlySet<string>,
-): SourceRegistry {
+export function retainSourceIds(registry: SourceRegistry, liveSourceIds: ReadonlySet<string>): SourceRegistry {
   let changed = false
   const next: Record<string, SourceRegistryEntry> = {}
   for (const [sourceId, entry] of Object.entries(registry)) {
@@ -164,7 +161,10 @@ export function retainSourceIds(
   if (!changed) return registry
   return withHighWater(
     next,
-    highWaterAfter(registry, Object.entries(next).map(([sourceId, entry]) => [sourceId, entry.epoch] as const)),
+    highWaterAfter(
+      registry,
+      Object.entries(next).map(([sourceId, entry]) => [sourceId, entry.epoch] as const),
+    ),
   )
 }
 
@@ -266,16 +266,12 @@ export function createHarvestView(options: {
       return (snapshot as unknown as Record<PropertyKey, unknown>)[property]
     },
     has: (_target, property) =>
-      typeof property === 'string'
-        ? true
-        : (property as unknown as string) in options.read(),
+      typeof property === 'string' ? true : (property as unknown as string) in options.read(),
     ownKeys: () => Reflect.ownKeys(options.read()),
     getOwnPropertyDescriptor: (_target, property) => ({
       configurable: true,
       enumerable: true,
-      value: typeof property === 'string'
-        ? (options.read()[property] ?? options.initial())
-        : undefined,
+      value: typeof property === 'string' ? (options.read()[property] ?? options.initial()) : undefined,
     }),
     set: (_target, property, value) => {
       if (typeof property !== 'string') return false

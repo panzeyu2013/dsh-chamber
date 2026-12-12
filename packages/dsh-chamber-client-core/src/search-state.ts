@@ -80,7 +80,10 @@ function searchFailureCategory(error: unknown, aborted: boolean): string {
   if (message.startsWith('session search is unavailable: this deployment does not mount')) {
     return 'missing-search-provider'
   }
-  if (message === 'session search failed: SessionQueryError: session search is disabled: this deployment configures the session-query index with openAt "never"') {
+  if (
+    message ===
+    'session search failed: SessionQueryError: session search is disabled: this deployment configures the session-query index with openAt "never"'
+  ) {
     return 'search-index-disabled'
   }
   return 'host-internal'
@@ -148,7 +151,11 @@ export function expandSearch(sourceId: string, options?: { readonly focus?: bool
   const server = chamberBridge.getServers().find(server => server.id === sourceId && server.connected)
   if (server !== undefined) openFingerprints.set(sourceId, server.sourceFingerprint)
   setState(sourceId, {
-    expanded: true, query: '', status: 'idle', items: [], hasMore: false,
+    expanded: true,
+    query: '',
+    status: 'idle',
+    items: [],
+    hasMore: false,
     ...(options?.focus === true ? { focusRequest: 1 } : {}),
   })
 }
@@ -213,7 +220,7 @@ function startJob(sourceId: string, query: string, sourceFingerprint: string): v
         controller.signal.throwIfAborted()
         return searchFetcher(sourceId, query, controller.signal, sourceFingerprint)
       })
-      .then((result) => {
+      .then(result => {
         const current = settleJob()
         if (current === undefined) return
         setState(sourceId, { ...current, status: 'ready', items: result.items, hasMore: result.hasMore })

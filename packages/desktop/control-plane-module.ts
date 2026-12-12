@@ -20,13 +20,10 @@ const pkgDir = path.dirname(fileURLToPath(import.meta.url))
 const CONTROL_PLANE_ENTRY = path.join(pkgDir, 'dist', 'control-plane', 'index.js')
 const controlPlaneEntrySpecifier = './dist/control-plane/index.js'
 
-export function isPackagedElectronRuntime(runtime: {
-  electronVersion?: string
-  defaultApp?: boolean
-}): boolean {
-  return typeof runtime.electronVersion === 'string'
-    && runtime.electronVersion.length > 0
-    && runtime.defaultApp !== true
+export function isPackagedElectronRuntime(runtime: { electronVersion?: string; defaultApp?: boolean }): boolean {
+  return (
+    typeof runtime.electronVersion === 'string' && runtime.electronVersion.length > 0 && runtime.defaultApp !== true
+  )
 }
 
 /** Assembled-sidecar marker: the Swift Supervisor spawns `<sidecar>/sidecar.js` with
@@ -38,10 +35,11 @@ export function isPackagedSidecarRuntime(runtime: NodeJS.ProcessEnv = process.en
 }
 
 const runtimeProcess = process as NodeJS.Process & { defaultApp?: boolean }
-const isPackaged = isPackagedElectronRuntime({
-  electronVersion: process.versions.electron,
-  defaultApp: runtimeProcess.defaultApp,
-}) || isPackagedSidecarRuntime()
+const isPackaged =
+  isPackagedElectronRuntime({
+    electronVersion: process.versions.electron,
+    defaultApp: runtimeProcess.defaultApp,
+  }) || isPackagedSidecarRuntime()
 
 if (isPackaged && !existsSync(CONTROL_PLANE_ENTRY)) {
   throw new Error(
@@ -187,7 +185,6 @@ export const SPKI_PIN_PATTERN = controlPlaneModule.SPKI_PIN_PATTERN
 export const SPKI_PIN_MISMATCH_CODE = controlPlaneModule.SPKI_PIN_MISMATCH_CODE
 export const spkiPinOfPeerCertificate = controlPlaneModule.spkiPinOfPeerCertificate
 export const attachSpkiPinVerifier = controlPlaneModule.attachSpkiPinVerifier
-
 
 // Types ride the same single source; type-only exports are erased at build time, so the re-export costs nothing at runtime.
 export type {

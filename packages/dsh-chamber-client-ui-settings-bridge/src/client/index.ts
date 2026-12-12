@@ -16,14 +16,18 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // ('sidebar.settings') into this program.
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  SETTINGS_SHELL_ENTRY_ID, SETTINGS_SHELL_SHADOW_PRIORITY,
-  chamberBridge, isValidProducerSourceFingerprint,
+  SETTINGS_SHELL_ENTRY_ID,
+  SETTINGS_SHELL_SHADOW_PRIORITY,
+  chamberBridge,
+  isValidProducerSourceFingerprint,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { SettingsShell } from './SettingsShell.tsx'
 import type { SettingsShellInjected } from './SettingsShell.tsx'
 import { createSettingsNavigationSeat } from './settings-navigation.ts'
 import {
-  publishSettingsSourceRuntime, type SettingsSourceLocale, type SettingsSourceSlots,
+  publishSettingsSourceRuntime,
+  type SettingsSourceLocale,
+  type SettingsSourceSlots,
 } from './settings-source-face.ts'
 import { DshRuntimeSection } from './DshRuntimeSection.tsx'
 import { deriveRuntimeSource, runtimeSectionIntentionallyAbsent, runtimeServerProjectionKey } from './runtime-source.ts'
@@ -75,18 +79,22 @@ export function apply(ctx: ClientContext): void {
   // Complete-bridge face publication: this plugin runs once per instance boot ctx,
   // so it is the ONE place that can hand the panel that source's own settings ledger
   // and locale face. An invalid or absent instance id keeps the plugin inert.
-  const validBinding = chamberInstanceId !== undefined
-    && isValidProducerSourceFingerprint(chamberInstanceId, sourceFingerprint)
+  const validBinding =
+    chamberInstanceId !== undefined && isValidProducerSourceFingerprint(chamberInstanceId, sourceFingerprint)
   if (validBinding) {
     // The ambient cordis face declares only the WRITE half of these two services;
     // the read halves the face publishes are the real registry/locale faces.
     const slots = ctx.slots as unknown as SettingsSourceSlots
     const localeFace = ctx.locale as unknown as SettingsSourceLocale
-    ctx.effect(() => publishSettingsSourceRuntime(chamberInstanceId, {
-      slots,
-      locale: localeFace,
-      sourceFingerprint,
-    }), 'dsh-chamber: settings source face')
+    ctx.effect(
+      () =>
+        publishSettingsSourceRuntime(chamberInstanceId, {
+          slots,
+          locale: localeFace,
+          sourceFingerprint,
+        }),
+      'dsh-chamber: settings source face',
+    )
     registerRuntimeSection(ctx, chamberInstanceId, sourceFingerprint, localeFace)
   }
 
@@ -95,17 +103,25 @@ export function apply(ctx: ClientContext): void {
   // is provided before the shell registration so a request that lands later still finds
   // its consumer, and it stays alive across shell unmounts (the shell consumes on mount).
   const navigation = createSettingsNavigationSeat()
-  ctx.effect(() => ctx.reflect.provide('chamberSettingsNavigation', navigation), 'dsh-chamber: settings navigation seat')
+  ctx.effect(
+    () => ctx.reflect.provide('chamberSettingsNavigation', navigation),
+    'dsh-chamber: settings navigation seat',
+  )
 
   const injected = (): SettingsShellInjected => ({ t, connectionsT, chamberInstanceId, navigation })
 
-  ctx.slots.inject('sidebar.settings', () => ctx.slots.register({
-    name: 'sidebar.settings',
-    id: SETTINGS_SHELL_ENTRY_ID,
-    priority: SHADOW_PRIORITY,
-    label: () => t('trigger'),
-    inject: injected,
-  }, SettingsShell))
+  ctx.slots.inject('sidebar.settings', () =>
+    ctx.slots.register(
+      {
+        name: 'sidebar.settings',
+        id: SETTINGS_SHELL_ENTRY_ID,
+        priority: SHADOW_PRIORITY,
+        label: () => t('trigger'),
+        inject: injected,
+      },
+      SettingsShell,
+    ),
+  )
 }
 
 /**
@@ -133,14 +149,17 @@ function registerRuntimeSection(
     let lastKey: string | undefined
     const reconcile = (): void => {
       const row = chamberBridge.getServers().find(server => server.id === instanceId)
-      const projection = row?.sourceFingerprint !== sourceFingerprint ? undefined : {
-        id: row.id,
-        sourceFingerprint: row.sourceFingerprint,
-        kind: row.kind,
-        transport: row.transport,
-        ...(row.rawId === undefined ? {} : { rawId: row.rawId }),
-        ...(row.dshVersion === undefined ? {} : { dshVersion: row.dshVersion }),
-      }
+      const projection =
+        row?.sourceFingerprint !== sourceFingerprint
+          ? undefined
+          : {
+              id: row.id,
+              sourceFingerprint: row.sourceFingerprint,
+              kind: row.kind,
+              transport: row.transport,
+              ...(row.rawId === undefined ? {} : { rawId: row.rawId }),
+              ...(row.dshVersion === undefined ? {} : { dshVersion: row.dshVersion }),
+            }
       const key = projection === undefined ? undefined : runtimeServerProjectionKey(projection)
       if (key === lastKey) return
       lastKey = key
@@ -150,24 +169,29 @@ function registerRuntimeSection(
       const source = deriveRuntimeSource(projection)
       if (source === null) {
         if (!runtimeSectionIntentionallyAbsent(projection)) {
-          console.error(`[dsh-chamber] invalid dsh runtime projection for instance '${instanceId}': `
-            + 'the dsh-runtime settings section is not mounted')
+          console.error(
+            `[dsh-chamber] invalid dsh runtime projection for instance '${instanceId}': ` +
+              'the dsh-runtime settings section is not mounted',
+          )
         }
         return
       }
-      dispose = ctx.slots.register({
-        name: 'settings.section',
-        id: RUNTIME_SECTION_ID,
-        order: 31,
-        label: () => localeFace.bind(NS)('runtimeNav'),
-        locale: NS,
-        inject: () => ({
-          t: localeFace.bind(NS),
-          instanceSource: source,
-          chamberInstanceId: instanceId,
-          expectedFingerprint: sourceFingerprint,
-        }),
-      }, DshRuntimeSection) as () => void
+      dispose = ctx.slots.register(
+        {
+          name: 'settings.section',
+          id: RUNTIME_SECTION_ID,
+          order: 31,
+          label: () => localeFace.bind(NS)('runtimeNav'),
+          locale: NS,
+          inject: () => ({
+            t: localeFace.bind(NS),
+            instanceSource: source,
+            chamberInstanceId: instanceId,
+            expectedFingerprint: sourceFingerprint,
+          }),
+        },
+        DshRuntimeSection,
+      ) as () => void
     }
     reconcile()
     const unsubscribe = chamberBridge.subscribe(reconcile)

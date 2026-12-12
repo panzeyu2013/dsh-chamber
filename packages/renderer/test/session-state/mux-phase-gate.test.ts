@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createSourceMuxFacts, openEventsFrame, type MuxSocket } from '../../src/source-mux-facts.ts'
-import { createFactsReconcileQueue } from '../../src/source-facts-reconcile.ts'
+import { bindFactsReconciliation, createFactsReconcileQueue } from '../../src/source-facts-reconcile.ts'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const read = (rel: string): string => stripComments(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'))
@@ -118,7 +118,7 @@ test('the foreground edge has ONE owner (visibility compensation) and the facts 
   assert.doesNotMatch(LIFECYCLE, /subscribeShellVisibility|subscribeForegroundPhase/,
     'no second phase edge may live in the facts hook')
   assert.match(APP, /reconcileFactsRef/)
-  assert.match(APP, /reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef/,
+  assert.match(APP, /reconcileFactsRef,\s+refreshConnectionsRef,\s+refreshRemotesRef/,
     'App hands the reconcile ref to the compensation owner')
 })
 
@@ -136,4 +136,32 @@ test('every declared input ref is destructured (a declared-but-unwired ref is a 
     assert.match(destructured, new RegExp('\\b' + name + '\\b'),
       'the destructuring must include ' + name + ' (calling an un-destructured ref throws ReferenceError at runtime)')
   }
+})
+
+
+test('page teardown releases both transports without retiring sources or reviving the old queue', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const events = new EventTarget()
+  const calls: string[] = []
+  const make = (id: string) => ({
+    stop: () => { calls.push('stop ' + id) },
+    reconcile: () => { calls.push('read ' + id) },
+  })
+  const gateway = new Map([['a', make('a')]])
+  const mux = new Map([['b', make('b')]])
+  const retire = () => { assert.fail('unmount must not withdraw durable records') }
+  const a = new Map([['a', retire]])
+  const b = new Map([['b', retire]])
+  const identities = new Map([['b', 'fp']])
+  const binding = bindFactsReconciliation(events, gateway, mux, a, b, identities)
+  events.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+  gateway.set('c', make('c'))
+  binding.dispose()
+  assert.deepEqual([gateway.size, mux.size, a.size, b.size, identities.size], [0, 0, 0, 0, 0])
+  gateway.set('local', make('new'))
+  binding.dispose()
+  binding.reconcileOnResume()
+  events.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+  t.mock.timers.tick(1000)
+  assert.deepEqual(calls, ['stop a', 'stop c', 'stop b'])
 })

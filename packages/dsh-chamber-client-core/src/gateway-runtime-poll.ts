@@ -49,7 +49,7 @@ export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayP
     intervalMs,
     deadline,
     sleep,
-    onProbeError: (error) => {
+    onProbeError: error => {
       // A failure raised by this poll must surface; a transient proxy failure while dsh is down keeps polling.
       if (error instanceof Error && error.message.startsWith(`${action} failed`)) return { kind: 'fail', error }
       return { kind: 'retry' }
@@ -63,24 +63,27 @@ export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayP
       let result: { status: number; payload: unknown }
       try {
         result = await Promise.race([
-          runWithHttpBudget({
-            sourceId: chamberInstanceId,
-            kind: 'unary',
-            lane: httpBudgetLaneFor(chamberInstanceId, 'background'),
-            leaseMs: remaining + 5_000,
-            queueDeadlineAt: deadline,
-            signal: controller.signal,
-            label: 'gateway-runtime-poll',
-          }, async () => {
-            const response = await fetchImpl(`${owner.basePath}/chamber/runtime/status`, {
-              credentials: 'same-origin',
+          runWithHttpBudget(
+            {
+              sourceId: chamberInstanceId,
+              kind: 'unary',
+              lane: httpBudgetLaneFor(chamberInstanceId, 'background'),
+              leaseMs: remaining + 5_000,
+              queueDeadlineAt: deadline,
               signal: controller.signal,
-            })
-            // The body is part of the in-flight connection: a stalled body must be
-            // covered by the poll ceiling too (not read after the slot is released).
-            const payload: unknown = await response.json().catch(() => undefined)
-            return { status: response.status, payload }
-          }),
+              label: 'gateway-runtime-poll',
+            },
+            async () => {
+              const response = await fetchImpl(`${owner.basePath}/chamber/runtime/status`, {
+                credentials: 'same-origin',
+                signal: controller.signal,
+              })
+              // The body is part of the in-flight connection: a stalled body must be
+              // covered by the poll ceiling too (not read after the slot is released).
+              const payload: unknown = await response.json().catch(() => undefined)
+              return { status: response.status, payload }
+            },
+          ),
           // A dispatched-but-silent carrier must not outlive the poll ceiling
           // (fetch() honours the signal, but tests/fixtures may not).
           new Promise<never>((_, reject) => {
@@ -90,8 +93,11 @@ export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayP
       } catch (error) {
         // A page-local queue wait / dispatch abort past the poll deadline is not an
         // action failure: the poll loop's own deadline ends the round.
-        if (error instanceof HttpBudgetUnscheduledError || controller.signal.aborted
-          || (error instanceof Error && error.message === 'probe timeout')) {
+        if (
+          error instanceof HttpBudgetUnscheduledError ||
+          controller.signal.aborted ||
+          (error instanceof Error && error.message === 'probe timeout')
+        ) {
           return { kind: 'transient' }
         }
         throw error
@@ -100,28 +106,36 @@ export async function pollGatewayReady(chamberInstanceId: string, deps: GatewayP
         if (raceTimer !== undefined) clearTimeout(raceTimer)
       }
       if (result.status !== 200) {
-        return result.status === 401 || result.status === 403 || result.status === 404 || result.status === 409 && (result.payload as { code?: unknown } | null)?.code === 'instance_replaced'
+        return result.status === 401 ||
+          result.status === 403 ||
+          result.status === 404 ||
+          (result.status === 409 && (result.payload as { code?: unknown } | null)?.code === 'instance_replaced')
           ? { kind: 'config-error', status: result.status }
           : { kind: 'transient' }
       }
-      const payload = result.payload as { connectionState?: unknown; operationError?: unknown; restart?: unknown; start?: unknown }
+      const payload = result.payload as {
+        connectionState?: unknown
+        operationError?: unknown
+        restart?: unknown
+        start?: unknown
+      }
       return {
         kind: 'status',
         connectionState: typeof payload.connectionState === 'string' ? payload.connectionState : null,
-        operationError: typeof payload.operationError === 'string' && payload.operationError !== ''
-          ? payload.operationError
-          : '',
+        operationError:
+          typeof payload.operationError === 'string' && payload.operationError !== '' ? payload.operationError : '',
         outcome: payload[action],
       }
     },
-    classify: (round) => {
+    classify: round => {
       if (round.kind === 'transient') return { kind: 'retry' }
       if (round.kind === 'config-error') {
-        const detail = round.status === 401
-          ? 'unauthorized (401) — check the gateway token'
-          : round.status === 404
-            ? 'gateway does not expose /chamber/runtime (404)'
-            : 'forbidden (403)'
+        const detail =
+          round.status === 401
+            ? 'unauthorized (401) — check the gateway token'
+            : round.status === 404
+              ? 'gateway does not expose /chamber/runtime (404)'
+              : 'forbidden (403)'
         return { kind: 'fail', error: failure(detail) }
       }
       const { connectionState, operationError, outcome } = round

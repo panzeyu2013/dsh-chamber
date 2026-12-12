@@ -74,7 +74,13 @@ export interface ParsedArgs {
  * configuration error (exit 2).
  */
 function parseArgs(argv: string[]): ParsedArgs {
-  const args: ParsedArgs = { port: DEFAULT_PORT, bind: DEFAULT_BIND, stateDir: undefined, dshPath: undefined, help: false }
+  const args: ParsedArgs = {
+    port: DEFAULT_PORT,
+    bind: DEFAULT_BIND,
+    stateDir: undefined,
+    dshPath: undefined,
+    help: false,
+  }
   let positional = false
   for (let i = 0; i < argv.length; i++) {
     let arg = argv[i]
@@ -205,7 +211,9 @@ async function main(): Promise<number | null> {
     // start() runs the orphan reaper first, then binds the HTTP surface
     // (design 02 §3.4 — the reaper precedes any new spawn).
     await plane.start()
-    logger.log(`boot: control plane listening on http://${args.bind}:${plane.port} (reaper ran, local host spawns on demand)`)
+    logger.log(
+      `boot: control plane listening on http://${args.bind}:${plane.port} (reaper ran, local host spawns on demand)`,
+    )
     return null // keep running
   } catch (error) {
     logger.error(`failed to start: ${String(error)}`)

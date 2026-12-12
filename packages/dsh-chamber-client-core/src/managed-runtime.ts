@@ -27,8 +27,9 @@ export const MANAGED_RUNTIME_TRANSIENT_STATES = ['starting', 'restarting'] as co
  */
 export function managedRuntimeUnusable(state: string | null | undefined): boolean {
   if (managedRuntimeDown(state)) return true
-  return state !== null && state !== undefined
-    && (MANAGED_RUNTIME_TRANSIENT_STATES as readonly string[]).includes(state)
+  return (
+    state !== null && state !== undefined && (MANAGED_RUNTIME_TRANSIENT_STATES as readonly string[]).includes(state)
+  )
 }
 
 /**

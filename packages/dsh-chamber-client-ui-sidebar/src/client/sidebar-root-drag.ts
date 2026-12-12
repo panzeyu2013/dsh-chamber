@@ -3,34 +3,67 @@
 import { useLayoutEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from 'react'
 import { clearPendingClick } from '@dsh-chamber/dsh-chamber-client-core/pending-click'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { nextServerOrder, orderServersForDisplay, reconciledSessionOrder } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import {
+  nextServerOrder,
+  orderServersForDisplay,
+  reconciledSessionOrder,
+} from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { checkoutOrderKey } from '@dsh-chamber/dsh-chamber-client-core/checkout-placement'
-import { getInstanceClient, insertSessionBefore, insertWorkspaceBefore } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import {
+  getInstanceClient,
+  insertSessionBefore,
+  insertWorkspaceBefore,
+} from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { resolvePinnedOrder, savedPinOrder } from '@dsh-chamber/dsh-chamber-client-core/pin-partition'
 import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
-import { flushScheduledActivityWrites, getViewPrefs, updateViewPrefs, type ChamberSidebarViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
+import {
+  flushScheduledActivityWrites,
+  getViewPrefs,
+  updateViewPrefs,
+  type ChamberSidebarViewPrefs,
+} from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { resolveWorkspaceDrop } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
 import { orderWorkspaceRows, workspaceDropEnv } from './sidebar-context.ts'
 import {
-  createSidebarDrag, type CheckoutDrag, type DropOver, type ServerDrag, type SessionDrag,
-  type SidebarDrag, type SidebarDragPreview, type SidebarDrags, type SidebarDragSnapshot, type WorkspaceDrag,
+  createSidebarDrag,
+  type CheckoutDrag,
+  type DropOver,
+  type ServerDrag,
+  type SessionDrag,
+  type SidebarDrag,
+  type SidebarDragPreview,
+  type SidebarDrags,
+  type SidebarDragSnapshot,
+  type WorkspaceDrag,
 } from './sidebar-drag.ts'
 import { findConnectedSidebarSource } from './sidebar-row-menu.ts'
 import {
-  checkoutFamilyMainOf, checkoutPathOf, isCheckoutRow, isRealWorkspaceRow, sessionFullOrder,
+  checkoutFamilyMainOf,
+  checkoutPathOf,
+  isCheckoutRow,
+  isRealWorkspaceRow,
+  sessionFullOrder,
 } from './checkout-row.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
 
 function sourceHasDrag(servers: readonly ChamberServerAggregate[], drag: SidebarDrag): boolean {
-  const source = servers.find(server => server.id === drag.sourceId && server.sourceFingerprint === drag.sourceFingerprint)
+  const source = servers.find(
+    server => server.id === drag.sourceId && server.sourceFingerprint === drag.sourceFingerprint,
+  )
   if (source?.connected !== true) return false
   switch (drag.kind) {
     case 'session':
-      return source.workspaces.some(workspace => workspace.sessions.some(session =>
-        session.id === drag.sessionId && session.archived !== true && session.blank !== true))
-    case 'workspace': return source.workspaces.some(workspace => workspace.id === drag.workspaceId)
-    case 'checkout': return source.workspaces.some(workspace => workspace.id === drag.rowId)
-    case 'server': return true
+      return source.workspaces.some(workspace =>
+        workspace.sessions.some(
+          session => session.id === drag.sessionId && session.archived !== true && session.blank !== true,
+        ),
+      )
+    case 'workspace':
+      return source.workspaces.some(workspace => workspace.id === drag.workspaceId)
+    case 'checkout':
+      return source.workspaces.some(workspace => workspace.id === drag.rowId)
+    case 'server':
+      return true
   }
 }
 
@@ -48,14 +81,24 @@ export function movePinnedSessionInPlacement(
   const hostOrder = (server.pinnedSessionIds ?? []).filter(id => members.has(id))
   const saved = savedPinOrder(prefs.pinnedOrder, server.id, placementKey)
   const pins = new Set(hostOrder)
-  const order = prefs.orderBy?.[server.id] === 'updated' && saved === undefined
-    ? reconciledSessionOrder(prefs.updatedOrder?.[accountKey] ?? [], memberIds).filter(id => pins.has(id))
-    : resolvePinnedOrder(hostOrder, saved)
+  const order =
+    prefs.orderBy?.[server.id] === 'updated' && saved === undefined
+      ? reconciledSessionOrder(prefs.updatedOrder?.[accountKey] ?? [], memberIds).filter(id => pins.has(id))
+      : resolvePinnedOrder(hostOrder, saved)
   const next = nextServerOrder(order, drag.sessionId, over)
   return next === null ? prefs : { ...prefs, pinnedOrder: { ...prefs.pinnedOrder, [placementKey]: next } }
 }
 
-export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride, runAction }: {
+export function useSidebarDrags({
+  enabled,
+  servers,
+  viewPrefs,
+  sessionOrderOverride,
+  setSessionOrderOverride,
+  workspaceOrderOverride,
+  setWorkspaceOrderOverride,
+  runAction,
+}: {
   enabled: boolean
   servers: readonly ChamberServerAggregate[]
   viewPrefs: ChamberSidebarViewPrefs
@@ -91,7 +134,9 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
       event.preventDefault()
       return
     }
-    try { preview?.start(event) } catch (error) {
+    try {
+      preview?.start(event)
+    } catch (error) {
       event.preventDefault()
       owner.cancel(dragId)
       throw error
@@ -112,10 +157,15 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
     const allSessions = server.workspaces.flatMap(workspace => workspace.sessions)
     const targetSession = allSessions.find(candidate => candidate.id === over.id)
     const sourceSession = allSessions.find(candidate => candidate.id === activeDrag.sessionId)
-    if (sourceSession === undefined || targetSession === undefined
-      || sourceSession.archived === true || sourceSession.blank === true
-      || (sourceSession.pinned === true) !== activeDrag.pinned
-      || (targetSession.pinned === true) !== activeDrag.pinned) return
+    if (
+      sourceSession === undefined ||
+      targetSession === undefined ||
+      sourceSession.archived === true ||
+      sourceSession.blank === true ||
+      (sourceSession.pinned === true) !== activeDrag.pinned ||
+      (targetSession.pinned === true) !== activeDrag.pinned
+    )
+      return
     // blank 落点半边归一（上游：blank 目标一律 after）。
     const half: 'before' | 'after' = targetSession.blank === true ? 'after' : over.half
     const overTarget = { id: over.id, half }
@@ -129,13 +179,22 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
       }
       return undefined
     }
-    if (!activeDrag.flat && (rowOfSession(over.id) !== activeDrag.placementId
-      || rowOfSession(activeDrag.sessionId) !== activeDrag.placementId)) return
+    if (
+      !activeDrag.flat &&
+      (rowOfSession(over.id) !== activeDrag.placementId ||
+        rowOfSession(activeDrag.sessionId) !== activeDrag.placementId)
+    )
+      return
     const flatMemberIds = (checkoutOrder: ChamberSidebarViewPrefs['checkoutOrder']): string[] => {
       // Same composition as ServerSection: displayed family order, then the ungrouped bucket.
       const realWorkspaces = server.workspaces.filter(workspace => workspace.ungrouped !== true)
       const ungroupedWorkspace = server.workspaces.find(workspace => workspace.ungrouped === true)
-      const flatWorkspaces = orderWorkspaceRows(server.id, realWorkspaces, workspaceOrderOverride[server.id], checkoutOrder)
+      const flatWorkspaces = orderWorkspaceRows(
+        server.id,
+        realWorkspaces,
+        workspaceOrderOverride[server.id],
+        checkoutOrder,
+      )
       if (ungroupedWorkspace !== undefined) flatWorkspaces.push(ungroupedWorkspace)
       return flatWorkspaces.flatMap(workspace => workspace.sessions.map(session => session.id))
     }
@@ -143,8 +202,11 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
       if (server.pinSetKnown !== true) return
       if (viewPrefs.orderBy?.[server.id] === 'updated') flushScheduledActivityWrites()
       updateViewPrefs(prev => {
-        const memberIds = activeDrag.flat ? flatMemberIds(prev.checkoutOrder)
-          : server.workspaces.find(workspace => workspace.id === activeDrag.placementId)?.sessions.map(row => row.id) ?? []
+        const memberIds = activeDrag.flat
+          ? flatMemberIds(prev.checkoutOrder)
+          : (server.workspaces
+              .find(workspace => workspace.id === activeDrag.placementId)
+              ?.sessions.map(row => row.id) ?? [])
         return movePinnedSessionInPlacement(prev, server, activeDrag, overTarget, memberIds)
       })
       return
@@ -156,9 +218,10 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
       const memberIds = flatMemberIds(viewPrefs.checkoutOrder)
       const accountKey = flatAccountKey(server.id)
       if (orderBy === 'updated') flushScheduledActivityWrites()
-      const renderedOrder = orderBy === 'updated'
-        ? reconciledSessionOrder(getViewPrefs().updatedOrder?.[accountKey] ?? [], memberIds)
-        : reconciledSessionOrder(viewPrefs.flatOrder?.[server.id] ?? [], memberIds)
+      const renderedOrder =
+        orderBy === 'updated'
+          ? reconciledSessionOrder(getViewPrefs().updatedOrder?.[accountKey] ?? [], memberIds)
+          : reconciledSessionOrder(viewPrefs.flatOrder?.[server.id] ?? [], memberIds)
       const nextOrder = nextServerOrder(renderedOrder, activeDrag.sessionId, overTarget)
       if (nextOrder === null) return
       if (orderBy === 'updated') {
@@ -170,8 +233,9 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
     }
     // Resolve by id AND the drag's ungrouped flag: a real workspace whose wire id
     // ever equaled UNGROUPED_WORKSPACE_ID must not hijack a bucket drag's anchor.
-    const workspace = server.workspaces.find(candidate =>
-      candidate.id === activeDrag.accountKey && (candidate.ungrouped === true) === activeDrag.ungrouped)
+    const workspace = server.workspaces.find(
+      candidate => candidate.id === activeDrag.accountKey && (candidate.ungrouped === true) === activeDrag.ungrouped,
+    )
     if (workspace === undefined) return
     const orderBy = viewPrefs.orderBy?.[server.id] ?? 'manual'
     // 锚点空间 = **源的完整成员序**（derive 的 allSessionIds，放置前）：checkout 行只
@@ -184,11 +248,12 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
     // clobber it. 先终刷防抖窗内 pending 的派生 order 再取锚点——否则窗末 flush
     // 会用 tick 前派生的旧 order 覆盖本次提交（静默回退且不自愈）。
     if (orderBy === 'updated') flushScheduledActivityWrites()
-    const renderedOrder = orderBy === 'updated'
-      ? reconciledSessionOrder(getViewPrefs().updatedOrder?.[accountKey] ?? [], orderBasis)
-      : workspace.ungrouped === true
-        ? reconciledSessionOrder(viewPrefs.ungroupedOrder[server.id] ?? [], orderBasis)
-        : sessionOrderOverride[accountKey] ?? orderBasis
+    const renderedOrder =
+      orderBy === 'updated'
+        ? reconciledSessionOrder(getViewPrefs().updatedOrder?.[accountKey] ?? [], orderBasis)
+        : workspace.ungrouped === true
+          ? reconciledSessionOrder(viewPrefs.ungroupedOrder[server.id] ?? [], orderBasis)
+          : (sessionOrderOverride[accountKey] ?? orderBasis)
     // Same pure drop resolver as the server-group drag: null = no-op (vanished rows / already in place).
     const nextOrder = nextServerOrder(renderedOrder, activeDrag.sessionId, overTarget)
     if (nextOrder === null) return
@@ -204,9 +269,7 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
     }
     setSessionOrderOverride(prev => ({ ...prev, [accountKey]: nextOrder }))
     const sessionIndex = nextOrder.indexOf(activeDrag.sessionId)
-    const anchor = sessionIndex === -1 || sessionIndex + 1 >= nextOrder.length
-      ? undefined
-      : nextOrder[sessionIndex + 1]
+    const anchor = sessionIndex === -1 || sessionIndex + 1 >= nextOrder.length ? undefined : nextOrder[sessionIndex + 1]
     runAction(`${server.id}/session-drag/${activeDrag.sessionId}`, async () => {
       try {
         await insertSessionBefore(getInstanceClient(server.id), workspace.id, activeDrag.sessionId, anchor)
@@ -237,9 +300,7 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
     // neither draggable nor a target on the WIRE: a checkout row has no host
     // workspace id (insertWorkspaceBefore would 404), and it reorders through its
     // own family sub-order (commitCheckoutDrag → view-prefs).
-    const realWorkspaceIds = server.workspaces
-      .filter(isRealWorkspaceRow)
-      .map(workspace => workspace.id)
+    const realWorkspaceIds = server.workspaces.filter(isRealWorkspaceRow).map(workspace => workspace.id)
     const env = workspaceDropEnv(server.id, realWorkspaceIds, workspaceOrderOverride[server.id], viewPrefs.folded)
     const verdict = resolveWorkspaceDrop(env, activeDrag.workspaceId, over)
     if (verdict.kind !== 'move') return
@@ -248,9 +309,8 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
     // append); anchoring every member on it in block order yields `verdict.order`.
     const movedLast = verdict.moved[verdict.moved.length - 1]!
     const lastIndex = verdict.order.indexOf(movedLast)
-    const wireAnchor = lastIndex === -1 || lastIndex + 1 >= verdict.order.length
-      ? undefined
-      : verdict.order[lastIndex + 1]
+    const wireAnchor =
+      lastIndex === -1 || lastIndex + 1 >= verdict.order.length ? undefined : verdict.order[lastIndex + 1]
     // Order commits serialize PER SOURCE: a family-block move is one wire insert
     // per member, and overlapping commits must not interleave their anchors on
     // the host — that would split the family silently. Each insert anchors by id,
@@ -322,10 +382,7 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
   // change (navigation is id-keyed). `null` from `nextServerOrder` = no-op, so
   // the write is skipped. The anchor math runs INSIDE the updateViewPrefs mutator
   // against the FRESHEST stored order — another ctx's commit must not be clobbered.
-  const commitServerDrag = (
-    activeDrag: ServerDrag,
-    over: NonNullable<ServerDrag['over']>,
-  ): void => {
+  const commitServerDrag = (activeDrag: ServerDrag, over: NonNullable<ServerDrag['over']>): void => {
     updateViewPrefs(prev => {
       const renderedOrder = orderServersForDisplay(servers, prev.serverOrder).map(server => server.id)
       const nextOrder = nextServerOrder(renderedOrder, activeDrag.sourceId, over)
@@ -339,10 +396,18 @@ export function useSidebarDrags({ enabled, servers, viewPrefs, sessionOrderOverr
       const source = findConnectedSidebarSource(snapshot.sourceId, snapshot.sourceFingerprint)
       if (source === undefined) return
       switch (snapshot.kind) {
-        case 'session': commitSessionDrag(source, snapshot, over); break
-        case 'workspace': commitWorkspaceDrag(source, snapshot, over); break
-        case 'checkout': commitCheckoutDrag(source, snapshot, over); break
-        case 'server': commitServerDrag(snapshot, over); break
+        case 'session':
+          commitSessionDrag(source, snapshot, over)
+          break
+        case 'workspace':
+          commitWorkspaceDrag(source, snapshot, over)
+          break
+        case 'checkout':
+          commitCheckoutDrag(source, snapshot, over)
+          break
+        case 'server':
+          commitServerDrag(snapshot, over)
+          break
       }
     }
   })

@@ -43,19 +43,24 @@ export interface RemoteRuntimeStatusView {
 
 /** Durable recovery phases whose copy names the resume route (the same precedence lives in the shared core's gates). */
 const BLOCKED_PHASES: ReadonlySet<RemoteRuntimePhase> = new Set([
-  'snapshot-failed', 'swap-attempted', 'restore-blocked',
+  'snapshot-failed',
+  'swap-attempted',
+  'restore-blocked',
 ])
 
 export function remoteRuntimeStatusView(status: RemoteRuntimeStatus): RemoteRuntimeStatusView {
   const knownPhase = (REMOTE_PHASES as readonly RemoteRuntimePhase[]).includes(status.phase)
-  const knownSource = status.source === null || (REMOTE_SOURCES as readonly RemoteRuntimeSource[]).includes(status.source)
-  const knownRestart = status.restart === null || (REMOTE_RESTART as readonly RemoteRestartOutcome[]).includes(status.restart)
+  const knownSource =
+    status.source === null || (REMOTE_SOURCES as readonly RemoteRuntimeSource[]).includes(status.source)
+  const knownRestart =
+    status.restart === null || (REMOTE_RESTART as readonly RemoteRestartOutcome[]).includes(status.restart)
   if (!knownPhase || !knownSource || !knownRestart) {
     return {
       kind: 'blocked',
       titleKey: 'dshRuntimeRemoteStatusBlocked',
       params: undefined,
-      detail: 'Gateway returned an unsupported runtime status; refresh or update this client before changing runtime state.',
+      detail:
+        'Gateway returned an unsupported runtime status; refresh or update this client before changing runtime state.',
     }
   }
   // Busy outranks everything: an in-flight apply/restart is the live state even
@@ -65,24 +70,33 @@ export function remoteRuntimeStatusView(status: RemoteRuntimeStatus): RemoteRunt
       ? { kind: 'busy', titleKey: 'dshRuntimeRemoteStatusRestarting', params: undefined, detail: null }
       : status.phase === 'installing'
         ? { kind: 'busy', titleKey: 'dshRuntimeProgressInstalling', params: undefined, detail: null }
-        // The gateway applying window uses the same immediate-restart copy as
-        // the local apply-now window (and the /chamber/ browser page), not the
-        // next-launch applying wording.
-        : { kind: 'busy', titleKey: 'dshRuntimeStatusApplyingNow', params: { version: status.pending ?? '—' }, detail: null }
+        : // The gateway applying window uses the same immediate-restart copy as
+          // the local apply-now window (and the /chamber/ browser page), not the
+          // next-launch applying wording.
+          {
+            kind: 'busy',
+            titleKey: 'dshRuntimeStatusApplyingNow',
+            params: { version: status.pending ?? '—' },
+            detail: null,
+          }
   }
   // Blocked startup OUTRANKS operationError: a durable recovery failure leaves both
   // startupBlockedReason and operationError set, and the phase names the resume route,
   // so the blocked copy wins and the raw reason (swap-attempted / restore-half /
   // restore-incomplete / snapshot-failed / journal-corrupt / journal-mismatch) is
   // appended verbatim as the detail.
-  if (BLOCKED_PHASES.has(status.phase) || (status.startupBlockedReason !== null && status.startupBlockedReason !== '')) {
-    const titleKey = status.phase === 'swap-attempted'
-      ? 'dshRuntimeRemoteStatusSwapAttempted'
-      : status.phase === 'snapshot-failed'
-        ? 'dshRuntimeRemoteStatusSnapshotFailed'
-        : status.phase === 'restore-blocked'
-          ? 'dshRuntimeRemoteStatusRestoreBlocked'
-          : 'dshRuntimeRemoteStatusBlocked'
+  if (
+    BLOCKED_PHASES.has(status.phase) ||
+    (status.startupBlockedReason !== null && status.startupBlockedReason !== '')
+  ) {
+    const titleKey =
+      status.phase === 'swap-attempted'
+        ? 'dshRuntimeRemoteStatusSwapAttempted'
+        : status.phase === 'snapshot-failed'
+          ? 'dshRuntimeRemoteStatusSnapshotFailed'
+          : status.phase === 'restore-blocked'
+            ? 'dshRuntimeRemoteStatusRestoreBlocked'
+            : 'dshRuntimeRemoteStatusBlocked'
     return { kind: 'blocked', titleKey, params: undefined, detail: status.startupBlockedReason }
   }
   // Terminal restart failure or a failed async job surfaces with the server's
@@ -97,7 +111,12 @@ export function remoteRuntimeStatusView(status: RemoteRuntimeStatus): RemoteRunt
     }
   }
   if (status.phase === 'pending') {
-    return { kind: 'idle', titleKey: 'dshRuntimeStatusPending', params: { version: status.pending ?? '—' }, detail: null }
+    return {
+      kind: 'idle',
+      titleKey: 'dshRuntimeStatusPending',
+      params: { version: status.pending ?? '—' },
+      detail: null,
+    }
   }
   return { kind: 'idle', titleKey: 'dshRuntimeRemoteStatusIdle', params: undefined, detail: null }
 }
@@ -108,26 +127,34 @@ export function projectRemoteRuntimeBadge(status: RemoteRuntimeStatus | null): R
   if (status === null) return null
   if (status.restart === 'running') return { label: 'restarting', tone: 'busy' }
   switch (status.phase) {
-    case 'installing': return { label: 'installing', tone: 'busy' }
-    case 'applying': return { label: 'applying', tone: 'busy' }
-    case 'pending': return { label: 'pending', tone: 'warn' }
-    case 'swap-attempted': return { label: 'swap-attempted', tone: 'danger' }
-    case 'snapshot-failed': return { label: 'snapshot-failed', tone: 'danger' }
-    case 'restore-blocked': return { label: 'restore-blocked', tone: 'danger' }
-    case 'idle': break
+    case 'installing':
+      return { label: 'installing', tone: 'busy' }
+    case 'applying':
+      return { label: 'applying', tone: 'busy' }
+    case 'pending':
+      return { label: 'pending', tone: 'warn' }
+    case 'swap-attempted':
+      return { label: 'swap-attempted', tone: 'danger' }
+    case 'snapshot-failed':
+      return { label: 'snapshot-failed', tone: 'danger' }
+    case 'restore-blocked':
+      return { label: 'restore-blocked', tone: 'danger' }
+    case 'idle':
+      break
   }
   // Corrupt metadata (recover-metadata parity) names its own danger
   // badge and outranks the generic startup-blocked label.
-  if (status.metadataHealth === 'selection-corrupt'
-    || status.metadataHealth === 'recovery-in-progress'
-    || status.metadataHealth === 'recovery-marker-corrupt') {
+  if (
+    status.metadataHealth === 'selection-corrupt' ||
+    status.metadataHealth === 'recovery-in-progress' ||
+    status.metadataHealth === 'recovery-marker-corrupt'
+  ) {
     return { label: 'metadata', tone: 'danger' }
   }
   if (status.startupBlockedReason !== null && status.startupBlockedReason !== '') {
     return { label: status.phase === 'idle' ? 'blocked' : 'restore-blocked', tone: 'danger' }
   }
-  if (status.restart === 'failed'
-    || (status.operationError !== null && status.operationError !== '')) {
+  if (status.restart === 'failed' || (status.operationError !== null && status.operationError !== '')) {
     return { label: 'failed', tone: 'danger' }
   }
   return { label: 'ok', tone: 'ok' }

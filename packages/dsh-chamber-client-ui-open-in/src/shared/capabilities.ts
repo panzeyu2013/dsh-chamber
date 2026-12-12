@@ -19,9 +19,14 @@ export function sameOpenInApps(left: readonly OpenInApp[] | null, right: readonl
   if (left === null || right === null || left.length !== right.length) return false
   return left.every((entry, index) => {
     const other = right[index]
-    return other !== undefined && entry.id === other.id && entry.displayKind === other.displayKind
-      && entry.available === other.available && entry.remoteCapable === other.remoteCapable
-      && entry.remoteOnly === other.remoteOnly
+    return (
+      other !== undefined &&
+      entry.id === other.id &&
+      entry.displayKind === other.displayKind &&
+      entry.available === other.available &&
+      entry.remoteCapable === other.remoteCapable &&
+      entry.remoteOnly === other.remoteOnly
+    )
   })
 }
 
@@ -122,9 +127,7 @@ export function parseOpenInResult(value: unknown): OpenInResult | null {
  *  privileged local instance after the renderer strips the view prefix. */
 export function parseOpenInSource(value: unknown, transport: unknown): OpenInSource | null {
   if (value === 'local') {
-    return transport === 'local'
-      ? { sourceId: 'local', instanceId: 'local', local: true, transport: 'local' }
-      : null
+    return transport === 'local' ? { sourceId: 'local', instanceId: 'local', local: true, transport: 'local' } : null
   }
   if (typeof value !== 'string' || (transport !== 'ssh' && transport !== 'http')) return null
   const prefix = ['dsh-', 'gateway-', 'ssh-'].find(candidate => value.startsWith(candidate))

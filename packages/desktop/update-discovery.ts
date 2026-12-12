@@ -53,12 +53,7 @@ type VersionParts = readonly [bigint, bigint, bigint, bigint]
 function tagVersionParts(tag: string, pattern: RegExp): VersionParts | null {
   const match = pattern.exec(tag)
   if (match === null) return null
-  return [
-    BigInt(match[1]),
-    BigInt(match[2]),
-    BigInt(match[3]),
-    match[4] === undefined ? 0n : BigInt(match[4]),
-  ]
+  return [BigInt(match[1]), BigInt(match[2]), BigInt(match[3]), match[4] === undefined ? 0n : BigInt(match[4])]
 }
 
 function compareVersionParts(left: VersionParts, right: VersionParts): number {

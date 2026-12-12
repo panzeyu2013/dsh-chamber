@@ -44,10 +44,12 @@ export function wirePageModuleRealms(
       }
     },
   })
-  host.installRealmRegistry = (registry) => {
+  host.installRealmRegistry = registry => {
     const registration = { registry }
     registrations.add(registration)
-    return () => { registrations.delete(registration) }
+    return () => {
+      registrations.delete(registration)
+    }
   }
   wiredModules.add(modules)
 }

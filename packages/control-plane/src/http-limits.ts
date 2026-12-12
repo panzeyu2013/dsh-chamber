@@ -84,7 +84,11 @@ export function createLimitedServer(
   })
   server.on('request', (req, res) => {
     if (softCapRefusedSockets.has(req.socket)) {
-      try { res.destroy() } catch { /* already gone */ }
+      try {
+        res.destroy()
+      } catch {
+        /* already gone */
+      }
       return
     }
     handler(req, res)
@@ -94,7 +98,11 @@ export function createLimitedServer(
   // 100 and then the ordinary request path.
   server.on('checkContinue', (req, res) => {
     if (softCapRefusedSockets.has(req.socket)) {
-      try { req.socket.destroy() } catch { /* already gone */ }
+      try {
+        req.socket.destroy()
+      } catch {
+        /* already gone */
+      }
       return
     }
     const raw = req.headers['content-length']
@@ -103,7 +111,9 @@ export function createLimitedServer(
       try {
         res.writeHead(413, { 'content-type': 'application/json', connection: 'close' })
         res.end(JSON.stringify({ error: 'body_too_large', code: 'body_too_large' }))
-      } catch { /* socket already gone */ }
+      } catch {
+        /* socket already gone */
+      }
       return
     }
     res.writeContinue()
@@ -242,13 +252,14 @@ const CONNECTION_SOFT_CAP_BODY = JSON.stringify({
   code: 'resource_exhausted',
   details: { kind: 'connection', scope: 'global' },
 })
-const CONNECTION_SOFT_CAP_RESPONSE = 'HTTP/1.1 503 Service Unavailable\r\n'
-  + 'Connection: close\r\n'
-  + 'Content-Type: application/json\r\n'
-  + `Content-Length: ${Buffer.byteLength(CONNECTION_SOFT_CAP_BODY)}\r\n`
-  + 'Cache-Control: no-store\r\n'
-  + '\r\n'
-  + CONNECTION_SOFT_CAP_BODY
+const CONNECTION_SOFT_CAP_RESPONSE =
+  'HTTP/1.1 503 Service Unavailable\r\n' +
+  'Connection: close\r\n' +
+  'Content-Type: application/json\r\n' +
+  `Content-Length: ${Buffer.byteLength(CONNECTION_SOFT_CAP_BODY)}\r\n` +
+  'Cache-Control: no-store\r\n' +
+  '\r\n' +
+  CONNECTION_SOFT_CAP_BODY
 
 export function installConnectionSoftCap(
   server: Server,
@@ -257,7 +268,9 @@ export function installConnectionSoftCap(
   let active = 0
   const onConnection = (socket: Socket): void => {
     active += 1
-    socket.once('close', () => { active = Math.max(0, active - 1) })
+    socket.once('close', () => {
+      active = Math.max(0, active - 1)
+    })
     if (active <= softCap) return
     // Mark BEFORE writing: a request already in flight on this socket must be
     // dropped by createLimitedServer's request guard, never dispatched.

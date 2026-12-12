@@ -1,6 +1,13 @@
-import { sessionRowState, type ChamberServerAggregate, type InstanceRuntimeReport } from '@dsh-chamber/dsh-chamber-client-core'
 import {
-  projectArchivedSessionIds, projectBadgeCount, projectRunningSessionIds, type BadgeSuppressionFacts,
+  sessionRowState,
+  type ChamberServerAggregate,
+  type InstanceRuntimeReport,
+} from '@dsh-chamber/dsh-chamber-client-core'
+import {
+  projectArchivedSessionIds,
+  projectBadgeCount,
+  projectRunningSessionIds,
+  type BadgeSuppressionFacts,
 } from './badge-count.ts'
 
 export interface BadgeCountProjectionInputs {
@@ -57,8 +64,13 @@ export function createBadgeCountProjection() {
       const server = byId.get(id)
       const arms = correctionArms[id]
       const inputs = [
-        server?.sourceFingerprint, server?.runtime?.sessions, server?.runtime?.stale, server?.workspaces,
-        server?.archivedSessions, archiveEcho[id], arms,
+        server?.sourceFingerprint,
+        server?.runtime?.sessions,
+        server?.runtime?.stale,
+        server?.workspaces,
+        server?.archivedSessions,
+        archiveEcho[id],
+        arms,
       ]
       const cached = previous.get(id)
       if (cached !== undefined && inputs.every((value, index) => value === cached.inputs[index])) {

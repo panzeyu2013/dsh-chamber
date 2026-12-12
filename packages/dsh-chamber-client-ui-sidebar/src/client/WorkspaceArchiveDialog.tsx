@@ -13,7 +13,12 @@ const notices = {
   unknown: 'workspaceSessionsArchiveUnknown',
 } as const
 
-export function WorkspaceArchiveDialog({ request, t, onClose, showNotice }: {
+export function WorkspaceArchiveDialog({
+  request,
+  t,
+  onClose,
+  showNotice,
+}: {
   showNotice: (sourceId: string, kind: SourceNoticeKind) => void
   request: WorkspaceArchiveRequest
   t: SidebarRootComponentProps['t']
@@ -26,7 +31,9 @@ export function WorkspaceArchiveDialog({ request, t, onClose, showNotice }: {
   useEffect(() => {
     const opener = document.activeElement
     body.current?.focus()
-    return () => { if (opener instanceof HTMLElement && opener.isConnected) opener.focus() }
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
+    }
   }, [])
   const confirm = async (): Promise<void> => {
     if (submitted.current) return
@@ -41,7 +48,9 @@ export function WorkspaceArchiveDialog({ request, t, onClose, showNotice }: {
     onClose()
     showNotice(request.sourceId, notices[outcome])
   }
-  const close = () => { if (!pending) onClose() }
+  const close = () => {
+    if (!pending) onClose()
+  }
   return (
     <Modal
       open
@@ -49,12 +58,16 @@ export function WorkspaceArchiveDialog({ request, t, onClose, showNotice }: {
       closeLabel={t('action.cancel')}
       title={t('menu.archiveAllSessions')}
       description={t('archive.workspace.desc', { name: request.title, source: request.sourceLabel, n: request.count })}
-      footer={(
+      footer={
         <>
-          <Button variant="outline" disabled={pending} onClick={close}>{t('action.cancel')}</Button>
-          <Button variant="outline" disabled={status !== undefined} onClick={confirm}>{t('menu.archiveAllSessions')}</Button>
+          <Button variant="outline" disabled={pending} onClick={close}>
+            {t('action.cancel')}
+          </Button>
+          <Button variant="outline" disabled={status !== undefined} onClick={confirm}>
+            {t('menu.archiveAllSessions')}
+          </Button>
         </>
-      )}
+      }
     >
       <div ref={body} tabIndex={-1}>
         {status !== undefined && (

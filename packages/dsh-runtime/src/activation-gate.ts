@@ -37,7 +37,7 @@ export const REQUIRED_ACTIVATION_PROBES = [
   'archiveCleanup/probe',
   'openInApp/probe',
   'data.settings',
-] as const;
+] as const
 
 /** The chamber host domains (clientGraph/graph + gitWorktree/previewCreate +
  *  archiveCleanup/probe + openInApp/probe). A fresh gateway hosts a plain dsh whose
@@ -51,17 +51,20 @@ export const HOST_DOMAIN_PROBE_NAMES = [
   'gitWorktree/previewCreate',
   'archiveCleanup/probe',
   'openInApp/probe',
-] as const;
+] as const
 
 // Typed subtraction keeps the literal-typed tuple elements, so a typo'd domain name
 // fails to subtract and is caught by the reduced-set exact-match checks.
-type RequiredProbeName = typeof REQUIRED_ACTIVATION_PROBES[number]
-type HostDomainProbeName = typeof HOST_DOMAIN_PROBE_NAMES[number]
+type RequiredProbeName = (typeof REQUIRED_ACTIVATION_PROBES)[number]
+type HostDomainProbeName = (typeof HOST_DOMAIN_PROBE_NAMES)[number]
 const HOST_DOMAIN_PROBE_NAME_SET = new Set<string>(HOST_DOMAIN_PROBE_NAMES)
 
 /** The reduced probe-key set for a shape that does not carry chamber host domains. */
 export const PROBE_NAMES_WITHOUT_HOST_DOMAINS: readonly Exclude<RequiredProbeName, HostDomainProbeName>[] =
-  REQUIRED_ACTIVATION_PROBES.filter(name => !HOST_DOMAIN_PROBE_NAME_SET.has(name)) as readonly Exclude<RequiredProbeName, HostDomainProbeName>[];
+  REQUIRED_ACTIVATION_PROBES.filter(name => !HOST_DOMAIN_PROBE_NAME_SET.has(name)) as readonly Exclude<
+    RequiredProbeName,
+    HostDomainProbeName
+  >[]
 
 /**
  * Expected activation key set for a shape carrying EXACTLY the given chamber host domains:
@@ -80,40 +83,38 @@ export function activationProbeNamesForDomains(domains: readonly string[]): read
     throw new Error(`unknown chamber host probe domain(s): ${[...new Set(unknown)].join(', ')}`)
   }
   const wanted = new Set<string>(domains)
-  return REQUIRED_ACTIVATION_PROBES.filter(
-    name => !HOST_DOMAIN_PROBE_NAME_SET.has(name) || wanted.has(name),
-  )
+  return REQUIRED_ACTIVATION_PROBES.filter(name => !HOST_DOMAIN_PROBE_NAME_SET.has(name) || wanted.has(name))
 }
 
 /** 单条探针结果（host 侧执行汇总；name 用于日志/定位，role 是门控契约键）。 */
 export interface ProbeResult {
   /** 探针名/诊断方法（如 'commands/execute' / 身份链实际臂方法 / 'data.settings' …）。 */
-  name: string;
+  name: string
   /**
    * 稳定契约 role（只有身份探针设置 `hostIdentity`）：门控按 role 精确集合比较；
    * 裸 name 撞上 role 时不会冒充，身份臂实际命中的方法名可随宿主代次变化。
    */
-  role?: string;
+  role?: string
   /** 探针是否通过；false 时建议附 error 说明失败原因（脱敏，design 18 §6）。 */
-  ok: boolean;
+  ok: boolean
   /** 失败原因（可选；仅在 ok === false 时语义有意义）。 */
-  error?: string;
+  error?: string
 }
 
 /** 门控契约键：role 优先，否则 name；裸 name 撞上身份 ROLE 时映射为 unroled:*，绝不冒充 role。 */
 export function activationProbeKey(probe: Pick<ProbeResult, 'name' | 'role'>): string {
-  if (probe.role !== undefined) return probe.role;
+  if (probe.role !== undefined) return probe.role
   // A name that collides with the identity ROLE is never a role claim: only the
   // probe producer may set `role`, and the identity row must not be satisfied by
   // a bare diagnostic name.
-  return probe.name === HOST_IDENTITY_PROBE_ROLE ? `unroled:${probe.name}` : probe.name;
+  return probe.name === HOST_IDENTITY_PROBE_ROLE ? `unroled:${probe.name}` : probe.name
 }
 
 /** 激活裁决：pass = 探针全过；observe = 窗口内首次失败（延迟裁决）；fail = 回退。 */
-export type ActivationVerdict = 'pass' | 'fail' | 'observe';
+export type ActivationVerdict = 'pass' | 'fail' | 'observe'
 
 /** 默认探测窗口（≤60s），毫秒。 */
-export const DEFAULT_PROBE_WINDOW_MS = 60_000;
+export const DEFAULT_PROBE_WINDOW_MS = 60_000
 
 /**
  * 探针裁决：全部 ok（含空列表，空真）→ 'pass'；任一 fail 且已 observe 过一次
@@ -131,34 +132,36 @@ export function decideVerdict(
     expectedNames?: readonly string[]
   },
 ): ActivationVerdict {
-  const expected = opts.expectedNames ?? REQUIRED_ACTIVATION_PROBES;
-  const windowMs = opts.windowMs ?? DEFAULT_PROBE_WINDOW_MS;
-  const counts = new Map<string, number>();
+  const expected = opts.expectedNames ?? REQUIRED_ACTIVATION_PROBES
+  const windowMs = opts.windowMs ?? DEFAULT_PROBE_WINDOW_MS
+  const counts = new Map<string, number>()
   for (const probe of probes) {
-    const key = activationProbeKey(probe);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const key = activationProbeKey(probe)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
   }
-  const exactSet = probes.length === expected.length
-    && expected.every((name) => counts.get(name) === 1)
-    && probes.every((probe) => expected.includes(activationProbeKey(probe)));
-  const withinWindow = Number.isFinite(opts.elapsedMs)
-    && opts.elapsedMs >= 0
-    && Number.isFinite(windowMs)
-    && windowMs > 0
-    && opts.elapsedMs <= windowMs;
-  if (exactSet && withinWindow && probes.every((p) => p.ok)) return 'pass';
-  if (opts.observedOnce === true) return 'fail';
-  return 'observe';
+  const exactSet =
+    probes.length === expected.length &&
+    expected.every(name => counts.get(name) === 1) &&
+    probes.every(probe => expected.includes(activationProbeKey(probe)))
+  const withinWindow =
+    Number.isFinite(opts.elapsedMs) &&
+    opts.elapsedMs >= 0 &&
+    Number.isFinite(windowMs) &&
+    windowMs > 0 &&
+    opts.elapsedMs <= windowMs
+  if (exactSet && withinWindow && probes.every(p => p.ok)) return 'pass'
+  if (opts.observedOnce === true) return 'fail'
+  return 'observe'
 }
 
 /** `rollbackTarget` 的输入：切换前后版本事实（全部由调用方从存储/探针注入）。 */
 export interface RollbackTargetOptions {
   /** 切换前活跃版本（指针切换前的版本；null = 无切换前版本，如首次安装）。 */
-  previousVersion: string | null;
+  previousVersion: string | null
   /** 切换前版本是否曾探针通过或为 known-good（§3.4 回退目标口径）。 */
-  previousWasKnownGood: boolean;
+  previousWasKnownGood: boolean
   /** 最近 known-good 版本（known-good 维护推进后的当前值；null = 尚无）。 */
-  knownGoodVersion: string | null;
+  knownGoodVersion: string | null
 }
 
 /**
@@ -170,11 +173,11 @@ export interface RollbackTargetOptions {
  * previousVersion（当它可信任）或 knownGoodVersion 或 null——绝不在两棵坏树间交替。
  */
 export function rollbackTarget(opts: RollbackTargetOptions): string | null {
-  const { previousVersion, previousWasKnownGood, knownGoodVersion } = opts;
+  const { previousVersion, previousWasKnownGood, knownGoodVersion } = opts
   if (previousVersion !== null && (previousWasKnownGood || previousVersion === knownGoodVersion)) {
-    return previousVersion;
+    return previousVersion
   }
-  return knownGoodVersion;
+  return knownGoodVersion
 }
 
 /**
@@ -183,5 +186,5 @@ export function rollbackTarget(opts: RollbackTargetOptions): string | null {
  * 合取；「触发一次」的幂等（回退后不再重复）由调用方状态机保证。
  */
 export function shouldAutoRollback(restartExhausted: boolean, activeIsOverride: boolean): boolean {
-  return restartExhausted && activeIsOverride;
+  return restartExhausted && activeIsOverride
 }

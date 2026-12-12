@@ -68,8 +68,10 @@ public enum FrameCodec {
     ///
     /// 方向固定：Swift 是 B 桥客户端，只发 request；response/event 是 sidecar →
     /// Swift 的入站帧族，只经 `classify` 解码。
-    public static func encodeRequest(id: Int, method: String,
-                                     payload: AnyCodable?) throws -> Data {
+    public static func encodeRequest(
+        id: Int, method: String,
+        payload: AnyCodable?
+    ) throws -> Data {
         let envelope = RequestEnvelope(id: id, method: method, payload: payload ?? .null)
         var data = try JSONEncoder().encode(envelope)
         guard data.count <= maxFrameBytes else {
@@ -115,7 +117,8 @@ public enum FrameCodec {
 
         // 1. 任何已知键的类型不符都毒化整行（与 JSONDecoder 抛错等价）。
         if id.isWrongType || method.isWrongType || ok.isWrongType
-            || error.isWrongType || payload.isWrongType || result.isWrongType {
+            || error.isWrongType || payload.isWrongType || result.isWrongType
+        {
             return nil
         }
         if let id = id.value {
@@ -147,8 +150,10 @@ public enum FrameCodec {
         }
     }
 
-    private static func field<Value>(_ object: [String: Any], _ key: String,
-                                     _ convert: (Any) -> Value?) -> JSONField<Value> {
+    private static func field<Value>(
+        _ object: [String: Any], _ key: String,
+        _ convert: (Any) -> Value?
+    ) -> JSONField<Value> {
         guard let raw = object[key], !(raw is NSNull) else { return .empty }
         if let value = convert(raw) { return .value(value) }
         return .wrongType
@@ -195,8 +200,9 @@ public enum FrameCodecError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .frameTooLarge(let byteCount):
-            return NativeText.format(.frameTooLarge, Int32(FrameCodec.maxFrameBytes),
-                                     Int32(byteCount))
+            return NativeText.format(
+                .frameTooLarge, Int32(FrameCodec.maxFrameBytes),
+                Int32(byteCount))
         }
     }
 }

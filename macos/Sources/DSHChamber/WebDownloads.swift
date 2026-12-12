@@ -6,10 +6,13 @@ import WebKit
 final class WebDownloads: NSObject, WKDownloadDelegate {
     private var destinations: [ObjectIdentifier: String] = [:]
 
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
-                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+    func download(
+        _ download: WKDownload, decideDestinationUsing response: URLResponse,
+        suggestedFilename: String, completionHandler: @escaping (URL?) -> Void
+    ) {
         let directory = DownloadDestination.defaultDirectory()
-        let destination = DownloadDestination.destination(directory: directory, suggestedFilename: suggestedFilename) { path in
+        let destination = DownloadDestination.destination(directory: directory, suggestedFilename: suggestedFilename) {
+            path in
             self.destinations.values.contains(path) || ArtifactDestination.entryExists(at: path)
         }
         guard let destination else {

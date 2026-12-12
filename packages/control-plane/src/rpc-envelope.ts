@@ -64,11 +64,7 @@ export function mintRpcId(): string {
 }
 
 /** Build the client-request wire envelope for one unary call. */
-export function buildClientRequest(
-  rpcId: string,
-  method: string,
-  payload: unknown,
-): ClientRequestEnvelope {
+export function buildClientRequest(rpcId: string, method: string, payload: unknown): ClientRequestEnvelope {
   return { type: 'client-request', rpcId, method, payload }
 }
 
@@ -180,42 +176,46 @@ export function postClientRequest(options: {
       req.destroy()
       resolve(outcome)
     }
-    const req = httpRequest(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      ...(socketPath === undefined ? {} : { socketPath }),
-    }, res => {
-      // A premature close after our destroy must never escape as an uncaught error (main-process safety discipline).
-      res.on('error', () => {})
-      if (res.statusCode !== 200) {
-        // Non-200: the caller classifies from the status alone — never accumulate a non-200 body.
-        res.resume()
-        done({ status: res.statusCode ?? null, body: null, timeout: false, oversized: false })
-        return
-      }
-      const chunks: Buffer[] = []
-      let size = 0
-      res.on('data', chunk => {
-        if (settled) return
-        size += chunk.length
-        if (size > maxBodyBytes) {
-          done({ status: 200, body: null, timeout: false, oversized: true })
+    const req = httpRequest(
+      url,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        ...(socketPath === undefined ? {} : { socketPath }),
+      },
+      res => {
+        // A premature close after our destroy must never escape as an uncaught error (main-process safety discipline).
+        res.on('error', () => {})
+        if (res.statusCode !== 200) {
+          // Non-200: the caller classifies from the status alone — never accumulate a non-200 body.
+          res.resume()
+          done({ status: res.statusCode ?? null, body: null, timeout: false, oversized: false })
           return
         }
-        chunks.push(chunk)
-      })
-      res.on('end', () => {
-        if (settled) return
-        let body: unknown = null
-        try {
-          body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-        } catch {
-          // An unparseable body is not an RPC envelope; null collapses with the absent-body case.
-          body = null
-        }
-        done({ status: 200, body, timeout: false, oversized: false })
-      })
-    })
+        const chunks: Buffer[] = []
+        let size = 0
+        res.on('data', chunk => {
+          if (settled) return
+          size += chunk.length
+          if (size > maxBodyBytes) {
+            done({ status: 200, body: null, timeout: false, oversized: true })
+            return
+          }
+          chunks.push(chunk)
+        })
+        res.on('end', () => {
+          if (settled) return
+          let body: unknown = null
+          try {
+            body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          } catch {
+            // An unparseable body is not an RPC envelope; null collapses with the absent-body case.
+            body = null
+          }
+          done({ status: 200, body, timeout: false, oversized: false })
+        })
+      },
+    )
     // TOTAL deadline, not a socket-idle timeout: a slow endpoint must never hang the call.
     timer = setTimeout(() => done({ status: null, body: null, timeout: true, oversized: false }), timeoutMs)
     timer.unref?.()

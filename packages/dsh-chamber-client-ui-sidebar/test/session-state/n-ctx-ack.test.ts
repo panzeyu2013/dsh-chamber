@@ -124,7 +124,7 @@ test('chamber performs no synthesized ack: the single reading write is the expli
   assert.match(MARKS, /type: 'unread'/u)
   // (2) The unary call is the one transport; a mark is a write, never a retried safe read.
   assert.match(MARKS, /callUnary\(/u)
-  assert.match(MARKS, /\{ mutation: true \}/u)
+  assert.match(MARKS, /\{\s*mutation: true,?\s*\}/u)
   // (3) Exactly one caller: the user-invoked row-menu funnel (no document listener feeds it).
   assert.equal((SESSIONS.match(/markSessionForSource\(/gu) ?? []).length, 1,
     'only the explicit onMarkSessionRead funnel calls the mark')

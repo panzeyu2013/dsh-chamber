@@ -121,7 +121,9 @@ export function signalChild(child: SpawnedProcess | null, signal: NodeJS.Signals
   if (child === null) return
   try {
     child.kill(signal)
-  } catch { /* already gone */ }
+  } catch {
+    /* already gone */
+  }
 }
 
 /** Non-secret phase/listener/recovery/service facts for the renderer; tunnel URLs and credentials stay in the sidecar. */
@@ -405,7 +407,12 @@ export interface TransportProvider {
    *  `socketPath`: the runtime's resolved listener mode — a path = UDS, null =
    *  TCP, undefined = a pure caller (derive from the platform). Providers must use
    *  exactly this value so argv, probe and registration can never disagree. */
-  buildStartArgs?(spec: TransportInstanceSpec, localPort: number | null, knownHosts?: TransportKnownHostsArgs, socketPath?: string | null): readonly string[]
+  buildStartArgs?(
+    spec: TransportInstanceSpec,
+    localPort: number | null,
+    knownHosts?: TransportKnownHostsArgs,
+    socketPath?: string | null,
+  ): readonly string[]
   /**
    * Optional POSIX UDS tunnel listener for one instance (ssh on non-win32). The
    * runtime resolves this BEFORE allocating a local port: a non-null path means
@@ -453,7 +460,11 @@ export interface TransportProvider {
   /** Destination-identity verification. `signal` cancels the in-flight probe when
    *  the owner revokes the transport (disconnect/retarget) or its deadline fires:
    *  a provider that ignores it is still correct, just less prompt. */
-  verifyUp?(spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal): Promise<TransportVerifyResult>
+  verifyUp?(
+    spec: TransportInstanceSpec,
+    endpoint: TransportProbeEndpoint,
+    signal?: AbortSignal,
+  ): Promise<TransportVerifyResult>
   /**
    * Worst-case duration of ONE `verifyUp` call, for the ready-state probe deadline.
    * A single HTTP identity exchange fits the 5s default; a COMPOSITE flow declares

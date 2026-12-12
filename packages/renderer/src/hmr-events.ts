@@ -35,12 +35,16 @@ const RELOADING = new Set(['gateway/invocation-unavailable', 'gateway/service-un
  * @param open - opens the generation's frames.
  * @yields the generation's frames.
  */
-async function *reconnectWhileReloading(open: () => AsyncIterable<PluginEventsFrame>): AsyncIterable<PluginEventsFrame> {
+async function* reconnectWhileReloading(
+  open: () => AsyncIterable<PluginEventsFrame>,
+): AsyncIterable<PluginEventsFrame> {
   try {
-    yield * open()
+    yield* open()
   } catch (error) {
     if (error instanceof Error && 'code' in error && RELOADING.has(String(error.code))) {
-      throw Object.assign(new Error('Plugin events are unavailable while the Host reloads', { cause: error }), { code: 'gateway/carrier-lost' })
+      throw Object.assign(new Error('Plugin events are unavailable while the Host reloads', { cause: error }), {
+        code: 'gateway/carrier-lost',
+      })
     }
     throw error
   }
@@ -91,7 +95,10 @@ export interface HmrEventsSeams {
    *  api-gateway fork's `RemoteSnapshotStream`, loaded lazily so node tests can stub it).
    *  May be async: the production path awaits a dynamic import, and a close landing inside
    *  that window must dispose the local consumer instead of leaking it. */
-  createSnapshotStream?(stream: unknown, options: SnapshotStreamOptions): SnapshotStreamFace | Promise<SnapshotStreamFace>
+  createSnapshotStream?(
+    stream: unknown,
+    options: SnapshotStreamOptions,
+  ): SnapshotStreamFace | Promise<SnapshotStreamFace>
 }
 
 /** The snapshot-stream callbacks `RemoteSnapshotStream` consumes. */
@@ -175,7 +182,9 @@ export function subscribeHmrPluginEvents(
     const release = unmount
     unmount = undefined
     if (ctx !== undefined && release !== undefined) {
-      void queueContributionChange(ctx, async () => { await release() })
+      void queueContributionChange(ctx, async () => {
+        await release()
+      })
     }
   }
 
@@ -183,7 +192,11 @@ export function subscribeHmrPluginEvents(
     if (closed) return
     const text = hmrFrameToPluginEventText(frame)
     if (text === null) return
-    try { handlers.onItem(text) } catch (error) { handlers.onError?.('frame-handler-failed', String(error)) }
+    try {
+      handlers.onItem(text)
+    } catch (error) {
+      handlers.onError?.('frame-handler-failed', String(error))
+    }
   }
 
   const arm = async (): Promise<void> => {
@@ -212,15 +225,25 @@ export function subscribeHmrPluginEvents(
       open: signal => reconnectWhileReloading(() => namespace.follow(signal)),
       // A Host-side end (the service restarting) reconnects rather than ending the stream.
       ended: () => Object.assign(new Error('Plugin events stream ended'), { code: 'gateway/carrier-lost' }),
-      carrierFailed: error => { if (active()) handlers.onError?.('carrier-failed', String(error)) },
-      openingTimedOut: error => { if (active()) handlers.onError?.('opening-timeout', error.message) },
+      carrierFailed: error => {
+        if (active()) handlers.onError?.('carrier-failed', String(error))
+      },
+      openingTimedOut: error => {
+        if (active()) handlers.onError?.('opening-timeout', error.message)
+      },
     })
     const options: SnapshotStreamOptions = {
       name: 'Plugin events',
       isSnapshot: frame => (frame as { type?: unknown })?.type === 'baseline',
-      replace: frame => { if (active()) forward(frame as PluginEventsFrame) },
-      update: frame => { if (active()) forward(frame as PluginEventsFrame) },
-      failed: error => { if (active()) handlers.onError?.('stream-failed', String(error)) },
+      replace: frame => {
+        if (active()) forward(frame as PluginEventsFrame)
+      },
+      update: frame => {
+        if (active()) forward(frame as PluginEventsFrame)
+      },
+      failed: error => {
+        if (active()) handlers.onError?.('stream-failed', String(error))
+      },
     }
     let consumer: SnapshotStreamFace
     if (seams.createSnapshotStream !== undefined) {
@@ -272,7 +295,11 @@ export function subscribeHmrPluginEvents(
     close(): void {
       if (closed) return
       closed = true
-      try { releaseAccess?.() } catch { /* best effort */ }
+      try {
+        releaseAccess?.()
+      } catch {
+        /* best effort */
+      }
       releaseAccess = undefined
       disposeArm()
     },

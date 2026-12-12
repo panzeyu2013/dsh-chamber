@@ -22,14 +22,21 @@ export interface PageChannelLinkNotifyInputs {
 
 export function usePageChannelLinkNotify(inputs: PageChannelLinkNotifyInputs): void {
   const {
-    notifiedStatusRef, remotesStore, pageChannelLinkListenersRef, remoteStatus, health,
-    localReadyRef, localLinkEpochRef, localNotifiedEpochRef,
+    notifiedStatusRef,
+    remotesStore,
+    pageChannelLinkListenersRef,
+    remoteStatus,
+    health,
+    localReadyRef,
+    localLinkEpochRef,
+    localNotifiedEpochRef,
   } = inputs
   useEffect(() => {
     const notify = (rawId: string): void => {
-      const sourceId = rawId === LOCAL_INSTANCE_ID
-        ? LOCAL_INSTANCE_ID
-        : sourceIdForRawInstance(rawId, remotesStore.getSnapshot().instances)
+      const sourceId =
+        rawId === LOCAL_INSTANCE_ID
+          ? LOCAL_INSTANCE_ID
+          : sourceIdForRawInstance(rawId, remotesStore.getSnapshot().instances)
       if (sourceId === null) return
       for (const listener of pageChannelLinkListenersRef.current) listener(sourceId)
     }
@@ -49,11 +56,20 @@ export function usePageChannelLinkNotify(inputs: PageChannelLinkNotifyInputs): v
       // Only a REAL local change wakes the page channel: this effect also runs when
       // a REMOTE status changed, and notifying the local source then would release
       // parked local subscriptions for no reason.
-      const localChanged = localReady !== localReadyRef.current
-        || localLinkEpochRef.current !== localNotifiedEpochRef.current
+      const localChanged =
+        localReady !== localReadyRef.current || localLinkEpochRef.current !== localNotifiedEpochRef.current
       localReadyRef.current = localReady
       localNotifiedEpochRef.current = localLinkEpochRef.current
       if (localChanged) notify(LOCAL_INSTANCE_ID)
     }
-  }, [remoteStatus, health])
+  }, [
+    remoteStatus,
+    health,
+    localLinkEpochRef,
+    localNotifiedEpochRef,
+    localReadyRef,
+    notifiedStatusRef,
+    pageChannelLinkListenersRef,
+    remotesStore,
+  ])
 }

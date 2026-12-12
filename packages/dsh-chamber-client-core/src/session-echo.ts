@@ -170,8 +170,11 @@ export function sweepPendingSessions(ledger: SessionEchoLedger, now: number): Se
  * caller owns its own fail-safe.
  */
 function isCreationSeed(workingDirectory: string | undefined, seed: string | undefined): boolean {
-  return workingDirectory !== undefined && seed !== undefined
-    && canonicalPathKey(workingDirectory) === canonicalPathKey(seed)
+  return (
+    workingDirectory !== undefined &&
+    seed !== undefined &&
+    canonicalPathKey(workingDirectory) === canonicalPathKey(seed)
+  )
 }
 
 /**
@@ -217,7 +220,7 @@ export function reconcilePendingSessions(
   /** The workspace path a session was accounted under — the creation seed to hold against. */
   const sourcePathBySession = new Map<string, string>()
   /** Only entries carrying a placement intent need the row lookup. */
-  const intentSessionIds = new Set(rows.flatMap(row => row.workingDirectory === undefined ? [] : [row.sessionId]))
+  const intentSessionIds = new Set(rows.flatMap(row => (row.workingDirectory === undefined ? [] : [row.sessionId])))
   for (const workspace of authoritative) {
     for (const sessionId of workspace.sessionIds) {
       if (intentSessionIds.has(sessionId) && !sourcePathBySession.has(sessionId)) {
@@ -231,7 +234,7 @@ export function reconcilePendingSessions(
       rowById.set(session.sessionId, session)
     }
   }
-  return filterLedgerRows(ledger, sourceId, (row) => {
+  return filterLedgerRows(ledger, sourceId, row => {
     if (!accounted.has(row.sessionId)) return true
     // No placement intent: authoritative accounting is all this echo waited for.
     if (row.workingDirectory === undefined) return false
@@ -276,7 +279,7 @@ export function voidPendingSessionPlacement(
   sourceId: string,
   sessionId: string,
 ): SessionEchoLedger {
-  return mapLedgerRows(ledger, sourceId, (row) => {
+  return mapLedgerRows(ledger, sourceId, row => {
     if (row.sessionId !== sessionId || row.workingDirectory === undefined) return row
     const next = { ...row }
     delete next.workingDirectory
@@ -285,10 +288,7 @@ export function voidPendingSessionPlacement(
 }
 
 /** Retire the echoes of sources that left the registry (same-id re-add = new generation). */
-export function forgetPendingSessions(
-  ledger: SessionEchoLedger,
-  retired: ReadonlySet<string>,
-): SessionEchoLedger {
+export function forgetPendingSessions(ledger: SessionEchoLedger, retired: ReadonlySet<string>): SessionEchoLedger {
   return forgetLedgerSources(ledger, retired)
 }
 
@@ -333,8 +333,9 @@ export function withSessionEcho(
   /** sessionId -> placement intent plus the creation seed it may temporarily replace. */
   const intents = new Map<string, { intent: string; seed: string | undefined }>()
   for (const entry of pending) {
-    const target = (entry.workspaceId === undefined ? undefined : byId.get(entry.workspaceId))
-      ?? (entry.path === undefined ? undefined : byPath.get(canonicalPathKey(entry.path)))
+    const target =
+      (entry.workspaceId === undefined ? undefined : byId.get(entry.workspaceId)) ??
+      (entry.path === undefined ? undefined : byPath.get(canonicalPathKey(entry.path)))
     // The host projects `workingDirectory = header.cwd` from creation on, so the intent may
     // patch ONLY that creation seed (or a missing value); any other host value wins.
     if (entry.workingDirectory !== undefined) {
@@ -367,7 +368,7 @@ export function withSessionEcho(
   let sessions = aggregate.sessions
   if (intents.size > 0) {
     let patched = false
-    const next = aggregate.sessions.map((row) => {
+    const next = aggregate.sessions.map(row => {
       const intent = intents.get(row.sessionId)
       if (intent === undefined) return row
       const sameAsSeed = isCreationSeed(row.workingDirectory, intent.seed)
@@ -380,16 +381,17 @@ export function withSessionEcho(
   if (additions.length === 0 && membership.size === 0 && sessions === aggregate.sessions) return aggregate
   return {
     ...aggregate,
-    workspaces: membership.size === 0
-      ? aggregate.workspaces
-      : aggregate.workspaces.map((workspace) => {
-          const extra = membership.get(workspace.workspaceId)
-          if (extra === undefined) return workspace
-          // PREPEND, newest echo first: the host's own attachSession puts a new
-          // membership at the HEAD and manual (default) order renders that array
-          // order — appending would make the row jump to the head on mount.
-          return { ...workspace, sessionIds: [...[...extra].reverse(), ...workspace.sessionIds] }
-        }),
+    workspaces:
+      membership.size === 0
+        ? aggregate.workspaces
+        : aggregate.workspaces.map(workspace => {
+            const extra = membership.get(workspace.workspaceId)
+            if (extra === undefined) return workspace
+            // PREPEND, newest echo first: the host's own attachSession puts a new
+            // membership at the HEAD and manual (default) order renders that array
+            // order — appending would make the row jump to the head on mount.
+            return { ...workspace, sessionIds: [...[...extra].reverse(), ...workspace.sessionIds] }
+          }),
     sessions: additions.length === 0 ? sessions : [...sessions, ...additions],
   }
 }
@@ -461,7 +463,8 @@ export function refreshPendingArchives(
   now: number,
 ): SessionArchiveLedger {
   return mapLedgerRows(ledger, sourceId, row =>
-    !listed.has(row.sessionId) || row.at === now ? row : { ...row, at: now })
+    !listed.has(row.sessionId) || row.at === now ? row : { ...row, at: now },
+  )
 }
 
 /**

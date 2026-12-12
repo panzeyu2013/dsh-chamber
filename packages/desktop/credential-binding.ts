@@ -22,11 +22,7 @@ export function gatewayCredentialBinding(spec: TransportInstanceSpec): string | 
 
 /** SSH password identity belongs only to the SSH endpoint; target kind, remote
  * dsh port, service metadata and gateway protocol are irrelevant. */
-function sshCredentialBindingForEndpoint(
-  host: string,
-  user: string | null,
-  sshPort: number | null,
-): string {
+function sshCredentialBindingForEndpoint(host: string, user: string | null, sshPort: number | null): string {
   return fingerprint(['ssh-password-v1', host, user, sshPort])
 }
 

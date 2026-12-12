@@ -22,12 +22,15 @@ struct FileOpenPanelRequest: Equatable {
     /// allowedContentTypes 时的语义，与 WebKit 默认一致）。
     let allowedContentTypes: [UTType]
 
-    static func make(allowsMultipleSelection: Bool,
-                     allowsDirectories: Bool,
-                     allowedContentTypes: [UTType] = []) -> FileOpenPanelRequest {
-        FileOpenPanelRequest(allowsMultipleSelection: allowsMultipleSelection,
-                             allowsDirectories: allowsDirectories,
-                             allowedContentTypes: allowedContentTypes)
+    static func make(
+        allowsMultipleSelection: Bool,
+        allowsDirectories: Bool,
+        allowedContentTypes: [UTType] = []
+    ) -> FileOpenPanelRequest {
+        FileOpenPanelRequest(
+            allowsMultipleSelection: allowsMultipleSelection,
+            allowsDirectories: allowsDirectories,
+            allowedContentTypes: allowedContentTypes)
     }
 }
 
@@ -55,8 +58,9 @@ final class SystemFileOpenPanelPresenter: FileOpenPanelPresenting {
         let panel = NSOpenPanel()
         // 面板标题/按钮必须显式键化：留空会走 AppKit 默认，只随系统语言。
         // 显式键化后与页面语言一致；面板内建按钮（打开/取消）仍由 AppKit 按进程本地化。
-        panel.title = NativeText.string(request.allowsDirectories
-            ? .panelOpenFileOrDirectoryTitle : .panelOpenFileTitle)
+        panel.title = NativeText.string(
+            request.allowsDirectories
+                ? .panelOpenFileOrDirectoryTitle : .panelOpenFileTitle)
         panel.prompt = NativeText.string(.panelOpenFilePrompt)
         panel.allowsMultipleSelection = request.allowsMultipleSelection
         panel.canChooseDirectories = request.allowsDirectories
@@ -73,9 +77,11 @@ final class SystemFileOpenPanelPresenter: FileOpenPanelPresenting {
 /// WKOpenPanelParameters 实例——它没有公开构造器）。
 enum FileOpenPanel {
     /// 呈现 → 回执选中 URL（取消 = 空数组）。
-    static func present(_ request: FileOpenPanelRequest,
-                        presenter: FileOpenPanelPresenting,
-                        completion: @escaping ([URL]) -> Void) {
+    static func present(
+        _ request: FileOpenPanelRequest,
+        presenter: FileOpenPanelPresenting,
+        completion: @escaping ([URL]) -> Void
+    ) {
         presenter.present(request, completion: completion)
     }
 }
@@ -87,8 +93,9 @@ extension MainWindowController {
     static func allowedContentTypes(of parameters: WKOpenPanelParameters) -> [UTType] {
         let selector = NSSelectorFromString("allowedContentTypes")
         guard parameters.responds(to: selector),
-              let raw = parameters.perform(selector)?.takeUnretainedValue(),
-              let types = raw as? [UTType] else {
+            let raw = parameters.perform(selector)?.takeUnretainedValue(),
+            let types = raw as? [UTType]
+        else {
             return []
         }
         return types

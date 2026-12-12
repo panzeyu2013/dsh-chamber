@@ -31,7 +31,7 @@ import * as ReactVirtual from '@tanstack/react-virtual'
  * the identity IS the shell-static module instance.
  */
 export const PLATFORM_PROVIDES = {
-  'react': () => React,
+  react: () => React,
   'react/jsx-runtime': () => ReactJsxRuntime,
   'react-dom': () => ReactDom,
   'react-dom/client': () => ReactDomClient,

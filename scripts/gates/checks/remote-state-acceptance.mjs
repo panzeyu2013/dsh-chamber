@@ -51,7 +51,9 @@ function argValue(name) {
 function listFiles(dir, match = /.test.(ts|mjs)$/) {
   const abs = join(ROOT, dir)
   if (!existsSync(abs)) return []
-  return readdirSync(abs).filter(f => match.test(f)).map(f => join(dir, f))
+  return readdirSync(abs)
+    .filter(f => match.test(f))
+    .map(f => join(dir, f))
 }
 
 /**
@@ -86,39 +88,74 @@ const GROUPS = [
   // session-state 组按包自己 test manifest 登记的 loader 缝运行（packages/gateway/scripts/test.mjs
   // 的 nodeArgs）：cwd=packages/gateway，--import 必须是**包内相对**路径；多一层 ../../../
   // 会从仓库根再上跳一级（旧缺陷：组内 6 个文件全部 ERR_MODULE_NOT_FOUND）。
-  { id: 'gateway-session-state', cwd: 'packages/gateway', nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'], files: listFiles('packages/gateway/test/session-state') },
-  { id: 'sidebar-state', cwd: 'packages/dsh-chamber-client-ui-sidebar', allowVendorSkip: true, files: [...listFiles('packages/dsh-chamber-client-ui-sidebar/test/session-rows'), ...listFiles('packages/dsh-chamber-client-ui-sidebar/test/session-state')] },
-  { id: 'layout-theme', cwd: 'packages/dsh-chamber-client-ui-layout', files: listFiles('packages/dsh-chamber-client-ui-layout/test') },
-  { id: 'renderer-state', cwd: 'packages/renderer', files: [
-    ...requiredEntries('renderer-state', [
-      'packages/renderer/test/aggregate/badge-count.test.ts',
-      'packages/renderer/test/aggregate/notification-projection.test.ts',
-      // 通知边沿/去重的现役覆盖：completion-observation、notification-projection（reconcile）、complete-ledger、notification-outbox。
-      'packages/renderer/test/aggregate/complete-ledger.test.ts',
-      'packages/renderer/test/aggregate/goal-unknown-arm.test.ts',
-      // keep-all 常驻（design 05 §4.1）：隐藏壳 retention 不在现行契约内，本组只覆盖现行门。
-      'packages/renderer/test/view-runtime/reveal-gate.test.ts',
-      'packages/renderer/test/view-runtime/switch-frame-verdict.test.ts',
-      'packages/renderer/test/view-runtime/switch-frame-instruments.test.ts',
-      'packages/renderer/test/wiring/session-authority-wiring.test.ts',
-      'packages/renderer/test/lifecycle/source-readiness.test.ts',
-      'packages/renderer/test/lifecycle/source-refresh-hint.test.ts',
-    ]),
-    // 事实接线（probe/SSE 源 + v2 未读落盘 + 派生）
-    ...listFiles('packages/renderer/test/session-state'),
-  ] },
-  { id: 'desktop-edges', cwd: 'packages/desktop', files: [
-    ...requiredEntries('desktop-edges', [
-      'packages/desktop/test/desktop-shell/notifications.test.ts',
-      'packages/desktop/test/desktop-shell/badge.test.ts',
-      'packages/desktop/test/ipc/ipc-surface-mirror.test.ts',
-    ]),
-  ] },
-  { id: 'instruments', cwd: '.', files: [], self: [
-    { label: 'budget-check --self-test', args: ['scripts/perf/budget-check.mjs', '--self-test'] },
-    { label: 'switch-frame-probe CLI fails loud on an unknown flag', args: ['scripts/perf/switch-frame-probe.mjs', '--definitely-not-a-flag'], expectExit: 'nonzero', marker: 'unknown argument' },
-    { label: 'png-ink --self-test', args: ['scripts/lib/png-ink.mjs', '--self-test'] },
-  ] },
+  {
+    id: 'gateway-session-state',
+    cwd: 'packages/gateway',
+    nodeArgs: ['--import', './test/session-state/workspace-loader.mjs'],
+    files: listFiles('packages/gateway/test/session-state'),
+  },
+  {
+    id: 'sidebar-state',
+    cwd: 'packages/dsh-chamber-client-ui-sidebar',
+    allowVendorSkip: true,
+    files: [
+      ...listFiles('packages/dsh-chamber-client-ui-sidebar/test/session-rows'),
+      ...listFiles('packages/dsh-chamber-client-ui-sidebar/test/session-state'),
+    ],
+  },
+  {
+    id: 'layout-theme',
+    cwd: 'packages/dsh-chamber-client-ui-layout',
+    files: listFiles('packages/dsh-chamber-client-ui-layout/test'),
+  },
+  {
+    id: 'renderer-state',
+    cwd: 'packages/renderer',
+    files: [
+      ...requiredEntries('renderer-state', [
+        'packages/renderer/test/aggregate/badge-count.test.ts',
+        'packages/renderer/test/aggregate/notification-projection.test.ts',
+        // 通知边沿/去重的现役覆盖：completion-observation、notification-projection（reconcile）、complete-ledger、notification-outbox。
+        'packages/renderer/test/aggregate/complete-ledger.test.ts',
+        'packages/renderer/test/aggregate/goal-unknown-arm.test.ts',
+        // keep-all 常驻（design 05 §4.1）：隐藏壳 retention 不在现行契约内，本组只覆盖现行门。
+        'packages/renderer/test/view-runtime/reveal-gate.test.ts',
+        'packages/renderer/test/view-runtime/switch-frame-verdict.test.ts',
+        'packages/renderer/test/view-runtime/switch-frame-instruments.test.ts',
+        'packages/renderer/test/wiring/session-authority-wiring.test.ts',
+        'packages/renderer/test/lifecycle/source-readiness.test.ts',
+        'packages/renderer/test/lifecycle/source-refresh-hint.test.ts',
+      ]),
+      // 事实接线（probe/SSE 源 + v2 未读落盘 + 派生）
+      ...listFiles('packages/renderer/test/session-state'),
+    ],
+  },
+  {
+    id: 'desktop-edges',
+    cwd: 'packages/desktop',
+    files: [
+      ...requiredEntries('desktop-edges', [
+        'packages/desktop/test/desktop-shell/notifications.test.ts',
+        'packages/desktop/test/desktop-shell/badge.test.ts',
+        'packages/desktop/test/ipc/ipc-surface-mirror.test.ts',
+      ]),
+    ],
+  },
+  {
+    id: 'instruments',
+    cwd: '.',
+    files: [],
+    self: [
+      { label: 'budget-check --self-test', args: ['scripts/perf/budget-check.mjs', '--self-test'] },
+      {
+        label: 'switch-frame-probe CLI fails loud on an unknown flag',
+        args: ['scripts/perf/switch-frame-probe.mjs', '--definitely-not-a-flag'],
+        expectExit: 'nonzero',
+        marker: 'unknown argument',
+      },
+      { label: 'png-ink --self-test', args: ['scripts/lib/png-ink.mjs', '--self-test'] },
+    ],
+  },
 ]
 
 const BLOCKED_MARKERS = [
@@ -147,13 +184,15 @@ function indexPackageResults(results) {
 async function runOne(node, cwd, file, nodeArgs, env, reuse) {
   const abs = resolve(ROOT, cwd)
   const relative = file.startsWith(cwd + '/') ? file.slice(cwd.length + 1) : file
-  const previous = env === undefined && node === process.execPath
-    ? reuse?.get(testInvocationKey(abs, relative, nodeArgs)) : undefined
-  const res = previous ?? await spawnCaptured(node, [...(nodeArgs ?? []), relative], {
-    cwd: abs,
-    timeoutMs: 300_000,
-    env: { ...process.env, ...(env ?? {}) },
-  }).promise
+  const previous =
+    env === undefined && node === process.execPath ? reuse?.get(testInvocationKey(abs, relative, nodeArgs)) : undefined
+  const res =
+    previous ??
+    (await spawnCaptured(node, [...(nodeArgs ?? []), relative], {
+      cwd: abs,
+      timeoutMs: 300_000,
+      env: { ...process.env, ...(env ?? {}) },
+    }).promise)
   const out = (res.stdout ?? '') + (res.stderr ?? '')
   const pass = Number((out.match(/^ℹ pass (\d+)$/m) ?? [])[1] ?? '0')
   const fail = Number((out.match(/^ℹ fail (\d+)$/m) ?? [])[1] ?? '0')
@@ -166,7 +205,16 @@ async function runOne(node, cwd, file, nodeArgs, env, reuse) {
   let verdict = 'pass'
   if (blocked) verdict = 'blocked'
   else if (hardFail || res.error != null || res.status !== 0 || pass === 0) verdict = 'fail'
-  return { file: relative, verdict, tests, pass, fail, exit: res.status, detail: blocked ? (out.match(/^(?:Error|AssertionError)[^\n]*/m) ?? [])[0] ?? null : null, reused: previous !== undefined }
+  return {
+    file: relative,
+    verdict,
+    tests,
+    pass,
+    fail,
+    exit: res.status,
+    detail: blocked ? ((out.match(/^(?:Error|AssertionError)[^\n]*/m) ?? [])[0] ?? null) : null,
+    reused: previous !== undefined,
+  }
 }
 
 /**
@@ -191,8 +239,14 @@ function acceptanceExitCode(totals, { allowBlocked = false } = {}) {
  * --allow-blocked 才=0、干净=0。
  */
 async function selfTest(node, dir) {
-  writeFileSync(join(dir, 'synthetic-fails.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('synthetic failure', () => { assert.equal(1, 2) })\n")
-  writeFileSync(join(dir, 'synthetic-passes.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('synthetic pass', () => { assert.equal(1, 1) })\n")
+  writeFileSync(
+    join(dir, 'synthetic-fails.test.mjs'),
+    "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('synthetic failure', () => { assert.equal(1, 2) })\n",
+  )
+  writeFileSync(
+    join(dir, 'synthetic-passes.test.mjs'),
+    "import { test } from 'node:test'\nimport assert from 'node:assert/strict'\ntest('synthetic pass', () => { assert.equal(1, 1) })\n",
+  )
   // 环境阻塞型的形状：模块解析失败（ERR_MODULE_NOT_FOUND）——判 blocked，不是 pass
   // （它不得冒充通过），也不是 fail（它不是产品失败）。
   writeFileSync(join(dir, 'synthetic-blocked.test.mjs'), "import './__missing-for-self-test__.mjs'\n")
@@ -211,19 +265,33 @@ async function selfTest(node, dir) {
   const liveKept = deadEntries(['packages/renderer/test/session-state/session-facts-source.test.ts']).length === 0
   const fixture = 'synthetic-passes.test.mjs'
   const packageRun = await spawnCaptured(process.execPath, [fixture], { cwd: dir }).promise
-  const reuse = indexPackageResults([{ entry: { file: fixture, packageRoot: dir }, result: packageRun, verdict: { ok: true } }])
+  const reuse = indexPackageResults([
+    { entry: { file: fixture, packageRoot: dir }, result: packageRun, verdict: { ok: true } },
+  ])
   const [identical, differentArgs] = await Promise.all([
     runOne(process.execPath, dir, fixture, [], undefined, reuse),
     runOne(process.execPath, dir, fixture, ['--no-warnings'], undefined, reuse),
   ])
-  const ok = bad.verdict === 'fail' && bad.exit !== 0 && good.verdict === 'pass'
-    && blocked.verdict === 'blocked'
-    && failExit === 1 && blockedExit === 1 && blockedAllowedExit === 0 && cleanExit === 0
-    && deadDetected && liveKept && identical.reused && identical.verdict === 'pass'
-    && !differentArgs.reused && differentArgs.verdict === 'pass'
-  console.log(ok
-    ? `acceptance self-test: ok（合成失败判 fail/exit ${bad.exit}；通过和阻塞判据正确；死引用负控正确；同调用复用、参数变化独立执行）`
-    : `acceptance self-test: FAIL（失败用例判 ${bad.verdict}/exit ${bad.exit}，通过用例判 ${good.verdict}，阻塞用例判 ${blocked.verdict}，退出判据 ${failExit}/${blockedExit}/${blockedAllowedExit}/${cleanExit}，死引用负控 ${deadDetected}/${liveKept}）`)
+  const ok =
+    bad.verdict === 'fail' &&
+    bad.exit !== 0 &&
+    good.verdict === 'pass' &&
+    blocked.verdict === 'blocked' &&
+    failExit === 1 &&
+    blockedExit === 1 &&
+    blockedAllowedExit === 0 &&
+    cleanExit === 0 &&
+    deadDetected &&
+    liveKept &&
+    identical.reused &&
+    identical.verdict === 'pass' &&
+    !differentArgs.reused &&
+    differentArgs.verdict === 'pass'
+  console.log(
+    ok
+      ? `acceptance self-test: ok（合成失败判 fail/exit ${bad.exit}；通过和阻塞判据正确；死引用负控正确；同调用复用、参数变化独立执行）`
+      : `acceptance self-test: FAIL（失败用例判 ${bad.verdict}/exit ${bad.exit}，通过用例判 ${good.verdict}，阻塞用例判 ${blocked.verdict}，退出判据 ${failExit}/${blockedExit}/${blockedAllowedExit}/${cleanExit}，死引用负控 ${deadDetected}/${liveKept}）`,
+  )
   return ok ? 0 : 1
 }
 
@@ -233,15 +301,32 @@ async function runProbe(node, s) {
   // A CLI negative control must exit with an error, not disappear on a signal.
   const exitOk = s.expectExit === 'nonzero' ? Number.isInteger(res.status) && res.status !== 0 : res.status === 0
   const ok = res.error == null && exitOk && (s.marker === undefined || out.includes(s.marker))
-  return { file: s.label, verdict: ok ? 'pass' : 'fail', tests: 0, pass: 0, fail: ok ? 0 : 1, exit: res.status, detail: ok ? null : out.split('\n').slice(-3).join(' ') }
+  return {
+    file: s.label,
+    verdict: ok ? 'pass' : 'fail',
+    tests: 0,
+    pass: 0,
+    fail: ok ? 0 : 1,
+    exit: res.status,
+    detail: ok ? null : out.split('\n').slice(-3).join(' '),
+  }
 }
 
 export async function runAcceptance({
-  node = defaultNode(), only, jobs = 1, wantJson = false, allowBlocked = false,
-  list = false, outPath, packageResults, shard,
+  node = defaultNode(),
+  only,
+  jobs = 1,
+  wantJson = false,
+  allowBlocked = false,
+  list = false,
+  outPath,
+  packageResults,
+  shard,
 } = {}) {
   if (!existsSync(node)) {
-    console.error(`remote-state-acceptance: node 解释器不存在：${node}——用 --node 指定可执行文件，或先物化 sidecar 装配（${'DSH_CHAMBER_SIDECAR_DIR'}）`)
+    console.error(
+      `remote-state-acceptance: node 解释器不存在：${node}——用 --node 指定可执行文件，或先物化 sidecar 装配（${'DSH_CHAMBER_SIDECAR_DIR'}）`,
+    )
     return 2
   }
   if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) {
@@ -269,7 +354,7 @@ export async function runAcceptance({
     return 2
   }
   if (list) {
-    for (const g of groups) console.log(`${g.id.padEnd(24)} ${(g.files.length + (g.self?.length ?? 0))} 项`)
+    for (const g of groups) console.log(`${g.id.padEnd(24)} ${g.files.length + (g.self?.length ?? 0)} 项`)
     return 0
   }
   // Package tests and the combined CI matrix use the same strict vendor environment.
@@ -277,26 +362,31 @@ export async function runAcceptance({
   const reuse = packageResults === undefined ? undefined : indexPackageResults(packageResults)
   const tasks = groups.flatMap(group => {
     const env = group.allowVendorSkip && reuse === undefined ? { DSH_CHAMBER_VENDOR_ABSENT: 'skip' } : undefined
-    const files = group.files.filter(file => testShardIncludes(
-      (file.startsWith(group.cwd + '/') ? file : join(group.cwd, file)).split(sep).join('/'), shard,
-    ))
+    const files = group.files.filter(file =>
+      testShardIncludes((file.startsWith(group.cwd + '/') ? file : join(group.cwd, file)).split(sep).join('/'), shard),
+    )
     return [
       ...files.map(file => ({ group, run: () => runOne(node, group.cwd, file, group.nodeArgs, env, reuse) })),
-      ...(shard === undefined || shard.index === 1 ? (group.self ?? []) : []).map(s => ({ group, run: () => runProbe(node, s) })),
+      ...(shard === undefined || shard.index === 1 ? (group.self ?? []) : []).map(s => ({
+        group,
+        run: () => runProbe(node, s),
+      })),
     ]
   })
   const rows = new Array(tasks.length)
   let next = 0
   let reusedFiles = 0
-  await Promise.all(Array.from({ length: Math.min(jobs, tasks.length) }, async () => {
-    while (next < tasks.length) {
-      const index = next++
-      const { group, run } = tasks[index]
-      const { reused, ...row } = await run()
-      rows[index] = { group: group.id, ...row }
-      if (reused) reusedFiles += 1
-    }
-  }))
+  await Promise.all(
+    Array.from({ length: Math.min(jobs, tasks.length) }, async () => {
+      while (next < tasks.length) {
+        const index = next++
+        const { group, run } = tasks[index]
+        const { reused, ...row } = await run()
+        rows[index] = { group: group.id, ...row }
+        if (reused) reusedFiles += 1
+      }
+    }),
+  )
   const totals = {
     pass: rows.filter(r => r.verdict === 'pass').length,
     fail: rows.filter(r => r.verdict === 'fail').length,
@@ -317,12 +407,19 @@ export async function runAcceptance({
       console.log(`\n[${group.id}]`)
       for (const r of mine) {
         const tag = r.verdict === 'pass' ? 'PASS   ' : r.verdict === 'fail' ? 'FAIL   ' : 'BLOCKED'
-        console.log(`  ${tag} ${r.file.padEnd(64)} pass=${r.pass} fail=${r.fail}${r.detail ? `  （${r.detail.slice(0, 90)}）` : ''}`)
+        console.log(
+          `  ${tag} ${r.file.padEnd(64)} pass=${r.pass} fail=${r.fail}${r.detail ? `  （${r.detail.slice(0, 90)}）` : ''}`,
+        )
       }
     }
-    console.log(`\n合计：pass=${totals.pass} fail=${totals.fail} blocked=${totals.blocked}（断言通过 ${totals.assertions}）`)
+    console.log(
+      `\n合计：pass=${totals.pass} fail=${totals.fail} blocked=${totals.blocked}（断言通过 ${totals.assertions}）`,
+    )
     if (reuse !== undefined) console.log(`从本次包测试复用 ${reusedFiles} 个同调用参数的文件结果`)
-    if (totals.blocked > 0) console.log('blocked = 本环境无法跑（无 node_modules / vendor 未物化），**不是通过**：默认判 exit 1；确知环境缺口时用 --allow-blocked 显式放行（blocked 行仍保留在报告里）。')
+    if (totals.blocked > 0)
+      console.log(
+        'blocked = 本环境无法跑（无 node_modules / vendor 未物化），**不是通过**：默认判 exit 1；确知环境缺口时用 --allow-blocked 显式放行（blocked 行仍保留在报告里）。',
+      )
     if (totals.fail > 0) console.log('存在真失败：见上方 FAIL 行。')
   }
   return acceptanceExitCode(totals, { allowBlocked })
@@ -340,10 +437,14 @@ if (isCliEntry(import.meta.url)) {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  } else process.exitCode = await runAcceptance({
-    node: argValue('--node'), only: argValue('--only'), outPath: argValue('--out'),
-    jobs: process.argv.includes('--jobs') ? Number(argValue('--jobs')) : 1,
-    wantJson: process.argv.includes('--json'), allowBlocked: process.argv.includes('--allow-blocked'),
-    list,
-  })
+  } else
+    process.exitCode = await runAcceptance({
+      node: argValue('--node'),
+      only: argValue('--only'),
+      outPath: argValue('--out'),
+      jobs: process.argv.includes('--jobs') ? Number(argValue('--jobs')) : 1,
+      wantJson: process.argv.includes('--json'),
+      allowBlocked: process.argv.includes('--allow-blocked'),
+      list,
+    })
 }

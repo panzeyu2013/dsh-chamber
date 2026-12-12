@@ -1521,7 +1521,7 @@ test('the preflight forces the vendor-admission gate into release mode (no manua
   // 否则“完整 preflight 不再跑该门”时上面的存在性断言仍然绿（条件执行/early return）。
   // 注释里出现 "return" 不得让 early-return 扫描误红：先剥注释再判定。
   const preflightBody = stripComments(functionBodyBlock(preflightSource, 'async function runPreflight()'))
-  assert.match(preflightBody, /^  checkVendorAdmission\(\); ran\.push\('vendor patch admission'\)$/m,
+  assert.match(preflightBody, /^  checkVendorAdmission\(\)(?:; |\r?\n  )ran\.push\('vendor patch admission'\)$/m,
     'the gate must be a top-level statement of runPreflight, never behind a flag')
   const callAt = preflightBody.indexOf('checkVendorAdmission()')
   assert.ok(!/\breturn\b/.test(preflightBody.slice(0, callAt)),

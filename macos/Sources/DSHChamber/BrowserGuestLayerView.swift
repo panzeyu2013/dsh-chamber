@@ -44,7 +44,8 @@ final class BrowserGuestLayerView: NSView {
     /// 命中面：活动 guest 且可见且点在 rect 内 → 返回 guest；否则 nil（穿透给壳页面）。
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let lease = activeLease, let guest = guests[lease],
-              guest.isHidden == false, guestVisible[lease] ?? true else { return nil }
+            guest.isHidden == false, guestVisible[lease] ?? true
+        else { return nil }
         let local = superview.map { convert(point, from: $0) } ?? point
         guard guest.frame.contains(local) else { return nil }
         return guest
@@ -110,7 +111,8 @@ final class BrowserGuestLayerView: NSView {
     /// 当前活动且可见 guest 的 WKWebView（焦点门通过后的 zoom 路由用）。
     func activeGuestWebView() -> WKWebView? {
         guard let lease = activeLease, let guest = guests[lease],
-              !guest.isHidden, guestVisible[lease] ?? true else { return nil }
+            !guest.isHidden, guestVisible[lease] ?? true
+        else { return nil }
         return guest
     }
 
@@ -119,15 +121,17 @@ final class BrowserGuestLayerView: NSView {
     /// 活动 guest 隐藏/切走后键盘不得继续派发给它。
     func isActiveGuestResponder(_ responder: NSResponder?) -> Bool {
         guard let view = responder as? NSView,
-              let lease = activeLease, let guest = guests[lease],
-              !guest.isHidden, guestVisible[lease] ?? true else { return false }
+            let lease = activeLease, let guest = guests[lease],
+            !guest.isHidden, guestVisible[lease] ?? true
+        else { return false }
         return view === guest || view.isDescendant(of: guest)
     }
 
     /// 必须在隐藏或拆除原 guest 前检查原生 first responder。
     private func handBackFocusIfOwned(by guest: WKWebView) {
         guard let view = window?.firstResponder as? NSView,
-              view === guest || view.isDescendant(of: guest) else { return }
+            view === guest || view.isDescendant(of: guest)
+        else { return }
         returnFocusToShell?()
     }
 

@@ -24,7 +24,8 @@ export const MAX_PLUGIN_SPEC_CHARS = 512
  * relative paths are all REFUSED here (injection surface, or materialized via a
  * separate path). The renderer's ADD_SPEC mirrors this byte-for-byte.
  */
-export const PLUGIN_SPEC_PATTERN = /^(@[a-zA-Z0-9][a-zA-Z0-9._-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._-]*(@(\^|~)?([0-9A-Za-z][0-9A-Za-z._+-]*|latest|next))?$/
+export const PLUGIN_SPEC_PATTERN =
+  /^(@[a-zA-Z0-9][a-zA-Z0-9._-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._-]*(@(\^|~)?([0-9A-Za-z][0-9A-Za-z._+-]*|latest|next))?$/
 
 /** Name-only form for `dsh plugin remove <name>` / remove-side validation. */
 export const PLUGIN_NAME_PATTERN = /^(@[a-zA-Z0-9][a-zA-Z0-9._-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._-]*$/
@@ -41,5 +42,3 @@ export const WRITE_FILE_MAX_BYTES = 50 * 1024 * 1024
  * `cat` could exhaust Electron's main-process memory; it still admits the
  * largest write-file read-back exactly. */
 export const RUN_STDOUT_MAX_BYTES = WRITE_FILE_MAX_BYTES
-
-

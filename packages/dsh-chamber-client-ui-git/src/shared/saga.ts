@@ -1,9 +1,7 @@
 /** Pure saga policy for the checkout lifecycle. Transport adapters live in coordinator.ts. */
 import { errorMessage as errorText } from '@dsh-chamber/dsh-chamber-client-core'
 import { GitWorktreeRpcError } from './git-api.ts'
-import type {
-  CreateWorktreeResult, GitRecovery, PreviewCreateResult, RemoveWorktreeResult,
-} from './types.ts'
+import type { CreateWorktreeResult, GitRecovery, PreviewCreateResult, RemoveWorktreeResult } from './types.ts'
 
 /** Prefer a newly established durable recovery; otherwise never erase an older unknown state. */
 export function recoveryForFailure(error: unknown, previous?: GitRecovery): GitRecovery | undefined {
@@ -36,19 +34,16 @@ export class GitSagaError extends Error {
  *  same removal may be CLEARED instead of retried forever (design 08 §6.2 bounded
  *  exception). */
 export function isProvenPreMutationRefusal(error: GitSagaError): boolean {
-  return error.recovery === undefined
-    && error.original instanceof GitWorktreeRpcError
-    && error.original.retryable === false
+  return (
+    error.recovery === undefined && error.original instanceof GitWorktreeRpcError && error.original.retryable === false
+  )
 }
 
 /** The recovery to keep after a remove failure. A host-proven pre-mutation
  *  refusal resolves a pending replay as "not removed", so the entry is cleared
  *  instead of retrying the same doomed operationId; everything else preserves the
  *  previous unknown state with the new message. */
-export function recoveryAfterSagaFailure(
-  error: GitSagaError,
-  previous?: GitRecovery,
-): GitRecovery | undefined {
+export function recoveryAfterSagaFailure(error: GitSagaError, previous?: GitRecovery): GitRecovery | undefined {
   if (previous?.kind === 'git-remove' && isProvenPreMutationRefusal(error)) return undefined
   return recoveryForFailure(error, previous)
 }
@@ -68,16 +63,17 @@ function assertCreateCorrelation(
   operationId: string,
 ): void {
   if (
-    created.created !== true
-    || typeof created.replayed !== 'boolean'
-    || typeof created.branchCreated !== 'boolean'
-    || created.operationId !== operationId
-    || created.repoId !== preview.repoId
-    || created.commonDir !== preview.commonDir
-    || created.path !== preview.targetPath
-    || created.branch !== preview.branch
-    || created.head !== preview.baseHead
-  ) throw new Error('gitWorktree/create result does not match the preview')
+    created.created !== true ||
+    typeof created.replayed !== 'boolean' ||
+    typeof created.branchCreated !== 'boolean' ||
+    created.operationId !== operationId ||
+    created.repoId !== preview.repoId ||
+    created.commonDir !== preview.commonDir ||
+    created.path !== preview.targetPath ||
+    created.branch !== preview.branch ||
+    created.head !== preview.baseHead
+  )
+    throw new Error('gitWorktree/create result does not match the preview')
 }
 
 /**
@@ -100,12 +96,16 @@ export async function runCreateSaga(
     assertCreateCorrelation(created, preview, ids.operationId)
   } catch (createError) {
     if (deps.isAmbiguousHostFailure(createError)) {
-      throw new GitSagaError(createError, {
-        kind: 'git-create',
-        preview,
-        operationId: ids.operationId,
-        message: errorText(createError),
-      }, true)
+      throw new GitSagaError(
+        createError,
+        {
+          kind: 'git-create',
+          preview,
+          operationId: ids.operationId,
+          message: errorText(createError),
+        },
+        true,
+      )
     }
     throw new GitSagaError(createError)
   }

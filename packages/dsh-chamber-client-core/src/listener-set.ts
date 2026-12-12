@@ -22,7 +22,9 @@ export function createListenerSet<Args extends unknown[] = []>(): ListenerSet<Ar
   return {
     subscribe(listener) {
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
     notify(...args) {
       for (const listener of [...listeners]) listener(...args)

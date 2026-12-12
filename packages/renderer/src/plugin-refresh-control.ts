@@ -13,7 +13,9 @@
 import type { PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
 import { createPluginRefreshConvergence } from './plugin-refresh-convergence.ts'
 import {
-  documentReloadBudgetStorage, shouldReloadForPluginRefresh, type ReloadBudgetStorage,
+  documentReloadBudgetStorage,
+  shouldReloadForPluginRefresh,
+  type ReloadBudgetStorage,
 } from './document-reload-budget.ts'
 
 /**
@@ -44,9 +46,17 @@ export function createPluginRefreshReloadGate(deps: PluginRefreshReloadDeps): {
 } {
   const now = deps.now ?? (() => Date.now())
   const schedule = deps.schedule ?? ((handler: () => void, ms: number) => setTimeout(handler, ms))
-  const cancel = deps.clearSchedule ?? ((handle: unknown) => { clearTimeout(handle as ReturnType<typeof setTimeout>) })
+  const cancel =
+    deps.clearSchedule ??
+    ((handle: unknown) => {
+      clearTimeout(handle as ReturnType<typeof setTimeout>)
+    })
   const storage = deps.storage ?? documentReloadBudgetStorage
-  const warn = deps.warn ?? ((message: string) => { console.warn(message) })
+  const warn =
+    deps.warn ??
+    ((message: string) => {
+      console.warn(message)
+    })
   let inFlight = false
   let pendingReset: unknown
   return {
@@ -108,9 +118,18 @@ export function createPluginRefreshControl(deps: PluginRefreshControlDeps): Plug
     requestReload: () => isCurrent() && deps.requestReload(),
   })
   return {
-    requestRefresh: (startedAt: number) => { if (isCurrent()) convergence.notifyChange(startedAt) },
-    actionStarted: () => { if (isCurrent()) convergence.notifyActionStart() },
-    retryClient: () => { if (isCurrent()) deps.resync() },
-    dispose: () => { disposed = true; convergence.dispose() },
+    requestRefresh: (startedAt: number) => {
+      if (isCurrent()) convergence.notifyChange(startedAt)
+    },
+    actionStarted: () => {
+      if (isCurrent()) convergence.notifyActionStart()
+    },
+    retryClient: () => {
+      if (isCurrent()) deps.resync()
+    },
+    dispose: () => {
+      disposed = true
+      convergence.dispose()
+    },
   }
 }

@@ -19,8 +19,11 @@ import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import type { SettingsConnectionsKey } from '../locales.ts'
 import {
-  bootGapText, pluginDiagnosticText, pluginDiagnosticTone,
-  type PluginDiagnostic, type ServerBootGap,
+  bootGapText,
+  pluginDiagnosticText,
+  pluginDiagnosticTone,
+  type PluginDiagnostic,
+  type ServerBootGap,
 } from './plugin-diagnostic.ts'
 import css from './ConnectionsSection.module.css'
 
@@ -35,7 +38,11 @@ type Translate = (key: SettingsConnectionsKey, params?: Record<string, string | 
  * conflict shows its problem detail here and in the dialog. Both lines are `role="status"`: neither
  * is an emergency, and neither may steal focus (the fatal overlay owns `alert`).
  */
-export function PluginDiagnosticLine({ diagnostic, bootGap, t }: {
+export function PluginDiagnosticLine({
+  diagnostic,
+  bootGap,
+  t,
+}: {
   diagnostic: PluginDiagnostic | undefined
   /** The source's settled-boot gap, from the bridge projection. */
   bootGap: ServerBootGap | undefined
@@ -57,7 +64,9 @@ export function PluginDiagnosticLine({ diagnostic, bootGap, t }: {
           )}
           role="status"
         >
-          <strong>{t('pluginDiagnosticLabel')}：{pluginDiagnosticText(diagnostic.state, t)}</strong>
+          <strong>
+            {t('pluginDiagnosticLabel')}：{pluginDiagnosticText(diagnostic.state, t)}
+          </strong>
           {showDetail && diagnostic.pluginId !== undefined && <span>{diagnostic.pluginId}</span>}
           {showDetail && diagnostic.message !== undefined && <span>{diagnostic.message}</span>}
         </p>
@@ -65,7 +74,9 @@ export function PluginDiagnosticLine({ diagnostic, bootGap, t }: {
       {bootGap !== undefined && (
         <>
           <p className={clsx(css.pluginDiagnostic, css.pluginDiagnosticWarn)} role="status">
-            <strong>{t('bootGapLabel')}：{bootGapText(bootGap, t)}</strong>
+            <strong>
+              {t('bootGapLabel')}：{bootGapText(bootGap, t)}
+            </strong>
             {/* The services are ALREADY inside the sentence; re-rendering them duplicates the id. The
                 failed-id list is the complementary half (sentence = count, span = ids). */}
             {(bootGap.failedIds ?? []).length > 0 && <span>{(bootGap.failedIds ?? []).join(', ')}</span>}

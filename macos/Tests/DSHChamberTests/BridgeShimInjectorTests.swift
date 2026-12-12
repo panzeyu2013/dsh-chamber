@@ -1,3 +1,4 @@
+import WebKit
 //
 //  BridgeShimInjectorTests.swift
 //  DSHChamberTests
@@ -7,7 +8,7 @@
 //  本文件钉住令牌的生成、注入与 shim 侧校验面。
 //
 import XCTest
-import WebKit
+
 @testable import DSHChamber
 
 final class BridgeShimInjectorTests: XCTestCase {
@@ -40,10 +41,12 @@ final class BridgeShimInjectorTests: XCTestCase {
         XCTAssertTrue(BridgeShimInjector.install(config: config, source: "var a = 1"))
         XCTAssertEqual(config.userContentController.userScripts.count, 1)
         XCTAssertTrue(BridgeShimInjector.isInstalled(in: config))
-        XCTAssertFalse(BridgeShimInjector.install(config: config, source: "var a = 2"),
-                       "已安装 → 二次 install 必须 no-op（不依赖 TypeError 兜底）")
-        XCTAssertEqual(config.userContentController.userScripts.count, 1,
-                       "绝不重复注册（重复的 documentStart 执行会撞非可配置 defineProperty）")
+        XCTAssertFalse(
+            BridgeShimInjector.install(config: config, source: "var a = 2"),
+            "已安装 → 二次 install 必须 no-op（不依赖 TypeError 兜底）")
+        XCTAssertEqual(
+            config.userContentController.userScripts.count, 1,
+            "绝不重复注册（重复的 documentStart 执行会撞非可配置 defineProperty）")
         let script = config.userContentController.userScripts[0]
         XCTAssertEqual(script.source, BridgeShimInjector.installedMarker + "\nvar a = 1")
         XCTAssertEqual(script.injectionTime, .atDocumentStart)
@@ -63,12 +66,15 @@ final class BridgeShimInjectorTests: XCTestCase {
         guard let shim = try? String(contentsOf: url, encoding: .utf8) else {
             return XCTFail("shim 源码不可读：\(url.path)")
         }
-        XCTAssertTrue(shim.contains("var NATIVE_CHANNEL_TOKEN = '\(BridgeShimInjector.nativeTokenPlaceholder)'"),
-                      "shim 必须声明令牌占位符")
+        XCTAssertTrue(
+            shim.contains("var NATIVE_CHANNEL_TOKEN = '\(BridgeShimInjector.nativeTokenPlaceholder)'"),
+            "shim 必须声明令牌占位符")
         XCTAssertTrue(shim.contains("function requireNativeToken(token)"))
-        for entry in ["function resolveInvocation(token, replyDocumentId, id, result, err)",
-                      "function emitToListeners(token, event, payload, expectedDocumentId)",
-                      "function (token) {"] {
+        for entry in [
+            "function resolveInvocation(token, replyDocumentId, id, result, err)",
+            "function emitToListeners(token, event, payload, expectedDocumentId)",
+            "function (token) {",
+        ] {
             XCTAssertTrue(shim.contains(entry), "内部入口必须收令牌参数：\(entry)")
         }
         // 三个内部入口各调用一次校验（resolve / emit / rehydrate）。
@@ -77,9 +83,11 @@ final class BridgeShimInjectorTests: XCTestCase {
         // 页面级重复注入也必须惰性——显式标记位，而不是等非可配置
         // defineProperty 在第二份副本执行时抛 TypeError（公开面 info 水化成功
         // 前不存在，"dshChamber in window" 守卫覆盖不到那个窗口）。
-        XCTAssertTrue(shim.contains("__dshChamberShimInstalled"),
-                      "shim 必须带显式重复注入标记")
-        XCTAssertTrue(shim.contains("if (window.__dshChamberShimInstalled === true) return"),
-                      "标记命中即 inert（第二次 documentStart 执行 no-op）")
+        XCTAssertTrue(
+            shim.contains("__dshChamberShimInstalled"),
+            "shim 必须带显式重复注入标记")
+        XCTAssertTrue(
+            shim.contains("if (window.__dshChamberShimInstalled === true) return"),
+            "标记命中即 inert（第二次 documentStart 执行 no-op）")
     }
 }

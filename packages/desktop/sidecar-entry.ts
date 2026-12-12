@@ -30,11 +30,7 @@ import {
   startLoginShellEnvironment,
   type StateRootLease,
 } from './control-plane-module.ts'
-import {
-  acquireHostRootLease,
-  describeHostRootLeaseFailure,
-  describeStateRootLeaseError,
-} from './host-root-lease.ts'
+import { acquireHostRootLease, describeHostRootLeaseFailure, describeStateRootLeaseError } from './host-root-lease.ts'
 import {
   drainDeepLinkLaunches,
   retryRendererDelivery,
@@ -50,24 +46,19 @@ import {
   projectInstances,
 } from './shell-core.ts'
 import { readRosterSnapshot } from './registry-projection.ts'
-import {
-  MAX_INBOUND_FRAME_BYTES,
-  createNodeEdges,
-  HOST_INBOUND,
-  QUIT_INBOUND_ERROR,
-} from './node-edges.ts'
+import { MAX_INBOUND_FRAME_BYTES, createNodeEdges, HOST_INBOUND, QUIT_INBOUND_ERROR } from './node-edges.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
 import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
 import { buildHeadlessCtx, settleShutdownLegs, type HeadlessCtxAssembly } from './sidecar-ctx.ts'
-import { APP_SESSION_ID_ENV, APP_SESSION_ID_FLAG, APP_SESSION_ID_PATTERN, resolveAppSessionId } from './connection-intent.ts'
+import {
+  APP_SESSION_ID_ENV,
+  APP_SESSION_ID_FLAG,
+  APP_SESSION_ID_PATTERN,
+  resolveAppSessionId,
+} from './connection-intent.ts'
 import { disposeForwardService } from './shell-ipc-open-in.ts'
 import type { HeadlessUpdateController, NativeUpdaterBridge } from './update-headless.ts'
-import {
-  EXIT_GRACEFUL,
-  EXIT_LOCK_CONFLICT,
-  EXIT_RUNTIME_CRASH,
-  EXIT_STARTUP_FAILURE,
-} from './sidecar-exit-codes.ts'
+import { EXIT_GRACEFUL, EXIT_LOCK_CONFLICT, EXIT_RUNTIME_CRASH, EXIT_STARTUP_FAILURE } from './sidecar-exit-codes.ts'
 
 // console→stderr 重定向在文件头第一条 import 的模块体内，先于本文件任何其它依赖求值。
 
@@ -89,7 +80,7 @@ function parseArgs(argv: readonly string[]): {
 } {
   const get = (flag: string): string | null => {
     const i = argv.indexOf(flag)
-    return i >= 0 && i + 1 < argv.length ? argv[i + 1] ?? null : null
+    return i >= 0 && i + 1 < argv.length ? (argv[i + 1] ?? null) : null
   }
   const userDataDir = get('--user-data-dir')
   if (userDataDir === null || userDataDir.length === 0) {
@@ -113,7 +104,9 @@ const args = parseArgs(process.argv.slice(2))
 // 应用会话身份（非秘密；flag > env）：非法/缺失 = 意图功能关闭（行为与今天逐字相同），绝不 exit。
 const appSession = resolveAppSessionId(process.argv.slice(2), process.env)
 if (appSession.rejected !== null) {
-  console.error(`[sidecar] 忽略非法的应用会话身份 ${appSession.rejected === 'flag' ? APP_SESSION_ID_FLAG : APP_SESSION_ID_ENV}（形状 ${APP_SESSION_ID_PATTERN.source}；连接意图功能关闭）`)
+  console.error(
+    `[sidecar] 忽略非法的应用会话身份 ${appSession.rejected === 'flag' ? APP_SESSION_ID_FLAG : APP_SESSION_ID_ENV}（形状 ${APP_SESSION_ID_PATTERN.source}；连接意图功能关闭）`,
+  )
 }
 mkdirSync(args.userDataDir, { recursive: true })
 
@@ -139,7 +132,9 @@ if (existsSync(lockFile)) {
         alive = (err as NodeJS.ErrnoException).code === 'EPERM'
       }
       if (alive) {
-        console.error(`[sidecar] 目录锁被占用（pid=${recordedPid}，本进程 ppid=${process.ppid}）——另一 flavor/实例正在使用 ${args.userDataDir}，退出`)
+        console.error(
+          `[sidecar] 目录锁被占用（pid=${recordedPid}，本进程 ppid=${process.ppid}）——另一 flavor/实例正在使用 ${args.userDataDir}，退出`,
+        )
         process.exit(EXIT_LOCK_CONFLICT)
       }
     }
@@ -157,7 +152,9 @@ const ipcRegistrar: IpcRegistrar = {
 }
 
 const { writeProtocolLineResult } = createProtocolWriter(process.stdout, retryRendererDelivery, safeStringify)
-function writeProtocolLine(frame: unknown): boolean { return writeProtocolLineResult(frame) === 'queued' }
+function writeProtocolLine(frame: unknown): boolean {
+  return writeProtocolLineResult(frame) === 'queued'
+}
 
 const pendingEdges = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>()
 let nextEdgeId = 1
@@ -180,9 +177,7 @@ const nodeEdges = createNodeEdges({
     return new Promise<unknown>((resolve, reject) => {
       const edgeId = nextEdgeId
       nextEdgeId += 1
-      const timeoutMs = INTERACTIVE_EDGE_METHODS.has(method)
-        ? INTERACTIVE_EDGE_TIMEOUT_MS
-        : EDGE_TIMEOUT_MS
+      const timeoutMs = INTERACTIVE_EDGE_METHODS.has(method) ? INTERACTIVE_EDGE_TIMEOUT_MS : EDGE_TIMEOUT_MS
       const timer = setTimeout(() => {
         if (!pendingEdges.has(edgeId)) return
         pendingEdges.delete(edgeId)
@@ -190,13 +185,19 @@ const nodeEdges = createNodeEdges({
       }, timeoutMs)
       timer.unref?.()
       pendingEdges.set(edgeId, {
-        resolve(v) { clearTimeout(timer); resolve(v) },
-        reject(e) { clearTimeout(timer); reject(e) },
+        resolve(v) {
+          clearTimeout(timer)
+          resolve(v)
+        },
+        reject(e) {
+          clearTimeout(timer)
+          reject(e)
+        },
       })
       // 拒发（超限/背压/不可序列化）必须让本次 edge 立即失败：edge 帧只有 edgeId 没有 id，
       // 写不出可判定失败帧 → 在 node 内直接结算自己的 pendingEdges，无协议往返。
       if (!writeProtocolLine({ edge: method, payload, edgeId }) && pendingEdges.delete(edgeId)) {
-        clearTimeout(timer)        // 显式取消超时兜底（delete 已使回调 no-op，这里避免悬挂定时器）
+        clearTimeout(timer) // 显式取消超时兜底（delete 已使回调 no-op，这里避免悬挂定时器）
         reject(new Error(`host edge 帧被拒发（出站门/有界背压）：${method}`))
       }
     })
@@ -217,11 +218,7 @@ const nodeEdges = createNodeEdges({
       throw new Error('sidecar-edges:quit-facts-before-ctx-ready')
     }
     const facts = headless.quitFacts()
-    const hideOnClose = shouldHideToTray(
-      facts.windowCloseBehavior,
-      input.recoveryAvailable,
-      input.quitRequested,
-    )
+    const hideOnClose = shouldHideToTray(facts.windowCloseBehavior, input.recoveryAvailable, input.quitRequested)
     if (!input.quitRequested || (!facts.quitConfirmation && !input.updatePending)) {
       return { hideOnClose, quitNeedsConfirm: false, quitReasons: [] }
     }
@@ -358,7 +355,9 @@ if (args.dshPath === null && dshPath !== null) {
 if (process.argv[2] === '--recover-local-profile') {
   const { recoverLocalProfile } = await import('./local-profile-recovery.ts')
   const result = await recoverLocalProfile(args.userDataDir, dshPath)
-  await new Promise<void>(resolve => { process.stdout.write(`${JSON.stringify(result)}\n`, () => resolve()) })
+  await new Promise<void>(resolve => {
+    process.stdout.write(`${JSON.stringify(result)}\n`, () => resolve())
+  })
   process.exit(result.ok ? EXIT_GRACEFUL : EXIT_STARTUP_FAILURE)
 }
 const shellVersion = ((): string => {
@@ -412,7 +411,9 @@ async function boot(): Promise<void> {
   // 首个宿主 spawn 前 await」，退出/致命早退由 abortLoginShell() 中止。
   loginShellAbort = new AbortController()
   const loginShellEnvironment = startLoginShellEnvironment(
-    message => { console.error(`[sidecar] ${message}`) },
+    message => {
+      console.error(`[sidecar] ${message}`)
+    },
     { signal: loginShellAbort.signal },
   )
   const loginShellStartedAt = performance.now()
@@ -424,26 +425,33 @@ async function boot(): Promise<void> {
 
   // 无头 ctx（async：启动前导 reap 本地插件写进程账目；edges = 上方 nodeEdges 同一实例——
   // 单装配不变式，publish/确认对话框/设置副作用与 installIpcHandlers 投递状态机同对象）。
-/** 原生更新器桥：壳声明 --native-updater sparkle 时把「下载 / 重启并安装」转成 edge
- * 交给壳内 Sparkle；能力探测失败一律 false（保持 blocked-available），绝不假装能安装。 */
-const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 'sparkle'
-  ? {
-      async available() {
-        // 壳回报 available + error（坏 feed/密钥/未启动）；error 供页面走诚实失败态，而不是永远停在 checking。
-        const reply = await nodeEdges.sendEdge('updateNativeCapability', null) as { available?: unknown, error?: unknown } | null
-        return {
-          available: reply?.available === true,
-          error: typeof reply?.error === 'string' && reply.error.length > 0 ? reply.error : null,
+  /** 原生更新器桥：壳声明 --native-updater sparkle 时把「下载 / 重启并安装」转成 edge
+   * 交给壳内 Sparkle；能力探测失败一律 false（保持 blocked-available），绝不假装能安装。 */
+  const nativeUpdater: NativeUpdaterBridge | undefined =
+    args.nativeUpdater === 'sparkle'
+      ? {
+          async available() {
+            // 壳回报 available + error（坏 feed/密钥/未启动）；error 供页面走诚实失败态，而不是永远停在 checking。
+            const reply = (await nodeEdges.sendEdge('updateNativeCapability', null)) as {
+              available?: unknown
+              error?: unknown
+            } | null
+            return {
+              available: reply?.available === true,
+              error: typeof reply?.error === 'string' && reply.error.length > 0 ? reply.error : null,
+            }
+          },
+          async trigger(kind) {
+            const reply = (await nodeEdges.sendEdge('updateNativeAction', { kind })) as {
+              ok?: unknown
+              error?: unknown
+            } | null
+            if (reply?.ok === true) return { ok: true as const }
+            const error = typeof reply?.error === 'string' ? reply.error : 'native updater refused'
+            return { ok: false as const, error }
+          },
         }
-      },
-      async trigger(kind) {
-        const reply = await nodeEdges.sendEdge('updateNativeAction', { kind }) as { ok?: unknown; error?: unknown } | null
-        if (reply?.ok === true) return { ok: true as const }
-        const error = typeof reply?.error === 'string' ? reply.error : 'native updater refused'
-        return { ok: false as const, error }
-      },
-    }
-  : undefined
+      : undefined
 
   headless = await buildHeadlessCtx(args.userDataDir, nodeEdges, {
     builtinDshWorkspace: dshPath,
@@ -467,9 +475,12 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
   ipcRegistrar.handle(IPC_CHANNELS.SSH_ROSTER_SNAPSHOT, () => readRosterSnapshot(rosterManager, projectInstances))
   ipcRegistrar.handle(IPC_CHANNELS.SSH_RECOVERY_HINT, payload => {
     const { id, reason, expectedOwner } = (payload ?? {}) as { id?: unknown; reason?: unknown; expectedOwner?: unknown }
-    if (id !== null && (typeof id !== 'string' || !INSTANCE_ID_PATTERN.test(id))) throw new Error('invalid recovery source')
-    if (reason !== 'selection' && reason !== 'online' && reason !== 'foreground') throw new Error('invalid recovery hint')
-    if (expectedOwner !== undefined && (typeof expectedOwner !== 'string' || expectedOwner.length > 64)) throw new Error('invalid recovery owner')
+    if (id !== null && (typeof id !== 'string' || !INSTANCE_ID_PATTERN.test(id)))
+      throw new Error('invalid recovery source')
+    if (reason !== 'selection' && reason !== 'online' && reason !== 'foreground')
+      throw new Error('invalid recovery hint')
+    if (expectedOwner !== undefined && (typeof expectedOwner !== 'string' || expectedOwner.length > 64))
+      throw new Error('invalid recovery owner')
     if (!headless) return null
     const manager = headless.ctx.transportManager
     const current = id === null ? null : manager.status(id)
@@ -516,17 +527,17 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
           if (dshPath !== null) return dshPath
           throw new Error('dsh workspace not resolved (--dsh-path 未提供)')
         },
-        canStartLocal: () =>
-          dshPath !== null
-            ? { ok: true }
-            : { ok: false, reason: '--dsh-path 未提供' },
+        canStartLocal: () => (dshPath !== null ? { ok: true } : { ok: false, reason: '--dsh-path 未提供' }),
         canExposeLocal: () => true,
       }
     : (headless!.localSpawnGates as unknown as SpawnGateShape)
   const recovery = createLocalRecoveryDiagnostics(args.userDataDir, payload => {
     writeProtocolLine({ notify: 'localHostFailure', payload })
   })
-  const hostLauncher = path.join(moduleDir, isPackagedSidecarRuntime() ? 'local-host-launcher.js' : 'local-host-launcher.ts')
+  const hostLauncher = path.join(
+    moduleDir,
+    isPackagedSidecarRuntime() ? 'local-host-launcher.js' : 'local-host-launcher.ts',
+  )
   const controlPlane = createControlPlane({
     port: args.port ?? 17500,
     localConnectionOptions: {
@@ -557,12 +568,12 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
       primaryRuntimeDir: path.join(sidecarResourceDir, 'primary-runtime'),
       officeSkillsDir: path.join(sidecarResourceDir, 'office-skills'),
       ...(isPackagedSidecarRuntime() && dshPath === path.join(moduleDir, 'vendor', 'dsh')
-        ? { packagedDshWorkspace: dshPath } : {}),
+        ? { packagedDshWorkspace: dshPath }
+        : {}),
     },
     getDshWorkspacePath: () => spawnGates.getDshWorkspacePath(),
-    canStartLocal: () => localTaskProtection.preparing
-      ? { ok: false, reason: 'update-installing' }
-      : spawnGates.canStartLocal(),
+    canStartLocal: () =>
+      localTaskProtection.preparing ? { ok: false, reason: 'update-installing' } : spawnGates.canStartLocal(),
     canExposeLocal: () => spawnGates.canExposeLocal(),
   })
 
@@ -618,7 +629,7 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
     // 派生 promise 会变未处理拒绝并命中本文件的 unhandledRejection→exit 1；失败仍 loud。
     void headless.runStartupTail().then(
       () => drainDeepLinkLaunches(),
-      (error) => {
+      error => {
         console.error('[sidecar] 启动尾部异常（drain 仍执行）：' + String(error))
         drainDeepLinkLaunches()
       },
@@ -677,7 +688,7 @@ async function shutdown(code: number): Promise<void> {
   // 更新控制器停表：定时器已 unref，退出路径再显式停掉，清理收尾期间绝不再发起网络检查；
   // stop 是 headless 附加成员（控制器契约面只保证 UpdateController）。
   try {
-    (ctx?.updateController as HeadlessUpdateController | undefined)?.stop()
+    ;(ctx?.updateController as HeadlessUpdateController | undefined)?.stop()
   } catch (error) {
     console.error('[sidecar] 更新控制器停表失败：' + String(error))
   }
@@ -686,7 +697,7 @@ async function shutdown(code: number): Promise<void> {
     const stallMs = shutdownStallMs()
     if (stallMs > 0) {
       console.error(`[sidecar] 测试注入：退出清理人为挂起 ${stallMs}ms（${TEST_SHUTDOWN_STALL_ENV}）`)
-      await new Promise<void>((resolve) => setTimeout(resolve, stallMs))
+      await new Promise<void>(resolve => setTimeout(resolve, stallMs))
     }
     // dispose 与 cp.stop 并行（allSettled）：串行会把退出耗时变成两者之和，cp.stop（本地
     // dsh/ssh 子进程回收腿）可能在硬顶到点前还没启动就被强退，留下孤儿进程。Electron main
@@ -714,7 +725,7 @@ async function shutdown(code: number): Promise<void> {
   const completed = await Promise.race([
     // cleanup 内部已 catch 全部失败、不会 reject（Promise.race 的 reject 分支会成为未处理拒绝并命中 exit 1）。
     cleanup.then(() => true as const),
-    new Promise<false>((resolve) => {
+    new Promise<false>(resolve => {
       deadlineTimer = setTimeout(() => resolve(false), cleanupDeadlineMs)
     }),
   ])
@@ -727,18 +738,22 @@ async function shutdown(code: number): Promise<void> {
   process.exit(code)
 }
 
-void boot().catch((err) => {
+void boot().catch(err => {
   // 租约错误带机器可读 code（state_root_locked 等）+ root + holder pid/flavor；其余沿用
   // String(err)。释放 best-effort：绝不因释放异常改写 fatal 退出码。
   const detail = describeStateRootLeaseError(err) ?? String(err)
   console.error(`[sidecar] boot 失败（fatal exit ${EXIT_STARTUP_FAILURE}）：` + detail)
   abortLoginShell()
-  try { hostRootLease?.release() } catch { /* exit listener 兜底 */ }
+  try {
+    hostRootLease?.release()
+  } catch {
+    /* exit listener 兜底 */
+  }
   process.exit(EXIT_STARTUP_FAILURE)
 })
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
-rl.on('line', (line) => {
+rl.on('line', line => {
   if (line.length === 0) return
   // 入站帧字节上限（与 Swift FrameCodec.maxFrameBytes 4 MiB 锁步，测试读同一常量）。超限行
   // 绝不进 JSON.parse（内存/CPU 放大面），loud 记账后丢弃该行并继续服务（镜像 Swift 接收侧
@@ -751,7 +766,7 @@ rl.on('line', (line) => {
     )
     return
   }
-  void handleInboundLine(line).catch((err) => {
+  void handleInboundLine(line).catch(err => {
     console.error('[sidecar] 入站处理异常：' + String(err))
   })
 })
@@ -766,16 +781,22 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   })
 }
 
-process.on('uncaughtException', (err) => {
+process.on('uncaughtException', err => {
   console.error(`[sidecar] uncaughtException（fatal exit ${EXIT_RUNTIME_CRASH}）：` + String(err))
   abortLoginShell()
   process.exit(EXIT_RUNTIME_CRASH)
 })
-process.on('unhandledRejection', (reason) => {
+process.on('unhandledRejection', reason => {
   console.error(`[sidecar] unhandledRejection（fatal exit ${EXIT_RUNTIME_CRASH}）：` + String(reason))
   abortLoginShell()
   process.exit(EXIT_RUNTIME_CRASH)
 })
 // 最后一道：任何未显式覆盖的 process.exit（含未来新增的 fatal 分支）都不得留下游离的
 // 登录 shell 进程组。admission 是同步的 best-effort；显式调用点仍是主路径。
-process.on('exit', () => { try { abortLoginShell() } catch { /* never mask the exit code */ } })
+process.on('exit', () => {
+  try {
+    abortLoginShell()
+  } catch {
+    /* never mask the exit code */
+  }
+})

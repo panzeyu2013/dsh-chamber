@@ -8,18 +8,18 @@
  * 非空且 integrity 是受支持 SRI——缺失 integrity 的版本可展示但不得进入安装路径，安装层
  * 对顶层 tarball 做流式 SRI 校验，与门禁同源同口径）。
  */
-import { EXACT_SEMVER, compareSemverAsc } from './version-safety.ts';
-import type { RegistryMetadata } from './registry-metadata.ts';
-import { canonicalRegistryOrigin, isAllowedRegistryUrl, registryRedirectOrigins } from './registry-url.ts';
-import { isSupportedIntegrity } from './registry-integrity.ts';
+import { EXACT_SEMVER, compareSemverAsc } from './version-safety.ts'
+import type { RegistryMetadata } from './registry-metadata.ts'
+import { canonicalRegistryOrigin, isAllowedRegistryUrl, registryRedirectOrigins } from './registry-url.ts'
+import { isSupportedIntegrity } from './registry-integrity.ts'
 
 /** Immutable, source-bound input accepted by the runtime installer. */
 export interface RuntimeInstallResolution {
-  packageName: string;
-  version: string;
-  registryOrigin: string;
-  tarball: string;
-  integrity: string;
+  packageName: string
+  version: string
+  registryOrigin: string
+  tarball: string
+  integrity: string
 }
 
 /**
@@ -58,38 +58,38 @@ export function bindRuntimeInstallResolution(
  * true，已有在途返回 false，end 结束在途后允许再入。
  */
 export class SingleFlight {
-  private busy = false;
+  private busy = false
 
   tryBegin(): boolean {
-    if (this.busy) return false;
-    this.busy = true;
-    return true;
+    if (this.busy) return false
+    this.busy = true
+    return true
   }
 
   /** 结束在途（无论是否在途都安全；不在途时调用无副作用）。 */
   end(): void {
-    this.busy = false;
+    this.busy = false
   }
 
   get inFlight(): boolean {
-    return this.busy;
+    return this.busy
   }
 }
 
 /** 「选择当前激活版本 = 无操作」：chosen 与 active 都非 null 且相等 → true。 */
 export function isNoopSelection(chosen: string | null, active: string | null): boolean {
-  return chosen !== null && active !== null && chosen === active;
+  return chosen !== null && active !== null && chosen === active
 }
 
 /** 版本选择器条目（design 18 §3.6 前端显示规格 A.2）。 */
 export interface VersionListEntry {
-  version: string;
+  version: string
   /** dist-tags.latest 推荐标记（meta.latest 为 null 或不在列表时恒 false）。 */
-  latest: boolean;
+  latest: boolean
   /** 离线缓存版本标记：version ∈ cachedVersions。 */
-  cached: boolean;
+  cached: boolean
   /** 兼容基线以下警示：compatibilityBaseline 非空且 version 严格低于基线。 */
-  belowBaseline: boolean;
+  belowBaseline: boolean
 }
 
 /**
@@ -98,9 +98,9 @@ export interface VersionListEntry {
  * only narrows the result and turns non-semver input into null.
  */
 export function compareRuntimeVersions(a: string, b: string): -1 | 0 | 1 | null {
-  if (!EXACT_SEMVER.test(a) || !EXACT_SEMVER.test(b)) return null;
-  const compared = compareSemverAsc(a, b);
-  return compared === 0 ? 0 : compared < 0 ? -1 : 1;
+  if (!EXACT_SEMVER.test(a) || !EXACT_SEMVER.test(b)) return null
+  const compared = compareSemverAsc(a, b)
+  return compared === 0 ? 0 : compared < 0 ? -1 : 1
 }
 
 /** Downgrade predicate for activation-intent arming — the single source of the
@@ -109,12 +109,12 @@ export function compareRuntimeVersions(a: string, b: string): -1 | 0 | 1 | null 
  *  downgrade is still a real data rollback (arms stash + target-data restore), not a
  *  plain switch. Returns false when `active` is absent or the versions are not comparable. */
 export function isVersionDowngrade(target: string, active: string | null): boolean {
-  return active !== null && compareRuntimeVersions(target, active) === -1;
+  return active !== null && compareRuntimeVersions(target, active) === -1
 }
 
 /** 降序比较：升序结果取反（compareSemverAsc(b, a)）。 */
 function semverCompareDesc(a: string, b: string): number {
-  return compareSemverAsc(b, a);
+  return compareSemverAsc(b, a)
 }
 
 /** Registry 单条候选版本是否可入列表。 */
@@ -122,8 +122,8 @@ function isListable(
   v: string,
   byVersion: ReadonlyMap<string, { version: string; tarball: string; integrity: string | null }>,
 ): boolean {
-  const record = byVersion.get(v);
-  return record !== undefined && record.tarball.length > 0 && EXACT_SEMVER.test(v);
+  const record = byVersion.get(v)
+  return record !== undefined && record.tarball.length > 0 && EXACT_SEMVER.test(v)
 }
 
 /**
@@ -138,54 +138,51 @@ function isListable(
  */
 export function buildVersionList(
   meta: {
-    latest: string | null;
-    versions: readonly string[];
-    byVersion: ReadonlyMap<string, { version: string; tarball: string; integrity: string | null }>;
+    latest: string | null
+    versions: readonly string[]
+    byVersion: ReadonlyMap<string, { version: string; tarball: string; integrity: string | null }>
   },
   opts: { active: string | null; cachedVersions: string[]; compatibilityBaseline: string | null },
 ): VersionListEntry[] {
-  const byVersion = meta.byVersion;
+  const byVersion = meta.byVersion
   // cachedVersions 是 controller 对目录树跑完整性/平台校验后的投影；这里仍过滤精确
   // semver，避免脏存储名进入 renderer。
-  const cached = new Set(opts.cachedVersions.filter((version) => EXACT_SEMVER.test(version)));
-  const emitted = new Set<string>();
-  const entries: VersionListEntry[] = [];
+  const cached = new Set(opts.cachedVersions.filter(version => EXACT_SEMVER.test(version)))
+  const emitted = new Set<string>()
+  const entries: VersionListEntry[] = []
 
   const makeEntry = (v: string): VersionListEntry => {
-    const baseline = opts.compatibilityBaseline;
-    const belowBaseline =
-      baseline !== null && EXACT_SEMVER.test(baseline) && compareSemverAsc(v, baseline) < 0;
+    const baseline = opts.compatibilityBaseline
+    const belowBaseline = baseline !== null && EXACT_SEMVER.test(baseline) && compareSemverAsc(v, baseline) < 0
     return {
       version: v,
       latest: meta.latest !== null && v === meta.latest,
       cached: cached.has(v),
       belowBaseline,
-    };
-  };
+    }
+  }
 
   // 1. active 置顶（存在则第一个；后续从其余列表剔除，天然去重）。
   if (opts.active !== null && EXACT_SEMVER.test(opts.active)) {
-    entries.push(makeEntry(opts.active));
-    emitted.add(opts.active);
+    entries.push(makeEntry(opts.active))
+    emitted.add(opts.active)
   }
 
   // 其余候选：registry 可列出版本 ∪ 本地缓存版本，统一降序；latest 只打标记、不参与排序。
-  const candidates = new Set<string>();
+  const candidates = new Set<string>()
   for (const version of meta.versions) {
-    if (isListable(version, byVersion)) candidates.add(version);
+    if (isListable(version, byVersion)) candidates.add(version)
   }
-  for (const version of cached) candidates.add(version);
-  const rest = [...candidates]
-    .filter((v) => !emitted.has(v))
-    .sort(semverCompareDesc);
+  for (const version of cached) candidates.add(version)
+  const rest = [...candidates].filter(v => !emitted.has(v)).sort(semverCompareDesc)
 
   // 3. 其余按 semver 降序（candidates 已在上面按 emitted 去重）。
   for (const v of rest) {
-    emitted.add(v);
-    entries.push(makeEntry(v));
+    emitted.add(v)
+    entries.push(makeEntry(v))
   }
 
-  return entries;
+  return entries
 }
 
 /**
@@ -194,12 +191,12 @@ export function buildVersionList(
  */
 export function versionExists(
   meta: {
-    byVersion: ReadonlyMap<string, { version: string; tarball: string; integrity: string | null }>;
+    byVersion: ReadonlyMap<string, { version: string; tarball: string; integrity: string | null }>
   },
   version: string,
 ): boolean {
-  const record = meta.byVersion.get(version);
-  return record !== undefined && record.tarball.length > 0 && isSupportedIntegrity(record.integrity);
+  const record = meta.byVersion.get(version)
+  return record !== undefined && record.tarball.length > 0 && isSupportedIntegrity(record.integrity)
 }
 
 /**
@@ -208,14 +205,14 @@ export function versionExists(
  * 置顶，这样断网/镜像挂时用户仍可回滚到任一已缓存版本。
  */
 export function buildCachedVersionList(cachedVersions: string[], active: string | null): VersionListEntry[] {
-  const entries: VersionListEntry[] = [];
-  const seen = new Set<string>();
+  const entries: VersionListEntry[] = []
+  const seen = new Set<string>()
   const add = (v: string): void => {
-    if (!EXACT_SEMVER.test(v) || seen.has(v)) return;
-    seen.add(v);
-    entries.push({ version: v, latest: false, cached: true, belowBaseline: false });
-  };
-  if (active !== null) add(active);
-  for (const v of cachedVersions) add(v);
-  return entries;
+    if (!EXACT_SEMVER.test(v) || seen.has(v)) return
+    seen.add(v)
+    entries.push({ version: v, latest: false, cached: true, belowBaseline: false })
+  }
+  if (active !== null) add(active)
+  for (const v of cachedVersions) add(v)
+  return entries
 }

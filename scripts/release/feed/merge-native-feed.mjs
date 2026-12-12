@@ -42,15 +42,16 @@ import {
   appcastSparkleField,
 } from '../preflight/release-artifacts.mjs'
 
-export const MERGE_USAGE = '用法：merge-native-feed.mjs --beta <beta feed> [--stable <stable feed>] '
-  + '[--previous <上次发布的滚动 feed>] [--download-url-prefix <url>] [--beta-item-limit <n>] -o <out>'
+export const MERGE_USAGE =
+  '用法：merge-native-feed.mjs --beta <beta feed> [--stable <stable feed>] ' +
+  '[--previous <上次发布的滚动 feed>] [--download-url-prefix <url>] [--beta-item-limit <n>] -o <out>'
 
 /**
  * 一条 appcast item 的完整 `<item …>…</item>` 块（逐字保留用）。
  * 与 verify 共用 APPCAST_ITEM_PATTERN——merge 放行的 item 必须同样被 verify 看见。
  */
 export function appcastItemBlocks(xml) {
-  return [...String(xml).matchAll(APPCAST_ITEM_PATTERN)].map((match) => match[0])
+  return [...String(xml).matchAll(APPCAST_ITEM_PATTERN)].map(match => match[0])
 }
 
 /**
@@ -58,7 +59,10 @@ export function appcastItemBlocks(xml) {
  * 按数值段比较；缺失段按 0。纯函数，单测直测。
  */
 export function compareSparkleVersions(left, right) {
-  const parse = (value) => String(value ?? '').split('.').map((segment) => Number.parseInt(segment, 10))
+  const parse = value =>
+    String(value ?? '')
+      .split('.')
+      .map(segment => Number.parseInt(segment, 10))
   const a = parse(left)
   const b = parse(right)
   const length = Math.max(a.length, b.length)
@@ -123,30 +127,35 @@ export function mergeRollingBetaFeed({
   }
   const indent = /([ \t]*)$/.exec(before)?.[1] ?? ''
   const betaBlocks = appcastItemBlocks(betaFeedXml)
-  const unclassifiable = betaBlocks.filter((item) => !appcastItemIsFinal(item) && !appcastItemIsPrerelease(item))
+  const unclassifiable = betaBlocks.filter(item => !appcastItemIsFinal(item) && !appcastItemIsPrerelease(item))
   if (unclassifiable.length > 0) {
-    throw new Error('beta feed 有既不是 final 也不是 prerelease 的条目（缺/空 sparkle:shortVersionString）——拒绝搬运无法分类的条目')
+    throw new Error(
+      'beta feed 有既不是 final 也不是 prerelease 的条目（缺/空 sparkle:shortVersionString）——拒绝搬运无法分类的条目',
+    )
   }
-  const freshBetaItems = betaBlocks.filter((item) => !appcastItemIsFinal(item))
+  const freshBetaItems = betaBlocks.filter(item => !appcastItemIsFinal(item))
   if (freshBetaItems.length === 0) {
     throw new Error('beta feed 没有任何 beta 条目——拒绝用合并结果覆盖滚动 beta 通道')
   }
   // 旧 feed（--previous）里的条目同样要能分类，否则会在下面被当成 beta 条目搬进来。
-  if (previousFeedXml !== null
-    && appcastItemBlocks(previousFeedXml).some((item) => !appcastItemIsFinal(item) && !appcastItemIsPrerelease(item))) {
-    throw new Error('--previous feed 有既不是 final 也不是 prerelease 的条目（缺/空 sparkle:shortVersionString）——拒绝搬运无法分类的条目')
+  if (
+    previousFeedXml !== null &&
+    appcastItemBlocks(previousFeedXml).some(item => !appcastItemIsFinal(item) && !appcastItemIsPrerelease(item))
+  ) {
+    throw new Error(
+      '--previous feed 有既不是 final 也不是 prerelease 的条目（缺/空 sparkle:shortVersionString）——拒绝搬运无法分类的条目',
+    )
   }
   // 保留 --previous 里更早的 beta 条目：staging 可能因限额/下载失败少收归档，只搬新鲜条目会让
   // 更早的 beta 从通道里静默消失（旧客户端的版本链断掉）。按 sparkle:version 去重（新鲜条目优先）、
   // 版本倒序，再按 betaItemLimit 截断（口径同 generate_appcast 的 --maximum-versions）。
   // 新鲜 feed 自己出现重复 version = 畸形输入：**不许**靠去重悄悄修好（会丢掉一个真实条目）。
-  const freshVersions = freshBetaItems.map((item) => appcastSparkleField(item, 'version'))
+  const freshVersions = freshBetaItems.map(item => appcastSparkleField(item, 'version'))
   if (new Set(freshVersions).size !== freshVersions.length) {
     throw new Error('beta feed 自身有重复的 sparkle:version——拒绝搬运畸形 feed')
   }
-  const previousBetaItems = previousFeedXml === null
-    ? []
-    : appcastItemBlocks(previousFeedXml).filter((item) => appcastItemIsPrerelease(item))
+  const previousBetaItems =
+    previousFeedXml === null ? [] : appcastItemBlocks(previousFeedXml).filter(item => appcastItemIsPrerelease(item))
   const seenBetaVersions = new Set()
   const unionBetaItems = []
   for (const item of [...freshBetaItems, ...previousBetaItems]) {
@@ -155,26 +164,32 @@ export function mergeRollingBetaFeed({
     seenBetaVersions.add(version)
     unionBetaItems.push(item)
   }
-  unionBetaItems.sort((left, right) => compareSparkleVersions(
-    appcastSparkleField(right, 'version'), appcastSparkleField(left, 'version')))
+  unionBetaItems.sort((left, right) =>
+    compareSparkleVersions(appcastSparkleField(right, 'version'), appcastSparkleField(left, 'version')),
+  )
   const limit = Number.isInteger(betaItemLimit) && betaItemLimit > 0 ? betaItemLimit : 3
   const betaItems = unionBetaItems.slice(0, limit)
   // final 候选只认**可分类为 final** 的条目（shortVersionString 缺失/空不算 final）；stable 侧
   // 一颗可用的 final 都没有时退回 --previous 里已有的 final（可见性绝不删除）。
-  const stableFinals = appcastItemBlocks(stableFeedXml === null ? '' : stableFeedXml)
-    .filter((item) => appcastItemIsFinal(item))
-  const previousFinals = previousFeedXml === null
-    ? []
-    : appcastItemBlocks(previousFeedXml).filter((item) => appcastItemIsFinal(item))
+  const stableFinals = appcastItemBlocks(stableFeedXml === null ? '' : stableFeedXml).filter(item =>
+    appcastItemIsFinal(item),
+  )
+  const previousFinals =
+    previousFeedXml === null ? [] : appcastItemBlocks(previousFeedXml).filter(item => appcastItemIsFinal(item))
   // 取「stable ∪ previous」里版本最高的 final。--previous 只在 stable 侧没有可用 final 时兜底
   // 是不够的：releases/latest 是日期序，老系列的 hotfix 可能让 stable 侧比滚动 feed 里已发布的
   // final 更旧——用旧条目覆盖会让 beta 客户端看到的正式版倒退。
   let finalItem = null
   let finalFromStable = false
-  for (const [items, fromStable] of [[stableFinals, true], [previousFinals, false]]) {
+  for (const [items, fromStable] of [
+    [stableFinals, true],
+    [previousFinals, false],
+  ]) {
     for (const item of items) {
-      if (finalItem === null
-        || compareSparkleVersions(appcastSparkleField(item, 'version'), appcastSparkleField(finalItem, 'version')) > 0) {
+      if (
+        finalItem === null ||
+        compareSparkleVersions(appcastSparkleField(item, 'version'), appcastSparkleField(finalItem, 'version')) > 0
+      ) {
         finalItem = item
         finalFromStable = fromStable
       }
@@ -182,8 +197,10 @@ export function mergeRollingBetaFeed({
   }
   // 搬进滚动 feed 的 final 条目必须自带签名 enclosure：否则 beta 客户端会拒绝它，
   // 「能看到正式版」就只剩一个不可安装的条目（stable 腿自己也会断言签名，这里是纵深防御）。
-  if (finalItem !== null
-    && !appcastMainEnclosureTags(finalItem).some((tag) => /\bsparkle:edSignature="[^"]+"/.test(tag))) {
+  if (
+    finalItem !== null &&
+    !appcastMainEnclosureTags(finalItem).some(tag => /\bsparkle:edSignature="[^"]+"/.test(tag))
+  ) {
     throw new Error('候选 final 条目没有任何带 sparkle:edSignature 的 enclosure——拒绝把它搬进滚动 beta feed')
   }
   // 前缀只对 stable 来源的 final 生效（prefix 是 stable tag 的下载目录）；previous 来源的条目
@@ -200,21 +217,21 @@ export function mergeRollingBetaFeed({
     }
     seen.add(version)
   }
-  items.sort((left, right) => compareSparkleVersions(
-    appcastSparkleField(right, 'version'),
-    appcastSparkleField(left, 'version'),
-  ))
+  items.sort((left, right) =>
+    compareSparkleVersions(appcastSparkleField(right, 'version'), appcastSparkleField(left, 'version')),
+  )
   // before 已含首个 item 前的缩进；后续条目用同一缩进，after 原样接回（含 channel 尾巴）。
   const xml = `${before}${items.join('\n' + indent)}${after}`
   return {
     xml,
     betaItemCount: betaItems.length,
-    finalItem: finalItem === null
-      ? null
-      : {
-          version: appcastSparkleField(finalItem, 'version'),
-          shortVersionString: appcastSparkleField(finalItem, 'shortVersionString'),
-        },
+    finalItem:
+      finalItem === null
+        ? null
+        : {
+            version: appcastSparkleField(finalItem, 'version'),
+            shortVersionString: appcastSparkleField(finalItem, 'shortVersionString'),
+          },
   }
 }
 
@@ -224,8 +241,14 @@ export function parseMergeArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index]
     const value = args[index + 1]
-    if (argument === '--beta' || argument === '--stable' || argument === '--previous'
-      || argument === '--download-url-prefix' || argument === '--beta-item-limit' || argument === '-o') {
+    if (
+      argument === '--beta' ||
+      argument === '--stable' ||
+      argument === '--previous' ||
+      argument === '--download-url-prefix' ||
+      argument === '--beta-item-limit' ||
+      argument === '-o'
+    ) {
       if (value === undefined || value.startsWith('--')) return null
       index += 1
       if (argument === '--beta') options.beta = value
@@ -266,7 +289,9 @@ function main() {
     const finalItemToken = merged.finalItem === null ? '0' : '1'
     const finalShort = merged.finalItem === null ? 'none' : merged.finalItem.shortVersionString
     const finalSparkle = merged.finalItem === null ? 'none' : merged.finalItem.version
-    console.log(`merge-native-feed: betaItems=${merged.betaItemCount} finalItem=${finalItemToken} final=${finalShort} sparkleVersion=${finalSparkle}`)
+    console.log(
+      `merge-native-feed: betaItems=${merged.betaItemCount} finalItem=${finalItemToken} final=${finalShort} sparkleVersion=${finalSparkle}`,
+    )
     return 0
   } catch (error) {
     console.error(`merge-native-feed 失败：${error instanceof Error ? error.message : String(error)}`)

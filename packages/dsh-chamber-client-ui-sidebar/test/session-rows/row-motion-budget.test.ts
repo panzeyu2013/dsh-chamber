@@ -60,7 +60,7 @@ test('the shell delegates to upstream after checking the motion budget', () => {
 test('the browse tree renders the budgeted shell and keeps every caller gate', () => {
   assert.match(SECTION, /import \{ AnimatedRowsMotion \} from '\.\/rows\/animated-rows-motion\.tsx'/u)
   assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,800}?rowKeys=\{rowKeys\}/u)
-  assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,800}?role="tree" label=\{t\('section\.sessions'\)\}/u,
+  assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,800}?role="tree"\s+label=\{t\('section\.sessions'\)\}/u,
     'tree semantics / 可访问名仍由调用方 pin 住')
   assert.match(SECTION, /<AnimatedRowsMotion[\s\S]{0,900}?ready=\{motionReady\}/u,
     '拖拽在飞 / 数据未就绪时动效仍整体停用')

@@ -8,7 +8,8 @@ import AppKit
 import UserNotifications
 
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate,
-    MainWindowCloseDeciding, ShellPageFactsSink {
+    MainWindowCloseDeciding, ShellPageFactsSink
+{
 
     // MARK: - 常量（缺省值）
 
@@ -65,12 +66,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var signalSources: [DispatchSourceSignal] = []
     /// 原生崩溃最小诊断的安装结果（正常退出时据此清「上次异常退出」标记）。
     private var crashDiagnostics: CrashDiagnostics.Installation?
-    @MainActor private lazy var statusMenu = SessionTodoStatusMenu(showWindow: { [weak self] in
-        self?.showMainWindowFromStatusItem()
-    }, openSession: { [weak self] item, documentId in
-        self?.showMainWindowFromStatusItem()
-        self?.mainWindowController?.openSessionTodo(item, documentId: documentId)
-    })
+    @MainActor private lazy var statusMenu = SessionTodoStatusMenu(
+        showWindow: { [weak self] in
+            self?.showMainWindowFromStatusItem()
+        },
+        openSession: { [weak self] item, documentId in
+            self?.showMainWindowFromStatusItem()
+            self?.mainWindowController?.openSessionTodo(item, documentId: documentId)
+        })
     /// 本壳注册的 URL scheme（Info.plist.template CFBundleURLSchemes 同源）。
     static let deepLinkScheme = "dsh-chamber:"
     /// Help 菜单打开的项目页（仓库主页 = README/发布说明/issue 的统一入口；
@@ -220,10 +223,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let resolvedSidecar = PackagedLayout.resolveSidecar(
             env: env, resourcesDir: resourcesDir, isPackaged: isPackaged, exists: fileExists)
         guard let sidecarPath = resolvedSidecar ?? Self.findSidecarUpwards(),
-              fileExists(sidecarPath) else {
-            return fatalStartup(Self.missingSidecarMessage(
-                isPackaged: isPackaged, resourcesDir: resourcesDir,
-                explicitPath: env["DSH_CHAMBER_SHELL_SIDECAR"].flatMap { $0.isEmpty ? nil : $0 }))
+            fileExists(sidecarPath)
+        else {
+            return fatalStartup(
+                Self.missingSidecarMessage(
+                    isPackaged: isPackaged, resourcesDir: resourcesDir,
+                    explicitPath: env["DSH_CHAMBER_SHELL_SIDECAR"].flatMap { $0.isEmpty ? nil : $0 }))
         }
         shellLog("[shell] sidecar = \(sidecarPath)")
         // 控制面端口（**唯一实现 = ControlPlanePort.resolve**）——
@@ -233,9 +238,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 若在此另写字符串链、只在真实形状里解析，非法值遇到自定义形状会一路
         // 走到 CP URL 派生失败 → fatal。
         let isRealSidecarScript = ControlPlanePort.isRealSidecarScript(sidecarPath)
-        let devProbe: ((Int) -> Int?)? = isRealSidecarScript
+        let devProbe: ((Int) -> Int?)? =
+            isRealSidecarScript
             ? { ControlPlanePort.probeFreePort(startingAt: $0) } : nil
-        let ephemeralProbe: (() -> Int?)? = isRealSidecarScript
+        let ephemeralProbe: (() -> Int?)? =
+            isRealSidecarScript
             ? { ControlPlanePort.probeEphemeralPort() } : nil
         let cpPortResolution = ControlPlanePort.resolve(
             env: env, isPackaged: isPackaged,
@@ -270,10 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     .deletingLastPathComponent()  // 仓库根
                     .path
                 lockDir = stateDir
-                // 装配态 web dist = `<App>/Contents/Resources/dist/web`（布局约束：
-                // 脚本落位与这里不一致会导致控制面 fatal exit 1）
-                // ——按实际候选解析：resourceURL/dist/web → sidecar/dist/web；
-                // dev 态 = 仓库 packages/desktop/dist/web。
+                // 装配态从资源目录或 sidecar 旁取 dist/web，开发态从 packages/desktop 取。
                 let webDir: String
                 if let explicit = env["DSH_CHAMBER_SHELL_WEB_DIST"], !explicit.isEmpty {
                     webDir = explicit
@@ -282,7 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                         resourcesDir.map { PackagedLayout.webDistDir(resourcesDir: $0) },
                         sidecarDir + "/dist/web",
                     ].compactMap { $0 }
-                    webDir = candidates.first { FileManager.default.fileExists(atPath: $0 + "/index.html") }
+                    webDir =
+                        candidates.first { FileManager.default.fileExists(atPath: $0 + "/index.html") }
                         ?? candidates[0]
                     if !FileManager.default.fileExists(atPath: webDir + "/index.html") {
                         shellLog("[shell] 警告：装配态 web dist 缺失（候选：\(candidates.joined(separator: ", "))）")
@@ -304,7 +309,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // <repo>/packages/desktop/vendor/dsh 或打包 Resources/vendor/dsh），
                 // 提供后 dev 控制面 pre-spawn 本地 dsh 实例（界面出现本地实例）。
                 if let dshPath = PackagedLayout.resolveDshWorkspace(
-                    env: env, resourcesDir: resourcesDir, isPackaged: isPackaged, exists: fileExists) {
+                    env: env, resourcesDir: resourcesDir, isPackaged: isPackaged, exists: fileExists)
+                {
                     sidecarArguments += ["--dsh-path", dshPath]
                     shellLog("[shell] sidecar 附加 --dsh-path \(dshPath)")
                 } else if isPackaged {
@@ -322,7 +328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // 事实的上游（共享契约 §4 壳→sidecar 事实）。半配置 / 旧构建不传
                 // （开关不可用），更新面本身（SUFeedURL/SUPublicEDKey）照常可用。
                 if let updaterConfiguration = AppUpdater.configuration(
-                    from: Bundle.main.infoDictionary ?? [:]) {
+                    from: Bundle.main.infoDictionary ?? [:])
+                {
                     sidecarArguments += ["--native-updater", "sparkle"]
                     shellLog("[shell] sidecar 附加 --native-updater sparkle（Sparkle 已配置）")
                     // 通道切换是否可用 = AppUpdater.betaSubscriptionProblem 的同一判据（两条 URL
@@ -355,23 +362,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     // .app 会在缺宿主域的情况下照常启动，用户看到的是功能静默缺席
                     // （dev 形状不注入这些 flag，不受影响）。
                     if !missingHosts.isEmpty {
-                        return fatalStartup(NativeText.format(.fatalHostPackagesMissing,
-                                                       missingHosts.joined(separator: NativeText.string(.commonListSeparator)))
-                            + NativeText.string(.fatalHostPackagesMissingHint))
+                        return fatalStartup(
+                            NativeText.format(
+                                .fatalHostPackagesMissing,
+                                missingHosts.joined(separator: NativeText.string(.commonListSeparator)))
+                                + NativeText.string(.fatalHostPackagesMissingHint))
                     }
                 }
-                shellLog("[shell] sidecar 参数：user-data=\(stateDir) web=\(webDir) port=\(port)"
-                    + (isCompiled ? "（装配态 W-23 布局）" : "（dev sidecar-entry）"))
+                shellLog(
+                    "[shell] sidecar 参数：user-data=\(stateDir) web=\(webDir) port=\(port)"
+                        + (isCompiled ? "（装配态 W-23 布局）" : "（dev sidecar-entry）"))
             } else {
-                shellLog("[shell] 警告：DSH_CHAMBER_SHELL_SIDECAR 形状未识别（\(basename)）——不注入锁/守护/端口参数"
-                    + "（脚本自身决定协议；控制面 URL 端口保持 \(resolvedCPPort)）")
+                shellLog(
+                    "[shell] 警告：DSH_CHAMBER_SHELL_SIDECAR 形状未识别（\(basename)）——不注入锁/守护/端口参数"
+                        + "（脚本自身决定协议；控制面 URL 端口保持 \(resolvedCPPort)）")
             }
         }
 
         // ③ 子进程环境：node 路径 basename 含 "dsh-chamber"（即 Electron 二进制）
         //    时注入 ELECTRON_RUN_AS_NODE=1（写进传给子进程的 process environment）
         var childEnv = env
-        childEnv["DSH_CHAMBER_APP_SESSION_ID"] = UUID().uuidString.lowercased()  // 非秘密应用会话身份：每进程一次，崩溃重启复用（同 overlay），完全退出重开新 ID
+        // 应用会话 ID 不含秘密，sidecar 崩溃重启时复用，退出应用后重新生成。
+        childEnv["DSH_CHAMBER_APP_SESSION_ID"] = UUID().uuidString.lowercased()
         if compiledSidecar {
             childEnv["DSH_CHAMBER_SIDECAR_COMPILED"] = "1"
             shellLog("[shell] 注入 DSH_CHAMBER_SIDECAR_COMPILED=1（装配态 control-plane 相对入口）")
@@ -382,8 +394,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             shellLog("[shell] 注入 ELECTRON_RUN_AS_NODE=1（Electron 二进制当 Node 用）")
         }
         if isRealSidecarScript {
-            localProfileRecovery = LocalProfileRecovery(nodePath: nodePath, arguments: sidecarArguments,
-                                                        environment: childEnv, userDataDir: stateDir)
+            localProfileRecovery = LocalProfileRecovery(
+                nodePath: nodePath, arguments: sidecarArguments,
+                environment: childEnv, userDataDir: stateDir)
         }
 
         // ④ 控制面 URL：DSH_CHAMBER_SHELL_CP_URL 显式覆盖；缺省派生自 resolvedCPPort
@@ -411,8 +424,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 会被导航护栏拦掉成白窗。
         var cpURL = rawCPURL
         if let origin = MainWindowController.origin(of: rawCPURL),
-           !TrustGuard.isTrustedDocument(rawCPURL.absoluteString, expectedOrigin: origin),
-           let rootURL = URL(string: origin + "/") {
+            !TrustGuard.isTrustedDocument(rawCPURL.absoluteString, expectedOrigin: origin),
+            let rootURL = URL(string: origin + "/")
+        {
             shellLog("[shell] 警告：DSH_CHAMBER_SHELL_CP_URL 非壳文档（带路径/query）——改用 origin 根 \(rootURL.absoluteString)")
             cpURL = rootURL
         }
@@ -450,9 +464,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // 来自 sidecar 目录 package.json，壳版本来自 Info.plist；无版本
             // （dev）或非装配态形状由 mismatchMessage 自行跳过。
             if enforceSidecarVersionEquality,
-               let mismatch = SidecarVersionContract.mismatchMessage(
-                   shellVersion: CrashDiagnostics.currentBundleVersion(),
-                   sidecarVersion: shellVersion) {
+                let mismatch = SidecarVersionContract.mismatchMessage(
+                    shellVersion: CrashDiagnostics.currentBundleVersion(),
+                    sidecarVersion: shellVersion)
+            {
                 DispatchQueue.main.async { self.fatalStartup(mismatch) }
                 return
             }
@@ -472,12 +487,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let shimSource = MainWindowController.readShimSource() ?? ""
         if let shimFailure = MainWindowController.shimStartupFailure(source: shimSource) {
             // 内部资源名只进落盘日志（<userData>/logs/shell.log），不进用户可见提示框。
-            ShellLog.shared.append("[shell] 内部 shim 资源名："
-                + "\(MainWindowController.shimResourceName)（bundle=\(ChamberResources.bundleName)）")
+            ShellLog.shared.append(
+                "[shell] 内部 shim 资源名："
+                    + "\(MainWindowController.shimResourceName)（bundle=\(ChamberResources.bundleName)）")
             return fatalStartup(shimFailure)
         }
-        let controller = MainWindowController(cpURL: cpURL, bridge: bridge,
-                                              shimSource: shimSource)
+        let controller = MainWindowController(
+            cpURL: cpURL, bridge: bridge,
+            shimSource: shimSource)
         controller.closeDelegate = self
         controller.sessionTodoMenu = statusMenu
         // 页面事实（语言/主题）变化 → 原生席位（菜单重建 + 外观 + 进程语言）。
@@ -493,13 +510,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 可见性门，hide-to-tray 后 orderOut 会让通知被误判 ui-unavailable）。
         // 需要窗口的腿（focusMainWindow/setBadge/setKeepAwake）各自经
         // mainWindowProvider 守卫；headless（swift run 无 bundle）仍诚实降级。
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: {
-            Bundle.main.bundleIdentifier != nil
-        }, setInspectable: { [weak controller] enabled in
-            // 调试模式宿主腿 = WKWebView.isInspectable 运行时开关（Safari Web
-            // Inspector 的发布态入口）。controller 未装配 → nil 诚实降级。
-            controller?.setInspectable(enabled)
-        }))
+        let legs = SwiftEdgeHostLegs(
+            config: .init(
+                canShowUI: {
+                    Bundle.main.bundleIdentifier != nil
+                },
+                setInspectable: { [weak controller] enabled in
+                    // 调试模式宿主腿 = WKWebView.isInspectable 运行时开关（Safari Web
+                    // Inspector 的发布态入口）。controller 未装配 → nil 诚实降级。
+                    controller?.setInspectable(enabled)
+                }))
         legs.mainWindowProvider = { [weak controller] in controller?.window }
         bridge.edgeHostLegs = legs
         // D3：keep-awake 按需——消费渲染侧前台相位门的宿主同源事实（D2）：
@@ -528,8 +548,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                         DispatchQueue.main.async {
                             guard let self, !self.quitGate.isConfirmed else { return }
                             self.mainWindowController?.noteStartupFailure(message)
-                            self.enqueueFatalRecovery(.init(message: message,
-                                phase: self.sidecarHasBeenReady ? .runtime : .startup, source: .sidecar))
+                            self.enqueueFatalRecovery(
+                                .init(
+                                    message: message,
+                                    phase: self.sidecarHasBeenReady ? .runtime : .startup, source: .sidecar))
                         }
                     },
                     // 进程已死 → 新进程未就绪，深链必须重新缓冲
@@ -556,7 +578,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // 持有时 → 激活它并安静退出；被别的程序（另一个 flavor/其他进程）
                 // 持有时保留原来的致命提示（绝不假装「已激活」）。
                 if case .heldByAnotherProcess? = error as? SidecarDirectoryLock.LockError,
-                   Self.activateExistingInstance() {
+                    Self.activateExistingInstance()
+                {
                     // 二次实例的深链不能丢：Electron 的 second-instance
                     // 事件会把 secondary 的 argv 转发给 primary，不能只激活
                     // 窗口。这里把 argv 里的 dsh-chamber:// 经本壳私有分布式通知
@@ -568,9 +591,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // 本地化：fatal.sidecarStartFailedDetail（%@ = 底层错误；该 detail
                 // 进恢复框的 informativeText）。
                 let lockError = error as? SidecarDirectoryLock.LockError
-                let detail = lockError?.description
-                    ?? NativeText.format(.fatalSidecarStartFailedDetail,
-                                         error.localizedDescription)
+                let detail =
+                    lockError?.description
+                    ?? NativeText.format(
+                        .fatalSidecarStartFailedDetail,
+                        error.localizedDescription)
                 Self.recoverFailedStartup(supervisor: supervisor) {
                     self.fatalStartup(detail, lockConflict: lockError != nil)
                 }
@@ -618,8 +643,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // 每次启动只留腿自己那一行施加证据（MainWindowController 的
             // logInspectableTransition 恒写——它是实机门核对「启动到底施加了什么」的依据）。
             if enabled || inspectable || reason != nil {
-                shellLog("[shell] 启动期应用调试模式：enabled=\(enabled) isInspectable=\(inspectable)"
-                         + (reason.map { "（\($0)）" } ?? ""))
+                shellLog(
+                    "[shell] 启动期应用调试模式：enabled=\(enabled) isInspectable=\(inspectable)"
+                        + (reason.map { "（\($0)）" } ?? ""))
             }
         }
         // 登录自启每次启动重放：
@@ -631,9 +657,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         switch Self.reconcileLaunchAtLogin(
             Self.readStartupLaunchAtLogin(userDataDir: stateDir),
             apply: { enabled in
-                legs.respond(method: "setLoginItem",
-                             payload: .object(["enabled": .bool(enabled)]))
-            }) {
+                legs.respond(
+                    method: "setLoginItem",
+                    payload: .object(["enabled": .bool(enabled)]))
+            })
+        {
         case .settingsCorrupt:
             shellLog("[shell] 登录自启设置不可读（损坏）——本次启动不改动登录项")
         case .applied(let enabled):
@@ -684,8 +712,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 应用内更新：Sparkle 装配必须在 installMainMenu
         // 之前——菜单项按 isAvailable 决定 enable。安装前清理链在此注入。
         AppUpdater.shared.authorizeInstallation = { [weak self] in
-            guard let self, !self.recoveryInProgress, !self.quitGate.isConfirmed, !self.awaitingTerminateReply else { return false }
-            return await UpdateTaskProtection.authorize(using: self.bridge, quitGate: self.quitGate,
+            guard let self, !self.recoveryInProgress, !self.quitGate.isConfirmed, !self.awaitingTerminateReply else {
+                return false
+            }
+            return await UpdateTaskProtection.authorize(
+                using: self.bridge, quitGate: self.quitGate,
                 runConfirmation: { Self.runQuitConfirmationAlert($0) })
         }
         AppUpdater.shared.onWillInstall = { [weak self] in
@@ -708,11 +739,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             guard let bridge = self?.bridge else { return }
             Task { @MainActor in
                 do {
-                    _ = try await bridge.invoke(method: HostInboundMethod.nativeUpdatePhase,
-                                                payload: report.payload)
+                    _ = try await bridge.invoke(
+                        method: HostInboundMethod.nativeUpdatePhase,
+                        payload: report.payload)
                 } catch {
-                    shellLog("[shell] nativeUpdatePhase 上报失败（\(report.phase.rawValue)）："
-                        + "\(error.localizedDescription)")
+                    shellLog(
+                        "[shell] nativeUpdatePhase 上报失败（\(report.phase.rawValue)）："
+                            + "\(error.localizedDescription)")
                 }
             }
         }
@@ -752,8 +785,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// Dock 点击/重开恢复主窗口（关窗后无窗常驻的恢复入口）
-    func applicationShouldHandleReopen(_ sender: NSApplication,
-                                       hasVisibleWindows flag: Bool) -> Bool {
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
         if !flag {
             mainWindowController?.showWindow(nil)
             // 恢复入口必须先 deminiaturize（makeKeyAndOrderFront 对最小化
@@ -853,7 +888,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private func finishQuit(facts: QuitFacts?) {
         if let token = facts?.installToken {
-            guard let bridge else { refuseQuitForUpdate(.unavailable); return }
+            guard let bridge else {
+                refuseQuitForUpdate(.unavailable)
+                return
+            }
             guard quitGate.beginDecision() else { return }
             Task { @MainActor in
                 do {
@@ -1083,7 +1121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @MainActor
     func requestQuitFromRecovery() async throws {
         guard !quitGate.isConfirmed, !awaitingTerminateReply, !AppUpdater.shared.checkingInstallationTasks,
-              quitGate.beginDecision() else {
+            quitGate.beginDecision()
+        else {
             throw LocalProfileRecovery.Failure("update-pending")
         }
         let proceed = await withCheckedContinuation { continuation in
@@ -1154,7 +1193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                         "updatePending": .bool(updatePending),
                     ]), timeout: Self.quitFactsTimeout)
                 let facts = QuitFacts.decode(result)
-                if let facts { self?.quitFactsCache.store(facts, requestToken: requestToken, closeContext: !quitRequested) }
+                if let facts {
+                    self?.quitFactsCache.store(facts, requestToken: requestToken, closeContext: !quitRequested)
+                }
                 completion(updatePending && facts?.installToken == nil ? nil : facts)
             } catch {
                 shellLog("[shell] quitFacts 请求失败：\(error.localizedDescription)")
@@ -1200,13 +1241,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// 先于 ready 帧），启动期直接发会被 loud 拒绝且永久丢失。
     private func reportDebugModeFactOnReady() {
         guard let bridge else { return }
-        let intent = shellUserDataDir
+        let intent =
+            shellUserDataDir
             .flatMap { StartupSettings.readDebugEnabled(userDataDir: $0).enabledValue }
-        guard let fact = Self.debugFactForReady(inspectable: mainWindowController?.currentInspectable(),
-                                                intent: intent,
-                                                startupFact: debugModeStartupFact) else { return }
-        Self.reportDebugModeApplied(bridge: bridge, enabled: fact.enabled,
-                                    inspectable: fact.inspectable, reason: fact.reason)
+        guard
+            let fact = Self.debugFactForReady(
+                inspectable: mainWindowController?.currentInspectable(),
+                intent: intent,
+                startupFact: debugModeStartupFact)
+        else { return }
+        Self.reportDebugModeApplied(
+            bridge: bridge, enabled: fact.enabled,
+            inspectable: fact.inspectable, reason: fact.reason)
     }
 
     /// ready 上报的事实选择（纯函数，单测直测三分支）：
@@ -1216,14 +1262,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// - 无活事实（无 webView / API 缺失）→ 回落启动 reconcile 的结果，它带着失败原因
     ///   （no-window 等），比沉默有用；
     /// - 两者都没有 → nil（无信息可报，绝不编造）。
-    static func debugFactForReady(inspectable: Bool?,
-                                  intent: Bool?,
-                                  startupFact: (enabled: Bool, inspectable: Bool, reason: String?)?)
-        -> (enabled: Bool, inspectable: Bool, reason: String?)? {
+    static func debugFactForReady(
+        inspectable: Bool?,
+        intent: Bool?,
+        startupFact: (enabled: Bool, inspectable: Bool, reason: String?)?
+    )
+        -> (enabled: Bool, inspectable: Bool, reason: String?)?
+    {
         guard let inspectable else { return startupFact }
-        return (enabled: intent ?? startupFact?.enabled ?? false,
-                inspectable: inspectable,
-                reason: nil)
+        return (
+            enabled: intent ?? startupFact?.enabled ?? false,
+            inspectable: inspectable,
+            reason: nil
+        )
     }
 
     /// 深链转交 sidecar（fire-and-forget；失败 loud——core 侧队列不因单条
@@ -1300,8 +1351,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             NSRunningApplication.runningApplications(withBundleIdentifier: $0)
                 .filter { !$0.isTerminated }
                 .map { app in
-                    (pid: app.processIdentifier,
-                     activate: { app.activate(options: [.activateAllWindows]) })
+                    (
+                        pid: app.processIdentifier,
+                        activate: { app.activate(options: [.activateAllWindows]) }
+                    )
                 }
         },
         requestShow: () -> Void = { AppDelegate.postShowWindowRequest() },
@@ -1334,197 +1387,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func fatalStartup(_ message: String, lockConflict: Bool = false) {
         ShellLog.shared.append("[shell] 致命错误：\(message)")
         fputs("[shell] 致命错误：\(message)\n", stderr)
-        enqueueFatalRecovery(.init(message: message, phase: .startup,
-                                   source: .appStartup, lockConflict: lockConflict))
-    }
-
-    /// 主菜单按 tag 装配与本地化，关闭页面交给当前文档的快捷键注册表。
-    /// 主菜单分区 tag：子菜单接线（windowsMenu/helpMenu/servicesMenu）
-    /// 不按**标题**查找——标题本地化后该查找会静默失效。tag 与顺序无关，测试同源引用。
-    static let appSectionTag = 1001
-    static let fileSectionTag = 1002
-    static let editSectionTag = 1003
-    static let viewSectionTag = 1004
-    static let windowSectionTag = 1005
-    static let helpSectionTag = 1006
-    /// App 菜单里的「服务」父项（NSApp.servicesMenu 的接线目标）。
-    static let servicesItemTag = 1101
-
-    static func makeMainMenu(appDelegate: AppDelegate? = nil) -> NSMenu {
-        let mainMenu = NSMenu()
-
-        let appMenuItem = NSMenuItem()
-        appMenuItem.tag = Self.appSectionTag
-        mainMenu.addItem(appMenuItem)
-        // App 菜单补齐 macOS 标准项（Electron 未自定义 setApplicationMenu，即系统默认
-        // 菜单）。
-        // 用户可见文案一律走 NativeText（壳内本地化席位）；app 名用
-        // displayName 拼，绝不把它写进死文案（HIG：app 菜单标题显示 app 名）。
-        let appName = MainWindowController.displayName
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: NativeText.format(.menuAboutApp, appName),
-                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
-                        keyEquivalent: "")
-        // Sparkle 未配置 feed 或公钥时禁用检查更新。
-        let checkForUpdates = NSMenuItem(title: NativeText.string(.menuCheckForUpdates),
-                                         action: #selector(AppUpdater.checkForUpdates(_:)),
-                                         keyEquivalent: "")
-        checkForUpdates.target = AppUpdater.shared
-        checkForUpdates.isEnabled = AppUpdater.shared.isAvailable
-        appMenu.addItem(checkForUpdates)
-        appMenu.addItem(TimedKeepAwakeMenu.item(target: appDelegate))
-        appMenu.addItem(.separator())
-        let servicesItem = NSMenuItem(title: NativeText.string(.menuServices), action: nil, keyEquivalent: "")
-        servicesItem.tag = Self.servicesItemTag
-        servicesItem.submenu = NSMenu(title: NativeText.string(.menuServices))
-        appMenu.addItem(servicesItem)
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: NativeText.format(.menuHideApp, appName),
-                        action: #selector(NSApplication.hide(_:)),
-                        keyEquivalent: "h")
-        let hideOthers = appMenu.addItem(withTitle: NativeText.string(.menuHideOthers),
-                                         action: #selector(NSApplication.hideOtherApplications(_:)),
-                                         keyEquivalent: "h")
-        hideOthers.keyEquivalentModifierMask = [.command, .option]
-        appMenu.addItem(withTitle: NativeText.string(.menuShowAll),
-                        action: #selector(NSApplication.unhideAllApplications(_:)),
-                        keyEquivalent: "")
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: NativeText.format(.menuQuitApp, appName),
-                        action: #selector(NSApplication.terminate(_:)),
-                        keyEquivalent: "q")
-        appMenuItem.submenu = appMenu
-
-        let fileMenuItem = NSMenuItem()
-        fileMenuItem.tag = Self.fileSectionTag
-        mainMenu.addItem(fileMenuItem)
-        let fileMenu = NSMenu(title: NativeText.string(.menuFile))
-        // The page's binding controls the keyboard equivalent, including edits.
-        fileMenu.addItem(withTitle: NativeText.string(.menuClosePage),
-                         action: #selector(AppDelegate.closeCurrentPage(_:)),
-                         keyEquivalent: "")
-        fileMenuItem.submenu = fileMenu
-
-        let editMenuItem = NSMenuItem()
-        editMenuItem.tag = Self.editSectionTag
-        mainMenu.addItem(editMenuItem)
-        let editMenu = NSMenu(title: NativeText.string(.menuEdit))
-        editMenu.addItem(withTitle: NativeText.string(.menuUndo), action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: NativeText.string(.menuRedo), action: Selector(("redo:")), keyEquivalent: "Z")
-        editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: NativeText.string(.menuCut), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: NativeText.string(.menuCopy), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: NativeText.string(.menuPaste), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        let pasteAndMatchStyleTitle = NativeText.string(.menuPasteAndMatchStyle)
-        let pasteAndMatch = editMenu.addItem(withTitle: pasteAndMatchStyleTitle, action: Selector(("pasteAndMatchStyle:")), keyEquivalent: "v")
-        pasteAndMatch.keyEquivalentModifierMask = [.command, .shift]  // rc.2 主 binding = ⇧⌘V（vendor main.ts:1171-1196）
-        let pasteAndMatchAlias = editMenu.addItem(withTitle: pasteAndMatchStyleTitle, action: Selector(("pasteAndMatchStyle:")), keyEquivalent: "v")
-        pasteAndMatchAlias.keyEquivalentModifierMask = [.command, .option, .shift]; pasteAndMatchAlias.allowsKeyEquivalentWhenHidden = true
-        pasteAndMatchAlias.isHidden = true  // 兼容别名 = Electron 44 的 ⌥⇧⌘V（visible:false + acceleratorWorksWhenHidden 同义）
-        editMenu.addItem(withTitle: NativeText.string(.menuDelete), action: Selector(("delete:")), keyEquivalent: "")
-        editMenu.addItem(withTitle: NativeText.string(.menuSelectAll), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editMenu.addItem(.separator())
-        // macOS Substitutions 子菜单（Electron 默认 editMenu role
-        // 在 darwin 上的标准分组：全选之后、Speech 之前 = Substitutions 子菜单，
-        // 含 Show Substitutions + Smart Quotes/Smart Dashes/Text Replacement 四个
-        // role；Electron Framework menu-item-roles 实测同一拼写）。动作走 AppKit/
-        // WebKit 响应链标准 selector（无响应者时系统自动禁用，绝不伪造可用）。
-        let substitutionsItem = NSMenuItem(title: NativeText.string(.menuSubstitutions), action: nil, keyEquivalent: "")
-        let substitutionsMenu = NSMenu(title: NativeText.string(.menuSubstitutions))
-        substitutionsMenu.addItem(withTitle: NativeText.string(.menuShowSubstitutions),
-                                  action: #selector(NSTextView.orderFrontSubstitutionsPanel(_:)),
-                                  keyEquivalent: "")
-        substitutionsMenu.addItem(.separator())
-        substitutionsMenu.addItem(withTitle: NativeText.string(.menuSmartQuotes),
-                                  action: #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:)),
-                                  keyEquivalent: "")
-        substitutionsMenu.addItem(withTitle: NativeText.string(.menuSmartDashes),
-                                  action: #selector(NSTextView.toggleAutomaticDashSubstitution(_:)),
-                                  keyEquivalent: "")
-        substitutionsMenu.addItem(withTitle: NativeText.string(.menuTextReplacement),
-                                  action: #selector(NSTextView.toggleAutomaticTextReplacement(_:)),
-                                  keyEquivalent: "")
-        substitutionsItem.submenu = substitutionsMenu
-        editMenu.addItem(substitutionsItem)
-        editMenu.addItem(.separator())
-        let speechItem = NSMenuItem(title: NativeText.string(.menuSpeech), action: nil, keyEquivalent: "")
-        let speechMenu = NSMenu(title: NativeText.string(.menuSpeech))
-        speechMenu.addItem(withTitle: NativeText.string(.menuStartSpeaking),
-                           action: Selector(("startSpeaking:")), keyEquivalent: "")
-        speechMenu.addItem(withTitle: NativeText.string(.menuStopSpeaking),
-                           action: Selector(("stopSpeaking:")), keyEquivalent: "")
-        speechItem.submenu = speechMenu
-        editMenu.addItem(speechItem)
-        editMenuItem.submenu = editMenu
-
-        // View 组（Electron 未自定义菜单 → 系统默认 View 菜单含 Reload /
-        // 缩放 / 全屏）。动作经响应链到
-        // AppDelegate（reload/zoom 绑 webView.pageZoom），全屏走 NSWindow。
-        let viewMenuItem = NSMenuItem()
-        viewMenuItem.tag = Self.viewSectionTag
-        mainMenu.addItem(viewMenuItem)
-        let viewMenu = NSMenu(title: NativeText.string(.menuView))
-        viewMenu.addItem(withTitle: NativeText.string(.menuReload),
-                         action: #selector(AppDelegate.reloadWebView(_:)),
-                         keyEquivalent: "r")
-        // Force Reload（Shift+Cmd+R；Electron 默认菜单 forceReload
-        // role = reloadIgnoringCache 对偶，标定见 Electron Framework
-        // menu-item-roles 实测「Force Reload / Shift+CmdOrCtrl+R」）。
-        let forceReload = viewMenu.addItem(withTitle: NativeText.string(.menuForceReload),
-                                           action: #selector(AppDelegate.forceReloadWebView(_:)),
-                                           keyEquivalent: "r")
-        forceReload.keyEquivalentModifierMask = [.command, .shift]
-        viewMenu.addItem(.separator())
-        viewMenu.addItem(withTitle: NativeText.string(.menuZoomIn),
-                         action: #selector(AppDelegate.zoomInWebView(_:)),
-                         keyEquivalent: "+")
-        viewMenu.addItem(withTitle: NativeText.string(.menuZoomOut),
-                         action: #selector(AppDelegate.zoomOutWebView(_:)),
-                         keyEquivalent: "-")
-        viewMenu.addItem(withTitle: NativeText.string(.menuActualSize),
-                         action: #selector(AppDelegate.resetWebViewZoom(_:)),
-                         keyEquivalent: "0")
-        viewMenu.addItem(.separator())
-        let fullScreen = viewMenu.addItem(withTitle: NativeText.string(.menuToggleFullScreen),
-                                          action: #selector(NSWindow.toggleFullScreen(_:)),
-                                          keyEquivalent: "f")
-        fullScreen.keyEquivalentModifierMask = [.command, .control]
-        viewMenuItem.submenu = viewMenu
-
-        let windowMenuItem = NSMenuItem()
-        windowMenuItem.tag = Self.windowSectionTag
-        mainMenu.addItem(windowMenuItem)
-        let windowMenu = NSMenu(title: NativeText.string(.menuWindow))
-        windowMenu.addItem(withTitle: NativeText.string(.menuMinimize),
-                           action: #selector(NSWindow.performMiniaturize(_:)),
-                           keyEquivalent: "m")
-        windowMenu.addItem(withTitle: NativeText.string(.menuCloseWindow),
-                           action: #selector(NSWindow.performClose(_:)),
-                           keyEquivalent: "")
-        windowMenu.addItem(withTitle: NativeText.string(.menuZoom),
-                           action: #selector(NSWindow.performZoom(_:)),
-                           keyEquivalent: "")
-        windowMenu.addItem(.separator())
-        windowMenu.addItem(withTitle: NativeText.string(.menuBringAllToFront),
-                           action: #selector(NSApplication.arrangeInFront(_:)),
-                           keyEquivalent: "")
-        windowMenuItem.submenu = windowMenu
-        mainMenu.setSubmenu(windowMenu, for: windowMenuItem)
-
-        // Help recovery entries remain available with a failed sidecar or page.
-        let helpMenuItem = NSMenuItem()
-        helpMenuItem.tag = Self.helpSectionTag
-        mainMenu.addItem(helpMenuItem)
-        let helpMenu = NSMenu(title: NativeText.string(.menuHelp))
-        let help = helpMenu.addItem(withTitle: NativeText.format(.menuAppHelp, MainWindowController.displayName),
-                                    action: #selector(AppDelegate.openHelpPage(_:)),
-                                    keyEquivalent: "?")
-        help.keyEquivalentModifierMask = [.command]
-        Self.addRecoveryItems(to: helpMenu)
-        helpMenuItem.submenu = helpMenu
-        mainMenu.setSubmenu(helpMenu, for: helpMenuItem)
-
-        return mainMenu
+        enqueueFatalRecovery(
+            .init(
+                message: message, phase: .startup,
+                source: .appStartup, lockConflict: lockConflict))
     }
 
     // MARK: - 原生席位（语言 / 外观在壳侧的唯一应用点）
@@ -1541,8 +1407,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Self.applyLanguage(facts.language)
         Self.applyAppearance(pageIsDark: facts.pageIsDark)
         shellLog("[shell] 原生席位：语言覆盖资源=\(resolved ? "已解析" : "缺失（回落 bundle 解析）")")
-        shellLog("[shell] 原生席位：启动期应用上次已知事实 language=\(facts.language.rawValue)"
-            + " pageIsDark=\(facts.pageIsDark)")
+        shellLog(
+            "[shell] 原生席位：启动期应用上次已知事实 language=\(facts.language.rawValue)"
+                + " pageIsDark=\(facts.pageIsDark)")
     }
 
     /// 系统语言（**排除本 app 域自己写过的 AppleLanguages**）：我们自己写覆盖后
@@ -1552,16 +1419,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let global = defaults.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]
         let own = defaults.object(forKey: "AppleLanguages") as? [String]
         let globalLanguages = global["AppleLanguages"] as? [String]
-        return systemLanguageDecision(own: own,
-                                      global: globalLanguages,
-                                      localePreferred: Locale.preferredLanguages)
+        return systemLanguageDecision(
+            own: own,
+            global: globalLanguages,
+            localePreferred: Locale.preferredLanguages)
     }
 
     /// 系统语言决策（纯函数，单测直测）：own 非空且 global 非空 → 取 global
     /// （排除写进 app 域的覆盖值）；否则 Locale.preferredLanguages。
-    static func systemLanguageDecision(own: [String]?,
-                                       global: [String]?,
-                                       localePreferred: [String]) -> [String] {
+    static func systemLanguageDecision(
+        own: [String]?,
+        global: [String]?,
+        localePreferred: [String]
+    ) -> [String] {
         if let own, !own.isEmpty, let global, !global.isEmpty {
             return global
         }
@@ -1589,9 +1459,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// `appDomainName`：生产传 nil → bundle id（dev `swift run` 回落进程名）；
     /// 单测传 scratch suite 名（`defaults` 注入参数保留给测试）。
     /// 域名不可定位时返回 nil（写路径据此保守判断，见 applyLanguage）。
-    static func appDomainAppleLanguages(defaults: UserDefaults,
-                                        appDomainName: String? = nil) -> [String]? {
-        let name = appDomainName
+    static func appDomainAppleLanguages(
+        defaults: UserDefaults,
+        appDomainName: String? = nil
+    ) -> [String]? {
+        let name =
+            appDomainName
             ?? Bundle.main.bundleIdentifier
             ?? ProcessInfo.processInfo.processName
         guard let domain = defaults.persistentDomain(forName: name) else { return nil }
@@ -1613,10 +1486,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// - 兼容：发现旧布尔标记只删它，并当作"没有记录"处理。
     /// 返回 true = 已写覆盖（框架/Sparkle/右键菜单文案下次启动生效）。
     @discardableResult
-    static func applyLanguage(_ language: ShellPageLanguage,
-                              systemLanguages: [String] = AppDelegate.systemLanguageIdentifiers(),
-                              defaults: UserDefaults = .standard,
-                              appDomainName: String? = nil) -> Bool {
+    static func applyLanguage(
+        _ language: ShellPageLanguage,
+        systemLanguages: [String] = AppDelegate.systemLanguageIdentifiers(),
+        defaults: UserDefaults = .standard,
+        appDomainName: String? = nil
+    ) -> Bool {
         // 布尔标记只是残留：删掉；它不构成"我们写过"的证据（保守不删值）。
         if defaults.object(forKey: legacyAppleLanguagesOwnedKey) != nil {
             defaults.removeObject(forKey: legacyAppleLanguagesOwnedKey)
@@ -1624,21 +1499,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 记录同样**只读 app 域**（与 appValue 对称：defaults.array(forKey:) 会穿透全局域），
         // 且**空数组视同无记录**——否则"记录被外部写坏成 []"会与"app 值是非数组"的哨兵 []
         // 相等，从而错误地宣称所有权。
-        let domainName = appDomainName
+        let domainName =
+            appDomainName
             ?? Bundle.main.bundleIdentifier
             ?? ProcessInfo.processInfo.processName
         let appDomain = defaults.persistentDomain(forName: domainName) ?? [:]
         let writtenRaw = appDomain[appleLanguagesWrittenKey] as? [String]
         let written = (writtenRaw?.isEmpty ?? true) ? nil : writtenRaw
-        let appValue = appDomainAppleLanguages(defaults: defaults,
-                                               appDomainName: appDomainName)
+        let appValue = appDomainAppleLanguages(
+            defaults: defaults,
+            appDomainName: appDomainName)
 
-        if let override = ShellLanguagePolicy.appleLanguagesOverride(page: language,
-                                                                     systemLanguages: systemLanguages) {
+        if let override = ShellLanguagePolicy.appleLanguagesOverride(
+            page: language,
+            systemLanguages: systemLanguages)
+        {
             // 只有"app 域没有值"或"app 域值 == 我们记录的值"才允许覆盖。
             guard appValue == nil || (written != nil && appValue == written) else {
-                shellLog("[shell] AppleLanguages 已是用户/系统设置的 per-app 语言，"
-                    + "本壳不覆盖（保守保留）：\(appValue ?? [])")
+                shellLog(
+                    "[shell] AppleLanguages 已是用户/系统设置的 per-app 语言，"
+                        + "本壳不覆盖（保守保留）：\(appValue ?? [])")
                 // 失配即作废记录：否则外部值日后恰好改回记录值时会"复活"我们的所有权。
                 if written != nil { defaults.removeObject(forKey: appleLanguagesWrittenKey) }
                 return false
@@ -1689,10 +1569,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let resolved = NativeText.setLanguageOverride(facts.language)
             installMainMenu()
             let wrote = Self.applyLanguage(facts.language)
-            shellLog("[shell] 页面语言 → \(facts.language.rawValue)：原生文案已更新（语言覆盖资源="
-                + (resolved ? "已解析" : "缺失，回落 bundle 解析") + "），AppleLanguages 覆盖="
-                + (wrote ? "已写" : "未写（用户设置优先/无覆盖/已回收）")
-                + "（框架/Sparkle/右键菜单下次启动生效）")
+            shellLog(
+                "[shell] 页面语言 → \(facts.language.rawValue)：原生文案已更新（语言覆盖资源="
+                    + (resolved ? "已解析" : "缺失，回落 bundle 解析") + "），AppleLanguages 覆盖="
+                    + (wrote ? "已写" : "未写（用户设置优先/无覆盖/已回收）")
+                    + "（框架/Sparkle/右键菜单下次启动生效）")
         }
         if previous?.pageIsDark != facts.pageIsDark {
             Self.applyAppearance(pageIsDark: facts.pageIsDark)
@@ -1708,7 +1589,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 注册 Help 组（系统据此在帮助菜单提供搜索框；不做也是普通菜单，
         // 注册才是「真实 Help 菜单」的标准接线）。
         NSApp.helpMenu = menu.items.first { $0.tag == Self.helpSectionTag }?.submenu
-        NSApp.servicesMenu = menu.items
+        NSApp.servicesMenu =
+            menu.items
             .first { $0.tag == Self.appSectionTag }?.submenu?.items
             .first { $0.tag == Self.servicesItemTag }?.submenu
     }
@@ -1801,20 +1683,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// sidecar 缺失的精确 fatal 文案（纯函数单测直测）。explicitPath 非 nil
     /// = DSH_CHAMBER_SHELL_SIDECAR 显式指向但文件不存在（绝不 spawn 一个脚本缺失的 node）。
-    static func missingSidecarMessage(isPackaged: Bool, resourcesDir: String?,
-                                      explicitPath: String? = nil) -> String {
+    static func missingSidecarMessage(
+        isPackaged: Bool, resourcesDir: String?,
+        explicitPath: String? = nil
+    ) -> String {
         if let explicitPath, !explicitPath.isEmpty {
             return NativeText.format(.fatalSidecarScriptMissingExplicit, explicitPath)
         }
         if isPackaged {
-            let expected = resourcesDir.map { PackagedLayout.sidecarScript(resourcesDir: $0) }
+            let expected =
+                resourcesDir.map { PackagedLayout.sidecarScript(resourcesDir: $0) }
                 // 路径注解不译（非散文；zh/en 两面对同一路径都必须可读，故取 ASCII
                 // 括号与英文说明，不进键表）。
                 ?? "<Resources>/sidecar/sidecar.js (Bundle.main.resourceURL unavailable)"
             return NativeText.format(.fatalSidecarScriptMissingPackaged, expected)
         }
-        return NativeText.format(.fatalSidecarScriptMissingDev,
-                                 FileManager.default.currentDirectoryPath, sidecarRelativePath)
+        return NativeText.format(
+            .fatalSidecarScriptMissingDev,
+            FileManager.default.currentDirectoryPath, sidecarRelativePath)
     }
 
     /// ready 帧端口 vs 壳即将加载的控制面 URL 端口（纯函数，单测直测）。
@@ -1834,8 +1720,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             expected = nil
         }
         guard let expected, expected != readyPort else { return nil }
-        return NativeText.format(.fatalReadyPortMismatch, Int32(readyPort), Int32(expected),
-                                 cpURL.absoluteString)
+        return NativeText.format(
+            .fatalReadyPortMismatch, Int32(readyPort), Int32(expected),
+            cpURL.absoluteString)
     }
 
     /// 登录自启启动期重放的决策结果（纯值，单测直测）。
@@ -1913,9 +1800,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // 应答必须是「带布尔 inspectable 的对象」——缺字段的对象不算可用回读，
             // 绝不乐观成已开启（宁可报 unusable，也不假装事实已知）。
             guard case .object(let fields)? = outcome.result,
-                  case .bool(let inspectable)? = fields["inspectable"] else {
-                return .applied(enabled: enabled, inspectable: false,
-                                reason: "setDebugMode edge returned an unusable reply")
+                case .bool(let inspectable)? = fields["inspectable"]
+            else {
+                return .applied(
+                    enabled: enabled, inspectable: false,
+                    reason: "setDebugMode edge returned an unusable reply")
             }
             var reason: String?
             if case .string(let text)? = fields["reason"], !text.isEmpty { reason = text }
@@ -1927,9 +1816,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// 设置页整场只能显示「未知」，绝不能静默。
     /// __host.debugModeApplied 的 wire 载荷（纯函数，单测直测）：字段集与
     /// node-edges.ts 的入站校验逐字对应（三个必填布尔 + 可选非空 reason）。
-    static func debugModeAppliedPayload(enabled: Bool,
-                                        inspectable: Bool,
-                                        reason: String?) -> AnyCodable {
+    static func debugModeAppliedPayload(
+        enabled: Bool,
+        inspectable: Bool,
+        reason: String?
+    ) -> AnyCodable {
         // apiAvailable 恒 true：本仓平台下限 macOS 14.4，13.3 才引入的 isInspectable
         // 不可能缺席；字段留着是 wire 契约的一部分（node-edges 三布尔必填）。
         var payload: [String: AnyCodable] = [
@@ -1941,16 +1832,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return .object(payload)
     }
 
-    static func reportDebugModeApplied(bridge: BridgeClient,
-                                       enabled: Bool,
-                                       inspectable: Bool,
-                                       reason: String?) {
-        let payload = debugModeAppliedPayload(enabled: enabled, inspectable: inspectable,
-                                              reason: reason)
+    static func reportDebugModeApplied(
+        bridge: BridgeClient,
+        enabled: Bool,
+        inspectable: Bool,
+        reason: String?
+    ) {
+        let payload = debugModeAppliedPayload(
+            enabled: enabled, inspectable: inspectable,
+            reason: reason)
         Task { @MainActor in
             do {
-                _ = try await bridge.invoke(method: HostInboundMethod.debugModeApplied,
-                                            payload: payload)
+                _ = try await bridge.invoke(
+                    method: HostInboundMethod.debugModeApplied,
+                    payload: payload)
             } catch {
                 shellLog("[shell] 调试模式回读上报失败（loud，不致命）：\(error.localizedDescription)")
             }
@@ -2041,8 +1936,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 末段 = sidecar 的 notificationId（前两段是壳进程纪年与壳内单调序号；
         // 按首段解析会把纪年当 id，几乎总是回灌失败）。
         guard identifier.hasPrefix("chamber-edge-"),
-              let rawID = identifier.split(separator: ".").last,
-              let notificationId = Int(rawID) else {
+            let rawID = identifier.split(separator: ".").last,
+            let notificationId = Int(rawID)
+        else {
             shellLog("[shell] 通知 click：未知 identifier，跳过回灌（仅聚焦窗口）")
             return
         }

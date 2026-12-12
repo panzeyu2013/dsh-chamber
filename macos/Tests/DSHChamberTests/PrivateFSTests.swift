@@ -10,6 +10,7 @@
 //  ShellStartupTests 的稳定性用例覆盖。）
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class PrivateFSTests: XCTestCase {
@@ -17,7 +18,8 @@ final class PrivateFSTests: XCTestCase {
     private var scratchDir: URL!
 
     override func setUpWithError() throws {
-        scratchDir = testTemporaryDirectory
+        scratchDir =
+            testTemporaryDirectory
             .appendingPathComponent("privatefs-" + UUID().uuidString)
         try FileManager.default.createDirectory(
             at: scratchDir, withIntermediateDirectories: true,
@@ -28,12 +30,15 @@ final class PrivateFSTests: XCTestCase {
         try? FileManager.default.removeItem(at: scratchDir)
     }
 
-    private func makeRegularFile(_ name: String, contents: Data,
-                                 permissions: Int = 0o600) throws -> URL {
+    private func makeRegularFile(
+        _ name: String, contents: Data,
+        permissions: Int = 0o600
+    ) throws -> URL {
         let url = scratchDir.appendingPathComponent(name)
         try contents.write(to: url)
-        try FileManager.default.setAttributes([.posixPermissions: permissions],
-                                              ofItemAtPath: url.path)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: permissions],
+            ofItemAtPath: url.path)
         return url
     }
 
@@ -48,7 +53,7 @@ final class PrivateFSTests: XCTestCase {
 
     func testOpenLeafReportsSnapshotForOwnerAndModeChecks() throws {
         let url = try makeRegularFile("leaf", contents: Data("x".utf8), permissions: 0o644)
-        guard case .success(let (fd, leaf)) = PrivateFS.openLeaf(path: url.path, flags: O_RDONLY) else {
+        guard case .success((let fd, let leaf)) = PrivateFS.openLeaf(path: url.path, flags: O_RDONLY) else {
             return XCTFail("常规叶必须可打开")
         }
         close(fd)
@@ -70,22 +75,27 @@ final class PrivateFSTests: XCTestCase {
 
     func testOpenLeafCreatesPrivateLeafWithCreate() throws {
         let url = scratchDir.appendingPathComponent("created.lock")
-        guard case .success(let (fd, leaf)) = PrivateFS.openLeaf(path: url.path,
-                                                                 flags: O_CREAT | O_RDWR) else {
+        guard
+            case .success((let fd, let leaf)) = PrivateFS.openLeaf(
+                path: url.path,
+                flags: O_CREAT | O_RDWR)
+        else {
             return XCTFail("O_CREAT 路径应创建私有叶")
         }
         close(fd)
         XCTAssertEqual(leaf.linkCount, 1)
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600,
-                       "新建叶必须是 0600（秘密文件同纪律）")
+        XCTAssertEqual(
+            (attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600,
+            "新建叶必须是 0600（秘密文件同纪律）")
     }
 
     func testSymlinkLeafRejected() throws {
         let target = try makeRegularFile("target", contents: Data("secret".utf8))
         let linkPath = scratchDir.appendingPathComponent("link")
-        try FileManager.default.createSymbolicLink(atPath: linkPath.path,
-                                                   withDestinationPath: target.path)
+        try FileManager.default.createSymbolicLink(
+            atPath: linkPath.path,
+            withDestinationPath: target.path)
         guard case .failure(.symlinkRejected) = PrivateFS.readLeaf(path: linkPath.path, limit: 1 << 20) else {
             return XCTFail("符号链接叶必须被拒绝（no-follow 纪律）")
         }
@@ -105,8 +115,11 @@ final class PrivateFSTests: XCTestCase {
         let fifoPath = scratchDir.appendingPathComponent("fifo")
         XCTAssertEqual(mkfifo(fifoPath.path, 0o600), 0, "FIFO 构造失败")
         // 若实现漏了 lstat/O_NONBLOCK，这里会永久阻塞（测试超时即失败）。
-        guard case .failure(.notRegularFile) = PrivateFS.openLeaf(path: fifoPath.path,
-                                                                  flags: O_WRONLY | O_APPEND | O_CREAT) else {
+        guard
+            case .failure(.notRegularFile) = PrivateFS.openLeaf(
+                path: fifoPath.path,
+                flags: O_WRONLY | O_APPEND | O_CREAT)
+        else {
             return XCTFail("FIFO 叶必须被拒绝（且不得阻塞）")
         }
         guard case .failure(.notRegularFile) = PrivateFS.readLeaf(path: fifoPath.path, limit: 1 << 20) else {
@@ -124,8 +137,10 @@ final class PrivateFSTests: XCTestCase {
 
     func testSizeLimitRejectsInsteadOfTruncating() throws {
         let url = try makeRegularFile("big.json", contents: Data(repeating: 0x7B, count: 64))
-        guard case .failure(.tooLarge(let bytes, let limit)) =
-            PrivateFS.readLeaf(path: url.path, limit: 16) else {
+        guard
+            case .failure(.tooLarge(let bytes, let limit)) =
+                PrivateFS.readLeaf(path: url.path, limit: 16)
+        else {
             return XCTFail("超限必须拒绝而非截断")
         }
         XCTAssertEqual(bytes, 64)
@@ -141,8 +156,9 @@ final class PrivateFSTests: XCTestCase {
         XCTAssertFalse(PrivateFS.describe(.missing).isEmpty)
         XCTAssertTrue(PrivateFS.describe(.symlinkRejected).contains("no-follow"))
         XCTAssertTrue(PrivateFS.describe(.multipleHardLinks).contains("硬链接"))
-        XCTAssertEqual(PrivateFS.describe(.ioFailure(stage: .open, code: EACCES)),
-                       "open 失败（errno \(EACCES)）")
+        XCTAssertEqual(
+            PrivateFS.describe(.ioFailure(stage: .open, code: EACCES)),
+            "open 失败（errno \(EACCES)）")
         XCTAssertTrue(PrivateFS.describe(.tooLarge(bytes: 10, limit: 5)).contains("10"))
     }
 }

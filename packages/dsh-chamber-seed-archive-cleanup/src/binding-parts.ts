@@ -157,9 +157,14 @@ export function headerToState(header: SessionHeaderLike): ArchivedSessionState {
  * exposing `setState` without its live object cannot be written safely.
  */
 export function requireRegistrySurface(registry: RegistryLike | undefined): RegistryLike {
-  if (registry === undefined || typeof registry.setState !== 'function'
-    || !Array.isArray(registry.archivedSessionIds)
-    || registry.state === null || typeof registry.state !== 'object' || Array.isArray(registry.state)) {
+  if (
+    registry === undefined ||
+    typeof registry.setState !== 'function' ||
+    !Array.isArray(registry.archivedSessionIds) ||
+    registry.state === null ||
+    typeof registry.state !== 'object' ||
+    Array.isArray(registry.state)
+  ) {
     throw new ArchiveCleanupError(
       'registry-unreadable',
       'archiveCleanup: the workspaceRegistry service is not mounted with the expected surface',
@@ -182,11 +187,16 @@ export function assertHostSurface(ctx: HostCtxServices): void {
   // checks only (no list call).
   const query = ctx.sessionQuery
   const persistence = ctx.sessionPersistence
-  const canEnumerate = (query !== undefined && typeof query.listSessions === 'function')
-    || (persistence !== undefined && typeof persistence.list === 'function')
+  const canEnumerate =
+    (query !== undefined && typeof query.listSessions === 'function') ||
+    (persistence !== undefined && typeof persistence.list === 'function')
   // `locate` resolves the artifact directory and `stat` is the decisive existence probe.
-  if (!canEnumerate || persistence === undefined || typeof persistence.locate !== 'function'
-    || typeof persistence.stat !== 'function') {
+  if (
+    !canEnumerate ||
+    persistence === undefined ||
+    typeof persistence.locate !== 'function' ||
+    typeof persistence.stat !== 'function'
+  ) {
     throw new ArchiveCleanupError(
       'registry-unreadable',
       'archiveCleanup: the session enumeration/storage surface is not mounted with the expected shape',
@@ -267,4 +277,3 @@ export function liveSessionFacts(ctx: HostCtxServices): { running: Set<string>; 
   }
   return { running, loaded }
 }
-

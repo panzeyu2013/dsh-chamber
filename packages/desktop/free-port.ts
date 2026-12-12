@@ -24,7 +24,7 @@ export interface FindFreePortOptions {
  * with the raw error (the range probe reads it as "taken"; the ephemeral arm
  * rethrows it). */
 function probePort(port: number, host: string): Promise<{ ok: true; port: number } | { ok: false; error: unknown }> {
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     const probe = createServer()
     probe.unref()
     probe.once('error', (error: unknown) => {

@@ -10,6 +10,7 @@
 //  本文件把转义矩阵与「同源」做成锁，防任何一侧重新长出第二份转义表。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class JSLiteralEscapingTests: XCTestCase {
@@ -24,9 +25,9 @@ final class JSLiteralEscapingTests: XCTestCase {
         "a\nb\tc",
         "\u{08}\u{0C}",
         "\u{01}",
-        "\u{0B}",                     // VT：无短转义 → \u000B
+        "\u{0B}",  // VT：无短转义 → \u000B
         "\u{1F}",
-        "\u{7F}",                     // DEL ≥ 0x20：原样保留
+        "\u{7F}",  // DEL ≥ 0x20：原样保留
         "line1\r\nline2",
         "\u{2028}",
         "\u{2029}",
@@ -57,13 +58,16 @@ final class JSLiteralEscapingTests: XCTestCase {
             // A top-level JSON string is a fragment: Foundation only parses it
             // with the explicit opt-in (the first matrix entry is '').
             let decoded = try JSONSerialization.jsonObject(with: Data(literal.utf8), options: [.fragmentsAllowed])
-            XCTAssertEqual(decoded as? String, value,
-                           "字面量回解不等于原值：\(literal)")
+            XCTAssertEqual(
+                decoded as? String, value,
+                "字面量回解不等于原值：\(literal)")
             for scalar in literal.unicodeScalars {
-                XCTAssertFalse(scalar.value < 0x20,
-                               "未转义控制字符 U+\(String(scalar.value, radix: 16, uppercase: true))：\(literal)")
-                XCTAssertFalse(scalar.value == 0x2028 || scalar.value == 0x2029,
-                               "未转义行分隔符：\(literal)")
+                XCTAssertFalse(
+                    scalar.value < 0x20,
+                    "未转义控制字符 U+\(String(scalar.value, radix: 16, uppercase: true))：\(literal)")
+                XCTAssertFalse(
+                    scalar.value == 0x2028 || scalar.value == 0x2029,
+                    "未转义行分隔符：\(literal)")
             }
         }
     }
@@ -72,20 +76,25 @@ final class JSLiteralEscapingTests: XCTestCase {
     /// 防未来换成小写/变长形式导致跨语言断言漂移。
     func testExactEscapeSpelling() {
         XCTAssertEqual(AnyCodable.string("\"\\").jsonLiteralText, "\"\\\"\\\\\"")
-        XCTAssertEqual(AnyCodable.string("\u{08}\u{0C}\n\r\t").jsonLiteralText,
-                       "\"\\b\\f\\n\\r\\t\"")
-        XCTAssertEqual(AnyCodable.string("\u{00}\u{01}\u{1F}").jsonLiteralText,
-                       "\"\\u0000\\u0001\\u001F\"")
-        XCTAssertEqual(AnyCodable.string("\u{2028}\u{2029}").jsonLiteralText,
-                       "\"\\u2028\\u2029\"")
+        XCTAssertEqual(
+            AnyCodable.string("\u{08}\u{0C}\n\r\t").jsonLiteralText,
+            "\"\\b\\f\\n\\r\\t\"")
+        XCTAssertEqual(
+            AnyCodable.string("\u{00}\u{01}\u{1F}").jsonLiteralText,
+            "\"\\u0000\\u0001\\u001F\"")
+        XCTAssertEqual(
+            AnyCodable.string("\u{2028}\u{2029}").jsonLiteralText,
+            "\"\\u2028\\u2029\"")
         XCTAssertEqual(AnyCodable.string("\u{7F}\u{80}").jsonLiteralText, "\"\u{7F}\u{80}\"")
     }
 
     /// 锁条四：对象键走同一转义路径（键也必须是合法 JS 字符串字面量）。
     func testObjectKeysUseTheSameEscaping() {
-        XCTAssertEqual(AnyCodable.object(["k\u{2028}": .null]).jsonLiteralText,
-                       "{\"k\\u2028\":null}")
-        XCTAssertEqual(AnyCodable.object(["a\"b": .bool(true)]).jsonLiteralText,
-                       "{\"a\\\"b\":true}")
+        XCTAssertEqual(
+            AnyCodable.object(["k\u{2028}": .null]).jsonLiteralText,
+            "{\"k\\u2028\":null}")
+        XCTAssertEqual(
+            AnyCodable.object(["a\"b": .bool(true)]).jsonLiteralText,
+            "{\"a\\\"b\":true}")
     }
 }

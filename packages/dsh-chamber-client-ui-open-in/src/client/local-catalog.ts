@@ -157,7 +157,9 @@ export function createLocalCatalog(options: LocalCatalogOptions): LocalCatalog {
 
     async launch(appId: string, path: string): Promise<void> {
       // Launching an app is an ACTION: a retry after a lost answer would launch twice.
-      const carrier = domainCarrierOf(await options.call(OPEN_IN_APP_OPEN_METHOD, { app: appId, path }, undefined, { mutation: true }))
+      const carrier = domainCarrierOf(
+        await options.call(OPEN_IN_APP_OPEN_METHOD, { app: appId, path }, undefined, { mutation: true }),
+      )
       if (carrier === null) throw new Error('open-in host answered an unrecognizable result')
       if (!carrier.ok) throw new Error(`${carrier.error.code}: ${carrier.error.message}`)
     },

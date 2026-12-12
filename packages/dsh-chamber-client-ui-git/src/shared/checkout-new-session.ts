@@ -24,7 +24,13 @@ export type CheckoutBlankSessionFacts = Pick<
 type SessionClaim = { sessionId: string; reuseSessionId?: never } | { sessionId?: never; reuseSessionId: string }
 
 /** A matched id can be an existing draft or a recreation. Only a fresh identity may be moved. */
-export async function resolveCheckoutSession({ candidate, path, allocate, claim, readDirectory }: {
+export async function resolveCheckoutSession({
+  candidate,
+  path,
+  allocate,
+  claim,
+  readDirectory,
+}: {
   candidate: string | undefined
   path: string
   allocate: () => string
@@ -33,7 +39,7 @@ export async function resolveCheckoutSession({ candidate, path, allocate, claim,
 }): Promise<{ sessionId: string; needsEnter: boolean }> {
   const sessionId = await claim(candidate === undefined ? { sessionId: allocate() } : { reuseSessionId: candidate })
   if (sessionId !== candidate) return { sessionId, needsEnter: true }
-  if (await readDirectory(sessionId) === path) return { sessionId, needsEnter: false }
+  if ((await readDirectory(sessionId)) === path) return { sessionId, needsEnter: false }
   return { sessionId: await claim({ sessionId: allocate() }), needsEnter: true }
 }
 
@@ -62,12 +68,14 @@ function isReusableCheckoutBlank(
   sourcePath: string,
   archived: ReadonlySet<string>,
 ): boolean {
-  return session.blank === true
-    && session.cwd === sourcePath
-    && (session.workingDirectory ?? session.cwd) === checkoutPath
-    && session.origin === undefined
-    && session.parentSessionId === undefined
-    && !archived.has(session.sessionId)
+  return (
+    session.blank === true &&
+    session.cwd === sourcePath &&
+    (session.workingDirectory ?? session.cwd) === checkoutPath &&
+    session.origin === undefined &&
+    session.parentSessionId === undefined &&
+    !archived.has(session.sessionId)
+  )
 }
 
 /**

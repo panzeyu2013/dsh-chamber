@@ -42,10 +42,7 @@ export function nextNotifiedWatermark(prev: number | undefined, watermark: numbe
 }
 
 /** 完成边沿的内容水位 = max(completedAt, updatedAt)（两者皆无合法值 = undefined）。 */
-export function completionWatermark(row: {
-  completedAt?: number | null
-  updatedAt?: number
-}): number | undefined {
+export function completionWatermark(row: { completedAt?: number | null; updatedAt?: number }): number | undefined {
   const watermark = maxWatermarkValue(row.completedAt, row.updatedAt)
   return watermark > 0 ? watermark : undefined
 }

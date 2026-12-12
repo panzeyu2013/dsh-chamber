@@ -13,9 +13,13 @@ export function notificationSourceProofsFilePath(userData: string): string {
 export function notificationSourceProofsSeam(file: string): SourceProofStoreSeam {
   return {
     load: () => {
-      try { return readFileSync(file, 'utf8') } catch { return null }
+      try {
+        return readFileSync(file, 'utf8')
+      } catch {
+        return null
+      }
     },
-    save: (text) => {
+    save: text => {
       const temporary = file + '.tmp'
       try {
         writeFileSync(temporary, text, { mode: 0o600 })

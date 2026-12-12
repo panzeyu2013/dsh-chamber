@@ -27,10 +27,11 @@ export type AuditEvent = AuditTrailEvent
 
 /** Swift's sidecar writes one ordered audit stream while its proxy stays runnable. */
 export function createDesktopAuditLog(file: string, asynchronous: boolean, maxBytes = AUDIT_LOG_MAX_BYTES) {
-  if (!asynchronous) return {
-    append: (event: AuditEvent): void => appendAuditEvent({ file, maxBytes }, event),
-    flush: async (): Promise<void> => {},
-  }
+  if (!asynchronous)
+    return {
+      append: (event: AuditEvent): void => appendAuditEvent({ file, maxBytes }, event),
+      flush: async (): Promise<void> => {},
+    }
   let tail = Promise.resolve()
   let pending = 0
   let dropped = 0

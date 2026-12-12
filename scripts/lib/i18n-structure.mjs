@@ -39,8 +39,16 @@ export function structuralSignature(markdown) {
  * @returns {string} 单行签名。
  */
 export function signatureText(signature) {
-  return 'headings=[' + signature.headings.join(',') + '] fences=' + signature.fences
-    + ' tables=' + signature.tables + ' comments=' + signature.comments
+  return (
+    'headings=[' +
+    signature.headings.join(',') +
+    '] fences=' +
+    signature.fences +
+    ' tables=' +
+    signature.tables +
+    ' comments=' +
+    signature.comments
+  )
 }
 
 /**

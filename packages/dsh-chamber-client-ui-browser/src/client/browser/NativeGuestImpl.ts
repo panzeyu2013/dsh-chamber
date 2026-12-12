@@ -125,7 +125,15 @@ export class NativeGuestImpl implements BrowserFrame {
     this.observePushes()
     const combos = this.carrier.bridge.combos
     if (combos !== undefined) {
-      try { this.unsubscribe.push(combos.subscribe(() => { this.scheduleKeymap() })) } catch { /* fail-safe */ }
+      try {
+        this.unsubscribe.push(
+          combos.subscribe(() => {
+            this.scheduleKeymap()
+          }),
+        )
+      } catch {
+        /* fail-safe */
+      }
     }
   }
 
@@ -139,50 +147,56 @@ export class NativeGuestImpl implements BrowserFrame {
     if (this.disposed) return Promise.resolve(false)
     if (this.acquiring !== undefined) return this.acquiring
     const report = this.pendingFrame ?? IDLE_FRAME_REPORT
-    const key = this.carrier.resolveWorkspaceKey === undefined
-      ? Promise.resolve(this.carrier.workspaceKey)
-      : this.carrier.resolveWorkspaceKey().catch(() => this.carrier.workspaceKey)
-    const attempt = key.then(workspaceKey => this.carrier.bridge.acquire({
-      tabId: this.options.tabId,
-      sessionId: this.carrier.sessionId,
-      sourceId: this.carrier.sourceId,
-      sourceFingerprint: this.carrier.sourceFingerprint,
-      workspaceKey,
-      frame: report.frame,
-      visible: report.visible,
-      occluded: report.occluded,
-    })).then((result) => {
-      const plan = planLeaseSettle(this.disposed, result)
-      if (plan.release !== undefined) {
-        void this.carrier.bridge.release({ tabId: this.options.tabId, lease: plan.release }).catch(() => undefined)
-        return false
-      }
-      if (plan.failure !== undefined) {
+    const key =
+      this.carrier.resolveWorkspaceKey === undefined
+        ? Promise.resolve(this.carrier.workspaceKey)
+        : this.carrier.resolveWorkspaceKey().catch(() => this.carrier.workspaceKey)
+    const attempt = key
+      .then(workspaceKey =>
+        this.carrier.bridge.acquire({
+          tabId: this.options.tabId,
+          sessionId: this.carrier.sessionId,
+          sourceId: this.carrier.sourceId,
+          sourceFingerprint: this.carrier.sourceFingerprint,
+          workspaceKey,
+          frame: report.frame,
+          visible: report.visible,
+          occluded: report.occluded,
+        }),
+      )
+      .then(result => {
+        const plan = planLeaseSettle(this.disposed, result)
+        if (plan.release !== undefined) {
+          void this.carrier.bridge.release({ tabId: this.options.tabId, lease: plan.release }).catch(() => undefined)
+          return false
+        }
+        if (plan.failure !== undefined) {
+          if (!this.disposed) {
+            this.error = { code: undefined, description: plan.failure }
+            this.loading = false
+            this.publish()
+          }
+          // Retryable: the next start() (navigation/reload) attempts a fresh acquire.
+          if (this.acquiring === attempt) this.acquiring = undefined
+          return false
+        }
+        this.lease = plan.adopt as string
+        // D12: the input replay finds this occurrence's placeholder by its lease.
+        this.presentation.setLease(this.lease)
+        this.scheduleKeymap()
+        this.sentFrame = report
+        this.flushFrame()
+        return true
+      })
+      .catch(() => {
         if (!this.disposed) {
-          this.error = { code: undefined, description: plan.failure }
+          this.error = { code: undefined, description: 'unavailable' }
           this.loading = false
           this.publish()
         }
-        // Retryable: the next start() (navigation/reload) attempts a fresh acquire.
         if (this.acquiring === attempt) this.acquiring = undefined
         return false
-      }
-      this.lease = plan.adopt as string
-      // D12: the input replay finds this occurrence's placeholder by its lease.
-      this.presentation.setLease(this.lease)
-      this.scheduleKeymap()
-      this.sentFrame = report
-      this.flushFrame()
-      return true
-    }).catch(() => {
-      if (!this.disposed) {
-        this.error = { code: undefined, description: 'unavailable' }
-        this.loading = false
-        this.publish()
-      }
-      if (this.acquiring === attempt) this.acquiring = undefined
-      return false
-    })
+      })
     this.acquiring = attempt
     return attempt
   }
@@ -191,14 +205,21 @@ export class NativeGuestImpl implements BrowserFrame {
   loadUrl(target: BrowserTarget): void {
     if (this.disposed) return
     const current = this.currentEntry()
-    if (current?.url === target.url) { void this.load(current, true); return }
+    if (current?.url === target.url) {
+      void this.load(current, true)
+      return
+    }
     void this.load(target as HistoryEntry, false)
   }
 
   /** Move backward through the guest's native history. */
-  goBack(): void { void this.command('goBack') }
+  goBack(): void {
+    void this.command('goBack')
+  }
   /** Move forward through the guest's native history. */
-  goForward(): void { void this.command('goForward') }
+  goForward(): void {
+    void this.command('goForward')
+  }
   /** Reload the current address (also retries a failed acquire). */
   reload(): void {
     const current = this.currentEntry()
@@ -211,10 +232,21 @@ export class NativeGuestImpl implements BrowserFrame {
     this.disposed = true
     this.presentation.dispose()
     for (const stop of this.unsubscribe.splice(0)) stop()
-    const settled = this.acquiring === undefined ? Promise.resolve() : this.acquiring.then(() => undefined, () => undefined)
+    const settled =
+      this.acquiring === undefined
+        ? Promise.resolve()
+        : this.acquiring.then(
+            () => undefined,
+            () => undefined,
+          )
     this.disposal = settled
       .then(() => this.releaseLease())
-      .then(() => this.resolver.dispose().then(() => undefined, () => undefined))
+      .then(() =>
+        this.resolver.dispose().then(
+          () => undefined,
+          () => undefined,
+        ),
+      )
     return this.disposal
   }
 
@@ -230,17 +262,29 @@ export class NativeGuestImpl implements BrowserFrame {
   private flushFrame(): void {
     const latest = this.pendingFrame
     const lease = this.lease
-    if (this.disposed || this.frameInFlight || latest === undefined || lease === undefined
-      || !shouldReportGuestFrame(this.sentFrame, latest)) return
+    if (
+      this.disposed ||
+      this.frameInFlight ||
+      latest === undefined ||
+      lease === undefined ||
+      !shouldReportGuestFrame(this.sentFrame, latest)
+    )
+      return
     this.sentFrame = latest
     this.frameInFlight = true
-    void this.carrier.bridge.frame({
-      tabId: this.options.tabId, lease,
-      frame: latest.frame, visible: latest.visible, occluded: latest.occluded,
-    }).catch(() => undefined).finally(() => {
-      this.frameInFlight = false
-      if (this.lease === lease) this.flushFrame()
-    })
+    void this.carrier.bridge
+      .frame({
+        tabId: this.options.tabId,
+        lease,
+        frame: latest.frame,
+        visible: latest.visible,
+        occluded: latest.occluded,
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.frameInFlight = false
+        if (this.lease === lease) this.flushFrame()
+      })
   }
 
   /** Release the current lease once (idempotent). */
@@ -270,7 +314,10 @@ export class NativeGuestImpl implements BrowserFrame {
       const action = historyAdoptAction(urls, this.cursor, entry.url)
       if (action.kind === 'reuse') this.cursor = action.index
       // Append ONLY the new entry: the retained entries keep their own kind/title (R3B-02).
-      else { this.history = [...this.history.slice(0, this.cursor + 1), entry]; this.cursor = this.history.length - 1 }
+      else {
+        this.history = [...this.history.slice(0, this.cursor + 1), entry]
+        this.cursor = this.history.length - 1
+      }
     }
     const target: BrowserTarget = { kind: entry.kind, url: entry.url, title: entry.title }
     this.error = undefined
@@ -308,7 +355,8 @@ export class NativeGuestImpl implements BrowserFrame {
     this.applyTargetRef(ref)
     // D14: externalUrl is part of the projected snapshot (the external exit).
     this.publish()
-    const ack = await this.carrier.bridge.navigate({ tabId: this.options.tabId, lease: this.lease, target: toGuestTarget(ref) })
+    const ack = await this.carrier.bridge
+      .navigate({ tabId: this.options.tabId, lease: this.lease, target: toGuestTarget(ref) })
       .catch(() => ({ ok: false as const, code: 'unavailable' }))
     if (this.disposed || generation !== this.generation) return
     // A failed FORWARD keeps the exit disabled; a failed DIRECT page keeps the
@@ -337,7 +385,10 @@ export class NativeGuestImpl implements BrowserFrame {
   private scheduleKeymap(): void {
     if (this.keymapScheduled || this.disposed || this.lease === undefined) return
     this.keymapScheduled = true
-    const flush = (): void => { this.keymapScheduled = false; void this.pushKeymap() }
+    const flush = (): void => {
+      this.keymapScheduled = false
+      void this.pushKeymap()
+    }
     if (typeof queueMicrotask === 'function') queueMicrotask(flush)
     else setTimeout(flush, 0)
   }
@@ -350,11 +401,19 @@ export class NativeGuestImpl implements BrowserFrame {
     const combos = bridge.combos
     if (this.disposed || lease === undefined || send === undefined || combos === undefined) return
     let next: readonly BrowserKeyCombo[]
-    try { next = combos.read() } catch { return }
+    try {
+      next = combos.read()
+    } catch {
+      return
+    }
     const plan = planKeymapPush(true, this.lastKeymap, next)
     if (!plan.send || plan.combos === undefined) return
     let ack: { readonly ok: boolean; readonly code?: string }
-    try { ack = await send.call(bridge, { tabId: this.options.tabId, lease, combos: plan.combos }) } catch { return }
+    try {
+      ack = await send.call(bridge, { tabId: this.options.tabId, lease, combos: plan.combos })
+    } catch {
+      return
+    }
     if (ack.ok && plan.remembered !== undefined && this.lease === lease) this.lastKeymap = plan.remembered
     // A refused keymap ack is a background edge (lease rotation/registry change):
     // stay as silent as the frame ack — it must never flash the load-failure bar.
@@ -366,7 +425,8 @@ export class NativeGuestImpl implements BrowserFrame {
     const lease = this.lease
     if (this.disposed || lease === undefined) return
     const generation = this.generation
-    const ack = await this.carrier.bridge.command({ tabId: this.options.tabId, lease, command })
+    const ack = await this.carrier.bridge
+      .command({ tabId: this.options.tabId, lease, command })
       .catch(() => ({ ok: false as const, code: 'unavailable' }))
     if (this.disposed || generation !== this.generation) return
     this.projectAck(ack)
@@ -375,23 +435,29 @@ export class NativeGuestImpl implements BrowserFrame {
   /** Subscribe to the pushes; only this tab's lease is consumed. */
   private observePushes(): void {
     const events = this.carrier.bridge.events
-    this.unsubscribe.push(events.state((value) => {
-      const parsed = parseBrowserGuestState(value)
-      if (parsed !== null) this.applyState(parsed)
-    }))
-    this.unsubscribe.push(events.openRequested((value) => {
-      const parsed = parseBrowserOpenRequest(value)
-      if (parsed === null || parsed.tabId !== this.options.tabId) return
-      // RT-11: the push carries the opener occurrence's lease. A mismatching lease
-      // is a stale/foreign occurrence (the opener's guest was replaced) and must
-      // not open a tab; absent = older shim, accepted for compatibility.
-      if (parsed.lease !== undefined && this.lease !== undefined && parsed.lease !== this.lease) return
-      this.options.openRequested(parsed.url)
-    }))
-    this.unsubscribe.push(events.forwardNeeded((value) => {
-      const parsed = parseBrowserForwardNeeded(value)
-      if (parsed !== null) void this.handleForwardNeeded(parsed.tabId, parsed.url, parsed.lease)
-    }))
+    this.unsubscribe.push(
+      events.state(value => {
+        const parsed = parseBrowserGuestState(value)
+        if (parsed !== null) this.applyState(parsed)
+      }),
+    )
+    this.unsubscribe.push(
+      events.openRequested(value => {
+        const parsed = parseBrowserOpenRequest(value)
+        if (parsed === null || parsed.tabId !== this.options.tabId) return
+        // RT-11: the push carries the opener occurrence's lease. A mismatching lease
+        // is a stale/foreign occurrence (the opener's guest was replaced) and must
+        // not open a tab; absent = older shim, accepted for compatibility.
+        if (parsed.lease !== undefined && this.lease !== undefined && parsed.lease !== this.lease) return
+        this.options.openRequested(parsed.url)
+      }),
+    )
+    this.unsubscribe.push(
+      events.forwardNeeded(value => {
+        const parsed = parseBrowserForwardNeeded(value)
+        if (parsed !== null) void this.handleForwardNeeded(parsed.tabId, parsed.url, parsed.lease)
+      }),
+    )
   }
 
   /**
@@ -411,7 +477,8 @@ export class NativeGuestImpl implements BrowserFrame {
     // visibility-only push means visible:false hides and visible:true clears.
     const occluded = value.occluded ?? (value.visible === undefined ? undefined : !value.visible)
     if (occluded !== undefined) this.presentation.setOccluded(occluded)
-    this.error = value.error === undefined ? undefined : { code: value.error.code, description: value.error.description }
+    this.error =
+      value.error === undefined ? undefined : { code: value.error.code, description: value.error.description }
     this.loading = value.loading
     this.canGoBack = value.canGoBack
     this.canGoForward = value.canGoForward
@@ -452,10 +519,18 @@ export class NativeGuestImpl implements BrowserFrame {
     if (url === '') return undefined
     if (canonicalOrigin(url) === undefined) return undefined
     let parsed: URL
-    try { parsed = new URL(url) } catch { return undefined }
+    try {
+      parsed = new URL(url)
+    } catch {
+      return undefined
+    }
     const title = pushedTitle !== undefined && pushedTitle !== '' ? pushedTitle : parsed.host
     const entry: HistoryEntry = { kind: parsed.protocol === 'https:' ? 'https' : 'http', url: parsed.toString(), title }
-    const action = historyAdoptAction(this.history.map(item => item.url), this.cursor, entry.url)
+    const action = historyAdoptAction(
+      this.history.map(item => item.url),
+      this.cursor,
+      entry.url,
+    )
     if (action.kind === 'reuse') {
       this.cursor = action.index
       return this.history[action.index]
@@ -482,11 +557,14 @@ export class NativeGuestImpl implements BrowserFrame {
     // The exit is disabled while the negotiation resolves (see load()).
     this.externalUrl = null
     const ref = await this.resolver.resolve({ kind: entry.kind, url, title: entry.title }).catch(() => undefined)
-    if (!acceptsForwardNegotiation({
-      disposed: this.disposed,
-      generationMatches: generation === this.generation,
-      leaseMatches: this.lease !== undefined && (lease === undefined || lease === this.lease),
-    })) return
+    if (
+      !acceptsForwardNegotiation({
+        disposed: this.disposed,
+        generationMatches: generation === this.generation,
+        leaseMatches: this.lease !== undefined && (lease === undefined || lease === this.lease),
+      })
+    )
+      return
     if (ref === undefined) {
       this.error = { code: undefined, description: 'forward-unavailable' }
       this.externalUrl = null
@@ -507,7 +585,8 @@ export class NativeGuestImpl implements BrowserFrame {
     this.addressMode = 'requested'
     this.applyTargetRef(ref)
     this.publish()
-    const ack = await this.carrier.bridge.navigate({ tabId: this.options.tabId, lease: this.lease, target: toGuestTarget(ref) })
+    const ack = await this.carrier.bridge
+      .navigate({ tabId: this.options.tabId, lease: this.lease, target: toGuestTarget(ref) })
       .catch(() => ({ ok: false as const, code: 'unavailable' }))
     if (this.disposed || generation !== this.generation) return
     // The negotiation's target is a remote loopback: a failure must leave the
@@ -526,7 +605,10 @@ export class NativeGuestImpl implements BrowserFrame {
     this.options.persist({
       entries: [...this.history],
       index: this.cursor,
-      request: this.currentEntry() === undefined ? undefined : { revision: this.requestRevision, target: this.currentEntry() as BrowserTarget },
+      request:
+        this.currentEntry() === undefined
+          ? undefined
+          : { revision: this.requestRevision, target: this.currentEntry() as BrowserTarget },
       navigation: this.cursor < 0 ? { status: 'empty' } : { status: 'known', revision: this.requestRevision },
       failure: undefined,
     })

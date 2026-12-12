@@ -11,6 +11,7 @@
 //    - sidecar 缺失精确文案。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class ShellStartupTests: XCTestCase {
@@ -70,8 +71,9 @@ final class ShellStartupTests: XCTestCase {
         // 已知键类型非法（跨键损坏）→ 整文件不可信 → nil
         try "{\"launchAtLogin\": true, \"keepAwake\": \"on\"}"
             .write(toFile: path, atomically: true, encoding: .utf8)
-        XCTAssertNil(StartupSettings.readLaunchAtLogin(userDataDir: dir),
-                     "跨键损坏必须整文件判损坏（与 readKeepAwake 同纪律）")
+        XCTAssertNil(
+            StartupSettings.readLaunchAtLogin(userDataDir: dir),
+            "跨键损坏必须整文件判损坏（与 readKeepAwake 同纪律）")
         // 缺文件 → false（重放 Electron 默认值：注销残留登录项），而非 nil
         try? FileManager.default.removeItem(atPath: path)
         XCTAssertEqual(StartupSettings.readLaunchAtLogin(userDataDir: dir), false)
@@ -92,8 +94,9 @@ final class ShellStartupTests: XCTestCase {
         let path = dir + "/" + StartupSettings.fileName
         XCTAssertEqual(StartupSettings.readDebugEnabled(userDataDir: dir), .missing)
         try "{\"keepAwake\": true}".write(toFile: path, atomically: true, encoding: .utf8)
-        XCTAssertEqual(StartupSettings.readDebugEnabled(userDataDir: dir), .ok(false),
-                       "键缺失 = Electron 默认 false")
+        XCTAssertEqual(
+            StartupSettings.readDebugEnabled(userDataDir: dir), .ok(false),
+            "键缺失 = Electron 默认 false")
         try "{\"debug\": {\"enabled\": true}}".write(toFile: path, atomically: true, encoding: .utf8)
         XCTAssertEqual(StartupSettings.readDebugEnabled(userDataDir: dir), .ok(true))
         try "{\"debug\": {\"enabled\": false}}".write(toFile: path, atomically: true, encoding: .utf8)
@@ -122,7 +125,8 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertNil(StartupSettings.DebugReadOutcome.missing.enabledValue)
         XCTAssertNil(StartupSettings.DebugReadOutcome.corrupt(reason: "x").enabledValue)
         // 纯函数面：decodeDebugEnabled 只认真正的布尔（NSNumber 1/0 不是布尔）。
-        XCTAssertEqual(StartupSettings.decodeDebugEnabled(fromJSON: Data("{\"debug\": {\"enabled\": true}}".utf8)), true)
+        XCTAssertEqual(
+            StartupSettings.decodeDebugEnabled(fromJSON: Data("{\"debug\": {\"enabled\": true}}".utf8)), true)
         XCTAssertNil(StartupSettings.decodeDebugEnabled(fromJSON: Data("{}".utf8)))
         XCTAssertNil(StartupSettings.decodeDebugEnabled(fromJSON: Data("{\"debug\": {\"enabled\": 1}}".utf8)))
     }
@@ -135,8 +139,9 @@ final class ShellStartupTests: XCTestCase {
         let path = dir + "/" + StartupSettings.fileName
         XCTAssertEqual(StartupSettings.readBetaUpdates(userDataDir: dir), .missing)
         try "{\"keepAwake\": true}".write(toFile: path, atomically: true, encoding: .utf8)
-        XCTAssertEqual(StartupSettings.readBetaUpdates(userDataDir: dir), .ok(false),
-                       "键缺失 = Electron 默认 false（未订阅）")
+        XCTAssertEqual(
+            StartupSettings.readBetaUpdates(userDataDir: dir), .ok(false),
+            "键缺失 = Electron 默认 false（未订阅）")
         for value in ["true", "false"] {
             try "{\"betaUpdates\": \(value)}".write(toFile: path, atomically: true, encoding: .utf8)
             XCTAssertEqual(StartupSettings.readBetaUpdates(userDataDir: dir), .ok(value == "true"))
@@ -159,13 +164,16 @@ final class ShellStartupTests: XCTestCase {
             return XCTFail("非 JSON 必须判损坏")
         }
         // 纯函数面：decodeBetaUpdates 只认真正的布尔（数字 1/0 不是布尔）。
-        XCTAssertEqual(StartupSettings.decodeBetaUpdates(
-            fromJSON: Data("{\"betaUpdates\": true}".utf8)), true)
-        XCTAssertEqual(StartupSettings.decodeBetaUpdates(
-            fromJSON: Data("{\"betaUpdates\": false}".utf8)), false)
+        XCTAssertEqual(
+            StartupSettings.decodeBetaUpdates(
+                fromJSON: Data("{\"betaUpdates\": true}".utf8)), true)
+        XCTAssertEqual(
+            StartupSettings.decodeBetaUpdates(
+                fromJSON: Data("{\"betaUpdates\": false}".utf8)), false)
         XCTAssertNil(StartupSettings.decodeBetaUpdates(fromJSON: Data("{}".utf8)))
-        XCTAssertNil(StartupSettings.decodeBetaUpdates(
-            fromJSON: Data("{\"betaUpdates\": 1}".utf8)))
+        XCTAssertNil(
+            StartupSettings.decodeBetaUpdates(
+                fromJSON: Data("{\"betaUpdates\": 1}".utf8)))
         // 只有合法文件才有可用意图（missing/corrupt 一律 nil → 按未订阅处理）。
         XCTAssertEqual(StartupSettings.BetaUpdatesReadOutcome.ok(true).betaUpdatesValue, true)
         XCTAssertEqual(StartupSettings.BetaUpdatesReadOutcome.ok(false).betaUpdatesValue, false)
@@ -178,8 +186,9 @@ final class ShellStartupTests: XCTestCase {
     /// 绝不按 enabled 推断。
     func testReconcileDebugModeReadsBackInsteadOfEchoingIntent() throws {
         XCTAssertEqual(AppDelegate.reconcileDebugMode(.missing) { _ in (nil, nil) }, .settingsMissing)
-        XCTAssertEqual(AppDelegate.reconcileDebugMode(.corrupt(reason: "bad")) { _ in (nil, nil) },
-                       .settingsCorrupt(reason: "bad"))
+        XCTAssertEqual(
+            AppDelegate.reconcileDebugMode(.corrupt(reason: "bad")) { _ in (nil, nil) },
+            .settingsCorrupt(reason: "bad"))
         // 腿应答带 inspectable=true → 采用回读。
         let applied = AppDelegate.reconcileDebugMode(.ok(true)) { enabled in
             XCTAssertTrue(enabled)
@@ -190,12 +199,18 @@ final class ShellStartupTests: XCTestCase {
         let degraded = AppDelegate.reconcileDebugMode(.ok(true)) { _ in
             (nil, "swift-edge-ui-unavailable:setDebugMode:no-window")
         }
-        XCTAssertEqual(degraded, .applied(enabled: true, inspectable: false,
-                                         reason: "swift-edge-ui-unavailable:setDebugMode:no-window"))
+        XCTAssertEqual(
+            degraded,
+            .applied(
+                enabled: true, inspectable: false,
+                reason: "swift-edge-ui-unavailable:setDebugMode:no-window"))
         // 形状不可用（缺 inspectable）：绝不乐观成已开启。
         let unusable = AppDelegate.reconcileDebugMode(.ok(true)) { _ in (.object([:]), nil) }
-        XCTAssertEqual(unusable, .applied(enabled: true, inspectable: false,
-                                          reason: "setDebugMode edge returned an unusable reply"))
+        XCTAssertEqual(
+            unusable,
+            .applied(
+                enabled: true, inspectable: false,
+                reason: "setDebugMode edge returned an unusable reply"))
     }
 
     /// ready 上报的事实选择（纯函数）：活事实优先并带**尽力意图**；无活事实回落启动
@@ -208,9 +223,10 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertNil(live.reason)
         // 活事实 + 本次读不到意图（文件 missing/corrupt）→ 回落启动暂存的意图，
         // 绝不因为「这次读不懂」就把宿主说成另一个意图（会假报「宿主 vs 文件不一致」）。
-        let fallbackIntent = try XCTUnwrap(AppDelegate.debugFactForReady(
-            inspectable: true, intent: nil,
-            startupFact: (enabled: true, inspectable: true, reason: nil)))
+        let fallbackIntent = try XCTUnwrap(
+            AppDelegate.debugFactForReady(
+                inspectable: true, intent: nil,
+                startupFact: (enabled: true, inspectable: true, reason: nil)))
         XCTAssertEqual(fallbackIntent.enabled, true)
         XCTAssertEqual(fallbackIntent.inspectable, true)
         // 活事实 + 完全没有意图（启动时也无文件）→ 默认 false（与 sidecar 侧默认同值）。
@@ -218,9 +234,10 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertEqual(noIntent.enabled, false)
         XCTAssertEqual(noIntent.inspectable, false)
         // 无活事实（无 webView/API 缺失）→ 回落启动 reconcile 结果，失败原因必须保留。
-        let degraded = try XCTUnwrap(AppDelegate.debugFactForReady(
-            inspectable: nil, intent: true,
-            startupFact: (enabled: true, inspectable: false, reason: "no-window")))
+        let degraded = try XCTUnwrap(
+            AppDelegate.debugFactForReady(
+                inspectable: nil, intent: true,
+                startupFact: (enabled: true, inspectable: false, reason: "no-window")))
         XCTAssertEqual(degraded.enabled, true)
         XCTAssertEqual(degraded.inspectable, false)
         XCTAssertEqual(degraded.reason, "no-window")
@@ -236,9 +253,10 @@ final class ShellStartupTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let raw = try XCTUnwrap(String(
-            data: Data(contentsOf: macosDir.appendingPathComponent("Sources/DSHChamber/AppDelegate.swift")),
-            encoding: .utf8))
+        let raw = try XCTUnwrap(
+            String(
+                data: Data(contentsOf: macosDir.appendingPathComponent("Sources/DSHChamber/AppDelegate.swift")),
+                encoding: .utf8))
         // 只留代码行（// 与 /// 注释行不计），否则注释里提一次方法名就会误红。
         let code = raw.split(separator: "\n", omittingEmptySubsequences: false)
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
@@ -247,29 +265,36 @@ final class ShellStartupTests: XCTestCase {
             of: "private func reportDebugModeFactOnReady()", with: "")
         let sites = withoutDeclaration.components(separatedBy: "reportDebugModeFactOnReady()")
         XCTAssertEqual(sites.count - 1, 1, "上报必须恰好一处调用（多一处 = ready 前补发又回来了）")
-        XCTAssertTrue(String(sites[0].suffix(1500)).contains("func handleSidecarReady()"),
-                      "唯一调用点必须在 handleSidecarReady 内（ready 帧之后才允许 invoke）")
+        XCTAssertTrue(
+            String(sites[0].suffix(1500)).contains("func handleSidecarReady()"),
+            "唯一调用点必须在 handleSidecarReady 内（ready 帧之后才允许 invoke）")
     }
 
     /// 上报载荷（纯函数）：字段集与 node-edges 的入站校验逐字对应——三个必填布尔，
     /// reason 仅在非空时出现（空串绝不发出去）。
     func testDebugModeAppliedPayloadFieldSet() throws {
-        guard case .object(let full) = AppDelegate.debugModeAppliedPayload(
-            enabled: true, inspectable: false, reason: "why") else {
+        guard
+            case .object(let full) = AppDelegate.debugModeAppliedPayload(
+                enabled: true, inspectable: false, reason: "why")
+        else {
             return XCTFail("载荷应为对象")
         }
         XCTAssertEqual(full["enabled"], .bool(true))
         XCTAssertEqual(full["inspectable"], .bool(false))
         XCTAssertEqual(full["apiAvailable"], .bool(true))
         XCTAssertEqual(full["reason"], .string("why"))
-        guard case .object(let bare) = AppDelegate.debugModeAppliedPayload(
-            enabled: false, inspectable: true, reason: nil) else {
+        guard
+            case .object(let bare) = AppDelegate.debugModeAppliedPayload(
+                enabled: false, inspectable: true, reason: nil)
+        else {
             return XCTFail("载荷应为对象")
         }
         XCTAssertNil(bare["reason"], "无原因不得发空串/占位")
         XCTAssertEqual(bare.count, 3)
-        guard case .object(let empty) = AppDelegate.debugModeAppliedPayload(
-            enabled: false, inspectable: false, reason: "") else {
+        guard
+            case .object(let empty) = AppDelegate.debugModeAppliedPayload(
+                enabled: false, inspectable: false, reason: "")
+        else {
             return XCTFail("载荷应为对象")
         }
         XCTAssertNil(empty["reason"], "空串原因按无原因处理")
@@ -292,8 +317,9 @@ final class ShellStartupTests: XCTestCase {
         // 模拟共享读取器的保留动作（sidecar-ctx.ts 启动即 readSettingsFile）。
         try FileManager.default.moveItem(atPath: path, toPath: path + ".corrupt")
         // 第二次启动：live 文件缺失 + *.corrupt 副本存在 → 仍不动作（nil）。
-        XCTAssertNil(AppDelegate.readStartupLaunchAtLogin(userDataDir: dir),
-                     "存在 *.corrupt 副本时不得重放默认 false（S-41 回归）")
+        XCTAssertNil(
+            AppDelegate.readStartupLaunchAtLogin(userDataDir: dir),
+            "存在 *.corrupt 副本时不得重放默认 false（S-41 回归）")
         // 真正缺失且无副本 → 保持今天语义（重放默认 false，注销历史残留）。
         try FileManager.default.removeItem(atPath: path + ".corrupt")
         XCTAssertEqual(AppDelegate.readStartupLaunchAtLogin(userDataDir: dir), false)
@@ -302,32 +328,36 @@ final class ShellStartupTests: XCTestCase {
         try "not-json{".write(toFile: path + ".corrupt", atomically: true, encoding: .utf8)
         XCTAssertEqual(AppDelegate.readStartupLaunchAtLogin(userDataDir: dir), true)
         // 纯 seam 面（无需真实文件）：live 存在/缺失 × 副本存在/缺失。
-        XCTAssertEqual(AppDelegate.readStartupLaunchAtLogin(
-            userDataDir: "/nope",
-            fileExists: { $0 == "/nope/chamber-settings.json" },
-            readLaunchAtLogin: { _ in true }), true,
+        XCTAssertEqual(
+            AppDelegate.readStartupLaunchAtLogin(
+                userDataDir: "/nope",
+                fileExists: { $0 == "/nope/chamber-settings.json" },
+                readLaunchAtLogin: { _ in true }), true,
             "live 文件存在时由读取器裁决")
-        XCTAssertNil(AppDelegate.readStartupLaunchAtLogin(
-            userDataDir: "/nope",
-            fileExists: { $0.hasSuffix(".corrupt") },
-            readLaunchAtLogin: { _ in false }),
+        XCTAssertNil(
+            AppDelegate.readStartupLaunchAtLogin(
+                userDataDir: "/nope",
+                fileExists: { $0.hasSuffix(".corrupt") },
+                readLaunchAtLogin: { _ in false }),
             "live 缺失 + 副本存在 → 不动作（nil），绝不采用读取器的默认 false")
-        XCTAssertEqual(AppDelegate.readStartupLaunchAtLogin(
-            userDataDir: "/nope",
-            fileExists: { _ in false },
-            readLaunchAtLogin: { _ in false }), false,
+        XCTAssertEqual(
+            AppDelegate.readStartupLaunchAtLogin(
+                userDataDir: "/nope",
+                fileExists: { _ in false },
+                readLaunchAtLogin: { _ in false }), false,
             "真正缺失（无副本）→ 保持默认 false 重放")
         // 竞态：live 在首次检查时看似存在、读取器返回默认 false 的瞬间 sidecar
         // 完成保留改名——读取后的副本复查必须改判 nil（顺序无关）。
         var liveChecks = 0
-        XCTAssertNil(AppDelegate.readStartupLaunchAtLogin(
-            userDataDir: "/nope",
-            fileExists: { path in
-                if path.hasSuffix(".corrupt") { return true }
-                liveChecks += 1
-                return liveChecks <= 1   // 首次检查存在，读取后复查已缺失
-            },
-            readLaunchAtLogin: { _ in false }),
+        XCTAssertNil(
+            AppDelegate.readStartupLaunchAtLogin(
+                userDataDir: "/nope",
+                fileExists: { path in
+                    if path.hasSuffix(".corrupt") { return true }
+                    liveChecks += 1
+                    return liveChecks <= 1  // 首次检查存在，读取后复查已缺失
+                },
+                readLaunchAtLogin: { _ in false }),
             "保留改名与读取竞态下绝不重放默认 false")
     }
 
@@ -374,7 +404,6 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertEqual(StartupSettings.readKeepAwake(userDataDir: dir), .ok(keepAwake: false))
     }
 
-
     func testStartupSettingsMirrorsElectronWholeFileValidation() throws {
         let dir = try tempUserData()
         defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -404,7 +433,8 @@ final class ShellStartupTests: XCTestCase {
             }
         }
         // 未知键容忍（前瞻兼容）；合法混合文件照常取值。
-        let valid = "{\"keepAwake\": true, \"futureKey\": {\"x\": 1}, \"notifications\": {\"mode\": \"always\", \"enabled\": false}}"
+        let valid =
+            "{\"keepAwake\": true, \"futureKey\": {\"x\": 1}, \"notifications\": {\"mode\": \"always\", \"enabled\": false}}"
         try valid.write(toFile: path, atomically: true, encoding: .utf8)
         XCTAssertEqual(StartupSettings.readKeepAwake(userDataDir: dir), .ok(keepAwake: true))
 
@@ -424,7 +454,6 @@ final class ShellStartupTests: XCTestCase {
             return XCTFail("多硬链接叶必须被拒绝（no-follow 纪律）")
         }
     }
-
 
     /// 与 Electron readSettingsFile 的 9 个分歧样本逐例对齐
     /// （BOM、重复键、WHATWG 容错、%2e/%2f 点段语义）。
@@ -458,8 +487,10 @@ final class ShellStartupTests: XCTestCase {
             return XCTFail("UTF-8 BOM 必须判损坏（与 JSON.parse 同规）")
         }
         // 顶层键重复：JSON.parse 取最后、JSONSerialization 取第一个 → 必须判损坏。
-        guard case .corrupt = StartupSettings.decodeKeepAwake(
-            fromJSON: Data("{\"keepAwake\": true, \"keepAwake\": \"x\"}".utf8)) else {
+        guard
+            case .corrupt = StartupSettings.decodeKeepAwake(
+                fromJSON: Data("{\"keepAwake\": true, \"keepAwake\": \"x\"}".utf8))
+        else {
             return XCTFail("重复顶层键必须判损坏（不猜哪一个生效）")
         }
         // 嵌套对象的键不算顶层重复。
@@ -468,7 +499,6 @@ final class ShellStartupTests: XCTestCase {
                 fromJSON: Data("{\"keepAwake\": true, \"notifications\": {\"enabled\": true}}".utf8)),
             .ok(keepAwake: true))
     }
-
 
     /// 这些锚点 Electron 的 normalizeRegistryOrigin 一律拒绝；
     /// 严格主机字符集 + 端口范围把它们全部收回。
@@ -543,7 +573,6 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertEqual(StartupSettings.readKeepAwake(userDataDir: dir), .ok(keepAwake: true))
     }
 
-
     /// 嵌套层级的重复键、端口前导 '+'、非法主机码点都必须
     /// 判损坏/拒绝（不得 fail-open）。
     func testStartupSettingsClosesNestedDuplicateAndHostFailOpens() {
@@ -581,30 +610,39 @@ final class ShellStartupTests: XCTestCase {
             XCTAssertFalse(StartupSettings.isAllowedRegistryOrigin(origin), "必须拒绝：" + origin)
         }
         // Unicode 字母/数字（IDN 常见面）仍放行。
-        XCTAssertTrue(StartupSettings.isAllowedRegistryOrigin(
-            "https://ex" + String(Unicode.Scalar(0x00E4)!) + "mple.com"))
-        XCTAssertTrue(StartupSettings.isAllowedRegistryOrigin(
-            "https://" + String(Unicode.Scalar(0x4F8B)!) + String(Unicode.Scalar(0x3048)!) + ".com"))
+        XCTAssertTrue(
+            StartupSettings.isAllowedRegistryOrigin(
+                "https://ex" + String(Unicode.Scalar(0x00E4)!) + "mple.com"))
+        XCTAssertTrue(
+            StartupSettings.isAllowedRegistryOrigin(
+                "https://" + String(Unicode.Scalar(0x4F8B)!) + String(Unicode.Scalar(0x3048)!) + ".com"))
     }
 
     // MARK: - ControlPlanePort
 
     func testPortResolutionPrecedenceAndPackagedDefault() {
-        XCTAssertEqual(ControlPlanePort.resolve(
-            env: ["DSH_CHAMBER_SHELL_PORT": "18001", "DSH_CHAMBER_CP_PORT": "18002"],
-            isPackaged: false, probeDevPort: { _ in 19999 }).port, 18001)
-        XCTAssertEqual(ControlPlanePort.resolve(
-            env: ["DSH_CHAMBER_CP_PORT": "18002"], isPackaged: false,
-            probeDevPort: { _ in 19999 }).port, 18002)
-        XCTAssertEqual(ControlPlanePort.resolve(
-            env: [:], isPackaged: true, probeDevPort: nil),
+        XCTAssertEqual(
+            ControlPlanePort.resolve(
+                env: ["DSH_CHAMBER_SHELL_PORT": "18001", "DSH_CHAMBER_CP_PORT": "18002"],
+                isPackaged: false, probeDevPort: { _ in 19999 }
+            ).port, 18001)
+        XCTAssertEqual(
+            ControlPlanePort.resolve(
+                env: ["DSH_CHAMBER_CP_PORT": "18002"], isPackaged: false,
+                probeDevPort: { _ in 19999 }
+            ).port, 18002)
+        XCTAssertEqual(
+            ControlPlanePort.resolve(
+                env: [:], isPackaged: true, probeDevPort: nil),
             .init(port: 17500, source: .packagedDefault), "packaged 行为不变：固定 17500")
-        XCTAssertEqual(ControlPlanePort.resolve(
-            env: [:], isPackaged: false, probeDevPort: { $0 + 3 }),
+        XCTAssertEqual(
+            ControlPlanePort.resolve(
+                env: [:], isPackaged: false, probeDevPort: { $0 + 3 }),
             .init(port: 17523, source: .devProbe))
         // 自定义 sidecar 形状（不探测）→ dev 固定缺省
-        XCTAssertEqual(ControlPlanePort.resolve(
-            env: [:], isPackaged: false, probeDevPort: nil),
+        XCTAssertEqual(
+            ControlPlanePort.resolve(
+                env: [:], isPackaged: false, probeDevPort: nil),
             .init(port: 17520, source: .devDefault))
     }
 
@@ -615,8 +653,9 @@ final class ShellStartupTests: XCTestCase {
             env: ["DSH_CHAMBER_SHELL_PORT": "abc"], isPackaged: true, probeDevPort: nil)
         XCTAssertEqual(invalidPortOverride.port, 17500, "非法 DSH_CHAMBER_SHELL_PORT 落到打包缺省，不再致命")
         XCTAssertEqual(invalidPortOverride.source, .packagedDefault)
-        XCTAssertTrue(invalidPortOverride.notices.contains { $0.contains("DSH_CHAMBER_SHELL_PORT") },
-                      "降级必须 loud（notices 含原因）")
+        XCTAssertTrue(
+            invalidPortOverride.notices.contains { $0.contains("DSH_CHAMBER_SHELL_PORT") },
+            "降级必须 loud（notices 含原因）")
 
         let invalidDSH = ControlPlanePort.resolve(
             env: ["DSH_CHAMBER_CP_PORT": "70000"], isPackaged: false,
@@ -647,8 +686,9 @@ final class ShellStartupTests: XCTestCase {
             env: ["DSH_CHAMBER_SHELL_PORT": "-1"], isPackaged: false, probeDevPort: nil)
         XCTAssertEqual(invalidCustomShape.port, 17520)
         XCTAssertEqual(invalidCustomShape.source, .devDefault)
-        XCTAssertTrue(invalidCustomShape.notices.contains { $0.contains("DSH_CHAMBER_SHELL_PORT") },
-                      "自定义形状的非法端口也必须 loud 降级")
+        XCTAssertTrue(
+            invalidCustomShape.notices.contains { $0.contains("DSH_CHAMBER_SHELL_PORT") },
+            "自定义形状的非法端口也必须 loud 降级")
     }
 
     /// 真 socket 路径：bind 0 取到的系统临时端口必须可解析且落在合法区间。
@@ -666,20 +706,27 @@ final class ShellStartupTests: XCTestCase {
     func testDevPortLastTierAsksOSForFreePortInsteadOfFixedDefault() {
         let resolved = ControlPlanePort.resolve(
             env: [:], isPackaged: false, probeDevPort: { _ in nil })
-        XCTAssertEqual(resolved.source, .devEphemeral,
-                       "dev 最后一档必须是系统临时端口（实际 \(resolved.source)）")
-        XCTAssertNotEqual(resolved.port, ControlPlanePort.devDefault,
-                          "绝不回落固定 17520")
+        XCTAssertEqual(
+            resolved.source, .devEphemeral,
+            "dev 最后一档必须是系统临时端口（实际 \(resolved.source)）")
+        XCTAssertNotEqual(
+            resolved.port, ControlPlanePort.devDefault,
+            "绝不回落固定 17520")
         XCTAssertGreaterThan(resolved.port, 0)
         XCTAssertLessThanOrEqual(resolved.port, 65535)
-        XCTAssertTrue(resolved.notices.contains { $0.contains("系统临时端口") },
-                      "降级原因必须 loud（notices）")
+        XCTAssertTrue(
+            resolved.notices.contains { $0.contains("系统临时端口") },
+            "降级原因必须 loud（notices）")
         // 早前档位不变：空闲探测优先、packaged 仍固定 17500。
-        XCTAssertEqual(ControlPlanePort.resolve(
-            env: [:], isPackaged: false, probeDevPort: { $0 + 2 }).port,
+        XCTAssertEqual(
+            ControlPlanePort.resolve(
+                env: [:], isPackaged: false, probeDevPort: { $0 + 2 }
+            ).port,
             ControlPlanePort.devDefault + 2)
-        XCTAssertEqual(ControlPlanePort.resolve(
-            env: [:], isPackaged: true, probeDevPort: nil).port,
+        XCTAssertEqual(
+            ControlPlanePort.resolve(
+                env: [:], isPackaged: true, probeDevPort: nil
+            ).port,
             ControlPlanePort.packagedDefault)
     }
 
@@ -722,8 +769,9 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertEqual(MainWindowController.jsonLiteral(of: .string("a\u{2029}b")), "\"a\\u2029b\"")
         // 回执转义与页面字面量逐字节同源（单实现锁）
         for value in ["a\"b", "a\\b", "a\u{2028}b", "\u{01}", "中文🚀"] {
-            XCTAssertEqual(ChamberMessageHandler.jsStringLiteral(value),
-                           MainWindowController.jsonLiteral(of: .string(value)))
+            XCTAssertEqual(
+                ChamberMessageHandler.jsStringLiteral(value),
+                MainWindowController.jsonLiteral(of: .string(value)))
         }
     }
 
@@ -778,16 +826,21 @@ final class ShellStartupTests: XCTestCase {
         guard let appMenu = menu.items.first?.submenu else {
             return XCTFail("主菜单缺少 App 子菜单")
         }
-        XCTAssertNotNil(appMenu.items.first { $0.action == #selector(NSApplication.orderFrontStandardAboutPanel(_:)) },
-                        "App 菜单应含「关于」")
-        XCTAssertNotNil(appMenu.items.first { $0.action == #selector(NSApplication.hide(_:)) },
-                        "App 菜单应含「隐藏」")
-        XCTAssertNotNil(appMenu.items.first { $0.action == #selector(NSApplication.hideOtherApplications(_:)) },
-                        "App 菜单应含「隐藏其他」")
-        XCTAssertNotNil(appMenu.items.first { $0.action == #selector(NSApplication.unhideAllApplications(_:)) },
-                        "App 菜单应含「显示全部」")
-        XCTAssertNotNil(appMenu.items.first { $0.action == #selector(NSApplication.terminate(_:)) },
-                        "App 菜单应含「退出」")
+        XCTAssertNotNil(
+            appMenu.items.first { $0.action == #selector(NSApplication.orderFrontStandardAboutPanel(_:)) },
+            "App 菜单应含「关于」")
+        XCTAssertNotNil(
+            appMenu.items.first { $0.action == #selector(NSApplication.hide(_:)) },
+            "App 菜单应含「隐藏」")
+        XCTAssertNotNil(
+            appMenu.items.first { $0.action == #selector(NSApplication.hideOtherApplications(_:)) },
+            "App 菜单应含「隐藏其他」")
+        XCTAssertNotNil(
+            appMenu.items.first { $0.action == #selector(NSApplication.unhideAllApplications(_:)) },
+            "App 菜单应含「显示全部」")
+        XCTAssertNotNil(
+            appMenu.items.first { $0.action == #selector(NSApplication.terminate(_:)) },
+            "App 菜单应含「退出」")
         guard let windowMenu = section(menu, AppDelegate.windowSectionTag) else {
             return XCTFail("主菜单缺少「窗口」子菜单")
         }
@@ -842,15 +895,19 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertTrue(mismatch?.contains("17521") ?? false)
         XCTAssertTrue(mismatch?.contains("17520") ?? false)
         // 无显式端口：http 按 80、https 按 443 比较（本地侧车不会是它们 → loud）。
-        XCTAssertNil(AppDelegate.readyPortMismatchMessage(
-            readyPort: 80, cpURL: URL(string: "http://127.0.0.1/")!))
-        XCTAssertNil(AppDelegate.readyPortMismatchMessage(
-            readyPort: 443, cpURL: URL(string: "https://127.0.0.1/")!))
-        XCTAssertNotNil(AppDelegate.readyPortMismatchMessage(
-            readyPort: 17520, cpURL: URL(string: "http://127.0.0.1/")!))
+        XCTAssertNil(
+            AppDelegate.readyPortMismatchMessage(
+                readyPort: 80, cpURL: URL(string: "http://127.0.0.1/")!))
+        XCTAssertNil(
+            AppDelegate.readyPortMismatchMessage(
+                readyPort: 443, cpURL: URL(string: "https://127.0.0.1/")!))
+        XCTAssertNotNil(
+            AppDelegate.readyPortMismatchMessage(
+                readyPort: 17520, cpURL: URL(string: "http://127.0.0.1/")!))
         // 非 http(s) URL 无法比较 → 不误报（调用方另有 origin 围栏）。
-        XCTAssertNil(AppDelegate.readyPortMismatchMessage(
-            readyPort: 17520, cpURL: URL(string: "file:///tmp/x")!))
+        XCTAssertNil(
+            AppDelegate.readyPortMismatchMessage(
+                readyPort: 17520, cpURL: URL(string: "file:///tmp/x")!))
     }
 
     // MARK: - 登录自启 reconcile 必须可观察失败且不 hard-fail
@@ -861,15 +918,21 @@ final class ShellStartupTests: XCTestCase {
         let dev = AppDelegate.reconcileLaunchAtLogin(true) { _ in
             (nil, "swift-edge-ui-unavailable:setLoginItem:no-bundle")
         }
-        XCTAssertEqual(dev, .failed(enabled: true,
-                                    error: "swift-edge-ui-unavailable:setLoginItem:no-bundle"),
-                       "腿失败必须进入 .failed（可 loud），不是静默丢弃")
-        XCTAssertEqual(AppDelegate.reconcileLaunchAtLogin(false) { _ in (nil, nil) },
-                       .applied(enabled: false))
-        XCTAssertEqual(AppDelegate.reconcileLaunchAtLogin(true) { _ in (nil, nil) },
-                       .applied(enabled: true))
-        XCTAssertEqual(AppDelegate.reconcileLaunchAtLogin(nil) { _ in (nil, nil) },
-                       .settingsCorrupt, "损坏设置不猜值、不动作")
+        XCTAssertEqual(
+            dev,
+            .failed(
+                enabled: true,
+                error: "swift-edge-ui-unavailable:setLoginItem:no-bundle"),
+            "腿失败必须进入 .failed（可 loud），不是静默丢弃")
+        XCTAssertEqual(
+            AppDelegate.reconcileLaunchAtLogin(false) { _ in (nil, nil) },
+            .applied(enabled: false))
+        XCTAssertEqual(
+            AppDelegate.reconcileLaunchAtLogin(true) { _ in (nil, nil) },
+            .applied(enabled: true))
+        XCTAssertEqual(
+            AppDelegate.reconcileLaunchAtLogin(nil) { _ in (nil, nil) },
+            .settingsCorrupt, "损坏设置不猜值、不动作")
         // 腿必须收到设置值（enabled 逐值透传，不丢方向）。
         var received: Bool?
         _ = AppDelegate.reconcileLaunchAtLogin(false) { enabled in
@@ -890,14 +953,18 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertNil(MainWindowController.shimStartupFailure(source: "// shim"))
         let missing = MainWindowController.shimStartupFailure(source: nil)
         XCTAssertNotNil(missing)
-        XCTAssertFalse((missing ?? "").lowercased().contains("poc"),
-                       "T-1：用户可见启动错误不得出现 poc/内部资源名")
-        XCTAssertFalse(missing?.contains(MainWindowController.shimResourceName) ?? true,
-                       "内部资源名只进日志，不进提示框")
-        XCTAssertTrue(missing?.contains("build:swift-app") ?? false,
-                      "说明必须含可操作修复动作")
-        XCTAssertNotNil(MainWindowController.shimStartupFailure(source: ""),
-                        "空源码同样是缺资源（静默无桥 = fail-open）")
+        XCTAssertFalse(
+            (missing ?? "").lowercased().contains("poc"),
+            "T-1：用户可见启动错误不得出现 poc/内部资源名")
+        XCTAssertFalse(
+            missing?.contains(MainWindowController.shimResourceName) ?? true,
+            "内部资源名只进日志，不进提示框")
+        XCTAssertTrue(
+            missing?.contains("build:swift-app") ?? false,
+            "说明必须含可操作修复动作")
+        XCTAssertNotNil(
+            MainWindowController.shimStartupFailure(source: ""),
+            "空源码同样是缺资源（静默无桥 = fail-open）")
     }
 
     // MARK: - View 菜单 / Edit 扩展 / 页面缩放
@@ -933,26 +1000,32 @@ final class ShellStartupTests: XCTestCase {
         // rc.2 macOS Edit 菜单语义：⇧⌘V 为主 binding（macOS 标准），Electron 44 的
         // ⌥⇧⌘V 保留为隐藏别名（vendor rc.2 apps/desktop/src/main.ts:1171-1196）。
         let pasteAndMatchItems = editMenu.items.filter { $0.action == Selector(("pasteAndMatchStyle:")) }
-        XCTAssertEqual(pasteAndMatchItems.count, 2,
-                       "「粘贴并匹配样式」= 主项 + 兼容别名（S-24 / rc.2 语义）")
+        XCTAssertEqual(
+            pasteAndMatchItems.count, 2,
+            "「粘贴并匹配样式」= 主项 + 兼容别名（S-24 / rc.2 语义）")
         guard let pasteAndMatch = pasteAndMatchItems.first(where: { !$0.isHidden }) else {
             return XCTFail("「粘贴并匹配样式」主项必须可见")
         }
         XCTAssertEqual(pasteAndMatch.keyEquivalent, "v")
-        XCTAssertEqual(pasteAndMatch.keyEquivalentModifierMask, [.command, .shift],
-                       "主 binding = ⇧⌘V（macOS 标准；rc.2 main.ts pasteAndMatchStyle）")
+        XCTAssertEqual(
+            pasteAndMatch.keyEquivalentModifierMask, [.command, .shift],
+            "主 binding = ⇧⌘V（macOS 标准；rc.2 main.ts pasteAndMatchStyle）")
         guard let pasteAndMatchAlias = pasteAndMatchItems.first(where: { $0.isHidden }) else {
             return XCTFail("⌥⇧⌘V 必须保留为隐藏兼容别名（Electron acceleratorWorksWhenHidden 同义）")
         }
         XCTAssertEqual(pasteAndMatchAlias.keyEquivalent, "v")
-        XCTAssertEqual(pasteAndMatchAlias.keyEquivalentModifierMask, [.command, .option, .shift],
-                       "隐藏别名保留 Electron 44 的 ⌥⇧⌘V")
-        XCTAssertTrue(pasteAndMatchAlias.allowsKeyEquivalentWhenHidden,
-                      "隐藏项的 key equivalent 默认不参与 command matching——必须显式开启（AppKit 10.13+；Electron acceleratorWorksWhenHidden 同义）")
-        XCTAssertNotNil(editMenu.items.first { $0.action == Selector(("delete:")) },
-                        "Edit 菜单应含「删除」")
-        XCTAssertNotNil(editMenu.items.first { $0.action == #selector(NSText.selectAll(_:)) },
-                        "既有「全选」必须保留")
+        XCTAssertEqual(
+            pasteAndMatchAlias.keyEquivalentModifierMask, [.command, .option, .shift],
+            "隐藏别名保留 Electron 44 的 ⌥⇧⌘V")
+        XCTAssertTrue(
+            pasteAndMatchAlias.allowsKeyEquivalentWhenHidden,
+            "隐藏项的 key equivalent 默认不参与 command matching——必须显式开启（AppKit 10.13+；Electron acceleratorWorksWhenHidden 同义）")
+        XCTAssertNotNil(
+            editMenu.items.first { $0.action == Selector(("delete:")) },
+            "Edit 菜单应含「删除」")
+        XCTAssertNotNil(
+            editMenu.items.first { $0.action == #selector(NSText.selectAll(_:)) },
+            "既有「全选」必须保留")
         guard let speech = nestedSubmenu(editMenu, containingAction: Selector(("startSpeaking:"))) else {
             return XCTFail("Edit 菜单应含「语音」子菜单（S-24）")
         }
@@ -966,10 +1039,13 @@ final class ShellStartupTests: XCTestCase {
     func testHelpMenuOpensProjectPageAndGroupsStayIntact() {
         let menu = AppDelegate.makeMainMenu()
         // 分组次序按 tag 断言（标题已本地化，按标题断言会在换语言时假红）。
-        XCTAssertEqual(menu.items.map(\.tag),
-                       [AppDelegate.appSectionTag, AppDelegate.fileSectionTag, AppDelegate.editSectionTag,
-                        AppDelegate.viewSectionTag, AppDelegate.windowSectionTag, AppDelegate.helpSectionTag],
-                       "File 组补在最前（S-24），既有分组不得丢失/换位")
+        XCTAssertEqual(
+            menu.items.map(\.tag),
+            [
+                AppDelegate.appSectionTag, AppDelegate.fileSectionTag, AppDelegate.editSectionTag,
+                AppDelegate.viewSectionTag, AppDelegate.windowSectionTag, AppDelegate.helpSectionTag,
+            ],
+            "File 组补在最前（S-24），既有分组不得丢失/换位")
         guard let helpMenu = section(menu, AppDelegate.helpSectionTag) else {
             return XCTFail("主菜单缺少「帮助」子菜单（S-24）")
         }
@@ -978,8 +1054,9 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertEqual(help?.title, NativeText.format(.menuAppHelp, MainWindowController.displayName))
         XCTAssertEqual(help?.keyEquivalent, "?")
         XCTAssertEqual(help?.keyEquivalentModifierMask, [.command])
-        XCTAssertEqual(AppDelegate.helpPageURL, "https://github.com/panzeyu2013/dsh-chamber",
-                       "帮助入口必须指向项目页（唯一诚实目标，且经外部打开路径）")
+        XCTAssertEqual(
+            AppDelegate.helpPageURL, "https://github.com/panzeyu2013/dsh-chamber",
+            "帮助入口必须指向项目页（唯一诚实目标，且经外部打开路径）")
     }
 
     /// 菜单绝不带 DevTools 入口（运行期检查器入口 = 「设置 → 通用 → 更新」里的调试
@@ -989,48 +1066,58 @@ final class ShellStartupTests: XCTestCase {
         let menu = AppDelegate.makeMainMenu()
         let items = menu.items.flatMap { $0.submenu?.items ?? [] }
         let devtoolsSelectors = [Selector(("toggleDevTools:")), Selector(("showDevTools:"))]
-        XCTAssertFalse(items.contains { item in
-            guard let action = item.action else { return false }
-            return devtoolsSelectors.contains(action)
-        }, "主菜单不得含 DevTools 动作（T-10）")
-        XCTAssertFalse(items.contains { item in
-            item.title.lowercased().contains("devtools") || item.title.contains("开发者工具")
-        }, "主菜单不得含 DevTools 文案项（T-10）")
+        XCTAssertFalse(
+            items.contains { item in
+                guard let action = item.action else { return false }
+                return devtoolsSelectors.contains(action)
+            }, "主菜单不得含 DevTools 动作（T-10）")
+        XCTAssertFalse(
+            items.contains { item in
+                item.title.lowercased().contains("devtools") || item.title.contains("开发者工具")
+            }, "主菜单不得含 DevTools 文案项（T-10）")
     }
 
     func testPageZoomSteppingClampsToRange() {
         XCTAssertEqual(MainWindowController.steppedZoom(current: 1.0, direction: 1), 1.1, accuracy: 0.0001)
         XCTAssertEqual(MainWindowController.steppedZoom(current: 1.0, direction: -1), 0.9, accuracy: 0.0001)
-        XCTAssertEqual(MainWindowController.steppedZoom(current: 3.0, direction: 1), 3.0,
-                       "上界 3.0 不得越界")
-        XCTAssertEqual(MainWindowController.steppedZoom(current: 0.5, direction: -1), 0.5,
-                       "下界 0.5 不得越界")
-        XCTAssertEqual(MainWindowController.steppedZoom(current: .nan, direction: 1), 1.0,
-                       "非有限值回落 1.0")
+        XCTAssertEqual(
+            MainWindowController.steppedZoom(current: 3.0, direction: 1), 3.0,
+            "上界 3.0 不得越界")
+        XCTAssertEqual(
+            MainWindowController.steppedZoom(current: 0.5, direction: -1), 0.5,
+            "下界 0.5 不得越界")
+        XCTAssertEqual(
+            MainWindowController.steppedZoom(current: .nan, direction: 1), 1.0,
+            "非有限值回落 1.0")
     }
 
     // MARK: - 恢复序列（Dock/托盘/取消退出共用）
 
     func testRestoreActionsDeminiaturizeBeforeFocus() {
-        XCTAssertEqual(MainWindowController.restoreActions(isMiniaturized: true),
-                       [.deminiaturize, .makeKeyAndOrderFront],
-                       "最小化窗口必须先 deminiaturize 再前置（Electron restore 对偶）")
-        XCTAssertEqual(MainWindowController.restoreActions(isMiniaturized: false),
-                       [.makeKeyAndOrderFront])
-        MainWindowController.restoreWindow(nil)   // 无窗口 = no-op，绝不崩
+        XCTAssertEqual(
+            MainWindowController.restoreActions(isMiniaturized: true),
+            [.deminiaturize, .makeKeyAndOrderFront],
+            "最小化窗口必须先 deminiaturize 再前置（Electron restore 对偶）")
+        XCTAssertEqual(
+            MainWindowController.restoreActions(isMiniaturized: false),
+            [.makeKeyAndOrderFront])
+        MainWindowController.restoreWindow(nil)  // 无窗口 = no-op，绝不崩
     }
 
     // MARK: - 打包态调试面与 DSH_CHAMBER_SHELL_* 过滤
 
     func testShellDebugForcedOffInPackagedApp() {
-        XCTAssertFalse(ShellDebug.isEnabled(environment: ["DSH_CHAMBER_SHELL_DEBUG": "1"], isPackaged: true),
-                       "打包态即使 DSH_CHAMBER_SHELL_DEBUG=1 也必须关闭（产品面不带调试回传/快照）")
+        XCTAssertFalse(
+            ShellDebug.isEnabled(environment: ["DSH_CHAMBER_SHELL_DEBUG": "1"], isPackaged: true),
+            "打包态即使 DSH_CHAMBER_SHELL_DEBUG=1 也必须关闭（产品面不带调试回传/快照）")
         XCTAssertTrue(ShellDebug.isEnabled(environment: ["DSH_CHAMBER_SHELL_DEBUG": "1"], isPackaged: false))
         XCTAssertFalse(ShellDebug.isEnabled(environment: [:], isPackaged: false))
-        XCTAssertTrue(ShellDebug.isPackaged(
-            executablePath: "/Applications/dsh-chamber.app/Contents/MacOS/dsh-chamber"))
-        XCTAssertFalse(ShellDebug.isPackaged(
-            executablePath: "/repo/macos/.build/debug/DSHChamber"))
+        XCTAssertTrue(
+            ShellDebug.isPackaged(
+                executablePath: "/Applications/dsh-chamber.app/Contents/MacOS/dsh-chamber"))
+        XCTAssertFalse(
+            ShellDebug.isPackaged(
+                executablePath: "/repo/macos/.build/debug/DSHChamber"))
         XCTAssertTrue(ShellDebug.isPackaged(executablePath: nil), "路径不可得 → 保守按打包态")
     }
 
@@ -1040,8 +1127,9 @@ final class ShellStartupTests: XCTestCase {
     /// Close Page routes to the renderer registry at the standard File position.
     func testFileMenuCarriesClosePageAtFilePosition() {
         let menu = AppDelegate.makeMainMenu()
-        XCTAssertEqual(menu.items.indices.contains(1) ? menu.items[1].tag : nil, AppDelegate.fileSectionTag,
-                       "File 组必须在 App 之后、Edit 之前（Electron 默认菜单次序）")
+        XCTAssertEqual(
+            menu.items.indices.contains(1) ? menu.items[1].tag : nil, AppDelegate.fileSectionTag,
+            "File 组必须在 App 之后、Edit 之前（Electron 默认菜单次序）")
         guard let fileMenu = section(menu, AppDelegate.fileSectionTag) else {
             return XCTFail("主菜单缺少「文件」子菜单（S-24）")
         }
@@ -1055,14 +1143,17 @@ final class ShellStartupTests: XCTestCase {
         guard let viewMenu = section(menu, AppDelegate.viewSectionTag) else {
             return XCTFail("主菜单缺少「显示」子菜单（S-24）")
         }
-        guard let force = viewMenu.items.first(where: {
-            $0.action == #selector(AppDelegate.forceReloadWebView(_:))
-        }) else {
+        guard
+            let force = viewMenu.items.first(where: {
+                $0.action == #selector(AppDelegate.forceReloadWebView(_:))
+            })
+        else {
             return XCTFail("View 菜单应含「强制重新加载」（S-24）")
         }
         XCTAssertEqual(force.keyEquivalent, "r", "Force Reload 的键 = R")
-        XCTAssertEqual(force.keyEquivalentModifierMask, [.command, .shift],
-                       "Force Reload = Shift+Cmd+R（Electron forceReload role）")
+        XCTAssertEqual(
+            force.keyEquivalentModifierMask, [.command, .shift],
+            "Force Reload = Shift+Cmd+R（Electron forceReload role）")
         // Electron 次序：Reload 紧接 Force Reload。
         let reloadIndex = viewMenu.items.firstIndex {
             $0.action == #selector(AppDelegate.reloadWebView(_:))
@@ -1070,8 +1161,9 @@ final class ShellStartupTests: XCTestCase {
         let forceIndex = viewMenu.items.firstIndex {
             $0.action == #selector(AppDelegate.forceReloadWebView(_:))
         }
-        XCTAssertEqual(forceIndex, reloadIndex.map { $0 + 1 },
-                       "Force Reload 必须紧跟重新加载（Electron 默认菜单次序）")
+        XCTAssertEqual(
+            forceIndex, reloadIndex.map { $0 + 1 },
+            "Force Reload 必须紧跟重新加载（Electron 默认菜单次序）")
     }
 
     func testEditMenuCarriesSubstitutionsSubmenu() {
@@ -1079,8 +1171,10 @@ final class ShellStartupTests: XCTestCase {
         guard let editMenu = section(menu, AppDelegate.editSectionTag) else {
             return XCTFail("主菜单缺少「编辑」子菜单")
         }
-        guard let substitutions = nestedSubmenu(
-            editMenu, containingAction: #selector(NSTextView.orderFrontSubstitutionsPanel(_:))) else {
+        guard
+            let substitutions = nestedSubmenu(
+                editMenu, containingAction: #selector(NSTextView.orderFrontSubstitutionsPanel(_:)))
+        else {
             return XCTFail("Edit 菜单应含「替换」（macOS Substitutions）子菜单（S-24）")
         }
         XCTAssertNotNil(
@@ -1131,8 +1225,10 @@ final class ShellStartupTests: XCTestCase {
             bundleID: "com.dshchamber.native",
             currentPID: 100,
             instances: { _ in
-                [(pid: 100, activate: { activated.append(100) }),   // 自己 → 必须跳过
-                 (pid: 200, activate: { activated.append(200) })]
+                [
+                    (pid: 100, activate: { activated.append(100) }),  // 自己 → 必须跳过
+                    (pid: 200, activate: { activated.append(200) }),
+                ]
             },
             requestShow: { shown += 1 },
             log: { _ in })
@@ -1158,7 +1254,10 @@ final class ShellStartupTests: XCTestCase {
         let handled = AppDelegate.activateExistingInstance(
             bundleID: nil,
             currentPID: 100,
-            instances: { _ in lookedUp = true; return [] },
+            instances: { _ in
+                lookedUp = true
+                return []
+            },
             requestShow: {},
             log: { _ in })
         XCTAssertFalse(handled)
@@ -1167,8 +1266,9 @@ final class ShellStartupTests: XCTestCase {
 
     /// 显窗通知必须与深链转发通知区分（否则二次启动显窗会被当成深链）。
     func testSecondaryShowWindowNotificationIsDistinct() {
-        XCTAssertNotEqual(AppDelegate.secondaryShowWindowNotification,
-                          AppDelegate.secondaryDeepLinkNotification)
+        XCTAssertNotEqual(
+            AppDelegate.secondaryShowWindowNotification,
+            AppDelegate.secondaryDeepLinkNotification)
     }
 
     // MARK: - 启动窗口呈现门（首个已提交内容才亮窗）
@@ -1176,11 +1276,13 @@ final class ShellStartupTests: XCTestCase {
     func testStartupPresentationGatePresentsOnlyOnFirstCommit() {
         var gate = MainWindowController.StartupPresentationGate()
         XCTAssertFalse(gate.presented, "装配期不得预设已呈现")
-        XCTAssertTrue(gate.shouldPresentOnCommit(url: "http://127.0.0.1:17520/"),
-                      "首个已提交内容 → 呈现")
+        XCTAssertTrue(
+            gate.shouldPresentOnCommit(url: "http://127.0.0.1:17520/"),
+            "首个已提交内容 → 呈现")
         XCTAssertTrue(gate.presented)
-        XCTAssertFalse(gate.shouldPresentOnCommit(url: "http://127.0.0.1:17520/"),
-                       "后续提交不得重复呈现")
+        XCTAssertFalse(
+            gate.shouldPresentOnCommit(url: "http://127.0.0.1:17520/"),
+            "后续提交不得重复呈现")
     }
 
     /// 初始空文档不算「有内容」——启动期窗口保持隐藏（Electron 在
@@ -1188,19 +1290,24 @@ final class ShellStartupTests: XCTestCase {
     func testPresentableCommitDecisionExcludesInitialBlankDocument() {
         XCTAssertFalse(MainWindowController.isPresentableCommit(url: nil, failurePage: false))
         XCTAssertFalse(MainWindowController.isPresentableCommit(url: "", failurePage: false))
-        XCTAssertFalse(MainWindowController.isPresentableCommit(url: "about:blank", failurePage: false),
-                       "初始空文档不算内容——绝不先亮无内容空窗")
-        XCTAssertTrue(MainWindowController.isPresentableCommit(url: "about:blank", failurePage: true),
-                      "S-27 失败说明页同为已提交内容（失败终态必须可见）")
-        XCTAssertTrue(MainWindowController.isPresentableCommit(
-            url: "http://127.0.0.1:17520/", failurePage: false))
+        XCTAssertFalse(
+            MainWindowController.isPresentableCommit(url: "about:blank", failurePage: false),
+            "初始空文档不算内容——绝不先亮无内容空窗")
+        XCTAssertTrue(
+            MainWindowController.isPresentableCommit(url: "about:blank", failurePage: true),
+            "S-27 失败说明页同为已提交内容（失败终态必须可见）")
+        XCTAssertTrue(
+            MainWindowController.isPresentableCommit(
+                url: "http://127.0.0.1:17520/", failurePage: false))
         // 初始空文档不得占掉呈现门（didCommit 非失败页路径不置 presented）。
         var gate = MainWindowController.StartupPresentationGate()
-        XCTAssertFalse(gate.shouldPresentOnCommit(url: "about:blank"),
-                       "初始空文档不呈现")
+        XCTAssertFalse(
+            gate.shouldPresentOnCommit(url: "about:blank"),
+            "初始空文档不呈现")
         XCTAssertFalse(gate.presented, "初始空文档不得消费呈现门")
-        XCTAssertTrue(gate.shouldPresentOnCommit(url: "http://127.0.0.1:17520/"),
-                      "随后的壳文档提交仍必须呈现")
+        XCTAssertTrue(
+            gate.shouldPresentOnCommit(url: "http://127.0.0.1:17520/"),
+            "随后的壳文档提交仍必须呈现")
     }
 
     /// 本机实测回调顺序是
@@ -1213,22 +1320,27 @@ final class ShellStartupTests: XCTestCase {
         var gate = MainWindowController.StartupPresentationGate()
         gate.beginFailurePage()
         // ① decidePolicyFor(about:blank)：只观察放行，绝不消费豁免。
-        XCTAssertTrue(gate.allowsFailurePageNavigation(),
-                      "失败页 about:blank 必须放行")
-        XCTAssertEqual(MainWindowController.navigationDecision(
-            url: URL(string: "about:blank"),
-            shouldPerformDownload: false,
-            failurePagePending: gate.allowsFailurePageNavigation(),
-            expectedOrigin: origin),
+        XCTAssertTrue(
+            gate.allowsFailurePageNavigation(),
+            "失败页 about:blank 必须放行")
+        XCTAssertEqual(
+            MainWindowController.navigationDecision(
+                url: URL(string: "about:blank"),
+                shouldPerformDownload: false,
+                failurePagePending: gate.allowsFailurePageNavigation(),
+                expectedOrigin: origin),
             .allow)
-        XCTAssertTrue(gate.failurePagePending,
-                      "decidePolicyFor 绝不消费一次性豁免（S-42 回归根因）")
+        XCTAssertTrue(
+            gate.failurePagePending,
+            "decidePolicyFor 绝不消费一次性豁免（S-42 回归根因）")
         // ② didCommit(about:blank)：消费豁免后必须呈现。
-        XCTAssertTrue(gate.shouldPresentOnCommit(url: "about:blank"),
-                      "decidePolicyFor 先行的真实顺序下失败页仍必须呈现（S-42 回归）")
+        XCTAssertTrue(
+            gate.shouldPresentOnCommit(url: "about:blank"),
+            "decidePolicyFor 先行的真实顺序下失败页仍必须呈现（S-42 回归）")
         XCTAssertTrue(gate.presented)
-        XCTAssertFalse(gate.shouldPresentOnCommit(url: "http://127.0.0.1:17520/"),
-                       "失败页之后的提交不得重复呈现")
+        XCTAssertFalse(
+            gate.shouldPresentOnCommit(url: "http://127.0.0.1:17520/"),
+            "失败页之后的提交不得重复呈现")
     }
 
     /// 反方向同样成立（didCommit 不经过 decidePolicy 或先于其观察）：豁免只被
@@ -1239,18 +1351,20 @@ final class ShellStartupTests: XCTestCase {
         gate.beginFailurePage()
         XCTAssertTrue(gate.shouldPresentOnCommit(url: "about:blank"))
         XCTAssertFalse(gate.failurePagePending, "豁免已消费")
-        XCTAssertEqual(MainWindowController.navigationDecision(
-            url: URL(string: "about:blank"),
-            shouldPerformDownload: false,
-            failurePagePending: gate.allowsFailurePageNavigation(),
-            expectedOrigin: origin),
+        XCTAssertEqual(
+            MainWindowController.navigationDecision(
+                url: URL(string: "about:blank"),
+                shouldPerformDownload: false,
+                failurePagePending: gate.allowsFailurePageNavigation(),
+                expectedOrigin: origin),
             .cancel(reason: "非 http(s) scheme"),
             "豁免消费后 about: 导航回到围栏取消（S-27 安全面不放大）")
-        XCTAssertEqual(MainWindowController.navigationDecision(
-            url: URL(string: "data:text/html,hi"),
-            shouldPerformDownload: false,
-            failurePagePending: true,
-            expectedOrigin: origin),
+        XCTAssertEqual(
+            MainWindowController.navigationDecision(
+                url: URL(string: "data:text/html,hi"),
+                shouldPerformDownload: false,
+                failurePagePending: true,
+                expectedOrigin: origin),
             .cancel(reason: "非 http(s) scheme"),
             "豁免从不放行 data:（只放行我们自己的失败页 about: 导航）")
     }
@@ -1262,8 +1376,9 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertTrue(gate.allowsFailurePageNavigation())
         gate.noteNavigationFailed()
         XCTAssertFalse(gate.failurePagePending, "未落地的豁免必须撤销")
-        XCTAssertFalse(gate.shouldPresentOnCommit(url: "about:blank"),
-                       "豁免已撤销，about:blank 不算可呈现内容")
+        XCTAssertFalse(
+            gate.shouldPresentOnCommit(url: "about:blank"),
+            "豁免已撤销，about:blank 不算可呈现内容")
         XCTAssertFalse(gate.presented)
     }
 
@@ -1272,37 +1387,48 @@ final class ShellStartupTests: XCTestCase {
     func testInfoPlistTemplateCarriesAboutCopyrightAndAcceptedCoexistence() throws {
         // #filePath = macos/Tests/DSHChamberTests/ShellStartupTests.swift
         let macosDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // DSHChamberTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // macos
-        let xml = try XCTUnwrap(String(
-            data: Data(contentsOf: macosDir.appendingPathComponent("Info.plist.template")),
-            encoding: .utf8))
+            .deletingLastPathComponent()  // DSHChamberTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // macos
+        let xml = try XCTUnwrap(
+            String(
+                data: Data(contentsOf: macosDir.appendingPathComponent("Info.plist.template")),
+                encoding: .utf8))
         let compact = xml.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        XCTAssertTrue(compact.contains("<key>NSHumanReadableCopyright</key>"),
-                      "S-46：About 面板版权行必须写进模板")
-        XCTAssertTrue(compact.range(of: "Copyright © [0-9]{4} dsh-chamber",
-                                    options: .regularExpression) != nil,
-                      "S-46：版权行形状与 Electron app-builder 默认一致")
-        XCTAssertTrue(compact.contains("deviations S-04"),
-                      "D14：模板注释应指向 accepted 的登记（S-04）")
+        XCTAssertTrue(
+            compact.contains("<key>NSHumanReadableCopyright</key>"),
+            "S-46：About 面板版权行必须写进模板")
+        XCTAssertTrue(
+            compact.range(
+                of: "Copyright © [0-9]{4} dsh-chamber",
+                options: .regularExpression) != nil,
+            "S-46：版权行形状与 Electron app-builder 默认一致")
+        XCTAssertTrue(
+            compact.contains("deviations S-04"),
+            "D14：模板注释应指向 accepted 的登记（S-04）")
         // ATS 例外必须用正确键名
         // NSExceptionAllowsInsecureHTTPLoads（NSTemporary... 写法实测不生效），
         // 且打包态导航 origin http://localhost:<port> 的例外挂在 localhost 下。
-        XCTAssertTrue(compact.contains("<key>NSAppTransportSecurity</key>"),
-                      "S-45：ATS 段必须存在")
-        XCTAssertTrue(compact.contains("<key>NSAllowsLocalNetworking</key> <true/>"),
-                      "S-45：local networking 放行必须保留")
+        XCTAssertTrue(
+            compact.contains("<key>NSAppTransportSecurity</key>"),
+            "S-45：ATS 段必须存在")
+        XCTAssertTrue(
+            compact.contains("<key>NSAllowsLocalNetworking</key> <true/>"),
+            "S-45：local networking 放行必须保留")
         // design 28 §16.11：右栏 Browser 的 WKWebView guest 可承载任意 http(s) 页面，需要
         // Web 内容级 ATS 放行（不是进程级 ArbitraryLoads——后者保持 false，见下方解析断言）。
-        XCTAssertTrue(compact.contains("<key>NSAllowsArbitraryLoadsInWebContent</key> <true/>"),
-                      "Web 内容 ATS 放行必须写进模板（右栏 Browser 的 http(s) 来源）")
-        XCTAssertTrue(compact.contains("<key>NSExceptionDomains</key>"),
-                      "S-45：回环域名例外域必须存在")
-        XCTAssertTrue(compact.contains("<key>127.0.0.1</key>") && compact.contains("<key>localhost</key>"),
-                      "S-45：localhost 是放行依据；127.0.0.1 键保留（不依赖）")
-        XCTAssertTrue(compact.contains("<key>NSExceptionAllowsInsecureHTTPLoads</key>"),
-                      "S-45：例外域必须用正确键名允许本机 HTTP")
+        XCTAssertTrue(
+            compact.contains("<key>NSAllowsArbitraryLoadsInWebContent</key> <true/>"),
+            "Web 内容 ATS 放行必须写进模板（右栏 Browser 的 http(s) 来源）")
+        XCTAssertTrue(
+            compact.contains("<key>NSExceptionDomains</key>"),
+            "S-45：回环域名例外域必须存在")
+        XCTAssertTrue(
+            compact.contains("<key>127.0.0.1</key>") && compact.contains("<key>localhost</key>"),
+            "S-45：localhost 是放行依据；127.0.0.1 键保留（不依赖）")
+        XCTAssertTrue(
+            compact.contains("<key>NSExceptionAllowsInsecureHTTPLoads</key>"),
+            "S-45：例外域必须用正确键名允许本机 HTTP")
     }
 
     /// 放行的关键是**正确键名**——
@@ -1314,47 +1440,59 @@ final class ShellStartupTests: XCTestCase {
     /// NSAllowsArbitraryLoads 必须仍为 false（主文档 ATS 底线不放大）。
     func testInfoPlistATSExceptionIsLocalhostWithModernKey() throws {
         let macosDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // DSHChamberTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // macos
-        let xml = try XCTUnwrap(String(
-            data: Data(contentsOf: macosDir.appendingPathComponent("Info.plist.template")),
-            encoding: .utf8), "模板必须可按 UTF-8 读取")
+            .deletingLastPathComponent()  // DSHChamberTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // macos
+        let xml = try XCTUnwrap(
+            String(
+                data: Data(contentsOf: macosDir.appendingPathComponent("Info.plist.template")),
+                encoding: .utf8), "模板必须可按 UTF-8 读取")
         let parsed = try PropertyListSerialization.propertyList(from: Data(xml.utf8), format: nil)
         let plist = try XCTUnwrap(parsed as? [String: Any], "模板必须是可解析的 plist")
-        let ats = try XCTUnwrap(plist["NSAppTransportSecurity"] as? [String: Any],
-                                "S-45：ATS 段必须存在")
-        XCTAssertEqual(ats["NSAllowsArbitraryLoads"] as? Bool, false,
-                       "S-45：ArbitraryLoads 必须保持 false")
-        XCTAssertEqual(ats["NSAllowsLocalNetworking"] as? Bool, true,
-                       "S-45：local networking 放行必须保留")
-        XCTAssertEqual(ats["NSAllowsArbitraryLoadsInWebContent"] as? Bool, true,
-                       "v2：Web 内容放行必须是 true（右栏 iframe 的 http(s) 来源）")
+        let ats = try XCTUnwrap(
+            plist["NSAppTransportSecurity"] as? [String: Any],
+            "S-45：ATS 段必须存在")
+        XCTAssertEqual(
+            ats["NSAllowsArbitraryLoads"] as? Bool, false,
+            "S-45：ArbitraryLoads 必须保持 false")
+        XCTAssertEqual(
+            ats["NSAllowsLocalNetworking"] as? Bool, true,
+            "S-45：local networking 放行必须保留")
+        XCTAssertEqual(
+            ats["NSAllowsArbitraryLoadsInWebContent"] as? Bool, true,
+            "v2：Web 内容放行必须是 true（右栏 iframe 的 http(s) 来源）")
         let domains = try XCTUnwrap(ats["NSExceptionDomains"] as? [String: Any])
-        let localhost = try XCTUnwrap(domains["localhost"] as? [String: Any],
-                                      "S-45：localhost 例外域是打包态导航 origin 的放行依据")
-        XCTAssertEqual(localhost["NSExceptionAllowsInsecureHTTPLoads"] as? Bool, true,
-                       "S-45：必须用正确键名 NSExceptionAllowsInsecureHTTPLoads")
-        XCTAssertNil(localhost["NSTemporaryExceptionAllowsInsecureHTTPLoads"],
-                     "S-45：localhost 例外不得再依赖旧键名")
-        XCTAssertNotNil(domains["127.0.0.1"],
-                        "S-45：127.0.0.1 例外键保留（同样用正确键名；localhost 是打包态放行依据）")
+        let localhost = try XCTUnwrap(
+            domains["localhost"] as? [String: Any],
+            "S-45：localhost 例外域是打包态导航 origin 的放行依据")
+        XCTAssertEqual(
+            localhost["NSExceptionAllowsInsecureHTTPLoads"] as? Bool, true,
+            "S-45：必须用正确键名 NSExceptionAllowsInsecureHTTPLoads")
+        XCTAssertNil(
+            localhost["NSTemporaryExceptionAllowsInsecureHTTPLoads"],
+            "S-45：localhost 例外不得再依赖旧键名")
+        XCTAssertNotNil(
+            domains["127.0.0.1"],
+            "S-45：127.0.0.1 例外键保留（同样用正确键名；localhost 是打包态放行依据）")
     }
 
     /// 打包态控制面 origin 用 DNS 名 localhost（ATS 例外域只按域名匹配），
     /// dev 无 ATS 执行面保持 127.0.0.1；两态端口与 sidecar 单源（resolvedCPPort）。
     func testControlPlaneOriginSelectsLocalhostWhenPackaged() {
-        XCTAssertEqual(AppDelegate.controlPlaneHost(isPackaged: true), "localhost",
-                       "S-45：打包态导航 origin 必须是 localhost")
-        XCTAssertEqual(AppDelegate.controlPlaneHost(isPackaged: false), "127.0.0.1",
-                       "dev 无 Info.plist/ATS 执行面，保持 127.0.0.1")
-        XCTAssertEqual(AppDelegate.defaultControlPlaneURL(isPackaged: true, port: "17500")?.absoluteString,
-                       "http://localhost:17500/",
-                       "S-45：打包态缺省控制面 URL")
-        XCTAssertEqual(AppDelegate.defaultControlPlaneURL(isPackaged: false, port: "17520")?.absoluteString,
-                       "http://127.0.0.1:17520/",
-                       "dev 缺省控制面 URL 不变")
+        XCTAssertEqual(
+            AppDelegate.controlPlaneHost(isPackaged: true), "localhost",
+            "S-45：打包态导航 origin 必须是 localhost")
+        XCTAssertEqual(
+            AppDelegate.controlPlaneHost(isPackaged: false), "127.0.0.1",
+            "dev 无 Info.plist/ATS 执行面，保持 127.0.0.1")
+        XCTAssertEqual(
+            AppDelegate.defaultControlPlaneURL(isPackaged: true, port: "17500")?.absoluteString,
+            "http://localhost:17500/",
+            "S-45：打包态缺省控制面 URL")
+        XCTAssertEqual(
+            AppDelegate.defaultControlPlaneURL(isPackaged: false, port: "17520")?.absoluteString,
+            "http://127.0.0.1:17520/",
+            "dev 缺省控制面 URL 不变")
     }
-
 
 }

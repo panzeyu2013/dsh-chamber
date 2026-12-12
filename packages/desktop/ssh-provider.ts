@@ -25,12 +25,7 @@ import { dirname } from 'node:path'
 // compiled dist/control-plane, dev → workspace source). The envelope shape
 // AND the unified host-identity probe contract (method names, payloads,
 // 64 KiB cap) can never drift from the control-plane unary client's.
-import {
-  buildClientRequest,
-  mintRpcId,
-  parseServerResponse,
-  postClientRequest,
-} from './control-plane-module.ts'
+import { buildClientRequest, mintRpcId, parseServerResponse, postClientRequest } from './control-plane-module.ts'
 // The identity probe implementation (fixed-size arms + legacy signature evidence) lives in
 // its own budgeted module; this provider's public export surface stays unchanged.
 import { verifyDshEndpoint, VERIFY_UP_MAX_BODY_BYTES, VERIFY_UP_TIMEOUT_MS } from './ssh-identity-probe.ts'
@@ -46,7 +41,14 @@ export {
 // for this provider's consumers).
 import { RUN_STDOUT_MAX_BYTES, WRITE_FILE_MAX_BYTES } from './control-plane-module.ts'
 import { CHILD_LINE_MAX_CHARS, createBoundedLineProcessor } from './bounded-lines.ts'
-import { GATEWAY_VERIFY_BUDGET_MS, getGatewayPassword, getGatewaySessionHooks, getGatewayToken, verifyGatewayPasswordSession, verifyGatewayRuntimeIdentity } from './gateway-provider.ts'
+import {
+  GATEWAY_VERIFY_BUDGET_MS,
+  getGatewayPassword,
+  getGatewaySessionHooks,
+  getGatewayToken,
+  verifyGatewayPasswordSession,
+  verifyGatewayRuntimeIdentity,
+} from './gateway-provider.ts'
 import { INSTANCE_ID_PATTERN, MAX_INSTANCE_LABEL_CHARS } from './transport-provider.ts'
 import { onTransportChildEnd, stopTransportChild } from './transport-child-shutdown.ts'
 import { sshCredentialBinding } from './credential-binding.ts'
@@ -67,8 +69,20 @@ import { buildGatewaySessionOrigin, gatewaySessionScopeForConnection } from './g
 import { hostKeyAliasFor, sshOptionValue } from './host-key.ts'
 import type { GatewaySessionOrigin } from './gateway-session.ts'
 import { gatewayTunnelAuthority } from './gateway-session-refresh.ts'
-import { MAX_SSH_PASSWORD_CHARS, openSshCredentialStore, type OpenedSshCredentialStore, type SshCredentialCryptoAdapter, type SshCredentialEntry } from './ssh-credentials.ts'
-import { askpassLeaseEnvironment, createAskpassArtifact, startAskpassFifoWriter, type AskpassArtifact, type AskpassFifoWriter } from './ssh-askpass.ts'
+import {
+  MAX_SSH_PASSWORD_CHARS,
+  openSshCredentialStore,
+  type OpenedSshCredentialStore,
+  type SshCredentialCryptoAdapter,
+  type SshCredentialEntry,
+} from './ssh-credentials.ts'
+import {
+  askpassLeaseEnvironment,
+  createAskpassArtifact,
+  startAskpassFifoWriter,
+  type AskpassArtifact,
+  type AskpassFifoWriter,
+} from './ssh-askpass.ts'
 import { ensureSshSocketDirectory, sshSocketPath, sshUdsSupported } from './ssh-socket.ts'
 
 /**
@@ -142,7 +156,11 @@ export const ENOENT_PATTERN = /(no such file or directory|没有那个文件|ENO
 export function redactSshStderr(text: string): string {
   // `host key:` only counts when a path follows (algorithm/fingerprint lines
   // like `host key: ssh-ed25519 SHA256:...` carry no location and stay).
-  if (/passphrase|private key|identity|offering (public )?key|load key|host key: [^ ]*[\\/]|\.ssh(\d+)?\b|\.pem\b|\.key\b/i.test(text)) {
+  if (
+    /passphrase|private key|identity|offering (public )?key|load key|host key: [^ ]*[\\/]|\.ssh(\d+)?\b|\.pem\b|\.key\b/i.test(
+      text,
+    )
+  ) {
     return '[ssh material redacted]'
   }
   return text
@@ -229,15 +247,41 @@ async function verifyGatewayWithPasswordViaTunnel(
   signal?: AbortSignal,
 ): Promise<TransportVerifyResult> {
   // Login and identity checks share the transport probe's cancellation.
-  return verifyGatewayPasswordSession(tunnelSessionOrigin(spec, endpoint, authority), password, cookie =>
-    verifyGatewayEndpointViaTunnel(endpoint, getGatewayToken(spec.id), VERIFY_UP_TIMEOUT_MS, VERIFY_UP_MAX_BODY_BYTES, cookie, authority, signal),
-  () => {
-    const token = getGatewayToken(spec.id)
-    if (token === null) {
-      return Promise.resolve({ ok: false, detail: 'no gateway bearer token configured', terminal: false, failureKind: 'server' })
-    }
-    return verifyGatewayEndpointViaTunnel(endpoint, token, VERIFY_UP_TIMEOUT_MS, VERIFY_UP_MAX_BODY_BYTES, null, authority, signal)
-  }, signal)
+  return verifyGatewayPasswordSession(
+    tunnelSessionOrigin(spec, endpoint, authority),
+    password,
+    cookie =>
+      verifyGatewayEndpointViaTunnel(
+        endpoint,
+        getGatewayToken(spec.id),
+        VERIFY_UP_TIMEOUT_MS,
+        VERIFY_UP_MAX_BODY_BYTES,
+        cookie,
+        authority,
+        signal,
+      ),
+    () => {
+      const token = getGatewayToken(spec.id)
+      if (token === null) {
+        return Promise.resolve({
+          ok: false,
+          detail: 'no gateway bearer token configured',
+          terminal: false,
+          failureKind: 'server',
+        })
+      }
+      return verifyGatewayEndpointViaTunnel(
+        endpoint,
+        token,
+        VERIFY_UP_TIMEOUT_MS,
+        VERIFY_UP_MAX_BODY_BYTES,
+        null,
+        authority,
+        signal,
+      )
+    },
+    signal,
+  )
 }
 
 /**
@@ -322,27 +366,47 @@ export const CHAMBER_HOST_PROBE_MAX_BODY_BYTES = 1024 * 1024
 function isValidInstance(instance: unknown): instance is TransportInstanceSpec {
   if (instance === null || typeof instance !== 'object') return false
   const record = instance as Record<string, unknown>
-  return typeof record.id === 'string' && INSTANCE_ID_PATTERN.test(record.id)
-    && typeof record.label === 'string' && record.label.length >= 1 && record.label.length <= MAX_INSTANCE_LABEL_CHARS
-    && typeof record.host === 'string' && record.host.length <= MAX_SSH_HOST_CHARS && SSH_HOST_PATTERN.test(record.host)
-    && (record.user === undefined || record.user === null
-      || (typeof record.user === 'string' && record.user.length <= MAX_SSH_USER_CHARS && SSH_USER_PATTERN.test(record.user)))
-    && typeof record.remotePort === 'number'
-    && Number.isInteger(record.remotePort)
-    && record.remotePort >= 1 && record.remotePort <= 65535
-    && (record.sshPort === undefined || record.sshPort === null
-      || (typeof record.sshPort === 'number' && Number.isInteger(record.sshPort)
-        && record.sshPort >= 1 && record.sshPort <= 65535))
-    && (record.serviceName === undefined || record.serviceName === null
-      || (typeof record.serviceName === 'string' && record.serviceName.length <= MAX_SERVICE_NAME_CHARS && SERVICE_NAME_PATTERN.test(record.serviceName)))
-    && (record.remoteDshHome === undefined || record.remoteDshHome === null
-      || (typeof record.remoteDshHome === 'string' && record.remoteDshHome.length <= MAX_REMOTE_DSH_HOME_CHARS && REMOTE_DSH_HOME_PATTERN.test(record.remoteDshHome)))
-    && (record.kind === 'dsh' || record.kind === 'gateway')
-    && record.transport === 'ssh'
-    && (record.insecureHttp === undefined || record.insecureHttp === null || record.insecureHttp === false)
+  return (
+    typeof record.id === 'string' &&
+    INSTANCE_ID_PATTERN.test(record.id) &&
+    typeof record.label === 'string' &&
+    record.label.length >= 1 &&
+    record.label.length <= MAX_INSTANCE_LABEL_CHARS &&
+    typeof record.host === 'string' &&
+    record.host.length <= MAX_SSH_HOST_CHARS &&
+    SSH_HOST_PATTERN.test(record.host) &&
+    (record.user === undefined ||
+      record.user === null ||
+      (typeof record.user === 'string' &&
+        record.user.length <= MAX_SSH_USER_CHARS &&
+        SSH_USER_PATTERN.test(record.user))) &&
+    typeof record.remotePort === 'number' &&
+    Number.isInteger(record.remotePort) &&
+    record.remotePort >= 1 &&
+    record.remotePort <= 65535 &&
+    (record.sshPort === undefined ||
+      record.sshPort === null ||
+      (typeof record.sshPort === 'number' &&
+        Number.isInteger(record.sshPort) &&
+        record.sshPort >= 1 &&
+        record.sshPort <= 65535)) &&
+    (record.serviceName === undefined ||
+      record.serviceName === null ||
+      (typeof record.serviceName === 'string' &&
+        record.serviceName.length <= MAX_SERVICE_NAME_CHARS &&
+        SERVICE_NAME_PATTERN.test(record.serviceName))) &&
+    (record.remoteDshHome === undefined ||
+      record.remoteDshHome === null ||
+      (typeof record.remoteDshHome === 'string' &&
+        record.remoteDshHome.length <= MAX_REMOTE_DSH_HOME_CHARS &&
+        REMOTE_DSH_HOME_PATTERN.test(record.remoteDshHome))) &&
+    (record.kind === 'dsh' || record.kind === 'gateway') &&
+    record.transport === 'ssh' &&
+    (record.insecureHttp === undefined || record.insecureHttp === null || record.insecureHttp === false) &&
     // Pins apply only to direct gateway HTTPS; silently dropping one from an SSH spec would claim
     // protection the tunnel provider never uses.
-    && (record.spkiPin === undefined || record.spkiPin === null)
+    (record.spkiPin === undefined || record.spkiPin === null)
+  )
 }
 
 /** The registry id whitelist (single source: transport-provider.ts) is enforced by the ssh spec
@@ -585,8 +649,10 @@ export const sshProvider: TransportProvider = {
       user: record.user === undefined || record.user === null ? null : (record.user as string),
       sshPort: record.sshPort === undefined || record.sshPort === null ? null : (record.sshPort as number),
       remotePort: record.remotePort as number,
-      serviceName: record.serviceName === undefined || record.serviceName === null ? null : (record.serviceName as string),
-      remoteDshHome: record.remoteDshHome === undefined || record.remoteDshHome === null ? null : (record.remoteDshHome as string),
+      serviceName:
+        record.serviceName === undefined || record.serviceName === null ? null : (record.serviceName as string),
+      remoteDshHome:
+        record.remoteDshHome === undefined || record.remoteDshHome === null ? null : (record.remoteDshHome as string),
       insecureHttp: false,
     }
   },
@@ -613,7 +679,12 @@ export const sshProvider: TransportProvider = {
     const target = spec.user ? `${spec.user}@${spec.host}` : spec.host
     // SSH keepalive (SERVER_ALIVE_*): ssh exits on its own within ~90s of a dead connection,
     // feeding the runtime's reconnect; probes also refresh NAT mappings TCP keepalives cannot.
-    const keepaliveArgs = ['-o', `ServerAliveInterval=${SERVER_ALIVE_INTERVAL_SECONDS}`, '-o', `ServerAliveCountMax=${SERVER_ALIVE_COUNT_MAX}`]
+    const keepaliveArgs = [
+      '-o',
+      `ServerAliveInterval=${SERVER_ALIVE_INTERVAL_SECONDS}`,
+      '-o',
+      `ServerAliveCountMax=${SERVER_ALIVE_COUNT_MAX}`,
+    ]
     // A black-holed host must fail the attempt quickly instead of burning the OS
     // TCP timeout; a local -L bind failure must fail the child instead of leaving
     // a listener that can never forward. Bind failures are re-allocated by the
@@ -632,9 +703,20 @@ export const sshProvider: TransportProvider = {
     // runtime), never the user's file and never an auto-accept. Without a configured store the
     // provider stays silent here (tests/pure callers keep the historical argv); production always
     // passes one from host-assembly.
-    const hostKeyArgs = knownHosts === undefined
-      ? []
-      : ['-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile=${sshOptionValue(knownHosts.knownHostsFile)}`, '-o', `GlobalKnownHostsFile=${sshOptionValue(knownHosts.globalKnownHostsFile)}`, '-o', `HostKeyAlias=${hostKeyAliasFor(spec)}`, ...sshTrustPins()]
+    const hostKeyArgs =
+      knownHosts === undefined
+        ? []
+        : [
+            '-o',
+            'StrictHostKeyChecking=yes',
+            '-o',
+            `UserKnownHostsFile=${sshOptionValue(knownHosts.knownHostsFile)}`,
+            '-o',
+            `GlobalKnownHostsFile=${sshOptionValue(knownHosts.globalKnownHostsFile)}`,
+            '-o',
+            `HostKeyAlias=${hostKeyAliasFor(spec)}`,
+            ...sshTrustPins(),
+          ]
     // POSIX: one owner-only filesystem socket instead of an ephemeral loopback
     // port (design 27 §3.3: no allocator race, no other local process can dial
     // the tunnel). StreamLocalBindUnlink replaces a crashed predecessor's socket
@@ -642,9 +724,8 @@ export const sshProvider: TransportProvider = {
     // `resolvedSocketPath` is the runtime's single mode decision (null = TCP,
     // undefined = pure caller → derive from the platform); passing it in keeps
     // the argv and the probe/proxy/registration shape from ever disagreeing.
-    const udsPath = resolvedSocketPath === undefined
-      ? (sshUdsSupported() ? sshSocketPath(spec.id) : null)
-      : resolvedSocketPath
+    const udsPath =
+      resolvedSocketPath === undefined ? (sshUdsSupported() ? sshSocketPath(spec.id) : null) : resolvedSocketPath
     const forwardArgs = (() => {
       if (udsPath !== null) {
         ensureSshSocketDirectory(udsPath)
@@ -655,7 +736,17 @@ export const sshProvider: TransportProvider = {
     })()
     return spec.sshPort === null
       ? ['-N', ...connectArgs, ...keepaliveArgs, ...controlArgs, ...hostKeyArgs, ...forwardArgs, target]
-      : ['-N', ...connectArgs, ...keepaliveArgs, ...controlArgs, ...hostKeyArgs, '-p', String(spec.sshPort), ...forwardArgs, target]
+      : [
+          '-N',
+          ...connectArgs,
+          ...keepaliveArgs,
+          ...controlArgs,
+          ...hostKeyArgs,
+          '-p',
+          String(spec.sshPort),
+          ...forwardArgs,
+          target,
+        ]
   },
 
   /** Password auth: when a password is stored, return the askpass env so the tunnel spawn delivers
@@ -706,7 +797,8 @@ export const sshProvider: TransportProvider = {
    * (probe 5s → 401 → re-login 10s → re-probe 5s, with the first login up to 10s
    * too), so it declares the 30s worst case plus margin.
    */
-  verifyUpBudgetMs: (spec: TransportInstanceSpec) => spec.kind === 'gateway' ? GATEWAY_VERIFY_BUDGET_MS : VERIFY_UP_TIMEOUT_MS,
+  verifyUpBudgetMs: (spec: TransportInstanceSpec) =>
+    spec.kind === 'gateway' ? GATEWAY_VERIFY_BUDGET_MS : VERIFY_UP_TIMEOUT_MS,
   verifyUp(spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal) {
     if (spec.kind === 'gateway') {
       // Tunnel Host override: every request through the tunnel presents the remote LOOPBACK
@@ -724,13 +816,26 @@ export const sshProvider: TransportProvider = {
       }
       // Read at the use point (each network exchange), never at entry — a rotation after verifyUp
       // was invoked must be observed here.
-      return verifyGatewayEndpointViaTunnel(endpoint, getGatewayToken(spec.id), VERIFY_UP_TIMEOUT_MS, VERIFY_UP_MAX_BODY_BYTES, null, authority, signal)
+      return verifyGatewayEndpointViaTunnel(
+        endpoint,
+        getGatewayToken(spec.id),
+        VERIFY_UP_TIMEOUT_MS,
+        VERIFY_UP_MAX_BODY_BYTES,
+        null,
+        authority,
+        signal,
+      )
     }
     // Defaults for the timeout/body cap; the signal lets a disconnect cancel the probe.
     return verifyDshEndpoint(endpoint, undefined, undefined, signal)
   },
 
-  exec(spec: TransportInstanceSpec, action: TransportExecAction, deps: TransportExecDeps, payload?: TransportRunPayload): Promise<TransportExecResult> {
+  exec(
+    spec: TransportInstanceSpec,
+    action: TransportExecAction,
+    deps: TransportExecDeps,
+    payload?: TransportRunPayload,
+  ): Promise<TransportExecResult> {
     return runExec(spec, action, deps, payload)
   },
 }
@@ -770,7 +875,12 @@ interface BoundedSshRun<T> {
    *  before end) or null. Settlement priority is exit (incl. auth/host-key classification) >
    *  timeout > stdin failure, so the success branch must consult it: a key/agent exit code 0 with
    *  a broken stdin is NOT a delivered payload. */
-  onExit(code: number | null, exitSignal: NodeJS.Signals | null, finish: (result: T) => void, stdinFailure: string | null): void
+  onExit(
+    code: number | null,
+    exitSignal: NodeJS.Signals | null,
+    finish: (result: T) => void,
+    stdinFailure: string | null,
+  ): void
 }
 
 function spawnBoundedSsh<T>(options: BoundedSshRun<T>): Promise<T> {
@@ -786,7 +896,10 @@ function spawnBoundedSsh<T>(options: BoundedSshRun<T>): Promise<T> {
     const finish = (result: T) => {
       if (settled) return
       settled = true
-      if (timer !== null) { clearTimeout(timer); timer = null }
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
       resolve(result)
     }
     let child: SpawnedProcess
@@ -839,9 +952,10 @@ function spawnBoundedSsh<T>(options: BoundedSshRun<T>): Promise<T> {
       timedOut = true
       // The timeout keeps priority over a stdin failure, but the failure is real evidence: name it
       // so the operator is not left wondering whether the payload ever landed.
-      deps.log('error', stdinFailure === null
-        ? options.timeoutLog
-        : `${options.timeoutLog} (stdin write failed: ${stdinFailure})`)
+      deps.log(
+        'error',
+        stdinFailure === null ? options.timeoutLog : `${options.timeoutLog} (stdin write failed: ${stdinFailure})`,
+      )
       finish(options.timeoutResult)
       void stopTransportChild(child, deps.disconnectGraceMs)
     }, timeoutMs)
@@ -899,14 +1013,21 @@ function execHostKeyArgs(spec: TransportInstanceSpec, deps: TransportExecDeps): 
   const knownHosts = deps.knownHosts
   if (knownHosts === undefined) return []
   return [
-    '-o', 'StrictHostKeyChecking=yes',
-    '-o', `UserKnownHostsFile=${sshOptionValue(knownHosts.knownHostsFile)}`,
-    '-o', `GlobalKnownHostsFile=${sshOptionValue(knownHosts.globalKnownHostsFile)}`,
-    '-o', `HostKeyAlias=${hostKeyAliasFor(spec)}`,
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    `UserKnownHostsFile=${sshOptionValue(knownHosts.knownHostsFile)}`,
+    '-o',
+    `GlobalKnownHostsFile=${sshOptionValue(knownHosts.globalKnownHostsFile)}`,
+    '-o',
+    `HostKeyAlias=${hostKeyAliasFor(spec)}`,
     ...sshTrustPins(),
-    '-o', 'ControlMaster=no',
-    '-o', 'ControlPath=none',
-    '-o', 'ConnectTimeout=8',
+    '-o',
+    'ControlMaster=no',
+    '-o',
+    'ControlPath=none',
+    '-o',
+    'ConnectTimeout=8',
   ]
 }
 
@@ -926,9 +1047,10 @@ function runExec(
   }
   const target = spec.user ? `${spec.user}@${spec.host}` : spec.host
   const trustArgs = execHostKeyArgs(spec, deps)
-  const args = spec.sshPort === null
-    ? [...trustArgs, target, 'systemctl', action, '--', spec.serviceName]
-    : [...trustArgs, '-p', String(spec.sshPort), target, 'systemctl', action, '--', spec.serviceName]
+  const args =
+    spec.sshPort === null
+      ? [...trustArgs, target, 'systemctl', action, '--', spec.serviceName]
+      : [...trustArgs, '-p', String(spec.sshPort), target, 'systemctl', action, '--', spec.serviceName]
   let authFailed = false
   const processStdout = createBoundedLineProcessor(
     line => {
@@ -943,9 +1065,13 @@ function runExec(
     spawnOptions: { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
     timeoutMs: deps.execTimeoutMs,
     deps,
-    logSpawnFailure: (errorText, phase) => deps.log('error', phase === 'throw'
-      ? `failed to spawn ssh for systemctl ${action}: ${errorText}`
-      : `ssh spawn error for systemctl ${action}: ${errorText}`),
+    logSpawnFailure: (errorText, phase) =>
+      deps.log(
+        'error',
+        phase === 'throw'
+          ? `failed to spawn ssh for systemctl ${action}: ${errorText}`
+          : `ssh spawn error for systemctl ${action}: ${errorText}`,
+      ),
     spawnFailureResult: errorText => ({ ok: false, error: `failed to spawn ssh: ${errorText}` }),
     timeoutLog: `systemctl ${action} ${spec.serviceName} timed out after ${deps.execTimeoutMs}ms`,
     timeoutResult: { ok: false, error: `systemctl ${action} timed out after ${deps.execTimeoutMs}ms` },
@@ -1006,7 +1132,10 @@ function runExec(
         }
         if (code === 255 || code === null) {
           deps.log('error', `systemctl is-active ${spec.serviceName}: ssh exec failed (exit ${code ?? exitSignal})`)
-          finish({ ok: false, error: `systemctl is-active failed: the ssh exec could not reach the host (exit ${code ?? exitSignal})` })
+          finish({
+            ok: false,
+            error: `systemctl is-active failed: the ssh exec could not reach the host (exit ${code ?? exitSignal})`,
+          })
           return
         }
         deps.setProjection(spec.id, 'serviceActive', false)
@@ -1051,10 +1180,16 @@ export function buildRemoteExecArgv(spec: TransportInstanceSpec, payload: Transp
     const seedPrefix = `${home}/profiles/node_modules/@dsh-chamber/`
     for (const path of argv) {
       if (typeof path !== 'string') return null
-      const isSeedRead = path.startsWith(seedPrefix)
-        && path.length > seedPrefix.length
-        && SEED_RELATIVE_PATTERN.test(path.slice(seedPrefix.length))
-      if (path !== `${home}/profiles/web/package.json` && path !== `${home}/profiles/web/cordis.patch.yml` && !isSeedRead) return null
+      const isSeedRead =
+        path.startsWith(seedPrefix) &&
+        path.length > seedPrefix.length &&
+        SEED_RELATIVE_PATTERN.test(path.slice(seedPrefix.length))
+      if (
+        path !== `${home}/profiles/web/package.json` &&
+        path !== `${home}/profiles/web/cordis.patch.yml` &&
+        !isSeedRead
+      )
+        return null
     }
     // `LC_ALL=C` forces the REMOTE coreutils to emit English regardless of the remote locale (a
     // zh_CN host would otherwise print 没有那个文件或目录, which ENOENT classification would misread
@@ -1076,7 +1211,12 @@ export function resolveWriteTarget(spec: TransportInstanceSpec, path: string | u
   if (typeof path !== 'string' || path === '') return null
   const home = spec.remoteDshHome ?? '~/.dsh'
   const seedPrefix = `${home}/profiles/node_modules/@dsh-chamber/`
-  if (path.startsWith(seedPrefix) && path.length > seedPrefix.length && SEED_RELATIVE_PATTERN.test(path.slice(seedPrefix.length))) return path
+  if (
+    path.startsWith(seedPrefix) &&
+    path.length > seedPrefix.length &&
+    SEED_RELATIVE_PATTERN.test(path.slice(seedPrefix.length))
+  )
+    return path
   if (path === `${home}/profiles/web/cordis.patch.yml`) return path
   return null
 }
@@ -1097,9 +1237,10 @@ function spawnRemote(
   const timeoutMs = deps.runTimeoutMs ?? 120_000
   const target = spec.user ? `${spec.user}@${spec.host}` : spec.host
   const trustArgs = execHostKeyArgs(spec, deps)
-  const args = spec.sshPort === null
-    ? [...trustArgs, target, ...remoteArgv]
-    : [...trustArgs, '-p', String(spec.sshPort), target, ...remoteArgv]
+  const args =
+    spec.sshPort === null
+      ? [...trustArgs, target, ...remoteArgv]
+      : [...trustArgs, '-p', String(spec.sshPort), target, ...remoteArgv]
   let authFailed = false
   let enoentDetected = false
   const stdoutChunks: Buffer[] = []
@@ -1120,9 +1261,11 @@ function spawnRemote(
     stdin: opts.stdin,
     timeoutMs,
     deps,
-    logSpawnFailure: (errorText, phase) => deps.log('error', phase === 'throw'
-      ? `failed to spawn ssh for run: ${errorText}`
-      : `ssh spawn error for run: ${errorText}`),
+    logSpawnFailure: (errorText, phase) =>
+      deps.log(
+        'error',
+        phase === 'throw' ? `failed to spawn ssh for run: ${errorText}` : `ssh spawn error for run: ${errorText}`,
+      ),
     spawnFailureResult: errorText => ({ ok: false, error: `failed to spawn ssh: ${errorText}` }),
     timeoutLog: `run timed out after ${timeoutMs}ms`,
     timeoutResult: { ok: false, error: `run timed out after ${timeoutMs}ms` },
@@ -1215,7 +1358,10 @@ async function runRemoteExec(
   if (payload.op === 'exec') {
     const argv = buildRemoteExecArgv(spec, payload)
     if (argv === null) {
-      deps.log('error', `refused run exec: command/argv not whitelisted ${JSON.stringify(payload.command)} ${JSON.stringify(payload.argv)}`)
+      deps.log(
+        'error',
+        `refused run exec: command/argv not whitelisted ${JSON.stringify(payload.command)} ${JSON.stringify(payload.argv)}`,
+      )
       return Promise.resolve({ ok: false, error: 'invalid run command or arguments (whitelist refused)' })
     }
     return spawnRemote(spec, argv, deps, { stdoutMode: 'capture', quiet: payload.quiet === true })
@@ -1247,7 +1393,10 @@ async function runRemoteExec(
     }
     const dir = dirname(target)
     const remoteCmd = dir === '.' || dir === '/' ? `base64 -d > ${target}` : `mkdir -p ${dir} && base64 -d > ${target}`
-    const written = await spawnRemote(spec, [remoteCmd], deps, { stdin: payload.contentBase64, quiet: payload.quiet === true })
+    const written = await spawnRemote(spec, [remoteCmd], deps, {
+      stdin: payload.contentBase64,
+      quiet: payload.quiet === true,
+    })
     if (!written.ok) return written
     // Same `LC_ALL=C` discipline as the buildRemoteExecArgv cat branch: ENOENT/probe failures must
     // read English regardless of the remote locale.

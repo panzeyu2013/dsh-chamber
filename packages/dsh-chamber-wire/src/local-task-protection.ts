@@ -23,9 +23,13 @@ export function isLocalTaskLockAction(action: unknown): action is 'lock' | 'lock
 export function isLocalTaskRequest(value: unknown): value is LocalTaskRequest {
   if (typeof value !== 'object' || value === null) return false
   const frame = value as Partial<LocalTaskRequest>
-  return frame.type === LOCAL_TASK_PROTECTION && typeof frame.id === 'string'
-    && (frame.action === 'quit' || frame.action === 'inspect'
-      || ((isLocalTaskLockAction(frame.action) || frame.action === 'unlock') && typeof frame.lease === 'string'))
+  return (
+    frame.type === LOCAL_TASK_PROTECTION &&
+    typeof frame.id === 'string' &&
+    (frame.action === 'quit' ||
+      frame.action === 'inspect' ||
+      ((isLocalTaskLockAction(frame.action) || frame.action === 'unlock') && typeof frame.lease === 'string'))
+  )
 }
 
 export function isLocalTaskFacts(value: unknown): value is LocalTaskFacts {

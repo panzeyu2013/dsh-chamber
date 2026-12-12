@@ -48,10 +48,12 @@ export function normalizeGuestReport(value: GuestFrameMeasurement): BrowserFrame
 export function shouldReportGuestFrame(previous: BrowserFrameReport | undefined, next: BrowserFrameReport): boolean {
   if (previous === undefined) return true
   if (previous.visible !== next.visible || previous.occluded !== next.occluded) return true
-  return Math.abs(previous.frame.x - next.frame.x) >= 1
-    || Math.abs(previous.frame.y - next.frame.y) >= 1
-    || Math.abs(previous.frame.width - next.frame.width) >= 1
-    || Math.abs(previous.frame.height - next.frame.height) >= 1
+  return (
+    Math.abs(previous.frame.x - next.frame.x) >= 1 ||
+    Math.abs(previous.frame.y - next.frame.y) >= 1 ||
+    Math.abs(previous.frame.width - next.frame.width) >= 1 ||
+    Math.abs(previous.frame.height - next.frame.height) >= 1
+  )
 }
 
 /**
@@ -83,13 +85,26 @@ export function isGuestOccludedByTopmost(
  */
 export const OCCLUSION_SAMPLE_POINTS: ReadonlyArray<readonly [number, number]> = [
   [0.5, 0.5],
-  [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75],
-  [0.5, 0.25], [0.5, 0.75], [0.25, 0.5], [0.75, 0.5],
+  [0.25, 0.25],
+  [0.75, 0.25],
+  [0.25, 0.75],
+  [0.75, 0.75],
+  [0.5, 0.25],
+  [0.5, 0.75],
+  [0.25, 0.5],
+  [0.75, 0.5],
 ]
 
 /** Compute the sample coordinates inside one rect. */
-export function occlusionSampleCoordinates(rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }): ReadonlyArray<readonly [number, number]> {
-  return OCCLUSION_SAMPLE_POINTS.map(([fx, fy]) => [rect.left + rect.width * (fx as number), rect.top + rect.height * (fy as number)] as const)
+export function occlusionSampleCoordinates(rect: {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+}): ReadonlyArray<readonly [number, number]> {
+  return OCCLUSION_SAMPLE_POINTS.map(
+    ([fx, fy]) => [rect.left + rect.width * (fx as number), rect.top + rect.height * (fy as number)] as const,
+  )
 }
 
 /** Overlay candidates whose rect hides the native guest (RT-04). */
@@ -108,10 +123,12 @@ export function rectsIntersect(
   left: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
   right: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
 ): boolean {
-  return left.left < right.left + right.width
-    && right.left < left.left + left.width
-    && left.top < right.top + right.height
-    && right.top < left.top + left.height
+  return (
+    left.left < right.left + right.width &&
+    right.left < left.left + left.width &&
+    left.top < right.top + right.height &&
+    right.top < left.top + left.height
+  )
 }
 
 /**
@@ -122,7 +139,12 @@ export function rectsIntersect(
  */
 export function overlayCandidatesCover(
   placeholder: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
-  candidates: readonly { readonly left: number; readonly top: number; readonly width: number; readonly height: number }[],
+  candidates: readonly {
+    readonly left: number
+    readonly top: number
+    readonly width: number
+    readonly height: number
+  }[],
 ): boolean {
   return candidates.some(candidate => rectsIntersect(placeholder, candidate))
 }

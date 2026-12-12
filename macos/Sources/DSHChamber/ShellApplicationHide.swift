@@ -9,8 +9,9 @@ final class ShellApplicationHide {
 
     func willHide(mainWindow: NSWindow?, keyWindow: NSWindow?, appMainWindow: NSWindow? = nil) {
         guard let mainWindow,
-              mainWindow === keyWindow || (keyWindow == nil && mainWindow === appMainWindow),
-              mainWindow.isVisible, !mainWindow.isMiniaturized else { return }
+            mainWindow === keyWindow || (keyWindow == nil && mainWindow === appMainWindow),
+            mainWindow.isVisible, !mainWindow.isMiniaturized
+        else { return }
         orderedOutWindow = mainWindow
         mainWindow.orderOut(nil)
     }
@@ -19,7 +20,8 @@ final class ShellApplicationHide {
         let window = orderedOutWindow
         orderedOutWindow = nil
         guard let window, window === mainWindow,
-              !window.isVisible, !window.isMiniaturized else { return }
+            !window.isVisible, !window.isMiniaturized
+        else { return }
         if let keyWindow, keyWindow !== window {
             window.order(.below, relativeTo: keyWindow.windowNumber)
         } else {

@@ -16,19 +16,19 @@ const DIALOG = stripComments(readFileSync(new URL('../../src/client/CreateWorktr
 const QUERY = stripComments(readFileSync(new URL('../../src/shared/branch-query.ts', import.meta.url), 'utf8'))
 
 test('the dialog reads candidates through ONE planned on-demand effect', () => {
-  assert.match(DIALOG, /gitWorktreeApi\.listBranches\(/u)
+  assert.match(DIALOG, /gitWorktreeApi\s*\.listBranches\(/u)
   assert.match(DIALOG, /planBranchQuery\(/u)
   assert.equal((DIALOG.match(/planBranchQuery\(/gu) ?? []).length, 1,
     'exactly one effect may drive the read plan (a second dispatcher is the reopen/repo-switch race)')
   assert.match(DIALOG, /if \(plan === 'start'\) startBranchQuery\(sourceWorkspaceId, sourceRepo\?\.repoId\)/u)
-  assert.match(DIALOG, /\}, \[open, mode, branchQueryKeyForRepo, currentBranchQuery\]\)/u,
+  assert.match(DIALOG, /\}, \[open, mode, branchQueryKeyForRepo, currentBranchQuery, sourceWorkspaceId, sourceRepo\?\.repoId, startBranchQuery\]\)/u,
     'the plan effect dependency set is the read identity')
   assert.match(DIALOG, /branchQueryFlight\.current\?\.abort\(\)/u)
   assert.doesNotMatch(DIALOG, /refreshSource/u)
 })
 
 test('the old-host fallback is the mounted-domain inference, not a blanket 404 message', () => {
-  assert.match(DIALOG, /isOldHostFallback\(error, /u)
+  assert.match(DIALOG, /isOldHostFallback\(\s*error,\s+/u)
   assert.match(DIALOG, /snapshot !== undefined/u)
   assert.match(DIALOG, /'unsupported'/u)
 })

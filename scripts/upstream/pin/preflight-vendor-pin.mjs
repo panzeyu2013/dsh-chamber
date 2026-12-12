@@ -89,7 +89,10 @@ export const FORK_PATHS = loadForksOrExit()
 
 /** 从 harness.commit 文本解析 pin（跳过注释/空行，取最后一行）。 */
 export function parsePin(text) {
-  const lines = text.split('\n').map(line => line.trim()).filter(line => line !== '' && !line.startsWith('#'))
+  const lines = text
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line !== '' && !line.startsWith('#'))
   return lines.length === 0 ? null : lines[lines.length - 1]
 }
 
@@ -129,12 +132,15 @@ export function classifyChange(relPath, isPure, deepImports, forks = FORK_PATHS)
  * @param relPath - 相对该 fork 上游包根的路径。
  */
 export function isRegisteredDropped(fork, relPath) {
-  return (fork.dropped ?? []).some(entry => entry.endsWith('/') ? relPath.startsWith(entry) : relPath === entry)
+  return (fork.dropped ?? []).some(entry => (entry.endsWith('/') ? relPath.startsWith(entry) : relPath === entry))
 }
 
 /** `*` 通配的整串匹配（不跨 `/`，只作用于单个路径段；registry 的 `droppedNotes` 只有这一种 glob 形态）。 */
 export function globMatch(pattern, value) {
-  const escaped = pattern.split('*').map(part => part.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&')).join('[^/]*')
+  const escaped = pattern
+    .split('*')
+    .map(part => part.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'))
+    .join('[^/]*')
   return new RegExp('^' + escaped + '$').test(value)
 }
 
@@ -161,12 +167,16 @@ export function droppedReasonFor(fork, relPath) {
  * @param relPath - 相对该 fork 上游包根的路径。
  */
 export function isDroppedNoise(relPath) {
-  return relPath.startsWith('tests/') || relPath.includes('/tests/')
-    || relPath === 'tsdown.config.ts' || relPath.endsWith('/tsdown.config.ts')
-    || /(?:^|\/)README(?:\.[^/]*)?$/.test(relPath)
+  return (
+    relPath.startsWith('tests/') ||
+    relPath.includes('/tests/') ||
+    relPath === 'tsdown.config.ts' ||
+    relPath.endsWith('/tsdown.config.ts') ||
+    /(?:^|\/)README(?:\.[^/]*)?$/.test(relPath) ||
     // 只认 fork 包根下的 locale/*.json（registry 登记的 locale/ 就是文件面）——
     // 同名前缀（locale.ts）、子目录（src/locale/x）与非数据文件不算噪声，必须留在“需处理”里。
-    || /^locale\/[^/]+\.json$/.test(relPath)
+    /^locale\/[^/]+\.json$/.test(relPath)
+  )
 }
 
 /**
@@ -178,7 +188,12 @@ export function expandRenames(changed) {
   const effective = []
   for (const change of changed) {
     effective.push({ status: change.status, path: change.path })
-    if (change.status.startsWith('R') && change.from !== null && change.from !== undefined && change.from !== change.path) {
+    if (
+      change.status.startsWith('R') &&
+      change.from !== null &&
+      change.from !== undefined &&
+      change.from !== change.path
+    ) {
       effective.push({ status: 'D', path: change.from })
     }
   }
@@ -199,11 +214,22 @@ export function unquoteGitPath(raw) {
   const simpleEscapes = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11 }
   for (let i = 0; i < body.length; i += 1) {
     const ch = body[i]
-    if (ch !== '\\') { bytes.push(...Buffer.from(ch, 'utf8')); continue }
+    if (ch !== '\\') {
+      bytes.push(...Buffer.from(ch, 'utf8'))
+      continue
+    }
     const next = body[i + 1]
-    if (next !== undefined && simpleEscapes[next] !== undefined) { bytes.push(simpleEscapes[next]); i += 1; continue }
+    if (next !== undefined && simpleEscapes[next] !== undefined) {
+      bytes.push(simpleEscapes[next])
+      i += 1
+      continue
+    }
     const oct = body.slice(i + 1, i + 4)
-    if (/^[0-7]{3}$/.test(oct)) { bytes.push(parseInt(oct, 8)); i += 3; continue }
+    if (/^[0-7]{3}$/.test(oct)) {
+      bytes.push(parseInt(oct, 8))
+      i += 3
+      continue
+    }
     bytes.push(...Buffer.from(next === undefined ? '' : next, 'utf8'))
     i += 1
   }
@@ -223,7 +249,11 @@ export function collectAddedLinesByFile(diffText) {
   let current = null
   let inHunk = false
   for (const line of diffText.split('\n')) {
-    if (line.startsWith('diff --git ')) { current = null; inHunk = false; continue }
+    if (line.startsWith('diff --git ')) {
+      current = null
+      inHunk = false
+      continue
+    }
     if (!inHunk && line.startsWith('+++ ')) {
       const raw = line.slice(4)
       current = raw.trim() === '/dev/null' ? null : unquoteGitPath(raw)
@@ -231,7 +261,10 @@ export function collectAddedLinesByFile(diffText) {
       continue
     }
     if (!inHunk && line.startsWith('--- ')) continue
-    if (line.startsWith('@@')) { inHunk = true; continue }
+    if (line.startsWith('@@')) {
+      inHunk = true
+      continue
+    }
     if (!inHunk || current === null) continue
     if (line.startsWith('+')) byFile.get(current).push(line.slice(1))
   }
@@ -255,7 +288,10 @@ export function stripBlockComments(lines) {
     while (i < line.length) {
       if (inBlock) {
         const close = line.indexOf('*/', i)
-        if (close < 0) { i = line.length; break }
+        if (close < 0) {
+          i = line.length
+          break
+        }
         i = close + 2
         inBlock = false
         continue
@@ -268,8 +304,16 @@ export function stripBlockComments(lines) {
         i = end + 1
         continue
       }
-      if (ch === '/' && line[i + 1] === '/') { code += line.slice(i); i = line.length; break }
-      if (ch === '/' && line[i + 1] === '*') { inBlock = true; i += 2; continue }
+      if (ch === '/' && line[i + 1] === '/') {
+        code += line.slice(i)
+        i = line.length
+        break
+      }
+      if (ch === '/' && line[i + 1] === '*') {
+        inBlock = true
+        i += 2
+        continue
+      }
       code += ch
       i += 1
     }
@@ -286,7 +330,10 @@ export function stripBlockComments(lines) {
  */
 function stringLiteralEnd(line, start, quote) {
   for (let i = start + 1; i < line.length; i += 1) {
-    if (line[i] === '\\') { i += 1; continue }
+    if (line[i] === '\\') {
+      i += 1
+      continue
+    }
     if (line[i] === quote) return i
   }
   return line.length - 1
@@ -307,14 +354,26 @@ export function splitTopLevelCommas(text) {
     const ch = text[i]
     if (quote !== null) {
       current += ch
-      if (ch === '\\') { current += text[i + 1] === undefined ? '' : text[i + 1]; i += 1; continue }
+      if (ch === '\\') {
+        current += text[i + 1] === undefined ? '' : text[i + 1]
+        i += 1
+        continue
+      }
       if (ch === quote) quote = null
       continue
     }
-    if (ch === "'" || ch === '"' || ch.charCodeAt(0) === 96) { quote = ch; current += ch; continue }
+    if (ch === "'" || ch === '"' || ch.charCodeAt(0) === 96) {
+      quote = ch
+      current += ch
+      continue
+    }
     if (ch === '(' || ch === '[' || ch === '{') depth += 1
     if (ch === ')' || ch === ']' || ch === '}') depth -= 1
-    if (ch === ',' && depth === 0) { parts.push(current); current = ''; continue }
+    if (ch === ',' && depth === 0) {
+      parts.push(current)
+      current = ''
+      continue
+    }
     current += ch
   }
   parts.push(current)
@@ -338,14 +397,23 @@ export function splitTopLevelCommas(text) {
  */
 
 export function addedNameTokens(lines) {
-  const codeLines = stripBlockComments(lines).filter((line) => !line.trim().startsWith('//'))
+  const codeLines = stripBlockComments(lines).filter(line => !line.trim().startsWith('//'))
   const text = codeLines.join('\n')
   const out = new Map()
-  const add = (kind, name) => { if (!out.has(kind + ':' + name)) out.set(kind + ':' + name, { kind, name }) }
-  for (const m of text.matchAll(/\bexport\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\s*\*?|const|let|var|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/g)) add('export', m[1])
+  const add = (kind, name) => {
+    if (!out.has(kind + ':' + name)) out.set(kind + ':' + name, { kind, name })
+  }
+  for (const m of text.matchAll(
+    /\bexport\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\s*\*?|const|let|var|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/g,
+  ))
+    add('export', m[1])
   for (const m of text.matchAll(/\bexport\s+(?:type\s+)?\{([^}]*)\}/g)) {
     for (const part of m[1].split(',')) {
-      const name = part.trim().split(/\s+as\s+/).pop()?.trim()
+      const name = part
+        .trim()
+        .split(/\s+as\s+/)
+        .pop()
+        ?.trim()
       if (name !== undefined && /^[A-Za-z_$][\w$]*$/.test(name)) add('export', name)
     }
   }
@@ -388,11 +456,14 @@ export function tokensMissingFromCopy(tokens, copyTokens) {
  */
 export function collectDeepImportedPackages(root = ROOT) {
   const found = new Set()
-  const walk = (dir) => {
+  const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') continue
       const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) { walk(full); continue }
+      if (entry.isDirectory()) {
+        walk(full)
+        continue
+      }
       if (!/\.(ts|tsx|mts)$/.test(entry.name)) continue
       const text = readFileSync(full, 'utf8')
       for (const match of text.matchAll(/from '(@deepseek-ai\/[a-z0-9-]+)\/src\//g)) {
@@ -408,7 +479,8 @@ export function collectDeepImportedPackages(root = ROOT) {
 }
 
 /** 上游 workspace 成员清单的候选路径（覆盖上游 pnpm-workspace.yaml 的各根）。 */
-const MEMBER_MANIFEST_PATTERN = /^(packages\/[^/]+\/[^/]+|native\/[^/]+|native\/[^/]+\/packages\/[^/]+|apps\/[^/]+|benchmarks|website)\/package\.json$/
+const MEMBER_MANIFEST_PATTERN =
+  /^(packages\/[^/]+\/[^/]+|native\/[^/]+|native\/[^/]+\/packages\/[^/]+|apps\/[^/]+|benchmarks|website)\/package\.json$/
 
 /** 该 ref 下所有可能的上游成员清单路径。 */
 function memberManifestPaths(listAtRef) {
@@ -429,7 +501,9 @@ export function resolvePackageDirs(io, ref) {
       if (typeof manifest.name === 'string' && manifest.name.startsWith('@deepseek-ai/')) {
         map.set(manifest.name.slice('@deepseek-ai/'.length), path.posix.dirname(manifestPath))
       }
-    } catch { /* unparsable manifest: skip */ }
+    } catch {
+      /* unparsable manifest: skip */
+    }
   }
   return map
 }
@@ -447,14 +521,20 @@ export function upstreamPackages(io, ref) {
     try {
       const manifest = JSON.parse(io.read(ref, manifestPath))
       if (typeof manifest.name === 'string' && manifest.name.startsWith('@deepseek-ai/')) names.add(manifest.name)
-    } catch { /* unparsable manifest: skip */ }
+    } catch {
+      /* unparsable manifest: skip */
+    }
   }
   return names
 }
 
 function git(args, opts = {}) {
   // core.quotePath=false：非 ASCII 路径不再输出八进制转义引号形，两侧路径同形。
-  return execFileSync('git', ['-c', 'core.quotePath=false', '-C', SUBMODULE, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts })
+  return execFileSync('git', ['-c', 'core.quotePath=false', '-C', SUBMODULE, ...args], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    ...opts,
+  })
 }
 
 /**
@@ -480,12 +560,17 @@ function main() {
   const asJson = argv.includes('--json')
   const failOnReplay = argv.includes('--fail-on-replay')
   if (tag === undefined) {
-    console.error('用法: node scripts/upstream/pin/preflight-vendor-pin.mjs <tag> [--offline] [--fail-on-replay] [--json]')
+    console.error(
+      '用法: node scripts/upstream/pin/preflight-vendor-pin.mjs <tag> [--offline] [--fail-on-replay] [--json]',
+    )
     process.exit(2)
   }
 
   const pin = parsePin(readFileSync(path.join(ROOT, 'harness.commit'), 'utf8'))
-  if (pin === null) { console.error('[preflight] 无法解析 harness.commit 的 pin'); process.exit(2) }
+  if (pin === null) {
+    console.error('[preflight] 无法解析 harness.commit 的 pin')
+    process.exit(2)
+  }
 
   let target
   try {
@@ -495,24 +580,39 @@ function main() {
     console.error(`  git -C vendor/harness-checkout fetch origin tag ${tag}`)
     process.exit(2)
   }
-  if (target === pin) { console.log(`[preflight] 当前 pin 已是 ${tag}（${pin.slice(0, 12)}），无需升级。`); process.exit(0) }
+  if (target === pin) {
+    console.log(`[preflight] 当前 pin 已是 ${tag}（${pin.slice(0, 12)}），无需升级。`)
+    process.exit(0)
+  }
 
   const deepImportNames = collectDeepImportedPackages()
-  const changed = gitOrExit(['diff', '--name-status', pin, target]).trim().split('\n').filter(Boolean)
+  const changed = gitOrExit(['diff', '--name-status', pin, target])
+    .trim()
+    .split('\n')
+    .filter(Boolean)
     .map(line => {
       const [status, ...rest] = line.split('\t')
-      return { status, path: unquoteGitPath(rest[rest.length - 1]), from: rest.length > 1 ? unquoteGitPath(rest[0]) : null }
+      return {
+        status,
+        path: unquoteGitPath(rest[rest.length - 1]),
+        from: rest.length > 1 ? unquoteGitPath(rest[0]) : null,
+      }
     })
 
-  const isPure = (local) => {
+  const isPure = local => {
     const rel = path.relative(ROOT, local).split(path.sep).join('/')
     const fork = FORK_PATHS.find(candidate => rel.startsWith(`${candidate.fork}/`))
     if (fork === undefined) return false
     const upstreamRel = `${fork.upstream}/${rel.slice(fork.fork.length + 1)}`
     try {
-      const old = execFileSync('git', ['-C', SUBMODULE, 'show', `${pin}:${upstreamRel}`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      const old = execFileSync('git', ['-C', SUBMODULE, 'show', `${pin}:${upstreamRel}`], {
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+      })
       return old === readFileSync(local, 'utf8')
-    } catch { return false }
+    } catch {
+      return false
+    }
   }
 
   const io = {
@@ -525,7 +625,14 @@ function main() {
     [...deepImportNames].map(name => dirsByPackage.get(name)).filter(dir => dir !== undefined),
   )
 
-  const buckets = { 'fork-pure': [], 'fork-replay': [], 'fork-dropped': [], 'fork-unregistered': [], 'vendor-seam': [], other: [] }
+  const buckets = {
+    'fork-pure': [],
+    'fork-replay': [],
+    'fork-dropped': [],
+    'fork-unregistered': [],
+    'vendor-seam': [],
+    other: [],
+  }
   const deletedFiles = []
   for (const change of expandRenames(changed)) {
     const bucket = classifyChange(change.path, isPure, deepImports)
@@ -545,15 +652,20 @@ function main() {
   const droppedChanges = buckets['fork-dropped'].map(change => {
     const fork = FORK_PATHS.find(candidate => change.path.startsWith(candidate.upstream + '/'))
     const rel = fork === undefined ? change.path : change.path.slice(fork.upstream.length + 1)
-    return { file: change.path, reason: fork === undefined ? null : droppedReasonFor(fork, rel), noise: isDroppedNoise(rel) }
+    return {
+      file: change.path,
+      reason: fork === undefined ? null : droppedReasonFor(fork, rel),
+      noise: isDroppedNoise(rel),
+    }
   })
   const droppedActionable = droppedChanges.filter(item => !item.noise).length
 
   // 第 4 问②：名词差集——上游在已镜像/已改写文件里新增的 导出 / Remote / 座席键，
   // 本仓副本里没有的名字（候选漏接入面）。只报不判：改名/搬代码是合法假阳性。
-  const addedLines = FORK_PATHS.length === 0
-    ? new Map()
-    : collectAddedLinesByFile(gitOrExit(['diff', '-U0', pin, target, '--', ...FORK_PATHS.map(fork => fork.upstream)]))
+  const addedLines =
+    FORK_PATHS.length === 0
+      ? new Map()
+      : collectAddedLinesByFile(gitOrExit(['diff', '-U0', pin, target, '--', ...FORK_PATHS.map(fork => fork.upstream)]))
   const nounCandidates = []
   for (const change of [...buckets['fork-pure'], ...buckets['fork-replay']]) {
     const lines = addedLines.get(change.path)
@@ -583,19 +695,27 @@ function main() {
     try {
       const manifest = JSON.parse(io.read(target, dir + '/package.json'))
       if (manifest.dsh?.client !== undefined) newRows.push({ name, dir })
-    } catch { /* unparsable manifest: skip */ }
+    } catch {
+      /* unparsable manifest: skip */
+    }
   }
 
   const runtimeVersion = tag.replace(/^dsh-v/, '')
   let published = null
   if (!offline) {
     try {
-      published = execFileSync('npm', ['view', '@deepseek-ai/dsh@' + runtimeVersion, 'version'], { encoding: 'utf8' }).trim() !== ''
-    } catch { published = false }
+      published =
+        execFileSync('npm', ['view', '@deepseek-ai/dsh@' + runtimeVersion, 'version'], { encoding: 'utf8' }).trim() !==
+        ''
+    } catch {
+      published = false
+    }
   }
 
   const report = {
-    tag, pin, target,
+    tag,
+    pin,
+    target,
     changedFiles: changed.length,
     pure: buckets['fork-pure'].length,
     replay: buckets['fork-replay'].length,
@@ -616,47 +736,124 @@ function main() {
     nounCandidates,
   }
 
-  if (asJson) { console.log(JSON.stringify(report, null, 2)) }
-  else {
-    console.log('[preflight] ' + pin.slice(0, 12) + ' → ' + tag + '（' + target.slice(0, 12) + '）：上游变更 ' + changed.length + ' 个文件')
-    console.log('[preflight] fork 面：pure ' + report.pure + '（照抄）/ 需人工重放 ' + report.replay + ' / dropped 面变化 ' + report.dropped + '（其中需处理 ' + report.droppedActionable + '）')
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2))
+  } else {
+    console.log(
+      '[preflight] ' +
+        pin.slice(0, 12) +
+        ' → ' +
+        tag +
+        '（' +
+        target.slice(0, 12) +
+        '）：上游变更 ' +
+        changed.length +
+        ' 个文件',
+    )
+    console.log(
+      '[preflight] fork 面：pure ' +
+        report.pure +
+        '（照抄）/ 需人工重放 ' +
+        report.replay +
+        ' / dropped 面变化 ' +
+        report.dropped +
+        '（其中需处理 ' +
+        report.droppedActionable +
+        '）',
+    )
     if (report.unregistered > 0) {
-      console.log('[preflight] ⚠ 上游文件既未镜像、也未登记 dropped ' + report.unregistered + ' 个（C3 违规形状，必须裁决）：')
+      console.log(
+        '[preflight] ⚠ 上游文件既未镜像、也未登记 dropped ' + report.unregistered + ' 个（C3 违规形状，必须裁决）：',
+      )
       for (const file of report.unregisteredFiles.slice(0, 20)) console.log('  · 未裁决 ' + file)
     }
     if (deletedFiles.length > 0) {
-      console.log('[preflight] ⚠ 上游删除/搬走了本仓仍持有的镜像文件 ' + deletedFiles.length + ' 个（删除副本或登记 own，否则动 pin 后 C1/C3 硬失败）：')
+      console.log(
+        '[preflight] ⚠ 上游删除/搬走了本仓仍持有的镜像文件 ' +
+          deletedFiles.length +
+          ' 个（删除副本或登记 own，否则动 pin 后 C1/C3 硬失败）：',
+      )
       for (const file of deletedFiles.slice(0, 20)) console.log('  · 已删除 ' + file)
     }
-    if (report.replayFiles.length > 0) for (const file of report.replayFiles.slice(0, 20)) console.log('  · 重放 ' + file)
+    if (report.replayFiles.length > 0)
+      for (const file of report.replayFiles.slice(0, 20)) console.log('  · 重放 ' + file)
     if (report.dropped > 0) {
       const droppedActionableItems = droppedChanges.filter(item => !item.noise)
       const droppedNoiseItems = droppedChanges.filter(item => item.noise)
       if (droppedActionableItems.length > 0) {
-        console.log('[preflight] ⚠ dropped 面发生变化 ' + droppedActionableItems.length + ' 个（不是「无需动作」：按 drop 理由复核上游是否在有意不镜像的文件里长了功能）：')
+        console.log(
+          '[preflight] ⚠ dropped 面发生变化 ' +
+            droppedActionableItems.length +
+            ' 个（不是「无需动作」：按 drop 理由复核上游是否在有意不镜像的文件里长了功能）：',
+        )
         for (const item of droppedActionableItems.slice(0, 20)) {
-          console.log('  · ' + item.file + ' —— 理由：' + (item.reason ?? '未登记理由（registry classify.droppedNotes 缺该路径）'))
+          console.log(
+            '  · ' +
+              item.file +
+              ' —— 理由：' +
+              (item.reason ?? '未登记理由（registry classify.droppedNotes 缺该路径）'),
+          )
         }
       }
       if (droppedNoiseItems.length > 0) {
-        console.log('[preflight] dropped 噪声面变化 ' + droppedNoiseItems.length + ' 个（测试/打包配置/README/文案数据，只报不计失败）：' + droppedNoiseItems.slice(0, 8).map(item => item.file).join(', '))
+        console.log(
+          '[preflight] dropped 噪声面变化 ' +
+            droppedNoiseItems.length +
+            ' 个（测试/打包配置/README/文案数据，只报不计失败）：' +
+            droppedNoiseItems
+              .slice(0, 8)
+              .map(item => item.file)
+              .join(', '),
+        )
       }
     }
     if (report.nounCandidates.length > 0) {
-      console.log('[preflight] ⚠ 上游在已镜像文件里新增名词、本仓副本没有 ' + report.nounCandidates.length + ' 个（候选漏接入面，逐条复核）：')
-      for (const item of report.nounCandidates.slice(0, 40)) console.log('  · ' + item.kind + ' ' + item.name + '  ← ' + item.file)
+      console.log(
+        '[preflight] ⚠ 上游在已镜像文件里新增名词、本仓副本没有 ' +
+          report.nounCandidates.length +
+          ' 个（候选漏接入面，逐条复核）：',
+      )
+      for (const item of report.nounCandidates.slice(0, 40))
+        console.log('  · ' + item.kind + ' ' + item.name + '  ← ' + item.file)
     }
     if (report.seamFiles.length > 0) {
-      console.log('[preflight] ⚠ chamber 深引的 vendor 文件变化 ' + report.seamFiles.length + ' 个（seam 风险，必须与 fork 一起评审）：')
+      console.log(
+        '[preflight] ⚠ chamber 深引的 vendor 文件变化 ' +
+          report.seamFiles.length +
+          ' 个（seam 风险，必须与 fork 一起评审）：',
+      )
       for (const file of report.seamFiles.slice(0, 20)) console.log('  · seam ' + file)
     }
     if (addedPkgs.length > 0) console.log('[preflight] 新增上游包 ' + addedPkgs.length + '：' + addedPkgs.join(', '))
-    if (removedPkgs.length > 0) console.log('[preflight] ⚠ 移除上游包 ' + removedPkgs.length + '：' + removedPkgs.join(', ') + '（锁文件/链接集合需同步）')
-    if (newRows.length > 0) console.log('[preflight] ⚠ 新增 client 行 ' + newRows.length + '：' + newRows.map(row => row.name + '(' + row.dir + ')').join(', ') + '（roster/covered 需裁决）')
-    console.log('[preflight] 运行时 @deepseek-ai/dsh@' + runtimeVersion + ' 已发布 npm：' + (published === null ? '未检查（--offline）' : String(published)))
+    if (removedPkgs.length > 0)
+      console.log(
+        '[preflight] ⚠ 移除上游包 ' + removedPkgs.length + '：' + removedPkgs.join(', ') + '（锁文件/链接集合需同步）',
+      )
+    if (newRows.length > 0)
+      console.log(
+        '[preflight] ⚠ 新增 client 行 ' +
+          newRows.length +
+          '：' +
+          newRows.map(row => row.name + '(' + row.dir + ')').join(', ') +
+          '（roster/covered 需裁决）',
+      )
+    console.log(
+      '[preflight] 运行时 @deepseek-ai/dsh@' +
+        runtimeVersion +
+        ' 已发布 npm：' +
+        (published === null ? '未检查（--offline）' : String(published)),
+    )
   }
 
-  if (failOnReplay && (report.replay > 0 || report.seam > 0 || report.newClientRows.length > 0 || report.removedPackages.length > 0 || report.droppedActionable > 0 || report.unregistered > 0)) {
+  if (
+    failOnReplay &&
+    (report.replay > 0 ||
+      report.seam > 0 ||
+      report.newClientRows.length > 0 ||
+      report.removedPackages.length > 0 ||
+      report.droppedActionable > 0 ||
+      report.unregistered > 0)
+  ) {
     console.error('[preflight] 存在需人工处理的项（--fail-on-replay）')
     process.exit(1)
   }

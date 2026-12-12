@@ -49,12 +49,13 @@ enum TrustGuard {
     ///   host/port 三元的"同源等价"以无凭据 URL 为前提，POC 从紧拒绝。
     static func isTrustedOrigin(_ urlString: String?, expectedOrigin: String) -> Bool {
         guard let urlString, !urlString.isEmpty,
-              let actual = URLComponents(string: urlString),
-              let expected = URLComponents(string: expectedOrigin),
-              let actualScheme = actual.scheme?.lowercased(),
-              let expectedScheme = expected.scheme?.lowercased(),
-              let actualHost = actual.host?.lowercased(),
-              let expectedHost = expected.host?.lowercased() else {
+            let actual = URLComponents(string: urlString),
+            let expected = URLComponents(string: expectedOrigin),
+            let actualScheme = actual.scheme?.lowercased(),
+            let expectedScheme = expected.scheme?.lowercased(),
+            let actualHost = actual.host?.lowercased(),
+            let expectedHost = expected.host?.lowercased()
+        else {
             return false
         }
         // 两侧都不得带 userinfo：expectedOrigin 若含 userinfo
@@ -88,10 +89,11 @@ enum TrustGuard {
     /// 消息护栏与导航护栏都改用本判定（isTrustedOrigin 保留为 origin 原语）。
     static func isTrustedDocument(_ urlString: String?, expectedOrigin: String) -> Bool {
         guard let urlString, !urlString.isEmpty,
-              let actual = URLComponents(string: urlString),
-              let expected = URLComponents(string: expectedOrigin),
-              let expectedScheme = expected.scheme?.lowercased(),
-              expectedScheme == "http" || expectedScheme == "https" else {
+            let actual = URLComponents(string: urlString),
+            let expected = URLComponents(string: expectedOrigin),
+            let expectedScheme = expected.scheme?.lowercased(),
+            expectedScheme == "http" || expectedScheme == "https"
+        else {
             return false
         }
         guard isTrustedOrigin(urlString, expectedOrigin: expectedOrigin) else { return false }
@@ -107,8 +109,9 @@ enum TrustGuard {
     /// 无 shim 的重复壳）。`mailto:` 无 origin 概念，恒为外链。
     static func isExternalLink(_ urlString: String?, expectedOrigin: String?) -> Bool {
         guard let urlString, !urlString.isEmpty,
-              let actual = URLComponents(string: urlString),
-              let scheme = actual.scheme?.lowercased() else {
+            let actual = URLComponents(string: urlString),
+            let scheme = actual.scheme?.lowercased()
+        else {
             return false
         }
         if scheme == "mailto" {

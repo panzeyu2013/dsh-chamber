@@ -21,7 +21,13 @@ export interface OpenInBridgeSurface {
     platform?: string | null
     openIn?: {
       apps(): Promise<unknown>
-      open(appId: string, instanceId: string, path: string, sourceFingerprint: string, target?: 'file'): Promise<unknown>
+      open(
+        appId: string,
+        instanceId: string,
+        path: string,
+        sourceFingerprint: string,
+        target?: 'file',
+      ): Promise<unknown>
     }
   }
 }

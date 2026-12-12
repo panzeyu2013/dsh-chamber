@@ -21,8 +21,7 @@ export function legacyStaleSessionCandidates(
   const ids = new Set<string>()
   for (const [id, summary] of Object.entries(summaries)) {
     const updatedAt = summary?.updatedAt
-    const recent = typeof updatedAt === 'number' && Number.isFinite(updatedAt)
-      && now - updatedAt < recentGraceMs
+    const recent = typeof updatedAt === 'number' && Number.isFinite(updatedAt) && now - updatedAt < recentGraceMs
     if (id.length > 0 && id.length <= 512 && summary?.running !== true && summary?.blank !== true && !recent) {
       ids.add(id)
     }
@@ -41,8 +40,10 @@ export function legacyStaleSessionProtectedIds(
   for (const id of missingFromAuthority) {
     const summary = summaries[id]
     if (summary === undefined) continue
-    const recent = typeof summary.updatedAt === 'number' && Number.isFinite(summary.updatedAt)
-      && now - summary.updatedAt < recentGraceMs
+    const recent =
+      typeof summary.updatedAt === 'number' &&
+      Number.isFinite(summary.updatedAt) &&
+      now - summary.updatedAt < recentGraceMs
     if (summary.running === true || summary.blank === true || recent) ids.add(id)
   }
   return ids
@@ -60,9 +61,7 @@ export function legacySessionRecheckDelay(
     const summary = summaries[id]
     if (summary === undefined || summary.running === true || summary.blank === true) continue
     const updatedAt = summary.updatedAt
-    const delay = typeof updatedAt === 'number' && Number.isFinite(updatedAt)
-      ? updatedAt + recentGraceMs - now
-      : 0
+    const delay = typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt + recentGraceMs - now : 0
     if (delay <= 0) return 0
     earliestDelay = Math.min(earliestDelay, delay)
   }
@@ -202,7 +201,11 @@ function parseIndex(raw: string | null): PurgedSessionIndex | undefined {
 }
 
 function readIndex(storage: PurgedSessionStorage): PurgedSessionIndex | undefined {
-  try { return parseIndex(storage.getItem(PURGED_SESSION_STATE_INDEX_KEY)) } catch { return undefined }
+  try {
+    return parseIndex(storage.getItem(PURGED_SESSION_STATE_INDEX_KEY))
+  } catch {
+    return undefined
+  }
 }
 
 function writeIndex(storage: PurgedSessionStorage, index: PurgedSessionIndex): void {
@@ -214,18 +217,29 @@ function writeIndex(storage: PurgedSessionStorage, index: PurgedSessionIndex): v
 }
 
 /** Existing data keys, enumerated once to seed the index on first migration. */
-function discoveredDataKeys(storage: PurgedSessionStorage): Array<{ instanceSegment: string; fingerprintSegment: string }> {
+function discoveredDataKeys(
+  storage: PurgedSessionStorage,
+): Array<{ instanceSegment: string; fingerprintSegment: string }> {
   const found: Array<{ instanceSegment: string; fingerprintSegment: string }> = []
   const readKey = storage.key
   const length = storage.length
   if (typeof length !== 'number' || typeof readKey !== 'function') return found
   for (let index = 0; index < length; index += 1) {
     let name: string | null
-    try { name = readKey.call(storage, index) } catch { continue }
+    try {
+      name = readKey.call(storage, index)
+    } catch {
+      continue
+    }
     if (typeof name !== 'string') continue
     const parsed = parseDataKey(name)
     if (parsed === undefined) continue
-    if (!found.some(entry => entry.instanceSegment === parsed.instanceSegment && entry.fingerprintSegment === parsed.fingerprintSegment)) {
+    if (
+      !found.some(
+        entry =>
+          entry.instanceSegment === parsed.instanceSegment && entry.fingerprintSegment === parsed.fingerprintSegment,
+      )
+    ) {
       found.push(parsed)
     }
   }
@@ -233,7 +247,11 @@ function discoveredDataKeys(storage: PurgedSessionStorage): Array<{ instanceSegm
 }
 
 /** Delete one superseded data key; false when removal is unavailable/failed (the entry stays in the index). */
-function removeSupersededDataKey(storage: PurgedSessionStorage, instanceSegment: string, fingerprintSegment: string): boolean {
+function removeSupersededDataKey(
+  storage: PurgedSessionStorage,
+  instanceSegment: string,
+  fingerprintSegment: string,
+): boolean {
   if (typeof storage.removeItem !== 'function') return false
   try {
     storage.removeItem.call(storage, dataKey(instanceSegment, fingerprintSegment))
@@ -327,16 +345,24 @@ export function createPurgedSessionStore(
     load: () => {
       // 首次迁移先建索引再看淘汰；已存在的索引只更新当前指纹的最近使用时间。
       touchIndex()
-      try { return parsePurgedSessionState(storage?.getItem(key) ?? null) } catch { return undefined }
+      try {
+        return parsePurgedSessionState(storage?.getItem(key) ?? null)
+      } catch {
+        return undefined
+      }
     },
-    save: (state) => {
+    save: state => {
       if (storage === undefined) return
       const payload = {
         v: 1,
         purgedIds: cleanIds(state.purgedIds),
         knownSessionIds: cleanIds(state.knownSessionIds),
       }
-      try { storage.setItem(key, JSON.stringify(payload)) } catch { /* quota/private mode: memory still works */ }
+      try {
+        storage.setItem(key, JSON.stringify(payload))
+      } catch {
+        /* quota/private mode: memory still works */
+      }
       // 数据键写盘后淘汰：删除被更新指纹取代的旧键（当前键永不在淘汰集里）。
       touchIndex()
     },

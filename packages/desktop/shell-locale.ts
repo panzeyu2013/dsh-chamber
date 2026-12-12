@@ -55,7 +55,8 @@ const EN: ShellStrings = {
   trayQuit: 'Quit dsh-chamber',
   startupFailedTitle: 'dsh-chamber failed to start',
   rendererCrashedTitle: 'dsh-chamber renderer error',
-  rendererCrashedMessage: 'The renderer process crashed repeatedly, so automatic recovery stopped. Restart the application.',
+  rendererCrashedMessage:
+    'The renderer process crashed repeatedly, so automatic recovery stopped. Restart the application.',
   alreadyRunningTitle: 'dsh-chamber is already running',
   quitConfirmTitle: 'Quit dsh-chamber?',
   quitDetailPrefix: 'Quitting stops ',

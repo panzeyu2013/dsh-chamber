@@ -35,7 +35,9 @@ const RECORD_FILE = 'docs/i18n-record.json'
 const SIDECAR_NAME = 'README.i18n.yaml'
 
 function sha256(relPath) {
-  return createHash('sha256').update(readFileSync(join(ROOT, relPath))).digest('hex')
+  return createHash('sha256')
+    .update(readFileSync(join(ROOT, relPath)))
+    .digest('hex')
 }
 
 /**
@@ -106,7 +108,12 @@ export function discoverSidecars(root = ROOT) {
       // 只能看到平铺记录，那 4 个包会被静默跳过。
       const match = SIDECAR_PAIR_LINE.exec(line)
       if (match === null) continue
-      pairs.push({ lineIndex: index, file: 'packages/' + pkg + '/' + match[1], hash: match[2], algorithm: sidecarHashAlgorithm(match[2]) })
+      pairs.push({
+        lineIndex: index,
+        file: 'packages/' + pkg + '/' + match[1],
+        hash: match[2],
+        algorithm: sidecarHashAlgorithm(match[2]),
+      })
     }
     sidecars.push({ sidecar: rel, lines, pairs })
   }
@@ -132,7 +139,9 @@ const recordPath = join(ROOT, RECORD_FILE)
 let record = { files: {} }
 try {
   record = JSON.parse(readFileSync(recordPath, 'utf8'))
-} catch { /* first run */ }
+} catch {
+  /* first run */
+}
 record.files ??= {}
 
 let drifted = false
@@ -153,9 +162,17 @@ for (const pair of discoverDocPairs()) {
     drifted = true
     continue
   }
-  const structure = compareStructures(readFileSync(join(ROOT, pair.zh), 'utf8'), readFileSync(join(ROOT, pair.en), 'utf8'))
+  const structure = compareStructures(
+    readFileSync(join(ROOT, pair.zh), 'utf8'),
+    readFileSync(join(ROOT, pair.en), 'utf8'),
+  )
   if (!structure.ok) {
-    console.error('DRIFTED      ' + pair.en + ' —— 结构不对等（--write 修不了，必须把缺的那侧补齐）：' + structure.problems.join('；'))
+    console.error(
+      'DRIFTED      ' +
+        pair.en +
+        ' —— 结构不对等（--write 修不了，必须把缺的那侧补齐）：' +
+        structure.problems.join('；'),
+    )
     structuralFailure = true
   }
   const hashes = { en: sha256(pair.en), zh: sha256(pair.zh) }
@@ -174,14 +191,24 @@ for (const en of Object.keys(record.files)) {
 }
 
 for (const en of discoverMissingSidecars()) {
-  console.error('DRIFTED      ' + en + ' —— 双语 README 缺 ' + SIDECAR_NAME + '：记录文件缺席会让整对不受检（补 sidecar 或删掉其中一侧）')
+  console.error(
+    'DRIFTED      ' +
+      en +
+      ' —— 双语 README 缺 ' +
+      SIDECAR_NAME +
+      '：记录文件缺席会让整对不受检（补 sidecar 或删掉其中一侧）',
+  )
   drifted = true
 }
 
 for (const sidecar of discoverSidecars()) {
   if (sidecar.pairs.length === 0) {
-    console.error('DRIFTED      ' + sidecar.sidecar + ' —— 解析不到任何 README 文件/hash 对'
-      + '（已支持：平铺与缩进 en:/zh: 结构；64 位 sha-256 与 40 位 git blob 哈希）——记录格式变了，或文件写坏了')
+    console.error(
+      'DRIFTED      ' +
+        sidecar.sidecar +
+        ' —— 解析不到任何 README 文件/hash 对' +
+        '（已支持：平铺与缩进 en:/zh: 结构；64 位 sha-256 与 40 位 git blob 哈希）——记录格式变了，或文件写坏了',
+    )
     drifted = true
     sidecarUnreadable = true
     continue

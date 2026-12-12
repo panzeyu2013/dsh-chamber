@@ -100,10 +100,14 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
         node: () => ({ file: process.execPath, args: [], env: {} }),
       },
     })
-      .then(() => { clearStorePruneRequest(baseDir) })
+      .then(() => {
+        clearStorePruneRequest(baseDir)
+      })
       .catch((error: unknown) => {
         // Retain the marker: the next safe cleanup/startup retries; prune failure is disk hygiene, not permission to block a verified tree.
-        logger.warn(`gateway runtime store prune failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`)
+        logger.warn(
+          `gateway runtime store prune failed: ${sanitizeRouteError(error instanceof Error ? error.message : String(error))}`,
+        )
       })
       .finally(() => {
         if (storePruneOperation === operation) storePruneOperation = null
@@ -119,8 +123,14 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
    * restart promise has reached trackOperation().
    */
   function scheduleRestartExhaustedRollback(): void {
-    if (writeFence.isDisposed() || platform === 'win32' || envPath !== null || writeFence.isRestartExhaustedRollbackInFlight()
-      || plane.connectionState !== 'restart-exhausted') return
+    if (
+      writeFence.isDisposed() ||
+      platform === 'win32' ||
+      envPath !== null ||
+      writeFence.isRestartExhaustedRollbackInFlight() ||
+      plane.connectionState !== 'restart-exhausted'
+    )
+      return
 
     // Fast path: builtin/env restart exhaustion is a pure host-lifecycle fact with
     // no runtime mutation epoch, so skip the latch and the durable re-read.
@@ -145,8 +155,13 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
       // Authority may have changed while an accepted writer settled. F7 is legal
       // only for the still-active override at an authoritative restart-exhausted
       // terminal state; builtin/env never mutate metadata.
-      if (writeFence.isDisposed() || writeFence.abortSignal.aborted || envPath !== null
-        || plane.connectionState !== 'restart-exhausted') return
+      if (
+        writeFence.isDisposed() ||
+        writeFence.abortSignal.aborted ||
+        envPath !== null ||
+        plane.connectionState !== 'restart-exhausted'
+      )
+        return
       const active = facts.resolveWorkspace()
       if (active.source !== 'override' || active.version === null) return
 
@@ -204,18 +219,22 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
       }
 
       if (result.applyOutcome === null) {
-        setOperationError(sanitizeRouteError(
-          `restart-exhausted rollback did not complete${result.blockedReason === null ? '' : `: ${result.blockedReason}`}`,
-        ))
+        setOperationError(
+          sanitizeRouteError(
+            `restart-exhausted rollback did not complete${result.blockedReason === null ? '' : `: ${result.blockedReason}`}`,
+          ),
+        )
         return
       }
 
-      setOperationError(sanitizeRouteError(
-        result.applyOutcome.error
-          ?? (result.applyOutcome.status === 'rolled-back'
-            ? `dsh v${failedVersion} exhausted managed restarts and was automatically rolled back`
-            : `restart-exhausted rollback ended with ${result.applyOutcome.status}`),
-      ))
+      setOperationError(
+        sanitizeRouteError(
+          result.applyOutcome.error ??
+            (result.applyOutcome.status === 'rolled-back'
+              ? `dsh v${failedVersion} exhausted managed restarts and was automatically rolled back`
+              : `restart-exhausted rollback ended with ${result.applyOutcome.status}`),
+        ),
+      )
 
       // Probes may leave a process alive; re-sync host/exposure only after
       // quarantine closed. A dispose race permanently suppresses this start.
@@ -223,21 +242,23 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
         await plane.startLocal()
         if (!writeFence.isDisposed()) plane.refreshLocalExposure()
       }
-    })().catch(async (error) => {
-      if (!writeFence.isDisposed()) {
-        setOperationError(sanitizeRouteError(error instanceof Error ? error.message : String(error)))
-        logger.error(`gateway runtime restart-exhausted rollback failed: ${sanitizeErrorText(String(error))}`)
-        if (rollbackDurablyLatched) {
-          try {
-            await plane.stopLocal()
-          } catch (stopError) {
-            logger.warn(`gateway runtime restart-exhausted stop failed: ${sanitizeErrorText(String(stopError))}`)
+    })()
+      .catch(async error => {
+        if (!writeFence.isDisposed()) {
+          setOperationError(sanitizeRouteError(error instanceof Error ? error.message : String(error)))
+          logger.error(`gateway runtime restart-exhausted rollback failed: ${sanitizeErrorText(String(error))}`)
+          if (rollbackDurablyLatched) {
+            try {
+              await plane.stopLocal()
+            } catch (stopError) {
+              logger.warn(`gateway runtime restart-exhausted stop failed: ${sanitizeErrorText(String(stopError))}`)
+            }
           }
         }
-      }
-    }).finally(() => {
-      writeFence.setRestartExhaustedRollbackInFlight(false)
-    })
+      })
+      .finally(() => {
+        writeFence.setRestartExhaustedRollbackInFlight(false)
+      })
     writeFence.trackOperation(operation)
   }
 
@@ -269,7 +290,8 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
   }
 
   const runKnownGoodPromotion = () => {
-    if (writeFence.isDisposed() || platform === 'win32' || !writeFence.healthWindowOpen() || !plane.localProcessAlive) return
+    if (writeFence.isDisposed() || platform === 'win32' || !writeFence.healthWindowOpen() || !plane.localProcessAlive)
+      return
     try {
       promoteDueCandidates(baseDir, nowMs())
     } catch (error) {
@@ -280,13 +302,16 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
   let cancelKnownGoodPromotion: () => void = () => {}
   try {
     if (platform !== 'win32') {
-      cancelKnownGoodPromotion = scheduleKnownGoodPromotion !== undefined
-        ? scheduleKnownGoodPromotion(runKnownGoodPromotion)
-        : (() => {
-            const timer = setInterval(runKnownGoodPromotion, 60 * 60 * 1_000)
-            timer.unref()
-            return () => { clearInterval(timer) }
-          })()
+      cancelKnownGoodPromotion =
+        scheduleKnownGoodPromotion !== undefined
+          ? scheduleKnownGoodPromotion(runKnownGoodPromotion)
+          : (() => {
+              const timer = setInterval(runKnownGoodPromotion, 60 * 60 * 1_000)
+              timer.unref()
+              return () => {
+                clearInterval(timer)
+              }
+            })()
     }
   } catch (error) {
     // A scheduler may retain the callback and then throw before returning its
@@ -296,7 +321,10 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
     try {
       releaseSelfLease()
     } catch (releaseError) {
-      throw new AggregateError([error, releaseError], 'gateway runtime construction failed and the state-root lease could not be released')
+      throw new AggregateError(
+        [error, releaseError],
+        'gateway runtime construction failed and the state-root lease could not be released',
+      )
     }
     throw error
   }
@@ -438,7 +466,10 @@ export function createRuntimeLifecycle(deps: RuntimeLifecycleDeps): RuntimeLifec
 
       if (installerError !== null || finalStopError !== null) {
         const reasons = [installerError, finalStopError].filter((error): error is {} => error !== null)
-        throw new AggregateError(reasons, 'gateway runtime writers could not be proven quiescent; state-root lease retained')
+        throw new AggregateError(
+          reasons,
+          'gateway runtime writers could not be proven quiescent; state-root lease retained',
+        )
       }
 
       // Only a directly constructed manager owns a lease; an adopted createGateway

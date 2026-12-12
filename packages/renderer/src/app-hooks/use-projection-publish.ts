@@ -8,7 +8,10 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { deriveServers } from '../host/servers.ts'
 import { usePublishServerProjection, useServerProjectionCaches } from './use-server-projection-publish.ts'
 import { getViewPrefs, subscribeViewPrefs, type ArchivedFilter } from '@dsh-chamber/dsh-chamber-client-core'
-import { getWorkspaceGitFlagsVersion, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
+import {
+  getWorkspaceGitFlagsVersion,
+  subscribeWorkspaceGitFlags,
+} from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 
 type DeriveArgs = Parameters<typeof deriveServers>
 
@@ -39,10 +42,23 @@ export interface ProjectionPublishInputs {
 
 export function useProjectionPublish(inputs: ProjectionPublishInputs) {
   const {
-    health, connections, remoteInstances, remoteStatus, aggregates, hostFacts, runtimeFacts,
-    correctionArms, paintedView, pluginDiagnostics, shellStates, managedRuntime, echoes,
-    openIntents, locale, sessionFacts,
-  } = inputs  // 归档筛选（per-source 视图选项）是**投影输入**：三态决定归档行是否进入导航列表。
+    health,
+    connections,
+    remoteInstances,
+    remoteStatus,
+    aggregates,
+    hostFacts,
+    runtimeFacts,
+    correctionArms,
+    paintedView,
+    pluginDiagnostics,
+    shellStates,
+    managedRuntime,
+    echoes,
+    openIntents,
+    locale,
+    sessionFacts,
+  } = inputs // 归档筛选（per-source 视图选项）是**投影输入**：三态决定归档行是否进入导航列表。
   // 只订阅"筛选映射的签名"——其他 view-prefs 写（折叠/排序活动簿记）不会触发 App 级
   // 重渲染；签名不变时 useSyncExternalStore 直接 bail out。
   const archivedFilterSignature = useSyncExternalStore(
@@ -59,7 +75,9 @@ export function useProjectionPublish(inputs: ProjectionPublishInputs) {
   // checkout 行只由它出现/消失；没有这条订阅，外部创建（forge/agent/seed）要等下一次
   // 无关 poll 才成行。版本进 derive 的 memo 键与发布闸；逐来源布局在 deriveServers 读 store。
   const gitFlagsVersion = useSyncExternalStore(
-    subscribeWorkspaceGitFlags, getWorkspaceGitFlagsVersion, getWorkspaceGitFlagsVersion,
+    subscribeWorkspaceGitFlags,
+    getWorkspaceGitFlagsVersion,
+    getWorkspaceGitFlagsVersion,
   )
 
   // chamberBridge 投影：health/remoteStatus/aggregates 任一变化后派生并发布；首帧（health 未就绪）即发布 connected=false 的分组。
@@ -67,8 +85,53 @@ export function useProjectionPublish(inputs: ProjectionPublishInputs) {
   const projectionCaches = useServerProjectionCaches()
   const servers = useMemo(
     // 正式 current 跟随屏上来源。点击后的临时选中由可见侧栏的行直接订阅。
-    () => deriveServers(health, connections, remoteInstances, remoteStatus, aggregates, hostFacts, runtimeFacts, correctionArms, paintedView, pluginDiagnostics, shellStates, managedRuntime, echoes.workspace, echoes.session, echoes.archive, openIntents, locale, sessionFacts, projectionCaches.servers, echoes.placement, archivedFilters, echoes.removal, gitFlagsVersion),
-    [health, connections, remoteInstances, remoteStatus, aggregates, hostFacts, runtimeFacts, correctionArms, paintedView, pluginDiagnostics, shellStates, managedRuntime, echoes, openIntents, locale, sessionFacts, projectionCaches, archivedFilters, gitFlagsVersion],
+    () =>
+      deriveServers(
+        health,
+        connections,
+        remoteInstances,
+        remoteStatus,
+        aggregates,
+        hostFacts,
+        runtimeFacts,
+        correctionArms,
+        paintedView,
+        pluginDiagnostics,
+        shellStates,
+        managedRuntime,
+        echoes.workspace,
+        echoes.session,
+        echoes.archive,
+        openIntents,
+        locale,
+        sessionFacts,
+        projectionCaches.servers,
+        echoes.placement,
+        archivedFilters,
+        echoes.removal,
+        gitFlagsVersion,
+      ),
+    [
+      health,
+      connections,
+      remoteInstances,
+      remoteStatus,
+      aggregates,
+      hostFacts,
+      runtimeFacts,
+      correctionArms,
+      paintedView,
+      pluginDiagnostics,
+      shellStates,
+      managedRuntime,
+      echoes,
+      openIntents,
+      locale,
+      sessionFacts,
+      projectionCaches,
+      archivedFilters,
+      gitFlagsVersion,
+    ],
   )
   // chamberBridge publish 签名闸（等值不发布；签名与缓存见 app-hooks/use-server-projection-publish.ts）。
   // 闸里同时含 git 布局版本：布局推进时即使内容签名巧合未变，也必须走一次发布流程

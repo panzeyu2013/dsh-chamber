@@ -418,9 +418,9 @@ test('main.ts keeps restart-dsh on its own gate, outside the unsupported-platfor
   const handleStart = desktopMain.indexOf('.handle(IPC_CHANNELS.RUNTIME_RESTART')
   assert.notEqual(handleStart, -1, 'the RUNTIME_RESTART handler is gone from the main-side files (main.ts + shell-core.ts)')
   const handler = balancedBlock(desktopMain, desktopMain.indexOf('{', handleStart))
-  assert.match(handler, /const busyPhase = state\.phase === 'checking'/,
+  assert.match(handler, /const busyPhase =\s*state\.phase === 'checking'/,
     'the restart gate must keep refusing the busy phases')
-  assert.match(handler, /runtimeWriterFence\.busy \|\| busyPhase/,
+  assert.match(handler, /runtimeWriterFence\.busy \|\|\s*busyPhase/,
     'the restart gate must keep refusing a held writer fence')
   assert.equal(handler.includes("managementSupported === false && action !== 'retry-restore'"), false,
     'restart-dsh must not ride the unsupported-platform guard (it is a platform-independent process action)')

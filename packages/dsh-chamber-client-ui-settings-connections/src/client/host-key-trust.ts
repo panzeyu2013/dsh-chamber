@@ -41,23 +41,20 @@ export function hostKeyTrustView(status: SshStatusProjection | undefined): HostK
 /** The two bridge calls the trust flow needs (structural subset of DesktopSshSurface). */
 export interface HostKeyTrustBridge {
   host_key_probe(id: string): Promise<{ ok: true; hostKey: SshHostKeyProbe } | { ok: false; error: string }>
-  host_key_trust(id: string, type: string, blob: string): Promise<
-    { ok: true; replaced: boolean } | { ok: false; error: string }
-  >
+  host_key_trust(
+    id: string,
+    type: string,
+    blob: string,
+  ): Promise<{ ok: true; replaced: boolean } | { ok: false; error: string }>
 }
 
-export type ProbeAndTrustResult =
-  | { ok: true; replaced: boolean; fingerprints: string[] }
-  | { ok: false; error: string }
+export type ProbeAndTrustResult = { ok: true; replaced: boolean; fingerprints: string[] } | { ok: false; error: string }
 
 /**
  * One user click: probe (fresh server-side record, inside the TTL) then trust that exact key.
  * Never trusts anything the probe did not just observe; a probe that saw no key refuses loudly.
  */
-export async function probeAndTrustHostKey(
-  bridge: HostKeyTrustBridge,
-  id: string,
-): Promise<ProbeAndTrustResult> {
+export async function probeAndTrustHostKey(bridge: HostKeyTrustBridge, id: string): Promise<ProbeAndTrustResult> {
   const probed = await bridge.host_key_probe(id)
   if (!probed.ok) return { ok: false, error: probed.error }
   const key = probed.hostKey

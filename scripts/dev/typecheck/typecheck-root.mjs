@@ -25,9 +25,12 @@
 import { join } from 'node:path'
 import { ROOT, runTypecheckProgram } from './typecheck-sdk-copy.mjs'
 
-if (!runTypecheckProgram({
-  config: join(ROOT, 'tsconfig.json'),
-  ownedRoot: join(ROOT, 'packages'),
-  label: 'typecheck',
-  showFiltered: true,
-})) process.exit(1)
+if (
+  !runTypecheckProgram({
+    config: join(ROOT, 'tsconfig.json'),
+    ownedRoot: join(ROOT, 'packages'),
+    label: 'typecheck',
+    showFiltered: true,
+  })
+)
+  process.exit(1)

@@ -192,7 +192,15 @@ export type RuntimeAction =
  * controller capability bits.
  */
 const BASE_ACTIONS: Record<RuntimePhase, readonly RuntimeAction[]> = {
-  idle: ['check', 'restore-pre-rollback', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh'],
+  idle: [
+    'check',
+    'restore-pre-rollback',
+    'select-version',
+    'install',
+    'cleanup-version',
+    'reset-builtin',
+    'restart-dsh',
+  ],
   checking: [],
   available: ['check', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh'],
   downloading: [],
@@ -200,9 +208,25 @@ const BASE_ACTIONS: Record<RuntimePhase, readonly RuntimeAction[]> = {
   pending: ['apply-now', 'reset-builtin'],
   applying: ['reset-builtin'],
   applied: ['check', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh'],
-  rollback: ['check', 'restore-pre-rollback', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh'],
+  rollback: [
+    'check',
+    'restore-pre-rollback',
+    'select-version',
+    'install',
+    'cleanup-version',
+    'reset-builtin',
+    'restart-dsh',
+  ],
   'snapshot-failed': ['reset-builtin'],
-  failed: ['check', 'restore-pre-rollback', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh'],
+  failed: [
+    'check',
+    'restore-pre-rollback',
+    'select-version',
+    'install',
+    'cleanup-version',
+    'reset-builtin',
+    'restart-dsh',
+  ],
   error: ['check', 'select-version', 'install', 'cleanup-version', 'reset-builtin', 'restart-dsh'],
 }
 
@@ -216,8 +240,7 @@ export function runtimeRestartAllowed(state: RuntimeState | null): boolean {
 
 export function runtimeAllowedActions(state: RuntimeState | null): readonly RuntimeAction[] {
   if (state === null) return []
-  const canRetryRestore = state.canRetryRestore === true
-    && (state.phase === 'rollback' || state.phase === 'failed')
+  const canRetryRestore = state.canRetryRestore === true && (state.phase === 'rollback' || state.phase === 'failed')
   // Unsupported platforms may still need to finish a crash-interrupted data
   // restore: that recovery action stays the sole escape hatch (「重启 dsh」是来源/
   // 平台无关的进程动作，只读投影下仍可用), excluded only by runtimeBlocked and busy.
@@ -225,8 +248,7 @@ export function runtimeAllowedActions(state: RuntimeState | null): readonly Runt
     const actions: RuntimeAction[] = canRetryRestore ? ['retry-restore'] : []
     // This branch runs BEFORE the runtimeBlocked early return, so the blocked state
     // must be checked here explicitly: blocked recovery phases never offer restart.
-    if (state.runtimeBlocked !== true
-      && (BASE_ACTIONS[state.phase] ?? []).includes('restart-dsh')) {
+    if (state.runtimeBlocked !== true && (BASE_ACTIONS[state.phase] ?? []).includes('restart-dsh')) {
       actions.push('restart-dsh')
     }
     return actions
@@ -238,16 +260,15 @@ export function runtimeAllowedActions(state: RuntimeState | null): readonly Runt
     // escape).
     const permanentIncomplete = state.restoreOutcome === 'incomplete'
     if (canRetryRestore && !permanentIncomplete) return ['retry-restore']
-    const metadataRecoveryEligible = state.canRecoverMetadata === true
-      && (state.metadataHealth === 'selection-corrupt'
-        || state.metadataHealth === 'recovery-in-progress'
-        || state.metadataHealth === 'recovery-marker-corrupt')
-      && (state.phase === 'idle' || state.phase === 'failed')
-      && state.source !== 'env'
+    const metadataRecoveryEligible =
+      state.canRecoverMetadata === true &&
+      (state.metadataHealth === 'selection-corrupt' ||
+        state.metadataHealth === 'recovery-in-progress' ||
+        state.metadataHealth === 'recovery-marker-corrupt') &&
+      (state.phase === 'idle' || state.phase === 'failed') &&
+      state.source !== 'env'
     if (metadataRecoveryEligible) {
-      return permanentIncomplete && canRetryRestore
-        ? ['retry-restore', 'recover-metadata']
-        : ['recover-metadata']
+      return permanentIncomplete && canRetryRestore ? ['retry-restore', 'recover-metadata'] : ['recover-metadata']
     }
     if (canRetryRestore) return ['retry-restore']
     const actions: RuntimeAction[] = []
@@ -280,9 +301,13 @@ export function runtimeAllowedActions(state: RuntimeState | null): readonly Runt
   // !== true); explicit hasOverride:false must hide it in every phase, or the UI
   // would show a button main no-ops. apply-now is the same shape: hide it on
   // hasOverride:false / missing durable pending (UI⊄main symmetry).
-  if (state.hasOverride === false
-    || (state.phase !== 'pending' && state.phase !== 'applying' && state.phase !== 'snapshot-failed'
-      && !(state.hasOverride ?? state.source === 'user'))) {
+  if (
+    state.hasOverride === false ||
+    (state.phase !== 'pending' &&
+      state.phase !== 'applying' &&
+      state.phase !== 'snapshot-failed' &&
+      !(state.hasOverride ?? state.source === 'user'))
+  ) {
     const resetIndex = actions.indexOf('reset-builtin')
     if (resetIndex >= 0) actions.splice(resetIndex, 1)
     // apply-now only appears in the pending phase; the filter is a no-op elsewhere.
@@ -299,9 +324,11 @@ export function runtimeAllowedActions(state: RuntimeState | null): readonly Runt
   // connectionState outside ready/degraded, so a stopped/crashed local dsh would
   // make main no-op while the durable pending remains. Only apply-now is gated —
   // reset-builtin stays visible regardless; absence never gates.
-  if (state.connectionState !== undefined
-    && state.connectionState !== 'ready'
-    && state.connectionState !== 'degraded') {
+  if (
+    state.connectionState !== undefined &&
+    state.connectionState !== 'ready' &&
+    state.connectionState !== 'degraded'
+  ) {
     const applyNowIndex = actions.indexOf('apply-now')
     if (applyNowIndex >= 0) actions.splice(applyNowIndex, 1)
   }
@@ -405,13 +432,28 @@ export interface RuntimeSnapshotProjection {
 export function projectRuntimeSnapshot(state: RuntimeState | null): RuntimeSnapshotProjection {
   if (state === null) return { kind: 'unknown', count: null, latestAt: null, detail: null }
   if (state.phase === 'snapshot-failed' || state.snapshotError != null) {
-    return { kind: 'failed', count: state.snapshotCount ?? null, latestAt: state.latestSnapshotAt ?? null, detail: state.snapshotError ?? state.error }
+    return {
+      kind: 'failed',
+      count: state.snapshotCount ?? null,
+      latestAt: state.latestSnapshotAt ?? null,
+      detail: state.snapshotError ?? state.error,
+    }
   }
   if (state.restoreOutcome === 'half') {
-    return { kind: 'restore-half', count: state.snapshotCount ?? null, latestAt: state.latestSnapshotAt ?? null, detail: state.error }
+    return {
+      kind: 'restore-half',
+      count: state.snapshotCount ?? null,
+      latestAt: state.latestSnapshotAt ?? null,
+      detail: state.error,
+    }
   }
   if (state.restoreOutcome === 'incomplete') {
-    return { kind: 'restore-incomplete', count: state.snapshotCount ?? null, latestAt: state.latestSnapshotAt ?? null, detail: state.error }
+    return {
+      kind: 'restore-incomplete',
+      count: state.snapshotCount ?? null,
+      latestAt: state.latestSnapshotAt ?? null,
+      detail: state.error,
+    }
   }
   if (state.snapshotCount !== undefined) {
     return { kind: 'ready', count: state.snapshotCount, latestAt: state.latestSnapshotAt ?? null, detail: null }
@@ -468,8 +510,12 @@ export function projectRuntimeBadge(state: RuntimeState | null): RuntimeBadgeVie
   }
   if (state.runtimeBlocked === true) {
     const health = state.metadataHealth
-    if (health === 'selection-corrupt' || health === 'recovery-in-progress'
-      || health === 'recovery-marker-corrupt' || health === 'recovery-finalized') {
+    if (
+      health === 'selection-corrupt' ||
+      health === 'recovery-in-progress' ||
+      health === 'recovery-marker-corrupt' ||
+      health === 'recovery-finalized'
+    ) {
       return badgeDanger('metadata')
     }
     if (state.canRetryRestore === true) {
@@ -479,13 +525,20 @@ export function projectRuntimeBadge(state: RuntimeState | null): RuntimeBadgeVie
   }
   const view = (() => {
     switch (state.phase) {
-      case 'checking': return badgeBusy('checking')
-      case 'downloading': return badgeBusy('downloading')
-      case 'installing': return badgeBusy('installing')
-      case 'pending': return badgeWarn('pending')
-      case 'applying': return badgeBusy('applying')
-      case 'applied': return badgeOk
-      case 'snapshot-failed': return badgeDanger('snapshot-failed')
+      case 'checking':
+        return badgeBusy('checking')
+      case 'downloading':
+        return badgeBusy('downloading')
+      case 'installing':
+        return badgeBusy('installing')
+      case 'pending':
+        return badgeWarn('pending')
+      case 'applying':
+        return badgeBusy('applying')
+      case 'applied':
+        return badgeOk
+      case 'snapshot-failed':
+        return badgeDanger('snapshot-failed')
       case 'rollback':
       case 'failed': {
         const restore = badgeRestoreState(state)
@@ -494,7 +547,8 @@ export function projectRuntimeBadge(state: RuntimeState | null): RuntimeBadgeVie
         if (state.phase === 'rollback' && state.restoreOutcome === 'complete') return badgeOk
         return state.phase === 'rollback' ? badgeWarn('rolling-back') : badgeDanger('failed')
       }
-      case 'error': return badgeDanger('error')
+      case 'error':
+        return badgeDanger('error')
       case 'idle':
       case 'available':
         return badgeOk
@@ -537,7 +591,7 @@ export function preferredRuntimeVersion(
   active: string | null,
   bundled: string | null = null,
 ): string | null {
-  const available = new Set(versions.map((entry) => entry.version))
+  const available = new Set(versions.map(entry => entry.version))
   if (current !== null && available.has(current)) return current
   if (active !== null && available.has(active)) return active
   if (bundled !== null && available.has(bundled)) return bundled
@@ -556,17 +610,14 @@ export function selectedBelowBaselineVersion(
   selected: string | null,
 ): string | null {
   if (selected === null) return null
-  const entry = versions.find((candidate) => candidate.version === selected)
+  const entry = versions.find(candidate => candidate.version === selected)
   return entry !== undefined && entry.belowBaseline ? entry.version : null
 }
 
 export type RuntimeSelectionDirection = 'none' | 'current' | 'upgrade' | 'rollback'
 
 /** UI label direction; no active version is an install/forward action, never a rollback. */
-export function runtimeSelectionDirection(
-  selected: string | null,
-  active: string | null,
-): RuntimeSelectionDirection {
+export function runtimeSelectionDirection(selected: string | null, active: string | null): RuntimeSelectionDirection {
   if (selected === null) return 'none'
   if (selected === active) return 'current'
   if (active === null) return 'upgrade'
@@ -605,7 +656,7 @@ export class RuntimeStateStore {
   constructor(options: RuntimeStoreOptions) {
     this.options = options
     this.schedule = options.schedule ?? ((callback, delayMs) => setTimeout(callback, delayMs))
-    this.cancel = options.cancel ?? ((timer) => clearTimeout(timer))
+    this.cancel = options.cancel ?? (timer => clearTimeout(timer))
     this.retryDelayMs = options.retryDelayMs ?? 100
     this.retryAttempts = options.retryAttempts ?? 20
   }
@@ -649,7 +700,7 @@ export class RuntimeStateStore {
     const hydrationRevision = this.revision
     let initialState: Promise<RuntimeState>
     try {
-      this.unsubscribeBridge ??= surface.onChanged((state) => {
+      this.unsubscribeBridge ??= surface.onChanged(state => {
         if (epoch !== this.epoch || this.listeners.size === 0) return
         this.revision += 1
         this.publish(state)
@@ -659,17 +710,19 @@ export class RuntimeStateStore {
       if (this.revision === hydrationRevision) this.retryFailedAttachment(epoch, attempt)
       return
     }
-    void initialState.then((state) => {
-      if (epoch !== this.epoch || this.listeners.size === 0 || this.revision !== hydrationRevision) return
-      this.revision += 1
-      this.publish(state)
-    }).catch(() => {
-      // A transient invoke failure must not leave a permanently blank store; if a
-      // push already landed it is authoritative.
-      if (epoch === this.epoch && this.listeners.size > 0 && this.revision === hydrationRevision) {
-        this.retryFailedAttachment(epoch, attempt)
-      }
-    })
+    void initialState
+      .then(state => {
+        if (epoch !== this.epoch || this.listeners.size === 0 || this.revision !== hydrationRevision) return
+        this.revision += 1
+        this.publish(state)
+      })
+      .catch(() => {
+        // A transient invoke failure must not leave a permanently blank store; if a
+        // push already landed it is authoritative.
+        if (epoch === this.epoch && this.listeners.size > 0 && this.revision === hydrationRevision) {
+          this.retryFailedAttachment(epoch, attempt)
+        }
+      })
   }
 
   private retryFailedAttachment(epoch: number, attempt: number): void {
@@ -735,12 +788,13 @@ export const subscribeRuntimeState = pageRuntimeStore.subscribe
 
 /** Fail closed during bridge hydration and every phase with unsafe DSH_HOME. */
 export function runtimeBlocksLocalStart(state: RuntimeState | null, surfacePresent: boolean): boolean {
-  return surfacePresent && (
-    state === null
-    || state.runtimeBlocked === true
-    || state.phase === 'applying'
-    || state.canRetryRestore === true
-    || state.restoreOutcome === 'half'
-    || state.restoreOutcome === 'incomplete'
+  return (
+    surfacePresent &&
+    (state === null ||
+      state.runtimeBlocked === true ||
+      state.phase === 'applying' ||
+      state.canRetryRestore === true ||
+      state.restoreOutcome === 'half' ||
+      state.restoreOutcome === 'incomplete')
   )
 }

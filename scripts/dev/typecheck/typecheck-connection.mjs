@@ -8,8 +8,11 @@
  */
 import { runTypecheckCopy } from './typecheck-sdk-copy.mjs'
 
-if (!runTypecheckCopy({
-  packageDir: 'dsh-client-connection',
-  label: 'typecheck:connection',
-  projects: ['client', 'host'],
-})) process.exit(1)
+if (
+  !runTypecheckCopy({
+    packageDir: 'dsh-client-connection',
+    label: 'typecheck:connection',
+    projects: ['client', 'host'],
+  })
+)
+  process.exit(1)

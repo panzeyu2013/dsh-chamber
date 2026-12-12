@@ -83,7 +83,7 @@ test('the App and the notifications hook keep ONE completed store, and it has no
   const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   const app = read('../../src/App.tsx')
   assert.ok(app.includes('createCompletedStore'), 'the App owns the one store instance')
-  assert.ok(app.includes('useSyncExternalStore(completedStore.subscribe, completedStore.getSnapshot'),
+  assert.ok(/useSyncExternalStore\(\s*completedStore\.subscribe,\s+completedStore\.getSnapshot/u.test(app),
     'render and event callbacks read the same store snapshot')
   const store = read('../../src/host/completed-store.ts')
   assert.ok(!store.includes('seed('),

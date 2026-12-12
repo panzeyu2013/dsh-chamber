@@ -49,8 +49,9 @@ struct BrowserGuestViewState: Equatable {
     var pageZoom: CGFloat
     var visible: Bool
     var occluded: Bool
-    static let defaultValue = BrowserGuestViewState(frame: BrowserGuestFrame(), pageZoom: 1,
-                                                    visible: true, occluded: false)
+    static let defaultValue = BrowserGuestViewState(
+        frame: BrowserGuestFrame(), pageZoom: 1,
+        visible: true, occluded: false)
 }
 
 /// 状态推送载荷（browser-state）。
@@ -80,7 +81,8 @@ final class BrowserGuestRegistry {
     typealias VerifySource = (_ sourceId: String, _ fingerprint: String) async -> BrowserGuestSourceFacts?
     /// forward record 解析 seam（controller 注入：sidecar forward-list → 按 recordId 找记录）。
     /// 实现方负责「record 属于该 sourceId/fingerprint」的证明；registry 再做一次归属比对。
-    typealias ResolveForwardRecord = (_ recordId: String, _ lease: BrowserGuestLease) async -> BrowserGuestForwardRecord?
+    typealias ResolveForwardRecord = (_ recordId: String, _ lease: BrowserGuestLease) async ->
+        BrowserGuestForwardRecord?
     /// 壳文档 generation 存活性（acquire await 后复验；防旧 document 的迟到请求建 guest）。
     typealias DocumentAlive = (_ documentId: String) -> Bool
 
@@ -125,15 +127,17 @@ final class BrowserGuestRegistry {
     /// 活动 guest 变化（KeyboardBridge 用）。
     var onActiveGuestChanged: ((_ tabId: String?) -> Void)?
 
-    init(layer: BrowserGuestLayerView,
-         controlPlaneOrigin: String,
-         isPackaged: Bool,
-         verifySource: @escaping VerifySource,
-         resolveForwardRecord: @escaping ResolveForwardRecord,
-         documentAlive: @escaping DocumentAlive,
-         pageZoom: @escaping () -> CGFloat,
-         keymapInvalidated: @escaping (_ tabId: String) -> Void,
-         allowsInspection: @escaping () -> Bool) {
+    init(
+        layer: BrowserGuestLayerView,
+        controlPlaneOrigin: String,
+        isPackaged: Bool,
+        verifySource: @escaping VerifySource,
+        resolveForwardRecord: @escaping ResolveForwardRecord,
+        documentAlive: @escaping DocumentAlive,
+        pageZoom: @escaping () -> CGFloat,
+        keymapInvalidated: @escaping (_ tabId: String) -> Void,
+        allowsInspection: @escaping () -> Bool
+    ) {
         self.layer = layer
         self.controlPlaneOrigin = controlPlaneOrigin
         self.controlPlanePort = URLComponents(string: controlPlaneOrigin)?.port ?? 0
@@ -163,15 +167,19 @@ final class BrowserGuestRegistry {
         let identifier = BrowserGuestContentRules.identifier(
             controlPlanePort: controlPlanePort,
             blocksDirectLoopback: variant.blocksDirectLoopback)
-        let json = BrowserGuestContentRules.json(controlPlanePort: controlPlanePort,
-                                                 blocksDirectLoopback: variant.blocksDirectLoopback)
+        let json = BrowserGuestContentRules.json(
+            controlPlanePort: controlPlanePort,
+            blocksDirectLoopback: variant.blocksDirectLoopback)
         scheduleRuleTimeout(variant: variant, token: token)
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier,
-                                                               encodedContentRuleList: json) { [weak self] list, error in
+        WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: identifier,
+            encodedContentRuleList: json
+        ) { [weak self] list, error in
             Task { @MainActor in
                 guard let self else { return }
-                self.finishRuleCompile(variant: variant, token: token, list: list,
-                                       failure: error?.localizedDescription)
+                self.finishRuleCompile(
+                    variant: variant, token: token, list: list,
+                    failure: error?.localizedDescription)
             }
         }
     }
@@ -181,20 +189,24 @@ final class BrowserGuestRegistry {
         ruleTimeouts[variant]?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.ruleActiveTokens[variant] == token,
-                  self.ruleGate.phase(variant) == .compiling else { return }
+                self.ruleGate.phase(variant) == .compiling
+            else { return }
             self.ruleTimeouts[variant] = nil
             self.ruleActiveTokens[variant] = nil
             shellLog("[shell] guest app-host content rule 编译超时（\(variant.rawValue)）")
-            self.applyRuleCompletion(variant: variant, token: token, list: nil,
-                                     failure: "timeout after 3s")
+            self.applyRuleCompletion(
+                variant: variant, token: token, list: nil,
+                failure: "timeout after 3s")
         }
         ruleTimeouts[variant] = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: item)
     }
 
     /// 编译回调入口：先按 token 取消**本次**超时（迟到的旧回调不得取消新一次的超时）。
-    private func finishRuleCompile(variant: BrowserGuestContentRuleVariant, token: Int,
-                                   list: WKContentRuleList?, failure: String?) {
+    private func finishRuleCompile(
+        variant: BrowserGuestContentRuleVariant, token: Int,
+        list: WKContentRuleList?, failure: String?
+    ) {
         if ruleActiveTokens[variant] == token {
             ruleTimeouts[variant]?.cancel()
             ruleTimeouts[variant] = nil
@@ -206,8 +218,10 @@ final class BrowserGuestRegistry {
     /// 状态机动作：ready → 存表 + 只安装到匹配变体的 controller + 唤醒该变体
     /// 等待者；base ready 后启动 ssh。retry → 立刻重编一次；failed → fail-closed
     /// 并唤醒全部相关等待者（绝不无条件唤醒另一变体的等待者）。
-    private func applyRuleCompletion(variant: BrowserGuestContentRuleVariant, token: Int,
-                                     list: WKContentRuleList?, failure: String?) {
+    private func applyRuleCompletion(
+        variant: BrowserGuestContentRuleVariant, token: Int,
+        list: WKContentRuleList?, failure: String?
+    ) {
         switch ruleGate.finish(variant, token: token, success: list != nil) {
         case .stale:
             return
@@ -218,12 +232,14 @@ final class BrowserGuestRegistry {
             if variant == .base { startRuleCompile(.ssh) }
             resumeRuleWaiters(for: variant)
         case .retry:
-            shellLog("[shell] guest app-host content rule 编译失败（\(variant.rawValue)），重试一次："
-                     + (failure ?? "unknown"))
+            shellLog(
+                "[shell] guest app-host content rule 编译失败（\(variant.rawValue)），重试一次："
+                    + (failure ?? "unknown"))
             startRuleCompile(variant)
         case .failed:
-            shellLog("[shell] guest app-host content rule \(variant.rawValue) 不可用（fail-closed）："
-                     + (failure ?? "unknown"))
+            shellLog(
+                "[shell] guest app-host content rule \(variant.rawValue) 不可用（fail-closed）："
+                    + (failure ?? "unknown"))
             if variant == .base { ruleGate.failDependents() }
             resumeRuleWaiters(for: variant)
             if variant == .base { resumeRuleWaiters(for: .ssh) }
@@ -256,7 +272,8 @@ final class BrowserGuestRegistry {
     // MARK: - 租约
 
     /// 取得租约并创建 guest（失败 fail-closed，不建视图）。
-    func acquire(_ request: BrowserGuestAcquireRequest, documentId: String) async -> Result<String, BrowserGuestFailure> {
+    func acquire(_ request: BrowserGuestAcquireRequest, documentId: String) async -> Result<String, BrowserGuestFailure>
+    {
         guard let facts = await verifySource(request.sourceId, request.sourceFingerprint) else {
             return .failure(.sourceUnverified)
         }
@@ -273,18 +290,21 @@ final class BrowserGuestRegistry {
         // 绝不回退到另一变体（静默降级会让 ssh 来源失去直接-loopback 阻断）。
         let ruleVariant = BrowserGuestContentRuleVariant.selected(mayForward: facts.mayForward)
         guard ruleGate.phase(ruleVariant) == .ready,
-              let sourceRuleList = ruleLists[ruleVariant] else {
+            let sourceRuleList = ruleLists[ruleVariant]
+        else {
             return .failure(.contentRulesUnavailable)
         }
         guard !request.tabId.isEmpty, !request.sessionId.isEmpty, !request.workspaceKey.isEmpty,
-              request.workspaceKey.count <= 4096 else { return .failure(.invalidPayload) }
+            request.workspaceKey.count <= 4096
+        else { return .failure(.invalidPayload) }
         let partitionKey = "\(facts.fingerprint)|\(request.workspaceKey)"
         let lease = UUID().uuidString
         // R-06：先 mint 再建分区 store（mint 失败不留孤儿 store）。
-        let minted = book.mint(lease: lease, tabId: request.tabId, sessionId: request.sessionId,
-                               sourceId: request.sourceId, sourceFingerprint: facts.fingerprint,
-                               partitionKey: partitionKey, documentId: documentId,
-                               mayForward: facts.mayForward)
+        let minted = book.mint(
+            lease: lease, tabId: request.tabId, sessionId: request.sessionId,
+            sourceId: request.sourceId, sourceFingerprint: facts.fingerprint,
+            partitionKey: partitionKey, documentId: documentId,
+            mayForward: facts.mayForward)
         switch minted {
         case .failure(let failure):
             return .failure(failure)
@@ -300,26 +320,28 @@ final class BrowserGuestRegistry {
                 store = created
             }
             partitionSources[partitionKey] = (request.sourceId, facts.fingerprint)
-            let controller = BrowserGuestController(entry: entry,
-                                                    dataStore: store,
-                                                    controlPlaneOrigin: controlPlaneOrigin,
-                                                    ruleList: sourceRuleList,
-                                                    isPackaged: isPackaged,
-                                                    allowsInspection: allowsInspection,
-                                                    onState: { [weak self] payload in self?.publish(payload) },
-                                                    onOpenRequested: { [weak self] tabId, url in
-                                                        guard let self else { return }
-                                                        self.onOpenRequested?(tabId, url)
-                                                    },
-                                                    onForwardNeeded: { [weak self] tabId, lease, url in
-                                                        guard let self else { return }
-                                                        self.onForwardNeeded?(tabId, lease, url)
-                                                    },
-                                                    onTerminated: { [weak self] in self?.guestTerminated(lease: lease) })
+            let controller = BrowserGuestController(
+                entry: entry,
+                dataStore: store,
+                controlPlaneOrigin: controlPlaneOrigin,
+                ruleList: sourceRuleList,
+                isPackaged: isPackaged,
+                allowsInspection: allowsInspection,
+                onState: { [weak self] payload in self?.publish(payload) },
+                onOpenRequested: { [weak self] tabId, url in
+                    guard let self else { return }
+                    self.onOpenRequested?(tabId, url)
+                },
+                onForwardNeeded: { [weak self] tabId, lease, url in
+                    guard let self else { return }
+                    self.onForwardNeeded?(tabId, lease, url)
+                },
+                onTerminated: { [weak self] in self?.guestTerminated(lease: lease) })
             controllers[lease] = controller
             // R-05：pageZoom 用壳当前值（router 注入），不写死 1。
-            viewStates[lease] = BrowserGuestViewState(frame: request.frame, pageZoom: pageZoomSource(),
-                                                      visible: request.visible, occluded: request.occluded)
+            viewStates[lease] = BrowserGuestViewState(
+                frame: request.frame, pageZoom: pageZoomSource(),
+                visible: request.visible, occluded: request.occluded)
             controller.onWebViewReplaced = { [weak self, weak layer] replacement in
                 guard let self, let layer else { return }
                 self.reattach(lease: lease, guest: replacement, layer: layer)
@@ -349,8 +371,10 @@ final class BrowserGuestRegistry {
 
     /// 导航：direct 复核后加载；forward 校验 alias 段后加载（design 28:69/§2.10）。
     /// 导航（FW1 P0：forward 目标 = recordId + path，URL 由 main 合成）。
-    func navigate(tabId: String, lease: String, documentId: String,
-                  target: BrowserGuestTarget) async -> Result<Void, BrowserGuestFailure> {
+    func navigate(
+        tabId: String, lease: String, documentId: String,
+        target: BrowserGuestTarget
+    ) async -> Result<Void, BrowserGuestFailure> {
         let entry: BrowserGuestLease
         switch book.authorized(lease: lease, tabId: tabId, documentId: documentId) {
         case .failure(let failure): return .failure(failure)
@@ -364,7 +388,8 @@ final class BrowserGuestRegistry {
             // cancel（app-host/凭据/非法 scheme）同样 fail-closed。
             switch BrowserGuestPolicy.navigationOutcome(
                 url: url, isMainFrame: true, shouldPerformDownload: false,
-                controlPlaneOrigin: controlPlaneOrigin, mayForward: entry.mayForward) {
+                controlPlaneOrigin: controlPlaneOrigin, mayForward: entry.mayForward)
+            {
             case .allow: break
             case .forwardNeeded, .cancel: return .failure(.invalidPayload)
             }
@@ -380,16 +405,18 @@ final class BrowserGuestRegistry {
             }
             // R-01：await 后三重复验——document generation、lease 归属、controller 存活。
             guard documentAlive(documentId),
-                  (try? book.authorized(lease: lease, tabId: tabId, documentId: documentId).get()) != nil,
-                  !controller.isDisposed else {
+                (try? book.authorized(lease: lease, tabId: tabId, documentId: documentId).get()) != nil,
+                !controller.isDisposed
+            else {
                 return .failure(.ownerMismatch)
             }
             // 归属复核：record 必须属于同一来源（sidecar 已证明；这里防跨租约借用）。
             guard BrowserGuestPolicy.isForwardAliasHost(record.aliasHost),
-                  record.sourceId == entry.sourceId,
-                  record.fingerprint == nil || record.fingerprint == entry.sourceFingerprint,
-                  let url = BrowserGuestForwardTarget.composedURL(record: record, path: path),
-                  !BrowserGuestPolicy.isApplicationHost(url, controlPlaneOrigin: controlPlaneOrigin) else {
+                record.sourceId == entry.sourceId,
+                record.fingerprint == nil || record.fingerprint == entry.sourceFingerprint,
+                let url = BrowserGuestForwardTarget.composedURL(record: record, path: path),
+                !BrowserGuestPolicy.isApplicationHost(url, controlPlaneOrigin: controlPlaneOrigin)
+            else {
                 return .failure(.forwardUnresolved)
             }
             // D10：崩溃后的 guest 先重建（reattach）再加载合成后的 alias URL；m4：skipReload
@@ -401,8 +428,10 @@ final class BrowserGuestRegistry {
     }
 
     /// 命令：映射到 guest 原生导航。
-    func command(tabId: String, lease: String, documentId: String,
-                 command: BrowserGuestCommand) -> Result<Void, BrowserGuestFailure> {
+    func command(
+        tabId: String, lease: String, documentId: String,
+        command: BrowserGuestCommand
+    ) -> Result<Void, BrowserGuestFailure> {
         switch book.authorized(lease: lease, tabId: tabId, documentId: documentId) {
         case .failure(let failure): return .failure(failure)
         case .success:
@@ -413,15 +442,20 @@ final class BrowserGuestRegistry {
     }
 
     /// 几何/遮挡（browser-frame）：只对已有 lease 生效；pageZoom 由调用方取壳 webView 当前值。
-    func frame(tabId: String, lease: String, documentId: String,
-               frame: BrowserGuestFrame?, pageZoom: CGFloat,
-               visible: Bool?, occluded: Bool?) -> Result<Void, BrowserGuestFailure> {
+    func frame(
+        tabId: String, lease: String, documentId: String,
+        frame: BrowserGuestFrame?, pageZoom: CGFloat,
+        visible: Bool?, occluded: Bool?
+    ) -> Result<Void, BrowserGuestFailure> {
         switch book.authorized(lease: lease, tabId: tabId, documentId: documentId) {
         case .failure(let failure): return .failure(failure)
         case .success:
             // V3-C F-06/F-07：单轴更新**合并**进完整状态；缺省轴沿用旧值（不重置）。
             var state = viewStates[lease] ?? BrowserGuestViewState.defaultValue
-            if let frame { state.frame = frame; state.pageZoom = pageZoom }
+            if let frame {
+                state.frame = frame
+                state.pageZoom = pageZoom
+            }
             if let visible { state.visible = visible }
             if let occluded { state.occluded = occluded }
             viewStates[lease] = state
@@ -451,13 +485,17 @@ final class BrowserGuestRegistry {
     }
 
     private func clippedFrame(for state: BrowserGuestViewState) -> CGRect {
-        BrowserGuestPolicy.rectInPoints(frame: state.frame, pageZoom: state.pageZoom,
-                                        containerSize: layer.superview?.bounds.size ?? layer.bounds.size)
+        BrowserGuestPolicy.rectInPoints(
+            frame: state.frame, pageZoom: state.pageZoom,
+            containerSize: layer.superview?.bounds.size ?? layer.bounds.size)
     }
 
     private func notePresentationRequest(lease: String, state: BrowserGuestViewState) {
-        if state.visible && !state.occluded { requestedVisibleLease = lease }
-        else if requestedVisibleLease == lease { requestedVisibleLease = nil }
+        if state.visible && !state.occluded {
+            requestedVisibleLease = lease
+        } else if requestedVisibleLease == lease {
+            requestedVisibleLease = nil
+        }
     }
 
     private func applyPresentation(lease: String, state: BrowserGuestViewState, points: CGRect) {
@@ -519,7 +557,9 @@ final class BrowserGuestRegistry {
         let removed = book.retire(sourceId: sourceId, fingerprint: fingerprint)
         for entry in removed { teardown(lease: entry.lease) }
         // 分区按 source 归属清：无活跃租约的已释放分区同样必须丢弃（design 28:132）。
-        for key in partitionSources.filter({ $0.value.sourceId == sourceId && (fingerprint == nil || $0.value.fingerprint == fingerprint) }).map({ $0.key }) {
+        for key in partitionSources.filter({
+            $0.value.sourceId == sourceId && (fingerprint == nil || $0.value.fingerprint == fingerprint)
+        }).map({ $0.key }) {
             partitions.removeValue(forKey: key)
             partitionSources.removeValue(forKey: key)
         }
@@ -548,7 +588,9 @@ final class BrowserGuestRegistry {
                         self.reconciliationTask = nil
                         return
                     }
-                } catch { /* no authoritative result; retain work and retry */ }
+                } catch {
+                    // No authoritative result. Retain work and retry.
+                }
                 guard !Task.isCancelled else { return }
                 try? await Task.sleep(nanoseconds: delay)
                 delay = min(delay * 2, 30_000_000_000)
@@ -574,8 +616,8 @@ final class BrowserGuestRegistry {
         layer.detach(lease: lease)
         controllers[lease]?.dispose()
         controllers.removeValue(forKey: lease)
-        viewStates.removeValue(forKey: lease)        // R-04：防 viewState 泄漏
-        if let tabId { keymapInvalidated(tabId) }    // RT-05：清该 tab 的 keymap
+        viewStates.removeValue(forKey: lease)  // R-04：防 viewState 泄漏
+        if let tabId { keymapInvalidated(tabId) }  // RT-05：清该 tab 的 keymap
         publishActiveGuestChange(from: previous)
     }
 
@@ -601,13 +643,15 @@ final class BrowserGuestRegistry {
     /// 生产零成本；frame 更新与崩溃重建挂载时各打一行。
     private func emitRectAudit(lease: String) {
         guard ShellDebug.isEnabledCached, let stored = viewStates[lease],
-              let guest = controllers[lease]?.webView else { return }
-        let audit = BrowserGuestRectAudit.make(placeholderCss: stored.frame,
-                                               pageZoom: stored.pageZoom,
-                                               guest: guest.frame,
-                                               containerSize: layer.bounds.size,
-                                               visible: stored.visible,
-                                               occluded: stored.occluded)
+            let guest = controllers[lease]?.webView
+        else { return }
+        let audit = BrowserGuestRectAudit.make(
+            placeholderCss: stored.frame,
+            pageZoom: stored.pageZoom,
+            guest: guest.frame,
+            containerSize: layer.bounds.size,
+            visible: stored.visible,
+            occluded: stored.occluded)
         shellLog(audit.debugLine)
     }
 
@@ -621,7 +665,6 @@ final class BrowserGuestRegistry {
         onState?(payload)
     }
 }
-
 
 // MARK: - 单 tab 的 guest 控制器
 
@@ -657,16 +700,18 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     /// D11：每文档的 state 投影观察（url/title KVO；SPA 同文档导航只改 url/title）。
     private var stateObservations: [NSKeyValueObservation] = []
 
-    init(entry: BrowserGuestLease,
-         dataStore: WKWebsiteDataStore,
-         controlPlaneOrigin: String,
-         ruleList: WKContentRuleList?,
-         isPackaged: Bool,
-         allowsInspection: @escaping () -> Bool,
-         onState: @escaping (BrowserGuestStatePayload) -> Void,
-         onOpenRequested: @escaping (_ tabId: String, _ url: String) -> Void,
-         onForwardNeeded: @escaping (_ tabId: String, _ lease: String, _ url: String) -> Void,
-         onTerminated: @escaping () -> Void) {
+    init(
+        entry: BrowserGuestLease,
+        dataStore: WKWebsiteDataStore,
+        controlPlaneOrigin: String,
+        ruleList: WKContentRuleList?,
+        isPackaged: Bool,
+        allowsInspection: @escaping () -> Bool,
+        onState: @escaping (BrowserGuestStatePayload) -> Void,
+        onOpenRequested: @escaping (_ tabId: String, _ url: String) -> Void,
+        onForwardNeeded: @escaping (_ tabId: String, _ lease: String, _ url: String) -> Void,
+        onTerminated: @escaping () -> Void
+    ) {
         self.lease = entry.lease
         self.tabId = entry.tabId
         self.entry = entry
@@ -679,9 +724,10 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
         self.onOpenRequested = onOpenRequested
         self.onForwardNeeded = onForwardNeeded
         self.onTerminated = onTerminated
-        self.webView = BrowserGuestController.makeWebView(dataStore: dataStore,
-                                                          ruleList: ruleList,
-                                                          inspectable: !isPackaged && allowsInspection())
+        self.webView = BrowserGuestController.makeWebView(
+            dataStore: dataStore,
+            ruleList: ruleList,
+            inspectable: !isPackaged && allowsInspection())
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -698,7 +744,7 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
             },
             webView.observe(\.title, options: [.new]) { [weak self] _, _ in
                 Task { @MainActor in self?.publish() }
-            }
+            },
         ]
     }
 
@@ -752,9 +798,10 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.removeFromSuperview()
-        webView = BrowserGuestController.makeWebView(dataStore: dataStore,
-                                                     ruleList: ruleList,
-                                                     inspectable: !isPackaged && allowsInspection())
+        webView = BrowserGuestController.makeWebView(
+            dataStore: dataStore,
+            ruleList: ruleList,
+            inspectable: !isPackaged && allowsInspection())
         webView.navigationDelegate = self
         webView.uiDelegate = self
         observeWebViewState()
@@ -777,9 +824,11 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
 
     // MARK: - 配置
 
-    private static func makeWebView(dataStore: WKWebsiteDataStore,
-                                    ruleList: WKContentRuleList?,
-                                    inspectable: Bool) -> WKWebView {
+    private static func makeWebView(
+        dataStore: WKWebsiteDataStore,
+        ruleList: WKContentRuleList?,
+        inspectable: Bool
+    ) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         // 全新 configuration：**不注入任何 user script / message handler** ⇒ guest 内没有
         // dshChamber shim（强于上游的渲染侧围栏；design 28:140）。
@@ -806,14 +855,16 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     ///     本次导航事实推给 renderer 会被 adopt 成新地址（地址栏/历史项错位）。
     private func publish(loading: Bool? = nil, includeURL: Bool = true) {
         guard !disposed else { return }
-        onState(BrowserGuestStatePayload(tabId: tabId,
-                                         lease: lease,
-                                         url: includeURL ? webView.url?.absoluteString : nil,
-                                         title: includeURL ? webView.title : nil,
-                                         canGoBack: webView.canGoBack,
-                                         canGoForward: webView.canGoForward,
-                                         loading: loading ?? (error == nil && webView.isLoading),
-                                         error: error))
+        onState(
+            BrowserGuestStatePayload(
+                tabId: tabId,
+                lease: lease,
+                url: includeURL ? webView.url?.absoluteString : nil,
+                title: includeURL ? webView.title : nil,
+                canGoBack: webView.canGoBack,
+                canGoForward: webView.canGoForward,
+                loading: loading ?? (error == nil && webView.isLoading),
+                error: error))
     }
 
     private func fail(_ failure: BrowserGuestFailureProjection?) {
@@ -862,10 +913,13 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
         onTerminated()
     }
 
-    func webView(_ webView: WKWebView,
-                 decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let isMainFrame = navigationAction.targetFrame?.isMainFrame
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        let isMainFrame =
+            navigationAction.targetFrame?.isMainFrame
             ?? navigationAction.sourceFrame.isMainFrame
         let outcome = BrowserGuestPolicy.navigationOutcome(
             url: navigationAction.request.url,
@@ -887,18 +941,23 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
         }
     }
 
-    func webView(_ webView: WKWebView,
-                 decidePolicyFor navigationResponse: WKNavigationResponse,
-                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
         // guest 无下载：不可呈现的响应一律 cancel（对齐上游 will-download preventDefault）。
         decisionHandler(navigationResponse.canShowMIMEType ? .allow : .cancel)
     }
 
     /// 认证挑战：serverTrust 走默认（证书错误自然投影失败条）；HTTP auth/客户端证书 cancel。
-    func webView(_ webView: WKWebView,
-                 didReceive challenge: URLAuthenticationChallenge,
-                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        switch BrowserGuestPolicy.challengeOutcome(authenticationMethod: challenge.protectionSpace.authenticationMethod) {
+    func webView(
+        _ webView: WKWebView,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        switch BrowserGuestPolicy.challengeOutcome(authenticationMethod: challenge.protectionSpace.authenticationMethod)
+        {
         case .performDefaultHandling:
             completionHandler(.performDefaultHandling, nil)
         case .cancelAuthentication:
@@ -908,19 +967,23 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
 
     /// SDK 正确签名（D 修正）：WKWebView 的 authenticationChallenge 回调形态；
     /// guest 恒拒绝已废弃 TLS（不做降级）。
-    func webView(_ webView: WKWebView,
-                 authenticationChallenge challenge: URLAuthenticationChallenge,
-                 shouldAllowDeprecatedTLS decisionHandler: @escaping (Bool) -> Void) {
+    func webView(
+        _ webView: WKWebView,
+        authenticationChallenge challenge: URLAuthenticationChallenge,
+        shouldAllowDeprecatedTLS decisionHandler: @escaping (Bool) -> Void
+    ) {
         decisionHandler(false)
     }
 
     // MARK: - WKUIDelegate
 
     /// 新窗：一律不建原生窗口；合格 URL → openRequested（由面板开新 tab）。
-    func webView(_ webView: WKWebView,
-                 createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction,
-                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
         let url = navigationAction.request.url
         let method = navigationAction.request.httpMethod ?? "GET"
         switch BrowserGuestPolicy.newWindowOutcome(url: url, method: method, controlPlaneOrigin: controlPlaneOrigin) {
@@ -934,51 +997,63 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     /// 对话框：立即关闭（对齐上游 disableDialogs:true）。
-    func webView(_ webView: WKWebView,
-                 runJavaScriptAlertPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo,
-                 completionHandler: @escaping () -> Void) {
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
         completionHandler()
     }
 
-    func webView(_ webView: WKWebView,
-                 runJavaScriptConfirmPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo,
-                 completionHandler: @escaping (Bool) -> Void) {
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
         completionHandler(false)
     }
 
-    func webView(_ webView: WKWebView,
-                 runJavaScriptTextInputPanelWithPrompt prompt: String,
-                 defaultText: String?,
-                 initiatedByFrame frame: WKFrameInfo,
-                 completionHandler: @escaping (String?) -> Void) {
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
         completionHandler(nil)
     }
 
     /// 媒体采集权限：全拒。
-    func webView(_ webView: WKWebView,
-                 requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo,
-                 type: WKMediaCaptureType,
-                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
         decisionHandler(.deny)
     }
 
     /// WebKit consumes the file input's user gesture before calling this delegate.
-    func webView(_ webView: WKWebView,
-                 runOpenPanelWith parameters: WKOpenPanelParameters,
-                 initiatedByFrame frame: WKFrameInfo,
-                 completionHandler: @escaping ([URL]?) -> Void) {
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
         let isCurrent = { [weak self, weak webView] in
             guard let self, let webView, webView === self.webView else { return false }
             return !self.disposed && !self.isTerminated && self.uploadNavigation == nil
                 && !webView.isHiddenOrHasHiddenAncestor && webView.window?.isVisible == true
         }
         guard isCurrent(), let window = webView.window, !parameters.allowsDirectories,
-              let site = BrowserGuestFileUpload.siteLabel(documentURL: webView.url,
-                                                          frameURL: frame.request.url,
-                                                          mainFrame: frame.isMainFrame) else {
+            let site = BrowserGuestFileUpload.siteLabel(
+                documentURL: webView.url,
+                frameURL: frame.request.url,
+                mainFrame: frame.isMainFrame)
+        else {
             completionHandler(nil)
             return
         }
@@ -990,4 +1065,3 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
 
     func cancelFileSelection() { fileUpload.cancel() }
 }
-

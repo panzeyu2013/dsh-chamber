@@ -9,9 +9,16 @@
  */
 import { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { getSourceSearch, subscribeSourceSearch, type SourceSearchState } from '@dsh-chamber/dsh-chamber-client-core/search-state'
+import {
+  getSourceSearch,
+  subscribeSourceSearch,
+  type SourceSearchState,
+} from '@dsh-chamber/dsh-chamber-client-core/search-state'
 import { getViewPrefs, subscribeViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
-import { getWorkspaceGitFlagsVersion, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
+import {
+  getWorkspaceGitFlagsVersion,
+  subscribeWorkspaceGitFlags,
+} from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
 import { sameSidebarRowFacts, sidebarProjection, type SidebarRowFacts } from './sidebar-projection-store.ts'
 
@@ -89,14 +96,23 @@ export function usePaintedSourceSearch<T>(
   select: (search: SourceSearchState | undefined) => T,
   painted?: boolean,
 ): T {
-  const subscribe = useCallback((listener: () => void) => (
-    sourceId === null ? skipSubscription() : subscribeSourceSearch(sourceId, listener)
-  ), [sourceId])
-  return usePaintedExternalStore(subscribe, () => select(sourceId === null ? undefined : getSourceSearch(sourceId)), painted)
+  const subscribe = useCallback(
+    (listener: () => void) => (sourceId === null ? skipSubscription() : subscribeSourceSearch(sourceId, listener)),
+    [sourceId],
+  )
+  return usePaintedExternalStore(
+    subscribe,
+    () => select(sourceId === null ? undefined : getSourceSearch(sourceId)),
+    painted,
+  )
 }
 
 /** Read just one session's presentation facts from the latest published source. */
-export function useSidebarRowFacts(sourceId: string, sourceFingerprint: string, sessionId: string): SidebarRowFacts | undefined {
+export function useSidebarRowFacts(
+  sourceId: string,
+  sourceFingerprint: string,
+  sessionId: string,
+): SidebarRowFacts | undefined {
   const row = useMemo(() => {
     const source = { id: sourceId, sourceFingerprint }
     let snapshot: SidebarRowFacts | undefined
@@ -111,4 +127,3 @@ export function useSidebarRowFacts(sourceId: string, sourceFingerprint: string, 
   }, [sourceId, sourceFingerprint, sessionId])
   return usePaintedExternalStore(row.subscribe, row.read)
 }
-

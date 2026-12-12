@@ -94,11 +94,14 @@ export function registerDirectoryPickerRouting(
   surface: DirectoryPickerSurface,
   components: DirectoryPickerRoutingComponents,
 ): void {
-  ctx.slots.registerFactory({
-    name: DIRECTORY_BROWSER_FACTORY,
-    scope: 'root',
-    inject: () => ({ surface }),
-  }, components.flow)
+  ctx.slots.registerFactory(
+    {
+      name: DIRECTORY_BROWSER_FACTORY,
+      scope: 'root',
+      inject: () => ({ surface }),
+    },
+    components.flow,
+  )
   // A hole declaration arrives after the declaring ui-workspace/ui-conversation family
   // applies; `slots.inject` waits for the actual declaration and re-runs after a
   // redeclaration, exactly like the upstream adaptive row does.
@@ -114,6 +117,8 @@ export function registerDirectoryPickerRouting(
  * @param ctx - the per-instance context whose slot ledger is read.
  * @returns the hole ids with zero occupants, in declaration order.
  */
-export function missingDirectoryPickerHoles(ctx: { readonly slots: { entries(slot: string): readonly unknown[] } }): string[] {
+export function missingDirectoryPickerHoles(ctx: {
+  readonly slots: { entries(slot: string): readonly unknown[] }
+}): string[] {
   return DIRECTORY_FLOW_HOLE_IDS.filter(hole => ctx.slots.entries(hole).length === 0)
 }

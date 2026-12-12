@@ -16,8 +16,8 @@
 //  - guest 内主 frame 命中 loopback 且来源可转发 → forwardNeeded（§2.10/§5）。
 //
 
-import Foundation
 import CoreGraphics
+import Foundation
 
 /// guest 几何：CSS px，相对壳文档 viewport 左上角，y 向下（design 28:101）。
 struct BrowserGuestFrame: Equatable {
@@ -77,7 +77,8 @@ enum BrowserGuestPolicy {
     /// 解析失败返回 nil（调用方 fail-closed）。
     static func canonicalHost(_ host: String?) -> String? {
         guard var value = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !value.isEmpty else { return nil }
+            !value.isEmpty
+        else { return nil }
         if value.hasPrefix("["), value.hasSuffix("]") {
             value = String(value.dropFirst().dropLast())
         }
@@ -110,8 +111,9 @@ enum BrowserGuestPolicy {
             var groups: [UInt16] = []
             for part in parts {
                 guard (1...4).contains(part.count),
-                      part.allSatisfy({ $0.isHexDigit }),
-                      let group = UInt16(part, radix: 16) else { return nil }
+                    part.allSatisfy({ $0.isHexDigit }),
+                    let group = UInt16(part, radix: 16)
+                else { return nil }
                 groups.append(group)
             }
             return groups
@@ -128,7 +130,8 @@ enum BrowserGuestPolicy {
         let leftParts = head.isEmpty ? [] : head.split(separator: ":", omittingEmptySubsequences: false)
         let rightParts = tail.isEmpty ? [] : tail.split(separator: ":", omittingEmptySubsequences: false)
         guard let left = parse(leftParts), let right = parse(rightParts),
-              left.count + right.count <= 7 else { return nil }
+            left.count + right.count <= 7
+        else { return nil }
         return left + Array(repeating: 0, count: 8 - left.count - right.count) + right
     }
 
@@ -138,7 +141,7 @@ enum BrowserGuestPolicy {
         func uint32(_ raw: String) -> UInt32? {
             let lower = raw.lowercased()
             if lower.hasPrefix("0x") { return UInt32(lower.dropFirst(2), radix: 16) }
-            if lower.count > 1, lower.hasPrefix("0") { return nil }   // 前导 0 非十进制（保守拒绝）
+            if lower.count > 1, lower.hasPrefix("0") { return nil }  // 前导 0 非十进制（保守拒绝）
             return UInt32(lower, radix: 10)
         }
         func quad(_ value: UInt32) -> String {
@@ -186,11 +189,13 @@ enum BrowserGuestPolicy {
     /// 同端口 + loopback host（127.0.0.1/localhost/::1）→ true；其它端口/alias 段放行。
     static func isApplicationHost(_ url: URL, controlPlaneOrigin: String) -> Bool {
         guard let expected = URLComponents(string: controlPlaneOrigin),
-              let expectedPort = expected.port,
-              let actual = URLComponents(string: url.absoluteString) else { return false }
+            let expectedPort = expected.port,
+            let actual = URLComponents(string: url.absoluteString)
+        else { return false }
         // RT-01：两侧 host 都先归一，再比 loopback/app-host（防 127.1/十进制/尾点绕过）。
         guard isLoopbackHost(actual.host),
-              canonicalHost(expected.host) != nil else { return false }
+            canonicalHost(expected.host) != nil
+        else { return false }
         let actualScheme = (actual.scheme ?? "").lowercased()
         let expectedScheme = (expected.scheme ?? "").lowercased()
         guard actualScheme == expectedScheme || actualScheme == "http" || actualScheme == "https" else { return false }
@@ -204,11 +209,13 @@ enum BrowserGuestPolicy {
     ///   - shouldPerformDownload: WKNavigationAction.shouldPerformDownload
     ///   - controlPlaneOrigin: 壳控制面 origin（app-host 门）
     ///   - mayForward: 来源是否可转发（ssh 来源 true；local false）
-    static func navigationOutcome(url: URL?,
-                                  isMainFrame: Bool,
-                                  shouldPerformDownload: Bool,
-                                  controlPlaneOrigin: String,
-                                  mayForward: Bool) -> BrowserGuestNavigationOutcome {
+    static func navigationOutcome(
+        url: URL?,
+        isMainFrame: Bool,
+        shouldPerformDownload: Bool,
+        controlPlaneOrigin: String,
+        mayForward: Bool
+    ) -> BrowserGuestNavigationOutcome {
         guard let url else { return .cancel(reason: "无 URL") }
         // 下载：guest 恒无下载（design 28:144-145 ⑤）。action 级直接 cancel。
         if shouldPerformDownload { return .cancel(reason: "guest 不支持下载") }
@@ -243,14 +250,18 @@ enum BrowserGuestPolicy {
     }
 
     /// 新窗决策（createWebViewWith）：对齐上游 browser-guests.ts:111-119 + design 28:144 ③。
-    static func newWindowOutcome(url: URL?,
-                                 method: String,
-                                 controlPlaneOrigin: String) -> BrowserGuestNewWindowOutcome {
+    static func newWindowOutcome(
+        url: URL?,
+        method: String,
+        controlPlaneOrigin: String
+    ) -> BrowserGuestNewWindowOutcome {
         guard let url else { return .drop }
         let upper = method.uppercased()
         if upper == "POST" || upper == "PUT" || upper == "PATCH" { return .drop }
-        switch navigationOutcome(url: url, isMainFrame: true, shouldPerformDownload: false,
-                                 controlPlaneOrigin: controlPlaneOrigin, mayForward: false) {
+        switch navigationOutcome(
+            url: url, isMainFrame: true, shouldPerformDownload: false,
+            controlPlaneOrigin: controlPlaneOrigin, mayForward: false)
+        {
         case .allow, .forwardNeeded: return .openRequested
         case .cancel: return .drop
         }
@@ -278,12 +289,15 @@ enum BrowserGuestPolicy {
     /// CSS px → AppKit points（D5：points = cssPx × webView.pageZoom——WKWebView.pageZoom
     /// 是页面内容放大倍率，占位元素在 guest 坐标系里同倍放大；原 `/ zoom` 是方向错误），
     /// 并按容器尺寸裁剪（防远端插件用几何覆盖壳 UI）。
-    static func rectInPoints(frame: BrowserGuestFrame,
-                             pageZoom: CGFloat,
-                             containerSize: CGSize) -> CGRect {
+    static func rectInPoints(
+        frame: BrowserGuestFrame,
+        pageZoom: CGFloat,
+        containerSize: CGSize
+    ) -> CGRect {
         let zoom = pageZoom > 0 ? pageZoom : 1
-        let raw = CGRect(x: frame.x * zoom, y: frame.y * zoom,
-                         width: frame.width * zoom, height: frame.height * zoom)
+        let raw = CGRect(
+            x: frame.x * zoom, y: frame.y * zoom,
+            width: frame.width * zoom, height: frame.height * zoom)
         if raw.isEmpty { return .zero }
         // 只允许落在容器内；负原点/超界均裁剪（不是权限门，是 UI 防破坏）。
         let clipped = raw.intersection(CGRect(origin: .zero, size: containerSize))
@@ -388,8 +402,10 @@ struct BrowserGuestContentRuleGate {
     }
 
     /// 编译结束（success=false 也用于 3s 超时）。token 不匹配 = 迟到回调 → .stale。
-    mutating func finish(_ variant: BrowserGuestContentRuleVariant, token: Int,
-                         success: Bool) -> Completion {
+    mutating func finish(
+        _ variant: BrowserGuestContentRuleVariant, token: Int,
+        success: Bool
+    ) -> Completion {
         guard phase(variant) == .compiling, generations[variant] == token else { return .stale }
         if success {
             phases[variant] = .ready
@@ -464,7 +480,7 @@ enum BrowserGuestContentRules {
         "\\[::1\\]",
         "\\[0:0:0:0:0:0:0:1\\]",
         "\\[::ffff:127\\.0\\.0\\.1\\]",
-        "\\[::ffff:7f00:1\\]"
+        "\\[::ffff:7f00:1\\]",
     ]
 
     /// 127/8 中**除 127.0.0.2–254（forward alias 必须放行）与 127.0.0.1（上一数组）**
@@ -479,7 +495,7 @@ enum BrowserGuestContentRules {
         "127\\.0\\.[1-9][0-9]?\\.",
         "127\\.0\\.1[0-9][0-9]\\.",
         "127\\.0\\.2[0-4][0-9]\\.",
-        "127\\.0\\.25[0-5]\\."
+        "127\\.0\\.25[0-5]\\.",
     ]
 
     /// 127/8 中第二段非 0 的 loopback 文本形态（D2 显式枚举 127.[1-255].*.*）：
@@ -490,7 +506,7 @@ enum BrowserGuestContentRules {
         "127\\.[1-9][0-9]?\\.",
         "127\\.1[0-9][0-9]\\.",
         "127\\.2[0-4][0-9]\\.",
-        "127\\.25[0-5]\\."
+        "127\\.25[0-5]\\.",
     ]
 
     /// 由控制面端口生成规则对象：base 只 block 控制面 host:port 的 http(s)/ws(s)
@@ -536,8 +552,10 @@ enum BrowserGuestContentRules {
             }
         }
         func rule(_ filter: String, action: String = "block") -> [String: Any] {
-            ["trigger": ["url-filter": filter, "url-filter-is-case-sensitive": false] as [String: Any],
-             "action": ["type": action]]
+            [
+                "trigger": ["url-filter": filter, "url-filter-is-case-sensitive": false] as [String: Any],
+                "action": ["type": action],
+            ]
         }
         var rules = filters.map { rule($0) }
         let localhostSubdomain = "[a-z0-9_.-]+\\.localhost\\.?"
@@ -547,7 +565,8 @@ enum BrowserGuestContentRules {
                 rules.append(rule(prefix + localhostSubdomain + "[:/?#]"))
                 rules.append(rule(prefix + localhostSubdomain + "$"))
                 for slot in ["[2-9]", "[1-9][0-9]", "1[0-9][0-9]", "2[0-4][0-9]", "25[0-4]"] {
-                    rules.append(rule(prefix + "dsh-chamber-" + slot + "\\.localhost:", action: "ignore-previous-rules"))
+                    rules.append(
+                        rule(prefix + "dsh-chamber-" + slot + "\\.localhost:", action: "ignore-previous-rules"))
                 }
             }
             // Apply this after the alias exception. All .localhost names also
@@ -580,10 +599,12 @@ enum BrowserGuestContentRules {
     /// WKContentRuleList 的 JSON 文本（走 JSONSerialization 生成，避免手写转义出错；
     /// R4 静态收敛项）。**D2：顶层数组**（WebKit 接受形态）；端口非法 → "[]"。
     static func json(controlPlanePort: Int, blocksDirectLoopback: Bool = false) -> String {
-        let rules = ruleObjects(controlPlanePort: controlPlanePort,
-                                blocksDirectLoopback: blocksDirectLoopback)
+        let rules = ruleObjects(
+            controlPlanePort: controlPlanePort,
+            blocksDirectLoopback: blocksDirectLoopback)
         guard let data = try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else {
+            let text = String(data: data, encoding: .utf8)
+        else {
             return "[]"
         }
         return text
@@ -639,8 +660,9 @@ enum BrowserGuestForwardTarget {
             let scalar = scalars[index]
             if scalar == "%" {
                 guard index + 2 < scalars.count,
-                      isASCIIHexDigit(scalars[index + 1]),
-                      isASCIIHexDigit(scalars[index + 2]) else { return false }
+                    isASCIIHexDigit(scalars[index + 1]),
+                    isASCIIHexDigit(scalars[index + 2])
+                else { return false }
                 index += 3
                 continue
             }
@@ -652,12 +674,14 @@ enum BrowserGuestForwardTarget {
         return true
     }
 
-    private static func isAllowedPercentEncodedScalar(_ scalar: Unicode.Scalar,
-                                                      allowsQuestionMark: Bool) -> Bool {
+    private static func isAllowedPercentEncodedScalar(
+        _ scalar: Unicode.Scalar,
+        allowsQuestionMark: Bool
+    ) -> Bool {
         let value = scalar.value
-        if (0x30...0x39).contains(value) { return true }   // 0-9
-        if (0x41...0x5a).contains(value) { return true }   // A-Z
-        if (0x61...0x7a).contains(value) { return true }   // a-z
+        if (0x30...0x39).contains(value) { return true }  // 0-9
+        if (0x41...0x5a).contains(value) { return true }  // A-Z
+        if (0x61...0x7a).contains(value) { return true }  // a-z
         switch scalar {
         case "!", "$", "&", "'", "(", ")", "*", "+", ",", "-", ".", "/", ":", ";", "=", "@", "_", "~":
             return true
@@ -756,26 +780,31 @@ struct BrowserGuestLeaseBook {
     /// 生成租约；同 tab 重复租约一律拒绝（fail-closed）。
     /// - Parameters:
     ///   - lease: 由调用方（registry）传入 UUID，便于单测注入
-    mutating func mint(lease: String,
-                       tabId: String,
-                       sessionId: String,
-                       sourceId: String,
-                       sourceFingerprint: String,
-                       partitionKey: String,
-                       documentId: String,
-                       mayForward: Bool) -> Result<BrowserGuestLease, BrowserGuestFailure> {
+    mutating func mint(
+        lease: String,
+        tabId: String,
+        sessionId: String,
+        sourceId: String,
+        sourceFingerprint: String,
+        partitionKey: String,
+        documentId: String,
+        mayForward: Bool
+    ) -> Result<BrowserGuestLease, BrowserGuestFailure> {
         if entries[lease] != nil { return .failure(.duplicateTab) }
         if self.lease(forTab: tabId) != nil { return .failure(.duplicateTab) }
-        let value = BrowserGuestLease(lease: lease, tabId: tabId, sessionId: sessionId,
-                                      sourceId: sourceId, sourceFingerprint: sourceFingerprint,
-                                      partitionKey: partitionKey, documentId: documentId,
-                                      mayForward: mayForward)
+        let value = BrowserGuestLease(
+            lease: lease, tabId: tabId, sessionId: sessionId,
+            sourceId: sourceId, sourceFingerprint: sourceFingerprint,
+            partitionKey: partitionKey, documentId: documentId,
+            mayForward: mayForward)
         entries[lease] = value
         return .success(value)
     }
 
     /// 释放：lease 必须存在、归属 document 与 tab 匹配（越租/伪造一律拒绝）。
-    mutating func remove(lease: String, tabId: String, documentId: String) -> Result<BrowserGuestLease, BrowserGuestFailure> {
+    mutating func remove(lease: String, tabId: String, documentId: String) -> Result<
+        BrowserGuestLease, BrowserGuestFailure
+    > {
         guard let entry = entries[lease] else { return .failure(.unknownLease) }
         if entry.documentId != documentId { return .failure(.ownerMismatch) }
         if entry.tabId != tabId { return .failure(.tabMismatch) }
@@ -784,7 +813,8 @@ struct BrowserGuestLeaseBook {
     }
 
     /// 读取 lease 并校验归属（navigate/command/frame 的公共前置）。
-    func authorized(lease: String, tabId: String, documentId: String) -> Result<BrowserGuestLease, BrowserGuestFailure> {
+    func authorized(lease: String, tabId: String, documentId: String) -> Result<BrowserGuestLease, BrowserGuestFailure>
+    {
         guard let entry = entries[lease] else { return .failure(.unknownLease) }
         if entry.documentId != documentId { return .failure(.ownerMismatch) }
         if entry.tabId != tabId { return .failure(.tabMismatch) }
@@ -806,7 +836,9 @@ struct BrowserGuestLeaseBook {
 
     /// 来源退役/retarget：清掉该 source 的全部 lease（design 28:113）。
     mutating func retire(sourceId: String, fingerprint: String? = nil) -> [BrowserGuestLease] {
-        let removed = entries.values.filter { $0.sourceId == sourceId && (fingerprint == nil || $0.sourceFingerprint == fingerprint) }
+        let removed = entries.values.filter {
+            $0.sourceId == sourceId && (fingerprint == nil || $0.sourceFingerprint == fingerprint)
+        }
         for entry in removed { entries.removeValue(forKey: entry.lease) }
         return removed
     }
@@ -832,15 +864,17 @@ enum BrowserGuestSourceRetirement {
     /// Only a complete, well-formed authoritative roster can retire held identities.
     static func authoritativeSources(_ payload: AnyCodable) -> [String: String]? {
         guard case .object(let body) = payload, body["degraded"] == .bool(false),
-              body["rosterIncomplete"] == .bool(false),
-              case .object(let snapshot)? = body["snapshot"], snapshot["version"] == .number(1),
-              case .array(let rows)? = snapshot["instances"], rows.count <= 32 else { return nil }
+            body["rosterIncomplete"] == .bool(false),
+            case .object(let snapshot)? = body["snapshot"], snapshot["version"] == .number(1),
+            case .array(let rows)? = snapshot["instances"], rows.count <= 32
+        else { return nil }
         var current: [String: String] = [:]
         for row in rows {
             guard case .object(let fields) = row, case .string(let kind)? = fields["kind"],
-                  case .string(let id)? = fields["id"], case .string(let fp)? = fields["sourceFingerprint"],
-                  (kind == "dsh" || kind == "gateway"), isInstanceId(id),
-                  fp.utf8.count == 64, fp.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+                case .string(let id)? = fields["id"], case .string(let fp)? = fields["sourceFingerprint"],
+                kind == "dsh" || kind == "gateway", isInstanceId(id),
+                fp.utf8.count == 64, fp.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else { return nil }
             let sourceId = "\(kind)-\(id)"
             guard current[sourceId] == nil else { return nil }
             current[sourceId] = fp
@@ -864,8 +898,9 @@ enum BrowserGuestSourceRetirement {
         guard case .array(let items) = raw else { return [] }
         return items.compactMap { item in
             guard case .object(let source) = item,
-                  case .string(let sourceId)? = source["sourceId"],
-                  case .string(let fingerprint)? = source["fingerprint"], !fingerprint.isEmpty else { return nil }
+                case .string(let sourceId)? = source["sourceId"],
+                case .string(let fingerprint)? = source["fingerprint"], !fingerprint.isEmpty
+            else { return nil }
             return (sourceId, fingerprint)
         }
     }
@@ -937,16 +972,20 @@ struct BrowserGuestRectAudit: Equatable {
     }
 
     /// 由 CSS 占位 + 当前 pageZoom + guest 实际 frame 构造（占位换算复用 rectInPoints）。
-    static func make(placeholderCss: BrowserGuestFrame,
-                     pageZoom: CGFloat,
-                     guest: CGRect,
-                     containerSize: CGSize,
-                     visible: Bool,
-                     occluded: Bool) -> BrowserGuestRectAudit {
-        BrowserGuestRectAudit(placeholder: BrowserGuestPolicy.rectInPoints(frame: placeholderCss,
-                                                                           pageZoom: pageZoom,
-                                                                           containerSize: containerSize),
-                              guest: guest, pageZoom: pageZoom, visible: visible, occluded: occluded)
+    static func make(
+        placeholderCss: BrowserGuestFrame,
+        pageZoom: CGFloat,
+        guest: CGRect,
+        containerSize: CGSize,
+        visible: Bool,
+        occluded: Bool
+    ) -> BrowserGuestRectAudit {
+        BrowserGuestRectAudit(
+            placeholder: BrowserGuestPolicy.rectInPoints(
+                frame: placeholderCss,
+                pageZoom: pageZoom,
+                containerSize: containerSize),
+            guest: guest, pageZoom: pageZoom, visible: visible, occluded: occluded)
     }
 }
 
@@ -1046,4 +1085,3 @@ struct BrowserGuestDocumentGeneration: Equatable {
         documentId == currentDocumentId && !retiredDocumentIds.contains(documentId)
     }
 }
-

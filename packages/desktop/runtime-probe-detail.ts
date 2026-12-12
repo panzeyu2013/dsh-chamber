@@ -4,7 +4,7 @@
  * 两种 flavor 必须对同一失败给出同一份明细，故失败清单、600 字符上限、
  * 统一前缀/兜底文案同为单源；输入只要结构形状（name/ok/error），error 已脱敏。
  */
-import { sanitizeErrorText } from './sanitize-error.ts';
+import { sanitizeErrorText } from './sanitize-error.ts'
 
 /** 探针结果的最小结构面（ProbeResult 的结构子集）。 */
 export interface ProbeFailureLike {
@@ -32,8 +32,6 @@ export function probeFailureMessage(prefix: string, probes: readonly ProbeFailur
 export function metadataProbeFailureMessage(probes: readonly ProbeFailureLike[]): string {
   const detail = probeFailureDetail(probes)
   return sanitizeErrorText(
-    detail === ''
-      ? '内建 dsh 运行时探针未返回完整成功结果'
-      : `内建 dsh 运行时探针失败：${detail}`,
+    detail === '' ? '内建 dsh 运行时探针未返回完整成功结果' : `内建 dsh 运行时探针失败：${detail}`,
   )
 }

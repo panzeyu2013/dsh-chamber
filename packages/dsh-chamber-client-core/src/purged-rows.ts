@@ -92,9 +92,6 @@ export function filterPurgedRows<T extends { sessionId: string }>(
  * client is clean (or the ids are no longer rendered rows).
  * @returns the ids that must trigger another bounded retry.
  */
-export function lingeringPurgedIds(
-  purged: readonly string[],
-  listedIds: ReadonlySet<string>,
-): string[] {
+export function lingeringPurgedIds(purged: readonly string[], listedIds: ReadonlySet<string>): string[] {
   return purged.filter(id => listedIds.has(id))
 }

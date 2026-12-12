@@ -2,11 +2,18 @@ import type { ViewStore } from './host/view-store.ts'
 import { subscribePageForeground } from './page-attention.ts'
 
 export function operableConversationControl(target: HTMLElement): HTMLElement | undefined {
-  const controls = target.querySelectorAll<HTMLElement>('[data-composer-input][contenteditable="true"], [data-composer-overlay] button:enabled')
+  const controls = target.querySelectorAll<HTMLElement>(
+    '[data-composer-input][contenteditable="true"], [data-composer-overlay] button:enabled',
+  )
   for (const control of controls) {
     if (control.closest('[inert], [aria-disabled="true"]')) continue
     const box = control.getBoundingClientRect()
-    if (box.width && box.height && control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return control
+    if (
+      box.width &&
+      box.height &&
+      control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    )
+      return control
   }
 }
 
@@ -50,7 +57,10 @@ export function observeReturnInteraction(view: ViewStore): () => void {
     let draftFrame = false
     let wheel: (NonNullable<ReturnType<typeof wheelPort>> & { at: number }) | undefined
     const frame = (run: () => void): void => {
-      const id = requestAnimationFrame(() => { frames.delete(id); run() })
+      const id = requestAnimationFrame(() => {
+        frames.delete(id)
+        run()
+      })
       frames.add(id)
     }
     const end = (): void => {
@@ -66,7 +76,10 @@ export function observeReturnInteraction(view: ViewStore): () => void {
       const target = document.querySelector<HTMLElement>(ownerSelector + ' [data-conversation-session]')
       const id = target?.dataset.conversationSession
       if (!id) return
-      if (session && session !== id) { end(); return }
+      if (session && session !== id) {
+        end()
+        return
+      }
       session = id
       return target ?? undefined
     }
@@ -76,8 +89,14 @@ export function observeReturnInteraction(view: ViewStore): () => void {
       const name = 'dsh:return:' + kind
       try {
         performance.clearMeasures(name)
-        performance.measure(name, { start: since, end: performance.now(), detail: { sourceId: painted, sessionId: session, ...detail } })
-      } catch { /* Diagnostics do not own interaction. */ }
+        performance.measure(name, {
+          start: since,
+          end: performance.now(),
+          detail: { sourceId: painted, sessionId: session, ...detail },
+        })
+      } catch {
+        /* Diagnostics do not own interaction. */
+      }
       if (observed.size === 3) end()
     }
     const checkView = (): void => {
@@ -105,46 +124,72 @@ export function observeReturnInteraction(view: ViewStore): () => void {
       const editor = event.target.closest<HTMLElement>('[data-composer-input][contenteditable="true"]')
       if (editor && editor.closest('[data-conversation-session]') === current()) return editor
     }
-    document.addEventListener('beforeinput', event => {
-      const editor = editorFor(event)
-      if (!editor) return
-      draft?.observer.disconnect()
-      const observer = new MutationObserver(edited)
-      draft = { editor, at: eventTime(event), composition: event.isComposing || /composition/i.test(event.inputType), observer }
-      observer.observe(editor, { subtree: true, childList: true, characterData: true })
-    }, options)
+    document.addEventListener(
+      'beforeinput',
+      event => {
+        const editor = editorFor(event)
+        if (!editor) return
+        draft?.observer.disconnect()
+        const observer = new MutationObserver(edited)
+        draft = {
+          editor,
+          at: eventTime(event),
+          composition: event.isComposing || /composition/i.test(event.inputType),
+          observer,
+        }
+        observer.observe(editor, { subtree: true, childList: true, characterData: true })
+      },
+      options,
+    )
     // Native input includes IME updates and structural edits (line breaks, token
     // insertion) that can leave textContent unchanged. Lexical can also handle
     // beforeinput itself, in which case its DOM mutation supplies the evidence.
-    document.addEventListener('input', event => {
-      const editor = editorFor(event)
-      if (!editor) return
-      if (editor === draft?.editor) edited()
-      else {
-        const input = event as InputEvent
-        showEdit(editor, eventTime(event), input.isComposing || /composition/i.test(input.inputType), 'input')
-      }
-    }, options)
-    document.addEventListener('wheel', event => {
-      if (!event.isTrusted || observed.has('scroll-frame') || !(event.target instanceof Element)) return
-      const owner = event.target.closest(ownerSelector)
-      if (!owner || !current()) return
-      const next = wheelPort(event, owner)
-      const at = eventTime(event)
-      if (!next) wheel = undefined
-      else if (wheel?.port !== next.port || wheel.vertical !== next.vertical || wheel.direction !== next.direction
-        || at - wheel.at > 250) wheel = { ...next, at }
-    }, options)
-    document.addEventListener('scroll', event => {
-      if (!event.isTrusted || !wheel || event.target !== wheel.port) return
-      const motion = wheel
-      const offset = motion.vertical ? motion.port.scrollTop : motion.port.scrollLeft
-      if ((offset - motion.offset) * motion.direction <= 0) return
-      wheel = undefined
-      frame(() => {
-        if (motion.port.isConnected && motion.port.closest(ownerSelector)) record('scroll-frame', motion.at)
-      })
-    }, options)
+    document.addEventListener(
+      'input',
+      event => {
+        const editor = editorFor(event)
+        if (!editor) return
+        if (editor === draft?.editor) edited()
+        else {
+          const input = event as InputEvent
+          showEdit(editor, eventTime(event), input.isComposing || /composition/i.test(input.inputType), 'input')
+        }
+      },
+      options,
+    )
+    document.addEventListener(
+      'wheel',
+      event => {
+        if (!event.isTrusted || observed.has('scroll-frame') || !(event.target instanceof Element)) return
+        const owner = event.target.closest(ownerSelector)
+        if (!owner || !current()) return
+        const next = wheelPort(event, owner)
+        const at = eventTime(event)
+        if (!next) wheel = undefined
+        else if (
+          wheel?.port !== next.port ||
+          wheel.vertical !== next.vertical ||
+          wheel.direction !== next.direction ||
+          at - wheel.at > 250
+        )
+          wheel = { ...next, at }
+      },
+      options,
+    )
+    document.addEventListener(
+      'scroll',
+      event => {
+        if (!event.isTrusted || !wheel || event.target !== wheel.port) return
+        const motion = wheel
+        const offset = motion.vertical ? motion.port.scrollTop : motion.port.scrollLeft
+        if ((offset - motion.offset) * motion.direction <= 0) return
+        wheel = undefined
+        frame(() => {
+          if (motion.port.isConnected && motion.port.closest(ownerSelector)) record('scroll-frame', motion.at)
+        })
+      },
+      options,
+    )
     const unsubscribe = view.subscribe(() => {
       const next = view.getSnapshot()
       if (next.active !== active || next.painted !== painted) end()
@@ -154,5 +199,8 @@ export function observeReturnInteraction(view: ViewStore): () => void {
     // The surface or session may mount after the native foreground event.
     frame(checkView)
   })
-  return () => { stop(); cancelRound?.() }
+  return () => {
+    stop()
+    cancelRound?.()
+  }
 }

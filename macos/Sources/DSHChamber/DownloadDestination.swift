@@ -45,10 +45,12 @@ public enum DownloadDestination {
     /// 唯一落盘路径：目标不存在则原名，重名按 " (n)" 插到扩展名前
     /// （archive.tar.gz → archive.tar (1).gz），与 Chromium 默认下载去重同形。
     /// exists 由调用方注入（真实文件系统 + 本壳在途预留集合的并集）。
-    public static func uniqueURL(directory: URL,
-                                 suggestedFilename: String,
-                                 exists: (String) -> Bool,
-                                 maxAttempts: Int = 9999) -> URL {
+    public static func uniqueURL(
+        directory: URL,
+        suggestedFilename: String,
+        exists: (String) -> Bool,
+        maxAttempts: Int = 9999
+    ) -> URL {
         let name = sanitizedFileName(suggestedFilename)
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
@@ -90,8 +92,9 @@ public enum DownloadDestination {
     ) -> URL? {
         guard let directory else { return nil }
         guard createDirectory(directory) else { return nil }
-        return uniqueURL(directory: directory,
-                         suggestedFilename: suggestedFilename,
-                         exists: exists)
+        return uniqueURL(
+            directory: directory,
+            suggestedFilename: suggestedFilename,
+            exists: exists)
     }
 }

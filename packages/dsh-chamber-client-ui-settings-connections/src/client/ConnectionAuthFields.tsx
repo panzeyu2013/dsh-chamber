@@ -37,7 +37,18 @@ export function PluginManageIcon16() {
  * carries the top-of-form warning and required-credential validation). The explicit clear button
  * is the wipe path for plain edits. Rendered once for every gateway transport.
  */
-export function GatewayAuthFields({ draft, onChange, fieldErrors, editing, targetChanged, onClearToken, onClearPassword, tokenFieldId, passwordFieldId, t }: {
+export function GatewayAuthFields({
+  draft,
+  onChange,
+  fieldErrors,
+  editing,
+  targetChanged,
+  onClearToken,
+  onClearPassword,
+  tokenFieldId,
+  passwordFieldId,
+  t,
+}: {
   draft: HostDraft
   onChange: (patch: Partial<HostDraft>) => void
   fieldErrors: Partial<Record<keyof HostDraft, string>>
@@ -54,28 +65,31 @@ export function GatewayAuthFields({ draft, onChange, fieldErrors, editing, targe
   // Stored credentials never return to the renderer — clearing goes straight to the main process.
   // The button only exists while EDITING a registry gateway row (a new row has nothing stored yet).
   const canClear = editing !== null && editing !== 'new' && editing.kind === 'gateway'
-  const hint = editing === null || editing === 'new'
-    ? t('gatewayCredentialsHintAdd')
-    : targetChanged
-      ? t('gatewayCredentialsHintRetarget')
-      : t('gatewayCredentialsHintEdit')
+  const hint =
+    editing === null || editing === 'new'
+      ? t('gatewayCredentialsHintAdd')
+      : targetChanged
+        ? t('gatewayCredentialsHintRetarget')
+        : t('gatewayCredentialsHintEdit')
   return (
     <>
       {/* HTML 规范：label 不得含 labeled control 之外的 labelable 元素——「清除」按钮与输入框同处 label 会污染输入框的可访问名称；故外层用 div，字段名用 label htmlFor 关联。 */}
       <div className={css.field}>
         <span className={css.fieldLabelRow}>
-          <label className={css.fieldLabel} htmlFor={tokenFieldId}>{t('fieldGatewayToken')}</label>
-          {canClear
-            ? (
-              <button
-                type="button"
-                className={css.clearPassword}
-                onClick={() => { void onClearToken() }}
-              >
-                {t('gatewayTokenClear')}
-              </button>
-            )
-            : null}
+          <label className={css.fieldLabel} htmlFor={tokenFieldId}>
+            {t('fieldGatewayToken')}
+          </label>
+          {canClear ? (
+            <button
+              type="button"
+              className={css.clearPassword}
+              onClick={() => {
+                void onClearToken()
+              }}
+            >
+              {t('gatewayTokenClear')}
+            </button>
+          ) : null}
         </span>
         <input
           id={tokenFieldId}
@@ -86,24 +100,32 @@ export function GatewayAuthFields({ draft, onChange, fieldErrors, editing, targe
           autoComplete="new-password"
           spellCheck={false}
           placeholder={t('fieldGatewayTokenPlaceholder')}
-          onChange={event => { onChange({ gatewayToken: event.target.value }) }}
+          onChange={event => {
+            onChange({ gatewayToken: event.target.value })
+          }}
         />
-        {fieldErrors.gatewayToken === undefined ? null : <span className={css.error} role="alert">{fieldErrors.gatewayToken}</span>}
+        {fieldErrors.gatewayToken === undefined ? null : (
+          <span className={css.error} role="alert">
+            {fieldErrors.gatewayToken}
+          </span>
+        )}
       </div>
       <div className={css.field}>
         <span className={css.fieldLabelRow}>
-          <label className={css.fieldLabel} htmlFor={passwordFieldId}>{t('fieldGatewayPassword')}</label>
-          {canClear
-            ? (
-              <button
-                type="button"
-                className={css.clearPassword}
-                onClick={() => { void onClearPassword() }}
-              >
-                {t('gatewayPasswordClear')}
-              </button>
-            )
-            : null}
+          <label className={css.fieldLabel} htmlFor={passwordFieldId}>
+            {t('fieldGatewayPassword')}
+          </label>
+          {canClear ? (
+            <button
+              type="button"
+              className={css.clearPassword}
+              onClick={() => {
+                void onClearPassword()
+              }}
+            >
+              {t('gatewayPasswordClear')}
+            </button>
+          ) : null}
         </span>
         <input
           id={passwordFieldId}
@@ -114,9 +136,15 @@ export function GatewayAuthFields({ draft, onChange, fieldErrors, editing, targe
           autoComplete="new-password"
           spellCheck={false}
           placeholder={t('fieldGatewayPasswordPlaceholder')}
-          onChange={event => { onChange({ gatewayPassword: event.target.value }) }}
+          onChange={event => {
+            onChange({ gatewayPassword: event.target.value })
+          }}
         />
-        {fieldErrors.gatewayPassword === undefined ? null : <span className={css.error} role="alert">{fieldErrors.gatewayPassword}</span>}
+        {fieldErrors.gatewayPassword === undefined ? null : (
+          <span className={css.error} role="alert">
+            {fieldErrors.gatewayPassword}
+          </span>
+        )}
       </div>
       <span className={clsx(css.dim, css.spanAll)}>{hint}</span>
     </>
@@ -125,7 +153,13 @@ export function GatewayAuthFields({ draft, onChange, fieldErrors, editing, targe
 
 /** Optional certificate pin. Unlike credentials this is non-secret registry metadata, so edit
  *  prefill and ordinary input binding are required to preserve it. Rendered only for gateway+http+https. */
-export function GatewaySpkiField({ draft, onChange, fieldError, fieldId, t }: {
+export function GatewaySpkiField({
+  draft,
+  onChange,
+  fieldError,
+  fieldId,
+  t,
+}: {
   draft: HostDraft
   onChange: (spkiPin: string) => void
   fieldError: string | undefined
@@ -136,18 +170,20 @@ export function GatewaySpkiField({ draft, onChange, fieldError, fieldId, t }: {
   return (
     <div className={css.field}>
       <span className={css.fieldLabelRow}>
-        <label className={css.fieldLabel} htmlFor={fieldId}>{t('fieldSpkiPin')}</label>
-        {draft.spkiPin === ''
-          ? null
-          : (
-            <button
-              type="button"
-              className={css.clearPassword}
-              onClick={() => { onChange('') }}
-            >
-              {t('spkiPinClear')}
-            </button>
-          )}
+        <label className={css.fieldLabel} htmlFor={fieldId}>
+          {t('fieldSpkiPin')}
+        </label>
+        {draft.spkiPin === '' ? null : (
+          <button
+            type="button"
+            className={css.clearPassword}
+            onClick={() => {
+              onChange('')
+            }}
+          >
+            {t('spkiPinClear')}
+          </button>
+        )}
       </span>
       <input
         id={fieldId}
@@ -158,9 +194,15 @@ export function GatewaySpkiField({ draft, onChange, fieldError, fieldId, t }: {
         autoCorrect="off"
         spellCheck={false}
         placeholder={t('fieldSpkiPinPlaceholder')}
-        onChange={event => { onChange(event.target.value) }}
+        onChange={event => {
+          onChange(event.target.value)
+        }}
       />
-      {fieldError === undefined ? null : <span className={css.error} role="alert">{fieldError}</span>}
+      {fieldError === undefined ? null : (
+        <span className={css.error} role="alert">
+          {fieldError}
+        </span>
+      )}
       <span className={css.dim}>{t('spkiPinHint')}</span>
     </div>
   )

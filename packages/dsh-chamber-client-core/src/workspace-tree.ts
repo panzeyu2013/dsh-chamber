@@ -61,11 +61,15 @@ export function workspaceTreeParents(
 ): Map<string, string | undefined> {
   const real = workspaces.filter(workspace => workspace.synthetic !== true && workspace.ungrouped !== true)
   const paths = real.flatMap(workspace => (workspace.path === undefined ? [] : [workspace.path]))
-  const idByPath = new Map(real.flatMap(workspace => (workspace.path === undefined ? [] : [[workspace.path, workspace.id] as const])))
-  const pathParent = new Map<string, string | undefined>(real.map(workspace => {
-    const parentPath = workspace.path === undefined ? undefined : owningParentFolder(workspace.path, paths)
-    return [workspace.id, parentPath === undefined ? undefined : idByPath.get(parentPath)]
-  }))
+  const idByPath = new Map(
+    real.flatMap(workspace => (workspace.path === undefined ? [] : [[workspace.path, workspace.id] as const])),
+  )
+  const pathParent = new Map<string, string | undefined>(
+    real.map(workspace => {
+      const parentPath = workspace.path === undefined ? undefined : owningParentFolder(workspace.path, paths)
+      return [workspace.id, parentPath === undefined ? undefined : idByPath.get(parentPath)]
+    }),
+  )
   const parents = new Map(pathParent)
   const known = new Set(real.map(workspace => workspace.id))
   for (const workspace of real) {
@@ -93,9 +97,7 @@ export function workspaceTreeParents(
  * Nesting depth per workspace id (0 = top level). An id whose parent chain leaves
  * the map (or is unknown) is depth 0. PURE and cycle-safe.
  */
-export function workspaceTreeDepths(
-  parents: ReadonlyMap<string, string | undefined>,
-): Map<string, number> {
+export function workspaceTreeDepths(parents: ReadonlyMap<string, string | undefined>): Map<string, number> {
   const depths = new Map<string, number>()
   for (const id of parents.keys()) {
     let depth = 0

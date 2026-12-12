@@ -12,16 +12,25 @@
 import { DirectoryBrowseError } from './directory-browse-error.ts'
 import { basenameOf, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
 import {
-  decodeSessionCreateValue, decodeWorkspaceCreateValue, decodeWorkspaceDeleteValue,
+  decodeSessionCreateValue,
+  decodeWorkspaceCreateValue,
+  decodeWorkspaceDeleteValue,
 } from './instance-mutation-values.ts'
 import { InstanceRpcError } from './instance-rpc-error.ts'
 import { pollUntil, sleepMs } from './poll.ts'
 import { isRecord, mintRpcId } from './wire-common.ts'
-import { classifyDispatchedFailure, InstanceDomainMissingError, MutationOutcomeUnknownError, NotForwardedError, ResponseLostError } from './instance-call-errors.ts'
+import {
+  classifyDispatchedFailure,
+  InstanceDomainMissingError,
+  MutationOutcomeUnknownError,
+  NotForwardedError,
+  ResponseLostError,
+} from './instance-call-errors.ts'
 import { InstanceUnavailableError } from './wire-error.ts'
 import { assertSingletonModule } from './singleton.ts'
 import {
-  acquireHttpBudget, HttpBudgetUnscheduledError,
+  acquireHttpBudget,
+  HttpBudgetUnscheduledError,
   httpBudgetLaneFor,
   httpBudgetLeaseFor,
   MAX_LONG_UNARY_LEASE_MS,
@@ -35,7 +44,8 @@ import {
   ARCHIVE_CLEANUP_PURGE_METHOD,
   archiveCleanupEndpoint,
   archiveCleanupPurgeArgs,
-  mutationCallBudgetMs, sourceBoundBasePath,
+  mutationCallBudgetMs,
+  sourceBoundBasePath,
 } from '@dsh-chamber/dsh-chamber-wire'
 export { basenameOf } from './session-display.ts'
 export { InstanceRpcError } from './instance-rpc-error.ts'
@@ -77,7 +87,16 @@ export interface InstanceAggregate extends InstanceSnapshot {
 }
 
 export function emptyAggregate(state: InstanceAggregateState, error: string | null = null): InstanceAggregate {
-  return { state, workspaces: [], sessions: [], archivedSessionIds: [], archiveSetKnown: false, pinnedSessionIds: [], pinSetKnown: false, error }
+  return {
+    state,
+    workspaces: [],
+    sessions: [],
+    archivedSessionIds: [],
+    archiveSetKnown: false,
+    pinnedSessionIds: [],
+    pinSetKnown: false,
+    error,
+  }
 }
 
 /**
@@ -87,7 +106,10 @@ export function emptyAggregate(state: InstanceAggregateState, error: string | nu
  */
 export type UnaryResult<T = unknown> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: { readonly code: string; readonly message: string; readonly details: unknown } }
+  | {
+      readonly ok: false
+      readonly error: { readonly code: string; readonly message: string; readonly details: unknown }
+    }
 
 /**
  * The control plane answers non-ready instances with an explicit
@@ -226,18 +248,17 @@ class InstanceApiClient {
     // the 30s responsiveness bound.
     const mutation = options.mutation ?? MUTATION_ENDPOINTS.has(endpoint)
     const defaultTimeoutMs = mutation ? mutationCallBudgetMs(bodyBytes) : DEFAULT_TIMEOUT_MS
-    const timeoutMs = Number.isFinite(options.timeoutMs) && (options.timeoutMs ?? 0) > 0
-      ? options.timeoutMs as number
-      : defaultTimeoutMs
+    const timeoutMs =
+      Number.isFinite(options.timeoutMs) && (options.timeoutMs ?? 0) > 0
+        ? (options.timeoutMs as number)
+        : defaultTimeoutMs
     const budget = await acquireHttpBudget({
       sourceId: this.sourceId,
       kind: 'unary',
       lane: httpBudgetLaneFor(this.sourceId),
       // Mutation timeouts are size-derived (up to ~60 min at the body cap): the lease must
       // not be shorter than the caller's own deadline or the watchdog reaps a live slot.
-      leaseMs: mutation
-        ? httpBudgetLeaseFor(timeoutMs, MAX_LONG_UNARY_LEASE_MS)
-        : httpBudgetLeaseFor(timeoutMs),
+      leaseMs: mutation ? httpBudgetLeaseFor(timeoutMs, MAX_LONG_UNARY_LEASE_MS) : httpBudgetLeaseFor(timeoutMs),
       queueDeadlineAt: Date.now() + Math.min(timeoutMs, 10_000),
       label: 'instance:' + endpoint,
       signal: active,
@@ -273,8 +294,11 @@ class InstanceApiClient {
         // A 404 that is NOT the control plane's own unknown-instance answer means a
         // chamber host domain is not mounted (missing/old host package) — a distinct
         // error class so the UI can project the honest recovery message.
-        if (response.status === 404 && options.notFoundAsDomainMissing === true
-          && failureCode !== 'instance_not_found') {
+        if (
+          response.status === 404 &&
+          options.notFoundAsDomainMissing === true &&
+          failureCode !== 'instance_not_found'
+        ) {
           // The message names the METHOD: a 404 on one domain must never claim
           // another is missing.
           throw new InstanceDomainMissingError(
@@ -298,7 +322,7 @@ class InstanceApiClient {
           ? new MutationOutcomeUnknownError(endpoint)
           : new Error(`transport failure for ${endpoint}: HTTP ${response.status}`)
       }
-      const envelope = await response.json() as {
+      const envelope = (await response.json()) as {
         type?: unknown
         rpcId?: unknown
         result?: { ok?: unknown; value?: unknown; error?: { code?: string; message?: string; details?: unknown } }
@@ -432,7 +456,7 @@ const clients = new Map<string, InstanceApiClient>()
 /** Bind once per logical source. Dial retries and credential refreshes preserve the same client. */
 export function bindInstanceClient(instanceId: string, fingerprint: string): void {
   const current = clients.get(instanceId)
-  if (instanceId === 'local' || current?.fingerprint === fingerprint && !current.signal.aborted) return
+  if (instanceId === 'local' || (current?.fingerprint === fingerprint && !current.signal.aborted)) return
   const client = new InstanceApiClient(instanceId, fingerprint)
   releaseInstanceClient(instanceId)
   clients.set(instanceId, client)
@@ -447,7 +471,11 @@ export function getInstanceClient(instanceId: string, expectedFingerprint?: stri
     client = new InstanceApiClient(instanceId)
     clients.set(instanceId, client)
   }
-  if (expectedFingerprint !== undefined && client.fingerprint !== undefined && expectedFingerprint !== client.fingerprint) {
+  if (
+    expectedFingerprint !== undefined &&
+    client.fingerprint !== undefined &&
+    expectedFingerprint !== client.fingerprint
+  ) {
     throw new NotForwardedError('the selected source was replaced')
   }
   client.signal.throwIfAborted()
@@ -514,13 +542,13 @@ function wrapWireError(err: unknown): Error {
  * ONE vocabulary: the purge path sees the SAME message after wrapWireError prefixes
  * it with 实例不可达：, so a second copy here would silently drop a runtime.
  */
-const NO_RESPONSE_MESSAGE_PATTERN = /fetch failed|failed to fetch|load failed|networkerror|network request failed|terminated/i
+const NO_RESPONSE_MESSAGE_PATTERN =
+  /fetch failed|failed to fetch|load failed|networkerror|network request failed|terminated/i
 
 function isNoResponseError(error: unknown): boolean {
   if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return true
   if (error instanceof ResponseLostError) return true
-  return error instanceof Error && error.name === 'TypeError'
-    && NO_RESPONSE_MESSAGE_PATTERN.test(error.message)
+  return error instanceof Error && error.name === 'TypeError' && NO_RESPONSE_MESSAGE_PATTERN.test(error.message)
 }
 
 /** One directory row of a listing (DirectoryEntry shape, dsh-host-directory-picker/types). */
@@ -608,7 +636,11 @@ function titleOf(summary: any): string | undefined {
  * degraded branch with no destructive action), and the mounted path must never
  * be replaced by this fallback once it has pushed.
  */
-export async function fetchInstanceSnapshot(client: InstanceApiClient, signal?: AbortSignal, options?: CallOptions): Promise<InstanceSnapshot> {
+export async function fetchInstanceSnapshot(
+  client: InstanceApiClient,
+  signal?: AbortSignal,
+  options?: CallOptions,
+): Promise<InstanceSnapshot> {
   let sessionResult: UnaryResult<{ items?: readonly unknown[] }>
   try {
     sessionResult = await client.session.list({}, signal, options)
@@ -621,7 +653,8 @@ export async function fetchInstanceSnapshot(client: InstanceApiClient, signal?: 
   const summaries = ((sessionResult.ok ? sessionResult.value?.items : undefined) ?? []) as any[]
   const sessions: SessionRow[] = summaries.flatMap((summary: any) => {
     // 非字符串 id 的行不是会话行：String() 伪造的假 id 会被导航与归档清理（按 id 行动）当真，丢弃。
-    if (isHiddenSessionOrigin(summary?.origin) || typeof summary?.sessionId !== 'string' || summary.sessionId === '') return []
+    if (isHiddenSessionOrigin(summary?.origin) || typeof summary?.sessionId !== 'string' || summary.sessionId === '')
+      return []
     const row: SessionRow = {
       sessionId: summary.sessionId,
       running: summary.running === true,
@@ -682,11 +715,21 @@ export async function fetchInstanceSnapshot(client: InstanceApiClient, signal?: 
       updatedAt: '',
       synthetic: true,
     }))
-  return { workspaces, sessions, archivedSessionIds: [], archiveSetKnown: false, pinnedSessionIds: [], pinSetKnown: false }
+  return {
+    workspaces,
+    sessions,
+    archivedSessionIds: [],
+    archiveSetKnown: false,
+    pinnedSessionIds: [],
+    pinSetKnown: false,
+  }
 }
 
 /** Read the host's exact directory projection after a named Session claim. */
-export async function readSessionWorkingDirectory(client: InstanceApiClient, sessionId: string): Promise<string | undefined> {
+export async function readSessionWorkingDirectory(
+  client: InstanceApiClient,
+  sessionId: string,
+): Promise<string | undefined> {
   const result = await callAndThrow(() => client.callUnary('session/projections', { request: { sessionId } }))
   const value: unknown = result.ok ? result.value : undefined
   if (!isRecord(value) || value.kind !== 'sequenced' || !isRecord(value.values)) return undefined
@@ -732,8 +775,11 @@ export async function searchSessions(
   const value = result.ok ? result.value : undefined
   const items = (value?.items ?? []) as any[]
   return {
-    items: items.flatMap((item: any) => (typeof item?.sessionId === 'string' && item.sessionId !== ''
-      ? [{ sessionId: item.sessionId, snippet: typeof item.snippet === 'string' ? item.snippet : '' }] : [])),
+    items: items.flatMap((item: any) =>
+      typeof item?.sessionId === 'string' && item.sessionId !== ''
+        ? [{ sessionId: item.sessionId, snippet: typeof item.snippet === 'string' ? item.snippet : '' }]
+        : [],
+    ),
     hasMore: value?.hasMore === true,
   }
 }
@@ -777,7 +823,10 @@ export async function createSession(
   const payload: { workspaceId: string; sessionId?: string } = { workspaceId }
   if (sessionId !== undefined) payload.sessionId = sessionId
   const result = await callAndThrow(() => client.session.create(payload))
-  return decodeSessionCreateValue(result.ok ? result.value : undefined, typeof identity === 'string' ? identity : undefined)
+  return decodeSessionCreateValue(
+    result.ok ? result.value : undefined,
+    typeof identity === 'string' ? identity : undefined,
+  )
 }
 
 /**
@@ -810,10 +859,12 @@ export async function archiveSession(
   sessionId: string,
   options: { stopActivity?: boolean } = {},
 ): Promise<void> {
-  await callAndThrow(() => client.workspace.archiveSession({
-    sessionId,
-    ...(options.stopActivity === true ? { stopActivity: true } : {}),
-  }))
+  await callAndThrow(() =>
+    client.workspace.archiveSession({
+      sessionId,
+      ...(options.stopActivity === true ? { stopActivity: true } : {}),
+    }),
+  )
 }
 
 /**
@@ -1041,15 +1092,15 @@ export async function purgeArchivedSessions(
   const rawErrors = (value as Record<string, unknown> | null | undefined)?.errors
   const errors: ArchiveCleanupPurgeItemError[] = Array.isArray(rawErrors)
     ? rawErrors.flatMap((item: unknown) => {
-      const record = item as Record<string, unknown> | null
-      if (record === null || typeof record !== 'object') return []
-      const sessionId = typeof record.sessionId === 'string' ? record.sessionId : ''
-      const code = typeof record.code === 'string' ? record.code : ''
-      // A missing code is a host contract violation — never fabricate one.
-      if (code === '') return []
-      const message = typeof record.message === 'string' ? record.message : '未知错误'
-      return [{ sessionId, code, message }]
-    })
+        const record = item as Record<string, unknown> | null
+        if (record === null || typeof record !== 'object') return []
+        const sessionId = typeof record.sessionId === 'string' ? record.sessionId : ''
+        const code = typeof record.code === 'string' ? record.code : ''
+        // A missing code is a host contract violation — never fabricate one.
+        if (code === '') return []
+        const message = typeof record.message === 'string' ? record.message : '未知错误'
+        return [{ sessionId, code, message }]
+      })
     : []
   const clearedOrphanMembers = optionalPurgeCount(value, 'clearedOrphanMembers')
   const residentRetainedRoots = optionalIdList(value, 'residentRetainedRoots')
@@ -1188,9 +1239,7 @@ export interface StopSessionsResult {
  * per pass and shared by every closure walk: rescanning the parent map per
  * dequeued id would be O(V·E) per root.
  */
-function sessionChildrenIndex(
-  lineage: SessionRunningLineage | null,
-): ReadonlyMap<string, readonly string[]> {
+function sessionChildrenIndex(lineage: SessionRunningLineage | null): ReadonlyMap<string, readonly string[]> {
   const index = new Map<string, string[]>()
   for (const [child, parent] of lineage?.parents ?? new Map<string, string>()) {
     const bucket = index.get(parent)
@@ -1234,7 +1283,9 @@ export function sessionPurgeClosure(
   childrenOf: ReadonlyMap<string, readonly string[]> = sessionChildrenIndex(lineage),
 ): string[] {
   const closure: string[] = []
-  walkSubagentClosure(roots, childrenOf, (id) => { closure.push(id) })
+  walkSubagentClosure(roots, childrenOf, id => {
+    closure.push(id)
+  })
   return closure
 }
 
@@ -1246,7 +1297,7 @@ function closureContainsAny(
   ids: ReadonlySet<string>,
 ): boolean {
   let hit = false
-  walkSubagentClosure(roots, childrenOf, (id) => {
+  walkSubagentClosure(roots, childrenOf, id => {
     if (!ids.has(id)) return
     hit = true
     return true
@@ -1259,11 +1310,7 @@ function closureContainsAny(
  * accounting (and the user-visible note) is deterministic regardless of RPC
  * interleaving.
  */
-async function mapBounded<T, R>(
-  items: readonly T[],
-  limit: number,
-  run: (item: T) => Promise<R>,
-): Promise<R[]> {
+async function mapBounded<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length)
   let cursor = 0
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -1368,16 +1415,14 @@ export async function stopSessionsForPurge(
   }
   const childrenOf = sessionChildrenIndex(snapshot)
   const roots = [...new Set(sessionIds)]
-  const refusedRoots = excluded.size === 0
-    ? []
-    : roots.filter(root => closureContainsAny([root], childrenOf, excluded))
+  const refusedRoots = excluded.size === 0 ? [] : roots.filter(root => closureContainsAny([root], childrenOf, excluded))
   const kept = roots.filter(root => !refusedRoots.includes(root))
   let running = snapshot.running
   const observedRunning = snapshot.running
   const wanted = sessionPurgeClosure(kept, snapshot, childrenOf).filter(id => !excluded.has(id))
   // Bounded fan-out, input-ordered accounting: a big archived tree otherwise
   // pays N sequential round trips before the purge can start.
-  const outcomes = await mapBounded(wanted, CANCEL_CONCURRENCY, async (sessionId) => {
+  const outcomes = await mapBounded(wanted, CANCEL_CONCURRENCY, async sessionId => {
     try {
       await cancel(client, sessionId)
       return { sessionId, error: null as unknown }
@@ -1411,9 +1456,8 @@ export async function stopSessionsForPurge(
       onProbeError: () => ({ kind: 'stop' }),
       // The last allowed round returns what it observed, so `stillRunning`
       // stays fresh.
-      classify: (next, info) => wanted.every(id => !next.has(id)) || info.last
-        ? { kind: 'done', value: next }
-        : { kind: 'retry' },
+      classify: (next, info) =>
+        wanted.every(id => !next.has(id)) || info.last ? { kind: 'done', value: next } : { kind: 'retry' },
     })
     if (settled !== undefined) running = settled
   }

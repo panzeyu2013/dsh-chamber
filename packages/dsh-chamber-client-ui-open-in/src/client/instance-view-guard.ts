@@ -38,7 +38,8 @@ export interface MenuOwnerSnapshot {
  * when every fact is positively satisfied (fail-closed).
  */
 export function menuOwnerAllowsInteraction(snapshot: MenuOwnerSnapshot): boolean {
-  return snapshot.triggerConnected &&
+  return (
+    snapshot.triggerConnected &&
     snapshot.ownerConnected &&
     snapshot.ownerContainsTrigger &&
     snapshot.ownerIsInstanceView &&
@@ -46,6 +47,7 @@ export function menuOwnerAllowsInteraction(snapshot: MenuOwnerSnapshot): boolean
     !snapshot.ownerHidden &&
     !snapshot.ownerAriaHidden &&
     snapshot.rendered
+  )
 }
 
 /** The owning `.instance-view` of a trigger, or null when the trigger is not inside one. */
@@ -110,7 +112,7 @@ function observeOwnerLifetime(trigger: HTMLElement, onLost: () => void): () => v
     watched.add(current)
   }
 
-  const observer = new Observer((records) => {
+  const observer = new Observer(records => {
     const ancestorAttributeChanged = records.some(record => record.type === 'attributes')
     const ownerChainRemoved = records.some(record =>
       Array.from(record.removedNodes).some(removed =>
@@ -156,7 +158,9 @@ export function useInstanceViewDismissal(
       lostRef.current()
       return
     }
-    const dismiss = (): void => { lostRef.current() }
+    const dismiss = (): void => {
+      lostRef.current()
+    }
     return observeOwnerLifetime(anchor, dismiss)
   }, [open, anchorRef])
 }

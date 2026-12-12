@@ -8,6 +8,7 @@
 //  一例用**真实 BridgeClient**（/bin/sh 子进程、无桩进程）钉住
 //  onTerminated → Supervisor 的生产接线。无 GUI。
 import XCTest
+
 @testable import DSHChamber
 
 /// 假 sidecar 进程（可注入 start 失败、手工触发终止）。
@@ -84,7 +85,8 @@ final class SidecarSupervisorTests: XCTestCase {
     }
 
     private func makeTempDir() -> String {
-        let dir = testTemporaryDirectory
+        let dir =
+            testTemporaryDirectory
             .appendingPathComponent("dsh-supervisor-test-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         tempDirs.append(dir)
@@ -150,8 +152,9 @@ final class SidecarSupervisorTests: XCTestCase {
             }
             // 文案已本地化（lock.notRegularFile）：期望值走同一键表动态构造，
             // 不依赖译文里恰好保留 "fail-closed" 字样（机器语言无关）。
-            XCTAssertEqual(detail, NativeText.format(.lockNotRegularFile, lock.recordPath),
-                           "非规整文件必须给出 lock.notRegularFile 的本地化诊断（含路径）")
+            XCTAssertEqual(
+                detail, NativeText.format(.lockNotRegularFile, lock.recordPath),
+                "非规整文件必须给出 lock.notRegularFile 的本地化诊断（含路径）")
         }
     }
 
@@ -161,7 +164,8 @@ final class SidecarSupervisorTests: XCTestCase {
         let policy = SidecarRestartPolicy()
         var attempts: [Double] = []
         for expected in 1...3 {
-            guard case .restart(let delay, let attempt) = policy.decide(now: Double(expected), attempts: &attempts) else {
+            guard case .restart(let delay, let attempt) = policy.decide(now: Double(expected), attempts: &attempts)
+            else {
                 return XCTFail("第 \(expected) 次应排定重启")
             }
             XCTAssertEqual(delay, 0.5)
@@ -239,9 +243,10 @@ final class SidecarSupervisorTests: XCTestCase {
     func testLifecycleBusyStartIsRetryableNotFatal() {
         let dir = makeTempDir()
         let sidecar = FakeSidecar()
-        sidecar.startError = NSError(domain: "BridgeClient",
-                                     code: BridgeClient.errorCodeLifecycleBusy,
-                                     userInfo: [NSLocalizedDescriptionKey: "busy"])
+        sidecar.startError = NSError(
+            domain: "BridgeClient",
+            code: BridgeClient.errorCodeLifecycleBusy,
+            userInfo: [NSLocalizedDescriptionKey: "busy"])
         let fatal = NSMutableArray()
         let (supervisor, scheduled) = makeSupervisor(dir: dir, sidecar: sidecar, fatalMessages: fatal)
         XCTAssertThrowsError(try supervisor.start())
@@ -259,19 +264,20 @@ final class SidecarSupervisorTests: XCTestCase {
         let fatal = NSMutableArray()
         let (supervisor, scheduled) = makeSupervisor(dir: dir, sidecar: sidecar, fatalMessages: fatal)
         try supervisor.start()
-        sidecar.startError = NSError(domain: "BridgeClient",
-                                     code: BridgeClient.errorCodeLifecycleBusy,
-                                     userInfo: [NSLocalizedDescriptionKey: "busy"])
-        sidecar.terminate(status: 1)                  // 崩溃 → 排定重启
+        sidecar.startError = NSError(
+            domain: "BridgeClient",
+            code: BridgeClient.errorCodeLifecycleBusy,
+            userInfo: [NSLocalizedDescriptionKey: "busy"])
+        sidecar.terminate(status: 1)  // 崩溃 → 排定重启
         XCTAssertEqual(supervisor.state, .restarting)
         XCTAssertEqual(scheduled().count, 1)
-        scheduled()[0]()                              // 第 1 次：code 6 → 排定重试
+        scheduled()[0]()  // 第 1 次：code 6 → 排定重试
         XCTAssertEqual(scheduled().count, 2)
-        scheduled()[1]()                              // 第 2 次
+        scheduled()[1]()  // 第 2 次
         XCTAssertEqual(scheduled().count, 3)
-        scheduled()[2]()                              // 第 3 次
+        scheduled()[2]()  // 第 3 次
         XCTAssertEqual(scheduled().count, 4)
-        scheduled()[3]()                              // 第 4 次：耗尽 → fatal
+        scheduled()[3]()  // 第 4 次：耗尽 → fatal
         XCTAssertEqual(fatal.count, 1, "重试耗尽必须 fatal（不得静默停 .restarting）")
         XCTAssertEqual(supervisor.state, .fatal)
         supervisor.stop()
@@ -339,8 +345,9 @@ final class SidecarSupervisorTests: XCTestCase {
         sidecar.terminate(status: 3)
         XCTAssertEqual(supervisor.state, .fatal)
         XCTAssertEqual(fatal.count, 1)
-        XCTAssertEqual(fatal[0] as? String, NativeText.string(.supervisorLockBusy),
-                       "exit=3 的 fatal 文案必须是键表 supervisor.lockBusy 的本地化整句")
+        XCTAssertEqual(
+            fatal[0] as? String, NativeText.string(.supervisorLockBusy),
+            "exit=3 的 fatal 文案必须是键表 supervisor.lockBusy 的本地化整句")
         XCTAssertTrue(scheduled().isEmpty, "锁冲突不重启（重启必再撞同一锁）")
         supervisor.stop()
     }
@@ -355,9 +362,10 @@ final class SidecarSupervisorTests: XCTestCase {
         sidecar.terminate(status: 70)
         XCTAssertEqual(supervisor.state, .fatal)
         XCTAssertEqual(fatal.count, 1)
-        XCTAssertEqual(fatal[0] as? String,
-                       SidecarStartupFailure.make(exitCode: 70, stderr: "").message,
-                       "exit=70 的 fatal 必须走 SidecarStartupFailure 的本地化启动失败文案")
+        XCTAssertEqual(
+            fatal[0] as? String,
+            SidecarStartupFailure.make(exitCode: 70, stderr: "").message,
+            "exit=70 的 fatal 必须走 SidecarStartupFailure 的本地化启动失败文案")
         XCTAssertTrue(scheduled().isEmpty, "启动失败不排定重启")
         supervisor.stop()
     }
@@ -377,10 +385,12 @@ final class SidecarSupervisorTests: XCTestCase {
         XCTAssertEqual(supervisor.state, .fatal)
         XCTAssertEqual(fatal.count, 1)
         let policy = SidecarRestartPolicy()
-        XCTAssertEqual(fatal[0] as? String,
-                       NativeText.format(.supervisorCrashLoop,
-                                         policy.maxRestarts, Int(policy.window)),
-                       "重启耗尽的 fatal 必须是键表 supervisor.crashLoop 的本地化整句")
+        XCTAssertEqual(
+            fatal[0] as? String,
+            NativeText.format(
+                .supervisorCrashLoop,
+                policy.maxRestarts, Int(policy.window)),
+            "重启耗尽的 fatal 必须是键表 supervisor.crashLoop 的本地化整句")
         supervisor.stop()
     }
 
@@ -410,10 +420,12 @@ final class SidecarSupervisorTests: XCTestCase {
         XCTAssertEqual(state, .fatal, "启动期退出不得发布 .running")
         XCTAssertEqual(supervisor.state, .fatal)
         XCTAssertEqual(fatal.count, 1)
-        XCTAssertEqual(fatal[0] as? String,
-                       NativeText.format(.supervisorStartupExit, Int(1),
-                                         SidecarStartupFailure.make(exitCode: 1, stderr: "").message),
-                       "启动期退出的 fatal 必须是键表 supervisor.startupExit 的本地化整句")
+        XCTAssertEqual(
+            fatal[0] as? String,
+            NativeText.format(
+                .supervisorStartupExit, Int(1),
+                SidecarStartupFailure.make(exitCode: 1, stderr: "").message),
+            "启动期退出的 fatal 必须是键表 supervisor.startupExit 的本地化整句")
         XCTAssertTrue(scheduled().isEmpty, "启动期退出不排定重启")
         supervisor.stop()
     }
@@ -465,9 +477,10 @@ final class SidecarSupervisorTests: XCTestCase {
             dependencies: .init(
                 makeSidecar: {
                     launchCount += 1
-                    let bridge = BridgeClient(nodePath: "/bin/sh",
-                                              arguments: ["-c", "sleep 0.3; exit 1"],
-                                              environment: [:])
+                    let bridge = BridgeClient(
+                        nodePath: "/bin/sh",
+                        arguments: ["-c", "sleep 0.3; exit 1"],
+                        environment: [:])
                     bridges.append(bridge)
                     return bridge
                 },
@@ -480,9 +493,10 @@ final class SidecarSupervisorTests: XCTestCase {
         XCTAssertTrue(bridges[0].isRunning, "第一个真实 sidecar 进程应已拉起")
 
         // 自然退出（exit 1）→ 真实 BridgeClient 的 onTerminated → Supervisor。
-        XCTAssertTrue(pollUntil(timeout: 5) { supervisor.state == .restarting },
-                      "真实 BridgeClient 的自然退出必须驱动 Supervisor 进入退避重启"
-                      + "（当前状态 \(supervisor.state)）")
+        XCTAssertTrue(
+            pollUntil(timeout: 5) { supervisor.state == .restarting },
+            "真实 BridgeClient 的自然退出必须驱动 Supervisor 进入退避重启"
+                + "（当前状态 \(supervisor.state)）")
         XCTAssertEqual(scheduled.count, 1, "崩溃应排定一次重启")
         XCTAssertFalse(bridges[0].isRunning, "第一个进程应已自然退出")
 

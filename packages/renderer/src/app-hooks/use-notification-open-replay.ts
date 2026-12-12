@@ -27,14 +27,17 @@ export interface NotificationOpenReplayInputs {
 
 export function useNotificationOpenReplay(inputs: NotificationOpenReplayInputs): void {
   const {
-    rosterGate, pendingRosterNotificationOpensRef, liveServerIdsRef, acknowledgeNotificationOpen,
-    enqueueNotificationOpen, reportNotificationAckFailure, roster, liveServerIds,
+    rosterGate,
+    pendingRosterNotificationOpensRef,
+    liveServerIdsRef,
+    acknowledgeNotificationOpen,
+    enqueueNotificationOpen,
+    reportNotificationAckFailure,
+    roster,
+    liveServerIds,
   } = inputs
   useEffect(() => {
-    if (
-      !rosterGate.isSettled()
-      || pendingRosterNotificationOpensRef.current.length === 0
-    ) return
+    if (!rosterGate.isSettled() || pendingRosterNotificationOpensRef.current.length === 0) return
     const pending = pendingRosterNotificationOpensRef.current
     pendingRosterNotificationOpensRef.current = []
     for (const open of pending) {
@@ -54,5 +57,8 @@ export function useNotificationOpenReplay(inputs: NotificationOpenReplayInputs):
     acknowledgeNotificationOpen,
     enqueueNotificationOpen,
     reportNotificationAckFailure,
+    liveServerIdsRef,
+    pendingRosterNotificationOpensRef,
+    rosterGate,
   ])
 }

@@ -166,7 +166,7 @@ async function probeWithExpectedNames(
  * projection verbatim, and "probe failed" with no name is an invisible failure.
  */
 function failedProbeNames(probes: readonly ProbeResult[]): string[] {
-  return probes.filter((probe) => !probe.ok).map((probe) => probe.name)
+  return probes.filter(probe => !probe.ok).map(probe => probe.name)
 }
 
 /** Render probe names as a parenthesized suffix (`''` when there are none). */
@@ -181,8 +181,11 @@ function namedProbes(names: readonly string[]): string {
  */
 function abortedOutcome(): ApplyOutcome {
   return makeOutcome({
-    status: 'failed', retainPending: true, runtimeBlocked: false,
-    retryAction: null, failureKind: null,
+    status: 'failed',
+    retainPending: true,
+    runtimeBlocked: false,
+    retryAction: null,
+    failureKind: null,
     error: '运行时激活事务已被宿主中止；持久化现场将在下次启动续作',
   })
 }
@@ -209,10 +212,12 @@ function advance(
     updatedAt: (deps.now?.() ?? new Date()).toISOString(),
   }
   const latest = deps.readActivationJournal?.()
-  if (latest?.kind === 'valid'
-    && latest.journal.startedAt === journal.startedAt
-    && latest.journal.targetVersion === journal.targetVersion
-    && latest.journal.nextIntent !== null) {
+  if (
+    latest?.kind === 'valid' &&
+    latest.journal.startedAt === journal.startedAt &&
+    latest.journal.targetVersion === journal.targetVersion &&
+    latest.journal.nextIntent !== null
+  ) {
     next = { ...next, nextIntent: latest.journal.nextIntent }
   }
   deps.writeActivationJournal(next)
@@ -251,33 +256,43 @@ async function prepareJournal(opts: ApplyOptions): Promise<ActivationJournal | A
   if (existing !== null && existing.phase !== 'intent') return existing
   if (existing !== null && existing.targetVersion !== pendingVersion) {
     return makeOutcome({
-      status: 'failed', retainPending: true, runtimeBlocked: true,
-      failureKind: 'journal', error: 'activation journal target 与 pending 不一致',
+      status: 'failed',
+      retainPending: true,
+      runtimeBlocked: true,
+      failureKind: 'journal',
+      error: 'activation journal target 与 pending 不一致',
     })
   }
   const targetIsBuiltin = existing?.targetIsBuiltin ?? opts.targetIsBuiltin === true
   const intentKind = existing?.intentKind ?? opts.intentKind ?? 'version-switch'
   const manualRollback = existing?.manualRollback ?? opts.manualRollback === true
-  const validIntent = intentKind === 'version-switch'
-    ? !targetIsBuiltin
-    : targetIsBuiltin && !manualRollback
+  const validIntent = intentKind === 'version-switch' ? !targetIsBuiltin : targetIsBuiltin && !manualRollback
   if (!validIntent) {
     return makeOutcome({
-      status: 'failed', retainPending: true, runtimeBlocked: true,
-      failureKind: 'journal', error: 'activation intent kind 与 target 不一致',
+      status: 'failed',
+      retainPending: true,
+      runtimeBlocked: true,
+      failureKind: 'journal',
+      error: 'activation intent kind 与 target 不一致',
     })
   }
   if (targetIsBuiltin && pendingVersion !== opts.builtinVersion) {
     return makeOutcome({
-      status: 'failed', retainPending: true, runtimeBlocked: true,
-      failureKind: 'journal', error: 'builtin activation target 与 packaged manifest version 不一致',
+      status: 'failed',
+      retainPending: true,
+      runtimeBlocked: true,
+      failureKind: 'journal',
+      error: 'builtin activation target 与 packaged manifest version 不一致',
     })
   }
   // Floor BEFORE any snapshot or pointer switch: a below-floor target must never touch data.
   const floor = runtimeMeetsCompatibilityFloor(pendingVersion, opts.compatibilityFloor)
   if (!floor.ok) {
     return makeOutcome({
-      status: 'failed', retainPending: true, retryAction: 'apply', runtimeBlocked: false,
+      status: 'failed',
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: false,
       failureKind: 'target-invalid',
       error: `${formatRuntimeFloorRefusal('待应用运行时低于兼容下限', floor)}；请选择不低于下限的版本`,
     })
@@ -285,14 +300,22 @@ async function prepareJournal(opts: ApplyOptions): Promise<ActivationJournal | A
   const targetValidation = deps.validateTarget(pendingVersion, targetIsBuiltin)
   if (!targetValidation.ok) {
     return makeOutcome({
-      status: 'failed', retainPending: true, retryAction: 'apply', runtimeBlocked: false,
-      failureKind: 'target-invalid', error: `待应用运行时树无效：${targetValidation.error}`,
+      status: 'failed',
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: false,
+      failureKind: 'target-invalid',
+      error: `待应用运行时树无效：${targetValidation.error}`,
     })
   }
   if (sourceVersion === null) {
     return makeOutcome({
-      status: 'snapshot-failed', retainPending: true, retryAction: 'apply', runtimeBlocked: false,
-      failureKind: 'snapshot', error: '无法确定切换前运行时版本；未触碰指针',
+      status: 'snapshot-failed',
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: false,
+      failureKind: 'snapshot',
+      error: '无法确定切换前运行时版本；未触碰指针',
     })
   }
 
@@ -300,8 +323,11 @@ async function prepareJournal(opts: ApplyOptions): Promise<ActivationJournal | A
   let manual: ManualRollbackPreparation = { snapshotPath: null, stashPath: null }
   if (targetIsBuiltin && manualRollback) {
     return makeOutcome({
-      status: 'failed', retainPending: true, runtimeBlocked: false,
-      failureKind: 'journal', error: 'builtin fallback 不能同时标记 manualRollback',
+      status: 'failed',
+      retainPending: true,
+      runtimeBlocked: false,
+      failureKind: 'journal',
+      error: 'builtin fallback 不能同时标记 manualRollback',
     })
   }
   try {
@@ -309,8 +335,12 @@ async function prepareJournal(opts: ApplyOptions): Promise<ActivationJournal | A
     if (manualRollback) manual = await deps.prepareManualRollback(pendingVersion)
   } catch (error) {
     return makeOutcome({
-      status: 'snapshot-failed', retainPending: true, retryAction: 'apply', runtimeBlocked: false,
-      failureKind: 'snapshot', error: errorText(error),
+      status: 'snapshot-failed',
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: false,
+      failureKind: 'snapshot',
+      error: errorText(error),
     })
   }
 
@@ -336,18 +366,23 @@ async function prepareJournal(opts: ApplyOptions): Promise<ActivationJournal | A
   }
   try {
     const latest = deps.readActivationJournal?.()
-    const durablePrepared: ActivationJournal = latest?.kind === 'valid'
-      && latest.journal.startedAt === prepared.startedAt
-      && latest.journal.targetVersion === prepared.targetVersion
-      && latest.journal.nextIntent !== null
-      ? { ...prepared, nextIntent: latest.journal.nextIntent }
-      : prepared
+    const durablePrepared: ActivationJournal =
+      latest?.kind === 'valid' &&
+      latest.journal.startedAt === prepared.startedAt &&
+      latest.journal.targetVersion === prepared.targetVersion &&
+      latest.journal.nextIntent !== null
+        ? { ...prepared, nextIntent: latest.journal.nextIntent }
+        : prepared
     deps.writeActivationJournal(durablePrepared)
     return durablePrepared
   } catch (error) {
     return makeOutcome({
-      status: 'snapshot-failed', snapshotPath: preSwapSnapshot, retainPending: true,
-      retryAction: 'apply', runtimeBlocked: false, failureKind: 'journal',
+      status: 'snapshot-failed',
+      snapshotPath: preSwapSnapshot,
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: false,
+      failureKind: 'journal',
       error: `无法持久化激活事务；未触碰指针：${errorText(error)}`,
     })
   }
@@ -385,7 +420,8 @@ async function restoreJournalSnapshot(
 ): Promise<{ path: string | null; restoreOutcome: 'complete' | 'half' | 'incomplete'; error: string | null }> {
   if (snapshotName === null) return { path: null, restoreOutcome: 'incomplete', error: 'journal snapshot 缺失' }
   const snapshotPath = await deps.resolveSnapshotName(snapshotName)
-  if (snapshotPath === null) return { path: null, restoreOutcome: 'incomplete', error: `journal snapshot ${snapshotName} 缺失或不可信` }
+  if (snapshotPath === null)
+    return { path: null, restoreOutcome: 'incomplete', error: `journal snapshot ${snapshotName} 缺失或不可信` }
   try {
     return { path: snapshotPath, restoreOutcome: await deps.restore(snapshotPath), error: null }
   } catch (error) {
@@ -403,8 +439,12 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
   const preSwapPath = await resolvePreSwap(journal, deps)
   if (preSwapPath === null) {
     return makeOutcome({
-      status: 'failed', retainPending: true, runtimeBlocked: true, retryAction: 'restore',
-      failureKind: 'journal', rollbackTarget: journal.rollbackTarget,
+      status: 'failed',
+      retainPending: true,
+      runtimeBlocked: true,
+      retryAction: 'restore',
+      failureKind: 'journal',
+      rollbackTarget: journal.rollbackTarget,
       error: 'pre-swap snapshot 缺失；拒绝继续回退',
     })
   }
@@ -412,8 +452,9 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
   // Floor first: a below-floor rollback target can never run under this build, so its
   // tree validity is irrelevant — the transaction must still restore the pre-swap data
   // and then degrade to the builtin tree (P3-7). `restore-complete` reuses this.
-  const rollbackTargetBelowFloor = journal.rollbackTarget !== null
-    && !runtimeMeetsCompatibilityFloor(journal.rollbackTarget, opts.compatibilityFloor).ok
+  const rollbackTargetBelowFloor =
+    journal.rollbackTarget !== null &&
+    !runtimeMeetsCompatibilityFloor(journal.rollbackTarget, opts.compatibilityFloor).ok
   let degradedByFloor = false
 
   // A builtin fallback below the owner floor can never run under this build. Refuse
@@ -423,15 +464,19 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
     const verdict = runtimeMeetsCompatibilityFloor(opts.builtinVersion, opts.compatibilityFloor)
     if (verdict.ok) return null
     return makeOutcome({
-      status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', swapAttempted: true,
-      retainPending: true, retryAction: null, runtimeBlocked: true, failureKind: 'terminal',
+      status: 'failed',
+      snapshotPath: preSwapPath,
+      restoreOutcome: 'complete',
+      swapAttempted: true,
+      retainPending: true,
+      retryAction: null,
+      runtimeBlocked: true,
+      failureKind: 'terminal',
       error: `${formatRuntimeFloorRefusal('内建回退运行时低于兼容下限', verdict)}；拒绝启动旧锚`,
     })
   }
 
-  if (journal.phase === 'rollback-needed'
-    || journal.phase === 'restoring'
-    || journal.phase === 'restore-complete') {
+  if (journal.phase === 'rollback-needed' || journal.phase === 'restoring' || journal.phase === 'restore-complete') {
     const fallbackVersion = journal.rollbackTarget ?? opts.builtinVersion
     // A floor-refused target is never probed, so validating it could only preempt the
     // builtin degradation with a tree-invalid verdict (the P3-7 edge).
@@ -439,9 +484,15 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
       const fallbackValidation = deps.validateTarget(fallbackVersion, journal.rollbackTarget === null)
       if (!fallbackValidation.ok) {
         return makeOutcome({
-          status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-          retainPending: true, retryAction: 'apply', runtimeBlocked: true, swapAttempted: true,
-          failureKind: 'target-invalid', error: `回退运行时树无效：${fallbackValidation.error}`,
+          status: 'failed',
+          snapshotPath: preSwapPath,
+          rollbackTarget: journal.rollbackTarget,
+          retainPending: true,
+          retryAction: 'apply',
+          runtimeBlocked: true,
+          swapAttempted: true,
+          failureKind: 'target-invalid',
+          error: `回退运行时树无效：${fallbackValidation.error}`,
         })
       }
     }
@@ -452,27 +503,45 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
       await deps.stopHost()
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        retainPending: true, retryAction: 'apply', runtimeBlocked: true, swapAttempted: true,
-        failureKind: 'stop-host', error: `无法停止失败运行时；未触碰数据：${errorText(error)}`,
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        rollbackTarget: journal.rollbackTarget,
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'stop-host',
+        error: `无法停止失败运行时；未触碰数据：${errorText(error)}`,
       })
     }
     try {
       deps.switchPointer(journal.rollbackTarget)
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        retainPending: true, retryAction: 'apply', runtimeBlocked: true, swapAttempted: true,
-        failureKind: 'rollback-switch', error: `回退指针切换失败（失败运行时已停止，数据未恢复）：${errorText(error)}`,
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        rollbackTarget: journal.rollbackTarget,
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'rollback-switch',
+        error: `回退指针切换失败（失败运行时已停止，数据未恢复）：${errorText(error)}`,
       })
     }
     try {
       journal = advance(journal, 'restoring', deps)
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        retainPending: true, retryAction: 'restore', runtimeBlocked: true, swapAttempted: true,
-        failureKind: 'journal', error: `回退指针已切换但无法记录恢复相位：${errorText(error)}`,
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        rollbackTarget: journal.rollbackTarget,
+        retainPending: true,
+        retryAction: 'restore',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'journal',
+        error: `回退指针已切换但无法记录恢复相位：${errorText(error)}`,
       })
     }
   }
@@ -480,29 +549,49 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
   if (journal.phase === 'restoring') {
     if (currentPointer(deps) !== journal.rollbackTarget) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        retainPending: true, retryAction: 'restore', runtimeBlocked: true, swapAttempted: true,
-        failureKind: 'journal', error: 'restoring journal 与 current rollback pointer 不一致',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        rollbackTarget: journal.rollbackTarget,
+        retainPending: true,
+        retryAction: 'restore',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'journal',
+        error: 'restoring journal 与 current rollback pointer 不一致',
       })
     }
     const restored = await restoreJournalSnapshot(journal.preSwapSnapshotName, deps)
     if (restored.restoreOutcome !== 'complete') {
-      const message = restored.restoreOutcome === 'half'
-        ? `数据恢复失败（现场 .old 保留，可重试恢复）：${restored.error ?? 'snapshot restore 未完成'}`
-        : `数据恢复未完成（现场保留）：${restored.error ?? 'snapshot restore 未完成'}`
+      const message =
+        restored.restoreOutcome === 'half'
+          ? `数据恢复失败（现场 .old 保留，可重试恢复）：${restored.error ?? 'snapshot restore 未完成'}`
+          : `数据恢复未完成（现场保留）：${restored.error ?? 'snapshot restore 未完成'}`
       return makeOutcome({
-        status: 'rolled-back', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        restoreOutcome: restored.restoreOutcome, retainPending: true, retryAction: 'restore',
-        runtimeBlocked: true, swapAttempted: true, failureKind: 'restore', error: message,
+        status: 'rolled-back',
+        snapshotPath: preSwapPath,
+        rollbackTarget: journal.rollbackTarget,
+        restoreOutcome: restored.restoreOutcome,
+        retainPending: true,
+        retryAction: 'restore',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'restore',
+        error: message,
       })
     }
     try {
       journal = advance(journal, 'restore-complete', deps)
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        restoreOutcome: 'complete', retainPending: true, retryAction: 'apply',
-        runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        rollbackTarget: journal.rollbackTarget,
+        restoreOutcome: 'complete',
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'journal',
         error: `数据已恢复但无法记录完成相位：${errorText(error)}`,
       })
     }
@@ -511,9 +600,15 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
   if (journal.phase === 'restore-complete') {
     if (currentPointer(deps) !== journal.rollbackTarget) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        restoreOutcome: 'complete', retainPending: true, retryAction: 'apply',
-        runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        rollbackTarget: journal.rollbackTarget,
+        restoreOutcome: 'complete',
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'journal',
         error: 'restore-complete journal 与 current rollback pointer 不一致',
       })
     }
@@ -532,8 +627,14 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
         journal = advance(journal, 'fallback-builtin', deps, { rollbackTarget: null })
       } catch (error) {
         return makeOutcome({
-          status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', retainPending: true,
-          retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+          status: 'failed',
+          snapshotPath: preSwapPath,
+          restoreOutcome: 'complete',
+          retainPending: true,
+          retryAction: 'apply',
+          runtimeBlocked: true,
+          swapAttempted: true,
+          failureKind: 'journal',
           error: `回退目标低于兼容下限且无法记录内建降级：${errorText(error)}`,
         })
       }
@@ -546,28 +647,43 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
         deps,
       )
       const fallbackProbes = fallbackAttempt.probes
-      const fallbackVerdict = decideVerdict(
-        fallbackProbes,
-        { elapsedMs: 0, observedOnce: true, ...fallbackAttempt.expected },
-      )
+      const fallbackVerdict = decideVerdict(fallbackProbes, {
+        elapsedMs: 0,
+        observedOnce: true,
+        ...fallbackAttempt.expected,
+      })
       if (fallbackVerdict === 'pass') {
         return makeOutcome({
-          status: 'rolled-back', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-          restoreOutcome: 'complete', swapAttempted: true,
+          status: 'rolled-back',
+          snapshotPath: preSwapPath,
+          rollbackTarget: journal.rollbackTarget,
+          restoreOutcome: 'complete',
+          swapAttempted: true,
         })
       }
       if (journal.rollbackTarget === null) {
         return makeOutcome({
-          status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', swapAttempted: true,
-          runtimeBlocked: true, failureKind: 'terminal', error: `内建回退运行时探针失败${namedProbes(failedProbeNames(fallbackProbes))}`,
+          status: 'failed',
+          snapshotPath: preSwapPath,
+          restoreOutcome: 'complete',
+          swapAttempted: true,
+          runtimeBlocked: true,
+          failureKind: 'terminal',
+          error: `内建回退运行时探针失败${namedProbes(failedProbeNames(fallbackProbes))}`,
         })
       }
       try {
         journal = advance(journal, 'fallback-builtin', deps, { rollbackTarget: null })
       } catch (error) {
         return makeOutcome({
-          status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', retainPending: true,
-          retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+          status: 'failed',
+          snapshotPath: preSwapPath,
+          restoreOutcome: 'complete',
+          retainPending: true,
+          retryAction: 'apply',
+          runtimeBlocked: true,
+          swapAttempted: true,
+          failureKind: 'journal',
           error: `回退目标失败且无法记录内建降级：${errorText(error)}`,
         })
       }
@@ -580,13 +696,20 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
     // A resumed fallback-builtin journal no longer stores its rollback target; the
     // immutable pre-swap facts still prove whether that target was below the floor.
     const derivedTarget = initial.phase === 'fallback-builtin' ? delayedRollbackTarget(initial) : null
-    const floorDegraded = degradedByFloor
-      || (derivedTarget !== null && !runtimeMeetsCompatibilityFloor(derivedTarget, opts.compatibilityFloor).ok)
+    const floorDegraded =
+      degradedByFloor ||
+      (derivedTarget !== null && !runtimeMeetsCompatibilityFloor(derivedTarget, opts.compatibilityFloor).ok)
     const builtinValidation = deps.validateTarget(opts.builtinVersion, true)
     if (!builtinValidation.ok) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', retainPending: true,
-        retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'target-invalid',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        restoreOutcome: 'complete',
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'target-invalid',
         error: `内建回退树无效：${builtinValidation.error}`,
       })
     }
@@ -595,8 +718,14 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
       deps.switchPointer(null)
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', retainPending: true,
-        retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'fallback',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        restoreOutcome: 'complete',
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'fallback',
         error: `回退目标失败，落内建运行时也失败：${errorText(error)}`,
       })
     }
@@ -605,27 +734,40 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
       deps,
     )
     const builtinProbes = builtinAttempt.probes
-    const builtinVerdict = decideVerdict(
-      builtinProbes,
-      { elapsedMs: 0, observedOnce: true, ...builtinAttempt.expected },
-    )
+    const builtinVerdict = decideVerdict(builtinProbes, {
+      elapsedMs: 0,
+      observedOnce: true,
+      ...builtinAttempt.expected,
+    })
     const builtinFailureNames = failedProbeNames(builtinProbes).join(', ') || '未报告名称'
     return makeOutcome({
-      status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', swapAttempted: true,
+      status: 'failed',
+      snapshotPath: preSwapPath,
+      restoreOutcome: 'complete',
+      swapAttempted: true,
       retainPending: builtinVerdict !== 'pass',
       retryAction: builtinVerdict !== 'pass' ? 'apply' : null,
-      runtimeBlocked: builtinVerdict !== 'pass', failureKind: 'terminal',
-      error: builtinVerdict === 'pass'
-        ? (floorDegraded ? '回退目标低于兼容下限，已落内建运行时' : '可信回退目标探针失败，已落内建运行时')
-        : (floorDegraded
-          ? `回退目标低于兼容下限且内建运行时探针失败（内建：${builtinFailureNames}）`
-          : `可信回退目标与内建运行时探针均失败（内建：${builtinFailureNames}）`),
+      runtimeBlocked: builtinVerdict !== 'pass',
+      failureKind: 'terminal',
+      error:
+        builtinVerdict === 'pass'
+          ? floorDegraded
+            ? '回退目标低于兼容下限，已落内建运行时'
+            : '可信回退目标探针失败，已落内建运行时'
+          : floorDegraded
+            ? `回退目标低于兼容下限且内建运行时探针失败（内建：${builtinFailureNames}）`
+            : `可信回退目标与内建运行时探针均失败（内建：${builtinFailureNames}）`,
     })
   }
 
   return makeOutcome({
-    status: 'failed', snapshotPath: preSwapPath, retainPending: true, runtimeBlocked: true,
-    retryAction: 'apply', failureKind: 'journal', error: `无法从 journal phase ${journal.phase} 继续回退`,
+    status: 'failed',
+    snapshotPath: preSwapPath,
+    retainPending: true,
+    runtimeBlocked: true,
+    retryAction: 'apply',
+    failureKind: 'journal',
+    error: `无法从 journal phase ${journal.phase} 继续回退`,
   })
 }
 
@@ -640,16 +782,22 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
 
   if (journal.targetVersion !== pendingVersion) {
     return makeOutcome({
-      status: 'failed', retainPending: true, runtimeBlocked: true,
-      failureKind: 'journal', error: 'activation journal target 与 pending 不一致',
+      status: 'failed',
+      retainPending: true,
+      runtimeBlocked: true,
+      failureKind: 'journal',
+      error: 'activation journal target 与 pending 不一致',
     })
   }
   const preSwapPath = await resolvePreSwap(journal, deps)
   if (preSwapPath === null) {
     return makeOutcome({
-      status: 'failed', retainPending: true, runtimeBlocked: journal.phase !== 'prepared',
+      status: 'failed',
+      retainPending: true,
+      runtimeBlocked: journal.phase !== 'prepared',
       retryAction: journal.phase === 'prepared' ? 'apply' : 'restore',
-      failureKind: 'journal', error: 'activation journal 的 pre-swap snapshot 缺失',
+      failureKind: 'journal',
+      error: 'activation journal 的 pre-swap snapshot 缺失',
     })
   }
 
@@ -664,8 +812,13 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
     const targetPointer = journal.targetIsBuiltin ? null : pendingVersion
     const switched = currentPointer(deps) === targetPointer
     return makeOutcome({
-      status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'apply',
-      runtimeBlocked: switched, swapAttempted: switched, failureKind: 'target-invalid',
+      status: 'failed',
+      snapshotPath: preSwapPath,
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: switched,
+      swapAttempted: switched,
+      failureKind: 'target-invalid',
       error: formatRuntimeFloorRefusal(`journal 目标 ${pendingVersion} 低于兼容下限`, resumedFloor),
     })
   }
@@ -673,8 +826,12 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
   if (!targetValidation.ok) {
     const targetPointer = journal.targetIsBuiltin ? null : pendingVersion
     return makeOutcome({
-      status: 'failed', retainPending: true, retryAction: 'apply', runtimeBlocked: currentPointer(deps) === targetPointer,
-      failureKind: 'target-invalid', error: `待应用运行时树无效：${targetValidation.error}`,
+      status: 'failed',
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: currentPointer(deps) === targetPointer,
+      failureKind: 'target-invalid',
+      error: `待应用运行时树无效：${targetValidation.error}`,
     })
   }
 
@@ -685,8 +842,12 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
       const expectedSourcePointer = journal.sourceIsBuiltin ? null : journal.sourceVersion
       if (current !== expectedSourcePointer) {
         return makeOutcome({
-          status: 'failed', snapshotPath: preSwapPath, retainPending: true, runtimeBlocked: true,
-          retryAction: 'apply', failureKind: 'journal',
+          status: 'failed',
+          snapshotPath: preSwapPath,
+          retainPending: true,
+          runtimeBlocked: true,
+          retryAction: 'apply',
+          failureKind: 'journal',
           error: `current pointer 与 journal source 不一致（current=${current ?? 'builtin'}）`,
         })
       }
@@ -694,8 +855,13 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
         deps.switchPointer(targetPointer)
       } catch (error) {
         return makeOutcome({
-          status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'apply',
-          runtimeBlocked: false, swapAttempted: true, failureKind: 'initial-switch',
+          status: 'failed',
+          snapshotPath: preSwapPath,
+          retainPending: true,
+          retryAction: 'apply',
+          runtimeBlocked: false,
+          swapAttempted: true,
+          failureKind: 'initial-switch',
           error: `switchPointer 失败：${errorText(error)}`,
         })
       }
@@ -704,9 +870,14 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
       journal = advance(journal, 'switched', deps)
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'apply',
-        runtimeBlocked: true, swapAttempted: current !== targetPointer,
-        failureKind: 'journal', error: `指针已切换但无法持久化相位：${errorText(error)}`,
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: current !== targetPointer,
+        failureKind: 'journal',
+        error: `指针已切换但无法持久化相位：${errorText(error)}`,
       })
     }
   }
@@ -714,8 +885,13 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
   const targetPointer = journal.targetIsBuiltin ? null : pendingVersion
   if (journal.phase === 'switched' && currentPointer(deps) !== targetPointer) {
     return makeOutcome({
-      status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'apply',
-      runtimeBlocked: true, failureKind: 'journal', error: 'switched journal 与 current pointer 不一致',
+      status: 'failed',
+      snapshotPath: preSwapPath,
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: true,
+      failureKind: 'journal',
+      error: 'switched journal 与 current pointer 不一致',
     })
   }
 
@@ -724,8 +900,13 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
       journal = advance(journal, 'manual-restoring', deps)
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'restore',
-        runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        retainPending: true,
+        retryAction: 'restore',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'journal',
         error: `无法记录手动回滚数据恢复相位：${errorText(error)}`,
       })
     }
@@ -734,27 +915,45 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
   if (journal.phase === 'manual-restoring') {
     if (currentPointer(deps) !== targetPointer) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'restore',
-        runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        retainPending: true,
+        retryAction: 'restore',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'journal',
         error: 'manual-restoring journal 与 current target pointer 不一致',
       })
     }
     const restored = await restoreJournalSnapshot(journal.manualDataSnapshotName, deps)
     if (restored.restoreOutcome !== 'complete') {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, restoreOutcome: restored.restoreOutcome,
-        retainPending: true, retryAction: 'restore', runtimeBlocked: true, swapAttempted: true,
-        failureKind: 'manual-restore', error: restored.restoreOutcome === 'half'
-          ? `目标版本数据恢复失败（现场 .old 保留）：${restored.error ?? 'snapshot restore 未完成'}`
-          : `目标版本数据恢复未完成（现场保留）：${restored.error ?? 'snapshot restore 未完成'}`,
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        restoreOutcome: restored.restoreOutcome,
+        retainPending: true,
+        retryAction: 'restore',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'manual-restore',
+        error:
+          restored.restoreOutcome === 'half'
+            ? `目标版本数据恢复失败（现场 .old 保留）：${restored.error ?? 'snapshot restore 未完成'}`
+            : `目标版本数据恢复未完成（现场保留）：${restored.error ?? 'snapshot restore 未完成'}`,
       })
     }
     try {
       journal = advance(journal, 'manual-restored', deps)
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', retainPending: true,
-        retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        restoreOutcome: 'complete',
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'journal',
         error: `目标版本数据已恢复但无法记录相位：${errorText(error)}`,
       })
     }
@@ -762,21 +961,35 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
 
   if (journal.phase !== 'switched' && journal.phase !== 'manual-restored') {
     return makeOutcome({
-      status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'apply',
-      runtimeBlocked: true, failureKind: 'journal', error: `不支持的 activation journal phase: ${journal.phase}`,
+      status: 'failed',
+      snapshotPath: preSwapPath,
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: true,
+      failureKind: 'journal',
+      error: `不支持的 activation journal phase: ${journal.phase}`,
     })
   }
 
-  if (await delayedVerdict(opts) === 'pass') {
+  if ((await delayedVerdict(opts)) === 'pass') {
     if (!journal.targetIsBuiltin) {
-      try { deps.recordProbePass(pendingVersion) } catch { /* best effort after actual validated probe */ }
+      try {
+        deps.recordProbePass(pendingVersion)
+      } catch {
+        /* best effort after actual validated probe */
+      }
     }
     try {
       journal = advance(journal, 'applied-monitoring', deps, { nextIntent: null })
     } catch (error) {
       return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'apply',
-        runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+        status: 'failed',
+        snapshotPath: preSwapPath,
+        retainPending: true,
+        retryAction: 'apply',
+        runtimeBlocked: true,
+        swapAttempted: true,
+        failureKind: 'journal',
         error: `探针通过但无法持久化 F7 监控上下文：${errorText(error)}`,
       })
     }
@@ -788,8 +1001,14 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
     journal = advance(journal, 'rollback-needed', deps, { rollbackTarget: target })
   } catch (error) {
     return makeOutcome({
-      status: 'failed', snapshotPath: preSwapPath, rollbackTarget: target, retainPending: true,
-      retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+      status: 'failed',
+      snapshotPath: preSwapPath,
+      rollbackTarget: target,
+      retainPending: true,
+      retryAction: 'apply',
+      runtimeBlocked: true,
+      swapAttempted: true,
+      failureKind: 'journal',
       error: `探针失败但无法持久化回退意图：${errorText(error)}`,
     })
   }
@@ -801,8 +1020,11 @@ export async function applyPendingVersion(opts: ApplyOptions): Promise<ApplyOutc
     return await runApplyTransaction(opts)
   } catch (error) {
     return makeOutcome({
-      status: 'failed', retainPending: true, runtimeBlocked: true,
-      failureKind: 'journal', error: errorText(error),
+      status: 'failed',
+      retainPending: true,
+      runtimeBlocked: true,
+      failureKind: 'journal',
+      error: errorText(error),
     })
   }
 }

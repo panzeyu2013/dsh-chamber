@@ -1,3 +1,4 @@
+import AppKit
 //
 //  ShellPageFactsTests.swift
 //  DSHChamberTests
@@ -12,7 +13,7 @@
 //    - "dark": Bool；缺失 = 不改变旧暗色事实（首次出现默认 false）
 //
 import XCTest
-import AppKit
+
 @testable import DSHChamber
 
 final class ShellPageFactsTests: XCTestCase {
@@ -42,15 +43,17 @@ final class ShellPageFactsTests: XCTestCase {
 
     func testResolveZhFamilyIsChinese() {
         for tag in ["zh", "zh-CN", "zh-Hans", "zh-Hans-CN", "zh_CN", "zh-Hant-TW"] {
-            XCTAssertEqual(ShellPageLanguage.resolve(lang: tag), .zh,
-                           "zh 族标签必须解析为 zh：\(tag)")
+            XCTAssertEqual(
+                ShellPageLanguage.resolve(lang: tag), .zh,
+                "zh 族标签必须解析为 zh：\(tag)")
         }
     }
 
     func testResolveOtherNonEmptyTagsAreEnglish() {
         for tag in ["en", "en-US", "ja-JP", "fr", "zhx"] {
-            XCTAssertEqual(ShellPageLanguage.resolve(lang: tag), .en,
-                           "非 zh 族非空标签必须解析为 en：\(tag)")
+            XCTAssertEqual(
+                ShellPageLanguage.resolve(lang: tag), .en,
+                "非 zh 族非空标签必须解析为 en：\(tag)")
         }
     }
 
@@ -108,14 +111,21 @@ final class ShellPageFactsTests: XCTestCase {
     /// 收敛，绝不回退（宿主 sink 依赖严格单调）。
     func testRevisionNeverRollsBackAcrossPageReports() throws {
         let store = ShellPageFactsStore(defaults: defaults)
-        XCTAssertTrue(store.ingest([PayloadKey.lang: "en", PayloadKey.dark: false,
-                                    PayloadKey.revision: NSNumber(value: 5)]))
+        XCTAssertTrue(
+            store.ingest([
+                PayloadKey.lang: "en", PayloadKey.dark: false,
+                PayloadKey.revision: NSNumber(value: 5),
+            ]))
         XCTAssertEqual(try XCTUnwrap(store.current).revision, 5)
         // 页面重载后脚本从 1 重新计数：不得把 revision 拉回 2。
-        XCTAssertTrue(store.ingest([PayloadKey.lang: "zh-CN", PayloadKey.dark: false,
-                                    PayloadKey.revision: NSNumber(value: 2)]))
-        XCTAssertEqual(try XCTUnwrap(store.current).revision, 6,
-                       "max(上报 2, 旧 5 + 1) = 6")
+        XCTAssertTrue(
+            store.ingest([
+                PayloadKey.lang: "zh-CN", PayloadKey.dark: false,
+                PayloadKey.revision: NSNumber(value: 2),
+            ]))
+        XCTAssertEqual(
+            try XCTUnwrap(store.current).revision, 6,
+            "max(上报 2, 旧 5 + 1) = 6")
         // 对账路径不带 revision → 旧值 + 1。
         XCTAssertTrue(store.ingest([PayloadKey.dark: true]))
         XCTAssertEqual(try XCTUnwrap(store.current).revision, 7)
@@ -123,8 +133,9 @@ final class ShellPageFactsTests: XCTestCase {
 
     func testEmptyOrMissingLanguageNeverConstitutesAFact() {
         let store = ShellPageFactsStore(defaults: defaults)
-        XCTAssertFalse(store.ingest([PayloadKey.lang: "", PayloadKey.dark: true]),
-                       "空串语言不构成语言事实，首报时整体不产生 current")
+        XCTAssertFalse(
+            store.ingest([PayloadKey.lang: "", PayloadKey.dark: true]),
+            "空串语言不构成语言事实，首报时整体不产生 current")
         XCTAssertNil(store.current)
         XCTAssertFalse(store.ingest([PayloadKey.lang: NSNull(), PayloadKey.dark: true]))
         XCTAssertNil(store.current, "JS null（NSNull）与字段缺失同义")
@@ -135,11 +146,13 @@ final class ShellPageFactsTests: XCTestCase {
     func testEmptyLanguageKeepsPreviousLanguageWhileDarknessStillApplies() throws {
         let store = ShellPageFactsStore(defaults: defaults)
         XCTAssertTrue(store.ingest([PayloadKey.lang: "en-US", PayloadKey.dark: false]))
-        XCTAssertFalse(store.ingest([PayloadKey.lang: "", PayloadKey.dark: false]),
-                       "空串语言不构成事实：整体无变化时返回 false")
+        XCTAssertFalse(
+            store.ingest([PayloadKey.lang: "", PayloadKey.dark: false]),
+            "空串语言不构成事实：整体无变化时返回 false")
         XCTAssertEqual(try XCTUnwrap(store.current).language, .en, "必须保留旧语言")
-        XCTAssertTrue(store.ingest([PayloadKey.lang: "", PayloadKey.dark: true]),
-                      "空串语言的上报里，暗色变化仍必须生效")
+        XCTAssertTrue(
+            store.ingest([PayloadKey.lang: "", PayloadKey.dark: true]),
+            "空串语言的上报里，暗色变化仍必须生效")
         let facts = try XCTUnwrap(store.current)
         XCTAssertEqual(facts.language, .en, "语言仍必须保留旧值")
         XCTAssertTrue(facts.pageIsDark)
@@ -149,8 +162,9 @@ final class ShellPageFactsTests: XCTestCase {
         let store = ShellPageFactsStore(defaults: defaults)
         // 首报必须同时构成语言与主题（脚本每次 postMessage 都带 lang + dark）；
         // 只有一半的上报在没有旧值时不算事实。
-        XCTAssertFalse(store.ingest([PayloadKey.lang: "zh-CN"]),
-                       "只有语言、没有旧主题事实的上报不产生 current")
+        XCTAssertFalse(
+            store.ingest([PayloadKey.lang: "zh-CN"]),
+            "只有语言、没有旧主题事实的上报不产生 current")
         XCTAssertNil(store.current)
         XCTAssertTrue(store.ingest([PayloadKey.lang: "zh-CN", PayloadKey.dark: false]))
         var facts = try XCTUnwrap(store.current)
@@ -176,30 +190,37 @@ final class ShellPageFactsTests: XCTestCase {
         XCTAssertEqual(restored.language, .zh)
         XCTAssertTrue(restored.pageIsDark)
         XCTAssertGreaterThan(restored.revision, 0)
-        XCTAssertFalse(reloaded.ingest([PayloadKey.lang: "zh-CN", PayloadKey.dark: true]),
-                       "持久化恢复后重复上报仍必须幂等")
+        XCTAssertFalse(
+            reloaded.ingest([PayloadKey.lang: "zh-CN", PayloadKey.dark: true]),
+            "持久化恢复后重复上报仍必须幂等")
     }
 
     // MARK: - ShellLanguagePolicy
 
     func testAppleLanguagesOverrideOnlyWhenFamiliesDiffer() {
-        XCTAssertEqual(ShellLanguagePolicy.appleLanguagesOverride(page: .zh, systemLanguages: ["en-US"]),
-                       ["zh-Hans"], "页面 zh + 系统 en：原生面必须跟随页面（zh-Hans）")
-        XCTAssertEqual(ShellLanguagePolicy.appleLanguagesOverride(page: .en, systemLanguages: ["zh-Hans-CN"]),
-                       ["en"], "页面 en + 系统 zh：原生面必须跟随页面（en）")
-        XCTAssertNil(ShellLanguagePolicy.appleLanguagesOverride(page: .zh, systemLanguages: ["zh-Hans-CN"]),
-                     "同族（系统 zh-Hans-CN）不得覆盖 AppleLanguages")
-        XCTAssertNil(ShellLanguagePolicy.appleLanguagesOverride(page: .en, systemLanguages: ["en-US"]),
-                     "同族（系统 en-US）不得覆盖 AppleLanguages")
+        XCTAssertEqual(
+            ShellLanguagePolicy.appleLanguagesOverride(page: .zh, systemLanguages: ["en-US"]),
+            ["zh-Hans"], "页面 zh + 系统 en：原生面必须跟随页面（zh-Hans）")
+        XCTAssertEqual(
+            ShellLanguagePolicy.appleLanguagesOverride(page: .en, systemLanguages: ["zh-Hans-CN"]),
+            ["en"], "页面 en + 系统 zh：原生面必须跟随页面（en）")
+        XCTAssertNil(
+            ShellLanguagePolicy.appleLanguagesOverride(page: .zh, systemLanguages: ["zh-Hans-CN"]),
+            "同族（系统 zh-Hans-CN）不得覆盖 AppleLanguages")
+        XCTAssertNil(
+            ShellLanguagePolicy.appleLanguagesOverride(page: .en, systemLanguages: ["en-US"]),
+            "同族（系统 en-US）不得覆盖 AppleLanguages")
     }
 
     func testAppleLanguagesOverrideHandlesZhFamilyVariants() {
         for system in [["zh"], ["zh-Hans"], ["zh-Hans-CN"], ["zh-Hant-TW"]] {
-            XCTAssertNil(ShellLanguagePolicy.appleLanguagesOverride(page: .zh, systemLanguages: system),
-                         "系统 \(system) 属 zh 族且页面 zh → 跟系统（nil）")
+            XCTAssertNil(
+                ShellLanguagePolicy.appleLanguagesOverride(page: .zh, systemLanguages: system),
+                "系统 \(system) 属 zh 族且页面 zh → 跟系统（nil）")
         }
-        XCTAssertEqual(ShellLanguagePolicy.appleLanguagesOverride(page: .en, systemLanguages: ["zh-Hant-TW"]),
-                       ["en"], "zh 族变体不得被误判为 en 族")
+        XCTAssertEqual(
+            ShellLanguagePolicy.appleLanguagesOverride(page: .en, systemLanguages: ["zh-Hant-TW"]),
+            ["en"], "zh 族变体不得被误判为 en 族")
     }
 
     // MARK: - ShellAppearancePolicy
@@ -210,48 +231,60 @@ final class ShellPageFactsTests: XCTestCase {
     }
 
     func testAppearancePolicyForcesPageThemeWhenDifferent() {
-        XCTAssertEqual(ShellAppearancePolicy.appearanceName(pageIsDark: true, systemIsDark: false),
-                       .darkAqua, "页面深色 + 系统浅色 → 强制 darkAqua")
-        XCTAssertEqual(ShellAppearancePolicy.appearanceName(pageIsDark: false, systemIsDark: true),
-                       .aqua, "页面浅色 + 系统深色 → 强制 aqua")
+        XCTAssertEqual(
+            ShellAppearancePolicy.appearanceName(pageIsDark: true, systemIsDark: false),
+            .darkAqua, "页面深色 + 系统浅色 → 强制 darkAqua")
+        XCTAssertEqual(
+            ShellAppearancePolicy.appearanceName(pageIsDark: false, systemIsDark: true),
+            .aqua, "页面浅色 + 系统深色 → 强制 aqua")
     }
 
     // MARK: - ShellPageFactsScript 形状
 
     func testFactsScriptShape() throws {
-        XCTAssertEqual(ShellPageFactsScript.messageName, "dshChamberFacts",
-                       "回包名是 native 侧 addScriptMessageHandler 的锁步常量")
+        XCTAssertEqual(
+            ShellPageFactsScript.messageName, "dshChamberFacts",
+            "回包名是 native 侧 addScriptMessageHandler 的锁步常量")
         let source = ShellPageFactsScript.source()
         XCTAssertFalse(source.isEmpty, "内联 JS 不得为空")
         XCTAssertEqual(source, ShellPageFactsScript.source(), "source() 每次必须返回同一文本（纯函数）")
-        XCTAssertTrue(source.contains(ShellPageFactsScript.messageName),
-                      "脚本必须把 messageName 字面量写进 postMessage 目标")
-        XCTAssertTrue(source.contains("MutationObserver"),
-                      "必须用 MutationObserver 订阅 document 事实变化")
-        XCTAssertTrue(source.contains("documentElement"),
-                      "语言事实读自 documentElement.lang")
-        XCTAssertTrue(source.contains("postMessage") || source.contains("webkit.messageHandlers"),
-                      "必须经 WKWebView message handler 上报")
+        XCTAssertTrue(
+            source.contains(ShellPageFactsScript.messageName),
+            "脚本必须把 messageName 字面量写进 postMessage 目标")
+        XCTAssertTrue(
+            source.contains("MutationObserver"),
+            "必须用 MutationObserver 订阅 document 事实变化")
+        XCTAssertTrue(
+            source.contains("documentElement"),
+            "语言事实读自 documentElement.lang")
+        XCTAssertTrue(
+            source.contains("postMessage") || source.contains("webkit.messageHandlers"),
+            "必须经 WKWebView message handler 上报")
         // 观察面收窄（性能）：事实只来自 html/body 自身的属性与 head/body 的直接子节点
         // 插入。childList 加全树观察会让页面的**每一次**节点增删（流式 token、虚拟列表
         // 换行）都生成 MutationRecord 并回调本壳——那是页面级线性成本，必须钉死不存在。
-        XCTAssertFalse(source.contains("subtree"),
-                       "事实观察者绝不订阅整棵子树（childList 全树 = 页面级线性成本）")
-        XCTAssertTrue(source.contains("document.body"),
-                      "body 的属性事实（data-ds-dark-theme）必须单独观察")
-        XCTAssertTrue(source.contains("document.head"),
-                      "head 的直接子节点（meta）必须观察插入面")
+        XCTAssertFalse(
+            source.contains("subtree"),
+            "事实观察者绝不订阅整棵子树（childList 全树 = 页面级线性成本）")
+        XCTAssertTrue(
+            source.contains("document.body"),
+            "body 的属性事实（data-ds-dark-theme）必须单独观察")
+        XCTAssertTrue(
+            source.contains("document.head"),
+            "head 的直接子节点（meta）必须观察插入面")
         let attributeFilter = attributeFilterSource(source)
         XCTAssertFalse(attributeFilter.isEmpty, "脚本必须设置 attributeFilter（否则收不到属性变化）")
         // 观察面是 HTML 属性名：lang、data-ds-dark-theme，以及 html 内联
         // color-scheme 的载体 style（没有叫 color-scheme 的 HTML 属性）；
         // 主题判定单独读 root.style.colorScheme，故这里只钉 style 载体。
         for attribute in ["lang", "style", "data-ds-dark-theme"] {
-            XCTAssertTrue(attributeFilter.contains(attribute),
-                          "attributeFilter 必须观察 \(attribute)：\(attributeFilter)")
+            XCTAssertTrue(
+                attributeFilter.contains(attribute),
+                "attributeFilter 必须观察 \(attribute)：\(attributeFilter)")
         }
-        XCTAssertTrue(source.contains("colorScheme"),
-                      "主题事实必须读 html 内联 color-scheme（style.colorScheme）")
+        XCTAssertTrue(
+            source.contains("colorScheme"),
+            "主题事实必须读 html 内联 color-scheme（style.colorScheme）")
         // 上报载荷键锁步：JS postMessage 的键必须与 store.ingest 消费的一致。
         XCTAssertTrue(source.contains("lang:"), "上报载荷必须带 lang 键")
         XCTAssertTrue(source.contains("dark:"), "上报载荷必须带 dark 键")
@@ -259,25 +292,31 @@ final class ShellPageFactsTests: XCTestCase {
         // 幂等护栏：同一文档重复注入（reload / 重新装配）不得叠加第二个 observer。
         let marker = try NSRegularExpression(pattern: #"__dshChamberFacts[A-Za-z0-9_]*"#)
         let whole = NSRange(source.startIndex..<source.endIndex, in: source)
-        XCTAssertNotNil(marker.firstMatch(in: source, range: whole),
-                        "脚本必须带文档级幂等标记（__dshChamberFacts*）")
+        XCTAssertNotNil(
+            marker.firstMatch(in: source, range: whole),
+            "脚本必须带文档级幂等标记（__dshChamberFacts*）")
         let guardReturn = try NSRegularExpression(
             pattern: #"__dshChamberFacts[A-Za-z0-9_]*[\s\S]{0,200}?\breturn\b"#)
-        XCTAssertNotNil(guardReturn.firstMatch(in: source, range: whole),
-                        "幂等护栏必须在已安装时提前 return（不得只赋值不复用）")
+        XCTAssertNotNil(
+            guardReturn.firstMatch(in: source, range: whole),
+            "幂等护栏必须在已安装时提前 return（不得只赋值不复用）")
     }
 
     /// didFinish 对账表达式必须读同一组事实（lang + dark），且无页面副作用。
     func testSnapshotSourceReadsSameFacts() {
         let source = ShellPageFactsScript.snapshotSource()
-        XCTAssertTrue(source.contains("lang"),
-                      "对账表达式必须读 documentElement.lang")
-        XCTAssertTrue(source.contains("data-ds-dark-theme"),
-                      "对账表达式必须读 body[data-ds-dark-theme]")
-        XCTAssertTrue(source.contains("colorScheme"),
-                      "对账表达式必须读 html 内联 color-scheme")
-        XCTAssertFalse(source.contains("MutationObserver"),
-                       "对账表达式不得安装 observer（只返回快照）")
+        XCTAssertTrue(
+            source.contains("lang"),
+            "对账表达式必须读 documentElement.lang")
+        XCTAssertTrue(
+            source.contains("data-ds-dark-theme"),
+            "对账表达式必须读 body[data-ds-dark-theme]")
+        XCTAssertTrue(
+            source.contains("colorScheme"),
+            "对账表达式必须读 html 内联 color-scheme")
+        XCTAssertFalse(
+            source.contains("MutationObserver"),
+            "对账表达式不得安装 observer（只返回快照）")
     }
 
     /// dark 判定只能有一个实现——source() 与 snapshotSource()
@@ -290,16 +329,20 @@ final class ShellPageFactsTests: XCTestCase {
         let bodyAnchor = "inline.replace(/^\\s+/, '').slice(0, 4).toLowerCase()"
         XCTAssertTrue(source.contains(bodyAnchor), "注入脚本必须包含共享 dark 判定")
         XCTAssertTrue(snapshot.contains(bodyAnchor), "对账表达式必须包含同一 dark 判定")
-        XCTAssertTrue(source.contains("function readDark()"),
-                      "注入脚本必须定义共享 dark 函数")
-        XCTAssertTrue(snapshot.contains("function readDark()"),
-                      "对账表达式必须定义共享 dark 函数")
-        XCTAssertTrue(snapshot.contains("dark: readDark()"),
-                      "对账表达式必须调用共享 dark 函数，不得内联重算")
+        XCTAssertTrue(
+            source.contains("function readDark()"),
+            "注入脚本必须定义共享 dark 函数")
+        XCTAssertTrue(
+            snapshot.contains("function readDark()"),
+            "对账表达式必须定义共享 dark 函数")
+        XCTAssertTrue(
+            snapshot.contains("dark: readDark()"),
+            "对账表达式必须调用共享 dark 函数，不得内联重算")
         for (label, script) in [("source", source), ("snapshotSource", snapshot)] {
             let occurrences = script.components(separatedBy: "hasAttribute('data-ds-dark-theme')").count - 1
-            XCTAssertEqual(occurrences, 1,
-                           "\(label) 的 body 深色判定必须只有一处（发现 \(occurrences) 处）")
+            XCTAssertEqual(
+                occurrences, 1,
+                "\(label) 的 body 深色判定必须只有一处（发现 \(occurrences) 处）")
         }
     }
 
@@ -309,7 +352,8 @@ final class ShellPageFactsTests: XCTestCase {
         var cursor = source.startIndex
         while let marker = source.range(of: "attributeFilter", range: cursor..<source.endIndex) {
             guard let open = source[marker.upperBound...].firstIndex(of: "["),
-                  let close = source[open...].firstIndex(of: "]") else { break }
+                let close = source[open...].firstIndex(of: "]")
+            else { break }
             union.append(contentsOf: source[open...close])
             cursor = source.index(after: close)
         }

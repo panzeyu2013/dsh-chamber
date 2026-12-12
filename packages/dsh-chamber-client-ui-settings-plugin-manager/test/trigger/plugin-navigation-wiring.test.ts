@@ -28,15 +28,15 @@ const seatModule = read('../../../../packages/dsh-chamber-client-ui-settings-bri
 const shell = read('../../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx')
 
 test('the provider owns both upstream methods and queues the page target', () => {
-  assert.match(navModule, /openList: \(\) => \{ request\('list'\) \}/)
-  assert.match(navModule, /openBundle: \(packageName\) => \{ request\(\{ kind: 'package', name: packageName \}\) \}/)
+  assert.match(navModule, /openList: \(\) => \{\s*request\('list'\)\s+\}/)
+  assert.match(navModule, /openBundle: packageName => \{\s*request\(\{ kind: 'package', name: packageName \}\)\s+\}/)
   assert.match(navModule, /openPending = !deps\.openSection\(\)/)
 })
 
 test('the plugin body provides the service, reads the seat, and flushes a queued open', () => {
   assert.match(pmIndex, /createPluginNavigation\(\{/)
   assert.match(pmIndex, /ctx\.get\('chamberSettingsNavigation'\)/)
-  assert.match(pmIndex, /ctx\.inject\(\['chamberSettingsNavigation'\], \(\) => \{ navigation\.retryOpen\(\) \}\)/)
+  assert.match(pmIndex, /ctx\.inject\(\['chamberSettingsNavigation'\], \(\) => \{\s*navigation\.retryOpen\(\)\s+\}\)/)
   // A transient ctx.get/seat.open throw has no service-appearance event to wake the
   // queued open: the plugin body retries it on bounded next ticks, cancelled on teardown.
   assert.match(pmIndex, /createOpenRetryScheduler\(\{/)
@@ -88,7 +88,7 @@ test('the settings shell provides the per-ctx seat and consumes it with a forced
 })
 
 test('the seat acknowledges only the matching sequence (a stale ack cannot clear a newer request)', () => {
-  assert.match(seatModule, /open: \(sectionId\) => \{/)
-  assert.match(seatModule, /acknowledge: \(consumedSeq\) => \{/)
+  assert.match(seatModule, /open: sectionId => \{/)
+  assert.match(seatModule, /acknowledge: consumedSeq => \{/)
   assert.match(seatModule, /if \(request\?\.seq === consumedSeq\) request = undefined/)
 })

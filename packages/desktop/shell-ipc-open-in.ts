@@ -115,7 +115,7 @@ export function getOrCreateForwardService(
   if (forwardService !== null) {
     // Source deletion/retarget must stop live children and tombstone the alias;
     // the transport registry is the one place that sees both edges.
-    ctx.deps.ctx.transportManager.setSourceRetiredListener?.((sourceId) => {
+    ctx.deps.ctx.transportManager.setSourceRetiredListener?.(sourceId => {
       void forwardService?.retireSource(sourceId).catch((error: unknown) => {
         console.warn('[dsh-chamber] remote-browser 转发源回收失败：' + describeError(error))
       })
@@ -178,7 +178,14 @@ export function noteForwardFrameError(url: string, frameError: ForwardFrameError
 }
 
 export function registerOpenInHandlers(ctx: ShellIpcCtx): void {
-  const { deps, captureVscodeSource, openInCtx, enqueueRendererDeepLinkIntent, ownsNotificationSource, matchesNotificationSource } = ctx
+  const {
+    deps,
+    captureVscodeSource,
+    openInCtx,
+    enqueueRendererDeepLinkIntent,
+    ownsNotificationSource,
+    matchesNotificationSource,
+  } = ctx
   const { transportManager: sm } = ctx.deps.ctx
   deps.ipc.handle(IPC_CHANNELS.OPEN_IN_APPS, () => ({
     apps: listOpenInApps(openInCtx, (appId, error) => {
@@ -189,48 +196,66 @@ export function registerOpenInHandlers(ctx: ShellIpcCtx): void {
     // 载荷形状守卫：不可信渲染载荷直接解构会以 TypeError 落到 transport
     // rejection；统一为 loud {error}。
     const req = payload as Partial<OpenInRequest> | null
-    if (req === null || typeof req !== 'object' || typeof req.appId !== 'string' || typeof req.instanceId !== 'string' || typeof req.path !== 'string' || typeof req.sourceFingerprint !== 'string' ||
-        (req.target !== undefined && req.target !== 'file')) {
+    if (
+      req === null ||
+      typeof req !== 'object' ||
+      typeof req.appId !== 'string' ||
+      typeof req.instanceId !== 'string' ||
+      typeof req.path !== 'string' ||
+      typeof req.sourceFingerprint !== 'string' ||
+      (req.target !== undefined && req.target !== 'file')
+    ) {
       return { ok: false, error: 'invalid open-in payload' }
     }
-    const sourceInstance = req.instanceId === 'local'
-      ? undefined
-      : sm.listInstances().find(candidate => candidate.id === req.instanceId);
-    const sourceId = req.instanceId === 'local'
-      ? 'local'
-      : sourceInstance === undefined ? '' : `${sourceInstance.kind}-${sourceInstance.id}`;
+    const sourceInstance =
+      req.instanceId === 'local' ? undefined : sm.listInstances().find(candidate => candidate.id === req.instanceId)
+    const sourceId =
+      req.instanceId === 'local'
+        ? 'local'
+        : sourceInstance === undefined
+          ? ''
+          : `${sourceInstance.kind}-${sourceInstance.id}`
     if (!isValidNotificationSourceFingerprint(sourceId, req.sourceFingerprint)) {
-      return { ok: false, error: 'invalid source fingerprint' };
+      return { ok: false, error: 'invalid source fingerprint' }
     }
     if (!matchesNotificationSource(sourceId, req.sourceFingerprint)) {
-      return { ok: false, error: 'source changed before open-in request was accepted' };
+      return { ok: false, error: 'source changed before open-in request was accepted' }
     }
-    const sourceToken = captureVscodeSource(req.instanceId);
-    if (sourceToken === null) return { ok: false, error: 'source not found' };
-    const ownsSource = () => ownsNotificationSource(sourceToken);
+    const sourceToken = captureVscodeSource(req.instanceId)
+    if (sourceToken === null) return { ok: false, error: 'source not found' }
+    const ownsSource = () => ownsNotificationSource(sourceToken)
     const openForSource = (open: OpenInLaunchContext['openVscodeUrl']) => async (url: string) => {
-      if (!ownsSource()) return { ok: false as const, error: 'source changed before editor launch' };
-      const opened = await open(url);
-      return ownsSource() ? opened : { ok: false as const, error: 'source changed while editor launch was in progress' };
-    };
+      if (!ownsSource()) return { ok: false as const, error: 'source changed before editor launch' }
+      const opened = await open(url)
+      return ownsSource() ? opened : { ok: false as const, error: 'source changed while editor launch was in progress' }
+    }
     const scopedOpenInCtx: OpenInLaunchContext = {
       ...openInCtx,
-      lookupInstance: id => ownsSource() ? openInCtx.lookupInstance(id) : null,
+      lookupInstance: id => (ownsSource() ? openInCtx.lookupInstance(id) : null),
       openVscodeUrl: openForSource(openInCtx.openVscodeUrl),
-      ...(openInCtx.insiders === undefined ? {} : {
-        insiders: { ...openInCtx.insiders, openUrl: openForSource(openInCtx.insiders.openUrl) },
-      }),
-    };
-    const result = await runOpenInLaunch({ appId: req.appId, instanceId: req.instanceId, path: req.path,
-      ...(req.target === undefined ? {} : { target: req.target }) }, scopedOpenInCtx)
-    if (!ownsSource()) return { ok: false, error: 'source changed while open-in was in progress' };
+      ...(openInCtx.insiders === undefined
+        ? {}
+        : {
+            insiders: { ...openInCtx.insiders, openUrl: openForSource(openInCtx.insiders.openUrl) },
+          }),
+    }
+    const result = await runOpenInLaunch(
+      {
+        appId: req.appId,
+        instanceId: req.instanceId,
+        path: req.path,
+        ...(req.target === undefined ? {} : { target: req.target }),
+      },
+      scopedOpenInCtx,
+    )
+    if (!ownsSource()) return { ok: false, error: 'source changed while open-in was in progress' }
     // vscode 启动成功后把 intent 放入 renderer hold/replay 队列（与 OS 深链
     // 路径对齐；finder 无此语义）。窗口未就绪也不丢，renderer ready 后补推；
     // 该 UI 联动从不阻塞 vscode 启动。
     if (result.ok && req.appId === 'vscode' && req.target === undefined) {
-      enqueueRendererDeepLinkIntent({ instanceId: req.instanceId, path: req.path }, sourceToken);
+      enqueueRendererDeepLinkIntent({ instanceId: req.instanceId, path: req.path }, sourceToken)
     }
-    return result;
+    return result
   })
   // Remote-browser forward (design 28 §2.1): mounted from this registrar to keep
   // installIpcHandlers the single registration point without a shell-core

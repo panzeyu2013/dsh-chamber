@@ -38,7 +38,10 @@ export function installPhaseAttribute(target: Document): () => void {
     sweep ??= paused.values()
     for (let i = 0; i < 2; i++) {
       const previous = sweep.next()
-      if (previous.done) { sweep = undefined; break }
+      if (previous.done) {
+        sweep = undefined
+        break
+      }
       if (previous.value.isConnected) continue
       previous.value.removeAttribute(PAUSED_ANIMATION_ATTRIBUTE)
       paused.delete(previous.value)

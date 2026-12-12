@@ -133,4 +133,3 @@ export function streamOpeningKey(endpoint: string, payload: unknown): string {
   }
   return endpoint + '#' + hash.toString(16)
 }
-

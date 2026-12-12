@@ -40,7 +40,7 @@ export const IGNORED_DIRECTORIES = new Set([
 export function walkFiles(root, predicate, { ignoredDirs = IGNORED_DIRECTORIES, extraIgnored = [] } = {}) {
   const ignored = new Set([...ignoredDirs, ...extraIgnored])
   const found = []
-  const visit = (directory) => {
+  const visit = directory => {
     let entries
     try {
       entries = readdirSync(directory, { withFileTypes: true })
@@ -60,4 +60,3 @@ export function walkFiles(root, predicate, { ignoredDirs = IGNORED_DIRECTORIES, 
   visit(root)
   return found.sort()
 }
-

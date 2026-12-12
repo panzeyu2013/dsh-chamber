@@ -92,10 +92,13 @@ function arrayBlock(text, name) {
   let end = open
   for (; end < text.length; end += 1) {
     if (text[end] === '[') depth += 1
-    else if (text[end] === ']') { depth -= 1; if (depth === 0) break }
+    else if (text[end] === ']') {
+      depth -= 1
+      if (depth === 0) break
+    }
   }
   const body = text.slice(open, end)
-  return [...body.matchAll(/'([^']+)'/gu)].map((match) => match[1])
+  return [...body.matchAll(/'([^']+)'/gu)].map(match => match[1])
 }
 
 /** Parse the vendor official-bundles module into its lists and profile templates. */
@@ -127,26 +130,41 @@ export function parseOfficialBundles(text) {
  */
 export function parseBundlePolicy(text) {
   if (text.search(/HIDDEN_BUNDLES\s*[=:]/u) === -1) {
-    throw new Error('HIDDEN_BUNDLES declaration not found in the vendor plugin-manager module (the page-hide policy shape changed)')
+    throw new Error(
+      'HIDDEN_BUNDLES declaration not found in the vendor plugin-manager module (the page-hide policy shape changed)',
+    )
   }
   const hidden = arrayBlock(text, 'HIDDEN_BUNDLES')
   if (hidden.length === 0) {
-    throw new Error('HIDDEN_BUNDLES declares no package names in the vendor plugin-manager module (the page-hide policy shape changed)')
+    throw new Error(
+      'HIDDEN_BUNDLES declares no package names in the vendor plugin-manager module (the page-hide policy shape changed)',
+    )
   }
   return { hidden: new Set(hidden) }
 }
 
 /** Walk the vendor packages tree for official `dsh.bundle` manifests (private fixtures excluded). */
-export function scanVendorBundles(vendorDir, readFile = (p) => readFileSync(p, 'utf8'), readdir = (p) => readdirSync(p, { withFileTypes: true })) {
+export function scanVendorBundles(
+  vendorDir,
+  readFile = p => readFileSync(p, 'utf8'),
+  readdir = p => readdirSync(p, { withFileTypes: true }),
+) {
   const found = []
-  const walk = (dir) => {
+  const walk = dir => {
     for (const entry of readdir(dir)) {
       if (entry.name === 'node_modules' || entry.name === 'lib' || entry.name === 'dist') continue
       const path = join(dir, entry.name)
-      if (entry.isDirectory()) { walk(path); continue }
+      if (entry.isDirectory()) {
+        walk(path)
+        continue
+      }
       if (entry.name !== 'package.json') continue
       let manifest
-      try { manifest = JSON.parse(readFile(path)) } catch { continue }
+      try {
+        manifest = JSON.parse(readFile(path))
+      } catch {
+        continue
+      }
       if (manifest?.dsh?.bundle === undefined || manifest.private === true) continue
       found.push({
         package: manifest.name,
@@ -163,7 +181,7 @@ export function scanVendorBundles(vendorDir, readFile = (p) => readFileSync(p, '
 /** The repository scan surface: `packages/**` plus public `apps/**` manifests (e.g. a
  *  desktop-host app that declares a dsh.bundle). Private app manifests are filtered by
  *  scanVendorBundles, so the desktop-host fixture does not join the bundle universe. */
-export function scanRepositoryBundles(vendorDir, readFile = (p) => readFileSync(p, 'utf8')) {
+export function scanRepositoryBundles(vendorDir, readFile = p => readFileSync(p, 'utf8')) {
   const found = scanVendorBundles(join(vendorDir, 'packages'), readFile)
   const apps = join(vendorDir, 'apps')
   if (existsSync(apps)) found.push(...scanVendorBundles(apps, readFile))
@@ -175,7 +193,17 @@ export function scanRepositoryBundles(vendorDir, readFile = (p) => readFileSync(
  * @returns violations, each `{ rule, message }`.
  */
 export function judge(input) {
-  const { ledger, official, vendorBundles, cliDeps, rowDisablesText, officialPolicy, readFile, evidenceRoot, exists = existsSync } = input
+  const {
+    ledger,
+    official,
+    vendorBundles,
+    cliDeps,
+    rowDisablesText,
+    officialPolicy,
+    readFile,
+    evidenceRoot,
+    exists = existsSync,
+  } = input
   const violations = []
   const fail = (rule, message) => violations.push({ rule, message })
   const ledgerPackages = new Set()
@@ -205,7 +233,11 @@ export function judge(input) {
     if (ledgerPackages.has(entry.package)) fail('ledger-shape', `duplicate ledger entry ${entry.package}`)
     ledgerPackages.add(entry.package)
     for (const key of ['patch', 'listedByDefault', 'manifestPatch', 'defaultEnabled']) {
-      if (key in entry) fail('no-manifest-patch', `${entry.package} carries a forbidden key "${key}" (defaultEnabled is derived, manifests are never patched)`)
+      if (key in entry)
+        fail(
+          'no-manifest-patch',
+          `${entry.package} carries a forbidden key "${key}" (defaultEnabled is derived, manifests are never patched)`,
+        )
     }
     // Visibility shape: `scope` says which installation owns the listing (the shipped closure
     // vs the remote instance's own tree) and `listedIn` says which plugin-page hosts surface
@@ -215,17 +247,30 @@ export function judge(input) {
       fail('visibility-shape', `${entry.package} scope must be 'shipped-closure' or 'remote-owned'`)
     }
     if (REMOTE_DISPOSITIONS.has(entry.disposition) !== (entry.scope === 'remote-owned')) {
-      fail('visibility-shape', `${entry.package} scope "${entry.scope}" contradicts disposition "${entry.disposition}" (not-carried IS the remote-owned set)`)
+      fail(
+        'visibility-shape',
+        `${entry.package} scope "${entry.scope}" contradicts disposition "${entry.disposition}" (not-carried IS the remote-owned set)`,
+      )
     }
     if (!Array.isArray(entry.listedIn)) {
       fail('visibility-shape', `${entry.package} listedIn must be an array`)
     } else {
       for (const host of entry.listedIn) {
-        if (host !== 'local' && host !== 'gateway') fail('visibility-shape', `${entry.package} listedIn host ${JSON.stringify(host)} is not local/gateway`)
+        if (host !== 'local' && host !== 'gateway')
+          fail('visibility-shape', `${entry.package} listedIn host ${JSON.stringify(host)} is not local/gateway`)
       }
-      const hidden = ['hidden-by-default', 'hidden-from-plugin-page', 'not-carried', 'upstream-unreleased', 'not-applicable']
+      const hidden = [
+        'hidden-by-default',
+        'hidden-from-plugin-page',
+        'not-carried',
+        'upstream-unreleased',
+        'not-applicable',
+      ]
       if (hidden.includes(entry.disposition) && entry.listedIn.length > 0) {
-        fail('visibility-shape', `${entry.package} is ${entry.disposition} but claims listedIn ${JSON.stringify(entry.listedIn)}`)
+        fail(
+          'visibility-shape',
+          `${entry.package} is ${entry.disposition} but claims listedIn ${JSON.stringify(entry.listedIn)}`,
+        )
       }
       if (!hidden.includes(entry.disposition) && entry.listedIn.length === 0) {
         fail('visibility-shape', `${entry.package} is ${entry.disposition} but lists no host`)
@@ -235,30 +280,44 @@ export function judge(input) {
       fail('disposition', `${entry.package} has unknown disposition ${JSON.stringify(entry.disposition)}`)
       continue
     }
-    const manifest = vendorBundles.find((bundle) => bundle.package === entry.package)
+    const manifest = vendorBundles.find(bundle => bundle.package === entry.package)
     if (manifest === undefined) {
       fail('disposition', `${entry.package} is not an official dsh.bundle package in the pinned vendor tree`)
     } else {
       switch (entry.disposition) {
         case 'default-enabled':
-          if (!webTemplate.has(entry.package)) fail('disposition', `${entry.package} claims default-enabled but is not a ${SHIPPED_TEMPLATE} template member`)
+          if (!webTemplate.has(entry.package))
+            fail(
+              'disposition',
+              `${entry.package} claims default-enabled but is not a ${SHIPPED_TEMPLATE} template member`,
+            )
           break
         case 'not-applicable':
-          if (webTemplate.has(entry.package)) fail('disposition', `${entry.package} claims not-applicable but IS a ${SHIPPED_TEMPLATE} template member`)
-          if (!allTemplates.has(entry.package)) fail('disposition', `${entry.package} claims not-applicable but belongs to no profile template`)
+          if (webTemplate.has(entry.package))
+            fail('disposition', `${entry.package} claims not-applicable but IS a ${SHIPPED_TEMPLATE} template member`)
+          if (!allTemplates.has(entry.package))
+            fail('disposition', `${entry.package} claims not-applicable but belongs to no profile template`)
           break
         case 'hidden-by-default':
           // Hidden by an explicit manifest flag, or by a platform restriction that excludes the
           // shipped web platform (the plugin manager hides unsupported-platform bundles too).
-          if (manifest.listedByDefault !== false
-            && !(Array.isArray(manifest.platforms) && !manifest.platforms.includes('web'))) {
-            fail('disposition', `${entry.package} claims hidden-by-default but its manifest lists it on web with no other hide reason`)
+          if (
+            manifest.listedByDefault !== false &&
+            !(Array.isArray(manifest.platforms) && !manifest.platforms.includes('web'))
+          ) {
+            fail(
+              'disposition',
+              `${entry.package} claims hidden-by-default but its manifest lists it on web with no other hide reason`,
+            )
           }
           // HIDDEN_BUNDLES is the stronger, page-level hide policy: a bundle named there
           // must use hidden-from-plugin-page, not merely hidden-by-default (which only
           // covers the manifest's own default/platform flag).
           if (pageHidden !== null && pageHidden.has(entry.package)) {
-            fail('disposition', `${entry.package} claims hidden-by-default but the vendor HIDDEN_BUNDLES names it (use hidden-from-plugin-page)`)
+            fail(
+              'disposition',
+              `${entry.package} claims hidden-by-default but the vendor HIDDEN_BUNDLES names it (use hidden-from-plugin-page)`,
+            )
           }
           break
         case 'hidden-from-plugin-page':
@@ -266,36 +325,63 @@ export function judge(input) {
           // and the plugin_manager tool still accept the name. Only official opt-in bundles
           // can be hidden this way; a template/connector name is not a user opt-in.
           if (pageHidden === null || !pageHidden.has(entry.package)) {
-            fail('disposition', entry.package + ' claims hidden-from-plugin-page but the vendor HIDDEN_BUNDLES does not name it')
+            fail(
+              'disposition',
+              entry.package + ' claims hidden-from-plugin-page but the vendor HIDDEN_BUNDLES does not name it',
+            )
           }
           if (!optional.has(entry.package) && !onDemand.has(entry.package)) {
-            fail('disposition', entry.package + ' claims hidden-from-plugin-page but is not an OPTIONAL/ON_DEMAND bundle')
+            fail(
+              'disposition',
+              entry.package + ' claims hidden-from-plugin-page but is not an OPTIONAL/ON_DEMAND bundle',
+            )
           }
           break
         case 'row-disabled':
-          if (!rowDisablesText.includes(entry.package)) fail('disposition', `${entry.package} claims row-disabled but bundle-row-disables.ts does not name it`)
+          if (!rowDisablesText.includes(entry.package))
+            fail('disposition', `${entry.package} claims row-disabled but bundle-row-disables.ts does not name it`)
           break
         case 'unsupported-swift':
-          if (!entry.reason?.includes('Swift')) fail('disposition', `${entry.package} claims unsupported-swift without naming the Swift shell in its reason`)
-          if (!Array.isArray(entry.requires) || !entry.requires.includes('electron-textures')) fail('disposition', `${entry.package} claims unsupported-swift without requires: ["electron-textures"]`)
+          if (!entry.reason?.includes('Swift'))
+            fail(
+              'disposition',
+              `${entry.package} claims unsupported-swift without naming the Swift shell in its reason`,
+            )
+          if (!Array.isArray(entry.requires) || !entry.requires.includes('electron-textures'))
+            fail('disposition', `${entry.package} claims unsupported-swift without requires: ["electron-textures"]`)
           break
         case 'not-carried':
-          if (cliDeps.has(entry.package)) fail('disposition', `${entry.package} claims not-carried but the installation carries it as a dependency`)
+          if (cliDeps.has(entry.package))
+            fail('disposition', `${entry.package} claims not-carried but the installation carries it as a dependency`)
           break
         case 'upstream-unreleased':
-          if (officialLists.has(entry.package) || allTemplates.has(entry.package)) fail('disposition', `${entry.package} claims upstream-unreleased but an official list names it`)
+          if (officialLists.has(entry.package) || allTemplates.has(entry.package))
+            fail('disposition', `${entry.package} claims upstream-unreleased but an official list names it`)
           break
         case 'opt-in-visible':
-          if (!optional.has(entry.package) && !onDemand.has(entry.package)) fail('disposition', `${entry.package} claims opt-in-visible but is not an OPTIONAL/ON_DEMAND bundle`)
-          if (manifest.listedByDefault === false) fail('disposition', `${entry.package} claims opt-in-visible but its manifest hides it (listedByDefault=false)`)
-          if (pageHidden !== null && pageHidden.has(entry.package)) fail('disposition', `${entry.package} claims opt-in-visible but the vendor HIDDEN_BUNDLES keeps it off the plugin page (use hidden-from-plugin-page)`)
+          if (!optional.has(entry.package) && !onDemand.has(entry.package))
+            fail('disposition', `${entry.package} claims opt-in-visible but is not an OPTIONAL/ON_DEMAND bundle`)
+          if (manifest.listedByDefault === false)
+            fail(
+              'disposition',
+              `${entry.package} claims opt-in-visible but its manifest hides it (listedByDefault=false)`,
+            )
+          if (pageHidden !== null && pageHidden.has(entry.package))
+            fail(
+              'disposition',
+              `${entry.package} claims opt-in-visible but the vendor HIDDEN_BUNDLES keeps it off the plugin page (use hidden-from-plugin-page)`,
+            )
           break
         default:
           break
       }
     }
     // evidence anchors
-    if (entry.evidence === undefined || typeof entry.evidence.path !== 'string' || typeof entry.evidence.line !== 'number') {
+    if (
+      entry.evidence === undefined ||
+      typeof entry.evidence.path !== 'string' ||
+      typeof entry.evidence.line !== 'number'
+    ) {
       fail('evidence', `${entry.package} has no { path, line } evidence`)
       continue
     }
@@ -306,19 +392,30 @@ export function judge(input) {
     }
     const lines = readFile(absolute).split('\n').length
     if (entry.evidence.line < 1 || entry.evidence.line > lines) {
-      fail('evidence', `${entry.package} evidence line ${entry.evidence.line} is outside ${entry.evidence.path} (${lines} lines)`)
+      fail(
+        'evidence',
+        `${entry.package} evidence line ${entry.evidence.line} is outside ${entry.evidence.path} (${lines} lines)`,
+      )
     }
   }
 
   // 1. set equality, both directions
-  const vendorSet = new Set(vendorBundles.map((bundle) => bundle.package))
-  for (const pkg of vendorSet) if (!ledgerPackages.has(pkg)) fail('set-equality', `vendor bundle ${pkg} is missing from the ledger`)
-  for (const pkg of ledgerPackages) if (!vendorSet.has(pkg)) fail('set-equality', `ledger package ${pkg} is not a vendor bundle`)
+  const vendorSet = new Set(vendorBundles.map(bundle => bundle.package))
+  for (const pkg of vendorSet)
+    if (!ledgerPackages.has(pkg)) fail('set-equality', `vendor bundle ${pkg} is missing from the ledger`)
+  for (const pkg of ledgerPackages)
+    if (!vendorSet.has(pkg)) fail('set-equality', `ledger package ${pkg} is not a vendor bundle`)
 
   // 4. default-off: derived, exactly the shipped template
-  const declaredDefault = new Set(ledger.bundles.filter((entry) => entry.disposition === 'default-enabled').map((entry) => entry.package))
-  for (const pkg of webTemplate) if (!declaredDefault.has(pkg)) fail('default-off', `${pkg} is a ${SHIPPED_TEMPLATE} template member but not recorded default-enabled`)
-  for (const pkg of declaredDefault) if (!webTemplate.has(pkg)) fail('default-off', `${pkg} is recorded default-enabled but not in the ${SHIPPED_TEMPLATE} template`)
+  const declaredDefault = new Set(
+    ledger.bundles.filter(entry => entry.disposition === 'default-enabled').map(entry => entry.package),
+  )
+  for (const pkg of webTemplate)
+    if (!declaredDefault.has(pkg))
+      fail('default-off', `${pkg} is a ${SHIPPED_TEMPLATE} template member but not recorded default-enabled`)
+  for (const pkg of declaredDefault)
+    if (!webTemplate.has(pkg))
+      fail('default-off', `${pkg} is recorded default-enabled but not in the ${SHIPPED_TEMPLATE} template`)
 
   return violations
 }
@@ -346,9 +443,15 @@ export function judgePackagedBundles(ledger, vendorBundles, installedBundles) {
     }
     if (installed === undefined || !expected) continue
     const source = upstream.get(entry.package)
-    if (source === undefined || source.listedByDefault !== installed.listedByDefault
-      || !isDeepStrictEqual(source.platforms, installed.platforms)) {
-      violations.push({ rule: 'app-bundle-visibility', message: entry.package + ' manifest differs from pinned vendor' })
+    if (
+      source === undefined ||
+      source.listedByDefault !== installed.listedByDefault ||
+      !isDeepStrictEqual(source.platforms, installed.platforms)
+    ) {
+      violations.push({
+        rule: 'app-bundle-visibility',
+        message: entry.package + ' manifest differs from pinned vendor',
+      })
     }
   }
   for (const name of available.keys()) {
@@ -366,7 +469,8 @@ function within(root, path) {
 export function verifyInstalledBundles(ledger, vendorBundles, runtimeDir) {
   const root = realpathSync(runtimeDir)
   const anchor = realpathSync(join(root, 'node_modules/@deepseek-ai/dsh/package.json'))
-  if (!within(root, anchor) || !statSync(anchor).isFile()) throw new Error('dsh installation anchor is outside the app or is not a file')
+  if (!within(root, anchor) || !statSync(anchor).isFile())
+    throw new Error('dsh installation anchor is outside the app or is not a file')
   const installed = []
   const selectedManifests = new Map()
   const violations = []
@@ -407,8 +511,11 @@ export function verifyInstalledBundles(ledger, vendorBundles, runtimeDir) {
         continue
       }
       const declared = typeof bundle?.patch === 'string' ? [bundle.patch] : bundle?.patch
-      if (!Array.isArray(declared) || declared.length === 0
-        || declared.some(file => typeof file !== 'string' || file.trim() === '' || isAbsolute(file))) {
+      if (
+        !Array.isArray(declared) ||
+        declared.length === 0 ||
+        declared.some(file => typeof file !== 'string' || file.trim() === '' || isAbsolute(file))
+      ) {
         fail('app-bundle-patch', expectedName + ' has no valid relative dsh.bundle.patch entry')
       } else {
         for (const file of declared) {
@@ -434,17 +541,28 @@ export function verifyInstalledBundles(ledger, vendorBundles, runtimeDir) {
 /** Production wiring: real files under the repo root and, when given, the assembled Swift app. */
 export function checkRepository(root = ROOT, app) {
   const vendor = join(root, 'vendor/harness-checkout')
-  const readFile = (path) => readFileSync(path, 'utf8')
+  const readFile = path => readFileSync(path, 'utf8')
   const ledger = JSON.parse(readFile(join(root, 'scripts/upstream/registry/opt-in-bundles.json')))
   const official = parseOfficialBundles(readFile(join(vendor, 'packages/util/official-bundles/src/bundles.ts')))
-  const officialPolicy = parseBundlePolicy(readFile(join(vendor, 'packages/util/official-bundles/src/plugin-manager.ts')))
+  const officialPolicy = parseBundlePolicy(
+    readFile(join(vendor, 'packages/util/official-bundles/src/plugin-manager.ts')),
+  )
   const vendorBundles = scanRepositoryBundles(vendor, readFile)
   const cli = JSON.parse(readFile(join(vendor, 'apps/cli/package.json')))
   const cliDeps = new Set([...Object.keys(cli.dependencies ?? {}), ...Object.keys(cli.optionalDependencies ?? {})])
   const rowDisablesText = existsSync(join(root, 'packages/control-plane/src/bundle-row-disables.ts'))
     ? readFile(join(root, 'packages/control-plane/src/bundle-row-disables.ts'))
     : ''
-  const violations = judge({ ledger, official, vendorBundles, cliDeps, rowDisablesText, officialPolicy, readFile, evidenceRoot: root })
+  const violations = judge({
+    ledger,
+    official,
+    vendorBundles,
+    cliDeps,
+    rowDisablesText,
+    officialPolicy,
+    readFile,
+    evidenceRoot: root,
+  })
   if (app === undefined || violations.length > 0) return violations
   return verifyInstalledBundles(ledger, vendorBundles, join(app, 'Contents/Resources/sidecar/vendor/dsh'))
 }
@@ -460,9 +578,12 @@ function main() {
     process.exit(2)
   }
   if (args.values.json) console.log(JSON.stringify({ violations }, null, 2))
-  else if (violations.length === 0) console.log(args.values.app === undefined
-    ? 'verify-opt-in-bundles: ledger covers every official bundle with a provable disposition'
-    : 'verify-opt-in-bundles: Swift .app bundle locations, patch entries and visibility match the ledger')
+  else if (violations.length === 0)
+    console.log(
+      args.values.app === undefined
+        ? 'verify-opt-in-bundles: ledger covers every official bundle with a provable disposition'
+        : 'verify-opt-in-bundles: Swift .app bundle locations, patch entries and visibility match the ledger',
+    )
   else {
     for (const violation of violations) console.error(`FAIL [${violation.rule}] ${violation.message}`)
   }

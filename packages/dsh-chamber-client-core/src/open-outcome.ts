@@ -9,10 +9,7 @@ export function openErrorKey(sourceId: string, sessionId: string): string {
 }
 
 /** Delete one key from a rowErrors map without churn when it is absent. */
-export function withoutOpenError(
-  previous: Record<string, string>,
-  key: string,
-): Record<string, string> {
+export function withoutOpenError(previous: Record<string, string>, key: string): Record<string, string> {
   if (previous[key] === undefined) return previous
   const next = { ...previous }
   delete next[key]

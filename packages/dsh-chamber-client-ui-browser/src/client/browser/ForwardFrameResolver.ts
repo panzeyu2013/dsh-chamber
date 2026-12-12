@@ -40,12 +40,12 @@ export interface ForwardFrameResolverOptions {
 export type BrowserTargetRef =
   | { readonly kind: 'direct'; readonly url: string }
   | {
-    readonly kind: 'forward'
-    readonly recordId: string
-    readonly path: string
-    /** Main-composed alias URL for the system-browser exit (display only). */
-    readonly externalUrl: string
-  }
+      readonly kind: 'forward'
+      readonly recordId: string
+      readonly path: string
+      /** Main-composed alias URL for the system-browser exit (display only). */
+      readonly externalUrl: string
+    }
 
 /** The seam `NativeGuestImpl` consumes: logical target → guest target. */
 export interface BrowserTargetRefResolver {
@@ -66,7 +66,7 @@ const FORWARD_TARGET_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localho
  * before sending the forward target — the address bar keeps the LOGICAL URL.
  */
 const FORWARD_PATH_ALLOWED: ReadonlySet<string> = new Set(
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&\'()*+,;=:@/',
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/",
 )
 /** Query components share the path set and additionally allow a literal "?" (D3). */
 const FORWARD_QUERY_ALLOWED: ReadonlySet<string> = new Set([...FORWARD_PATH_ALLOWED, '?'])
@@ -98,7 +98,10 @@ function encodeForwardComponent(raw: string, allowed: ReadonlySet<string>): stri
       else out += '%25'
       continue
     }
-    if (allowed.has(char)) { out += char; continue }
+    if (allowed.has(char)) {
+      out += char
+      continue
+    }
     const codePoint = raw.codePointAt(index) as number
     if (codePoint > 0xffff) {
       // Astral code point: keep its surrogate pair together.
@@ -148,7 +151,10 @@ export class ForwardFrameResolver implements BrowserTargetRefResolver {
   /** @param target - logical navigation target. @returns the exact guest target. */
   resolve(target: BrowserTarget): Promise<BrowserTargetRef | undefined> {
     const next = this.chain.then(async () => this.resolveSerial(target))
-    this.chain = next.then(() => undefined, () => undefined)
+    this.chain = next.then(
+      () => undefined,
+      () => undefined,
+    )
     return next
   }
 
@@ -219,7 +225,11 @@ export class ForwardFrameResolver implements BrowserTargetRefResolver {
    */
   private forwardRequest(target: BrowserTarget): { port: number; scheme: 'http' | 'https'; path: string } | undefined {
     let url: URL
-    try { url = new URL(target.url) } catch { return undefined }
+    try {
+      url = new URL(target.url)
+    } catch {
+      return undefined
+    }
     const scheme = target.kind === 'https' ? 'https' : 'http'
     const port = url.port === '' ? (scheme === 'https' ? 443 : 80) : Number(url.port)
     if (!Number.isSafeInteger(port) || port < 1 || port > 65535) return undefined

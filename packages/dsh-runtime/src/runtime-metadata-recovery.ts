@@ -78,17 +78,9 @@ const EVIDENCE_DIR = 'evidence'
 const FINALIZED_RECEIPT = 'finalized.json'
 const RECOVERY_ID = /^\d{13}-[0-9a-f]{16}$/
 const SHA256_HEX = /^[0-9a-f]{64}$/
-const METADATA_BASENAMES = Object.freeze([
-  'current',
-  'override.json',
-  'activation-journal.json',
-] as const)
+const METADATA_BASENAMES = Object.freeze(['current', 'override.json', 'activation-journal.json'] as const)
 
-export type RuntimeMetadataRecoveryPhase =
-  | 'stashing'
-  | 'archiving'
-  | 'probe-required'
-  | 'finalized'
+export type RuntimeMetadataRecoveryPhase = 'stashing' | 'archiving' | 'probe-required' | 'finalized'
 
 export type RuntimeMetadataRecoveryStorageKind = 'default' | 'marker-rescue'
 
@@ -168,22 +160,11 @@ export type RuntimeMetadataRecoveryRenameKind =
 
 /** Fault-injection seam used by node:test; production callers omit it. */
 export interface RuntimeMetadataRecoveryOperations {
-  copyFile: (
-    source: string,
-    destination: string,
-    constraint: RuntimeMetadataRecoveryCopyConstraint,
-  ) => void
-  renamePath: (
-    source: string,
-    destination: string,
-    kind: RuntimeMetadataRecoveryRenameKind,
-  ) => void
+  copyFile: (source: string, destination: string, constraint: RuntimeMetadataRecoveryCopyConstraint) => void
+  renamePath: (source: string, destination: string, kind: RuntimeMetadataRecoveryRenameKind) => void
   now: () => Date
   randomHex: () => string
-  afterCheckpoint: (
-    checkpoint: RuntimeMetadataRecoveryCheckpoint,
-    record: RuntimeMetadataRecoveryRecord,
-  ) => void
+  afterCheckpoint: (checkpoint: RuntimeMetadataRecoveryCheckpoint, record: RuntimeMetadataRecoveryRecord) => void
 }
 
 export interface ResumeRuntimeMetadataRecoveryOptions {
@@ -203,21 +184,19 @@ export type ResumeRuntimeMetadataRecoveryResult =
 
 export type CorruptMetadataRecoveryMarkerCapability =
   | {
-    recoverable: true
-    /** Opaque marker facts only; no path or content leaves this core. */
-    byteLength: number
-    sha256: string
-  }
+      recoverable: true
+      /** Opaque marker facts only; no path or content leaves this core. */
+      byteLength: number
+      sha256: string
+    }
   | {
-    recoverable: false
-    reason: 'marker-missing' | 'marker-valid' | 'marker-unsafe' | 'marker-unreadable'
-  }
+      recoverable: false
+      reason: 'marker-missing' | 'marker-valid' | 'marker-unsafe' | 'marker-unreadable'
+    }
 
 export type RuntimeMetadataRestoreOutcome = 'none' | 'complete' | 'half' | 'incomplete'
 
-export type RuntimeMetadataProbeOutcome =
-  | { ok: true }
-  | { ok: false; error: string }
+export type RuntimeMetadataProbeOutcome = { ok: true } | { ok: false; error: string }
 
 export interface RecoverRuntimeMetadataOptions extends ResumeRuntimeMetadataRecoveryOptions {
   /** Must stop the local host and prove all managed writer processes exited. */
@@ -230,40 +209,40 @@ export interface RecoverRuntimeMetadataOptions extends ResumeRuntimeMetadataReco
 
 export type RecoverRuntimeMetadataResult =
   | {
-    status: 'not-needed'
-    phase: 'not-needed'
-    record: null
-    restoreOutcome: 'none'
-    error: null
-  }
+      status: 'not-needed'
+      phase: 'not-needed'
+      record: null
+      restoreOutcome: 'none'
+      error: null
+    }
   | {
-    status: 'already-finalized'
-    phase: 'finalized'
-    record: RuntimeMetadataRecoveryRecord
-    restoreOutcome: 'none' | 'complete' | 'incomplete'
-    error: null
-  }
+      status: 'already-finalized'
+      phase: 'finalized'
+      record: RuntimeMetadataRecoveryRecord
+      restoreOutcome: 'none' | 'complete' | 'incomplete'
+      error: null
+    }
   | {
-    status: 'restore-blocked'
-    phase: 'restore-blocked'
-    record: RuntimeMetadataRecoveryRecord | null
-    restoreOutcome: 'half' | 'incomplete'
-    error: string
-  }
+      status: 'restore-blocked'
+      phase: 'restore-blocked'
+      record: RuntimeMetadataRecoveryRecord | null
+      restoreOutcome: 'half' | 'incomplete'
+      error: string
+    }
   | {
-    status: 'probe-failed'
-    phase: 'probe-required'
-    record: RuntimeMetadataRecoveryRecord
-    restoreOutcome: 'none' | 'complete' | 'incomplete'
-    error: string
-  }
+      status: 'probe-failed'
+      phase: 'probe-required'
+      record: RuntimeMetadataRecoveryRecord
+      restoreOutcome: 'none' | 'complete' | 'incomplete'
+      error: string
+    }
   | {
-    status: 'finalized'
-    phase: 'finalized'
-    record: RuntimeMetadataRecoveryRecord
-    restoreOutcome: 'none' | 'complete' | 'incomplete'
-    error: null
-  }
+      status: 'finalized'
+      phase: 'finalized'
+      record: RuntimeMetadataRecoveryRecord
+      restoreOutcome: 'none' | 'complete' | 'incomplete'
+      error: null
+    }
 
 interface RecoveryPaths {
   runtimeDir: string
@@ -319,8 +298,7 @@ interface SourceTreeIdentity {
 
 function isContained(root: string, candidate: string): boolean {
   const fromRoot = relative(root, candidate)
-  return fromRoot === ''
-    || (fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot))
+  return fromRoot === '' || (fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot))
 }
 
 function assertContained(root: string, candidate: string, label: string): void {
@@ -336,27 +314,33 @@ function normalizeOwnedPath(input: string, label: string): string {
 }
 
 function assertSafeBasename(value: string, label: string): void {
-  if (value.length === 0
-    || value.length > 255
-    || value.includes('\0')
-    || value.includes('/')
-    || value.includes('\\')
-    || basename(value) !== value
-    || value === '.'
-    || value === '..') {
+  if (
+    value.length === 0 ||
+    value.length > 255 ||
+    value.includes('\0') ||
+    value.includes('/') ||
+    value.includes('\\') ||
+    basename(value) !== value ||
+    value === '.' ||
+    value === '..'
+  ) {
     throw new Error(`${label} is not a safe basename`)
   }
 }
 
 function isSelectionEvidenceBasename(name: string): boolean {
-  try { assertSafeBasename(name, 'metadata evidence') } catch { return false }
+  try {
+    assertSafeBasename(name, 'metadata evidence')
+  } catch {
+    return false
+  }
   return METADATA_BASENAMES.some(base => name === base || name.startsWith(`${base}.corrupt`))
 }
 
 function isEvidenceBasename(name: string): boolean {
-  return name === PRIOR_RECOVERY_MARKER_EVIDENCE
-    || name === RESTORE_MARKER_EVIDENCE
-    || isSelectionEvidenceBasename(name)
+  return (
+    name === PRIOR_RECOVERY_MARKER_EVIDENCE || name === RESTORE_MARKER_EVIDENCE || isSelectionEvidenceBasename(name)
+  )
 }
 
 function assertRecoveryId(id: string): string {
@@ -367,7 +351,11 @@ function assertRecoveryId(id: string): string {
 
 function assertExistingRealDirectory(path: string, label: string): void {
   let info
-  try { info = lstatSync(path) } catch { throw new Error(`${label} does not exist or is unreadable`) }
+  try {
+    info = lstatSync(path)
+  } catch {
+    throw new Error(`${label} does not exist or is unreadable`)
+  }
   if (info.isSymbolicLink() || !info.isDirectory()) throw new Error(`${label} must be a real directory`)
 }
 
@@ -390,10 +378,7 @@ function recoveryRootPaths(
   return {
     runtimeDir,
     marker: join(runtimeDir, RECOVERY_MARKER),
-    dataRoot: join(
-      runtimeDir,
-      storageKind === 'marker-rescue' ? RECOVERY_RESCUE_DATA_DIR : RECOVERY_DATA_DIR,
-    ),
+    dataRoot: join(runtimeDir, storageKind === 'marker-rescue' ? RECOVERY_RESCUE_DATA_DIR : RECOVERY_DATA_DIR),
   }
 }
 
@@ -446,16 +431,17 @@ function parseRecoveryRecord(value: unknown): RuntimeMetadataRecoveryRecord | nu
   const record = value as Record<string, unknown>
   if (record.schemaVersion !== RECOVERY_SCHEMA_VERSION) return null
   if (typeof record.id !== 'string' || !RECOVERY_ID.test(record.id) || basename(record.id) !== record.id) return null
-  if (record.phase !== 'stashing'
-    && record.phase !== 'archiving'
-    && record.phase !== 'probe-required'
-    && record.phase !== 'finalized') return null
-  if (record.storageKind !== undefined
-    && record.storageKind !== 'default'
-    && record.storageKind !== 'marker-rescue') return null
-  const storageKind: RuntimeMetadataRecoveryStorageKind = record.storageKind === 'marker-rescue'
-    ? 'marker-rescue'
-    : 'default'
+  if (
+    record.phase !== 'stashing' &&
+    record.phase !== 'archiving' &&
+    record.phase !== 'probe-required' &&
+    record.phase !== 'finalized'
+  )
+    return null
+  if (record.storageKind !== undefined && record.storageKind !== 'default' && record.storageKind !== 'marker-rescue')
+    return null
+  const storageKind: RuntimeMetadataRecoveryStorageKind =
+    record.storageKind === 'marker-rescue' ? 'marker-rescue' : 'default'
   if (typeof record.builtinVersion !== 'string' || !isSafeVersion(record.builtinVersion)) return null
   if (typeof record.dshHomePathHash !== 'string' || !SHA256_HEX.test(record.dshHomePathHash)) return null
   if (typeof record.dshHomeWasMissing !== 'boolean') return null
@@ -467,11 +453,14 @@ function parseRecoveryRecord(value: unknown): RuntimeMetadataRecoveryRecord | nu
   if (record.priorRecoveryMarker !== undefined && record.priorRecoveryMarker !== null) {
     if (typeof record.priorRecoveryMarker !== 'object' || Array.isArray(record.priorRecoveryMarker)) return null
     const prior = record.priorRecoveryMarker as Record<string, unknown>
-    if (prior.name !== PRIOR_RECOVERY_MARKER_EVIDENCE
-      || !Number.isSafeInteger(prior.byteLength)
-      || (prior.byteLength as number) < 0
-      || typeof prior.sha256 !== 'string'
-      || !SHA256_HEX.test(prior.sha256)) return null
+    if (
+      prior.name !== PRIOR_RECOVERY_MARKER_EVIDENCE ||
+      !Number.isSafeInteger(prior.byteLength) ||
+      (prior.byteLength as number) < 0 ||
+      typeof prior.sha256 !== 'string' ||
+      !SHA256_HEX.test(prior.sha256)
+    )
+      return null
     priorRecoveryMarker = {
       name: PRIOR_RECOVERY_MARKER_EVIDENCE,
       byteLength: prior.byteLength as number,
@@ -479,23 +468,31 @@ function parseRecoveryRecord(value: unknown): RuntimeMetadataRecoveryRecord | nu
     }
   }
   if (storageKind === 'marker-rescue') {
-    if (priorRecoveryMarker === null
-      || !evidenceFiles.includes(PRIOR_RECOVERY_MARKER_EVIDENCE)
-      || !archivedEvidence.includes(PRIOR_RECOVERY_MARKER_EVIDENCE)) return null
-  } else if (priorRecoveryMarker !== null
-    || evidenceFiles.includes(PRIOR_RECOVERY_MARKER_EVIDENCE)) return null
+    if (
+      priorRecoveryMarker === null ||
+      !evidenceFiles.includes(PRIOR_RECOVERY_MARKER_EVIDENCE) ||
+      !archivedEvidence.includes(PRIOR_RECOVERY_MARKER_EVIDENCE)
+    )
+      return null
+  } else if (priorRecoveryMarker !== null || evidenceFiles.includes(PRIOR_RECOVERY_MARKER_EVIDENCE)) return null
   if (!Number.isSafeInteger(record.probeAttempts) || (record.probeAttempts as number) < 0) return null
   if (!isIsoTimestamp(record.startedAt) || !isIsoTimestamp(record.updatedAt)) return null
   if (record.lastProbeAt !== null && !isIsoTimestamp(record.lastProbeAt)) return null
-  if (record.lastProbeError !== null
-    && (typeof record.lastProbeError !== 'string'
-      || record.lastProbeError.length === 0
-      || record.lastProbeError.length > 4_000
-      || record.lastProbeError.includes('\0'))) return null
+  if (
+    record.lastProbeError !== null &&
+    (typeof record.lastProbeError !== 'string' ||
+      record.lastProbeError.length === 0 ||
+      record.lastProbeError.length > 4_000 ||
+      record.lastProbeError.includes('\0'))
+  )
+    return null
   if (record.finalizedAt !== null && !isIsoTimestamp(record.finalizedAt)) return null
   if (record.phase === 'stashing' && archivedEvidence.length !== 0) return null
-  if ((record.phase === 'probe-required' || record.phase === 'finalized')
-    && !arraysEqual(archivedEvidence, evidenceFiles)) return null
+  if (
+    (record.phase === 'probe-required' || record.phase === 'finalized') &&
+    !arraysEqual(archivedEvidence, evidenceFiles)
+  )
+    return null
   if ((record.phase === 'finalized') !== (record.finalizedAt !== null)) return null
 
   return {
@@ -519,12 +516,14 @@ function parseRecoveryRecord(value: unknown): RuntimeMetadataRecoveryRecord | nu
 }
 
 function sameFileIdentity(left: FileFingerprint, right: FileFingerprint): boolean {
-  return left.device === right.device
-    && left.inode === right.inode
-    && left.linkCount === right.linkCount
-    && left.byteLength === right.byteLength
-    && left.modifiedMs === right.modifiedMs
-    && left.changedMs === right.changedMs
+  return (
+    left.device === right.device &&
+    left.inode === right.inode &&
+    left.linkCount === right.linkCount &&
+    left.byteLength === right.byteLength &&
+    left.modifiedMs === right.modifiedMs &&
+    left.changedMs === right.changedMs
+  )
 }
 
 function sameOpaqueBytes(
@@ -553,34 +552,25 @@ function fingerprintRegularFile(
   try {
     descriptor = openSync(filePath, constants.O_RDONLY | noFollow)
     const before = fstatSync(descriptor)
-    if (!before.isFile()
-      || before.nlink !== 1
-      || !Number.isSafeInteger(before.size)
-      || before.size < 0) {
+    if (!before.isFile() || before.nlink !== 1 || !Number.isSafeInteger(before.size) || before.size < 0) {
       throw new Error('recovery marker is not a bounded regular file')
     }
     const pathBefore = lstatSync(filePath)
-    if (pathBefore.isSymbolicLink()
-      || !pathBefore.isFile()
-      || pathBefore.dev !== before.dev
-      || pathBefore.ino !== before.ino) {
+    if (
+      pathBefore.isSymbolicLink() ||
+      !pathBefore.isFile() ||
+      pathBefore.dev !== before.dev ||
+      pathBefore.ino !== before.ino
+    ) {
       throw new Error('recovery marker identity changed before it could be read')
     }
 
     const hash = createHash('sha256')
-    const chunks: Buffer[] | null = retainContent && before.size <= MAX_RECOVERY_MARKER_PARSE_BYTES
-      ? []
-      : null
+    const chunks: Buffer[] | null = retainContent && before.size <= MAX_RECOVERY_MARKER_PARSE_BYTES ? [] : null
     const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, Math.max(1, before.size)))
     let offset = 0
     while (offset < before.size) {
-      const count = readSync(
-        descriptor,
-        buffer,
-        0,
-        Math.min(buffer.length, before.size - offset),
-        offset,
-      )
+      const count = readSync(descriptor, buffer, 0, Math.min(buffer.length, before.size - offset), offset)
       if (count === 0) throw new Error('recovery marker changed while it was read')
       const bytes = buffer.subarray(0, count)
       hash.update(bytes)
@@ -607,11 +597,13 @@ function fingerprintRegularFile(
       modifiedMs: after.mtimeMs,
       changedMs: after.ctimeMs,
     }
-    if (!sameFileIdentity(beforeIdentity, afterIdentity)
-      || pathAfter.isSymbolicLink()
-      || !pathAfter.isFile()
-      || pathAfter.dev !== after.dev
-      || pathAfter.ino !== after.ino) {
+    if (
+      !sameFileIdentity(beforeIdentity, afterIdentity) ||
+      pathAfter.isSymbolicLink() ||
+      !pathAfter.isFile() ||
+      pathAfter.dev !== after.dev ||
+      pathAfter.ino !== after.ino
+    ) {
       throw new Error('recovery marker changed while it was read')
     }
     return {
@@ -630,23 +622,27 @@ function assertCopySourceConstraint(
   openedInode: number,
 ): void {
   const rootInfo = lstatSync(constraint.sourceRoot)
-  if (rootInfo.isSymbolicLink()
-    || !rootInfo.isDirectory()
-    || rootInfo.dev !== constraint.sourceRootDevice
-    || rootInfo.ino !== constraint.sourceRootInode) {
+  if (
+    rootInfo.isSymbolicLink() ||
+    !rootInfo.isDirectory() ||
+    rootInfo.dev !== constraint.sourceRootDevice ||
+    rootInfo.ino !== constraint.sourceRootInode
+  ) {
     throw new Error('copy source root identity changed')
   }
   const sourceInfo = lstatSync(source)
-  if (sourceInfo.isSymbolicLink()
-    || !sourceInfo.isFile()
-    || sourceInfo.nlink !== 1
-    || sourceInfo.dev !== constraint.sourceDevice
-    || sourceInfo.ino !== constraint.sourceInode
-    || sourceInfo.size !== constraint.sourceByteLength
-    || sourceInfo.mtimeMs !== constraint.sourceModifiedMs
-    || sourceInfo.ctimeMs !== constraint.sourceChangedMs
-    || openedDevice !== constraint.sourceDevice
-    || openedInode !== constraint.sourceInode) {
+  if (
+    sourceInfo.isSymbolicLink() ||
+    !sourceInfo.isFile() ||
+    sourceInfo.nlink !== 1 ||
+    sourceInfo.dev !== constraint.sourceDevice ||
+    sourceInfo.ino !== constraint.sourceInode ||
+    sourceInfo.size !== constraint.sourceByteLength ||
+    sourceInfo.mtimeMs !== constraint.sourceModifiedMs ||
+    sourceInfo.ctimeMs !== constraint.sourceChangedMs ||
+    openedDevice !== constraint.sourceDevice ||
+    openedInode !== constraint.sourceInode
+  ) {
     throw new Error('copy source identity changed')
   }
   const realRoot = realpathSync(constraint.sourceRoot)
@@ -654,11 +650,7 @@ function assertCopySourceConstraint(
   if (!isContained(realRoot, realSource)) throw new Error('copy source escaped its pinned root')
 }
 
-function defaultCopyFile(
-  source: string,
-  destination: string,
-  constraint: RuntimeMetadataRecoveryCopyConstraint,
-): void {
+function defaultCopyFile(source: string, destination: string, constraint: RuntimeMetadataRecoveryCopyConstraint): void {
   const noFollow = constants.O_NOFOLLOW ?? 0
   let sourceFd: number | null = null
   let destinationFd: number | null = null
@@ -668,9 +660,11 @@ function defaultCopyFile(
     if (!sourceInfo.isFile() || sourceInfo.nlink !== 1) {
       throw new Error('source file is not a uniquely linked regular file')
     }
-    if (sourceInfo.size !== constraint.sourceByteLength
-      || sourceInfo.mtimeMs !== constraint.sourceModifiedMs
-      || sourceInfo.ctimeMs !== constraint.sourceChangedMs) {
+    if (
+      sourceInfo.size !== constraint.sourceByteLength ||
+      sourceInfo.mtimeMs !== constraint.sourceModifiedMs ||
+      sourceInfo.ctimeMs !== constraint.sourceChangedMs
+    ) {
       throw new Error('copy source changed before it was read')
     }
     assertCopySourceConstraint(source, constraint, sourceInfo.dev, sourceInfo.ino)
@@ -691,18 +685,24 @@ function defaultCopyFile(
       offset += count
     }
     const sourceAfter = fstatSync(sourceFd)
-    if (sourceAfter.dev !== sourceInfo.dev
-      || sourceAfter.ino !== sourceInfo.ino
-      || sourceAfter.nlink !== 1
-      || sourceAfter.size !== sourceInfo.size
-      || sourceAfter.mtimeMs !== sourceInfo.mtimeMs
-      || sourceAfter.ctimeMs !== sourceInfo.ctimeMs) {
+    if (
+      sourceAfter.dev !== sourceInfo.dev ||
+      sourceAfter.ino !== sourceInfo.ino ||
+      sourceAfter.nlink !== 1 ||
+      sourceAfter.size !== sourceInfo.size ||
+      sourceAfter.mtimeMs !== sourceInfo.mtimeMs ||
+      sourceAfter.ctimeMs !== sourceInfo.ctimeMs
+    ) {
       throw new Error('copy source changed while it was read')
     }
     assertCopySourceConstraint(source, constraint, sourceAfter.dev, sourceAfter.ino)
     fsyncSync(destinationFd)
   } catch (error) {
-    try { rmSync(destination, { force: true }) } catch { /* best effort inside owned tmp */ }
+    try {
+      rmSync(destination, { force: true })
+    } catch {
+      /* best effort inside owned tmp */
+    }
     throw error
   } finally {
     if (destinationFd !== null) closeSync(destinationFd)
@@ -771,7 +771,12 @@ function corruptEvidenceBasenames(runtimeDir: string): string[] {
     .map(entry => entry.name)
     .filter(name => METADATA_BASENAMES.some(base => name.startsWith(`${base}.corrupt`)))
     .filter(name => {
-      try { assertSafeBasename(name, 'corrupt metadata evidence'); return true } catch { return false }
+      try {
+        assertSafeBasename(name, 'corrupt metadata evidence')
+        return true
+      } catch {
+        return false
+      }
     })
     .sort()
 }
@@ -781,7 +786,9 @@ export function readMetadataRecoveryState(baseDir: string): RuntimeMetadataRecov
   const { runtimeDir, marker } = recoveryRootPaths(baseDir)
   if (!existsSync(runtimeDir)) return { kind: 'missing' }
   let info
-  try { info = lstatSync(marker) } catch (error) {
+  try {
+    info = lstatSync(marker)
+  } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
       ? { kind: 'missing' }
       : { kind: 'corrupt', error: 'metadata recovery marker is unreadable' }
@@ -791,9 +798,8 @@ export function readMetadataRecoveryState(baseDir: string): RuntimeMetadataRecov
   }
   try {
     const snapshot = fingerprintRegularFile(marker, true, false)
-    const parsed = snapshot.content === null
-      ? null
-      : parseRecoveryRecord(JSON.parse(snapshot.content.toString('utf8')) as unknown)
+    const parsed =
+      snapshot.content === null ? null : parseRecoveryRecord(JSON.parse(snapshot.content.toString('utf8')) as unknown)
     return parsed === null
       ? { kind: 'corrupt', error: 'metadata recovery marker has an invalid shape' }
       : { kind: 'valid', record: parsed }
@@ -807,18 +813,16 @@ export function readMetadataRecoveryState(baseDir: string): RuntimeMetadataRecov
  * opaque evidence. Paths and marker content never leave the core; a symlink, special
  * file, unreadable file, or already-valid marker is deliberately not rescuable.
  */
-export function inspectCorruptMetadataRecoveryMarker(
-  baseDir: string,
-): CorruptMetadataRecoveryMarkerCapability {
+export function inspectCorruptMetadataRecoveryMarker(baseDir: string): CorruptMetadataRecoveryMarkerCapability {
   const { runtimeDir, marker } = recoveryRootPaths(baseDir)
   if (!existsSync(runtimeDir)) return { recoverable: false, reason: 'marker-missing' }
   let info
-  try { info = lstatSync(marker) } catch (error) {
+  try {
+    info = lstatSync(marker)
+  } catch (error) {
     return {
       recoverable: false,
-      reason: (error as NodeJS.ErrnoException).code === 'ENOENT'
-        ? 'marker-missing'
-        : 'marker-unreadable',
+      reason: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'marker-missing' : 'marker-unreadable',
     }
   }
   if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1) {
@@ -857,26 +861,26 @@ export function inspectCorruptMetadataRecoveryMarker(
 export function detectRuntimeMetadataHealth(baseDir: string, shellVersion?: string): RuntimeMetadataHealth {
   const { runtimeDir } = recoveryRootPaths(baseDir)
   const currentPath = currentPointerPath(baseDir)
-  const current: CurrentPointerState = stateForUnsafeExactFile(currentPath) === 'unsafe'
-    ? { kind: 'corrupt' }
-    : readCurrentPointerState(baseDir)
+  const current: CurrentPointerState =
+    stateForUnsafeExactFile(currentPath) === 'unsafe' ? { kind: 'corrupt' } : readCurrentPointerState(baseDir)
   const overrideFile = overridePath(baseDir)
-  const override: OverrideState = stateForUnsafeExactFile(overrideFile) === 'unsafe'
-    ? { kind: 'corrupt' }
-    : readOverrideState(baseDir)
+  const override: OverrideState =
+    stateForUnsafeExactFile(overrideFile) === 'unsafe' ? { kind: 'corrupt' } : readOverrideState(baseDir)
   const journalPath = activationJournalPath(baseDir)
-  const activationJournal: ActivationJournalState = stateForUnsafeExactFile(journalPath) === 'unsafe'
-    ? { kind: 'corrupt' }
-    : readActivationJournalState(baseDir)
+  const activationJournal: ActivationJournalState =
+    stateForUnsafeExactFile(journalPath) === 'unsafe' ? { kind: 'corrupt' } : readActivationJournalState(baseDir)
   const corruptEvidence = corruptEvidenceBasenames(runtimeDir)
   const recovery = readMetadataRecoveryState(baseDir)
   // An unreadable (EACCES/EIO) selection leaf is as escape-dependent as a corrupt
   // one: it must offer selection-corrupt, never fall through to 'healthy'.
-  const selectionCorrupt = current.kind === 'corrupt' || current.kind === 'unknown'
-    || override.kind === 'corrupt' || override.kind === 'unknown'
-    || activationJournal.kind === 'corrupt'
-    || corruptEvidence.length > 0
-    || detectSemanticMismatch(baseDir, shellVersion, current, override, activationJournal)
+  const selectionCorrupt =
+    current.kind === 'corrupt' ||
+    current.kind === 'unknown' ||
+    override.kind === 'corrupt' ||
+    override.kind === 'unknown' ||
+    activationJournal.kind === 'corrupt' ||
+    corruptEvidence.length > 0 ||
+    detectSemanticMismatch(baseDir, shellVersion, current, override, activationJournal)
 
   let status: RuntimeMetadataHealthStatus
   if (recovery.kind === 'corrupt') status = 'recovery-marker-corrupt'
@@ -926,35 +930,30 @@ function detectSemanticMismatch(
   // (d) A rollback in progress can never finish once its restore snapshot is gone:
   // manual rollbacks restore manualDataSnapshotName, automatic ones preSwapSnapshotName.
   if (ACTIVE_RESTORE_PHASES.has(j.phase)) {
-    const needed = j.phase === 'manual-restoring'
-      ? j.manualDataSnapshotName
-      : j.preSwapSnapshotName
+    const needed = j.phase === 'manual-restoring' ? j.manualDataSnapshotName : j.preSwapSnapshotName
     if (needed !== null && !publishedSnapshotEntryExists(baseDir, needed)) return true
   }
 
   // (c) App update invalidates override + pending; a pre-verdict transaction from the
   // old shell is never applied under the new contract.
-  if (shellVersion !== undefined
-    && override.kind === 'valid'
-    && (override.record.invalidatedAt != null || override.record.shellVersion !== shellVersion)
-    && j.intentKind === 'version-switch'
-    && !ROLLBACK_CONTINUATION_PHASES.has(j.phase)) {
+  if (
+    shellVersion !== undefined &&
+    override.kind === 'valid' &&
+    (override.record.invalidatedAt != null || override.record.shellVersion !== shellVersion) &&
+    j.intentKind === 'version-switch' &&
+    !ROLLBACK_CONTINUATION_PHASES.has(j.phase)
+  ) {
     return true
   }
 
   if (j.targetIsBuiltin) return false
   if (ROLLBACK_CONTINUATION_PHASES.has(j.phase)) return false
   if (pending === null || pending === undefined) return false
-  const expected = j.nextIntent !== null && !j.nextIntent.targetIsBuiltin
-    ? j.nextIntent.targetVersion
-    : j.targetVersion
+  const expected = j.nextIntent !== null && !j.nextIntent.targetIsBuiltin ? j.nextIntent.targetVersion : j.targetVersion
   return expected !== pending
 }
 
-function sourcePathHash(
-  dshHomeInput: string,
-  runtimeDir: string,
-): { dshHome: string; hash: string; missing: boolean } {
+function sourcePathHash(dshHomeInput: string, runtimeDir: string): { dshHome: string; hash: string; missing: boolean } {
   const dshHome = normalizeOwnedPath(dshHomeInput, 'dshHome')
   if (isContained(runtimeDir, dshHome)) throw new Error('dshHome must not be inside the runtime recovery directory')
   let missing = false
@@ -963,7 +962,8 @@ function sourcePathHash(
     if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('dshHome must be a real directory when present')
     const realHome = realpathSync(dshHome)
     const realRuntime = existsSync(runtimeDir) ? realpathSync(runtimeDir) : runtimeDir
-    if (isContained(realRuntime, realHome)) throw new Error('dshHome must not resolve inside the runtime recovery directory')
+    if (isContained(realRuntime, realHome))
+      throw new Error('dshHome must not resolve inside the runtime recovery directory')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     missing = true
@@ -1032,24 +1032,21 @@ function sourceTreeIdentity(source: string): SourceTreeIdentity {
 }
 
 function sourceTreeIdentityEqual(left: SourceTreeIdentity, right: SourceTreeIdentity): boolean {
-  return left.kind === right.kind
-    && left.device === right.device
-    && left.inode === right.inode
-    && left.linkCount === right.linkCount
-    && left.byteLength === right.byteLength
-    && left.modifiedMs === right.modifiedMs
-    && left.changedMs === right.changedMs
-    && left.linkTarget === right.linkTarget
-    && ((left.children === null && right.children === null)
-      || (left.children !== null
-        && right.children !== null
-        && arraysEqual(left.children, right.children)))
+  return (
+    left.kind === right.kind &&
+    left.device === right.device &&
+    left.inode === right.inode &&
+    left.linkCount === right.linkCount &&
+    left.byteLength === right.byteLength &&
+    left.modifiedMs === right.modifiedMs &&
+    left.changedMs === right.changedMs &&
+    left.linkTarget === right.linkTarget &&
+    ((left.children === null && right.children === null) ||
+      (left.children !== null && right.children !== null && arraysEqual(left.children, right.children)))
+  )
 }
 
-function assertSourceTreeIdentity(
-  source: string,
-  expected: SourceTreeIdentity,
-): void {
+function assertSourceTreeIdentity(source: string, expected: SourceTreeIdentity): void {
   const actual = sourceTreeIdentity(source)
   if (!sourceTreeIdentityEqual(actual, expected)) {
     throw new Error('DSH_HOME entry identity changed while it was stashed')
@@ -1120,14 +1117,7 @@ function copySourceTree(
   if (expected.children === null) throw new Error('DSH_HOME directory manifest is invalid')
   for (const child of expected.children) {
     assertSourceTreeIdentity(source, expected)
-    copySourceTree(
-      join(source, child),
-      join(destination, child),
-      destinationRoot,
-      sourceRoot,
-      sourceManifest,
-      ops,
-    )
+    copySourceTree(join(source, child), join(destination, child), destinationRoot, sourceRoot, sourceManifest, ops)
     assertSourceTreeIdentity(source, expected)
   }
   fsyncRealDirectory(destination, 'DSH_HOME stash directory')
@@ -1168,9 +1158,9 @@ function parseStashReady(path: string, record: RuntimeMetadataRecoveryRecord): b
     const value = JSON.parse(readFileSync(path, 'utf8')) as unknown
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
     const ready = value as Record<string, unknown>
-    return ready.schemaVersion === 1
-      && ready.recoveryId === record.id
-      && ready.dshHomePathHash === record.dshHomePathHash
+    return (
+      ready.schemaVersion === 1 && ready.recoveryId === record.id && ready.dshHomePathHash === record.dshHomePathHash
+    )
   } catch {
     return false
   }
@@ -1179,7 +1169,8 @@ function parseStashReady(path: string, record: RuntimeMetadataRecoveryRecord): b
 function assertPublishedStash(paths: RecoveryPaths, record: RuntimeMetadataRecoveryRecord): void {
   assertExistingRealDirectory(paths.stash, 'published DSH_HOME stash')
   assertStashTreeSafe(paths.stash)
-  if (!parseStashReady(paths.stashReady, record)) throw new Error('published DSH_HOME stash lacks a valid completion record')
+  if (!parseStashReady(paths.stashReady, record))
+    throw new Error('published DSH_HOME stash lacks a valid completion record')
 }
 
 function ensurePublishedStash(
@@ -1225,14 +1216,7 @@ function ensurePublishedStash(
   const sourceManifest = sourceMissing ? null : buildSourceTreeManifest(dshHome)
   ensurePrivateDirectory(paths.stashTmp, paths.transactionDir)
   if (sourceManifest !== null) {
-    copySourceTree(
-      dshHome,
-      paths.stashTmp,
-      paths.stashTmp,
-      dshHome,
-      sourceManifest,
-      ops,
-    )
+    copySourceTree(dshHome, paths.stashTmp, paths.stashTmp, dshHome, sourceManifest, ops)
   }
   fsyncRealDirectory(paths.stashTmp, 'temporary DSH_HOME stash')
   const ready: StashReadyRecord = {
@@ -1323,11 +1307,7 @@ function newRecoveryRecord(
   }
 }
 
-function archiveEvidenceFile(
-  paths: RecoveryPaths,
-  name: string,
-  ops: RuntimeMetadataRecoveryOperations,
-): void {
+function archiveEvidenceFile(paths: RecoveryPaths, name: string, ops: RuntimeMetadataRecoveryOperations): void {
   assertSafeBasename(name, 'metadata evidence')
   if (!isEvidenceBasename(name)) throw new Error('refusing to archive a non-metadata basename')
   const source = join(paths.runtimeDir, name)
@@ -1465,14 +1445,17 @@ export function bootstrapCorruptMetadataRecoveryMarker(
       throw new Error('opaque recovery-marker copy does not match its source')
     }
     const sourceAfterCopy = corruptMarkerSnapshotForRescue(roots.marker)
-    if (!sameFileIdentity(sourceAfterCopy, original)
-      || !sameOpaqueBytes(sourceAfterCopy, original)) {
+    if (!sameFileIdentity(sourceAfterCopy, original) || !sameOpaqueBytes(sourceAfterCopy, original)) {
       throw new Error('recovery marker changed while its evidence was copied')
     }
     ops.renamePath(opaqueTmp, opaqueEvidence, 'opaque-marker-publish')
     fsyncRealDirectory(paths.evidence, 'metadata recovery evidence directory')
   } catch (error) {
-    try { rmSync(opaqueTmp, { force: true }) } catch { /* retain fail-closed orphan data */ }
+    try {
+      rmSync(opaqueTmp, { force: true })
+    } catch {
+      /* retain fail-closed orphan data */
+    }
     throw error
   }
 
@@ -1481,8 +1464,7 @@ export function bootstrapCorruptMetadataRecoveryMarker(
     throw new Error('published recovery-marker evidence does not match its source')
   }
   const sourceBeforeCommit = corruptMarkerSnapshotForRescue(roots.marker)
-  if (!sameFileIdentity(sourceBeforeCommit, original)
-    || !sameOpaqueBytes(sourceBeforeCommit, original)) {
+  if (!sameFileIdentity(sourceBeforeCommit, original) || !sameOpaqueBytes(sourceBeforeCommit, original)) {
     throw new Error('recovery marker changed before the rescue commit')
   }
 
@@ -1493,12 +1475,18 @@ export function bootstrapCorruptMetadataRecoveryMarker(
   fsyncRealDirectory(paths.dataRoot, 'metadata recovery rescue data root')
   fsyncRealDirectory(paths.runtimeDir, 'runtime metadata directory')
 
-  checkpoint(paths, {
-    ...provisional,
-    phase: 'archiving',
-    archivedEvidence: [PRIOR_RECOVERY_MARKER_EVIDENCE],
-    updatedAt: nowIso(ops),
-  }, 'marker-rescue-committed', ops, 'marker-rescue-commit')
+  checkpoint(
+    paths,
+    {
+      ...provisional,
+      phase: 'archiving',
+      archivedEvidence: [PRIOR_RECOVERY_MARKER_EVIDENCE],
+      updatedAt: nowIso(ops),
+    },
+    'marker-rescue-committed',
+    ops,
+    'marker-rescue-commit',
+  )
   return resumeMetadataRecoveryCore({ ...options, operations: ops })
 }
 
@@ -1556,41 +1544,58 @@ export function resumeMetadataRecoveryCore(
 
   ensurePublishedStash(paths, source.dshHome, record, ops)
   if (record.phase === 'stashing') {
-    record = checkpoint(paths, {
-      ...record,
-      phase: 'archiving',
-      updatedAt: nowIso(ops),
-    }, 'archiving', ops)
+    record = checkpoint(
+      paths,
+      {
+        ...record,
+        phase: 'archiving',
+        updatedAt: nowIso(ops),
+      },
+      'archiving',
+      ops,
+    )
   }
   if (record.phase !== 'archiving') throw new Error(`unsupported metadata recovery phase: ${record.phase}`)
 
   for (const name of record.evidenceFiles) {
     archiveEvidenceFile(paths, name, ops)
     if (!record.archivedEvidence.includes(name)) {
-      record = checkpoint(paths, {
-        ...record,
-        archivedEvidence: [...record.archivedEvidence, name].sort(),
-        updatedAt: nowIso(ops),
-      }, `evidence:${name}`, ops)
+      record = checkpoint(
+        paths,
+        {
+          ...record,
+          archivedEvidence: [...record.archivedEvidence, name].sort(),
+          updatedAt: nowIso(ops),
+        },
+        `evidence:${name}`,
+        ops,
+      )
     }
   }
   assertPublishedStash(paths, record)
   assertNoUnplannedEvidence(paths, record)
-  record = checkpoint(paths, {
-    ...record,
-    phase: 'probe-required',
-    archivedEvidence: [...record.evidenceFiles],
-    updatedAt: nowIso(ops),
-  }, 'probe-required', ops)
+  record = checkpoint(
+    paths,
+    {
+      ...record,
+      phase: 'probe-required',
+      archivedEvidence: [...record.evidenceFiles],
+      updatedAt: nowIso(ops),
+    },
+    'probe-required',
+    ops,
+  )
   return { phase: 'probe-required', record }
 }
 
 function selectionMetadataIsAbsent(baseDir: string): boolean {
   const health = detectRuntimeMetadataHealth(baseDir)
-  return health.current.kind === 'missing'
-    && health.override.kind === 'missing'
-    && health.activationJournal.kind === 'missing'
-    && health.corruptEvidence.length === 0
+  return (
+    health.current.kind === 'missing' &&
+    health.override.kind === 'missing' &&
+    health.activationJournal.kind === 'missing' &&
+    health.corruptEvidence.length === 0
+  )
 }
 
 export function recordMetadataRecoveryProbeFailure(
@@ -1609,15 +1614,21 @@ export function recordMetadataRecoveryProbeFailure(
   assertPublishedStash(paths, state.record)
   assertNoUnplannedEvidence(paths, state.record)
   const timestamp = nowIso(ops)
-  const message = sanitizeErrorText(error instanceof Error ? error.message : String(error), PROBE_TEXT_KEEP_TOKENS).slice(0, 4_000)
-    || 'builtin runtime probe failed'
-  return checkpoint(paths, {
-    ...state.record,
-    probeAttempts: state.record.probeAttempts + 1,
-    lastProbeAt: timestamp,
-    lastProbeError: message,
-    updatedAt: timestamp,
-  }, 'probe-failed', ops)
+  const message =
+    sanitizeErrorText(error instanceof Error ? error.message : String(error), PROBE_TEXT_KEEP_TOKENS).slice(0, 4_000) ||
+    'builtin runtime probe failed'
+  return checkpoint(
+    paths,
+    {
+      ...state.record,
+      probeAttempts: state.record.probeAttempts + 1,
+      lastProbeAt: timestamp,
+      lastProbeError: message,
+      updatedAt: timestamp,
+    },
+    'probe-failed',
+    ops,
+  )
 }
 
 /** Finalize only after the caller has positively probed the exact builtin. */
@@ -1650,13 +1661,8 @@ export function finalizeMetadataRecovery(
   return checkpoint(paths, finalized, 'finalized', ops)
 }
 
-function assertRestoreOutcome(
-  outcome: unknown,
-): asserts outcome is RuntimeMetadataRestoreOutcome {
-  if (outcome !== 'none'
-    && outcome !== 'complete'
-    && outcome !== 'half'
-    && outcome !== 'incomplete') {
+function assertRestoreOutcome(outcome: unknown): asserts outcome is RuntimeMetadataRestoreOutcome {
+  if (outcome !== 'none' && outcome !== 'complete' && outcome !== 'half' && outcome !== 'incomplete') {
     throw new Error('completeRestore returned an invalid outcome')
   }
 }
@@ -1670,9 +1676,10 @@ function restoreBlockedResult(
     phase: 'restore-blocked',
     record,
     restoreOutcome: outcome,
-    error: outcome === 'half'
-      ? 'an interrupted DSH_HOME restore is only partially complete'
-      : 'an interrupted DSH_HOME restore is incomplete',
+    error:
+      outcome === 'half'
+        ? 'an interrupted DSH_HOME restore is only partially complete'
+        : 'an interrupted DSH_HOME restore is incomplete',
   }
 }
 
@@ -1711,7 +1718,9 @@ async function probeAndFinalizeMetadataRecovery(
       options.operations,
     )
     let error = failed.lastProbeError ?? 'builtin runtime probe failed'
-    try { await options.stopHost() } catch (stopError) {
+    try {
+      await options.stopHost()
+    } catch (stopError) {
       error = `${error}; failed to stop rejected builtin: ${sanitizeErrorText(stopError instanceof Error ? stopError.message : String(stopError))}`
     }
     return {
@@ -1723,11 +1732,7 @@ async function probeAndFinalizeMetadataRecovery(
     }
   }
 
-  const finalized = finalizeMetadataRecovery(
-    options.baseDir,
-    resumed.record.id,
-    options.operations,
-  )
+  const finalized = finalizeMetadataRecovery(options.baseDir, resumed.record.id, options.operations)
   return {
     status: 'finalized',
     phase: 'finalized',
@@ -1786,9 +1791,11 @@ export async function recoverRuntimeMetadata(
   if (initial.recovery.kind === 'missing' && initial.status !== 'selection-corrupt') {
     return { status: 'not-needed', phase: 'not-needed', record: null, restoreOutcome: 'none', error: null }
   }
-  if (initial.recovery.kind === 'valid'
-    && initial.recovery.record.phase === 'finalized'
-    && initial.status !== 'selection-corrupt') {
+  if (
+    initial.recovery.kind === 'valid' &&
+    initial.recovery.record.phase === 'finalized' &&
+    initial.status !== 'selection-corrupt'
+  ) {
     return {
       status: 'already-finalized',
       phase: 'finalized',
@@ -1802,10 +1809,7 @@ export async function recoverRuntimeMetadata(
   const restoreOutcome: unknown = await options.completeRestore()
   assertRestoreOutcome(restoreOutcome)
   if (restoreOutcome === 'half') {
-    return restoreBlockedResult(
-      restoreOutcome,
-      initial.recovery.kind === 'valid' ? initial.recovery.record : null,
-    )
+    return restoreBlockedResult(restoreOutcome, initial.recovery.kind === 'valid' ? initial.recovery.record : null)
   }
 
   const resumed = resumeMetadataRecoveryCore(options)

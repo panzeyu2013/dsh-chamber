@@ -1,5 +1,5 @@
-import Foundation
 import Darwin
+import Foundation
 
 /// Structured breadcrumbs from owners of the failure. Raw stderr, page console, and configuration stay out of reports.
 enum RecoveryReportSource: String {
@@ -19,7 +19,10 @@ enum RecoveryReportPhase: String {
 /// The dialog can show a pending write without blocking AppKit or starting another write.
 @MainActor
 final class RecoveryReportReceipt {
-    enum State: Equatable { case pending, unavailable, ready(URL) }
+    enum State: Equatable {
+        case pending, unavailable
+        case ready(URL)
+    }
 
     private(set) var state: State = .pending
     private var waiters: [UUID: CheckedContinuation<State, Never>] = [:]
@@ -46,15 +49,20 @@ final class RecoveryReportReceipt {
 struct RecoveryReports {
     static let retained = 10
     static let queue = DispatchQueue(label: "dsh-chamber.recovery-reports", qos: .utility)
-    private static let reportName = #"^crash-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}-(native-shell|app-startup|sidecar|web-boot|web-content|local-dsh)\.log$"#
+    private static let reportName =
+        #"^crash-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}-(native-shell|app-startup|sidecar|web-boot|web-content|local-dsh)\.log$"#
     private static let startupName = #"^startup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[0-9a-f-]{36}\.log$"#
     let userDataDir: String
 
-    private var logs: URL { ShellLog.fileURL(userDataDir: userDataDir, fileName: "shell.log").deletingLastPathComponent() }
+    private var logs: URL {
+        ShellLog.fileURL(userDataDir: userDataDir, fileName: "shell.log").deletingLastPathComponent()
+    }
 
-    func write(_ source: RecoveryReportSource, phase: RecoveryReportPhase, detail: String,
-               hostAttemptSince: Date? = nil, evidence: [String] = [],
-               rendererErrors: [String] = [], now: Date = Date()) -> URL? {
+    func write(
+        _ source: RecoveryReportSource, phase: RecoveryReportPhase, detail: String,
+        hostAttemptSince: Date? = nil, evidence: [String] = [],
+        rendererErrors: [String] = [], now: Date = Date()
+    ) -> URL? {
         let fd = openDirectory(logs)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -64,7 +72,8 @@ struct RecoveryReports {
         let fileStamp = timestamp.replacingOccurrences(of: ":", with: "-").replacingOccurrences(of: ".", with: "-")
         let nonce = UUID().uuidString.lowercased().prefix(8)
         let name = "crash-\(fileStamp)-\(nonce)-\(source.rawValue).log"
-        let version = Self.isSafe(CrashDiagnostics.currentBundleVersion(), pattern: #"^[A-Za-z0-9._+-]{1,64}$"#)
+        let version =
+            Self.isSafe(CrashDiagnostics.currentBundleVersion(), pattern: #"^[A-Za-z0-9._+-]{1,64}$"#)
             ? CrashDiagnostics.currentBundleVersion() : "unknown"
         var lines = [
             "time: \(timestamp)", "source: \(source.rawValue)", "phase: \(phase.rawValue)",
@@ -73,13 +82,15 @@ struct RecoveryReports {
             "", "Local logs: shell.log, sidecar.log, shell-crash.log",
         ]
         if let since = hostAttemptSince, let filename = startupLogName(since: since, now: now) {
-            lines.append("Host startup diagnostic (local, may contain private configuration): state/dsh-home/logs/\(filename)")
+            lines.append(
+                "Host startup diagnostic (local, may contain private configuration): state/dsh-home/logs/\(filename)")
         }
         lines += evidence + rendererErrors
         lines += ["", "Recent local plugin operations (context only, history may be incomplete):"]
         let history = pluginHistory()
         lines += history.isEmpty ? ["(unavailable or empty)"] : history
-        guard writeNewLeaf(directory: fd, name: name, contents: Data((lines.joined(separator: "\n") + "\n").utf8)) else {
+        guard writeNewLeaf(directory: fd, name: name, contents: Data((lines.joined(separator: "\n") + "\n").utf8))
+        else {
             return nil
         }
         prune(directory: fd, keep: name)
@@ -95,7 +106,8 @@ struct RecoveryReports {
 
     func canReveal(_ report: URL) -> Bool {
         guard report.deletingLastPathComponent().standardizedFileURL == logs.standardizedFileURL,
-              Self.isSafe(report.lastPathComponent, pattern: Self.reportName) else { return false }
+            Self.isSafe(report.lastPathComponent, pattern: Self.reportName)
+        else { return false }
         let fd = openDirectory(logs)
         guard fd >= 0 else { return false }
         defer { close(fd) }
@@ -164,7 +176,8 @@ struct RecoveryReports {
             guard Self.isSafe(name, pattern: Self.startupName), eligibleLeaf(dir, name) else { return false }
             var st = stat()
             guard fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
-            let modified = Date(timeIntervalSince1970: Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9)
+            let modified = Date(
+                timeIntervalSince1970: Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9)
             return modified >= since && modified <= now
         }.max()
     }
@@ -195,30 +208,39 @@ struct RecoveryReports {
         guard directory >= 0 else { return [] }
         defer { close(directory) }
         guard eligibleLeaf(directory, "local-plugin-operations.json"),
-              case .success(let data) = PrivateFS.readLeaf(path: filename, limit: 64 * 1024),
-              let records = try? JSONDecoder().decode([Record].self, from: data) else { return [] }
+            case .success(let data) = PrivateFS.readLeaf(path: filename, limit: 64 * 1024),
+            let records = try? JSONDecoder().decode([Record].self, from: data)
+        else { return [] }
         return records.suffix(100).compactMap { record in
             let operation = record.operation
             guard UUID(uuidString: operation.id) != nil,
-                  Self.isSafe(record.time, pattern: #"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$"#),
-                  ["plugin", "bundle", "install", "remove"].contains(operation.reason),
-                  ["install", "enable", "remove"].contains(operation.stage),
-                  ["started", "settled", "unknown"].contains(operation.phase) else { return nil }
+                Self.isSafe(record.time, pattern: #"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$"#),
+                ["plugin", "bundle", "install", "remove"].contains(operation.reason),
+                ["install", "enable", "remove"].contains(operation.stage),
+                ["started", "settled", "unknown"].contains(operation.phase)
+            else { return nil }
             var fields = [record.time, operation.id, operation.reason, operation.stage, operation.phase]
             if let runId = record.runId, UUID(uuidString: runId) != nil { fields.append("run=\(runId)") }
             if let dropped = record.transportDropped { fields.append("transport-dropped=\(dropped)") }
-            let target = operation.reason == "plugin" ? RecoveryEvidence.label(operation.target) : RecoveryEvidence.package(operation.target)
+            let target =
+                operation.reason == "plugin"
+                ? RecoveryEvidence.label(operation.target) : RecoveryEvidence.package(operation.target)
             if let target { fields.append(target) }
             if let enabled = operation.enabled { fields.append("enabled=\(enabled)") }
             if let version = RecoveryEvidence.version(operation.version) { fields.append("version=\(version)") }
             if operation.phase == "settled" {
                 if let application = operation.application,
-                   ["applied", "restart-required", "overridden", "failed", "cancelled"].contains(application) {
+                    ["applied", "restart-required", "overridden", "failed", "cancelled"].contains(application)
+                {
                     fields.append(application)
                 }
                 if let changed = operation.changed { fields.append("changed=\(changed)") }
-                if let code = operation.errorCode, RecoveryEvidence.errorCodes.contains(code) { fields.append("error=\(code)") }
-                if let reason = operation.restartReason, RecoveryEvidence.restartReasons.contains(reason) { fields.append("restart=\(reason)") }
+                if let code = operation.errorCode, RecoveryEvidence.errorCodes.contains(code) {
+                    fields.append("error=\(code)")
+                }
+                if let reason = operation.restartReason, RecoveryEvidence.restartReasons.contains(reason) {
+                    fields.append("restart=\(reason)")
+                }
             }
             return fields.joined(separator: " ")
         }
@@ -226,8 +248,10 @@ struct RecoveryReports {
 
     private func approvedDetail(_ detail: String) -> String {
         // The shell supplies fixed codes. Never render failure messages passed across a bridge.
-        let codes = ["error", "restart-exhausted", "startup-failed", "sidecar-failed", "renderer-recovery-exhausted",
-                     "address-in-use", "native-exception", "SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL", "SIGFPE", "SIGTRAP"]
+        let codes = [
+            "error", "restart-exhausted", "startup-failed", "sidecar-failed", "renderer-recovery-exhausted",
+            "address-in-use", "native-exception", "SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL", "SIGFPE", "SIGTRAP",
+        ]
         return codes.contains(detail) ? detail : "unavailable"
     }
 

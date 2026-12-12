@@ -61,7 +61,7 @@ test('git flags reach the tree memo reactively (subscription + exact dep, painte
 test('drag commits stay in their pinned section and blank targets normalize to after', () => {
   assert.ok(ROWS.includes('pinned: session.pinned === true'))
   assert.ok(ROWS.includes('sessionDrag.pinned !== (session.pinned === true)'), 'dragover gate')
-  assert.equal((ROWS.match(/session\.blank === true \? 'after' as const : rowHalf\(event\)/g) ?? []).length, 2,
+  assert.equal((ROWS.match(/session\.blank === true \? \('after' as const\) : rowHalf\(event\)/g) ?? []).length, 2,
     'both half sites normalize a blank target to after')
   assert.ok(DRAG.includes('(sourceSession.pinned === true) !== activeDrag.pinned'),
     'the source row is re-read too (a mid-drag pin flip no-ops)')
@@ -70,8 +70,8 @@ test('drag commits stay in their pinned section and blank targets normalize to a
 
 test('session rows route explicit drops to the drag owner and keep normal activation guards', () => {
   assert.match(ROWS, /dropSidebarDrag\(event, sessionDrag\.dragId, over\)/u)
-  const click = ROWS.slice(ROWS.indexOf('onClick={(event) => {'), ROWS.indexOf('onPointerEnter={(event) => {'))
-  assert.match(click, /event\.button !== 0 \|\| event\.defaultPrevented \|\| menuOpenRow \|\| isBehindModal/u)
+  const click = ROWS.slice(ROWS.search(/onClick=\{event => \{/u), ROWS.search(/onPointerEnter=\{event => \{/u))
+  assert.match(click, /event\.button !== 0 \|\|\s+event\.defaultPrevented \|\|\s+menuOpenRow \|\|\s+isBehindModal/u)
   assert.match(click, /activate\(\)/u)
   assert.doesNotMatch(ROWS + SECTION + DRAG, /suppressClickRef/u)
 })
@@ -79,7 +79,7 @@ test('session rows route explicit drops to the drag owner and keep normal activa
 test('archived rows are unopenable, not merely styled', () => {
   assert.match(ROWS, /const activate = \(\): void => \{\s*if \(session\.archived === true\) \{\s*showNotice\(sourceId\)\s*return/u,
     'the shared pointer and keyboard activation guard returns before the open path')
-  assert.ok(SEARCH.includes("if (archived) {\n                                      showNotice(server.id)\n                                      return\n                                    }"),
+  assert.ok(/if \(archived\) \{\s+showNotice\(server\.id\)\s+return\s+\}/u.test(SEARCH),
     'the search hit guard must return before openSession')
 })
 

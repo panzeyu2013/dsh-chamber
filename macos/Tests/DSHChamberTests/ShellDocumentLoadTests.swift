@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DSHChamber
 
 final class ShellDocumentLoadTests: XCTestCase {
@@ -39,7 +40,8 @@ final class ShellDocumentLoadTests: XCTestCase {
     func testCancellationPreservesAnInstalledPageStillLoadingSubresources() {
         for finishesFirst in [false, true] {
             var load = ShellDocumentLoad()
-            let page = NSObject(), attempt = NSObject()
+            let page = NSObject()
+            let attempt = NSObject()
             XCTAssertTrue(load.begin(page))
             XCTAssertEqual(load.commit(page), .alreadyStarted)
             XCTAssertFalse(load.begin(attempt), "the page may already have sent ready")
@@ -55,7 +57,8 @@ final class ShellDocumentLoadTests: XCTestCase {
 
     func testReplacementRejectsLateFinishOfSlowPredecessor() {
         var load = ShellDocumentLoad()
-        let page = NSObject(), attempt = NSObject()
+        let page = NSObject()
+        let attempt = NSObject()
         XCTAssertTrue(load.begin(page))
         XCTAssertEqual(load.commit(page), .alreadyStarted)
         XCTAssertFalse(load.begin(attempt))
@@ -68,7 +71,8 @@ final class ShellDocumentLoadTests: XCTestCase {
 
     func testSupersededCallbacksCannotUnblockOrFinishAnotherLoad() {
         var load = readyPage()
-        let a = NSObject(), b = NSObject()
+        let a = NSObject()
+        let b = NSObject()
         XCTAssertFalse(load.begin(a))
         XCTAssertFalse(load.begin(b))
         XCTAssertFalse(load.failProvisional(a))
@@ -98,7 +102,8 @@ final class ShellDocumentLoadTests: XCTestCase {
 
     func testThirdNavigationCannotEraseAnObservedMainFrame() {
         var load = readyPage()
-        let b = NSObject(), c = NSObject()
+        let b = NSObject()
+        let c = NSObject()
         XCTAssertFalse(load.begin(b))
         XCTAssertTrue(load.observeNewDocument())
         XCTAssertFalse(load.begin(c))

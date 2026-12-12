@@ -16,7 +16,10 @@ export type RuntimeRefusalKind = 'not-running' | 'busy'
 /** Classify a runtime-action refusal: every 409 yields a projection (a 409 body
  *  is never shown verbatim, not even a body-less one); any other status yields
  *  null, keeping the caller's status-anchored/verbatim projection. */
-export function classifyRuntimeRefusal(body: unknown, status: number): { kind: RuntimeRefusalKind; code: string | null } | null {
+export function classifyRuntimeRefusal(
+  body: unknown,
+  status: number,
+): { kind: RuntimeRefusalKind; code: string | null } | null {
   if (status !== 409) return null
   const raw = body as { error?: unknown; code?: unknown } | null | undefined
   const code = typeof raw?.code === 'string' && raw.code !== '' ? raw.code : null

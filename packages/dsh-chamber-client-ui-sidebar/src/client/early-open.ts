@@ -45,7 +45,11 @@ export interface EarlyOpenArmDeps {
 export function startEarlyOpenArm(deps: EarlyOpenArmDeps): () => void {
   const now = deps.now ?? (() => Date.now())
   const setTimer = deps.setTimer ?? ((callback, ms) => setTimeout(callback, ms))
-  const clearTimer = deps.clearTimer ?? (handle => { clearTimeout(handle) })
+  const clearTimer =
+    deps.clearTimer ??
+    (handle => {
+      clearTimeout(handle)
+    })
   const deadline = now() + EARLY_OPEN_BUDGET_MS
   let finished = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -76,8 +80,10 @@ export function startEarlyOpenArm(deps: EarlyOpenArmDeps): () => void {
         try {
           deps.open(intent)
         } catch (error) {
-          deps.warn(`boot-time early open of ${intent} on ${deps.instanceId} was refused: `
-            + `${error instanceof Error ? error.message : String(error)}`)
+          deps.warn(
+            `boot-time early open of ${intent} on ${deps.instanceId} was refused: ` +
+              `${error instanceof Error ? error.message : String(error)}`,
+          )
         }
         return finish()
       }

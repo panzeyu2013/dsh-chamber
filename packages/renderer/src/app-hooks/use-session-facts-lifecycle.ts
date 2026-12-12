@@ -13,23 +13,26 @@ import { subscribePageChannel } from '@dsh-chamber/dsh-chamber-client-core/page-
 import { shouldRunBackgroundPhase } from '../background-phase.ts'
 import type { FactsStore } from '../host/facts-store.ts'
 import type { MountedSourcesStore } from '../host/mounted-sources-store.ts'
-import { createSessionFactsSource, type SessionFactsSnapshot, type SessionFactsSource } from '../session-facts-source.ts'
+import {
+  createSessionFactsSource,
+  type SessionFactsSnapshot,
+  type SessionFactsSource,
+} from '../session-facts-source.ts'
 import { createSourceMuxFacts, isMuxObservableSourceKind, type SourceMuxFacts } from '../source-mux-facts.ts'
-import { createFactsHealthRecorder, createFactsStepGuard, type FactsHealthRecorder, type FactsStepGuard } from '../facts-health.ts'
+import {
+  createFactsHealthRecorder,
+  createFactsStepGuard,
+  type FactsHealthRecorder,
+  type FactsStepGuard,
+} from '../facts-health.ts'
 import { shouldDispatchRefreshHint } from '../source-refresh-hint.ts'
 import type { NotificationSaveCoalescer } from '../notification-store.ts'
-import { createFactsReconcileQueue } from '../source-facts-reconcile.ts'
+import { bindFactsReconciliation } from '../source-facts-reconcile.ts'
 
 /** A3 调试开关，默认关闭，绝不默认启用。挂载壳接管行权威时，S2 移除观察者会撤回待结算通知，
  * 已挂载却静默的来源也失去基线补偿。真机 A/B 须核对通知及长时间隐藏后的恢复。 */
 const A3_SKIP_MOUNTED_FACTS_GLOBAL = '__DSH_CHAMBER_A3_SKIP_MOUNTED_FACTS__'
 
-/**
- * Arm-time read of the A3 dev flag (no cache, default OFF): only an explicit boolean
- * `true` enables it; a missing key or any other value keeps the shipped behavior
- * (every source subscribes, exactly as before the flag existed).
- * @param scope - default globalThis; tests inject an equivalent object.
- */
 export function readA3SkipMountedFacts(scope: unknown = globalThis): boolean {
   if (typeof scope !== 'object' || scope === null) return false
   return (scope as Record<string, unknown>)[A3_SKIP_MOUNTED_FACTS_GLOBAL] === true
@@ -78,9 +81,7 @@ export function planSessionFactsSources(
 }
 
 /** 期望态的稳定签名（既有格式逐字保留：`id:fingerprint:connected` 以 `|` 连接）。 */
-export function sessionFactsSpecSignature(
-  sources: readonly SessionFactsSourcePlanEntry[],
-): string {
+export function sessionFactsSpecSignature(sources: readonly SessionFactsSourcePlanEntry[]): string {
   return sources.map(source => source.id + ':' + source.fingerprint + ':' + (source.connected ? '1' : '0')).join('|')
 }
 
@@ -122,11 +123,21 @@ export interface SessionFactsLifecycleDeps {
 /** 事实源生命周期装配；无对外返回值（调用面全在 App 的既有 ref/回调上）。 */
 export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void {
   const {
-    servers, applySessionFacts, notificationImmediateSave,
-    unverifiedSourcesRef, factsPullInFlightRef, refreshHintAtRef, refreshAggregateRef,
+    servers,
+    applySessionFacts,
+    notificationImmediateSave,
+    unverifiedSourcesRef,
+    factsPullInFlightRef,
+    refreshHintAtRef,
+    refreshAggregateRef,
     mountedSources,
-    factsStore, sessionFactsSourcesRef, sessionFactsTeardownRef,
-    sourceMuxTeardownRef, sourceMuxIdentityRef, withdrawSource, reconcileFactsRef,
+    factsStore,
+    sessionFactsSourcesRef,
+    sessionFactsTeardownRef,
+    sourceMuxTeardownRef,
+    sourceMuxIdentityRef,
+    withdrawSource,
+    reconcileFactsRef,
   } = deps
 
   /** servers 的渲染期镜像（facts effect 闭包不随每次 servers 重建）。 */
@@ -141,22 +152,20 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
   const factsStepGuard = factsStepGuardRef.current
 
   useEffect(() => {
-    const { reconcile, reconcileOnResume, cancel } = createFactsReconcileQueue(sessionFactsSourcesRef.current, sourceMuxObserversRef.current)
-    window.addEventListener('dsh-chamber:sidecar-ready', reconcile)
-    // 相位边沿不在这里订阅：唯一 owner 是 use-visibility-compensation（它的 compensate()
-    // 调 reconcileFactsRef.current()）；本 hook 只把同一条 reconcile 面注册出去，避免第二套
-    // 相位判定（接线锁 test/lifecycle/壳可见性接线锁.test.ts 强制）。
+    const { reconcileOnResume, dispose } = bindFactsReconciliation(
+      window,
+      sessionFactsSourcesRef.current,
+      sourceMuxObserversRef.current,
+      sessionFactsTeardownRef.current,
+      sourceMuxTeardownRef.current,
+      sourceMuxIdentityRef.current,
+    )
     reconcileFactsRef.current = reconcileOnResume
     return () => {
       reconcileFactsRef.current = () => {}
-      window.removeEventListener('dsh-chamber:sidecar-ready', reconcile)
-      cancel()
-      for (const observer of sourceMuxObserversRef.current.values()) observer.stop()
-      sourceMuxObserversRef.current.clear()
-      sourceMuxTeardownRef.current.clear()
-      sourceMuxIdentityRef.current.clear()
+      dispose()
     }
-  }, [])
+  }, [reconcileFactsRef, sessionFactsSourcesRef, sessionFactsTeardownRef, sourceMuxIdentityRef, sourceMuxTeardownRef])
 
   /**
    * 行刷新提示：facts 的 session-added/removed/changed ⇒ 该来源一次 unary 聚合拉取
@@ -166,44 +175,51 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
    * Space / 完全遮挡 / orderOut 时页面仍 visible），本 hook 不另开第二判断；隐藏期不发起
    * 拉取，恢复由聚合 watchdog 的 visibilitychange / 宿主壳可见边沿补偿。
    */
-  const requestFactsRefresh = useCallback((sourceId: string): void => {
-    // Mounted sources already publish their complete rows through the official
-    // ctx snapshot path. Fetching session/list again for each facts edge is
-    // redundant and can occupy WebKit's per-origin connection pool alongside
-    // the independent facts baseline and authority probes. Its weaker unary
-    // title projection can also replace a mounted display title with cwd's
-    // basename until the next official ctx snapshot arrives.
-    if (mountedSources.getSnapshot()[sourceId] === true) return
-    const server = serversRef.current.find(candidate => candidate.id === sourceId)
-    const now = Date.now()
-    if (!shouldDispatchRefreshHint({
-      connected: server?.connected === true,
-      unverified: unverifiedSourcesRef.current.includes(sourceId),
-      inFlight: (factsPullInFlightRef.current[sourceId] ?? 0) > 0,
-      visible: shouldRunBackgroundPhase(document.visibilityState),
-      lastHintAt: refreshHintAtRef.current[sourceId],
-      now,
-    })) return
-    refreshHintAtRef.current[sourceId] = now
-    refreshAggregateRef.current(sourceId)
-  }, [mountedSources])
+  const requestFactsRefresh = useCallback(
+    (sourceId: string): void => {
+      // Mounted sources already publish their complete rows through the official
+      // ctx snapshot path. Fetching session/list again for each facts edge is
+      // redundant and can occupy WebKit's per-origin connection pool alongside
+      // the independent facts baseline and authority probes. Its weaker unary
+      // title projection can also replace a mounted display title with cwd's
+      // basename until the next official ctx snapshot arrives.
+      if (mountedSources.getSnapshot()[sourceId] === true) return
+      const server = serversRef.current.find(candidate => candidate.id === sourceId)
+      const now = Date.now()
+      if (
+        !shouldDispatchRefreshHint({
+          connected: server?.connected === true,
+          unverified: unverifiedSourcesRef.current.includes(sourceId),
+          inFlight: (factsPullInFlightRef.current[sourceId] ?? 0) > 0,
+          visible: shouldRunBackgroundPhase(document.visibilityState),
+          lastHintAt: refreshHintAtRef.current[sourceId],
+          now,
+        })
+      )
+        return
+      refreshHintAtRef.current[sourceId] = now
+      refreshAggregateRef.current(sourceId)
+    },
+    [mountedSources, factsPullInFlightRef, refreshAggregateRef, refreshHintAtRef, unverifiedSourcesRef],
+  )
 
   /**
    * 行刷新提示的唯一 guard 调用点（gateway 事实源与无壳观察者共用）：每步骤恰好一个
    * never-throw 包装，两条生产者不得各包一层。
    */
-  const stepRowHint = useCallback((sourceId: string): void => {
-    factsStepGuard.guard(sourceId, 'facts-row-hint', () => requestFactsRefresh(sourceId))
-  }, [factsStepGuard, requestFactsRefresh])
+  const stepRowHint = useCallback(
+    (sourceId: string): void => {
+      factsStepGuard.guard(sourceId, 'facts-row-hint', () => requestFactsRefresh(sourceId))
+    },
+    [factsStepGuard, requestFactsRefresh],
+  )
 
   // A3 调试开关（默认关）：每次渲染读取，无缓存。关闭时下面的 mounted 订阅是 no-op、
   // 规划器收到 undefined ⇒ 期望态与改动前逐字相同（行为零变化）。
   const a3SkipMountedFacts = readA3SkipMountedFacts()
   // mounted 表只在 A3 开时才驱动重算：关时故意**不订阅**（默认路径不新增 listener）。
   const subscribeMountedFacts = useCallback(
-    (onStoreChange: () => void) => (
-      a3SkipMountedFacts ? mountedSources.subscribe(onStoreChange) : () => {}
-    ),
+    (onStoreChange: () => void) => (a3SkipMountedFacts ? mountedSources.subscribe(onStoreChange) : () => {}),
     [a3SkipMountedFacts, mountedSources],
   )
   const mountedFactsTable = useSyncExternalStore(
@@ -242,18 +258,24 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
         const sourceFingerprint = window.dshChamber?.desktopSsh ? input.fingerprint : undefined
         const created = createSessionFactsSource({
           sourceId,
-          basePath: sourceFingerprint === undefined ? undefined : sourceBoundBasePath('/api/i/' + sourceId, sourceFingerprint),
+          basePath:
+            sourceFingerprint === undefined ? undefined : sourceBoundBasePath('/api/i/' + sourceId, sourceFingerprint),
           onDiagnostic: (message, error) => console.warn(message, error ?? ''),
           // 增量面 = 页面唯一长连接上的一条逻辑订阅：通道自己重连、重订阅与按字节确认，
           // 事实源只持有代际/指纹门与 close()（不得自排重连阶梯）。
-          subscribeSessionFacts: handlers => subscribePageChannel({
-            family: 'sessionFacts',
-            instanceId: sourceId,
-            sourceFingerprint,
-            onItem: handlers.onItem,
-            onOpen: () => { handlers.onOpen?.() },
-            onError: (code, message) => { handlers.onError?.(code, message) },
-          }),
+          subscribeSessionFacts: handlers =>
+            subscribePageChannel({
+              family: 'sessionFacts',
+              instanceId: sourceId,
+              sourceFingerprint,
+              onItem: handlers.onItem,
+              onOpen: () => {
+                handlers.onOpen?.()
+              },
+              onError: (code, message) => {
+                handlers.onError?.(code, message)
+              },
+            }),
         })
         source = created
         // Single boundary: applySessionFacts IS the 'apply-session-facts' never-throw register boundary.
@@ -276,7 +298,19 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
       }
       source.update(input)
     }
-  }, [gatewayFactsSpec, a3SkipMountedFacts, applySessionFacts, requestFactsRefresh, stepRowHint, factsStepGuard])
+  }, [
+    gatewayFactsSpec,
+    a3SkipMountedFacts,
+    applySessionFacts,
+    requestFactsRefresh,
+    stepRowHint,
+    factsStepGuard,
+    factsStore,
+    mountedSources,
+    sessionFactsSourcesRef,
+    sessionFactsTeardownRef,
+    withdrawSource,
+  ])
 
   /**
    * SSH / 其它 dsh 远端来源的**无壳观察者**：这些来源没有只读镜像，关壳期间没有事实
@@ -326,8 +360,7 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
         sourceId,
         origin: window.location.origin,
         sourceFingerprint: managed ? fingerprint : undefined,
-        acquireOpening: managed
-          ? attempt => pageRecovery.acquireObserver(sourceId, fingerprint, attempt) : undefined,
+        acquireOpening: managed ? attempt => pageRecovery.acquireObserver(sourceId, fingerprint, attempt) : undefined,
         onSnapshot: snapshot => {
           factsStepGuard.guard(sourceId, 'mux-snapshot', () => {
             applySessionFacts(sourceId, snapshot)
@@ -347,7 +380,18 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
       })
       sourceMuxIdentityRef.current.set(sourceId, fingerprint)
     }
-  }, [sourceMuxSpec, a3SkipMountedFacts, applySessionFacts, requestFactsRefresh, stepRowHint, factsStepGuard])
+  }, [
+    sourceMuxSpec,
+    a3SkipMountedFacts,
+    applySessionFacts,
+    requestFactsRefresh,
+    stepRowHint,
+    factsStepGuard,
+    mountedSources,
+    sourceMuxIdentityRef,
+    sourceMuxTeardownRef,
+    withdrawSource,
+  ])
 
   useEffect(() => {
     // 关键路径 = 合并器的 flush：取消待办的微任务 + 同步落最新状态（不丢、不重复）。

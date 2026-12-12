@@ -180,8 +180,8 @@ test('the checkout row renders as an action seat row, never as a workspace row',
   // double-click rename gate early-returns for a checkout row.
   assert.ok(SECTION.includes('{checkout && (') && SECTION.includes('{!checkout && !workspace.ungrouped && !workspace.synthetic && ('),
     'the host workspace kebab cluster is gated off the checkout row')
-  assert.match(SECTION, /const workspaceMenu = checkout[^?]+ \? undefined : sidebarRowMenu/u)
-  assert.match(SECTION, /onDoubleClick=\{\(event\) => \{[\s\S]*?if \(menuOpen \|\| workspaceMenu === undefined/u,
+  assert.match(SECTION, /const workspaceMenu =\s+checkout[^?]+ \? undefined\s+: sidebarRowMenu/u)
+  assert.match(SECTION, /onDoubleClick=\{event => \{[\s\S]*?if \(menuOpen \|\| workspaceMenu === undefined/u,
     'a checkout row never offers the host workspace menu or arms inline rename')
   // The header folds like the old worktree row; the state key is the row's own.
   assert.ok(SECTION.includes('aria-expanded={!folded}'))
@@ -194,11 +194,11 @@ test('the checkout row renders as an action seat row, never as a workspace row',
   assert.ok(SECTION.includes('checkout: {') && SECTION.includes('path: checkoutFacts.path,')
     && SECTION.includes('branch: checkoutFacts.branch,') && SECTION.includes('title: checkoutFacts.title,'),
   'the checkout display identity rides the occurrence context')
-  assert.ok(SECTION.includes('{checkout && checkoutFacts?.path !== undefined && ('),
+  assert.ok(/\{checkout &&\s+checkoutFacts\?\.path !== undefined &&\s+renderWorkspaceGit\(/u.test(SECTION),
     'no path = no seat: a derived row never degrades into a duplicate workspace seat')
-  assert.ok(SECTION.includes('{!checkout && workspace.ungrouped !== true && workspace.synthetic !== true && ('),
+  assert.ok(/\{!checkout &&\s+workspace\.ungrouped !== true &&\s+workspace\.synthetic !== true &&\s+renderWorkspaceGit\(/u.test(SECTION),
     'a checkout row never mounts the host-workspace occupant')
-  assert.ok(SECTION.includes("renderWorkspaceGit('sidebar.workspace.git', { wide }, {"),
+  assert.ok(/renderWorkspaceGit\(\s*'sidebar\.workspace\.git',\s+\{ wide \},\s+\{/u.test(SECTION),
     'the occupant receives the column state (the plugin hides itself on the rail)')
   // The row is the tab stop and focus reuses the shared reveal.
   assert.ok(SECTION.includes('(menuOpen || keyboardFocusKey === workspaceKey)'),
@@ -215,7 +215,7 @@ test('the row renders its branch title and uses the shared session window', () =
   assert.doesNotMatch(SECTION, /\bcc\.workspaceCount\b/u, 'workspace headers omit the session total')
   assert.ok(SECTION.includes("t('sessions.expand', { n: hiddenVisibleCount })"),
     'the overflow control still labels how many sessions it can reveal')
-  assert.ok(SECTION.includes('gitRow\n                                    ? cc.foldToggleGit'),
+  assert.ok(/gitRow\s+\? cc\.foldToggleGit/u.test(SECTION),
     'the header gutter keeps the worktree/checkout branch glyph + chevron swap')
   // The placed sessions use the same account order and
   // the SAME pin partition pipeline as a host row (only the account id is the source's).
@@ -223,7 +223,7 @@ test('the row renders its branch title and uses the shared session window', () =
     'a checkout row reads the SOURCE session account for its order')
   assert.ok(SECTION.includes('const sessions = flatAccount ? flatSessions : sessionsOf(workspace)'),
     'placed sessions ride one window/pin pipeline (no second row renderer)')
-  assert.ok(ORDER.includes("const ordered = partition(stored === undefined ? wire : orderUngroupedSessions(wire, stored), id + '/' + workspace.id)"),
+  assert.ok(/const ordered = partition\(\s*stored === undefined \? wire : orderUngroupedSessions\(wire, stored\),\s+id \+ '\/' \+ workspace\.id,?\s*\)/u.test(ORDER),
     'the pin partition is the shared one for every row kind')
 })
 
@@ -236,11 +236,11 @@ test('the drag commits the checkout sub-order into view-prefs, blocked across fa
   assert.ok(DRAG.includes('const nextOrder = nextServerOrder(renderedOrder, activeDrag.path, { id: targetPath, half: over.half })'),
     'the anchor is computed on the rendered sub-order of canonical paths')
   assert.ok(DRAG.includes('sessionFullOrder(workspace)'), 'session drags inside a checkout row anchor on the source full order')
-  assert.ok(DRAG.includes('if (!activeDrag.flat && (rowOfSession(over.id) !== activeDrag.placementId'),
+  assert.ok(/if \(\s*!activeDrag\.flat &&\s+\(rowOfSession\(over\.id\) !== activeDrag\.placementId/u.test(DRAG),
     'cross-row session drops are a no-op (the rows share an account)')
-  assert.ok(SECTION.includes('const activeSessionDrag = sessionDrag !== null') && SECTION.includes('&& sessionDrag.placementId === workspace.id'),
+  assert.ok(/const activeSessionDrag =\s+sessionDrag !== null/u.test(SECTION) && /&&\s+sessionDrag\.placementId === workspace\.id/u.test(SECTION),
     'the drag marker is keyed on the placement row, not on the account')
-  assert.ok(SECTION.includes('dragAccountKey={checkout ? (workspace.familyMainId ?? workspace.id) : workspace.id}'))
+  assert.ok(/dragAccountKey=\{\s*checkout \? \(workspace\.familyMainId \?\? workspace\.id\) : workspace\.id\s*\}/u.test(SECTION))
   // The family drag stays wire-only: checkout rows are never in the resolver order.
   assert.ok(SECTION.includes('.filter(workspace => isRealWorkspaceRow(workspace))'))
   assert.ok(DRAG.includes('.filter(isRealWorkspaceRow)'))
@@ -253,7 +253,7 @@ test('flat renders no checkout row (its sessions ride the flat account)', () => 
 test('the checkout row uses the same sidebar drag owner for start, hover and drop', () => {
   assert.ok(ROOT.includes('beginSidebarDrag, hoverSidebarDrag, dropSidebarDrag'))
   assert.ok(CONTEXT.includes('SidebarSectionContextValue extends SidebarDrags'))
-  assert.match(SECTION, /beginSidebarDrag\(event, \{ \.\.\.source, kind: 'checkout'/u)
+  assert.match(SECTION, /beginSidebarDrag\(\s*event,\s+\{ \.\.\.source, kind: 'checkout'/u)
   assert.match(SECTION, /hoverSidebarDrag\(event, checkoutDrag\.dragId, over\)/u)
   assert.match(SECTION, /dropSidebarDrag\(event, checkoutDrag\.dragId, over\)/u)
 })

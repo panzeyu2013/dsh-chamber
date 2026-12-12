@@ -15,8 +15,7 @@ import type { SettingsBridgeKey } from '../locales.ts'
 
 export function updateCheckDisabled(phase: UpdatePhase | undefined): boolean {
   // 'installing' (native/Sparkle install in flight) owns the flow exactly like downloading/downloaded.
-  return phase === 'checking' || phase === 'downloading' || phase === 'downloaded'
-    || phase === 'installing'
+  return phase === 'checking' || phase === 'downloading' || phase === 'downloaded' || phase === 'installing'
 }
 
 /**

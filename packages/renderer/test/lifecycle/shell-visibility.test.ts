@@ -323,7 +323,7 @@ test('恢复补偿：宿主可见边沿也补偿一轮，且不新增第二前�
   assert.match(compensation, /subscribeForegroundPhase\(visible => \{\s*if \(visible\) compensate\(\)\s*else cancelCompensation\(\)/u,
     '只在统一相位变为可见时补偿，离开前台时取消旧轮次')
   const entry = stripComments(readRepoFile('packages/renderer/src/chamber-entry.ts'))
-  assert.match(entry, /UiGit\.setGitVisibilityEvents\(\{\s*read: \(\) => shouldRunBackgroundPhase\(document\.visibilityState\) \? 'visible' : 'hidden',\s*onChange: subscribeForegroundPhase,/,
+  assert.match(entry, /UiGit\.setGitVisibilityEvents\(\{\s*read: \(\) => \(shouldRunBackgroundPhase\(document\.visibilityState\) \? 'visible' : 'hidden'\),\s*onChange: subscribeForegroundPhase,/,
     'Git 的读数与恢复事件来自同一相位门')
   assert.doesNotMatch(compensation, /reconnectInstanceConnection|pageRecovery/,
     'maintenance has no ownership of page generations')
@@ -367,7 +367,7 @@ test('接线负控：门序、通知事实与壳边沿回退都会变红', () =>
     '补偿必须先过统一相位门再记录 250ms 去重时间戳')
   const notifications = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-notifications.ts'))
   assert.match(notifications,
-    /const requireHidden = viewStore\.getSnapshot\(\)\.painted === entry\.sourceId[\s\S]{0,240}?current === entry\.sessionId[\s\S]{0,160}?currentPageForeground\(\)/u,
+    /const requireHidden =\s+viewStore\.getSnapshot\(\)\.painted === entry\.sourceId[\s\S]{0,240}?current === entry\.sessionId[\s\S]{0,160}?currentPageForeground\(\)/u,
     'requireHidden = 3 元注意力门（painted ∧ 同会话 current ∧ 页面注意力）')
   assert.doesNotMatch(notifications, /document\.hasFocus\(\)|document\.visibilityState|isShellVisible\(\)/u,
     '通知门不得自拼页面 / 壳事实（单一注意力谓词）')

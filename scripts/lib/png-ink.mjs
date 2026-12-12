@@ -62,20 +62,23 @@ export function decodePng(buffer) {
     cursor += stride
     if (filter === 1) for (let x = channels; x < stride; x += 1) line[x] = (line[x] + line[x - channels]) & 255
     else if (filter === 2) for (let x = 0; x < stride; x += 1) line[x] = (line[x] + previous[x]) & 255
-    else if (filter === 3) for (let x = 0; x < stride; x += 1) {
-      const left = x >= channels ? line[x - channels] : 0
-      line[x] = (line[x] + ((left + previous[x]) >> 1)) & 255
-    } else if (filter === 4) for (let x = 0; x < stride; x += 1) {
-      const left = x >= channels ? line[x - channels] : 0
-      const up = previous[x]
-      const upLeft = x >= channels ? previous[x - channels] : 0
-      const estimate = left + up - upLeft
-      const dLeft = Math.abs(estimate - left)
-      const dUp = Math.abs(estimate - up)
-      const dUpLeft = Math.abs(estimate - upLeft)
-      const predictor = dLeft <= dUp && dLeft <= dUpLeft ? left : (dUp <= dUpLeft ? up : upLeft)
-      line[x] = (line[x] + predictor) & 255
-    }
+    else if (filter === 3)
+      for (let x = 0; x < stride; x += 1) {
+        const left = x >= channels ? line[x - channels] : 0
+        line[x] = (line[x] + ((left + previous[x]) >> 1)) & 255
+      }
+    else if (filter === 4)
+      for (let x = 0; x < stride; x += 1) {
+        const left = x >= channels ? line[x - channels] : 0
+        const up = previous[x]
+        const upLeft = x >= channels ? previous[x - channels] : 0
+        const estimate = left + up - upLeft
+        const dLeft = Math.abs(estimate - left)
+        const dUp = Math.abs(estimate - up)
+        const dUpLeft = Math.abs(estimate - upLeft)
+        const predictor = dLeft <= dUp && dLeft <= dUpLeft ? left : dUp <= dUpLeft ? up : upLeft
+        line[x] = (line[x] + predictor) & 255
+      }
     rows.push(line)
     previous = line
   }
@@ -90,7 +93,7 @@ export function pixelColor(image, x, y) {
   const r = row[at] ?? 0
   const g = image.channels >= 3 ? (row[at + 1] ?? r) : r
   const b = image.channels >= 3 ? (row[at + 2] ?? r) : r
-  const hex = (channel) => channel.toString(16).padStart(2, '0')
+  const hex = channel => channel.toString(16).padStart(2, '0')
   return '#' + hex(r) + hex(g) + hex(b)
 }
 
@@ -118,7 +121,7 @@ export function regionStats(image, rect, scale = 1) {
       const r = row[at] ?? 0
       const g = image.channels >= 3 ? (row[at + 1] ?? r) : r
       const b = image.channels >= 3 ? (row[at + 2] ?? r) : r
-      const hex = (channel) => channel.toString(16).padStart(2, '0')
+      const hex = channel => channel.toString(16).padStart(2, '0')
       const key = hex(r) + hex(g) + hex(b)
       counts.set(key, (counts.get(key) ?? 0) + 1)
       sumR += r
@@ -136,7 +139,10 @@ export function regionStats(image, rect, scale = 1) {
       modeCount = count
     }
   }
-  const channel = (sum) => Math.round(sum / pixels).toString(16).padStart(2, '0')
+  const channel = sum =>
+    Math.round(sum / pixels)
+      .toString(16)
+      .padStart(2, '0')
   return {
     pixels,
     colors: counts.size,
@@ -163,7 +169,7 @@ const CRC_TABLE = (() => {
   const table = new Int32Array(256)
   for (let n = 0; n < 256; n += 1) {
     let c = n
-    for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1)
+    for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
     table[n] = c
   }
   return table
@@ -263,7 +269,7 @@ if (isMain) {
   if (args.includes('--self-test') || args.length === 0) {
     process.exit(selfTest() ? 0 : 1)
   }
-  const flag = (name) => {
+  const flag = name => {
     const index = args.indexOf(name)
     return index >= 0 ? args[index + 1] : undefined
   }
@@ -274,13 +280,20 @@ if (isMain) {
   }
   const image = decodePng(readFileSync(file))
   const rectFlag = flag('--rect')
-  const rect = rectFlag === undefined
-    ? { x: 0, y: 0, w: image.width, h: image.height }
-    : (() => {
-        const [x, y, w, h] = rectFlag.split(',').map(Number)
-        return { x, y, w, h }
-      })()
+  const rect =
+    rectFlag === undefined
+      ? { x: 0, y: 0, w: image.width, h: image.height }
+      : (() => {
+          const [x, y, w, h] = rectFlag.split(',').map(Number)
+          return { x, y, w, h }
+        })()
   const scaleFlag = flag('--scale')
   const stats = regionStats(image, rect, scaleFlag === undefined ? 1 : Number(scaleFlag))
-  console.log(JSON.stringify({ file, width: image.width, height: image.height, channels: image.channels, rect, stats, flat: isFlat(stats) }, null, 2))
+  console.log(
+    JSON.stringify(
+      { file, width: image.width, height: image.height, channels: image.channels, rect, stats, flat: isFlat(stats) },
+      null,
+      2,
+    ),
+  )
 }

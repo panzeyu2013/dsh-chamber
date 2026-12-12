@@ -319,8 +319,12 @@ export interface SnapshotResult {
   readonly repos: readonly SnapshotRepository[]
   readonly errors: readonly SnapshotError[]
   readonly sourceError?: {
-    readonly code: 'state-source-unavailable' | 'state-source-capacity'
-      | 'git-unavailable' | 'snapshot-capacity' | 'snapshot-deadline'
+    readonly code:
+      | 'state-source-unavailable'
+      | 'state-source-capacity'
+      | 'git-unavailable'
+      | 'snapshot-capacity'
+      | 'snapshot-deadline'
     readonly message: string
   }
 }

@@ -118,11 +118,7 @@ export interface SourceEnv {
  * The self-heal rule as data: the mark is scoped to the ready epoch and the COUNT
  * stays visible on the same object (hence `retryToken` beside it).
  */
-export function reduceSource(
-  state: SourceLifecycleState,
-  event: SourceEvent,
-  env: SourceEnv,
-): SourceReduction {
+export function reduceSource(state: SourceLifecycleState, event: SourceEvent, env: SourceEnv): SourceReduction {
   switch (event.kind) {
     case 'bootSettled': {
       const next: SourceLifecycleState = {

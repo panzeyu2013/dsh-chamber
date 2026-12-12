@@ -51,7 +51,10 @@ const HASHED_ASSET_CONTENT_TYPES: ReadonlyArray<{ readonly extension: string; re
   { extension: '.css', pattern: /^text\/css\b/i },
   { extension: '.woff2', pattern: /^(?:font\/woff2|application\/(?:font-woff2|octet-stream))\b/i },
   { extension: '.woff', pattern: /^(?:font\/woff|application\/(?:font-woff|octet-stream))\b/i },
-  { extension: '.ttf', pattern: /^(?:font\/(?:ttf|sfnt)|application\/(?:x-font-ttf|x-font-sfnt|font-sfnt|octet-stream))\b/i },
+  {
+    extension: '.ttf',
+    pattern: /^(?:font\/(?:ttf|sfnt)|application\/(?:x-font-ttf|x-font-sfnt|font-sfnt|octet-stream))\b/i,
+  },
   { extension: '.svg', pattern: /^image\/svg\+xml\b/i },
 ]
 
@@ -167,7 +170,8 @@ export function createGatewayProxy(deps: GatewayProxyDeps): GatewayProxy {
       if (status !== 200 || !isHashedStaticAssetPath(pathname)) return
       // (`%`-escaped and dot-segment paths are refused inside the predicate.)
       if (headers['content-range'] !== undefined) return
-      if (headers['cache-control'] !== undefined || headers['etag'] !== undefined || headers['expires'] !== undefined) return
+      if (headers['cache-control'] !== undefined || headers['etag'] !== undefined || headers['expires'] !== undefined)
+        return
       if (!hashedAssetContentTypeMatches(pathname, headers['content-type'])) return
       headers['cache-control'] = 'public, max-age=31536000, immutable'
     },
@@ -184,7 +188,12 @@ export function createGatewayProxy(deps: GatewayProxyDeps): GatewayProxy {
     // `starting`/`restarting` remain refused — `restarting` keeps the old port,
     // which may name the dead child, so a port-only gate would forward into a
     // dead socket.
-    if (isServiceableLocalState(state) && Number.isInteger(port) && (port ?? 0) > 0 && (deps.canExposeLocal?.() ?? true)) {
+    if (
+      isServiceableLocalState(state) &&
+      Number.isInteger(port) &&
+      (port ?? 0) > 0 &&
+      (deps.canExposeLocal?.() ?? true)
+    ) {
       return new URL(`http://127.0.0.1:${port}`)
     }
     if (res !== null) {
@@ -287,7 +296,17 @@ export function createGatewayProxy(deps: GatewayProxyDeps): GatewayProxy {
       try {
         const authCookie = authCookieFor(fullTarget.origin)
         const extraHeaders = authCookie === undefined ? undefined : { cookie: authCookie }
-        await forwardUpgrade(req, socket, head, fullTarget, releaseHandshake, logger, counters, forwardDeps, extraHeaders)
+        await forwardUpgrade(
+          req,
+          socket,
+          head,
+          fullTarget,
+          releaseHandshake,
+          logger,
+          counters,
+          forwardDeps,
+          extraHeaders,
+        )
       } catch (error) {
         releaseHandshake()
         counters.failures += 1
@@ -316,12 +335,28 @@ export function createGatewayProxy(deps: GatewayProxyDeps): GatewayProxy {
         // request.destroy() terminates a still-uploading body; response.destroy()
         // tears down an established downstream/SSE leg (guarded cast: ProxyRequest
         // is transport-minimal).
-        try { (request as ProxyRequest & { destroy?: () => unknown }).destroy?.() } catch { /* already gone */ }
-        try { response.destroy() } catch { /* already gone */ }
+        try {
+          ;(request as ProxyRequest & { destroy?: () => unknown }).destroy?.()
+        } catch {
+          /* already gone */
+        }
+        try {
+          response.destroy()
+        } catch {
+          /* already gone */
+        }
       }
       for (const stream of [...liveStreams]) {
-        try { stream.downstream.destroy() } catch { /* already gone */ }
-        try { stream.upstream.destroy() } catch { /* already gone */ }
+        try {
+          stream.downstream.destroy()
+        } catch {
+          /* already gone */
+        }
+        try {
+          stream.upstream.destroy()
+        } catch {
+          /* already gone */
+        }
       }
     },
   }

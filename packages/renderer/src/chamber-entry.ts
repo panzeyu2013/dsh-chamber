@@ -27,8 +27,12 @@ import {
   deferredRegistrationFailureMessage,
   DEFERRED_EXTRA_ROW_IDS,
   injectedServices,
-  missingInjectedServices, missingServiceFact, monotonicNowMs, registeredInjectMembers,
-  requiredServiceProbeMessage, RequiredServiceProbeWindows,
+  missingInjectedServices,
+  missingServiceFact,
+  monotonicNowMs,
+  registeredInjectMembers,
+  requiredServiceProbeMessage,
+  RequiredServiceProbeWindows,
   REQUIRED_SERVICE_PROBE_INTERVAL_MS,
   type RegisteredPluginInject,
 } from './required-extra-rows.ts'
@@ -151,7 +155,10 @@ import * as UiDirectoryPickerBrowse from '@deepseek-ai/dsh-client-ui-directory-p
 import { DirectoryFlow } from '@deepseek-ai/dsh-host-directory-picker-auto/src/client/flow.tsx'
 import { DirectoryFlowOutlet } from '@deepseek-ai/dsh-host-directory-picker-auto/src/client/outlet.tsx'
 import {
-  DIRECTORY_FLOW_HOLE_IDS, missingDirectoryPickerHoles, registerDirectoryPickerRouting, resolveDirectoryPickerSurface,
+  DIRECTORY_FLOW_HOLE_IDS,
+  missingDirectoryPickerHoles,
+  registerDirectoryPickerRouting,
+  resolveDirectoryPickerSurface,
 } from './directory-picker-routing.ts'
 
 /** How long the post-settle routing check waits for the hole declarations. */
@@ -173,10 +180,11 @@ function reportDirectoryPickerRouting(ctx: Context, degradedSeam: (report: Shell
     const timer = setTimeout(() => {
       const missing = missingDirectoryPickerHoles(ctx)
       if (missing.length === 0) return
-      const message = `[chamber-entry] (instance ${ctx.chamberInstanceId ?? 'unknown'}) directory-picker routing: `
-        + `${missing.length}/${DIRECTORY_FLOW_HOLE_IDS.length} ui-workspace directory-flow hole(s) have no occupant `
-        + `after ${DIRECTORY_FLOW_HOLE_DEADLINE_MS}ms: ${missing.join(', ')} — the composition root registers one `
-        + 'occupant per hole; without it the add-workspace surfaces render nothing'
+      const message =
+        `[chamber-entry] (instance ${ctx.chamberInstanceId ?? 'unknown'}) directory-picker routing: ` +
+        `${missing.length}/${DIRECTORY_FLOW_HOLE_IDS.length} ui-workspace directory-flow hole(s) have no occupant ` +
+        `after ${DIRECTORY_FLOW_HOLE_DEADLINE_MS}ms: ${missing.join(', ')} — the composition root registers one ` +
+        'occupant per hole; without it the add-workspace surfaces render nothing'
       console.error(message)
       degradedSeam({ kind: 'deferred-registration-failed', message, failedIds: [...missing] })
     }, DIRECTORY_FLOW_HOLE_DEADLINE_MS)
@@ -187,7 +195,7 @@ function reportDirectoryPickerRouting(ctx: Context, degradedSeam: (report: Shell
 // The coordinator is page-wide. WKWebView can remain document-visible
 // while the host window is entirely occluded.
 UiGit.setGitVisibilityEvents({
-  read: () => shouldRunBackgroundPhase(document.visibilityState) ? 'visible' : 'hidden',
+  read: () => (shouldRunBackgroundPhase(document.visibilityState) ? 'visible' : 'hidden'),
   onChange: subscribeForegroundPhase,
 })
 
@@ -221,7 +229,10 @@ const DEFERRED_ROWS: ReadonlyArray<readonly [id: string, load: () => Promise<unk
   ['@deepseek-ai/dsh-client-ui-plan', () => import('@deepseek-ai/dsh-client-ui-plan/client')],
   ['@deepseek-ai/dsh-client-ui-user-questions', () => import('@deepseek-ai/dsh-client-ui-user-questions/client')],
   ['@deepseek-ai/dsh-client-ui-agent-preset', () => import('@deepseek-ai/dsh-client-ui-agent-preset/client')],
-  ['@deepseek-ai/dsh-client-ui-permission-presets', () => import('@deepseek-ai/dsh-client-ui-permission-presets/client')],
+  [
+    '@deepseek-ai/dsh-client-ui-permission-presets',
+    () => import('@deepseek-ai/dsh-client-ui-permission-presets/client'),
+  ],
   // attachment / reference: both inject first-screen services only, so the deferred split
   // stays safe; brand-official is gated on the 'official' build profile (defined away in
   // chamber's build) and loads as a no-op.
@@ -238,9 +249,18 @@ const DEFERRED_ROWS: ReadonlyArray<readonly [id: string, load: () => Promise<unk
   // "starting this instance's frontend" state — the panel loads no content of its own.
   ['@deepseek-ai/dsh-client-ui-settings-general', () => import('@deepseek-ai/dsh-client-ui-settings-general/client')],
   ['@deepseek-ai/dsh-client-ui-settings-models', () => import('@deepseek-ai/dsh-client-ui-settings-models/client')],
-  ['@dsh-chamber/dsh-chamber-client-ui-settings-plugin-manager', () => import('@dsh-chamber/dsh-chamber-client-ui-settings-plugin-manager/client')],
-  ['@dsh-chamber/dsh-chamber-client-ui-settings-connections', () => import('@dsh-chamber/dsh-chamber-client-ui-settings-connections/client')],
-  ['@dsh-chamber/dsh-chamber-client-ui-settings-bridge', () => import('@dsh-chamber/dsh-chamber-client-ui-settings-bridge/client')],
+  [
+    '@dsh-chamber/dsh-chamber-client-ui-settings-plugin-manager',
+    () => import('@dsh-chamber/dsh-chamber-client-ui-settings-plugin-manager/client'),
+  ],
+  [
+    '@dsh-chamber/dsh-chamber-client-ui-settings-connections',
+    () => import('@dsh-chamber/dsh-chamber-client-ui-settings-connections/client'),
+  ],
+  [
+    '@dsh-chamber/dsh-chamber-client-ui-settings-bridge',
+    () => import('@dsh-chamber/dsh-chamber-client-ui-settings-bridge/client'),
+  ],
   // Remote Browser launcher (design 28): a right-sidebar tab type over the
   // per-source SSH loopback forwards. The chunk loads on every source; its
   // apply() early-returns only for an http source (or a malformed boot fact),
@@ -290,13 +310,20 @@ async function registerDeferred(
   // Chunks fetch in parallel (one round of requests), but each row keeps its own verdict.
   // Every row is BOUNDED: a chunk that never settles is reported as a failed id at the
   // shared deadline instead of hanging the cluster with zero diagnostics.
-  const settled = await Promise.all(DEFERRED_ROWS.map(async ([id, load]) => {
-    try {
-      return { id, ok: true as const, plugin: await withDeferredRowDeadline(id, load(), DEFERRED_ROW_DEADLINE_MS, signal), error: undefined }
-    } catch (error) {
-      return { id, ok: false as const, plugin: undefined, error }
-    }
-  }))
+  const settled = await Promise.all(
+    DEFERRED_ROWS.map(async ([id, load]) => {
+      try {
+        return {
+          id,
+          ok: true as const,
+          plugin: await withDeferredRowDeadline(id, load(), DEFERRED_ROW_DEADLINE_MS, signal),
+          error: undefined,
+        }
+      } catch (error) {
+        return { id, ok: false as const, plugin: undefined, error }
+      }
+    }),
+  )
   if (!canMount()) return
   const failed: string[] = []
   let mounted = 0
@@ -379,8 +406,8 @@ function assertCoveredFactoryLockstep(): void {
   const declared = new Set(CHAMBER_COVERED_FACTORY_IDS)
   if (unique.size !== declared.size) {
     throw new Error(
-      `chamber-entry: COVERED_FACTORIES (${unique.size} ids) must match CHAMBER_COVERED_FACTORY_IDS `
-      + `(${declared.size} ids) exactly — add/remove the same ids in both (see chamber-covered.ts)`,
+      `chamber-entry: COVERED_FACTORIES (${unique.size} ids) must match CHAMBER_COVERED_FACTORY_IDS ` +
+        `(${declared.size} ids) exactly — add/remove the same ids in both (see chamber-covered.ts)`,
     )
   }
   for (const id of unique) {
@@ -391,8 +418,8 @@ function assertCoveredFactoryLockstep(): void {
     }
     if (!CHAMBER_COVERED_IDS.includes(id)) {
       throw new Error(
-        `chamber-entry: covered factory "${id}" is not in CHAMBER_COVERED_IDS — add it there (or remove it here); `
-        + 'a non-covered id would double-register against the host-graph row',
+        `chamber-entry: covered factory "${id}" is not in CHAMBER_COVERED_IDS — add it there (or remove it here); ` +
+          'a non-covered id would double-register against the host-graph row',
       )
     }
   }
@@ -412,21 +439,21 @@ function assertDeferredRosterLockstep(): void {
   const declared = new Set(DEFERRED_EXTRA_ROW_IDS)
   if (unique.size !== declared.size) {
     throw new Error(
-      `chamber-entry: DEFERRED_ROWS (${unique.size} ids) must match DEFERRED_EXTRA_ROW_IDS `
-      + `(${declared.size} ids) exactly — add/remove the same ids in both (see required-extra-rows.ts)`,
+      `chamber-entry: DEFERRED_ROWS (${unique.size} ids) must match DEFERRED_EXTRA_ROW_IDS ` +
+        `(${declared.size} ids) exactly — add/remove the same ids in both (see required-extra-rows.ts)`,
     )
   }
   for (const id of unique) {
     if (!declared.has(id)) {
       throw new Error(
-        `chamber-entry: deferred id "${id}" is not in DEFERRED_EXTRA_ROW_IDS — add it there `
-        + '(or remove it here); host-graph.ts cannot see an external require of it without that entry',
+        `chamber-entry: deferred id "${id}" is not in DEFERRED_EXTRA_ROW_IDS — add it there ` +
+          '(or remove it here); host-graph.ts cannot see an external require of it without that entry',
       )
     }
     if (!CHAMBER_COVERED_IDS.includes(id)) {
       throw new Error(
-        `chamber-entry: deferred id "${id}" is not in CHAMBER_COVERED_IDS — add it there (or remove it here); `
-        + 'an uncovered id would load its host-graph row a second time',
+        `chamber-entry: deferred id "${id}" is not in CHAMBER_COVERED_IDS — add it there (or remove it here); ` +
+          'an uncovered id would load its host-graph row a second time',
       )
     }
   }
@@ -447,7 +474,9 @@ function createDegradedSeam(ctx: Context): (report: ShellDegradedReport) => void
   const reportBootDegraded = (ctx as { chamberReportBootDegraded?: (report: ShellDegradedReport) => void })
     .chamberReportBootDegraded
   return (report: ShellDegradedReport): void => {
-    try { reportBootDegraded?.(report) } catch (error) {
+    try {
+      reportBootDegraded?.(report)
+    } catch (error) {
       console.error('[chamber-entry] failed to report a post-settle degrade fact:', error)
     }
   }
@@ -481,14 +510,15 @@ export function apply(ctx: Context): void {
   if (chamberBasePath !== basePath) {
     throw new Error(`chamber-entry: invalid per-entry chamberBasePath ${JSON.stringify(chamberBasePath)}`)
   }
-  const validSourceFingerprint = chamberInstanceId === 'local'
-    ? chamberSourceFingerprint === 'local'
-    : isRemoteSourceProof(chamberSourceFingerprint)
+  const validSourceFingerprint =
+    chamberInstanceId === 'local' ? chamberSourceFingerprint === 'local' : isRemoteSourceProof(chamberSourceFingerprint)
   if (!validSourceFingerprint) {
     throw new Error('chamber-entry: invalid per-entry chamberSourceFingerprint')
   }
-  if ((chamberInstanceId === 'local' && chamberTransport !== 'local')
-    || (chamberInstanceId !== 'local' && chamberTransport !== 'ssh' && chamberTransport !== 'http')) {
+  if (
+    (chamberInstanceId === 'local' && chamberTransport !== 'local') ||
+    (chamberInstanceId !== 'local' && chamberTransport !== 'ssh' && chamberTransport !== 'http')
+  ) {
     throw new Error('chamber-entry: invalid per-entry chamberTransport')
   }
   // Both carrier forks prefer the source-bound route from this context at apply time.
@@ -523,14 +553,15 @@ export function apply(ctx: Context): void {
       ? ctx.plugin(decorateMount(id, plugin))
       : ctx.plugin(decorateMount(id, plugin), syncedConfig)) as unknown as { inject?: unknown } | undefined
     const witness = fiber?.inject
-    const witnessKeys = witness !== null && typeof witness === 'object' && !Array.isArray(witness)
-      ? Object.keys(witness as Record<string, unknown>)
-      : []
+    const witnessKeys =
+      witness !== null && typeof witness === 'object' && !Array.isArray(witness)
+        ? Object.keys(witness as Record<string, unknown>)
+        : []
     const declared = registeredInjectMembers(id, (plugin as { inject?: unknown }).inject)
     if (declared.length === 0 && witnessKeys.length > 0) {
       throw new Error(
-        `chamber-entry: plugin ${id} mounts an inject set ${JSON.stringify(witnessKeys)} that its namespace does not export — `
-        + 'the derived required-service roster would silently lose them (see required-extra-rows.ts)',
+        `chamber-entry: plugin ${id} mounts an inject set ${JSON.stringify(witnessKeys)} that its namespace does not export — ` +
+          'the derived required-service roster would silently lose them (see required-extra-rows.ts)',
       )
     }
     registered.push({ id, inject: declared })
@@ -613,7 +644,7 @@ export function apply(ctx: Context): void {
     const lifetime = new AbortController()
     const load = (isCurrent?: () => boolean): void => {
       const canMount = (): boolean => !lifetime.signal.aborted && (isCurrent?.() ?? true)
-      void registerDeferred(ctx, degradedSeam, registered, probeRearm, lifetime.signal, canMount).catch((error) => {
+      void registerDeferred(ctx, degradedSeam, registered, probeRearm, lifetime.signal, canMount).catch(error => {
         console.error('[chamber-entry] deferred plugin registration failed:', error)
       })
     }
@@ -659,8 +690,7 @@ function assertRequiredExtraRowServices(
 ): void {
   // Deadline anchored to each member's OWN arrival, so re-armed members get full grace.
   const windows = new RequiredServiceProbeWindows()
-  const isProvided = (name: string): boolean =>
-    (ctx as { get: (key: string) => unknown }).get(name) !== undefined
+  const isProvided = (name: string): boolean => (ctx as { get: (key: string) => unknown }).get(name) !== undefined
   const instanceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId
   ctx.effect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -718,7 +748,9 @@ function assertRequiredExtraRowServices(
     // Re-arm: one extra pass over the roster the deferred cluster extended. New members get
     // their own full grace; pre-cluster members keep elapsed windows, so no verdict is
     // delayed. An unchanged set reports nothing; a new missing member gets its own report.
-    probeRearm.reArm = () => { schedule(0) }
+    probeRearm.reArm = () => {
+      schedule(0)
+    }
     schedule(0)
     return () => {
       if (timer !== undefined) clearTimeout(timer)
@@ -745,7 +777,10 @@ interface ClientPluginHandoff {
  * returns the SAME object the composite mounts, so the require edge and the ctx services
  * share one instance. `require` is unused — the namespace is fully bundled.
  */
-const coveredFactory = (exports: unknown): ClientPluginHandoff['factory'] => () => exports as Record<string, unknown>
+const coveredFactory =
+  (exports: unknown): ClientPluginHandoff['factory'] =>
+  () =>
+    exports as Record<string, unknown>
 
 /**
  * Module-table factories for the composite-covered packages: one per statically-imported

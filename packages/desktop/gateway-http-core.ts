@@ -54,10 +54,7 @@ export interface BoundedGatewayRequestOptions {
   socketPath?: string
 }
 
-export function boundedGatewayRequest(
-  url: string,
-  options: BoundedGatewayRequestOptions,
-): Promise<BoundedHttpOutcome> {
+export function boundedGatewayRequest(url: string, options: BoundedGatewayRequestOptions): Promise<BoundedHttpOutcome> {
   return new Promise<BoundedHttpOutcome>(resolve => {
     const request = options.insecure ? httpRequest : httpsRequest
     const pin = options.spkiPin
@@ -67,55 +64,60 @@ export function boundedGatewayRequest(
     const settle = (outcome: BoundedHttpOutcome): void => {
       if (settled) return
       settled = true
-      if (abortListener !== null && options.signal !== undefined) options.signal.removeEventListener('abort', abortListener)
+      if (abortListener !== null && options.signal !== undefined)
+        options.signal.removeEventListener('abort', abortListener)
       if (options.destroyOnSettle === true) req.destroy()
       resolve(outcome)
     }
-    const req = request(url, {
-      method: options.method,
-      headers: options.headers,
-      ...(options.socketPath === undefined ? {} : { socketPath: options.socketPath }),
-      // With a configured pin the request opens a FRESH https connection whose
-      // trust anchor is the pin (rejectUnauthorized false — the internal-CA
-      // case); dispatch stays gated until the peer key matches, so credential
-      // headers are never queued early.
-      ...(options.insecure || pin === null ? {} : { rejectUnauthorized: false, agent: false }),
-    }, res => {
-      const status = res.statusCode ?? 0
-      if (options.readBodyForStatus !== undefined && !options.readBodyForStatus(status)) {
-        res.resume()
-        settle({ kind: 'response', status, payload: null, json: 'empty' })
-        return
-      }
-      const chunks: Buffer[] = []
-      let size = 0
-      res.on('data', chunk => {
-        size += chunk.length
-        if (size > options.maxBodyBytes) {
-          res.destroy()
-          settle({ kind: 'oversize' })
+    const req = request(
+      url,
+      {
+        method: options.method,
+        headers: options.headers,
+        ...(options.socketPath === undefined ? {} : { socketPath: options.socketPath }),
+        // With a configured pin the request opens a FRESH https connection whose
+        // trust anchor is the pin (rejectUnauthorized false — the internal-CA
+        // case); dispatch stays gated until the peer key matches, so credential
+        // headers are never queued early.
+        ...(options.insecure || pin === null ? {} : { rejectUnauthorized: false, agent: false }),
+      },
+      res => {
+        const status = res.statusCode ?? 0
+        if (options.readBodyForStatus !== undefined && !options.readBodyForStatus(status)) {
+          res.resume()
+          settle({ kind: 'response', status, payload: null, json: 'empty' })
           return
         }
-        chunks.push(chunk)
-      })
-      res.on('end', () => {
-        let payload: unknown = null
-        let json: 'ok' | 'empty' | 'invalid'
-        if (chunks.length === 0) {
-          json = 'empty'
-        } else {
-          try {
-            payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-            json = 'ok'
-          } catch {
-            payload = null
-            json = 'invalid'
+        const chunks: Buffer[] = []
+        let size = 0
+        res.on('data', chunk => {
+          size += chunk.length
+          if (size > options.maxBodyBytes) {
+            res.destroy()
+            settle({ kind: 'oversize' })
+            return
           }
-        }
-        settle({ kind: 'response', status, payload, json })
-      })
-      res.on('error', error => settle({ kind: 'network', error, timedOut: false, spkiMismatch: false }))
-    })
+          chunks.push(chunk)
+        })
+        res.on('end', () => {
+          let payload: unknown = null
+          let json: 'ok' | 'empty' | 'invalid'
+          if (chunks.length === 0) {
+            json = 'empty'
+          } else {
+            try {
+              payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+              json = 'ok'
+            } catch {
+              payload = null
+              json = 'invalid'
+            }
+          }
+          settle({ kind: 'response', status, payload, json })
+        })
+        res.on('error', error => settle({ kind: 'network', error, timedOut: false, spkiMismatch: false }))
+      },
+    )
     req.on('error', error => {
       const spkiMismatch = (error as NodeJS.ErrnoException).code === SPKI_PIN_MISMATCH_CODE
       settle({ kind: 'network', error, timedOut, spkiMismatch })

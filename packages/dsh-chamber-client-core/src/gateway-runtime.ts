@@ -19,8 +19,14 @@ import { getInstanceClient } from './instance-api.ts'
 import { pollUntil, sleepMs } from './poll.ts'
 import { isRecord } from './wire-common.ts'
 import {
-  HttpBudgetUnscheduledError, acquireHttpBudget, httpBudgetLaneFor, httpBudgetLeaseFor,
-  httpBudgetSourceIdFromProxyPath, MAX_LONG_UNARY_LEASE_MS, remainingDispatchBudgetMs, runWithHttpBudget,
+  HttpBudgetUnscheduledError,
+  acquireHttpBudget,
+  httpBudgetLaneFor,
+  httpBudgetLeaseFor,
+  httpBudgetSourceIdFromProxyPath,
+  MAX_LONG_UNARY_LEASE_MS,
+  remainingDispatchBudgetMs,
+  runWithHttpBudget,
 } from './http-budget.ts'
 
 const REMOTE_STATUS_POLL_INTERVAL_MS = 2_000
@@ -152,7 +158,14 @@ export interface RemoteRuntimeStatus {
   progress: RemoteRuntimeProgress | null
   /** Desktop-shaped metadata health projection; absent on pre-recovery servers
    *  (rows stay hidden). */
-  metadataHealth?: 'unknown' | 'healthy' | 'selection-corrupt' | 'recovery-in-progress' | 'recovery-finalized' | 'recovery-marker-corrupt' | null
+  metadataHealth?:
+    | 'unknown'
+    | 'healthy'
+    | 'selection-corrupt'
+    | 'recovery-in-progress'
+    | 'recovery-finalized'
+    | 'recovery-marker-corrupt'
+    | null
   metadataComponents?: string[]
   canRecoverMetadata?: boolean
 }
@@ -179,17 +192,30 @@ export interface RemoteVersions {
 }
 
 export const REMOTE_PHASES: readonly RemoteRuntimePhase[] = [
-  'installing', 'pending', 'applying', 'snapshot-failed', 'swap-attempted', 'restore-blocked', 'idle',
+  'installing',
+  'pending',
+  'applying',
+  'snapshot-failed',
+  'swap-attempted',
+  'restore-blocked',
+  'idle',
 ]
-export const REMOTE_SOURCES: readonly RemoteRuntimeSource[] = [
-  'user-selected', 'env', 'builtin-anchor',
-]
+export const REMOTE_SOURCES: readonly RemoteRuntimeSource[] = ['user-selected', 'env', 'builtin-anchor']
 export const REMOTE_RESTART: readonly RemoteRestartOutcome[] = ['running', 'ok', 'failed']
 const METADATA_HEALTHS = [
-  'unknown', 'healthy', 'selection-corrupt', 'recovery-in-progress', 'recovery-finalized', 'recovery-marker-corrupt',
+  'unknown',
+  'healthy',
+  'selection-corrupt',
+  'recovery-in-progress',
+  'recovery-finalized',
+  'recovery-marker-corrupt',
 ] as const
 const METADATA_COMPONENTS: readonly string[] = [
-  'current', 'override', 'activation-journal', 'recovery-marker', 'retained-evidence',
+  'current',
+  'override',
+  'activation-journal',
+  'recovery-marker',
+  'retained-evidence',
 ]
 const GATEWAY_SOURCE_ID = /^gateway-[a-zA-Z0-9_-]{1,64}$/
 
@@ -217,12 +243,7 @@ function booleanField(row: Record<string, unknown>, key: string, label: string):
   return value
 }
 
-function booleanOr(
-  row: Record<string, unknown>,
-  key: string,
-  fallback: boolean,
-  label: string,
-): boolean {
+function booleanOr(row: Record<string, unknown>, key: string, fallback: boolean, label: string): boolean {
   const value = row[key]
   if (value === undefined || value === null) return fallback
   if (typeof value !== 'boolean') throw new Error(`Gateway returned malformed ${label}.${key}`)
@@ -256,22 +277,37 @@ function parseFailure(value: unknown): RemoteRuntimeFailure | null {
 }
 
 const DISK_NUMBER_FIELDS = [
-  'versionTrees', 'versionTreeBytes', 'storeBytes', 'cacheBytes', 'installHomeBytes',
-  'xdgCacheBytes', 'workBytes', 'failureBytes', 'snapshotBytes', 'preRollbackBytes',
-  'restoreBackupBytes', 'totalBytes',
+  'versionTrees',
+  'versionTreeBytes',
+  'storeBytes',
+  'cacheBytes',
+  'installHomeBytes',
+  'xdgCacheBytes',
+  'workBytes',
+  'failureBytes',
+  'snapshotBytes',
+  'preRollbackBytes',
+  'restoreBackupBytes',
+  'totalBytes',
 ] as const
 
 function parseDiskUsage(value: unknown): RemoteRuntimeDiskUsage | null {
   if (value === undefined || value === null) return null
   const row = record(value, 'runtime status.diskUsage')
-  const numbers = Object.fromEntries(DISK_NUMBER_FIELDS.map((key) => {
-    const parsed = nullableNumber(row, key, 'runtime status.diskUsage')
-    if (parsed === null) throw new Error(`Gateway returned malformed runtime status.diskUsage.${key}`)
-    return [key, parsed]
-  })) as unknown as Omit<RemoteRuntimeDiskUsage, 'storePruneNeeded' | 'unclassifiedBytes'>
+  const numbers = Object.fromEntries(
+    DISK_NUMBER_FIELDS.map(key => {
+      const parsed = nullableNumber(row, key, 'runtime status.diskUsage')
+      if (parsed === null) throw new Error(`Gateway returned malformed runtime status.diskUsage.${key}`)
+      return [key, parsed]
+    }),
+  ) as unknown as Omit<RemoteRuntimeDiskUsage, 'storePruneNeeded' | 'unclassifiedBytes'>
   // Old servers omit unclassifiedBytes — default the bucket to 0.
   const unclassifiedBytes = nullableNumber(row, 'unclassifiedBytes', 'runtime status.diskUsage') ?? 0
-  return { ...numbers, unclassifiedBytes, storePruneNeeded: booleanField(row, 'storePruneNeeded', 'runtime status.diskUsage') }
+  return {
+    ...numbers,
+    unclassifiedBytes,
+    storePruneNeeded: booleanField(row, 'storePruneNeeded', 'runtime status.diskUsage'),
+  }
 }
 
 function parseProgress(value: unknown): RemoteRuntimeProgress | null {
@@ -384,7 +420,7 @@ function parseMetadataComponents(value: unknown): string[] | undefined {
 export function parseRemoteVersions(value: unknown): RemoteVersions {
   const row = record(value, 'runtime versions')
   if (!Array.isArray(row.versions)) throw new Error('Gateway returned malformed runtime versions.versions')
-  const versions = row.versions.map((entry) => {
+  const versions = row.versions.map(entry => {
     const item = record(entry, 'runtime version entry')
     return {
       version: stringField(item, 'version', 'runtime version entry'),
@@ -458,7 +494,11 @@ function classifiedError(status: number, body: unknown, surface: string): Remote
     return new RemoteRuntimeApiError(`${surface} refused (403)${detail}`, status, code)
   }
   if (status === 404) {
-    return new RemoteRuntimeApiError(`${surface} unavailable (404) — the gateway does not expose /chamber/runtime`, status, code)
+    return new RemoteRuntimeApiError(
+      `${surface} unavailable (404) — the gateway does not expose /chamber/runtime`,
+      status,
+      code,
+    )
   }
   if (status >= 500) {
     return new RemoteRuntimeApiError(`${surface} service error (${status})${detail}`, status, code)
@@ -496,44 +536,45 @@ async function request(
     // same-sourced with the action's own 12-minute budget (a 5-minute cap would let
     // the watchdog reap a slot while the install/apply request is still in flight).
     const budgetSource = httpBudgetSourceIdFromProxyPath(url)
-    result = await runWithHttpBudget({
-      sourceId: budgetSource,
-      kind: 'unary',
-      lane: httpBudgetLaneFor(budgetSource),
-      leaseMs: httpBudgetLeaseFor(init.timeoutMs ?? 12 * 60_000, MAX_LONG_UNARY_LEASE_MS),
-      label: 'gateway-runtime',
-      ...(init.queueDeadlineAt === undefined ? {} : { queueDeadlineAt: init.queueDeadlineAt }),
-      ...(init.signal !== undefined ? { signal: init.signal } : {}),
-    }, async (slot) => {
-      // The ceiling starts at dispatch and honours the caller's cancellation: a
-      // wedged probe must not hold a slot for the action-surface lease.
-      let timer: ReturnType<typeof setTimeout> | null = null
-      let signal = init.signal
-      try {
-        if (init.timeoutMs !== undefined) {
-          const controller = new AbortController()
-          timer = setTimeout(() => controller.abort(), remainingDispatchBudgetMs(init.timeoutMs!, slot.queuedMs))
-          signal = init.signal === undefined
-            ? controller.signal
-            : AbortSignal.any([init.signal, controller.signal])
+    result = await runWithHttpBudget(
+      {
+        sourceId: budgetSource,
+        kind: 'unary',
+        lane: httpBudgetLaneFor(budgetSource),
+        leaseMs: httpBudgetLeaseFor(init.timeoutMs ?? 12 * 60_000, MAX_LONG_UNARY_LEASE_MS),
+        label: 'gateway-runtime',
+        ...(init.queueDeadlineAt === undefined ? {} : { queueDeadlineAt: init.queueDeadlineAt }),
+        ...(init.signal !== undefined ? { signal: init.signal } : {}),
+      },
+      async slot => {
+        // The ceiling starts at dispatch and honours the caller's cancellation: a
+        // wedged probe must not hold a slot for the action-surface lease.
+        let timer: ReturnType<typeof setTimeout> | null = null
+        let signal = init.signal
+        try {
+          if (init.timeoutMs !== undefined) {
+            const controller = new AbortController()
+            timer = setTimeout(() => controller.abort(), remainingDispatchBudgetMs(init.timeoutMs!, slot.queuedMs))
+            signal = init.signal === undefined ? controller.signal : AbortSignal.any([init.signal, controller.signal])
+          }
+          const response = await fetchImpl(url, {
+            method: init.method,
+            headers: {
+              accept: 'application/json',
+              ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+            },
+            ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+            cache: 'no-store',
+            credentials: 'same-origin',
+            ...(signal === undefined ? {} : { signal }),
+          })
+          const body: unknown = await response.json().catch(() => undefined)
+          return { status: response.status, body }
+        } finally {
+          if (timer !== null) clearTimeout(timer)
         }
-        const response = await fetchImpl(url, {
-          method: init.method,
-          headers: {
-            accept: 'application/json',
-            ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
-          },
-          ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-          cache: 'no-store',
-          credentials: 'same-origin',
-          ...(signal === undefined ? {} : { signal }),
-        })
-        const body: unknown = await response.json().catch(() => undefined)
-        return { status: response.status, body }
-      } finally {
-        if (timer !== null) clearTimeout(timer)
-      }
-    })
+      },
+    )
   } catch (error) {
     if (error instanceof HttpBudgetUnscheduledError) {
       throw new RemoteRuntimeApiError('gateway runtime is busy (request not dispatched); retry shortly', null)
@@ -556,7 +597,13 @@ export const REMOTE_STATUS_PROBE_TIMEOUT_MS = 10_000
 
 export async function fetchRemoteRuntimeStatus(
   chamberInstanceId: string,
-  deps: { expectedFingerprint?: string; fetchImpl?: typeof fetch; signal?: AbortSignal; timeoutMs?: number; queueDeadlineAt?: number } = {},
+  deps: {
+    expectedFingerprint?: string
+    fetchImpl?: typeof fetch
+    signal?: AbortSignal
+    timeoutMs?: number
+    queueDeadlineAt?: number
+  } = {},
 ): Promise<RemoteRuntimeStatus> {
   const { status, body } = await request(
     deps.fetchImpl ?? fetch,
@@ -643,8 +690,13 @@ export async function remoteRuntimeControl(
     // The ceiling starts at DISPATCH: the queue wait is bounded separately, so the
     // carrier gets whatever budget remains of the caller's window.
     const controller = new AbortController()
-    timer = setTimeout(() => { timedOut = true; controller.abort() },
-      Math.max(1, timeoutMs - budget.queuedMs))
+    timer = setTimeout(
+      () => {
+        timedOut = true
+        controller.abort()
+      },
+      Math.max(1, timeoutMs - budget.queuedMs),
+    )
     const signal = deps.signal === undefined ? controller.signal : AbortSignal.any([deps.signal, controller.signal])
     const response = await fetchImpl(url, { method: 'POST', signal })
     // The refusal body is part of the in-flight connection (a 202/200 needs none).
@@ -690,16 +742,26 @@ export interface RemoteRuntimeActionResult {
 
 function actionSuffix(action: RemoteRuntimeAction): string {
   switch (action.kind) {
-    case 'select': return 'select'
-    case 'apply': return 'apply'
-    case 'rollback': return 'rollback'
-    case 'cleanup-version': return 'cleanup-version'
-    case 'restore-pre-rollback': return 'restore-pre-rollback'
-    case 'recover-metadata': return 'recover-metadata'
-    case 'restore-builtin': return 'restore-builtin'
-    case 'retry-apply': return 'retry-apply'
-    case 'retry-restore': return 'retry-restore'
-    case 'apply-now': return 'apply-now'
+    case 'select':
+      return 'select'
+    case 'apply':
+      return 'apply'
+    case 'rollback':
+      return 'rollback'
+    case 'cleanup-version':
+      return 'cleanup-version'
+    case 'restore-pre-rollback':
+      return 'restore-pre-rollback'
+    case 'recover-metadata':
+      return 'recover-metadata'
+    case 'restore-builtin':
+      return 'restore-builtin'
+    case 'retry-apply':
+      return 'retry-apply'
+    case 'retry-restore':
+      return 'retry-restore'
+    case 'apply-now':
+      return 'apply-now'
   }
 }
 
@@ -708,15 +770,20 @@ export async function remoteRuntimeAction(
   action: RemoteRuntimeAction,
   deps: { expectedFingerprint?: string; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<RemoteRuntimeActionResult> {
-  const body = action.kind === 'select' || action.kind === 'rollback' || action.kind === 'cleanup-version'
-    ? { version: action.version }
-    : action.kind === 'restore-pre-rollback'
-      ? { stashName: action.stashName }
-      : undefined
+  const body =
+    action.kind === 'select' || action.kind === 'rollback' || action.kind === 'cleanup-version'
+      ? { version: action.version }
+      : action.kind === 'restore-pre-rollback'
+        ? { stashName: action.stashName }
+        : undefined
   const { status, body: payload } = await request(
     deps.fetchImpl ?? fetch,
     runtimePath(chamberInstanceId, actionSuffix(action), deps.expectedFingerprint),
-    { method: 'POST', ...(body !== undefined ? { body } : {}), ...(deps.signal !== undefined ? { signal: deps.signal } : {}) },
+    {
+      method: 'POST',
+      ...(body !== undefined ? { body } : {}),
+      ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
+    },
   )
   if (status === 200 || status === 202) return { accepted: true, status }
   if (status === 409 || status === 400) throw rejectionError(status, payload)
@@ -789,10 +856,12 @@ export function remoteRuntimeActionGates(
   const knownSource = status.source === null || (REMOTE_SOURCES as readonly string[]).includes(status.source)
   const knownRestart = status.restart === null || (REMOTE_RESTART as readonly string[]).includes(status.restart)
   const unsupported = !knownPhase || !knownSource || !knownRestart
-  const taskBusy = clientBusy || unsupported
-    || status.phase === 'installing'
-    || status.phase === 'applying'
-    || status.restart === 'running'
+  const taskBusy =
+    clientBusy ||
+    unsupported ||
+    status.phase === 'installing' ||
+    status.phase === 'applying' ||
+    status.restart === 'running'
   const startupBlocked = status.startupBlockedReason !== null && status.startupBlockedReason !== ''
   const versionBaseBlocked = taskBusy || !status.mutationsAllowed || status.source === 'env' || startupBlocked
   // Busy/env/read-only only — deliberately WITHOUT startupBlocked: the phase is the
@@ -813,12 +882,16 @@ export function remoteRuntimeActionGates(
     retryApplyDisabled: recoveryBaseBlocked || !applyRecovery,
     retryRestoreDisabled: recoveryBaseBlocked || !restoreRecovery,
     recoverMetadataDisabled: recoveryBaseBlocked || status.canRecoverMetadata !== true,
-    restartDisabled: taskBusy || pending || recovery || startupBlocked
-      || (status.connectionState !== 'ready' && status.connectionState !== 'degraded'),
+    restartDisabled:
+      taskBusy ||
+      pending ||
+      recovery ||
+      startupBlocked ||
+      (status.connectionState !== 'ready' && status.connectionState !== 'degraded'),
     // The route refuses apply-now with 409 connection_busy while the managed dsh
     // is not live.
-    applyNowDisabled: versionBaseBlocked || !pending
-      || (status.connectionState !== 'ready' && status.connectionState !== 'degraded'),
+    applyNowDisabled:
+      versionBaseBlocked || !pending || (status.connectionState !== 'ready' && status.connectionState !== 'degraded'),
   }
 }
 
@@ -851,10 +924,13 @@ export async function pollRemoteRuntimeUntilSettled(
   const deadline = Date.now() + timeoutMs
   const controller = new AbortController()
   let timedOut = false
-  const timeout = setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, Math.max(0, timeoutMs))
+  const timeout = setTimeout(
+    () => {
+      timedOut = true
+      controller.abort()
+    },
+    Math.max(0, timeoutMs),
+  )
   const cancel = (): void => controller.abort()
   if (deps.signal?.aborted === true) cancel()
   else deps.signal?.addEventListener('abort', cancel, { once: true })
@@ -864,14 +940,21 @@ export async function pollRemoteRuntimeUntilSettled(
       throw new RemoteRuntimeApiError('runtime action polling was cancelled', null, 'aborted')
     }
     await new Promise<void>((resolve, reject) => {
-      const onAbort = (): void => reject(new RemoteRuntimeApiError('runtime action polling was cancelled', null, 'aborted'))
+      const onAbort = (): void =>
+        reject(new RemoteRuntimeApiError('runtime action polling was cancelled', null, 'aborted'))
       controller.signal.addEventListener('abort', onAbort, { once: true })
       const finish = (): void => {
         controller.signal.removeEventListener('abort', onAbort)
       }
       void sleep(pollIntervalMs).then(
-        () => { finish(); resolve() },
-        (error) => { finish(); reject(error) },
+        () => {
+          finish()
+          resolve()
+        },
+        error => {
+          finish()
+          reject(error)
+        },
       )
     })
   }
@@ -881,21 +964,23 @@ export async function pollRemoteRuntimeUntilSettled(
       intervalMs: pollIntervalMs,
       deadline,
       sleep: wait,
-      probe: () => fetchRemoteRuntimeStatus(chamberInstanceId, { expectedFingerprint, fetchImpl, signal: controller.signal }),
-      classify: (status) => {
+      probe: () =>
+        fetchRemoteRuntimeStatus(chamberInstanceId, { expectedFingerprint, fetchImpl, signal: controller.signal }),
+      classify: status => {
         if (status.phase === 'installing' || status.phase === 'applying' || status.restart === 'running') {
           return { kind: 'retry' }
         }
         if (expectation === 'apply-now') {
-          const failure = status.startupBlockedReason !== null && status.startupBlockedReason !== ''
-            ? status.startupBlockedReason
-            : status.operationError !== null && status.operationError !== ''
-              ? status.operationError
-              : status.restoreOutcome !== null
-                && status.restoreOutcome !== 'none'
-                && status.restoreOutcome !== 'complete'
-                ? `runtime restore ended with ${status.restoreOutcome}`
-                : null
+          const failure =
+            status.startupBlockedReason !== null && status.startupBlockedReason !== ''
+              ? status.startupBlockedReason
+              : status.operationError !== null && status.operationError !== ''
+                ? status.operationError
+                : status.restoreOutcome !== null &&
+                    status.restoreOutcome !== 'none' &&
+                    status.restoreOutcome !== 'complete'
+                  ? `runtime restore ended with ${status.restoreOutcome}`
+                  : null
           if (failure !== null) {
             return { kind: 'fail', error: new RemoteRuntimeApiError(`runtime action failed: ${failure}`, 200) }
           }
@@ -905,10 +990,19 @@ export async function pollRemoteRuntimeUntilSettled(
           return { kind: 'done', value: status }
         }
         if (status.restart === 'failed') {
-          return { kind: 'fail', error: new RemoteRuntimeApiError(`runtime action failed: ${status.operationError ?? 'unknown runtime failure'}`, 200) }
+          return {
+            kind: 'fail',
+            error: new RemoteRuntimeApiError(
+              `runtime action failed: ${status.operationError ?? 'unknown runtime failure'}`,
+              200,
+            ),
+          }
         }
         if (status.operationError !== null && status.operationError !== '') {
-          return { kind: 'fail', error: new RemoteRuntimeApiError(`runtime action failed: ${status.operationError}`, 200) }
+          return {
+            kind: 'fail',
+            error: new RemoteRuntimeApiError(`runtime action failed: ${status.operationError}`, 200),
+          }
         }
         return { kind: 'done', value: status }
       },

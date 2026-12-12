@@ -23,10 +23,20 @@
 import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 
 import {
-  errorMessage, isInstanceUnavailable, isRecord, postUnary, throwIfInstanceUnavailable, wrapWireError,
+  errorMessage,
+  isInstanceUnavailable,
+  isRecord,
+  postUnary,
+  throwIfInstanceUnavailable,
+  wrapWireError,
   type UnaryPostOutcome,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import { HttpBudgetUnscheduledError, httpBudgetLaneFor, httpBudgetLeaseFor, runWithHttpBudget } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
+import {
+  HttpBudgetUnscheduledError,
+  httpBudgetLaneFor,
+  httpBudgetLeaseFor,
+  runWithHttpBudget,
+} from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import type { SettingsConnectionsKey } from '../locales.ts'
 
 /** The proxy's not-ready 503 reaches this package through TWO carriers: the typed
@@ -94,13 +104,24 @@ function isString(value: unknown): value is string {
 }
 
 function isPluginFiberPhase(value: unknown): value is PluginFiberPhase {
-  return value === null || value === 'pending' || value === 'loading'
-    || value === 'active' || value === 'failed' || value === 'unloading'
+  return (
+    value === null ||
+    value === 'pending' ||
+    value === 'loading' ||
+    value === 'active' ||
+    value === 'failed' ||
+    value === 'unloading'
+  )
 }
 
 function parseEntry(value: unknown): PluginInventoryEntry {
-  if (!isRecord(value) || !isString(value.entryId) || !isString(value.moduleName)
-    || typeof value.enabled !== 'boolean' || !isPluginFiberPhase(value.fiberPhase)) {
+  if (
+    !isRecord(value) ||
+    !isString(value.entryId) ||
+    !isString(value.moduleName) ||
+    typeof value.enabled !== 'boolean' ||
+    !isPluginFiberPhase(value.fiberPhase)
+  ) {
     throw new TypeError('plugin-inventory: invalid inventory entry')
   }
   return {
@@ -112,7 +133,9 @@ function parseEntry(value: unknown): PluginInventoryEntry {
 }
 
 /** Validate the server-response envelope and project its `result` (mirror of the official parseConnectionResponse). */
-function parseRemoteResult(value: unknown): { ok: true; value: PluginInventorySnapshot } | { ok: false; error: PluginInventoryRpcFailure } {
+function parseRemoteResult(
+  value: unknown,
+): { ok: true; value: PluginInventorySnapshot } | { ok: false; error: PluginInventoryRpcFailure } {
   if (!isRecord(value) || value.type !== 'server-response' || !isString(value.rpcId)) {
     throw new TypeError('plugin-inventory: invalid server-response envelope')
   }
@@ -154,16 +177,25 @@ export async function loadPluginInventory(sourceId: string): Promise<PluginInven
   let outcome: UnaryPostOutcome
   try {
     const { basePath } = getInstanceClient(sourceId)
-    outcome = await runWithHttpBudget({
-      sourceId,
-      kind: 'unary',
-      lane: httpBudgetLaneFor(sourceId),
-      leaseMs: httpBudgetLeaseFor(30_000),
-      queueDeadlineAt: Date.now() + 10_000,
-      label: 'plugin-inventory',
-    }, () => postUnary(basePath, 'pluginInventory/list', {}, {
-      rpcId: crypto.randomUUID(),
-    }))
+    outcome = await runWithHttpBudget(
+      {
+        sourceId,
+        kind: 'unary',
+        lane: httpBudgetLaneFor(sourceId),
+        leaseMs: httpBudgetLeaseFor(30_000),
+        queueDeadlineAt: Date.now() + 10_000,
+        label: 'plugin-inventory',
+      },
+      () =>
+        postUnary(
+          basePath,
+          'pluginInventory/list',
+          {},
+          {
+            rpcId: crypto.randomUUID(),
+          },
+        ),
+    )
   } catch (error) {
     // A page-dispatch refusal keeps its provenance: wrapWireError would fold every
     // error into "实例不可达", which is exactly the wrong fact for a request that

@@ -58,11 +58,37 @@ export const PRESENTATION_THRESHOLDS = {
  * delivery-evidence.ts and locked by the parity gate - an executor may not substitute
  * a cheaper action for a stronger one without editing this table. */
 export const DELIVERY_EFFICACY = [
-  { tier: 'journal-restart', resets: 'the physical socket and every logical window on it', evidence: 'zero-frame socket or a stalled live tail', owner: 'carrier' },
-  { tier: 'resync', resets: "this session's event-stream window", evidence: 'open state is loading with no open in flight, or an error the header cannot heal, and no resync disposing', owner: 'delivery' },
-  { tier: 'instance-reboot', resets: 'one instance shell: component and React state', evidence: 'that instance is stalled while the document frame counter still advances', owner: 'delivery' },
-  { tier: 'document-reload', resets: 'module-level state and the whole JS context', evidence: 'the document frame counter is stalled', owner: 'delivery' },
-  { tier: 'webcontent-crash-recovery', resets: 'the WebContent process', evidence: 'the navigation process terminated', owner: 'shell' },
+  {
+    tier: 'journal-restart',
+    resets: 'the physical socket and every logical window on it',
+    evidence: 'zero-frame socket or a stalled live tail',
+    owner: 'carrier',
+  },
+  {
+    tier: 'resync',
+    resets: "this session's event-stream window",
+    evidence:
+      'open state is loading with no open in flight, or an error the header cannot heal, and no resync disposing',
+    owner: 'delivery',
+  },
+  {
+    tier: 'instance-reboot',
+    resets: 'one instance shell: component and React state',
+    evidence: 'that instance is stalled while the document frame counter still advances',
+    owner: 'delivery',
+  },
+  {
+    tier: 'document-reload',
+    resets: 'module-level state and the whole JS context',
+    evidence: 'the document frame counter is stalled',
+    owner: 'delivery',
+  },
+  {
+    tier: 'webcontent-crash-recovery',
+    resets: 'the WebContent process',
+    evidence: 'the navigation process terminated',
+    owner: 'shell',
+  },
 ] as const
 
 /** Environment handed to the carrier reducer - tables, never literals at the

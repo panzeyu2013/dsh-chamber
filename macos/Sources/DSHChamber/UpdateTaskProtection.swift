@@ -37,30 +37,41 @@ enum UpdateTaskProtection {
     }
 
     static func inspect(using bridge: BridgeClient, includingReminders: Bool = false) async throws -> Inspection {
-        let reply = try await bridge.invoke(method: HostInboundMethod.updateTasks,
+        let reply = try await bridge.invoke(
+            method: HostInboundMethod.updateTasks,
             payload: .object(["action": .string(includingReminders ? "inspect-quit" : "inspect")]), timeout: 2)
         guard case .object(let facts) = reply,
-              case .bool(let activeTasks)? = facts["activeTasks"],
-              case .string(let token)? = facts["installToken"] else { throw Refusal.unavailable }
+            case .bool(let activeTasks)? = facts["activeTasks"],
+            case .string(let token)? = facts["installToken"]
+        else { throw Refusal.unavailable }
         let scheduledTasks: Bool
-        if case .bool(let scheduled)? = facts["scheduledTasks"] { scheduledTasks = scheduled }
-        else if includingReminders { throw Refusal.unavailable }
-        else { scheduledTasks = false }
+        if case .bool(let scheduled)? = facts["scheduledTasks"] {
+            scheduledTasks = scheduled
+        } else if includingReminders {
+            throw Refusal.unavailable
+        } else {
+            scheduledTasks = false
+        }
         return Inspection(activeTasks: activeTasks, scheduledTasks: scheduledTasks, token: token)
     }
 
     static func prepare(token: String, using bridge: BridgeClient) async throws {
-        let reply = try await bridge.invoke(method: HostInboundMethod.updateTasks, payload: .object([
-            "action": .string("prepare"), "token": .string(token),
-        ]), timeout: 15)
+        let reply = try await bridge.invoke(
+            method: HostInboundMethod.updateTasks,
+            payload: .object([
+                "action": .string("prepare"), "token": .string(token),
+            ]), timeout: 15)
         guard case .object(let result) = reply,
-              case .number(let expiresAt)? = result["expiresAt"],
-              expiresAt > Date().timeIntervalSince1970 * 1000 else { throw Refusal.unavailable }
+            case .number(let expiresAt)? = result["expiresAt"],
+            expiresAt > Date().timeIntervalSince1970 * 1000
+        else { throw Refusal.unavailable }
     }
 
     @MainActor
-    static func authorize(using bridge: BridgeClient?, quitGate: QuitGate,
-                          runConfirmation: (NSAlert) -> NSApplication.ModalResponse) async -> Bool {
+    static func authorize(
+        using bridge: BridgeClient?, quitGate: QuitGate,
+        runConfirmation: (NSAlert) -> NSApplication.ModalResponse
+    ) async -> Bool {
         do {
             guard let bridge else { throw Refusal.unavailable }
             let inspection = try await inspect(using: bridge)

@@ -47,7 +47,10 @@ export interface SessionAuthorityDeps {
   readonly generation: () => string
   readonly readOfficial: () => AuthorityOfficialRead
   /** undefined = transport failure (no verdict this round). */
-  readonly readAuthority: (signal?: AbortSignal, onDispatched?: (queuedMs: number) => void) => Promise<AuthorityRead | undefined>
+  readonly readAuthority: (
+    signal?: AbortSignal,
+    onDispatched?: (queuedMs: number) => void,
+  ) => Promise<AuthorityRead | undefined>
   /** Budget for one authority read; expiry = degraded round (no verdict). Defaults to 5s (I-11). */
   readonly readDeadlineMs?: number
   /** Timer seam for the read budget; the I/O half defaults to the ambient scheduler. */
@@ -98,7 +101,9 @@ const AUTHORITY_READ_DEADLINE_MS = 5_000
 /** The I/O half may use ambient timers; policy stays in the pure package. */
 const AMBIENT_SCHEDULER: Scheduler = {
   setTimeout: (run, ms) => setTimeout(run, ms),
-  clearTimeout: handle => { clearTimeout(handle as ReturnType<typeof setTimeout>) },
+  clearTimeout: handle => {
+    clearTimeout(handle as ReturnType<typeof setTimeout>)
+  },
 }
 
 /** The probe cadence is a property of the one table, not of this module. */
@@ -163,7 +168,7 @@ export class SessionAuthorityReconciler {
     this.disposed = true
   }
 
-/** Bounded evidence ring (16 entries); one warn line + persistence seam per act. */
+  /** Bounded evidence ring (16 entries); one warn line + persistence seam per act. */
   private note(at: number, kind: AuthorityActionLogEntry['kind'], detail?: string): void {
     const entry: AuthorityActionLogEntry = { at, kind, ...(detail === undefined ? {} : { detail }) }
     this.actionLog.push(entry)
@@ -190,8 +195,9 @@ export class SessionAuthorityReconciler {
       try {
         this.deps.onSettled?.()
       } catch (error) {
-        this.deps.warn('session authority onSettled failed: '
-          + (error instanceof Error ? error.message : String(error)))
+        this.deps.warn(
+          'session authority onSettled failed: ' + (error instanceof Error ? error.message : String(error)),
+        )
       }
       if (version === this.requestVersion) break
     }
@@ -227,7 +233,7 @@ export class SessionAuthorityReconciler {
       const controller = new AbortController()
       try {
         const outcome = await withDeadline(
-          this.deps.readAuthority(controller.signal, (queuedMs) => {
+          this.deps.readAuthority(controller.signal, queuedMs => {
             if (controller.signal.aborted) return
             dispatchedQueuedMs = queuedMs
             pageSchedule = observePageScheduling(this.deps.now())
@@ -235,7 +241,11 @@ export class SessionAuthorityReconciler {
           {
             ms: budget,
             scheduler: this.deps.scheduler ?? AMBIENT_SCHEDULER,
-            onExpire: () => { expired = true; controller.abort(); return undefined },
+            onExpire: () => {
+              expired = true
+              controller.abort()
+              return undefined
+            },
           },
         )
         if (outcome.settled !== 'deadline') return { read: outcome.value, timedOut: false, skipped: false }
@@ -261,10 +271,17 @@ export class SessionAuthorityReconciler {
         schedulingGap,
       })
       const admissible = isAdmissible(verdict)
-      recordEvidence('authority-read', verdict, {
-        budgetMs: budget, windowMs, attempt,
-        ...(dispatchedQueuedMs === undefined ? {} : { queuedMs: dispatchedQueuedMs }),
-      }, admissible)
+      recordEvidence(
+        'authority-read',
+        verdict,
+        {
+          budgetMs: budget,
+          windowMs,
+          attempt,
+          ...(dispatchedQueuedMs === undefined ? {} : { queuedMs: dispatchedQueuedMs }),
+        },
+        admissible,
+      )
       if (admissible) {
         if (verdict === 'deadline') {
           this.deps.warn('session authority read deadline exceeded (' + String(budget) + 'ms) — no verdict this round')
@@ -273,8 +290,15 @@ export class SessionAuthorityReconciler {
         }
         return { read: undefined, timedOut: verdict === 'deadline', skipped: false }
       }
-      const reason = verdict === 'superseded' ? 'cancelled' : dispatched ? 'deadline during a page scheduling gap' : 'deadline before dispatch'
-      this.deps.warn('session authority read ' + reason + ' (' + String(budget) + 'ms) — re-reading while the page is awake')
+      const reason =
+        verdict === 'superseded'
+          ? 'cancelled'
+          : dispatched
+            ? 'deadline during a page scheduling gap'
+            : 'deadline before dispatch'
+      this.deps.warn(
+        'session authority read ' + reason + ' (' + String(budget) + 'ms) — re-reading while the page is awake',
+      )
     }
     this.deps.warn('session authority read skipped: no admissible observation in either window')
     return { read: undefined, timedOut: false, skipped: true }
@@ -290,13 +314,17 @@ export class SessionAuthorityReconciler {
         this.probeRecords = {}
         this.stuckSince = undefined
       }
-      const tick = reduceSessionAuthority(this.authority, {
-        kind: 'tick',
-        now,
-        generation,
-        official: official.rows,
-        listComplete: official.listComplete,
-      }, CONFIG)
+      const tick = reduceSessionAuthority(
+        this.authority,
+        {
+          kind: 'tick',
+          now,
+          generation,
+          official: official.rows,
+          listComplete: official.listComplete,
+        },
+        CONFIG,
+      )
       this.authority = tick.state
       for (const effect of tick.effects) {
         if (effect.kind === 'episodeEnded') this.note(now, 'complete', effect.sessionId + ' (' + effect.cause + ')')
@@ -319,14 +347,13 @@ export class SessionAuthorityReconciler {
       if (sticky && plan.actions.some(action => action.tier === 'probe')) {
         this.probes += 1
         this.note(now, 'probe')
-        if (!await this.probe(generation)) return
+        if (!(await this.probe(generation))) return
       }
       if (this.currentGeneration(generation)) this.settledOk = this.stuckSince === undefined
     } catch (error) {
       if (generation !== undefined && !this.currentGeneration(generation)) return
       if (this.disposed) return
-      this.deps.warn('session authority attempt failed: '
-        + (error instanceof Error ? error.message : String(error)))
+      this.deps.warn('session authority attempt failed: ' + (error instanceof Error ? error.message : String(error)))
       this.stuckSince ??= this.deps.now()
       this.settledOk = false
     }
@@ -339,8 +366,9 @@ export class SessionAuthorityReconciler {
   private async probe(generation: string): Promise<boolean> {
     const requested = reduceSessionAuthority(this.authority, { kind: 'readRequested' }, CONFIG)
     this.authority = requested.state
-    let nextRead = requested.effects.find((effect): effect is Extract<SessionAuthorityEffect, { kind: 'probe' }> =>
-      effect.kind === 'probe')
+    let nextRead = requested.effects.find(
+      (effect): effect is Extract<SessionAuthorityEffect, { kind: 'probe' }> => effect.kind === 'probe',
+    )
     const corrections: Extract<SessionAuthorityEffect, { kind: 'correct' }>[] = []
     let failed = false
     let skippedRound = false
@@ -355,16 +383,19 @@ export class SessionAuthorityReconciler {
         readTimedOut = bounded.timedOut
         readSkipped = bounded.skipped
       } catch (error) {
-        this.deps.warn('session authority read failed: '
-          + (error instanceof Error ? error.message : String(error)))
+        this.deps.warn('session authority read failed: ' + (error instanceof Error ? error.message : String(error)))
       }
       if (!this.currentGeneration(generation)) return false
-      const reduction = reduceSessionAuthority(this.authority, {
-        kind: 'authorityRead',
-        now: this.deps.now(),
-        ticket: nextRead.ticket,
-        read: read ?? { ok: false, proof: { kind: 'none' }, rows: {} },
-      }, CONFIG)
+      const reduction = reduceSessionAuthority(
+        this.authority,
+        {
+          kind: 'authorityRead',
+          now: this.deps.now(),
+          ticket: nextRead.ticket,
+          read: read ?? { ok: false, proof: { kind: 'none' }, rows: {} },
+        },
+        CONFIG,
+      )
       this.authority = reduction.state
       if (read === undefined && readSkipped) {
         // 两次都未调度（`readBounded` 的末路）：账本已记 `booked=false`，本轮既不是失败也不是恢复
@@ -380,22 +411,32 @@ export class SessionAuthorityReconciler {
       if (read === undefined || !read.ok) {
         failed = true
         this.stuckSince ??= this.deps.now()
-        this.note(this.deps.now(), 'read-failed',
-          readTimedOut ? 'read deadline exceeded' : (confirmation ? 'confirmation read' : undefined))
+        this.note(
+          this.deps.now(),
+          'read-failed',
+          readTimedOut ? 'read deadline exceeded' : confirmation ? 'confirmation read' : undefined,
+        )
         break
       }
       if (reduction.unresolved === undefined || reduction.unresolved.length > 0) {
         failed = true
         this.stuckSince ??= this.deps.now()
-        this.note(this.deps.now(), 'read-failed',
+        this.note(
+          this.deps.now(),
+          'read-failed',
           reduction.unresolved === undefined
             ? 'obsolete authority read'
-            : 'incomplete authority verdict: ' + reduction.unresolved.join(','))
+            : 'incomplete authority verdict: ' + reduction.unresolved.join(','),
+        )
       }
-      corrections.push(...reduction.effects.filter((effect): effect is Extract<SessionAuthorityEffect, { kind: 'correct' }> =>
-        effect.kind === 'correct'))
-      nextRead = reduction.effects.find((effect): effect is Extract<SessionAuthorityEffect, { kind: 'probe' }> =>
-        effect.kind === 'probe')
+      corrections.push(
+        ...reduction.effects.filter(
+          (effect): effect is Extract<SessionAuthorityEffect, { kind: 'correct' }> => effect.kind === 'correct',
+        ),
+      )
+      nextRead = reduction.effects.find(
+        (effect): effect is Extract<SessionAuthorityEffect, { kind: 'probe' }> => effect.kind === 'probe',
+      )
       confirmation = true
     }
     for (const correct of corrections) {
@@ -404,22 +445,28 @@ export class SessionAuthorityReconciler {
       try {
         written = await this.deps.correct(correct.sessionIds)
       } catch (error) {
-        this.deps.warn('session authority correction failed: '
-          + (error instanceof Error ? error.message : String(error)))
+        this.deps.warn(
+          'session authority correction failed: ' + (error instanceof Error ? error.message : String(error)),
+        )
       }
       if (!this.currentGeneration(generation)) return false
       if (written) this.corrections += 1
-      const result = reduceSessionAuthority(this.authority, {
-        kind: 'correctionResult',
-        now: this.deps.now(),
-        ticket: correct.ticket,
-        ok: written,
-      }, CONFIG)
+      const result = reduceSessionAuthority(
+        this.authority,
+        {
+          kind: 'correctionResult',
+          now: this.deps.now(),
+          ticket: correct.ticket,
+          ok: written,
+        },
+        CONFIG,
+      )
       this.authority = result.state
       // Chronology: the write settled first; its diagnostic episode end follows.
       this.note(this.deps.now(), written ? 'correct' : 'correct-failed', correct.sessionIds.join(','))
       for (const effect of result.effects) {
-        if (effect.kind === 'episodeEnded') this.note(this.deps.now(), 'complete', effect.sessionId + ' (' + effect.cause + ')')
+        if (effect.kind === 'episodeEnded')
+          this.note(this.deps.now(), 'complete', effect.sessionId + ' (' + effect.cause + ')')
       }
       if (!written) {
         this.stuckSince ??= this.deps.now()

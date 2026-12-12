@@ -16,10 +16,7 @@ const DSH_PACKAGE_NAME = '@deepseek-ai/dsh'
 
 /** 读锚点工作区的 dsh 版本；accept 默认 {@link isSafeVersion}（精确 semver，路径安全预校验）。
  *  返回命中的原始字符串（与既有各 flavor 一致，不做 trim）。 */
-export function readAnchorVersion(
-  anchorPath: string,
-  accept: (raw: string) => boolean = isSafeVersion,
-): string | null {
+export function readAnchorVersion(anchorPath: string, accept: (raw: string) => boolean = isSafeVersion): string | null {
   const candidates = [
     join(anchorPath, 'package.json'),
     join(anchorPath, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'),
@@ -31,9 +28,7 @@ export function readAnchorVersion(
         version?: unknown
         dependencies?: Record<string, unknown>
       }
-      const version = candidate === candidates[0]
-        ? manifest.dependencies?.[DSH_PACKAGE_NAME]
-        : manifest.version
+      const version = candidate === candidates[0] ? manifest.dependencies?.[DSH_PACKAGE_NAME] : manifest.version
       if (typeof version === 'string' && accept(version)) return version
     } catch {
       // 读不到或非法继续下一候选；全部失败保持 null（调用方 loud 失败）。

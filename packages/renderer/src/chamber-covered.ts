@@ -34,11 +34,7 @@
  * Pinned against the seed source by test; the local copy keeps the renderer's pure
  * modules importable under plain node.
  */
-export const SEED_PLATFORM_IDS: readonly string[] = [
-  '@deepseek-ai/cordis',
-  'zod',
-  '@deepseek-ai/dsh-client-store',
-]
+export const SEED_PLATFORM_IDS: readonly string[] = ['@deepseek-ai/cordis', 'zod', '@deepseek-ai/dsh-client-store']
 
 /**
  * The ids the chamber composite PROVIDES from its `immediately` boot row

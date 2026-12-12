@@ -12,7 +12,6 @@
  * This is a host plugin, never a desktop/SSH command relay.
  */
 
-
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
@@ -202,11 +201,14 @@ export class GitWorktreeCore {
   private readonly createOps: ReturnType<typeof createWorktreeCreateOps>
   private readonly removeOperations = new Map<string, RemoveOperationRecord>()
   private readonly workspaceDiscoverCache = new Map<string, { commonDir: string; topLevel: string; at: number }>()
-  private readonly repoTopologyCache = new Map<string, {
-    listedRaw: readonly RawWorktree[]
-    branches: readonly string[]
-    at: number
-  }>()
+  private readonly repoTopologyCache = new Map<
+    string,
+    {
+      listedRaw: readonly RawWorktree[]
+      branches: readonly string[]
+      at: number
+    }
+  >()
   private lastWorkspaceSignature = ''
   private snapshotInFlight?: Promise<SnapshotResult>
 
@@ -217,15 +219,19 @@ export class GitWorktreeCore {
     this.now = options.now ?? Date.now
     this.nextToken = options.token ?? randomUUID
     this.operationCapacity = options.operationCapacity ?? MAX_OPERATIONS
-    if (!Number.isSafeInteger(this.operationCapacity)
-      || this.operationCapacity < 1
-      || this.operationCapacity > MAX_OPERATIONS) {
+    if (
+      !Number.isSafeInteger(this.operationCapacity) ||
+      this.operationCapacity < 1 ||
+      this.operationCapacity > MAX_OPERATIONS
+    ) {
       fail('invalid-core-option', `operationCapacity must be between 1 and ${MAX_OPERATIONS}`)
     }
     this.snapshotWallTimeoutMs = options.snapshotWallTimeoutMs ?? SNAPSHOT_WALL_TIMEOUT_MS
-    if (!Number.isSafeInteger(this.snapshotWallTimeoutMs)
-      || this.snapshotWallTimeoutMs < 1
-      || this.snapshotWallTimeoutMs > SNAPSHOT_WALL_TIMEOUT_MS) {
+    if (
+      !Number.isSafeInteger(this.snapshotWallTimeoutMs) ||
+      this.snapshotWallTimeoutMs < 1 ||
+      this.snapshotWallTimeoutMs > SNAPSHOT_WALL_TIMEOUT_MS
+    ) {
       fail('invalid-core-option', `snapshotWallTimeoutMs must be between 1 and ${SNAPSHOT_WALL_TIMEOUT_MS}`)
     }
     this.createOps = createWorktreeCreateOps({
@@ -259,15 +265,19 @@ export class GitWorktreeCore {
     if (this.snapshotInFlight !== undefined) return this.snapshotInFlight
     const scan = this.collectSnapshot()
     let timer: NodeJS.Timeout
-    const responseDeadline = new Promise<SnapshotResult>((resolvePromise) => {
-      timer = setTimeout(() => resolvePromise({
-        repos: [],
-        errors: [],
-        sourceError: {
-          code: 'snapshot-deadline',
-          message: `snapshot did not settle within ${this.snapshotWallTimeoutMs}ms; the old scan remains single-flight`,
-        },
-      }), this.snapshotWallTimeoutMs)
+    const responseDeadline = new Promise<SnapshotResult>(resolvePromise => {
+      timer = setTimeout(
+        () =>
+          resolvePromise({
+            repos: [],
+            errors: [],
+            sourceError: {
+              code: 'snapshot-deadline',
+              message: `snapshot did not settle within ${this.snapshotWallTimeoutMs}ms; the old scan remains single-flight`,
+            },
+          }),
+        this.snapshotWallTimeoutMs,
+      )
       // NOT unref'd on purpose: an uncancellable hung scan is kept observable by this
       // deadline timer, which guarantees the single-flight settles; unref'ing leaks it.
     })
@@ -289,9 +299,10 @@ export class GitWorktreeCore {
     try {
       state = await this.readSource()
     } catch (error) {
-      const code = error instanceof GitWorktreeError && error.code === 'state-source-capacity'
-        ? 'state-source-capacity'
-        : 'state-source-unavailable'
+      const code =
+        error instanceof GitWorktreeError && error.code === 'state-source-capacity'
+          ? 'state-source-capacity'
+          : 'state-source-unavailable'
       return {
         repos: [],
         errors: [],
@@ -328,7 +339,10 @@ export class GitWorktreeCore {
       })
     }
     // Registry-change invalidation: any workspace id/path change clears the discovery caches.
-    const signature = state.workspaces.map(workspace => `${workspace.workspaceId}:${workspace.path}`).sort().join('|')
+    const signature = state.workspaces
+      .map(workspace => `${workspace.workspaceId}:${workspace.path}`)
+      .sort()
+      .join('|')
     if (signature !== this.lastWorkspaceSignature) {
       this.clearDiscoveryCaches()
       this.lastWorkspaceSignature = signature
@@ -415,9 +429,7 @@ export class GitWorktreeCore {
 
     // Git absence belongs to the whole source: promote to `git-unavailable` only when
     // every real workspace discovery failed at the spawn boundary, never by probing.
-    if (canonicalWorkspaces.length > 0
-      && groups.size === 0
-      && gitSpawnFailures === canonicalWorkspaces.length) {
+    if (canonicalWorkspaces.length > 0 && groups.size === 0 && gitSpawnFailures === canonicalWorkspaces.length) {
       return {
         repos: [],
         errors,
@@ -547,10 +559,12 @@ export class GitWorktreeCore {
           if (index === 0) {
             // Canonical and raw main paths both count: a missing child records its RAW
             // path, which may differ from the canonical main path under a symlinked root.
-            poolRoots = [...new Set([
-              resolve(join(mainRawPath, '.agents', 'worktrees')),
-              resolve(join(path, '.agents', 'worktrees')),
-            ])]
+            poolRoots = [
+              ...new Set([
+                resolve(join(mainRawPath, '.agents', 'worktrees')),
+                resolve(join(path, '.agents', 'worktrees')),
+              ]),
+            ]
           }
           const inPool = (candidate: string): boolean => {
             const normalized = resolve(candidate)
@@ -583,9 +597,14 @@ export class GitWorktreeCore {
               }
             } else {
               try {
-                const statusOutput = (await this.snapshotGitChecked(path, [
-                  'status', '--porcelain=v1', '-z', '--branch', '--untracked-files=normal',
-                ], deadline, SNAPSHOT_STATUS_TIMEOUT_MS)).stdout
+                const statusOutput = (
+                  await this.snapshotGitChecked(
+                    path,
+                    ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=normal'],
+                    deadline,
+                    SNAPSHOT_STATUS_TIMEOUT_MS,
+                  )
+                ).stdout
                 // With --branch the first NUL-terminated field is the header; the rest is dirty.
                 const nul = statusOutput.indexOf('\0')
                 const headerLine = nul >= 0 ? statusOutput.slice(0, nul) : statusOutput
@@ -613,14 +632,9 @@ export class GitWorktreeCore {
             }
           }
 
-          const status: GitWorktreeState = !pathAvailable
-            ? 'missing'
-            : statusUnhealthy ?? 'ready'
-          const headState: 'branch' | 'detached' | 'unborn' = entry.branch === null
-            ? 'detached'
-            : ZERO_HEAD.test(entry.head)
-              ? 'unborn'
-              : 'branch'
+          const status: GitWorktreeState = !pathAvailable ? 'missing' : (statusUnhealthy ?? 'ready')
+          const headState: 'branch' | 'detached' | 'unborn' =
+            entry.branch === null ? 'detached' : ZERO_HEAD.test(entry.head) ? 'unborn' : 'branch'
           let attention: GitAttentionReason[] = []
           if (pathAvailable && !entry.bare && this.now() < deadline) {
             try {
@@ -778,13 +792,10 @@ export class GitWorktreeCore {
     try {
       root = await this.existingPath(headerCwd)
     } catch (error) {
-      if (error instanceof GitWorktreeError
-        && (error.code === 'path-unavailable' || error.code === 'unsafe-path')) {
-        throw new GitWorktreeError(
-          'not-a-repo',
-          `session root '${headerCwd}' is not an existing directory`,
-          { retryable: false },
-        )
+      if (error instanceof GitWorktreeError && (error.code === 'path-unavailable' || error.code === 'unsafe-path')) {
+        throw new GitWorktreeError('not-a-repo', `session root '${headerCwd}' is not an existing directory`, {
+          retryable: false,
+        })
       }
       throw error
     }
@@ -802,13 +813,10 @@ export class GitWorktreeCore {
     try {
       target = await this.existingPath(requestedPath)
     } catch (error) {
-      if (error instanceof GitWorktreeError
-        && (error.code === 'path-unavailable' || error.code === 'unsafe-path')) {
-        throw new GitWorktreeError(
-          'worktree-not-listed',
-          `'${requestedPath}' is not an existing checkout`,
-          { retryable: false },
-        )
+      if (error instanceof GitWorktreeError && (error.code === 'path-unavailable' || error.code === 'unsafe-path')) {
+        throw new GitWorktreeError('worktree-not-listed', `'${requestedPath}' is not an existing checkout`, {
+          retryable: false,
+        })
       }
       throw error
     }
@@ -821,11 +829,9 @@ export class GitWorktreeCore {
       )
     }
     if (!this.containsPath(root, target)) {
-      throw new GitWorktreeError(
-        'outside-writable-root',
-        `'${target}' is outside the session root '${root}'`,
-        { retryable: false },
-      )
+      throw new GitWorktreeError('outside-writable-root', `'${target}' is outside the session root '${root}'`, {
+        retryable: false,
+      })
     }
     return {
       path: target,
@@ -921,13 +927,15 @@ export class GitWorktreeCore {
     operation: RemoveOperationRecord,
     input: RemoveInput,
   ): Promise<unknown> {
-    if (operation.attemptedRemove
-      || !(error instanceof GitWorktreeError)
-      || error.retryable !== undefined
-      || !PROVEN_PRE_MUTATION_CODES.has(error.code)) {
+    if (
+      operation.attemptedRemove ||
+      !(error instanceof GitWorktreeError) ||
+      error.retryable !== undefined ||
+      !PROVEN_PRE_MUTATION_CODES.has(error.code)
+    ) {
       return error
     }
-    if (!await this.targetStillListed(operation, input)) return error
+    if (!(await this.targetStillListed(operation, input))) return error
     return new GitWorktreeError(error.code, error.message, {
       retryable: false,
       ...(error.details === undefined ? {} : { details: error.details }),
@@ -982,11 +990,7 @@ export class GitWorktreeCore {
 
   /** Paths the proof may probe directly, nearest first: the recorded intent, an
    *  unregistered target path, then the registered workspace's own path. */
-  private proofCandidates(
-    operation: RemoveOperationRecord,
-    input: RemoveInput,
-    state: SourceSnapshot,
-  ): string[] {
+  private proofCandidates(operation: RemoveOperationRecord, input: RemoveInput, state: SourceSnapshot): string[] {
     const candidates: string[] = []
     if (operation.intent !== undefined) candidates.push(operation.intent.path)
     if (input.path !== undefined) candidates.push(input.path)
@@ -1043,13 +1047,13 @@ export class GitWorktreeCore {
     worktrees: readonly RawWorktree[],
     expected: RemoveInput['expected'],
   ): boolean {
-    const target = worktrees.find(worktree => (
-      opaqueId('worktree', commonDir, worktree.path) === expected.worktreeId
-    ))
-    return target !== undefined
-      && target.missing !== true
-      && target.branch === expected.branch
-      && target.head === expected.head
+    const target = worktrees.find(worktree => opaqueId('worktree', commonDir, worktree.path) === expected.worktreeId)
+    return (
+      target !== undefined &&
+      target.missing !== true &&
+      target.branch === expected.branch &&
+      target.head === expected.head
+    )
   }
 
   /** A terminal result is a receipt, not a substitute for current Git facts. */
@@ -1061,9 +1065,11 @@ export class GitWorktreeCore {
     }
     return await this.mutex.run(intent.commonDir, async () => {
       const topology = await this.topology(intent.mainPath)
-      if (topology.commonDir !== intent.commonDir
-        || topology.mainPath !== intent.mainPath
-        || opaqueId('repo', topology.commonDir) !== intent.repoId) {
+      if (
+        topology.commonDir !== intent.commonDir ||
+        topology.mainPath !== intent.mainPath ||
+        opaqueId('repo', topology.commonDir) !== intent.repoId
+      ) {
         fail('operation-conflict', 'removed operation repository changed before terminal replay')
       }
       if (topology.worktrees.some(worktree => worktree.path === intent.path)) {
@@ -1079,8 +1085,7 @@ export class GitWorktreeCore {
   private async assertRemovedWorkspaceReceipt(intent: RemoveIntent, state: SourceSnapshot): Promise<void> {
     const workspace = state.workspaces.find(candidate => candidate.workspaceId === intent.workspaceId)
     if (workspace === undefined) return
-    if (workspace.path !== intent.workspacePath
-      || !sameMembership(workspace.sessionIds, intent.sessionIds)) {
+    if (workspace.path !== intent.workspacePath || !sameMembership(workspace.sessionIds, intent.sessionIds)) {
       fail('operation-conflict', 'workspace receipt changed after Git-first removal')
     }
     this.assertNoRunningSessions(workspace, state)
@@ -1126,14 +1131,20 @@ export class GitWorktreeCore {
           if (target === undefined) fail('worktree-not-found', 'path is not an exact worktree root')
           const worktreeId = opaqueId('worktree', topology.commonDir, target.path)
           if (worktreeId !== input.expected.worktreeId) fail('expected-mismatch', 'worktree identity changed')
-          this.assertRemovableTarget(target === topology.worktrees[0], target.locked, target.branch, target.head, input.expected)
+          this.assertRemovableTarget(
+            target === topology.worktrees[0],
+            target.locked,
+            target.branch,
+            target.head,
+            input.expected,
+          )
           if (target.missing === true) {
             // The row resolved MISSING between preflight and this read: fail path-unavailable
             // inside the mutex so the outer catch routes to the leftover-record cleanup.
             fail('path-unavailable', `cannot resolve '${target.path}': the worktree directory is gone`)
           }
           this.assertNoNestedWorktree(topology, target)
-          if (await this.isDirty(target.path) && input.discardChanges !== true) {
+          if ((await this.isDirty(target.path)) && input.discardChanges !== true) {
             fail('worktree-dirty', 'dirty worktrees cannot be removed')
           }
           const intent: RemoveIntent = {
@@ -1180,16 +1191,22 @@ export class GitWorktreeCore {
       if (target === undefined) fail('worktree-not-found', 'workspace is not an exact worktree root')
       const worktreeId = opaqueId('worktree', topology.commonDir, target.path)
       if (worktreeId !== input.expected.worktreeId) fail('expected-mismatch', 'worktree identity changed')
-      this.assertRemovableTarget(target === topology.worktrees[0], target.locked, target.branch, target.head, input.expected)
+      this.assertRemovableTarget(
+        target === topology.worktrees[0],
+        target.locked,
+        target.branch,
+        target.head,
+        input.expected,
+      )
       this.assertNoNestedWorktree(topology, target)
-      if (await this.isDirty(target.path) && input.discardChanges !== true) {
+      if ((await this.isDirty(target.path)) && input.discardChanges !== true) {
         fail('worktree-dirty', 'dirty worktrees cannot be removed')
       }
 
       // Git-first protocol: capture final membership, reject running agents, return identity for workspace.delete.
       state = await this.readSource()
       workspace = this.workspace(state, registeredWorkspaceId)
-      if (await this.existingPath(workspace.path) !== workspacePath) {
+      if ((await this.existingPath(workspace.path)) !== workspacePath) {
         fail('expected-mismatch', 'workspace path changed during removal')
       }
       await this.assertNoOtherWorkspaceWithin(state, workspacePath, registeredWorkspaceId)
@@ -1408,7 +1425,7 @@ export class GitWorktreeCore {
     // Registered replay, target row MISSING (directory gone since the attempt): no content to
     // protect and no probe may touch it. Skipping the probe lets this replay converge like the
     // first preflight - the replay fails path-unavailable and the orphan flows take over.
-    if (target.missing !== true && await this.isDirty(target.path) && intent.discardChanges !== true) {
+    if (target.missing !== true && (await this.isDirty(target.path)) && intent.discardChanges !== true) {
       fail('worktree-dirty', 'dirty worktrees cannot be removed')
     }
 
@@ -1473,21 +1490,21 @@ export class GitWorktreeCore {
       if (!(error instanceof GitWorktreeError) || error.code !== 'git-command-failed') throw error
       const reconciled = await this.topology(finalTopology.mainPath).catch(() => undefined)
       const target = reconciled?.worktrees.find(candidate => candidate.path === intent.path)
-      const unchangedAndStillMissing = reconciled !== undefined
-        && reconciled.commonDir === intent.commonDir
-        && reconciled.mainPath === intent.mainPath
-        && target !== undefined
-        && target.branch === intent.branch
-        && target.head === intent.head
-        && target.missing === true
+      const unchangedAndStillMissing =
+        reconciled !== undefined &&
+        reconciled.commonDir === intent.commonDir &&
+        reconciled.mainPath === intent.mainPath &&
+        target !== undefined &&
+        target.branch === intent.branch &&
+        target.head === intent.head &&
+        target.missing === true
       if (!unchangedAndStillMissing) throw error
       // A lock that raced in refuses PRE-mutation: a terminal error (dismiss, retry after
       // unlock) beats an uncertain-retry wedge.
       throw new GitWorktreeError(error.code, error.message, { retryable: false })
     }
     const after = await this.topology(finalTopology.mainPath)
-    if (after.commonDir !== intent.commonDir
-      || after.worktrees.some(worktree => worktree.path === intent.path)) {
+    if (after.commonDir !== intent.commonDir || after.worktrees.some(worktree => worktree.path === intent.path)) {
       fail('postcondition-failed', 'Git still reports the removed worktree or repository identity changed')
     }
     await this.attemptBranchDelete(operation, intent, finalTopology.mainPath)
@@ -1521,15 +1538,17 @@ export class GitWorktreeCore {
     this.assertNoNestedWorktree(finalTopology, finalTarget)
     // The final re-read may resolve the row MISSING: it has no content to protect or probe, and
     // the plain remove below only clears the leftover admin record.
-    if (finalTarget.missing !== true && await this.isDirty(finalTarget.path) && intent.discardChanges !== true) {
+    if (finalTarget.missing !== true && (await this.isDirty(finalTarget.path)) && intent.discardChanges !== true) {
       fail('worktree-dirty', 'worktree became dirty immediately before removal')
     }
     // Git refuses a plain remove on a worktree with submodule checkouts (its own pre-mutation
     // guard; only --force bypasses it). Mirror it as a typed DETERMINISTIC refusal - best-effort,
     // since an unreadable `.git` reads as "no submodules" and git's refusal is reclassified below.
-    if (intent.discardChanges !== true
-      && finalTarget.missing !== true
-      && await this.worktreeHasSubmodules(finalTarget.path)) {
+    if (
+      intent.discardChanges !== true &&
+      finalTarget.missing !== true &&
+      (await this.worktreeHasSubmodules(finalTarget.path))
+    ) {
       throw new GitWorktreeError('worktree-submodules', SUBMODULE_REFUSAL_MESSAGE, { retryable: false })
     }
     if (finalTarget.missing === true) await this.assertPathAbsent(intent.path)
@@ -1537,9 +1556,10 @@ export class GitWorktreeCore {
     operation.attemptedRemove = true
     // `--force` is used ONLY under explicit user authorization (input.discardChanges); it
     // discards working-tree files but never touches branch/commits/HEAD (re-cloneable gitlink).
-    const removeArgs = intent.discardChanges === true
-      ? ['worktree', 'remove', '--force', '--', intent.path]
-      : ['worktree', 'remove', '--', intent.path]
+    const removeArgs =
+      intent.discardChanges === true
+        ? ['worktree', 'remove', '--force', '--', intent.path]
+        : ['worktree', 'remove', '--', intent.path]
     try {
       await this.gitChecked(finalTopology.mainPath, removeArgs, true)
     } catch (error) {
@@ -1550,15 +1570,15 @@ export class GitWorktreeCore {
       if (!(error instanceof GitWorktreeError) || error.code !== 'git-command-failed') throw error
       const reconciled = await this.topology(finalTopology.mainPath).catch(() => undefined)
       const target = reconciled?.worktrees.find(candidate => candidate.path === intent.path)
-      const targetStillThere = reconciled !== undefined
-        && reconciled.commonDir === intent.commonDir
-        && reconciled.mainPath === intent.mainPath
-        && target !== undefined
-        && target.branch === intent.branch
-        && target.head === intent.head
-        && await this.fs.exists(intent.path).catch(() => false)
-      const stillClean = targetStillThere
-        && !(await this.isDirty(intent.path).catch(() => true))
+      const targetStillThere =
+        reconciled !== undefined &&
+        reconciled.commonDir === intent.commonDir &&
+        reconciled.mainPath === intent.mainPath &&
+        target !== undefined &&
+        target.branch === intent.branch &&
+        target.head === intent.head &&
+        (await this.fs.exists(intent.path).catch(() => false))
+      const stillClean = targetStillThere && !(await this.isDirty(intent.path).catch(() => true))
       if (!stillClean) throw error
       // git's own die text identifies the submodule refusal when the preflight missed it; upgrade
       // to the typed code so the client offers the discard authorization. The same deterministic
@@ -1570,8 +1590,7 @@ export class GitWorktreeCore {
       throw new GitWorktreeError(error.code, error.message, { retryable: false })
     }
     const after = await this.topology(finalTopology.mainPath)
-    if (after.commonDir !== intent.commonDir
-      || after.worktrees.some(worktree => worktree.path === intent.path)) {
+    if (after.commonDir !== intent.commonDir || after.worktrees.some(worktree => worktree.path === intent.path)) {
       fail('postcondition-failed', 'Git still reports the removed worktree or repository identity changed')
     }
     // Optional branch deletion: best-effort, once per operation; a failure is reported honestly.
@@ -1747,7 +1766,8 @@ export class GitWorktreeCore {
       const separator = key.lastIndexOf('.')
       const attribute = key.slice(separator + 1)
       if (separator <= 'filter.'.length) continue
-      if (attribute !== 'clean' && attribute !== 'smudge' && attribute !== 'process' && attribute !== 'required') continue
+      if (attribute !== 'clean' && attribute !== 'smudge' && attribute !== 'process' && attribute !== 'required')
+        continue
       const driver = key.slice('filter.'.length, separator)
       // Environment key names are derived from the repository's own config; a driver name
       // outside the portable identifier shape is skipped rather than handed to the runner.
@@ -1758,8 +1778,9 @@ export class GitWorktreeCore {
   }
 
   private isAlreadyExists(error: unknown): boolean {
-    return typeof error === 'object' && error !== null && 'code' in error
-      && (error as { code?: unknown }).code === 'EEXIST'
+    return (
+      typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 'EEXIST'
+    )
   }
 
   private clearDiscoveryCaches(): void {
@@ -1772,7 +1793,7 @@ export class GitWorktreeCore {
     let rawAgents: readonly AgentFact[]
     let rawArchived: readonly string[]
     try {
-      [rawWorkspaces, rawAgents, rawArchived] = await Promise.all([
+      ;[rawWorkspaces, rawAgents, rawArchived] = await Promise.all([
         this.source.listWorkspaces(),
         this.source.listAgents(),
         this.source.listArchivedSessionIds(),
@@ -1799,10 +1820,7 @@ export class GitWorktreeCore {
         fail('state-source-invalid', `workspaces[${index}].sessionIds is invalid`)
       }
       if (raw.sessionIds.length > MAX_SESSIONS_PER_WORKSPACE) {
-        fail(
-          'state-source-capacity',
-          `workspace '${workspaceId}' has more than ${MAX_SESSIONS_PER_WORKSPACE} sessions`,
-        )
+        fail('state-source-capacity', `workspace '${workspaceId}' has more than ${MAX_SESSIONS_PER_WORKSPACE} sessions`)
       }
       totalSessionMemberships += raw.sessionIds.length
       if (totalSessionMemberships > MAX_TOTAL_SESSION_MEMBERSHIPS) {
@@ -1811,11 +1829,9 @@ export class GitWorktreeCore {
           `host returned more than ${MAX_TOTAL_SESSION_MEMBERSHIPS} total workspace/session memberships`,
         )
       }
-      const sessionIds = raw.sessionIds.map((id, sessionIndex) => requiredString(
-        id,
-        `workspaces[${index}].sessionIds[${sessionIndex}]`,
-        256,
-      ))
+      const sessionIds = raw.sessionIds.map((id, sessionIndex) =>
+        requiredString(id, `workspaces[${index}].sessionIds[${sessionIndex}]`, 256),
+      )
       return { workspaceId, path, sessionIds }
     })
     const runningSessionIds = new Set<string>()
@@ -1852,9 +1868,10 @@ export class GitWorktreeCore {
           })
         }
       }
-      const parentSessionId = raw.parentSessionId === undefined
-        ? undefined
-        : requiredString(raw.parentSessionId, `agents[${index}].parentSessionId`, 256)
+      const parentSessionId =
+        raw.parentSessionId === undefined
+          ? undefined
+          : requiredString(raw.parentSessionId, `agents[${index}].parentSessionId`, 256)
       // Origin is handled PER ROW: only `'subagent'` enables inertness, any other present value
       // is a vendor drift treated as NOT subagent-origin (edge terminates, session keeps
       // blocking: fail-closed), recorded for a loud diagnostic rather than darkening the source.
@@ -1964,9 +1981,9 @@ export class GitWorktreeCore {
     parents: ReadonlyMap<string, string>,
     subagentOrigins: ReadonlySet<string>,
   ): Set<string> {
-    return new Set([...running].filter(
-      sessionId => !this.isInertRunningSession(sessionId, archived, parents, subagentOrigins),
-    ))
+    return new Set(
+      [...running].filter(sessionId => !this.isInertRunningSession(sessionId, archived, parents, subagentOrigins)),
+    )
   }
 
   /** Canonicalize each distinct live cwd at most once for the whole snapshot. */
@@ -2007,10 +2024,7 @@ export class GitWorktreeCore {
     return { locations, deadlineExceeded }
   }
 
-  private runningAtSnapshotPath(
-    target: string,
-    locations: readonly SnapshotRunningLocation[],
-  ): string[] {
+  private runningAtSnapshotPath(target: string, locations: readonly SnapshotRunningLocation[]): string[] {
     const matches = new Set<string>()
     for (const location of locations) {
       if (location.paths.some(path => this.containsPath(target, path))) matches.add(location.sessionId)
@@ -2018,11 +2032,7 @@ export class GitWorktreeCore {
     return [...matches]
   }
 
-  private async runningAtPath(
-    target: string,
-    state: SourceSnapshot,
-    strict: boolean,
-  ): Promise<string[]> {
+  private async runningAtPath(target: string, state: SourceSnapshot, strict: boolean): Promise<string[]> {
     const matches = new Set<string>()
     // A BLOCKING running session whose cwd could not be established has an UNKNOWN location:
     // the destructive leg refuses, exactly like an uncanonicalizable cwd. Non-strict callers
@@ -2122,8 +2132,12 @@ export class GitWorktreeCore {
     } catch (error) {
       fail('path-unavailable', `cannot resolve '${path}': ${safeErrorMessage(error)}`)
     }
-    if (canonical.length === 0 || canonical.length > MAX_PATH_LENGTH
-      || /[\0\r\n]/u.test(canonical) || !isAbsolute(canonical)) {
+    if (
+      canonical.length === 0 ||
+      canonical.length > MAX_PATH_LENGTH ||
+      /[\0\r\n]/u.test(canonical) ||
+      !isAbsolute(canonical)
+    ) {
       fail('unsafe-path', 'realpath returned an invalid or overlong absolute path')
     }
     return resolve(canonical)
@@ -2140,8 +2154,9 @@ export class GitWorktreeCore {
   }
 
   private isNotFound(error: unknown): boolean {
-    return typeof error === 'object' && error !== null && 'code' in error
-      && (error as { code?: unknown }).code === 'ENOENT'
+    return (
+      typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 'ENOENT'
+    )
   }
 
   private async discover(cwd: string): Promise<{ commonDir: string; topLevel: string }> {
@@ -2155,28 +2170,19 @@ export class GitWorktreeCore {
     return { commonDir, topLevel }
   }
 
-  private async snapshotDiscover(
-    cwd: string,
-    deadline: number,
-  ): Promise<{ commonDir: string; topLevel: string }> {
+  private async snapshotDiscover(cwd: string, deadline: number): Promise<{ commonDir: string; topLevel: string }> {
     if (this.now() >= deadline) {
       fail('snapshot-deadline', `snapshot exceeded its ${SNAPSHOT_DEADLINE_MS}ms Git probe budget`)
     }
     const canonicalCwd = await this.existingPath(cwd)
     const [topLevelResult, commonResult] = await Promise.all([
       this.snapshotGitChecked(canonicalCwd, ['rev-parse', '--show-toplevel'], deadline),
-      this.snapshotGitChecked(
-        canonicalCwd,
-        ['rev-parse', '--path-format=absolute', '--git-common-dir'],
-        deadline,
-      ),
+      this.snapshotGitChecked(canonicalCwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline),
     ])
     const topLevel = await this.existingPath(this.singleLine(topLevelResult.stdout, 'worktree root', MAX_PATH_LENGTH))
-    const commonDir = await this.existingPath(this.singleLine(
-      commonResult.stdout,
-      'Git common directory',
-      MAX_PATH_LENGTH,
-    ))
+    const commonDir = await this.existingPath(
+      this.singleLine(commonResult.stdout, 'Git common directory', MAX_PATH_LENGTH),
+    )
     return { commonDir, topLevel }
   }
 
@@ -2203,7 +2209,8 @@ export class GitWorktreeCore {
       worktrees.push({ ...entry, path, missing })
     }
     if (worktrees[0]!.bare) fail('bare-repository', 'bare repositories cannot own this lifecycle')
-    if (!paths.has(discovered.topLevel)) fail('git-protocol-error', 'Git omitted the current worktree from its topology')
+    if (!paths.has(discovered.topLevel))
+      fail('git-protocol-error', 'Git omitted the current worktree from its topology')
     return { commonDir: discovered.commonDir, mainPath: worktrees[0]!.path, worktrees }
   }
 
@@ -2288,9 +2295,7 @@ export class GitWorktreeCore {
    * Read `git worktree list --porcelain`, preferring `-z` (Git 2.47+) and falling back to
    * newline delimited when the running Git predates it (it rejects `-z` with exit 129).
    */
-  private async listWorktreesWith(
-    run: (args: readonly string[]) => Promise<GitCommandResult>,
-  ): Promise<RawWorktree[]> {
+  private async listWorktreesWith(run: (args: readonly string[]) => Promise<GitCommandResult>): Promise<RawWorktree[]> {
     const withZ = await run(['worktree', 'list', '--porcelain', '-z'])
     if (withZ.exitCode === 129) {
       const withoutZ = await run(['worktree', 'list', '--porcelain'])
@@ -2372,7 +2377,10 @@ export class GitWorktreeCore {
 
   private gitExitError(result: GitCommandResult, operation: string): never {
     const detail = result.stderr.trim() || result.stdout.trim()
-    fail('git-command-failed', `Git ${operation} failed with exit ${result.exitCode}${detail ? `: ${safeErrorMessage(detail)}` : ''}`)
+    fail(
+      'git-command-failed',
+      `Git ${operation} failed with exit ${result.exitCode}${detail ? `: ${safeErrorMessage(detail)}` : ''}`,
+    )
   }
 
   private evictOldestRemoveOperationIfFull(): void {
@@ -2380,10 +2388,13 @@ export class GitWorktreeCore {
     let oldest: { id: string; updatedAt: number } | undefined
     for (const [id, record] of this.removeOperations) {
       // A bound intent or attempted removal is a safety tombstone until TTL; only ready failures are forgotten.
-      if (record.state !== 'ready'
-        || record.attemptedRemove
-        || record.intent !== undefined
-        || record.result !== undefined) continue
+      if (
+        record.state !== 'ready' ||
+        record.attemptedRemove ||
+        record.intent !== undefined ||
+        record.result !== undefined
+      )
+        continue
       if (oldest === undefined || record.updatedAt < oldest.updatedAt) {
         oldest = { id, updatedAt: record.updatedAt }
       }
@@ -2432,4 +2443,3 @@ function filterConfigOverrides(drivers: ReadonlySet<string>): Readonly<Record<st
   }
   return overrides
 }
-

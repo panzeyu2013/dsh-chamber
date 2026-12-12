@@ -42,6 +42,7 @@
 //
 import Foundation
 import XCTest
+
 @testable import DSHChamber
 
 final class BridgeClientStubIntegrationTests: XCTestCase {
@@ -72,14 +73,16 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
         // 校验存在性：`DSH_CHAMBER_SHELL_NODE_BIN=node`（字面名而非路径）不得直接
         // spawn——否则 11 例失败而非跳过。
         if let configured = env["DSH_CHAMBER_SHELL_NODE_BIN"],
-           !configured.isEmpty,
-           FileManager.default.isExecutableFile(atPath: configured) {
+            !configured.isEmpty,
+            FileManager.default.isExecutableFile(atPath: configured)
+        {
             nodePath = configured
         } else if FileManager.default.fileExists(atPath: Self.defaultNodePath) {
             nodePath = Self.defaultNodePath
         } else {
-            throw XCTSkip("未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 \(Self.defaultNodePath) 不存在；"
-                          + "请设置 DSH_CHAMBER_SHELL_NODE_BIN 指向本机 node（如 /usr/local/bin/node）或安装 dsh-chamber-electron.app")
+            throw XCTSkip(
+                "未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 \(Self.defaultNodePath) 不存在；"
+                    + "请设置 DSH_CHAMBER_SHELL_NODE_BIN 指向本机 node（如 /usr/local/bin/node）或安装 dsh-chamber-electron.app")
         }
 
         let sidecarPath: String
@@ -88,8 +91,9 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
         } else if let found = Self.findSidecarUpwards() {
             sidecarPath = found
         } else {
-            throw XCTSkip("未找到 sidecar：DSH_CHAMBER_SHELL_SIDECAR 未设置且自 cwd（\(FileManager.default.currentDirectoryPath)）"
-                          + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
+            throw XCTSkip(
+                "未找到 sidecar：DSH_CHAMBER_SHELL_SIDECAR 未设置且自 cwd（\(FileManager.default.currentDirectoryPath)）"
+                    + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
         }
 
         // Electron 二进制当 Node 用（本文件 = POC 桩用例；AppDelegate.swift:45-52 同规）：basename
@@ -126,9 +130,10 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
         let launcher = try makeLauncher()
         var arguments = [launcher.sidecarPath]
         arguments.append(contentsOf: extraArguments)
-        return BridgeClient(nodePath: launcher.nodePath,
-                            arguments: arguments,
-                            environment: launcher.environment)
+        return BridgeClient(
+            nodePath: launcher.nodePath,
+            arguments: arguments,
+            environment: launcher.environment)
     }
 
     // MARK: - 超时护栏
@@ -146,30 +151,34 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
     /// 任务组，先完成者胜。sidecar 静默挂死时由超时任务 stop() 收尸——stop()
     /// 会作废未决请求（code 4），invoke 子任务因此必然结束，任务组退出不会
     /// 因悬挂续体而卡死（结构化并发要求在退出前排空全部子任务）。
-    private func invokeWithTimeout(_ bridge: BridgeClient,
-                                   method: String,
-                                   payload: AnyCodable? = nil,
-                                   timeout: TimeInterval = BridgeClientStubIntegrationTests.invokeTimeout) async throws -> AnyCodable {
+    private func invokeWithTimeout(
+        _ bridge: BridgeClient,
+        method: String,
+        payload: AnyCodable? = nil,
+        timeout: TimeInterval = BridgeClientStubIntegrationTests.invokeTimeout
+    ) async throws -> AnyCodable {
         try await withThrowingTaskGroup(of: AnyCodable.self) { group in
             group.addTask {
                 try await bridge.invoke(method: method, payload: payload)
             }
             group.addTask {
                 try await Task.sleep(for: .seconds(timeout))
-                bridge.stop()   // 竞速失败方：收尸并作废未决请求，防悬挂
+                bridge.stop()  // 竞速失败方：收尸并作废未决请求，防悬挂
                 throw InvokeTimeoutError(method: method, timeout: timeout)
             }
-            let winner = try await group.next() ?? .null   // 组内恒有两子任务，非空
-            group.cancelAll()   // 赢家已出，取消对家（sleep 可取消，立即退出）
+            let winner = try await group.next() ?? .null  // 组内恒有两子任务，非空
+            group.cancelAll()  // 赢家已出，取消对家（sleep 可取消，立即退出）
             return winner
         }
     }
 
     /// 事件等待：XCTWaiter 显式超时（挂死不得拖住 CI）。
     @discardableResult
-    private func waitForCompletion(of expectation: XCTestExpectation,
-                                   what: String,
-                                   timeout: TimeInterval = BridgeClientStubIntegrationTests.eventTimeout) -> Bool {
+    private func waitForCompletion(
+        of expectation: XCTestExpectation,
+        what: String,
+        timeout: TimeInterval = BridgeClientStubIntegrationTests.eventTimeout
+    ) -> Bool {
         let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
         if result != .completed {
             XCTFail("超时（\(Int(timeout))s）未等到：\(what)")
@@ -232,8 +241,9 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
         guard case .string(let controlPlaneURL)? = fields["controlPlaneUrl"] else {
             return XCTFail("controlPlaneUrl 应为字符串，实际：\(String(describing: fields["controlPlaneUrl"]))")
         }
-        XCTAssertTrue(controlPlaneURL.hasPrefix("http"),
-                      "只断言协议前缀、不断言具体 URL，实际：\(controlPlaneURL)")
+        XCTAssertTrue(
+            controlPlaneURL.hasPrefix("http"),
+            "只断言协议前缀、不断言具体 URL，实际：\(controlPlaneURL)")
     }
 
     /// 2) 未知方法 → loud 业务拒绝：ok=false → NSError（domain "BridgeClient"、
@@ -250,15 +260,19 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
             guard let nsError = error as NSError? else {
                 return XCTFail("应抛出 NSError（domain BridgeClient），实际：\(error)")
             }
-            XCTAssertEqual(nsError.domain, BridgeClient.errorDomain,
-                           "domain 应为 BridgeClient，实际：\(nsError.domain)")
-            XCTAssertEqual(nsError.code, BridgeClient.errorCodeInvocationFailed,
-                           "code 应为 1（sidecar 业务拒绝），实际：\(nsError.code)")
+            XCTAssertEqual(
+                nsError.domain, BridgeClient.errorDomain,
+                "domain 应为 BridgeClient，实际：\(nsError.domain)")
+            XCTAssertEqual(
+                nsError.code, BridgeClient.errorCodeInvocationFailed,
+                "code 应为 1（sidecar 业务拒绝），实际：\(nsError.code)")
             let userInfoDescription = nsError.userInfo[NSLocalizedDescriptionKey] as? String ?? ""
-            XCTAssertTrue(userInfoDescription.contains("poc-unimplemented"),
-                          "userInfo 应含 poc-unimplemented，实际：\(userInfoDescription)")
-            XCTAssertTrue(nsError.localizedDescription.contains("poc-unimplemented"),
-                          "errorDescription 应含 poc-unimplemented，实际：\(nsError.localizedDescription)")
+            XCTAssertTrue(
+                userInfoDescription.contains("poc-unimplemented"),
+                "userInfo 应含 poc-unimplemented，实际：\(userInfoDescription)")
+            XCTAssertTrue(
+                nsError.localizedDescription.contains("poc-unimplemented"),
+                "errorDescription 应含 poc-unimplemented，实际：\(nsError.localizedDescription)")
         }
     }
 
@@ -303,8 +317,9 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
         XCTAssertEqual(eventFields["poc"], .bool(true), "POC 桩事件应 loud 标记 poc:true")
 
         // 顺序断言：事件帧先于响应帧（read 线程行序处理 → 事件回调先于 resume）
-        XCTAssertEqual(recorder.snapshot(), ["notify:desktop_ssh_status_changed", "response"],
-                       "push 事件必须先于 invoke 响应返回（design 25 §4.4.2 push 拓扑）")
+        XCTAssertEqual(
+            recorder.snapshot(), ["notify:desktop_ssh_status_changed", "response"],
+            "push 事件必须先于 invoke 响应返回（design 25 §4.4.2 push 拓扑）")
     }
 
     /// 4) disconnect 事件 + sidecar 记忆语义 + 干净 stop：connect → disconnect
@@ -323,8 +338,9 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
         let disconnectedPayload = SyncBox<AnyCodable>()
         bridge.onNotify = { event, payload in
             guard event == "desktop_ssh_status_changed",
-                  case .object(let fields)? = payload,
-                  fields["status"] == .string("disconnected") else { return }
+                case .object(let fields)? = payload,
+                fields["status"] == .string("disconnected")
+            else { return }
             disconnectedPayload.set(payload ?? .null)
             disconnected.fulfill()
         }
@@ -363,7 +379,7 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
         // waitUntilExit 已保证无僵尸/存活进程（注释声明，不强求）。
         bridge.stop()
         XCTAssertFalse(bridge.isRunning, "stop() 后进程应已退出")
-        try await Task.sleep(for: .milliseconds(200))   // 收尾小等，观察无异常回调
+        try await Task.sleep(for: .milliseconds(200))  // 收尾小等，观察无异常回调
         XCTAssertFalse(bridge.isRunning, "stop() 后（小等）进程应保持已退出")
     }
 
@@ -371,12 +387,14 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
     /// （缺 registry 不得伪装空成功——AGENTS proxy-honesty
     /// 不变式；wire 答 {error:'poc-no-registry'}，stderr 同 loud）。
     func testInstancesGetMissingFileAnswersLoudError() async throws {
-        let missingInstancesPath = testTemporaryDirectory
+        let missingInstancesPath =
+            testTemporaryDirectory
             .appendingPathComponent("dsh-chamber-missing-instances-\(UUID().uuidString).json").path
         try? FileManager.default.removeItem(atPath: missingInstancesPath)
         defer { try? FileManager.default.removeItem(atPath: missingInstancesPath) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: missingInstancesPath),
-                       "前置条件：instances 路径确实不存在")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: missingInstancesPath),
+            "前置条件：instances 路径确实不存在")
 
         let bridge = try makeBridge(extraArguments: ["--instances", missingInstancesPath])
         defer { bridge.stop() }
@@ -390,8 +408,9 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
             XCTAssertEqual(ns.domain, "BridgeClient")
             XCTAssertEqual(ns.code, 1)
             let message = ns.userInfo[NSLocalizedDescriptionKey] as? String ?? ""
-            XCTAssertTrue(message.contains("poc-no-registry"),
-                          "错误文案应含 poc-no-registry，实际：\(message)")
+            XCTAssertTrue(
+                message.contains("poc-no-registry"),
+                "错误文案应含 poc-no-registry，实际：\(message)")
         }
     }
 }
@@ -420,14 +439,16 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         let nodePath: String
         if let configured = env["DSH_CHAMBER_SHELL_NODE_BIN"],
-           !configured.isEmpty,
-           FileManager.default.isExecutableFile(atPath: configured) {
+            !configured.isEmpty,
+            FileManager.default.isExecutableFile(atPath: configured)
+        {
             nodePath = configured
         } else if FileManager.default.fileExists(atPath: Self.defaultNodePath) {
             nodePath = Self.defaultNodePath
         } else {
-            throw XCTSkip("未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 "
-                          + "\(Self.defaultNodePath) 不存在；请设置 DSH_CHAMBER_SHELL_NODE_BIN")
+            throw XCTSkip(
+                "未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 "
+                    + "\(Self.defaultNodePath) 不存在；请设置 DSH_CHAMBER_SHELL_NODE_BIN")
         }
         let sidecarPath: String
         if let configured = env["DSH_CHAMBER_SHELL_SIDECAR"], !configured.isEmpty {
@@ -435,8 +456,9 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
         } else if let found = Self.findSidecarUpwards() {
             sidecarPath = found
         } else {
-            throw XCTSkip("未找到真 sidecar 入口：自 cwd（\(FileManager.default.currentDirectoryPath)）"
-                          + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
+            throw XCTSkip(
+                "未找到真 sidecar 入口：自 cwd（\(FileManager.default.currentDirectoryPath)）"
+                    + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
         }
         var environment: [String: String] = ["DSH_SIDECAR_TEST_NO_UPDATE_CHECK": "1"]
         if (nodePath as NSString).lastPathComponent.contains("dsh-chamber") {
@@ -459,11 +481,14 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
 
     private func makeBridge(userDataDir: String) throws -> BridgeClient {
         let launcher = try makeLauncher()
-        return BridgeClient(nodePath: launcher.nodePath,
-                            arguments: [launcher.sidecarPath,
-                                        "--user-data-dir", userDataDir,
-                                        "--port", "0"],
-                            environment: launcher.environment)
+        return BridgeClient(
+            nodePath: launcher.nodePath,
+            arguments: [
+                launcher.sidecarPath,
+                "--user-data-dir", userDataDir,
+                "--port", "0",
+            ],
+            environment: launcher.environment)
     }
 
     private func makeTempUserDataDir() throws -> String {
@@ -474,18 +499,22 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
     }
 
     /// invoke + 超时竞速（同 POC 桩文件：挂死时 stop() 收尸，不悬挂 CI）。
-    private func invokeWithTimeout(_ bridge: BridgeClient,
-                                   method: String,
-                                   payload: AnyCodable? = nil,
-                                   timeout: TimeInterval = BridgeClientRealEntryIntegrationTests.invokeTimeout)
-        async throws -> AnyCodable {
+    private func invokeWithTimeout(
+        _ bridge: BridgeClient,
+        method: String,
+        payload: AnyCodable? = nil,
+        timeout: TimeInterval = BridgeClientRealEntryIntegrationTests.invokeTimeout
+    )
+        async throws -> AnyCodable
+    {
         try await withThrowingTaskGroup(of: AnyCodable.self) { group in
             group.addTask { try await bridge.invoke(method: method, payload: payload) }
             group.addTask {
                 try await Task.sleep(for: .seconds(timeout))
                 bridge.stop()
-                throw NSError(domain: "BridgeClientRealEntryIntegrationTests", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "invoke(\(method)) 超时"])
+                throw NSError(
+                    domain: "BridgeClientRealEntryIntegrationTests", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "invoke(\(method)) 超时"])
             }
             let winner = try await group.next() ?? .null
             group.cancelAll()
@@ -505,8 +534,9 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
             ready.fulfill()
         }
         try bridge.start()
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: Self.readyTimeout), .completed,
-                       "真入口必须在 \(Self.readyTimeout)s 内发出 ready 帧")
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [ready], timeout: Self.readyTimeout), .completed,
+            "真入口必须在 \(Self.readyTimeout)s 内发出 ready 帧")
 
         let result = try await invokeWithTimeout(bridge, method: "dsh-chamber:info")
         guard case .object(let fields) = result else {
@@ -536,8 +566,9 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
             XCTAssertEqual(ns.domain, BridgeClient.errorDomain)
             XCTAssertEqual(ns.code, BridgeClient.errorCodeInvocationFailed)
             let message = ns.userInfo[NSLocalizedDescriptionKey] as? String ?? ""
-            XCTAssertTrue(message.contains("sidecar-unknown-channel"),
-                          "真入口未知通道文案应含 sidecar-unknown-channel，实际：\(message)")
+            XCTAssertTrue(
+                message.contains("sidecar-unknown-channel"),
+                "真入口未知通道文案应含 sidecar-unknown-channel，实际：\(message)")
         }
     }
 

@@ -61,7 +61,7 @@ test('the App and its hooks keep ONE mounted-source store', () => {
   const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
   const app = read('../../src/App.tsx')
   assert.match(app, /createMountedSourcesStore/, 'one store instance')
-  assert.match(app, /useSyncExternalStore\(mountedSources\.subscribe, mountedSources\.getSnapshot/, 'the render binding subscribes to the store snapshot')
+  assert.match(app, /useSyncExternalStore\(\s*mountedSources\.subscribe,\s+mountedSources\.getSnapshot/, 'the render binding subscribes to the store snapshot')
   for (const file of [
     app,
     read('../../src/app-hooks/use-aggregate-refresh.ts'),

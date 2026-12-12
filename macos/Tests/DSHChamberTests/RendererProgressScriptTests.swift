@@ -1,3 +1,4 @@
+import JavaScriptCore
 //
 //  RendererProgressScriptTests.swift
 //  DSHChamberTests
@@ -6,7 +7,7 @@
 //  probe may arm one animation frame. The page does not own a recurring timer.
 //
 import XCTest
-import JavaScriptCore
+
 @testable import DSHChamber
 
 final class RendererProgressScriptTests: XCTestCase {
@@ -17,12 +18,13 @@ final class RendererProgressScriptTests: XCTestCase {
 
         init(injection: String? = nil) throws {
             context = try XCTUnwrap(JSContext(), "JavaScriptCore 必须可用")
-            context.evaluateScript("""
-            var window = {};
-            var document = { visibilityState: 'visible' };
-            var scheduled = [];
-            var requestAnimationFrame = function (cb) { scheduled.push(cb); return scheduled.length; };
-            """)
+            context.evaluateScript(
+                """
+                var window = {};
+                var document = { visibilityState: 'visible' };
+                var scheduled = [];
+                var requestAnimationFrame = function (cb) { scheduled.push(cb); return scheduled.length; };
+                """)
             if let injection { context.evaluateScript(injection) }
             XCTAssertNil(context.exception, "页面桩与注入建立不得抛错")
         }
@@ -56,19 +58,19 @@ final class RendererProgressScriptTests: XCTestCase {
     func testVisibilityTimingCannotLoseOrRepeatTheEvent() throws {
         let script = MainWindowController.shellVisibilityScript(.init(visible: true, occluded: false, active: true))
         for failAt in [0, 1, 2] {
-            let page = try ProbePage(injection: """
-                var reads = 0, events = 0, active = false;
-                var performance = { now: function() {
-                  if (++reads === \(failAt)) throw Error('clock unavailable');
-                  return reads * 175;
-                }};
-                function CustomEvent(name, init) { this.detail = init.detail; }
-                window.dispatchEvent = function(e) { events++; active = e.detail.active; };
-                """)
+            let page = try ProbePage(
+                injection: """
+                    var reads = 0, events = 0, active = false;
+                    var performance = { now: function() {
+                      if (++reads === \(failAt)) throw Error('clock unavailable');
+                      return reads * 175;
+                    }};
+                    function CustomEvent(name, init) { this.detail = init.detail; }
+                    window.dispatchEvent = function(e) { events++; active = e.detail.active; };
+                    """)
             let result = try XCTUnwrap(page.context.evaluateScript(script))
             XCTAssertNil(page.context.exception)
-            if failAt == 0 { XCTAssertEqual(result.toInt32(), 175) }
-            else { XCTAssertTrue(result.isNull) }
+            if failAt == 0 { XCTAssertEqual(result.toInt32(), 175) } else { XCTAssertTrue(result.isNull) }
             XCTAssertEqual(page.context.evaluateScript("events").toInt32(), 1)
             XCTAssertTrue(page.context.evaluateScript("active").toBool())
             XCTAssertEqual(page.pending(), 0)

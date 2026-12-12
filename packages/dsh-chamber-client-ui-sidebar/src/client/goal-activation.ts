@@ -124,10 +124,7 @@ export interface GoalActivationEvent {
  *
  * An unrecognized payload returns undefined and the tracker warns once.
  */
-export function parseGoalActivationEvent(
-  payload: unknown,
-  activationArg?: unknown,
-): GoalActivationEvent | undefined {
+export function parseGoalActivationEvent(payload: unknown, activationArg?: unknown): GoalActivationEvent | undefined {
   const activationOf = (value: unknown): GoalActivation | undefined =>
     value === 'armed' || value === 'disarmed' ? value : undefined
   if (typeof payload === 'string' && payload !== '') {
@@ -136,11 +133,12 @@ export function parseGoalActivationEvent(
   }
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return undefined
   const record = payload as Record<string, unknown>
-  const sessionId = typeof record.sessionId === 'string' && record.sessionId !== ''
-    ? record.sessionId
-    : typeof record.id === 'string' && record.id !== ''
-      ? record.id
-      : undefined
+  const sessionId =
+    typeof record.sessionId === 'string' && record.sessionId !== ''
+      ? record.sessionId
+      : typeof record.id === 'string' && record.id !== ''
+        ? record.id
+        : undefined
   if (sessionId === undefined) return undefined
   if (Object.hasOwn(record, 'goal')) {
     // Frozen wire shape: the wire leaf owns the rules (goal absent = no goal, a
@@ -168,9 +166,10 @@ export function parseGoalActivationEvent(
   if (!Object.hasOwn(record, 'activation') && !Object.hasOwn(record, 'armed') && !Object.hasOwn(record, 'active')) {
     return { sessionId, activation: null }
   }
-  const activation = activationOf(record.activation)
-    ?? (record.armed === true ? 'armed' : record.armed === false ? 'disarmed' : undefined)
-    ?? (record.active === true ? 'armed' : record.active === false ? 'disarmed' : undefined)
+  const activation =
+    activationOf(record.activation) ??
+    (record.armed === true ? 'armed' : record.armed === false ? 'disarmed' : undefined) ??
+    (record.active === true ? 'armed' : record.active === false ? 'disarmed' : undefined)
   if (activation === undefined) return undefined
   return { sessionId, activation }
 }
@@ -228,11 +227,11 @@ interface ActivationEntry {
    * Goal identity the value is bound to (event `goal.id`, or the observed fact
    * at delivery time for the unbound legacy shape). The value is only ever
    * merged while the observed projection names this same id; a projection
- * naming any other goal merely withholds it. For the mismatch case a bound edge
- * is never dropped merely because a
- * projection step names ANOTHER goalId —
+   * naming any other goal merely withholds it. For the mismatch case a bound edge
+   * is never dropped merely because a
+   * projection step names ANOTHER goalId —
    * but a projection that explicitly reports NO goal (goal:null) still drops
- * it (delete-on-null semantics). Otherwise it leaves only with
+   * it (delete-on-null semantics). Otherwise it leaves only with
    * the session/row, an explicit no-goal delivery, a new event overwriting it,
    * or reset/dispose.
    */
@@ -289,14 +288,21 @@ export function createGoalActivationTracker(deps: GoalActivationTrackerDeps): Go
   // unbounded poll.
   const maxAttempts = deps.maxSubscriptionAttempts ?? 8
   const retryBaseMs = deps.retryBaseMs ?? 250
-  const setTimer = deps.setTimeout ?? ((callback: () => void, ms: number): unknown => globalThis.setTimeout(callback, ms))
-  const clearTimer = deps.clearTimeout ?? ((handle: unknown): void => {
-    globalThis.clearTimeout(handle as Parameters<typeof globalThis.clearTimeout>[0])
-  })
+  const setTimer =
+    deps.setTimeout ?? ((callback: () => void, ms: number): unknown => globalThis.setTimeout(callback, ms))
+  const clearTimer =
+    deps.clearTimeout ??
+    ((handle: unknown): void => {
+      globalThis.clearTimeout(handle as Parameters<typeof globalThis.clearTimeout>[0])
+    })
 
   /** Goal identity fingerprint of one row (v5 §2.2 "每次 goal 投影变化"). */
   const goalFingerprint = (goal: GoalFact | null | undefined): string =>
-    goal === undefined ? 'u' : goal === null ? 'n' : `${goal.goalId}@${goal.revision}@${goal.phase}@${goal.updatedAt ?? ''}`
+    goal === undefined
+      ? 'u'
+      : goal === null
+        ? 'n'
+        : `${goal.goalId}@${goal.revision}@${goal.phase}@${goal.updatedAt ?? ''}`
 
   /**
    * Retain one edge (latest wins) under {@link MAX_ACTIVATION_CACHE} (B4-1).
@@ -314,8 +320,11 @@ export function createGoalActivationTracker(deps: GoalActivationTrackerDeps): Go
       activationEvictions += 1
       if (!warnedActivationCap) {
         warnedActivationCap = true
-        deps.warn('the goal activation cache reached its cap (' + String(MAX_ACTIVATION_CACHE)
-          + ', ghost sessionId events) — evicting the least-recently-updated entries (never silent)')
+        deps.warn(
+          'the goal activation cache reached its cap (' +
+            String(MAX_ACTIVATION_CACHE) +
+            ', ghost sessionId events) — evicting the least-recently-updated entries (never silent)',
+        )
       }
     }
     if (retained) activations.delete(sessionId)
@@ -390,15 +399,10 @@ export function createGoalActivationTracker(deps: GoalActivationTrackerDeps): Go
     // existing delete-on-null semantics). An unbound delivery rides the
     // observed goal, and the next scan binds it once a fact lands.
     const goalId = parsed.goalId ?? observedGoalId
-    const next: ActivationEntry = goalId === undefined
-      ? { activation: parsed.activation }
-      : { activation: parsed.activation, goalId }
+    const next: ActivationEntry =
+      goalId === undefined ? { activation: parsed.activation } : { activation: parsed.activation, goalId }
     const previous = activations.get(parsed.sessionId)
-    if (
-      previous !== undefined
-      && previous.activation === next.activation
-      && previous.goalId === next.goalId
-    ) return
+    if (previous !== undefined && previous.activation === next.activation && previous.goalId === next.goalId) return
     retainActivation(parsed.sessionId, next)
     // v5 §2.2: a resolved-value change MUST re-report (identity dedupe would
     // otherwise freeze the first-seen activation).
@@ -408,8 +412,10 @@ export function createGoalActivationTracker(deps: GoalActivationTrackerDeps): Go
   const warnUnavailable = (): void => {
     if (warnedUnavailable) return
     warnedUnavailable = true
-    deps.warn('goal/activation-changed is unavailable (remote service never became readable) — '
-      + 'goal activation stays unknown-hold; goals/get is never called')
+    deps.warn(
+      'goal/activation-changed is unavailable (remote service never became readable) — ' +
+        'goal activation stays unknown-hold; goals/get is never called',
+    )
   }
 
   const scheduleRetry = (): void => {
@@ -458,8 +464,10 @@ export function createGoalActivationTracker(deps: GoalActivationTrackerDeps): Go
       onEvent(...args)
     }
     try {
-      const off = (remote as { $on(event: string, listener: (...args: unknown[]) => void): unknown })
-        .$on(GOAL_ACTIVATION_EVENT, listener)
+      const off = (remote as { $on(event: string, listener: (...args: unknown[]) => void): unknown }).$on(
+        GOAL_ACTIVATION_EVENT,
+        listener,
+      )
       subscribed = true
       if (typeof off === 'function') {
         unsubscribeRemote = off as () => void
@@ -468,8 +476,10 @@ export function createGoalActivationTracker(deps: GoalActivationTrackerDeps): Go
         // listener IS installed; the generation guard (not an unsubscribe) is
         // what discards stale deliveries. Warn once, never retry/duplicate.
         warnedNoDisposer = true
-        deps.warn('goal/activation-changed registered without an unsubscribe handle — '
-          + 'stale deliveries are dropped by the generation guard')
+        deps.warn(
+          'goal/activation-changed registered without an unsubscribe handle — ' +
+            'stale deliveries are dropped by the generation guard',
+        )
       }
     } catch {
       scheduleRetry()
@@ -614,7 +624,9 @@ export function createGoalActivationTracker(deps: GoalActivationTrackerDeps): Go
       if (pendingTimer !== undefined) {
         const timer = pendingTimer
         pendingTimer = undefined
-        cleanupQuietly('the retry timer', () => { clearTimer(timer) })
+        cleanupQuietly('the retry timer', () => {
+          clearTimer(timer)
+        })
       }
       if (subscribed) {
         subscribed = false

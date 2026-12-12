@@ -112,5 +112,5 @@ test('the supply row is registered exactly once by the composite boot registrati
   assert.equal(registrations.length, 1, 'the composite app row registers once')
   assert.match(registrations[0]![0], /provides: PLATFORM_PROVIDES/u,
     'the app row (the manifest immediate row) carries the page provides map')
-  assert.match(PROVIDES_SOURCE, /'react': \(\) => React/u)
+  assert.match(PROVIDES_SOURCE, /\breact: \(\) => React/u)
 })

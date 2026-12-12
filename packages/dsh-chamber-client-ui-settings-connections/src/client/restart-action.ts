@@ -8,9 +8,17 @@
  * imports fetch/poll — one implementation, one call site.
  */
 import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
-import { REMOTE_RUNTIME_CONTROL_TIMEOUT_MS, pollGatewayReady, type GatewayPollDeps } from '@dsh-chamber/dsh-chamber-client-core'
 import {
-  HttpBudgetUnscheduledError, httpBudgetLaneFor, httpBudgetLeaseFor, remainingDispatchBudgetMs, runWithHttpBudget,
+  REMOTE_RUNTIME_CONTROL_TIMEOUT_MS,
+  pollGatewayReady,
+  type GatewayPollDeps,
+} from '@dsh-chamber/dsh-chamber-client-core'
+import {
+  HttpBudgetUnscheduledError,
+  httpBudgetLaneFor,
+  httpBudgetLeaseFor,
+  remainingDispatchBudgetMs,
+  runWithHttpBudget,
 } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 import { classifyRestartError, runtimeRefusalText, type RuntimeRefusalKey } from './managed-restart.ts'
 import { errorMessage } from './error-text.ts'
@@ -60,34 +68,42 @@ export async function runManagedRestart(
   let postTimedOut = false
   try {
     const owner = getInstanceClient(sourceId, deps.expectedFingerprint)
-    result = await runWithHttpBudget({
-      sourceId,
-      kind: 'unary',
-      lane: httpBudgetLaneFor(sourceId),
-      leaseMs: httpBudgetLeaseFor(postTimeoutMs),
-      queueDeadlineAt: Date.now() + 10_000,
-      label: 'managed-restart',
-    }, async (slot) => {
-      // The POST's own ceiling starts at DISPATCH (inside the slot): a queue wait
-      // is bounded separately by queueDeadlineAt and must not spend this budget.
-      const controller = new AbortController()
-      // The ceiling covers the caller's window: what the page queue already spent is
-      // not available to the carrier (same rule as remoteRuntimeControl).
-      const timer = setTimeout(() => { postTimedOut = true; controller.abort() },
-        remainingDispatchBudgetMs(postTimeoutMs, slot.queuedMs))
-      try {
-        const response = await fetchImpl(`${owner.basePath}/chamber/runtime/restart`, {
-          method: 'POST',
-          signal: controller.signal,
-        })
-        // The refusal body is part of the in-flight connection: read it inside the
-        // slot so a stalled body cannot outlive the budget (202 needs no body).
-        const body: unknown = response.status === 202 ? null : await response.json().catch(() => null)
-        return { status: response.status, body }
-      } finally {
-        clearTimeout(timer)
-      }
-    })
+    result = await runWithHttpBudget(
+      {
+        sourceId,
+        kind: 'unary',
+        lane: httpBudgetLaneFor(sourceId),
+        leaseMs: httpBudgetLeaseFor(postTimeoutMs),
+        queueDeadlineAt: Date.now() + 10_000,
+        label: 'managed-restart',
+      },
+      async slot => {
+        // The POST's own ceiling starts at DISPATCH (inside the slot): a queue wait
+        // is bounded separately by queueDeadlineAt and must not spend this budget.
+        const controller = new AbortController()
+        // The ceiling covers the caller's window: what the page queue already spent is
+        // not available to the carrier (same rule as remoteRuntimeControl).
+        const timer = setTimeout(
+          () => {
+            postTimedOut = true
+            controller.abort()
+          },
+          remainingDispatchBudgetMs(postTimeoutMs, slot.queuedMs),
+        )
+        try {
+          const response = await fetchImpl(`${owner.basePath}/chamber/runtime/restart`, {
+            method: 'POST',
+            signal: controller.signal,
+          })
+          // The refusal body is part of the in-flight connection: read it inside the
+          // slot so a stalled body cannot outlive the budget (202 needs no body).
+          const body: unknown = response.status === 202 ? null : await response.json().catch(() => null)
+          return { status: response.status, body }
+        } finally {
+          clearTimeout(timer)
+        }
+      },
+    )
   } catch (error) {
     if (error instanceof HttpBudgetUnscheduledError) {
       // Page-local refusal: a localized deterministic arm, never a source failure.
@@ -95,7 +111,10 @@ export async function runManagedRestart(
     }
     if (postTimedOut) {
       // Unknown outcome by construction: the POST may or may not have been accepted.
-      return { kind: 'failed', detail: `restart request timed out after ${String(postTimeoutMs)}ms; the runtime state is unknown — check the connection` }
+      return {
+        kind: 'failed',
+        detail: `restart request timed out after ${String(postTimeoutMs)}ms; the runtime state is unknown — check the connection`,
+      }
     }
     return { kind: 'failed', detail: errorMessage(error) }
   }

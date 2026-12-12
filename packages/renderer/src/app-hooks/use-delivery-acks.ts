@@ -12,9 +12,8 @@ export function useDeliveryAcks() {
   const acknowledgeDeepLink = useCallback(async (delivery: RendererDeliveryCoordinates): Promise<void> => {
     const deepLink = window.dshChamber?.deepLink
     if (deepLink === undefined) throw new Error('deep-link ACK bridge unavailable')
-    const acknowledged = await acknowledgeRendererDelivery(
-      delivery,
-      (deliveryId, attempt) => deepLink.ack(deliveryId, attempt),
+    const acknowledged = await acknowledgeRendererDelivery(delivery, (deliveryId, attempt) =>
+      deepLink.ack(deliveryId, attempt),
     )
     if (!acknowledged) {
       console.warn(`[renderer] ignored stale deep-link ACK ${delivery.deliveryId}/${delivery.attempt}`)
@@ -24,9 +23,8 @@ export function useDeliveryAcks() {
   const acknowledgeNotificationOpen = useCallback(async (delivery: RendererDeliveryCoordinates): Promise<void> => {
     const notifications = window.dshChamber?.notifications
     if (notifications === undefined) throw new Error('notification ACK bridge unavailable')
-    const acknowledged = await acknowledgeRendererDelivery(
-      delivery,
-      (deliveryId, attempt) => notifications.ack(deliveryId, attempt),
+    const acknowledged = await acknowledgeRendererDelivery(delivery, (deliveryId, attempt) =>
+      notifications.ack(deliveryId, attempt),
     )
     if (!acknowledged) {
       console.warn(`[notifications] ignored stale open ACK ${delivery.deliveryId}/${delivery.attempt}`)

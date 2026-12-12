@@ -8,7 +8,9 @@ import type { SidebarWorkspaceGitInjected } from './SidebarWorkspaceGitLine.tsx'
 import { en, zh, type GitSidebarKey } from '../locales.ts'
 
 export type {
-  SidebarWorkspaceGitInjected, SidebarWorkspaceGitLineProps, WorkspaceGitContext,
+  SidebarWorkspaceGitInjected,
+  SidebarWorkspaceGitLineProps,
+  WorkspaceGitContext,
 } from './SidebarWorkspaceGitLine.tsx'
 export type { GitSidebarKey } from '../locales.ts'
 export { setGitVisibilityEvents } from '../shared/visibility-gate.ts'
@@ -35,10 +37,15 @@ export function apply(ctx: ClientContext): void {
   // source ('' = source alert strip) and once per workspace group; the occurrence
   // context arrives through the slot-inject hook (factory owned by the sidebar).
   const workspaceInjected = (): SidebarWorkspaceGitInjected => ({ t })
-  ctx.slots.inject(GIT_WORKSPACE_SLOT, () => ctx.slots.register({
-    name: GIT_WORKSPACE_SLOT,
-    id: 'workspace-git',
-    label: () => t('title'),
-    inject: workspaceInjected,
-  }, SidebarWorkspaceGitLine))
+  ctx.slots.inject(GIT_WORKSPACE_SLOT, () =>
+    ctx.slots.register(
+      {
+        name: GIT_WORKSPACE_SLOT,
+        id: 'workspace-git',
+        label: () => t('title'),
+        inject: workspaceInjected,
+      },
+      SidebarWorkspaceGitLine,
+    ),
+  )
 }

@@ -117,12 +117,20 @@ export interface ApiDeps {
   corsEvaluator?: ApiCorsEvaluator
   getHealth(): { ok: boolean; dsh: { status: string; port: number; error?: string } }
   getConnectionRow(): ConnectionRowView | null
-  startConnection(input: { kind: string; label?: string; accentColor?: string }): Promise<{ connection: ConnectionRowView | null; spawned: boolean }>
+  startConnection(input: {
+    kind: string
+    label?: string
+    accentColor?: string
+  }): Promise<{ connection: ConnectionRowView | null; spawned: boolean }>
   /** Writer-quiescence diagnosis, read-only. Absent ⇒ the route answers 501. */
   localWriterDiagnosis?(): { quiescent: boolean; writers: unknown[]; errors: string[] }
   /** Explicit 清理并接管 (design 02 §3.4 / 04 §3.2). Absent ⇒ 501. */
   reclaimConnection?(): Promise<{ reclaimed: number[]; connection: ConnectionRowView | null; spawned: boolean }>
-  updateConnectionProfile(input: { connectionId: string; label?: string; accentColor?: string }): Promise<ConnectionRowView | null>
+  updateConnectionProfile(input: {
+    connectionId: string
+    label?: string
+    accentColor?: string
+  }): Promise<ConnectionRowView | null>
   stopConnection(connectionId: string): Promise<unknown>
   hostLogs?(query: { port?: number; limit?: number; offset?: number }): Promise<unknown>
   instanceProxy?: InstanceProxy
@@ -169,8 +177,7 @@ function corsFor(req: ApiRequest, allowlist: string[]) {
     const parsed = new URL(originValue)
     // Origin is an origin, not an arbitrary URL whose `.origin` happens to match: reject
     // paths, credentials and non-canonical spellings instead of reflecting them.
-    allowed = originValue === parsed.origin
-      && (parsed.origin === requestOrigin || allowlist.includes(parsed.origin))
+    allowed = originValue === parsed.origin && (parsed.origin === requestOrigin || allowlist.includes(parsed.origin))
   } catch {
     allowed = false
   }
@@ -208,7 +215,11 @@ export function createApi(deps: ApiDeps) {
    * 4xx carries a displayable message; 5xx never echoes upstream details (masked) except the
    * safe dsh_not_ready.
    */
-  function jsonError(res: ApiResponse, status: number, errorBody: string | { code?: string; message?: string; detail?: unknown }) {
+  function jsonError(
+    res: ApiResponse,
+    status: number,
+    errorBody: string | { code?: string; message?: string; detail?: unknown },
+  ) {
     let message: string
     let code: string | undefined
     if (typeof errorBody === 'string') {
@@ -225,9 +236,10 @@ export function createApi(deps: ApiDeps) {
       if (code === undefined) code = 'internal'
     }
     // A structured detail (the writer-quiescence blockers on a 409) rides along with the code.
-    const detail = typeof errorBody === 'object' && errorBody !== null && errorBody.detail !== undefined
-      ? { detail: errorBody.detail }
-      : {}
+    const detail =
+      typeof errorBody === 'object' && errorBody !== null && errorBody.detail !== undefined
+        ? { detail: errorBody.detail }
+        : {}
     json(res, status, code !== undefined ? { error: message, code, ...detail } : { error: message, ...detail })
   }
 
@@ -284,7 +296,12 @@ export function createApi(deps: ApiDeps) {
   }
 
   /** Resolve a route from {pathname, method}; returns {handler} or null. */
-  function route(method: string | undefined, segments: string[], res: ApiResponse, req: ApiRequest): RouteHandler | null {
+  function route(
+    method: string | undefined,
+    segments: string[],
+    res: ApiResponse,
+    req: ApiRequest,
+  ): RouteHandler | null {
     // /health is the public liveness probe: HEAD is accepted as the no-body twin of GET (the
     // node:http owner suppresses the body). An unmapped method would fall to the generic 404,
     // so HEAD /health must not be treated as unknown; the gateway auth gate exempts it too.
@@ -306,16 +323,26 @@ export function createApi(deps: ApiDeps) {
             if (body === null || typeof body !== 'object') return jsonError(res, 400, 'bad_request')
             // Only kind:'local' is managed here — remote instances live in the desktop registry.
             if (body.kind !== 'local') {
-              return jsonError(res, 400, { code: 'connection_kind_unsupported', message: 'only kind "local" is supported on this surface' })
+              return jsonError(res, 400, {
+                code: 'connection_kind_unsupported',
+                message: 'only kind "local" is supported on this surface',
+              })
             }
             if (body.label !== undefined && (typeof body.label !== 'string' || body.label === '')) {
-              return jsonError(res, 400, { code: 'connection_invalid_input', message: 'label must be a non-empty string' })
+              return jsonError(res, 400, {
+                code: 'connection_invalid_input',
+                message: 'label must be a non-empty string',
+              })
             }
             if (body.accentColor !== undefined && typeof body.accentColor !== 'string') {
               return jsonError(res, 400, { code: 'connection_invalid_input', message: 'accentColor must be a string' })
             }
             try {
-              const outcome = await deps.startConnection({ kind: body.kind, label: body.label, accentColor: body.accentColor })
+              const outcome = await deps.startConnection({
+                kind: body.kind,
+                label: body.label,
+                accentColor: body.accentColor,
+              })
               return json(res, 200, outcome)
             } catch (error) {
               const err = error as ApiError
@@ -332,15 +359,19 @@ export function createApi(deps: ApiDeps) {
           }
         }
         if (b === 'local' && segments[3] === 'writers' && segments.length === 4 && method === 'GET') {
-          return async () => deps.localWriterDiagnosis === undefined
-            ? jsonError(res, 501, { code: 'not_implemented', message: 'this surface has no managed local host' })
-            : json(res, 200, deps.localWriterDiagnosis())
+          return async () =>
+            deps.localWriterDiagnosis === undefined
+              ? jsonError(res, 501, { code: 'not_implemented', message: 'this surface has no managed local host' })
+              : json(res, 200, deps.localWriterDiagnosis())
         }
         if (b === 'local' && segments[3] === 'reclaim' && segments.length === 4 && method === 'POST') {
           return async () => {
             try {
               if (deps.reclaimConnection === undefined) {
-                return jsonError(res, 501, { code: 'not_implemented', message: 'this surface has no managed local host' })
+                return jsonError(res, 501, {
+                  code: 'not_implemented',
+                  message: 'this surface has no managed local host',
+                })
               }
               return json(res, 200, await deps.reclaimConnection())
             } catch (error) {
@@ -469,8 +500,13 @@ export function createApi(deps: ApiDeps) {
     try {
       // Request targets are origin-form here; Host is a security input already handled by corsHeaders.
       const rawTarget = req.url ?? '/'
-      if (!rawTarget.startsWith('/') || rawTarget.startsWith('//')
-        || rawTarget.includes('\\') || rawTarget.includes('#')) throw new Error('non-origin-form target')
+      if (
+        !rawTarget.startsWith('/') ||
+        rawTarget.startsWith('//') ||
+        rawTarget.includes('\\') ||
+        rawTarget.includes('#')
+      )
+        throw new Error('non-origin-form target')
       url = new URL(rawTarget, 'http://localhost')
     } catch {
       jsonError(res, 400, { code: 'bad_request', message: 'invalid request target' })
@@ -491,10 +527,10 @@ export function createApi(deps: ApiDeps) {
       jsonError(res, 404, 'not_found')
       return
     }
-    const body = (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT')
-      && matched.ownBody !== true
-      ? await readJson(req)
-      : null
+    const body =
+      (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') && matched.ownBody !== true
+        ? await readJson(req)
+        : null
     await matched(body)
   }
 

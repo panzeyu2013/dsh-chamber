@@ -62,7 +62,11 @@ function pathTokens(cell) {
  * @param {{ exists?: (path: string) => boolean, resolvePath?: (token: string) => string }} [options]
  * @returns {string[]} findings（空数组 = 通过）。
  */
-export function desktopSeatAuditFindings(checklistText, registry, { exists = () => true, resolvePath = (token) => token } = {}) {
+export function desktopSeatAuditFindings(
+  checklistText,
+  registry,
+  { exists = () => true, resolvePath = token => token } = {},
+) {
   const findings = []
   const { rows, problems } = parseDesktopSeatAudit(checklistText)
   for (const problem of problems) findings.push(problem)
@@ -70,7 +74,8 @@ export function desktopSeatAuditFindings(checklistText, registry, { exists = () 
   const seen = new Set()
   for (const row of rows) {
     if (row.file === '') findings.push('§4.5 存在空上游文件名行')
-    if (!DESKTOP_SEAT_CLASSES.includes(row.classification)) findings.push('§4.5 ' + row.file + ': 未知分类 ' + row.classification)
+    if (!DESKTOP_SEAT_CLASSES.includes(row.classification))
+      findings.push('§4.5 ' + row.file + ': 未知分类 ' + row.classification)
     if (row.reason === '') findings.push('§4.5 ' + row.file + ': 缺一句理由')
     if (seen.has(row.file)) findings.push('§4.5 上游文件重复: ' + row.file)
     seen.add(row.file)
@@ -78,9 +83,12 @@ export function desktopSeatAuditFindings(checklistText, registry, { exists = () 
     for (const token of tokens) {
       if (!exists(resolvePath(token))) findings.push('§4.5 ' + row.file + ': chamber 对照点指向不存在的路径 ' + token)
     }
-    if (row.classification === 'mirror' && tokens.length === 0) findings.push('§4.5 ' + row.file + ': mirror 行没有可核对的 chamber 路径')
+    if (row.classification === 'mirror' && tokens.length === 0)
+      findings.push('§4.5 ' + row.file + ': mirror 行没有可核对的 chamber 路径')
   }
-  const seatEntries = (registry.entries ?? []).filter((entry) => entry.type === 'mirror' && entry.upstream === 'apps/desktop/src')
+  const seatEntries = (registry.entries ?? []).filter(
+    entry => entry.type === 'mirror' && entry.upstream === 'apps/desktop/src',
+  )
   if (seatEntries.length === 0) findings.push('§4.5: registry 没有 apps/desktop/src 的 mirror 条目')
   const covered = new Map()
   for (const entry of seatEntries) {
@@ -92,7 +100,7 @@ export function desktopSeatAuditFindings(checklistText, registry, { exists = () 
     }
     for (const name of match[1].split(',')) covered.set(name.trim() + '.ts', entry.id)
   }
-  const tableMirror = new Set(rows.filter((row) => row.classification === 'mirror').map((row) => row.file))
+  const tableMirror = new Set(rows.filter(row => row.classification === 'mirror').map(row => row.file))
   for (const file of tableMirror) {
     if (!covered.has(file)) findings.push('§4.5: 表 mirror 行 ' + file + ' 未被任何 registry 条目覆盖')
   }

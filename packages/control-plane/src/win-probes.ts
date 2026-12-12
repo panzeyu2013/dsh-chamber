@@ -258,7 +258,9 @@ function probeWindowsProcessTable(): CimProcessRow[] {
   const rows = status === 0 ? parseCimProcessTable(stdout) : []
   if (rows.length === 0) {
     // An empty table is indistinguishable from a probe failure; never proof of absence.
-    throw new Error(`windows CIM process table unavailable (exit ${String(status)}): ${stderr.trim().slice(0, 512) || 'empty output'}`)
+    throw new Error(
+      `windows CIM process table unavailable (exit ${String(status)}): ${stderr.trim().slice(0, 512) || 'empty output'}`,
+    )
   }
   tableCache = { at: Date.now(), rows }
   return rows
@@ -292,7 +294,11 @@ export function cimRowStillIdentifies(original: CimProcessRow, current: CimProce
  * gone; null = no shared identity field can prove the row, so the caller keeps its
  * fail-closed answer instead of treating doubt as death.
  */
-export function classifyCimLiveness(pid: number, original: CimProcessRow | null, current: CimProcessRow | null): boolean | null {
+export function classifyCimLiveness(
+  pid: number,
+  original: CimProcessRow | null,
+  current: CimProcessRow | null,
+): boolean | null {
   const row = current !== null && current.pid === pid ? current : null
   if (original === null) return row !== null
   const verdict = cimRowStillIdentifies(original, row)
@@ -347,7 +353,8 @@ export function classifyCimLivenessFromTableReads(
 export function cimPidLiveness(pid: number, original: CimProcessRow | null = null): boolean | null {
   assertWindows()
   return classifyCimLivenessFromTableReads(pid, original, fresh =>
-    fresh ? queryWindowsProcessTableFresh() : queryWindowsProcessTable())
+    fresh ? queryWindowsProcessTableFresh() : queryWindowsProcessTable(),
+  )
 }
 
 /** Identity adapter (reaper psIdentity seam): {ppid, command} for one pid. Throws on
@@ -482,7 +489,9 @@ export function treeKillWindows(pid: number): boolean {
       const verdict = cimRowStillIdentifies(scanned.get(childPid) as CimProcessRow, fresh.get(childPid) ?? null)
       if (verdict === 'mismatch') continue
       if (verdict === 'unprovable') {
-        throw new Error(`taskkill residual ${childPid} (tree ${pid}): identity cannot be re-established; refusing to terminate`)
+        throw new Error(
+          `taskkill residual ${childPid} (tree ${pid}): identity cannot be re-established; refusing to terminate`,
+        )
       }
       const outcome = runTaskkill(childPid)
       if (outcome === 'signalled') killedAny = true

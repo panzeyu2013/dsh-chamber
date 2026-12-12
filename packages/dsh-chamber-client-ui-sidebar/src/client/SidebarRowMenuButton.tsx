@@ -4,7 +4,12 @@ import { useSidebarRow } from './sidebar-context.ts'
 import cc from './sidebar-chamber.module.css'
 
 /** The shared row owns its trigger. The painted source still owns the popup. */
-export function SidebarRowMenuButton({ target, label, opener, expanded }: {
+export function SidebarRowMenuButton({
+  target,
+  label,
+  opener,
+  expanded,
+}: {
   target: ContextMenuTarget
   label: string
   opener: string
@@ -19,7 +24,9 @@ export function SidebarRowMenuButton({ target, label, opener, expanded }: {
       aria-label={label}
       aria-haspopup="menu"
       aria-expanded={expanded}
-      onPointerDown={event => { event.stopPropagation() }}
+      onPointerDown={event => {
+        event.stopPropagation()
+      }}
       onClick={event => {
         event.stopPropagation()
         const button = event.currentTarget

@@ -9,6 +9,7 @@
 //
 import Darwin
 import XCTest
+
 @testable import DSHChamber
 
 final class CrashDiagnosticsTests: XCTestCase {
@@ -16,7 +17,8 @@ final class CrashDiagnosticsTests: XCTestCase {
     private var tempDir: URL!
 
     override func setUpWithError() throws {
-        tempDir = testTemporaryDirectory
+        tempDir =
+            testTemporaryDirectory
             .appendingPathComponent("crash-diagnostics-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }
@@ -37,7 +39,8 @@ final class CrashDiagnosticsTests: XCTestCase {
     func testRecoveryReportsRetainTenPrivateReportsAndWhitelistHistory() throws {
         let reports = RecoveryReports(userDataDir: tempDir.path)
         let logs = tempDir.appendingPathComponent("logs")
-        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: logs, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let privateLog = logs.appendingPathComponent("shell.log")
         try "raw secret log".write(to: privateLog, atomically: true, encoding: .utf8)
         let history = logs.appendingPathComponent("local-plugin-operations.json")
@@ -49,8 +52,10 @@ final class CrashDiagnosticsTests: XCTestCase {
         var expectedLatest: URL?
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         for offset in 0..<13 {
-            expectedLatest = try XCTUnwrap(reports.write(.sidecar, phase: .startup, detail: "raw secret error",
-                                                         now: start.addingTimeInterval(Double(offset))))
+            expectedLatest = try XCTUnwrap(
+                reports.write(
+                    .sidecar, phase: .startup, detail: "raw secret error",
+                    now: start.addingTimeInterval(Double(offset))))
         }
         let latest = try XCTUnwrap(reports.latest())
         XCTAssertEqual(latest.path, expectedLatest?.path)
@@ -68,8 +73,10 @@ final class CrashDiagnosticsTests: XCTestCase {
 
     func testRecoveryReportsRejectLinkedLogDirectory() throws {
         let target = tempDir.appendingPathComponent("elsewhere")
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createSymbolicLink(at: tempDir.appendingPathComponent("logs"), withDestinationURL: target)
+        try FileManager.default.createDirectory(
+            at: target, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createSymbolicLink(
+            at: tempDir.appendingPathComponent("logs"), withDestinationURL: target)
         let reports = RecoveryReports(userDataDir: tempDir.path)
         XCTAssertNil(reports.write(.localHost, phase: .startup, detail: "error"))
         XCTAssertNil(reports.latest())
@@ -78,17 +85,17 @@ final class CrashDiagnosticsTests: XCTestCase {
 
     func testStructuredHostEvidenceKeepsCausesAndProvidersWithoutErrorText() throws {
         let json = """
-        {
-          "errors":[{"kind":"StartupError","stage":"required-plugins","frames":[],"message":"private-token"},
-                    {"kind":"Error","stage":"module-load","code":"ERR_MODULE_NOT_FOUND","parent":0,
-                     "frames":[{"module":"@test/package","line":4,"column":2}]}],
-          "inactive":[{"id":"modules","module":"@test/package","required":true,"outcome":"pending"}],
-          "plugins":[{"id":"modules","module":"@test/package","version":"1.0.0","state":"pending","source":"package","missing":["fixtures"]}],
-          "services":[{"consumer":"modules","service":"fixtures","providers":[{"entry":"provider","state":"failed","visibility":"same-scope"}],
-                       "omittedProviders":0}],
-          "omittedErrors":0,"omittedPlugins":0,"omittedServices":0,"omittedInactive":0
-        }
-        """
+            {
+              "errors":[{"kind":"StartupError","stage":"required-plugins","frames":[],"message":"private-token"},
+                        {"kind":"Error","stage":"module-load","code":"ERR_MODULE_NOT_FOUND","parent":0,
+                         "frames":[{"module":"@test/package","line":4,"column":2}]}],
+              "inactive":[{"id":"modules","module":"@test/package","required":true,"outcome":"pending"}],
+              "plugins":[{"id":"modules","module":"@test/package","version":"1.0.0","state":"pending","source":"package","missing":["fixtures"]}],
+              "services":[{"consumer":"modules","service":"fixtures","providers":[{"entry":"provider","state":"failed","visibility":"same-scope"}],
+                           "omittedProviders":0}],
+              "omittedErrors":0,"omittedPlugins":0,"omittedServices":0,"omittedInactive":0
+            }
+            """
         let value = try JSONDecoder().decode(AnyCodable.self, from: Data(json.utf8))
         let lines = RecoveryEvidence.hostLines(value).joined(separator: "\n")
         XCTAssertTrue(lines.contains("code=ERR_MODULE_NOT_FOUND cause-of=#0"))
@@ -103,18 +110,22 @@ final class CrashDiagnosticsTests: XCTestCase {
     func testPathRulesShareShellLogDirectory() {
         XCTAssertEqual(CrashDiagnostics.crashLogFileName, "shell-crash.log")
         XCTAssertEqual(CrashDiagnostics.markerFileName, "shell-crash.marker")
-        XCTAssertEqual(CrashDiagnostics.crashLogURL(userDataDir: "/u/data").path,
-                       "/u/data/logs/shell-crash.log")
-        XCTAssertEqual(CrashDiagnostics.markerURL(userDataDir: "/u/data").path,
-                       "/u/data/logs/shell-crash.marker")
-        XCTAssertEqual(CrashDiagnostics.crashLogURL(userDataDir: "/u/data").deletingLastPathComponent(),
-                       ShellLog.fileURL(userDataDir: "/u/data").deletingLastPathComponent(),
-                       "崩溃记录必须与 shell.log 同目录（不另立一套目录树）")
+        XCTAssertEqual(
+            CrashDiagnostics.crashLogURL(userDataDir: "/u/data").path,
+            "/u/data/logs/shell-crash.log")
+        XCTAssertEqual(
+            CrashDiagnostics.markerURL(userDataDir: "/u/data").path,
+            "/u/data/logs/shell-crash.marker")
+        XCTAssertEqual(
+            CrashDiagnostics.crashLogURL(userDataDir: "/u/data").deletingLastPathComponent(),
+            ShellLog.fileURL(userDataDir: "/u/data").deletingLastPathComponent(),
+            "崩溃记录必须与 shell.log 同目录（不另立一套目录树）")
     }
 
     func testDefaultSignalsCoverTheFatalSix() {
-        XCTAssertEqual(CrashDiagnostics.defaultSignals,
-                       [SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP])
+        XCTAssertEqual(
+            CrashDiagnostics.defaultSignals,
+            [SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP])
     }
 
     func testSignalNamesAreStableAndUnknownFallsBackToNumber() {
@@ -128,39 +139,49 @@ final class CrashDiagnosticsTests: XCTestCase {
     }
 
     func testSanitizedFieldEnforcesTheSingleLineInvariant() {
-        XCTAssertEqual(CrashDiagnostics.sanitizedField("NSInternalInconsistencyException"),
-                       "NSInternalInconsistencyException")
-        XCTAssertEqual(CrashDiagnostics.sanitizedField("bad\nname\tvalue"), "bad_name_value",
-                       "换行/制表符必须被白名单化成下划线（否则可伪造多条记录）")
+        XCTAssertEqual(
+            CrashDiagnostics.sanitizedField("NSInternalInconsistencyException"),
+            "NSInternalInconsistencyException")
+        XCTAssertEqual(
+            CrashDiagnostics.sanitizedField("bad\nname\tvalue"), "bad_name_value",
+            "换行/制表符必须被白名单化成下划线（否则可伪造多条记录）")
         XCTAssertEqual(CrashDiagnostics.sanitizedField(String(repeating: "x", count: 100)).count, 64)
         XCTAssertEqual(CrashDiagnostics.sanitizedField(""), "")
     }
 
     func testRecordFormatCarriesTimeKindNamePidVersion() {
-        let line = CrashDiagnostics.formatRecord(kind: "signal", name: "SIGSEGV", signo: 11,
-                                                 bundleVersion: "0.16.0", pid: 4242,
-                                                 epoch: 1_700_000_000,
-                                                 source: CrashDiagnostics.recordSource,
-                                                 phase: CrashDiagnostics.phaseRunningLabel)
-        XCTAssertEqual(line,
-                       "[2023-11-14T22:13:20Z] kind=signal name=SIGSEGV signo=11 pid=4242 version=0.16.0 source=native-shell phase=running")
+        let line = CrashDiagnostics.formatRecord(
+            kind: "signal", name: "SIGSEGV", signo: 11,
+            bundleVersion: "0.16.0", pid: 4242,
+            epoch: 1_700_000_000,
+            source: CrashDiagnostics.recordSource,
+            phase: CrashDiagnostics.phaseRunningLabel)
+        XCTAssertEqual(
+            line,
+            "[2023-11-14T22:13:20Z] kind=signal name=SIGSEGV signo=11 pid=4242 version=0.16.0 source=native-shell phase=running"
+        )
         XCTAssertEqual(line.components(separatedBy: "\n").count, 1, "记录必须是单行")
-        let exception = CrashDiagnostics.formatRecord(kind: "exception",
-                                                      name: "NSInternalInconsistencyException",
-                                                      signo: nil, bundleVersion: "0.16.0",
-                                                      pid: 7, epoch: 1_700_000_000,
-                                                      source: CrashDiagnostics.recordSource,
-                                                      phase: CrashDiagnostics.phaseStartupLabel)
-        XCTAssertEqual(exception,
-                       "[2023-11-14T22:13:20Z] kind=exception name=NSInternalInconsistencyException pid=7 version=0.16.0 source=native-shell phase=startup")
+        let exception = CrashDiagnostics.formatRecord(
+            kind: "exception",
+            name: "NSInternalInconsistencyException",
+            signo: nil, bundleVersion: "0.16.0",
+            pid: 7, epoch: 1_700_000_000,
+            source: CrashDiagnostics.recordSource,
+            phase: CrashDiagnostics.phaseStartupLabel)
+        XCTAssertEqual(
+            exception,
+            "[2023-11-14T22:13:20Z] kind=exception name=NSInternalInconsistencyException pid=7 version=0.16.0 source=native-shell phase=startup"
+        )
     }
 
     func testBundleVersionFallsBackToUnknown() {
-        XCTAssertEqual(CrashDiagnostics.bundleVersion(infoDictionary: ["CFBundleShortVersionString": "1.2.3"]),
-                       "1.2.3")
+        XCTAssertEqual(
+            CrashDiagnostics.bundleVersion(infoDictionary: ["CFBundleShortVersionString": "1.2.3"]),
+            "1.2.3")
         XCTAssertEqual(CrashDiagnostics.bundleVersion(infoDictionary: [:]), "unknown")
-        XCTAssertEqual(CrashDiagnostics.bundleVersion(infoDictionary: ["CFBundleShortVersionString": ""]),
-                       "unknown")
+        XCTAssertEqual(
+            CrashDiagnostics.bundleVersion(infoDictionary: ["CFBundleShortVersionString": ""]),
+            "unknown")
     }
 
     // MARK: - 安装 seam（绝不真接管测试进程的信号）
@@ -168,21 +189,27 @@ final class CrashDiagnosticsTests: XCTestCase {
     func testInstallUsesInjectedSeamsAndTheSharedLeaf() {
         var openedPaths: [String] = []
         let seams = CrashDiagnostics.InstallSeams(
-            openCrashLogLeaf: { url, _ in openedPaths.append(url.path); return -1 },
+            openCrashLogLeaf: { url, _ in
+                openedPaths.append(url.path)
+                return -1
+            },
             setExceptionHandler: { _ in true },
             installSignalHandler: { _, _ in true },
             currentExceptionHandler: { nil })
-        let installation = CrashDiagnostics.install(userDataDir: tempDir.path,
-                                                    bundleVersion: "9.9.9", pid: 42,
-                                                    seams: seams)
-        XCTAssertEqual(openedPaths, [CrashDiagnostics.crashLogURL(userDataDir: tempDir.path).path],
-                       "安装期必须经共享叶子打开器打开 shell-crash.log")
+        let installation = CrashDiagnostics.install(
+            userDataDir: tempDir.path,
+            bundleVersion: "9.9.9", pid: 42,
+            seams: seams)
+        XCTAssertEqual(
+            openedPaths, [CrashDiagnostics.crashLogURL(userDataDir: tempDir.path).path],
+            "安装期必须经共享叶子打开器打开 shell-crash.log")
         XCTAssertEqual(installation.installedSignals, CrashDiagnostics.defaultSignals)
         XCTAssertTrue(installation.exceptionHandlerInstalled)
         XCTAssertEqual(installation.logFD, -1)
         XCTAssertFalse(installation.logActive)
-        XCTAssertEqual(installation.markerURL,
-                       CrashDiagnostics.markerURL(userDataDir: tempDir.path))
+        XCTAssertEqual(
+            installation.markerURL,
+            CrashDiagnostics.markerURL(userDataDir: tempDir.path))
     }
 
     func testInstallReportsOnlyTheSignalsTheSeamAccepted() {
@@ -192,15 +219,18 @@ final class CrashDiagnosticsTests: XCTestCase {
             installSignalHandler: { signo, _ in signo != SIGTRAP },
             currentExceptionHandler: { nil })
         let installation = CrashDiagnostics.install(userDataDir: tempDir.path, seams: seams)
-        XCTAssertEqual(installation.installedSignals,
-                       [SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE])
+        XCTAssertEqual(
+            installation.installedSignals,
+            [SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE])
         XCTAssertFalse(installation.exceptionHandlerInstalled)
     }
 
     // MARK: - 处理器核心落盘（真实文件；epoch 注入）
 
-    private func installWithLiveLeaf(bundleVersion: String = "0.16.0",
-                                     pid: Int32 = 4242) -> CrashDiagnostics.Installation {
+    private func installWithLiveLeaf(
+        bundleVersion: String = "0.16.0",
+        pid: Int32 = 4242
+    ) -> CrashDiagnostics.Installation {
         let seams = CrashDiagnostics.InstallSeams(
             openCrashLogLeaf: { url, maxBytes in
                 ShellLog.openSignalSafeLeaf(url: url, maxBytes: maxBytes)
@@ -208,8 +238,9 @@ final class CrashDiagnosticsTests: XCTestCase {
             setExceptionHandler: { _ in true },
             installSignalHandler: { _, _ in true },
             currentExceptionHandler: { nil })
-        return CrashDiagnostics.install(userDataDir: tempDir.path, bundleVersion: bundleVersion,
-                                        pid: pid, seams: seams)
+        return CrashDiagnostics.install(
+            userDataDir: tempDir.path, bundleVersion: bundleVersion,
+            pid: pid, seams: seams)
     }
 
     func testSignalEmitWritesRecordAndMarkerWithThePureFormat() throws {
@@ -217,11 +248,13 @@ final class CrashDiagnosticsTests: XCTestCase {
         XCTAssertTrue(installation.logActive)
         XCTAssertTrue(CrashDiagnostics.emitForTesting(signal: SIGSEGV, epoch: 1_700_000_000))
 
-        let expected = CrashDiagnostics.formatRecord(kind: "signal", name: "SIGSEGV", signo: SIGSEGV,
-                                                     bundleVersion: "0.16.0", pid: 4242,
-                                                     epoch: 1_700_000_000,
-                                                     source: CrashDiagnostics.recordSource,
-                                                     phase: CrashDiagnostics.phaseStartupLabel) + "\n"
+        let expected =
+            CrashDiagnostics.formatRecord(
+                kind: "signal", name: "SIGSEGV", signo: SIGSEGV,
+                bundleVersion: "0.16.0", pid: 4242,
+                epoch: 1_700_000_000,
+                source: CrashDiagnostics.recordSource,
+                phase: CrashDiagnostics.phaseStartupLabel) + "\n"
         let log = try String(contentsOf: installation.crashLogURL, encoding: .utf8)
         XCTAssertEqual(log, expected, "处理器手写路径必须与纯函数 formatRecord 逐字节一致")
         let marker = try String(contentsOf: installation.markerURL, encoding: .utf8)
@@ -232,14 +265,18 @@ final class CrashDiagnosticsTests: XCTestCase {
 
     func testExceptionEmitSanitizesTheDynamicNameIntoOneLine() throws {
         let installation = installWithLiveLeaf()
-        XCTAssertTrue(CrashDiagnostics.emitForTesting(exceptionName: "NSInternalInconsistencyException\ninjected",
-                                                      epoch: 1_700_000_000))
-        let expected = CrashDiagnostics.formatRecord(kind: "exception",
-                                                     name: "NSInternalInconsistencyException\ninjected",
-                                                     signo: nil, bundleVersion: "0.16.0",
-                                                     pid: 4242, epoch: 1_700_000_000,
-                                                     source: CrashDiagnostics.recordSource,
-                                                     phase: CrashDiagnostics.phaseStartupLabel) + "\n"
+        XCTAssertTrue(
+            CrashDiagnostics.emitForTesting(
+                exceptionName: "NSInternalInconsistencyException\ninjected",
+                epoch: 1_700_000_000))
+        let expected =
+            CrashDiagnostics.formatRecord(
+                kind: "exception",
+                name: "NSInternalInconsistencyException\ninjected",
+                signo: nil, bundleVersion: "0.16.0",
+                pid: 4242, epoch: 1_700_000_000,
+                source: CrashDiagnostics.recordSource,
+                phase: CrashDiagnostics.phaseStartupLabel) + "\n"
         let log = try String(contentsOf: installation.crashLogURL, encoding: .utf8)
         XCTAssertEqual(log, expected, "异常路径同样与纯函数逐字节一致")
         XCTAssertEqual(log.components(separatedBy: "\n").count, 2, "只允许末尾一个换行（单行不变量）")
@@ -271,13 +308,15 @@ final class CrashDiagnosticsTests: XCTestCase {
     }
 
     func testPreviousCrashLogLineContainsTheRecordPath() {
-        let line = CrashDiagnostics.previousCrashLogLine(crashLogPath: "/u/data/logs/shell-crash.log",
-                                                         lastRecordLine: "[t] kind=signal name=SIGSEGV")
+        let line = CrashDiagnostics.previousCrashLogLine(
+            crashLogPath: "/u/data/logs/shell-crash.log",
+            lastRecordLine: "[t] kind=signal name=SIGSEGV")
         XCTAssertTrue(line.contains("/u/data/logs/shell-crash.log"))
         XCTAssertTrue(line.contains("kind=signal name=SIGSEGV"))
         XCTAssertTrue(line.contains("上次异常退出"))
-        let empty = CrashDiagnostics.previousCrashLogLine(crashLogPath: "/u/data/logs/shell-crash.log",
-                                                          lastRecordLine: nil)
+        let empty = CrashDiagnostics.previousCrashLogLine(
+            crashLogPath: "/u/data/logs/shell-crash.log",
+            lastRecordLine: nil)
         XCTAssertTrue(empty.contains("/u/data/logs/shell-crash.log"))
         XCTAssertTrue(empty.contains("记录为空"))
     }
@@ -285,13 +324,15 @@ final class CrashDiagnosticsTests: XCTestCase {
     func testPreviousCrashConsumeReportsOnceAndClearsTheMarker() throws {
         let markerURL = CrashDiagnostics.markerURL(userDataDir: tempDir.path)
         let logURL = CrashDiagnostics.crashLogURL(userDataDir: tempDir.path)
-        try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        let record = CrashDiagnostics.formatRecord(kind: "signal", name: "SIGBUS", signo: 10,
-                                                   bundleVersion: "0.16.0", pid: 42,
-                                                   epoch: 1_700_000_000,
-                                                   source: CrashDiagnostics.recordSource,
-                                                   phase: CrashDiagnostics.phaseStartupLabel)
+        try FileManager.default.createDirectory(
+            at: logURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
+        let record = CrashDiagnostics.formatRecord(
+            kind: "signal", name: "SIGBUS", signo: 10,
+            bundleVersion: "0.16.0", pid: 42,
+            epoch: 1_700_000_000,
+            source: CrashDiagnostics.recordSource,
+            phase: CrashDiagnostics.phaseStartupLabel)
         try (record + "\n").write(to: logURL, atomically: true, encoding: .utf8)
         try "marker".write(to: markerURL, atomically: true, encoding: .utf8)
 
@@ -319,7 +360,10 @@ final class CrashDiagnosticsTests: XCTestCase {
         let io = CrashDiagnostics.PreviousCrashIO(
             markerExists: { _ in false },
             readLastRecordLine: { _ in "不应被读" },
-            removeMarker: { _ in removes += 1; return true },
+            removeMarker: { _ in
+                removes += 1
+                return true
+            },
             log: { logged.append($0) })
         XCTAssertNil(CrashDiagnostics.reportPreviousCrashIfNeeded(userDataDir: tempDir.path, io: io))
         XCTAssertTrue(logged.isEmpty)
@@ -329,8 +373,9 @@ final class CrashDiagnosticsTests: XCTestCase {
     func testClearMarkerIsIdempotentAndSilent() throws {
         let marker = CrashDiagnostics.markerURL(userDataDir: tempDir.path)
         CrashDiagnostics.clearMarker(at: marker)
-        try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: marker.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         try "x".write(to: marker, atomically: true, encoding: .utf8)
         CrashDiagnostics.clearMarker(at: marker)
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
@@ -338,8 +383,9 @@ final class CrashDiagnosticsTests: XCTestCase {
 
     func testLastRecordLineTakesTheLastNonEmptyLine() throws {
         let url = CrashDiagnostics.crashLogURL(userDataDir: tempDir.path)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         try "first\n\nsecond\n".write(to: url, atomically: true, encoding: .utf8)
         XCTAssertEqual(CrashDiagnostics.lastRecordLine(at: url), "second")
         XCTAssertNil(CrashDiagnostics.lastRecordLine(at: tempDir.appendingPathComponent("missing.log")))
@@ -368,8 +414,9 @@ final class CrashDiagnosticsTests: XCTestCase {
         let second = ShellLog.openSignalSafeLeaf(url: url, maxBytes: 16)
         XCTAssertGreaterThanOrEqual(second, 0)
         close(second)
-        XCTAssertEqual(try Data(contentsOf: url).count, 0,
-                       "超过上限的旧记录在安装期整体清零（信号上下文不做 rename 轮转）")
+        XCTAssertEqual(
+            try Data(contentsOf: url).count, 0,
+            "超过上限的旧记录在安装期整体清零（信号上下文不做 rename 轮转）")
     }
 
     func testSignalSafeLeafRefusesASymlink() throws {
@@ -379,41 +426,52 @@ final class CrashDiagnosticsTests: XCTestCase {
         try "outside".write(to: outside, atomically: true, encoding: .utf8)
         let leaf = directory.appendingPathComponent(CrashDiagnostics.crashLogFileName)
         try FileManager.default.createSymbolicLink(at: leaf, withDestinationURL: outside)
-        XCTAssertEqual(ShellLog.openSignalSafeLeaf(url: leaf), -1,
-                       "叶子是符号链接时必须拒绝（O_NOFOLLOW + 安装期判据）")
-        XCTAssertEqual(try String(contentsOf: outside, encoding: .utf8), "outside",
-                       "绝不写到链接目标")
+        XCTAssertEqual(
+            ShellLog.openSignalSafeLeaf(url: leaf), -1,
+            "叶子是符号链接时必须拒绝（O_NOFOLLOW + 安装期判据）")
+        XCTAssertEqual(
+            try String(contentsOf: outside, encoding: .utf8), "outside",
+            "绝不写到链接目标")
     }
 
     // MARK: - 接线与纪律（源码锁步）
 
     func testAppDelegateConsumesTheMarkerBeforeInstalling() throws {
         let source = try repositoryFile("Sources/DSHChamber/AppDelegate.swift")
-        let report = try XCTUnwrap(source.range(of: "CrashDiagnostics.reportPreviousCrashIfNeeded(userDataDir: stateDir)"))
-        let install = try XCTUnwrap(source.range(of: "crashDiagnostics = CrashDiagnostics.install(userDataDir: stateDir)"))
-        XCTAssertLessThan(report.lowerBound, install.lowerBound,
-                          "必须先消费上次标记，再安装本次处理器")
+        let report = try XCTUnwrap(
+            source.range(of: "CrashDiagnostics.reportPreviousCrashIfNeeded(userDataDir: stateDir)"))
+        let install = try XCTUnwrap(
+            source.range(of: "crashDiagnostics = CrashDiagnostics.install(userDataDir: stateDir)"))
+        XCTAssertLessThan(
+            report.lowerBound, install.lowerBound,
+            "必须先消费上次标记，再安装本次处理器")
         let terminate = try XCTUnwrap(source.range(of: "func applicationWillTerminate"))
         let terminateBody = String(source[terminate.lowerBound...].prefix(800))
-        XCTAssertTrue(terminateBody.contains("crashDiagnostics?.clearMarker()"),
-                      "正常退出路径必须清除「上次异常退出」标记")
+        XCTAssertTrue(
+            terminateBody.contains("crashDiagnostics?.clearMarker()"),
+            "正常退出路径必须清除「上次异常退出」标记")
     }
 
     func testSignalHandlerRebuildsDefaultDispositionAndReraises() throws {
         let source = try repositoryFile("Sources/DSHChamber/CrashDiagnostics.swift")
-        XCTAssertTrue(source.contains("NSSetUncaughtExceptionHandler(handler)"),
-                      "必须安装未捕获异常处理器（live seam）")
-        XCTAssertTrue(source.contains("sigaction(signo, &action, nil) == 0"),
-                      "必须安装六个致命信号处理器（live seam）")
+        XCTAssertTrue(
+            source.contains("NSSetUncaughtExceptionHandler(handler)"),
+            "必须安装未捕获异常处理器（live seam）")
+        XCTAssertTrue(
+            source.contains("sigaction(signo, &action, nil) == 0"),
+            "必须安装六个致命信号处理器（live seam）")
         let handler = try XCTUnwrap(source.range(of: "static func handleSignal(_ signo: Int32)"))
         let body = String(source[handler.lowerBound...].prefix(900))
-        XCTAssertTrue(body.contains("signal(signo, SIG_DFL)"),
-                      "写记录后必须恢复默认处置")
-        XCTAssertTrue(body.contains("raise(signo)"),
-                      "必须重发信号——绝不吞掉信号（系统 DiagnosticReports 面不变）")
+        XCTAssertTrue(
+            body.contains("signal(signo, SIG_DFL)"),
+            "写记录后必须恢复默认处置")
+        XCTAssertTrue(
+            body.contains("raise(signo)"),
+            "必须重发信号——绝不吞掉信号（系统 DiagnosticReports 面不变）")
         XCTAssertTrue(body.contains("crashExceptionRecordWritten == 0"))
-        XCTAssertTrue(source.contains("crashExceptionRecordWritten = 1"),
-                      "异常路径写过后不再写第二条（避免标记里只剩 SIGABRT）")
+        XCTAssertTrue(
+            source.contains("crashExceptionRecordWritten = 1"),
+            "异常路径写过后不再写第二条（避免标记里只剩 SIGABRT）")
     }
 
     // MARK: - B3：纯整数 civil-date 换算（gmtime_r 不在 async-signal-safe 名单）
@@ -423,13 +481,16 @@ final class CrashDiagnosticsTests: XCTestCase {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.formatOptions = [.withInternetDateTime]
-        for epoch: Int64 in [0, 1, 86_399, 86_400, 951_782_399, 951_782_400,
-                             1_700_000_000, 1_800_000_000, 2_000_000_000, 4_102_444_800,
-                             -1, -86_401] {
+        for epoch: Int64 in [
+            0, 1, 86_399, 86_400, 951_782_399, 951_782_400,
+            1_700_000_000, 1_800_000_000, 2_000_000_000, 4_102_444_800,
+            -1, -86_401,
+        ] {
             let date = CrashDiagnostics.utcCivilDate(epoch: epoch)
-            let actual = String(format: "%04d-%02d-%02dT%02d:%02d:%02dZ",
-                                date.year, date.month, date.day,
-                                date.hour, date.minute, date.second)
+            let actual = String(
+                format: "%04d-%02d-%02dT%02d:%02d:%02dZ",
+                date.year, date.month, date.day,
+                date.hour, date.minute, date.second)
             let expected = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(epoch)))
             XCTAssertEqual(actual, expected, "epoch=\(epoch) 必须与 ISO8601 文本逐字节相同")
         }
@@ -443,20 +504,24 @@ final class CrashDiagnosticsTests: XCTestCase {
             XCTAssertTrue(CrashDiagnostics.emitForTesting(signal: SIGABRT, epoch: epoch))
         }
         let expected = epochs.map {
-            CrashDiagnostics.formatRecord(kind: "signal", name: "SIGABRT", signo: SIGABRT,
-                                          bundleVersion: "0.16.0", pid: 4242, epoch: $0,
-                                          source: CrashDiagnostics.recordSource,
-                                          phase: CrashDiagnostics.phaseStartupLabel) + "\n"
+            CrashDiagnostics.formatRecord(
+                kind: "signal", name: "SIGABRT", signo: SIGABRT,
+                bundleVersion: "0.16.0", pid: 4242, epoch: $0,
+                source: CrashDiagnostics.recordSource,
+                phase: CrashDiagnostics.phaseStartupLabel) + "\n"
         }.joined()
-        XCTAssertEqual(try String(contentsOf: installation.crashLogURL, encoding: .utf8), expected,
-                       "处理器路径必须与 formatRecord 逐字节一致（B3 后仍是同一 UTC 文本）")
+        XCTAssertEqual(
+            try String(contentsOf: installation.crashLogURL, encoding: .utf8), expected,
+            "处理器路径必须与 formatRecord 逐字节一致（B3 后仍是同一 UTC 文本）")
         let last = try XCTUnwrap(epochs.last)
-        XCTAssertEqual(try String(contentsOf: installation.markerURL, encoding: .utf8),
-                       CrashDiagnostics.formatRecord(kind: "signal", name: "SIGABRT", signo: SIGABRT,
-                                                     bundleVersion: "0.16.0", pid: 4242, epoch: last,
-                                                     source: CrashDiagnostics.recordSource,
-                                                     phase: CrashDiagnostics.phaseStartupLabel) + "\n",
-                       "标记文件里就是最近一条记录（O_TRUNC 单条语义不变）")
+        XCTAssertEqual(
+            try String(contentsOf: installation.markerURL, encoding: .utf8),
+            CrashDiagnostics.formatRecord(
+                kind: "signal", name: "SIGABRT", signo: SIGABRT,
+                bundleVersion: "0.16.0", pid: 4242, epoch: last,
+                source: CrashDiagnostics.recordSource,
+                phase: CrashDiagnostics.phaseStartupLabel) + "\n",
+            "标记文件里就是最近一条记录（O_TRUNC 单条语义不变）")
     }
 
     /// B3 源码锁步：信号路径不得再出现 gmtime_r；design 25 §5.4 的处理器调用清单
@@ -470,35 +535,43 @@ final class CrashDiagnosticsTests: XCTestCase {
 
     func testSignalPathAvoidsGmtimeAndDesignDocIsSynced() throws {
         let source = try repositoryFile("Sources/DSHChamber/CrashDiagnostics.swift")
-        XCTAssertFalse(codeWithoutComments(source).contains("gmtime_r"),
-                       "可执行源码不得含 gmtime_r（不在 async-signal-safe 名单，B3）")
-        XCTAssertTrue(source.contains("static func utcCivilDate"),
-                      "时间换算必须是本文件内的纯整数函数")
+        XCTAssertFalse(
+            codeWithoutComments(source).contains("gmtime_r"),
+            "可执行源码不得含 gmtime_r（不在 async-signal-safe 名单，B3）")
+        XCTAssertTrue(
+            source.contains("static func utcCivilDate"),
+            "时间换算必须是本文件内的纯整数函数")
         let prefix = try XCTUnwrap(source.range(of: "static func renderTimestampPrefix"))
         let body = String(source[prefix.lowerBound...].prefix(1300))
         XCTAssertTrue(body.contains("utcCivilDate(epoch: epoch)"))
         XCTAssertFalse(body.contains("Formatter"))
         let design = try repositoryFile("../docs/design/desktop/25-macos-swift-native-shell.md")
-        XCTAssertFalse(design.contains("gmtime_r(3)"),
-                       "design 25 §5.4 的处理器调用清单不得再把 gmtime_r(3) 写成调用（B3）")
-        XCTAssertTrue(design.contains("纯整数 civil-date"),
-                      "§5.4 必须声明改用纯整数 civil-date 换算")
+        XCTAssertFalse(
+            design.contains("gmtime_r(3)"),
+            "design 25 §5.4 的处理器调用清单不得再把 gmtime_r(3) 写成调用（B3）")
+        XCTAssertTrue(
+            design.contains("纯整数 civil-date"),
+            "§5.4 必须声明改用纯整数 civil-date 换算")
         let disassemblyStart = try XCTUnwrap(design.range(of: "release 反汇编可验"))
         let disassembly = String(design[disassemblyStart.lowerBound...].prefix(400))
-        XCTAssertTrue(disassembly.contains("fstat"),
-                      "release 反汇编调用清单必须含 fstat（B5）")
-        XCTAssertFalse(disassembly.contains("gmtime_r"),
-                       "调用清单不得再出现 gmtime_r（B3）")
+        XCTAssertTrue(
+            disassembly.contains("fstat"),
+            "release 反汇编调用清单必须含 fstat（B5）")
+        XCTAssertFalse(
+            disassembly.contains("gmtime_r"),
+            "调用清单不得再出现 gmtime_r（B3）")
     }
 
     // MARK: - B5：标记叶子的常规文件判据
 
     func testMarkerLeafVerdictRequiresRegularFileWithOneLink() {
         XCTAssertTrue(CrashDiagnostics.markerLeafAccepted(mode: S_IFREG | 0o600, nlink: 1))
-        XCTAssertFalse(CrashDiagnostics.markerLeafAccepted(mode: S_IFIFO | 0o600, nlink: 1),
-                       "FIFO 不是可写标记叶子")
-        XCTAssertFalse(CrashDiagnostics.markerLeafAccepted(mode: S_IFREG | 0o600, nlink: 2),
-                       "硬链接（nlink>1）不是可写标记叶子")
+        XCTAssertFalse(
+            CrashDiagnostics.markerLeafAccepted(mode: S_IFIFO | 0o600, nlink: 1),
+            "FIFO 不是可写标记叶子")
+        XCTAssertFalse(
+            CrashDiagnostics.markerLeafAccepted(mode: S_IFREG | 0o600, nlink: 2),
+            "硬链接（nlink>1）不是可写标记叶子")
         XCTAssertFalse(CrashDiagnostics.markerLeafAccepted(mode: S_IFDIR | 0o700, nlink: 1))
         XCTAssertFalse(CrashDiagnostics.markerLeafAccepted(mode: S_IFLNK | 0o777, nlink: 1))
     }
@@ -522,20 +595,23 @@ final class CrashDiagnosticsTests: XCTestCase {
 
         var bytes = [UInt8](repeating: 0, count: 64)
         let readCount = read(reader, &bytes, bytes.count)
-        XCTAssertLessThanOrEqual(readCount, 0,
-                                 "fstat 判据拒绝 FIFO：标记路径不得出现任何字节")
+        XCTAssertLessThanOrEqual(
+            readCount, 0,
+            "fstat 判据拒绝 FIFO：标记路径不得出现任何字节")
     }
 
     func testMarkerWriteUsesTheSameRegularFileDiscipline() throws {
         let source = try repositoryFile("Sources/DSHChamber/CrashDiagnostics.swift")
         let writeStart = try XCTUnwrap(source.range(of: "static func writeRecord"))
         let writeBody = String(source[writeStart.lowerBound...].prefix(900))
-        XCTAssertTrue(writeBody.contains("openMarkerLeaf("),
-                      "标记必须经判据打开（B5）")
+        XCTAssertTrue(
+            writeBody.contains("openMarkerLeaf("),
+            "标记必须经判据打开（B5）")
         let openStart = try XCTUnwrap(source.range(of: "static func openMarkerLeaf"))
         let openBody = String(source[openStart.lowerBound...].prefix(900))
-        XCTAssertTrue(openBody.contains("fstat(descriptor, &info)"),
-                      "fstat 在安全名单内（B5）")
+        XCTAssertTrue(
+            openBody.contains("fstat(descriptor, &info)"),
+            "fstat 在安全名单内（B5）")
         XCTAssertTrue(openBody.contains("markerLeafAccepted(mode: info.st_mode, nlink: info.st_nlink)"))
         XCTAssertTrue(openBody.contains("O_NOFOLLOW"))
     }

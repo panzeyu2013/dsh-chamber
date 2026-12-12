@@ -11,7 +11,10 @@ import { useEffect, useRef } from 'react'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { expandSearch, getSourceSearch } from '@dsh-chamber/dsh-chamber-client-core/search-state'
-import { subscribeShortcutRequests, type ShortcutRequestStamp } from '@dsh-chamber/dsh-chamber-client-core/shortcut-requests'
+import {
+  subscribeShortcutRequests,
+  type ShortcutRequestStamp,
+} from '@dsh-chamber/dsh-chamber-client-core/shortcut-requests'
 import { getViewPrefs, updateViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { decidePageShortcut } from './sidebar-shortcut-decision.ts'
 
@@ -53,7 +56,7 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
     const initial = stable.current
     const id = initial.chamberInstanceId
     if (id === undefined || (!initial.searchWired && !initial.addWired)) return
-    return subscribeShortcutRequests((request) => {
+    return subscribeShortcutRequests(request => {
       const current = stable.current
       const now = performance.now()
       if (last.current.sourceId !== id) {
@@ -85,7 +88,5 @@ export function useSidebarShortcutRequests(options: SidebarShortcutRequestOption
       }
       current.openWorkspaceBrowser(server)
     })
-  }, [
-    options.chamberInstanceId, options.searchWired, options.addWired,
-  ])
+  }, [options.chamberInstanceId, options.searchWired, options.addWired])
 }

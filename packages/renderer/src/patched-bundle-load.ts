@@ -103,20 +103,27 @@ export async function fetchPluginBundleText(url: string, options: BundleTextRead
     return text
   }
   if (options.budget === 'caller-held') return await read()
-  return await runWithHttpBudget({
-    sourceId: options.sourceId,
-    kind: 'bundle',
-    lane: 'background',
-    leaseMs: httpBudgetLeaseFor(options.timeoutMs),
-    // Queue rather than refuse on a momentarily busy page: the boot is about to
-    // decide interchangeability, and a budget refusal must not become a source fact.
-    queueDeadlineAt: Date.now() + 1_500,
-    label: 'plugin-identity:' + url,
-  }, read)
+  return await runWithHttpBudget(
+    {
+      sourceId: options.sourceId,
+      kind: 'bundle',
+      lane: 'background',
+      leaseMs: httpBudgetLeaseFor(options.timeoutMs),
+      // Queue rather than refuse on a momentarily busy page: the boot is about to
+      // decide interchangeability, and a budget refusal must not become a source fact.
+      queueDeadlineAt: Date.now() + 1_500,
+      label: 'plugin-identity:' + url,
+    },
+    read,
+  )
 }
 
 /** Anchor-miss policy of one loadable bundle patch. */
-export type LoadableBundleAnchorMiss = 'refuse' | 'degrade-unpatched' | 'degrade-unpatched-optional' | 'refuse-unpatched-optional'
+export type LoadableBundleAnchorMiss =
+  | 'refuse'
+  | 'degrade-unpatched'
+  | 'degrade-unpatched-optional'
+  | 'refuse-unpatched-optional'
 
 /**
  * The structural patch contract the loader needs. Both tables satisfy it: the official
@@ -195,7 +202,9 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
     let operationSettled = false
     let timer: unknown
     let settleOutcome!: (loaded: boolean) => void
-    const bundleOutcome = new Promise<boolean>((resolveOutcome) => { settleOutcome = resolveOutcome })
+    const bundleOutcome = new Promise<boolean>(resolveOutcome => {
+      settleOutcome = resolveOutcome
+    })
     const settle = (loaded: boolean, action: () => void): void => {
       if (operationSettled) return
       operationSettled = true
@@ -213,19 +222,28 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
     timer = deps.setTimeout(() => {
       if (requestSettled) return
       requestSettled = true
-      reject(deps.createTimeoutError(
-        `dsh-chamber: patched bundle ${url} timed out after ${deps.timeoutMs}ms`,
-        bundleOutcome,
-      ))
+      reject(
+        deps.createTimeoutError(
+          `dsh-chamber: patched bundle ${url} timed out after ${deps.timeoutMs}ms`,
+          bundleOutcome,
+        ),
+      )
     }, deps.timeoutMs)
     const routeRequired = patch.anchorMiss === 'refuse-unpatched-optional'
     const optional = routeRequired || patch.anchorMiss === 'degrade-unpatched-optional'
     const fallback = async (reason: string): Promise<void> => {
       if (routeRequired) {
-        throw new BundlePatchRefusal(patch.packageId,
-          `dsh-chamber: host route adaptation for ${patch.packageId} failed (${reason}) — ${patch.reason}`, true)
+        throw new BundlePatchRefusal(
+          patch.packageId,
+          `dsh-chamber: host route adaptation for ${patch.packageId} failed (${reason}) — ${patch.reason}`,
+          true,
+        )
       }
-      try { deps.onFallback?.({ packageId: patch.packageId, reason, url }) } catch { /* diagnostics never break the load */ }
+      try {
+        deps.onFallback?.({ packageId: patch.packageId, reason, url })
+      } catch {
+        /* diagnostics never break the load */
+      }
       await deps.loadUnpatched(url)
     }
     void (async (): Promise<void> => {
@@ -255,16 +273,27 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
           // Core-row degrade: delegate to the untouched script-element path. Running the
           // served text through `new Function` could turn an ESM-only skewed bundle into a
           // SyntaxError and thus into the very boot failure degrade exists to avoid.
-          try { deps.onAnchorMiss?.({ packageId: patch.packageId, anchors: patch.anchors, url }) } catch { /* diagnostics never break the load */ }
+          try {
+            deps.onAnchorMiss?.({ packageId: patch.packageId, anchors: patch.anchors, url })
+          } catch {
+            /* diagnostics never break the load */
+          }
           await deps.loadUnpatched(url)
           return
         }
         // The official optional row cannot run safely without its rewrite.
         // Carry its identity so boot can omit the row without dropping the source.
-        throw new BundlePatchRefusal(patch.packageId,
-          'dsh-chamber: runtime patch for ' + patch.packageId + ' matched no unique anchor (anchors: '
-          + String(patch.anchors) + ') in ' + url
-          + '; refusing to load the unpatched bundle — ' + patch.reason, true,
+        throw new BundlePatchRefusal(
+          patch.packageId,
+          'dsh-chamber: runtime patch for ' +
+            patch.packageId +
+            ' matched no unique anchor (anchors: ' +
+            String(patch.anchors) +
+            ') in ' +
+            url +
+            '; refusing to load the unpatched bundle — ' +
+            patch.reason,
+          true,
         )
       }
       if (optional && deps.compile !== undefined) {
@@ -282,8 +311,14 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
       }
       deps.execute(patched, url)
     })().then(
-      () => { settle(true, resolve) },
-      (error: unknown) => { settle(false, () => { reject(error) }) },
+      () => {
+        settle(true, resolve)
+      },
+      (error: unknown) => {
+        settle(false, () => {
+          reject(error)
+        })
+      },
     )
   })
 }
@@ -296,6 +331,10 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
  * @param text - the patched bundle text.
  * @param url - the bundle URL (stack attribution only; never executed).
  */
-export function executePatchedBundle(text: string, url: string, compile: (source: string) => Function = Function): void {
+export function executePatchedBundle(
+  text: string,
+  url: string,
+  compile: (source: string) => Function = Function,
+): void {
   compile(text + '\n//# sourceURL=' + sanitizeSourceUrl(url))()
 }

@@ -50,16 +50,16 @@ export interface PresentationThresholds {
 
 /** What the frame should render. One value, not three booleans to combine. */
 export type PresentationMode =
-  | 'failure'       // the failure overlay owns the screen
-  | 'deferred'      // source not connected: show 'connect' + server switch
-  | 'loading'       // plain progress face
+  | 'failure' // the failure overlay owns the screen
+  | 'deferred' // source not connected: show 'connect' + server switch
+  | 'loading' // plain progress face
   | 'loading-stuck' // progress face WITH actions (retry/switch/reload)
-  | 'contents'      // the tenant is visible (no veil)
+  | 'contents' // the tenant is visible (no veil)
 
 /** Whether the TENANT is covered by the frame. */
 export type VeilState =
-  | 'released'   // tenant visible, nothing pending
-  | 'held'       // tenant covered; releaseAtMonoMs is a finite future moment
+  | 'released' // tenant visible, nothing pending
+  | 'held' // tenant covered; releaseAtMonoMs is a finite future moment
   | 'actionable' // tenant visible AND recovery actions belong on screen
 
 export interface PresentationFrame {
@@ -75,10 +75,7 @@ export interface PresentationFrame {
 /** The bound for one surface phase, from the threshold table. `unknown` shares the
  * absent bound: a phase this build cannot read is not evidence of content, and the
  * shell's own loading surface plus the boot-gap banner beat holding an opaque veil. */
-export function surfaceBoundMs(
-  phase: SessionSurfacePhase,
-  thresholds: PresentationThresholds,
-): number {
+export function surfaceBoundMs(phase: SessionSurfacePhase, thresholds: PresentationThresholds): number {
   const safe = usableThresholds(thresholds)
   switch (phase) {
     case 'active':
@@ -98,8 +95,11 @@ export function surfaceBoundMs(
  * be scheduled for release.
  */
 function usableThresholds(thresholds: PresentationThresholds): PresentationThresholds {
-  const candidates = [thresholds.veilActionsAfterMs, thresholds.surfaceMaxHoldMs, thresholds.surfaceAbsentFallbackMs]
-    .filter((value) => Number.isFinite(value) && value >= 0)
+  const candidates = [
+    thresholds.veilActionsAfterMs,
+    thresholds.surfaceMaxHoldMs,
+    thresholds.surfaceAbsentFallbackMs,
+  ].filter(value => Number.isFinite(value) && value >= 0)
   const fallback = candidates.length > 0 ? Math.max(...candidates) : 0
   const usable = (value: number): number => (Number.isFinite(value) && value >= 0 ? value : fallback)
   return {
@@ -150,7 +150,10 @@ export function planVeilTimer(frame: PresentationFrame, nowMonoMs: number): numb
   if (!(delay > 0)) {
     throw new Error(
       'planVeilTimer: a held frame must release in the future (releaseAt=' +
-      String(frame.releaseAtMonoMs) + ', now=' + String(nowMonoMs) + ')',
+        String(frame.releaseAtMonoMs) +
+        ', now=' +
+        String(nowMonoMs) +
+        ')',
     )
   }
   return delay
@@ -167,10 +170,7 @@ export function planVeilTimer(frame: PresentationFrame, nowMonoMs: number): numb
  * rolled-back clock HOLDs with a finite future deadline rather than releasing or
  * re-arming at 0 ms.
  */
-export function decidePresentation(
-  facts: PresentationFacts,
-  thresholds: PresentationThresholds,
-): PresentationFrame {
+export function decidePresentation(facts: PresentationFacts, thresholds: PresentationThresholds): PresentationFrame {
   const safe = usableThresholds(thresholds)
   if (facts.failureOverlayVisible) {
     return releasedFrame('failure', false, facts.nowMs)
@@ -203,9 +203,8 @@ export function decidePresentation(
     return releasedFrame('contents', false, facts.nowMs)
   }
   const bound = surfaceBoundMs(phase, safe)
-  const base = phase === 'absent' || phase === 'unknown'
-    ? (facts.absentSinceMs ?? facts.holdStartedAtMs)
-    : facts.holdStartedAtMs
+  const base =
+    phase === 'absent' || phase === 'unknown' ? (facts.absentSinceMs ?? facts.holdStartedAtMs) : facts.holdStartedAtMs
   const elapsed = elapsedSince(base, facts.nowMs)
   if (elapsed === null) {
     // Clock not anchored or rolled back: hold with a finite future deadline (never a 0 ms re-arm).
@@ -221,10 +220,13 @@ export function decidePresentation(
 
 /** Upper bound of the veil for one attempt: the threshold table plus the two caller-owned
  * budgets - the single answer to "how long can the user be parked". */
-export function veilUpperBoundMs(thresholds: PresentationThresholds, extra: {
-  readonly bootTimeoutMs: number
-  readonly reclaimSweepMs: number
-}): number {
+export function veilUpperBoundMs(
+  thresholds: PresentationThresholds,
+  extra: {
+    readonly bootTimeoutMs: number
+    readonly reclaimSweepMs: number
+  },
+): number {
   const surfaceWorst = Math.max(thresholds.surfaceMaxHoldMs, thresholds.surfaceAbsentFallbackMs)
   return extra.bootTimeoutMs + extra.reclaimSweepMs + Math.max(surfaceWorst, thresholds.veilActionsAfterMs)
 }

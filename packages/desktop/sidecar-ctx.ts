@@ -18,14 +18,28 @@ import { DEFAULT_CHAMBER_SETTINGS, readSettingsFile } from './chamber-settings.t
 import type { ChamberSettings, DebugRuntimeReadBack } from './chamber-settings.ts'
 import { describeError } from './describe-error.ts'
 import type { ChamberHostPackageDescriptor } from './control-plane-module.ts'
-import { createHostAssembly, type HostAssembly, type HostAssemblyEdges, type HostLocalSpawnGates } from './host-assembly.ts'
+import {
+  createHostAssembly,
+  type HostAssembly,
+  type HostAssemblyEdges,
+  type HostLocalSpawnGates,
+} from './host-assembly.ts'
 import { packageDirName } from './host-package-dirs.ts'
-import { ARCHIVE_CLEANUP_PACKAGE_NAME, CHAMBER_HOST_PACKAGES, CLIENT_GRAPH_PACKAGE_NAME, GIT_WORKTREE_PACKAGE_NAME } from './plugin-sync.ts'
+import {
+  ARCHIVE_CLEANUP_PACKAGE_NAME,
+  CHAMBER_HOST_PACKAGES,
+  CLIENT_GRAPH_PACKAGE_NAME,
+  GIT_WORKTREE_PACKAGE_NAME,
+} from './plugin-sync.ts'
 import { bundledPnpmEntryCandidates, firstExistingPnpmEntry } from './pnpm-launcher.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { chamberSettingsFilePath } from './shell-core.ts'
 import type { HostMessageOptions, ShellAssemblyCtx } from './shell-core.ts'
-import { createHeadlessUpdateController, resolveEffectiveUpdateChannel, type NativeUpdaterBridge } from './update-headless.ts'
+import {
+  createHeadlessUpdateController,
+  resolveEffectiveUpdateChannel,
+  type NativeUpdaterBridge,
+} from './update-headless.ts'
 
 /** 打包布局：host 包构建产物目录 = `<sidecarDir>/dist/<packageDirName>`。 */
 export function packagedHostPackageDir(sidecarDir: string, packageDirName: string): string {
@@ -64,11 +78,7 @@ export function findWorkspaceRoot(startDir: string, maxDepth = 8): string | null
 
 /** host 包源目录解析：显式 CLI 目录 > workspace 根 packages/<dir>（package.json 存在）
  *  > 打包布局 <moduleDir>/dist/<dir>。返回值不保证存在——seed 侧按存在性 loud 过滤。 */
-export function resolveHostPackageSourceDir(
-  packageDir: string,
-  explicit: string | null,
-  moduleDir: string,
-): string {
+export function resolveHostPackageSourceDir(packageDir: string, explicit: string | null, moduleDir: string): string {
   if (explicit !== null) return explicit
   const workspaceRoot = findWorkspaceRoot(moduleDir)
   if (workspaceRoot !== null) {
@@ -111,7 +121,7 @@ export interface HeadlessCtxInputs {
   /** 内建 dsh workspace（--dsh-path；打包 = Resources/vendor/dsh，dev = repo ref-dsh
    *  等位）——启动事务 builtin 分支与 bundled 版本解析共用。 */
   builtinDshWorkspace: string | null
-/** 当前 chamber 版本（shellVersion）——更新控制器 currentVersion / 通道判定输入。 */
+  /** 当前 chamber 版本（shellVersion）——更新控制器 currentVersion / 通道判定输入。 */
   chamberVersion?: string
   /** chamber host 包源目录（--host-*-dir；null = 缺省解析）。openIn 只喂本地控制面播种
    *  （localOnly 行），不进远端 seed 数组。 */
@@ -155,10 +165,10 @@ export function chamberHostSourceDirsFor(
     if (descriptor.localOnly === true) continue
     if (!Object.hasOwn(explicitByPackageName, descriptor.insert.name)) {
       throw new Error(
-        `chamber host 包 '${descriptor.insert.name}' (insert id '${descriptor.insert.id}', `
-        + `probe '${descriptor.probe.method}') 在注册表里非 localOnly，但 sidecar 源目录映射缺少 sourceDir 键 `
-        + `'${descriptor.insert.name}'：远端 seed 与 gateway 上传都会跳过该域。请在 chamberHostSourceDirsFor `
-        + '登记该域（--host-<domain>-dir 输入或等价缺省解析）',
+        `chamber host 包 '${descriptor.insert.name}' (insert id '${descriptor.insert.id}', ` +
+          `probe '${descriptor.probe.method}') 在注册表里非 localOnly，但 sidecar 源目录映射缺少 sourceDir 键 ` +
+          `'${descriptor.insert.name}'：远端 seed 与 gateway 上传都会跳过该域。请在 chamberHostSourceDirsFor ` +
+          '登记该域（--host-<domain>-dir 输入或等价缺省解析）',
       )
     }
     sourceDirs[descriptor.insert.name] = resolveHostPackageSourceDir(
@@ -240,13 +250,14 @@ export async function buildHeadlessCtx(
   // 能力由壳的 `--native-updater-beta` 声明（= Info.plist DSHChamberStableFeedURL 与
   // DSHChamberBetaFeedURL 两条 URL 都已注入且形状可用；沿用 beta 名字避免连锁改名）；
   // 无原生腿（dev GitHub releases 发现）时能力恒可用（偏好直接决定发现通道）。
-  const betaSubscriptionAvailable = (inputs.nativeUpdater ?? null) === null
-    ? true
-    : inputs.nativeBetaChannelSwitch === true
+  const betaSubscriptionAvailable =
+    (inputs.nativeUpdater ?? null) === null ? true : inputs.nativeBetaChannelSwitch === true
   /** 偏好 true 但本构建无通道 URL 对：loud（绝不静默把「已开启」呈现成生效）。 */
   const warnBetaPreferenceIgnored = (betaUpdates: boolean | undefined): void => {
     if (betaUpdates === true && !betaSubscriptionAvailable) {
-      console.warn('[sidecar] betaUpdates=true 不生效：本构建的通道 URL 对不可用（壳未传 --native-updater-beta 或形状非法），生效更新通道保持 stable')
+      console.warn(
+        '[sidecar] betaUpdates=true 不生效：本构建的通道 URL 对不可用（壳未传 --native-updater-beta 或形状非法），生效更新通道保持 stable',
+      )
     }
   }
   warnBetaPreferenceIgnored(settings.betaUpdates)
@@ -306,10 +317,12 @@ export async function buildHeadlessCtx(
         settings = next
         // beta 偏好变更即时生效：重算生效通道（控制器内部同值 no-op——绝不空推一帧）。
         if (next.betaUpdates !== previousBetaUpdates) warnBetaPreferenceIgnored(next.betaUpdates)
-        updateController.setChannel(resolveEffectiveUpdateChannel(process.env, {
-          betaUpdates: next.betaUpdates,
-          betaSubscriptionAvailable,
-        }))
+        updateController.setChannel(
+          resolveEffectiveUpdateChannel(process.env, {
+            betaUpdates: next.betaUpdates,
+            betaSubscriptionAvailable,
+          }),
+        )
       },
     },
     // A 组设置副作用叶：两叶 async，await edges.sendEdge 的 B 桥应答。失败语义与
@@ -353,9 +366,7 @@ export async function buildHeadlessCtx(
         return { inspectable: false, apiAvailable: true, reason: detail }
       }
     },
-    setLoginItem: async (
-      enabled: boolean,
-    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    setLoginItem: async (enabled: boolean): Promise<{ ok: true } | { ok: false; error: string }> => {
       // await B 桥应答后折算 {ok:true}|{ok:false,error}：transport 失败与应答体失败一律
       // 映射 {ok:false,error}，走 loud 返回 + keepAwake 回滚 + 不持久化（与 Electron 同形）。
       try {
@@ -376,7 +387,9 @@ export async function buildHeadlessCtx(
       }
     },
     isQuitting: () => quittingRequested,
-    markQuitting: () => { quittingRequested = true },
+    markQuitting: () => {
+      quittingRequested = true
+    },
     appSessionId: inputs.appSessionId ?? null,
     hostFacts: { flavor: 'swift', trayPresent: () => true },
     // 无 safeStorage 适配器 → 0600 plaintext 回退 + loud 注册（Swift 非 win32，
@@ -427,7 +440,7 @@ export async function buildHeadlessCtx(
           return undefined
         },
       },
-    ) as ((..._args: never[]) => never)
+    ) as (..._args: never[]) => never
   const ctx = new Proxy(assembly.ctx as object, {
     get(target: Record<string, unknown>, key: string | symbol) {
       if (typeof key === 'symbol') return undefined

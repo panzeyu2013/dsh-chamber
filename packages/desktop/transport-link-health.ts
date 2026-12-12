@@ -7,7 +7,9 @@
  */
 import { reduceLinkHealth, type LinkHealthReduction, type LinkPolicy } from './transport-health.ts'
 import {
-  type TransportInstanceSpec, type TransportProbeEndpoint, type TransportProvider,
+  type TransportInstanceSpec,
+  type TransportProbeEndpoint,
+  type TransportProvider,
 } from './transport-provider.ts'
 import { describeError as describeTransportError } from './describe-error.ts'
 import type { InstanceState } from './transport-instance-state.ts'
@@ -60,16 +62,18 @@ export function createLinkHealth(deps: LinkHealthDeps) {
     // Leaving `down` cancels the pending confirmation window: a later down edge
     // must start a FRESH one instead of inheriting the old deadline.
     if (before.health === 'down' && reduction.state.health !== 'down') clearDownGrace(state)
-    const changed = before.health !== reduction.state.health
-      || before.reason !== reduction.state.reason
+    const changed = before.health !== reduction.state.health || before.reason !== reduction.state.reason
     // Every real transition opens (or extends) the watch window: the next heartbeat
     // uses the tight cadence, so a link that just flapped is re-sampled in ~10s
     // instead of waiting out the stable 30s beat.
     if (changed) state.lastLinkEventAt = Date.now()
     if (changed) {
-      appendLogInternal(state, reduction.becameDown ? 'warn' : 'info',
-        `link ${before.health} → ${reduction.state.health}`
-        + (reduction.state.reason === null ? '' : ` (${reduction.state.reason})`))
+      appendLogInternal(
+        state,
+        reduction.becameDown ? 'warn' : 'info',
+        `link ${before.health} → ${reduction.state.health}` +
+          (reduction.state.reason === null ? '' : ` (${reduction.state.reason})`),
+      )
       emitStatus(id, state)
     }
     return reduction
@@ -99,16 +103,19 @@ export function createLinkHealth(deps: LinkHealthDeps) {
    *  budget, else the single-exchange default. */
   function probeBudgetFor(spec: TransportInstanceSpec, providerForSpec: TransportProvider): number {
     try {
-      const declared = typeof providerForSpec.verifyUpBudgetMs === 'function'
-        ? providerForSpec.verifyUpBudgetMs(spec)
-        : providerForSpec.verifyUpBudgetMs
+      const declared =
+        typeof providerForSpec.verifyUpBudgetMs === 'function'
+          ? providerForSpec.verifyUpBudgetMs(spec)
+          : providerForSpec.verifyUpBudgetMs
       return typeof declared === 'number' && Number.isFinite(declared) && declared > 0
         ? declared
         : linkPolicy.probeTimeoutMs
     } catch (error) {
       // A provider-declared budget is an optimization, never a reason to skip the
       // grace: a throwing declaration falls back to the table value.
-      warn(`transport-manager: verifyUpBudgetMs threw for ${spec.id}; using the table fallback: ${describeTransportError(error)}`)
+      warn(
+        `transport-manager: verifyUpBudgetMs threw for ${spec.id}; using the table fallback: ${describeTransportError(error)}`,
+      )
       return linkPolicy.probeTimeoutMs
     }
   }

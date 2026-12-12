@@ -102,8 +102,9 @@ export function createBridgeHydration<TState, TSurface>(
     if (current !== null || queryOwner !== null) return
     const owner = Symbol()
     queryOwner = owner
-    void config.query(api)
-      .then((state) => {
+    void config
+      .query(api)
+      .then(state => {
         if (queryOwner === owner && current === null) accept(state, config.onQuery)
       })
       .catch(() => {
@@ -112,7 +113,8 @@ export function createBridgeHydration<TState, TSurface>(
         attachFailureStreak += 1
         // Let a transient startup failure recover once before the first mount.
         // Sustained failures only merit further reads while someone is waiting.
-        if (config.slowReProbe && (listeners.size > 0 || (initialLoad && attachFailureStreak === 1))) scheduleSlowProbe()
+        if (config.slowReProbe && (listeners.size > 0 || (initialLoad && attachFailureStreak === 1)))
+          scheduleSlowProbe()
       })
   }
 

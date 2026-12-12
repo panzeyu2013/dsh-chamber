@@ -2,7 +2,11 @@ import process from 'node:process'
 import type { Context } from '@deepseek-ai/cordis'
 import { installDesktopQuitInspection, installDesktopUpdateTaskControl } from './upstream-task-inspection.mjs'
 import {
-  isLocalTaskLockAction, isLocalTaskRequest, LOCAL_TASK_DRAIN_TIMEOUT_MS, LOCAL_TASK_PROTECTION, type LocalTaskFacts,
+  isLocalTaskLockAction,
+  isLocalTaskRequest,
+  LOCAL_TASK_DRAIN_TIMEOUT_MS,
+  LOCAL_TASK_PROTECTION,
+  type LocalTaskFacts,
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 
 const LOCK_LEASE_MS = LOCAL_TASK_DRAIN_TIMEOUT_MS + 5_000
@@ -44,12 +48,15 @@ export function installLocalTaskProtection(ctx: Context): void {
       const lease = message.lease
       if (lease === undefined || lock !== undefined) return null
       // Release admission even if a request never drains or its parent abandons the attempt.
-      lock = { lease, timeout: setTimeout(() => { void release(lease) }, LOCK_LEASE_MS).unref() }
+      lock = {
+        lease,
+        timeout: setTimeout(() => {
+          void release(lease)
+        }, LOCK_LEASE_MS).unref(),
+      }
       try {
         const activeTasks = await controlUpdate('lock')
-        const facts = message.action === 'lock-quit'
-          ? await inspectQuit()
-          : { activeTasks, scheduledTasks: false }
+        const facts = message.action === 'lock-quit' ? await inspectQuit() : { activeTasks, scheduledTasks: false }
         return lock?.lease === lease ? facts : null
       } catch {
         await release(lease)

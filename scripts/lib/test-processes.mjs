@@ -21,17 +21,22 @@ export function signalTestGroup(group, signal) {
 
 function processTable() {
   const output = execFileSync('/bin/ps', ['-ax', '-o', 'pid=,ppid=,pgid=,uid=,stat='], { encoding: 'utf8' })
-  return output.trim().split('\n').map(line => {
-    const [pid, parent, group, uid, state] = line.trim().split(/\s+/u)
-    return { pid: Number(pid), parent: Number(parent), group: Number(group), uid: Number(uid), state }
-  })
+  return output
+    .trim()
+    .split('\n')
+    .map(line => {
+      const [pid, parent, group, uid, state] = line.trim().split(/\s+/u)
+      return { pid: Number(pid), parent: Number(parent), group: Number(group), uid: Number(uid), state }
+    })
 }
 
 function liveTestGroups(groups) {
   const wanted = new Set(groups)
-  return new Set(processTable()
-    .filter(({ group, state }) => wanted.has(group) && !state?.startsWith('Z'))
-    .map(({ group }) => group))
+  return new Set(
+    processTable()
+      .filter(({ group, state }) => wanted.has(group) && !state?.startsWith('Z'))
+      .map(({ group }) => group),
+  )
 }
 
 /** Include separately detached groups whose members still descend from our commands. */

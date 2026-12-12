@@ -6,6 +6,7 @@
 //  （QuitGate 状态迁移）、退出确认框的按键映射纯函数（36/76/53 → 取消，其余放行），
 //  以及同进程 AppKit 监视器对 Enter/Esc 的处理（无模态窗）。实际确认框见 GUI 验收。
 import XCTest
+
 @testable import DSHChamber
 
 final class QuitCoordinatorTests: XCTestCase {
@@ -16,8 +17,9 @@ final class QuitCoordinatorTests: XCTestCase {
     /// 英文语言机器（如 CI 的 macOS runner）上这些断言会红。
     override func setUp() {
         super.setUp()
-        XCTAssertTrue(NativeText.setLanguageOverride(.zh),
-                      "zh-Hans 资源必须可解析（打包态 Contents/Resources 或 SwiftPM 资源包）")
+        XCTAssertTrue(
+            NativeText.setLanguageOverride(.zh),
+            "zh-Hans 资源必须可解析（打包态 Contents/Resources 或 SwiftPM 资源包）")
     }
 
     override func tearDown() {
@@ -38,23 +40,28 @@ final class QuitCoordinatorTests: XCTestCase {
     }
 
     func testDecodeValidPayload() {
-        let facts = QuitFacts.decode(factsValue(
-            hideOnClose: .bool(false),
-            needsConfirm: .bool(true),
-            reasons: .array([.string("正在运行的本地 dsh 实例")])))
-        XCTAssertEqual(facts, QuitFacts(
-            hideOnClose: false,
-            quitNeedsConfirm: true,
-            quitReasons: ["正在运行的本地 dsh 实例"]))
+        let facts = QuitFacts.decode(
+            factsValue(
+                hideOnClose: .bool(false),
+                needsConfirm: .bool(true),
+                reasons: .array([.string("正在运行的本地 dsh 实例")])))
+        XCTAssertEqual(
+            facts,
+            QuitFacts(
+                hideOnClose: false,
+                quitNeedsConfirm: true,
+                quitReasons: ["正在运行的本地 dsh 实例"]))
     }
 
     func testInstallQuitKeepsTheInspectionTokenAndLocalizesBothReasons() throws {
-        let facts = try XCTUnwrap(QuitFacts.decode(.object([
-            "hideOnClose": .bool(false),
-            "quitNeedsConfirm": .bool(true),
-            "quitReasons": .array([.string("active-tasks"), .string("scheduled-tasks")]),
-            "installToken": .string("confirmed-inspection"),
-        ])))
+        let facts = try XCTUnwrap(
+            QuitFacts.decode(
+                .object([
+                    "hideOnClose": .bool(false),
+                    "quitNeedsConfirm": .bool(true),
+                    "quitReasons": .array([.string("active-tasks"), .string("scheduled-tasks")]),
+                    "installToken": .string("confirmed-inspection"),
+                ])))
         XCTAssertEqual(facts.installToken, "confirmed-inspection")
         let detail = QuitCoordinator.confirmDetail(reasons: facts.quitReasons)
         XCTAssertTrue(detail.contains(NativeText.string(.quitActiveTasks)))
@@ -70,10 +77,11 @@ final class QuitCoordinatorTests: XCTestCase {
         XCTAssertNil(QuitFacts.decode(factsValue(needsConfirm: .number(1))))
         // 缺 quitReasons 可容忍（默认空）；非字符串条目被过滤。
         XCTAssertEqual(
-            QuitFacts.decode(.object([
-                "hideOnClose": .bool(true),
-                "quitNeedsConfirm": .bool(false),
-            ])),
+            QuitFacts.decode(
+                .object([
+                    "hideOnClose": .bool(true),
+                    "quitNeedsConfirm": .bool(false),
+                ])),
             QuitFacts(hideOnClose: true, quitNeedsConfirm: false, quitReasons: []))
         XCTAssertEqual(
             QuitFacts.decode(factsValue(reasons: .array([.string("a"), .number(1), .bool(true)])))?.quitReasons,
@@ -204,16 +212,19 @@ final class QuitCoordinatorTests: XCTestCase {
     }
 
     private func assertQuitKeyCancels(code: UInt16, characters: String) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: 0, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        let event = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
         var responses: [NSApplication.ModalResponse] = []
-        let response = AppDelegate.runQuitConfirmationAlert(Self.twoButtonQuitAlert(), present: { _ in
-            XCTAssertNil(NSApplication.shared.modalWindow)
-            NSApplication.shared.sendEvent(event)
-            return responses.first ?? .abort
-        }, stop: { responses.append($0) })
+        let response = AppDelegate.runQuitConfirmationAlert(
+            Self.twoButtonQuitAlert(),
+            present: { _ in
+                XCTAssertNil(NSApplication.shared.modalWindow)
+                NSApplication.shared.sendEvent(event)
+                return responses.first ?? .abort
+            }, stop: { responses.append($0) })
 
         XCTAssertEqual(response, .alertSecondButtonReturn)
         XCTAssertEqual(responses, [.alertSecondButtonReturn])
@@ -224,12 +235,14 @@ final class QuitCoordinatorTests: XCTestCase {
     /// 未处理键会响系统警告音，测试不该制造它。
     func testQuitConfirmationKeyMappingPassesOtherKeysThrough() {
         for code: UInt16 in [36, 76, 53] {
-            XCTAssertEqual(AppDelegate.quitConfirmationResponse(forKeyCode: code), .alertSecondButtonReturn,
-                           "键码 \(code) 必须映射到安全项「取消」")
+            XCTAssertEqual(
+                AppDelegate.quitConfirmationResponse(forKeyCode: code), .alertSecondButtonReturn,
+                "键码 \(code) 必须映射到安全项「取消」")
         }
         for code: UInt16 in [7, 48, 123, 255] {
-            XCTAssertNil(AppDelegate.quitConfirmationResponse(forKeyCode: code),
-                         "键码 \(code) 不在取消集，必须原样放行")
+            XCTAssertNil(
+                AppDelegate.quitConfirmationResponse(forKeyCode: code),
+                "键码 \(code) 不在取消集，必须原样放行")
         }
     }
 
@@ -250,15 +263,17 @@ final class QuitCoordinatorTests: XCTestCase {
 
     /// 退出语境（quitRequested=true）的投影：hideOnClose 恒 false。
     private static func quitContextDecision() -> QuitFacts {
-        QuitFacts(hideOnClose: false, quitNeedsConfirm: true,
-                  quitReasons: ["正在运行的本地 dsh 实例"])
+        QuitFacts(
+            hideOnClose: false, quitNeedsConfirm: true,
+            quitReasons: ["正在运行的本地 dsh 实例"])
     }
 
     func testQuitFactsCacheRejectsQuitContextResponse() {
         var cache = QuitFactsCache()
         let token = cache.token
-        XCTAssertFalse(cache.store(Self.quitContextDecision(), requestToken: token, closeContext: false),
-                       "退出语境的应答不得入缓存（hideOnClose 恒 false，会把关窗变成退出）")
+        XCTAssertFalse(
+            cache.store(Self.quitContextDecision(), requestToken: token, closeContext: false),
+            "退出语境的应答不得入缓存（hideOnClose 恒 false，会把关窗变成退出）")
         XCTAssertNil(cache.current(), "被丢弃的应答不得留下任何缓存值")
     }
 
@@ -275,10 +290,12 @@ final class QuitCoordinatorTests: XCTestCase {
         let token = cache.token
         XCTAssertTrue(cache.store(Self.closeDecision(), requestToken: token, closeContext: true))
         // Cmd+Q → 确认框（quitRequested=true 的应答随后落地）→ 用户点「取消」。
-        XCTAssertFalse(cache.store(Self.quitContextDecision(), requestToken: token, closeContext: false),
-                       "取消的退出不得改写缓存")
-        XCTAssertEqual(cache.current(), Self.closeDecision(),
-                       "取消退出之后，红点/Cmd+W 关窗必须仍然隐藏")
+        XCTAssertFalse(
+            cache.store(Self.quitContextDecision(), requestToken: token, closeContext: false),
+            "取消的退出不得改写缓存")
+        XCTAssertEqual(
+            cache.current(), Self.closeDecision(),
+            "取消退出之后，红点/Cmd+W 关窗必须仍然隐藏")
         XCTAssertEqual(QuitCoordinator.closeAction(facts: cache.current()!), .hide)
     }
 
@@ -290,8 +307,9 @@ final class QuitCoordinatorTests: XCTestCase {
         cache.invalidate()
         XCTAssertNil(cache.current())
         XCTAssertNotEqual(cache.token, stale, "失效必须自增世代号")
-        XCTAssertFalse(cache.store(Self.closeDecision(), requestToken: stale, closeContext: true),
-                       "失效之前在途的应答落地即丢弃（旧设置不得回填）")
+        XCTAssertFalse(
+            cache.store(Self.closeDecision(), requestToken: stale, closeContext: true),
+            "失效之前在途的应答落地即丢弃（旧设置不得回填）")
         XCTAssertNil(cache.current())
         // 新世代里的新应答照常可写。
         let fresh = cache.token
@@ -313,11 +331,12 @@ final class QuitCoordinatorTests: XCTestCase {
     /// 的 private helper，故此处同技术再取一份。
     private static func macOSSource(_ relative: String) throws -> String {
         let macosDir = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // DSHChamberTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // macos
-        return try String(contentsOf: macosDir.appendingPathComponent(relative),
-                          encoding: .utf8)
+            .deletingLastPathComponent()  // DSHChamberTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // macos
+        return try String(
+            contentsOf: macosDir.appendingPathComponent(relative),
+            encoding: .utf8)
     }
 
     /// 只留代码行（丢整行注释），源锁才不会被「注释里也抄一遍」的形态骗过
@@ -334,18 +353,22 @@ final class QuitCoordinatorTests: XCTestCase {
     /// 逃逸都被钉掉。
     func testQuitFactsStoreCallSiteKeepsTheCloseContextGate() throws {
         let source = Self.codeOnly(try Self.macOSSource("Sources/DSHChamber/AppDelegate.swift"))
-        XCTAssertTrue(source.contains("closeContext: !quitRequested)"),
-                      "写入缓存必须以请求语境作为 closeContext（退出语境不得入缓存）")
+        XCTAssertTrue(
+            source.contains("closeContext: !quitRequested)"),
+            "写入缓存必须以请求语境作为 closeContext（退出语境不得入缓存）")
         // 核对三个失效现场，保障恢复停机期间不会使用上一代的决定。
         let invalidateSites = source.components(separatedBy: "quitFactsCache.invalidate()")
         XCTAssertEqual(invalidateSites.count - 1, 3)
-        XCTAssertTrue(String(invalidateSites[0].suffix(1500)).contains("controller.onSettingsChanged = {"),
-                      "第一处失效必须留在 onSettingsChanged 闭包里（设置变更当场作废旧决定）")
-        XCTAssertTrue(String(invalidateSites[1].suffix(1500)).contains("func handleSidecarReady()"),
-                      "第二处失效必须留在 handleSidecarReady 里（新世代重新读盘后不得复用旧事实）")
+        XCTAssertTrue(
+            String(invalidateSites[0].suffix(1500)).contains("controller.onSettingsChanged = {"),
+            "第一处失效必须留在 onSettingsChanged 闭包里（设置变更当场作废旧决定）")
+        XCTAssertTrue(
+            String(invalidateSites[1].suffix(1500)).contains("func handleSidecarReady()"),
+            "第二处失效必须留在 handleSidecarReady 里（新世代重新读盘后不得复用旧事实）")
         XCTAssertTrue(String(invalidateSites[2].suffix(200)).contains("func invalidateSidecarSession()"))
-        XCTAssertTrue(source.contains("if let facts = quitFactsCache.current()"),
-                      "关窗路径必须读缓存（S3·V9 即时决策）")
+        XCTAssertTrue(
+            source.contains("if let facts = quitFactsCache.current()"),
+            "关窗路径必须读缓存（S3·V9 即时决策）")
     }
 
     /// 5s 硬顶 = 直接退出（design 25 §3.3(4)「Swift terminate 超时 = exit(_:)」）：
@@ -365,21 +388,27 @@ final class QuitCoordinatorTests: XCTestCase {
             return XCTFail("超时分支必须以缩进闭括号结束（锚点收紧失败）")
         }
         let timeoutBlock = String(tail[..<blockEnd.upperBound])
-        XCTAssertTrue(timeoutBlock.contains("exit(1)"),
-                      "超时分支必须直接退出（exit(1)），不得 reply 后由 willTerminate 二次同步等待")
-        XCTAssertFalse(timeoutBlock.contains("replyTerminate"),
-                       "超时分支不得再调用 replyTerminate（那会把最坏退出时间推到 ≈7s）")
+        XCTAssertTrue(
+            timeoutBlock.contains("exit(1)"),
+            "超时分支必须直接退出（exit(1)），不得 reply 后由 willTerminate 二次同步等待")
+        XCTAssertFalse(
+            timeoutBlock.contains("replyTerminate"),
+            "超时分支不得再调用 replyTerminate（那会把最坏退出时间推到 ≈7s）")
 
         let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // DSHChamberTests
-            .deletingLastPathComponent()   // Tests
-            .deletingLastPathComponent()   // macos
-            .deletingLastPathComponent()   // repo root
-        let mainTs = try String(contentsOf: root
-            .appendingPathComponent("packages/desktop/electron/main.ts"), encoding: .utf8)
-        XCTAssertTrue(mainTs.contains("退出清理超时，强制退出"),
-                      "Electron 侧同一超时分支必须保留")
-        XCTAssertTrue(mainTs.contains("app.exit(1)"),
-                      "Electron 超时强退 = app.exit(1)（两 flavor 退出口径一致）")
+            .deletingLastPathComponent()  // DSHChamberTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // macos
+            .deletingLastPathComponent()  // repo root
+        let mainTs = try String(
+            contentsOf:
+                root
+                .appendingPathComponent("packages/desktop/electron/main.ts"), encoding: .utf8)
+        XCTAssertTrue(
+            mainTs.contains("退出清理超时，强制退出"),
+            "Electron 侧同一超时分支必须保留")
+        XCTAssertTrue(
+            mainTs.contains("app.exit(1)"),
+            "Electron 超时强退 = app.exit(1)（两 flavor 退出口径一致）")
     }
 }

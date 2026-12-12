@@ -35,10 +35,7 @@ import { isCliEntry } from '../../lib/cli.mjs'
 
 /** Electron mac 腿产物（electron-builder 缺省命名：productName-version-arch[-mac].ext）。 */
 export function electronMacArtifacts(version) {
-  return [
-    `dsh-chamber-electron-${version}-arm64.dmg`,
-    `dsh-chamber-electron-${version}-arm64-mac.zip`,
-  ]
+  return [`dsh-chamber-electron-${version}-arm64.dmg`, `dsh-chamber-electron-${version}-arm64-mac.zip`]
 }
 
 /** Electron mac 更新 feed（稳定通道 latest / beta 通道 beta，二选一）。 */
@@ -48,10 +45,7 @@ export function electronMacFeed(version) {
 
 /** Swift 原生壳产物（build-swift：裸名 dsh-chamber-…；更新源 = Sparkle appcast）。 */
 export function nativeMacArtifacts(version) {
-  return [
-    `dsh-chamber-${version}-macos-arm64.dmg`,
-    `dsh-chamber-${version}-macos-arm64.zip`,
-  ]
+  return [`dsh-chamber-${version}-macos-arm64.dmg`, `dsh-chamber-${version}-macos-arm64.zip`]
 }
 
 /** Swift 原生壳的 Sparkle appcast（稳定/beta 通道各自一个 feed 资产）。 */
@@ -151,12 +145,12 @@ export function nativeEnclosureUrl(archiveName, feedUrl, downloadPrefix = null) 
 export const APPCAST_ITEM_PATTERN = /<item\b[^>]*>([\s\S]*?)<\/item>/g
 
 export function appcastItems(xml) {
-  return [...String(xml).matchAll(APPCAST_ITEM_PATTERN)].map((match) => match[1])
+  return [...String(xml).matchAll(APPCAST_ITEM_PATTERN)].map(match => match[1])
 }
 
 /** 一条 item 里的 `<enclosure …>` 原始标签（顺序与 appcastEnclosureUrls 一致）。 */
 export function appcastEnclosureTags(item) {
-  return [...String(item).matchAll(/<enclosure\b[^>]*>/g)].map((match) => match[0])
+  return [...String(item).matchAll(/<enclosure\b[^>]*>/g)].map(match => match[0])
 }
 
 /**
@@ -194,7 +188,7 @@ export function normalizeEnclosureUrl(url) {
 
 /** 一条 item 引用的 enclosure URL（可多条：zip 与 delta）。 */
 export function appcastEnclosureUrls(item) {
-  return [...item.matchAll(/<enclosure\b[^>]*\burl="([^"]+)"/g)].map((match) => match[1])
+  return [...item.matchAll(/<enclosure\b[^>]*\burl="([^"]+)"/g)].map(match => match[1])
 }
 
 /**
@@ -209,13 +203,15 @@ export function appcastEnclosureUrls(item) {
 export function appcastDeltaEntries(item) {
   // 所有 <sparkle:deltas> 块都读（generate_appcast 目前只写一块，但多块必须不丢 delta）。
   const blocks = [...String(item).matchAll(/<sparkle:deltas>([\s\S]*?)<\/sparkle:deltas>/g)]
-  return blocks.flatMap((block) => [...block[1].matchAll(/<enclosure\b[^>]*>/g)].map((match) => ({
-    enclosure: match[0],
-    url: /\burl="([^"]+)"/.exec(match[0])?.[1] ?? null,
-    deltaFrom: /\bsparkle:deltaFrom="([^"]*)"/.exec(match[0])?.[1] ?? null,
-    signature: /\bsparkle:edSignature="([^"]*)"/.exec(match[0])?.[1] ?? null,
-    length: Number(/\blength="(\d+)"/.exec(match[0])?.[1] ?? '0'),
-  })))
+  return blocks.flatMap(block =>
+    [...block[1].matchAll(/<enclosure\b[^>]*>/g)].map(match => ({
+      enclosure: match[0],
+      url: /\burl="([^"]+)"/.exec(match[0])?.[1] ?? null,
+      deltaFrom: /\bsparkle:deltaFrom="([^"]*)"/.exec(match[0])?.[1] ?? null,
+      signature: /\bsparkle:edSignature="([^"]*)"/.exec(match[0])?.[1] ?? null,
+      length: Number(/\blength="(\d+)"/.exec(match[0])?.[1] ?? '0'),
+    })),
+  )
 }
 
 /**
@@ -259,15 +255,18 @@ export function appcastItemIsPrerelease(item) {
  * @param input - `{ version, sparkleVersion, archiveName?, singleItem?, expectDeltaFrom?, expectDeltaCount?, requireFinalItem? }`。
  * @returns 命中条目的事实（版本/比较字段/enclosure/item 数/delta 列表）。
  */
-export function assertAppcastAdvertises(xml, {
-  version,
-  sparkleVersion,
-  archiveName = nativeMacArtifacts(version)[1],
-  singleItem = false,
-  expectDeltaFrom = null,
-  expectDeltaCount = null,
-  requireFinalItem = false,
-}) {
+export function assertAppcastAdvertises(
+  xml,
+  {
+    version,
+    sparkleVersion,
+    archiveName = nativeMacArtifacts(version)[1],
+    singleItem = false,
+    expectDeltaFrom = null,
+    expectDeltaCount = null,
+    requireFinalItem = false,
+  },
+) {
   if (typeof xml !== 'string' || xml.trim() === '') {
     throw new Error(`appcast 为空（或不可读）——无法断言 ${version} 的条目/enclosure 已被签名发布`)
   }
@@ -276,70 +275,98 @@ export function assertAppcastAdvertises(xml, {
     throw new Error(`appcast 没有任何 <item>——${version} 没有被这次发布宣传`)
   }
   if (singleItem === true && items.length !== 1) {
-    throw new Error(`stable feed 必须恰好保留 1 个 <item>（S-36：历史条目会引用 releases/latest 上不存在的旧 zip），实际 ${items.length} 个`)
+    throw new Error(
+      `stable feed 必须恰好保留 1 个 <item>（S-36：历史条目会引用 releases/latest 上不存在的旧 zip），实际 ${items.length} 个`,
+    )
   }
-  const finalItem = items.find((item) => appcastItemIsFinal(item))
+  const finalItem = items.find(item => appcastItemIsFinal(item))
   if (requireFinalItem === true && finalItem === undefined) {
-    throw new Error('appcast 缺少 final 条目——S-23 要求 beta 渠道的滚动 feed 携带最新正式版（beta 客户端据此升级到正式版）')
+    throw new Error(
+      'appcast 缺少 final 条目——S-23 要求 beta 渠道的滚动 feed 携带最新正式版（beta 客户端据此升级到正式版）',
+    )
   }
-  if (requireFinalItem === true && finalItem !== undefined
-    && !appcastMainEnclosureTags(finalItem).some((tag) => /\bsparkle:edSignature="[^"]+"/.test(tag))) {
-    throw new Error('final 条目没有任何带 sparkle:edSignature 的 enclosure——客户端会拒绝它，S-23 的升级可见性等于不存在')
+  if (
+    requireFinalItem === true &&
+    finalItem !== undefined &&
+    !appcastMainEnclosureTags(finalItem).some(tag => /\bsparkle:edSignature="[^"]+"/.test(tag))
+  ) {
+    throw new Error(
+      'final 条目没有任何带 sparkle:edSignature 的 enclosure——客户端会拒绝它，S-23 的升级可见性等于不存在',
+    )
   }
   // URL 先规范化再比对：query/fragment（`…zip?token=1`）与实体转义（`&amp;`）不得让门禁
   // 误判「没有本版本条目」（merge 的改写早已按同样规则剥 query/fragment）。
-  const isVersionArchive = (url) => {
+  const isVersionArchive = url => {
     const normalized = normalizeEnclosureUrl(url)
     return normalized.endsWith(`/${archiveName}`) || normalized === archiveName
   }
-  const matched = items.find((item) => {
+  const matched = items.find(item => {
     if (appcastSparkleField(item, 'shortVersionString') !== version) return false
-    if (sparkleVersion !== null && sparkleVersion !== undefined
-      && appcastSparkleField(item, 'version') !== sparkleVersion) return false
+    if (
+      sparkleVersion !== null &&
+      sparkleVersion !== undefined &&
+      appcastSparkleField(item, 'version') !== sparkleVersion
+    )
+      return false
     return appcastEnclosureUrls(item).some(isVersionArchive)
   })
   if (matched === undefined) {
-    const found = items.map((item) => {
-      const short = appcastSparkleField(item, 'shortVersionString') ?? '?'
-      const bundle = appcastSparkleField(item, 'version') ?? '?'
-      return `${short} (sparkle:version ${bundle})`
-    }).join('; ')
-    const expected = `sparkle:shortVersionString=${version}`
-      + (sparkleVersion === null || sparkleVersion === undefined ? '' : `、sparkle:version=${sparkleVersion}`)
-      + `、enclosure 指向 ${archiveName}`
+    const found = items
+      .map(item => {
+        const short = appcastSparkleField(item, 'shortVersionString') ?? '?'
+        const bundle = appcastSparkleField(item, 'version') ?? '?'
+        return `${short} (sparkle:version ${bundle})`
+      })
+      .join('; ')
+    const expected =
+      `sparkle:shortVersionString=${version}` +
+      (sparkleVersion === null || sparkleVersion === undefined ? '' : `、sparkle:version=${sparkleVersion}`) +
+      `、enclosure 指向 ${archiveName}`
     throw new Error(`appcast 不含本版本的条目/enclosure（需要 ${expected}；appcast 条目：${found}）`)
   }
   // SPARKLE_PUBLIC_ED_KEY 与私钥不匹配时
   // generate_appcast 只打 "Warning: ... does not match key EdDSA" 并把条目发成**没有
   // sparkle:edSignature** 的形状——发布"成功"，但任何客户端都验不过（老 keyed 客户端连整包都拒绝）。
   // 因此签名存在性必须是门禁的一部分，不能只看版本/enclosure/条目数。
-  const archiveTag = appcastMainEnclosureTags(matched)
-    .find((tag) => isVersionArchive(/\burl="([^"]+)"/.exec(tag)?.[1] ?? ''))
+  const archiveTag = appcastMainEnclosureTags(matched).find(tag =>
+    isVersionArchive(/\burl="([^"]+)"/.exec(tag)?.[1] ?? ''),
+  )
   if (archiveTag === undefined || !/\bsparkle:edSignature="[^"]+"/.test(archiveTag)) {
-    throw new Error(`appcast 的 ${version} 条目主 enclosure 没有 sparkle:edSignature——公钥与私钥不匹配时 generate_appcast 只打警告并发出未签名条目（客户端永远验不过），拒绝发布`)
+    throw new Error(
+      `appcast 的 ${version} 条目主 enclosure 没有 sparkle:edSignature——公钥与私钥不匹配时 generate_appcast 只打警告并发出未签名条目（客户端永远验不过），拒绝发布`,
+    )
   }
   const deltas = appcastDeltaEntries(matched)
-  const unsignedDelta = deltas.find((delta) => !/\bsparkle:edSignature="[^"]+"/.test(delta.enclosure))
+  const unsignedDelta = deltas.find(delta => !/\bsparkle:edSignature="[^"]+"/.test(delta.enclosure))
   if (unsignedDelta !== undefined) {
-    throw new Error(`appcast 的 ${version} 条目有未签名的 delta（deltaFrom=${unsignedDelta.deltaFrom ?? '?'}）——客户端会拒绝它，这批客户端等于没有增量`)
+    throw new Error(
+      `appcast 的 ${version} 条目有未签名的 delta（deltaFrom=${unsignedDelta.deltaFrom ?? '?'}）——客户端会拒绝它，这批客户端等于没有增量`,
+    )
   }
   // 账目按**不同基线**计：同一条 enclosure 出现两次、或没有 deltaFrom 的畸形 delta，
   // 都不能冒充「两个基线都产出了增量」。
-  const deltaFroms = [...new Set(deltas
-    .map((delta) => delta.deltaFrom)
-    .filter((value) => value !== null && value !== undefined && value !== ''))]
+  const deltaFroms = [
+    ...new Set(
+      deltas.map(delta => delta.deltaFrom).filter(value => value !== null && value !== undefined && value !== ''),
+    ),
+  ]
   const ownVersion = appcastSparkleField(matched, 'version')
   if (ownVersion !== null && ownVersion !== '' && deltaFroms.includes(ownVersion)) {
-    throw new Error(`appcast 的 ${version} 条目有 deltaFrom 等于自身 sparkle:version（${ownVersion}）的 delta——自指增量包没有任何客户端能命中`)
+    throw new Error(
+      `appcast 的 ${version} 条目有 deltaFrom 等于自身 sparkle:version（${ownVersion}）的 delta——自指增量包没有任何客户端能命中`,
+    )
   }
-  if (expectDeltaFrom !== null && expectDeltaFrom !== undefined
-    && !deltaFroms.includes(expectDeltaFrom)) {
+  if (expectDeltaFrom !== null && expectDeltaFrom !== undefined && !deltaFroms.includes(expectDeltaFrom)) {
     const found = deltaFroms.join(', ') || '无'
-    throw new Error(`appcast 的 ${version} 条目没有 deltaFrom=${expectDeltaFrom} 的增量包——收件目录里有旧归档却没有产出 delta（增量链静默退化）；实有 deltaFrom：${found}`)
+    throw new Error(
+      `appcast 的 ${version} 条目没有 deltaFrom=${expectDeltaFrom} 的增量包——收件目录里有旧归档却没有产出 delta（增量链静默退化）；实有 deltaFrom：${found}`,
+    )
   }
   if (expectDeltaCount !== null && expectDeltaCount !== undefined && deltaFroms.length < expectDeltaCount) {
     const found = deltaFroms.join(', ') || '无'
-    throw new Error(`appcast 的 ${version} 条目只有 ${deltaFroms.length} 个不同基线的 delta（要求 ≥${expectDeltaCount}）——staged 的旧归档没有全部产出增量包（更旧的基线会静默失去增量覆盖）；实有 deltaFrom：${found}`)
+    throw new Error(
+      `appcast 的 ${version} 条目只有 ${deltaFroms.length} 个不同基线的 delta（要求 ≥${expectDeltaCount}）——staged 的旧归档没有全部产出增量包（更旧的基线会静默失去增量覆盖）；实有 deltaFrom：${found}`,
+    )
   }
   return {
     version,
@@ -353,7 +380,7 @@ export function assertAppcastAdvertises(xml, {
 
 /** 两族产物名必须互不碰撞（防同 tag 上传互相覆盖/--clobber 误删）。 */
 export function assertNoCollision(left, right) {
-  const overlap = left.filter((name) => right.includes(name))
+  const overlap = left.filter(name => right.includes(name))
   if (overlap.length > 0) {
     throw new Error(`产物名碰撞：${overlap.join(', ')}`)
   }
@@ -378,7 +405,7 @@ export function releaseManifest(version) {
 
 /** 清单里在 dir 下缺失的文件名（--check-dir 的判定；导出以便单测）。 */
 export function missingArtifacts(names, dir, exists = existsSync) {
-  return names.filter((name) => !exists(join(dir, name)))
+  return names.filter(name => !exists(join(dir, name)))
 }
 
 const USAGE = '用法：release-artifacts.mjs <version> [--check-dir <dir>]'

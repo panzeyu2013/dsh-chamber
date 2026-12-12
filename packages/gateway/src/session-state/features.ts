@@ -4,7 +4,12 @@
  * surface (descriptor advertisement); split out of session-state.ts (B3-3) so the
  * store can import them without a facade cycle.
  */
-import { SESSION_STATE_FEATURES, type SessionStateFeature, type SessionStateHostState, type SessionStateMode } from '@dsh-chamber/control-plane'
+import {
+  SESSION_STATE_FEATURES,
+  type SessionStateFeature,
+  type SessionStateHostState,
+  type SessionStateMode,
+} from '@dsh-chamber/control-plane'
 /** Features unavailable without the live $events subscription (the per-mode descriptor tells the truth). */
 const EVENT_ONLY_FEATURES: ReadonlySet<SessionStateFeature> = new Set<SessionStateFeature>([
   'session-state.dsh-events',
@@ -33,4 +38,3 @@ export function normalizeHostState(state: string): SessionStateHostState {
       return 'unknown'
   }
 }
-

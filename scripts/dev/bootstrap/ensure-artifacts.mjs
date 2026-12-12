@@ -31,7 +31,12 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../lib/cli.mjs'
 
-import { ARTIFACT_GROUPS, ARTIFACTS, BUILD_ARTIFACTS_COMMAND, artifactEntriesForGroups } from '../../lib/build-artifacts.mjs'
+import {
+  ARTIFACT_GROUPS,
+  ARTIFACTS,
+  BUILD_ARTIFACTS_COMMAND,
+  artifactEntriesForGroups,
+} from '../../lib/build-artifacts.mjs'
 
 export { ARTIFACTS, BUILD_ARTIFACTS_COMMAND }
 
@@ -45,8 +50,9 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..
  * @returns {{ id: string, path: string, build: string }[]} missing entries, manifest order.
  */
 export function missingArtifacts(repoRoot = REPO_ROOT, groups = ARTIFACT_GROUPS) {
-  return artifactEntriesForGroups(groups)
-    .filter(artifact => !statSync(join(repoRoot, artifact.path), { throwIfNoEntry: false })?.isFile())
+  return artifactEntriesForGroups(groups).filter(
+    artifact => !statSync(join(repoRoot, artifact.path), { throwIfNoEntry: false })?.isFile(),
+  )
 }
 
 /**
@@ -57,7 +63,9 @@ export function missingArtifacts(repoRoot = REPO_ROOT, groups = ARTIFACT_GROUPS)
  * @returns {string[]} report lines (without a trailing newline).
  */
 export function formatMissingArtifacts(missing) {
-  const lines = ['[ensure-artifacts] 缺失 ' + missing.length + ' 个构建期产物（这些产物已不入 git，clean checkout 需自举）：']
+  const lines = [
+    '[ensure-artifacts] 缺失 ' + missing.length + ' 个构建期产物（这些产物已不入 git，clean checkout 需自举）：',
+  ]
   for (const artifact of missing) {
     lines.push('  - ' + artifact.id + '  →  ' + artifact.build)
   }
@@ -86,7 +94,14 @@ export function runBuildArtifacts({ repoRoot = REPO_ROOT, groups = ARTIFACT_GROU
  * @returns {{ ok: boolean, missing: { id: string, path: string, build: string }[], built: boolean }} verdict;
  *   'missing' is what is still absent after the attempt.
  */
-export function ensureArtifacts({ repoRoot = REPO_ROOT, build = true, groups = ARTIFACT_GROUPS, log = (line) => { console.log(line) } } = {}) {
+export function ensureArtifacts({
+  repoRoot = REPO_ROOT,
+  build = true,
+  groups = ARTIFACT_GROUPS,
+  log = line => {
+    console.log(line)
+  },
+} = {}) {
   const before = missingArtifacts(repoRoot, groups)
   if (before.length === 0) {
     log('[ensure-artifacts] ' + artifactEntriesForGroups(groups).length + ' 个构建期产物齐全')
@@ -95,7 +110,9 @@ export function ensureArtifacts({ repoRoot = REPO_ROOT, build = true, groups = A
   for (const line of formatMissingArtifacts(before)) log(line)
   if (!build) return { ok: false, missing: before, built: false }
   const missingPaths = new Set(before.map(artifact => artifact.path))
-  const neededGroups = groups.filter(group => group.outputs.some(output => missingPaths.has(group.packageDir + '/' + output)))
+  const neededGroups = groups.filter(group =>
+    group.outputs.some(output => missingPaths.has(group.packageDir + '/' + output)),
+  )
   const status = runBuildArtifacts({ repoRoot, groups: neededGroups, log })
   const after = missingArtifacts(repoRoot, groups)
   if (status !== 0) {
@@ -126,7 +143,11 @@ function main() {
   const verdict = ensureArtifacts({ build: !checkOnly && !rebuild })
   if (!verdict.ok) {
     if (checkOnly) {
-      console.error('[ensure-artifacts] --check 失败：产物缺失（先跑 ' + BUILD_ARTIFACTS_COMMAND + '；或直接跑 pnpm run check:typecheck / check:tests 让其自举）')
+      console.error(
+        '[ensure-artifacts] --check 失败：产物缺失（先跑 ' +
+          BUILD_ARTIFACTS_COMMAND +
+          '；或直接跑 pnpm run check:typecheck / check:tests 让其自举）',
+      )
     }
     process.exit(1)
   }

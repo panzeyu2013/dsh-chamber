@@ -56,9 +56,17 @@ interface PluginRefreshConvergence {
 /** Build the per-boot convergence policy (see the module header). */
 export function createPluginRefreshConvergence(deps: PluginRefreshConvergenceDeps): PluginRefreshConvergence {
   const now = deps.now ?? (() => Date.now())
-  const warn = deps.warn ?? ((message: string) => { console.warn(message) })
+  const warn =
+    deps.warn ??
+    ((message: string) => {
+      console.warn(message)
+    })
   const schedule = deps.setTimeout ?? ((handler: () => void, ms: number) => setTimeout(handler, ms))
-  const cancel = deps.clearTimeout ?? ((handle: unknown) => { clearTimeout(handle as ReturnType<typeof setTimeout>) })
+  const cancel =
+    deps.clearTimeout ??
+    ((handle: unknown) => {
+      clearTimeout(handle as ReturnType<typeof setTimeout>)
+    })
   const windowMs = deps.windowMs ?? PLUGIN_REFRESH_WINDOW_MS
   let disposed = false
   let timer: unknown
@@ -81,7 +89,7 @@ export function createPluginRefreshConvergence(deps: PluginRefreshConvergenceDep
       let closed = false
       let handle: (() => void) | undefined
       try {
-        handle = deps.subscribeDiagnostic((diagnostic) => {
+        handle = deps.subscribeDiagnostic(diagnostic => {
           if (closed) return
           if (diagnostic?.state !== 'restart-required') return
           // Triage, not "ignore the replay": a fact written during this action (the common
@@ -125,7 +133,10 @@ export function createPluginRefreshConvergence(deps: PluginRefreshConvergenceDep
       if (!resynced) {
         warn('[dsh-chamber] plugin refresh: no live client-plugin subscription to resync')
       }
-      if (handle !== undefined) timer = schedule(() => { end() }, windowMs)
+      if (handle !== undefined)
+        timer = schedule(() => {
+          end()
+        }, windowMs)
     },
     notifyActionStart(): void {
       if (disposed) return

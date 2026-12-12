@@ -84,16 +84,22 @@ export function installChamberDocumentTheme(ctx: ClientContext): void {
     // The first snapshot is the runtime's PROVISIONAL value, so it must never
     // become a source palette; identity is a sound settledness gate.
     const initial = ctx.theme.getTheme()
-    const projector = createDocumentThemeProjector(instanceId, {
-      getActiveSource: () => chamberBridge.getActiveSource(),
-      onActiveSource: listener => chamberBridge.onActiveSource(listener),
-      apply: applyDocumentTheme,
-    }, {
-      cache,
-      isSettled: snapshot => snapshot !== initial,
-    })
+    const projector = createDocumentThemeProjector(
+      instanceId,
+      {
+        getActiveSource: () => chamberBridge.getActiveSource(),
+        onActiveSource: listener => chamberBridge.onActiveSource(listener),
+        apply: applyDocumentTheme,
+      },
+      {
+        cache,
+        isSettled: snapshot => snapshot !== initial,
+      },
+    )
     projector.project(initial)
-    const off = ctx.on('theme/change', (snapshot) => { projector.project(snapshot) })
+    const off = ctx.on('theme/change', snapshot => {
+      projector.project(snapshot)
+    })
     return () => {
       off()
       projector.dispose()

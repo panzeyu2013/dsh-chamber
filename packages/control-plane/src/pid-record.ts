@@ -52,7 +52,14 @@ export interface PidRecord {
  *   (no 'dsh' substring anywhere) can never match and a crashed dev tree
  *   leaves the writer-quiescence latch closed forever.
  */
-export function writePidRecord(stateDir: string, pid: number, port: number, ownerPid: number, extra: Record<string, unknown> = {}, entryPath?: string | null): void {
+export function writePidRecord(
+  stateDir: string,
+  pid: number,
+  port: number,
+  ownerPid: number,
+  extra: Record<string, unknown> = {},
+  entryPath?: string | null,
+): void {
   const dir = join(stateDir, 'managed-dsh')
   ensurePrivateDirectoryNoFollow(dir, 0o700)
   const binary = typeof extra.binary === 'string' && extra.binary !== '' ? extra.binary : 'dsh'
@@ -78,7 +85,9 @@ export function writePidRecord(stateDir: string, pid: number, port: number, owne
 export function removePidRecord(stateDir: string, pid: number): void {
   try {
     removePrivateFileNoFollow(join(stateDir, 'managed-dsh', `${pid}.json`))
-  } catch { /* best effort: unsafe/unremovable evidence remains for the startup reaper */ }
+  } catch {
+    /* best effort: unsafe/unremovable evidence remains for the startup reaper */
+  }
 }
 
 /** Atomic owner-private JSON write: random O_EXCL temp + file fsync + rename
@@ -95,16 +104,29 @@ export function readPidRecord(stateDir: string, pid: number): PidRecord | null {
     const value: unknown = JSON.parse(read.value)
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
     const row = value as Partial<PidRecord>
-    if (row.pid !== pid
-      || typeof row.ownerPid !== 'number' || !Number.isInteger(row.ownerPid) || row.ownerPid < 1
-      || typeof row.port !== 'number' || !Number.isInteger(row.port) || row.port < 1 || row.port > 65535
-      || typeof row.binary !== 'string' || row.binary === '' || row.binary.length > 4096
-      || row.profile !== 'web'
-      || typeof row.source !== 'string' || row.source === '' || row.source.length > 64
-      || typeof row.startedAt !== 'string' || row.startedAt === '' || row.startedAt.length > 128
-      || (row.entry !== undefined && (typeof row.entry !== 'string' || row.entry === '' || row.entry.length > 4096))
-      || (row.ownerInstanceId !== undefined
-        && (typeof row.ownerInstanceId !== 'string' || row.ownerInstanceId === '' || row.ownerInstanceId.length > 256))) {
+    if (
+      row.pid !== pid ||
+      typeof row.ownerPid !== 'number' ||
+      !Number.isInteger(row.ownerPid) ||
+      row.ownerPid < 1 ||
+      typeof row.port !== 'number' ||
+      !Number.isInteger(row.port) ||
+      row.port < 1 ||
+      row.port > 65535 ||
+      typeof row.binary !== 'string' ||
+      row.binary === '' ||
+      row.binary.length > 4096 ||
+      row.profile !== 'web' ||
+      typeof row.source !== 'string' ||
+      row.source === '' ||
+      row.source.length > 64 ||
+      typeof row.startedAt !== 'string' ||
+      row.startedAt === '' ||
+      row.startedAt.length > 128 ||
+      (row.entry !== undefined && (typeof row.entry !== 'string' || row.entry === '' || row.entry.length > 4096)) ||
+      (row.ownerInstanceId !== undefined &&
+        (typeof row.ownerInstanceId !== 'string' || row.ownerInstanceId === '' || row.ownerInstanceId.length > 256))
+    ) {
       return null
     }
     return {

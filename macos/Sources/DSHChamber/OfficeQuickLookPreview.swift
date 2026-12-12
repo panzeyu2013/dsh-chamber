@@ -21,8 +21,10 @@ final class OfficeQuickLookPreview: NSObject, NSWindowDelegate {
         var length: Int64 = 0
         var destinationFailure: ArtifactTransferFailure?
 
-        init(documentId: String, request: UUID, name: String, owner: NSWindow,
-             continuation: CheckedContinuation<Result<Void, ArtifactTransferFailure>, Never>) {
+        init(
+            documentId: String, request: UUID, name: String, owner: NSWindow,
+            continuation: CheckedContinuation<Result<Void, ArtifactTransferFailure>, Never>
+        ) {
             self.documentId = documentId
             self.request = request
             self.owner = owner
@@ -44,27 +46,37 @@ final class OfficeQuickLookPreview: NSObject, NSWindowDelegate {
         extensions.contains((name as NSString).pathExtension.lowercased())
     }
 
-    func show(in view: WKWebView, source: ArtifactSource, name: String,
-              documentId: String, request: UUID) async -> Result<Void, ArtifactTransferFailure> {
+    func show(
+        in view: WKWebView, source: ArtifactSource, name: String,
+        documentId: String, request: UUID
+    ) async -> Result<Void, ArtifactTransferFailure> {
         guard Self.supports(name), source.url.scheme == "blob" else { return .failure(.invalidSource) }
         guard let owner = view.window, owner.isVisible, owner.attachedSheet == nil,
-              owner.isKeyWindow || current?.panel?.isKeyWindow == true else { return .failure(.unavailable) }
+            owner.isKeyWindow || current?.panel?.isKeyWindow == true
+        else { return .failure(.unavailable) }
         invalidate()
         return await withCheckedContinuation { continuation in
-            let job = Job(documentId: documentId, request: request, name: name, owner: owner,
-                          continuation: continuation)
+            let job = Job(
+                documentId: documentId, request: request, name: name, owner: owner,
+                continuation: continuation)
             current = job
-            let download = ArtifactDownload(source: source, choose: { [weak self, weak job] response, _, reply in
-                guard let self, let job, self.current === job else { reply(nil); return }
-                self.stage(job, length: response.expectedContentLength, reply: reply)
-            }, completion: { [weak self, weak job] outcome in
-                guard let self, let job, self.current === job else { return }
-                job.download = nil
-                switch outcome {
-                case .failure(let error): self.finish(job, .failure(job.destinationFailure ?? error))
-                case .success: self.present(job)
-                }
-            })
+            let download = ArtifactDownload(
+                source: source,
+                choose: { [weak self, weak job] response, _, reply in
+                    guard let self, let job, self.current === job else {
+                        reply(nil)
+                        return
+                    }
+                    self.stage(job, length: response.expectedContentLength, reply: reply)
+                },
+                completion: { [weak self, weak job] outcome in
+                    guard let self, let job, self.current === job else { return }
+                    job.download = nil
+                    switch outcome {
+                    case .failure(let error): self.finish(job, .failure(job.destinationFailure ?? error))
+                    case .success: self.present(job)
+                    }
+                })
             job.download = download
             download.begin(in: view, seconds: 45)
         }
@@ -91,8 +103,9 @@ final class OfficeQuickLookPreview: NSObject, NSWindowDelegate {
             return
         }
         do {
-            try FileManager.default.createDirectory(at: job.directory, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                at: job.directory, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
             job.length = length
             reply(job.file)
         } catch {
@@ -123,8 +136,9 @@ final class OfficeQuickLookPreview: NSObject, NSWindowDelegate {
             finish(job, .failure(.unavailable))
             return
         }
-        let panel = NSPanel(contentRect: frame, styleMask: [.titled, .closable, .resizable],
-                            backing: .buffered, defer: false)
+        let panel = NSPanel(
+            contentRect: frame, styleMask: [.titled, .closable, .resizable],
+            backing: .buffered, defer: false)
         panel.title = job.file.lastPathComponent
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = true

@@ -294,7 +294,8 @@ public enum NativeText {
         let identifier = language.localizationIdentifier
         for root in cachedCandidateBundles {
             if let path = root.path(forResource: identifier, ofType: "lproj"),
-               let bundle = Bundle(path: path) {
+                let bundle = Bundle(path: path)
+            {
                 return bundle
             }
             // `path(forResource:)` 大小写敏感，而 native 后端的 SwiftPM 会把目录名
@@ -324,10 +325,12 @@ public enum NativeText {
         let primary = wanted.split(separator: "-").first.map(String.init) ?? wanted
         for root in roots {
             guard let entries = try? FileManager.default.contentsOfDirectory(atPath: root) else { continue }
-            let candidates = entries
+            let candidates =
+                entries
                 .filter { $0.lowercased().hasSuffix(".lproj") }
                 .map { (entry: $0, name: normalizedLocalizationName(String($0.dropLast(6)))) }
-            let match = candidates.first { $0.name == wanted }
+            let match =
+                candidates.first { $0.name == wanted }
                 ?? candidates.first { $0.name.split(separator: "-").first.map(String.init) == primary }
             if let match, let bundle = Bundle(path: root + "/" + match.entry) {
                 return bundle
@@ -415,9 +418,10 @@ public enum NativeText {
 
     /// 单个 bundle 内按「Localizable.strings」表取值；缺键 → nil。
     private static func lookup(_ key: NativeTextKey, in bundle: Bundle) -> String? {
-        let value = bundle.localizedString(forKey: key.rawValue,
-                                           value: missingValue,
-                                           table: nil)
+        let value = bundle.localizedString(
+            forKey: key.rawValue,
+            value: missingValue,
+            table: nil)
         return value == missingValue ? nil : value
     }
 }

@@ -63,7 +63,9 @@ export interface SettingsSourceSlots {
   getVersion(key: string): number
   subscribe(key: string, fn: () => void): () => void
   spec(key: string): SettingsSlotSpec | undefined
-  onEntryError(fn: (key: string, entry: SettingsSourceEntry, error: unknown, info: { abdicated: boolean }) => void): () => void
+  onEntryError(
+    fn: (key: string, entry: SettingsSourceEntry, error: unknown, info: { abdicated: boolean }) => void,
+  ): () => void
 }
 
 /** Locale face of one instance's ctx (the `t` seat source for its entries). */
@@ -132,11 +134,14 @@ function notify(): void {
 /** Immutable republish: same content keeps the same object so uSES reads are stable. */
 function publish(next: SettingsSourceFace): void {
   const previous = faces.get(next.instanceId)
-  if (previous !== undefined
-    && previous.sourceFingerprint === next.sourceFingerprint
-    && previous.slots === next.slots
-    && previous.locale === next.locale
-    && previous.seats === next.seats) return
+  if (
+    previous !== undefined &&
+    previous.sourceFingerprint === next.sourceFingerprint &&
+    previous.slots === next.slots &&
+    previous.locale === next.locale &&
+    previous.seats === next.seats
+  )
+    return
   faces.set(next.instanceId, next)
   notify()
 }
@@ -202,8 +207,6 @@ export function subscribeSettingsSourceFaces(listener: Listener): () => void {
  * Whether a face is complete enough to render that source's settings: its ledger
  * AND the standard seats its entries are rendered with (narrowing on true).
  */
-export function settingsSourceFaceReady(
-  face: SettingsSourceFace | undefined,
-): face is RenderableSettingsSourceFace {
+export function settingsSourceFaceReady(face: SettingsSourceFace | undefined): face is RenderableSettingsSourceFace {
   return face !== undefined && face.slots !== undefined && face.seats !== undefined
 }

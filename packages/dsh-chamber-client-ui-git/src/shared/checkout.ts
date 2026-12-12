@@ -52,11 +52,7 @@ export function findCheckout(
  * @param path - the checkout's canonical path (last-resort name).
  * @returns a non-empty label.
  */
-export function checkoutDisplayLabel(
-  branch: string | null | undefined,
-  title: string,
-  path: string,
-): string {
+export function checkoutDisplayLabel(branch: string | null | undefined, title: string, path: string): string {
   if (typeof branch === 'string' && branch !== '') return branch
   if (title !== '') return title
   return basenameOf(path) || path
@@ -126,9 +122,15 @@ export function checkoutRemoveBlockReason(
   // Git's plain remove deletes a nested live checkout with the parent (the pool's
   // self-ignore hides it from the parent's status), so this is a hard block before
   // the dirty-discard dialog can authorize it.
-  if (worktrees?.some(candidate => candidate.path !== worktree.path
-    && candidate.status !== 'missing'
-    && pathIsWithin(candidate.path, worktree.path)) === true) return 'nested'
+  if (
+    worktrees?.some(
+      candidate =>
+        candidate.path !== worktree.path &&
+        candidate.status !== 'missing' &&
+        pathIsWithin(candidate.path, worktree.path),
+    ) === true
+  )
+    return 'nested'
   if (worktree.dirty === true) return 'dirty'
   if (worktree.dirty === null) return 'status-unknown'
   return undefined

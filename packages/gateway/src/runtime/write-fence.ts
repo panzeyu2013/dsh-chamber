@@ -130,18 +130,28 @@ export function createRuntimeWriteFence(deps: RuntimeWriteFenceDeps): RuntimeWri
     // safely restart the unchanged source after the activation window closes;
     // every other startup block stays quarantined until a retry clears it.
     const startupBlockReason = deps.getStartupBlockReason()
-    return activationInProgress()
-      || (startupBlockReason !== null && startupBlockReason !== 'snapshot-failed')
+    return activationInProgress() || (startupBlockReason !== null && startupBlockReason !== 'snapshot-failed')
   }
 
   function mutationInProgress(): boolean {
-    return activationInProgress() || installInFlight || restartInFlight || applyNowInFlight
-      || restartExhaustedRollbackInFlight || startInFlight
+    return (
+      activationInProgress() ||
+      installInFlight ||
+      restartInFlight ||
+      applyNowInFlight ||
+      restartExhaustedRollbackInFlight ||
+      startInFlight
+    )
   }
 
   function metadataWriterBusy(): boolean {
-    return activationInProgress() || installInFlight || restartInFlight || applyNowInFlight
-      || restartExhaustedRollbackInFlight
+    return (
+      activationInProgress() ||
+      installInFlight ||
+      restartInFlight ||
+      applyNowInFlight ||
+      restartExhaustedRollbackInFlight
+    )
   }
 
   function profileWriteInFlight(): boolean {
@@ -182,8 +192,12 @@ export function createRuntimeWriteFence(deps: RuntimeWriteFenceDeps): RuntimeWri
   function trackOperation<T>(operation: Promise<T>): Promise<T> {
     activeOperations.add(operation)
     void operation.then(
-      () => { activeOperations.delete(operation) },
-      () => { activeOperations.delete(operation) },
+      () => {
+        activeOperations.delete(operation)
+      },
+      () => {
+        activeOperations.delete(operation)
+      },
     )
     return operation
   }
@@ -213,7 +227,9 @@ export function createRuntimeWriteFence(deps: RuntimeWriteFenceDeps): RuntimeWri
   }
 
   return {
-    markDisposed: () => { disposed = true },
+    markDisposed: () => {
+      disposed = true
+    },
     isDisposed: () => disposed,
     abortLifecycle: () => lifecycleAbort.abort(),
     abortSignal: lifecycleAbort.signal,
@@ -226,29 +242,51 @@ export function createRuntimeWriteFence(deps: RuntimeWriteFenceDeps): RuntimeWri
     endActivation,
     activationInProgress,
     exposureQuarantined,
-    beginInternalSpawn: () => { internalSpawn = true },
-    endInternalSpawn: () => { internalSpawn = false },
+    beginInternalSpawn: () => {
+      internalSpawn = true
+    },
+    endInternalSpawn: () => {
+      internalSpawn = false
+    },
     internalSpawnActive: () => internalSpawn,
-    setInstallInFlight: (value) => { installInFlight = value },
+    setInstallInFlight: value => {
+      installInFlight = value
+    },
     isInstallInFlight: () => installInFlight,
-    setRestartInFlight: (value) => { restartInFlight = value },
+    setRestartInFlight: value => {
+      restartInFlight = value
+    },
     isRestartInFlight: () => restartInFlight,
-    setApplyNowInFlight: (value) => { applyNowInFlight = value },
+    setApplyNowInFlight: value => {
+      applyNowInFlight = value
+    },
     isApplyNowInFlight: () => applyNowInFlight,
-    setRestartExhaustedRollbackInFlight: (value) => { restartExhaustedRollbackInFlight = value },
+    setRestartExhaustedRollbackInFlight: value => {
+      restartExhaustedRollbackInFlight = value
+    },
     isRestartExhaustedRollbackInFlight: () => restartExhaustedRollbackInFlight,
-    setStartInFlight: (value) => { startInFlight = value },
+    setStartInFlight: value => {
+      startInFlight = value
+    },
     isStartInFlight: () => startInFlight,
     mutationInProgress,
     metadataWriterBusy,
     profileWriteInFlight,
     acquireProfileWrite: () => {
       profileWriteCount += 1
-      return { release: () => { releaseProfileWrite() } }
+      return {
+        release: () => {
+          releaseProfileWrite()
+        },
+      }
     },
     waitForProfileWriteIdle,
-    openHealthWindow: () => { localHealthWindowOpen = true },
-    closeHealthWindow: () => { localHealthWindowOpen = false },
+    openHealthWindow: () => {
+      localHealthWindowOpen = true
+    },
+    closeHealthWindow: () => {
+      localHealthWindowOpen = false
+    },
     healthWindowOpen: () => localHealthWindowOpen,
   }
 }

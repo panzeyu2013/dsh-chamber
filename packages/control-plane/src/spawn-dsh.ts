@@ -175,9 +175,29 @@ export function probePortBusy(
  *  (127.0.0.1:<P>) so the trust fence and the forwarded Host never diverge; a
  *  non-empty patchPath inserts `--patch <path>` right after `--profile web`. */
 export function webProfileArgs(port: number, patchPath?: string): string[] {
-  const base = ['--profile', 'web', '--host', '127.0.0.1', '--port', String(port), '--trusted-host', `127.0.0.1:${port}`]
+  const base = [
+    '--profile',
+    'web',
+    '--host',
+    '127.0.0.1',
+    '--port',
+    String(port),
+    '--trusted-host',
+    `127.0.0.1:${port}`,
+  ]
   if (patchPath === undefined || patchPath === '') return base
-  return ['--profile', 'web', '--patch', patchPath, '--host', '127.0.0.1', '--port', String(port), '--trusted-host', `127.0.0.1:${port}`]
+  return [
+    '--profile',
+    'web',
+    '--patch',
+    patchPath,
+    '--host',
+    '127.0.0.1',
+    '--port',
+    String(port),
+    '--trusted-host',
+    `127.0.0.1:${port}`,
+  ]
 }
 
 /** How the dsh CLI entry was resolved for one spawn (see resolveDshEntry). */
@@ -194,7 +214,10 @@ export function resolveSpawnCwd(input: {
 }
 
 /** Prefer the installed CLI and retain the absolute entry token used by the reaper. */
-export function resolveDshEntry(dshWorkspacePath: string, profileFlags: readonly string[]): { args: string[]; binary: string; layout: DshEntryLayout } | null {
+export function resolveDshEntry(
+  dshWorkspacePath: string,
+  profileFlags: readonly string[],
+): { args: string[]; binary: string; layout: DshEntryLayout } | null {
   const installed = join(dshWorkspacePath, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   if (existsSync(installed)) {
     return { args: [installed, ...profileFlags], binary: installed, layout: 'installed' }
@@ -232,9 +255,7 @@ interface SpawnAttemptOptions {
 export const DSH_SPAWN_NON_RETRYABLE_CODE = 'dsh_spawn_non_retryable'
 export const DSH_WRITER_QUIESCENCE_UNKNOWN_CODE = 'dsh_writer_quiescence_unknown'
 
-export type SpawnLifecycleErrorCode =
-  | typeof DSH_SPAWN_NON_RETRYABLE_CODE
-  | typeof DSH_WRITER_QUIESCENCE_UNKNOWN_CODE
+export type SpawnLifecycleErrorCode = typeof DSH_SPAWN_NON_RETRYABLE_CODE | typeof DSH_WRITER_QUIESCENCE_UNKNOWN_CODE
 
 export class SpawnLifecycleError extends Error {
   readonly code: SpawnLifecycleErrorCode
@@ -252,9 +273,10 @@ export class SpawnLifecycleError extends Error {
   }
 }
 
-export function isWriterQuiescenceUnknown(error: unknown): error is Error & { code: typeof DSH_WRITER_QUIESCENCE_UNKNOWN_CODE } {
-  return error instanceof Error
-    && (error as Error & { code?: unknown }).code === DSH_WRITER_QUIESCENCE_UNKNOWN_CODE
+export function isWriterQuiescenceUnknown(
+  error: unknown,
+): error is Error & { code: typeof DSH_WRITER_QUIESCENCE_UNKNOWN_CODE } {
+  return error instanceof Error && (error as Error & { code?: unknown }).code === DSH_WRITER_QUIESCENCE_UNKNOWN_CODE
 }
 
 function isNonRetryableSpawnError(error: unknown): error is Error & { code: SpawnLifecycleErrorCode } {
@@ -270,7 +292,8 @@ function isNonRetryableSpawnError(error: unknown): error is Error & { code: Spaw
 function describeThrownValue(value: unknown): string {
   if (value === undefined) return 'no error object was thrown'
   if (value === null) return 'null was thrown'
-  if (value instanceof Error) return value.message === '' ? `${value.name === '' ? 'Error' : value.name} (no message)` : value.message
+  if (value instanceof Error)
+    return value.message === '' ? `${value.name === '' ? 'Error' : value.name} (no message)` : value.message
   const text = String(value)
   return text === '' ? 'a non-Error value with an empty string form was thrown' : text
 }
@@ -330,7 +353,11 @@ class SpawnAttemptError extends Error {
   readonly signal: string | null
   readonly stderr: string
 
-  constructor(kind: SpawnAttemptFailureKind, message: string, facts: { exitCode?: number | null; signal?: string | null; stderr?: string } = {}) {
+  constructor(
+    kind: SpawnAttemptFailureKind,
+    message: string,
+    facts: { exitCode?: number | null; signal?: string | null; stderr?: string } = {},
+  ) {
     super(message)
     this.name = 'SpawnAttemptError'
     this.kind = kind
@@ -358,14 +385,21 @@ export class DshSpawnExhaustedError extends Error {
  * becomes an explicit sentence so the string never contains `undefined`.
  */
 function formatSpawnExhaustedMessage(basePort: number, attempts: readonly SpawnAttemptFailure[]): string {
-  const range = attempts.length === 0
-    ? `port ${basePort}`
-    : attempts.length === 1
-      ? `port ${attempts[0].port}`
-      : `ports ${attempts[0].port}..${attempts[attempts.length - 1].port}`
-  const details = attempts.length === 0
-    ? 'no attempt produced a failure record'
-    : attempts.map(failure => `[${failure.kind}] port ${failure.port}: ${failure.message}${failure.stderr === undefined || failure.stderr === '' ? '' : ` (stderr: ${failure.stderr})`}`).join('; ')
+  const range =
+    attempts.length === 0
+      ? `port ${basePort}`
+      : attempts.length === 1
+        ? `port ${attempts[0].port}`
+        : `ports ${attempts[0].port}..${attempts[attempts.length - 1].port}`
+  const details =
+    attempts.length === 0
+      ? 'no attempt produced a failure record'
+      : attempts
+          .map(
+            failure =>
+              `[${failure.kind}] port ${failure.port}: ${failure.message}${failure.stderr === undefined || failure.stderr === '' ? '' : ` (stderr: ${failure.stderr})`}`,
+          )
+          .join('; ')
   return `dsh failed to start after ${MAX_SPAWN_ATTEMPTS} attempts on ${range}: ${details}`
 }
 
@@ -390,7 +424,9 @@ function readinessAttemptError(
   stderr: string,
 ): SpawnAttemptError {
   if (outcome === 'timeout') {
-    return new SpawnAttemptError('listen-timeout', `no TCP listener on 127.0.0.1:${port} within ${LISTEN_WAIT_MS}ms`, { stderr })
+    return new SpawnAttemptError('listen-timeout', `no TCP listener on 127.0.0.1:${port} within ${LISTEN_WAIT_MS}ms`, {
+      stderr,
+    })
   }
   if (outcome.startsWith('exit(')) {
     const label = exitFacts?.code ?? exitFacts?.signal ?? outcome.slice('exit('.length, -1)
@@ -401,7 +437,11 @@ function readinessAttemptError(
     })
   }
   if (outcome.startsWith('spawn-error: ')) {
-    return new SpawnAttemptError('spawn-error', `child process spawn failed: ${outcome.slice('spawn-error: '.length)}`, { stderr })
+    return new SpawnAttemptError(
+      'spawn-error',
+      `child process spawn failed: ${outcome.slice('spawn-error: '.length)}`,
+      { stderr },
+    )
   }
   if (outcome === 'aborted') {
     return new SpawnAttemptError('aborted', 'spawn was aborted before TCP readiness', { stderr })
@@ -433,10 +473,7 @@ async function terminateAndProveQuiet(
  * caller's interpreter, also spelled `node`); Electron never bundles a Node binary and
  * takes its own branch before this set is consulted.
  */
-const BUNDLED_NODE_BASENAMES: ReadonlySet<string> = new Set([
-  'node',
-  'node.exe',
-])
+const BUNDLED_NODE_BASENAMES: ReadonlySet<string> = new Set(['node', 'node.exe'])
 
 /**
  * Resolve the node executable that runs the dsh CLI entry (never a pnpm wrapper).
@@ -528,7 +565,10 @@ export function resolvePlainNodeExecutable(search: PlainNodeSearch = {}): string
 /** Compare nvm version dir names (v24.20.0) numerically, descending — readdir order must never decide the version. */
 function compareNodeVersionsDesc(left: string, right: string): number {
   const parse = (value: string): number[] =>
-    value.replace(/^v/, '').split('.').map(segment => Number.parseInt(segment, 10) || 0)
+    value
+      .replace(/^v/, '')
+      .split('.')
+      .map(segment => Number.parseInt(segment, 10) || 0)
   const a = parse(left)
   const b = parse(right)
   for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
@@ -625,7 +665,9 @@ async function spawnAttempt({
   })
   const entry = resolveDshEntry(dshWorkspacePath, webProfileArgs(port, patchPath ?? undefined))
   if (entry === null) {
-    throw new Error(`no dsh CLI entry found in ${dshWorkspacePath} (neither node_modules/@deepseek-ai/dsh/lib/bin.js nor apps/cli/src/bin.ts)`)
+    throw new Error(
+      `no dsh CLI entry found in ${dshWorkspacePath} (neither node_modules/@deepseek-ai/dsh/lib/bin.js nor apps/cli/src/bin.ts)`,
+    )
   }
   // resolveSpawnCwd keeps the host's working directory alive across runtime replacement.
   const spawnCwd = resolveSpawnCwd({ layout: entry.layout, dshWorkspacePath, dshHome })
@@ -682,7 +724,7 @@ async function spawnAttempt({
     logger.warn(`[dsh:${port}] ${nodePath.diagnostic}`)
   }
   const compatibility = process.versions.electron === undefined ? forgeProfileCompatibilityArgs : []
-  const hostArgs = entry.layout === 'installed' ? installedHostArgs?.(entry.args) ?? entry.args : entry.args
+  const hostArgs = entry.layout === 'installed' ? (installedHostArgs?.(entry.args) ?? entry.args) : entry.args
   const child = spawn(nodeExec.file, [...nodeExec.args, ...compatibility, ...hostArgs], {
     cwd: spawnCwd,
     env: nodePath.env,
@@ -722,7 +764,9 @@ async function spawnAttempt({
       log(safeLine)
       hostLog.write(safeLine, stream)
       if (stream === 'stderr') {
-        stderrDigest = (stderrDigest === '' ? safeLine : `${stderrDigest}\n${safeLine}`).slice(-MAX_ATTEMPT_STDERR_DIGEST_CHARS)
+        stderrDigest = (stderrDigest === '' ? safeLine : `${stderrDigest}\n${safeLine}`).slice(
+          -MAX_ATTEMPT_STDERR_DIGEST_CHARS,
+        )
       }
     }
   }
@@ -773,20 +817,33 @@ async function spawnAttempt({
   child.stdout?.on('data', chunk => forwardChildOutput(chunk, 'stdout'))
   child.stderr?.on('data', chunk => forwardChildOutput(chunk, 'stderr'))
   // 'close' fires only after both stdio pipes closed, so every data event is enqueued before retirement.
-  child.once('close', () => { void hostLog.close() })
+  child.once('close', () => {
+    void hostLog.close()
+  })
   try {
     // The entry token rides the ledger so the reaper can re-verify the live process
     // identity in BOTH layouts (installed bin.js / dev source script).
-    pidRecordWriter(stateDir, pid, port, process.pid, {
-      ownerInstanceId,
-      binary: entry.binary,
-    }, entry.binary)
+    pidRecordWriter(
+      stateDir,
+      pid,
+      port,
+      process.pid,
+      {
+        ownerInstanceId,
+        binary: entry.binary,
+      },
+      entry.binary,
+    )
   } catch (ledgerError) {
     // A detached writer must never continue without its durable reaper evidence:
     // reclaim it before surfacing the ledger failure, and make the attempt
     // non-retryable so another port cannot create a second writer.
     try {
-      await terminateAndProveQuiet(child, terminateChildFn, 'pid ledger publication failed and child cleanup did not prove quiescence')
+      await terminateAndProveQuiet(
+        child,
+        terminateChildFn,
+        'pid ledger publication failed and child cleanup did not prove quiescence',
+      )
     } catch (terminationError) {
       throw writerQuiescenceUnknown(
         child,
@@ -906,14 +963,18 @@ async function spawnAttempt({
     else controller.signal.addEventListener('abort', onBudgetAbort, { once: true })
     try {
       // An already-aborted signal must settle the race immediately (a listener attached after abort never fires).
-      const whenAborted = (abortSignal: AbortSignal): Promise<string | null> => new Promise(resolve => {
-        if (abortSignal.aborted) resolve(null)
-        else abortSignal.addEventListener('abort', () => resolve(null), { once: true })
-      })
+      const whenAborted = (abortSignal: AbortSignal): Promise<string | null> =>
+        new Promise(resolve => {
+          if (abortSignal.aborted) resolve(null)
+          else abortSignal.addEventListener('abort', () => resolve(null), { once: true })
+        })
       const webUrl = await Promise.race([dshWebUrlPromise, whenAborted(bootstrapController.signal)])
       const token = webUrl === null ? undefined : extractLaunchToken(webUrl)
       if (token === undefined) {
-        if (webUrl !== null) log('host prints a web URL without a launch token — pre-0.1.2 wire (or token suppressed), no auth cookie needed')
+        if (webUrl !== null)
+          log(
+            'host prints a web URL without a launch token — pre-0.1.2 wire (or token suppressed), no auth cookie needed',
+          )
         return 'no launch token in the readiness line (pre-0.1.2 host or token suppressed)'
       }
       const cookie = await exchangeLaunchToken(baseUrl, token, bootstrapController.signal)
@@ -957,11 +1018,9 @@ async function spawnAttempt({
         break
       } catch (probeError) {
         if (child.exitCode !== null || child.signalCode !== null) {
-          throw new SpawnAttemptError(
-            'child-exit',
-            `child exited: ${describeThrownValue(probeError)}`,
-            { stderr: stderrDigest },
-          )
+          throw new SpawnAttemptError('child-exit', `child exited: ${describeThrownValue(probeError)}`, {
+            stderr: stderrDigest,
+          })
         }
         if (controller.signal.aborted) throw probeError
         if (probeError instanceof RpcTransportError && probeError.status === 401) {
@@ -976,7 +1035,9 @@ async function spawnAttempt({
             lastAuthOutcome = authOutcome
           }
           if (authOutcome !== 'minted') {
-            logger.warn(`[dsh:${port}] browser-auth bootstrap failed (${authOutcome}); the host-identity probe will 401 on the 0.1.2 wire`)
+            logger.warn(
+              `[dsh:${port}] browser-auth bootstrap failed (${authOutcome}); the host-identity probe will 401 on the 0.1.2 wire`,
+            )
             throw new SpawnAttemptError(
               'auth-bootstrap',
               `instance requires the 0.1.2 browser-auth cookie, but the bootstrap failed (${authOutcome})`,
@@ -997,14 +1058,16 @@ async function spawnAttempt({
     }
   } catch (error) {
     clearAuthCookie(baseUrl)
-    await terminateAndProveQuiet(child, terminateChildFn, `spawn attempt on port ${port} failed during the host-identity probe`)
+    await terminateAndProveQuiet(
+      child,
+      terminateChildFn,
+      `spawn attempt on port ${port} failed during the host-identity probe`,
+    )
     // Preserve the ledger when termination cannot prove group quiescence.
     removePidRecord(stateDir, pid)
-    throw new SpawnAttemptError(
-      'identity-probe',
-      `host identity probe failed: ${describeThrownValue(error)}`,
-      { stderr: stderrDigest },
-    )
+    throw new SpawnAttemptError('identity-probe', `host identity probe failed: ${describeThrownValue(error)}`, {
+      stderr: stderrDigest,
+    })
   } finally {
     clearTimeout(probeTimer)
     signal?.removeEventListener('abort', onGenerationAbort)
@@ -1014,7 +1077,11 @@ async function spawnAttempt({
   }
   if (signal?.aborted) {
     clearAuthCookie(baseUrl)
-    await terminateAndProveQuiet(child, terminateChildFn, `spawn attempt on port ${port} aborted after the host-identity probe`)
+    await terminateAndProveQuiet(
+      child,
+      terminateChildFn,
+      `spawn attempt on port ${port} aborted after the host-identity probe`,
+    )
     removePidRecord(stateDir, pid)
     throw new Error(`dsh spawn attempt on port ${port} failed: spawn aborted`)
   }
@@ -1253,10 +1320,16 @@ export async function spawnDsh({
       })
       return {
         ...spawned,
-        ...(parentIpc ? { ipc: {
-          child: spawned.child,
-          get exitedWithoutForce() { return spawned.child.exitCode === 0 && !forcedStops.has(spawned.child) },
-        } } : {}),
+        ...(parentIpc
+          ? {
+              ipc: {
+                child: spawned.child,
+                get exitedWithoutForce() {
+                  return spawned.child.exitCode === 0 && !forcedStops.has(spawned.child)
+                },
+              },
+            }
+          : {}),
         pid: spawned.child.pid ?? null,
         stop: async () => {
           // The browser-auth cookie dies with the child.

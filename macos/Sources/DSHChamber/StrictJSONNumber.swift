@@ -38,7 +38,8 @@ public enum StrictJSONNumber {
     /// 浮点存储：按 `domain` 判定（见 IntDomain 注释）。
     public static func int64(_ raw: Any?, domain: IntDomain) -> Int64? {
         guard let raw, let number = raw as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            CFGetTypeID(number) != CFBooleanGetTypeID()
+        else { return nil }
         if !CFNumberIsFloatType(number) { return number as? Int64 }
         let double = number.doubleValue
         switch domain {
@@ -47,7 +48,8 @@ public enum StrictJSONNumber {
             return Int64(exactly: double)
         case .jsExact:
             guard double.isFinite, double == double.rounded(),
-                  abs(double) <= 9_007_199_254_740_992.0 else { return nil }
+                abs(double) <= 9_007_199_254_740_992.0
+            else { return nil }
             return Int64(exactly: double)
         }
     }
@@ -63,7 +65,8 @@ public enum StrictJSONNumber {
     /// 布尔，数字 1/0 一律拒绝（防静默当真值）。
     public static func bool(_ raw: Any?) -> Bool? {
         guard let raw, let number = raw as? NSNumber,
-              CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            CFGetTypeID(number) == CFBooleanGetTypeID()
+        else { return nil }
         return number.boolValue
     }
 }

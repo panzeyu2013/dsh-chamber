@@ -53,11 +53,39 @@ export interface CheckoutRemoveDialogProps {
 }
 
 export function CheckoutRemoveDialog({
-  open, title, description, acknowledgeLabel, path, branch, missing, deleteBranchLabel,
-  archiveLabel, archiveNote, archiveCount, archiveAvailable, archiveLoading, archiveLoadingLabel,
-  archiveRetryLabel, onArchiveRetry, archiveError, archiveTitles, archiveMoreLabel, notice, error,
-  cancelLabel, closeLabel, confirmLabel, acknowledged, deleteBranch, archive, disabled = false,
-  onAcknowledgedChange, onDeleteBranchChange, onArchiveChange, onCancel, onConfirm,
+  open,
+  title,
+  description,
+  acknowledgeLabel,
+  path,
+  branch,
+  missing,
+  deleteBranchLabel,
+  archiveLabel,
+  archiveNote,
+  archiveCount,
+  archiveAvailable,
+  archiveLoading,
+  archiveLoadingLabel,
+  archiveRetryLabel,
+  onArchiveRetry,
+  archiveError,
+  archiveTitles,
+  archiveMoreLabel,
+  notice,
+  error,
+  cancelLabel,
+  closeLabel,
+  confirmLabel,
+  acknowledged,
+  deleteBranch,
+  archive,
+  disabled = false,
+  onAcknowledgedChange,
+  onDeleteBranchChange,
+  onArchiveChange,
+  onCancel,
+  onConfirm,
 }: CheckoutRemoveDialogProps): ReactNode {
   const confirmDisabled = disabled || (acknowledgeLabel !== undefined && !acknowledged)
   // A confirmed removal cannot be dismissed by the X/Escape/mask: the async step
@@ -74,19 +102,16 @@ export function CheckoutRemoveDialog({
       title={title}
       closeLabel={closeLabel}
       className={css.dialog}
-      footer={(
+      footer={
         <>
-          <Button variant="outline" disabled={disabled} onClick={requestClose}>{cancelLabel}</Button>
-          <Button
-            variant="outline"
-            className={css.danger}
-            disabled={confirmDisabled}
-            onClick={onConfirm}
-          >
+          <Button variant="outline" disabled={disabled} onClick={requestClose}>
+            {cancelLabel}
+          </Button>
+          <Button variant="outline" className={css.danger} disabled={confirmDisabled} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </>
-      )}
+      }
     >
       <div className={css.removeFacts}>
         <code>{path}</code>
@@ -115,14 +140,21 @@ export function CheckoutRemoveDialog({
           </label>
         )}
         {!missing && archiveLoading === true && (
-          <div className={css.archiveNote} role="status">{archiveLoadingLabel}</div>
+          <div className={css.archiveNote} role="status">
+            {archiveLoadingLabel}
+          </div>
         )}
         {!missing && archive && (
           <div className={css.archiveNote}>
-            <span>{archiveNote}{archiveCount === undefined ? '' : ' ' + archiveCount}</span>
+            <span>
+              {archiveNote}
+              {archiveCount === undefined ? '' : ' ' + archiveCount}
+            </span>
             {archiveTitles !== undefined && archiveTitles.length > 0 && (
               <ul className={css.archiveSessionList}>
-                {archiveTitles.slice(0, 5).map((title, index) => <li key={title + String(index)}>{title}</li>)}
+                {archiveTitles.slice(0, 5).map((title, index) => (
+                  <li key={title + String(index)}>{title}</li>
+                ))}
                 {archiveTitles.length > 5 && (
                   <li>{archiveMoreLabel?.replace('{n}', String(archiveTitles.length - 5))}</li>
                 )}
@@ -134,12 +166,22 @@ export function CheckoutRemoveDialog({
           <span className={css.formError} role="alert">
             {archiveError}
             {onArchiveRetry !== undefined && (
-              <button type="button" className={css.archiveRetry} disabled={disabled} onClick={onArchiveRetry}>{archiveRetryLabel}</button>
+              <button type="button" className={css.archiveRetry} disabled={disabled} onClick={onArchiveRetry}>
+                {archiveRetryLabel}
+              </button>
             )}
           </span>
         )}
-        {notice !== undefined && <div className={css.removeNotice} role="status">{notice}</div>}
-        {error !== undefined && <span className={css.formError} role="alert">{error}</span>}
+        {notice !== undefined && (
+          <div className={css.removeNotice} role="status">
+            {notice}
+          </div>
+        )}
+        {error !== undefined && (
+          <span className={css.formError} role="alert">
+            {error}
+          </span>
+        )}
         {acknowledgeLabel !== undefined && (
           <label className={css.rowCheckbox}>
             <input

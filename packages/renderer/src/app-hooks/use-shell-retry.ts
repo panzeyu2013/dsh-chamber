@@ -24,7 +24,12 @@ import {
   type ChamberServerAggregate,
   type PluginGraphDiagnostic,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import { GRAPH_RETURN_PROBE_INTERVAL_MS, needsGraphReturnTimer, planGraphReturn, type GraphRebootMark } from '../graph-return.ts'
+import {
+  GRAPH_RETURN_PROBE_INTERVAL_MS,
+  needsGraphReturnTimer,
+  planGraphReturn,
+  type GraphRebootMark,
+} from '../graph-return.ts'
 import { shouldRunBackgroundPhase, startForegroundInterval } from '../background-phase.ts'
 import { planDegradedSelfHeal, type ShellRetryDispatch } from '../source-readiness.ts'
 import type { ShellState } from '../shell.ts'
@@ -56,7 +61,7 @@ export function useShellRetry(deps: ShellRetryDeps): void {
       for (const instanceId of retry) next[instanceId] = (next[instanceId] ?? 0) + 1
       return next
     })
-  }, [servers, shellStates])
+  }, [servers, shellStates, dispatchLifecycle, setRetryTokens])
 
   /** Graph-return marks (graph-return.ts owns their semantics): when each source last probed and
    *  its re-boot ledger entry (time + consecutive attempts, which sets the exponential window).
@@ -81,11 +86,15 @@ export function useShellRetry(deps: ShellRetryDeps): void {
     graphProbedAtRef.current = plan.probedAt
     graphRebootActedRef.current = plan.acted
     if (plan.probes.length > 0) {
-      console.warn(`[app] source(s) booted without the client plugin graph; re-checking the channel: ${plan.probes.join(', ')}`)
+      console.warn(
+        `[app] source(s) booted without the client plugin graph; re-checking the channel: ${plan.probes.join(', ')}`,
+      )
       for (const sourceId of plan.probes) void recheckPluginGraphDiagnostic(sourceId)
     }
     if (plan.reboots.length === 0) return
-    console.warn(`[app] client plugin graph is now available; re-booting shell(s) that booted without it: ${plan.reboots.map(r => r.id).join(', ')}`)
+    console.warn(
+      `[app] client plugin graph is now available; re-booting shell(s) that booted without it: ${plan.reboots.map(r => r.id).join(', ')}`,
+    )
     setRetryTokens(prev => {
       const next = { ...prev }
       for (const { id } of plan.reboots) next[id] = (next[id] ?? 0) + 1
@@ -94,13 +103,21 @@ export function useShellRetry(deps: ShellRetryDeps): void {
   }, [setRetryTokens])
 
   // (1) State-driven: react at once to the graph turning `ok` and to newly settled shells.
-  useEffect(() => { graphReturnPass() }, [graphReturnPass, servers, shellStates, pluginDiagnostics])
+  useEffect(() => {
+    graphReturnPass()
+  }, [graphReturnPass, servers, shellStates, pluginDiagnostics])
   // (2) Time-driven: the probe cadence, independent of unrelated state churn (the ssh restart
   //     keeps the phase `ready`, so nothing else would re-run this policy afterwards). The
   //     planner's interval gate keeps this to at most one unary per source per interval.
-  const needsTimer = useMemo(() => needsGraphReturnTimer({
-    servers, shells: shellStates, diagnostics: pluginDiagnostics,
-  }), [servers, shellStates, pluginDiagnostics])
+  const needsTimer = useMemo(
+    () =>
+      needsGraphReturnTimer({
+        servers,
+        shells: shellStates,
+        diagnostics: pluginDiagnostics,
+      }),
+    [servers, shellStates, pluginDiagnostics],
+  )
   useEffect(() => {
     if (!needsTimer) return
     // Short visible periods must not postpone an overdue probe indefinitely.

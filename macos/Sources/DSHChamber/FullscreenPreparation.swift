@@ -54,9 +54,12 @@ enum FullscreenPreparation {
     /// 安装前准备（MainActor async）：返回 nil = 可以继续安装；非 nil = 拒绝安装
     /// 的原因码。必须在主线程执行（toggleFullScreen 与通知观察都是主线程语义）。
     @MainActor
-    static func prepareForInstall(window: NSWindow?,
-                                  timeout: TimeInterval = FullscreenPreparation.timeout)
-        async -> String? {
+    static func prepareForInstall(
+        window: NSWindow?,
+        timeout: TimeInterval = FullscreenPreparation.timeout
+    )
+        async -> String?
+    {
         guard let window, needsFullScreenExit(window.styleMask) else { return nil }
         shellLog("[shell] 更新安装前退出全屏（最多等 \(Int(timeout))s，P20-B）")
         let outcome = await waitForExit(window: window, timeout: timeout)
@@ -75,8 +78,10 @@ enum FullscreenPreparation {
 
     /// 观察退出通知并 toggle，返回首个结算的结果（三条到达路径都在主队列串行）。
     @MainActor
-    private static func waitForExit(window: NSWindow,
-                                    timeout: TimeInterval) async -> Outcome {
+    private static func waitForExit(
+        window: NSWindow,
+        timeout: TimeInterval
+    ) async -> Outcome {
         await withCheckedContinuation { continuation in
             let waiter = FullScreenExitWaiter(timeout: timeout) { outcome in
                 continuation.resume(returning: outcome)
@@ -96,8 +101,10 @@ private final class FullScreenExitWaiter {
     private let timeout: TimeInterval
     private let completion: (FullscreenPreparation.Outcome) -> Void
 
-    init(timeout: TimeInterval,
-         completion: @escaping (FullscreenPreparation.Outcome) -> Void) {
+    init(
+        timeout: TimeInterval,
+        completion: @escaping (FullscreenPreparation.Outcome) -> Void
+    ) {
         self.timeout = timeout
         self.completion = completion
     }
@@ -106,16 +113,18 @@ private final class FullScreenExitWaiter {
     func start(window: NSWindow) {
         let center = NotificationCenter.default
         // object 限定本窗：别的窗口退全屏与本等待无关。
-        observers.append(center.addObserver(
-            forName: ShellWindowFullscreenMark.exitNotification, object: window, queue: .main
-        ) { [self] _ in
-            self.finish(.exited)
-        })
-        observers.append(center.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { [self] _ in
-            self.finish(.windowGone)
-        })
+        observers.append(
+            center.addObserver(
+                forName: ShellWindowFullscreenMark.exitNotification, object: window, queue: .main
+            ) { [self] _ in
+                self.finish(.exited)
+            })
+        observers.append(
+            center.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { [self] _ in
+                self.finish(.windowGone)
+            })
         // 超时兜底排主队列：与两个观察者在同一队列上串行，finished 门保证恰一次。
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [self] in
             self.finish(.timedOut)

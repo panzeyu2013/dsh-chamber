@@ -6,11 +6,5 @@
  * HARD DISCIPLINE: this file declares nothing — a wire-face change updates this name list and
  * nothing else. No `export *`: the `verify-no-dead-exports` gate resolves named re-exports only.
  */
-export {
-  hasXWildcard,
-  isMaterializedValue,
-} from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'
-export type {
-  PluginManifestModel,
-  PluginProfileRefusalCode,
-} from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'
+export { hasXWildcard, isMaterializedValue } from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'
+export type { PluginManifestModel, PluginProfileRefusalCode } from '@dsh-chamber/dsh-chamber-wire/plugin-manifest'

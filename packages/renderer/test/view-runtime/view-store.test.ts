@@ -10,8 +10,31 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { createViewStore, scopeWarmHistoryOpening, type SessionReveal, type ViewSnapshot } from '../../src/host/view-store.ts'
+import { createViewStore, scopeWarmHistoryOpening, shouldPresentConversation, type SessionReveal, type ViewSnapshot } from '../../src/host/view-store.ts'
 import { createSessionOpenGate, createSessionOpenPacer } from '../../src/session-open-pacer.ts'
+
+test('a parked chat wakes after workspace dispatch, independently of history, and only for the latest source', () => {
+  const store = createViewStore('A')
+  const controller = new AbortController()
+  const reveal = { sessionId: 'next', signal: controller.signal, stageHistory: true }
+  const shown = (id: string, intent?: string) => shouldPresentConversation(store.getSnapshot(), id, intent)
+  assert.equal(shown('A', 'local'), true)
+  store.select('B', false, reveal)
+  assert.equal(shown('A'), true)
+  assert.equal(shown('B', 'next'), false, 'must not wake B with the previous workspace selection')
+  assert.equal(shown('B'), true, 'do not wait for the transcript or the aggregate current projection')
+  controller.abort()
+  store.select('C', false, { ...reveal, signal: new AbortController().signal })
+  assert.equal(shown('B'), false)
+  assert.equal(shown('C', 'next'), false)
+  store.select('A')
+  assert.equal(shown('C'), false)
+  store.select('B')
+  assert.equal(shown('B'), true, 'source-only navigation has no session dispatch')
+  store.select('B', true)
+  assert.equal(shown('B'), true)
+  assert.equal(shown('A'), false)
+})
 
 function replayFixture(local = false) {
   const row = { running: false, retainedBy: { recentViews: 1, commandCatalog: 1, draft: 1 } as Record<string, number> }

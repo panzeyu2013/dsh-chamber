@@ -41,13 +41,24 @@
 
 import { createListenerSet, describeThrown, type PluginGraphDiagnostic } from '@dsh-chamber/dsh-chamber-client-core'
 import {
-  canReuseForeignFactory, clientPluginRowOwner, clientPluginRowRelease, dedupeCoveredRows,
-  instanceGraphRelease, isReleasePublishedPluginId, loadClientPluginRows, sameClientPluginIsolation, type ClientRowOutcome,
+  canReuseForeignFactory,
+  clientPluginRowOwner,
+  clientPluginRowRelease,
+  dedupeCoveredRows,
+  instanceGraphRelease,
+  isReleasePublishedPluginId,
+  loadClientPluginRows,
+  sameClientPluginIsolation,
+  type ClientRowOutcome,
 } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
 import { CHAMBER_COVERED_IDS } from './chamber-covered.ts'
 import {
-  parseGraphRows, restartRequiredMessage, toExtraRows, versionConflictMessage,
-  type ExtraModuleRow, type HostGraphRow,
+  parseGraphRows,
+  restartRequiredMessage,
+  toExtraRows,
+  versionConflictMessage,
+  type ExtraModuleRow,
+  type HostGraphRow,
 } from './host-graph.ts'
 import type { PluginGraphBaseEntry } from '@dsh-chamber/dsh-chamber-client-core/plugin-graph-classify'
 
@@ -128,9 +139,7 @@ export function diffLiveRows(
 ): LiveRowDiff {
   const byId = new Map<string, ExtraModuleRow>()
   for (const row of incoming) if (!byId.has(row.id)) byId.set(row.id, row)
-  const remove = [...mounted]
-    .filter(([id]) => !byId.has(id))
-    .map(([id, entry]) => ({ id, mounted: entry }))
+  const remove = [...mounted].filter(([id]) => !byId.has(id)).map(([id, entry]) => ({ id, mounted: entry }))
   const add: ExtraModuleRow[] = []
   const revChanged: LiveRowDiff['revChanged'] = []
   const recheck: LiveRowDiff['recheck'] = []
@@ -215,9 +224,15 @@ export function createClientPluginSyncStore() {
   return {
     state: { getSnapshot: () => snapshot, subscribe: listeners.subscribe },
     publish(next: ClientPluginSyncSnapshot): void {
-      if (next.syncing === snapshot.syncing && next.failures.length === snapshot.failures.length
-        && next.failures.every((failure, index) =>
-          failure.id === snapshot.failures[index]?.id && failure.message === snapshot.failures[index]?.message)) return
+      if (
+        next.syncing === snapshot.syncing &&
+        next.failures.length === snapshot.failures.length &&
+        next.failures.every(
+          (failure, index) =>
+            failure.id === snapshot.failures[index]?.id && failure.message === snapshot.failures[index]?.message,
+        )
+      )
+        return
       snapshot = next
       listeners.notify()
     },
@@ -317,7 +332,11 @@ function sameRecord(a: PluginGraphDiagnostic, b: PluginGraphDiagnostic): boolean
  */
 export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
   const now = deps.now ?? (() => Date.now())
-  const warn = deps.warn ?? ((message: string, detail?: unknown) => { console.warn(message, detail) })
+  const warn =
+    deps.warn ??
+    ((message: string, detail?: unknown) => {
+      console.warn(message, detail)
+    })
   const activationTimeoutMs = deps.activationTimeoutMs ?? LIVE_ACTIVATION_TIMEOUT_MS
   const mounted = new Map<string, MountedLiveRow>()
   /** The exact record this reconciler last wrote (provenance CAS). */
@@ -369,7 +388,11 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       // already dead.
       const deadId = entry.id
       if (deadId !== undefined) {
-        try { deps.loader.remove(deadId) } catch { /* best effort */ }
+        try {
+          deps.loader.remove(deadId)
+        } catch {
+          /* best effort */
+        }
       }
       continue
     }
@@ -393,10 +416,13 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       // unless this pass positively handled that plugin id).
       // A boot-written version conflict is NOT healed by a no-fact frame: the claim's
       // owner and the page's factory did not change, only this pass stopped mentioning it.
-      if (currentRecord !== undefined
-        && ((lastWrite !== undefined && sameRecord(currentRecord, lastWrite))
-          || (currentRecord.state !== 'instance-version-conflict'
-            && currentRecord.pluginId !== undefined && handled.has(currentRecord.pluginId)))) {
+      if (
+        currentRecord !== undefined &&
+        ((lastWrite !== undefined && sameRecord(currentRecord, lastWrite)) ||
+          (currentRecord.state !== 'instance-version-conflict' &&
+            currentRecord.pluginId !== undefined &&
+            handled.has(currentRecord.pluginId)))
+      ) {
         const ok: PluginGraphDiagnostic = { state: 'ok', updatedAt: now() }
         // A repeated no-fact frame must not rewrite the same ok record (the wall clock
         // makes updatedAt differ every pass).
@@ -409,38 +435,49 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
     }
     const ownerRelease = fact.kind === 'version-conflict' ? clientPluginRowRelease(fact.id) : undefined
     const candidateRelease = fact.kind === 'version-conflict' ? instanceGraphRelease(deps.sourceId) : undefined
-    const record: PluginGraphDiagnostic = fact.kind === 'version-conflict'
-      ? {
-        state: 'instance-version-conflict',
-        pluginId: fact.id,
-        message: versionConflictMessage(
-          fact.id,
-          fact.owner,
-          ownerRelease,
-          candidateRelease,
-          !isReleasePublishedPluginId(fact.id)
-            ? 'unverified'
-            : ownerRelease !== undefined && candidateRelease !== undefined ? 'release' : 'release-unknown',
-          // The live path REFUSES to create the hot row (the running view cannot switch
-          // factories), so its copy must not claim the row was reused.
-          'live',
-        ),
-        updatedAt: now(),
-      }
-      : fact.kind === 'restart-required'
-        ? { state: 'restart-required', pluginId: fact.id, message: fact.message, updatedAt: now() }
-        : { state: 'bundle-load-failed', pluginId: fact.id, message: fact.message, updatedAt: now() }
+    const record: PluginGraphDiagnostic =
+      fact.kind === 'version-conflict'
+        ? {
+            state: 'instance-version-conflict',
+            pluginId: fact.id,
+            message: versionConflictMessage(
+              fact.id,
+              fact.owner,
+              ownerRelease,
+              candidateRelease,
+              !isReleasePublishedPluginId(fact.id)
+                ? 'unverified'
+                : ownerRelease !== undefined && candidateRelease !== undefined
+                  ? 'release'
+                  : 'release-unknown',
+              // The live path REFUSES to create the hot row (the running view cannot switch
+              // factories), so its copy must not claim the row was reused.
+              'live',
+            ),
+            updatedAt: now(),
+          }
+        : fact.kind === 'restart-required'
+          ? { state: 'restart-required', pluginId: fact.id, message: fact.message, updatedAt: now() }
+          : { state: 'bundle-load-failed', pluginId: fact.id, message: fact.message, updatedAt: now() }
     // Skip only when the slot STILL holds what we wrote: if another writer (or a
     // retire path) cleared or replaced it, the fact must be re-published.
-    if (lastWrite !== undefined && sameFact(lastWrite, record)
-      && currentRecord !== undefined && sameFact(currentRecord, record)) return
+    if (
+      lastWrite !== undefined &&
+      sameFact(lastWrite, record) &&
+      currentRecord !== undefined &&
+      sameFact(currentRecord, record)
+    )
+      return
     // Write discipline: never clobber a fact another plugin id owns. Consequence for the
     // plugin-refresh closure (design 09 §3.7): while a foreign writer keeps the slot, this
     // pass's restart-required is deferred; the dedupe re-checks the slot, so the fresh
     // subscription's replay re-publishes it once the slot clears.
-    if (currentRecord !== undefined
-      && currentRecord.pluginId !== record.pluginId
-      && !(lastWrite !== undefined && sameRecord(currentRecord, lastWrite))) return
+    if (
+      currentRecord !== undefined &&
+      currentRecord.pluginId !== record.pluginId &&
+      !(lastWrite !== undefined && sameRecord(currentRecord, lastWrite))
+    )
+      return
     deps.diagnostics.write(record)
     lastWrite = record
   }
@@ -474,10 +511,7 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
         try {
           // Bounded: the disarm promise joins the successor's teardown barrier, so a
           // wedged disposer must not queue the next same-id boot forever.
-          await Promise.race([
-            drain,
-            new Promise<void>(resolve => setTimeout(resolve, LIVE_INERTIA_TIMEOUT_MS)),
-          ])
+          await Promise.race([drain, new Promise<void>(resolve => setTimeout(resolve, LIVE_INERTIA_TIMEOUT_MS))])
         } catch (error) {
           warn(`[live-graph] fiber inertia for ${item.id} rejected`, error)
           break
@@ -489,7 +523,11 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
     }
     // The per-instance synced-config supply is this holder's own table: dropping the
     // registration here is what lets a later re-add pick up the row's new values.
-    try { deps.forgetSyncedConfigRow?.(item.id) } catch { /* best effort */ }
+    try {
+      deps.forgetSyncedConfigRow?.(item.id)
+    } catch {
+      /* best effort */
+    }
     // Deliberately NOT fenced: the chunk-owner index is a PAGE-LEVEL table, so a
     // disarmed holder must still drop its row or the removed plugin's chunks stay
     // resolvable for every later consumer on the page — but only the id's factory
@@ -505,21 +543,38 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
 
   /** Undo one add's page-level side effects (entry + chunk-owner row), best effort. */
   const rollbackAdd = (id: string, entryId: string): void => {
-    try { deps.loader.remove(entryId) } catch (error) { warn(`[live-graph] stale entry rollback for ${id} failed`, error) }
-    try { deps.forgetSyncedConfigRow?.(id) } catch { /* best effort */ }
+    try {
+      deps.loader.remove(entryId)
+    } catch (error) {
+      warn(`[live-graph] stale entry rollback for ${id} failed`, error)
+    }
+    try {
+      deps.forgetSyncedConfigRow?.(id)
+    } catch {
+      /* best effort */
+    }
     if (!ownsChunkDescriptor(id)) return
-    try { deps.removeChunkOwners([id]) } catch { /* best effort */ }
+    try {
+      deps.removeChunkOwners([id])
+    } catch {
+      /* best effort */
+    }
   }
 
   const addRow = async (row: ExtraModuleRow, facts: LiveFact[]): Promise<void> => {
     let outcomes: ClientRowOutcome<ExtraModuleRow>[]
     try {
       const releaseVersion = instanceGraphRelease(deps.sourceId)
-      outcomes = await loadClientPluginRows(deps.sourceId, [row], { loadBundle: deps.loadBundle }, {
-        ordinary: 'defer',
-        timeout: 'collect',
-        ...(releaseVersion === undefined ? {} : { releaseVersion }),
-      })
+      outcomes = await loadClientPluginRows(
+        deps.sourceId,
+        [row],
+        { loadBundle: deps.loadBundle },
+        {
+          ordinary: 'defer',
+          timeout: 'collect',
+          ...(releaseVersion === undefined ? {} : { releaseVersion }),
+        },
+      )
     } catch (error) {
       facts.push({ kind: 'load-failed', id: row.id, message: describeThrown(error) })
       return
@@ -531,7 +586,8 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
         facts.push({ kind: 'version-conflict', id: row.id, owner: outcome.ownerSourceId ?? '—' })
       } else {
         facts.push({
-          kind: 'restart-required', id: row.id,
+          kind: 'restart-required',
+          id: row.id,
           message: restartRequiredMessage(row.id),
         })
       }
@@ -551,7 +607,13 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       deps.registerChunkOwners([row])
     } catch (error) {
       // A partial registration must not outlive the failed row (page-level table).
-      if (ownsChunkDescriptor(row.id)) { try { deps.removeChunkOwners([row.id]) } catch { /* best effort */ } }
+      if (ownsChunkDescriptor(row.id)) {
+        try {
+          deps.removeChunkOwners([row.id])
+        } catch {
+          /* best effort */
+        }
+      }
       facts.push({ kind: 'load-failed', id: row.id, message: describeThrown(error) })
       return
     }
@@ -565,7 +627,13 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       deps.registerSyncedConfigRow?.(row.id, row.config)
       entryId = await deps.loader.create({ name: row.id })
     } catch (error) {
-      if (ownsChunkDescriptor(row.id)) { try { deps.removeChunkOwners([row.id]) } catch { /* best effort */ } }
+      if (ownsChunkDescriptor(row.id)) {
+        try {
+          deps.removeChunkOwners([row.id])
+        } catch {
+          /* best effort */
+        }
+      }
       facts.push({ kind: 'load-failed', id: row.id, message: describeThrown(error) })
       return
     }
@@ -589,7 +657,10 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       return
     }
     const activated = await Promise.race([
-      fiber.await().then(() => true, () => false),
+      fiber.await().then(
+        () => true,
+        () => false,
+      ),
       new Promise<boolean>(resolve => setTimeout(() => resolve(false), activationTimeoutMs)),
     ])
     if (!deps.isCurrent()) {
@@ -625,7 +696,11 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
     for (const item of diff.revChanged) {
       handled.add(item.mounted.row.id)
       if (!sameClientPluginIsolation(item.mounted.row, item.incoming)) {
-        facts.push({ kind: 'restart-required', id: item.incoming.id, message: restartRequiredMessage(item.incoming.id) })
+        facts.push({
+          kind: 'restart-required',
+          id: item.incoming.id,
+          message: restartRequiredMessage(item.incoming.id),
+        })
         continue
       }
       const owner = clientPluginRowOwner(item.incoming.id)
@@ -646,7 +721,8 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
         facts.push({ kind: 'version-conflict', id: item.incoming.id, owner })
       } else {
         facts.push({
-          kind: 'restart-required', id: item.incoming.id,
+          kind: 'restart-required',
+          id: item.incoming.id,
           message: `页面已加载 ${item.incoming.id} 的构建 ${item.mounted.row.rev}，宿主已重建为 ${item.incoming.rev}；重载页面（或重启应用）后才能切换`,
         })
       }
@@ -670,7 +746,7 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
         facts.push({ kind: 'pending', id: item.id, message: pendingMessage(item.id) })
       }
     }
-    const providers = diff.add.some(row => row.isolation.script) ? deps.realmProviderIds ?? [] : []
+    const providers = diff.add.some(row => row.isolation.script) ? (deps.realmProviderIds ?? []) : []
     for (const id of providers) {
       if (!deps.isCurrent()) return
       const row = diff.add.find(candidate => candidate.id === id)
@@ -682,8 +758,9 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
       await addRow(row, facts)
     }
     if (!deps.isCurrent()) return
-    rowFailures = facts.flatMap(fact => fact.kind === 'load-failed' || fact.kind === 'pending'
-      ? [{ id: fact.id, message: fact.message }] : [])
+    rowFailures = facts.flatMap(fact =>
+      fact.kind === 'load-failed' || fact.kind === 'pending' ? [{ id: fact.id, message: fact.message }] : [],
+    )
     publish(facts)
   }
 

@@ -15,15 +15,21 @@
 export const NOTIFICATION_MAX_SESSIONS_PER_SOURCE = 500
 
 /** 会话键表：保留 `Object.keys` 插入序尾部 max 条；未超界返回原引用（零 churn）。 */
-export function tailSessionTable<T>(table: Record<string, Record<string, T>>, maxPerSource: number = NOTIFICATION_MAX_SESSIONS_PER_SOURCE): Record<string, Record<string, T>> {
+export function tailSessionTable<T>(
+  table: Record<string, Record<string, T>>,
+  maxPerSource: number = NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
+): Record<string, Record<string, T>> {
   if (maxPerSource <= 0) return {}
-  if (!Object.values(table).some((sessions) => Object.keys(sessions).length > maxPerSource)) return table
+  if (!Object.values(table).some(sessions => Object.keys(sessions).length > maxPerSource)) return table
   const next: Record<string, Record<string, T>> = {}
   let changed = false
   for (const [sourceId, sessions] of Object.entries(table)) {
     const keys = Object.keys(sessions)
     if (keys.length === 0) continue
-    if (keys.length <= maxPerSource) { next[sourceId] = sessions; continue }
+    if (keys.length <= maxPerSource) {
+      next[sourceId] = sessions
+      continue
+    }
     changed = true
     const kept: Record<string, T> = {}
     for (const key of keys.slice(keys.length - maxPerSource)) kept[key] = sessions[key]!
@@ -33,15 +39,21 @@ export function tailSessionTable<T>(table: Record<string, Record<string, T>>, ma
 }
 
 /** outcomes 表：每来源按水位降序 + goalId 升序 tie-break 保留前 max 条；未超界返回原引用。 */
-export function tailOutcomeTable(table: Record<string, Record<string, number>>, maxPerSource: number = NOTIFICATION_MAX_SESSIONS_PER_SOURCE): Record<string, Record<string, number>> {
+export function tailOutcomeTable(
+  table: Record<string, Record<string, number>>,
+  maxPerSource: number = NOTIFICATION_MAX_SESSIONS_PER_SOURCE,
+): Record<string, Record<string, number>> {
   if (maxPerSource <= 0) return {}
-  if (!Object.values(table).some((outcomes) => Object.keys(outcomes).length > maxPerSource)) return table
+  if (!Object.values(table).some(outcomes => Object.keys(outcomes).length > maxPerSource)) return table
   const next: Record<string, Record<string, number>> = {}
   let changed = false
   for (const [sourceId, outcomes] of Object.entries(table)) {
     const entries = Object.entries(outcomes)
     if (entries.length === 0) continue
-    if (entries.length <= maxPerSource) { next[sourceId] = outcomes; continue }
+    if (entries.length <= maxPerSource) {
+      next[sourceId] = outcomes
+      continue
+    }
     changed = true
     entries.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     const kept: Record<string, number> = {}

@@ -105,7 +105,7 @@ test('bridge subscribers only invalidate the roster, leaving reads to acquisitio
   const app = appWiringFrame().text
   const listeners = app.slice(app.indexOf('const unsubscribeInstances = subscribeRosterBeforeRefresh('),
     app.indexOf('rosterGate.setListenerReady(false)'))
-  assert.match(listeners, /retireSources\(retiredSources === undefined \? remoteRetiredSourceIds\(retiredIds\) : matchingRetiredSources\(retiredSources, sourceId => sourceLifecyclesRef\.current!\.capture\(sourceId\)\?\.fingerprint\)\)[\s\S]*?listener\(\)[\s\S]*?invalidateRemoteRoster,/)
+  assert.match(listeners, /retireSources\(\s*retiredSources === undefined\s+\? remoteRetiredSourceIds\(retiredIds\)\s+: matchingRetiredSources\(\s*retiredSources,\s+sourceId => sourceLifecyclesRef\.current!\.capture\(sourceId\)\?\.fingerprint,?\s*\),?\s*\)[\s\S]*?listener\(\)[\s\S]*?invalidateRemoteRoster,/)
   assert.match(listeners, /addEventListener\('dsh-chamber:sidecar-ready', invalidateRemoteRoster\)/)
   assert.doesNotMatch(listeners, /refreshRemotes/)
 })

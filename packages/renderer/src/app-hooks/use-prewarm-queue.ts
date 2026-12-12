@@ -23,8 +23,14 @@ export interface PrewarmQueueInputs {
 
 export function usePrewarmQueue(inputs: PrewarmQueueInputs): void {
   const {
-    remoteInstances, remoteStatus, mountedViews, activeView, drainPrewarm,
-    prewarmEligible, prewarmQueueRef, intentPriorityRef,
+    remoteInstances,
+    remoteStatus,
+    mountedViews,
+    activeView,
+    drainPrewarm,
+    prewarmEligible,
+    prewarmQueueRef,
+    intentPriorityRef,
   } = inputs
   useEffect(() => {
     const eligible = prewarmEligible
@@ -43,5 +49,14 @@ export function usePrewarmQueue(inputs: PrewarmQueueInputs): void {
     // activeView 依赖：纯激活会摘除 autoPrewarmed 标记（用户点开一个已挂载的隐藏温壳时
     // mountedViews 不变、无 settle/roster/可见性事件）⇒ 后台槽预算随激活变化。队列补种与
     // drain 都在此 effect；缺该依赖会静默饿死下一次投机预热。
-  }, [remoteInstances, remoteStatus, mountedViews, activeView, drainPrewarm, prewarmEligible])
+  }, [
+    remoteInstances,
+    remoteStatus,
+    mountedViews,
+    activeView,
+    drainPrewarm,
+    prewarmEligible,
+    intentPriorityRef,
+    prewarmQueueRef,
+  ])
 }

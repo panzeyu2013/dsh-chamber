@@ -11,16 +11,19 @@ struct BrowserGuestUploadSelection: Sendable {
     }
 
     static func stage(_ sources: [URL], in temporaryDirectory: URL = FileManager.default.temporaryDirectory)
-        throws -> BrowserGuestUploadSelection {
+        throws -> BrowserGuestUploadSelection
+    {
         let manager = FileManager.default
-        let directory = temporaryDirectory.appendingPathComponent("dsh-chamber-browser-upload-\(UUID())", isDirectory: true)
+        let directory = temporaryDirectory.appendingPathComponent(
+            "dsh-chamber-browser-upload-\(UUID())", isDirectory: true)
         let privateDirectory: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: privateDirectory)
         do {
             let files = try sources.enumerated().map { index, source in
                 try Task.checkCancellation()
                 let folder = directory.appendingPathComponent(String(index), isDirectory: true)
-                try manager.createDirectory(at: folder, withIntermediateDirectories: false, attributes: privateDirectory)
+                try manager.createDirectory(
+                    at: folder, withIntermediateDirectories: false, attributes: privateDirectory)
                 let destination = folder.appendingPathComponent(source.lastPathComponent, isDirectory: false)
                 try copyFile(from: source, to: destination)
                 return destination
@@ -51,8 +54,9 @@ struct BrowserGuestUploadSelection: Sendable {
             try output.write(contentsOf: data)
         }
         let modified = Double(metadata.st_mtimespec.tv_sec) + Double(metadata.st_mtimespec.tv_nsec) / 1_000_000_000
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)],
-                                              ofItemAtPath: destination.path)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: modified)],
+            ofItemAtPath: destination.path)
     }
 }
 
@@ -71,14 +75,17 @@ final class BrowserGuestFileUpload {
 
     static func siteLabel(documentURL: URL?, frameURL: URL?, mainFrame: Bool) -> String? {
         guard mainFrame, let documentURL, let frameURL,
-              let scheme = documentURL.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              TrustGuard.isTrustedOrigin(frameURL.absoluteString, expectedOrigin: documentURL.absoluteString),
-              let host = documentURL.host else { return nil }
+            let scheme = documentURL.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            TrustGuard.isTrustedOrigin(frameURL.absoluteString, expectedOrigin: documentURL.absoluteString),
+            let host = documentURL.host
+        else { return nil }
         return documentURL.port.map { "\(host):\($0)" } ?? host
     }
 
-    func open(_ options: FileOpenPanelRequest, in window: NSWindow, site: String,
-              isCurrent: @escaping () -> Bool, completion: @escaping ([URL]?) -> Void) {
+    func open(
+        _ options: FileOpenPanelRequest, in window: NSWindow, site: String,
+        isCurrent: @escaping () -> Bool, completion: @escaping ([URL]?) -> Void
+    ) {
         guard request == nil, window.isKeyWindow, window.attachedSheet == nil else {
             completion(nil)
             return

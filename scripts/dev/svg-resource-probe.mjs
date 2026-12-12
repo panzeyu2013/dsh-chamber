@@ -46,8 +46,13 @@ function parseArgs(argv) {
     else if (token === '--out') options.out = argv[++index]
     else if (token === '--keep') options.keep = true
     else if (token === '--expect-artifact') options.expectArtifact = true
-    else if (token === '--help') { console.log('usage: node scripts/dev/svg-resource-probe.mjs [--url U] [--out DIR] [--keep] [--expect-artifact]'); process.exit(0) }
-    else { console.error('unknown argument: ' + token); process.exit(2) }
+    else if (token === '--help') {
+      console.log('usage: node scripts/dev/svg-resource-probe.mjs [--url U] [--out DIR] [--keep] [--expect-artifact]')
+      process.exit(0)
+    } else {
+      console.error('unknown argument: ' + token)
+      process.exit(2)
+    }
   }
   return options
 }
@@ -57,76 +62,84 @@ function buildScopeInjection() {
   const source = readFileSync(MODULE_PATH, 'utf8')
   const stripped = stripTypeScriptTypes(source, { mode: 'strip' })
   const body = stripped.replace(/^export /gm, '')
-  return '(function(){' + body + '\n if (typeof installSvgResourceScope !== "function") return "missing";'
-    + ' installSvgResourceScope(); return "installed"; })()'
+  return (
+    '(function(){' +
+    body +
+    '\n if (typeof installSvgResourceScope !== "function") return "missing";' +
+    ' installSvgResourceScope(); return "installed"; })()'
+  )
 }
 
-const PRECHECK = '(function(){'
-  + 'window.__preScoped = document.querySelectorAll("[data-chamber-svg-scope]").length;'
-  + 'return "precheck";'
-  + '})()'
+const PRECHECK =
+  '(function(){' +
+  'window.__preScoped = document.querySelectorAll("[data-chamber-svg-scope]").length;' +
+  'return "precheck";' +
+  '})()'
 
-const CLONE_SHELL = '(function(){'
-  + 'var view=document.querySelector(".instance-view");'
-  + 'if(!view||!view.parentElement) return "no-instance-view";'
-  + 'var holder=document.createElement("div");'
-  + 'holder.className="instance-view instance-hidden";'
-  + 'holder.setAttribute("data-probe-clone","1");'
-  + 'holder.innerHTML=view.outerHTML;'
-  + 'var ids=holder.querySelectorAll("[id]");'
-  + 'var PREFIX="chamber-csvg";'
-  + 'for (var i=0;i<ids.length;i++){'
-  + '  var old=ids[i].id; if(old.indexOf(PREFIX)!==0) continue;'
-  + '  var k=PREFIX.length; while(k<old.length){ var c=old.charCodeAt(k); if(c<48||c>57) break; k++; }'
-  + '  if(old.charAt(k)!=="-") continue;'
-  + '  ids[i].id=old.slice(k+1);'
-  + '}'
-  + 'var marked=holder.querySelectorAll("[data-chamber-svg-scope]");'
-  + 'for (var m=0;m<marked.length;m++) marked[m].removeAttribute("data-chamber-svg-scope");'
-  + 'view.parentElement.appendChild(holder);'
-  + 'return "cloned";'
-  + '})()'
+const CLONE_SHELL =
+  '(function(){' +
+  'var view=document.querySelector(".instance-view");' +
+  'if(!view||!view.parentElement) return "no-instance-view";' +
+  'var holder=document.createElement("div");' +
+  'holder.className="instance-view instance-hidden";' +
+  'holder.setAttribute("data-probe-clone","1");' +
+  'holder.innerHTML=view.outerHTML;' +
+  'var ids=holder.querySelectorAll("[id]");' +
+  'var PREFIX="chamber-csvg";' +
+  'for (var i=0;i<ids.length;i++){' +
+  '  var old=ids[i].id; if(old.indexOf(PREFIX)!==0) continue;' +
+  '  var k=PREFIX.length; while(k<old.length){ var c=old.charCodeAt(k); if(c<48||c>57) break; k++; }' +
+  '  if(old.charAt(k)!=="-") continue;' +
+  '  ids[i].id=old.slice(k+1);' +
+  '}' +
+  'var marked=holder.querySelectorAll("[data-chamber-svg-scope]");' +
+  'for (var m=0;m<marked.length;m++) marked[m].removeAttribute("data-chamber-svg-scope");' +
+  'view.parentElement.appendChild(holder);' +
+  'return "cloned";' +
+  '})()'
 
-const OPEN_SETTINGS = '(function(){'
-  + 'var buttons=Array.prototype.slice.call(document.querySelectorAll("button"));'
-  + 'var trigger=buttons.filter(function(b){ return b.getAttribute("aria-label")==="设置" && !b.closest("[data-probe-clone]"); })[0];'
-  + 'if(!trigger) return "no-trigger";'
-  + 'trigger.click(); return "clicked";'
-  + '})()'
+const OPEN_SETTINGS =
+  '(function(){' +
+  'var buttons=Array.prototype.slice.call(document.querySelectorAll("button"));' +
+  'var trigger=buttons.filter(function(b){ return b.getAttribute("aria-label")==="设置" && !b.closest("[data-probe-clone]"); })[0];' +
+  'if(!trigger) return "no-trigger";' +
+  'trigger.click(); return "clicked";' +
+  '})()'
 
-const AUDIT = '(function(){'
-  + 'var attrs=["clip-path","mask","filter","fill","stroke"];'
-  + 'var svgs=document.querySelectorAll("svg");'
-  + 'var scoped=0, refIds={};'
-  + 'for (var i=0;i<svgs.length;i++){'
-  + '  var svg=svgs[i]; if(svg.getAttribute("data-chamber-svg-scope")!==null) scoped++;'
-  + '  var nodes=[svg].concat(Array.prototype.slice.call(svg.querySelectorAll("[clip-path],[mask],[filter],[fill],[stroke]")));'
-  + '  for (var n=0;n<nodes.length;n++){ for (var a=0;a<attrs.length;a++){'
-  + '    var value=nodes[n].getAttribute(attrs[a]); if(!value) continue;'
-  + '    var lower=value.toLowerCase(), pos=0;'
-  + '    while(true){ var at=lower.indexOf("url(#",pos); if(at<0) break; var end=value.indexOf(")",at); var id=value.slice(at+5,end); if(id) refIds[id]=1; pos=end+1; }'
-  + '  } }'
-  + '}'
-  + 'var single=0, duplicates=0;'
-  + 'for (var key in refIds){'
-  + '  var count=document.querySelectorAll("[id=\\"" + key + "\\"]").length;'
-  + '  if(count===1) single++; else duplicates++;'
-  + '}'
-  + 'var panels=Array.prototype.slice.call(document.querySelectorAll("[role=dialog][aria-modal=true]"))'
-  + '  .filter(function(p){ return !p.closest("[data-probe-clone]"); });'
-  + 'var rows=[];'
-  + 'if (panels.length>0){'
-  + '  var buttons=panels[0].querySelectorAll("nav button");'
-  + '  for (var b=0;b<buttons.length;b++){'
-  + '    var icon=buttons[b].querySelector("svg")||buttons[b];'
-  + '    var rect=icon.getBoundingClientRect();'
-  + '    rows.push({ label:(buttons[b].textContent||"").trim().slice(0,12), x:rect.left, y:rect.top, w:rect.width, h:rect.height });'
-  + '  }'
-  + '}'
-  + 'return { viewport:[window.innerWidth,window.innerHeight], preScoped:(typeof window.__preScoped === "number" ? window.__preScoped : -1), svgTotal:svgs.length, scopedSvg:scoped,'
-  + '  distinctRefIds:Object.keys(refIds).length, refIdsWithSingleDef:single, refIdsWithDuplicateDefs:duplicates,'
-  + '  panelOpened:panels.length>0, panelRows:rows };'
-  + '})'
+const AUDIT =
+  '(function(){' +
+  'var attrs=["clip-path","mask","filter","fill","stroke"];' +
+  'var svgs=document.querySelectorAll("svg");' +
+  'var scoped=0, refIds={};' +
+  'for (var i=0;i<svgs.length;i++){' +
+  '  var svg=svgs[i]; if(svg.getAttribute("data-chamber-svg-scope")!==null) scoped++;' +
+  '  var nodes=[svg].concat(Array.prototype.slice.call(svg.querySelectorAll("[clip-path],[mask],[filter],[fill],[stroke]")));' +
+  '  for (var n=0;n<nodes.length;n++){ for (var a=0;a<attrs.length;a++){' +
+  '    var value=nodes[n].getAttribute(attrs[a]); if(!value) continue;' +
+  '    var lower=value.toLowerCase(), pos=0;' +
+  '    while(true){ var at=lower.indexOf("url(#",pos); if(at<0) break; var end=value.indexOf(")",at); var id=value.slice(at+5,end); if(id) refIds[id]=1; pos=end+1; }' +
+  '  } }' +
+  '}' +
+  'var single=0, duplicates=0;' +
+  'for (var key in refIds){' +
+  '  var count=document.querySelectorAll("[id=\\"" + key + "\\"]").length;' +
+  '  if(count===1) single++; else duplicates++;' +
+  '}' +
+  'var panels=Array.prototype.slice.call(document.querySelectorAll("[role=dialog][aria-modal=true]"))' +
+  '  .filter(function(p){ return !p.closest("[data-probe-clone]"); });' +
+  'var rows=[];' +
+  'if (panels.length>0){' +
+  '  var buttons=panels[0].querySelectorAll("nav button");' +
+  '  for (var b=0;b<buttons.length;b++){' +
+  '    var icon=buttons[b].querySelector("svg")||buttons[b];' +
+  '    var rect=icon.getBoundingClientRect();' +
+  '    rows.push({ label:(buttons[b].textContent||"").trim().slice(0,12), x:rect.left, y:rect.top, w:rect.width, h:rect.height });' +
+  '  }' +
+  '}' +
+  'return { viewport:[window.innerWidth,window.innerHeight], preScoped:(typeof window.__preScoped === "number" ? window.__preScoped : -1), svgTotal:svgs.length, scopedSvg:scoped,' +
+  '  distinctRefIds:Object.keys(refIds).length, refIdsWithSingleDef:single, refIdsWithDuplicateDefs:duplicates,' +
+  '  panelOpened:panels.length>0, panelRows:rows };' +
+  '})'
 
 const DRIVER = [
   'import AppKit',
@@ -212,9 +225,15 @@ function measureInk(image, rect, scale) {
 }
 
 function requireMac() {
-  if (process.platform !== 'darwin') { console.error('probe requires macOS (WKWebView)'); process.exit(2) }
+  if (process.platform !== 'darwin') {
+    console.error('probe requires macOS (WKWebView)')
+    process.exit(2)
+  }
   const probe = spawnSync('xcrun', ['--find', 'swiftc'], { encoding: 'utf8' })
-  if (probe.status !== 0) { console.error('probe requires the Xcode command line tools (xcrun swiftc)'); process.exit(2) }
+  if (probe.status !== 0) {
+    console.error('probe requires the Xcode command line tools (xcrun swiftc)')
+    process.exit(2)
+  }
 }
 
 function runGroup(workDir, driverPath, url, mode) {
@@ -234,7 +253,10 @@ function runGroup(workDir, driverPath, url, mode) {
     process.exit(2)
   }
   const audit = JSON.parse(match[1])
-  if (audit.svgTotal === 0) { console.error('probe[' + mode + '] page has no <svg>: is the control plane up at ' + url + '?'); process.exit(2) }
+  if (audit.svgTotal === 0) {
+    console.error('probe[' + mode + '] page has no <svg>: is the control plane up at ' + url + '?')
+    process.exit(2)
+  }
   const image = decodePng(readFileSync(pngPath))
   const scale = image.width / audit.viewport[0]
   const rows = audit.panelRows.map(row => ({ ...row, ink: measureInk(image, row, scale) }))
@@ -245,7 +267,10 @@ const options = parseArgs(process.argv.slice(2))
 requireMac()
 const workDir = options.out ?? mkdtempSync(join(tmpdir(), 'svg-resource-probe-'))
 // 任何退出路径（含环境错误早退）都要清理自建的临时目录。
-if (options.out === null) process.on('exit', () => { rmSync(workDir, { recursive: true, force: true }) })
+if (options.out === null)
+  process.on('exit', () => {
+    rmSync(workDir, { recursive: true, force: true })
+  })
 mkdirSync(workDir, { recursive: true })
 writeFileSync(join(workDir, 'scope.js'), buildScopeInjection())
 writeFileSync(join(workDir, 'precheck.js'), PRECHECK)
@@ -255,11 +280,19 @@ writeFileSync(join(workDir, 'audit.js'), AUDIT)
 const driverSource = join(workDir, 'driver.swift')
 writeFileSync(driverSource, DRIVER)
 const driverPath = join(workDir, 'driver')
-const build = spawnSync('xcrun', ['swiftc', '-O', '-o', driverPath, driverSource, '-framework', 'WebKit', '-framework', 'AppKit'], {
-  encoding: 'utf8',
-  timeout: 300000,
-  env: { ...process.env, CLANG_MODULE_CACHE_PATH: join(workDir, 'clang-cache'), SWIFT_MODULE_CACHE_PATH: join(workDir, 'swift-cache') },
-})
+const build = spawnSync(
+  'xcrun',
+  ['swiftc', '-O', '-o', driverPath, driverSource, '-framework', 'WebKit', '-framework', 'AppKit'],
+  {
+    encoding: 'utf8',
+    timeout: 300000,
+    env: {
+      ...process.env,
+      CLANG_MODULE_CACHE_PATH: join(workDir, 'clang-cache'),
+      SWIFT_MODULE_CACHE_PATH: join(workDir, 'swift-cache'),
+    },
+  },
+)
 if (build.status !== 0) {
   console.error('swiftc failed:\n' + ((build.stdout ?? '') + (build.stderr ?? '')).slice(-1500))
   process.exit(2)
@@ -274,8 +307,12 @@ const controlUsable = control.audit.preScoped === 0
 const fixBlank = fix.rows.filter(row => row.ink < INK_THRESHOLD)
 const artifactPrewired = fix.audit.preScoped > 0
 if (!controlUsable) {
-  console.log('warn: 服务页面已自带 scoper（注入前已有标记 ' + control.audit.preScoped + ' 个）——control 组不适用；'
-    + '交付验收应改跑 --expect-artifact 并核对 fix 组不变量。')
+  console.log(
+    'warn: 服务页面已自带 scoper（注入前已有标记 ' +
+      control.audit.preScoped +
+      ' 个）——control 组不适用；' +
+      '交付验收应改跑 --expect-artifact 并核对 fix 组不变量。',
+  )
 }
 const checks = [
   ...(controlUsable
@@ -287,13 +324,42 @@ const checks = [
 ]
 if (options.expectArtifact) checks.push(['fix：服务端产物自带 scoper（注入前已有标记）', artifactPrewired])
 
-console.log('control: svg=' + control.audit.svgTotal + ' scoped=' + control.audit.scopedSvg
-  + ' 重复定义 id=' + control.audit.refIdsWithDuplicateDefs + ' 空白行=' + controlBlank.length + '/' + control.rows.length)
-console.log('fix:     svg=' + fix.audit.svgTotal + ' scoped=' + fix.audit.scopedSvg
-  + ' 重复定义 id=' + fix.audit.refIdsWithDuplicateDefs + ' 空白行=' + fixBlank.length + '/' + fix.rows.length)
-for (const row of fix.rows) console.log('  ' + (row.ink >= INK_THRESHOLD ? 'OK  ' : 'BLANK') + ' ' + row.label.padEnd(10) + ' ink=' + row.ink)
-if (!options.expectArtifact) console.log('info: 注入前已带标记的 svg = ' + fix.audit.preScoped + (artifactPrewired ? '（服务端产物已含本次修复）' : '（当前服务的是旧产物；fix 组验证的是算法本身）'))
+console.log(
+  'control: svg=' +
+    control.audit.svgTotal +
+    ' scoped=' +
+    control.audit.scopedSvg +
+    ' 重复定义 id=' +
+    control.audit.refIdsWithDuplicateDefs +
+    ' 空白行=' +
+    controlBlank.length +
+    '/' +
+    control.rows.length,
+)
+console.log(
+  'fix:     svg=' +
+    fix.audit.svgTotal +
+    ' scoped=' +
+    fix.audit.scopedSvg +
+    ' 重复定义 id=' +
+    fix.audit.refIdsWithDuplicateDefs +
+    ' 空白行=' +
+    fixBlank.length +
+    '/' +
+    fix.rows.length,
+)
+for (const row of fix.rows)
+  console.log('  ' + (row.ink >= INK_THRESHOLD ? 'OK  ' : 'BLANK') + ' ' + row.label.padEnd(10) + ' ink=' + row.ink)
+if (!options.expectArtifact)
+  console.log(
+    'info: 注入前已带标记的 svg = ' +
+      fix.audit.preScoped +
+      (artifactPrewired ? '（服务端产物已含本次修复）' : '（当前服务的是旧产物；fix 组验证的是算法本身）'),
+  )
 let failed = 0
-for (const [label, ok] of checks) { console.log((ok ? '✓ ' : '✗ ') + label); if (!ok) failed += 1 }
+for (const [label, ok] of checks) {
+  console.log((ok ? '✓ ' : '✗ ') + label)
+  if (!ok) failed += 1
+}
 if (options.keep || options.out) console.log('artifacts: ' + workDir)
 process.exit(failed === 0 ? 0 : 1)

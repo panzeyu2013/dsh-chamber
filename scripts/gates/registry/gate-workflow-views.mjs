@@ -17,10 +17,34 @@ import { gateInvocation, loadGateRegistry } from './gate-registry.mjs'
 
 /** Workflow surfaces the generator owns (extend when a new block is generated). */
 export const WORKFLOW_VIEWS = Object.freeze([
-  { file: '.github/workflows/ci.yml', marker: 'ci.test-linux-checks.pre', placement: 'ciJob', job: 'test-linux-checks', order: 'pre' },
-  { file: '.github/workflows/ci.yml', marker: 'ci.test-linux-checks.post', placement: 'ciJob', job: 'test-linux-checks', order: 'post' },
-  { file: '.github/workflows/release.yml', marker: 'release.validation.pre', placement: 'releaseJob', job: 'validation', order: 'pre' },
-  { file: '.github/workflows/release.yml', marker: 'release.validation.post', placement: 'releaseJob', job: 'validation', order: 'post' },
+  {
+    file: '.github/workflows/ci.yml',
+    marker: 'ci.test-linux-checks.pre',
+    placement: 'ciJob',
+    job: 'test-linux-checks',
+    order: 'pre',
+  },
+  {
+    file: '.github/workflows/ci.yml',
+    marker: 'ci.test-linux-checks.post',
+    placement: 'ciJob',
+    job: 'test-linux-checks',
+    order: 'post',
+  },
+  {
+    file: '.github/workflows/release.yml',
+    marker: 'release.validation.pre',
+    placement: 'releaseJob',
+    job: 'validation',
+    order: 'pre',
+  },
+  {
+    file: '.github/workflows/release.yml',
+    marker: 'release.validation.post',
+    placement: 'releaseJob',
+    job: 'validation',
+    order: 'post',
+  },
 ])
 
 /** YAML plain scalars the renderer refuses to guess at (quote-or-fail, never silent). */
@@ -28,8 +52,10 @@ const UNSAFE = /: |(?:^|\s)#/u
 
 /** One step block (six-space indent) for one gate. */
 export function renderGateStep(gate, indent = '      ') {
-  if (gate.title.includes(String.fromCharCode(10)) || gate.command.includes(String.fromCharCode(10))) throw new Error('gate ' + gate.id + ' spans lines')
-  if (UNSAFE.test(gate.title) || UNSAFE.test(gate.command)) throw new Error('gate ' + gate.id + ' needs YAML quoting; add it to the renderer')
+  if (gate.title.includes(String.fromCharCode(10)) || gate.command.includes(String.fromCharCode(10)))
+    throw new Error('gate ' + gate.id + ' spans lines')
+  if (UNSAFE.test(gate.title) || UNSAFE.test(gate.command))
+    throw new Error('gate ' + gate.id + ' needs YAML quoting; add it to the renderer')
   const out = []
   if (typeof gate.note === 'string' && gate.note !== '') out.push(indent + '# ' + gate.note)
   out.push(indent + '- name: ' + gate.title)
@@ -39,9 +65,12 @@ export function renderGateStep(gate, indent = '      ') {
 
 /** Gates rendered into one workflow surface, in registry order. */
 export function gatesForView(registry, view) {
-  return registry.gates.filter(gate => gate.workflow !== undefined
-    && gate.workflow[view.placement] === view.job
-    && (gate.workflow.order ?? 'post') === view.order)
+  return registry.gates.filter(
+    gate =>
+      gate.workflow !== undefined &&
+      gate.workflow[view.placement] === view.job &&
+      (gate.workflow.order ?? 'post') === view.order,
+  )
 }
 
 /** Full marked block text (markers included) for one view. */
@@ -68,7 +97,12 @@ export function checkView(registry, view, text) {
   if (found === null) return view.file + ': missing GENERATED:gates:' + view.marker + ' markers'
   const expected = renderViewBlock(registry, view)
   const actual = text.slice(found.start, found.stop)
-  return actual === expected ? null : view.file + ': GENERATED:gates:' + view.marker + ' is stale (run node scripts/gates/registry/gate-workflow-views.mjs --write)'
+  return actual === expected
+    ? null
+    : view.file +
+        ': GENERATED:gates:' +
+        view.marker +
+        ' is stale (run node scripts/gates/registry/gate-workflow-views.mjs --write)'
 }
 
 /** Rewrite every view block in place; returns the files touched. */
@@ -80,7 +114,10 @@ export function writeViews(registry) {
     const found = findViewBlock(text, view)
     if (found === null) throw new Error(view.file + ': missing GENERATED:gates:' + view.marker + ' markers')
     const next = text.slice(0, found.start) + renderViewBlock(registry, view) + text.slice(found.stop)
-    if (next !== text) { writeFileSync(path, next); touched.push(view.file) }
+    if (next !== text) {
+      writeFileSync(path, next)
+      touched.push(view.file)
+    }
   }
   return touched
 }
@@ -99,7 +136,10 @@ if (invokedDirectly) {
       const problem = checkView(registry, view, text)
       if (problem !== null) problems.push(problem)
     }
-    if (problems.length > 0) { console.error(problems.join(NL)); process.exit(1) }
+    if (problems.length > 0) {
+      console.error(problems.join(NL))
+      process.exit(1)
+    }
     console.log('gate-workflow-views: ' + WORKFLOW_VIEWS.length + ' block(s) fresh')
   }
 }

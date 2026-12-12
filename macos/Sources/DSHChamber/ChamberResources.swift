@@ -175,7 +175,9 @@ public enum PackagedLayout {
         if isPackaged {
             guard let resourcesDir else {
                 throw PathResolutionError.packagedNodeMissing(
-                    path: "<Resources>/sidecar/primary-runtime/dependencies/node/bin/node (Bundle.main.resourceURL missing)")
+                    path:
+                        "<Resources>/sidecar/primary-runtime/dependencies/node/bin/node (Bundle.main.resourceURL missing)"
+                )
             }
             let bundled = nodeBinary(resourcesDir: resourcesDir)
             guard isExecutable(bundled) else {
@@ -190,10 +192,13 @@ public enum PackagedLayout {
     }
 
     /// dev 态 PATH node 解析（纯函数：按 PATH 目录序找 `<dir>/node` 可执行）。
-    public static func resolvePathNode(env: [String: String],
-                                       isExecutable: (String) -> Bool) -> String? {
+    public static func resolvePathNode(
+        env: [String: String],
+        isExecutable: (String) -> Bool
+    ) -> String? {
         let configured = env["PATH"] ?? ""
-        let path = configured.isEmpty
+        let path =
+            configured.isEmpty
             ? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
             : configured
         for entry in path.split(separator: ":") where !entry.isEmpty {

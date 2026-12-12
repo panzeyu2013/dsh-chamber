@@ -1,7 +1,14 @@
 /**
  * Internal record/topology types and the per-common-dir mutex.
  */
-import type { AgentFact, CreateBranch, CreateResult, PreviewCreateResult, RemoveResult, WorkspaceFact } from './core-types.ts'
+import type {
+  AgentFact,
+  CreateBranch,
+  CreateResult,
+  PreviewCreateResult,
+  RemoveResult,
+  WorkspaceFact,
+} from './core-types.ts'
 
 export interface AgentRowDrift {
   readonly sessionId: string
@@ -130,7 +137,9 @@ export class KeyedMutex {
   async run<T>(key: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.tails.get(key) ?? Promise.resolve()
     let release!: () => void
-    const current = new Promise<void>(resolvePromise => { release = resolvePromise })
+    const current = new Promise<void>(resolvePromise => {
+      release = resolvePromise
+    })
     const tail = previous.then(() => current)
     this.tails.set(key, tail)
     await previous
@@ -142,4 +151,3 @@ export class KeyedMutex {
     }
   }
 }
-

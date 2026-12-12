@@ -12,6 +12,7 @@
 import DSHChamberWebKitSupport
 import WebKit
 import XCTest
+
 @testable import DSHChamber
 
 final class WebKitSupportKVCTests: XCTestCase {
@@ -42,11 +43,13 @@ final class WebKitSupportKVCTests: XCTestCase {
     func testExistingBoolKeyIsSetAndReadBack() {
         let fixture = DrawsBackgroundFixture()
         XCTAssertTrue(fixture.drawsBackground, "夹具初值")
-        XCTAssertEqual(DSHChamberSetBoolValueForKey(fixture, "drawsBackground", false),
-                       .applied, "键存在时必须成功")
+        XCTAssertEqual(
+            DSHChamberSetBoolValueForKey(fixture, "drawsBackground", false),
+            .applied, "键存在时必须成功")
         XCTAssertFalse(fixture.drawsBackground, "设置必须真实生效（可读回）")
-        XCTAssertEqual(DSHChamberSetBoolValueForKey(fixture, "drawsBackground", true),
-                       .applied)
+        XCTAssertEqual(
+            DSHChamberSetBoolValueForKey(fixture, "drawsBackground", true),
+            .applied)
         XCTAssertTrue(fixture.drawsBackground)
     }
 
@@ -54,13 +57,16 @@ final class WebKitSupportKVCTests: XCTestCase {
     /// 这里会以 NSUnknownKeyException 直接终止测试进程（exit_code=134 的同一路径）。
     func testMissingKeyReturnsUnavailableWithoutCrashing() {
         let plain = NSObject()
-        XCTAssertEqual(DSHChamberSetBoolValueForKey(plain, "drawsBackground", false),
-                       .unavailable, "对象没有该键 → 不得抛异常，返回不可用")
-        XCTAssertEqual(DSHChamberSetBoolValueForKey(plain, "dshChamberNoSuchKey", true),
-                       .unavailable)
+        XCTAssertEqual(
+            DSHChamberSetBoolValueForKey(plain, "drawsBackground", false),
+            .unavailable, "对象没有该键 → 不得抛异常，返回不可用")
+        XCTAssertEqual(
+            DSHChamberSetBoolValueForKey(plain, "dshChamberNoSuchKey", true),
+            .unavailable)
         // nil 对象与空键名同样安全（领域包装的最小防御面）。
-        XCTAssertEqual(DSHChamberSetBoolValueForKey(nil, "drawsBackground", false),
-                       .unavailable)
+        XCTAssertEqual(
+            DSHChamberSetBoolValueForKey(nil, "drawsBackground", false),
+            .unavailable)
         XCTAssertEqual(DSHChamberSetBoolValueForKey(plain, "", false), .unavailable)
         XCTAssertEqual(DSHChamberSetDrawsBackground(nil, false), .unavailable)
     }
@@ -68,8 +74,9 @@ final class WebKitSupportKVCTests: XCTestCase {
     /// 写入调用不抛异常但回读与目标不符 → readBackMismatch（如实报出）。
     func testWriteThatDoesNotStickReportsReadBackMismatch() {
         let fixture = StickyTrueFixture()
-        XCTAssertEqual(DSHChamberSetBoolValueForKey(fixture, "drawsBackground", false),
-                       .readBackMismatch)
+        XCTAssertEqual(
+            DSHChamberSetBoolValueForKey(fixture, "drawsBackground", false),
+            .readBackMismatch)
         XCTAssertTrue(fixture.drawsBackground, "回读仍是原值")
     }
 
@@ -89,14 +96,17 @@ final class WebKitSupportKVCTests: XCTestCase {
         let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         let outcome = DSHChamberSetDrawsBackground(webView, false)
         if outcome == .unavailable {
-            print("[T-4] WKWebView drawsBackground 私有键不可用 → 触发退役判据复核"
-                  + "（透明露底只走 underPageBackgroundColor）")
-            XCTAssertEqual(DSHChamberSetDrawsBackground(webView, true), .unavailable,
-                           "缺键时写入必须一致地返回 Unavailable（不得时好时坏）")
+            print(
+                "[T-4] WKWebView drawsBackground 私有键不可用 → 触发退役判据复核"
+                    + "（透明露底只走 underPageBackgroundColor）")
+            XCTAssertEqual(
+                DSHChamberSetDrawsBackground(webView, true), .unavailable,
+                "缺键时写入必须一致地返回 Unavailable（不得时好时坏）")
         } else {
             XCTAssertEqual(outcome, .applied, "键在就必须真的设得动且回读一致")
-            XCTAssertEqual((webView.value(forKey: "drawsBackground") as? NSNumber)?.boolValue,
-                           false, "回读必须为 false")
+            XCTAssertEqual(
+                (webView.value(forKey: "drawsBackground") as? NSNumber)?.boolValue,
+                false, "回读必须为 false")
         }
     }
 }

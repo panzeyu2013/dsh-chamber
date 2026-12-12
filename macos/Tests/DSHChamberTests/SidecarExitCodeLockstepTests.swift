@@ -13,6 +13,7 @@
 //  CrossLanguageLockstepTests 的 #filePath 约定。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class SidecarExitCodeLockstepTests: XCTestCase {
@@ -35,8 +36,9 @@ final class SidecarExitCodeLockstepTests: XCTestCase {
         }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         guard let match = regex.firstMatch(in: text, range: range),
-              match.numberOfRanges == 2,
-              let valueRange = Range(match.range(at: 1), in: text) else { return nil }
+            match.numberOfRanges == 2,
+            let valueRange = Range(match.range(at: 1), in: text)
+        else { return nil }
         return Int(text[valueRange])
     }
 
@@ -44,11 +46,13 @@ final class SidecarExitCodeLockstepTests: XCTestCase {
     private func statusLiterals(in text: String) -> Set<Int> {
         guard let regex = try? NSRegularExpression(pattern: "status == (\\d+)") else { return [] }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return Set(regex.matches(in: text, range: range).compactMap { match in
-            guard match.numberOfRanges == 2,
-                  let literalRange = Range(match.range(at: 1), in: text) else { return nil }
-            return Int(text[literalRange])
-        })
+        return Set(
+            regex.matches(in: text, range: range).compactMap { match in
+                guard match.numberOfRanges == 2,
+                    let literalRange = Range(match.range(at: 1), in: text)
+                else { return nil }
+                return Int(text[literalRange])
+            })
     }
 
     func testSidecarExitCodesStayInLockstepWithTypeScriptSingleSource() throws {
@@ -78,22 +82,28 @@ final class SidecarExitCodeLockstepTests: XCTestCase {
         let startupFailure = values["EXIT_STARTUP_FAILURE"] ?? -1
 
         // 正向：Swift 是否按 TS 当前值分级（TS 改值而 Swift 不动 = 红）。
-        for (value, role) in [(graceful, "EXIT_GRACEFUL"),
-                              (lockConflict, "EXIT_LOCK_CONFLICT"),
-                              (startupFailure, "EXIT_STARTUP_FAILURE")] {
-            XCTAssertTrue(supervisor.contains("status == \(value)"),
-                          "SidecarSupervisor 缺少 \(role)=\(value) 的显式分级——TS 单源已改为该值")
+        for (value, role) in [
+            (graceful, "EXIT_GRACEFUL"),
+            (lockConflict, "EXIT_LOCK_CONFLICT"),
+            (startupFailure, "EXIT_STARTUP_FAILURE"),
+        ] {
+            XCTAssertTrue(
+                supervisor.contains("status == \(value)"),
+                "SidecarSupervisor 缺少 \(role)=\(value) 的显式分级——TS 单源已改为该值")
         }
         // 崩溃码走 fall-through（其余非零 → 退避配额），绝不能被特判。
-        XCTAssertFalse(supervisor.contains("status == \(runtimeCrash)"),
-                       "EXIT_RUNTIME_CRASH=\(runtimeCrash) 不得被特判：运行期崩溃必须落入崩溃退避路径")
+        XCTAssertFalse(
+            supervisor.contains("status == \(runtimeCrash)"),
+            "EXIT_RUNTIME_CRASH=\(runtimeCrash) 不得被特判：运行期崩溃必须落入崩溃退避路径")
 
         // 反向：Swift 特判的退出码集合必须恰好来自 TS 单源（TS 删码而 Swift
         // 留分支同样红），且不含崩溃码。
         let specialCased = statusLiterals(in: supervisor)
-        XCTAssertEqual(specialCased, Set([graceful, lockConflict, startupFailure]),
-                       "SidecarSupervisor 特判集合必须 = {EXIT_GRACEFUL, EXIT_LOCK_CONFLICT, EXIT_STARTUP_FAILURE}")
-        XCTAssertFalse(specialCased.contains(runtimeCrash),
-                       "崩溃退避路径不得显式特判 EXIT_RUNTIME_CRASH")
+        XCTAssertEqual(
+            specialCased, Set([graceful, lockConflict, startupFailure]),
+            "SidecarSupervisor 特判集合必须 = {EXIT_GRACEFUL, EXIT_LOCK_CONFLICT, EXIT_STARTUP_FAILURE}")
+        XCTAssertFalse(
+            specialCased.contains(runtimeCrash),
+            "崩溃退避路径不得显式特判 EXIT_RUNTIME_CRASH")
     }
 }

@@ -21,10 +21,12 @@ test('a ready presentation skips the intent round-trip, a cold or different sess
     'the hot path must require a SETTLED shell (boot keeps the full intent)')
   assert.match(OPEN, /const revealSession = swiftSidebar && !hotOpen \? sessionId : undefined/,
     'a Swift cross-source open keeps its session identity even while the shell is cold')
-  assert.match(OPEN, /const readySurface = revealSession !== undefined && targetShell\?\.booted === true && isCurrent\(\)\s+&& getOpenIntentsSnapshot\(\)\[sourceId\] === undefined \? findInstanceView\(sourceId\) : null/,
+  assert.match(OPEN, /const readySurface =\s+revealSession !== undefined &&\s+targetShell\?\.booted === true &&\s+isCurrent\(\)\s+&&\s+getOpenIntentsSnapshot\(\)\[sourceId\] === undefined\s+\? findInstanceView\(sourceId\)\s+: null/,
     'the fast path requires a booted shell, the matching runtime selection, and no outstanding open')
-  assert.match(OPEN, /const paintReady = readySurface !== null && isSessionPresentationReady\(readySurface, sessionId\)/,
-    'the fast path also requires the requested body in the target shell')
+  assert.match(OPEN, /const mode = sessionRevealMode\(targetShell, deferrals\.current\.get\(sourceId\)\)/,
+    'a fast return to the current session still observes disconnection and link state')
+  assert.match(OPEN, /const paintReady =\s+readySurface !== null && readTargetPresentation\(readySurface, sourceId, sessionId, mode\) === 'ready'/,
+    'the fast path and delayed reveal require the same proof of retained history')
   assert.match(OPEN, /const intentOwner = hotOpen \|\| paintReady \? undefined : armOpenIntent\(sourceId, sessionId, signal\)/,
     'a hot open must not arm the page-wide intent')
   assert.match(OPEN, /if \(intentOwner !== undefined\) releaseOpenIntent\(sourceId, intentOwner\)/,

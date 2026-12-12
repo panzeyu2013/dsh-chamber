@@ -8,7 +8,11 @@
  * for its callers.
  */
 
-import { classifyRuntimeRefusal, serverRefusalText, type RuntimeRefusalKind } from '@dsh-chamber/dsh-chamber-client-core'
+import {
+  classifyRuntimeRefusal,
+  serverRefusalText,
+  type RuntimeRefusalKind,
+} from '@dsh-chamber/dsh-chamber-client-core'
 
 /** The two 409 families the runtime routes answer (the shared union). */
 export type BridgeRestartRefusalKind = RuntimeRefusalKind
@@ -40,8 +44,7 @@ export function bridgeRestartRefusalText(
 ): string {
   const refusal = classifyBridgeRestartRefusal(body, status)
   if (refusal === null) return serverRefusalText(body, status)
-  const key: BridgeRestartRefusalKey = refusal.kind === 'not-running'
-    ? 'dshRuntimeRestartRefusedNotRunning'
-    : 'dshRuntimeRestartRefusedBusy'
+  const key: BridgeRestartRefusalKey =
+    refusal.kind === 'not-running' ? 'dshRuntimeRestartRefusedNotRunning' : 'dshRuntimeRestartRefusedBusy'
   return t(key).replace('{code}', refusal.code ?? String(status))
 }

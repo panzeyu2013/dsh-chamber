@@ -9,6 +9,7 @@
 //  configure 后按原顺序补写（Finder 双击态 stdout 不可见，否则永久丢失）。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class ShellLogTests: XCTestCase {
@@ -16,7 +17,8 @@ final class ShellLogTests: XCTestCase {
     private var tempDir: URL!
 
     override func setUpWithError() throws {
-        tempDir = testTemporaryDirectory
+        tempDir =
+            testTemporaryDirectory
             .appendingPathComponent("shell-log-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }
@@ -37,8 +39,9 @@ final class ShellLogTests: XCTestCase {
     // MARK: - 路径规则
 
     func testFileURLRuleIsUserDataLogsShellLog() {
-        XCTAssertEqual(ShellLog.fileURL(userDataDir: "/u/data").path,
-                       "/u/data/logs/shell.log")
+        XCTAssertEqual(
+            ShellLog.fileURL(userDataDir: "/u/data").path,
+            "/u/data/logs/shell.log")
         XCTAssertEqual(ShellLog.directoryName, "logs")
         XCTAssertEqual(ShellLog.fileName, "shell.log")
         XCTAssertEqual(ShellLog.rotatedFileName, "shell.log.1")
@@ -46,12 +49,14 @@ final class ShellLogTests: XCTestCase {
 
     /// sidecar stderr 独立落盘实例（<userData>/logs/sidecar.log）。
     func testSidecarFileURLRuleAndInstance() throws {
-        XCTAssertEqual(ShellLog.sidecarFileURL(userDataDir: "/u/data").path,
-                       "/u/data/logs/sidecar.log")
+        XCTAssertEqual(
+            ShellLog.sidecarFileURL(userDataDir: "/u/data").path,
+            "/u/data/logs/sidecar.log")
         XCTAssertEqual(ShellLog.sidecarFileName, "sidecar.log")
-        XCTAssertEqual(ShellLog.sidecarFileURL(userDataDir: tempDir.path).deletingLastPathComponent(),
-                       ShellLog.fileURL(userDataDir: tempDir.path).deletingLastPathComponent(),
-                       "两个文件同目录（logs/），不各自建目录树")
+        XCTAssertEqual(
+            ShellLog.sidecarFileURL(userDataDir: tempDir.path).deletingLastPathComponent(),
+            ShellLog.fileURL(userDataDir: tempDir.path).deletingLastPathComponent(),
+            "两个文件同目录（logs/），不各自建目录树")
         let log = ShellLog()
         log.configureSidecar(userDataDir: tempDir.path)
         XCTAssertTrue(log.isActive)
@@ -70,12 +75,14 @@ final class ShellLogTests: XCTestCase {
         let rotated = ShellLog.sidecarFileURL(userDataDir: tempDir.path)
             .deletingLastPathComponent()
             .appendingPathComponent("sidecar.log.1")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: rotated.path),
-                      "sidecar 轮转文件必须是 sidecar.log.1")
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: ShellLog.fileURL(userDataDir: tempDir.path)
-                .deletingLastPathComponent()
-                .appendingPathComponent(ShellLog.rotatedFileName).path),
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: rotated.path),
+            "sidecar 轮转文件必须是 sidecar.log.1")
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: ShellLog.fileURL(userDataDir: tempDir.path)
+                    .deletingLastPathComponent()
+                    .appendingPathComponent(ShellLog.rotatedFileName).path),
             "sidecar 实例不得写出 shell.log.1")
     }
 
@@ -83,8 +90,9 @@ final class ShellLogTests: XCTestCase {
 
     func testAppendWritesTimestampedLinesToDisk() throws {
         let url = ShellLog.fileURL(userDataDir: tempDir.path)
-        let log = ShellLog(fileURL: url,
-                                 now: { Date(timeIntervalSince1970: 1_700_000_000.25) })
+        let log = ShellLog(
+            fileURL: url,
+            now: { Date(timeIntervalSince1970: 1_700_000_000.25) })
         XCTAssertTrue(log.isActive, "初始化后文件必须真的打开（不是只打印）")
         XCTAssertEqual(log.filePath, url.path)
         log.append("[shell] 装配完成")
@@ -95,11 +103,13 @@ final class ShellLogTests: XCTestCase {
         XCTAssertEqual(lines.count, 2)
         XCTAssertTrue(text.contains("[shell] 装配完成"))
         XCTAssertTrue(text.contains("[supervisor] sidecar 已启动"))
-        XCTAssertTrue(lines.allSatisfy { $0.hasPrefix("[2023-11-14T") },
-                      "每行以 ISO8601 时间戳开头：\(text)")
+        XCTAssertTrue(
+            lines.allSatisfy { $0.hasPrefix("[2023-11-14T") },
+            "每行以 ISO8601 时间戳开头：\(text)")
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600,
-                       "日志可能含本机路径：文件权限必须 0600")
+        XCTAssertEqual(
+            (attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600,
+            "日志可能含本机路径：文件权限必须 0600")
     }
 
     func testReopeningAppendsInsteadOfTruncating() throws {
@@ -122,22 +132,25 @@ final class ShellLogTests: XCTestCase {
 
         let rotated = url.deletingLastPathComponent()
             .appendingPathComponent(ShellLog.rotatedFileName)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: rotated.path),
-                      "超过上限必须轮转出 shell.log.1")
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: rotated.path),
+            "超过上限必须轮转出 shell.log.1")
         XCTAssertLessThan((try String(contentsOf: url, encoding: .utf8)).utf8.count, 120)
         let archived = try String(contentsOf: rotated, encoding: .utf8)
         XCTAssertTrue(archived.contains("line-"), "轮转文件保留上一批行（可考古）")
         XCTAssertFalse(archived.isEmpty)
 
         log.append("after-rotation")
-        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains("after-rotation"),
-                      "轮转后必须继续可写")
+        XCTAssertTrue(
+            try String(contentsOf: url, encoding: .utf8).contains("after-rotation"),
+            "轮转后必须继续可写")
     }
 
     func testRotationAlsoHappensAtOpenForOversizedExistingFile() throws {
         let url = ShellLog.fileURL(userDataDir: tempDir.path)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         try Data(repeating: 0x41, count: 200).write(to: url)
         _ = ShellLog(fileURL: url, maxBytes: 128)
         let rotated = url.deletingLastPathComponent()
@@ -152,10 +165,11 @@ final class ShellLogTests: XCTestCase {
         let log = ShellLog()
         XCTAssertFalse(log.isActive)
         XCTAssertNil(log.filePath)
-        log.append("nowhere")       // 只入缓冲，不崩
+        log.append("nowhere")  // 只入缓冲，不崩
         log.note("note-to-stdout")  // print + 入缓冲
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: ShellLog.fileURL(userDataDir: tempDir.path).path),
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: ShellLog.fileURL(userDataDir: tempDir.path).path),
             "未 configure 不得创建任何日志文件")
         XCTAssertNil(log.filePath)
     }
@@ -183,8 +197,9 @@ final class ShellLogTests: XCTestCase {
         XCTAssertTrue(lines[0].contains("W3 席位日志（configure 前）"))
         XCTAssertTrue(lines[1].contains("didFinish 早期行 2"))
         XCTAssertTrue(lines[2].contains("didFinish 早期行 3"))
-        XCTAssertTrue(lines.allSatisfy { $0.hasPrefix("[2023-11-14T") },
-                      "补写行保持既有时间戳格式（取入队时刻）：\(text)")
+        XCTAssertTrue(
+            lines.allSatisfy { $0.hasPrefix("[2023-11-14T") },
+            "补写行保持既有时间戳格式（取入队时刻）：\(text)")
     }
 
     /// 缓冲有上限（64 条）——超出的行丢弃（它们仍已 print 到 stdout），
@@ -201,14 +216,18 @@ final class ShellLogTests: XCTestCase {
         XCTAssertEqual(ShellLog.maxPendingLines, 64, "缓冲上限的设计值是 64（W4b）")
         let text = try String(contentsOf: url, encoding: .utf8)
         XCTAssertTrue(text.contains("early-0"), "最早的行保留")
-        XCTAssertTrue(text.contains("early-\(ShellLog.maxPendingLines - 1)"),
-                      "恰在上限内的最后一行保留")
-        XCTAssertFalse(text.contains("early-\(ShellLog.maxPendingLines)\n"),
-                       "超上限的行不得落盘：\(text)")
-        XCTAssertTrue(text.contains(ShellLog.pendingOverflowMarkerFragment),
-                      "超上限必须落截断标记：\(text)")
-        XCTAssertTrue(text.contains("已丢弃 \(overflow) 行"),
-                      "标记必须带丢弃行数：\(text)")
+        XCTAssertTrue(
+            text.contains("early-\(ShellLog.maxPendingLines - 1)"),
+            "恰在上限内的最后一行保留")
+        XCTAssertFalse(
+            text.contains("early-\(ShellLog.maxPendingLines)\n"),
+            "超上限的行不得落盘：\(text)")
+        XCTAssertTrue(
+            text.contains(ShellLog.pendingOverflowMarkerFragment),
+            "超上限必须落截断标记：\(text)")
+        XCTAssertTrue(
+            text.contains("已丢弃 \(overflow) 行"),
+            "标记必须带丢弃行数：\(text)")
         // 保序：保留行在前、截断标记在后。
         let first = try XCTUnwrap(text.range(of: "early-0"))
         let last = try XCTUnwrap(text.range(of: "early-\(ShellLog.maxPendingLines - 1)"))
@@ -224,8 +243,9 @@ final class ShellLogTests: XCTestCase {
         try Data().write(to: outside)
         let link = tempDir.appendingPathComponent(ShellLog.directoryName)
             .appendingPathComponent(ShellLog.fileName)
-        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: link.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
         let log = ShellLog(fileURL: link)
         XCTAssertFalse(log.isActive, "符号链接叶子不得打开（会被跟随写出去）")
@@ -244,8 +264,9 @@ final class ShellLogTests: XCTestCase {
         let log = ShellLog(fileURL: link.appendingPathComponent(ShellLog.fileName))
         XCTAssertFalse(log.isActive, "符号链接目录不得打开")
         log.append("must-not-land-outside")
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: outsideDir.appendingPathComponent(ShellLog.fileName).path),
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: outsideDir.appendingPathComponent(ShellLog.fileName).path),
             "绝不透过目录链接写出去")
     }
 
@@ -255,8 +276,9 @@ final class ShellLogTests: XCTestCase {
     func testFifoLeafIsRefusedInsteadOfBlockingTheMainThread() throws {
         let url = tempDir.appendingPathComponent(ShellLog.directoryName)
             .appendingPathComponent(ShellLog.fileName)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         let mkfifo = Process()
         mkfifo.executableURL = URL(fileURLWithPath: "/usr/bin/mkfifo")
         mkfifo.arguments = [url.path]
@@ -279,8 +301,9 @@ final class ShellLogTests: XCTestCase {
         let log = ShellLog(fileURL: directory.appendingPathComponent(ShellLog.fileName))
         XCTAssertTrue(log.isActive)
         let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
-        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.int16Value, 0o700,
-                       "已存在的松目录必须被收紧到 0700")
+        XCTAssertEqual(
+            (attributes[.posixPermissions] as? NSNumber)?.int16Value, 0o700,
+            "已存在的松目录必须被收紧到 0700")
     }
 
     /// 轮转失败不得把水位归零（那会让文件在阻塞期间涨到 ~2× 上限，
@@ -340,17 +363,19 @@ final class ShellLogTests: XCTestCase {
         var disk: [String] = []
         var dates: [Date] = []
         var console: [String] = []
-        let delivery = ShellLogDelivery(persist: { message, date in
-            disk.append(message)
-            dates.append(date)
-            if message == "active" { persisted.signal() }
-        }, echo: { message in
-            console.append(message)
-            if message == "inactive" {
-                entered.signal()
-                XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
-            }
-        })
+        let delivery = ShellLogDelivery(
+            persist: { message, date in
+                disk.append(message)
+                dates.append(date)
+                if message == "active" { persisted.signal() }
+            },
+            echo: { message in
+                console.append(message)
+                if message == "inactive" {
+                    entered.signal()
+                    XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+                }
+            })
         let first = Date(timeIntervalSince1970: 100)
         let second = Date(timeIntervalSince1970: 101)
         delivery.enqueue("inactive", at: first)
@@ -373,14 +398,20 @@ final class ShellLogTests: XCTestCase {
             var disk: [String] = []
             var dates: [Date] = []
             var console: [String] = []
-            let delivery = ShellLogDelivery(maxLines: lines, maxBytes: bytes, persist: { message, date in
-                disk.append(message)
-                dates.append(date)
-                if message == "start" {
-                    entered.signal()
-                    XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
-                }
-            }, echo: { message in console.append(message); echoed.signal() })
+            let delivery = ShellLogDelivery(
+                maxLines: lines, maxBytes: bytes,
+                persist: { message, date in
+                    disk.append(message)
+                    dates.append(date)
+                    if message == "start" {
+                        entered.signal()
+                        XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+                    }
+                },
+                echo: { message in
+                    console.append(message)
+                    echoed.signal()
+                })
             delivery.enqueue("start")
             XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
             XCTAssertEqual(echoed.wait(timeout: .now() + 2), .success)
@@ -402,8 +433,9 @@ final class ShellLogTests: XCTestCase {
     func testConcurrentProducersHaveOneOrderAcrossBothDestinations() {
         var disk: [String] = []
         var console: [String] = []
-        let delivery = ShellLogDelivery(persist: { message, _ in disk.append(message) },
-                                        echo: { console.append($0) })
+        let delivery = ShellLogDelivery(
+            persist: { message, _ in disk.append(message) },
+            echo: { console.append($0) })
         DispatchQueue.concurrentPerform(iterations: 128) { delivery.enqueue(String($0)) }
         XCTAssertTrue(delivery.drain(until: .now() + 2))
         XCTAssertEqual(Set(disk), Set((0..<128).map { String($0) }))
@@ -415,25 +447,31 @@ final class ShellLogTests: XCTestCase {
 
     func testKeyLifecyclePointsRouteThroughShellLog() throws {
         let appDelegate = try source("Sources/DSHChamber/AppDelegate.swift")
-        XCTAssertTrue(appDelegate.contains("ShellLog.shared.configure(userDataDir: stateDir)"),
-                      "启动时必须把日志配置到 <userData>/logs（越早越好）")
-        XCTAssertTrue(appDelegate.contains("log: { shellLog($0) }"),
-                      "sidecar spawn/退出/重启/fatal（supervisor）必须同时落盘")
+        XCTAssertTrue(
+            appDelegate.contains("ShellLog.shared.configure(userDataDir: stateDir)"),
+            "启动时必须把日志配置到 <userData>/logs（越早越好）")
+        XCTAssertTrue(
+            appDelegate.contains("log: { shellLog($0) }"),
+            "sidecar spawn/退出/重启/fatal（supervisor）必须同时落盘")
         XCTAssertTrue(appDelegate.contains("退出清理"), "退出链关键点必须存在并被 shellLog 覆盖")
-        XCTAssertTrue(appDelegate.contains("shellLog(\"[shell] applicationDidFinishLaunching")
-            || appDelegate.contains("shellLog(\"[shell] 装配完成"),
-                      "启动装配行必须落盘")
+        XCTAssertTrue(
+            appDelegate.contains("shellLog(\"[shell] applicationDidFinishLaunching")
+                || appDelegate.contains("shellLog(\"[shell] 装配完成"),
+            "启动装配行必须落盘")
 
         let controller = try source("Sources/DSHChamber/MainWindowController.swift")
-        XCTAssertTrue(controller.contains("shellLog(\"[shell] 页面加载失败"),
-                      "导航失败必须落盘（双击态白屏的唯一本地考古面）")
-        XCTAssertTrue(controller.contains("落首载失败说明页"),
-                      "首载失败页必须留一条落盘记录")
+        XCTAssertTrue(
+            controller.contains("shellLog(\"[shell] 页面加载失败"),
+            "导航失败必须落盘（双击态白屏的唯一本地考古面）")
+        XCTAssertTrue(
+            controller.contains("落首载失败说明页"),
+            "首载失败页必须留一条落盘记录")
         let downloads = try source("Sources/DSHChamber/WebDownloads.swift")
         XCTAssertTrue(downloads.contains("shellLog(\"[shell] 下载"))
 
         let updater = try source("Sources/DSHChamber/AppUpdater.swift")
-        XCTAssertTrue(updater.contains("shellLog(\"[shell] nativeUpdatePhase"),
-                      "更新相位必须落盘")
+        XCTAssertTrue(
+            updater.contains("shellLog(\"[shell] nativeUpdatePhase"),
+            "更新相位必须落盘")
     }
 }

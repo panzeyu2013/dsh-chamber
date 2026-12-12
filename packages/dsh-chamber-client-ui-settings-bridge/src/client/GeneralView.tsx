@@ -41,7 +41,11 @@ type SupportedGates = ChamberSettingsStatus['supported'] & { badgeSupported?: bo
  *  right; the WHOLE card is the label. Saves are optimistic (settings-store), so no
  *  disabled/dimmed flash while the IPC round-trip is in flight. */
 function ToggleCard({
-  label, hint, checked, disabled, onChange,
+  label,
+  hint,
+  checked,
+  disabled,
+  onChange,
 }: {
   label: string
   hint?: string
@@ -54,16 +58,14 @@ function ToggleCard({
       <div className={css.generalCardHead}>
         <div className={css.generalCardText}>
           <span className={css.generalFieldLabel}>{label}</span>
-          {hint !== undefined && (
-            <p className={css.generalHint}>{hint}</p>
-          )}
+          {hint !== undefined && <p className={css.generalHint}>{hint}</p>}
         </div>
         <input
           type="checkbox"
           className={css.generalCardCheck}
           checked={checked}
           disabled={disabled === true}
-          onChange={(event) => onChange(event.target.checked)}
+          onChange={event => onChange(event.target.checked)}
         />
       </div>
     </label>
@@ -73,7 +75,10 @@ function ToggleCard({
 /** One notification-event toggle (one line of three): short title left, checkbox right.
  *  Disabled (un-hydrated skeleton) dims like ToggleCard; borderless row. */
 function ToggleEvent({
-  label, checked, disabled, onChange,
+  label,
+  checked,
+  disabled,
+  onChange,
 }: {
   label: string
   checked: boolean
@@ -88,7 +93,7 @@ function ToggleEvent({
         className={css.generalCardCheck}
         checked={checked}
         disabled={disabled === true}
-        onChange={(event) => onChange(event.target.checked)}
+        onChange={event => onChange(event.target.checked)}
       />
     </label>
   )
@@ -104,7 +109,12 @@ function ToggleEvent({
  * name, and the row stays a `<label>`.
  */
 function DisclosureSwitch({
-  label, checked, disabled, expanded, controls, onChange,
+  label,
+  checked,
+  disabled,
+  expanded,
+  controls,
+  onChange,
 }: {
   label: string
   checked: boolean
@@ -164,7 +174,7 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
     setSaveError(null)
     saveQueue.current = saveQueue.current
       .then(() => applySettingsPatch(patch))
-      .then((result) => {
+      .then(result => {
         if (!result.ok) setSaveError(result.error)
       })
   }, [])
@@ -176,17 +186,18 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
     if (surface === null) return
     setNotifyBusy(true)
     setNotifyResult(null)
-    void surface.notify({
-      sourceId: 'local',
-      sourceFingerprint: 'local',
-      sessionId: '',
-      kind: 'test',
-      title: t('generalNotificationsTestTitle'),
-      body: t('generalNotificationsTestBody'),
-      requireHidden: false,
-    })
+    void surface
+      .notify({
+        sourceId: 'local',
+        sourceFingerprint: 'local',
+        sessionId: '',
+        kind: 'test',
+        title: t('generalNotificationsTestTitle'),
+        body: t('generalNotificationsTestBody'),
+        requireHidden: false,
+      })
       // 诚实结果必须带原因：失败时把宿主/OS 原文交给下面的提示区，用户才知道要去系统设置打开通知权限。
-      .then((outcome) => setNotifyResult(testNotifyResult(outcome)))
+      .then(outcome => setNotifyResult(testNotifyResult(outcome)))
       .catch((error: unknown) => setNotifyResult(testNotifyRejected(error)))
       .finally(() => setNotifyBusy(false))
   }, [t])
@@ -197,8 +208,11 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
     const surface = testNotifySurface()
     if (surface === null) return
     setOpenSettingsFailed(false)
-    void surface.openSystemSettings()
-      .then((opened) => { if (!opened) setOpenSettingsFailed(true) })
+    void surface
+      .openSystemSettings()
+      .then(opened => {
+        if (!opened) setOpenSettingsFailed(true)
+      })
       .catch(() => setOpenSettingsFailed(true))
   }, [])
 
@@ -240,7 +254,9 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
               禁用「隐藏到托盘」并改提示文案。hint 随选中值切换（不描述后台运行）。 */}
           <div className={css.generalCard}>
             <div className={css.generalCardText}>
-              <span className={css.generalFieldLabel} id={closeBehaviorLabel}>{t('generalCloseBehavior')}</span>
+              <span className={css.generalFieldLabel} id={closeBehaviorLabel}>
+                {t('generalCloseBehavior')}
+              </span>
               <p className={css.generalHint}>
                 {supported?.closeToTray === false
                   ? t('generalCloseBehaviorUnavailable')
@@ -252,7 +268,7 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             <SegmentedControl
               ariaLabelledBy={closeBehaviorLabel}
               value={settings?.windowCloseBehavior ?? null}
-              onChange={(next) => save({ windowCloseBehavior: next })}
+              onChange={next => save({ windowCloseBehavior: next })}
               options={[
                 {
                   value: 'hide-to-tray',
@@ -269,7 +285,7 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             hint={supported?.launchAtLogin === false ? t('generalUnavailable') : t('generalLaunchAtLoginDesc')}
             checked={settings?.launchAtLogin === true}
             disabled={!hydrated || supported?.launchAtLogin === false}
-            onChange={(next) => save({ launchAtLogin: next })}
+            onChange={next => save({ launchAtLogin: next })}
           />
         </div>
       </div>
@@ -284,7 +300,7 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             hint={t('generalKeepAwakeDesc')}
             checked={settings?.keepAwake === true}
             disabled={!hydrated}
-            onChange={(next) => save({ keepAwake: next })}
+            onChange={next => save({ keepAwake: next })}
           />
 
           <ToggleCard
@@ -292,7 +308,7 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             hint={t('generalQuitConfirmDesc')}
             checked={settings?.quitConfirmation !== false}
             disabled={!hydrated}
-            onChange={(next) => save({ quitConfirmation: next })}
+            onChange={next => save({ quitConfirmation: next })}
           />
 
           {/* VS Code 会话目录打开策略：chamber 设置 vscodeOpenInNewWindow 默认 ON
@@ -303,7 +319,7 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             label={t('generalVscodeNewWindow')}
             checked={settings?.vscodeOpenInNewWindow !== false}
             disabled={!hydrated}
-            onChange={(next) => save({ vscodeOpenInNewWindow: next })}
+            onChange={next => save({ vscodeOpenInNewWindow: next })}
           />
         </div>
         {typeof window !== 'undefined' && window.dshChamber?.browser !== undefined && (
@@ -312,8 +328,12 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
               <span className={css.generalFieldLabel}>{t('generalIdleViewBudget')}</span>
               <p className={css.generalHint}>{t('generalIdleViewBudgetDesc')}</p>
             </div>
-            <input type="checkbox" className={css.generalCardCheck} checked={idleBudget}
-              onChange={event => residentBridge.setIdleBudget(event.currentTarget.checked)} />
+            <input
+              type="checkbox"
+              className={css.generalCardCheck}
+              checked={idleBudget}
+              onChange={event => residentBridge.setIdleBudget(event.currentTarget.checked)}
+            />
           </label>
         )}
       </div>
@@ -333,7 +353,7 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             disabled={!hydrated}
             expanded={sessionTodo.enabled === true}
             controls={sessionTodo.enabled === true ? todoBodyId : undefined}
-            onChange={(next) => save(sessionTodoPatch({ enabled: next }))}
+            onChange={next => save(sessionTodoPatch({ enabled: next }))}
           />
         </label>
 
@@ -344,19 +364,19 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
                 label={t('generalNotifyOnComplete')}
                 checked={sessionTodo.onComplete !== false}
                 disabled={!hydrated}
-                onChange={(next) => save(sessionTodoPatch({ onComplete: next }))}
+                onChange={next => save(sessionTodoPatch({ onComplete: next }))}
               />
               <ToggleEvent
                 label={t('generalNotifyOnAsk')}
                 checked={sessionTodo.onAsk !== false}
                 disabled={!hydrated}
-                onChange={(next) => save(sessionTodoPatch({ onAsk: next }))}
+                onChange={next => save(sessionTodoPatch({ onAsk: next }))}
               />
               <ToggleEvent
                 label={t('generalNotifyOnRequest')}
                 checked={sessionTodo.onRequest !== false}
                 disabled={!hydrated}
-                onChange={(next) => save(sessionTodoPatch({ onRequest: next }))}
+                onChange={next => save(sessionTodoPatch({ onRequest: next }))}
               />
             </div>
           </div>
@@ -384,7 +404,7 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
             disabled={!hydrated}
             expanded={notifications.enabled === true}
             controls={notifications.enabled === true ? notifyBodyId : undefined}
-            onChange={(next) => save(notificationsPatch({ enabled: next }))}
+            onChange={next => save(notificationsPatch({ enabled: next }))}
           />
         </label>
 
@@ -395,16 +415,14 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
         <label className={clsx(css.generalSwitchRow, (!hydrated || !badgeSupported) && css.generalDisabled)}>
           <div className={css.generalCardText}>
             <span className={css.generalFieldLabel}>{t('generalNotificationsBadge')}</span>
-            {!badgeSupported && (
-              <p className={css.generalHint}>{t('generalNotificationsBadgeUnsupported')}</p>
-            )}
+            {!badgeSupported && <p className={css.generalHint}>{t('generalNotificationsBadgeUnsupported')}</p>}
           </div>
           <span className={css.generalSwitchBox}>
             <Switch
               checked={notifications.badgeEnabled !== false}
               label={t('generalNotificationsBadge')}
               disabled={!hydrated || !badgeSupported}
-              onChange={(next) => save(notificationsPatch({ badgeEnabled: next }))}
+              onChange={next => save(notificationsPatch({ badgeEnabled: next }))}
             />
           </span>
         </label>
@@ -413,13 +431,15 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
           <div id={notifyBodyId} className={css.generalNotifyCard}>
             <div className={css.generalLinePlain}>
               <div className={css.generalCardText}>
-                <span className={css.generalFieldLabel} id={notifyModeLabel}>{t('generalNotificationsMode')}</span>
+                <span className={css.generalFieldLabel} id={notifyModeLabel}>
+                  {t('generalNotificationsMode')}
+                </span>
                 <p className={css.generalHint}>{t('generalNotificationsModeDesc')}</p>
               </div>
               <SegmentedControl
                 ariaLabelledBy={notifyModeLabel}
                 value={notifications.mode === 'always' ? 'always' : 'hidden-only'}
-                onChange={(next) => save(notificationsPatch({ mode: next }))}
+                onChange={next => save(notificationsPatch({ mode: next }))}
                 options={[
                   { value: 'hidden-only', label: t('generalNotificationsModeHidden'), disabled: !hydrated },
                   { value: 'always', label: t('generalNotificationsModeAlways'), disabled: !hydrated },
@@ -432,34 +452,36 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
                 label={t('generalNotifyOnComplete')}
                 checked={notifications.onComplete !== false}
                 disabled={!hydrated}
-                onChange={(next) => save(notificationsPatch({ onComplete: next }))}
+                onChange={next => save(notificationsPatch({ onComplete: next }))}
               />
               <ToggleEvent
                 label={t('generalNotifyOnAsk')}
                 checked={notifications.onAsk !== false}
                 disabled={!hydrated}
-                onChange={(next) => save(notificationsPatch({ onAsk: next }))}
+                onChange={next => save(notificationsPatch({ onAsk: next }))}
               />
               <ToggleEvent
                 label={t('generalNotifyOnRequest')}
                 checked={notifications.onRequest !== false}
                 disabled={!hydrated}
-                onChange={(next) => save(notificationsPatch({ onRequest: next }))}
+                onChange={next => save(notificationsPatch({ onRequest: next }))}
               />
             </div>
 
             <div className={css.generalTestRow}>
-              <Button variant="outline" size="sm"
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={sendTestNotification}
-                disabled={testNotifySurface() === null || notifyBusy}>
+                disabled={testNotifySurface() === null || notifyBusy}
+              >
                 {t('generalNotificationsTest')}
               </Button>
               {notifyResult !== null && (
-                <p
-                  className={notifyResult.kind === 'sent' ? css.generalNotifyOk : css.generalError}
-                  aria-live="polite"
-                >
-                  {notifyResult.kind === 'sent' ? t('generalNotificationsTestSent') : t('generalNotificationsTestFailed')}
+                <p className={notifyResult.kind === 'sent' ? css.generalNotifyOk : css.generalError} aria-live="polite">
+                  {notifyResult.kind === 'sent'
+                    ? t('generalNotificationsTestSent')
+                    : t('generalNotificationsTestFailed')}
                 </p>
               )}
             </div>
@@ -471,17 +493,19 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
               <div className={css.generalNotifyHint} data-testid="notify-permission-hint">
                 {notifyResult.error !== undefined && (
                   <p className={css.generalNotifyDetail}>
-                    {t('generalNotificationsTestReason')}{notifyResult.error}
+                    {t('generalNotificationsTestReason')}
+                    {notifyResult.error}
                   </p>
                 )}
                 {isDarwin && (
                   <>
-                    <p className={css.generalNotifyHintText}>
-                      {t('generalNotificationsPermissionHint')}
-                    </p>
-                    <Button variant="outline" size="sm"
+                    <p className={css.generalNotifyHintText}>{t('generalNotificationsPermissionHint')}</p>
+                    <Button
+                      variant="outline"
+                      size="sm"
                       onClick={openNotificationSettings}
-                      disabled={testNotifySurface() === null}>
+                      disabled={testNotifySurface() === null}
+                    >
                       {t('generalNotificationsOpenSettings')}
                     </Button>
                     {openSettingsFailed && (
@@ -506,7 +530,9 @@ export function GeneralView({ t }: { t: GeneralTranslate }) {
       {debugOnlySections && <ResidentPanel t={t} />}
 
       {saveError !== null && (
-        <p className={css.generalError} aria-live="polite">{t('generalSaveFailed', { error: saveError })}</p>
+        <p className={css.generalError} aria-live="polite">
+          {t('generalSaveFailed', { error: saveError })}
+        </p>
       )}
     </div>
   )

@@ -161,8 +161,8 @@ test('P3：揭幕信号来自会话面 DOM 事实，窗口锚在本次持有起�
   assert.ok(view.includes('const frameNowMs = monotonicNow()'), '判定的时基必须是单调钟（墙钟回拨会让外层保险静默失效）')
   assert.ok(view.includes('nowMs: frameNowMs'), '判定必须吃同一拍单调钟读数（帧的绝对期限与它同基）')
   assert.ok(
-    view.includes('}, [presentation.veil, presentation.releaseAtMonoMs, frameNowMs, surfaceFallbackTick])'),
-    '定时器 deps 必须含帧的 held 事实、绝对期限与到期 tick（提前触发只重算，不再 0ms 空转）',
+    view.includes('}, [delay, presentation.releaseAtMonoMs, surfaceFallbackTick])'),
+    '定时器 deps 必须含计划延时、绝对期限与到期 tick（提前触发只重算，不再 0ms 空转）',
   )
   // P2 露屏接线：计划出的 delay 必须是 setTimeout 的入参，released/坏钟必须走 null
   // 早退；旧字段与渲染端阈值副本不得复活。
@@ -224,10 +224,10 @@ test('P4/W3：可见性由 paintedView 驱动，选择与绘制分离', () => {
     '不得回到 activeView 驱动可见性——那会让持有窗内目标壳提前露出（未 settle 时是 pending）',
   )
   const reveal = read('../../src/app-hooks/use-view-reveal.ts')
-  assert.match(app, /useViewReveal\(viewStore, view, shellStates, mountedViews,\s+liveServerIdsRef, deferredBootIds\.has\(activeView\)\)/u,
+  assert.match(app, /useViewReveal\(viewStore, view, shellStates, mountedViews,\s+liveServerIdsRef, deferredBootReasons\.get\(activeView\)\)/u,
     'the App passes selection and target recovery to the reveal hook')
-  assert.match(reveal, /const ownsReveal = .*viewStore\.getSnapshot\(\) === view/u,
-    'a replaced session on the same source invalidates the older reveal')
+  assert.match(reveal, /const ownsReveal = .* !disposed && !revealSignal\?\.aborted && viewStore\.getSnapshot\(\) === view/u,
+    'a new route, cancelled navigation or replaced session invalidates the older reveal')
   assert.ok(reveal.split('if (!ownsReveal()) return').length - 1 >= 2,
     'guard across both the microtask and a queued transition')
   assert.ok(reveal.includes('if (viewStore.getSnapshot().painted === target) return'))
@@ -236,12 +236,20 @@ test('P4/W3：可见性由 paintedView 驱动，选择与绘制分离', () => {
     'the reveal timer uses the gate decision')
   assert.ok(reveal.includes('revealHoldStartedAt(holdStartedAt.current, {'),
     'anchor the hold once, including while a user changes targets')
-  assert.match(reveal, /if \(preserveSidebar && \(!targetMountable \|\| targetBootDeferred \|\| targetState\?\.error != null\)\) return/u,
-    'a sidebar session open must keep the outgoing source while a cold mount commits or fails')
-  assert.match(reveal, /surface === null \|\| !sessionReady\(surface, revealSession\)/u,
+  assert.match(reveal, /const mode = sessionRevealMode\(targetState, targetDeferral\)\s+if \(preserveSidebar && \(!targetMountable \|\| mode === 'wait'\)\) return/u,
+    'a sidebar session open must keep the outgoing source through manual disconnection, cold mount or failure')
+  assert.match(reveal, /targetBootDeferred: targetDeferral !== undefined && mode === 'wait'/u,
+    'a resident source awaiting cached rows must keep observing past the source-only deadline')
+  assert.match(reveal, /surface === null \|\| revealSession === undefined \? 'unbound' : presentation\(surface, revealSession\)/u,
     'a settled shell must still wait for its requested main conversation')
-  assert.match(reveal, /isSessionPresentationReady\(root, sessionId\)/u,
+  assert.match(reveal, /targetSessionPending = revealSession !== undefined && initial !== 'ready'/u,
+    'an unbound or pending target must not be treated as a ready shell')
+  assert.match(reveal, /readSessionPresentation\(root, sessionId, mode\)/u,
     'session readiness must observe the requested main conversation surface')
+  assert.match(reveal, /mode === 'cached' &&\s+state === 'ready'\s+&&\s+readInstanceSessionStreamHealth\(sourceId, sessionId\)\?\.openState !== 'open'\s*\)\s+return 'pending'/u,
+    'an error, missing session or opening editor cannot satisfy a cached handoff')
+  assert.match(reveal, /mode === 'live' &&\s+state !== 'unbound' &&\s+state !== 'ready'/u,
+    'the active connection error fallback must never bypass the cached handoff guard')
 })
 
 test('P4/W3：回收 / 侧栏高亮 / 退役都跟随 paintedView', () => {
@@ -255,7 +263,7 @@ test('P4/W3：回收 / 侧栏高亮 / 退役都跟随 paintedView', () => {
     'reclaimView 守卫必须含 painted：屏上的壳永不被回收（唯一拆除入口）',
   )
   assert.ok(
-    app.includes('correctionArms, paintedView, pluginDiagnostics'),
+    /correctionArms,\s+paintedView,\s+pluginDiagnostics/u.test(app),
     'deriveServers 的 current 投影必须吃 paintedView（侧栏高亮跟随屏上来源）',
   )
   assert.ok(

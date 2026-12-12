@@ -50,16 +50,39 @@ export function HostKeyTrust({ spec, status, t, busy, bridge, onTrusted }: HostK
   return (
     <div className={css.hint} data-host-key-trust={spec.id}>
       <p>{t('hostKeyTrustTitle')}</p>
-      {view.changed ? <p className={css.error} role="alert">{t('hostKeyTrustChanged')}</p> : null}
-      {view.unavailable ? <p className={css.error} role="alert">{t('hostKeyTrustUnavailable')}</p> : null}
+      {view.changed ? (
+        <p className={css.error} role="alert">
+          {t('hostKeyTrustChanged')}
+        </p>
+      ) : null}
+      {view.unavailable ? (
+        <p className={css.error} role="alert">
+          {t('hostKeyTrustUnavailable')}
+        </p>
+      ) : null}
       {view.previousFingerprints.map(fingerprint => (
-        <p key={'old-' + fingerprint} className={css.mono}>{t('hostKeyTrustPrevious')}: {fingerprint}</p>
+        <p key={'old-' + fingerprint} className={css.mono}>
+          {t('hostKeyTrustPrevious')}: {fingerprint}
+        </p>
       ))}
       {view.fingerprints.map(fingerprint => (
-        <p key={'new-' + fingerprint} className={css.mono}>{t('hostKeyTrustFingerprint')}: {fingerprint}</p>
+        <p key={'new-' + fingerprint} className={css.mono}>
+          {t('hostKeyTrustFingerprint')}: {fingerprint}
+        </p>
       ))}
-      {error !== null ? <p className={css.error} role="alert">{t('hostKeyTrustFailed').replace('{error}', error)}</p> : null}
-      <Button variant="primary" size="sm" disabled={!actionable} onClick={() => { void trust() }}>
+      {error !== null ? (
+        <p className={css.error} role="alert">
+          {t('hostKeyTrustFailed').replace('{error}', error)}
+        </p>
+      ) : null}
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={!actionable}
+        onClick={() => {
+          void trust()
+        }}
+      >
         {trusting ? t('hostKeyTrustBusy') : t('hostKeyTrustAction')}
       </Button>
     </div>

@@ -7,7 +7,9 @@
 
 /** Boxed frozen value: `undefined` is a VALID snapshot (an unpublished panel axis, an
  *  empty reading seat), so absence of the box — not an undefined value — means "never seen". */
-export interface PaintedSnapshotBox<T> { readonly value: T }
+export interface PaintedSnapshotBox<T> {
+  readonly value: T
+}
 
 /**
  * @param painted - whether this shell is on screen.
@@ -16,7 +18,11 @@ export interface PaintedSnapshotBox<T> { readonly value: T }
  *   unchanged, i.e. the usual useSyncExternalStore snapshot contract).
  * @returns the snapshot this shell must render.
  */
-export function paintedSnapshot<T>(painted: boolean, lastVisible: { current: PaintedSnapshotBox<T> | undefined }, read: () => T): T {
+export function paintedSnapshot<T>(
+  painted: boolean,
+  lastVisible: { current: PaintedSnapshotBox<T> | undefined },
+  read: () => T,
+): T {
   const previous = lastVisible.current
   if (!painted && previous !== undefined) return previous.value
   const value = read()

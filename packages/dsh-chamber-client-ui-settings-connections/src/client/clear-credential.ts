@@ -20,13 +20,19 @@ export interface ClearCredentialTarget {
 }
 
 export const CLEAR_SSH_PASSWORD: ClearCredentialTarget = {
-  method: 'set_password', draftKey: 'password', projectionKey: 'sshPasswordSet',
+  method: 'set_password',
+  draftKey: 'password',
+  projectionKey: 'sshPasswordSet',
 }
 export const CLEAR_GATEWAY_TOKEN: ClearCredentialTarget = {
-  method: 'set_gateway_token', draftKey: 'gatewayToken', projectionKey: 'tokenSet',
+  method: 'set_gateway_token',
+  draftKey: 'gatewayToken',
+  projectionKey: 'tokenSet',
 }
 export const CLEAR_GATEWAY_PASSWORD: ClearCredentialTarget = {
-  method: 'set_gateway_password', draftKey: 'gatewayPassword', projectionKey: 'passwordSet',
+  method: 'set_gateway_password',
+  draftKey: 'gatewayPassword',
+  projectionKey: 'passwordSet',
 }
 
 /** 组件注入的状态写入面（React setter 的结构化最小类型，便于纯单测）。 */
@@ -54,11 +60,9 @@ export async function clearCredential(target: ClearCredentialTarget, deps: Clear
     return
   }
   deps.setDraft(prev => (prev === null ? prev : { ...prev, [target.draftKey]: '' }))
-  deps.setInstances(prev => prev.map(instance => instance.id === editing.id
-    ? { ...instance, [target.projectionKey]: false }
-    : instance))
-  deps.setEditing(prev => (prev === null || prev === 'new'
-    ? prev
-    : { ...prev, [target.projectionKey]: false }))
+  deps.setInstances(prev =>
+    prev.map(instance => (instance.id === editing.id ? { ...instance, [target.projectionKey]: false } : instance)),
+  )
+  deps.setEditing(prev => (prev === null || prev === 'new' ? prev : { ...prev, [target.projectionKey]: false }))
   deps.setFormError(null)
 }

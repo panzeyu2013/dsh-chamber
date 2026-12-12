@@ -4,7 +4,13 @@
  * reads phase/serviceActive and clears retired entries, so the type lives in its own
  * leaf instead of the manager (B2-0).
  */
-import type { HostIdentityFixedArmRole, HostKeyProjection, SpawnedProcess, TransportLogEntry, TransportPhase } from './transport-provider.ts'
+import type {
+  HostIdentityFixedArmRole,
+  HostKeyProjection,
+  SpawnedProcess,
+  TransportLogEntry,
+  TransportPhase,
+} from './transport-provider.ts'
 import type { LinkHealthState } from './transport-health.ts'
 export interface InstanceState {
   phase: TransportPhase

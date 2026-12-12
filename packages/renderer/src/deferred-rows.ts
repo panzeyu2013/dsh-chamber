@@ -20,7 +20,10 @@ const DEFERRED_LAYOUT_WAIT_MS = 250
 export type ScheduleDeferredRows = (load: (isCurrent: () => boolean) => void) => () => void
 
 /** Each shell may schedule its optional rows only after a successful boot. */
-export function createDeferredRowsScheduler(container: HTMLElement, isCurrent: () => boolean): {
+export function createDeferredRowsScheduler(
+  container: HTMLElement,
+  isCurrent: () => boolean,
+): {
   schedule: ScheduleDeferredRows
   settle(): void
 } {
@@ -31,7 +34,9 @@ export function createDeferredRowsScheduler(container: HTMLElement, isCurrent: (
       let cancelPaint: (() => void) | undefined
       const start = (): void => {
         if (!isCurrent()) return
-        cancelPaint = afterLayoutPaint(container, () => { if (isCurrent()) load(isCurrent) })
+        cancelPaint = afterLayoutPaint(container, () => {
+          if (isCurrent()) load(isCurrent)
+        })
       }
       if (settled) start()
       else pending = start
@@ -52,8 +57,7 @@ export function createDeferredRowsScheduler(container: HTMLElement, isCurrent: (
 /** Give the mounted application a frame before fetching the optional chunks. */
 function afterLayoutPaint(container: HTMLElement, run: () => void): () => void {
   let cancelPaint: (() => void) | undefined
-  const hasLayout = (): boolean =>
-    container.querySelector(':scope > :not([data-dsh-boot])') !== null
+  const hasLayout = (): boolean => container.querySelector(':scope > :not([data-dsh-boot])') !== null
   if (hasLayout()) return afterNextPaint(run)
   const observer = new MutationObserver(() => {
     if (hasLayout()) afterLayout()
@@ -116,8 +120,14 @@ export function withDeferredRowDeadline<T>(
       reject(new DeferredRowTimeoutError(id, deadlineMs))
     }, deadlineMs)
     load.then(
-      (value) => { cleanup(); resolve(value) },
-      (error) => { cleanup(); reject(error) },
+      value => {
+        cleanup()
+        resolve(value)
+      },
+      error => {
+        cleanup()
+        reject(error)
+      },
     )
     if (signal?.aborted) abort()
     else signal?.addEventListener('abort', abort, { once: true })

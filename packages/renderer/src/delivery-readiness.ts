@@ -22,14 +22,16 @@ export function bindDeliveryReadiness(
       await Promise.resolve()
       if (generation !== owner) return
       try {
-        if (await ready() !== true) throw new Error(channel + ' ready returned false')
+        if ((await ready()) !== true) throw new Error(channel + ' ready returned false')
       } catch (error) {
         if (generation !== owner) return
         if (attempt >= LISTENER_READY_RETRY_LIMIT) {
           console.error('[' + channel + '] readiness handshake exhausted its retry budget:', error)
           return
         }
-        retry = setTimeout(() => { void signal(attempt + 1) }, LISTENER_READY_RETRY_MS)
+        retry = setTimeout(() => {
+          void signal(attempt + 1)
+        }, LISTENER_READY_RETRY_MS)
       }
     }
     void signal(1)

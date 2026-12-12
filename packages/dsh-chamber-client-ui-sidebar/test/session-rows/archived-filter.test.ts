@@ -114,11 +114,11 @@ test('the renderer projection wires the per-source filter as a projection input 
   const SECTION = stripComments(read('../../src/client/ServerSection.tsx'))
   assert.ok(SERVERS.includes('archivedFilters?: Readonly<Record<string, ArchivedFilter>>'),
     'deriveServers takes the per-source filter map')
-  assert.ok(SERVERS.includes('const archivedFilter: ArchivedFilter = aggregate?.archiveSetKnown === true'),
+  assert.ok(/const archivedFilter: ArchivedFilter =\s+aggregate\?\.archiveSetKnown === true/u.test(SERVERS),
     'the degraded provenance gate resolves the rendered filter (unknown set falls back to default)')
-  assert.ok(SERVERS.includes("? (archivedFilters?.[id] ?? 'default')") && SERVERS.includes("      : 'default'"),
+  assert.ok(/\? \(archivedFilters\?\.\[id\] \?\? 'default'\)\s+: 'default'/u.test(SERVERS),
     'the stored filter only applies while the archive set is known (stored value kept in prefs)')
-  assert.ok(SECTION.includes('const archivedFilter = server.archiveSetKnown === true'),
+  assert.ok(/const archivedFilter =\s+server\.archiveSetKnown === true/u.test(SECTION),
     'the section applies the same fallback gate (search / empty state / notice link)')
   const workspaceKey = /const workspaceKey:[^=]+ = \[([\s\S]*?)\n    \]/u.exec(SERVERS)?.[1]
   assert.match(workspaceKey ?? '', /\barchivedFilter\b/u,
@@ -135,9 +135,9 @@ test('the renderer projection wires the per-source filter as a projection input 
   assert.ok(APP.includes('subscribeViewPrefs'), 'App subscribes to the shared view-prefs store')
   assert.ok(APP.includes("JSON.stringify(getViewPrefs().archivedFilter ?? {})"),
     'only the filter map signature is subscribed (other prefs writes must not re-render the App)')
-  assert.ok(APP.includes('echoes.placement, archivedFilters, echoes.removal, gitFlagsVersion)'),
+  assert.ok(/echoes\.placement,\s+archivedFilters,\s+echoes\.removal,\s+gitFlagsVersion,?\s*\)/u.test(APP),
     'the map rides the deriveServers call (and the removal ledger + the Git layout version are appended after it — parameter order is a wiring contract)')
-  assert.ok(APP.includes('projectionCaches, archivedFilters, gitFlagsVersion]'),
+  assert.ok(/projectionCaches,\s+archivedFilters,\s+gitFlagsVersion,?\s*\]/u.test(APP),
     'the map is a memo dependency (the Git layout version joins it, PR2)')
   assert.match(workspaceKey ?? '', /\brepoLayoutSignature\b/u,
     'the per-source layout signature invalidates exactly the sources whose Git layouts changed')

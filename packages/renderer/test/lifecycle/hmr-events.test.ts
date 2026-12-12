@@ -323,7 +323,7 @@ test('subscribeHmrPluginEvents: close inside the consumer-import window disposes
 test('wiring: the shell arms the bridge per instance and the official HMR row stays skipped', () => {
   const shell = readSource('../../src/shell.ts')
   assert.match(shell, /import \{ subscribeHmrPluginEvents, type HmrEventsSeams \} from '\.\/hmr-events\.ts'/)
-  assert.match(shell, /const pluginEventsSubscribe = options\.pluginEventsSubscribe === undefined\s*\n\s*\? subscribeHmrPluginEvents/)
+  assert.match(shell, /const pluginEventsSubscribe =\s+options\.pluginEventsSubscribe === undefined\s+\? subscribeHmrPluginEvents/)
   assert.match(shell, /subscribePluginGraph: handlers => pluginEventsSubscribe\(liveCtx, handlers, options\.pluginEventsSeams\)/)
   assert.doesNotMatch(shell, /EventSource/, 'the renderer has no EventSource transport')
   assert.doesNotMatch(shell, /subscribePageChannel/, 'the page-channel pluginGraph transport is gone')

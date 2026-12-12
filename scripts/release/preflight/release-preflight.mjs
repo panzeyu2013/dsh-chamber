@@ -42,7 +42,15 @@ const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 // ---------------------------------------------------------------------------
 
 const args = process.argv.slice(2)
-const flags = { actionsOnly: false, versionsOnly: false, offline: false, skipInstall: false, allowFixme: false, help: false, forkVersion: undefined }
+const flags = {
+  actionsOnly: false,
+  versionsOnly: false,
+  offline: false,
+  skipInstall: false,
+  allowFixme: false,
+  help: false,
+  forkVersion: undefined,
+}
 const positional = []
 for (let i = 0; i < args.length; i++) {
   const arg = args[i]
@@ -121,7 +129,11 @@ function checkVersionUniformity() {
     packageCount += 1
     const rel = join('packages', entry.name, 'package.json')
     let pkg
-    try { pkg = readJson(rel) } catch { continue }
+    try {
+      pkg = readJson(rel)
+    } catch {
+      continue
+    }
     const isFork = pkg.name?.startsWith('@deepseek-ai/')
     const expected = isFork ? FORK_VERSION : VERSION
     if (pkg.version !== expected) {
@@ -137,20 +149,34 @@ function checkVersionUniformity() {
   try {
     const gatewayPkg = readJson(join('packages', 'gateway', 'package.json'))
     const anchor = gatewayPkg?.dshAnchorVersion
-    if (typeof anchor === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$/.test(anchor)) {
+    if (
+      typeof anchor === 'string' &&
+      /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$/.test(
+        anchor,
+      )
+    ) {
       pkgMatch = anchor
     }
-  } catch { /* missing gateway manifest → mismatch below */ }
+  } catch {
+    /* missing gateway manifest → mismatch below */
+  }
   const scriptVer = scriptMatch?.[1]
   const envVer = envMatch?.[1]
   if (scriptVer === undefined || envVer === undefined || pkgMatch === null) {
-    mismatches.push('DSH_CHAMBER_DSH_VERSION 常量在 install-gateway.sh / release.yml / packages/gateway/package.json(dshAnchorVersion) 中缺失或格式不符')
+    mismatches.push(
+      'DSH_CHAMBER_DSH_VERSION 常量在 install-gateway.sh / release.yml / packages/gateway/package.json(dshAnchorVersion) 中缺失或格式不符',
+    )
   } else if (scriptVer !== envVer || pkgMatch !== scriptVer) {
-    mismatches.push(`dsh 锚基线不一致: install-gateway.sh=${scriptVer} release.yml env=${envVer} gateway pkg dshAnchorVersion=${pkgMatch}`)
+    mismatches.push(
+      `dsh 锚基线不一致: install-gateway.sh=${scriptVer} release.yml env=${envVer} gateway pkg dshAnchorVersion=${pkgMatch}`,
+    )
   }
 
   if (mismatches.length > 0) fail(c, mismatches.join('; '))
-  ok(c, `${VERSION} across root+${packageCount} packages; fork copies @ ${FORK_VERSION}; installer/release.yml/gateway pkg dsh anchor constant in sync`)
+  ok(
+    c,
+    `${VERSION} across root+${packageCount} packages; fork copies @ ${FORK_VERSION}; installer/release.yml/gateway pkg dsh anchor constant in sync`,
+  )
 }
 
 /**
@@ -168,12 +194,18 @@ function checkRuntimeSourceLine() {
   const runtimeLock = readFileSync(join(REPO_ROOT, 'packages', 'desktop', 'vendor', 'dsh', 'pnpm-lock.yaml'), 'utf8')
   const match = /@deepseek-ai\/dsh@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(runtimeLock)
   if (match === null) {
-    fail(c, 'packages/desktop/vendor/dsh/pnpm-lock.yaml carries no @deepseek-ai/dsh version (bundle:dsh --refresh-lockfile first)')
+    fail(
+      c,
+      'packages/desktop/vendor/dsh/pnpm-lock.yaml carries no @deepseek-ai/dsh version (bundle:dsh --refresh-lockfile first)',
+    )
   }
   if (match[1] !== FORK_VERSION) {
-    fail(c, `runtime dsh=${match[1]} != fork/source baseline=${FORK_VERSION} — 双线互斥窗口：` +
-      `源码线已是 ${FORK_VERSION} wire，旧 host 不提供斜杠方法（本地 spawn 探针必败/远端判非 dsh/gateway features 全灭）。` +
-      `先 npm publish @deepseek-ai/dsh@${FORK_VERSION}，再 bundle:dsh -- --force --refresh-lockfile + release.yml env + install-gateway.sh 同步`)
+    fail(
+      c,
+      `runtime dsh=${match[1]} != fork/source baseline=${FORK_VERSION} — 双线互斥窗口：` +
+        `源码线已是 ${FORK_VERSION} wire，旧 host 不提供斜杠方法（本地 spawn 探针必败/远端判非 dsh/gateway features 全灭）。` +
+        `先 npm publish @deepseek-ai/dsh@${FORK_VERSION}，再 bundle:dsh -- --force --refresh-lockfile + release.yml env + install-gateway.sh 同步`,
+    )
   }
   // FORK_VERSION is derived from the vendor @deepseek-ai/dsh package (or an explicit
   // --fork-version override); bind it to the SOURCE pin so that override and the anchor
@@ -185,14 +217,19 @@ function checkRuntimeSourceLine() {
   if (existsSync(vendorPkg)) {
     const pinned = JSON.parse(readFileSync(vendorPkg, 'utf8')).version
     if (pinned !== FORK_VERSION) {
-      fail(c, `vendor pin version=${pinned} != fork/source baseline=${FORK_VERSION} — FORK_VERSION 必须随源码线 pin 移动（harness.commit 的 tag 版本）`)
+      fail(
+        c,
+        `vendor pin version=${pinned} != fork/source baseline=${FORK_VERSION} — FORK_VERSION 必须随源码线 pin 移动（harness.commit 的 tag 版本）`,
+      )
     }
   } else {
     // Say it out loud: a green line must not be read as "the pin was compared".
     // The release job checks out without submodules, so this binding only runs where the
     // vendor tree exists; the pin itself stays covered by verify-upstream-touchpoints C5/C10.
-    console.log('SKIP vendor pin binding — vendor/harness-checkout absent (C5/C10 still bind the pin; '
-      + 'run the full preflight on a materialised vendor tree to compare version↔FORK_VERSION)')
+    console.log(
+      'SKIP vendor pin binding — vendor/harness-checkout absent (C5/C10 still bind the pin; ' +
+        'run the full preflight on a materialised vendor tree to compare version↔FORK_VERSION)',
+    )
   }
   ok(c, `runtime dsh ${match[1]} == source baseline ${FORK_VERSION}`)
 }
@@ -222,8 +259,9 @@ function checkChangelog() {
   for (const rel of files) {
     const text = readFileSync(join(REPO_ROOT, rel), 'utf8')
     const lines = text.split('\n')
-    const start = lines.findIndex((l) => l.startsWith(`## [${VERSION}]`))
-    if (start === -1) fail(c, `${rel}: no section for [${VERSION}] (release.yml would fail extracting the release body)`)
+    const start = lines.findIndex(l => l.startsWith(`## [${VERSION}]`))
+    if (start === -1)
+      fail(c, `${rel}: no section for [${VERSION}] (release.yml would fail extracting the release body)`)
     let count = 0
     for (let i = start + 1; i < lines.length; i++) {
       if (lines[i].startsWith('## [')) break
@@ -233,7 +271,10 @@ function checkChangelog() {
   }
   if (counts['CHANGELOG.md'] === 0) fail(c, 'CHANGELOG.md section is empty')
   if (counts['docs/CHANGELOG.en-US.md'] !== counts['CHANGELOG.md']) {
-    fail(c, `zh/en entry counts differ: CHANGELOG.md=${counts['CHANGELOG.md']}, docs/CHANGELOG.en-US.md=${counts['docs/CHANGELOG.en-US.md']}`)
+    fail(
+      c,
+      `zh/en entry counts differ: CHANGELOG.md=${counts['CHANGELOG.md']}, docs/CHANGELOG.en-US.md=${counts['docs/CHANGELOG.en-US.md']}`,
+    )
   }
   ok(c, `zh ${counts['CHANGELOG.md']} entries = en ${counts['docs/CHANGELOG.en-US.md']} entries`)
 }
@@ -248,7 +289,7 @@ function checkI18n() {
   if (result.status !== 0) {
     fail(c, `verify-i18n failed (exit ${result.status})\n${(result.stderr || result.stdout || '').trim()}`)
   }
-  const consistent = (result.stdout || '').split('\n').filter((l) => /consistent/.test(l)).length
+  const consistent = (result.stdout || '').split('\n').filter(l => /consistent/.test(l)).length
   ok(c, `${consistent} pairs consistent`)
 }
 
@@ -267,7 +308,7 @@ export function parseActionPins(workflowText) {
 
 export function actionPinsFromWorkflowDir(repoRoot = REPO_ROOT) {
   const pins = []
-  for (const file of readdirSync(join(repoRoot, '.github/workflows')).filter((f) => f.endsWith('.yml'))) {
+  for (const file of readdirSync(join(repoRoot, '.github/workflows')).filter(f => f.endsWith('.yml'))) {
     const text = readFileSync(join(repoRoot, '.github/workflows', file), 'utf8')
     for (const pin of parseActionPins(text)) pins.push({ ...pin, file })
   }
@@ -312,7 +353,15 @@ export async function verifyActionShas(pins, { token } = {}) {
       continue
     }
     if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
-      results.push({ owner, repo, sha, ok: false, status: 403, message: 'GitHub API rate limit exhausted — set GITHUB_TOKEN or wait (60 req/hr unauthenticated per IP)', occurrences })
+      results.push({
+        owner,
+        repo,
+        sha,
+        ok: false,
+        status: 403,
+        message: 'GitHub API rate limit exhausted — set GITHUB_TOKEN or wait (60 req/hr unauthenticated per IP)',
+        occurrences,
+      })
       continue
     }
     const status = response.status
@@ -322,7 +371,12 @@ export async function verifyActionShas(pins, { token } = {}) {
       sha,
       ok: status === 200,
       status,
-      message: status === 200 ? undefined : status === 422 || status === 404 ? 'no such commit — phantom/typo SHA (check the "# vX.Y.Z" comment)' : `unexpected status ${status}`,
+      message:
+        status === 200
+          ? undefined
+          : status === 422 || status === 404
+            ? 'no such commit — phantom/typo SHA (check the "# vX.Y.Z" comment)'
+            : `unexpected status ${status}`,
       occurrences,
     })
   }
@@ -332,15 +386,20 @@ export async function verifyActionShas(pins, { token } = {}) {
 /** 语法 + 网络解析合一（await 后 fail-fast）。 */
 async function checkActionShas(pins = actionPinsFromWorkflowDir()) {
   const c = check('action SHA pins resolve upstream (network)')
-  const unpinned = pins.filter((p) => !/^[0-9a-f]{40}$/i.test(p.ref))
+  const unpinned = pins.filter(p => !/^[0-9a-f]{40}$/i.test(p.ref))
   if (unpinned.length > 0) {
-    fail(c, `unpinned action refs (must be full 40-hex commit SHAs): ${unpinned.map((p) => `${p.owner}/${p.repo}@${p.ref} (${p.file})`).join(', ')}`)
+    fail(
+      c,
+      `unpinned action refs (must be full 40-hex commit SHAs): ${unpinned.map(p => `${p.owner}/${p.repo}@${p.ref} (${p.file})`).join(', ')}`,
+    )
   }
   const results = await verifyActionShas(pins, { token: process.env.GITHUB_TOKEN })
-  const bad = results.filter((r) => !r.ok)
+  const bad = results.filter(r => !r.ok)
   if (bad.length > 0) {
     for (const b of bad) {
-      console.error(`✗ ${b.owner}/${b.repo}@${b.sha} (${b.occurrences.map((o) => o.file).join(', ')}): ${b.message ?? `status ${b.status}`}`)
+      console.error(
+        `✗ ${b.owner}/${b.repo}@${b.sha} (${b.occurrences.map(o => o.file).join(', ')}): ${b.message ?? `status ${b.status}`}`,
+      )
     }
     fail(c, `${bad.length} of ${results.length} unique action SHA(s) do not resolve`)
   }
@@ -351,7 +410,17 @@ async function checkActionShas(pins = actionPinsFromWorkflowDir()) {
 // 工作区 / 仓库级检查
 // ---------------------------------------------------------------------------
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'vendor', 'dist', 'release', '.cache', '.dev-user-data', '.pnpm-store', '.turbo'])
+const SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'vendor',
+  'dist',
+  'release',
+  '.cache',
+  '.dev-user-data',
+  '.pnpm-store',
+  '.turbo',
+])
 
 /** (e) 冲突标记：packages/ docs/ scripts/ 中行首 `<<<<<<< ` / `>>>>>>> `
  *  （真实 merge 冲突签名；行内文本如清单里的字面模式不算）。跳过二进制与
@@ -359,8 +428,24 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'vendor', 'dist', 'release', 
 function checkConflictMarkers() {
   const c = check('no merge-conflict markers in packages/ docs/ scripts/')
   const hits = []
-  const TEXT_EXT = new Set(['.ts', '.cts', '.mts', '.tsx', '.js', '.mjs', '.cjs', '.json', '.md', '.sh', '.yml', '.yaml', '.css', '.html', '.vue'])
-  const walk = (dir) => {
+  const TEXT_EXT = new Set([
+    '.ts',
+    '.cts',
+    '.mts',
+    '.tsx',
+    '.js',
+    '.mjs',
+    '.cjs',
+    '.json',
+    '.md',
+    '.sh',
+    '.yml',
+    '.yaml',
+    '.css',
+    '.html',
+    '.vue',
+  ])
+  const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (SKIP_DIRS.has(entry.name)) continue
       const full = join(dir, entry.name)
@@ -390,7 +475,7 @@ function checkFixmeMarkers() {
   const TEXT_EXT = new Set(['.ts', '.cts', '.mts', '.tsx', '.js', '.mjs', '.cjs', '.json', '.sh', '.yml', '.yaml'])
   // This checker names the marker it looks for, so it would always find itself.
   const selfPath = fileURLToPath(import.meta.url)
-  const walk = (dir) => {
+  const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (SKIP_DIRS.has(entry.name)) continue
       const full = join(dir, entry.name)
@@ -412,10 +497,15 @@ function checkFixmeMarkers() {
     return
   }
   if (flags.allowFixme) {
-    console.log(`⚠ ${c.name} — ALLOWED by --allow-fixme: ${hits.length} marker(s) (${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ', …' : ''})`)
+    console.log(
+      `⚠ ${c.name} — ALLOWED by --allow-fixme: ${hits.length} marker(s) (${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ', …' : ''})`,
+    )
     return
   }
-  fail(c, `${hits.length} FIXME marker(s) must be resolved before a release: ${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ', …' : ''} — fix them, or re-run with --allow-fixme to record the decision`)
+  fail(
+    c,
+    `${hits.length} FIXME marker(s) must be resolved before a release: ${hits.slice(0, 5).join(', ')}${hits.length > 5 ? ', …' : ''} — fix them, or re-run with --allow-fixme to record the decision`,
+  )
 }
 
 /** (f) git 工作区健康：无已修改/未跟踪，stash 为空。 */
@@ -425,16 +515,23 @@ function checkGitStatus() {
   // 不能先 trim 整行再 slice(3)：前导空格被吃掉后路径会错位（如
   // ` M vendor/...` 会切出 'endor/...'）。
   const porcelain = execFileSync('git', ['status', '--porcelain'], { cwd: REPO_ROOT, encoding: 'utf8' })
-    .split('\n').filter(Boolean)
-  const dirty = porcelain.filter((l) => {
+    .split('\n')
+    .filter(Boolean)
+  const dirty = porcelain.filter(l => {
     const path = l.slice(3).trim()
     // vendor/harness-checkout 是 git submodule：其内部未跟踪内容（ensure
     // 建的 node_modules 解析 shim）是预期产物、不影响 gitlink。只有
     // gitlink（index）与 submodule HEAD 不一致（漂移/未物化）才算 dirty。
     if (path === 'vendor/harness-checkout') {
       try {
-        const gitlink = execFileSync('git', ['rev-parse', ':vendor/harness-checkout'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim()
-        const head = execFileSync('git', ['-C', 'vendor/harness-checkout', 'rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim()
+        const gitlink = execFileSync('git', ['rev-parse', ':vendor/harness-checkout'], {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+        }).trim()
+        const head = execFileSync('git', ['-C', 'vendor/harness-checkout', 'rev-parse', 'HEAD'], {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+        }).trim()
         return gitlink !== head
       } catch {
         return true // 判定失败时保守视为 dirty
@@ -442,7 +539,7 @@ function checkGitStatus() {
     }
     return true
   })
-  if (dirty.length > 0) fail(c, `uncommitted/untracked changes:\n${dirty.map((l) => `    ${l}`).join('\n')}`)
+  if (dirty.length > 0) fail(c, `uncommitted/untracked changes:\n${dirty.map(l => `    ${l}`).join('\n')}`)
   const stash = execFileSync('git', ['stash', 'list'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim()
   if (stash.length > 0) fail(c, `non-empty git stash:\n${stash}`)
   ok(c, 'working tree clean')
@@ -456,7 +553,11 @@ function checkFrozenInstall() {
     console.log(`SKIP ${c.name} — --skip-install given (run it before push!)`)
     return
   }
-  const result = spawnSync('pnpm', ['install', '--frozen-lockfile'], { cwd: REPO_ROOT, stdio: 'inherit', timeout: 15 * 60 * 1000 })
+  const result = spawnSync('pnpm', ['install', '--frozen-lockfile'], {
+    cwd: REPO_ROOT,
+    stdio: 'inherit',
+    timeout: 15 * 60 * 1000,
+  })
   if (result.status !== 0) {
     fail(c, `pnpm install --frozen-lockfile exited ${result.status}${result.error ? ` (${result.error.message})` : ''}`)
   }
@@ -466,7 +567,11 @@ function checkFrozenInstall() {
 /** (h) 发布工作流策略测试：test:release-workflow（静态策略；CI 同步跑）。 */
 function checkReleaseWorkflow() {
   const c = check('pnpm run test:release-workflow')
-  const result = spawnSync('pnpm', ['run', 'test:release-workflow'], { cwd: REPO_ROOT, stdio: 'inherit', timeout: 5 * 60 * 1000 })
+  const result = spawnSync('pnpm', ['run', 'test:release-workflow'], {
+    cwd: REPO_ROOT,
+    stdio: 'inherit',
+    timeout: 5 * 60 * 1000,
+  })
   if (result.status !== 0) {
     fail(c, `test:release-workflow exited ${result.status}${result.error ? ` (${result.error.message})` : ''}`)
   }
@@ -485,8 +590,11 @@ function checkVendorAdmission() {
   })
   if (result.error) fail(c, `verify-vendor-admission could not run: ${result.error.message}`)
   if (result.status !== 0) {
-    fail(c, `verify-vendor-admission failed (exit ${result.status}) — an ADMISSION PENDING patch may not ride a release build`
-      + `\n${(result.stderr || result.stdout || '').trim()}`)
+    fail(
+      c,
+      `verify-vendor-admission failed (exit ${result.status}) — an ADMISSION PENDING patch may not ride a release build` +
+        `\n${(result.stderr || result.stdout || '').trim()}`,
+    )
   }
   ok(c, 'no ADMISSION PENDING vendor patch in the table')
 }
@@ -500,12 +608,18 @@ function printFullBatteryNotice() {
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim()
   const plan = batteryPlan(readJson('scripts/gates/registry/gate-surfaces.json'))
   const lines = commands => commands.map(command => '  pnpm run ' + command).join('\n')
-  console.log('\n────────────────────────────────────────────────────────────────'
-    + '\n⚠ NOTICE — run the FULL unit battery (§3 of release-checklist.md)'
-    + '\n  on the EXACT release commit (current HEAD: ' + head + '), not on a\n  commit where it merely ran green earlier (a late change can invalidate\n  an early battery run; CI is the last resort, not the first proof).'
-    + '\n\n' + lines(plan.unitTests)
-    + '\n' + lines(plan.typechecks)
-    + '\n────────────────────────────────────────────────────────────────')
+  console.log(
+    '\n────────────────────────────────────────────────────────────────' +
+      '\n⚠ NOTICE — run the FULL unit battery (§3 of release-checklist.md)' +
+      '\n  on the EXACT release commit (current HEAD: ' +
+      head +
+      '), not on a\n  commit where it merely ran green earlier (a late change can invalidate\n  an early battery run; CI is the last resort, not the first proof).' +
+      '\n\n' +
+      lines(plan.unitTests) +
+      '\n' +
+      lines(plan.typechecks) +
+      '\n────────────────────────────────────────────────────────────────',
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +633,9 @@ const IS_MAIN = isCliEntry(import.meta.url)
 /** Fail before any check when the source baseline cannot be derived (no vendor tree and no --fork-version). */
 function requireForkVersion() {
   if (FORK_VERSION !== undefined) return
-  console.error('✗ cannot derive the fork/source baseline: materialise vendor/harness-checkout (git submodule) or pass --fork-version <v>')
+  console.error(
+    '✗ cannot derive the fork/source baseline: materialise vendor/harness-checkout (git submodule) or pass --fork-version <v>',
+  )
   process.exit(2)
 }
 
@@ -532,25 +648,38 @@ async function runPreflight() {
     process.exit(1)
   }
   const ran = []
-  checkVersionUniformity(); ran.push('version uniformity')
-  checkRuntimeSourceLine(); ran.push('dual-line consistency')
-  checkPinAlignment(); ran.push('pin alignment')
-  checkChangelog(); ran.push('changelog')
-  checkI18n(); ran.push('i18n')
+  checkVersionUniformity()
+  ran.push('version uniformity')
+  checkRuntimeSourceLine()
+  ran.push('dual-line consistency')
+  checkPinAlignment()
+  ran.push('pin alignment')
+  checkChangelog()
+  ran.push('changelog')
+  checkI18n()
+  ran.push('i18n')
   if (flags.offline) {
     console.log('SKIP action SHA pin resolution — --offline given (run online before release!)')
   } else {
     await checkActionShas()
   }
   ran.push('action SHAs')
-  checkConflictMarkers(); ran.push('conflict markers')
-  checkFixmeMarkers(); ran.push('release-blocking markers')
-  checkGitStatus(); ran.push('git status')
-  checkFrozenInstall(); ran.push('frozen install')
-  checkReleaseWorkflow(); ran.push('release workflow')
-  checkVendorAdmission(); ran.push('vendor patch admission')
+  checkConflictMarkers()
+  ran.push('conflict markers')
+  checkFixmeMarkers()
+  ran.push('release-blocking markers')
+  checkGitStatus()
+  ran.push('git status')
+  checkFrozenInstall()
+  ran.push('frozen install')
+  checkReleaseWorkflow()
+  ran.push('release workflow')
+  checkVendorAdmission()
+  ran.push('vendor patch admission')
   printFullBatteryNotice()
-  console.log(`\n✓ release preflight passed: ${ran.join(' → ')}. Gate open for the §3 full battery, then §7 commit/tag/push.`)
+  console.log(
+    `\n✓ release preflight passed: ${ran.join(' → ')}. Gate open for the §3 full battery, then §7 commit/tag/push.`,
+  )
 }
 
 async function runActionShaOnly() {
@@ -591,7 +720,9 @@ if (IS_MAIN) {
     runVersionsOnly()
   } else {
     if (VERSION === undefined) {
-      console.error('usage: node scripts/release/preflight/release-preflight.mjs <version> [--fork-version <v>] [--offline] [--skip-install]')
+      console.error(
+        'usage: node scripts/release/preflight/release-preflight.mjs <version> [--fork-version <v>] [--offline] [--skip-install]',
+      )
       console.error('       node scripts/release/preflight/release-preflight.mjs <version> --versions-only')
       console.error('       node scripts/release/preflight/release-preflight.mjs --actions-only')
       process.exit(2)

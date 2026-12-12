@@ -31,7 +31,9 @@ const result = spawnSync(process.execPath, [TSC, '-p', CONFIG, '--noEmit'], {
   encoding: 'utf8',
 })
 
-const lines = String(result.stdout + result.stderr).split('\n').filter(Boolean)
+const lines = String(result.stdout + result.stderr)
+  .split('\n')
+  .filter(Boolean)
 const chamberErrors = lines.filter(line => line.startsWith('packages/dsh-client-web/'))
 const vendorErrors = lines.filter(line => line.startsWith('vendor/harness-packages/'))
 const otherLines = lines.filter(
@@ -54,4 +56,6 @@ if (result.status !== 0 && vendorErrors.length === 0) {
   process.exit(1)
 }
 
-console.log(`typecheck:client-web OK (chamber-owned files clean; ${vendorErrors.length} vendor-graph error lines filtered)`)
+console.log(
+  `typecheck:client-web OK (chamber-owned files clean; ${vendorErrors.length} vendor-graph error lines filtered)`,
+)

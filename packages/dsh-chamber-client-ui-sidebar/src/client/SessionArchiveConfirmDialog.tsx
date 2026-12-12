@@ -23,7 +23,13 @@ export interface SessionArchiveConfirmDialogProps {
 
 /** One family per row; the names' separator is the dictionary's, never a hard-coded comma. */
 export function SessionArchiveConfirmDialog({
-  request, t, pending, error, bodyRef, onClose, onConfirm,
+  request,
+  t,
+  pending,
+  error,
+  bodyRef,
+  onClose,
+  onConfirm,
 }: SessionArchiveConfirmDialogProps) {
   const lines = archiveActivityLines(request.activity, names => names.join(t('archive.confirm.listSeparator')))
   return (
@@ -33,21 +39,16 @@ export function SessionArchiveConfirmDialog({
       closeLabel={t('action.cancel')}
       title={t('archive.confirm.title')}
       description={t('archive.confirm.desc', { title: request.displayTitle })}
-      footer={(
+      footer={
         <>
           <Button variant="outline" disabled={pending} onClick={onClose}>
             {t('action.cancel')}
           </Button>
-          <Button
-            variant="outline"
-            className={cc.archiveManagerDanger}
-            disabled={pending}
-            onClick={onConfirm}
-          >
+          <Button variant="outline" className={cc.archiveManagerDanger} disabled={pending} onClick={onConfirm}>
             {t('archive.confirm.action')}
           </Button>
         </>
-      )}
+      }
     >
       <div ref={bodyRef} tabIndex={-1}>
         <ul className={cc.archiveActivity} aria-label={t('archive.confirm.activity')}>
@@ -55,9 +56,17 @@ export function SessionArchiveConfirmDialog({
             <li key={request.sessionId + '-' + String(index)}>{t(line.key, line.params)}</li>
           ))}
         </ul>
-        {pending && <div className={cc.deleteStatus} role="status">{t('archive.confirm.pending')}</div>}
+        {pending && (
+          <div className={cc.deleteStatus} role="status">
+            {t('archive.confirm.pending')}
+          </div>
+        )}
         {/* 失败留在对话框内（同上：行可能已在拒绝之后卸载，行级 surface 不一定还在）。 */}
-        {error !== null && <div className={cc.deleteError} role="alert">{error}</div>}
+        {error !== null && (
+          <div className={cc.deleteError} role="alert">
+            {error}
+          </div>
+        )}
       </div>
     </Modal>
   )

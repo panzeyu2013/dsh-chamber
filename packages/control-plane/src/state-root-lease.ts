@@ -61,16 +61,11 @@ const STATE_ROOT_LEASE_CONFLICT_EXIT_CODE = 3
 
 /** 租约错误 → 进程退出码。 */
 export function stateRootLeaseExitCode(code: StateRootLeaseCode): number {
-  return code === 'state_root_locked' || code === 'state_root_duplicate'
-    ? STATE_ROOT_LEASE_CONFLICT_EXIT_CODE
-    : 1
+  return code === 'state_root_locked' || code === 'state_root_duplicate' ? STATE_ROOT_LEASE_CONFLICT_EXIT_CODE : 1
 }
 
 /** 一次性 legacy 退役路径（相对 stateRoot）。 */
-export const LEGACY_STATE_ROOT_LOCK_PATHS: readonly string[] = [
-  '.gateway.lock',
-  join('dsh-runtime', 'owner.json'),
-]
+export const LEGACY_STATE_ROOT_LOCK_PATHS: readonly string[] = ['.gateway.lock', join('dsh-runtime', 'owner.json')]
 
 /** Default state root when no explicit path and no env override is set. */
 export const DEFAULT_STATE_DIR = join(homedir(), '.dsh-chamber')
@@ -204,9 +199,7 @@ interface LeaseRecordView {
   identity: ProcessIdentity
 }
 
-type RawRead =
-  | { kind: 'missing' }
-  | { kind: 'present'; raw: string; identity: PrivateFileIdentity; mtimeMs: number }
+type RawRead = { kind: 'missing' } | { kind: 'present'; raw: string; identity: PrivateFileIdentity; mtimeMs: number }
 
 type Classified =
   | { kind: 'record'; record: LeaseRecordView }
@@ -214,12 +207,7 @@ type Classified =
   | { kind: 'future'; reason: string }
 
 /** 陈旧判据：每一条都是「记录里的持有者不可能还在」的可证实结论。 */
-type StaleReason =
-  | 'process-absent'
-  | 'process-zombie'
-  | 'rebooted'
-  | 'pid-reused'
-  | 'record-predates-boot'
+type StaleReason = 'process-absent' | 'process-zombie' | 'rebooted' | 'pid-reused' | 'record-predates-boot'
 
 /**
  * 对一条记录的持有者判定。
@@ -238,7 +226,11 @@ type HolderVerdict =
 function comparablePath(path: string): string {
   const absolute = resolve(path)
   let canonical = absolute
-  try { canonical = realpathSync.native(absolute) } catch { /* a new state root has no realpath yet */ }
+  try {
+    canonical = realpathSync.native(absolute)
+  } catch {
+    /* a new state root has no realpath yet */
+  }
   return process.platform === 'win32' ? canonical.toLowerCase() : canonical
 }
 
@@ -269,7 +261,11 @@ export function assertDedicatedStateRoot(stateRoot: string): void {
 function canonicalLeaseKey(stateRoot: string): string {
   const absolute = resolve(stateRoot)
   let canonical = absolute
-  try { canonical = realpathSync.native(absolute) } catch { /* created by claim before this call */ }
+  try {
+    canonical = realpathSync.native(absolute)
+  } catch {
+    /* created by claim before this call */
+  }
   return process.platform === 'win32' ? canonical.toLowerCase() : canonical
 }
 
@@ -289,7 +285,11 @@ function readRawFile(file: string, stateRoot: string): RawRead {
 
 function classifyRaw(raw: string): Classified {
   let parsed: unknown
-  try { parsed = JSON.parse(raw) } catch { return { kind: 'torn', reason: 'record is not valid JSON' } }
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { kind: 'torn', reason: 'record is not valid JSON' }
+  }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return { kind: 'torn', reason: 'record is not a JSON object' }
   }
@@ -306,7 +306,8 @@ function classifyRaw(raw: string): Classified {
     kind: 'record',
     record: {
       pid,
-      startedAt: typeof candidate.startedAt === 'number' && Number.isFinite(candidate.startedAt) ? candidate.startedAt : null,
+      startedAt:
+        typeof candidate.startedAt === 'number' && Number.isFinite(candidate.startedAt) ? candidate.startedAt : null,
       token: typeof candidate.token === 'string' && candidate.token.length > 0 ? candidate.token : null,
       flavor: printableRecordText(candidate.flavor),
       identity: parseRecordIdentity(candidate.identity),
@@ -385,8 +386,12 @@ function judgeHolder(
     const zombie = observed.state === 'Z' || observed.state === 'X' || observed.state === 'x'
     return { kind: 'stale', reason: zombie ? 'process-zombie' : 'process-absent' }
   }
-  if (bootComparable && observed.presence === 'present'
-    && record.identity.procStartTicks !== null && observed.startTicks !== null) {
+  if (
+    bootComparable &&
+    observed.presence === 'present' &&
+    record.identity.procStartTicks !== null &&
+    observed.startTicks !== null
+  ) {
     return record.identity.procStartTicks === observed.startTicks
       ? { kind: 'live', verified: true }
       : { kind: 'stale', reason: 'pid-reused' }
@@ -409,7 +414,9 @@ function parseRecordPid(raw: string): number | null {
     const parsed = JSON.parse(raw) as { pid?: unknown }
     const pid = parsed?.pid
     return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 ? pid : null
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 function shortId(value: string): string {
@@ -417,15 +424,24 @@ function shortId(value: string): string {
 }
 
 /** 判定依据的人类可读后缀：告诉操作者「为什么不是陈旧记录」。 */
-function verdictBasis(verdict: Extract<HolderVerdict, { kind: 'live' } | { kind: 'foreign-machine' } | { kind: 'foreign-namespace' }>): string {
+function verdictBasis(
+  verdict: Extract<HolderVerdict, { kind: 'live' } | { kind: 'foreign-machine' } | { kind: 'foreign-namespace' }>,
+): string {
   if (verdict.kind === 'foreign-machine') {
-    return '; the record was written on another machine'
-      + (verdict.host === null ? '' : ' (' + verdict.host + ')')
-      + ' [' + shortId(verdict.machineId) + '], and a state root shared across machines cannot be arbitrated by pid'
+    return (
+      '; the record was written on another machine' +
+      (verdict.host === null ? '' : ' (' + verdict.host + ')') +
+      ' [' +
+      shortId(verdict.machineId) +
+      '], and a state root shared across machines cannot be arbitrated by pid'
+    )
   }
   if (verdict.kind === 'foreign-namespace') {
-    return '; the record belongs to PID namespace ' + shortId(verdict.pidNamespace)
-      + ', not this one, so its pid does not name a process here'
+    return (
+      '; the record belongs to PID namespace ' +
+      shortId(verdict.pidNamespace) +
+      ', not this one, so its pid does not name a process here'
+    )
   }
   if (verdict.verified) {
     return '; its process identity matches the lease (same boot and start time), so this is a live holder, not a reused pid'
@@ -442,16 +458,25 @@ function lockedError(
   const holder: StateRootLeaseHolder = { pid: record.pid, flavor: record.flavor, startedAt: record.startedAt }
   // startedAt 是记录写入时刻，不是进程启动时刻——文案不冒充后者。
   const written = record.startedAt === null ? '' : ' (record written ' + new Date(record.startedAt).toISOString() + ')'
-  const escape = verdict.kind === 'foreign-machine' || verdict.kind === 'foreign-namespace'
-    ? '; if this state root was copied, migrated or mounted from another environment, move the record aside; otherwise stop that writer'
-    : verdict.verified
-      ? '; stop it or pass an explicit --state-dir/DSH_*_STATE'
-      : '; stop the holder if it is running, or move the record aside after confirming no other writer, or pass an explicit --state-dir/DSH_*_STATE'
+  const escape =
+    verdict.kind === 'foreign-machine' || verdict.kind === 'foreign-namespace'
+      ? '; if this state root was copied, migrated or mounted from another environment, move the record aside; otherwise stop that writer'
+      : verdict.verified
+        ? '; stop it or pass an explicit --state-dir/DSH_*_STATE'
+        : '; stop the holder if it is running, or move the record aside after confirming no other writer, or pass an explicit --state-dir/DSH_*_STATE'
   return new StateRootLeaseError(
     'state_root_locked',
-    'state root ' + stateRoot + ' is owned by pid ' + record.pid
-      + (record.flavor === null ? '' : ' (' + record.flavor + ')') + written
-      + verdictBasis(verdict) + escape + ' (' + file + ')',
+    'state root ' +
+      stateRoot +
+      ' is owned by pid ' +
+      record.pid +
+      (record.flavor === null ? '' : ' (' + record.flavor + ')') +
+      written +
+      verdictBasis(verdict) +
+      escape +
+      ' (' +
+      file +
+      ')',
     {
       stateRoot,
       pid: record.pid,
@@ -464,11 +489,16 @@ function lockedError(
 /** 陈旧判据的诊断文本（接管告警里说明「凭什么判死」）。 */
 function staleReasonText(reason: StaleReason): string {
   switch (reason) {
-    case 'process-absent': return 'owner pid is not running'
-    case 'process-zombie': return 'owner pid is a zombie (already exited)'
-    case 'rebooted': return 'record belongs to a previous boot'
-    case 'pid-reused': return 'pid now belongs to a different process (start time mismatch)'
-    case 'record-predates-boot': return 'record was written before this boot'
+    case 'process-absent':
+      return 'owner pid is not running'
+    case 'process-zombie':
+      return 'owner pid is a zombie (already exited)'
+    case 'rebooted':
+      return 'record belongs to a previous boot'
+    case 'pid-reused':
+      return 'pid now belongs to a different process (start time mismatch)'
+    case 'record-predates-boot':
+      return 'record was written before this boot'
   }
 }
 
@@ -482,7 +512,9 @@ function parseRecordTimestamp(raw: string): number | null {
     const parsed = JSON.parse(raw) as { startedAt?: unknown; createdAt?: unknown }
     const value = parsed?.startedAt ?? parsed?.createdAt
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -511,9 +543,12 @@ export function retireLegacyStateLocks(stateRoot: string, logger?: StateRootLeas
       if (presence !== 'absent' && !predatesBoot) {
         throw new StateRootLeaseError(
           'state_root_locked',
-          'legacy state lock ' + file + ' is held by live pid ' + pid
-            + (presence === 'unknown' ? ' (the pid could not be probed conclusively)' : '')
-            + '; stop the old-version process before starting a lease-owning writer',
+          'legacy state lock ' +
+            file +
+            ' is held by live pid ' +
+            pid +
+            (presence === 'unknown' ? ' (the pid could not be probed conclusively)' : '') +
+            '; stop the old-version process before starting a lease-owning writer',
           { stateRoot: root, pid, holder: { pid, flavor: null, startedAt: recordedAt } },
         )
       }
@@ -534,19 +569,37 @@ export function retireLegacyStateLocks(stateRoot: string, logger?: StateRootLeas
     let movedExact = false
     try {
       const moved = readRawFile(stale, root)
-      movedExact = moved.kind === 'present' && moved.raw === observed.raw
-        && samePrivateIdentity(moved.identity, observed.identity)
-    } catch { movedExact = false }
+      movedExact =
+        moved.kind === 'present' && moved.raw === observed.raw && samePrivateIdentity(moved.identity, observed.identity)
+    } catch {
+      movedExact = false
+    }
     if (!movedExact) {
-      try { renameSync(stale, file); syncPrivateDirectoryNoFollow(root) } catch { /* retain ambiguous evidence */ }
+      try {
+        renameSync(stale, file)
+        syncPrivateDirectoryNoFollow(root)
+      } catch {
+        /* retain ambiguous evidence */
+      }
       throw new StateRootLeaseError(
         'state_root_takeover_race',
         'legacy state lock changed while being retired: ' + file,
         { stateRoot: root },
       )
     }
-    try { removePrivateFileNoFollow(stale, observed.identity) } catch { /* unique evidence is non-authoritative */ }
-    logger?.warn('state-root-lease: retired legacy state lock ' + file + ' (owner pid ' + (pid === null ? 'unreadable' : String(pid)) + retiredWhy + ')')
+    try {
+      removePrivateFileNoFollow(stale, observed.identity)
+    } catch {
+      /* unique evidence is non-authoritative */
+    }
+    logger?.warn(
+      'state-root-lease: retired legacy state lock ' +
+        file +
+        ' (owner pid ' +
+        (pid === null ? 'unreadable' : String(pid)) +
+        retiredWhy +
+        ')',
+    )
   }
 }
 
@@ -561,7 +614,11 @@ function registerExitListener(): void {
 
 function releaseAllLeasesOnExit(): void {
   for (const lease of [...heldLeases.values()]) {
-    try { lease.release() } catch { /* best-effort at process exit */ }
+    try {
+      lease.release()
+    } catch {
+      /* best-effort at process exit */
+    }
   }
 }
 
@@ -585,7 +642,9 @@ class StateRootLeaseHandle implements StateRootLease {
     this.#options = options
   }
 
-  held(): boolean { return this.#held }
+  held(): boolean {
+    return this.#held
+  }
 
   #install(payload: string, identity: PrivateFileIdentity, token: string): void {
     this.#payload = payload
@@ -622,15 +681,16 @@ class StateRootLeaseHandle implements StateRootLease {
     const token = randomBytes(LEASE_TOKEN_BYTES).toString('hex')
     // startedAt 是**记录写入**时刻（旧记录用它做启动代际推断）；进程启动时刻由
     // identity.procStartTicks 精确表达，两者不可互换。
-    const payload = JSON.stringify({
-      schemaVersion: LEASE_SCHEMA_VERSION,
-      pid: process.pid,
-      startedAt: Date.now(),
-      token,
-      scope: this.scope,
-      flavor: this.flavor,
-      identity: captureProcessIdentity(process.pid),
-    }) + '\n'
+    const payload =
+      JSON.stringify({
+        schemaVersion: LEASE_SCHEMA_VERSION,
+        pid: process.pid,
+        startedAt: Date.now(),
+        token,
+        scope: this.scope,
+        flavor: this.flavor,
+        identity: captureProcessIdentity(process.pid),
+      }) + '\n'
 
     for (let attempt = 0; attempt < TAKEOVER_ATTEMPTS; attempt += 1) {
       let created: PrivateFileIdentity | null = null
@@ -642,7 +702,11 @@ class StateRootLeaseHandle implements StateRootLease {
       if (created !== null) {
         const proof = readRawFile(this.file, this.stateRoot)
         if (proof.kind !== 'present' || proof.raw !== payload || !samePrivateIdentity(proof.identity, created)) {
-          try { removePrivateFileNoFollow(this.file, created) } catch { /* ambiguous evidence retained */ }
+          try {
+            removePrivateFileNoFollow(this.file, created)
+          } catch {
+            /* ambiguous evidence retained */
+          }
           throw new StateRootLeaseError(
             'state_root_takeover_race',
             'state-root lease ownership was displaced during acquisition: ' + this.file,
@@ -674,8 +738,10 @@ class StateRootLeaseHandle implements StateRootLease {
           // （bootId/ticks），绝不能凭 pid 相等拒绝启动。
           throw new StateRootLeaseError(
             'state_root_duplicate',
-            'state-root lease record already belongs to this process (pid ' + process.pid
-              + '); if no other writer is running, move the record aside: ' + this.file,
+            'state-root lease record already belongs to this process (pid ' +
+              process.pid +
+              '); if no other writer is running, move the record aside: ' +
+              this.file,
             {
               stateRoot: this.stateRoot,
               pid: process.pid,
@@ -687,7 +753,9 @@ class StateRootLeaseHandle implements StateRootLease {
         }
       }
       if (classified.kind === 'torn') {
-        this.#options.logger?.warn('state-root-lease: claiming a torn lease record at ' + this.file + ' (' + classified.reason + ')')
+        this.#options.logger?.warn(
+          'state-root-lease: claiming a torn lease record at ' + this.file + ' (' + classified.reason + ')',
+        )
       }
       this.#options.beforeStaleRename?.()
       const stale = staleEvidencePath(this.file)
@@ -705,21 +773,41 @@ class StateRootLeaseHandle implements StateRootLease {
       let movedExact = false
       try {
         const moved = readRawFile(stale, this.stateRoot)
-        movedExact = moved.kind === 'present' && moved.raw === observed.raw
-          && samePrivateIdentity(moved.identity, observed.identity)
-      } catch { movedExact = false }
+        movedExact =
+          moved.kind === 'present' &&
+          moved.raw === observed.raw &&
+          samePrivateIdentity(moved.identity, observed.identity)
+      } catch {
+        movedExact = false
+      }
       if (!movedExact) {
-        try { renameSync(stale, this.file); syncPrivateDirectoryNoFollow(this.stateRoot) } catch { /* retain ambiguous evidence */ }
+        try {
+          renameSync(stale, this.file)
+          syncPrivateDirectoryNoFollow(this.stateRoot)
+        } catch {
+          /* retain ambiguous evidence */
+        }
         throw new StateRootLeaseError(
           'state_root_takeover_race',
           'state-root lease takeover lost a concurrent race: ' + this.file,
           { stateRoot: this.stateRoot },
         )
       }
-      try { removePrivateFileNoFollow(stale, observed.identity) } catch { /* unique evidence is non-authoritative */ }
+      try {
+        removePrivateFileNoFollow(stale, observed.identity)
+      } catch {
+        /* unique evidence is non-authoritative */
+      }
       if (classified.kind === 'record') {
-        this.#options.logger?.warn('state-root-lease: took over a stale lease record at ' + this.file
-          + ' (owner pid ' + classified.record.pid + ': ' + staleReasonText(staleReason ?? 'process-absent') + ')')
+        this.#options.logger?.warn(
+          'state-root-lease: took over a stale lease record at ' +
+            this.file +
+            ' (owner pid ' +
+            classified.record.pid +
+            ': ' +
+            staleReasonText(staleReason ?? 'process-absent') +
+            ')',
+        )
       }
     }
     throw new StateRootLeaseError(
@@ -744,7 +832,11 @@ class StateRootLeaseHandle implements StateRootLease {
       this.#markLost()
       throw error
     }
-    if (observed.kind !== 'present' || observed.raw !== this.#payload || !samePrivateIdentity(observed.identity, this.#identity)) {
+    if (
+      observed.kind !== 'present' ||
+      observed.raw !== this.#payload ||
+      !samePrivateIdentity(observed.identity, this.#identity)
+    ) {
       this.#markLost()
       throw new StateRootLeaseError(
         'state_root_not_owner',
@@ -763,7 +855,11 @@ class StateRootLeaseHandle implements StateRootLease {
       this.#markLost()
       throw error
     }
-    if (observed.kind !== 'present' || observed.raw !== this.#payload || !samePrivateIdentity(observed.identity, this.#identity)) {
+    if (
+      observed.kind !== 'present' ||
+      observed.raw !== this.#payload ||
+      !samePrivateIdentity(observed.identity, this.#identity)
+    ) {
       this.#markLost()
       throw new StateRootLeaseError(
         'state_root_not_owner',
@@ -775,7 +871,9 @@ class StateRootLeaseHandle implements StateRootLease {
       removePrivateFileNoFollow(this.file, this.#identity)
     } catch (error) {
       // 记录仍是本租约：保留 held（reacquire 不得自锁），调用方按 fail-loud 处理。
-      throw new Error('state-root lease could not be removed; ownership retained: ' + this.file + ' (' + errorMessage(error) + ')')
+      throw new Error(
+        'state-root lease could not be removed; ownership retained: ' + this.file + ' (' + errorMessage(error) + ')',
+      )
     }
     this.#markLost()
   }

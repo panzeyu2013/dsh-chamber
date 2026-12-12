@@ -8,13 +8,7 @@
  * field. Pure node built-ins, baseDir/dshHome injected — no electron, no IPC.
  */
 import { cp, lstat, mkdir, readdir, rm } from 'node:fs/promises'
-import {
-  closeSync,
-  existsSync,
-  fchmodSync,
-  fstatSync,
-  lstatSync,
-} from 'node:fs'
+import { closeSync, existsSync, fchmodSync, fstatSync, lstatSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { renameWithWindowsRetry } from './rename-retry.ts'
@@ -40,7 +34,6 @@ type RestoreMarkerAuthorityRead =
 
 export type RestoreMarkerAuthorityStatus = 'missing' | 'present' | 'unsafe'
 
-
 /** Read the restore authority without following its leaf or runtime dir. Delegates to the
  *  private-fs bounded no-follow reader with `tightenMode: false` (no chmod side effects; the
  *  marker is always 0600). That reader is STRICTER (symlinked baseDir / owner-read-stripped
@@ -48,11 +41,9 @@ export type RestoreMarkerAuthorityStatus = 'missing' | 'present' | 'unsafe'
  *  hard link added after the snapshot stays fail-closed because a later write is refused. On
  *  win32 (no NOFOLLOW) readers/writers hard-fail closed — restore recovery is manual there. */
 function readRestoreMarkerAuthority(baseDir: string): RestoreMarkerAuthorityRead {
-  const state = readPrivateFileStateNoFollow(
-    snapshotPaths(baseDir).restoreMarker,
-    MAX_RESTORE_MARKER_BYTES,
-    { tightenMode: false },
-  )
+  const state = readPrivateFileStateNoFollow(snapshotPaths(baseDir).restoreMarker, MAX_RESTORE_MARKER_BYTES, {
+    tightenMode: false,
+  })
   if (state.kind === 'present') return { kind: 'valid', raw: state.value.raw }
   if (state.kind === 'unknown') return { kind: 'unknown', detail: state.detail }
   return state.kind === 'missing' ? { kind: 'missing' } : { kind: 'unsafe' }
@@ -145,7 +136,8 @@ function classifyRestoreFailure(
 /** Legacy outcome projection: a real failure throws with the report attached rather than folding
  *  into 'incomplete'; validation refusals keep the old result. */
 function requireOutcome(report: RestoreReport): RestoreOutcome {
-  if (report.cause === null || report.cause === 'marker-invalid' || report.cause === 'state-refused') return report.outcome
+  if (report.cause === null || report.cause === 'marker-invalid' || report.cause === 'state-refused')
+    return report.outcome
   const error = new Error('runtime restore failed (' + report.cause + '): ' + (report.error ?? 'unknown error'))
   ;(error as Error & { restoreReport?: RestoreReport }).restoreReport = report
   throw error
@@ -208,27 +200,27 @@ type OwnedDirectoryState = 'missing' | 'directory' | 'unsafe'
 function ownedDirectoryState(path: string): OwnedDirectoryState {
   const parent = dirname(path)
   let parentBefore: ReturnType<typeof lstatSync>
-  try { parentBefore = lstatSync(parent) } catch (error) {
+  try {
+    parentBefore = lstatSync(parent)
+  } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unsafe'
   }
   if (parentBefore.isSymbolicLink() || !parentBefore.isDirectory()) return 'unsafe'
   try {
     const info = lstatSync(path)
     const parentAfter = lstatSync(parent)
-    return !info.isSymbolicLink()
-      && info.isDirectory()
-      && parentAfter.isDirectory()
-      && !parentAfter.isSymbolicLink()
-      && sameIdentity(parentBefore, parentAfter)
+    return !info.isSymbolicLink() &&
+      info.isDirectory() &&
+      parentAfter.isDirectory() &&
+      !parentAfter.isSymbolicLink() &&
+      sameIdentity(parentBefore, parentAfter)
       ? 'directory'
       : 'unsafe'
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return 'unsafe'
     try {
       const parentAfter = lstatSync(parent)
-      return parentAfter.isDirectory()
-        && !parentAfter.isSymbolicLink()
-        && sameIdentity(parentBefore, parentAfter)
+      return parentAfter.isDirectory() && !parentAfter.isSymbolicLink() && sameIdentity(parentBefore, parentAfter)
         ? 'missing'
         : 'unsafe'
     } catch {
@@ -251,10 +243,18 @@ function entryExistsNoFollow(path: string): boolean {
 function tightenOwnedDirectory(path: string): boolean {
   const parent = dirname(path)
   let parentBefore: ReturnType<typeof lstatSync>
-  try { parentBefore = lstatSync(parent) } catch { return false }
+  try {
+    parentBefore = lstatSync(parent)
+  } catch {
+    return false
+  }
   if (parentBefore.isSymbolicLink() || !parentBefore.isDirectory()) return false
   let before: ReturnType<typeof lstatSync>
-  try { before = lstatSync(path) } catch { return false }
+  try {
+    before = lstatSync(path)
+  } catch {
+    return false
+  }
   if (before.isSymbolicLink() || !before.isDirectory()) return false
   let fd: number | null = null
   try {
@@ -268,19 +268,25 @@ function tightenOwnedDirectory(path: string): boolean {
     const afterFd = fstatSync(fd)
     const afterPath = lstatSync(path)
     const parentAfter = lstatSync(parent)
-    return afterFd.isDirectory()
-      && afterPath.isDirectory()
-      && !afterPath.isSymbolicLink()
-      && sameIdentity(opened, afterFd)
-      && sameIdentity(afterFd, afterPath)
-      && parentAfter.isDirectory()
-      && !parentAfter.isSymbolicLink()
-      && sameIdentity(parentBefore, parentAfter)
+    return (
+      afterFd.isDirectory() &&
+      afterPath.isDirectory() &&
+      !afterPath.isSymbolicLink() &&
+      sameIdentity(opened, afterFd) &&
+      sameIdentity(afterFd, afterPath) &&
+      parentAfter.isDirectory() &&
+      !parentAfter.isSymbolicLink() &&
+      sameIdentity(parentBefore, parentAfter)
+    )
   } catch {
     return false
   } finally {
     if (fd !== null) {
-      try { closeSync(fd) } catch { /* best effort */ }
+      try {
+        closeSync(fd)
+      } catch {
+        /* best effort */
+      }
     }
   }
 }
@@ -352,15 +358,14 @@ export async function cleanupSnapshotArtifacts(
     return result
   }
 
-  if (ownedDirectoryState(paths.snapshotsDir) === 'unsafe'
-    || ownedDirectoryState(paths.preRollbackDir) === 'unsafe') {
+  if (ownedDirectoryState(paths.snapshotsDir) === 'unsafe' || ownedDirectoryState(paths.preRollbackDir) === 'unsafe') {
     result.restoreBackupCleanup = 'blocked-unsafe-entry'
     return result
   }
 
   result.removedTemporaryEntries.push(
-    ...await removeCrashTemporaryEntries(paths.snapshotsDir, 'snapshots'),
-    ...await removeCrashTemporaryEntries(paths.preRollbackDir, 'pre-rollback'),
+    ...(await removeCrashTemporaryEntries(paths.snapshotsDir, 'snapshots')),
+    ...(await removeCrashTemporaryEntries(paths.preRollbackDir, 'pre-rollback')),
   )
 
   const resolvedHome = resolve(dshHome)
@@ -423,8 +428,7 @@ export async function cleanupSnapshotArtifacts(
 
   backups.sort((a, b) => b.recencyMs - a.recencyMs || b.name.localeCompare(a.name))
   for (const backup of backups.slice(1)) {
-    if (ownedDirectoryState(homeParent) !== 'directory'
-      || ownedDirectoryState(backup.path) !== 'directory') {
+    if (ownedDirectoryState(homeParent) !== 'directory' || ownedDirectoryState(backup.path) !== 'directory') {
       result.restoreBackupCleanup = 'blocked-unsafe-entry'
       return result
     }
@@ -501,13 +505,13 @@ export async function snapshotDshHome(
     const sourceState = ownedDirectoryState(dshHome)
     if (sourceState === 'unsafe') throw new Error('DSH_HOME 不是安全的真实目录')
     if (sourceState === 'directory') await copyFn(dshHome, staging)
-    if (ownedDirectoryState(paths.snapshotsDir) !== 'directory'
-      || !tightenOwnedDirectory(staging)) throw new Error('快照暂存目录身份不再可信')
+    if (ownedDirectoryState(paths.snapshotsDir) !== 'directory' || !tightenOwnedDirectory(staging))
+      throw new Error('快照暂存目录身份不再可信')
     // Directory publish: bounded Windows retry absorbs third-party handle occupancy
     // (Defender/indexer/Explorer); POSIX is a plain rename.
     await renameWithWindowsRetry(staging, finalPath)
-    if (ownedDirectoryState(paths.snapshotsDir) !== 'directory'
-      || !tightenOwnedDirectory(finalPath)) throw new Error('快照发布目录身份不再可信')
+    if (ownedDirectoryState(paths.snapshotsDir) !== 'directory' || !tightenOwnedDirectory(finalPath))
+      throw new Error('快照发布目录身份不再可信')
     return finalPath
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(() => {})
@@ -525,10 +529,20 @@ function newTransactionPaths(dshHome: string): { stagingPath: string; backupPath
 }
 
 function isRestorePhase(value: unknown): value is RestorePhase {
-  return value === 'copying' || value === 'staged' || value === 'backing-up' || value === 'publishing' || value === 'published'
+  return (
+    value === 'copying' ||
+    value === 'staged' ||
+    value === 'backing-up' ||
+    value === 'publishing' ||
+    value === 'published'
+  )
 }
 
-function parseMarker(raw: string, baseDir: string, dshHome: string): RestoreMarker | { legacySnapshotPath: string } | null {
+function parseMarker(
+  raw: string,
+  baseDir: string,
+  dshHome: string,
+): RestoreMarker | { legacySnapshotPath: string } | null {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -549,18 +563,34 @@ function parseMarker(raw: string, baseDir: string, dshHome: string): RestoreMark
   if (record.schemaVersion !== 1 || !isRestorePhase(record.phase)) return null
   if (typeof record.snapshotPath !== 'string' || typeof record.dshHome !== 'string') return null
   if (typeof record.stagingPath !== 'string' || typeof record.backupPath !== 'string') return null
-  if (typeof record.hadDshHome !== 'boolean' || typeof record.startedAt !== 'number' || typeof record.updatedAt !== 'number') return null
+  if (
+    typeof record.hadDshHome !== 'boolean' ||
+    typeof record.startedAt !== 'number' ||
+    typeof record.updatedAt !== 'number'
+  )
+    return null
   if (resolve(record.dshHome) !== resolve(dshHome)) return null
   // A marker may name a snapshot or a pre-rollback stash as its source; both live under the
   // private dsh-runtime root and are re-validated per phase.
-  if (!pathIsInside(record.snapshotPath, snapshotPaths(baseDir).snapshotsDir)
-    && !pathIsInside(record.snapshotPath, snapshotPaths(baseDir).preRollbackDir)) return null
+  if (
+    !pathIsInside(record.snapshotPath, snapshotPaths(baseDir).snapshotsDir) &&
+    !pathIsInside(record.snapshotPath, snapshotPaths(baseDir).preRollbackDir)
+  )
+    return null
 
   const homeParent = dirname(resolve(dshHome))
   const homeName = basename(dshHome)
-  if (dirname(resolve(record.stagingPath)) !== homeParent || !basename(record.stagingPath).startsWith(`.${homeName}.restore-`)) return null
+  if (
+    dirname(resolve(record.stagingPath)) !== homeParent ||
+    !basename(record.stagingPath).startsWith(`.${homeName}.restore-`)
+  )
+    return null
   const backupName = basename(record.backupPath)
-  if (dirname(resolve(record.backupPath)) !== homeParent || (backupName !== `${homeName}.old` && !backupName.startsWith(`${homeName}.old-`))) return null
+  if (
+    dirname(resolve(record.backupPath)) !== homeParent ||
+    (backupName !== `${homeName}.old` && !backupName.startsWith(`${homeName}.old-`))
+  )
+    return null
 
   return {
     schemaVersion: 1,
@@ -575,7 +605,13 @@ function parseMarker(raw: string, baseDir: string, dshHome: string): RestoreMark
   }
 }
 
-async function persistPhase(baseDir: string, markerPath: string, marker: RestoreMarker, phase: RestorePhase, hooks: RestoreHooks): Promise<void> {
+async function persistPhase(
+  baseDir: string,
+  markerPath: string,
+  marker: RestoreMarker,
+  phase: RestorePhase,
+  hooks: RestoreHooks,
+): Promise<void> {
   marker.phase = phase
   marker.updatedAt = Date.now()
   await atomicWriteMarker(baseDir, markerPath, marker)
@@ -616,8 +652,7 @@ async function beginRestore(
 }
 
 function interruptedOutcome(marker: RestoreMarker, dshHome: string): RestoreOutcome {
-  if (entryExistsNoFollow(marker.backupPath)
-    || (marker.hadDshHome && !entryExistsNoFollow(dshHome))) return 'half'
+  if (entryExistsNoFollow(marker.backupPath) || (marker.hadDshHome && !entryExistsNoFollow(dshHome))) return 'half'
   return 'incomplete'
 }
 
@@ -916,10 +951,12 @@ export async function listSnapshotsForVersion(baseDir: string, version: string):
   }
   const prefix = `${safe}-`
   return entries
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix) && /^\d+$/.test(entry.name.slice(prefix.length)))
-    .map((entry) => ({ path: join(snapshotsDir, entry.name), timestamp: Number(entry.name.slice(prefix.length)) }))
+    .filter(
+      entry => entry.isDirectory() && entry.name.startsWith(prefix) && /^\d+$/.test(entry.name.slice(prefix.length)),
+    )
+    .map(entry => ({ path: join(snapshotsDir, entry.name), timestamp: Number(entry.name.slice(prefix.length)) }))
     .sort((a, b) => b.timestamp - a.timestamp)
-    .map((entry) => entry.path)
+    .map(entry => entry.path)
 }
 
 export async function findLatestSnapshotForVersion(baseDir: string, version: string): Promise<string | null> {
@@ -928,21 +965,23 @@ export async function findLatestSnapshotForVersion(baseDir: string, version: str
 
 /** Resolve a journal-stored basename back into the private snapshot root. */
 export async function resolveSnapshotName(baseDir: string, snapshotName: string): Promise<string | null> {
-  if (typeof snapshotName !== 'string'
-    || snapshotName.length === 0
-    || snapshotName.length > 255
-    || basename(snapshotName) !== snapshotName
-    || snapshotName === '.'
-    || snapshotName === '..') return null
+  if (
+    typeof snapshotName !== 'string' ||
+    snapshotName.length === 0 ||
+    snapshotName.length > 255 ||
+    basename(snapshotName) !== snapshotName ||
+    snapshotName === '.' ||
+    snapshotName === '..'
+  )
+    return null
   const { snapshotsDir } = snapshotPaths(baseDir)
   const candidate = join(snapshotsDir, snapshotName)
-  return pathIsInside(candidate, snapshotsDir) && await isPublishedSnapshotPath(baseDir, candidate) ? candidate : null
+  return pathIsInside(candidate, snapshotsDir) && (await isPublishedSnapshotPath(baseDir, candidate)) ? candidate : null
 }
 
 /** Exact basename shape written by `stashPreRollback` (`<epochMs>-<hex>`). */
 function isStashName(name: string): boolean {
-  return name.length <= 255
-    && /^\d{13}-[0-9a-f]{8}$/.test(name)
+  return name.length <= 255 && /^\d{13}-[0-9a-f]{8}$/.test(name)
 }
 
 function stashTimestamp(name: string): number {
@@ -969,9 +1008,9 @@ export async function listPreRollbackStashes(baseDir: string): Promise<string[]>
     throw error
   }
   return entries
-    .filter((entry) => entry.isDirectory() && isStashName(entry.name))
+    .filter(entry => entry.isDirectory() && isStashName(entry.name))
     .sort((a, b) => stashTimestamp(b.name) - stashTimestamp(a.name) || b.name.localeCompare(a.name))
-    .map((entry) => entry.name)
+    .map(entry => entry.name)
 }
 
 /**
@@ -1008,17 +1047,19 @@ export async function stashPreRollback(
     const sourceState = ownedDirectoryState(dshHome)
     if (sourceState === 'unsafe') throw new Error('DSH_HOME 不是安全的真实目录')
     if (sourceState === 'directory') await copyFn(dshHome, staging)
-    if (ownedDirectoryState(preRollbackDir) !== 'directory'
-      || !tightenOwnedDirectory(staging)) throw new Error('回滚暂存目录身份不再可信')
+    if (ownedDirectoryState(preRollbackDir) !== 'directory' || !tightenOwnedDirectory(staging))
+      throw new Error('回滚暂存目录身份不再可信')
     await renameWithWindowsRetry(staging, dest)
-    if (ownedDirectoryState(preRollbackDir) !== 'directory'
-      || !tightenOwnedDirectory(dest)) throw new Error('回滚暂存发布目录身份不再可信')
+    if (ownedDirectoryState(preRollbackDir) !== 'directory' || !tightenOwnedDirectory(dest))
+      throw new Error('回滚暂存发布目录身份不再可信')
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(() => {})
     throw error
   }
   let entries: string[] = []
-  try { entries = await readdir(preRollbackDir) } catch (error) {
+  try {
+    entries = await readdir(preRollbackDir)
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return dest
     throw error
   }
@@ -1063,10 +1104,7 @@ interface SnapshotEntry {
   timestamp: number
 }
 
-type RestoreSnapshotProtection =
-  | { kind: 'missing' }
-  | { kind: 'corrupt' }
-  | { kind: 'valid'; name: string }
+type RestoreSnapshotProtection = { kind: 'missing' } | { kind: 'corrupt' } | { kind: 'valid'; name: string }
 
 function parseSnapshotEntry(snapshotsDir: string, name: string): SnapshotEntry | null {
   const match = /^(.*)-(\d+)$/.exec(name)
@@ -1091,9 +1129,7 @@ async function readRestoreSnapshotProtection(baseDir: string): Promise<RestoreSn
     const resolved = resolve(snapshotPath)
     if (dirname(resolved) !== resolve(paths.snapshotsDir)) return { kind: 'corrupt' }
     const name = basename(resolved)
-    return parseSnapshotEntry(paths.snapshotsDir, name) === null
-      ? { kind: 'corrupt' }
-      : { kind: 'valid', name }
+    return parseSnapshotEntry(paths.snapshotsDir, name) === null ? { kind: 'corrupt' } : { kind: 'valid', name }
   } catch {
     return { kind: 'corrupt' }
   }
@@ -1107,7 +1143,8 @@ export async function pruneSnapshots(baseDir: string, policy: SnapshotRetentionP
   const protectedVersions = new Set(policy.protectedVersions.map(assertSafeVersion))
   const protectedNames = new Set<string>()
   for (const name of policy.protectedSnapshotNames ?? []) {
-    if (basename(name) !== name || name === '.' || name === '..') throw new Error('protectedSnapshotNames 必须是 basename')
+    if (basename(name) !== name || name === '.' || name === '..')
+      throw new Error('protectedSnapshotNames 必须是 basename')
     protectedNames.add(name)
   }
   const restoreProtection = await readRestoreSnapshotProtection(baseDir)
@@ -1121,22 +1158,24 @@ export async function pruneSnapshots(baseDir: string, policy: SnapshotRetentionP
   const rootState = ownedDirectoryState(snapshotsDir)
   if (rootState !== 'directory') return []
   let entries
-  try { entries = await readdir(snapshotsDir, { withFileTypes: true }) } catch (error) {
+  try {
+    entries = await readdir(snapshotsDir, { withFileTypes: true })
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   }
   const snapshots = entries
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-    .map((entry) => parseSnapshotEntry(snapshotsDir, entry.name))
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map(entry => parseSnapshotEntry(snapshotsDir, entry.name))
     .filter((entry): entry is SnapshotEntry => entry !== null)
     .sort((a, b) => b.timestamp - a.timestamp)
 
   // Exactly one newest snapshot per active/known-good source version.
   for (const version of protectedVersions) {
-    const newest = snapshots.find((entry) => entry.sourceVersion === version)
+    const newest = snapshots.find(entry => entry.sourceVersion === version)
     if (newest !== undefined) protectedNames.add(newest.name)
   }
-  const unprotectedTail = snapshots.filter((entry) => !protectedNames.has(entry.name)).slice(0, keepRecent)
+  const unprotectedTail = snapshots.filter(entry => !protectedNames.has(entry.name)).slice(0, keepRecent)
   for (const entry of unprotectedTail) protectedNames.add(entry.name)
 
   const removed: string[] = []
@@ -1209,20 +1248,24 @@ export async function snapshotSummary(baseDir: string): Promise<SnapshotSummary>
   let snapshots: Array<{ path: string; timestamp: number }> = []
   const snapshotRootState = ownedDirectoryState(paths.snapshotsDir)
   if (snapshotRootState === 'unsafe') throw new Error('快照根目录不安全')
-  if (snapshotRootState === 'directory') try {
-    snapshots = (await readdir(paths.snapshotsDir, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => {
-        const match = /-(\d+)$/.exec(entry.name)
-        return match === null ? null : { path: join(paths.snapshotsDir, entry.name), timestamp: Number(match[1]) }
-      })
-      .filter((entry): entry is { path: string; timestamp: number } => entry !== null
-        && Number.isSafeInteger(entry.timestamp)
-        && !Number.isNaN(new Date(entry.timestamp).getTime()))
-      .sort((a, b) => b.timestamp - a.timestamp)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
+  if (snapshotRootState === 'directory')
+    try {
+      snapshots = (await readdir(paths.snapshotsDir, { withFileTypes: true }))
+        .filter(entry => entry.isDirectory())
+        .map(entry => {
+          const match = /-(\d+)$/.exec(entry.name)
+          return match === null ? null : { path: join(paths.snapshotsDir, entry.name), timestamp: Number(match[1]) }
+        })
+        .filter(
+          (entry): entry is { path: string; timestamp: number } =>
+            entry !== null &&
+            Number.isSafeInteger(entry.timestamp) &&
+            !Number.isNaN(new Date(entry.timestamp).getTime()),
+        )
+        .sort((a, b) => b.timestamp - a.timestamp)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
   let preRollbackCount = 0
   let latestStashName: string | null = null
   const preRollbackRootState = ownedDirectoryState(paths.preRollbackDir)

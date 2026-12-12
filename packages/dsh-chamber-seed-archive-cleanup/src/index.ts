@@ -27,12 +27,7 @@ import {
   ARCHIVE_CLEANUP_PROBE_METHOD,
   ARCHIVE_CLEANUP_PURGE_METHOD,
 } from '@dsh-chamber/dsh-chamber-wire'
-import {
-  assertHostSurface,
-  makeHostBinding,
-  RunGate,
-  type HostCtxServices,
-} from './binding.ts'
+import { assertHostSurface, makeHostBinding, RunGate, type HostCtxServices } from './binding.ts'
 
 /** Remote-only facade; all orchestration, validation and policy live in the pure core. */
 export class ArchiveCleanupGateway extends TypertRemoteService {
@@ -74,26 +69,28 @@ export class ArchiveCleanupGateway extends TypertRemoteService {
     force?: boolean,
     protectSessionIds?: readonly string[],
   ): Promise<ArchiveCleanupDomainResult<PurgeResult>> {
-    return domainResult(() => this.gate.run(async () => {
-      this.logger?.info?.('[archiveCleanup] purge started', {
-        ...(sessionIds === undefined ? {} : { filterCount: sessionIds.length }),
-        ...(force === true ? { force: true } : {}),
-        ...(protectSessionIds === undefined ? {} : { protectCount: protectSessionIds.length }),
-      })
-      const value = await this.core.purge(sessionIds, force === true, protectSessionIds)
-      this.logger?.info?.('[archiveCleanup] purge finished', {
-        deletedSessions: value.deletedSessions,
-        deletedSubagents: value.deletedSubagents,
-        skippedRunning: value.skippedRunning,
-        skippedLoaded: value.skippedLoaded,
-        skippedProtected: value.skippedProtected,
-        forcedLoaded: value.forcedLoaded,
-        // 常驻保留：内容删了但会话仍活在本进程 ⇒ 成员关系保留、行继续隐藏；宿主审计必须可见。
-        residentRetained: value.residentRetainedRoots?.length ?? 0,
-        errorCount: value.errors.length,
-      })
-      return value
-    }))
+    return domainResult(() =>
+      this.gate.run(async () => {
+        this.logger?.info?.('[archiveCleanup] purge started', {
+          ...(sessionIds === undefined ? {} : { filterCount: sessionIds.length }),
+          ...(force === true ? { force: true } : {}),
+          ...(protectSessionIds === undefined ? {} : { protectCount: protectSessionIds.length }),
+        })
+        const value = await this.core.purge(sessionIds, force === true, protectSessionIds)
+        this.logger?.info?.('[archiveCleanup] purge finished', {
+          deletedSessions: value.deletedSessions,
+          deletedSubagents: value.deletedSubagents,
+          skippedRunning: value.skippedRunning,
+          skippedLoaded: value.skippedLoaded,
+          skippedProtected: value.skippedProtected,
+          forcedLoaded: value.forcedLoaded,
+          // 常驻保留：内容删了但会话仍活在本进程 ⇒ 成员关系保留、行继续隐藏；宿主审计必须可见。
+          residentRetained: value.residentRetainedRoots?.length ?? 0,
+          errorCount: value.errors.length,
+        })
+        return value
+      }),
+    )
   }
 
   /** Zero-cost activation-probe method: presence + protocol only — NO session

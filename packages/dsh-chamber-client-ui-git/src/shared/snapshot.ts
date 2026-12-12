@@ -1,7 +1,5 @@
 /** Defensive, pure fold for the untrusted Git Remote snapshot response. */
-import type {
-  GitRepoTopology, GitWorktreeError, GitWorktreeInfo, GitWorktreeSnapshot,
-} from './types.ts'
+import type { GitRepoTopology, GitWorktreeError, GitWorktreeInfo, GitWorktreeSnapshot } from './types.ts'
 import { isRecord } from '@dsh-chamber/dsh-chamber-client-core'
 
 function isNonEmptyString(value: unknown): value is string {
@@ -41,16 +39,17 @@ function attentionReasons(value: unknown): string[] | undefined {
 
 function normalizeError(value: unknown): GitWorktreeError | undefined {
   if (
-    !isRecord(value)
-    || !isNonEmptyString(value.code)
-    || !isNonEmptyString(value.operation)
-    || !SNAPSHOT_OPERATIONS.has(value.operation)
-    || !isNonEmptyString(value.message)
-    || (value.repoId !== undefined && (typeof value.repoId !== 'string' || !REPO_ID.test(value.repoId)))
-    || (value.worktreeId !== undefined && (typeof value.worktreeId !== 'string' || !WORKTREE_ID.test(value.worktreeId)))
-    || (value.path !== undefined && typeof value.path !== 'string')
-    || (value.workspaceId !== undefined && !isNonEmptyString(value.workspaceId))
-  ) return undefined
+    !isRecord(value) ||
+    !isNonEmptyString(value.code) ||
+    !isNonEmptyString(value.operation) ||
+    !SNAPSHOT_OPERATIONS.has(value.operation) ||
+    !isNonEmptyString(value.message) ||
+    (value.repoId !== undefined && (typeof value.repoId !== 'string' || !REPO_ID.test(value.repoId))) ||
+    (value.worktreeId !== undefined && (typeof value.worktreeId !== 'string' || !WORKTREE_ID.test(value.worktreeId))) ||
+    (value.path !== undefined && typeof value.path !== 'string') ||
+    (value.workspaceId !== undefined && !isNonEmptyString(value.workspaceId))
+  )
+    return undefined
   return {
     code: value.code,
     operation: value.operation,
@@ -68,48 +67,58 @@ function normalizeWorktree(value: unknown): GitWorktreeInfo | undefined {
   const runningSessionIds = stringIds(value.runningSessionIds)
   // Optional (a NEWER host): absent on an older host → caller falls back to
   // runningSessionIds (conservative); present-but-malformed fails the row.
-  const blockingRunningSessionIds = value.blockingRunningSessionIds === undefined
-    ? undefined
-    : stringIds(value.blockingRunningSessionIds)
+  const blockingRunningSessionIds =
+    value.blockingRunningSessionIds === undefined ? undefined : stringIds(value.blockingRunningSessionIds)
   // The archived-aware field is a SUBSET by contract (the running sessions that
   // gate removal); a non-subset would under-report inert sessions — reject the row.
   if (
-    blockingRunningSessionIds !== undefined
-    && runningSessionIds !== undefined
-    && blockingRunningSessionIds.some(id => !runningSessionIds.includes(id))
-  ) return undefined
+    blockingRunningSessionIds !== undefined &&
+    runningSessionIds !== undefined &&
+    blockingRunningSessionIds.some(id => !runningSessionIds.includes(id))
+  )
+    return undefined
   const attention = attentionReasons(value.attention)
   // upstream/ahead/behind are OPTIONAL: an older host omits them (degrade to null/0); malformed fails the row.
-  const upstream = value.upstream === undefined || value.upstream === null
-    ? null
-    : (isNonEmptyString(value.upstream) ? value.upstream : undefined)
-  const ahead = value.ahead === undefined
-    ? 0
-    : (typeof value.ahead === 'number' && Number.isInteger(value.ahead) && value.ahead >= 0 ? value.ahead : undefined)
-  const behind = value.behind === undefined
-    ? 0
-    : (typeof value.behind === 'number' && Number.isInteger(value.behind) && value.behind >= 0 ? value.behind : undefined)
+  const upstream =
+    value.upstream === undefined || value.upstream === null
+      ? null
+      : isNonEmptyString(value.upstream)
+        ? value.upstream
+        : undefined
+  const ahead =
+    value.ahead === undefined
+      ? 0
+      : typeof value.ahead === 'number' && Number.isInteger(value.ahead) && value.ahead >= 0
+        ? value.ahead
+        : undefined
+  const behind =
+    value.behind === undefined
+      ? 0
+      : typeof value.behind === 'number' && Number.isInteger(value.behind) && value.behind >= 0
+        ? value.behind
+        : undefined
   if (
-    !isNonEmptyString(value.worktreeId)
-    || !WORKTREE_ID.test(value.worktreeId)
-    || !isNonEmptyString(value.path)
-    || !isNonEmptyString(value.head)
-    || !OBJECT_ID.test(value.head)
-    || !(value.branch === null || isNonEmptyString(value.branch))
-    || typeof value.isMain !== 'boolean'
-    || !(value.dirty === null || typeof value.dirty === 'boolean')
-    || typeof value.locked !== 'boolean'
-    || !isWorktreeState(value.status)
-    || !isHeadState(value.headState)
-    || upstream === undefined
-    || ahead === undefined
-    || behind === undefined
-    || attention === undefined
-    || !(value.workspaceId === null || isNonEmptyString(value.workspaceId))
-    || sessionIds === undefined
-    || runningSessionIds === undefined
-    || (value.blockingRunningSessionIds !== undefined && blockingRunningSessionIds === undefined)
-  ) return undefined
+    !isNonEmptyString(value.worktreeId) ||
+    !WORKTREE_ID.test(value.worktreeId) ||
+    !isNonEmptyString(value.path) ||
+    !isNonEmptyString(value.head) ||
+    !OBJECT_ID.test(value.head) ||
+    !(value.branch === null || isNonEmptyString(value.branch)) ||
+    typeof value.isMain !== 'boolean' ||
+    !(value.dirty === null || typeof value.dirty === 'boolean') ||
+    typeof value.locked !== 'boolean' ||
+    !isWorktreeState(value.status) ||
+    !isHeadState(value.headState) ||
+    upstream === undefined ||
+    ahead === undefined ||
+    behind === undefined ||
+    attention === undefined ||
+    !(value.workspaceId === null || isNonEmptyString(value.workspaceId)) ||
+    sessionIds === undefined ||
+    runningSessionIds === undefined ||
+    (value.blockingRunningSessionIds !== undefined && blockingRunningSessionIds === undefined)
+  )
+    return undefined
   return {
     worktreeId: value.worktreeId,
     path: value.path,
@@ -144,7 +153,11 @@ export function normalizeGitSnapshot(value: unknown): GitWorktreeSnapshot {
   for (const [errorIndex, rawError] of value.errors.entries()) {
     const error = normalizeError(rawError)
     if (error === undefined) {
-      errors.push({ code: 'invalid-error', operation: 'snapshot', message: `Git snapshot error ${errorIndex} has an invalid shape` })
+      errors.push({
+        code: 'invalid-error',
+        operation: 'snapshot',
+        message: `Git snapshot error ${errorIndex} has an invalid shape`,
+      })
     } else {
       errors.push(error)
     }
@@ -153,18 +166,27 @@ export function normalizeGitSnapshot(value: unknown): GitWorktreeSnapshot {
   const repoIds = new Set<string>()
   for (const [repoIndex, rawRepo] of value.repos.entries()) {
     if (
-      !isRecord(rawRepo)
-      || !isNonEmptyString(rawRepo.repoId)
-      || !REPO_ID.test(rawRepo.repoId)
-      || !isNonEmptyString(rawRepo.commonDir)
-      || !isNonEmptyString(rawRepo.mainPath)
-      || !Array.isArray(rawRepo.worktrees)
+      !isRecord(rawRepo) ||
+      !isNonEmptyString(rawRepo.repoId) ||
+      !REPO_ID.test(rawRepo.repoId) ||
+      !isNonEmptyString(rawRepo.commonDir) ||
+      !isNonEmptyString(rawRepo.mainPath) ||
+      !Array.isArray(rawRepo.worktrees)
     ) {
-      errors.push({ code: 'invalid-repo', operation: 'snapshot', message: `Git snapshot repo ${repoIndex} has an invalid shape` })
+      errors.push({
+        code: 'invalid-repo',
+        operation: 'snapshot',
+        message: `Git snapshot repo ${repoIndex} has an invalid shape`,
+      })
       continue
     }
     if (repoIds.has(rawRepo.repoId)) {
-      errors.push({ code: 'duplicate-repo-id', operation: 'snapshot', repoId: rawRepo.repoId, message: `Git snapshot repo ${repoIndex} identity duplicated` })
+      errors.push({
+        code: 'duplicate-repo-id',
+        operation: 'snapshot',
+        repoId: rawRepo.repoId,
+        message: `Git snapshot repo ${repoIndex} identity duplicated`,
+      })
       continue
     }
     repoIds.add(rawRepo.repoId)
@@ -174,13 +196,18 @@ export function normalizeGitSnapshot(value: unknown): GitWorktreeSnapshot {
       const worktree = normalizeWorktree(rawWorktree)
       if (worktree === undefined) {
         errors.push({
-          code: 'invalid-worktree', operation: 'snapshot', path: rawRepo.mainPath,
+          code: 'invalid-worktree',
+          operation: 'snapshot',
+          path: rawRepo.mainPath,
           message: `Git snapshot worktree ${repoIndex}/${rowIndex} has an invalid shape`,
         })
       } else if (worktreeIds.has(worktree.worktreeId)) {
         errors.push({
-          code: 'duplicate-worktree-id', operation: 'snapshot', repoId: rawRepo.repoId,
-          worktreeId: worktree.worktreeId, path: worktree.path,
+          code: 'duplicate-worktree-id',
+          operation: 'snapshot',
+          repoId: rawRepo.repoId,
+          worktreeId: worktree.worktreeId,
+          path: worktree.path,
           message: `Git snapshot worktree ${repoIndex}/${rowIndex} identity duplicated`,
         })
       } else {
@@ -191,19 +218,23 @@ export function normalizeGitSnapshot(value: unknown): GitWorktreeSnapshot {
     // branches is OPTIONAL: an older host may omit it; the client keeps it only as the create
     // dialog's picker FALLBACK (the on-demand `gitWorktree/branches` read is the primary
     // source). A missing/empty value is a fallback fact, never a read failure.
-    const branches = Array.isArray(rawRepo.branches) && rawRepo.branches.every(isNonEmptyString)
-      ? rawRepo.branches
-      : []
-    repos.push({ repoId: rawRepo.repoId, commonDir: rawRepo.commonDir, mainPath: rawRepo.mainPath, worktrees, branches })
+    const branches = Array.isArray(rawRepo.branches) && rawRepo.branches.every(isNonEmptyString) ? rawRepo.branches : []
+    repos.push({
+      repoId: rawRepo.repoId,
+      commonDir: rawRepo.commonDir,
+      mainPath: rawRepo.mainPath,
+      worktrees,
+      branches,
+    })
   }
   const snapshot: GitWorktreeSnapshot = { repos, errors }
   if (value.sourceError !== undefined) {
     // Unknown codes from a NEWER host pass through: a new source-level code must not
     // reject the whole snapshot and its valid partial facts.
     if (
-      !isRecord(value.sourceError)
-      || !isNonEmptyString(value.sourceError.code)
-      || !isNonEmptyString(value.sourceError.message)
+      !isRecord(value.sourceError) ||
+      !isNonEmptyString(value.sourceError.code) ||
+      !isNonEmptyString(value.sourceError.message)
     ) {
       throw new Error('gitWorktree/snapshot: sourceError must carry string code/message')
     }

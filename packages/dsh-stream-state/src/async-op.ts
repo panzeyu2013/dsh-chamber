@@ -35,14 +35,11 @@ export interface DeadlineResult<T> {
  * terminating it. A rejecting operation rejects this call; an expiry resolves with the
  * caller's sentinel. Exactly one timer is armed and always cleared.
  */
-export async function withDeadline<T>(
-  operation: Promise<T>,
-  options: DeadlineOptions<T>,
-): Promise<DeadlineResult<T>> {
+export async function withDeadline<T>(operation: Promise<T>, options: DeadlineOptions<T>): Promise<DeadlineResult<T>> {
   // An unusable bound is not a deadline: setTimeout(run, NaN) fires at ~0 ms and would
   // expire immediately, so without a timer the operation itself governs.
   if (!Number.isFinite(options.ms) || options.ms < 0) {
-    return operation.then((value) => ({ settled: 'operation' as const, value }))
+    return operation.then(value => ({ settled: 'operation' as const, value }))
   }
   let handle: unknown
   const deadline = new Promise<DeadlineResult<T>>((resolve, reject) => {
@@ -60,10 +57,7 @@ export async function withDeadline<T>(
     }
   })
   try {
-    return await Promise.race([
-      operation.then((value) => ({ settled: 'operation' as const, value })),
-      deadline,
-    ])
+    return await Promise.race([operation.then(value => ({ settled: 'operation' as const, value })), deadline])
   } finally {
     // Clearing an already-fired handle is harmless; clearing on the operation path is the point.
     options.scheduler.clearTimeout(handle)
@@ -100,7 +94,9 @@ export function waitForCondition(options: BoundedWaitOptions, signal?: AbortSign
     throw new RangeError('waitForCondition: pollMs must be a positive finite number, got ' + String(options.pollMs))
   }
   if (!Number.isFinite(options.boundMs) || options.boundMs < 0) {
-    throw new RangeError('waitForCondition: boundMs must be a finite non-negative number, got ' + String(options.boundMs))
+    throw new RangeError(
+      'waitForCondition: boundMs must be a finite non-negative number, got ' + String(options.boundMs),
+    )
   }
   return new Promise<WaitOutcome>((resolve, reject) => {
     let handle: unknown
@@ -145,4 +141,3 @@ export function waitForCondition(options: BoundedWaitOptions, signal?: AbortSign
     inspect()
   })
 }
-

@@ -205,8 +205,10 @@ export function runtimeFamilyNameFindings(names: readonly string[]): RuntimeFami
     for (const rule of RUNTIME_FAMILY_FORBIDDEN) {
       if (rule.pattern.test(name)) findings.push({ kind: 'forbidden', name, label: rule.label, why: rule.why })
     }
-    if ((RUNTIME_FAMILY_OPT_IN_PATTERN.test(name) || RUNTIME_FAMILY_OPT_IN_NAMES.includes(name))
-      && !allowed.has(name)) {
+    if (
+      (RUNTIME_FAMILY_OPT_IN_PATTERN.test(name) || RUNTIME_FAMILY_OPT_IN_NAMES.includes(name)) &&
+      !allowed.has(name)
+    ) {
       findings.push({
         kind: 'unregistered-opt-in',
         name,

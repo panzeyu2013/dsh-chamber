@@ -20,7 +20,7 @@ const panel = read('../../../../packages/dsh-chamber-client-ui-settings-bridge/s
 test('the embedded manager registers upstream references and forwards update steps', () => {
   assert.match(pmIndex, /installPluginReference } from '@deepseek-ai\/dsh-client-ui-plugin-manager\/src\/client\/plugin-reference\.ts'/)
   assert.match(pmIndex, /installPluginReference\(ctx, ctx\.locale\.bind\(MANAGER_NS\)\)/)
-  assert.match(pmIndex, /ctx\.remote\.\$on\('plugin-manager\/update-state',.*controller\.updateProgress\(progress\)/)
+  assert.match(pmIndex, /ctx\.remote\.\$on\(\s*'plugin-manager\/update-state',\s+\(progress:[^)]*\) => \{\s*controller\.updateProgress\(progress\)/)
 })
 
 test('host changes and connection resets invalidate the embedded manager details', () => {
@@ -40,8 +40,8 @@ test('the manager settle edge calls the control with the action start; a start c
 
 test('the shell provides the control and forwards both members without dropping the start time', () => {
   assert.match(shell, /ctx\.provide\('chamberPluginRefresh', \{/)
-  assert.match(shell, /requestRefresh: \(startedAt: number\) => \{ pluginRefresh\.requestRefresh\(startedAt\) \}/)
-  assert.match(shell, /actionStarted: \(\) => \{ pluginRefresh\.actionStarted\(\) \}/)
+  assert.match(shell, /requestRefresh: \(startedAt: number\) => \{\s*pluginRefresh\.requestRefresh\(startedAt\)\s+\}/)
+  assert.match(shell, /actionStarted: \(\) => \{\s*pluginRefresh\.actionStarted\(\)\s+\}/)
   assert.match(control, /shouldReloadForPluginRefresh\(storage\(\), now\(\)\)/)
   // No frame-freshness shortcut may come back: every settle must re-subscribe (a frame
   // that arrived during the action does not prove the final graph arrived).
@@ -50,7 +50,7 @@ test('the shell provides the control and forwards both members without dropping 
   assert.match(shell, /entries\.get\(instanceId\)\?\.liveSync\?\.resync\(\) \?\? false/)
   // The per-boot control is disposed with its ctx (the window/subscription must not
   // outlive the boot generation it was armed for).
-  assert.match(shell, /ctx\.effect\?\.\(\(\) => \(\) => \{ pluginRefresh\.dispose\(\) \}, 'shell: plugin refresh convergence'\)/)
+  assert.match(shell, /ctx\.effect\?\.\(\s*\(\) => \(\) => \{\s*pluginRefresh\.dispose\(\)\s+\},\s+'shell: plugin refresh convergence',?\s*\)/)
 })
 
 test('the renderer forwards a page-level resync request to the mounted shell', () => {

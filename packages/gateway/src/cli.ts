@@ -9,17 +9,18 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { StateRootLeaseError, defaultDshWorkspacePath, resolveStateRoot, stateRootLeaseExitCode, type Logger } from '@dsh-chamber/control-plane'
+import {
+  StateRootLeaseError,
+  defaultDshWorkspacePath,
+  resolveStateRoot,
+  stateRootLeaseExitCode,
+  type Logger,
+} from '@dsh-chamber/control-plane'
 import { isDshWorkspace } from '@dsh-chamber/dsh-runtime'
 import { GatewayConfigError, parseGatewayConfig } from './config.ts'
 import { findDshWorkspace } from './dsh-path.ts'
 import { createGateway } from './index.ts'
-import {
-  GatewayAuthUsageError,
-  gatewayAuthClear,
-  gatewayAuthResetPassword,
-  gatewayAuthStatus,
-} from './auth-cli.ts'
+import { GatewayAuthUsageError, gatewayAuthClear, gatewayAuthResetPassword, gatewayAuthStatus } from './auth-cli.ts'
 
 const HELP = `gateway — dsh-chamber server-side access gateway (design 17)
 
@@ -155,25 +156,54 @@ interface ParsedArgs {
 class UsageError extends Error {}
 
 function parseArgs(argv: string[]): ParsedArgs {
-  const args: ParsedArgs = { command: 'serve', corsOrigins: [], trustedProxies: [], allowAnonymousExternal: false, warmup: true, sessionState: true, version: false, help: false }
+  const args: ParsedArgs = {
+    command: 'serve',
+    corsOrigins: [],
+    trustedProxies: [],
+    allowAnonymousExternal: false,
+    warmup: true,
+    sessionState: true,
+    version: false,
+    help: false,
+  }
   let positional = false // 'serve' seen
   let authMode = false
   let subcommandSeen = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === 'serve' && !authMode && !positional) { positional = true; continue }
-    if (arg === 'auth' && !authMode && !positional) { authMode = true; args.command = 'auth'; continue }
-    if (arg === '-h' || arg === '--help') { args.help = true; continue }
-    if (arg === '-v' || arg === '--version') { args.version = true; continue }
+    if (arg === 'serve' && !authMode && !positional) {
+      positional = true
+      continue
+    }
+    if (arg === 'auth' && !authMode && !positional) {
+      authMode = true
+      args.command = 'auth'
+      continue
+    }
+    if (arg === '-h' || arg === '--help') {
+      args.help = true
+      continue
+    }
+    if (arg === '-v' || arg === '--version') {
+      args.version = true
+      continue
+    }
     if (authMode && !subcommandSeen) {
-      if (arg === 'status' || arg === 'reset-password' || arg === 'clear') { args.subcommand = arg; subcommandSeen = true; continue }
+      if (arg === 'status' || arg === 'reset-password' || arg === 'clear') {
+        args.subcommand = arg
+        subcommandSeen = true
+        continue
+      }
       // Flags may precede the subcommand; anything else here is a usage error.
       if (!arg.startsWith('-')) throw new UsageError(`unknown auth subcommand: ${arg}`)
     }
     let name = arg
     let inlineValue: string | undefined
     const eq = arg.indexOf('=')
-    if (eq !== -1) { name = arg.slice(0, eq); inlineValue = arg.slice(eq + 1) }
+    if (eq !== -1) {
+      name = arg.slice(0, eq)
+      inlineValue = arg.slice(eq + 1)
+    }
     const takeValue = (): string => {
       if (inlineValue !== undefined) return inlineValue
       if (i + 1 >= argv.length) throw new UsageError(`missing value for ${name}`)
@@ -182,14 +212,21 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
     if (authMode) {
       switch (name) {
-        case '--state-dir': args.stateDir = takeValue(); break
-        case '--new': args.newPassword = takeValue(); break
-        default: throw new UsageError(`unknown option: ${arg}`)
+        case '--state-dir':
+          args.stateDir = takeValue()
+          break
+        case '--new':
+          args.newPassword = takeValue()
+          break
+        default:
+          throw new UsageError(`unknown option: ${arg}`)
       }
       continue
     }
     switch (name) {
-      case '--host': args.host = takeValue(); break
+      case '--host':
+        args.host = takeValue()
+        break
       case '--port': {
         const raw = takeValue()
         if (!/^\d+$/.test(raw)) throw new UsageError(`invalid --port value: ${raw}`)
@@ -202,13 +239,27 @@ function parseArgs(argv: string[]): ParsedArgs {
         args.dshPort = Number(raw)
         break
       }
-      case '--state-dir': args.stateDir = takeValue(); break
-      case '--dsh-path': args.dshPath = takeValue(); break
-      case '--ui-password': args.uiPassword = takeValue(); break
-      case '--api-token': args.apiToken = takeValue(); break
-      case '--public-origin': args.publicOrigin = takeValue(); break
-      case '--trusted-proxy': args.trustedProxies.push(takeValue()); break
-      case '--cors-origin': args.corsOrigins.push(takeValue()); break
+      case '--state-dir':
+        args.stateDir = takeValue()
+        break
+      case '--dsh-path':
+        args.dshPath = takeValue()
+        break
+      case '--ui-password':
+        args.uiPassword = takeValue()
+        break
+      case '--api-token':
+        args.apiToken = takeValue()
+        break
+      case '--public-origin':
+        args.publicOrigin = takeValue()
+        break
+      case '--trusted-proxy':
+        args.trustedProxies.push(takeValue())
+        break
+      case '--cors-origin':
+        args.corsOrigins.push(takeValue())
+        break
       case '--no-warmup':
         if (inlineValue !== undefined) throw new UsageError('--no-warmup takes no value')
         args.warmup = false
@@ -221,7 +272,8 @@ function parseArgs(argv: string[]): ParsedArgs {
         if (inlineValue !== undefined) throw new UsageError('--no-auth takes no value')
         args.allowAnonymousExternal = true
         break
-      default: throw new UsageError(`unknown option: ${arg}`)
+      default:
+        throw new UsageError(`unknown option: ${arg}`)
     }
   }
   return args
@@ -299,7 +351,9 @@ async function main(): Promise<number | null> {
       logger.error('--version cannot be combined with another command or option')
       return 2
     }
-    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      version: string
+    }
     console.log(manifest.version)
     return 0
   }
@@ -328,21 +382,25 @@ async function main(): Promise<number | null> {
   }
   let config
   try {
-    config = parseGatewayConfig({
-      host: args.host,
-      port: args.port,
-      dshPort: args.dshPort,
-      uiPassword: args.uiPassword,
-      apiToken: args.apiToken,
-      publicOrigin: args.publicOrigin,
-      trustedProxies: args.trustedProxies.length === 0 ? undefined : args.trustedProxies,
-      corsOrigins: args.corsOrigins,
-      allowAnonymousExternal: args.allowAnonymousExternal,
-      // Undefined pass-through: the default leaves DSH_GATEWAY_WARMUP reachable.
-      warmup: args.warmup === true ? undefined : false,
-      // Undefined pass-through: the default leaves DSH_GATEWAY_SESSION_STATE reachable.
-      sessionState: args.sessionState === true ? undefined : false,
-    }, stateDir, dshWorkspacePath)
+    config = parseGatewayConfig(
+      {
+        host: args.host,
+        port: args.port,
+        dshPort: args.dshPort,
+        uiPassword: args.uiPassword,
+        apiToken: args.apiToken,
+        publicOrigin: args.publicOrigin,
+        trustedProxies: args.trustedProxies.length === 0 ? undefined : args.trustedProxies,
+        corsOrigins: args.corsOrigins,
+        allowAnonymousExternal: args.allowAnonymousExternal,
+        // Undefined pass-through: the default leaves DSH_GATEWAY_WARMUP reachable.
+        warmup: args.warmup === true ? undefined : false,
+        // Undefined pass-through: the default leaves DSH_GATEWAY_SESSION_STATE reachable.
+        sessionState: args.sessionState === true ? undefined : false,
+      },
+      stateDir,
+      dshWorkspacePath,
+    )
   } catch (error) {
     if (error instanceof GatewayConfigError) {
       logger.error(error.message)
@@ -391,7 +449,9 @@ async function main(): Promise<number | null> {
     if (gateway.connectionState === 'ready' || gateway.connectionState === 'degraded') {
       logger.log('boot: gateway listening; local dsh is ready')
     } else {
-      logger.error(`boot: gateway listening but local dsh is ${gateway.connectionState} — resume via POST /chamber/runtime/recover-metadata (metadata block) or retry-apply|retry-restore (switch/restore block), or restart the gateway service`)
+      logger.error(
+        `boot: gateway listening but local dsh is ${gateway.connectionState} — resume via POST /chamber/runtime/recover-metadata (metadata block) or retry-apply|retry-restore (switch/restore block), or restart the gateway service`,
+      )
     }
     return null // keep running
   } catch (error) {

@@ -31,10 +31,7 @@ export type SourceStatusKind = 'ok' | 'busy' | 'err' | 'idle'
  * app locale, and produce mixed-language text after a switch. The workspace
  * hover card is its only consumer.
  */
-export function createdLabel(
-  createdAt: number,
-  t: SidebarRootComponentProps['t'],
-): string {
+export function createdLabel(createdAt: number, t: SidebarRootComponentProps['t']): string {
   const d = new Date(createdAt)
   const pad2 = (v: number): string => String(v).padStart(2, '0')
   return t('hover.created', {
@@ -65,20 +62,22 @@ export function projectionToLocalSearchSnapshot(server: ChamberServerAggregate):
       createdAt: '',
       updatedAt: '',
     })),
-    sessions: server.workspaces.flatMap(workspace => workspace.sessions.map(session => ({
-      sessionId: session.id,
-      running: session.running === true,
-      blank: session.blank === true,
-      ...(session.updatedAt === undefined ? {} : { updatedAt: session.updatedAt }),
-      ...(session.title === '' ? {} : { title: session.title }),
-      // 用户看到的标题就是搜索命中的标签：目录命名的行必须能按用户看到的名字
-      // 搜到，故 resolved display title 进入本地快照。
-      displayTitle: session.displayTitle,
-    }))),
+    sessions: server.workspaces.flatMap(workspace =>
+      workspace.sessions.map(session => ({
+        sessionId: session.id,
+        running: session.running === true,
+        blank: session.blank === true,
+        ...(session.updatedAt === undefined ? {} : { updatedAt: session.updatedAt }),
+        ...(session.title === '' ? {} : { title: session.title }),
+        // 用户看到的标题就是搜索命中的标签：目录命名的行必须能按用户看到的名字
+        // 搜到，故 resolved display title 进入本地快照。
+        displayTitle: session.displayTitle,
+      })),
+    ),
     // 归档行在 show/only 下进投影：把它们的 id 带回快照，搜索的 only 腿才可分类命中。
-    archivedSessionIds: server.workspaces.flatMap(workspace => workspace.sessions
-      .filter(session => session.archived === true)
-      .map(session => session.id)),
+    archivedSessionIds: server.workspaces.flatMap(workspace =>
+      workspace.sessions.filter(session => session.archived === true).map(session => session.id),
+    ),
   }
 }
 
@@ -146,12 +145,17 @@ export function sourceHeaderTitle(
 
 /** Whether a source header is an activation affordance (not self, not managed-down);
  *  exported beside {@link sourceHeaderTitle} for the rail's named source buttons. */
-export function sourceHeaderActivatable(server: ChamberServerAggregate, chamberInstanceId: string | undefined): boolean {  // 终态停机与瞬态 starting/restarting 不可激活：壳 boot 必然 503（App 同样拒绝预热/收割）
-  const managedUnusable = server.managedRuntimeDown === true
-    || (server.kind === 'gateway'
+export function sourceHeaderActivatable(
+  server: ChamberServerAggregate,
+  chamberInstanceId: string | undefined,
+): boolean {
+  // 终态停机与瞬态 starting/restarting 不可激活：壳 boot 必然 503（App 同样拒绝预热/收割）
+  const managedUnusable =
+    server.managedRuntimeDown === true ||
+    (server.kind === 'gateway' &&
       // 共用常量而非第二份字面集合：managed-runtime.ts 的瞬态集合增长时，
       // 本头部无需第二次编辑即可跟上。
-      && (MANAGED_RUNTIME_TRANSIENT_STATES as readonly string[]).includes(server.phase))
+      (MANAGED_RUNTIME_TRANSIENT_STATES as readonly string[]).includes(server.phase))
   return server.id !== chamberInstanceId && !managedUnusable
 }
 

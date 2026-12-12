@@ -62,7 +62,9 @@ export function detectStatusWriteFace(
           kind: 'contract',
           member,
           nonContract: false,
-          write: (sessionId, running) => { (candidate as StatusRunningWriter).call(record, sessionId, running) },
+          write: (sessionId, running) => {
+            ;(candidate as StatusRunningWriter).call(record, sessionId, running)
+          },
         }
       }
     }
@@ -72,7 +74,9 @@ export function detectStatusWriteFace(
         kind: 'concrete',
         member: 'handleSessionStatus',
         nonContract: true,
-        write: (sessionId, running) => { (concrete as StatusRunningWriter).call(record, sessionId, running) },
+        write: (sessionId, running) => {
+          ;(concrete as StatusRunningWriter).call(record, sessionId, running)
+        },
       }
     }
     return { kind: 'none', nonContract: false }

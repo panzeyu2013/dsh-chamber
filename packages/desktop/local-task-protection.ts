@@ -2,8 +2,13 @@ import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import {
-  isLocalTaskFacts, isLocalTaskLockAction, LOCAL_TASK_DRAIN_TIMEOUT_MS, LOCAL_TASK_PROTECTION,
-  type LocalTaskAction, type LocalTaskFacts, type LocalTaskRequest,
+  isLocalTaskFacts,
+  isLocalTaskLockAction,
+  LOCAL_TASK_DRAIN_TIMEOUT_MS,
+  LOCAL_TASK_PROTECTION,
+  type LocalTaskAction,
+  type LocalTaskFacts,
+  type LocalTaskRequest,
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 
 const TASK_REQUEST_TIMEOUT_MS = 1500
@@ -37,7 +42,9 @@ function requestTasks(child: ChildProcess, action: LocalTaskAction, lease?: stri
     child.on('message', receive)
     child.once('disconnect', unavailable)
     try {
-      child.send(message, error => { if (error) unavailable() })
+      child.send(message, error => {
+        if (error) unavailable()
+      })
     } catch {
       unavailable()
     }
@@ -46,11 +53,17 @@ function requestTasks(child: ChildProcess, action: LocalTaskAction, lease?: stri
 
 /** Swift lifecycle decisions use one fresh inspection of the owned local host generation. */
 export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
-  let inspection: { token: string; host: LocalHostIpc | null; action: 'quit' | 'inspect'; facts: LocalTaskFacts } | undefined
+  let inspection:
+    | { token: string; host: LocalHostIpc | null; action: 'quit' | 'inspect'; facts: LocalTaskFacts }
+    | undefined
   let preparing = false
 
   function currentHost(plane: PlaneHandle): LocalHostIpc | null {
-    if (!plane.localWritersQuiescent || plane.connectionState === 'starting' || plane.connectionState === 'restarting') {
+    if (
+      !plane.localWritersQuiescent ||
+      plane.connectionState === 'starting' ||
+      plane.connectionState === 'restarting'
+    ) {
       throw new Error('update-tasks-unavailable')
     }
     if (!plane.localProcessAlive) return null
@@ -60,9 +73,14 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
   }
 
   return {
-    get preparing() { return preparing },
+    get preparing() {
+      return preparing
+    },
 
-    async inspect(action: 'quit' | 'inspect', prepareInstall: boolean): Promise<LocalTaskFacts & { installToken?: string }> {
+    async inspect(
+      action: 'quit' | 'inspect',
+      prepareInstall: boolean,
+    ): Promise<LocalTaskFacts & { installToken?: string }> {
       const plane = getPlane()
       if (plane === null || (prepareInstall && preparing)) throw new Error('update-tasks-unavailable')
       const host = currentHost(plane)
@@ -85,8 +103,11 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
         if (host !== null) {
           const facts = await requestTasks(host.child, accepted.action === 'quit' ? 'lock-quit' : 'lock', token)
           if (currentHost(plane) !== host) throw new Error('update-tasks-unavailable')
-          if ((facts.activeTasks && !accepted.facts.activeTasks)
-            || (facts.scheduledTasks && !accepted.facts.scheduledTasks)) throw new Error('update-tasks-changed')
+          if (
+            (facts.activeTasks && !accepted.facts.activeTasks) ||
+            (facts.scheduledTasks && !accepted.facts.scheduledTasks)
+          )
+            throw new Error('update-tasks-changed')
         }
         // The host refuses new requests until stopped. The sidecar also fences local respawn
         // through the same gate used by runtime changes until Swift takes over the quit.
@@ -97,7 +118,9 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
         }
         if (host !== null && !host.exitedWithoutForce) throw new Error('update-tasks-stop-failed')
         const expiresAt = Date.now() + INSTALL_HANDOFF_MS
-        setTimeout(() => { preparing = false }, INSTALL_HANDOFF_MS).unref()
+        setTimeout(() => {
+          preparing = false
+        }, INSTALL_HANDOFF_MS).unref()
         return { expiresAt }
       } catch (error) {
         if (host?.child.connected) await requestTasks(host.child, 'unlock', token).catch(() => {})

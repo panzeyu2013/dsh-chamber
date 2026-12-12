@@ -42,8 +42,11 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { projectRemoteRuntimeBadge, remoteRuntimeStatusView } from './gateway-runtime-api.ts'
 import {
-  acceptConfirm as acceptConfirmStep, armConfirm, cancelConfirm as cancelConfirmStep,
-  IDLE_CONFIRM, type ConfirmState,
+  acceptConfirm as acceptConfirmStep,
+  armConfirm,
+  cancelConfirm as cancelConfirmStep,
+  IDLE_CONFIRM,
+  type ConfirmState,
 } from './confirm-machine.ts'
 import {
   applyNowStillValid,
@@ -59,7 +62,14 @@ import {
 } from './runtime-confirm-guards.ts'
 import { createListenerSet, errorMessage } from '@dsh-chamber/dsh-chamber-client-core'
 import { bridgeRestartRefusalText } from './restart-refusal.ts'
-import { RUNTIME_BADGE_KEYS, RUNTIME_BADGE_TONE_CLASS, formatTimestamp, localizeRegistryError, metadataComponentText, type RuntimeTranslate } from './runtime-display.ts'
+import {
+  RUNTIME_BADGE_KEYS,
+  RUNTIME_BADGE_TONE_CLASS,
+  formatTimestamp,
+  localizeRegistryError,
+  metadataComponentText,
+  type RuntimeTranslate,
+} from './runtime-display.ts'
 import { selectedBelowBaselineNotice } from './below-baseline.ts'
 import css from './SettingsShell.module.css'
 
@@ -96,19 +106,19 @@ function useRuntimeSelection(
   const selectionExplicit = useRef(false)
   useEffect(() => {
     if (!hydrated) return
-    setSelected((current) => {
-      const stillExplicit = selectionExplicit.current
-        && current !== null
-        && versions.some((entry) => entry.version === current)
+    setSelected(current => {
+      const stillExplicit =
+        selectionExplicit.current && current !== null && versions.some(entry => entry.version === current)
       if (!stillExplicit) selectionExplicit.current = false
       return preferredRuntimeVersion(stillExplicit ? current : null, versions, latest, active, builtin)
     })
   }, [active, builtin, hydrated, latest, versions])
   return {
-    chosen: preferredRuntimeVersion(
-      selectionExplicit.current ? selected : null, versions, latest, active, builtin,
-    ),
-    choose: (version) => { selectionExplicit.current = true; setSelected(version) },
+    chosen: preferredRuntimeVersion(selectionExplicit.current ? selected : null, versions, latest, active, builtin),
+    choose: version => {
+      selectionExplicit.current = true
+      setSelected(version)
+    },
   }
 }
 
@@ -195,7 +205,11 @@ const createConfirmStore = () => {
  * imply a cancellation that does not exist.
  */
 function RuntimeConfirmDialog({
-  request, pending, onCancel, onConfirm, t,
+  request,
+  pending,
+  onCancel,
+  onConfirm,
+  t,
 }: {
   request: RuntimeConfirmRequest | null
   pending: boolean
@@ -212,7 +226,7 @@ function RuntimeConfirmDialog({
       closeLabel={t('close')}
       description={request.description}
       className={css.deleteDialog}
-      footer={(
+      footer={
         <>
           <Button variant="outline" autoFocus disabled={pending} onClick={onCancel}>
             {t('dshRuntimeRegistryCancel')}
@@ -221,10 +235,12 @@ function RuntimeConfirmDialog({
             {pending ? request.pendingLabel : request.confirmLabel}
           </Button>
         </>
-      )}
+      }
     >
       {pending && (
-        <p className={css.generalHint} role="status" aria-live="polite">{request.pendingLabel}</p>
+        <p className={css.generalHint} role="status" aria-live="polite">
+          {request.pendingLabel}
+        </p>
       )}
     </Modal>
   )
@@ -348,16 +364,27 @@ function GatewayRuntimeSection({
       // forever, so the finally never runs, no further tick is scheduled and the
       // section silently freezes on its last snapshot.
       const request = new AbortController()
-      const onUnmount = (): void => { request.abort() }
+      const onUnmount = (): void => {
+        request.abort()
+      }
       controller.signal.addEventListener('abort', onUnmount)
       let timedOut = false
-      const deadline = setTimeout(() => { timedOut = true; request.abort() }, STATUS_REQUEST_TIMEOUT_MS)
+      const deadline = setTimeout(() => {
+        timedOut = true
+        request.abort()
+      }, STATUS_REQUEST_TIMEOUT_MS)
       try {
-        const status = await fetchRemoteRuntimeStatus(chamberInstanceId, { expectedFingerprint, signal: request.signal })
+        const status = await fetchRemoteRuntimeStatus(chamberInstanceId, {
+          expectedFingerprint,
+          signal: request.signal,
+        })
         if (!cancelled && applyRemoteStatus(status, seq)) {
-          if ((lastPhaseRef.current === 'installing' || lastPhaseRef.current === 'applying')
-            && status.phase !== 'installing' && status.phase !== 'applying') {
-            setVersionsEpoch((epoch) => epoch + 1)
+          if (
+            (lastPhaseRef.current === 'installing' || lastPhaseRef.current === 'applying') &&
+            status.phase !== 'installing' &&
+            status.phase !== 'applying'
+          ) {
+            setVersionsEpoch(epoch => epoch + 1)
           }
           lastPhaseRef.current = status.phase
           setStatusError(null)
@@ -369,7 +396,10 @@ function GatewayRuntimeSection({
       } finally {
         clearTimeout(deadline)
         controller.signal.removeEventListener('abort', onUnmount)
-        if (!cancelled) timer = setTimeout(() => { void tick() }, STATUS_POLL_MS)
+        if (!cancelled)
+          timer = setTimeout(() => {
+            void tick()
+          }, STATUS_POLL_MS)
       }
     }
     void tick()
@@ -378,7 +408,7 @@ function GatewayRuntimeSection({
       controller.abort()
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [chamberInstanceId, expectedFingerprint])
+  }, [chamberInstanceId, expectedFingerprint, applyRemoteStatus])
 
   // Version list: pulled on entry and re-pulled after a status change
   // (versionsEpoch) or an explicit「检查更新」(checkIntent). BACKGROUND pulls
@@ -396,13 +426,13 @@ function GatewayRuntimeSection({
       controller.abort()
     }, 30_000)
     fetchRemoteRuntimeVersions(chamberInstanceId, { expectedFingerprint, signal: controller.signal })
-      .then((versions) => {
+      .then(versions => {
         if (!cancelled) {
           setRemoteVersions(versions)
           setVersionsError(null)
         }
       })
-      .catch((error) => {
+      .catch(error => {
         if (cancelled) return
         if (controller.signal.aborted && timedOut) {
           setVersionsError(tRef.current('dshRuntimeVersionsRefreshTimeout'))
@@ -438,13 +468,14 @@ function GatewayRuntimeSection({
   }, [remoteVersions])
 
   const remoteActive = remoteStatus?.activeVersion ?? null
-  const latestTag = useMemo(
-    () => sortedVersions.find(entry => entry.latest)?.version ?? null,
-    [sortedVersions],
-  )
+  const latestTag = useMemo(() => sortedVersions.find(entry => entry.latest)?.version ?? null, [sortedVersions])
 
   const { chosen: chosenRemote, choose: chooseRemote } = useRuntimeSelection(
-    remoteStatus !== null, sortedVersions, latestTag, remoteActive, remoteStatus?.builtinVersion ?? null,
+    remoteStatus !== null,
+    sortedVersions,
+    latestTag,
+    remoteActive,
+    remoteStatus?.builtinVersion ?? null,
   )
   const isActiveRemote = chosenRemote !== null && chosenRemote === remoteActive
   // Direction-aware merged primary action: one button covers both directions —
@@ -486,66 +517,74 @@ function GatewayRuntimeSection({
   //   禁用 = 忙碌相位、pending、恢复相位、启动受阻、只读平台；可用 = idle/applied/失败带操作错误。
   // restarting prop（父层 POST /restart 202 → pollGatewayReady settle 全窗口）一并计入——
   // 只依赖服务端 restart 轮询相位会留下两个解禁窗口。按钮常驻显示、相位禁用而非隐藏。
-  const checkMachineBusy = restarting || (remoteStatus !== null && (
-    remoteStatus.phase === 'installing'
-    || remoteStatus.phase === 'applying'
-    || remoteStatus.phase === 'pending'
-    || remoteStatus.phase === 'snapshot-failed'
-    || remoteStatus.phase === 'swap-attempted'
-    || remoteStatus.phase === 'restore-blocked'
-    || remoteStatus.restart === 'running'
-    || (remoteStatus.startupBlockedReason !== null && remoteStatus.startupBlockedReason !== '')
-    || remoteStatus.mutationsAllowed === false
-  ))
+  const checkMachineBusy =
+    restarting ||
+    (remoteStatus !== null &&
+      (remoteStatus.phase === 'installing' ||
+        remoteStatus.phase === 'applying' ||
+        remoteStatus.phase === 'pending' ||
+        remoteStatus.phase === 'snapshot-failed' ||
+        remoteStatus.phase === 'swap-attempted' ||
+        remoteStatus.phase === 'restore-blocked' ||
+        remoteStatus.restart === 'running' ||
+        (remoteStatus.startupBlockedReason !== null && remoteStatus.startupBlockedReason !== '') ||
+        remoteStatus.mutationsAllowed === false))
 
-  const runRemoteAction = useCallback(async (task: (signal: AbortSignal) => Promise<unknown>): Promise<void> => {
-    // React state is not a synchronous mutex: two clicks in one render can both
-    // observe actionBusy=false, so fence before the first await and keep one abort
-    // owner for instance switches/unmount.
-    // 同帧检查围栏：checkIntent 在点击当帧置位、到版本列表 settle 才清——mutation
-    // 入口必须与其渲染级冻结同语义，否则同帧可双放行（ref 是唯一同步防线）。
-    if (actionInFlight.current || checkIntent.current) return
-    actionInFlight.current = true
-    const controller = new AbortController()
-    actionController.current = controller
-    // Bound the WHOLE action (its hops and any settle poll run on this
-    // controller's signal) with REMOTE_ACTION_TIMEOUT_MS: a wedged hop would
-    // otherwise leave the dialog pending forever — and it deliberately ignores
-    // cancel, Escape, mask click and header close while pending.
-    let timedOut = false
-    const timeout = setTimeout(() => {
-      timedOut = true
-      controller.abort()
-    }, REMOTE_ACTION_TIMEOUT_MS)
-    setActionBusy(true)
-    setActionError(null)
-    try {
-      await task(controller.signal)
-    } catch (error) {
-      // The abort of a SUPERSEDED action (instance switch / unmount) stays
-      // silent; OUR deadline reports itself with localized copy.
-      if (timedOut) {
-        if (componentActive.current) setActionError(tRef.current('dshRuntimeActionTimeout'))
-      } else if (!controller.signal.aborted && componentActive.current) {
-        setActionError(errorMessage(error))
+  const runRemoteAction = useCallback(
+    async (task: (signal: AbortSignal) => Promise<unknown>): Promise<void> => {
+      // React state is not a synchronous mutex: two clicks in one render can both
+      // observe actionBusy=false, so fence before the first await and keep one abort
+      // owner for instance switches/unmount.
+      // 同帧检查围栏：checkIntent 在点击当帧置位、到版本列表 settle 才清——mutation
+      // 入口必须与其渲染级冻结同语义，否则同帧可双放行（ref 是唯一同步防线）。
+      if (actionInFlight.current || checkIntent.current) return
+      actionInFlight.current = true
+      const controller = new AbortController()
+      actionController.current = controller
+      // Bound the WHOLE action (its hops and any settle poll run on this
+      // controller's signal) with REMOTE_ACTION_TIMEOUT_MS: a wedged hop would
+      // otherwise leave the dialog pending forever — and it deliberately ignores
+      // cancel, Escape, mask click and header close while pending.
+      let timedOut = false
+      const timeout = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, REMOTE_ACTION_TIMEOUT_MS)
+      setActionBusy(true)
+      setActionError(null)
+      try {
+        await task(controller.signal)
+      } catch (error) {
+        // The abort of a SUPERSEDED action (instance switch / unmount) stays
+        // silent; OUR deadline reports itself with localized copy.
+        if (timedOut) {
+          if (componentActive.current) setActionError(tRef.current('dshRuntimeActionTimeout'))
+        } else if (!controller.signal.aborted && componentActive.current) {
+          setActionError(errorMessage(error))
+        }
+      } finally {
+        clearTimeout(timeout)
+        if (actionController.current === controller) {
+          actionController.current = null
+          actionInFlight.current = false
+          if (componentActive.current) setActionBusy(false)
+        }
       }
-    } finally {
-      clearTimeout(timeout)
-      if (actionController.current === controller) {
-        actionController.current = null
-        actionInFlight.current = false
-        if (componentActive.current) setActionBusy(false)
-      }
-    }
-  }, [setActionError])
+    },
+    [setActionError],
+  )
 
   const onApplySelected = useCallback(() => {
     if (chosenRemote === null || isActiveRemote || mutationDisabled) return
-    void runRemoteAction(async (signal) => {
+    void runRemoteAction(async signal => {
       // select = async install job (202, progress via status.phase); after it
       // settles apply() arms the next-startup switch: select records the choice
       // WITHOUT pending, apply is the separate action that arms it.
-      const result = await remoteRuntimeAction(chamberInstanceId, { kind: 'select', version: chosenRemote }, { expectedFingerprint, signal })
+      const result = await remoteRuntimeAction(
+        chamberInstanceId,
+        { kind: 'select', version: chosenRemote },
+        { expectedFingerprint, signal },
+      )
       if (result.status === 202) {
         const seq = nextStatusSeq()
         const status = await pollRemoteRuntimeUntilSettled(chamberInstanceId, 'select', { expectedFingerprint, signal })
@@ -555,9 +594,18 @@ function GatewayRuntimeSection({
         await remoteRuntimeAction(chamberInstanceId, { kind: 'apply' }, { expectedFingerprint, signal })
       }
       // The install may have added a cached tree — refresh the selector.
-      setVersionsEpoch((epoch) => epoch + 1)
+      setVersionsEpoch(epoch => epoch + 1)
     })
-  }, [chamberInstanceId, expectedFingerprint, chosenRemote, isActiveRemote, mutationDisabled, remoteActive, runRemoteAction])
+  }, [
+    chamberInstanceId,
+    expectedFingerprint,
+    applyRemoteStatus,
+    chosenRemote,
+    isActiveRemote,
+    mutationDisabled,
+    remoteActive,
+    runRemoteAction,
+  ])
 
   // 确认走应用内对话框（原 confirm(message) 正文即对话框描述）；取消 = 什么都不做。
   // 每个 request 带 `stillValid` —— 与 ARM 时同一谓词、读 liveFacts 的当前事实，
@@ -570,9 +618,10 @@ function GatewayRuntimeSection({
       confirmLabel: t('dshRuntimeResetBuiltin'),
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => restoreBuiltinStillValid(liveFacts.current),
-      run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'restore-builtin' }, { expectedFingerprint, signal })
-      }),
+      run: () =>
+        runRemoteAction(async signal => {
+          await remoteRuntimeAction(chamberInstanceId, { kind: 'restore-builtin' }, { expectedFingerprint, signal })
+        }),
     })
   }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
@@ -584,9 +633,10 @@ function GatewayRuntimeSection({
       confirmLabel: t('dshRuntimeRetryApply'),
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => retryApplyStillValid(liveFacts.current),
-      run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'retry-apply' }, { expectedFingerprint, signal })
-      }),
+      run: () =>
+        runRemoteAction(async signal => {
+          await remoteRuntimeAction(chamberInstanceId, { kind: 'retry-apply' }, { expectedFingerprint, signal })
+        }),
     })
   }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
@@ -598,28 +648,37 @@ function GatewayRuntimeSection({
       confirmLabel: t('dshRuntimeRetryRestore'),
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => retryRestoreStillValid(liveFacts.current),
-      run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'retry-restore' }, { expectedFingerprint, signal })
-      }),
+      run: () =>
+        runRemoteAction(async signal => {
+          await remoteRuntimeAction(chamberInstanceId, { kind: 'retry-restore' }, { expectedFingerprint, signal })
+        }),
     })
   }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   // 清理已安装版本：候选来自服务端 removableVersions；目标版本在 arm 时捕获，
   // accept 时要求它仍在当前候选表里 —— 否则会递出对话框点名之外的版本。
-  const onCleanupRemote = useCallback((version: string) => {
-    if (!cleanupVersionStillValid(liveFacts.current, version)) return
-    askConfirm({
-      title: t('dshRuntimeCleanupConfirmTitle', { version }),
-      description: t('dshRuntimeCleanupConfirmBody'),
-      confirmLabel: t('dshRuntimeCleanupVersion'),
-      pendingLabel: t('dshRuntimeRemoteApplying'),
-      stillValid: () => cleanupVersionStillValid(liveFacts.current, version),
-      run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'cleanup-version', version }, { expectedFingerprint, signal })
-        setVersionsEpoch((epoch) => epoch + 1)
-      }),
-    })
-  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
+  const onCleanupRemote = useCallback(
+    (version: string) => {
+      if (!cleanupVersionStillValid(liveFacts.current, version)) return
+      askConfirm({
+        title: t('dshRuntimeCleanupConfirmTitle', { version }),
+        description: t('dshRuntimeCleanupConfirmBody'),
+        confirmLabel: t('dshRuntimeCleanupVersion'),
+        pendingLabel: t('dshRuntimeRemoteApplying'),
+        stillValid: () => cleanupVersionStillValid(liveFacts.current, version),
+        run: () =>
+          runRemoteAction(async signal => {
+            await remoteRuntimeAction(
+              chamberInstanceId,
+              { kind: 'cleanup-version', version },
+              { expectedFingerprint, signal },
+            )
+            setVersionsEpoch(epoch => epoch + 1)
+          }),
+      })
+    },
+    [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm],
+  )
 
   // 恢复回滚前数据：row 在 idle 且存在暂存时出现，恢复 half 会进入
   // restore-blocked 由 retry-restore 续作。暂存名同样在 arm 时捕获，accept 时
@@ -634,9 +693,14 @@ function GatewayRuntimeSection({
       confirmLabel: t('dshRuntimeRestorePreRollback'),
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => restorePreRollbackStillValid(liveFacts.current, stashName),
-      run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'restore-pre-rollback', stashName }, { expectedFingerprint, signal })
-      }),
+      run: () =>
+        runRemoteAction(async signal => {
+          await remoteRuntimeAction(
+            chamberInstanceId,
+            { kind: 'restore-pre-rollback', stashName },
+            { expectedFingerprint, signal },
+          )
+        }),
     })
   }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
@@ -650,22 +714,26 @@ function GatewayRuntimeSection({
       confirmLabel: t('dshRuntimeRecoverMetadata'),
       pendingLabel: t('dshRuntimeRemoteApplying'),
       stillValid: () => recoverMetadataStillValid(liveFacts.current),
-      run: () => runRemoteAction(async (signal) => {
-        await remoteRuntimeAction(chamberInstanceId, { kind: 'recover-metadata' }, { expectedFingerprint, signal })
-      }),
+      run: () =>
+        runRemoteAction(async signal => {
+          await remoteRuntimeAction(chamberInstanceId, { kind: 'recover-metadata' }, { expectedFingerprint, signal })
+        }),
     })
   }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
 
   // Metadata corruption notice rows (same copy as the local branch; the fields
   // are absent on pre-recovery servers, so the block never renders).
-  const metadataComponentsText = (remoteStatus?.metadataComponents ?? []).length > 0
-    ? (remoteStatus?.metadataComponents ?? []).map(component => metadataComponentText(component as RuntimeMetadataComponent, t))
-      .join(t('dshRuntimeMetadataComponentSeparator'))
-    : t('dshRuntimeMetadataComponentUnknown')
-  const remoteMetadataBlocked = remoteStatus !== null
-    && (remoteStatus.metadataHealth === 'selection-corrupt'
-      || remoteStatus.metadataHealth === 'recovery-in-progress'
-      || remoteStatus.metadataHealth === 'recovery-marker-corrupt')
+  const metadataComponentsText =
+    (remoteStatus?.metadataComponents ?? []).length > 0
+      ? (remoteStatus?.metadataComponents ?? [])
+          .map(component => metadataComponentText(component as RuntimeMetadataComponent, t))
+          .join(t('dshRuntimeMetadataComponentSeparator'))
+      : t('dshRuntimeMetadataComponentUnknown')
+  const remoteMetadataBlocked =
+    remoteStatus !== null &&
+    (remoteStatus.metadataHealth === 'selection-corrupt' ||
+      remoteStatus.metadataHealth === 'recovery-in-progress' ||
+      remoteStatus.metadataHealth === 'recovery-marker-corrupt')
 
   // Apply now on the gateway: the pending immediate-switch action goes through
   // the 202 route, polls the applying window to settlement, then refreshes the
@@ -682,61 +750,73 @@ function GatewayRuntimeSection({
       // accept re-checks that the server still has THAT pending version
       // (apply-now targets the server's current pending record).
       stillValid: () => applyNowStillValid(liveFacts.current, target),
-      run: () => runRemoteAction(async (signal) => {
-        const result = await remoteRuntimeAction(chamberInstanceId, { kind: 'apply-now' }, { expectedFingerprint, signal })
-        if (result.status === 202) {
-          const seq = nextStatusSeq()
-          const status = await pollRemoteRuntimeUntilSettled(chamberInstanceId, 'apply-now', { expectedFingerprint, signal })
-          if (!signal.aborted) applyRemoteStatus(status, seq)
-        }
-        setVersionsEpoch((epoch) => epoch + 1)
-      }),
+      run: () =>
+        runRemoteAction(async signal => {
+          const result = await remoteRuntimeAction(
+            chamberInstanceId,
+            { kind: 'apply-now' },
+            { expectedFingerprint, signal },
+          )
+          if (result.status === 202) {
+            const seq = nextStatusSeq()
+            const status = await pollRemoteRuntimeUntilSettled(chamberInstanceId, 'apply-now', {
+              expectedFingerprint,
+              signal,
+            })
+            if (!signal.aborted) applyRemoteStatus(status, seq)
+          }
+          setVersionsEpoch(epoch => epoch + 1)
+        }),
     })
-  }, [chamberInstanceId, expectedFingerprint, t, runRemoteAction, askConfirm])
+  }, [chamberInstanceId, expectedFingerprint, applyRemoteStatus, t, runRemoteAction, askConfirm])
 
   const registryOrigin = remoteStatus?.registry ?? ''
-  const registryMode = registryOrigin === NPMJS || registryOrigin === NPMMIRROR
-    ? registryOrigin
-    : CUSTOM_REGISTRY
+  const registryMode = registryOrigin === NPMJS || registryOrigin === NPMMIRROR ? registryOrigin : CUSTOM_REGISTRY
 
   useEffect(() => {
     setRegistrySelection(registryMode)
     if (registryMode === CUSTOM_REGISTRY) setCustomOrigin(registryOrigin)
   }, [registryMode, registryOrigin])
 
-  const onApplyRegistry = useCallback(async (origin: string): Promise<void> => {
-    // checkIntent 同帧围栏：registry PUT 属「检查在途冻结」的变更面。
-    if (registryInFlight.current || checkIntent.current) return
-    registryInFlight.current = true
-    const controller = new AbortController()
-    registryController.current = controller
-    setRegistryBusy(true)
-    setRegistryError(null)
-    try {
-      const result = await remoteRuntimeSetRegistry(chamberInstanceId, origin, { expectedFingerprint, signal: controller.signal })
-      if (!controller.signal.aborted && componentActive.current) {
-        setRegistryEditing(false)
-        // The server's own echo (canonical origin) is authoritative: reflect it
-        // IMMEDIATELY instead of waiting for the next ~3s tick — the instant
-        // feedback the local branch gets from its optimistic overlay. The echo
-        // also takes a NEWER sequence number, so a poll GET that snapshotted the
-        // OLD origin before the PUT and lands afterwards cannot revert the row
-        // for one interval.
-        statusAppliedSeq.current = nextStatusSeq()
-        setRemoteStatus((current) => current === null
-          ? current
-          : { ...current, registry: result.origin, registryError: null })
+  const onApplyRegistry = useCallback(
+    async (origin: string): Promise<void> => {
+      // checkIntent 同帧围栏：registry PUT 属「检查在途冻结」的变更面。
+      if (registryInFlight.current || checkIntent.current) return
+      registryInFlight.current = true
+      const controller = new AbortController()
+      registryController.current = controller
+      setRegistryBusy(true)
+      setRegistryError(null)
+      try {
+        const result = await remoteRuntimeSetRegistry(chamberInstanceId, origin, {
+          expectedFingerprint,
+          signal: controller.signal,
+        })
+        if (!controller.signal.aborted && componentActive.current) {
+          setRegistryEditing(false)
+          // The server's own echo (canonical origin) is authoritative: reflect it
+          // IMMEDIATELY instead of waiting for the next ~3s tick — the instant
+          // feedback the local branch gets from its optimistic overlay. The echo
+          // also takes a NEWER sequence number, so a poll GET that snapshotted the
+          // OLD origin before the PUT and lands afterwards cannot revert the row
+          // for one interval.
+          statusAppliedSeq.current = nextStatusSeq()
+          setRemoteStatus(current =>
+            current === null ? current : { ...current, registry: result.origin, registryError: null },
+          )
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && componentActive.current) setRegistryError(errorMessage(error))
+      } finally {
+        if (registryController.current === controller) {
+          registryController.current = null
+          registryInFlight.current = false
+          if (componentActive.current) setRegistryBusy(false)
+        }
       }
-    } catch (error) {
-      if (!controller.signal.aborted && componentActive.current) setRegistryError(errorMessage(error))
-    } finally {
-      if (registryController.current === controller) {
-        registryController.current = null
-        registryInFlight.current = false
-        if (componentActive.current) setRegistryBusy(false)
-      }
-    }
-  }, [chamberInstanceId, expectedFingerprint])
+    },
+    [chamberInstanceId, expectedFingerprint],
+  )
 
   // 「检查更新」：gateway 侧 = 从 registry 重拉版本列表（服务端无周期出网）。
   // 同步 ref 围栏防同帧双击；忙碌态「正在检查更新…」保持到列表真正 settle。
@@ -747,51 +827,51 @@ function GatewayRuntimeSection({
     // 新检查起始即清上次失败行，否则旧超时/错误文案会与「正在检查更新…」
     // 整个新检查期间并存（local 侧 onTestRegistry 点击即清 registryError 同语义）。
     setVersionsError(null)
-    setVersionsEpoch((epoch) => epoch + 1)
+    setVersionsEpoch(epoch => epoch + 1)
   }, [])
 
   // Retryability derives from the server's own phase projection (the routes
   // refuse with 409 no_retry_target otherwise): retry-apply resumes an
   // interrupted pointer switch / snapshot failure, retry-restore a data restore.
-  const canRetryApplyRemote = remoteStatus !== null
-    && (remoteStatus.phase === 'swap-attempted' || remoteStatus.phase === 'snapshot-failed')
-  const canRetryRestoreRemote = remoteStatus !== null
-    && remoteStatus.phase === 'restore-blocked'
+  const canRetryApplyRemote =
+    remoteStatus !== null && (remoteStatus.phase === 'swap-attempted' || remoteStatus.phase === 'snapshot-failed')
+  const canRetryRestoreRemote = remoteStatus !== null && remoteStatus.phase === 'restore-blocked'
 
   // 「恢复内建」可见性：active == builtin 时恢复是 no-op，不显示；仅普通 pending
   // （中止待应用切换的逃生口）保留。recovery 相位与一切 startupBlocked 状态不显示
   // （server 恢复门只开放各自 retry/recover-metadata，armed reset 会被核心复阻并残留、
   // 劫持后续 retry），否则按钮是 409 死路；installing/applying 忙碌窗仍渲染但随行禁用。
   // active/builtin 未知时保守显示；hasOverride 与 server 路由（runtime_no_override）同口径。
-  const remoteRecoveryPhase = remoteStatus !== null
-    && (remoteStatus.phase === 'swap-attempted'
-      || remoteStatus.phase === 'snapshot-failed'
-      || remoteStatus.phase === 'restore-blocked')
-  const remoteStartupBlocked = remoteStatus !== null
-    && remoteStatus.startupBlockedReason !== null
-    && remoteStatus.startupBlockedReason !== ''
-  const remoteResetEscapeHatch = remoteStatus !== null
-    && remoteStatus.phase === 'pending'
-  const restoreBuiltinVisible = remoteStatus !== null
-    && remoteStatus.hasOverride
-    && !remoteRecoveryPhase
-    && !remoteStartupBlocked
-    && !checkingVersions
-    && (remoteResetEscapeHatch
-      || remoteStatus.activeVersion === null
-      || remoteStatus.builtinVersion === null
-      || remoteStatus.activeVersion !== remoteStatus.builtinVersion)
+  const remoteRecoveryPhase =
+    remoteStatus !== null &&
+    (remoteStatus.phase === 'swap-attempted' ||
+      remoteStatus.phase === 'snapshot-failed' ||
+      remoteStatus.phase === 'restore-blocked')
+  const remoteStartupBlocked =
+    remoteStatus !== null && remoteStatus.startupBlockedReason !== null && remoteStatus.startupBlockedReason !== ''
+  const remoteResetEscapeHatch = remoteStatus !== null && remoteStatus.phase === 'pending'
+  const restoreBuiltinVisible =
+    remoteStatus !== null &&
+    remoteStatus.hasOverride &&
+    !remoteRecoveryPhase &&
+    !remoteStartupBlocked &&
+    !checkingVersions &&
+    (remoteResetEscapeHatch ||
+      remoteStatus.activeVersion === null ||
+      remoteStatus.builtinVersion === null ||
+      remoteStatus.activeVersion !== remoteStatus.builtinVersion)
   // 「内建版本」行引导（镜像 local 分支）：选中与内建锚同版本、存在 hasOverride
   // 且该版本尚未装成受管树时，主按钮引导「恢复内建」（清指针回内建锚，零下载），
   // 把同版本下载并另装受管树降级为显式次要动作；已缓存时保持普通切换。
-  const remoteBuiltinGuide = chosenRemote !== null
-    && !isActiveRemote
-    && remoteStatus !== null
-    && remoteStatus.builtinVersion !== null
-    && chosenRemote === remoteStatus.builtinVersion
-    && remoteStatus.hasOverride === true
-    && !restoreBuiltinDisabled
-    && !sortedVersions.some((entry) => entry.version === chosenRemote && entry.cached)
+  const remoteBuiltinGuide =
+    chosenRemote !== null &&
+    !isActiveRemote &&
+    remoteStatus !== null &&
+    remoteStatus.builtinVersion !== null &&
+    chosenRemote === remoteStatus.builtinVersion &&
+    remoteStatus.hasOverride === true &&
+    !restoreBuiltinDisabled &&
+    !sortedVersions.some(entry => entry.version === chosenRemote && entry.cached)
 
   const view = remoteStatus === null ? null : remoteRuntimeStatusView(remoteStatus)
   // Unified status badge, same pill vocabulary as the local branch; the projection
@@ -805,25 +885,22 @@ function GatewayRuntimeSection({
   const statusText = useMemo(() => {
     if (view === null) return null
     const title = t(view.titleKey, view.params)
-    return view.detail !== null && view.detail !== ''
-      ? `${title}：${view.detail}`
-      : title
+    return view.detail !== null && view.detail !== '' ? `${title}：${view.detail}` : title
   }, [view, t])
   // Idle has no claim line (no 已是最新/可用 verdict): the healthy state is the
   // badge alone. Pending keeps its detail line ("将于下次启动切换到 vX"). While a
   // USER check is in flight the status line is suppressed together with the
   // checking badge, mirroring the local branch's checking-phase presentation.
-  const statusTextVisible = view !== null
-    && !checkingVersions
-    && (view.kind !== 'idle' || remoteStatus?.phase === 'pending')
+  const statusTextVisible =
+    view !== null && !checkingVersions && (view.kind !== 'idle' || remoteStatus?.phase === 'pending')
 
   const remoteProgress = remoteStatus?.progress ?? null
-  const remoteShowProgress = remoteProgress !== null
-    || remoteStatus?.phase === 'installing' || remoteStatus?.phase === 'applying'
-  const remoteProgressPercent = remoteProgress?.stage === 'download'
-    && typeof remoteProgress.total === 'number' && remoteProgress.total > 0
-    ? Math.min(100, Math.max(0, Math.round(((remoteProgress.received ?? 0) / remoteProgress.total) * 100)))
-    : null
+  const remoteShowProgress =
+    remoteProgress !== null || remoteStatus?.phase === 'installing' || remoteStatus?.phase === 'applying'
+  const remoteProgressPercent =
+    remoteProgress?.stage === 'download' && typeof remoteProgress.total === 'number' && remoteProgress.total > 0
+      ? Math.min(100, Math.max(0, Math.round(((remoteProgress.received ?? 0) / remoteProgress.total) * 100)))
+      : null
   const remoteProgressLabel = useMemo(() => {
     if (remoteProgress?.stage === 'download') {
       return remoteProgressPercent !== null
@@ -831,30 +908,37 @@ function GatewayRuntimeSection({
         : t('dshRuntimeProgressDownloadingIndeterminate')
     }
     switch (remoteProgress?.stage) {
-      case 'install': return t('dshRuntimeProgressInstalling')
-      case 'prune': return t('dshRuntimeProgressPruning')
-      case 'smoke': return t('dshRuntimeProgressSmoke')
-      case 'publish': return t('dshRuntimeProgressPublishing')
-      default: return t('dshRuntimeProgressApplying')
+      case 'install':
+        return t('dshRuntimeProgressInstalling')
+      case 'prune':
+        return t('dshRuntimeProgressPruning')
+      case 'smoke':
+        return t('dshRuntimeProgressSmoke')
+      case 'publish':
+        return t('dshRuntimeProgressPublishing')
+      default:
+        return t('dshRuntimeProgressApplying')
     }
   }, [remoteProgress, remoteProgressPercent, t])
 
-  const remoteSnapshotText = remoteStatus === null
-    ? null
-    : remoteStatus.snapshotError !== null
-      ? t('dshRuntimeSnapshotFailed', { error: remoteStatus.snapshotError })
-      : remoteStatus.restoreOutcome === 'half'
-        ? t('dshRuntimeSnapshotRestoreHalf')
-        : remoteStatus.restoreOutcome === 'incomplete' || remoteStatus.restoreInProgress === true
-          ? t('dshRuntimeSnapshotRestoreIncomplete')
-          : remoteStatus.snapshotCount === null
-            ? t('dshRuntimeSnapshotUnknown')
-            : t('dshRuntimeSnapshotSummary', {
-                count: remoteStatus.snapshotCount,
-                at: remoteStatus.latestSnapshotAt !== null
-                  ? formatTimestamp(remoteStatus.latestSnapshotAt)
-                  : t('dshRuntimeSnapshotNever'),
-              })
+  const remoteSnapshotText =
+    remoteStatus === null
+      ? null
+      : remoteStatus.snapshotError !== null
+        ? t('dshRuntimeSnapshotFailed', { error: remoteStatus.snapshotError })
+        : remoteStatus.restoreOutcome === 'half'
+          ? t('dshRuntimeSnapshotRestoreHalf')
+          : remoteStatus.restoreOutcome === 'incomplete' || remoteStatus.restoreInProgress === true
+            ? t('dshRuntimeSnapshotRestoreIncomplete')
+            : remoteStatus.snapshotCount === null
+              ? t('dshRuntimeSnapshotUnknown')
+              : t('dshRuntimeSnapshotSummary', {
+                  count: remoteStatus.snapshotCount,
+                  at:
+                    remoteStatus.latestSnapshotAt !== null
+                      ? formatTimestamp(remoteStatus.latestSnapshotAt)
+                      : t('dshRuntimeSnapshotNever'),
+                })
 
   // 未分类残留桶：shared 面的 unclassifiedBytes 必填（parseDiskUsage 对旧服务器
   // 缺省 0）；diskUsage 本身仍可为 null，保留可选链与 ?? 0。
@@ -865,8 +949,12 @@ function GatewayRuntimeSection({
   // 重启 dsh：按钮位于版本选择行（与 select 同一行高基线）；加载/不可达分支
   // 仍单独展示，反馈行（note/error）跟随按钮位置。
   const restartButton = (
-    <Button variant="outline" size="sm"
-      onClick={() => { void onRestartDsh() }}
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        void onRestartDsh()
+      }}
       disabled={remoteRestartDisabled}
     >
       {restarting ? t('dshRuntimeRestarting') : t('dshRuntimeRestartAction')}
@@ -874,8 +962,16 @@ function GatewayRuntimeSection({
   )
   const restartFeedback = (
     <>
-      {restartNote !== null && <p className={css.generalHint} role="status">{restartNote}</p>}
-      {actionError !== null && <p className={css.generalError} role="alert">{actionError}</p>}
+      {restartNote !== null && (
+        <p className={css.generalHint} role="status">
+          {restartNote}
+        </p>
+      )}
+      {actionError !== null && (
+        <p className={css.generalError} role="alert">
+          {actionError}
+        </p>
+      )}
     </>
   )
 
@@ -885,11 +981,17 @@ function GatewayRuntimeSection({
         <h3 className={css.generalGroupTitle}>{t('dshRuntimeTitle')}</h3>
         {statusError !== null ? (
           <>
-            <p className={css.generalError} role="alert">{t('dshRuntimeRemoteUnavailable')}</p>
-            <p className={css.generalError} role="alert">{statusError}</p>
+            <p className={css.generalError} role="alert">
+              {t('dshRuntimeRemoteUnavailable')}
+            </p>
+            <p className={css.generalError} role="alert">
+              {statusError}
+            </p>
           </>
         ) : (
-          <p className={css.generalHint} role="status">{t('dshRuntimeRemoteLoading')}</p>
+          <p className={css.generalHint} role="status">
+            {t('dshRuntimeRemoteLoading')}
+          </p>
         )}
         {restartButton}
         {restartFeedback}
@@ -923,12 +1025,15 @@ function GatewayRuntimeSection({
           </div>
         </div>
       )}
-      {remoteStatus.activeVersion !== null && remoteStatus.builtinVersion !== null
-        && remoteStatus.activeVersion !== remoteStatus.builtinVersion && (
-        /* gateway 的「内建」是部署者经 --dsh-path 提供的锚，不是随包版本，故用
+      {remoteStatus.activeVersion !== null &&
+        remoteStatus.builtinVersion !== null &&
+        remoteStatus.activeVersion !== remoteStatus.builtinVersion && (
+          /* gateway 的「内建」是部署者经 --dsh-path 提供的锚，不是随包版本，故用
            「部署锚」而非 local 的「随应用内建」文案。 */
-        <p className={css.generalHint}>{t('dshRuntimeDeployAnchorRow')} v{remoteStatus.builtinVersion}</p>
-      )}
+          <p className={css.generalHint}>
+            {t('dshRuntimeDeployAnchorRow')} v{remoteStatus.builtinVersion}
+          </p>
+        )}
       {remoteStatus.diskError !== null && (
         <p className={css.generalError} role="alert">
           {t('dshRuntimeDiskError', { error: remoteStatus.diskError })}
@@ -940,7 +1045,11 @@ function GatewayRuntimeSection({
         </p>
       )}
 
-      {statusError !== null && <p className={css.generalHint} role="status">{statusError}</p>}
+      {statusError !== null && (
+        <p className={css.generalHint} role="status">
+          {statusError}
+        </p>
+      )}
       {remoteStatus.connectionState !== null && remoteStatus.connectionState !== 'ready' && (
         <p className={css.generalHint} role="status">
           {t('dshRuntimeRemoteConnState', { state: remoteStatus.connectionState })}
@@ -968,14 +1077,22 @@ function GatewayRuntimeSection({
       )}
       {/* Failure rows stay honest and separate when the status line does not
           already carry them (failed → operationError title; blocked → startupBlockedReason detail). */}
-      {view !== null && view.kind !== 'failed' && remoteStatus.operationError !== null
-        && remoteStatus.operationError !== '' && (
-        <p className={css.generalError} role="alert">{remoteStatus.operationError}</p>
-      )}
-      {view !== null && view.kind !== 'blocked' && remoteStatus.startupBlockedReason !== null
-        && remoteStatus.startupBlockedReason !== '' && (
-        <p className={css.generalError} role="alert">{remoteStatus.startupBlockedReason}</p>
-      )}
+      {view !== null &&
+        view.kind !== 'failed' &&
+        remoteStatus.operationError !== null &&
+        remoteStatus.operationError !== '' && (
+          <p className={css.generalError} role="alert">
+            {remoteStatus.operationError}
+          </p>
+        )}
+      {view !== null &&
+        view.kind !== 'blocked' &&
+        remoteStatus.startupBlockedReason !== null &&
+        remoteStatus.startupBlockedReason !== '' && (
+          <p className={css.generalError} role="alert">
+            {remoteStatus.startupBlockedReason}
+          </p>
+        )}
 
       <h4 className={clsx(css.generalGroupTitle, css.generalGroupTitleBlock)}>{t('dshRuntimeGroupActions')}</h4>
 
@@ -989,29 +1106,38 @@ function GatewayRuntimeSection({
               aria-label={t('dshRuntimeSelectVersion')}
               value={chosenRemote ?? ''}
               disabled={mutationDisabled}
-              onChange={(event) => { chooseRemote(event.target.value) }}
+              onChange={event => {
+                chooseRemote(event.target.value)
+              }}
             >
-              {sortedVersions.length === 0
-                ? <option value="" disabled>{t('dshRuntimeNoVersions')}</option>
-                : sortedVersions.map((entry) => (
+              {sortedVersions.length === 0 ? (
+                <option value="" disabled>
+                  {t('dshRuntimeNoVersions')}
+                </option>
+              ) : (
+                sortedVersions.map(entry => (
                   <option key={entry.version} value={entry.version}>
                     v{entry.version}
                     {entry.version === remoteActive ? ` · ${t('current')}` : ''}
                     {entry.version === remoteStatus?.builtinVersion ? ` · ${t('dshRuntimeBuiltinTag')}` : ''}
-                    {entry.cached ? ` · ${t('dshRuntimeCachedTag')}` : ''}{entry.belowBaseline ? ` · ${t('dshRuntimeBelowBaselineTag')}` : ''}
+                    {entry.cached ? ` · ${t('dshRuntimeCachedTag')}` : ''}
+                    {entry.belowBaseline ? ` · ${t('dshRuntimeBelowBaselineTag')}` : ''}
                   </option>
-                ))}
+                ))
+              )}
             </select>
             <IconChevronDownOutlineRegular className={css.runtimeSelectChevron} aria-hidden="true" />
           </span>
           {/* 更新/切换到 vX 仅在选择版本 ≠ 当前版本时显示；忙碌期间保持可见但禁用
               （带「正在应用…」文案）。选中「内建版本」行且未装受管树时主按钮为「恢复内建」。 */}
           {!isActiveRemote && chosenRemote !== null && (
-            <Button variant="primary" size="sm"
-              onClick={() => { void (remoteBuiltinGuide ? onRestoreBuiltin() : onApplySelected()) }}
-              disabled={remoteBuiltinGuide
-                ? (mutationDisabled || restoreBuiltinDisabled)
-                : mutationDisabled}
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                void (remoteBuiltinGuide ? onRestoreBuiltin() : onApplySelected())
+              }}
+              disabled={remoteBuiltinGuide ? mutationDisabled || restoreBuiltinDisabled : mutationDisabled}
             >
               {remoteBuiltinGuide
                 ? t('dshRuntimeResetBuiltin')
@@ -1029,8 +1155,12 @@ function GatewayRuntimeSection({
             <span className={css.generalHint} role="status">
               {t('dshRuntimeAnchorGuideHint', { version: chosenRemote ?? '' })}
             </span>
-            <Button variant="outline" size="sm"
-              onClick={() => { void onApplySelected() }}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void onApplySelected()
+              }}
               disabled={mutationDisabled}
             >
               {t('dshRuntimeInstallBuiltinTree', { version: chosenRemote ?? '' })}
@@ -1066,8 +1196,12 @@ function GatewayRuntimeSection({
           action appears only while the server gates are open, then the record line. */}
       {remoteStatus.phase === 'pending' && remoteStatus.pending !== null && !remoteGates.applyNowDisabled && (
         <div className={css.updateStatusLine}>
-          <Button variant="primary" size="sm"
-            onClick={() => { void onApplyNowRemote() }}
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              void onApplyNowRemote()
+            }}
           >
             {t('dshRuntimeApplyNowAction')}
           </Button>
@@ -1079,36 +1213,62 @@ function GatewayRuntimeSection({
 
       <div className={css.updateStatusLine}>
         {canRestorePreRollbackRemote && (
-          <Button variant="outline" size="sm"
-            onClick={() => { void onRestorePreRollbackRemote() }}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void onRestorePreRollbackRemote()
+            }}
             disabled={mutationDisabled}
           >
             {t('dshRuntimeRestorePreRollback')}
           </Button>
         )}
         {canRecoverMetadataRemote && (
-          <Button variant="outline" size="sm"
-            onClick={() => { void onRecoverMetadataRemote() }}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void onRecoverMetadataRemote()
+            }}
             disabled={recoverMetadataDisabled}
           >
             {t('dshRuntimeRecoverMetadata')}
           </Button>
         )}
         {restoreBuiltinVisible && !remoteBuiltinGuide && (
-          <Button variant="outline" size="sm"
-            onClick={() => { void onRestoreBuiltin() }}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void onRestoreBuiltin()
+            }}
             disabled={restoreBuiltinDisabled}
           >
             {t('dshRuntimeResetBuiltin')}
           </Button>
         )}
         {canRetryApplyRemote && (
-          <Button variant="outline" size="sm" onClick={() => { void onRetryApply() }} disabled={retryApplyDisabled}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void onRetryApply()
+            }}
+            disabled={retryApplyDisabled}
+          >
             {t('dshRuntimeRetryApply')}
           </Button>
         )}
         {canRetryRestoreRemote && (
-          <Button variant="outline" size="sm" onClick={() => { void onRetryRestore() }} disabled={retryRestoreDisabled}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void onRetryRestore()
+            }}
+            disabled={retryRestoreDisabled}
+          >
             {t('dshRuntimeRetryRestore')}
           </Button>
         )}
@@ -1119,12 +1279,16 @@ function GatewayRuntimeSection({
       {(remoteVersions?.removableVersions ?? []).length > 0 && !checkingVersions && (
         <div className={css.updateStatusLine}>
           <span className={css.generalHint}>{t('dshRuntimeCleanupCandidatesLabel')}</span>
-          {(remoteVersions?.removableVersions ?? []).map((version) => (
-            <Button variant="outline" size="sm"
+          {(remoteVersions?.removableVersions ?? []).map(version => (
+            <Button
+              variant="outline"
+              size="sm"
               key={version}
               disabled={mutationDisabled}
               title={t('dshRuntimeCleanupConfirmTitle', { version })}
-              onClick={() => { onCleanupRemote(version) }}
+              onClick={() => {
+                onCleanupRemote(version)
+              }}
             >
               {t('dshRuntimeCleanupVersion')} v{version}
             </Button>
@@ -1169,7 +1333,7 @@ function GatewayRuntimeSection({
                 aria-label={t('dshRuntimeRegistryLabel')}
                 value={registrySelection}
                 disabled={mutationDisabled}
-                onChange={(event) => {
+                onChange={event => {
                   const value = event.target.value
                   setRegistrySelection(value)
                   if (value !== CUSTOM_REGISTRY) setCustomOrigin('')
@@ -1189,26 +1353,27 @@ function GatewayRuntimeSection({
                 value={customOrigin}
                 placeholder="https://registry.example.com"
                 disabled={mutationDisabled}
-                onChange={(event) => setCustomOrigin(event.target.value)}
-                onKeyDown={(event) => {
+                onChange={event => setCustomOrigin(event.target.value)}
+                onKeyDown={event => {
                   if (event.key === 'Enter' && customOrigin.trim() !== '') {
                     void onApplyRegistry(customOrigin.trim())
                   }
                 }}
               />
             )}
-            <Button variant="outline" size="sm"
-              disabled={mutationDisabled
-                || (registrySelection === CUSTOM_REGISTRY && customOrigin.trim() === '')}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={mutationDisabled || (registrySelection === CUSTOM_REGISTRY && customOrigin.trim() === '')}
               onClick={() => {
-                void onApplyRegistry(
-                  registrySelection === CUSTOM_REGISTRY ? customOrigin.trim() : registrySelection,
-                )
+                void onApplyRegistry(registrySelection === CUSTOM_REGISTRY ? customOrigin.trim() : registrySelection)
               }}
             >
               {registryBusy ? t('dshRuntimeRegistryApplying') : t('dshRuntimeRegistryApply')}
             </Button>
-            <Button variant="outline" size="sm"
+            <Button
+              variant="outline"
+              size="sm"
               disabled={registryBusy}
               onClick={() => {
                 // Cancel resets the controls to the still-effective origin —
@@ -1227,24 +1392,30 @@ function GatewayRuntimeSection({
             <span className={css.generalHint}>
               {t('dshRuntimeRegistryCurrent', { origin: registryOrigin !== '' ? registryOrigin : '—' })}
             </span>
-            <Button variant="outline" size="sm"
+            <Button
+              variant="outline"
+              size="sm"
               disabled={registryBusy || checkingVersions || checkMachineBusy}
-              onClick={onRefreshVersions}>
+              onClick={onRefreshVersions}
+            >
               {checkingVersions ? t('dshRuntimeRegistryChecking') : t('dshRuntimeRegistryCheck')}
             </Button>
-            <Button variant="outline" size="sm"
-              disabled={mutationDisabled}
-              onClick={() => setRegistryEditing(true)}
-            >
+            <Button variant="outline" size="sm" disabled={mutationDisabled} onClick={() => setRegistryEditing(true)}>
               {t('dshRuntimeRegistryEdit')}
             </Button>
           </div>
         )}
       </div>
 
-      {registryError !== null && <p className={css.generalError} role="alert">{registryError}</p>}
+      {registryError !== null && (
+        <p className={css.generalError} role="alert">
+          {registryError}
+        </p>
+      )}
       {remoteStatus.registryError !== null && (
-        <p className={css.generalError} role="alert">{remoteStatus.registryError}</p>
+        <p className={css.generalError} role="alert">
+          {remoteStatus.registryError}
+        </p>
       )}
 
       {/* 数据快照 + 运行时占用：紧凑事实块置于「版本源」之后、段尾；快照行 = 标签
@@ -1266,20 +1437,20 @@ function GatewayRuntimeSection({
                   treeBytes: formatRuntimeBytes(remoteStatus.diskUsage.versionTreeBytes),
                   storeBytes: formatRuntimeBytes(remoteStatus.diskUsage.storeBytes),
                   cacheBytes: formatRuntimeBytes(
-                    remoteStatus.diskUsage.cacheBytes
-                    + remoteStatus.diskUsage.installHomeBytes
-                    + remoteStatus.diskUsage.xdgCacheBytes
-                    + remoteStatus.diskUsage.workBytes,
+                    remoteStatus.diskUsage.cacheBytes +
+                      remoteStatus.diskUsage.installHomeBytes +
+                      remoteStatus.diskUsage.xdgCacheBytes +
+                      remoteStatus.diskUsage.workBytes,
                   ),
                   snapshotBytes: formatRuntimeBytes(remoteStatus.diskUsage.snapshotBytes),
                   recoveryBytes: formatRuntimeBytes(
-                    remoteStatus.diskUsage.preRollbackBytes
-                    + remoteStatus.diskUsage.restoreBackupBytes
-                    + remoteStatus.diskUsage.failureBytes,
+                    remoteStatus.diskUsage.preRollbackBytes +
+                      remoteStatus.diskUsage.restoreBackupBytes +
+                      remoteStatus.diskUsage.failureBytes,
                   ),
                 })}
-                {remoteUnclassifiedBytes > 0
-                  && t('dshRuntimeDiskUnclassified', { unclassifiedBytes: formatRuntimeBytes(remoteUnclassifiedBytes) })}
+                {remoteUnclassifiedBytes > 0 &&
+                  t('dshRuntimeDiskUnclassified', { unclassifiedBytes: formatRuntimeBytes(remoteUnclassifiedBytes) })}
               </span>
             </div>
           )}
@@ -1308,7 +1479,12 @@ export function DshRuntimeSection({
   // Synchronous re-entry gate: the async state update cannot stop a double
   // click in the same frame.
   const restartingRef = useRef(false)
-  useEffect(() => () => { restartPollAbort.current?.abort() }, [])
+  useEffect(
+    () => () => {
+      restartPollAbort.current?.abort()
+    },
+    [],
+  )
   const [customOrigin, setCustomOrigin] = useState('')
   const [registrySelection, setRegistrySelection] = useState(NPMJS)
   const [registryEditing, setRegistryEditing] = useState(false)
@@ -1331,22 +1507,29 @@ export function DshRuntimeSection({
   // arm landing while an action is pending must NOT replace the pending request with
   // a non-pending one (that would silently downgrade the dialog: the following
   // Confirm becomes a no-op and `Modal` has no focus trap to hint it).
-  const askConfirm = useCallback((request: RuntimeConfirmRequest) => {
-    if (confirmStore.getSnapshot().pending) return
-    confirmStore.arm(request)
-  }, [confirmStore])
+  const askConfirm = useCallback(
+    (request: RuntimeConfirmRequest) => {
+      if (confirmStore.getSnapshot().pending) return
+      confirmStore.arm(request)
+    },
+    [confirmStore],
+  )
   const cancelConfirm = useCallback(() => {
     confirmStore.cancel()
   }, [confirmStore])
   const acceptConfirm = useCallback(() => {
-    const result = acceptConfirmStep(confirmStore.getSnapshot(), (run) => {
+    const result = acceptConfirmStep(confirmStore.getSnapshot(), run => {
       confirmStore.beginLaunch()
       // The runners own their failure reporting; the defensive catch keeps a
       // runner that breaks that contract from vanishing as an unhandled
       // rejection while the dialog is armed.
       void run()
-        .catch((error: unknown) => { setActionError(errorMessage(error)) })
-        .finally(() => { confirmStore.settle() })
+        .catch((error: unknown) => {
+          setActionError(errorMessage(error))
+        })
+        .finally(() => {
+          confirmStore.settle()
+        })
     })
     // The armed request re-validated itself before the runner launched and
     // failed — the confirm ends in an honest refusal, never in silence.
@@ -1367,18 +1550,14 @@ export function DshRuntimeSection({
   const actions = useMemo(() => new Set(runtimeAllowedActions(state)), [state])
 
   const registryOrigin = settingsStatus?.settings.registryOrigin ?? NPMJS
-  const registryMode = registryOrigin === NPMJS || registryOrigin === NPMMIRROR
-    ? registryOrigin
-    : CUSTOM_REGISTRY
+  const registryMode = registryOrigin === NPMJS || registryOrigin === NPMMIRROR ? registryOrigin : CUSTOM_REGISTRY
 
   useEffect(() => {
     setRegistrySelection(registryMode)
     if (registryMode === CUSTOM_REGISTRY) setCustomOrigin(registryOrigin)
   }, [registryMode, registryOrigin])
 
-  const { chosen, choose } = useRuntimeSelection(
-    hydrated, versions, state?.latest ?? null, active, bundled,
-  )
+  const { chosen, choose } = useRuntimeSelection(hydrated, versions, state?.latest ?? null, active, bundled)
   const isActive = chosen !== null && chosen === active
   const selectionDirection = runtimeSelectionDirection(chosen, active)
   // 设计 18 §3.4 隐式兼容下限：选中 belowBaseline 版本时给提示（启动门仍是 fatal 覆盖层）。
@@ -1388,7 +1567,7 @@ export function DshRuntimeSection({
   const cleanupCandidates = useMemo(() => {
     if (envGated) return []
     return (state?.explicitlyInstalledVersions ?? [])
-      .filter((version) => version !== active && version !== pending)
+      .filter(version => version !== active && version !== pending)
       .sort((a, b) => compareSemver(b, a) ?? 0)
   }, [envGated, state, active, pending])
 
@@ -1472,9 +1651,7 @@ export function DshRuntimeSection({
     if (restartingRef.current) return
     askConfirm({
       title: t('dshRuntimeRestartAction'),
-      description: t(instanceSource === 'gateway'
-        ? 'dshRuntimeRestartGatewayConfirm'
-        : 'dshRuntimeRestartConfirm'),
+      description: t(instanceSource === 'gateway' ? 'dshRuntimeRestartGatewayConfirm' : 'dshRuntimeRestartConfirm'),
       confirmLabel: t('dshRuntimeRestartAction'),
       pendingLabel: t('dshRuntimeRestarting'),
       // The restart runner's OWN inside-check (runRestartDsh re-reads
@@ -1538,10 +1715,13 @@ export function DshRuntimeSection({
     void runRuntimeAction(() => runtime.restorePreRollback(state?.preRollbackLatestName ?? ''))
   }, [runtime, actions, state, runRuntimeAction])
 
-  const onCleanupVersionDirect = useCallback((version: string) => {
-    if (runtime === null || envGated || !actions.has('cleanup-version')) return
-    void runRuntimeAction(() => runtime.cleanupVersion(version))
-  }, [runtime, envGated, actions, runRuntimeAction])
+  const onCleanupVersionDirect = useCallback(
+    (version: string) => {
+      if (runtime === null || envGated || !actions.has('cleanup-version')) return
+      void runRuntimeAction(() => runtime.cleanupVersion(version))
+    },
+    [runtime, envGated, actions, runRuntimeAction],
+  )
 
   // 失败现场显式清除：主进程权威删除该版本的 failures/*.json 记录；surface 在
   // 点击时刻重取——桥接拆除时绝不能谎报清除成功（与 apply-now 同纪律）。
@@ -1553,49 +1733,49 @@ export function DshRuntimeSection({
     void runRuntimeAction(() => surface.clearFailure(failure.version))
   }, [state, runRuntimeAction])
 
-  const onApplyRegistry = useCallback(async (
-    origin: string,
-    inline: boolean,
-  ): Promise<{ ok: boolean; cancelled: boolean }> => {
-    if (envGated || !actions.has('check')) return { ok: false, cancelled: false }
-    setBusy(true)
-    setApplyingRegistry(true)
-    setRegistryError(null)
-    setOriginError(null)
-    try {
-      const result = await applySettingsPatch({ registryOrigin: origin })
-      if (!result.ok) {
-        // The confirm dialog was declined — not an error; the caller reverts the
-        // edit form so it never claims an origin that was not applied.
-        if (result.code === 'cancelled') {
-          // Declined — close the edit form and reset the controls to the
-          // still-effective origin so a stale unapplied choice never survives.
-          setRegistryEditing(false)
-          setRegistrySelection(registryMode)
-          if (registryMode === CUSTOM_REGISTRY) setCustomOrigin(registryOrigin)
-          else setCustomOrigin('')
-          return { ok: false, cancelled: true }
+  const onApplyRegistry = useCallback(
+    async (origin: string, inline: boolean): Promise<{ ok: boolean; cancelled: boolean }> => {
+      if (envGated || !actions.has('check')) return { ok: false, cancelled: false }
+      setBusy(true)
+      setApplyingRegistry(true)
+      setRegistryError(null)
+      setOriginError(null)
+      try {
+        const result = await applySettingsPatch({ registryOrigin: origin })
+        if (!result.ok) {
+          // The confirm dialog was declined — not an error; the caller reverts the
+          // edit form so it never claims an origin that was not applied.
+          if (result.code === 'cancelled') {
+            // Declined — close the edit form and reset the controls to the
+            // still-effective origin so a stale unapplied choice never survives.
+            setRegistryEditing(false)
+            setRegistrySelection(registryMode)
+            if (registryMode === CUSTOM_REGISTRY) setCustomOrigin(registryOrigin)
+            else setCustomOrigin('')
+            return { ok: false, cancelled: true }
+          }
+          // A validation failure is an inline field error on the custom origin;
+          // any other apply failure surfaces on the general registry line.
+          const error = localizeRegistryError(result.code, result.error, t)
+          if (inline) setOriginError(error)
+          else setRegistryError(error)
+          return { ok: false, cancelled: false }
         }
-        // A validation failure is an inline field error on the custom origin;
-        // any other apply failure surfaces on the general registry line.
-        const error = localizeRegistryError(result.code, result.error, t)
-        if (inline) setOriginError(error)
-        else setRegistryError(error)
+        // Success closes the edit form.
+        setRegistryEditing(false)
+        return { ok: true, cancelled: false }
+      } catch (error) {
+        const message = errorMessage(error)
+        if (inline) setOriginError(message)
+        else setRegistryError(message)
         return { ok: false, cancelled: false }
+      } finally {
+        setApplyingRegistry(false)
+        setBusy(false)
       }
-      // Success closes the edit form.
-      setRegistryEditing(false)
-      return { ok: true, cancelled: false }
-    } catch (error) {
-      const message = errorMessage(error)
-      if (inline) setOriginError(message)
-      else setRegistryError(message)
-      return { ok: false, cancelled: false }
-    } finally {
-      setApplyingRegistry(false)
-      setBusy(false)
-    }
-  }, [envGated, actions, t, registryMode, registryOrigin])
+    },
+    [envGated, actions, t, registryMode, registryOrigin],
+  )
 
   const onTestRegistry = useCallback(async (): Promise<void> => {
     if (runtime === null || !actions.has('check')) return
@@ -1634,24 +1814,37 @@ export function DshRuntimeSection({
       case 'checking':
       case 'available':
         return null
-      case 'downloading': return t('dshRuntimeStatusDownloading', { version })
-      case 'installing': return t('dshRuntimeStatusInstalling', { version })
-      case 'pending': return t('dshRuntimeStatusPending', { version })
+      case 'downloading':
+        return t('dshRuntimeStatusDownloading', { version })
+      case 'installing':
+        return t('dshRuntimeStatusInstalling', { version })
+      case 'pending':
+        return t('dshRuntimeStatusPending', { version })
       // Honest window copy: while a user-triggered apply-now transaction runs the
       // status line names the immediate restart instead of next-launch applying
       // wording; terminal states always take over through their own kinds.
-      case 'applying': return applyNowInFlight
-        ? t('dshRuntimeStatusApplyingNow', { version })
-        : t('dshRuntimeStatusApplying', { version })
-      case 'applied': return t('dshRuntimeStatusApplied', { version })
-      case 'rollback': return t('dshRuntimeStatusRollback', { version, error: detail })
-      case 'rollback-complete': return t('dshRuntimeStatusRollbackComplete', { version })
-      case 'rollback-half': return t('dshRuntimeStatusRollbackHalf', { version, error: detail })
-      case 'restore-incomplete': return t('dshRuntimeStatusRestoreIncomplete', { error: detail })
-      case 'swap-attempted': return t('dshRuntimeStatusSwapAttempted', { version, error: detail })
-      case 'snapshot-failed': return t('dshRuntimeStatusSnapshotFailed', { error: detail })
-      case 'failed': return t('dshRuntimeStatusFailed', { version, error: detail })
-      case 'error': return t('dshRuntimeStatusError', { error: detail })
+      case 'applying':
+        return applyNowInFlight
+          ? t('dshRuntimeStatusApplyingNow', { version })
+          : t('dshRuntimeStatusApplying', { version })
+      case 'applied':
+        return t('dshRuntimeStatusApplied', { version })
+      case 'rollback':
+        return t('dshRuntimeStatusRollback', { version, error: detail })
+      case 'rollback-complete':
+        return t('dshRuntimeStatusRollbackComplete', { version })
+      case 'rollback-half':
+        return t('dshRuntimeStatusRollbackHalf', { version, error: detail })
+      case 'restore-incomplete':
+        return t('dshRuntimeStatusRestoreIncomplete', { error: detail })
+      case 'swap-attempted':
+        return t('dshRuntimeStatusSwapAttempted', { version, error: detail })
+      case 'snapshot-failed':
+        return t('dshRuntimeStatusSnapshotFailed', { error: detail })
+      case 'failed':
+        return t('dshRuntimeStatusFailed', { version, error: detail })
+      case 'error':
+        return t('dshRuntimeStatusError', { error: detail })
     }
   }, [status, t, applyNowInFlight])
 
@@ -1661,14 +1854,19 @@ export function DshRuntimeSection({
 
   const snapshotText = useMemo(() => {
     switch (snapshot.kind) {
-      case 'unknown': return t('dshRuntimeSnapshotUnknown')
-      case 'ready': return t('dshRuntimeSnapshotSummary', {
-        count: snapshot.count ?? 0,
-        at: snapshot.latestAt != null ? formatTimestamp(snapshot.latestAt) : t('dshRuntimeSnapshotNever'),
-      })
-      case 'failed': return t('dshRuntimeSnapshotFailed', { error: snapshot.detail ?? '—' })
-      case 'restore-half': return t('dshRuntimeSnapshotRestoreHalf')
-      case 'restore-incomplete': return t('dshRuntimeSnapshotRestoreIncomplete')
+      case 'unknown':
+        return t('dshRuntimeSnapshotUnknown')
+      case 'ready':
+        return t('dshRuntimeSnapshotSummary', {
+          count: snapshot.count ?? 0,
+          at: snapshot.latestAt != null ? formatTimestamp(snapshot.latestAt) : t('dshRuntimeSnapshotNever'),
+        })
+      case 'failed':
+        return t('dshRuntimeSnapshotFailed', { error: snapshot.detail ?? '—' })
+      case 'restore-half':
+        return t('dshRuntimeSnapshotRestoreHalf')
+      case 'restore-incomplete':
+        return t('dshRuntimeSnapshotRestoreIncomplete')
     }
   }, [snapshot, t])
 
@@ -1683,18 +1881,18 @@ export function DshRuntimeSection({
   // pending/applying/snapshot-failed 是持久化事务的逃生口（可能 active == bundled
   // 但 reset 仍有意——中止待应用切换）保留。任一未知时保守显示（宁显不藏）。
   const resetEscapeHatch = phase === 'pending' || phase === 'applying' || phase === 'snapshot-failed'
-  const canResetVisible = canReset
-    && (resetEscapeHatch || active === null || bundled === null || active !== bundled)
+  const canResetVisible = canReset && (resetEscapeHatch || active === null || bundled === null || active !== bundled)
   // 「内建版本」行引导：选中与随应用内建同版本、存在 hasOverride 且该版本尚未
   // 装成受管树时，主按钮引导「恢复内建」（回随应用副本，零下载）；已缓存时保持
   // 普通切换，同版本下载另装降级为显式次要动作。
-  const builtinGuide = chosen !== null
-    && !isActive
-    && bundled !== null
-    && chosen === bundled
-    && state?.hasOverride === true
-    && canReset
-    && !(versions.some((entry) => entry.version === chosen && entry.cached))
+  const builtinGuide =
+    chosen !== null &&
+    !isActive &&
+    bundled !== null &&
+    chosen === bundled &&
+    state?.hasOverride === true &&
+    canReset &&
+    !versions.some(entry => entry.version === chosen && entry.cached)
   // Immediate-apply: visible only in the pending phase; env/runtimeBlocked/
   // managementSupported are already folded into the action set by runtimeAllowedActions.
   const canApplyNow = actions.has('apply-now')
@@ -1702,14 +1900,14 @@ export function DshRuntimeSection({
   const canRetryRestore = actions.has('retry-restore') && state?.canRetryRestore === true
   const canRecoverMetadata = actions.has('recover-metadata') && state?.canRecoverMetadata === true
   const canCheck = actions.has('check')
-  const canRestorePreRollback = actions.has('restore-pre-rollback')
-    && (state?.preRollbackCount ?? 0) > 0
+  const canRestorePreRollback = actions.has('restore-pre-rollback') && (state?.preRollbackCount ?? 0) > 0
   const operationDisabled = !hydrated || busy || testingRegistry
   const mutationDisabled = operationDisabled || envGated || managementGated
   const registryDisabled = settingsStatus === null || mutationDisabled || !canCheck
-  const metadataComponents = (state?.metadataComponents ?? [])
-    .map(component => metadataComponentText(component, t))
-    .join(t('dshRuntimeMetadataComponentSeparator')) || t('dshRuntimeMetadataComponentUnknown')
+  const metadataComponents =
+    (state?.metadataComponents ?? [])
+      .map(component => metadataComponentText(component, t))
+      .join(t('dshRuntimeMetadataComponentSeparator')) || t('dshRuntimeMetadataComponentUnknown')
 
   // Live install progress: byte-percent while downloading with a declared
   // content-length, stage labels otherwise, indeterminate during phase-only
@@ -1717,9 +1915,10 @@ export function DshRuntimeSection({
   const progress = state?.progress ?? null
   const installingPhase = phase === 'downloading' || phase === 'installing' || phase === 'applying'
   const showProgress = progress !== null || installingPhase
-  const progressPercent = progress?.stage === 'download' && typeof progress.total === 'number' && progress.total > 0
-    ? Math.min(100, Math.max(0, Math.round(((progress.received ?? 0) / progress.total) * 100)))
-    : null
+  const progressPercent =
+    progress?.stage === 'download' && typeof progress.total === 'number' && progress.total > 0
+      ? Math.min(100, Math.max(0, Math.round(((progress.received ?? 0) / progress.total) * 100)))
+      : null
   const progressLabel = useMemo(() => {
     if (progress?.stage === 'download') {
       return progressPercent !== null
@@ -1727,15 +1926,20 @@ export function DshRuntimeSection({
         : t('dshRuntimeProgressDownloadingIndeterminate')
     }
     switch (progress?.stage) {
-      case 'install': return t('dshRuntimeProgressInstalling')
-      case 'prune': return t('dshRuntimeProgressPruning')
-      case 'smoke': return t('dshRuntimeProgressSmoke')
-      case 'publish': return t('dshRuntimeProgressPublishing')
-      default: return phase === 'applying'
-        ? t('dshRuntimeProgressApplying')
-        : phase === 'installing' || phase === 'downloading'
-          ? t('dshRuntimeProgressInstalling')
-          : t('dshRuntimeProgressDownloadingIndeterminate')
+      case 'install':
+        return t('dshRuntimeProgressInstalling')
+      case 'prune':
+        return t('dshRuntimeProgressPruning')
+      case 'smoke':
+        return t('dshRuntimeProgressSmoke')
+      case 'publish':
+        return t('dshRuntimeProgressPublishing')
+      default:
+        return phase === 'applying'
+          ? t('dshRuntimeProgressApplying')
+          : phase === 'installing' || phase === 'downloading'
+            ? t('dshRuntimeProgressInstalling')
+            : t('dshRuntimeProgressDownloadingIndeterminate')
     }
   }, [progress, progressPercent, phase, t])
 
@@ -1784,7 +1988,9 @@ export function DshRuntimeSection({
       <h3 className={css.generalGroupTitle}>{t('dshRuntimeTitle')}</h3>
 
       {!hydrated && (
-        <p className={css.generalHint} role="status">{t('dshRuntimeRemoteLoading')}</p>
+        <p className={css.generalHint} role="status">
+          {t('dshRuntimeRemoteLoading')}
+        </p>
       )}
       <div className={css.updateVersionRow}>
         <p className={css.updateRow}>
@@ -1811,10 +2017,14 @@ export function DshRuntimeSection({
         </div>
       )}
       {active !== null && bundled !== null && active !== bundled && (
-        <p className={css.generalHint}>{t('dshRuntimeBundledRow')} v{bundled}</p>
+        <p className={css.generalHint}>
+          {t('dshRuntimeBundledRow')} v{bundled}
+        </p>
       )}
       {state?.diskError != null && (
-        <p className={css.generalError} role="alert">{t('dshRuntimeDiskError', { error: state.diskError })}</p>
+        <p className={css.generalError} role="alert">
+          {t('dshRuntimeDiskError', { error: state.diskError })}
+        </p>
       )}
       {state?.diskLimitExceeded === true && state.diskLimitBytes !== undefined && (
         <p className={css.generalError} role="status">
@@ -1823,22 +2033,24 @@ export function DshRuntimeSection({
       )}
       {envGated && <p className={css.generalHint}>{t('dshRuntimeEnvHint')}</p>}
       {managementGated && state?.managementUnsupportedReason != null && (
-        <p className={css.generalHint} role="status">{state.managementUnsupportedReason}</p>
+        <p className={css.generalHint} role="status">
+          {state.managementUnsupportedReason}
+        </p>
       )}
-      {state?.runtimeBlocked === true
-        && (state.metadataHealth === 'selection-corrupt' || state.metadataHealth === 'recovery-in-progress') && (
-        <>
-          <p className={css.generalError} role="alert">
-            {t(
-              state.metadataHealth === 'recovery-in-progress'
-                ? 'dshRuntimeMetadataRecoveryInProgress'
-                : 'dshRuntimeMetadataBlocked',
-              { components: metadataComponents },
-            )}
-          </p>
-          <p className={css.generalHint}>{t('dshRuntimeMetadataEvidenceHint')}</p>
-        </>
-      )}
+      {state?.runtimeBlocked === true &&
+        (state.metadataHealth === 'selection-corrupt' || state.metadataHealth === 'recovery-in-progress') && (
+          <>
+            <p className={css.generalError} role="alert">
+              {t(
+                state.metadataHealth === 'recovery-in-progress'
+                  ? 'dshRuntimeMetadataRecoveryInProgress'
+                  : 'dshRuntimeMetadataBlocked',
+                { components: metadataComponents },
+              )}
+            </p>
+            <p className={css.generalHint}>{t('dshRuntimeMetadataEvidenceHint')}</p>
+          </>
+        )}
       {state?.runtimeBlocked === true && state.metadataHealth === 'recovery-marker-corrupt' && (
         <>
           <p className={css.generalError} role="alert">
@@ -1852,19 +2064,19 @@ export function DshRuntimeSection({
       {/* A blocked projection without a metadata-copy row (generic
           runtimeBlockedReason) must still explain itself — never only a red
           badge with everything disabled. */}
-      {state?.runtimeBlocked === true
-        && state.runtimeBlockedReason != null
-        && state.metadataHealth !== 'selection-corrupt'
-        && state.metadataHealth !== 'recovery-in-progress'
-        && state.metadataHealth !== 'recovery-marker-corrupt' && (
-        <p className={css.generalError} role="alert">{state.runtimeBlockedReason}</p>
-      )}
+      {state?.runtimeBlocked === true &&
+        state.runtimeBlockedReason != null &&
+        state.metadataHealth !== 'selection-corrupt' &&
+        state.metadataHealth !== 'recovery-in-progress' &&
+        state.metadataHealth !== 'recovery-marker-corrupt' && (
+          <p className={css.generalError} role="alert">
+            {state.runtimeBlockedReason}
+          </p>
+        )}
       {state?.invalidationNotice != null && (
         <p className={css.generalHint} role="status">
           {t(
-            state.invalidationNotice.recovered
-              ? 'dshRuntimeInvalidationRecovered'
-              : 'dshRuntimeInvalidationFallback',
+            state.invalidationNotice.recovered ? 'dshRuntimeInvalidationRecovered' : 'dshRuntimeInvalidationFallback',
             {
               version: state.invalidationNotice.fromVersion ?? '—',
               at: formatTimestamp(state.invalidationNotice.at),
@@ -1887,42 +2099,54 @@ export function DshRuntimeSection({
               aria-label={t('dshRuntimeSelectVersion')}
               value={chosen ?? ''}
               disabled={mutationDisabled || !canSelect}
-              onChange={(event) => { choose(event.target.value) }}
+              onChange={event => {
+                choose(event.target.value)
+              }}
             >
-              {versions.length === 0
-                ? <option value="" disabled>{t('dshRuntimeNoVersions')}</option>
-                : versions.map((entry: RuntimeVersionEntry) => (
+              {versions.length === 0 ? (
+                <option value="" disabled>
+                  {t('dshRuntimeNoVersions')}
+                </option>
+              ) : (
+                versions.map((entry: RuntimeVersionEntry) => (
                   <option key={entry.version} value={entry.version}>
                     v{entry.version}
                     {entry.version === active ? ` · ${t('current')}` : ''}
                     {entry.version === bundled ? ` · ${t('dshRuntimeBuiltinTag')}` : ''}
-                    {entry.cached ? ` · ${t('dshRuntimeCachedTag')}` : ''}{entry.belowBaseline ? ` · ${t('dshRuntimeBelowBaselineTag')}` : ''}
+                    {entry.cached ? ` · ${t('dshRuntimeCachedTag')}` : ''}
+                    {entry.belowBaseline ? ` · ${t('dshRuntimeBelowBaselineTag')}` : ''}
                   </option>
-                ))}
+                ))
+              )}
             </select>
             <IconChevronDownOutlineRegular className={css.runtimeSelectChevron} aria-hidden="true" />
           </span>
           {/* 更新/切换到 vX 仅在选择版本 ≠ 当前版本时显示；相位门控期间 canInstall 从动作集
               消失——按钮保留但禁用（忙碌副本「正在安装…」+ 进度条），与 gateway 分支对齐。 */}
           {!isActive && chosen !== null && (
-            <Button variant="primary" size="sm"
+            <Button
+              variant="primary"
+              size="sm"
               onClick={builtinGuide ? onReset : onInstall}
-              disabled={builtinGuide
-                ? (mutationDisabled || !canReset)
-                : (mutationDisabled || !canInstall)}>
+              disabled={builtinGuide ? mutationDisabled || !canReset : mutationDisabled || !canInstall}
+            >
               {builtinGuide
                 ? t('dshRuntimeResetBuiltin')
                 : busy && (phase === 'downloading' || phase === 'installing')
                   ? t('dshRuntimeInstalling')
-                  // Unified direction-aware copy: the downgrade action is a
-                  // version SWITCH like any other — never 回滚到 (data-restore
-                  // semantics are decided server-side by the direction formula).
-                  : `${selectionDirection === 'rollback' ? t('dshRuntimeActionSwitch') : t('dshRuntimeActionUpdate')} v${chosen}`}
+                  : // Unified direction-aware copy: the downgrade action is a
+                    // version SWITCH like any other — never 回滚到 (data-restore
+                    // semantics are decided server-side by the direction formula).
+                    `${selectionDirection === 'rollback' ? t('dshRuntimeActionSwitch') : t('dshRuntimeActionUpdate')} v${chosen}`}
             </Button>
           )}
           {/* 重启 dsh：暂态不可用（busy/pending/applying 等）时禁用而非隐藏——能力常驻可见。 */}
-          <Button variant="outline" size="sm"
-            onClick={() => { void onRestartDsh() }}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void onRestartDsh()
+            }}
             disabled={restarting || !canRestartDsh}
           >
             {restarting ? t('dshRuntimeRestarting') : t('dshRuntimeRestartAction')}
@@ -1934,18 +2158,26 @@ export function DshRuntimeSection({
             <span className={css.generalHint} role="status">
               {t('dshRuntimeBuiltinGuideHint', { version: chosen ?? '' })}
             </span>
-            <Button variant="outline" size="sm"
-              onClick={onInstall}
-              disabled={mutationDisabled || !canInstall}>
+            <Button variant="outline" size="sm" onClick={onInstall} disabled={mutationDisabled || !canInstall}>
               {t('dshRuntimeInstallBuiltinTree', { version: chosen ?? '' })}
             </Button>
           </div>
         )}
         {restartNote !== null && (
-          <p className={css.generalHint} role="status">{restartNote}</p>
+          <p className={css.generalHint} role="status">
+            {restartNote}
+          </p>
         )}
-        {belowBaselineNotice !== null && <p className={css.generalHint} role="status">{belowBaselineNotice}</p>}
-        {actionError !== null && <p className={css.generalError} role="alert">{actionError}</p>}
+        {belowBaselineNotice !== null && (
+          <p className={css.generalHint} role="status">
+            {belowBaselineNotice}
+          </p>
+        )}
+        {actionError !== null && (
+          <p className={css.generalError} role="alert">
+            {actionError}
+          </p>
+        )}
       </div>
 
       {/* Pending = the apply-now window: the main [立即应用 v{version}] action plus
@@ -1953,9 +2185,7 @@ export function DshRuntimeSection({
       {phase === 'pending' && pending !== null && canApplyNow && (
         <>
           <div className={css.updateStatusLine}>
-            <Button variant="primary" size="sm"
-              onClick={onApplyNow}
-              disabled={mutationDisabled}>
+            <Button variant="primary" size="sm" onClick={onApplyNow} disabled={mutationDisabled}>
               {t('dshRuntimeApplyNowActionWithVersion', { version: pending })}
             </Button>
           </div>
@@ -1984,9 +2214,7 @@ export function DshRuntimeSection({
             </Button>
           )}
           {canRecoverMetadata && (
-            <Button variant="outline" size="sm"
-              onClick={onRecoverMetadata}
-              disabled={mutationDisabled}>
+            <Button variant="outline" size="sm" onClick={onRecoverMetadata} disabled={mutationDisabled}>
               {t('dshRuntimeRecoverMetadata')}
             </Button>
           )}
@@ -2003,12 +2231,16 @@ export function DshRuntimeSection({
       {cleanupCandidates.length > 0 && actions.has('cleanup-version') && (
         <div className={css.updateStatusLine}>
           <span className={css.generalHint}>{t('dshRuntimeCleanupCandidatesLabel')}</span>
-          {cleanupCandidates.map((version) => (
-            <Button variant="outline" size="sm"
+          {cleanupCandidates.map(version => (
+            <Button
+              variant="outline"
+              size="sm"
               key={version}
               disabled={mutationDisabled}
               title={t('dshRuntimeCleanupConfirmTitle', { version })}
-              onClick={() => { onCleanupVersionDirect(version) }}
+              onClick={() => {
+                onCleanupVersionDirect(version)
+              }}
             >
               {t('dshRuntimeCleanupVersion')} v{version}
             </Button>
@@ -2027,9 +2259,7 @@ export function DshRuntimeSection({
               reason: state.failure.reason,
             })}
           </p>
-          <Button variant="outline" size="sm"
-            disabled={operationDisabled}
-            onClick={onClearFailure}>
+          <Button variant="outline" size="sm" disabled={operationDisabled} onClick={onClearFailure}>
             {t('dshRuntimeClearFailure')}
           </Button>
         </div>
@@ -2054,7 +2284,7 @@ export function DshRuntimeSection({
                 aria-label={t('dshRuntimeRegistryLabel')}
                 value={registrySelection}
                 disabled={registryDisabled}
-                onChange={(event) => {
+                onChange={event => {
                   const value = event.target.value
                   setRegistrySelection(value)
                   if (value !== CUSTOM_REGISTRY) setCustomOrigin('')
@@ -2074,17 +2304,18 @@ export function DshRuntimeSection({
                 value={customOrigin}
                 placeholder="https://registry.example.com"
                 disabled={registryDisabled}
-                onChange={(event) => setCustomOrigin(event.target.value)}
-                onKeyDown={(event) => {
+                onChange={event => setCustomOrigin(event.target.value)}
+                onKeyDown={event => {
                   if (event.key === 'Enter' && customOrigin.trim() !== '') {
                     void onApplyRegistry(customOrigin.trim(), true)
                   }
                 }}
               />
             )}
-            <Button variant="outline" size="sm"
-              disabled={registryDisabled
-                || (registrySelection === CUSTOM_REGISTRY && customOrigin.trim() === '')}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={registryDisabled || (registrySelection === CUSTOM_REGISTRY && customOrigin.trim() === '')}
               onClick={() => {
                 void onApplyRegistry(
                   registrySelection === CUSTOM_REGISTRY ? customOrigin.trim() : registrySelection,
@@ -2094,13 +2325,14 @@ export function DshRuntimeSection({
             >
               {applyingRegistry ? t('dshRuntimeRegistryApplying') : t('dshRuntimeRegistryApply')}
             </Button>
-            <Button variant="outline" size="sm"
-              disabled={applyingRegistry}
-              onClick={() => setRegistryEditing(false)}
-            >
+            <Button variant="outline" size="sm" disabled={applyingRegistry} onClick={() => setRegistryEditing(false)}>
               {t('dshRuntimeRegistryCancel')}
             </Button>
-            {originError !== null && <p className={css.generalError} role="alert">{originError}</p>}
+            {originError !== null && (
+              <p className={css.generalError} role="alert">
+                {originError}
+              </p>
+            )}
           </div>
         ) : (
           <div className={css.updateStatusLine}>
@@ -2109,23 +2341,28 @@ export function DshRuntimeSection({
             </span>
             {/* 「检查更新」常驻显示、相位禁用而非隐藏（与 gateway 分支同一策略，
                 restarting 计入禁用）。 */}
-            <Button variant="outline" size="sm"
+            <Button
+              variant="outline"
+              size="sm"
               disabled={!canCheck || busy || testingRegistry || restarting}
-              onClick={() => { void onTestRegistry() }}
+              onClick={() => {
+                void onTestRegistry()
+              }}
             >
               {testingRegistry ? t('dshRuntimeRegistryChecking') : t('dshRuntimeRegistryCheck')}
             </Button>
-            <Button variant="outline" size="sm"
-              disabled={registryDisabled}
-              onClick={() => setRegistryEditing(true)}
-            >
+            <Button variant="outline" size="sm" disabled={registryDisabled} onClick={() => setRegistryEditing(true)}>
               {t('dshRuntimeRegistryEdit')}
             </Button>
           </div>
         )}
       </div>
 
-      {registryError !== null && <p className={css.generalError} role="alert">{registryError}</p>}
+      {registryError !== null && (
+        <p className={css.generalError} role="alert">
+          {registryError}
+        </p>
+      )}
 
       {/* 数据快照 + 运行时占用：紧凑事实块置于「版本源」之后、段尾；快照行 = 标签
           + 值，磁盘行「运行时占用 {total}」，unclassifiedBytes>0 时追加未分类残留。 */}
@@ -2144,20 +2381,20 @@ export function DshRuntimeSection({
                   treeBytes: formatRuntimeBytes(state.diskUsage.versionTreeBytes),
                   storeBytes: formatRuntimeBytes(state.diskUsage.storeBytes),
                   cacheBytes: formatRuntimeBytes(
-                    state.diskUsage.cacheBytes
-                    + state.diskUsage.installHomeBytes
-                    + state.diskUsage.xdgCacheBytes
-                    + state.diskUsage.workBytes,
+                    state.diskUsage.cacheBytes +
+                      state.diskUsage.installHomeBytes +
+                      state.diskUsage.xdgCacheBytes +
+                      state.diskUsage.workBytes,
                   ),
                   snapshotBytes: formatRuntimeBytes(state.diskUsage.snapshotBytes),
                   recoveryBytes: formatRuntimeBytes(
-                    state.diskUsage.preRollbackBytes
-                    + state.diskUsage.restoreBackupBytes
-                    + state.diskUsage.failureBytes,
+                    state.diskUsage.preRollbackBytes +
+                      state.diskUsage.restoreBackupBytes +
+                      state.diskUsage.failureBytes,
                   ),
                 })}
-                {diskUnclassifiedBytes > 0
-                  && t('dshRuntimeDiskUnclassified', { unclassifiedBytes: formatRuntimeBytes(diskUnclassifiedBytes) })}
+                {diskUnclassifiedBytes > 0 &&
+                  t('dshRuntimeDiskUnclassified', { unclassifiedBytes: formatRuntimeBytes(diskUnclassifiedBytes) })}
               </span>
             </div>
           )}

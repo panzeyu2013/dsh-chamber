@@ -53,13 +53,16 @@ export function createRuntimeActionGuards(deps: RuntimeActionGuardDeps): Runtime
     if (state.kind === 'corrupt' || state.kind === 'unknown') {
       // Coded refusal: runtime_recovery_required maps to 409 (a bare Error would be 500).
       throw Object.assign(
-        new Error(state.kind === 'corrupt'
-          ? 'gateway runtime override metadata is corrupt'
-          : 'gateway runtime override metadata is unreadable: ' + state.detail),
+        new Error(
+          state.kind === 'corrupt'
+            ? 'gateway runtime override metadata is corrupt'
+            : 'gateway runtime override metadata is unreadable: ' + state.detail,
+        ),
         { code: 'runtime_recovery_required' as const },
       )
     }
-    if (state.kind !== 'valid' || shouldInvalidate(state.record, shellVersion) || state.record.pending === null) return null
+    if (state.kind !== 'valid' || shouldInvalidate(state.record, shellVersion) || state.record.pending === null)
+      return null
     return { pending: state.record.pending, record: state.record }
   }
 
@@ -76,9 +79,12 @@ export function createRuntimeActionGuards(deps: RuntimeActionGuardDeps): Runtime
     // Explicit recovery phases, not the normal installed/pending state: only
     // the interrupted-apply/restore reasons carve the pending out here — a
     // FATAL metadata block does NOT (startupBlockReasonOutranksPending is wider).
-    if (record.swapAttempted === true || record.lastOutcome === 'snapshot-failed'
-      || (startupBlockReason !== null
-        && (RETRY_APPLY_REASONS.has(startupBlockReason) || RETRY_RESTORE_REASONS.has(startupBlockReason)))) {
+    if (
+      record.swapAttempted === true ||
+      record.lastOutcome === 'snapshot-failed' ||
+      (startupBlockReason !== null &&
+        (RETRY_APPLY_REASONS.has(startupBlockReason) || RETRY_RESTORE_REASONS.has(startupBlockReason)))
+    ) {
       return null
     }
     return pending
@@ -150,7 +156,10 @@ export function createRuntimeActionGuards(deps: RuntimeActionGuardDeps): Runtime
     }
     const connectionState = deps.getConnectionState()
     if (connectionState === 'starting' || connectionState === 'restarting') {
-      return { code: 'runtime_busy', error: `managed dsh is ${connectionState}; managed profile write refused until it settles` }
+      return {
+        code: 'runtime_busy',
+        error: `managed dsh is ${connectionState}; managed profile write refused until it settles`,
+      }
     }
     return null
   }

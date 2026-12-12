@@ -74,7 +74,7 @@ test('every upstream-derived file matches the pinned vendor bytes and digest', (
 test('the native guest carrier exposes the five invokes and four pushes', () => {
   const bridge = read('src/client/browser/BrowserBridge.ts')
   for (const name of ['acquire', 'release', 'navigate', 'command', 'frame']) {
-    assert.match(bridge, new RegExp(name + '\\(input'), 'missing invoke ' + name)
+    assert.match(bridge, new RegExp(name + '\\(\\s*input'), 'missing invoke ' + name)
   }
   for (const name of ['state', 'openRequested', 'input', 'forwardNeeded']) {
     assert.match(bridge, new RegExp(name + '\\(listener'), 'missing push ' + name)

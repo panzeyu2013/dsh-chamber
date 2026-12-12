@@ -33,8 +33,8 @@ export interface BranchQueryState {
 export const BRANCH_QUERY_STALE_MS = 15_000
 
 /** One query identity: a source and the repository workspace it asks about. */
-export function branchQueryKey(sourceId: string, sourceWorkspaceId: string): string {
-  return `${sourceId}\u0000${sourceWorkspaceId}`
+export function branchQueryKey(sourceId: string, sourceWorkspaceId: string, repoId?: string): string {
+  return JSON.stringify([sourceId, sourceWorkspaceId, repoId])
 }
 
 export function beginBranchQuery(key: string, requestId: number, at: number): BranchQueryState {

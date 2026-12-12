@@ -2,7 +2,11 @@ import type { Writable } from 'node:stream'
 import { MAX_PROTOCOL_FRAME_BYTES } from './node-edges.ts'
 
 /** The sidecar owns one writer. Tests can supply a real Writable with controlled draining. */
-export function createProtocolWriter(stdout: Writable, onWritable: () => void, safeStringify: (value: unknown) => unknown) {
+export function createProtocolWriter(
+  stdout: Writable,
+  onWritable: () => void,
+  safeStringify: (value: unknown) => unknown,
+) {
   /** 出站缓冲上限（8 MiB）：stdout 队内字节超限即拒发，有 id 时回一帧合法错误——
    * 把无界堆积变成有界 + loud 失败。不用 fs.writeSync：真阻塞 fd 上它停住主线程（SIGTERM /
    * stdin-EOF 处理器与强退定时器都跑不了），O_NONBLOCK 管道上直接抛 EAGAIN；两种失败面都
@@ -17,9 +21,12 @@ export function createProtocolWriter(stdout: Writable, onWritable: () => void, s
   let rendererRetryBytes: number | undefined
   function onStdoutWritten(): void {
     const pending = stdout.writableLength
-    if (rendererRetryBytes === undefined || (pending > 0
-      && (queuedStdoutFrames >= MAX_PENDING_STDOUT_WRITES
-        || pending + rendererRetryBytes > MAX_PENDING_STDOUT_BYTES))) return
+    if (
+      rendererRetryBytes === undefined ||
+      (pending > 0 &&
+        (queuedStdoutFrames >= MAX_PENDING_STDOUT_WRITES || pending + rendererRetryBytes > MAX_PENDING_STDOUT_BYTES))
+    )
+      return
     rendererRetryBytes = undefined
     onWritable()
   }
@@ -29,9 +36,10 @@ export function createProtocolWriter(stdout: Writable, onWritable: () => void, s
   function writeBoundedErrorFrame(id: number, error: string): void {
     const text = JSON.stringify({ id, ok: false, error }) + '\n'
     const pendingBytes = stdout.writableLength
-    if (pendingBytes > 0
-        && (pendingBytes + text.length + 1 > MAX_PENDING_STDOUT_BYTES
-            || queuedStdoutFrames >= MAX_PENDING_STDOUT_WRITES)) {
+    if (
+      pendingBytes > 0 &&
+      (pendingBytes + text.length + 1 > MAX_PENDING_STDOUT_BYTES || queuedStdoutFrames >= MAX_PENDING_STDOUT_WRITES)
+    ) {
       console.error(`[sidecar] 出站队列已超限，错误帧（${error}）不再排队`)
       return
     }
@@ -55,7 +63,9 @@ export function createProtocolWriter(stdout: Writable, onWritable: () => void, s
     }
     if (line === undefined || line === null) {
       const id = (frame as { id?: unknown } | null)?.id
-      if (typeof id === 'number') { writeBoundedErrorFrame(id, 'sidecar-frame-not-serializable') }
+      if (typeof id === 'number') {
+        writeBoundedErrorFrame(id, 'sidecar-frame-not-serializable')
+      }
       console.error('[sidecar] 协议帧不可序列化（已丢弃，绝不写非协议字节）：' + String(safeStringify(frame)))
       return 'permanent'
     }
@@ -63,15 +73,15 @@ export function createProtocolWriter(stdout: Writable, onWritable: () => void, s
     // 溢出重同步，>4 MiB 的结果帧 fail-closed 作废该会话全部未决请求。有 id 回合法错误帧；
     // 无 id 的 edge/notify loud 丢弃（edge 由 node 侧超时兜底；notify 单向、core 不可见）。
     // 快判：UTF-16 单元数 × 4 是 UTF-8 字节上界，≤ MAX/4 必然合规；中间带才算精确字节。
-    const lineBytes = line.length * 4 <= MAX_PROTOCOL_FRAME_BYTES
-      ? line.length
-      : Buffer.byteLength(line, 'utf8')
+    const lineBytes = line.length * 4 <= MAX_PROTOCOL_FRAME_BYTES ? line.length : Buffer.byteLength(line, 'utf8')
     if (lineBytes > MAX_PROTOCOL_FRAME_BYTES) {
       const id = (frame as { id?: unknown } | null)?.id
       console.error(
         `[sidecar] 出站帧超过上限（> ${MAX_PROTOCOL_FRAME_BYTES} 字节，实际 ${Buffer.byteLength(line, 'utf8')} 字节）——拒绝发送（出站门）`,
       )
-      if (typeof id === 'number') { writeBoundedErrorFrame(id, 'sidecar-frame-too-large') }
+      if (typeof id === 'number') {
+        writeBoundedErrorFrame(id, 'sidecar-frame-too-large')
+      }
       return 'permanent'
     }
     // 有界背压（非阻塞）：字节（MAX_PENDING_STDOUT_BYTES）+ 排队帧数（MAX_PENDING_STDOUT_WRITES）
@@ -80,17 +90,14 @@ export function createProtocolWriter(stdout: Writable, onWritable: () => void, s
     const pendingBytes = stdout.writableLength
     if (pendingBytes > 0) {
       const exactBytes = Buffer.byteLength(line, 'utf8')
-      if (pendingBytes + exactBytes + 1 > MAX_PENDING_STDOUT_BYTES
-          || queuedStdoutFrames >= MAX_PENDING_STDOUT_WRITES) {
+      if (pendingBytes + exactBytes + 1 > MAX_PENDING_STDOUT_BYTES || queuedStdoutFrames >= MAX_PENDING_STDOUT_WRITES) {
         const { id, notify } = frame as { id?: unknown; notify?: unknown }
         console.error(
           `[sidecar] 出站缓冲超过上限（队内 ${pendingBytes} 字节 / ${queuedStdoutFrames} 帧；本帧 ${exactBytes} 字节）——拒发（有界背压）`,
         )
         if (typeof id === 'number' && backpressureNotices < 64) {
           backpressureNotices++
-          stdout.write(
-            JSON.stringify({ id, ok: false, error: 'sidecar-frame-backpressure' }) + '\n', onStdoutWritten,
-          )
+          stdout.write(JSON.stringify({ id, ok: false, error: 'sidecar-frame-backpressure' }) + '\n', onStdoutWritten)
         }
         if (typeof notify === 'string') {
           rendererRetryBytes = Math.min(rendererRetryBytes ?? Infinity, exactBytes + 1)
@@ -98,7 +105,7 @@ export function createProtocolWriter(stdout: Writable, onWritable: () => void, s
         return 'retryable'
       }
     } else {
-      queuedStdoutFrames = 0        // 队内清零 = 上一轮背压结束：配额与帧计数重置
+      queuedStdoutFrames = 0 // 队内清零 = 上一轮背压结束：配额与帧计数重置
       backpressureNotices = 0
     }
     queuedStdoutFrames += 1

@@ -25,18 +25,9 @@ export {
   rollbackTarget,
   shouldAutoRollback,
 } from './activation-gate.ts'
-export type {
-  ActivationVerdict,
-  ProbeResult,
-  RollbackTargetOptions,
-} from './activation-gate.ts'
-export {
-  readAnchorVersion,
-} from './anchor-version.ts'
-export {
-  applyPendingVersion,
-  beginDelayedRollback,
-} from './apply-phase.ts'
+export type { ActivationVerdict, ProbeResult, RollbackTargetOptions } from './activation-gate.ts'
+export { readAnchorVersion } from './anchor-version.ts'
+export { applyPendingVersion, beginDelayedRollback } from './apply-phase.ts'
 export type {
   ApplyDeps,
   ApplyFailureKind,
@@ -46,20 +37,10 @@ export type {
   ApplyStatus,
   ManualRollbackPreparation,
 } from './apply-phase.ts'
-export {
-  createCoalescedRefresher,
-} from './coalesced-refresh.ts'
-export type {
-  CoalescedRefreshRequestOptions,
-  CoalescedRefresherOptions,
-} from './coalesced-refresh.ts'
-export {
-  isDshWorkspace,
-  resolveDshCliEntry,
-} from './dsh-cli-entry.ts'
-export type {
-  DshCliEntryResolution,
-} from './dsh-cli-entry.ts'
+export { createCoalescedRefresher } from './coalesced-refresh.ts'
+export type { CoalescedRefreshRequestOptions, CoalescedRefresherOptions } from './coalesced-refresh.ts'
+export { isDshWorkspace, resolveDshCliEntry } from './dsh-cli-entry.ts'
+export type { DshCliEntryResolution } from './dsh-cli-entry.ts'
 export {
   RUNTIME_LOGICAL_DISK_LIMIT_BYTES,
   activationJournalPath,
@@ -130,10 +111,7 @@ export {
   isVersionDowngrade,
   versionExists,
 } from './dsh-runtime-updater.ts'
-export type {
-  RuntimeInstallResolution,
-  VersionListEntry,
-} from './dsh-runtime-updater.ts'
+export type { RuntimeInstallResolution, VersionListEntry } from './dsh-runtime-updater.ts'
 export {
   noteBoot,
   promoteDueCandidates,
@@ -141,23 +119,14 @@ export {
   removeKnownGoodCandidate,
   resetCandidateHealthWindow,
 } from './known-good-monitor.ts'
-export type {
-  HealthPolicy,
-} from './known-good-monitor.ts'
-export {
-  projectMetadataHealthFacts,
-  projectMetadataRecoveryGate,
-} from './metadata-health-projection.ts'
+export type { HealthPolicy } from './known-good-monitor.ts'
+export { projectMetadataHealthFacts, projectMetadataRecoveryGate } from './metadata-health-projection.ts'
 export type {
   MetadataHealthProjectionFacts,
   MetadataRecoveryGateDecision,
   RuntimeMetadataComponent,
 } from './metadata-health-projection.ts'
-export {
-  effectivePending,
-  invalidate,
-  shouldInvalidate,
-} from './override-lifecycle.ts'
+export { effectivePending, invalidate, shouldInvalidate } from './override-lifecycle.ts'
 export {
   PrivateNoFollowOpenError,
   assertRuntimeRootNoFollow,
@@ -188,28 +157,16 @@ export type {
   PrivateNoFollowOpenPhase,
   RuntimeFileIdentity,
 } from './private-fs.ts'
-export {
-  createIntegrityVerifier,
-  isSupportedIntegrity,
-} from './registry-integrity.ts'
-export {
-  fetchRegistryMetadata,
-  fetchRegistryResponse,
-} from './registry-metadata.ts'
-export type {
-  RegistryMetadata,
-  RegistryRequestOptions,
-  RegistryVersionInfo,
-} from './registry-metadata.ts'
+export { createIntegrityVerifier, isSupportedIntegrity } from './registry-integrity.ts'
+export { fetchRegistryMetadata, fetchRegistryResponse } from './registry-metadata.ts'
+export type { RegistryMetadata, RegistryRequestOptions, RegistryVersionInfo } from './registry-metadata.ts'
 export {
   DEFAULT_REGISTRY_ORIGIN,
   canonicalRegistryOrigin,
   isAllowedRegistryUrl,
   registryRedirectOrigins,
 } from './registry-url.ts'
-export {
-  planRestartExhaustedRollback,
-} from './restart-exhausted-rollback.ts'
+export { planRestartExhaustedRollback } from './restart-exhausted-rollback.ts'
 export type {
   RestartExhaustedNotTriggeredReason,
   RestartExhaustedRollbackPlan,
@@ -264,16 +221,9 @@ export type {
   RuntimeMetadataRecoveryStorageKind,
   RuntimeMetadataRestoreOutcome,
 } from './runtime-metadata-recovery.ts'
-export {
-  RuntimeOperationFence,
-} from './runtime-operation-fence.ts'
-export type {
-  OperationLease,
-} from './runtime-operation-fence.ts'
-export {
-  PROBE_TEXT_KEEP_TOKENS,
-  runRuntimeActivationProbes,
-} from './runtime-probes.ts'
+export { RuntimeOperationFence } from './runtime-operation-fence.ts'
+export type { OperationLease } from './runtime-operation-fence.ts'
+export { PROBE_TEXT_KEEP_TOKENS, runRuntimeActivationProbes } from './runtime-probes.ts'
 export type {
   RuntimeProbeCall,
   RuntimeProbeOptions,
@@ -293,19 +243,9 @@ export type {
   StartupMetadataHealthStatus,
   StartupResult,
 } from './runtime-startup.ts'
-export {
-  allowedActions,
-  transition,
-  transitionLifecycleProjection,
-} from './runtime-state-machine.ts'
-export type {
-  RuntimeAction,
-  RuntimeEvent,
-  RuntimePhase,
-} from './runtime-state-machine.ts'
-export {
-  sanitizeErrorText,
-} from './sanitize-error.ts'
+export { allowedActions, transition, transitionLifecycleProjection } from './runtime-state-machine.ts'
+export type { RuntimeAction, RuntimeEvent, RuntimePhase } from './runtime-state-machine.ts'
+export { sanitizeErrorText } from './sanitize-error.ts'
 export {
   completeInterruptedRestore,
   listPreRollbackStashes,
@@ -333,31 +273,16 @@ export type {
   SnapshotPaths,
   SnapshotSummary,
 } from './snapshot-store.ts'
-export {
-  EXACT_SEMVER,
-  assertSafeVersion,
-  compareSemverAsc,
-  isSafeVersion,
-} from './version-safety.ts'
+export { EXACT_SEMVER, assertSafeVersion, compareSemverAsc, isSafeVersion } from './version-safety.ts'
 export {
   assertRuntimeMeetsCompatibilityFloor,
   formatRuntimeFloorRefusal,
   runtimeMeetsCompatibilityFloor,
 } from './runtime-floor.ts'
-export type {
-  RuntimeStatusProjection,
-} from './runtime-host-adapter.ts'
-export {
-  resolvePnpmEntry,
-} from './pnpm-entry.ts'
-export type {
-  PnpmEntrySearch,
-} from './pnpm-entry.ts'
-export {
-  ALLOW_BUILDS,
-  DENY_BUILDS,
-  renderAllowBuildsBlock,
-} from './allow-builds.mjs'
+export type { RuntimeStatusProjection } from './runtime-host-adapter.ts'
+export { resolvePnpmEntry } from './pnpm-entry.ts'
+export type { PnpmEntrySearch } from './pnpm-entry.ts'
+export { ALLOW_BUILDS, DENY_BUILDS, renderAllowBuildsBlock } from './allow-builds.mjs'
 export {
   PRUNE_RULES_REVISION,
   collectDeclaredDetailFiles,

@@ -39,7 +39,7 @@ export function linkBusyAdapter(
   listInstances: () => readonly InstanceIdentityRow[],
   isBusy: (connectionId: string) => boolean,
 ): (id: string) => boolean {
-  return (id) => {
+  return id => {
     const spec = listInstances().find(instance => instance.id === id)
     if (spec === undefined) return false
     return isBusy(connectionIdForRawInstance(id, spec.kind))
@@ -48,7 +48,7 @@ export function linkBusyAdapter(
 
 /** plane -> manager: map the emitted connectionId back to the raw id. */
 export function linkFailureAdapter(notify: (id: string) => void): (connectionId: string) => void {
-  return (connectionId) => {
+  return connectionId => {
     const id = instanceIdFromConnectionId(connectionId)
     if (id !== null) notify(id)
   }

@@ -181,9 +181,11 @@ const pageGlobal = globalThis as unknown as Record<string, unknown>
 function isPageOwner(value: unknown): value is PageOwner {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Partial<PageOwner>
-  return typeof candidate.setActiveSource === 'function'
-    && typeof candidate.report === 'function'
-    && typeof candidate.enforce === 'function'
+  return (
+    typeof candidate.setActiveSource === 'function' &&
+    typeof candidate.report === 'function' &&
+    typeof candidate.enforce === 'function'
+  )
 }
 
 /** The page's owner, whoever installed it. */
@@ -198,8 +200,8 @@ function warnMissingOwner(): void {
   if (missingOwnerWarned || typeof document === 'undefined') return
   missingOwnerWarned = true
   console.warn(
-    '[renderer] <html lang> ownership is not installed: a shell reported a language while no page owner exists '
-    + '(main.tsx must call installPageLanguageOwner() before any shell boots)',
+    '[renderer] <html lang> ownership is not installed: a shell reported a language while no page owner exists ' +
+      '(main.tsx must call installPageLanguageOwner() before any shell boots)',
   )
 }
 
@@ -216,7 +218,9 @@ export function installPageLanguageOwner(): void {
   const owner = new PageLanguageOwner(
     {
       read: () => root.getAttribute(DOCUMENT_LANGUAGE_ATTRIBUTE) ?? '',
-      write: language => { root.setAttribute(DOCUMENT_LANGUAGE_ATTRIBUTE, language) },
+      write: language => {
+        root.setAttribute(DOCUMENT_LANGUAGE_ATTRIBUTE, language)
+      },
     },
     served === '' ? SERVED_DOCUMENT_LANGUAGE : served,
   )
@@ -226,7 +230,9 @@ export function installPageLanguageOwner(): void {
     // direct sync() from its settings-row callback, a future global writer, a
     // doctored page): sanctioned writes land in the same synchronous task, so this
     // never sees a value that survived a paint.
-    new MutationObserver(() => { owner.enforce() }).observe(root, {
+    new MutationObserver(() => {
+      owner.enforce()
+    }).observe(root, {
       attributes: true,
       attributeFilter: [DOCUMENT_LANGUAGE_ATTRIBUTE],
     })
@@ -239,11 +245,7 @@ export function setPageActiveSource(sourceId: string): void {
 }
 
 /** Report one mounted shell's language fact (the per-entry ownership hook). */
-export function reportPageLanguageEntry(
-  sourceId: string,
-  fact: EntryLanguageFact | undefined,
-  serial?: number,
-): void {
+export function reportPageLanguageEntry(sourceId: string, fact: EntryLanguageFact | undefined, serial?: number): void {
   const owner = existingOwner()
   if (owner === undefined) {
     warnMissingOwner()

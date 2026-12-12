@@ -8,7 +8,11 @@
  * 更新组（SettingsShell 的 openSection(GENERAL_SECTION_ID)），不消费
  * dshDesktop.updates.open（差异登记见 design 15 §1 被否方案）。
  */
-import { IconDownloadOutlineRegular, IconLoadingOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  IconDownloadOutlineRegular,
+  IconLoadingOutlineRegular,
+  Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SettingsBridgeKey } from '../locales.ts'
 import type { UpdateIndicatorView } from './update-gate.ts'
 import css from './SettingsShell.module.css'
@@ -16,7 +20,10 @@ import css from './SettingsShell.module.css'
 type IndicatorTranslate = (key: SettingsBridgeKey) => string
 
 export function UpdateIndicator({
-  wide, view, t, onOpen,
+  wide,
+  view,
+  t,
+  onOpen,
 }: {
   /** Wide trigger row only; the rail renders the trigger button alone (official parity). */
   wide: boolean
@@ -36,7 +43,9 @@ export function UpdateIndicator({
         className={css.updateIndicator}
         aria-label={label}
         aria-disabled={busy ? 'true' : undefined}
-        onClick={() => { if (!busy) onOpen() }}
+        onClick={() => {
+          if (!busy) onOpen()
+        }}
       >
         <span className={css.updateIndicatorIcon} aria-hidden="true">
           {view.kind === 'error' ? (

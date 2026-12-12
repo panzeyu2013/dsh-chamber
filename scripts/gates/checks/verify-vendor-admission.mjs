@@ -22,9 +22,18 @@ if (pending.length === 0) {
 } else if (release) {
   console.error('vendor admission: ' + pending.length + ' ADMISSION PENDING patch(es) must not ride a release build:')
   for (const patch of pending) console.error('  - ' + patch.vendorFile)
-  console.error('Record each same-machine A/B in the entry reason and drop the marker, or move the entry out of VENDOR_PATCHES.')
+  console.error(
+    'Record each same-machine A/B in the entry reason and drop the marker, or move the entry out of VENDOR_PATCHES.',
+  )
   process.exitCode = 1
 } else {
-  console.log('vendor admission (advisory, branch build): ' + pending.length + ' ADMISSION PENDING candidate(s): ' + pending.map(patch => patch.vendorFile).join(', '))
-  console.log('release-preflight runs this with DSH_CHAMBER_RELEASE=1 (the release checklist repeats it standalone) and fails on any candidate.')
+  console.log(
+    'vendor admission (advisory, branch build): ' +
+      pending.length +
+      ' ADMISSION PENDING candidate(s): ' +
+      pending.map(patch => patch.vendorFile).join(', '),
+  )
+  console.log(
+    'release-preflight runs this with DSH_CHAMBER_RELEASE=1 (the release checklist repeats it standalone) and fails on any candidate.',
+  )
 }

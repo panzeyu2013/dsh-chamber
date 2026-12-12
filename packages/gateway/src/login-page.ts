@@ -31,7 +31,8 @@ export interface LoginPageOptions {
  * default-src when connect-src is absent, so `default-src 'none'` alone would
  * silently disable it. `script-src` stays absent, so the page is script-free.
  * Shared by the boundary error page, which never renders prefetch links. */
-export const LOGIN_PAGE_CSP: string = "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'"
+export const LOGIN_PAGE_CSP: string =
+  "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'"
 
 type Lang = 'en' | 'zh'
 
@@ -118,27 +119,37 @@ interface BoundaryCopy {
 const BOUNDARY_COPY: Record<Lang, BoundaryCopy> = {
   en: {
     deniedTitle: 'Access denied',
-    explainMalformed: 'This gateway rejected the request because its header lines were malformed or duplicated. Duplicate security-sensitive headers are always refused.',
+    explainMalformed:
+      'This gateway rejected the request because its header lines were malformed or duplicated. Duplicate security-sensitive headers are always refused.',
     explainHostNone: 'The request did not carry a Host header this gateway can accept.',
-    explainHost: 'The requested host <code>{host}</code> is not an address this gateway serves. Only its own loopback or private-network address on the gateway port is accepted — or the exact <code>--public-origin</code> when a reverse proxy fronts it.',
+    explainHost:
+      'The requested host <code>{host}</code> is not an address this gateway serves. Only its own loopback or private-network address on the gateway port is accepted — or the exact <code>--public-origin</code> when a reverse proxy fronts it.',
     explainOriginInvalid: 'The origin <code>{origin}</code> sent with this request is not a valid browser origin.',
-    explainOriginMismatch: 'This page is being loaded from <code>{origin}</code>, but the request reaches the gateway at <code>{authority}</code>. The gateway only accepts same-origin browser requests; cross-site callers need an explicit <code>--cors-origin</code> entry.',
-    explainCrossSite: 'This request came from another site and carried no Origin header. Cross-site requests without an Origin cannot be told apart from attacks and are rejected.',
-    tipAddress: 'Check that the address in the browser matches the address shown by the gateway installer, including the port.',
-    tipProxy: 'When the gateway sits behind a reverse proxy, start it with <code>--public-origin</code> and <code>--trusted-proxy</code>, and make the proxy forward the original Host and X-Forwarded-* headers.',
+    explainOriginMismatch:
+      'This page is being loaded from <code>{origin}</code>, but the request reaches the gateway at <code>{authority}</code>. The gateway only accepts same-origin browser requests; cross-site callers need an explicit <code>--cors-origin</code> entry.',
+    explainCrossSite:
+      'This request came from another site and carried no Origin header. Cross-site requests without an Origin cannot be told apart from attacks and are rejected.',
+    tipAddress:
+      'Check that the address in the browser matches the address shown by the gateway installer, including the port.',
+    tipProxy:
+      'When the gateway sits behind a reverse proxy, start it with <code>--public-origin</code> and <code>--trusted-proxy</code>, and make the proxy forward the original Host and X-Forwarded-* headers.',
     tipCors: 'Automated cross-site callers must be allow-listed with <code>--cors-origin</code>.',
-    tipDirect: 'Open the gateway by typing its address into the address bar (or from a bookmark) instead of following links on other sites.',
+    tipDirect:
+      'Open the gateway by typing its address into the address bar (or from a bookmark) instead of following links on other sites.',
   },
   zh: {
     deniedTitle: '访问被拒绝',
     explainMalformed: '网关拒绝了该请求：请求头存在重复或畸形字段。涉及安全的请求头不允许重复出现。',
     explainHostNone: '请求未携带网关可接受的 Host 头。',
-    explainHost: '请求的 Host <code>{host}</code> 不是本网关服务的地址。仅接受网关端口上的本机或内网地址；若置于反向代理之后，则需精确配置 <code>--public-origin</code>。',
+    explainHost:
+      '请求的 Host <code>{host}</code> 不是本网关服务的地址。仅接受网关端口上的本机或内网地址；若置于反向代理之后，则需精确配置 <code>--public-origin</code>。',
     explainOriginInvalid: '请求携带的 Origin “<code>{origin}</code>” 不是合法的浏览器来源。',
-    explainOriginMismatch: '页面来源是 <code>{origin}</code>，而请求到达网关的地址是 <code>{authority}</code>。网关只接受同源浏览器请求；跨站调用方需要显式 <code>--cors-origin</code> 配置。',
+    explainOriginMismatch:
+      '页面来源是 <code>{origin}</code>，而请求到达网关的地址是 <code>{authority}</code>。网关只接受同源浏览器请求；跨站调用方需要显式 <code>--cors-origin</code> 配置。',
     explainCrossSite: '该请求来自其他站点且未携带 Origin 头。无 Origin 的跨站请求无法与攻击行为区分，因此被拒绝。',
     tipAddress: '请确认浏览器中的地址与网关安装脚本输出的地址一致（含端口）。',
-    tipProxy: '若网关位于反向代理之后，需要以 <code>--public-origin</code> 和 <code>--trusted-proxy</code> 启动，并确保代理传递原始 Host 与 X-Forwarded-* 请求头。',
+    tipProxy:
+      '若网关位于反向代理之后，需要以 <code>--public-origin</code> 和 <code>--trusted-proxy</code> 启动，并确保代理传递原始 Host 与 X-Forwarded-* 请求头。',
     tipCors: '自动化跨站调用方需通过 <code>--cors-origin</code> 显式加入允许列表。',
     tipDirect: '请在地址栏直接输入网关地址或从书签打开，而不要从其它站点的链接进入。',
   },
@@ -245,10 +256,12 @@ const TOKEN_LAYER = `:root {
 
 /** Inline SVG brand mark (data URI — the only sanctioned image source beyond
  * the favicon): rounded tile with the dsh deepseek-blue gradient and a ring. */
-const BRAND_MARK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='b' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23679efe'/%3E%3Cstop offset='1' stop-color='%234176e6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23b)'/%3E%3Ccircle cx='16' cy='16' r='6.5' fill='none' stroke='%23f9fafb' stroke-opacity='0.95' stroke-width='2.6'/%3E%3C/svg%3E"
+const BRAND_MARK =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='b' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23679efe'/%3E%3Cstop offset='1' stop-color='%234176e6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23b)'/%3E%3Ccircle cx='16' cy='16' r='6.5' fill='none' stroke='%23f9fafb' stroke-opacity='0.95' stroke-width='2.6'/%3E%3C/svg%3E"
 
 /** Inline SVG mark for the boundary (denied) page: amber tile with an exclamation. */
-const DENIED_MARK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='w' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f59e0b'/%3E%3Cstop offset='1' stop-color='%23dd8629'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23w)'/%3E%3Cpath d='M16 9.5v9.5' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='23.4' r='1.7' fill='%23fff'/%3E%3C/svg%3E"
+const DENIED_MARK =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='w' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f59e0b'/%3E%3Cstop offset='1' stop-color='%23dd8629'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23w)'/%3E%3Cpath d='M16 9.5v9.5' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='23.4' r='1.7' fill='%23fff'/%3E%3C/svg%3E"
 
 /** Component styles: card/input/button equivalents over the dsh token layer,
  * plus light-mode variables, autofill theming, focus rings and boundary elements. */
@@ -296,9 +309,10 @@ function pageShell(lang: Lang, title: string, body: string, prefetchUrls: readon
   // crossorigin attribute: the app's own <script src> is a plain same-origin
   // load, and any difference would split the HTTP cache entry the pre-warm
   // exists to share.
-  const prefetchLinks = prefetchUrls.length === 0
-    ? ''
-    : prefetchUrls.map(url => `  <link rel="prefetch" as="script" href="${escapeHtml(url)}">\n`).join('')
+  const prefetchLinks =
+    prefetchUrls.length === 0
+      ? ''
+      : prefetchUrls.map(url => `  <link rel="prefetch" as="script" href="${escapeHtml(url)}">\n`).join('')
   return `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -323,7 +337,10 @@ ${body}
 
 function indentLines(text: string, spaces: number): string {
   const pad = ' '.repeat(spaces)
-  return text.split('\n').map(line => pad + line).join('\n')
+  return text
+    .split('\n')
+    .map(line => pad + line)
+    .join('\n')
 }
 
 /** Minimal HTML escaping for every echoed request value (Host/Origin): these
@@ -361,21 +378,35 @@ function errorBannerCopy(opts: LoginPageOptions, copy: LoginPageCopy): string {
 function loginForm(opts: LoginPageOptions, copy: LoginPageCopy): string {
   const showError = opts.error === 'invalid' || opts.error === 'rate_limited' || opts.error === 'busy'
   const invalidAttrs = showError ? ' aria-invalid="true" aria-describedby="login-error"' : ''
-  return '<form method="post" action="/auth/login">\n'
-    + '  <label class="field" for="password">' + copy.passwordLabel + '</label>\n'
-    + '  <input id="password" name="password" type="password" autocomplete="current-password"'
-    + ' required maxlength="1024" autocapitalize="off" spellcheck="false" autocorrect="off"'
-    + ' autofocus' + invalidAttrs + '>\n'
-    + '  <button type="submit">' + copy.submit + '</button>\n'
-    + '</form>'
+  return (
+    '<form method="post" action="/auth/login">\n' +
+    '  <label class="field" for="password">' +
+    copy.passwordLabel +
+    '</label>\n' +
+    '  <input id="password" name="password" type="password" autocomplete="current-password"' +
+    ' required maxlength="1024" autocapitalize="off" spellcheck="false" autocorrect="off"' +
+    ' autofocus' +
+    invalidAttrs +
+    '>\n' +
+    '  <button type="submit">' +
+    copy.submit +
+    '</button>\n' +
+    '</form>'
+  )
 }
 
 /** Brand header (mark + wordmark) shared by the login and token-only cards; the mark is decorative (alt="") — the h1 is the real label. */
 function brandHeader(inner: string, mark: string): string {
-  return '<div class="brand">\n'
-    + '  <img class="mark" src="' + mark + '" width="44" height="44" alt="">\n'
-    + '  <h1>' + inner + '</h1>\n'
-    + '</div>'
+  return (
+    '<div class="brand">\n' +
+    '  <img class="mark" src="' +
+    mark +
+    '" width="44" height="44" alt="">\n' +
+    '  <h1>' +
+    inner +
+    '</h1>\n' +
+    '</div>'
+  )
 }
 
 /** Render the pre-auth login page. Stacking order: brand → plaintext warning
@@ -413,7 +444,10 @@ export function renderLoginPage(opts: LoginPageOptions): string {
  * (form-urlencoded body) that advertises HTML in Accept. JSON clients —
  * including the desktop main process — never match and keep the JSON shape. */
 export function wantsHtmlLoginResponse(headers: Record<string, string | string[] | undefined>): boolean {
-  const contentType = String(headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+  const contentType = String(headers['content-type'] ?? '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
   const rawAccept = headers['accept']
   const accept = (Array.isArray(rawAccept) ? rawAccept.join(',') : String(rawAccept ?? '')).toLowerCase()
   return contentType === 'application/x-www-form-urlencoded' && accept.includes('text/html')
@@ -437,11 +471,17 @@ export function renderTokenOnlyPage(lang: 'en' | 'zh', variant: 'token' | 'none'
   const copy = COPY[lang]
   const title = variant === 'none' ? copy.tokenOnlyTitleNone : copy.tokenOnlyTitle
   const body = variant === 'none' ? copy.tokenOnlyBodyNone : copy.tokenOnlyBody
-  const pageBody = '  <main class="card">\n'
-    + indentLines(brandHeader(title, BRAND_MARK), 4) + '\n'
-    + '    <p class="subtitle">' + body + '</p>\n'
-    + '    <a class="back-link" href="/">' + copy.tokenOnlyBack + '</a>\n'
-    + '  </main>'
+  const pageBody =
+    '  <main class="card">\n' +
+    indentLines(brandHeader(title, BRAND_MARK), 4) +
+    '\n' +
+    '    <p class="subtitle">' +
+    body +
+    '</p>\n' +
+    '    <a class="back-link" href="/">' +
+    copy.tokenOnlyBack +
+    '</a>\n' +
+    '  </main>'
   return pageShell(lang, copy.title, pageBody)
 }
 
@@ -465,9 +505,7 @@ export function renderBoundaryErrorPage(opts: BoundaryErrorPageOptions): string 
       explanation = boundary.explainMalformed
       break
     case 'host_rejected':
-      explanation = host === undefined
-        ? boundary.explainHostNone
-        : boundary.explainHost.replace('{host}', host)
+      explanation = host === undefined ? boundary.explainHostNone : boundary.explainHost.replace('{host}', host)
       break
     case 'origin_invalid':
       explanation = boundary.explainOriginInvalid.replace('{origin}', origin ?? '')
@@ -487,9 +525,7 @@ export function renderBoundaryErrorPage(opts: BoundaryErrorPageOptions): string 
   if (opts.reasonKind === 'host_rejected') tips.push(boundary.tipProxy)
   if (opts.reasonKind === 'origin_mismatch' || opts.reasonKind === 'origin_invalid') tips.push(boundary.tipCors)
   if (opts.reasonKind === 'cross_site_no_origin') tips.push(boundary.tipDirect)
-  parts.push('<ul class="tips">\n'
-    + tips.map(tip => '    <li>' + tip + '</li>').join('\n')
-    + '\n  </ul>')
+  parts.push('<ul class="tips">\n' + tips.map(tip => '    <li>' + tip + '</li>').join('\n') + '\n  </ul>')
   parts.push('<p class="meta">HTTP ' + opts.status + ' &middot; ' + opts.code + ' &middot; dsh gateway</p>')
 
   const body = '  <main class="card">\n' + indentLines(parts.join('\n'), 4) + '\n  </main>'

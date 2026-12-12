@@ -17,8 +17,11 @@ import type { SidebarPanelMetadata } from './contract/slots.ts'
 import { FIXED_PANEL_ID } from './panel-pins.ts'
 
 /** Apply pin choices only while the owning ctx has a More menu to reopen entries. */
-export function visiblePanelEntries(panels: readonly SidebarPanelMetadata[],
-                                    unpinned: readonly string[], hasMore: boolean): readonly SidebarPanelMetadata[] {
+export function visiblePanelEntries(
+  panels: readonly SidebarPanelMetadata[],
+  unpinned: readonly string[],
+  hasMore: boolean,
+): readonly SidebarPanelMetadata[] {
   return hasMore && unpinned.length > 0
     ? panels.filter(({ id }) => id === FIXED_PANEL_ID || !unpinned.includes(id))
     : panels
@@ -64,7 +67,8 @@ export function createPanelSource(): PanelSource {
   const panels = createSnapshotStore<readonly SidebarPanelMetadata[]>([])
 
   const sync = (slots: SlotsReader): void => {
-    const next = slots.entriesOfSlot('sidebar.panellist')
+    const next = slots
+      .entriesOfSlot('sidebar.panellist')
       .flatMap((entry): SidebarPanelMetadata[] => {
         const id = entry.options.id
         if (typeof id !== 'string' || id === '') return []
@@ -72,10 +76,14 @@ export function createPanelSource(): PanelSource {
       })
       .sort((a, b) => a.order - b.order)
     const previous = panels.getSnapshot()
-    if (previous.length === next.length && previous.every((panel, index) => {
-      const candidate = next[index] as SidebarPanelMetadata
-      return panel.id === candidate.id && panel.order === candidate.order && panel.label === candidate.label
-    })) return
+    if (
+      previous.length === next.length &&
+      previous.every((panel, index) => {
+        const candidate = next[index] as SidebarPanelMetadata
+        return panel.id === candidate.id && panel.order === candidate.order && panel.label === candidate.label
+      })
+    )
+      return
     panels.set(next)
   }
 

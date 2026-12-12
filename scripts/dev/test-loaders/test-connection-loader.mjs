@@ -25,7 +25,10 @@ const STUB_SPECIFIERS = new Map([
   ['@deepseek-ai/schemastery', stubUrl('../../../packages/dsh-client-connection/test/fixtures/schemastery-stub.mjs')],
 ])
 const STUB_PATH_SUFFIXES = new Map([
-  ['/src/recovery-config.ts', stubUrl('../../../packages/dsh-client-connection/test/fixtures/recovery-config-stub.mjs')],
+  [
+    '/src/recovery-config.ts',
+    stubUrl('../../../packages/dsh-client-connection/test/fixtures/recovery-config-stub.mjs'),
+  ],
 ])
 
 /** @type {import('node:module').ResolveHook} */

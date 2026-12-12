@@ -18,7 +18,6 @@ function joinFor(platform: NodeJS.Platform, ...parts: string[]): string {
   return pathFor(platform).join(...parts)
 }
 
-
 /**
  * Absolute `pnpm.cjs` entries for the chamber's OWN bundled/dev launcher, in preference
  * order — the ONE candidate set the desktop main and the Swift sidecar assembly read
@@ -66,5 +65,3 @@ export function firstExistingPnpmEntry(
   }
   return null
 }
-
-

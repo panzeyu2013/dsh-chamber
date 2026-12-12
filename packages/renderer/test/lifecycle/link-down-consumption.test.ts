@@ -44,7 +44,7 @@ test('App: the boot-defer gate feeds ONE kind-validated raw projection and the d
   // once and handed to the veil (InstanceView must not re-derive it from a derived phase — P2-1).
   assert.match(appSource, /const raw = remoteStatus\[rawId\]/)
   assert.match(appSource,
-    /bootDeferralReasonForSource\(raw\?\.kind === server\.kind \? raw\.phase : undefined, server\.linkState === 'down'\)/)
+    /bootDeferralReasonForSource\(\s*raw\?\.kind === server\.kind \? raw\.phase : undefined,\s+server\.linkState === 'down',?\s*\)/)
   assert.match(appSource, /bootDeferReason=\{deferredBootReasons\.get\(viewId\)\}/,
     'the App hands InstanceView the explicit reason instead of a derived phase')
 })
@@ -53,10 +53,10 @@ test('prewarm candidates exclude a link-down transport', () => {
   // C9 ②: linkReady is the client-core owner of "ready && not down" — the candidate filter must
   // call it (a down link's boot only burns the 503 budget / the single background slot).
   assert.match(schedulerSource,
-    /\.filter\(instance => linkReady\(remoteStatus\[instance\.id\]\)\s*\n\s*&& instanceConnected\(instance\.kind, health, remoteStatus, instance\.id\)\)/)
+    /\.filter\(\s*instance =>\s+linkReady\(remoteStatus\[instance\.id\]\)\s+&&\s+instanceConnected\(instance\.kind, null, remoteStatus, instance\.id\),?\s*\)/)
   // The managed-dsh exclusion still follows the link gate (both are candidate gates).
   assert.match(schedulerSource, /managedRuntimeUnusable\(managedRuntime\[sourceIdForInstance\(instance\)\]\)/)
-  assert.match(schedulerSource, /instance\.kind === 'gateway'\s*\n\s*&& managedRuntimeUnusable/)
+  assert.match(schedulerSource, /instance\.kind === 'gateway'\s+&&\s+managedRuntimeUnusable/)
 })
 
 test('InstanceView: the deferred veil branches on the deferral reason (copy + action)', () => {
@@ -96,15 +96,15 @@ test('ConnectionsSection: a ready-but-down card gets the bad tone and the shared
     'the card reuses the ONE link reading instead of re-spelling the state comparison')
   assert.match(connectionsSource,
     /const linkDown = status !== undefined && phase === 'ready' && !linkReady\(status\)/)
-  assert.match(connectionsSource, /\|\| linkDown\) && css\.badgeBad/,
+  assert.match(connectionsSource, /\|\|\s+linkDown\) &&\s+css\.badgeBad/,
     'the status badge must not stay green while the link fast-fails new requests')
   assert.match(connectionsSource, /phase === 'ready' && !linkDown && css\.badgeOk/,
     'a ready-but-down card must not carry the ok fill (its tone cannot depend on CSS order)')
-  assert.match(connectionsSource, /role="status">\{t\('linkDownHint'\)\}/,
+  assert.match(connectionsSource, /role="status">\s*\{t\('linkDownHint'\)\}/,
     'the hint is announced (role=status) exactly when no action hint owns the copy')
   // Behavior stays: the disconnect action and every already-mounted shell/snapshot survive.
   assert.match(connectionsSource,
-    /onClick=\{\(\) => \{ void runConnectionOp\(spec\.id, connected \? 'disconnect' : 'connect'\) \}\}/,
+    /onClick=\{\(\) => \{\s*void runConnectionOp\(spec\.id, connected \? 'disconnect' : 'connect'\)\s+\}\}/,
     'the tunnel action gate stays phase-based (no clear/unmount on link down)')
 })
 

@@ -55,8 +55,15 @@ import { deriveModes, loadGateRegistry, validateGateRegistry } from '../registry
 import { runPreparedSwiftTests, swiftTestArgs, swiftTestEnvironment } from './run-swift-tests.mjs'
 import { inheritsTestRam, superviseTestEntry } from '../../lib/test-ram.mjs'
 import {
-  MANIFEST_DUMP_ENV, MANIFEST_DUMP_PREFIX, TIMING_ENV, parseManifestDump, resolveJobs, runEntries, spawnCaptured,
-  parseTestShard, testShardIncludes,
+  MANIFEST_DUMP_ENV,
+  MANIFEST_DUMP_PREFIX,
+  TIMING_ENV,
+  parseManifestDump,
+  resolveJobs,
+  runEntries,
+  spawnCaptured,
+  parseTestShard,
+  testShardIncludes,
 } from '../../lib/test-manifest.mjs'
 
 /**
@@ -111,8 +118,14 @@ const GATE_STEPS = new Set([...MODES.static, ...MODES.typecheck])
  */
 const PACKAGE_TEST_STEPS = new Set(
   GATE_REGISTRY.gates
-    .filter(gate => gate.tier === 'test' && gate.modes.includes('tests') && gate.platform === undefined
-      && !gate.command.startsWith('node ') && !gate.command.startsWith('pnpm '))
+    .filter(
+      gate =>
+        gate.tier === 'test' &&
+        gate.modes.includes('tests') &&
+        gate.platform === undefined &&
+        !gate.command.startsWith('node ') &&
+        !gate.command.startsWith('pnpm '),
+    )
     .map(gate => gate.command),
 )
 
@@ -137,7 +150,10 @@ export function pnpmInvocation() {
 export function requestedMode(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
-    if (argument === '--jobs' || argument === '--shard') { index += 1; continue }
+    if (argument === '--jobs' || argument === '--shard') {
+      index += 1
+      continue
+    }
     if (argument.startsWith('-')) continue
     return Object.hasOwn(MODES, argument) ? argument : undefined
   }
@@ -210,7 +226,9 @@ export function packageManifestDirs(repoRoot = REPO_ROOT) {
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
       if (typeof manifest.name !== 'string' || typeof manifest.scripts?.test !== 'string') continue
       map.set(manifest.name, { dir: resolve(packagesRoot, name), test: manifest.scripts.test })
-    } catch { /* an unreadable package contributes no direct route */ }
+    } catch {
+      /* an unreadable package contributes no direct route */
+    }
   }
   return map
 }
@@ -219,7 +237,9 @@ export function packageManifestDirs(repoRoot = REPO_ROOT) {
 export function rootScripts(repoRoot = REPO_ROOT) {
   try {
     const manifest = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'))
-    return manifest !== null && typeof manifest === 'object' && typeof manifest.scripts === 'object' ? manifest.scripts : {}
+    return manifest !== null && typeof manifest === 'object' && typeof manifest.scripts === 'object'
+      ? manifest.scripts
+      : {}
   } catch {
     return {}
   }
@@ -301,14 +321,22 @@ export async function resolvePackageTestPlan(steps, { launch, concurrency = 8, k
         // transcript and status as the section's pre-run result. A manifest
         // step that produced no dump is a hard failure: degrading it to a
         // "pre-run" pass would silently skip every file it lists.
-        const missingDump = succeeded && (result.requireDump === true
-          || String(result.stdout ?? '').split('\n').some(line => line.startsWith(MANIFEST_DUMP_PREFIX)))
+        const missingDump =
+          succeeded &&
+          (result.requireDump === true ||
+            String(result.stdout ?? '')
+              .split('\n')
+              .some(line => line.startsWith(MANIFEST_DUMP_PREFIX)))
         const sectionResult = missingDump
           ? {
               ...result,
               status: 1,
-              stderr: String(result.stderr ?? '') + (String(result.stderr ?? '').endsWith('\n') ? '' : '\n')
-                + '[plan] ' + step + ': manifest dump missing, invalid, or empty\n',
+              stderr:
+                String(result.stderr ?? '') +
+                (String(result.stderr ?? '').endsWith('\n') ? '' : '\n') +
+                '[plan] ' +
+                step +
+                ': manifest dump missing, invalid, or empty\n',
             }
           : result
         sections[index] = { step, result: sectionResult }
@@ -388,10 +416,10 @@ export function directNodeInvocation(step, { scripts = rootScripts() } = {}) {
  * @param {string} [facts.binPath] - the tsc JS entry to execute.
  * @returns {{ command: string, args: string[], cwd: string } | null}
  */
-export function directTscInvocation(step, {
-  scripts = rootScripts(),
-  binPath = resolve(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc'),
-} = {}) {
+export function directTscInvocation(
+  step,
+  { scripts = rootScripts(), binPath = resolve(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc') } = {},
+) {
   const declared = scripts[step]
   if (typeof declared !== 'string' || !PLAIN_COMMAND.test(declared)) return null
   const match = /^tsc(?: (.*))?$/u.exec(declared)
@@ -490,7 +518,11 @@ export function stepInvocation(step, pnpm = pnpmInvocation()) {
  * @returns {Promise<{ failed: string[], ran: number }>} outcome.
  */
 export async function runMode(mode, options = {}) {
-  const log = options.log ?? ((line) => { console.log(line) })
+  const log =
+    options.log ??
+    (line => {
+      console.log(line)
+    })
   const shard = options.shard
   if (shard !== undefined && mode !== 'tests') return { failed: ['--shard requires tests mode'], ran: 0 }
   const platform = shard === undefined ? options.platform : 'linux'
@@ -510,17 +542,22 @@ export async function runMode(mode, options = {}) {
   const profile = options.profile
   const runStartedAt = performance.now()
   const recordPhase = (name, start, details) => {
-    profile?.phases.push({ name, startMs: Math.round(start - runStartedAt),
-      ms: Math.round(performance.now() - start), ...details })
+    profile?.phases.push({
+      name,
+      startMs: Math.round(start - runStartedAt),
+      ms: Math.round(performance.now() - start),
+      ...details,
+    })
   }
   // The pool width is validated before any repository work: a bogus
   // --jobs/DSH_TEST_JOBS must not run half a gate before failing.
   let jobs
   try {
     const cores = availableParallelism()
-    const nativeDefault = steps.includes('test:swift') && !process.env.DSH_TEST_JOBS && !process.env.CI
-      ? Math.min(24, cores + Math.min(3, Math.floor(cores / 3)))
-      : undefined
+    const nativeDefault =
+      steps.includes('test:swift') && !process.env.DSH_TEST_JOBS && !process.env.CI
+        ? Math.min(24, cores + Math.min(3, Math.floor(cores / 3)))
+        : undefined
     jobs = totalJobs(options.jobs ?? nativeDefault)
   } catch (error) {
     log('run-checks: ' + (error instanceof Error ? error.message : String(error)))
@@ -538,8 +575,10 @@ export async function runMode(mode, options = {}) {
     })
     recordPhase('ensure-artifacts', startedAt, { built: verdict.built === true })
     if (!verdict.ok) {
-      log(`run-checks: ${mode} 需要构建期产物且缺失 ${verdict.missing.length} 个——先跑 pnpm run build:artifacts`
-        + (mode === 'static' && verdict.built === false ? '（static 只读，不自动构建）' : ''))
+      log(
+        `run-checks: ${mode} 需要构建期产物且缺失 ${verdict.missing.length} 个——先跑 pnpm run build:artifacts` +
+          (mode === 'static' && verdict.built === false ? '（static 只读，不自动构建）' : ''),
+      )
       return { failed: [`ensure-artifacts (${verdict.missing.length} missing)`], ran: 0 }
     }
   }
@@ -554,33 +593,37 @@ export async function runMode(mode, options = {}) {
   // --jobs divides the budget between the file pool and Swift compilation/XCTest.
   const env = options.jobs === undefined ? process.env : { ...process.env, DSH_TEST_JOBS: String(options.jobs) }
   const timing = process.env[TIMING_ENV] !== undefined && process.env[TIMING_ENV] !== ''
-  const writeStdout = options.writeStdout ?? ((text) => process.stdout.write(text))
-  const writeStderr = options.writeStderr ?? ((text) => process.stderr.write(text))
+  const writeStdout = options.writeStdout ?? (text => process.stdout.write(text))
+  const writeStderr = options.writeStderr ?? (text => process.stderr.write(text))
   // pnpm injects node_modules/.bin into the child PATH; a direct step needs the
   // same so a gate that shells out to a local binary keeps working.
   const stepEnv = {
     ...env,
     PATH: resolve(REPO_ROOT, 'node_modules', '.bin') + delimiter + (env.PATH ?? ''),
   }
-  const recordFailures = (pool) => {
+  const recordFailures = pool => {
     for (const record of pool.failures) {
-      const step = record.entry.command !== undefined
-        ? record.entry.file
-        : (typeof record.entry.label === 'string' ? record.entry.label : record.entry.file)
+      const step =
+        record.entry.command !== undefined
+          ? record.entry.file
+          : typeof record.entry.label === 'string'
+            ? record.entry.label
+            : record.entry.file
       if (!failed.includes(step)) failed.push(step)
       log(`run-checks: ${record.entry.file} failed (${record.reason})`)
     }
   }
 
   const scripts = rootScripts()
-  const stepCommand = (step) => directNodeInvocation(step, { scripts })
-    ?? directTscInvocation(step, { scripts }) ?? stepInvocation(step, pnpm)
+  const stepCommand = step =>
+    directNodeInvocation(step, { scripts }) ?? directTscInvocation(step, { scripts }) ?? stepInvocation(step, pnpm)
   const isManifestStep = step => step === 'test:scripts' || PACKAGE_TEST_STEPS.has(step)
   const gateSteps = steps.filter(step => GATE_STEPS.has(step) && !isManifestStep(step))
   const packageSteps = steps.filter(isManifestStep)
   const hasSwiftTests = steps.includes('test:swift')
-  const orderedSteps = steps.filter(step => !GATE_STEPS.has(step)
-    && !PACKAGE_TEST_STEPS.has(step) && step !== 'test:swift')
+  const orderedSteps = steps.filter(
+    step => !GATE_STEPS.has(step) && !PACKAGE_TEST_STEPS.has(step) && step !== 'test:swift',
+  )
   const nativeJobs = hasSwiftTests && jobs >= 4 ? Math.min(3, Math.floor(jobs / 2)) : 0
   const poolJobs = jobs - nativeJobs
   if (profile !== undefined) Object.assign(profile, { jobs, nativeJobs })
@@ -599,7 +642,7 @@ export async function runMode(mode, options = {}) {
     const result = await capture({ ...invocation, args: [...invocation.args, ...extraArgs] }, stepJobs)
     return { step, result }
   }
-  const reportOrderedSteps = (completed) => {
+  const reportOrderedSteps = completed => {
     for (const { step, result } of completed) {
       log(`\n=== ${stepInvocation(step, pnpm).display} ===`)
       if (result.stdout) writeStdout(result.stdout)
@@ -611,7 +654,7 @@ export async function runMode(mode, options = {}) {
       }
     }
   }
-  const runOrderedSteps = async (selected) => {
+  const runOrderedSteps = async selected => {
     for (const step of selected) {
       if (failed.length > 0 && !keepGoing) break
       const startedAt = performance.now()
@@ -634,45 +677,68 @@ export async function runMode(mode, options = {}) {
     // `swift test list` uses the same release build plan as `swift test` and
     // leaves both the test bundle and its executable ready for read-only use.
     const startedAt = performance.now()
-    const discovery = await capture({
-      command: 'swift',
-      args: [...swiftTestArgs(undefined, nativeJobs), 'list'],
-      env: swiftTestEnvironment(stepEnv),
-    }, nativeJobs)
+    const discovery = await capture(
+      {
+        command: 'swift',
+        args: [...swiftTestArgs(undefined, nativeJobs), 'list'],
+        env: swiftTestEnvironment(stepEnv),
+      },
+      nativeJobs,
+    )
     const discoveredAt = performance.now()
     recordPhase('swift-discovery', startedAt)
-    if (timing) process.stderr.write('[timing] swiftDiscoveryMs=' + String(Math.round(discoveredAt - startedAt))
-      + ' jobs=' + String(nativeJobs) + '\n')
+    if (timing)
+      process.stderr.write(
+        '[timing] swiftDiscoveryMs=' +
+          String(Math.round(discoveredAt - startedAt)) +
+          ' jobs=' +
+          String(nativeJobs) +
+          '\n',
+      )
     if (!shouldRunNativeTests()) return null
     if (discovery.status !== 0 || discovery.error != null) return { step: 'test:swift', result: discovery }
     const result = await runPreparedSwiftTests(
-      discovery.stdout ?? '', nativeJobs, invocation => capture(invocation, 1), shouldRunNativeTests,
+      discovery.stdout ?? '',
+      nativeJobs,
+      invocation => capture(invocation, 1),
+      shouldRunNativeTests,
     )
     recordPhase('swift-tests', discoveredAt)
     if (result === null) return null
-    if (timing) process.stderr.write('[timing] swiftPreparedMs=' + String(Math.round(performance.now() - discoveredAt))
-      + ' jobs=' + String(nativeJobs) + '\n')
+    if (timing)
+      process.stderr.write(
+        '[timing] swiftPreparedMs=' +
+          String(Math.round(performance.now() - discoveredAt)) +
+          ' jobs=' +
+          String(nativeJobs) +
+          '\n',
+      )
     return { step: 'test:swift', result }
   }
   const nativeTests = nativeJobs > 0 && failed.length === 0 ? runNativeTests() : null
-  const additionalJobs = nativeTests?.then(() => nativeJobs, () => nativeJobs)
+  const additionalJobs = nativeTests?.then(
+    () => nativeJobs,
+    () => nativeJobs,
+  )
 
   let files = []
   if (packageSteps.length > 0) {
     const facts = { scripts, packages: packageManifestDirs() }
-    const launch = options.launchStep ?? (async (step) => {
-      // A manifest package normally resolves in-place (no pnpm startup).
-      // Custom wrappers can still resolve through their declared root script.
-      const direct = directManifestInvocation(step, facts)
-      const invocation = direct ?? stepInvocation(step, pnpm)
-      const handle = spawnCaptured(invocation.command, invocation.args, {
-        ...(direct === null ? {} : { cwd: direct.cwd }),
-        env: { ...env, [MANIFEST_DUMP_ENV]: '1' },
-        timeoutMs: options.resolveTimeoutMs ?? 300_000,
+    const launch =
+      options.launchStep ??
+      (async step => {
+        // A manifest package normally resolves in-place (no pnpm startup).
+        // Custom wrappers can still resolve through their declared root script.
+        const direct = directManifestInvocation(step, facts)
+        const invocation = direct ?? stepInvocation(step, pnpm)
+        const handle = spawnCaptured(invocation.command, invocation.args, {
+          ...(direct === null ? {} : { cwd: direct.cwd }),
+          env: { ...env, [MANIFEST_DUMP_ENV]: '1' },
+          timeoutMs: options.resolveTimeoutMs ?? 300_000,
+        })
+        const result = await handle.promise
+        return { ...result, requireDump: true }
       })
-      const result = await handle.promise
-      return { ...result, requireDump: true }
-    })
     const resolveStartedAt = performance.now()
     const plan = await resolvePackageTestPlan(packageSteps, {
       launch,
@@ -681,13 +747,25 @@ export async function runMode(mode, options = {}) {
     })
     recordPhase('package-plan', resolveStartedAt, { steps: plan.resolved, files: plan.entries.length })
     if (timing) {
-      process.stderr.write('[timing] resolveMs=' + String(Math.round(performance.now() - resolveStartedAt))
-        + ' steps=' + String(plan.resolved) + ' items=' + String(plan.entries.length) + '\n')
+      process.stderr.write(
+        '[timing] resolveMs=' +
+          String(Math.round(performance.now() - resolveStartedAt)) +
+          ' steps=' +
+          String(plan.resolved) +
+          ' items=' +
+          String(plan.entries.length) +
+          '\n',
+      )
     }
     ran += plan.resolved
-    files = plan.entries.filter(entry => testShardIncludes(
-      relative(REPO_ROOT, resolve(entry.packageRoot ?? REPO_ROOT, entry.file)).split(sep).join('/'), shard,
-    ))
+    files = plan.entries.filter(entry =>
+      testShardIncludes(
+        relative(REPO_ROOT, resolve(entry.packageRoot ?? REPO_ROOT, entry.file))
+          .split(sep)
+          .join('/'),
+        shard,
+      ),
+    )
     if (shard !== undefined) {
       log(`[plan] shard ${shard.index}/${shard.total}: ${files.length}/${plan.entries.length} files`)
       if (files.length === 0) failed.push('package test shard is empty')
@@ -728,7 +806,12 @@ export async function runMode(mode, options = {}) {
       runner: options.runner,
       schedule: checkSchedule(gates.length, files, gateSteps.indexOf('typecheck:vendor')),
       collectResults: remoteState,
-      reportTiming: profile === undefined ? undefined : timing => { profile.pool = timing },
+      reportTiming:
+        profile === undefined
+          ? undefined
+          : timing => {
+              profile.pool = timing
+            },
     })
     recordPhase('file-pool', startedAt)
     ran += gates.length
@@ -736,9 +819,15 @@ export async function runMode(mode, options = {}) {
     if (remoteState && (failed.length === 0 || keepGoing)) {
       const { runAcceptance } = await import('../checks/remote-state-acceptance.mjs')
       const status = await runAcceptance({
-        node: process.execPath, jobs: Math.min(3, poolJobs), packageResults: pool.results, shard,
-        outPath: resolve(REPO_ROOT, '.tmp/acceptance', shard === undefined
-          ? 'remote-state.json' : `remote-state-${shard.index}-of-${shard.total}.json`),
+        node: process.execPath,
+        jobs: Math.min(3, poolJobs),
+        packageResults: pool.results,
+        shard,
+        outPath: resolve(
+          REPO_ROOT,
+          '.tmp/acceptance',
+          shard === undefined ? 'remote-state.json' : `remote-state-${shard.index}-of-${shard.total}.json`,
+        ),
       })
       ran += 1
       if (status !== 0) failed.push('remote-state acceptance')
@@ -754,8 +843,12 @@ export async function runMode(mode, options = {}) {
   await runOrderedSteps(orderedSteps)
   if (lockfileGateFailure(lockfileBefore, snapshotLockfile()) !== null) {
     failed.push('pnpm-lock.yaml')
-    log('run-checks: pnpm-lock.yaml 在 ' + mode + ' 期间被改写——安装/测试步骤不得改锁文件'
-      + '（CI 侧对应断言由 verify-release-ci-proof 的 NON_GATE_STEPS 按步骤名保护）')
+    log(
+      'run-checks: pnpm-lock.yaml 在 ' +
+        mode +
+        ' 期间被改写——安装/测试步骤不得改锁文件' +
+        '（CI 侧对应断言由 verify-release-ci-proof 的 NON_GATE_STEPS 按步骤名保护）',
+    )
   }
   return { failed, ran }
 }
@@ -765,13 +858,19 @@ async function main() {
   const mode = requestedMode(argv)
   const jobs = requestedJobs(argv)
   const shardIndex = argv.findIndex(arg => arg === '--shard' || arg.startsWith('--shard='))
-  const shard = shardIndex === -1 ? undefined : parseTestShard(argv[shardIndex] === '--shard'
-    ? argv[shardIndex + 1] : argv[shardIndex].slice('--shard='.length))
+  const shard =
+    shardIndex === -1
+      ? undefined
+      : parseTestShard(
+          argv[shardIndex] === '--shard' ? argv[shardIndex + 1] : argv[shardIndex].slice('--shard='.length),
+        )
   if (mode === undefined || jobs.error !== undefined || shard === null) {
     if (shard === null) console.error('run-checks: --shard requires an index/total value, such as 1/4')
     else if (jobs.error !== undefined) console.error('run-checks: ' + jobs.error)
     else console.error(`run-checks: expected one of ${Object.keys(MODES).join(', ')}`)
-    console.error('  node scripts/gates/runners/run-checks.mjs <mode> [--list] [--continue] [--jobs N] [--fresh] [--profile]')
+    console.error(
+      '  node scripts/gates/runners/run-checks.mjs <mode> [--list] [--continue] [--jobs N] [--fresh] [--profile]',
+    )
     console.error('  tests accepts [--remote-state] [--shard I/N] for Linux package coverage')
     console.error('  DSH_TEST_JOBS=N is equivalent to --jobs N for the shared Node and Swift budget')
     process.exit(2)
@@ -796,7 +895,10 @@ async function main() {
     const directory = resolve(REPO_ROOT, '.tmp/check-profiles')
     const file = resolve(directory, `${mode}-${Date.now()}-${process.pid}.json`)
     mkdirSync(directory, { recursive: true })
-    writeFileSync(file, JSON.stringify({ ...profile, totalMs: Math.round(performance.now() - startedAt), ran, failed }, null, 2) + '\n')
+    writeFileSync(
+      file,
+      JSON.stringify({ ...profile, totalMs: Math.round(performance.now() - startedAt), ran, failed }, null, 2) + '\n',
+    )
     console.log('[profile] ' + relative(REPO_ROOT, file))
   }
   if (failed.length > 0) {
@@ -810,7 +912,7 @@ async function main() {
 /** 入口判定：共享 isCliEntry 的 realpath 双侧比较（符号链接绝对路径调用时不静默 no-op）。 */
 const isEntry = isCliEntry(import.meta.url)
 if (isEntry) {
-  main().catch((error) => {
+  main().catch(error => {
     console.error('run-checks: ' + String(error?.stack ?? error))
     process.exitCode = 1
   })

@@ -2,8 +2,9 @@ import AppKit
 
 enum TimedKeepAwakeMenu {
     static func item(target: AppDelegate?) -> NSMenuItem {
-        let item = NSMenuItem(title: NativeText.string(.menuTimedKeepAwake),
-                              action: #selector(AppDelegate.toggleTimedKeepAwake(_:)), keyEquivalent: "")
+        let item = NSMenuItem(
+            title: NativeText.string(.menuTimedKeepAwake),
+            action: #selector(AppDelegate.toggleTimedKeepAwake(_:)), keyEquivalent: "")
         item.target = target
         return item
     }

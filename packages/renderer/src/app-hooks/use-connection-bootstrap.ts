@@ -12,7 +12,7 @@
  * remembered by the host for the rest of this app session. Removed ids need no cleanup here —
  * the retirement flow owns view teardown and the host owns re-add behavior.
  */
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { api } from '../api.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
 import { isServiceableLocalStatus } from '../transport-source.ts'
@@ -25,6 +25,7 @@ export interface ConnectionBootstrapInputs {
 
 export function useConnectionBootstrap(inputs: ConnectionBootstrapInputs): void {
   const { connections, localBootedRef } = inputs
+  const starting = useRef(false)
   useEffect(() => {
     if (connections === null) return
     if (localBootedRef.current) return
@@ -34,10 +35,18 @@ export function useConnectionBootstrap(inputs: ConnectionBootstrapInputs): void 
       localBootedRef.current = true
       return
     }
-    void api.connections.createLocal().then(() => {
-      localBootedRef.current = true
-    }).catch(err => {
-      console.error('[renderer] auto-start local failed (will retry on the next connections poll):', err)
-    })
-  }, [connections])
+    if (starting.current) return
+    starting.current = true
+    void api.connections
+      .createLocal()
+      .then(() => {
+        localBootedRef.current = true
+      })
+      .catch(err => {
+        console.error('[renderer] auto-start local failed (will retry on the next connections poll):', err)
+      })
+      .finally(() => {
+        starting.current = false
+      })
+  }, [connections, localBootedRef])
 }

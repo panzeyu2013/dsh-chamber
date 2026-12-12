@@ -24,7 +24,12 @@ function officeName(path: string): string | undefined {
   return dot > 0 && OFFICE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase()) ? name : undefined
 }
 
-function OfficePreviewAction({ absolutePath, sessionId, preview, t }: {
+function OfficePreviewAction({
+  absolutePath,
+  sessionId,
+  preview,
+  t,
+}: {
   absolutePath: string
   sessionId: string
   preview: Preview
@@ -42,23 +47,37 @@ function OfficePreviewAction({ absolutePath, sessionId, preview, t }: {
 
   if (officeName(absolutePath) === undefined) return null
   const label = t('office.preview')
-  return <Tooltip label={label} side="bottom">
-    <Button type="button" variant="toolbar" size="sm" aria-label={label} aria-busy={busy}
-      icon={<IconEyeOutlineRegular size={16} />} onClick={() => {
-        if (busy) return
-        opened.current?.abort()
-        const owner = new AbortController()
-        opened.current = owner
-        setBusy(true)
-        void preview(sessionId, absolutePath, owner.signal).finally(() => {
-          if (opened.current === owner) setBusy(false)
-        })
-      }} />
-  </Tooltip>
+  return (
+    <Tooltip label={label} side="bottom">
+      <Button
+        type="button"
+        variant="toolbar"
+        size="sm"
+        aria-label={label}
+        aria-busy={busy}
+        icon={<IconEyeOutlineRegular size={16} />}
+        onClick={() => {
+          if (busy) return
+          opened.current?.abort()
+          const owner = new AbortController()
+          opened.current = owner
+          setBusy(true)
+          void preview(sessionId, absolutePath, owner.signal).finally(() => {
+            if (opened.current === owner) setBusy(false)
+          })
+        }}
+      />
+    </Tooltip>
+  )
 }
 
-export function registerOfficePreview(ctx: Context, bridge: Partial<OfficePreviewBridge>,
-                                      read: ReadOriginal, notify: Notify, t: Translate): void {
+export function registerOfficePreview(
+  ctx: Context,
+  bridge: Partial<OfficePreviewBridge>,
+  read: ReadOriginal,
+  notify: Notify,
+  t: Translate,
+): void {
   const { previewOffice, closeOfficePreview } = bridge
   const sourceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId
   if (sourceId === undefined || typeof previewOffice !== 'function' || typeof closeOfficePreview !== 'function') return
@@ -73,14 +92,20 @@ export function registerOfficePreview(ctx: Context, bridge: Partial<OfficePrevie
     const owner = new AbortController()
     active = owner
     const signal = AbortSignal.any([owner.signal, lifetime.signal, ...(occurrence === undefined ? [] : [occurrence])])
-    const unsubscribe = subscribePaintedSource(() => { if (getPaintedSource() !== sourceId) owner.abort() })
+    const unsubscribe = subscribePaintedSource(() => {
+      if (getPaintedSource() !== sourceId) owner.abort()
+    })
     let request: string | undefined
     let presented = false
-    signal.addEventListener('abort', () => {
-      unsubscribe()
-      if (active === owner) active = undefined
-      if (request !== undefined) void closeOfficePreview(request).catch(() => {})
-    }, { once: true })
+    signal.addEventListener(
+      'abort',
+      () => {
+        unsubscribe()
+        if (active === owner) active = undefined
+        if (request !== undefined) void closeOfficePreview(request).catch(() => {})
+      },
+      { once: true },
+    )
     try {
       const metadata = await ctx.remote.workspaceFiles.stat(sessionId, path, signal)
       signal.throwIfAborted()
@@ -110,22 +135,37 @@ export function registerOfficePreview(ctx: Context, bridge: Partial<OfficePrevie
     }
   }
 
-  ctx.slots.inject(DOCUMENT_ACTIONS, () => ctx.slots.register({
-    name: DOCUMENT_ACTIONS,
-    id: 'chamber-office-preview',
-    label: () => t('office.preview'),
-    inject: () => ({ preview, t }),
-  }, OfficePreviewAction))
+  ctx.slots.inject(DOCUMENT_ACTIONS, () =>
+    ctx.slots.register(
+      {
+        name: DOCUMENT_ACTIONS,
+        id: 'chamber-office-preview',
+        label: () => t('office.preview'),
+        inject: () => ({ preview, t }),
+      },
+      OfficePreviewAction,
+    ),
+  )
 
-  ctx.effect(() => ctx.contextMenus.register({
-    id: 'chamber.office-preview',
-    target: 'file',
-    order: 175,
-    resolve: ({ sessionId, path }: { sessionId?: string; path: string }) =>
-      sessionId === undefined || officeName(path) === undefined ? [] : [{
+  ctx.effect(
+    () =>
+      ctx.contextMenus.register({
         id: 'chamber.office-preview',
-        label: t('office.preview'),
-        run: () => { void preview(sessionId, path) },
-      }],
-  }), 'office preview: file actions menu')
+        target: 'file',
+        order: 175,
+        resolve: ({ sessionId, path }: { sessionId?: string; path: string }) =>
+          sessionId === undefined || officeName(path) === undefined
+            ? []
+            : [
+                {
+                  id: 'chamber.office-preview',
+                  label: t('office.preview'),
+                  run: () => {
+                    void preview(sessionId, path)
+                  },
+                },
+              ],
+      }),
+    'office preview: file actions menu',
+  )
 }

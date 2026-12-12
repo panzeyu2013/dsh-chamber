@@ -21,10 +21,7 @@ export function pruneSourceRecord<T>(
 }
 
 /** 删掉 live 之外的元素；无变化返回 null。 */
-export function pruneSourceSet(
-  table: ReadonlySet<string>,
-  live: ReadonlySet<string>,
-): Set<string> | null {
+export function pruneSourceSet(table: ReadonlySet<string>, live: ReadonlySet<string>): Set<string> | null {
   const next = new Set<string>()
   for (const key of table) {
     if (live.has(key)) next.add(key)
@@ -33,10 +30,7 @@ export function pruneSourceSet(
 }
 
 /** 过滤掉 live 之外的元素并保序；无变化返回 null。 */
-export function pruneSourceList(
-  list: readonly string[],
-  live: ReadonlySet<string>,
-): string[] | null {
+export function pruneSourceList(list: readonly string[], live: ReadonlySet<string>): string[] | null {
   const next = list.filter(key => live.has(key))
   return next.length === list.length ? null : next
 }

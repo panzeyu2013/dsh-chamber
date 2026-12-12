@@ -40,15 +40,28 @@ let pendingPersist: ReturnType<typeof setTimeout> | null = null
 
 function consoleEmit(entry: EvidenceLogEntry): void {
   try {
-    console.debug('[chamber:evidence] ' + entry.verdict + ' booked=' + String(entry.booked) + ' ' + entry.owner + ' ' + JSON.stringify(entry.detail))
-  } catch { /* console must never break a caller */ }
+    console.debug(
+      '[chamber:evidence] ' +
+        entry.verdict +
+        ' booked=' +
+        String(entry.booked) +
+        ' ' +
+        entry.owner +
+        ' ' +
+        JSON.stringify(entry.detail),
+    )
+  } catch {
+    /* console must never break a caller */
+  }
 }
 
 function storage(): Storage | null {
   try {
     const candidate = (globalThis as { localStorage?: Storage }).localStorage
     return candidate ?? null
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 function writeNow(): void {
@@ -57,7 +70,9 @@ function writeNow(): void {
   if (store === null) return
   try {
     store.setItem(EVIDENCE_LOG_STORAGE_KEY, JSON.stringify({ v: 1, entries: ring.slice(-EVIDENCE_LOG_PERSIST_MAX) }))
-  } catch { /* quota/private mode: the ring still holds this session */ }
+  } catch {
+    /* quota/private mode: the ring still holds this session */
+  }
 }
 
 /**
@@ -71,12 +86,18 @@ export function recordEvidence(owner: string, verdict: string, detail: Record<st
   consoleEmit(entry)
   const now = Date.now()
   if (now - lastPersistAt >= EVIDENCE_LOG_PERSIST_INTERVAL_MS) {
-    if (pendingPersist !== null) { clearTimeout(pendingPersist); pendingPersist = null }
+    if (pendingPersist !== null) {
+      clearTimeout(pendingPersist)
+      pendingPersist = null
+    }
     writeNow()
     return
   }
   if (pendingPersist === null) {
-    pendingPersist = setTimeout(() => { pendingPersist = null; writeNow() }, EVIDENCE_LOG_PERSIST_INTERVAL_MS)
+    pendingPersist = setTimeout(() => {
+      pendingPersist = null
+      writeNow()
+    }, EVIDENCE_LOG_PERSIST_INTERVAL_MS)
   }
 }
 
@@ -94,17 +115,35 @@ export function readPersistedEvidenceLog(): readonly EvidenceLogEntry[] {
     if (raw === null) return []
     const parsed = JSON.parse(raw) as { entries?: EvidenceLogEntry[] }
     return Array.isArray(parsed.entries) ? parsed.entries : []
-  } catch { return [] }
+  } catch {
+    return []
+  }
 }
 
 /** One-line-per-entry text for a copy-diagnostics action. */
 export function evidenceLogText(): string {
-  return readEvidenceLog().map((e) => new Date(e.at).toISOString() + ' ' + e.verdict + ' booked=' + String(e.booked) + ' ' + e.owner + ' ' + JSON.stringify(e.detail)).join('\n')
+  return readEvidenceLog()
+    .map(
+      e =>
+        new Date(e.at).toISOString() +
+        ' ' +
+        e.verdict +
+        ' booked=' +
+        String(e.booked) +
+        ' ' +
+        e.owner +
+        ' ' +
+        JSON.stringify(e.detail),
+    )
+    .join('\n')
 }
 
 /** Test seam. */
 export function resetEvidenceLogForTests(): void {
   ring.length = 0
   lastPersistAt = 0
-  if (pendingPersist !== null) { clearTimeout(pendingPersist); pendingPersist = null }
+  if (pendingPersist !== null) {
+    clearTimeout(pendingPersist)
+    pendingPersist = null
+  }
 }

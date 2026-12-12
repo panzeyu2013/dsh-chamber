@@ -18,14 +18,18 @@ import { Component, useMemo, useSyncExternalStore, type FC, type ReactNode } fro
 // the sibling `bind` module is the VENDOR's own edge, with no ambient declaration here.
 import { observableHook } from '@deepseek-ai/dsh-client-ui-renderer/src/client/bindings.tsx'
 import type {
-  HostObservable, LocaleFace, RenderOpts, StoredEntry, StoreInstanceLike, Translate,
+  HostObservable,
+  LocaleFace,
+  RenderOpts,
+  StoredEntry,
+  StoreInstanceLike,
+  Translate,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { dispatchKeyedCell, dispatchListCells } from './cell-dispatch.ts'
 import { ANCHOR_STYLE, BridgeAssemblyError, BridgeOwnershipError, type SlotAnchorTag } from './bridge-primitives.ts'
 import { createFactorySeat, type BridgeRenderFactorySlot } from './bridge-factory.tsx'
 import { SETTINGS_SECTION_SLOT } from './factory-seat.ts'
 import type { SettingsSlotSpec, SettingsSourceSeats, SettingsSourceSlots } from './settings-source-face.ts'
-
 
 /**
  * The ledger read face the outlet drives. Structural on purpose: the public read API of
@@ -85,12 +89,18 @@ function localeSeat(face: LocaleFace, ns: string): Translate {
 }
 
 /** Per-face subscription closures (cached by face identity — no churn per render). */
-const localeSubscriptionCache = new WeakMap<LocaleFace, {
+const localeSubscriptionCache = new WeakMap<
+  LocaleFace,
+  {
+    subscribe: (fn: () => void) => () => void
+    getRevision: () => number
+  }
+>()
+
+function localeSubscription(face: LocaleFace): {
   subscribe: (fn: () => void) => () => void
   getRevision: () => number
-}>()
-
-function localeSubscription(face: LocaleFace): { subscribe: (fn: () => void) => () => void; getRevision: () => number } {
+} {
   let cached = localeSubscriptionCache.get(face)
   if (cached === undefined) {
     cached = {
@@ -105,10 +115,7 @@ function localeSubscription(face: LocaleFace): { subscribe: (fn: () => void) => 
 /** Subscribe an outlet to the locale face revision (0 while none is installed). */
 export function useLocaleRevision(face: LocaleFace | undefined): number {
   const subscription = face !== undefined ? localeSubscription(face) : undefined
-  return useSyncExternalStore(
-    subscription?.subscribe ?? noopSubscribe,
-    subscription?.getRevision ?? (() => 0),
-  )
+  return useSyncExternalStore(subscription?.subscribe ?? noopSubscribe, subscription?.getRevision ?? (() => 0))
 }
 
 /** Normalize an entry-owned inject face: `hooks` sources become `use<Name>` selector hooks. */
@@ -160,10 +167,14 @@ function boundRenderSlot(
       throw new BridgeOwnershipError(`bridge: slot '${key}' is not declared by this entry's children`)
     }
     if (declared.kind !== 'list' && declared.kind !== 'keyed' && declared.kind !== 'single') {
-      throw new BridgeOwnershipError(`bridge: slot '${key}' is declared '${declared.kind}', not 'list', 'keyed' or 'single' — unsupported by the bridge outlet`)
+      throw new BridgeOwnershipError(
+        `bridge: slot '${key}' is declared '${declared.kind}', not 'list', 'keyed' or 'single' — unsupported by the bridge outlet`,
+      )
     }
     if (declared.scope !== 'root') {
-      throw new BridgeOwnershipError(`bridge: slot '${key}' is declared scope '${declared.scope}', not 'root' — the bridge outlet renders root-scope settings slots only`)
+      throw new BridgeOwnershipError(
+        `bridge: slot '${key}' is declared scope '${declared.scope}', not 'root' — the bridge outlet renders root-scope settings slots only`,
+      )
     }
     return (
       <BridgeOutlet
@@ -204,24 +215,25 @@ function factorySeatOf(
   entry: StoredEntry,
 ): BridgeRenderFactorySlot {
   const cached = factorySeats.get(entry)
-  if (
-    cached !== undefined
-    && cached.slots === slots && cached.locale === locale && cached.standard === standard
-  ) return cached.seat
+  if (cached !== undefined && cached.slots === slots && cached.locale === locale && cached.standard === standard)
+    return cached.seat
   // The settings-page Factory body is exactly one `settings.section` list dispatch:
   // owner props `{ close }`, `only` = the Factory input id. The factory definition's own
   // module attribution is unreadable here, so the nested section outlet carries none —
   // the rendered section row's own `data-plugin` remains the isolation/portal anchor.
-  const seat = createFactorySeat(input => (
-    <BridgeOutlet
-      slots={slots}
-      locale={locale}
-      standard={standard}
-      slotKey={SETTINGS_SECTION_SLOT}
-      ownerProps={{ close: input.close }}
-      opts={{ only: input.id }}
-    />
-  ), standard?.workspacePicker)
+  const seat = createFactorySeat(
+    input => (
+      <BridgeOutlet
+        slots={slots}
+        locale={locale}
+        standard={standard}
+        slotKey={SETTINGS_SECTION_SLOT}
+        ownerProps={{ close: input.close }}
+        opts={{ only: input.id }}
+      />
+    ),
+    standard?.workspacePicker,
+  )
   factorySeats.set(entry, { slots, locale, standard, seat })
   return seat
 }
@@ -235,7 +247,13 @@ function factorySeatOf(
  * would replace the whole settings panel with its crash face. The official renderer renders
  * `RootEntry` inside `SlotErrorBoundary` for the same reason; this component is that shape.
  */
-function BridgeEntryBody({ slots, locale, standard, entry, ownerProps }: {
+function BridgeEntryBody({
+  slots,
+  locale,
+  standard,
+  entry,
+  ownerProps,
+}: {
   slots: BridgeLedger
   locale: LocaleFace | undefined
   standard: BridgeStandardSeats | undefined
@@ -260,7 +278,9 @@ function renderEntry(
   const kit: InjectedProps = seatProps(standard)
   if (entry.locale !== undefined) {
     if (locale === undefined) {
-      throw new BridgeAssemblyError(`bridge: entry declares locale namespace '${entry.locale}' but no locale face is installed`)
+      throw new BridgeAssemblyError(
+        `bridge: entry declares locale namespace '${entry.locale}' but no locale face is installed`,
+      )
     }
     kit['t'] = localeSeat(locale, entry.locale)
   }
@@ -285,7 +305,9 @@ function renderEntry(
     }
     if (declarations.some(declaration => declaration.scope !== 'root')) {
       kit['SessionProvider'] = function BridgeSessionScopeUnsupported(): ReactNode {
-        throw new BridgeOwnershipError('bridge: session-scoped child slots need the source renderer session adapter, which the bridge cannot publish')
+        throw new BridgeOwnershipError(
+          'bridge: session-scoped child slots need the source renderer session adapter, which the bridge cannot publish',
+        )
       }
     }
   }
@@ -393,7 +415,14 @@ function entryKeyOf(entry: StoredEntry): number {
  * `test/bridge/anchor-contract.test.ts`.
  */
 export function BridgeOutlet({
-  slots, locale, standard, slotKey, ownerProps, opts, moduleName = '', declaredInline,
+  slots,
+  locale,
+  standard,
+  slotKey,
+  ownerProps,
+  opts,
+  moduleName = '',
+  declaredInline,
 }: {
   slots: BridgeLedger
   locale: LocaleFace | undefined
@@ -415,7 +444,15 @@ export function BridgeOutlet({
   const spec = slots.spec(slotKey)
   const Anchor: SlotAnchorTag = (spec === undefined ? declaredInline === true : spec.inline === true) ? 'span' : 'div'
   const { content, rootModule } = renderOutletContent(
-    slots, locale, standard, slotKey, ownerProps, opts, moduleName, spec, Anchor,
+    slots,
+    locale,
+    standard,
+    slotKey,
+    ownerProps,
+    opts,
+    moduleName,
+    spec,
+    Anchor,
   )
   return (
     <Anchor data-plugin={rootModule} data-slot={slotKey} style={ANCHOR_STYLE}>
@@ -446,7 +483,11 @@ function renderOutletContent(
   // Undeclared (or no-longer-declared) keys and undispatched scope/kind combos
   // render empty: natural empty, not an ownership failure. Upstream's undeclared
   // anchor has no declaring entry either, so `data-plugin` is omitted there too.
-  if (spec === undefined || (spec.kind !== 'list' && spec.kind !== 'keyed' && spec.kind !== 'single') || spec.scope !== 'root') {
+  if (
+    spec === undefined ||
+    (spec.kind !== 'list' && spec.kind !== 'keyed' && spec.kind !== 'single') ||
+    spec.scope !== 'root'
+  ) {
     return { content: null, rootModule: undefined }
   }
   if (spec.kind === 'single') {
@@ -473,11 +514,7 @@ function renderOutletContent(
     // One card per key. A cell whose registrations all abdicated is OCCUPIED but
     // has no winner: it renders the addressable crash face instead of the fallback,
     // so a crashed registrant is never mistaken for an unregistered key.
-    const cell = dispatchKeyedCell(
-      [...slots.entries(slotKey)],
-      [...slots.entriesOfSlot(slotKey)],
-      opts?.entryKey,
-    )
+    const cell = dispatchKeyedCell([...slots.entries(slotKey)], [...slots.entriesOfSlot(slotKey)], opts?.entryKey)
     if (cell.kind === 'fallback') return { content: <>{opts?.fallback ?? null}</>, rootModule: moduleName }
     if (cell.kind === 'dead') {
       // Upstream's deadCell() calls outlet() WITHOUT a root module ⇒ outlet attribute omitted.
@@ -486,18 +523,20 @@ function renderOutletContent(
     return {
       content: (
         <BridgeEntryBoundary key={entryKeyOf(cell.entry)} slotKey={slotKey} anchor={anchor}>
-          <BridgeEntryBody slots={slots} locale={locale} standard={standard} entry={cell.entry} ownerProps={ownerProps} />
+          <BridgeEntryBody
+            slots={slots}
+            locale={locale}
+            standard={standard}
+            entry={cell.entry}
+            ownerProps={ownerProps}
+          />
         </BridgeEntryBoundary>
       ),
       rootModule: cell.entry.module ?? '',
     }
   }
   // One row per id cell — the winner, or the crash face once every entry of the cell abdicated.
-  const rows = dispatchListCells(
-    [...slots.entries(slotKey)],
-    [...slots.entriesOfSlot(slotKey)],
-    opts?.only,
-  )
+  const rows = dispatchListCells([...slots.entries(slotKey)], [...slots.entriesOfSlot(slotKey)], opts?.only)
   if (rows.length === 0) return { content: <>{opts?.fallback ?? null}</>, rootModule: moduleName }
   // Winner rows key by entry identity, dry-cell rows by id — disjoint prefixes keep the two namespaces apart.
   return {
@@ -507,8 +546,8 @@ function renderOutletContent(
             empty-group hiding at GeneralSection.module.css:43-46, row dividers, item
             scoping) address `[data-slot-item]`, so the wrapper must exist around every
             WINNING row — a missing anchor silently un-hides empty groups. */}
-        {rows.map((row, index) => row.entry !== undefined
-          ? (
+        {rows.map((row, index) =>
+          row.entry !== undefined ? (
             <Anchor
               key={`e${entryKeyOf(row.entry)}`}
               data-plugin={row.entry.module ?? ''}
@@ -516,11 +555,19 @@ function renderOutletContent(
               style={ANCHOR_STYLE}
             >
               <BridgeEntryBoundary slotKey={slotKey} anchor={anchor}>
-                <BridgeEntryBody slots={slots} locale={locale} standard={standard} entry={row.entry} ownerProps={ownerProps} />
+                <BridgeEntryBody
+                  slots={slots}
+                  locale={locale}
+                  standard={standard}
+                  entry={row.entry}
+                  ownerProps={ownerProps}
+                />
               </BridgeEntryBoundary>
             </Anchor>
-          )
-          : <Anchor data-plugin="" data-slot-error={slotKey} key={`x${row.id ?? index}`} />)}
+          ) : (
+            <Anchor data-plugin="" data-slot-error={slotKey} key={`x${row.id ?? index}`} />
+          ),
+        )}
       </>
     ),
     // Upstream's list-with-rows `outlet(<>{rows}</>)` passes NO root module, so the outlet

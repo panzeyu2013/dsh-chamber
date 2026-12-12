@@ -13,8 +13,9 @@ declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
 
 /** Resolve the same source incarnation even when another shell paints the row. */
 export function findConnectedSidebarSource(sourceId: string, fingerprint: string): ChamberServerAggregate | undefined {
-  return chamberBridge.getServers().find(source =>
-    source.id === sourceId && source.sourceFingerprint === fingerprint && source.connected)
+  return chamberBridge
+    .getServers()
+    .find(source => source.id === sourceId && source.sourceFingerprint === fingerprint && source.connected)
 }
 
 const projectedSources = { getSnapshot: chamberBridge.getServers, subscribe: chamberBridge.subscribe }

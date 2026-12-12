@@ -74,7 +74,11 @@ export function recomputeSubagentEvidence(
         if (subtreeRunning.has(kid)) continue
         // A cycle is corrupt lineage: never loop (a 2-cycle would otherwise re-push
         // forever), truncate the walk and let fail-closed take over.
-        if (visiting.has(kid)) { verified = false; invalid = true; continue }
+        if (visiting.has(kid)) {
+          verified = false
+          invalid = true
+          continue
+        }
         visiting.add(kid)
         pending.push({ id: kid, next: 0 })
         continue
@@ -93,8 +97,13 @@ export function recomputeSubagentEvidence(
     const nextRunning = subtreeRunning.get(row.sessionId) ?? 0
     const nextVerified = verified && nextRunning > 0
     const nextKnown = !verified && nextPresence > 0
-    if (nextPresence === row.subagentCount && nextRunning === row.subagentRunningCount
-        && nextVerified === row.lineageVerified && nextKnown === row.subagentKnown) continue
+    if (
+      nextPresence === row.subagentCount &&
+      nextRunning === row.subagentRunningCount &&
+      nextVerified === row.lineageVerified &&
+      nextKnown === row.subagentKnown
+    )
+      continue
     row.subagentCount = nextPresence
     row.subagentRunningCount = nextRunning
     row.lineageVerified = nextVerified

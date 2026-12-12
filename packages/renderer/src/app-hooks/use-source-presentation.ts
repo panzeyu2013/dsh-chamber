@@ -14,7 +14,12 @@ interface SourcePresentationInputs {
 }
 
 export function useSourcePresentation({
-  shown, sourceId, sourceFingerprint, retryToken, viewStore, container,
+  shown,
+  sourceId,
+  sourceFingerprint,
+  retryToken,
+  viewStore,
+  container,
 }: SourcePresentationInputs) {
   const [presentation] = useState(() => {
     let mounted = shown
@@ -40,7 +45,8 @@ export function useSourcePresentation({
     const root = host?.closest('[data-instance]')
     if (host === null || root == null) return
     const lastHidden = viewStore?.getLastHidden()
-    const candidate = lastHidden?.sourceId === sourceId && lastHidden !== lastConsidered.current ? lastHidden : undefined
+    const candidate =
+      lastHidden?.sourceId === sourceId && lastHidden !== lastConsidered.current ? lastHidden : undefined
     if (candidate !== undefined) lastConsidered.current = candidate
     let unsubscribe: (() => void) | undefined
     let cancelWarm: (() => void) | undefined
@@ -62,7 +68,11 @@ export function useSourcePresentation({
       presentation.set(false)
     }
     let cancel = afterBackgroundPaint(viewStore, sourceId, () => hide(true))
-    return () => { cancel(); unsubscribe?.(); cancelWarm?.() }
+    return () => {
+      cancel()
+      unsubscribe?.()
+      cancelWarm?.()
+    }
   }, [shown, sourceId, sourceFingerprint, retryToken, viewStore, container, presentation])
   return presentation
 }

@@ -178,7 +178,12 @@ export interface InstanceProxy {
    *  non-loopback origin, while dsh+ssh and the legacy spelling stay loopback-only.
    *  `opts.tls.spkiPin` is the optional gateway+http+https certificate pin.
    *  `opts.renewGatewaySession` updates the Cookie on the current traffic lifetime. */
-  registerTransport(connectionId: string, baseUrl: string, extraHeaders?: Record<string, string>, opts?: InstanceTransportRegistrationOptions): void
+  registerTransport(
+    connectionId: string,
+    baseUrl: string,
+    extraHeaders?: Record<string, string>,
+    opts?: InstanceTransportRegistrationOptions,
+  ): void
   /** Update the ready-state link health without replacing the transport or revoking
    *  in-flight traffic. `down` makes NEW requests fail fast with the existing
    *  instance_unavailable 503; `suspect` still forwards. */
@@ -206,7 +211,15 @@ export interface InstanceProxy {
    *  revokeTransportTraffic receives ('dsh:<id>' / 'gateway:<id>' / legacy
    *  'ssh:<id>'); it is absent for `local`, which is never registered as a transport
    *  and therefore never revoked. */
-  resolveTargetFor(instanceId: string): { baseUrl: string; connectionId?: string; headers?: Record<string, string>; tls?: { spkiPin?: string }; authority?: string; socketPath?: string; health?: InstanceTransportHealth } | null
+  resolveTargetFor(instanceId: string): {
+    baseUrl: string
+    connectionId?: string
+    headers?: Record<string, string>
+    tls?: { spkiPin?: string }
+    authority?: string
+    socketPath?: string
+    health?: InstanceTransportHealth
+  } | null
   /** Transport replacement/removal notification. Traffic that lives OUTSIDE the
    *  proxy's own tracking (the page channel opens one http.request per subscription)
    *  is invisible to revokeTransportTraffic, so an owner such as the page channel
@@ -343,12 +356,16 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
   const maxConcurrentHttpRequests = deps.maxConcurrentHttpRequests ?? MAX_CONCURRENT_HTTP_REQUESTS
   const maxConcurrentWsStreams = deps.maxConcurrentWsStreams ?? MAX_CONCURRENT_WS_STREAMS
   const maxPendingWsHandshakes = deps.maxPendingWsHandshakes ?? MAX_PENDING_WS_HANDSHAKES
-  const maxConcurrentHttpRequestsPerConnection = deps.maxConcurrentHttpRequestsPerConnection ?? MAX_CONCURRENT_HTTP_REQUESTS_PER_CONNECTION
-  const maxConcurrentWsStreamsPerConnection = deps.maxConcurrentWsStreamsPerConnection ?? MAX_CONCURRENT_WS_STREAMS_PER_CONNECTION
-  const maxPendingWsHandshakesPerConnection = deps.maxPendingWsHandshakesPerConnection ?? MAX_PENDING_WS_HANDSHAKES_PER_CONNECTION
+  const maxConcurrentHttpRequestsPerConnection =
+    deps.maxConcurrentHttpRequestsPerConnection ?? MAX_CONCURRENT_HTTP_REQUESTS_PER_CONNECTION
+  const maxConcurrentWsStreamsPerConnection =
+    deps.maxConcurrentWsStreamsPerConnection ?? MAX_CONCURRENT_WS_STREAMS_PER_CONNECTION
+  const maxPendingWsHandshakesPerConnection =
+    deps.maxPendingWsHandshakesPerConnection ?? MAX_PENDING_WS_HANDSHAKES_PER_CONNECTION
   const localReservedHttpSlots = deps.localReservedHttpSlots ?? LOCAL_HTTP_RESERVED_SLOTS
   const maxConcurrentLongRpcRequests = deps.maxConcurrentLongRpcRequests ?? MAX_CONCURRENT_LONG_RPC_REQUESTS
-  const maxConcurrentLongRpcRequestsPerConnection = deps.maxConcurrentLongRpcRequestsPerConnection ?? MAX_CONCURRENT_LONG_RPC_REQUESTS_PER_CONNECTION
+  const maxConcurrentLongRpcRequestsPerConnection =
+    deps.maxConcurrentLongRpcRequestsPerConnection ?? MAX_CONCURRENT_LONG_RPC_REQUESTS_PER_CONNECTION
   /** The owner-wide long-RPC window selected once so admission and forwarding agree. */
   const longRpcPaths = deps.longRpcPaths ?? LONG_RPC_PATHS
   const maxBufferedRequestBytes = deps.maxBufferedRequestBytes ?? MAX_BUFFERED_REQUEST_BYTES
@@ -376,7 +393,14 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
     health: InstanceTransportHealth
   }
   const transports = new Map<string, TransportRecord>()
-  const counters: ProxyForwardCounters = { requests: 0, failures: 0, activeStreams: 0, bufferedRequestBytes: 0, longRpcRequests: 0, longRpcTimeouts: 0 }
+  const counters: ProxyForwardCounters = {
+    requests: 0,
+    failures: 0,
+    activeStreams: 0,
+    bufferedRequestBytes: 0,
+    longRpcRequests: 0,
+    longRpcTimeouts: 0,
+  }
   const wsCloseCodes: Record<string, number> = {}
   let activeHttpRequests = 0
   /** The long-RPC pool is deliberately NOT part of activeHttpRequests: a 30min
@@ -423,9 +447,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       // One slot is reserved for the local instance: a remote target must not
       // starve local long commands (ordinary HTTP already has that reserve).
       const cap = isLocal ? maxConcurrentLongRpcRequests : Math.max(0, maxConcurrentLongRpcRequests - 1)
-      return activeLongRpcRequests >= cap
-        ? { kind: 'long-rpc', scope: 'global' }
-        : null
+      return activeLongRpcRequests >= cap ? { kind: 'long-rpc', scope: 'global' } : null
     }
     if ((activeHttpByQuotaKey.get(quotaKey) ?? 0) >= maxConcurrentHttpRequestsPerConnection) {
       return { kind: 'http', scope: 'connection' }
@@ -618,7 +640,10 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       try {
         // A flushed body may have applied a mutation. Queue its classified
         // response before cancelling the upstream request.
-        if (!res.headersSent && (res as ProxyResponse & { [UPSTREAM_BODY_FINISHED]?: boolean })[UPSTREAM_BODY_FINISHED] === true) {
+        if (
+          !res.headersSent &&
+          (res as ProxyResponse & { [UPSTREAM_BODY_FINISHED]?: boolean })[UPSTREAM_BODY_FINISHED] === true
+        ) {
           try {
             writeError(
               res,
@@ -629,9 +654,15 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
               { phase: 'after-body' },
             )
             continue
-          } catch { /* fall through to destroy */ }
+          } catch {
+            /* fall through to destroy */
+          }
         }
-        try { res.destroy() } catch { /* already closed */ }
+        try {
+          res.destroy()
+        } catch {
+          /* already closed */
+        }
       } finally {
         lifetime.abort()
       }
@@ -639,8 +670,16 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
     pendingUpgrades.closeAll(connectionId)
     for (const stream of [...liveStreams]) {
       if (stream.ownerId !== connectionId) continue
-      try { stream.downstream.destroy() } catch { /* already closed */ }
-      try { stream.upstream.destroy() } catch { /* already closed */ }
+      try {
+        stream.downstream.destroy()
+      } catch {
+        /* already closed */
+      }
+      try {
+        stream.upstream.destroy()
+      } catch {
+        /* already closed */
+      }
     }
     // Every revocation path (registerTransport replacement, unregisterTransport)
     // goes through here; the listener must never be able to break the others.
@@ -648,7 +687,9 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       try {
         listener(connectionId)
       } catch (error) {
-        logger.warn(`instance-proxy: transport-revoked listener failed: ${error instanceof Error ? error.message : String(error)}`)
+        logger.warn(
+          `instance-proxy: transport-revoked listener failed: ${error instanceof Error ? error.message : String(error)}`,
+        )
       }
     }
   }
@@ -695,17 +736,26 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       // port, which may name the dead child, so port liveness never substitutes
       // for the state table (`starting` has already cleared its port).
       const exposed = deps.canExposeLocal?.() ?? true
-      if (exposed
-        && isServiceableLocalState(state)
-        && Number.isInteger(getLocalDshPort())
-        && (getLocalDshPort() ?? 0) > 0) {
+      if (
+        exposed &&
+        isServiceableLocalState(state) &&
+        Number.isInteger(getLocalDshPort()) &&
+        (getLocalDshPort() ?? 0) > 0
+      ) {
         return { baseUrl: `http://127.0.0.1:${getLocalDshPort()}`, health: 'healthy' }
       }
       if (res !== null) {
         // While the activation gate is closed the state belongs to a quarantined
         // candidate: that lifecycle is an INTERNAL fact and must not escape the
         // public error face (index.ts keeps /health at 'starting' for it).
-        writeError(res, 503, 'instance_unavailable', 'the local instance is not ready', logger, exposed ? { state } : undefined)
+        writeError(
+          res,
+          503,
+          'instance_unavailable',
+          'the local instance is not ready',
+          logger,
+          exposed ? { state } : undefined,
+        )
       }
       return null
     }
@@ -717,7 +767,8 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       return record
     }
     // An unregistered transport is an instance without a live tunnel — explicit 503.
-    if (res !== null) writeError(res, 503, 'instance_unavailable', 'no transport is available for this instance', logger)
+    if (res !== null)
+      writeError(res, 503, 'instance_unavailable', 'no transport is available for this instance', logger)
     return null
   }
 
@@ -853,23 +904,39 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
         // collide with the local instance's baseUrl; injecting it would leak the
         // local cookie over SSH (R6 A-MAJOR-1).
         const authCookie = parsed.id === 'local' ? authCookieFor(target.baseUrl) : undefined
-        const extraHeaders = authCookie === undefined
-          ? target.headers
-          : { ...(target.headers ?? {}), cookie: authCookie }
-        await forwardHttp(req, res, forwardTarget, releaseRequest, logger, counters, {
-          ...forwardDeps,
-          id: parsed.id,
-          responseBasePath: parsed.sourceFingerprint === undefined ? `/api/i/${parsed.id}`
-            : sourceBoundBasePath(`/api/i/${parsed.id}`, parsed.sourceFingerprint),
-          agents: agentsFor(connectionId),
-          ...(transportSignal === undefined ? {} : { transportSignal }),
-          ...(connectionId === null ? {} : {
-            streamOwner: connectionId,
-            onBodyTransfer: (delta: 1 | -1, bytes: number) => trackBulkTransfer(connectionId, generation, delta, bytes),
-            onResponseProgress: (bytes: number) => trackDownlink(connectionId, generation, bytes),
-            onUpstreamFailure: () => notifyUpstreamFailure(connectionId, generation),
-          }),
-        }, extraHeaders, target.tls, target.authority, target.socketPath)
+        const extraHeaders =
+          authCookie === undefined ? target.headers : { ...(target.headers ?? {}), cookie: authCookie }
+        await forwardHttp(
+          req,
+          res,
+          forwardTarget,
+          releaseRequest,
+          logger,
+          counters,
+          {
+            ...forwardDeps,
+            id: parsed.id,
+            responseBasePath:
+              parsed.sourceFingerprint === undefined
+                ? `/api/i/${parsed.id}`
+                : sourceBoundBasePath(`/api/i/${parsed.id}`, parsed.sourceFingerprint),
+            agents: agentsFor(connectionId),
+            ...(transportSignal === undefined ? {} : { transportSignal }),
+            ...(connectionId === null
+              ? {}
+              : {
+                  streamOwner: connectionId,
+                  onBodyTransfer: (delta: 1 | -1, bytes: number) =>
+                    trackBulkTransfer(connectionId, generation, delta, bytes),
+                  onResponseProgress: (bytes: number) => trackDownlink(connectionId, generation, bytes),
+                  onUpstreamFailure: () => notifyUpstreamFailure(connectionId, generation),
+                }),
+          },
+          extraHeaders,
+          target.tls,
+          target.authority,
+          target.socketPath,
+        )
       } catch (error) {
         releaseRequest()
         counters.failures += 1
@@ -909,7 +976,13 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       const target = resolveTarget(parsed.id, null)
       if (target === null) {
         counters.failures += 1
-        rejectUpgrade(socket, 503, 'instance_unavailable', parsed.id === 'local' ? 'the local instance is not ready' : 'no tunnel is available for this instance', logger)
+        rejectUpgrade(
+          socket,
+          503,
+          'instance_unavailable',
+          parsed.id === 'local' ? 'the local instance is not ready' : 'no tunnel is available for this instance',
+          logger,
+        )
         return
       }
       if (parsed.sourceFingerprint !== undefined && parsed.sourceFingerprint !== target.sourceFingerprint) {
@@ -932,32 +1005,46 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
         // collide with the local instance's baseUrl; injecting it would leak the
         // local cookie over SSH (R6 A-MAJOR-1).
         const authCookie = parsed.id === 'local' ? authCookieFor(target.baseUrl) : undefined
-        const extraHeaders = authCookie === undefined
-          ? target.headers
-          : { ...(target.headers ?? {}), cookie: authCookie }
-        await forwardUpgrade(req, socket, head, forwardTarget, releaseHandshake, logger, counters, {
-          ...forwardDeps,
-          id: parsed.id,
-          // OS-level TCP keepalive for the upstream leg: non-loopback (direct-http(s))
-          // targets arm it; loopback legs keep the no-heartbeat design. The discriminator
-          // is the RESOLVED target's host, not the source-id kind. HTTP forwarding never
-          // reads this field, so handleHttp's deps stay untouched.
-          tcpKeepAliveMs: tcpKeepAliveMsForUpstream(target.baseUrl),
-          agents: agentsFor(connectionId),
-          ...(connectionId === null ? {} : {
-            streamOwner: connectionId,
-            onUpstreamFailure: () => notifyUpstreamFailure(connectionId, generation),
-            onResponseProgress: (bytes: number) => trackDownlink(connectionId, generation, bytes),
-          }),
-          onWsClosed: event => {
-            const bump = (leg: 'down' | 'up', code: number | undefined): void => {
-              const key = `${leg}:${String(code ?? 1006)}`
-              wsCloseCodes[key] = (wsCloseCodes[key] ?? 0) + 1
-            }
-            bump('down', event.downstreamCode)
-            bump('up', event.upstreamCode)
+        const extraHeaders =
+          authCookie === undefined ? target.headers : { ...(target.headers ?? {}), cookie: authCookie }
+        await forwardUpgrade(
+          req,
+          socket,
+          head,
+          forwardTarget,
+          releaseHandshake,
+          logger,
+          counters,
+          {
+            ...forwardDeps,
+            id: parsed.id,
+            // OS-level TCP keepalive for the upstream leg: non-loopback (direct-http(s))
+            // targets arm it; loopback legs keep the no-heartbeat design. The discriminator
+            // is the RESOLVED target's host, not the source-id kind. HTTP forwarding never
+            // reads this field, so handleHttp's deps stay untouched.
+            tcpKeepAliveMs: tcpKeepAliveMsForUpstream(target.baseUrl),
+            agents: agentsFor(connectionId),
+            ...(connectionId === null
+              ? {}
+              : {
+                  streamOwner: connectionId,
+                  onUpstreamFailure: () => notifyUpstreamFailure(connectionId, generation),
+                  onResponseProgress: (bytes: number) => trackDownlink(connectionId, generation, bytes),
+                }),
+            onWsClosed: event => {
+              const bump = (leg: 'down' | 'up', code: number | undefined): void => {
+                const key = `${leg}:${String(code ?? 1006)}`
+                wsCloseCodes[key] = (wsCloseCodes[key] ?? 0) + 1
+              }
+              bump('down', event.downstreamCode)
+              bump('up', event.upstreamCode)
+            },
           },
-        }, extraHeaders, target.tls, target.authority, target.socketPath)
+          extraHeaders,
+          target.tls,
+          target.authority,
+          target.socketPath,
+        )
       } catch (error) {
         releaseHandshake()
         counters.failures += 1
@@ -972,7 +1059,12 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
      * `opts.transport` (legacy `ssh:<id>` remains SSH-only). Re-registration replaces
      * the previous baseUrl/headers and revokes traffic authenticated through the old record.
      */
-    registerTransport(connectionId: string, baseUrl: string, extraHeaders?: Record<string, string>, opts?: InstanceTransportRegistrationOptions) {
+    registerTransport(
+      connectionId: string,
+      baseUrl: string,
+      extraHeaders?: Record<string, string>,
+      opts?: InstanceTransportRegistrationOptions,
+    ) {
       if (opts?.sourceFingerprint !== undefined && !isRemoteSourceProof(opts.sourceFingerprint)) {
         throw new TypeError('invalid transport source proof')
       }
@@ -981,7 +1073,9 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       }
       // dsh:<id> / gateway:<id>; ssh:<id> stays accepted as the legacy spelling of the dsh kind.
       if (!/^(dsh|gateway|ssh):[a-zA-Z0-9_-]{1,64}$/.test(connectionId)) {
-        throw new TypeError('registerInstanceTransport: connectionId must be "dsh:<id>", "gateway:<id>" or the legacy "ssh:<id>"')
+        throw new TypeError(
+          'registerInstanceTransport: connectionId must be "dsh:<id>", "gateway:<id>" or the legacy "ssh:<id>"',
+        )
       }
       let target: URL
       try {
@@ -997,27 +1091,34 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
         throw new TypeError('registerInstanceTransport: transport must be "ssh" or "http"')
       }
       if (isLegacySsh && transport === 'http') {
-        throw new TypeError('registerInstanceTransport: the legacy "ssh:<id>" spelling cannot register an http transport')
+        throw new TypeError(
+          'registerInstanceTransport: the legacy "ssh:<id>" spelling cannot register an http transport',
+        )
       }
       if (target.protocol !== 'http:' && target.protocol !== 'https:') {
         throw new TypeError('registerInstanceTransport: baseUrl must be an http(s) URL')
       }
-      const isOrigin = target.username === '' && target.password === ''
-        && target.pathname === '/' && target.search === '' && target.hash === ''
+      const isOrigin =
+        target.username === '' &&
+        target.password === '' &&
+        target.pathname === '/' &&
+        target.search === '' &&
+        target.hash === ''
       if (!isGateway) {
         // Target kind and transport are independent: dsh+http is a direct origin and may be
         // non-loopback; dsh+ssh and the legacy spelling stay a loopback tunnel. Missing
         // transport intentionally keeps the fail-closed SSH interpretation.
         if (!isOrigin) {
-          throw new TypeError(transport === 'http'
-            ? 'registerInstanceTransport: dsh baseUrl must be an origin (no credentials/path/query)'
-            : 'registerInstanceTransport: ssh baseUrl must be a loopback origin')
+          throw new TypeError(
+            transport === 'http'
+              ? 'registerInstanceTransport: dsh baseUrl must be an origin (no credentials/path/query)'
+              : 'registerInstanceTransport: ssh baseUrl must be a loopback origin',
+          )
         }
         if (transport !== 'http' && target.protocol !== 'http:') {
           throw new TypeError('registerInstanceTransport: ssh baseUrl must be an HTTP loopback origin')
         }
-        if (transport !== 'http'
-          && !isLoopbackHostname(target.hostname)) {
+        if (transport !== 'http' && !isLoopbackHostname(target.hostname)) {
           throw new TypeError('registerInstanceTransport: ssh baseUrl must be a loopback origin')
         }
         // dsh targets never carry credentials: no header injection, ever.
@@ -1027,20 +1128,25 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       } else {
         // gateway: http(s) origin, non-loopback allowed (http = explicit insecureHttp, https = default).
         if (!isOrigin) {
-          throw new TypeError('registerInstanceTransport: gateway baseUrl must be an origin (no credentials/path/query)')
+          throw new TypeError(
+            'registerInstanceTransport: gateway baseUrl must be an origin (no credentials/path/query)',
+          )
         }
         if (transport === 'ssh' && target.protocol !== 'http:') {
-          throw new TypeError('registerInstanceTransport: an ssh-tunneled gateway baseUrl must be an HTTP loopback origin')
+          throw new TypeError(
+            'registerInstanceTransport: an ssh-tunneled gateway baseUrl must be an HTTP loopback origin',
+          )
         }
-        if (transport === 'ssh'
-          && !isLoopbackHostname(target.hostname)) {
+        if (transport === 'ssh' && !isLoopbackHostname(target.hostname)) {
           throw new TypeError('registerInstanceTransport: ssh baseUrl must be a loopback origin')
         }
         // 0..2 sanctioned headers, each bounded and whitelist-checked: Authorization (Bearer)
         // and Cookie (dsh_gateway_session) — anything else, duplicates or unbounded values are
         // rejected; the bounds come from gateway-session-protocol.ts.
         const cookiePrefix = `${GATEWAY_SESSION_COOKIE_NAME}=`
-        const bearerPattern = new RegExp(`^Bearer [\\x20-\\x7e]{${GATEWAY_TOKEN_MIN_CHARS},${GATEWAY_TOKEN_MAX_CHARS}}$`)
+        const bearerPattern = new RegExp(
+          `^Bearer [\\x20-\\x7e]{${GATEWAY_TOKEN_MIN_CHARS},${GATEWAY_TOKEN_MAX_CHARS}}$`,
+        )
         const entries = extraHeaders === undefined ? [] : Object.entries(extraHeaders)
         const injected: Record<string, string> = {}
         for (const [name, rawValue] of entries) {
@@ -1050,22 +1156,31 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
               throw new TypeError('registerInstanceTransport: gateway Authorization may be given at most once')
             }
             if (typeof rawValue !== 'string' || !bearerPattern.test(rawValue)) {
-              throw new TypeError(`registerInstanceTransport: gateway Authorization Bearer credential must contain ${GATEWAY_TOKEN_MIN_CHARS}–${GATEWAY_TOKEN_MAX_CHARS} visible-ASCII characters`)
+              throw new TypeError(
+                `registerInstanceTransport: gateway Authorization Bearer credential must contain ${GATEWAY_TOKEN_MIN_CHARS}–${GATEWAY_TOKEN_MAX_CHARS} visible-ASCII characters`,
+              )
             }
             injected.authorization = rawValue
           } else if (lower === 'cookie') {
             if (injected.cookie !== undefined) {
               throw new TypeError('registerInstanceTransport: gateway Cookie may be given at most once')
             }
-            if (typeof rawValue !== 'string' || !rawValue.startsWith(cookiePrefix)
-              || rawValue.length <= cookiePrefix.length
-              || rawValue.length > cookiePrefix.length + GATEWAY_SESSION_COOKIE_VALUE_MAX_CHARS
-              || /[\r\n\0;,]/.test(rawValue)) {
-              throw new TypeError('registerInstanceTransport: gateway Cookie must be a bounded dsh_gateway_session credential')
+            if (
+              typeof rawValue !== 'string' ||
+              !rawValue.startsWith(cookiePrefix) ||
+              rawValue.length <= cookiePrefix.length ||
+              rawValue.length > cookiePrefix.length + GATEWAY_SESSION_COOKIE_VALUE_MAX_CHARS ||
+              /[\r\n\0;,]/.test(rawValue)
+            ) {
+              throw new TypeError(
+                'registerInstanceTransport: gateway Cookie must be a bounded dsh_gateway_session credential',
+              )
             }
             injected.cookie = rawValue
           } else {
-            throw new TypeError(`registerInstanceTransport: gateway transports may only inject Authorization/Cookie headers (got "${lower}")`)
+            throw new TypeError(
+              `registerInstanceTransport: gateway transports may only inject Authorization/Cookie headers (got "${lower}")`,
+            )
           }
         }
         extraHeaders = Object.keys(injected).length === 0 ? undefined : injected
@@ -1115,8 +1230,12 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
         if (transport === 'http') {
           throw new TypeError('registerInstanceTransport: a direct http transport cannot use a Unix socket')
         }
-        if (typeof socketPath !== 'string' || !socketPath.startsWith('/')
-          || socketPath.includes('\u0000') || socketPath.length > 200) {
+        if (
+          typeof socketPath !== 'string' ||
+          !socketPath.startsWith('/') ||
+          socketPath.includes('\u0000') ||
+          socketPath.length > 200
+        ) {
           throw new TypeError('registerInstanceTransport: socketPath must be an absolute filesystem path')
         }
         if (target.protocol !== 'http:') {
@@ -1125,14 +1244,27 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       }
       const previous = transports.get(connectionId)
       if (opts?.renewGatewaySession === true) {
-        if (!isGateway || previous?.headers?.cookie === undefined || extraHeaders?.cookie === undefined
-          || previous.sourceFingerprint !== opts.sourceFingerprint
-          || previous.baseUrl !== baseUrl || previous.transport !== transport || previous.socketPath !== socketPath
-          || previous.authority !== authority || previous.tls?.spkiPin !== tlsSpkiPin
-          || previous.headers.authorization !== extraHeaders.authorization) {
-          throw new TypeError('registerInstanceTransport: session renewal requires the existing gateway target and bearer')
+        if (
+          !isGateway ||
+          previous?.headers?.cookie === undefined ||
+          extraHeaders?.cookie === undefined ||
+          previous.sourceFingerprint !== opts.sourceFingerprint ||
+          previous.baseUrl !== baseUrl ||
+          previous.transport !== transport ||
+          previous.socketPath !== socketPath ||
+          previous.authority !== authority ||
+          previous.tls?.spkiPin !== tlsSpkiPin ||
+          previous.headers.authorization !== extraHeaders.authorization
+        ) {
+          throw new TypeError(
+            'registerInstanceTransport: session renewal requires the existing gateway target and bearer',
+          )
         }
-        transports.set(connectionId, { ...previous, headers: { ...extraHeaders }, health: opts.health ?? previous.health })
+        transports.set(connectionId, {
+          ...previous,
+          headers: { ...extraHeaders },
+          health: opts.health ?? previous.health,
+        })
         return
       }
       if (previous !== undefined) {
@@ -1231,10 +1363,14 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
       for (const stream of [...liveStreams]) {
         try {
           stream.downstream.destroy()
-        } catch { /* already gone */ }
+        } catch {
+          /* already gone */
+        }
         try {
           stream.upstream.destroy()
-        } catch { /* already gone */ }
+        } catch {
+          /* already gone */
+        }
       }
     },
   }

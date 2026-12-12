@@ -4,10 +4,22 @@
  * creates an import cycle with the factories that implement it.
  */
 import type {
-  ApiRequest, ApiResponse, Logger, MuxKickReason, SessionListBaselineItem,
-  SessionMux, SessionStateDelta, SessionStateGoalActivationEvent, SessionStateHostInfo,
-  SessionStateHostState, SessionStateMode, SessionStatePendingKind, SessionStateSnapshot,
-  SessionStateCompletedAtSource, SessionTurnEnd, createSessionMux,
+  ApiRequest,
+  ApiResponse,
+  Logger,
+  MuxKickReason,
+  SessionListBaselineItem,
+  SessionMux,
+  SessionStateDelta,
+  SessionStateGoalActivationEvent,
+  SessionStateHostInfo,
+  SessionStateHostState,
+  SessionStateMode,
+  SessionStatePendingKind,
+  SessionStateSnapshot,
+  SessionStateCompletedAtSource,
+  SessionTurnEnd,
+  createSessionMux,
 } from '@dsh-chamber/control-plane'
 /** One completion edge requiring exactly one follow read. source='observed' is a
  *  live true->false edge in this observer epoch; 'reconstructed' is a post-restart recovery. */
@@ -62,11 +74,14 @@ export interface SessionStateStore {
   applyPending(sessionId: string, kind: SessionStatePendingKind, at: number): boolean
   clearPending(sessionId: string, at: number): boolean
   /** Settle only the still-current completion edge after a bounded follow read. */
-  settleCompletion(edge: CompletionEdge, input: {
-    at: number
-    turnEnd: SessionTurnEnd | null
-    unreadable: boolean
-  }): boolean
+  settleCompletion(
+    edge: CompletionEdge,
+    input: {
+      at: number
+      turnEnd: SessionTurnEnd | null
+      unreadable: boolean
+    },
+  ): boolean
   snapshotFor(mode: SessionStateMode, host: SessionStateHostInfo): SessionStateSnapshot
   subscribe(listener: (delta: SessionStateDelta) => void): () => void
   /** Ring replay after Last-Event-ID; null = cannot satisfy (client refetches). */

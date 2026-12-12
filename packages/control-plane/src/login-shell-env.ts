@@ -218,7 +218,11 @@ function runProbeShell(
     let exitLabel = 'exit unknown'
     let settled = false
     const killGroup = (): void => {
-      try { if (typeof child.pid === 'number') process.kill(-child.pid, 'SIGKILL') } catch { /* already gone */ }
+      try {
+        if (typeof child.pid === 'number') process.kill(-child.pid, 'SIGKILL')
+      } catch {
+        /* already gone */
+      }
     }
     const finish = (error?: Error): void => {
       if (settled) return
@@ -230,8 +234,14 @@ function runProbeShell(
       if (error === undefined) resolve({ stdout: Buffer.concat(chunks).toString('utf8'), exit: exitLabel })
       else reject(error)
     }
-    const onAbort = (): void => { killGroup(); finish(new Error('aborted')) }
-    const timer = setTimeout(() => { killGroup(); finish(new Error(`timed out after ${timeoutMs}ms`)) }, timeoutMs)
+    const onAbort = (): void => {
+      killGroup()
+      finish(new Error('aborted'))
+    }
+    const timer = setTimeout(() => {
+      killGroup()
+      finish(new Error(`timed out after ${timeoutMs}ms`))
+    }, timeoutMs)
     function onData(chunk: Buffer | string): void {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       chunks.push(buffer)
@@ -242,15 +252,23 @@ function runProbeShell(
       if (tail.includes(endMarker)) finish()
     }
     if (signal !== undefined) {
-      if (signal.aborted) { killGroup(); finish(new Error('aborted')); return }
+      if (signal.aborted) {
+        killGroup()
+        finish(new Error('aborted'))
+        return
+      }
       signal.addEventListener('abort', onAbort, { once: true })
     }
     child.stdout?.on('data', onData)
-    child.on('error', error => { finish(error instanceof Error ? error : new Error(String(error))) })
+    child.on('error', error => {
+      finish(error instanceof Error ? error : new Error(String(error)))
+    })
     child.on('exit', (code, exitSignal) => {
       exitLabel = exitSignal === null ? `exit ${code ?? '?'}` : `signal ${exitSignal}`
     })
-    child.on('close', () => { finish() })
+    child.on('close', () => {
+      finish()
+    })
   })
 }
 
@@ -272,7 +290,11 @@ export async function readLoginShellEnvironment(
   const beginMarker = options.beginMarker ?? LOGIN_SHELL_ENV_BEGIN
   const endMarker = options.endMarker ?? LOGIN_SHELL_ENV_END
   const accountShell = (() => {
-    try { return userInfo().shell } catch { return null }
+    try {
+      return userInfo().shell
+    } catch {
+      return null
+    }
   })()
   const shells = options.shells ?? loginShellCandidates(platform, accountShell)
   if (shells.length === 0) return { environment: { ...baseEnv }, failures: [] }
@@ -328,7 +350,7 @@ export function startLoginShellEnvironment(
   options: LoginShellEnvironmentOptions = {},
 ): Promise<NodeJS.ProcessEnv> {
   return readLoginShellEnvironmentOnce(process.env, options)
-    .then((result) => {
+    .then(result => {
       for (const failure of result.failures) log(`登录 shell 环境读取失败（${failure.shell}）：${failure.reason}`)
       return result.environment
     })

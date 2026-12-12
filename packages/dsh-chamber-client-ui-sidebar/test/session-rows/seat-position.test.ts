@@ -40,7 +40,7 @@ test('the trailing seat follows the title on an owning non-archived session row'
   const title = rows.indexOf('className={cc.sessionTitle}')
   const actions = rows.indexOf('className={clsx(cc.rowActions, menuOpenRow', title)
   assert.match(rows.slice(title, actions),
-    /session\.archived !== true && session\.blank !== true && sourceId === chamberInstanceId\s*&& renderSessionSeat\('sidebar\.session\.row\.trailing', \{ sessionId: session\.id \}\)/)
+    /session\.archived !== true &&\s+session\.blank !== true &&\s+sourceId === chamberInstanceId\s*&&\s+renderSessionSeat\('sidebar\.session\.row\.trailing', \{ sessionId: session\.id \}\)/)
 })
 
 test('the leading seat is owning-source-only and passes no fallback marker', () => {

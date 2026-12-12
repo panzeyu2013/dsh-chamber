@@ -1493,12 +1493,9 @@ test('upstream fork contract mirror: native guest carrier shape + guide kind agr
   ]) {
     assert.equal(BROWSER_BRIDGE_SOURCE.includes(marker), true, 'native carrier contract marker: ' + marker)
   }
-  for (const marker of [
-    'carrier.bridge.acquire(',
-    'carrier.bridge.navigate(',
-    'carrier.bridge.release(',
-  ]) {
-    assert.equal(BROWSER_NATIVE_CARRIER.includes(marker), true, 'NativeGuestImpl marker: ' + marker)
+  for (const method of ['acquire', 'navigate', 'release']) {
+    const call = new RegExp(String.raw`\bcarrier\.bridge\s*\.${method}\(`, 'u')
+    assert.match(BROWSER_NATIVE_CARRIER, call, 'NativeGuestImpl bridge call: ' + method)
   }
   for (const marker of [
     'new ResizeObserver(',

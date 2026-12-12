@@ -37,12 +37,9 @@ function mergeSettings(base: ChamberSettings, patch: Partial<ChamberSettings>): 
   return {
     ...base,
     ...patch,
-    notifications: patch.notifications !== undefined
-      ? { ...base.notifications, ...patch.notifications }
-      : base.notifications,
-    sessionTodo: patch.sessionTodo !== undefined
-      ? { ...base.sessionTodo, ...patch.sessionTodo }
-      : base.sessionTodo,
+    notifications:
+      patch.notifications !== undefined ? { ...base.notifications, ...patch.notifications } : base.notifications,
+    sessionTodo: patch.sessionTodo !== undefined ? { ...base.sessionTodo, ...patch.sessionTodo } : base.sessionTodo,
     debug: patch.debug !== undefined ? { ...base.debug, ...patch.debug } : base.debug,
   }
 }
@@ -69,9 +66,9 @@ function dropOptimistic(seq: number): void {
 }
 
 const hydration = createBridgeHydration<ChamberSettingsStatus, SettingsSurface>({
-  surface: () => (typeof window !== 'undefined' ? window.dshChamber?.settings ?? null : null),
+  surface: () => (typeof window !== 'undefined' ? (window.dshChamber?.settings ?? null) : null),
   onChanged: (api, listener) => api.onChanged(listener),
-  query: (api) => api.get(),
+  query: api => api.get(),
   // Pushes, hydration and successful writes update the base of remaining patches.
   onPush: recomputeOptimistic,
   onQuery: recomputeOptimistic,

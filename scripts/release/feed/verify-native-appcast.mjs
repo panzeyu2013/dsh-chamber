@@ -39,9 +39,10 @@ import { isCliEntry } from '../../lib/cli.mjs'
 import { bundleVersionFor } from '../../../macos/scripts/build-swift-app.mjs'
 import { assertAppcastAdvertises, nativeMacArtifacts } from '../preflight/release-artifacts.mjs'
 
-export const APPCAST_USAGE = '用法：verify-native-appcast.mjs <version> <appcast-file> '
-  + '[--single-item] [--expect-final-item] [--expect-delta-from <上一版本>] [--expect-delta-count <n>] '
-  + '[--signatures-dir <dir> --public-key <base64>]'
+export const APPCAST_USAGE =
+  '用法：verify-native-appcast.mjs <version> <appcast-file> ' +
+  '[--single-item] [--expect-final-item] [--expect-delta-from <上一版本>] [--expect-delta-count <n>] ' +
+  '[--signatures-dir <dir> --public-key <base64>]'
 
 /**
  * 用 Ed25519 公钥验证一份文件的 Sparkle `sparkle:edSignature`（签名覆盖文件字节；
@@ -67,8 +68,12 @@ export function verifySparkleSignature(publicKeyBase64, signatureBase64, filePat
 /** 对本版本主归档与它宣传的每个 delta 逐条验签（文件必须真实存在于 signaturesDir）。 */
 export function verifyAdvertisedSignatures(advertised, { signaturesDir, publicKey }) {
   const targets = [
-    { what: `本版本归档 ${basename(advertised.enclosure ?? '')}`, url: advertised.enclosure, signature: advertised.enclosureSignature },
-    ...advertised.deltas.map((delta) => ({
+    {
+      what: `本版本归档 ${basename(advertised.enclosure ?? '')}`,
+      url: advertised.enclosure,
+      signature: advertised.enclosureSignature,
+    },
+    ...advertised.deltas.map(delta => ({
       what: `delta(deltaFrom=${delta.deltaFrom ?? '?'})`,
       url: delta.url,
       signature: delta.signature,
@@ -161,9 +166,10 @@ export function verifyNativeAppcast(version, appcastPath, options = {}) {
   if (!existsSync(appcastPath)) {
     throw new Error(`appcast 不存在：${appcastPath}——签名发布链路未产出本版本的 appcast`)
   }
-  const expectDeltaFrom = options.expectDeltaFromVersion === undefined || options.expectDeltaFromVersion === null
-    ? null
-    : bundleVersionFor(options.expectDeltaFromVersion)
+  const expectDeltaFrom =
+    options.expectDeltaFromVersion === undefined || options.expectDeltaFromVersion === null
+      ? null
+      : bundleVersionFor(options.expectDeltaFromVersion)
   const advertised = assertAppcastAdvertises(readFileSync(appcastPath, 'utf8'), {
     version,
     sparkleVersion,
@@ -191,11 +197,14 @@ function main() {
   }
   try {
     const advertised = verifyNativeAppcast(parsed.version, parsed.appcastPath, parsed)
-    const deltas = advertised.deltas.length === 0
-      ? '无 delta（整包更新）'
-      : `deltaFrom=${advertised.deltas.map((entry) => entry.deltaFrom ?? '?').join(',')}`
-    console.log(`appcast 本版本门禁通过：${advertised.version}（sparkle:version ${advertised.sparkleVersion}，`
-      + `item ${advertised.itemCount} 个，${deltas}）-> ${advertised.enclosure}`)
+    const deltas =
+      advertised.deltas.length === 0
+        ? '无 delta（整包更新）'
+        : `deltaFrom=${advertised.deltas.map(entry => entry.deltaFrom ?? '?').join(',')}`
+    console.log(
+      `appcast 本版本门禁通过：${advertised.version}（sparkle:version ${advertised.sparkleVersion}，` +
+        `item ${advertised.itemCount} 个，${deltas}）-> ${advertised.enclosure}`,
+    )
     return 0
   } catch (error) {
     console.error(`appcast 本版本门禁失败：${error instanceof Error ? error.message : String(error)}`)

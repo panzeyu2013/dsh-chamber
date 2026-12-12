@@ -36,6 +36,5 @@ export function perfMark(name: PerfMarkName, detail?: string): void {
     if (typeof performance !== 'undefined' && typeof performance.mark === 'function') {
       performance.mark(detail === undefined ? name : `${name}:${detail}`)
     }
-  } catch {
-  }
+  } catch {}
 }

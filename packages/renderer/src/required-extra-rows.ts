@@ -144,11 +144,10 @@ export class RequiredServiceProbeWindows {
 
   /** The members whose own deadline has not elapsed at `nowMs`. */
   withinGrace(members: readonly string[], nowMs: number): string[] {
-    return members.filter(member =>
-      nowMs - (this.arrivalsMs.get(member) ?? nowMs) < REQUIRED_SERVICE_PROBE_DEADLINE_MS)
+    return members.filter(member => nowMs - (this.arrivalsMs.get(member) ?? nowMs) < REQUIRED_SERVICE_PROBE_DEADLINE_MS)
   }
 
-/** When re-checking may stop: newest arrival + deadline + recheck window;
+  /** When re-checking may stop: newest arrival + deadline + recheck window;
    *  `undefined` while no member was ever noted. */
   recheckUntilMs(): number | undefined {
     let latest: number | undefined
@@ -217,9 +216,10 @@ export function chamberEntryDiagnosticMessage(detail: string, instanceId?: strin
  * missing instead of parsing it back out of the diagnostic line. Order is the
  * roster's; `injectedBy` is deduped in first-seen order.
  */
-export function missingServiceFact(
-  missing: readonly MissingRequiredService[],
-): { services: string[]; injectedBy: string[] } {
+export function missingServiceFact(missing: readonly MissingRequiredService[]): {
+  services: string[]
+  injectedBy: string[]
+} {
   const services: string[] = []
   const injectedBy: string[] = []
   for (const entry of missing) {
@@ -273,24 +273,19 @@ export const KNOWN_SERVICE_PROVIDERS: Readonly<Record<string, string>> = {
  * boot gate — the boot has already settled successfully, and a gateway/mobile
  * shape legitimately omits host-graph rows.
  */
-export function requiredServiceProbeMessage(
-  missing: readonly MissingRequiredService[],
-  instanceId?: string,
-): string {
+export function requiredServiceProbeMessage(missing: readonly MissingRequiredService[], instanceId?: string): string {
   const detail = missing
     .map(entry => {
       const provider = KNOWN_SERVICE_PROVIDERS[entry.service]
-      const providerText = provider === undefined
-        ? 'provider row unknown'
-        : `provider row ${provider}`
+      const providerText = provider === undefined ? 'provider row unknown' : `provider row ${provider}`
       return `${entry.service} (injected by ${entry.injectedBy.join(', ')}; ${providerText})`
     })
     .join('; ')
   return chamberEntryDiagnosticMessage(
-    `composite service(s) still unprovided after ${REQUIRED_SERVICE_PROBE_DEADLINE_MS}ms: ${detail} — `
-    + 'every registered plugin injecting them stays PENDING, so the surfaces those fibers mount never register '
-    + '(a missing provider here is an extra host-graph row, a covered first-screen factory that never ran, or a kernel service that never activated); '
-    + 'the boot is NOT blocked',
+    `composite service(s) still unprovided after ${REQUIRED_SERVICE_PROBE_DEADLINE_MS}ms: ${detail} — ` +
+      'every registered plugin injecting them stays PENDING, so the surfaces those fibers mount never register ' +
+      '(a missing provider here is an extra host-graph row, a covered first-screen factory that never ran, or a kernel service that never activated); ' +
+      'the boot is NOT blocked',
     instanceId,
   )
 }
@@ -303,10 +298,10 @@ export function requiredServiceProbeMessage(
  */
 export function deferredRegistrationFailureMessage(failed: readonly string[], instanceId?: string): string {
   return chamberEntryDiagnosticMessage(
-    `deferred plugin registration failed for ${failed.length} id(s): ${failed.join(', ')} — `
-    + 'those families registered nothing this boot, so the slots/services they declare stay undeclared '
-    + '(host-graph rows injecting into them never activate); the boot is NOT blocked, '
-    + 'and a shell re-boot retries the chunks',
+    `deferred plugin registration failed for ${failed.length} id(s): ${failed.join(', ')} — ` +
+      'those families registered nothing this boot, so the slots/services they declare stay undeclared ' +
+      '(host-graph rows injecting into them never activate); the boot is NOT blocked, ' +
+      'and a shell re-boot retries the chunks',
     instanceId,
   )
 }

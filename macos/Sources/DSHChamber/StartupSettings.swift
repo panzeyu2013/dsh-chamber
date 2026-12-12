@@ -106,7 +106,8 @@ public enum StartupSettings {
     /// 已校验字节 → debug.enabled（纯函数，单测直测；缺键/非布尔 → nil = 用默认 false）。
     public static func decodeDebugEnabled(fromJSON data: Data) -> Bool? {
         guard let object = try? JSONSerialization.jsonObject(with: data),
-              let record = object as? [String: Any] else { return nil }
+            let record = object as? [String: Any]
+        else { return nil }
         guard let debug = record["debug"] as? [String: Any] else { return nil }
         guard let raw = debug["enabled"] else { return nil }
         return isBoolean(raw) ? ((raw as? NSNumber)?.boolValue ?? false) : nil
@@ -155,7 +156,8 @@ public enum StartupSettings {
     /// 已校验字节 → betaUpdates（纯函数，单测直测；缺键/非布尔 → nil）。
     public static func decodeBetaUpdates(fromJSON data: Data) -> Bool? {
         guard let object = try? JSONSerialization.jsonObject(with: data),
-              let record = object as? [String: Any] else { return nil }
+            let record = object as? [String: Any]
+        else { return nil }
         guard let raw = record["betaUpdates"] else { return nil }
         return isBoolean(raw) ? ((raw as? NSNumber)?.boolValue ?? false) : nil
     }
@@ -186,7 +188,8 @@ public enum StartupSettings {
     /// 已校验字节 → launchAtLogin（纯函数，单测直测；缺键/非布尔 → nil = 不动作）。
     public static func decodeLaunchAtLogin(fromJSON data: Data) -> Bool? {
         guard let object = try? JSONSerialization.jsonObject(with: data),
-              let record = object as? [String: Any] else { return nil }
+            let record = object as? [String: Any]
+        else { return nil }
         guard let raw = record["launchAtLogin"], isBoolean(raw) else { return nil }
         return (raw as? NSNumber)?.boolValue ?? false
     }
@@ -274,8 +277,10 @@ public enum StartupSettings {
                 return "windowCloseBehavior 非法"
             }
         }
-        for key in ["launchAtLogin", "keepAwake", "quitConfirmation", "vscodeOpenInNewWindow",
-                    "betaUpdates"] {
+        for key in [
+            "launchAtLogin", "keepAwake", "quitConfirmation", "vscodeOpenInNewWindow",
+            "betaUpdates",
+        ] {
             if let value = record[key], !isBoolean(value) { return "\(key) 非布尔值" }
         }
         if let origin = record["registryOrigin"] {
@@ -335,15 +340,17 @@ public enum StartupSettings {
             let portText = String(authorityParts[1])
             // 纯 ASCII 数字（Int("+80") 会接受前导加号，WHATWG 会拒）。
             guard portText.allSatisfy({ $0.isASCII && $0.isNumber }),
-                  let port = Int(portText), port >= 1, port <= 65535 else { return false }
+                let port = Int(portText), port >= 1, port <= 65535
+            else { return false }
         }
         // 主机字符集：字母/数字/点/连字符/下划线或非 ASCII；显式拒绝空白、控制
         // 字符、反斜杠、% 转义与方括号（WHATWG 会拒的 forbidden host code points）。
         for scalar in host.unicodeScalars {
             let value = scalar.value
-            let asciiAllowed = (value >= 0x30 && value <= 0x39) || (value >= 0x41 && value <= 0x5A)
-                || (value >= 0x61 && value <= 0x7A) || value == 0x2E /* . */ || value == 0x2D /* - */
-                || value == 0x5F /* _ */
+            let asciiAllowed =
+                (value >= 0x30 && value <= 0x39) || (value >= 0x41 && value <= 0x5A)
+                || (value >= 0x61 && value <= 0x7A) || value == 0x2E || value == 0x2D
+                || value == 0x5F
             if asciiAllowed { continue }
             // 非 ASCII 面（IDN）：只放行 Unicode **LTR** 字母（U+00AA 这类 Lo 含在内）。
             // isLetter || isNumber 会 fail-open 于 RTL 字母
@@ -360,14 +367,16 @@ public enum StartupSettings {
         var remainder = ""
         var markerSeen = false
         for char in tail {
-            if !markerSeen && (char == "?" || char == "#") { markerSeen = true; continue }
+            if !markerSeen && (char == "?" || char == "#") {
+                markerSeen = true
+                continue
+            }
             if markerSeen { remainder.append(char) } else { pathOnly.append(char) }
         }
         if markerSeen && !remainder.isEmpty { return false }
         let normalized = normalizeDotSegments(pathOnly)
         return normalized.isEmpty || normalized == "/"
     }
-
 
     /// 非 ASCII 主机码点里必须拒绝的面（UTS46/bidi/私用区/非 ASCII 数字）：
     ///  - 所有非 ASCII 数字（Arabic-Indic 等）——IDNA 会映射/拒绝，且 bidi 上下文
@@ -413,9 +422,9 @@ public enum StartupSettings {
         let prefixes: [[UInt8]] = [
             [0x00, 0x00, 0xFE, 0xFF],  // UTF-32BE BOM
             [0xFF, 0xFE, 0x00, 0x00],  // UTF-32LE BOM
-            [0xEF, 0xBB, 0xBF],        // UTF-8 BOM
-            [0xFF, 0xFE],              // UTF-16LE BOM
-            [0xFE, 0xFF],              // UTF-16BE BOM
+            [0xEF, 0xBB, 0xBF],  // UTF-8 BOM
+            [0xFF, 0xFE],  // UTF-16LE BOM
+            [0xFE, 0xFF],  // UTF-16BE BOM
         ]
         for prefix in prefixes where data.count >= prefix.count {
             if Array(data.prefix(prefix.count)) == prefix { return true }
@@ -482,8 +491,14 @@ public enum StartupSettings {
         for char in text {
             if inString {
                 current.append(char)
-                if escaped { escaped = false; continue }
-                if char == "\\" { escaped = true; continue }
+                if escaped {
+                    escaped = false
+                    continue
+                }
+                if char == "\\" {
+                    escaped = true
+                    continue
+                }
                 if char == "\"" {
                     current.removeLast()
                     inString = false
@@ -518,8 +533,10 @@ public enum StartupSettings {
     /// 缺省 off；ok → 经 `apply` 应用（AppDelegate 传 settings UI 同一
     /// setKeepAwake 宿主腿）。返回是否真正调用了 apply（测试/诊断）。
     @discardableResult
-    public static func apply(_ outcome: ReadOutcome,
-                             via apply: (Bool) -> (result: AnyCodable?, error: String?)) -> Bool {
+    public static func apply(
+        _ outcome: ReadOutcome,
+        via apply: (Bool) -> (result: AnyCodable?, error: String?)
+    ) -> Bool {
         switch outcome {
         case .missing:
             return false

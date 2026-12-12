@@ -57,24 +57,39 @@ export function createTranscriptHistorySchedule(store: ViewStore, page: HistoryS
     cancelPaint = undefined
     // Visibility and the selected/painted pair may change between frame and task.
     const work = eligible()
-    if (work === undefined) { refresh(); return }
+    if (work === undefined) {
+      refresh()
+      return
+    }
     const now = page.now()
     // Give a gesture or IME edit a quiet interval. A reader scrolling toward
     // the temporary head must also be able to reach the rest of the transcript.
     if (now - lastInput < 80) {
       work.firstDeferred ??= now
-      if (now - work.firstDeferred < 250) { refresh(); return }
+      if (now - work.firstDeferred < 250) {
+        refresh()
+        return
+      }
     }
     queue.delete(work)
-    try { work.run() } finally { refresh() }
+    try {
+      work.run()
+    } finally {
+      refresh()
+    }
   }
   return (source, run) => {
     const work = { source, run }
     queue.add(work)
     if (stopObserving === undefined) {
       const unsubscribeView = store.subscribe(refresh)
-      const unsubscribePage = page.observe(refresh, () => { lastInput = page.now() })
-      stopObserving = () => { unsubscribeView(); unsubscribePage() }
+      const unsubscribePage = page.observe(refresh, () => {
+        lastInput = page.now()
+      })
+      stopObserving = () => {
+        unsubscribeView()
+        unsubscribePage()
+      }
     }
     refresh()
     return () => {

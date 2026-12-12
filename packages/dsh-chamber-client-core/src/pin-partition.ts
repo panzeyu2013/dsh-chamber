@@ -50,8 +50,7 @@ export function partitionPinnedSessions<T extends { id: string; blank?: boolean;
   if (options.pinOrder !== undefined && pinnedRows.length > 1) {
     const rank = new Map(options.pinOrder.map((id, index) => [id, index]))
     // Stable sort: an id missing from pinOrder keeps its relative position after ranked ones.
-    pinnedRows.sort((a, b) =>
-      (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER))
+    pinnedRows.sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER))
   }
   return [...placeholders, ...pinnedRows, ...rest]
 }

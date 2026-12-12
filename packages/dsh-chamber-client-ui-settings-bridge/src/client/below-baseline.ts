@@ -5,7 +5,10 @@
  * loader — the boot gate itself stays the first-screen fatal overlay; this is the
  * warning the picker owes before the switch.
  */
-import { selectedBelowBaselineVersion, type RuntimeVersionEntry } from '@dsh-chamber/dsh-chamber-client-core/runtime-management'
+import {
+  selectedBelowBaselineVersion,
+  type RuntimeVersionEntry,
+} from '@dsh-chamber/dsh-chamber-client-core/runtime-management'
 import type { RuntimeTranslate } from './runtime-display.ts'
 
 /** The selected version's below-baseline warning sentence, or null when the

@@ -9,6 +9,7 @@
 //  .strings，不许静默回落 rawValue（= 漏配）。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class NativeTextTests: XCTestCase {
@@ -81,7 +82,12 @@ final class NativeTextTests: XCTestCase {
         while index < chars.count {
             let ch = chars[index]
             if inLineComment {
-                if ch == "\n" { inLineComment = false; out.append(ch) } else { out.append(" ") }
+                if ch == "\n" {
+                    inLineComment = false
+                    out.append(ch)
+                } else {
+                    out.append(" ")
+                }
                 index += 1
                 continue
             }
@@ -193,10 +199,14 @@ final class NativeTextTests: XCTestCase {
         let tables = loadLocalizables()
         let declared = Set(NativeTextKey.allCases.map { $0.rawValue })
         XCTAssertFalse(declared.isEmpty, "NativeTextKey 不得为空")
-        XCTAssertEqual(Set(tables.en.keys), declared,
-                       "en 键集必须与 NativeTextKey.allCases 逐字相等；缺：\(declared.subtracting(tables.en.keys).sorted()) 多：\(Set(tables.en.keys).subtracting(declared).sorted())")
-        XCTAssertEqual(Set(tables.zh.keys), declared,
-                       "zh-Hans 键集必须与 NativeTextKey.allCases 逐字相等；缺：\(declared.subtracting(tables.zh.keys).sorted()) 多：\(Set(tables.zh.keys).subtracting(declared).sorted())")
+        XCTAssertEqual(
+            Set(tables.en.keys), declared,
+            "en 键集必须与 NativeTextKey.allCases 逐字相等；缺：\(declared.subtracting(tables.en.keys).sorted()) 多：\(Set(tables.en.keys).subtracting(declared).sorted())"
+        )
+        XCTAssertEqual(
+            Set(tables.zh.keys), declared,
+            "zh-Hans 键集必须与 NativeTextKey.allCases 逐字相等；缺：\(declared.subtracting(tables.zh.keys).sorted()) 多：\(Set(tables.zh.keys).subtracting(declared).sorted())"
+        )
         XCTAssertEqual(Set(tables.en.keys), Set(tables.zh.keys), "两份 .strings 的键集必须相等")
     }
 
@@ -208,8 +218,9 @@ final class NativeTextTests: XCTestCase {
             for (language, table) in [("en", tables.en), ("zh-Hans", tables.zh)] {
                 let value = table[key.rawValue]
                 XCTAssertNotNil(value, "\(language) 缺少键 \(key.rawValue)")
-                XCTAssertFalse(value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
-                               "\(language) 的 \(key.rawValue) 值不得为空或纯空白")
+                XCTAssertFalse(
+                    value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
+                    "\(language) 的 \(key.rawValue) 值不得为空或纯空白")
             }
         }
     }
@@ -223,8 +234,9 @@ final class NativeTextTests: XCTestCase {
             let zh = tables.zh[key.rawValue] ?? ""
             let enCounts = Self.placeholderCounts(en)
             let zhCounts = Self.placeholderCounts(zh)
-            XCTAssertEqual(enCounts, zhCounts,
-                           "\(key.rawValue) 的 %@/%d 占位符计数必须一致：en=\(enCounts) zh-Hans=\(zhCounts)")
+            XCTAssertEqual(
+                enCounts, zhCounts,
+                "\(key.rawValue) 的 %@/%d 占位符计数必须一致：en=\(enCounts) zh-Hans=\(zhCounts)")
         }
     }
 
@@ -241,17 +253,20 @@ final class NativeTextTests: XCTestCase {
         for key in NativeTextKey.allCases {
             let en = Self.placeholderSequence(tables.en[key.rawValue] ?? "")
             let zh = Self.placeholderSequence(tables.zh[key.rawValue] ?? "")
-            XCTAssertEqual(en, zh,
-                           "\(key.rawValue) 的占位符有序序列必须逐位一致：en=\(en) zh-Hans=\(zh)")
+            XCTAssertEqual(
+                en, zh,
+                "\(key.rawValue) 的占位符有序序列必须逐位一致：en=\(en) zh-Hans=\(zh)")
         }
         let enFrame = Self.placeholderSequence(
             tables.en[NativeTextKey.frameTooLarge.rawValue] ?? "")
         let zhFrame = Self.placeholderSequence(
             tables.zh[NativeTextKey.frameTooLarge.rawValue] ?? "")
-        XCTAssertEqual(enFrame, ["d", "d"],
-                       "frame.tooLarge 必须含两个 %d（字节上限、实际字节），样板不得被解析成空：\(enFrame)")
-        XCTAssertEqual(enFrame, zhFrame,
-                       "frame.tooLarge 的两个 %d 顺序必须一致：en=\(enFrame) zh-Hans=\(zhFrame)")
+        XCTAssertEqual(
+            enFrame, ["d", "d"],
+            "frame.tooLarge 必须含两个 %d（字节上限、实际字节），样板不得被解析成空：\(enFrame)")
+        XCTAssertEqual(
+            enFrame, zhFrame,
+            "frame.tooLarge 的两个 %d 顺序必须一致：en=\(enFrame) zh-Hans=\(zhFrame)")
     }
 
     // MARK: - ③c 拼接标点的键必须与所在语言匹配
@@ -289,14 +304,16 @@ final class NativeTextTests: XCTestCase {
                 continue
             }
             for punctuation in Self.chinesePunctuation {
-                XCTAssertFalse(en.contains(punctuation),
-                               "\(key.rawValue) 的 en 值不得含中文标点「\(punctuation)」：\(en)")
+                XCTAssertFalse(
+                    en.contains(punctuation),
+                    "\(key.rawValue) 的 en 值不得含中文标点「\(punctuation)」：\(en)")
             }
             guard Self.zhAsciiPunctuationChecked.contains(key) else { continue }
             for punctuation in [".", ",", ";", ":"] {
-                XCTAssertFalse(zh.contains(punctuation),
-                               "\(key.rawValue) 的 zh-Hans 值不得含 ASCII 段落标点"
-                               + "「\(punctuation)」：\(zh)")
+                XCTAssertFalse(
+                    zh.contains(punctuation),
+                    "\(key.rawValue) 的 zh-Hans 值不得含 ASCII 段落标点"
+                        + "「\(punctuation)」：\(zh)")
             }
         }
     }
@@ -313,8 +330,9 @@ final class NativeTextTests: XCTestCase {
         let limit = 4096
         let actual = 9_000_001
         for (language, table) in [("en", tables.en), ("zh-Hans", tables.zh)] {
-            let template = try XCTUnwrap(table[NativeTextKey.frameTooLarge.rawValue],
-                                         "\(language) 缺少 frame.tooLarge")
+            let template = try XCTUnwrap(
+                table[NativeTextKey.frameTooLarge.rawValue],
+                "\(language) 缺少 frame.tooLarge")
             assertFrameTooLargeRendering(
                 String(format: template, Int32(limit), Int32(actual)),
                 language: language, template: template, limit: limit, actual: actual)
@@ -327,43 +345,55 @@ final class NativeTextTests: XCTestCase {
         // 生产调用点锁步（FrameCodecError.errorDescription）：把两个实参互换即红
         // ——上一条只钉模板渲染，调用点传参次序同样属于本语义。
         let actualBytes = 7_000_003
-        let description = FrameCodecError.frameTooLarge(byteCount: actualBytes)
+        let description =
+            FrameCodecError.frameTooLarge(byteCount: actualBytes)
             .errorDescription ?? ""
         guard let codeLimit = description.range(of: "\(FrameCodec.maxFrameBytes)"),
-              let codeActual = description.range(of: "\(actualBytes)") else {
+            let codeActual = description.range(of: "\(actualBytes)")
+        else {
             return XCTFail("FrameCodecError.errorDescription 必须同时含上限与实际字节：\(description)")
         }
-        XCTAssertLessThan(codeLimit.lowerBound, codeActual.lowerBound,
-                          "FrameCodec 的 (maxFrameBytes, byteCount) 传参次序被互换：\(description)")
+        XCTAssertLessThan(
+            codeLimit.lowerBound, codeActual.lowerBound,
+            "FrameCodec 的 (maxFrameBytes, byteCount) 传参次序被互换：\(description)")
     }
 
     /// 渲染结果断言：上限实参（limit）必须在实际实参（actual）之前，且第二个
     /// %d 的语言标签必须指向"实际"（en: actual / zh-Hans: 实际）。互换即红。
-    private func assertFrameTooLargeRendering(_ rendered: String, language: String,
-                                              template: String, limit: Int, actual: Int,
-                                              file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertFalse(rendered.contains("%d"),
-                       "\(language)：占位符必须全部被实参替换：\(rendered)",
-                       file: file, line: line)
+    private func assertFrameTooLargeRendering(
+        _ rendered: String, language: String,
+        template: String, limit: Int, actual: Int,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertFalse(
+            rendered.contains("%d"),
+            "\(language)：占位符必须全部被实参替换：\(rendered)",
+            file: file, line: line)
         guard let limitRange = rendered.range(of: "\(limit)"),
-              let actualRange = rendered.range(of: "\(actual)") else {
-            return XCTFail("\(language)：渲染结果必须同时含上限 \(limit) 与实际字节 \(actual)：\(rendered)",
-                           file: file, line: line)
+            let actualRange = rendered.range(of: "\(actual)")
+        else {
+            return XCTFail(
+                "\(language)：渲染结果必须同时含上限 \(limit) 与实际字节 \(actual)：\(rendered)",
+                file: file, line: line)
         }
-        XCTAssertLessThan(limitRange.lowerBound, actualRange.lowerBound,
-                          "\(language)：上限必须先于实际字节（FrameCodec 传参次序）；"
-                          + "两个 %d 互换即红：\(rendered)", file: file, line: line)
+        XCTAssertLessThan(
+            limitRange.lowerBound, actualRange.lowerBound,
+            "\(language)：上限必须先于实际字节（FrameCodec 传参次序）；"
+                + "两个 %d 互换即红：\(rendered)", file: file, line: line)
         if template.contains("actual") {
-            XCTAssertTrue(rendered.contains("actual: \(actual)"),
-                          "\(language)：第二个 %d 必须是 actual 字节数：\(rendered)",
-                          file: file, line: line)
+            XCTAssertTrue(
+                rendered.contains("actual: \(actual)"),
+                "\(language)：第二个 %d 必须是 actual 字节数：\(rendered)",
+                file: file, line: line)
         } else if template.contains("实际") {
-            XCTAssertTrue(rendered.contains("实际 \(actual)"),
-                          "\(language)：第二个 %d 必须是实际字节数：\(rendered)",
-                          file: file, line: line)
+            XCTAssertTrue(
+                rendered.contains("实际 \(actual)"),
+                "\(language)：第二个 %d 必须是实际字节数：\(rendered)",
+                file: file, line: line)
         } else {
-            XCTFail("\(language)：未知语言的 frame.tooLarge 模板（en/zh 渲染语义都必须钉住）：\(template)",
-                    file: file, line: line)
+            XCTFail(
+                "\(language)：未知语言的 frame.tooLarge 模板（en/zh 渲染语义都必须钉住）：\(template)",
+                file: file, line: line)
         }
     }
 
@@ -377,8 +407,9 @@ final class NativeTextTests: XCTestCase {
                 missing.append(key.rawValue)
             }
         }
-        XCTAssertTrue(missing.isEmpty,
-                      "以下键未命中 .strings（回落 rawValue = 漏配）：\(missing.sorted().joined(separator: ", "))")
+        XCTAssertTrue(
+            missing.isEmpty,
+            "以下键未命中 .strings（回落 rawValue = 漏配）：\(missing.sorted().joined(separator: ", "))")
     }
 
     /// 纯 %@ 的键格式化后不得残留占位符（%d 故意不测：String(format:) 的
@@ -389,8 +420,9 @@ final class NativeTextTests: XCTestCase {
             let counts = Self.placeholderCounts(value)
             guard Set(counts.keys) == ["@"], let count = counts["@"], (1...3).contains(count) else { continue }
             let formatted = Self.formatWithStrings(key, count: count)
-            XCTAssertFalse(formatted.contains("%@"),
-                           "\(key.rawValue) 的 %@ 必须被实参替换：\(formatted)")
+            XCTAssertFalse(
+                formatted.contains("%@"),
+                "\(key.rawValue) 的 %@ 必须被实参替换：\(formatted)")
             XCTAssertNotEqual(formatted, key.rawValue)
         }
     }

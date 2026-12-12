@@ -16,9 +16,7 @@
  * @returns milliseconds from a monotonic source when available.
  */
 export function monotonicNow(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now()
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
 }
 
 /** Window and cap for one tab occurrence. */

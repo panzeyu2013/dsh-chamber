@@ -31,8 +31,10 @@ export function useServerSectionReveal(
   viewPrefs: ChamberSidebarViewPrefs,
 ): ServerSectionReveal {
   const gitFlagsVersion = usePaintedGitFlagsVersion()
-  const treeParents = useMemo(
-    () => groupByMode !== 'workspace-tree' ? undefined : workspaceTreeParents(
+  const { treeParents } = useMemo(() => {
+    if (groupByMode !== 'workspace-tree') return { gitFlagsVersion, treeParents: undefined }
+    const byId = new Map(server.workspaces.map(row => [row.id, row]))
+    const treeParents = workspaceTreeParents(
       server.workspaces.map(workspace => ({
         id: workspace.id,
         ...(workspace.path === undefined ? {} : { path: workspace.path }),
@@ -40,14 +42,16 @@ export function useServerSectionReveal(
         ...(workspace.ungrouped === true ? { ungrouped: true } : {}),
       })),
       id => {
-        const row = server.workspaces.find(candidate => candidate.id === id)
-        return row === undefined ? undefined : (checkoutFamilyMainOf(row) ?? workspaceFlagOf(server.id, row)?.mainWorkspaceId)
+        const row = byId.get(id)
+        return row === undefined
+          ? undefined
+          : (checkoutFamilyMainOf(row) ?? workspaceFlagOf(server.id, row)?.mainWorkspaceId)
       },
-    ),
-    [server.workspaces, server.id, groupByMode, gitFlagsVersion],
-  )
+    )
+    return { gitFlagsVersion, treeParents }
+  }, [server.workspaces, server.id, groupByMode, gitFlagsVersion])
   const treeDepths = useMemo(
-    () => treeParents === undefined ? undefined : workspaceTreeDepths(treeParents),
+    () => (treeParents === undefined ? undefined : workspaceTreeDepths(treeParents)),
     [treeParents],
   )
 
@@ -64,13 +68,16 @@ export function useServerSectionReveal(
     // The page-level search-reveal map owns the 120s backstop, so an absent target
     // survives a transient/fallback projection and still expires without a consumer.
     if (targets === undefined) return
-    updateViewPrefs((prev) => {
+    updateViewPrefs(prev => {
       let folded = prev.folded
       let changed = false
       for (const workspaceId of targets) {
         const key = `${server.id}/${workspaceId}`
         if (folded[key] !== true) continue
-        if (!changed) { folded = { ...folded }; changed = true }
+        if (!changed) {
+          folded = { ...folded }
+          changed = true
+        }
         delete folded[key]
       }
       let sourceFolded = prev.sourceFolded

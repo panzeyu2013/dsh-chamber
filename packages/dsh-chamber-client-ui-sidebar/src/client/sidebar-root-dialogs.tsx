@@ -7,12 +7,23 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { createHostDirectory, getInstanceClient, listHostDirectory, renameSession } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import {
+  createHostDirectory,
+  getInstanceClient,
+  listHostDirectory,
+  renameSession,
+} from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { withoutOpenError } from '@dsh-chamber/dsh-chamber-client-core/open-outcome'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
-import { SessionRenameDialog, type SessionRenameTarget } from '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/RenameSession.tsx'
+import {
+  SessionRenameDialog,
+  type SessionRenameTarget,
+} from '@deepseek-ai/dsh-client-ui-workspace/src/client/session-actions/RenameSession.tsx'
 import { archiveSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
-import { createWorkspaceForSource, deleteWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
+import {
+  createWorkspaceForSource,
+  deleteWorkspaceForSource,
+} from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 import { getWorkspaceGitFlag } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { ArchiveManagerDialog } from './ArchiveManagerDialog.tsx'
 import { SessionArchiveConfirmDialog } from './SessionArchiveConfirmDialog.tsx'
@@ -47,7 +58,15 @@ interface SessionRenameRequest extends SessionRenameTarget {
 // it. Keep other Chamber dialogs gated in the newly visible shell as well.
 let activeSessionRename: SessionRenameRequest | null = null
 
-export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation, t }: {
+export function useSidebarDialogs({
+  servers,
+  painted,
+  chamberInstanceId,
+  runActionWithOutcome,
+  setRowErrors,
+  beginSessionNavigation,
+  t,
+}: {
   servers: readonly ChamberServerAggregate[]
   painted: boolean
   chamberInstanceId: string | undefined
@@ -97,14 +116,18 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     archivePending: false,
   })
 
-  function otherChamberDialogOpen(self: 'delete' | 'archive' | 'browser' | 'sessionArchive' | 'sessionRename' | 'workspaceArchive'): boolean {
+  function otherChamberDialogOpen(
+    self: 'delete' | 'archive' | 'browser' | 'sessionArchive' | 'sessionRename' | 'workspaceArchive',
+  ): boolean {
     const open = openLayersRef.current
-    return (self !== 'delete' && open.delete)
-      || (self !== 'archive' && open.archive)
-      || (self !== 'browser' && open.browser)
-      || (self !== 'sessionArchive' && open.sessionArchive)
-      || (self !== 'workspaceArchive' && open.workspaceArchive)
-      || (self !== 'sessionRename' && activeSessionRename !== null)
+    return (
+      (self !== 'delete' && open.delete) ||
+      (self !== 'archive' && open.archive) ||
+      (self !== 'browser' && open.browser) ||
+      (self !== 'sessionArchive' && open.sessionArchive) ||
+      (self !== 'workspaceArchive' && open.workspaceArchive) ||
+      (self !== 'sessionRename' && activeSessionRename !== null)
+    )
   }
 
   const onArchiveWorkspace = (request: WorkspaceArchiveRequest): void => {
@@ -117,12 +140,19 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     setWorkspaceArchive(null)
   }, [])
   useEffect(() => {
-    if (workspaceArchive && (!painted || !findConnectedSidebarSource(workspaceArchive.sourceId, workspaceArchive.sourceFingerprint))) {
+    if (
+      workspaceArchive &&
+      (!painted || !findConnectedSidebarSource(workspaceArchive.sourceId, workspaceArchive.sourceFingerprint))
+    ) {
       closeWorkspaceArchive()
     }
   }, [servers, painted, workspaceArchive, closeWorkspaceArchive])
 
-  const onRenameSession = ({ id: sourceId, sourceFingerprint }: ChamberServerAggregate, sessionId: string, currentTitle: string): void => {
+  const onRenameSession = (
+    { id: sourceId, sourceFingerprint }: ChamberServerAggregate,
+    sessionId: string,
+    currentTitle: string,
+  ): void => {
     if (!painted || activeSessionRename !== null || otherChamberDialogOpen('sessionRename')) return
     if (findConnectedSidebarSource(sourceId, sourceFingerprint) === undefined) return
     const request = { sourceId, sourceFingerprint, sessionId, currentTitle }
@@ -138,9 +168,15 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     if (sessionRename === null) return
     const closeIfObsolete = (): void => {
       const visible = getPaintedSource()
-      const leftBothSources = chamberInstanceId !== undefined && visible !== undefined
-        && visible !== chamberInstanceId && visible !== sessionRename.sourceId
-      if (leftBothSources || findConnectedSidebarSource(sessionRename.sourceId, sessionRename.sourceFingerprint) === undefined) {
+      const leftBothSources =
+        chamberInstanceId !== undefined &&
+        visible !== undefined &&
+        visible !== chamberInstanceId &&
+        visible !== sessionRename.sourceId
+      if (
+        leftBothSources ||
+        findConnectedSidebarSource(sessionRename.sourceId, sessionRename.sourceFingerprint) === undefined
+      ) {
         closeSessionRename(sessionRename)
       }
     }
@@ -200,8 +236,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
    * 必须在 wire 调用前读。未挂载来源没有也不需要：`removePendingWorkspace` 按 workspaceId 匹配回显。
    */
   const workspacePathForFact = (sourceId: string, workspaceId: string): string =>
-    chamberBridge.getInstanceSnapshots()[sourceId]?.workspaces
-      .find(row => row.workspaceId === workspaceId)?.path ?? ''
+    chamberBridge.getInstanceSnapshots()[sourceId]?.workspaces.find(row => row.workspaceId === workspaceId)?.path ?? ''
 
   /**
    * ARMED 工作区删除确认。上游以应用内 Modal 渲染（outline 取消 + outline 危险确认、描述句、
@@ -229,7 +264,8 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
   useEffect(() => {
     if (deleteTarget === null || deletePending || deleteError !== null) return
     const server = servers.find(candidate => candidate.id === deleteTarget.sourceId)
-    if (server === undefined || !server.connected || server.sourceFingerprint !== deleteTarget.sourceFingerprint) setDeleteTarget(null)
+    if (server === undefined || !server.connected || server.sourceFingerprint !== deleteTarget.sourceFingerprint)
+      setDeleteTarget(null)
   }, [servers, deleteTarget, deletePending, deleteError])
 
   /**
@@ -252,7 +288,8 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
   useEffect(() => {
     if (archiveConfirm === null || archiveConfirmPending || archiveConfirmError !== null) return
     const server = servers.find(candidate => candidate.id === archiveConfirm.sourceId)
-    if (server === undefined || !server.connected || server.sourceFingerprint !== archiveConfirm.sourceFingerprint) setArchiveConfirm(null)
+    if (server === undefined || !server.connected || server.sourceFingerprint !== archiveConfirm.sourceFingerprint)
+      setArchiveConfirm(null)
   }, [servers, archiveConfirm, archiveConfirmPending, archiveConfirmError])
 
   /**
@@ -330,13 +367,18 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     openLayersRef.current.archivePending = true
     void runActionWithOutcome(`${target.sourceId}/${'session'}/${target.sessionId}/archive`, async () => {
       try {
-        await archiveSessionForSource(target.sourceId, target.sessionId, { stopActivity: true }, target.sourceFingerprint)
+        await archiveSessionForSource(
+          target.sourceId,
+          target.sessionId,
+          { stopActivity: true },
+          target.sourceFingerprint,
+        )
         chamberBridge.requestRefresh(target.sourceId)
       } catch (reason) {
         setArchiveConfirmError(reason instanceof Error ? reason.message : String(reason))
         throw reason
       }
-    }).then((ok) => {
+    }).then(ok => {
       openLayersRef.current.archivePending = false
       setArchiveConfirmPending(false)
       if (ok) dismissArchiveConfirm()
@@ -403,7 +445,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
         setDeleteError(reason instanceof Error ? reason.message : String(reason))
         throw reason
       }
-    }).then((ok) => {
+    }).then(ok => {
       setDeletePending(false)
       // 成功：移除事实 + refresh 已在 action 内完成，关闭对话框。
       if (ok) dismissDeleteWorkspace()
@@ -458,20 +500,49 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     [browseClient, addingWorkspaceBusy, beginSessionNavigation, setRowErrors, t, browseClose],
   )
   return {
-    browseClient, addingWorkspaceBusy, archiveManagerServerId,
-    deleteTarget, deletePending, deleteError, deleteBodyRef,
-    archiveConfirm, archiveConfirmPending, archiveConfirmError, archiveConfirmBodyRef,
-    sessionRename, onRenameSession, closeSessionRename,
-    workspaceArchive, onArchiveWorkspace, closeWorkspaceArchive,
-    openWorkspaceBrowser, onOpenArchiveManager, onDeleteWorkspace, openArchiveConfirm,
-    closeArchiveManager, closeDeleteWorkspace, confirmDeleteWorkspace,
-    closeArchiveConfirm, confirmArchive,
-    browseListDirectory, browseCreateDirectory, browsePick, browseClose,
+    browseClient,
+    addingWorkspaceBusy,
+    archiveManagerServerId,
+    deleteTarget,
+    deletePending,
+    deleteError,
+    deleteBodyRef,
+    archiveConfirm,
+    archiveConfirmPending,
+    archiveConfirmError,
+    archiveConfirmBodyRef,
+    sessionRename,
+    onRenameSession,
+    closeSessionRename,
+    workspaceArchive,
+    onArchiveWorkspace,
+    closeWorkspaceArchive,
+    openWorkspaceBrowser,
+    onOpenArchiveManager,
+    onDeleteWorkspace,
+    openArchiveConfirm,
+    closeArchiveManager,
+    closeDeleteWorkspace,
+    confirmDeleteWorkspace,
+    closeArchiveConfirm,
+    confirmArchive,
+    browseListDirectory,
+    browseCreateDirectory,
+    browsePick,
+    browseClose,
   }
 }
 
 /** The sidebar dialogs, rendered at the shell root. */
-export function SidebarRootDialogs({ dialogs, servers, t, renderFactorySlot, workspaceT, onNewSession, showNotice }: {
+export function SidebarRootDialogs({
+  dialogs,
+  servers,
+  t,
+  renderFactorySlot,
+  workspaceT,
+  onNewSession,
+  showNotice,
+}: {
   showNotice: (sourceId: string, kind: import('./sidebar-notices-model.ts').SourceNoticeKind) => void
   dialogs: ReturnType<typeof useSidebarDialogs>
   servers: readonly ChamberServerAggregate[]
@@ -481,27 +552,53 @@ export function SidebarRootDialogs({ dialogs, servers, t, renderFactorySlot, wor
   onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void
 }) {
   const {
-    browseClient, addingWorkspaceBusy, archiveManagerServerId,
-    deleteTarget, deletePending, deleteError, deleteBodyRef,
-    archiveConfirm, archiveConfirmPending, archiveConfirmError, archiveConfirmBodyRef,
-    sessionRename, closeSessionRename,
-    workspaceArchive, closeWorkspaceArchive,
-    closeArchiveManager, closeDeleteWorkspace, confirmDeleteWorkspace,
-    closeArchiveConfirm, confirmArchive,
-    browseListDirectory, browseCreateDirectory, browsePick, browseClose,
+    browseClient,
+    addingWorkspaceBusy,
+    archiveManagerServerId,
+    deleteTarget,
+    deletePending,
+    deleteError,
+    deleteBodyRef,
+    archiveConfirm,
+    archiveConfirmPending,
+    archiveConfirmError,
+    archiveConfirmBodyRef,
+    sessionRename,
+    closeSessionRename,
+    workspaceArchive,
+    closeWorkspaceArchive,
+    closeArchiveManager,
+    closeDeleteWorkspace,
+    confirmDeleteWorkspace,
+    closeArchiveConfirm,
+    confirmArchive,
+    browseListDirectory,
+    browseCreateDirectory,
+    browsePick,
+    browseClose,
   } = dialogs
   return (
     <>
       {workspaceArchive !== null && (
-        <WorkspaceArchiveDialog request={workspaceArchive} t={t} onClose={closeWorkspaceArchive} showNotice={showNotice} />
+        <WorkspaceArchiveDialog
+          request={workspaceArchive}
+          t={t}
+          onClose={closeWorkspaceArchive}
+          showNotice={showNotice}
+        />
       )}
       {sessionRename !== null && (
         <SessionRenameDialog
           useRenameRequest={select => select(sessionRename)}
-          settleSessionRename={() => { closeSessionRename(sessionRename) }}
+          settleSessionRename={() => {
+            closeSessionRename(sessionRename)
+          }}
           renameSession={async (sessionId, title) => {
             const { sourceId, sourceFingerprint } = sessionRename
-            if (activeSessionRename !== sessionRename || findConnectedSidebarSource(sourceId, sourceFingerprint) === undefined) {
+            if (
+              activeSessionRename !== sessionRename ||
+              findConnectedSidebarSource(sourceId, sourceFingerprint) === undefined
+            ) {
               throw new Error(t('action.instanceUnavailable'))
             }
             try {
@@ -509,20 +606,24 @@ export function SidebarRootDialogs({ dialogs, servers, t, renderFactorySlot, wor
             } catch (error) {
               throw new Error(actionErrorText(error, t))
             }
-            if (findConnectedSidebarSource(sourceId, sourceFingerprint) !== undefined) chamberBridge.requestRefresh(sourceId)
+            if (findConnectedSidebarSource(sourceId, sourceFingerprint) !== undefined)
+              chamberBridge.requestRefresh(sourceId)
           }}
           t={workspaceT}
         />
       )}
       {/* 目录浏览器由上游 Factory 注入文案，目录操作由选定来源驱动。 */}
-      {browseClient !== null && renderFactorySlot('directory.browser.dialog', {
-        open: true,
-        listDirectory: browseListDirectory,
-        createDirectory: browseCreateDirectory,
-        busy: addingWorkspaceBusy,
-        onOpen: path => { browsePick(path, onNewSession) },
-        onClose: browseClose,
-      })}
+      {browseClient !== null &&
+        renderFactorySlot('directory.browser.dialog', {
+          open: true,
+          listDirectory: browseListDirectory,
+          createDirectory: browseCreateDirectory,
+          busy: addingWorkspaceBusy,
+          onOpen: path => {
+            browsePick(path, onNewSession)
+          },
+          onClose: browseClose,
+        })}
       {/* chamber (design 24): per-source 归档管理器——查看归档（按工作区分组），支持逐行/
           批量恢复与删除；整集删除只能经显式 select-all。仅在选定来源时挂载。 */}
       {archiveManagerServerId !== null && (
@@ -542,17 +643,17 @@ export function SidebarRootDialogs({ dialogs, servers, t, renderFactorySlot, wor
         onClose={closeDeleteWorkspace}
         closeLabel={t('action.cancel')}
         title={t('delete.workspace')}
-        {...deleteTarget === null
+        {...(deleteTarget === null
           ? {}
           : {
-            description: deleteTarget.orphaned
-              // orphan 情况有自己的一份文案，但对话框需要陈述句：`confirm.deleteOrphan`
-              // 带尾随「？」在「删除工作区」标题下读作疑问；该 key 仍是导航里 orphan 徽标的
-              // 原生 title。
-              ? t('delete.descOrphan', { name: deleteTarget.title })
-              : t('delete.desc', { name: deleteTarget.title }),
-          }}
-        footer={(
+              description: deleteTarget.orphaned
+                ? // orphan 情况有自己的一份文案，但对话框需要陈述句：`confirm.deleteOrphan`
+                  // 带尾随「？」在「删除工作区」标题下读作疑问；该 key 仍是导航里 orphan 徽标的
+                  // 原生 title。
+                  t('delete.descOrphan', { name: deleteTarget.title })
+                : t('delete.desc', { name: deleteTarget.title }),
+            })}
+        footer={
           <>
             <Button variant="outline" disabled={deletePending} onClick={closeDeleteWorkspace}>
               {t('action.cancel')}
@@ -566,12 +667,20 @@ export function SidebarRootDialogs({ dialogs, servers, t, renderFactorySlot, wor
               {t('delete.workspace')}
             </Button>
           </>
-        )}
+        }
       >
         <div ref={deleteBodyRef} tabIndex={-1}>
-          {deletePending && <div className={cc.deleteStatus} role="status">{t('delete.pending')}</div>}
+          {deletePending && (
+            <div className={cc.deleteStatus} role="status">
+              {t('delete.pending')}
+            </div>
+          )}
           {/* 失败留在对话框内（对话框也保持打开）。 */}
-          {deleteError !== null && <div className={cc.deleteError} role="alert">{deleteError}</div>}
+          {deleteError !== null && (
+            <div className={cc.deleteError} role="alert">
+              {deleteError}
+            </div>
+          )}
         </div>
       </Modal>
       {/* chamber: 归档活动确认——宿主以 `workspace/session-active` 拒绝后的第二段。仅在

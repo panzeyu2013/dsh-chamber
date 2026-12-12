@@ -33,6 +33,8 @@ Generated with `npm run gen:notices`.
 | `micromark-util-symbol` | 2.0.1 | MIT |
 | `micromark-util-types` | 2.0.3 | MIT |
 | `node-pty` | 1.2.0-beta.15 | MIT |
+| `oxfmt` | 0.82.0 | MIT |
+| `oxlint` | 1.81.0 | MIT |
 | `pnpm` | 11.28.5 | MIT |
 | `react` | 19.3.1 | MIT |
 | `react-dom` | 19.3.1 | MIT |

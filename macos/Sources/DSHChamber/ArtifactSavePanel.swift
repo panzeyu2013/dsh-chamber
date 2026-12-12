@@ -22,8 +22,10 @@ struct ArtifactSavePanelRequest: Equatable {
 protocol ArtifactSavePanelPresenting {
     /// 在 `window` 上呈现；`completion(true, url)` = 用户确认，`false` = 取消。
     /// 返回的句柄用于页面失效时收面板。
-    func present(_ request: ArtifactSavePanelRequest, on window: NSWindow,
-                 completion: @escaping (Bool, URL?) -> Void) -> ArtifactSavePanelHandle
+    func present(
+        _ request: ArtifactSavePanelRequest, on window: NSWindow,
+        completion: @escaping (Bool, URL?) -> Void
+    ) -> ArtifactSavePanelHandle
 }
 
 /// 收面板句柄（默认实现 = NSSavePanel）。
@@ -35,8 +37,10 @@ protocol ArtifactSavePanelHandle {
 /// 默认呈现器：NSSavePanel + sheet。
 @MainActor
 final class SystemArtifactSavePanelPresenter: ArtifactSavePanelPresenting {
-    func present(_ request: ArtifactSavePanelRequest, on window: NSWindow,
-                 completion: @escaping (Bool, URL?) -> Void) -> ArtifactSavePanelHandle {
+    func present(
+        _ request: ArtifactSavePanelRequest, on window: NSWindow,
+        completion: @escaping (Bool, URL?) -> Void
+    ) -> ArtifactSavePanelHandle {
         let panel = Self.makePanel(request)
         panel.beginSheetModal(for: window) { result in
             completion(result == .OK, panel.url)

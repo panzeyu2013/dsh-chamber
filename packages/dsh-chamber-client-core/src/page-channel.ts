@@ -138,12 +138,14 @@ export function configurePageChannelLink(link: PageChannelLink | null | undefine
   if (channelLink === undefined) return
   const detachLink = channelLink.subscribe(sourceId => reconcileLink(sourceId))
   const detachFocus = channelLink.focus?.subscribe(admitOpenings)
-  detachChannelLink = () => { detachLink(); detachFocus?.() }
+  detachChannelLink = () => {
+    detachLink()
+    detachFocus?.()
+  }
   for (const sourceId of new Set([...subscriptions.values()].map(record => record.options.instanceId))) {
     if (sourceId !== undefined) reconcileLink(sourceId)
   }
 }
-
 
 interface ChannelDeps {
   readonly openSocket?: (url: string) => PageChannelSocket
@@ -184,8 +186,12 @@ interface SubscriptionRecord {
 const defaultDeps = (): ChannelDeps => ({
   now: () => Date.now(),
   setTimeout: (handler, ms) => setTimeout(handler, ms),
-  clearTimeout: handle => { clearTimeout(handle as ReturnType<typeof setTimeout>) },
-  warn: message => { console.warn('[page-channel] ' + message) },
+  clearTimeout: handle => {
+    clearTimeout(handle as ReturnType<typeof setTimeout>)
+  },
+  warn: message => {
+    console.warn('[page-channel] ' + message)
+  },
   random: () => Math.random(),
   url: () => {
     const location = (globalThis as { location?: { href?: string; protocol?: string } }).location
@@ -232,8 +238,15 @@ function resetOpenings(): void {
 }
 
 function queueOpening(record: SubscriptionRecord, probe = false): void {
-  if (socketOpen && !record.closed && !record.terminal && !record.subscribed && record.retryTimer === undefined
-    && (!record.waitingForLink || probe)) openings.set(record, probe || openings.get(record) === true)
+  if (
+    socketOpen &&
+    !record.closed &&
+    !record.terminal &&
+    !record.subscribed &&
+    record.retryTimer === undefined &&
+    (!record.waitingForLink || probe)
+  )
+    openings.set(record, probe || openings.get(record) === true)
 }
 
 /** A retired wire id cannot deliver late headers or credit to a later attempt. */
@@ -252,8 +265,13 @@ function nextOpening(): SubscriptionRecord | undefined {
     // A view switch may turn the previously selected opening into a third
     // background wait. Reclaim an unconfirmed slot within the same cadence.
     const waiting = [...openingUpstreams]
-    if (!focus || waiting.some(record => record.options.instanceId === focus.active)
-      || !channelLink?.ready(focus.active) || ![...openings.keys()].some(record => record.options.instanceId === focus.active)) return
+    if (
+      !focus ||
+      waiting.some(record => record.options.instanceId === focus.active) ||
+      !channelLink?.ready(focus.active) ||
+      ![...openings.keys()].some(record => record.options.instanceId === focus.active)
+    )
+      return
     const candidates = waiting.reverse().filter(record => record.options.family !== 'health')
     const victim = candidates.find(record => record.options.instanceId !== focus.painted) ?? candidates[0]
     if (!victim) return
@@ -269,12 +287,26 @@ function nextOpening(): SubscriptionRecord | undefined {
     const id = record.options.instanceId
     if (openingSources.has(id) || (reserved && id !== focus.active)) continue
     oldest ??= record
-    const priority = record.options.family === 'health' ? 0 : id && id === focus?.active ? 1
-      : id && id === focus?.painted ? 2 : id === 'local' ? 3 : 4
-    if (priority < rank) { best = record; rank = priority }
+    const priority =
+      record.options.family === 'health'
+        ? 0
+        : id && id === focus?.active
+          ? 1
+          : id && id === focus?.painted
+            ? 2
+            : id === 'local'
+              ? 3
+              : 4
+    if (priority < rank) {
+      best = record
+      rank = priority
+    }
     if (rank === 0) break
   }
-  if (bypasses >= MAX_PRIORITY_BYPASSES) { bypasses = 0; return oldest }
+  if (bypasses >= MAX_PRIORITY_BYPASSES) {
+    bypasses = 0
+    return oldest
+  }
   bypasses = best === oldest ? 0 : bypasses + 1
   return best
 }
@@ -365,7 +397,9 @@ function noteConsumed(record: SubscriptionRecord, bytes: number): void {
   }
   if (record.ackScheduled) return
   record.ackScheduled = true
-  queueMicrotask(() => { if (!record.closed) flushAck(record) })
+  queueMicrotask(() => {
+    if (!record.closed) flushAck(record)
+  })
 }
 
 /** 订阅失败/结束时的簿记：只有稳定运行过的订阅才把重试阶梯归零。 */
@@ -427,12 +461,19 @@ function subscribeFrameOf(record: SubscriptionRecord): boolean {
   if (instanceId === undefined) {
     if (!record.notifiedInvalid) {
       record.notifiedInvalid = true
-      notifyErrorDeferred(record, 'capability_not_found',
-        'instanceId is required for the ' + family + ' family')
+      notifyErrorDeferred(record, 'capability_not_found', 'instanceId is required for the ' + family + ' family')
     }
     return false
   }
-  return sendFrame(pageChannelSubscribeFrame({ type: 'subscribe', id: record.id, family, instanceId, sourceFingerprint: record.options.sourceFingerprint }))
+  return sendFrame(
+    pageChannelSubscribeFrame({
+      type: 'subscribe',
+      id: record.id,
+      family,
+      instanceId,
+      sourceFingerprint: record.options.sourceFingerprint,
+    }),
+  )
 }
 
 /** One link observation: reset the ladder on a new epoch, and release parked subs. */
@@ -510,7 +551,14 @@ function handleMessage(text: string): void {
     try {
       record.options.onItem(message.event, message.data)
     } catch (error) {
-      deps.warn('onItem 抛错（该订阅：' + record.options.family + '/' + (record.options.instanceId ?? '-') + '）：' + String(error))
+      deps.warn(
+        'onItem 抛错（该订阅：' +
+          record.options.family +
+          '/' +
+          (record.options.instanceId ?? '-') +
+          '）：' +
+          String(error),
+      )
     }
     noteConsumed(record, pageChannelByteLength(message.data))
     return
@@ -650,7 +698,10 @@ function openSocketNow(): void {
       record.notifiedUnavailable = false
       const id = record.options.instanceId
       if (record.waitingForLink) {
-        if (id === undefined || !channelLink?.ready(id)) { armParkFallback(record); continue }
+        if (id === undefined || !channelLink?.ready(id)) {
+          armParkFallback(record)
+          continue
+        }
         clearParkFallback(record)
         record.waitingForLink = false
       }
@@ -690,9 +741,17 @@ function openSocketNow(): void {
     // 1012 控制面主动重启/关停都是可预期的收尾，记成 booked=false（superseded），
     // 否则每次控制面重启都会在账本里留下一条假故障。
     const expectedClose = code === 1000 || code === 1001 || code === 1012
-    recordEvidence('page-channel', expectedClose ? 'superseded' : 'channel', {
-      kind: 'socket-close', code, reason, generation,
-    }, !expectedClose)
+    recordEvidence(
+      'page-channel',
+      expectedClose ? 'superseded' : 'channel',
+      {
+        kind: 'socket-close',
+        code,
+        reason,
+        generation,
+      },
+      !expectedClose,
+    )
     // 快照迭代（与服务端同一纪律）：onError 是消费方代码，它可能在回调里**同步**新建
     // 订阅（状态重建/重订阅）——边遍历边回调会让新订阅被这条旧 socket 的关闭波到，收到
     // 一条假的 channel_closed；重建型消费方还会因此同步扇出（一条关闭 → 无限条通知）。

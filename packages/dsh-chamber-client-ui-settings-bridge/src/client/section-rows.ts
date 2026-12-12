@@ -27,7 +27,8 @@ export interface SectionLedger {
  * @returns the nav rows, ledger order first then `order` (stable).
  */
 export function sectionRows(slots: SectionLedger): SectionNavRow[] {
-  return slots.entries('settings.section')
+  return slots
+    .entries('settings.section')
     .map(entry => {
       const label = resolveSlotLabel(entry.options.label)
       return {

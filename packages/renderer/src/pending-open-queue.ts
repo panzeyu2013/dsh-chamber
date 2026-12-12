@@ -22,8 +22,7 @@ function safeDispatchError(reason: unknown): Error {
       // Touch message inside the guard: an Error subclass/Proxy may expose a throwing accessor.
       if (typeof reason.message === 'string') return reason
     }
-  } catch {
-  }
+  } catch {}
   try {
     const text = String(reason)
     return new Error(text === '' ? 'unknown error' : text)
@@ -80,7 +79,7 @@ export class PendingOpenQueue {
         isDone: () => false,
       },
       controller.signal,
-    ).then((outcome) => {
+    ).then(outcome => {
       // 'aborted' means #take already removed this entry (the caller's own bound
       // settles it); only 'expired' is this queue's business.
       if (outcome !== 'expired') return
@@ -102,11 +101,17 @@ export class PendingOpenQueue {
     else this.#byInstance.set(instanceId, remaining)
   }
 
-  flush(instanceId: string, dispatch: (sessionId: string, deadline: number, isCurrent?: () => boolean, signal?: AbortSignal) => Promise<void>): number {
+  flush(
+    instanceId: string,
+    dispatch: (sessionId: string, deadline: number, isCurrent?: () => boolean, signal?: AbortSignal) => Promise<void>,
+  ): number {
     const queued = this.#take(instanceId)
     for (const pending of queued) {
       try {
-        void dispatch(pending.sessionId, pending.deadline, pending.isCurrent, pending.signal).then(pending.resolve, pending.reject)
+        void dispatch(pending.sessionId, pending.deadline, pending.isCurrent, pending.signal).then(
+          pending.resolve,
+          pending.reject,
+        )
       } catch (error) {
         // A synchronous throw from dispatch must not strand the pending
         // promise: #take already cancelled its bound, so settle it explicitly.

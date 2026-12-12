@@ -48,14 +48,14 @@ export const MATERIALIZED_VALUE_MASK = PLUGIN_MATERIALIZED_VALUE_MASK
 
 export type InstalledResult =
   | {
-    ok: true
-    dependencies: Record<string, string>
-    /** Read-face row projection: one row per dependency with role + the
-     *  SERVER-computed `protected` flag (the gateway is the authority — family
-     *  facts live here, not in the desktop). */
-    rows: PluginRow[]
-    profileExists: true
-  }
+      ok: true
+      dependencies: Record<string, string>
+      /** Read-face row projection: one row per dependency with role + the
+       *  SERVER-computed `protected` flag (the gateway is the authority — family
+       *  facts live here, not in the desktop). */
+      rows: PluginRow[]
+      profileExists: true
+    }
   | { ok: false; code: PluginProfileRefusalCode; error?: string }
 
 /** Workspace path + version the protected-set derivation needs; null before the manager exists. */
@@ -120,14 +120,22 @@ export function createChamberInstalled(
       } catch (error) {
         // Present but unreadable/unsafe (permissions, symlink, oversized,
         // torn read) → corrupt, never a silent empty list.
-        return { ok: false, code: 'profile_corrupt', error: `managed profile manifest is present but unreadable: ${String(error)}` }
+        return {
+          ok: false,
+          code: 'profile_corrupt',
+          error: `managed profile manifest is present but unreadable: ${String(error)}`,
+        }
       }
       // The read algorithm — JSON fault classification, dependencies projection
       // (string values only), bundles walk — lives in the wire package.
       const parsed = parsePluginManifest(text)
       if (!parsed.ok) {
         return parsed.fault === 'invalid-json'
-          ? { ok: false, code: 'profile_corrupt', error: `managed profile manifest is not valid JSON: ${parsed.detail}` }
+          ? {
+              ok: false,
+              code: 'profile_corrupt',
+              error: `managed profile manifest is not valid JSON: ${parsed.detail}`,
+            }
           : { ok: false, code: 'profile_corrupt', error: 'managed profile manifest is not a JSON object' }
       }
       // Local-path values never leave this module — the shared mask ruler.

@@ -12,9 +12,10 @@ var testTemporaryDirectory: URL {
 final class TestScratchTests: XCTestCase {
     func testFixtureDirectoryUsesInjectedTemporaryPath() {
         let environment = ProcessInfo.processInfo.environment
-        let expected = environment["TMPDIR"].flatMap { path in
-            path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true)
-        } ?? FileManager.default.temporaryDirectory
+        let expected =
+            environment["TMPDIR"].flatMap { path in
+                path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true)
+            } ?? FileManager.default.temporaryDirectory
         XCTAssertEqual(testTemporaryDirectory.standardizedFileURL, expected.standardizedFileURL)
     }
 }

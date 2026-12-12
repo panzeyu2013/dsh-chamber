@@ -44,11 +44,13 @@ const HOST_PACKAGE_PROBE_DOMAINS: Readonly<Record<string, string>> = Object.from
 // authoritative set (HOST_DOMAIN_PROBE_NAMES), so a typo'd or one-sided domain
 // aborts the gateway at load instead of passing a mounted chamber domain unprobed.
 const mappedProbeDomains = new Set<string>(Object.values(HOST_PACKAGE_PROBE_DOMAINS))
-if (mappedProbeDomains.size !== HOST_DOMAIN_PROBE_NAMES.length
-  || HOST_DOMAIN_PROBE_NAMES.some(domain => !mappedProbeDomains.has(domain))) {
+if (
+  mappedProbeDomains.size !== HOST_DOMAIN_PROBE_NAMES.length ||
+  HOST_DOMAIN_PROBE_NAMES.some(domain => !mappedProbeDomains.has(domain))
+) {
   throw new Error(
-    'HOST_PACKAGE_PROBE_DOMAINS drifted from dsh-runtime HOST_DOMAIN_PROBE_NAMES '
-      + '(add/remove the domain on BOTH sides: the gateway seed map and the shared activation-probe set)',
+    'HOST_PACKAGE_PROBE_DOMAINS drifted from dsh-runtime HOST_DOMAIN_PROBE_NAMES ' +
+      '(add/remove the domain on BOTH sides: the gateway seed map and the shared activation-probe set)',
   )
 }
 
@@ -86,7 +88,10 @@ function slugFor(name: string): string | null {
 
 /** Validation failure (route 400); persistence failures map to 500. `keep` hands
  * the route's sanitizer the caller's vocabulary so a scoped name is not redacted. */
-function invalidInput(message: string, keep: readonly string[] = []): Error & { code: 'invalid_input'; keep?: readonly string[] } {
+function invalidInput(
+  message: string,
+  keep: readonly string[] = [],
+): Error & { code: 'invalid_input'; keep?: readonly string[] } {
   const error = new Error(message) as Error & { code: 'invalid_input'; keep?: readonly string[] }
   error.code = 'invalid_input'
   if (keep.length > 0) error.keep = keep
@@ -143,9 +148,11 @@ export function createChamberPlugins(stateDir: string, logger: Logger): ChamberP
       }
       for (const { relative, text } of declared) {
         if (Buffer.byteLength(text) > SYNCED_FILE_MAX_BYTES[relative]) {
-          throw invalidInput(relative === MANIFEST_SEED_FILE
-            ? 'plugin package.json exceeds the size bound'
-            : `plugin ${relative} exceeds the size bound`)
+          throw invalidInput(
+            relative === MANIFEST_SEED_FILE
+              ? 'plugin package.json exceeds the size bound'
+              : `plugin ${relative} exceeds the size bound`,
+          )
         }
       }
       const manifestText = files[MANIFEST_SEED_FILE]
@@ -158,8 +165,11 @@ export function createChamberPlugins(stateDir: string, logger: Logger): ChamberP
       if (manifest.name !== name) {
         throw invalidInput('plugin package.json name does not match the requested package')
       }
-      if (typeof manifest.version !== 'string' || manifest.version.length === 0
-        || manifest.version.length > SYNCED_VERSION_MAX_CHARS) {
+      if (
+        typeof manifest.version !== 'string' ||
+        manifest.version.length === 0 ||
+        manifest.version.length > SYNCED_VERSION_MAX_CHARS
+      ) {
         throw invalidInput('plugin package.json version is missing or oversized')
       }
       const dir = packageDir(name)

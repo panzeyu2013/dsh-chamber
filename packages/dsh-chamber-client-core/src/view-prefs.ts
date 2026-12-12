@@ -9,7 +9,13 @@
 import { chamberBridge, type ChamberServerAggregate } from './aggregate-store.ts'
 import { assertSingletonModule } from './singleton.ts'
 import { isRecord } from './wire-common.ts'
-import { canonicalPathKey, UNGROUPED_WORKSPACE_ID, type ArchivedFilter, type SessionGroupBy, type SessionOrderBy } from './derive.ts'
+import {
+  canonicalPathKey,
+  UNGROUPED_WORKSPACE_ID,
+  type ArchivedFilter,
+  type SessionGroupBy,
+  type SessionOrderBy,
+} from './derive.ts'
 import { flatAccountKey } from './flat-account.ts'
 import { checkoutOrderKey, checkoutPathKey, parseCheckoutOrderKey } from './checkout-placement.ts'
 import { isSourceGitFlagsLoaded } from './workspace-git-flags.ts'
@@ -145,7 +151,18 @@ export const VIEW_PREFS_KEY = 'dsh-chamber.sidebar.v1'
  * later default load and post-reset cache.
  */
 function defaults(): ChamberSidebarViewPrefs {
-  return { v: 1, folded: {}, ungroupedOrder: {}, orderBy: {}, groupBy: {}, archivedFilter: {}, updatedOrder: {}, flatOrder: {}, sessionUpdatedAtByAccount: {}, seenSources: [] }
+  return {
+    v: 1,
+    folded: {},
+    ungroupedOrder: {},
+    orderBy: {},
+    groupBy: {},
+    archivedFilter: {},
+    updatedOrder: {},
+    flatOrder: {},
+    sessionUpdatedAtByAccount: {},
+    seenSources: [],
+  }
 }
 
 /** 宽松结构校验的四个值形状（v=1）：非法条目静默丢弃，缺失字段回退空对象。 */
@@ -202,7 +219,8 @@ function enumRecord<T extends string>(raw: unknown, allowed: readonly T[]): Reco
 function numberRecord(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {}
   if (!isRecord(raw)) return out
-  for (const [key, value] of Object.entries(raw)) if (typeof value === 'number' && Number.isFinite(value)) out[key] = value
+  for (const [key, value] of Object.entries(raw))
+    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value
   return out
 }
 
@@ -451,11 +469,12 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
     return !live.has(workspaceId)
   }
   changed = pruneKeys(updatedOrder, workspaceAccountGone) || changed
-  changed = pruneKeys(pinnedOrder, key => {
-    // Derived checkout rows can disappear until the source's Git layout arrives.
-    const sourceId = slashSource(key)
-    return sourceId !== undefined && isSourceGitFlagsLoaded(sourceId) && workspaceAccountGone(key)
-  }) || changed
+  changed =
+    pruneKeys(pinnedOrder, key => {
+      // Derived checkout rows can disappear until the source's Git layout arrives.
+      const sourceId = slashSource(key)
+      return sourceId !== undefined && isSourceGitFlagsLoaded(sourceId) && workspaceAccountGone(key)
+    }) || changed
   changed = pruneKeys(sessionUpdatedAtByAccount, workspaceAccountGone) || changed
   // checkoutOrder（嵌套键）：键 = `__checkout__:<sourceId>/<canonicalMainPath>`。只裁
   // **有证据**的条目：来源已消失；或该来源的投影权威（已挂载、归档集已知、未筛选、无合成行）
@@ -473,18 +492,21 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
     }
     const mainWorkspaceOf = (workspaces: ChamberServerAggregate['workspaces'], mainPath: string) => {
       const mainKey = canonicalPathKey(mainPath)
-      return workspaces.find(workspace => workspace.kind !== 'checkout' && workspace.path !== undefined
-        && canonicalPathKey(workspace.path) === mainKey)
+      return workspaces.find(
+        workspace =>
+          workspace.kind !== 'checkout' && workspace.path !== undefined && canonicalPathKey(workspace.path) === mainKey,
+      )
     }
-    changed = pruneKeys(checkoutOrder, key => {
-      const parsed = parseCheckoutOrderKey(key)
-      if (parsed === undefined) return true
-      if (knownGone(parsed.sourceId)) return true
-      const live = authoritativeWorkspaces.get(parsed.sourceId)
-      // No authoritative layout-backed projection yet: keep the user's order.
-      if (live === undefined) return false
-      return mainWorkspaceOf(live, parsed.mainPath) === undefined
-    }) || changed
+    changed =
+      pruneKeys(checkoutOrder, key => {
+        const parsed = parseCheckoutOrderKey(key)
+        if (parsed === undefined) return true
+        if (knownGone(parsed.sourceId)) return true
+        const live = authoritativeWorkspaces.get(parsed.sourceId)
+        // No authoritative layout-backed projection yet: keep the user's order.
+        if (live === undefined) return false
+        return mainWorkspaceOf(live, parsed.mainPath) === undefined
+      }) || changed
     // Values are deliberately NOT pruned against the current checkout rows: a partial
     // layout round is not deletion evidence, and orderCheckoutRows ignores unknown paths.
     // Dropping a value here would permanently lose the user's sub-order on one hiccup.
@@ -504,12 +526,21 @@ function prunePrefs(prefs: ChamberSidebarViewPrefs): ChamberSidebarViewPrefs {
   }
   // 重建自固定字段表——显式携带 sidebarWidth 等可选字段，裁剪写入不得丢掉宽度偏好。
   return {
-    v: 1, folded, ungroupedOrder, orderBy, groupBy, archivedFilter, updatedOrder, flatOrder, sessionUpdatedAtByAccount,
+    v: 1,
+    folded,
+    ungroupedOrder,
+    orderBy,
+    groupBy,
+    archivedFilter,
+    updatedOrder,
+    flatOrder,
+    sessionUpdatedAtByAccount,
     ...(Object.keys(pinnedOrder).length === 0 ? {} : { pinnedOrder }),
     ...(checkoutOrder === undefined ? {} : { checkoutOrder }),
     ...(sourceFolded !== undefined ? { sourceFolded } : {}),
     ...(serverOrder !== undefined ? { serverOrder } : {}),
-    sidebarWidth: prefs.sidebarWidth, seenSources: seen,
+    sidebarWidth: prefs.sidebarWidth,
+    seenSources: seen,
   }
 }
 

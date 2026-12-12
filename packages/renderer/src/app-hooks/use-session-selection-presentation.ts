@@ -1,11 +1,12 @@
 import { useLayoutEffect, useState, useSyncExternalStore, type RefObject } from 'react'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
-  finishSessionSelection, getSessionSelection, subscribeSessionSelection, type SessionSelection,
+  finishSessionSelection,
+  getSessionSelection,
+  subscribeSessionSelection,
+  type SessionSelection,
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
-import {
-  isSessionLoadingSurface, isSessionPresentationReady, SESSION_PRESENTATION_ATTRIBUTES,
-} from '../session-surface.ts'
+import { MAIN_SESSION_BODY, readSessionPresentation, SESSION_PRESENTATION_ATTRIBUTES } from '../session-surface.ts'
 
 const FEEDBACK_DELAY_MS = 160
 const noSelection = () => undefined
@@ -23,7 +24,13 @@ interface SelectionPresentationInputs {
 
 /** Guard the visible conversation and hand off the sidebar override when the target lands. */
 export function useSessionSelectionPresentation({
-  containerRef, instanceId, sourceFingerprint, visible, holdOutgoingConversation, retryToken, failedSessionId,
+  containerRef,
+  instanceId,
+  sourceFingerprint,
+  visible,
+  holdOutgoingConversation,
+  retryToken,
+  failedSessionId,
 }: SelectionPresentationInputs) {
   const selection = useSyncExternalStore(
     visible ? subscribeSessionSelection : skipSubscription,
@@ -40,9 +47,9 @@ export function useSessionSelectionPresentation({
     let feedbackTimer: ReturnType<typeof setTimeout> | undefined
     const reconcile = () => {
       if (selection !== undefined && getSessionSelection() !== selection) return
-      const body = root.querySelector<HTMLElement>('[data-conversation-content]')
-      const targetBody = selection !== undefined && targetSource
-        && body?.dataset.conversationSession === selection.sessionId
+      const body = root.querySelector<HTMLElement>(MAIN_SESSION_BODY)
+      const targetBody =
+        selection !== undefined && targetSource && body?.dataset.conversationSession === selection.sessionId
       const lock = selection === undefined ? holdOutgoingConversation : !targetBody
       const nextHeld = lock ? body : null
       if (held !== nextHeld) {
@@ -52,12 +59,12 @@ export function useSessionSelectionPresentation({
       }
       if (selection === undefined || !targetBody) return
       const wasPresented = presented
-      presented = failedSessionId === selection.sessionId || isSessionPresentationReady(root, selection.sessionId)
-        || isSessionLoadingSurface(root, selection.sessionId)
+      const surface = readSessionPresentation(root, selection.sessionId)
+      presented = failedSessionId === selection.sessionId || surface === 'ready' || surface === 'preparing'
       if (!presented) return
 
       clearTimeout(feedbackTimer)
-      if (!wasPresented) setWaitingFor(current => current === selection ? undefined : current)
+      if (!wasPresented) setWaitingFor(current => (current === selection ? undefined : current))
       const projected = chamberBridge.getServers().find(server => server.id === instanceId)
       if (projected?.sourceFingerprint === sourceFingerprint && projected.runtime?.current === selection.sessionId) {
         finishSessionSelection(selection.signal)
@@ -71,7 +78,12 @@ export function useSessionSelectionPresentation({
       }, FEEDBACK_DELAY_MS)
     }
     const observer = new MutationObserver(reconcile)
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: [...SESSION_PRESENTATION_ATTRIBUTES] })
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [...SESSION_PRESENTATION_ATTRIBUTES],
+    })
     const unsubscribe = targetSource ? chamberBridge.subscribe(reconcile) : undefined
     return () => {
       clearTimeout(feedbackTimer)
@@ -79,6 +91,15 @@ export function useSessionSelectionPresentation({
       unsubscribe?.()
       if (held !== null) held.inert = false
     }
-  }, [visible, containerRef, selection, instanceId, sourceFingerprint, holdOutgoingConversation, retryToken, failedSessionId])
+  }, [
+    visible,
+    containerRef,
+    selection,
+    instanceId,
+    sourceFingerprint,
+    holdOutgoingConversation,
+    retryToken,
+    failedSessionId,
+  ])
   return { selection, waiting: selection !== undefined && waitingFor === selection }
 }

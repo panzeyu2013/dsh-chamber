@@ -51,7 +51,8 @@ export const RUNTIME_PLUGIN_PATCH_SOURCES: readonly RuntimePluginPatchSource[] =
     }),
     marker: Object.freeze({ token: 'chamberSourceBoundBasePath', count: 2 }),
     retire: Object.freeze({
-      condition: 'chat-import needs a source-bound base for both writes and the proxy cap for archive uploads (design 09 §4). Retire each rewrite when upstream supports the corresponding host or transport constraint.',
+      condition:
+        'chat-import needs a source-bound base for both writes and the proxy cap for archive uploads (design 09 §4). Retire each rewrite when upstream supports the corresponding host or transport constraint.',
     }),
   }),
   Object.freeze({
@@ -68,7 +69,8 @@ export const RUNTIME_PLUGIN_PATCH_SOURCES: readonly RuntimePluginPatchSource[] =
     }),
     marker: Object.freeze({ token: 'ChamberHtmlPreviewFrame', count: 2 }),
     retire: Object.freeze({
-      condition: 'ui-sidebar-documentpreview needs the per-entry Markdown image base and a sandboxed HTML document carrier under the Swift shell CSP. Retire each rewrite when upstream exposes its corresponding seam.',
+      condition:
+        'ui-sidebar-documentpreview needs the per-entry Markdown image base and a sandboxed HTML document carrier under the Swift shell CSP. Retire each rewrite when upstream exposes its corresponding seam.',
     }),
   }),
   Object.freeze({
@@ -93,7 +95,8 @@ export const RUNTIME_PLUGIN_PATCH_SOURCES: readonly RuntimePluginPatchSource[] =
     }),
     marker: Object.freeze({ token: 'chamberForgeStoragePrefix', count: 4 }),
     retire: Object.freeze({
-      condition: 'Retire when upstream scopes review queues and the viewed-file index per context, and keeps writes with an unknown outcome across review closures.',
+      condition:
+        'Retire when upstream scopes review queues and the viewed-file index per context, and keeps writes with an unknown outcome across review closures.',
     }),
   }),
 ])

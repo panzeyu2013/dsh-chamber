@@ -332,9 +332,12 @@ export function createCompleteLedger(
     if (Object.keys(table).length > 0) initialWatermarks[sourceId] = table
   }
   const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
-  const maxAge = typeof options.maxPendingAgeMs === 'number' && Number.isFinite(options.maxPendingAgeMs) && options.maxPendingAgeMs > 0
-    ? options.maxPendingAgeMs
-    : PENDING_MAX_AGE_MS
+  const maxAge =
+    typeof options.maxPendingAgeMs === 'number' &&
+    Number.isFinite(options.maxPendingAgeMs) &&
+    options.maxPendingAgeMs > 0
+      ? options.maxPendingAgeMs
+      : PENDING_MAX_AGE_MS
   const report = (message: string, detail?: unknown): void => {
     try {
       if (options.onDiagnostic !== undefined) options.onDiagnostic(message, detail)
@@ -404,8 +407,9 @@ export function createCompleteLedger(
   if (droppedFields > 0) report('dropped ' + String(droppedFields) + ' invalid pending field(s); entries kept')
   if (droppedFresh > 0) {
     report(
-      'fresh boot (new process/window): discarded ' + String(droppedFresh) +
-      ' pending completion(s); notifiedRuns/outcomes stay durable',
+      'fresh boot (new process/window): discarded ' +
+        String(droppedFresh) +
+        ' pending completion(s); notifiedRuns/outcomes stay durable',
     )
   }
   if (droppedStale > 0) {
@@ -582,18 +586,29 @@ export function createCompleteLedger(
   }
 
   return {
-    state() { return state },
-    notifiedTable() { return state.notified },
+    state() {
+      return state
+    },
+    notifiedTable() {
+      return state.notified
+    },
     notifiedWatermark(sourceId, sessionId, kind) {
       return state.notified[sourceId]?.[sessionId]?.[kind]
     },
     setNotifiedWatermark(sourceId, sessionId, kind, watermark) {
       const sourceTable = state.notified[sourceId] ?? {}
       const row = sourceTable[sessionId] ?? {}
-      state.notified = tailSessionTable({ ...state.notified, [sourceId]: { ...sourceTable, [sessionId]: { ...row, [kind]: watermark } } })
+      state.notified = tailSessionTable({
+        ...state.notified,
+        [sourceId]: { ...sourceTable, [sessionId]: { ...row, [kind]: watermark } },
+      })
     },
-    notifiedRunTable() { return notifiedRuns },
-    notifiedRun(sourceId, sessionId) { return notifiedRuns[sourceId]?.[sessionId] },
+    notifiedRunTable() {
+      return notifiedRuns
+    },
+    notifiedRun(sourceId, sessionId) {
+      return notifiedRuns[sourceId]?.[sessionId]
+    },
     setNotifiedRun(sourceId, sessionId, runId) {
       const sourceTable = notifiedRuns[sourceId] ?? {}
       if (sourceTable[sessionId] !== runId) {
@@ -601,7 +616,9 @@ export function createCompleteLedger(
       }
       clearRuntimeSettled(sourceId, sessionId)
     },
-    runtimeSettled(sourceId) { return runtimeSettled[sourceId] ?? EMPTY_SETTLED },
+    runtimeSettled(sourceId) {
+      return runtimeSettled[sourceId] ?? EMPTY_SETTLED
+    },
     markRuntimeSettled(sourceId, sessionId, hostObservedAt) {
       const sessions = runtimeSettled[sourceId] ?? EMPTY_SETTLED
       const next = new Map(sessions)
@@ -613,15 +630,25 @@ export function createCompleteLedger(
       next.set(sessionId, hostObservedAt)
       runtimeSettled = { ...runtimeSettled, [sourceId]: next }
     },
-    pendingTable() { return state.pending },
-    pendingEntry(sourceId, sessionId) { return state.pending[sourceId]?.[sessionId] },
+    pendingTable() {
+      return state.pending
+    },
+    pendingEntry(sourceId, sessionId) {
+      return state.pending[sourceId]?.[sessionId]
+    },
     setPending(sourceId, sessionId, entry) {
       const table = state.pending[sourceId] ?? {}
       state.pending = tailSessionTable({ ...state.pending, [sourceId]: { ...table, [sessionId]: { ...entry } } })
     },
-    clearPending(sourceId, sessionId) { clearPending(sourceId, sessionId) },
-    outcomesTable() { return state.outcomes },
-    outcomeWatermark(sourceId, goalId) { return state.outcomes[sourceId]?.[goalId] },
+    clearPending(sourceId, sessionId) {
+      clearPending(sourceId, sessionId)
+    },
+    outcomesTable() {
+      return state.outcomes
+    },
+    outcomeWatermark(sourceId, goalId) {
+      return state.outcomes[sourceId]?.[goalId]
+    },
     setOutcome(sourceId, goalId, watermark) {
       if (!isWatermark(watermark)) return
       const table = state.outcomes[sourceId] ?? {}
@@ -629,7 +656,9 @@ export function createCompleteLedger(
       if (current !== undefined && current >= watermark) return
       state.outcomes = tailOutcomeTable({ ...state.outcomes, [sourceId]: { ...table, [goalId]: watermark } })
     },
-    armed(sourceId) { return state.armed[sourceId] ?? EMPTY_ARMED },
+    armed(sourceId) {
+      return state.armed[sourceId] ?? EMPTY_ARMED
+    },
     setArmed(sourceId, sessions) {
       // 水位界与 armed 同拍：不在集合里的会话不得留下界（否则迟到候选会被旧界以
       // 「已消费」错误吞并；F5 阻断项 2 的边界清理）。旧入口不写界——无消费水位可记。
@@ -660,7 +689,9 @@ export function createCompleteLedger(
       }
       state.armed = { ...state.armed, [sourceId]: new Set(sessions) }
     },
-    withdraw(sourceId) { withdrawSource(sourceId) },
+    withdraw(sourceId) {
+      withdrawSource(sourceId)
+    },
     /** 仅测试/诊断面（D4）：生产零调用，见接口注释。 */
     forgetPending(sourceId) {
       if (state.pending[sourceId] === undefined) return
@@ -668,16 +699,20 @@ export function createCompleteLedger(
       delete next[sourceId]
       state.pending = next
     },
-    forgetSession(sourceId, sessionId) { forgetSessionScope(sourceId, sessionId) },
+    forgetSession(sourceId, sessionId) {
+      forgetSessionScope(sourceId, sessionId)
+    },
     seedSettleFence(sourceId, sessionId, seededWatermark) {
       if (!isWatermark(seededWatermark)) return
       seedFenceSession(sourceId, sessionId, seededWatermark)
     },
     hasDurable(sourceId) {
       // state.notified is the page-local watermark, not persisted; only the payload keys count.
-      return state.pending[sourceId] !== undefined
-        || state.outcomes[sourceId] !== undefined
-        || notifiedRuns[sourceId] !== undefined
+      return (
+        state.pending[sourceId] !== undefined ||
+        state.outcomes[sourceId] !== undefined ||
+        notifiedRuns[sourceId] !== undefined
+      )
     },
     forget(sourceId) {
       if (state.notified[sourceId] !== undefined) {

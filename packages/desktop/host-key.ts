@@ -31,7 +31,17 @@ import { runSelfProof, type HostKeySpawnFn } from './host-key-self-proof.ts'
 import { spawn, spawnSync } from 'node:child_process'
 import type { SpawnOptions } from 'node:child_process'
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
-import { chmodSync, closeSync, constants as fsConstants, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -115,9 +125,10 @@ export interface HostKeyGuard {
   /** The last recorded probe projection for display (null = never probed). */
   projection(target: HostKeyTarget): HostKeyProjection | null
   /** Write the last-probed key into the app file (changed state replaces the target's rows). */
-  trust(target: HostKeyTarget, candidate: PresentedHostKey): Promise<
-    { ok: true; replaced: boolean; projection: HostKeyProjection } | { ok: false; error: string }
-  >
+  trust(
+    target: HostKeyTarget,
+    candidate: PresentedHostKey,
+  ): Promise<{ ok: true; replaced: boolean; projection: HostKeyProjection } | { ok: false; error: string }>
 }
 
 /** <userData>/ssh/known_hosts — the app-owned store (never the user's ~/.ssh file). */
@@ -209,7 +220,9 @@ export function parseKnownHosts(text: string): KnownHostEntry[] {
 }
 
 /** Render one known_hosts line (markers first, comma-joined patterns). */
-export function formatKnownHostsLine(entry: Pick<KnownHostEntry, 'patterns' | 'type' | 'blob'> & { markers?: string[] }): string {
+export function formatKnownHostsLine(
+  entry: Pick<KnownHostEntry, 'patterns' | 'type' | 'blob'> & { markers?: string[] },
+): string {
   const markers = entry.markers ?? []
   return markers.concat([entry.patterns.join(','), entry.type, entry.blob]).join(' ')
 }
@@ -251,7 +264,11 @@ function hashedPatternMatches(pattern: string, candidates: readonly string[]): b
 
 /** Does this stored line cover the target? Honored forms: wildcard/negation patterns, hashed
  *  entries and the plain host / [host]:port shape. */
-export function entryMatchesTarget(entry: KnownHostEntry, target: HostKeyTarget, match: 'any' | 'current' = 'any'): boolean {
+export function entryMatchesTarget(
+  entry: KnownHostEntry,
+  target: HostKeyTarget,
+  match: 'any' | 'current' = 'any',
+): boolean {
   const candidates = match === 'current' ? [hostKeyAliasFor(target)] : hostCandidatesFor(target)
   let matched = false
   for (const pattern of entry.patterns) {
@@ -281,9 +298,9 @@ export function classifyPresentedHostKey(
     .filter(entry => !entry.markers.includes('@cert-authority') && !entry.markers.includes('@revoked'))
     .filter(entry => entryMatchesTarget(entry, target))
   if (matching.length === 0) return { state: 'unknown', previousFingerprints: [] }
-  const previous = [...new Set(matching
-    .map(entry => fingerprintSha256(entry.blob))
-    .filter((value): value is string => value !== null))]
+  const previous = [
+    ...new Set(matching.map(entry => fingerprintSha256(entry.blob)).filter((value): value is string => value !== null)),
+  ]
   if (matching.some(entry => entry.type === presented.type && entry.blob === presented.blob)) {
     return { state: 'known', previousFingerprints: previous }
   }
@@ -294,8 +311,12 @@ export function classifyPresentedHostKey(
 export function isPresentedHostKey(value: unknown): value is PresentedHostKey {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
-  return typeof record.type === 'string' && KNOWN_HOST_TYPE_PATTERN.test(record.type)
-    && typeof record.blob === 'string' && KNOWN_HOST_BLOB_PATTERN.test(record.blob)
+  return (
+    typeof record.type === 'string' &&
+    KNOWN_HOST_TYPE_PATTERN.test(record.type) &&
+    typeof record.blob === 'string' &&
+    KNOWN_HOST_BLOB_PATTERN.test(record.blob)
+  )
 }
 
 function legacyPatternFor(target: HostKeyTarget): string | null {
@@ -321,14 +342,14 @@ function patternMatchesTarget(pattern: string, target: HostKeyTarget): boolean {
  */
 /** True when this exact key is revoked for the target (OpenSSH @revoked is per key,
  *  not per host). Both the alias token and the legacy [host]:port form count. */
-export function hasRevokedKey(
-  knownHostsText: string,
-  target: HostKeyTarget,
-  key: PresentedHostKey,
-): boolean {
-  return parseKnownHosts(knownHostsText).some(entry => entry.markers.includes('@revoked')
-    && entryMatchesTarget(entry, target, 'any')
-    && entry.type === key.type && entry.blob === key.blob)
+export function hasRevokedKey(knownHostsText: string, target: HostKeyTarget, key: PresentedHostKey): boolean {
+  return parseKnownHosts(knownHostsText).some(
+    entry =>
+      entry.markers.includes('@revoked') &&
+      entryMatchesTarget(entry, target, 'any') &&
+      entry.type === key.type &&
+      entry.blob === key.blob,
+  )
 }
 
 export function applyTrustedHostKey(
@@ -356,7 +377,10 @@ export function applyTrustedHostKey(
     }
     if (sameTarget && (replace || sameKey)) {
       const exact = entry.patterns.length === 1 && isExactTargetPattern(entry.patterns[0]!, target)
-      if (exact) { replaced = true; continue }
+      if (exact) {
+        replaced = true
+        continue
+      }
       if (replace) {
         // Do not erase a wildcard/multi-pattern row that covers OTHER hosts.
         // Remove the target's exact patterns; if a wildcard/hashed pattern still
@@ -367,7 +391,9 @@ export function applyTrustedHostKey(
           remaining.unshift('!' + hostPatternFor(target))
         }
         if (remaining.length > 0) {
-          kept.push(formatKnownHostsLine({ markers: entry.markers, patterns: remaining, type: entry.type, blob: entry.blob }))
+          kept.push(
+            formatKnownHostsLine({ markers: entry.markers, patterns: remaining, type: entry.type, blob: entry.blob }),
+          )
         }
         replaced = true
         continue
@@ -388,7 +414,10 @@ export function applyTrustedHostKey(
 let knownHostsMutex: Promise<unknown> = Promise.resolve()
 export function withKnownHostsMutex<T>(task: () => T | Promise<T>): Promise<T> {
   const run = knownHostsMutex.then(task, task)
-  knownHostsMutex = run.then(() => undefined, () => undefined)
+  knownHostsMutex = run.then(
+    () => undefined,
+    () => undefined,
+  )
   return run
 }
 
@@ -436,7 +465,11 @@ export function ensureKnownHostsFile(options: KnownHostsStoreOptions): void {
     }
   }
   atomicWritePrivateFileNoFollow(options.knownHostsFile, imported, { mode: 0o600 })
-  logLine(options, 'info', 'initialized ' + options.knownHostsFile + (imported === '' ? ' (empty)' : ' (imported from the user known_hosts)'))
+  logLine(
+    options,
+    'info',
+    'initialized ' + options.knownHostsFile + (imported === '' ? ' (empty)' : ' (imported from the user known_hosts)'),
+  )
 }
 
 /** Synchronous pre-spawn gate: any stored key for the target = known. Read failures fail CLOSED. */
@@ -512,8 +545,8 @@ export function sshSupportsKnownHostsCommand(): boolean {
     const result = spawnSync('ssh', ['-V'], { encoding: 'utf8', timeout: 2_000 })
     const text = String(result.stderr ?? '') + String(result.stdout ?? '')
     const match = /OpenSSH_(\d+)\.(\d+)/.exec(text)
-    knownHostsCommandSupported = match !== null
-      && (Number(match[1]) > 8 || (Number(match[1]) === 8 && Number(match[2]) >= 5))
+    knownHostsCommandSupported =
+      match !== null && (Number(match[1]) > 8 || (Number(match[1]) === 8 && Number(match[2]) >= 5))
   } catch {
     knownHostsCommandSupported = false
   }
@@ -545,18 +578,27 @@ export function buildSelfProofArgs(
   globalKnownHostsFile: string = globalKnownHostsFileFor(),
 ): string[] {
   return [
-    '-o', 'UserKnownHostsFile=' + sshOptionValue(knownHostsFile),
-    '-o', 'GlobalKnownHostsFile=' + sshOptionValue(globalKnownHostsFile),
-    '-o', 'StrictHostKeyChecking=no',
-    '-o', 'BatchMode=yes',
-    '-o', 'ConnectTimeout=' + String(HOST_KEY_CONNECT_TIMEOUT_SECONDS),
-    '-o', 'PreferredAuthentications=none',
+    '-o',
+    'UserKnownHostsFile=' + sshOptionValue(knownHostsFile),
+    '-o',
+    'GlobalKnownHostsFile=' + sshOptionValue(globalKnownHostsFile),
+    '-o',
+    'StrictHostKeyChecking=no',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=' + String(HOST_KEY_CONNECT_TIMEOUT_SECONDS),
+    '-o',
+    'PreferredAuthentications=none',
     // A user ControlMaster would serve KEX from an existing connection and the
     // throwaway known_hosts would stay empty.
-    '-o', 'ControlMaster=no',
-    '-o', 'ControlPath=none',
+    '-o',
+    'ControlMaster=no',
+    '-o',
+    'ControlPath=none',
     ...sshTrustPins(),
-    '-o', 'HostKeyAlias=' + hostKeyAliasFor(target),
+    '-o',
+    'HostKeyAlias=' + hostKeyAliasFor(target),
     ...(target.sshPort === null ? [] : ['-p', String(target.sshPort)]),
     sshTargetArgFor(target),
     'true',
@@ -581,8 +623,14 @@ export async function probeHostKey(options: ProbeHostKeyOptions): Promise<HostKe
   const now = options.now ?? Date.now
   const probedAt = now()
   const unavailable = (reason: string): HostKeyProbeOutcome => ({
-    state: 'unavailable', type: null, blob: null, fingerprints: [], previousFingerprints: [],
-    changed: false, probedAt, reason,
+    state: 'unavailable',
+    type: null,
+    blob: null,
+    fingerprints: [],
+    previousFingerprints: [],
+    changed: false,
+    probedAt,
+    reason,
   })
   try {
     ensureKnownHostsFile(options)
@@ -600,17 +648,24 @@ export async function probeHostKey(options: ProbeHostKeyOptions): Promise<HostKe
       buildSelfProofArgs(options.target, probeFile),
       options.spawnFn ?? defaultSpawn,
       options.timeoutMs ?? HOST_KEY_PROBE_TIMEOUT_MS,
-      options.signal, options.markStarted,
+      options.signal,
+      options.markStarted,
     )
     if (options.signal?.aborted) return unavailable('ssh self-proof cancelled')
     let probeText = ''
-    try { probeText = readFileSync(probeFile, 'utf8') } catch { probeText = '' }
+    try {
+      probeText = readFileSync(probeFile, 'utf8')
+    } catch {
+      probeText = ''
+    }
     const entries = parseKnownHosts(probeText)
     if (entries.length === 0) {
       const detail = proof.stderr.trim().split('\n')[0]?.slice(0, 200) ?? ''
-      return unavailable(proof.timedOut
-        ? 'ssh self-proof timed out'
-        : 'ssh self-proof wrote no host key' + (detail === '' ? '' : ': ' + detail))
+      return unavailable(
+        proof.timedOut
+          ? 'ssh self-proof timed out'
+          : 'ssh self-proof wrote no host key' + (detail === '' ? '' : ': ' + detail),
+      )
     }
     const matching = entries.filter(entry => entryMatchesTarget(entry, options.target))
     if (matching.length === 0) {
@@ -641,7 +696,11 @@ export async function probeHostKey(options: ProbeHostKeyOptions): Promise<HostKe
     return unavailable('host-key probe failed: ' + String(error))
   } finally {
     if (dir !== null) {
-      try { rmSync(dir, { recursive: true, force: true }) } catch { /* best effort */ }
+      try {
+        rmSync(dir, { recursive: true, force: true })
+      } catch {
+        /* best effort */
+      }
     }
   }
 }
@@ -690,7 +749,9 @@ export function createHostKeyGuard(options: CreateHostKeyGuardOptions): HostKeyG
     async probe(target, signal, markStarted) {
       const outcome = await probeHostKey({
         ...storeOptions,
-        target, signal, markStarted,
+        target,
+        signal,
+        markStarted,
         ...(options.spawnFn === undefined ? {} : { spawnFn: options.spawnFn }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options.now === undefined ? {} : { now: options.now }),

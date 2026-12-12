@@ -15,7 +15,6 @@
 
 import { countWithin, isUsableAt, pushWindowed } from './time.ts'
 
-
 export interface LadderTier {
   readonly name: string
   /** How long the symptom must persist before this tier may act. */
@@ -38,7 +37,6 @@ export interface Ladder {
   /** Rolling window the per-tier quota counts over. */
   readonly quotaWindowMs: number
 }
-
 
 export interface LadderObservation {
   /** The symptom is present (a session claims running, a stream loading, a DOM phase
@@ -105,14 +103,13 @@ export function collapseRecords(
   let changed = false
   for (const [sourceId, record] of Object.entries(records)) {
     const observation = observations[sourceId]
-    const progressed = observation !== undefined && observation.sticky
-      && observation.progressStamp > record.progressStamp
+    const progressed =
+      observation !== undefined && observation.sticky && observation.progressStamp > record.progressStamp
     if (observation === undefined || !observation.sticky || progressed) {
       changed = true
       fresh.add(sourceId)
-      next[sourceId] = progressed && observation !== undefined
-        ? { ...record, progressStamp: observation.progressStamp }
-        : record
+      next[sourceId] =
+        progressed && observation !== undefined ? { ...record, progressStamp: observation.progressStamp } : record
       continue
     }
     next[sourceId] = record
@@ -175,7 +172,8 @@ export function planLadder(
       const history = previous.dispatches[tier.name] ?? []
       const last = history.length === 0 ? null : (history[history.length - 1] as number)
       if (last !== null && now - last < tier.cooldownMs) continue
-      if (tier.quota !== null && countWithin(history, now, tier.quotaWindowMs ?? ladder.quotaWindowMs) >= tier.quota) continue
+      if (tier.quota !== null && countWithin(history, now, tier.quotaWindowMs ?? ladder.quotaWindowMs) >= tier.quota)
+        continue
       if (observation.escalationBlocked) {
         // Suppressed WITHOUT consuming quota: an unexecutable dispatch must not eat the lever.
         break
@@ -185,7 +183,10 @@ export function planLadder(
         ...previous,
         symptomSinceMs,
         // Pruning at write time keeps the array inside its quota window.
-        dispatches: { ...previous.dispatches, [tier.name]: pushWindowed(history, now, now, tier.quotaWindowMs ?? ladder.quotaWindowMs) },
+        dispatches: {
+          ...previous.dispatches,
+          [tier.name]: pushWindowed(history, now, now, tier.quotaWindowMs ?? ladder.quotaWindowMs),
+        },
       }
       dispatched = true
     }
@@ -196,7 +197,7 @@ export function planLadder(
     // Exhausted = no tier can act: every quota is spent OR its evidence gate cannot be
     // satisfied by what the caller reports. Blocked and cooling tiers still count.
     if (!dispatched) {
-      const anyLever = ladder.tiers.some((tier) => {
+      const anyLever = ladder.tiers.some(tier => {
         if (tier.requiresStuckEvidence && !observation.stuckEvidence) return false
         if (tier.quota === null) return true
         const history = (next[sourceId]?.dispatches[tier.name] ?? []) as readonly number[]
@@ -208,12 +209,16 @@ export function planLadder(
 
   // Bounded memory: an unobserved record whose every dispatch already fell out of
   // every tier window carries no rate-limit information.
-  const maxWindow = Math.max(ladder.quotaWindowMs,
-    ...ladder.tiers.map(tier => tier.quotaWindowMs ?? ladder.quotaWindowMs))
+  const maxWindow = Math.max(
+    ladder.quotaWindowMs,
+    ...ladder.tiers.map(tier => tier.quotaWindowMs ?? ladder.quotaWindowMs),
+  )
   for (const [sourceId, record] of Object.entries(next)) {
     if (observations[sourceId] !== undefined) continue
-    const newest = Object.values(record.dispatches)
-      .reduce((max, history) => Math.max(max, ...(history as readonly number[])), 0)
+    const newest = Object.values(record.dispatches).reduce(
+      (max, history) => Math.max(max, ...(history as readonly number[])),
+      0,
+    )
     if (newest === 0 || now - newest > maxWindow) delete next[sourceId]
   }
 
@@ -240,7 +245,13 @@ export function sessionAuthorityProbeLadder(config: {
     name: 'session-authority-probe',
     quotaWindowMs: config.probeWindowMs,
     tiers: [
-      { name: 'probe', afterMs: config.probeAfterMs, cooldownMs: config.probeCoalesceMs, quota: config.maxProbesPerWindow, requiresStuckEvidence: false },
+      {
+        name: 'probe',
+        afterMs: config.probeAfterMs,
+        cooldownMs: config.probeCoalesceMs,
+        quota: config.maxProbesPerWindow,
+        requiresStuckEvidence: false,
+      },
     ],
   }
 }
@@ -256,7 +267,13 @@ export function sessionAuthorityEscalationLadder(config: {
     name: 'session-authority-escalation',
     quotaWindowMs: config.probeWindowMs,
     tiers: [
-      { name: 'reconnect', afterMs: config.reconnectAfterMs, cooldownMs: config.reconnectCooldownMs, quota: config.maxReconnects, requiresStuckEvidence: true },
+      {
+        name: 'reconnect',
+        afterMs: config.reconnectAfterMs,
+        cooldownMs: config.reconnectCooldownMs,
+        quota: config.maxReconnects,
+        requiresStuckEvidence: true,
+      },
       { name: 'notice', afterMs: config.noticeAfterMs, cooldownMs: 0, quota: 1, requiresStuckEvidence: true },
     ],
   }
@@ -276,7 +293,13 @@ export function streamHealthLadder(config: {
     name: 'session-stream-health',
     quotaWindowMs: config.healBudgetWindowMs,
     tiers: [
-      { name: 'heal', afterMs: config.errorGraceMs, cooldownMs: config.healCooldownMs, quota: config.healBudgetMax, requiresStuckEvidence: false },
+      {
+        name: 'heal',
+        afterMs: config.errorGraceMs,
+        cooldownMs: config.healCooldownMs,
+        quota: config.healBudgetMax,
+        requiresStuckEvidence: false,
+      },
     ],
   }
 }

@@ -18,7 +18,12 @@ import {
   type SessionRunningStatus,
   type SubagentActivity,
 } from './session-row-state.ts'
-import type { ChamberServerAggregate, ChamberServerWorkspace, InstanceRuntimeReport, ServerBootGap } from './aggregate-store.ts'
+import type {
+  ChamberServerAggregate,
+  ChamberServerWorkspace,
+  InstanceRuntimeReport,
+  ServerBootGap,
+} from './aggregate-store.ts'
 import { assertSingletonModule } from './singleton.ts'
 import type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 import { basenameOf, isHiddenSessionOrigin, sessionDisplayTitle, workingDirectoryOf } from './session-display.ts'
@@ -30,7 +35,13 @@ import type { RepoGitLayout } from './workspace-git-flags.ts'
 import { forkMembershipGraceActive, membershipGraceActive, retainForkMembershipCandidates } from './membership-grace.ts'
 
 export { basenameOf, sessionDisplayTitle } from './session-display.ts'
-export { MEMBERSHIP_GRACE_MS, __resetMembershipGracesForTests, armMembershipGrace, retainMembershipGraceSources, workspaceMembershipGraceKey } from './membership-grace.ts'
+export {
+  MEMBERSHIP_GRACE_MS,
+  __resetMembershipGracesForTests,
+  armMembershipGrace,
+  retainMembershipGraceSources,
+  workspaceMembershipGraceKey,
+} from './membership-grace.ts'
 export type { ArchivedSessionMetaRow } from './aggregate-types.ts'
 
 // Projection grace and diagnostics are shared by the renderer and client plugins.
@@ -97,8 +108,8 @@ function warnGoalShape(): undefined {
   if (!warnedGoalProjectionShape) {
     warnedGoalProjectionShape = true
     console.warn(
-      '[chamber] session goal projection has an unexpected shape — treating it as UNKNOWN '
-      + '(not as "no goal"); last-known goal facts stay in force',
+      '[chamber] session goal projection has an unexpected shape — treating it as UNKNOWN ' +
+        '(not as "no goal"); last-known goal facts stay in force',
     )
   }
   return undefined
@@ -183,9 +194,10 @@ export function workspaceAccentStyle(
   seed?: WorkspaceAccentSeed,
 ): { '--chamber-workspace-accent': string } | undefined {
   if (workspaceId === UNGROUPED_WORKSPACE_ID) return undefined
-  const family = seed !== undefined && (seed.isWorktree === true || seed.isMain === true)
-    ? (seed.repoKey ?? seed.mainWorkspaceId ?? workspaceId)
-    : workspaceId
+  const family =
+    seed !== undefined && (seed.isWorktree === true || seed.isMain === true)
+      ? (seed.repoKey ?? seed.mainWorkspaceId ?? workspaceId)
+      : workspaceId
   const rawHue = (hashString(`${serverId}/${family}`) * WORKSPACE_HUE_STEP) % 360
   // One-decimal hue normalized into [0, 360): 359.96 rounds to 360.0.
   const hue = (Math.round(rawHue * 10) % 3600) / 10
@@ -332,14 +344,17 @@ export interface TurnEndFact {
  */
 export function projectRuntimeFacts(
   snapshot: {
-    byId?: Record<string, {
-      running?: boolean
-      origin?: SessionRow['origin']
-      updatedAt?: number
-      /** The store row's `projectionValues` — read for the goal fact. */
-      projectionValues?: Readonly<Record<string, unknown>>
-      retainedBy?: Readonly<Record<string, number>> /** rc.2 row ownership counts: `mainView` = presented. */
-    }>
+    byId?: Record<
+      string,
+      {
+        running?: boolean
+        origin?: SessionRow['origin']
+        updatedAt?: number
+        /** The store row's `projectionValues` — read for the goal fact. */
+        projectionValues?: Readonly<Record<string, unknown>>
+        retainedBy?: Readonly<Record<string, number>> /** rc.2 row ownership counts: `mainView` = presented. */
+      }
+    >
   },
   subagentRunning?: ReadonlyMap<string, number>,
   pendingInteractions?: ReadonlyMap<string, { kind?: string }>,
@@ -390,9 +405,12 @@ export function projectRuntimeFacts(
     // 索引缺席 = unknown（不是「没有运行中的子代理」）；索引在场且计数为零 = none；计数稀疏（>0 才写字段）。
     const runningSubagents = subagentRunning === undefined ? undefined : (subagentRunning.get(id) ?? 0)
     if (runningSubagents !== undefined && runningSubagents > 0) row.runningSubagents = runningSubagents
-    row.subagentActivity = subagentRunning === undefined
-      ? 'unknown'
-      : (runningSubagents !== undefined && runningSubagents > 0 ? 'running' : 'none')
+    row.subagentActivity =
+      subagentRunning === undefined
+        ? 'unknown'
+        : runningSubagents !== undefined && runningSubagents > 0
+          ? 'running'
+          : 'none'
     const runId = runIds?.get(id)
     if (runId !== undefined) row.runId = runId
     sessions[id] = row
@@ -495,9 +513,10 @@ export function advanceRunIdentities(input: {
     // With a completion anchor and a host time the ordering is exact. Without one of
     // them only a real run transition (first observation or running->false) mints:
     // repeated no-activity snapshots must not churn a new episode every tick.
-    const newCompletion = lastCompleted !== undefined && activityAt !== undefined
-      ? activityAt > lastCompleted
-      : previous === undefined || previous.running === true
+    const newCompletion =
+      lastCompleted !== undefined && activityAt !== undefined
+        ? activityAt > lastCompleted
+        : previous === undefined || previous.running === true
     if (!newCompletion && previous !== undefined) {
       // A replay of the completion this identity already belongs to: keeping the id
       // is what makes the durable receipt suppress the duplicate banner.
@@ -554,8 +573,7 @@ export function projectInstanceSnapshot(
   // of being suppressed forever. The session store projects only `phase`, and its
   // baseline refreshes with the workspace one, so the workspace `state` is the
   // single completeness authority (upstream has no `baselinesReady` field).
-  if (workspaces.state !== 'idle'
-    || workspaces.phase !== 'ready' || sessions.phase !== 'ready') return undefined
+  if (workspaces.state !== 'idle' || workspaces.phase !== 'ready' || sessions.phase !== 'ready') return undefined
   const byId = sessions.byId ?? {}
   // Wire-degradation defense: the host projects `WorkspaceView.sessionIds`
   // through a canonical-cwd header index built at registry init; when that
@@ -586,16 +604,20 @@ export function projectInstanceSnapshot(
   // the browser): compare with trailing separators normalized only. Symlinked
   // spellings (e.g. macOS /tmp → /private/tmp) can still miss; unmatched
   // sessions stay in the ungrouped bucket.
-  if (zeroAccounted && (sessions.ids ?? []).length > 0 && cwdRows.length > 0
-    && items.some(item => cwdRows.some(row => canonicalPathKey(row.cwd) === canonicalPathKey(item.path)))) {
+  if (
+    zeroAccounted &&
+    (sessions.ids ?? []).length > 0 &&
+    cwdRows.length > 0 &&
+    items.some(item => cwdRows.some(row => canonicalPathKey(row.cwd) === canonicalPathKey(item.path)))
+  ) {
     // ONE diagnostic warning per page lifetime (module-level flag): the
     // degenerate cross-section repeats on every store notification while the
     // host index stays incomplete — the console must not flood.
     if (!warnedCwdMembershipFallback) {
       warnedCwdMembershipFallback = true
       console.warn(
-        '[chamber] workspace baseline carries zero session membership while sessions exist — '
-        + 'synthesizing membership from session cwd facts (host canonical-cwd index incomplete?)',
+        '[chamber] workspace baseline carries zero session membership while sessions exist — ' +
+          'synthesizing membership from session cwd facts (host canonical-cwd index incomplete?)',
       )
     }
     const pathToItem = new Map(items.map(item => [canonicalPathKey(item.path), item]))
@@ -613,24 +635,26 @@ export function projectInstanceSnapshot(
       // Placement fact (design 08): the projected working directory rides
       // the snapshot row SPARSELY; derive reads `workingDirectory ?? cwd`.
       const workingDirectory = workingDirectoryOf(row.projectionValues)
-      return [{
-        sessionId,
-        ...(workingDirectory === undefined ? {} : { workingDirectory }),
-        ...(typeof row.updatedAt === 'number' ? { updatedAt: row.updatedAt } : {}),
-        running: resolveSessionRunning(statusRunning, sessionId, row.running),
-        blank: row.blank === true,
-        ...(row.origin === 'rewind' ? { origin: row.origin } : {}),
-        // Use the mounted store label with the official cwd/id fallback.
-        displayTitle: sessionDisplayTitle({
-          displayTitle: row.displayTitle,
-          title: row.title,
-          ...(row.cwd === undefined ? {} : { cwdBasename: basenameOf(row.cwd) }),
+      return [
+        {
           sessionId,
-        }),
-        ...(row.cwd !== undefined ? { cwd: row.cwd } : {}),
-        ...(row.title !== undefined ? { title: row.title } : {}),
-        ...(row.parentId !== undefined ? { parentSessionId: String(row.parentId) } : {}),
-      }]
+          ...(workingDirectory === undefined ? {} : { workingDirectory }),
+          ...(typeof row.updatedAt === 'number' ? { updatedAt: row.updatedAt } : {}),
+          running: resolveSessionRunning(statusRunning, sessionId, row.running),
+          blank: row.blank === true,
+          ...(row.origin === 'rewind' ? { origin: row.origin } : {}),
+          // Use the mounted store label with the official cwd/id fallback.
+          displayTitle: sessionDisplayTitle({
+            displayTitle: row.displayTitle,
+            title: row.title,
+            ...(row.cwd === undefined ? {} : { cwdBasename: basenameOf(row.cwd) }),
+            sessionId,
+          }),
+          ...(row.cwd !== undefined ? { cwd: row.cwd } : {}),
+          ...(row.title !== undefined ? { title: row.title } : {}),
+          ...(row.parentId !== undefined ? { parentSessionId: String(row.parentId) } : {}),
+        },
+      ]
     }),
     archivedSessionIds: (workspaces.archivedSessionIds ?? []).map(String),
     // The mounted ctx store's workspace baseline IS the authoritative
@@ -721,7 +745,12 @@ export function mergeRuntimeFacts(
         next = { ...next, runningSubagents: extra.runningSubagents }
       }
       // I-12：壳轨声明优先；缺席时按判定侧三值填补（绝不由 runningSubagents 反推）。
-      if (next.subagentActivity === undefined && extra.subagentActivity !== undefined) next = { ...next, subagentActivity: extra.subagentActivity === 'busy' ? 'running' : extra.subagentActivity === 'idle' ? 'none' : 'unknown' }
+      if (next.subagentActivity === undefined && extra.subagentActivity !== undefined)
+        next = {
+          ...next,
+          subagentActivity:
+            extra.subagentActivity === 'busy' ? 'running' : extra.subagentActivity === 'idle' ? 'none' : 'unknown',
+        }
       // I5 时间戳只随观察者走，overlay 直接写；它是渲染字段，不参与判定。
       if (extra.factAt !== undefined && extra.factAt > 0) next = { ...next, factAt: extra.factAt }
       // goal（P2a）：通道行已给出（对象或显式 null）即权威；absent = unknown 由
@@ -734,7 +763,10 @@ export function mergeRuntimeFacts(
   // 保留给诊断）；overlay 合并后通道补进来的计数同样受守卫，不留旁路。
   if (hasStale) {
     for (const [sessionId, row] of Object.entries(sessions)) {
-      if (row.subagentActivity === 'running' || (row.subagentActivity === undefined && (row.runningSubagents ?? 0) > 0)) {
+      if (
+        row.subagentActivity === 'running' ||
+        (row.subagentActivity === undefined && (row.runningSubagents ?? 0) > 0)
+      ) {
         sessions[sessionId] = { ...row, subagentActivity: 'unknown' }
       }
     }
@@ -799,7 +831,10 @@ export function applyGoalActivation(
  * constructors, so JSON.stringify is deterministic across updates.
  */
 export function instanceSnapshotSignature(
-  snapshot: Pick<InstanceSnapshot, 'workspaces' | 'sessions' | 'archivedSessionIds' | 'archiveSetKnown' | 'pinnedSessionIds' | 'pinSetKnown'>,
+  snapshot: Pick<
+    InstanceSnapshot,
+    'workspaces' | 'sessions' | 'archivedSessionIds' | 'archiveSetKnown' | 'pinnedSessionIds' | 'pinSetKnown'
+  >,
 ): string {
   return JSON.stringify({
     w: snapshot.workspaces.map(w => ({
@@ -910,16 +945,16 @@ export function runtimeReportSignature(
   // 只签在 `includeRunning` 路径；**投影**签名不得因回执变化而重发布（侧边栏不渲染
   // 回执，回执变化对它是 churn）。
   const authority = report.sessionAuthority
-  const receipt = !includeRunning || authority === undefined
-    ? ''
-    : `#a:${authority.settledAt === undefined ? 'p' : String(authority.settledAt)}:${authority.ok ? '1' : '0'}:${String(authority.progressStamp)}:${authority.stuckSince === undefined ? '-' : String(authority.stuckSince)}:${authority.runningSince === undefined ? '-' : String(authority.runningSince)}`
+  const receipt =
+    !includeRunning || authority === undefined
+      ? ''
+      : `#a:${authority.settledAt === undefined ? 'p' : String(authority.settledAt)}:${authority.ok ? '1' : '0'}:${String(authority.progressStamp)}:${authority.stuckSince === undefined ? '-' : String(authority.stuckSince)}:${authority.runningSince === undefined ? '-' : String(authority.runningSince)}`
   // listComplete：官方 session list 的 arrival phase（pending → ready 后不回退）
   // 是「缺席即删除」的权威门，属判定输入；只签在 includeRunning（App 身份校验）
   // 路径，投影签名不得因它单独翻转而重发布，否则一次「事实未变、只有 listComplete
   // 翻到 ready」的上报会被去重吞掉，派生层永远看不到权威缺席门。
-  const listComplete = !includeRunning || report.listComplete === undefined
-    ? ''
-    : `#l:${report.listComplete ? '1' : '0'}`
+  const listComplete =
+    !includeRunning || report.listComplete === undefined ? '' : `#l:${report.listComplete ? '1' : '0'}`
   // `stale` 是**渲染事实**（侧栏 `server.runtime?.stale` → data-chamber-stale /
   // sessionStateLabel 的离线读数；mergeRuntimeFacts 把它 OR 进合并报告并把残留
   // 子代理计数降为 unknown），与回执/listComplete 这两类"只签在身份路径"的判定
@@ -994,118 +1029,128 @@ export function factRecordSignature(record: object, omit: readonly string[] = []
 export function serversProjectionSignature(servers: readonly ChamberServerAggregate[]): string {
   // JSON encoding (not delimiter concatenation): titles/labels are
   // user-controlled and could otherwise make two projections collide.
-  return JSON.stringify(servers.map(server => {
-    const visibleSessionIds = new Set<string>()
-    for (const workspace of server.workspaces) {
-      for (const session of workspace.sessions) visibleSessionIds.add(session.id)
-    }
-    // The runtime signature string is collision-free in its domain
-    // (machine-generated ids, fixed enums, numeric counts), so embedding it as
-    // a JSON string value is unambiguous. A report whose rows were all filtered
-    // out normalizes to null. includeRunning=false is the projection: the ring
-    // renders from the polled wire bit.
-    const runtime = server.runtime === undefined ? '' : runtimeReportSignature(server.runtime, visibleSessionIds, false)
-    return {
-      id: server.id,
-      sourceFingerprint: server.sourceFingerprint,
-      kind: server.kind,
-      transport: server.transport,
-      rawId: server.rawId ?? null,
-      label: server.label,
-      connected: server.connected,
-      phase: server.phase,
-      // RENDERED/DECIDED: the sidebar's search merge and the source capture gate read
-      // `aggregateReady`; an ok→undefined cache transient can flip it alone, so it must
-      // move the publish gate (only reachable while connected=false, but that is exactly
-      // the disconnected-pull race the field exists for).
-      aggregateReady: server.aggregateReady === true,
-      // Render-relevant: the source dot/label and the deferred-boot overlay branch on the link
-      // facts; a link-only flip must re-publish or a ready-but-down source keeps its green face.
-      linkUp: server.linkUp ?? null,
-      linkState: server.linkState ?? null,
-      // Render-relevant: the source header's managed-down note branches on it.
-      managedRuntimeDown: server.managedRuntimeDown === true,
-      dshVersion: server.dshVersion ?? null,
-      aggregateError: server.aggregateError ?? null,
-      // sessionFacts is RENDERED (the source header's capability note,
-      // data-chamber-facts-mode): a facts-source markStale() flips it without any
-      // other signature field moving, so omitting it froze the note.
-      sessionFacts: server.sessionFacts ?? null,
-      // pluginDiagnostic STAYS in the publish gate: the sidebar does not
-      // renders it, but the settings-bridge derives the connections page's
-      // pluginDiagnostics from the same chamberBridge channel, so a
-      // diagnostic-only flip must still re-publish.
-      pluginDiagnostic: server.pluginDiagnostic === undefined ? null : {
-        state: server.pluginDiagnostic.state,
-        message: server.pluginDiagnostic.message ?? null,
-        pluginId: server.pluginDiagnostic.pluginId ?? null,
-      },
-      // bootGap is RENDERED (the source row's warning line) AND consumed by the
-      // settings-bridge, and is encoded field-generically so a payload field
-      // added later cannot silently freeze the sidebar.
-      bootGap: gapSignature(server.bootGap),
-      // 置顶集（最新在前）与出处门：pin 分区的输入，集合或顺序变化必须重新发布。
-      pinnedSessionIds: server.pinnedSessionIds ?? null,
-      pinSetKnown: server.pinSetKnown === true,
-      runtime: runtime === '' ? null : runtime,
-      workspaces: server.workspaces.map(w => ({
-        id: w.id,
-        title: w.title,
-        ungrouped: w.ungrouped === true,
-        // Synthetic rows disable their mutation affordances in the sidebar.
-        synthetic: w.synthetic === true,
-        // Checkout row identity/placement (design 08): the discriminator,
-        // the family anchor and the drag-anchor space are RENDERED/DECIDED by
-        // the sidebar, so they move the publish gate. `dirty`/`locked` stay out
-        // on purpose: the Git occupant reads them from its own layout facts, and
-        // a status flip must never republish the whole projection.
-        kind: w.kind ?? null,
-        repoKey: w.repoKey ?? null,
-        familyMainId: w.familyMainId ?? null,
-        allSessionIds: w.allSessionIds ?? null,
-        // The workspace hover card RENDERS both facts (official
-        // WorkspaceHoverContent), so a path/creation change alone must
-        // republish; non-sparse on purpose — this is a change detector, never
-        // persisted.
-        path: w.path ?? null,
-        createdAt: w.createdAt ?? null,
-        // "+" reads this RENDERED-BEHAVIOUR fact to decide between reopening the
-        // existing blank row and creating one; a candidate appearing or
-        // disappearing alone must republish, or both publish gates drop it and
-        // "+" mints the very empty session this field prevents.
-        reusableBlankSessionId: w.reusableBlankSessionId ?? null, hasUnarchivedMember: w.hasUnarchivedMember === true,
-        sessions: w.sessions.map(x => ({
-          id: x.id,
-          title: x.title,
-          // The resolved label is what the row RENDERS, so it must move this
-          // signature: a healed predecessor row can flip id -> directory name
-          // with no durable-title change, and that flip must republish.
-          displayTitle: x.displayTitle,
-          running: x.running === true,
-          blank: x.blank === true,
-          // Render-relevant: updated-mode ordering derives from it.
-          updatedAt: x.updatedAt ?? null,
-          // A pin-only change must reach the bridge, or the sidebar's
-          // pin marker freezes on its previous roster snapshot.
-          pinned: x.pinned === true,
-          // 归档筛选把归档行放进/移出投影：这一位变化必须移动发布闸，否则切到
-          // show/only 后壳里仍是旧行集（design 06 §3.4）。
-          archived: x.archived === true,
+  return JSON.stringify(
+    servers.map(server => {
+      const visibleSessionIds = new Set<string>()
+      for (const workspace of server.workspaces) {
+        for (const session of workspace.sessions) visibleSessionIds.add(session.id)
+      }
+      // The runtime signature string is collision-free in its domain
+      // (machine-generated ids, fixed enums, numeric counts), so embedding it as
+      // a JSON string value is unambiguous. A report whose rows were all filtered
+      // out normalizes to null. includeRunning=false is the projection: the ring
+      // renders from the polled wire bit.
+      const runtime =
+        server.runtime === undefined ? '' : runtimeReportSignature(server.runtime, visibleSessionIds, false)
+      return {
+        id: server.id,
+        sourceFingerprint: server.sourceFingerprint,
+        kind: server.kind,
+        transport: server.transport,
+        rawId: server.rawId ?? null,
+        label: server.label,
+        connected: server.connected,
+        phase: server.phase,
+        // RENDERED/DECIDED: the sidebar's search merge and the source capture gate read
+        // `aggregateReady`; an ok→undefined cache transient can flip it alone, so it must
+        // move the publish gate (only reachable while connected=false, but that is exactly
+        // the disconnected-pull race the field exists for).
+        aggregateReady: server.aggregateReady === true,
+        // Render-relevant: the source dot/label and the deferred-boot overlay branch on the link
+        // facts; a link-only flip must re-publish or a ready-but-down source keeps its green face.
+        linkUp: server.linkUp ?? null,
+        linkState: server.linkState ?? null,
+        // Render-relevant: the source header's managed-down note branches on it.
+        managedRuntimeDown: server.managedRuntimeDown === true,
+        dshVersion: server.dshVersion ?? null,
+        aggregateError: server.aggregateError ?? null,
+        // sessionFacts is RENDERED (the source header's capability note,
+        // data-chamber-facts-mode): a facts-source markStale() flips it without any
+        // other signature field moving, so omitting it froze the note.
+        sessionFacts: server.sessionFacts ?? null,
+        // pluginDiagnostic STAYS in the publish gate: the sidebar does not
+        // renders it, but the settings-bridge derives the connections page's
+        // pluginDiagnostics from the same chamberBridge channel, so a
+        // diagnostic-only flip must still re-publish.
+        pluginDiagnostic:
+          server.pluginDiagnostic === undefined
+            ? null
+            : {
+                state: server.pluginDiagnostic.state,
+                message: server.pluginDiagnostic.message ?? null,
+                pluginId: server.pluginDiagnostic.pluginId ?? null,
+              },
+        // bootGap is RENDERED (the source row's warning line) AND consumed by the
+        // settings-bridge, and is encoded field-generically so a payload field
+        // added later cannot silently freeze the sidebar.
+        bootGap: gapSignature(server.bootGap),
+        // 置顶集（最新在前）与出处门：pin 分区的输入，集合或顺序变化必须重新发布。
+        pinnedSessionIds: server.pinnedSessionIds ?? null,
+        pinSetKnown: server.pinSetKnown === true,
+        runtime: runtime === '' ? null : runtime,
+        workspaces: server.workspaces.map(w => ({
+          id: w.id,
+          title: w.title,
+          ungrouped: w.ungrouped === true,
+          // Synthetic rows disable their mutation affordances in the sidebar.
+          synthetic: w.synthetic === true,
+          // Checkout row identity/placement (design 08): the discriminator,
+          // the family anchor and the drag-anchor space are RENDERED/DECIDED by
+          // the sidebar, so they move the publish gate. `dirty`/`locked` stay out
+          // on purpose: the Git occupant reads them from its own layout facts, and
+          // a status flip must never republish the whole projection.
+          kind: w.kind ?? null,
+          repoKey: w.repoKey ?? null,
+          familyMainId: w.familyMainId ?? null,
+          allSessionIds: w.allSessionIds ?? null,
+          // The workspace hover card RENDERS both facts (official
+          // WorkspaceHoverContent), so a path/creation change alone must
+          // republish; non-sparse on purpose — this is a change detector, never
+          // persisted.
+          path: w.path ?? null,
+          createdAt: w.createdAt ?? null,
+          // "+" reads this RENDERED-BEHAVIOUR fact to decide between reopening the
+          // existing blank row and creating one; a candidate appearing or
+          // disappearing alone must republish, or both publish gates drop it and
+          // "+" mints the very empty session this field prevents.
+          reusableBlankSessionId: w.reusableBlankSessionId ?? null,
+          hasUnarchivedMember: w.hasUnarchivedMember === true,
+          sessions: w.sessions.map(x => ({
+            id: x.id,
+            title: x.title,
+            // The resolved label is what the row RENDERS, so it must move this
+            // signature: a healed predecessor row can flip id -> directory name
+            // with no durable-title change, and that flip must republish.
+            displayTitle: x.displayTitle,
+            running: x.running === true,
+            blank: x.blank === true,
+            // Render-relevant: updated-mode ordering derives from it.
+            updatedAt: x.updatedAt ?? null,
+            // A pin-only change must reach the bridge, or the sidebar's
+            // pin marker freezes on its previous roster snapshot.
+            pinned: x.pinned === true,
+            // 归档筛选把归档行放进/移出投影：这一位变化必须移动发布闸，否则切到
+            // show/only 后壳里仍是旧行集（design 06 §3.4）。
+            archived: x.archived === true,
+          })),
         })),
-      })),
-      // Archived rows ride the publish gate too (an open manager dialog derives
-      // from them). Change detection needs only identity + recency: a row's
-      // title/cwd/workspace cannot change through any UI surface, and every
-      // host-side archive/purge/content path also moves the workspace block. The
-      // archive-set PROVENANCE flag rides along — a mounted↔fallback transition
-      // must re-publish, since the dialog's degraded branch depends on it.
-      archivedSessions: server.archivedSessions === undefined ? null : server.archivedSessions.map(row => ({
-        sessionId: row.sessionId,
-        updatedAt: row.updatedAt ?? null,
-      })),
-      archiveSetKnown: server.archiveSetKnown === undefined ? null : server.archiveSetKnown,
-    }
-  }))
+        // Archived rows ride the publish gate too (an open manager dialog derives
+        // from them). Change detection needs only identity + recency: a row's
+        // title/cwd/workspace cannot change through any UI surface, and every
+        // host-side archive/purge/content path also moves the workspace block. The
+        // archive-set PROVENANCE flag rides along — a mounted↔fallback transition
+        // must re-publish, since the dialog's degraded branch depends on it.
+        archivedSessions:
+          server.archivedSessions === undefined
+            ? null
+            : server.archivedSessions.map(row => ({
+                sessionId: row.sessionId,
+                updatedAt: row.updatedAt ?? null,
+              })),
+        archiveSetKnown: server.archiveSetKnown === undefined ? null : server.archiveSetKnown,
+      }
+    }),
+  )
 }
 
 /**
@@ -1160,10 +1205,7 @@ function compareRecency(aKey: string, aAt: number | undefined, bKey: string, bAt
 }
 
 /** Recency comparator for wire session rows (sessionId-keyed). */
-function byRecency(
-  a: { sessionId: string; updatedAt?: number },
-  b: { sessionId: string; updatedAt?: number },
-): number {
+function byRecency(a: { sessionId: string; updatedAt?: number }, b: { sessionId: string; updatedAt?: number }): number {
   return compareRecency(a.sessionId, a.updatedAt, b.sessionId, b.updatedAt)
 }
 
@@ -1215,20 +1257,17 @@ export function nextUpdatedOrder<T extends { id: string; updatedAt?: number }>({
   previousUpdatedAt: Readonly<Record<string, number>> | undefined
   byId: ReadonlyMap<string, T>
 }): { order: string[]; updatedAt: Record<string, number>; changed: boolean } {
-  const baseline = stored === undefined
-    ? [...sessionIds]
-    : reconciledSessionOrder(stored, sessionIds)
+  const baseline = stored === undefined ? [...sessionIds] : reconciledSessionOrder(stored, sessionIds)
   let order = baseline
   if (previousUpdatedAt === undefined) {
     // First observation / just switched in: full recency sort.
     order = sortIdsByRecency(baseline, byId)
   } else {
-    const promoted = sessionIds
-      .filter((id) => {
-        const session = byId.get(id)
-        const previous = previousUpdatedAt[id]
-        return session !== undefined && (previous === undefined || (session.updatedAt ?? 0) > previous)
-      })
+    const promoted = sessionIds.filter(id => {
+      const session = byId.get(id)
+      const previous = previousUpdatedAt[id]
+      return session !== undefined && (previous === undefined || (session.updatedAt ?? 0) > previous)
+    })
     if (promoted.length > 0) {
       const promotedSet = new Set(sortIdsByRecency(promoted, byId))
       order = [...promotedSet, ...baseline.filter(id => !promotedSet.has(id))]
@@ -1239,12 +1278,12 @@ export function nextUpdatedOrder<T extends { id: string; updatedAt?: number }>({
     const session = byId.get(id)
     if (session !== undefined && session.updatedAt !== undefined) updatedAt[id] = session.updatedAt
   }
-  const orderChanged = stored === undefined
-    || order.length !== stored.length
-    || order.some((id, index) => id !== stored[index])
-  const timestampsChanged = previousUpdatedAt === undefined
-    || Object.keys(updatedAt).length !== Object.keys(previousUpdatedAt).length
-    || Object.entries(updatedAt).some(([id, timestamp]) => previousUpdatedAt[id] !== timestamp)
+  const orderChanged =
+    stored === undefined || order.length !== stored.length || order.some((id, index) => id !== stored[index])
+  const timestampsChanged =
+    previousUpdatedAt === undefined ||
+    Object.keys(updatedAt).length !== Object.keys(previousUpdatedAt).length ||
+    Object.entries(updatedAt).some(([id, timestamp]) => previousUpdatedAt[id] !== timestamp)
   return { order, updatedAt, changed: orderChanged || timestampsChanged }
 }
 
@@ -1259,9 +1298,15 @@ export function orderUngroupedSessions<T extends { id: string; updatedAt?: numbe
   stored: readonly string[] | undefined,
 ): T[] {
   if (stored === undefined) return [...wire]
-  const order = reconciledSessionOrder(stored, wire.map(session => session.id))
+  const order = reconciledSessionOrder(
+    stored,
+    wire.map(session => session.id),
+  )
   const byId = new Map(wire.map(session => [session.id, session]))
-  return order.flatMap(id => { const session = byId.get(id); return session === undefined ? [] : [session] })
+  return order.flatMap(id => {
+    const session = byId.get(id)
+    return session === undefined ? [] : [session]
+  })
 }
 
 /**
@@ -1391,8 +1436,9 @@ export function deriveArchivedSessions(snapshot: InstanceSnapshot): ArchivedSess
     byCwd.set(canonicalPathKey(workspace.path), meta)
   }
   return rows.map(session => {
-    const workspace = memberOf.get(session.sessionId)
-      ?? (session.cwd !== undefined ? byCwd.get(canonicalPathKey(session.cwd)) : undefined)
+    const workspace =
+      memberOf.get(session.sessionId) ??
+      (session.cwd !== undefined ? byCwd.get(canonicalPathKey(session.cwd)) : undefined)
     return {
       sessionId: session.sessionId,
       ...(session.title !== undefined ? { title: session.title } : {}),
@@ -1521,7 +1567,9 @@ function sessionProjectionRow(
     // 归档行在 show/only 下进入投影（default 已被 sessionVisible 滤掉）；稀疏标记，
     // 行形态与动作（置灰/不可开/归档钮翻转为恢复）由侧栏消费（design 06 §3.4）。
     ...(archivedIds.has(session.sessionId) ? { archived: true as const } : {}),
-    ...(pinSetKnown && pinnedIds.has(session.sessionId) && !archivedIds.has(session.sessionId) ? { pinned: true as const } : {}),
+    ...(pinSetKnown && pinnedIds.has(session.sessionId) && !archivedIds.has(session.sessionId)
+      ? { pinned: true as const }
+      : {}),
   }
 }
 
@@ -1573,9 +1621,10 @@ export function deriveServerWorkspaces(
   const accounted = new Set<string>()
   // Checkout rows/placement (design 08). No layouts = an unmounted source
   // (the unary fallback carries none): the create/enter projection is unchanged.
-  const checkoutPlacements = layouts === undefined || layouts.length === 0
-    ? undefined
-    : planCheckoutPlacements({ workspaces: snapshot.workspaces, sessions: snapshot.sessions, layouts })
+  const checkoutPlacements =
+    layouts === undefined || layouts.length === 0
+      ? undefined
+      : planCheckoutPlacements({ workspaces: snapshot.workspaces, sessions: snapshot.sessions, layouts })
   const placedSessionIds = checkoutPlacements?.placedSessionIds
   // The checkout row's own visibility pass: ONE row rule (sessionProjectionRow)
   // and ONE visibility rule (sessionVisible), never a second copy.
@@ -1607,9 +1656,10 @@ export function deriveServerWorkspaces(
     const checkoutRows = checkoutPlacements?.rowsByMainWorkspaceId.get(workspace.workspaceId)
     // Requires an AUTHORITATIVE archive set: with the unary fallback's unknown
     // set an archived blank row would look reusable, so degrade to create.
-    const reusableBlankSessionId = snapshot.archiveSetKnown === true && workspace.synthetic !== true
-      ? findReusableBlankSession(workspace, snapshot.sessions, archivedIds)
-      : undefined
+    const reusableBlankSessionId =
+      snapshot.archiveSetKnown === true && workspace.synthetic !== true
+        ? findReusableBlankSession(workspace, snapshot.sessions, archivedIds)
+        : undefined
     // Hover-card facts: the official card shows the display path and the
     // absolute creation time (vendor ui-workspace Rows WorkspaceHoverContent;
     // the group builder parses the same wire string with Date.parse). Sparse on
@@ -1642,24 +1692,26 @@ export function deriveServerWorkspaces(
     }
   }
   const forkCandidates = new Set<string>()
-  const stray = snapshot.sessions.filter(session => {
-    if (accounted.has(session.sessionId)) return false
-    // 与上面的 workspace 成员分支同一过滤参数：漏掉它会让未分组归档行在 show/only
-    // 下永不出现（上游 tree.ts 的 ungrouped 分支同样传 filter，review 修正）。
-    if (!sessionVisible(session, currentSessionId, archivedIds, archivedFilter)) return false
+  const stray = snapshot.sessions
+    .filter(session => {
+      if (accounted.has(session.sessionId)) return false
+      // 与上面的 workspace 成员分支同一过滤参数：漏掉它会让未分组归档行在 show/only
+      // 下永不出现（上游 tree.ts 的 ungrouped 分支同样传 filter，review 修正）。
+      if (!sessionVisible(session, currentSessionId, archivedIds, archivedFilter)) return false
 
-    // Fork responses can arrive after the host's session-added frame, so the UI
-    // cannot pre-arm a child-id grace: arm it on first observation instead,
-    // bounded — an attach failure after publication surfaces the child at expiry.
-    const parentAccounted = session.parentSessionId !== undefined && accounted.has(session.parentSessionId)
-    if (parentAccounted) {
-      forkCandidates.add(session.sessionId)
-      if (forkMembershipGraceActive(serverId, session.sessionId, now)) return false
-    }
+      // Fork responses can arrive after the host's session-added frame, so the UI
+      // cannot pre-arm a child-id grace: arm it on first observation instead,
+      // bounded — an attach failure after publication surfaces the child at expiry.
+      const parentAccounted = session.parentSessionId !== undefined && accounted.has(session.parentSessionId)
+      if (parentAccounted) {
+        forkCandidates.add(session.sessionId)
+        if (forkMembershipGraceActive(serverId, session.sessionId, now)) return false
+      }
 
-    // Armed only by create-with-workspaceId, so genuine strays are unaffected.
-    return !membershipGraceActive(serverId, session.sessionId, now)
-  }).sort(byRecency)
+      // Armed only by create-with-workspaceId, so genuine strays are unaffected.
+      return !membershipGraceActive(serverId, session.sessionId, now)
+    })
+    .sort(byRecency)
   retainForkMembershipCandidates(serverId, forkCandidates)
   if (stray.length > 0) {
     workspaces.push({

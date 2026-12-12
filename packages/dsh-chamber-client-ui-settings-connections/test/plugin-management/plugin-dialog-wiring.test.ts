@@ -38,7 +38,7 @@ test('PluginDialog: the apply hint renders AFTER the manual-sync row and adds no
   const source = dialogSource()
   const hintAt = source.indexOf('t(applyHintKey)')
   assert.ok(hintAt > source.indexOf('chamberSyncNow()'), 'the hint must follow the manual-sync call site')
-  assert.match(source, /role="status">\{t\(applyHintKey\)\}/, 'the hint is a polite status line, not an action')
+  assert.match(source, /role="status">\s*\{t\(applyHintKey\)\}/, 'the hint is a polite status line, not an action')
   assert.ok(source.includes("title={t('chamberSyncCacheOnlyHint')}"),
     'the sync button title states the cache-only truth')
   assert.doesNotMatch(source, /chamberApplyHintVisible/, 'the retired boolean hint helper must not reappear')

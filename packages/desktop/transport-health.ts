@@ -79,15 +79,15 @@ export const INITIAL_LINK_HEALTH: LinkHealthState = Object.freeze({
 
 export type LinkHealthEvent =
   | {
-    readonly kind: 'probe-ok'
-    readonly at: number
-  }
+      readonly kind: 'probe-ok'
+      readonly at: number
+    }
   | {
-    readonly kind: 'probe-failure'
-    readonly at: number
-    readonly failureClass: ProbeFailureClass
-    readonly reason?: string
-  }
+      readonly kind: 'probe-failure'
+      readonly at: number
+      readonly failureClass: ProbeFailureClass
+      readonly reason?: string
+    }
 
 export interface LinkHealthReduction {
   readonly state: LinkHealthState
@@ -159,13 +159,15 @@ export function reduceLinkHealth(
     if (last !== undefined && (!Number.isFinite(event.at) || event.at - last < policy.suspectProbeIntervalMs)) {
       const rollback = Number.isFinite(event.at) && event.at < last
       const elapsed = Number.isFinite(event.at) && !rollback ? event.at - last : 0
-      return { state: rollback ? { ...previous, sampledFailureAt: event.at } : previous, becameHealthy: false,
-        becameDown: false, nextProbeDelayMs: Math.max(1, policy.suspectProbeIntervalMs - elapsed) }
+      return {
+        state: rollback ? { ...previous, sampledFailureAt: event.at } : previous,
+        becameHealthy: false,
+        becameDown: false,
+        nextProbeDelayMs: Math.max(1, policy.suspectProbeIntervalMs - elapsed),
+      }
     }
     const countable = Number.isFinite(event.at)
-    const failures = countable
-      ? previous.consecutiveNetworkFailures + 1
-      : previous.consecutiveNetworkFailures
+    const failures = countable ? previous.consecutiveNetworkFailures + 1 : previous.consecutiveNetworkFailures
     const down = countable && failures >= policy.failuresBeforeDown
     const health: LinkHealth = down ? 'down' : 'suspect'
     return {

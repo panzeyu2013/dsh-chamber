@@ -46,17 +46,20 @@ export function createRosterGate(): RosterGate {
   const listeners = createListenerSet()
   const update = (next: RosterGateSnapshot): void => {
     if (
-      next.generation === snapshot.generation
-      && next.settledGeneration === snapshot.settledGeneration
-      && next.listenerReady === snapshot.listenerReady
-    ) return
+      next.generation === snapshot.generation &&
+      next.settledGeneration === snapshot.settledGeneration &&
+      next.listenerReady === snapshot.listenerReady
+    )
+      return
     snapshot = next
     listeners.notify()
   }
   return {
     subscribe: listeners.subscribe,
     getSnapshot: () => snapshot,
-    invalidate() { update({ ...snapshot, generation: snapshot.generation + 1 }) },
+    invalidate() {
+      update({ ...snapshot, generation: snapshot.generation + 1 })
+    },
     settle() {
       if (snapshot.settledGeneration === snapshot.generation) return
       update({ ...snapshot, settledGeneration: snapshot.generation })

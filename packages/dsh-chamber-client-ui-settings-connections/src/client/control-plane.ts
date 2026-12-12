@@ -33,8 +33,11 @@ import {
 import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { classifyGatewayReadFence } from './managed-restart.ts'
 import type {
-  GatewayPluginSyncIpcResult, LocalPluginManifest, RemotePluginManifest,
-  SshExecIpcResult, SshSeedHostGraphResult,
+  GatewayPluginSyncIpcResult,
+  LocalPluginManifest,
+  RemotePluginManifest,
+  SshExecIpcResult,
+  SshSeedHostGraphResult,
 } from '../global.d.ts'
 // The refusal-code vocabulary is THE single definition in the neutral wire package, reached
 // through client-core's browser face.
@@ -42,9 +45,7 @@ import type { PluginProfileRefusalCode } from '@dsh-chamber/dsh-chamber-client-c
 import type { PluginRowShape } from './plugin-model.ts'
 
 /** 统一错误形状（{error, code?}）+ HTTP 状态 + 响应体 + 限流提示。 */
-export type {
-  ApiErrorBody, ApiError, HealthResponse, ConnectionSummary, HostLogLine, HostLogsResponse,
-}
+export type { ApiErrorBody, ApiError, HealthResponse, ConnectionSummary, HostLogLine, HostLogsResponse }
 
 export const cp = {
   /** GET /health → 本地 dsh 进程状态。 */
@@ -89,7 +90,9 @@ export const cp = {
    *  托管写者记录后启动本地实例（其它运行实例不受影响）。仍有活写者时 409 connection_busy（带结构化 detail）。 */
   reclaimLocal: async (): Promise<{ connection: ConnectionSummary; reclaimed: number[] }> => {
     const body = await post<{ connection?: ConnectionRowWire; reclaimed?: unknown }>(
-      '/api/connections/local/reclaim', {})
+      '/api/connections/local/reclaim',
+      {},
+    )
     return {
       connection: toConnectionSummary(body?.connection ?? { id: 'local', status: 'starting' }),
       reclaimed: Array.isArray(body?.reclaimed)
@@ -174,13 +177,13 @@ export interface ChamberSeedCacheProjection {
  *  payload still renders as an explicit empty projection in plugin-model.ts. */
 export type GatewayInstalledProjection =
   | {
-    ok: true
-    /** Masked dependency map (the manifest half this read face still projects). */
-    dependencies: Record<string, string>
-    /** Read-face row projection — one row per declared dependency. */
-    rows: readonly PluginRowShape[]
-    profileExists: true
-  }
+      ok: true
+      /** Masked dependency map (the manifest half this read face still projects). */
+      dependencies: Record<string, string>
+      /** Read-face row projection — one row per declared dependency. */
+      rows: readonly PluginRowShape[]
+      profileExists: true
+    }
   | { ok: false; code: PluginProfileRefusalCode }
   /** The read/write fence: a plugin mutation held the managed-profile write lease, so the
    *  gateway withheld the projection with 409 `runtime_busy` rather than publishing a torn one.
@@ -226,10 +229,16 @@ export async function gatewayChamberSeedCache(id: string): Promise<ChamberSeedCa
   }
   for (const item of (body as { items: unknown[] }).items) {
     const candidate = item as { name?: unknown; version?: unknown; restartPending?: unknown } | null
-    if (candidate === null || typeof candidate !== 'object'
-      || typeof candidate.name !== 'string' || candidate.name === ''
-      || (candidate.version !== undefined && candidate.version !== null && typeof candidate.version !== 'string')
-      || (candidate.restartPending !== undefined && candidate.restartPending !== null && typeof candidate.restartPending !== 'boolean')) {
+    if (
+      candidate === null ||
+      typeof candidate !== 'object' ||
+      typeof candidate.name !== 'string' ||
+      candidate.name === '' ||
+      (candidate.version !== undefined && candidate.version !== null && typeof candidate.version !== 'string') ||
+      (candidate.restartPending !== undefined &&
+        candidate.restartPending !== null &&
+        typeof candidate.restartPending !== 'boolean')
+    ) {
       throw new TypeError('gateway chamber seed cache: malformed response (invalid item)')
     }
   }

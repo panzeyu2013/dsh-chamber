@@ -14,11 +14,15 @@ export function WorkspacePickerTarget({ seat, input }: { seat: WorkspacePickerSe
 }
 
 /** Only this child subscribes so updating a picker cannot re-render the panel that called it. */
-export function WorkspacePickerHost({ seat, render }: {
+export function WorkspacePickerHost({
+  seat,
+  render,
+}: {
   seat: WorkspacePickerSeat
   render: (name: typeof WORKSPACE_PICKER_FACTORY, input: object) => ReactNode
 }) {
   const occurrences = useSyncExternalStore(seat.subscribe, seat.snapshot)
-  return <>{occurrences.map(({ id, target, input }) =>
-    createPortal(render(WORKSPACE_PICKER_FACTORY, input), target, id))}</>
+  return (
+    <>{occurrences.map(({ id, target, input }) => createPortal(render(WORKSPACE_PICKER_FACTORY, input), target, id))}</>
+  )
 }

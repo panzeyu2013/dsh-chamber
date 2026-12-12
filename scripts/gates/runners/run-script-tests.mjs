@@ -81,6 +81,8 @@ export const GROUPS = {
     // helper, so it runs with the gate suites).
     'scripts/lib/test-manifest.test.mjs',
     'scripts/lib/test-ram.test.mjs',
+    'scripts/dev/bootstrap/doctor.test.mjs',
+    'scripts/dev/quality/check.test.mjs',
     // The shared SDK-copy typecheck engine (the two gate entry points are
     // run-checks typecheck steps; the engine's path/diagnostic split is where a
     // silently-wrong filter would hide).
@@ -94,6 +96,7 @@ export const GROUPS = {
     'scripts/lib/sidecar-launch.test.mjs',
     // Shared scripts-toolbox CLI epilogue (usage block / failure projection).
     'scripts/lib/cli.test.mjs',
+    'scripts/lib/node-engine.test.mjs',
     // Shared bilingual document structure signature (docs pair skeleton parity).
     'scripts/lib/i18n-structure.test.mjs',
   ],
@@ -169,23 +172,28 @@ export const RAW_STATUS_TESTS = new Set([
 export const SUBJECT_TESTS = [
   {
     path: 'scripts/release/preflight/packaging-manifest-lockstep.test.mjs',
-    reason: 'locks the packaged-manifest rows shared by build-sidecar / build-host-graph-package / before-pack; the subject is the manifest agreement, not one module',
+    reason:
+      'locks the packaged-manifest rows shared by build-sidecar / build-host-graph-package / before-pack; the subject is the manifest agreement, not one module',
   },
   {
     path: 'scripts/release/preflight/release-workflow-policy.test.mjs',
-    reason: 'derives the release/push gate alignment from .github/workflows/ci.yml; the subject is the workflow pair, not one module',
+    reason:
+      'derives the release/push gate alignment from .github/workflows/ci.yml; the subject is the workflow pair, not one module',
   },
   {
     path: 'scripts/upstream/pin/roster-parity.test.mjs',
-    reason: 'reconciles the pin bundle roster (vendor bundle cordis.patch.yml name set) with packages/renderer/src/chamber-covered.ts; the subject is the agreement between the two, not one module',
+    reason:
+      'reconciles the pin bundle roster (vendor bundle cordis.patch.yml name set) with packages/renderer/src/chamber-covered.ts; the subject is the agreement between the two, not one module',
   },
   {
     path: 'scripts/upstream/pin/workspace-range-ratchet.test.mjs',
-    reason: 'locks the internal dependency ranges of the registry fork/seed packages against the upstream workspace-range policy; the subject is the registry-wide agreement, not one module',
+    reason:
+      'locks the internal dependency ranges of the registry fork/seed packages against the upstream workspace-range policy; the subject is the registry-wide agreement, not one module',
   },
   {
     path: 'scripts/gates/checks/install-gateway-pure.test.mjs',
-    reason: 'locks the pure validators/version comparison embedded in scripts/install-gateway.sh (single-file installer); the program text is extracted from the shipped script and executed in node:vm',
+    reason:
+      'locks the pure validators/version comparison embedded in scripts/install-gateway.sh (single-file installer); the program text is extracted from the shipped script and executed in node:vm',
   },
   {
     path: 'scripts/upstream/pin/lockfile-store-path-mappings.test.mjs',
@@ -193,7 +201,8 @@ export const SUBJECT_TESTS = [
   },
   {
     path: 'scripts/dev/test-support/source-text.test.mjs',
-    reason: 'locks scripts/dev/test-support/source-text.ts — the .ts module the stem names, imported directly by node type stripping, so the sibling-`.mjs` naming probe cannot see it; the test is named after the module, not a subject lock',
+    reason:
+      'locks scripts/dev/test-support/source-text.ts — the .ts module the stem names, imported directly by node type stripping, so the sibling-`.mjs` naming probe cannot see it; the test is named after the module, not a subject lock',
   },
 ]
 
@@ -218,16 +227,25 @@ export function resolveSelection(argv) {
   let list = false
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
-    if (argument === '--list') { list = true; continue }
+    if (argument === '--list') {
+      list = true
+      continue
+    }
     if (argument === '--jobs') {
-      if (argv[index + 1] === undefined) { problems.push('--jobs needs a concurrency value'); break }
+      if (argv[index + 1] === undefined) {
+        problems.push('--jobs needs a concurrency value')
+        break
+      }
       index += 1
       continue
     }
     if (argument.startsWith('--jobs=')) continue
     if (argument === '--group') {
       const name = argv[index + 1]
-      if (name === undefined) { problems.push('--group needs a group name'); break }
+      if (name === undefined) {
+        problems.push('--group needs a group name')
+        break
+      }
       if (!Object.hasOwn(GROUPS, name)) {
         problems.push(`unknown group '${name}' (known: ${Object.keys(GROUPS).join(', ')})`)
       } else if (!groups.includes(name)) groups.push(name)
@@ -259,7 +277,9 @@ export function manifestProblems({ listed, onDisk, moduleExists, subjects = SUBJ
   }
   for (const path of onDisk) {
     if (!path.endsWith('.test.mjs')) {
-      problems.push(`${path} must be a .test.mjs: the scripts suites are ESM files this manifest owns (scripts/README.md §分类规则 3)`)
+      problems.push(
+        `${path} must be a .test.mjs: the scripts suites are ESM files this manifest owns (scripts/README.md §分类规则 3)`,
+      )
       continue
     }
     if (!seen.has(path)) problems.push(`${path} exists but no group lists it`)
@@ -268,11 +288,14 @@ export function manifestProblems({ listed, onDisk, moduleExists, subjects = SUBJ
   for (const path of seen.keys()) {
     if (subjectPaths.has(path)) continue
     if (!moduleExists(path)) {
-      problems.push(`${path} must be named after the module it tests (missing ${path.replace(/\.test\.mjs$/u, '.mjs')}), or listed in SUBJECT_TESTS with a reason`)
+      problems.push(
+        `${path} must be named after the module it tests (missing ${path.replace(/\.test\.mjs$/u, '.mjs')}), or listed in SUBJECT_TESTS with a reason`,
+      )
     }
   }
   for (const entry of subjects) {
-    if (!seen.has(entry.path)) problems.push(`SUBJECT_TESTS lists ${entry.path}, but no group carries it — drop the entry`)
+    if (!seen.has(entry.path))
+      problems.push(`SUBJECT_TESTS lists ${entry.path}, but no group carries it — drop the entry`)
   }
   return problems
 }
@@ -282,7 +305,9 @@ export function manifestProblems({ listed, onDisk, moduleExists, subjects = SUBJ
  * @returns {string[]} test file paths.
  */
 export function collectScriptTests() {
-  return walkFiles(join(REPO_ROOT, 'scripts'), path => /\.test\.(?:mjs|ts)$/u.test(path), { ignoredDirs: SCRIPT_TEST_IGNORED_DIRECTORIES })
+  return walkFiles(join(REPO_ROOT, 'scripts'), path => /\.test\.(?:mjs|ts)$/u.test(path), {
+    ignoredDirs: SCRIPT_TEST_IGNORED_DIRECTORIES,
+  })
     .map(path => relative(REPO_ROOT, path).split(sep).join('/'))
     .sort()
 }

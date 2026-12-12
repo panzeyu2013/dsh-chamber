@@ -45,10 +45,12 @@ public enum ControlPlanePort {
 
     /// 解析控制面端口。`probeDevPort` 为 nil（自定义 sidecar 形状）时不探测：
     /// dev 直接用 17520。
-    public static func resolve(env: [String: String],
-                               isPackaged: Bool,
-                               probeDevPort: ((Int) -> Int?)? = nil,
-                               probeEphemeralPort: (() -> Int?)? = nil) -> Resolution {
+    public static func resolve(
+        env: [String: String],
+        isPackaged: Bool,
+        probeDevPort: ((Int) -> Int?)? = nil,
+        probeEphemeralPort: (() -> Int?)? = nil
+    ) -> Resolution {
         var notices: [String] = []
         if let raw = env["DSH_CHAMBER_SHELL_PORT"], !raw.isEmpty {
             if let port = parsePort(raw) {
@@ -102,8 +104,10 @@ public enum ControlPlanePort {
 
     /// dev 空闲端口探测：自 start 向上 bind 探测，返回首个可绑端口；全占用 →
     /// nil（调用方 fatal，绝不回落到已占用端口）。
-    public static func probeFreePort(startingAt start: Int,
-                                     attempts: Int = devProbeAttempts) -> Int? {
+    public static func probeFreePort(
+        startingAt start: Int,
+        attempts: Int = devProbeAttempts
+    ) -> Int? {
         guard start >= 1, start <= 65535, attempts >= 1 else { return nil }
         let last = min(start + attempts - 1, 65535)
         for port in start...last {
@@ -127,8 +131,9 @@ public enum ControlPlanePort {
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var reuse: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse,
-                       socklen_t(MemoryLayout<Int32>.size))
+        _ = setsockopt(
+            fd, SOL_SOCKET, SO_REUSEADDR, &reuse,
+            socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)

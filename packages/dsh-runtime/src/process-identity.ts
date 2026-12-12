@@ -26,11 +26,11 @@ export interface ProcessIdentity {
 export type PidEvidence =
   | { readonly kind: 'legacy'; readonly pid: number }
   | {
-    readonly kind: 'identity'
-    readonly pid: number
-    readonly bootId: string | null
-    readonly startTicks: number | null
-  }
+      readonly kind: 'identity'
+      readonly pid: number
+      readonly bootId: string | null
+      readonly startTicks: number | null
+    }
 
 const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
 
@@ -52,7 +52,10 @@ export function readProcessStartTicks(pid: number): number | null {
     // start at field 3 (state); start ticks is field 22 ⇒ rest[19].
     const end = text.lastIndexOf(')')
     if (end < 0) return null
-    const rest = text.slice(end + 1).trim().split(/\s+/)
+    const rest = text
+      .slice(end + 1)
+      .trim()
+      .split(/\s+/)
     const ticks = Number(rest[19])
     return Number.isSafeInteger(ticks) && ticks >= 0 ? ticks : null
   } catch {

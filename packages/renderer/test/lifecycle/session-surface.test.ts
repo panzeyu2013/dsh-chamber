@@ -13,8 +13,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  isSessionLoadingSurface,
-  isSessionPresentationReady,
+  MAIN_SESSION_BODY, readSessionPresentation, sessionRevealMode,
   readSessionSurfacePhase,
   SESSION_PHASE_ATTRIBUTE, SESSION_SCROLL_ANCHOR, SURFACE_SAMPLE_MIN_INTERVAL_MS,
 } from '../../src/session-surface.ts'
@@ -36,61 +35,104 @@ const root = (phase: string | null, options: { anchor?: boolean } = {}) => ({
 })
 
 const EDITOR_QUERY = '[data-composer-seat] [data-composer-input][contenteditable="true"]:not([hidden]):not([hidden] *)'
-const veil = { getAttribute: () => null, querySelector: () => null }
-
-test('early reveal needs the selected editor in an uncovered history-loading panel', () => {
-  const panel = (id: string, phase: string, editable: boolean, loading = true, veiled = false) => ({
+function panel(options: {
+  id?: string, phase?: string, veiled?: boolean, editor?: boolean, history?: boolean, row?: boolean,
+  overlay?: boolean, preparing?: boolean, embeddedOnly?: boolean, echo?: boolean,
+}) {
+  const body = {
+    getAttribute(name: string) {
+      return name === 'data-content-phase' ? options.phase ?? 'active' : options.id ?? 'target'
+    },
+    closest(selector: string) {
+      assert.equal(selector, '[data-chamber-history-loading]')
+      return options.history ? {} : null
+    },
     querySelector(selector: string) {
-      if (selector === '.instance-loading') return veiled ? veil : null
-      assert.equal(selector, '[data-chamber-history-loading] [data-conversation-content], '
-        + '[data-conversation-content]:has([data-chamber-markdown-pending], [data-chamber-reading-pending])')
-      if (!loading) return null
-      return {
-        getAttribute: (name: string) => name === 'data-content-phase' ? phase : id,
-        querySelector(selector: string) {
-          assert.equal(selector, EDITOR_QUERY)
-          return editable ? {} : null
-        },
+      switch (selector) {
+        case EDITOR_QUERY: return options.editor ? {} : null
+        case ':is([data-chat-flow-key], [data-submission-echo]):not([hidden], [hidden] *, [data-chamber-reading-pending] *):not(:has([data-chamber-markdown-pending]))':
+          return options.row || options.echo ? {} : null
+        case '[data-chat-flow-key]:not([data-submission-echo], :has([data-submission-echo])):not([hidden], [hidden] *, [data-chamber-reading-pending] *):not(:has([data-chamber-markdown-pending]))':
+          return options.row ? {} : null
+        case '[data-slot="conversation.view"] [data-conversation-composer-overlay]:not([hidden], [hidden] *)':
+          return options.overlay ? {} : null
+        case '[data-chamber-markdown-pending], [data-chamber-reading-pending]':
+          return options.preparing ? {} : null
+        default: throw Error('unexpected selector ' + selector)
       }
     },
-  })
-  assert.equal(isSessionLoadingSurface(panel('previous', 'active', true), 'target'), false)
-  assert.equal(isSessionLoadingSurface(panel('target', 'settling', true), 'target'), false)
-  assert.equal(isSessionLoadingSurface(panel('target', 'active', false), 'target'), false)
-  assert.equal(isSessionLoadingSurface(panel('target', 'active', true, false), 'target'), false)
-  assert.equal(isSessionLoadingSurface(panel('target', 'active', true, true, true), 'target'), false)
-  assert.equal(isSessionLoadingSurface(panel('target', 'active', true), 'target'), true)
+  }
+  return {
+    querySelector(selector: string) {
+      if (selector === '.instance-loading') return options.veiled ? body : null
+      assert.equal(selector, '[data-conversation-content][data-conversation-variant="main"]:not([hidden], [hidden] *)')
+      return options.embeddedOnly ? null : body
+    },
+  }
+}
+
+test('only a live shell on a temporarily down link can hand off cached history', () => {
+  const shell = { booted: true, error: null }
+  assert.equal(sessionRevealMode(shell, undefined), 'live')
+  assert.equal(sessionRevealMode(shell, 'link-down'), 'cached')
+  assert.equal(sessionRevealMode(shell, 'manual-disconnect'), 'wait')
+  for (const target of [undefined, { ...shell, booted: false }, { ...shell, error: 'failed' }]) {
+    assert.equal(sessionRevealMode(target, undefined), 'wait')
+    assert.equal(sessionRevealMode(target, 'link-down'), 'wait')
+  }
+  assert.equal(readSessionPresentation(panel({ row: true }), 'target', 'wait'), 'pending')
+})
+
+test('cached handoff requires the matching main transcript or a restored view, never only a composer or echo', () => {
+  for (const ready of [{ row: true }, { overlay: true }]) {
+    assert.equal(readSessionPresentation(panel(ready), 'target', 'cached'), 'ready')
+    for (const change of [{ history: true }, { veiled: true }, { phase: 'settling' }]) {
+      assert.equal(readSessionPresentation(panel({ ...ready, ...change }), 'target', 'cached'), 'pending')
+    }
+    assert.equal(readSessionPresentation(panel({ ...ready, id: 'old' }), 'target', 'cached'), 'unbound')
+    assert.equal(readSessionPresentation(panel({ ...ready, embeddedOnly: true }), 'target', 'cached'), 'unbound')
+  }
+  for (const incomplete of [
+    { editor: true, history: true }, { editor: true, preparing: true }, { editor: true, phase: 'hero' }, { echo: true },
+  ]) {
+    assert.equal(readSessionPresentation(panel(incomplete), 'target', 'cached'), 'pending')
+  }
+})
+
+test('the restored trajectory is a complete conversation view even without Chat rows', () => {
+  const trajectory = { overlay: true }
+  assert.equal(readSessionPresentation(panel(trajectory), 'target'), 'ready')
+  assert.equal(readSessionPresentation(panel({ ...trajectory, veiled: true }), 'target'), 'pending')
+  assert.equal(readSessionPresentation(panel({ ...trajectory, id: 'old' }), 'target'), 'unbound')
+  assert.equal(readSessionPresentation(panel({ ...trajectory, phase: 'settling' }), 'target'), 'pending')
+  assert.equal(readSessionPresentation(panel({ ...trajectory, embeddedOnly: true }), 'target'), 'unbound')
+})
+
+test('a known session can accept input before its first network frame, without exposing an old or hidden editor', () => {
+  const opening = { editor: true, history: true }
+  assert.equal(readSessionPresentation(panel(opening), 'target'), 'ready')
+  assert.equal(readSessionPresentation(panel({ ...opening, id: 'old' }), 'target'), 'unbound')
+  assert.equal(readSessionPresentation(panel({ ...opening, embeddedOnly: true }), 'target'), 'unbound')
+  for (const change of [{ editor: false }, { history: false }, { veiled: true }, { phase: 'settling' }]) {
+    assert.equal(readSessionPresentation(panel({ ...opening, ...change }), 'target'), 'pending')
+  }
+})
+
+test('local reading restoration keeps its grace window and requires an editable main surface', () => {
+  assert.equal(readSessionPresentation(panel({ preparing: true, editor: true }), 'target'), 'preparing')
+  assert.equal(readSessionPresentation(panel({ preparing: true }), 'target'), 'pending')
+  assert.equal(readSessionPresentation(panel({ preparing: true, row: true }), 'target'), 'ready')
 })
 
 test('cross-source reveal accepts an uncovered matching transcript or editable blank session', () => {
-  const body = (current: string, phase: string, visibleRows: boolean, editable = false, veiled = false) => ({
-    querySelector(selector: string) {
-      if (selector === '.instance-loading') return veiled ? veil : null
-      assert.equal(selector, '[data-conversation-content]')
-      return {
-        getAttribute: (name: string) => name === 'data-content-phase' ? phase : current,
-        querySelector: (content: string) => {
-          if (phase === 'hero') {
-            assert.equal(content, EDITOR_QUERY)
-            return editable ? {} : null
-          }
-          assert.equal(content, '[data-chat-flow-key]:not([hidden], [hidden] *, [data-chamber-reading-pending] *)'
-            + ':not(:has([data-chamber-markdown-pending]))')
-          return visibleRows ? {} : null
-        },
-      }
-    },
-  })
-  assert.equal(isSessionPresentationReady(body('old', 'active', true), 'target'), false)
-  assert.equal(isSessionPresentationReady(body('target', 'settling', true), 'target'), false)
-  assert.equal(isSessionPresentationReady(body('target', 'active', false), 'target'), false)
-  assert.equal(isSessionPresentationReady(body('target', 'active', true), 'target'), true)
-  assert.equal(isSessionPresentationReady(body('target', 'active', true, false, true), 'target'), false)
-  assert.equal(isSessionPresentationReady(body('old', 'hero', false, true), 'target'), false)
-  assert.equal(isSessionPresentationReady(body('target', 'settling', false, true), 'target'), false)
-  assert.equal(isSessionPresentationReady(body('target', 'hero', false), 'target'), false)
-  assert.equal(isSessionPresentationReady(body('target', 'hero', false, true), 'target'), true)
-  assert.equal(isSessionPresentationReady(body('target', 'hero', false, true, true), 'target'), false)
+  for (const ready of [{ row: true }, { echo: true }, { phase: 'hero', editor: true }]) {
+    assert.equal(readSessionPresentation(panel(ready), 'target'), 'ready')
+    assert.equal(readSessionPresentation(panel({ ...ready, veiled: true }), 'target'), 'pending')
+    assert.equal(readSessionPresentation(panel({ ...ready, id: 'old' }), 'target'), 'unbound')
+    assert.equal(readSessionPresentation(panel({ ...ready, phase: 'settling' }), 'target'), 'pending')
+  }
+  assert.equal(readSessionPresentation(panel({ phase: 'hero' }), 'target'), 'pending')
+  assert.equal(readSessionPresentation(panel({ editor: true }), 'target'), 'pending')
 })
 
 test('readSessionSurfacePhase：从滚动锚反查相位祖先，缺失/未知一律保守', () => {
@@ -111,7 +153,7 @@ test('常量、属性字面量与相位→上界映射都是导出契约', () =>
   // 'dataPhase' 这类漂移会静默全绿——而线上后果是相位恒读 absent、每次 open 都在 2s
   // 兜底揭幕（"不闪空白新会话"整体退化）。
   assert.equal(SESSION_PHASE_ATTRIBUTE, 'data-phase')
-  assert.equal(SESSION_SCROLL_ANCHOR, '[data-conversation-scroll]')
+  assert.equal(SESSION_SCROLL_ANCHOR, MAIN_SESSION_BODY + ' [data-conversation-scroll]')
   // 采样合并间隔：帧合并器的注入值不会发现这里被改成任意数，故钉字面量。
   assert.equal(SURFACE_SAMPLE_MIN_INTERVAL_MS, 100)
   // 相位 → 上界的**唯一**映射属于共享 arbiter（surfaceBoundMs），其完整值域由

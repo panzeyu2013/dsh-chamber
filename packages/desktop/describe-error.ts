@@ -17,8 +17,7 @@ function primaryText(error: unknown): string {
       const name = typeof error.name === 'string' ? error.name : ''
       if (name !== '') return name
     }
-  } catch {
-  }
+  } catch {}
   try {
     const text = String(error)
     return text === '' ? 'unknown error' : text

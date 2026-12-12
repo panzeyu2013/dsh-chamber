@@ -82,7 +82,11 @@ export function createSidebarDrag(
     if (active === null || active.snapshot.dragId !== dragId) return
     const { dispose } = active
     active = null
-    try { dispose() } finally { publish(null) }
+    try {
+      dispose()
+    } finally {
+      publish(null)
+    }
   }
 
   const updateOver = (over: DropOver | null): void => {
@@ -94,8 +98,13 @@ export function createSidebarDrag(
   }
 
   const hover = (event: DropInput, dragId: string | undefined, over?: DropOver | null): void => {
-    if (event.defaultPrevented || active === null || active.snapshot.dragId !== dragId
-      || !active.owns(event.dataTransfer)) return
+    if (
+      event.defaultPrevented ||
+      active === null ||
+      active.snapshot.dragId !== dragId ||
+      !active.owns(event.dataTransfer)
+    )
+      return
     event.preventDefault()
     active.moveTarget = over === null ? null : event.target
     event.dataTransfer.dropEffect = over === null ? 'none' : 'move'
@@ -103,14 +112,20 @@ export function createSidebarDrag(
   }
 
   const drop = (event: DropInput, dragId: string | undefined, over: DropOver | null): void => {
-    if (event.defaultPrevented || active === null || active.snapshot.dragId !== dragId || !active.owns(event.dataTransfer)
-      || event.dataTransfer.getData(active.type) !== dragId) return
+    if (
+      event.defaultPrevented ||
+      active === null ||
+      active.snapshot.dragId !== dragId ||
+      !active.owns(event.dataTransfer) ||
+      event.dataTransfer.getData(active.type) !== dragId
+    )
+      return
     const snapshot = active.snapshot
     // WKWebView reports 'none' at drop even after our dragover accepted a move.
     // The private payload and the latest accepted target together prove ownership.
     const effect = event.dataTransfer.dropEffect
-    const move = active.moveTarget !== null && active.moveTarget === event.target
-      && (effect === 'move' || effect === 'none')
+    const move =
+      active.moveTarget !== null && active.moveTarget === event.target && (effect === 'move' || effect === 'none')
     // Claim the drop before it bubbles to the page fallback. Consume the drag
     // before calling the ordering action, which can fail or replace the row.
     event.preventDefault()
@@ -120,7 +135,10 @@ export function createSidebarDrag(
   }
 
   const begin = (
-    source: HTMLElement, transfer: DataTransfer, drag: SidebarDrag, releasePreview?: () => void,
+    source: HTMLElement,
+    transfer: DataTransfer,
+    drag: SidebarDrag,
+    releasePreview?: () => void,
   ): string | undefined => {
     const document = source.ownerDocument
     const window = document.defaultView
@@ -140,9 +158,15 @@ export function createSidebarDrag(
         // The covered right-sidebar drop target reads this shared session type.
         transfer.setData('application/x-dsh-session', drag.sessionId)
         break
-      case 'workspace': transfer.setData('text/plain', drag.workspaceId); break
-      case 'checkout': transfer.setData('text/plain', drag.rowId); break
-      case 'server': transfer.setData('text/plain', drag.sourceId); break
+      case 'workspace':
+        transfer.setData('text/plain', drag.workspaceId)
+        break
+      case 'checkout':
+        transfer.setData('text/plain', drag.rowId)
+        break
+      case 'server':
+        transfer.setData('text/plain', drag.sourceId)
+        break
     }
     transfer.setData(type, dragId)
     const snapshot = { ...drag, dragId }
@@ -151,62 +175,106 @@ export function createSidebarDrag(
       data !== null && attached() && data.types.includes(type)
     const ownsDrop = (data: DataTransfer | null): boolean => owns(data) && data.getData(type) === dragId
     const listeners = new AbortController()
-    const retire = (): void => { cancel(dragId) }
+    const retire = (): void => {
+      cancel(dragId)
+    }
     let acceptedOnPage = false
     let cleanupTask: number | undefined
 
-    const observer = new window.MutationObserver(() => { if (!attached()) retire() })
+    const observer = new window.MutationObserver(() => {
+      if (!attached()) retire()
+    })
     // Only observe the source's ancestor chain for removal, even while the
     // transcript or another shell is actively updating.
     for (let node = source.parentNode; node !== null; node = node.parentNode) {
       observer.observe(node, { childList: true })
     }
     const stopScroll = installDragEdgeScroll(list, owns)
-    active = { snapshot, type, moveTarget: null, owns, dispose: () => {
-      listeners.abort()
-      observer.disconnect()
-      window.clearTimeout(cleanupTask)
-      stopScroll()
-      releasePreview?.()
-    } }
+    active = {
+      snapshot,
+      type,
+      moveTarget: null,
+      owns,
+      dispose: () => {
+        listeners.abort()
+        observer.disconnect()
+        window.clearTimeout(cleanupTask)
+        stopScroll()
+        releasePreview?.()
+      },
+    }
 
     const { signal } = listeners
     source.addEventListener('dragend', retire, { signal, once: true })
     window.addEventListener('pagehide', retire, { signal })
     window.addEventListener('blur', retire, { signal })
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') retire()
-    }, { signal })
-    window.addEventListener('mousedown', event => { if (event.isTrusted) retire() }, { signal, capture: true })
-    window.addEventListener('mousemove', event => {
-      if (event.isTrusted && event.buttons === 0) retire()
-    }, { signal, capture: true })
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.visibilityState === 'hidden') retire()
+      },
+      { signal },
+    )
+    window.addEventListener(
+      'mousedown',
+      event => {
+        if (event.isTrusted) retire()
+      },
+      { signal, capture: true },
+    )
+    window.addEventListener(
+      'mousemove',
+      event => {
+        if (event.isTrusted && event.buttons === 0) retire()
+      },
+      { signal, capture: true },
+    )
 
-    window.addEventListener('dragover', event => {
-      if (active === null || !owns(event.dataTransfer)) return
-      active.moveTarget = null
-      acceptedOnPage = false
-      if (drag.kind === 'server' && (!(event.target instanceof window.Element)
-        || !list.contains(event.target) || event.target.closest('[data-chamber-section]') === null)) {
-        updateOver(null)
-      }
-    }, { signal, capture: true })
+    window.addEventListener(
+      'dragover',
+      event => {
+        if (active === null || !owns(event.dataTransfer)) return
+        active.moveTarget = null
+        acceptedOnPage = false
+        if (
+          drag.kind === 'server' &&
+          (!(event.target instanceof window.Element) ||
+            !list.contains(event.target) ||
+            event.target.closest('[data-chamber-section]') === null)
+        ) {
+          updateOver(null)
+        }
+      },
+      { signal, capture: true },
+    )
 
-    window.addEventListener('dragover', event => {
-      if (drag.kind === 'server' || event.defaultPrevented || !owns(event.dataTransfer)) return
-      // The page outside the list accepts a move to the last valid marker.
-      acceptedOnPage = true
-      hover(event, dragId)
-    }, { signal })
-    window.addEventListener('drop', event => {
-      // A covered target can claim the drop and stop propagation. Capture its
-      // occurrence then retire after dispatch, when the target has acted.
-      if (ownsDrop(event.dataTransfer)) cleanupTask = window.setTimeout(retire, 0)
-    }, { signal, capture: true })
-    window.addEventListener('drop', event => {
-      if (!acceptedOnPage) return
-      drop(event, dragId, active?.snapshot.over ?? null)
-    }, { signal })
+    window.addEventListener(
+      'dragover',
+      event => {
+        if (drag.kind === 'server' || event.defaultPrevented || !owns(event.dataTransfer)) return
+        // The page outside the list accepts a move to the last valid marker.
+        acceptedOnPage = true
+        hover(event, dragId)
+      },
+      { signal },
+    )
+    window.addEventListener(
+      'drop',
+      event => {
+        // A covered target can claim the drop and stop propagation. Capture its
+        // occurrence then retire after dispatch, when the target has acted.
+        if (ownsDrop(event.dataTransfer)) cleanupTask = window.setTimeout(retire, 0)
+      },
+      { signal, capture: true },
+    )
+    window.addEventListener(
+      'drop',
+      event => {
+        if (!acceptedOnPage) return
+        drop(event, dragId, active?.snapshot.over ?? null)
+      },
+      { signal },
+    )
 
     publish(snapshot)
     return dragId

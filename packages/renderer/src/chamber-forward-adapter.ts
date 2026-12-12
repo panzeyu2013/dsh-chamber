@@ -112,9 +112,9 @@ export interface LauncherForwardRecord {
 export type LauncherForwardFailure = { ok: false; code: LauncherForwardFailureCode }
 export type LauncherForwardListResult =
   | {
-    ok: true
-    records: LauncherForwardRecord[]
-  }
+      ok: true
+      records: LauncherForwardRecord[]
+    }
   | LauncherForwardFailure
 export type LauncherForwardRequestResult =
   | { ok: true; record: LauncherForwardRecord; frameUrl?: string }
@@ -140,10 +140,7 @@ export interface ChamberForwardBridge {
     /** v2: present = detach this claim; absent = force-close. */
     consumer?: string
   }): Promise<LauncherForwardAck>
-  list(input: {
-    sourceId: string
-    sourceFingerprint: string
-  }): Promise<LauncherForwardListResult>
+  list(input: { sourceId: string; sourceFingerprint: string }): Promise<LauncherForwardListResult>
   openInBrowser(input: {
     sourceId: string
     sourceFingerprint: string
@@ -159,15 +156,13 @@ export interface ChamberForwardBridge {
  * widened to the already-mapped launcher code (the raw `{code, detail}` is a
  * wire envelope, and `detail` never reaches the row).
  */
-type WireRecordFacts =
-  & Omit<Pick<
-    WireForwardRecord,
-    'id' | 'targetPort' | 'localPort' | 'scheme' | 'aliasHost' | 'state' | 'stale' | 'error'
-  >, 'error'>
-  & {
-    error: LauncherForwardFailureCode | null
-    frameError: LauncherForwardFrameError | null
-  }
+type WireRecordFacts = Omit<
+  Pick<WireForwardRecord, 'id' | 'targetPort' | 'localPort' | 'scheme' | 'aliasHost' | 'state' | 'stale' | 'error'>,
+  'error'
+> & {
+  error: LauncherForwardFailureCode | null
+  frameError: LauncherForwardFrameError | null
+}
 
 /**
  * Wire state → launcher bucket, EXHAUSTIVE over the wire union (a new wire state
@@ -232,8 +227,7 @@ function isLauncherFrameUrl(value: unknown): value is string {
   if (!/^https?:\/\//u.test(value) || /[\u0000-\u0020\u007f\\#]/u.test(value)) return false
   try {
     const url = new URL(value)
-    return (url.protocol === 'http:' || url.protocol === 'https:')
-      && url.username === '' && url.password === ''
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.username === '' && url.password === ''
   } catch {
     return false
   }
@@ -282,13 +276,10 @@ function readPageForwardHost(scope: unknown): unknown {
 }
 
 function isBoundedInteger(value: unknown, minimum: number, maximum: number): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-    && value >= minimum && value <= maximum
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum
 }
 
-type WireErrorRead =
-  | { ok: true; code: LauncherForwardFailureCode | null }
-  | { ok: false }
+type WireErrorRead = { ok: true; code: LauncherForwardFailureCode | null } | { ok: false }
 
 /**
  * Read one wire error object. `null` means "no error" (valid only outside
@@ -335,8 +326,10 @@ function readWireRecord(value: unknown): WireRecordFacts | null {
   let error: unknown
   let frameError: unknown
   try {
-    ;({ id, targetPort, localPort, scheme, aliasHost, state, stale, error, frameError }
-      = value as Record<string, unknown>)
+    ;({ id, targetPort, localPort, scheme, aliasHost, state, stale, error, frameError } = value as Record<
+      string,
+      unknown
+    >)
   } catch {
     // Hostile getters are one malformed record, not a list-wide failure.
     return null
@@ -471,48 +464,56 @@ function createBridge(host: WireForwardHost): ChamberForwardBridge {
   return {
     async request(input) {
       try {
-        return projectRequestResult(await host.request({
-          sourceId: input.sourceId,
-          sourceFingerprint: input.sourceFingerprint,
-          port: input.port,
-          scheme: input.scheme,
-          consumer: input.consumer,
-          path: input.path,
-        }))
+        return projectRequestResult(
+          await host.request({
+            sourceId: input.sourceId,
+            sourceFingerprint: input.sourceFingerprint,
+            port: input.port,
+            scheme: input.scheme,
+            consumer: input.consumer,
+            path: input.path,
+          }),
+        )
       } catch {
         return { ok: false, code: 'unavailable' }
       }
     },
     async release(input) {
       try {
-        return projectAck(await host.release({
-          sourceId: input.sourceId,
-          sourceFingerprint: input.sourceFingerprint,
-          id: input.id,
-          consumer: input.consumer,
-        }))
+        return projectAck(
+          await host.release({
+            sourceId: input.sourceId,
+            sourceFingerprint: input.sourceFingerprint,
+            id: input.id,
+            consumer: input.consumer,
+          }),
+        )
       } catch {
         return { ok: false, code: 'unavailable' }
       }
     },
     async list(input) {
       try {
-        return projectListResult(await host.list({
-          sourceId: input.sourceId,
-          sourceFingerprint: input.sourceFingerprint,
-        }))
+        return projectListResult(
+          await host.list({
+            sourceId: input.sourceId,
+            sourceFingerprint: input.sourceFingerprint,
+          }),
+        )
       } catch {
         return { ok: false, code: 'unavailable' }
       }
     },
     async openInBrowser(input) {
       try {
-        return projectAck(await host.openInBrowser({
-          sourceId: input.sourceId,
-          sourceFingerprint: input.sourceFingerprint,
-          id: input.id,
-          path: input.path,
-        }))
+        return projectAck(
+          await host.openInBrowser({
+            sourceId: input.sourceId,
+            sourceFingerprint: input.sourceFingerprint,
+            id: input.id,
+            path: input.path,
+          }),
+        )
       } catch {
         return { ok: false, code: 'unavailable' }
       }
@@ -583,19 +584,35 @@ function readPageBrowserSurface(page: unknown): PageBrowserSurface | null {
   const chamber = readPageNamespace(page, 'dshChamber')
   if (typeof chamber !== 'object' || chamber === null) return null
   let browser: unknown
-  try { browser = (chamber as Record<string, unknown>).browser } catch { return null }
+  try {
+    browser = (chamber as Record<string, unknown>).browser
+  } catch {
+    return null
+  }
   if (typeof browser !== 'object' || browser === null) return null
   for (const method of BROWSER_INVOKES) {
     let member: unknown
-    try { member = (browser as Record<string, unknown>)[method] } catch { return null }
+    try {
+      member = (browser as Record<string, unknown>)[method]
+    } catch {
+      return null
+    }
     if (typeof member !== 'function') return null
   }
   let events: unknown
-  try { events = (browser as Record<string, unknown>).events } catch { return null }
+  try {
+    events = (browser as Record<string, unknown>).events
+  } catch {
+    return null
+  }
   if (typeof events !== 'object' || events === null) return null
   for (const name of BROWSER_EVENTS) {
     let member: unknown
-    try { member = (events as Record<string, unknown>)[name] } catch { return null }
+    try {
+      member = (events as Record<string, unknown>)[name]
+    } catch {
+      return null
+    }
     if (typeof member !== 'function') return null
   }
   return browser as PageBrowserSurface
@@ -603,7 +620,11 @@ function readPageBrowserSurface(page: unknown): PageBrowserSurface | null {
 
 function readPageNamespace(scope: unknown, key: string): unknown {
   if (typeof scope !== 'object' || scope === null) return undefined
-  try { return (scope as Record<string, unknown>)[key] } catch { return undefined }
+  try {
+    return (scope as Record<string, unknown>)[key]
+  } catch {
+    return undefined
+  }
 }
 
 /** Project one invoke answer; a rejected invoke is an infrastructure failure. */
@@ -638,8 +659,9 @@ const GUEST_KEY_MODIFIERS = ['meta', 'alt', 'shift', 'control'] as const
  */
 function readGuestKeyModifiers(record: Record<string, unknown>): readonly string[] {
   if (Array.isArray(record.modifiers)) {
-    return record.modifiers.filter((item): item is string =>
-      typeof item === 'string' && (GUEST_KEY_MODIFIERS as readonly string[]).includes(item))
+    return record.modifiers.filter(
+      (item): item is string => typeof item === 'string' && (GUEST_KEY_MODIFIERS as readonly string[]).includes(item),
+    )
   }
   const legacy: string[] = []
   if (record.primary === true) legacy.push('meta')
@@ -700,19 +722,24 @@ function replayGuestKey(input: unknown, scope: unknown): void {
   const tabId = record.tabId
   const code = record.code
   if (typeof tabId !== 'string' || tabId === '' || typeof code !== 'string' || code === '') return
-  const document = (typeof scope === 'object' && scope !== null ? (scope as { document?: Document }).document : undefined)
+  const document = typeof scope === 'object' && scope !== null ? (scope as { document?: Document }).document : undefined
   if (document === undefined || typeof document.querySelector !== 'function') return
   const element = guestKeyTarget(document, tabId, record.lease)
   if (element === null) return
   const modifiers = readGuestKeyModifiers(record)
   const event = new KeyboardEvent('keydown', {
-    code, key: code,
-    ctrlKey: modifiers.includes('control'), altKey: modifiers.includes('alt'),
-    shiftKey: modifiers.includes('shift'), metaKey: modifiers.includes('meta'),
+    code,
+    key: code,
+    ctrlKey: modifiers.includes('control'),
+    altKey: modifiers.includes('alt'),
+    shiftKey: modifiers.includes('shift'),
+    metaKey: modifiers.includes('meta'),
     // The legacy shape carries repeat as a sibling boolean; the canonical shape
     // does too (design 28 §3:89), so both are passed through as a boolean.
     repeat: record.repeat === true,
-    bubbles: true, cancelable: true, composed: true,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
   })
   element.dispatchEvent(event)
 }
@@ -773,9 +800,7 @@ export function installChamberBrowser(
   if (surface === null) return false
   // Effective keymap source over the per-entry Shortcuts service (design 28 v3
   // §4.5). Absent service => absent source => the launcher sends no keymap.
-  const combos = typeof ctx.get === 'function'
-    ? createComboSource({ get: name => ctx.get!(name) })
-    : undefined
+  const combos = typeof ctx.get === 'function' ? createComboSource({ get: name => ctx.get!(name) }) : undefined
   ctx.provide(CHAMBER_BROWSER_SERVICE, {
     acquire: (input: unknown) => projectBrowserAck(() => surface.acquire(input)),
     release: (input: unknown) => projectBrowserAck(() => surface.release(input)),
@@ -791,10 +816,11 @@ export function installChamberBrowser(
       // RT-11: normalize the push and retain the opener occurrence's lease on the
       // request. The launcher attributes it to the receiving tab occurrence before
       // the new-tab intent; no other behavior reads it (a new tab is a new occurrence).
-      openRequested: (listener: (value: unknown) => void) => surface.events.openRequested(value => {
-        const request = projectGuestOpenRequest(value)
-        if (request !== null) listener(request)
-      }),
+      openRequested: (listener: (value: unknown) => void) =>
+        surface.events.openRequested(value => {
+          const request = projectGuestOpenRequest(value)
+          if (request !== null) listener(request)
+        }),
       input: (listener: (value: unknown) => void) => surface.events.input(listener),
       forwardNeeded: (listener: (value: unknown) => void) => surface.events.forwardNeeded(listener),
     },
@@ -802,10 +828,12 @@ export function installChamberBrowser(
   // Guest-focused keys ride the shortcut pipeline through the synthetic event
   // seam, subscribed ONCE per page (see GUEST_KEY_REPLAY_PAGES): the shim's push
   // channel is page-level, so a per-entry subscription would dispatch N times.
-  const pageObject = typeof page === 'object' && page !== null ? page as object : undefined
+  const pageObject = typeof page === 'object' && page !== null ? (page as object) : undefined
   if (pageObject === undefined || !GUEST_KEY_REPLAY_PAGES.has(pageObject)) {
     if (pageObject !== undefined) GUEST_KEY_REPLAY_PAGES.add(pageObject)
-    surface.events.input(value => { replayGuestKey(value, page) })
+    surface.events.input(value => {
+      replayGuestKey(value, page)
+    })
   }
   return true
 }
@@ -897,7 +925,11 @@ export function shortcutCombosFromSnapshots(shortcuts: ShortcutSnapshots): Short
   const readRows = (snapshot: { getSnapshot?(): unknown } | undefined): readonly unknown[] => {
     if (snapshot?.getSnapshot === undefined) return []
     let rows: unknown
-    try { rows = snapshot.getSnapshot.call(snapshot) } catch { return [] }
+    try {
+      rows = snapshot.getSnapshot.call(snapshot)
+    } catch {
+      return []
+    }
     return Array.isArray(rows) ? rows : []
   }
   for (const row of readRows(shortcuts.catalog)) {
@@ -927,10 +959,16 @@ export function shortcutCombosFromSnapshots(shortcuts: ShortcutSnapshots): Short
  * @param ctx - entry context to read the shortcuts service from.
  * @returns the source, or undefined when no Shortcuts service is present.
  */
-function createComboSource(ctx: { get(name: string): unknown }): { read(): ShortcutCombo[]; subscribe(listener: () => void): () => void } | undefined {
+function createComboSource(ctx: {
+  get(name: string): unknown
+}): { read(): ShortcutCombo[]; subscribe(listener: () => void): () => void } | undefined {
   const service = (): ShortcutSnapshots | undefined => {
     let value: unknown
-    try { value = ctx.get('shortcuts') } catch { return undefined }
+    try {
+      value = ctx.get('shortcuts')
+    } catch {
+      return undefined
+    }
     return typeof value === 'object' && value !== null ? (value as ShortcutSnapshots) : undefined
   }
   if (service() === undefined) return undefined
@@ -945,9 +983,21 @@ function createComboSource(ctx: { get(name: string): unknown }): { read(): Short
       const stops: (() => void)[] = []
       for (const snapshot of [snapshots.catalog, snapshots.config, snapshots.fixedCatalog]) {
         if (snapshot === undefined || snapshot.subscribe === undefined) continue
-        try { stops.push(snapshot.subscribe(listener)) } catch { /* fail-safe */ }
+        try {
+          stops.push(snapshot.subscribe(listener))
+        } catch {
+          /* fail-safe */
+        }
       }
-      return () => { for (const stop of stops) { try { stop() } catch { /* fail-safe */ } } }
+      return () => {
+        for (const stop of stops) {
+          try {
+            stop()
+          } catch {
+            /* fail-safe */
+          }
+        }
+      }
     },
   }
 }

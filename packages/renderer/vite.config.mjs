@@ -6,7 +6,7 @@ import { VENDOR_PATCHES, applyVendorPatches } from './scripts/vendor-patches.mjs
 import { resolveSimpleIconsEsmEntry } from './scripts/simple-icons-entry.mjs'
 import { resolveDshClientVersion } from './scripts/dsh-client-version.mjs'
 import { CHAMBER_SOURCE_ALIASES, resolveVendorSource } from './scripts/vendor-source-resolution.mjs'
-import { createCssModuleNames } from './scripts/css-module-names.mjs'
+import { createProductionCssModuleNames } from './scripts/css-module-names.mjs'
 
 /**
  * dsh-chamber renderer build (design 05 §2/§3.6).
@@ -174,7 +174,7 @@ function npmPackageOf(id) {
 export default defineConfig({
   plugins: [rejectStandaloneServe(), deepseekSource(), npmFallback(), react()],
   base: './',
-  css: { modules: { generateScopedName: createCssModuleNames() } },
+  css: { modules: { generateScopedName: createProductionCssModuleNames() } },
   worker: {
     format: 'es',
     plugins: () => [{ name: 'chamber-worker-vendor-source', enforce: 'pre', resolveId: resolveVendorSource }, npmFallback()],

@@ -55,8 +55,8 @@ test('the official occupant is the inert row this page overrides', () => {
 
 test('chamber occupies the seat with its OWN list id and the shared adapter', () => {
   assert.match(index, /FILES_ACTIONS_SLOT = 'sidebar\.right\.tab\.files\.actions' as const/)
-  const registration = index.slice(index.indexOf('FILES_ACTIONS_SLOT, () => ctx.slots.register'))
-  const end = registration.indexOf('}, OpenInButton))')
+  const registration = index.slice(index.search(/FILES_ACTIONS_SLOT, \(\) =>\s+ctx\.slots\.register/u))
+  const end = registration.search(/\},\s+OpenInButton,?\s*\),?\s*\)/u)
   assert.ok(end > 0, 'the seat registration must close on the shared component')
   const block = registration.slice(0, end)
   assert.match(block, /id: 'open-in'/, 'our own id, distinct from the official row')
@@ -66,8 +66,8 @@ test('chamber occupies the seat with its OWN list id and the shared adapter', ()
 })
 
 test('the header seat keeps its own registration (id/order/component/label)', () => {
-  const header = index.slice(index.indexOf('OPEN_IN_HEADER_SLOT, () => ctx.slots.register'))
-  const headerEnd = header.indexOf('}, OpenInButton))')
+  const header = index.slice(index.search(/OPEN_IN_HEADER_SLOT, \(\) =>\s+ctx\.slots\.register/u))
+  const headerEnd = header.search(/\},\s+OpenInButton,?\s*\),?\s*\)/u)
   assert.ok(headerEnd > 0, 'the header registration block must close on its component')
   const headerBlock = header.slice(0, headerEnd)
   assert.match(headerBlock, /id: 'open-in'/)

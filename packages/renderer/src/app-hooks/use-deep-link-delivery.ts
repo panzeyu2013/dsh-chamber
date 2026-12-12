@@ -1,7 +1,9 @@
 import { useEffect } from 'react'
 import {
-  deliveryMatchesCurrentSource, settlePendingDeepLinkActivation,
-  type RendererDeliveryCoordinates, type SourceOwnershipRegistry,
+  deliveryMatchesCurrentSource,
+  settlePendingDeepLinkActivation,
+  type RendererDeliveryCoordinates,
+  type SourceOwnershipRegistry,
 } from '../deep-link-activation.ts'
 import { sourceIdForRawInstance } from '../transport-source.ts'
 
@@ -27,8 +29,16 @@ export interface DeepLinkDeliveryInputs {
 }
 export function useDeepLinkDelivery(inputs: DeepLinkDeliveryInputs): void {
   const {
-    rosterGate, pendingDeepLinkDeliveryRef, remotesStore, liveServerIdsRef, sourceLifecyclesRef,
-    selectView, acknowledgeDeepLink, reportDeepLinkAckFailure, roster, liveServerIds,
+    rosterGate,
+    pendingDeepLinkDeliveryRef,
+    remotesStore,
+    liveServerIdsRef,
+    sourceLifecyclesRef,
+    selectView,
+    acknowledgeDeepLink,
+    reportDeepLinkAckFailure,
+    roster,
+    liveServerIds,
   } = inputs
   /** Replay the one cold-start remote activation only after the first authoritative instances_get
    *  committed the same roster generation. A missing target is an authoritative removal, so it is
@@ -40,8 +50,8 @@ export function useDeepLinkDelivery(inputs: DeepLinkDeliveryInputs): void {
     if (!rosterGate.isSettled()) return
     const pending = pendingDeepLinkDeliveryRef.current
     if (pending === null) return
-    const sourceId = pending.sourceId
-      ?? sourceIdForRawInstance(pending.rawInstanceId, remotesStore.getSnapshot().instances)
+    const sourceId =
+      pending.sourceId ?? sourceIdForRawInstance(pending.rawInstanceId, remotesStore.getSnapshot().instances)
     if (sourceId === null) {
       pendingDeepLinkDeliveryRef.current = null
       console.warn(`[renderer] deep-link raw source is absent from the authoritative roster: ${pending.rawInstanceId}`)
@@ -50,20 +60,15 @@ export function useDeepLinkDelivery(inputs: DeepLinkDeliveryInputs): void {
       })
       return
     }
-    const decision = settlePendingDeepLinkActivation(
-      sourceId,
-      liveServerIdsRef.current,
-    )
+    const decision = settlePendingDeepLinkActivation(sourceId, liveServerIdsRef.current)
     pendingDeepLinkDeliveryRef.current = null
     if (decision.discarded?.reason === 'missing') {
-      console.warn(`[renderer] deep-link source is no longer in the authoritative roster: ${decision.discarded.sourceId}`)
+      console.warn(
+        `[renderer] deep-link source is no longer in the authoritative roster: ${decision.discarded.sourceId}`,
+      )
     }
     if (decision.activateSourceId !== null) {
-      if (deliveryMatchesCurrentSource(
-        sourceLifecyclesRef.current!,
-        sourceId,
-        pending.sourceFingerprint,
-      )) {
+      if (deliveryMatchesCurrentSource(sourceLifecyclesRef.current!, sourceId, pending.sourceFingerprint)) {
         selectView(decision.activateSourceId)
       } else {
         console.warn(`[renderer] ignored stale deep-link source proof: ${sourceId}`)
@@ -77,6 +82,11 @@ export function useDeepLinkDelivery(inputs: DeepLinkDeliveryInputs): void {
     liveServerIds,
     acknowledgeDeepLink,
     reportDeepLinkAckFailure,
+    liveServerIdsRef,
+    pendingDeepLinkDeliveryRef,
+    remotesStore,
+    rosterGate,
+    selectView,
+    sourceLifecyclesRef,
   ])
-
 }

@@ -946,7 +946,7 @@ test('shell wiring lockstep: boot-entry disarm, settle-time arm gate, dispose di
   // Arm only for an answered graph, in normal mode, with an HMR transport present and the
   // switch on, inside the settle path.
   assert.match(source,
-    /graphAnswered && !safeMode && installedModulesSystem !== null\s*&& readLiveSyncEnabled\(\) && pluginEventsSubscribe !== null/)
+    /graphAnswered &&\s+!safeMode &&\s+installedModulesSystem !== null\s*&&\s+readLiveSyncEnabled\(\) &&\s+pluginEventsSubscribe !== null/)
   // The SHELL binds THIS instance's runtime ctx to its own pluginEvents stream
   // (0.2.3-alpha.1 decision C: per-instance authenticated Remote stream, hmr-events.ts).
   assert.match(source,
@@ -956,11 +956,11 @@ test('shell wiring lockstep: boot-entry disarm, settle-time arm gate, dispose di
     /if \(holder\.liveSync !== undefined\) \{\s*registerTeardownBarrier\(instanceId, holder\.liveSync\.disarm\(\)\)/)
   // The arm flag's setter itself (only an ANSWERED graph arms) and the terminal-fiber predicate:
   // source locks, because deleting either still leaves every behavior test green.
-  assert.match(source, /onGraphAnswered: \(\) => \{ graphAnswered = true \}/)
-  assert.match(source, /fiberIsTerminal: fiber => fiber\?\.state === FIBER_STATE\.FAILED/)
+  assert.match(source, /onGraphAnswered: \(\) => \{\s*graphAnswered = true\s+\}/)
+  assert.match(source, /fiberIsTerminal: fiber =>\s+fiber\?\.state === FIBER_STATE\.FAILED/)
   // The page-level chunk-owner adapters the reconciler drives.
-  assert.match(source, /registerChunkOwners: rows => \{ registerExtraChunkOwners\(modules, rows\) \}/)
-  assert.match(source, /removeChunkOwners: ids => \{ removeExtraChunkOwners\(modules, ids\) \}/)
+  assert.match(source, /registerChunkOwners: rows => \{\s*registerExtraChunkOwners\(modules, rows\)\s+\}/)
+  assert.match(source, /removeChunkOwners: ids => \{\s*removeExtraChunkOwners\(modules, ids\)\s+\}/)
   // The per-instance SSE transport is gone: the shell has no EventSource, and live-graph
   // holds neither the old socket face nor a reconnect ladder of its own (design 26 §D5).
   assert.doesNotMatch(source, /EventSource/)

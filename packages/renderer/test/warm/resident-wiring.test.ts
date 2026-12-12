@@ -20,16 +20,16 @@ const PANEL = read('../../../dsh-chamber-client-ui-settings-bridge/src/client/Re
 
 test('App wiring: the resident guard receives the live view store and both live refs', () => {
   assert.match(APP, /useResidentGuard\(\{/)
-  assert.match(APP, /pendingView: pendingViewRef, settingsTarget: settingsTargetRef/,
+  assert.match(APP, /pendingView: pendingViewRef,\s+settingsTarget: settingsTargetRef/,
     'pending/settings target must be passed as LIVE refs, not render-time values')
-  assert.match(APP, /activeView, paintedView, viewStore,/,
+  assert.match(APP, /activeView,\s+paintedView,\s+viewStore,/,
     'the live view store is the release-time active/painted authority')
 })
 
 test('guard wiring: publish cached counts and schedule DOM reads only for diagnostics', () => {
   assert.match(GUARD, /buildResidentSnapshot\(/, 'the snapshot projection stays a pure unit')
   assert.match(GUARD, /domCountsRef\.current\.get\(shell\)/, 'state publication reads the mounted shell’s cached count')
-  assert.match(GUARD, /if \(!runnable \|\| residentBridge\.subscriberCount\(\) === 0\s+\|\| current\.active !== view\.active \|\| current\.painted !== view\.painted/,
+  assert.match(GUARD, /if \(\s*!runnable \|\|\s+residentBridge\.subscriberCount\(\) === 0\s+\|\|\s+current\.active !== view\.active \|\|\s+current\.painted !== view\.painted/,
     'each DOM read must still have a subscriber and belong to the settled view')
   assert.match(GUARD, /afterNextPaint\(sample, \{ requireFrame: true \}\)/)
   assert.match(GUARD, /residentBridge\.onRefresh\(refresh\)/)
@@ -42,7 +42,7 @@ test('explicit release checks the current view and publishes the result only aft
   const recheck = GUARD.indexOf('presentationInteractionHeld(surface)')
   const reclaim = GUARD.indexOf("accepted = d.reclaimView(id, 'release')")
   const accepted = GUARD.indexOf('if (!accepted) return false', reclaim)
-  const queued = GUARD.indexOf('releasingRef.current.set(id, { shell, fact:', accepted)
+  const queued = /releasingRef\.current\.set\(id, \{\s*shell,\s+fact:/.exec(GUARD)?.index ?? -1
   assert.ok(0 <= recheck && recheck < reclaim && reclaim < accepted && accepted < queued)
   assert.match(PANEL, /residentBridge\.requestRelease\(id\)/)
   assert.match(GUARD, /residentBridge\.onReleaseRequest\(releaseSource\)/)
@@ -52,7 +52,7 @@ test('explicit release checks the current view and publishes the result only aft
 test('leaving the startup veil preserves an already registered context', () => {
   assert.match(SCHEDULER, /if \(reason === 'abandon' && hasRegisteredInstanceShell\(id\)\) return false/)
   assert.match(SCHEDULER, /active === target && painted !== target\) continue\s+abandonedViewsRef\.current\.delete\(id\)\s+if \(active === target && painted === target\) reclaimView\(id, 'abandon'\)/)
-  assert.match(SUBSCRIPTIONS, /onSettingsTarget\(\(sourceId\)[\s\S]+?harvestIntentRef\.current\.delete\(sourceId\)[\s\S]+?harvestSatisfied/)
+  assert.match(SUBSCRIPTIONS, /onSettingsTarget\(sourceId[\s\S]+?harvestIntentRef\.current\.delete\(sourceId\)[\s\S]+?harvestSatisfied/)
 })
 
 test('panel wiring: opening the panel requests one refreshed snapshot', () => {

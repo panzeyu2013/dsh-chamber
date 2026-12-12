@@ -14,7 +14,13 @@ export type { ServerBootGap }
 
 /** Client-plugin runtime-loading diagnostic for one instance (design 09). */
 export interface PluginDiagnostic {
-  state: 'ok' | 'not-injected' | 'graph-unreachable' | 'bundle-load-failed' | 'restart-required' | 'instance-version-conflict'
+  state:
+    | 'ok'
+    | 'not-injected'
+    | 'graph-unreachable'
+    | 'bundle-load-failed'
+    | 'restart-required'
+    | 'instance-version-conflict'
   message?: string
   pluginId?: string
 }
@@ -54,14 +60,23 @@ export function bootGapText(
 }
 
 /** Localized text for a client-plugin diagnostic state (design 09). */
-export function pluginDiagnosticText(state: PluginDiagnostic['state'], t: (key: SettingsConnectionsKey) => string): string {
+export function pluginDiagnosticText(
+  state: PluginDiagnostic['state'],
+  t: (key: SettingsConnectionsKey) => string,
+): string {
   switch (state) {
-    case 'ok': return t('pluginDiagnosticOk')
-    case 'not-injected': return t('pluginDiagnosticNotInjected')
-    case 'graph-unreachable': return t('pluginDiagnosticGraphUnreachable')
-    case 'bundle-load-failed': return t('pluginDiagnosticBundleFailed')
-    case 'instance-version-conflict': return t('pluginDiagnosticInstanceVersionConflict')
-    default: return t('pluginDiagnosticRestartRequired')
+    case 'ok':
+      return t('pluginDiagnosticOk')
+    case 'not-injected':
+      return t('pluginDiagnosticNotInjected')
+    case 'graph-unreachable':
+      return t('pluginDiagnosticGraphUnreachable')
+    case 'bundle-load-failed':
+      return t('pluginDiagnosticBundleFailed')
+    case 'instance-version-conflict':
+      return t('pluginDiagnosticInstanceVersionConflict')
+    default:
+      return t('pluginDiagnosticRestartRequired')
   }
 }
 
@@ -84,12 +99,8 @@ export function bannerProjection(
   diagnostic: PluginDiagnostic,
   t: (key: SettingsConnectionsKey) => string,
 ): PluginDiagnosticBanner {
-  const message = diagnostic.message !== undefined && diagnostic.message !== ''
-    ? diagnostic.message
-    : null
-  const pluginId = diagnostic.pluginId !== undefined && diagnostic.pluginId !== ''
-    ? diagnostic.pluginId
-    : null
+  const message = diagnostic.message !== undefined && diagnostic.message !== '' ? diagnostic.message : null
+  const pluginId = diagnostic.pluginId !== undefined && diagnostic.pluginId !== '' ? diagnostic.pluginId : null
   return {
     title: pluginDiagnosticText(diagnostic.state, t),
     detail: message ?? pluginId,

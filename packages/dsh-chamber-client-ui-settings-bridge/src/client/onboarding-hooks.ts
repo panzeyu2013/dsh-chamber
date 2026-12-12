@@ -8,8 +8,13 @@ import { observableHook } from '@deepseek-ai/dsh-client-ui-renderer/src/client/b
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core'
 import {
-  ONBOARDING_SLOT, onboardingActive, onboardingSteps,
-  type OnboardingLedger, type OnboardingSessionsSeat, type OnboardingSessionsState, type OnboardingStep,
+  ONBOARDING_SLOT,
+  onboardingActive,
+  onboardingSteps,
+  type OnboardingLedger,
+  type OnboardingSessionsSeat,
+  type OnboardingSessionsState,
+  type OnboardingStep,
 } from './onboarding.ts'
 
 /** Constant-snapshot source behind the absent-seat branch (upstream maybeObservableHook's absentSource). */
@@ -41,15 +46,18 @@ const EMPTY_STEPS: OnboardingStep[] = []
  */
 export function useOnboardingSteps(ledger: OnboardingLedger | undefined): OnboardingStep[] {
   const subscribe = useMemo(
-    () => (fn: () => void) => ledger === undefined ? () => {} : ledger.subscribe(ONBOARDING_SLOT, fn),
+    () => (fn: () => void) => (ledger === undefined ? () => {} : ledger.subscribe(ONBOARDING_SLOT, fn)),
     [ledger],
   )
-  const getVersion = useMemo(
-    () => () => ledger === undefined ? 0 : ledger.getVersion(ONBOARDING_SLOT),
-    [ledger],
-  )
+  const getVersion = useMemo(() => () => (ledger === undefined ? 0 : ledger.getVersion(ONBOARDING_SLOT)), [ledger])
   const version = useSyncExternalStore(subscribe, getVersion)
-  return useMemo(() => ledger === undefined ? EMPTY_STEPS : onboardingSteps(ledger), [ledger, version])
+  return useMemo(
+    () => ({
+      version,
+      steps: ledger === undefined ? EMPTY_STEPS : onboardingSteps(ledger),
+    }),
+    [ledger, version],
+  ).steps
 }
 
 /**
@@ -66,6 +74,12 @@ export function useOnboardingSteps(ledger: OnboardingLedger | undefined): Onboar
  */
 export function useActiveView(instanceId: string | undefined): boolean {
   const [active, setActive] = useState(() => chamberBridge.getActiveSource())
-  useEffect(() => chamberBridge.onActiveSource(() => { setActive(chamberBridge.getActiveSource()) }), [])
+  useEffect(
+    () =>
+      chamberBridge.onActiveSource(() => {
+        setActive(chamberBridge.getActiveSource())
+      }),
+    [],
+  )
   return instanceId !== undefined && active === instanceId
 }

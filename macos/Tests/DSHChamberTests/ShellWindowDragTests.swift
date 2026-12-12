@@ -1,3 +1,4 @@
+import JavaScriptCore
 //
 //  ShellWindowDragTests.swift
 //  DSHChamberTests
@@ -10,7 +11,7 @@
 //  断言，而不是只锁源码字符串——源码锁只保证契约字面量在册（见下方）。
 //
 import XCTest
-import JavaScriptCore
+
 @testable import DSHChamber
 
 final class ShellWindowDragTests: XCTestCase {
@@ -29,10 +30,14 @@ final class ShellWindowDragTests: XCTestCase {
         XCTAssertEqual(outcome(kind: "drag", url: "https://cp.example/", admitted: nil), .ignore)
         XCTAssertEqual(outcome(kind: nil, url: "https://cp.example/", admitted: admitAll), .ignore)
         XCTAssertEqual(outcome(kind: "move", url: "https://cp.example/", admitted: admitAll), .ignore)
-        XCTAssertEqual(outcome(messageName: "dshChamber", kind: "drag",
-                               url: "https://cp.example/", admitted: admitAll), .ignore)
-        XCTAssertEqual(outcome(isMainFrame: false, kind: "drag",
-                               url: "https://cp.example/", admitted: admitAll), .ignore)
+        XCTAssertEqual(
+            outcome(
+                messageName: "dshChamber", kind: "drag",
+                url: "https://cp.example/", admitted: admitAll), .ignore)
+        XCTAssertEqual(
+            outcome(
+                isMainFrame: false, kind: "drag",
+                url: "https://cp.example/", admitted: admitAll), .ignore)
     }
 
     /// 文档 URL 口径与页面事实通道同款：webView.url（实时）优先，缺席时退回
@@ -41,35 +46,46 @@ final class ShellWindowDragTests: XCTestCase {
         // 真门（isSameOriginDocument）比 scheme/host/port，不限定 path；这里用前缀谓词
         // 代表「同源但非根路径」的两种情况（pushState 后的 URL、/api/i/* 请求 URL）。
         let sameOrigin: (String?) -> Bool = { $0?.hasPrefix("https://cp.example/") == true }
-        XCTAssertEqual(ShellWindowDrag.outcome(messageName: ShellWindowDragScript.messageName,
-                                               isMainFrame: true, kind: "drag",
-                                               webViewURL: nil,
-                                               frameRequestURL: "https://cp.example/x",
-                                               admitted: sameOrigin), .beginDrag)
-        XCTAssertEqual(ShellWindowDrag.outcome(messageName: ShellWindowDragScript.messageName,
-                                               isMainFrame: true, kind: "drag",
-                                               webViewURL: "https://cp.example/after-push-state",
-                                               frameRequestURL: "https://cp.example/",
-                                               admitted: sameOrigin), .beginDrag)
-        XCTAssertEqual(ShellWindowDrag.outcome(messageName: ShellWindowDragScript.messageName,
-                                               isMainFrame: true, kind: "drag",
-                                               webViewURL: nil, frameRequestURL: nil,
-                                               admitted: sameOrigin), .ignore)
+        XCTAssertEqual(
+            ShellWindowDrag.outcome(
+                messageName: ShellWindowDragScript.messageName,
+                isMainFrame: true, kind: "drag",
+                webViewURL: nil,
+                frameRequestURL: "https://cp.example/x",
+                admitted: sameOrigin), .beginDrag)
+        XCTAssertEqual(
+            ShellWindowDrag.outcome(
+                messageName: ShellWindowDragScript.messageName,
+                isMainFrame: true, kind: "drag",
+                webViewURL: "https://cp.example/after-push-state",
+                frameRequestURL: "https://cp.example/",
+                admitted: sameOrigin), .beginDrag)
+        XCTAssertEqual(
+            ShellWindowDrag.outcome(
+                messageName: ShellWindowDragScript.messageName,
+                isMainFrame: true, kind: "drag",
+                webViewURL: nil, frameRequestURL: nil,
+                admitted: sameOrigin), .ignore)
     }
 
-    private func outcome(messageName: String = ShellWindowDragScript.messageName,
-                         isMainFrame: Bool = true, kind: String?, url: String?,
-                         admitted: ((String?) -> Bool)?) -> ShellWindowDragOutcome {
-        ShellWindowDrag.outcome(messageName: messageName, isMainFrame: isMainFrame, kind: kind,
-                                webViewURL: url, frameRequestURL: nil, admitted: admitted)
+    private func outcome(
+        messageName: String = ShellWindowDragScript.messageName,
+        isMainFrame: Bool = true, kind: String?, url: String?,
+        admitted: ((String?) -> Bool)?
+    ) -> ShellWindowDragOutcome {
+        ShellWindowDrag.outcome(
+            messageName: messageName, isMainFrame: isMainFrame, kind: kind,
+            webViewURL: url, frameRequestURL: nil, admitted: admitted)
     }
 
     // MARK: - 事件合成（接缝：WKScriptMessage/窗口在单测里建不出来，事件本身可以）
 
     func testDragEventIsAWindowCoordinateLeftMouseDown() throws {
-        let event = try XCTUnwrap(ShellWindowDrag.dragEvent(windowNumber: 42,
-                                                            at: NSPoint(x: 10, y: 20),
-                                                            timestamp: 7))
+        let event = try XCTUnwrap(
+            ShellWindowDrag.dragEvent(
+                windowNumber: 42,
+                at: NSPoint(x: 10, y: 20),
+                timestamp: 7))
         XCTAssertEqual(event.type, .leftMouseDown)
         XCTAssertEqual(event.windowNumber, 42)
         // 位置是**窗口坐标系**：起拖瞬间抓取偏移为零，窗口不跳（文件头）。
@@ -84,37 +100,49 @@ final class ShellWindowDragTests: XCTestCase {
     func testScriptSourceCarriesTheChannelContract() {
         let source = ShellWindowDragScript.source
         XCTAssertEqual(source, ShellWindowDragScript.source, "source 每次必须返回同一文本（纯函数）")
-        XCTAssertTrue(source.hasPrefix(ShellWindowDragScript.installedMarker),
-                      "安装标记必须在首行（幂等锚点）")
+        XCTAssertTrue(
+            source.hasPrefix(ShellWindowDragScript.installedMarker),
+            "安装标记必须在首行（幂等锚点）")
         XCTAssertTrue(source.contains("'\(ShellWindowDragScript.messageName)'"))
         XCTAssertTrue(source.contains("'\(ShellWindowDragScript.payloadKind)'"))
         XCTAssertTrue(source.contains("'\(ShellWindowDragScript.dragMarkAttribute)'"))
-        XCTAssertTrue(source.contains("var INTERACTIVE = \(ShellWindowDragScript.interactiveSelectorJSON);"),
-                      "控件选择器必须以 JSON 数组下发（手拼引号会截断 JS 字符串，见 interactiveSelectorJSON）")
-        XCTAssertTrue(source.contains("var NO_DRAG = ':is(' + INTERACTIVE.join(', ') + ')';"),
-                      ":is(...) 必须在脚本里由同一份列表拼出")
+        XCTAssertTrue(
+            source.contains("var INTERACTIVE = \(ShellWindowDragScript.interactiveSelectorJSON);"),
+            "控件选择器必须以 JSON 数组下发（手拼引号会截断 JS 字符串，见 interactiveSelectorJSON）")
+        XCTAssertTrue(
+            source.contains("var NO_DRAG = ':is(' + INTERACTIVE.join(', ') + ')';"),
+            ":is(...) 必须在脚本里由同一份列表拼出")
         // 选择器条目里带引号（[contenteditable='true']）是**必须**走 JSON 下发的原因：
         // 手拼的 JS 字符串会在该条目处被截断（本机 JSContext 实测 SyntaxError，整段脚本失效）。
-        XCTAssertTrue(ShellWindowDragScript.interactiveSelectorJSON.contains("\"[contenteditable='true']\""),
-                      "JSON 形式必须原样保住带引号的选择器条目")
-        XCTAssertTrue(source.contains("\"[contenteditable='true']\""),
-                      "带引号条目必须出现在注入源码里")
-        XCTAssertTrue(source.contains("document.addEventListener('mousedown', onMouseDown, true)"),
-                      "必须 capture 段监听：先于页面处理器 preventDefault + stopPropagation")
-        XCTAssertTrue(source.contains("'data-window-drag-recall'"),
-                      "recall 脉冲只需认识：壳不缓存几何，不做重采集")
+        XCTAssertTrue(
+            ShellWindowDragScript.interactiveSelectorJSON.contains("\"[contenteditable='true']\""),
+            "JSON 形式必须原样保住带引号的选择器条目")
+        XCTAssertTrue(
+            source.contains("\"[contenteditable='true']\""),
+            "带引号条目必须出现在注入源码里")
+        XCTAssertTrue(
+            source.contains("document.addEventListener('mousedown', onMouseDown, true)"),
+            "必须 capture 段监听：先于页面处理器 preventDefault + stopPropagation")
+        XCTAssertTrue(
+            source.contains("'data-window-drag-recall'"),
+            "recall 脉冲只需认识：壳不缓存几何，不做重采集")
         // rc.2 显式拖拽域（vendor base.css:90-105）：exclude 整盒 no-drag；controls 作用域
         // 在本侧由全局 INTERACTIVE_SELECTOR 等价覆盖，脚本只需写明不判定的理由。
-        XCTAssertEqual(ShellWindowDragScript.excludeAttribute, "data-window-drag-exclude",
-                       "exclude 属性必须与 rc.2 base.css 同字面量")
-        XCTAssertTrue(source.contains("var EXCLUDE = '\(ShellWindowDragScript.excludeAttribute)';"),
-                      "exclude 属性必须以变量下发（脚本只判属性存在，不判几何）")
-        XCTAssertTrue(source.contains("if (el.hasAttribute(EXCLUDE)) { return true; }"),
-                      "exclude 祖先命中必须进入 isNoDrag（行为表有 2 个依赖它的负向对照场景）")
-        XCTAssertEqual(ShellWindowDragScript.controlsScopeAttribute, "data-window-drag-controls",
-                       "controls 作用域名必须与 rc.2 base.css 同字面量（本侧全局减除已覆盖）")
-        XCTAssertTrue(source.contains("data-window-drag-controls"),
-                      "注入源码必须写明 controls 作用域无需判定的理由（见文件头显式拖拽域段）")
+        XCTAssertEqual(
+            ShellWindowDragScript.excludeAttribute, "data-window-drag-exclude",
+            "exclude 属性必须与 rc.2 base.css 同字面量")
+        XCTAssertTrue(
+            source.contains("var EXCLUDE = '\(ShellWindowDragScript.excludeAttribute)';"),
+            "exclude 属性必须以变量下发（脚本只判属性存在，不判几何）")
+        XCTAssertTrue(
+            source.contains("if (el.hasAttribute(EXCLUDE)) { return true; }"),
+            "exclude 祖先命中必须进入 isNoDrag（行为表有 2 个依赖它的负向对照场景）")
+        XCTAssertEqual(
+            ShellWindowDragScript.controlsScopeAttribute, "data-window-drag-controls",
+            "controls 作用域名必须与 rc.2 base.css 同字面量（本侧全局减除已覆盖）")
+        XCTAssertTrue(
+            source.contains("data-window-drag-controls"),
+            "注入源码必须写明 controls 作用域无需判定的理由（见文件头显式拖拽域段）")
         XCTAssertFalse(source.contains("__INTERPOLATE__"), "不得留下未替换占位符")
     }
 

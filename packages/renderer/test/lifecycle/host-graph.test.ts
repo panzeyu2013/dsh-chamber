@@ -1926,7 +1926,7 @@ test('A4: the wire helpers are upstream\'s own and the parse stays entries-only'
   // very file must resolve the real module without a bundler or ambient table.
   assert.match(
     source,
-    /import \{ isClientIsolation, optionalStringArray, parseClientIsolation, stripClientSuffix \} from '\.\.\/\.\.\/\.\.\/vendor\/harness-packages\/@deepseek-ai\/dsh-client-modules\/src\/client\/manifest\.ts'/,
+    /import \{ isClientIsolation, optionalStringArray, parseClientIsolation, stripClientSuffix,? \} from '\.\.\/\.\.\/\.\.\/vendor\/harness-packages\/@deepseek-ai\/dsh-client-modules\/src\/client\/manifest\.ts'/,
     'the row validators must come from upstream, not from a local copy')
   assert.match(source, /optionalStringArray\(subject, 'inject', row\.inject\)/)
   assert.match(source, /optionalStringArray\(subject, 'external', row\.external\)/)

@@ -166,11 +166,7 @@ export function emptyIntentPrewarmBudget(): IntentPrewarmBudget {
  * queue, so the source keeps its ordinary seeding order.
  * @returns true when the intent may take priority.
  */
-export function intentPrewarmAllowed(
-  budget: IntentPrewarmBudget,
-  sourceId: string,
-  now: number,
-): boolean {
+export function intentPrewarmAllowed(budget: IntentPrewarmBudget, sourceId: string, now: number): boolean {
   const usedForSource = budget.usedSources.filter(id => id === sourceId).length
   if (usedForSource >= INTENT_PREWARM_PER_SOURCE) return false
   if (budget.boots >= INTENT_PREWARM_MAX_PER_SESSION) return false
@@ -182,11 +178,7 @@ export function intentPrewarmAllowed(
  * selection landed on an intent-prioritised source).
  * @returns the next ledger.
  */
-export function intentPrewarmSpent(
-  budget: IntentPrewarmBudget,
-  sourceId: string,
-  now: number,
-): IntentPrewarmBudget {
+export function intentPrewarmSpent(budget: IntentPrewarmBudget, sourceId: string, now: number): IntentPrewarmBudget {
   return {
     boots: budget.boots + 1,
     lastBootAt: now,
@@ -206,11 +198,7 @@ export function intentPrewarmSpent(
  * at all).
  * @returns the re-ordered queue; the same array reference when nothing changes.
  */
-export function prioritizePrewarmSource(
-  queue: string[],
-  sourceId: string,
-  eligible: ReadonlySet<string>,
-): string[] {
+export function prioritizePrewarmSource(queue: string[], sourceId: string, eligible: ReadonlySet<string>): string[] {
   if (!eligible.has(sourceId)) return queue
   if (queue[0] === sourceId) return queue
   return [sourceId, ...queue.filter(id => id !== sourceId)]

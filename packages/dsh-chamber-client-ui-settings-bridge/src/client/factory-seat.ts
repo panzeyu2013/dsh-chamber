@@ -34,15 +34,15 @@ export interface SettingsSectionViewInput {
 export type FactorySeatPlan =
   | { kind: 'workspace-picker'; input: object; fallback: ReactNode }
   | {
-    kind: 'settings-section'
-    sectionId: string | undefined
-    close: (() => void) | undefined
-  }
+      kind: 'settings-section'
+      sectionId: string | undefined
+      close: (() => void) | undefined
+    }
   | {
-    kind: 'fallback'
-    /** The caller's fallback, untouched (official missing-definition behavior). */
-    fallback: ReactNode
-  }
+      kind: 'fallback'
+      /** The caller's fallback, untouched (official missing-definition behavior). */
+      fallback: ReactNode
+    }
 
 /**
  * Plan one `renderFactorySlot(name, props, options?)` call.

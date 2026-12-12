@@ -215,10 +215,20 @@ export function validateForwardChildRecord(value: unknown): ForwardChildRecord {
     throw new ForwardLifecycleError('invalid_child_record', 'child record is not an object')
   }
   const record = value as Record<string, unknown>
-  if (!exactKeys(record, [
-    'forwardId', 'sourceId', 'pid', 'startTime', 'argv', 'pgid',
-    'localHost', 'localPort', 'targetPort', 'recordedAt',
-  ])) {
+  if (
+    !exactKeys(record, [
+      'forwardId',
+      'sourceId',
+      'pid',
+      'startTime',
+      'argv',
+      'pgid',
+      'localHost',
+      'localPort',
+      'targetPort',
+      'recordedAt',
+    ])
+  ) {
     throw new ForwardLifecycleError('invalid_child_record', 'child record has an unexpected key set')
   }
   if (typeof record.forwardId !== 'string' || !FORWARD_ID_PATTERN.test(record.forwardId)) {
@@ -228,8 +238,12 @@ export function validateForwardChildRecord(value: unknown): ForwardChildRecord {
     throw new ForwardLifecycleError('invalid_child_record', 'invalid source id')
   }
   if (!isPositivePid(record.pid)) throw new ForwardLifecycleError('invalid_child_record', 'invalid pid')
-  if (typeof record.startTime !== 'string' || record.startTime.length === 0
-    || record.startTime.length > 128 || CONTROL_CHARS.test(record.startTime)) {
+  if (
+    typeof record.startTime !== 'string' ||
+    record.startTime.length === 0 ||
+    record.startTime.length > 128 ||
+    CONTROL_CHARS.test(record.startTime)
+  ) {
     throw new ForwardLifecycleError('invalid_child_record', 'invalid start-time token')
   }
   if (!Array.isArray(record.argv) || record.argv.length === 0 || record.argv.length > 64) {
@@ -246,10 +260,18 @@ export function validateForwardChildRecord(value: unknown): ForwardChildRecord {
   if (!isForwardAliasHost(record.localHost)) {
     throw new ForwardLifecycleError('invalid_child_record', 'localHost is not a forward alias')
   }
-  if (!Number.isSafeInteger(record.localPort) || (record.localPort as number) < 1024 || (record.localPort as number) > 65535) {
+  if (
+    !Number.isSafeInteger(record.localPort) ||
+    (record.localPort as number) < 1024 ||
+    (record.localPort as number) > 65535
+  ) {
     throw new ForwardLifecycleError('invalid_child_record', 'invalid local port')
   }
-  if (!Number.isSafeInteger(record.targetPort) || (record.targetPort as number) < 1 || (record.targetPort as number) > 65535) {
+  if (
+    !Number.isSafeInteger(record.targetPort) ||
+    (record.targetPort as number) < 1 ||
+    (record.targetPort as number) > 65535
+  ) {
     throw new ForwardLifecycleError('invalid_child_record', 'invalid target port')
   }
   if (!isWatermark(record.recordedAt)) {
@@ -294,7 +316,10 @@ export function parseForwardChildRegistry(text: string | null): ForwardChildRegi
     throw new ForwardLifecycleError('child_registry_corrupt', 'forward children file has an unexpected key set')
   }
   if (root.version !== FORWARD_CHILD_REGISTRY_VERSION) {
-    throw new ForwardLifecycleError('child_registry_corrupt', 'unsupported forward children schema: ' + String(root.version))
+    throw new ForwardLifecycleError(
+      'child_registry_corrupt',
+      'unsupported forward children schema: ' + String(root.version),
+    )
   }
   if (!Array.isArray(root.children)) {
     throw new ForwardLifecycleError('child_registry_corrupt', 'forward children is not an array')
@@ -347,11 +372,8 @@ export function matchesForwardChild(record: ForwardChildRecord, snapshot: Forwar
   // shape as a migration window so a crash before the upgrade is still reapable.
   const prefixOnly = snapshot.argv.length === record.argv.length + 1
   if (prefixOnly && executableIdentity(snapshot.argv[0]) !== 'ssh') return false
-  const candidate = snapshot.argv.length === record.argv.length
-    ? snapshot.argv
-    : prefixOnly
-      ? snapshot.argv.slice(1)
-      : null
+  const candidate =
+    snapshot.argv.length === record.argv.length ? snapshot.argv : prefixOnly ? snapshot.argv.slice(1) : null
   if (candidate === null) return false
   for (let index = 0; index < record.argv.length; index += 1) {
     if (candidate[index] === record.argv[index]) continue
@@ -433,12 +455,16 @@ export class ForwardChildLedger implements ForwardChildLedgerPort {
 
   async #run<T>(task: () => Promise<T>): Promise<T> {
     const result = this.#tail.then(task, task)
-    this.#tail = result.then(() => undefined, () => undefined)
+    this.#tail = result.then(
+      () => undefined,
+      () => undefined,
+    )
     return result
   }
 
   #assertLoaded(): void {
-    if (!this.#loaded) throw new ForwardLifecycleError('child_registry_not_loaded', 'forward child ledger has not been loaded')
+    if (!this.#loaded)
+      throw new ForwardLifecycleError('child_registry_not_loaded', 'forward child ledger has not been loaded')
   }
 
   async #loadLocked(): Promise<void> {
@@ -458,10 +484,12 @@ export class ForwardChildLedger implements ForwardChildLedgerPort {
 
   async #commit(children: readonly ForwardChildRecord[]): Promise<void> {
     try {
-      await this.#storage.write(serializeForwardChildRegistry({
-        version: FORWARD_CHILD_REGISTRY_VERSION,
-        children: [...children],
-      }))
+      await this.#storage.write(
+        serializeForwardChildRegistry({
+          version: FORWARD_CHILD_REGISTRY_VERSION,
+          children: [...children],
+        }),
+      )
     } catch (error) {
       throw new ForwardLifecycleError(
         'child_registry_unavailable',

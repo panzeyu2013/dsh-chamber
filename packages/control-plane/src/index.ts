@@ -62,7 +62,15 @@ import { resolveLocalHostGraphOverlay, seedDshHomeDefaults } from './local-host-
 import type { StartupPluginCapabilities } from './startup-plugin-rows.ts'
 import { withControlLogFile } from './log-file.ts'
 import type { Logger } from './types.ts'
-import { applyHttpServerLimits, createLimitedServer, HTTP_SERVER_LIMITS, installConnectionSoftCap, installHeaderDeadline, isSoftCapRefusedSocket, type HttpServerLimits } from './http-limits.ts'
+import {
+  applyHttpServerLimits,
+  createLimitedServer,
+  HTTP_SERVER_LIMITS,
+  installConnectionSoftCap,
+  installHeaderDeadline,
+  isSoftCapRefusedSocket,
+  type HttpServerLimits,
+} from './http-limits.ts'
 import { MAX_REQUEST_BODY_BYTES } from './proxy-forward.ts'
 import type { ApiCorsEvaluator, ApiRequest, ApiResponse, ApiSurface } from './api.ts'
 
@@ -269,7 +277,12 @@ export interface PlaneHandle {
   getLocalDshPort(): number | null
   /** The target kind lives in connectionId; `opts.transport` carries the
    *  independent SSH/HTTP dimension. TLS pin and Host authority stay gateway-only. */
-  registerInstanceTransport(connectionId: string, baseUrl: string, extraHeaders?: Record<string, string>, opts?: InstanceTransportRegistrationOptions): void
+  registerInstanceTransport(
+    connectionId: string,
+    baseUrl: string,
+    extraHeaders?: Record<string, string>,
+    opts?: InstanceTransportRegistrationOptions,
+  ): void
   setInstanceTransportHealth(connectionId: string, health: InstanceTransportHealth): void
   /** True while this CONNECTION is flushing our own bulk upload (link-busy signal).
    *  Keyed by connectionId, like every other transport method here. */
@@ -311,18 +324,25 @@ export interface PlaneHandle {
   reclaimLocal?(): Promise<{ reclaimed: number[]; connection: ConnectionRowView | null; spawned: boolean }>
   /** Subscribe to authoritative local-host lifecycle transitions (gateway attaches
    *  only while ready; the desktop uses it for delayed rollback policy). */
-  onLocalStateChange(listener: (snapshot: { status: string; port: number | null; error: string | null }) => void): () => void
+  onLocalStateChange(
+    listener: (snapshot: { status: string; port: number | null; error: string | null }) => void,
+  ): () => void
 }
 
 /** Create the control plane; returns the assembled PlaneHandle. */
 export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHandle {
   const port = options.port ?? DEFAULT_CONTROL_PLANE_PORT
   const host = options.host ?? '127.0.0.1'
-  if (host !== '127.0.0.1' && host !== '::1'
-    && (options.corsEvaluator === undefined || options.middleware === undefined || options.upgradeMiddleware === undefined)) {
+  if (
+    host !== '127.0.0.1' &&
+    host !== '::1' &&
+    (options.corsEvaluator === undefined || options.middleware === undefined || options.upgradeMiddleware === undefined)
+  ) {
     // loopback-only is a v1 invariant: a non-loopback bind would expose the
     // anonymous management API + reverse proxy, and the Host/Origin fence is browser-only.
-    throw new Error(`control plane refuses non-loopback bind ${JSON.stringify(host)} without an external request-boundary evaluator plus HTTP/upgrade middleware; loopback-only is the anonymous v1 invariant`)
+    throw new Error(
+      `control plane refuses non-loopback bind ${JSON.stringify(host)} without an external request-boundary evaluator plus HTTP/upgrade middleware; loopback-only is the anonymous v1 invariant`,
+    )
   }
   // v2 iframe policy is resolved/validated once, before any listener exists: a
   // bad frameSources list must fail construction, not a request later.
@@ -333,11 +353,13 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // assertCurrent, never released here. Otherwise the plane takes its own,
   // reacquires in start() and releases in stop() after the quiescence proof.
   const providedStateLease = options.stateLease
-  const stateLease = providedStateLease ?? acquireStateRootLease(stateDir, {
-    scope: 'state-root',
-    flavor: options.stateWriter ?? 'control-plane',
-    logger: options.logger ?? console,
-  })
+  const stateLease =
+    providedStateLease ??
+    acquireStateRootLease(stateDir, {
+      scope: 'state-root',
+      flavor: options.stateWriter ?? 'control-plane',
+      logger: options.logger ?? console,
+    })
   const ownsStateLease = providedStateLease === undefined
   if (providedStateLease !== undefined) {
     if (providedStateLease.stateRoot !== stateDir) {
@@ -358,7 +380,9 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // 服务把同一事实注入页面。env 不落盘——下次普通启动自动恢复。
   const safeMode = options.safeMode ?? isSafeModeEnabled(process.env)
   if (safeMode) {
-    logger.log(`安全模式生效（${SAFE_MODE_ENV}=1）：跳过 chamber 宿主包 seeding 与 extra rows 装载；下次普通启动自动恢复`)
+    logger.log(
+      `安全模式生效（${SAFE_MODE_ENV}=1）：跳过 chamber 宿主包 seeding 与 extra rows 装载；下次普通启动自动恢复`,
+    )
   }
   // logger.reopen() 在 start() 里调用（stop 后重启必须重开句柄）。
   const reapManagedHosts = options.reaper ?? runReaper
@@ -368,7 +392,9 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
    * blocked local instance names its blocker instead of a bare 409.
    */
   let writerScan: { quiescent: boolean; writers: ReaperEntryOutcome[]; errors: string[] } = {
-    quiescent: false, writers: [], errors: [],
+    quiescent: false,
+    writers: [],
+    errors: [],
   }
   /** Whether any writer-quiescence scan has run: a never-started plane never took authority
    *  over a managed host, so its stop() may release the state root without a scan verdict. */
@@ -398,8 +424,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         ok: false,
         reason: writerLatchSticky
           ? 'local DSH_HOME writer quiescence is not proven: a previous termination could not be confirmed; restart the app to re-prove it'
-          : 'local DSH_HOME writer quiescence is not proven'
-            + (detail === '' ? '' : `: ${detail}`),
+          : 'local DSH_HOME writer quiescence is not proven' + (detail === '' ? '' : `: ${detail}`),
       }
     }
     return options.canStartLocal?.() ?? { ok: true }
@@ -424,7 +449,10 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       quiescent: localWritersQuiescent,
       writers,
       errors: writerLatchSticky
-        ? [...reaped.errors, 'a previous termination could not be confirmed; restart the app to re-prove writer quiescence']
+        ? [
+            ...reaped.errors,
+            'a previous termination could not be confirmed; restart the app to re-prove writer quiescence',
+          ]
         : [...reaped.errors],
     }
     if (reaped.reclaimed > 0) logger.log(`reaper: reclaimed ${reaped.reclaimed} orphaned dsh host(s)`)
@@ -443,8 +471,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   function writerBusyError(): Error & { code: string; details?: unknown } {
     const blockers = writerBlockers()
     const error = new Error(
-      'local DSH_HOME writer quiescence is not proven'
-      + (blockers.length === 0 ? '' : `: ${blockers.map(b => `pid ${String(b.pid)} (${b.reason})`).join(', ')}`),
+      'local DSH_HOME writer quiescence is not proven' +
+        (blockers.length === 0 ? '' : `: ${blockers.map(b => `pid ${String(b.pid)} (${b.reason})`).join(', ')}`),
     ) as Error & { code: string; details?: unknown }
     error.code = 'connection_busy'
     error.details = { writers: blockers, errors: writerScan.errors, sticky: writerLatchSticky }
@@ -464,8 +492,12 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     if (writerReproveInFlight !== null) return await writerReproveInFlight
     if (Date.now() - writerReprovedAt < WRITER_REPROVE_COOLDOWN_MS) return
     writerReproveInFlight = scanLocalWriters(false)
-      .then(() => { writerReprovedAt = Date.now() })
-      .finally(() => { writerReproveInFlight = null })
+      .then(() => {
+        writerReprovedAt = Date.now()
+      })
+      .finally(() => {
+        writerReproveInFlight = null
+      })
     return await writerReproveInFlight
   }
 
@@ -475,12 +507,11 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
   // Module-A host package source; may be absent — the seed skips it and the plane keeps working.
   const hostGraphPackageSourceDir = options.hostGraphPackageSourceDir ?? DEFAULT_HOST_GRAPH_PACKAGE_SOURCE_DIR
-  const hostGitWorktreePackageSourceDir = options.hostGitWorktreePackageSourceDir
-    ?? DEFAULT_HOST_GIT_WORKTREE_PACKAGE_SOURCE_DIR
-  const hostArchiveCleanupPackageSourceDir = options.hostArchiveCleanupPackageSourceDir
-    ?? DEFAULT_HOST_ARCHIVE_CLEANUP_PACKAGE_SOURCE_DIR
-  const hostOpenInPackageSourceDir = options.hostOpenInPackageSourceDir
-    ?? DEFAULT_HOST_OPEN_IN_PACKAGE_SOURCE_DIR
+  const hostGitWorktreePackageSourceDir =
+    options.hostGitWorktreePackageSourceDir ?? DEFAULT_HOST_GIT_WORKTREE_PACKAGE_SOURCE_DIR
+  const hostArchiveCleanupPackageSourceDir =
+    options.hostArchiveCleanupPackageSourceDir ?? DEFAULT_HOST_ARCHIVE_CLEANUP_PACKAGE_SOURCE_DIR
+  const hostOpenInPackageSourceDir = options.hostOpenInPackageSourceDir ?? DEFAULT_HOST_OPEN_IN_PACKAGE_SOURCE_DIR
   // Seed registry: base chamber host packages are DERIVED from the authoritative
   // registry (CHAMBER_HOST_PACKAGES — insert row, package name and probe domain all
   // come from that one list; a hand-written parallel table is the defect the
@@ -504,8 +535,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         // A registry row with no packaged source mapped on this owner is a code
         // defect, never a runtime condition — fail loud rather than seed partially.
         throw new Error(
-          `chamber seed registry: no packaged sourceDir mapped for host package `
-          + `'${descriptor.insert.name}' (insert id '${descriptor.insert.id}')`,
+          `chamber seed registry: no packaged sourceDir mapped for host package ` +
+            `'${descriptor.insert.name}' (insert id '${descriptor.insert.id}')`,
         )
       }
       byId.set(descriptor.insert.id, {
@@ -571,7 +602,9 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       // C4 安全模式：显式传本 plane 解析出的开关（选项优先于 env，两个读点不分叉）。
       safeMode,
       // 宿主期望集必须跟随本次实际 seed 的条目，否则 host 包缺失时 exact-set 裁决会误判激活失败。
-      onSeededProbeDomains: domains => { seededProbeDomains = domains },
+      onSeededProbeDomains: domains => {
+        seededProbeDomains = domains
+      },
       // Swift 本地启动装配：payload + office-skills 能力根；每 spawn 重新门控（缺资源
       // 只诊断跳过，不阻塞 spawn）。缺省 = 不挂任何上游行。
       ...(options.startupPluginCapabilities === undefined
@@ -584,7 +617,10 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // TCP + unified host-identity probe inside spawn-dsh. Runtime state is
   // process-local and is merged with durable catalog metadata only at the wire projection.
   const local = createLocalConnection({
-    stateDir, dshHome, dshWorkspacePath: getDshWorkspacePath, logger,
+    stateDir,
+    dshHome,
+    dshWorkspacePath: getDshWorkspacePath,
+    logger,
     // patchPath is a thunk resolved only behind the per-spawn fence. Re-read it for
     // starts and restarts so a profile-internal prune self-heals without a DSH_HOME write during runtime apply/restore.
     options: {
@@ -594,7 +630,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       ...(options.hostEnv === undefined ? {} : { hostEnv: options.hostEnv }),
       ownerInstanceId: instanceId,
       canSpawn: localStartGate,
-      onWriterQuiescenceUnknown: (writerError) => {
+      onWriterQuiescenceUnknown: writerError => {
         // The suspect record (pid/error) is the diagnosis UI names: keep it as a blocker so a
         // closed latch never degenerates into an anonymous "restart the app".
         const suspect = local.getWriterSuspect()
@@ -602,21 +638,26 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         writerLatchSticky = true
         writerScan = {
           quiescent: false,
-          writers: suspect === null || suspect.pid === null
-            ? []
-            : [{
-                name: `${suspect.pid}.json`,
-                status: 'kept',
-                pid: suspect.pid,
-                reason: 'residual-group',
-                takeOverAvailable: false,
-              }],
+          writers:
+            suspect === null || suspect.pid === null
+              ? []
+              : [
+                  {
+                    name: `${suspect.pid}.json`,
+                    status: 'kept',
+                    pid: suspect.pid,
+                    reason: 'residual-group',
+                    takeOverAvailable: false,
+                  },
+                ],
           errors: [
             `writer quiescence unknown${suspect === null || suspect.pid === null ? '' : ` (pid ${suspect.pid})`}: ${writerError.message}`,
             'restart the app to re-prove writer quiescence',
           ],
         }
-        logger.error(`local writer quiescence became unknown; further starts are blocked until an app restart re-proves it: ${writerError.message}`)
+        logger.error(
+          `local writer quiescence became unknown; further starts are blocked until an app restart re-proves it: ${writerError.message}`,
+        )
       },
       patchPath: () => {
         // Reached only after local-connection's spawn fence; keeping every DSH_HOME
@@ -644,17 +685,18 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     }
     return snapshot
   }
-  const currentPublicLocalSnapshot = () => publicLocalSnapshot({
-    status: local.getState(),
-    port: local.getDshPort(),
-    error: local.getError(),
-  })
+  const currentPublicLocalSnapshot = () =>
+    publicLocalSnapshot({
+      status: local.getState(),
+      port: local.getDshPort(),
+      error: local.getError(),
+    })
   const publishPublicLocalSnapshot = () => {
     const snapshot = currentPublicLocalSnapshot()
     for (const listener of healthListeners) listener(snapshot)
   }
   // Health-events push fan-out reaches every SSE client through the same quarantine view.
-  local.onStateChange((snapshot) => {
+  local.onStateChange(snapshot => {
     const projected = publicLocalSnapshot(snapshot)
     for (const listener of healthListeners) listener(projected)
   })
@@ -684,10 +726,11 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     const row = catalog.getConnection('local')
     if (row === null) return null
     const publicSnapshot = currentPublicLocalSnapshot()
-    const view: { id: string; label?: string; accentColor?: string; status: string; dshPort?: number; error?: string } = {
-      id: row.connectionId,
-      status: publicSnapshot.status,
-    }
+    const view: { id: string; label?: string; accentColor?: string; status: string; dshPort?: number; error?: string } =
+      {
+        id: row.connectionId,
+        status: publicSnapshot.status,
+      }
     if (typeof row.label === 'string' && row.label !== '') view.label = row.label
     if (typeof row.accentColor === 'string' && row.accentColor !== '') view.accentColor = row.accentColor
     const livePort = publicSnapshot.port
@@ -739,9 +782,13 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
   /** health 事件扇出：控制面原生生产者，页面级多路复用通道（design 26）的 health
    *  订阅面；转移由这里推送，订阅时的当前快照由下方 currentHealthSnapshot 提供。 */
-  const subscribeHealthEvents = (listener: (snapshot: { status: string; port: number | null; error: string | null }) => void): (() => void) => {
+  const subscribeHealthEvents = (
+    listener: (snapshot: { status: string; port: number | null; error: string | null }) => void,
+  ): (() => void) => {
     healthListeners.add(listener)
-    return () => { healthListeners.delete(listener) }
+    return () => {
+      healthListeners.delete(listener)
+    }
   }
 
   // 页面级多路复用通道（design 26）：页面唯一的长连接，承载 health / sessionFacts 两族
@@ -755,11 +802,15 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     // The channel's own SSE requests are outside the instance proxy's traffic table:
     // without this seam a large session stream could saturate the tunnel while a
     // probe timeout was still counted as link death (design 27 §3.2 busy).
-    onDownlink: (connectionId, bytes) => { instanceProxy.noteDownlink(connectionId, bytes) },
+    onDownlink: (connectionId, bytes) => {
+      instanceProxy.noteDownlink(connectionId, bytes)
+    },
   })
   // 通道自己开的每条上游 http.request 不在实例代理的 traffic 表里：隧道被替换或注销时，代理显式通知，
   // 通道失败对应订阅（客户端重连阶梯会重新 subscribe，届时解析到新传输），否则旧化身的 SSE 会继续把事实推给页面。
-  instanceProxy.onTransportRevoked(connectionId => { pageChannel.revokeConnection(connectionId) })
+  instanceProxy.onTransportRevoked(connectionId => {
+    pageChannel.revokeConnection(connectionId)
+  })
 
   const api = createApi({
     logger,
@@ -767,7 +818,10 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     ...(options.corsEvaluator !== undefined ? { corsEvaluator: options.corsEvaluator } : {}),
     getHealth: () => {
       const snapshot = currentPublicLocalSnapshot()
-      return { ok: true, dsh: { status: snapshot.status, port: snapshot.port ?? 0, error: snapshot.error ?? undefined } }
+      return {
+        ok: true,
+        dsh: { status: snapshot.status, port: snapshot.port ?? 0, error: snapshot.error ?? undefined },
+      }
     },
     getConnectionRow: connectionRowView,
     startConnection: ({ kind, label, accentColor }) => {
@@ -818,7 +872,9 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       }
       // A restart in flight rejects the stop with 409 connection_busy.
       if (local.getState() === 'restarting') {
-        const error = new Error('connection is restarting; wait for it to settle before stopping') as Error & { code: string }
+        const error = new Error('connection is restarting; wait for it to settle before stopping') as Error & {
+          code: string
+        }
         error.code = 'connection_busy'
         throw error
       }
@@ -853,11 +909,10 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 
   // Static frontend service: dist/ + __DSH_BOOT__, assembled in static-serving.ts;
   // anonymous like every other surface, disabled when webDistDir is unset.
-  const htmlDocumentPreview = options.htmlDocumentPreview === true && webDistDir !== undefined
-    && (host === '127.0.0.1' || host === '::1')
-  const staticServing = webDistDir === undefined
-    ? null
-    : createStaticServing({ webDistDir, logger, safeMode, htmlDocumentPreview })
+  const htmlDocumentPreview =
+    options.htmlDocumentPreview === true && webDistDir !== undefined && (host === '127.0.0.1' || host === '::1')
+  const staticServing =
+    webDistDir === undefined ? null : createStaticServing({ webDistDir, logger, safeMode, htmlDocumentPreview })
 
   /** Close one candidate/active server without letting long-lived proxy streams strand stop(). */
   async function closeHttpServer(srv: Server, closeProxyStreams: boolean): Promise<void> {
@@ -915,7 +970,9 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
           for (const entry of seedEntries()) {
             const artifact = join(entry.sourceDir ?? '', 'dist', 'index.js')
             if (!existsSync(artifact)) {
-              logger.log(`seed '${entry.insert.id}': build artifact ${artifact} not present; seed skipped (${entry.insert.name} not built)`)
+              logger.log(
+                `seed '${entry.insert.id}': build artifact ${artifact} not present; seed skipped (${entry.insert.name} not built)`,
+              )
             }
           }
           if (webDistDir !== undefined) {
@@ -965,17 +1022,23 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
             res.end(JSON.stringify({ error: 'not_found', code: 'not_found' }))
           }
 
-          const httpLimits: HttpServerLimits = { ...HTTP_SERVER_LIMITS, expectContinueMaxBytes: MAX_REQUEST_BODY_BYTES, ...options.httpLimits }
+          const httpLimits: HttpServerLimits = {
+            ...HTTP_SERVER_LIMITS,
+            expectContinueMaxBytes: MAX_REQUEST_BODY_BYTES,
+            ...options.httpLimits,
+          }
           candidate = createLimitedServer((req, res) => {
-            const previewSource = htmlDocumentPreview
-              ? documentPreviewFrameSource(req.headers.host)
-              : undefined
+            const previewSource = htmlDocumentPreview ? documentPreviewFrameSource(req.headers.host) : undefined
             applyBrowserResponseHeaders(res, browserFrameSources, previewSource)
             let url: URL
             try {
               const rawTarget = req.url ?? '/'
-              if (!rawTarget.startsWith('/') || rawTarget.startsWith('//')
-                || rawTarget.includes('\\') || rawTarget.includes('#')) {
+              if (
+                !rawTarget.startsWith('/') ||
+                rawTarget.startsWith('//') ||
+                rawTarget.includes('\\') ||
+                rawTarget.includes('#')
+              ) {
                 throw new Error('non-origin-form request target')
               }
               url = new URL(rawTarget, 'http://localhost')
@@ -985,17 +1048,19 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
               return
             }
             if (options.middleware !== undefined) {
-              void Promise.resolve(options.middleware(req as ApiRequest, res as ApiResponse, url, middlewareCtx)).then(claimed => {
-                if (!claimed) dispatchRest(req as ApiRequest, res as ApiResponse, url)
-              }).catch((middlewareError: unknown) => {
-                logger.error(`middleware failure: ${String(middlewareError)}`)
-                if (!res.headersSent) {
-                  res.writeHead(500, { 'content-type': 'application/json' })
-                  res.end('{"error":"internal"}')
-                } else {
-                  res.end()
-                }
-              })
+              void Promise.resolve(options.middleware(req as ApiRequest, res as ApiResponse, url, middlewareCtx))
+                .then(claimed => {
+                  if (!claimed) dispatchRest(req as ApiRequest, res as ApiResponse, url)
+                })
+                .catch((middlewareError: unknown) => {
+                  logger.error(`middleware failure: ${String(middlewareError)}`)
+                  if (!res.headersSent) {
+                    res.writeHead(500, { 'content-type': 'application/json' })
+                    res.end('{"error":"internal"}')
+                  } else {
+                    res.end()
+                  }
+                })
               return
             }
             dispatchRest(req as ApiRequest, res as ApiResponse, url)
@@ -1008,16 +1073,22 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
           disposeConnectionSoftCap = installConnectionSoftCap(listeningServer, httpLimits.connectionSoftCap)
 
           function defaultUpgrade(req: ApiRequest, socket: Duplex, head: Buffer): void {
-            if (isSoftCapRefusedSocket(socket)) { socket.destroy(); return }
-            if (!accepting) { socket.destroy(); return }
+            if (isSoftCapRefusedSocket(socket)) {
+              socket.destroy()
+              return
+            }
+            if (!accepting) {
+              socket.destroy()
+              return
+            }
             if (!api.getCorsHeaders(req).allowed) {
               socket.on('error', () => {})
               socket.end(
-                'HTTP/1.1 403 Forbidden\r\n'
-                + 'Content-Type: application/json\r\n'
-                + 'Connection: close\r\n'
-                + '\r\n'
-                + '{"error":"request origin is not allowed","code":"origin_forbidden"}',
+                'HTTP/1.1 403 Forbidden\r\n' +
+                  'Content-Type: application/json\r\n' +
+                  'Connection: close\r\n' +
+                  '\r\n' +
+                  '{"error":"request origin is not allowed","code":"origin_forbidden"}',
               )
               return
             }
@@ -1040,27 +1111,36 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
           }
 
           listeningServer.on('upgrade', (req, socket, head) => {
-            if (isSoftCapRefusedSocket(socket)) { socket.destroy(); return }
+            if (isSoftCapRefusedSocket(socket)) {
+              socket.destroy()
+              return
+            }
             const rawTarget = req.url ?? '/'
-            if (!rawTarget.startsWith('/') || rawTarget.startsWith('//')
-              || rawTarget.includes('\\') || rawTarget.includes('#')) {
+            if (
+              !rawTarget.startsWith('/') ||
+              rawTarget.startsWith('//') ||
+              rawTarget.includes('\\') ||
+              rawTarget.includes('#')
+            ) {
               socket.on('error', () => {})
               socket.end(
-                'HTTP/1.1 400 Bad Request\r\n'
-                + 'Content-Type: application/json\r\n'
-                + 'Connection: close\r\n'
-                + '\r\n'
-                + '{"error":"invalid-url","code":"bad_request"}',
+                'HTTP/1.1 400 Bad Request\r\n' +
+                  'Content-Type: application/json\r\n' +
+                  'Connection: close\r\n' +
+                  '\r\n' +
+                  '{"error":"invalid-url","code":"bad_request"}',
               )
               return
             }
             if (options.upgradeMiddleware !== undefined) {
-              void Promise.resolve(options.upgradeMiddleware(req as ApiRequest, socket as Duplex, head, middlewareCtx)).then(claimed => {
-                if (!claimed) defaultUpgrade(req as ApiRequest, socket as Duplex, head)
-              }).catch((middlewareError: unknown) => {
-                logger.error(`upgrade middleware failure: ${String(middlewareError)}`)
-                socket.destroy()
-              })
+              void Promise.resolve(options.upgradeMiddleware(req as ApiRequest, socket as Duplex, head, middlewareCtx))
+                .then(claimed => {
+                  if (!claimed) defaultUpgrade(req as ApiRequest, socket as Duplex, head)
+                })
+                .catch((middlewareError: unknown) => {
+                  logger.error(`upgrade middleware failure: ${String(middlewareError)}`)
+                  socket.destroy()
+                })
               return
             }
             defaultUpgrade(req as ApiRequest, socket as Duplex, head)
@@ -1108,7 +1188,11 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       const pending = (async () => {
         const starting = startPromise
         if (starting !== null) {
-          try { await starting } catch { /* failed/cancelled start already settled */ }
+          try {
+            await starting
+          } catch {
+            /* failed/cancelled start already settled */
+          }
         }
         let localStopError: unknown
         try {
@@ -1194,7 +1278,12 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
      * the proxy's validated gateway record; tunnel URLs never leave the main
      * process / proxy.
      */
-    registerInstanceTransport(connectionId: string, baseUrl: string, extraHeaders?: Record<string, string>, opts?: InstanceTransportRegistrationOptions) {
+    registerInstanceTransport(
+      connectionId: string,
+      baseUrl: string,
+      extraHeaders?: Record<string, string>,
+      opts?: InstanceTransportRegistrationOptions,
+    ) {
       instanceProxy.registerTransport(connectionId, baseUrl, extraHeaders, opts)
     },
 
@@ -1260,7 +1349,11 @@ export { runReaper } from './reaper.ts'
 export { isServiceableLocalState } from './local-connection.ts'
 /** Desktop login-shell read (design 02 §3.1 sibling): the only runtime face
  *  the desktop entries consume; probe internals stay module-private. */
-export { readLoginShellEnvironment, readLoginShellEnvironmentOnce, startLoginShellEnvironment } from './login-shell-env.ts'
+export {
+  readLoginShellEnvironment,
+  readLoginShellEnvironmentOnce,
+  startLoginShellEnvironment,
+} from './login-shell-env.ts'
 export type {
   LoginShellEnvironmentFailure,
   LoginShellEnvironmentOptions,
@@ -1296,18 +1389,8 @@ export type {
 } from './rpc-envelope.ts'
 // The cordis loader `insert` row render/parse/conflict single source, shared with
 // the desktop remote seed and the local overlay seed.
-export {
-  fieldCount,
-  hasExactInsert,
-  insertConflict,
-  parseLoaderRows,
-  renderCordisInserts,
-} from './cordis-inserts.ts'
-export type {
-  CordisInsert,
-  InsertConflictKind,
-  ParsedInsertRow,
-} from './cordis-inserts.ts'
+export { fieldCount, hasExactInsert, insertConflict, parseLoaderRows, renderCordisInserts } from './cordis-inserts.ts'
+export type { CordisInsert, InsertConflictKind, ParsedInsertRow } from './cordis-inserts.ts'
 export type { Logger } from './types.ts'
 export {
   assertChamberHostRegistry,
@@ -1378,21 +1461,23 @@ export * from './error-text.ts'
 export { createJsonStore, JsonStorePersistError, JsonStoreRevisionConflictError } from './json-store.ts'
 export type { JsonStore, JsonStoreMutator } from './json-store.ts'
 export {
-  atomicWritePrivateFileNoFollow, atomicWritePrivateFileNoFollowAsync,
+  atomicWritePrivateFileNoFollow,
+  atomicWritePrivateFileNoFollowAsync,
   createPrivateFileExclusiveNoFollow,
   ensurePrivateDirectoryNoFollow,
   readPrivateFileNoFollow,
   removePrivateFileNoFollow,
   syncPrivateDirectoryNoFollow,
 } from './private-file.ts'
-export type {
-  PrivateFileIdentity,
-  PrivateFileRead,
-  PrivateFileReadOptions,
-} from './private-file.ts'
+export type { PrivateFileIdentity, PrivateFileRead, PrivateFileReadOptions } from './private-file.ts'
 // The shared owner-only audit-trail core: one serializer + append/rotate
 // implementation for the gateway audit and the desktop audit log.
-export { AUDIT_TRAIL_MAX_BYTES, appendAuditTrailLine, appendAuditTrailLineAsync, serializeAuditEvent } from './audit-trail.ts'
+export {
+  AUDIT_TRAIL_MAX_BYTES,
+  appendAuditTrailLine,
+  appendAuditTrailLineAsync,
+  serializeAuditEvent,
+} from './audit-trail.ts'
 export type { AuditTrailEvent } from './audit-trail.ts'
 // The plugin spec/name whitelist family (the reserved-name DENY predicate lives in
 // protected-plugins.ts) — single source for the desktop main and the gateway.

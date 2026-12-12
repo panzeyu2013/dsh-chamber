@@ -12,6 +12,7 @@
 import DSHChamberWebKitSupport
 import WebKit
 import XCTest
+
 @testable import DSHChamber
 
 final class RefreshRatePolicyTests: XCTestCase {
@@ -21,8 +22,9 @@ final class RefreshRatePolicyTests: XCTestCase {
         //   nominal <= 60 → nominal；否则 ratio = nominal / 60 是**整数除法**
         //   （两操作数 unsigned），实际恒取 nominal / ratio。
         XCTAssertEqual(RefreshRatePolicy.nearestFullSpeedFramesPerSecond(60), 60)
-        XCTAssertEqual(RefreshRatePolicy.nearestFullSpeedFramesPerSecond(120), 60,
-                       "120Hz + WebKit 默认偏好 = 60fps（实测值）")
+        XCTAssertEqual(
+            RefreshRatePolicy.nearestFullSpeedFramesPerSecond(120), 60,
+            "120Hz + WebKit 默认偏好 = 60fps（实测值）")
         XCTAssertEqual(RefreshRatePolicy.nearestFullSpeedFramesPerSecond(144), 72)
         XCTAssertEqual(RefreshRatePolicy.nearestFullSpeedFramesPerSecond(240), 60)
         XCTAssertEqual(RefreshRatePolicy.nearestFullSpeedFramesPerSecond(48), 48)
@@ -32,48 +34,58 @@ final class RefreshRatePolicyTests: XCTestCase {
     }
 
     func testDisplayRatePreferenceFollowsPanel() {
-        XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 120, lowPowerMode: false, preference: .displayRate), 120,
+        XCTAssertEqual(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 120, lowPowerMode: false, preference: .displayRate), 120,
             "关闭 prefer-60fps 后跟随显示器（实测 120.0fps）")
-        XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 60, lowPowerMode: false, preference: .displayRate), 60)
+        XCTAssertEqual(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 60, lowPowerMode: false, preference: .displayRate), 60)
     }
 
     func testWebKitDefaultPreferenceCapsNearSixty() {
-        XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 120, lowPowerMode: false, preference: .nearSixty), 60,
+        XCTAssertEqual(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 120, lowPowerMode: false, preference: .nearSixty), 60,
             "未关偏好时 120Hz 屏上 rAF 恒 60fps（实测值）")
         // 该偏好对 61–119Hz（整数商 1）是 no-op：100Hz 屏即使不关偏好也是 100fps，直接钉住。
-        XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 100, lowPowerMode: false, preference: .nearSixty), 100,
+        XCTAssertEqual(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 100, lowPowerMode: false, preference: .nearSixty), 100,
             "整数商 1：该偏好对 100Hz 类屏不产生限制")
     }
 
     func testLowPowerModeHalvesTheCeiling() {
-        XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 120, lowPowerMode: true, preference: .nearSixty), 30,
+        XCTAssertEqual(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 120, lowPowerMode: true, preference: .nearSixty), 30,
             "低电量模式 ×2 帧间隔：WebKit 默认偏好下 60 → 30fps（实测值）")
-        XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 120, lowPowerMode: true, preference: .displayRate), 60,
+        XCTAssertEqual(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 120, lowPowerMode: true, preference: .displayRate), 60,
             "关闭偏好后低电量模式回到 60fps")
         // nominal == 60：上游走「15ms / 低电量 30ms」常量分支，fps 域定义即 60 / 30
         // （preferredFramesPerSecond 与 preferredFramesPerSecondFromInterval 都返回这两个
         // 常量），不是 66.7 / 33.3。
-        XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 60, lowPowerMode: true, preference: .displayRate), 30)
+        XCTAssertEqual(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 60, lowPowerMode: true, preference: .displayRate), 30)
     }
 
     func testUnknownPreferenceBehavesLikeWebKitDefault() {
-        XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 120, lowPowerMode: false, preference: .unknown), 60,
+        XCTAssertEqual(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 120, lowPowerMode: false, preference: .unknown), 60,
             "SPI 不可用时必须按 WebKit 默认折算，绝不虚报 120")
     }
 
     func testUnknownDisplayYieldsNilCeiling() {
-        XCTAssertNil(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: nil, lowPowerMode: false, preference: .displayRate))
-        XCTAssertNil(RefreshRatePolicy.effectiveCeiling(
-            displayRefreshRate: 0, lowPowerMode: false, preference: .displayRate))
+        XCTAssertNil(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: nil, lowPowerMode: false, preference: .displayRate))
+        XCTAssertNil(
+            RefreshRatePolicy.effectiveCeiling(
+                displayRefreshRate: 0, lowPowerMode: false, preference: .displayRate))
     }
 
     func testStartupLogLineCarriesAllFacts() {
@@ -139,11 +151,13 @@ final class RefreshRatePolicyTests: XCTestCase {
             // 区分两种原因：真 SPI 缺失（未来 OS 移除该偏好）vs SPI 仍在但 key/调用坏了
             // ——后者是本仓的回归，必须硬红，不能按"退役"放过。
             let spiPresent = WKPreferences.responds(to: NSSelectorFromString("_features"))
-            XCTAssertFalse(spiPresent,
-                           "SPI 仍在却读不到偏好：这是 feature key 或调用路径的回归，不是 OS 变更")
+            XCTAssertFalse(
+                spiPresent,
+                "SPI 仍在却读不到偏好：这是 feature key 或调用路径的回归，不是 OS 变更")
             print("[S-48] WebKit SPI 不可用 → 触发退役判据复核（见 deviations S-48）")
-            XCTAssertEqual(RefreshRatePolicy.effectiveCeiling(
-                displayRefreshRate: 120, lowPowerMode: false, preference: .unknown), 60,
+            XCTAssertEqual(
+                RefreshRatePolicy.effectiveCeiling(
+                    displayRefreshRate: 120, lowPowerMode: false, preference: .unknown), 60,
                 "SPI 缺失时必须按 WebKit 默认降级（120Hz 屏 → 60fps 上限）")
         } else {
             XCTAssertEqual(applied, .displayRate, "SPI 在就必须真的关得动该偏好")

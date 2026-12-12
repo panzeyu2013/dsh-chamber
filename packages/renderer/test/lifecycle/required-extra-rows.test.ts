@@ -359,7 +359,7 @@ function registeredPlugins(): Array<[string, string]> {
 function deferredPlugins(): Array<[string, string]> {
   const entry = readSource('../../src/chamber-entry.ts')
   const out: Array<[string, string]> = []
-  for (const match of entry.matchAll(/\['([^']+)', \(\) => import\('([^']+)'\)\]/g)) {
+  for (const match of entry.matchAll(/\[\s*'([^']+)',\s+\(\) => import\('([^']+)'\),?\s*\]/g)) {
     out.push([match[1]!, match[2]!])
   }
   return out

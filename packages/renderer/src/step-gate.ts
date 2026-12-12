@@ -18,10 +18,7 @@ export interface StepGate {
   request(id: string): void
 }
 
-export function createStepGate(
-  step: (id: string) => void,
-  defer: StepDefer = queueMicrotask,
-): StepGate {
+export function createStepGate(step: (id: string) => void, defer: StepDefer = queueMicrotask): StepGate {
   let active = false
   const queued: string[] = []
   const queuedSet = new Set<string>()

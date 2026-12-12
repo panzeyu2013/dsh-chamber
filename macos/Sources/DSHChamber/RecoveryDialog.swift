@@ -45,8 +45,10 @@ enum RecoveryDialog {
         }
     }
 
-    static func actions(for incident: FatalRecoveryIncident, canRestart: Bool,
-                        canDisablePlugins: Bool, report: RecoveryReportReceipt.State) -> [Action] {
+    static func actions(
+        for incident: FatalRecoveryIncident, canRestart: Bool,
+        canDisablePlugins: Bool, report: RecoveryReportReceipt.State
+    ) -> [Action] {
         let limited = incident.lockConflict || incident.addressInUse
         var actions: [Action] = [.quit]
         if canRestart { actions.append(.restart) }
@@ -69,8 +71,10 @@ enum RecoveryDialog {
         }
     }
 
-    static func detail(for incident: FatalRecoveryIncident, report: RecoveryReportReceipt.State,
-                       failure: String?) -> String {
+    static func detail(
+        for incident: FatalRecoveryIncident, report: RecoveryReportReceipt.State,
+        failure: String?
+    ) -> String {
         let status: String
         switch report {
         case .pending: status = NativeText.string(.recoveryReportPending)
@@ -83,7 +87,8 @@ enum RecoveryDialog {
         if incident.addressInUse, failure == nil {
             return NativeText.string(.recoveryAddressInUse) + "\n\n" + status
         }
-        let advice = incident.addressInUse || incident.lockConflict ? "" : "\n\n" + NativeText.string(.recoveryReinstall)
+        let advice =
+            incident.addressInUse || incident.lockConflict ? "" : "\n\n" + NativeText.string(.recoveryReinstall)
         let suffix = "\n\n" + status + advice
         let error = incident.addressInUse ? NativeText.string(.recoveryAddressInUse) : incident.message
         let lines = error.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)
@@ -112,16 +117,20 @@ enum RecoveryDialog {
     }
 
     @MainActor
-    static func present(_ alert: NSAlert, actions: [Action], on window: NSWindow?) async -> NSApplication.ModalResponse {
+    static func present(_ alert: NSAlert, actions: [Action], on window: NSWindow?) async -> NSApplication.ModalResponse
+    {
         alert.layout()
         let alertWindow = alert.window
-        alertWindow.defaultButtonCell = actions.firstIndex(of: .restart).flatMap { alert.buttons[$0].cell as? NSButtonCell }
+        alertWindow.defaultButtonCell = actions.firstIndex(of: .restart).flatMap {
+            alert.buttons[$0].cell as? NSButtonCell
+        }
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // AppKit can clear a Return equivalent when it rebuilds a presented alert.
             guard event.window === alertWindow,
-                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-                  let action = Self.action(forKeyCode: event.keyCode),
-                  let index = actions.firstIndex(of: action) else { return event }
+                event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                let action = Self.action(forKeyCode: event.keyCode),
+                let index = actions.firstIndex(of: action)
+            else { return event }
             alert.buttons[index].performClick(nil)
             return nil
         }

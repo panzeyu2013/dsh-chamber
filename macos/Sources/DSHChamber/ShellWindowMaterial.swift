@@ -63,8 +63,10 @@ enum ShellWindowMaterial {
     /// contentView 的常驻子视图（探针：最小化后仍在层级里、hidden=false），这条是对上游同形
     /// 面的防御：抑制期材质不画 + 窗口转不透明兜底色，恢复期材质重画 + 窗口回 clear，
     /// isHidden 的 true→false 等价于上游 null→'sidebar' 的强制重挂。
-    static func applyBackdrop(suppressed: Bool, effect: NSVisualEffectView, window: NSWindow,
-                              pageIsDark: Bool?) {
+    static func applyBackdrop(
+        suppressed: Bool, effect: NSVisualEffectView, window: NSWindow,
+        pageIsDark: Bool?
+    ) {
         effect.isHidden = suppressed
         window.backgroundColor = suppressed ? fallbackFill(pageIsDark: pageIsDark) : .clear
     }

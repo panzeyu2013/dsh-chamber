@@ -27,7 +27,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isCliEntry } from '../../lib/cli.mjs'
 import {
-  HARNESS_COMMIT, ROOT, RUNTIME_LOCK, applyPin, readHarnessCommit, readRuntimeLock, renderResult,
+  HARNESS_COMMIT,
+  ROOT,
+  RUNTIME_LOCK,
+  applyPin,
+  readHarnessCommit,
+  readRuntimeLock,
+  renderResult,
 } from './apply-pin.mjs'
 
 export { ROOT }
@@ -37,7 +43,7 @@ export { ROOT }
  * @param {{root?: string, readFile?: (rel: string) => string}} [options] - repo root and reader override.
  * @returns {{tag: string | null, commit: string | null, source: string, problem: string | null}}
  */
-export function deriveCheckInput({ root = ROOT, readFile = (rel) => readFileSync(join(root, rel), 'utf8') } = {}) {
+export function deriveCheckInput({ root = ROOT, readFile = rel => readFileSync(join(root, rel), 'utf8') } = {}) {
   let lock = null
   let problem = null
   try {
@@ -49,7 +55,9 @@ export function deriveCheckInput({ root = ROOT, readFile = (rel) => readFileSync
   let commit = null
   try {
     commit = readHarnessCommit(readFile(HARNESS_COMMIT))
-  } catch { /* reported below when needed */ }
+  } catch {
+    /* reported below when needed */
+  }
   if (lock !== null && commit === null) problem = HARNESS_COMMIT + ' 未找到 40-hex 提交行'
   return {
     tag: lock === null ? null : 'dsh-v' + lock.specifier,
@@ -70,10 +78,21 @@ export function runPinCheck({ root = ROOT, readFile, tag, commit, requireTag = f
   const resolvedCommit = commit ?? derived.commit
   if (resolvedTag === null || resolvedTag === undefined || resolvedCommit === null || resolvedCommit === undefined) {
     return {
-      ok: false, mode: 'check', targetVersion: '', commit: resolvedCommit ?? '', runtimeLock: null,
-      entries: [], pending: 0, written: 0, writtenFiles: [], rolledBack: false,
-      problems: ['无法派生 pin 输入：' + (derived.problem ?? 'unknown')], warnings: [],
-      derivedTag: resolvedTag ?? '', derivedCommit: resolvedCommit ?? '', source: derived.source,
+      ok: false,
+      mode: 'check',
+      targetVersion: '',
+      commit: resolvedCommit ?? '',
+      runtimeLock: null,
+      entries: [],
+      pending: 0,
+      written: 0,
+      writtenFiles: [],
+      rolledBack: false,
+      problems: ['无法派生 pin 输入：' + (derived.problem ?? 'unknown')],
+      warnings: [],
+      derivedTag: resolvedTag ?? '',
+      derivedCommit: resolvedCommit ?? '',
+      source: derived.source,
     }
   }
   const result = applyPinImpl({
@@ -108,17 +127,32 @@ export function parseArgs(argv) {
   const parsed = { tag: undefined, commit: undefined, requireTag: false, help: false, problems: [] }
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
-    if (argument === '--help' || argument === '-h') { parsed.help = true; continue }
-    if (argument === '--require-tag') { parsed.requireTag = true; continue }
+    if (argument === '--help' || argument === '-h') {
+      parsed.help = true
+      continue
+    }
+    if (argument === '--require-tag') {
+      parsed.requireTag = true
+      continue
+    }
     if (argument === '--commit') {
       const value = argv[index + 1]
-      if (value === undefined || value.startsWith('-')) { parsed.problems.push('--commit 需要一个 40-hex 提交'); continue }
+      if (value === undefined || value.startsWith('-')) {
+        parsed.problems.push('--commit 需要一个 40-hex 提交')
+        continue
+      }
       parsed.commit = value
       index += 1
       continue
     }
-    if (argument.startsWith('-')) { parsed.problems.push('未知参数 ' + argument); continue }
-    if (parsed.tag !== undefined) { parsed.problems.push('多余的位置参数 ' + argument + '（只接受一个 <tag>）'); continue }
+    if (argument.startsWith('-')) {
+      parsed.problems.push('未知参数 ' + argument)
+      continue
+    }
+    if (parsed.tag !== undefined) {
+      parsed.problems.push('多余的位置参数 ' + argument + '（只接受一个 <tag>）')
+      continue
+    }
     parsed.tag = argument
   }
   return parsed
@@ -126,7 +160,10 @@ export function parseArgs(argv) {
 
 function main() {
   const parsed = parseArgs(process.argv.slice(2))
-  if (parsed.help) { console.log(USAGE); return }
+  if (parsed.help) {
+    console.log(USAGE)
+    return
+  }
   if (parsed.problems.length > 0) {
     for (const problem of parsed.problems) console.error('[apply-pin-check] ' + problem)
     console.error(USAGE)
@@ -138,7 +175,9 @@ function main() {
     ...(parsed.commit === undefined ? {} : { commit: parsed.commit }),
     requireTag: parsed.requireTag,
   })
-  console.log('[apply-pin-check] tag ' + result.derivedTag + '（来源：' + result.source + '）· 源码提交 ' + result.derivedCommit)
+  console.log(
+    '[apply-pin-check] tag ' + result.derivedTag + '（来源：' + result.source + '）· 源码提交 ' + result.derivedCommit,
+  )
   renderResult(result)
   process.exitCode = result.ok && result.problems.length === 0 ? 0 : 1
 }

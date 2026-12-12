@@ -28,12 +28,7 @@ export const SESSION_TODO_DEFAULTS: SessionTodoSettings = {
   onRequest: true,
 }
 
-const KNOWN_KEYS: ReadonlyArray<keyof SessionTodoSettings> = [
-  'enabled',
-  'onComplete',
-  'onAsk',
-  'onRequest',
-]
+const KNOWN_KEYS: ReadonlyArray<keyof SessionTodoSettings> = ['enabled', 'onComplete', 'onAsk', 'onRequest']
 
 /** Read the sessionTodo block with defaults — optional chaining only, never a
  *  fabricated value (an absent block means "not yet stored": show the design defaults
@@ -55,9 +50,7 @@ export function sessionTodoOf(settings: ChamberSettings | undefined): SessionTod
 /** Build a PARTIAL nested sessionTodo patch — validatePatch accepts partial nested
  *  keys and applySettingsPatch deep-merges them, so only the changed key rides the wire
  *  and sibling switches can never be clobbered by a stale full-object snapshot. */
-export function sessionTodoPatch(
-  patch: Partial<SessionTodoSettings>,
-): Partial<ChamberSettings> {
+export function sessionTodoPatch(patch: Partial<SessionTodoSettings>): Partial<ChamberSettings> {
   // Partial<SessionTodoSettings> 的键全可选，与 ChamberSettings.sessionTodo
   return { sessionTodo: patch } as Partial<ChamberSettings>
 }

@@ -99,7 +99,8 @@ enum ShellWindowDragScript {
     /// 得到 SyntaxError，脚本整段失效）。
     static var interactiveSelectorJSON: String {
         guard let data = try? JSONSerialization.data(withJSONObject: interactiveSelector),
-              let json = String(data: data, encoding: .utf8) else { return "[]" }
+            let json = String(data: data, encoding: .utf8)
+        else { return "[]" }
         return json
     }
 
@@ -187,9 +188,11 @@ enum ShellWindowDrag {
     /// 为准，frameInfo.request.url 只在 webView 缺席时兜底（依据见
     /// MainWindowController.factsDocumentURL 注记）；admitted 由控制器注入
     /// isSameOriginDocument，nil/未装配 → 一律不过。
-    static func outcome(messageName: String, isMainFrame: Bool, kind: String?,
-                        webViewURL: String?, frameRequestURL: String?,
-                        admitted: ((String?) -> Bool)?) -> ShellWindowDragOutcome {
+    static func outcome(
+        messageName: String, isMainFrame: Bool, kind: String?,
+        webViewURL: String?, frameRequestURL: String?,
+        admitted: ((String?) -> Bool)?
+    ) -> ShellWindowDragOutcome {
         guard messageName == ShellWindowDragScript.messageName else { return .ignore }
         guard isMainFrame else { return .ignore }
         guard kind == ShellWindowDragScript.payloadKind else { return .ignore }
@@ -199,31 +202,39 @@ enum ShellWindowDrag {
 
     /// 合成拖动事件（纯函数：只吃窗口号/窗口系坐标/时间戳，WebKit/AppKit 类型在单测里
     /// 建不出来，故接缝取在事件本身上）。位置必须是**窗口坐标系**（见文件头）。
-    static func dragEvent(windowNumber: Int, at windowPoint: NSPoint,
-                          timestamp: TimeInterval) -> NSEvent? {
-        NSEvent.mouseEvent(with: .leftMouseDown,
-                           location: windowPoint,
-                           modifierFlags: [],
-                           timestamp: timestamp,
-                           windowNumber: windowNumber,
-                           context: nil,
-                           eventNumber: 0,
-                           clickCount: 1,
-                           pressure: 1)
+    static func dragEvent(
+        windowNumber: Int, at windowPoint: NSPoint,
+        timestamp: TimeInterval
+    ) -> NSEvent? {
+        NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: windowPoint,
+            modifierFlags: [],
+            timestamp: timestamp,
+            windowNumber: windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1)
     }
 
     /// 唯一副作用点：按当前鼠标位置起一次原生窗口拖拽。返回是否真的交给了 AppKit
     /// （不可移动/最小化/合成失败 → false）。`performDrag` 在手指未按下时立即返回
     /// （本机实测：不起拖、不挂起、不挪窗），故「按下与消息到达之间已抬键」不会挂住壳。
     @discardableResult
-    static func beginDrag(window: NSWindow,
-                          screenPoint: NSPoint = NSEvent.mouseLocation,
-                          timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+    static func beginDrag(
+        window: NSWindow,
+        screenPoint: NSPoint = NSEvent.mouseLocation,
+        timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
         guard window.isMovable, !window.isMiniaturized else { return false }
         let point = window.convertPoint(fromScreen: screenPoint)
-        guard let event = dragEvent(windowNumber: window.windowNumber,
-                                    at: point,
-                                    timestamp: timestamp) else { return false }
+        guard
+            let event = dragEvent(
+                windowNumber: window.windowNumber,
+                at: point,
+                timestamp: timestamp)
+        else { return false }
         window.performDrag(with: event)
         return true
     }
@@ -245,8 +256,10 @@ final class ShellWindowDragMessageHandler: NSObject, WKScriptMessageHandler {
         self.targetWindow = targetWindow
     }
 
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) {
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
         // 名称门先行：不匹配的通道连 body/闭包都不求值。
         guard message.name == ShellWindowDragScript.messageName else { return }
         let kind = (message.body as? [String: Any])?["kind"] as? String

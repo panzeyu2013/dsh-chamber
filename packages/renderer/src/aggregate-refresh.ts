@@ -1,13 +1,6 @@
 import type { InstanceAggregate, InstanceSnapshot, SessionRow } from '@dsh-chamber/dsh-chamber-client-core'
-
-/**
- * Decide which ready sources need an authoritative unary aggregate refresh: a
- * mounted producer normally suppresses unary work, but a not-ready -> ready
- * edge must pull once (the producer de-duplicates identical snapshots and may
- * have nothing new after a reconnect; previously-pushed sources keep their view
- * through the outage, never-pushed ones are replaced with `not-connected`).
- * One pull per connection generation restores the aggregate without a timer.
- */
+import type { SshStatusProjection } from './global.d.ts'
+import { rawInstanceIdFromSourceId } from './transport-source.ts'
 
 /**
  * Whether an aggregate is the DEGRADED unary-fallback view: ok state plus at
@@ -15,9 +8,12 @@ import type { InstanceAggregate, InstanceSnapshot, SessionRow } from '@dsh-chamb
  * them). An EMPTY workspace set is a legitimate mounted state, never synthetic.
  */
 export function isFallbackDerivedView(current: InstanceAggregate | undefined): boolean {
-  return current !== undefined && current.state === 'ok'
-    && current.workspaces.length > 0
-    && current.workspaces.some(workspace => workspace.synthetic === true)
+  return (
+    current !== undefined &&
+    current.state === 'ok' &&
+    current.workspaces.length > 0 &&
+    current.workspaces.some(workspace => workspace.synthetic === true)
+  )
 }
 
 /**
@@ -52,10 +48,7 @@ export function isFallbackDerivedView(current: InstanceAggregate | undefined): b
  * would still render the incoming derived basename; when the previous row has
  * none, the carried title becomes the display title.
  */
-export function retainSessionLabels(
-  previous: readonly SessionRow[] | undefined,
-  next: SessionRow[],
-): SessionRow[] {
+export function retainSessionLabels(previous: readonly SessionRow[] | undefined, next: SessionRow[]): SessionRow[] {
   if (previous === undefined || previous.length === 0 || next.length === 0) return next
   const byId = new Map(previous.map(row => [row.sessionId, row]))
   let carried = false
@@ -67,16 +60,14 @@ export function retainSessionLabels(
     if (typeof title !== 'string' || title === '') return row
     // Durable new activity ends the carry (see BOUND above): the authority has
     // re-read this session and still serves no title.
-    if (typeof prev.updatedAt === 'number' && typeof row.updatedAt === 'number'
-      && row.updatedAt > prev.updatedAt) return row
+    if (typeof prev.updatedAt === 'number' && typeof row.updatedAt === 'number' && row.updatedAt > prev.updatedAt)
+      return row
     carried = true
     // The incoming row has no durable title, so its own `displayTitle` is a
     // DERIVED label (cwd basename / id) — never keep it: it would shadow the
     // carried title in the official ladder (`displayTitle ?? title ?? ...`).
     const prevDisplayTitle = prev.displayTitle
-    const displayTitle = typeof prevDisplayTitle === 'string' && prevDisplayTitle !== ''
-      ? prevDisplayTitle
-      : title
+    const displayTitle = typeof prevDisplayTitle === 'string' && prevDisplayTitle !== '' ? prevDisplayTitle : title
     return {
       ...row,
       title,
@@ -99,14 +90,8 @@ export function retainSessionLabels(
  * permanent and archived sessions would resurface as openable rows. Never-pushed
  * / unmounted sources are NOT retainable (the fallback is their scope).
  */
-export function shouldRetainPushedAggregate(
-  mounted: boolean,
-  current: InstanceAggregate | undefined,
-): boolean {
-  return mounted === true
-    && current !== undefined
-    && current.state === 'ok'
-    && !isFallbackDerivedView(current)
+export function shouldRetainPushedAggregate(mounted: boolean, current: InstanceAggregate | undefined): boolean {
+  return mounted === true && current !== undefined && current.state === 'ok' && !isFallbackDerivedView(current)
 }
 
 /**
@@ -124,18 +109,22 @@ export function shouldRebaselineFallbackView(opts: {
   now: number
   reconnectBackoffMs: number
 }): boolean {
-  return opts.mounted === true
-    && opts.fallbackView === true
-    && (opts.lastReconnectAt === undefined || opts.now - opts.lastReconnectAt >= opts.reconnectBackoffMs)
+  return (
+    opts.mounted === true &&
+    opts.fallbackView === true &&
+    (opts.lastReconnectAt === undefined || opts.now - opts.lastReconnectAt >= opts.reconnectBackoffMs)
+  )
 }
 
 /** Only positive host evidence can repair the mounted list. The independent
  * unary list has no authoritative workspace, archive or pin projection. */
 export function repairMissingSessionRows(service: unknown, rows: readonly SessionRow[]): Promise<void> | undefined {
-  const sessions = service as {
-    list?: { getSnapshot?(): { phase?: string; byId?: Record<string, unknown> } }
-    refresh?(): Promise<void>
-  } | undefined
+  const sessions = service as
+    | {
+        list?: { getSnapshot?(): { phase?: string; byId?: Record<string, unknown> } }
+        refresh?(): Promise<void>
+      }
+    | undefined
   const list = sessions?.list?.getSnapshot?.()
   if (list?.phase !== 'ready' || !list.byId || typeof sessions?.refresh !== 'function') return
   const byId = list.byId
@@ -184,7 +173,9 @@ export function commitAggregatePull(
       // 键缺席时不产出键，合并对象与 current 逐字节一致，identity 去重门不会因这次落位抖动。
       // ids 与 known **同进同出**：两个独立 spread 能拼出「known:true 而 ids 缺席」的混合态
       // （derive 会把空集当成权威「真无置顶」），一个 spread 从形状上排除它。
-      ...(current.pinnedSessionIds === undefined ? {} : { pinnedSessionIds: current.pinnedSessionIds, pinSetKnown: current.pinSetKnown === true }),
+      ...(current.pinnedSessionIds === undefined
+        ? {}
+        : { pinnedSessionIds: current.pinnedSessionIds, pinSetKnown: current.pinSetKnown === true }),
       error: null,
     }
   }
@@ -260,9 +251,10 @@ export function archiveSetShrink(
   if (next.archiveSetKnown !== true) return []
   // Lost provenance (degraded / not-connected / never pushed): fall back to the
   // last AUTHORITATIVE set, or a purge during that window is invisible forever.
-  const previousSet = previous !== undefined && previous.state === 'ok' && previous.archiveSetKnown === true
-    ? previous.archivedSessionIds
-    : remembered
+  const previousSet =
+    previous !== undefined && previous.state === 'ok' && previous.archiveSetKnown === true
+      ? previous.archivedSessionIds
+      : remembered
   if (previousSet === undefined) return []
   const nextSet = new Set(next.archivedSessionIds)
   return previousSet.filter(id => !nextSet.has(id))
@@ -318,97 +310,134 @@ export function planSessionListRefresh(
   return { request: kept.length > 0, pending: kept }
 }
 
+export interface AggregateCoverage {
+  producers: Readonly<Record<string, true>>
+  status: Readonly<Record<string, Pick<SshStatusProjection, 'order' | 'link'>>>
+  localPort?: number
+}
+
+/** React can batch a down/ready cycle. Check route identity even for sources
+ * that stayed ready, without treating a verification or log revision as a reconnect. */
+function routeChanged(sourceId: string, before: AggregateCoverage, after: AggregateCoverage): boolean {
+  const rawId = rawInstanceIdFromSourceId(sourceId)
+  if (rawId === null) return before.localPort !== after.localPort
+  const old = before.status[rawId]
+  const next = after.status[rawId]
+  return (
+    old?.order?.owner !== next?.order?.owner ||
+    old?.link?.linkEpoch !== next?.link?.linkEpoch ||
+    old?.link?.registrationEpoch !== next?.link?.registrationEpoch
+  )
+}
+
+/** A fresh route always needs a read, even with a retained mounted snapshot.
+ * Losing a producer starts fallback once. Unrelated renders never restart it:
+ * row hints, retries, explicit writes and the watchdog have their own triggers. */
 export function planAggregateRefreshes(
   readySourceIds: readonly string[],
   previouslyReady: ReadonlySet<string>,
-  snapshotSources: Readonly<Record<string, true>>,
-): { refreshSourceIds: string[]; nextReady: Set<string> } {
+  previous: AggregateCoverage | undefined,
+  current: AggregateCoverage,
+): { refreshSourceIds: string[]; retireReads: string[]; nextReady: Set<string> } {
   const nextReady = new Set(readySourceIds)
-  const refreshSourceIds = readySourceIds.filter(sourceId =>
-    !previouslyReady.has(sourceId) || snapshotSources[sourceId] !== true,
-  )
-  return { refreshSourceIds, nextReady }
+  const retireReads = [...previouslyReady].filter(id => !nextReady.has(id))
+  const refreshSourceIds = readySourceIds.filter(id => {
+    if (!previouslyReady.has(id) || previous === undefined) return true
+    if (routeChanged(id, previous, current)) {
+      retireReads.push(id)
+      return true
+    }
+    return previous.producers[id] === true && current.producers[id] !== true
+  })
+  return { refreshSourceIds, retireReads, nextReady }
 }
 
-/** Coalescing queue for aggregate refresh waves: an edge arriving mid-wave stays
- *  pending for the next drain, not silently consumed by App's edge memory. */
+/**
+ * One bounded scheduler for ready edges, the watchdog and row hints. Take a
+ * source only when a slot is available. A waiting id stays cancellable and
+ * deduplicated, even when earlier sources are still reading their lists.
+ */
 export class AggregateRefreshQueue {
   readonly #pending = new Set<string>()
+  readonly #active = new Map<string, AbortController>()
+  #drain?: { idle: Promise<void>; pump: () => void }
 
   enqueue(sourceIds: readonly string[]): void {
     for (const sourceId of sourceIds) this.#pending.add(sourceId)
-  }
-
-  take(): string[] {
-    const sourceIds = [...this.#pending]
-    this.#pending.clear()
-    return sourceIds
+    this.#drain?.pump()
   }
 
   delete(sourceIds: Iterable<string>): void {
-    for (const sourceId of sourceIds) this.#pending.delete(sourceId)
+    for (const sourceId of sourceIds) {
+      this.#pending.delete(sourceId)
+      this.#active.get(sourceId)?.abort()
+    }
   }
 
   get size(): number {
     return this.#pending.size
   }
-}
 
-/**
- * Drain queued aggregate refreshes under a fixed concurrency cap: one wave at a
- * time, at most `concurrency` pulls in flight, every source of a wave pulled
- * exactly once (the queue already dedupes by source id). The drain loops until
- * the queue is empty, so a refresh edge arriving mid-wave is picked up by the
- * successor wave instead of being lost.
- *
- * This is the ONE bounded-wave implementation: the edge poll, the staleness
- * watchdog and the facts row hint all reach it (the row hint enqueues a single
- * source — the cap is shared, never bypassed).
- */
-export async function drainAggregateWaves(
-  queue: AggregateRefreshQueue,
-  concurrency: number,
-  pull: (sourceId: string) => Promise<void>,
-  onPullFailure?: (sourceId: string, error: unknown) => void,
-): Promise<void> {
-  while (queue.size > 0) {
-    const sourceIds = queue.take()
-    let cursor = 0
-    const worker = async (): Promise<void> => {
-      while (cursor < sourceIds.length) {
-        const sourceId = sourceIds[cursor]
-        cursor += 1
-        // 每项独立隔离（S5）：pull 拒绝只丢弃该项（计数走 onPullFailure，绝不重入队——
-        // 无界重入队 = 活锁），本波剩余项照常拉完，Promise.all 只在所有 worker 收工后
-        // resolve ⇒ 不产生孤儿 worker 与下一波叠加突破并发帽，也不逃成 unhandledRejection。
-        // 拉取自身的 deadline 在实例 unary 层（INSTANCE_UNARY_TIMEOUT_MS = 30s），这里不叠第二层。
-        try {
-          await pull(sourceId)
-        } catch (error) {
-          // 诊断 sink 必须自隔离：它自己抛错不得把 worker 打 reject——Promise.all 会提前
-          // settle，.finally 在其余 worker 仍在飞时复位并发帽，下一波就与残留 worker 叠加
-          // （破坏 4-pull 上限）。sink 的失败不改变本波纪律。
+  drain(
+    concurrency: number,
+    pull: (sourceId: string, signal: AbortSignal) => Promise<void>,
+    onPullFailure?: (sourceId: string, error: unknown) => void,
+  ): Promise<void> {
+    if (this.#drain) return this.#drain.idle
+    if (this.#pending.size === 0) return Promise.resolve()
+    const capacity = Math.max(1, Math.floor(concurrency))
+    let done!: () => void
+    const idle = new Promise<void>(resolve => {
+      done = resolve
+    })
+    const run = async (sourceId: string, signal: AbortSignal): Promise<void> => {
+      try {
+        await pull(sourceId, signal)
+      } catch (error) {
+        // Isolate each pull and its diagnostic sink. A failure never requeues itself.
+        if (!signal.aborted) {
           try {
             onPullFailure?.(sourceId, error)
-          } catch { /* 诊断失败不影响拉取纪律 */ }
+          } catch {
+            /* diagnostics only */
+          }
         }
+      } finally {
+        // Cancellation still occupies its slot until the read actually settles.
+        this.#active.delete(sourceId)
+        pump()
       }
     }
-    await Promise.all(Array.from(
-      { length: Math.min(Math.max(1, concurrency), sourceIds.length) },
-      () => worker(),
-    ))
+    let pumping = false
+    const pump = (): void => {
+      if (pumping) return
+      // A synchronous pull can enqueue another source or throw. Set iteration
+      // includes additions, so one pass also handles those reentrant calls.
+      pumping = true
+      for (const sourceId of this.#pending) {
+        if (this.#active.size >= capacity) break
+        if (this.#active.has(sourceId)) continue
+        this.#pending.delete(sourceId)
+        const controller = new AbortController()
+        this.#active.set(sourceId, controller)
+        void run(sourceId, controller.signal)
+      }
+      pumping = false
+      if (this.#active.size === 0) {
+        this.#drain = undefined
+        done()
+      }
+    }
+    this.#drain = { idle, pump }
+    pump()
+    return idle
   }
 }
 
 /** Staleness predicate for the aggregate watchdog: stale when a source never
  *  pushed or its last push is older than the threshold. This only schedules
  *  an authoritative read; a healthy source can be silent indefinitely. */
-export function isSnapshotStale(
-  lastSnapshotAt: number | undefined,
-  now: number,
-  stalenessMs: number,
-): boolean {
+export function isSnapshotStale(lastSnapshotAt: number | undefined, now: number, stalenessMs: number): boolean {
   return lastSnapshotAt === undefined || now - lastSnapshotAt > stalenessMs
 }
 
@@ -464,10 +493,7 @@ export function invalidateRemovedAggregateSources(
 }
 
 /** Identity-preserving source-list retirement used by mounted/prewarm queues. */
-export function withoutRemovedSourceIds(
-  sourceIds: string[],
-  removedSourceIds: ReadonlySet<string>,
-): string[] {
+export function withoutRemovedSourceIds(sourceIds: string[], removedSourceIds: ReadonlySet<string>): string[] {
   if (removedSourceIds.size === 0) return sourceIds
   const next = sourceIds.filter(sourceId => !removedSourceIds.has(sourceId))
   return next.length === sourceIds.length ? sourceIds : next
@@ -514,5 +540,7 @@ export function matchingRetiredSources(
   retired: readonly { sourceId: string; fingerprint: string }[],
   currentFingerprint: (sourceId: string) => string | undefined,
 ): Set<string> {
-  return new Set(retired.filter(source => currentFingerprint(source.sourceId) === source.fingerprint).map(source => source.sourceId))
+  return new Set(
+    retired.filter(source => currentFingerprint(source.sourceId) === source.fingerprint).map(source => source.sourceId),
+  )
 }

@@ -15,6 +15,21 @@ function fixture(t) {
   return { base, root, close: () => removeOwnedScratch(root), backing: 'test scratch' }
 }
 
+test('a release failure retains the original scratch initialization error and removes signal handlers', async t => {
+  const { base } = fixture(t)
+  const release = new Error('release failed')
+  const listeners = process.listeners('SIGINT')
+  const openRam = () => ({ root: join(base, 'missing'), close() { throw release } })
+  await assert.rejects(runInTestRam(process.execPath, [], { openRam }), error => {
+    assert.ok(error instanceof AggregateError)
+    assert.equal(error.errors.length, 2)
+    assert.equal(error.errors[0].code, 'ENOENT')
+    assert.equal(error.errors[1], release)
+    return true
+  })
+  assert.deepEqual(process.listeners('SIGINT'), listeners)
+})
+
 function processIsLive(pid) {
   try {
     return !execFileSync('/bin/ps', ['-p', String(pid), '-o', 'stat='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })

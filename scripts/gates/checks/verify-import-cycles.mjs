@@ -23,7 +23,10 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CHAMBER_SOURCE_ALIASES, resolveVendorSource } from '../../../packages/renderer/scripts/vendor-source-resolution.mjs'
+import {
+  CHAMBER_SOURCE_ALIASES,
+  resolveVendorSource,
+} from '../../../packages/renderer/scripts/vendor-source-resolution.mjs'
 import { isCliEntry } from '../../lib/cli.mjs'
 
 // The source-reuse toolchain already installs the TypeScript parser here.
@@ -51,10 +54,24 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
  * Directory names that never carry first-party source: build output, mirrors and
  * test fixtures live under them.
  */
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'lib', 'test', 'tests', 'test-fixtures', 'scripts', 'vendor', 'generated', 'coverage'])
+const SKIP_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'lib',
+  'test',
+  'tests',
+  'test-fixtures',
+  'scripts',
+  'vendor',
+  'generated',
+  'coverage',
+])
 const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 const TYPESCRIPT_EXTENSIONS = new Map([
-  ['.js', ['.ts', '.tsx']], ['.jsx', ['.tsx']], ['.mjs', ['.mts']], ['.cjs', ['.cts']],
+  ['.js', ['.ts', '.tsx']],
+  ['.jsx', ['.tsx']],
+  ['.mjs', ['.mts']],
+  ['.cjs', ['.cts']],
 ])
 
 /**
@@ -73,13 +90,12 @@ const TYPESCRIPT_EXTENSIONS = new Map([
  */
 export function sourceFiles(packagesDir = join(ROOT, 'packages')) {
   const files = []
-  const walk = (dir) => {
+  const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith('.')) walk(full)
-      } else if (entry.isFile() && EXTENSIONS.includes(extname(entry.name))
-        && !/\.d\.[cm]?ts$/u.test(entry.name)) {
+      } else if (entry.isFile() && EXTENSIONS.includes(extname(entry.name)) && !/\.d\.[cm]?ts$/u.test(entry.name)) {
         files.push(full)
       }
     }
@@ -100,22 +116,33 @@ export function parseEdges(text, file = 'source.ts') {
     }
   }
   const onlyTypeBindings = elements => elements.length > 0 && elements.every(element => element.isTypeOnly)
-  const visit = (node) => {
+  const visit = node => {
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause
       const named = clause?.namedBindings
-      add(node.moduleSpecifier, clause?.isTypeOnly === true || (clause?.name === undefined
-        && named !== undefined && ts.isNamedImports(named) && onlyTypeBindings(named.elements)))
+      add(
+        node.moduleSpecifier,
+        clause?.isTypeOnly === true ||
+          (clause?.name === undefined &&
+            named !== undefined &&
+            ts.isNamedImports(named) &&
+            onlyTypeBindings(named.elements)),
+      )
     } else if (ts.isExportDeclaration(node)) {
       const named = node.exportClause
-      add(node.moduleSpecifier, node.isTypeOnly || (named !== undefined
-        && ts.isNamedExports(named) && onlyTypeBindings(named.elements)))
+      add(
+        node.moduleSpecifier,
+        node.isTypeOnly || (named !== undefined && ts.isNamedExports(named) && onlyTypeBindings(named.elements)),
+      )
     } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
       add(node.argument.literal, true)
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       add(node.moduleReference.expression, node.isTypeOnly)
-    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-      || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+    ) {
       add(node.arguments[0])
     }
     ts.forEachChild(node, visit)
@@ -128,11 +155,19 @@ export function resolveSpec(fromFile, spec, sources) {
   const base = resolve(dirname(fromFile), spec)
   const extension = extname(base)
   const replacements = TYPESCRIPT_EXTENSIONS.get(extension) ?? []
-  const candidates = [base, ...replacements.map(ext => base.slice(0, -extension.length) + ext),
-    ...EXTENSIONS.map(ext => base + ext), ...EXTENSIONS.map(ext => join(base, 'index' + ext))]
+  const candidates = [
+    base,
+    ...replacements.map(ext => base.slice(0, -extension.length) + ext),
+    ...EXTENSIONS.map(ext => base + ext),
+    ...EXTENSIONS.map(ext => join(base, 'index' + ext)),
+  ]
   if (sources !== undefined) return candidates.find(candidate => sources.has(candidate)) ?? null
   for (const candidate of candidates) {
-    try { if (statSync(candidate).isFile()) return candidate } catch { /* keep trying */ }
+    try {
+      if (statSync(candidate).isFile()) return candidate
+    } catch {
+      /* keep trying */
+    }
   }
   return null
 }
@@ -149,7 +184,9 @@ export function workspaceSourceSpecifiers(packagesDir, files) {
     const directory = join(packagesDir, pkg.name)
     const file = join(directory, 'package.json')
     let text
-    try { text = readFileSync(file, 'utf8') } catch (error) {
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch (error) {
       if (error.code === 'ENOENT') continue
       throw error
     }
@@ -169,8 +206,10 @@ export function workspaceSourceSpecifiers(packagesDir, files) {
       }
       return undefined
     }
-    const subpaths = typeof declared === 'object' && Object.keys(declared).some(key => key.startsWith('.'))
-      ? declared : { '.': declared }
+    const subpaths =
+      typeof declared === 'object' && Object.keys(declared).some(key => key.startsWith('.'))
+        ? declared
+        : { '.': declared }
     for (const [key, entry] of Object.entries(subpaths)) {
       const specifier = key === '.' ? name : name + key.slice(1)
       const source = findSource(entry, false) ?? resolveVendorSource(specifier) ?? findSource(entry, true)
@@ -190,7 +229,9 @@ export function buildGraph(files, workspaceSpecifiers = new Map()) {
     const vTargets = new Set()
     const aTargets = new Set()
     for (const edge of edges) {
-      const target = edge.spec.startsWith('.') ? resolveSpec(file, edge.spec, sources) : workspaceSpecifiers.get(edge.spec)
+      const target = edge.spec.startsWith('.')
+        ? resolveSpec(file, edge.spec, sources)
+        : workspaceSpecifiers.get(edge.spec)
       if (target == null) continue
       aTargets.add(target)
       if (!edge.typeOnly) vTargets.add(target)
@@ -209,17 +250,24 @@ export function stronglyConnected(graph) {
   const stack = []
   const components = []
   let counter = 0
-  const visit = (node) => {
-    index.set(node, counter); low.set(node, counter); counter++
-    stack.push(node); onStack.add(node)
+  const visit = node => {
+    index.set(node, counter)
+    low.set(node, counter)
+    counter++
+    stack.push(node)
+    onStack.add(node)
     for (const next of graph.get(node) ?? []) {
-      if (!index.has(next)) { visit(next); low.set(node, Math.min(low.get(node), low.get(next))) }
-      else if (onStack.has(next)) low.set(node, Math.min(low.get(node), index.get(next)))
+      if (!index.has(next)) {
+        visit(next)
+        low.set(node, Math.min(low.get(node), low.get(next)))
+      } else if (onStack.has(next)) low.set(node, Math.min(low.get(node), index.get(next)))
     }
     if (low.get(node) === index.get(node)) {
       const component = []
       for (;;) {
-        const top = stack.pop(); onStack.delete(top); component.push(top)
+        const top = stack.pop()
+        onStack.delete(top)
+        component.push(top)
         if (top === node) break
       }
       components.push(component)
@@ -237,7 +285,12 @@ export function stronglyConnected(graph) {
 function report(cycles, label) {
   console.log(`${label}: ${cycles.length}`)
   for (const cycle of cycles) {
-    console.log(`  - ${cycle.map((f) => relative(ROOT, f)).sort().join(' <-> ')}`)
+    console.log(
+      `  - ${cycle
+        .map(f => relative(ROOT, f))
+        .sort()
+        .join(' <-> ')}`,
+    )
   }
 }
 
@@ -248,12 +301,16 @@ function selfTest() {
     writeFileSync(join(dir, 'b.ts'), "import { a } from './a.ts'\n")
     writeFileSync(join(dir, 'c.ts'), "import type { d } from './d.ts'\n")
     writeFileSync(join(dir, 'd.ts'), "import { type c } from './c.ts'\n")
-    const files = ['a.ts', 'b.ts', 'c.ts', 'd.ts'].map((name) => join(dir, name))
+    const files = ['a.ts', 'b.ts', 'c.ts', 'd.ts'].map(name => join(dir, name))
     const { value, all } = buildGraph(files)
     const valueCycles = stronglyConnected(value)
     const fullCycles = stronglyConnected(all)
     const ok = valueCycles.length === 1 && valueCycles[0].length === 2 && fullCycles.length === 2
-    console.log(ok ? 'self-test: OK (1 value cycle, 1 type-level cycle detected)' : `self-test: FAILED (value ${valueCycles.length}, full ${fullCycles.length})`)
+    console.log(
+      ok
+        ? 'self-test: OK (1 value cycle, 1 type-level cycle detected)'
+        : `self-test: FAILED (value ${valueCycles.length}, full ${fullCycles.length})`,
+    )
     process.exitCode = ok ? 0 : 1
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -261,30 +318,46 @@ function selfTest() {
 }
 
 function main() {
-  if (process.argv.includes('--self-test')) { selfTest(); return }
+  if (process.argv.includes('--self-test')) {
+    selfTest()
+    return
+  }
   const packagesDir = join(ROOT, 'packages')
   const files = sourceFiles(packagesDir)
   const { value, all } = buildGraph(files, workspaceSourceSpecifiers(packagesDir, files))
   const valueCycles = stronglyConnected(value)
   const fullCycles = stronglyConnected(all)
-  const typeCycles = fullCycles.filter((component) => {
+  const typeCycles = fullCycles.filter(component => {
     const key = [...component].sort().join('\u0000')
-    return !valueCycles.some((v) => [...v].sort().join('\u0000') === key)
+    return !valueCycles.some(v => [...v].sort().join('\u0000') === key)
   })
   console.log(`import-cycle gate: ${files.length} source file(s) scanned`)
   report(valueCycles, 'value (runtime) cycles')
   report(typeCycles, 'type-level cycles')
   let failed = false
   if (valueCycles.length > 0) {
-    console.error('FAIL: value import cycles make module evaluation order load-bearing — break the cycle or move the shared face into a leaf module.')
+    console.error(
+      'FAIL: value import cycles make module evaluation order load-bearing — break the cycle or move the shared face into a leaf module.',
+    )
     failed = true
   }
   for (const cycle of typeCycles) {
-    const actual = cycle.map((file) => relative(ROOT, file)).sort().join('\u0000')
-    const allowed = TYPE_CYCLE_ALLOWANCE.find((entry) => [...entry.files].sort().join('\u0000') === actual)
+    const actual = cycle
+      .map(file => relative(ROOT, file))
+      .sort()
+      .join('\u0000')
+    const allowed = TYPE_CYCLE_ALLOWANCE.find(entry => [...entry.files].sort().join('\u0000') === actual)
     if (allowed === undefined) {
-      console.error('FAIL: type-level cycle not in the allowance — make the SCC a leaf or add a documented allowance entry:')
-      console.error('  ' + cycle.map((file) => relative(ROOT, file)).sort().join(' <-> '))
+      console.error(
+        'FAIL: type-level cycle not in the allowance — make the SCC a leaf or add a documented allowance entry:',
+      )
+      console.error(
+        '  ' +
+          cycle
+            .map(file => relative(ROOT, file))
+            .sort()
+            .join(' <-> '),
+      )
       failed = true
     } else {
       console.log(`allowance: ${allowed.reason}`)
@@ -292,8 +365,18 @@ function main() {
   }
   for (const entry of TYPE_CYCLE_ALLOWANCE) {
     const allowed = [...entry.files].sort().join('\u0000')
-    if (!typeCycles.some((cycle) => cycle.map((file) => relative(ROOT, file)).sort().join('\u0000') === allowed)) {
-      console.error('FAIL: allowance entry no longer matches a type cycle — remove it in the same change that broke the cycle:')
+    if (
+      !typeCycles.some(
+        cycle =>
+          cycle
+            .map(file => relative(ROOT, file))
+            .sort()
+            .join('\u0000') === allowed,
+      )
+    ) {
+      console.error(
+        'FAIL: allowance entry no longer matches a type cycle — remove it in the same change that broke the cycle:',
+      )
       console.error('  ' + entry.reason)
       failed = true
     }

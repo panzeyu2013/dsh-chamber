@@ -19,9 +19,13 @@ function reuseForgeWorktreeRows(layers: readonly BundleLayer[]): boolean {
   const [patch] = standalone.patches
   if (!Array.isArray(patch?.insert) || patch.insert.length !== 2 || Object.keys(patch).length !== 1) return false
   // The official pair is flat. A group can hide another loader ID from the flat scan.
-  if (forge.patches.some(item => Array.isArray(item.insert)
-    && (item.id !== undefined || item.insert.some(entry => entry?.group)))) return false
-  const forgeRows = forge.patches.flatMap(item => Array.isArray(item.insert) ? item.insert : [])
+  if (
+    forge.patches.some(
+      item => Array.isArray(item.insert) && (item.id !== undefined || item.insert.some(entry => entry?.group)),
+    )
+  )
+    return false
+  const forgeRows = forge.patches.flatMap(item => (Array.isArray(item.insert) ? item.insert : []))
   for (const [id, name] of [
     ['worktree', '@deepseek-ai/dsh-experimental-worktree'],
     ['tool-worktree', standalonePackage],
@@ -29,8 +33,14 @@ function reuseForgeWorktreeRows(layers: readonly BundleLayer[]): boolean {
     const row = patch.insert.find(entry => entry?.id === id)
     const matches = forgeRows.filter(entry => entry?.id === id)
     const [other] = matches
-    if (row?.name !== name || Object.keys(row).length !== 2 ||
-        matches.length !== 1 || other?.name !== name || Object.keys(other).length !== 2) return false
+    if (
+      row?.name !== name ||
+      Object.keys(row).length !== 2 ||
+      matches.length !== 1 ||
+      other?.name !== name ||
+      Object.keys(other).length !== 2
+    )
+      return false
   }
 
   // Keep both selections and leave every profile override intact. Deselecting

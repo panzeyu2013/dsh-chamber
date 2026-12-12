@@ -19,12 +19,7 @@
 // The wire envelope is single-sourced in rpc-envelope.ts: envelope construction and
 // server-response validation are shared with the desktop probes; only the fetch-carrier
 // orchestration (pending table / settle-once / signal composition) stays here.
-import {
-  buildClientRequest,
-  HOST_IDENTITY_ARMS,
-  mintRpcId,
-  parseServerResponse,
-} from './rpc-envelope.ts'
+import { buildClientRequest, HOST_IDENTITY_ARMS, mintRpcId, parseServerResponse } from './rpc-envelope.ts'
 import { authCookieFor } from './browser-auth-cookie.ts'
 
 export {
@@ -87,7 +82,11 @@ class BoundedResponseError extends Error {
 async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
   const declared = response.headers.get('content-length')
   if (declared !== null && /^\d+$/.test(declared) && Number(declared) > maxBytes) {
-    try { await response.body?.cancel() } catch { /* best-effort carrier cleanup */ }
+    try {
+      await response.body?.cancel()
+    } catch {
+      /* best-effort carrier cleanup */
+    }
     throw new BoundedResponseError('too-large')
   }
   if (response.body === null) throw new BoundedResponseError('invalid-json')
@@ -101,7 +100,11 @@ async function readBoundedJson(response: Response, maxBytes: number): Promise<un
       if (done) break
       total += value.byteLength
       if (total > maxBytes) {
-        try { await reader.cancel() } catch { /* best-effort carrier cleanup */ }
+        try {
+          await reader.cancel()
+        } catch {
+          /* best-effort carrier cleanup */
+        }
         throw new BoundedResponseError('too-large')
       }
       chunks.push(value)
@@ -212,7 +215,7 @@ export class RpcTransportError extends Error {
 
 /** Normalize the per-call timeout policy: undefined → default, null → none. */
 function normalizeTimeout(timeoutMs: number | null | undefined): number | null {
-  return timeoutMs === null ? null : timeoutMs ?? DEFAULT_TIMEOUT_MS
+  return timeoutMs === null ? null : (timeoutMs ?? DEFAULT_TIMEOUT_MS)
 }
 
 /** Inputs to composeSignals (normalized timeout policy). */
@@ -288,7 +291,11 @@ export async function call(
 ): Promise<UnaryResponse> {
   const maxBytes = maxResponseBytes === undefined ? MAX_UNARY_RESPONSE_BYTES : maxResponseBytes
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
-    throw new RpcTransportError(`dsh unary ${method}: maxResponseBytes must be a positive safe integer`, 0, 'protocol_violation')
+    throw new RpcTransportError(
+      `dsh unary ${method}: maxResponseBytes must be a positive safe integer`,
+      0,
+      'protocol_violation',
+    )
   }
   const rpcId = mintRpcId()
   const timeout = normalizeTimeout(timeoutMs)
@@ -324,9 +331,10 @@ export async function call(
     const authCookie = authCookieFor(baseUrl)
     response = await fetch(new URL(`/api/${method}`, baseUrl), {
       method: 'POST',
-      headers: authCookie === undefined
-        ? { 'content-type': 'application/json' }
-        : { 'content-type': 'application/json', cookie: authCookie },
+      headers:
+        authCookie === undefined
+          ? { 'content-type': 'application/json' }
+          : { 'content-type': 'application/json', cookie: authCookie },
       // The envelope is single-sourced in rpc-envelope.ts; JSON.stringify preserves key order.
       body: JSON.stringify(buildClientRequest(rpcId, method, payload)),
       signal: composed.signal,
@@ -346,13 +354,13 @@ export async function call(
       throw fail(`dsh unary ${method}: request cancelled while reading response`, 0, cancellation)
     }
     if (error instanceof BoundedResponseError && error.kind === 'too-large') {
-      throw fail(
-        `dsh unary ${method}: response body exceeds ${maxBytes} bytes`,
-        response.status,
-        'response_too_large',
-      )
+      throw fail(`dsh unary ${method}: response body exceeds ${maxBytes} bytes`, response.status, 'response_too_large')
     }
-    throw fail(`dsh unary ${method}: response body is not JSON: ${String(error)}`, response.status, 'protocol_violation')
+    throw fail(
+      `dsh unary ${method}: response body is not JSON: ${String(error)}`,
+      response.status,
+      'protocol_violation',
+    )
   }
   // Cancellation owns the lifecycle: never accept or cache a response after its
   // connection generation has already died, even if buffering finished at the same edge.
@@ -373,9 +381,10 @@ export async function call(
     pendingTable.settle(rpcId, { rpcId, result })
     return { rpcId, result }
   }
-  const errorBranch = typeof result.error === 'object' && result.error !== null
-    ? result.error
-    : { code: 'unknown_rpc_code', message: 'malformed error branch', details: {} }
+  const errorBranch =
+    typeof result.error === 'object' && result.error !== null
+      ? result.error
+      : { code: 'unknown_rpc_code', message: 'malformed error branch', details: {} }
   // Business errors ride the resolve path; the surface-facing throw happens only after the entry settled.
   pendingTable.settle(rpcId, { rpcId, result })
   throw new RpcBusinessError(errorBranch)
@@ -429,34 +438,26 @@ export async function probeHostIdentity(
   // loop continues; any other carrier/business failure and any malformed 200 is terminal.
   for (const arm of HOST_IDENTITY_ARMS) {
     try {
-      const { result } = await call(
-        baseUrl,
-        arm.method,
-        arm.payload(),
-        {
-          signal,
-          generationSignal,
-          timeoutMs,
-          maxResponseBytes: arm.maxResponseBytes,
-        },
-      )
+      const { result } = await call(baseUrl, arm.method, arm.payload(), {
+        signal,
+        generationSignal,
+        timeoutMs,
+        maxResponseBytes: arm.maxResponseBytes,
+      })
       if (!arm.accept(result.value)) {
-        throw new RpcTransportError(
-          `dsh ${arm.method}: malformed value slot`,
-          0,
-          'protocol_violation',
-        )
+        throw new RpcTransportError(`dsh ${arm.method}: malformed value slot`, 0, 'protocol_violation')
       }
       if (arm.role === 'legacy') {
         // Warn only after a successful legacy answer; a fixed-size arm closes the episode.
         if (!legacyFallbackWarnedBaseUrls.has(baseUrl)) {
           legacyFallbackWarnedBaseUrls.add(baseUrl)
-          const fixedMethods = HOST_IDENTITY_ARMS.filter(candidate => candidate.role !== 'legacy')
-            .map(candidate => candidate.method)
+          const fixedMethods = HOST_IDENTITY_ARMS.filter(candidate => candidate.role !== 'legacy').map(
+            candidate => candidate.method,
+          )
           logger.warn(
-            `dsh host identity probe: the fixed-size identity methods (${fixedMethods.join(', ')}) are absent (HTTP 404); `
-            + `the legacy ${arm.method} probe answered — its response grows with session data (1 MiB cap). `
-            + '(reported once per legacy episode — re-armed when an identity method answers again)',
+            `dsh host identity probe: the fixed-size identity methods (${fixedMethods.join(', ')}) are absent (HTTP 404); ` +
+              `the legacy ${arm.method} probe answered — its response grows with session data (1 MiB cap). ` +
+              '(reported once per legacy episode — re-armed when an identity method answers again)',
           )
         }
       } else {

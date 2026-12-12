@@ -105,9 +105,12 @@ export function decodeResidentSnapshot(raw: unknown): ResidentSnapshotView {
   const release = raw.lastRelease
   if (isRecord(release) && typeof release.sourceId === 'string' && release.sourceId !== '') {
     const at = nonNegativeFinite(release.at)
-    if (at !== undefined) view.lastRelease = {
-      sourceId: release.sourceId, at, ...(release.automatic === true ? { automatic: true } : {}),
-    }
+    if (at !== undefined)
+      view.lastRelease = {
+        sourceId: release.sourceId,
+        at,
+        ...(release.automatic === true ? { automatic: true } : {}),
+      }
   }
   return view
 }
@@ -151,7 +154,10 @@ export function formatBytes(bytes: number): string {
  *  发布时刻）；`hiddenSinceMs` 只作无 lastActiveAt 时的兜底。**now 必须与 lastActiveAt 同一时基**
  *  （D2 契约 = 单调钟毫秒；组件用 performance.now()，绝不拿 Date.now() 去减它）；无法判定 =
  *  undefined，绝不猜 0。 */
-export function hiddenForMs(fact: Pick<ResidentFactLike, 'hiddenSinceMs' | 'lastActiveAt'>, now: number): number | undefined {
+export function hiddenForMs(
+  fact: Pick<ResidentFactLike, 'hiddenSinceMs' | 'lastActiveAt'>,
+  now: number,
+): number | undefined {
   if (typeof fact.lastActiveAt === 'number' && Number.isFinite(fact.lastActiveAt)) {
     const delta = now - fact.lastActiveAt
     if (delta >= 0) return delta
@@ -175,12 +181,18 @@ export type ResidentStateKey =
 /** 行状态 → 词典键（未知形状有独立文案，绝不冒充「后台常驻」）。 */
 export function residentStateKey(state: ResidentRowState): ResidentStateKey {
   switch (state) {
-    case 'active': return 'generalResidentStateActive'
-    case 'resident': return 'generalResidentStateResident'
-    case 'booting': return 'generalResidentStateBooting'
-    case 'failed': return 'generalResidentStateFailed'
-    case 'released': return 'generalResidentStateReleased'
-    default: return 'generalResidentStateUnknown'
+    case 'active':
+      return 'generalResidentStateActive'
+    case 'resident':
+      return 'generalResidentStateResident'
+    case 'booting':
+      return 'generalResidentStateBooting'
+    case 'failed':
+      return 'generalResidentStateFailed'
+    case 'released':
+      return 'generalResidentStateReleased'
+    default:
+      return 'generalResidentStateUnknown'
   }
 }
 
@@ -218,7 +230,7 @@ export function residentRowViews(input: {
   armedId: string | null
   now: number
 }): ResidentRowView[] {
-  return input.sources.map((fact) => {
+  return input.sources.map(fact => {
     const hiddenMs = fact.state === 'resident' ? hiddenForMs(fact, input.now) : undefined
     const busy = input.releasingId === fact.id
     const row: ResidentRowView = {
@@ -231,8 +243,12 @@ export function residentRowViews(input: {
       armed: input.armedId === fact.id,
       busy,
       settingsTarget: fact.settingsTarget === true,
-      releaseDisabled: busy || fact.state === 'active' || fact.state === 'booting'
-        || fact.state === 'released' || fact.settingsTarget === true,
+      releaseDisabled:
+        busy ||
+        fact.state === 'active' ||
+        fact.state === 'booting' ||
+        fact.state === 'released' ||
+        fact.settingsTarget === true,
     }
     // 可选字段只在已知时出现（缺失 = 未知，组件渲染占位符）——不用 undefined 显式占位。
     if (hiddenMs !== undefined) row.hiddenForMs = hiddenMs
@@ -300,10 +316,14 @@ export type SystemMemorySourceKey =
 /** 探测来源 → 词典键；未知来源原文不展示（来源名是机制词汇，不是用户可读错误）。 */
 export function systemMemorySourceKey(source: string | undefined): SystemMemorySourceKey {
   switch (source) {
-    case 'proc-meminfo': return 'generalResidentMemorySourceProcMeminfo'
-    case 'os-freemem': return 'generalResidentMemorySourceOsFreemem'
-    case 'vm-stat': return 'generalResidentMemorySourceVmStat'
-    default: return 'generalResidentMemorySourceUnknown'
+    case 'proc-meminfo':
+      return 'generalResidentMemorySourceProcMeminfo'
+    case 'os-freemem':
+      return 'generalResidentMemorySourceOsFreemem'
+    case 'vm-stat':
+      return 'generalResidentMemorySourceVmStat'
+    default:
+      return 'generalResidentMemorySourceUnknown'
   }
 }
 
@@ -325,9 +345,7 @@ export function systemMemoryView(raw: unknown): SystemMemoryView {
   }
 }
 
-export type PageHeapView =
-  | { kind: 'available'; used: string; limit: string }
-  | { kind: 'unavailable' }
+export type PageHeapView = { kind: 'available'; used: string; limit: string } | { kind: 'unavailable' }
 
 /** 页面 JS 堆视图：必须先有 usedJSHeapSize（上限缺失也判不可得，不展示半条读数）。 */
 export function pageHeapView(raw: unknown): PageHeapView {

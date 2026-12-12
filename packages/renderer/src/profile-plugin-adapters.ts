@@ -243,7 +243,9 @@ export function validateProfileAdapter(adapter: ProfilePluginAdapter): string[] 
   if (typeof adapter?.packageId !== 'string' || adapter.packageId.trim() === '') {
     problems.push('packageId must be a non-empty string')
   } else if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(adapter.packageId)) {
-    problems.push('packageId must be a valid npm package name addressable as a combo resource (no whitespace or extra slashes)')
+    problems.push(
+      'packageId must be a valid npm package name addressable as a combo resource (no whitespace or extra slashes)',
+    )
   }
   if (typeof adapter?.reason !== 'string' || adapter.reason.trim() === '') {
     problems.push('reason must be a non-empty string')
@@ -280,7 +282,11 @@ export function validateProfileAdapter(adapter: ProfilePluginAdapter): string[] 
   if (adapter?.requireHostRoute !== undefined && typeof adapter.requireHostRoute !== 'boolean') {
     problems.push('requireHostRoute must be a boolean')
   }
-  if (adapter?.requireHostRoute === true && baseUri === undefined && !(Array.isArray(rewrites) && rewrites.length > 0)) {
+  if (
+    adapter?.requireHostRoute === true &&
+    baseUri === undefined &&
+    !(Array.isArray(rewrites) && rewrites.length > 0)
+  ) {
     problems.push('requireHostRoute needs a host route rewrite')
   }
   if (rewrites !== undefined) {
@@ -288,20 +294,38 @@ export function validateProfileAdapter(adapter: ProfilePluginAdapter): string[] 
     else {
       const seen = new Set<string>()
       for (const rewrite of rewrites) {
-        if (typeof rewrite?.anchor !== 'string' || rewrite.anchor === '') problems.push('anchorRewrites[].anchor must be a non-empty string')
-        else if (rewrite.anchor.includes(PROFILE_DOCUMENT_BASE_URI)) problems.push('anchorRewrites[].anchor must not contain ' + PROFILE_DOCUMENT_BASE_URI + ' (owned by the baseUri transform)')
+        if (typeof rewrite?.anchor !== 'string' || rewrite.anchor === '')
+          problems.push('anchorRewrites[].anchor must be a non-empty string')
+        else if (rewrite.anchor.includes(PROFILE_DOCUMENT_BASE_URI))
+          problems.push(
+            'anchorRewrites[].anchor must not contain ' +
+              PROFILE_DOCUMENT_BASE_URI +
+              ' (owned by the baseUri transform)',
+          )
         else if (seen.has(rewrite.anchor)) problems.push('duplicate anchorRewrite ' + JSON.stringify(rewrite.anchor))
         if (typeof rewrite?.replacement !== 'string') problems.push('anchorRewrites[].replacement must be a string')
-        else if (rewrite.replacement.includes(PROFILE_DOCUMENT_BASE_URI)) problems.push('anchorRewrites[].replacement must not reintroduce ' + PROFILE_DOCUMENT_BASE_URI + ' (the patched text would still hit the control-plane root)')
+        else if (rewrite.replacement.includes(PROFILE_DOCUMENT_BASE_URI))
+          problems.push(
+            'anchorRewrites[].replacement must not reintroduce ' +
+              PROFILE_DOCUMENT_BASE_URI +
+              ' (the patched text would still hit the control-plane root)',
+          )
         seen.add(rewrite?.anchor ?? '')
       }
     }
   }
   const anchors = adapter?.factoryAnchors
   if (anchors !== undefined) {
-    if (typeof anchors.open !== 'string' || anchors.open === '') problems.push('factoryAnchors.open must be a non-empty string')
-    if (typeof anchors.close !== 'string' || anchors.close === '') problems.push('factoryAnchors.close must be a non-empty string')
-    if (anchors.closeOccurrence !== undefined && anchors.closeOccurrence !== 'first' && anchors.closeOccurrence !== 'last') problems.push('factoryAnchors.closeOccurrence must be "first" or "last"')
+    if (typeof anchors.open !== 'string' || anchors.open === '')
+      problems.push('factoryAnchors.open must be a non-empty string')
+    if (typeof anchors.close !== 'string' || anchors.close === '')
+      problems.push('factoryAnchors.close must be a non-empty string')
+    if (
+      anchors.closeOccurrence !== undefined &&
+      anchors.closeOccurrence !== 'first' &&
+      anchors.closeOccurrence !== 'last'
+    )
+      problems.push('factoryAnchors.closeOccurrence must be "first" or "last"')
   }
   if (rewrites !== undefined && Array.isArray(rewrites)) {
     for (let left = 0; left < rewrites.length; left += 1) {
@@ -310,11 +334,21 @@ export function validateProfileAdapter(adapter: ProfilePluginAdapter): string[] 
         const b = rewrites[right]?.anchor
         if (typeof a !== 'string' || typeof b !== 'string') continue
         if (a === b) continue
-        if (a.includes(b) || b.includes(a)) problems.push('anchorRewrites[].anchors must not be substrings of each other: ' + JSON.stringify(a) + ' / ' + JSON.stringify(b))
+        if (a.includes(b) || b.includes(a))
+          problems.push(
+            'anchorRewrites[].anchors must not be substrings of each other: ' +
+              JSON.stringify(a) +
+              ' / ' +
+              JSON.stringify(b),
+          )
       }
     }
     for (const rewrite of rewrites) {
-      if (typeof rewrite?.anchor === 'string' && typeof rewrite?.replacement === 'string' && rewrite.anchor === rewrite.replacement) {
+      if (
+        typeof rewrite?.anchor === 'string' &&
+        typeof rewrite?.replacement === 'string' &&
+        rewrite.anchor === rewrite.replacement
+      ) {
         problems.push('anchorRewrites[].replacement must differ from its anchor')
       }
     }
@@ -331,9 +365,7 @@ export function validateProfileAdapter(adapter: ProfilePluginAdapter): string[] 
 export function profilePluginPatch(adapter: ProfilePluginAdapter): ProfilePluginPatch {
   const witnesses = Array.isArray(adapter.witnesses) ? adapter.witnesses : []
   const anchorRewrites = Array.isArray(adapter.anchorRewrites) ? adapter.anchorRewrites : []
-  const anchors = witnesses.length
-    + (adapter.baseUri === undefined ? 0 : 1)
-    + anchorRewrites.length
+  const anchors = witnesses.length + (adapter.baseUri === undefined ? 0 : 1) + anchorRewrites.length
   return {
     packageId: adapter.packageId,
     reason: adapter.reason,
@@ -427,7 +459,8 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
     // Any baseURI access form the textual token transform cannot count is uncovered.
     if (bodyBaseUriWords !== bodyScan.total) return null
     if (out.includes(PROFILE_BASE_URI_LOCAL)) return null
-    out = out.slice(0, bodyStart) + body.split(PROFILE_DOCUMENT_BASE_URI).join(PROFILE_BASE_URI_LOCAL) + out.slice(bodyEnd)
+    out =
+      out.slice(0, bodyStart) + body.split(PROFILE_DOCUMENT_BASE_URI).join(PROFILE_BASE_URI_LOCAL) + out.slice(bodyEnd)
   }
 
   const metadata = adapter.metadata
@@ -435,12 +468,22 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
   const nameLiteral = metadata?.name === undefined ? undefined : JSON.stringify(metadata.name)
   const declarations = ["'use strict';", PROFILE_WRAPPER_MARKER]
   if (baseUri !== undefined) {
-    declarations.push('const ' + PROFILE_BASE_URI_LOCAL + ' = ' + PROFILE_BASE_PATH_PARAM + " === undefined ? globalThis.document.baseURI : new globalThis.URL(" + PROFILE_BASE_PATH_PARAM + " + '/', globalThis.location.origin).href;")
+    declarations.push(
+      'const ' +
+        PROFILE_BASE_URI_LOCAL +
+        ' = ' +
+        PROFILE_BASE_PATH_PARAM +
+        ' === undefined ? globalThis.document.baseURI : new globalThis.URL(' +
+        PROFILE_BASE_PATH_PARAM +
+        " + '/', globalThis.location.origin).href;",
+    )
   }
   out = out.replace(open, () => open + '\n    ' + declarations.join('\n    '))
 
-  const unsupported = 'dsh-chamber: optional profile adapter for ' + adapter.packageId
-    + ' requires the plugin factory to return an object with apply(ctx, ...args); function/class Cordis plugin forms are not supported by this layer'
+  const unsupported =
+    'dsh-chamber: optional profile adapter for ' +
+    adapter.packageId +
+    ' requires the plugin factory to return an object with apply(ctx, ...args); function/class Cordis plugin forms are not supported by this layer'
   const outer: string[] = [
     '    };',
     '    const apply = (ctx, ...args) => {',
@@ -448,18 +491,40 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
     "      const chamberBasePath = ctx.get('chamberBasePath', false);",
     "      const sourceBoundBasePath = ctx.get('chamberSourceBoundBasePath', false);",
     '      if (chamberInstanceId !== undefined && chamberBasePath === undefined) {',
-    '        throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' cannot resolve its per-entry base path (chamberInstanceId present without chamberBasePath)') + ');',
+    '        throw new Error(' +
+      JSON.stringify(
+        'dsh-chamber: optional profile adapter for ' +
+          adapter.packageId +
+          ' cannot resolve its per-entry base path (chamberInstanceId present without chamberBasePath)',
+      ) +
+      ');',
     '      }',
     "      if (chamberBasePath !== undefined && (typeof chamberInstanceId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(chamberInstanceId) || typeof chamberBasePath !== 'string' || !chamberBasePath.startsWith('/api/i/'))) {",
-    '        throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received an invalid chamberBasePath: ') + ' + JSON.stringify(chamberBasePath));',
+    '        throw new Error(' +
+      JSON.stringify(
+        'dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received an invalid chamberBasePath: ',
+      ) +
+      ' + JSON.stringify(chamberBasePath));',
     '      }',
     "      if (chamberInstanceId !== undefined && chamberBasePath !== '/api/i/' + chamberInstanceId) {",
-    '        throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received a chamberBasePath that does not belong to its instance: ') + ' + JSON.stringify(chamberBasePath));',
+    '        throw new Error(' +
+      JSON.stringify(
+        'dsh-chamber: optional profile adapter for ' +
+          adapter.packageId +
+          ' received a chamberBasePath that does not belong to its instance: ',
+      ) +
+      ' + JSON.stringify(chamberBasePath));',
     '      }',
     "      if (sourceBoundBasePath !== undefined || ctx.get('chamberRecovery', false) !== undefined) {",
     "        const fingerprint = ctx.get('chamberSourceFingerprint', false);",
     "        if (chamberBasePath === undefined || chamberInstanceId === 'local' || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) || sourceBoundBasePath !== chamberBasePath + '/_source/' + fingerprint) {",
-    '          throw new Error(' + JSON.stringify('dsh-chamber: optional profile adapter for ' + adapter.packageId + ' received an invalid source-bound base path') + ');',
+    '          throw new Error(' +
+      JSON.stringify(
+        'dsh-chamber: optional profile adapter for ' +
+          adapter.packageId +
+          ' received an invalid source-bound base path',
+      ) +
+      ');',
     '        }',
     '      }',
     '      const instance = createInstance(sourceBoundBasePath ?? chamberBasePath);',
@@ -471,7 +536,11 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
   ]
   if (injectLiteral !== undefined) outer.push('    const inject = ' + injectLiteral + ';')
   if (nameLiteral !== undefined) outer.push('    const name = ' + nameLiteral + ';')
-  const wrapperReturnLine = '    return { apply' + (injectLiteral === undefined ? '' : ', inject') + (nameLiteral === undefined ? '' : ', name') + ' };'
+  const wrapperReturnLine =
+    '    return { apply' +
+    (injectLiteral === undefined ? '' : ', inject') +
+    (nameLiteral === undefined ? '' : ', name') +
+    ' };'
   outer.push(wrapperReturnLine)
   const injectedText = declarations.join('\n') + '\n' + outer.join('\n')
   const openBefore = count(text, open)
@@ -480,7 +549,11 @@ export function applyProfileAdapter(text: string, adapter: ProfilePluginAdapter)
   if (finalCloseAt < 0) return null
   out = out.slice(0, finalCloseAt) + '\n' + outer.join('\n') + close + out.slice(finalCloseAt + close.length)
   if (out === text) return null
-  if (count(out, PROFILE_WRAPPER_MARKER) !== count(text, PROFILE_WRAPPER_MARKER) + count(injectedText, PROFILE_WRAPPER_MARKER)) return null
+  if (
+    count(out, PROFILE_WRAPPER_MARKER) !==
+    count(text, PROFILE_WRAPPER_MARKER) + count(injectedText, PROFILE_WRAPPER_MARKER)
+  )
+    return null
   if (count(out, open) !== openBefore) return null
   if (count(out, close) !== closeBefore) return null
   if (count(out, 'const instance = createInstance(sourceBoundBasePath ?? chamberBasePath);') !== 1) return null
@@ -531,16 +604,21 @@ export function classifyProfilePluginBundle(
   if (adapter !== null) return { kind: 'patch', patch: profilePluginPatch(adapter) }
   const resources = bundleComboResourceTokens(url)
   const matches = adapters.filter(({ packageId }) =>
-    resources.some(resource => resource === packageId || resource.startsWith(packageId + '/')))
+    resources.some(resource => resource === packageId || resource.startsWith(packageId + '/')),
+  )
   const candidate = matches.find(entry => entry.requireHostRoute === true) ?? matches[0]
   if (candidate !== undefined) {
     const requiresRoute = candidate.requireHostRoute === true
     return {
       kind: requiresRoute ? 'refuse' : 'unpatched',
       adapter: candidate,
-      message: 'dsh-chamber: the registered optional profile package ' + candidate.packageId
-        + ' appears in a combo resource that is not a single-id client.js bundle; '
-        + (requiresRoute ? 'refusing' : 'keeping') + ' the untouched script path — ' + candidate.reason,
+      message:
+        'dsh-chamber: the registered optional profile package ' +
+        candidate.packageId +
+        ' appears in a combo resource that is not a single-id client.js bundle; ' +
+        (requiresRoute ? 'refusing' : 'keeping') +
+        ' the untouched script path — ' +
+        candidate.reason,
     }
   }
   return { kind: 'none' }

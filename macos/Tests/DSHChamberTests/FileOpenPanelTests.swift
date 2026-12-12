@@ -8,6 +8,7 @@
 //
 import UniformTypeIdentifiers
 import XCTest
+
 @testable import DSHChamber
 
 final class FileOpenPanelTests: XCTestCase {
@@ -24,25 +25,31 @@ final class FileOpenPanelTests: XCTestCase {
 
     /// delegate 回调的参数投影：多选/目录/内容类型逐值透传。
     func testRequestProjectsParameters() {
-        let request = FileOpenPanelRequest.make(allowsMultipleSelection: true,
-                                                allowsDirectories: false,
-                                                allowedContentTypes: [.image, .pdf])
+        let request = FileOpenPanelRequest.make(
+            allowsMultipleSelection: true,
+            allowsDirectories: false,
+            allowedContentTypes: [.image, .pdf])
         XCTAssertTrue(request.allowsMultipleSelection)
         XCTAssertFalse(request.allowsDirectories)
         XCTAssertEqual(request.allowedContentTypes, [.image, .pdf])
-        let unrestricted = FileOpenPanelRequest.make(allowsMultipleSelection: false,
-                                                     allowsDirectories: true)
-        XCTAssertEqual(unrestricted.allowedContentTypes, [],
-                       "未暴露 allowedContentTypes 时 = 不限制（空数组）")
+        let unrestricted = FileOpenPanelRequest.make(
+            allowsMultipleSelection: false,
+            allowsDirectories: true)
+        XCTAssertEqual(
+            unrestricted.allowedContentTypes, [],
+            "未暴露 allowedContentTypes 时 = 不限制（空数组）")
     }
 
     /// 接线：请求原样到呈现器，选中 URL 原样回执（多选）。
     func testPresentForwardsRequestAndReturnsSelection() {
         let presenter = FakePresenter()
-        presenter.selection = [URL(fileURLWithPath: "/tmp/a.pdf"),
-                               URL(fileURLWithPath: "/tmp/b.pdf")]
-        let request = FileOpenPanelRequest.make(allowsMultipleSelection: true,
-                                                allowsDirectories: false)
+        presenter.selection = [
+            URL(fileURLWithPath: "/tmp/a.pdf"),
+            URL(fileURLWithPath: "/tmp/b.pdf"),
+        ]
+        let request = FileOpenPanelRequest.make(
+            allowsMultipleSelection: true,
+            allowsDirectories: false)
         var received: [URL]?
         FileOpenPanel.present(request, presenter: presenter) { received = $0 }
         XCTAssertEqual(presenter.requests, [request], "参数必须原样交给呈现器")
@@ -54,9 +61,12 @@ final class FileOpenPanelTests: XCTestCase {
         let presenter = FakePresenter()
         presenter.selection = []
         var received: [URL]?
-        FileOpenPanel.present(FileOpenPanelRequest.make(allowsMultipleSelection: true,
-                                                        allowsDirectories: false),
-                              presenter: presenter) { received = $0 }
+        FileOpenPanel.present(
+            FileOpenPanelRequest.make(
+                allowsMultipleSelection: true,
+                allowsDirectories: false),
+            presenter: presenter
+        ) { received = $0 }
         XCTAssertEqual(received, [], "取消必须回空数组（WebKit 契约：空/nil = 用户取消）")
     }
 }

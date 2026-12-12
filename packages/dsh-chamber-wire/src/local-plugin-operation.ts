@@ -6,14 +6,26 @@ const STAGES = ['install', 'enable', 'remove'] as const
 const PHASES = ['started', 'settled', 'unknown'] as const
 const APPLICATIONS = ['applied', 'restart-required', 'overridden', 'failed', 'cancelled'] as const
 const ERROR_CODES = [
-  'management-required', 'unaddressable', 'unknown-plugin', 'invalid-spec', 'already-installed',
-  'ambiguous-install', 'not-bundle', 'not-removable', 'stop-profile', 'bundle-in-use', 'stale-approval',
-  'incompatible-version', 'unsupported-platform', 'unexpected-package', 'operation-error',
+  'management-required',
+  'unaddressable',
+  'unknown-plugin',
+  'invalid-spec',
+  'already-installed',
+  'ambiguous-install',
+  'not-bundle',
+  'not-removable',
+  'stop-profile',
+  'bundle-in-use',
+  'stale-approval',
+  'incompatible-version',
+  'unsupported-platform',
+  'unexpected-package',
+  'operation-error',
 ] as const
 const RESTART_REASONS = ['no-hmr', 'package-moved', 'host-module', 'unmanaged-plugin', 'module-comparison'] as const
 
 export function diagnosticChoice<T extends string>(value: unknown, values: readonly T[]): T | undefined {
-  return typeof value === 'string' && (values as readonly string[]).includes(value) ? value as T : undefined
+  return typeof value === 'string' && (values as readonly string[]).includes(value) ? (value as T) : undefined
 }
 
 export function diagnosticId(value: unknown): string | undefined {
@@ -29,35 +41,45 @@ export function diagnosticCount(value: unknown): number | undefined {
 }
 
 export function diagnosticVersion(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length <= 128
-    && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.test(value) ? value : undefined
+  return typeof value === 'string' &&
+    value.length <= 128 &&
+    /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.test(value)
+    ? value
+    : undefined
 }
 
 function diagnosticPackage(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length <= 128
-    && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(value) ? value : undefined
+  return typeof value === 'string' &&
+    value.length <= 128 &&
+    /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(value)
+    ? value
+    : undefined
 }
 
 /** Loader identifiers can be labels or qualified package entries. Filesystem paths and URLs stay private. */
 export function diagnosticEntry(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length <= 128
-    && /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)?(?:@[a-z0-9][a-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9_.-]*(?:(?::|#)[A-Za-z0-9][A-Za-z0-9_.-]*)*$/u.test(value)
-    ? value : undefined
+  return typeof value === 'string' &&
+    value.length <= 128 &&
+    /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)?(?:@[a-z0-9][a-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9_.-]*(?:(?::|#)[A-Za-z0-9][A-Za-z0-9_.-]*)*$/u.test(
+      value,
+    )
+    ? value
+    : undefined
 }
 
 export interface LocalPluginOperation {
   id: string
   time?: string
-  reason: typeof REASONS[number]
-  stage: typeof STAGES[number]
-  phase: typeof PHASES[number]
+  reason: (typeof REASONS)[number]
+  stage: (typeof STAGES)[number]
+  phase: (typeof PHASES)[number]
   target?: string
-  application?: typeof APPLICATIONS[number]
+  application?: (typeof APPLICATIONS)[number]
   enabled?: boolean
   version?: string
   changed?: boolean
-  errorCode?: typeof ERROR_CODES[number]
-  restartReason?: typeof RESTART_REASONS[number]
+  errorCode?: (typeof ERROR_CODES)[number]
+  restartReason?: (typeof RESTART_REASONS)[number]
 }
 
 /** Select data fields from the manager event. Diagnostic messages and requested URLs never become report fields. */

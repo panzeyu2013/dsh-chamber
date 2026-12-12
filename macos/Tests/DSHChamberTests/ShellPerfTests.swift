@@ -5,6 +5,7 @@
 //  ShellPerf 的记账与格式化契约。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class ShellPerfTests: XCTestCase {
@@ -32,8 +33,9 @@ final class ShellPerfTests: XCTestCase {
         ShellPerf.markProcessStart(2_000)
         XCTAssertEqual(ShellPerf.msSinceT0(now: first), 0)
         XCTAssertEqual(ShellPerf.msSinceT0(now: first + 0.25), 250)
-        XCTAssertEqual(ShellPerf.bootLine("configure", now: first + 1.5),
-                       "[perf] boot configure +1500ms")
+        XCTAssertEqual(
+            ShellPerf.bootLine("configure", now: first + 1.5),
+            "[perf] boot configure +1500ms")
     }
 
     /// 未初始化时报告零，重新标记后按毫秒取整。

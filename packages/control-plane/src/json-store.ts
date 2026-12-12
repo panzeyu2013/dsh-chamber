@@ -78,9 +78,7 @@ export interface JsonStoreDroppedCounts {
  * Recovery state: null (healthy) or {source: 'main'|'backup', dropped} — the main
  * file is deliberately not rewritten after a recovery, so the state stays visible.
  */
-export type JsonStoreRecoveryState =
-  | { source: 'main' | 'backup'; dropped: JsonStoreDroppedCounts }
-  | null
+export type JsonStoreRecoveryState = { source: 'main' | 'backup'; dropped: JsonStoreDroppedCounts } | null
 
 /** Outcome of the onLoadValidate hook: the cleaned document and its dropped
  *  counters. */
@@ -125,10 +123,7 @@ export interface JsonStore {
   getDoc(): JsonStoreDocument
   getSnapshot(): Promise<JsonStoreDocument>
   mutate(mutator: JsonStoreMutator): Promise<JsonStoreMutateResult>
-  mutateIfMatch(
-    expectedRevision: number | undefined,
-    mutator: JsonStoreMutator,
-  ): Promise<JsonStoreMutateResult>
+  mutateIfMatch(expectedRevision: number | undefined, mutator: JsonStoreMutator): Promise<JsonStoreMutateResult>
   persist(doc?: JsonStoreDocument): Promise<boolean>
   getStatus(): JsonStoreStatus
 }
@@ -230,10 +225,12 @@ export function createJsonStore({
   /** A persist failure after rename is ambiguous: only exact stable bytes at the public path prove the intended revision is online. */
   function isExactMainReadback(expected: string): boolean {
     try {
-      return readPrivateFileNoFollow(filePath, {
-        ...(fileMode === undefined ? {} : { tightenMode: fileMode, requiredMode: fileMode }),
-        maxBytes: 64 * 1024 * 1024,
-      }).value === expected
+      return (
+        readPrivateFileNoFollow(filePath, {
+          ...(fileMode === undefined ? {} : { tightenMode: fileMode, requiredMode: fileMode }),
+          maxBytes: 64 * 1024 * 1024,
+        }).value === expected
+      )
     } catch {
       return false
     }
@@ -306,9 +303,7 @@ export function createJsonStore({
       return {
         doc,
         dropped: droppedCounts,
-        recoveryState: hasDropped(droppedCounts)
-          ? { source: 'main' as const, dropped: droppedCounts }
-          : null,
+        recoveryState: hasDropped(droppedCounts) ? { source: 'main' as const, dropped: droppedCounts } : null,
       }
     }
     let backupMissing = false
@@ -403,10 +398,7 @@ export function createJsonStore({
      * ('revision conflict') when doc.revision !== expectedRevision, before anything is
      * applied. `expectedRevision === undefined` disables the check.
      */
-    mutateIfMatch(
-      expectedRevision: number | undefined,
-      mutator: JsonStoreMutator,
-    ): Promise<JsonStoreMutateResult> {
+    mutateIfMatch(expectedRevision: number | undefined, mutator: JsonStoreMutator): Promise<JsonStoreMutateResult> {
       const doc: JsonStoreDocument = state ?? cloneInitial()
       if (expectedRevision !== undefined && doc.revision !== expectedRevision) {
         return Promise.reject(new JsonStoreRevisionConflictError(expectedRevision, doc.revision))

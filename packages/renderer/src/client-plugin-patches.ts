@@ -92,7 +92,8 @@ export interface ClientPluginPatch {
  * an absent one falls back to the document base (native dsh page). Kept identical to
  * the text spliced into the bundle so the unit suite can pin the URL semantics.
  */
-export const PATCHED_UPLOAD_BASE_EXPRESSION = 'basePath===void 0?document.baseURI:new URL(basePath+`/`,document.baseURI).href'
+export const PATCHED_UPLOAD_BASE_EXPRESSION =
+  'basePath===void 0?document.baseURI:new URL(basePath+`/`,document.baseURI).href'
 
 /** The authored source row for one stable patch key (the list is the single source). */
 function sourceOf(key: RuntimePluginPatchSource['key']): RuntimePluginPatchSource {
@@ -140,18 +141,26 @@ function anchorCount(text: string, anchor: string): number {
  * The upgrade verifier always requires the full current set of anchors.
  */
 export function applyChatImportUploadBasePatch(text: string): string | null {
-  const legacy = text.includes('const answer=await uploadArchive(file,workspaceId,onProgress,signal);')
-    && !/importFromAccount|ACCOUNT_ROUTE|deepseek-chat-import\/account/.test(text)
+  const legacy =
+    text.includes('const answer=await uploadArchive(file,workspaceId,onProgress,signal);') &&
+    !/importFromAccount|ACCOUNT_ROUTE|deepseek-chat-import\/account/.test(text)
   const required = legacy ? ARCHIVE_ANCHORS : IMPORT_ANCHORS
   if (required.some(anchor => anchorCount(text, anchor) !== 1)) return null
   const base = 'ctx.get(`chamberSourceBoundBasePath`)??ctx.get(`chamberBasePath`)'
   const bindCall = (call: string): string => call.slice(0, -1) + ',' + base + ')'
   let patched = text
-    .replace(CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_UPLOAD_ANCHOR
-      .replace('signal){', 'signal,basePath){')
-      .replace('document.baseURI', PATCHED_UPLOAD_BASE_EXPRESSION))
+    .replace(
+      CHAT_IMPORT_UPLOAD_ANCHOR,
+      CHAT_IMPORT_UPLOAD_ANCHOR.replace('signal){', 'signal,basePath){').replace(
+        'document.baseURI',
+        PATCHED_UPLOAD_BASE_EXPRESSION,
+      ),
+    )
     .replace(CHAT_IMPORT_CALL_ANCHOR, bindCall(CHAT_IMPORT_CALL_ANCHOR))
-    .replace(ARCHIVE_LIMIT, `const limit=Math.min(limits.value.maxUploadBytes,${PROXY_UPLOAD_BYTES});if(file.size>limit)`)
+    .replace(
+      ARCHIVE_LIMIT,
+      `const limit=Math.min(limits.value.maxUploadBytes,${PROXY_UPLOAD_BYTES});if(file.size>limit)`,
+    )
   if (!legacy) {
     patched = patched
       .replace(ACCOUNT_FUNCTION, ACCOUNT_FUNCTION.replace('signal){', 'signal,basePath){'))
@@ -181,7 +190,8 @@ export const DOCUMENT_PREVIEW_RESOLVE_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.an
  * absence falls back to the document base (native dsh page) — the same expression shape
  * PATCHED_UPLOAD_BASE_EXPRESSION uses for the chat-import upload.
  */
-export const PATCHED_PATH_IMAGES_BASE_EXPRESSION = 'chamberFileApiBase===void 0?document.baseURI:new URL(chamberFileApiBase+`/`,document.baseURI).href'
+export const PATCHED_PATH_IMAGES_BASE_EXPRESSION =
+  'chamberFileApiBase===void 0?document.baseURI:new URL(chamberFileApiBase+`/`,document.baseURI).href'
 
 /**
  * Fill the per-entry API base into the document preview's Markdown image resolver.
@@ -196,10 +206,14 @@ export function applyDocumentPreviewPathImagesBasePatch(text: string): string | 
     if (anchorCount(text, anchor) !== 1) return null
   }
   const patched = text
-    .replace(DOCUMENT_PREVIEW_BODY_ANCHOR,
-      'function MarkdownBody({content,resourceAddress,useResource,t,chamberFileApiBase}){')
-    .replace(DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
-      'markdownImageUrl(' + PATCHED_PATH_IMAGES_BASE_EXPRESSION + ',absolutePath,value)')
+    .replace(
+      DOCUMENT_PREVIEW_BODY_ANCHOR,
+      'function MarkdownBody({content,resourceAddress,useResource,t,chamberFileApiBase}){',
+    )
+    .replace(
+      DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
+      'markdownImageUrl(' + PATCHED_PATH_IMAGES_BASE_EXPRESSION + ',absolutePath,value)',
+    )
   // Structural re-check: both anchors are gone and the guarded base appears exactly once.
   for (const anchor of anchors) {
     if (patched.includes(anchor)) return null
@@ -219,17 +233,24 @@ export function applyDocumentPreviewHtmlFramePatch(text: string): string | null 
   if (anchors.some(anchor => anchorCount(text, anchor) !== 1)) return null
   const render = DOCUMENT_PREVIEW_HTML_FRAME_BINDING
   const patched = text
-    .replace(DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR,
-      'const html=createHtmlDocument(bundle);if(typeof ' + render + '===`function`){'
-      + 'setFrame({data,readRelated,html,previewId:crypto.randomUUID()})'
-      + '}else{const documentBlob=new Blob([html],{type:`text/html`});url=URL.createObjectURL(documentBlob);setFrame({data,readRelated,url})}')
-    .replace(DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
-      'const failed=()=> (0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});'
-      + 'if(frame.html!==void 0)return(0,react_jsx_runtime.jsx)(' + render
-      + ',{html:frame.html,name:frameName,title:t(`frame`),className:HtmlBody_module_css_default.frame,'
-      + 'loading:(0,react_jsx_runtime.jsx)(LoadingIndicator,{label:t(`loading`)}),'
-      + 'failed:failed(),fallback:(0,react_jsx_runtime.jsx)(BasicHtmlFrame,{data,frameName,t})},frame.previewId);'
-      + 'if(frame.url===void 0)return failed();')
+    .replace(
+      DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR,
+      'const html=createHtmlDocument(bundle);if(typeof ' +
+        render +
+        '===`function`){' +
+        'setFrame({data,readRelated,html,previewId:crypto.randomUUID()})' +
+        '}else{const documentBlob=new Blob([html],{type:`text/html`});url=URL.createObjectURL(documentBlob);setFrame({data,readRelated,url})}',
+    )
+    .replace(
+      DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
+      'const failed=()=> (0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});' +
+        'if(frame.html!==void 0)return(0,react_jsx_runtime.jsx)(' +
+        render +
+        ',{html:frame.html,name:frameName,title:t(`frame`),className:HtmlBody_module_css_default.frame,' +
+        'loading:(0,react_jsx_runtime.jsx)(LoadingIndicator,{label:t(`loading`)}),' +
+        'failed:failed(),fallback:(0,react_jsx_runtime.jsx)(BasicHtmlFrame,{data,frameName,t})},frame.previewId);' +
+        'if(frame.url===void 0)return failed();',
+    )
   if (anchors.some(anchor => patched.includes(anchor)) || anchorCount(patched, render) !== 2) return null
   return patched
 }
@@ -239,10 +260,13 @@ export function applyForgeReviewStoragePatch(text: string): string | null {
   // The current bundle uses PREFIX for review URLs and PREFIX$1 for storage.
   // The previous host used PREFIX only for storage. Keep each shape atomic.
   const current = FORGE_REVIEW_SOURCE.source.anchors
-  const anchors = text.includes(current[1]!) ? current
-    : current.map(anchor => anchor.replace('PREFIX$1', 'PREFIX'))
-  if (anchors.some(anchor => anchorCount(text, anchor) !== 1)
-    || anchorCount(text, 'new ReviewQueue(') !== 2 || anchorCount(text, 'new ViewedFiles(') !== 2) return null
+  const anchors = text.includes(current[1]!) ? current : current.map(anchor => anchor.replace('PREFIX$1', 'PREFIX'))
+  if (
+    anchors.some(anchor => anchorCount(text, anchor) !== 1) ||
+    anchorCount(text, 'new ReviewQueue(') !== 2 ||
+    anchorCount(text, 'new ViewedFiles(') !== 2
+  )
+    return null
 
   // The upstream confirmation opens the change request and clears the unknown
   // state through finish(false). Recover that guard without importing legacy text.
@@ -410,14 +434,23 @@ export function classifyClientPluginBundle(url: string): ClientPluginBundleMatch
       // Exact resource matching (not substring): a FORK id that merely contains an
       // official id must keep the untouched path. A malformed resource under the
       // registered package namespace (for example id/client.other.js) still refuses.
-      const registered = resources.some(resource => resource === patch.packageId || resource.startsWith(patch.packageId + '/'))
+      const registered = resources.some(
+        resource => resource === patch.packageId || resource.startsWith(patch.packageId + '/'),
+      )
       if (!registered) continue
       return {
         kind: 'refuse',
         patch,
-        message: 'dsh-chamber: the registered bundle URL for ' + patch.packageId
-          + ' is not a single-id \`<package>/client.js\` combo (' + url + '); refusing to load the unpatched bundle — '
-          + patch.reason + ' (anchors: ' + String(patch.anchors) + ')',
+        message:
+          'dsh-chamber: the registered bundle URL for ' +
+          patch.packageId +
+          ' is not a single-id \`<package>/client.js\` combo (' +
+          url +
+          '); refusing to load the unpatched bundle — ' +
+          patch.reason +
+          ' (anchors: ' +
+          String(patch.anchors) +
+          ')',
       }
     }
   }

@@ -15,8 +15,16 @@
 import type { TransportInstanceSpec } from './transport-provider.ts'
 
 export type LiveTransportIdentityField =
-  | 'kind' | 'transport' | 'host' | 'user' | 'sshPort' | 'remotePort'
-  | 'serviceName' | 'remoteDshHome' | 'insecureHttp' | 'spkiPin'
+  | 'kind'
+  | 'transport'
+  | 'host'
+  | 'user'
+  | 'sshPort'
+  | 'remotePort'
+  | 'serviceName'
+  | 'remoteDshHome'
+  | 'insecureHttp'
+  | 'spkiPin'
 
 export type SshCredentialEndpointField = 'host' | 'user' | 'sshPort'
 
@@ -66,16 +74,18 @@ export function liveTransportIdentityChanged(
   previous: Pick<TransportInstanceSpec, LiveTransportIdentityField>,
   next: Pick<TransportInstanceSpec, LiveTransportIdentityField>,
 ): boolean {
-  return previous.kind !== next.kind
-    || previous.transport !== next.transport
-    || previous.host !== next.host
-    || previous.user !== next.user
-    || previous.sshPort !== next.sshPort
-    || previous.remotePort !== next.remotePort
-    || previous.serviceName !== next.serviceName
-    || previous.remoteDshHome !== next.remoteDshHome
-    || previous.insecureHttp !== next.insecureHttp
-    || previous.spkiPin !== next.spkiPin
+  return (
+    previous.kind !== next.kind ||
+    previous.transport !== next.transport ||
+    previous.host !== next.host ||
+    previous.user !== next.user ||
+    previous.sshPort !== next.sshPort ||
+    previous.remotePort !== next.remotePort ||
+    previous.serviceName !== next.serviceName ||
+    previous.remoteDshHome !== next.remoteDshHome ||
+    previous.insecureHttp !== next.insecureHttp ||
+    previous.spkiPin !== next.spkiPin
+  )
 }
 
 /** SSH password identity: the authentication endpoint triple; forwarded port, service and

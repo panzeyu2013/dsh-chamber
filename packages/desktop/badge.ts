@@ -14,34 +14,29 @@ export const MAX_BADGE_COUNT = 9999
 
 /** IPC payload 白名单：`{ count: number }`，必须有限（结构化克隆可携带 NaN/Infinity）、
  * 非负、≤ MAX_BADGE_COUNT；小数按 Math.floor 归一，未知字段忽略。 */
-export function validateBadgeRequest(
-  raw: unknown,
-): { ok: true; count: number } | { ok: false; error: string } {
+export function validateBadgeRequest(raw: unknown): { ok: true; count: number } | { ok: false; error: string } {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: 'badge request must be an object' };
+    return { ok: false, error: 'badge request must be an object' }
   }
-  const record = raw as Record<string, unknown>;
-  const count = record.count;
+  const record = raw as Record<string, unknown>
+  const count = record.count
   if (typeof count !== 'number' || !Number.isFinite(count)) {
-    return { ok: false, error: 'badge count must be a finite number' };
+    return { ok: false, error: 'badge count must be a finite number' }
   }
-  const floored = Math.floor(count);
+  const floored = Math.floor(count)
   if (floored < 0) {
-    return { ok: false, error: 'badge count must be non-negative' };
+    return { ok: false, error: 'badge count must be non-negative' }
   }
   if (floored > MAX_BADGE_COUNT) {
-    return { ok: false, error: `badge count exceeds the ${MAX_BADGE_COUNT} hard cap` };
+    return { ok: false, error: `badge count exceeds the ${MAX_BADGE_COUNT} hard cap` }
   }
-  return { ok: true, count: floored };
+  return { ok: true, count: floored }
 }
 
 /** 设置裁决：badgeEnabled 关闭时强制按 0 处理（清除）——renderer 始终推真实计数，
-  * 主进程裁决归零；重新开启时 badgeTarget 经本函数（shell-core 的 reconcileBadgeCount）恢复。 */
-export function adjudicateBadgeCount(
-  settings: { badgeEnabled: boolean },
-  count: number,
-): number {
-  return settings.badgeEnabled ? count : 0;
+ * 主进程裁决归零；重新开启时 badgeTarget 经本函数（shell-core 的 reconcileBadgeCount）恢复。 */
+export function adjudicateBadgeCount(settings: { badgeEnabled: boolean }, count: number): number {
+  return settings.badgeEnabled ? count : 0
 }
 
 /** 平台能力门（v1）：setBadgeCount 只在 macOS（Dock）与 Linux（Unity launcher）有 OS 可见
@@ -55,15 +50,15 @@ export function badgePlatformGate(
   if (platform === 'darwin') {
     return setBadgeCountAvailable
       ? { supported: true, reason: '' }
-      : { supported: false, reason: 'app.setBadgeCount is unavailable on this Electron build' };
+      : { supported: false, reason: 'app.setBadgeCount is unavailable on this Electron build' }
   }
   if (platform === 'linux') {
     return setBadgeCountAvailable
       ? { supported: true, reason: '' }
-      : { supported: false, reason: 'app.setBadgeCount is unavailable on this Electron build' };
+      : { supported: false, reason: 'app.setBadgeCount is unavailable on this Electron build' }
   }
   if (platform === 'win32') {
-    return { supported: false, reason: 'Windows taskbar overlay badge is not wired in v1 (design 23 follow-up)' };
+    return { supported: false, reason: 'Windows taskbar overlay badge is not wired in v1 (design 23 follow-up)' }
   }
-  return { supported: false, reason: `unsupported platform for badge presentation: ${platform}` };
+  return { supported: false, reason: `unsupported platform for badge presentation: ${platform}` }
 }

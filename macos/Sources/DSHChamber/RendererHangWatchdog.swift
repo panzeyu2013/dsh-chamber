@@ -43,7 +43,7 @@ struct RendererHangWatchdog {
     private var nextProbeID: UInt64 = 0
     private var lastFrameCount: Int?
 
-    init() { }
+    init() {}
 
     mutating func noteFirstLoadFinished() {
         loadedOnce = true
@@ -101,11 +101,15 @@ struct RendererHangWatchdog {
         guard loadedOnce else { return .nothing }
         if let started = probeInFlightSince {
             guard now - started >= Self.probeTimeout,
-                  let id = activeProbeID else { return .nothing }
+                let id = activeProbeID
+            else { return .nothing }
             return noteProbeFailed(id: id)
         }
         if let last = lastProbeAt,
-           now - last < Self.probeInterval { return .nothing }
+            now - last < Self.probeInterval
+        {
+            return .nothing
+        }
         nextProbeID &+= 1
         activeProbeID = nextProbeID
         lastProbeAt = now
@@ -123,15 +127,19 @@ struct RendererProbeTiming {
     private let started: TimeInterval
     private let sent: TimeInterval
 
-    init(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
-         wall: TimeInterval = Date().timeIntervalSince1970) {
+    init(
+        uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        wall: TimeInterval = Date().timeIntervalSince1970
+    ) {
         started = uptime
-        sent = (wall * 1000).rounded(.down) / 1000 // JS Date.now() precision
+        sent = (wall * 1000).rounded(.down) / 1000  // JS Date.now() precision
     }
 
-    func sample(executedAt: TimeInterval?,
-                uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                wall: TimeInterval = Date().timeIntervalSince1970) -> (rtt: TimeInterval, slowReturn: Bool) {
+    func sample(
+        executedAt: TimeInterval?,
+        uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        wall: TimeInterval = Date().timeIntervalSince1970
+    ) -> (rtt: TimeInterval, slowReturn: Bool) {
         let rtt = uptime - started
         let budget = RendererHangWatchdog.inputBlockRtt
         guard rtt > budget, let executedAt, executedAt >= sent, executedAt <= wall else {
@@ -152,42 +160,42 @@ extension RendererHangWatchdog {
     /// internal（非 private）：单测在 JavaScriptCore 里直跑本字面量
     /// （RendererProgressScriptTests），不复制第二份脚本。
     static let progressScript = """
-    (function () {
-      if (document.visibilityState !== 'visible') return null;
-      var name = '__dshChamberFrameProgress';
-      function arm(state) {
-        if (state.armed) return;
-        state.armed = true;
-        requestAnimationFrame(function () { frame(state); });
-      }
-      // Only an explicit frame-stop fault stops progress. Ignore hostile getters.
-      function faultStopsLoop() {
-        try {
-          var injected = window.__dshChamberInjection;
-          if (injected === null
-              || (typeof injected !== 'object' && typeof injected !== 'function')) { return false; }
-          if (typeof injected.armed !== 'function') { return false; }
-          return injected.armed().indexOf('frame-stop') !== -1;
-        } catch (e) { return false; }
-      }
-      function frame(state) {
-        state.armed = false;
-        if (document.visibilityState !== 'visible') { return; }
-        if (faultStopsLoop()) { return; }
-        state.frames += 1;
-      }
-      var state = window[name];
-      if (!state) {
-        state = { frames: 0, armed: false };
-        Object.defineProperty(window, name, { value: state });
-      }
-      arm(state);
-      var executedAt = null;
-      try {
-        var now = Date.now();
-        if (Number.isFinite(now)) executedAt = now / 1000;
-      } catch (_) {}
-      return { frames: state.frames, executedAt: executedAt };
-    })()
-    """
+        (function () {
+          if (document.visibilityState !== 'visible') return null;
+          var name = '__dshChamberFrameProgress';
+          function arm(state) {
+            if (state.armed) return;
+            state.armed = true;
+            requestAnimationFrame(function () { frame(state); });
+          }
+          // Only an explicit frame-stop fault stops progress. Ignore hostile getters.
+          function faultStopsLoop() {
+            try {
+              var injected = window.__dshChamberInjection;
+              if (injected === null
+                  || (typeof injected !== 'object' && typeof injected !== 'function')) { return false; }
+              if (typeof injected.armed !== 'function') { return false; }
+              return injected.armed().indexOf('frame-stop') !== -1;
+            } catch (e) { return false; }
+          }
+          function frame(state) {
+            state.armed = false;
+            if (document.visibilityState !== 'visible') { return; }
+            if (faultStopsLoop()) { return; }
+            state.frames += 1;
+          }
+          var state = window[name];
+          if (!state) {
+            state = { frames: 0, armed: false };
+            Object.defineProperty(window, name, { value: state });
+          }
+          arm(state);
+          var executedAt = null;
+          try {
+            var now = Date.now();
+            if (Number.isFinite(now)) executedAt = now / 1000;
+          } catch (_) {}
+          return { frames: state.frames, executedAt: executedAt };
+        })()
+        """
 }

@@ -82,18 +82,27 @@ type StoredRow = Omit<PendingNotification, 'runId' | 'key'> & { runId?: SessionR
 function validStoredRow(value: unknown): value is StoredRow {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const row = value as Partial<StoredRow>
-  return (row.key === undefined || (typeof row.key === 'string' && row.key.length > 0 && row.key.length <= 1_024))
-    && (row.runId === undefined || isSessionRunId(row.runId))
-    && typeof row.sourceId === 'string' && row.sourceId.length > 0
-    && typeof row.sourceFingerprint === 'string' && row.sourceFingerprint.length > 0
-    && typeof row.sessionId === 'string' && row.sessionId.length > 0
-    && (row.kind === 'complete' || row.kind === 'ask' || row.kind === 'request')
-    && (row.watermark === undefined || isWatermark(row.watermark))
-    && (row.completionSeq === undefined || isWatermark(row.completionSeq))
-    && (row.hostObservedAt === undefined || isWatermark(row.hostObservedAt))
-    && typeof row.attempts === 'number' && Number.isSafeInteger(row.attempts) && row.attempts >= 0
-    && typeof row.nextAttemptAt === 'number' && Number.isSafeInteger(row.nextAttemptAt) && row.nextAttemptAt >= 0
-    && typeof row.blocked === 'boolean'
+  return (
+    (row.key === undefined || (typeof row.key === 'string' && row.key.length > 0 && row.key.length <= 1_024)) &&
+    (row.runId === undefined || isSessionRunId(row.runId)) &&
+    typeof row.sourceId === 'string' &&
+    row.sourceId.length > 0 &&
+    typeof row.sourceFingerprint === 'string' &&
+    row.sourceFingerprint.length > 0 &&
+    typeof row.sessionId === 'string' &&
+    row.sessionId.length > 0 &&
+    (row.kind === 'complete' || row.kind === 'ask' || row.kind === 'request') &&
+    (row.watermark === undefined || isWatermark(row.watermark)) &&
+    (row.completionSeq === undefined || isWatermark(row.completionSeq)) &&
+    (row.hostObservedAt === undefined || isWatermark(row.hostObservedAt)) &&
+    typeof row.attempts === 'number' &&
+    Number.isSafeInteger(row.attempts) &&
+    row.attempts >= 0 &&
+    typeof row.nextAttemptAt === 'number' &&
+    Number.isSafeInteger(row.nextAttemptAt) &&
+    row.nextAttemptAt >= 0 &&
+    typeof row.blocked === 'boolean'
+  )
 }
 
 function keyFor(intent: NotificationIntent & { runId: SessionRunId }): string {
@@ -109,7 +118,9 @@ function readStored(storage: NotificationStorageLike | undefined, key: string): 
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
     return parsed.filter(validStoredRow).slice(-NOTIFICATION_OUTBOX_LIMIT)
-  } catch { return [] }
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -134,8 +145,13 @@ function normalizeStored(row: StoredRow): { entry: PendingNotification; minted: 
  */
 function eventSignature(row: StoredRow): string {
   return JSON.stringify([
-    row.sourceId, row.sourceFingerprint, row.sessionId, row.kind,
-    row.watermark ?? null, row.completionSeq ?? null, row.hostObservedAt ?? null,
+    row.sourceId,
+    row.sourceFingerprint,
+    row.sessionId,
+    row.kind,
+    row.watermark ?? null,
+    row.completionSeq ?? null,
+    row.hostObservedAt ?? null,
   ])
 }
 
@@ -144,7 +160,11 @@ function eventSignature(row: StoredRow): string {
  * usual, never silently dropped) and removed only after v2 is persisted; an entry
  * that already exists in v2 is not duplicated.
  */
-function load(storage: NotificationStorageLike | undefined): { pending: PendingNotification[]; legacy: PendingNotification[]; repaired: boolean } {
+function load(storage: NotificationStorageLike | undefined): {
+  pending: PendingNotification[]
+  legacy: PendingNotification[]
+  repaired: boolean
+} {
   let repaired = false
   const adopt = (row: StoredRow): PendingNotification => {
     const { entry, minted } = normalizeStored(row)
@@ -199,7 +219,11 @@ export function createNotificationOutbox(
   const flush = (): void => {
     if (!dirty) return
     dirty = false
-    try { storage?.setItem(NOTIFICATION_OUTBOX_KEY, JSON.stringify([...pending.values()])) } catch { /* in-memory delivery continues */ }
+    try {
+      storage?.setItem(NOTIFICATION_OUTBOX_KEY, JSON.stringify([...pending.values()]))
+    } catch {
+      /* in-memory delivery continues */
+    }
   }
   const persist = (): void => {
     if (dirty) return
@@ -211,13 +235,19 @@ export function createNotificationOutbox(
     try {
       storage?.setItem(NOTIFICATION_OUTBOX_KEY, JSON.stringify([...pending.values()]))
       if (loaded.legacy.length > 0) storage?.removeItem(LEGACY_NOTIFICATION_OUTBOX_KEY)
-    } catch { /* 内存投递继续；v1 留到下次 boot */ }
+    } catch {
+      /* 内存投递继续；v1 留到下次 boot */
+    }
   }
   // 采纳即落盘（身份只 mint 一次）：缺 runId 的存量行一旦补上身份就必须写回，否则下次 boot
   // 会再造一个新 nonce——行键漂移、与宿主已持的回执脱钩。v1 journal 在同一次写里搬到 v2；
   // 写失败则保留 v1 供下次 boot 再采纳。
   // 存量别名键一次性清理（见 LEGACY_COMPLETION_ALIAS_KEY）。
-  try { storage?.removeItem(LEGACY_COMPLETION_ALIAS_KEY) } catch { /* storage is best-effort */ }
+  try {
+    storage?.removeItem(LEGACY_COMPLETION_ALIAS_KEY)
+  } catch {
+    /* storage is best-effort */
+  }
   const inFlight = new Map<string, number>()
   let nextAttemptId = 1
   const dueAt = (entry: PendingNotification, at: number): number =>
@@ -261,8 +291,12 @@ export function createNotificationOutbox(
      * stamped when it is provably the same run; an already-classified or permanently
      * failed edge answers only for its OWN identity.
      */
-    associateCompletion(sourceId: string, fingerprint: string, sessionId: string,
-                        observed: ObservedCompletion): boolean {
+    associateCompletion(
+      sourceId: string,
+      fingerprint: string,
+      sessionId: string,
+      observed: ObservedCompletion,
+    ): boolean {
       const keys = completionKeys.get(sourceKey(sourceId, fingerprint))?.get(sessionId)
       if (keys === undefined) return false
       for (const key of keys) {
@@ -273,8 +307,12 @@ export function createNotificationOutbox(
           // through its OWN identity. An unwatermarked blocked entry never absorbs a
           // later run - only an agreeing host sequence can identify its run.
           if (entry.watermark === observed.watermark) return true
-          if (entry.completionSeq !== undefined && observed.completionSeq !== undefined
-              && entry.completionSeq === observed.completionSeq) return true
+          if (
+            entry.completionSeq !== undefined &&
+            observed.completionSeq !== undefined &&
+            entry.completionSeq === observed.completionSeq
+          )
+            return true
           continue
         }
         // SAME-DOMAIN fence: the runtime edge anchored on the host `updatedAt` it
@@ -286,8 +324,12 @@ export function createNotificationOutbox(
         if (entry.hostObservedAt !== undefined && observed.hostUpdatedAt > entry.hostObservedAt) continue
         // A carried host sequence that disagrees is a different run, whatever the
         // two host times say (a clock step can make a newer run look older).
-        if (entry.completionSeq !== undefined && observed.completionSeq !== undefined
-            && entry.completionSeq !== observed.completionSeq) continue
+        if (
+          entry.completionSeq !== undefined &&
+          observed.completionSeq !== undefined &&
+          entry.completionSeq !== observed.completionSeq
+        )
+          continue
         pending.set(key, {
           ...entry,
           watermark: observed.watermark,
@@ -331,7 +373,8 @@ export function createNotificationOutbox(
       const attempts = entry.attempts + 1
       const permanent = outcome === 'permanent'
       pending.set(attempt.key, {
-        ...entry, attempts,
+        ...entry,
+        attempts,
         blocked: permanent,
         // (A terminal failure stays blocked: associateCompletion never stamps a blocked entry, so
         // it can never absorb a later run's host watermark.)
@@ -365,7 +408,9 @@ export function createNotificationOutbox(
       }
       if (changed) persist()
     },
-    entries(): readonly PendingNotification[] { return [...pending.values()] },
+    entries(): readonly PendingNotification[] {
+      return [...pending.values()]
+    },
   }
 }
 

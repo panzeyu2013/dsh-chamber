@@ -101,7 +101,10 @@ export async function fetchRegistryResponse(
   }
 }
 
-function createDeadline(external: AbortSignal | undefined, timeoutMs: number): {
+function createDeadline(
+  external: AbortSignal | undefined,
+  timeoutMs: number,
+): {
   signal: AbortSignal
   cleanup: () => void
 } {
@@ -176,11 +179,7 @@ export async function fetchRegistryMetadata(
       await response.body?.cancel().catch(() => {})
       throw new Error(`registry metadata fetch failed: HTTP ${response.status} for ${packageName}`)
     }
-    const doc = await readJsonLimited(
-      response,
-      opts?.maxBytes ?? DEFAULT_REGISTRY_METADATA_MAX_BYTES,
-      deadline.signal,
-    )
+    const doc = await readJsonLimited(response, opts?.maxBytes ?? DEFAULT_REGISTRY_METADATA_MAX_BYTES, deadline.signal)
     return parseRegistryMetadata(doc, packageName, origin, registryRedirectOrigins(origin))
   } finally {
     deadline.cleanup()
@@ -262,4 +261,3 @@ function pickLatest(distTags: { latest?: unknown } | undefined, versions: readon
   }
   return versions.length > 0 ? versions[0] : null
 }
-

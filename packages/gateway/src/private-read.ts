@@ -3,7 +3,11 @@
  * control-plane no-follow/inode discipline. ENOENT is the only "not there" outcome;
  * every other failure is rethrown loud, never flattened into a default.
  */
-import { readPrivateFileNoFollow, type PrivateFileIdentity, type PrivateFileReadOptions } from '@dsh-chamber/control-plane'
+import {
+  readPrivateFileNoFollow,
+  type PrivateFileIdentity,
+  type PrivateFileReadOptions,
+} from '@dsh-chamber/control-plane'
 
 export interface PrivateFileReadEntry {
   value: string

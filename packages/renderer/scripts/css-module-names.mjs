@@ -1,3 +1,29 @@
+import { createHash } from 'node:crypto'
+
+/**
+ * Derive both sides of the CSS Modules mapping from the existing scoped
+ * identity. Never depend on traversal order or the absolute checkout path.
+ * A collision must fail the build before two selectors can share a class.
+ */
+export function createProductionCssModuleNames(
+  compact = key => '_' + createHash('sha256').update(key).digest('base64url').slice(0, 6),
+) {
+  const identify = createCssModuleNames()
+  const names = new Map()
+  const owners = new Map()
+  return (name, filename, css) => {
+    const key = identify(name, filename, css)
+    const existing = names.get(key)
+    if (existing !== undefined) return existing
+    const id = compact(key)
+    const owner = owners.get(id)
+    if (owner !== undefined) throw new Error(`CSS Modules collision for ${id} between ${owner} and ${key}`)
+    owners.set(id, key)
+    names.set(key, id)
+    return id
+  }
+}
+
 /** Preserve Vite's default CSS Modules names with one hash per stylesheet. */
 export function createCssModuleNames() {
   const stylesheets = new Map()

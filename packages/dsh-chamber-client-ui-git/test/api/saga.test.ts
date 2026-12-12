@@ -221,7 +221,7 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
   assert.match(coordinator, /hostCreate: input => gitWorktreeApi\.create\(client, input, preview\), isAmbiguousHostFailure: isAmbiguousGitRpcFailure,/)
   // The checkout session is rooted in the SOURCE (main) workspace, then entered.
   assert.match(coordinator, /const \{ workspaceId \} = main;? const session = await resolveCheckoutSession/)
-  assert.match(coordinator, /createSessionForSource\(sourceId, workspaceId, \{ \.\.\.identity, origin: 'user', workingDirectory: path \}, client\.fingerprint\)/)
+  assert.match(coordinator, /createSessionForSource\(\s*sourceId,\s+workspaceId,\s+\{ \.\.\.identity, origin: 'user', workingDirectory: path \},\s+client\.fingerprint,?\s*\)/)
   assert.match(coordinator, /gitWorktreeApi\.enter\(client, \{ sessionId, path \}\)/)
   // Exactly one labelled session-creation site remains (the sidebar ledger lock).
   assert.equal((coordinator.match(/origin: 'user'/gu) ?? []).length, 1,
@@ -266,7 +266,7 @@ test('PR1 wiring lock: create is host-only and a new session is source workspace
     'the reuse lookup must stay after the target-health gate')
   assert.ok(probeAt > createBody.indexOf('source-workspace-missing'),
     'the reuse lookup must stay after the source-workspace gate')
-  assert.ok(probeAt < createBody.indexOf('createSessionForSource(sourceId, workspaceId'),
+  assert.ok(probeAt < createBody.search(/createSessionForSource\(\s*sourceId,\s+workspaceId/u),
     'the blank candidate must be selected before the host claim')
 })
 

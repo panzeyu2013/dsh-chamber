@@ -142,14 +142,21 @@ export function stepCompletionArm(
       // 行来源只认"首次观察来自状态事件"（列表播种不带该位）。
       if (input.listKnown === true && input.listComplete !== true) {
         for (const [id, row] of Object.entries(input.rows)) {
-          if (id !== input.readIntent && row?.beforeBaseline === true && row.running === false
-              && prevRunning[id] === undefined) {
+          if (
+            id !== input.readIntent &&
+            row?.beforeBaseline === true &&
+            row.running === false &&
+            prevRunning[id] === undefined
+          ) {
             arms[id] = true
           }
         }
       }
-    } else if (input.current !== undefined && prevRunning[input.current] === true
-      && input.rows[input.current]?.running === false) {
+    } else if (
+      input.current !== undefined &&
+      prevRunning[input.current] === true &&
+      input.rows[input.current]?.running === false
+    ) {
       // The hole: the vendor suppressed this completion as main-retained, while the user
       // is not attending this source (another painted source, or the app is in the
       // background). Exactly one candidate per source (the current row).
@@ -167,10 +174,7 @@ export function stepCompletionArm(
  * exact comparison a false-only step would report no change, the caller would
  * skip persisting the memory, and the second arm could re-fire after a read.
  */
-function sameRunningMemory(
-  left: Readonly<Record<string, boolean>>,
-  right: Readonly<Record<string, boolean>>,
-): boolean {
+function sameRunningMemory(left: Readonly<Record<string, boolean>>, right: Readonly<Record<string, boolean>>): boolean {
   const keys = new Set([...Object.keys(left), ...Object.keys(right)])
   for (const key of keys) {
     if (left[key] !== right[key]) return false

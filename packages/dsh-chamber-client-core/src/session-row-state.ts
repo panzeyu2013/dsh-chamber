@@ -130,10 +130,7 @@ export type SubagentActivity = 'none' | 'running' | 'unknown'
  * 报 `running`——断连来源上残留的计数不是「正在干活」的证据。行只带稀疏计数
  * （历史生产者/通道 overylay）时用同一守卫兜底，调用方不再各写一遍。
  */
-export function subagentActivityOf(
-  facts: SessionRowStateFacts | undefined,
-  stale?: boolean,
-): SubagentActivity {
+export function subagentActivityOf(facts: SessionRowStateFacts | undefined, stale?: boolean): SubagentActivity {
   const guarded = stale === true || facts?.stale === true
   const declared = facts?.subagentActivity
   if (declared !== undefined) return guarded && declared === 'running' ? 'unknown' : declared

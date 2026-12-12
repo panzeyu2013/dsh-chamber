@@ -30,7 +30,7 @@ export interface RepoLayoutPlan {
  * @returns one entry per repository, in snapshot order.
  */
 export function repoLayouts(snapshot: GitWorktreeSnapshot): RepoLayoutPlan[] {
-  return snapshot.repos.map((repo) => {
+  return snapshot.repos.map(repo => {
     const mainWorkspaceId = repo.worktrees.find(worktree => worktree.isMain)?.workspaceId ?? null
     const unregistered: UnregisteredWorktreeInfo[] = []
     for (const worktree of repo.worktrees) {

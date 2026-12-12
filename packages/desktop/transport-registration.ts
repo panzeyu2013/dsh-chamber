@@ -8,15 +8,18 @@ export function authHeadersFingerprint(headers: Record<string, string> | undefin
   // able to collide with a different header set (the previous join let
   // {a: 'x|b:y'} and {a: 'x', b: 'y'} hash identically, which would keep the old
   // credential registered under a health-only update).
-  const canonical = headers === undefined
-    ? 'none'
-    : JSON.stringify(Object.keys(headers).sort().map(key => [key, headers[key]]))
+  const canonical =
+    headers === undefined
+      ? 'none'
+      : JSON.stringify(
+          Object.keys(headers)
+            .sort()
+            .map(key => [key, headers[key]]),
+        )
   return createHash('sha256').update(canonical).digest('hex')
 }
 
-export function sanitizedRegistrationHeaders(
-  headers: Record<string, string>,
-): Record<string, string> | undefined {
+export function sanitizedRegistrationHeaders(headers: Record<string, string>): Record<string, string> | undefined {
   return Object.keys(headers).length === 0 ? undefined : headers
 }
 

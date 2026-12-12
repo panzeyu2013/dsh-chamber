@@ -52,6 +52,6 @@ export function verifyRuntimeClientClosure(
     return { ok: false, missing: [...RUNTIME_CLOSURE_REQUIRED] }
   }
   const exists = options.exists ?? existsSync
-  const missing = RUNTIME_CLOSURE_REQUIRED.filter((entry) => !exists(path.join(workspaceDir, entry)))
+  const missing = RUNTIME_CLOSURE_REQUIRED.filter(entry => !exists(path.join(workspaceDir, entry)))
   return { ok: missing.length === 0, missing }
 }

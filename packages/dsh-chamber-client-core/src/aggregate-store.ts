@@ -10,7 +10,9 @@ import type { SessionAuthoritySnapshot } from './session-fact-reconcile.ts'
 import { assertSingletonModule } from './singleton.ts'
 import { cancelPreparedSessionNavigation, cancelSessionNavigation } from './open-intent.ts'
 import {
-  publishSessionCreationInstrument, sessionCreationLedger, type SessionCreationOrigin,
+  publishSessionCreationInstrument,
+  sessionCreationLedger,
+  type SessionCreationOrigin,
 } from './session-create-ledger.ts'
 
 export type { ChamberServerWorkspace } from './aggregate-types.ts'
@@ -27,9 +29,7 @@ export const SOURCE_PHASE_UNKNOWN = 'unknown'
 
 /** Fail-closed validation for the immutable Context proof bound by shell.ts. */
 export function isValidProducerSourceFingerprint(sourceId: string, value: unknown): value is string {
-  return sourceId === 'local'
-    ? value === 'local'
-    : typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+  return sourceId === 'local' ? value === 'local' : typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 }
 
 /** 会话事实档位（判定与展示分离：判定只用事实本身）。 */
@@ -441,37 +441,40 @@ export interface InstanceRuntimeReport {
    * Every listed session (edge memory for the App's N-ctx completion arm): live running,
    * sparse `pending`/`failed`, official `completed`, non-zero `runningSubagents`.
    */
-  sessions: Record<string, {
-    running?: boolean
-    completed?: boolean
-    /** Host-observed completion-failure fact (`sessionStatus.completionFailed`), sparse: `true`
-     *  only; presentation-only — the notification edge never reads it (design 14 §D4). */
-    failed?: boolean
-    pending?: 'approval' | 'plan-review' | 'question'
-    /**
-     * Run identity of this row's current/last episode (I1): the producer mints ONE
-     * chamber-family SessionRunId per observed run episode, so the App keys runtime-edge
-     * notifications by identity instead of a watermark guess. A row keeps its last run id
-     * after the run ends (the completion still belongs to it); a fresh run mints a new one.
-     */
-    runId?: string
-    /** I3 修正 provenance：running=false 来自侧栏 tier-3 写回而非宿主完成边沿（无 host 域 observed `completedAt` 时不产通知候选；蓝点仍由修正臂武装；缺席 = 未修正，fail-open）。 */
-    corrected?: boolean
-    /** Host-domain `updatedAt` of this row (read ordering anchor for the App's runtime-completion adoption; never a read watermark). */
-    updatedAt?: number
-    /** Running subagent descendants (vendor runningSubagentCount semantics); absent = 0. */
-    runningSubagents?: number
-    /** 子代理活动三值：none（索引在场且为零）| running | unknown（索引缺席或来源 stale）。 */
-    subagentActivity?: SubagentActivity
-    /**
-     * Goal 三值事实（design 19 §3.2.1）：**字段缺席 = unknown**（还没给出 goal 键 / 形状不符），
-     * `null` = 明确无 goal，对象 = 有 goal。生产者按来源代回填最后已知值并合并 §2.2 的
-     * activation 事件缓存；呈现门 `goalSuppressesPresentation` 只读相位（active 即压制，含 unknown）。
-     */
-    goal?: GoalFact | null
-    /** 观察者刷新这一行事实的 host 域毫秒（0/缺席 = 无观察者事实）。 */
-    factAt?: number
-  }>
+  sessions: Record<
+    string,
+    {
+      running?: boolean
+      completed?: boolean
+      /** Host-observed completion-failure fact (`sessionStatus.completionFailed`), sparse: `true`
+       *  only; presentation-only — the notification edge never reads it (design 14 §D4). */
+      failed?: boolean
+      pending?: 'approval' | 'plan-review' | 'question'
+      /**
+       * Run identity of this row's current/last episode (I1): the producer mints ONE
+       * chamber-family SessionRunId per observed run episode, so the App keys runtime-edge
+       * notifications by identity instead of a watermark guess. A row keeps its last run id
+       * after the run ends (the completion still belongs to it); a fresh run mints a new one.
+       */
+      runId?: string
+      /** I3 修正 provenance：running=false 来自侧栏 tier-3 写回而非宿主完成边沿（无 host 域 observed `completedAt` 时不产通知候选；蓝点仍由修正臂武装；缺席 = 未修正，fail-open）。 */
+      corrected?: boolean
+      /** Host-domain `updatedAt` of this row (read ordering anchor for the App's runtime-completion adoption; never a read watermark). */
+      updatedAt?: number
+      /** Running subagent descendants (vendor runningSubagentCount semantics); absent = 0. */
+      runningSubagents?: number
+      /** 子代理活动三值：none（索引在场且为零）| running | unknown（索引缺席或来源 stale）。 */
+      subagentActivity?: SubagentActivity
+      /**
+       * Goal 三值事实（design 19 §3.2.1）：**字段缺席 = unknown**（还没给出 goal 键 / 形状不符），
+       * `null` = 明确无 goal，对象 = 有 goal。生产者按来源代回填最后已知值并合并 §2.2 的
+       * activation 事件缓存；呈现门 `goalSuppressesPresentation` 只读相位（active 即压制，含 unknown）。
+       */
+      goal?: GoalFact | null
+      /** 观察者刷新这一行事实的 host 域毫秒（0/缺席 = 无观察者事实）。 */
+      factAt?: number
+    }
+  >
   /**
    * 会话事实单一权威（P2，design 06 §4）的快照；
    * 缺席 = 本记录内从未请求过。App 的升级 ladder 只读它的事实（runningSince /
@@ -613,29 +616,67 @@ export function createChannel<Args extends unknown[]>(label: (args: Args) => str
 
 const serversChannel = createChannel<Parameters<Listener>>(() => '[dsh-chamber] bridge subscriber threw')
 const openChannel = createChannel<Parameters<OpenListener>>(() => '[dsh-chamber] open-session listener threw')
-const openOutcomeChannel = createChannel<Parameters<OpenOutcomeListener>>(() => '[dsh-chamber] open-outcome listener threw')
-const intentPrewarmChannel = createChannel<Parameters<IntentPrewarmListener>>(() => '[dsh-chamber] intent-prewarm listener threw')
+const openOutcomeChannel = createChannel<Parameters<OpenOutcomeListener>>(
+  () => '[dsh-chamber] open-outcome listener threw',
+)
+const intentPrewarmChannel = createChannel<Parameters<IntentPrewarmListener>>(
+  () => '[dsh-chamber] intent-prewarm listener threw',
+)
 const refreshChannel = createChannel<Parameters<RefreshListener>>(() => '[dsh-chamber] refresh listener threw')
 const sessionListRefreshChannel = createChannel<Parameters<SessionListRefreshListener>>(
-  ([sourceId]) => `[chamber] session-list refresh listener failed for ${sourceId}`)
-const workspaceCreatedChannel = createChannel<Parameters<WorkspaceCreatedListener>>(() => '[dsh-chamber] workspace-created listener threw')
-const workspacePlacementChannel = createChannel<Parameters<WorkspacePlacementListener>>(() => '[dsh-chamber] workspace-placement listener threw')
-const workspacePlacementFailedChannel = createChannel<Parameters<WorkspacePlacementFailedListener>>(() => '[dsh-chamber] workspace-placement-failed listener threw')
-const workspaceRemovingChannel = createChannel<Parameters<WorkspaceRemovingListener>>(() => '[dsh-chamber] workspace-removing listener threw')
-const workspaceRemovingFailedChannel = createChannel<Parameters<WorkspaceRemovingFailedListener>>(() => '[dsh-chamber] workspace-removing-failed listener threw')
-const workspaceRemovedChannel = createChannel<Parameters<WorkspaceRemovedListener>>(() => '[dsh-chamber] workspace-removed listener threw')
-const workspaceRenamedChannel = createChannel<Parameters<WorkspaceRenamedListener>>(() => '[dsh-chamber] workspace-renamed listener threw')
-const sessionCreatedChannel = createChannel<Parameters<SessionCreatedListener>>(() => '[dsh-chamber] session-created listener threw')
-const sessionRemovedChannel = createChannel<Parameters<SessionRemovedListener>>(() => '[dsh-chamber] session-removed listener threw')
-const sessionPlacementFailedChannel = createChannel<Parameters<SessionPlacementFailedListener>>(() => '[dsh-chamber] session-placement-failed listener threw')
-const activateSourceChannel = createChannel<Parameters<SourceListener>>(() => '[dsh-chamber] activate-source listener threw')
-const settingsTargetChannel = createChannel<Parameters<SettingsTargetListener>>(() => '[dsh-chamber] settings-target listener threw')
-const activeSourceChannel = createChannel<Parameters<ActiveSourceListener>>(() => '[dsh-chamber] active-source subscriber threw')
-const runtimeReportChannel = createChannel<Parameters<RuntimeReportListener>>(() => '[dsh-chamber] runtime-report listener threw')
-const snapshotReportChannel = createChannel<Parameters<SnapshotReportListener>>(() => '[dsh-chamber] snapshot-report listener threw')
-const pluginDiagnosticChannel = createChannel<Parameters<PluginDiagnosticListener>>(() => '[dsh-chamber] plugin-diagnostic listener threw')
+  ([sourceId]) => `[chamber] session-list refresh listener failed for ${sourceId}`,
+)
+const workspaceCreatedChannel = createChannel<Parameters<WorkspaceCreatedListener>>(
+  () => '[dsh-chamber] workspace-created listener threw',
+)
+const workspacePlacementChannel = createChannel<Parameters<WorkspacePlacementListener>>(
+  () => '[dsh-chamber] workspace-placement listener threw',
+)
+const workspacePlacementFailedChannel = createChannel<Parameters<WorkspacePlacementFailedListener>>(
+  () => '[dsh-chamber] workspace-placement-failed listener threw',
+)
+const workspaceRemovingChannel = createChannel<Parameters<WorkspaceRemovingListener>>(
+  () => '[dsh-chamber] workspace-removing listener threw',
+)
+const workspaceRemovingFailedChannel = createChannel<Parameters<WorkspaceRemovingFailedListener>>(
+  () => '[dsh-chamber] workspace-removing-failed listener threw',
+)
+const workspaceRemovedChannel = createChannel<Parameters<WorkspaceRemovedListener>>(
+  () => '[dsh-chamber] workspace-removed listener threw',
+)
+const workspaceRenamedChannel = createChannel<Parameters<WorkspaceRenamedListener>>(
+  () => '[dsh-chamber] workspace-renamed listener threw',
+)
+const sessionCreatedChannel = createChannel<Parameters<SessionCreatedListener>>(
+  () => '[dsh-chamber] session-created listener threw',
+)
+const sessionRemovedChannel = createChannel<Parameters<SessionRemovedListener>>(
+  () => '[dsh-chamber] session-removed listener threw',
+)
+const sessionPlacementFailedChannel = createChannel<Parameters<SessionPlacementFailedListener>>(
+  () => '[dsh-chamber] session-placement-failed listener threw',
+)
+const activateSourceChannel = createChannel<Parameters<SourceListener>>(
+  () => '[dsh-chamber] activate-source listener threw',
+)
+const settingsTargetChannel = createChannel<Parameters<SettingsTargetListener>>(
+  () => '[dsh-chamber] settings-target listener threw',
+)
+const activeSourceChannel = createChannel<Parameters<ActiveSourceListener>>(
+  () => '[dsh-chamber] active-source subscriber threw',
+)
+const runtimeReportChannel = createChannel<Parameters<RuntimeReportListener>>(
+  () => '[dsh-chamber] runtime-report listener threw',
+)
+const snapshotReportChannel = createChannel<Parameters<SnapshotReportListener>>(
+  () => '[dsh-chamber] snapshot-report listener threw',
+)
+const pluginDiagnosticChannel = createChannel<Parameters<PluginDiagnosticListener>>(
+  () => '[dsh-chamber] plugin-diagnostic listener threw',
+)
 const sessionMarkedReadChannel = createChannel<Parameters<SessionMarkedReadListener>>(
-  ([sourceId, sessionId]) => `[chamber] session-marked-read listener failed for ${sourceId}/${sessionId}`)
+  ([sourceId, sessionId]) => `[chamber] session-marked-read listener failed for ${sourceId}/${sessionId}`,
+)
 let servers: ChamberServerAggregate[] = []
 let activeSourceId: string | undefined
 const runtimeReports: Record<string, InstanceRuntimeReport> = {}

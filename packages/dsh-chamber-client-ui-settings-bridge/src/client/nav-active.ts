@@ -19,10 +19,7 @@ export const CONNECTIONS_SECTION_ID = '__connections'
 export const GENERAL_SECTION_ID = '__general'
 
 /** Every chamber-owned fixed nav id (they never come from a ledger). */
-export const FIXED_SECTION_IDS: readonly string[] = [
-  CONNECTIONS_SECTION_ID,
-  GENERAL_SECTION_ID,
-]
+export const FIXED_SECTION_IDS: readonly string[] = [CONNECTIONS_SECTION_ID, GENERAL_SECTION_ID]
 
 /** One nav row of the SELECTED source's settings sections (its own boot-ctx ledger projection). */
 export interface SectionNavRow {
@@ -35,10 +32,7 @@ export interface SectionNavRow {
  * Active-section resolution: chamber-global fixed ids win; otherwise the selected id
  * when still in the server's ledger, else the first row.
  */
-export function resolveActiveSection(
-  activeId: string | undefined,
-  rows: readonly SectionNavRow[],
-): string | undefined {
+export function resolveActiveSection(activeId: string | undefined, rows: readonly SectionNavRow[]): string | undefined {
   if (isFixedSectionId(activeId)) return activeId
   return activeId !== undefined && rows.some(row => row.id === activeId) ? activeId : rows[0]?.id
 }

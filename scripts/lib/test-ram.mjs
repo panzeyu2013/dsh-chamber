@@ -1,12 +1,27 @@
 // Own the disposable filesystem and process groups for one test command.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statfsSync,
+  writeFileSync,
+} from 'node:fs'
 import { constants, totalmem } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import {
-  TEST_GROUP_MESSAGE, TEST_SUPERVISOR_PID, signalTestGroup, stopTestGroups, testGroupsBelow,
+  TEST_GROUP_MESSAGE,
+  TEST_SUPERVISOR_PID,
+  signalTestGroup,
+  stopTestGroups,
+  testGroupsBelow,
 } from './test-processes.mjs'
 
 const RAM_ROOT = 'DSH_TEST_RAM_ROOT'
@@ -81,8 +96,15 @@ export function provisionRamVolume(run, device, name, mountRoot = '/Volumes') {
   run(DISKUTIL, ['mount', 'nobrowse', volumeDevice])
   const mounted = plistCommand(run, DISKUTIL, ['info', '-plist', mount])
   if (mounted?.MountPoint !== mount || mounted?.FilesystemType !== 'apfs') {
-    throw new Error('RAM image did not mount as APFS at ' + mount
-      + ' (' + String(mounted?.MountPoint) + ', ' + String(mounted?.FilesystemType) + ')')
+    throw new Error(
+      'RAM image did not mount as APFS at ' +
+        mount +
+        ' (' +
+        String(mounted?.MountPoint) +
+        ', ' +
+        String(mounted?.FilesystemType) +
+        ')',
+    )
   }
   return { mount, volumeDevice, volume: mounted }
 }
@@ -127,13 +149,23 @@ export function macRam(run = systemOutput, mountRoot = '/Volumes') {
       }
       spawnSync('/bin/sleep', [String(0.5 * (attempt + 1))])
     }
-    throw new Error('RAM image detach failed: ' + device + ' — ' + (last?.message ?? 'unknown')
-      + '（若有图像仍挂在内存盘内：hdiutil info 找挂载点，再 hdiutil detach <dev> -force）')
+    throw new Error(
+      'RAM image detach failed: ' +
+        device +
+        ' — ' +
+        (last?.message ?? 'unknown') +
+        '（若有图像仍挂在内存盘内：hdiutil info 找挂载点，再 hdiutil detach <dev> -force）',
+    )
   }
   try {
     const info = plistCommand(run, DISKUTIL, ['info', '-plist', device])
-    if (info.DeviceNode !== device || info.WholeDisk !== true || info.VirtualOrPhysical !== 'Virtual'
-      || info.BusProtocol !== 'Disk Image' || info.TotalSize !== capacity) {
+    if (
+      info.DeviceNode !== device ||
+      info.WholeDisk !== true ||
+      info.VirtualOrPhysical !== 'Virtual' ||
+      info.BusProtocol !== 'Disk Image' ||
+      info.TotalSize !== capacity
+    ) {
       throw new Error('RAM image failed device verification: ' + device)
     }
     provisionRamVolume(run, device, name, mountRoot)
@@ -142,7 +174,9 @@ export function macRam(run = systemOutput, mountRoot = '/Volumes') {
     mkdirSync(root, { mode: 0o700 })
     return { root, close, backing: 'APFS RAM disk', capacityMiB: Number(requestedMiB) }
   } catch (error) {
-    try { close() } catch (cleanupError) {
+    try {
+      close()
+    } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], error.message + '; ' + cleanupError.message)
     }
     throw error
@@ -200,7 +234,7 @@ function waitForCommand(child) {
 }
 
 function exitStatus({ code, signal }) {
-  return signal ? 128 + constants.signals[signal] : code ?? 1
+  return signal ? 128 + constants.signals[signal] : (code ?? 1)
 }
 
 export async function runInTestRam(command, args, { openRam = openTestRam } = {}) {
@@ -210,25 +244,32 @@ export async function runInTestRam(command, args, { openRam = openTestRam } = {}
   let active
   const groups = new Set()
   const { promise: interruptFailure, reject: failInterrupt } = Promise.withResolvers()
-  const listeners = SIGNALS.map(signal => [signal, () => {
-    if (interruption) return
-    interruption = signal
-    if (active?.pid === undefined) return
-    try {
-      for (const group of testGroupsBelow(groups)) groups.add(group)
-      for (const group of groups) signalTestGroup(group, signal)
-    } catch (error) {
-      console.error('[test-ram] interrupt: ' + error.message)
-    }
-    interruptSweep = stopTestGroups(groups).catch(failInterrupt)
-  }])
-  for (const [signal, listener] of listeners) process.on(signal, listener)
-  try {
+  const listeners = SIGNALS.map(signal => [
+    signal,
+    () => {
+      if (interruption) return
+      interruption = signal
+      if (active?.pid === undefined) return
+      try {
+        for (const group of testGroupsBelow(groups)) groups.add(group)
+        for (const group of groups) signalTestGroup(group, signal)
+      } catch (error) {
+        console.error('[test-ram] interrupt: ' + error.message)
+      }
+      interruptSweep = stopTestGroups(groups).catch(failInterrupt)
+    },
+  ])
+  async function run() {
     ram = openRam()
     const token = randomBytes(16).toString('hex')
     writeFileSync(join(ram.root, RAM_MARKER), token, { mode: 0o600 })
-    console.error('[test-ram] ' + ram.backing + ' ' + ram.root
-      + (ram.capacityMiB === undefined ? '' : ' (' + ram.capacityMiB + ' MiB)'))
+    console.error(
+      '[test-ram] ' +
+        ram.backing +
+        ' ' +
+        ram.root +
+        (ram.capacityMiB === undefined ? '' : ' (' + ram.capacityMiB + ' MiB)'),
+    )
     await nextTurn()
     if (interruption) return exitStatus({ signal: interruption })
 
@@ -244,9 +285,10 @@ export async function runInTestRam(command, args, { openRam = openTestRam } = {}
         [RUN_TOKEN]: token,
         [TEST_SUPERVISOR_PID]: String(process.pid),
       },
-      stdio: command === process.execPath || basename(command) === 'node'
-        ? ['inherit', 'inherit', 'inherit', 'ipc']
-        : 'inherit',
+      stdio:
+        command === process.execPath || basename(command) === 'node'
+          ? ['inherit', 'inherit', 'inherit', 'ipc']
+          : 'inherit',
     })
     if (active.pid !== undefined) groups.add(active.pid)
     active.on('message', message => {
@@ -259,35 +301,38 @@ export async function runInTestRam(command, args, { openRam = openTestRam } = {}
     })
     const result = await Promise.race([waitForCommand(active), interruptFailure])
     return exitStatus({ ...result, signal: interruption ?? result.signal })
-  } finally {
-    // Every cleanup step is attempted: a throwing sweep must never skip
-    // releasing the RAM volume (that would leak a whole 256 MiB device and
-    // hide the original error behind the missing release).
-    const cleanupFailures = []
-    const attempt = async (step) => {
-      try {
-        await step()
-      } catch (error) {
-        cleanupFailures.push(error)
-      }
-    }
+  }
+
+  // Run every cleanup even when an earlier step failed. Keep the first error
+  // (including setup or spawn errors) instead of masking it during release.
+  const failures = []
+  async function attempt(step) {
     try {
-      await attempt(async () => { await interruptSweep })
-      await attempt(() => stopTestGroups(groups))
-      if (ram) {
-        await attempt(() => {
-          ram.close()
-          console.error('[test-ram] released ' + ram.root)
-        })
-      }
-    } finally {
-      for (const [signal, listener] of listeners) process.off(signal, listener)
-    }
-    if (cleanupFailures.length === 1) throw cleanupFailures[0]
-    if (cleanupFailures.length > 1) {
-      throw new AggregateError(cleanupFailures, cleanupFailures.map(error => error?.message ?? String(error)).join('; '))
+      return await step()
+    } catch (error) {
+      failures.push(error)
     }
   }
+  let status
+  for (const [signal, listener] of listeners) process.on(signal, listener)
+  try {
+    status = await attempt(run)
+    await attempt(() => interruptSweep)
+    await attempt(() => stopTestGroups(groups))
+    if (ram) {
+      await attempt(() => {
+        ram.close()
+        console.error('[test-ram] released ' + ram.root)
+      })
+    }
+  } finally {
+    for (const [signal, listener] of listeners) process.off(signal, listener)
+  }
+  if (failures.length === 1) throw failures[0]
+  if (failures.length > 1) {
+    throw new AggregateError(failures, failures.map(error => error?.message ?? String(error)).join('; '))
+  }
+  return status
 }
 
 /** Re-enter an existing test entry point so its whole lifetime is owned by the RAM supervisor. */

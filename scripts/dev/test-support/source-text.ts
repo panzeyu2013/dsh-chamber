@@ -48,21 +48,42 @@ export function stripComments(code: string): string {
     const ch = code[i]
     const next = code[i + 1]
     if (line) {
-      if (ch === '\n') { line = false; out += ch } else out += ' '
+      if (ch === '\n') {
+        line = false
+        out += ch
+      } else out += ' '
       continue
     }
     if (block) {
-      if (ch === '*' && next === '/') { block = false; out += '  '; i += 1 } else out += ch === '\n' ? ch : ' '
+      if (ch === '*' && next === '/') {
+        block = false
+        out += '  '
+        i += 1
+      } else out += ch === '\n' ? ch : ' '
       continue
     }
     if (quote !== undefined) {
       out += ch
-      if (ch === '\\') { out += next ?? ''; i += 1; continue }
+      if (ch === '\\') {
+        out += next ?? ''
+        i += 1
+        continue
+      }
       if (ch === quote) quote = undefined
       continue
     }
-    if (ch === '/' && next === '/') { line = true; out += '  '; i += 1; continue }
-    if (ch === '/' && next === '*') { block = true; out += '  '; i += 1; continue }
+    if (ch === '/' && next === '/') {
+      line = true
+      out += '  '
+      i += 1
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      block = true
+      out += '  '
+      i += 1
+      continue
+    }
     if (ch === '/' && startsRegexLiteral(code, i)) {
       // 正则字面量原样复制（含字符类/转义/标志位）：否则 `/\//` 会被当行注释起点，把该行
       // 后面的真代码一并 blank——反向源锁就此假绿，正是本助手存在要防的失败模式。
@@ -71,19 +92,34 @@ export function stripComments(code: string): string {
       i += 1
       while (i < code.length) {
         const rc = code[i]
-        if (rc === '\\') { out += rc + (code[i + 1] ?? ''); i += 2; continue }
+        if (rc === '\\') {
+          out += rc + (code[i + 1] ?? '')
+          i += 2
+          continue
+        }
         if (rc === '\n') break
         if (rc === '[') inClass = true
         else if (rc === ']') inClass = false
-        else if (rc === '/' && !inClass) { out += rc; i += 1; break }
+        else if (rc === '/' && !inClass) {
+          out += rc
+          i += 1
+          break
+        }
         out += rc
         i += 1
       }
-      while (i < code.length && /[a-z]/i.test(code[i] ?? '')) { out += code[i]; i += 1 }
+      while (i < code.length && /[a-z]/i.test(code[i] ?? '')) {
+        out += code[i]
+        i += 1
+      }
       i -= 1
       continue
     }
-    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; out += ch; continue }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch
+      out += ch
+      continue
+    }
     out += ch
   }
   return out
@@ -91,8 +127,20 @@ export function stripComments(code: string): string {
 
 /** `return/typeof/...` 之后是表达式位置：那里的 `/` 起正则，不是除号。 */
 const REGEX_PREFIX_KEYWORDS = new Set([
-  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'case', 'do',
-  'else', 'yield', 'await', 'throw',
+  'return',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'new',
+  'delete',
+  'void',
+  'case',
+  'do',
+  'else',
+  'yield',
+  'await',
+  'throw',
 ])
 
 /** 判断 index 处的 `/` 是否起一个正则字面量（表达式位置）；判不出时按除号处理。 */
@@ -125,8 +173,16 @@ function looksLikeClassRegex(code: string, index: number): boolean {
   while (scanned < code.length) {
     const ch = code[scanned]
     if (ch === '\n' || ch === '\r') break
-    if (escaped) { escaped = false; scanned += 1; continue }
-    if (ch === '\\') { escaped = true; scanned += 1; continue }
+    if (escaped) {
+      escaped = false
+      scanned += 1
+      continue
+    }
+    if (ch === '\\') {
+      escaped = true
+      scanned += 1
+      continue
+    }
     if (ch === '/') {
       // 判据只看「片段里没有空白」：真正则字面量（连 `\/` 转义也一起）内部不会出现
       // 空白，而除号的右操作数几乎总有空白或跨行（`a / b`、`a[i]/b[j]` 之外的形态）。

@@ -4,8 +4,20 @@
  */
 
 import { useRef } from 'react'
-import { chamberBridge, createChannel, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { archiveSessionForSource, createSessionForSource, forkSessionForSource, pinSessionForSource, sessionCreateStarted, unarchiveSessionForSource, unpinSessionForSource } from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
+import {
+  chamberBridge,
+  createChannel,
+  type ChamberServerAggregate,
+} from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import {
+  archiveSessionForSource,
+  createSessionForSource,
+  forkSessionForSource,
+  pinSessionForSource,
+  sessionCreateStarted,
+  unarchiveSessionForSource,
+  unpinSessionForSource,
+} from '@dsh-chamber/dsh-chamber-client-core/session-mutations'
 import { getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import { rememberCrossSourceBlankEntrance } from './rows/blank-row-entrance.ts'
 import { classifyArchiveFailure, type SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
@@ -41,8 +53,7 @@ export function startSidebarWorkspaceSession(
   pendingSessionsChanged.emit()
   return runAction(key, async () => {
     const server = chamberBridge.getServers().find(candidate => candidate.id === sourceId)
-    const reusable = server?.workspaces
-      .find(workspace => workspace.id === workspaceId)?.reusableBlankSessionId
+    const reusable = server?.workspaces.find(workspace => workspace.id === workspaceId)?.reusableBlankSessionId
     const creating = createSessionForSource(sourceId, workspaceId, {
       origin: 'user',
       ...(reusable === undefined ? {} : { reuseSessionId: reusable }),
@@ -82,7 +93,11 @@ export function startSidebarFork(
   })
 }
 
-export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation }: {
+export function useSidebarSessionActions({
+  runAction,
+  openArchiveConfirm,
+  beginSessionNavigation,
+}: {
   runAction: RunAction
   beginSessionNavigation: () => AbortSignal
   /** Arms the archive-active confirmation (owner: useSidebarDialogs). Returns
@@ -98,8 +113,11 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginS
     void startSidebarFork(server, session, beginSessionNavigation(), runAction)
   }
 
-  const onNewSession = (sourceId: string, workspaceId: string, navigation = beginSessionNavigation()): Promise<void> | undefined =>
-    startSidebarWorkspaceSession(sourceId, workspaceId, navigation, runAction)
+  const onNewSession = (
+    sourceId: string,
+    workspaceId: string,
+    navigation = beginSessionNavigation(),
+  ): Promise<void> | undefined => startSidebarWorkspaceSession(sourceId, workspaceId, navigation, runAction)
 
   // 归档两段式，对齐上游 workspace UI：首调只发 workspace/archiveSession
   // { sessionId }。安静会话一次成功（无确认、宿主直接归档）；宿主因仍有活跃
@@ -123,7 +141,16 @@ export function useSidebarSessionActions({ runAction, openArchiveConfirm, beginS
         // 下，本就没有 server.sessions）：确认打开期间行可能卸载，仍需点击时的可读标题。
         const title = displayTitle === '' ? sessionId : displayTitle
         // 单层规则拒绝武装时保留原始上报：用户的动作绝不静默消失。
-        if (!openArchiveConfirm({ sourceId: server.id, sourceFingerprint: server.sourceFingerprint, sessionId, displayTitle: title, activity: attempt.activity })) throw error
+        if (
+          !openArchiveConfirm({
+            sourceId: server.id,
+            sourceFingerprint: server.sourceFingerprint,
+            sessionId,
+            displayTitle: title,
+            activity: attempt.activity,
+          })
+        )
+          throw error
         return
       }
       chamberBridge.requestRefresh(server.id)

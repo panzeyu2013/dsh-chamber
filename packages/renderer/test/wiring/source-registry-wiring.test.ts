@@ -59,7 +59,7 @@ test('a dispatch reads the stored epoch and never carries a captured one', () =>
   // Scope the ordering to the dispatch callback itself: the frame concatenates files, so a
   // frame-wide indexOf would compare positions across unrelated modules.
   const start = APP.indexOf('const dispatchLifecycle = useCallback(')
-  const end = APP.indexOf('}, [])', start)
+  const end = APP.indexOf('[sourceLifecyclesRef]', start)
   assert.ok(start !== -1 && end > start, 'the dispatch callback must exist in the frame')
   const dispatch = APP.slice(start, end)
   const lazy = dispatch.indexOf('epoch === undefined')

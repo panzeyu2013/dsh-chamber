@@ -1,14 +1,17 @@
 import AppKit
 import XCTest
+
 @testable import DSHChamber
 
 final class SessionTodoStatusMenuTests: XCTestCase {
     @MainActor
     func testMenuOpensOnlyAnItemStillOwnedByTheCurrentDocument() throws {
         var opens: [AnyCodable] = []
-        let statusMenu = SessionTodoStatusMenu(showWindow: {}, openSession: { item, _ in
-            opens.append(item.openPayload)
-        })
+        let statusMenu = SessionTodoStatusMenu(
+            showWindow: {},
+            openSession: { item, _ in
+                opens.append(item.openPayload)
+            })
         let menu = NSMenu()
         let item = Self.item("session")
         XCTAssertTrue(statusMenu.publish(Self.snapshot([item]), documentId: "first"))
@@ -19,8 +22,14 @@ final class SessionTodoStatusMenuTests: XCTestCase {
         XCTAssertTrue(row.title.contains("Test session"))
         XCTAssertTrue(row.title.contains("Local"))
         _ = statusMenu.perform(action, with: row)
-        XCTAssertEqual(opens, [.object(["sourceId": .string("local"), "sourceFingerprint": .string("local"),
-                                       "sessionId": .string("session")])])
+        XCTAssertEqual(
+            opens,
+            [
+                .object([
+                    "sourceId": .string("local"), "sourceFingerprint": .string("local"),
+                    "sessionId": .string("session"),
+                ])
+            ])
 
         statusMenu.clear()
         XCTAssertTrue(statusMenu.publish(Self.snapshot([item]), documentId: "second"))
@@ -50,9 +59,11 @@ final class SessionTodoStatusMenuTests: XCTestCase {
     }
 
     private static func item(_ sessionId: String) -> AnyCodable {
-        .object(["sourceId": .string("local"), "sourceFingerprint": .string("local"),
-                 "sessionId": .string(sessionId), "title": .string("Test\nsession"), "sourceLabel": .string("Local"),
-                 "kind": .string("question"), "stale": .bool(false)])
+        .object([
+            "sourceId": .string("local"), "sourceFingerprint": .string("local"),
+            "sessionId": .string(sessionId), "title": .string("Test\nsession"), "sourceLabel": .string("Local"),
+            "kind": .string("question"), "stale": .bool(false),
+        ])
     }
 
     private static func snapshot(_ items: [AnyCodable], remaining: Int = 0) -> AnyCodable {

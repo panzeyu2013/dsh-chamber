@@ -39,13 +39,16 @@ export function isSessionRunId(value: unknown): value is SessionRunId {
     if (parts === null || parts.generation < 0 || parts.episode < 0) return false
     // Canonical round-trip per component: `s%31` parses equal to `s1`, so a
     // corrupt stored id could otherwise suppress the live run it looks like.
-    return value.slice('chamber:'.length).split(':').every(part => {
-      try {
-        return encodeURIComponent(decodeURIComponent(part)) === part
-      } catch {
-        return false
-      }
-    })
+    return value
+      .slice('chamber:'.length)
+      .split(':')
+      .every(part => {
+        try {
+          return encodeURIComponent(decodeURIComponent(part)) === part
+        } catch {
+          return false
+        }
+      })
   }
   if (value.startsWith('host:')) return hostKey(value) !== null
   return false
@@ -101,12 +104,16 @@ let localEventSequence = 0
  */
 export type NotificationIdentitySource = 'run-id' | 'host-turn' | 'event-nonce' | 'watermark'
 
-export function notificationIdentityOf(
-  input: NotificationIdentityInput,
-): { runId: SessionRunId; source: NotificationIdentitySource } {
+export function notificationIdentityOf(input: NotificationIdentityInput): {
+  runId: SessionRunId
+  source: NotificationIdentitySource
+} {
   if (input.runId !== undefined && input.runId.length > 0) return { runId: input.runId, source: 'run-id' }
-  if (typeof input.completionSeq === 'number' && Number.isSafeInteger(input.completionSeq)
-      && input.completionSeq >= 0) {
+  if (
+    typeof input.completionSeq === 'number' &&
+    Number.isSafeInteger(input.completionSeq) &&
+    input.completionSeq >= 0
+  ) {
     return { runId: hostRunId('turn/' + String(input.completionSeq)), source: 'host-turn' }
   }
   // A question/approval is a NEW event every time, never a re-observation. The

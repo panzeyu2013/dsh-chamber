@@ -182,18 +182,24 @@ export function canReuseForeignFactory(
   ownerRelease: string | undefined,
   candidateRelease: string | undefined,
 ): boolean {
-  return isReleasePublishedPluginId(id)
-    && ownerRelease !== undefined && ownerRelease !== ''
-    && candidateRelease !== undefined && candidateRelease !== ''
-    && ownerRelease === candidateRelease
+  return (
+    isReleasePublishedPluginId(id) &&
+    ownerRelease !== undefined &&
+    ownerRelease !== '' &&
+    candidateRelease !== undefined &&
+    candidateRelease !== '' &&
+    ownerRelease === candidateRelease
+  )
 }
 
 export function sameClientPluginIsolation(
   left: Pick<ClientPluginRow, 'isolation'>,
   right: Pick<ClientPluginRow, 'isolation'>,
 ): boolean {
-  return (left.isolation?.script ?? false) === (right.isolation?.script ?? false)
-    && (left.isolation?.style ?? false) === (right.isolation?.style ?? false)
+  return (
+    (left.isolation?.script ?? false) === (right.isolation?.script ?? false) &&
+    (left.isolation?.style ?? false) === (right.isolation?.style ?? false)
+  )
 }
 
 /**
@@ -222,184 +228,191 @@ export async function loadClientPluginRows<T extends ClientPluginRow>(
   options: ClientRowLoadOptions,
 ): Promise<ClientRowOutcome<T>[]> {
   const outcomes: ClientRowOutcome<T>[] = []
-  await Promise.all(rows.map(async (row): Promise<void> => {
-    const owned = preloadedIds.get(row.id)
-    if (owned !== undefined) {
-      // A factory captures its Realm and style flags at registration. Even identical
-      // bytes cannot satisfy a row configured for a different placement.
-      if (!sameClientPluginIsolation(owned, row)) {
-        outcomes.push({ state: 'rev-conflict', row, conflict: 'restart', ownerSourceId: owned.ownerSourceId })
-        return
-      }
-      if (owned.rev !== row.rev) {
-        const foreign = owned.ownerSourceId !== sourceId
-        if (foreign && (canReuseForeignFactory(row.id, owned.releaseVersion, options.releaseVersion)
-          || options.sharedRevisions?.get(row.id) === row.rev
-          || options.reuseForeignBuilds === true)) {
-          // The owner's factory IS the same implementation (same release for a
-          // release-published id, or caller-verified identical content at this exact
-          // rev). Nothing is loaded here, but the owner's execution must EXIST before
-          // the row materializes: await it and surface its failure exactly like the
-          // same-rev reuse path (never a silent missing factory).
-          try {
-            await owned.combo.load
-          } catch (error) {
-            deps.reportDiagnostic?.(sourceId, {
-              state: 'bundle-load-failed',
-              pluginId: row.id,
-              message: errorMessage(error),
-              updatedAt: Date.now(),
-            })
-            const timeout = error instanceof BundleLoadTimeoutError
-            if (timeout && options.timeout === 'collect') {
-              outcomes.push({ state: 'failed', row, error, timeout: true })
-              return
-            }
-            // An ORDINARY owner failure rolls the owner's claim back, so this caller can
-            // load its own build on the recovery pass: defer exactly like the loaded
-            // branch — another instance's transient failure must not fail this boot.
-            if (!timeout && options.ordinary === 'defer') {
-              outcomes.push({ state: 'failed', row, error, timeout: false })
-              return
-            }
-            throw error
-          }
-          outcomes.push({ state: 'shared', row, ownerSourceId: owned.ownerSourceId })
+  await Promise.all(
+    rows.map(async (row): Promise<void> => {
+      const owned = preloadedIds.get(row.id)
+      if (owned !== undefined) {
+        // A factory captures its Realm and style flags at registration. Even identical
+        // bytes cannot satisfy a row configured for a different placement.
+        if (!sameClientPluginIsolation(owned, row)) {
+          outcomes.push({ state: 'rev-conflict', row, conflict: 'restart', ownerSourceId: owned.ownerSourceId })
           return
         }
-        outcomes.push({
-          state: 'rev-conflict',
-          row,
-          conflict: foreign ? 'version' : 'restart',
-          ownerSourceId: owned.ownerSourceId,
-        })
+        if (owned.rev !== row.rev) {
+          const foreign = owned.ownerSourceId !== sourceId
+          if (
+            foreign &&
+            (canReuseForeignFactory(row.id, owned.releaseVersion, options.releaseVersion) ||
+              options.sharedRevisions?.get(row.id) === row.rev ||
+              options.reuseForeignBuilds === true)
+          ) {
+            // The owner's factory IS the same implementation (same release for a
+            // release-published id, or caller-verified identical content at this exact
+            // rev). Nothing is loaded here, but the owner's execution must EXIST before
+            // the row materializes: await it and surface its failure exactly like the
+            // same-rev reuse path (never a silent missing factory).
+            try {
+              await owned.combo.load
+            } catch (error) {
+              deps.reportDiagnostic?.(sourceId, {
+                state: 'bundle-load-failed',
+                pluginId: row.id,
+                message: errorMessage(error),
+                updatedAt: Date.now(),
+              })
+              const timeout = error instanceof BundleLoadTimeoutError
+              if (timeout && options.timeout === 'collect') {
+                outcomes.push({ state: 'failed', row, error, timeout: true })
+                return
+              }
+              // An ORDINARY owner failure rolls the owner's claim back, so this caller can
+              // load its own build on the recovery pass: defer exactly like the loaded
+              // branch — another instance's transient failure must not fail this boot.
+              if (!timeout && options.ordinary === 'defer') {
+                outcomes.push({ state: 'failed', row, error, timeout: false })
+                return
+              }
+              throw error
+            }
+            outcomes.push({ state: 'shared', row, ownerSourceId: owned.ownerSourceId })
+            return
+          }
+          outcomes.push({
+            state: 'rev-conflict',
+            row,
+            conflict: foreign ? 'version' : 'restart',
+            ownerSourceId: owned.ownerSourceId,
+          })
+          return
+        }
+        // Await the ORIGINAL load (read live off the combo record): a still-pending or
+        // tombstoned load must fail THIS caller loud too, and a late-success conversion
+        // is observed by later calls.
+        try {
+          await owned.combo.load
+        } catch (error) {
+          deps.reportDiagnostic?.(sourceId, {
+            state: 'bundle-load-failed',
+            pluginId: row.id,
+            message: errorMessage(error),
+            updatedAt: Date.now(),
+          })
+          if (error instanceof BundleLoadTimeoutError && options.timeout === 'collect') {
+            outcomes.push({ state: 'failed', row, error, timeout: true })
+            return
+          }
+          throw error
+        }
+        outcomes.push({ state: 'reused', row })
         return
       }
-      // Await the ORIGINAL load (read live off the combo record): a still-pending or
-      // tombstoned load must fail THIS caller loud too, and a late-success conversion
-      // is observed by later calls.
+      let combo = preloadedCombos.get(row.url)
+      if (combo === undefined) {
+        // Promise.resolve().then also normalizes a synchronously throwing transport into
+        // the same shared rejected promise.
+        // Bundle concurrency cap (design 26 §D7; the ceil(N/bundleMax) boot-wave cost
+        // is a calibration item): the shared
+        // budget admits at most `bundleMax` concurrent script loads, so one slow
+        // instance's boot wave cannot occupy the whole same-origin pool and starve
+        // local unary reads. The slot lives until the script really settles: on a
+        // DOM-script timeout removal does not cancel the fetch, so the slot is
+        // released by the tombstone's `bundleOutcome` instead of by the rejection.
+        combo = {
+          ids: new Set(),
+          load: Promise.resolve().then(async () => {
+            const acquired = await acquireHttpBudget({
+              sourceId,
+              kind: 'bundle',
+              lane: 'background',
+              leaseMs: httpBudgetLeaseFor(60_000),
+              // Wait cap, not a queue deadline (see BUNDLE_QUEUE_WAIT_MS): the signal
+              // only settles the queue wait; it never aborts a dispatched script load.
+              signal: AbortSignal.timeout(options.queueWaitMs ?? BUNDLE_QUEUE_WAIT_MS),
+              label: 'bundle:' + row.url,
+            })
+            if (acquired.kind === 'unscheduled') {
+              throw new HttpBudgetUnscheduledError(acquired.reason, acquired.queuedMs)
+            }
+            try {
+              const loaded = await deps.loadBundle(row.url, row)
+              acquired.slot.release()
+              return loaded
+            } catch (error) {
+              if (error instanceof BundleLoadTimeoutError) {
+                void Promise.resolve(error.bundleOutcome).then(
+                  () => acquired.slot.release(),
+                  () => acquired.slot.release(),
+                )
+              } else {
+                acquired.slot.release()
+              }
+              throw error
+            }
+          }),
+        }
+        preloadedCombos.set(row.url, combo)
+      }
+      // Publish ownership BEFORE the load (a concurrent row for the same id must await
+      // the shared execution) and fold this id into the combo's rollback set; the
+      // url-level map dedupes a multi-id combo (rows sharing one url await ONE load).
+      combo.ids.add(row.id)
+      preloadedIds.set(row.id, {
+        rev: row.rev,
+        ...(row.isolation === undefined ? {} : { isolation: { ...row.isolation } }),
+        url: row.url,
+        combo,
+        ownerSourceId: sourceId,
+        ...(options.releaseVersion === undefined ? {} : { releaseVersion: options.releaseVersion }),
+      })
       try {
-        await owned.combo.load
+        await combo.load
+        outcomes.push({ state: 'loaded', row })
       } catch (error) {
+        // A preload failure must not be marked permanently (the module system does not
+        // re-fetch extra bundles): the combo record is the owner, so a retry installs a NEW
+        // record for the same url and a later catch must not clear the new one.
+        const bundleOutcome = error instanceof BundleLoadTimeoutError ? error.bundleOutcome : null
+        const clearCombo = (): void => {
+          if (preloadedCombos.get(row.url) !== combo) return
+          preloadedCombos.delete(row.url)
+          for (const id of combo.ids) {
+            if (preloadedIds.get(id)?.combo === combo) preloadedIds.delete(id)
+          }
+        }
+        if (bundleOutcome === null) {
+          clearCombo()
+          if (options.ordinary === 'defer') {
+            outcomes.push({ state: 'failed', row, error, timeout: false })
+            return
+          }
+          throw error
+        }
+        // DOM-script timeout: removing the element does not reliably cancel its fetch, so
+        // leave the tagged tombstone attached and observe the eventual outcome.
+        void bundleOutcome.then(
+          succeeded => {
+            if (preloadedCombos.get(row.url) !== combo) return
+            if (succeeded) combo.load = Promise.resolve()
+            else clearCombo()
+          },
+          () => {
+            clearCombo()
+          },
+        )
         deps.reportDiagnostic?.(sourceId, {
           state: 'bundle-load-failed',
           pluginId: row.id,
           message: errorMessage(error),
           updatedAt: Date.now(),
         })
-        if (error instanceof BundleLoadTimeoutError && options.timeout === 'collect') {
+        if (options.timeout === 'collect') {
           outcomes.push({ state: 'failed', row, error, timeout: true })
           return
         }
         throw error
       }
-      outcomes.push({ state: 'reused', row })
-      return
-    }
-    let combo = preloadedCombos.get(row.url)
-    if (combo === undefined) {
-      // Promise.resolve().then also normalizes a synchronously throwing transport into
-      // the same shared rejected promise.
-      // Bundle concurrency cap (design 26 §D7; the ceil(N/bundleMax) boot-wave cost
-      // is a calibration item): the shared
-      // budget admits at most `bundleMax` concurrent script loads, so one slow
-      // instance's boot wave cannot occupy the whole same-origin pool and starve
-      // local unary reads. The slot lives until the script really settles: on a
-      // DOM-script timeout removal does not cancel the fetch, so the slot is
-      // released by the tombstone's `bundleOutcome` instead of by the rejection.
-      combo = {
-        ids: new Set(),
-        load: Promise.resolve().then(async () => {
-          const acquired = await acquireHttpBudget({
-            sourceId,
-            kind: 'bundle',
-            lane: 'background',
-            leaseMs: httpBudgetLeaseFor(60_000),
-            // Wait cap, not a queue deadline (see BUNDLE_QUEUE_WAIT_MS): the signal
-            // only settles the queue wait; it never aborts a dispatched script load.
-            signal: AbortSignal.timeout(options.queueWaitMs ?? BUNDLE_QUEUE_WAIT_MS),
-            label: 'bundle:' + row.url,
-          })
-          if (acquired.kind === 'unscheduled') {
-            throw new HttpBudgetUnscheduledError(acquired.reason, acquired.queuedMs)
-          }
-          try {
-            const loaded = await deps.loadBundle(row.url, row)
-            acquired.slot.release()
-            return loaded
-          } catch (error) {
-            if (error instanceof BundleLoadTimeoutError) {
-              void Promise.resolve(error.bundleOutcome).then(
-                () => acquired.slot.release(),
-                () => acquired.slot.release(),
-              )
-            } else {
-              acquired.slot.release()
-            }
-            throw error
-          }
-        }),
-      }
-      preloadedCombos.set(row.url, combo)
-    }
-    // Publish ownership BEFORE the load (a concurrent row for the same id must await
-    // the shared execution) and fold this id into the combo's rollback set; the
-    // url-level map dedupes a multi-id combo (rows sharing one url await ONE load).
-    combo.ids.add(row.id)
-    preloadedIds.set(row.id, {
-      rev: row.rev,
-      ...(row.isolation === undefined ? {} : { isolation: { ...row.isolation } }),
-      url: row.url,
-      combo,
-      ownerSourceId: sourceId,
-      ...(options.releaseVersion === undefined ? {} : { releaseVersion: options.releaseVersion }),
-    })
-    try {
-      await combo.load
-      outcomes.push({ state: 'loaded', row })
-    } catch (error) {
-      // A preload failure must not be marked permanently (the module system does not
-      // re-fetch extra bundles): the combo record is the owner, so a retry installs a NEW
-      // record for the same url and a later catch must not clear the new one.
-      const bundleOutcome = error instanceof BundleLoadTimeoutError ? error.bundleOutcome : null
-      const clearCombo = (): void => {
-        if (preloadedCombos.get(row.url) !== combo) return
-        preloadedCombos.delete(row.url)
-        for (const id of combo.ids) {
-          if (preloadedIds.get(id)?.combo === combo) preloadedIds.delete(id)
-        }
-      }
-      if (bundleOutcome === null) {
-        clearCombo()
-        if (options.ordinary === 'defer') {
-          outcomes.push({ state: 'failed', row, error, timeout: false })
-          return
-        }
-        throw error
-      }
-      // DOM-script timeout: removing the element does not reliably cancel its fetch, so
-      // leave the tagged tombstone attached and observe the eventual outcome.
-      void bundleOutcome.then(
-        succeeded => {
-          if (preloadedCombos.get(row.url) !== combo) return
-          if (succeeded) combo.load = Promise.resolve()
-          else clearCombo()
-        },
-        () => { clearCombo() },
-      )
-      deps.reportDiagnostic?.(sourceId, {
-        state: 'bundle-load-failed',
-        pluginId: row.id,
-        message: errorMessage(error),
-        updatedAt: Date.now(),
-      })
-      if (options.timeout === 'collect') {
-        outcomes.push({ state: 'failed', row, error, timeout: true })
-        return
-      }
-      throw error
-    }
-  }))
+    }),
+  )
   return outcomes
 }
 

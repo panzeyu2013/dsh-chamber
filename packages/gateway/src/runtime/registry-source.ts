@@ -37,11 +37,7 @@ function registryCorruptEvidence(baseDir: string): string[] {
   }
 }
 
-function quarantineCorruptRegistry(
-  baseDir: string,
-  reason: string,
-  expectedIdentity?: RuntimeFileIdentity,
-): never {
+function quarantineCorruptRegistry(baseDir: string, reason: string, expectedIdentity?: RuntimeFileIdentity): never {
   const file = registryFile(baseDir)
   const destination = `${file}.corrupt-${Date.now()}-${process.pid}-${randomBytes(6).toString('hex')}`
   try {
@@ -49,9 +45,13 @@ function quarantineCorruptRegistry(
       ...(expectedIdentity === undefined ? {} : { expectedIdentity }),
     })
   } catch (error) {
-    throw new Error(`gateway runtime registry configuration is corrupt (${reason}) and could not be quarantined: ${sanitizeErrorText(String(error))}`)
+    throw new Error(
+      `gateway runtime registry configuration is corrupt (${reason}) and could not be quarantined: ${sanitizeErrorText(String(error))}`,
+    )
   }
-  throw new Error(`gateway runtime registry configuration is corrupt (${reason}); original bytes preserved as ${basename(destination)}`)
+  throw new Error(
+    `gateway runtime registry configuration is corrupt (${reason}); original bytes preserved as ${basename(destination)}`,
+  )
 }
 
 export function readRegistryOrigin(baseDir: string): string {
@@ -61,7 +61,9 @@ export function readRegistryOrigin(baseDir: string): string {
   if (read.kind === 'missing') {
     const evidence = registryCorruptEvidence(baseDir)
     if (evidence.length > 0) {
-      throw new Error(`gateway runtime registry configuration remains quarantined (${evidence.at(-1)}); set a valid registry origin to recover`)
+      throw new Error(
+        `gateway runtime registry configuration remains quarantined (${evidence.at(-1)}); set a valid registry origin to recover`,
+      )
     }
     return DEFAULT_REGISTRY_ORIGIN
   }
@@ -85,9 +87,5 @@ export function readRegistryOrigin(baseDir: string): string {
 }
 
 export function writeRegistryOrigin(baseDir: string, origin: string): void {
-  atomicWriteRuntimeFileNoFollow(
-    baseDir,
-    registryFile(baseDir),
-    `${JSON.stringify({ origin }, null, 2)}\n`,
-  )
+  atomicWriteRuntimeFileNoFollow(baseDir, registryFile(baseDir), `${JSON.stringify({ origin }, null, 2)}\n`)
 }

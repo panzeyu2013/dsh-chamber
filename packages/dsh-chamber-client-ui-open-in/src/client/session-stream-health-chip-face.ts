@@ -6,11 +6,7 @@
  * projection of them. A notice that renders nothing, or a ticker that stops
  * re-planning, would otherwise be invisible to every test.
  */
-import type {
-  SessionOpenState,
-  SessionStreamHealthPlan,
-  SessionStreamNotice,
-} from './session-stream-health.ts'
+import type { SessionOpenState, SessionStreamHealthPlan, SessionStreamNotice } from './session-stream-health.ts'
 
 /** What the chip renders this tick: a `null` label means nothing at all. */
 export interface SessionStreamHealthChipFace {
@@ -28,8 +24,7 @@ export function sessionStreamHealthChipFace(
   plan: SessionStreamHealthPlan,
   openState: SessionOpenState,
 ): SessionStreamHealthChipFace {
-  const recovering = plan.state.phase === 'healing'
-    || (plan.state.phase === 'error-hold' && openState === 'error')
+  const recovering = plan.state.phase === 'healing' || (plan.state.phase === 'error-hold' && openState === 'error')
   // The chip reports; it offers no control (the manual lever is retired).
   if (plan.notice === null && !recovering) return { label: null, marker: 'recovering' }
   return { label: plan.notice ?? 'healing', marker: plan.notice ?? 'recovering' }
@@ -46,8 +41,7 @@ export function sessionStreamHealthChipHoldsTick(
   visible: boolean,
 ): boolean {
   if (!visible) return false
-  return plan.state.phase !== 'idle'
-    || (openState !== 'open' && openState !== 'cold')
+  return plan.state.phase !== 'idle' || (openState !== 'open' && openState !== 'cold')
 }
 
 /**
@@ -56,10 +50,6 @@ export function sessionStreamHealthChipHoldsTick(
  * rendered surface is the label/marker pair, which reads only the phase and the
  * notice; `action` is executed by the seat, never rendered here.
  */
-export function sameSessionStreamHealthPlan(
-  previous: SessionStreamHealthPlan,
-  next: SessionStreamHealthPlan,
-): boolean {
-  return previous.notice === next.notice
-    && previous.state.phase === next.state.phase
+export function sameSessionStreamHealthPlan(previous: SessionStreamHealthPlan, next: SessionStreamHealthPlan): boolean {
+  return previous.notice === next.notice && previous.state.phase === next.state.phase
 }

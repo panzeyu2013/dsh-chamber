@@ -163,6 +163,7 @@ export const SWIFT_TEST_MANIFEST = [
   'macos/Tests/DSHChamberTests/StatusItemIconTests.swift',
   'macos/Tests/DSHChamberTests/StrictJSONNumberTests.swift',
   'macos/Tests/DSHChamberTests/SwiftEdgeHostLegsTests.swift',
+  'macos/Tests/DSHChamberTests/SwiftSourceLayoutTests.swift',
   'macos/Tests/DSHChamberTests/TestScratchTests.swift',
   'macos/Tests/DSHChamberTests/ThemedBackgroundTests.swift',
   'macos/Tests/DSHChamberTests/TrustGuardTests.swift',
@@ -196,11 +197,15 @@ export function countSwiftTestFunctions(source) {
   const text = (typeof source === 'string' ? source : '')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .split('\n')
-    .filter((line) => !/^\s*\/\//.test(line))
+    .filter(line => !/^\s*\/\//.test(line))
     .join('\n')
   // 名字规则与 XCTest 的发现一致：`test` 后必须是大写/数字/下划线或直接左括号，
   // 因此 `testingHelper` 这类助手不会被误当成用例（否则删空检查会被一个助手名骗过）。
-  return [...text.matchAll(/^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)*func[ \t]+test(?:[A-Z0-9_][A-Za-z0-9_]*)?[ \t]*\(/gmu)].length
+  return [
+    ...text.matchAll(
+      /^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)*func[ \t]+test(?:[A-Z0-9_][A-Za-z0-9_]*)?[ \t]*\(/gmu,
+    ),
+  ].length
 }
 
 /**
@@ -212,9 +217,8 @@ export function countSwiftTestFunctions(source) {
 export function collectSwiftTestFiles(root) {
   if (!existsSync(root)) return null
   const found = []
-  const walk = (dir) => {
-    const entries = readdirSync(dir, { withFileTypes: true })
-      .sort((left, right) => left.name.localeCompare(right.name))
+  const walk = dir => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))
     for (const entry of entries) {
       const full = join(dir, entry.name)
       if (entry.isDirectory()) walk(full)
@@ -241,12 +245,7 @@ export function collectSwiftTestFiles(root) {
  * @param {readonly { file: string, reason: string }[]} [input.zeroAllowlist] - 零用例出口。
  * @returns {string[]} 问题列表（空 = 通过）。
  */
-export function swiftTestCorpusProblems({
-  listed,
-  onDisk,
-  testFunctions,
-  zeroAllowlist = SWIFT_ZERO_TEST_ALLOWLIST,
-}) {
+export function swiftTestCorpusProblems({ listed, onDisk, testFunctions, zeroAllowlist = SWIFT_ZERO_TEST_ALLOWLIST }) {
   const problems = []
   const seen = new Set()
   for (const file of listed) {
@@ -256,18 +255,24 @@ export function swiftTestCorpusProblems({
     }
     seen.add(file)
     if (!onDisk.includes(file)) {
-      problems.push(`manifest lists ${file} but the file is gone (deleted or renamed?) — a vanished test file must not stay green`)
+      problems.push(
+        `manifest lists ${file} but the file is gone (deleted or renamed?) — a vanished test file must not stay green`,
+      )
       continue
     }
     if (testFunctions(file) === 0) {
-      problems.push(`${file} is listed but carries no XCTest case ("func test…(") — an emptied test file must not stay green`)
+      problems.push(
+        `${file} is listed but carries no XCTest case ("func test…(") — an emptied test file must not stay green`,
+      )
     }
   }
   for (const file of onDisk) {
     if (!file.endsWith('Tests.swift')) continue
     if (testFunctions(file) > 0) continue
-    if (zeroAllowlist.some((entry) => entry.file === file)) continue
-    problems.push(`${file} carries no XCTest case — every on-disk *Tests.swift must keep at least one (add it to SWIFT_ZERO_TEST_ALLOWLIST with a reason if it legitimately has none)`)
+    if (zeroAllowlist.some(entry => entry.file === file)) continue
+    problems.push(
+      `${file} carries no XCTest case — every on-disk *Tests.swift must keep at least one (add it to SWIFT_ZERO_TEST_ALLOWLIST with a reason if it legitimately has none)`,
+    )
   }
   for (const entry of zeroAllowlist) {
     if (!onDisk.includes(entry.file)) {
@@ -296,8 +301,8 @@ export function swiftTestCorpusProblems({
 export function judgeSwiftTestCorpus(root = resolve(REPO_ROOT, SWIFT_TESTS_ROOT)) {
   const onDisk = collectSwiftTestFiles(root)
   if (onDisk === null) return null
-  const absolute = onDisk.map((name) => `${SWIFT_TESTS_ROOT}/${name}`)
-  const testFunctions = (file) => countSwiftTestFunctions(readFileSync(resolve(REPO_ROOT, file), 'utf8'))
+  const absolute = onDisk.map(name => `${SWIFT_TESTS_ROOT}/${name}`)
+  const testFunctions = file => countSwiftTestFunctions(readFileSync(resolve(REPO_ROOT, file), 'utf8'))
   return {
     files: absolute.length,
     listed: SWIFT_TEST_MANIFEST.length,
@@ -317,8 +322,7 @@ export function judgeSwiftTestCorpus(root = resolve(REPO_ROOT, SWIFT_TESTS_ROOT)
  * @returns {string[]} argv after the `swift` executable.
  */
 export function swiftTestArgs(packagePath = SWIFT_PACKAGE_PATH, jobs) {
-  const args = ['test', '--package-path', packagePath, '-c', 'release', '--disable-sandbox',
-    '--disable-keychain']
+  const args = ['test', '--package-path', packagePath, '-c', 'release', '--disable-sandbox', '--disable-keychain']
   if (jobs !== undefined) args.push('--jobs', String(jobs))
   return args
 }
@@ -384,7 +388,10 @@ export function judgeSwiftTestReport(report) {
     return { ok: false, reason: `XCTest reported ${report.failures} failure(s)` }
   }
   if (report.skipped > 0) {
-    return { ok: false, reason: `XCTSkip count is ${report.skipped}, must be 0 (a skipped integration case must fail the macOS leg)` }
+    return {
+      ok: false,
+      reason: `XCTSkip count is ${report.skipped}, must be 0 (a skipped integration case must fail the macOS leg)`,
+    }
   }
   return { ok: true }
 }
@@ -392,7 +399,8 @@ export function judgeSwiftTestReport(report) {
 /** SwiftBuild names the test target, while the native SwiftPM backend names the package runner. */
 export function findSwiftTestBundle(binDir, exists = existsSync) {
   const bundles = ['DSHChamberTests.xctest', 'DSHChamberPackageTests.xctest']
-    .map(name => join(binDir, name)).filter(exists)
+    .map(name => join(binDir, name))
+    .filter(exists)
   return bundles.length === 1 ? bundles[0] : null
 }
 // These suites exercise real process shutdown or bridge deadlines. Weights
@@ -416,14 +424,15 @@ export function planSwiftTestShards(discovery, jobs) {
     if (match === null || seen.has(match[0])) return []
     seen.add(match[0])
     const [, suite, className] = match
-    if (!suites.has(suite)) suites.set(suite, { suite, tests: [], weight: INTEGRATION_SUITE_WEIGHTS.get(className) ?? 0 })
+    if (!suites.has(suite))
+      suites.set(suite, { suite, tests: [], weight: INTEGRATION_SUITE_WEIGHTS.get(className) ?? 0 })
     const group = suites.get(suite)
     group.tests.push(match[0])
     group.weight += 3
   }
   const shards = Array.from({ length: Math.min(jobs, suites.size) }, () => ({ suites: [], tests: [], weight: 0 }))
   for (const group of [...suites.values()].sort((a, b) => b.weight - a.weight)) {
-    const shard = shards.reduce((least, current) => current.weight < least.weight ? current : least)
+    const shard = shards.reduce((least, current) => (current.weight < least.weight ? current : least))
     shard.suites.push(group.suite)
     shard.tests.push(...group.tests)
     shard.weight += group.weight
@@ -434,7 +443,7 @@ export function planSwiftTestShards(discovery, jobs) {
 /** Each discovered case must finish exactly once. A positive total alone is insufficient. */
 export function judgeSwiftTestShard(tests, result) {
   if (result.error != null) return result.error.message ?? String(result.error)
-  if (result.status !== 0) return `xctest exited ${String(result.status ?? ('on signal ' + result.signal))}`
+  if (result.status !== 0) return `xctest exited ${String(result.status ?? 'on signal ' + result.signal)}`
   const output = (result.stdout ?? '') + '\n' + (result.stderr ?? '')
   const report = parseSwiftTestReport(output)
   const verdict = judgeSwiftTestReport(report)
@@ -443,8 +452,10 @@ export function judgeSwiftTestShard(tests, result) {
   for (const [, suite, test] of output.matchAll(/^Test Case '-\[(DSHChamberTests\.\S+) (\S+)\]' passed \(/gmu)) {
     if (!missing.delete(suite + '/' + test)) return `unexpected or duplicate XCTest case ${suite}/${test}`
   }
-  if (missing.size > 0) return `${missing.size} discovered XCTest case(s) not completed: ${[...missing].slice(0, 5).join(', ')}`
-  if (report.executed !== tests.length) return `XCTest reported ${report.executed} cases but discovery listed ${tests.length}`
+  if (missing.size > 0)
+    return `${missing.size} discovered XCTest case(s) not completed: ${[...missing].slice(0, 5).join(', ')}`
+  if (report.executed !== tests.length)
+    return `XCTest reported ${report.executed} cases but discovery listed ${tests.length}`
   return null
 }
 
@@ -456,29 +467,44 @@ export async function runPreparedSwiftTests(discovery, jobs, capture, shouldRun 
   const shards = planSwiftTestShards(discovery, jobs)
   if (shards.length === 0) return { status: 1, stderr: 'run-swift-tests: no valid XCTest cases in SwiftPM discovery\n' }
   const env = swiftTestEnvironment()
-  const location = await capture({ command: 'swift', args: ['build', ...swiftTestArgs().slice(1), '--show-bin-path'], env })
+  const location = await capture({
+    command: 'swift',
+    args: ['build', ...swiftTestArgs().slice(1), '--show-bin-path'],
+    env,
+  })
   if (!shouldRun()) return null
   const binDir = location.stdout?.trim() ?? ''
   if (location.status !== 0 || !isAbsolute(binDir)) {
-    return { status: 1, stderr: `run-swift-tests: could not locate the SwiftPM release directory\n${location.stderr ?? ''}` }
+    return {
+      status: 1,
+      stderr: `run-swift-tests: could not locate the SwiftPM release directory\n${location.stderr ?? ''}`,
+    }
   }
   const bundle = findSwiftTestBundle(binDir)
-  if (bundle === null) return { status: 1, stderr: `run-swift-tests: expected one release XCTest bundle in ${binDir}\n` }
-  const results = await Promise.all(shards.map(async ({ suites, tests }) => {
-    const result = await capture({
-      command: '/usr/bin/xcrun',
-      args: ['xctest', '-XCTest', suites.join(','), bundle],
-      env,
-    })
-    return { ...result, problem: judgeSwiftTestShard(tests, result) }
-  }))
-  const problemsByShard = results.map(({ problem }, index) => problem === null ? '' : `run-swift-tests: shard ${index + 1}: ${problem}\n`)
+  if (bundle === null)
+    return { status: 1, stderr: `run-swift-tests: expected one release XCTest bundle in ${binDir}\n` }
+  const results = await Promise.all(
+    shards.map(async ({ suites, tests }) => {
+      const result = await capture({
+        command: '/usr/bin/xcrun',
+        args: ['xctest', '-XCTest', suites.join(','), bundle],
+        env,
+      })
+      return { ...result, problem: judgeSwiftTestShard(tests, result) }
+    }),
+  )
+  const problemsByShard = results.map(({ problem }, index) =>
+    problem === null ? '' : `run-swift-tests: shard ${index + 1}: ${problem}\n`,
+  )
   const passed = problemsByShard.every(problem => problem === '')
   const total = shards.reduce((count, shard) => count + shard.tests.length, 0)
   return {
     status: passed ? 0 : 1,
-    stdout: results.map(result => result.stdout ?? '').join('')
-      + (passed ? `run-swift-tests: release suite passed — ${total} executed, 0 failures, 0 skipped (${shards.length} shards)\n` : ''),
+    stdout:
+      results.map(result => result.stdout ?? '').join('') +
+      (passed
+        ? `run-swift-tests: release suite passed — ${total} executed, 0 failures, 0 skipped (${shards.length} shards)\n`
+        : ''),
     stderr: results.map(result => result.stderr ?? '').join('') + problemsByShard.join(''),
   }
 }
@@ -526,7 +552,9 @@ async function main() {
   }
   if (dryRun) {
     if (corpus !== null) {
-      console.log(`run-swift-tests: corpus pin passed — ${corpus.listed} manifest file(s) ⊆ ${corpus.files} on-disk .swift file(s), every *Tests.swift has ≥1 XCTest case`)
+      console.log(
+        `run-swift-tests: corpus pin passed — ${corpus.listed} manifest file(s) ⊆ ${corpus.files} on-disk .swift file(s), every *Tests.swift has ≥1 XCTest case`,
+      )
     }
     console.log('run-swift-tests: swift ' + args.join(' '))
     return 0
@@ -537,8 +565,11 @@ async function main() {
   }
   if (!inheritsTestRam()) return superviseTestEntry()
   const executePrepared = async discovery => {
-    const report = await runPreparedSwiftTests(discovery, shards, invocation =>
-      spawnCaptured(invocation.command, invocation.args, { cwd: REPO_ROOT, env: invocation.env }).promise)
+    const report = await runPreparedSwiftTests(
+      discovery,
+      shards,
+      invocation => spawnCaptured(invocation.command, invocation.args, { cwd: REPO_ROOT, env: invocation.env }).promise,
+    )
     if (report.stdout) process.stdout.write(report.stdout)
     if (report.stderr) process.stderr.write(report.stderr)
     return report.status
@@ -560,7 +591,8 @@ async function main() {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   })
-  if (typeof result.stdout === 'string' && (list || shards === 1 || result.status !== 0)) process.stdout.write(result.stdout)
+  if (typeof result.stdout === 'string' && (list || shards === 1 || result.status !== 0))
+    process.stdout.write(result.stdout)
   if (typeof result.stderr === 'string') process.stderr.write(result.stderr)
   if (result.error !== undefined) {
     console.error('run-swift-tests: could not spawn swift: ' + result.error.message)
@@ -568,7 +600,7 @@ async function main() {
   }
   if (result.status !== 0) {
     console.error(`run-swift-tests: swift test exited ${String(result.status ?? 'signal ' + String(result.signal))}`)
-    return list ? result.status ?? 1 : 1
+    return list ? (result.status ?? 1) : 1
   }
   if (list) return 0
   if (shards > 1) return executePrepared(result.stdout ?? '')
@@ -578,9 +610,7 @@ async function main() {
     console.error('run-swift-tests: ' + verdict.reason)
     return 1
   }
-  console.log(
-    `run-swift-tests: release suite passed — ${report.executed} executed, 0 failures, 0 skipped`,
-  )
+  console.log(`run-swift-tests: release suite passed — ${report.executed} executed, 0 failures, 0 skipped`)
   return 0
 }
 

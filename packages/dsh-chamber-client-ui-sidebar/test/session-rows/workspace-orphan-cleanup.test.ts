@@ -54,8 +54,8 @@ test('the orphan worktree row renders a RESIDENT cleanup control behind the orph
   const gateAt = SECTION.lastIndexOf('{gitFlag?.orphaned === true', at)
   assert.notEqual(gateAt, -1, 'the control lives under the orphan-flag gate')
   const gate = SECTION.slice(gateAt, at)
-  assert.match(gate, /&& isWorktree/u, 'only the worktree half gets the trash glyph')
-  assert.match(gate, /!workspace\.ungrouped && !workspace\.synthetic/u,
+  assert.match(gate, /&&\s+isWorktree/u, 'only the worktree half gets the trash glyph')
+  assert.match(gate, /!workspace\.ungrouped &&\s+!workspace\.synthetic/u,
     'and only in a real workspace header (the same guard as the other header controls)')
   // The button block itself: shared action box + danger modifier + resident hook,
   // 14px glyph, own accessible name, the badge's tooltip and the shared opener.

@@ -63,10 +63,7 @@ export async function preloadIsolatedModule(modules: ClientModuleSystem, row: Bo
  * so a fork break is loud on the add path, quiet on the remove path.
  * @returns the ids actually removed (an id with no owner is skipped).
  */
-export function removeExtraChunkOwners(
-  modules: ClientModuleSystem,
-  ids: Iterable<string>,
-): readonly string[] {
+export function removeExtraChunkOwners(modules: ClientModuleSystem, ids: Iterable<string>): readonly string[] {
   const registry = (modules as unknown as { graphRows?: unknown }).graphRows
   if (!(registry instanceof Map)) {
     throw new Error('dsh-client-web: upstream module system no longer exposes the boot-row chunk-owner index')

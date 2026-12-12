@@ -88,7 +88,6 @@ const COMMIT_PATTERN = /^[0-9a-f]{40}$/u
  * anything else is refused because a blind rewrite would be ambiguous.
  */
 export const PIN_TARGETS = Object.freeze([
-
   {
     id: 'release-workflow-env',
     kind: 'version',
@@ -164,7 +163,14 @@ export function readRuntimeLock(text) {
 export function resolveTagCommit(root, tag) {
   const result = spawnSync(
     'git',
-    ['-C', join(root, 'vendor', 'harness-checkout'), 'rev-parse', '--verify', '--quiet', 'refs/tags/' + tag + '^{commit}'],
+    [
+      '-C',
+      join(root, 'vendor', 'harness-checkout'),
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      'refs/tags/' + tag + '^{commit}',
+    ],
     { encoding: 'utf8' },
   )
   if (result.status !== 0 || typeof result.stdout !== 'string') return null
@@ -247,11 +253,22 @@ export function applyPin(options) {
     mkdirSync(lockDir)
   } catch (error) {
     return {
-      ok: false, mode: 'write', targetVersion: versionFromTag(options.tag) ?? '', commit: '',
-      runtimeLock: null, entries: [], warnings: [], pending: 0, written: 0, writtenFiles: [], rolledBack: false,
-      problems: [error.code === 'EEXIST'
-        ? 'pin 事务进行中（' + VENDOR_LOCK + ' 存在）：拒绝并发 --write；确认上次事务已结束后删除该目录再重试'
-        : '无法获取写锁 ' + VENDOR_LOCK + '（' + error.message + '）'],
+      ok: false,
+      mode: 'write',
+      targetVersion: versionFromTag(options.tag) ?? '',
+      commit: '',
+      runtimeLock: null,
+      entries: [],
+      warnings: [],
+      pending: 0,
+      written: 0,
+      writtenFiles: [],
+      rolledBack: false,
+      problems: [
+        error.code === 'EEXIST'
+          ? 'pin 事务进行中（' + VENDOR_LOCK + ' 存在）：拒绝并发 --write；确认上次事务已结束后删除该目录再重试'
+          : '无法获取写锁 ' + VENDOR_LOCK + '（' + error.message + '）',
+      ],
     }
   }
   try {
@@ -268,8 +285,8 @@ function applyPinUnlocked({
   write = false,
   requireTag = false,
   root = ROOT,
-  readFile = (rel) => readFileSync(join(root, rel), 'utf8'),
-  resolveCommit = (value) => resolveTagCommit(root, value),
+  readFile = rel => readFileSync(join(root, rel), 'utf8'),
+  resolveCommit = value => resolveTagCommit(root, value),
   writeAtomic = writeFileAtomic,
 }) {
   const problems = []
@@ -277,9 +294,18 @@ function applyPinUnlocked({
   const targetVersion = versionFromTag(tag)
   if (targetVersion === null) {
     return {
-      ok: false, mode: write ? 'write' : 'check', targetVersion: '', commit: '', runtimeLock: null,
-      entries: [], problems: ['tag 命名不合法: ' + String(tag) + '（须为 dsh-vX.Y.Z 或 dsh-vX.Y.Z-(alpha|beta|rc).N）'], warnings,
-      pending: 0, written: 0, writtenFiles: [], rolledBack: false,
+      ok: false,
+      mode: write ? 'write' : 'check',
+      targetVersion: '',
+      commit: '',
+      runtimeLock: null,
+      entries: [],
+      problems: ['tag 命名不合法: ' + String(tag) + '（须为 dsh-vX.Y.Z 或 dsh-vX.Y.Z-(alpha|beta|rc).N）'],
+      warnings,
+      pending: 0,
+      written: 0,
+      writtenFiles: [],
+      rolledBack: false,
     }
   }
   if (runtimeVersion !== undefined && runtimeVersion !== targetVersion) {
@@ -309,9 +335,21 @@ function applyPinUnlocked({
     const resolved = resolveCommit(tag)
     if (resolved === null) {
       if (requireTag) {
-        problems.push('tag ' + tag + ' 无法在本地解析——--require-tag 要求 tag↔' + HARNESS_COMMIT + ' 交叉校验（先 fetch submodule tags，或去掉 --require-tag）')
+        problems.push(
+          'tag ' +
+            tag +
+            ' 无法在本地解析——--require-tag 要求 tag↔' +
+            HARNESS_COMMIT +
+            ' 交叉校验（先 fetch submodule tags，或去掉 --require-tag）',
+        )
       } else {
-        warnings.push('tag ' + tag + ' 无法在本地解析——--commit 显式给定，跳过 tag↔' + HARNESS_COMMIT + ' 交叉校验（本次 tag 未验证）')
+        warnings.push(
+          'tag ' +
+            tag +
+            ' 无法在本地解析——--commit 显式给定，跳过 tag↔' +
+            HARNESS_COMMIT +
+            ' 交叉校验（本次 tag 未验证）',
+        )
       }
     } else {
       tagCommit = resolved
@@ -322,9 +360,23 @@ function applyPinUnlocked({
   } else {
     tagCommit = resolveCommit(tag)
     if (tagCommit === null) {
-      problems.push('tag ' + tag + ' 无法解析到提交（未 fetch / 无 git）：先跑 update-vendor.mjs，或显式 --commit <sha> 承担源提交校验；--check/--write 不再静默通过')
+      problems.push(
+        'tag ' +
+          tag +
+          ' 无法解析到提交（未 fetch / 无 git）：先跑 update-vendor.mjs，或显式 --commit <sha> 承担源提交校验；--check/--write 不再静默通过',
+      )
     } else if (declaredCommit !== '' && tagCommit !== declaredCommit) {
-      problems.push('tag ' + tag + ' 解析到 ' + tagCommit + '，与 ' + HARNESS_COMMIT + ' 的 ' + declaredCommit + ' 不一致（先跑 update-vendor.mjs）')
+      problems.push(
+        'tag ' +
+          tag +
+          ' 解析到 ' +
+          tagCommit +
+          '，与 ' +
+          HARNESS_COMMIT +
+          ' 的 ' +
+          declaredCommit +
+          ' 不一致（先跑 update-vendor.mjs）',
+      )
     }
   }
   const expectedCommit = commit ?? tagCommit ?? declaredCommit
@@ -339,21 +391,30 @@ function applyPinUnlocked({
     problems.push(RUNTIME_LOCK + ': 读取失败（' + error.message + '）')
   }
   if (runtimeLock === null) {
-    if (!problems.some((problem) => problem.startsWith(RUNTIME_LOCK + ':'))) {
-      problems.push(RUNTIME_LOCK + ': 读不出 \'@deepseek-ai/dsh\' 的 specifier/version 行')
+    if (!problems.some(problem => problem.startsWith(RUNTIME_LOCK + ':'))) {
+      problems.push(RUNTIME_LOCK + ": 读不出 '@deepseek-ai/dsh' 的 specifier/version 行")
     }
   } else if (runtimeLock.specifier !== targetVersion) {
     problems.push(
-      '运行期锁 ' + runtimeLock.specifier + ' ≠ 目标 ' + targetVersion + '——先跑 '
-      + 'DSH_CHAMBER_DSH_VERSION=' + targetVersion
-      + ' pnpm --filter @dsh-chamber/desktop run bundle:dsh -- --refresh-lockfile',
+      '运行期锁 ' +
+        runtimeLock.specifier +
+        ' ≠ 目标 ' +
+        targetVersion +
+        '——先跑 ' +
+        'DSH_CHAMBER_DSH_VERSION=' +
+        targetVersion +
+        ' pnpm --filter @dsh-chamber/desktop run bundle:dsh -- --refresh-lockfile',
     )
   } else if (runtimeLock.version !== targetVersion && !runtimeLock.version.startsWith(targetVersion + '(')) {
     problems.push(
-      '运行期锁 version ' + runtimeLock.version + ' 与目标 ' + targetVersion
-      + ' 不一致（specifier 已对齐但 version 行仍旧）——重跑 '
-      + 'DSH_CHAMBER_DSH_VERSION=' + targetVersion
-      + ' pnpm --filter @dsh-chamber/desktop run bundle:dsh -- --force --refresh-lockfile',
+      '运行期锁 version ' +
+        runtimeLock.version +
+        ' 与目标 ' +
+        targetVersion +
+        ' 不一致（specifier 已对齐但 version 行仍旧）——重跑 ' +
+        'DSH_CHAMBER_DSH_VERSION=' +
+        targetVersion +
+        ' pnpm --filter @dsh-chamber/desktop run bundle:dsh -- --force --refresh-lockfile',
     )
   }
 
@@ -382,12 +443,21 @@ function applyPinUnlocked({
     }
     entries.push({ ...target, ...located, text })
   }
-  const pendingEntries = entries.filter((entry) => !entry.aligned)
+  const pendingEntries = entries.filter(entry => !entry.aligned)
   if (problems.length > 0) {
     return {
-      ok: false, mode: write ? 'write' : 'check', targetVersion, commit: expectedCommit,
-      runtimeLock, entries, problems, warnings, pending: pendingEntries.length, written: 0,
-      writtenFiles: [], rolledBack: false,
+      ok: false,
+      mode: write ? 'write' : 'check',
+      targetVersion,
+      commit: expectedCommit,
+      runtimeLock,
+      entries,
+      problems,
+      warnings,
+      pending: pendingEntries.length,
+      written: 0,
+      writtenFiles: [],
+      rolledBack: false,
     }
   }
   // Multi-file write with snapshot rollback: every target's original text is retained; on
@@ -395,17 +465,25 @@ function applyPinUnlocked({
   // the report lists exactly which files the attempt touched. A rollback failure is loud and
   // says a half pin may remain. (The temp+rename primitive makes the failing file itself
   // unmodified, so only prior targets need restoring.)
-  const originalByFile = new Map(pendingEntries.map((entry) => [entry.file, entry.text]))
+  const originalByFile = new Map(pendingEntries.map(entry => [entry.file, entry.text]))
   const writtenFiles = []
   let rolledBack = false
   if (write) {
     for (const entry of pendingEntries) {
-      const nextText = entry.text.slice(0, entry.index) + entry.newLine
-        + entry.text.slice(entry.index + entry.oldLine.length)
+      const nextText =
+        entry.text.slice(0, entry.index) + entry.newLine + entry.text.slice(entry.index + entry.oldLine.length)
       try {
         writeAtomic(join(root, entry.file), nextText)
       } catch (error) {
-        problems.push('写入失败: ' + entry.file + '（' + error.message + '）；已写 ' + writtenFiles.length + ' 个文件，开始按快照回滚')
+        problems.push(
+          '写入失败: ' +
+            entry.file +
+            '（' +
+            error.message +
+            '）；已写 ' +
+            writtenFiles.length +
+            ' 个文件，开始按快照回滚',
+        )
         const rollbackFailures = []
         for (const file of [...writtenFiles].reverse()) {
           try {
@@ -417,11 +495,18 @@ function applyPinUnlocked({
         rolledBack = rollbackFailures.length === 0
         if (!rolledBack) problems.push('回滚失败，可能留下半 pin：' + rollbackFailures.join('; '))
         return {
-          ok: false, mode: 'write', targetVersion, commit: expectedCommit, runtimeLock,
-          entries, problems, warnings,
+          ok: false,
+          mode: 'write',
+          targetVersion,
+          commit: expectedCommit,
+          runtimeLock,
+          entries,
+          problems,
+          warnings,
           pending: rolledBack ? pendingEntries.length : 0,
           written: rolledBack ? 0 : writtenFiles.length,
-          writtenFiles, rolledBack,
+          writtenFiles,
+          rolledBack,
         }
       }
       writtenFiles.push(entry.file)
@@ -429,10 +514,17 @@ function applyPinUnlocked({
   }
   return {
     ok: write || pendingEntries.length === 0,
-    mode: write ? 'write' : 'check', targetVersion, commit: expectedCommit,
-    runtimeLock, entries, problems, warnings,
+    mode: write ? 'write' : 'check',
+    targetVersion,
+    commit: expectedCommit,
+    runtimeLock,
+    entries,
+    problems,
+    warnings,
     pending: write ? 0 : pendingEntries.length,
-    written: writtenFiles.length, writtenFiles, rolledBack,
+    written: writtenFiles.length,
+    writtenFiles,
+    rolledBack,
   }
 }
 
@@ -458,12 +550,29 @@ export const USAGE = [
  * @returns {{tag: string|null, commit: string|undefined, runtimeVersion: string|undefined, check: boolean, write: boolean, help: boolean, problems: string[]}}
  */
 export function parseArgs(argv) {
-  const parsed = { tag: null, commit: undefined, runtimeVersion: undefined, check: false, write: false, help: false, problems: [] }
+  const parsed = {
+    tag: null,
+    commit: undefined,
+    runtimeVersion: undefined,
+    check: false,
+    write: false,
+    help: false,
+    problems: [],
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
-    if (argument === '--help' || argument === '-h') { parsed.help = true; continue }
-    if (argument === '--check') { parsed.check = true; continue }
-    if (argument === '--write') { parsed.write = true; continue }
+    if (argument === '--help' || argument === '-h') {
+      parsed.help = true
+      continue
+    }
+    if (argument === '--check') {
+      parsed.check = true
+      continue
+    }
+    if (argument === '--write') {
+      parsed.write = true
+      continue
+    }
     if (argument === '--commit' || argument === '--runtime-version') {
       const value = argv[index + 1]
       if (value === undefined || value.startsWith('-')) {
@@ -475,8 +584,14 @@ export function parseArgs(argv) {
       index += 1
       continue
     }
-    if (argument.startsWith('-')) { parsed.problems.push('未知参数 ' + argument); continue }
-    if (parsed.tag !== null) { parsed.problems.push('多余的位置参数 ' + argument + '（只接受一个 <tag>）'); continue }
+    if (argument.startsWith('-')) {
+      parsed.problems.push('未知参数 ' + argument)
+      continue
+    }
+    if (parsed.tag !== null) {
+      parsed.problems.push('多余的位置参数 ' + argument + '（只接受一个 <tag>）')
+      continue
+    }
     parsed.tag = argument
   }
   if (!parsed.help && parsed.tag === null) parsed.problems.push('缺少 <tag> 参数（形如 dsh-vX.Y.Z-alpha.N）')
@@ -487,22 +602,36 @@ export function parseArgs(argv) {
 /** Render one transaction report (no writes; the caller owns exit codes). */
 export function renderResult(result, io = console) {
   const log = (line = '') => io.log(line)
-  const error = (line) => io.error(line)
-  log('[apply-pin] ' + (result.mode === 'write' ? 'write' : 'check') + ' · 目标版本 ' + result.targetVersion + ' · 源码提交 ' + result.commit)
+  const error = line => io.error(line)
+  log(
+    '[apply-pin] ' +
+      (result.mode === 'write' ? 'write' : 'check') +
+      ' · 目标版本 ' +
+      result.targetVersion +
+      ' · 源码提交 ' +
+      result.commit,
+  )
   if (result.runtimeLock !== null) {
     const state = result.runtimeLock.specifier === result.targetVersion ? '✓ 已刷新' : '✗ 未刷新'
     log('[apply-pin] 运行期锁: ' + result.runtimeLock.specifier + '（' + state + '）')
   }
   for (const entry of result.entries) {
-    const state = entry.aligned ? '✓' : (result.mode === 'write' ? '→ 写入' : '✗ 待写')
-    log('  ' + state + ' ' + entry.file + ':' + entry.lineNumber + ' · ' + entry.label + '（当前 ' + entry.current + '）')
+    const state = entry.aligned ? '✓' : result.mode === 'write' ? '→ 写入' : '✗ 待写'
+    log(
+      '  ' + state + ' ' + entry.file + ':' + entry.lineNumber + ' · ' + entry.label + '（当前 ' + entry.current + '）',
+    )
   }
   for (const warning of result.warnings) log('⚠ [apply-pin] ' + warning)
   for (const problem of result.problems) error('✗ [apply-pin] ' + problem)
   if (result.mode === 'write') {
     if (result.writtenFiles.length > 0 && result.problems.length > 0) {
-      log('[apply-pin] 本次写入触及 ' + result.writtenFiles.length + ' 个文件: ' + result.writtenFiles.join(', ')
-        + (result.rolledBack ? '（已按快照回滚，净变更 0）' : '（回滚未完成，可能留下半 pin）'))
+      log(
+        '[apply-pin] 本次写入触及 ' +
+          result.writtenFiles.length +
+          ' 个文件: ' +
+          result.writtenFiles.join(', ') +
+          (result.rolledBack ? '（已按快照回滚，净变更 0）' : '（回滚未完成，可能留下半 pin）'),
+      )
     } else if (result.problems.length === 0) {
       log('[apply-pin] 已写 ' + result.written + ' 个文件（全量预检通过后才写；temp+rename 原子替换；失败按快照回滚）')
     }
@@ -515,7 +644,10 @@ export function renderResult(result, io = console) {
 
 function main() {
   const parsed = parseArgs(process.argv.slice(2))
-  if (parsed.help) { console.log(USAGE); return }
+  if (parsed.help) {
+    console.log(USAGE)
+    return
+  }
   if (parsed.problems.length > 0) {
     for (const problem of parsed.problems) console.error('[apply-pin] ' + problem)
     console.error(USAGE)

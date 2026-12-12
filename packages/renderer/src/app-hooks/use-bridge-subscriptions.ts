@@ -9,9 +9,16 @@ import type { SourceLedger } from '../host/source-ledger.ts'
 import { useCallback, useEffect, type Dispatch, type SetStateAction } from 'react'
 import type { SetLedgerView } from '@dsh-chamber/dsh-stream-state'
 import { planSessionListRefresh, retainSessionLabels, shouldRequestSessionListRefresh } from '../aggregate-refresh.ts'
-import { harvestPending, harvestSatisfied, shouldReclaimHarvestedShell, type HarvestRecord } from '../baseline-harvest.ts'
 import {
-  deliveryMatchesCurrentSource, routeDeepLinkActivation, SourceOwnershipRegistry,
+  harvestPending,
+  harvestSatisfied,
+  shouldReclaimHarvestedShell,
+  type HarvestRecord,
+} from '../baseline-harvest.ts'
+import {
+  deliveryMatchesCurrentSource,
+  routeDeepLinkActivation,
+  SourceOwnershipRegistry,
   type RendererDeliveryCoordinates,
 } from '../deep-link-activation.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
@@ -63,7 +70,6 @@ import {
   voidPendingSessionPlacement,
   type InstanceAggregate,
   type InstanceRuntimeReport,
-  type InstanceSnapshot,
   type IntentPrewarmBudget,
   type PluginGraphDiagnostic,
   type SessionArchiveLedger,
@@ -82,42 +88,23 @@ import type { RemotesStore } from '../host/remotes-store.ts'
 /** 会话列表刷新合并窗（唯一消费者在本 hook）。 */
 const SESSION_LIST_REFRESH_COALESCE_MS = 5_000
 
-/**
- * 已提交 runtime report 的内容签名缓存（A6）：`runtimeReportSignature` 要遍历所有行并
- * 拼接字符串，而 store 里那份 report 是 identity-preserving 的不可变对象（唯一可变字段
- * `reportedAt` 不进签名），因此它的签名可以键在**对象身份**上复用——每次上报只算
- * **新** report 一次，与记住的旧签名比较（原实现同一拍要算 current 与 report 两次）。
- * 去重语义逐字不变：仍是「内容签名相等 ⇒ 不换对象、只刷新 liveness 戳」。
- * WeakMap 随 report 对象一起回收，不引入跨代际残留。
- */
-const committedReportSignatures = new WeakMap<object, string>()
-
-/** 一份已提交 report 的内容签名：命中对象身份缓存则 O(1)，未命中算一次并记住。 */
-function reportSignatureOf(report: InstanceRuntimeReport): string {
-  const remembered = committedReportSignatures.get(report)
-  if (remembered !== undefined) return remembered
-  const signature = runtimeReportSignature(report)
-  committedReportSignatures.set(report, signature)
-  return signature
+// The two producers commit immutable objects. Cache only content (reportedAt
+// is a liveness stamp) and allow a retired generation to be garbage collected.
+function committedSignatures<T extends object>(compute: (value: T) => string) {
+  const cache = new WeakMap<T, string>()
+  const read = (value: T): string => {
+    const remembered = cache.get(value)
+    if (remembered !== undefined) return remembered
+    const signature = compute(value)
+    cache.set(value, signature)
+    return signature
+  }
+  return { read, cache }
 }
 
-/**
- * 已提交 aggregate 快照的内容签名缓存（A7 ⑤）：`instanceSnapshotSignature` 要遍历
- * workspaces/sessions 并拼串，而 store 里的 aggregate 是 identity-preserving 的不可变
- * 对象（换内容才换对象），因此它的签名可以键在**对象身份**上复用——每次挂载快照推送
- * 只算**新**对象一次，与记住的旧签名比较（原实现同一拍算 current 与 retained 两次）。
- * 去重语义逐字不变：仍是「内容签名相等 ⇒ 不换 state 对象」。
- */
-const committedSnapshotSignatures = new WeakMap<object, string>()
-
-/** 一份已提交 aggregate 快照的内容签名：命中对象身份缓存则 O(1)，未命中算一次并记住。 */
-function snapshotSignatureOf(aggregate: Parameters<typeof instanceSnapshotSignature>[0]): string {
-  const remembered = committedSnapshotSignatures.get(aggregate)
-  if (remembered !== undefined) return remembered
-  const signature = instanceSnapshotSignature(aggregate)
-  committedSnapshotSignatures.set(aggregate, signature)
-  return signature
-}
+const { read: reportSignatureOf, cache: committedReportSignatures } =
+  committedSignatures<InstanceRuntimeReport>(runtimeReportSignature)
+const { read: snapshotSignatureOf, cache: committedSnapshotSignatures } = committedSignatures(instanceSnapshotSignature)
 
 /**
  * 桌面桥面探测判定（App 的 500ms 探测 effect 维护，见 App.tsx 的 `bridgeVerdict`）：
@@ -304,20 +291,60 @@ export interface BridgeSubscriptionsDeps {
 
 export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
   const {
-    acknowledgeDeepLink, emitSessionNotification, openSession,
-    stepCompletionArmFor, withdrawSource, guardStep, refreshAggregate, reportDeepLinkAckFailure, selectView,
-    updatePlacement, updateRemoval, updateSessionArchive, updateSessionEcho, updateWorkspaceEcho,
-    aggregatePollSeqRef, aggregateRequestOwnersRef, authoritativeArchiveSetRef, autoPrewarmedRef,
-    completeLedgerRef, drainPrewarmRef, factsAtRef, harvestCandidatesRef, harvestIntentRef,
-    harvestStateRef, intentBudgetRef, intentPriorityRef, liveServerIdsRef, mutationRefreshSeqRef,
-    pendingDeepLinkDeliveryRef, prewarmEligibleRef,
-    prewarmQueueRef, prewarmSuppressedRef, readyAggregateSourcesRef, reclaimViewRef,
-    remotesStore, isRosterSettled, echoStore, factsStore,
-    sessionListRefreshAtRef, sessionListRefreshPendingRef, settingsTargetRef, snapshotAtRef,
-    mountedSources, sourceLifecyclesRef, watchdogAggregatesRef,
-    setAggregates, setHostFacts, setMountedViews, setPluginDiagnostics,
+    acknowledgeDeepLink,
+    emitSessionNotification,
+    openSession,
+    stepCompletionArmFor,
+    withdrawSource,
+    guardStep,
+    refreshAggregate,
+    reportDeepLinkAckFailure,
+    selectView,
+    updatePlacement,
+    updateRemoval,
+    updateSessionArchive,
+    updateSessionEcho,
+    updateWorkspaceEcho,
+    aggregatePollSeqRef,
+    aggregateRequestOwnersRef,
+    authoritativeArchiveSetRef,
+    autoPrewarmedRef,
+    completeLedgerRef,
+    drainPrewarmRef,
+    factsAtRef,
+    harvestCandidatesRef,
+    harvestIntentRef,
+    harvestStateRef,
+    intentBudgetRef,
+    intentPriorityRef,
+    liveServerIdsRef,
+    mutationRefreshSeqRef,
+    pendingDeepLinkDeliveryRef,
+    prewarmEligibleRef,
+    prewarmQueueRef,
+    prewarmSuppressedRef,
+    readyAggregateSourcesRef,
+    reclaimViewRef,
+    remotesStore,
+    isRosterSettled,
+    echoStore,
+    factsStore,
+    sessionListRefreshAtRef,
+    sessionListRefreshPendingRef,
+    settingsTargetRef,
+    snapshotAtRef,
+    mountedSources,
+    sourceLifecyclesRef,
+    watchdogAggregatesRef,
+    setAggregates,
+    setHostFacts,
+    setMountedViews,
+    setPluginDiagnostics,
     setUnverified,
-    completionObservationRef, persistCompletionLedger, bootToken, bootVerdict,
+    completionObservationRef,
+    persistCompletionLedger,
+    bootToken,
+    bootVerdict,
     sshBridgeReady,
   } = deps
 
@@ -328,44 +355,53 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       const now = Date.now()
       if (!intentPrewarmAllowed(intentBudgetRef.current, sourceId, now)) return
       intentPriorityRef.current.add(sourceId)
-      prewarmQueueRef.current = prioritizePrewarmSource(
-        prewarmQueueRef.current,
-        sourceId,
-        prewarmEligibleRef.current,
-      )
+      prewarmQueueRef.current = prioritizePrewarmSource(prewarmQueueRef.current, sourceId, prewarmEligibleRef.current)
       drainPrewarmRef.current()
     })
     return unsubscribe
-  }, [])
+  }, [drainPrewarmRef, intentBudgetRef, intentPriorityRef, prewarmEligibleRef, prewarmQueueRef])
 
-  useEffect(() => sessionCreateStarted.subscribe(sourceId => {
-    if (!readyAggregateSourcesRef.current.has(sourceId)) return
-    const owners = sourceLifecyclesRef.current!
-    const owner = owners.capture(sourceId)
-    if (owner === null) return
-    prepareSessionCreateGraph(sourceId, owner.fingerprint, () =>
-      owners.owns(owner) && readyAggregateSourcesRef.current.has(sourceId))
-  }), [])
+  useEffect(
+    () =>
+      sessionCreateStarted.subscribe(sourceId => {
+        if (!readyAggregateSourcesRef.current.has(sourceId)) return
+        const owners = sourceLifecyclesRef.current!
+        const owner = owners.capture(sourceId)
+        if (owner === null) return
+        prepareSessionCreateGraph(
+          sourceId,
+          owner.fingerprint,
+          () => owners.owns(owner) && readyAggregateSourcesRef.current.has(sourceId),
+        )
+      }),
+    [readyAggregateSourcesRef, sourceLifecyclesRef],
+  )
 
   // The request owner reports the outcome while it can still check navigation ownership.
-  useEffect(() => chamberBridge.onOpenSession(({ sourceId, sessionId }) => {
-    void openSession(sourceId, sessionId, true).catch(error => {
-      console.error(`[renderer] openSession failed (${sourceId}/${sessionId}):`, error)
-    })
-  }), [openSession])
-  useEffect(() => attachSessionTodoMenu(sshBridgeReady, () => sourceLifecyclesRef.current),
-    [sshBridgeReady, sourceLifecyclesRef])
+  useEffect(
+    () =>
+      chamberBridge.onOpenSession(({ sourceId, sessionId }) => {
+        void openSession(sourceId, sessionId, true).catch(error => {
+          console.error(`[renderer] openSession failed (${sourceId}/${sessionId}):`, error)
+        })
+      }),
+    [openSession],
+  )
+  useEffect(
+    () => attachSessionTodoMenu(sshBridgeReady, () => sourceLifecyclesRef.current),
+    [sshBridgeReady, sourceLifecyclesRef],
+  )
 
   /** 侧边栏插件点击来源头部的激活请求：切换到该来源 shell（未挂载先挂载，N-ctx）。 */
   useEffect(() => {
-    return chamberBridge.onActivateSource((sourceId) => {
+    return chamberBridge.onActivateSource(sourceId => {
       selectView(sourceId)
     })
   }, [selectView])
 
   /** Mount the settings target without changing the visible source. */
   useEffect(() => {
-    return chamberBridge.onSettingsTarget((sourceId) => {
+    return chamberBridge.onSettingsTarget(sourceId => {
       settingsTargetRef.current = sourceId
       if (sourceId === undefined) return
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
@@ -377,7 +413,15 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       }
       setMountedViews(prev => (prev.includes(sourceId) ? prev : [...prev, sourceId]))
     })
-  }, [])
+  }, [
+    autoPrewarmedRef,
+    harvestIntentRef,
+    harvestStateRef,
+    liveServerIdsRef,
+    prewarmSuppressedRef,
+    setMountedViews,
+    settingsTargetRef,
+  ])
 
   /** VS Code OS 深链（hold/replay）：先注册监听再 ready() 放行主进程 drain；raw id
    *  经当前权威 kind roster 解析，远程来源在 roster settle 前进入单槽 pending，
@@ -386,21 +430,28 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     if (!sshBridgeReady) return
     const deepLink = window.dshChamber?.deepLink
     if (deepLink === undefined) return
-    const unsubscribe = deepLink.onIntent((intent) => {
-      if (typeof intent.instanceId !== 'string'
-        || typeof intent.sourceFingerprint !== 'string'
-        || !Number.isSafeInteger(intent.deliveryId) || intent.deliveryId < 1
-        || !Number.isSafeInteger(intent.attempt) || intent.attempt < 1) {
+    const unsubscribe = deepLink.onIntent(intent => {
+      if (
+        typeof intent.instanceId !== 'string' ||
+        typeof intent.sourceFingerprint !== 'string' ||
+        !Number.isSafeInteger(intent.deliveryId) ||
+        intent.deliveryId < 1 ||
+        !Number.isSafeInteger(intent.attempt) ||
+        intent.attempt < 1
+      ) {
         console.error('[renderer] ignored malformed deep-link activation intent')
         return
       }
-      const sourceId = intent.instanceId === 'local'
-        ? LOCAL_INSTANCE_ID
-        : isRosterSettled()
-          ? sourceIdForRawInstance(intent.instanceId, remotesStore.getSnapshot().instances)
-          : null
+      const sourceId =
+        intent.instanceId === 'local'
+          ? LOCAL_INSTANCE_ID
+          : isRosterSettled()
+            ? sourceIdForRawInstance(intent.instanceId, remotesStore.getSnapshot().instances)
+            : null
       if (intent.instanceId !== 'local' && isRosterSettled() && sourceId === null) {
-        console.warn(`[renderer] ignored deep-link raw source absent from the authoritative roster: ${intent.instanceId}`)
+        console.warn(
+          `[renderer] ignored deep-link raw source absent from the authoritative roster: ${intent.instanceId}`,
+        )
         void acknowledgeDeepLink(intent).catch(error => {
           reportDeepLinkAckFailure(intent, error)
         })
@@ -409,13 +460,9 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       // Reject a stale IPC pipe delivery when authority is installed; with no owner
       // yet, hold it for the roster-settle replay, which repeats the exact-proof check.
       if (
-        sourceId !== null
-        && sourceLifecyclesRef.current!.capture(sourceId) !== null
-        && !deliveryMatchesCurrentSource(
-          sourceLifecyclesRef.current!,
-          sourceId,
-          intent.sourceFingerprint,
-        )
+        sourceId !== null &&
+        sourceLifecyclesRef.current!.capture(sourceId) !== null &&
+        !deliveryMatchesCurrentSource(sourceLifecyclesRef.current!, sourceId, intent.sourceFingerprint)
       ) {
         console.warn(`[renderer] ignored stale deep-link source proof before routing: ${sourceId}`)
         void acknowledgeDeepLink(intent).catch(error => {
@@ -455,14 +502,12 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
         })
       }
       if (decision.discarded?.reason === 'missing') {
-        console.warn(`[renderer] ignored deep-link source absent from the authoritative roster: ${decision.discarded.sourceId}`)
+        console.warn(
+          `[renderer] ignored deep-link source absent from the authoritative roster: ${decision.discarded.sourceId}`,
+        )
       }
       if (decision.activateSourceId !== null) {
-        if (deliveryMatchesCurrentSource(
-          sourceLifecyclesRef.current!,
-          sourceId,
-          current.sourceFingerprint,
-        )) {
+        if (deliveryMatchesCurrentSource(sourceLifecyclesRef.current!, sourceId, current.sourceFingerprint)) {
           selectView(decision.activateSourceId)
         } else {
           console.warn(`[renderer] ignored stale deep-link source proof: ${sourceId}`)
@@ -479,21 +524,36 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       stopDeepLinkReady()
       unsubscribe()
     }
-  }, [sshBridgeReady, acknowledgeDeepLink, reportDeepLinkAckFailure, selectView])
+  }, [
+    sshBridgeReady,
+    acknowledgeDeepLink,
+    reportDeepLinkAckFailure,
+    selectView,
+    isRosterSettled,
+    liveServerIdsRef,
+    pendingDeepLinkDeliveryRef,
+    remotesStore,
+    sourceLifecyclesRef,
+  ])
 
   /** 挂载后的会话创建由官方列表收敛。重排等其余动作仍拉宿主快照。 */
   useEffect(() => {
     return chamberBridge.onRefresh((sourceId, reason) => {
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
-      if (reason === 'session-create' && mountedSources.getSnapshot()[sourceId] === true && bootTransportOf(sourceId) !== null) return
+      if (
+        reason === 'session-create' &&
+        mountedSources.getSnapshot()[sourceId] === true &&
+        bootTransportOf(sourceId) !== null
+      )
+        return
       const tag = (mutationRefreshSeqRef.current[sourceId] ?? 0) + 1
       mutationRefreshSeqRef.current[sourceId] = tag
       void refreshAggregate(sourceId, tag)
     })
-  }, [mountedSources, refreshAggregate])
+  }, [mountedSources, refreshAggregate, liveServerIdsRef, mutationRefreshSeqRef])
 
   useEffect(() => {
-    return onClientGraphResyncRequest((sourceId) => {
+    return onClientGraphResyncRequest(sourceId => {
       try {
         if (!resyncInstanceClientGraph(sourceId)) {
           console.warn(`[dsh-chamber] client-graph resync for ${sourceId} skipped: no live plugin subscription`)
@@ -511,7 +571,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
    * 权威序把该行移离头部（重排落地 / 追加落地 / 用户拖走）、锚点消失、删除事实、来源离开、TTL。
    */
   useEffect(() => {
-    return chamberBridge.onWorkspacePlacement((fact) => {
+    return chamberBridge.onWorkspacePlacement(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
@@ -524,29 +584,27 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       )
       updatePlacement(ledger)
     })
-  }, [updatePlacement])
+  }, [updatePlacement, echoStore, liveServerIdsRef, sourceLifecyclesRef])
   /**
    * 位置意图的**作废**通道（只发失败侧）：锚点重排 RPC 失败时宿主序就是最终序，意图立刻退场，
    * 行跟随宿主——否则它会停在锚点后直到 TTL 才跳回（迟到一跳比宿主序更糟）。成功侧不发：
    * 位置判据恰好收敛在"该行离开列表头部"那一帧，位置已经正确，无闪回。
    */
   useEffect(() => {
-    return chamberBridge.onWorkspacePlacementFailed((fact) => {
+    return chamberBridge.onWorkspacePlacementFailed(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
       if (owner === null) return
-      updatePlacement(removePendingPlacement(
-        echoStore.getSnapshot().placement,
-        sourceId,
-        {
+      updatePlacement(
+        removePendingPlacement(echoStore.getSnapshot().placement, sourceId, {
           path: fact.path,
           // saga 在 create 之前/附近中止时没有宿主 id：只按请求路径匹配。
           ...(fact.workspaceId === undefined ? {} : { workspaceId: fact.workspaceId }),
-        },
-      ))
+        }),
+      )
     })
-  }, [updatePlacement])
+  }, [updatePlacement, echoStore, liveServerIdsRef, sourceLifecyclesRef])
   /**
    * 工作区**删除意图**（pre-delete 半边）：本桥面第二条在 wire 之前发布的事实，与位置意图对偶。
    * 宿主删除先提交"不含该 id 的 workspaceIds"（registry 的 pending-delete 状态写）并发出 order 帧，
@@ -556,7 +614,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
    * （挂载 push 的 remove 帧）、失败侧撤下事实、来源离开、TTL。
    */
   useEffect(() => {
-    return chamberBridge.onWorkspaceRemoving((fact) => {
+    return chamberBridge.onWorkspaceRemoving(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
@@ -565,21 +623,21 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       const swept = sweepPendingRemovals(echoStore.getSnapshot().removal, now)
       updateRemoval(recordPendingWorkspaceRemoval(swept, sourceId, fact.workspaceId, now))
     })
-  }, [updateRemoval])
+  }, [updateRemoval, echoStore, liveServerIdsRef, sourceLifecyclesRef])
   /**
    * 删除意图的**失败侧撤回**：unary `workspace/delete` 拒绝/断流时行不会消失，意图必须立刻退场
    * （成功侧不发——权威 remove 帧即收敛点，抢在它前面发 settle 只会与那次 push 抢时序，反而可能
    * 让下沉帧在意图已撤下后才渲染）。
    */
   useEffect(() => {
-    return chamberBridge.onWorkspaceRemovingFailed((fact) => {
+    return chamberBridge.onWorkspaceRemovingFailed(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
       if (owner === null) return
       updateRemoval(removePendingWorkspaceRemoval(echoStore.getSnapshot().removal, sourceId, fact.workspaceId))
     })
-  }, [updateRemoval])
+  }, [updateRemoval, echoStore, liveServerIdsRef, sourceLifecyclesRef])
   /**
    * 工作区创建回声：任一创建出口（侧栏对话框 / Git worktree 插件）上报宿主
    * workspaceId 后记入渲染端账本并并入投影（deriveServers 单一汇合点）。收敛点：
@@ -587,33 +645,40 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
    * 注册表或 TTL 到期。这里只记录、不拉取——刷新通道负责"其它行要更新"。
    */
   useEffect(() => {
-    return chamberBridge.onWorkspaceCreated((fact) => {
+    return chamberBridge.onWorkspaceCreated(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
       if (owner === null) return
       const now = Date.now()
       let ledger = sweepPendingWorkspaces(echoStore.getSnapshot().workspace, now)
-      ledger = recordPendingWorkspace(ledger, sourceId, {
-        workspaceId: fact.workspaceId,
-        path: fact.path,
-        // Placement anchor：回声行必须渲染在主 checkout 之后，否则会先出现在列表
-        // 末尾、挂载收敛时再跳上去；缺省（其它创建入口）= 追加到尾部。
-        ...(fact.afterWorkspaceId === undefined ? {} : { afterWorkspaceId: fact.afterWorkspaceId }),
-        // 创作意图标题（Git adopt 的分支名）：回声行生来就是最终标签。
-        ...(fact.title === undefined ? {} : { title: fact.title }),
-      }, now)
+      ledger = recordPendingWorkspace(
+        ledger,
+        sourceId,
+        {
+          workspaceId: fact.workspaceId,
+          path: fact.path,
+          // Placement anchor：回声行必须渲染在主 checkout 之后，否则会先出现在列表
+          // 末尾、挂载收敛时再跳上去；缺省（其它创建入口）= 追加到尾部。
+          ...(fact.afterWorkspaceId === undefined ? {} : { afterWorkspaceId: fact.afterWorkspaceId }),
+          // 创作意图标题（Git adopt 的分支名）：回声行生来就是最终标签。
+          ...(fact.title === undefined ? {} : { title: fact.title }),
+        },
+        now,
+      )
       updateWorkspaceEcho(ledger)
       // 位置意图的**升级**：create 一回答，同一条意图就带上宿主 id 与宿主规范化路径，
       // 行匹配不再依赖路径写法（pre-create 时只有请求路径可用，见 workspace-placement.ts）。
       // 带锚点的创建都会有这条意图。
       if (fact.afterWorkspaceId !== undefined) {
-        updatePlacement(recordWorkspacePlacement(
-          echoStore.getSnapshot().placement,
-          sourceId,
-          { path: fact.path, afterWorkspaceId: fact.afterWorkspaceId, workspaceId: fact.workspaceId },
-          now,
-        ))
+        updatePlacement(
+          recordWorkspacePlacement(
+            echoStore.getSnapshot().placement,
+            sourceId,
+            { path: fact.path, afterWorkspaceId: fact.afterWorkspaceId, workspaceId: fact.workspaceId },
+            now,
+          ),
+        )
       } else {
         // 无锚点 = 宿主序（PREPEND / adopt 的 append）就是最终序：该来源**尚未被宿主 id 认领**
         // 的意图一律作废——否则拼写分歧留下的那条既认领不到 id、也退不掉，会在窗口内认领同路径
@@ -621,7 +686,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
         updatePlacement(removeUnclaimedPlacements(echoStore.getSnapshot().placement, sourceId))
       }
     })
-  }, [updateWorkspaceEcho])
+  }, [updateWorkspaceEcho, echoStore, liveServerIdsRef, sourceLifecyclesRef, updatePlacement])
   /**
    * 回声的**撤下 / 改写**通道：create 回声没有退场机制——删除会留幽灵行，且
    * **权威挂载 push 也退不掉它**（push 只调和"它列出了什么"；带真实 host id 的行
@@ -629,7 +694,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
    * 生效。纯账本改写保持同一性：无匹配条目时返回同一引用，不触发重渲染。
    */
   useEffect(() => {
-    return chamberBridge.onWorkspaceRemoved((fact) => {
+    return chamberBridge.onWorkspaceRemoved(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
@@ -640,28 +705,24 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       ledger = removePendingWorkspace(ledger, sourceId, { workspaceId: fact.workspaceId, path: fact.path })
       updateWorkspaceEcho(ledger)
       // 同一撤下也退掉位置意图：窗口内 create → delete 已无可摆放的行。
-      updatePlacement(removePendingPlacement(
-        echoStore.getSnapshot().placement,
-        sourceId,
-        { workspaceId: fact.workspaceId, path: fact.path },
-      ))
+      updatePlacement(
+        removePendingPlacement(echoStore.getSnapshot().placement, sourceId, {
+          workspaceId: fact.workspaceId,
+          path: fact.path,
+        }),
+      )
     })
-  }, [updateWorkspaceEcho])
+  }, [updateWorkspaceEcho, echoStore, liveServerIdsRef, sourceLifecyclesRef, updatePlacement])
   useEffect(() => {
-    return chamberBridge.onWorkspaceRenamed((fact) => {
+    return chamberBridge.onWorkspaceRenamed(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
       if (owner === null) return
-      const next = renamePendingWorkspace(
-        echoStore.getSnapshot().workspace,
-        sourceId,
-        fact.workspaceId,
-        fact.title,
-      )
+      const next = renamePendingWorkspace(echoStore.getSnapshot().workspace, sourceId, fact.workspaceId, fact.title)
       updateWorkspaceEcho(next)
     })
-  }, [updateWorkspaceEcho])
+  }, [updateWorkspaceEcho, echoStore, liveServerIdsRef, sourceLifecyclesRef])
   /**
    * 会话创建回声：唯一出口在 wire 成功后发布宿主会话 id，这里记入渲染端账本
    * （与打开意图同栅栏）。成员位解析 best-effort，全部来自 App 手里的权威聚合：
@@ -671,7 +732,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
    * 一条外源（竞态/丢帧都可能）——强制重读把新 id 直接带进壳、open 的 dispatch 门不必等它；未挂载来源则回声独自撑到下次基线收敛。
    */
   useEffect(() => {
-    return chamberBridge.onSessionCreated((fact) => {
+    return chamberBridge.onSessionCreated(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
@@ -679,38 +740,49 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       const now = Date.now()
       const aggregate = watchdogAggregatesRef.current[sourceId]
       const workspaces = aggregate !== undefined && aggregate.state === 'ok' ? aggregate.workspaces : []
-      const byId = fact.workspaceId === undefined
-        ? undefined
-        : workspaces.find(workspace => workspace.workspaceId === fact.workspaceId)
+      const byId =
+        fact.workspaceId === undefined
+          ? undefined
+          : workspaces.find(workspace => workspace.workspaceId === fact.workspaceId)
       const parentId = fact.parentSessionId
-      const byParent = byId === undefined && parentId !== undefined
-        ? workspaces.find(workspace => workspace.sessionIds.includes(parentId))
-        : undefined
+      const byParent =
+        byId === undefined && parentId !== undefined
+          ? workspaces.find(workspace => workspace.sessionIds.includes(parentId))
+          : undefined
       const target = byId ?? byParent
       const workspaceId = fact.workspaceId ?? target?.workspaceId
       const path = target?.path
       let ledger = sweepPendingSessions(echoStore.getSnapshot().session, now)
-      ledger = recordPendingSession(ledger, sourceId, {
-        sessionId: fact.sessionId,
-        ...(workspaceId === undefined ? {} : { workspaceId }),
-        ...(path === undefined || path === '' ? {} : { path }),
-        ...(fact.title === undefined ? {} : { title: fact.title }),
-        // Echo placement (design 08 §4.2): a checkout creation carries the
-        // path, so the derived row lands in its checkout immediately.
-        ...(fact.workingDirectory === undefined ? {} : { workingDirectory: fact.workingDirectory }),
-        blank: fact.blank,
-      }, now)
+      ledger = recordPendingSession(
+        ledger,
+        sourceId,
+        {
+          sessionId: fact.sessionId,
+          ...(workspaceId === undefined ? {} : { workspaceId }),
+          ...(path === undefined || path === '' ? {} : { path }),
+          ...(fact.title === undefined ? {} : { title: fact.title }),
+          // Echo placement (design 08 §4.2): a checkout creation carries the
+          // path, so the derived row lands in its checkout immediately.
+          ...(fact.workingDirectory === undefined ? {} : { workingDirectory: fact.workingDirectory }),
+          blank: fact.blank,
+        },
+        now,
+      )
       updateSessionEcho(ledger)
-      chamberBridge.requestSessionListRefresh(sourceId, 'create', fact.blank && fact.workingDirectory === undefined ? fact.sessionId : undefined)
+      chamberBridge.requestSessionListRefresh(
+        sourceId,
+        'create',
+        fact.blank && fact.workingDirectory === undefined ? fact.sessionId : undefined,
+      )
     })
-  }, [updateSessionEcho])
+  }, [updateSessionEcho, echoStore, liveServerIdsRef, sourceLifecyclesRef, watchdogAggregatesRef])
   /**
    * 会话回声的撤下半 + 归档墓碑：归档成功做两件事——①退休该会话的待定创建回声；
    * ②记一条本地归档墓碑，让**未挂载来源**上刚归档的行也立刻从列表消失（权威归档
    * 集到达即收敛）。与会话创建事实同栅栏、同账本写入路径。
    */
   useEffect(() => {
-    return chamberBridge.onSessionRemoved((fact) => {
+    return chamberBridge.onSessionRemoved(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
@@ -722,22 +794,18 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       const archived = recordPendingArchive(swept, sourceId, fact.sessionId, now)
       updateSessionArchive(archived)
     })
-  }, [updateSessionArchive, updateSessionEcho])
+  }, [updateSessionArchive, updateSessionEcho, echoStore, liveServerIdsRef, sourceLifecyclesRef])
   // 会话放置意图的**作废**通道（只发失败侧）：enter 失败后会话已提交在源工作区，行必须立刻
   // 跟随权威 cwd，否则会停在 checkout 行直到回声 TTL；成功侧的收敛点是权威 workingDirectory 投影。
   useEffect(() => {
-    return chamberBridge.onSessionPlacementFailed((fact) => {
+    return chamberBridge.onSessionPlacementFailed(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
       if (owner === null) return
-      updateSessionEcho(voidPendingSessionPlacement(
-        echoStore.getSnapshot().session,
-        sourceId,
-        fact.sessionId,
-      ))
+      updateSessionEcho(voidPendingSessionPlacement(echoStore.getSnapshot().session, sourceId, fact.sessionId))
     })
-  }, [updateSessionEcho])
+  }, [updateSessionEcho, echoStore, liveServerIdsRef, sourceLifecyclesRef])
   /**
    * 恢复事实（I-1）：官方 `workspace/unarchiveSession` 成功后，本地归档墓碑必须同拍
    * 清除——权威集合**不再覆盖**该 id，而墓碑的收敛规则只退休仍被覆盖的 id；不清就会
@@ -745,38 +813,39 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
    * 的 archive-set 收缩本就走既有的 `planSessionListRefresh` 机器（聚合刷新随 push 落地）。
    */
   useEffect(() => {
-    return onSessionRestored((fact) => {
+    return onSessionRestored(fact => {
       const { sourceId } = fact
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const owner = sourceLifecyclesRef.current!.capture(sourceId)
       if (owner === null) return
       updateSessionArchive(removePendingArchive(echoStore.getSnapshot().archive, sourceId, fact.sessionId))
     })
-  }, [updateSessionArchive])
+  }, [updateSessionArchive, echoStore, liveServerIdsRef, sourceLifecyclesRef])
   /**
    * 归档墓碑的权威收敛点：挂载 push 的**权威**归档集命名该 id 即退休（degraded 视图
    * 的空集绝不能传进来）。与其它两个回声收敛点同位置（ready 门之前）。
    */
-  const reconcileArchiveEchoes = useCallback((sourceId: string, archivedSessionIds: readonly string[]): void => {
-    const next = reconcilePendingArchives(echoStore.getSnapshot().archive, sourceId, archivedSessionIds)
-    updateSessionArchive(next)
-  }, [updateSessionArchive])
+  const reconcileArchiveEchoes = useCallback(
+    (sourceId: string, archivedSessionIds: readonly string[]): void => {
+      const next = reconcilePendingArchives(echoStore.getSnapshot().archive, sourceId, archivedSessionIds)
+      updateSessionArchive(next)
+    },
+    [updateSessionArchive, echoStore],
+  )
   useEffect(() => {
-    return chamberBridge.onInstanceSnapshot((
-      sourceId,
-      snapshot: InstanceSnapshot | undefined,
-      sourceFingerprint,
-    ) => {
+    return chamberBridge.onInstanceSnapshot((sourceId, snapshot, sourceFingerprint) => {
       if (sourceId !== LOCAL_INSTANCE_ID && !liveServerIdsRef.current.has(sourceId)) return
       const currentSource = sourceLifecyclesRef.current!.capture(sourceId)
       if (currentSource === null || currentSource.fingerprint !== sourceFingerprint) return
-      aggregatePollSeqRef.current[sourceId] = (aggregatePollSeqRef.current[sourceId] ?? 0) + 1
-      aggregateRequestOwnersRef.current!.retire([sourceId])
       if (snapshot === undefined) {
         // A source with a previous push retains its mounted marker and recency.
         if (snapshotAtRef.current[sourceId] === undefined) mountedSources.withdraw(sourceId)
         return
       }
+      // Only a replacement snapshot supersedes an independent list read.
+      // Unmounting a producer supplies no new rows during a reconnect.
+      aggregatePollSeqRef.current[sourceId] = (aggregatePollSeqRef.current[sourceId] ?? 0) + 1
+      aggregateRequestOwnersRef.current!.retire([sourceId])
       mountedSources.mark(sourceId)
       const receivedAt = Date.now()
       snapshotAtRef.current[sourceId] = receivedAt
@@ -842,11 +911,13 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       else delete sessionListRefreshPendingRef.current[sourceId]
       if (decision.request) {
         const now = Date.now()
-        if (shouldRequestSessionListRefresh(
-          sessionListRefreshAtRef.current[sourceId],
-          now,
-          SESSION_LIST_REFRESH_COALESCE_MS,
-        )) {
+        if (
+          shouldRequestSessionListRefresh(
+            sessionListRefreshAtRef.current[sourceId],
+            now,
+            SESSION_LIST_REFRESH_COALESCE_MS,
+          )
+        ) {
           sessionListRefreshAtRef.current[sourceId] = now
           chamberBridge.requestSessionListRefresh(sourceId)
         }
@@ -855,13 +926,14 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
         const current = prev[sourceId]
         // 代际清空窗口（vendor clear 投影 store）里缺 title 的行不得回退已知投影事实（标签；
         // 规则与硬边界见 retainSessionLabels）。只丢这些事实的推送与 current 内容签名相同，被去重门吃掉。
-        const retained = current !== undefined && current.state === 'ok'
-          ? { ...snapshot, sessions: retainSessionLabels(current.sessions, snapshot.sessions) }
-          : snapshot
+        const retained =
+          current !== undefined && current.state === 'ok'
+            ? { ...snapshot, sessions: retainSessionLabels(current.sessions, snapshot.sessions) }
+            : snapshot
         // A7 ⑤：新对象每拍必算一次；store 里旧对象的签名走身份缓存（去重语义不变）。
         const retainedSignature = instanceSnapshotSignature(retained)
-        if (current !== undefined && current.state === 'ok'
-          && snapshotSignatureOf(current) === retainedSignature) return prev
+        if (current !== undefined && current.state === 'ok' && snapshotSignatureOf(current) === retainedSignature)
+          return prev
         const stored = { state: 'ok' as const, ...retained, error: null }
         committedSnapshotSignatures.set(stored, retainedSignature)
         return { ...prev, [sourceId]: stored }
@@ -873,16 +945,42 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
         harvestStateRef.current[sourceId] = harvestSatisfied(harvestStateRef.current[sourceId])
         // 保留最后收割的壳当温壳：省掉一次完整后台 boot，并让该源的运行时状态
         // 事实保持在线；仅当还有别的收割候选时才回收，把唯一后台槽让给基线恢复。
-        if (shouldReclaimHarvestedShell(
-          harvestCandidatesRef.current,
-          sourceId,
-          id => harvestPending(harvestStateRef.current[id]),
-        )) reclaimViewRef.current(sourceId, 'harvest')
+        if (
+          shouldReclaimHarvestedShell(harvestCandidatesRef.current, sourceId, id =>
+            harvestPending(harvestStateRef.current[id]),
+          )
+        )
+          reclaimViewRef.current(sourceId, 'harvest')
       } else {
         harvestStateRef.current[sourceId] = harvestSatisfied(harvestStateRef.current[sourceId])
       }
     })
-  }, [])
+  }, [
+    aggregatePollSeqRef,
+    aggregateRequestOwnersRef,
+    authoritativeArchiveSetRef,
+    echoStore,
+    factsAtRef,
+    harvestCandidatesRef,
+    harvestIntentRef,
+    harvestStateRef,
+    liveServerIdsRef,
+    mountedSources,
+    readyAggregateSourcesRef,
+    reclaimViewRef,
+    reconcileArchiveEchoes,
+    sessionListRefreshAtRef,
+    sessionListRefreshPendingRef,
+    setAggregates,
+    setUnverified,
+    snapshotAtRef,
+    sourceLifecyclesRef,
+    updatePlacement,
+    updateRemoval,
+    updateSessionEcho,
+    updateWorkspaceEcho,
+    watchdogAggregatesRef,
+  ])
 
   useEffect(() => {
     return chamberBridge.onPluginDiagnostic((sourceId, diagnostic) => {
@@ -897,7 +995,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
         return { ...prev, [sourceId]: diagnostic }
       })
     })
-  }, [])
+  }, [liveServerIdsRef, setPluginDiagnostics])
 
   useEffect(() => {
     // 保持一次性读取：Swift shim 与 preload 同序，surface 在则 dshVersion 非
@@ -909,7 +1007,7 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
       if (existing?.dshVersion === version) return prev
       return { ...prev, [LOCAL_INSTANCE_ID]: { ...(existing ?? {}), dshVersion: version } }
     })
-  }, [])
+  }, [setHostFacts])
 
   /** 每来源 ctx 的运行时事实上报：report 覆盖、clear 删除；同时推进该来源完成点（修正臂）。 */
   useEffect(() => {
@@ -976,17 +1074,26 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
             // 壳 sink 锚点：壳通道自身的 settled 锚点挡住「producer 重置后的同一次完成重放」——
             // 与 facts sink 共用 completionAlreadySettled；无标记/无锚点 = fail-open，
             // 只影响抑制，不影响投递（open 面见 design 19 通知壳 sink 的 runtimeSettled 锚点）。
-            if (notification.kind === 'complete'
-                && completionAlreadySettled(completeLedgerRef.current.runtimeSettled(sourceId), notification.sessionId, row?.updatedAt)) {
+            if (
+              notification.kind === 'complete' &&
+              completionAlreadySettled(
+                completeLedgerRef.current.runtimeSettled(sourceId),
+                notification.sessionId,
+                row?.updatedAt,
+              )
+            ) {
               return
             }
-            const runId = notification.kind !== 'complete' ? undefined : notificationRunId({
-              sourceFingerprint,
-              sessionId: notification.sessionId,
-              ...(row?.runId === undefined ? {} : { runId: row.runId }),
-              ...(notification.completionSeq === undefined ? {} : { completionSeq: notification.completionSeq }),
-              ...(notification.watermark === undefined ? {} : { watermark: notification.watermark }),
-            })
+            const runId =
+              notification.kind !== 'complete'
+                ? undefined
+                : notificationRunId({
+                    sourceFingerprint,
+                    sessionId: notification.sessionId,
+                    ...(row?.runId === undefined ? {} : { runId: row.runId }),
+                    ...(notification.completionSeq === undefined ? {} : { completionSeq: notification.completionSeq }),
+                    ...(notification.watermark === undefined ? {} : { watermark: notification.watermark }),
+                  })
             emitSessionNotification({
               sourceId,
               sourceFingerprint,
@@ -1011,5 +1118,18 @@ export function useBridgeSubscriptions(deps: BridgeSubscriptionsDeps): void {
     return chamberBridge.onRuntimeReport((sourceId, report, sourceFingerprint) => {
       guardStep.guard(sourceId, 'runtime-report', () => handleRuntimeReport(sourceId, report, sourceFingerprint))
     })
-  }, [])
+  }, [
+    bootToken,
+    bootVerdict,
+    completeLedgerRef,
+    completionObservationRef,
+    emitSessionNotification,
+    factsStore,
+    guardStep,
+    liveServerIdsRef,
+    persistCompletionLedger,
+    sourceLifecyclesRef,
+    stepCompletionArmFor,
+    withdrawSource,
+  ])
 }

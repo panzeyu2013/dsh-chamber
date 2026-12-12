@@ -85,22 +85,20 @@ function keyOf(sourceId: string, workspaceId: string): string {
   return `${sourceId}\u0000${workspaceId}`
 }
 
-export function setWorkspaceGitFlag(
-  sourceId: string,
-  workspaceId: string,
-  flag: WorkspaceGitFlag | undefined,
-): void {
+export function setWorkspaceGitFlag(sourceId: string, workspaceId: string, flag: WorkspaceGitFlag | undefined): void {
   const key = keyOf(sourceId, workspaceId)
   if (flag === undefined) {
     if (!flags.delete(key)) return
   } else {
     const existing = flags.get(key)
-    if (existing !== undefined
-      && existing.isWorktree === flag.isWorktree
-      && existing.isMain === flag.isMain
-      && existing.mainWorkspaceId === flag.mainWorkspaceId
-      && existing.orphaned === flag.orphaned
-      && existing.repoKey === flag.repoKey) {
+    if (
+      existing !== undefined &&
+      existing.isWorktree === flag.isWorktree &&
+      existing.isMain === flag.isMain &&
+      existing.mainWorkspaceId === flag.mainWorkspaceId &&
+      existing.orphaned === flag.orphaned &&
+      existing.repoKey === flag.repoKey
+    ) {
       return
     }
     flags.set(key, flag)
@@ -204,5 +202,7 @@ export function getSourceRepoLayouts(sourceId: string): RepoGitLayout[] {
 
 export function subscribeWorkspaceGitFlags(listener: () => void): () => void {
   listeners.add(listener)
-  return () => { listeners.delete(listener) }
+  return () => {
+    listeners.delete(listener)
+  }
 }

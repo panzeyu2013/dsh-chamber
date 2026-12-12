@@ -54,7 +54,12 @@ import type {
 import { reconcile } from './notification-projection.ts'
 import type { CompleteLedger } from './complete-ledger.ts'
 import { subagentActivityFromLineage } from '@dsh-chamber/dsh-chamber-client-core'
-import { isFactsDecisionUsable, runningSubagentCountOf, type SessionFactsSnapshot, type SessionFactsTurnEnd } from './session-facts-source.ts'
+import {
+  isFactsDecisionUsable,
+  runningSubagentCountOf,
+  type SessionFactsSnapshot,
+  type SessionFactsTurnEnd,
+} from './session-facts-source.ts'
 import { completionWatermark, maxWatermarkValue } from './watermark.ts'
 
 /** 壳行 pending 种类（InstanceRuntimeReport 的结构子集）。 */
@@ -246,9 +251,7 @@ export interface FenceSeed {
  */
 function shellActivityOf(row: ShellObservationRow, stale: boolean): ShellObservationActivity {
   const declared = row.subagentActivity
-  const activity = declared !== undefined
-    ? declared
-    : (row.runningSubagents ?? 0) > 0 ? 'running' : 'none'
+  const activity = declared !== undefined ? declared : (row.runningSubagents ?? 0) > 0 ? 'running' : 'none'
   if (stale && activity === 'running') return 'unknown'
   return activity
 }
@@ -361,19 +364,20 @@ export function observeSource(input: {
 }): ObservationBatch {
   const freshState = input.state === undefined
   const generationChanged = !freshState && input.state!.identity !== input.identity
-  const state: SourceObservationState = freshState || generationChanged
-    ? {
-        identity: input.identity,
-        generation: (freshState ? 0 : input.state!.generation) + 1,
-        baselineDone: false,
-        shellSeeded: false,
-        factsSeeded: false,
-        shellCompleteSinceFacts: false,
-        factsReseedPending: false,
-        sessions: {},
-        forgottenSessions: new Set<string>(),
-      }
-    : input.state!
+  const state: SourceObservationState =
+    freshState || generationChanged
+      ? {
+          identity: input.identity,
+          generation: (freshState ? 0 : input.state!.generation) + 1,
+          baselineDone: false,
+          shellSeeded: false,
+          factsSeeded: false,
+          shellCompleteSinceFacts: false,
+          factsReseedPending: false,
+          sessions: {},
+          forgottenSessions: new Set<string>(),
+        }
+      : input.state!
 
   const baseline = !state.baselineDone
   const boot: 'same' | 'fresh' = state.baselineDone ? 'same' : input.pageBoot
@@ -451,25 +455,23 @@ export function observeSource(input: {
     const hostCompletion = factsChannelRow === undefined ? undefined : factsCompletionOf(factsChannelRow)
     const factsCandidateRow = factsUsable
       ? factsRow
-      : hostCompletion !== undefined && hostCompletion > seenBefore ? factsChannelRow : undefined
+      : hostCompletion !== undefined && hostCompletion > seenBefore
+        ? factsChannelRow
+        : undefined
     // goal 三值：壳行优先（生产者已回填最后已知），facts 行兜底；全缺席 = unknown。
-    const goal: GoalFactObservation = shellRow?.goal !== undefined
-      ? shellRow.goal
-      : factsRow?.goal !== undefined
-        ? factsRow.goal
-        : 'unknown'
+    const goal: GoalFactObservation =
+      shellRow?.goal !== undefined ? shellRow.goal : factsRow?.goal !== undefined ? factsRow.goal : 'unknown'
 
     // running 权威（v5 §3.2）：新鲜壳行 ⇒ 壳；否则非 stale facts ⇒ facts；否则 unknown。
-    const shellRunning: RunningObservation = shellRow === undefined
-      ? 'unknown'
-      : shellRow.running === true
-        ? 'running'
-        : shellRow.running === false
-          ? 'idle'
-          : 'unknown'
-    const factsRunning: RunningObservation = factsRow === undefined
-      ? 'unknown'
-      : factsRow.running ? 'running' : 'idle'
+    const shellRunning: RunningObservation =
+      shellRow === undefined
+        ? 'unknown'
+        : shellRow.running === true
+          ? 'running'
+          : shellRow.running === false
+            ? 'idle'
+            : 'unknown'
+    const factsRunning: RunningObservation = factsRow === undefined ? 'unknown' : factsRow.running ? 'running' : 'idle'
     const shellFresh = !shellStale && shellRunning !== 'unknown'
     const running: RunningObservation = shellFresh
       ? shellRunning
@@ -481,33 +483,36 @@ export function observeSource(input: {
     // 候选必须保持可重提）。emit 的 factsMemory 用它：播种批把本批刚吸收的水位计入
     // （播种消费的正是被栏守卫的完成），普通批是「候选自身水位尚未吸收」的下界。
     const rowWatermark = factsUsable && factsRow !== undefined ? factsWatermarkOf(factsRow) : undefined
-    const factsMemory = rowWatermark !== undefined && (reappearing || memory.factsSeedPending || running !== 'running')
-      ? maxWatermarkValue(memory.factsWatermark, rowWatermark)
-      : memory.factsWatermark
+    const factsMemory =
+      rowWatermark !== undefined && (reappearing || memory.factsSeedPending || running !== 'running')
+        ? maxWatermarkValue(memory.factsWatermark, rowWatermark)
+        : memory.factsWatermark
 
     // 子代理（I-12）：壳行**有声明**的运行证据优先（声明过就由它裁决，stale 把 running
     // 降 unknown——残留计数**不是** busy 证据，也不许被 facts 反推成 idle，契约测试钉住）；
     // 壳行**拿不出证据**（既无 declared activity、也无稀疏计数：facts-only 来源的虚拟壳行、
     // 老生产者）时才回退 facts 谱系；两轨都不给证据才是 unknown（G3 不压制）。
     // 分类本体单源 = client-core `subagentActivityFromLineage`（呈现面 facts overlay 同用）。
-    const shellHasEvidence = shellRow !== undefined
-      && (shellRow.subagentActivity !== undefined || shellRow.runningSubagents !== undefined)
+    const shellHasEvidence =
+      shellRow !== undefined && (shellRow.subagentActivity !== undefined || shellRow.runningSubagents !== undefined)
     const shellActivity = shellRow !== undefined && shellHasEvidence ? shellActivityOf(shellRow, shellStale) : undefined
     // 判定用**运行中**后代数：P2b 行本来就带运行数；P2a 行另带 subagentRunningCount，
     // 旧网关缺席时退回在场数（presence ⇒ unknown，绝不 busy，与既有语义逐字一致）。
-    const factsActivity = factsRow !== undefined && factsUsable
-      ? subagentActivityFromLineage({
-          subagentCount: runningSubagentCountOf(factsRow),
-          ...(factsRow.lineageVerified === true ? { lineageVerified: true } : {}),
-          ...(factsRow.subagentKnown === true ? { subagentKnown: true } : {}),
-        })
-      : undefined
+    const factsActivity =
+      factsRow !== undefined && factsUsable
+        ? subagentActivityFromLineage({
+            subagentCount: runningSubagentCountOf(factsRow),
+            ...(factsRow.lineageVerified === true ? { lineageVerified: true } : {}),
+            ...(factsRow.subagentKnown === true ? { subagentKnown: true } : {}),
+          })
+        : undefined
     const activity = shellHasEvidence ? shellActivity : factsActivity
-    const subagents: SubagentObservation = activity === 'running' || activity === 'busy'
-      ? 'busy'
-      : activity === 'none' || activity === 'idle'
-        ? 'idle'
-        : 'unknown'
+    const subagents: SubagentObservation =
+      activity === 'running' || activity === 'busy'
+        ? 'busy'
+        : activity === 'none' || activity === 'idle'
+          ? 'idle'
+          : 'unknown'
 
     // 候选：complete 至多一个（归属过滤），ask/request 各自独立。重现会话的首份观测
     // 只播种（§3.2 首报语义）：消失前已通知的同一完成不得双发；之后的新完成照常
@@ -525,11 +530,9 @@ export function observeSource(input: {
       // `host:turn/<seq>`（稳定、可去重）；缺席时回退水位族（现状，无回归）。
       // 顺序：seq 属于「完成边沿」本身，比内容水位更贴近「同一次完成」的身份。
       const turnSeq = factsCandidateRow.lastTurnEnd?.seq
-      const completionSeq = typeof turnSeq === 'number' && Number.isSafeInteger(turnSeq) && turnSeq >= 0
-        ? turnSeq
-        : undefined
-      const candidateEligible = state.factsSeeded
-        || (state.factsReseedPending && !memory.shellNotifiedSinceFacts)
+      const completionSeq =
+        typeof turnSeq === 'number' && Number.isSafeInteger(turnSeq) && turnSeq >= 0 ? turnSeq : undefined
+      const candidateEligible = state.factsSeeded || (state.factsReseedPending && !memory.shellNotifiedSinceFacts)
       if (candidateEligible && watermark !== undefined && watermark > memory.factsWatermark) {
         candidates.push({
           kind: 'complete',
@@ -586,7 +589,12 @@ export function observeSource(input: {
         })
       }
     }
-    if (shellEdgeEligible && shellRow !== undefined && shellRow.pending !== undefined && memory.shellPending !== shellRow.pending) {
+    if (
+      shellEdgeEligible &&
+      shellRow !== undefined &&
+      shellRow.pending !== undefined &&
+      memory.shellPending !== shellRow.pending
+    ) {
       candidates.push({
         kind: shellRow.pending === 'question' ? 'ask' : 'request',
         evidence: 'shell-edge',
@@ -680,7 +688,12 @@ export function observeSource(input: {
     // === undefined，按上面同一语义登记；文档 §3.2.3 的「行在场但 completedAt 非 observed
     // / 无水位行」按「该会话本批无可用水位」读，含行缺席。正/负用例见
     // completion-observation.test.ts 的 REGRESSION(C4-X2 行缺席)。
-    if (factsSeedingNow && !reappearing && !memory.factsSeedPending && (rowWatermark === undefined || running === 'running')) {
+    if (
+      factsSeedingNow &&
+      !reappearing &&
+      !memory.factsSeedPending &&
+      (rowWatermark === undefined || running === 'running')
+    ) {
       fenceSeeds.push({ sessionId, watermark: memory.factsWatermark })
     }
     // 已知边界（跨批 C4-X2 / I1；design 19 §3.2.7 第 ⑥ 条已登记）：播种登记只对
@@ -816,8 +829,7 @@ export function applyObservationBatch(input: {
       dirty = true
     }
     // 一份观测可产出两条通知（ask/request 直通 + pending 结算）；单通知结果保持原样。
-    const notifications = result.notifications
-      ?? (result.notification === undefined ? [] : [result.notification])
+    const notifications = result.notifications ?? (result.notification === undefined ? [] : [result.notification])
     for (const notification of notifications) sink.emitNotification(notification, result)
     // COR-1 复位旗标：本份观测**消费了一次无水位（壳证据）的完成**——complete 通知，
     // 或 G4 延迟 pending 的静默结清（`subagent-busy-settled`）——且本次 reconcile 新置/
@@ -842,8 +854,7 @@ export function applyObservationBatch(input: {
     const fenceNew = fenceAfter !== undefined && fenceAfter !== fenceBefore
     // 证据的定义是「自上次可用 facts 批以来」：本批 facts 可用时 shellCompleteSinceFacts
     // 在 observeSource 已清，这里再置会把它留成假证据（COR-1 精度，见字段注释）。
-    if ((completeEmitted || settledSilently) && fenceNew && batch.factsUsable !== true
-        && batch.state !== undefined) {
+    if ((completeEmitted || settledSilently) && fenceNew && batch.factsUsable !== true && batch.state !== undefined) {
       batch.state.shellCompleteSinceFacts = true
       const memory = batch.state.sessions[observation.sessionId]
       if (memory !== undefined) memory.shellNotifiedSinceFacts = true
@@ -861,11 +872,7 @@ export function applyObservationBatch(input: {
       // flush/撤回/会话消失已由各自分支置 immediate；voided（#1 作废）与 dropped
       // （#3/静默结清/结算守卫）同样删除 pending 并推进 notified——若落在 1s 节流
       // 窗口内崩溃，重放会复活已作废的 pending，必须立即落盘。
-      if (
-        result.disposition === 'flushed'
-        || result.disposition === 'voided'
-        || result.disposition === 'dropped'
-      ) {
+      if (result.disposition === 'flushed' || result.disposition === 'voided' || result.disposition === 'dropped') {
         immediate = true
       }
       dirty = true

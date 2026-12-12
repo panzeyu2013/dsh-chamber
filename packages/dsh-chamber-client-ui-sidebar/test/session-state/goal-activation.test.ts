@@ -474,7 +474,7 @@ test('the tracker never reads goals (R3: goals/get resumes cold sessions)', () =
   // The ONLY remote surface touched is $on (the subscription seam): no goals
   // service member access exists anywhere in the read path.
   assert.doesNotMatch(TRACKER, /\.goals\b/)
-  assert.match(TRACKER, /\$on\(GOAL_ACTIVATION_EVENT/)
+  assert.match(TRACKER, /\$on\(\s*GOAL_ACTIVATION_EVENT/)
   const INDEX = read('../../src/client/index.ts')
   assert.doesNotMatch(INDEX, /\.goals\b/)
   // The feature must not have extended the plugin inject list.

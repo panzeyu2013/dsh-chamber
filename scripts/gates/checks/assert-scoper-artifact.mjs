@@ -22,13 +22,19 @@ let report
 try {
   report = inspectScoperArtifact(assetsDir)
 } catch (error) {
-  console.error(`[scoper-artifact] FAIL: ${error.message}. Run \`pnpm run build:renderer\` to prepare the page artifacts.`)
+  console.error(
+    `[scoper-artifact] FAIL: ${error.message}. Run \`pnpm run build:renderer\` to prepare the page artifacts.`,
+  )
   process.exit(1)
 }
 
 if (report.missing.length > 0) {
-  console.error(`[scoper-artifact] FAIL: ${assetsDir} is missing ${report.missing.join(', ')} across the page entry and preloads (${report.inspected} chunks inspected).`)
+  console.error(
+    `[scoper-artifact] FAIL: ${assetsDir} is missing ${report.missing.join(', ')} across the page entry and preloads (${report.inspected} chunks inspected).`,
+  )
   process.exit(1)
 }
 
-console.log(`[scoper-artifact] ok: ${report.installer} installs the SVG resource scoper (${report.inspected} page chunks inspected).`)
+console.log(
+  `[scoper-artifact] ok: ${report.installer} installs the SVG resource scoper (${report.inspected} page chunks inspected).`,
+)

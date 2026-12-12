@@ -49,8 +49,9 @@ export function localSpawnGate(facts: LocalSpawnGateFacts): LocalSpawnGate {
   if (!facts.blocked) return { blocked: false, reasonKey: null, reasonDetail: null }
   if (facts.hydrating) return { blocked: true, reasonKey: 'localRuntimeHydrating', reasonDetail: null }
   if (facts.phase === 'applying') return { blocked: true, reasonKey: 'localRuntimeApplying', reasonDetail: null }
-  const detail = typeof facts.runtimeBlockedReason === 'string' && facts.runtimeBlockedReason.trim() !== ''
-    ? facts.runtimeBlockedReason
-    : null
+  const detail =
+    typeof facts.runtimeBlockedReason === 'string' && facts.runtimeBlockedReason.trim() !== ''
+      ? facts.runtimeBlockedReason
+      : null
   return { blocked: true, reasonKey: 'localRuntimeBlocked', reasonDetail: detail }
 }

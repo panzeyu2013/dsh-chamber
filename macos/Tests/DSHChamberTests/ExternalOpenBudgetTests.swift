@@ -5,6 +5,7 @@
 //  外链打开预算（10s/8 次 + 30s 冷却，镜像 shell-core）。
 //
 import XCTest
+
 @testable import DSHChamber
 
 final class ExternalOpenBudgetTests: XCTestCase {
@@ -36,7 +37,7 @@ final class ExternalOpenBudgetTests: XCTestCase {
         for index in 0..<8 {
             _ = budget.decide(now: Double(index))
         }
-        _ = budget.decide(now: 8) // 触发冷却，blockedUntil = 38
+        _ = budget.decide(now: 8)  // 触发冷却，blockedUntil = 38
         XCTAssertEqual(budget.decide(now: 37), .blocked(cooldownRemaining: 1))
         XCTAssertEqual(budget.decide(now: 39), .allow, "冷却结束后重新计数")
     }

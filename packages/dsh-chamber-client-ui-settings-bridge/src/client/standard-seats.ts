@@ -26,10 +26,18 @@
  *   when the panel shows a switched source.
  */
 export const SHELL_OWN_PROP_NAMES: readonly string[] = [
-  't', 'connectionsT', 'chamberInstanceId', 'navigation',
+  't',
+  'connectionsT',
+  'chamberInstanceId',
+  'navigation',
   'wide',
-  'renderSlot', 'renderSlotChain', 'renderFactorySlot', 'SessionProvider',
-  'useStore', 'actions', 'useFactorySlot',
+  'renderSlot',
+  'renderSlotChain',
+  'renderFactorySlot',
+  'SessionProvider',
+  'useStore',
+  'actions',
+  'useFactorySlot',
 ]
 
 const SHELL_OWN_PROP_SET = new Set(SHELL_OWN_PROP_NAMES)
@@ -55,10 +63,7 @@ export function rootStandardSeats(props: Readonly<Record<string, unknown>>): Rec
  * @param b - the other projection.
  * @returns whether both carry the same names with identical values.
  */
-export function sameStandardSeats(
-  a: Readonly<Record<string, unknown>>,
-  b: Readonly<Record<string, unknown>>,
-): boolean {
+export function sameStandardSeats(a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>): boolean {
   const aKeys = Object.keys(a)
   if (aKeys.length !== Object.keys(b).length) return false
   return aKeys.every(key => Object.hasOwn(b, key) && Object.is(a[key], b[key]))

@@ -28,7 +28,7 @@ export function useSidebarActions(t: (key: SidebarKey) => string) {
       (reason: unknown) => {
         // ONE copy decision (action-error-copy.ts) — the next same-key action
         // clears the row error (the key is deleted above).
-        setRowErrors((prev) => ({ ...prev, [key]: actionErrorText(reason, t) }))
+        setRowErrors(prev => ({ ...prev, [key]: actionErrorText(reason, t) }))
         return false
       },
     )

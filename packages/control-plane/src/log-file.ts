@@ -61,7 +61,10 @@ export function formatControlLogLine(args: readonly unknown[]): string {
   const parts: string[] = []
   for (const arg of args) {
     try {
-      if (typeof arg === 'string') { parts.push(arg); continue }
+      if (typeof arg === 'string') {
+        parts.push(arg)
+        continue
+      }
       // `instanceof` 触发 [[GetPrototypeOf]]：可撤销 Proxy 在这一步就抛，
       // 所以类型判别也要在 try 里——日志序列化绝不把异常抛回调用方的 logger。
       if (arg instanceof Error) {
@@ -72,7 +75,11 @@ export function formatControlLogLine(args: readonly unknown[]): string {
         parts.push(JSON.stringify(arg) ?? String(arg))
       } catch {
         // String() 本身也可能抛（null 原型 + 自定义 toString/BigInt 的宿主对象）。
-        try { parts.push(String(arg)) } catch { parts.push('[unserializable log argument]') }
+        try {
+          parts.push(String(arg))
+        } catch {
+          parts.push('[unserializable log argument]')
+        }
       }
     } catch {
       parts.push('[unserializable log argument]')
@@ -93,7 +100,11 @@ export function createControlLogSink(options: {
   const maxBytes = Math.max(1, options.maxBytes ?? DEFAULT_CONTROL_LOG_MAX_BYTES)
   // 份数下限 2：`files: 1` 走轮转环会留下 `.log` + `.1` 两份，与「保留 files 份」不符。
   const files = Math.max(MIN_CONTROL_LOG_FILES, options.files ?? DEFAULT_CONTROL_LOG_FILES)
-  const warn = options.warn ?? ((message: string) => { console.warn(message) })
+  const warn =
+    options.warn ??
+    ((message: string) => {
+      console.warn(message)
+    })
   const directory = join(options.stateDir, CONTROL_LOG_DIR)
   const path = join(directory, CONTROL_LOG_FILE)
   let active = true
@@ -114,11 +125,17 @@ export function createControlLogSink(options: {
     // 告警通道（注入的 logger）本身也可能抛：日志降级绝不能再制造一个失败面。
     try {
       warn(`[control-plane] log file disabled: ${reason} (persisting control-plane logs is unavailable this run)`)
-    } catch { /* 告警失败即放弃告警 */ }
+    } catch {
+      /* 告警失败即放弃告警 */
+    }
   }
   const closeHandle = (): void => {
     if (handle === undefined) return
-    try { closeSync(handle) } catch { /* 关闭失败不影响调用方 */ }
+    try {
+      closeSync(handle)
+    } catch {
+      /* 关闭失败不影响调用方 */
+    }
     handle = undefined
   }
   /**
@@ -183,7 +200,9 @@ export function createControlLogSink(options: {
     try {
       const stat = statSync(path)
       if (stat.dev === handleDev && stat.ino === handleIno) return true
-    } catch { /* 文件已被删除：下面按"需要重开"处理 */ }
+    } catch {
+      /* 文件已被删除：下面按"需要重开"处理 */
+    }
     closeHandle()
     writtenBytes = 0
     return openHandle()
@@ -263,17 +282,34 @@ export function withControlLogFile(
   const sink = createControlLogSink({
     stateDir,
     ...options,
-    warn: options.warn ?? ((message: string) => { base.warn(message) }),
+    warn:
+      options.warn ??
+      ((message: string) => {
+        base.warn(message)
+      }),
   })
   const timestamp = (): string => (options.now ?? (() => new Date()))().toISOString()
   const emit = (level: ControlLogRecord['level'], args: readonly unknown[]): void => {
     sink.write({ ts: timestamp(), level, line: formatControlLogLine(args) })
   }
   return {
-    log: (...args: unknown[]) => { emit('log', args); base.log(...args) },
-    warn: (...args: unknown[]) => { emit('warn', args); base.warn(...args) },
-    error: (...args: unknown[]) => { emit('error', args); base.error(...args) },
-    close: () => { sink.close() },
-    reopen: () => { sink.reopen() },
+    log: (...args: unknown[]) => {
+      emit('log', args)
+      base.log(...args)
+    },
+    warn: (...args: unknown[]) => {
+      emit('warn', args)
+      base.warn(...args)
+    },
+    error: (...args: unknown[]) => {
+      emit('error', args)
+      base.error(...args)
+    },
+    close: () => {
+      sink.close()
+    },
+    reopen: () => {
+      sink.reopen()
+    },
   }
 }

@@ -14,10 +14,7 @@
  * the build); the union itself is owned by `ServerBootGapKind` in client-core, aliased here.
  */
 
-import type {
-  ServerBootGap,
-  ServerBootGapKind,
-} from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import type { ServerBootGap, ServerBootGapKind } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { factRecordSignature } from '@dsh-chamber/dsh-chamber-client-core/derive'
 
 /** Why a settled boot is known to be incomplete. */
@@ -83,10 +80,14 @@ export function isRetryableBootGap(kind: ShellDegradedKind): boolean {
  */
 export function bootGapPriority(kind: ShellDegradedKind): number {
   switch (kind) {
-    case 'local-graph-not-injected': return 3
-    case 'graph-unavailable': return 2
-    case 'deferred-registration-failed': return 1
-    case 'required-services-missing': return 0
+    case 'local-graph-not-injected':
+      return 3
+    case 'graph-unavailable':
+      return 2
+    case 'deferred-registration-failed':
+      return 1
+    case 'required-services-missing':
+      return 0
   }
 }
 
@@ -141,10 +142,7 @@ export function isShellDegradedClear(report: ShellDegradedReport): report is She
  * producer's fact (single slot), the SIGNATURE stops a stale retraction from wiping a newer verdict
  * of the same kind.
  */
-export function bootGapClearMatchesFact(
-  current: ShellDegradedFact | null,
-  clear: ShellDegradedClear,
-): boolean {
+export function bootGapClearMatchesFact(current: ShellDegradedFact | null, clear: ShellDegradedClear): boolean {
   return current !== null && current.kind === clear.kind && bootGapSignature(current) === clear.signature
 }
 

@@ -63,11 +63,20 @@ export class NotForwardedError extends Error {
  * real mutation on whichever runtime the reviewer did not test. A deliberate
  * caller abort stays an abort, and the decided classes pass through untouched.
  */
-export function classifyDispatchedFailure(error: unknown, endpoint: string, mutation: boolean, signal: AbortSignal | undefined): unknown {
+export function classifyDispatchedFailure(
+  error: unknown,
+  endpoint: string,
+  mutation: boolean,
+  signal: AbortSignal | undefined,
+): unknown {
   if (!mutation || signal?.aborted === true) return error
-  if (error instanceof MutationOutcomeUnknownError || error instanceof ResponseLostError
-    || error instanceof InstanceUnavailableError || error instanceof InstanceDomainMissingError
-    || error instanceof NotForwardedError) {
+  if (
+    error instanceof MutationOutcomeUnknownError ||
+    error instanceof ResponseLostError ||
+    error instanceof InstanceUnavailableError ||
+    error instanceof InstanceDomainMissingError ||
+    error instanceof NotForwardedError
+  ) {
     return error
   }
   return new MutationOutcomeUnknownError(endpoint)

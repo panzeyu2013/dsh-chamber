@@ -4,8 +4,13 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  acquireStateRootLease, atomicWritePrivateFileNoFollow, createPrivateFileExclusiveNoFollow,
-  ensurePrivateDirectoryNoFollow, readPrivateFileNoFollow, removePrivateFileNoFollow, runReaper,
+  acquireStateRootLease,
+  atomicWritePrivateFileNoFollow,
+  createPrivateFileExclusiveNoFollow,
+  ensurePrivateDirectoryNoFollow,
+  readPrivateFileNoFollow,
+  removePrivateFileNoFollow,
+  runReaper,
   syncPrivateDirectoryNoFollow,
 } from './control-plane-module.ts'
 import { acquireHostRootLease } from './host-root-lease.ts'
@@ -38,8 +43,13 @@ async function recoveryPolicy(workspace: string): Promise<{ bundles: readonly st
     import(pathToFileURL(resolve('@deepseek-ai/dsh-atomic-write')).href),
   ])
   const bundles: unknown = PROFILE_TEMPLATES?.web?.bundles
-  if (!Array.isArray(bundles) || bundles.length === 0 || bundles.some(bundle => typeof bundle !== 'string')
-    || typeof withFileLock !== 'function') throw new Error('installed Web profile defaults are unavailable')
+  if (
+    !Array.isArray(bundles) ||
+    bundles.length === 0 ||
+    bundles.some(bundle => typeof bundle !== 'string') ||
+    typeof withFileLock !== 'function'
+  )
+    throw new Error('installed Web profile defaults are unavailable')
   return { bundles, withFileLock }
 }
 
@@ -67,9 +77,15 @@ function optionalPrivateFile(file: string, maxBytes: number) {
 
 /** Explicit offline action. The Swift caller holds the application lock until this worker exits. */
 export async function recoverLocalProfile(
-  userDataDir: string, builtinWorkspace: string | null, removePatch = removePrivateFileNoFollow,
+  userDataDir: string,
+  builtinWorkspace: string | null,
+  removePatch = removePrivateFileNoFollow,
 ): Promise<RecoveryResult> {
-  const failure = (reason: RecoveryFailure, backup: string | null = null): RecoveryResult => ({ ok: false, reason, backup })
+  const failure = (reason: RecoveryFailure, backup: string | null = null): RecoveryResult => ({
+    ok: false,
+    reason,
+    backup,
+  })
   const stateRoot = stateRootDir(userDataDir)
   let hostLease, stateLease
   let backup: string | null = null
@@ -121,8 +137,10 @@ export async function recoverLocalProfile(
       ensurePrivateDirectoryNoFollow(backupRoot, 0o700)
       const destination = join(backupRoot, `${Date.now()}-${randomUUID()}`)
       ensurePrivateDirectoryNoFollow(destination, 0o700)
-      if (manifest !== null) createPrivateFileExclusiveNoFollow(join(destination, MANIFEST_NAME), manifest.value, { mode: 0o600 })
-      if (patch !== null) createPrivateFileExclusiveNoFollow(join(destination, PATCH_NAME), patch.value, { mode: 0o600 })
+      if (manifest !== null)
+        createPrivateFileExclusiveNoFollow(join(destination, MANIFEST_NAME), manifest.value, { mode: 0o600 })
+      if (patch !== null)
+        createPrivateFileExclusiveNoFollow(join(destination, PATCH_NAME), patch.value, { mode: 0o600 })
       syncPrivateDirectoryNoFollow(backupRoot)
       syncPrivateDirectoryNoFollow(profile)
       backup = destination
@@ -136,7 +154,12 @@ export async function recoverLocalProfile(
         if (patch !== null) removePatch(patchFile, patch.identity)
       } catch {
         // A durable backup is already available. Restore the manifest if the patch is still present.
-        if (manifestWritten && manifest !== null && patch !== null && optionalPrivateFile(patchFile, PATCH_LIMIT)?.value === patch.value) {
+        if (
+          manifestWritten &&
+          manifest !== null &&
+          patch !== null &&
+          optionalPrivateFile(patchFile, PATCH_LIMIT)?.value === patch.value
+        ) {
           atomicWritePrivateFileNoFollow(manifestFile, manifest.value, { mode: 0o600 })
         }
         return failure('write-failed', backup)
@@ -145,8 +168,15 @@ export async function recoverLocalProfile(
     })
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code
-    return failure(code === 'FILE_LOCK_TIMEOUT' ? 'profile-busy' : backup === null ? 'profile-unsafe' : 'write-failed', backup)
+    return failure(
+      code === 'FILE_LOCK_TIMEOUT' ? 'profile-busy' : backup === null ? 'profile-unsafe' : 'write-failed',
+      backup,
+    )
   } finally {
-    try { stateLease?.release() } finally { hostLease?.release() }
+    try {
+      stateLease?.release()
+    } finally {
+      hostLease?.release()
+    }
   }
 }

@@ -10,11 +10,7 @@
  * per drag, last wins); each live instance adopts external widths without
  * reopening a closed sidebar (unchanged value breaks the echo).
  */
-import type {
-  ActionsDecl,
-  EngineStoreHandle,
-  EngineStoreInstance,
-} from '@deepseek-ai/dsh-client-store'
+import type { ActionsDecl, EngineStoreHandle, EngineStoreInstance } from '@deepseek-ai/dsh-client-store'
 // Extensionless vendor deep-source specifier: the transformed-vendor type
 // program rejects an absolute `.ts` specifier in patch-reached modules (TS2877);
 // see src/vendor-modules.d.ts for the loose face mapping.
@@ -70,9 +66,11 @@ export type LayoutInstance = EngineStoreInstance<LayoutState, LayoutActions>
 
 /** The store-engine factory face (mirrors the ambient `defineStore`). */
 export interface LayoutStoreDefineStore {
-  <T, A extends ActionsDecl<T>>(
-    decl: { init: () => T; persist?: string; actions: A & ActionsDecl<T> },
-  ): EngineStoreHandle<T, A>
+  <T, A extends ActionsDecl<T>>(decl: {
+    init: () => T
+    persist?: string
+    actions: A & ActionsDecl<T>
+  }): EngineStoreHandle<T, A>
 }
 
 /** The vendor column geometry the store clamps with (columns.ts face). */
@@ -157,7 +155,7 @@ function installPageHideFlush(env: LayoutStoreEnvironment, runtime: LayoutStoreR
   if (runtime.pageHideInstalled) return
   runtime.pageHideInstalled = true
   try {
-    (env.onPageHide ?? defaultPageHideSubscription)(() => flushPendingSidebarWidthWrite(env, runtime))
+    ;(env.onPageHide ?? defaultPageHideSubscription)(() => flushPendingSidebarWidthWrite(env, runtime))
   } catch (error) {
     runtime.pageHideInstalled = false // a throwing subscription may be retried on the next drag
     console.error('[dsh-chamber] layout width page-hide subscription threw:', error)
@@ -210,7 +208,7 @@ export function trackLayoutInstance(env: LayoutStoreEnvironment, instance: Layou
           // Bypasses `setSidebar`: the width is already persisted, and no
           // geometry gesture happened (rightbarInstant untouched). Re-clamped on
           // the way IN so an older or hand-edited preference stays in range.
-          currentInstance.store.update((d) => {
+          currentInstance.store.update(d => {
             d.layoutInfo.sidebar = env.columns.clampWidth(width, env.columns.SIDEBAR_MIN, env.columns.SIDEBAR_MAX)
           })
         } catch (error) {
@@ -307,12 +305,13 @@ export function createLayoutStore(env: LayoutStoreEnvironment): EngineStoreHandl
         // 0/closed); idempotent, so the adoption guard breaks any echo loop.
         scheduleSidebarWidthWrite(d.layoutInfo.sidebar)
       },
-      toggleSidebar: (d) => {
+      toggleSidebar: d => {
         // The frame's existing instant arm applies to both tracks. A drawer has no
         // grid track and leaves a concurrent right-panel landing armed.
         if (d.layoutInfo.viewportWidth >= columns.SIDEBAR_DRAWER_BREAKPOINT) d.layoutInfo.rightbarInstant = true
         // Narrow toggles flip only the override; the width preference survives.
-        if (d.layoutInfo.viewportWidth < columns.SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
+        if (d.layoutInfo.viewportWidth < columns.SIDEBAR_AUTO_COLLAPSE)
+          d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
         // Reopening expands to the SHARED persisted width (the vendor default
         // would fight the remembered width); closing writes 0 without persisting it.
         else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? prefsSidebarWidth() : 0
@@ -321,8 +320,10 @@ export function createLayoutStore(env: LayoutStoreEnvironment): EngineStoreHandl
       setViewportWidth: (d, width: number) => {
         if (d.layoutInfo.viewportWidth === width) return
         d.layoutInfo.rightbarInstant = false
-        if ((d.layoutInfo.viewportWidth < columns.SIDEBAR_AUTO_COLLAPSE) !== (width < columns.SIDEBAR_AUTO_COLLAPSE)
-          || (d.layoutInfo.viewportWidth < columns.SIDEBAR_DRAWER_BREAKPOINT) !== (width < columns.SIDEBAR_DRAWER_BREAKPOINT)) {
+        if (
+          d.layoutInfo.viewportWidth < columns.SIDEBAR_AUTO_COLLAPSE !== width < columns.SIDEBAR_AUTO_COLLAPSE ||
+          d.layoutInfo.viewportWidth < columns.SIDEBAR_DRAWER_BREAKPOINT !== width < columns.SIDEBAR_DRAWER_BREAKPOINT
+        ) {
           d.layoutInfo.narrowExpanded = false
         }
         d.layoutInfo.viewportWidth = width
@@ -336,7 +337,11 @@ export function createLayoutStore(env: LayoutStoreEnvironment): EngineStoreHandl
         )
       },
       openRightbar: (d, track: boolean, fullscreen: boolean) => {
-        if (!d.layoutInfo.rightbarShown || d.layoutInfo.rightbarTrack !== track || d.layoutInfo.rightbarFullscreen !== fullscreen) {
+        if (
+          !d.layoutInfo.rightbarShown ||
+          d.layoutInfo.rightbarTrack !== track ||
+          d.layoutInfo.rightbarFullscreen !== fullscreen
+        ) {
           // A docked presentation change lands the center-column track in ONE frame
           // instead of easing it: the 300ms eased track reflowed the whole conversation
           // on every animation frame. The panel keeps its own transform slide; fullscreen
@@ -344,7 +349,8 @@ export function createLayoutStore(env: LayoutStoreEnvironment): EngineStoreHandl
           // and leaving fullscreen stays instant.
           d.layoutInfo.rightbarInstant = !fullscreen
         }
-        if (!d.layoutInfo.rightbarShown && d.layoutInfo.viewportWidth < columns.SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = false
+        if (!d.layoutInfo.rightbarShown && d.layoutInfo.viewportWidth < columns.SIDEBAR_AUTO_COLLAPSE)
+          d.layoutInfo.narrowExpanded = false
         d.layoutInfo.rightbar ??= Math.max(
           columns.RIGHTBAR_MIN,
           Math.round(d.layoutInfo.viewportWidth * columns.RIGHTBAR_DEFAULT_RATIO),
@@ -353,7 +359,7 @@ export function createLayoutStore(env: LayoutStoreEnvironment): EngineStoreHandl
         d.layoutInfo.rightbarTrack = track
         d.layoutInfo.rightbarFullscreen = fullscreen
       },
-      closeRightbar: (d) => {
+      closeRightbar: d => {
         // Any close (docked or fullscreen) lands the track in one frame; see openRightbar.
         if (d.layoutInfo.rightbarShown) d.layoutInfo.rightbarInstant = true
         d.layoutInfo.rightbarShown = false

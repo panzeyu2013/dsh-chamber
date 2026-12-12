@@ -79,7 +79,7 @@ export function parseVerifyArgs(argv) {
         continue
       }
       const values = argv.slice(index + 1, index + 3)
-      if (values.length < 2 || values.some((value) => value.startsWith('-'))) {
+      if (values.length < 2 || values.some(value => value.startsWith('-'))) {
         // A missing value must not fall through to a plain full run: the caller
         // asked for the tag report and would silently get everything else instead.
         errors.push(`--tags 需要恰好两个 tag 值（得到 ${values.length === 0 ? '无' : values.join(' ')}）`)
@@ -91,9 +91,11 @@ export function parseVerifyArgs(argv) {
     }
     // Anything left is either an unknown flag or a bare positional; both mean
     // the invocation does not do what its author thinks it does.
-    errors.push(argument.startsWith('-')
-      ? `未知参数 ${argument}（已知：${[...KNOWN_FLAGS].join(', ')}）`
-      : `不接受位置参数 ${argument}（--tags 的两个 tag 值必须紧跟 --tags）`)
+    errors.push(
+      argument.startsWith('-')
+        ? `未知参数 ${argument}（已知：${[...KNOWN_FLAGS].join(', ')}）`
+        : `不接受位置参数 ${argument}（--tags 的两个 tag 值必须紧跟 --tags）`,
+    )
   }
   return { help: false, noArtifactRebuild, tags, errors }
 }

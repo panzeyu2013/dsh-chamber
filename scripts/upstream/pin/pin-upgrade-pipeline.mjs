@@ -51,7 +51,14 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../lib/cli.mjs'
 import {
-  HARNESS_COMMIT, PIN_TARGETS, RUNTIME_LOCK, applyPin, locateTarget, readHarnessCommit, readRuntimeLock, renderResult,
+  HARNESS_COMMIT,
+  PIN_TARGETS,
+  RUNTIME_LOCK,
+  applyPin,
+  locateTarget,
+  readHarnessCommit,
+  readRuntimeLock,
+  renderResult,
 } from './apply-pin.mjs'
 
 export { RUNTIME_LOCK, readRuntimeLock }
@@ -85,7 +92,8 @@ export const ANCHOR_SITES = Object.freeze([
     kind: 'derived',
     file: RUNTIME_LOCK,
     label: '运行时版本单一来源（bundle:dsh 生成并已提交）',
-    regenerate: 'DSH_CHAMBER_DSH_VERSION=<目标版本> pnpm --filter @dsh-chamber/desktop run bundle:dsh -- --force --refresh-lockfile',
+    regenerate:
+      'DSH_CHAMBER_DSH_VERSION=<目标版本> pnpm --filter @dsh-chamber/desktop run bundle:dsh -- --force --refresh-lockfile',
   }),
 ])
 export function versionFromTag(tag) {
@@ -112,14 +120,21 @@ export function locateLiteral(text, pattern, targetValue) {
  * @param {(rel: string) => string} [input.readFile] - 仓库根相对路径读取器（测试注入）。
  * @returns {{ targetVersion: string, commit: string, entries: object[], problems: string[] }}
  */
-export function deriveAnchorPlan({ targetVersion, commit, readFile = (rel) => readFileSync(join(ROOT, rel), 'utf8'), sites = ANCHOR_SITES }) {
+export function deriveAnchorPlan({
+  targetVersion,
+  commit,
+  readFile = rel => readFileSync(join(ROOT, rel), 'utf8'),
+  sites = ANCHOR_SITES,
+}) {
   const entries = []
   const problems = []
   let expectedCommit = commit
   if (expectedCommit === undefined) {
     try {
       expectedCommit = readHarnessCommit(readFile(HARNESS_COMMIT)) ?? undefined
-    } catch { /* the commit site reports the missing source line below */ }
+    } catch {
+      /* the commit site reports the missing source line below */
+    }
   }
   for (const site of sites) {
     let text
@@ -139,7 +154,12 @@ export function deriveAnchorPlan({ targetVersion, commit, readFile = (rel) => re
         problems.push(`${site.file}: 读不出 '@deepseek-ai/dsh' 的 specifier/version 行（C10 的单一来源形态已变）`)
         continue
       }
-      entries.push({ ...site, current: lock.specifier, rawVersion: lock.version, aligned: lock.specifier === targetVersion })
+      entries.push({
+        ...site,
+        current: lock.specifier,
+        rawVersion: lock.version,
+        aligned: lock.specifier === targetVersion,
+      })
       continue
     }
     const expected = site.kind === 'version' ? targetVersion : site.kind === 'commit' ? expectedCommit : undefined
@@ -160,15 +180,15 @@ export function deriveAnchorPlan({ targetVersion, commit, readFile = (rel) => re
 /** 计划计数（报告与退出判定共用）。 */
 /** 计划计数：literal = PIN_TARGETS 里由 apply-pin 写出的派生物（version/commit），derived = 运行时锁。 */
 export function summarizePlan(plan) {
-  const written = plan.entries.filter((entry) => entry.kind !== 'derived')
-  const derived = plan.entries.filter((entry) => entry.kind === 'derived')
+  const written = plan.entries.filter(entry => entry.kind !== 'derived')
+  const derived = plan.entries.filter(entry => entry.kind === 'derived')
   return {
     total: plan.entries.length,
-    aligned: plan.entries.filter((entry) => entry.aligned).length,
+    aligned: plan.entries.filter(entry => entry.aligned).length,
     literal: written.length,
     derived: derived.length,
-    pendingLiteral: written.filter((entry) => !entry.aligned).length,
-    pendingDerived: derived.filter((entry) => !entry.aligned).length,
+    pendingLiteral: written.filter(entry => !entry.aligned).length,
+    pendingDerived: derived.filter(entry => !entry.aligned).length,
   }
 }
 
@@ -205,9 +225,13 @@ export function renderAnchorPlan(plan, { tag } = {}) {
 /** 派生物计划的收尾摘要（与退出码判定同一 count）。 */
 export function renderPlanSummary(plan) {
   const summary = summarizePlan(plan)
-  const lines = [`派生物汇总：${summary.aligned}/${summary.total} 已是目标值；待写派生物 ${summary.pendingLiteral} 处；运行时锁${summary.pendingDerived > 0 ? '待 bundle:dsh 重生成' : '已对齐'}。`]
+  const lines = [
+    `派生物汇总：${summary.aligned}/${summary.total} 已是目标值；待写派生物 ${summary.pendingLiteral} 处；运行时锁${summary.pendingDerived > 0 ? '待 bundle:dsh 重生成' : '已对齐'}。`,
+  ]
   if (summary.pendingLiteral > 0) {
-    lines.push('默认 dry-run 只打印 diff、不落笔：`--apply` 由 apply-pin 单事务写入（也可单独跑 apply-pin --write <tag>），写后可用 --strict 把「全部对齐」当硬断言。')
+    lines.push(
+      '默认 dry-run 只打印 diff、不落笔：`--apply` 由 apply-pin 单事务写入（也可单独跑 apply-pin --write <tag>），写后可用 --strict 把「全部对齐」当硬断言。',
+    )
   }
   return lines.join('\n')
 }
@@ -286,13 +310,34 @@ export function parseArgs(argv) {
   const problems = []
   let tag = null
   for (const argument of argv) {
-    if (argument === '--help' || argument === '-h') { flags.help = true; continue }
-    if (argument === '--check') { flags.check = true; continue }
-    if (argument === '--no-artifact-rebuild') { flags.noArtifactRebuild = true; continue }
-    if (argument === '--strict') { flags.strict = true; continue }
-    if (argument === '--apply') { flags.apply = true; continue }
-    if (argument.startsWith('-')) { problems.push(`未知参数 ${argument}`); continue }
-    if (tag !== null) { problems.push(`多余的位置参数 ${argument}（只接受一个 <tag>）`); continue }
+    if (argument === '--help' || argument === '-h') {
+      flags.help = true
+      continue
+    }
+    if (argument === '--check') {
+      flags.check = true
+      continue
+    }
+    if (argument === '--no-artifact-rebuild') {
+      flags.noArtifactRebuild = true
+      continue
+    }
+    if (argument === '--strict') {
+      flags.strict = true
+      continue
+    }
+    if (argument === '--apply') {
+      flags.apply = true
+      continue
+    }
+    if (argument.startsWith('-')) {
+      problems.push(`未知参数 ${argument}`)
+      continue
+    }
+    if (tag !== null) {
+      problems.push(`多余的位置参数 ${argument}（只接受一个 <tag>）`)
+      continue
+    }
     tag = argument
   }
   const version = tag === null ? null : versionFromTag(tag)
@@ -311,20 +356,29 @@ export function parseArgs(argv) {
  * @returns {number} 退出码（0 通过 / 1 红 / 2 用法错误；parseArgs 问题由 main 判 2）
  */
 export function runPipeline({
-  parsed, io = console, readFile, runCommand = defaultRunCommand, applyPinImpl = applyPin, root = ROOT,
+  parsed,
+  io = console,
+  readFile,
+  runCommand = defaultRunCommand,
+  applyPinImpl = applyPin,
+  root = ROOT,
   payloadPresent = existsSync(join(root, RUNTIME_VENDOR_ROOT, 'node_modules')),
 }) {
   const log = (line = '') => io.log(line)
-  const error = (line) => io.error(line)
+  const error = line => io.error(line)
   const { tag, version, check, noArtifactRebuild, strict, apply } = parsed
   if (check && apply) {
     error('[pin-upgrade-pipeline] --check 与 --apply 互斥：--check 只读，--apply 写盘')
     return 2
   }
-  log(`[pin-upgrade-pipeline] tag ${tag} → 目标版本 ${version}${check ? '（check 模式：不写盘）' : ''}${apply ? '（--apply：apply-pin 单事务写入派生物）' : ''}`)
+  log(
+    `[pin-upgrade-pipeline] tag ${tag} → 目标版本 ${version}${check ? '（check 模式：不写盘）' : ''}${apply ? '（--apply：apply-pin 单事务写入派生物）' : ''}`,
+  )
   log('前提：update-vendor.mjs 已把源码线切到该 tag；本管线不改 pin、不改判据、不自动提交。')
   if (!RUNTIME_VERSION_SHAPE.test(version)) {
-    log(`注意：${version} 不在 C10 的运行时版本形态内（需 x.y.z-(alpha|beta|rc).N）；稳定版 tag 须先扩展 C10 正则，否则触点门会红。`)
+    log(
+      `注意：${version} 不在 C10 的运行时版本形态内（需 x.y.z-(alpha|beta|rc).N）；稳定版 tag 须先扩展 C10 正则，否则触点门会红。`,
+    )
   }
   log('')
 
@@ -352,7 +406,10 @@ export function runPipeline({
   for (const step of pipelineSteps({ check, noArtifactRebuild, payloadPresent })) {
     const command = `node ${step.script}${step.args.length > 0 ? ' ' + step.args.join(' ') : ''}`
     log(`[pin-upgrade-pipeline] ▶ ${step.label}: ${command}`)
-    if (runCommand({ ...step, root }) !== 0) { failed = { step, command }; break }
+    if (runCommand({ ...step, root }) !== 0) {
+      failed = { step, command }
+      break
+    }
   }
   if (failed !== null) {
     error(`✗ [pin-upgrade-pipeline] ${failed.step.label} 失败（${failed.command}）——批处理中止，后续步骤未执行。`)
@@ -363,24 +420,33 @@ export function runPipeline({
   const summary = summarizePlan(plan)
   const pending = summary.pendingLiteral + summary.pendingDerived
   if (summary.pendingLiteral > 0) {
-    log(`[pin-upgrade-pipeline] 机械面完成；仍有 ${summary.pendingLiteral} 处派生物待写（见上方 diff；--apply 走 apply-pin 单事务）` +
-      `${summary.pendingDerived > 0 ? '，运行时锁待 bundle:dsh 重生成' : ''}。`)
+    log(
+      `[pin-upgrade-pipeline] 机械面完成；仍有 ${summary.pendingLiteral} 处派生物待写（见上方 diff；--apply 走 apply-pin 单事务）` +
+        `${summary.pendingDerived > 0 ? '，运行时锁待 bundle:dsh 重生成' : ''}。`,
+    )
   } else if (summary.pendingDerived > 0) {
     log('[pin-upgrade-pipeline] 机械面完成；派生物已对齐，运行时锁待 bundle:dsh 重生成。')
   } else {
     log('[pin-upgrade-pipeline] 机械面完成；全部派生物已对齐目标 pin。')
   }
   if (strict && pending > 0) {
-    error('[pin-upgrade-pipeline] --strict: pin 派生物未全部对齐目标版本 ⇒ 红（--apply / apply-pin --write / bundle:dsh 后重跑）。')
+    error(
+      '[pin-upgrade-pipeline] --strict: pin 派生物未全部对齐目标版本 ⇒ 红（--apply / apply-pin --write / bundle:dsh 后重跑）。',
+    )
     return 1
   }
-  log('[pin-upgrade-pipeline] 未提交：apply-pin --write 的派生物 + 生成视图 + i18n 记录须同批提交；本管线不自动 commit。')
+  log(
+    '[pin-upgrade-pipeline] 未提交：apply-pin --write 的派生物 + 生成视图 + i18n 记录须同批提交；本管线不自动 commit。',
+  )
   return 0
 }
 
 function main() {
   const parsed = parseArgs(process.argv.slice(2))
-  if (parsed.help) { console.log(USAGE); return }
+  if (parsed.help) {
+    console.log(USAGE)
+    return
+  }
   if (parsed.problems.length > 0) {
     for (const problem of parsed.problems) console.error(`[pin-upgrade-pipeline] ${problem}`)
     console.error(USAGE)

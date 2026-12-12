@@ -10,7 +10,8 @@
  * renderer 载荷（只传存在性投影与 non-secret 指纹）。
  */
 import {
-  createActiveRegistrationRegistry, createRegistrationLiveFacts,
+  createActiveRegistrationRegistry,
+  createRegistrationLiveFacts,
   type ActiveRegistrationRegistry,
 } from './active-registration.ts'
 import { authRecoveryStillApplies, createAuthRecoveryController } from './auth-recovery.ts'
@@ -19,17 +20,38 @@ import path from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { ChamberSettings } from './chamber-settings.ts'
 import { writeSettingsFile, writeSettingsFileAsync } from './chamber-settings.ts'
-import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, notificationSourceProofs, ownsNotificationSource, proxyTransport, retireSources, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
+import {
+  auditLogFilePath,
+  captureNotificationSource,
+  chamberSettingsFilePath,
+  gatewaySecretsFilePath,
+  instancesFilePath,
+  localDshHomeDir,
+  notificationSourceProofs,
+  ownsNotificationSource,
+  proxyTransport,
+  retireSources,
+  sshPasswordsFilePath,
+  stateRootDir,
+  type HostMessageOptions,
+  type NotificationSourceToken,
+  type ShellAssemblyCtx,
+} from './shell-core.ts'
 import { readDshVersion, resolveActiveRuntime } from './runtime-workspace.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
 import { initializeNotificationSourceRegistry } from './notification-sources.ts'
-import {createTransportManager, type TransportManager} from './transport-manager.ts'
+import { createTransportManager, type TransportManager } from './transport-manager.ts'
 import { createHostExit } from './host-exit.ts'
 import { createRegistryTransition } from './host-registry-transition.ts'
 import { configureRegistryPublisher } from './registry-publisher.ts'
 import { operationalFingerprint } from './roster-change.ts'
 import { createTransportSubscriptions } from './host-transport-subscriptions.ts'
-import { reconnectStaleTransports, runHostAttempts, type HostAttemptDeps, type HostAttemptOptions } from './transport-reconnect.ts'
+import {
+  reconnectStaleTransports,
+  runHostAttempts,
+  type HostAttemptDeps,
+  type HostAttemptOptions,
+} from './transport-reconnect.ts'
 import type { TransportInstanceSpec } from './transport-provider.ts'
 import { configureSshPasswordStore, probeChamberHostLive, sshProvider } from './ssh-provider.ts'
 import { cleanupStaleAskpassHelpers } from './ssh-askpass.ts'
@@ -37,7 +59,14 @@ import { sweepSshOrphans } from './ssh-orphan.ts'
 import { RecoveryAdmission } from './transport-recovery-admission.ts'
 import { createHostKeyGuard, defaultUserKnownHostsPath, knownHostsPathFor } from './host-key.ts'
 import { configureSshSocketNamespace } from './ssh-socket.ts'
-import { configureGatewaySecretStore, configureGatewaySessionProvider, gatewayProvider, getGatewayPassword, getGatewayToken, type SecretCryptoAdapter } from './gateway-provider.ts'
+import {
+  configureGatewaySecretStore,
+  configureGatewaySessionProvider,
+  gatewayProvider,
+  getGatewayPassword,
+  getGatewayToken,
+  type SecretCryptoAdapter,
+} from './gateway-provider.ts'
 import { createGatewaySyncLeg } from './gateway-plugin-sync.ts'
 import { createGatewaySessionManager, gatewaySessionScopeForConnection } from './gateway-session.ts'
 import { createGatewaySessionRefresh, type GatewaySessionRefreshDeps } from './gateway-session-refresh.ts'
@@ -47,8 +76,32 @@ import { describeError } from './describe-error.ts'
 import { preserveFileAside } from './store-file-hygiene.ts'
 import type { ChamberHostPackageDescriptor } from './control-plane-module.ts'
 import type { ChamberHostPackageSeed, ExecFn, RemoteSpec } from './plugin-sync.ts'
-import { ExactOwnershipRegistry, ReadyPhaseEdges, builtChamberHostPackageSeeds, chamberHostPackageSeedsFrom, portableChamberHostPackageSeeds, remoteHome, scopeExecToOwnership, seedRemoteChamberHostPackages } from './plugin-sync.ts'
-import { RuntimeOperationFence, clearStorePruneRequest, detectRuntimeMetadataHealth, disposeRuntimeInstaller, invalidate, isSafeVersion, pruneRuntimeStore, readActivationJournalState, readStorePruneRequest, resetCandidateHealthWindow, writeActivationIntent, writeOverride, type RuntimeMetadataHealth, type StartupResult } from '@dsh-chamber/dsh-runtime'
+import {
+  ExactOwnershipRegistry,
+  ReadyPhaseEdges,
+  builtChamberHostPackageSeeds,
+  chamberHostPackageSeedsFrom,
+  portableChamberHostPackageSeeds,
+  remoteHome,
+  scopeExecToOwnership,
+  seedRemoteChamberHostPackages,
+} from './plugin-sync.ts'
+import {
+  RuntimeOperationFence,
+  clearStorePruneRequest,
+  detectRuntimeMetadataHealth,
+  disposeRuntimeInstaller,
+  invalidate,
+  isSafeVersion,
+  pruneRuntimeStore,
+  readActivationJournalState,
+  readStorePruneRequest,
+  resetCandidateHealthWindow,
+  writeActivationIntent,
+  writeOverride,
+  type RuntimeMetadataHealth,
+  type StartupResult,
+} from '@dsh-chamber/dsh-runtime'
 import { createRuntimeStartupHost, type RuntimeStartupHostState } from './runtime-startup-host.ts'
 import type { DshRuntimeController } from './dsh-runtime-controller.ts'
 
@@ -189,8 +242,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   const plane = (): PlaneHandle | null => planeRef.current
   const envOverrideActive = Boolean(process.env.DSH_CHAMBER_DSH_PATH)
   // Windows runtime mutations stay read-only（两 flavor 同表达式，防御一致）；win32 与 DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS 是冻结的 Windows 复活面（design 23 ARCHIVED / electron-frozen §6），macOS 出货腿不执行、不按死码删除。
-  const runtimeManagementSupported = process.platform !== 'win32'
-    || process.env.DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS === '1'
+  const runtimeManagementSupported =
+    process.platform !== 'win32' || process.env.DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS === '1'
   const bundledVersion = readDshVersion(builtinDshWorkspace)
   let runtimeBootstrapFailure: string | null = null
 
@@ -205,8 +258,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // TOCTOU 与恶意硬链接/符号链接都不得在健康检查拒绝后再触达收紧副作用）。
   const startupOverrideState = startupMetadataHealth?.override ?? { kind: 'corrupt' as const }
   const startupPointerState = startupMetadataHealth?.current ?? { kind: 'corrupt' as const }
-  const bootstrapMetadataCorrupt = startupOverrideState.kind === 'corrupt'
-    || startupPointerState.kind === 'corrupt'
+  const bootstrapMetadataCorrupt = startupOverrideState.kind === 'corrupt' || startupPointerState.kind === 'corrupt'
   if (runtimeBootstrapFailure !== null) {
     // Writer ownership outranks runtime-selection mutation：stale 进程证明前保留每一个指针/journal 字节。
   } else if (startupMetadataHealth?.status === 'recovery-in-progress') {
@@ -220,18 +272,15 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   } else if (startupPointerState.kind === 'corrupt') {
     runtimeBootstrapFailure = 'dsh runtime current pointer 损坏；已阻止本地实例启动'
   } else if (
-    runtimeManagementSupported
-    && !envOverrideActive
-    && startupOverrideState.kind === 'valid'
+    runtimeManagementSupported &&
+    !envOverrideActive &&
+    startupOverrideState.kind === 'valid' &&
     // A newly observed shell-version mismatch starts the fallback transaction；durable
     // invalidation 已落定的不重复造事务；EXCEPTION = 指针悬在旧树且 journal 丢失的 stranded 首事务。
-    && (
-      (startupOverrideState.record.invalidatedAt == null
-        && startupOverrideState.record.shellVersion !== shellVersion)
-      || (startupOverrideState.record.invalidatedAt != null
-        && startupPointerState.kind === 'valid'
-        && readActivationJournalState(runtimeBaseDir).kind === 'missing')
-    )
+    ((startupOverrideState.record.invalidatedAt == null && startupOverrideState.record.shellVersion !== shellVersion) ||
+      (startupOverrideState.record.invalidatedAt != null &&
+        startupPointerState.kind === 'valid' &&
+        readActivationJournalState(runtimeBaseDir).kind === 'missing'))
   ) {
     if (bundledVersion === null || !isSafeVersion(bundledVersion)) {
       runtimeBootstrapFailure = '无法确认内建 dsh 运行时版本；拒绝执行 shell 更新回落'
@@ -244,10 +293,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
           intentKind: 'shell-invalidation',
         })
         if (startupOverrideState.record.invalidatedAt == null) {
-          writeOverride(
-            runtimeBaseDir,
-            invalidate(startupOverrideState.record, `shell updated to ${shellVersion}`),
-          )
+          writeOverride(runtimeBaseDir, invalidate(startupOverrideState.record, `shell updated to ${shellVersion}`))
         }
       } catch (error) {
         runtimeBootstrapFailure = `无法持久化 shell 更新回落事务：${sanitizeErrorText(describeError(error))}`
@@ -270,7 +316,9 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   const stateRoot = stateRootDir(runtimeBaseDir)
   const orphanSweep = sweepSshOrphans({ stateDir: stateRoot, log: message => console.warn(`${logTag} ${message}`) })
   if (orphanSweep.killed > 0 || orphanSweep.removed > 0 || orphanSweep.kept > 0) {
-    console.warn(`${logTag} ssh orphan sweep: reclaimed ${String(orphanSweep.killed)}, stale records ${String(orphanSweep.removed)}, unverifiable ${String(orphanSweep.kept)}`)
+    console.warn(
+      `${logTag} ssh orphan sweep: reclaimed ${String(orphanSweep.killed)}, stale records ${String(orphanSweep.removed)}, unverifiable ${String(orphanSweep.kept)}`,
+    )
   }
 
   // registry 现实例先占位：凭据存储配置期只持有惰性解析器（transportManager 赋值后按引用共享）。
@@ -279,7 +327,11 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     transportManager?.listInstances().find(instance => instance.id === id) ?? null
 
   // SSH password store（0600 原子写；safeStorage 加密，旧明文读时迁移；无 keyring 拒绝新保存、旧明文可读；损坏 loud 保留）。v1 无 keyboard-interactive（2FA）→ 用密钥。
-  const passwordNotice = configureSshPasswordStore(sshPasswordsFilePath(runtimeBaseDir), resolveCredentialSpec, deps.credentialCrypto)
+  const passwordNotice = configureSshPasswordStore(
+    sshPasswordsFilePath(runtimeBaseDir),
+    resolveCredentialSpec,
+    deps.credentialCrypto,
+  )
   if (passwordNotice !== null) console.error(`${logTag} ssh password store: ${passwordNotice}`)
 
   // Gateway credentials store（schema v3, 0600, 原子写）：Electron 经 safeStorage 加密镜像；Swift 无
@@ -288,11 +340,15 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   if (deps.credentialCrypto?.isAvailable() !== true) {
     if (windowsRefusePlaintext) {
       // win32 无 DPAPI：loud 拒绝而非 plaintext 回退；gateway 凭据仅本次会话内存驻留。
-      console.error(`${logTag} Windows safeStorage (DPAPI) 不可用 — 拒绝明文镜像回退 (design 21 C16)；gateway 凭据仅本次会话内存驻留，每次连接需重录`)
+      console.error(
+        `${logTag} Windows safeStorage (DPAPI) 不可用 — 拒绝明文镜像回退 (design 21 C16)；gateway 凭据仅本次会话内存驻留，每次连接需重录`,
+      )
     } else {
       // OS keychain 不可用 → 回退到文档化的 0600 plaintext 镜像：LOUD 注册（绝不静默）
       // + renderer 可见投影（instances_get 合并 secretStorage:'plaintext'），设置页明示回退路径。
-      console.warn(`${logTag} OS keychain (Electron safeStorage) is unavailable — gateway credentials will be mirrored to the 0600 plaintext file fallback (design 17 §12/S22)`)
+      console.warn(
+        `${logTag} OS keychain (Electron safeStorage) is unavailable — gateway credentials will be mirrored to the 0600 plaintext file fallback (design 17 §12/S22)`,
+      )
     }
   }
   const gatewaySecretNotice = configureGatewaySecretStore(
@@ -341,10 +397,13 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       appSessionId: deps.appSessionId ?? null,
       // Start only after the save has invalidated old sessions and published the committed roster.
       onInstancesAdded: ids => {
-        queueMicrotask(() => { void runHostAttempts(hostAttemptDeps(), { kind: 'added', ids }) })
+        queueMicrotask(() => {
+          void runHostAttempts(hostAttemptDeps(), { kind: 'added', ids })
+        })
       },
     },
-    canAttempt: id => !deps.isQuitting() && (transportManager === null || !transportManager.connectionIntents().suppressed.has(id)),
+    canAttempt: id =>
+      !deps.isQuitting() && (transportManager === null || !transportManager.connectionIntents().suppressed.has(id)),
     logger: {
       log: (...args) => console.log('[transport-manager]', ...args),
       warn: (...args) => console.warn('[transport-manager]', ...args),
@@ -382,10 +441,13 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // —— 活动代理注册唯一提交入口（C 切片）：ready/复验/续签/撤销共用 registry.commit，
   // 记录（五元组 + 认证头）是代理与手动同步的唯一真相；旧的两个 Map 镜像退役。
   const activeRegistration = createActiveRegistrationRegistry({
-    plane, live: createRegistrationLiveFacts(sm, proxyTransport),
+    plane,
+    live: createRegistrationLiveFacts(sm, proxyTransport),
     sourceFingerprint: spec => notificationSourceProofs.proofFor(spec),
     onRegistered: id => sm.publishRegistration(id),
-    tokenFor: getGatewayToken, passwordFor: getGatewayPassword, sessions: gatewaySessions,
+    tokenFor: getGatewayToken,
+    passwordFor: getGatewayPassword,
+    sessions: gatewaySessions,
     warn: message => console.warn(`${logTag} ${message}`),
   })
   registrationEpoch = activeRegistration.currentRecordGen
@@ -406,7 +468,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     // Bounded dead-cookie recovery：disconnect（idle → 控制面注销 + disarm）→ connect
     //（verifyUp 用存储密码重认证）；每次 refresh 至多一次、仅 transport 仍 ready 且同
     // origin；抛错绝不击穿 refresh 控制器。
-    reconnect: (id) => {
+    reconnect: id => {
       try {
         sm.disconnect(id)
         sm.connect(id)
@@ -421,8 +483,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // sourceDir 由 flavor 的 hostPackageSourceDirs 提供；构造点单源化在 plugin-sync
   // .chamberHostPackageSeedsFrom：非 localOnly 行缺 sourceDir 直接 throw（绝不静默少域）；
   // localOnly 行（open-in）sourceDir 恒空，「哪一行可去别的机器」只由 portable 判定。
-  const chamberHostPackageSeeds: ChamberHostPackageSeed[] =
-    chamberHostPackageSeedsFrom(deps.hostPackageSourceDirs)
+  const chamberHostPackageSeeds: ChamberHostPackageSeed[] = chamberHostPackageSeedsFrom(deps.hostPackageSourceDirs)
 
   // 可移植（非 localOnly）seed 列表：规则取自单一实现 portableChamberHostPackageSeeds，flavor 不自带过滤判定。
   const portableHostSeeds = portableChamberHostPackageSeeds(chamberHostPackageSeeds)
@@ -441,7 +502,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     sourceToken: NotificationSourceToken
   }
   const findRemoteTarget = (id: string): RemoteTarget | null => {
-    const instance = sm.listInstances().find((entry) => entry.id === id)
+    const instance = sm.listInstances().find(entry => entry.id === id)
     if (instance === undefined || instance.kind !== 'dsh' || instance.transport !== 'ssh') return null
     const sourceToken = captureNotificationSource(`${instance.kind}-${instance.id}`)
     if (sourceToken === null) return null
@@ -452,38 +513,41 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     }
   }
   const ownsRemoteTarget = (target: RemoteTarget): boolean =>
-    ownsNotificationSource(target.sourceToken)
-    && findRemoteTarget(target.spec.id)?.fingerprint === target.fingerprint
+    ownsNotificationSource(target.sourceToken) && findRemoteTarget(target.spec.id)?.fingerprint === target.fingerprint
   const scopedExecForTarget = (target: RemoteTarget, extraOwner: () => boolean = () => true): ExecFn =>
     scopeExecToOwnership(execTransport, target.spec.id, () => extraOwner() && ownsRemoteTarget(target))
-  const scopedProbeForTarget = (
-    target: RemoteTarget,
-    probe: (descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>,
-  ): ((descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>) => async (descriptor) => {
-    if (!ownsRemoteTarget(target)) return null
-    const result = await probe(descriptor)
-    return ownsRemoteTarget(target) ? result : null
-  }
+  const scopedProbeForTarget =
+    (
+      target: RemoteTarget,
+      probe: (descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>,
+    ): ((descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>) =>
+    async descriptor => {
+      if (!ownsRemoteTarget(target)) return null
+      const result = await probe(descriptor)
+      return ownsRemoteTarget(target) ? result : null
+    }
   // Live-effect probe for the chamber host packages：单个通用隧道 RPC 探针，由控制面注册表
   // 自带的 probe 描述子（method + args）驱动——每包无专用分支。无 ready 隧道 → null = 未探测。
-  const liveProbeFor = (id: string): ((descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>) => async (descriptor) => {
-    const url = sm.readyUrl(id)
-    if (url === null) return null
-    try {
-      const parsed = new URL(url)
-      const port = parsed.port === '' ? null : Number(parsed.port)
-      if (port === null || !Number.isInteger(port) || port < 1 || port > 65535) return null
-      const socketPath = sm.readySocketPath(id)
-      const result = await probeChamberHostLive(
-        { host: parsed.hostname, port, ...(socketPath === null ? {} : { socketPath }) },
-        descriptor.probe.method,
-        descriptor.probe.args,
-      )
-      return result === 'live' ? true : result === 'not-live' ? false : null
-    } catch {
-      return null
+  const liveProbeFor =
+    (id: string): ((descriptor: ChamberHostPackageDescriptor) => Promise<boolean | null>) =>
+    async descriptor => {
+      const url = sm.readyUrl(id)
+      if (url === null) return null
+      try {
+        const parsed = new URL(url)
+        const port = parsed.port === '' ? null : Number(parsed.port)
+        if (port === null || !Number.isInteger(port) || port < 1 || port > 65535) return null
+        const socketPath = sm.readySocketPath(id)
+        const result = await probeChamberHostLive(
+          { host: parsed.hostname, port, ...(socketPath === null ? {} : { socketPath }) },
+          descriptor.probe.method,
+          descriptor.probe.args,
+        )
+        return result === 'live' ? true : result === 'not-live' ? false : null
+      } catch {
+        return null
+      }
     }
-  }
   // 自动 chamber host seed（单飞注册表 begin/owns/finish + 构建产物过滤 + 幂等注入）；自动/手动 seed 共用同一注册表闭包。
   const startAutomaticHostSeed = (id: string): void => {
     const target = findRemoteTarget(id)
@@ -506,7 +570,10 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
         }
         const missingSeeds = portableHostSeeds.filter(seed => !builtSeeds.includes(seed))
         if (missingSeeds.length > 0) {
-          appendSeedLog('info', `chamber host 包部分未注入（构建产物缺失）：${missingSeeds.map(seed => seed.label).join(', ')}`)
+          appendSeedLog(
+            'info',
+            `chamber host 包部分未注入（构建产物缺失）：${missingSeeds.map(seed => seed.label).join(', ')}`,
+          )
         }
         const result = await seedRemoteChamberHostPackages(
           scopedExecForTarget(target, ownsSeed),
@@ -517,10 +584,19 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
         if (!ownsSeed()) return
         if (result.ok) {
           const seeded = result.packages.map(entry => entry.insertId).join(',')
-          console.log(`${logTag} chamber host packages seeded onto ${id} (${seeded}; wrote=${result.wrote}, patched=${result.patched})`)
-          const packageSummary = result.packages.map(entry =>
-            `${entry.insertId}${entry.wrote ? ' 已写入' : ' 已是最新'}（${remoteHostPackageDir(target.spec, entry.packageName)}）`).join('；')
-          appendSeedLog('info', `chamber host 包注入完成：${packageSummary}；boot 层${result.patched ? '已合并挂载' : '无需改动'}（重启后生效）`)
+          console.log(
+            `${logTag} chamber host packages seeded onto ${id} (${seeded}; wrote=${result.wrote}, patched=${result.patched})`,
+          )
+          const packageSummary = result.packages
+            .map(
+              entry =>
+                `${entry.insertId}${entry.wrote ? ' 已写入' : ' 已是最新'}（${remoteHostPackageDir(target.spec, entry.packageName)}）`,
+            )
+            .join('；')
+          appendSeedLog(
+            'info',
+            `chamber host 包注入完成：${packageSummary}；boot 层${result.patched ? '已合并挂载' : '无需改动'}（重启后生效）`,
+          )
         } else {
           console.warn(`${logTag} chamber host seed failed for ${id}: ${result.error}`)
           appendSeedLog('error', `chamber host 包注入失败：${result.error}`)
@@ -538,21 +614,27 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
 
   // —— 本地 chamber host 包源 + 唯一 gateway 同步执行腿（leg 在 gateway-plugin-sync.ts）——
   // 只遍历 portableHostSeeds，本地专属行绝不进 gateway 上传；缺目录 = 响亮跳过（绝不静默少上传一个域）。
-  const localChamberHostPackageSources = (): Array<{ name: string; packageJsonPath: string; distIndexPath: string }> => {
+  const localChamberHostPackageSources = (): Array<{
+    name: string
+    packageJsonPath: string
+    distIndexPath: string
+  }> => {
     return portableHostSeeds.flatMap(seed => {
       const dir = deps.hostPackageSourceDirs[seed.packageName]
       if (dir === undefined || dir === '') {
         console.warn(
-          `${logTag} chamber host 包 ${seed.packageName} (${seed.insertId}) 缺源目录：`
-          + '它不会被上传到 gateway seed 缓存，gateway 形态实例的对应宿主域会 404 且界面无提示',
+          `${logTag} chamber host 包 ${seed.packageName} (${seed.insertId}) 缺源目录：` +
+            '它不会被上传到 gateway seed 缓存，gateway 形态实例的对应宿主域会 404 且界面无提示',
         )
         return []
       }
-      return [{
-        name: seed.packageName,
-        packageJsonPath: path.join(dir, 'package.json'),
-        distIndexPath: path.join(dir, 'dist', 'index.js'),
-      }]
+      return [
+        {
+          name: seed.packageName,
+          packageJsonPath: path.join(dir, 'package.json'),
+          distIndexPath: path.join(dir, 'dist', 'index.js'),
+        },
+      ]
     })
   }
   // The ONE gateway sync execution leg (design 21 §6.5): the automatic ready edge and the
@@ -585,11 +667,15 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
         sm.appendLog(id, 'warn', 'gateway session changed before proxy registration; re-authenticating')
         return
       }
-      sm.appendLog(id, 'warn', delayMs === 0
-        ? 'gateway session changed again before recovery settled; one deferred re-authentication is already armed'
-        : 'gateway session changed again before recovery settled; one deferred re-authentication is armed')
+      sm.appendLog(
+        id,
+        'warn',
+        delayMs === 0
+          ? 'gateway session changed again before recovery settled; one deferred re-authentication is already armed'
+          : 'gateway session changed again before recovery settled; one deferred re-authentication is armed',
+      )
     },
-    attempt: (id) => {
+    attempt: id => {
       // Deferred one microtask: the driver calls this from inside the status push,
       // and a synchronous disconnect/connect would re-enter the onStatusChanged
       // emit. The guards below re-observe the instance after that hop — exactly what
@@ -599,14 +685,16 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
         if (context === undefined) return
         const currentStatus = sm.status(id)
         const currentSpec = sm.listInstances().find(instance => instance.id === id)
-        const stillApplies = currentSpec !== undefined && authRecoveryStillApplies({
-          phase: currentStatus?.phase ?? 'idle',
-          readyUrlMatches: sm.readyUrl(id) === context.url,
-          kind: currentSpec.kind,
-          hasPassword: getGatewayPassword(id) !== null,
-          scopeMatches: context.scope !== undefined
-            && gatewaySessionScopeForConnection(currentSpec) === context.scope,
-        })
+        const stillApplies =
+          currentSpec !== undefined &&
+          authRecoveryStillApplies({
+            phase: currentStatus?.phase ?? 'idle',
+            readyUrlMatches: sm.readyUrl(id) === context.url,
+            kind: currentSpec.kind,
+            hasPassword: getGatewayPassword(id) !== null,
+            scopeMatches:
+              context.scope !== undefined && gatewaySessionScopeForConnection(currentSpec) === context.scope,
+          })
         if (!stillApplies) {
           authRecoveryContext.delete(id)
           return
@@ -622,7 +710,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   createTransportSubscriptions({
     sm,
     registrations: activeRegistration,
-    publishStatus: (id, status) => registryPublisher.publishStatus(() => deps.edges.rendererPush(IPC_CHANNELS.SSH_STATUS_CHANGED, { id, status })),
+    publishStatus: (id, status) =>
+      registryPublisher.publishStatus(() => deps.edges.rendererPush(IPC_CHANNELS.SSH_STATUS_CHANGED, { id, status })),
     sessionRefresh,
     readySeedEdges,
     startAutomaticHostSeed,
@@ -636,8 +725,14 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   })
 
   const { publishRegistryTransition } = createRegistryTransition({
-    sm, edges: deps.edges, retireSources, publish: registryPublisher.publish, readySeedEdges, hostPackageSeeding,
-    startAutomaticHostSeed, registrations: activeRegistration,
+    sm,
+    edges: deps.edges,
+    retireSources,
+    publish: registryPublisher.publish,
+    readySeedEdges,
+    hostPackageSeeding,
+    startAutomaticHostSeed,
+    registrations: activeRegistration,
   })
 
   // —— dsh runtime 管理宿主 ——
@@ -650,9 +745,15 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   const runStorePruneIfNeeded = (): Promise<void> => {
     if (storePruneOperation !== null) return storePruneOperation
     if (deps.isQuitting() || readStorePruneRequest(runtimeBaseDir) === null) return Promise.resolve()
-    const operation = pruneRuntimeStore({ baseDir: runtimeBaseDir, pnpmEntry: deps.pnpmEntry, deps: { node: runtimeNodeExecutor } })
-      .then(() => { clearStorePruneRequest(runtimeBaseDir) })
-      .catch((error) => {
+    const operation = pruneRuntimeStore({
+      baseDir: runtimeBaseDir,
+      pnpmEntry: deps.pnpmEntry,
+      deps: { node: runtimeNodeExecutor },
+    })
+      .then(() => {
+        clearStorePruneRequest(runtimeBaseDir)
+      })
+      .catch(error => {
         // Retain the marker: the next safe startup/operation retries; prune failure is disk hygiene, never a gate.
         console.error(`${logTag} dsh runtime store prune failed:`, sanitizeErrorText(describeError(error)))
       })
@@ -667,7 +768,9 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     logTag,
     isQuitting: () => deps.isQuitting(),
     settings: {
-      get registryOrigin() { return deps.settings.current().registryOrigin },
+      get registryOrigin() {
+        return deps.settings.current().registryOrigin
+      },
     },
     plane: {
       connectionState: () => plane()?.connectionState ?? null,
@@ -800,8 +903,12 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       await livePlane.stopLocal()
     },
     runtimeOperationSlot: {
-      begin: (operation: Promise<StartupResult | null>) => { runtimeState.operation = operation },
-      end: () => { runtimeState.operation = null },
+      begin: (operation: Promise<StartupResult | null>) => {
+        runtimeState.operation = operation
+      },
+      end: () => {
+        runtimeState.operation = null
+      },
       inFlight: () => runtimeState.operation,
     },
     bundledRuntimeVersion: bundledVersion,
@@ -847,12 +954,22 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     // and the "healthy only / not busy" guards.
     // connectionId ('dsh:abc') -> the manager's raw id ('abc'); a malformed id is
     // dropped inside the adapter, never guessed (see transport-identity tests).
-    planeInstance.onTransportUpstreamFailure(linkFailureAdapter(rawId => { sm.notifyLinkFailure(rawId) }))
+    planeInstance.onTransportUpstreamFailure(
+      linkFailureAdapter(rawId => {
+        sm.notifyLinkFailure(rawId)
+      }),
+    )
     // onLocalStateChange 订阅：degraded/restarting/error/restart-exhausted → 关 known-good 候选健康窗口；restart-exhausted → 自动回退事务。
-    planeInstance.onLocalStateChange((snapshot) => {
-      if (snapshot.status === 'degraded' || snapshot.status === 'restarting'
-        || snapshot.status === 'error' || snapshot.status === 'restart-exhausted') {
-        try { resetCandidateHealthWindow(runtimeBaseDir) } catch (error) {
+    planeInstance.onLocalStateChange(snapshot => {
+      if (
+        snapshot.status === 'degraded' ||
+        snapshot.status === 'restarting' ||
+        snapshot.status === 'error' ||
+        snapshot.status === 'restart-exhausted'
+      ) {
+        try {
+          resetCandidateHealthWindow(runtimeBaseDir)
+        } catch (error) {
           console.error(`${logTag} known-good 健康窗口重置失败：`, sanitizeErrorText(describeError(error)))
         }
       }
@@ -865,12 +982,16 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     return {
       listInstances: () => sm.listInstances(),
       status: id => sm.status(id),
-      connect: id => { sm.connect(id) },
+      connect: id => {
+        sm.connect(id)
+      },
       connectionIntents: () => sm.connectionIntents(),
       recoveryFocus: () => sm.recoveryFocus(),
       isQuitting: deps.isQuitting,
       planeBound: () => boundPlane,
-      log: (level, message) => { (level === 'warn' ? console.warn : console.log)(`${logTag} ${message}`) },
+      log: (level, message) => {
+        ;(level === 'warn' ? console.warn : console.log)(`${logTag} ${message}`)
+      },
     }
   }
 
@@ -878,12 +999,14 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // 关闭 + failed 投影。无内建树时按 flavor 静默窗延迟（sidecar 避免 ready 后采样竞态；Electron 0）。
   const runStartupTail = async (): Promise<void> => {
     if (!boundPlane) {
-      console.error(`${logTag} runStartupTail 在 bindPlane 之前被调用（跳过——装配序错误，绝不让启动事务在无 plane 下跑）`)
+      console.error(
+        `${logTag} runStartupTail 在 bindPlane 之前被调用（跳过——装配序错误，绝不让启动事务在无 plane 下跑）`,
+      )
       return
     }
     const delayMs = deps.missingBuiltinStartupTailDelayMs ?? 0
     if (builtinDshWorkspace === null && delayMs > 0) {
-      await new Promise<void>((resolve) => {
+      await new Promise<void>(resolve => {
         const timer = setTimeout(resolve, delayMs)
         timer.unref?.()
       })
@@ -901,7 +1024,10 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // → session refresh/gateway 会话清理）。
   const exitLeg = createHostExit({
     runtimeState,
-    disposeRuntimeHost: () => { unsubscribeRuntime(); runtimeHost.dispose() },
+    disposeRuntimeHost: () => {
+      unsubscribeRuntime()
+      runtimeHost.dispose()
+    },
     transportManager,
     disposeRuntimeInstaller,
     sessionRefresh,
@@ -911,7 +1037,9 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     // Exit leg clears the registry records/tombstones (the manual sync has no state of
     // its own to retire — it rides the injected leg + the ONE registry).
     registrations: {
-      dispose: () => { activeRegistration.dispose() },
+      dispose: () => {
+        activeRegistration.dispose()
+      },
     },
     markQuitting: deps.markQuitting,
     settings: deps.settings,
@@ -930,16 +1058,21 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     bindPlane,
     runStartupTail,
     dispose: async () => {
-      try { await dispose() } finally { await flushAudit() }
+      try {
+        await dispose()
+      } finally {
+        await flushAudit()
+      }
     },
     quitFacts,
     setRecoveryFocus: id => transportManager?.setRecoveryFocus(id),
-    reconnectStaleTransports: () => reconnectStaleTransports(
-      transportManager,
-      deps.isQuitting,
-      (message, error) => console.warn(message, error),
-      logTag,
-    ),
+    reconnectStaleTransports: () =>
+      reconnectStaleTransports(
+        transportManager,
+        deps.isQuitting,
+        (message, error) => console.warn(message, error),
+        logTag,
+      ),
     runHostAttempts: (options: HostAttemptOptions) => runHostAttempts(hostAttemptDeps(), options),
     reverifyAllTransports: () => {
       if (deps.isQuitting()) return

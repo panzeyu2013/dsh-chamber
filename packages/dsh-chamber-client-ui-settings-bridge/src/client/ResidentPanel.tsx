@@ -28,9 +28,16 @@ import type { ChamberSettingsStatus } from '../ambient/settings-bridge.d.ts'
 import type { SettingsBridgeKey } from '../locales.ts'
 import { getSettingsStatus } from './settings-store.ts'
 import {
-  NO_RELEASE_ARM, decodeResidentSnapshot, lastReleasedSourceLabel, pageHeapView, releaseArmRemainingMs,
-  releaseClick, residentRowViews, systemMemoryView,
-  type ReleaseArmState, type ResidentSnapshotView,
+  NO_RELEASE_ARM,
+  decodeResidentSnapshot,
+  lastReleasedSourceLabel,
+  pageHeapView,
+  releaseArmRemainingMs,
+  releaseClick,
+  residentRowViews,
+  systemMemoryView,
+  type ReleaseArmState,
+  type ResidentSnapshotView,
 } from './resident-panel-model.ts'
 import css from './SettingsShell.module.css'
 import panelCss from './ResidentPanel.module.css'
@@ -62,9 +69,7 @@ function readPageHeap(): unknown {
 /** 单调钟（ms）：D2 契约里的 lastActiveAt 是**单调钟**毫秒，回退算隐藏时长必须用同一
  *  时基；performance.now() 缺席的宿主（测试/极老环境）才回退 Date.now()。 */
 function monotonicNow(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now()
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
 }
 
 export function ResidentPanel({ t }: { t: ResidentTranslate }) {
@@ -87,36 +92,60 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
   const [pageHeap] = useState<unknown>(() => readPageHeap())
 
   // 面板打开后请求一次 DOM 采样，发布端把测量分摊到视图稳定后的绘制间隙。
-  useEffect(() => { residentBridge.requestRefresh() }, [])
+  useEffect(() => {
+    residentBridge.requestRefresh()
+  }, [])
 
   // 面板打开期间的显示时钟（1s）：只驱动隐藏时长的格式化，不触发任何数据读取。
   useEffect(() => {
-    const timer = setInterval(() => { setDisplayNow(monotonicNow()) }, 1_000)
-    return () => { clearInterval(timer) }
+    const timer = setInterval(() => {
+      setDisplayNow(monotonicNow())
+    }, 1_000)
+    return () => {
+      clearInterval(timer)
+    }
   }, [])
 
   useEffect(() => {
     const api = typeof window === 'undefined' ? undefined : window.dshChamber?.settings
     if (api === undefined) return
     let cancelled = false
-    void api.get()
-      .then((status) => { if (!cancelled) setSystemRaw(systemOf(status)) })
-      .catch(() => { /* 读取失败 = 不可得；绝不制造假读数 */ })
-    return () => { cancelled = true }
+    void api
+      .get()
+      .then(status => {
+        if (!cancelled) setSystemRaw(systemOf(status))
+      })
+      .catch(() => {
+        /* 读取失败 = 不可得；绝不制造假读数 */
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   // arm 窗到期即撤（按剩余毫秒排一个精确定时器；不做轮询）。
   useEffect(() => {
     if (arm.armedId === null) return
-    const timer = setTimeout(() => { setArm(NO_RELEASE_ARM) }, releaseArmRemainingMs(arm, Date.now()))
-    return () => { clearTimeout(timer) }
+    const timer = setTimeout(
+      () => {
+        setArm(NO_RELEASE_ARM)
+      },
+      releaseArmRemainingMs(arm, Date.now()),
+    )
+    return () => {
+      clearTimeout(timer)
+    }
   }, [arm])
 
   // 在途释放的兜底撤除（桥不回事实时按钮不能永久禁用）。
   useEffect(() => {
     if (releasingId === null) return
-    const timer = setTimeout(() => { setReleasingId(null) }, RELEASE_BUSY_SAFETY_MS)
-    return () => { clearTimeout(timer) }
+    const timer = setTimeout(() => {
+      setReleasingId(null)
+    }, RELEASE_BUSY_SAFETY_MS)
+    return () => {
+      clearTimeout(timer)
+    }
   }, [releasingId])
 
   // 桥回报**不早于本次请求**的同 id 释放事实 → 立即撤除 busy（安全定时器只兜「事实不来」的路径）。
@@ -124,29 +153,41 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
   useEffect(() => {
     if (releasingId === null) return
     const release = snapshot.lastRelease
-    if (release !== undefined && !release.automatic && release.sourceId === releasingId && release.at >= requestedAtRef.current) {
+    if (
+      release !== undefined &&
+      !release.automatic &&
+      release.sourceId === releasingId &&
+      release.at >= requestedAtRef.current
+    ) {
       setReleasingId(null)
     }
   }, [snapshot, releasingId])
 
-  const rows = useMemo(() => residentRowViews({
-    sources: snapshot.sources,
-    releasingId,
-    armedId: arm.armedId,
-    // 隐藏时长用 live lastActiveAt + 显示时钟现算；纯函数不持有时钟，渲染期取一次。
-    now: displayNow,
-  }), [snapshot, releasingId, arm, displayNow])
+  const rows = useMemo(
+    () =>
+      residentRowViews({
+        sources: snapshot.sources,
+        releasingId,
+        armedId: arm.armedId,
+        // 隐藏时长用 live lastActiveAt + 显示时钟现算；纯函数不持有时钟，渲染期取一次。
+        now: displayNow,
+      }),
+    [snapshot, releasingId, arm, displayNow],
+  )
 
-  const onReleaseClick = useCallback((id: string) => {
-    const outcome = releaseClick(arm, id, Date.now())
-    setArm(outcome.next)
-    setReleaseRequested(false)
-    if (outcome.action !== 'release') return
-    requestedAtRef.current = monotonicNow()
-    setReleasingId(id)
-    setReleaseRequested(true)
-    residentBridge.requestRelease(id)
-  }, [arm])
+  const onReleaseClick = useCallback(
+    (id: string) => {
+      const outcome = releaseClick(arm, id, Date.now())
+      setArm(outcome.next)
+      setReleaseRequested(false)
+      if (outcome.action !== 'release') return
+      requestedAtRef.current = monotonicNow()
+      setReleasingId(id)
+      setReleaseRequested(true)
+      residentBridge.requestRelease(id)
+    },
+    [arm],
+  )
 
   const systemView = systemMemoryView(systemRaw)
   const heapView = pageHeapView(pageHeap)
@@ -170,9 +211,11 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {rows.map(row => (
                 <tr key={row.id}>
-                  <th scope="row" className={panelCss.residentSourceCell}>{row.labelText}</th>
+                  <th scope="row" className={panelCss.residentSourceCell}>
+                    {row.labelText}
+                  </th>
                   <td>{t(row.stateKey)}</td>
                   <td>{row.hiddenForText !== '' ? row.hiddenForText : '—'}</td>
                   <td>{row.domNodesText !== '' ? row.domNodesText : '—'}</td>
@@ -184,11 +227,15 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
                         variant="outline"
                         size="sm"
                         disabled={row.releaseDisabled}
-                        onClick={() => { onReleaseClick(row.id) }}
+                        onClick={() => {
+                          onReleaseClick(row.id)
+                        }}
                       >
                         {row.busy
                           ? t('generalResidentReleasing')
-                          : row.armed ? t('generalResidentReleaseConfirm') : t('generalResidentRelease')}
+                          : row.armed
+                            ? t('generalResidentReleaseConfirm')
+                            : t('generalResidentRelease')}
                       </Button>
                     )}
                   </td>
@@ -201,11 +248,15 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
       <p className={css.generalHint}>{t('generalResidentReleaseHint')}</p>
       {lastReleased !== undefined && (
         <p className={css.generalHint} role="status">
-          {t(snapshot.lastRelease?.automatic ? 'generalResidentLastIdleRelease' : 'generalResidentLastRelease', { label: lastReleased })}
+          {t(snapshot.lastRelease?.automatic ? 'generalResidentLastIdleRelease' : 'generalResidentLastRelease', {
+            label: lastReleased,
+          })}
         </p>
       )}
       {releaseRequested && (
-        <p className={css.generalHint} role="status">{t('generalResidentReleaseRequested')}</p>
+        <p className={css.generalHint} role="status">
+          {t('generalResidentReleaseRequested')}
+        </p>
       )}
 
       <h4 className={panelCss.memoryTitle}>{t('generalResidentMemoryTitle')}</h4>
@@ -219,7 +270,9 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
                 {' · '}
                 {t('generalResidentSystemSource', { source: t(systemView.sourceKey) })}
               </>
-            ) : t('generalResidentUnavailable')}
+            ) : (
+              t('generalResidentUnavailable')
+            )}
           </span>
         </div>
         <div className={panelCss.memoryRow}>

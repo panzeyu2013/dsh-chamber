@@ -28,7 +28,11 @@ import {
 } from '@dsh-chamber/control-plane'
 import { readPrivateEntryOrNull } from './private-read.ts'
 
-export interface GatewayStoreLogger { log(...args: unknown[]): void; warn(...args: unknown[]): void; error(...args: unknown[]): void }
+export interface GatewayStoreLogger {
+  log(...args: unknown[]): void
+  warn(...args: unknown[]): void
+  error(...args: unknown[]): void
+}
 
 /** Credential provenance: `config` records are re-asserted by seeding; `runtime` records stay authoritative. */
 export type CredentialSource = 'config' | 'runtime'
@@ -56,7 +60,10 @@ function readSecret(file: string): string | null {
 /** `readSecret` plus the opened file's mtime (legacy v1 credentials carry no
  * `updatedAt`). `migrateMode:false` skips the fchmod but still requires 0600 —
  * a loose credential file is rejected, never silently accepted. */
-function readSecretFile(file: string, migrateMode = true): { value: string | null; mtimeMs: number; identity: PrivateFileIdentity | null } {
+function readSecretFile(
+  file: string,
+  migrateMode = true,
+): { value: string | null; mtimeMs: number; identity: PrivateFileIdentity | null } {
   let read: { value: string; mtimeMs: number; identity: PrivateFileIdentity } | null
   try {
     read = readPrivateEntryOrNull(file, {
@@ -100,9 +107,19 @@ function parseCredential(text: string | null, field: 'verifier' | 'hash', mtimeM
     return { kind: 'legacy-unreadable' }
   }
   let parsed: unknown
-  try { parsed = JSON.parse(text) } catch { return { kind: 'corrupt-v2' } }
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { kind: 'corrupt-v2' }
+  }
   if (parsed === null || typeof parsed !== 'object') return { kind: 'corrupt-v2' }
-  const doc = parsed as { schemaVersion?: unknown; source?: unknown; updatedAt?: unknown; verifier?: unknown; hash?: unknown }
+  const doc = parsed as {
+    schemaVersion?: unknown
+    source?: unknown
+    updatedAt?: unknown
+    verifier?: unknown
+    hash?: unknown
+  }
   if (doc.schemaVersion !== 2) {
     // Legacy v1 tokens.json `{"hash": …}` → config-sourced, mtime as write time.
     if (field === 'hash') {
@@ -115,9 +132,13 @@ function parseCredential(text: string | null, field: 'verifier' | 'hash', mtimeM
     return { kind: 'unrecognized' }
   }
   const verifier = field === 'verifier' ? doc.verifier : doc.hash
-  if (typeof verifier !== 'string' || !pattern.test(verifier)
-    || (doc.source !== 'config' && doc.source !== 'runtime')
-    || typeof doc.updatedAt !== 'number' || !Number.isFinite(doc.updatedAt)) {
+  if (
+    typeof verifier !== 'string' ||
+    !pattern.test(verifier) ||
+    (doc.source !== 'config' && doc.source !== 'runtime') ||
+    typeof doc.updatedAt !== 'number' ||
+    !Number.isFinite(doc.updatedAt)
+  ) {
     return { kind: 'corrupt-v2' }
   }
   return { kind: 'record', record: { verifier, source: doc.source, updatedAt: doc.updatedAt } }
@@ -283,7 +304,11 @@ export function createGatewayStore(
   try {
     const stat = lstatSync(stateDir)
     if (stat.isDirectory() && (stat.mode & 0o777) !== 0o700) {
-      warnOnce('state-root-tighten', `gateway state root ${stateDir} exists with mode ${(stat.mode & 0o777).toString(8)}; tightening to 0700`, logger)
+      warnOnce(
+        'state-root-tighten',
+        `gateway state root ${stateDir} exists with mode ${(stat.mode & 0o777).toString(8)}; tightening to 0700`,
+        logger,
+      )
     }
   } catch {
     // ENOENT: the store creates it 0700 below.
@@ -341,7 +366,11 @@ export function createGatewayStore(
     if (value === null) return null
     const hex = value.trim()
     if (!TOKEN_KEY_RE.test(hex)) {
-      warnOnce(tokenKeyFile, `gateway-store: corrupt token-key (${tokenKeyFile}); HMAC tokens cannot verify until it is rewritten`, logger)
+      warnOnce(
+        tokenKeyFile,
+        `gateway-store: corrupt token-key (${tokenKeyFile}); HMAC tokens cannot verify until it is rewritten`,
+        logger,
+      )
       return null
     }
     return Buffer.from(hex, 'hex')
@@ -369,9 +398,17 @@ export function createGatewayStore(
     const parsed = parseCredential(value, 'verifier', mtimeMs)
     if (parsed.kind === 'record') return parsed.record
     if (parsed.kind === 'corrupt-v2') {
-      warnOnce(passwordCredentialFile, `gateway-store: corrupt v2 password-credential (${passwordCredentialFile})`, logger)
+      warnOnce(
+        passwordCredentialFile,
+        `gateway-store: corrupt v2 password-credential (${passwordCredentialFile})`,
+        logger,
+      )
     } else if (parsed.kind !== 'absent') {
-      warnOnce(passwordCredentialFile, `gateway-store: unrecognized password-credential file (${passwordCredentialFile})`, logger)
+      warnOnce(
+        passwordCredentialFile,
+        `gateway-store: unrecognized password-credential file (${passwordCredentialFile})`,
+        logger,
+      )
     }
     return null
   }
@@ -385,7 +422,10 @@ export function createGatewayStore(
       removeSecret(passwordCredentialFile)
       return
     }
-    writeSecret(passwordCredentialFile, `${JSON.stringify({ schemaVersion: 2, source, updatedAt: Date.now(), verifier })}\n`)
+    writeSecret(
+      passwordCredentialFile,
+      `${JSON.stringify({ schemaVersion: 2, source, updatedAt: Date.now(), verifier })}\n`,
+    )
   }
 
   function getJwtSecret(): string {
@@ -403,9 +443,15 @@ export function createGatewayStore(
   }
 
   return {
-    getTokenHash, getTokenCredential: readTokenCredential, setTokenHash,
-    getTokenKey, ensureTokenKey,
-    getJwtSecret, rotateJwtSecret,
-    getPasswordCredential, getPasswordCredentialRecord: readPasswordCredential, setPasswordCredential,
+    getTokenHash,
+    getTokenCredential: readTokenCredential,
+    setTokenHash,
+    getTokenKey,
+    ensureTokenKey,
+    getJwtSecret,
+    rotateJwtSecret,
+    getPasswordCredential,
+    getPasswordCredentialRecord: readPasswordCredential,
+    setPasswordCredential,
   }
 }

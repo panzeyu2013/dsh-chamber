@@ -110,7 +110,9 @@ function canonicalOrigin(value: string, label: string): string {
     }
     return parsed.origin
   } catch {
-    throw new GatewayConfigError(`${label} must be a canonical http(s) origin (scheme + authority only), got ${JSON.stringify(value)}`)
+    throw new GatewayConfigError(
+      `${label} must be a canonical http(s) origin (scheme + authority only), got ${JSON.stringify(value)}`,
+    )
   }
 }
 
@@ -120,18 +122,34 @@ function canonicalCorsOrigin(value: string): string {
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return canonicalOrigin(value, '--cors-origin')
     // Packaged clients use opaque custom schemes; URL.origin is the literal
     // "null" for these, so validate the exact scheme+authority string.
-    if ((parsed.protocol === 'capacitor:' || parsed.protocol === 'openchamber-ui:')
-      && parsed.username === '' && parsed.password === ''
-      && (parsed.pathname === '' || parsed.pathname === '/')
-      && parsed.search === '' && parsed.hash === ''
-      && value === `${parsed.protocol}//${parsed.host}`) return value
-  } catch { /* mapped to the stable config error below */ }
-  throw new GatewayConfigError(`--cors-origin must be a canonical http(s) or supported packaged-app origin, got ${JSON.stringify(value)}`)
+    if (
+      (parsed.protocol === 'capacitor:' || parsed.protocol === 'openchamber-ui:') &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      (parsed.pathname === '' || parsed.pathname === '/') &&
+      parsed.search === '' &&
+      parsed.hash === '' &&
+      value === `${parsed.protocol}//${parsed.host}`
+    )
+      return value
+  } catch {
+    /* mapped to the stable config error below */
+  }
+  throw new GatewayConfigError(
+    `--cors-origin must be a canonical http(s) or supported packaged-app origin, got ${JSON.stringify(value)}`,
+  )
 }
 
 function trustedProxyList(input: string[] | undefined): string[] {
   const fromEnv = firstEnv('DSH_GATEWAY_TRUSTED_PROXIES')
-  const values = input ?? (fromEnv === undefined ? [] : fromEnv.split(',').map(value => value.trim()).filter(Boolean))
+  const values =
+    input ??
+    (fromEnv === undefined
+      ? []
+      : fromEnv
+          .split(',')
+          .map(value => value.trim())
+          .filter(Boolean))
   const unique = new Set<string>()
   for (const value of values) {
     if (isIP(value) === 0) {
@@ -147,7 +165,11 @@ function trustedProxyList(input: string[] | undefined): string[] {
  * value (exposure guard included). stateDir/dshWorkspacePath are required — the
  * caller resolves them first (resolveStateRoot / defaultDshWorkspacePath).
  */
-export function parseGatewayConfig(input: GatewayConfigInput, stateDir: string, dshWorkspacePath: string): GatewayConfig {
+export function parseGatewayConfig(
+  input: GatewayConfigInput,
+  stateDir: string,
+  dshWorkspacePath: string,
+): GatewayConfig {
   const host = input.host ?? firstEnv('DSH_GATEWAY_HOST') ?? '127.0.0.1'
   if (host !== '127.0.0.1' && host !== '0.0.0.0') {
     throw new GatewayConfigError(`host must be '127.0.0.1' or '0.0.0.0', got ${JSON.stringify(host)}`)
@@ -158,8 +180,7 @@ export function parseGatewayConfig(input: GatewayConfigInput, stateDir: string, 
   }
   const dshPortEnv = firstEnv('DSH_GATEWAY_DSH_PORT')
   const dshPortRaw = input.dshPort ?? (dshPortEnv === undefined ? undefined : Number(dshPortEnv))
-  if (dshPortRaw !== undefined
-    && (!Number.isInteger(dshPortRaw) || dshPortRaw < 1 || dshPortRaw > 65535)) {
+  if (dshPortRaw !== undefined && (!Number.isInteger(dshPortRaw) || dshPortRaw < 1 || dshPortRaw > 65535)) {
     throw new GatewayConfigError(`invalid dsh port: ${String(dshPortRaw)}`)
   }
   const password = input.uiPassword ?? firstEnv('DSH_GATEWAY_PASSWORD')
@@ -167,16 +188,30 @@ export function parseGatewayConfig(input: GatewayConfigInput, stateDir: string, 
   // An empty credential is not auth (S1): reject loudly, never a satisfied kind.
   if (password === '') throw new GatewayConfigError('--ui-password must not be empty')
   if (token === '') throw new GatewayConfigError('--api-token must not be empty')
-  if (password !== undefined && (password.length < MIN_GATEWAY_PASSWORD_CHARS || password.length > MAX_GATEWAY_PASSWORD_CHARS)) {
-    throw new GatewayConfigError(`--ui-password must be ${MIN_GATEWAY_PASSWORD_CHARS}-${MAX_GATEWAY_PASSWORD_CHARS} characters`)
+  if (
+    password !== undefined &&
+    (password.length < MIN_GATEWAY_PASSWORD_CHARS || password.length > MAX_GATEWAY_PASSWORD_CHARS)
+  ) {
+    throw new GatewayConfigError(
+      `--ui-password must be ${MIN_GATEWAY_PASSWORD_CHARS}-${MAX_GATEWAY_PASSWORD_CHARS} characters`,
+    )
   }
-  if (token !== undefined && (token.length < MIN_GATEWAY_TOKEN_CHARS || token.length > MAX_GATEWAY_TOKEN_CHARS
-    || !/^[\x20-\x7e]+$/.test(token))) {
-    throw new GatewayConfigError(`--api-token must be ${MIN_GATEWAY_TOKEN_CHARS}-${MAX_GATEWAY_TOKEN_CHARS} visible ASCII characters; generate it with a CSPRNG`)
+  if (
+    token !== undefined &&
+    (token.length < MIN_GATEWAY_TOKEN_CHARS || token.length > MAX_GATEWAY_TOKEN_CHARS || !/^[\x20-\x7e]+$/.test(token))
+  ) {
+    throw new GatewayConfigError(
+      `--api-token must be ${MIN_GATEWAY_TOKEN_CHARS}-${MAX_GATEWAY_TOKEN_CHARS} visible ASCII characters; generate it with a CSPRNG`,
+    )
   }
-  const kind: GatewayAuthKind = password !== undefined && token !== undefined
-    ? 'password+token'
-    : password !== undefined ? 'password' : token !== undefined ? 'token' : 'none'
+  const kind: GatewayAuthKind =
+    password !== undefined && token !== undefined
+      ? 'password+token'
+      : password !== undefined
+        ? 'password'
+        : token !== undefined
+          ? 'token'
+          : 'none'
   const tlsCert = input.tlsCert ?? firstEnv('DSH_GATEWAY_TLS_CERT')
   const tlsKey = input.tlsKey ?? firstEnv('DSH_GATEWAY_TLS_KEY')
   if ((tlsCert === undefined) !== (tlsKey === undefined)) {
@@ -185,10 +220,13 @@ export function parseGatewayConfig(input: GatewayConfigInput, stateDir: string, 
   // HTTPS server is not implemented: refuse rather than silently serving
   // plaintext while the operator believes TLS is on.
   if (tlsCert !== undefined && tlsKey !== undefined) {
-    throw new GatewayConfigError('--tls-cert/--tls-key are not implemented yet (HTTPS server is pending); use a reverse proxy for TLS termination')
+    throw new GatewayConfigError(
+      '--tls-cert/--tls-key are not implemented yet (HTTPS server is pending); use a reverse proxy for TLS termination',
+    )
   }
   const publicOriginInput = input.publicOrigin ?? firstEnv('DSH_GATEWAY_PUBLIC_ORIGIN')
-  const publicOrigin = publicOriginInput === undefined ? undefined : canonicalOrigin(publicOriginInput, '--public-origin')
+  const publicOrigin =
+    publicOriginInput === undefined ? undefined : canonicalOrigin(publicOriginInput, '--public-origin')
   const corsOrigins = [...new Set((input.corsOrigins ?? []).map(canonicalCorsOrigin))]
   const trustedProxies = trustedProxyList(input.trustedProxies)
   const allowAnonymousExternal = input.allowAnonymousExternal === true
@@ -201,9 +239,14 @@ export function parseGatewayConfig(input: GatewayConfigInput, stateDir: string, 
   // Exposure is a semantic deployment fact, not just the socket bind: a
   // loopback listener behind a public origin or trusted proxy is still public
   // and needs auth. --no-auth is an explicit, loudly-warned override.
-  if ((host !== '127.0.0.1' || publicOrigin !== undefined || trustedProxies.length > 0)
-    && kind === 'none' && !allowAnonymousExternal) {
-    throw new GatewayConfigError('refusing externally reachable gateway configuration without authentication: pass --ui-password or --api-token (or --no-auth to override)')
+  if (
+    (host !== '127.0.0.1' || publicOrigin !== undefined || trustedProxies.length > 0) &&
+    kind === 'none' &&
+    !allowAnonymousExternal
+  ) {
+    throw new GatewayConfigError(
+      'refusing externally reachable gateway configuration without authentication: pass --ui-password or --api-token (or --no-auth to override)',
+    )
   }
   return {
     plane: {

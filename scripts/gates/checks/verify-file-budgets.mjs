@@ -36,7 +36,7 @@ const KNOWN_ARGS = new Set(['--report', '--update-budget', '--force', '--self-te
 
 /** Parse the CLI; an unknown argument is a usage error, never silently ignored. */
 export function parseArgs(argv) {
-  const unknown = argv.filter((arg) => !KNOWN_ARGS.has(arg))
+  const unknown = argv.filter(arg => !KNOWN_ARGS.has(arg))
   if (unknown.length > 0) throw new Error('unknown argument(s): ' + unknown.join(', '))
   return {
     report: argv.includes('--report'),
@@ -62,9 +62,11 @@ export function validateBudget(budget) {
     else if (seen.has(entry.path)) errors.push(`${at}.path is duplicated: ${entry.path}`)
     else seen.add(entry.path)
     if (!Number.isSafeInteger(entry.lines) || entry.lines < 0) errors.push(`${at}.lines must be a non-negative integer`)
-    if (!Number.isSafeInteger(entry.target) || entry.target < 0) errors.push(`${at}.target must be a non-negative integer`)
+    if (!Number.isSafeInteger(entry.target) || entry.target < 0)
+      errors.push(`${at}.target must be a non-negative integer`)
     if (entry.kind !== undefined && entry.kind !== 'ceiling') errors.push(`${at}.kind must be "ceiling" when present`)
-    if (entry.kind === 'ceiling' && entry.target <= entry.lines) errors.push(at + ': ceiling requires target above .lines')
+    if (entry.kind === 'ceiling' && entry.target <= entry.lines)
+      errors.push(at + ': ceiling requires target above .lines')
   })
   return errors
 }
@@ -110,19 +112,36 @@ function selfTest() {
     [validateBudget({ files: [good] }).length === 0, 'a well-formed table validates'],
     [validateBudget({ files: [{ path: 'a.ts', target: 0 }] }).length === 1, 'a missing lines field is rejected'],
     [validateBudget({ files: [{ path: 'a.ts', lines: -1, target: 0 }] }).length === 1, 'a negative budget is rejected'],
-    [validateBudget({ files: [{ path: 'a.ts', lines: 1.5, target: 0 }] }).length === 1, 'a non-integer budget is rejected'],
+    [
+      validateBudget({ files: [{ path: 'a.ts', lines: 1.5, target: 0 }] }).length === 1,
+      'a non-integer budget is rejected',
+    ],
     [validateBudget({ files: [good, { ...good }] }).length === 1, 'a duplicate path is rejected'],
     [validateBudget({ files: 'nope' }).length === 1, 'a non-array files field is rejected'],
     [classifyEntry(good, 2) === 'grow', 'growth is a failure'],
     [classifyEntry(good, 0) === 'shrink', 'shrink demands a ratchet update'],
     [classifyEntry(good, 1) === 'ok', 'an exact count is clean'],
     [classifyEntry(good, null) === 'missing', 'a missing file is a failure'],
-    [(() => { try { parseArgs(['--nope']); return false } catch { return true } })(), 'an unknown argument is rejected'],
+    [
+      (() => {
+        try {
+          parseArgs(['--nope'])
+          return false
+        } catch {
+          return true
+        }
+      })(),
+      'an unknown argument is rejected',
+    ],
     [parseArgs(['--report']).report === true, '--report parses'],
   ]
   const failed = checks.filter(([ok]) => !ok)
   for (const [ok, label] of checks) if (!ok) console.error('self-test FAIL: ' + label)
-  console.log(failed.length === 0 ? `self-test: OK (${checks.length} cases)` : `self-test: FAILED (${failed.length}/${checks.length})`)
+  console.log(
+    failed.length === 0
+      ? `self-test: OK (${checks.length} cases)`
+      : `self-test: FAILED (${failed.length}/${checks.length})`,
+  )
   process.exitCode = failed.length === 0 ? 0 : 1
 }
 
@@ -136,7 +155,10 @@ function main() {
     process.exitCode = 2
     return
   }
-  if (options.selfTest) { selfTest(); return }
+  if (options.selfTest) {
+    selfTest()
+    return
+  }
   const { report, update, force } = options
   const budget = readBudget()
   const schemaErrors = validateBudget(budget)
@@ -156,22 +178,26 @@ function main() {
       console.error(`FAIL: budgeted file is gone — remove the entry: ${entry.path}`)
       failed = true
     } else if (verdict === 'grow') {
-      console.error(`FAIL: ${entry.path} grew to ${actual} (ratified ${entry.lines}, target ${entry.target}) — shrink it or justify a raised budget in review`)
+      console.error(
+        `FAIL: ${entry.path} grew to ${actual} (ratified ${entry.lines}, target ${entry.target}) — shrink it or justify a raised budget in review`,
+      )
       failed = true
     } else if (verdict === 'shrink' && !update) {
-      console.error(`FAIL: ${entry.path} shrank to ${actual} (< ratified ${entry.lines}) — run node scripts/gates/checks/verify-file-budgets.mjs --update-budget so the ratchet only goes down`)
+      console.error(
+        `FAIL: ${entry.path} shrank to ${actual} (< ratified ${entry.lines}) — run node scripts/gates/checks/verify-file-budgets.mjs --update-budget so the ratchet only goes down`,
+      )
       failed = true
     }
   }
   if (update) {
     const next = {
       ...budget,
-      files: budget.files.map((entry) => ({ ...entry, lines: lineCount(entry) ?? entry.lines })),
+      files: budget.files.map(entry => ({ ...entry, lines: lineCount(entry) ?? entry.lines })),
     }
     if (!force) {
       const raised = next.files.filter((entry, index) => entry.lines > budget.files[index].lines)
       if (raised.length > 0) {
-        console.error('refusing to raise: ' + raised.map((entry) => entry.path).join(', ') + ' (use --force to override)')
+        console.error('refusing to raise: ' + raised.map(entry => entry.path).join(', ') + ' (use --force to override)')
         process.exitCode = 1
         return
       }
@@ -180,7 +206,7 @@ function main() {
     console.log(`budget updated: ${next.files.length} file(s)`)
     return
   }
-  const width = Math.max(...rows.map((row) => row.path.length))
+  const width = Math.max(...rows.map(row => row.path.length))
   for (const row of rows) {
     const ceiling = row.kind === 'ceiling'
     const frozen = !ceiling && row.target >= row.lines && classifyEntry(row, row.actual) === 'ok'
@@ -188,12 +214,18 @@ function main() {
       ? ' CEILING'
       : frozen
         ? ' FROZEN'
-        : (row.actual !== null && row.actual <= row.target ? ' TARGET-MET' : '')
-    console.log(`${row.path.padEnd(width)}  ${String(row.actual).padStart(5)} / ratified ${String(row.lines).padStart(5)} / target ${String(row.target).padStart(5)}${met}`)
+        : row.actual !== null && row.actual <= row.target
+          ? ' TARGET-MET'
+          : ''
+    console.log(
+      `${row.path.padEnd(width)}  ${String(row.actual).padStart(5)} / ratified ${String(row.lines).padStart(5)} / target ${String(row.target).padStart(5)}${met}`,
+    )
   }
   const total = rows.reduce((sum, row) => sum + (row.actual ?? 0), 0)
   const totalTarget = rows.reduce((sum, row) => sum + effectiveTarget(row), 0)
-  console.log(`god-file budget: ${rows.length} file(s), ${total} lines now, ${totalTarget} at target (-${total - totalTarget} to go)`)
+  console.log(
+    `god-file budget: ${rows.length} file(s), ${total} lines now, ${totalTarget} at target (-${total - totalTarget} to go)`,
+  )
   if (report) return
   if (failed) {
     console.error('FAIL: the god-file ratchet moved the wrong way (see above).')

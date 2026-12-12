@@ -26,8 +26,10 @@ enum ShellDebug {
     }
 
     /// 开关判定（默认 ProcessInfo 环境；注入便于单测）。打包态恒 false。
-    static func isEnabled(environment: [String: String] = ProcessInfo.processInfo.environment,
-                          isPackaged: Bool? = nil) -> Bool {
+    static func isEnabled(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        isPackaged: Bool? = nil
+    ) -> Bool {
         guard !(isPackaged ?? Self.isPackaged()) else { return false }
         return environment[environmentKey] == "1"
     }

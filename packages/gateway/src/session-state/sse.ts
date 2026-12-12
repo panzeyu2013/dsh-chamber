@@ -1,6 +1,10 @@
 import {
-  SESSION_STATE_PATH, SESSION_STATE_STREAM_PATH,
-  type ApiRequest, type ApiResponse, type SessionStateDelta, type SessionStateSnapshot,
+  SESSION_STATE_PATH,
+  SESSION_STATE_STREAM_PATH,
+  type ApiRequest,
+  type ApiResponse,
+  type SessionStateDelta,
+  type SessionStateSnapshot,
 } from '@dsh-chamber/control-plane'
 import { jsonResponse } from '../http-utils.ts'
 import type { ChamberSessionState, ChamberSessionStateDeps } from '../session-state-types.ts'
@@ -50,7 +54,11 @@ export function createChamberSessionState(deps: ChamberSessionStateDeps): Chambe
     keepalive = null
     const unsubscribe = release
     release = null
-    try { unsubscribe?.() } catch { /* subscriber cleanup is isolated */ }
+    try {
+      unsubscribe?.()
+    } catch {
+      /* subscriber cleanup is isolated */
+    }
   }
 
   function snapshot(): SessionStateSnapshot {
@@ -114,7 +122,11 @@ export function createChamberSessionState(deps: ChamberSessionStateDeps): Chambe
       res.removeListener('drain', onDrain)
       res.removeListener('close', teardown)
       res.removeListener('finish', teardown)
-      try { if (!res.writableEnded) res.end() } catch { /* already gone */ }
+      try {
+        if (!res.writableEnded) res.end()
+      } catch {
+        /* already gone */
+      }
     }
     function onDrain(): void {
       backpressured = false

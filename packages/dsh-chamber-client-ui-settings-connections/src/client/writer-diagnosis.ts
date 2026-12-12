@@ -40,8 +40,7 @@ export function writerNotice(diagnosis: LocalWriterDiagnosisWire | null): Writer
       takeOverAvailable: entry.takeOverAvailable,
     }))
   // A sticky verdict reports no blockers: the evidence is gone, which is exactly why only a restart re-proves it.
-  const restartRequired = blockers.length === 0
-    && diagnosis.errors.some(line => /restart the app/i.test(line))
+  const restartRequired = blockers.length === 0 && diagnosis.errors.some(line => /restart the app/i.test(line))
   return {
     blockers,
     errors: diagnosis.errors,
@@ -56,14 +55,22 @@ export function writerNotice(diagnosis: LocalWriterDiagnosisWire | null): Writer
  */
 export function writerReasonKey(reason: string): SettingsConnectionsKey {
   switch (reason) {
-    case 'identity-unverified': return 'writerReasonIdentityUnverified'
+    case 'identity-unverified':
+      return 'writerReasonIdentityUnverified'
     case 'identity-mismatch':
-    case 'takeover-stale-removed': return 'writerReasonIdentityMismatch'
-    case 'live-foreign-writer': return 'writerReasonLiveForeignWriter'
-    case 'port-unverified': return 'writerReasonPortUnverified'
-    case 'residual-group': return 'writerReasonResidualGroup'
-    case 'invalid-record': return 'writerReasonInvalidRecord'
-    case 'claim-owner-alive': return 'writerReasonClaim'
-    default: return 'writerReasonIdentityUnverified'
+    case 'takeover-stale-removed':
+      return 'writerReasonIdentityMismatch'
+    case 'live-foreign-writer':
+      return 'writerReasonLiveForeignWriter'
+    case 'port-unverified':
+      return 'writerReasonPortUnverified'
+    case 'residual-group':
+      return 'writerReasonResidualGroup'
+    case 'invalid-record':
+      return 'writerReasonInvalidRecord'
+    case 'claim-owner-alive':
+      return 'writerReasonClaim'
+    default:
+      return 'writerReasonIdentityUnverified'
   }
 }

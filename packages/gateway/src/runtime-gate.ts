@@ -77,10 +77,10 @@ export function recoveryGateRefusal(
 
   // Any projected startup block closes every ordinary mutation: only the exact
   // recovery surface stays open (retry routes keep their gates above).
-  const blockedReason = typeof status.startupBlockedReason === 'string'
-    && status.startupBlockedReason !== ''
-    ? status.startupBlockedReason
-    : null
+  const blockedReason =
+    typeof status.startupBlockedReason === 'string' && status.startupBlockedReason !== ''
+      ? status.startupBlockedReason
+      : null
   // Authoritative recoverability: derived from durable metadata health, not the blocked reason above.
   const canRecoverMetadata = status.canRecoverMetadata === true
   if (blockedReason !== null) {
@@ -92,11 +92,12 @@ export function recoveryGateRefusal(
     // An UNRECOGNIZED blockedReason (free-text mid-run drift) must not lock out
     // the recovery route the projection advertises: recover-metadata opens
     // whenever canRecoverMetadata; everything else stays closed.
-    const recoverOpen = fatalLike
-      || (canRecoverMetadata && !swapLike && !restoreLike && blockedReason !== 'env-probe-failed')
-    const allowed = (action === 'retry-apply' && swapLike)
-      || (action === 'retry-restore' && restoreLike)
-      || (action === 'recover-metadata' && recoverOpen)
+    const recoverOpen =
+      fatalLike || (canRecoverMetadata && !swapLike && !restoreLike && blockedReason !== 'env-probe-failed')
+    const allowed =
+      (action === 'retry-apply' && swapLike) ||
+      (action === 'retry-restore' && restoreLike) ||
+      (action === 'recover-metadata' && recoverOpen)
     if (allowed) {
       // An allowed recovery action returns HERE: a startup block OUTRANKS a
       // lingering pending, and falling through would lock the recovery surface
@@ -107,7 +108,8 @@ export function recoveryGateRefusal(
     // env-probe-failed has NO matching recovery route (externally pinned runtime), so do not promise one.
     if (blockedReason === 'env-probe-failed') {
       return {
-        error: 'runtime startup block env-probe-failed: the DSH_GATEWAY_DSH_PATH runtime failed activation probes; fix the target and restart the gateway (no recovery route applies)',
+        error:
+          'runtime startup block env-probe-failed: the DSH_GATEWAY_DSH_PATH runtime failed activation probes; fix the target and restart the gateway (no recovery route applies)',
         code: 'runtime_recovery_required',
       }
     }
@@ -125,15 +127,12 @@ export function recoveryGateRefusal(
   if (action === 'recover-metadata' && canRecoverMetadata) return null
 
   // The ordinary-pending gate applies only when NO startup block is armed; a stale pending must not relabel refusals.
-  if (blockedReason === null
-    && ((status.pending !== null && status.pending !== undefined) || phase === 'pending')) {
+  if (blockedReason === null && ((status.pending !== null && status.pending !== undefined) || phase === 'pending')) {
     if (action === 'restore-builtin') return null
     // apply-now's premise is exactly this pending/selection state — the
     // in-session execution of the armed switch; recovery phases above refuse it.
     if (action === 'apply-now') return null
-    const version = typeof status.pending === 'string' && status.pending !== ''
-      ? status.pending
-      : 'unknown'
+    const version = typeof status.pending === 'string' && status.pending !== '' ? status.pending : 'unknown'
     // Same code/message the manager's pending guards emit (single source: pendingOnlyRefusal).
     return pendingOnlyRefusal(version)
   }
@@ -167,8 +166,14 @@ export type WriterBusyRefusal<C extends string = RuntimeRefusalCode | 'runtime_d
  * and the profile-write surface never consults the profileWrite flag.
  */
 export function writerBusyRefusal(flags: RuntimeWriterFlags, subject: 'runtime mutations'): WriterBusyRefusal | null
-export function writerBusyRefusal(flags: RuntimeWriterFlags, subject: 'managed profile write'): RuntimeRefusal<'runtime_busy'> | null
-export function writerBusyRefusal(flags: RuntimeWriterFlags, subject: 'runtime mutations' | 'managed profile write'): WriterBusyRefusal | null {
+export function writerBusyRefusal(
+  flags: RuntimeWriterFlags,
+  subject: 'managed profile write',
+): RuntimeRefusal<'runtime_busy'> | null
+export function writerBusyRefusal(
+  flags: RuntimeWriterFlags,
+  subject: 'runtime mutations' | 'managed profile write',
+): WriterBusyRefusal | null {
   const mutationSurface = subject === 'runtime mutations'
   // The refused-operation tail: the mutation surface uses the plural wording.
   const tail = mutationSurface ? 'runtime mutations are refused' : 'managed profile write refused'

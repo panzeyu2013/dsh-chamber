@@ -75,8 +75,12 @@ export function currentAfterRetentionUpdate(
   previous: SessionListState,
   next: SessionListState,
 ): string | undefined | false {
-  if (previous.phase !== next.phase || previous.ids !== next.ids
-    || previous.projectionsBySession !== next.projectionsBySession) return false
+  if (
+    previous.phase !== next.phase ||
+    previous.ids !== next.ids ||
+    previous.projectionsBySession !== next.projectionsBySession
+  )
+    return false
   const ids = Object.keys(next.byId)
   if (ids.length !== Object.keys(previous.byId).length) return false
   let current: string | undefined
@@ -86,9 +90,13 @@ export function currentAfterRetentionUpdate(
     if (before === undefined || after === undefined) return false
     if (before !== after) {
       const fields = Object.keys(after) as (keyof typeof after)[]
-      if (fields.length !== Object.keys(before).length
-        || fields.some(field => !Object.hasOwn(before, field)
-          || (field !== 'retainedBy' && !Object.is(before[field], after[field])))) return false
+      if (
+        fields.length !== Object.keys(before).length ||
+        fields.some(
+          field => !Object.hasOwn(before, field) || (field !== 'retainedBy' && !Object.is(before[field], after[field])),
+        )
+      )
+        return false
     }
     // Match projectRuntimeFacts when main-view references briefly overlap.
     if (current === undefined && (after.retainedBy?.mainView ?? 0) > 0) current = id
@@ -98,6 +106,8 @@ export function currentAfterRetentionUpdate(
 
 /** One loud line: the producer registration is skipped, and why. */
 function warnSkipped(instanceId: string, serviceName: InstanceListServiceName, reason: string): void {
-  console.warn(`[chamber] sidebar runtime-facts producer for ${instanceId} found no ${serviceName}.list observable `
-    + `(${reason}) — the producer registration is SKIPPED: this instance reports no session/workspace snapshots`)
+  console.warn(
+    `[chamber] sidebar runtime-facts producer for ${instanceId} found no ${serviceName}.list observable ` +
+      `(${reason}) — the producer registration is SKIPPED: this instance reports no session/workspace snapshots`,
+  )
 }

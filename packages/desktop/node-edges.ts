@@ -83,12 +83,7 @@ export const QUIT_INBOUND_ERROR = {
 } as const
 
 /** 渲染器生命周期事件（core RendererLifecycleEvent 的 wire 子集）。 */
-export const HOST_RENDERER_LIFECYCLE_EVENTS = [
-  'did-start-loading',
-  'did-finish-load',
-  'crashed',
-  'closed',
-] as const
+export const HOST_RENDERER_LIFECYCLE_EVENTS = ['did-start-loading', 'did-finish-load', 'crashed', 'closed'] as const
 
 export type HostRendererLifecycleEvent = (typeof HOST_RENDERER_LIFECYCLE_EVENTS)[number]
 
@@ -289,7 +284,7 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
           continue
         }
         if (entry.attemptsLeft > 0 && isRetryableLegError(message)) {
-          await new Promise<void>((resolve) => {
+          await new Promise<void>(resolve => {
             entry.timer = setTimeout(resolve, deps.nonInteractiveRetryDelayMs ?? NON_INTERACTIVE_LEG_RETRY_DELAY_MS)
             entry.timer.unref?.()
           })
@@ -312,8 +307,8 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
           queuedItem.settle?.({ applied: false, reason: 'dropped-after-leg-failure: ' + message })
         }
         console.error(
-          `[node-edges] ${method} 宿主腿失败（S2·V1 有界排队 ${NON_INTERACTIVE_LEG_ATTEMPTS - entry.attemptsLeft}/${NON_INTERACTIVE_LEG_ATTEMPTS} 次后放弃）：${message}`
-          + (dropped > 0 ? `；另有 ${dropped} 条排队载荷未能投递` : ''),
+          `[node-edges] ${method} 宿主腿失败（S2·V1 有界排队 ${NON_INTERACTIVE_LEG_ATTEMPTS - entry.attemptsLeft}/${NON_INTERACTIVE_LEG_ATTEMPTS} 次后放弃）：${message}` +
+            (dropped > 0 ? `；另有 ${dropped} 条排队载荷未能投递` : ''),
         )
         return
       }
@@ -369,7 +364,7 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
         .then(
           // 应答必须按 honest-show 语义折算——Swift 腿可显式回 {shown:false,error}
           // （未授权/调度失败/超时），core 据此释放去重 claim；旧协议 null 应答记 shown。
-          (reply) => interpretNativeNotificationReply(reply),
+          reply => interpretNativeNotificationReply(reply),
           (err: unknown) => ({
             shown: false as const,
             error: describeError(err),
@@ -384,7 +379,7 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
       // 路由存活到 dispose / 来源退役 / 被淘汰：显示成功不得注销——click 必然晚于
       // shown 结算，若在结算即删除，Swift flavor 的点击将命中不到路由而静默返回
       // ok，「点横幅打开会话」整体失效。只有显示失败才即时注销。
-      void route.shown.then((outcome) => {
+      void route.shown.then(outcome => {
         if (!outcome.shown) clickRoutes.delete(notificationId)
       })
       return route
@@ -586,20 +581,27 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
         const quitRequested = p.quitRequested
         const recoveryAvailable = p.recoveryAvailable
         const updatePending = p.updatePending === undefined ? false : p.updatePending
-        if (typeof quitRequested !== 'boolean' || typeof recoveryAvailable !== 'boolean' || typeof updatePending !== 'boolean') {
+        if (
+          typeof quitRequested !== 'boolean' ||
+          typeof recoveryAvailable !== 'boolean' ||
+          typeof updatePending !== 'boolean'
+        ) {
           return { ok: false, error: 'sidecar-edges:quit-facts-invalid-input' }
         }
         if (deps.projectQuitFacts === undefined) {
           return { ok: false, error: 'sidecar-edges:quit-facts-sink-unavailable' }
         }
-        return deps.projectQuitFacts({ quitRequested, recoveryAvailable, updatePending }).then(result => ({ ok: true, result }))
+        return deps
+          .projectQuitFacts({ quitRequested, recoveryAvailable, updatePending })
+          .then(result => ({ ok: true, result }))
       }
       case HOST_INBOUND.updateTasks: {
         if (deps.updateTasks === undefined) return { ok: false, error: 'update-tasks-unavailable' }
         if (p.action === 'inspect' || p.action === 'inspect-quit') {
           return deps.updateTasks({ action: p.action }).then(result => ({ ok: true, result }))
         }
-        if (p.action !== 'prepare' || typeof p.token !== 'string') return { ok: false, error: 'update-tasks-invalid-input' }
+        if (p.action !== 'prepare' || typeof p.token !== 'string')
+          return { ok: false, error: 'update-tasks-invalid-input' }
         return deps.updateTasks({ action: 'prepare', token: p.token }).then(result => ({ ok: true, result }))
       }
       case HOST_INBOUND.debugModeApplied: {
@@ -670,7 +672,7 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
     }
   }
 
-/** 公开 edge 转发（见 NodeEdges.sendEdge 注释）——body = deps.sendEdge 直通。 */
+  /** 公开 edge 转发（见 NodeEdges.sendEdge 注释）——body = deps.sendEdge 直通。 */
   function sendEdge(method: string, payload: unknown): Promise<unknown> {
     return deps.sendEdge(method, payload)
   }

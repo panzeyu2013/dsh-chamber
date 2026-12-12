@@ -10,18 +10,18 @@
  * so shell-core's single construction point (with its getter object) stays the
  * one wiring site.
  */
-import type { createRendererDelivery } from './renderer-delivery.ts';
-import type { ChamberSettings, ChamberSettingsStatus } from './chamber-settings.ts';
-import type { VscodeLaunchRequest } from './deep-link.ts';
-import type { DshRuntimeController } from './dsh-runtime-controller.ts';
-import type { HostEdges } from './host-edges.ts';
-import type { NotificationSourceIncarnations, BoundedRateLimiter, ShownReceiptsSeam } from './notifications.ts';
-import type { NotificationSourceToken } from './notifications.ts';
-import type { OpenInLaunchContext } from './open-in.ts';
-import type { ChamberHostPackageSeed, PluginProtectionFacts } from './plugin-sync.ts';
-import type { ProjectedRegistryInstance } from './registry-projection.ts';
-import type { IpcRegistrar, ShellAssemblyCtx } from './shell-assembly-ctx.ts';
-import type { TransportInstanceSpec } from './transport-provider.ts';
+import type { createRendererDelivery } from './renderer-delivery.ts'
+import type { ChamberSettings, ChamberSettingsStatus } from './chamber-settings.ts'
+import type { VscodeLaunchRequest } from './deep-link.ts'
+import type { DshRuntimeController } from './dsh-runtime-controller.ts'
+import type { HostEdges } from './host-edges.ts'
+import type { NotificationSourceIncarnations, BoundedRateLimiter, ShownReceiptsSeam } from './notifications.ts'
+import type { NotificationSourceToken } from './notifications.ts'
+import type { OpenInLaunchContext } from './open-in.ts'
+import type { ChamberHostPackageSeed, PluginProtectionFacts } from './plugin-sync.ts'
+import type { ProjectedRegistryInstance } from './registry-projection.ts'
+import type { IpcRegistrar, ShellAssemblyCtx } from './shell-assembly-ctx.ts'
+import type { TransportInstanceSpec } from './transport-provider.ts'
 
 /** 渲染器投递状态机的可变三态（shell-ipc-settings.ts 经 ctx.state 读写；
  *  单一权威，destructure 拷贝会使深链/徽标就绪位失联）。 */
@@ -88,7 +88,10 @@ export interface ShellIpcCtx {
   openInCtx: OpenInLaunchContext
   ownsNotificationSource: (token: NotificationSourceToken) => boolean
   badgeTarget: number | null
-  projectInstances: (instances: readonly TransportInstanceSpec[], options?: { retainMissing?: boolean }) => ProjectedRegistryInstance[]
+  projectInstances: (
+    instances: readonly TransportInstanceSpec[],
+    options?: { retainMissing?: boolean },
+  ) => ProjectedRegistryInstance[]
   pushSettingsChanged: () => void
   quittingLeaf: () => boolean
   reconcileBadgeCount: () => void

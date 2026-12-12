@@ -47,15 +47,26 @@ function factsHealthSignature(sample: FactsHealthSample): string {
 
 /** 一行紧凑 detail：读环的人不必再去页面里查状态（状态转折那一刻的计数快照）。 */
 function factsHealthDetail(sample: FactsHealthSample): string {
-  return 'ready=' + (sample.ready ? '1' : '0')
-    + ' rows=' + String(sample.rows)
-    + ' baselines=' + String(sample.baselines)
-    + ' baselineFailures=' + String(sample.baselineFailures)
-    + ' resamples=' + String(sample.baselineResamples)
-    + ' reconnects=' + String(sample.reconnects)
-    + ' socketErrors=' + String(sample.socketErrors)
-    + ' lastBaseline=' + (sample.lastTrustedBaselineAt === null ? '-' : String(sample.lastTrustedBaselineAt))
-    + ' reason=' + (sample.baselineFailureReason ?? '-')
+  return (
+    'ready=' +
+    (sample.ready ? '1' : '0') +
+    ' rows=' +
+    String(sample.rows) +
+    ' baselines=' +
+    String(sample.baselines) +
+    ' baselineFailures=' +
+    String(sample.baselineFailures) +
+    ' resamples=' +
+    String(sample.baselineResamples) +
+    ' reconnects=' +
+    String(sample.reconnects) +
+    ' socketErrors=' +
+    String(sample.socketErrors) +
+    ' lastBaseline=' +
+    (sample.lastTrustedBaselineAt === null ? '-' : String(sample.lastTrustedBaselineAt)) +
+    ' reason=' +
+    (sample.baselineFailureReason ?? '-')
+  )
 }
 
 export interface FactsHealthRecorder {
@@ -123,7 +134,9 @@ export function createFactsHealthRecorder(
       lastError.delete(sourceId)
       if (storage === undefined) return true
       appendAuthorityLog(storage, sourceId, {
-        at: now(), kind: FACTS_HEALTH_KIND, detail: factsHealthDetail(sample),
+        at: now(),
+        kind: FACTS_HEALTH_KIND,
+        detail: factsHealthDetail(sample),
       })
       return true
     },
@@ -135,7 +148,9 @@ export function createFactsHealthRecorder(
       lastError.set(sourceId, text)
       if (storage === undefined) return
       appendAuthorityLog(storage, sourceId, {
-        at: now(), kind: FACTS_HEALTH_KIND, detail: text,
+        at: now(),
+        kind: FACTS_HEALTH_KIND,
+        detail: text,
       })
     },
   }

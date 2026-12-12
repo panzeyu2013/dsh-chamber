@@ -12,7 +12,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { createHoverIntent, HOVER_OPEN_DELAY_MS, type HoverIntent } from '@dsh-chamber/dsh-chamber-client-core/hover-intent'
+import {
+  createHoverIntent,
+  HOVER_OPEN_DELAY_MS,
+  type HoverIntent,
+} from '@dsh-chamber/dsh-chamber-client-core/hover-intent'
 import { HOVER_GATE_SELECTOR } from './hover-motion-gate.ts'
 import { useNativeHoverLeave } from './use-native-hover-leave.ts'
 import cc from './sidebar-chamber.module.css'
@@ -61,7 +65,13 @@ export type RowHoverCardContent = ReactNode | ((now: number) => ReactNode)
 
 /** Render an anchor with a hover-triggered preview card. */
 export function RowHoverCard({
-  anchor, content, disabled = false, openDelayMs = HOVER_OPEN_DELAY_MS, copyText, copyLabel, copiedLabel,
+  anchor,
+  content,
+  disabled = false,
+  openDelayMs = HOVER_OPEN_DELAY_MS,
+  copyText,
+  copyLabel,
+  copiedLabel,
 }: RowHoverCardProps) {
   const rootRef = useRef<HTMLSpanElement>(null)
   const cardRef = useRef<HTMLDivElement>(null)
@@ -85,11 +95,11 @@ export function RowHoverCard({
   const intentRef = useRef<HoverIntent | null>(null)
   if (intentRef.current === null) {
     intentRef.current = createHoverIntent({
-      disabled, openDelayMs,
+      disabled,
+      openDelayMs,
       canOpen: () => {
         const anchor = rootRef.current
-        return anchor !== null && anchor.matches(':hover')
-          && anchor.querySelector(HOVER_GATE_SELECTOR) === null
+        return anchor !== null && anchor.matches(':hover') && anchor.querySelector(HOVER_GATE_SELECTOR) === null
       },
     })
   }
@@ -98,13 +108,16 @@ export function RowHoverCard({
   // 渲染中途做出的决定（leave/press/所有者门）不会被过期的 open commit 覆盖。
   const open = useSyncExternalStore(intent.subscribe, intent.isOpen)
   const { watch: watchAnchor, leave: leaveAnchor } = useNativeHoverLeave(intent.leave)
-  const enterAnchor = useCallback((anchor: HTMLSpanElement, pointerType: string): void => {
-    // The FLIP gate is on the row inside the wrapper. The wrapper itself
-    // can be the hit target before the moved row settles.
-    if (pointerType === 'touch' || anchor.querySelector(HOVER_GATE_SELECTOR) !== null) return
-    watchAnchor(anchor)
-    intent.enter()
-  }, [intent, watchAnchor])
+  const enterAnchor = useCallback(
+    (anchor: HTMLSpanElement, pointerType: string): void => {
+      // The FLIP gate is on the row inside the wrapper. The wrapper itself
+      // can be the hit target before the moved row settles.
+      if (pointerType === 'touch' || anchor.querySelector(HOVER_GATE_SELECTOR) !== null) return
+      watchAnchor(anchor)
+      intent.enter()
+    },
+    [intent, watchAnchor],
+  )
 
   useLayoutEffect(() => {
     intent.setDisabled(disabled)
@@ -136,14 +149,20 @@ export function RowHoverCard({
   // Track only the open card. The sidebar clips rows even while their layout
   // boxes still fall inside the window.
   useLayoutEffect(() => {
-    if (!open) { setPos(null); return }
+    if (!open) {
+      setPos(null)
+      return
+    }
     const wrapper = rootRef.current
     const card = cardRef.current
     if (wrapper === null || card === null) return
     const scrollport = wrapper.closest('[data-chamber-sidebar-scroll]')
     const place = (): void => {
-      if (!wrapper.isConnected || wrapper.closest('[inert], [hidden]') !== null
-        || wrapper.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false) {
+      if (
+        !wrapper.isConnected ||
+        wrapper.closest('[inert], [hidden]') !== null ||
+        wrapper.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false
+      ) {
         intent.press()
         return
       }
@@ -157,7 +176,10 @@ export function RowHoverCard({
         intent.press()
         return
       }
-      const left = Math.max(EDGE_MARGIN, Math.min(visibleRight + ANCHOR_GAP, window.innerWidth - card.offsetWidth - EDGE_MARGIN))
+      const left = Math.max(
+        EDGE_MARGIN,
+        Math.min(visibleRight + ANCHOR_GAP, window.innerWidth - card.offsetWidth - EDGE_MARGIN),
+      )
       const top = Math.max(
         overlayTopMargin(EDGE_MARGIN),
         Math.min(visibleTop, window.innerHeight - card.offsetHeight - EDGE_MARGIN),
@@ -169,9 +191,15 @@ export function RowHoverCard({
 
     // The card is a React child but a separate DOM portal. Native entry on
     // both sides keeps the grace working on direct anchor/card crossings.
-    const wrapperEnter = (event: PointerEvent): void => { enterAnchor(wrapper, event.pointerType) }
-    const cardEnter = (event: PointerEvent): void => { if (event.pointerType !== 'touch') intent.enter() }
-    const cardLeave = (event: PointerEvent): void => { if (event.pointerType !== 'touch') intent.leave() }
+    const wrapperEnter = (event: PointerEvent): void => {
+      enterAnchor(wrapper, event.pointerType)
+    }
+    const cardEnter = (event: PointerEvent): void => {
+      if (event.pointerType !== 'touch') intent.enter()
+    }
+    const cardLeave = (event: PointerEvent): void => {
+      if (event.pointerType !== 'touch') intent.leave()
+    }
     wrapper.addEventListener('pointerenter', wrapperEnter)
     card.addEventListener('pointerenter', cardEnter)
     card.addEventListener('pointerleave', cardLeave)
@@ -199,7 +227,8 @@ export function RowHoverCard({
     const accepted = await writeClipboard(text)
     copyingRef.current = false
     const card = cardRef.current
-    if (!accepted || !mountedRef.current || !intent.isOpen() || copyEpoch !== copyEpochRef.current || card === null) return
+    if (!accepted || !mountedRef.current || !intent.isOpen() || copyEpoch !== copyEpochRef.current || card === null)
+      return
     const height = card.offsetHeight
     copyHeightRef.current = height > 0 ? height : null
     setCopied(true)
@@ -207,49 +236,57 @@ export function RowHoverCard({
   }
 
   const copyable = copyText !== undefined
-  const card = open
-    ? (
-      <div
-        ref={cardRef}
-        // 外部探针标记（精确名；按它定位传送出去的卡片）。
-        data-chamber-hovercard=""
-        className={`${cc.hoverCard}${copyable ? ` ${cc.hoverCardCopyable}` : ''}${copied ? ` ${cc.hoverCardFeedback}` : ''}`}
-        style={{
-          left: pos?.left ?? 0,
-          top: pos?.top ?? 0,
-          visibility: pos === null ? 'hidden' : undefined,
-          minHeight: copied && copyHeightRef.current !== null ? copyHeightRef.current : undefined,
-        }}
-        role={copyable ? 'button' : undefined}
-        tabIndex={copyable ? 0 : undefined}
-        aria-label={copyable ? `${copyLabel ?? ''}: ${copyText}` : undefined}
-        onClick={copyable
-          ? (e) => {
-            const selection = window.getSelection()
-            if (selection !== null && !selection.isCollapsed) {
-              for (let i = 0; i < selection.rangeCount; i += 1) {
-                if (selection.getRangeAt(i).intersectsNode(e.currentTarget)) return
+  const card = open ? (
+    <div
+      ref={cardRef}
+      // 外部探针标记（精确名；按它定位传送出去的卡片）。
+      data-chamber-hovercard=""
+      className={`${cc.hoverCard}${copyable ? ` ${cc.hoverCardCopyable}` : ''}${copied ? ` ${cc.hoverCardFeedback}` : ''}`}
+      style={{
+        left: pos?.left ?? 0,
+        top: pos?.top ?? 0,
+        visibility: pos === null ? 'hidden' : undefined,
+        minHeight: copied && copyHeightRef.current !== null ? copyHeightRef.current : undefined,
+      }}
+      role={copyable ? 'button' : undefined}
+      tabIndex={copyable ? 0 : undefined}
+      aria-label={copyable ? `${copyLabel ?? ''}: ${copyText}` : undefined}
+      onClick={
+        copyable
+          ? e => {
+              const selection = window.getSelection()
+              if (selection !== null && !selection.isCollapsed) {
+                for (let i = 0; i < selection.rangeCount; i += 1) {
+                  if (selection.getRangeAt(i).intersectsNode(e.currentTarget)) return
+                }
               }
+              void copy(copyText)
             }
-            void copy(copyText)
-          }
-          : undefined}
-        onKeyDown={copyable
-          ? (e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return
-            e.preventDefault()
-            void copy(copyText)
-          }
-          : undefined}
-      >
-        {/* content() runs only while the card is open: the open-time clock is
+          : undefined
+      }
+      onKeyDown={
+        copyable
+          ? e => {
+              if (e.key !== 'Enter' && e.key !== ' ') return
+              e.preventDefault()
+              void copy(copyText)
+            }
+          : undefined
+      }
+    >
+      {/* content() runs only while the card is open: the open-time clock is
             sampled here, never during a parent render the card may not show. */}
-        {copied
-          ? <span className={cc.hoverCardCopied} aria-hidden="true">{copiedLabel}</span>
-          : typeof content === 'function' ? content(Date.now()) : content}
-      </div>
-    )
-    : null
+      {copied ? (
+        <span className={cc.hoverCardCopied} aria-hidden="true">
+          {copiedLabel}
+        </span>
+      ) : typeof content === 'function' ? (
+        content(Date.now())
+      ) : (
+        content
+      )}
+    </div>
+  ) : null
 
   return (
     <span
@@ -257,28 +294,32 @@ export function RowHoverCard({
       // 外部探针标记（精确名），见卡片上的孪生标记。
       data-chamber-hovercard-anchor=""
       className={cc.hoverAnchor}
-      onPointerEnter={(event) => {
+      onPointerEnter={event => {
         if (event.currentTarget.contains(event.target as Node)) enterAnchor(event.currentTarget, event.pointerType)
       }}
-      onPointerLeave={(event) => {
+      onPointerLeave={event => {
         if (event.pointerType !== 'touch' && event.currentTarget.contains(event.target as Node)) leaveAnchor()
       }}
       // 锚点内的按下（行点击、菜单触发器）立即收卡；卡上的按下也会到达此处理器
       // （卡是 wrapper 的 React 子节点），但那是在选文本，卡片必须保持挂载。
-      onPointerDownCapture={(e) => {
+      onPointerDownCapture={e => {
         if (cardRef.current?.contains(e.target as Node)) return
         intent.press()
       }}
       // 与 pointerdown 同形的第二条收卡路径（vendor `dismissFromAnchor` 同时挂
       // `onPointerDownCapture` 与 `onClickCapture`）：不经过 pointerdown 的
       // click（键盘激活、程序化 click）过去只靠 leave/宽限收卡。
-      onClickCapture={(e) => {
+      onClickCapture={e => {
         if (cardRef.current?.contains(e.target as Node)) return
         intent.press()
       }}
     >
       {anchor}
-      {open && copyable && <span className={cc.hoverCardStatus} role="status">{copied ? copiedLabel : ''}</span>}
+      {open && copyable && (
+        <span className={cc.hoverCardStatus} role="status">
+          {copied ? copiedLabel : ''}
+        </span>
+      )}
       {card !== null && createPortal(card, document.body)}
     </span>
   )

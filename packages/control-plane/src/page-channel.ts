@@ -79,7 +79,6 @@ import { attachSpkiPinVerifier } from './spki-pin.ts'
 import type { Logger } from './types.ts'
 import type { ApiRequest } from './api.ts'
 
-
 /**
  * 上游会话事实 SSE：gateway 能力面。**不写字面量**——路由前缀的单一来源是
  * wire 叶 (@dsh-chamber/dsh-chamber-wire/session-state) 的 SESSION_STATE_STREAM_PATH。
@@ -238,17 +237,28 @@ export interface PageChannelHeartbeatOptions {
 }
 
 /** 启动一条 socket 的心跳；返回幂等的 stop（清掉定时器与 pong 监听）。 */
-export function startPageChannelHeartbeat(target: PageChannelHeartbeatTarget, options: PageChannelHeartbeatOptions): () => void {
-  const schedule = options.schedule ?? ((tick, intervalMs) => {
-    const timer = setInterval(tick, intervalMs)
-    timer.unref?.()
-    return { clear: () => { clearInterval(timer) } }
-  })
+export function startPageChannelHeartbeat(
+  target: PageChannelHeartbeatTarget,
+  options: PageChannelHeartbeatOptions,
+): () => void {
+  const schedule =
+    options.schedule ??
+    ((tick, intervalMs) => {
+      const timer = setInterval(tick, intervalMs)
+      timer.unref?.()
+      return {
+        clear: () => {
+          clearInterval(timer)
+        },
+      }
+    })
   let stopped = false
   let outstanding = false
   let ponged = false
   let misses = 0
-  const onPong = (): void => { ponged = true }
+  const onPong = (): void => {
+    ponged = true
+  }
   target.on('pong', onPong)
   const tick = (): void => {
     if (stopped) return
@@ -420,8 +430,20 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
   // 日志绝不得打断流：logger 是外部 sink（可能带文件/IPC），一条日志抛错不能在
   // 'data'/'response' 回调里变成未捕获异常、把整个控制面带崩。
   const logger = {
-    log: (message: string): void => { try { deps.logger.log(message) } catch { /* 日志绝不打断流 */ } },
-    warn: (message: string): void => { try { deps.logger.warn(message) } catch { /* 日志绝不打断流 */ } },
+    log: (message: string): void => {
+      try {
+        deps.logger.log(message)
+      } catch {
+        /* 日志绝不打断流 */
+      }
+    },
+    warn: (message: string): void => {
+      try {
+        deps.logger.warn(message)
+      } catch {
+        /* 日志绝不打断流 */
+      }
+    },
   }
   const creditWindowBytes = deps.creditWindowBytes ?? PAGE_CHANNEL_CREDIT_WINDOW_BYTES
   // Socket-level bound: one maximum-sized frame (4× the UTF-16 char cap ≥ its UTF-8
@@ -443,16 +465,26 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
   // 做传输层边界；超过时 ws 直接以 1009 关闭，超大/畸形帧不进解析器（wire 的
   // parsePageChannelClientMessage 有同一判据，这里是它在传输层的对应物）。host→client
   // 的 item 上限是另一个量级，绝不能拿它当入站边界。
-  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: PAGE_CHANNEL_MAX_CLIENT_FRAME_CHARS })
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false,
+    maxPayload: PAGE_CHANNEL_MAX_CLIENT_FRAME_CHARS,
+  })
 
   /** 回收一条不再可信的 socket（写缓冲越界 / 发送失败）：销毁全部订阅与上游并 terminate。
    *  ws 的发送器会把同一个错误交给**每个**排队中的回调（callCallbacks），所以这里必须幂等
    *  ——一次 teardown、一行日志，无论当时有多少帧在途。日志带触发时的现场数据。 */
   function retireSocket(state: PageSocketState, reason: string): void {
     if (state.closed) return
-    logger.warn(`page-channel: ${reason} (buffered=${String(state.ws.bufferedAmount ?? 0)}B, limit=${String(socketBufferedLimitBytes)}B, subscriptions=${String(state.subscriptions.size)}); retiring page socket`)
+    logger.warn(
+      `page-channel: ${reason} (buffered=${String(state.ws.bufferedAmount ?? 0)}B, limit=${String(socketBufferedLimitBytes)}B, subscriptions=${String(state.subscriptions.size)}); retiring page socket`,
+    )
     teardownSocket(state)
-    try { state.ws.terminate() } catch { /* already closed */ }
+    try {
+      state.ws.terminate()
+    } catch {
+      /* already closed */
+    }
   }
 
   /** 发送一段已序列化的文本；返回是否真的交给了传输层（socket 已消失时绝不让异常冒泡）。 */
@@ -481,7 +513,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
   function destroyQuietly(stream: { destroy(error?: Error): unknown }): void {
     try {
       stream.destroy()
-    } catch { /* 已经关闭 */ }
+    } catch {
+      /* 已经关闭 */
+    }
   }
 
   function clearHeadersTimer(sub: SubscriptionState): void {
@@ -503,14 +537,18 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     if (unsubscribe !== null) {
       try {
         unsubscribe()
-      } catch { /* 生产者清理与订阅清理互相隔离 */ }
+      } catch {
+        /* 生产者清理与订阅清理互相隔离 */
+      }
     }
     const dispose = sub.disposeUpstream
     sub.disposeUpstream = null
     if (dispose !== null) {
       try {
         dispose()
-      } catch { /* 上游清理绝不冒泡 */ }
+      } catch {
+        /* 上游清理绝不冒泡 */
+      }
     }
   }
 
@@ -520,7 +558,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     if (sub.closed) return
     try {
       logger.warn(`page-channel: subscription ${sub.id} (${sub.family}) failed: ${code}: ${message}`)
-    } catch { /* 日志绝不打断收尾 */ }
+    } catch {
+      /* 日志绝不打断收尾 */
+    }
     sendFrame(sub.socketState, pageChannelErrorFrame(sub.id, code, message))
     teardownSubscription(sub)
   }
@@ -539,7 +579,11 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     // 与客户端 parsePageChannelServerMessage 同一判据（UTF-16 长度）：超过上限的帧
     // 客户端会整帧拒收，所以这里直接让该订阅失败，绝不发一条对方必丢的帧。
     if (text.length > PAGE_CHANNEL_MAX_FRAME_CHARS) {
-      failSubscription(sub, 'upstream_failed', `upstream event exceeds the ${String(PAGE_CHANNEL_MAX_FRAME_CHARS)}-char frame cap`)
+      failSubscription(
+        sub,
+        'upstream_failed',
+        `upstream event exceeds the ${String(PAGE_CHANNEL_MAX_FRAME_CHARS)}-char frame cap`,
+      )
       return
     }
     // 没交给传输层就不记账：客户端根本收不到这条，也就永远不会 ack；记账会让该订阅一直停在
@@ -550,16 +594,28 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       sub.paused = true
       // health has no pausable response: subsequent full snapshots are coalesced instead.
       // 上游订阅也可能还没拿到响应（有头无体窗口），那时 stop reading 是空操作。
-      const pauseScope = sub.family === 'health'
-        ? 'native producer, latest snapshot retained'
-        : sub.response === null ? 'upstream response not attached yet' : 'upstream reader paused'
-      logger.log('page-channel: subscription ' + sub.id + ' credit window reached (unacked='
-        + String(sub.unacked) + ', ' + pauseScope + ')')
+      const pauseScope =
+        sub.family === 'health'
+          ? 'native producer, latest snapshot retained'
+          : sub.response === null
+            ? 'upstream response not attached yet'
+            : 'upstream reader paused'
+      logger.log(
+        'page-channel: subscription ' +
+          sub.id +
+          ' credit window reached (unacked=' +
+          String(sub.unacked) +
+          ', ' +
+          pauseScope +
+          ')',
+      )
       const response = sub.response
       if (response !== null) {
         try {
           response.pause()
-        } catch { /* 上游已经结束 */ }
+        } catch {
+          /* 上游已经结束 */
+        }
       }
     }
   }
@@ -590,7 +646,10 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     }
     const listener = (snapshot: PageChannelHealthSnapshot): void => {
       if (sub.closed) return
-      if (!accepting) { pendingSnapshot = snapshot; return }
+      if (!accepting) {
+        pendingSnapshot = snapshot
+        return
+      }
       deliver(snapshot)
     }
     let unsubscribe: (() => void) | null = null
@@ -604,7 +663,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     if (sub.closed) {
       try {
         unsubscribe()
-      } catch { /* 已经退订 */ }
+      } catch {
+        /* 已经退订 */
+      }
       return
     }
     sub.producerUnsubscribe = unsubscribe
@@ -746,8 +807,11 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
         // 请求只会得到同一个拒绝 ⇒ 永久 upstream_rejected（客户端不再重试）；5xx、
         // 401/403/408/425/429、3xx 与无状态码是瞬态 ⇒ upstream_failed（维持既有阶梯）。
         destroyQuietly(response)
-        failSubscription(sub, isPermanentUpstreamStatus(status) ? 'upstream_rejected' : 'upstream_failed',
-          `upstream answered ${String(status)} instead of 200`)
+        failSubscription(
+          sub,
+          isPermanentUpstreamStatus(status) ? 'upstream_rejected' : 'upstream_failed',
+          `upstream answered ${String(status)} instead of 200`,
+        )
         return
       }
       // 200 不等于 SSE：SPA fallback / 网关错误页也会回答 200 text/html。只认状态码的
@@ -758,7 +822,11 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       const contentType = Array.isArray(rawContentType) ? rawContentType[0] : rawContentType
       if (contentType !== undefined && !contentType.trim().toLowerCase().startsWith('text/event-stream')) {
         destroyQuietly(response)
-        failSubscription(sub, 'upstream_failed', `upstream answered 200 with content-type ${JSON.stringify(contentType)} instead of text/event-stream`)
+        failSubscription(
+          sub,
+          'upstream_failed',
+          `upstream answered 200 with content-type ${JSON.stringify(contentType)} instead of text/event-stream`,
+        )
         return
       }
       sub.response = response
@@ -766,8 +834,10 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       // 半开连接会让订阅无声冻结（与实例代理 tcpKeepAliveMsForUpstream 同一判据）。
       if (keepAliveMs !== undefined) {
         try {
-          (response.socket as Socket | undefined)?.setKeepAlive(true, keepAliveMs)
-        } catch { /* 测试替身没有真实 socket */ }
+          ;(response.socket as Socket | undefined)?.setKeepAlive(true, keepAliveMs)
+        } catch {
+          /* 测试替身没有真实 socket */
+        }
       }
       const parser = createSseParser(PAGE_CHANNEL_MAX_FRAME_CHARS)
       const onData = (chunk: Buffer): void => {
@@ -842,7 +912,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       if (keepAliveMs !== undefined) {
         try {
           socket.setKeepAlive(true, keepAliveMs)
-        } catch { /* 测试替身没有真实 socket */ }
+        } catch {
+          /* 测试替身没有真实 socket */
+        }
       }
     })
     sub.headersTimer = setTimeout(() => {
@@ -857,7 +929,13 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
   }
 
   /** 注册一条订阅并打开它的上游；同 id 重复 subscribe 用新订阅覆盖旧订阅。 */
-  function openSubscription(state: PageSocketState, id: string, family: PageChannelFamily, instanceId: string | undefined, sourceFingerprint?: string): void {
+  function openSubscription(
+    state: PageSocketState,
+    id: string,
+    family: PageChannelFamily,
+    instanceId: string | undefined,
+    sourceFingerprint?: string,
+  ): void {
     if (state.closed) return
     const previous = state.subscriptions.get(id)
     if (previous !== undefined) teardownSubscription(previous)
@@ -880,8 +958,13 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
     }
     state.subscriptions.set(id, sub)
     cachedStats = undefined
-    logger.log('page-channel: subscribe ' + id + ' family=' + family
-      + (instanceId === undefined ? '' : ' instanceId=' + instanceId))
+    logger.log(
+      'page-channel: subscribe ' +
+        id +
+        ' family=' +
+        family +
+        (instanceId === undefined ? '' : ' instanceId=' + instanceId),
+    )
     try {
       if (family === 'health') startHealthProducer(sub)
       else openSseUpstream(sub, instanceId ?? '', sourceFingerprint)
@@ -903,9 +986,13 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       return
     }
     if (message.type === 'subscribe') {
-      openSubscription(state, message.id, message.family,
+      openSubscription(
+        state,
+        message.id,
+        message.family,
         message.family === 'health' ? undefined : message.instanceId,
-        message.family === 'health' ? undefined : message.sourceFingerprint)
+        message.family === 'health' ? undefined : message.sourceFingerprint,
+      )
       return
     }
     if (message.type === 'unsubscribe') {
@@ -924,7 +1011,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       if (pendingHealth !== null) emitHealthSnapshot(sub, pendingHealth)
       try {
         sub.response?.resume()
-      } catch { /* 上游已经结束 */ }
+      } catch {
+        /* 上游已经结束 */
+      }
     }
   }
 
@@ -960,10 +1049,14 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
         intervalMs: wsPingIntervalMs,
         missesBeforeTeardown: wsPingMissesBeforeTeardown,
         onDead: () => {
-          logger.warn(`page-channel: page socket missed ${String(wsPingMissesBeforeTeardown)} ping cycle(s); terminating`)
+          logger.warn(
+            `page-channel: page socket missed ${String(wsPingMissesBeforeTeardown)} ping cycle(s); terminating`,
+          )
           try {
             ws.terminate()
-          } catch { /* 已经关闭 */ }
+          } catch {
+            /* 已经关闭 */
+          }
         },
       })
       // 现场可观测：一条页面 socket 的生平（attach/subscribe/ready/pause/close）都留日志，
@@ -988,9 +1081,13 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
         logger.warn(`page-channel: socket error: ${errorMessage(error)}`)
       })
       ws.on('close', (code: number, reason: Buffer) => {
-        logger.log('page-channel: page socket closed code=' + String(code)
-          + ' subscriptions=' + String(state.subscriptions.size)
-          + (reason.length === 0 ? '' : ' reason=' + reason.toString('utf8')))
+        logger.log(
+          'page-channel: page socket closed code=' +
+            String(code) +
+            ' subscriptions=' +
+            String(state.subscriptions.size) +
+            (reason.length === 0 ? '' : ' reason=' + reason.toString('utf8')),
+        )
         teardownSocket(state)
       })
     } catch (error) {
@@ -1000,7 +1097,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       state.stopHeartbeat = null
       try {
         ws.terminate()
-      } catch { /* 已经关闭 */ }
+      } catch {
+        /* 已经关闭 */
+      }
       logger.warn(`page-channel: attach failed: ${errorMessage(error)}`)
       return
     }
@@ -1052,10 +1151,19 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
   function logStats(label: string): void {
     try {
       const stats = collectStats()
-      logger.log('page-channel: ' + label + ' sockets=' + String(stats.sockets)
-        + ' subscriptions=' + String(stats.subscriptions)
-        + ' upstreams=' + String(stats.upstreams))
-    } catch { /* diagnostics must never break a socket or stop() */ }
+      logger.log(
+        'page-channel: ' +
+          label +
+          ' sockets=' +
+          String(stats.sockets) +
+          ' subscriptions=' +
+          String(stats.subscriptions) +
+          ' upstreams=' +
+          String(stats.upstreams),
+      )
+    } catch {
+      /* diagnostics must never break a socket or stop() */
+    }
   }
 
   // 首个页面连接才启动周期诊断。最后一个页面离开即停表，空闲时没有回调。
@@ -1089,7 +1197,9 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
         logger.warn(`page-channel: upgrade failed: ${errorMessage(error)}`)
         try {
           socket.destroy()
-        } catch { /* 已经关闭 */ }
+        } catch {
+          /* 已经关闭 */
+        }
       }
     },
 
@@ -1107,13 +1217,17 @@ export function createPageChannel(deps: PageChannelDeps): PageChannel {
       for (const state of [...liveSockets]) {
         try {
           state.ws.close(PAGE_CHANNEL_RESTART_CLOSE_CODE, 'control plane shutting down')
-        } catch { /* 已经关闭 */ }
+        } catch {
+          /* 已经关闭 */
+        }
         teardownSocket(state)
         // close 握手是尽力而为：对端不回帧也不能拖住控制面 stop()。
         const terminate = setTimeout(() => {
           try {
             state.ws.terminate()
-          } catch { /* 已经关闭 */ }
+          } catch {
+            /* 已经关闭 */
+          }
         }, 250)
         terminate.unref?.()
       }

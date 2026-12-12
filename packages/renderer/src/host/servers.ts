@@ -37,7 +37,12 @@ import {
 import { workspaceMembershipGraceKey } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { getSourceRepoLayouts, type RepoGitLayout } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import type { ConnectionSummary, HealthResponse } from '../api.ts'
-import { isFactsUsable, runningSubagentCountOf, type SessionFactsRow, type SessionFactsSnapshot } from '../session-facts-source.ts'
+import {
+  isFactsUsable,
+  runningSubagentCountOf,
+  type SessionFactsRow,
+  type SessionFactsSnapshot,
+} from '../session-facts-source.ts'
 import { sourceSessionFactsMode } from '../session-facts-mode.ts'
 import { presentedSessionFactsMode, producerOwnsSessionFacts } from './facts-authority.ts'
 import { LOCAL_INSTANCE_ID } from '../local-instance.ts'
@@ -142,17 +147,18 @@ function factsOverlay(snapshot: SessionFactsSnapshot | undefined): RuntimeFactsO
     // 不用在场的 `subagentCount`——「在场 0 / 运行 2」的行若被纳入谓词跳过，
     // activity 与 runningSubagents 会一起静默丢证据（N1）。
     const runningSubagentCount = runningSubagentCountOf(row)
-    const pending = row.pendingKind === 'approval'
-      ? 'approval' as const
-      : row.pendingKind === 'question' ? 'question' as const : undefined
+    const pending =
+      row.pendingKind === 'approval'
+        ? ('approval' as const)
+        : row.pendingKind === 'question'
+          ? ('question' as const)
+          : undefined
     // I5：factAt 也是渲染字段（这一行有多新），因此只带它的行同样要过桥；
     // P2a 的 goal 事实同理（无壳来源唯一的 goal 通路）。
     if (pending === undefined && runningSubagentCount <= 0 && !(row.factAt > 0) && row.goal === undefined) continue
     overlay[row.sessionId] = {
       ...(pending !== undefined ? { pending } : {}),
-      ...(runningSubagentCount > 0
-        ? { runningSubagents: runningSubagentCount }
-        : {}),
+      ...(runningSubagentCount > 0 ? { runningSubagents: runningSubagentCount } : {}),
       // 判定侧同一分类（busy/idle/unknown）；计数仍随行渲染，但不再决定压制。
       subagentActivity: factsSubagentActivity(row),
       ...(row.factAt > 0 ? { factAt: row.factAt } : {}),
@@ -171,7 +177,15 @@ function projectRuntime(
   facts: SessionFactsSnapshot | undefined,
   previous: RuntimeProjection | undefined,
 ): RuntimeProjection {
-  const key = [sourceFingerprint, connected, runtime !== undefined, runtime?.sessions, runtime?.stale === true, arms, facts]
+  const key = [
+    sourceFingerprint,
+    connected,
+    runtime !== undefined,
+    runtime?.sessions,
+    runtime?.stale === true,
+    arms,
+    facts,
+  ]
   if (previous !== undefined && sameProjectionInputs(previous.key, key)) {
     const report = previous.report
     if (report === undefined || report.current === runtime?.current) return previous
@@ -260,9 +274,8 @@ export function deriveServers(
     // seam there is a separate pinned contract (session-facts-mode.test.ts).
     const remoteProjection = kind === 'local' ? undefined : remoteStatus[statusKey]
     const matchedProjection = remoteProjection?.kind === statusKind ? remoteProjection : undefined
-    const transportPhase = kind === 'local'
-      ? (health?.dsh?.status ?? 'unknown')
-      : (remoteStatus[statusKey]?.phase ?? SOURCE_PHASE_UNKNOWN)
+    const transportPhase =
+      kind === 'local' ? (health?.dsh?.status ?? 'unknown') : (remoteStatus[statusKey]?.phase ?? SOURCE_PHASE_UNKNOWN)
     // gateway 形态的 ready 只证明 gateway 进程活着
     // （desktop 的就绪探针读的就是 `/chamber/runtime/status`），托管 dsh 是
     // 独立进程。把它的 connectionState 投影进该源——phase 走侧栏既有的状态点
@@ -281,8 +294,8 @@ export function deriveServers(
     // 托管态的**瞬态**（starting/restarting）同样投影进 phase：此时隧道是好的、
     // 但 dsh 还没起来，绿点会撒谎。degraded 保持传输态
     // （设计 17 既有语义：degraded 仍可交互）。
-    const managedTransient = kind === 'gateway' && transportUsable
-      && (runtimeState === 'starting' || runtimeState === 'restarting')
+    const managedTransient =
+      kind === 'gateway' && transportUsable && (runtimeState === 'starting' || runtimeState === 'restarting')
     const phase = managedDown || managedTransient ? runtimeState! : transportPhase
     // Link facts (design 27 §3.1/§3.3 page consumption): the SAME readings the page-channel
     // selector uses — the local serviceable table / client-core linkReady for the remote
@@ -296,17 +309,14 @@ export function deriveServers(
     // 该来源的归档筛选三态（缺省 default = 现状）。**降级出处门**：归档集未知
     // （archiveSetKnown !== true，unary 兜底 / 未挂载）时按 default 渲染、存储值保留
     // （design 06 §3.4：默认项点击会把存储值写回 default，故菜单整轴禁用 + 渲染回退）。
-    const archivedFilter: ArchivedFilter = aggregate?.archiveSetKnown === true
-      ? (archivedFilters?.[id] ?? 'default')
-      : 'default'
+    const archivedFilter: ArchivedFilter =
+      aggregate?.archiveSetKnown === true ? (archivedFilters?.[id] ?? 'default') : 'default'
     // 托管态瞬态（starting/restarting）同样不可用：dsh 还没服务，动作入口只会
     // 503（与终态停机同一理由）。phase 已携带忙碌点。
-    const connected = !managedDown && !managedTransient && instanceConnected(
-      kind === 'local' ? 'local' : (statusKind ?? kind),
-      health,
-      remoteStatus,
-      statusKey,
-    )
+    const connected =
+      !managedDown &&
+      !managedTransient &&
+      instanceConnected(kind === 'local' ? 'local' : (statusKind ?? kind), health, remoteStatus, statusKey)
     // Git 布局通道是投影输入（design 08 §3.2-§3.3）：派生 checkout 行只由它出现/消失。
     // 缓存失效用**本来源**的布局签名而不是全局版本：别的来源刷新 flags 不该让这一条重算
     // （derive 仍收 gitFlagsVersion，作为入参表上的变更令牌）。
@@ -314,28 +324,41 @@ export function deriveServers(
     // Only placement/title inputs belong in the cache key: dirty/locked/status/attention
     // are occupant facts, and invalidating the whole projection on a status poll would
     // re-derive every checkout row for no output change.
-    const repoLayoutSignature = gitFlagsVersion === undefined ? '' : JSON.stringify(
-      repoLayouts.map(layout => ({
-        repoKey: layout.repoKey,
-        mainWorkspaceId: layout.mainWorkspaceId,
-        unregistered: layout.unregistered.map(entry => ({
-          path: entry.path,
-          name: entry.name,
-          branch: entry.branch,
-        })),
-      })),
-    )
+    const repoLayoutSignature =
+      gitFlagsVersion === undefined
+        ? ''
+        : JSON.stringify(
+            repoLayouts.map(layout => ({
+              repoKey: layout.repoKey,
+              mainWorkspaceId: layout.mainWorkspaceId,
+              unregistered: layout.unregistered.map(entry => ({
+                path: entry.path,
+                name: entry.name,
+                branch: entry.branch,
+              })),
+            })),
+          )
     // Selection affects workspace membership only for the source's provisional
     // blank. An open intent suppresses that blank until its actual target lands.
     const current = projectableCurrent(activeViewId, id, runtimeFacts[id]?.current, openIntents[id])
-    const currentIsBlank = current !== undefined && aggregate?.state === 'ok'
-      && (aggregate.sessions.find(session => session.sessionId === current)?.blank
-        ?? sessionEcho[id]?.some(session => session.sessionId === current && session.blank))
+    const currentIsBlank =
+      current !== undefined &&
+      aggregate?.state === 'ok' &&
+      (aggregate.sessions.find(session => session.sessionId === current)?.blank ??
+        sessionEcho[id]?.some(session => session.sessionId === current && session.blank))
     const blankCurrent = currentIsBlank ? current : undefined
     const membershipGrace = workspaceMembershipGraceKey(id, now)
     const workspaceKey: readonly unknown[] = [
-      sourceFingerprint, aggregate ?? null, repoLayoutSignature, archivedFilter, blankCurrent,
-      workspaceEcho[id], sessionEcho[id], sessionArchive[id], workspacePlacements?.[id], workspaceRemovals?.[id],
+      sourceFingerprint,
+      aggregate ?? null,
+      repoLayoutSignature,
+      archivedFilter,
+      blankCurrent,
+      workspaceEcho[id],
+      sessionEcho[id],
+      sessionArchive[id],
+      workspacePlacements?.[id],
+      workspaceRemovals?.[id],
     ]
     // Freshness can change the projected authority even when the producer report
     // keeps its identity. Include the effective result in the source cache key.
@@ -346,18 +369,34 @@ export function deriveServers(
     )
     // Runtime reports and connection chrome can change without rebuilding workspaces.
     const cacheKey: readonly unknown[] = [
-      kind, transport, id, label, rawId ?? null, statusKind ?? null,
-      transportPhase, managedDown, managedTransient, connected, linkUp, linkState,
-      runtimeFacts[id] ?? null, correctionArms[id] ?? null, sessionFacts[id] ?? null,
-      hostFacts[id] ?? null, pluginDiagnostics[id] ?? null, shellStates[id] ?? null,
-      managedRuntime[id] ?? null, locale, presentedFactsMode, ...workspaceKey,
+      kind,
+      transport,
+      id,
+      label,
+      rawId ?? null,
+      statusKind ?? null,
+      transportPhase,
+      managedDown,
+      managedTransient,
+      connected,
+      linkUp,
+      linkState,
+      runtimeFacts[id] ?? null,
+      correctionArms[id] ?? null,
+      sessionFacts[id] ?? null,
+      hostFacts[id] ?? null,
+      pluginDiagnostics[id] ?? null,
+      shellStates[id] ?? null,
+      managedRuntime[id] ?? null,
+      locale,
+      presentedFactsMode,
+      ...workspaceKey,
     ]
     // 上一条目：既做缓存命中判定，也做删除意图的**下沉证据**（上一条目记录的"上一次投影
     // 的真实尾部"；尾部的连续 pending 段向前走到它为止，只摘它之后沉下来的那部分——
     // 见 workspace-removal.ts 与 ServerProjectionCacheEntry.tailWorkspaceId）。
     const cachedEntry = cache?.entries.get(id)
-    if (cachedEntry?.membershipGrace === membershipGrace
-      && sameProjectionInputs(cachedEntry.key, cacheKey)) {
+    if (cachedEntry?.membershipGrace === membershipGrace && sameProjectionInputs(cachedEntry.key, cacheKey)) {
       servers.push(cachedEntry.server)
       return
     }
@@ -399,8 +438,10 @@ export function deriveServers(
         recordSidebarRowDerivations(workspaces.reduce((count, workspace) => count + workspace.sessions.length, 0))
         // The derivation can arm a newly observed fork or retire a settled one.
         workspaceProjection = {
-          key, membershipGrace: workspaceMembershipGraceKey(id, now),
-          workspaces, archivedSessions: deriveArchivedSessions(aggregate),
+          key,
+          membershipGrace: workspaceMembershipGraceKey(id, now),
+          workspaces,
+          archivedSessions: deriveArchivedSessions(aggregate),
         }
       }
     }
@@ -422,9 +463,12 @@ export function deriveServers(
       ...(aggregate?.pinnedSessionIds === undefined
         ? {}
         : { pinnedSessionIds: aggregate.pinnedSessionIds.map(String), pinSetKnown: aggregate.pinSetKnown === true }),
-      ...(workspaceProjection === undefined ? {} : {
-        archivedSessions: workspaceProjection.archivedSessions, archiveSetKnown: aggregate?.archiveSetKnown === true,
-      }),
+      ...(workspaceProjection === undefined
+        ? {}
+        : {
+            archivedSessions: workspaceProjection.archivedSessions,
+            archiveSetKnown: aggregate?.archiveSetKnown === true,
+          }),
       aggregateReady: aggregate !== undefined && aggregate.state === 'ok',
       updatedAt: now,
     }
@@ -440,7 +484,12 @@ export function deriveServers(
       if (dshVersion !== undefined) entry.dshVersion = dshVersion
     }
     const runtimeProjection = projectRuntime(
-      sourceFingerprint, connected, runtimeFacts[id], correctionArms[id], sessionFacts[id], cachedEntry?.runtimeProjection,
+      sourceFingerprint,
+      connected,
+      runtimeFacts[id],
+      correctionArms[id],
+      sessionFacts[id],
+      cachedEntry?.runtimeProjection,
     )
     if (runtimeProjection.report !== undefined) entry.runtime = runtimeProjection.report
     if (aggregate !== undefined && aggregate.state === 'error') {
@@ -476,8 +525,7 @@ export function deriveServers(
     })
     servers.push(entry)
   }
-  push('local', 'local', LOCAL_INSTANCE_ID,
-    (connections ?? [])[0]?.label ?? frameText(locale, 'source.local'), 'local')
+  push('local', 'local', LOCAL_INSTANCE_ID, (connections ?? [])[0]?.label ?? frameText(locale, 'source.local'), 'local')
   for (const instance of remoteInstances) {
     // The persisted/runtime target kind is independent of the transport.
     // `ssh` is accepted only as the legacy spelling of a dsh target.

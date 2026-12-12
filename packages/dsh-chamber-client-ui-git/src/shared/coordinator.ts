@@ -8,8 +8,15 @@
 import {
   chamberBridge,
   createSessionForSource,
-  clearWorkspaceGitFlags, fetchInstanceSnapshot, getInstanceClient, getWorkspaceGitFlag, markSourceGitFlagsLoaded,
-  readSessionWorkingDirectory, retainSourceWorkspaceFlags, setSourceRepoLayouts, setWorkspaceGitFlag,
+  clearWorkspaceGitFlags,
+  fetchInstanceSnapshot,
+  getInstanceClient,
+  getWorkspaceGitFlag,
+  markSourceGitFlagsLoaded,
+  readSessionWorkingDirectory,
+  retainSourceWorkspaceFlags,
+  setSourceRepoLayouts,
+  setWorkspaceGitFlag,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { GitActionError, gitActionErrorCode } from './action-error.ts'
 import { probeReusableCheckoutBlankSession, resolveCheckoutSession } from './checkout-new-session.ts'
@@ -21,7 +28,12 @@ import { notDispatchedRetryDelay } from './retry-budget.ts'
 import { unregisteredRemoveInput } from './remove-input.ts'
 import { SerializedRefreshes } from './refresh-flight.ts'
 import {
-  type GitSourceClient, GitWorktreeRpcError, gitWorktreeApi, isAgentNotReady, isAmbiguousGitRpcFailure, isDeterministicGitRejection,
+  type GitSourceClient,
+  GitWorktreeRpcError,
+  gitWorktreeApi,
+  isAgentNotReady,
+  isAmbiguousGitRpcFailure,
+  isDeterministicGitRejection,
 } from './git-api.ts'
 import { canTargetSession, effectiveSnapshot } from './git-facts.ts'
 import { repoLayouts } from './layout.ts'
@@ -30,7 +42,13 @@ import { isPollEligible, visibilityEvents } from './visibility-gate.ts'
 import { GitSagaError, recoveryAfterSagaFailure, recoveryForFailure, runCreateSaga, runRemoveSaga } from './saga.ts'
 import { createListenerSet, errorMessage as errorText } from '@dsh-chamber/dsh-chamber-client-core'
 import type {
-  GitBusyState, GitRecovery, GitSourceError, GitSourceState, GitWorktreeSnapshot, PreviewCreateInput, PreviewCreateResult,
+  GitBusyState,
+  GitRecovery,
+  GitSourceError,
+  GitSourceState,
+  GitWorktreeSnapshot,
+  PreviewCreateInput,
+  PreviewCreateResult,
   RemoveWorktreeResult,
 } from './types.ts'
 
@@ -118,8 +136,10 @@ function publishWorkspaceGitFlags(
   // worktree identity + the "已消失" badge. 'path-unavailable' and the fallback
   // 'workspace-path-failed' must both mark the workspace orphaned.
   for (const error of snapshot.errors) {
-    if ((error.code === 'path-unavailable' || error.code === 'workspace-path-failed')
-      && error.workspaceId !== undefined) {
+    if (
+      (error.code === 'path-unavailable' || error.code === 'workspace-path-failed') &&
+      error.workspaceId !== undefined
+    ) {
       const existing = getWorkspaceGitFlag(sourceId, error.workspaceId)
       setWorkspaceGitFlag(sourceId, error.workspaceId, {
         isWorktree: existing?.isWorktree === true,
@@ -162,7 +182,10 @@ function connectedSource(sourceId: string): boolean {
 const lastWorkspaceKeys = new Map<string, string>()
 
 function workspaceKeyOf(server: { id: string; workspaces: ReadonlyArray<{ id: string }> }): string {
-  return server.workspaces.map(workspace => workspace.id).sort().join(',')
+  return server.workspaces
+    .map(workspace => workspace.id)
+    .sort()
+    .join(',')
 }
 
 function syncServers(): void {
@@ -205,7 +228,12 @@ function syncServers(): void {
           refreshIds.push(server.id)
         }
       }
-    } else if (current === undefined || current.connected || current.snapshot !== undefined || current.sourceError !== undefined) {
+    } else if (
+      current === undefined ||
+      current.connected ||
+      current.snapshot !== undefined ||
+      current.sourceError !== undefined
+    ) {
       bumpSourceEpoch(server.id)
       clearWorkspaceGitFlags(server.id)
       states.set(server.id, {
@@ -282,7 +310,8 @@ async function beginRefresh(sourceId: string): Promise<GitSourceState> {
   if (!connectedSource(sourceId)) {
     return patchSource(sourceId, { connected: false, status: 'idle', snapshot: undefined, sourceError: undefined })
   }
-  if (current?.snapshot === undefined) patchSource(sourceId, { connected: true, status: 'loading', sourceError: undefined })
+  if (current?.snapshot === undefined)
+    patchSource(sourceId, { connected: true, status: 'loading', sourceError: undefined })
   try {
     const snapshot = await gitWorktreeApi.snapshot(sourceId)
     if ((sourceEpochs.get(sourceId) ?? 0) !== epoch || !connectedSource(sourceId)) {
@@ -337,7 +366,11 @@ export async function refreshSource(sourceId: string, force = false): Promise<Gi
   return refreshFlights.run(sourceId, force ? 'action' : 'join', () => beginRefresh(sourceId))
 }
 
-async function runBusy<T>(source: string | GitSourceClient, busy: GitBusyState, operation: (client: GitSourceClient) => Promise<T>): Promise<T> {
+async function runBusy<T>(
+  source: string | GitSourceClient,
+  busy: GitBusyState,
+  operation: (client: GitSourceClient) => Promise<T>,
+): Promise<T> {
   const client = typeof source === 'string' ? getInstanceClient(source, states.get(source)?.sourceFingerprint) : source
   client.signal.throwIfAborted()
   const sourceId = client.sourceId
@@ -358,7 +391,8 @@ async function runBusy<T>(source: string | GitSourceClient, busy: GitBusyState, 
   } catch (error) {
     // The code is what the source-level strip localizes; the raw message stays
     // for diagnostics and as the unmapped fallback (English by construction).
-    if (!client.signal.aborted) patchSource(sourceId, { actionError: errorText(error), actionErrorCode: gitActionErrorCode(error) })
+    if (!client.signal.aborted)
+      patchSource(sourceId, { actionError: errorText(error), actionErrorCode: gitActionErrorCode(error) })
     throw error
   } finally {
     if (actionLedger.end(lease) && !client.signal.aborted) patchSource(sourceId, { busy: undefined })
@@ -387,7 +421,10 @@ function requestOpenSession(sourceId: string, sessionId: string): void {
   }
 }
 
-export async function previewCreate(sourceId: string | GitSourceClient, input: PreviewCreateInput): Promise<PreviewCreateResult> {
+export async function previewCreate(
+  sourceId: string | GitSourceClient,
+  input: PreviewCreateInput,
+): Promise<PreviewCreateResult> {
   const operationId = nextId('preview')
   return runBusy(sourceId, { kind: 'preview', operationId }, client => gitWorktreeApi.previewCreate(client, input))
 }
@@ -420,10 +457,14 @@ async function performCreateSaga(
 ): Promise<string> {
   const { sourceId } = client
   try {
-    const created = await runCreateSaga({
-      hostCreate: input => gitWorktreeApi.create(client, input, preview),
-      isAmbiguousHostFailure: isAmbiguousGitRpcFailure,
-    }, preview, { operationId })
+    const created = await runCreateSaga(
+      {
+        hostCreate: input => gitWorktreeApi.create(client, input, preview),
+        isAmbiguousHostFailure: isAmbiguousGitRpcFailure,
+      },
+      preview,
+      { operationId },
+    )
     client.signal.throwIfAborted()
     setRecovery(sourceId, undefined)
     finishMutation(sourceId)
@@ -443,9 +484,7 @@ export async function createFromPreview(
   preview: PreviewCreateResult,
 ): Promise<string> {
   const operationId = nextId('create')
-  return runBusy(sourceId, { kind: 'create', operationId }, client => (
-    performCreateSaga(client, preview, operationId)
-  ))
+  return runBusy(sourceId, { kind: 'create', operationId }, client => performCreateSaga(client, preview, operationId))
 }
 
 /**
@@ -456,11 +495,17 @@ export async function createFromPreview(
  * `session.list` is read because the `enter` move is a persisted projection,
  * not shell memory.
  */
-async function reusableCheckoutBlankSession(client: GitSourceClient, path: string, sourcePath: string): Promise<string | undefined> {
+async function reusableCheckoutBlankSession(
+  client: GitSourceClient,
+  path: string,
+  sourcePath: string,
+): Promise<string | undefined> {
   return probeReusableCheckoutBlankSession(client.sourceId, path, sourcePath, {
     getServers: () => chamberBridge.getServers(),
     readSessions: () => fetchInstanceSnapshot(client).then(snapshot => snapshot.sessions),
-    warn: (message, error) => { console.warn(message, errorText(error)) },
+    warn: (message, error) => {
+      console.warn(message, errorText(error))
+    },
   })
 }
 
@@ -477,7 +522,11 @@ export async function createSessionHere(sourceId: string, path: string): Promise
     const fresh = await refreshSource(sourceId, true)
     client.signal.throwIfAborted()
     if (fresh.snapshot === undefined || fresh.sourceError !== undefined) {
-      throw new GitActionError('fresh-facts-unavailable', 'The latest Git worktree facts are unavailable', fresh.sourceError)
+      throw new GitActionError(
+        'fresh-facts-unavailable',
+        'The latest Git worktree facts are unavailable',
+        fresh.sourceError,
+      )
     }
     // A page-dispatch-budget refusal RESOLVES with the previous state (the polling
     // path's deliberate behaviour, coordinator beginRefresh) instead of rejecting.
@@ -491,7 +540,8 @@ export async function createSessionHere(sourceId: string, path: string): Promise
       throw new GitActionError('worktree-not-found', 'The target worktree is not in the current source topology')
     }
     // Re-check health against the FRESH snapshot: never target a vanished/unhealthy path.
-    if (!canTargetSession(known)) throw new GitActionError('unhealthy-target', 'The target worktree is unhealthy and cannot host a session')
+    if (!canTargetSession(known))
+      throw new GitActionError('unhealthy-target', 'The target worktree is unhealthy and cannot host a session')
     // The session root is the SOURCE workspace (I1): an unregistered main checkout
     // has no source workspace, so this repo offers no session entry (I9).
     const main = repo.worktrees.find(worktree => worktree.isMain)
@@ -504,9 +554,16 @@ export async function createSessionHere(sourceId: string, path: string): Promise
     try {
       const { workspaceId } = main
       const session = await resolveCheckoutSession({
-        candidate, path,
+        candidate,
+        path,
         allocate: () => nextId('session'),
-        claim: identity => createSessionForSource(sourceId, workspaceId, { ...identity, origin: 'user', workingDirectory: path }, client.fingerprint),
+        claim: identity =>
+          createSessionForSource(
+            sourceId,
+            workspaceId,
+            { ...identity, origin: 'user', workingDirectory: path },
+            client.fingerprint,
+          ),
         readDirectory: sessionId => readSessionWorkingDirectory(client, sessionId),
       })
       client.signal.throwIfAborted()
@@ -562,16 +619,22 @@ async function performRemoveSaga(
   const discardChanges = request.discardChanges === true ? { discardChanges: true } : {}
   try {
     await runRemoveSaga({
-      hostRemove: () => gitWorktreeApi.remove(client, {
-        operationId: request.operationId,
-        path: request.path,
-        expected: request.expected,
-        ...(request.deleteBranch === undefined ? {} : { deleteBranch: request.deleteBranch }),
-        ...discardChanges,
-      }, request.path),
-      ambiguousRecovery: error => isAmbiguousGitRpcFailure(error) && !isDeterministicGitRejection(error)
-        ? { kind: 'git-remove', ...request, message: errorText(error) }
-        : undefined,
+      hostRemove: () =>
+        gitWorktreeApi.remove(
+          client,
+          {
+            operationId: request.operationId,
+            path: request.path,
+            expected: request.expected,
+            ...(request.deleteBranch === undefined ? {} : { deleteBranch: request.deleteBranch }),
+            ...discardChanges,
+          },
+          request.path,
+        ),
+      ambiguousRecovery: error =>
+        isAmbiguousGitRpcFailure(error) && !isDeterministicGitRejection(error)
+          ? { kind: 'git-remove', ...request, message: errorText(error) }
+          : undefined,
     })
     client.signal.throwIfAborted()
     setRecovery(sourceId, undefined)
@@ -606,7 +669,11 @@ export async function removeUnregisteredWorktree(
     const fresh = await refreshSource(sourceId, true)
     client.signal.throwIfAborted()
     if (fresh.sourceError !== undefined) {
-      throw new GitActionError('fresh-facts-unavailable', 'The latest Git worktree facts are unavailable', fresh.sourceError)
+      throw new GitActionError(
+        'fresh-facts-unavailable',
+        'The latest Git worktree facts are unavailable',
+        fresh.sourceError,
+      )
     }
     // The pull may have resolved WITHOUT producing facts (page-budget refusal keeps
     // the previous state); the row identity below must not run on those.
@@ -620,9 +687,10 @@ export async function removeUnregisteredWorktree(
     try {
       result = await runRemoveSaga({
         hostRemove: () => gitWorktreeApi.remove(client, input, target.path),
-        ambiguousRecovery: error => isAmbiguousGitRpcFailure(error) && !isDeterministicGitRejection(error)
-          ? { kind: 'git-remove', ...input, message: errorText(error) }
-          : undefined,
+        ambiguousRecovery: error =>
+          isAmbiguousGitRpcFailure(error) && !isDeterministicGitRejection(error)
+            ? { kind: 'git-remove', ...input, message: errorText(error) }
+            : undefined,
       })
       client.signal.throwIfAborted()
       finishMutation(sourceId)

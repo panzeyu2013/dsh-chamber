@@ -185,7 +185,7 @@ test('push and pull publish transport status to the store observed by page recov
   const app = read('../../src/App.tsx')
   const recovery = read('../../src/source-recovery.ts')
   assert.match(pull, /remotesStore\.receiveStatus\(\{\s*id,\s*projection,\s*expectedSourceId,\s*live: liveServerIdsRef\.current,\s*ownerHeld: sourceLifecyclesRef\.current!\.owns\(sourceOwner\)/)
-  assert.match(app, /ssh\.onStatusChanged\(\(payload\) => \{\s*remotesStore\.receiveStatus\(\{\s*id: payload\.id, projection: payload\.status/)
+  assert.match(app, /ssh\.onStatusChanged\(payload => \{\s*remotesStore\.receiveStatus\(\{\s*id: payload\.id,\s+projection: payload\.status/)
   assert.match(recovery, /remotes\.subscribe\(project\)/)
 })
 

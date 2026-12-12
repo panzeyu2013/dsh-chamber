@@ -39,7 +39,18 @@ export type ApplyNowGateInput = {
 
 export type ApplyNowGateResult =
   | { ok: true; target: string }
-  | { ok: false; reason: 'busy' | 'env' | 'not-allowed' | 'blocked' | 'not-ready' | 'no-pending' | 'snapshot-failed' | 'invalid-tree' }
+  | {
+      ok: false
+      reason:
+        | 'busy'
+        | 'env'
+        | 'not-allowed'
+        | 'blocked'
+        | 'not-ready'
+        | 'no-pending'
+        | 'snapshot-failed'
+        | 'invalid-tree'
+    }
 
 const APPLY_NOW_CONNECTION_STATES = new Set(['ready', 'degraded'])
 

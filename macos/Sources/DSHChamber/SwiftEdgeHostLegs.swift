@@ -28,8 +28,8 @@
 //  实机/签名环境）。
 //
 
-import Foundation
 import AppKit
+import Foundation
 import ServiceManagement
 import UserNotifications
 
@@ -105,8 +105,9 @@ public final class SystemUserNotificationCenter: EdgeNotificationCenter {
     }
 
     public func requestAuthorization(_ completion: @escaping (Bool, Error?) -> Void) {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge],
-                                                                completionHandler: completion)
+        UNUserNotificationCenter.current().requestAuthorization(
+            options: [.alert, .sound, .badge],
+            completionHandler: completion)
     }
 
     public func add(_ request: UNNotificationRequest, completion: @escaping (Error?) -> Void) {
@@ -175,7 +176,6 @@ struct NotificationDispatch: Equatable {
     }
 }
 
-
 public final class SwiftEdgeHostLegs {
     /// UI/系统能力门（headless/测试 → false：全部 UI 腿诚实降级）。
     public struct Config {
@@ -203,20 +203,22 @@ public final class SwiftEdgeHostLegs {
         /// （诚实降级，绝不假装已开启）。生产 = MainWindowController 注入；
         /// 单测注入假体（headless 无 WKWebView）。
         public var setInspectable: (Bool) -> Bool?
-        public init(canShowUI: @escaping () -> Bool = { false },
-                    isAppBundled: @escaping () -> Bool = {
-                        Bundle.main.bundleIdentifier != nil
-                    },
-                    uiLegBodyOverride: ((String, AnyCodable?) -> (result: AnyCodable?, error: String?))? = nil,
-                    notificationCenter: @escaping () -> EdgeNotificationCenter = {
-                        SystemUserNotificationCenter()
-                    },
-                    notificationAddTimeout: TimeInterval = SwiftEdgeHostLegs.notificationAddTimeout,
-                    badgeLabel: @escaping () -> String? = { NSApp.dockTile.badgeLabel },
-                    setBadgeLabel: @escaping (String?) -> Void = { label in
-                        NSApp.dockTile.badgeLabel = label
-                    },
-                    setInspectable: @escaping (Bool) -> Bool? = { _ in nil }) {
+        public init(
+            canShowUI: @escaping () -> Bool = { false },
+            isAppBundled: @escaping () -> Bool = {
+                Bundle.main.bundleIdentifier != nil
+            },
+            uiLegBodyOverride: ((String, AnyCodable?) -> (result: AnyCodable?, error: String?))? = nil,
+            notificationCenter: @escaping () -> EdgeNotificationCenter = {
+                SystemUserNotificationCenter()
+            },
+            notificationAddTimeout: TimeInterval = SwiftEdgeHostLegs.notificationAddTimeout,
+            badgeLabel: @escaping () -> String? = { NSApp.dockTile.badgeLabel },
+            setBadgeLabel: @escaping (String?) -> Void = { label in
+                NSApp.dockTile.badgeLabel = label
+            },
+            setInspectable: @escaping (Bool) -> Bool? = { _ in nil }
+        ) {
             self.canShowUI = canShowUI
             self.isAppBundled = isAppBundled
             self.uiLegBodyOverride = uiLegBodyOverride
@@ -312,8 +314,9 @@ public final class SwiftEdgeHostLegs {
         } else if !desired, let token = keepAwakeActivity {
             ProcessInfo.processInfo.endActivity(token)
             keepAwakeActivity = nil
-            shellLog("[shell] keep-awake 断言已释放（setting=\(keepAwakeRequested ? "on" : "off")"
-                + "，窗口可见=\(windowVisible ? "是" : "否")）")
+            shellLog(
+                "[shell] keep-awake 断言已释放（setting=\(keepAwakeRequested ? "on" : "off")"
+                    + "，窗口可见=\(windowVisible ? "是" : "否")）")
         }
     }
 
@@ -356,10 +359,12 @@ public final class SwiftEdgeHostLegs {
     /// 原样上报；无窗时不触碰宿主并走原因分支。抽出来是因为真实 NSWindow 在 xctest 进程
     /// 里无法构造（AppKit 未初始化 → SIGSEGV），否则「收请求值、报回读、不回声意图」这条
     /// 主路径只有 no-window 分支能被覆盖。
-    static func applyDebugMode(enabled: Bool,
-                               windowAvailable: Bool,
-                               setInspectable: (Bool) -> Bool?,
-                               noWindowReason: String) -> (result: AnyCodable?, error: String?) {
+    static func applyDebugMode(
+        enabled: Bool,
+        windowAvailable: Bool,
+        setInspectable: (Bool) -> Bool?,
+        noWindowReason: String
+    ) -> (result: AnyCodable?, error: String?) {
         guard windowAvailable else {
             return (debugModeResult(readBack: nil, reason: noWindowReason), nil)
         }
@@ -379,7 +384,8 @@ public final class SwiftEdgeHostLegs {
         ]
         // nil = 无事实可读（无 webView **或** API 缺失——本仓下限 14.4 使后者不可达）。
         // 默认原因用中性措辞，不谎称是 webView 缺失；reason == "" 也回落到默认。
-        let effectiveReason = readBack == nil
+        let effectiveReason =
+            readBack == nil
             ? (reason.flatMap { $0.isEmpty ? nil : $0 } ?? "swift-debug-mode-unavailable:no-inspectable-fact")
             : nil
         if let effectiveReason {
@@ -429,20 +435,25 @@ public final class SwiftEdgeHostLegs {
             }
             guard requestedKind == AppUpdater.NativeUpdateActionKind.install.rawValue else {
                 let run = {
-                    guard isCurrent() else { completion(nil, "sidecar-retired"); return }
+                    guard isCurrent() else {
+                        completion(nil, "sidecar-retired")
+                        return
+                    }
                     let outcome = self.respond(method: method, payload: payload)
                     completion(outcome.result, outcome.error)
                 }
-                if Thread.isMainThread { run() }
-                else { DispatchQueue.main.async { run() } }
+                if Thread.isMainThread { run() } else { DispatchQueue.main.async { run() } }
                 return
             }
             Task { @MainActor in
                 let outcome = await AppUpdater.shared.performInstall(isCurrent: isCurrent)
                 switch outcome {
                 case .accepted:
-                    completion(.object(["ok": .bool(true),
-                                        "kind": .string(requestedKind)]), nil)
+                    completion(
+                        .object([
+                            "ok": .bool(true),
+                            "kind": .string(requestedKind),
+                        ]), nil)
                 case .refused(let reason):
                     // 拒绝原因**原样**透传（含 fullscreen-timeout 字面量）：
                     // node 侧 trigger 把它原封不动回给页面（sidecar-entry.ts）。
@@ -456,16 +467,19 @@ public final class SwiftEdgeHostLegs {
                 completion(outcome.result, outcome.error)
                 return
             }
-            scheduleUI(method: method, timeout: Self.uiLegTimeout, isCurrent: isCurrent, body: {
-                self.respond(method: method, payload: payload)
-            }) { result, error in
-                // Preserve the wire fallback used by BridgeClient.defaultEdgeResponse.
-                if error?.hasPrefix(Self.unimplementedPrefix) == true {
-                    completion(nil, Self.unimplementedPrefix + method)
-                } else {
-                    completion(result, error)
-                }
-            }
+            scheduleUI(
+                method: method, timeout: Self.uiLegTimeout, isCurrent: isCurrent,
+                body: {
+                    self.respond(method: method, payload: payload)
+                },
+                completion: { result, error in
+                    // Preserve the wire fallback used by BridgeClient.defaultEdgeResponse.
+                    if error?.hasPrefix(Self.unimplementedPrefix) == true {
+                        completion(nil, Self.unimplementedPrefix + method)
+                    } else {
+                        completion(result, error)
+                    }
+                })
         }
     }
 
@@ -473,8 +487,8 @@ public final class SwiftEdgeHostLegs {
     public func canHandleAsync(method: String) -> Bool {
         switch method {
         case "showNativeNotification", "showMessage", "updateNativeAction",
-             "focusMainWindow", "setBadge", "setDebugMode", "setKeepAwake",
-             "showItemInFolder", "showError", "setLoginItem", "openExternal", "openPath":
+            "focusMainWindow", "setBadge", "setDebugMode", "setKeepAwake",
+            "showItemInFolder", "showError", "setLoginItem", "openExternal", "openPath":
             return config.canShowUI()
         default:
             return false
@@ -510,15 +524,17 @@ public final class SwiftEdgeHostLegs {
         // Electron darwin 一致地用具名音效（electron-edges.ts:161
         // sound: spec.sound ?? 'Glass'）——UNUserNotificationCenter 以系统音效名
         // 等价表达，缺省名 Glass，名字无法解析时系统回落默认声。
-        content.sound = dispatch.silent
+        content.sound =
+            dispatch.silent
             ? nil
             : NotificationDispatch.notificationSound(named: dispatch.sound)
         // 调度前登记（**先于** add）：退役与投递之间没有原子点，先登记让退役端
         // 一定能看到该 identifier；完成回调再由 finishDelivery 判定是否需要在
         // 横幅落地后立即清除（只在完成回调登记会漏掉这个窗口）。
         let identifier = dispatch.identifier(sequence: notificationRegistry.nextIdentifierSequence())
-        let tracked = notificationRegistry.beginDelivery(sourceId: dispatch.sourceId,
-                                                         identifier: identifier)
+        let tracked = notificationRegistry.beginDelivery(
+            sourceId: dispatch.sourceId,
+            identifier: identifier)
         let request = UNNotificationRequest(
             identifier: identifier,
             content: content,
@@ -531,34 +547,46 @@ public final class SwiftEdgeHostLegs {
         /// {shown:false,error}（**结果**而非 reject——core 的
         /// interpretNativeNotificationReply 按对象形状折算 honest-show）。
         let fail: (String, Bool) -> Void = { [registry = notificationRegistry] message, permanent in
-            _ = registry.finishDelivery(sourceId: dispatch.sourceId,
-                                        identifier: identifier,
-                                        delivered: false)
+            _ = registry.finishDelivery(
+                sourceId: dispatch.sourceId,
+                identifier: identifier,
+                delivered: false)
             guard replyGate.claim() else { return }
-            completion(.object(["shown": .bool(false), "error": .string(message),
-                                "failureClass": .string(permanent ? "permanent" : "retryable")]), nil)
+            completion(
+                .object([
+                    "shown": .bool(false), "error": .string(message),
+                    "failureClass": .string(permanent ? "permanent" : "retryable"),
+                ]), nil)
         }
         let deliver: () -> Void = { [registry = notificationRegistry] in
-            guard isCurrent() else { fail("sidecar-retired", false); return }
+            guard isCurrent() else {
+                fail("sidecar-retired", false)
+                return
+            }
             // 有界等待：超时先回失败；add 晚到的成功横幅由完成回调
             // 立即清除，绝不给用户留一条「已报失败」的通知。
             let timeout = self.config.notificationAddTimeout
             replyGate.arm(after: timeout) {
                 shellLog("[shell] 通知投递超时（\(timeout)s）——诚实回 {shown:false}")
-                completion(.object(["shown": .bool(false),
-                                    "error": .string("swift-edge-notification-add-timeout")]), nil)
+                completion(
+                    .object([
+                        "shown": .bool(false),
+                        "error": .string("swift-edge-notification-add-timeout"),
+                    ]), nil)
             }
             center.add(request) { error in
                 if let error {
                     // 投递失败：撤下登记（没有可退役的横幅）。
-                    _ = registry.finishDelivery(sourceId: dispatch.sourceId,
-                                                identifier: identifier,
-                                                delivered: false)
+                    _ = registry.finishDelivery(
+                        sourceId: dispatch.sourceId,
+                        identifier: identifier,
+                        delivered: false)
                     guard replyGate.claim() else { return }
-                    completion(.object([
-                        "shown": .bool(false),
-                        "error": .string("swift-edge-notification-schedule-failed:\(error.localizedDescription)"),
-                    ]), nil)
+                    completion(
+                        .object([
+                            "shown": .bool(false),
+                            "error": .string("swift-edge-notification-schedule-failed:\(error.localizedDescription)"),
+                        ]), nil)
                     return
                 }
                 // Timed-out or retired deliveries have no live click route.
@@ -566,16 +594,22 @@ public final class SwiftEdgeHostLegs {
                 let current = isCurrent()
                 let replying = replyGate.claim()
                 let keep = current && replying
-                let retired = tracked && registry.finishDelivery(sourceId: dispatch.sourceId,
-                                                                  identifier: identifier,
-                                                                  delivered: keep)
+                let retired =
+                    tracked
+                    && registry.finishDelivery(
+                        sourceId: dispatch.sourceId,
+                        identifier: identifier,
+                        delivered: keep)
                 if retired || !keep {
                     center.removeDeliveredNotifications(withIdentifiers: [identifier])
                 }
                 guard replying else { return }
                 guard current else {
-                    completion(.object(["shown": .bool(false), "error": .string("sidecar-retired"),
-                                        "failureClass": .string("retryable")]), nil)
+                    completion(
+                        .object([
+                            "shown": .bool(false), "error": .string("sidecar-retired"),
+                            "failureClass": .string("retryable"),
+                        ]), nil)
                     return
                 }
                 completion(.object(["shown": .bool(true)]), nil)
@@ -586,7 +620,10 @@ public final class SwiftEdgeHostLegs {
         // add，未授权会以错误回调收敛）；已授权/临时授权
         // 直接投递；unknown 按已获准前进（add 结果才是权威裁决）。
         notificationAuthorizationStatus(center: center) { status in
-            guard isCurrent() else { fail("sidecar-retired", false); return }
+            guard isCurrent() else {
+                fail("sidecar-retired", false)
+                return
+            }
             switch status {
             case .denied:
                 shellLog("[shell] 通知未授权（denied）——拒绝投递（P-06）")
@@ -618,7 +655,8 @@ public final class SwiftEdgeHostLegs {
     /// 统一分派：未知/未实现 → unimplemented；UI 腿在 canShowUI()==false →
     /// ui-unavailable；其余按腿执行。
     public func respond(method: String, payload: AnyCodable?)
-        -> (result: AnyCodable?, error: String?) {
+        -> (result: AnyCodable?, error: String?)
+    {
         let dict = EdgePayload.dictionary(payload)
         switch method {
         case "updateNativeCapability":
@@ -627,10 +665,12 @@ public final class SwiftEdgeHostLegs {
             // 携带**真实原因**（未装配 / 坏 feed / 坏 EdDSA 公钥 / startUpdater 失败），
             // sidecar 记录该原因；页面 check 因此拿 ok:false 落 error，绝不假 available。
             let capability = AppUpdater.shared.capability
-            return (.object([
-                "available": .bool(capability.available),
-                "error": capability.error.map { .string($0) } ?? .null,
-            ]), nil)
+            return (
+                .object([
+                    "available": .bool(capability.available),
+                    "error": capability.error.map { .string($0) } ?? .null,
+                ]), nil
+            )
         case "updateNativeAction":
             // 页面更新按钮：kind=check 走检查；download/install 把 Sparkle 标准更新
             // 窗口带到前台（下载+安装在该窗口内完成）。回执
@@ -812,8 +852,11 @@ public final class SwiftEdgeHostLegs {
                     }
                     return (nil, nil)
                 } catch {
-                    return (nil, Self.uiUnavailablePrefix + method
-                            + ":apply-failed:" + error.localizedDescription)
+                    return (
+                        nil,
+                        Self.uiUnavailablePrefix + method
+                            + ":apply-failed:" + error.localizedDescription
+                    )
                 }
             }
         case "showMessage":
@@ -865,10 +908,13 @@ public final class SwiftEdgeHostLegs {
 
     /// Synchronous API for direct callers. The production bridge dispatches
     /// via respondAsync, so these bodies already run on the main thread.
-    func performUI(method: String,
-                   timeout: TimeInterval = SwiftEdgeHostLegs.uiLegTimeout,
-                   body: @escaping () -> (result: AnyCodable?, error: String?))
-        -> (result: AnyCodable?, error: String?) {
+    func performUI(
+        method: String,
+        timeout: TimeInterval = SwiftEdgeHostLegs.uiLegTimeout,
+        body: @escaping () -> (result: AnyCodable?, error: String?)
+    )
+        -> (result: AnyCodable?, error: String?)
+    {
         guard self.config.canShowUI() else {
             return (nil, Self.uiUnavailablePrefix + method)
         }
@@ -901,22 +947,27 @@ public final class SwiftEdgeHostLegs {
     /// 对齐）。超时 → 弃权位：仍排队的 body 不再执行（绝无双重执行）；
     /// completion 恰一次由 gate 守卫，edge 应答写回的恰一次由
     /// BridgeClient.sendEdgeReply 守卫。
-    func performInteractiveUI(method: String,
-                              payload: AnyCodable?,
-                              timeout: TimeInterval = SwiftEdgeHostLegs.interactiveLegTimeout,
-                              isCurrent: @escaping () -> Bool = { true },
-                              completion: @escaping (AnyCodable?, String?) -> Void) {
-        scheduleUI(method: method, timeout: timeout, isCurrent: isCurrent,
-                   body: { self.uiBody(method: method, payload: payload) }, completion: completion)
+    func performInteractiveUI(
+        method: String,
+        payload: AnyCodable?,
+        timeout: TimeInterval = SwiftEdgeHostLegs.interactiveLegTimeout,
+        isCurrent: @escaping () -> Bool = { true },
+        completion: @escaping (AnyCodable?, String?) -> Void
+    ) {
+        scheduleUI(
+            method: method, timeout: timeout, isCurrent: isCurrent,
+            body: { self.uiBody(method: method, payload: payload) }, completion: completion)
     }
 
     /// FIFO submission from the reader. Both the short and interactive legs
     /// own one cancellable deadline. A late body cannot retry an abandoned
     /// action, and a late result cannot answer a second time.
-    private func scheduleUI(method: String, timeout: TimeInterval,
-                            isCurrent: @escaping () -> Bool,
-                            body: @escaping () -> (result: AnyCodable?, error: String?),
-                            completion: @escaping (AnyCodable?, String?) -> Void) {
+    private func scheduleUI(
+        method: String, timeout: TimeInterval,
+        isCurrent: @escaping () -> Bool,
+        body: @escaping () -> (result: AnyCodable?, error: String?),
+        completion: @escaping (AnyCodable?, String?) -> Void
+    ) {
         guard config.canShowUI() else {
             completion(nil, Self.uiUnavailablePrefix + method)
             return

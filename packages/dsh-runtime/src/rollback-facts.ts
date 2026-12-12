@@ -25,8 +25,7 @@ export const ROLLBACK_CONTINUATION_PHASES: ReadonlySet<ActivationJournalPhase> =
 export function delayedRollbackTarget(journal: ActivationJournal): string | null {
   return rollbackTarget({
     previousVersion: journal.sourceIsBuiltin ? null : journal.sourceVersion,
-    previousWasKnownGood: journal.sourceWasKnownGood === true
-      || journal.sourceVersion === journal.knownGoodVersion,
+    previousWasKnownGood: journal.sourceWasKnownGood === true || journal.sourceVersion === journal.knownGoodVersion,
     knownGoodVersion: journal.knownGoodVersion,
   })
 }

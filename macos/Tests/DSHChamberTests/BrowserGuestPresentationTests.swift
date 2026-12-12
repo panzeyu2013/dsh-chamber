@@ -1,26 +1,34 @@
 import AppKit
 import WebKit
 import XCTest
+
 @testable import DSHChamber
 
 final class BrowserGuestPresentationTests: XCTestCase {
     @MainActor
-    private func makeRegistry(layer: BrowserGuestLayerView,
-                              documentAlive: @escaping BrowserGuestRegistry.DocumentAlive = { $0 == "document" }) -> BrowserGuestRegistry {
-        BrowserGuestRegistry(layer: layer, controlPlaneOrigin: "http://127.0.0.1:17520", isPackaged: true,
-                             verifySource: { source, fingerprint in
-                                 BrowserGuestSourceFacts(sourceId: source, fingerprint: fingerprint, mayForward: false)
-                             }, resolveForwardRecord: { _, _ in nil }, documentAlive: documentAlive,
-                             pageZoom: { 1 }, keymapInvalidated: { _ in }, allowsInspection: { false })
+    private func makeRegistry(
+        layer: BrowserGuestLayerView,
+        documentAlive: @escaping BrowserGuestRegistry.DocumentAlive = { $0 == "document" }
+    ) -> BrowserGuestRegistry {
+        BrowserGuestRegistry(
+            layer: layer, controlPlaneOrigin: "http://127.0.0.1:17520", isPackaged: true,
+            verifySource: { source, fingerprint in
+                BrowserGuestSourceFacts(sourceId: source, fingerprint: fingerprint, mayForward: false)
+            }, resolveForwardRecord: { _, _ in nil }, documentAlive: documentAlive,
+            pageZoom: { 1 }, keymapInvalidated: { _ in }, allowsInspection: { false })
     }
 
     @MainActor
-    private func acquire(_ tab: String, visible: Bool, documentId: String = "document",
-                         in registry: BrowserGuestRegistry) async throws -> String {
-        try await registry.acquire(BrowserGuestAcquireRequest(
-            tabId: tab, sessionId: "session", sourceId: "local", sourceFingerprint: "local",
-            workspaceKey: "workspace", frame: BrowserGuestFrame(x: 700, width: 300, height: 200),
-            visible: visible, occluded: false), documentId: documentId).get()
+    private func acquire(
+        _ tab: String, visible: Bool, documentId: String = "document",
+        in registry: BrowserGuestRegistry
+    ) async throws -> String {
+        try await registry.acquire(
+            BrowserGuestAcquireRequest(
+                tabId: tab, sessionId: "session", sourceId: "local", sourceFingerprint: "local",
+                workspaceKey: "workspace", frame: BrowserGuestFrame(x: 700, width: 300, height: 200),
+                visible: visible, occluded: false), documentId: documentId
+        ).get()
     }
 
     @MainActor
@@ -149,8 +157,9 @@ private final class GuestFocusTestWindow: NSWindow {
 
     init() {
         _ = NSApplication.shared
-        super.init(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: .titled,
-                   backing: .buffered, defer: true)
+        super.init(
+            contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: .titled,
+            backing: .buffered, defer: true)
     }
 
     override var firstResponder: NSResponder? {

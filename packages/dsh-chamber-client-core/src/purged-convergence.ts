@@ -25,10 +25,7 @@ import { PURGED_REFRESH_MAX_ATTEMPTS, PURGED_REFRESH_RETRY_MS } from './purged-r
 export type ConvergenceOutcome = 'resolved' | 'rejected' | 'timeout'
 
 /** What the chain should do after one attempt. */
-export type ConvergenceStep =
-  | { action: 'converged' }
-  | { action: 'retry' }
-  | { action: 'verify' }
+export type ConvergenceStep = { action: 'converged' } | { action: 'retry' } | { action: 'verify' }
 
 /**
  * Pure one-attempt decision: `verify` is terminal — the caller then consults the
@@ -49,10 +46,7 @@ export function nextConvergenceStep(opts: {
  * be un-suppressed.
  * @returns the subset of `lingering` present in `present` (order preserved).
  */
-export function releasableAfterProbe(
-  lingering: readonly string[],
-  present: ReadonlySet<string>,
-): string[] {
+export function releasableAfterProbe(lingering: readonly string[], present: ReadonlySet<string>): string[] {
   return lingering.filter(id => present.has(id))
 }
 
@@ -109,7 +103,11 @@ export function createPurgedConvergence(deps: PurgedConvergenceDeps): PurgedConv
   const retryMs = deps.retryMs ?? PURGED_REFRESH_RETRY_MS
   const attemptTimeoutMs = deps.attemptTimeoutMs ?? retryMs * 2
   const schedule = deps.schedule ?? ((run, ms) => setTimeout(run, ms))
-  const cancel = deps.cancel ?? ((handle) => { clearTimeout(handle as ReturnType<typeof setTimeout>) })
+  const cancel =
+    deps.cancel ??
+    (handle => {
+      clearTimeout(handle as ReturnType<typeof setTimeout>)
+    })
 
   let attempt = 0
   let running = false
@@ -153,9 +151,10 @@ export function createPurgedConvergence(deps: PurgedConvergenceDeps): PurgedConv
    * answer ≠ "not purged").
    */
   const verifyAgainstProbe = (outcome: ConvergenceOutcome): void => {
-    const noAnswer = (): string => outcome === 'resolved'
-      ? `the official refresh kept listing them after ${attempt} attempt(s)`
-      : `the official refresh produced no authoritative answer after ${attempt} attempt(s)`
+    const noAnswer = (): string =>
+      outcome === 'resolved'
+        ? `the official refresh kept listing them after ${attempt} attempt(s)`
+        : `the official refresh produced no authoritative answer after ${attempt} attempt(s)`
     // Snapshot the suppression set BEFORE the probe: an id tombstoned while the probe is
     // in flight must not be judged against a probe answer that predates it (a stale probe
     // could release a genuinely purged id and re-emit its row).
@@ -177,42 +176,57 @@ export function createPurgedConvergence(deps: PurgedConvergenceDeps): PurgedConv
     }
     // One handle PER PROBE: a late settlement of THIS probe may only clear its own watchdog.
     let probeHandle: unknown
-    const clearThisProbe = (): void => { clearProbeWatchdog(probeHandle) }
-    const probed: Promise<ReadonlySet<string> | undefined> = attemptTimeoutMs > 0
-      ? new Promise<ReadonlySet<string> | undefined>((resolve) => {
-        probeHandle = schedule(() => {
-          probeWatchdogs.delete(probeHandle)
-          resolve(undefined)
-        }, attemptTimeoutMs)
-        probeWatchdogs.add(probeHandle)
-        void Promise.resolve(pending).then(
-          (present) => { clearThisProbe(); resolve(present) },
-          () => { clearThisProbe(); resolve(undefined) },
-        )
-      })
-      : Promise.resolve(pending).then(
-        (present) => present,
-        () => undefined,
-      )
-    void probed.then((present) => {
+    const clearThisProbe = (): void => {
+      clearProbeWatchdog(probeHandle)
+    }
+    const probed: Promise<ReadonlySet<string> | undefined> =
+      attemptTimeoutMs > 0
+        ? new Promise<ReadonlySet<string> | undefined>(resolve => {
+            probeHandle = schedule(() => {
+              probeWatchdogs.delete(probeHandle)
+              resolve(undefined)
+            }, attemptTimeoutMs)
+            probeWatchdogs.add(probeHandle)
+            void Promise.resolve(pending).then(
+              present => {
+                clearThisProbe()
+                resolve(present)
+              },
+              () => {
+                clearThisProbe()
+                resolve(undefined)
+              },
+            )
+          })
+        : Promise.resolve(pending).then(
+            present => present,
+            () => undefined,
+          )
+    void probed.then(present => {
       clearThisProbe()
       if (disposed) return
       try {
         if (present === undefined) {
-          deps.warn(`purged rows stay suppressed: ${noAnswer()} and the instance session-list probe gave no ` +
-            'authoritative answer')
+          deps.warn(
+            `purged rows stay suppressed: ${noAnswer()} and the instance session-list probe gave no ` +
+              'authoritative answer',
+          )
           return
         }
         const releasable = releasableAfterProbe(lingering, present)
         if (releasable.length > 0) {
           deps.release?.(releasable)
-          deps.warn(`released the purged-row suppression for ${releasable.length} session(s) the instance still lists ` +
-            '— the archive-set shrink was not a content purge')
+          deps.warn(
+            `released the purged-row suppression for ${releasable.length} session(s) the instance still lists ` +
+              '— the archive-set shrink was not a content purge',
+          )
         }
         const remaining = lingering.filter(id => !releasable.includes(id))
         if (remaining.length > 0) {
-          deps.warn(`purged rows still listed in the official session summaries after ${attempt} refresh attempt(s) ` +
-            `(${remaining.length} row(s)) — they stay suppressed until the summaries converge (a connection generation at the latest)`)
+          deps.warn(
+            `purged rows still listed in the official session summaries after ${attempt} refresh attempt(s) ` +
+              `(${remaining.length} row(s)) — they stay suppressed until the summaries converge (a connection generation at the latest)`,
+          )
         }
       } finally {
         // A throwing release/warn callback must never leave the chain active.
@@ -239,7 +253,10 @@ export function createPurgedConvergence(deps: PurgedConvergenceDeps): PurgedConv
       return
     }
     clearTimer()
-    timer = schedule(() => { timer = undefined; runAttempt() }, retryMs)
+    timer = schedule(() => {
+      timer = undefined
+      runAttempt()
+    }, retryMs)
   }
 
   const runAttempt = (): void => {
@@ -252,7 +269,9 @@ export function createPurgedConvergence(deps: PurgedConvergenceDeps): PurgedConv
     const pending = deps.refresh()
     if (pending === undefined) {
       // No official refresh face: keep the suppression, nothing to verify with.
-      deps.warn('official session-list refresh is unavailable — purged rows stay suppressed until a connection generation')
+      deps.warn(
+        'official session-list refresh is unavailable — purged rows stay suppressed until a connection generation',
+      )
       finish()
       return
     }
@@ -260,15 +279,21 @@ export function createPurgedConvergence(deps: PurgedConvergenceDeps): PurgedConv
       () => 'resolved' as const,
       () => 'rejected' as const,
     )
-    const raced = attemptTimeoutMs > 0
-      ? Promise.race([
-        resolved,
-        new Promise<ConvergenceOutcome>((resolve) => {
-          watchdog = schedule(() => { watchdog = undefined; resolve('timeout') }, attemptTimeoutMs)
-        }),
-      ])
-      : resolved
-    void raced.then((outcome) => { settle(current, outcome) })
+    const raced =
+      attemptTimeoutMs > 0
+        ? Promise.race([
+            resolved,
+            new Promise<ConvergenceOutcome>(resolve => {
+              watchdog = schedule(() => {
+                watchdog = undefined
+                resolve('timeout')
+              }, attemptTimeoutMs)
+            }),
+          ])
+        : resolved
+    void raced.then(outcome => {
+      settle(current, outcome)
+    })
   }
 
   return {

@@ -59,8 +59,10 @@ enum ShellTrafficLightInset {
     /// `superviewIsFlipped` 由调用方读 `NSView.isFlipped`：NSTitlebarView 本机实测**非**
     /// flipped（高 32、y 向上增长、原点在标题栏下沿），故目标 y 要从视图高度折返；flipped
     /// 分支为其它宿主保留。
-    static func delta(current: CGPoint, target: CGPoint,
-                      superviewIsFlipped: Bool, superviewHeight: CGFloat) -> CGVector {
+    static func delta(
+        current: CGPoint, target: CGPoint,
+        superviewIsFlipped: Bool, superviewHeight: CGFloat
+    ) -> CGVector {
         let targetY = superviewIsFlipped ? target.y : superviewHeight - target.y
         return CGVector(dx: target.x - current.x, dy: targetY - current.y)
     }
@@ -73,18 +75,22 @@ enum ShellTrafficLightInset {
         // 锚点 = 最左那盏（本机是 closeButton），不假定 `buttonTypes` 的书写顺序就是视觉
         // 顺序：组平移只依赖「哪盏在最左」，系统若镜像按钮也不会把整组推错方向。
         guard buttons.count == buttonTypes.count,
-              let anchor = buttons.min(by: { $0.frame.minX < $1.frame.minX }),
-              let superview = anchor.superview,
-              buttons.allSatisfy({ $0.superview === superview }) else { return false }
+            let anchor = buttons.min(by: { $0.frame.minX < $1.frame.minX }),
+            let superview = anchor.superview,
+            buttons.allSatisfy({ $0.superview === superview })
+        else { return false }
         let current = CGPoint(x: anchor.frame.midX, y: anchor.frame.midY)
-        let offset = delta(current: current,
-                           target: CGPoint(x: firstCentreX, y: centreY),
-                           superviewIsFlipped: superview.isFlipped,
-                           superviewHeight: superview.bounds.height)
+        let offset = delta(
+            current: current,
+            target: CGPoint(x: firstCentreX, y: centreY),
+            superviewIsFlipped: superview.isFlipped,
+            superviewHeight: superview.bounds.height)
         guard offset.dx != 0 || offset.dy != 0 else { return false }
         for button in buttons {
-            button.setFrameOrigin(NSPoint(x: button.frame.origin.x + offset.dx,
-                                          y: button.frame.origin.y + offset.dy))
+            button.setFrameOrigin(
+                NSPoint(
+                    x: button.frame.origin.x + offset.dx,
+                    y: button.frame.origin.y + offset.dy))
         }
         return true
     }

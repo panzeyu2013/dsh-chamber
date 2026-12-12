@@ -62,15 +62,18 @@ installPageLanguageOwner()
 ;(globalThis as unknown as { __chamberPhaseAttributeInstalled?: unknown }).__chamberPhaseAttributeInstalled =
   installPhaseAttribute(document)
 
-
 installRootTakeoverWatch({
   report: facts => {
-    console.error(`[shell] page root taken over: #root opacity=${facts.opacity} inert=${facts.inert} `
-      + `held ${facts.heldMs}ms (${facts.released
-        ? `released, attempt ${facts.releaseAttempt}`
-        : facts.releaseFailed
-          ? `release write rejected, attempt ${facts.releaseAttempt}`
-          : 'report only: the release budget is spent'})`)
+    console.error(
+      `[shell] page root taken over: #root opacity=${facts.opacity} inert=${facts.inert} ` +
+        `held ${facts.heldMs}ms (${
+          facts.released
+            ? `released, attempt ${facts.releaseAttempt}`
+            : facts.releaseFailed
+              ? `release write rejected, attempt ${facts.releaseAttempt}`
+              : 'report only: the release budget is spent'
+        })`,
+    )
     recordIncident({
       source: 'renderer',
       kind: 'root-takeover',
@@ -79,8 +82,9 @@ installRootTakeoverWatch({
       // action, the post-budget episode is plainly reported, and a release that did
       // not occur is never recorded as one.
       action: facts.released ? 'released' : facts.releaseFailed ? 'release-failed' : 'reported',
-      detail: `opacity=${facts.opacity} inert=${facts.inert} heldMs=${facts.heldMs} `
-        + `trigger=${facts.trigger} release=${facts.releaseAttempt}`,
+      detail:
+        `opacity=${facts.opacity} inert=${facts.inert} heldMs=${facts.heldMs} ` +
+        `trigger=${facts.trigger} release=${facts.releaseAttempt}`,
       at: Date.now(),
     })
   },
@@ -89,5 +93,5 @@ installRootTakeoverWatch({
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />
-  </React.StrictMode>
+  </React.StrictMode>,
 )

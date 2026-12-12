@@ -46,9 +46,9 @@ export interface TransportSubscriptionsDeps extends TransportSubscriptionState {
   /** Best-effort chamber host-package sync over the committed record (null = no
    *  live registration / not a gateway; id rides; the shared execution leg re-reads
    *  the record and fences the dial binding + incarnation). */
-  syncGatewayChamberPluginsFor: (id: string) => Promise<
-    { uploaded: boolean; skipped: boolean; failed?: boolean; error?: string } | null
-  >
+  syncGatewayChamberPluginsFor: (
+    id: string,
+  ) => Promise<{ uploaded: boolean; skipped: boolean; failed?: boolean; error?: string } | null>
   audit: (event: AuditEvent) => void
   logTag: string
 }
@@ -59,14 +59,27 @@ export interface TransportSubscriptionsDeps extends TransportSubscriptionState {
  */
 export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): void {
   const {
-    sm, registrations, publishStatus, sessionRefresh, readySeedEdges, startAutomaticHostSeed,
-    syncGatewayChamberPluginsFor, audit, logTag, lastAuditedPhase, auditRegistered,
-    authRecovery, authRecoveryContext,
+    sm,
+    registrations,
+    publishStatus,
+    sessionRefresh,
+    readySeedEdges,
+    startAutomaticHostSeed,
+    syncGatewayChamberPluginsFor,
+    audit,
+    logTag,
+    lastAuditedPhase,
+    auditRegistered,
+    authRecovery,
+    authRecoveryContext,
   } = deps
 
   /** Fail-closed commit outcome → the bounded auth recovery (the driver owns the
    *  throttle arithmetic; a throttled attempt is DEFERRED, never dropped). */
-  const handleAuthFailed = (id: string, outcome: Extract<ReturnType<ActiveRegistrationRegistry['commit']>, { action: 'revoked' }>): void => {
+  const handleAuthFailed = (
+    id: string,
+    outcome: Extract<ReturnType<ActiveRegistrationRegistry['commit']>, { action: 'revoked' }>,
+  ): void => {
     sessionRefresh.disarm(id)
     if (outcome.recovery !== null) authRecoveryContext.set(id, outcome.recovery)
     authRecovery.notifyFailure(id)
@@ -87,26 +100,30 @@ export function createTransportSubscriptions(deps: TransportSubscriptionsDeps): 
         sourceId: id,
         kind: status.kind,
         transport: status.transport,
-        detail: status.phase === 'error' && status.requiresUserAction
-          ? 'error:requires_user_action'
-          : status.phase,
+        detail: status.phase === 'error' && status.requiresUserAction ? 'error:requires_user_action' : status.phase,
       })
     }
     // Non-secret auth-mode marker（存在性投影）。
-    const auditAuth = status.kind === 'gateway'
-      ? getGatewayToken(id) !== null && getGatewayPassword(id) !== null ? 'token+password'
-        : getGatewayToken(id) !== null ? 'token'
-          : getGatewayPassword(id) !== null ? 'password' : 'none'
-      : 'none'
+    const auditAuth =
+      status.kind === 'gateway'
+        ? getGatewayToken(id) !== null && getGatewayPassword(id) !== null
+          ? 'token+password'
+          : getGatewayToken(id) !== null
+            ? 'token'
+            : getGatewayPassword(id) !== null
+              ? 'password'
+              : 'none'
+        : 'none'
     const auditDetail = `auth:${auditAuth}${status.insecureHttp ? ',http_plaintext' : ''}`
     // Active registration：ready → commit register（同 targetKey 自动退化为 health-only）；
     // 认证 fail-closed → 提交内 revoke；离开 ready → 幂等 revoke。注册参数（URL/UDS/authority/
     // SPKI/认证头）只在提交内从 live 事实派生，本模块不再现读任何一项。
     if (status.phase === 'ready') {
       const attempt = sm.getAttemptFacts(id)
-      const outcome = attempt === null
-        ? { ok: false as const, reason: 'not-ready' as const }
-        : registrations.commit({ kind: 'register', id, transportGen: attempt.tunnelEpoch })
+      const outcome =
+        attempt === null
+          ? { ok: false as const, reason: 'not-ready' as const }
+          : registrations.commit({ kind: 'register', id, transportGen: attempt.tunnelEpoch })
       if (!outcome.ok) {
         console.warn(`${logTag} transport registration commit refused for ${id}: ${outcome.reason}`)
       } else if (outcome.action === 'revoked') {

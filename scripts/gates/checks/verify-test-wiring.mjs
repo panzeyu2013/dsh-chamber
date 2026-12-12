@@ -57,9 +57,7 @@ export { IGNORED_DIRECTORIES, walkFiles }
  * `packages/desktop/release/` (electron-builder output), and scanning build output as
  * source test files would report phantom unwired tests.
  */
-export const TEST_WIRING_IGNORED_DIRECTORIES = new Set(
-  [...IGNORED_DIRECTORIES].filter(name => name !== 'release'),
-)
+export const TEST_WIRING_IGNORED_DIRECTORIES = new Set([...IGNORED_DIRECTORIES].filter(name => name !== 'release'))
 
 /** Wiring forms accepted for one test file. */
 export const TEST_FILE_PATTERN = /\.test\.(?:ts|mjs)$/u
@@ -235,7 +233,9 @@ function manifestScripts(manifestPath) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     const scripts = manifest !== null && typeof manifest === 'object' ? manifest.scripts : undefined
     if (scripts === null || typeof scripts !== 'object') return ''
-    return Object.values(scripts).filter(value => typeof value === 'string').join('\n')
+    return Object.values(scripts)
+      .filter(value => typeof value === 'string')
+      .join('\n')
   } catch {
     return ''
   }
@@ -318,10 +318,7 @@ export function wiringEvidence(repoRoot, testFiles) {
   // Root evidence is the root manifest plus the tool entry points it declares:
   // every repository-level test file is wired from a root script, and reading
   // `scripts/**` wholesale would let an unrelated gate's prose count as wiring.
-  const root = [
-    manifestScripts(join(repoRoot, 'package.json')),
-    rootEntryPointText(repoRoot),
-  ].join('\n')
+  const root = [manifestScripts(join(repoRoot, 'package.json')), rootEntryPointText(repoRoot)].join('\n')
   const byPackage = new Map()
   const packages = new Set()
   for (const file of testFiles) {
@@ -330,10 +327,10 @@ export function wiringEvidence(repoRoot, testFiles) {
   }
   for (const name of packages) {
     const directory = join(repoRoot, 'packages', name)
-    byPackage.set(name, [
-      manifestScripts(join(directory, 'package.json')),
-      helperText(join(directory, 'scripts')),
-    ].join('\n'))
+    byPackage.set(
+      name,
+      [manifestScripts(join(directory, 'package.json')), helperText(join(directory, 'scripts'))].join('\n'),
+    )
   }
   return { root, byPackage }
 }
@@ -368,8 +365,10 @@ export function findUnwiredTests({ testFiles, evidence, allowlist = UNWIRED_ALLO
     if (segments[0] === 'packages' && segments.length > 2) {
       scopes.push({ text: evidence.byPackage.get(segments[1]) ?? '', scopeDir: 'packages/' + segments[1] })
     }
-    const wired = scopes.some(({ text, scopeDir }) => text !== ''
-      && wiringPathReferences(text).some(reference => referenceResolvesToFile(reference, scopeDir, file)))
+    const wired = scopes.some(
+      ({ text, scopeDir }) =>
+        text !== '' && wiringPathReferences(text).some(reference => referenceResolvesToFile(reference, scopeDir, file)),
+    )
     if (!wired) unwired.push(file)
   }
   return { unwired, allowlisted, corpusSize: testFiles.length }
@@ -428,9 +427,7 @@ function main() {
     targets: swiftTargets,
     readFile: file => readTextOrNull(join(REPO_ROOT, file)),
   })
-  const swiftScript = findSwiftTestScript(
-    JSON.parse(readTextOrNull(join(REPO_ROOT, 'package.json')) ?? '{}'),
-  )
+  const swiftScript = findSwiftTestScript(JSON.parse(readTextOrNull(join(REPO_ROOT, 'package.json')) ?? '{}'))
   const swiftProblems = [
     ...swiftVerdict.unwired.map(entry => `${entry.path} — ${entry.reason}`),
     ...swiftVerdict.missingTargets.map(path => `${path} — declared testTarget has no Swift file (empty test target)`),
@@ -438,12 +435,15 @@ function main() {
       script: swiftScript,
       // The darwin gate set is declared in the machine source (gate-surfaces.json);
       // run-checks only derives from it now, so both texts are the wiring surface.
-      runChecksText: (readTextOrNull(join(REPO_ROOT, 'scripts', 'gates', 'runners', 'run-checks.mjs')) ?? '')
-        + (readTextOrNull(join(REPO_ROOT, 'scripts', 'gates', 'registry', 'gate-surfaces.json')) ?? ''),
+      runChecksText:
+        (readTextOrNull(join(REPO_ROOT, 'scripts', 'gates', 'runners', 'run-checks.mjs')) ?? '') +
+        (readTextOrNull(join(REPO_ROOT, 'scripts', 'gates', 'registry', 'gate-surfaces.json')) ?? ''),
     }),
   ]
-  if (swiftTargets.length === 0) swiftProblems.push('macos/Package.swift declares no testTarget — nothing would compile')
-  if (swiftVerdict.corpusSize === 0) swiftProblems.push('macos/Tests holds no Swift test files — a gate that scans nothing has not passed')
+  if (swiftTargets.length === 0)
+    swiftProblems.push('macos/Package.swift declares no testTarget — nothing would compile')
+  if (swiftVerdict.corpusSize === 0)
+    swiftProblems.push('macos/Tests holds no Swift test files — a gate that scans nothing has not passed')
 
   // Manifest shadows: a repeated group key never runs its earlier list.
   const manifestShadows = []
@@ -456,7 +456,9 @@ function main() {
     const text = readTextOrNull(manifest)
     if (text === null) continue
     for (const key of findDuplicateGroupKeys(text)) {
-      manifestShadows.push(`packages/${segments[1]}/scripts/test.mjs — group '${key}' is declared twice (JS keeps the last value, so the earlier list never runs)`)
+      manifestShadows.push(
+        `packages/${segments[1]}/scripts/test.mjs — group '${key}' is declared twice (JS keeps the last value, so the earlier list never runs)`,
+      )
     }
   }
 
@@ -471,7 +473,9 @@ function main() {
   if (listOnly) {
     console.log(`test wiring: ${corpusSize} test file(s), ${unwired.length} unwired`)
     for (const file of unwired) console.log(`  - ${file}`)
-    console.log(`swift wiring: ${swiftVerdict.corpusSize} Swift test file(s) in ${swiftTargets.length} testTarget(s), ${swiftProblems.length} problem(s)`)
+    console.log(
+      `swift wiring: ${swiftVerdict.corpusSize} Swift test file(s) in ${swiftTargets.length} testTarget(s), ${swiftProblems.length} problem(s)`,
+    )
     for (const problem of swiftProblems) console.log(`  - ${problem}`)
     return
   }
@@ -479,16 +483,22 @@ function main() {
     if (unwired.length > 0) {
       console.error(`test wiring: ${unwired.length} test file(s) are on disk but no script runs them:`)
       for (const file of unwired) console.error(`  - ${file}`)
-      console.error('Add each file to its package `test` script (or the owning file list), or record a justified allowlist entry.')
+      console.error(
+        'Add each file to its package `test` script (or the owning file list), or record a justified allowlist entry.',
+      )
     }
     if (manifestShadows.length > 0) {
-      console.error(`test wiring: ${manifestShadows.length} shadowed group list(s) — the file looks wired but never runs:`)
+      console.error(
+        `test wiring: ${manifestShadows.length} shadowed group list(s) — the file looks wired but never runs:`,
+      )
       for (const shadow of manifestShadows) console.error(`  - ${shadow}`)
     }
     if (swiftProblems.length > 0) {
       console.error(`swift test wiring: ${swiftProblems.length} problem(s) — XCTest would not run every file:`)
       for (const problem of swiftProblems) console.error(`  - ${problem}`)
-      console.error('Keep macos/Tests inside Package.swift testTargets with func test* declarations, and reference the Swift-suite script from run-checks.mjs.')
+      console.error(
+        'Keep macos/Tests inside Package.swift testTargets with func test* declarations, and reference the Swift-suite script from run-checks.mjs.',
+      )
     }
     process.exit(1)
   }

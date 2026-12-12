@@ -19,7 +19,10 @@
  */
 import { chamberBridge } from './aggregate-store.ts'
 import {
-  createWorkspace, deleteWorkspace, getInstanceClient, renameWorkspace,
+  createWorkspace,
+  deleteWorkspace,
+  getInstanceClient,
+  renameWorkspace,
   type CreateWorkspaceResult,
 } from './instance-api.ts'
 

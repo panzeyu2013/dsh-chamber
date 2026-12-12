@@ -202,9 +202,10 @@ export function compareLockstep(entries, resolve) {
       lines.push('x tables.json is missing ' + entry.table + ' (the single table must name it)')
       continue
     }
-    const actual = entry.object === undefined
-      ? resolve.constant(entry.source, entry.name)
-      : resolve.objectField(entry.source, entry.object, entry.name)
+    const actual =
+      entry.object === undefined
+        ? resolve.constant(entry.source, entry.name)
+        : resolve.objectField(entry.source, entry.object, entry.name)
     if (actual.state === 'missing-file') {
       failures += 1
       lines.push('x ' + entry.source + ': file does not exist (declared in the lockstep list)')
@@ -219,8 +220,16 @@ export function compareLockstep(entries, resolve) {
     if (actual.value !== expected) {
       failures += 1
       lines.push(
-        'x ' + entry.name + ' (' + entry.source + ') = ' + String(actual.value) +
-        ' but tables.json ' + entry.table + ' = ' + String(expected),
+        'x ' +
+          entry.name +
+          ' (' +
+          entry.source +
+          ') = ' +
+          String(actual.value) +
+          ' but tables.json ' +
+          entry.table +
+          ' = ' +
+          String(expected),
       )
     }
   }
@@ -260,8 +269,7 @@ export function compareConsumers(entries, resolve) {
       failures += 1
       consumerOk = false
       lines.push(
-        'x ' + entry.source + ' no longer reads ' + entry.reference +
-        ' - the ladder is not driven by the single table',
+        'x ' + entry.source + ' no longer reads ' + entry.reference + ' - the ladder is not driven by the single table',
       )
     }
     for (const name of entry.retiredNames ?? []) {
@@ -270,7 +278,9 @@ export function compareConsumers(entries, resolve) {
       if (declaration.test(code)) {
         failures += 1
         consumerOk = false
-        lines.push('x ' + entry.source + ' declares retired ladder constant ' + name + ' again - the table is the only owner')
+        lines.push(
+          'x ' + entry.source + ' declares retired ladder constant ' + name + ' again - the table is the only owner',
+        )
       }
     }
     for (const leaf of Object.keys(ladder)) {
@@ -289,19 +299,27 @@ export function compareConsumers(entries, resolve) {
 /** Negative control: the comparison must flag a deliberately wrong expectation. */
 function selfTest() {
   const resolve = {
-    table: (path) => (path === 'tables.handshakeTimeoutMs' ? 1 : readTable(path)),
+    table: path => (path === 'tables.handshakeTimeoutMs' ? 1 : readTable(path)),
     constant: (source, name) => readConstant(source, name),
     objectField: (source, object, name) => readObjectField(source, object, name),
   }
-  const wrong = [{
-    table: 'tables.handshakeTimeoutMs',
-    source: 'packages/dsh-stream-state/src/tables.ts',
-    name: 'HANDSHAKE_TIMEOUT_MS',
-  }]
+  const wrong = [
+    {
+      table: 'tables.handshakeTimeoutMs',
+      source: 'packages/dsh-stream-state/src/tables.ts',
+      name: 'HANDSHAKE_TIMEOUT_MS',
+    },
+  ]
   const verdict = compareLockstep(wrong, resolve)
   const detected = verdict.failures === 1 && verdict.lines.length === 1
   const retiredVerdict = compareLockstep(
-    [{ table: 'tables.silentTeardownMinMs', source: 'packages/dsh-stream-state/src/tables.ts', name: 'DEFINITELY_NOT_A_CONSTANT' }],
+    [
+      {
+        table: 'tables.silentTeardownMinMs',
+        source: 'packages/dsh-stream-state/src/tables.ts',
+        name: 'DEFINITELY_NOT_A_CONSTANT',
+      },
+    ],
     { table: () => 1, constant: readConstant, objectField: readObjectField },
   )
   const retirementQuiet = retiredVerdict.failures === 0 && retiredVerdict.retired === 1
@@ -309,7 +327,13 @@ function selfTest() {
     console.log('ladder-table parity self-test: ok (a wrong expectation is flagged, a retired constant is quiet)')
     return
   }
-  console.error('ladder-table parity self-test: FAIL (detected=' + String(detected) + ', retirementQuiet=' + String(retirementQuiet) + ')')
+  console.error(
+    'ladder-table parity self-test: FAIL (detected=' +
+      String(detected) +
+      ', retirementQuiet=' +
+      String(retirementQuiet) +
+      ')',
+  )
   process.exit(1)
 }
 
@@ -337,9 +361,15 @@ function main() {
     process.exit(1)
   }
   console.log(
-    'ok ladder-table parity: ' + String(lockstep.checked) + ' constant(s) locked to tables.json' +
-    (lockstep.retired > 0 ? ', ' + String(lockstep.retired) + ' already retired' : '') +
-    ', ' + String(consumers.checked) + '/' + String(CONSUMERS.length) + ' consumer(s) read the table',
+    'ok ladder-table parity: ' +
+      String(lockstep.checked) +
+      ' constant(s) locked to tables.json' +
+      (lockstep.retired > 0 ? ', ' + String(lockstep.retired) + ' already retired' : '') +
+      ', ' +
+      String(consumers.checked) +
+      '/' +
+      String(CONSUMERS.length) +
+      ' consumer(s) read the table',
   )
 }
 

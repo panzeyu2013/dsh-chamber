@@ -75,7 +75,10 @@ export interface ProcessObservation {
 export function parseProcessStat(text: string): { state: string; startTicks: number } | null {
   const close = text.lastIndexOf(')')
   if (close < 0) return null
-  const rest = text.slice(close + 1).trim().split(/\s+/u)
+  const rest = text
+    .slice(close + 1)
+    .trim()
+    .split(/\s+/u)
   if (rest.length < 20) return null
   const state = rest[0]
   const startTicks = Number(rest[19])
@@ -141,8 +144,13 @@ export function currentMachineId(): string | null {
   for (const path of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
     try {
       const value = usableText(readFileSync(path, 'utf8'))
-      if (value !== null) { cachedMachineId = value; return cachedMachineId }
-    } catch { /* try the next source */ }
+      if (value !== null) {
+        cachedMachineId = value
+        return cachedMachineId
+      }
+    } catch {
+      /* try the next source */
+    }
   }
   cachedMachineId = null
   return cachedMachineId
@@ -178,7 +186,9 @@ function linuxBootEpochMs(): number | null {
       const seconds = Number(line.slice('btime '.length).trim())
       return Number.isSafeInteger(seconds) && seconds > 0 ? seconds * 1000 : null
     }
-  } catch { /* fall through to the portable estimate */ }
+  } catch {
+    /* fall through to the portable estimate */
+  }
   return null
 }
 

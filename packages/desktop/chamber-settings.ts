@@ -8,14 +8,19 @@
  * side effects (powerSaveBlocker / setLoginItemSettings / XDG autostart /
  * window lifecycle) live in main.ts.
  */
-import { parseShortcutEnvelope } from './shortcut-document.mjs';
-import { lstatSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { atomicWritePrivateFileNoFollow, atomicWritePrivateFileNoFollowAsync, ensurePrivateDirectoryNoFollow, readPrivateFileNoFollow } from './control-plane-module.ts';
-import { isPlainRecord, preserveFileAside, removeLegacyTmpResidue } from './store-file-hygiene.ts';
+import { parseShortcutEnvelope } from './shortcut-document.mjs'
+import { lstatSync } from 'node:fs'
+import { dirname } from 'node:path'
+import {
+  atomicWritePrivateFileNoFollow,
+  atomicWritePrivateFileNoFollowAsync,
+  ensurePrivateDirectoryNoFollow,
+  readPrivateFileNoFollow,
+} from './control-plane-module.ts'
+import { isPlainRecord, preserveFileAside, removeLegacyTmpResidue } from './store-file-hygiene.ts'
 
 /** Close-window behavior (design 14 D1): hide to tray (dsh keeps running) or quit. */
-export type WindowCloseBehavior = 'hide-to-tray' | 'quit';
+export type WindowCloseBehavior = 'hide-to-tray' | 'quit'
 
 /** Desktop notification settings (design 19 §3.4 + §3.7): opt-in, low-noise by default. */
 export interface ChamberNotificationSettings {
@@ -176,7 +181,7 @@ export const DEFAULT_CHAMBER_SETTINGS: ChamberSettings = {
   debug: {
     enabled: false,
   },
-};
+}
 
 const SETTINGS_KEYS: ReadonlyArray<keyof ChamberSettings> = [
   'windowCloseBehavior',
@@ -190,7 +195,7 @@ const SETTINGS_KEYS: ReadonlyArray<keyof ChamberSettings> = [
   'debug',
   'betaUpdates',
   'shortcutsDocument',
-];
+]
 
 /** Normalize a registry origin (design 18 M4): a valid https:// URL with no
  *  userinfo, reduced to scheme://host (no path/query/hash/trailing slash);
@@ -199,31 +204,31 @@ const SETTINGS_KEYS: ReadonlyArray<keyof ChamberSettings> = [
  *  isAllowedRegistryOrigin (shape-for-shape with the Swift leg); WHATWG
  *  parsing only canonicalizes the accepted value. */
 function normalizeRegistryOrigin(raw: unknown): string | null {
-  if (typeof raw !== 'string' || raw === '') return null;
-  if (!isAllowedRegistryOrigin(raw)) return null;
-  let url: URL;
+  if (typeof raw !== 'string' || raw === '') return null
+  if (!isAllowedRegistryOrigin(raw)) return null
+  let url: URL
   try {
-    url = new URL(raw);
+    url = new URL(raw)
   } catch {
-    return null;
+    return null
   }
-  if (url.protocol !== 'https:') return null;
-  if (url.username !== '' || url.password !== '') return null;
-  if (url.pathname !== '' && url.pathname !== '/') return null;
-  if (url.search !== '' || url.hash !== '') return null;
-  return url.origin;
+  if (url.protocol !== 'https:') return null
+  if (url.username !== '' || url.password !== '') return null
+  if (url.pathname !== '' && url.pathname !== '/') return null
+  if (url.search !== '' || url.hash !== '') return null
+  return url.origin
 }
 
 /** Settings-file size bound, mirroring Swift StartupSettings (1 << 20).
  *  An oversized document is corruption, never a truncated read. */
-export const MAX_SETTINGS_FILE_BYTES = 1 << 20;
+export const MAX_SETTINGS_FILE_BYTES = 1 << 20
 
 /** Desktop shortcut-preferences document bound (design 25 §8.4; the shim enforces the
  *  same bound before writing). The field travels as raw JSON text so a bad/future
  *  document is preserved verbatim instead of being forced through this store's
  *  corrupt-settings discipline; an oversized document is dropped on read and refused by
  *  validatePatch, never parsed. */
-export const MAX_SHORTCUTS_DOCUMENT_CHARS = 65536;
+export const MAX_SHORTCUTS_DOCUMENT_CHARS = 65536
 
 /** Shortcut document shape check (raw JSON text): `{schemaVersion: 1|2, profiles:
  *  plain object}`. Unknown keys (top-level and inside profiles) pass through untouched —
@@ -231,16 +236,16 @@ export const MAX_SHORTCUTS_DOCUMENT_CHARS = 65536;
  *  schemaVersion ABOVE 2 is a future document: readable text, but not installable, so the
  *  shim keeps defaults and never overwrites it. */
 function validateShortcutsDocument(raw: string): { ok: true } | { ok: false; error: string } {
-  const parsed = parseShortcutEnvelope(raw);
-  if ('document' in parsed) return { ok: true };
+  const parsed = parseShortcutEnvelope(raw)
+  if ('document' in parsed) return { ok: true }
   const errors = {
     json: 'shortcutsDocument must be valid JSON',
     object: 'shortcutsDocument must be a JSON object',
     future: 'shortcutsDocument schemaVersion is newer than supported',
     version: 'shortcutsDocument schemaVersion must be 1 or 2',
     profiles: 'shortcutsDocument.profiles must be an object',
-  };
-  return { ok: false, error: errors[parsed.issue] };
+  }
+  return { ok: false, error: errors[parsed.issue] }
 }
 
 /** Encoding discipline mirroring Swift StartupSettings.hasRejectedEncoding:
@@ -248,7 +253,7 @@ function validateShortcutsDocument(raw: string): { ok: true } | { ok: false; err
  *  decodes to under a UTF-8 read) is corruption — the verdict must be explicit,
  *  not silently dependent on the parser's whitespace rules. */
 function hasRejectedSettingsEncoding(raw: string): boolean {
-  return raw.startsWith('\uFEFF') || raw.includes('\u0000');
+  return raw.startsWith('\uFEFF') || raw.includes('\u0000')
 }
 
 /** JSON string-body escape decoding (\uXXXX becomes its literal character) used
@@ -256,35 +261,35 @@ function hasRejectedSettingsEncoding(raw: string): boolean {
  *  so an escaped duplicate key is still one key; non-escape backslashes keep
  *  their next character. */
 function decodeJsonEscapes(raw: string): string {
-  let out = '';
+  let out = ''
   for (let index = 0; index < raw.length; index += 1) {
-    const char = raw[index]!;
+    const char = raw[index]!
     if (char !== '\\') {
-      out += char;
-      continue;
+      out += char
+      continue
     }
-    index += 1;
-    if (index >= raw.length) break;
-    const next = raw[index]!;
-    if (next === '\\') out += '\\';
-    else if (next === '"') out += '"';
-    else if (next === '/') out += '/';
-    else if (next === 'b') out += '\b';
-    else if (next === 'f') out += '\f';
-    else if (next === 'n') out += '\n';
-    else if (next === 'r') out += '\r';
-    else if (next === 't') out += '\t';
+    index += 1
+    if (index >= raw.length) break
+    const next = raw[index]!
+    if (next === '\\') out += '\\'
+    else if (next === '"') out += '"'
+    else if (next === '/') out += '/'
+    else if (next === 'b') out += '\b'
+    else if (next === 'f') out += '\f'
+    else if (next === 'n') out += '\n'
+    else if (next === 'r') out += '\r'
+    else if (next === 't') out += '\t'
     else if (next === 'u') {
-      const hex = raw.slice(index + 1, index + 5);
+      const hex = raw.slice(index + 1, index + 5)
       if (/^[0-9a-fA-F]{4}$/.test(hex)) {
-        out += String.fromCharCode(Number.parseInt(hex, 16));
-        index += 4;
+        out += String.fromCharCode(Number.parseInt(hex, 16))
+        index += 4
       }
     } else {
-      out += next;
+      out += next
     }
   }
-  return out;
+  return out
 }
 
 /** Duplicate JSON keys at ANY nesting level are corruption: JSON.parse keeps the
@@ -292,76 +297,76 @@ function decodeJsonEscapes(raw: string): string {
  *  bytes would yield opposite settings — both flavors must refuse it (mirrors
  *  Swift hasDuplicateJSONKeys, escape-decoded key comparison included). */
 function hasDuplicateJsonKeys(text: string): boolean {
-  const stack: Set<string>[] = [];
-  let inString = false;
-  let escaped = false;
-  let current = '';
-  let pendingKey: string | null = null;
+  const stack: Set<string>[] = []
+  let inString = false
+  let escaped = false
+  let current = ''
+  let pendingKey: string | null = null
   for (const char of text) {
     if (inString) {
-      current += char;
+      current += char
       if (escaped) {
-        escaped = false;
-        continue;
+        escaped = false
+        continue
       }
       if (char === '\\') {
-        escaped = true;
-        continue;
+        escaped = true
+        continue
       }
       if (char === '"') {
-        current = current.slice(0, -1);
-        inString = false;
-        pendingKey = decodeJsonEscapes(current);
-        current = '';
+        current = current.slice(0, -1)
+        inString = false
+        pendingKey = decodeJsonEscapes(current)
+        current = ''
       }
-      continue;
+      continue
     }
     if (char === '"') {
-      inString = true;
-      current = '';
+      inString = true
+      current = ''
     } else if (char === '{') {
-      stack.push(new Set());
+      stack.push(new Set())
     } else if (char === '}') {
-      stack.pop();
+      stack.pop()
     } else if (char === ':' && stack.length > 0 && pendingKey !== null) {
-      const top = stack[stack.length - 1]!;
-      if (top.has(pendingKey)) return true;
-      top.add(pendingKey);
-      pendingKey = null;
+      const top = stack[stack.length - 1]!
+      if (top.has(pendingKey)) return true
+      top.add(pendingKey)
+      pendingKey = null
     }
   }
-  return false;
+  return false
 }
 
 /** WHATWG dot-segment normalization for the strict origin check: only '.'/'..'
  *  and their %2e spellings are dot segments; other escapes stay literal. */
 function normalizeDotSegments(pathValue: string): string {
-  if (pathValue === '') return '';
-  const segments: string[] = [];
+  if (pathValue === '') return ''
+  const segments: string[] = []
   for (const segment of pathValue.split('/')) {
-    const lowered = segment.toLowerCase();
-    if (lowered === '.' || lowered === '%2e') continue;
+    const lowered = segment.toLowerCase()
+    if (lowered === '.' || lowered === '%2e') continue
     if (lowered === '..' || lowered === '.%2e' || lowered === '%2e.' || lowered === '%2e%2e') {
-      if (segments.length > 0) segments.pop();
-      continue;
+      if (segments.length > 0) segments.pop()
+      continue
     }
-    segments.push(segment);
+    segments.push(segment)
   }
-  return segments.join('/');
+  return segments.join('/')
 }
 
 /** Non-ASCII host scalars forbidden by UTS46/bidi/private-use rules (mirror of
  *  Swift StartupSettings.isForbiddenNonAsciiHostScalar): rejected fail-closed. */
 function isForbiddenNonAsciiHostScalar(value: number): boolean {
-  if (value >= 0xE000 && value <= 0xF8FF) return true;
-  if (value >= 0xF0000) return true;
-  if (value >= 0x0590 && value <= 0x08FF) return true;
-  if (value >= 0xFB1D && value <= 0xFDFF) return true;
-  if (value >= 0xFE70 && value <= 0xFEFF) return true;
-  if (value >= 0x10800 && value <= 0x10FFF) return true;
-  if (value >= 0x1E800 && value <= 0x1EFFF) return true;
-  if (value === 0x037A || (value >= 0x2135 && value <= 0x2138)) return true;
-  return /\p{N}/u.test(String.fromCodePoint(value));
+  if (value >= 0xe000 && value <= 0xf8ff) return true
+  if (value >= 0xf0000) return true
+  if (value >= 0x0590 && value <= 0x08ff) return true
+  if (value >= 0xfb1d && value <= 0xfdff) return true
+  if (value >= 0xfe70 && value <= 0xfeff) return true
+  if (value >= 0x10800 && value <= 0x10fff) return true
+  if (value >= 0x1e800 && value <= 0x1efff) return true
+  if (value === 0x037a || (value >= 0x2135 && value <= 0x2138)) return true
+  return /\p{N}/u.test(String.fromCodePoint(value))
 }
 
 /** Strict registry-origin shape check, shape-for-shape with Swift
@@ -371,53 +376,57 @@ function isForbiddenNonAsciiHostScalar(value: number): boolean {
  *  backslashes). Only when this accepts may normalizeRegistryOrigin canonicalize
  *  the value — both flavors accept/reject the same shapes. */
 function isAllowedRegistryOrigin(raw: string): boolean {
-  const stripped = raw.replace(/[\t\n\r]/g, '');
-  if (!stripped.toLowerCase().startsWith('https:')) return false;
-  let rest = stripped.slice('https:'.length);
-  if (rest.startsWith('//')) rest = rest.slice(2);
+  const stripped = raw.replace(/[\t\n\r]/g, '')
+  if (!stripped.toLowerCase().startsWith('https:')) return false
+  let rest = stripped.slice('https:'.length)
+  if (rest.startsWith('//')) rest = rest.slice(2)
   const markerIndexes = [rest.indexOf('/'), rest.indexOf('?'), rest.indexOf('#')]
     .filter(index => index >= 0)
-    .sort((a, b) => a - b);
-  const authorityEnd = markerIndexes.length > 0 ? markerIndexes[0]! : rest.length;
-  const authority = rest.slice(0, authorityEnd);
-  const tail = rest.slice(authorityEnd);
-  if (authority === '' || authority.includes('@') || authority.includes('\\')) return false;
-  const parts = authority.split(':');
-  if (parts.length > 2) return false;
-  const host = parts[0]!;
-  if (host === '') return false;
+    .sort((a, b) => a - b)
+  const authorityEnd = markerIndexes.length > 0 ? markerIndexes[0]! : rest.length
+  const authority = rest.slice(0, authorityEnd)
+  const tail = rest.slice(authorityEnd)
+  if (authority === '' || authority.includes('@') || authority.includes('\\')) return false
+  const parts = authority.split(':')
+  if (parts.length > 2) return false
+  const host = parts[0]!
+  if (host === '') return false
   if (parts.length === 2) {
-    const portText = parts[1]!;
-    if (!/^[0-9]+$/.test(portText)) return false;
-    const port = Number(portText);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+    const portText = parts[1]!
+    if (!/^[0-9]+$/.test(portText)) return false
+    const port = Number(portText)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false
   }
   for (const scalar of host) {
-    const value = scalar.codePointAt(0)!;
-    const asciiAllowed = (value >= 0x30 && value <= 0x39) || (value >= 0x41 && value <= 0x5A)
-      || (value >= 0x61 && value <= 0x7A) || value === 0x2E || value === 0x2D || value === 0x5F;
-    if (asciiAllowed) continue;
-    if (value <= 0x7F) return false;
-    if (isForbiddenNonAsciiHostScalar(value)) return false;
-    if (/\p{L}/u.test(scalar) || /\p{N}/u.test(scalar)) continue;
-    return false;
+    const value = scalar.codePointAt(0)!
+    const asciiAllowed =
+      (value >= 0x30 && value <= 0x39) ||
+      (value >= 0x41 && value <= 0x5a) ||
+      (value >= 0x61 && value <= 0x7a) ||
+      value === 0x2e ||
+      value === 0x2d ||
+      value === 0x5f
+    if (asciiAllowed) continue
+    if (value <= 0x7f) return false
+    if (isForbiddenNonAsciiHostScalar(value)) return false
+    if (/\p{L}/u.test(scalar) || /\p{N}/u.test(scalar)) continue
+    return false
   }
-  let pathOnly = '';
-  let remainder = '';
-  let markerSeen = false;
+  let pathOnly = ''
+  let remainder = ''
+  let markerSeen = false
   for (const char of tail) {
     if (!markerSeen && (char === '?' || char === '#')) {
-      markerSeen = true;
-      continue;
+      markerSeen = true
+      continue
     }
-    if (markerSeen) remainder += char;
-    else pathOnly += char;
+    if (markerSeen) remainder += char
+    else pathOnly += char
   }
-  if (markerSeen && remainder !== '') return false;
-  const normalized = normalizeDotSegments(pathOnly);
-  return normalized === '' || normalized === '/';
+  if (markerSeen && remainder !== '') return false
+  const normalized = normalizeDotSegments(pathOnly)
+  return normalized === '' || normalized === '/'
 }
-
 
 const NOTIFICATION_SETTINGS_KEYS: ReadonlyArray<keyof ChamberNotificationSettings> = [
   'enabled',
@@ -426,20 +435,20 @@ const NOTIFICATION_SETTINGS_KEYS: ReadonlyArray<keyof ChamberNotificationSetting
   'onAsk',
   'onRequest',
   'badgeEnabled',
-];
+]
 
 /** 嵌套 notifications 归一：缺失/非法值回落默认（持久化读路径；响亮校验在 validatePatch）；非对象整组回落。 */
 function normalizeNotificationSettings(input: unknown): ChamberNotificationSettings {
-  const notifications: ChamberNotificationSettings = { ...DEFAULT_CHAMBER_SETTINGS.notifications };
-  if (!isPlainRecord(input)) return notifications;
-  const record = input as Record<string, unknown>;
-  if (typeof record.enabled === 'boolean') notifications.enabled = record.enabled;
-  if (record.mode === 'hidden-only' || record.mode === 'always') notifications.mode = record.mode;
-  if (typeof record.onComplete === 'boolean') notifications.onComplete = record.onComplete;
-  if (typeof record.onAsk === 'boolean') notifications.onAsk = record.onAsk;
-  if (typeof record.onRequest === 'boolean') notifications.onRequest = record.onRequest;
-  if (typeof record.badgeEnabled === 'boolean') notifications.badgeEnabled = record.badgeEnabled;
-  return notifications;
+  const notifications: ChamberNotificationSettings = { ...DEFAULT_CHAMBER_SETTINGS.notifications }
+  if (!isPlainRecord(input)) return notifications
+  const record = input as Record<string, unknown>
+  if (typeof record.enabled === 'boolean') notifications.enabled = record.enabled
+  if (record.mode === 'hidden-only' || record.mode === 'always') notifications.mode = record.mode
+  if (typeof record.onComplete === 'boolean') notifications.onComplete = record.onComplete
+  if (typeof record.onAsk === 'boolean') notifications.onAsk = record.onAsk
+  if (typeof record.onRequest === 'boolean') notifications.onRequest = record.onRequest
+  if (typeof record.badgeEnabled === 'boolean') notifications.badgeEnabled = record.badgeEnabled
+  return notifications
 }
 
 const SESSION_TODO_SETTINGS_KEYS: ReadonlyArray<keyof ChamberSessionTodoSettings> = [
@@ -447,64 +456,63 @@ const SESSION_TODO_SETTINGS_KEYS: ReadonlyArray<keyof ChamberSessionTodoSettings
   'onComplete',
   'onAsk',
   'onRequest',
-];
+]
 
 /** 嵌套 sessionTodo 归一：缺失/非法值回落默认（持久化读路径；响亮校验在 validatePatch）；非对象整组回落。 */
 function normalizeSessionTodoSettings(input: unknown): ChamberSessionTodoSettings {
-  const sessionTodo: ChamberSessionTodoSettings = { ...DEFAULT_CHAMBER_SETTINGS.sessionTodo };
-  if (!isPlainRecord(input)) return sessionTodo;
-  const record = input as Record<string, unknown>;
-  if (typeof record.enabled === 'boolean') sessionTodo.enabled = record.enabled;
-  if (typeof record.onComplete === 'boolean') sessionTodo.onComplete = record.onComplete;
-  if (typeof record.onAsk === 'boolean') sessionTodo.onAsk = record.onAsk;
-  if (typeof record.onRequest === 'boolean') sessionTodo.onRequest = record.onRequest;
-  return sessionTodo;
+  const sessionTodo: ChamberSessionTodoSettings = { ...DEFAULT_CHAMBER_SETTINGS.sessionTodo }
+  if (!isPlainRecord(input)) return sessionTodo
+  const record = input as Record<string, unknown>
+  if (typeof record.enabled === 'boolean') sessionTodo.enabled = record.enabled
+  if (typeof record.onComplete === 'boolean') sessionTodo.onComplete = record.onComplete
+  if (typeof record.onAsk === 'boolean') sessionTodo.onAsk = record.onAsk
+  if (typeof record.onRequest === 'boolean') sessionTodo.onRequest = record.onRequest
+  return sessionTodo
 }
 
-const DEBUG_SETTINGS_KEYS: ReadonlyArray<keyof ChamberDebugSettings> = ['enabled'];
+const DEBUG_SETTINGS_KEYS: ReadonlyArray<keyof ChamberDebugSettings> = ['enabled']
 
 /** 嵌套 debug 归一：缺失/非法值回落默认（持久化读路径；响亮校验在 validatePatch）；非对象整组回落。 */
 function normalizeDebugSettings(input: unknown): ChamberDebugSettings {
-  const debug: ChamberDebugSettings = { ...DEFAULT_CHAMBER_SETTINGS.debug };
-  if (!isPlainRecord(input)) return debug;
-  const record = input as Record<string, unknown>;
-  if (typeof record.enabled === 'boolean') debug.enabled = record.enabled;
-  return debug;
+  const debug: ChamberDebugSettings = { ...DEFAULT_CHAMBER_SETTINGS.debug }
+  if (!isPlainRecord(input)) return debug
+  const record = input as Record<string, unknown>
+  if (typeof record.enabled === 'boolean') debug.enabled = record.enabled
+  return debug
 }
 
 /** Validate and normalize an unknown settings payload; unknown keys ignored. */
 export function normalizeSettings(input: unknown): ChamberSettings {
-  const base: ChamberSettings = { ...DEFAULT_CHAMBER_SETTINGS };
-  if (input === null || typeof input !== 'object') return base;
-  const record = input as Record<string, unknown>;
+  const base: ChamberSettings = { ...DEFAULT_CHAMBER_SETTINGS }
+  if (input === null || typeof input !== 'object') return base
+  const record = input as Record<string, unknown>
   if (record.windowCloseBehavior === 'hide-to-tray' || record.windowCloseBehavior === 'quit') {
-    base.windowCloseBehavior = record.windowCloseBehavior;
+    base.windowCloseBehavior = record.windowCloseBehavior
   }
-  if (typeof record.launchAtLogin === 'boolean') base.launchAtLogin = record.launchAtLogin;
-  if (typeof record.keepAwake === 'boolean') base.keepAwake = record.keepAwake;
-  if (typeof record.quitConfirmation === 'boolean') base.quitConfirmation = record.quitConfirmation;
-  if (typeof record.vscodeOpenInNewWindow === 'boolean') base.vscodeOpenInNewWindow = record.vscodeOpenInNewWindow;
-  const origin = normalizeRegistryOrigin(record.registryOrigin);
-  if (origin !== null) base.registryOrigin = origin;
+  if (typeof record.launchAtLogin === 'boolean') base.launchAtLogin = record.launchAtLogin
+  if (typeof record.keepAwake === 'boolean') base.keepAwake = record.keepAwake
+  if (typeof record.quitConfirmation === 'boolean') base.quitConfirmation = record.quitConfirmation
+  if (typeof record.vscodeOpenInNewWindow === 'boolean') base.vscodeOpenInNewWindow = record.vscodeOpenInNewWindow
+  const origin = normalizeRegistryOrigin(record.registryOrigin)
+  if (origin !== null) base.registryOrigin = origin
   if (record.notifications !== undefined) {
-    base.notifications = normalizeNotificationSettings(record.notifications);
+    base.notifications = normalizeNotificationSettings(record.notifications)
   }
   if (record.sessionTodo !== undefined) {
-    base.sessionTodo = normalizeSessionTodoSettings(record.sessionTodo);
+    base.sessionTodo = normalizeSessionTodoSettings(record.sessionTodo)
   }
   if (record.debug !== undefined) {
-    base.debug = normalizeDebugSettings(record.debug);
+    base.debug = normalizeDebugSettings(record.debug)
   }
   // beta 偏好可选：缺省保持「未设置」（绝不把缺省落成 false，否则一次读盘就把
   // 「未表态」变成「明确关闭」，未来默认值无法演进）。
-  if (typeof record.betaUpdates === 'boolean') base.betaUpdates = record.betaUpdates;
+  if (typeof record.betaUpdates === 'boolean') base.betaUpdates = record.betaUpdates
   // 快捷键文档可选：读路径**不解析**（保原文），只判 string + 字节上限；坏 JSON/未来
   // 版本故意留到 shim 侧判「不可读」——那样原文仍在文件里、首次编辑绝不覆盖它。
-  if (typeof record.shortcutsDocument === 'string'
-    && record.shortcutsDocument.length <= MAX_SHORTCUTS_DOCUMENT_CHARS) {
-    base.shortcutsDocument = record.shortcutsDocument;
+  if (typeof record.shortcutsDocument === 'string' && record.shortcutsDocument.length <= MAX_SHORTCUTS_DOCUMENT_CHARS) {
+    base.shortcutsDocument = record.shortcutsDocument
   }
-  return base;
+  return base
 }
 
 /** Whether the persisted file's key set is well-formed (unknown keys are a
@@ -514,47 +522,56 @@ export function normalizeSettings(input: unknown): ChamberSettings {
  *  registryOrigin, since a trust-relevant value must not be silently
  *  reinterpreted. */
 function isValidSettingsFile(input: unknown): input is Record<string, unknown> {
-  if (!isPlainRecord(input)) return false;
-  const record = input as Record<string, unknown>;
-  if (record.windowCloseBehavior !== undefined
-    && record.windowCloseBehavior !== 'hide-to-tray'
-    && record.windowCloseBehavior !== 'quit') return false;
-  for (const key of ['launchAtLogin', 'keepAwake', 'quitConfirmation', 'vscodeOpenInNewWindow', 'betaUpdates'] as const) {
-    if (record[key] !== undefined && typeof record[key] !== 'boolean') return false;
+  if (!isPlainRecord(input)) return false
+  const record = input as Record<string, unknown>
+  if (
+    record.windowCloseBehavior !== undefined &&
+    record.windowCloseBehavior !== 'hide-to-tray' &&
+    record.windowCloseBehavior !== 'quit'
+  )
+    return false
+  for (const key of [
+    'launchAtLogin',
+    'keepAwake',
+    'quitConfirmation',
+    'vscodeOpenInNewWindow',
+    'betaUpdates',
+  ] as const) {
+    if (record[key] !== undefined && typeof record[key] !== 'boolean') return false
   }
   // Once persisted, an invalid trust anchor is corruption, not a silent switch back to the public default registry.
-  if (record.registryOrigin !== undefined && normalizeRegistryOrigin(record.registryOrigin) === null) return false;
+  if (record.registryOrigin !== undefined && normalizeRegistryOrigin(record.registryOrigin) === null) return false
   // Nested notifications shape: must be an object with correctly-typed known
   // fields (unknown nested keys stay a forward-compat tolerance); an invalid
   // `mode` is corruption — silently flipping 'always' back to 'hidden-only'
   // would change notification behavior without the user's consent.
   if (record.notifications !== undefined) {
-    const notifications = record.notifications;
-    if (!isPlainRecord(notifications)) return false;
-    const nested = notifications as Record<string, unknown>;
-    if (nested.mode !== undefined && nested.mode !== 'hidden-only' && nested.mode !== 'always') return false;
+    const notifications = record.notifications
+    if (!isPlainRecord(notifications)) return false
+    const nested = notifications as Record<string, unknown>
+    if (nested.mode !== undefined && nested.mode !== 'hidden-only' && nested.mode !== 'always') return false
     for (const key of ['enabled', 'onComplete', 'onAsk', 'onRequest', 'badgeEnabled'] as const) {
-      if (nested[key] !== undefined && typeof nested[key] !== 'boolean') return false;
+      if (nested[key] !== undefined && typeof nested[key] !== 'boolean') return false
     }
   }
   // Nested sessionTodo shape: same discipline — a wrongly typed sub-block is
   // corruption, never a silent reinterpretation of the user's UI choice.
   if (record.sessionTodo !== undefined) {
-    const sessionTodo = record.sessionTodo;
-    if (!isPlainRecord(sessionTodo)) return false;
-    const nested = sessionTodo as Record<string, unknown>;
+    const sessionTodo = record.sessionTodo
+    if (!isPlainRecord(sessionTodo)) return false
+    const nested = sessionTodo as Record<string, unknown>
     for (const key of ['enabled', 'onComplete', 'onAsk', 'onRequest'] as const) {
-      if (nested[key] !== undefined && typeof nested[key] !== 'boolean') return false;
+      if (nested[key] !== undefined && typeof nested[key] !== 'boolean') return false
     }
   }
   // Nested debug shape: same discipline.
   if (record.debug !== undefined) {
-    const debug = record.debug;
-    if (!isPlainRecord(debug)) return false;
-    const nested = debug as Record<string, unknown>;
-    if (nested.enabled !== undefined && typeof nested.enabled !== 'boolean') return false;
+    const debug = record.debug
+    if (!isPlainRecord(debug)) return false
+    const nested = debug as Record<string, unknown>
+    if (nested.enabled !== undefined && typeof nested.enabled !== 'boolean') return false
   }
-  return true;
+  return true
 }
 
 /** The read outcome callers need to decide whether an OS-level side effect (the
@@ -563,7 +580,7 @@ function isValidSettingsFile(input: unknown): input is Record<string, unknown> {
  *  preservation: reading the renamed-to-`*.corrupt` state as `missing` would
  *  replay `launchAtLogin:false` and silently unregister the login item one
  *  launch later, so the sibling keeps the state indeterminate. */
-export type SettingsFileState = 'missing' | 'ok' | 'corrupt';
+export type SettingsFileState = 'missing' | 'ok' | 'corrupt'
 
 /**
  * Read the settings file: missing → defaults; corrupt → PRESERVE as
@@ -573,13 +590,15 @@ export type SettingsFileState = 'missing' | 'ok' | 'corrupt';
  * treated as a user instruction to change an OS-level side effect (the login
  * item); the missing-live-plus-corrupt-sibling launch reports `corrupt` too.
  */
-export function readSettingsFile(
-  filePath: string,
-): { settings: ChamberSettings; notice: string | null; state: SettingsFileState } {
+export function readSettingsFile(filePath: string): {
+  settings: ChamberSettings
+  notice: string | null
+  state: SettingsFileState
+} {
   // One-time crash-residue sweep of the legacy write path's FIXED
   // `${filePath}.tmp` residue at the startup load (see removeLegacyTmpResidue).
-  removeLegacyTmpResidue(filePath);
-  let raw: string;
+  removeLegacyTmpResidue(filePath)
+  let raw: string
   try {
     // No-follow / single-link / inode read discipline as the credential mirrors:
     // the file is non-secret but carries the registry trust anchor and is 0600,
@@ -587,7 +606,7 @@ export function readSettingsFile(
     // a historical loose (0644) file to 0600 on first read; ENOENT → defaults;
     // anything unsafe (planted symlink / multi-link leaf) is loud + preserved as
     // `*.corrupt`, never read through.
-    raw = readPrivateFileNoFollow(filePath, { tightenMode: 0o600, maxBytes: MAX_SETTINGS_FILE_BYTES }).value;
+    raw = readPrivateFileNoFollow(filePath, { tightenMode: 0o600, maxBytes: MAX_SETTINGS_FILE_BYTES }).value
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       // The live file is gone, but a preserved `*.corrupt` sibling proves the
@@ -599,28 +618,28 @@ export function readSettingsFile(
           settings: { ...DEFAULT_CHAMBER_SETTINGS },
           notice: `chamber settings missing but the preserved corrupt copy ${filePath}.corrupt exists; using defaults`,
           state: 'corrupt',
-        };
+        }
       }
-      return { settings: { ...DEFAULT_CHAMBER_SETTINGS }, notice: null, state: 'missing' };
+      return { settings: { ...DEFAULT_CHAMBER_SETTINGS }, notice: null, state: 'missing' }
     }
-    const notice = `chamber settings unreadable (${String(error)}); using defaults`;
-    preserveCorrupt(filePath);
-    return { settings: { ...DEFAULT_CHAMBER_SETTINGS }, notice, state: 'corrupt' };
+    const notice = `chamber settings unreadable (${String(error)}); using defaults`
+    preserveCorrupt(filePath)
+    return { settings: { ...DEFAULT_CHAMBER_SETTINGS }, notice, state: 'corrupt' }
   }
   try {
     // 双 flavor 严格度对齐：Swift StartupSettings 判损坏的形态在共享读取器上
     // 同样成立——编码（BOM/裸 NUL）、任意层级的重复 JSON 键（JSON.parse 取最后
     // 一个而 JSONSerialization 取第一个，同一字节流结论相反）与大小上限
     // （maxBytes 拒绝而非截断）。registryOrigin 由 isAllowedRegistryOrigin 单源。
-    if (hasRejectedSettingsEncoding(raw)) throw new Error('settings file has an unsupported encoding (BOM/NUL)');
-    if (hasDuplicateJsonKeys(raw)) throw new Error('settings file has duplicate JSON keys');
-    const parsed: unknown = JSON.parse(raw);
-    if (!isValidSettingsFile(parsed)) throw new Error('settings file is not an object');
-    return { settings: normalizeSettings(parsed), notice: null, state: 'ok' };
+    if (hasRejectedSettingsEncoding(raw)) throw new Error('settings file has an unsupported encoding (BOM/NUL)')
+    if (hasDuplicateJsonKeys(raw)) throw new Error('settings file has duplicate JSON keys')
+    const parsed: unknown = JSON.parse(raw)
+    if (!isValidSettingsFile(parsed)) throw new Error('settings file is not an object')
+    return { settings: normalizeSettings(parsed), notice: null, state: 'ok' }
   } catch (error) {
-    const notice = `chamber settings corrupt (${String(error)}); preserved as *.corrupt, using defaults`;
-    preserveCorrupt(filePath);
-    return { settings: { ...DEFAULT_CHAMBER_SETTINGS }, notice, state: 'corrupt' };
+    const notice = `chamber settings corrupt (${String(error)}); preserved as *.corrupt, using defaults`
+    preserveCorrupt(filePath)
+    return { settings: { ...DEFAULT_CHAMBER_SETTINGS }, notice, state: 'corrupt' }
   }
 }
 
@@ -630,13 +649,13 @@ export function readSettingsFile(
  *  directory is ensured owner-only (0700) first. The explicit mode keeps the
  *  file owner-only on every replace (the registry origin is a trust anchor). */
 export function writeSettingsFile(filePath: string, settings: ChamberSettings): void {
-  ensurePrivateDirectoryNoFollow(dirname(filePath), 0o700);
-  atomicWritePrivateFileNoFollow(filePath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+  ensurePrivateDirectoryNoFollow(dirname(filePath), 0o700)
+  atomicWritePrivateFileNoFollow(filePath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 })
 }
 
 export async function writeSettingsFileAsync(filePath: string, settings: ChamberSettings): Promise<void> {
-  ensurePrivateDirectoryNoFollow(dirname(filePath), 0o700);
-  await atomicWritePrivateFileNoFollowAsync(filePath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+  ensurePrivateDirectoryNoFollow(dirname(filePath), 0o700)
+  await atomicWritePrivateFileNoFollowAsync(filePath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 })
 }
 
 /** Does the preserved `*.corrupt` evidence sibling exist?
@@ -644,26 +663,23 @@ export async function writeSettingsFileAsync(filePath: string, settings: Chamber
  *  matching the no-follow discipline of the read path. */
 function corruptSiblingExists(filePath: string): boolean {
   try {
-    lstatSync(`${filePath}.corrupt`);
-    return true;
+    lstatSync(`${filePath}.corrupt`)
+    return true
   } catch {
-    return false;
+    return false
   }
 }
 
 function preserveCorrupt(filePath: string): void {
   // The rename is single-sourced in store-file-hygiene.preserveFileAside; only the failure wording is store-specific.
-  const result = preserveFileAside(filePath, '.corrupt');
-  if (!result.ok) console.error(`[chamber-settings] 保留损坏设置文件失败：`, result.error);
+  const result = preserveFileAside(filePath, '.corrupt')
+  if (!result.ok) console.error(`[chamber-settings] 保留损坏设置文件失败：`, result.error)
 }
 
 /** 关窗隐藏到托盘的「恢复入口可用」判定（design 14 D1）：macOS Dock 图标常驻
  *  （激活即恢复窗口），其余平台必须有托盘。 */
-export function closeToTrayRecoveryAvailable(
-  platform: NodeJS.Platform,
-  trayAvailable: boolean,
-): boolean {
-  return platform === 'darwin' || trayAvailable;
+export function closeToTrayRecoveryAvailable(platform: NodeJS.Platform, trayAvailable: boolean): boolean {
+  return platform === 'darwin' || trayAvailable
 }
 
 /** Platform capability gates (design 14 D6/D1; design 21 M4: launchAtLogin on
@@ -690,13 +706,13 @@ export function computeSupported(
     badgeSupported: platform === 'darwin' || platform === 'linux',
     debugInspectable: flavor === 'swift',
     betaUpdatesSupported,
-  };
+  }
 }
 
 /** The three outcomes a main-window `close` request can resolve to before the
  *  quit gate runs; `defer-quit` keeps the window alive while the decision is
  *  pending — it is ONLY destroyed once the exit is confirmed. */
-export type MainWindowCloseAction = 'hide' | 'defer-quit' | 'close';
+export type MainWindowCloseAction = 'hide' | 'defer-quit' | 'close'
 
 /**
  * Route a main-window close request. A close that would end in a quit is
@@ -717,10 +733,10 @@ export function decideMainWindowClose(input: {
   updateRestartArmed: boolean
 }): MainWindowCloseAction {
   if (shouldHideToTray(input.behavior, input.recoveryAvailable, input.quitRequested, input.updateRestartArmed)) {
-    return 'hide';
+    return 'hide'
   }
-  if (input.quitConfirmed || input.updateRestartArmed) return 'close';
-  return 'defer-quit';
+  if (input.quitConfirmed || input.updateRestartArmed) return 'close'
+  return 'defer-quit'
 }
 
 /**
@@ -734,8 +750,8 @@ export function launchAtLoginReconcileDecision(
   state: SettingsFileState,
   launchAtLogin: boolean,
 ): { action: 'apply'; enabled: boolean } | { action: 'skip'; reason: 'corrupt-settings' } {
-  if (state === 'corrupt') return { action: 'skip', reason: 'corrupt-settings' };
-  return { action: 'apply', enabled: launchAtLogin };
+  if (state === 'corrupt') return { action: 'skip', reason: 'corrupt-settings' }
+  return { action: 'apply', enabled: launchAtLogin }
 }
 
 /** The subset of Electron's LoginItemSettings the read-back validates
@@ -763,16 +779,16 @@ export function verifyLaunchAtLoginReadBack(
     return {
       ok: false,
       error: 'login item registered but macOS requires user approval (System Settings > General > Login Items)',
-    };
+    }
   }
-  const actual = observed.openAtLogin;
+  const actual = observed.openAtLogin
   if (typeof actual !== 'boolean') {
-    return { ok: false, error: 'login item read-back unavailable (getLoginItemSettings returned no openAtLogin)' };
+    return { ok: false, error: 'login item read-back unavailable (getLoginItemSettings returned no openAtLogin)' }
   }
   if (actual !== requested) {
-    return { ok: false, error: `login item read-back mismatch: requested openAtLogin=${requested}, observed ${actual}` };
+    return { ok: false, error: `login item read-back mismatch: requested openAtLogin=${requested}, observed ${actual}` }
   }
-  return { ok: true };
+  return { ok: true }
 }
 
 /**
@@ -790,7 +806,7 @@ export function shouldHideToTray(
   quitRequested: boolean,
   updateRestartArmed = false,
 ): boolean {
-  return behavior === 'hide-to-tray' && recoveryAvailable && !quitRequested && !updateRestartArmed;
+  return behavior === 'hide-to-tray' && recoveryAvailable && !quitRequested && !updateRestartArmed
 }
 
 /**
@@ -808,7 +824,7 @@ export function shouldUpdaterQuitTakeOver(
   updateRestartArmed: boolean,
   windowAlive: boolean,
 ): boolean {
-  return !quitRequested && updateRestartArmed && !windowAlive;
+  return !quitRequested && updateRestartArmed && !windowAlive
 }
 
 /**
@@ -822,11 +838,11 @@ export function computeQuitRisk(input: {
   localRunning: boolean
   updateDownloadReady: boolean
 }): { needsConfirm: boolean; reasons: string[] } {
-  if (input.updateDownloadReady) return { needsConfirm: false, reasons: [] };
-  if (!input.quitConfirmation) return { needsConfirm: false, reasons: [] };
-  const reasons: string[] = [];
-  if (input.localRunning) reasons.push('正在运行的本地 dsh 实例');
-  return { needsConfirm: reasons.length > 0, reasons };
+  if (input.updateDownloadReady) return { needsConfirm: false, reasons: [] }
+  if (!input.quitConfirmation) return { needsConfirm: false, reasons: [] }
+  const reasons: string[] = []
+  if (input.localRunning) reasons.push('正在运行的本地 dsh 实例')
+  return { needsConfirm: reasons.length > 0, reasons }
 }
 
 /** Validate a renderer-supplied settings patch: known keys + types only. Failures
@@ -837,56 +853,60 @@ export function validatePatch(
   patch: unknown,
 ): { ok: true; patch: Partial<ChamberSettings> } | { ok: false; error: string; code?: string } {
   if (!isPlainRecord(patch)) {
-    return { ok: false, error: 'settings patch must be an object' };
+    return { ok: false, error: 'settings patch must be an object' }
   }
-  const record = patch as Record<string, unknown>;
-  const result: Partial<ChamberSettings> = {};
+  const record = patch as Record<string, unknown>
+  const result: Partial<ChamberSettings> = {}
   for (const key of Object.keys(record)) {
     if (!(SETTINGS_KEYS as readonly string[]).includes(key)) {
-      return { ok: false, error: `unknown setting key: ${key}` };
+      return { ok: false, error: `unknown setting key: ${key}` }
     }
     if (key === 'windowCloseBehavior') {
       if (record[key] !== 'hide-to-tray' && record[key] !== 'quit') {
-        return { ok: false, error: 'windowCloseBehavior must be "hide-to-tray" or "quit"' };
+        return { ok: false, error: 'windowCloseBehavior must be "hide-to-tray" or "quit"' }
       }
-      result.windowCloseBehavior = record[key] as WindowCloseBehavior;
+      result.windowCloseBehavior = record[key] as WindowCloseBehavior
     } else if (key === 'registryOrigin') {
-      const origin = normalizeRegistryOrigin(record[key]);
+      const origin = normalizeRegistryOrigin(record[key])
       if (origin === null) {
-        return { ok: false, error: 'registryOrigin must be a valid https:// URL without credentials', code: 'invalid-registry-origin' };
+        return {
+          ok: false,
+          error: 'registryOrigin must be a valid https:// URL without credentials',
+          code: 'invalid-registry-origin',
+        }
       }
-      result.registryOrigin = origin;
+      result.registryOrigin = origin
     } else if (key === 'notifications') {
-      const validated = validateNotificationSettingsPatch(record[key]);
-      if (!validated.ok) return validated;
+      const validated = validateNotificationSettingsPatch(record[key])
+      if (!validated.ok) return validated
       // Partial 嵌套 patch 经 record 投影存入，由 applySettingsPatch deep-merge 补全为完整对象。
-      (result as Record<string, unknown>)[key] = validated.patch;
+      ;(result as Record<string, unknown>)[key] = validated.patch
     } else if (key === 'sessionTodo') {
-      const validated = validateSessionTodoSettingsPatch(record[key]);
-      if (!validated.ok) return validated;
-      (result as Record<string, unknown>)[key] = validated.patch;
+      const validated = validateSessionTodoSettingsPatch(record[key])
+      if (!validated.ok) return validated
+      ;(result as Record<string, unknown>)[key] = validated.patch
     } else if (key === 'debug') {
-      const validated = validateDebugSettingsPatch(record[key]);
-      if (!validated.ok) return validated;
-      (result as Record<string, unknown>)[key] = validated.patch;
+      const validated = validateDebugSettingsPatch(record[key])
+      if (!validated.ok) return validated
+      ;(result as Record<string, unknown>)[key] = validated.patch
     } else if (key === 'shortcutsDocument') {
-      const raw = record[key];
+      const raw = record[key]
       if (typeof raw !== 'string') {
-        return { ok: false, error: 'shortcutsDocument must be a string' };
+        return { ok: false, error: 'shortcutsDocument must be a string' }
       }
       if (raw.length > MAX_SHORTCUTS_DOCUMENT_CHARS) {
-        return { ok: false, error: `shortcutsDocument exceeds ${MAX_SHORTCUTS_DOCUMENT_CHARS} characters` };
+        return { ok: false, error: `shortcutsDocument exceeds ${MAX_SHORTCUTS_DOCUMENT_CHARS} characters` }
       }
-      const validated = validateShortcutsDocument(raw);
-      if (!validated.ok) return { ok: false, error: validated.error };
-      result.shortcutsDocument = raw;
+      const validated = validateShortcutsDocument(raw)
+      if (!validated.ok) return { ok: false, error: validated.error }
+      result.shortcutsDocument = raw
     } else if (typeof record[key] !== 'boolean') {
-      return { ok: false, error: `${key} must be a boolean` };
+      return { ok: false, error: `${key} must be a boolean` }
     } else {
-      (result as Record<string, unknown>)[key] = record[key];
+      ;(result as Record<string, unknown>)[key] = record[key]
     }
   }
-  return { ok: true, patch: result };
+  return { ok: true, patch: result }
 }
 
 /** 嵌套 notifications patch 校验：非数组对象；mode 二选一，其余布尔；未知嵌套键拒绝（缺字段 = 不修改，由 deep-merge 兜底）。 */
@@ -894,26 +914,26 @@ function validateNotificationSettingsPatch(
   input: unknown,
 ): { ok: true; patch: Partial<ChamberNotificationSettings> } | { ok: false; error: string } {
   if (!isPlainRecord(input)) {
-    return { ok: false, error: 'notifications must be an object' };
+    return { ok: false, error: 'notifications must be an object' }
   }
-  const record = input as Record<string, unknown>;
-  const result: Partial<ChamberNotificationSettings> = {};
+  const record = input as Record<string, unknown>
+  const result: Partial<ChamberNotificationSettings> = {}
   for (const key of Object.keys(record)) {
     if (!(NOTIFICATION_SETTINGS_KEYS as readonly string[]).includes(key)) {
-      return { ok: false, error: `unknown notifications key: ${key}` };
+      return { ok: false, error: `unknown notifications key: ${key}` }
     }
     if (key === 'mode') {
       if (record[key] !== 'hidden-only' && record[key] !== 'always') {
-        return { ok: false, error: 'notifications.mode must be "hidden-only" or "always"' };
+        return { ok: false, error: 'notifications.mode must be "hidden-only" or "always"' }
       }
-      result.mode = record[key] as ChamberNotificationSettings['mode'];
+      result.mode = record[key] as ChamberNotificationSettings['mode']
     } else if (typeof record[key] !== 'boolean') {
-      return { ok: false, error: `notifications.${key} must be a boolean` };
+      return { ok: false, error: `notifications.${key} must be a boolean` }
     } else {
-      (result as Record<string, unknown>)[key] = record[key];
+      ;(result as Record<string, unknown>)[key] = record[key]
     }
   }
-  return { ok: true, patch: result };
+  return { ok: true, patch: result }
 }
 
 /** 嵌套 sessionTodo patch 校验：非数组对象，全部布尔；未知嵌套键拒绝（缺字段 = 不修改，由 deep-merge 兜底）。 */
@@ -921,20 +941,20 @@ function validateSessionTodoSettingsPatch(
   input: unknown,
 ): { ok: true; patch: Partial<ChamberSessionTodoSettings> } | { ok: false; error: string } {
   if (!isPlainRecord(input)) {
-    return { ok: false, error: 'sessionTodo must be an object' };
+    return { ok: false, error: 'sessionTodo must be an object' }
   }
-  const record = input as Record<string, unknown>;
-  const result: Partial<ChamberSessionTodoSettings> = {};
+  const record = input as Record<string, unknown>
+  const result: Partial<ChamberSessionTodoSettings> = {}
   for (const key of Object.keys(record)) {
     if (!(SESSION_TODO_SETTINGS_KEYS as readonly string[]).includes(key)) {
-      return { ok: false, error: `unknown sessionTodo key: ${key}` };
+      return { ok: false, error: `unknown sessionTodo key: ${key}` }
     }
     if (typeof record[key] !== 'boolean') {
-      return { ok: false, error: `sessionTodo.${key} must be a boolean` };
+      return { ok: false, error: `sessionTodo.${key} must be a boolean` }
     }
-    (result as Record<string, unknown>)[key] = record[key];
+    ;(result as Record<string, unknown>)[key] = record[key]
   }
-  return { ok: true, patch: result };
+  return { ok: true, patch: result }
 }
 
 /** 嵌套 debug patch 校验：非数组对象，enabled 布尔；未知嵌套键拒绝（缺字段 = 不修改）。 */
@@ -942,18 +962,18 @@ function validateDebugSettingsPatch(
   input: unknown,
 ): { ok: true; patch: Partial<ChamberDebugSettings> } | { ok: false; error: string } {
   if (!isPlainRecord(input)) {
-    return { ok: false, error: 'debug must be an object' };
+    return { ok: false, error: 'debug must be an object' }
   }
-  const record = input as Record<string, unknown>;
-  const result: Partial<ChamberDebugSettings> = {};
+  const record = input as Record<string, unknown>
+  const result: Partial<ChamberDebugSettings> = {}
   for (const key of Object.keys(record)) {
     if (!(DEBUG_SETTINGS_KEYS as readonly string[]).includes(key)) {
-      return { ok: false, error: `unknown debug key: ${key}` };
+      return { ok: false, error: `unknown debug key: ${key}` }
     }
     if (typeof record[key] !== 'boolean') {
-      return { ok: false, error: `debug.${key} must be a boolean` };
+      return { ok: false, error: `debug.${key} must be a boolean` }
     }
-    (result as Record<string, unknown>)[key] = record[key];
+    ;(result as Record<string, unknown>)[key] = record[key]
   }
-  return { ok: true, patch: result };
+  return { ok: true, patch: result }
 }

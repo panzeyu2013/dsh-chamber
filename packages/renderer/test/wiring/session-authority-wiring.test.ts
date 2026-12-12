@@ -147,7 +147,7 @@ test('the same-completion anchor rule has ONE implementation shared by both sink
   // 比较本体只允许在 complete-ledger 出现一次；两个 sink 都引用它，且不得内联重写。
   assert.match(completeLedger, /export function completionAlreadySettled\(/)
   assert.match(notificationsHook, /completionAlreadySettled\(/)
-  assert.match(hook, /completionAlreadySettled\(completeLedgerRef\.current\.runtimeSettled\(sourceId\)/)
+  assert.match(hook, /completionAlreadySettled\(\s*completeLedgerRef\.current\.runtimeSettled\(sourceId\)/)
   assert.doesNotMatch(
     hook + '\n' + notificationsHook,
     /updatedAt <= anchor/,
@@ -201,8 +201,8 @@ test('the completion observation seam keeps its identity/page-boot/shell-report 
   assert.match(notificationsHook, /identity: completionIdentity\(owner\.fingerprint, bootToken\)/)
   assert.match(notificationsHook, /pageBoot: bootVerdict/)
   // App 把观测状态 / 落盘出口交给桥（P2a/P2b 的 goal 事实断链守卫）。
-  assert.match(app, /completionObservationRef, persistCompletionLedger/)
-  assert.match(app, /bootToken: notificationsBoot\.boot\.token, bootVerdict: notificationsBoot\.boot\.verdict/)
+  assert.match(app, /completionObservationRef,\s+persistCompletionLedger/)
+  assert.match(app, /bootToken: notificationsBoot\.boot\.token,\s+bootVerdict: notificationsBoot\.boot\.verdict/)
 })
 
 test('the badge is fed the merged runtime projection (design 19 §3.2.5/§3.7, INV7)', () => {
@@ -279,7 +279,7 @@ test('the badge push retry chain is cancelable on unmount (M4)', () => {
   // （否则在途 reject 会在卸载后继续排 timer）。
   assert.match(badge, /createBadgePushRetry\(\{/)
   assert.match(badge, /badgeRetry\.start\(/)
-  assert.match(badge, /useEffect\(\(\) => \(\) => \{ badgeRetry\.cancel\(\) \}, \[badgeRetry\]\)/)
+  assert.match(badge, /useEffect\(\s*\(\) => \(\) => \{\s*badgeRetry\.cancel\(\)\s+\},\s+\[badgeRetry\],?\s*\)/)
   assert.doesNotMatch(badge, /badgeRetryTimerRef/)
 })
 

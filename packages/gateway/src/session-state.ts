@@ -19,8 +19,14 @@ import type { ChamberSessionState, SessionStateStore } from './session-state-typ
 
 import { createSessionStateStore } from './session-state/store.ts'
 export {
-  MAX_PENDING_GOAL_ACTIVATIONS, MAX_SESSIONS, PERSIST_DEBOUNCE_MS, SESSION_STATE_DIR_NAME,
-  SESSION_STATE_FILE_NAME, SESSION_STATE_SCHEMA_VERSION, SSE_RING_MAX, createSessionStateStore,
+  MAX_PENDING_GOAL_ACTIVATIONS,
+  MAX_SESSIONS,
+  PERSIST_DEBOUNCE_MS,
+  SESSION_STATE_DIR_NAME,
+  SESSION_STATE_FILE_NAME,
+  SESSION_STATE_SCHEMA_VERSION,
+  SSE_RING_MAX,
+  createSessionStateStore,
 } from './session-state/store.ts'
 
 import { normalizeHostState } from './session-state/features.ts'
@@ -28,18 +34,30 @@ export { featuresForMode, normalizeHostState } from './session-state/features.ts
 
 import { createSessionStateObserver } from './session-state/observer.ts'
 export {
-  DEFAULT_EVENT_SILENCE_MS, DEFAULT_POLL_MS, DEFAULT_RECONCILE_MS, DEFAULT_TICK_MS,
+  DEFAULT_EVENT_SILENCE_MS,
+  DEFAULT_POLL_MS,
+  DEFAULT_RECONCILE_MS,
+  DEFAULT_TICK_MS,
   createSessionStateObserver,
 } from './session-state/observer.ts'
 
 import { createChamberSessionState } from './session-state/sse.ts'
 export {
-  MAX_SSE_PENDING_FRAMES, MAX_SSE_STREAMS, SSE_KEEPALIVE_MS, createChamberSessionState,
+  MAX_SSE_PENDING_FRAMES,
+  MAX_SSE_STREAMS,
+  SSE_KEEPALIVE_MS,
+  createChamberSessionState,
 } from './session-state/sse.ts'
 
 export type {
-  ChamberSessionState, ChamberSessionStateDeps, CompletionEdge, SessionStateObserver,
-  SessionStateObserverDeps, SessionStateObserverStatus, SessionStateStore, SessionStateStoreDeps,
+  ChamberSessionState,
+  ChamberSessionStateDeps,
+  CompletionEdge,
+  SessionStateObserver,
+  SessionStateObserverDeps,
+  SessionStateObserverStatus,
+  SessionStateStore,
+  SessionStateStoreDeps,
   SessionStateStoreStatus,
 } from './session-state-types.ts'
 

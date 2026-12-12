@@ -27,12 +27,7 @@ export const SIDEBAR_TODO_PREFS_DEFAULTS: SidebarTodoPrefs = {
   onRequest: true,
 }
 
-const KNOWN_KEYS: ReadonlyArray<keyof SidebarTodoPrefs> = [
-  'enabled',
-  'onComplete',
-  'onAsk',
-  'onRequest',
-]
+const KNOWN_KEYS: ReadonlyArray<keyof SidebarTodoPrefs> = ['enabled', 'onComplete', 'onAsk', 'onRequest']
 
 /** Decode the raw sessionTodo block with defaults: non-boolean values and unknown keys fall back / are filtered; a non-object reads as the full defaults. NEVER fabricates a fake off. */
 export function todoPrefsOf(value: unknown): SidebarTodoPrefs {
@@ -105,10 +100,14 @@ function apply(status: { settings?: { sessionTodo?: unknown } } | undefined): vo
   needsRead = false
   const next = todoPrefsOf(status?.settings?.sessionTodo)
   // Identity-preserving: unchanged content never notifies (a same-value push after a query must not re-render every sidebar).
-  if (current !== null && current.enabled === next.enabled
-    && current.onComplete === next.onComplete
-    && current.onAsk === next.onAsk
-    && current.onRequest === next.onRequest) return
+  if (
+    current !== null &&
+    current.enabled === next.enabled &&
+    current.onComplete === next.onComplete &&
+    current.onAsk === next.onAsk &&
+    current.onRequest === next.onRequest
+  )
+    return
   current = next
   notify()
 }
@@ -161,8 +160,9 @@ function attach(api: SettingsApi): void {
   if (!needsRead || queryOwner !== null) return
   const owner = Symbol()
   queryOwner = owner
-  void api.get()
-    .then((status) => {
+  void api
+    .get()
+    .then(status => {
       // A push (even an unchanged one) or replacement retires both continuations.
       if (queryOwner === owner) apply(status)
     })

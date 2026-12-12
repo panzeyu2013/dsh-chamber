@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DSHChamber
 
 final class PagePushDeliveryTests: XCTestCase {
@@ -103,8 +104,12 @@ final class PagePushDeliveryTests: XCTestCase {
             callbacks.append(done)
             switch batches.count {
             case 1: start.fulfill()
-            case 2: XCTAssertTrue(script.contains("error")); signal.fulfill()
-            case 3: XCTAssertTrue(script.contains("latest")); shown.fulfill()
+            case 2:
+                XCTAssertTrue(script.contains("error"))
+                signal.fulfill()
+            case 3:
+                XCTAssertTrue(script.contains("latest"))
+                shown.fulfill()
             default: XCTFail("unexpected extra batch")
             }
         }
@@ -136,8 +141,12 @@ final class PagePushDeliveryTests: XCTestCase {
             callbacks.append(done)
             switch callbacks.count {
             case 1: start.fulfill()
-            case 2: XCTAssertTrue(script.contains("new")); fresh.fulfill()
-            case 3: XCTAssertTrue(script.contains("last")); final.fulfill()
+            case 2:
+                XCTAssertTrue(script.contains("new"))
+                fresh.fulfill()
+            case 3:
+                XCTAssertTrue(script.contains("last"))
+                final.fulfill()
             default: XCTFail("stale work replayed")
             }
         }

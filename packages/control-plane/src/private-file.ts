@@ -28,7 +28,10 @@ import { randomBytes } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
-export interface PrivateFileIdentity { dev: number; ino: number }
+export interface PrivateFileIdentity {
+  dev: number
+  ino: number
+}
 
 export interface PrivateFileRead {
   value: string
@@ -86,12 +89,16 @@ export function noFollowOpenFlag(): number {
 }
 
 function stableFileSnapshot(left: Stats, right: Stats): boolean {
-  return left.isFile() && right.isFile()
-    && left.nlink === 1 && right.nlink === 1
-    && samePrivateIdentity(privateIdentityOf(left), privateIdentityOf(right))
-    && left.size === right.size
-    && left.mtimeMs === right.mtimeMs
-    && left.ctimeMs === right.ctimeMs
+  return (
+    left.isFile() &&
+    right.isFile() &&
+    left.nlink === 1 &&
+    right.nlink === 1 &&
+    samePrivateIdentity(privateIdentityOf(left), privateIdentityOf(right)) &&
+    left.size === right.size &&
+    left.mtimeMs === right.mtimeMs &&
+    left.ctimeMs === right.ctimeMs
+  )
 }
 
 /** POSIX owner fail-closed: a pre-existing leaf owned by a different uid is never adopted
@@ -184,8 +191,11 @@ function pinParent(path: string): PinnedParent {
 
 function verifyParent(pin: PinnedParent): void {
   const atPath = lstatSync(pin.path)
-  if (atPath.isSymbolicLink() || !atPath.isDirectory()
-    || !samePrivateIdentity(privateIdentityOf(pin.before), privateIdentityOf(atPath))) {
+  if (
+    atPath.isSymbolicLink() ||
+    !atPath.isDirectory() ||
+    !samePrivateIdentity(privateIdentityOf(pin.before), privateIdentityOf(atPath))
+  ) {
     throw new Error(`private state parent identity changed: ${pin.path}`)
   }
   if (pin.fd !== null) {
@@ -259,9 +269,7 @@ export function ensurePrivateDirectoryNoFollow(
       throw new Error(`private state directory is not owned by the current user (uid ${existing.uid}): ${path}`)
     }
     if (posixModeSemantics && !created && existingMode === 'require' && currentMode !== mode) {
-      throw new Error(
-        `private directory must already have mode ${mode.toString(8).padStart(4, '0')}: ${path}`,
-      )
+      throw new Error(`private directory must already have mode ${mode.toString(8).padStart(4, '0')}: ${path}`)
     }
     if (posixModeSemantics && currentMode !== mode && (created || existingMode === 'tighten')) {
       if (pin.fd !== null) {
@@ -284,14 +292,21 @@ export function ensurePrivateDirectoryNoFollow(
 /** Durably commit namespace changes already made in one verified directory. */
 export function syncPrivateDirectoryNoFollow(path: string): void {
   const pin = pinParent(path)
-  try { syncParent(pin) } finally { closeParent(pin) }
+  try {
+    syncParent(pin)
+  } finally {
+    closeParent(pin)
+  }
 }
 
 /** Stable, bounded, no-follow read. Missing is reported with the native ENOENT
  * so callers can distinguish absence from unsafe/corrupt evidence. */
 export function readPrivateFileNoFollow(path: string, options: PrivateFileReadOptions = {}): PrivateFileRead {
-  if (options.requiredMode !== undefined && options.tightenMode !== undefined
-    && options.requiredMode !== options.tightenMode) {
+  if (
+    options.requiredMode !== undefined &&
+    options.tightenMode !== undefined &&
+    options.requiredMode !== options.tightenMode
+  ) {
     throw new Error('private file requiredMode and tightenMode must agree when both are provided')
   }
   const parent = pinParent(dirname(path))
@@ -321,17 +336,17 @@ export function readPrivateFileNoFollow(path: string, options: PrivateFileReadOp
       throw new Error(`private state leaf became unsafe before read: ${path}`)
     }
     if (options.requiredMode !== undefined && (beforeRead.mode & 0o777) !== options.requiredMode) {
-      throw new Error(
-        `private state leaf must have mode ${options.requiredMode.toString(8).padStart(4, '0')}: ${path}`,
-      )
+      throw new Error(`private state leaf must have mode ${options.requiredMode.toString(8).padStart(4, '0')}: ${path}`)
     }
     const value = readFileSync(fd, 'utf8')
     const afterRead = fstatSync(fd)
     const atPath = lstatSync(path)
     verifyParent(parent)
-    if (!stableFileSnapshot(beforeRead, afterRead)
-      || !stableFileSnapshot(afterRead, atPath)
-      || Buffer.byteLength(value) !== afterRead.size) {
+    if (
+      !stableFileSnapshot(beforeRead, afterRead) ||
+      !stableFileSnapshot(afterRead, atPath) ||
+      Buffer.byteLength(value) !== afterRead.size
+    ) {
       throw new Error(`private state leaf changed during read: ${path}`)
     }
     return { value, identity: privateIdentityOf(afterRead), mtimeMs: afterRead.mtimeMs }
@@ -374,23 +389,36 @@ export function createPrivateFileExclusiveNoFollow(
     }
     fsyncSync(fd)
     const written = fstatSync(fd)
-    if (!written.isFile() || written.nlink !== 1
-      || !samePrivateIdentity(identity, privateIdentityOf(written)) || written.size !== bytes.length) {
+    if (
+      !written.isFile() ||
+      written.nlink !== 1 ||
+      !samePrivateIdentity(identity, privateIdentityOf(written)) ||
+      written.size !== bytes.length
+    ) {
       throw new Error(`private exclusive leaf changed during write: ${path}`)
     }
     closeSync(fd)
     fd = null
     verifyParent(parent)
     const atPath = lstatSync(path)
-    if (atPath.isSymbolicLink() || !atPath.isFile() || atPath.nlink !== 1
-      || !samePrivateIdentity(identity, privateIdentityOf(atPath)) || atPath.size !== bytes.length) {
+    if (
+      atPath.isSymbolicLink() ||
+      !atPath.isFile() ||
+      atPath.nlink !== 1 ||
+      !samePrivateIdentity(identity, privateIdentityOf(atPath)) ||
+      atPath.size !== bytes.length
+    ) {
       throw new Error(`private exclusive leaf identity verification failed: ${path}`)
     }
     syncParent(parent)
     return identity
   } finally {
     if (fd !== null) {
-      try { closeSync(fd) } catch { /* best effort; retain fail-closed evidence */ }
+      try {
+        closeSync(fd)
+      } catch {
+        /* best effort; retain fail-closed evidence */
+      }
     }
     closeParent(parent)
   }
@@ -434,9 +462,13 @@ export function openPrivateAppendNoFollow(path: string, options: PrivateAppendOp
   const verifyPathIdentity = options.verifyPathIdentity ?? true
   const tightenMode = options.tightenMode === undefined ? 0o600 : options.tightenMode
   const strictTighten = options.strictTighten ?? true
-  const flags = constants.O_WRONLY | constants.O_APPEND | noFollowOpenFlag() | (options.extraFlags ?? 0)
-    | (create ? constants.O_CREAT : 0)
-    | (exclusive ? constants.O_EXCL : 0)
+  const flags =
+    constants.O_WRONLY |
+    constants.O_APPEND |
+    noFollowOpenFlag() |
+    (options.extraFlags ?? 0) |
+    (create ? constants.O_CREAT : 0) |
+    (exclusive ? constants.O_EXCL : 0)
   const fd = openSync(path, flags, tightenMode ?? 0o666)
   try {
     const opened = assertPrivateLeafStatNoFollow(path, fstatSync(fd))
@@ -502,22 +534,37 @@ function beginPrivateReplacement(path: string, options: PrivateFileModeOptions) 
   let published = false
   const dispose = (): void => {
     if (fd !== null) {
-      try { closeSync(fd) } catch { /* best effort */ }
+      try {
+        closeSync(fd)
+      } catch {
+        /* best effort */
+      }
     }
     if (!published && tempIdentity !== null) {
       try {
         verifyParent(parent)
         const tempStat = lstatSync(temp)
-        if (!tempStat.isSymbolicLink() && tempStat.isFile() && tempStat.nlink === 1
-          && samePrivateIdentity(tempIdentity, privateIdentityOf(tempStat))) unlinkSync(temp)
-      } catch { /* fail-closed residue; never traverse a replaced parent */ }
+        if (
+          !tempStat.isSymbolicLink() &&
+          tempStat.isFile() &&
+          tempStat.nlink === 1 &&
+          samePrivateIdentity(tempIdentity, privateIdentityOf(tempStat))
+        )
+          unlinkSync(temp)
+      } catch {
+        /* fail-closed residue; never traverse a replaced parent */
+      }
     }
     closeParent(parent)
   }
   try {
     verifyParent(parent)
     assertReplaceableLeaf(path)
-    fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollowOpenFlag(), options.mode ?? 0o666)
+    fd = openSync(
+      temp,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollowOpenFlag(),
+      options.mode ?? 0o666,
+    )
     const opened = fstatSync(fd)
     if (!opened.isFile() || opened.nlink !== 1) throw new Error(`private temp leaf is unsafe: ${temp}`)
     const identity = privateIdentityOf(opened)
@@ -529,8 +576,12 @@ function beginPrivateReplacement(path: string, options: PrivateFileModeOptions) 
       fd = null
       verifyParent(parent)
       const tempAtPath = lstatSync(temp)
-      if (tempAtPath.isSymbolicLink() || !tempAtPath.isFile() || tempAtPath.nlink !== 1
-        || !samePrivateIdentity(identity, privateIdentityOf(tempAtPath))) {
+      if (
+        tempAtPath.isSymbolicLink() ||
+        !tempAtPath.isFile() ||
+        tempAtPath.nlink !== 1 ||
+        !samePrivateIdentity(identity, privateIdentityOf(tempAtPath))
+      ) {
         throw new Error(`private temp leaf changed before publish: ${temp}`)
       }
       assertReplaceableLeaf(path)
@@ -538,8 +589,12 @@ function beginPrivateReplacement(path: string, options: PrivateFileModeOptions) 
       published = true
       verifyParent(parent)
       const publishedStat = lstatSync(path)
-      if (publishedStat.isSymbolicLink() || !publishedStat.isFile() || publishedStat.nlink !== 1
-        || !samePrivateIdentity(identity, privateIdentityOf(publishedStat))) {
+      if (
+        publishedStat.isSymbolicLink() ||
+        !publishedStat.isFile() ||
+        publishedStat.nlink !== 1 ||
+        !samePrivateIdentity(identity, privateIdentityOf(publishedStat))
+      ) {
         throw new Error(`private state publish identity verification failed: ${path}`)
       }
     }
@@ -551,7 +606,11 @@ function beginPrivateReplacement(path: string, options: PrivateFileModeOptions) 
 }
 
 /** Atomically replace one regular leaf through an exclusive temporary descriptor. */
-export function atomicWritePrivateFileNoFollow(path: string, value: string | Buffer, options: PrivateFileModeOptions = {}): void {
+export function atomicWritePrivateFileNoFollow(
+  path: string,
+  value: string | Buffer,
+  options: PrivateFileModeOptions = {},
+): void {
   const replacement = beginPrivateReplacement(path, options)
   try {
     writePrivateFdAll(replacement.fd, value)
@@ -579,12 +638,18 @@ async function syncParentAsync(parent: PinnedParent): Promise<void> {
 /** Fsync the exact no-follow directory descriptor without blocking the event loop. */
 export async function syncPrivateDirectoryNoFollowAsync(path: string): Promise<void> {
   const parent = pinParent(path)
-  try { await syncParentAsync(parent) } finally { closeParent(parent) }
+  try {
+    await syncParentAsync(parent)
+  } finally {
+    closeParent(parent)
+  }
 }
 
 /** Async data and directory fsync with the same identity checks as the sync variant. */
 export async function atomicWritePrivateFileNoFollowAsync(
-  path: string, value: string | Buffer, options: PrivateFileModeOptions = {},
+  path: string,
+  value: string | Buffer,
+  options: PrivateFileModeOptions = {},
 ): Promise<void> {
   const replacement = beginPrivateReplacement(path, options)
   try {
@@ -602,10 +667,7 @@ export async function atomicWritePrivateFileNoFollowAsync(
  *  owner check) BEFORE any namespace change, so a pre-planted symlink / multi-link / foreign
  *  file aborts the whole rotation as evidence instead of being deleted or renamed over.
  *  Missing slots are normal. Throws on any unsafe slot or failed rename. */
-export function rotatePrivateFileRingNoFollow(
-  path: string,
-  options: { files: number; requireOwner?: boolean },
-): void {
+export function rotatePrivateFileRingNoFollow(path: string, options: { files: number; requireOwner?: boolean }): void {
   const files = Math.max(2, options.files)
   const requireOwner = options.requireOwner ?? true
   const parent = pinParent(dirname(path))
@@ -655,8 +717,12 @@ export function removePrivateFileNoFollow(path: string, expected?: PrivateFileId
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
       throw error
     }
-    if (leaf.isSymbolicLink() || !leaf.isFile() || leaf.nlink !== 1
-      || (expected !== undefined && !samePrivateIdentity(expected, privateIdentityOf(leaf)))) {
+    if (
+      leaf.isSymbolicLink() ||
+      !leaf.isFile() ||
+      leaf.nlink !== 1 ||
+      (expected !== undefined && !samePrivateIdentity(expected, privateIdentityOf(leaf)))
+    ) {
       throw new Error(`private state leaf is unsafe or no longer owned: ${path}`)
     }
     unlinkSync(path)

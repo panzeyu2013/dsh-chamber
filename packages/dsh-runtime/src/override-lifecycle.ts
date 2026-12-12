@@ -9,7 +9,7 @@
  *   - swap-attempted：换树失败后置位 → 不重试；阻塞消失后清除并重试一次。
  *   - pending 清除与重放：与探针裁决同一次原子写；当前指针版本 == pending → 直接探针。
  */
-import type { OverrideRecord } from './dsh-runtime-store.ts';
+import type { OverrideRecord } from './dsh-runtime-store.ts'
 
 /**
  * override 是否应失效：启动时记录的 shellVersion ≠ 当前壳版本。仅精确比较两版本串
@@ -17,7 +17,7 @@ import type { OverrideRecord } from './dsh-runtime-store.ts';
  * 的记录仍存活（见 invalidate），只有 effectivePending 把它投影为「无 pending 生效」。
  */
 export function shouldInvalidate(record: OverrideRecord, currentShellVersion: string): boolean {
-  return record.invalidatedAt != null || record.shellVersion !== currentShellVersion;
+  return record.invalidatedAt != null || record.shellVersion !== currentShellVersion
 }
 
 /**
@@ -26,13 +26,9 @@ export function shouldInvalidate(record: OverrideRecord, currentShellVersion: st
  * 显式删除。记录存活是「自动恢复上一 override 树」的前提；swapAttempted 复位是因为失效
  * 开启了新的壳生命周期，旧标记不得抑制新生命周期里的重试。
  */
-export function invalidate(
-  record: OverrideRecord,
-  reason = 'shell-version-changed',
-  now = new Date(),
-): OverrideRecord {
-  const invalidatedAt = record.invalidatedAt ?? now.toISOString();
-  const invalidatedReason = record.invalidatedReason ?? reason;
+export function invalidate(record: OverrideRecord, reason = 'shell-version-changed', now = new Date()): OverrideRecord {
+  const invalidatedAt = record.invalidatedAt ?? now.toISOString()
+  const invalidatedReason = record.invalidatedReason ?? reason
   return {
     ...record,
     swapAttempted: false,
@@ -40,11 +36,9 @@ export function invalidate(
     invalidatedReason,
     lastInvalidatedAt: record.lastInvalidatedAt ?? invalidatedAt,
     lastInvalidatedReason: record.lastInvalidatedReason ?? invalidatedReason,
-    lastInvalidatedFromVersion: record.lastInvalidatedFromVersion
-      ?? record.resolvedVersion
-      ?? record.chosenVersion,
+    lastInvalidatedFromVersion: record.lastInvalidatedFromVersion ?? record.resolvedVersion ?? record.chosenVersion,
     lastInvalidationRecovered: record.lastInvalidationRecovered ?? false,
-  };
+  }
 }
 
 /**
@@ -52,7 +46,7 @@ export function invalidate(
  * record 为 null 时返回 null。调用方据此决定「未决切换是否还要重放」。
  */
 export function effectivePending(record: OverrideRecord | null, currentShellVersion: string): string | null {
-  if (record === null) return null;
-  if (shouldInvalidate(record, currentShellVersion)) return null;
-  return record.pending;
+  if (record === null) return null
+  if (shouldInvalidate(record, currentShellVersion)) return null
+  return record.pending
 }

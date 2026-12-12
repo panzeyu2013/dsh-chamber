@@ -212,13 +212,13 @@ test('the non-active header renders the two tiers: published entries first, defa
   assert.match(normalize(header),
     /const foreign = server\.id !== chamberInstanceId && headerActivatable \? \(foreignPanelAxis \?\? \(server\.connected \? fallbackPanels : NO_FOREIGN_PANELS\)\) : NO_FOREIGN_PANELS/,
     'owning sources render no foreign tier; published axes win over the fallback; the fallback is connection-gated; the activation gate matches header/rail')
-  const selectionAt = header.indexOf('const foreign = server.id !== chamberInstanceId')
+  const selectionAt = header.search(/const foreign =\s+server\.id !== chamberInstanceId/u)
   const publishedAt = header.indexOf('foreignPanelAxis ??', selectionAt)
   const connectedAt = header.indexOf('server.connected ? fallbackPanels', selectionAt)
   assert.ok(selectionAt !== -1 && publishedAt !== -1 && connectedAt !== -1 && publishedAt < connectedAt,
     'the published snapshot is the first truth; the default composition is only the fallback')
   // Owning tier unchanged: same gate + same entry form + same in-shell selector.
-  assert.match(normalize(header), /\{server\.id === chamberInstanceId && panels\.map\(panel => \(/,
+  assert.match(normalize(header), /\{server\.id === chamberInstanceId &&\s+panels\.map\(panel => \(/,
     'the owning branch keeps its gate and ledger')
   assert.match(normalize(header), /<PanelHeaderEntry key=\{\x60\$\{owner\}:\$\{panel\.id\}\x60\} id=\{panel\.id\} label=\{panel\.label\}/)
   // Foreign tier placement: after the owning map, before the view-options control.
@@ -255,7 +255,7 @@ test('the foreign entry form, the fallback axis table and the transcribed dictio
     'the header tooltip form matches the owning entry')
   assert.match(form, /<span className=\{css\.panelGlyph\} aria-hidden="true"> \{glyph\} <\/span>/,
     'the caller-supplied glyph is the decorative child of the shared glyph slot')
-  assert.match(form, /onClick=\{\(event\) => \{ event\.stopPropagation\(\) onSelect\(\) \}\}/,
+  assert.match(form, /onClick=\{event => \{ event\.stopPropagation\(\) onSelect\(\) \}\}/,
     'the click stops the header-activation bubble and forwards to the caller gate')
   assert.doesNotMatch(form, /\bactive\b/, 'a foreign source has no selected state on this page')
   assert.doesNotMatch(form, /aria-current/, 'no faked aria-current for another source panel')
