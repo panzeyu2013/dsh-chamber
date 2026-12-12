@@ -10,6 +10,25 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.19] - 2026-12-12
+
+### Added
+
+- **Reference another session from the same source.** Drag a session from the sidebar into another session’s composer to insert a reference. Switching sources or replacing a connection cancels a pending drop.
+- **Optional code preview.** Enable the new file preview in General settings to read, search and copy code in the right sidebar with read-only CodeMirror. The option is off by default.
+
+### Changed
+
+- **Bundled dsh updated to `0.3.0-alpha.1`.** DeepSeek conversation imports use the selected source. Archived-session cleanup preserves the separate records of independent side conversations and sessions created by rewinding.
+- **Less work when returning to the window.** When the window is obscured, visual refresh timers and animations pause. Redundant status updates are combined on return. Focus changes alone no longer reschedule message history loading. Confirming a drag reorder in a large workspace also takes less work.
+
+### Fixed
+
+- **Host log redaction.** Logs mask temporary credentials in launch links even when startup messages and diagnostics arrive interleaved.
+- **Recovery on unreliable connections.** Chamber retries when a remote accepts a connection but stalls during the handshake. Cancelling a request no longer counts as a connection failure, and other sources can stay responsive.
+- **State after recovery.** Pending operations from a previous background service can no longer overwrite the new window’s badge. When saving settings in quick succession, earlier replies preserve newer edits.
+- **Locate downloaded files on your Mac.** After saving a remote file, revealing it opens the local folder where you saved it.
+
 ## [0.4.6-beta.18] - 2026-12-11
 
 ### Added
