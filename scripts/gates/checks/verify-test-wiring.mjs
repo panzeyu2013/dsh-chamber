@@ -28,6 +28,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 // ONE wiring criterion for the repo-wide gate and the per-package lockstep
 // (scripts/lib/test-manifest.mjs): a reference wires a file only when it
 // RESOLVES to that file's own path.
@@ -495,5 +496,5 @@ function main() {
   console.log(`swift wiring: ${swiftVerdict.corpusSize} Swift test file(s) wired via ${swiftScript?.name ?? '?'}`)
 }
 
-const isEntry = process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main()

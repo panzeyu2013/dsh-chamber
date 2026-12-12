@@ -1,5 +1,6 @@
 /**
- * node:test for the alpha.1 static-module manifest protocol (`src/seed.ts`).
+ * node:test for the alpha.1 static-module manifest protocol (`src/seed.ts`) and the
+ * 0.2.3-alpha.4 three-owner platform split (`src/platform.ts`).
  *
  * Why a real-module test: the old table was a specifier → namespace RECORD, while
  * `ClientModuleCreateOptions.staticModules` now takes `readonly DshClientModuleManifest[]`
@@ -7,47 +8,55 @@
  * registers nothing by id, so this suite imports the SHIPPED seed against the boot
  * runtime fixture and pins the protocol shape (ids, factories, stable identities).
  *
+ * M05-B′: the seed answers only upstream alpha.4's 3 words (cordis / zod / client-store).
+ * React/ReactDOM/jsx-runtime/TanStack Virtual and the three `immediately` client packages
+ * are NOT seeded — they are provided by the composite boot row or answered by composite
+ * factories. Seeding any of them is boot-fatal (the seed registers first), which is why
+ * these arms pin the exact partition.
+ *
  * It also pins the chamber source-state deviation: the vendor tree is consumed as
  * SOURCES by the Vite build, so `compiledModule()` must wrap a namespace with no
  * build-time `__$dsh_client_module_manifest` export instead of throwing.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 
 import { getStaticModules } from '../src/seed.ts'
-import { PLATFORM_MODULES } from '../src/platform.ts'
+import {
+  COMPOSITE_PLATFORM_MODULES, PLATFORM_MODULES, PROVIDED_PLATFORM_MODULES, SEEDED_PLATFORM_MODULES,
+} from '../src/platform.ts'
 
 /** The require a module factory receives; the seed's factories bundle their namespace. */
 const refusingRequire = (() => { throw new Error('the seed namespace must be fully bundled') }) as never
 
-test('the static seed covers the upstream shell and every ui-react provider exactly once', () => {
-  const upstream = (path: string) => readFileSync(new URL(
-    '../../../vendor/harness-checkout/packages/client/' + path, import.meta.url,
-  ), 'utf8')
-  const shell = [...upstream('web/src/seed.ts').matchAll(/^\s*'([^']+)': (?:platform|compiledModule)\(/gmu)]
-    .map(match => match[1])
-  const provided = [...upstream('ui-react/tsdown.config.ts').matchAll(/^\s*'([^']+)': 'src\/client\//gmu)]
-    .map(match => match[1])
-  assert.equal(shell.length, 3)
-  assert.equal(provided.length, 5)
-  assert.deepEqual(getStaticModules().map(module => module.id).sort(), [...shell, ...provided].sort())
+test('the platform list is a disjoint three-owner partition of the upstream 11 words', () => {
+  const union = [...SEEDED_PLATFORM_MODULES, ...PROVIDED_PLATFORM_MODULES, ...COMPOSITE_PLATFORM_MODULES]
+  assert.deepEqual([...union].sort(), [...PLATFORM_MODULES].sort(),
+    'PLATFORM_MODULES = seed words + provided ids + composite-answered words (no fourth owner)')
+  assert.equal(new Set(union).size, union.length, 'the three supply sets are disjoint')
+  assert.equal(PLATFORM_MODULES.length, 11, 'the upstream platform oracle keeps all 11 identities')
+  assert.deepEqual([...SEEDED_PLATFORM_MODULES], ['@deepseek-ai/cordis', 'zod', '@deepseek-ai/dsh-client-store'],
+    'the chamber seed is the platform provider\'s 3-word table')
+  assert.deepEqual([...PROVIDED_PLATFORM_MODULES], [
+    'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@tanstack/react-virtual',
+  ], 'the provided ids are the vendored ui-react row\'s provides map')
 })
 
 test('the static table is an array of manifests, one per SEEDED platform word, in platform order', () => {
   const modules = getStaticModules()
   assert.ok(Array.isArray(modules), 'alpha.1 staticModules is a manifest ARRAY, not a specifier record')
-  // The composite registers these three packages through their own factories.
-  const NOT_SEEDED = [
-    '@deepseek-ai/dsh-client-ui-slots',
-    '@deepseek-ai/dsh-client-ui-primitives',
-    '@deepseek-ai/dsh-client-ui-dockkit',
-  ]
-  assert.deepEqual(modules.map(module => module.id), PLATFORM_MODULES.filter(word => !NOT_SEEDED.includes(word)),
-    'one manifest per SEEDED platform word, in PLATFORM_MODULES order')
+  assert.deepEqual(modules.map(module => module.id), [...SEEDED_PLATFORM_MODULES],
+    'one manifest per SEEDED platform word, in the seed declaration order')
   for (const module of modules) {
     assert.equal(typeof module.id, 'string')
     assert.equal(typeof module.factory, 'function', module.id + ' must carry a JS factory')
+  }
+})
+
+test('no provided or composite-answered word is seeded (a second registration is boot-fatal)', () => {
+  const seeded = new Set(getStaticModules().map(module => module.id))
+  for (const id of [...PROVIDED_PLATFORM_MODULES, ...COMPOSITE_PLATFORM_MODULES]) {
+    assert.equal(seeded.has(id), false, id + ' must not be seeded: another owner answers it')
   }
 })
 
@@ -73,14 +82,11 @@ test('the namespace identity is the shell-static one (one instance per word, per
 })
 
 test('compiledModule wraps a source-state library instead of throwing (chamber C3 deviation)', () => {
-  // dsh-client-store is the upstream compiledModule() entry.
-  // The fixture modules carry no __$dsh_client_module_manifest, exactly like the
-  // pinned vendor sources; the local wrapper is the source-state answer.
-  const modules = getStaticModules()
-  for (const id of ['@deepseek-ai/dsh-client-store']) {
-    const module = modules.find(candidate => candidate.id === id)
-    assert.ok(module !== undefined, id + ' must still be seeded')
-    assert.equal(typeof module.factory(refusingRequire), 'object')
-    assert.equal(module.meta, undefined)
-  }
+  // dsh-client-store is the upstream compiledModule() word the seed still carries.
+  // The fixture module carries no __$dsh_client_module_manifest, exactly like the
+  // pinned vendor source; the local wrapper is the source-state answer.
+  const module = getStaticModules().find(candidate => candidate.id === '@deepseek-ai/dsh-client-store')
+  assert.ok(module !== undefined, '@deepseek-ai/dsh-client-store must still be seeded')
+  assert.equal(typeof module.factory(refusingRequire), 'object')
+  assert.equal(module.meta, undefined)
 })

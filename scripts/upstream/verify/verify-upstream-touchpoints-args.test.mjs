@@ -664,8 +664,10 @@ test('pre-install: every pre-install entry graph never needs node_modules', () =
     }
   }
   assert.deepEqual(problems, [], 'these entries run before the frozen install: only node:/relative specifiers')
-  assert.deepEqual([...packageSources].sort(), ['packages/control-plane/src/runtime-family.ts'],
-    'the runtime judgment may enter a pre-install graph only through its leaf module')
+  assert.deepEqual([...packageSources].sort(), [
+    'packages/control-plane/src/forge-profile-compat.ts',
+    'packages/control-plane/src/runtime-family.ts',
+  ], 'only the shared runtime criteria may enter the pre-install graph')
 })
 
 test('pre-install lock self-test: a synthetic bare specifier is caught', () => {

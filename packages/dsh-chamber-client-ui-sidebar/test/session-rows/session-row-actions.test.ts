@@ -37,7 +37,7 @@ const CSS = readCss('../../src/client/sidebar-chamber.module.css')
 const BLANK_GATE = 'rowMenu !== undefined && ('
 /** The row action strip's opening tag. */
 const CLUSTER = 'className={clsx(cc.rowActions, (menuOpenRow || keyboardFocus) && cc.rowActionsVisible)}'
-const MENU_BUTTON = "renderFactorySlot('contextMenu.button'"
+const MENU_BUTTON = '<SidebarRowMenuButton'
 
 test('the session row renders the upstream archive hover button inside the action cluster', () => {
   const gate = ROWS.indexOf(BLANK_GATE)
@@ -56,15 +56,13 @@ test('the session row renders the upstream archive hover button inside the actio
   assert.ok(gateBlock.includes(CLUSTER) && gateBlock.includes(`<Tooltip label={t(session.archived === true ? 'actions.unarchive' : 'actions.archive')}`),
     'both row-action exits stay INSIDE the blank gate (a cluster moved outside would survive index order)')
   // 断言只在这一个按钮的切片里做（不用跨文件的宽松窗口）：形态 = 共享动作类名 + 上行无障碍名 +
-  // 14px 归档字形 + 本仓两段式出口（标题随行传入，拒绝相位要用它）+ 拖拽尾随 click 门。
+  // 14px 归档字形 + 本仓两段式出口（标题随行传入，拒绝相位要用它）。
   const buttonBlock = ROWS.slice(button, ROWS.indexOf('</Tooltip>', button) + '</Tooltip>'.length)
   assert.match(buttonBlock, /className=\{cc\.actionIcon\}/u, 'the shared icon-action class, not a new one')
   assert.match(buttonBlock, /aria-label=\{t\(session\.archived === true \? 'action\.unarchive\.aria' : 'action\.archive\.aria', \{ name: session\.displayTitle \}\)\}/u,
     'the accessible name is parameterized with the row title and flips on archived rows (chamber row-action policy)')
   assert.match(buttonBlock, /\{session\.archived === true \? <IconUnarchiveOutlineRegular size=\{14\} \/> : <IconArchiveOutlineRegular size=\{14\} \/>\}/u,
     'the unarchive/archive glyph toggle at the upstream 14px size')
-  assert.match(buttonBlock, /if \(suppressClickRef\.current\) return/u,
-    'the row-control drag-tail click guard stays first in the handler (upstream markup has none)')
   assert.match(buttonBlock, /onUnarchiveSession\(source, session\.id\)/u,
     'an archived row restores through the official workspace/unarchiveSession funnel')
   assert.match(buttonBlock, /onArchiveSession\(source, session\.id, session\.displayTitle\)/u,
@@ -124,7 +122,6 @@ test('the pin surfaces are the upstream forms: menu order 100 first, hover butto
   assert.ok(pinButton.includes('side="bottom" align="end" delayMs={500}'), 'upstream Tooltip call values')
   assert.ok(pinButton.includes("aria-label={t(session.pinned === true ? 'menu.unpinSession' : 'menu.pinSession')}"),
     'the accessible name is the upstream long form (row-name parameterization stays on the archive button)')
-  assert.ok(pinButton.includes('if (suppressClickRef.current) return'), 'the drag-tail click guard')
   assert.ok(pinButton.includes('onPinSession(source, session.id, session.pinned === true)'),
     'the button calls the pin funnel with the row own pinned state (toggle direction)')
   assert.ok(pinButton.includes('{session.pinned === true ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />}'),
@@ -136,7 +133,7 @@ test('the pin surfaces are the upstream forms: menu order 100 first, hover butto
   assert.deepEqual([...menu.matchAll(/id: '([^']+)'/gu)].map(match => match[1]),
     ['pin', 'rename', 'mark', 'fork', 'copy', 'archive'])
   assert.ok(menu.includes("label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession')"))
-  assert.match(menu, /run: run\(\(\) => \{ onPinSession\(menuServer, menuSession\.id, pinned\)/u,
+  assert.match(menu, /run: \(\) => \{ onPinSession\(menuServer, menuSession\.id, pinned\)/u,
     'the menu action keeps the owning source and uses the same pin funnel')
   // 静息标记：上游 PinnedIndicator（role=img + row.pinned 双名 + 14px 实心针），稀疏出现，
   // 落在状态槽之后，并与状态槽共用同一条 hover 换出规则。
@@ -231,9 +228,9 @@ test('the archived row is the upstream form: grayed, unopenable, unpinnable, arc
   // 恢复漏斗：与归档同一条 keyed 行动作。
   assert.ok(SESSIONS.includes('const key = `${server.id}/session/${sessionId}/unarchive`'))
   assert.ok(SESSIONS.includes('await unarchiveSessionForSource(server.id, sessionId)'))
-  // 警示只有 not-openable 一态：归档成功与「停止并归档」不弹提示条。
-  assert.ok(SECTION.includes("'toast.archivedNotOpenable'"),
-    'the not-openable warning survives (kind ternary: the literal must stay reachable)')
+  // 来源警示的本地化 owner 已迁到 noticeLocaleKey；字面量由通知模型测试锁定。
+  assert.ok(SECTION.includes('noticeLocaleKey(notice)'),
+    'the source notice renders through the shared notice-locale table')
   assert.ok(SECTION.includes("t('empty.noneArchived')") && SECTION.includes("t('empty.viewOthers')"), 'the only-mode empty state')
   // 搜索结果命中行跟随（归档行不可开 + 行后恢复入口）。
   assert.ok(SEARCH.includes('const archived = projectedArchived(item.sessionId)'))

@@ -985,26 +985,48 @@ final class HostPathCatalogTests: XCTestCase {
     }
 
     @MainActor
-    func testVisibilityRetryCannotReplayAnOlderForegroundOverHidden() {
+    func testVisibilityRetryAndAcknowledgementOnlyApplyToLatestDocument() {
         var retries: [() -> Void] = []
         var sent: [ShellVisibilityFacts] = []
+        var acknowledged: [ShellVisibilityFacts] = []
         var replies: [(Error?, Int?) -> Void] = []
         let delivery = ShellVisibilityDelivery(schedule: { _, retry in retries.append(retry) })
-        let send: ShellVisibilityDelivery.Send = { facts, reply in sent.append(facts); replies.append(reply) }
+        let send: ShellVisibilityDelivery.Send = { facts, reply in
+            sent.append(facts)
+            replies.append(reply)
+        }
         let visible = ShellVisibilityFacts(visible: true, occluded: false, active: true)
         let error = NSError(domain: "test", code: 1)
-        delivery.publish(visible, force: false, send: send)
+        let acknowledgeForeground = {
+            XCTAssertTrue(delivery.foregroundAcknowledged)
+            acknowledged.append(visible)
+        }
+        delivery.publish(visible, force: false, didDeliver: acknowledgeForeground, send: send)
+        XCTAssertFalse(delivery.foregroundAcknowledged)
         replies.removeFirst()(error, nil)
         delivery.publish(.hidden, force: false, send: send)
         retries.removeFirst()()
         XCTAssertEqual(sent, [visible, .hidden])
         replies.removeFirst()(nil, nil)
-        delivery.publish(visible, force: false, send: send)
+        XCTAssertFalse(delivery.foregroundAcknowledged)
+        delivery.publish(visible, force: false, didDeliver: acknowledgeForeground, send: send)
         replies.removeFirst()(error, nil)
         retries.removeFirst()()
+        XCTAssertTrue(acknowledged.isEmpty)
         replies.removeFirst()(nil, nil)
         delivery.publish(visible, force: false, send: send)
         XCTAssertEqual(sent, [visible, .hidden, visible, visible])
+        XCTAssertEqual(acknowledged, [visible])
+
+        delivery.publish(visible, force: true, didDeliver: acknowledgeForeground, send: send)
+        delivery.reset()
+        delivery.publish(visible, force: false, didDeliver: acknowledgeForeground, send: send)
+        replies.removeFirst()(nil, nil)
+        XCTAssertFalse(delivery.foregroundAcknowledged)
+        XCTAssertEqual(acknowledged, [visible])
+        replies.removeFirst()(nil, nil)
+        XCTAssertTrue(delivery.foregroundAcknowledged)
+        XCTAssertEqual(acknowledged, [visible, visible])
     }
 
     /// 相位/注意力分域 + 落盘事实行（v3 A7/A8）：dispatch 只消费纯计划；

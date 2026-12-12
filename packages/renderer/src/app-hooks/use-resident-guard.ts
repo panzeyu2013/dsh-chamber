@@ -1,43 +1,17 @@
 /**
- * Resident guard hook — the runtime half of the keep-all (resident shells) policy.
- *
- * One owner for: (a) per-shell last-active / last-input observations, (b) the page-level
- * resident snapshot published to the settings panel, (c) hard-cap release, (d) manual
- * release requests from the panel, and (e) the v1.1 memory-pressure valve (armed only
- * during multi-shell residency or pending prewarm recovery in a runnable phase; it probes the
- * host memory snapshot through settings.get and degrades to no-op when the platform
- * cannot answer).
- *
- * The policy itself is pure (../resident-policy.ts) and the published projection is a pure
- * builder too (../resident-snapshot.ts, node-tested directly): this hook only observes,
- * decides WHICH shell (one at a time, staggered), and calls the single disposal entry
- * (App's reclaimView). Decisions read the LIVE view store and the two live target refs
- * (pending switch / settings-panel target) — never a render-time mirror — so the guard
- * and the disposal entry agree on who is protected. Releases write the existing
- * prewarmSuppressed mark inside reclaimView so the background slot cannot immediately
- * re-boot what the user (or the valve) just released.
- *
- * Performance budget: the steady state installs no timer (the pressure valve is the only
- * periodic task and requires multiple mounts or pending prewarm recovery with the front phase
- * runnable (page visible AND the shell window visible/unoccluded through the one upstream
- * gate shouldRunBackgroundPhase); DOM node counts
- * are collected ONLY while the settings panel is subscribed, and the snapshot is built at
- * most once per relevant React commit (one dedicated publish effect).
+ * Publish resident diagnostics and admit manual or budgeted releases. DOM walks are
+ * scoped to the subscribed diagnostics panel.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { SourceOwnershipRegistry } from '../deep-link-activation.ts'
-import { monotonicNow } from '../monotonic-now.ts'
-import { startResidentPressureMonitor } from '../resident-pressure.ts'
-import { useInputActivity } from './use-input-activity.ts'
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from '../background-phase.ts'
+import { afterNextPaint } from '../frame-coalescer.ts'
+import { presentationInteractionHeld, useInputActivity } from './use-input-activity.ts'
+import { findInstanceView } from './use-view-reveal.ts'
 import {
-  residentBridge,
-  type ResidentReleaseFact,
+  residentBridge, type ResidentReleaseFact,
 } from '@dsh-chamber/dsh-chamber-client-core'
-import {
-  RESIDENT_HARD_CAP,
-  type ReleaseContext,
-} from '../resident-policy.ts'
 import { buildResidentSnapshot } from '../resident-snapshot.ts'
+import { olderIdleViews } from '../resident-budget.ts'
 
 /** Minimal structural shell-state shape the guard needs (avoids importing shell.ts). */
 export interface ResidentShellStateLike {
@@ -51,33 +25,42 @@ export interface ResidentViewSnapshot {
   readonly painted: string
 }
 
+interface PendingRelease {
+  readonly shell: ResidentShellStateLike
+  readonly fact: ResidentReleaseFact
+}
+
 export interface ResidentGuardDeps {
   readonly mountedViews: readonly string[]
   readonly activeView: string
   readonly paintedView: string
   /** Live active/painted authority (viewStore.getSnapshot()); decisions must not use a stale mirror. */
-  readonly viewStore: {
-    getSnapshot(): ResidentViewSnapshot
-    subscribe(listener: () => void): () => void
-  }
+  readonly viewStore: { getSnapshot(): ResidentViewSnapshot; getLastHidden(): { sourceId: string } | undefined }
   /** In-flight switch target (live ref). */
   readonly pendingView: { readonly current: string | null }
   /** Settings-panel target source while the panel is open (live ref). */
   readonly settingsTarget: { readonly current: string | undefined }
   readonly shellStates: Readonly<Record<string, ResidentShellStateLike>>
   readonly localId: string
-  /** Auto-prewarmed (system speculative) shell set; released first under the cap. */
-  readonly autoPrewarmed: { has(id: string): boolean }
   /** Roster label per source id (local included). */
   readonly labels: Readonly<Record<string, string>>
-  /** The single disposal entry (App's reclaimView). */
-  readonly reclaimView: (id: string, reason?: 'release' | 'harvest' | 'pressure') => void
-  readonly owners: SourceOwnershipRegistry
-  readonly pressurePrewarmPending: boolean
-  readonly resumePressurePrewarm: () => void
+  /** Whether the scheduler accepted the disposal and enqueued the unmount. */
+  readonly reclaimView: (id: string, reason: 'release') => boolean
+  readonly mayReleaseIdleInstance: (id: string) => boolean
 }
 
-function isSettledShell(state: ResidentShellStateLike | undefined): boolean {
+/** Only sample a stable set of views while the diagnostic panel is listening. */
+const DOM_SAMPLE_QUIET_MS = 1_000
+const RECENT_HIDDEN_REMOTES = 2
+const IDLE_RELEASE_MS = 30_000
+
+function monotonicNow(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+}
+
+function isSettledShell(state: ResidentShellStateLike | undefined): state is ResidentShellStateLike {
   return state !== undefined && (state.booted || state.error !== null)
 }
 
@@ -86,15 +69,12 @@ function liveView(deps: ResidentGuardDeps): ResidentViewSnapshot {
 }
 
 /**
- * One shell's DOM node count (subtree only; the shell root itself is excluded). CSS.escape is
- * the selector authority (same discipline as the reveal gate); any selector throw reads as
- * "unavailable" and must never break an effect.
+ * Count descendants of the same shell root used by the reveal gate.
  */
 function shellDomNodes(id: string): number | undefined {
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return undefined
   try {
-    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id
-    const root = document.querySelector('.instance-view[data-instance="' + escaped + '"]')
+    const root = findInstanceView(id)
     if (root === null) return undefined
     // Scoped live collection: the engine answers length without materializing a NodeList of
     // every descendant (querySelectorAll would allocate one per publish while the panel is open).
@@ -106,64 +86,20 @@ function shellDomNodes(id: string): number | undefined {
 }
 
 export function useResidentGuard(deps: ResidentGuardDeps) {
-  const { lastInputAt, clearInput } = useInputActivity()
+  useInputActivity()
+  const idleBudgetEnabled = useSyncExternalStore(residentBridge.subscribeIdleBudget, residentBridge.idleBudgetEnabled)
   const depsRef = useRef(deps)
   depsRef.current = deps
   const lastActiveAtRef = useRef<Record<string, number>>({})
   const everMountedRef = useRef<Set<string>>(new Set())
-  const wasMountedRef = useRef<Set<string>>(new Set())
-  const releasedRef = useRef<Set<string>>(new Set())
-  const inFlightRef = useRef<Set<string>>(new Set())
+  const releasingRef = useRef(new Map<string, PendingRelease | undefined>())
   const lastReleaseRef = useRef<ResidentReleaseFact | undefined>(undefined)
-  const [memoryAllowsLayout, setMemoryAllowsLayout] = useState(true)
+  const domCountsRef = useRef(new WeakMap<ResidentShellStateLike, number>())
 
-  /** Last-input timestamps for mounted sources (budget: mounted only). */
-  const buildLastInputRecord = useCallback((d: ResidentGuardDeps): Record<string, number> => {
-    const out: Record<string, number> = {}
-    for (const id of d.mountedViews) {
-      const at = lastInputAt(id)
-      if (at !== undefined) out[id] = at
-    }
-    return out
-  }, [lastInputAt])
-
-  /** Build the current release context from the latest live facts (pure input). */
-  const buildContext = useCallback((): ReleaseContext => {
-    const d = depsRef.current
-    const view = liveView(d)
-    const booting = new Set<string>()
-    const resident = new Set<string>()
-    const autoPrewarmed = new Set<string>()
-    for (const id of d.mountedViews) {
-      if (id === d.localId) continue
-      const state = d.shellStates[id]
-      if (!isSettledShell(state)) booting.add(id)
-      else resident.add(id)
-      if (d.autoPrewarmed.has(id)) autoPrewarmed.add(id)
-    }
-    return {
-      mountedIds: d.mountedViews,
-      activeId: view.active,
-      paintedId: view.painted,
-      pendingId: d.pendingView.current,
-      settingsTargetId: d.settingsTarget.current ?? null,
-      bootingIds: booting,
-      autoPrewarmedIds: autoPrewarmed,
-      residentIds: resident,
-      lastActiveAt: lastActiveAtRef.current,
-      lastInputAt: buildLastInputRecord(d),
-      now: monotonicNow(),
-    }
-  }, [])
-
-  /** Publish the page-level snapshot (pure projection; DOM counts only while the panel subscribes). */
+  /** Publish logical state and the last sampled counts without walking a live subtree. */
   const publish = useCallback(() => {
     const d = depsRef.current
     const view = liveView(d)
-    const releasedIds = new Set<string>()
-    for (const id of releasedRef.current) {
-      if (Object.prototype.hasOwnProperty.call(d.labels, id)) releasedIds.add(id)
-    }
     const collectDomNodes = residentBridge.subscriberCount() > 0
     residentBridge.publish(buildResidentSnapshot({
       mountedIds: d.mountedViews,
@@ -171,108 +107,162 @@ export function useResidentGuard(deps: ResidentGuardDeps) {
       paintedId: view.painted,
       shellStates: d.shellStates,
       labels: d.labels,
-      releasedIds,
-      autoPrewarmed: d.autoPrewarmed,
+      releasedIds: everMountedRef.current,
       lastActiveAt: lastActiveAtRef.current,
       now: monotonicNow(),
       settingsTargetId: d.settingsTarget.current ?? null,
-      ...(collectDomNodes ? { domNodes: shellDomNodes } : {}),
+      ...(collectDomNodes ? { domNodes: (id: string) => {
+        const shell = d.shellStates[id]
+        return shell === undefined ? undefined : domCountsRef.current.get(shell)
+      } } : {}),
       ...(lastReleaseRef.current === undefined ? {} : { lastRelease: lastReleaseRef.current }),
     }))
   }, [])
 
-  const releaseSource = useCallback((id: string, reason: ResidentReleaseFact['reason'] = 'manual'): boolean => {
+  const releaseSource = useCallback((id: string, automatic = false): boolean => {
     const d = depsRef.current
     const view = liveView(d)
-    if (id === d.localId || inFlightRef.current.has(id)) return false
-    if (!d.mountedViews.includes(id)) return false
-    if (id === view.active || id === view.painted) return false
-    if (id === d.pendingView.current || id === d.settingsTarget.current) return false
-    if (!isSettledShell(d.shellStates[id])) return false
-    inFlightRef.current.add(id)
+    if (id === d.localId || releasingRef.current.has(id) || !d.mountedViews.includes(id)) return false
+    if (id === view.active || id === view.painted || id === d.pendingView.current || id === d.settingsTarget.current) return false
+    const shell = d.shellStates[id]
+    if (!isSettledShell(shell)) return false
+    const surface = findInstanceView(id)
+    if (surface !== null && presentationInteractionHeld(surface)) return false
+    if (automatic && !d.mayReleaseIdleInstance(id)) return false
+    releasingRef.current.set(id, undefined)
+    let accepted = false
     try {
-      d.reclaimView(id, reason === 'pressure' ? 'pressure' : 'release')
+      accepted = d.reclaimView(id, 'release')
     } finally {
-      inFlightRef.current.delete(id)
+      if (!accepted) releasingRef.current.delete(id)
     }
-    lastReleaseRef.current = { sourceId: id, reason, at: monotonicNow() }
+    if (!accepted) return false
+    releasingRef.current.set(id, { shell, fact: { sourceId: id, at: monotonicNow(), ...(automatic ? { automatic: true } : {}) } })
     return true
   }, [])
 
-  // Observe the painted shell for the LRU clock.
-  useEffect(() => {
+  // Timestamp visible usage for the diagnostics panel's hidden duration.
+  useLayoutEffect(() => {
     const d = depsRef.current
     if (d.paintedView === '') return
-    lastActiveAtRef.current[d.paintedView] = monotonicNow()
+    const now = monotonicNow()
+    const hidden = d.viewStore.getLastHidden()
+    if (hidden !== undefined) lastActiveAtRef.current[hidden.sourceId] = now
+    lastActiveAtRef.current[d.paintedView] = now
   }, [deps.paintedView])
 
-  // Track mount/unmount, released history and input cleanup.
+  // Publish successful release only after the scheduler has unmounted the shell.
   useEffect(() => {
     const d = depsRef.current
+    for (const [id, release] of releasingRef.current) {
+      if (release === undefined) continue
+      if (!d.mountedViews.includes(id)) {
+        lastReleaseRef.current = release.fact
+      } else if (d.shellStates[id] === release.shell) {
+        continue
+      }
+      releasingRef.current.delete(id)
+    }
     for (const id of d.mountedViews) {
       everMountedRef.current.add(id)
-      const wasReleased = releasedRef.current.delete(id)
-      // A remount is a fresh use: stale activity would make it the immediate LRU candidate
-      // and would show a bogus hidden duration in the panel.
-      if (wasReleased || lastActiveAtRef.current[id] === undefined) lastActiveAtRef.current[id] = monotonicNow()
+      lastActiveAtRef.current[id] ??= monotonicNow()
     }
-    // Input protection only applies while a shell is mounted; released/deleted shells drop it.
-    for (const id of wasMountedRef.current) {
-      if (!d.mountedViews.includes(id)) clearInput(id)
+    for (const id of everMountedRef.current) {
+      if (d.mountedViews.includes(id)) continue
+      delete lastActiveAtRef.current[id]
+      if (!Object.hasOwn(d.labels, id)) everMountedRef.current.delete(id)
     }
-    wasMountedRef.current = new Set(d.mountedViews)
-    // Released history is bounded by the registry: a deleted source leaves both sets.
-    for (const id of [...everMountedRef.current]) {
-      if (!d.mountedViews.includes(id) && !Object.prototype.hasOwnProperty.call(d.labels, id)) everMountedRef.current.delete(id)
-    }
-    for (const id of [...everMountedRef.current]) {
-      if (!d.mountedViews.includes(id) && Object.prototype.hasOwnProperty.call(d.labels, id)) releasedRef.current.add(id)
-    }
-    for (const id of [...releasedRef.current]) {
-      if (!Object.prototype.hasOwnProperty.call(d.labels, id)) releasedRef.current.delete(id)
-    }
-    for (const id of Object.keys(lastActiveAtRef.current)) {
-      if (!d.mountedViews.includes(id) && !Object.prototype.hasOwnProperty.call(d.labels, id)) delete lastActiveAtRef.current[id]
-    }
-  }, [deps.mountedViews, deps.labels, clearInput])
+  }, [deps.mountedViews, deps.labels, deps.shellStates])
 
-  // Manual release requests from the settings panel (page-level command channel).
-  useEffect(() => residentBridge.onReleaseRequest((sourceId) => { releaseSource(sourceId, 'manual') }), [releaseSource])
+  useEffect(() => residentBridge.onReleaseRequest(releaseSource), [releaseSource])
 
-  // Panel opened: republish now that DOM counts are worth collecting (the panel subscribes first).
-  useEffect(() => residentBridge.onRefresh(() => { publish() }), [publish])
-
-  // Preserve one observation sequence across 2→3 mounts and pressure recovery.
-  const monitor = useRef<ReturnType<typeof startResidentPressureMonitor> | undefined>(undefined)
-  const pressureArmed = deps.mountedViews.length > 1 || deps.pressurePrewarmPending
   useEffect(() => {
-    if (!pressureArmed || typeof document === 'undefined' || typeof window === 'undefined') return
-    const settings = window.dshChamber?.settings
-    monitor.current = startResidentPressureMonitor({
-      now: monotonicNow,
-      owners: deps.owners,
-      armed: () => depsRef.current.mountedViews.length > 1 || depsRef.current.pressurePrewarmPending,
-      viewStore: deps.viewStore,
-      overCap: () => depsRef.current.mountedViews.length > RESIDENT_HARD_CAP,
-      releaseCap: id => releaseSource(id, 'cap'),
-      ...(settings?.get ? { read: async () => (await settings.get())?.system } : {}),
-      context: buildContext,
-      release: id => { releaseSource(id, 'pressure') },
-      allowLayout: setMemoryAllowsLayout,
-      resumePrewarm: () => depsRef.current.resumePressurePrewarm(),
-    })
-    return () => {
-      monitor.current?.stop()
-      monitor.current = undefined
+    if (!idleBudgetEnabled || typeof document === 'undefined') return
+    let cancel: (() => void) | undefined
+    const schedule = (visible: boolean): void => {
+      cancel?.()
+      cancel = undefined
+      if (!visible) return
+      const d = depsRef.current
+      const view = liveView(d)
+      if (view.active !== view.painted || view.painted === '') return
+      const activeAt = (id: string): number => lastActiveAtRef.current[id] ?? 0
+      const hidden = d.mountedViews.filter(id => id !== d.localId && id !== view.painted
+        && d.shellStates[id]?.booted === true)
+      const older = olderIdleViews(hidden, lastActiveAtRef.current, RECENT_HIDDEN_REMOTES)
+      if (older.length === 0) return
+      const quietUntil = activeAt(view.painted) + IDLE_RELEASE_MS
+      const check = (): void => {
+        cancel = afterNextPaint(() => {
+          const current = liveView(depsRef.current)
+          if (current.active !== view.active || current.painted !== view.painted || !residentBridge.idleBudgetEnabled()
+            || !shouldRunBackgroundPhase(document.visibilityState)) return
+          for (const id of older) {
+            if (monotonicNow() - activeAt(id) >= IDLE_RELEASE_MS && releaseSource(id, true)) return
+          }
+          // Task completion and closing a tab can make a view releasable without changing shell state.
+          wait(IDLE_RELEASE_MS)
+        }, { requireFrame: true })
+      }
+      const wait = (delay: number): void => {
+        const timer = setTimeout(check, delay)
+        cancel = () => clearTimeout(timer)
+      }
+      wait(Math.max(0, quietUntil - monotonicNow()))
     }
-  }, [pressureArmed, deps.owners, deps.viewStore, buildContext, releaseSource])
-  useEffect(() => { monitor.current?.refreshCap() }, [deps.mountedViews])
+    const unsubscribe = subscribeBackgroundPhase(document, schedule)
+    schedule(shouldRunBackgroundPhase(document.visibilityState))
+    return () => { cancel?.(); unsubscribe() }
+  }, [idleBudgetEnabled, deps.activeView, deps.paintedView, deps.mountedViews, deps.shellStates, releaseSource])
 
-  // ONE publish per relevant commit: mount/label/shell-state/active/painted changes all land here.
-  // (Keeping a single effect avoids the former two-publish-per-state-change duplicate projection.)
+  // DOM walks are driven by diagnostics, one shell after each paint for a settled view.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    let cancelSample: (() => void) | undefined
+    let runnable = shouldRunBackgroundPhase(document.visibilityState)
+    const refresh = (): void => {
+      cancelSample?.()
+      cancelSample = undefined
+      if (!runnable || residentBridge.subscriberCount() === 0) return
+      const d = depsRef.current
+      const view = liveView(d)
+      if (view.active !== view.painted || d.mountedViews.length === 0) return
+      let index = 0
+      const sample = (): void => {
+        cancelSample = undefined
+        const current = liveView(d)
+        if (!runnable || residentBridge.subscriberCount() === 0
+          || current.active !== view.active || current.painted !== view.painted) return
+        const id = d.mountedViews[index++]!
+        const shell = d.shellStates[id]
+        if (shell !== undefined && depsRef.current.shellStates[id] === shell) {
+          const count = shellDomNodes(id)
+          if (count === undefined) domCountsRef.current.delete(shell)
+          else domCountsRef.current.set(shell, count)
+        }
+        if (index === d.mountedViews.length) publish()
+        else cancelSample = afterNextPaint(sample, { requireFrame: true })
+      }
+      const quiet = setTimeout(() => {
+        cancelSample = afterNextPaint(sample, { requireFrame: true })
+      }, DOM_SAMPLE_QUIET_MS)
+      cancelSample = () => clearTimeout(quiet)
+    }
+    const unsubscribe = residentBridge.onRefresh(refresh)
+    const unsubscribeVisibility = subscribeBackgroundPhase(document, next => {
+      runnable = next
+      refresh()
+    })
+    refresh()
+    return () => {
+      cancelSample?.()
+      unsubscribe()
+      unsubscribeVisibility()
+    }
+  }, [deps.mountedViews, deps.shellStates, deps.activeView, deps.paintedView, publish])
+
+  // Publish once after changes to the mounted views, labels, shell state or selection.
   useEffect(() => {
     publish()
   }, [deps.mountedViews, deps.labels, deps.shellStates, deps.activeView, deps.paintedView, publish])
-
-  return { releaseSource, memoryAllowsLayout }
 }

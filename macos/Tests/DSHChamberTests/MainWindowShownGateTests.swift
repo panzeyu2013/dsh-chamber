@@ -89,8 +89,10 @@ final class MainWindowShownGateTests: XCTestCase {
     @MainActor
     func testApplicationHideLeavesOtherWindowStatesToAppKit() async {
         let window = ApplicationHideTestWindow()
+        let other = ApplicationHideTestWindow()
         let applicationHide = ShellApplicationHide()
         applicationHide.willHide(mainWindow: window, keyWindow: nil)
+        applicationHide.willHide(mainWindow: window, keyWindow: other, appMainWindow: window)
         window.isOnScreen = false
         applicationHide.willHide(mainWindow: window, keyWindow: window)
         window.isOnScreen = true
@@ -99,6 +101,20 @@ final class MainWindowShownGateTests: XCTestCase {
         applicationHide.didUnhide(mainWindow: window)
         XCTAssertEqual(window.orderOutCount, 0)
         XCTAssertEqual(window.restoreCount, 0)
+    }
+
+    @MainActor
+    func testApplicationHideCoversTheKeylessMainWindowAndPreservesAnotherRestoredKeyWindow() async {
+        let window = ApplicationHideTestWindow()
+        let other = ApplicationHideTestWindow()
+        let applicationHide = ShellApplicationHide()
+
+        applicationHide.willHide(mainWindow: window, keyWindow: nil, appMainWindow: window)
+        XCTAssertEqual(window.orderOutCount, 1)
+        applicationHide.didUnhide(mainWindow: window, keyWindow: other)
+        XCTAssertEqual(window.restoreCount, 0)
+        XCTAssertEqual(window.orderBelow, other.windowNumber)
+        XCTAssertTrue(window.isVisible)
     }
 
     @MainActor
@@ -181,6 +197,7 @@ private final class ApplicationHideTestWindow: NSWindow {
     var isInDock = false
     private(set) var orderOutCount = 0
     private(set) var restoreCount = 0
+    private(set) var orderBelow: Int?
 
     init() {
         _ = NSApplication.shared
@@ -198,6 +215,11 @@ private final class ApplicationHideTestWindow: NSWindow {
 
     override func makeKeyAndOrderFront(_ sender: Any?) {
         restoreCount += 1
+        isOnScreen = true
+    }
+
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        if place == .below { orderBelow = otherWin }
         isOnScreen = true
     }
 }

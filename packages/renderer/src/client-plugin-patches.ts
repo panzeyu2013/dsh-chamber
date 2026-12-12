@@ -7,12 +7,12 @@
  * upload route to the management API (404 JSON). The chamber per-entry contract for
  * client plugins is `ctx.get('chamberBasePath')` (design 09 §4); a plugin that predates
  * that contract cannot be fixed in the shell's own packages without patching the
- * published bundle text. This module is the PURE declaration half of that mechanism
- * (zero imports, so the upgrade-time verifier imports this file directly): the patch
- * table (both chat-import bases and the proxy upload cap and the document-preview image and HTML adapters),
- * the URL classification, each entry's anchor rewriter and probe
- * declaration, the sourceURL sanitizer, and the per-entry anchor-miss policy decision
- * (`refuse` or `degrade-unpatched`). The loading half (page-budget text read, 30s loader
+ * published bundle text. This module is the runtime half of that mechanism: the authored
+ * source anchors/marker/retirement conditions live in the external
+ * `runtime-plugin-patch-sources.ts` list (the upgrade-time verifier imports this file and
+ * the generated manifest directly), and this module only holds the rewrite functions, the
+ * URL classification, the sourceURL sanitizer, and the per-entry anchor-miss policy it
+ * reads from that list (`refuse` or `degrade-unpatched`). The loading half (page-budget text read, 30s loader
  * contract, patched-text execution, the degrade script-path fallback) lives in
  * `patched-bundle-load.ts`; the shell only dispatches.
  *
@@ -29,11 +29,12 @@
  * `new Function` depends on the page CSP's `script-src 'unsafe-eval'` (the control-plane
  * page sends it); a CSP tightening that drops it breaks this mechanism loudly.
  *
- * ANCHOR-MISS POLICY (per entry, design 09 §4). Each required anchor must appear exactly once.
- *  - `refuse` (source-bound writes): a bundle whose shape no longer matches is REFUSED (never
- *    silently loaded unpatched); the refusal is a plain load failure, so the row reports
- *    `bundle-load-failed` (reason + anchor count). After bounded retries the host
- *    graph omits the incompatible Chat Import client so other rows can still boot;
+ * ANCHOR-MISS POLICY (per entry, design 09 §4). A matching rewrite needs each
+ * of its registered anchors exactly once.
+ *  - `refuse` (optional rows): a bundle whose shape no longer matches is REFUSED (never
+ *    silently loaded unpatched). Startup can omit the refused row while retaining the
+ *    `bundle-load-failed` diagnostic (reason + anchor count). Failures outside the
+ *    optional row's identity still follow the normal boot-load policy;
  *  - `degrade-unpatched` (CORE official rows only, gated by the per-pin artifact
  *    verifier): the loader reports the miss through its optional callback and loads the
  *    served text through the untouched script-element path — the instance still boots
@@ -50,9 +51,11 @@
  * degrades to the untouched script path on any pre-execution failure.
  *
  * DELETE CONDITION. Remove a base rewrite when upstream consumes a per-entry base.
- * Remove the HTML rewrite when the upstream renderer supports a supplied preview
- * carrier (design 09 §4).
+ * Remove the HTML rewrite when upstream supports a supplied preview carrier.
+ * Retire the Forge rewrite once upstream scopes the stores per context and
+ * retains uncertain writes across review closure (design 09 §4).
  */
+import { RUNTIME_PLUGIN_PATCH_SOURCES, type RuntimePluginPatchSource } from './runtime-plugin-patch-sources.ts'
 
 /** One registered served-bundle patch. */
 export interface ClientPluginPatch {
@@ -62,7 +65,7 @@ export interface ClientPluginPatch {
   readonly anchors: number
   /** Why this patch exists and when it may be deleted (carried by refusals/diagnostics). */
   readonly reason: string
-  /** The exact literal anchors, in served-text order (the upgrade verifier greps these). */
+  /** Exact literal anchors in rewrite order (the upgrade verifier checks each one). */
   readonly anchorTexts: readonly string[]
   /**
    * What a non-matching anchor means for this row (design 09 §4): source-bound writes keep the
@@ -91,30 +94,33 @@ export interface ClientPluginPatch {
  */
 export const PATCHED_UPLOAD_BASE_EXPRESSION = 'basePath===void 0?document.baseURI:new URL(basePath+`/`,document.baseURI).href'
 
-/** DeepSeek chat import (account and archive, or just archives on older hosts). */
-export const CHAT_IMPORT_PACKAGE_ID = '@deepseek-ai/dsh-deepseek-chat-import'
+/** The authored source row for one stable patch key (the list is the single source). */
+function sourceOf(key: RuntimePluginPatchSource['key']): RuntimePluginPatchSource {
+  const found = RUNTIME_PLUGIN_PATCH_SOURCES.find(entry => entry.key === key)
+  if (found === undefined) throw new Error('dsh-chamber: runtime patch source missing for ' + key)
+  return found
+}
+
+const CHAT_IMPORT_SOURCE = sourceOf('chat-import')
+const DOCUMENT_PREVIEW_SOURCE = sourceOf('document-preview')
+const FORGE_REVIEW_SOURCE = sourceOf('forge-review')
+
+/** The DeepSeek chat export importer (optional, enabled per instance). */
+export const CHAT_IMPORT_PACKAGE_ID = CHAT_IMPORT_SOURCE.packageId
 
 /**
  * The uploaded URL construction in the published bundle (the upstream classic-script
- * bundle shape; this anchor is maintained with the pin): one occurrence, asserted by
- * the unit suite and by the upgrade-time verifier on the real published artifact.
+ * bundle shape; the anchor is authored in runtime-plugin-patch-sources.ts).
  */
-export const CHAT_IMPORT_UPLOAD_ANCHOR =
-  'function uploadArchive(file,workspaceId,onProgress,signal){const url=new URL(`${UPLOAD_ROUTE}?${new URLSearchParams({workspaceId}).toString()}`,document.baseURI)'
+export const CHAT_IMPORT_UPLOAD_ANCHOR = CHAT_IMPORT_SOURCE.source.anchors[0]
 
 /** The one call site inside `registerUi(ctx)`, where the per-entry Context is in scope. */
-export const CHAT_IMPORT_CALL_ANCHOR = 'await uploadArchive(file,workspaceId,onProgress,signal)'
-// Keep this table import-free. The verifier suite checks the byte cap against
-// proxy-forward.MAX_REQUEST_BODY_BYTES and HTTP_SERVER_LIMITS.expectContinueMaxBytes.
+export const CHAT_IMPORT_CALL_ANCHOR = CHAT_IMPORT_SOURCE.source.anchors[1]
+// Match proxy-forward.MAX_REQUEST_BODY_BYTES and HTTP_SERVER_LIMITS.expectContinueMaxBytes.
 const PROXY_UPLOAD_BYTES = 300 * 1024 * 1024
-const ARCHIVE_LIMIT = 'const limit=limits.value.maxUploadBytes;if(file.size>limit)'
-const ARCHIVE_ANCHORS = [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR, ARCHIVE_LIMIT]
-const ACCOUNT_FUNCTION = 'function importFromAccount(workspaceId,client,onProgress,signal){'
-const ACCOUNT_URL = 'new URL(ACCOUNT_ROUTE,document.baseURI)'
-const ACCOUNT_CALL = 'await importFromAccount(workspaceId,accountUi.clientMetadata(ctx.locale.getSnapshot().active),onProgress,signal)'
-const IMPORT_ANCHORS = Object.freeze([
-  ...ARCHIVE_ANCHORS, ACCOUNT_FUNCTION, ACCOUNT_URL, ACCOUNT_CALL,
-])
+const IMPORT_ANCHORS = CHAT_IMPORT_SOURCE.source.anchors
+const ARCHIVE_ANCHORS = IMPORT_ANCHORS.slice(0, 3)
+const [, , ARCHIVE_LIMIT, ACCOUNT_FUNCTION, ACCOUNT_URL, ACCOUNT_CALL] = IMPORT_ANCHORS
 
 /** Count non-overlapping literal occurrences of one anchor. */
 function anchorCount(text: string, anchor: string): number {
@@ -157,18 +163,18 @@ export function applyChatImportUploadBasePatch(text: string): string | null {
 }
 
 /** The right-sidebar document preview (official web-app row; instance-served bundle). */
-export const DOCUMENT_PREVIEW_PACKAGE_ID = '@deepseek-ai/dsh-client-ui-sidebar-documentpreview'
+export const DOCUMENT_PREVIEW_PACKAGE_ID = DOCUMENT_PREVIEW_SOURCE.packageId
 
 /**
  * The pinned published bundle's MarkdownBody signature (classic combo script). The
  * per-entry API base reaches the component as the slot root standard prop
  * `chamberFileApiBase`; the package's only document-relative producer is the path-images
- * resolver below.
+ * resolver below. Anchors are authored in runtime-plugin-patch-sources.ts.
  */
-export const DOCUMENT_PREVIEW_BODY_ANCHOR = 'function MarkdownBody({content,resourceAddress,useResource,t}){'
+export const DOCUMENT_PREVIEW_BODY_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.anchors[2]
 
 /** The single document-relative image producer in the package (the path-images resolver). */
-export const DOCUMENT_PREVIEW_RESOLVE_ANCHOR = 'markdownImageUrl(document.baseURI,absolutePath,value)'
+export const DOCUMENT_PREVIEW_RESOLVE_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.anchors[3]
 
 /**
  * The guarded base the patched resolver passes: the slot standard prop wins, and its
@@ -204,8 +210,8 @@ export function applyDocumentPreviewPathImagesBasePatch(text: string): string | 
 
 // Keep the upstream packer, resource subscriptions, static mode and messages.
 // Only creation and mounting of the interactive document are adapted.
-export const DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR = 'const html=createHtmlDocument(bundle);url=URL.createObjectURL(new Blob([html],{type:`text/html`}));setFrame({data,readRelated,url})'
-export const DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR = 'if(frame.url===void 0)return(0,react_jsx_runtime.jsx)(`p`,{className:HtmlBody_module_css_default.status,role:`alert`,children:t(`failed`)});'
+export const DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.anchors[0]
+export const DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR = DOCUMENT_PREVIEW_SOURCE.source.anchors[1]
 export const DOCUMENT_PREVIEW_HTML_FRAME_BINDING = 'ChamberHtmlPreviewFrame'
 
 export function applyDocumentPreviewHtmlFramePatch(text: string): string | null {
@@ -228,31 +234,100 @@ export function applyDocumentPreviewHtmlFramePatch(text: string): string | null 
   return patched
 }
 
-/** The registered served-bundle patches, in bundle-url matching order. */
+/** Scope Forge review storage and retain the publication guard until the user checks the result. */
+export function applyForgeReviewStoragePatch(text: string): string | null {
+  // The current bundle uses PREFIX for review URLs and PREFIX$1 for storage.
+  // The previous host used PREFIX only for storage. Keep each shape atomic.
+  const current = FORGE_REVIEW_SOURCE.source.anchors
+  const anchors = text.includes(current[1]!) ? current
+    : current.map(anchor => anchor.replace('PREFIX$1', 'PREFIX'))
+  if (anchors.some(anchor => anchorCount(text, anchor) !== 1)
+    || anchorCount(text, 'new ReviewQueue(') !== 2 || anchorCount(text, 'new ViewedFiles(') !== 2) return null
+
+  // The upstream confirmation opens the change request and clears the unknown
+  // state through finish(false). Recover that guard without importing legacy text.
+  const storage = [
+    'function chamberForgeStoragePrefix(ctx,prefix){',
+    '  const id=ctx.get("chamberInstanceId",false),proof=ctx.get("chamberSourceFingerprint",false);',
+    '  if(typeof id!=="string"||!id||typeof proof!=="string"||!proof)throw new Error("Forge source storage scope unavailable");',
+    '  return "dsh-chamber."+JSON.stringify([id,proof])+"."+prefix;',
+    '}',
+    'function chamberForgeReviewQueue(ctx,legacyKey){',
+    '  return new ReviewQueue(chamberForgeStoragePrefix(ctx,legacyKey),legacyKey);',
+    '}',
+    'function chamberForgeNeedsReview(raw){',
+    '  if(raw===null)return false;',
+    '  try{return JSON.parse(raw)?.uncertain!==null}catch{return true}',
+    '}',
+    'function chamberForgeReadReview(key,legacyKey){',
+    '  const raw=localStorage.getItem(key);',
+    '  if(raw!==null||!chamberForgeNeedsReview(localStorage.getItem(legacyKey)))return raw;',
+    '  const uncertain={kind:"review",headSha:"",event:"comment",body:"",comments:[]};',
+    '  return JSON.stringify({...EMPTY_REVIEW,uncertain});',
+    '}',
+    'function chamberForgeClearReview(key,legacyKey){',
+    '  const raw=localStorage.getItem(key);',
+    '  if(raw===null||chamberForgeNeedsReview(raw))return;',
+    '  if(chamberForgeNeedsReview(localStorage.getItem(legacyKey)))localStorage.setItem(key,JSON.stringify(EMPTY_REVIEW));',
+    '  else localStorage.removeItem(key);',
+    '}',
+    'const CHAMBER_FORGE_VIEWED_PREFIX="dsh.forge-viewed.v1";',
+  ].join('\n')
+  const replacements = [
+    // Anchor the upstream default state used by the helpers and preserve its value.
+    anchors[0]!.replace('=', ' = '),
+    storage,
+    'chamberForgeReviewQueue(ctx,`dsh.forge-review.page.v1.${JSON.stringify(id)}`)',
+    'chamberForgeReviewQueue(ctx,`dsh.forge-review.tab.v1.${JSON.stringify([sessionId,id])}`)',
+    'constructor(key,legacyKey){this.key=key;this.legacyKey=legacyKey;try{const raw=chamberForgeReadReview(key,legacyKey);if(raw!==null)',
+    'this.listeners.clear();try{chamberForgeClearReview(this.key,this.legacyKey)}',
+    'new ViewedFiles("forge-review-page",void 0,chamberForgeStoragePrefix(ctx,CHAMBER_FORGE_VIEWED_PREFIX))',
+    'new ViewedFiles(sessionId,void 0,chamberForgeStoragePrefix(ctx,CHAMBER_FORGE_VIEWED_PREFIX))',
+    'constructor(session,now=Date.now,prefix){this.session=session;this.now=now;this.prefix=prefix;this.key=`${prefix}.${JSON.stringify(session)}`;',
+    'const key=`${this.prefix}.sessions`;',
+    'try{writeIndex(key,sessions,this.prefix)}',
+    'function writeIndex(key,sessions,prefix){for(const dropped of sessions.slice(MAX_SESSIONS))localStorage.removeItem(`${prefix}.${JSON.stringify(dropped)}`)',
+  ]
+  if (replacements.length !== anchors.length) return null
+  let patched = text
+  for (const [index, anchor] of anchors.entries()) {
+    patched = patched.replace(anchor, replacements[index]!)
+  }
+  const { token, count } = FORGE_REVIEW_SOURCE.marker
+  return anchorCount(patched, token) === count && anchors.every(anchor => !patched.includes(anchor)) ? patched : null
+}
+
+/** The registered served-bundle patches, in bundle-url matching order (all facts from the source list). */
 export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze([
   {
     packageId: CHAT_IMPORT_PACKAGE_ID,
-    anchors: IMPORT_ANCHORS.length,
-    reason: 'chat-import needs a source-bound base for both writes and the proxy cap for archive uploads (design 09 §4). Retire each rewrite when upstream supports the corresponding host or transport constraint.',
-    anchorTexts: IMPORT_ANCHORS,
-    anchorMiss: 'refuse',
-    probe: Object.freeze({ token: 'chamberSourceBoundBasePath', count: 2 }),
+    anchors: CHAT_IMPORT_SOURCE.source.anchors.length,
+    reason: CHAT_IMPORT_SOURCE.retire.condition,
+    anchorTexts: CHAT_IMPORT_SOURCE.source.anchors,
+    anchorMiss: CHAT_IMPORT_SOURCE.source.anchorMiss,
+    probe: CHAT_IMPORT_SOURCE.marker,
     apply: applyChatImportUploadBasePatch,
   },
   {
     packageId: DOCUMENT_PREVIEW_PACKAGE_ID,
-    anchors: 4,
-    reason: 'ui-sidebar-documentpreview needs the per-entry Markdown image base and a sandboxed HTML document carrier under the Swift shell CSP. Retire each rewrite when upstream exposes its corresponding seam.',
-    anchorTexts: Object.freeze([
-      DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR, DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
-      DOCUMENT_PREVIEW_BODY_ANCHOR, DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
-    ]),
-    anchorMiss: 'degrade-unpatched',
-    probe: Object.freeze({ token: DOCUMENT_PREVIEW_HTML_FRAME_BINDING, count: 2 }),
+    anchors: DOCUMENT_PREVIEW_SOURCE.source.anchors.length,
+    reason: DOCUMENT_PREVIEW_SOURCE.retire.condition,
+    anchorTexts: DOCUMENT_PREVIEW_SOURCE.source.anchors,
+    anchorMiss: DOCUMENT_PREVIEW_SOURCE.source.anchorMiss,
+    probe: DOCUMENT_PREVIEW_SOURCE.marker,
     apply(text) {
       const imagePatched = applyDocumentPreviewPathImagesBasePatch(text)
       return imagePatched === null ? null : applyDocumentPreviewHtmlFramePatch(imagePatched)
     },
+  },
+  {
+    packageId: FORGE_REVIEW_SOURCE.packageId,
+    anchors: FORGE_REVIEW_SOURCE.source.anchors.length,
+    reason: FORGE_REVIEW_SOURCE.retire.condition,
+    anchorTexts: FORGE_REVIEW_SOURCE.source.anchors,
+    anchorMiss: FORGE_REVIEW_SOURCE.source.anchorMiss,
+    probe: FORGE_REVIEW_SOURCE.marker,
+    apply: applyForgeReviewStoragePatch,
   },
 ])
 

@@ -51,6 +51,7 @@ import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import vm from 'node:vm'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -1143,5 +1144,5 @@ async function main() {
   return 0
 }
 
-const isEntry = process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) process.exit(await main())

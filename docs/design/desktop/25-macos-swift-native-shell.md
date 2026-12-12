@@ -23,7 +23,8 @@
 - 不重写任何 Web UI/插件（renderer、dsh 官方前端、chamber 插件面）。
 - 不做 Swift 原生 UI 渐进替换（路线 B/C，按 [ADR-0002](../decisions/0002-swift-only-flavor.md) 单独评估）。
 - 不做第二个 gateway、不进匿名控制面的执行域（根 AGENTS.md 硬纪律）。
-- 不做 Sparkle 全自动安装之外的更新路径（§7 为现形）。
+- 不做 Sparkle 全自动安装之外的更新路径（§7 为现形）；不采纳上游 Electron 的 `develop`/`nightly` 频道与 `updatesChannelUnlock`（用户裁决 v4：stable/beta 两档）。
+- 不默认打包/签名/公证上游 CUA 的独立 helper app（`@deepseek-ai/dsh-cua-macos` 的 `DSH Computer Use.app` 有独立 Accessibility/Screen Recording TCC）；`cua-bundle` 虽可在复用的插件管理器 More 列表里启用（未启用时只在 More，启用后回主列表），本壳不承诺其 helper 可用性，启用属上游 experimental 自担；如需支持，按 packaging-closure 增嵌套签名/公证/TCC 验收。
 - 不做 dsh CLI 的安装/接管（上游 Manage dsh Command 产品面）：用户自行安装 dsh，本仓不提供命令注册/回滚面（§9.2）。
 
 ## 2. 关键设计前提（复用可行性）
@@ -83,7 +84,7 @@ dsh web profile 实例（Node）×N ── 远程宿主（ssh/gateway）
 4. 运行时故障分级：
    - sidecar 崩溃/非零退出 → Supervisor 按重启退避重启（**无 Electron 先例，退避语义另立**：cp.start 失败 = fatal 退出；运行中崩溃 = 退避重启，上限与 renderer 恢复参数化同族）；fatal 边界 = stderr 记录 + 非零退出码分级（启动失败 vs 崩溃），Supervisor 据码分流 NSAlert 文案。
    - WebView 进程终止 → `webViewWebContentProcessDidTerminate` 恢复循环 + ready 位复位 + in-flight requeue（§5 E19 三事件映射；自动重载 = 本壳 EXTRA+（上游当前 pin 已无 `installRendererRecovery` 符号），语义 = 500ms 延迟重载、**60s 滚动窗口内至多 3 次**、15s unresponsive 探测——Swift v1 无 unresponsive 事件，改用心跳探针）；重复崩溃 → NSAlert 停止自动恢复。**5×500ms 是 renderer-ready 握手（deep-link-ready/notifications-ready）重试语义（05 §7.4），不是崩溃恢复——勿混用**。
-   - 退出链复刻 before-quit/will-quit（§5 E9/E12/E20）：确认-取消-重建三分支（mac close-behavior='quit' 时窗口已关 → 取消后重建）、keep-awake 停 → badge 清 → 并行回收（传输层 → 控制面 → 本地 dsh 实例 → runtime 资源）→ **5s 硬顶强退**（Swift terminate 超时 = exit(_:)）；「本地实例在跑」判据 = cp.localProcessAlive + LOCAL_RUNNING_STATES 同款，勿只看 connectionState。`applicationShouldTerminate` 在关窗决策在飞时把该次 terminate 并入在飞决策（记标志 + 保持 `.terminateLater`，决策结算时转退出清理并补回该轮 `terminateLater`），`QuitGate.isDecisionInFlight` 保证确认框永不吸收该合并、重复退出仍按重复请求忽略——Sparkle 的 quit 无超时等待，吞掉即更新永不安装。
+   - 退出链复用关窗与确认逻辑。关窗检查期间收到的退出请求保留同一轮 `.terminateLater`，关窗决策返回后重新检查本地任务，再按 [退出确认契约](../runtime/14-sleep-background.md#d2-退出确认quitrisk-投影) 结算。确认后回收 sidecar，清理链有 5 秒硬顶。
 5. SIGTERM/SIGINT：Swift 捕获后转 `terminate` 优雅路径；sidecar 自身也处理信号——纯 Node 下 `process.on('SIGTERM')` 真实可达（Electron 43 下是死代码）。
 
 **壳文档 origin 单源**：`cpURL` 的 origin（打包 `localhost`、dev `127.0.0.1`、显式 `DSH_CHAMBER_SHELL_CP_URL` 只取 origin 根）是 TrustGuard、page facts、A 桥与缩放键的唯一 origin；页面实际导航/请求的 URL（含预览 `frame-src` 源）不得由控制面监听 bind 地址重建（按请求 Host 派生，见 [04 §5](../control-plane/04-control-plane-api-data.md)）。
@@ -108,9 +109,10 @@ dsh web profile 实例（Node）×N ── 远程宿主（ssh/gateway）
 
 ### 4.1 main.ts 拆分：core / host-edge 契约
 
-现状：`main.ts` 已拆为纯编排；业务装配与 Electron 边沿调用分别在 `shell-core.ts` / `host-edges.ts` / `host-assembly.ts`（行数预算见 `scripts/gates/registry/file-budgets.json`）。拆分原则：**只做搬运与参数化，不改语义、不重排状态机**。目标形态：
+现状：`main.ts` 已拆为纯编排；业务装配与 Electron 边沿调用分别在 `shell-core.ts` / `host-edges.ts` / `host-assembly.ts`（行数预算见 `scripts/gates/registry/file-budgets.json`）。当前职责归属：
 
-- `shell-core.ts`（Electron-free）：原样搬入全部业务装配、invoke 处理器体（含 info）+ 事件源（语义校验原地保留）、退出状态机、深链 intent 队列、通知 click 有界 ACK 队列/去重/限速（notifications.ts 纯逻辑 + main.ts 队列语义）、资源路径参数化收口。
+- `shell-core.ts`（Electron-free）负责共享壳装配、生命周期转发和兼容入口。`renderer-delivery.ts` 独占通知点击与深链的有界 ACK 队列、页面握手和唤醒补发；`shell-ipc-delivery.ts` 注册通知与投递通道。来源身份由 `notification-sources.ts` 管理，提交后同步退役旧项。运行时宿主管理恢复和操作准入，`host-assembly.ts` 订阅并推送运行时快照。
+- Swift 的 `rendererPushResult` 区分已入队、可重试拒收和永久拒收；stdout 背压不撤销已入队帧，恢复可写后重试被拒收的投递。冻结调用方继续使用布尔 `rendererPush`。
 - `HostEdges` 依赖注入面（下述）。判定标准：core 对 `electron` 零 import（CI lint 门禁，electron-free-gate.test.ts）；Electron 版全部桌面测试继续绿。
 - `electron-edges.ts`（Electron flavor，归档）：HostEdges → Electron API。**本仓冻结 Electron 的应用菜单 = 未自定义（默认菜单含 Edit role，Cmd+C/V 靠它）**——保持不动；**上游当前 pin 的菜单基准**（`Menu.setApplicationMenu` + 原生 context-menu popup）见 registry `mirror.dsh-desktop-native-chrome-seats` 的 evidence，勿把本行当上游基准。
 - `node-edges.ts`（Swift flavor）：HostEdges → B 桥（Swift 执行边沿）。
@@ -119,10 +121,15 @@ HostEdges 落定契约（字段语义与实现一一对应）：
 
 HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification`（返回 `{dispose, shown}`）、`notificationSupported`、`setBadge`（`HostSetBadgeResult` 判别形态）、`badgeCountApiAvailable`、`trayAvailable`、`setKeepAwake`、`onSystemResume`、`onMainWindowShown`、`isFocused`、`focusMainWindow`、`webViewLoading`、`webViewContentAlive`、`mainWindowAlive`、`retireNotificationsForSources`、`openExternal`、`openPath`、`showItemInFolder`、`launchApp`、`showError`、`showMessage`（buttonId → number）、`setLoginItem`、`isPackaged`）。
 
-字段语义单源 = `packages/desktop/host-edges.ts` 逐成员 doc 注释；`isFocused` 的语义 = 通知裁决的窗口注意力事实（窗口可见且未遮挡、key window、应用在前台；Swift 派生 = `isKeyWindow && foregroundAllowed && NSApp.isActive`（隐藏/最小化/遮挡/应用失活都为 false），应用失活另有 `didResignActive` 观察者显式推 `focused=false` 兜底，§5 E21；Electron 冻结实现 = `win.isVisible() && win.isFocused()`（不含遮挡/应用激活收窄、不回填本语义），见 [19 §3.3](../client/19-notifications.md)）；`showNativeNotification` 带 `clickRoute`，`desktop_pick_directory` 在 `IPC_CHANNELS`/preload 中不存在；宿主对象登记/淘汰留 `electron-edges`，core 只持有界 ACK 队列/去重/限速。
+字段语义单源 = `packages/desktop/host-edges.ts` 逐成员 doc 注释；`isFocused` 的语义 = 通知裁决的窗口注意力事实（窗口可见且未遮挡、key window、应用在前台；Swift 派生 = `isKeyWindow && foregroundAllowed && NSApp.isActive`（隐藏/最小化/遮挡/应用失活都为 false），应用失活另有 `didResignActive` 观察者显式推 `focused=false` 兜底，§5 E21；Electron 冻结实现 = `win.isVisible() && win.isFocused()`（不含遮挡/应用激活收窄、不回填本语义），见 [19 §3.3](../client/19-notifications.md)）；`showNativeNotification` 带 `clickRoute`，`desktop_pick_directory` 在 `IPC_CHANNELS`/preload 中不存在；宿主对象登记/淘汰留 `electron-edges`，投递模块持有界 ACK 队列，通知注册器持去重/限速。
 
-> 注：`showNativeNotification` 带 `clickRoute` 并返回 `{dispose, shown}`；`setBadge` 判别形态、`showMessage` 归 number；`desktop_pick_directory` 在 `IPC_CHANNELS`（通道计数以 `bridge-manifest.json` 的 `counts` 为准）与 preload 中均不存在。宿主对象登记/淘汰（BoundedActiveNotifications 持 Electron Notification、淘汰=evicted.close()）留 electron-edges，core 只持有界 ACK 队列/去重/限速。
+> 注：`showNativeNotification` 带 `clickRoute` 并返回 `{dispose, shown}`；`setBadge` 判别形态、`showMessage` 归 number；`desktop_pick_directory` 在 `IPC_CHANNELS`（通道计数以 `bridge-manifest.json` 的 `counts` 为准）与 preload 中均不存在。宿主对象登记/淘汰（BoundedActiveNotifications 持 Electron Notification、淘汰=evicted.close()）留 electron-edges，投递模块持有界 ACK 队列，通知注册器持去重/限速。
 > **`notifyClicked` 与 `resolveResource` 已作为零消费者死契约删除**（`host-edges.ts` 头注：Swift 对经 `notify` 到达的 clicked 判 unexpected 并 loud 忽略；resources 推送无人消费，未知事实键按前向兼容忽略）。零 core 消费者的保留面（`isPackaged`、`trayAvailable`、`launchApp`、同步 `setKeepAwake`/`setLoginItem`——settings 路径走装配 ctx 的 async 叶）为有意保留；`focusMainWindow` 已离开该保留面：core 的 `enqueueDeepLink` 经它消费 `dsh-chamber://open`（design 16 §3.1）。
+
+#### Rejected alternatives
+
+- 让设置 IPC 和窗口生命周期各自持有投递队列与就绪位：多个写入者容易在重载或背压时将未送出的事件当成已送出。
+- 把 stdout.write 的 `false` 当成拒收：Node 已经接收该帧，重发会造成重复；只有写入前配额拒绝才等待可写后重试。
 
 ### 4.2 复用清单
 
@@ -151,7 +158,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 - 传输：sidecar stdin/stdout 行式 JSON-RPC（NDJSON）；stderr 独立为日志。sidecar-entry 入口必须把存量 console.* 重定向到 stderr（§3.1）。
 - 信封：`{id, method, payload}` / `{id, ok, result|error}` / `{notify, payload}`（唯一推送面）/ `edge:*`（sidecar→Swift 的 HostEdge 请求，Swift 执行后回响应）；id 单调。`event` 族随 `onEvent` 订阅面一并退役（桩已迁 notify；`FrameCodec` 不再分类，旧桩 event 行落未知帧丢弃）。
-- **保留入站 method（Swift → sidecar，不在 manifest 内；单源 = `packages/desktop/node-edges.ts` `HOST_INBOUND`）**：`__host.hostFacts`、`__host.notifyClicked`、`__host.systemResume`、`__host.mainWindowShown`、`__host.deepLink {url}`（§4.5：`application(_:open:)` 冷/热启动统一入口 → core `enqueueDeepLink`）、`__host.rendererLifecycle {event}`（§5 E19 三事件映射：did-start-loading / did-finish-load / crashed / closed → core `onRendererLifecycle` 复位 ready 位 + in-flight requeue/drain）、`__host.quitFacts {quitRequested, recoveryAvailable}` → **决策投影**（§5 E1/E9/E20：core 依 chamber settings 的 `windowCloseBehavior`/`quitConfirmation` + `LOCAL_RUNNING_STATES × localProcessAlive` 用既有纯函数 `shouldHideToTray`/`computeQuitRisk` 合成，返回 `{hideOnClose, quitNeedsConfirm, quitReasons}`——判据单源在 core，Swift 只执行隐藏/退出链，绝不复制决策）。Swift 拼写单源 = `HostInboundMethod`，与 TS 表锁步由 `HostInboundMethodTests` 断言。
+- **保留入站方法**。Swift 通过 `HostInboundMethod` 调用 sidecar 的 [处理表](../../../packages/desktop/node-edges.ts)。`__host.quitFacts` 接收 `{quitRequested, recoveryAvailable, updatePending}`，返回关窗决定、受影响的任务类别和可选的安装确认标识。`__host.updateTasks` 处理安装检查和准备，仅供 Swift 调用。
 - 退出纪律：清理后入站 invoke 一律回 `{error:'app is quitting', code:'app_quitting'}`（与 renderer-trust 的 `createTrustedIpc` 同码同语义）；清理自身 4.5s 硬顶（`QUIT_CLEANUP_TIMEOUT_MS=5_000` − 500，早于宿主 5s SIGKILL grace 留 500ms 余量；`shell-core.ts#QUIT_CLEANUP_TIMEOUT_MS` / `sidecar-entry.ts` 的同一硬顶 `QUIT_CLEANUP_DEADLINE_MS`）。
 - 护栏：Swift 只接受自己 spawn 的进程 fd；帧长上限与超时；非协议帧 fail-loud。事件推送经 B 桥到 Swift → A 桥 emit，事件名清单 = manifest。
 - **出站写与期限**：Swift 的 invoke 和 edge 应答共用每个 sidecar 会话独立的串行写器；排队上限为 64 帧 / 16 MiB（另有正在写的单帧 ≤4 MiB）。edge 应答越过尚未写出的普通请求，满队列时可淘汰排队请求并将其明确结算为写失败。invoke 在登记 pending 时启动全程期限（缺省 60s，页面普通 45s、长交互 720s），涵盖排队、管道背压、sidecar 执行与响应读取；过期排队帧在真正写入前丢弃。单次物理写超过 20s 时重建 sidecar；stop / 自然退出立即作废旧写器，重启使用新写器。写抛错可能留下半帧，因此同样作废整条出站传输并终止本代 sidecar，由 Supervisor 建立新协议会话。已经进入内核的写不能撤回，超时后的远端副作用须靠宿主事实对账；sidecar 对未收到 edge 应答另设普通 30s / 交互 660s 期限。
@@ -188,7 +195,7 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 | 边沿 | 现行 Swift 契约（不变量/边界） |
 |---|---|
 | E1/E20 | `NSWindow`+`WKWebView`；`windowShouldClose` 按 14 D1 hide 而非关、mac Dock 为恢复入口；close-behavior='quit' 走完整确认链，绝不无窗常驻；重建只允许单窗 |
-| E7 | keep-awake = 设置开启且窗口可见（遮挡/最小化即释放），启动期 reconcile `keepAwake`（缺省 off / 损坏 loud+off；14 §D5） |
+| E7 | keep-awake 设置开启且窗口可见时持有断言。启动时读取 `keepAwake`，缺省关，损坏落日志并关。应用菜单另有可取消的临时后台断言。 [行为契约](../runtime/14-sleep-background.md#d5-keep-awakev1-设置项默认关) |
 | E19 | 文档交接（§4.5）及 WebContent 进程终止恢复+ 500ms 有界重载（60s ≤3 次 + NSAlert）；unresponsive 腿 v1 不可移植 → `RendererHangWatchdog` 心跳探针；前端 boot 逃生归页面（05 §4.3）；**自动重载 = EXTRA+**（上游当前 pin 无对应符号；本壳语义 = §3.3 启动序列的 WebView 恢复腿） |
 | E21 | 宿主可见性事实（`dsh-chamber:shell-visibility {visible, occluded, active}`；`active = NSApp.isActive` 为 additive 字段）= 页面唯一事实通道（14 §D1）；相位门（可见且未遮挡）与注意力门（相位 ∧ active）分用，`focused` 事实按 `isKeyWindow && foregroundAllowed && NSApp.isActive` 派生、应用失活另有 `didResignActive` 显式推 `false` 兜底（§4.1）。 |
 | E3/E4/E16 | Edit 菜单保 Cmd+C/V/全选（上游菜单基准 = registry native-chrome evidence，见 §4.1）；网页 Notification 无预拒绝 API（双路径风险待实测）；剪贴板写自动放行、读走 NSPasteboard 用户授权 |
@@ -200,16 +207,16 @@ HostEdges 落定契约（23 个成员：`rendererPush`、`showNativeNotification
 
 **问题**：原生壳在 120Hz ProMotion 机器上默认跑 60fps（WKWebView 的 `PreferPageRenderingUpdatesNear60FPSEnabled` 默认开），低电量模式再降一档（120Hz 屏 ≈60fps）；同机 Electron/Chromium 为 120fps。
 
-- **决议**：**关闭该偏好**——`WKPreferences` 只有私有 SPI（`WKPreferencesPrivate.h` 的 `_features` / `_setEnabled:forFeature:`，`_features` 需 macOS 13.3+），Swift 无直调面 ⇒ 新增独立 C target `macos/Sources/DSHChamberWebKitSupport`（唯一职责 = 关偏好；公共 C 面只一个函数，零状态、零第三方依赖）。**必须在构造 `WKWebView(frame:configuration:)` 之前调用**（创建后再改不生效；稳态前提 = 未换屏、未发生节流原因变化、未重启 WebProcess）：偏好变更会下发 WebProcess，但偏好变更路径不重设刷新节奏——节奏只在 `RenderingUpdateScheduler::adjustRenderingUpdateFrequency()` 的既有触发点（页面创建、换屏、节流原因变化）更新，`Page::settingsDidChange()` 不做。装配点 = `MainWindowController.setupWindow()`；折算与日志在 `RefreshRatePolicy`（纯逻辑，可单测）。
+- **决议**：**关闭该偏好**——`WKPreferences` 只有私有 SPI（`WKPreferencesPrivate.h` 的 `_features` / `_setEnabled:forFeature:`，`_features` 需 macOS 13.3+），Swift 无直调面 ⇒ 新增独立 C target `macos/Sources/DSHChamberWebKitSupport`（唯一职责 = 关偏好；公共 C 面只一个函数，零状态、零第三方依赖）。**必须在构造 `FirstMouseWebView(frame:configuration:)` 之前调用**（创建后再改不生效；稳态前提 = 未换屏、未发生节流原因变化、未重启 WebProcess）：偏好变更会下发 WebProcess，但偏好变更路径不重设刷新节奏——节奏只在 `RenderingUpdateScheduler::adjustRenderingUpdateFrequency()` 的既有触发点（页面创建、换屏、节流原因变化）更新，`Page::settingsDidChange()` 不做。装配点 = `MainWindowController.setupWindow()`；折算与日志在 `RefreshRatePolicy`（纯逻辑，可单测）。
 - **低电量模式 ×2 不覆盖（accepted）**：该状态由 WebContent 进程内 `WebCore::LowPowerModeNotifier` 直读系统状态；WebKit 内确有强制「关」的钩子（`Page::setLowPowerModeEnabledOverrideForTesting(false)` + `m_throttlingReasonsOverridenForTesting`），但只经 `Internals`（`window.internals`）暴露给布局测试，WKWebView/UI 进程无可达面 ⇒ 结论是「无应用级开关」，不是「不存在能强制关的钩子」。关闭偏好后低电量模式页面更新上限 = 显示器刷新率 ÷ 2（120Hz 屏 = 60fps；偏好仍开时是 nearest(nominal) ÷ 2 = 30fps）；要满 120fps 只能退出低电量模式（系统设置 > 电池），壳只如实写日志。系统级限制按 accepted 登记差异，不追求注入 bundle 覆盖原型。
 - **`DSH_CHAMBER_SHELL_DEBUG` 帧率观测**：`DSH_CHAMBER_SHELL_DEBUG=1` 注入 rAF 计数（每 2s 一行 `[shell-fps]`，走既有 shellConsole 回传）；缺省/打包态不注入（S14/T-11 调试面纪律不变）。
 - **启动日志（唯一对照口径）**：`[shell] 刷新率：显示器刷新率 120fps（当前模式）；prefer-60fps 偏好=已关闭(跟随显示器刷新率)；低电量模式=开 → 页面更新上限约 60fps（…）`——由 `RefreshRatePolicy.startupLogLine` 产出。刷新率取窗口所在屏的当前模式（`CGDisplayCopyDisplayMode`；取不到回落面板上限 `NSScreen.maximumFramesPerSecond` 并标「面板上限」）；建窗后立即记一次，并在换屏/屏幕参数变化（同屏改刷新率）/低电量模式切换时按值去重补记。仅在此前缺失所在屏读数时，取得 key 才补采（`MainWindowController.logRefreshRateIfChanged`）。`RefreshRatePolicyTests` 钉住 60/120/30 三个实测点、上游整数除法折算、接线时序（apply 先于 `WKWebView` 构造）与 SPI 不可用时的诚实降级（unknown 按 WebKit 默认折算，绝不虚报 120）；同屏改刷新率时 WebKit 是否重读 nominal 未证实，验收以 `[shell-fps]` 实测为准。
 
 **隐藏/电池降频（不采纳；渲染 P0 批工作名 D4，非本设计编号）**：现有 C target 只有单向「关偏好」函数（`DSHChamberWebKitSupport.h`），且建页后改偏好实测不生效（上文「创建后再改不生效」）⇒ 隐藏/遮挡/低电量时把偏好置回 near-60 只能建页时定型或重建视图；扩 C target 双向函数并重建视图的成本/收益未证，**不采纳**——隐藏期由 D2 相位门 + keep-awake 条件降载，真机若仍见 GPU/合成开销再按 §5.1 测量协议重开。
 
-**页面调度采样**。出货页默认每 250 ms 至多请求一帧，文档隐藏时停表。Inspector 可用 `__dshChamberPageTickMode = 'sampled-raf' | 'raf' | 'timer' | 'off'` 对照采样帧、逐帧、定时器与关闭采样。以 `__dshChamberPageTickIntervalMs` 调整采样帧和定时器的间隔，支持 16–5000 ms，其他值回到默认。Swift 的独立卡死看门狗只在窗口可见、未遮挡且应用激活时运行。宿主每秒检查期限，每 5 秒至多探测一次，每次探测在页面最多安排一帧。取舍见 [后台与恢复 §D1](../runtime/14-sleep-background.md)。
+**页面调度采样**。出货页每 250 ms 取一次事件循环样本。有界存活性观测期间才共享帧采样，文档隐藏或 Swift 窗口离屏、完全遮挡时停表。Inspector 可用 `__dshChamberPageTickMode` 对照 `on-demand`（默认）、`sampled-raf`、`raf`、`timer` 与 `off`。以 `__dshChamberPageTickIntervalMs` 调整定时采样间隔，支持 16–5000 ms。Swift 的独立卡死看门狗只在窗口可见、未遮挡且应用激活时运行。宿主每秒检查期限，每 5 秒至多探测一次，每次探测在页面最多安排一帧。取舍见 [后台与恢复 §D1](../runtime/14-sleep-background.md)。
 
-系统隐藏应用时，AppKit 在失去 key 的通知中仍可能通过 `NSApp.keyWindow` 返回原主窗，WebKit 因此能在文档已经隐藏后继续更新编辑光标。主窗可见且是应用的 key window 时，[Swift 壳](../../../macos/Sources/DSHChamber/ShellApplicationHide.swift) 在 `willHide` 先通过 `orderOut` 让窗口离屏，保留 WKWebView 的第一响应者和页面选区。在 `didUnhide` 恢复本次被主动移出屏幕且仍需恢复的同一个主窗。显式关窗会取消这次恢复。最小化和其他窗口的隐藏由 AppKit 处理。
+系统隐藏应用时，AppKit 在失去 key 的通知中仍可能通过 `NSApp.keyWindow` 返回原主窗，WebKit 因此能在文档已经隐藏后继续更新编辑光标。[Swift 壳](../../../macos/Sources/DSHChamber/ShellApplicationHide.swift) 在 `willHide` 先移出可见的主窗，条件是它持有 key，或 AppKit 暂无 key 且仍认它为 main window。WKWebView 的第一响应者和页面选区继续有效。`didUnhide` 复原本次移出的同一窗口，已有其他 key window 时在其下恢复。显式关窗取消恢复。最小化由 AppKit 处理。
 
 **Rejected alternatives（隐藏时的编辑光标）**。切走 WKWebView 的第一响应者会让紧接复显的首键插错位置。调用应用失活无法保证 WebKit 收敛到隐窗的焦点状态。补发 WebKit 的视图可见性回调只更新可见性，实测仍有光标唤醒。 [WebKit 的窗口活跃判定](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/mac/PageClientImplMac.mm#L172-L176)
 
@@ -302,6 +309,18 @@ macOS WebKit 在**视口层**实现弹性越界：指针停在不可滚动 chrom
 
 **Rejected alternatives**：Crashpad / 任一第三方崩溃 SDK——新增运行时依赖 + 自带上报面，与「不新增依赖」红线冲突；最小诊断已满足「闪退后日志能给出原因」的判据。在处理器里用 Swift String/Array/Formatter 格式化记录——崩溃时分配器与锁状态未知，可能死锁或二次崩溃；改为安装期预格式化 + 定长栈缓冲手写时间戳。处理器内做 `shell.log` 式 rename 轮转——会把记录搬去 `.1`，启动期读「最近一条」就落空，且徒增信号上下文里的文件系统操作；改为安装期清零。处理器写完就 `_exit`（或吞掉信号）——会丢掉系统 DiagnosticReports 的原生崩溃报告；改为恢复 `SIG_DFL` + `raise`。设置页展示「上次异常退出」——需要新桥面/页面契约，本期不做。在处理器里继续用 `gmtime_r`（或任何不在 `man 2 sigaction` 名单里的 libc 调用）——与「只做 async-signal-safe」声明矛盾，改为纯整数 civil-date 换算。启动期清除标记失败保持静默——标记清不掉时每次启动都会重复报告同一条旧崩溃，改为 loud 一行失败。
 
+<a id="local-recovery"></a>
+
+**原生恢复报告与本地插件恢复**
+
+- `RecoveryReports` 为原生崩溃、壳启动失败、sidecar 致命故障、网页启动失败、WebContent 恢复耗尽和本地 dsh 启动或重启失败生成独立的 `logs/crash-*.log`。后台串行写入 0600 文件并保留最近 10 份。恢复框最多等候一秒，之后可用「获取诊断报告」查看本次报告的状态和位置。帮助菜单可在 Finder 中定位最新报告。当 sidecar 的故障触发网页说明页时，报告归 sidecar 所有。
+- Swift 管理的本地安装态宿主通过已选 dsh 运行时公开的 `runProfile` 启动 Web profile，原 CLI 路径仍用于子进程身份验证。启动载体捕获异常链、已知错误码、包栈位置、必需和未启动的插件、插件组成以及缺失服务的已观察提供者。启动异常和运行期未捕获错误经私有父子 IPC 上报。重试时按子进程配对诊断和退出事实，sidecar 校验后经 B 通知送给原生壳。控制面只提供启动和生命周期。缺少公开入口的旧运行时以及源码形态沿用其 CLI，报告保留状态、退出事实和同次 CLI 诊断文件指引。报告中的 WebContent 历史来自可信主文档的异常、拒绝、资源错误和 console 错误分类，保留最近 64 条。文件在本机由用户查看或分享。
+- 本地插件管理事件保留宿主代次、投递丢失计数、操作标识和时间，以及启用意图、版本、提交结果、错误码和重启原因。sidecar 用 0600 原子文件保留最近 100 条且最多 64 KiB，报告读取同一有界历史。旧记录缺少的新字段保持未知。缺失的记录可能来自中断、传输拥塞或写入失败，操作时间用于排障背景。
+- 壳启动失败、sidecar 致命故障、主页面加载失败和 WebContent 重试耗尽共用首个故障的 AppKit 恢复框。运行期可附在可见主窗上。Return 和小键盘 Enter 默认普通重启，Esc 转入常规退出流程。目录锁和端口占用仅提供退出、普通重启和可用的报告。其他故障还可提供插件恢复与安全模式重启。恢复操作失败时保留原始原因和本次报告。
+- 常规退出核对本地运行任务、排队消息和定时提醒。重启和插件恢复也检查这些活动，并在确认后复用上游准入锁再次核对，再停止本地宿主和 sidecar。普通重启显式写安全模式值 0，安全模式写 1。旧进程异步等 LaunchServices 确认替代实例后退出。安全模式的安装态启动器直接安装私有任务观察器和准入锁，保留跳过宿主扩展的语义。从帮助菜单发起的离线恢复失败时，原先运行的 sidecar 与窗口恢复连接。
+- Swift 持应用目录锁启动离线 sidecar。离线命令持 host-root 和 state-root 租约，解析实际选中的 dsh 运行时并复核托管宿主进程组已经退出。恢复使用该版本的 profile 文件锁与 Web 模板。备份目录 `profiles/web/plugin-recovery/` 保留原始 `package.json` 和 `cordis.patch.yml`。恢复替换该 profile 的启用列表并移走原 patch，保留已安装依赖与 DSH_HOME 级 patch。中断后可使用原件，并可对未完成的变更重试。
+- **被否方案**。在信号处理器收集完整报告会碰到分配器和文件系统重入。在线插件 API 依赖已启动的故障宿主。等待写盘或轮询 LaunchServices 回调会阻塞恢复界面。直接复制异常或 console 文本可能将配置与凭据写入可分享报告。启动载体与 WebKit 观察器分别提交受控字段。
+
 ### 5.5 窗口拖拽（`-webkit-app-region` 的等价面）
 
 - **注入**：documentStart、仅主 frame 的 capture `mousedown` 监听；命中标记行且未命中控件时 `preventDefault + stopPropagation`，经独立通道 `dshChamberWindowDrag` 交回壳（载荷只 `{kind:"drag"}`）。
@@ -321,6 +340,7 @@ macOS WebKit 在**视口层**实现弹性越界：指针停在不可滚动 chrom
 | 红绿灯行 | `hiddenInset` + `trafficLightPosition:{x:16, y:18}`：灯组左上角钉在 (16,18)（ui-sidebar 侧注释同写 "(16, 18)"；ui-layout 把 `--dsh-frame-leading-clearance: 160px` 拆成「灯到 x 68，控件自 88 起（28+8+28），尾留 8px」） | `macos/Sources/DSHChamber/ShellTrafficLightInset.swift`：建窗后把三灯整组平移到首灯目标中心 (23,25) = 上游 pin (16,18) + 本机灯盒半宽/半高（本机灯盒 14×14、中心距 23；y 与页面 chrome 行 25 同值，第三灯右沿 76 < 88 不压控件），保持 AppKit 自己的灯距/尺寸。AppKit 默认中心 (16,16)（实测：标题栏带 32pt、`NSTitlebarView` 非 flipped、frame (9,9,14,14)）比页面那条带高 9pt ⇒ 整条顶部带不成一行。重排时机：缩放（`setFrame`/`zoom(_:)`，实测）、跨屏 / backing 变化 / 最小化恢复（防御性订阅）与进出全屏都进 `reapplyNotifications`（进场时 AppKit 在 `didEnterFullScreen` 之前还会再静默排一次——本机真全屏探针：该通知同一轮读到的仍是默认位，故处理器在下一轮主循环再补一次，那一轮才是进场真正落位的一次；出全屏时同步那次已落位，补做是幂等 no-op）；标题换值同样重排且不发任何窗口通知（实测），由 `MainWindowController.setWindowTitle` 在写标题后无条件重做（`apply` 幂等、约 1µs，顺带自愈任何一次错位；`translatesAutoresizingMaskIntoConstraints = true` 实测挡不住重排） |
 | 全屏状态 | preload 的 `syncWindowFullscreen` 在每次切换与每次装载后把状态写到 html（`dataset.fullscreen = 'true'` / delete）；ui-layout / ui-sidebar 的全屏规则据此把灯带让给座位（leading 160→84、`.leadingSeat` 12px、`.topStrip` 左对齐） | `macos/Sources/DSHChamber/ShellWindowFullscreenMark.swift`：`didEnter/didExitFullScreen` 两侧通知各写一次，`didFinish` 按窗口 `styleMask` 重放（导航会重置 document）；写入与上游同形——`document.documentElement.dataset.fullscreen = 'true'` / `delete document.documentElement.dataset.fullscreen` |
 | 侧栏材质 | Electron `vibrancy:'sidebar'` + `visualEffectState:'active'`（vendor 注释明确拒用 followWindow："'followWindow' washes the sidebar out behind an unfocused window"）+ `backgroundColor:'#00000000'`；页面在 darwin 下把自己的底设为透明（ui-web `base.css`："the window's sidebar vibrancy shows only through a transparent page background"） | `macos/Sources/DSHChamber/ShellWindowMaterial.swift`：内容视图换成「材质 + 页面」容器，`material = .sidebar`、`blendingMode = .behindWindow`（采样窗后桌面 = 真 vibrancy）、`state = .active`（AppKit 默认正是 `followsWindowActiveState`＝上游拒用的那个形态，故必须显式写出）；窗口 `isOpaque = false` + 底色 clear。露底色按 `underPageColor(usesTransparentPage:themed:)`：只在 `drawsBackground` 私有键**真生效**时 clear（建窗收尾即转 clear——窗口在首个 didCommit 前不呈现、页面骨架不透明，故不白闪）；键不可用时 WebKit 不透明绘制，露底色必须留主题色。窗口底归材质面独家：`install` 置 clear，`applyBackdrop` 在最小化/隐藏期置兜底色。最小化/隐藏兜底（上游 darwin 对 minimize/hide/restore/show 切 `setVibrancy(null)` + `chromeFallbackFill()` 的等价面，成因 electron#25368 的 deminiaturize 材质重挂间隙）：本壳材质是 contentView 的常驻子视图（探针：最小化后仍在层级里、`hidden=false`），仍按上游同形面防御——抑制期 `effect.isHidden = true` + 窗口转兜底色 `#1b1b1c`/`#f9fafb`（＝上游 `chromeFallbackFill()`，与侧栏填充同 token），恢复期切回 clear + `isHidden = false`（等价于上游 null→'sidebar' 的强制重挂），四个时机 = `didMiniaturize`/`didDeminiaturize` + 应用 `didHide`/`didUnhide`。Reduce Transparency：系统把 vibrancy 层压平成实色，页面侧 vendor `AppFrame` 的 `prefers-reduced-transparency` 规则把 `.sidebarCol` 换成同 token 的 90% 不透明填充——当前 pin 为**单条** `color-mix(in srgb, var(--dsw-specific-sidebar-fill) 90%, transparent)`（`packages/client/ui-layout/src/client/AppFrame.module.css` 的 reduce 媒体块；旧的「双主题各一条」已收敛），壳侧无需另作处理；darwin 的 `.newSession` glass 填充在 `[data-fullscreen]` 下让位（上游 vendor `:not([data-fullscreen])` 同形——全屏回 Web 填充），本仓四条 gated 填充规则带同一排除，规则体仍由 `macos-top-strip.test.ts` 与 vendor 逐字比对 |
+| 首次点击 | Electron darwin `BrowserWindow` 的 `acceptFirstMouse: true`（alpha.4）：点击非活动窗口时一次点击既激活窗口又执行页面动作 | `macos/Sources/DSHChamber/MainWindowController.swift` 的主文档 WebView 与 `BrowserGuestRegistry.swift` 的右栏 guest 都用 `FirstMouseWebView`：`WKWebView` 子类覆写 `acceptsFirstMouse(for:) -> true`；AppKit 按命中视图询问，故窗口激活与页面按钮/行/浏览器内容点击同时发生。测试 = `FirstMouseWebViewTests.swift`（override + guest 接线源码锁）与 `ShellOverscrollPolicyTests.swift`（主文档装配点源码锁）；真实鼠标首击按 GUI 验收清单实机复核 |
 | 窗口尺寸 | 官方 `main.ts` 的 1280×820 外框 / 最小 520×600 外框 | `macos/Sources/DSHChamber/MainWindowController.swift` 的 `WindowMetrics`：`fullSizeContentView` 下 `contentRect == frame == 视口`，标题栏 28pt ⇒ 建窗内容 1280×792、最小内容 520×572（视口 parity；外框值单点、两份内容值由它折算；视口折算为按 28pt 标题栏的推断值，真机目检验收）；宽度偏好 per-flavor 见 deviations T-18 |
 
 **材质可见面的前提**：材质只在页面存在透明区域时才可见，上游的形态是「侧栏列透明、中列不透明」。完整链是四层：ui-web `base.css` 的 `html/body` → AppFrame 的 `.frame` 与半透明 `.sidebarCol` tint → 侧栏 `.root`（ui-sidebar 在 darwin 下 transparent，vendor 注释："an opaque fill here would sit on top of it and block the window vibrancy"）→ renderer 的 `.app`/`.instance-view` 两个 chamber 容器（`packages/renderer/src/styles.css`；不透明时整视口盖住材质）。自建侧栏 fork 的三组 darwin 规则（`.root` 透明、`.newSession` 白色洗染、`.brand` `cursor: default`）与上游逐字一致（`packages/dsh-chamber-client-ui-sidebar/src/client/SidebarRoot.module.css`，规则体与 vendor 同名文件逐条一致，由测试比对）。四层统一按 `data-window-vibrancy` 门控（两 flavor 的 documentStart 都落：Swift 壳的 `bridge-shim.js` 与 Electron preload 的 darwin 分支）：窗口背后真有材质才命中；无材质的 darwin 窗口形态（不落标记）不会被误透明化——只按 `data-platform` 跟着透明会把侧栏 tint 与中列一起压到窗口底色上（浅色主题下侧栏≈rgb(107,109,113) 对白中列）。中列在 darwin 下保持不透明 `--dsw-alias-bg-base`；骨架 `.dsh-boot` 铺满 #0f1115 只在 React 挂载前可见（不白闪），失败说明页自带不透明底。故实机判据 = 侧栏列可见窗后模糊、中列仍是不透明底。
@@ -445,7 +465,11 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 - **feed 必须 appcast**：Sparkle 只读 appcast（XML feed + EdDSA 签名），不消费 GitHub REST API 或 `latest-mac.yml`；`SUFeedURL` 指向本仓 release 自带资产：稳定通道 `releases/latest/download/appcast-swift.xml`，beta 通道 `releases/download/appcast-swift-beta/appcast-swift-beta.xml`（滚动 tag `appcast-swift-beta`，每 beta `--clobber` 覆盖 ⇒ beta.N 见 beta.N+1）。
 - **确认门的有界武装**：页面回答携带状态 revision（过期回答被拒，宿主在拒绝时重推当前状态供就地重试）；`{ok:true}`（quitAndInstall 已武装）后页面侧单飞门**最多保持 60s**，超时仍未退出即释放门并提示「安装没有在预期时间内开始」（`installing` 相位期间继续武装——安装中放开会触发第二次安装）；单次确认 invoke 另设 15s 上限，宿主不回包也必然释放；宿主的原生安装触发另设 30s 上限（壳不回应按拒绝回执返回，不把 IPC 挂住）。被否：永久武装（退出被取消 / 全屏未退 / Sparkle 静默失败时，按钮与提示双双钉死，用户既不能重试也不能消除）；仅靠失败推送释放（宿主不推就永远锁死，用户已实际撞上）。
 - **双 flavor 分工**：壳声明原生更新器可用时检查也由壳承担——页面「检查更新」经 `updateNativeAction kind=check` 转 Sparkle，页面只消费壳推回的 `dsh-chamber:update-state-changed` 相位（checking/available/downloading/downloaded/installing/failed），不再发 GitHub Releases 查询；Electron（无原生腿）保留 headless GitHub 检查。sidecar 清空 `installBlockedReason`，「更新 / 重启并安装」经 edge（`updateNativeCapability` / `updateNativeAction`）：`kind=check` → 壳内检查，`kind=download|install` → Sparkle 标准窗口（无「仅下载」公开 API），忙碌/未配置/未知 kind 如实拒绝；能力查询回 `{available, error}`，坏 feed/密钥不再「假装可用」（S-38/S-39）；无原生腿时仍回显「原生壳不支持自动安装」。
-- **安装前清理**：`SPUUpdaterDelegate.updater(_:willInstallUpdate:)` 先停受管 sidecar、收 keep-awake 与 Dock 角标（安装路径不保证先走我们的退出链）。打包：`build-swift-app` 把 `Sparkle.framework` 嵌入 `Contents/Frameworks`、补 `@executable_path/../Frameworks` rpath 并校验（嵌入先于签名）。
+<a id="update-task-protection"></a>
+
+- **安装前任务保护**。Sparkle 的 `shouldPostponeRelaunchForUpdate` 暂停安装，Swift 从 `__host.updateTasks` 查询本地宿主。宿主检查复用官方任务口径，有在途工作时由 Swift 提示确认。确认后，sidecar 针对同一宿主进程关闭新 API 请求准入，等已经准入的请求完成，再复查任务。普通退出可能触发安装时，复查还包含定时提醒。复查发现用户尚未确认的工作类别，或宿主换代、检查超时、停止失败时，取消安装并提供可重试提示。停止通过以进程组消失、宿主退出码为零且终止未升级为强制回收为据，再让 Sparkle 继续并在 `willInstallUpdate` 收尾 sidecar。应用继续自动检查更新，下载由用户触发。
+- **任务检查通道**。只有 Swift sidecar 为其管理的本地 Node 宿主打开父进程 IPC。宿主包复用上游 `quit-inspection.ts` 和 `update-tasks.ts`。B 桥只返回任务类别、安装确认标识和准备结果。宿主收到取消、父进程断开或锁期限届满时恢复准入。sidecar 在复查和停止期间禁止本地实例启动，并从停止完成起保留五秒给 Swift 接管。打包由 `build-swift-app` 将 `Sparkle.framework` 嵌入 `Contents/Frameworks` 后签名。
+- **被否方案（安装前检查）**。页面按钮无法覆盖 Sparkle 的菜单与恢复路径。`willInstallUpdate` 到达时安装已经获准，无法可靠取消。单凭进程组消失会将强制回收误判为正常停止。安装判定使用 Sparkle 的暂停回调、实时任务复查和宿主退出证据。
 - **发布（增量更新）**：`SPARKLE_PUBLIC_ED_KEY` 注入 feed/公钥、`SPARKLE_PRIVATE_KEY` 签名 appcast；**单钥匙是发布 FAIL**，两钥匙都缺才是 loud 降级；stable 与 beta 的收件目录/feed 上传面完全分开（`generate_appcast` 按内嵌 `SUFeedURL` 分组，同目录会 `multiple appcasts found`）；**两个前缀是契约**：beta 期抄来的 final 走版本固定前缀 `releases/download/<stable-tag>/`，stable 刷新后的 final 走滚动前缀；stable `--maximum-versions 1`、beta 保留最近 3 条；delta 逐基线账目 + Ed25519 逐条真验签；`SPARKLE_DELTA_SOURCES` 默认 2、上限 5。
 - **发布流程细节**（draft 顺序、同版本重跑字节比对、DMG 外层公证与应用票据、S-23 feed 合并、逐基线 FAIL 判据）单源 = [发布工作流](../../../.github/workflows/release.yml) 和 `scripts/release/`；发布前置清单见 [release-checklist](../../checklists/release/release-checklist.md)。
 
@@ -548,13 +572,12 @@ Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/
 |---|---|---|---|
 | G01 账号登录闭环 | `account-backend.ts`、`welcome-backend.ts`（原生 PKCE + 本机回环回调） | 控制面只有 `/api`、`/health` 分流，无 `/oauth/callback` 反代 → 登录停在等待/失败 | GAP（TODO C§1） |
 | G02 客户端元数据注入 | `client-metadata.ts`（构建期内联 `DSH_CLIENT_VERSION`，缺值即抛） | **已闭合**：构建期 define 注入同一键，值从已提交的运行时锁文件派生（`packages/renderer/scripts/dsh-client-version.mjs`） | 已注入（§4.5 client-metadata 行） |
-| G03 诊断报告导出/取回 | `crash-report.ts`、`fatal-recovery.ts`（报告文件 + 10 份轮转 + Finder reveal + 恢复框取报告键） | 只有 `shell-crash.log` + marker；恢复框三键、无取报告 | GAP |
-| G04 插件操作取证链 | `operation-{journal,history,report,report-job,report-worker}.ts`、`desktop-host/operation-diagnostics.ts` | 零实现（无插件操作 journal 消费者） | GAP |
-| P01 安装前任务检查 | `update-error.ts`（preparationFailure 家族）、`desktop-host/update-tasks.ts` | 无安装前检查；`fullscreen-timeout` 是唯一 preparation 失败 | PARTIAL（§4.5 update-error 行） |
+| G03 诊断报告导出/取回 | `crash-report.ts`、`fatal-recovery.ts` | Swift 本地报告保留 10 份，从恢复框或帮助菜单在 Finder 定位。报告包含宿主异常链、WebContent 错误分类与原日志指引 | 已接入（§5.4） |
+| G04 插件操作取证链 | `operation-{journal,history,report,report-job,report-worker}.ts`、`desktop-host/operation-diagnostics.ts` | Swift sidecar 保存最近 100 条本地操作及代次、丢失计数和结算字段 | 已接入（§5.4） |
 | P04 下载百分比 / verifying | `update-coordinator.ts`、`update-presentation.ts` | Sparkle 不逐条上报百分比，相位表无 verifying | PARTIAL（§4.5 update-presentation 行） |
 | P09 页面刷新 | `keyboard.ts`、`page.refresh` | Swift 的 ⌘R 仍整页重载。关闭页面见 §5.13。 | PARTIAL（14 §D1） |
-| P12 宿主启动结构化诊断 | `desktop-host/fatal-diagnostic.ts` | 启动失败只留 stderr 末行与启动日志；候选 = 消费 dsh 已写的 `startup-*.log` | PARTIAL（§4.6 宿主侧文件表） |
-| P13 致命恢复动作集 | `fatal-recovery.ts`（禁用第三方插件 + 备份 profile patch） | 恢复框只有退出 / 重启 / 安全模式重启 | PARTIAL（§4.5 fatal-recovery 行） |
+| P12 宿主启动结构化诊断 | `desktop-host/fatal-diagnostic.ts` | 安装态 Web 宿主经公开 profile 入口捕获启动失败，报告包含异常链、插件组成、缺失服务和观察到的提供者 | 已接入（§5.4） |
+| P13 致命恢复动作集 | `fatal-recovery.ts`（禁用第三方插件 + 备份 profile patch） | Swift 恢复框支持本地 Web profile 备份与禁用、任务复查、失败后恢复连接和定位报告 | 已接入（§5.4） |
 | P18 `dshDesktop.updates.open` 语义 | `preload-app.ts`（打开壳自有更新对话流） | shim 映射为一次 `update.check`（无消费者） | PARTIAL（design 05 §5 被否方案） |
 | P20 残余：安装前全屏准备 | `update-window.ts`（`fullscreen-timeout`） | 设置行/页面路径已准备；Sparkle 标准窗二次确认路径未覆盖 | PARTIAL（§7 被否方案） |
 | 更新配置失败面 | `update-configuration.ts`、`settings-file.ts`（配置不可读 → 挂起更新） | 无挂起态；失败经失败行 / 技术详情呈现（§7） | PARTIAL |
@@ -574,4 +597,3 @@ Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/
 - [11-auto-update.md](../archive/11-auto-update.md)（Electron 更新腿归档参考）
 - [gui-acceptance-checklist.md](../../checklists/acceptance/gui-acceptance-checklist.md)（实机走查程序）
 - [deviations.md](../../progress/deviations.md)（双 flavor 差异与可达性纪律，历史参考）
-

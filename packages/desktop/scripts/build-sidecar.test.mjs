@@ -66,6 +66,7 @@ import {
   verifyVendorDshDocs,
   verifyVendorDshRuntime,
 } from './build-sidecar.mjs'
+import { tunePackagedSkillWatchers } from './packaged-skill-watch.mjs'
 // office 资产的 4 文件清单与在场判定单源 = prepare-office-assets.mjs（装配侧不另抄一份）。
 import { OFFICE_SKILL_FILES, verifyOfficeAssets } from './prepare-office-assets.mjs'
 import { platformExecutableName, resolveElectronPackageDir, sharedDistDirFor } from './electron-shared.mjs'
@@ -291,6 +292,43 @@ test('③c dry-run 真校验输入源（显式缺失即抛 / 默认缺失 warn�
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('copied skill preset defaults preserve provider roots and explicit intervals', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-skill-watch-defaults-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bundle = path.join(root, 'node_modules', '@deepseek-ai', 'dsh-web-app')
+  mkdirSync(path.join(bundle, 'presets'), { recursive: true })
+  writeFileSync(path.join(bundle, 'package.json'), JSON.stringify({ dsh: { bundle: {
+    patch: ['./cordis.patch.yml', './presets/standard.patch.yml', './presets/ptc.patch.yml'],
+  } } }))
+  const defaultConfig = `- insert:
+    - id: preset-standard
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: standard
+        plugins:
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js new URL('./assets/', baseUrl).pathname
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+`
+  const disabled = '- id: skill-filesystem\n  disabled: true\n'
+  const standard = path.join(bundle, 'presets', 'standard.patch.yml')
+  const ptc = path.join(bundle, 'presets', 'ptc.patch.yml')
+  const main = path.join(bundle, 'cordis.patch.yml')
+  const ownInterval = defaultConfig.replace('customSkillDirs:', 'watchPollIntervalMs: 250\n              customSkillDirs:')
+  writeFileSync(standard, defaultConfig)
+  writeFileSync(ptc, ownInterval)
+  writeFileSync(main, disabled)
+  assert.deepEqual(tunePackagedSkillWatchers(root), ['dsh-web-app/presets/standard.patch.yml'])
+  assert.equal(readFileSync(standard, 'utf8'), defaultConfig.replace('customSkillDirs:', 'watchPollIntervalMs: 1000\n              customSkillDirs:'))
+  assert.equal(readFileSync(ptc, 'utf8'), ownInterval)
+  assert.equal(readFileSync(main, 'utf8'), disabled)
+  assert.deepEqual(tunePackagedSkillWatchers(root), [], 'reassembly is idempotent')
 })
 
 test('③d vendor/dsh + pnpm 拷贝（Electron extraResources 同款过滤器）', () => {
@@ -535,6 +573,7 @@ test('⑥ 真实装配（--skip-node）：sidecar.js / package.json / control-pl
     )
     const layout = sidecarLayout(out)
     assert.ok(existsSync(layout.entry), 'sidecar.js 应产出')
+    assert.ok(existsSync(layout.hostLauncher), '诊断宿主入口应随 sidecar 装配')
     assert.ok(existsSync(layout.controlPlaneEntry), 'control-plane 编译产物应拷贝')
     const pkg = JSON.parse(readFileSync(layout.packageJson, 'utf8'))
     assert.equal(pkg.type, 'module')
@@ -837,10 +876,10 @@ test('G39b vendor/dsh 的 LibreOffice 引擎载荷断言：缺目标引擎即 fa
     // alpha.3 / Kit 0.2.4: a linux target resolves the glibc native engine package and
     // requires its declared executable to exist (the wasm engine is retired upstream).
     writeFileSync(path.join(vendor, 'package.json'), JSON.stringify({
-      name: 'dsh', dependencies: { '@deepseek-ai/dsh': '0.2.3-alpha.3' }, dsh: { platform: 'linux-x64' },
+      name: 'dsh', dependencies: { '@deepseek-ai/dsh': '9.9.9' }, dsh: { platform: 'linux-x64' },
     }))
     mkdirSync(path.join(vendor, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
-    writeFileSync(path.join(vendor, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.3-alpha.3' }))
+    writeFileSync(path.join(vendor, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '9.9.9' }))
     const linuxEngine = path.join(vendor, 'node_modules', '@deepseek-ai', 'libreoffice-kit-linux-x64-glibc')
     mkdirSync(path.join(linuxEngine, 'bin'), { recursive: true })
     writeFileSync(path.join(linuxEngine, 'prebuilds.json'), JSON.stringify({ engine: { kind: 'native', executable: 'bin/libreoffice-kit' } }))

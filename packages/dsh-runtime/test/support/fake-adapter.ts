@@ -22,8 +22,9 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
-import { REQUIRED_ACTIVATION_PROBES } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_PROBE_ROLE, REQUIRED_ACTIVATION_PROBES } from '../../src/activation-gate.ts'
 import type { ProbeResult } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_METHOD } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import type { RuntimeHostAdapter, RuntimeStatusProjection } from '../../src/runtime-host-adapter.ts'
 
 export interface FakeHostAdapterOptions {
@@ -40,7 +41,9 @@ export interface FakeHostAdapterOptions {
 }
 
 const defaultProbes = (): ProbeResult[] =>
-  REQUIRED_ACTIVATION_PROBES.map((name) => ({ name, ok: true }))
+  REQUIRED_ACTIVATION_PROBES.map((name) => name === HOST_IDENTITY_PROBE_ROLE
+    ? { name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
+    : { name, ok: true })
 
 export class FakeHostAdapter implements RuntimeHostAdapter {
   readonly stateRootPath: string

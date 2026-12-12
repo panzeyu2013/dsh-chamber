@@ -28,7 +28,7 @@ import type { ChamberSettingsStatus } from '../ambient/settings-bridge.d.ts'
 import type { SettingsBridgeKey } from '../locales.ts'
 import { getSettingsStatus } from './settings-store.ts'
 import {
-  NO_RELEASE_ARM, decodeResidentSnapshot, lastReleaseView, pageHeapView, releaseArmRemainingMs,
+  NO_RELEASE_ARM, decodeResidentSnapshot, lastReleasedSourceLabel, pageHeapView, releaseArmRemainingMs,
   releaseClick, residentRowViews, systemMemoryView,
   type ReleaseArmState, type ResidentSnapshotView,
 } from './resident-panel-model.ts'
@@ -86,8 +86,7 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
   // 页面 JS 堆：打开时读一次（性能面板不是轮询面；重新打开设置即重新读）。
   const [pageHeap] = useState<unknown>(() => readPageHeap())
 
-  // 面板打开即请求一次带 DOM 计数的快照：发布端只在有面板订阅者时采集节点数（性能预算），
-  // 订阅本身不触发发布，故这里补一帧。
+  // 面板打开后请求一次 DOM 采样，发布端把测量分摊到视图稳定后的绘制间隙。
   useEffect(() => { residentBridge.requestRefresh() }, [])
 
   // 面板打开期间的显示时钟（1s）：只驱动隐藏时长的格式化，不触发任何数据读取。
@@ -125,7 +124,7 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
   useEffect(() => {
     if (releasingId === null) return
     const release = snapshot.lastRelease
-    if (release !== undefined && release.sourceId === releasingId && release.at >= requestedAtRef.current) {
+    if (release !== undefined && !release.automatic && release.sourceId === releasingId && release.at >= requestedAtRef.current) {
       setReleasingId(null)
     }
   }, [snapshot, releasingId])
@@ -151,7 +150,7 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
 
   const systemView = systemMemoryView(systemRaw)
   const heapView = pageHeapView(pageHeap)
-  const lastRelease = lastReleaseView(snapshot)
+  const lastReleased = lastReleasedSourceLabel(snapshot)
   return (
     <div className={css.generalGroup}>
       <h3 className={css.generalGroupTitle}>{t('generalGroupPerformanceMemory')}</h3>
@@ -200,9 +199,9 @@ export function ResidentPanel({ t }: { t: ResidentTranslate }) {
         </div>
       )}
       <p className={css.generalHint}>{t('generalResidentReleaseHint')}</p>
-      {lastRelease !== undefined && (
+      {lastReleased !== undefined && (
         <p className={css.generalHint} role="status">
-          {t('generalResidentLastRelease', { label: lastRelease.label, reason: t(lastRelease.reasonKey) })}
+          {t(snapshot.lastRelease?.automatic ? 'generalResidentLastIdleRelease' : 'generalResidentLastRelease', { label: lastReleased })}
         </p>
       )}
       {releaseRequested && (

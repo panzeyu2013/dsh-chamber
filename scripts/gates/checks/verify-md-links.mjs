@@ -28,6 +28,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { walkFiles } from '../../lib/walk.mjs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -279,5 +280,5 @@ function main() {
   console.log(`markdown links: ${documents} document(s), ${links} relative link(s), all resolve`)
 }
 
-const isEntry = process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main()

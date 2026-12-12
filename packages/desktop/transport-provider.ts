@@ -26,6 +26,8 @@
  * Persisted entries must already carry the current `kind`+`transport` pair —
  * the pre-v2 input normalization is gone (design 17 §2.2/§9.1).
  */
+import type { HostIdentityFixedArmRole } from '@dsh-chamber/dsh-chamber-wire/host-identity'
+export type { HostIdentityFixedArmRole }
 
 /** Target kinds shipped: the spec `kind` field — `dsh` (web profile, no auth
  *  surface) or `gateway` (authenticated server shape). Future targets extend the union. */
@@ -41,10 +43,9 @@ export const MAX_TRANSPORT_INSTANCES = 32
 export const MAX_INSTANCE_LABEL_CHARS = 128
 
 /**
- * The registry id whitelist: id rides the per-instance reverse-proxy connectionId
- * (`<kind>:<id>` → source id `dsh-<id>` / `gateway-<id>`) and transport keys, so it must
- * be a plain identifier and must not collide with the reserved 'local' source id.
- * Single source of truth — enforced by every provider's validateSpec via the shared check.
+ * The registry id whitelist: id rides the reverse-proxy connectionId (`<kind>:<id>` → source id
+ * `dsh-<id>` / `gateway-<id>`) and transport keys, so it must be a plain identifier and must not
+ * collide with the reserved 'local' source id. Every provider's validateSpec enforces it.
  */
 export const INSTANCE_ID_PATTERN = /^(?!local$)[a-zA-Z0-9_-]{1,64}$/
 
@@ -84,9 +85,8 @@ export interface TransportInstanceInput {
    *  and NOT part of the credential-target comparison: an http↔https switch keeps credentials. */
   insecureHttp?: boolean
   /** transport='http' gateway targets only: optional SPKI pin — hex sha256 of the peer cert's SPKI
-   * DER, `^[0-9a-fA-F]{64}$` (validateSpec refuses anything else), https-only. The pin is the trust
-   * anchor, so an internal CA needs no NODE_EXTRA_CA_CERTS; a mismatch is terminal. Excluded from the
-   * credential-target comparison — it is not a credential. */
+   * DER (`^[0-9a-fA-F]{64}$`; anything else is refused), https-only, the trust anchor (no
+   * NODE_EXTRA_CA_CERTS); a mismatch is terminal. Not a credential — excluded from the comparison. */
   spkiPin?: string
 }
 
@@ -124,8 +124,7 @@ export function signalChild(child: SpawnedProcess | null, signal: NodeJS.Signals
   } catch { /* already gone */ }
 }
 
-/** Non-secret phase, local listener, recovery and service facts for the renderer.
- * Tunnel URLs and credential material stay in the sidecar. */
+/** Non-secret phase/listener/recovery/service facts for the renderer; tunnel URLs and credentials stay in the sidecar. */
 export interface TransportStatusProjection {
   /** Opaque process-and-registry incarnation; revisions order all observations of this row. */
   order?: { owner: string; revision: number }
@@ -146,8 +145,7 @@ export interface TransportStatusProjection {
   remotePort: number
   retryAttempt: number
   requiresUserAction: boolean
-  /**
-   * Class of the terminal failure behind `requiresUserAction`, so the UI never conflates the
+  /** Class of the terminal failure behind `requiresUserAction` — the UI never conflates the
    * repair surfaces:
    * - 'auth' — transport/credential-level failure (SSH auth, host key, spawn): the TRANSPORT is
    *   broken and the user must fix credentials/host key.
@@ -162,6 +160,7 @@ export interface TransportStatusProjection {
    * null whenever requiresUserAction is false.
    */
   userActionKind: 'auth' | 'endpoint' | 'instance-auth' | 'hostkey' | 'environment' | null
+  hostArm?: HostIdentityFixedArmRole
   /**
    * Last non-secret host-key probe projection (P0-3): what the ssh self-proof saw for this
    * target versus the app-owned known_hosts. Present only after a host-key probe; absent for
@@ -292,6 +291,7 @@ export interface TransportVerifyResult {
   failureKind?: 'network' | 'server' | 'auth' | 'protocol'
   /** The provider's input changed during the probe. Ignore its ready-state health result. */
   superseded?: true
+  hostArm?: HostIdentityFixedArmRole
 }
 
 /** One complete stderr line, classified by the provider. */
@@ -439,10 +439,10 @@ export interface TransportProvider {
    *  could echo path/credential-shaped text). Applied per chunk. Absent = no redaction. */
   redactOutput?(text: string): string
   /**
-   * Optional one-shot endpoint identity verification (dsh: the unified host-identity handshake —
-   * fixed-size desktopFiles/canOpen boolean or its previous name. A session/list answer can
-   * only classify a failure). Called before ready, after local listener readiness for a
-   * tunnel. A direct provider's handshake includes reaching its endpoint.
+   * Optional one-shot endpoint identity verification (dsh: the unified host-identity chain —
+   * fixed-size desktopFiles/canOpen then session/canOpenWorkspacePath booleans; the legacy
+   * session/list arm runs only when every identity arm answers 404). Called once after the probe reports the endpoint up and
+   * BEFORE the phase may become ready — a port merely accepting TCP is not proof of a dsh instance.
    * Absent = the transport probe is trusted alone.
    * CONTRACT: every leg inside verifyUp is bounded by the provider; the ready-state
    * probe additionally has an outer deadline sized by `verifyUpBudgetMs` (see below),
@@ -470,4 +470,3 @@ export interface TransportProvider {
     payload?: TransportRunPayload,
   ): Promise<TransportExecResult>
 }
-

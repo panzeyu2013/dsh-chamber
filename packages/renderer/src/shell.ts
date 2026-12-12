@@ -5,9 +5,9 @@
  * without page-global contamination. Same-id boots stay serialized through the
  * predecessor's settle and async teardown (capped by INSTANCE_TAIL_WAIT_CAP_MS); the
  * generation gate plus the boot-generation fence on producer registration keep a late
- * predecessor superseded (no double-root container survives). Booted shells stay mounted（hide/show 是纯 CSS）；
- * 释放只走显式路径（手动/硬上限/压力阀/遮罩放弃/收割让位），复用与注册表删除相同的
- * disposeInstanceShell 原语（generation cancel + 异步 teardown barrier），实例进程/连接不受影响。
+ * predecessor superseded (no double-root container survives). Opened sources stay
+ * mounted during navigation. Explicit UI release and transient boot cleanup share
+ * the teardown barrier with source retirement.
  * 模块表与 bundle 注册表是页面级单例；bundle 通过 module-script 元素加载。
  */
 
@@ -18,11 +18,13 @@ import {
   preloadIsolatedModule, registerExtraChunkOwners, removeExtraChunkOwners, type ExtraBootRow,
 } from '@deepseek-ai/dsh-client-web'
 import type { Context } from '@deepseek-ai/cordis'
+import type { SourcePresentation } from '@dsh-chamber/dsh-chamber-client-core'
 
 import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
 import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { parseAuthoritativeSourceFingerprint } from './deep-link-activation.ts'
 import { BOOT_TIMEOUT_MS } from './boot-budget.ts'
+import { createDeferredRowsScheduler } from './deferred-rows.ts'
 import { withDeadline } from '@dsh-chamber/dsh-stream-state'
 
 import { WAIT_SCHEDULER } from './wait-scheduler.ts'
@@ -49,7 +51,7 @@ import {
 import { readSafeModeFlag, SAFE_MODE_GLOBAL } from './safe-mode.ts'
 import {
   applyDocumentPreviewHtmlFramePatch, applyDocumentPreviewPathImagesBasePatch,
-  bundlePackageIdOf, classifyClientPluginBundle, DOCUMENT_PREVIEW_HTML_FRAME_BINDING, DOCUMENT_PREVIEW_PACKAGE_ID,
+  bundlePackageIdOf, classifyClientPluginBundle, CLIENT_PLUGIN_PATCHES, DOCUMENT_PREVIEW_HTML_FRAME_BINDING, DOCUMENT_PREVIEW_PACKAGE_ID,
 } from './client-plugin-patches.ts'
 import { hasHtmlDocumentPreview, HtmlDocumentPreview } from './html-document-preview.ts'
 import { resolveChamberPackageAsset } from './package-assets.ts'
@@ -90,6 +92,7 @@ import {
 import { getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { PendingOpenQueue } from './pending-open-queue.ts'
 import { PERF_MARKS, perfMark } from './perf-marks.ts'
+import { canReleaseIdleView } from './resident-budget.ts'
 import { scopeWarmHistoryOpening, type ViewStore } from './host/view-store.ts'
 
 const CHAMBER_BOOT = '@dsh-chamber/app'
@@ -231,10 +234,8 @@ function loadScriptElementBundle(url: string): Promise<void> {
  * Page loader dispatch, in order: official registered single-id combos load as PATCHED
  * TEXT; a registered official package in a non-single-id combo is refused outright
  * (fail-closed — the message carries the patch reason and anchor count). Optional
- * profile adapters (third-party rows that predate the per-entry base-path contract,
- * design 09 §4) are matched next on the same single-id rule; they NEVER refuse — a
- * non-single-id combo keeps the untouched script path, and every unmatched URL keeps the
- * script-element path byte for byte.
+ * profile adapters (design 09 §4) are matched next. Those with required host routing
+ * can refuse execution. Unmatched URLs keep the script-element path.
  */
 interface BundleCarrier {
   loadScript(url: string): Promise<void>
@@ -247,7 +248,7 @@ function loadModuleBundle(url: string): Promise<void> {
 
 function loadModuleBundleIn(url: string, carrier: BundleCarrier): Promise<void> {
   const match = classifyClientPluginBundle(url)
-  if (match.kind === 'refuse') return Promise.reject(new Error(match.message))
+  if (match.kind === 'refuse') return Promise.reject(new BundlePatchRefusal(match.patch.packageId, match.message, match.patch.anchorMiss === 'refuse'))
   if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch, carrier)
   const profile = classifyProfilePluginBundle(url, PROFILE_PLUGIN_ADAPTERS)
   if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch, carrier)
@@ -341,11 +342,11 @@ async function loadIsolatedBundle(modules: object, row: ExtraBootRow): Promise<v
 }
 
 async function loadExtraRowBundle(row: ExtraBootRow, modules: object | null = null): Promise<void> {
-  const requiresRoute = PROFILE_PLUGIN_ADAPTERS.some(adapter =>
-    adapter.requireHostRoute === true && adapter.packageId === row.id)
-  if (requiresRoute && (row.isolation.script || bundlePackageIdOf(row.url) !== row.id)) {
+  const requiresPagePatch = CLIENT_PLUGIN_PATCHES.some(patch => patch.anchorMiss === 'refuse' && patch.packageId === row.id)
+    || PROFILE_PLUGIN_ADAPTERS.some(adapter => adapter.requireHostRoute === true && adapter.packageId === row.id)
+  if (requiresPagePatch && (row.isolation.script || bundlePackageIdOf(row.url) !== row.id)) {
     throw new BundlePatchRefusal(row.id,
-      `dsh-chamber: host route adaptation for ${row.id} requires its own single-id client.js bundle in the page`, true)
+      `dsh-chamber: client compatibility for ${row.id} requires its own single-id client.js bundle executed in the page`, true)
   }
   if (!usesModuleIsolation(row)) return loadModuleBundle(row.url)
   if (modules === null) throw new Error('dsh-chamber: no page module system')
@@ -465,6 +466,7 @@ export function createChamberContextSetup(
   reportBootDegraded?: (report: ShellDegradedReport) => void,
   stageWarmHistory?: ReturnType<typeof scopeWarmHistoryOpening>,
   clientSync = createClientPluginSyncStore().state,
+  sourcePresentation?: SourcePresentation,
 ): (ctx: Pick<Context, 'provide'> & Partial<Pick<Context, 'effect'>>) => void {
   if (instanceId.trim() === '') throw new Error('shell: empty instance id')
   if (!isChamberSourceId(instanceId)
@@ -495,6 +497,7 @@ export function createChamberContextSetup(
       ctx.effect?.(() => () => { recovery.dispose() }, 'shell: source recovery')
     }
     if (stageWarmHistory !== undefined) ctx.provide('chamberStageWarmHistory', stageWarmHistory)
+    if (sourcePresentation !== undefined) ctx.provide('chamberSourcePresentation', sourcePresentation)
     // The machine catalog is a PAGE fact, not per-source: every entry reads the same
     // instance the shell built for the LOCAL instance — a remote source cannot serve it.
     ctx.provide('chamberMachineCatalog', machineCatalogForPage())
@@ -758,6 +761,7 @@ export function bootInstanceShell(
     waitForServing?: (instanceId: string) => Promise<boolean>
     waitForSessionOpen?: WaitForSessionOpen
     pageViewStore?: ViewStore
+    sourcePresentation?: SourcePresentation
     /** App-owned sink for post-settle republishes; the caller passes the SAME handler
      *  as `onStateChange` (the view's `onState` cannot reach the App's mirror). */
     onRepublish?: (instanceId: string, state: ShellState) => void
@@ -816,7 +820,7 @@ export function bootInstanceShell(
   const configureContext = createChamberContextSetup(
     instanceId, basePath, sourceFingerprint, transport, gen, reportBootDegraded,
     options.pageViewStore === undefined ? undefined : scopeWarmHistoryOpening(options.pageViewStore, instanceId, mayPublish),
-    clientSync.state)
+    clientSync.state, options.sourcePresentation)
   const previousInstanceTail = instanceBootTails.get(instanceId)
   // 前代 boot 的起始时刻（绝对等待上限用）：必须在覆盖本代记录之前读取。
   const previousInstanceBootStartedAt = instanceBootStartedAt.get(instanceId)
@@ -1001,10 +1005,12 @@ export function bootInstanceShell(
       const syncedConfigSupply = {
         handle: undefined as ReturnType<typeof installSyncedConfigSupply> | undefined,
       }
+      const deferredRows = createDeferredRowsScheduler(el, mayPublish)
       const configureContextWithSyncedConfig = (
         targetContext: Parameters<typeof configureContext>[0],
       ): void => {
         configureContext(targetContext)
+        targetContext.provide('chamberScheduleDeferredRows', deferredRows.schedule)
         const waitForSessionOpen = options.waitForSessionOpen
         const viewStore = options.pageViewStore
         if (viewStore) targetContext.provide('chamberScheduleHistoryFill', (run: () => void) => scheduleTranscriptHistory(viewStore, instanceId, run))
@@ -1184,6 +1190,7 @@ export function bootInstanceShell(
       }
       // perf 埋点：该实例 shell 成功 settle（真实 UI 可用的最近似点）。
       perfMark(PERF_MARKS.shellSettled, instanceId)
+      deferredRows.settle()
       return settled
     } catch (reason) {
       const message = describeThrown(reason)
@@ -1291,8 +1298,8 @@ export function tailWaitRemainingMs(deadlineAt: number | undefined, now: number)
 
 
 /**
- * Request opening one session: dispatch when the shell already booted, else queue for the
- * boot-settle flush. Resolves once the runtime accepted the open (the sessions face and
+ * Request opening one session: schedule dispatch when the shell already booted, else queue
+ * for the boot-settle flush. Resolves once the runtime accepted the open (the sessions face and
  * the official view owner may still be activating after settle; dispatch polls up to 8s,
  * and a pre-boot request keeps its original 68s total deadline across the flush).
  */
@@ -1316,6 +1323,28 @@ export function openInstanceSession(instanceId: string, sessionId: string, signa
 export function currentSessionFace(instanceId: string): SessionsLoose | undefined {
   try { return entries.get(instanceId)?.entry.runtimeCtx?.sessions as unknown as SessionsLoose | undefined }
   catch { return undefined }
+}
+
+/** A hidden source can cold-start only when its live UI owns no protected state. */
+export function mayReleaseIdleInstance(instanceId: string): boolean {
+  const holder = entries.get(instanceId)
+  if (holder?.lastState?.booted !== true || holder.lastState.degraded !== null
+    || holder.activeDispatchCancels.size !== 0 || lastRequestedSession.get(instanceId)?.task !== undefined) return false
+  const ctx = holder.entry.runtimeCtx
+  return ctx !== undefined && canReleaseIdleView(ctx)
+}
+
+/** Session data kept by the current shell can present with its composer. */
+export function sourceRetainsOpenSession(instanceId: string, fingerprint: string, sessionId: string): boolean {
+  const holder = entries.get(instanceId)
+  if (holder?.lastState?.booted !== true || holder.activeDispatchCancels.size !== 0) return false
+  try {
+    const ctx = holder.entry.runtimeCtx
+    return ctx?.get('chamberSourceFingerprint', false) === fingerprint
+      && sessionOpenState(ctx.sessions as unknown as SessionsLoose, sessionId) === 'open'
+  } catch {
+    return false
+  }
 }
 
 /** The stable object published by the mounted connection changes on every handshake,
@@ -1594,7 +1623,9 @@ function dispatchOpen(
       }
       scheduleRetry()
     }
-    attempt()
+    // Register dispatch/cancellation immediately, but keep the official view
+    // owner off the sidebar click stack and independent of a paint opportunity.
+    queueMicrotask(attempt)
   })
 }
 
@@ -1641,6 +1672,11 @@ function readLiveLoaderFace(ctx: unknown): LiveLoaderFace | undefined {
   } catch {
     return undefined
   }
+}
+
+/** A registered context retains state when the startup veil is dismissed. */
+export function hasRegisteredInstanceShell(instanceId: string): boolean {
+  return entries.has(instanceId)
 }
 
 /** Invalidate all holder-owned dispatches before disposing its runtime ctx. */

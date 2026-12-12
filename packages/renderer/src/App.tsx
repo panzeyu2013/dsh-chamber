@@ -1,15 +1,6 @@
 /**
- * dsh-chamber bridge host：页面唯一入口宿主。首屏 = 本地实例的完整 dsh shell（纯 dsh UI，
- * 无 chamber 外壳）；多来源 session/workspace 导航在 dsh 原生侧边栏内由 chamber 插件承担。
- * 本组件只负责数据层与 N-ctx 编排：控制面 /health 与 /api/connections 轮询；桌面 ssh 实例
- * 装载与状态投影订阅（隧道 URL 永不进 renderer）；每实例 workspace/session 聚合；本地实例
- * 自动启动、注册表远程实例自动连接。
- * N-ctx shell 挂载（keep-all）：local 恒留，其他来源按需挂载/空闲预热；用户意图壳 settle 后
- * 常驻（不再有 idle 数量回收）。释放只有显式路径：删源/传输变更、boot 失败、135s 挂死、
- * 遮罩放弃、收割让位、手动释放、硬上限/压力阀（resident-policy.ts）。释放仅拆 UI 壳，
- * 实例进程/连接/后台任务不受影响，重开走冷 boot。
- * chamberBridge 投影发布（design 05）：轮询状态合并为 ChamberServerAggregate[] 供侧边栏消费；
- * onOpenSession 驱动 openSession 切 shell 并分发，打开终态经 reportOpenSessionOutcome 回报。
+ * 编排来源连接、聚合与各来源的 dsh ctx（design 05）。离屏时保留来源运行时，
+ * 普通 Chat 正文由呈现层按需挂卸。
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
@@ -46,6 +37,7 @@ import {
   type PluginGraphDiagnostic,
 } from '@dsh-chamber/dsh-chamber-client-core'
 import { setPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
+import { SidebarNavigationHost } from '@dsh-chamber/dsh-chamber-client-ui-sidebar/navigation-host'
 import { cancelSessionNavigation, getSessionSelection } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 // Desktop-observed stall evidence：桌面帧/输入探针的打击计数进页内注册表，供恢复阶梯同源消费。
 import { publishRendererStallObservation } from './renderer-stall-evidence.ts'
@@ -84,7 +76,7 @@ import { useProjectionPublish } from './app-hooks/use-projection-publish.ts'
 import { useDeliveryAcks } from './app-hooks/use-delivery-acks.ts'
 import { useSourceLifecycle } from './app-hooks/use-source-lifecycle.ts'
 import { useNotificationBoot } from './app-hooks/use-notification-boot.ts'
-import { reconnectInstanceConnection, disposeAllShells, disposeInstanceShell, type ShellState } from './shell.ts'
+import { reconnectInstanceConnection, disposeAllShells, disposeInstanceShell, mayReleaseIdleInstance, type ShellState } from './shell.ts'
 // 官方 Button atom，按 DEEP SOURCE PATH 导入：package BARREL 还会把 primitives 的
 // markdown / CodeBlock 家族带进 main graph（它在 App mount 前求值），deep path 只把
 // 它们留在 chamber entry。
@@ -110,12 +102,11 @@ import { bootGapNotice } from './boot-gap.ts'
 import { setPageActiveSource } from './page-language.ts'
 // 揭示门（纯叶子）：持有窗/立即揭示的全部规则在那里，本文件只做接线。
 import { useViewReveal } from './app-hooks/use-view-reveal.ts'
-import { getSidebarScrollAnchor, observeSidebarScrollAnchor, restoreSidebarScroll } from './sidebar-scroll-sync.ts'
 import { bindMarkdownViewStore } from './settled-markdown.tsx'
 import {
   AggregateRefreshQueue,
   invalidateRemovedAggregateSources,
-  remoteRetiredSourceIds,
+  remoteRetiredSourceIds, matchingRetiredSources,
   retireSelectedSource,
   withoutRemovedSourceIds,
   withoutRemovedSourceKeys,
@@ -126,7 +117,7 @@ import {
   rawInstanceIdFromSourceId,
   sourceIdForInstance,
 } from './transport-source.ts'
-import {shouldRunBackgroundPhase} from './background-phase.ts'
+import { shouldRunBackgroundPhase } from './background-phase.ts'
 import { bootDeferralReasonForSource, type BootDeferralReason } from './source-readiness.ts'
 import { harvestSatisfied } from './baseline-harvest.ts'
 import InstanceView from './components/InstanceView.tsx'
@@ -143,7 +134,6 @@ import { useNotifications } from './app-hooks/use-notifications.ts'
 import { useAbandonedViewsView, useDegradedRetriedView } from './app-hooks/use-source-ledger-views.ts'
 import { useViewScheduler, type ViewReclaimReason } from './app-hooks/use-view-scheduler.ts'
 import { useResidentGuard } from './app-hooks/use-resident-guard.ts'
-import { useRecentPaintedLayout } from './app-hooks/use-recent-painted-layout.ts'
 import { PERF_MARKS, perfMark } from './perf-marks.ts'
 
 /** 会话事实权威升级 ladder 的引擎实例；tick 与 reconnect/notice 执行端在
@@ -246,7 +236,7 @@ export default function App() {
     reportDeepLinkAckFailure, reportNotificationAckFailure,
   } = useDeliveryAcks()
   const remoteStatus = remotes.status
-  // local 恒留，其他已装配壳按 resident-policy.ts 释放。实例连接和后台任务独立于壳。
+  // 已装配来源在普通切换时保持挂载。实例连接和后台任务独立于壳。
   // ViewStore 持有 active（选择）与 painted（屏上）。揭示、常驻守卫和正文准备
   // 都从同一份快照读所有权。
   const [viewStore] = useState(() => createViewStore(LOCAL_INSTANCE_ID))
@@ -260,7 +250,7 @@ export default function App() {
    * use-view-reveal（温壳等正文、其余等首帧可用）收敛。相等 = 稳态；不等 = 一次在途揭示（至多一个）。
    * 必须分离：View Transition 只有"新状态渲染就绪后"才开始，而冷 boot 的"新状态首帧"就是遮罩本身。
    * painted 的驱动面：页面级发布（主题 / 页面语言 / 侧栏订阅 / 首启门）、`InstanceView active=`、
-   * hover 卡关闭、常驻释放的"展示中"保护、`projectableCurrent` 高亮、常驻阀的 lastActive 时钟。
+   * hover 卡关闭、手动释放的展示保护、`projectableCurrent` 高亮和诊断隐藏时长。
    */
   const paintedView = view.painted
   // Publish before paint so the sidebar catches up with the incoming conversation.
@@ -269,7 +259,6 @@ export default function App() {
     setPaintedSource(paintedView)
     chamberBridge.setActiveSource(paintedView)
     setPageActiveSource(paintedView)
-    return observeSidebarScrollAnchor(paintedView)
   }, [paintedView])
   const [mountedViews, setMountedViews] = useState<string[]>([LOCAL_INSTANCE_ID])
   // 来源生命周期账本 + 派发 + 四个 live view（预热抑制 / 收割 / 隐藏窗）：实现在
@@ -280,7 +269,7 @@ export default function App() {
   } = useSourceLifecycle(sourceLifecyclesRef)
   // reclaimView 的 ref 镜像：定义在下方（依赖 mountedViews），而 handleShellState / onInstanceSnapshot
   // 是 [] 依赖的回调——它们只能经此拿到最新闭包（同 reclaimHiddenViewsRef 纪律）。
-  const reclaimViewRef = useRef<(id: string, reason?: ViewReclaimReason) => void>(() => undefined)
+  const reclaimViewRef = useRef<(id: string, reason: ViewReclaimReason) => boolean>(() => false)
   // chamber：每视图 shell 终态（InstanceView 经 onStateChange 上报）——活动视图 boot 失败时由 App
   // 渲染统一失败覆盖层（失败报告 + 重试 + 服务器切换）。retryTokens 递增驱动 InstanceView 重 boot。
   const [shellStates, setShellStates] = useState<Record<string, ShellState>>({})
@@ -367,10 +356,8 @@ export default function App() {
   // 刷新——只有挂载壳有这条 seam，它强制 summaries 重读语料——或该来源下次挂载）
   // 到达即退场（reconcilePendingSessions）。与会话打开意图同纪律：单一 store。
   // 会话归档墓碑：侧栏的归档动词同样走 unary，未挂载来源
-  // （收割后的稳态）没有任何活通道——mounted merge 冻结上次推送的 archivedSessionIds、
-  // unary 兜底根本没有归档 wire，于是刚归档的行照样留在列表里且可点（点开即空视图：
-  // 官方运行时会把 archived current 清掉）。本账本把**本页自己归档**的 id 过滤掉，直到
-  // 权威归档集覆盖它；别处（另一个客户端）归档的仍需挂载（已知残余）。租约由
+  // 未挂载来源的 unary 兜底缺少归档集合。此账本过滤本页刚归档的会话，直到
+  // 权威归档集覆盖它。租约由
   // 兜底拉取续期（只要那份错视图还在列它，就继续藏）；权威集覆盖 / 来源退役 / 租约到期
   // 收敛。与会话回声同纪律：同一 store。
   /** Expire echoes past their TTL on the 30s unary fallback clock (this callback's ONLY caller): an
@@ -515,11 +502,7 @@ export default function App() {
     dispatchLifecycle,
   })
 
-  /**
-   * N-ctx 视图回收：视图生命周期 = 注册表条目生命周期。只有来源从注册表删除时才卸载视图并 dispose
-   * shell——连接失败/手动断开是瞬时事实，不回收视图，否则设置页卡片与侧边栏分组会随瞬时状态消失。
-   * local 常驻；被回收的视图若是当前视图则回落 local。identity-preserving：无变化时两个 setter 都返回原值。
-   */
+  /** Sweep views and source records when they leave the authoritative roster. */
   useEffect(() => {
     const live = new Set(servers.map(server => server.id))
     const durableFrozen = registryDegraded === true || rosterIncomplete === true
@@ -617,12 +600,12 @@ export default function App() {
     remotesStore, sourceLifecyclesRef, liveServerIdsRef, rosterGate, remoteRosterRefreshSeqRef,
   })
 
-
   /** Synchronously retire every renderer owner of an authoritative lifecycle edge (deletion or
    *  transport-identity edit), event-side on purpose: passive effects may be skipped on a same-id replacement. */
   const retireSources = useCallback((sourceIds: ReadonlySet<string>): void => {
     const retired = new Set([...sourceIds].filter(sourceId => sourceId !== LOCAL_INSTANCE_ID))
     if (retired.size === 0) return
+    if (settingsTargetRef.current !== undefined && retired.has(settingsTargetRef.current)) settingsTargetRef.current = undefined
     sourceLifecyclesRef.current!.retire(retired, { evict: true })
     for (const sourceId of retired) releaseInstanceClient(sourceId)
     const selection = getSessionSelection()
@@ -673,7 +656,6 @@ export default function App() {
     // this path even though the registry id remains present; label/service/home-only edits do not.
     for (const sourceId of retired) {
       clearAggregateRetry(sourceId)
-      // 分叉标题预留账本随来源代退役：权威已消失，同 id 重加在 400s TTL 内不得继续跳号。
       forgetForkTitleReservations(sourceId)
       aggregateRefreshQueueRef.current.delete([sourceId])
       autoPrewarmedRef.current.delete(sourceId)
@@ -902,10 +884,10 @@ export default function App() {
     // Listener-before-snapshot closes the bridge-hydration lost-update window: a registry mutation
     // cannot land between a successful initial instances_get and the onInstancesChanged subscription.
     const unsubscribeInstances = subscribeRosterBeforeRefresh(
-      listener => ssh.onInstancesChanged(({ retiredIds }) => {
+      listener => ssh.onInstancesChanged(({ retiredIds, retiredSources }) => {
         // The trusted desktop delta is the only observation that survives two overlapping pulls both
         // seeing the final same-id re-add; retirement must precede invalidating/refreshing the roster.
-        retireSources(remoteRetiredSourceIds(retiredIds))
+        retireSources(retiredSources === undefined ? remoteRetiredSourceIds(retiredIds) : matchingRetiredSources(retiredSources, sourceId => sourceLifecyclesRef.current!.capture(sourceId)?.fingerprint))
         listener()
       }),
       invalidateRemoteRoster,
@@ -1040,7 +1022,7 @@ export default function App() {
   } = useViewSelection({
     remotesStore, viewStore, liveServerIdsRef, abandonedViewsRef, autoPrewarmedRef,
     prewarmSuppressedRef, harvestStateRef, harvestIntentRef, pendingViewRef, setMountedViews, setRetryTokens,
-    recordPrewarm, harvestSatisfied, getSidebarScrollAnchor, restoreSidebarScroll,
+    recordPrewarm, harvestSatisfied,
   })
 
 
@@ -1082,9 +1064,6 @@ export default function App() {
   // 用它同拍撤回归档/观测轨与边沿记忆，否则断连窗口会把旧壳记忆当虚拟证据（INV-7）。
   withdrawSourceRef.current = withdrawSource
 
-  // 事实源生命周期簇：gateway 只读事实源与无壳观察者的创建/收敛/退订、
-  // pagehide/hidden 落盘 flush（无返回值；调用面全在既有 ref/回调上）。
-  // 相位恢复补偿的单一 owner 是 useVisibilityCompensation；事实/mux 对账经这个 ref 注册进去。
   const reconcileFactsRef = useRef<() => void>(() => {})
   useSessionFactsLifecycle({
     servers, applySessionFacts, notificationImmediateSave, reconcileFactsRef,
@@ -1111,20 +1090,14 @@ export default function App() {
   const intentPriorityRef = useRef<Set<string>>(new Set())
   const intentBudgetRef = useRef<IntentPrewarmBudget>(emptyIntentPrewarmBudget())
 
-  /**
-   * 渲染期镜像（与 commit 同步，微任务安全）：settle 微任务可能先于 effect flush 到达，drain
-   * 时必须用它过滤已失效的队列项——绝不把已删除/已挂载的实例重新挂成僵尸视图；排除 mounted
-   * 意味着用户已点开的视图不占预热槽位。
-   */
+  // settle 微任务先于 effect 到达时，预热读取最新资格以跳过已撤回或已采用的来源。
   const prewarmEligibleRef = useRef<Set<string>>(new Set())
-  // 视图调度簇（预热资格 / 收割保温 / 条件 watchdog / 后台相位）是命名 hook；App 取回调用面接线。
   const {
     prewarmEligible, drainPrewarm, reclaimView,
-    pressurePrewarmPending, resumePressurePrewarm,
     handleInstanceSettled, handleShellState, watchdogNeeded,
     reclaimHiddenViewsRef, drainPrewarmRef,
   } = useViewScheduler({
-    activeView, health, liveServerIds, managedRuntime,
+    activeView, paintedView, health, managedRuntime,
     mountedViews, remoteInstances, remoteStatus, shellStates,
     setMountedViews, setRetryTokens, setShellStates, abandonedViewsRef,
     viewStore, autoPrewarmedRef, forgetDegradedRetry,
@@ -1132,15 +1105,14 @@ export default function App() {
     intentBudgetRef, intentPriorityRef, localSettledRef,
     pendingViewRef, prewarmEligibleRef, prewarmInflightRef,
     prewarmQueueRef, prewarmSuppressedRef, reclaimViewRef, settingsTargetRef,
-    viewBootStartedAtRef, MAX_PREWARMED_REMOTE_VIEWS, sourceLifecyclesRef,
+    viewBootStartedAtRef, MAX_PREWARMED_REMOTE_VIEWS,
   })
-  const { memoryAllowsLayout } = useResidentGuard({
-    mountedViews, activeView, paintedView, viewStore, owners: sourceLifecyclesRef.current,
+  useResidentGuard({
+    mountedViews, activeView, paintedView, viewStore,
     pendingView: pendingViewRef, settingsTarget: settingsTargetRef,
-    shellStates, localId: LOCAL_INSTANCE_ID, autoPrewarmed: autoPrewarmedRef.current,
-    labels: serverLabels, reclaimView, pressurePrewarmPending, resumePressurePrewarm,
+    shellStates, localId: LOCAL_INSTANCE_ID,
+    labels: serverLabels, reclaimView, mayReleaseIdleInstance,
   })
-  const recentLayoutSource = useRecentPaintedLayout(viewStore, runtimeFacts, memoryAllowsLayout)
   useVisibilityCompensation({
     runStalenessWatchdogRef, reconcileFactsRef, refreshConnectionsRef, refreshRemotesRef,
     probeManagedRuntimeRef, drainPrewarmRef, reclaimHiddenViewsRef,
@@ -1149,27 +1121,20 @@ export default function App() {
   useViewReveal(viewStore, view, shellStates, mountedViews,
     liveServerIdsRef, deferredBootIds.has(activeView))
 
-  // 挂载视图的 boot 计时 + 条件 watchdog（仅存在未 settle 挂载或待处理收割时建 20s tick；
-  // 稳态不建定时器）。隐藏壳常驻后不再有 idle 回收时钟。
+  // boot watchdog 只在未 settle 或待采集基线时运行。
   useMountedViewClocks({
     mountedViews, deferredBootSignature, deferredBootRef, viewBootStartedAtRef,
     reclaimHiddenViewsRef, drainPrewarmRef, watchdogActive: watchdogNeeded,
   })
 
-  // 温壳为收割让位：最后收割的壳留在温壳位省一次 boot，但它（autoPrewarmed + 隐藏）会占住唯一
-  // 后台投机槽且不会被常规路径释放——新收割候选一出现就必须让位，否则后变 ready 的来源永远拿不到基线。
+  // A speculative source that supplied its baseline can yield to another baseline request.
   useEffect(() => {
-    if (!shouldRunBackgroundPhase(document.visibilityState)) return
-    if (harvestCandidatesRef.current.size === 0) return
-    const warm = mountedViews.find(id =>
-      id !== LOCAL_INSTANCE_ID
-      && id !== activeView
-      && autoPrewarmedRef.current.has(id)
-      && harvestStateRef.current[id]?.satisfied === true)
+    if (!shouldRunBackgroundPhase(document.visibilityState) || harvestCandidatesRef.current.size === 0) return
+    const warm = mountedViews.find(id => id !== LOCAL_INSTANCE_ID && id !== activeView
+      && autoPrewarmedRef.current.has(id) && harvestStateRef.current[id]?.satisfied === true)
     if (warm !== undefined) reclaimView(warm, 'harvest')
   }, [mountedViews, activeView, prewarmEligible, reclaimView])
 
-  // 预热队列补种 + 意图优先级作废 + drain：实现在 app-hooks/use-prewarm-queue.ts。
   usePrewarmQueue({
     remoteInstances, remoteStatus, mountedViews, activeView, drainPrewarm,
     prewarmEligible, prewarmQueueRef, intentPriorityRef,
@@ -1281,11 +1246,12 @@ export default function App() {
   // 活动视图的 shell 失败报告：boot 失败 settle 后由 InstanceView 上报终态；只有失败态（error 非空）
   // 触发覆盖层——booting/成功态由骨架屏/真实 UI 呈现。
   const activeShellState = shellStates[activeView]
-  const retainedSidebar = view.revealSignal !== undefined && shellStates[paintedView]?.booted === true
+  const sessionReveal = view.sessionReveal
+  const retainedSidebar = sessionReveal !== undefined && shellStates[paintedView]?.booted === true
   const activeShellError = retainedSidebar ? null : activeShellState?.error ?? null
   const deferredSession = retainedSidebar ? deferredBootReasons.get(activeView) : undefined
-  const sessionSwitchAction = deferredSession === undefined || view.revealSignal === undefined ? undefined : {
-    signal: view.revealSignal, reason: deferredSession,
+  const sessionSwitchAction = deferredSession === undefined || sessionReveal === undefined ? undefined : {
+    signal: sessionReveal.signal, reason: deferredSession,
     run: () => deferredSession === 'manual-disconnect' ? connectSourceFromVeil(activeView) : retryView(activeView),
   }
   // A blocking failure owns the screen while its selection is still current.
@@ -1320,6 +1286,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="app">
+        <SidebarNavigationHost sourceId={paintedView} />
         {auth && !controlUnreachable && activeShellError === null && (
           <AuthenticationRetryNotice message={t('sourceAuth.rejected', { source: servers.find(s => s.id === activeView)?.label ?? activeView })}
             action={t('sourceAuth.retry')} retry={() => pageRecovery.retryAuthentication(activeView, auth)} />
@@ -1376,7 +1343,7 @@ export default function App() {
           const currentSummary = aggregates[viewId]?.sessions.find(session => session.sessionId === currentSessionId)
           const blankCurrent = currentSessionId === undefined
             || (currentSummary?.blank ?? true)
-          const awaitingSession = view.revealSession !== undefined || openIntents[activeView] !== undefined
+          const awaitingSession = sessionReveal !== undefined || openIntents[activeView] !== undefined
           return (
             <InstanceView
               key={viewId}
@@ -1384,10 +1351,11 @@ export default function App() {
               basePath={instanceBasePath(viewId)} pageViewStore={viewStore}
               sourceFingerprint={sourceFingerprint}
               transport={transport}
+              showConversation={activeView === viewId || paintedView === viewId}
               active={paintedView === viewId}
-              holdOutgoingConversation={paintedView === viewId && activeView !== viewId && awaitingSession && view.revealSignal === undefined}
+              holdOutgoingConversation={paintedView === viewId && activeView !== viewId && awaitingSession && sessionReveal === undefined}
               sessionSwitchAction={paintedView === viewId ? sessionSwitchAction : undefined}
-              keepHiddenLayout={view.revealSession === undefined ? recentLayoutSource === viewId : memoryAllowsLayout && activeView === viewId}
+              keepHiddenLayout={activeView === viewId}
               label={serverLabels[viewId] ?? (viewId === LOCAL_INSTANCE_ID ? t('source.local') : viewId)}
               locale={locale}
               currentSessionId={currentSessionId}

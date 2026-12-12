@@ -259,13 +259,12 @@ export function loadPatchedBundle(url: string, patch: LoadableBundlePatch, deps:
           await deps.loadUnpatched(url)
           return
         }
-        // fail-closed (official optional rows): a served bundle whose anchors no longer
-        // match must not run unpatched (it would send the owner-only upload to the
-        // control-plane root). The refusal names the patch's reason and anchor count.
+        // The official optional row cannot run safely without its rewrite.
+        // Carry its identity so boot can omit the row without dropping the source.
         throw new BundlePatchRefusal(patch.packageId,
           'dsh-chamber: runtime patch for ' + patch.packageId + ' matched no unique anchor (anchors: '
           + String(patch.anchors) + ') in ' + url
-          + '; refusing to load the unpatched bundle — ' + patch.reason,
+          + '; refusing to load the unpatched bundle — ' + patch.reason, true,
         )
       }
       if (optional && deps.compile !== undefined) {

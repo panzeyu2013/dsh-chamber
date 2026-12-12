@@ -3,7 +3,7 @@
  *  error boundary and the source-dot accent helper — presentational pieces that
  *  own no shell state. */
 
-import { Component, useId, useState, type CSSProperties, type ReactNode } from 'react'
+import { Component, useCallback, useId, useState, type CSSProperties, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { IconEllipsisOutlineRegular, IconPinFillRegular, Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PanelSelectorHook, SidebarPanelMetadata, SidebarRootComponentProps } from './contract/slots.ts'
@@ -30,16 +30,19 @@ export function sourceDotStyle(server: ChamberServerAggregate): CSSProperties | 
 /**
  * Region-scoped error boundary around the chamber list: an unexpected render error
  * (e.g. an interaction state meeting a malformed projection) must never take the
- * whole shell down; the list region shows the error inline. The region remounts on
- * the next sidebar expand/collapse cycle, which clears the boundary.
+ * whole shell down. A layout or source change lets a failed region retry.
  */
-export class ChamberListBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  constructor(props: { children: ReactNode }) {
-    super(props)
-    this.state = { error: null }
+type ListBoundaryProps = { children: ReactNode; owner: string; wide: boolean }
+type ListBoundaryState = Pick<ListBoundaryProps, 'owner' | 'wide'> & { error: Error | null }
+
+export class ChamberListBoundary extends Component<ListBoundaryProps, ListBoundaryState> {
+  state: ListBoundaryState = { error: null, owner: this.props.owner, wide: this.props.wide }
+
+  static getDerivedStateFromProps({ owner, wide }: ListBoundaryProps, state: ListBoundaryState): ListBoundaryState | null {
+    return owner === state.owner && wide === state.wide ? null : { error: null, owner, wide }
   }
 
-  static getDerivedStateFromError(error: Error): { error: Error | null } {
+  static getDerivedStateFromError(error: Error): Pick<ListBoundaryState, 'error'> {
     return { error }
   }
 
@@ -163,7 +166,9 @@ export function PanelMoreMenu({ controls, compact, t, canOpen }: {
   const { panels, unpinned, usePanelInfo, selectPanel, setPinned, renderSlot } = controls
   const [open, setOpen] = useState(false)
   const activeId = usePanelInfo(info => info.activePanelId)
-  const onDismiss = (): void => { setOpen(false) }
+  // 与上游 ui-sidebar 的 PanelMoreMenu 同形：Menu 的 document 监听 effect 依赖 onClose
+  // 身份，父组件重渲染时不得每次 teardown/re-add。
+  const onDismiss = useCallback((): void => { setOpen(false) }, [])
   const label = t('panels.more')
   const entries = panels.filter(({ id }) => id !== FIXED_PANEL_ID).map(({ id, label }) => ({
     id, label, pinned: !unpinned.includes(id), active: activeId === id,

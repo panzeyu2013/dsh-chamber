@@ -14,6 +14,7 @@
   "chamberNamedForks": [
     "packages/dsh-chamber-client-ui-layout",
     "packages/dsh-chamber-client-ui-sidebar",
+    "packages/dsh-chamber-seed-git-worktree",
     "packages/dsh-chamber-seed-open-in"
   ],
   "excludedUpstreamDirs": [
@@ -35,6 +36,24 @@
     "C9"
   ],
   "vendorSourceConsumers": [
+    {
+      "consumer": "packages/dsh-chamber-seed-client-graph/src/upstream-task-inspection.mjs",
+      "vendorFile": "vendor/harness-checkout/apps/desktop-host/src/quit-inspection.ts",
+      "symbols": [
+        "installDesktopQuitInspection"
+      ],
+      "reason": "Swift uses the official local task and scheduled reminder inspection over a parent-only channel.",
+      "retiresWhen": "Upstream exports quit inspection from a shared host package."
+    },
+    {
+      "consumer": "packages/dsh-chamber-seed-client-graph/src/upstream-task-inspection.mjs",
+      "vendorFile": "vendor/harness-checkout/apps/desktop-host/src/update-tasks.ts",
+      "symbols": [
+        "installDesktopUpdateTaskControl"
+      ],
+      "reason": "Swift reuses the official task predicate and host admission lock before installation.",
+      "retiresWhen": "Upstream exports update admission from a shared host package."
+    },
     {
       "consumer": "packages/dsh-chamber-seed-open-in/src/core.ts",
       "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-host-open-in-app/src/catalog.ts",
@@ -133,72 +152,84 @@
   ],
   "patches": [
     {
+      "origin": "upstream-mirror",
       "spec": "@botiverse/oar@0.67.0",
       "file": "patches/@botiverse__oar@0.67.0.patch",
       "runtimeClosure": false,
       "note": "oar 委派（experimental subagent-oar）依赖；上游 build/dev 图依赖，不在运行期闭包（运行期安装不登记该补丁）；补丁随上游 pin 重锚"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@earendil-works/pi-ai@1.9.0",
       "file": "patches/@earendil-works__pi-ai@1.9.0.patch",
       "runtimeClosure": true,
-      "note": "pi-ai 回放 Gemini thought_signature（写入 block.thoughtSignature + convertMessages 透传 extra_content.google.thought_signature）；运行期闭包内的依赖（runtime lock 记录 patch_hash）；补丁随上游 pin 重锚"
+      "note": "upstream-mirror：与 vendor pin 的 @earendil-works/pi-ai 补丁逐字节相同（openai-completions 单文件，回放 Gemini thought_signature：写入 block.thoughtSignature + convertMessages 透传 extra_content.google.thought_signature）；chamber 不加语义增量，dist 通道只收上游字节；运行期闭包内依赖（runtime lock 记录 patch_hash）；补丁随上游 pin 重锚；alpha.4 起 1.3 的流式 tool-call delta 抑制已退役：1.8 的 ToolCallArgumentsStream 对参数文本做线性增量解析，dsh 的 toStreamChunks 只消费 delta 与终态 arguments（303 个 chunk 与抑制版逐字节相同），故保持上游字节、不回填 chamber partial 抑制"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@electron/osx-sign@1.3.3",
       "file": "patches/@electron__osx-sign@1.3.3.patch",
       "runtimeClosure": false,
       "note": "打包签名工具面；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@fortune-sheet/core@1.0.4",
       "file": "patches/@fortune-sheet__core@1.0.4.patch",
       "runtimeClosure": false,
       "note": "excel 预览依赖；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@fortune-sheet/react@1.0.4",
       "file": "patches/@fortune-sheet__react@1.0.4.patch",
       "runtimeClosure": false,
       "note": "excel 预览依赖；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "@yao-pkg/pkg@6.21.0",
       "file": "patches/@yao-pkg__pkg@6.21.0.patch",
       "runtimeClosure": false,
       "note": "打包工具面；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "app-builder-lib@26.17.0",
       "file": "patches/app-builder-lib@26.17.0.patch",
       "runtimeClosure": false,
       "note": "打包工具面（DMG ULMO 格式校验，build host 执行）；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "exceljs@4.4.0",
       "file": "patches/exceljs@4.4.0.patch",
       "runtimeClosure": false,
       "note": "excel 载荷依赖；不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "lexical@0.49.0",
       "file": "patches/lexical@0.49.0.patch",
       "runtimeClosure": false,
       "note": "ui-conversation 编辑器（Lexical）依赖，上游 devDependencies；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "mdast-util-gfm-autolink-literal@2.0.1",
       "file": "patches/mdast-util-gfm-autolink-literal@2.0.1.patch",
       "runtimeClosure": false,
       "note": "Markdown GFM 自动链接解析（client 面）；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "micromark-extension-gfm-autolink-literal@2.1.0",
       "file": "patches/micromark-extension-gfm-autolink-literal@2.1.0.patch",
       "runtimeClosure": false,
       "note": "Markdown GFM 自动链接扩展（client 面）；随上游 pin 补丁集进入本仓，不在运行期闭包（运行期安装省略）"
     },
     {
+      "origin": "upstream-mirror",
       "spec": "node-pty@1.2.0-beta.15",
       "file": "patches/node-pty@1.2.0-beta.15.patch",
       "runtimeClosure": true,
@@ -209,6 +240,7 @@
     "touchpoints.fork-mirror.api-gateway",
     "touchpoints.fork-mirror.client-web",
     "touchpoints.fork-mirror.connection",
+    "touchpoints.fork-mirror.git-worktree",
     "touchpoints.fork-mirror.layout",
     "touchpoints.fork-mirror.seed-open-in",
     "touchpoints.fork-mirror.ui-sidebar",
@@ -251,7 +283,7 @@
           "src/client/carrier-assembly.ts": "chamber 载波装配纯策略（basePath 扇出）",
           "src/client/liveness-triggers.ts": "远程来源浏览器网络门与唤醒通知，复核离线等待（design 14 §D4）",
           "src/client/recovery-policy.ts": "chamber 每来源恢复时序策略（远端 45s/5s，本地保持上游默认）",
-          "test/": "chamber 自有测试（api-path/carrier-assembly/liveness-triggers/client-apply + fixtures（含 schemastery/fixture/recovery-config 桩 loader））"
+          "test/": "chamber 自有测试（api-path/carrier-assembly/http-bridge/liveness-triggers/client-apply + fixtures（含 schemastery/fixture/recovery-config 桩 loader）；http-bridge 锁 alpha.4 bodyless GET/HEAD，client-apply 锁 followBrowserNetwork:false 不装网络门）"
         },
         "dropped": [
           "locale/",
@@ -281,7 +313,7 @@
       "symbols": [
         "src/api-path.ts#resolveInstanceBasePath"
       ],
-      "evidence": "node scripts/upstream/verify/verify-upstream-touchpoints.mjs；本代 pin 新增 pure 面 src/authentication.ts（ConnectionAuthentication 服务）与 src/types.ts（ConnectionConfig），上游删除 src/browser-auth.ts（本仓同删）；recovery 时序改由 SyncedConfig 第二参供给（client-apply.test.ts 钉住「无 config = W4-0 供给缺失的响亮失败」与「客户端半不得读 __DSH_CONNECTION_RECOVERY__」）",
+      "evidence": "node scripts/upstream/verify/verify-upstream-touchpoints.mjs；本代 pin 新增 pure 面 src/authentication.ts（ConnectionAuthentication 服务）与 src/types.ts（ConnectionConfig），上游删除 src/browser-auth.ts（本仓同删）；recovery 时序改由 SyncedConfig 第二参供给（client-apply.test.ts 钉住「无 config = W4-0 供给缺失的响亮失败」与「客户端半不得读 __DSH_CONNECTION_RECOVERY__」）；followBrowserNetwork 契约：client-apply.test.ts 的 followBrowserNetwork:false 用例断言远端载波浏览器离线首连仍成功且不装 online/offline/唤醒监听，base-path/http-bridge.test.ts 锁 GET/HEAD/get 到达路由时 body 为 null（alpha.4 修复的唯一行为回归）",
       "status": "aligned"
     },
     {
@@ -299,7 +331,8 @@
           "package.json": "[patch-mod] 描述/测试脚本/deps·peerDeps 面差异 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）；本代 pin delta = 新增 devDep @deepseek-ai/dsh-package-manifest（seed 静态 module-manifest 类型面）；deps 面不逐字镜像上游 host/dev 依赖集合",
           "src/boot.ts": "[patch-mod] N-ctx boot kernel（extraRows / __ModuleLoader__ / configureContext / 异步 dispose）；本代 pin：上游把 module system dispose 收进单壳 dispose，chamber 的 module system 是页面级共享（window.__DSH_MODULES__ 缓存、页面 teardown 才拥有生命周期）⇒ 单壳 dispose 不销毁 modules（:177 偏差注释 + boot-nctx-dispose.test.ts 源锁钉住）",
           "src/index.ts": "[patch-mod] 入口差异（module-system 宿主接线）",
-          "src/seed.ts": "[patch-mod] 页面 seed 保留 8 个共享模块，含上游交给 ui-react 提供的 React、React DOM 和虚拟列表模块，避免第二份 React 并兼容旧实例+ compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
+          "src/platform.ts": "[patch-mod] PLATFORM_MODULES 11 词按上游顺序拆为 SEEDED（cordis/zod/client-store 3 词）、PROVIDED（react/jsx-runtime/react-dom/react-dom-client/@tanstack/react-virtual 5 词，ui-react provides 面）与 COMPOSITE（ui-slots/ui-primitives/ui-dockkit 3 词）；seed 词/供给词/组合词不再混为一张表",
+          "src/seed.ts": "[patch-mod] seed 与本代 pin 对齐为 3 个 staticLinked 词（cordis/zod/client-store）；React/ReactDOM/jsx-runtime/react-dom-client/@tanstack/react-virtual 不再静态 seed，由 ui-react immediate 行的 provides 供给（renderer react-provides.ts 三方锁）；compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
           "tsconfig.json": "[patch-mod] chamber 构面（vendor paths/检查面）"
         },
         "own": {
@@ -382,7 +415,7 @@
           "test/"
         ],
         "ownNotes": {
-          "test/": "chamber 自有测试（退避真值表 + 可中止等待 + 载波事实契约 + patch 源文本锁 + 载波自救行为用例 test/behavior/mux-self-heal.test.ts）"
+          "test/": "chamber 自有测试（退避真值表 + 可中止等待 + 载波事实契约 + patch 源文本锁 + 载波自救行为用例 test/behavior/mux-self-heal.test.ts + Remote 命名空间生命周期用例 test/behavior/client-namespace-teardown.test.ts）"
         },
         "dropped": [
           "README.i18n.yaml",
@@ -409,7 +442,7 @@
         }
       },
       "authority": "chamber",
-      "retireWhen": "上游 client 半自带 per-entry base path 与 chamber 现有三件流可靠性（carrier retry / opening deadline + silent-socket upgrade / journal stall watchdog）后，本 fork 与 G43 一起退役：pin 升级改为整体替换，不再重放。",
+      "retireWhen": "上游 client 半自带 per-entry base path 与 chamber 现有三件流可靠性（carrier retry / opening deadline + silent-socket upgrade / journal stall watchdog）及等价的 Remote 命名空间生命周期后，本 fork 与 G43 一起退役：pin 升级改为整体替换，不再重放。",
       "criteria": [
         "C1",
         "C2",
@@ -422,6 +455,7 @@
       ],
       "relatedGates": [
         "packages/dsh-api-gateway/test/behavior/carrier-code.test.ts",
+        "packages/dsh-api-gateway/test/behavior/client-namespace-teardown.test.ts",
         "packages/dsh-api-gateway/test/behavior/client-unary-result.test.ts",
         "packages/dsh-api-gateway/test/behavior/client-uplink-support.test.ts",
         "packages/dsh-api-gateway/test/behavior/journal-reconnect-window.test.ts",
@@ -518,6 +552,78 @@
       "status": "aligned"
     },
     {
+      "id": "seed.dsh-chamber-seed-git-worktree",
+      "type": "seed",
+      "name": "git-worktree",
+      "ours": "packages/dsh-chamber-seed-git-worktree",
+      "upstream": "packages/experimental/worktree",
+      "versionAnchor": "chamber",
+      "classify": {
+        "patched": {
+          "README.md": "[own-divergent] chamber seed 包契约（职责/边界/模块；域语义见 design 08），非上游镜像",
+          "package.json": "[patch-mod] chamber seed package（自有名字/版本/构建入口；upstream 名与发布面不复制）",
+          "src/index.ts": "[patch-mod] chamber seed 入口：托管 worktree 域 + entered-record 互操作（不再注册上游 host 路由）",
+          "tsconfig.json": "[patch-mod] chamber 构面（seed base extends；vendor 源映射在共享 base）"
+        },
+        "own": {
+          "src/enter-record.ts": "chamber entered-record 纯载荷/记忆模块（不 import vendor；与上游 projection 的 record literal 对拍由契约测试承担）",
+          "src/host-api/session-records.ts": "唯一宿主 API seam：appendEnteredWorktreeRecord 的窄签名 + 唯一 cast；上游无公开 plugin-record API，退出口见 JSDoc"
+        },
+        "ownPrefix": [
+          "dist/",
+          "scripts/",
+          "src/",
+          "test/"
+        ],
+        "dropped": [
+          "README.i18n.yaml",
+          "README.zh.md",
+          "locale/",
+          "src/archive.ts",
+          "src/directory.ts",
+          "src/error.ts",
+          "src/name.ts",
+          "src/process.ts",
+          "src/projection.ts",
+          "src/removal.ts",
+          "src/types.ts",
+          "tests/"
+        ],
+        "droppedNotes": {
+          "README.i18n.yaml": "chamber seed 不携带上游 README 对的哈希记录（own README 以 [own-divergent] 登记）",
+          "README.zh.md": "上游中文 README 不镜像；chamber seed 只有一份 README.md",
+          "locale/": "seed 不发布界面文案，上游 locale 数据目录整体不镜像（该目录只承载发布面文案数据）",
+          "src/archive.ts": "归档清理域由 chamber seed-archive-cleanup 自有实现承担，不在本 seed 复制上游 archive 服务",
+          "src/directory.ts": "目录/路径工具由 chamber seed 自有 core-* 模块承担；上游 host 服务的目录策略不镜像",
+          "src/error.ts": "错误码/域载体由 chamber core-errors.ts 自有实现（wire 契约见 design 24）",
+          "src/name.ts": "分支/名称解析由 chamber core-parse.ts 自有实现",
+          "src/process.ts": "进程执行由 chamber core-git-runner.ts 自有实现（node 直测 seam）",
+          "src/projection.ts": "entered-record 投影由 chamber enter-record.ts + host-api seam 承担；上游 worktree 服务其它投影不镜像",
+          "src/removal.ts": "移除/清理由 chamber 自有 core-ops-* 与 seed-archive-cleanup 承担",
+          "src/types.ts": "wire/域类型由 chamber core-types.ts + dsh-chamber-wire 自有实现",
+          "tests/": "上游 worktree 测试不镜像；chamber seed 的 test/ 覆盖自有域契约与宿主 API seam"
+        }
+      },
+      "authority": "upstream",
+      "criteria": [
+        "C1",
+        "C2",
+        "C3",
+        "C5"
+      ],
+      "deviations": [],
+      "relatedGates": [
+        "packages/dsh-chamber-seed-git-worktree/test/seed-host-api-contract.test.ts",
+        "packages/dsh-chamber-seed-git-worktree/test/vendor-worktree-contract.test.ts"
+      ],
+      "symbols": [
+        "src/index.ts#GitWorktreeGateway"
+      ],
+      "evidence": "seed build/test；seed-host-api-contract 断言 dist import⊆peerDeps⊆runtime lock、唯一私有 seam、无 declare module；vendor-worktree-contract 断言上游 projection 记录名/载荷；宿主代次门：seed 注入以运行时 floor（内建版本）通过为前提，远端仅在 ready 边沿注入（previous 代次永不 ready；手动 seed IPC 对已证 previous 拒绝且零 exec/零写）——host 包 dist 的静态 import 要求当前代次宿主。",
+      "status": "accepted",
+      "rationale": "上游 alpha.4 无公开的只写一条 plugin-record API；seed 依赖当前代次宿主（host floor = 当前 pin）；seed 的 appendPluginRecord 依赖是实验包私有契约，登记为 accepted 的已知偏差，退出口 = 上游公开 API 或 worktree 服务 record-without-enter（见 design 08 §4.2 与 host-api seam JSDoc）。"
+    },
+    {
       "id": "seed.dsh-chamber-client-ui-layout",
       "type": "seed",
       "name": "layout",
@@ -528,15 +634,19 @@
         "patched": {
           "README.md": "[own-divergent] chamber fork 说明（动机/形状/深引 frame 面），非上游镜像",
           "package.json": "[patch-mod] chamber 自有包名/版本/测试脚本/deps·peerDeps 面（上游发布面与类型入口不复制；版本行不随上游）",
-          "src/client/index.ts": "[patch-mod] 上游 client index 逐字副本上的 chamber 增量：store 换本包 stores.ts（共享+持久侧栏宽度，design 06）+ 根 standard prop chamberFileApiBase（design 09 §3.6）+ 活动视图门控的文档级 theme 投影；跟随上游注入 sidebarOccupied，frame/service/columns/theme-presenter 深引 vendor 源，inject 面、注册顺序与 priority 不变；本代 pin：页面级单例 ThemePresenter 创建处补 start?.()（MutationObserver 刷新 meta[name=theme-color]，仅创建时一次、永不 dispose；theme-presenter-lifecycle.test.ts 钉住，design 06 §4.6）",
-          "src/client/stores.ts": "[patch-mod] 上游宽度可持久化，仍需本包跨 boot 同步的共享 store：view-prefs 播种与写回（150ms 尾随去抖）+ 跨 boot 订阅采纳（关闭态不回开/同值不循环）；右栏与窄屏覆盖保持 transient（design 06）",
+          "src/client/index.ts": "[patch-mod] 通过 vendor 组合入口与相对 ABI seam（vendor-abi.ts）复用上游注册、槽、服务与清理。vendor-layout-patch.mjs 对共享布局 store、活动视图文档主题、两个扩展根属性及普通 Chat 正文的离屏挂载重放差异。",
+          "src/client/stores.ts": "[patch-mod] vendor 每 boot 未持久 store → 本包共享/持久 store：view-prefs 播种与写回（150ms 尾随去抖）+ 跨 boot 订阅采纳（关闭态不回开/同值不循环）；右栏与窄屏覆盖保持 transient（design 06）",
           "tsconfig.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + rootDir ../.. + 排除 vendor；上游 project references 不镜像"
         },
         "own": {
           "scripts/test.mjs": "chamber 自有测试清单（按域分组的显式 manifest；verify:test-wiring 校验可达性）",
+          "src/client/document-theme-install.ts": "页面级 ThemePresenter 单例 + active-view 门控 effect（从旧 fork index 的第二 effect 原样搬出；design 06 §4.6）",
           "src/client/document-theme.ts": "chamber 活动视图门控的文档级主题投影（design 06 §4.6；teardown 不回撤、未知活动源 fail-open）",
+          "src/client/source-layout.tsx": "chamber 控制普通 Chat 正文的离屏挂载，沿用原 AppFrame 和来源座席（design 05）",
           "src/client/store-core.ts": "chamber 布局 store 纯核心工厂（注入式 env；八动作，node 可直测）",
           "src/client/theme-cache.ts": "chamber 页面级按源主题快照缓存 + 冷切换 prime 决策（design 06 §4.6）",
+          "src/client/vendor-abi.ts": "/client 的 plugin-loader ABI（apply/inject）经相对 re-export 暴露给 seam 诚实门；绑定是 vendor 模块自身（非 wrapper）",
+          "src/client/vendor-wiring.ts": "vendor 构建期接线，提供共享布局 store、活动视图文档主题及普通 Chat 正文的挂载适配",
           "src/vendor-modules.d.ts": "repo 级共享 ambient vendor 面的 /// <reference> 存根；全部 dsh specifier 面已合并到 types/vendor-modules.d.ts（vendor 源树无构建类型输出）"
         },
         "ownPrefix": [
@@ -554,6 +664,7 @@
           "src/client/DocumentTitle.tsx",
           "src/client/columns.ts",
           "src/client/service.ts",
+          "src/client/shortcut-locales.ts",
           "src/client/theme-presenter.ts",
           "src/css-modules.d.ts",
           "tests/",
@@ -568,6 +679,7 @@
           "src/client/DocumentTitle.tsx": "上游同包文件，本 fork 不镜像（vendor 树内保留）",
           "src/client/columns.ts": "列几何不镜像：深引 vendor 源并以其常数钉 clamp 范围",
           "src/client/service.ts": "LayoutController/ILayout/PanelInfo 面深引 vendor 源",
+          "src/client/shortcut-locales.ts": "上游逐字副本已删：组合入口 re-export vendor index 后由 vendor 自身 ./shortcut-locales.ts 提供，chamber 无消费者",
           "src/client/theme-presenter.ts": "文档级投影深引 vendor ThemePresenter 并在 renderer 构建时差分写属性，本包持有活动视图门控",
           "src/css-modules.d.ts": "本包不编译 vendor CSS module；实际 specifier 的 ambient 面在 src/vendor-modules.d.ts",
           "tests/": "上游 tsdown spec 不镜像（本包 test/ 覆盖 store 与 theme 决策）",
@@ -804,20 +916,20 @@
       "criteria": [],
       "deviations": [],
       "relatedGates": [
+        "macos/Tests/DSHChamberTests/StartupRecoveryTests.swift",
         "packages/desktop/chamber-lock.test.ts",
         "packages/desktop/shell-locale.test.ts",
-        "packages/desktop/test/desktop-shell/fatal-report.test.ts",
         "packages/desktop/test/desktop-shell/startup-recovery.test.ts"
       ],
       "symbols": [
+        "macos/Sources/DSHChamber/AppDelegate.swift#requestQuitFromRecovery",
         "packages/desktop/chamber-lock.ts#acquireChamberLock",
-        "packages/desktop/fatal-report.ts#CONSOLE_RING_BYTES",
         "packages/desktop/shell-locale.ts#resolveShellLocale",
         "packages/desktop/startup-error.ts#planStartupRecovery"
       ],
-      "evidence": "覆盖文件：apps/desktop/src/{locale,tray,single-instance,quit-confirmation,fatal-recovery,crash-report,startup-error}.ts。ours 面：packages/desktop（chamber-lock/shell-locale/startup-error/fatal-report 的共享与归档面）+ macos/Sources/DSHChamber/{AppDelegate.swift,NativeText.swift,QuitCoordinator.swift,SidecarSupervisor.swift,CrashDiagnostics.swift,AppDelegate+StartupRecovery.swift,StatusItemIcon.swift}（Swift 出货腿）。人工登记（verify-registry.mjs ⑤E 对拍本清单与 §4.5 表 mirror 行，非 C 编号门）：升级 pin 时按 docs/checklists/upgrade/upstream-touchpoints.md §7 第 6 步对照 vendor 源复核原生 chrome 语义；有意差异（崩溃报告不轮转只追加、退出检查面收窄为本地实例运行中、跨 flavor O_EXLOCK 加层）见 §4.5 审计表对应行。当前 pin 的 main.ts 新增 macOS 原生 Edit 菜单语义（菜单结构 + 粘贴并匹配样式等快捷键别名）与 Windows 背景/主题，locale.ts 增文案 key、platform-view.ts 变化；本仓落点 = AppDelegate.makeMainMenu，菜单结构/快捷键断言归 ShellStartupTests.swift:915-946（登记）。",
+      "evidence": "覆盖文件：apps/desktop/src/{locale,tray,single-instance,quit-confirmation,startup-error}.ts。Swift 对照点为 AppDelegate.swift、NativeText.swift、QuitCoordinator.swift、SidecarSupervisor.swift 与 StatusItemIcon.swift。按上游触点清单 §7 第 6 步复核原生菜单、语言、单实例、托盘和退出确认。崩溃报告与致命恢复的 Swift 实现分别见 §4.5 的 different-adopted 行。",
       "status": "accepted",
-      "rationale": "原生 chrome 席位（typed locale / 托盘位 / 单实例 / 退出确认 / 启动失败恢复 / 崩溃留证）语义镜像上游；Electron 冻结后 Swift 腿为出货对照点，Electron 文件仅历史/复活参考。差异点：S-43 恢复框默认项与 Esc 落安全项、macOS 官方无托盘（NSStatusItem 为壳增量，本行只钉「回窗/退出」位语义）、崩溃报告不轮转且无报告文件导出/取回（导出缺口属原生壳能力面（design 25），本行只钉留证位）、恢复动作集不含禁用第三方插件+备份 patch（缺口属原生壳能力面，见 design 25）。"
+      "rationale": "Swift 出货腿对齐原生语言、单实例、退出确认和启动失败形状。NSStatusItem 提供回窗与退出入口。任务检查针对实际受管的本地实例。"
     },
     {
       "id": "mirror.dsh-desktop-update-chain",
@@ -844,7 +956,7 @@
         "packages/desktop/update-schedule.ts#UPDATE_SCHEDULE_DEFAULTS",
         "packages/desktop/updater.ts#LINUX_UPDATE_UNSUPPORTED_REASON"
       ],
-      "evidence": "覆盖文件：apps/desktop/src/{update-coordinator,update-schedule,update-journal,update-attention,update-presentation}.ts（+ update-error 与 updates/electron-updater/http-executor 为 different-adopted、update-channel/update-window 为新增行，逐行见 §4.5）。ours 面：packages/desktop（updater/schedule/journal/headless）+ macos/Sources/DSHChamber/AppUpdater.swift（Sparkle 原生腿）+ packages/desktop/update-headless.ts（sidecar 无原生腿控制器）。人工登记（verify-registry.mjs ⑤E 对拍本清单与 §4.5 表 mirror 行，非 C 编号门）：升级 pin 时按 docs/checklists/upgrade/upstream-touchpoints.md §7 第 6 步对照 vendor 源复验（上游 apps/desktop/src/update-{coordinator,journal,schedule,attention,presentation,error,configuration,settings,channel,cleanup-log}.ts、settings-file.ts、updates/electron-updater/{channel,discard,http-executor}.ts（update-http-executor.ts 已删除、迁入该目录）、preload.cts 的 update 臂与 mandatory-update-*.ts）。当前 pin 的 Electron 更新链语义 = 封签默认渠道（nightly/stable，旧 manifest 缺键回落 nightly）+ saved selection 优先 + 渠道切换 generation 门（取消在途检查/下载、discard 旧 target、残留清理日志）+ configuration 失败与 download-{space,permission,busy} 细分；本仓不采纳封签默认渠道（用户裁决 v4）、不采纳 discard（Sparkle feed 委托 + resetUpdateCycle 覆盖）、不采纳对话框（无弹窗），逐行见 §4.5 的 update-channel/update-coordinator/update-error/update-http-executor/update-presentation 行。上游把 schedule 的时长解析抽出 duration-env.ts（语义不变；本仓非法 env 告警回退的行为不动）；登录 shell 环境在 §4.6 手工移植登记行，不做镜像声明（该行是它的落点，不逐行见 §4.5），逐行见 §4.5 审计表；本次复审采纳其两个可借鉴点（自建载体，design 11 §4）：构建期通道封签（electron-builder.beta.yml 的 extraMetadata → 打包 package.json 运行期读回）与确认回答的 revision 护栏（新增 packages/desktop/update-confirmation.ts）。Swift 腿的差异面：回前台/唤醒 nudge（壳内 checkForUpdatesInBackground，相位门 + checkInterval + 60s 合并窗，不改周期）、失败行内技术详情（details 展开已脱敏 update.error，上游 technicalDetails 字段未镜像）、安装前全屏准备（设置行/页面 restartAndInstall 路径经 AppUpdater.prepareInstallForDisplay + updateNativeAction 异步腿，5s 超时码 fullscreen-timeout；Sparkle 标准窗二次确认路径不在覆盖内）",
+      "evidence": "覆盖文件：apps/desktop/src/{update-coordinator,update-schedule,update-journal,update-attention,update-presentation}.ts（+ update-error 与 updates/electron-updater/http-executor 为 different-adopted、update-channel/update-window 为新增行，逐行见 §4.5）。ours 面：packages/desktop（updater/schedule/journal/headless）+ macos/Sources/DSHChamber/AppUpdater.swift（Sparkle 原生腿）+ packages/desktop/update-headless.ts（sidecar 无原生腿控制器）。人工登记（verify-registry.mjs ⑤E 对拍本清单与 §4.5 表 mirror 行，非 C 编号门）：升级 pin 时按 docs/checklists/upgrade/upstream-touchpoints.md §7 第 6 步对照 vendor 源复验（上游 apps/desktop/src/update-{coordinator,journal,schedule,attention,presentation,error,configuration,settings,channel,cleanup-log}.ts、settings-file.ts、updates/electron-updater/{channel,discard,http-executor}.ts（update-http-executor.ts 已删除、迁入该目录）、preload.cts 的 update 臂与 mandatory-update-*.ts）。当前 pin 的 Electron 更新链语义 = stable/develop/nightly 三渠道（无保存选择时 develop 包默认 develop、其余 stable；nightly 仅五连击解锁后可选）+ saved selection 优先 + 渠道切换 generation 门（取消在途检查/下载、discard 旧 target、残留清理日志）+ configuration 失败与 download-{space,permission,busy} 细分；本仓不采纳封签默认渠道（用户裁决 v4）、不采纳 discard（Sparkle feed 委托 + resetUpdateCycle 覆盖）、不采纳对话框（无弹窗），逐行见 §4.5 的 update-channel/update-coordinator/update-error/update-http-executor/update-presentation 行。上游把 schedule 的时长解析抽出 duration-env.ts（语义不变；本仓非法 env 告警回退的行为不动）；登录 shell 环境在 §4.6 手工移植登记行，不做镜像声明（该行是它的落点，不逐行见 §4.5），逐行见 §4.5 审计表；本次复审采纳其两个可借鉴点（自建载体，design 11 §4）：构建期通道封签（electron-builder.beta.yml 的 extraMetadata → 打包 package.json 运行期读回）与确认回答的 revision 护栏（新增 packages/desktop/update-confirmation.ts）。Swift 腿的差异面：回前台/唤醒 nudge（壳内 checkForUpdatesInBackground，相位门 + checkInterval + 60s 合并窗，不改周期）、失败行内技术详情（details 展开已脱敏 update.error，上游 technicalDetails 字段未镜像）、安装前全屏准备（设置行/页面 restartAndInstall 路径经 AppUpdater.prepareInstallForDisplay + updateNativeAction 异步腿，5s 超时码 fullscreen-timeout；Sparkle 标准窗二次确认路径不在覆盖内）",
       "status": "accepted",
       "rationale": "上游有完整 electron-updater 链；chamber 自建更新链按相位/注意力/presentation 归类/journal 语义镜像其形状（§22.3.5），主路径发现与呈现归 Sparkle + headless（AppUpdater.swift 的 stable/beta 双 appcast 与用户 betaUpdates 偏好；sidecar 调度只服务无原生腿形态，原生腿在场不排静默定时器），ours = updater.ts / update-schedule.ts / update-journal.ts / update-headless.ts / AppUpdater.swift + preload.cts 的 update 臂。两处明确不采用：update-http-executor 的「替换 electron-updater 传输」需要注入私有字段（Electron 升级即碎，chamber 用外部 watchdog + 忽略迟到事件），update-dialog/overlay 与 mandatory-update 家族是上游 Desktop 的产品面（design 11 §2 无弹窗硬约束）。已翻案采纳其两个可借鉴点（自建载体，不改「无弹窗」契约）：构建期通道封签（extraMetadata → 运行期读回，脱开版本后缀单源）与确认回答的 revision 护栏（IPC 载荷 { revision }，过期回答 loud 拒绝 + 重推状态）。另：T-04 —— 上游 apps/ 与 patches/ 均无 Sparkle，Swift 腿的更新链是 chamber 自建，本触点只覆盖 Electron 腿。P20-B 的全屏准备走 AppUpdater 安装前置 + updateNativeAction 异步腿，稳定码 fullscreen-timeout；Sparkle 标准窗内二次确认路径残余见 design 25 §7。"
     },

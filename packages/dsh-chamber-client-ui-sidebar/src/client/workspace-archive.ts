@@ -52,7 +52,7 @@ export interface WorkspaceArchiveRequest {
   sourceFingerprint: string
   title: string
   count: number
-  confirm(): Promise<'archived' | 'changed' | 'active' | 'failed'>
+  confirm(): Promise<'archived' | 'changed' | 'active' | 'failed' | 'unknown'>
 }
 
 /** A menu action and its confirmation are both scoped to this boot. Recheck
@@ -64,6 +64,7 @@ export function workspaceArchiveRequest(
 ): WorkspaceArchiveRequest | undefined {
   const owner = owners.get(sourceId)
   if (owner?.fingerprint !== sourceFingerprint) return
+  const owns = () => owners.get(sourceId) === owner && findConnectedSidebarSource(sourceId, sourceFingerprint) !== undefined
   const members = () => {
     const source = findConnectedSidebarSource(sourceId, sourceFingerprint)
     const version = instanceGraphRelease(sourceId)
@@ -88,15 +89,24 @@ export function workspaceArchiveRequest(
       try {
         archived = await owner.archive(workspaceId)
       } catch (error) {
+        if (!owns()) return 'changed'
+        // The generated command returns a structured RPC failure for a definite
+        // refusal. Missing transport replies can have applied. Never replay them.
         const code = (error as { rpcError?: { code?: unknown } } | null)?.rpcError?.code
-        return code === 'workspace/sessions-active' ? 'active' : 'failed'
+        if (code === 'workspace/sessions-active') return 'active'
+        if (typeof code === 'string') return 'failed'
+        chamberBridge.requestRefresh(sourceId)
+        return 'unknown'
       }
       // An old completion must never remove rows or notify Forge in a replacement boot.
-      if (archived.length && owners.get(sourceId) === owner && findConnectedSidebarSource(sourceId, sourceFingerprint)) {
-        for (const sessionId of archived) chamberBridge.reportSessionRemoved({ sourceId, sessionId })
+      if (!owns()) return 'changed'
+      if (!Array.isArray(archived) || !archived.every(id => typeof id === 'string')) {
         chamberBridge.requestRefresh(sourceId)
-        owner.announce(archived)
+        return 'unknown'
       }
+      for (const sessionId of archived) chamberBridge.reportSessionRemoved({ sourceId, sessionId })
+      chamberBridge.requestRefresh(sourceId)
+      if (archived.length) owner.announce(archived)
       return 'archived'
     },
   }

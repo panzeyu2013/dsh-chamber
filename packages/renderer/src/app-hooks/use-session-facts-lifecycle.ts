@@ -141,12 +141,12 @@ export function useSessionFactsLifecycle(deps: SessionFactsLifecycleDeps): void 
   const factsStepGuard = factsStepGuardRef.current
 
   useEffect(() => {
-    const { reconcile, cancel } = createFactsReconcileQueue(sessionFactsSourcesRef.current, sourceMuxObserversRef.current)
+    const { reconcile, reconcileOnResume, cancel } = createFactsReconcileQueue(sessionFactsSourcesRef.current, sourceMuxObserversRef.current)
     window.addEventListener('dsh-chamber:sidecar-ready', reconcile)
     // 相位边沿不在这里订阅：唯一 owner 是 use-visibility-compensation（它的 compensate()
     // 调 reconcileFactsRef.current()）；本 hook 只把同一条 reconcile 面注册出去，避免第二套
     // 相位判定（接线锁 test/lifecycle/壳可见性接线锁.test.ts 强制）。
-    reconcileFactsRef.current = reconcile
+    reconcileFactsRef.current = reconcileOnResume
     return () => {
       reconcileFactsRef.current = () => {}
       window.removeEventListener('dsh-chamber:sidecar-ready', reconcile)

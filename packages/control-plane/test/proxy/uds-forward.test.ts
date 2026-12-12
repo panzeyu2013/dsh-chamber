@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { WebSocket, WebSocketServer } from 'ws'
 import { createInstanceProxy } from '../../src/instance-proxy.ts'
 import { createProxyAgentPair } from '../../src/proxy-forward.ts'
-import { postClientRequest } from '../../src/rpc-envelope.ts'
+import { HOST_IDENTITY_METHOD, postClientRequest } from '../../src/rpc-envelope.ts'
 import { quietLogger } from '../support/proxy-fakes.ts'
 
 function tempSocket(t: { after(fn: () => void): void }, name = 'up.sock'): { dir: string; path: string } {
@@ -169,8 +169,8 @@ test('postClientRequest (the verifyUp carrier) can probe a UDS endpoint', async 
   await listenUds(upstream, socketPath)
   t.after(() => closeServer(upstream))
   const outcome = await postClientRequest({
-    url: 'http://127.0.0.1:2222/api/desktopFiles/canOpen',
-    envelope: { type: 'client-request', rpcId: 'r1', method: 'desktopFiles/canOpen', payload: { args: [] } },
+    url: `http://127.0.0.1:2222/api/${HOST_IDENTITY_METHOD}`,
+    envelope: { type: 'client-request', rpcId: 'r1', method: HOST_IDENTITY_METHOD, payload: { args: {} } },
     timeoutMs: 1_000,
     maxBodyBytes: 4_096,
     socketPath,

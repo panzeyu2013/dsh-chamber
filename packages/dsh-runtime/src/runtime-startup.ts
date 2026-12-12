@@ -1,7 +1,6 @@
 /**
  * Startup transaction. Reaper has completed and public local-host starts remain
  * gated while this module completes restore/journal recovery.
- *
  * Both entries accept an optional transaction-level AbortSignal: a pre-aborted
  * signal at the apply entry cancels the attempt with zero side effects and leaves
  * the durable journal for the next startup. Hosts that never abort omit it.
@@ -45,6 +44,8 @@ export interface StartupDeps {
   shellVersion: string
   /** Exact version read from the packaged builtin runtime manifest. */
   builtinVersion: string
+  /** Owner-supplied compatibility floor; forwarded to every apply/rollback transaction. */
+  compatibilityFloor: string
   activationFacts: () => StartupActivationFacts
   snapshot: (sourceVersion: string) => Promise<string>
   resolveSnapshotName: (snapshotName: string) => Promise<string | null>
@@ -52,17 +53,15 @@ export interface StartupDeps {
   validateTarget: (version: string, isBuiltin: boolean) => { ok: true } | { ok: false; error: string }
   switchPointer: (version: string | null) => void
   /**
-   * Spawn the candidate tree and run the activation probes. `signal` is optional so
-   * two-argument implementers keep compiling; the orchestration seam forwards its
-   * transaction-level signal here (candidate probes keep it, rollback verification
-   * probes null an already-aborted one).
+   * Spawn the candidate tree and run the activation probes. `signal` is optional (two-
+   * argument implementers keep compiling); the seam forwards its transaction-level
+   * signal (candidate probes keep it, rollback verification probes null an aborted one).
    */
   spawnAndProbe: (version: string, isBuiltin: boolean, signal?: AbortSignal) => Promise<ProbeResult[]>
   /**
-   * Forwarded verbatim to apply-phase. It stays a function reference all the way
-   * through because the apply phase resolves it only after a probe attempt finished:
-   * a host may refresh its seeded-domain table inside `spawnAndProbe`, and capturing
-   * an array here would freeze the cold-start empty table and fail the exact-set verdict.
+   * Forwarded verbatim and resolved lazily AFTER each probe attempt: a host may refresh
+   * its seeded-domain table inside `spawnAndProbe`; capturing the array while deps are
+   * built would freeze the cold-start table and fail the exact-set verdict.
    */
   probeExpectedNames?: () => readonly string[]
   stopHost: () => Promise<void>
@@ -117,7 +116,7 @@ export type StartupMetadataHealthStatus =
   | 'recovery-marker-corrupt'
 
 /**
- * An env workspace outranks dormant chamber selection files, but never an unfinished
+ * An env workspace outranks dormant chamber selection files, never an unfinished
  * or unreadable metadata-recovery transaction.
  */
 export function shouldProbeEnvWithDormantCorruptSelection(
@@ -412,9 +411,9 @@ export function commitApplyVerdict(input: VerdictInput, policy: VerdictPolicy): 
 }
 
 /**
- * Execute recovery and, when safe, exactly one pending/builtin activation. A
- * pre-aborted `signal` cancels at the apply entry with zero side effects and leaves
- * the durable journal for the next startup to resume idempotently.
+ * Execute recovery and, when safe, exactly one pending/builtin activation. A pre-aborted
+ * `signal` cancels at the apply entry with zero side effects; the durable journal stays
+ * for the next startup to resume idempotently.
  */
 export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): Promise<StartupResult> {
   // Read recovery metadata before cleanup/eviction; the store also protects every
@@ -639,6 +638,7 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
   const applyOutcome = await applyPendingVersion({
     pendingVersion: targetVersion,
     builtinVersion: deps.builtinVersion,
+    compatibilityFloor: deps.compatibilityFloor,
     targetIsBuiltin,
     intentKind: journal?.intentKind ?? 'version-switch',
     sourceVersion: facts.sourceVersion,
@@ -756,9 +756,8 @@ export async function runStartupPhase(deps: StartupDeps, signal?: AbortSignal): 
 }
 
 /**
- * Restart-exhausted entry. `beginDelayedRollback` durably changes the
- * applied-monitoring journal before any side effect; pending may already be null and
- * journal.targetVersion stays authoritative.
+ * Restart-exhausted entry. `beginDelayedRollback` durably changes the journal before any
+ * side effect; pending may already be null and journal.targetVersion stays authoritative.
  */
 export async function runDelayedRollback(
   deps: StartupDeps,
@@ -791,6 +790,7 @@ export async function runDelayedRollback(
   const applyOutcome = await applyPendingVersion({
     pendingVersion: targetVersion,
     builtinVersion: deps.builtinVersion,
+    compatibilityFloor: deps.compatibilityFloor,
     targetIsBuiltin: journal.targetIsBuiltin,
     intentKind: journal.intentKind,
     ...facts,

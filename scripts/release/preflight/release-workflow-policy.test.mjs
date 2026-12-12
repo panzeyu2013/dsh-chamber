@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,6 +9,7 @@ import { NATIVE_BETA_ROLLING_TAG, NATIVE_STABLE_ZIP_PATTERN } from './release-ar
 import { CI_MACOS_VERIFICATION_STEP, CI_PACKAGE_CHECK_STEPS, REQUIRED_JOB_STEPS, REQUIRED_JOBS, judgeCandidates, judgeRun, pickCandidateRuns } from './verify-release-ci-proof.mjs'
 import { CI_PACKAGE_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
 import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
+import { deriveForkVersion } from './fork-version.mjs'
 
 
 /** Slice one job's text out of a workflow file (top-level job keys are 2-space indented). */
@@ -1005,6 +1006,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     ['node scripts/gates/registry/classify-ci-changes.mjs', 'The classifier selects push coverage. Release uses the completed CI proof for the tagged SHA.'],
     ['pnpm run build:dsh-runtime', `validation's ensure:artifacts step builds the same dsh-runtime bundle the build:artifacts manifest names (the same leaf build script), which the C8 gate above rebuild-compares byte-for-byte; the gateway leg builds it again for its own tarball, so a third identical build in validation adds no evidence.`],
     ['pnpm run build:host-packages', `same five-group build: ensure:artifacts runs the four seed packages' own build scripts (the groups the build:artifacts manifest names) for the C8 gate above to rebuild-compare; the explicit rebuild was a third copy of that same build.`],
+    ['node scripts/release/preflight/verify-pin-alignment.mjs', `release.yml runs the same source/runtime pairing arm in validation-metadata (Bootstrap vendor tree → Pin alignment (payload / pnpm / runtime)), which create-release and every build leg depend on; the push-path twin is the file-only pre-install gate.`],
     ...Object.keys(CI_PACKAGE_CHECK_STEPS).map(mode => [
       `node scripts/gates/runners/run-checks.mjs ${mode}${mode === 'tests' ? ' --remote-state' : ''}`,
       'The exact-SHA CI proof requires this step to have completed successfully.',
@@ -1549,4 +1551,77 @@ test('the preflight forces the vendor-admission gate into release mode (no manua
     'the step runs the single gate implementation')
   assert.match(validation, /DSH_CHAMBER_RELEASE: '1'/,
     'the CI step forces release mode (advisory mode would pass)')
+})
+
+test('the fork baseline derives from the vendored @deepseek-ai/dsh package, never a literal', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fork-version-'))
+  try {
+    mkdirSync(join(root, 'vendor/harness-checkout/apps/cli'), { recursive: true })
+    writeFileSync(join(root, 'vendor/harness-checkout/apps/cli/package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.2.3-alpha.4' }))
+    assert.deepEqual(deriveForkVersion(root), {
+      version: '1.2.3-alpha.4',
+      source: 'vendor/harness-checkout/apps/cli (@deepseek-ai/dsh)',
+    })
+    // A checkout without the submodule falls back to the committed runtime lock.
+    rmSync(join(root, 'vendor'), { recursive: true, force: true })
+    mkdirSync(join(root, 'packages/desktop/vendor/dsh'), { recursive: true })
+    writeFileSync(join(root, 'packages/desktop/vendor/dsh/pnpm-lock.yaml'),
+      "'@deepseek-ai/dsh':\n        specifier: 2.0.0-beta.1\n        version: 2.0.0-beta.1(hash)\n")
+    assert.deepEqual(deriveForkVersion(root), {
+      version: '2.0.0-beta.1',
+      source: 'packages/desktop/vendor/dsh/pnpm-lock.yaml',
+    })
+    // An unrelated vendor manifest never becomes the baseline.
+    rmSync(join(root, 'packages'), { recursive: true, force: true })
+    mkdirSync(join(root, 'vendor/harness-checkout/apps/cli'), { recursive: true })
+    writeFileSync(join(root, 'vendor/harness-checkout/apps/cli/package.json'), JSON.stringify({ name: '@deepseek-ai/something-else', version: '9.9.9' }))
+    assert.equal(deriveForkVersion(root), null)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('release.yml validation-metadata runs the pairing arm before its frozen install', () => {
+  const executable = workflow.split('\n').filter(line => !/^\s*#/u.test(line)).join('\n')
+  const job = /^  validation-metadata:\n([\s\S]*?)(?=^  [A-Za-z0-9_-]+:\n)/mu.exec(executable)?.[1]
+  assert.ok(job !== undefined, 'release.yml carries the validation-metadata job')
+  const pairing = job.indexOf('run: node scripts/release/preflight/verify-pin-alignment.mjs')
+  const install = job.indexOf('pnpm install --frozen-lockfile')
+  assert.ok(pairing !== -1, 'release.yml validation-metadata runs the source/runtime pairing arm')
+  assert.ok(install !== -1 && pairing < install,
+    'the pairing arm precedes the frozen install in validation-metadata')
+})
+
+test('release preflight does not exempt itself from the clean-tree gate', () => {
+  assert.doesNotMatch(preflightSource, /SELF_PATH/u,
+    'the release preflight must include its own path in git-status cleanliness')
+})
+
+test('release-preflight derives the fork baseline (no literal default) and keeps --fork-version as override', () => {
+  assert.doesNotMatch(preflightSource, /const FORK_VERSION = flags\.forkVersion \?\? '[^']*'/u,
+    'the fork baseline must not be a hardcoded default')
+  assert.match(preflightSource, /deriveForkVersion\(REPO_ROOT\)/u, 'the preflight derives the baseline at run time')
+  assert.match(preflightSource, /flags\.forkVersion \?\? DERIVED_FORK_VERSION\?\.version/u,
+    '--fork-version stays the explicit override')
+  assert.match(preflightSource, /requireForkVersion\(\)/u, 'an underivable baseline must fail before any check')
+  const derived = deriveForkVersion(new URL('../../..', import.meta.url).pathname)
+  assert.ok(derived !== null && /^\d+\.\d+\.\d+-(?:alpha|beta|rc)\.\d+$/u.test(derived.version))
+})
+
+test('ci.yml runs the source/runtime generation pairing arm before the install', () => {
+  const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
+  // A commented-out step must not satisfy the order lock; the YAML comments are
+  // the only lines the source text can fake without a real parser.
+  const executable = ci.split('\n').filter(line => !/^\s*#/u.test(line)).join('\n')
+  const bootstrap = executable.indexOf('run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs')
+  const pairing = executable.indexOf('run: node scripts/release/preflight/verify-pin-alignment.mjs')
+  const install = executable.indexOf('run: pnpm install --frozen-lockfile')
+  assert.notEqual(
+    pairing,
+    -1,
+    'push CI must pair the runtime line with the source line: apply-pin-check proves each derivative against its own derivation, not that the tag and commit are one generation')
+  assert.ok(bootstrap !== -1 && bootstrap < pairing,
+    'the pairing arm reads the vendored pin tree, so the vendor bootstrap must run first (ci.yml order)')
+  assert.ok(pairing < install,
+    'the pairing arm is file-only: it must run before the install like the other pin gates')
+  assert.match(executable.slice(bootstrap, pairing), /source\/runtime same generation/u,
+    'the step must name itself as the source/runtime same-generation pairing arm')
 })

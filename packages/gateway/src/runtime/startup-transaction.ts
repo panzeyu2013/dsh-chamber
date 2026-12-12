@@ -12,7 +12,6 @@ import { join } from 'node:path'
 
 import {
   call as dshCall,
-  isLegacyHostProbeValue,
   type Logger,
 } from '@dsh-chamber/control-plane'
 import {
@@ -23,6 +22,7 @@ import {
   completeInterruptedRestore,
   deleteOverride,
   evictVersions,
+  formatRuntimeFloorRefusal,
   invalidate,
   listValidVersionTrees,
   prepareManualRollbackData,
@@ -39,6 +39,7 @@ import {
   resolveSnapshotName,
   restoreSnapshot,
   runRuntimeActivationProbes,
+  runtimeMeetsCompatibilityFloor,
   runStartupPhase,
   sanitizeErrorText,
   snapshotDshHome,
@@ -72,6 +73,8 @@ export interface StartupTransactionDeps extends RuntimeModuleContext {
   anchor: string
   shellVersion: string
   builtinVersion: string | null
+  /** Shipped dsh floor (gateway package.json#dshAnchorVersion); absent = the anchor version. */
+  compatibilityFloor?: string | null
   nowMs: () => number
   /** Immutable construction-time env override (DSH_GATEWAY_DSH_PATH). */
   probeCandidate?: ProbeCandidate | undefined
@@ -114,6 +117,9 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
   const { invalidateDiskCache, setStartupBlockReason, setOperationError } = deps.hooks
   // The gateway passes stateDir as the shared core's baseDir.
   const stateDir = baseDir
+  // Owner floor resolved ONCE per runner: the env gate, StartupDeps and the boot gate
+  // below all reuse it (a per-site `?? requireBuiltinVersion()` drifts independently).
+  const compatibilityFloor = deps.compatibilityFloor ?? facts.requireBuiltinVersion()
 
   let transactionWorkspace: string | null = null
 
@@ -136,10 +142,9 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
             // the seed cache packages present: probe set and verdict-expected set
             // must agree, or exact-set drift fails a healthy activation.
             hostDomainNames,
-            // The legacy identity-method fallback must never be silent: a
-            // legacy answer means neither fixed-size method is registered.
+            // The legacy identity-probe fallback must never be silent: a legacy
+            // answer means every fixed-size identity arm was absent.
             warn: line => logger.warn(sanitizeErrorText(line, PROBE_TEXT_KEEP_TOKENS)),
-            legacyShape: isLegacyHostProbeValue,
             call: async (url, method, payload, opts) => {
               // Forward the per-call response cap (settings/describe widen to 16 MiB).
               const response = await dshCall(url, method, payload, {
@@ -168,6 +173,9 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
     writeFence.beginInternalSpawn()
     try {
       try {
+        const envVersion = envPath === null ? null : readAnchorVersion(envPath)
+        const envFloor = runtimeMeetsCompatibilityFloor(envVersion, compatibilityFloor)
+        if (!envFloor.ok) return formatRuntimeFloorRefusal('env runtime below the compatibility floor', envFloor)
         await plane.startLocal()
       } catch (error) {
         return `managed dsh did not reach readiness for env runtime probes: ${sanitizeErrorText(String(error))}`
@@ -193,7 +201,6 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
             hostDomainNames: syncedHostDomainProbeNames(stateDir),
             // Same never-silent legacy fallback contract as the managed-tree probe.
             warn: line => logger.warn(sanitizeErrorText(line, PROBE_TEXT_KEEP_TOKENS)),
-            legacyShape: isLegacyHostProbeValue,
             call: async (url, method, payload, opts) => {
               // Per-call response-cap forwarding, same as the managed-tree seam.
               const response = await dshCall(url, method, payload, {
@@ -234,6 +241,7 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
       envOverrideActive: () => envPath !== null,
       shellVersion,
       builtinVersion: facts.requireBuiltinVersion(),
+      compatibilityFloor,
       activationFacts: () => facts.activationFacts(),
       snapshot: (sourceVersion) => snapshotDshHome(baseDir, dshHome, sourceVersion),
       resolveSnapshotName: (snapshotName) => resolveSnapshotName(baseDir, snapshotName),
@@ -367,6 +375,34 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
       }
     }
     const startup = await runStartupPhase(buildStartupDeps(), signal)
+    // The shared core passes a resolved current/pointer/anchor through WITHOUT a
+    // version gate when no transaction is pending. The gateway therefore enforces its
+    // shipped anchor floor here — after the transaction, before the first startLocal —
+    // and fails closed on a below-floor or unreadable live selection. The synthetic
+    // reason rides outside StartupBlockedReason exactly like env-probe-failed.
+    if (startup.blockedReason === null) {
+      let belowFloor: string | null = null
+      try {
+        const workspace = facts.resolveWorkspace()
+        const verdict = runtimeMeetsCompatibilityFloor(workspace.version, compatibilityFloor)
+        if (!verdict.ok) {
+          belowFloor = formatRuntimeFloorRefusal('runtime selection below the gateway compatibility floor', verdict)
+        }
+      } catch (error) {
+        belowFloor = `gateway runtime selection is unreadable: ${sanitizeErrorText(String(error))}`
+      }
+      if (belowFloor !== null) {
+        await plane.stopLocal()
+        invalidateDiskCache()
+        setStartupBlockReason('runtime-below-floor')
+        setOperationError(belowFloor)
+        logger.error(`gateway runtime startup blocked: runtime-below-floor — ${belowFloor}`)
+        return {
+          ...startup,
+          blockedReason: 'runtime-below-floor',
+        } as unknown as Awaited<ReturnType<typeof runStartupPhase>>
+      }
+    }
     // The shared core reports `env-override` as a deliberate bypass marker so
     // persisted pending is not touched. The gateway treats it as healthy only
     // AFTER the env runtime passes the activation probe gate: env is the one

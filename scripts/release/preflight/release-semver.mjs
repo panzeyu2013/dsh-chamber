@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
 
@@ -58,7 +58,7 @@ export function releaseChannel(version) {
   return parseReleaseVersion(version).prerelease.length === 0 ? 'latest' : 'beta'
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isCliEntry(import.meta.url)) {
   const [, , command, ...args] = process.argv
   try {
     if (command === 'channel' && args.length === 1) {

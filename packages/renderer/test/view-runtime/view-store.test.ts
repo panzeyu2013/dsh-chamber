@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { createViewStore, scopeWarmHistoryOpening, type ViewSnapshot } from '../../src/host/view-store.ts'
+import { createViewStore, scopeWarmHistoryOpening, type SessionReveal, type ViewSnapshot } from '../../src/host/view-store.ts'
 import { createSessionOpenGate, createSessionOpenPacer } from '../../src/session-open-pacer.ts'
 
 function replayFixture(local = false) {
@@ -145,6 +145,10 @@ test('partial demand registration failure releases its first subscription and co
   assert.deepEqual(f.paced, ['source'])
 })
 
+function sessionReveal(sessionId: string, signal = new AbortController().signal): SessionReveal {
+  return { sessionId, signal, stageHistory: true }
+}
+
 function trackWarmHistory() {
   const store = createViewStore('local')
   const tasks: Array<{ run(): void; cancelled: boolean }> = []
@@ -168,10 +172,10 @@ function trackWarmHistory() {
 test('only an exact withheld target waits for the composer paint opportunity', () => {
   const { store, open, tasks, subscriptions } = trackWarmHistory()
   assert.equal(open('first'), undefined)
-  store.select('remote', true, 'first')
+  store.select('remote', true, sessionReveal('first'))
   assert.equal(open('first'), undefined)
   store.select('local', true)
-  store.select('remote', false, 'first')
+  store.select('remote', false, sessionReveal('first'))
   assert.equal(open('second'), undefined)
   assert.equal(subscriptions(), 0)
   const opening = open('first')
@@ -190,7 +194,7 @@ test('only an exact withheld target waits for the composer paint opportunity', (
 
 test('a replaced reveal parks loaded history and cannot publish for a later request', () => {
   const { store, open, tasks, subscriptions } = trackWarmHistory()
-  store.select('remote', false, 'first')
+  store.select('remote', false, sessionReveal('first'))
   const opening = open('first')
   assert.ok(opening)
   const stop = opening.start()
@@ -198,11 +202,11 @@ test('a replaced reveal parks loaded history and cannot publish for a later requ
   assert.equal(tasks[0].cancelled, true)
   tasks[0].run()
   assert.equal(opening.getSnapshot(), false)
-  store.select('remote', false, 'first')
+  store.select('remote', false, sessionReveal('first'))
   assert.equal(tasks.length, 2)
-  store.select('remote', false, 'second')
+  store.select('remote', false, sessionReveal('second'))
   assert.equal(tasks[1].cancelled, true)
-  store.select('remote', false, 'first')
+  store.select('remote', false, sessionReveal('first'))
   tasks[1].run()
   assert.equal(opening.getSnapshot(), false)
   tasks[2].run()
@@ -211,10 +215,25 @@ test('a replaced reveal parks loaded history and cannot publish for a later requ
   assert.equal(subscriptions(), 0)
 })
 
+test('returning to an open binding does not wait for a second composer layout', () => {
+  const { store, open, tasks } = trackWarmHistory()
+  const remount: SessionReveal = { ...sessionReveal('first'), stageHistory: false }
+  store.select('remote', false, remount)
+  assert.equal(open('first'), undefined)
+  assert.equal(tasks.length, 0)
+  store.select('remote', false, sessionReveal('first'))
+  const waiting = open('first')
+  assert.ok(waiting)
+  waiting.start()
+  store.select('remote', false, remount)
+  assert.equal(tasks[0].cancelled, true)
+  assert.equal(waiting.getSnapshot(), true)
+})
+
 test('aborting the reveal stops the old warm transcript before a new selection commits', () => {
   const { store, open, tasks } = trackWarmHistory()
   const request = new AbortController()
-  store.select('remote', false, 'first', request.signal)
+  store.select('remote', false, sessionReveal('first', request.signal))
   const opening = open('first')
   assert.ok(opening)
   const stop = opening.start()
@@ -227,7 +246,7 @@ test('aborting the reveal stops the old warm transcript before a new selection c
 
 test('direct paint, a retired boot and unmount each close the pending watch', () => {
   const { store, open, tasks, subscriptions, invalidateShell } = trackWarmHistory()
-  store.select('remote', false, 'first')
+  store.select('remote', false, sessionReveal('first'))
   const opening = open('first')
   assert.ok(opening)
   opening.start()
@@ -236,7 +255,7 @@ test('direct paint, a retired boot and unmount each close the pending watch', ()
   assert.equal(opening.getSnapshot(), true)
   assert.equal(subscriptions(), 0)
   store.select('local', true)
-  store.select('remote', false, 'second')
+  store.select('remote', false, sessionReveal('second'))
   const pending = open('second')
   assert.ok(pending)
   pending.start()()
@@ -253,14 +272,15 @@ test('direct paint, a retired boot and unmount each close the pending watch', ()
 
 test('a later click replaces the reveal target even within the same incoming source', () => {
   const store = createViewStore('local')
-  store.select('remote', false, 'first')
+  store.select('remote', false, sessionReveal('first'))
   const superseded = store.getSnapshot()
-  store.select('remote', false, 'second')
+  const replacement = sessionReveal('second')
+  store.select('remote', false, replacement)
   assert.notEqual(store.getSnapshot(), superseded)
-  assert.deepEqual(store.getSnapshot(), { active: 'remote', painted: 'local', revealSession: 'second' })
+  assert.deepEqual(store.getSnapshot(), { active: 'remote', painted: 'local', sessionReveal: replacement })
   store.select('local')
   assert.deepEqual(store.getSnapshot(), { active: 'local', painted: 'local' })
-  store.select('remote', true, 'second')
+  store.select('remote', true, sessionReveal('second'))
   assert.deepEqual(store.getSnapshot(), { active: 'remote', painted: 'remote' })
 })
 
@@ -352,7 +372,7 @@ test('retiring a pending session source leaves the outgoing source selected', ()
   const store = createViewStore('local')
   store.select('outgoing', true)
   const request = new AbortController()
-  store.select('incoming', false, 'chat', request.signal)
+  store.select('incoming', false, sessionReveal('chat', request.signal))
   request.abort()
   store.retire(new Set(['incoming']), 'local')
   assert.deepEqual(store.getSnapshot(), { active: 'outgoing', painted: 'outgoing' })
@@ -367,7 +387,7 @@ test('a ready presentation publishes selection and paint in one snapshot', () =>
   const hidden = store.getLastHidden()
   assert.equal(hidden?.sourceId, 'local')
   store.select('local')
-  assert.equal(store.getLastHidden(), hidden, 'requesting a source leaves the layout grace attached to the actual last paint')
+  assert.equal(store.getLastHidden(), hidden, 'requesting a source does not change the last hidden view')
   store.paint('local')
   assert.equal(store.getLastHidden()?.sourceId, 'ready')
 })

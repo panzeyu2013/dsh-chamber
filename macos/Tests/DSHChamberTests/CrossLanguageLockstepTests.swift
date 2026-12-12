@@ -16,7 +16,7 @@ final class CrossLanguageLockstepTests: XCTestCase {
     /// 溢出重同步并 fail-closed 作废该会话全部未决请求（BridgeClient.processStdoutOutcome）。
     func testSidecarOutboundFrameLimitIsLockstep() throws {
         let edges = try source("packages/desktop/node-edges.ts")
-        let entry = try source("packages/desktop/sidecar-entry.ts")
+        let entry = try source("packages/desktop/sidecar-protocol-writer.ts")
         XCTAssertNotNil(edges.range(of: "export const MAX_PROTOCOL_FRAME_BYTES = 4 * 1024 * 1024"),
                         "node-edges.ts 必须定义双向协议帧上限常量（4 MiB）")
         XCTAssertNotNil(edges.range(of: "export const MAX_INBOUND_FRAME_BYTES = MAX_PROTOCOL_FRAME_BYTES"),
@@ -25,12 +25,12 @@ final class CrossLanguageLockstepTests: XCTestCase {
                        "Swift 侧上限必须仍是 4 MiB（锁步同一护栏）")
         // 函数体按花括号/首个顶层 } 收紧（通用 functionBody 会抽到下一个
         // 顶层 function，423 行的弱锚能被注释里的常量名满足）。
-        guard let start = entry.range(of: "function writeProtocolLine(") else {
-            return XCTFail("sidecar-entry.ts 必须保留 writeProtocolLine")
+        guard let start = entry.range(of: "function writeProtocolLineResult(") else {
+            return XCTFail("sidecar-protocol-writer.ts 必须保留 writeProtocolLineResult")
         }
         let tail = entry[start.lowerBound...]
-        guard let end = tail.range(of: "\n}\n") else {
-            return XCTFail("writeProtocolLine 必须以顶层 } 结束（锚点收紧失败）")
+        guard let end = tail.range(of: "\n  }\n") else {
+            return XCTFail("writeProtocolLineResult 必须以函数体结束（锚点收紧失败）")
         }
         let body = String(tail[..<end.upperBound])
         XCTAssertNotNil(body.range(of: "lineBytes > MAX_PROTOCOL_FRAME_BYTES"),

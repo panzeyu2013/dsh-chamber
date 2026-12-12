@@ -215,11 +215,12 @@ interface ProbedConnection {
 function probedConnection(options: {
   basePath: string
   chamberTransport?: CarrierTransport
-  followBrowserNetwork?: boolean
   chamberRecovery?: ReturnType<ReturnType<typeof createPageRecovery>['forSource']>
   failFirst?: boolean
   /** false = a pre-fact shell that exposes only the Context property, no `ctx.get`. */
   providedRead?: boolean
+  /** Host-synced recovery input replayed through apply's second (Config) argument. */
+  recovery?: Record<string, unknown>
 }): ProbedConnection {
   let handle: ConnectionHandle | undefined
   const ctx: Record<string, unknown> = {
@@ -235,9 +236,7 @@ function probedConnection(options: {
     }
     ctx.get = (name: string): unknown => services[name]
   }
-  apply(ctx as never, syncedConfig(options.followBrowserNetwork === undefined ? {} : {
-    followBrowserNetwork: options.followBrowserNetwork,
-  }))
+  apply(ctx as never, syncedConfig(options.recovery))
   if (handle === undefined) throw new Error('apply did not provide the connection service')
   const connection = handle
   const attempts = { count: 0 }
@@ -327,7 +326,7 @@ test('wake and online preserve a healthy generation and leave a failed peer on i
 
 test('a local carrier makes its first attempt while the browser reports offline', async () => {
   await withFakePage(false, async (win) => {
-    const probe = probedConnection({ basePath: '/api/i/local', chamberTransport: 'local', followBrowserNetwork: true })
+    const probe = probedConnection({ basePath: '/api/i/local', chamberTransport: 'local', recovery: { followBrowserNetwork: true } })
     const loop = probe.start()
     await until(() => probe.states.at(-1) === 'connected', 'the local carrier to connect')
     assert.equal(probe.attempts(), 1, 'navigator.onLine === false must not delay the first attempt')
@@ -340,7 +339,7 @@ test('a local carrier makes its first attempt while the browser reports offline'
 
 test('a standalone host can disable browser network gating in its synced recovery config', async () => {
   await withFakePage(false, async win => {
-    const probe = probedConnection({ basePath: '', followBrowserNetwork: false })
+    const probe = probedConnection({ basePath: '', recovery: { followBrowserNetwork: false } })
     const loop = probe.start()
     try {
       await until(() => probe.states.at(-1) === 'connected', 'the opted-out connection to start offline')
@@ -414,6 +413,34 @@ test('a legacy shell without ctx.get still resolves the local carrier from the C
     assert.equal(probe.attempts(), 1)
     assert.equal(win.listenerTypes().includes('offline'), false)
     loop.stop()
+  })
+})
+
+test('followBrowserNetwork:false makes a remote carrier connect while the browser reports offline and installs no network gate', async () => {
+  await withFakePage(false, async (win) => {
+    // Contract knob of the shared recovery schema (alpha.4): a Host-synced
+    // followBrowserNetwork:false says the carrier answers without the browser
+    // network, so the apply seam installs neither the stock online/offline gate nor
+    // the chamber wake repair. This is the field's only behaviour difference.
+    const probe = probedConnection({
+      basePath: '/api/i/ssh-no-follow',
+      chamberTransport: 'ssh',
+      recovery: { followBrowserNetwork: false },
+    })
+    const loop = probe.start()
+    try {
+      await until(() => probe.states.at(-1) === 'connected', 'the no-follow carrier to connect while offline')
+      assert.equal(probe.attempts(), 1, 'followBrowserNetwork:false must not park the first attempt')
+      assert.deepEqual(probe.states, ['connected'])
+      assert.deepEqual(win.listenerTypes(), [], 'no browser network gate and no wake listener are installed')
+      // No gate means an offline report is not a state edge for this carrier.
+      win.emit('offline')
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.equal(probe.states.at(-1), 'connected', 'an offline report must not disconnect a no-follow carrier')
+      assert.equal(probe.attempts(), 1, 'an offline report must not force a retry either')
+    } finally {
+      loop.stop()
+    }
   })
 })
 

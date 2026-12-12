@@ -45,7 +45,7 @@ test('minutes of occlusion park old history while the painted and requested view
   f.add('pending', 'selected')
   f.add('painted', 'outgoing')
   f.add('painted', 'more')
-  f.store.select('pending', false, 'target')
+  f.store.select('pending', false, { sessionId: 'target', signal: new AbortController().signal, stageHistory: true })
   assert.equal(f.frames(), 1)
   f.phase(false)
   assert.equal(f.frames(), 0)

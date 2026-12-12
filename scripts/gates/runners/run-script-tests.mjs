@@ -28,6 +28,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 import { walkFiles } from '../../lib/walk.mjs'
 // The shared bounded-pool runner: the scripts suite uses the same file-level
@@ -115,8 +116,12 @@ export const GROUPS = {
     'scripts/upstream/pin/workspace-range-ratchet.test.mjs',
     // 升级管线的两脚本握手：step 5 的 gitlink 豁免与中断态恢复指引。
     'scripts/upstream/pin/update-vendor.test.mjs',
-    // 机械面单批管线：六锚/3 fork 的 C10 锁步与收尾步骤编排。
+    // 机械面单批管线：PIN_TARGETS/派生运行期锁的 C10 锁步与收尾步骤编排。
     'scripts/upstream/pin/pin-upgrade-pipeline.test.mjs',
+    // 运行期锚单一 writer：--check/--write、运行期锁前置、tag 校验与多文件回滚事务。
+    'scripts/upstream/pin/apply-pin.test.mjs',
+    // 只读硬门：运行期锁派生 pin 输入、--require-tag 与 CLI 形态。
+    'scripts/upstream/pin/apply-pin-check.test.mjs',
   ],
   // Release chain: workflow safety policy, dual-flavor artifact清单, packaging
   // manifest lockstep, bundled-payload notices (primary runtime).
@@ -345,7 +350,7 @@ async function main() {
 }
 
 const entry = process.argv[1]
-if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) {
+if (isCliEntry(import.meta.url, entry)) {
   main().catch(error => {
     console.error('[script-tests] ' + error.message)
     process.exitCode = 1

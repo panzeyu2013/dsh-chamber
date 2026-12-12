@@ -180,8 +180,8 @@ test('the App arms an absolute cap for the in-flight background mount', () => {
     'the boot generation must reach the plugin ctx for the producer fence')
   assert.match(schedulerSource, /harvestStateRef\.current\[id\] = harvestParkedRecord\(\)/,
     'the harvest path must park the abandoned source')
-  assert.match(schedulerSource, /reclaimView\(id, wasHarvest \? 'harvest' : 'release'\)/,
-    'the warm/user path must release with suppression')
+  assert.match(schedulerSource, /reclaimView\(id, wasHarvest \? 'harvest' : 'abandon'\)/,
+    'the warm/user timeout only abandons an unfinished mount')
   assert.match(schedulerSource, /markAbandonedShellFailed\(id\)/,
     'an unreclaimable (active/pending) abandoned shell must surface the failure overlay')
   assert.match(schedulerSource, /viewBootStartedAtRef\.current\[id\] = Date\.now\(\)/,
@@ -231,10 +231,17 @@ test('a retried boot gets a fresh container and drops stale settles', () => {
   // 挂死壳的 AppWebEntry 仍持有旧容器：复用同一个 div 会让第二次尝试把新的
   // boot 页/React root 追加进已有 root 的容器。
   const view = readFileSync(new URL('../../src/components/InstanceView.tsx', import.meta.url), 'utf8')
-  assert.match(view, /<div key=\{retryToken \?\? 0\} ref=\{containerRef\} className="instance-shell" \/>/,
+  assert.match(view, /<div key=\{retryToken \?\? 0\} ref=\{containerRef\} className="instance-shell"[^>]*\/>/,
     'each retry must mount into a fresh container element')
   assert.match(view, /if \(!aliveRef\.current \|\| bootToken !== bootTokenRef\.current\) return/,
     'a settle from a superseded attempt must be dropped')
   assert.match(view, /const bootToken = bootTokenRef\.current \+ 1/,
     'each attempt must take a fresh token')
+})
+
+test('only the painted, unveiled shell owns interactive descendants', () => {
+  const view = readFileSync(new URL('../../src/components/InstanceView.tsx', import.meta.url), 'utf8')
+  assert.match(view, /const interactive = active && !shellHeld/u)
+  assert.match(view, /className="instance-shell" inert=\{!interactive\}/u)
+  assert.match(view, /if \(wasInteractive\.current && !interactive\) dismissVisibleRowCard\(\)/u)
 })

@@ -83,17 +83,28 @@ export const parseServerResponse = controlPlaneModule.parseServerResponse
 export const postClientRequest = controlPlaneModule.postClientRequest
 export const mintRpcId = controlPlaneModule.mintRpcId
 
-// Unified host-identity probe contract (rpc-envelope single source) consumed by
-// ssh-provider endpoint probes; same methods/payloads/64 KiB cap as control-plane probeHostIdentity.
-export const HOST_IDENTITY_METHOD = controlPlaneModule.HOST_IDENTITY_METHOD
-export const HOST_IDENTITY_METHODS = controlPlaneModule.HOST_IDENTITY_METHODS
-export const LEGACY_HOST_PROBE_METHOD = controlPlaneModule.LEGACY_HOST_PROBE_METHOD
-export const HOST_PROBE_MAX_RESPONSE_BYTES = controlPlaneModule.HOST_PROBE_MAX_RESPONSE_BYTES
-export const buildHostIdentityProbePayload = controlPlaneModule.buildHostIdentityProbePayload
-export const buildLegacyHostProbePayload = controlPlaneModule.buildLegacyHostProbePayload
-// The canonical legacy session/list shape predicate (rpc-envelope) consumed by
-// ssh-provider legacy signature arm and the activation-probe seam.
-export const isLegacyHostProbeValue = controlPlaneModule.isLegacyHostProbeValue
+// Host-identity chain single source: the zero-dependency wire leaf. This facade keeps the
+// historical desktop-consumer names, but no identity method/order value is owned here or in
+// the control-plane re-export.
+export {
+  buildHostIdentityProbePayload,
+  buildLegacyHostProbePayload,
+  HOST_IDENTITY_ARMS,
+  HOST_IDENTITY_FIXED_ARMS,
+  HOST_IDENTITY_METHOD,
+  HOST_IDENTITY_METHODS,
+  HOST_IDENTITY_PROBE_ROLE,
+  HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES,
+  HOST_PROBE_MAX_RESPONSE_BYTES,
+  hostIdentityArm,
+  hostIdentityArmForMethod,
+  hostIdentityArmMethod,
+  isFixedSizeHostIdentityMethod,
+  isHostIdentityMethod,
+  isLegacyHostProbeValue,
+  LEGACY_HOST_IDENTITY_METHOD,
+  LEGACY_HOST_PROBE_METHOD,
+} from '@dsh-chamber/dsh-chamber-wire/host-identity'
 
 // Cordis loader insert primitives (cordis-inserts.ts) — consumed by plugin-sync.
 export const renderCordisInserts = controlPlaneModule.renderCordisInserts
@@ -149,6 +160,10 @@ export const ensurePrivateDirectoryNoFollow = controlPlaneModule.ensurePrivateDi
 export const atomicWritePrivateFileNoFollow = controlPlaneModule.atomicWritePrivateFileNoFollow
 export const atomicWritePrivateFileNoFollowAsync = controlPlaneModule.atomicWritePrivateFileNoFollowAsync
 export const readPrivateFileNoFollow = controlPlaneModule.readPrivateFileNoFollow
+export const createPrivateFileExclusiveNoFollow = controlPlaneModule.createPrivateFileExclusiveNoFollow
+export const removePrivateFileNoFollow = controlPlaneModule.removePrivateFileNoFollow
+export const syncPrivateDirectoryNoFollow = controlPlaneModule.syncPrivateDirectoryNoFollow
+export const runReaper = controlPlaneModule.runReaper
 
 // Owner-only audit-trail core (audit-trail.ts): the shared serializer + hardened
 // append/rotate behind the desktop audit log and the gateway audit.

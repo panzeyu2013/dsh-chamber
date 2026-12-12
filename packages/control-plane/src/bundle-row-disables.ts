@@ -10,7 +10,7 @@
  * for the row's identity, so this module verifies against it and implements the two
  * required semantics:
  *
- *   - bundle NOT enabled (P5b is opt-in, so this is the default) → the row will not exist
+ *   - bundle NOT enabled → the row will not exist
  *     at boot: the target is skipped with a diagnostic (idempotent, never a boot failure);
  *   - bundle ENABLED but the target id ABSENT → skipped with a diagnostic: that is the
  *     legitimate shape of an OLDER dsh runtime whose bundle does not mount the row yet
@@ -42,18 +42,8 @@ export interface BundleRowDisableTarget {
   readonly name: string
 }
 
-/** The forge bundle (official OPTIONAL bundle; P5b is opt-in). */
-export const FORGE_BUNDLE_PACKAGE_NAME = '@deepseek-ai/dsh-experimental-forge-bundle'
-
 /** The web-app bundle: the managed web profile's always-enabled surface bundle. */
 export const WEB_APP_BUNDLE_PACKAGE_NAME = '@deepseek-ai/dsh-web-app'
-
-/** GitHub PR review follows the operator's Forge bundle selection. GitLab MR review is deferred. */
-export const FORGE_GITLAB_ROW: BundleRowDisableTarget = {
-  bundle: FORGE_BUNDLE_PACKAGE_NAME,
-  id: 'forge-gitlab',
-  name: '@deepseek-ai/dsh-forge-gitlab',
-}
 
 /**
  * The official Office row is reused when packaged Office assets are available.
@@ -85,9 +75,8 @@ export const WEB_APP_REMOTE_CONNECTION_ROW: BundleRowDisableTarget = {
   name: '@deepseek-ai/dsh-client-remote-connection',
 }
 
-/** The canonical bundle-row disable registry (the local overlay applies it every spawn). */
+/** The default bundle-row disables for a managed host. */
 export const BUNDLE_ROW_DISABLES: readonly BundleRowDisableTarget[] = [
-  FORGE_GITLAB_ROW,
   WEB_APP_REMOTE_CONNECTION_ROW,
 ]
 

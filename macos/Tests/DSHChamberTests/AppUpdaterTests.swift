@@ -211,6 +211,13 @@ final class AppUpdaterTests: XCTestCase {
             "潜伏钩子已删除——重新接线必须是有意识的决定（并同步 Electron 的自动下载语义）")
     }
 
+    func testSparkleCanPauseAndVetoInstallationBeforeRelaunch() {
+        XCTAssertTrue(AppUpdater.shared.responds(to: NSSelectorFromString(
+            "updater:shouldPostponeRelaunchForUpdate:untilInvokingBlock:")))
+        XCTAssertTrue(AppUpdater.shared.responds(to: NSSelectorFromString(
+            "updaterShouldRelaunchApplication:")))
+    }
+
     // MARK: - 前台/唤醒 nudge 判据（P03）
 
     /// nudge 纯判据（与 update-headless.noteActivity 同语义）：相位门 + 距上次
@@ -351,7 +358,7 @@ final class AppUpdaterTests: XCTestCase {
     /// 自动检查是模板常量：build-swift-app 的 renderInfoPlist 只替换
     /// __VERSION__/__BUNDLE_VERSION__/__SPARKLE_*，不写本键，所以直接钉住装配
     /// 输入（Info.plist.template）即为装配产物的真值。
-    func testInfoPlistTemplateDeclaresAutomaticChecksAtSixHourCadence() throws {
+    func testInfoPlistTemplateChecksAutomaticallyAndRequiresManualDownload() throws {
         // #filePath = macos/Tests/DSHChamberTests/AppUpdaterTests.swift
         let macosDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()   // DSHChamberTests
@@ -364,8 +371,22 @@ final class AppUpdaterTests: XCTestCase {
                       "自动检查必须是模板常量 true（与 Electron 的 600s 基准静默检查对齐）")
         XCTAssertFalse(compact.contains("<key>SUEnableAutomaticChecks</key> <false/>"),
                        "D9 修正后不得回退到「只手动检查」")
+        XCTAssertTrue(compact.contains("<key>SUAllowsAutomaticUpdates</key> <false/>"),
+                      "更新需要通过应用内确认和任务复查")
         XCTAssertTrue(compact.contains("<key>SUScheduledCheckInterval</key> <integer>600</integer>"),
                       "600s = update-schedule.ts 的基准，与 Electron 同节奏")
+    }
+
+    func testDownloadInFlightProtectsQuitUntilItIsCancelled() {
+        let updater = AppUpdater.shared
+        updater.resetPhaseProjectionForTesting()
+        defer { updater.resetPhaseProjectionForTesting() }
+        updater.note(.validUpdate(version: "3.1.4"))
+        XCTAssertFalse(updater.mayInstallOnQuit)
+        updater.note(.downloadWillStart(version: "3.1.4"))
+        XCTAssertTrue(updater.mayInstallOnQuit)
+        updater.note(.downloadCancelled)
+        XCTAssertFalse(updater.mayInstallOnQuit)
     }
 
     /// scheduled vs user-initiated 展示决策（fake seam，不构造真实 SUAppcastItem、

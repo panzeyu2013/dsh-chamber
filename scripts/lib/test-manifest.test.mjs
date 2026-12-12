@@ -112,6 +112,22 @@ test('evaluateChildRun: the allowlist is an explicit exception, requireNoSkips i
   assert.equal(evaluateChildRun('a.test.ts', skipped, [], { requireNoSkips: true }).ok, false, 'the macOS leg must not skip')
 })
 
+test('selectManifest: groups retain declaration order and platform file options', () => {
+  const groups = { first: ['a.test.ts'], second: [{ file: 'b.test.ts', nodeArgs: ['--trace-warnings'] }] }
+  assert.deepEqual(selectManifest({ groups, argv: ['--group', 'second', '--group=first', '--group', 'second'] }), {
+    groups, leg: undefined,
+  })
+  assert.deepEqual(selectManifest({ groups, argv: ['--group', 'second'] }), {
+    groups: { second: groups.second }, leg: undefined,
+  })
+  assert.deepEqual(selectManifest({ groups, platformFiles: { macos: ['a.test.ts', 'b.test.ts'] },
+    argv: ['--macos', '--group', 'second'] }), {
+    groups: { macos: [{ ...groups.second[0], group: 'macos' }] }, leg: 'macos',
+  })
+  assert.match(selectManifest({ groups, argv: ['--group', 'missing'] }).error, /unknown test group missing/u)
+  assert.match(selectManifest({ groups, argv: ['--group', '--jobs', '2'] }).error, /needs a test group name/u)
+})
+
 test('selectManifest: platform legs are looked up in GROUPS (nodeArgs inherited), unknown files refused', () => {
   const groups = { core: ['a.test.ts'], args: [{ file: 'w.test.ts', nodeArgs: ['--import', './l.mjs'] }] }
   const platformFiles = { win32: ['w.test.ts'], macos: ['m.test.ts'] }
@@ -230,6 +246,38 @@ test('runEntries: a failure stops new launches at the pool bound (fail-fast surv
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('runEntries reserves compiler slots and starts queued entries when another lane finishes', async () => {
+  const slots = Promise.withResolvers()
+  const children = new Map()
+  const entries = ['a', 'b', 'c'].map((file, index) => ({ file, group: 'g', nodeArgs: [], slots: index === 0 ? 2 : 1 }))
+  const pass = { status: 0, signal: null, stdout: 'ℹ tests 1\nℹ pass 1\nℹ fail 0\nℹ skipped 0\n', stderr: '' }
+  let profile
+  const run = runEntries(entries, {
+    jobs: 2,
+    additionalJobs: slots.promise,
+    runner(entry) {
+      const child = Promise.withResolvers()
+      children.set(entry.file, child)
+      return { promise: child.promise, kill: () => {} }
+    },
+    reportTiming: timing => { profile = timing },
+    log: () => {}, writeStdout: () => {}, writeStderr: () => {},
+  })
+  assert.deepEqual([...children.keys()], ['a'])
+  slots.resolve(1)
+  await slots.promise
+  assert.deepEqual([...children.keys()], ['a', 'b'], 'the first entry still owns two slots')
+  children.get('a').resolve(pass)
+  await children.get('a').promise
+  assert.deepEqual([...children.keys()], ['a', 'b', 'c'])
+  children.get('b').resolve(pass)
+  children.get('c').resolve(pass)
+  assert.equal((await run).failed, null)
+  assert.deepEqual(profile.capacity.map(({ jobs }) => jobs), [2, 3])
+  assert.deepEqual(profile.entries.map(({ file, ok, cases }) => [file, ok, cases.pass]),
+    [['a', true, 1], ['b', true, 1], ['c', true, 1]])
 })
 
 test('runEntries: a failure declared after a round-robin hole is still reported and printed', async () => {

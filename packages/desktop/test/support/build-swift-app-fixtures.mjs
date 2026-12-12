@@ -149,6 +149,7 @@ export function fakeMachO(dir, name, arch) {
  *  build:sidecar 产物的形状。单 Node 裁决：Node 在 primary-runtime payload 里。 */
 export function writeFakeSidecar(dir, nodeArch) {
   writeFileSync(path.join(dir, 'sidecar.js'), '// fake')
+  writeFileSync(path.join(dir, 'local-host-launcher.js'), '// fake')
   writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
     name: '@dsh-chamber/sidecar',
     version: shellVersion,

@@ -69,6 +69,8 @@ const GROUPS = {
     'test/activation/runtime-state-machine.test.ts',
     'test/activation/runtime-probes.test.ts',
     'test/activation/apply-now.test.ts',
+    // M02: the owner-supplied managed-runtime compatibility floor (design 18 §3.4).
+    'test/activation/runtime-floor.test.ts',
   ],
   // lifecycle: 启动阶段 / 重启耗尽回退 / override 生命周期 / 运行期互斥 / 宿主适配 seam
   lifecycle: [

@@ -27,9 +27,9 @@
  * （无 CDP target / 点不中来源行 / evaluate 失败）。`INFO` 不是通过——严格档位把它升 FAIL。
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname } from 'node:path'
 import { CdpSession, discoverPageTarget } from '../gui-acceptance/drivers/cdp.mjs'
+import { isCliEntry } from '../lib/cli.mjs'
 import { decodePng, isFlat, regionStats } from '../lib/png-ink.mjs'
 import { applyRequireSwitch, switchFrameVerdict } from '../../packages/renderer/scripts/switch-frame-verdict.ts'
 
@@ -308,7 +308,7 @@ async function main() {
 
 // Import guard：探针的表达式/判据接线也要能被测试 import（同仓内 test.mjs / 各探针体例），
 // CLI 只在作为入口运行时执行。
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isMain = isCliEntry(import.meta.url)
 if (isMain) {
   main().catch(error => {
     console.error('switch-frame-probe: ' + String(error && error.stack ? error.stack : error))

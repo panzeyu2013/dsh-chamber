@@ -134,6 +134,8 @@ final class ShellVisibilityDelivery {
         self.schedule = schedule
     }
 
+    var foregroundAcknowledged: Bool { delivered?.foregroundAllowed == true }
+
     /// Discard acknowledgements and retries owned by a retired document.
     func reset() {
         revision &+= 1
@@ -141,7 +143,8 @@ final class ShellVisibilityDelivery {
         delivered = nil
     }
 
-    func publish(_ facts: ShellVisibilityFacts, force: Bool, documentReady: Bool = true, send: @escaping Send) {
+    func publish(_ facts: ShellVisibilityFacts, force: Bool, documentReady: Bool = true,
+                 didDeliver: (() -> Void)? = nil, send: @escaping Send) {
         let previous = pending ?? delivered
         guard force || previous != facts else { return }
         // JS performance marks begin only after the page can process this event.
@@ -164,6 +167,7 @@ final class ShellVisibilityDelivery {
                         let elapsed = self.uptime() - started
                         if elapsed >= 0.15 { self.slowReturn(elapsed, number, dispatchMs) }
                     }
+                    didDeliver?()
                 } else if facts.foregroundAllowed && number < 3 {
                     self.schedule([0.1, 0.4, 1.6][number]) { attempt(number + 1) }
                 } else {

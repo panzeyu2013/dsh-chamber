@@ -1073,7 +1073,7 @@ export function serversProjectionSignature(servers: readonly ChamberServerAggreg
         // existing blank row and creating one; a candidate appearing or
         // disappearing alone must republish, or both publish gates drop it and
         // "+" mints the very empty session this field prevents.
-        reusableBlankSessionId: w.reusableBlankSessionId ?? null,
+        reusableBlankSessionId: w.reusableBlankSessionId ?? null, hasUnarchivedMember: w.hasUnarchivedMember === true,
         sessions: w.sessions.map(x => ({
           id: x.id,
           title: x.title,
@@ -1588,8 +1588,7 @@ export function deriveServerWorkspaces(
   const workspaces: ChamberServerWorkspace[] = []
   for (const workspace of snapshot.workspaces) {
     const sessions: ChamberServerWorkspace['sessions'] = []
-    // Family continuity: a main row whose only visible members were PLACED must
-    // not vanish under `only` — its checkout rows would lose their anchor.
+    // Family continuity: a placed-only main must not vanish under `only` (checkout rows lose their anchor).
     let hasVisibleMember = false
     for (const sessionId of workspace.sessionIds) {
       const session = sessionsById.get(sessionId)
@@ -1624,6 +1623,7 @@ export function deriveServerWorkspaces(
       title: workspace.title,
       path: workspace.path,
       ...(Number.isFinite(createdMs) ? { createdAt: createdMs } : {}),
+      hasUnarchivedMember: workspace.sessionIds.some(id => !archivedIds.has(id)),
       sessions,
       ...(reusableBlankSessionId === undefined ? {} : { reusableBlankSessionId }),
       // Display-only cwd-derived fallback groups keep their marker, so the

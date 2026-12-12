@@ -45,12 +45,13 @@
  * Exit codes: 0 pass · 1 gate failure · 2 usage error.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadRegistry, validateRegistry } from '../../upstream/registry/registry.mjs'
 import { resolveRelativeSpecifier, sourceModuleSpecifiers } from '../../upstream/verify/verify-upstream-touchpoints-vendor.mjs'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 
@@ -207,13 +208,13 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
   'packages/dsh-chamber-client-ui-settings-connections': ['.', './client', './section'],
   'packages/dsh-chamber-client-ui-settings-plugin-manager': ['./client'],
   'packages/dsh-chamber-client-ui-browser': ['.', './client'],
-  'packages/dsh-chamber-client-ui-sidebar': ['.', './client'],
+  'packages/dsh-chamber-client-ui-sidebar': ['.', './client', './navigation-host'],
   'packages/dsh-chamber-seed-archive-cleanup': ['.'],
-  'packages/dsh-chamber-seed-client-graph': ['.'],
+  'packages/dsh-chamber-seed-client-graph': ['.', './local-host-lifecycle'],
   'packages/dsh-chamber-seed-git-worktree': ['.'],
   'packages/dsh-chamber-seed-open-in': ['.'],
   'packages/dsh-chamber-wire': [
-    '.', './forward', './html-preview', './json-guards', './mux-frame', './page-channel', './plugin-manifest', './plugin-row', './runtime-status', './session-state',
+    '.', './forward', './host-identity', './html-preview', './json-guards', './local-host-diagnostic', './local-plugin-operation', './local-task-protection', './mux-frame', './page-channel', './plugin-manifest', './plugin-row', './runtime-status', './session-state',
   ],
   'packages/dsh-runtime': ['.'],
   'packages/dsh-stream-state': ['.'],
@@ -605,13 +606,5 @@ function main(argv) {
   console.log('✓ verify-package-boundaries: A (no cross-package relative import) + B (exports allowlist) clean')
 }
 
-const isEntry = (() => {
-  const invoked = process.argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main(process.argv.slice(2))

@@ -686,7 +686,7 @@ test('enter refuses to clear an execution host, even for the same checkout path'
   const guard = source.indexOf(check)
   assert.ok(guard >= 0 && guard < source.indexOf('workingDirectory.get(agent.session)'))
   const recheck = source.lastIndexOf(check)
-  assert.ok(source.indexOf('await workingDirectory.set(') < recheck && recheck < source.indexOf('appendEnteredRecord('))
+  assert.ok(source.indexOf('await workingDirectory.set(') < recheck && recheck < source.indexOf('appendEnteredWorktreeRecord('))
 })
 
 test('the gateway reads the committed working directory from the host service, never the retired projection key', () => {

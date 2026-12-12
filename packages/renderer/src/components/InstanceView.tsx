@@ -15,8 +15,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { clearHostPathScope, publishHostPathScope } from '../host-path-scope.ts'
 import { startForegroundInterval } from '../background-phase.ts'
+import { observeDockkitTabOverflow } from '../dockkit-tab-overflow.ts'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Button.tsx'
 import { createListenerSet, dismissVisibleRowCard } from '@dsh-chamber/dsh-chamber-client-core'
+import { useSourcePresentation } from '../app-hooks/use-source-presentation.ts'
 import {
   bootInstanceShell, INSTANCE_TAIL_WAIT_CAP_MS, shellStateIdle,
   readInstanceSessionStreamHealth, rebuildInstanceSessionStream,
@@ -155,6 +157,7 @@ interface InstanceViewProps {
   currentSessionId?: string
   /** Known blank sessions legitimately have no history window to recover. */
   currentSessionKnownBlank?: boolean
+  showConversation: boolean
 }
 
 export default function InstanceView({
@@ -163,9 +166,12 @@ export default function InstanceView({
   sourcePhase, bootDeferReason, failureOverlayVisible, switchTargets, onSwitchSource, onConnectSource, onRequestRetry,
   currentSessionId, currentSessionKnownBlank,
   holdOutgoingConversation,
-  sessionSwitchAction,
+  sessionSwitchAction, showConversation,
 }: InstanceViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const sourcePresentation = useSourcePresentation({
+    shown: showConversation, sourceId: instanceId, sourceFingerprint, retryToken, viewStore: pageViewStore, container: containerRef,
+  })
   /** App 算好的推迟事实（undefined = 不推迟）：本组件只消费它，不再从 sourcePhase 反推。 */
   const bootDeferred = bootDeferReason !== undefined
   const startedRef = useRef(false)
@@ -422,6 +428,7 @@ export default function InstanceView({
       waitForServing,
       waitForSessionOpen,
       pageViewStore,
+      sourcePresentation,
       // 结算后补发的事实（5s 探针判词、延迟簇失败）必须到达 **App**：shell 的
       // onState 是本视图的 React setter，只发它 App 的 shellStates 镜像收不到，
       // 而横幅/侧栏投射/自愈都读它。只由过栅栏的结算后路径调用。
@@ -438,7 +445,7 @@ export default function InstanceView({
       // 失败呈现由 App 统一负责（覆盖层）：每次 settle 上报最终状态。
       onStateChange?.(instanceId, next)
     })
-  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, waitForSessionOpen, pageViewStore, bootDeferred])
+  }, [instanceId, basePath, sourceFingerprint, transport, shell, onSettled, onStateChange, waitForServing, waitForSessionOpen, pageViewStore, bootDeferred, sourcePresentation])
 
   // 重试令牌：递增 → 复位 boot 状态 → boot effect 观察 shell 变化重新启动。
   const lastRetryTokenRef = useRef(retryToken)
@@ -588,17 +595,14 @@ export default function InstanceView({
       ? 'instance-view instance-hidden'
       : 'instance-view instance-pending'
 
-  // 视图离开活动态后套 .instance-pending/.instance-hidden，而行悬浮卡被 portal 到
-  // document.body——它不在本视图 DOM 内，visibility/pointer-events 都管不到它，指针
-  // 停在卡上时切视图会让卡画在新视图之上。因此在同一 commit（useLayoutEffect）显式关掉
-  // 页级唯一那张卡；只认 active 的 true→false 跳变（后台挂载本就是非活动态，按"非活动
-  // 即关"会误关用户正悬停的卡）。dismissVisibleRowCard() 无卡时是 no-op。
-  const wasActiveRef = useRef(active)
+  // The shared navigation can move to the next shell while retaining its
+  // DOM. Retire its hover intent when this shell loses interaction.
+  const interactive = active && !shellHeld
+  const wasInteractive = useRef(interactive)
   useLayoutEffect(() => {
-    if (wasActiveRef.current === active) return
-    wasActiveRef.current = active
-    if (!active) dismissVisibleRowCard()
-  }, [active])
+    if (wasInteractive.current && !interactive) dismissVisibleRowCard()
+    wasInteractive.current = interactive
+  }, [interactive])
 
   // 桌面宿主路径面的范围门控（design 25 §5.7）：屏上视图（active = App 的 paintedView）
   // 把自己发布成文档根标记，原生载体（preload / Swift shim）在 pathFor 时同步读它——只有
@@ -618,6 +622,11 @@ export default function InstanceView({
     holdOutgoingConversation: holdOutgoingConversation === true,
     failedSessionId: openRecovery === 'failed' ? currentSessionId : undefined,
   })
+  useEffect(() => {
+    const root = containerRef.current
+    if (active && !veilVisible && shell.booted && root !== null
+      && CSS.supports('animation-timeline', 'scroll(self inline)')) return observeDockkitTabOverflow(root)
+  }, [active, veilVisible, shell.booted, retryToken])
   const switchAction = selection !== undefined && selection.signal === sessionSwitchAction?.signal
     ? sessionSwitchAction : undefined
   const showOpenRecovery = selection === undefined || (selection.sourceId === instanceId && selection.sessionId === currentSessionId)
@@ -626,7 +635,7 @@ export default function InstanceView({
       data-keep-hidden-layout={!active && shell.booted && keepHiddenLayout === true ? '' : undefined}>
       {/* 每次重试换一个容器元素：挂死尝试的 AppWebEntry 仍持有旧容器，复用会让新 boot
           页追加进已有 root（"一容器一 root"不变量）；旧容器随 key 变更被摘除。 */}
-      <div key={retryToken ?? 0} ref={containerRef} className="instance-shell" />
+      <div key={retryToken ?? 0} ref={containerRef} className="instance-shell" inert={!interactive} />
       {(waitingForSelection || switchAction !== undefined) && (
         <div className="instance-session-open-recovery" data-chamber-session-reveal-waiting="">
           <span role="status">{frameText(locale, 'sessionOpen.switching')}</span>

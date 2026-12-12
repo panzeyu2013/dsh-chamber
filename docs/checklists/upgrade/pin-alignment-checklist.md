@@ -21,7 +21,7 @@
 
 ## 3. 内部镜像与生成投影
 
-- [ ] pnpm 镜像门：`node scripts/gates/checks/verify-workflow-action-pins.mjs` 绿（一个声明单源，全部 action / 包 / 脚本镜像逐项相等）。dsh 版本锚的一致性与升级收口归 [`dsh-upgrade-checklist.md`](./dsh-upgrade-checklist.md) §2；本清单只确认自上次升级以来没有手改任一锚（`node scripts/release/preflight/release-preflight.mjs <版本> --versions-only` 会硬断言）；生成投影按锁重生成：`pnpm run gen:notices` 后 `git diff --exit-code -- THIRD_PARTY_NOTICES.md docs/THIRD_PARTY_NOTICES.en-US.md` 为空（或改动已在发布提交内）；双语与 i18n 记录按 [`../release/release-checklist.md`](../release/release-checklist.md) §3 收口。vendor 符号链接树与锁 importer 集合一致（§1 的 `--check` 已覆盖；重建后重跑）。
+- [ ] pnpm 镜像门：`node scripts/gates/checks/verify-workflow-action-pins.mjs` 绿（一个声明单源，全部 action / 包 / 脚本镜像逐项相等）。dsh 版本锚的一致性与升级收口归 [`dsh-upgrade-checklist.md`](./dsh-upgrade-checklist.md) §2；本清单只确认自上次升级以来没有绕过 apply-pin 单事务手改任一锚（`node scripts/upstream/pin/apply-pin-check.mjs` 与 `node scripts/release/preflight/release-preflight.mjs <版本> --versions-only` 都会硬断言）；生成投影按锁重生成：`pnpm run gen:notices` 后 `git diff --exit-code -- THIRD_PARTY_NOTICES.md docs/THIRD_PARTY_NOTICES.en-US.md` 为空（或改动已在发布提交内）；双语与 i18n 记录按 [`../release/release-checklist.md`](../release/release-checklist.md) §3 收口。vendor 符号链接树与锁 importer 集合一致（§1 的 `--check` 已覆盖；重建后重跑）。
 
 ## 4. 文档面：版本字面值只留单源
 

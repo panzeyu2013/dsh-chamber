@@ -22,7 +22,8 @@ import {
   STARTUP_VERDICT_POLICY as STARTUP_POLICY,
 } from '../../src/runtime-startup.ts'
 import type { ApplyOutcome } from '../../src/apply-phase.ts'
-import { activationProbeNamesForDomains, REQUIRED_ACTIVATION_PROBES, type ProbeResult } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_PROBE_ROLE, activationProbeNamesForDomains, REQUIRED_ACTIVATION_PROBES, type ProbeResult } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_METHOD } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import { journalBuilder } from '../support/store-fixtures.ts'
 import type { ActivationJournal, OverrideRecord } from '../../src/dsh-runtime-store.ts'
 import { RunPhaseFixture, type RunPhaseEvent } from '../support/run-phase-fixture.ts'
@@ -41,8 +42,10 @@ function countingStartupDeps(fixture: RunPhaseFixture): { deps: ReturnType<RunPh
   return { deps, deleted: () => deleted }
 }
 
-const pass = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => ({ name, ok: true }))
-const fail = (): ProbeResult[] => pass().map(item => item.name === 'desktopFiles/canOpen' ? { ...item, ok: false } : item)
+const pass = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => name === HOST_IDENTITY_PROBE_ROLE
+  ? { name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
+  : { name, ok: true })
+const fail = (): ProbeResult[] => pass().map(item => (item.role ?? item.name) === HOST_IDENTITY_PROBE_ROLE ? { ...item, ok: false } : item)
 
 const journal = journalBuilder({
   targetVersion: '0.2.0',
@@ -125,7 +128,9 @@ test('P0: cold-start pending derives the expected set after the spawn refreshes 
   deps.spawnAndProbe = async () => {
     order.push('probe')
     seededDomains = [...partialSeed]
-    return activationProbeNamesForDomains(seededDomains).map(name => ({ name, ok: true }))
+    return activationProbeNamesForDomains(seededDomains).map(name => name === HOST_IDENTITY_PROBE_ROLE
+      ? { name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
+      : { name, ok: true })
   }
   deps.probeExpectedNames = () => {
     order.push('expected')

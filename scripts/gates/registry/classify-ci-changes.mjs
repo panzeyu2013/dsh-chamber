@@ -21,7 +21,7 @@
 import { spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { argv, env } from 'node:process'
-import { pathToFileURL } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 /**
  * Locations where Markdown is prose. Executable files and configuration in
@@ -158,4 +158,4 @@ function main() {
   }
 }
 
-if (argv[1] !== undefined && import.meta.url === pathToFileURL(argv[1]).href) main()
+if (isCliEntry(import.meta.url, argv[1])) main()

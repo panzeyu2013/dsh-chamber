@@ -1,3 +1,4 @@
+import { runtimeActionAllowed } from '../../runtime-action-policy.ts'
 /**
  * Renderer ↔ main runtime action-matrix LOCKSTEP tests.
  *
@@ -259,9 +260,7 @@ test('renderer compareSemver stays lockstep with the shared compareRuntimeVersio
 //   3. `runtimeWriterFence.busy && !applyingReset` → reject everything except
 //      the applying-reset escape (reset-builtin while applying, non-env, with an
 //      override).
-// The gate is TRANSCRIBED below and held to the real source by the structural
-// pins at the bottom. The writer fence is NOT
-// transcribed: `RuntimeOperationFence` is the real shared class, driven for real
+// The policy and writer fence are exercised directly: `RuntimeOperationFence` is the real shared class, driven for real
 // (only `busy` is read by main). `restart-dsh` does NOT ride this gate — its own
 // IPC handler (shell-ipc-runtime.ts) deliberately accepts read-only platforms and
 // env sources (see the restart-gate assertions).
@@ -274,44 +273,12 @@ const RUNTIME_ACTIONS: readonly RuntimeAction[] = [
   'retry-restore', 'cleanup-version', 'recover-metadata', 'restore-pre-rollback', 'restart-dsh',
 ]
 
-/**
- * Transcription of `runtimeActionAllowed` (runtime-startup-host.ts): the
- * three desktop-only guards, the blocked matrix, then shared `allowedActions`.
- */
 function desktopActionAllowed(
   action: RuntimeAction,
   state: RuntimeState,
   options: { writerFenceBusy?: boolean } = {},
 ): boolean {
-  if (state.managementSupported === false && action !== 'retry-restore') return false
-  if (action === 'recover-metadata' && state.source === 'env') return false
-  const applyingReset = action === 'reset-builtin'
-    && state.phase === 'applying'
-    && state.source !== 'env'
-    && state.hasOverride === true
-  if ((options.writerFenceBusy ?? false) && !applyingReset) return false
-  if (state.runtimeBlocked === true) {
-    if (action === 'retry-restore') {
-      return state.canRetryRestore === true && (state.phase === 'rollback' || state.phase === 'failed')
-    }
-    if (action === 'recover-metadata') {
-      return (state.canRetryRestore !== true || state.restoreOutcome === 'incomplete')
-        && state.canRecoverMetadata === true
-        && (state.metadataHealth === 'selection-corrupt'
-          || state.metadataHealth === 'recovery-in-progress'
-          || state.metadataHealth === 'recovery-marker-corrupt')
-        && (state.phase === 'idle' || state.phase === 'failed')
-    }
-    if (action === 'retry-apply') {
-      return state.canRetryApply === true && (state.phase === 'snapshot-failed' || state.phase === 'failed')
-    }
-    return applyingReset
-  }
-  return allowedActions(state.phase, {
-    canRetryApply: state.canRetryApply,
-    canRetryRestore: state.canRetryRestore,
-    canRecoverMetadata: state.canRecoverMetadata,
-  }).includes(action)
+  return runtimeActionAllowed(state, options.writerFenceBusy ?? false, action)
 }
 
 /** Transcription of the RUNTIME_RESTART handler's own gate (shell-ipc-runtime.ts):
@@ -437,13 +404,6 @@ test('the writer fence refuses every runtime action except the applying-reset es
 
 // ---- structural pins: the transcription above must keep matching the main-side source files ----
 
-/** The body of the `const <name> = (…) => { … }` arrow function. */
-function arrowFunctionBody(source: string, name: string): string {
-  const start = source.indexOf(`const ${name} = `)
-  assert.notEqual(start, -1, `${name} is gone from main.ts`)
-  return balancedBlock(source, source.indexOf('{', start))
-}
-
 // The desktop main-process surface spans several files (the trusted-IPC
 // registrations live in shell-core.ts; the desktop-only `runtimeActionAllowed`
 // guards in runtime-startup-host.ts). Read them like ipc-surface-mirror.test.ts's
@@ -454,35 +414,6 @@ const MAIN_SIDE_FILES = [
 const desktopMain = MAIN_SIDE_FILES
   .map(file => readFileSync(join(import.meta.dirname, '..', '..', '..', '..', 'packages', 'desktop', file), 'utf8'))
   .join('\n')
-test('main.ts still orders the three desktop-only guards before the shared core, unchanged (P3)', () => {
-  const body = arrowFunctionBody(desktopMain, 'runtimeActionAllowed')
-  const unsupportedGuard = body.indexOf("state.managementSupported === false && action !== 'retry-restore'")
-  const envGuard = body.indexOf("action === 'recover-metadata' && state.source === 'env'")
-  // P0-6 抽取后 fence 以本地别名 writerFence 访问（同一实例）；两种拼写都接受。
-  const fenceGuard = Math.max(
-    body.indexOf('runtimeWriterFence.busy && !applyingReset'),
-    body.indexOf('writerFence.busy && !applyingReset'),
-  )
-  const applyingReset = body.indexOf("const applyingReset = action === 'reset-builtin'")
-  const blockedBranch = body.indexOf('if (state.runtimeBlocked === true)')
-  const sharedCall = body.indexOf('allowedActions(state.phase')
-  for (const [label, index] of [
-    ['the unsupported-platform guard', unsupportedGuard],
-    ['the env guard', envGuard],
-    ['the writer-fence guard', fenceGuard],
-    ['the applying-reset escape', applyingReset],
-    ['the blocked branch', blockedBranch],
-    ['the shared allowedActions fall-through', sharedCall],
-  ] as ReadonlyArray<readonly [string, number]>) {
-    assert.notEqual(index, -1, `${label} is gone from main.ts runtimeActionAllowed — re-derive the transcription in this file`)
-  }
-  assert.ok(
-    unsupportedGuard < envGuard && envGuard < applyingReset && applyingReset < fenceGuard
-      && fenceGuard < blockedBranch && blockedBranch < sharedCall,
-    'the guard order changed: the cells this file covers must be re-derived',
-  )
-})
-
 test('main.ts keeps restart-dsh on its own gate, outside the unsupported-platform guard (P3)', () => {
   const handleStart = desktopMain.indexOf('.handle(IPC_CHANNELS.RUNTIME_RESTART')
   assert.notEqual(handleStart, -1, 'the RUNTIME_RESTART handler is gone from the main-side files (main.ts + shell-core.ts)')

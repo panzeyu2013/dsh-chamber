@@ -33,7 +33,8 @@
  *       上游文本一漂移即红，避免「补丁静默失效」
  *   C10 版本锚一致性 + 活版本字面量白名单（硬失败）：运行时版本从**已提交**的
  *       `packages/desktop/vendor/dsh/pnpm-lock.yaml`（`@deepseek-ai/dsh` 的
- *       specifier）单一来源读出，六锚 / 三 fork 副本必须等于它；同目录
+ *       specifier）单一来源读出；`PIN_TARGETS` 派生的版本锚与三 fork 副本必须等于它
+ *       （REQUIRED/ALLOWED 由 pin-anchor-facts.mjs 从 apply-pin 单表派生）；同目录
  *       `packages/desktop/vendor/dsh/package.json` 被 gitignore、属派生本地状态，
  *       仅在其存在时与锁文件交叉校验；生产源码（非注释、非测试、非产物）里出现
  *       任何其他 dsh 版本字面量即红——历史叙述只能留在注释里
@@ -48,7 +49,8 @@
  *       以 `dsh.bundle.patch` 声明层、web 模板默认组合不变、profile workspace 仍是
  *       hoisted + 不自动装 peer；任一漂移 ⇒ 停升级、改派生（B₀ 快照）。四个锚点文件
  *       （app-boot profile.ts / plugin-manager operations.ts / CLI plugin.ts / official-bundles bundles.ts）都必须可读：
- *       树部分物化时缺文件 = 改名/搬移（违规），只有整体未物化才降级为 note
+ *       树部分物化时缺文件 = 改名/搬移（违规），只有整体未物化才降级为 note。
+ *       Forge 工作树挂载锚点在源码及已物化运行时产物中均须符合托管钩子的判据。
  *   C13 播种注册表结构（硬失败）：`HOST_*_PACKAGE_NAME` 常量 ↔ `HOST_*_INSERT` 行 ↔
  *       `CHAMBER_HOST_PACKAGES` 注册表三面一一对应（S 分量与播种机制脱节即红）
  *   C14 plugin-row 单源 + manifest 三方镜像（硬失败）：行形状的唯一声明在 wire 的
@@ -111,6 +113,7 @@ import { USAGE_EXIT_CODE, VERIFY_USAGE, parseVerifyArgs } from './verify-upstrea
 import { HOVER_PORT_SOURCES, hoverPortVerdict } from './verify-upstream-touchpoints-hover.mjs'
 import { relativeVendorImports, vendorSourceVerdict } from './verify-upstream-touchpoints-vendor.mjs'
 import { loadRegistry, validateRegistry, verifierForks } from '../registry/registry.mjs'
+import { c10AnchorFacts } from '../pin/pin-anchor-facts.mjs'
 import { resolveEsbuildPath } from '../../lib/esbuild.mjs'
 import { ARTIFACT_REBUILD_GROUPS } from '../../lib/build-artifacts.mjs'
 
@@ -198,6 +201,32 @@ function readPin() {
     .find((l) => l !== '' && !l.startsWith('#'))
   if (line === undefined) throw new Error(`缺少固定提交文件 ${PIN_FILE}`)
   return line
+}
+
+/** Package names under the pinned vendor's `packages/experimental/**` tree. The C11
+ *  whitelist is a runtime-leaf static list; this tree-derived set lets the gate catch a
+ *  future no-prefix promotion that the leaf cannot know. */
+function experimentalPackageNames() {
+  const root = join(SUBMODULE, 'packages', 'experimental')
+  if (!existsSync(root)) return null
+  const names = new Set()
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      if (entry.name === 'node_modules' || entry.name === 'lib' || entry.name === 'dist' || entry.name === '.git') continue
+      const full = join(dir, entry.name)
+      const manifest = join(full, 'package.json')
+      if (existsSync(manifest)) {
+        try {
+          const parsed = JSON.parse(readFileSync(manifest, 'utf8'))
+          if (typeof parsed.name === 'string') names.add(parsed.name)
+        } catch { /* an unreadable experimental manifest is reported by its own package gate */ }
+      }
+      walk(full)
+    }
+  }
+  walk(root)
+  return names
 }
 
 /** 收集目录下文件（排除 node_modules/lib 与给定排除前缀）。 */
@@ -693,7 +722,7 @@ for (const fork of FORKS) {
   }
   if (drifted.length === 0 && candidates.length === 0) {
     if (results.length === 0) warn('C9 未注册任何 vendor 补丁（如确已全部退役可忽略）')
-    else console.log(`✓ C9 vendor 补丁锚: ${results.length} 文件 / ${editCount} 处锚点全部唯一命中；退役 ensure 断言 ${retired.length} 条`)
+    else console.log(`✓ C9 vendor 补丁锚: ${results.length} entries / ${new Set(results.map((result) => result.vendorFile)).size} 文件 / ${editCount} 处锚点全部唯一命中；退役 ensure 断言 ${retired.length} 条`)
   }
 }
 
@@ -727,7 +756,7 @@ for (const fork of FORKS) {
     // that the anchored line is wrong. The tracked lockfile stays the
     // authority, so this is loud but advisory.
     warn(`C10 本工作目录的 bundle 清单 ${manifestVersion} 落后于锁文件 ${current}（派生本地状态；跑 bundle:dsh 刷新即可，不影响锚）`)
-    console.log(`✓ C10 版本锚 = ${current}（单一来源 = bundle 锁文件；六锚 + 3 fork 一致）`)
+    console.log(`✓ C10 版本锚 = ${current}（单一来源 = bundle 锁文件；PIN_TARGETS 派生锚 + 3 fork 一致）`)
   } else {
     const ownVersion = existsSync(ROOT_VERSION_PATH)
       ? JSON.parse(readFileSync(ROOT_VERSION_PATH, 'utf8')).version
@@ -745,33 +774,19 @@ for (const fork of FORKS) {
     const dshLiterals = (text) => [...text.matchAll(DSH_VERSION_RE)]
       .map((m) => m[0])
       .filter((v) => v !== ownVersion)
-    // Files MAY carry a live dsh version literal — each entry is an anchor or a
-    // named diagnostic constant; a value != the pinned runtime version fails.
+    // Files MAY carry a live dsh version literal — each entry must be an anchor; a value
+    // different from the pinned runtime version fails.
     // anchor:true  → 每处活字面量必须等于 current（锚/单一来源/fork 基线）
-    // anchor:false → 具名诊断常量（上限 1 处，值本身是历史事实，例如「身份探针自哪一代起注册」）
+    // The version anchors are DERIVED from apply-pin's single PIN_TARGETS table (see
+    // pin-anchor-facts.mjs): the writer and this gate read one table, never two copies.
+    // The gitignored bundle manifest is a local cross-check, not a derivative.
+    const anchorFacts = c10AnchorFacts()
     const ALLOWED = new Map([
       ['packages/desktop/vendor/dsh/package.json', { anchor: true, reason: 'bundle 工作目录清单（gitignored；本地存在时与锁文件交叉校验）' }],
-      ['packages/desktop/scripts/bundle-dsh.mjs', { anchor: true, reason: '运行时线锚 1/6（bundle 兜底常量）' }],
-      ['packages/desktop/vendor/dsh/pnpm-lock.yaml', { anchor: true, reason: '运行时版本的**单一来源**（C10 的 current 读自此处；bundle:dsh 生成且已提交）' }],
-      ['.github/workflows/release.yml', { anchor: true, reason: '运行时线锚 3/6（release env）' }],
-      ['scripts/install-gateway.sh', { anchor: true, reason: '运行时线锚 4/6（gateway 安装默认值）' }],
-      ['packages/gateway/package.json', { anchor: true, reason: '运行时线锚 5/6（dshAnchorVersion）' }],
-      ['scripts/release/preflight/release-preflight.mjs', { anchor: true, reason: '运行时线锚 6/6（FORK_VERSION）' }],
-      ['packages/dsh-client-connection/package.json', { anchor: true, reason: 'fork 副本版本 = 上游基线' }],
-      ['packages/dsh-client-web/package.json', { anchor: true, reason: 'fork 副本版本 = 上游基线' }],
-      ['packages/dsh-api-gateway/package.json', { anchor: true, reason: 'fork 副本版本 = 上游基线' }],
+      ...anchorFacts.allowed,
       ['packages/dsh-chamber-client-ui-sidebar/src/client/workspace-archive.ts', { anchor: false, reason: '首个提供 workspace/archiveAllSessions 的宿主版本，供跨版本来源判定' }],
-      ['packages/control-plane/src/rpc-envelope.ts', { anchor: false, reason: 'HOST_IDENTITY_METHOD_SINCE：身份探针「自哪一代起注册」的唯一常量（历史事实，不等于 current）' }],
-      ['packages/dsh-runtime/src/runtime-probes.ts', { anchor: false, reason: '上条常量的跨包镜像（本包不依赖控制面）' }],
     ])
-    const REQUIRED = [
-      'packages/desktop/scripts/bundle-dsh.mjs',
-      '.github/workflows/release.yml',
-      'scripts/install-gateway.sh',
-      'packages/gateway/package.json',
-      'scripts/release/preflight/release-preflight.mjs',
-      'packages/desktop/vendor/dsh/pnpm-lock.yaml',
-    ]
+    const REQUIRED = anchorFacts.required
     // Live-literal extraction: TS/JS via esbuild (comments stripped, strings
     // preserved); yml/sh/json via a line scan that drops `#`/`//` comments.
     // Shared lookup (scripts/lib/esbuild.mjs): returns undefined when the tree
@@ -960,7 +975,7 @@ for (const fork of FORKS) {
         fail(`${detail}——请先 pnpm install，或显式传 --no-artifact-rebuild 接受部分检查`)
       }
     } else {
-      console.log(`✓ C10 版本锚 = ${current}（六锚 + 3 fork 一致；生产源码无未登记版本字面量，扫描 ${candidates.length} 文件）`)
+      console.log(`✓ C10 版本锚 = ${current}（PIN_TARGETS 派生锚 + 3 fork 一致；生产源码无未登记版本字面量，扫描 ${candidates.length} 文件）`)
     }
   }
 }
@@ -991,6 +1006,7 @@ for (const fork of FORKS) {
     treeNames: listScope(runtimeTreePath),
     sourceTreeNames: listScope(sourceTreePath),
     lockfileText: runtimeLockText,
+    officialOptInNames: experimentalPackageNames(),
   })
   reportFindings('C11', `运行时线族集合 = ${familyNames.length} 个 @deepseek-ai/*（核心在场；dev/test 包不在 F 内；官方 opt-in 按登记白名单）`, c11)
 
@@ -999,13 +1015,17 @@ for (const fork of FORKS) {
   const bundlesSourcePath = join(SUBMODULE, 'packages', 'util', 'official-bundles', 'src', 'bundles.ts')
   const managerSourcePath = join(SUBMODULE, 'packages', 'boot', 'plugin-manager', 'src', 'operations.ts')
   const pluginSourcePath = join(SUBMODULE, 'apps', 'cli', 'src', 'plugin.ts')
+  const installedAppBootPath = join(runtimeTreePath, 'dsh-app-boot', 'lib', 'index.js')
+  const runtimeInstalled = existsSync(join(runtimeTreePath, 'dsh', 'package.json'))
+  const readSource = file => existsSync(file) ? readFileSync(file, 'utf8') : null
   const c12 = profileContractFindings({
-    profileSource: existsSync(profileSourcePath) ? readFileSync(profileSourcePath, 'utf8') : null,
-    bundlesSource: existsSync(bundlesSourcePath) ? readFileSync(bundlesSourcePath, 'utf8') : null,
-    managerSource: existsSync(managerSourcePath) ? readFileSync(managerSourcePath, 'utf8') : null,
-    pluginSource: existsSync(pluginSourcePath) ? readFileSync(pluginSourcePath, 'utf8') : null,
+    profileSource: readSource(profileSourcePath),
+    bundlesSource: readSource(bundlesSourcePath),
+    managerSource: readSource(managerSourcePath),
+    pluginSource: readSource(pluginSourcePath),
+    installedProfileSource: runtimeInstalled ? readSource(installedAppBootPath) : undefined,
   })
-  reportFindings('C12', 'profile 契约锚（bundles 层列表 / dsh.bundle.patch 声明 / web 模板默认 / hoisted + 不自动装 peer）', c12)
+  reportFindings('C12', 'profile 契约锚（bundle 层 / web 模板 / workspace 设置 / Forge 工作树挂载）', c12)
 
   // C13 —— 播种注册表结构（S 分量与播种机制一一对应）
   const seedSourcePath = join(ROOT, 'packages', 'control-plane', 'src', 'host-graph-seed.ts')

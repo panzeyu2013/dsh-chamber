@@ -63,11 +63,16 @@ reaper（回收孤儿实例）→ 快照 DSH_HOME（§3.7，断言无存活写�
 
 换树后、宣布生效前，[激活门](../../../packages/dsh-runtime/src/activation-gate.ts) 按本次启动实际挂载的域确定必需项。[运行时探针](../../../packages/dsh-runtime/src/runtime-probes.ts) 使用现有接口做只读验证，桌面和 Gateway 共用以下规则。
 
-- **宿主身份**。裁决只记录 `desktopFiles/canOpen` 一项。调用和回退顺序与[本地身份握手](./02-host-management-deployment.md#32-就绪探测与端口占用判定tcp-统一身份探针)一致。旧布尔方法成功时直接通过，允许旧版本激活与回滚。只有两个布尔方法均返回 HTTP 404，才允许用 `session/list` 的有效应答通过该项，成功后由宿主记录警告。列表不作为独立探针，激活也不检查会话存储健康。
-- **命令解码**。`commands/execute` 使用固定的不存在会话，只允许 `session/not-found`，不会进入 CommandRuntime。
-- **活跃配置**。`settings/describe` 的响应上限为 16 MiB，与 `SETTINGS_FILE_MAX_BYTES` 一致。桌面和 Gateway 都经 `RuntimeProbeRpcOptions.maxResponseBytes` 向调用方传递上限。`data.settings` 要求返回 `hasDocument: true`，仅在旧宿主省略该字段时有界读取 `settings.yaml`，且不跟随符号链接。
-- **已挂载的 Chamber 宿主域**。图通道读取 `clientGraph/graph`。工作树以空输入调用 `gitWorktree/previewCreate`，只接受启动 Git 进程和扫描仓库之前的 `invalid-input`。归档清理和本机打开分别调用 `archiveCleanup/probe`、`openInApp/probe`，均要求成功且应答结构有效。业务失败或应答异常不能降级通过。
-- **按域派生**。`activationProbeNamesForDomains` 从同一次启动的域列表派生执行项和裁决期望集。桌面检查全部本机域。Gateway 的 `syncedHostDomainProbeNames` 只包含实际播种的远端域，空缓存使用 `PROBE_NAMES_WITHOUT_HOST_DOMAINS`。仅本机可用的 `openInApp/probe` 不进入 Gateway。同步写入缓存的宿主包在下一次启动后参与对应验证。
+- `commands/execute` 以固定不存在 session 调用并精确期待 `session/not-found`，只验wire 解码、不
+
+进 CommandRuntime；**身份探针固定小体积身份链 `desktopFiles/canOpen` → `session/canOpenWorkspacePath`**（两条零参 boolean Remote——纯同步平台检测，不读会话数据、不激活 Agent、无 IO，true/false 均健康；链表由零依赖 `@dsh-chamber/dsh-chamber-wire/host-identity` 叶子单源拥有，方法名/顺序/代次/载荷/上限/accept 谓词都从该表派生；单臂 HTTP 404 只表示该臂缺席并尝试下一条；两条固定尺寸臂都 404 时才回退 legacy `session/list`（1 MiB上限，行为与旧版逐位一致，老树激活/回退照常通过），回退经 REQUIRED `warn` sink 发 warning（`RuntimeProbeOptions.warn` 由两生产 owner 注入 logger，见
+
+design 02 §3.5）；graph 通道 `clientGraph/graph`；host settings 只读 RPC `settings/describe`（**per-call 响应上限 = 16 MiB**，与 `SETTINGS_FILE_MAX_BYTES`对齐——合法大配置永不误伤；cap 经 seam `RuntimeProbeRpcOptions.maxResponseBytes`透传——desktop 直传 control-plane `call` 自动生效，gateway runtime-manager 两处call seam 同样转发，两
+
+端行为一致）；`gitWorktree/previewCreate` 以空输入期待`invalid-input`，在 Git 进程/仓库扫描前停止；`archiveCleanup/probe`（design 24 第三chamber 域）零参执行，accept = 形态良好的 domain carrier（`ok:true` + 对象 value健康；形态良好的 `ok:false` = 在位但异常 → fail-closed；无
+
+legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot + 数据可读性探测**：0.1.7 的 `settings/describe` 成功加载活跃 Profile 且报告 `hasDocument: true` 即通过；旧树未提供该字段时，仍对 `settings.yaml` 做有界、不跟随符号链接的读取。**`data.sessions` 已移出探针集**：会话存储健康不在激活契约内——`session/list` 与 `data.sessions` 双双退出。`host.describe`与 `workspace.list` 随上游删除、不在探针集内；三个 chamber 域在空缓存形态（本次 spawn 未 seed 任何宿主域，见下）跳过，该形态期望集 = `PROBE_NAMES_WITHOUT_HOST_DOMAINS` 四项（上列四个非宿主域探针）。
+- **探针形态化（design 17 §10；design 24 §7 C 的按域派生）**：`clientGraph/graph`、`gitWorktree/previewCreate` 与 `archiveCleanup/probe`三个 chamber 宿主域只在「种子缓存就绪」时验证——gateway 宿主包由连接的桌面经`/chamber/plugins` 同步，缓存缺包时托管 dsh 是纯 dsh。**期望集按本次spawn 实际 seed 的宿主域派生**（`activationProbeNamesForDomains` 于 dsh-runtime、`syncedHostDomainProbeNames` 于 gateway：空缓存 = 缩减`PROBE_NAMES_WITHOUT_HOST_DOMAINS` 四项；部分同步（2-of-3，老桌面↔新 gateway）=基础四项 + 已挂载域；全量 = 7 项），替代二元 `hostDomains` 布尔；激活裁决期望集（`probeExpectedNames`）与探针结果集同源同快照。桌面形态恒为全域验证。desktop-synced 源缺失 ≠ 版本不可用——激活照常通过，宿主层在桌面同步只写缓存之后，由显式受控重启或任意下一次 spawn（含健康自动重启与激活事务的候选 spawn）补上。
 - **探测窗口与裁决**：默认 ≤60s 超时；超时**不立即判失败**——进入「继续观察 + 延迟裁决」（给慢迁移二次确认窗口），再失败才回退。
 - **回退目标**：**自动回退 = 切换前版本（若曾探针通过或为 known-good），否则最近known-good**——与 §5「切回旧指针」一致，绝不在两棵坏树间交替。
 - **known-good 维护**：探针通过 + **连续健康 24h 且至少 1 次成功 boot** 才推进（离线墙钟时间不算健康时间）；「上一可运行版本」= 最近 known-good。**回退连续失败一次即落内建树 + 响亮终态**。
@@ -76,7 +81,9 @@ reaper（回收孤儿实例）→ 快照 DSH_HOME（§3.7，断言无存活写�
 **回退的退出证明前提与延后语义（安全优先）**：自动回退只在 gate 已发布 `restart-exhausted` 之后起跑，而 `restart-exhausted` 只在**本代托管 dsh 的 detached 进程组退出已证明**后发布（02 §3.6）；被 stop()/start() 取消的耗尽代不发布 `restart-exhausted`（02 §3.6 第三判据），因此也不会触发回退。退出证明 unknown（suspect / 粘滞闩锁）⇒ 本会话状态落 `error`、**不触发回退**：写者可能仍在写 DSH_HOME，此时快照、指针切换与数据恢复会与未证明的写者并发，正是本设计要消灭的数据面路径；这是有意的安全优先行为，不是漏触发。延后语义：activation journal 保留 `applied-monitoring` 与 `nextIntent`，下次应用/gateway 启动的启动事务按 journal 恢复/重试该回退（目标裁决复用 §3.4/§3.5），本会话的恢复入口是人工操作（幂等启动 / 恢复内建）。**被否替代**：unknown 时照旧回退（直接用快照覆盖 DSH_HOME）——把「可能仍在写的进程」与数据恢复并发，改为延后到下次启动由 journal 恢复。
 
 - **激活门控边界（诚实声明）**：探针是 **host 侧**探测；**渲染侧**（chamber 前端 boot实例 web 资产）不在门控内——渲染侧不兼容以首屏 boot 结果呈现（boot 容错降级，设计 09§3.5/§4），boot 失败出 fatal 覆盖层，用户经 settings 换版本恢复。
-- **隐式兼容下限**：探针 wire 形状随壳重基代漂移（rc.8 `commands.execute` 增 `images`参数先例——方向是新宿主拒旧客户端，反方向新客户端探旧宿主同样有拒收面）；**基线以下版本探针失败风险高**（不承诺「必然」）——选择器对兼容基线以下版本给提示「可能无法boot，chamber 已移出支持面」。
+- **兼容下限（硬性）**：探针 wire 形状随壳重基代漂移（rc.8 `commands.execute` 增 `images` 参数先例——方向是新宿主拒旧客户端，反方向新客户端探旧宿主同样有拒收面）。下限的单一来源 = 打包内建 dsh 版本（desktop 由已提交运行期锁派生；gateway = `packages/gateway/package.json` 的 `dshAnchorVersion` 字段），源码不写版本字面量。低于 floor 的版本**不可选用**：版本选择/安装在选择器入口拒绝（写 error，不写 pending/override）；激活事务在任何 snapshot/换指针之前拒绝 pending 目标（`target-invalid` + `retainPending`，不改数据）；恢复中的 journal 目标低于 floor 同样拒绝（保留证据，指针已切时 `runtimeBlocked`）；current/env 树在 spawn 前拒绝；env 策略**显式不对称**：desktop `DSH_CHAMBER_DSH_PATH` 开发树版本不可读时 loud warn 后放行（保开发流），gateway `DSH_GATEWAY_DSH_PATH`／生产 env 覆盖 fail-closed（server shape 不允许未知版本跨过 floor，落 `env-probe-failed`）。gateway 正常 boot（无 pending）在启动事务后、首个 `startLocal()` 前用 `resolveWorkspace()` 的实际版本对比 floor（缺省 = `dshAnchorVersion`）；低于 floor 或选择不可读时写合成 blocked 理由 `runtime-below-floor` + `operationError` 并保持 managed dsh stopped（不扩共享 `StartupBlockedReason` union，`index.ts` 的 blocked 分支不再 `startLocal`）。等于 floor 通过；非法/缺失版本 fail-closed。远端侧的「兼容下限」是**代次级**（`isCompatibleHostIdentityArm`，03 §2.2）：命中 previous 处理即拒绝，不做版本比较；本节的版本 floor 只约束本地受管运行时树与 gateway 内建锚。
+
+  **最小/自定义 profile 的能力边界（不是版本 floor）**：远端 `current` 臂 = `desktopFiles/canOpen`，由 `workspace-files` 域提供；最小或自定义 web profile 若不挂该域，`current` 与 `previous` 臂都会 404，chamber 只能按 legacy `session/list` 命中判为待升级、或按 404 判为非 dsh。这不是版本号比较，提高/降低 floor 都不能修复；部署自定义 profile 时必须挂 `workspace-files`（design 02 §3.2）。
 
 ### 3.5 `resolveDshWorkspace` 与失效规则
 
@@ -88,7 +95,7 @@ reaper（回收孤儿实例）→ 快照 DSH_HOME（§3.7，断言无存活写�
 - **gateway staged selection 证明**：select/apply 分步。仅当 select 当下 `current`本就缺失（内建锚是权威）时写 `selectedOnly:true`，允许“已缓存/已安装但尚未 apply”的选择与空 pointer 共存；用户树 v1 正生效而只 stage v2 时必须写 false/省略，随后 v1 pointer 丢失仍 fail closed，绝不能借 staged v2 静默回落内建。apply/rollback 清除此证明并写 pending；解析器只接受完整、未失效的 staged 形态。
 
 - **失效规则（覆盖 override 与 pending）**：启动时 `shellVersion ≠ 当前壳版本`→ override 与 pending **一并失效**。**失效 = 标记失效（保留记录、版本树与快照）**而非删除——F4「自动恢复上一 override 树」依赖记录存活；「恢复内建」仅在内建锚探针通过后显式删除。
-- **回落保护（F4）**：回落内建树后跑数据可读性探测——用户曾用较新运行时并迁移过数据、内建 pin（`bundle-dsh` 兜底常量，从运行时锁派生，不随壳版本自动移动）可能读不了新格式数据；探测失败→ **自动恢复上一 override 树（受保护类，仍在）+ 响亮提示**。「单调向前」**仅对壳版本成立**（§7）。
+- **回落保护（F4）**：回落内建树后跑数据可读性探测——用户曾用较新运行时并迁移过数据、内建 pin（`bundle:dsh` 从已提交运行时锁派生，不随壳版本自动移动）可能读不了新格式数据；探测失败→ **自动恢复上一 override 树（受保护类，仍在）+ 响亮提示**。恢复目标必须 ≥ floor：上一 override 树低于 floor 时按「回退目标无效」降级到内建（=floor，既有 `fallback-builtin` 路径），不探测/保留不受支持的树；内建也读不了新格式数据且无 ≥floor 候选时，落响亮失败 + 快照保留，恢复入口 = 「恢复内建」或安装/选择 ≥floor 版本（不静默跨代回退）。降级在 pre-swap 数据恢复完成后**直接进入** `fallback-builtin` 块（validate / stopHost / `switchPointer(null)` / probe 内建），不再 probe 或提前返回旧树；内建探针通过时结果是 `failed` + `failureKind:'terminal'` + `retryAction:null`（不是 `rolled-back`），内建也失败时 `runtimeBlocked:true` 并保留快照/证据。「单调向前」**仅对壳版本成立**（§7）。
   - **中断失效自愈（gateway/desktop 启动 F4 门）**：「durable 失效 = 回落裁决已提交」有一例外——F4 首事务被中断且其 intent journal 丢失（如安装器健康超时回滚旧壳、旧壳消费新壳 journal）会把 durable 状态卡在「current 指针仍在旧树 + override已失效 + 无 journal」：启动事务报干净、首个 startLocal 的解析却 fail-loud（gateway `resolveWorkspace` 抛 'current pointer has no matching active override'，进程崩溃循环且无 HTTP 恢复面；desktop 永久阻塞且无恢复动作）。指针-有效 + 已失效 +journal-缺失唯一对应「裁决已提交、事务从未持久启动」（settled 失效必为指针已清或记录已重新激活），故两 owner 的启动 F4 门在该指纹下重新武装 shell-invalidation事务（快照 + 探针门控回落内建；陈旧 lastOutcome/swapAttempted 按fresh-transaction-supersedes 清除；settled 不触发）。兄弟 fail-closed 状态（override 缺失 + 指针在、旧壳 builtin journal）不在自愈范围，保持各自的阻塞/恢复面。
   - **gateway F4 启动门（与 desktop 对齐）**：两 owner 判据同一——fresh mismatch（记录未失效 + shellVersion 失配）在 journal 为missing / applied-monitoring / intent（旧壳事务被 F4 intent 替换）时武装；仅 live 事务 phase（prepared/switched/restoring…）不武装——旧壳在途事务保持各自的 journal-mismatch 阻塞 / rollback-continuation 语义（writeActivationIntent亦拒绝覆盖）。回归测试：runtime-start-lease-invalidation.test.ts FRESH-shell 两例（稳态 journal+ intent 替换）。
 - **失效的用户可见记录**：壳更新导致运行时选择失效时，settings记录一行「因应用更新，dsh 运行时已回落内建 vX（原选择 vY 保留，可重新选用）」——用户的运行时选择**绝不无声消失**。
@@ -126,7 +133,7 @@ applied → 下一周期 checking；rollback/failed → 终态（回滚后可再
 
 **前端显示规格（per-server 段）**：
 - A. 版本概览：主行「dsh 运行时 vX（激活）」不带来源 tag；副行（激活≠内建）「随应用内建 vX」、gateway「部署锚 vX」；env 来源显 `(env)` 并禁用版本/registry/restore mutation（`[重启 dsh]` 仍可用，两 owner 一致）。
-- A. 版本选择器：置顶当前版本（内建行加「内建」后缀）→ 其余 registry 版本 semver 降序 → 离线追加缓存「已缓存」；默认选中当前激活版本；`latest` 只投影不展示；`belowBaseline` 投影且**选择低于基线的 runtime 时给提示**：选择器选项标「低于兼容基线」（本地与 gateway 两支共用），本地受管 runtime 另在动作行给可见提示行（可能无法 boot、chamber 支持面以外）；启动门仍是首屏 fatal 覆盖层。
+- A. 版本选择器：置顶当前版本（内建行加「内建」后缀）→ 其余 registry 版本 semver 降序 → 离线追加缓存「已缓存」；默认选中当前激活版本；`latest` 只投影不展示；`belowBaseline` 投影且**选择低于基线的 runtime 时给提示**：选择器选项标「低于兼容基线」（本地与 gateway 两支共用）；低于基线 = 不可选用（选择/安装即拒绝），动作行提示改为「所选版本 vX 低于兼容基线：不可选用，请选择不低于基线的版本（内建版本即基线）」——启动门仍是首屏 fatal 覆盖层，但正常路径不会再以「选择后 boot 失败」的方式暴露。
 - A. 动作：`[更新到 vY]`/`[切换到 vZ]`（仅所选≠当前激活时显示；相位门控期保留但禁用）/`[恢复内建]`（仅激活≠内建；pending/applying/snapshot-failed 逃生口随主进程 allowedActions）/`[重启 dsh]`（8）；落位与按钮集见组件树；任何 locale 下单行成立。
 - A. 版本源行：只读当前源 + `[检查更新]` + `[编辑]`⇄ 编辑态（`npmjs（默认）`/`npmmirror`/`自定义…`；桌面走原生确认；自定义走 §6 URL 白名单）；检查由宿主进程执行一次并对失败回显原因。
 - A. 状态/进度行：无块标题与 claim 类文案；机器状态用彩色徽标（正常/检查中/下载中/安装中/待应用/应用中/回退中/重启中/切换失败/快照失败/恢复受阻/启动受阻/操作失败/错误/元数据异常，绿/蓝/黄/红四色）；详情行只承载真实状态/操作/终态（失败文案脱敏）。
@@ -214,13 +221,14 @@ applied → 下一周期 checking；rollback/failed → 终态（回滚后可再
 - **错误脱敏**：`sanitizeErrorText`（`sanitize-error.ts` 导出）共享模块导出，评估相对路径覆盖。
 - **出网面**：desktop 仅主进程、gateway 仅 gateway 进程访问 npm registry（§9.3），控制面与 spawn 的 dsh 子进程零出网、loopback 闭环不变。第三方插件安装子进程（`dsh plugin add`的 pnpm 子进程）随 design 21 写面整体退役；现行受控出网 = dsh 运行时安装（`@dsh-chamber/dsh-runtime` 的 `runtime-installer`，env 白名单 `INSTALL_ENV_WHITELIST`（PATH+代理族）+ 私有目录 pins）。
 - **隐私**：不携带用户/SSH 材料；失败记录仅版本/时间戳/探测结果/脱敏路径。
+- **已知限制（运行时闭包目录）**：打包门不逐包校验 runtime lock 的闭包目录；新增包缺目录只能由安装失败或运行期首用暴露。候选只读断言（release 预检/打包腿，clean checkout 跳过；不进 static）见 [TODO](../../progress/TODO.md)。
 - **已接受让步**：无验证 + 自由选版本 = 壳可能跑在未重基的 dsh 上；不做「已验证/未验证」徽标、不区别对待版本。安全网 = §3.4 探针门控（含延迟裁决）+known-good 终态 + §3.7 快照/两阶段恢复/pre-rollback 暂存/一键恢复 + 失败记录引导「升级应用求兼容」。
 - **平台范围**：macOS/Linux 为 mutation 契约目标；Windows 仅展示只读状态，安装、切换、回滚、清理等动作由 controller/main/UI 三层拒绝；只读为默认口径，不把未经Windows 实机验证的恢复与进程组语义声明为可用。验证门`DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS=1`（严格 `'1'`、默认关、开发/CI 验证专用）可开放 mutation，正式解锁待真实 Windows 验证记录（design 23 §3）。
 
 ## 7. 版本管理与数据兼容
 
 - **目录版本** = npm registry 中 chamber 侧可安装的 dsh 版本；**内建基线** = 当前捆绑的 dsh（随应用更新移动；gateway 宿主 = 部署者提供的 `--dsh-path`/`findDshWorkspace` 锚，§9.3）；**用户选择** = override 记录（desktop `<userData>` /gateway `<stateDir>/dsh-runtime`，非秘密，不进 `ssh-instances.json`/registry）。
-- **「单调向前」仅对壳版本成立**：应用整包更新后回落内建（新壳重基代）；运行时版本失效（用户选择）非单调向前——可显式选更旧版本，失效回落带数据可读性探测保护（§3.5）。
+- **「单调向前」仅对壳版本成立**：应用整包更新后回落内建（新壳重基代）；运行时版本失效（用户选择）非单调向前——可显式选更旧版本，失效回落带数据可读性探测保护（§3.5）。显式选择更旧版本的边界 = 兼容下限：低于 floor 的选择在入口被拒；已存在的 override 在壳版本变化时按失效规则失效，因此升级后不会自动跑旧树。
 - **chamber 发版版本集**：根包 + 全部非 fork `@dsh-chamber/*` 包统一 bump；`release-preflight.mjs` 的数据驱动扫描与 release.yml 断言集是唯一权威，新增 chamber 包自动纳入。三个 fork 副本（`@deepseek-ai/dsh-client-connection` / `dsh-client-web` / `dsh-api-gateway`）保持上游基线版本。`packages/dsh-runtime` 随 chamber 版本集锁步并嵌入desktop/gateway 产物，但按 §9.6 D2 不作独立 npm 发布物；与用户在 registry 选择的**dsh 运行时版本**正交。
 - 运行时替换后 `$DSH_HOME` 数据跨版本兼容：dsh 自身迁移责任；门控含数据可读性探测，安全由 §3.7 兜底。
 - 双更新通道并存（design 11 + 本设计）：不同存储路径、不同状态机；失效规则覆盖override 与 pending（含用户可见记录）。
@@ -261,7 +269,7 @@ const plane = createControlPlane({
 
 **启动顺序（design 17 §4.1）**：在 `startLocal()` 之前插入运行时启动事务（共享包 `runtime-startup`）：残留 install 清理 → 逐出 → interrupted-restore幂等补完 →（有 pending 时）快照 `<stateDir>/dsh-home` → 原子切指针 → 经`startLocal()` spawn 候选（`canExposeLocal` 隔离）→ 全量只读探针 + ≤60s 窗口 +延迟裁决；通过 → 开放投影；失败 → 回退目标（切换前/最近 known-good）+ 快照恢复（两阶段 + 幂等补完）；快照失败 → 中止 + 可见标记（不自动每启重试）。无 pending 仅清理/补完。`stop()` 等 startupPromise 前先触发 lifecycle abort，再 drain runtime writer（编排面剥离后 chamber 面除同步插件 put 外只读）；writer 静止并停host/plane 后才释放 runtime owner 与外层 state lock。`spawnAndProbe`/`stopHost` = `plane.startLocal()`/`plane.stopLocal()`（既有`PlaneHandle` seam）。探针清单同 §3.4 全量，共享包提供、gateway 零新探针。
 
-Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-override` bypass标记归一为健康结果：status 不得显示 blocked/error。env 只禁止版本、registry 与restore mutation；来源无关的受控 `restartLocal()` 仍可用。
+Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-override` bypass 标记归一为健康结果：**但以 env 运行时通过激活探针门且版本可读为条件**——env 树无法读出 dsh 版本（低于/无法比较 floor）时 fail-closed 为 `env-probe-failed`，status 显示 blocked/error 且 managed dsh 保持 stopped；探针通过时 status 不得显示 blocked/error。env 只禁止版本、registry 与 restore mutation；来源无关的受控 `restartLocal()` 仍可用。正常 boot（env 与 managed 树）在事务后用实际解析版本对比内建锚 floor，低于时落合成 `runtime-below-floor`（managed dsh 保持 stopped、不暴露旧锚）；该理由与 `env-probe-failed` 一样**没有 HTTP 恢复路由**（其余 mutation 被 recovery gate 关闭），恢复 = 把部署锚/活动选择修到 ≥floor 后重启 gateway。
 
 **重启 dsh 事务接口（增量，`PlaneHandle.restartLocal()`）**：用户触发的「重启 dsh」**不得**用 `stopLocal()`+`startLocal()` 裸组合——优雅停止会让健康监控看到"进程死亡"并触发自动重启分支（02 §3.5 进程死亡 → 直接重启），与用户的 start 交错成双 spawn/端口竞争。新增 `restartLocal()`：与健康状态机的重启单飞行（`currentRestartPromise`）**共用同一串行化**——(1) 事务内SIGTERM→1s→SIGKILL 停止；(2) 窗口内挂起健康触发重启（单飞行合并，绝不双respawn）；(3) 重新 spawn（同端口 / P+1 退让）+ 就绪探测；(4) 成功后清零健康失败计数（一次就绪 = 清零，02 §2.4）；(5) 每次重启（含成功）计入 restart 背压窗口（与 02 §3.6 一致——窗口内重启次数 ≥ M 即耗尽），`restart-exhausted` 语义不变；(6) applying 期间由 `canStartLocal` 门直接拒绝。desktop 与 gateway 均经 control-plane 的 `PlaneHandle.restartLocal()`（§9.3）共享同一原语（`RuntimeHostAdapter.restartHost()` 仅为 §9.1 草图口径）。HTTP语义：`POST /chamber/runtime/restart` 返回 **202**（接受即返回，不阻塞等ready——就绪窗口可达 90s），进度与结果经 `GET /chamber/runtime/status` 轮询或 status 轮询；installing/applying/pending/已有 restart 在途时 409。
 
@@ -305,6 +313,7 @@ Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-overrid
 - **`packages/dsh-runtime` 发版形态**：作为 desktop/gateway 的 workspace依赖打入产物、不单独进 npm 发版集；若改为独立发版，需同步修订§7 版本集口径与 release.yml 断言；
 - **产物纪律**：`packages/dsh-runtime/dist/index.js`（包 main 指向它）为构建期生成、不提交；desktop shim 的静态 import 与 gateway 打包复制都以先构建为前提，clean checkout 由 `pnpm run build:artifacts` 自举（取舍见 design 05 §6）；
 - **lockfile 纪律**：新增 workspace 包与 pnpm 依赖后，按 AGENTS.md 用带 vendor 树的现场重新生成 lockfile 并 frozen 验证（pnpm 11 prunes `vendor/harness-packages/@deepseek-ai/*` importer 记录的坑）；
+- **运行时闭包与打包过滤**：sidecar 按已提交的 runtime lock（frozen）安装整个 `@deepseek-ai/dsh` 依赖图，`build-sidecar` 以 `VENDOR_DSH_FILES` + 整棵 `node_modules` 拷贝进产物（无 per-package 白名单）；因此运行时闭包新增包不需要资源清单/`allowBuilds` 动作，前提是包内无 install/preinstall/postinstall 脚本、无 `*.node`/binding.gyp/prebuilds/wasm 原生面；出现原生面时同批登记 `allowBuilds`/裁剪规则并重新生成 lock。`build-sidecar` 的 `verifyVendorDshRuntime` 只校验 dsh 版本/平台/LibreOffice kit，不逐包校验闭包目录：安装树被裁剪或安装部分失败不在现有门内。
 - **依赖偏差登记**：gateway 新增运行时依赖 `pnpm`（版本单源 = 根 `package.json` 的 `packageManager`）属于 AGENTS.md「不新增运行时依赖」纪律的显式偏差（与 design 11 引入electron-updater、design 18 桌面引入 pnpm 同性质），已在 AGENTS.md 的runtime dependency current set 登记。
 
 ### 9.7 安全不变量（权威 = design 17 §17 续号 S17–S20）
@@ -315,6 +324,7 @@ Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-overrid
 
 - 桌面和服务端的运行环境、装配与回收。 [Swift 桌面壳](../desktop/25-macos-swift-native-shell.md) · [Gateway](../gateway/17-server-side-gateway.md) · [本地宿主托管](./02-host-management-deployment.md) · [后台与恢复](./14-sleep-background.md)
 - 运行时事实的插件加载与设置呈现。 [客户端插件运行时加载](../client/09-client-plugin-runtime-loading.md) · [Chamber 设置](../client/15-chamber-settings-page.md)
+- 工具链：TypeScript 编译器线（单一 TS7 原生主线，不跟随上游 TS6/tsrs 三实现）见 [ADR-0006](../decisions/0006-typescript-compiler-line.md)。
 
 ### Rejected alternatives（架构调整）
 
@@ -322,6 +332,9 @@ Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-overrid
 - 仅清空已缓存的磁盘统计会让在途遍历重新填入失效前的读数。每次遍历以开始时的缓存代次判定能否写回。
 
 - 将兼容方法也列为必需探针会让只注册其中一个方法的宿主无法激活，也会阻断回滚。固定一个裁决名，由探针在请求时选择兼容方法。
+
+- **桌面运行时检查与恢复依赖 IPC 注册和页面生命周期**：否决——运行时宿主独立拥有动作准入、共享写锁、定时检查和退出中止；装配层订阅控制器并负责页面推送。公共启动仍读取宿主的实时阻断，重启耗尽回退在锁内重读选择与日志，仅解除自身建立的阻断。
+
 
 - **继续要求所有版本的 `settings.yaml` 存在**：0.1.7 正常启动会把它改名为 `.imported`，因此该规则必然误判并停掉健康的本地实例；也不把 `.imported` 当活配置读取。
 - **保持 wholesale `export *` 入口**：否决——入口面看不出谁真正消费，死导出无从判定（审计实测该包曾有一批零消费者导出）；改为显式具名面（137 个 runtime 值 = 有生产消费者的名字），内部实现留在各模块供包内相对 import。

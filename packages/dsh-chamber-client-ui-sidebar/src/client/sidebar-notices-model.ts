@@ -3,22 +3,47 @@
  * hook（sidebar-root-notices.ts）只负责计时与 React 状态；规则在这里可独立单测
  * （本包测试跑在 plain node 下，没有 React/DOM 环境）。
  *
- * 这里只剩「点击归档行不可打开」这一条普通警示：归档成功 / 停止并归档的就地
- * 提示条（上游 RowActionToast 的 archived / stoppedAndArchived 两态，撤销 + 筛选
- * 动作）不在此面（design 06 §3.4 的 Rejected alternatives），归档反馈不再
- * 由侧栏承担；恢复入口留在视图选项「全部对话（显示已归档）」与行/管理器上，但
+ * 普通警示面 = 点击归档行不可打开 + SessionId 复制反馈 + alpha.4 批量归档
+ * 成功/活跃拒绝/失败/结果未知；上游 RowActionToast 的 archived / stoppedAndArchived
+ * 就地条（撤销 + 筛选动作）仍不在此面（design 06 §3.4 的 Rejected alternatives）。
+ * 恢复入口留在视图选项「全部对话（显示已归档）」与行/管理器上，但
  * **归档集就绪前（未挂载的降级来源）这三条都不可用**——刚归档的行由本地墓碑撤下后
  * 要等该来源挂载、基线到达才能恢复（design 06 §3.4 登记的已知代价）。
  */
 
-/** The transient warning kinds one source can show (alpha.3 adds the SessionId copy pair). */
-export type SourceNoticeKind = 'archivedNotOpenable' | 'sessionIdCopied' | 'sessionIdCopyFailed'
+import type { SidebarKey } from './locales.ts'
+
+/** The transient notice kinds one source can show (alpha.4 adds the archive-all outcomes). */
+export type SourceNoticeKind =
+  | 'archivedNotOpenable'
+  | 'sessionIdCopied'
+  | 'sessionIdCopyFailed'
+  | 'workspaceSessionsArchived'
+  | 'workspaceSessionsActive'
+  | 'workspaceSessionsArchiveFailed'
+  | 'workspaceSessionsArchiveUnknown'
 
 /** Per-source transient warning set: one kind per source id (the last write wins). */
 export type SourceNotices = Readonly<Record<string, SourceNoticeKind>>
 
 /** 上游 Toast 的默认 hold（普通警示 3s）。 */
 export const SOURCE_NOTICE_TTL_MS = 3_000
+
+/** One locale key per notice kind; the exhaustive table is the single mapping source. */
+export const SOURCE_NOTICE_LOCALE_KEYS = {
+  archivedNotOpenable: 'toast.archivedNotOpenable',
+  sessionIdCopied: 'toast.sessionIdCopied',
+  sessionIdCopyFailed: 'toast.sessionIdCopyFailed',
+  workspaceSessionsArchived: 'toast.workspaceSessionsArchived',
+  workspaceSessionsActive: 'toast.workspaceSessionsActive',
+  workspaceSessionsArchiveFailed: 'toast.workspaceSessionsArchiveFailed',
+  workspaceSessionsArchiveUnknown: 'toast.workspaceSessionsArchiveUnknown',
+} as const satisfies Record<SourceNoticeKind, SidebarKey>
+
+/** Locale key for one notice kind (the table is exhaustive by construction). */
+export function noticeLocaleKey(kind: SourceNoticeKind): SidebarKey {
+  return SOURCE_NOTICE_LOCALE_KEYS[kind]
+}
 
 /**
  * Drop notices whose source disconnected or left the projection: the notice is

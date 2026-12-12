@@ -96,6 +96,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 import { walkFiles } from '../../lib/walk.mjs'
 
@@ -135,6 +136,9 @@ export const DEAD_EXPORT_EXEMPTIONS = [
  * @type {readonly { package: string, name: string, reason: string }[]}
  */
 export const TEST_ONLY_EXPORT_ALLOWLIST = [
+  // V1-B generated runtime patch manifest: its artifact evidence is asserted by
+  // client-plugin-patches.test.ts; the verifier consumes the same file by path so
+  // production code does not need to import generated payload bytes.
   // Differential harness: the equivalence suite imports the normalizer and the
   // comparator directly (scripts/refactor/equivalence.mjs imports the reducers).
   { package: 'dsh-stream-state', name: 'reasonClassOf', reason: 'differential normalizer consumed by the equivalence suite (test/equivalence)' },
@@ -255,6 +259,7 @@ export const ENTRYLESS_PACKAGES = [
  * @type {readonly { package: string, name: string, reason: string }[]}
  */
 export const ENTRYLESS_SEAMS = [
+  { package: 'renderer', name: 'RUNTIME_PLUGIN_PATCH_MANIFEST', reason: 'generated runtime patch manifest asserted by client-plugin-patches.test.ts; verifier reads it by path' },
   { package: 'renderer', name: '__testShellLifecycleOwnerCounts', reason: 'shell lifecycle suite asserts the owner ledger count; the suite owns the seam' },
   { package: 'renderer', name: '__testLastRequestedSession', reason: 'shell suite reads the last requested session id; the suite owns the seam' },
   { package: 'renderer', name: '__resetSessionFactsGoalWarningForTests', reason: 'session-facts-source suite re-arms the one-shot goal-shape warning; the suite owns the seam' },
@@ -1287,5 +1292,5 @@ function main() {
     + (suffix === '' ? '' : '（' + suffix + '）'))
 }
 
-const isEntry = process.argv[1] !== undefined && process.argv[1].endsWith('verify-no-dead-exports.mjs')
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main()

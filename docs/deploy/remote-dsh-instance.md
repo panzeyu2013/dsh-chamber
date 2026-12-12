@@ -110,6 +110,6 @@
 
    `--host 127.0.0.1`（loopback绑定）是刻意为之：chamber桌面经自身SSH隧道访问，不额外 暴露攻击面。要从其他机器直连30800（绕过隧道）才改为 `--host 0.0.0.0`——且必须配套真实鉴权 （v1实例匿名）或反向代理前置。
 
-4. 从chamber桌面接入 — 连接设置页支持三种可达组合：`gateway × ssh`、`gateway × http`、`dsh × ssh`；`dsh × http` 被禁用（browser-auth 门，见上），添加表单默认 `gateway × ssh`（端口 30801）。填端点；SSH可配user/SSH端口/systemd服务与可选密码，Gateway可独立配置token和/或Unicode登录密码，HTTPS可选SPKI pin。SSH由桌面接管 `ssh -N -L` 与按需systemd；HTTP由 主进程直连，renderer只见同源反代。`dsh × ssh` 仅适用于不带 browser-auth 门的远端 dsh——带门远端请改用 Gateway 目标。单元形态遵循设计02 §3.9，契约见03 §2.2 / 17 §9。
+4. 从chamber桌面接入 — 连接设置页支持三种可达组合：`gateway × ssh`、`gateway × http`、`dsh × ssh`；`dsh × http` 被禁用（browser-auth 门，见上），添加表单默认 `gateway × ssh`（端口 30801）。填端点；SSH可配user/SSH端口/systemd服务与可选密码，Gateway可独立配置token和/或Unicode登录密码，HTTPS可选SPKI pin。SSH由桌面接管 `ssh -N -L` 与按需systemd；HTTP由 主进程直连，renderer只见同源反代。`dsh × ssh` 仅适用于不带 browser-auth 门的远端 dsh——带门远端请改用 Gateway 目标。单元形态遵循设计02 §3.9，契约见03 §2.2 / 17 §9。若设置页提示远端仍是上一代宿主代次，按上条先升级远端 dsh，连接会自动恢复；这不是 SSH 凭据/端口问题。
 
 ---

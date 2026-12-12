@@ -18,6 +18,8 @@ import {
   IconFolderCloseRegular, IconFolderOpenOutlineRegular, IconTrashOutlineRegular, isBehindModal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { RowHoverCard } from './RowHoverCard.tsx'
+import { SidebarRowMenuButton } from './SidebarRowMenuButton.tsx'
+import { noticeLocaleKey } from './sidebar-notices-model.ts'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
 import { workspaceMenuActions } from './workspace-menu.ts'
 import { chamberBridge, type ChamberServerAggregate, type ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
@@ -52,7 +54,7 @@ import { AnimatedRowsMotion } from './rows/animated-rows-motion.tsx'
 import { useBlankRowEntrance } from './rows/blank-row-entrance.ts'
 import { useHoverMotionGate } from './use-hover-motion-gate.ts'
 import { ServerSectionNewSessionButton, ServerSectionRenameForm } from './server-section-controls.tsx'
-import { ROW_CARD_OPEN_DELAY_MS, createdLabel, dragOverState, hasCreationFact, projectionHasSession, projectionToLocalSearchSnapshot, rowHalf } from './server-section-model.ts'
+import { ROW_CARD_OPEN_DELAY_MS, createdLabel, hasCreationFact, projectionHasSession, projectionToLocalSearchSnapshot, rowHalf } from './server-section-model.ts'
 import cc from './sidebar-chamber.module.css'
 
 export const ServerSection = memo(function ServerSection({ server }: { server: ChamberServerAggregate }) {
@@ -68,22 +70,15 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     workspaceOrderOverride,
     sessionDrag,
     workspaceDrag,
-    setWorkspaceDrag,
     checkoutDrag,
-    setCheckoutDrag,
     serverDrag,
-    setServerDrag,
-    commitServerDrag,
-    commitWorkspaceDrag,
-    commitCheckoutDrag,
-    suppressClickRef,
+    beginSidebarDrag,
+    hoverSidebarDrag,
+    dropSidebarDrag,
     dragPressOnButtonRef,
-    workspaceDropCommitted,
-    checkoutDropCommitted,
     rowErrors,
     useContextMenu,
     rowMenuOpener,
-    renderFactorySlot,
     renaming,
     setRenaming,
     onDeleteWorkspace,
@@ -400,21 +395,12 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                 data-chamber-section={server.id}
                 // The fold state's a11y surface is the fold BUTTON's own
                 // aria-expanded — the group carries no expand semantics.
-                onDragOver={serverDrag === null
-                  ? undefined
-                  : (event) => {
-                    event.preventDefault()
-                    event.dataTransfer.dropEffect = 'move'
-                    const half = rowHalf(event)
-                    setServerDrag(current => dragOverState(current, server.id, half))
-                  }}
-                onDrop={serverDrag === null
-                  ? undefined
-                  : (event) => {
-                    event.preventDefault()
-                    if (serverDrag === null) return
-                    commitServerDrag(serverDrag, { id: server.id, half: rowHalf(event) })
-                  }}
+                onDragOver={serverDrag === null ? undefined : event => {
+                  hoverSidebarDrag(event, serverDrag.dragId, { id: server.id, half: rowHalf(event) })
+                }}
+                onDrop={serverDrag === null ? undefined : event => {
+                  dropSidebarDrag(event, serverDrag.dragId, { id: server.id, half: rowHalf(event) })
+                }}
               >
                 <ServerSectionHeader
                   server={server}
@@ -428,6 +414,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                   searchInput={searchInput}
                   focusSearchOnMount={focusSearchOnMount}
                 />
+                {addWorkspaceError !== undefined && (
+                  <div className={cc.rowError} role="alert">{addWorkspaceError}</div>
+                )}
                 {/* The source-level fold hides only the BROWSING region below
                     (capsule, source-scope git alert, workspace list); the panel
                     axis lives in the header itself (design 06 §4.7), and the
@@ -474,15 +463,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                     <div key={failure.sessionId} className={cc.rowError} role="alert">{failure.message}</div>
                   ))}
                   {/* 来源级普通警示（上游 RowActionToast 的 section 内实例化，design 06 §3.4）：
-                      点击归档行不可打开 → 纯提示，自动过期，per-shell 瞬态。归档成功 /
-                      停止并归档的就地提示条已按用户裁决移除（§3.4 Rejected alternatives）。 */}
-                  {notice !== undefined && (
-                    <div className={cc.archiveNotice} role="alert">
-                      <span className={cc.archiveNoticeText}>{t(notice === 'archivedNotOpenable'
-                        ? 'toast.archivedNotOpenable'
-                        : notice === 'sessionIdCopied' ? 'toast.sessionIdCopied' : 'toast.sessionIdCopyFailed')}</span>
-                    </div>
-                  )}
+                      点击归档行不可打开、SessionId 复制反馈与批量归档四态；纯提示、自动过期、
+                      per-shell 瞬态。上游 archived/stoppedAndArchived 两态就地条仍不在此面。 */}
+                  {notice !== undefined && (<div className={cc.archiveNotice} role="alert"><span className={cc.archiveNoticeText}>{t(noticeLocaleKey(notice))}</span></div>)}
                   {merged !== undefined ? (
                     // An active query (query !== '', the only branch that builds
                     // 'merged') replaces the whole workspace list (header/status
@@ -652,10 +635,10 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           const workspaceMenu = checkout || workspace.ungrouped || workspace.synthetic
                             || isWorktree || renamingThisWorkspace ? undefined : sidebarRowMenu(menuOpener, server, menuServer =>
                               workspaceMenuActions(menuServer, workspace.id, {
-                                t, suppressClickRef, armWorkspaceRename, onArchiveWorkspace, onDeleteWorkspace,
+                                t, armWorkspaceRename, onArchiveWorkspace, onDeleteWorkspace,
                               }))
                           const toggleFold = (): void => {
-                            if (suppressClickRef.current) return
+
                             clearPendingClick()
                             setWorkspaceFold(server.id, workspace.id, !folded)
                           }
@@ -679,10 +662,10 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                 tabIndex: 0,
                                 onContextMenu(event) {
                                   clearPendingClick()
-                                  if (workspaceMenu !== undefined && (suppressClickRef.current || isBehindModal(event.currentTarget))) event.preventDefault()
+                                  if (workspaceMenu !== undefined && isBehindModal(event.currentTarget)) event.preventDefault()
                                 },
                                 onKeyDown(event) {
-                                  if (isBehindModal(event.currentTarget) || suppressClickRef.current) {
+                                  if (isBehindModal(event.currentTarget)) {
                                     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) event.preventDefault()
                                     return
                                   }
@@ -701,17 +684,8 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                               }}
                               draggable={!renamingThisWorkspace
                                 && workspace.ungrouped !== true && workspace.synthetic !== true}
-                              // The git occupant (create/remove) cannot reach
-                              // suppressClickRef, so the whole header swallows clicks in the
-                              // drag-end trailing-click window, like the guarded fold/+/kebab.
-                              onClickCapture={(event) => {
-                                if (suppressClickRef.current) {
-                                  event.preventDefault()
-                                  event.stopPropagation()
-                                }
-                              }}
                               onDoubleClick={(event) => {
-                                if (suppressClickRef.current) return
+
                                 // While this workspace's rename is active a second double
                                 // click must not re-arm from the stale title (it would wipe
                                 // the text being typed).
@@ -734,7 +708,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                   setKeyboardFocusKey(current => (current === workspaceKey ? null : current))
                                 }
                               }}
-                              onPointerDown={workspace.ungrouped === true || workspace.synthetic === true
+                              onMouseDown={workspace.ungrouped === true || workspace.synthetic === true
                                 ? undefined
                                 : (event) => {
                                   // Same press-target guard as the source header: a gesture
@@ -743,65 +717,26 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                   // swallow its click).
                                   dragPressOnButtonRef.current = event.target instanceof Element && event.target.closest('button') !== null
                                 }}
-                              onDragStart={workspace.ungrouped === true || workspace.synthetic === true
+                              beginDrag={workspace.ungrouped === true || workspace.synthetic === true
                                 ? undefined
-                                : (event) => {
-                                  // Abort drags that began on a button —
-                                  // buttons stay pure click affordances.
+                                : (event, preview) => {
                                   if (dragPressOnButtonRef.current) {
                                     dragPressOnButtonRef.current = false
                                     event.preventDefault()
                                     return
                                   }
-                                  dragPressOnButtonRef.current = false
-                                  event.dataTransfer.effectAllowed = 'move'
-                                  event.dataTransfer.setData('text/plain', workspace.id)
-                                  // Guard the trailing click after the drag is armed.
-                                  // 派生 checkout 行：族内子序拖拽（view-prefs），不走族 resolver。
+                                  const source = { sourceId: server.id, sourceFingerprint: server.sourceFingerprint, over: null }
                                   if (checkout) {
-                                    const checkoutTarget = checkoutPathOf(workspace)
-                                    const familyMainId = checkoutFamilyMainOf(workspace)
-                                    if (checkoutTarget === undefined || familyMainId === undefined) {
+                                    const path = checkoutPathOf(workspace)
+                                    const mainId = checkoutFamilyMainOf(workspace)
+                                    if (path === undefined || mainId === undefined) {
                                       event.preventDefault()
                                       return
                                     }
-                                    suppressClickRef.current = true
-                                    checkoutDropCommitted.current = false
-                                    setCheckoutDrag({
-                                      sourceId: server.id,
-                                      rowId: workspace.id,
-                                      path: checkoutTarget,
-                                      mainId: familyMainId,
-                                      over: null,
-                                    })
-                                    return
-                                  }
-                                  suppressClickRef.current = true
-                                  workspaceDropCommitted.current = false
-                                  setWorkspaceDrag({ sourceId: server.id, workspaceId: workspace.id, over: null })
-                                }}
-                              onDragEnd={workspace.ungrouped === true
-                                ? undefined
-                                : (event) => {
-                                  if (checkout) {
-                                    if (event.dataTransfer.dropEffect === 'move' && checkoutDrag !== null && checkoutDrag.over !== null) {
-                                      commitCheckoutDrag(server, checkoutDrag, checkoutDrag.over)
-                                    } else {
-                                      setCheckoutDrag(null)
-                                    }
-                                    checkoutDropCommitted.current = false
+                                    beginSidebarDrag(event, { ...source, kind: 'checkout', rowId: workspace.id, path, mainId }, preview)
                                   } else {
-                                    if (event.dataTransfer.dropEffect === 'move' && workspaceDrag !== null && workspaceDrag.over !== null) {
-                                      commitWorkspaceDrag(server, workspaceDrag, workspaceDrag.over)
-                                    } else {
-                                      setWorkspaceDrag(null)
-                                    }
-                                    workspaceDropCommitted.current = false
+                                    beginSidebarDrag(event, { ...source, kind: 'workspace', workspaceId: workspace.id }, preview)
                                   }
-                                  // 镜像会话行复位：拖拽结束后一个 tick 清除抑制位，
-                                  // 否则尾随 click 会短路来源切换/排序/加工作区/搜索/
-                                  // 折叠/新建/kebab/归档/会话打开。
-                                  window.setTimeout(() => { suppressClickRef.current = false }, 0)
                                 }}
                             >
                               {/* 派生 checkout 行与旧 worktree 行同形（design 08 §3.2-§3.3）：可独立折叠。
@@ -868,7 +803,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                       className={cc.orphanBadge}
                                       title={t('confirm.deleteOrphan', { title: workspace.title })}
                                       onClick={() => {
-                                        if (suppressClickRef.current) return
+
                                         onDeleteWorkspace(server, workspace.id, workspace.title)
                                       }}
                                     >
@@ -899,7 +834,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                       title={t('confirm.deleteOrphan', { title: workspace.title })}
                                       aria-label={t('action.orphanedCleanup.aria', { name: workspace.title })}
                                       onClick={() => {
-                                        if (suppressClickRef.current) return
+
                                         onDeleteWorkspace(server, workspace.id, workspace.title)
                                       }}
                                     >
@@ -957,12 +892,9 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                       onClickCapture={clearPendingClick}
                                       onClick={event => { event.stopPropagation() }}
                                     >
-                                      {workspaceMenu !== undefined && renderFactorySlot('contextMenu.button', {
-                                        target: workspaceMenu,
-                                        label: t('action.menu.workspace', { name: workspace.title }),
-                                        size: 'row',
-                                        opener: menuOpener,
-                                      })}
+                                      {workspaceMenu !== undefined && <SidebarRowMenuButton target={workspaceMenu}
+                                        label={t('action.menu.workspace', { name: workspace.title })}
+                                        opener={menuOpener} expanded={menuOpen} />}
                                       <ServerSectionNewSessionButton sourceId={server.id} workspace={workspace} shortcut={newSessionShortcut} />
                                     </span>
                                   )}
@@ -987,43 +919,23 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                               role="group"
                               onDragOver={flatAccount || workspace.ungrouped === true || workspace.synthetic === true
                                 ? undefined
-                                : checkoutDragLive
-                                  // 派生 checkout 行拖拽：落点只接受**同族**的 checkout 行；
-                                  // 其它任何位置都不成为目标（跨族/跨库/真实行一律 blocked）。
-                                  ? (event) => {
-                                    event.preventDefault()
-                                    event.dataTransfer.dropEffect = 'move'
-                                    if (!checkoutDropHere(workspace)) return
-                                    setCheckoutDrag(current => dragOverState(current, workspace.id, rowHalf(event)))
-                                  }
-                                  : workspaceDrag === null
-                                || workspaceDrag.sourceId !== server.id
-                                ? undefined
-                                : (event) => {
-                                  event.preventDefault()
-                                  event.dataTransfer.dropEffect = 'move'
+                                : checkoutDragLive && checkoutDrag !== null ? event => {
+                                  const over = checkoutDropHere(workspace) ? { id: workspace.id, half: rowHalf(event) } : undefined
+                                  hoverSidebarDrag(event, checkoutDrag.dragId, over)
+                                } : workspaceDrag === null || workspaceDrag.sourceId !== server.id ? undefined : event => {
                                   const half = rowHalf(event)
-                                  if (workspaceDropBlocked(workspace.id, half)) {
-                                    // A blocked zone never becomes the target.
-                                    return
-                                  }
-                                  setWorkspaceDrag(current => dragOverState(current, workspace.id, half))
+                                  const over = workspaceDropBlocked(workspace.id, half) ? undefined : { id: workspace.id, half }
+                                  hoverSidebarDrag(event, workspaceDrag.dragId, over)
                                 }}
                               onDrop={flatAccount || workspace.ungrouped === true || workspace.synthetic === true
                                 ? undefined
-                                : checkoutDragLive
-                                  ? (event) => {
-                                    event.preventDefault()
-                                    if (checkoutDrag === null || !checkoutDropHere(workspace)) return
-                                    commitCheckoutDrag(server, checkoutDrag, { id: workspace.id, half: rowHalf(event) })
-                                  }
-                                  : workspaceDrag === null
-                                || workspaceDrag.sourceId !== server.id
-                                ? undefined
-                                : (event) => {
-                                  event.preventDefault()
-                                  if (workspaceDrag === null) return
-                                  commitWorkspaceDrag(server, workspaceDrag, { id: workspace.id, half: rowHalf(event) })
+                                : checkoutDragLive && checkoutDrag !== null ? event => {
+                                  const over = checkoutDropHere(workspace) ? { id: workspace.id, half: rowHalf(event) } : null
+                                  dropSidebarDrag(event, checkoutDrag.dragId, over)
+                                } : workspaceDrag === null || workspaceDrag.sourceId !== server.id ? undefined : event => {
+                                  const half = rowHalf(event)
+                                  const over = workspaceDropBlocked(workspace.id, half) ? null : { id: workspace.id, half }
+                                  dropSidebarDrag(event, workspaceDrag.dragId, over)
                                 }}
                             >
                               {flatAccount ? null : !hasCreationFact(workspace.createdAt) ? (
@@ -1092,7 +1004,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                                 // 一个账号可渲染成两行，锚点空间与 no-op 门都按行判定。
                                 dragAccountKey={checkout ? (workspace.familyMainId ?? workspace.id) : workspace.id}
                                 dragPlacementId={workspace.id}
-                                dragCheckoutPath={checkoutFacts?.path}
+
                               />
                               {showDisclosure && (
                                 <button
@@ -1118,7 +1030,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                           </Fragment>
                           )
                           })
-                          if (addWorkspaceError !== undefined) rowKeys.push('error:workspace-add')
                           return groups
                         })()}
                         {(flatGroupBy ? flatSessions.length === 0 : server.workspaces.length === 0) && (
@@ -1142,9 +1053,6 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                               )
                               : t('list.noWorkspaces')}
                           </div>
-                        )}
-                        {addWorkspaceError !== undefined && (
-                          <div className={cc.rowError} role="alert" data-row-key="error:workspace-add">{addWorkspaceError}</div>
                         )}
                       </>
                     </AnimatedRowsMotion>

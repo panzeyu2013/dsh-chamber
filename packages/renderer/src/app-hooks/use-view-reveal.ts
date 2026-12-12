@@ -37,7 +37,9 @@ export function useViewReveal(
   const holdStartedAt = useRef<number | null>(null)
   const [revealTick, setRevealTick] = useState(0)
   useLayoutEffect(() => {
-    const { active: selected, painted, revealSession, revealSignal } = view
+    const { active: selected, painted, sessionReveal } = view
+    const revealSignal = sessionReveal?.signal
+    const revealSession = sessionReveal?.sessionId
     if (revealSignal?.aborted) return
     const nowMs = monotonicNow()
     holdStartedAt.current = revealHoldStartedAt(holdStartedAt.current, { inFlight: selected !== painted, nowMs })

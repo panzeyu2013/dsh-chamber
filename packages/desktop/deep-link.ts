@@ -400,22 +400,6 @@ export function ensureLinuxProtocolDesktopFile(input: {
   }
 }
 
-/** Readiness decision shared by the hold/replay drain and its race tests: a ready
- * handshake may arrive before did-finish-load — hold the intent until loading is false. */
-export function canDeliverRendererDeepLink(state: {
-  ready: boolean
-  currentWindow: boolean
-  destroyed: boolean
-  loading: boolean
-  crashed: boolean
-}): boolean {
-  return state.ready
-    && state.currentWindow
-    && !state.destroyed
-    && !state.loading
-    && !state.crashed
-}
-
 /** Remote path validation shared by both entry points (parsed deep link and the equally
  * untrusted renderer-button IPC): must be absolute, ≤ 4096 chars, and free of control
  * chars / CR / LF / NUL. */

@@ -3,16 +3,25 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SidebarRootComponentProps } from './contract/slots.ts'
 import type { WorkspaceArchiveRequest } from './workspace-archive.ts'
+import type { SourceNoticeKind } from './sidebar-notices-model.ts'
 import cc from './sidebar-chamber.module.css'
 
-export function WorkspaceArchiveDialog({ request, t, onClose }: {
+const notices = {
+  archived: 'workspaceSessionsArchived',
+  active: 'workspaceSessionsActive',
+  failed: 'workspaceSessionsArchiveFailed',
+  unknown: 'workspaceSessionsArchiveUnknown',
+} as const
+
+export function WorkspaceArchiveDialog({ request, t, onClose, showNotice }: {
+  showNotice: (sourceId: string, kind: SourceNoticeKind) => void
   request: WorkspaceArchiveRequest
   t: SidebarRootComponentProps['t']
   onClose: () => void
 }) {
   const body = useRef<HTMLDivElement | null>(null)
   const submitted = useRef(false)
-  const [status, setStatus] = useState<'pending' | 'changed' | 'active' | 'failed'>()
+  const [status, setStatus] = useState<'pending' | 'changed'>()
   const pending = status === 'pending'
   useEffect(() => {
     const opener = document.activeElement
@@ -23,10 +32,14 @@ export function WorkspaceArchiveDialog({ request, t, onClose }: {
     if (submitted.current) return
     submitted.current = true
     setStatus('pending')
-    const outcome = await request.confirm().catch(() => 'failed' as const)
+    const outcome = await request.confirm().catch(() => 'unknown' as const)
     if (!body.current) return
-    if (outcome === 'archived') onClose()
-    else setStatus(outcome)
+    if (outcome === 'changed') {
+      setStatus(outcome)
+      return
+    }
+    onClose()
+    showNotice(request.sourceId, notices[outcome])
   }
   const close = () => { if (!pending) onClose() }
   return (
@@ -34,12 +47,12 @@ export function WorkspaceArchiveDialog({ request, t, onClose }: {
       open
       onClose={close}
       closeLabel={t('action.cancel')}
-      title={t('archive.workspace')}
+      title={t('menu.archiveAllSessions')}
       description={t('archive.workspace.desc', { name: request.title, source: request.sourceLabel, n: request.count })}
       footer={(
         <>
           <Button variant="outline" disabled={pending} onClick={close}>{t('action.cancel')}</Button>
-          <Button variant="outline" disabled={status !== undefined} onClick={confirm}>{t('archive.workspace')}</Button>
+          <Button variant="outline" disabled={status !== undefined} onClick={confirm}>{t('menu.archiveAllSessions')}</Button>
         </>
       )}
     >

@@ -15,6 +15,7 @@ import type {
 import { ROLLBACK_CONTINUATION_PHASES, delayedRollbackTarget } from './rollback-facts.ts'
 import { PROBE_TEXT_KEEP_TOKENS } from './runtime-probes.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
+import { formatRuntimeFloorRefusal, runtimeMeetsCompatibilityFloor } from './runtime-floor.ts'
 
 export interface ManualRollbackPreparation {
   snapshotPath: string | null
@@ -87,6 +88,8 @@ export interface ApplyOptions {
   pendingVersion: string
   /** Exact manifest version of the packaged fallback tree. */
   builtinVersion: string
+  /** Owner-supplied minimum dsh generation (design 18 §3.4); pending/rollback targets below it are refused. */
+  compatibilityFloor: string
   targetIsBuiltin?: boolean
   intentKind?: ActivationIntentKind
   sourceVersion: string | null
@@ -270,6 +273,15 @@ async function prepareJournal(opts: ApplyOptions): Promise<ActivationJournal | A
       failureKind: 'journal', error: 'builtin activation target 与 packaged manifest version 不一致',
     })
   }
+  // Floor BEFORE any snapshot or pointer switch: a below-floor target must never touch data.
+  const floor = runtimeMeetsCompatibilityFloor(pendingVersion, opts.compatibilityFloor)
+  if (!floor.ok) {
+    return makeOutcome({
+      status: 'failed', retainPending: true, retryAction: 'apply', runtimeBlocked: false,
+      failureKind: 'target-invalid',
+      error: `${formatRuntimeFloorRefusal('待应用运行时低于兼容下限', floor)}；请选择不低于下限的版本`,
+    })
+  }
   const targetValidation = deps.validateTarget(pendingVersion, targetIsBuiltin)
   if (!targetValidation.ok) {
     return makeOutcome({
@@ -397,17 +409,41 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
     })
   }
 
+  // Floor first: a below-floor rollback target can never run under this build, so its
+  // tree validity is irrelevant — the transaction must still restore the pre-swap data
+  // and then degrade to the builtin tree (P3-7). `restore-complete` reuses this.
+  const rollbackTargetBelowFloor = journal.rollbackTarget !== null
+    && !runtimeMeetsCompatibilityFloor(journal.rollbackTarget, opts.compatibilityFloor).ok
+  let degradedByFloor = false
+
+  // A builtin fallback below the owner floor can never run under this build. Refuse
+  // BEFORE restore-complete probes/spawns it, including gateway deployments whose
+  // builtin anchor is older than dshAnchorVersion (design 18 §3.5).
+  const builtinFloorRefusal = (): ApplyOutcome | null => {
+    const verdict = runtimeMeetsCompatibilityFloor(opts.builtinVersion, opts.compatibilityFloor)
+    if (verdict.ok) return null
+    return makeOutcome({
+      status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', swapAttempted: true,
+      retainPending: true, retryAction: null, runtimeBlocked: true, failureKind: 'terminal',
+      error: `${formatRuntimeFloorRefusal('内建回退运行时低于兼容下限', verdict)}；拒绝启动旧锚`,
+    })
+  }
+
   if (journal.phase === 'rollback-needed'
     || journal.phase === 'restoring'
     || journal.phase === 'restore-complete') {
     const fallbackVersion = journal.rollbackTarget ?? opts.builtinVersion
-    const fallbackValidation = deps.validateTarget(fallbackVersion, journal.rollbackTarget === null)
-    if (!fallbackValidation.ok) {
-      return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        retainPending: true, retryAction: 'apply', runtimeBlocked: true, swapAttempted: true,
-        failureKind: 'target-invalid', error: `回退运行时树无效：${fallbackValidation.error}`,
-      })
+    // A floor-refused target is never probed, so validating it could only preempt the
+    // builtin degradation with a tree-invalid verdict (the P3-7 edge).
+    if (!rollbackTargetBelowFloor) {
+      const fallbackValidation = deps.validateTarget(fallbackVersion, journal.rollbackTarget === null)
+      if (!fallbackValidation.ok) {
+        return makeOutcome({
+          status: 'failed', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
+          retainPending: true, retryAction: 'apply', runtimeBlocked: true, swapAttempted: true,
+          failureKind: 'target-invalid', error: `回退运行时树无效：${fallbackValidation.error}`,
+        })
+      }
     }
   }
 
@@ -481,40 +517,71 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
         error: 'restore-complete journal 与 current rollback pointer 不一致',
       })
     }
-    const fallbackVersion = journal.rollbackTarget ?? opts.builtinVersion
-    const fallbackAttempt = await probeWithExpectedNames(
-      () => deps.probe(fallbackVersion, journal.rollbackTarget === null, rollbackProbeSignal(opts.signal)),
-      deps,
-    )
-    const fallbackProbes = fallbackAttempt.probes
-    const fallbackVerdict = decideVerdict(
-      fallbackProbes,
-      { elapsedMs: 0, observedOnce: true, ...fallbackAttempt.expected },
-    )
-    if (fallbackVerdict === 'pass') {
-      return makeOutcome({
-        status: 'rolled-back', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
-        restoreOutcome: 'complete', swapAttempted: true,
-      })
-    }
+    // Builtin is the only fallback for a null target; it must also clear the floor.
     if (journal.rollbackTarget === null) {
-      return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', swapAttempted: true,
-        runtimeBlocked: true, failureKind: 'terminal', error: `内建回退运行时探针失败${namedProbes(failedProbeNames(fallbackProbes))}`,
-      })
+      const refusal = builtinFloorRefusal()
+      if (refusal !== null) return refusal
     }
-    try {
-      journal = advance(journal, 'fallback-builtin', deps, { rollbackTarget: null })
-    } catch (error) {
-      return makeOutcome({
-        status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', retainPending: true,
-        retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
-        error: `回退目标失败且无法记录内建降级：${errorText(error)}`,
-      })
+    // A rollback target below the floor can never run under this shell. Degrade to the
+    // builtin tree (the floor) AFTER the pre-swap data restore: the phase flips to
+    // `fallback-builtin`, the guard below skips the trusted-tree probe and the
+    // fallback-builtin block below runs (validate / stop / switch(null) / probe builtin).
+    if (rollbackTargetBelowFloor) {
+      degradedByFloor = true
+      try {
+        journal = advance(journal, 'fallback-builtin', deps, { rollbackTarget: null })
+      } catch (error) {
+        return makeOutcome({
+          status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', retainPending: true,
+          retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+          error: `回退目标低于兼容下限且无法记录内建降级：${errorText(error)}`,
+        })
+      }
+    }
+    // Floor degradation jumped straight to the builtin block: never probe/keep the tree.
+    if (journal.phase === 'restore-complete') {
+      const fallbackVersion = journal.rollbackTarget ?? opts.builtinVersion
+      const fallbackAttempt = await probeWithExpectedNames(
+        () => deps.probe(fallbackVersion, journal.rollbackTarget === null, rollbackProbeSignal(opts.signal)),
+        deps,
+      )
+      const fallbackProbes = fallbackAttempt.probes
+      const fallbackVerdict = decideVerdict(
+        fallbackProbes,
+        { elapsedMs: 0, observedOnce: true, ...fallbackAttempt.expected },
+      )
+      if (fallbackVerdict === 'pass') {
+        return makeOutcome({
+          status: 'rolled-back', snapshotPath: preSwapPath, rollbackTarget: journal.rollbackTarget,
+          restoreOutcome: 'complete', swapAttempted: true,
+        })
+      }
+      if (journal.rollbackTarget === null) {
+        return makeOutcome({
+          status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', swapAttempted: true,
+          runtimeBlocked: true, failureKind: 'terminal', error: `内建回退运行时探针失败${namedProbes(failedProbeNames(fallbackProbes))}`,
+        })
+      }
+      try {
+        journal = advance(journal, 'fallback-builtin', deps, { rollbackTarget: null })
+      } catch (error) {
+        return makeOutcome({
+          status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', retainPending: true,
+          retryAction: 'apply', runtimeBlocked: true, swapAttempted: true, failureKind: 'journal',
+          error: `回退目标失败且无法记录内建降级：${errorText(error)}`,
+        })
+      }
     }
   }
 
   if (journal.phase === 'fallback-builtin') {
+    const refusal = builtinFloorRefusal()
+    if (refusal !== null) return refusal
+    // A resumed fallback-builtin journal no longer stores its rollback target; the
+    // immutable pre-swap facts still prove whether that target was below the floor.
+    const derivedTarget = initial.phase === 'fallback-builtin' ? delayedRollbackTarget(initial) : null
+    const floorDegraded = degradedByFloor
+      || (derivedTarget !== null && !runtimeMeetsCompatibilityFloor(derivedTarget, opts.compatibilityFloor).ok)
     const builtinValidation = deps.validateTarget(opts.builtinVersion, true)
     if (!builtinValidation.ok) {
       return makeOutcome({
@@ -542,14 +609,17 @@ async function continueRollback(opts: ApplyOptions, initial: ActivationJournal):
       builtinProbes,
       { elapsedMs: 0, observedOnce: true, ...builtinAttempt.expected },
     )
+    const builtinFailureNames = failedProbeNames(builtinProbes).join(', ') || '未报告名称'
     return makeOutcome({
       status: 'failed', snapshotPath: preSwapPath, restoreOutcome: 'complete', swapAttempted: true,
       retainPending: builtinVerdict !== 'pass',
       retryAction: builtinVerdict !== 'pass' ? 'apply' : null,
       runtimeBlocked: builtinVerdict !== 'pass', failureKind: 'terminal',
       error: builtinVerdict === 'pass'
-        ? '可信回退目标探针失败，已落内建运行时'
-        : `可信回退目标与内建运行时探针均失败（内建：${failedProbeNames(builtinProbes).join(', ') || '未报告名称'}）`,
+        ? (floorDegraded ? '回退目标低于兼容下限，已落内建运行时' : '可信回退目标探针失败，已落内建运行时')
+        : (floorDegraded
+          ? `回退目标低于兼容下限且内建运行时探针失败（内建：${builtinFailureNames}）`
+          : `可信回退目标与内建运行时探针均失败（内建：${builtinFailureNames}）`),
     })
   }
 
@@ -587,6 +657,18 @@ async function runApplyTransaction(opts: ApplyOptions): Promise<ApplyOutcome> {
     return continueRollback(opts, journal)
   }
 
+  // A resumed journal (already past prepareJournal) may carry an old-shell target.
+  // Refuse before probing it; the journal/snapshot evidence is retained for recovery.
+  const resumedFloor = runtimeMeetsCompatibilityFloor(pendingVersion, opts.compatibilityFloor)
+  if (!resumedFloor.ok) {
+    const targetPointer = journal.targetIsBuiltin ? null : pendingVersion
+    const switched = currentPointer(deps) === targetPointer
+    return makeOutcome({
+      status: 'failed', snapshotPath: preSwapPath, retainPending: true, retryAction: 'apply',
+      runtimeBlocked: switched, swapAttempted: switched, failureKind: 'target-invalid',
+      error: formatRuntimeFloorRefusal(`journal 目标 ${pendingVersion} 低于兼容下限`, resumedFloor),
+    })
+  }
   const targetValidation = deps.validateTarget(pendingVersion, journal.targetIsBuiltin)
   if (!targetValidation.ok) {
     const targetPointer = journal.targetIsBuiltin ? null : pendingVersion

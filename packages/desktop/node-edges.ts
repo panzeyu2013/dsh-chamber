@@ -30,6 +30,7 @@ export const HOST_INBOUND = {
   deepLink: '__host.deepLink',
   rendererLifecycle: '__host.rendererLifecycle',
   quitFacts: '__host.quitFacts',
+  updateTasks: '__host.updateTasks',
   nativeUpdatePhase: '__host.nativeUpdatePhase',
   /** 调试模式启动期回读（shell→sidecar 单向事实）：Swift 在启动 reconcile 里按
    *  持久值应用 isInspectable 后，把实测回读报给 sidecar，供 settings 投影在
@@ -91,11 +92,14 @@ export const HOST_RENDERER_LIFECYCLE_EVENTS = [
 
 export type HostRendererLifecycleEvent = (typeof HOST_RENDERER_LIFECYCLE_EVENTS)[number]
 
+type HostInboundOutcome = { ok: boolean; result?: unknown; error?: string }
+type UpdateTaskRequest = { action: 'inspect' | 'inspect-quit' } | { action: 'prepare'; token: string }
+
 export interface NodeEdgesDeps {
   /** 发 edge 请求并等 Swift 应答（edgeId 关联由调用方保证唯一）。 */
   sendEdge(method: string, payload: unknown): Promise<unknown>
   /** 发单向 notify（不期待应答）。 */
-  sendNotify(event: string, payload: unknown): void
+  sendNotify(event: string, payload: unknown): unknown
   /** 深链入站汇；缺省未注入 → 入站 loud 拒绝（绝不静默丢弃）。 */
   onDeepLink?: (url: string) => void
   /** 渲染器生命周期入站汇 → core onRendererLifecycle；缺省未注入 → loud 拒绝。 */
@@ -103,13 +107,13 @@ export interface NodeEdgesDeps {
   /** 原生更新阶段入站汇（冻结接口）：接到 update-headless.applyNativePhase，使
    *  Swift Sparkle 阶段与 Electron 走同一 UpdateState 投影；缺省 → loud 拒绝。 */
   nativeUpdatePhase?: (input: NativeUpdatePhaseInput) => void
-  /** 关窗/退出决策投影：输入 Swift 宿主事实，输出 core 依 chamber settings +
-   *  本地实例在跑判据的决策（shouldHideToTray / computeQuitRisk 单源在 core）；
-   *  缺省未注入 → loud 拒绝（宿主必须走保守路径，绝不静默放行退出）。 */
+  /** Swift reads live host task facts on the quit leg only. */
   projectQuitFacts?: (input: {
     quitRequested: boolean
     recoveryAvailable: boolean
-  }) => { hideOnClose: boolean; quitNeedsConfirm: boolean; quitReasons: string[] }
+    updatePending: boolean
+  }) => Promise<{ hideOnClose: boolean; quitNeedsConfirm: boolean; quitReasons: string[]; installToken?: string }>
+  updateTasks?: (input: UpdateTaskRequest) => Promise<unknown>
   /** 调试模式启动期回读汇（__host.debugModeApplied）：Swift 启动 reconcile 应用
    *  isInspectable 后的实测回读 → core 的 debugRuntime holder。缺省未注入 →
    *  loud 拒绝（绝不静默丢弃：丢掉它设置页整场只显示「未知」）。 */
@@ -152,7 +156,7 @@ function jsonSafe(value: unknown): unknown {
 export type NodeEdges = HostEdges & {
   /** W4：等真实腿回执的徽标写入（HostEdges.setBadge 的同步契约保持不变）。 */
   setBadgeAndWait(count: number): Promise<HostSetBadgeResult>
-  handleHostInbound(method: string, payload: unknown): { ok: boolean; result?: unknown; error?: string }
+  handleHostInbound(method: string, payload: unknown): HostInboundOutcome | Promise<HostInboundOutcome>
   /** 公开 edge 转发（NodeEdges 附加成员，不改 HostEdges 契约）：resolve = Swift
    *  leg 应答 ok；reject = transport {ok:false} / leg 错误；edgeId 关联由
    *  deps.sendEdge 实现侧（sidecar-entry pendingEdges 表）保证。 */
@@ -331,15 +335,12 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
   // 字面量按附加成员面标注，Object.assign 后即满足 NodeEdges 返回类型（setBadgeAndWait 可选成员在此实装）。
   const edges: HostEdges & Pick<NodeEdges, 'setBadgeAndWait'> = {
     rendererPush(channel, payload) {
-      // 交付信号必须诚实：无窗时必须返回 false，core 据此 hold/rollback/复位
-      // ready 位；恒 true 会让通知打开/深链/唤醒事件静默丢失。
-      // 交付门 = 共享 roundtrip 判定（rendererPushDelivered，两侧唯一实现）；
-      // 未投递就**不发**，否则隐藏/已死窗会收到重复投递。
-      const delivered = rendererPushDelivered(facts.mainWindowAlive, facts.webViewContentAlive)
-      if (delivered) {
-        deps.sendNotify('rendererPush', { channel, payload: jsonSafe(payload) })
-      }
-      return delivered
+      return edges.rendererPushResult!(channel, payload) === 'queued'
+    },
+    rendererPushResult(channel, payload) {
+      if (!rendererPushDelivered(facts.mainWindowAlive, facts.webViewContentAlive)) return 'retryable'
+      const result = deps.sendNotify('rendererPush', { channel, payload })
+      return result === 'retryable' || result === 'permanent' ? result : 'queued'
     },
 
     showNativeNotification(spec: NativeNotificationSpec, clickRoute) {
@@ -537,7 +538,7 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
   }
 
   /** sidecar-entry 把 __host.* 入站 method 分派到这里（result 仅请求-应答型有意义）。 */
-  function handleHostInbound(method: string, payload: unknown): { ok: boolean; result?: unknown; error?: string } {
+  function handleHostInbound(method: string, payload: unknown): HostInboundOutcome | Promise<HostInboundOutcome> {
     const p = (payload ?? {}) as Record<string, unknown>
     switch (method) {
       case HOST_INBOUND.notifyClicked: {
@@ -584,16 +585,22 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
       case HOST_INBOUND.quitFacts: {
         const quitRequested = p.quitRequested
         const recoveryAvailable = p.recoveryAvailable
-        if (typeof quitRequested !== 'boolean' || typeof recoveryAvailable !== 'boolean') {
+        const updatePending = p.updatePending === undefined ? false : p.updatePending
+        if (typeof quitRequested !== 'boolean' || typeof recoveryAvailable !== 'boolean' || typeof updatePending !== 'boolean') {
           return { ok: false, error: 'sidecar-edges:quit-facts-invalid-input' }
         }
         if (deps.projectQuitFacts === undefined) {
           return { ok: false, error: 'sidecar-edges:quit-facts-sink-unavailable' }
         }
-        return {
-          ok: true,
-          result: deps.projectQuitFacts({ quitRequested, recoveryAvailable }),
+        return deps.projectQuitFacts({ quitRequested, recoveryAvailable, updatePending }).then(result => ({ ok: true, result }))
+      }
+      case HOST_INBOUND.updateTasks: {
+        if (deps.updateTasks === undefined) return { ok: false, error: 'update-tasks-unavailable' }
+        if (p.action === 'inspect' || p.action === 'inspect-quit') {
+          return deps.updateTasks({ action: p.action }).then(result => ({ ok: true, result }))
         }
+        if (p.action !== 'prepare' || typeof p.token !== 'string') return { ok: false, error: 'update-tasks-invalid-input' }
+        return deps.updateTasks({ action: 'prepare', token: p.token }).then(result => ({ ok: true, result }))
       }
       case HOST_INBOUND.debugModeApplied: {
         const enabled = p.enabled

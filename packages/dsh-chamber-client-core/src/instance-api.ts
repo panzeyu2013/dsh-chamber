@@ -39,9 +39,9 @@ import {
 } from '@dsh-chamber/dsh-chamber-wire'
 export { basenameOf } from './session-display.ts'
 export { InstanceRpcError } from './instance-rpc-error.ts'
-// The archive-confirm phase's public surface: the refusal classifier and the
-// activity types (the sidebar's confirmation maps them to rows). The individual
-// decoders stay package-internal.
+export { NotForwardedError } from './instance-call-errors.ts'
+// Archive confirmation exposes the refusal classifier and activity types.
+// The individual decoders stay package-internal.
 export { sessionArchiveRefusal } from './instance-mutation-values.ts'
 export type { SessionArchiveActivity, SessionArchiveActivityItem } from './instance-mutation-values.ts'
 

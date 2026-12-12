@@ -15,7 +15,7 @@
  * 零运行时 import 是刻意的：单测用 node 直跑 .ts（类型擦除），不需要 workspace 安装；
  * 唯一 import 是 client-core 的**类型**（D2 契约词汇），类型 import 不进运行图。
  */
-import type { ResidentShellState } from '@dsh-chamber/dsh-chamber-client-core'
+import type { ResidentReleaseFact, ResidentShellState } from '@dsh-chamber/dsh-chamber-client-core'
 
 /** 发布端上报的壳状态（D2 契约词汇；单一来源，不在本面板重写一份）。 */
 export type ResidentState = ResidentShellState
@@ -41,7 +41,7 @@ export interface ResidentFactLike {
 /** 常驻快照的只读视图（sources + 最近一次释放事实；counts 本面板不用，故不解码）。 */
 export interface ResidentSnapshotView {
   sources: readonly ResidentFactLike[]
-  lastRelease?: { sourceId: string; reason: 'manual' | 'cap' | 'pressure'; at: number }
+  lastRelease?: ResidentReleaseFact
 }
 
 /** 契约词汇全集：Record<ResidentState, true> 让 D2 新增状态时**本文件 typecheck 变红**
@@ -54,7 +54,6 @@ const RESIDENT_STATE_SET: Readonly<Record<ResidentState, true>> = Object.freeze(
   released: true,
 })
 const RESIDENT_STATES: readonly ResidentState[] = Object.keys(RESIDENT_STATE_SET) as ResidentState[]
-const RELEASE_REASONS: readonly ('manual' | 'cap' | 'pressure')[] = ['manual', 'cap', 'pressure']
 
 /** 宽松结构守卫（与 todo-prefs / settings 归一同一套私有实现，不引共享库）。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -104,17 +103,10 @@ export function decodeResidentSnapshot(raw: unknown): ResidentSnapshotView {
   }
   const view: ResidentSnapshotView = { sources }
   const release = raw.lastRelease
-  if (isRecord(release)
-    && typeof release.sourceId === 'string' && release.sourceId !== ''
-    && typeof release.reason === 'string'
-    && (RELEASE_REASONS as readonly string[]).includes(release.reason)) {
+  if (isRecord(release) && typeof release.sourceId === 'string' && release.sourceId !== '') {
     const at = nonNegativeFinite(release.at)
-    if (at !== undefined) {
-      view.lastRelease = {
-        sourceId: release.sourceId,
-        reason: release.reason as 'manual' | 'cap' | 'pressure',
-        at,
-      }
+    if (at !== undefined) view.lastRelease = {
+      sourceId: release.sourceId, at, ...(release.automatic === true ? { automatic: true } : {}),
     }
   }
   return view
@@ -289,32 +281,12 @@ export function releaseClick(arm: ReleaseArmState, id: string, now: number): Rel
 
 // ---- 最近一次释放（观察面：来源 + 原因）----
 
-export type ResidentReleaseReasonKey =
-  | 'generalResidentReleaseReasonManual'
-  | 'generalResidentReleaseReasonCap'
-  | 'generalResidentReleaseReasonPressure'
-
-/** 释放原因 → 词典键（契约三值全覆盖；未知原因不展示，绝不猜）。 */
-export function releaseReasonKey(reason: 'manual' | 'cap' | 'pressure'): ResidentReleaseReasonKey {
-  switch (reason) {
-    case 'manual': return 'generalResidentReleaseReasonManual'
-    case 'cap': return 'generalResidentReleaseReasonCap'
-    case 'pressure': return 'generalResidentReleaseReasonPressure'
-  }
-}
-
-export interface ResidentLastReleaseView {
-  label: string
-  reasonKey: ResidentReleaseReasonKey
-}
-
-/** 最近释放行：来源标签取快照里该 id 的 label（缺失回落 id）；原因映射成词典键。 */
-export function lastReleaseView(snapshot: ResidentSnapshotView): ResidentLastReleaseView | undefined {
+/** Label of the source whose release finished most recently. */
+export function lastReleasedSourceLabel(snapshot: ResidentSnapshotView): string | undefined {
   const release = snapshot.lastRelease
   if (release === undefined) return undefined
-  const fact = snapshot.sources.find(source => source.id === release.sourceId)
-  const label = fact !== undefined && fact.label.trim() !== '' ? fact.label.trim() : release.sourceId
-  return { label, reasonKey: releaseReasonKey(release.reason) }
+  const label = snapshot.sources.find(source => source.id === release.sourceId)?.label.trim()
+  return label || release.sourceId
 }
 
 // ---- 内存读数投影（D4）----

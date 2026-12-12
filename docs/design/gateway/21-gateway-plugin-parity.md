@@ -169,7 +169,7 @@ P(instance) = B₀ ∪ S ∪ F
 - `protected = name ∈ P`，且**唯一含义**是「name ∈ P」（不是「这个后端装不了它」）：官方 scope 的装面保守是写面/传输能力事实，写面不存在后不在读面撒谎；因此 ssh 上不在 P 内的官方行仍 `protected: false`。
 - `role` 分类（`derivePluginRows`，输入 `dependencies`/`bundles`/B₀/S）：`seed`（name ∈ S）→ `composition`（name ∈ B₀）→ `layer`（name ∈ live bundles）→ `materialized`（spec 是 materialize 值）→ `third-party`。
 - P 不可派生时：行仍按事实投影（role 照算，`protected` 全 false；`derivePluginRows({protectedSet:null})`），读面不因缺 F 而静默扩大或收窄保护面。
-- **P 的分量示例**：`B₀` = 模板默认组合快照（`PROFILE_BUNDLES_SNAPSHOT`，如 `@deepseek-ai/dsh-base` / `dsh-web-app`）；`S` = `@dsh-chamber/*` 播种包；`F` = 运行时闭包中的 `@deepseek-ai/*`；官方 opt-in 层 `@deepseek-ai/dsh-experimental-*` 由 C11 白名单判据（`runtime-family.ts` 的 `RUNTIME_FAMILY_OPT_IN_ALLOWED`）判定是否可信进入闭包；渲染端不持有镜像谓词，只消费投影 `rows[].protected`。
+- **P 的分量示例**：`B₀` = 模板默认组合快照（`PROFILE_BUNDLES_SNAPSHOT`，如 `@deepseek-ai/dsh-base` / `dsh-web-app`）；`S` = `@dsh-chamber/*` 播种包；`F` = 运行时闭包中的 `@deepseek-ai/*`；官方 opt-in 层（`@deepseek-ai/dsh-experimental-*` 与 vendor `packages/experimental/**` 的去前缀名）由 C11 白名单判据（`runtime-family.ts` 的 `RUNTIME_FAMILY_OPT_IN_ALLOWED` + vendor 派生集合）判定是否可信进入闭包；渲染端不持有镜像谓词，只消费投影 `rows[].protected`。
 - `deriveProtectedSet` 失败判据：任一分量出现非字符串/空名、F 为空集、或三分量全空 ⇒ `ok:false`（绝不返回「有效的空保护集」）。
 
 #### 6.11.4 F 事实源与可信性
@@ -195,7 +195,7 @@ P(instance) = B₀ ∪ S ∪ F
 
 | 门 | 断言 | 红意味着 |
 |---|---|---|
-| **C11** | 运行时线闭包含核心（`dsh`/`dsh-base`/`dsh-web-app`）、不含 dev/test 包、官方 `dsh-experimental-*` 按登记白名单双向判定（未登记红 / 已登记缺席红）；实例树物化时枚举 == 闭包 − 其他平台 `node-addon-system-*`/`libreoffice-kit-*`。核心/禁名判据与锁文件解析器直接 import 运行时模块（`protected-plugins.ts`，单一来源）；门禁另有 ≥200 名的解析健全性下限（CI 专属）；本门只判名字集 | F 来源选错（如误用含 opt-in 段的源码线 vendor 树）或上游族集合漂移 ⇒ 停升级、改派生 |
+| **C11** | 运行时线闭包含核心（`dsh`/`dsh-base`/`dsh-web-app`）、不含 dev/test 包、官方 experimental（`dsh-experimental-*` 与 vendor `packages/experimental/**` 的去前缀名）按登记白名单 + vendor 派生集合双向判定（未登记红 / 已登记缺席红）；实例树物化时枚举 == 闭包 − 其他平台 `node-addon-system-*`/`libreoffice-kit-*`。核心/禁名判据与锁文件解析器直接 import 运行时模块（`protected-plugins.ts`，单一来源）；门禁另有 ≥200 名的解析健全性下限（CI 专属）；本门只判名字集 | F 来源选错（如误用含 opt-in 段的源码线 vendor 树）或上游族集合漂移 ⇒ 停升级、改派生 |
 | **C12** | 上游源码仍以 `dsh.profile.bundles` 承载层列表、以 `dsh.bundle.patch` 声明层、web 模板默认组合不变、profile workspace 仍是 `nodeLinker: hoisted` + `autoInstallPeers: false`（`pnpm-workspace.yaml`，由上游 `initProfile` 写） | 上游改 profile 格式/默认组合/链接器 ⇒ 停升级，改 B₀ 快照与派生 |
 | **C13** | `HOST_*_PACKAGE_NAME` ↔ `HOST_*_INSERT` ↔ `CHAMBER_HOST_PACKAGES` 三面一一对应 | 策略与播种机制脱节（S 分量失真） |
 | **C14** | 宿主 manifest 字段集三方一致（`plugin-sync.ts` producer ↔ `preload.cts` ↔ `renderer/src/global.d.ts`）；行类型单源：`@dsh-chamber/dsh-chamber-wire/plugin-row` 是 `PluginRow`/`PluginRowRole` 唯一定义，五个消费方（control-plane、client-core pass-through、`preload.cts`、renderer `global.d.ts`、settings-connections）只 import/export type 且绑定期待名——本地同名重声明或引用面漂移即红 | 约束投影与行模型漂移（ipc-surface-mirror 只覆盖宿主接口面；行类型从三方文本镜像改为单源+禁重声明） |
@@ -220,6 +220,7 @@ P(instance) = B₀ ∪ S ∪ F
 开放项的当前结论在 owning design 的「已知限制」段与 [`TODO.md`](../../progress/TODO.md)；本节只留契约性决策遗留。
 
 - **受保护集合与代耦合**（§6.11）：ssh 装面放开需先给 ssh 加远端 family 读（扩 exec 面，[13](./13-remote-plugin-management.md) §7.2 纪律，单独评审）；跨代 override 入口 v1 默认阻断且不提供；snapshot restore 路由仍二期。
+- **C11 的派生面（现行契约）**：`RUNTIME_FAMILY_OPT_IN_ALLOWED` 显式登记运行时闭包里的官方 experimental 名（含上游去前缀的 `packages/experimental/**` 名字）；C11 另从 vendor `packages/experimental/**` 派生集合，对 F 中未登记的新名字会红。`verify-opt-in-bundles.mjs` 同时扫描 `vendor/harness-checkout/packages/**` 与公开 `apps/**`，并要求 `hidden-by-default` 不得与 `HIDDEN_BUNDLES` 同时命中（页面隐藏用 `hidden-from-plugin-page`）。新增 experimental 名进 F 仍须人工登记白名单，这是有意的双向保鲜。
 - **本地面载的已知边角**：scripts 默认允许下 `dsh plugin add` 的 pnpm 是否读取 profile/.npmrc、是否向子进程暴露 npm 令牌环境——据实收紧（不允许扩大暴露）。
 - **`GET /chamber/plugins/installed` 只读**：不施加 `runtime_busy` 退避（客户端无需短退避重试）。
 - **实机 E2E 矩阵（ssh+gateway 双通道）**：发布前按 §9 执行；archive-pick 的 Windows/Linux 腿随桌面腿冻结（[`electron-frozen.md`](../../progress/electron-frozen.md)），不在范围。

@@ -26,7 +26,7 @@ final class BrowserGuestLeaseTests: XCTestCase {
         _ = mint(&book, lease: "L1", tabId: "tab-1")
         // 同一 tab occurrence 只允许一个 guest（重复/伪造 lease 一律拒绝）。
         XCTAssertEqual(mint(&book, lease: "L2", tabId: "tab-1").failureValue, .duplicateTab)
-        // D9：不设 per-tab / per-source 上限（总量由 N-ctx 12 与 WebKit 内存压力约束），
+        // D9：租约账本允许每个来源持有多于旧配额的标签。
         // 超过旧常量（perSource 8 / global 32）后仍必须能 mint。
         for index in 0..<40 {
             let lease = "bulk-\(index)"
@@ -61,6 +61,16 @@ final class BrowserGuestLeaseTests: XCTestCase {
         XCTAssertEqual(book.retire(sourceId: "dsh-a").count, 1)
         XCTAssertTrue(book.entries.isEmpty)
         XCTAssertTrue(book.retire(sourceId: "dsh-a").isEmpty)
+    }
+
+    func testDelayedRetirementPreservesNewIncarnation() {
+        var book = BrowserGuestLeaseBook()
+        _ = book.mint(lease: "old", tabId: "old-tab", sessionId: "s", sourceId: "dsh-a",
+                      sourceFingerprint: "old", partitionKey: "old|w", documentId: "doc", mayForward: true)
+        _ = book.mint(lease: "new", tabId: "new-tab", sessionId: "s", sourceId: "dsh-a",
+                      sourceFingerprint: "new", partitionKey: "new|w", documentId: "doc", mayForward: true)
+        XCTAssertEqual(book.retire(sourceId: "dsh-a", fingerprint: "old").map(\.lease), ["old"])
+        XCTAssertNotNil(book.entries["new"])
     }
 
     // MARK: - 通道常量（与 E1 生成物逐字锁步）

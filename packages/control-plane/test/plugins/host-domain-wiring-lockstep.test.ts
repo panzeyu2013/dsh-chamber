@@ -51,6 +51,7 @@ import {
 import {
   HOST_DOMAIN_PROBE_NAMES,
   REQUIRED_ACTIVATION_PROBES,
+  activationProbeKey,
   activationProbeNamesForDomains,
 } from '../../../dsh-runtime/src/activation-gate.ts'
 import { runRuntimeActivationProbes, type RuntimeProbeCall } from '../../../dsh-runtime/src/runtime-probes.ts'
@@ -61,6 +62,7 @@ import {
   type ChamberHostPackageSeed,
 } from '../../../desktop/plugin-sync.ts'
 import { chamberHostSourceDirsFor } from '../../../desktop/sidecar-ctx.ts'
+import { HOST_IDENTITY_METHOD } from '../../src/rpc-envelope.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 
@@ -186,7 +188,7 @@ function recordingCall(observed: Array<{ method: string; payload: unknown }>): R
       error.code = 'session/not-found'
       throw error
     }
-    if (method === 'desktopFiles/canOpen') return { result: { value: true } }
+    if (method === HOST_IDENTITY_METHOD) return { result: { value: true } }
     if (method === 'settings/describe') return { result: { value: { writable: true, namespaces: [] } } }
     return { result: { value: CANONICAL_DOMAIN_VALUE[method] ?? null } }
   }
@@ -209,7 +211,7 @@ test('③ runtime-probes.ts closes its per-domain branch over every registry dom
         hostDomainNames: [domain],
       })
       assert.deepEqual(
-        results.map(result => result.name),
+        results.map(activationProbeKey),
         [...activationProbeNamesForDomains([domain])],
         domain + ': the expected exact probe set',
       )

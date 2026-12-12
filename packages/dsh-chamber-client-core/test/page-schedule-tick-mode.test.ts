@@ -1,4 +1,3 @@
-// The default waits for one render frame per interval. Diagnostics can still isolate the timer's cost.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -8,18 +7,20 @@ import {
   normalizePageTickIntervalMs,
   normalizePageTickMode,
   hadSchedulingGap,
+  observePageScheduling,
   pageScheduleSnapshot,
   resetPageScheduleForTests,
   startPageScheduleProbe,
 } from '../src/page-schedule.ts'
 
-test('mode/interval normalization: unknown values use the sampled render probe', () => {
-  assert.equal(normalizePageTickMode(undefined), 'sampled-raf')
-  assert.equal(normalizePageTickMode(null), 'sampled-raf')
+test('mode/interval normalization: the default requests frames on demand', () => {
+  assert.equal(normalizePageTickMode(undefined), 'on-demand')
+  assert.equal(normalizePageTickMode(null), 'on-demand')
+  assert.equal(normalizePageTickMode('sampled-raf'), 'sampled-raf')
   assert.equal(normalizePageTickMode('raf'), 'raf')
   assert.equal(normalizePageTickMode('timer'), 'timer')
   assert.equal(normalizePageTickMode('off'), 'off')
-  assert.equal(normalizePageTickMode('TURBO'), 'sampled-raf')
+  assert.equal(normalizePageTickMode('TURBO'), 'on-demand')
   assert.equal(normalizePageTickIntervalMs(undefined), DEFAULT_PAGE_TICK_INTERVAL_MS)
   assert.equal(normalizePageTickIntervalMs(16), 16)
   assert.equal(normalizePageTickIntervalMs(1000), 1000)
@@ -73,10 +74,11 @@ test('off mode produces no heartbeat', () => withGlobals(async () => {
 }))
 
 
-test('the default requests one frame per sample and parks while hidden', t => {
+test('the sampled frame diagnostic parks while the document is hidden', t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
   const global = globalThis as Record<string, unknown>
   const previous = [global.document, global.requestAnimationFrame, global.cancelAnimationFrame]
+  global[PAGE_TICK_MODE_KEY] = 'sampled-raf'
   const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
   const frames = new Map<number, () => void>()
   let frame = 0
@@ -138,6 +140,7 @@ test('the default requests one frame per sample and parks while hidden', t => {
     assert.equal(frame, 4, 'disposal leaves no timer or visibility-driven work')
   } finally {
     dispose()
+    delete global[PAGE_TICK_MODE_KEY]
     for (const [index, key] of ['document', 'requestAnimationFrame', 'cancelAnimationFrame'].entries()) {
       if (previous[index] === undefined) delete global[key]
       else global[key] = previous[index]
@@ -145,3 +148,102 @@ test('the default requests one frame per sample and parks while hidden', t => {
     resetPageScheduleForTests()
   }
 })
+
+test('bounded observations share frame work and retain proof across occlusion and cleanup', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
+  const global = globalThis as Record<string, unknown>
+  const saved = [global.document, global.requestAnimationFrame, global.cancelAnimationFrame]
+  const frames = new Map<number, () => void>()
+  let issued = 0
+  global.document = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true })
+  global.requestAnimationFrame = (callback: () => void) => { frames.set(++issued, callback); return issued }
+  global.cancelAnimationFrame = (handle: number) => { frames.delete(handle) }
+  let shellVisible = true
+  let listener: (() => void) | undefined
+  const setShellVisibility = (visible: boolean) => { shellVisible = visible; listener?.() }
+  const dispose = startPageScheduleProbe({
+    current: () => shellVisible,
+    subscribe: callback => { listener = callback; return () => { listener = undefined } },
+  })
+  try {
+    const tick = () => t.mock.timers.tick(DEFAULT_PAGE_TICK_INTERVAL_MS)
+    tick()
+    tick()
+    assert.equal(issued, 0, 'idle timers never ask for a frame')
+    const first = observePageScheduling()
+    const second = observePageScheduling()
+    tick()
+    const stalledFrom = Date.now()
+    const staleFrame = frames.get(1)
+    assert.ok(staleFrame)
+    for (let sample = 0; sample < 4; sample++) tick()
+    assert.equal(frames.size, 1, 'the two reads share one pending sample even while the timer runs')
+    assert.equal(pageScheduleSnapshot().lastTickAt, Date.now(), 'a render stall can coexist with a responsive event loop')
+    assert.equal(first.hadGap(stalledFrom + 500), true)
+    setShellVisibility(false)
+    assert.equal(frames.size, 0)
+    staleFrame()
+    t.mock.timers.tick(1_200)
+    setShellVisibility(true)
+    tick()
+    setShellVisibility(false)
+    t.mock.timers.tick(1_200)
+    setShellVisibility(true)
+    const resumed = observePageScheduling()
+    t.mock.timers.tick(20)
+    assert.equal(resumed.hadGap(), false,
+      'a read dispatched at the recovery edge does not inherit the closed gap')
+    resumed.dispose()
+    t.mock.timers.tick(1)
+    assert.equal(hadSchedulingGap(stalledFrom + 1, stalledFrom + 500), false, 'the passive view refers to the latest gap')
+    assert.equal(first.hadGap(stalledFrom + 500), true, 'the first stall survived cancelling its frame')
+    first.dispose()
+    tick()
+    assert.equal(frames.size, 1, 'releasing the first read leaves the shared sample for the second')
+    second.dispose()
+    assert.equal(frames.size, 0, 'the last release cancels its frame')
+    assert.equal(first.hadGap(stalledFrom + 500), true, 'an earlier deadline can be classified after cleanup')
+    const issuedAtRelease = issued
+    tick()
+    assert.equal(issued, issuedAtRelease, 'the page falls back to the idle timer')
+  } finally {
+    dispose()
+    for (const [index, key] of ['document', 'requestAnimationFrame', 'cancelAnimationFrame'].entries()) {
+      if (saved[index] === undefined) delete global[key]
+      else global[key] = saved[index]
+    }
+    resetPageScheduleForTests()
+  }
+})
+
+test('a visibility callback preserves earlier timer silence without charging newly dispatched reads', t => withGlobals(async () => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
+  let visible = true
+  let onVisibility: (() => void) | undefined
+  const uninstall = startPageScheduleProbe({
+    current: () => visible,
+    subscribe: callback => { onVisibility = callback; return () => { onVisibility = undefined } },
+  })
+  try {
+    t.mock.timers.tick(DEFAULT_PAGE_TICK_INTERVAL_MS)
+    const before = observePageScheduling()
+    t.mock.timers.setTime(2_600)
+    visible = false
+    onVisibility?.()
+    visible = true
+    onVisibility?.()
+    const resumed = observePageScheduling()
+    t.mock.timers.tick(30)
+    assert.equal(before.hadGap(), true, 'the renderer was silent before the visibility event ran')
+    assert.equal(resumed.hadGap(), false, 'the new request dispatched after the earlier gap')
+    before.dispose()
+    resumed.dispose()
+    t.mock.timers.setTime(5_000)
+    const fresh = observePageScheduling()
+    assert.equal(resumed.hadGap(), false, 'later timer silence is outside the disposed read')
+    assert.equal(fresh.hadGap(), false, 'dispatch closes older timer silence even without a visibility event')
+    fresh.dispose()
+  } finally {
+    uninstall()
+  }
+}))

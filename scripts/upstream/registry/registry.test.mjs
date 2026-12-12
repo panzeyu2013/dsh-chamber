@@ -86,7 +86,7 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
   // 计数以本文件下方 verifierForks 的 deepEqual 为唯一来源，注释不重复计数。
   assert.equal(
     createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 16),
-    '4356834e0091614a',
+    '9abbeff291ca0925',
     '分类桶形状变了（桶间搬家或增删文件）——必须同批改本断言的哈希；当前形状：' + JSON.stringify(shape),
   )
   assert.deepEqual(
@@ -105,6 +105,7 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
       'src/client/stream-forensics.ts#createStreamForensicsReporter',
       'src/client/stream-stall-policy.ts#decideStreamStallAction',
       'src/core.ts#OpenInAppError',
+      'src/index.ts#GitWorktreeGateway',
       'src/client/document-theme.ts#createDocumentThemeProjector',
       'src/client/index.ts#apply',
       'src/client/store-core.ts#createLayoutStore',
@@ -121,9 +122,9 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
       'packages/desktop/shortcuts-bridge.ts#DESKTOP_SHORTCUTS_CHANNELS',
       'packages/desktop/shortcuts-bridge.ts#DesktopShortcutsBridge',
       'packages/desktop/shortcuts-bridge.ts#desktopKeyEvent',
-      'packages/desktop/chamber-lock.ts#acquireChamberLock',
-      'packages/desktop/fatal-report.ts#CONSOLE_RING_BYTES',
-      'packages/desktop/shell-locale.ts#resolveShellLocale',
+      'macos/Sources/DSHChamber/AppDelegate.swift#requestQuitFromRecovery',
+    'packages/desktop/chamber-lock.ts#acquireChamberLock',
+        'packages/desktop/shell-locale.ts#resolveShellLocale',
       'packages/desktop/startup-error.ts#planStartupRecovery',
       'packages/desktop/update-confirmation.ts#parseConfirmationRevision',
       'packages/desktop/update-headless.ts#selectLatestReleaseVersion',
@@ -165,22 +166,24 @@ test('dropped 与 droppedNotes 双向覆盖：每条 dropped 有理由，每个�
 })
 test('verifierForks 与迁移前内嵌 FORKS 同形：顺序、路径、分类计数、版本锚', () => {
   const forks = verifierForks(registry)
-  assert.deepEqual(forks.map((fork) => fork.name), ['connection', 'client-web', 'api-gateway', 'seed-open-in', 'layout', 'ui-sidebar'])
+  assert.deepEqual(forks.map((fork) => fork.name), ['connection', 'client-web', 'api-gateway', 'seed-open-in', 'git-worktree', 'layout', 'ui-sidebar'])
   assert.deepEqual(forks.map((fork) => fork.rel), [
     'packages/dsh-client-connection',
     'packages/dsh-client-web',
     'packages/dsh-api-gateway',
     'packages/dsh-chamber-seed-open-in',
+    'packages/dsh-chamber-seed-git-worktree',
     'packages/dsh-chamber-client-ui-layout',
     'packages/dsh-chamber-client-ui-sidebar',
   ])
   assert.deepEqual(
     forks.map((fork) => [Object.keys(fork.patched).length, Object.keys(fork.own).length, fork.ownPrefix.length, fork.dropped.length]),
-    [[10, 4, 4, 4], [8, 4, 1, 5], [10, 8, 1, 10], [5, 4, 1, 9], [5, 5, 1, 12], [13, 1, 3, 6]],
+    [[10, 4, 4, 4], [9, 4, 1, 5], [10, 8, 1, 10], [5, 4, 1, 9], [4, 2, 4, 12], [5, 9, 1, 13], [13, 1, 3, 6]],
   )
   assert.equal(forks[3].versionAnchor, 'chamber')
   assert.equal(forks[4].versionAnchor, 'chamber')
   assert.equal(forks[5].versionAnchor, 'chamber')
+  assert.equal(forks[6].versionAnchor, 'chamber')
   for (const fork of forks.slice(0, 3)) assert.equal(fork.versionAnchor, undefined)
 })
 
@@ -227,7 +230,7 @@ test('校验器抓退化：未知判据 / 分区缺口 / accepted 缺理由 / up
 
 test('符号锚下限：每个 fork/seed 至少一条，且总数被 pin（清空探针 = 测试红）', () => {
   const total = registry.entries.reduce((sum, entry) => sum + (entry.symbols ?? []).length, 0)
-  assert.equal(total, 40, '符号锚总数是 golden：增删锚点必须同批改本断言（D15 机械化方向不可被清空）')
+  assert.equal(total, 41, '符号锚总数是 golden：增删锚点必须同批改本断言（D15 机械化方向不可被清空）')
   for (const entry of registry.entries) {
     if (entry.type === 'fork' || entry.type === 'seed') assert.ok(entry.symbols.length >= 1, entry.id + ' 缺符号锚')
   }
@@ -278,6 +281,27 @@ test('patches 登记与 vendor pin 的 patchedDependencies 逐条一致（上游
   assert.ok(registry.patches.some((patch) => patch.runtimeClosure), '至少一条落在运行期闭包（否则 patch 通道没接上）')
 })
 
+test('每个 patch 声明字节所有权；origin=upstream-mirror 与 vendor pin 逐字节一致（dist 通道只收上游字节）', () => {
+  for (const [index, patch] of registry.patches.entries()) {
+    assert.ok(['upstream-mirror', 'chamber'].includes(patch.origin), 'patches[' + index + '].origin 未登记（' + patch.spec + '）')
+  }
+  for (const patch of registry.patches.filter((entry) => entry.origin === 'upstream-mirror')) {
+    // The vendor pin is the byte source; the in-repo mirror exists only for patches the
+    // ROOT graph resolves (the root-leg test below compares those bytes). Every mirror
+    // that does exist must equal the vendor bytes exactly.
+    const vendorBytes = readFileSync(join(HERE, '../../../vendor/harness-checkout', patch.file))
+    assert.ok(vendorBytes.length > 0, patch.file + ' 在 vendor pin 中必须存在（upstream-mirror 的字节源）')
+    const mirror = join(HERE, '../../..', patch.file)
+    if (existsSync(mirror)) {
+      assert.deepEqual(
+        readFileSync(mirror),
+        vendorBytes,
+        patch.file + ' 声明 upstream-mirror，必须与 vendor pin 逐字节相同（chamber 语义增量只能标 chamber）',
+      )
+    }
+  }
+})
+
 test('runtimeClosure 与提交的运行期锁一致：true 当且仅当运行期图内该包带 patch_hash', () => {
   // The flag is a claim about the RUNTIME leg, not about the root/dev leg: both
   // workspace files list every patch, only the runtime lock proves which ones
@@ -316,6 +340,12 @@ test('patches 抓退化：坏 specifier / 坏文件路径 / 重复 spec 一律�
   assert.ok(validateRegistry(empty).some((item) => item.includes('patches 必须是非空数组')))
   const wrongClosure = clone(); wrongClosure.patches[0].runtimeClosure = 'yes'
   assert.ok(validateRegistry(wrongClosure).some((item) => item.includes('runtimeClosure')))
+  const missingOrigin = clone(); delete missingOrigin.patches[0].origin
+  assert.ok(validateRegistry(missingOrigin).some((item) => item.includes('patches[0].origin')),
+    'a patch without its byte-ownership origin must be red')
+  const badOrigin = clone(); badOrigin.patches[0].origin = 'handwritten'
+  assert.ok(validateRegistry(badOrigin).some((item) => item.includes('patches[0].origin')),
+    'an unknown origin must be red')
 })
 
 test('根安装腿只声明实际解析的补丁，字节同 vendor pin', () => {
@@ -385,7 +415,7 @@ test('§4.5 审计网负向：重复行 / 未知分类 / 断路径 / registry �
   const drifted = JSON.parse(JSON.stringify(registry))
   for (const entry of drifted.entries) {
     if (entry.id === 'mirror.dsh-desktop-native-chrome-seats') {
-      entry.evidence = entry.evidence.replace('crash-report,startup-error', 'crash-report')
+      entry.evidence = entry.evidence.replace('quit-confirmation,startup-error', 'quit-confirmation')
     }
   }
   assert.ok(

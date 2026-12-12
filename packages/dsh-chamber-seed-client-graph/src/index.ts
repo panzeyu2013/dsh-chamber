@@ -1,9 +1,9 @@
 /**
  * Chamber host gateway: read-only projection of the instance's client-plugin
  * boot graph (`clientModules.graph()` — the same graph the client-modules node
- * half injects as `window.__DSH_BOOT__`). Runs INSIDE the host as a web-profile
- * plugin: no write/execute/configuration surface; it never mutates
- * clientModules, loads code, or touches the Loader.
+ * half injects as `window.__DSH_BOOT__`). The graph endpoint is read-only and
+ * runs in the web profile. The managed Swift host also attaches its private
+ * parent-process task protection channel here.
  * Endpoint contract (global, fixed): namespace 'clientGraph', method 'graph' →
  * wire endpoint 'clientGraph/graph', returning the WebBootGraph shape
  * {rev, entries: [{id, url, rev, inject?, external?, immediately?}]}, single-sourced from
@@ -13,10 +13,9 @@
 
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import type { Context } from '@deepseek-ai/cordis'
-// Type-only: erased at build, so the runtime bundle imports only
-// dsh-typert-protocol (the `ctx.clientModules` augmentation and WebBootGraph
-// shape come from the client-modules node half).
+// The `ctx.clientModules` augmentation and graph shape come from the node half.
 import type { WebBootGraph } from '@deepseek-ai/dsh-client-modules'
+import { installLocalHostLifecycle } from './local-host-lifecycle.mjs'
 
 /** Remote-only gateway serving the composed client boot graph. */
 export class ClientGraphGateway extends TypertRemoteService {
@@ -24,6 +23,7 @@ export class ClientGraphGateway extends TypertRemoteService {
 
   constructor(ctx: Context) {
     super(ctx, 'clientGraph')
+    installLocalHostLifecycle(ctx)
   }
 
   /**

@@ -12,15 +12,10 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
-import { shouldRunBackgroundPhase } from '../../src/background-phase.ts'
-import { createViewStore } from '../../src/host/view-store.ts'
-import { SourceOwnershipRegistry } from '../../src/deep-link-activation.ts'
-import { startResidentPressureMonitor } from '../../src/resident-pressure.ts'
-import type { ChamberSystemMemory } from '../../src/global.d.ts'
-import type { ReleaseContext } from '../../src/resident-policy.ts'
+import { shouldRunBackgroundPhase, subscribeBackgroundPhase } from '../../src/background-phase.ts'
 import {
   currentPageForeground,
   pageForegroundOf,
@@ -104,6 +99,28 @@ function makeFakePageTarget(): FakePageTarget {
 
 const readRepoFile = (relative: string): string =>
   readFileSync(new URL('../../../../' + relative, import.meta.url), 'utf8')
+
+test('combined visibility emits one edge and cleans up subscriptions from both owners', () => {
+  const shell = makeFakeTarget()
+  const page = makeFakePageTarget()
+  const document = { ...page.target, visibilityState: 'visible' as DocumentVisibilityState }
+  const uninstall = installShellVisibilityListener(shell.target)
+  const observed: boolean[] = []
+  const unsubscribe = subscribeBackgroundPhase(document, phase => observed.push(phase))
+  try {
+    shell.emit({ visible: true, occluded: true })
+    document.visibilityState = 'hidden'
+    page.emit('visibilitychange')
+    shell.emit({ visible: true, occluded: false })
+    document.visibilityState = 'visible'
+    page.emit('visibilitychange')
+    assert.deepEqual(observed, [false, true])
+  } finally {
+    unsubscribe()
+    uninstall()
+  }
+  assert.equal(page.listenerCount(), 0)
+})
 
 test('无事件时默认可见：前台相位门保持旧行为', () => {
   assert.deepEqual(currentShellVisibility(), { visible: true, occluded: false })
@@ -316,18 +333,17 @@ test('恢复补偿：宿主可见边沿也补偿一轮，且不新增第二前�
     '旧「只看壳 detail」的边沿必须废弃（active-only 变化不得驱动补偿）')
 })
 
-test('接线锁：background-phase 单一叠加壳可见性，十个相位消费方不另开第二判断', () => {
+test('接线锁：background-phase 单一叠加壳可见性，消费方使用同一判断', () => {
   const backgroundPhase = readRepoFile('packages/renderer/src/background-phase.ts')
   assert.match(backgroundPhase, /isShellVisible\(\)/, '前台相位门必须叠加壳可见性事实')
   assert.match(backgroundPhase, /visibilityState === 'visible'/, '文档可见性判定必须仍在门内')
   const consumers = [
-    'packages/renderer/src/App.tsx',
     'packages/renderer/src/host/use-managed-runtime.ts',
     'packages/renderer/src/app-hooks/use-aggregate-refresh.ts',
     'packages/renderer/src/app-hooks/use-view-scheduler.ts',
     'packages/renderer/src/app-hooks/use-host-health-stream.ts',
     'packages/renderer/src/app-hooks/use-session-facts-lifecycle.ts',
-    'packages/renderer/src/resident-pressure.ts',
+    'packages/renderer/src/app-hooks/use-resident-guard.ts',
     // design 14 §D1：1Hz 会话健康采样走统一门（Swift 腿 visibilityState 恒 visible）。
     'packages/renderer/src/components/InstanceView.tsx',
     // 隐藏期不做每源 60s 图返回探针 / 静默对账（design 14 §D1）。
@@ -343,17 +359,12 @@ test('接线锁：background-phase 单一叠加壳可见性，十个相位消费
   }
 })
 
-test('接线负控：门序/压力采样相位门/通知事实与壳边沿回退都会变红', () => {
+test('接线负控：门序、通知事实与壳边沿回退都会变红', () => {
   const compensation = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-visibility-compensation.ts'))
   const gateAt = compensation.indexOf('if (!shouldRunBackgroundPhase(document.visibilityState)) return')
   const dedupeAt = compensation.indexOf('lastCompensationAt = now')
   assert.ok(gateAt !== -1 && dedupeAt !== -1 && gateAt < dedupeAt,
     '补偿必须先过统一相位门再记录 250ms 去重时间戳')
-  const resident = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-resident-guard.ts'))
-  assert.match(resident, /startResidentPressureMonitor\(/, '压力阀只有一个采样调度入口')
-  assert.match(resident, /releaseSource\(id, 'pressure'\)/, '拆壳仍走同一释放入口')
-  const pressure = stripComments(readRepoFile('packages/renderer/src/resident-pressure.ts'))
-  assert.match(pressure, /subscribeForegroundPhase\(/, '压力阀统一恢复门')
   const notifications = stripComments(readRepoFile('packages/renderer/src/app-hooks/use-notifications.ts'))
   assert.match(notifications,
     /const requireHidden = viewStore\.getSnapshot\(\)\.painted === entry\.sourceId[\s\S]{0,240}?current === entry\.sessionId[\s\S]{0,160}?currentPageForeground\(\)/u,
@@ -376,288 +387,3 @@ test('跨语言契约：Swift 派发的事件名 / detail 形状 / 窗口观察�
   assert.doesNotMatch(stripComments(swift), /"(?:windowVisible|windowOccluded)"/u,
     'hostFacts 不得再携带无消费者的可见性键（事件是唯一事实通道）')
 })
-
-function memory(capturedAt: number, availableBytes: number): ChamberSystemMemory {
-  return { capturedAt, availableBytes, totalBytes: 100, source: 'vm-stat' }
-}
-
-function monitorPressure(t: TestContext, read?: () => Promise<ChamberSystemMemory | undefined>) {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
-  const shell = makeFakeTarget()
-  const uninstall = installShellVisibilityListener(shell.target)
-  const occlude = (occluded: boolean) => shell.emit({ visible: true, occluded })
-  occlude(false)
-  const prior = Object.getOwnPropertyDescriptor(globalThis, 'document')
-  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: doc })
-  const view = createViewStore('local')
-  const targets = ['a', 'b', 'c']
-  const owners = new SourceOwnershipRegistry(targets)
-  const ctx: ReleaseContext = {
-    mountedIds: ['local', ...targets], activeId: 'local', paintedId: 'local',
-    pendingId: null, settingsTargetId: null, bootingIds: new Set(),
-    residentIds: new Set(targets), autoPrewarmedIds: new Set(),
-    lastActiveAt: {}, lastInputAt: {}, now: Date.now(),
-  }
-  const layout: boolean[] = []
-  const releases: string[] = []
-  let resumptions = 0
-  const capReleases: string[] = []
-  const { stop, refreshCap } = startResidentPressureMonitor({
-    owners, viewStore: view, now: () => Date.now(), armed: () => true,
-    ...(read ? { read } : {}),
-    overCap: () => ctx.cap !== undefined && ctx.mountedIds.length > ctx.cap,
-    releaseCap: id => { capReleases.push(id); return true },
-    context: () => ({ ...ctx, now: Date.now(), activeId: view.getSnapshot().active, paintedId: view.getSnapshot().painted }),
-    allowLayout: allowed => layout.push(allowed),
-    release: id => releases.push(id),
-    resumePrewarm: () => { resumptions++ },
-  })
-  t.after(() => {
-    stop()
-    shell.emit(undefined)
-    uninstall()
-    if (prior) Object.defineProperty(globalThis, 'document', prior)
-    else Reflect.deleteProperty(globalThis, 'document')
-  })
-  const tick = async (ms: number): Promise<void> => {
-    t.mock.timers.tick(ms)
-    await Promise.resolve()
-  }
-  return { tick, view, ctx, doc, owners, stop, refreshCap, capReleases, occlude, layout, releases, resumptions: () => resumptions }
-}
-
-test('短时遮挡沿用原采样期限，同一物理快照不能重复拆壳或恢复预热', async t => {
-  let reads = 0
-  let sample: ChamberSystemMemory | undefined = memory(1, 5)
-  const valve = monitorPressure(t, async () => { reads++; return sample })
-  await valve.tick(64)
-  assert.deepEqual(valve.layout, [false], '首个低内存读数已限制布局')
-  for (let index = 0; index < 3; index++) {
-    valve.occlude(true)
-    await valve.tick(750)
-    valve.occlude(false)
-    await valve.tick(250)
-  }
-  await valve.tick(26_999)
-  assert.equal(reads, 1)
-  await valve.tick(1)
-  assert.equal(reads, 2, '短时切换既不提前采样，也不把采样向后推')
-  await valve.tick(0)
-  assert.deepEqual(valve.releases, [], '缓存快照不累计第二击')
-  sample = memory(2, 5)
-  await valve.tick(30_000)
-  await valve.tick(0)
-  assert.deepEqual(valve.releases, ['a'])
-  await valve.tick(250)
-  await valve.tick(250)
-  assert.deepEqual(valve.releases, ['a', 'b', 'c'], '确认严重压力仍释放所有可释放来源')
-  sample = memory(3, 20)
-  await valve.tick(30_000)
-  await valve.tick(30_000)
-  assert.equal(valve.resumptions(), 0, '同一正常读数不能解除预热抑制')
-  sample = undefined
-  await valve.tick(30_000)
-  sample = memory(4, 20)
-  await valve.tick(30_000)
-  assert.equal(valve.resumptions(), 0, '缺失读数不能拼成连续两次正常')
-  sample = memory(5, 20)
-  await valve.tick(30_000)
-  assert.equal(valve.resumptions(), 1)
-})
-
-test('桥重启时拒绝的读数打断连续压力与预热恢复判定', async t => {
-  const values = [5, null, 5, 50, null, 50, 50]
-  let index = 0
-  const valve = monitorPressure(t, async () => {
-    const free = values[index++]
-    if (free == null) throw new Error('bridge reset')
-    return memory(index, free)
-  })
-  await valve.tick(64)
-  for (let i = 1; i < 6; i++) {
-    await valve.tick(30_000)
-    await valve.tick(0)
-  }
-  assert.deepEqual(valve.releases, [])
-  assert.equal(valve.resumptions(), 0)
-  await valve.tick(30_000)
-  assert.equal(valve.resumptions(), 1)
-})
-
-test('错峰释放只执行当前轮，重新检查输入保护，隐藏再返回不继承旧队列', async t => {
-  let capture = 0
-  const valve = monitorPressure(t, async () => memory(++capture, 4))
-  await valve.tick(64)
-  await valve.tick(30_000)
-  await valve.tick(0)
-  valve.ctx.lastInputAt = { b: Date.now() }
-  await valve.tick(250)
-  assert.deepEqual(valve.releases, ['a'], '计划后有新输入时跳过该来源')
-  valve.occlude(true)
-  valve.occlude(false)
-  await valve.tick(1_000)
-  assert.deepEqual(valve.releases, ['a'], '恢复前台不接续此前未拆的 c')
-  valve.occlude(true)
-  await valve.tick(60_000)
-  assert.equal(capture, 2, '隐藏期停表')
-  valve.occlude(false)
-  assert.equal(capture, 2, '过期采样让出首帧')
-  await valve.tick(64)
-  assert.equal(capture, 3)
-  valve.doc.visibilityState = 'hidden'
-  await valve.tick(0)
-  assert.deepEqual(valve.releases, ['a'], '事件派发前文档已隐藏，拆壳应被拒绝')
-})
-
-test('在途采样跨越遮挡即失效，恢复不并发读取，销毁后迟到的答复也无效', async t => {
-  let reads = 0
-  let resolve!: (sample: ChamberSystemMemory) => void
-  const valve = monitorPressure(t, () => new Promise(done => { reads++; resolve = done }))
-  await valve.tick(64)
-  valve.occlude(true)
-  valve.occlude(false)
-  await valve.tick(500)
-  assert.equal(reads, 1)
-  resolve(memory(1, 5))
-  await valve.tick(0)
-  assert.deepEqual(valve.layout, [])
-  await valve.tick(64)
-  assert.equal(reads, 2)
-  resolve(memory(2, 5))
-  await valve.tick(0)
-  await valve.tick(0)
-  assert.deepEqual(valve.layout, [false])
-  assert.deepEqual(valve.releases, [], '跨相位回包不计压力')
-  await valve.tick(30_000)
-  valve.stop()
-  resolve(memory(3, 5))
-  await valve.tick(0)
-  await valve.tick(60_000)
-  assert.equal(reads, 3)
-  assert.deepEqual(valve.layout, [false])
-  assert.deepEqual(valve.releases, [])
-})
-
-test('错峰释放遇到同 ID 来源替换时跳过旧代，受限档仍保留最近来源', async t => {
-  let capture = 0
-  const valve = monitorPressure(t, async () => memory(++capture, 12))
-  await valve.tick(64)
-  await valve.tick(30_000)
-  await valve.tick(0)
-  valve.owners.activate('b', 'replacement')
-  await valve.tick(250)
-  await valve.tick(250)
-  assert.deepEqual(valve.releases, ['a'])
-})
-
-test('压力释放避开选择与揭示，等待慢来源时仍可回收无关壳', async t => {
-  let capture = 0
-  const valve = monitorPressure(t, async () => memory(++capture, 4))
-  await valve.tick(64)
-  await valve.tick(30_000)
-  await valve.tick(0)
-  assert.deepEqual(valve.releases, ['a'])
-  valve.view.select('c')
-  await valve.tick(250)
-  assert.deepEqual(valve.releases, ['a'], '选择后不能同拍拆除另一个壳')
-  await valve.tick(1_250)
-  assert.deepEqual(valve.releases, ['a', 'b'], '等待连接时仍可释放其它壳')
-  await valve.tick(250)
-  assert.deepEqual(valve.releases, ['a', 'b'], '实际选择的 c 仍受保护')
-})
-
-test('选择后延迟揭示重新开启保护窗，期满后继续复查候选', async t => {
-  let capture = 0
-  const valve = monitorPressure(t, async () => memory(++capture, 4))
-  await valve.tick(64)
-  await valve.tick(30_000)
-  valve.view.select('c')
-  await valve.tick(1_000)
-  valve.view.paint('c')
-  await valve.tick(1_499)
-  assert.deepEqual(valve.releases, [])
-  valve.ctx.settingsTargetId = 'b'
-  await valve.tick(1)
-  await valve.tick(250)
-  assert.deepEqual(valve.releases, ['a'])
-})
-
-test('没有内存接口时硬上限仍工作，隐藏撤销，恢复后重新保护切换和输入', async t => {
-  const valve = monitorPressure(t)
-  valve.ctx.cap = 3
-  valve.refreshCap()
-  await valve.tick(1_000)
-  valve.occlude(true)
-  await valve.tick(60_000)
-  assert.deepEqual(valve.capReleases, [])
-  valve.occlude(false)
-  await valve.tick(1_000)
-  valve.view.select('a', true)
-  await valve.tick(1_499)
-  assert.deepEqual(valve.capReleases, [])
-  valve.ctx.lastInputAt = { b: Date.now() }
-  await valve.tick(1)
-  assert.deepEqual(valve.capReleases, ['c'])
-  valve.stop()
-  await valve.tick(60_000)
-  assert.deepEqual(valve.capReleases, ['c'])
-})
-
-test('压力和硬上限共用一次释放，持续无候选时仍在前台有界重试', async t => {
-  let capture = 0
-  const valve = monitorPressure(t, async () => memory(++capture, 4))
-  await valve.tick(64)
-  await valve.tick(29_000)
-  valve.ctx.cap = 2
-  valve.refreshCap()
-  await valve.tick(1_000)
-  await valve.tick(0)
-  valve.ctx.mountedIds = ['local', 'b', 'c']
-  valve.ctx.lastInputAt = { b: Date.now(), c: Date.now() }
-  await valve.tick(250)
-  await valve.tick(250)
-  assert.deepEqual(valve.releases, ['a'])
-  assert.deepEqual(valve.capReleases, [])
-  await valve.tick(1_500)
-  valve.ctx.lastInputAt = {}
-  await valve.tick(9_999)
-  assert.deepEqual(valve.capReleases, [])
-  await valve.tick(1)
-  assert.deepEqual(valve.capReleases, ['b'])
-  valve.ctx.mountedIds = ['local', 'c']
-  valve.refreshCap()
-  await valve.tick(1_500)
-  assert.deepEqual(valve.capReleases, ['b'])
-})
-
-for (const prior of ['压力', '硬上限'] as const) {
-  test(`新压力样本接管队列时，仍与上次${prior}释放错开至少 250ms`, async t => {
-    let capture = 0
-    const valve = monitorPressure(t, async () => memory(++capture, 4))
-    await valve.tick(64)
-    if (prior === '压力') {
-      await valve.tick(30_000)
-      // 持续切换让第二次采样的首个释放推迟到第三次采样前 100ms。
-      for (let index = 0; index < 20; index++) {
-        valve.view.select(index % 2 === 0 ? 'c' : 'local', true)
-        await valve.tick(1_420)
-      }
-      valve.view.select('c', true)
-    } else {
-      await valve.tick(28_400)
-      valve.ctx.cap = 3
-      valve.refreshCap()
-    }
-    await valve.tick(1_500)
-    assert.deepEqual(prior === '压力' ? valve.releases : valve.capReleases, ['a'])
-    valve.ctx.mountedIds = ['local', 'b', 'c']
-    valve.refreshCap()
-    await valve.tick(100)
-    assert.equal(capture, prior === '压力' ? 3 : 2)
-    await valve.tick(149)
-    assert.deepEqual([...valve.capReleases, ...valve.releases], ['a'])
-    await valve.tick(1)
-    assert.deepEqual([...valve.capReleases, ...valve.releases], ['a', 'b'])
-  })
-}

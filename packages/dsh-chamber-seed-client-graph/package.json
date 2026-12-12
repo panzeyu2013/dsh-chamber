@@ -1,12 +1,13 @@
 {
   "name": "@dsh-chamber/dsh-chamber-seed-client-graph",
   "description": "Chamber host gateway exposing the instance's dsh.client boot graph (clientModules.graph()) to the chamber frontend over the wire — read-only, no write/execute surface",
-  "version": "0.4.6-beta.12",
+  "version": "0.4.6-beta.18",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
   "exports": {
     ".": "./dist/index.js",
+    "./local-host-lifecycle": "./src/local-host-lifecycle.mjs",
     "./package.json": "./package.json"
   },
   "files": [
@@ -16,6 +17,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@dsh-chamber/dsh-chamber-wire": "workspace:^"
   },
   "devDependencies": {
     "@standard-schema/spec": "^1.1.0"

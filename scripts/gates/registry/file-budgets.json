@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "packages/renderer/src/App.tsx",
-      "lines": 1539,
+      "lines": 1507,
       "target": 1600,
       "note": "App is the composition root: state containers + 28 named app-hooks + the view shell. Raised by 4 lines in the 2026-10-27 re-review to restore the missing withdrawSourceRef backfill (a text-locked INV-7 seam). Net 0 at the rebase onto the 0.4.3 line: +3 = the degraded-serviceability port (the isServiceableLocalStatus import and the note at the local link.ready arm, design 02 §3.5) −3 = the boot-effect docblock that no longer describes anything here became a two-line pointer (it moved with its hook). Target 1600 = after retireSources/refreshRemotes move; the JSX shell stays as the recorded boundary. +5 = retireSources 事件侧立即 pruneSourceLedger（同 id 换代不继承上一代 sessionListRefresh*/authoritativeArchiveSet；接线锁在 source-registry-wiring.test.ts）。refreshRemotes 已抽到 app-hooks/use-roster-commit.ts（净 -112 行）。；壳换届窄重挂的 sink 收窄与 boot 推迟集合（deferredBootIds）门（页面首连 effect 删除后净减）；目标 1600 保持不变，待 retireSources/refreshRemotes 后续搬迁；+13 = 2026-11 修复批：retireSources 同拍清 host facts（同 id 换代不显示上一代 dshVersion）与分叉标题预留账本退役；review-justified raise。；+3 = 2026-11 完成未读对齐批：运行中行不呈现完成点，运行中会话集由聚合投影派生（与行尾运行环同一位，facts-only 来源的合并行没有 running；design 06 §4.3；第 2 轮 review PASS 的 review-justified raise）；+24（2026-11-28 渲染性能批：painted layout 发布 + hotOpen 的壳已 settle 门 + 热开显式已读步进 + 相位恢复经 compensation 的 reconcile 注册）；review-justified raise；−89 = 2026-11-30 揭示门抽取（app-hooks/use-view-reveal.ts）与 painted 发布合并；review-justified lower（目标 1600 不变）"
     },
@@ -16,7 +16,7 @@
     },
     {
       "path": "packages/desktop/shell-core.ts",
-      "lines": 1339,
+      "lines": 943,
       "target": 1450,
       "note": "shell assembly + IPC ctx (breaks the shell-ipc type cycle): renderer-lifecycle provisioning funnel, beta update capability gate, and dsh-chamber://open intent routing. Target 1450.",
       "kind": "ceiling"
@@ -48,9 +48,9 @@
     },
     {
       "path": "packages/desktop/ssh-provider.ts",
-      "lines": 1382,
+      "lines": 1267,
       "target": 1450,
-      "note": "ssh transport provider: probe/verify budgets by kind, bounded stdin lifecycle, host-key argv/classification, POSIX UDS argv and the cat multi-path whitelist. Target 1450 (actual 1416, 44-line headroom; stdin/askpass extraction is the next candidate).",
+      "note": "ssh transport provider: probe/verify budgets by kind, bounded stdin lifecycle, host-key argv/classification, POSIX UDS argv and the cat multi-path whitelist. Target 1450. The dsh identity probe (fixed-size arms + legacy signature evidence, pre-0.1.2 check-or-upgrade) moved to ssh-identity-probe.ts, so the ratchet drops to 1276.",
       "kind": "ceiling"
     },
     {
@@ -67,7 +67,7 @@
     },
     {
       "path": "packages/desktop/transport-manager.ts",
-      "lines": 1690,
+      "lines": 1687,
       "target": 1300,
       "note": "Transport manager: registry/link-loop/link-health/instance-state extracted (B2); target 1300 assumes the exec channel (~110 lines) moves next. The leftover tunnel lifecycle callbacks form one call graph; the extraction candidate is the host-key attempt path (probe/failHostKey/gate) as a leaf."
     },
@@ -91,19 +91,19 @@
     },
     {
       "path": "packages/desktop/runtime-startup-host.ts",
-      "lines": 1290,
+      "lines": 1288,
       "target": 500,
       "note": "createRuntimeStartupHost function budget (file proxy)"
     },
     {
       "path": "packages/desktop/host-assembly.ts",
-      "lines": 952,
+      "lines": 949,
       "target": 991,
       "note": "Composition root: exit leg, committed registry transition and the status/verified factory (host-transport-subscriptions.ts) are separate; the six shared closure states stay owned here. Target 991; no further extraction planned."
     },
     {
       "path": "packages/desktop/host-transport-subscriptions.ts",
-      "lines": 209,
+      "lines": 192,
       "target": 336,
       "note": "Transport status/verify subscriptions split out of host-assembly: one factory registers onStatusChanged/onVerified synchronously at the composition root; six shared closure states and every effect arrive as dependencies. Frozen at its extracted size."
     },
@@ -115,7 +115,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-sidebar/src/client/ServerSection.tsx",
-      "lines": 1164,
+      "lines": 1072,
       "target": 400,
       "note": "sidebar section container (header + browsing region + rows + view options + pin partition); the 2026-09 pin merge added 198 net (view options, pin partition, flat and tree modes). Nearest extraction: the ordering/partition preparation block (394-469) into server-section-order.ts; −3 = the panel-axis mount moved into the source header (ServerSectionPanels deleted; design 06 §4.7); +30 = alpha.3 #6062 attention-watermark window (requiredAttentionIndex + monotonic per-workspace floor, upstream WorkspaceBrowser parity; feature, review-justified raise; recorded with the budget history (git)); +174 = PR2 derived checkout rows (design 11 §4-§5): the derived-row git-flag fallback + family fold/tree anchors, the checkout header (independent fold toggle — branch glyph at rest / chevron on hover —, branch/path title, health hint, 0-session empty state, no kebab/rename), the checkout Git-occupant mount with the source workspace id + display identity, the empty keyboard-reveal cluster, and the in-family checkout drag handlers/markers (+ the shared row-identity threading). Feature, review-justified raise; nearest extraction stays the ordering/partition preparation block, and the checkout header block is the next candidate (server-section-checkout.tsx); −16 = PR3 removed the legacy repo-scope unregistered-worktree mount (the derived checkout row owns that surface now)；−8 = 0 会话 checkout 空态提示退役（design 08 §3.2：行头照旧、行下不再有占位文案）；−11 = 行内 health 徽标退役（用户裁决：上游无 worktree 清单面，健康只留动作门控）；+6（2026-11-28 渲染性能批：section 的 git flags 版本与 search 快照改走 sidebar-painted 的 painted 闸，隐藏壳不再随布局发布/击键重渲；review-justified raise）；−1 = 同批删除随拍退役的 SourceSearchState 类型导入（快照改经 usePaintedExternalStore 后不再被引用）；−5 = loop-1 单一化：git flags 版本闸收进 sidebar-painted.ts 的 usePaintedGitFlagsVersion（本文件删本地快照/三元与随之失效的 import），棘轮重录 1399；−3 = 2026-11-30 hover 门控改由 FLIP 动画器触发（section 不再逐提交扫描行键），棘轮重录 1396；−7 = P1-3 reveal 抽到 use-server-section-reveal.ts，棘轮重录 1389"
     },
@@ -163,13 +163,13 @@
     },
     {
       "path": "packages/desktop/host-exit.ts",
-      "lines": 79,
+      "lines": 78,
       "target": 75,
       "note": "Exit leg (dispose + quitFacts) split out of host-assembly: every handle is injected, the module owns no lifecycle; dispose clears the active registration idempotently."
     },
     {
       "path": "packages/desktop/host-registry-transition.ts",
-      "lines": 99,
+      "lines": 90,
       "target": 99,
       "note": "Committed registry transition split out of host-assembly (B4-2a). Guards the proof rotation/seed revoke/push seam.；removedIds 改 revoke（清理已提交注册）"
     },
@@ -211,7 +211,7 @@
     },
     {
       "path": "packages/renderer/src/app-hooks/use-view-scheduler.ts",
-      "lines": 368,
+      "lines": 320,
       "target": 369,
       "note": "View scheduler cluster (prewarm eligibility/harvest/conditional watchdog/background phase). The hidden-shell idle-reclaim arm and its hidden-window ledger retired; target 369 is the ratchet headroom."
     },
@@ -235,7 +235,7 @@
     },
     {
       "path": "packages/desktop/transport-provider.ts",
-      "lines": 473,
+      "lines": 472,
       "target": 392,
       "note": "Transport provider contract + spec validation leaf (host-key projection/known_hosts args, stderr classification, bounded stdin seam, UDS contract). Target 392 = move host-key types to their own contract leaf."
     },
@@ -283,9 +283,9 @@
     },
     {
       "path": "packages/control-plane/src/index.ts",
-      "lines": 1543,
+      "lines": 1545,
       "target": 1537,
-      "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only."
+      "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only. +2 (alpha.4 identity chain wiring; review-justified raise)."
     },
     {
       "path": "packages/control-plane/src/proxy-forward.ts",
@@ -295,9 +295,9 @@
     },
     {
       "path": "packages/control-plane/src/spawn-dsh.ts",
-      "lines": 1288,
+      "lines": 1282,
       "target": 1286,
-      "note": "FROZEN, no adjudicated target: managed dsh spawn + process lifecycle (port ladder, readiness window, writer-quiescence classification, node executable discovery, group signalling). The node-discovery block is the only self-contained leaf and it carries the platform fallback order pinned by design 22/23; no split is adjudicated yet, so the row locks growth only.；SpawnLifecycleError 携带 pid + sanitizeManagedDshEnv 剥 DSH_CHAMBER_*（子进程环境不扩散会话身份）"
+      "note": "FROZEN, no adjudicated target: managed dsh spawn + process lifecycle (port ladder, readiness window, writer-quiescence classification, node executable discovery, group signalling). The node-discovery block is the only self-contained leaf and it carries the platform fallback order pinned by design 22/23; no split is adjudicated yet, so the row locks growth only.；SpawnLifecycleError 携带 pid + sanitizeManagedDshEnv 剥 DSH_CHAMBER_*（子进程环境不扩散会话身份）；+1 (alpha.4 identity chain wiring; review-justified raise)."
     },
     {
       "path": "packages/gateway/src/dispatch.ts",
@@ -331,9 +331,9 @@
     },
     {
       "path": "packages/dsh-runtime/src/runtime-probes.ts",
-      "lines": 527,
+      "lines": 515,
       "target": 538,
-      "note": "FROZEN, no adjudicated target: activation probe list + pinned wire (read-only, injectable). Probe semantics are pinned to the upstream tree shape; the row locks growth only."
+      "note": "FROZEN, no adjudicated target: activation probe list + pinned wire (read-only, injectable). Probe semantics are pinned to the upstream tree shape; the row locks growth only. alpha.4 three-arm identity chain: 515 lines now vs the 538 target ceiling (−23, no raise; target kept as the ratchet ceiling)."
     },
     {
       "path": "packages/dsh-runtime/src/runtime-state-machine.ts",
@@ -373,13 +373,13 @@
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3315,
+      "lines": 3294,
       "target": 3272,
       "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first."
     },
     {
       "path": "macos/Sources/DSHChamber/AppDelegate.swift",
-      "lines": 2129,
+      "lines": 2066,
       "target": 2160,
       "note": "FROZEN, no adjudicated target: app lifecycle assembly (env/packaged-path resolution, BridgeClient creation, sidecar start, main window, tray, quit confirmation), including system-shutdown quit confirmation and the visibility-restore legs. The row locks growth only; DSH_CHAMBER_APP_SESSION_ID injection stays non-secret."
     },
@@ -415,10 +415,10 @@
     },
     {
       "path": "packages/renderer/scripts/vendor-patches.mjs",
-      "lines": 1525,
+      "lines": 1560,
       "target": 2000,
       "kind": "ceiling",
-      "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton). 2026-11-28: +51 = the assembly.ts open-time fold-cost edit group (second admitted form of class 2) merged from sync; the performance-candidate batch adds 4 more entries (V1b ui-shortcuts/dom, V3 ConversationContent, V4 MarkdownText, V5 ReasoningRow) and withdraws V1/V2 after review found defects. 2026-11-16 / 2026-11-29 / 2026-11-30: maintainer rulings admit those entries and edit groups without a same-machine A/B prerequisite; their reasons read ADMITTED and the 2026-11-30 cleanup removed the waiver/A-B debt wording (decision record = design 09 §3.6). verify-vendor-admission.mjs gates release builds on a literal ADMISSION PENDING reason only (release-preflight runs it in release mode; per entry — group-level exclusion needs a build-time mechanism). review-justified raise."
+      "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton). 2026-11-28: +51 = the assembly.ts open-time fold-cost edit group (second admitted form of class 2) merged from sync; the performance-candidate batch adds 4 more entries (V1b ui-shortcuts/dom, V3 ConversationContent, V4 MarkdownText, V5 ReasoningRow) and withdraws V1/V2 after review found defects. 2026-11-16 / 2026-11-29 / 2026-11-30: maintainer rulings admit those entries and edit groups without a same-machine A/B prerequisite; their reasons read ADMITTED and the 2026-11-30 cleanup removed the waiver/A-B debt wording (decision record = design 09 §3.6). verify-vendor-admission.mjs gates release builds on a literal ADMISSION PENDING reason only (release-preflight runs it in release mode; per entry — group-level exclusion needs a build-time mechanism). +91 = M03-B/M04-C split assembly entries + the layout composition patch entry (5 edits, reusing the pinned vendor index; the fork copy is gone); review-justified raise."
     },
     {
       "path": "packages/gateway/src/session-state/store-document.ts",

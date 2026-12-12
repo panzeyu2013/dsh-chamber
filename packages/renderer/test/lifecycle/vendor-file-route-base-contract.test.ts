@@ -219,9 +219,9 @@ test('the inert official open-in probes stay a recorded, unpatched site', { skip
     [
       'FileRouteAction.tsx: fetch(@1',
       'OpenTargetButton.tsx: src=@1',
-      // 0.2.2-alpha.3: the menu's app icon reads the same host application payload as the
+      // 0.2.3-alpha.4: the menu's app icon reads the same host application payload as the
       // OpenTargetButton probe. This census pins the producer token only — the file branch
-      // resolves through remote.session (per-entry base) and the icon is a data: URL, so the
+      // resolves through remote.desktopFiles (per-entry base) and the icon is a data: URL, so the
       // line says nothing about URL relativity (design 20 §2.2).
       'context-menus.tsx: src=@1',
       'controller.ts: fetch(@1',

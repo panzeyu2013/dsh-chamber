@@ -19,11 +19,14 @@ import path from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import type { ChamberSettings } from './chamber-settings.ts'
 import { writeSettingsFile, writeSettingsFileAsync } from './chamber-settings.ts'
-import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, notificationSourceProofs, ownsNotificationSource, proxyTransport, readDshVersion, resolveActiveRuntime, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
-import { initializeNotificationSourceRegistry } from './notification-source-proof-store.ts'
+import {auditLogFilePath, captureNotificationSource, chamberSettingsFilePath, gatewaySecretsFilePath, instancesFilePath, localDshHomeDir, notificationSourceProofs, ownsNotificationSource, proxyTransport, retireSources, sshPasswordsFilePath, stateRootDir, type HostMessageOptions, type NotificationSourceToken, type ShellAssemblyCtx} from './shell-core.ts'
+import { readDshVersion, resolveActiveRuntime } from './runtime-workspace.ts'
+import { IPC_CHANNELS } from './ipc-events.ts'
+import { initializeNotificationSourceRegistry } from './notification-sources.ts'
 import {createTransportManager, type TransportManager} from './transport-manager.ts'
 import { createHostExit } from './host-exit.ts'
 import { createRegistryTransition } from './host-registry-transition.ts'
+import { configureRegistryPublisher } from './registry-publisher.ts'
 import { operationalFingerprint } from './roster-change.ts'
 import { createTransportSubscriptions } from './host-transport-subscriptions.ts'
 import { reconnectStaleTransports, runHostAttempts, type HostAttemptDeps, type HostAttemptOptions } from './transport-reconnect.ts'
@@ -481,8 +484,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       return null
     }
   }
-  // 自动 chamber host seed（单飞注册表 begin/owns/finish + 构建产物 existsSync 过滤 +
-  // seedRemoteChamberHostPackages 幂等注入）；自动路径与手动 seed 注册体共用同一数组/注册表/闭包。
+  // 自动 chamber host seed（单飞注册表 begin/owns/finish + 构建产物过滤 + 幂等注入）；自动/手动 seed 共用同一注册表闭包。
   const startAutomaticHostSeed = (id: string): void => {
     const target = findRemoteTarget(id)
     if (target === null) return
@@ -510,6 +512,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
           scopedExecForTarget(target, ownsSeed),
           target.spec,
           portableHostSeeds,
+          { hostArm: sm.status(id)?.hostArm ?? null },
         )
         if (!ownsSeed()) return
         if (result.ok) {
@@ -614,35 +617,31 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     },
   })
 
-  // —— 传输状态/复验订阅：同一工厂注册两条订阅（audit transition + 唯一提交入口/gateway sync/
-  // session refresh arm/自动 seed ready 边缘/committed status push ⇄ onVerified 同一提交入口）。
-  // 工厂在组合根原位调用一次、仍同步订阅（先于 publishRegistryTransition 与任何 plane 启动腿）。
+  const registryPublisher = configureRegistryPublisher(deps.edges, logTag)
+  // 同步注册传输状态与复验订阅，先于 plane 启动。
   createTransportSubscriptions({
     sm,
     registrations: activeRegistration,
-    edges: deps.edges,
+    publishStatus: (id, status) => registryPublisher.publishStatus(() => deps.edges.rendererPush(IPC_CHANNELS.SSH_STATUS_CHANGED, { id, status })),
     sessionRefresh,
     readySeedEdges,
     startAutomaticHostSeed,
     syncGatewayChamberPluginsFor,
     audit,
     logTag,
-    // 4 个共享闭包状态留在组合根（退出腿也读写它们），工厂只捕获不拥有。
     lastAuditedPhase,
     auditRegistered,
     authRecovery,
     authRecoveryContext,
   })
 
-  // 注册表提交转移（证明投影/代际同步/seed owner 撤销/committed push）是命名模块；App 只注入句柄。
   const { publishRegistryTransition } = createRegistryTransition({
-    sm, edges: deps.edges, logTag, readySeedEdges, hostPackageSeeding,
+    sm, edges: deps.edges, retireSources, publish: registryPublisher.publish, readySeedEdges, hostPackageSeeding,
     startAutomaticHostSeed, registrations: activeRegistration,
   })
 
   // —— dsh runtime 管理宿主 ——
-  // pnpm 入口由 flavor 经 pnpm-launcher 单源解析后注入；node 执行器两 flavor 同表达式：
-  // 有 electron 时给 EVERY pnpm child 注入 ELECTRON_RUN_AS_NODE 分支（install 与 store-prune）。
+  // 两 flavor 共用 Node 执行器，Electron 子进程需 ELECTRON_RUN_AS_NODE。
   let storePruneOperation: Promise<void> | null = null
   const runtimeNodeExecutor = (): { file: string; args: string[]; env: Record<string, string> } =>
     process.versions.electron !== undefined
@@ -664,11 +663,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     return operation
   }
 
-  // —— DshRuntimeController 现实例（ControllerOptions + DI 全参；K 组注册体与启动/证据路径共用）。——
   const runtimeHost = createRuntimeStartupHost({
     logTag,
-    rendererPush: (channel, payload) => deps.edges.rendererPush(channel, payload),
-    windowAlive: () => deps.edges.mainWindowAlive(),
     isQuitting: () => deps.isQuitting(),
     settings: {
       get registryOrigin() { return deps.settings.current().registryOrigin },
@@ -709,9 +705,13 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     authoritativeMetadataRecoveryStatus,
     runUserMetadataRecovery,
     runtimeActionAllowed,
+    runRuntimeCheck,
     readApplyNowGateInput,
     selectedJournalIntent,
   } = runtimeHost
+  const unsubscribeRuntime = runtimeInstance.onChanged(state => {
+    if (deps.edges.mainWindowAlive()) deps.edges.rendererPush(IPC_CHANNELS.RUNTIME_STATE_CHANGED, state)
+  })
 
   const ctx: ShellAssemblyCtx = {
     hostFacts: {
@@ -776,6 +776,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     runtimeOperationBusy: () => runtimeState.operation !== null,
     runtimeWriterFence,
     runtimeActionAllowed,
+    runRuntimeCheck,
     runtimeBaseDir,
     refreshRuntimeEvidence,
     runStorePruneIfNeeded,
@@ -815,8 +816,6 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
 
   // —— 装配面返回：本地 spawn 门 + plane 晚绑定 + 启动尾部 + 优雅回收腿 ——
 
-  // 本地 dsh spawn 门（事务特权 workspace 优先、writers quiescent 门 + startBlocked &&
-  // !internalStart 公共门、canExposeLocal = !startBlocked；实时读 plane() 自身状态）。
   const localSpawnGates: HostLocalSpawnGates = {
     getDshWorkspacePath: () => {
       if (runtimeState.transactionWorkspace !== null) return runtimeState.transactionWorkspace
@@ -828,11 +827,9 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       if (plane()?.localWritersQuiescent === false) {
         return { ok: false, reason: 'managed dsh writer ownership could not be proven quiescent' }
       }
-      return runtimeState.startBlocked && !runtimeState.internalStart
-        ? { ok: false, reason: runtimeState.startBlockedReason }
-        : { ok: true }
+      return runtimeHost.canStartLocal()
     },
-    canExposeLocal: () => !runtimeState.startBlocked,
+    canExposeLocal: () => runtimeHost.canExposeLocal(),
   }
 
   let boundPlane = false
@@ -895,8 +892,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       await refreshRuntimeEvidence().then(() => runRuntimeStartup())
     } catch (error) {
       console.error(`${logTag} dsh 运行时启动事务失败：`, error)
-      runtimeState.startBlocked = true
-      runtimeInstance.setLifecycle({ phase: 'failed', error: describeError(error) })
+      await publishBlockedStartup(`dsh 运行时启动事务失败：${describeError(error)}`)
     }
   }
 
@@ -905,6 +901,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // → session refresh/gateway 会话清理）。
   const exitLeg = createHostExit({
     runtimeState,
+    disposeRuntimeHost: () => { unsubscribeRuntime(); runtimeHost.dispose() },
     transportManager,
     disposeRuntimeInstaller,
     sessionRefresh,

@@ -25,22 +25,22 @@ declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
     getTriggerProps(target: ContextMenuTarget | undefined, handlers?: TriggerProps, opener?: string): TriggerProps
   }
 
+  export interface MenuPoint {
+    readonly x: number
+    readonly y: number
+  }
+
   export interface ContextMenus {
     readonly active: HostObservable<ContextMenuTarget | null>
     readonly opener: HostObservable<string | null>
+    readonly registeredKinds: HostObservable<readonly (keyof ContextMenuTargetMap)[]>
     register<Kind extends keyof ContextMenuTargetMap>(contribution: {
       id: string; target: Kind; order: number
       observe?(target: ContextMenuTargetMap[Kind]): readonly Pick<HostObservable<unknown>, 'subscribe'>[]
       resolve(target: ContextMenuTargetMap[Kind]): readonly MenuAction[]
     }): () => void
+    open(target: ContextMenuTarget, point: MenuPoint, options?: { readonly opener: string }): void
     close(): void
-  }
-
-  export interface ContextMenuButtonProps {
-    readonly target: ContextMenuTarget
-    readonly label: string
-    readonly size?: 'row' | 'sm'
-    readonly opener?: string
   }
 }
 

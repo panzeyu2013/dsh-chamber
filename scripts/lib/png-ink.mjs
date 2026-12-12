@@ -25,6 +25,7 @@
  */
 import { deflateSync, inflateSync } from 'node:zlib'
 import { readFileSync } from 'node:fs'
+import { isCliEntry } from './cli.mjs'
 
 /** 平坦帧判据的默认覆盖率阈值（Leg B 探针用；99% 像素同色即视为平面）。 */
 export const FLAT_COVERAGE = 0.99
@@ -256,7 +257,7 @@ export function selfTest(log = console.log) {
 }
 
 // CLI（--self-test / --file）只在作为入口运行时执行。
-const isMain = process.argv[1] !== undefined && process.argv[1].endsWith('png-ink.mjs')
+const isMain = isCliEntry(import.meta.url)
 if (isMain) {
   const args = process.argv.slice(2)
   if (args.includes('--self-test') || args.length === 0) {

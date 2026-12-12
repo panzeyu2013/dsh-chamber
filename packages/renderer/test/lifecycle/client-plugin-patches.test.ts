@@ -1,10 +1,11 @@
 /**
  * Page-level runtime plugin patch table (design 09 §4 runtime base backfill): the pure
- * declaration half — anchors, the bundle rewrites, combo-URL classification
- * (patch / none / refuse) and the sourceURL sanitizer. The loader contract and the
- * browser text/eval behavior live in `patched-bundle-load.test.ts`; this file also
- * pins that the pure module has ZERO imports (the upgrade-time verifier imports it
- * directly, so it must run under plain node type-stripping).
+ * runtime half — the bundle rewrites, combo-URL classification (patch / none / refuse) and
+ * the sourceURL sanitizer. The loader contract and the browser text/eval behavior live in
+ * `patched-bundle-load.test.ts`; this file pins that the authored declaration list
+ * (`runtime-plugin-patch-sources.ts`) has ZERO imports (the upgrade-time verifier imports
+ * it directly under plain node type-stripping) and that the table is exactly the generated
+ * manifest rows — no second copy of lengths/ids.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -31,6 +32,7 @@ import {
   findClientPluginPatch,
   sanitizeSourceUrl,
 } from '../../src/client-plugin-patches.ts'
+import { RUNTIME_PLUGIN_PATCH_MANIFEST } from '../../src/runtime-plugin-patch-manifest.generated.ts'
 
 /** Count non-overlapping literal occurrences (independent of the production helper). */
 function count(text: string, needle: string): number {
@@ -95,27 +97,38 @@ const HTML_PREVIEW_FIXTURE = [
 const UPLOAD_ANCHOR = CHAT_IMPORT_UPLOAD_ANCHOR
 const CALL_ANCHOR = CHAT_IMPORT_CALL_ANCHOR
 
-test('the pure patch module has zero imports (the upgrade verifier imports it directly)', () => {
-  const source = readFileSync(new URL('../../src/client-plugin-patches.ts', import.meta.url), 'utf8')
-  const importLines = source.split('\n').filter(line => /^\s*import\b/.test(line))
-  assert.deepEqual(importLines, [], 'the pure module must stay import-free: ' + String(importLines))
-  // The exported table is the single source for both registered packages.
-  assert.equal(CLIENT_PLUGIN_PATCHES.length, 2)
-  const chatImport = findClientPluginPatch('/api/i/local/plugins/??' + CHAT_IMPORT_PACKAGE_ID + '/client.js&rev=abc')
-  assert.equal(chatImport?.packageId, CHAT_IMPORT_PACKAGE_ID)
-  assert.equal(chatImport?.anchors, 6)
-  assert.equal(chatImport?.anchorMiss, 'refuse')
-  assert.deepEqual(chatImport?.probe, { token: 'chamberSourceBoundBasePath', count: 2 })
-  assert.deepEqual(chatImport?.anchorTexts.slice(0, 2), [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR])
-  const documentPreview = findClientPluginPatch('/api/i/local/plugins/??' + DOCUMENT_PREVIEW_PACKAGE_ID + '/client.js&rev=abc')
-  assert.equal(documentPreview?.packageId, DOCUMENT_PREVIEW_PACKAGE_ID)
-  assert.equal(documentPreview?.anchors, 4)
-  assert.equal(documentPreview?.anchorMiss, 'degrade-unpatched')
-  assert.deepEqual(documentPreview?.probe, { token: DOCUMENT_PREVIEW_HTML_FRAME_BINDING, count: 2 })
-  assert.deepEqual(documentPreview?.anchorTexts, [
+test('the declaration list is import-free; the table is exactly the generated manifest rows', () => {
+  const sourcesSource = readFileSync(new URL('../../src/runtime-plugin-patch-sources.ts', import.meta.url), 'utf8')
+  const importLines = sourcesSource.split('\n').filter(line => /^\s*import\b/.test(line))
+  assert.deepEqual(importLines, [], 'the authored source list must stay import-free: ' + String(importLines))
+  // The table length/ids are read from the generated manifest, never restated here.
+  assert.equal(CLIENT_PLUGIN_PATCHES.length, RUNTIME_PLUGIN_PATCH_MANIFEST.length)
+  assert.deepEqual(CLIENT_PLUGIN_PATCHES.map(entry => entry.packageId),
+    RUNTIME_PLUGIN_PATCH_MANIFEST.map(entry => entry.packageId))
+  for (const manifestEntry of RUNTIME_PLUGIN_PATCH_MANIFEST) {
+    const patch = findClientPluginPatch('/api/i/local/plugins/??' + manifestEntry.packageId + '/client.js&rev=abc')
+    assert.equal(patch?.packageId, manifestEntry.packageId)
+    assert.equal(patch?.anchors, manifestEntry.source.anchors.length)
+    assert.equal(patch?.anchorMiss, manifestEntry.source.anchorMiss)
+    assert.deepEqual(patch?.anchorTexts, manifestEntry.source.anchors)
+    assert.deepEqual(patch?.probe, manifestEntry.marker)
+    assert.equal(patch?.reason, manifestEntry.retire.condition)
+    // The generated payload section describes the SAME anchors (counts are per anchor).
+    assert.equal(manifestEntry.payload.rawAnchorCounts.length, manifestEntry.source.anchors.length)
+    assert.equal(manifestEntry.payload.servedAnchorCounts.length, manifestEntry.source.anchors.length)
+  }
+  const chatImport = CLIENT_PLUGIN_PATCHES.find(entry => entry.packageId === CHAT_IMPORT_PACKAGE_ID)
+  const documentPreview = CLIENT_PLUGIN_PATCHES.find(entry => entry.packageId === DOCUMENT_PREVIEW_PACKAGE_ID)
+  assert.ok(chatImport !== undefined && documentPreview !== undefined)
+  assert.equal(chatImport.anchors, 6)
+  assert.equal(chatImport.anchorMiss, 'refuse')
+  assert.deepEqual(chatImport.probe, { token: 'chamberSourceBoundBasePath', count: 2 })
+  assert.deepEqual(chatImport.anchorTexts.slice(0, 2), [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR])
+  assert.deepEqual(documentPreview.anchorTexts, [
     DOCUMENT_PREVIEW_HTML_BUILD_ANCHOR, DOCUMENT_PREVIEW_HTML_RENDER_ANCHOR,
     DOCUMENT_PREVIEW_BODY_ANCHOR, DOCUMENT_PREVIEW_RESOLVE_ANCHOR,
   ])
+  assert.deepEqual(documentPreview.probe, { token: DOCUMENT_PREVIEW_HTML_FRAME_BINDING, count: 2 })
 })
 
 test('a single-id combo names its package for both rev spellings; batches/chunks/assets name none', () => {
@@ -362,7 +375,7 @@ test('the shell dispatches by classification and keeps the script fallback', () 
   const shell = readFileSync(new URL('../../src/shell.ts', import.meta.url), 'utf8')
   // Dispatch first, script-element path second: none/refuse/patch are the only branches.
   assert.match(shell, /const match = classifyClientPluginBundle\(url\)/)
-  assert.match(shell, /if \(match\.kind === 'refuse'\) return Promise\.reject\(new Error\(match\.message\)\)/)
+  assert.match(shell, /BundlePatchRefusal\(match\.patch\.packageId, match\.message, match\.patch\.anchorMiss === 'refuse'\)/)
   assert.match(shell, /if \(match\.kind === 'patch'\) return loadPatchedModuleBundle\(url, match\.patch, carrier\)/)
   assert.match(shell, /const el = document\.createElement\('script'\)/)
   assert.match(shell, /el\.type = 'module'/)

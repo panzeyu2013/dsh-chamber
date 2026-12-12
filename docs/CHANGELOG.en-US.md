@@ -10,6 +10,88 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6-beta.18] - 2026-12-11
+
+### Added
+
+- **A macOS recovery dialog and diagnostic reports.** If the app fails to start or hits a serious error, the dialog can offer a restart, a restart in Safe Mode, or an option to back up the local Web profile's plugin settings and disable third-party plugins. Installed plugin packages are kept. Reports for app and local dsh failures are saved on the Mac. Use the Help menu to find the latest report in Finder.
+
+### Changed
+
+- **Quitting checks local work first.** The quit confirmation is on by default and identifies any running tasks, queued messages, or scheduled reminders that would be interrupted. When Chamber can't check, you can keep waiting or choose to force quit.
+- **Installing an update protects local work.** The app still checks for updates automatically, and you choose when to download them. It checks local tasks before installing and lets you defer when work is in progress. If it finds a type of work you haven't confirmed, or if it can't verify a clean local shutdown, the app cancels installation and lets you retry.
+
+### Fixed
+
+- **Creating a workspace from the sidebar opens the directory browser again.** Directory selection, session search, and Git worktree removal stay with the source where you started the action. If that source disconnects or is replaced, stale requests can't reach the new source or interrupt your current session navigation.
+
+## [0.4.6-beta.17] - 2026-12-10
+
+### Changed
+
+- **Sources share one session navigation list.** The sidebar reuses the list as you switch sources, and menus and panels follow the current source. Moving the sidebar preserves its scroll position and keyboard focus.
+- **Background conversations release their transcript views as needed.** Each source keeps its plugins, composer, and session state available. When a standard chat goes offscreen, it releases its transcript view and restores the session and reading position when you return.
+- **Startup prioritizes the main session view.** Optional plugins load after the main view mounts, reducing the work that competes with opening a source.
+
+### Fixed
+
+- **Collapsed process groups show only their summaries while scrolling through long sessions.** Expanding a group shows its items, and collapsing it releases them. Selecting across unrendered text keeps the transcript window bounded, and copying an incomplete selection prompts you to adjust it.
+- **The local source reports ready once its runtime activates.** Session entry points wait for the runtime during startup and recovery.
+
+## [0.4.6-beta.16] - 2026-12-09
+
+### Added
+
+- **Find in the loaded conversation.** Cmd+F opens a Find bar inside a session: typing scans the loaded transcript forward from the current match (assistant text and reasoning, user and context messages, tool names and output) and shows an excerpt; Enter / Shift+Enter or ↑ / ↓ move to the next / previous match, and Esc closes the bar and restores focus. Find never loads unread history: a match's window is mounted before it is located, and the bar closes when the page is not visible or the painted source changes.
+
+### Changed
+
+- **Long sessions mount only the reading window and the latest content.** Past 80 entries, the transcript keeps the 80 rows around the reading position plus the latest 12 rows, and the rest of the history becomes a scrollable placeholder; the window follows scrolling and the saved reading position, while selections, focus and open process groups stay mounted. Opening and scrolling long sessions no longer grow linearly with loaded history (the same patch's Swift WKWebView replay dropped a 2,200-row session from about 46,700 mounted elements to 1,500 and its second-frame time from 65–88 ms to 23–25 ms).
+- **A session click dispatches its open immediately.** The open request leaves on the same turn as the sidebar click instead of waiting for a paint; the reveal gate still swaps the body once the target session is ready, and only the latest click is processed.
+
+### Fixed
+
+- **The managed Forge combination works with both GitHub and GitLab.** The managed host merges the `worktree` / `tool-worktree` rows that the Forge and standalone Worktree bundles declare twice, keeping both bundle selections and profile overrides; with Forge enabled, GitLab MR review returns through `glab`, and the review surface shows the actions each provider supports. When the host hook anchor or an official bundle shape drifts, the upstream configuration is kept and the host logs a diagnostic instead of loading a carrier that bypasses mandatory client patches.
+- **Forge review drafts and read marks stay with their source.** Drafts, unresolved writes and read marks from different sources in one window no longer mix; legacy records stay under their old keys, each source starts from its own empty records, and only an unknown-result write keeps the upstream verification prompt, whose confirmation applies to that source alone.
+- **Notification clicks and deep links no longer get lost to page readiness or write backpressure.** Notification clicks, deep links and resumes share one delivery queue and one page-readiness state; a temporarily refused stdout write is retried with bounds under the same `deliveryId`, a late acknowledgement from a reloaded page cannot consume a newer attempt, and resumes collapse to the latest one.
+- **A retired source's late events no longer clear its replacement.** Committed roster retirements carry the old source fingerprint, and the page and Swift browser only act on messages matching the current source; when the identity history is over limit or an old proof is missing they reconcile against the complete healthy roster, and a corrupt or incomplete snapshot never decides a retirement.
+- **A manual start is no longer blocked forever after the bundled runtime is exhausted.** Runtime recovery re-reads the writer and the persisted selection under the shared write lock and admits a manual start only after the writer is gone and nothing else blocks it; a rollback releases only its own block and preserves other blocks and pending intent.
+
+## [0.4.6-beta.15] - 2026-12-08
+
+### Fixed
+
+- **Remote plugin namespace handovers no longer wait on each other.** The client gateway registers and revokes `remote.<namespace>` services with Cordis activation, retirement and failed-activation rollback settling outside the global mutation queue; same-name handovers stay ordered and only the involved namespaces are awaited. Unloading or replacing a remote plugin, or rolling back a failed activation, no longer stalls while a service and its dependents wait on each other.
+
+## [0.4.6-beta.14] - 2026-12-08
+
+### Changed
+
+- **Streamed replies advance with actual arrivals.** Dense increments request the next frame as they arrive, and a single tail timer covers a pause; sparse increments, new attempts and non-streaming frames keep upstream's three paint opportunities, while control events and settlement publish synchronously. Typing and scrolling stay steady during long replies, and frames are no longer requested for text that has not changed.
+- **Idle pages stop redrawing on a timer.** The idle render heartbeat is gone: frame samples and scheduling evidence are scoped to liveness reads after dispatch, while timeout, cancellation and source-failure details still travel through the boot graph and authority reads. Pages wake less and spend less power when the window is hidden or idle for long.
+- **Long sessions show readable content first.** A cold open assembles its first batch up to the complete step holding the most recent readable message, together with that turn's prompt and start; when the tail has no readable message the full tail is kept, and the rest of the history backfills forward. Remote long sessions open with readable text instead of waiting for the whole window to assemble.
+
+### Fixed
+
+- **A sidebar drag interrupted by the system no longer sticks.** Reorder writes are authorized by the current drag payload and accepted drop target, and the drag retires independently of click activation, so a dragend the system never delivers cannot lock the sidebar's scrolling, selection or further drags.
+
+## [0.4.6-beta.13] - 2026-12-07
+
+### Added
+
+- **Archive every session in a workspace.** The workspace menu offers “Archive all sessions”, which asks the owning source's host to archive the workspace's sessions in one request; while any session is still running the host archives none. The source reports archived, not archived, failed or unknown as a plain notice, and the view you are reading stays as it is.
+
+### Changed
+
+- **Bundled dsh updated to `0.2.3-alpha.4`.** The sidebar follows upstream with the IM bots panel entry; host identity handshakes use the zero-dependency identity chain, while older runtimes are still recognized through signature evidence.
+- **Streamed replies do less repeated rendering.** Transient assistant text publishes only through the conversation event source instead of notifying the unchanged session snapshot a second time; the sidebar rebuilds only affected rows, and ordinary tail growth lands with the size already measured, keeping scrolling and typing steady during long replies.
+- **A click on an inactive window takes effect.** The main window and the right-side browser accept the first mouse: one click both brings the window forward and performs the action under the pointer, without activating first and clicking again.
+- **Runtimes below the compatibility floor no longer start.** A locally managed dsh runtime below this build's compatibility floor is refused at startup with the exact version and floor.
+
+### Fixed
+
+- **Gateway recovery no longer exposes an outdated runtime.** When metadata is corrupt and the deployment anchor is below the compatibility floor, recovery refuses that runtime before probing or spawning it instead of exposing an incompatible dsh to requests.
+
 ## [0.4.6-beta.12] - 2026-12-05
 
 ### Fixed

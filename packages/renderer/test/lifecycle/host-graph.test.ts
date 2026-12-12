@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
-import { CHAT_IMPORT_PACKAGE_ID } from '../../src/client-plugin-patches.ts'
-import { BundlePatchRefusal } from '../../src/patched-bundle-load.ts'
+import { CLIENT_PLUGIN_PATCHES } from '../../src/client-plugin-patches.ts'
+import { BundlePatchRefusal, loadPatchedBundle } from '../../src/patched-bundle-load.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,14 +13,21 @@ import {
 import {
  classifyPluginGraphOutcome, graphEntryImmediatelyMessage,
 } from '@dsh-chamber/dsh-chamber-client-core/plugin-graph-classify'
-import { CHAMBER_COVERED_FACTORY_IDS, CHAMBER_COVERED_IDS, SEED_PLATFORM_IDS } from '../../src/chamber-covered.ts'
+import { CHAMBER_COVERED_FACTORY_IDS, CHAMBER_COVERED_IDS, PROVIDED_PLATFORM_IDS, SEED_PLATFORM_IDS } from '../../src/chamber-covered.ts'
 import { DEFERRED_EXTRA_ROW_IDS } from '../../src/required-extra-rows.ts'
 // The kernel-adopted ids are imported BY VALUE from the boot source: KERNEL_ADOPTED_IDS
 // keys on them, so a wrong literal in host-graph.ts must fail the behavior test below
 // (a text regex over boot-rows.ts would pin spelling, not the coupling).
 import { MODULES_ID, UI_RENDERER_ID } from '../../../dsh-client-web/src/boot-rows.ts'
+// The platform oracle itself: the partition test compares the renderer's local mirrors
+// (chamber-covered.ts) against the shipped dsh-client-web sets, not against source text.
+import {
+  COMPOSITE_PLATFORM_MODULES, PLATFORM_MODULES, PROVIDED_PLATFORM_MODULES, SEEDED_PLATFORM_MODULES,
+} from '../../../dsh-client-web/src/platform.ts'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { HttpBudgetUnscheduledError, acquireHttpBudget, configureHttpBudgetForTests, resetHttpBudgetForTests } from '../../../dsh-chamber-client-core/src/http-budget.ts'
+import { notePageTick, resetPageScheduleForTests } from '../../../dsh-chamber-client-core/src/page-schedule.ts'
+import { readEvidenceLog, resetEvidenceLogForTests } from '../../../dsh-chamber-client-core/src/evidence-log.ts'
 
 // Extra-bundle URLs are `/plugins/??<id>&rev=…` combos, so the fixture and the
 // main-path assertions must pin the combo form.
@@ -230,6 +237,47 @@ test('collectExtraRows: a real channel failure still reports the gap (cancellati
     retry: { attempts: 2, delayMs: 0, sleep: async () => {} },
   })
   assert.deepEqual(gaps, ['graph-unavailable'])
+})
+
+test('boot graph deadlines retain scheduling provenance for both fetch and response-body expiry', async t => {
+  for (const timing of ['before-dispatch', 'fetch', 'body']) {
+    await t.test(timing, async test => {
+      resetPageScheduleForTests()
+      resetEvidenceLogForTests()
+      test.after(() => {
+        resetPageScheduleForTests()
+        resetEvidenceLogForTests()
+      })
+      let now = Date.now()
+      test.mock.method(Date, 'now', () => now)
+      notePageTick(now)
+      const pause = () => {
+        now += 2_000
+        notePageTick(now)
+      }
+      if (timing === 'before-dispatch') pause()
+      const timeout = new DOMException('the request timed out', 'TimeoutError')
+      stubFetchImpl(test, (async () => {
+        if (timing === 'body') {
+          const response = new Response('{}')
+          response.json = async () => { pause(); throw timeout }
+          return response
+        }
+        if (timing === 'fetch') pause()
+        throw timeout
+      }) as typeof fetch)
+      const gaps: string[] = []
+      await collectExtraRows('deadline-check', '/api/i/deadline-check', {
+        loadModuleBundle: async () => { throw new Error('unreachable: no rows to load') },
+        onGraphUnavailable: (_message, kind) => { gaps.push(kind) },
+        retry: { attempts: 1, delayMs: 0, sleep: async () => {} },
+      })
+      const sourceDeadline = timing === 'before-dispatch'
+      assert.deepEqual(gaps, sourceDeadline ? ['graph-unavailable'] : [])
+      assert.deepEqual(readEvidenceLog().filter(entry => entry.owner === 'host-graph').map(entry => [entry.verdict, entry.booked]),
+        [sourceDeadline ? ['deadline', true] : ['unscheduled', false]])
+    })
+  }
 })
 
 /** Install an arbitrary fetch implementation for one test; t.after restores the original. */
@@ -664,47 +712,60 @@ test('the kernel-adopted id set stays lockstep with boot-rows.ts / boot.ts (the 
   }
 })
 
-test('no platform seed word is a composite factory (a second registration is boot-fatal)', () => {
-  // The seed registers PLATFORM_MODULES words at module-system CREATION, before any
-  // bundle executes; the composite's registration loop runs later, so a factory for a
-  // seed word throws in ClientModuleSystem.register ('duplicate factory registration')
-  // and fails the whole boot (the @deepseek-ai/dsh-client-store bug). SEED_PLATFORM_IDS
-  // is pinned to the seed source here; the predicate's satisfied set is locked by the
-  // findUnsatisfiableExternalDependencies fixture above.
-  const root = join(import.meta.dirname, '..', '..', '..', '..')
-  const platform = stripComments(readFileSync(join(root, 'packages/dsh-client-web/src/platform.ts'), 'utf8'))
-  const block = platform.slice(platform.indexOf('PLATFORM_MODULES = ['))
-  const words = [...block.slice(0, block.indexOf('] as const')).matchAll(/'([^']+)'/g)].map(match => match[1]!)
-  assert.ok(words.length > 0, 'platform seed words extracted from the pinned source')
-  // alpha.3: the platform list and the seed table are DIFFERENT sets. The seed answers the
-  // eight staticLinked words; ui-slots / ui-primitives / ui-dockkit stay platform words
-  // (every dynamic bundle may require them without declaring them) but are `immediately`
-  // client packages answered by composite factories, so seeding one is boot-fatal.
-  const NOT_SEEDED = [
-    '@deepseek-ai/dsh-client-ui-slots',
-    '@deepseek-ai/dsh-client-ui-primitives',
-    '@deepseek-ai/dsh-client-ui-dockkit',
-  ]
-  assert.deepEqual(
-    [...SEED_PLATFORM_IDS].sort(),
-    words.filter(word => !NOT_SEEDED.includes(word)).sort(),
-    'SEED_PLATFORM_IDS is the seeded subset of PLATFORM_MODULES',
-  )
-  assert.equal(words.length, SEED_PLATFORM_IDS.length + NOT_SEEDED.length, 'PLATFORM_MODULES keeps every upstream word')
-  for (const word of NOT_SEEDED) {
+test('the platform 11 words are a disjoint seed / provided / composite-factory partition', () => {
+  // The module table answers PLATFORM_MODULES from THREE owners, and a word answered
+  // twice is boot-fatal: the seed registers at creation, the composite boot row PROVIDES
+  // its five ids first (assertMayProvide), and covered factories register at bundle
+  // execution. This arm pins the partition against the actual source of each owner.
+  const words = [...PLATFORM_MODULES]
+  const seeded = [...SEED_PLATFORM_IDS]
+  const provided = [...PROVIDED_PLATFORM_IDS]
+  const composite = [...COMPOSITE_PLATFORM_MODULES]
+  assert.deepEqual(seeded, [...SEEDED_PLATFORM_MODULES],
+    'chamber-covered SEED_PLATFORM_IDS must mirror the shipped dsh-client-web seed')
+  assert.deepEqual(provided, [...PROVIDED_PLATFORM_MODULES],
+    'chamber-covered PROVIDED_PLATFORM_IDS must mirror the shipped dsh-client-web provided set')
+  assert.deepEqual([...seeded, ...provided, ...composite].sort(), [...words].sort(),
+    'PLATFORM_MODULES = seed words + provided ids + composite-answered words')
+  assert.equal(new Set([...seeded, ...provided, ...composite]).size, words.length, 'the three owners are disjoint')
+  assert.equal(words.length, 11, 'the upstream platform oracle keeps all 11 identities')
+  // M05-B′: upstream alpha.4's seed is 3 words; React/ReactDOM/TanStack Virtual are
+  // PROVIDED by the composite immediately row, not seeded.
+  assert.deepEqual(seeded, ['@deepseek-ai/cordis', 'zod', '@deepseek-ai/dsh-client-store'])
+  assert.deepEqual(provided, ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@tanstack/react-virtual'])
+  for (const word of composite) {
     assert.ok(CHAMBER_COVERED_FACTORY_IDS.includes(word), word + ' must be answered by a covered factory')
   }
-  // The composite's own bundle must not re-register a seed word: the factories table is
-  // read as source text because importing chamber-entry pulls the whole React plugin graph.
+  // The composite's own bundle must not re-register a seed word; the provides map is the
+  // only framework supply (read as source text: importing chamber-entry pulls React).
+  const root = join(import.meta.dirname, '..', '..', '..', '..')
   const entry = readFileSync(join(root, 'packages/renderer/src/chamber-entry.ts'), 'utf8')
   assert.doesNotMatch(entry, /import \* as Store from '@deepseek-ai\/dsh-client-store'/, 'the store word must not be imported as a composite factory')
   assert.doesNotMatch(entry, /\['@deepseek-ai\/dsh-client-store',/, 'the store word must never be a COVERED_FACTORIES row')
+  assert.match(entry, /provides: PLATFORM_PROVIDES/, 'the composite boot row must carry the provided ids')
   const factories = new Set(CHAMBER_COVERED_FACTORY_IDS)
   assert.deepEqual(
-    SEED_PLATFORM_IDS.filter(word => factories.has(word)),
+    [...seeded, ...provided].filter(word => factories.has(word)),
     [],
-    'a seed word must never also be a composite factory: the seed registers it first and the second registration is boot-fatal',
+    'a seed/provided word must never also be a composite factory: a second registration is boot-fatal',
   )
+})
+
+test('the ui-react host row stays covered because the composite PROVIDES those ids', () => {
+  // Upstream alpha.4 moved React/React DOM/TanStack Virtual out of its web seed into the
+  // `immediately` row `@deepseek-ai/dsh-client-ui-react` (bundle `provides`), so an alpha.4
+  // host graph always emits that row. The chamber composite provides the SAME ids from its
+  // own immediately boot row (react-provides.ts); loading the host row too would make a
+  // second provider register them and the module system rejects that whole boot.
+  const id = '@deepseek-ai/dsh-client-ui-react'
+  assert.ok(CHAMBER_COVERED_IDS.includes(id), 'the alpha.4 ui-react row must be deduped by the covered set')
+  assert.ok(!CHAMBER_COVERED_FACTORY_IDS.includes(id), 'the ids are provided, not factory-registered: the row must never be a factory')
+  assert.deepEqual([...PROVIDED_PLATFORM_IDS].sort(),
+    ['@tanstack/react-virtual', 'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
+    'the composite boot row provides exactly the vendored ui-react provides map')
+  for (const word of PROVIDED_PLATFORM_IDS) {
+    assert.equal(SEED_PLATFORM_IDS.includes(word), false, word + ' must NOT be seeded: the composite provides it')
+  }
 })
 
 test('collectExtraRows: a require onto a skipped covered id is named with the real reason', async (t) => {
@@ -1088,25 +1149,36 @@ test('collectExtraRows: a bundle load failing BOTH attempts rejects loud (never 
   assert.equal(diagnostic?.state, 'bundle-load-failed')
 })
 
-test('an optional Chat Import patch refusal keeps the sibling row and the diagnostic', async (t) => {
-  const id = CHAT_IMPORT_PACKAGE_ID
-  const sibling = '@scope/healthy-plugin'
-  stubFetch(t, 200, envelope([row(id), row(sibling)]))
-  const diagnostics: { state: string; pluginId?: string }[] = []
-  let attempts = 0
-  const rows = await collectExtraRows('local', '/api/i/local', {
-    loadModuleBundle: async url => {
-      if (!url.includes(id)) return
-      attempts += 1
-      throw new BundlePatchRefusal(id, 'required upload anchor changed')
-    },
-    reportDiagnostic: (_sourceId, diagnostic) => diagnostics.push(diagnostic),
+for (const patch of CLIENT_PLUGIN_PATCHES.filter(candidate => candidate.anchorMiss === 'refuse')) {
+  test(`an incompatible ${patch.packageId} keeps the sibling row and reports the refusal`, async t => {
+    const id = patch.packageId
+    const sibling = '@scope/healthy-plugin'
+    stubFetch(t, 200, envelope([row(id), row(sibling)]))
+    const diagnostics: { state: string; pluginId?: string; message?: string }[] = []
+    let attempts = 0
+    const rows = await collectExtraRows('local', '/api/i/local', {
+      loadModuleBundle: async (url, item) => {
+        if (item.id !== id) return
+        attempts += 1
+        await loadPatchedBundle(url, patch, {
+          readText: async () => 'an older build without the required anchors',
+          execute() { assert.fail('an incompatible bundle must not execute') },
+          async loadUnpatched() { assert.fail('an incompatible bundle must not execute unpatched') },
+          createTimeoutError: message => new Error(message),
+          setTimeout() {},
+          clearTimeout() {},
+          timeoutMs: 30_000,
+        })
+      },
+      reportDiagnostic: (_sourceId, diagnostic) => diagnostics.push(diagnostic),
+    })
+    assert.deepEqual(rows, [extra(sibling)])
+    assert.equal(attempts, 2)
+    assert.equal(diagnostics.at(-1)?.state, 'bundle-load-failed')
+    assert.equal(diagnostics.at(-1)?.pluginId, id)
+    assert.match(diagnostics.at(-1)?.message ?? '', /matched no unique anchor/)
   })
-  assert.deepEqual(rows, [extra(sibling)])
-  assert.equal(attempts, 2)
-  assert.equal(diagnostics.at(-1)?.state, 'bundle-load-failed')
-  assert.equal(diagnostics.at(-1)?.pluginId, id)
-})
+}
 
 test('a required legacy route refusal omits only its optional client row', async t => {
   const plugin = '@scope/route-required'
@@ -1123,6 +1195,17 @@ test('a required legacy route refusal omits only its optional client row', async
   assert.equal(diagnostics.at(-1)?.state, 'bundle-load-failed')
   assert.equal(diagnostics.at(-1)?.pluginId, plugin)
   assert.match(diagnostics.at(-1)?.message ?? '', /host route anchor changed/)
+})
+
+test('an optional patch refusal in a shared combo still fails boot for a different row', async t => {
+  const optional = '@scope/shared-optional'
+  const sibling = '@scope/shared-sibling'
+  const url = `/plugins/??${optional},${sibling}&rev=abc123`
+  stubFetch(t, 200, envelope([row(optional, { url }), row(sibling, { url })]))
+  const refusal = new BundlePatchRefusal(optional, 'shared combo needs a separate optional bundle', true)
+  await assert.rejects(collectExtraRows('local', '/api/i/local', {
+    loadModuleBundle: async () => { throw refusal },
+  }), error => error instanceof BootLoadError && error.failedIds.includes(sibling) && error.cause === refusal)
 })
 
 test('collectExtraRows: a bundle rewritten between fetch and load recovers — stale-rev failures reload at the fresh graph rev', async (t) => {

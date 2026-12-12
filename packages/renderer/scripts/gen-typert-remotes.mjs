@@ -139,14 +139,13 @@ function sourceEntry(pkgDir, sub) {
 }
 
 /**
- * Walk one file's value imports, bounded to the vendor tree and the analyzed
- * package roots (relative imports never climb out of the tree).
+ * Walk each imported source once across all host entry roots. Keep the first
+ * encounter order so path resolution has the same inputs and ordering.
  */
-function walkImports(file, onSpec, roots) {
-  const seen = new Set()
+function walkImports(file, onSpec, seen) {
   const queue = [file]
-  while (queue.length > 0) {
-    const current = queue.shift()
+  for (let index = 0; index < queue.length; index += 1) {
+    const current = queue[index]
     if (seen.has(current)) continue
     seen.add(current)
     if (!isFile(current)) continue
@@ -308,11 +307,12 @@ async function main() {
       specs.add(pkgName)
     }
   }
+  const seenImports = new Set()
   for (const entry of entryRoots) {
     walkImports(entry, (spec) => {
       if (spec.startsWith('@deepseek-ai/')) specs.add(spec)
       else if (!spec.startsWith('.') && !spec.startsWith('node:')) npmSpecs.add(spec)
-    }, entryRoots)
+    }, seenImports)
   }
   const allSpecs = new Set(specs)
   const pathMap = {}

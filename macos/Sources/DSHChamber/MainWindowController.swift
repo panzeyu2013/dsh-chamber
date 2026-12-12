@@ -245,6 +245,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 白名单/就绪门链路：ready 前窗口就该能拖）。
     private var windowDragHandler: ShellWindowDragMessageHandler?
     private var consoleCatcher: ShellConsoleCatcher?
+    private(set) var rendererDiagnostics: RendererDiagnosticTail?
     private var didSnapshot = false
     /// 在途下载占用的目标路径（静默落盘：WebKit 要求目标文件在决策时
     /// 不存在，同一批并发下载因此必须相互避让；完成/失败即释放）。
@@ -487,20 +488,10 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     private func setupWindow() {
         let configuration = WKWebViewConfiguration()
+        rendererDiagnostics = RendererDiagnosticTail(origin: cpOrigin, controller: configuration.userContentController)
 
-        // ProMotion 120Hz（design 25 §5.1）：WKWebView 默认把页面渲染更新
-        // 压到「靠近 60fps」（PreferPageRenderingUpdatesNear60FPSEnabled 缺省 true；只在
-        // nominal > 60 且整数商 > 1 时才有影响——61–119Hz 屏本就不受限），低电量模式下 WebKit
-        // 再把帧间隔 ×2（→30fps）。**必须在下面 WKWebView(frame:configuration:) 之前关掉该偏好**：
-        // 页面创建后再改实测不生效（稳态：未换屏/未发生节流原因变化/未重启 WebContent；
-        // 同进程内 rAF 仍为 60fps）；实测 60 → 120fps（120Hz 显示器）。
-        // 低电量模式的 ×2 是 WebKit 在 WebContent 进程内直读系统状态的系统级策略：应用侧没有
-        // 公开开关（私有注入面 _WKProcessPoolConfiguration.injectedBundleURL 所属类自 macOS 12
-        // 起 deprecated，属性无单独注解；本壳未采用也未实测）——这里只如实记录折算结果。
+        // Apply ProMotion before constructing the WKWebView. Report against its actual display later.
         refreshRatePreference = RefreshRatePolicy.apply(to: configuration.preferences)
-        // 对照日志**不在这里发**：建窗前没有任何 key window，NSScreen.main 未必是窗口
-        // 所在屏（SDK 只承诺 mainScreen = 有 key window 的屏）。统一由
-        // logRefreshRateIfChanged() 在建窗后发出，并在换屏/低电量切换时按值补记。
 
         // A 桥 shim 注入（BridgeShimInjector.install 负责落 WKUserScript）。
         // 资源缺失/为空已在 AppDelegate 启动门 fail-closed（可见错误 +
@@ -585,9 +576,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         bridgeHandler = handler
         configuration.userContentController.add(handler, name: Self.bridgeMessageName)
 
-        // POC dev 调试（白屏诊断；仅在 DSH_CHAMBER_SHELL_DEBUG=1 时安装——默认关闭，
-        // 发布壳不转发渲染器每一行 console）：页面 JS onerror/
-        // unhandledrejection/console.* 经 shellConsole 通道回传 → [shell-web] 打印。
+        // Raw console forwarding belongs to opt-in development diagnostics.
         if ShellDebug.isEnabledCached {
             let consoleCatcher = ShellConsoleCatcher()
             self.consoleCatcher = consoleCatcher
@@ -664,8 +653,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
 
         // WebView
-        let webView = WKWebView(frame: NSRect(origin: .zero, size: Self.windowSize),
-                                configuration: configuration)
+        let webView = FirstMouseWebView(frame: NSRect(origin: .zero, size: Self.windowSize),
+                                        configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         // 开发者工具：#if DEBUG 构建仍默认开（开发便利，保持原行为）；**发布包
@@ -1434,9 +1423,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                                     active: appIsActive)
     }
 
-    /// 页面派发脚本（纯函数）：detail 与 renderer shell-visibility.ts 的
-    /// ShellVisibilityDetail 同形状（visible/occluded/active 都是布尔；active
-    /// 是 additive 字段，旧页忽略未知键，新页用它补 document.hasFocus 的缺口）。
+    /// detail 与 renderer 的 ShellVisibilityDetail 同形状。
     static func shellVisibilityScript(_ facts: ShellVisibilityFacts) -> String {
         // Return only the time spent in synchronous listeners. Instrumentation
         // failure must never suppress or replay a successfully dispatched event.
@@ -1460,27 +1447,25 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                                          occlusionState: window.occlusionState)
     }
 
-    /// 当前「前台相位允许」读数（D3 keep-awake 联动 + 恢复路径补发用；
-    /// 相位门口径 = visible && !occluded，刻意不含 active）。
+    /// 原生前台相位（visible && !occluded）。
     var shellForegroundVisible: Bool { currentShellVisibilityFacts().foregroundAllowed }
 
-    /// 读当前事实并派发（按值去重；force = 每次加载完成 / 恢复路径补一枪——
-    /// 只穿透事实去重，同相位不重跑相位钩子，见 ShellVisibilityDispatchPlan）。
+    private var foregroundPageAcknowledged: Bool {
+        visibilityDelivery.foregroundAcknowledged && shellForegroundVisible
+    }
+
     func pushShellVisibility(force: Bool = false) {
         dispatchShellVisibility(currentShellVisibilityFacts(), force: force)
     }
 
-    /// 派发一条可见性事实：相位/注意力分域（纯计划 = ShellVisibilityDispatchPlan）。
-    ///   - phaseChanged（visible/occluded 变化或首次）才跑 D3 相位回调与原生定时器漏斗；
-    ///   - 任何变化都推 focused 派生 + 落盘五项事实行（visible/occluded/active/key/focused）
-    ///     + 派发页面 JS 事件（注意力门）。
-    /// 失败 loud 一行、不阻断：页面未就绪 / 文档已换时，下一次导航的 didFinish
-    /// 会 force 补发（页面侧监听器随模块重装）。
+    /// Commit native phase changes immediately. Resume page state after the current acknowledgement.
     private func dispatchShellVisibility(_ facts: ShellVisibilityFacts, force: Bool = false,
                                          becameKey: Bool = false) {
         let plan = ShellVisibilityDispatchPlan.plan(previous: lastShellVisibilityFacts,
                                                     next: facts, force: force)
-        visibilityDelivery.publish(facts, force: force, documentReady: documentLoad.pageReady) { [weak self] facts, done in
+        visibilityDelivery.publish(facts, force: force, documentReady: documentLoad.pageReady, didDeliver: { [weak self] in
+            self?.updatePageStateDelivery(facts)
+        }) { [weak self] facts, done in
             self?.webView.evaluateJavaScript(Self.shellVisibilityScript(facts)) { result, error in
                 if let error { shellLog("[shell] 页面可见性事实派发失败：\(error.localizedDescription)") }
                 done(error, result as? Int)
@@ -1504,7 +1489,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
         updateHangWatchdog(running: ShellPhasePlan.plan(for: facts).runHangWatchdog)
         shellLog("[shell] 页面可见性事实 visible=\(facts.visible) occluded=\(facts.occluded)"
-            + " active=\(facts.active) key=\(windowKey) focused=\(focused)"
+            + " active=\(facts.active) key=\(windowKey) focused=\(focused) keyRef=\(window != nil && NSApp.keyWindow === window)"
             + "（前台相位\(facts.foregroundAllowed ? "允许" : "暂停")）")
         updatePageStateDelivery(facts)
     }
@@ -1513,10 +1498,10 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// query a window, even for a large batch of unrelated live events.
     private func updatePageStateDelivery(_ facts: ShellVisibilityFacts) {
         let allowed = facts.foregroundAllowed && sidecarReady && documentLoad.pageReady
+            && !documentLoad.loading && foregroundPageAcknowledged
         pagePushDelivery.setForegroundAllowed(allowed)
     }
 
-    /// AppKit 遮挡状态变化（另一 Space / 完全遮挡 / 恢复）。
     @objc private func shellVisibilityDidChange(_ note: Notification) {
         pushShellVisibility()
     }
@@ -1754,6 +1739,10 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 管道线程只做路由。状态由后台队列准备，来源变化与随后到达的通知和
     /// 深链按收到的顺序进入主队列，保证页面先让旧的来源清单失效。
     private func routeNotify(event: String, payload: AnyCodable?, via delivery: PagePushDelivery) {
+        if event == "localHostFailure" {
+            Task { @MainActor in (NSApp.delegate as? AppDelegate)?.recordLocalHostFailure(payload) }
+            return
+        }
         switch Self.decodeNotify(event: event, payload: payload) {
         case .emitToPage(let channel, let payload):
             guard let item = delivery.receive(event: channel, payload: payload) else { return }
@@ -1761,20 +1750,19 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 // 设置变了 → 关窗决策缓存作废（缓存必须随设置失效）。
                 onSettingsChanged?()
             }
-            // 来源删除/retarget：既有 desktop_ssh_instances_changed push 是宿主侧
-            // 唯一的来源退役事实（host-registry-transition.ts 的 {removedIds, retiredIds}）。
-            // 复用它释放 guest/分区，不新增 A 桥通道；解析是纯函数，消费在主线程。
             let retiredSourceIds = channel == BrowserGuestSourceRetirement.instancesChangedChannel
                 ? BrowserGuestSourceRetirement.sourceIds(from: payload) : []
+            let retiredSources = channel == BrowserGuestSourceRetirement.instancesChangedChannel ? BrowserGuestSourceRetirement.sources(from: payload) : nil
+            let reconcile = channel == BrowserGuestSourceRetirement.instancesChangedChannel && BrowserGuestSourceRetirement.needsReconciliation(payload)
             DispatchQueue.main.async { [weak self] in
                 guard let self, let push = delivery.direct(item) else { return }
-                if !retiredSourceIds.isEmpty {
+                if reconcile { self.browserGuests?.reconcileSources(bridge: self.bridge) }
+                if let retiredSources {
+                    for source in retiredSources { _ = self.browserGuests?.retireSource(sourceId: source.sourceId, fingerprint: source.fingerprint) }
+                } else if !retiredSourceIds.isEmpty {
                     var retired = 0
-                    for sourceId in retiredSourceIds {
-                        retired += self.browserGuests?.retireSource(sourceId: sourceId) ?? 0
-                    }
-                    shellLog("[shell] browser-guest 来源退役：\(retiredSourceIds.count) 个 sourceId、"
-                             + "\(retired) 个 guest")
+                    for sourceId in retiredSourceIds { retired += self.browserGuests?.retireSource(sourceId: sourceId) ?? 0 }
+                    shellLog("[shell] browser-guest 来源退役：\(retiredSourceIds.count) 个 sourceId、\(retired) 个 guest")
                 }
                 let target = HiddenPageStatePushes.isIntent(push.event) ? self.browserDocuments.currentDocumentId : nil
                 self.emitToPage(event: push.event, payload: push.payload, documentId: target)
@@ -1878,7 +1866,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     }
 
     @objc private func appWillHide(_ note: Notification) {
-        applicationHide.willHide(mainWindow: window, keyWindow: NSApp.keyWindow)
+        applicationHide.willHide(mainWindow: window, keyWindow: NSApp.keyWindow, appMainWindow: NSApp.mainWindow)
     }
 
     /// 最小化/隐藏期间的材质兜底（上游 darwin `applyBackdrop` 的等价面）。
@@ -1886,7 +1874,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 先派发可见性事实（D2），再走材质分支（guard 掉材质时事实仍已派发）。
     @objc private func windowBackdropVisibilityDidChange(_ note: Notification) {
         if note.name == NSApplication.didUnhideNotification {
-            applicationHide.didUnhide(mainWindow: window)
+            applicationHide.didUnhide(mainWindow: window, keyWindow: NSApp.keyWindow)
         }
         let facts: ShellVisibilityFacts
         if note.name == NSApplication.didUnhideNotification || note.name == NSWindow.didDeminiaturizeNotification {
@@ -2340,6 +2328,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // document keeps its shortcuts, menu and leases until replacement.
         if let old = browserDocuments.noteNavigationStarted() { browserGuests?.reclaim(old) }
         let start = documentLoad.begin(navigation)
+        pagePushDelivery.setForegroundAllowed(false)
         invalidateNativePageState()
         hangWatchdog.reset()
         pushHostFacts(Self.navigationFacts(for: .started))
@@ -2432,16 +2421,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                  withError error: Error) {
         guard documentLoad.finish(navigation, trusted: false), !documentLoad.loading else { return }
         setWindowTitle(Self.displayName)
-        // 失败路径必须推 webViewLoading:false（无 didFinish 可收敛；
-        // sidecar 侧同步门若保持 true，通知打开/深链 drain 会被永久 hold）。
-        pushHostFacts(Self.navigationFacts(for: .failed))
-        // 失败页导航若没有走到提交就失败，一次性豁免没有落地对象——
-        // 撤销，绝不让它悬着放行后续 about: 导航（非失败页导航时为 no-op）。
-        presentationGate.noteNavigationFailed()
-        // 打包态控制面 origin 已是 localhost，ATS 例外用正确键名
-        // NSExceptionAllowsInsecureHTTPLoads；此处保留退避重试——探测已 2xx 而
-        // 导航仍失败属 WebKit 层事实，错误原文照旧落盘。
-        shellLog("[shell] 页面加载失败 \(error.localizedDescription)")
+        handleLoadFailure(in: webView, error: error, committed: true)
     }
 
     /// 设置变化 push 通道（与 ipc-events.ts SETTINGS_CHANGED 同字面量）。
@@ -2516,6 +2496,18 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         hangProbeTimer = nil
         phaseRecheckTimer?.invalidate()
         phaseRecheckTimer = nil
+    }
+
+    /// A failed offline operation can return the user to the same window and a fresh sidecar.
+    func resumeAfterRecovery() {
+        quitting = false
+        recoverySuppressed = false
+        recoveryGaveUp = false
+        startupFailureMessage = nil
+        didStartLoading = false
+        navRetries = 0
+        pushShellVisibility(force: true)
+        applyPhaseTimers(currentShellVisibilityFacts())
     }
 
     // MARK: - 菜单动作：重新加载 / 页面缩放
@@ -2740,18 +2732,13 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             recoveryReloadWorkItem = item
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
         case .giveUp(let attempts):
-            guard !recoveryGaveUp else {
-                shellLog("[shell] 渲染恢复已在放弃态（\(reason.rawValue)，\(attempts) 次），不再重复通报")
-                return
-            }
+            guard !recoveryGaveUp else { return }
             recoveryGaveUp = true
             shellLog("[shell] 渲染恢复正常化放弃（\(reason.rawValue)，\(attempts) 次），本次不重载")
             setWindowTitle(Self.displayName + " — " + NativeText.string(.rendererCrashTitle))
-            let alert = NSAlert()
-            alert.alertStyle = .critical
-            alert.messageText = NativeText.string(.rendererCrashTitle)
-            alert.informativeText = NativeText.string(.rendererCrashDetail)
-            alert.runModal()
+            (NSApp.delegate as? AppDelegate)?.enqueueFatalRecovery(.init(
+                message: NativeText.string(.rendererCrashDetail), phase: lastLoadFinishedAt == nil ? .startup : .runtime,
+                source: .webContent, evidence: ["WebContent recovery: \(reason.rawValue), attempts=\(attempts)"]))
         }
     }
 
@@ -2803,43 +2790,36 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         guard documentLoad.failProvisional(navigation) else { return }
         if let old = browserDocuments.endProvisionalNavigation() { browserGuests?.reclaim(old) }
         guard !documentLoad.loading else { return } // The installed page still owns its finish callback.
+        handleLoadFailure(in: webView, error: error)
+    }
+
+    private func handleLoadFailure(in webView: WKWebView, error: Error, committed: Bool = false) {
         pushHostFacts(Self.navigationFacts(for: .failed))
         // A still-installed renderer was only paused. Its registrations and
         // in-flight intents are valid. Drain arrivals held by webViewLoading.
         if documentLoad.pageReady {
+            if let facts = lastShellVisibilityFacts { updatePageStateDelivery(facts) }
             setWindowTitle(Self.displayName)
             sendRendererLifecycle("did-finish-load")
         }
         let nsError = error as NSError
-        // 主动替换会取消在途请求。保留尚未提交的失败页一次性豁免。
-        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled {
-            shellLog("[shell] 导航被取消（不重试、不落失败页）：\(error.localizedDescription)")
-            return
-        }
-        // 失败页在提交前失败，撤销其一次性豁免。
+        // Replacing a navigation can cancel it while the new failure page is still pending.
+        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return }
+        let failedOnFallback = presentationGate.failurePagePending || (committed && webView.url?.absoluteString == "about:blank")
         presentationGate.noteNavigationFailed()
-        // sidecar 已 fatal 时失败页的权威原因已经在（noteStartupFailure
-        // 已呈现）——晚到的 WebKit 错误绝不覆盖它。
-        if startupFailureMessage != nil {
-            shellLog("[shell] 页面加载失败（sidecar 启动失败已呈现为失败页）：\(error.localizedDescription)")
-            return
-        }
-        // 重载请求在提交前失败时，原文档仍可操作，不用首载错误页覆盖它。
-        guard !documentLoad.pageReady else {
-            shellLog("[shell] 重载未提交，保留当前页面：\(error.localizedDescription)")
-            return
-        }
-        // 首载只在 sidecar ready 后发起；失败后按退避重试至成功或真正耗尽
-        // （说明页只在耗尽/不可重试时出现），不会「首次失败就停在说明页」。
+        guard !failedOnFallback, startupFailureMessage == nil, !recoverySuppressed, !quitting else { return }
+        // A provisional replacement can fail while the original page remains usable.
+        guard !documentLoad.pageReady else { return }
+        // WebContent termination is handled by its own bounded reload policy.
+        if nsError.domain == WKError.errorDomain, nsError.code == WKError.Code.webContentProcessTerminated.rawValue { return }
         guard Self.StartupLoadRetry.isRetryableLoadError(error) else {
             shellLog("[shell] 页面加载失败(不可重试) \(error.localizedDescription)")
             showLoadFailurePage(in: webView, error: error, exhausted: false)
             return
         }
-        switch Self.StartupLoadRetry.decision(attempts: navRetries,
-                                              sidecarFailed: startupFailureMessage != nil) {
+        switch Self.StartupLoadRetry.decision(attempts: navRetries, sidecarFailed: false) {
         case .retry(let delay):
-            let retryURL = webView.url ?? cpURL
+            let retryURL = webView.url.flatMap { $0.scheme == cpURL.scheme ? $0 : nil } ?? cpURL
             navRetries += 1
             shellLog("[shell] 控制面未就绪，\(navRetries)/\(Self.StartupLoadRetry.maxAttempts) 次重试 "
                 + "\(String(format: "%.1f", delay))s 后加载 \(retryURL.absoluteString)")
@@ -2888,13 +2868,15 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                                         detail: error.localizedDescription,
                                         cpURL: cpURL.absoluteString,
                                         sidecarFailure: startupFailureMessage)
-        // loadHTMLString(baseURL: nil) 导航到 about:blank，会被自家
-        // 围栏 cancel（说明页因此永不显示）——置一次性豁免：decidePolicyFor 只
-        // 观察放行、didCommit 消费并触发呈现门（两个回调谁先到都呈现，见
-        // StartupPresentationGate 注记）。
+        // Only the next failure-page commit can use the about:blank exemption.
         presentationGate.beginFailurePage()
-        // 白屏/失败终态在落盘日志里也留一条（含控制面地址与重试耗尽标记；
-        // 双击态没有 stdout 可看，这是唯一的本地考古面）。
+        if startupFailureMessage == nil, !recoverySuppressed, !quitting {
+            let failure = error as NSError
+            let code = failure.domain == NSURLErrorDomain || failure.domain == WKError.errorDomain
+                ? ["Navigation error: \(failure.domain) \(failure.code)"] : []
+            (NSApp.delegate as? AppDelegate)?.enqueueFatalRecovery(.init(message: error.localizedDescription,
+                phase: lastLoadFinishedAt == nil ? .startup : .runtime, source: .webBoot, evidence: code))
+        }
         shellLog("[shell] 落首载失败说明页（exhausted=\(exhausted) "
             + "cp=\(cpURL.absoluteString) error=\(error.localizedDescription)）")
         webView.loadHTMLString(html, baseURL: nil)
@@ -2945,10 +2927,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         return html
     }
 
-    /// sidecar 启动失败（supervisor fatal）→ 记录真实原因（退出码 + stderr
-    /// 摘要 + 端口占用提示），停掉首载退避重试并立即呈现失败说明页。应用随后仍走
-    /// 既有 fatal 提示框/退出链；本函数保证失败页不是 WebKit 的 ATS 文案，而是
-    /// sidecar 的诚实报错（呈现门照常生效）。
+    /// Show the sidecar's error immediately. The supervisor owns the report for this failure.
     func noteStartupFailure(_ message: String) {
         startupFailureMessage = message
         navRetryWorkItem?.cancel()

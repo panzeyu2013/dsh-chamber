@@ -25,6 +25,7 @@ export { BundleLoadTimeoutError, clientPluginRowOwner, dedupeCoveredRows, loadCl
 export type * from './plugin-graph-recheck.ts'
 export { isChannelClassDiagnostic, recheckPluginGraphDiagnostic } from './plugin-graph-recheck.ts'
 export type * from './settings-shell.ts'
+export type { SourcePresentation } from './source-presentation.ts'
 export { SETTINGS_SHELL_ENTRY_ID, SETTINGS_SHELL_SHADOW_PRIORITY, classifySettingsSeatOccupant, settingsSeatTakeoverMessage } from './settings-shell.ts'
 export type * from './derive.ts'
 export { SEARCH_QUERY_MAX_CODE_UNITS, basenameOf, canonicalPathKey, deriveArchivedSessions, deriveLocalSearchMatches, deriveServerWorkspaces, factAtSignatureBucket, gapSignature, groupArchivedRows, instanceSnapshotSignature, mergeRuntimeFacts, mergeSearchResults, nextServerOrder, nextUpdatedOrder, orderServersForDisplay, orderUngroupedSessions, projectInstanceSnapshot, projectRuntimeFacts, reconciledSessionOrder, relativeTimeBucket, runningRingVisible, runtimeReportSignature, sanitizeSearchQuery, serversProjectionSignature, sessionDisplayTitle, sourceAccentColor, workspaceAccentStyle } from './derive.ts'
@@ -100,12 +101,12 @@ export type * from './todo-attention.ts'
 export { deriveTodoAttention } from './todo-attention.ts'
 export type * from './todo-prefs.ts'
 export { getTodoPrefs, subscribeTodoPrefs } from './todo-prefs.ts'
-// 证据有效性层（design 14 §D4）：只有**生产消费**面经桶导出——`hadSchedulingGap` 与
-// `startPageScheduleProbe` 被 renderer/侧栏/reconcile 消费，`recordEvidence` 被四处截止判定
+// 证据有效性层（design 14 §D4）：只经桶导出生产消费面。`observePageScheduling` 服务有界读，
+// `hadSchedulingGap` 服务长连接，`startPageScheduleProbe` 由 renderer 接线；`recordEvidence` 被截止判定
 // 消费；其余（探针注入点、快照/复位、账本读回与键名）是本模块与其测试的内部面，测试直接
 // import 子路径（与 forensics 的内部面同规，见 verify:no-dead-exports 的判定口径）。
 export type * from './page-schedule.ts'
-export { hadSchedulingGap, startPageScheduleProbe } from './page-schedule.ts'
+export { hadSchedulingGap, observePageScheduling, startPageScheduleProbe } from './page-schedule.ts'
 export type * from './evidence-log.ts'
 export { recordEvidence } from './evidence-log.ts'
 // 页面级多路复用通道（design 26）：页面**唯一**的长连接。只有生产消费面经桶导出——

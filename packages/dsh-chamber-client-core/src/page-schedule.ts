@@ -8,12 +8,9 @@
  * scheduled inside the observation window, the deadline is NOT evidence about the
  * source (\`dsh-stream-state/evidence.ts\` classifies it as \`unscheduled\`).
  *
- * Evidence sources, in priority order:
- *  1. the shell's hostFacts push (\`focused\`/\`webViewLoading\` — the native truth about the
- *     window, not the page's own guess);
- *  2. \`document.visibilityState\`;
- *  3. a sampled render heartbeat: each low-frequency timer asks for one
- *     animation frame, so a renderer that cannot reach a frame leaves evidence.
+ * Native window occlusion and document visibility record explicit gaps. A
+ * timer detects event-loop suspension, and bounded liveness observations share
+ * a frame sample to detect a parked renderer while the timer still runs.
  *
  * Framework-free and storage-free. Non-DOM hosts drive the observation methods
  * directly.
@@ -29,14 +26,14 @@ export const PAGE_SCHEDULE_GAP_MS = 1_000
 export const PAGE_TICK_MODE_KEY = '__dshChamberPageTickMode'
 /** Sampled-rAF and timer interval override in ms. Values outside [16, 5000] use the default. */
 export const PAGE_TICK_INTERVAL_KEY = '__dshChamberPageTickIntervalMs'
-/** Default interval for the sampled render probe and the timer diagnostic. */
+/** Default event-loop and on-demand frame sampling interval. */
 export const DEFAULT_PAGE_TICK_INTERVAL_MS = 250
 
-export type PageTickMode = 'sampled-raf' | 'raf' | 'timer' | 'off'
+export type PageTickMode = 'on-demand' | 'sampled-raf' | 'raf' | 'timer' | 'off'
 
-/** Resolve the diagnostic override, defaulting to the sampled render probe. */
+/** Resolve the diagnostic override, defaulting to on-demand frame samples. */
 export function normalizePageTickMode(value: unknown): PageTickMode {
-  return value === 'raf' || value === 'timer' || value === 'off' ? value : 'sampled-raf'
+  return value === 'sampled-raf' || value === 'raf' || value === 'timer' || value === 'off' ? value : 'on-demand'
 }
 
 /** Normalize the timer interval global (invalid = default). */
@@ -59,7 +56,7 @@ export interface PageScheduleSnapshot {
   readonly lastTickAt: number | null
   /** Last gap detected on resume (null when no gap has been seen since the last reset). */
   readonly lastGap: { readonly from: number; readonly to: number } | null
-  /** Native window focus fact pushed by the shell (undefined = the shell never said). */
+  /** Most recent page focus fact, if available. */
   readonly focused: boolean | undefined
   /** \`document.visibilityState === 'visible'\` (true when there is no document). */
   readonly visible: boolean
@@ -67,13 +64,17 @@ export interface PageScheduleSnapshot {
   readonly loading: boolean | undefined
 }
 
+type Gap = NonNullable<PageScheduleSnapshot['lastGap']>
+
 interface ScheduleState {
   lastTickAt: number | null
-  lastGap: { from: number; to: number } | null
+  lastGap: Gap | null
   focused: boolean | undefined
   visible: boolean
   loading: boolean | undefined
   installed: boolean
+  parkedAt: number | null
+  frameRequestedAt: number | null
 }
 
 const state: ScheduleState = {
@@ -83,16 +84,26 @@ const state: ScheduleState = {
   visible: true,
   loading: undefined,
   installed: false,
+  parkedAt: null,
+  frameRequestedAt: null,
+}
+
+const observations = new Set<Gap[]>()
+let stopDemandFrame: (() => void) | undefined
+
+function recordGap(gap: Gap): void {
+  state.lastGap = gap
+  for (const gaps of observations) gaps.push(gap)
 }
 
 /** One sample. Records a gap when the previous tick is older than the threshold. */
 export function notePageTick(now: number = Date.now(), gapMs: number = PAGE_SCHEDULE_GAP_MS): void {
   const previous = state.lastTickAt
   state.lastTickAt = now
-  if (previous !== null && now - previous >= gapMs) state.lastGap = { from: previous, to: now }
+  if (previous !== null && now - previous >= gapMs) recordGap({ from: previous, to: now })
 }
 
-/** Shell hostFacts push (\`focused\`/webViewLoading). */
+/** Record a page focus or loading observation. */
 export function noteFocus(focused: boolean | undefined = undefined, loading: boolean | undefined = undefined): void {
   if (focused !== undefined) state.focused = focused
   if (loading !== undefined) state.loading = loading
@@ -113,28 +124,64 @@ export function pageScheduleSnapshot(): PageScheduleSnapshot {
   }
 }
 
+function overlaps(gap: Gap, from: number, to: number): boolean {
+  return gap.from < to && gap.to > from
+}
+
+function samplesEventLoop(mode: PageTickMode): boolean {
+  return mode === 'on-demand' || mode === 'timer'
+}
+
 /**
- * Was the page demonstrably NOT scheduled inside \`[from, to]\`? Conservative: only
- * returns true on positive evidence (unfocused window, hidden document, or a tick
- * gap overlapping the window). An unknown state answers \`false\` — an unproven gap must
- * never excuse a real source failure.
+ * Did the observation overlap a visibility or sampling gap? An unfocused page
+ * provides a fallback only before its first scheduling sample.
  */
 export function hadSchedulingGap(from: number, to: number, now: number = Date.now()): boolean {
-  if (state.visible === false) {
-    // The document is hidden now; only claim the window if some of it is in the gap
-    // (we cannot date the visibility change, so treat a hidden document as evidence
-    // for any window that ends at/after the last tick).
-    return state.lastTickAt === null || to >= state.lastTickAt
-  }
+  const parkedAt = state.parkedAt
+  if (parkedAt !== null && parkedAt < to && now > from) return true
+  // Non-DOM drivers can supply visibility without a dated installation edge.
+  if (!state.visible && parkedAt === null && (state.lastTickAt === null || to >= state.lastTickAt)) return true
+  const requestedAt = state.frameRequestedAt
+  if (requestedAt !== null && now - requestedAt >= PAGE_SCHEDULE_GAP_MS
+    && requestedAt < to && now > from) return true
   const gap = state.lastGap
-  if (gap !== null && gap.from <= to && gap.to >= from) return true
+  if (gap !== null && overlaps(gap, from, to)) return true
   if (state.lastTickAt !== null) {
     // No tick inside the window at all: the page was silent across it.
-    if (state.lastTickAt < to - PAGE_SCHEDULE_GAP_MS && now >= to) return true
-  } else if (state.focused === false) {
-    return true
+    return state.lastTickAt <= to - PAGE_SCHEDULE_GAP_MS && now >= to
   }
-  return state.focused === false && to >= now - PAGE_SCHEDULE_GAP_MS
+  return state.focused === false
+}
+
+/** Hold scheduling evidence from dispatch through the end of one bounded operation. */
+export function observePageScheduling(startedAt: number = Date.now()): {
+  hadGap: (endedAt?: number) => boolean
+  dispose: () => void
+} {
+  // Dispatch itself proves that the event loop is awake. Close any earlier
+  // timer gap before opening the observation, even if the timer hasn't fired yet.
+  if (state.installed && state.parkedAt === null && samplesEventLoop(readPageTickMode())) notePageTick(startedAt)
+  const gaps: Gap[] = []
+  let disposedAt: number | undefined
+  observations.add(gaps)
+  return {
+    hadGap: (endedAt = Date.now()) => {
+      const end = disposedAt === undefined ? endedAt : Math.min(endedAt, disposedAt)
+      return gaps.some(gap => overlaps(gap, startedAt, end))
+        || (disposedAt === undefined && hadSchedulingGap(startedAt, end))
+    },
+    dispose: () => {
+      if (!observations.delete(gaps)) return
+      const now = Date.now()
+      disposedAt = now
+      if (state.parkedAt !== null) gaps.push({ from: state.parkedAt, to: now })
+      const tick = state.lastTickAt
+      if (tick !== null && now - tick >= PAGE_SCHEDULE_GAP_MS) gaps.push({ from: tick, to: now })
+      const requestedAt = state.frameRequestedAt
+      if (requestedAt !== null && now - requestedAt >= PAGE_SCHEDULE_GAP_MS) gaps.push({ from: requestedAt, to: now })
+      if (observations.size === 0) stopDemandFrame?.()
+    },
+  }
 }
 
 /** Test seam: forget everything (never used in production paths). */
@@ -144,13 +191,19 @@ export function resetPageScheduleForTests(): void {
   state.focused = undefined
   state.visible = true
   state.loading = undefined
+  state.parkedAt = null
+  state.frameRequestedAt = null
+  observations.clear()
 }
 
 /**
- * Install the sampled render heartbeat and visibility listener once.
+ * Install the event-loop sampler and visibility listeners once.
  * Returns a disposer; the App calls this once at boot.
  */
-export function startPageScheduleProbe(): () => void {
+export function startPageScheduleProbe(shellVisibility?: {
+  current: () => boolean
+  subscribe: (listener: () => void) => () => void
+}): () => void {
   if (state.installed) return () => {}
   const global = globalThis as {
     requestAnimationFrame?: (cb: (t: number) => void) => number
@@ -162,11 +215,11 @@ export function startPageScheduleProbe(): () => void {
       removeEventListener?: (t: string, l: () => void) => void
     }
   }
-  const raf = global.requestAnimationFrame
   let timer: ReturnType<typeof setTimeout> | undefined
-  let rafHandle: number | undefined
+  let frame: { handle: number; mode: PageTickMode } | undefined
   let disposed = false
-  if (typeof raf !== 'function') return () => {}
+  const raf = global.requestAnimationFrame?.bind(global)
+  if (raf === undefined) return () => {}
   state.installed = true
   const doc = global.document
   if (doc?.visibilityState !== undefined) state.visible = doc.visibilityState === 'visible'
@@ -176,49 +229,93 @@ export function startPageScheduleProbe(): () => void {
   // current afterwards — no per-frame read needed.
   if (typeof doc?.hasFocus === 'function') noteFocus(doc.hasFocus())
   const windowLike = globalThis as { addEventListener?: (t: string, l: () => void) => void, removeEventListener?: (t: string, l: () => void) => void }
+  const visible = (): boolean => state.visible && (shellVisibility?.current() ?? true)
+  if (!visible()) state.parkedAt = Date.now()
   const schedule = (): void => {
-    if (disposed || !state.visible) return
+    if (disposed || !visible()) return
     const mode = readPageTickMode()
     if (mode === 'raf') {
-      rafHandle = raf(loop)
+      requestFrame(mode)
       return
     }
     timer = setTimeout(() => {
       timer = undefined
-      if (mode === 'sampled-raf') rafHandle = raf(loop)
-      else if (mode === 'timer') loop()
-      else schedule()
+      if (mode === 'sampled-raf') {
+        requestFrame(mode)
+        return
+      }
+      if (samplesEventLoop(mode)) notePageTick()
+      if (mode === 'on-demand' && observations.size > 0) requestFrame(mode)
+      schedule()
     }, readPageTickIntervalMs())
   }
-  const loop = (): void => {
-    rafHandle = undefined
-    if (disposed || !state.visible) return
-    notePageTick()
-    schedule()
+  const finishFrame = (now: number): void => {
+    const requestedAt = state.frameRequestedAt
+    state.frameRequestedAt = null
+    if (requestedAt !== null && now - requestedAt >= PAGE_SCHEDULE_GAP_MS) recordGap({ from: requestedAt, to: now })
   }
+  const requestFrame = (mode: PageTickMode): void => {
+    if (frame?.mode === mode) return
+    cancelFrame()
+    const pending = { handle: 0, mode }
+    frame = pending
+    state.frameRequestedAt = Date.now()
+    pending.handle = raf(() => {
+      if (frame !== pending) return
+      frame = undefined
+      finishFrame(Date.now())
+      if (mode !== 'on-demand') {
+        notePageTick()
+        schedule()
+      }
+    })
+  }
+  const cancelFrame = (): void => {
+    if (frame === undefined) return
+    const { handle } = frame
+    frame = undefined
+    finishFrame(Date.now())
+    global.cancelAnimationFrame?.(handle)
+  }
+  stopDemandFrame = () => { if (frame?.mode === 'on-demand') cancelFrame() }
   const cancelTick = (): void => {
     if (timer !== undefined) clearTimeout(timer)
-    if (rafHandle !== undefined) global.cancelAnimationFrame?.(rafHandle)
     timer = undefined
-    rafHandle = undefined
+    cancelFrame()
   }
   schedule()
   const onVisibility = (): void => {
-    const visible = doc?.visibilityState === 'visible'
-    if (visible === state.visible) return
-    noteVisibility(visible)
-    cancelTick()
-    if (visible) schedule()
+    if (doc?.visibilityState !== undefined) noteVisibility(doc.visibilityState === 'visible')
+    const now = Date.now()
+    if (visible()) {
+      const parkedAt = state.parkedAt
+      if (parkedAt === null) return
+      state.parkedAt = null
+      if (now - parkedAt >= PAGE_SCHEDULE_GAP_MS) recordGap({ from: parkedAt, to: now })
+      if (samplesEventLoop(readPageTickMode())) state.lastTickAt = now
+      schedule()
+    } else if (state.parkedAt === null) {
+      // The visibility callback is a turn of the event loop. Capture any
+      // suspension leading up to it before pausing and resetting the timer.
+      if (samplesEventLoop(readPageTickMode())) notePageTick(now)
+      state.parkedAt = now
+      cancelTick()
+    }
   }
   const onFocus = (): void => { noteFocus(true) }
   const onBlur = (): void => { noteFocus(false) }
   doc?.addEventListener?.('visibilitychange', onVisibility)
   windowLike.addEventListener?.('focus', onFocus)
   windowLike.addEventListener?.('blur', onBlur)
+  const unsubscribe = shellVisibility?.subscribe(onVisibility)
   return () => {
+    if (disposed) return
     disposed = true
     state.installed = false
     cancelTick()
+    stopDemandFrame = undefined
+    state.parkedAt = null
+    unsubscribe?.()
     doc?.removeEventListener?.('visibilitychange', onVisibility)
     windowLike.removeEventListener?.('focus', onFocus)
     windowLike.removeEventListener?.('blur', onBlur)

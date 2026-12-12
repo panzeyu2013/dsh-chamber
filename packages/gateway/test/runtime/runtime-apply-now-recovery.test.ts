@@ -26,6 +26,7 @@ import {
   fakePlane,
   runRoute,
   waitForSettle,
+  answerProbe,
   probeResultsFor,
   makeValidTree,
   armPendingSwitch,
@@ -56,7 +57,7 @@ test('applyNow with only a staged selection (selectedOnly, no pending) arms the 
       logger: silentLogger,
       probeCandidate: async () => {
         order.push('probe')
-        return probeResultsFor(stateDir).map(name => ({ name, ok: true }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, true))
       },
     })
     const accepted = await manager.applyNow()
@@ -162,7 +163,7 @@ test('applyNow recovery startLocal runs OUTSIDE the activation window (gate-awar
       logger: silentLogger,
       probeCandidate: async () => {
         order.push('probe:override')
-        return probeResultsFor(stateDir).map(name => ({ name, ok: true }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, true))
       },
       onActivationQuarantineChange: (active) => {
         order.push(`quarantine:${active ? 'on' : 'off'}`)
@@ -414,7 +415,7 @@ test('applyNow rolled-back runs the rolled-back version and projects operationEr
       waitBeforeRetry: async () => {},
       probeCandidate: async ({ version }) => {
         probed.push(version)
-        return probeResultsFor(stateDir).map(name => ({ name, ok: version === '1.0.0', ...(version === '1.0.0' ? {} : { error: 'candidate rejected' }) }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, version === '1.0.0', version === '1.0.0' ? undefined : 'candidate rejected'))
       },
     })
     const accepted = await manager.applyNow()
@@ -439,7 +440,10 @@ test('applyNow rolled-back runs the rolled-back version and projects operationEr
 
 test('env override is a healthy startup bypass after the activation probe gate (A-U2 parity)', async () => {
   const previous = process.env.DSH_GATEWAY_DSH_PATH
-  process.env.DSH_GATEWAY_DSH_PATH = '/tmp/env-dsh'
+  // Gateway env trees are fail-closed on an unreadable dsh version (T10b).
+  const envDir = mkdtempSync(join(tmpdir(), 'gw-rt-env-tree-'))
+  writeFileSync(join(envDir, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': '9.9.9' } }))
+  process.env.DSH_GATEWAY_DSH_PATH = envDir
   const stateDir = mkdtempSync(join(tmpdir(), 'gw-rt-env-pending-'))
   const errors: string[] = []
   try {
@@ -450,7 +454,7 @@ test('env override is a healthy startup bypass after the activation probe gate (
       // Desktop parity: env boot only opens after the activation probe set
       // passes against the env runtime. Tests inject the closed probe set
       // (the same seam managed-tree activations use).
-      probeCandidate: async () => probeResultsFor(stateDir).map(name => ({ name, ok: true })),
+      probeCandidate: async () => probeResultsFor(stateDir).map(name => answerProbe(name, true)),
     })
     writeOverride(stateDir, { shellVersion: gatewayPackageVersion, chosenVersion: '1.0.0', resolvedVersion: '1.0.0', pending: '1.0.0', swapAttempted: false })
     assert.deepEqual(await manager.startupTransaction(), { blockedReason: null })
@@ -465,6 +469,7 @@ test('env override is a healthy startup bypass after the activation probe gate (
     if (previous === undefined) delete process.env.DSH_GATEWAY_DSH_PATH
     else process.env.DSH_GATEWAY_DSH_PATH = previous
     rmSync(stateDir, { recursive: true, force: true })
+    rmSync(envDir, { recursive: true, force: true })
   }
 })
 
@@ -483,7 +488,7 @@ test('env override probe failure keeps the managed dsh stopped with an honest bl
       logger: { log() {}, warn() {}, error(message) { errors.push(String(message)) } },
       // One probe fails: the env runtime answered the plane health check but
       // lacks a required feature — desktop would refuse to open the gate too.
-      probeCandidate: async () => probeResultsFor(stateDir).map((name, index) => ({ name, ok: index !== 0 })),
+      probeCandidate: async () => probeResultsFor(stateDir).map((name, index) => answerProbe(name, index !== 0)),
     })
     const startup = await manager.startupTransaction()
     assert.equal(startup.blockedReason, 'env-probe-failed')

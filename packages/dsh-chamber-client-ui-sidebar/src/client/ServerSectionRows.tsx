@@ -2,7 +2,7 @@
  * A workspace's session rows. Each memoized row receives scalar roster fields
  * and subscribes to its own runtime cell and selected state.
  */
-import { Fragment, memo, useCallback, useEffect, useId, useRef, useState, type HTMLAttributes } from 'react'
+import { Fragment, memo, useCallback, useEffect, useId, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
 import clsx from 'clsx'
 import {
   IconArchiveOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, MarqueeText,
@@ -17,14 +17,16 @@ import { clearPendingClick, consumePendingSessionRowClick, noteSessionRowClick }
 import { acknowledgeSearchReveal } from '@dsh-chamber/dsh-chamber-client-core/search-reveal'
 import { HOVER_GATE_ATTR } from './hover-motion-gate.ts'
 import { RowHoverCard } from './RowHoverCard.tsx'
+import { SidebarRowMenuButton } from './SidebarRowMenuButton.tsx'
 import { readingReadyOf } from './reading-seat.ts'
 import { usePaintedExternalStore, useSidebarRowFacts } from './sidebar-painted.ts'
 import { findConnectedSidebarSource, sidebarRowMenu } from './sidebar-row-menu.ts'
 import { allowSessionDrop } from './session-drop.ts'
 import { sessionHoverStatuses } from './session-hover-status.ts'
-import { ROW_CARD_OPEN_DELAY_MS, dragOverState, findProjectedRow, rowHalf } from './server-section-model.ts'
+import { ROW_CARD_OPEN_DELAY_MS, findProjectedRow, rowHalf } from './server-section-model.ts'
 import { sessionRowPresentation } from './server-section-session-state.tsx'
 import { useSidebarRow } from './sidebar-context.ts'
+import { useNativeHoverLeave } from './use-native-hover-leave.ts'
 import cc from './sidebar-chamber.module.css'
 
 export interface ServerSectionSessionRowsProps {
@@ -46,7 +48,6 @@ export interface ServerSectionSessionRowsProps {
   /** 放置身份：本行的 id（marker 与跨行 no-op 门按它判定，一个账号可有两行）。 */
   dragPlacementId: string
   /** 本行是派生 checkout 行时带上它的 canonical path（跨行 drop 一律 no-op）。 */
-  dragCheckoutPath?: string
 }
 
 type SidebarSession = ChamberServerWorkspace['sessions'][number]
@@ -105,7 +106,7 @@ interface SessionRowProps extends SidebarSession {
 
 const SessionRow = memo(function SessionRow({
   sourceId, sourceFingerprint, sourceStale, current, marker, activeSessionDrag,
-  sessionDragError, sessionActionError, accountKey, placementId, checkoutPath, synthetic, ungrouped,
+  sessionDragError, sessionActionError, accountKey, placementId, synthetic, ungrouped,
   flat, reveal, revealFocus, ...session
 }: SessionRowProps) {
   const {
@@ -114,10 +115,9 @@ const SessionRow = memo(function SessionRow({
     sessionDrag,
     workspaceDrag,
     serverDrag,
-    setSessionDrag,
-    commitSessionDrag,
-    suppressClickRef,
-    sessionDropCommitted,
+    beginSidebarDrag,
+    hoverSidebarDrag,
+    dropSidebarDrag,
     openSession,
     onForkSession,
     onArchiveSession,
@@ -127,7 +127,6 @@ const SessionRow = memo(function SessionRow({
     useContextMenu,
     rowMenuOpener,
     workspaceT,
-    renderFactorySlot,
     renderSessionSeat,
     chamberInstanceId,
     chamberSourceFingerprint,
@@ -156,6 +155,7 @@ const SessionRow = memo(function SessionRow({
   useEffect(() => () => window.removeEventListener('blur', disarmRename), [disarmRename])
   const titleRef = useRef<HTMLSpanElement | null>(null)
   const marquee = useHoverMarquee(titleRef, { hold: menuOpenRow })
+  const { watch: watchMarqueeLeave, leave: leaveMarquee } = useNativeHoverLeave(marquee.onPointerLeave)
   const dragPreview = useRowDragPreview(cc.rowDragPreview)
   // Search reveal focuses the row only for keyboard or assistive technology activation.
   useEffect(() => {
@@ -195,44 +195,41 @@ const SessionRow = memo(function SessionRow({
     // Reading marks follow the merged bit even when the resting row shows activity instead.
     const unread = menuServer.runtime?.sessions[menuSession.id]?.completed === true
     const readingReady = readingReadyOf(menuServer.id)
-    const run = (action: () => void | Promise<void>) => () => {
-      if (!suppressClickRef.current) return action()
-    }
     const actions: MenuAction[] = []
     if (!archived) actions.push({
       id: 'pin',
       label: t(pinned ? 'menu.unpinSession' : 'menu.pinSession'),
       icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' },
-      run: run(() => { onPinSession(menuServer, menuSession.id, pinned) }),
+      run: () => { onPinSession(menuServer, menuSession.id, pinned) },
     })
     actions.push({
       id: 'rename', label: t('action.rename'), commandId: 'session.rename',
-      icon: { key: 'workspace.rename' }, run: run(() => { requestRename(menuSession) }),
+      icon: { key: 'workspace.rename' }, run: () => { requestRename(menuSession) },
     })
     if (!archived) actions.push({
       id: 'mark', label: t(unread ? 'menu.markRead' : 'menu.markUnread'),
       commandId: 'session.toggleRead', disabled: !readingReady,
       icon: { key: unread ? 'workspace.markRead' : 'workspace.markUnread' },
-      run: run(() => { onMarkSessionRead(menuServer, menuSession.id, !unread) }),
+      run: () => { onMarkSessionRead(menuServer, menuSession.id, !unread) },
     })
     actions.push(
       {
         id: 'fork', label: t('menu.fork'), commandId: 'session.fork',
-        icon: { key: 'workspace.fork' }, run: run(() => { onForkSession(menuServer, menuSession) }),
+        icon: { key: 'workspace.fork' }, run: () => { onForkSession(menuServer, menuSession) },
       },
       {
         id: 'copy', label: t('menu.sessionId'), icon: { key: 'workspace.copy' }, separatorBefore: true,
-        run: run(() => copySessionId(menuServer.id, menuSession.id)),
+        run: () => copySessionId(menuServer.id, menuSession.id),
       },
       {
         id: 'archive', label: t(archived ? 'menu.unarchiveSession' : 'menu.archiveSession'),
         ...archived ? {} : { commandId: 'session.archive' },
         icon: { key: archived ? 'workspace.unarchive' : 'workspace.archive' },
         separatorBefore: true, afterContent: true,
-        run: run(() => {
+        run: () => {
           if (archived) onUnarchiveSession(menuServer, menuSession.id)
           else onArchiveSession(menuServer, menuSession.id, menuSession.displayTitle)
-        }),
+        },
       },
     )
     return actions
@@ -265,7 +262,7 @@ const SessionRow = memo(function SessionRow({
         onContextMenu(event) {
           clearPendingClick()
           disarmRename()
-          if (suppressClickRef.current || isBehindModal(event.currentTarget)) event.preventDefault()
+          if (isBehindModal(event.currentTarget)) event.preventDefault()
         },
         onKeyDown(event) {
           const menuKey = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
@@ -273,7 +270,7 @@ const SessionRow = memo(function SessionRow({
             clearPendingClick()
             disarmRename()
           }
-          if (suppressClickRef.current || isBehindModal(event.currentTarget)) {
+          if (isBehindModal(event.currentTarget)) {
             if (menuKey) event.preventDefault()
             return
           }
@@ -307,76 +304,28 @@ const SessionRow = memo(function SessionRow({
       onDragStart={synthetic || session.archived === true || session.blank === true
         ? undefined
         : (event) => {
-          // The upstream composer and right sidebar both accept a bare Session id.
-          // A foreign row can only reorder. Never expose its id as insertable text.
-          if (allowSessionDrop(event.currentTarget.ownerDocument, sourceId, sourceFingerprint,
-            chamberInstanceId, chamberSourceFingerprint)) {
-            event.dataTransfer.effectAllowed = 'copyMove'
-            event.dataTransfer.setData('text/plain', session.id)
-            event.dataTransfer.setData('application/x-dsh-session', session.id)
-          } else {
-            event.dataTransfer.effectAllowed = 'move'
-            event.dataTransfer.setData('application/x-dsh-chamber-reorder', 'session')
-          }
-          suppressClickRef.current = true
-          sessionDropCommitted.current = false
-          setSessionDrag({
-            sourceId: sourceId,
-            accountKey,
-            placementId,
-            ...(checkoutPath === undefined ? {} : { checkoutPath }),
-            ungrouped,
-            flat,
+          disarmRename()
+          beginSidebarDrag(event, {
+            kind: 'session', sourceId, sourceFingerprint, accountKey, placementId, ungrouped, flat,
+            referenceAllowed: allowSessionDrop(event.currentTarget.ownerDocument, sourceId, sourceFingerprint,
+              chamberInstanceId, chamberSourceFingerprint),
             pinned: session.pinned === true,
             sessionId: session.id,
             over: null,
-          })
-          dragPreview.start(event)
+          }, dragPreview)
         }}
-      onDragEnd={event => {
-        dragPreview.clear()
-        const source = event.dataTransfer.dropEffect === 'move' ? liveSource() : undefined
-        if (source !== undefined && sessionDrag !== null && sessionDrag.over !== null) {
-          commitSessionDrag(source, sessionDrag, sessionDrag.over)
-        } else {
-          setSessionDrag(null)
-        }
-        sessionDropCommitted.current = false
-        window.setTimeout(() => { suppressClickRef.current = false }, 0)
+      onDragOver={!activeSessionDrag || sessionDrag === null ? undefined : event => {
+        const over = sessionDrag.pinned !== (session.pinned === true) ? null
+          : { id: session.id, half: session.blank === true ? 'after' as const : rowHalf(event) }
+        hoverSidebarDrag(event, sessionDrag.dragId, over)
       }}
-      onDragOver={!activeSessionDrag
-        ? undefined
-        : (event) => {
-          event.preventDefault()
-          event.dataTransfer.dropEffect = 'move'
-          if (sessionDrag === null || sessionDrag.pinned !== (session.pinned === true)) {
-            event.dataTransfer.dropEffect = 'none'
-            setSessionDrag(current => (current === null || current.over === null
-              ? current
-              : { ...current, over: null }))
-            return
-          }
-          // blank 落点半边归一（上游：落在 blank 占位行上的 drop 一律当 after，marker 在下方）。
-          const half = session.blank === true ? 'after' : rowHalf(event)
-          setSessionDrag(current => dragOverState(current, session.id, half))
-        }}
-      onDrop={!activeSessionDrag
-        ? undefined
-        : (event) => {
-          event.preventDefault()
-          if (sessionDrag === null) return
-          if (sessionDrag.pinned !== (session.pinned === true)) {
-            event.dataTransfer.dropEffect = 'none'
-            setSessionDrag(null)
-            return
-          }
-          const half = session.blank === true ? 'after' : rowHalf(event)
-          const source = liveSource()
-          if (source === undefined) setSessionDrag(null)
-          else commitSessionDrag(source, sessionDrag, { id: session.id, half })
-        }}
+      onDrop={!activeSessionDrag || sessionDrag === null ? undefined : event => {
+        const over = sessionDrag.pinned !== (session.pinned === true) ? null
+          : { id: session.id, half: session.blank === true ? 'after' as const : rowHalf(event) }
+        dropSidebarDrag(event, sessionDrag.dragId, over)
+      }}
       onClick={(event) => {
-        if (event.button !== 0 || event.defaultPrevented || suppressClickRef.current || menuOpenRow || isBehindModal(event.currentTarget)
+        if (event.button !== 0 || event.defaultPrevented || menuOpenRow || isBehindModal(event.currentTarget)
           || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
         const titleClick = canRename && event.detail > 0 && titleRef.current?.contains(event.target)
         if (titleClick && sourceId === chamberInstanceId
@@ -399,10 +348,11 @@ const SessionRow = memo(function SessionRow({
       onPointerEnter={(event) => {
         // 行位移把本行搬到静止指针下时浏览器会合成 pointerenter（hover-motion-gate.ts 头注
         // 的实测），门控行不 arm 跑马灯——否则用户没指向它，标题却自己开始爬行。
-        if (event.currentTarget.hasAttribute(HOVER_GATE_ATTR)) return
+        if (event.pointerType === 'touch' || event.currentTarget.hasAttribute(HOVER_GATE_ATTR)) return
         marquee.onPointerEnter(event)
+        watchMarqueeLeave(event.currentTarget)
       }}
-      onPointerLeave={marquee.onPointerLeave}
+      onPointerLeave={leaveMarquee}
     >
       {/* 座席转移（补丁 13）：座席只在**本实例**（当前页面 ctx 的拥有者）的行上求值——
           occupant（官方 ui-schedule 的 schedule-mark / 卡片任务列表）读的是本实例 Host 的
@@ -425,7 +375,7 @@ const SessionRow = memo(function SessionRow({
         }}
         onDoubleClick={canRename ? (event) => {
           event.stopPropagation()
-          if (renameArmed.current && !suppressClickRef.current && !isBehindModal(event.currentTarget)) requestRename(session)
+          if (renameArmed.current && !isBehindModal(event.currentTarget)) requestRename(session)
         } : undefined}
       >
         {session.blank === true ? t('session.new') : sessionTitleText}
@@ -439,18 +389,14 @@ const SessionRow = memo(function SessionRow({
         onClickCapture={(event) => {
           clearPendingClick()
           disarmRename()
-          if (!suppressClickRef.current && !isBehindModal(event.currentTarget)) return
+          if (!isBehindModal(event.currentTarget)) return
           event.preventDefault()
           event.stopPropagation()
         }}
         onClick={(event) => { event.stopPropagation() }}
       >
-        {renderFactorySlot('contextMenu.button', {
-          target: rowMenu,
-          label: t('action.menu.session', { name: sessionTitleText }),
-          size: 'row',
-          opener: menuOpener,
-        })}
+        <SidebarRowMenuButton target={rowMenu} label={t('action.menu.session', { name: sessionTitleText })}
+          opener={menuOpener} expanded={menuOpenRow} />
         {/* 独立归档钮：上游 `session-actions/ArchiveSession.tsx` 的
             `ArchiveSessionRowButton`（注册进 `sidebar.workspaces.session.row.action`，
             order 100）——同一动作簇里 kebab 之后的第二个成员。归档行上该钮翻转为
@@ -463,9 +409,6 @@ const SessionRow = memo(function SessionRow({
             className={cc.actionIcon}
             aria-label={t(session.archived === true ? 'action.unarchive.aria' : 'action.archive.aria', { name: session.displayTitle })}
             onClick={() => {
-              // 本仓约定（上游该钮的 markup 无此门）：拖拽尾随 click 入口即生效，
-              // 动作类控件必须自查——否则拖拽子项结束的一击会直接发起归档。
-              if (suppressClickRef.current) return
               const source = liveSource()
               if (source === undefined) return
               if (session.archived === true) {
@@ -493,8 +436,6 @@ const SessionRow = memo(function SessionRow({
             className={cc.actionIcon}
             aria-label={t(session.pinned === true ? 'menu.unpinSession' : 'menu.pinSession')}
             onClick={() => {
-              // 与归档钮同一条本仓约定：拖拽尾随 click 入口即生效。
-              if (suppressClickRef.current) return
               const source = liveSource()
               if (source !== undefined) onPinSession(source, session.id, session.pinned === true)
             }}
@@ -584,7 +525,7 @@ const SessionRow = memo(function SessionRow({
 
 export function ServerSectionSessionRows({
   server, workspace, sessions, currentId, sessionMarker, activeSessionDrag, errors, flat,
-  dragAccountKey, dragPlacementId, dragCheckoutPath, revealSessionId, revealFocus,
+  dragAccountKey, dragPlacementId, revealSessionId, revealFocus,
 }: ServerSectionSessionRowsProps) {
   return (
     <>
@@ -604,7 +545,6 @@ export function ServerSectionSessionRows({
             sessionActionError={error?.action}
             accountKey={dragAccountKey}
             placementId={dragPlacementId}
-            {...(dragCheckoutPath === undefined ? {} : { checkoutPath: dragCheckoutPath })}
             synthetic={workspace.synthetic === true}
             ungrouped={workspace.ungrouped === true}
             flat={flat}
@@ -617,17 +557,10 @@ export function ServerSectionSessionRows({
   )
 }
 
-/** Keep the preview lifetime tied to the mounted workspace header. */
-export function WorkspaceDragRow({ onDragStart, onDragEnd, ...props }: HTMLAttributes<HTMLDivElement>) {
+/** Workspace headers share the drag owner's preview cleanup. */
+export function WorkspaceDragRow({ beginDrag, ...props }: HTMLAttributes<HTMLDivElement> & {
+  beginDrag: ((event: DragEvent<HTMLDivElement>, preview: ReturnType<typeof useRowDragPreview>) => void) | undefined
+}) {
   const preview = useRowDragPreview(cc.rowDragPreview)
-  return <div {...props}
-    onDragStart={onDragStart === undefined ? undefined : event => {
-      onDragStart(event)
-      if (props.draggable && !event.defaultPrevented) preview.start(event)
-    }}
-    onDragEnd={onDragEnd === undefined ? undefined : event => {
-      preview.clear()
-      onDragEnd(event)
-    }}
-  />
+  return <div {...props} onDragStart={beginDrag === undefined ? undefined : event => beginDrag(event, preview)} />
 }

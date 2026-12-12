@@ -7,6 +7,7 @@
 | 文件 | 用途 |
 |---|---|
 | [TODO.md](./TODO.md) | 按上游、平台、功能和工程领域记录未排期工作，每项给触发、范围和退出条件 |
+| [macOS sidecar 架构重构计划](./sidecar-refactor-plan.md) | 工程待办 D§9 的模块职责、迁移顺序和验收标准 |
 | [electron-frozen.md](./electron-frozen.md) | 冻结范围、归档清单、共享契约和复活流程 |
 | [deviations.md](./deviations.md) | 冻结前的双 flavor 差异，例外按文件内的维护规则处理 |
 | [STATUS.md](./STATUS.md) | 停用声明 |

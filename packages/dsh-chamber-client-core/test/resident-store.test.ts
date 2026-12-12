@@ -43,12 +43,12 @@ test('publish: stores the exact reference, notifies once, and never replays on s
   const next = snapshot({
     sources: [source('local', { label: 'Local', state: 'active', lastActiveAt: 12 })],
     counts: { mounted: 1, resident: 0, active: 1, released: 0 },
-    lastRelease: { sourceId: 'ssh-a', reason: 'manual', at: 42 },
+    lastRelease: { sourceId: 'ssh-a', at: 42 },
   })
   residentBridge.publish(next)
   assert.equal(residentBridge.get(), next, 'the published snapshot is stored by reference (subscribers can diff by identity)')
   assert.equal(calls, 1)
-  assert.deepEqual(residentBridge.get().lastRelease, { sourceId: 'ssh-a', reason: 'manual', at: 42 })
+  assert.deepEqual(residentBridge.get().lastRelease, { sourceId: 'ssh-a', at: 42 })
   off()
 })
 

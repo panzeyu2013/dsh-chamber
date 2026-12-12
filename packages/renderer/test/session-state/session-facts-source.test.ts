@@ -873,6 +873,37 @@ function channelHarness() {
   }
 }
 
+test('a brief resume reuses a complete live baseline and a restart or aged baseline still probes', async () => {
+  let clock = 1_000_000
+  let probes = 0
+  const channel = channelHarness()
+  const source = createSessionFactsSource({
+    sourceId: 'gw-fresh-resume',
+    now: () => clock,
+    silenceMs: 18_000,
+    subscribeSessionFacts: channel.option,
+    fetchImpl: async () => {
+      probes++
+      return Response.json({ ...SSE_PROBE_BODY, diagnostics: { baselines: 1 } })
+    },
+  })
+  try {
+    source.update({ fingerprint: 'f1', connected: true })
+    await waitFor(() => channel.liveCount() === 1 && source.getSnapshot()?.baselines === 1)
+    source.reconcile('resume')
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(probes, 1)
+
+    source.reconcile()
+    await waitFor(() => probes === 2)
+    clock += 6_001
+    source.reconcile('resume')
+    await waitFor(() => probes === 3)
+  } finally {
+    source.stop()
+  }
+})
+
 test('G2: switching from the poll delivery to the channel subscription stops the unary poll timer', async () => {
   let probes = 0
   const channel = channelHarness()

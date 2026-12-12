@@ -161,11 +161,14 @@ test('the notification edge never reads the failure bit (design 14 §D4 red line
     'the notification edge classifies turn/end kinds only; the failure bit is presentation')
 })
 
-test('the session row also writes the covered drop-zone MIME', () => {
-  assert.match(ROWS, /setData\('application\/x-dsh-session', session\.id\)/u,
+test('a sidebar session drag also writes the covered drop-zone MIME', () => {
+  const drag = read('../../src/client/sidebar-drag.ts')
+  assert.match(ROWS, /beginSidebarDrag\(event, \{\s*kind: 'session'/u,
+    'session rows use the session drag path')
+  assert.match(drag, /setData\('application\/x-dsh-session', drag\.sessionId\)/u,
     'the row carries the shared session-drag type (upstream Rows.tsx contract)')
-  assert.match(ROWS, /event\.dataTransfer\.effectAllowed = 'copyMove'/u,
-    'a reorderable row advertises copyMove (upstream reorder arm)')
+  assert.match(drag, /transfer\.effectAllowed = drag\.kind === 'session' && drag\.referenceAllowed \? 'copyMove' : 'move'/u,
+    'only a source-verified reference is available for copy')
   seeIt('the covered drop zone still reads this exact MIME', () => {
     const drop = readFileSync(fileURLToPath(new URL(
       '../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-subagent/src/client/sidebar-chat/SessionDropZone.tsx',

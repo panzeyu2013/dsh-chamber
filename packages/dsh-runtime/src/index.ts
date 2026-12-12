@@ -16,8 +16,10 @@
  */
 export {
   HOST_DOMAIN_PROBE_NAMES,
+  HOST_IDENTITY_PROBE_ROLE,
   PROBE_NAMES_WITHOUT_HOST_DOMAINS,
   REQUIRED_ACTIVATION_PROBES,
+  activationProbeKey,
   activationProbeNamesForDomains,
   decideVerdict,
   rollbackTarget,
@@ -337,6 +339,11 @@ export {
   compareSemverAsc,
   isSafeVersion,
 } from './version-safety.ts'
+export {
+  assertRuntimeMeetsCompatibilityFloor,
+  formatRuntimeFloorRefusal,
+  runtimeMeetsCompatibilityFloor,
+} from './runtime-floor.ts'
 export type {
   RuntimeStatusProjection,
 } from './runtime-host-adapter.ts'

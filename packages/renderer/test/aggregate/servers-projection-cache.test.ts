@@ -89,6 +89,18 @@ function deriveWithFacts(
     {}, runtimeFacts, {}, activeViewId, {}, {}, {}, {}, {}, {}, {}, 'zh', sessionFacts, cache)
 }
 
+test('signature carries hasUnarchivedMember (archive-all disabled must republish)', () => {
+  const servers = derive(fixture())
+  const server = servers[0]!
+  const workspace = server.workspaces[0]!
+  const signature = (value: boolean): string => serversProjectionSignature([{
+    ...server,
+    workspaces: [{ ...workspace, hasUnarchivedMember: value }],
+  }])
+  assert.notEqual(signature(true), signature(false),
+    'a hidden unarchived member flip must move the publish gate')
+})
+
 test('facts authority: a producer-owned source is not degraded by the no-shell observer', () => {
   const f = fixture()
   const facts = degradedFacts()

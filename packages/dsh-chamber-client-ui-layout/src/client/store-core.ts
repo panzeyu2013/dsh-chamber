@@ -15,7 +15,10 @@ import type {
   EngineStoreHandle,
   EngineStoreInstance,
 } from '@deepseek-ai/dsh-client-store'
-import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/src/client/service.ts'
+// Extensionless vendor deep-source specifier: the transformed-vendor type
+// program rejects an absolute `.ts` specifier in patch-reached modules (TS2877);
+// see src/vendor-modules.d.ts for the loose face mapping.
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ChamberSidebarViewPrefs } from '@dsh-chamber/dsh-chamber-client-core'
 
 /** Column geometry and right-panel preference set (mirrors the vendor `LayoutInfo`). */

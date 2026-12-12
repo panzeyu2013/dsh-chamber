@@ -6,15 +6,15 @@
  * commit is pending strands a card with no pointer left to dismiss it; vendor
  * sources are read-only, so the corrected machine lives in this package.
  * Deliberate differences: the close path bumps the copy epoch (an in-flight
- * clipboard write cannot paint `copiedLabel` on the NEXT card); an off-screen or
- * non-laid-out anchor CLOSES the card while a partially visible one clamps to
- * `top >= 0`; placement follows the anchor's ResizeObserver.
+ * clipboard write cannot paint `copiedLabel` on the next card). The anchor
+ * must still intersect the sidebar scrollport and the viewport.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createHoverIntent, HOVER_OPEN_DELAY_MS, type HoverIntent } from '@dsh-chamber/dsh-chamber-client-core/hover-intent'
 import { HOVER_GATE_SELECTOR } from './hover-motion-gate.ts'
+import { useNativeHoverLeave } from './use-native-hover-leave.ts'
 import cc from './sidebar-chamber.module.css'
 
 /** Feedback dwell: how long the copy success label stays in the card. */
@@ -82,18 +82,31 @@ export function RowHoverCard({
     setCopied(false)
   }, [])
 
-  // 每张卡一个机器，首渲染创建（选项是普通值，之后改 prop 不会重新计时），
-  // StrictMode 双调用下复用。`dispose` 丢掉两个计时器并释放页面级槽位；复用仍安全
-  // 仅因重挂载时 open === false——挪进依赖变化的 effect 会释放仍在屏幕上的卡的槽位。
   const intentRef = useRef<HoverIntent | null>(null)
-  if (intentRef.current === null) intentRef.current = createHoverIntent({ disabled, openDelayMs })
+  if (intentRef.current === null) {
+    intentRef.current = createHoverIntent({
+      disabled, openDelayMs,
+      canOpen: () => {
+        const anchor = rootRef.current
+        return anchor !== null && anchor.matches(':hover')
+          && anchor.querySelector(HOVER_GATE_SELECTOR) === null
+      },
+    })
+  }
   const intent = intentRef.current
   // 可见性从机器读取，绝不镜像进组件 state：React 在 commit 后会重新核对快照，
   // 渲染中途做出的决定（leave/press/所有者门）不会被过期的 open commit 覆盖。
   const open = useSyncExternalStore(intent.subscribe, intent.isOpen)
+  const { watch: watchAnchor, leave: leaveAnchor } = useNativeHoverLeave(intent.leave)
+  const enterAnchor = useCallback((anchor: HTMLSpanElement, pointerType: string): void => {
+    // The FLIP gate is on the row inside the wrapper. The wrapper itself
+    // can be the hit target before the moved row settles.
+    if (pointerType === 'touch' || anchor.querySelector(HOVER_GATE_SELECTOR) !== null) return
+    watchAnchor(anchor)
+    intent.enter()
+  }, [intent, watchAnchor])
 
-  // Owner gating mid-hover (menu opened, drag started) closes immediately.
-  useEffect(() => {
+  useLayoutEffect(() => {
     intent.setDisabled(disabled)
   }, [intent, disabled])
 
@@ -107,7 +120,7 @@ export function RowHoverCard({
     clearCopied()
   }, [open, clearCopied])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
@@ -120,63 +133,64 @@ export function RowHoverCard({
     }
   }, [intent])
 
-  // 依锚点 rect 固定定位并在打开期间跟随（捕获阶段 scroll 监听嵌套面板，ResizeObserver
-  // 捕获不滚动就移动行的重排）。水平轴夹在视口内（卡片宽 244px，窄窗口下官方右缘偏移会出屏）；
-  // 竖直轴无 EDGE_MARGIN 下限：完全出屏/未布局的锚点关闭卡片而不是钉在边缘，部分可见的夹到 top >= 0。
-  // 只依赖 `open` 并做等值守卫（content 的元素标识每次渲染都变），首次测量前卡片 visibility: hidden。
+  // Track only the open card. The sidebar clips rows even while their layout
+  // boxes still fall inside the window.
   useLayoutEffect(() => {
     if (!open) { setPos(null); return }
+    const wrapper = rootRef.current
+    const card = cardRef.current
+    if (wrapper === null || card === null) return
+    const scrollport = wrapper.closest('[data-chamber-sidebar-scroll]')
     const place = (): void => {
-      const wrapper = rootRef.current
-      const card = cardRef.current
-      /* v8 ignore next -- both refs are attached before this effect runs and the listeners die with them. */
-      if (wrapper === null || card === null) return
+      if (!wrapper.isConnected || wrapper.closest('[inert], [hidden]') !== null
+        || wrapper.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false) {
+        intent.press()
+        return
+      }
       const r = wrapper.getBoundingClientRect()
-      // 无面积或非有限的 rect 表示锚点根本没布局（display:none 祖先里的行或已分离节点）：
-      // 它报告原点，出屏测试既不见上也不见下，卡片会钉在左上角底下什么都没有——改为关闭。
-      if (!Number.isFinite(r.left) || !Number.isFinite(r.top)
-        || !Number.isFinite(r.right) || !Number.isFinite(r.bottom)
-        || !(r.right > r.left) || !(r.bottom > r.top)) {
+      const clip = scrollport?.getBoundingClientRect()
+      const visibleTop = Math.max(0, r.top, clip?.top ?? 0)
+      const visibleBottom = Math.min(window.innerHeight, r.bottom, clip?.bottom ?? window.innerHeight)
+      const visibleLeft = Math.max(0, r.left, clip?.left ?? 0)
+      const visibleRight = Math.min(window.innerWidth, r.right, clip?.right ?? window.innerWidth)
+      if (!(visibleBottom > visibleTop && visibleRight > visibleLeft)) {
         intent.press()
         return
       }
-      if (r.bottom < 0 || r.top > window.innerHeight
-        || r.right < 0 || r.left > window.innerWidth) {
-        // 锚点本体出屏（滚动越过，或列表在静止指针下移动）：无可预览，夹边浮起的
-        // 卡片没有锚点可解释。经机器关闭（普通渲染变更可能以错误顺序被重新 commit）；
-        // 两轴都判是对称契约（竖直可达，水平为防御性对称）。
-        intent.press()
-        return
-      }
-      const left = Math.max(EDGE_MARGIN, Math.min(r.right + ANCHOR_GAP, window.innerWidth - card.offsetWidth - EDGE_MARGIN))
-      // 顶边夹紧同上游的 overlayTopMargin：非全屏时卡片不压住框架顶部条，全屏时退化为普通
-      // 视口边距；部分可见的锚点可能比卡片矮，卡片要留在可读位置而不是整个挂到屏外。
+      const left = Math.max(EDGE_MARGIN, Math.min(visibleRight + ANCHOR_GAP, window.innerWidth - card.offsetWidth - EDGE_MARGIN))
       const top = Math.max(
         overlayTopMargin(EDGE_MARGIN),
-        Math.min(r.top, window.innerHeight - card.offsetHeight - EDGE_MARGIN),
+        Math.min(visibleTop, window.innerHeight - card.offsetHeight - EDGE_MARGIN),
       )
       setPos(prev => (prev !== null && prev.left === left && prev.top === top ? prev : { left, top }))
     }
     place()
-    // 观察 wrapper 自身的盒与其包含块：在上方插入/移除行会移动锚点而不改变其尺寸，
-    // 容器盒是最接近的可观察信号。已知边界（今天不可达）：同尺寸两行互换时两个盒都不变，
-    // 无 scroll/resize 可观察，卡片保留旧坐标直到下次滚动/调整；上游根本没有观察器。
+    if (!intent.isOpen()) return
+
+    // The card is a React child but a separate DOM portal. Native entry on
+    // both sides keeps the grace working on direct anchor/card crossings.
+    const wrapperEnter = (event: PointerEvent): void => { enterAnchor(wrapper, event.pointerType) }
+    const cardEnter = (event: PointerEvent): void => { if (event.pointerType !== 'touch') intent.enter() }
+    const cardLeave = (event: PointerEvent): void => { if (event.pointerType !== 'touch') intent.leave() }
+    wrapper.addEventListener('pointerenter', wrapperEnter)
+    card.addEventListener('pointerenter', cardEnter)
+    card.addEventListener('pointerleave', cardLeave)
     const observer = new ResizeObserver(place)
-    const wrapper = rootRef.current
-    /* v8 ignore next -- both refs are attached before this effect runs (the same assumption `place` makes). */
-    if (wrapper !== null) {
-      observer.observe(wrapper)
-      const container = wrapper.parentElement
-      if (container !== null) observer.observe(container)
-    }
+    observer.observe(wrapper)
+    observer.observe(card)
+    if (wrapper.parentElement !== null) observer.observe(wrapper.parentElement)
+    if (scrollport !== null) observer.observe(scrollport)
     window.addEventListener('scroll', place, true)
     window.addEventListener('resize', place)
     return () => {
       observer.disconnect()
+      wrapper.removeEventListener('pointerenter', wrapperEnter)
+      card.removeEventListener('pointerenter', cardEnter)
+      card.removeEventListener('pointerleave', cardLeave)
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [open])
+  }, [open, intent, enterAnchor])
 
   const copy = async (text: string): Promise<void> => {
     if (copied || copyingRef.current) return
@@ -185,7 +199,7 @@ export function RowHoverCard({
     const accepted = await writeClipboard(text)
     copyingRef.current = false
     const card = cardRef.current
-    if (!accepted || !mountedRef.current || copyEpoch !== copyEpochRef.current || card === null) return
+    if (!accepted || !mountedRef.current || !intent.isOpen() || copyEpoch !== copyEpochRef.current || card === null) return
     const height = card.offsetHeight
     copyHeightRef.current = height > 0 ? height : null
     setCopied(true)
@@ -244,16 +258,11 @@ export function RowHoverCard({
       data-chamber-hovercard-anchor=""
       className={cc.hoverAnchor}
       onPointerEnter={(event) => {
-        // 门控行（被位移搬到静止指针下）不得 arm 停留：否则 800ms 后卡片会自己弹开在
-        // 用户从未指向的行上。判定必须从**锚点内部**找门控行，而不是从事件目标向上找：
-        // FLIP 把行 transform 到旧位时，锚点自身那一带会先被命中（事件目标是 wrapper），
-        // 向上找会漏掉挂在行上的门控属性（headless 实测：漏判会让卡片照样 arm）。
-        // 见 hover-motion-gate.ts 头注与 design 06 §7。
-        const anchor = event.currentTarget
-        if (anchor instanceof Element && anchor.querySelector(HOVER_GATE_SELECTOR) !== null) return
-        intent.enter()
+        if (event.currentTarget.contains(event.target as Node)) enterAnchor(event.currentTarget, event.pointerType)
       }}
-      onPointerLeave={() => { intent.leave() }}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== 'touch' && event.currentTarget.contains(event.target as Node)) leaveAnchor()
+      }}
       // 锚点内的按下（行点击、菜单触发器）立即收卡；卡上的按下也会到达此处理器
       // （卡是 wrapper 的 React 子节点），但那是在选文本，卡片必须保持挂载。
       onPointerDownCapture={(e) => {

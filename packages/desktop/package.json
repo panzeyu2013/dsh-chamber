@@ -1,6 +1,6 @@
 {
   "name": "@dsh-chamber/desktop",
-  "version": "0.4.6-beta.12",
+  "version": "0.4.6-beta.18",
   "type": "module",
   "main": "electron/main.ts",
   "scripts": {
@@ -26,6 +26,8 @@
   },
   "devDependencies": {
     "@dsh-chamber/dsh-chamber-client-core": "workspace:^",
+    "@dsh-chamber/dsh-chamber-seed-client-graph": "workspace:^",
+    "@dsh-chamber/dsh-chamber-wire": "workspace:^",
     "@electron/asar": "^3.2.1",
     "electron": "43.4.0",
     "electron-builder": "^26.0.12"

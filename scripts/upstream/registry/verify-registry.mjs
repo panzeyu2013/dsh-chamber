@@ -26,9 +26,10 @@
  *   node scripts/upstream/registry/verify-registry.mjs
  *   node scripts/upstream/registry/verify-registry.mjs --help
  */
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import { CRITERIA } from './touchpoint-criteria.mjs'
 import {
   REGISTRY_PATH, classifiedEntries, readRegistrySource, renderRegistryText, validateRegistry,
@@ -224,14 +225,6 @@ export function globMatches(pattern, root) {
   return readdirSync(baseDir).some((name) => existsSync(join(baseDir, name, rest)))
 }
 
-/** 入口判定用 realpath 双侧比较：符号链接绝对路径调用时也不静默 no-op。 */
-const isEntry = (() => {
-  const invoked = process.argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+/** 入口判定：共享 isCliEntry 的 realpath 双侧比较（符号链接绝对路径调用时也不静默 no-op）。 */
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main(process.argv.slice(2))

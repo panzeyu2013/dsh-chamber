@@ -15,7 +15,7 @@ import { archiveSessionForSource, getInstanceClient } from '@dsh-chamber/dsh-cha
 import { sessionArchiveRefusal } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { GitActionError, gitActionErrorText } from '../shared/action-error.ts'
 import { archiveBeforeRemove, type ArchiveStopPending } from '../shared/checkout-archive.ts'
-import { gitCoordinator, removeUnregisteredWorktree, reportBranchDeleteFailure } from '../shared/coordinator.ts'
+import { removeUnregisteredWorktree, reportBranchDeleteFailure, reportCheckoutRemovalUnavailable } from '../shared/coordinator.ts'
 import { unregisteredRemoveOptions } from '../shared/remove-input.ts'
 import { removeFailureCode } from '../shared/remove-notes.ts'
 import type { GitSidebarKey } from '../locales.ts'
@@ -44,6 +44,7 @@ type CheckoutRemovalTranslate = (key: GitSidebarKey) => string
 
 export interface UseCheckoutRemovalOptions {
   readonly sourceId: string
+  readonly sourceFingerprint: string | undefined
   readonly t: CheckoutRemovalTranslate
   /** Source busy/recovery: the dialog cannot mutate while a Git action runs. */
   readonly disabled: boolean
@@ -91,7 +92,7 @@ function archiveStopLines(
   return lines
 }
 
-export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemovalOptions): CheckoutRemoval {
+export function useCheckoutRemoval({ sourceId, sourceFingerprint, t, disabled }: UseCheckoutRemovalOptions): CheckoutRemoval {
   // Per-target authorization; reset on every close so a second removal can never
   // inherit a previous consent.
   const [rowRemove, setRowRemove] = useState<RowRemoveTarget | null>(null)
@@ -159,7 +160,13 @@ export function useCheckoutRemoval({ sourceId, t, disabled }: UseCheckoutRemoval
   }
 
   const openRemove = (target: RowRemoveTarget): void => {
-    targetClient.current = getInstanceClient(sourceId, gitCoordinator.getSource(sourceId).sourceFingerprint)
+    if (targetClient.current !== null) return
+    try {
+      targetClient.current = getInstanceClient(sourceId, sourceFingerprint)
+    } catch {
+      reportCheckoutRemovalUnavailable(sourceId, sourceFingerprint)
+      return
+    }
     setRowRemove(target)
     setRowAcknowledged(false)
     setRowDeleteBranch(false)

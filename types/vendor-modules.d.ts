@@ -301,6 +301,12 @@ declare module '@deepseek-ai/dsh-client-ui-layout/client' {
   }
 }
 
+// ui-layout composition entry the layout fork RE-EXPORTS (patched vendor source; M04-C).
+declare module '@deepseek-ai/dsh-client-ui-layout/src/client/index.ts' {
+  export const inject: string[]
+  export function apply(ctx: import('@deepseek-ai/cordis').Context): void
+}
+
 // ui-layout deep source faces (the chamber fork replaces the official package).
 declare module '@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts' {
   /** Contract-frozen column geometry (mirrors the vendor columns.ts constants). */
@@ -348,17 +354,6 @@ declare module '@deepseek-ai/dsh-client-ui-layout/src/client/service.ts' {
 declare module '@deepseek-ai/dsh-client-ui-layout/src/client/theme-presenter.ts' {
   /** Applies theme snapshots to the document (loose face). */
   export class ThemePresenter { apply(snapshot: any): void; dispose(): void }
-}
-
-declare module '@deepseek-ai/dsh-client-ui-react/client' {
-  export function apply(): void
-}
-declare module '@deepseek-ai/dsh-host-directory-picker-auto/src/advertisement.ts' {
-  export const DIRECTORY_PICKER_BACKEND_KEY: '__DSH_DIRECTORY_PICKER_BACKEND__'
-}
-declare module '@deepseek-ai/dsh-host-directory-picker-auto/client' {
-  export const inject: string[]
-  export function apply(ctx: import('@deepseek-ai/cordis').Context): void
 }
 
 declare module '@deepseek-ai/dsh-client-ui-directory-picker-browse/client' {
@@ -523,8 +518,10 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const IconUnarchiveOutlineRegular: IconComponent
   export const IconNewChatOutlineMedium: IconComponent
   export const IconNewChatOutlineRegular: IconComponent
-  export const IconPanelLeftOutlineRegular: IconComponent
-  export const IconPersonalizationOutlineRegular: IconComponent
+ export const IconPanelLeftOutlineRegular: IconComponent
+  /** IM bots panel glyph (upstream BotsIcon uses the paper-plane primitive). */
+  export const IconPaperPlaneOutlineRegular: IconComponent
+ export const IconPersonalizationOutlineRegular: IconComponent
   export const IconPluginPinwheelOutlineRegular: IconComponent
   export const IconPinFillRegular: IconComponent
   export const IconPinOutlineRegular: IconComponent
@@ -613,6 +610,17 @@ declare module '@deepseek-ai/dsh-client-ui-commands/client'
 declare module '@deepseek-ai/dsh-client-ui-conversation/client'
 declare module '@deepseek-ai/dsh-client-ui-deliverables/client'
 declare module '@deepseek-ai/dsh-client-ui-file-actions/client'
+// 0.2.3-alpha.4 (M06-B): the composition root imports the vendored router/outlet SOURCE
+// files directly (never a chamber copy); the adaptive host row is not mounted, so there
+// is no page-global advertisement face in this program.
+declare module '@deepseek-ai/dsh-host-directory-picker-auto/src/client/flow.tsx' {
+  /** Unified renderless router Factory component (loose face; vendor source is the authority). */
+  export const DirectoryFlow: (props: any) => any
+}
+declare module '@deepseek-ai/dsh-host-directory-picker-auto/src/client/outlet.tsx' {
+  /** One directory-flow hole occupant forwarding to the unified Factory (loose face). */
+  export const DirectoryFlowOutlet: (props: any) => any
+}
 declare module '@deepseek-ai/dsh-client-ui-goal/client'
 declare module '@deepseek-ai/dsh-client-ui-input-trigger/client'
 declare module '@deepseek-ai/dsh-client-ui-jobs/client'

@@ -1,6 +1,7 @@
 /**
  * dsh wire protocol layer. The desktop control-plane uses only the unary client, the
- * unified host-identity probe (single-sourced in rpc-envelope.ts) and the
+ * unified host-identity probe (chain single-sourced in the wire host-identity leaf;
+ * envelope helpers in rpc-envelope.ts) and the
  * generation-scoped abort semantics; the gateway proxies the same unary wire. The
  * interaction/session-runtime domain stays outside this client (a removed domain never
  * flows back): the answerable surface is the `$events/result` Remote over /api/remote.mux.
@@ -11,8 +12,8 @@
  * with the caller's AbortSignal and the generation signal (`timeoutMs: null` opts out),
  * converges on the rpcId pending table (settle-once), and reads its body under a per-call
  * byte cap. Probe semantics are decoupled from session-data growth: the identity probe
- * speaks the fixed-size boolean and only falls back to the session-data-bearing legacy
- * probe after two HTTP 404s.
+ * walks the fixed-size boolean arms (current then previous generation) and only falls
+ * back to the session-data-bearing legacy probe when EVERY identity arm answers 404.
  */
 
 // The wire envelope is single-sourced in rpc-envelope.ts: envelope construction and
@@ -20,13 +21,7 @@
 // orchestration (pending table / settle-once / signal composition) stays here.
 import {
   buildClientRequest,
-  buildHostIdentityProbePayload,
-  buildLegacyHostProbePayload,
-  HOST_IDENTITY_METHODS,
-  HOST_IDENTITY_METHOD_SINCE,
-  HOST_PROBE_MAX_RESPONSE_BYTES,
-  isLegacyHostProbeValue,
-  LEGACY_HOST_PROBE_METHOD,
+  HOST_IDENTITY_ARMS,
   mintRpcId,
   parseServerResponse,
 } from './rpc-envelope.ts'
@@ -34,8 +29,10 @@ import { authCookieFor } from './browser-auth-cookie.ts'
 
 export {
   HOST_IDENTITY_METHOD,
-  HOST_IDENTITY_METHOD_SINCE,
+  HOST_IDENTITY_METHODS,
+  HOST_IDENTITY_ARMS,
   HOST_PROBE_MAX_RESPONSE_BYTES,
+  LEGACY_HOST_IDENTITY_METHOD,
   LEGACY_HOST_PROBE_METHOD,
   buildHostIdentityProbePayload,
   buildLegacyHostProbePayload,
@@ -394,9 +391,9 @@ interface ProbeHostIdentityOptions {
   logger: { warn(line: string): void }
 }
 
-/** Narrow the transport-error surface to the 404 signal that selects the legacy
- *  fallback. Every other failure — 401 auth gate, 5xx, timeout, malformed body —
- *  fails loud, never silently downgrades to the session-data probe. */
+/** Narrow the transport-error surface to the 404 signal that means ONE identity arm is
+ *  absent; the chain then tries the next arm. Every other failure — 401 auth gate, 5xx,
+ *  timeout, malformed body — fails loud, never silently downgrades to another arm. */
 function isHostIdentityNotFound(error: unknown): boolean {
   return error instanceof RpcTransportError && error.status === 404
 }
@@ -408,16 +405,17 @@ function isHostIdentityNotFound(error: unknown): boolean {
 const legacyFallbackWarnedBaseUrls = new Set<string>()
 
 /**
- * The unified host-identity probe (contract single-sourced in rpc-envelope.ts): verify
+ * The unified host-identity probe (chain single-sourced in the wire host-identity leaf): verify
  * the host answers the dsh identity wire without reading session data.
  *
- *  1. Try desktopFiles/canOpen, then its previous name only on HTTP 404.
- *     Both are zero-argument Remotes with a 64 KiB cap. Either boolean means
- *     the method is present and healthy, independent of desktop availability.
- *  2. Only two HTTP 404s allow the legacy session/list probe (1 MiB cap).
- *     Warn on success at most once per consecutive legacy episode per baseUrl.
- *  3. Anything else — 401, 5xx, timeout, malformed/non-boolean envelope — fails loud;
- *     failures are never cached.
+ * The ordered arms, payloads, caps and accept predicates come from the zero-dependency
+ * `@dsh-chamber/dsh-chamber-wire/host-identity` leaf: current `desktopFiles/canOpen`, then
+ * previous-generation `session/canOpenWorkspacePath`, then the legacy `session/list` probe.
+ * An arm passes when the response echoes the rpcId with result.ok === true and the arm's
+ * canonical value (false is equally healthy); an HTTP 404 only marks that ONE arm absent.
+ * A 200 with a malformed envelope/value is terminal. The caller is warned only when the
+ * legacy fallback SUCCEEDS, once per consecutive episode; the warning names the absent
+ * identity arms and the growing legacy response, never a runtime generation.
  *
  * @returns true when the host answered the identity handshake (either method) — the
  * boolean answer is deliberately not surfaced so no caller mistakes false for failure.
@@ -427,51 +425,53 @@ export async function probeHostIdentity(
   baseUrl: string,
   { signal, generationSignal, timeoutMs, logger }: ProbeHostIdentityOptions,
 ): Promise<boolean> {
-  const options = { signal, generationSignal, timeoutMs }
-  for (const method of HOST_IDENTITY_METHODS) {
+  // Walk the leaf-owned arm table in order. A 404 is evidence about ONE arm only, so the
+  // loop continues; any other carrier/business failure and any malformed 200 is terminal.
+  for (const arm of HOST_IDENTITY_ARMS) {
     try {
-      const { result } = await call(baseUrl, method, buildHostIdentityProbePayload(), {
-        ...options, maxResponseBytes: HOST_PROBE_MAX_RESPONSE_BYTES,
-      })
-      if (typeof result.value !== 'boolean') {
+      const { result } = await call(
+        baseUrl,
+        arm.method,
+        arm.payload(),
+        {
+          signal,
+          generationSignal,
+          timeoutMs,
+          maxResponseBytes: arm.maxResponseBytes,
+        },
+      )
+      if (!arm.accept(result.value)) {
         throw new RpcTransportError(
-          `dsh ${method}: malformed value slot (expected boolean)`,
+          `dsh ${arm.method}: malformed value slot`,
           0,
           'protocol_violation',
         )
       }
-      legacyFallbackWarnedBaseUrls.delete(baseUrl)
+      if (arm.role === 'legacy') {
+        // Warn only after a successful legacy answer; a fixed-size arm closes the episode.
+        if (!legacyFallbackWarnedBaseUrls.has(baseUrl)) {
+          legacyFallbackWarnedBaseUrls.add(baseUrl)
+          const fixedMethods = HOST_IDENTITY_ARMS.filter(candidate => candidate.role !== 'legacy')
+            .map(candidate => candidate.method)
+          logger.warn(
+            `dsh host identity probe: the fixed-size identity methods (${fixedMethods.join(', ')}) are absent (HTTP 404); `
+            + `the legacy ${arm.method} probe answered — its response grows with session data (1 MiB cap). `
+            + '(reported once per legacy episode — re-armed when an identity method answers again)',
+          )
+        }
+      } else {
+        legacyFallbackWarnedBaseUrls.delete(baseUrl)
+      }
       return true
     } catch (error) {
-      if (!isHostIdentityNotFound(error)) throw error
+      if (isHostIdentityNotFound(error)) continue
+      throw error
     }
   }
-  const methods = HOST_IDENTITY_METHODS.join(' and ')
-  try {
-    const { result } = await call(baseUrl, LEGACY_HOST_PROBE_METHOD, buildLegacyHostProbePayload(), options)
-    if (!isLegacyHostProbeValue(result.value)) {
-      throw new RpcTransportError(
-        `dsh ${LEGACY_HOST_PROBE_METHOD}: malformed value slot`,
-        0,
-        'protocol_violation',
-      )
-    }
-  } catch (error) {
-    if (!isHostIdentityNotFound(error)) throw error
-    throw new RpcTransportError(
-      `dsh host identity probe: ${methods} and legacy ${LEGACY_HOST_PROBE_METHOD} all answered HTTP 404`,
-      404,
-      'protocol_violation',
-    )
-  }
-  if (!legacyFallbackWarnedBaseUrls.has(baseUrl)) {
-    legacyFallbackWarnedBaseUrls.add(baseUrl)
-    logger.warn(
-      `dsh host identity probe: ${methods} answered HTTP 404 while the legacy ${LEGACY_HOST_PROBE_METHOD} probe succeeded — `
-      + `the host predates the identity methods (dsh < ${HOST_IDENTITY_METHOD_SINCE}) or does not register them. `
-      + 'The legacy probe response grows with session data (1 MiB cap). '
-      + '(reported once per legacy episode — re-armed when an identity method answers again)',
-    )
-  }
-  return true
+  // Every arm answered 404: no identity method is registered. Fail loud with the chain names.
+  throw new RpcTransportError(
+    `dsh host identity probe: no identity method is registered (HTTP 404): ${HOST_IDENTITY_ARMS.map(arm => arm.method).join(', ')}`,
+    404,
+    'protocol_violation',
+  )
 }

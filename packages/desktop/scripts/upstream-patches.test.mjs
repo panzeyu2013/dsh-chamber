@@ -12,7 +12,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -146,4 +147,179 @@ test('缺少 patchedDependencies 块的上游 workspace 必须红', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('bundle-dsh 在交换产物前与幂等 skip 退出前都调用运行期插件补丁锚点门', () => {
+  const source = readFileSync(new URL('./bundle-dsh.mjs', import.meta.url), 'utf8')
+  // Call ORDER is the contract here (a skipped gate must not be made green by a rerun); the
+  // gate arguments themselves are locked as data in the next test, not as source layout.
+  const commit = source.indexOf('commitBundleSwap(work, dest, backup);')
+  const skipExit = source.indexOf('process.exit(0);')
+  const skipAt = source.indexOf('await verifyRuntimePluginPatches(dest);')
+  const workAt = source.indexOf('await verifyRuntimePluginPatches(work);')
+  assert.ok(commit >= 0, 'bundle-dsh 仍以交换产物结束物化')
+  assert.ok(skipExit >= 0, 'bundle-dsh 仍保留幂等 skip 分支')
+  assert.ok(skipAt >= 0 && skipAt < skipExit, '幂等 skip 的 exit(0) 之前必须先跑门：gate 红不可通过重跑绕过')
+  assert.ok(workAt >= 0 && workAt < commit, '非 skip 路径在交换产物前跑门：门红必须保留旧 dest/backup')
+  assert.match(source, /补丁锚点缺失\/重复\/形态漂移/, '门失败必须让封装失败并报出原因')
+})
+
+test('bundle-dsh 补丁门契约：常量/行为锁（--check --require、封装不自动 --refresh、人工三步）', async () => {
+  // P3-13: lock the CONTRACT as data + decisions, not the source layout of bundle-dsh.mjs.
+  const {
+    RUNTIME_PATCH_GATE_FILE,
+    missingRuntimePatchPayloads,
+    runtimePatchGateArgs,
+    runtimePatchGateFailurePlan,
+    runtimePatchManualSteps,
+  } = await import('./bundle-dsh-gate.mjs')
+  // The one gate spawn is freshness + anchors (--check --require) on the exact runtime tree.
+  assert.equal(RUNTIME_PATCH_GATE_FILE, 'scripts/upstream/verify/verify-runtime-plugin-patches.mjs')
+  const gateArgs = runtimePatchGateArgs('/work/tree')
+  assert.deepEqual(gateArgs, ['--check', '--require', '--vendor-root', '/work/tree'],
+    'the gate must validate the tree being bundled with --check --require')
+  // D2: the bundler never writes tracked evidence itself. --refresh appears ONLY in the printed
+  // manual instruction, never as a spawn argument.
+  assert.equal(gateArgs.includes('--refresh'), false, 'the bundler gate must not write the manifest')
+  const steps = runtimePatchManualSteps('/repo/gate.mjs', '/work/tree')
+  assert.deepEqual(steps.map((step) => step.slice(1)), [
+    ['--require', '--vendor-root', '/work/tree'],
+    ['--refresh', '--vendor-root', '/work/tree'],
+    ['--check', '--require', '--vendor-root', '/work/tree'],
+  ], 'the printed manual order is --require -> --refresh -> --check --require')
+  // Only the pin-upgrade failure retains the payload root; every other failure cleans up.
+  assert.deepEqual(
+    runtimePatchGateFailurePlan({ refreshLockfile: true, gatePath: '/repo/gate.mjs', vendorRoot: '/work/tree' }),
+    { preserveWorkOnExit: true, steps },
+  )
+  assert.deepEqual(
+    runtimePatchGateFailurePlan({ refreshLockfile: false, gatePath: '/repo/gate.mjs', vendorRoot: '/work/tree' }),
+    { preserveWorkOnExit: false, steps: [] },
+  )
+  // The retention flag is recorded BEFORE the instruction is printed: process.exit(1) in the
+  // printed branch must see the flag, or the exit cleanup deletes the retained tree.
+  const source = readFileSync(new URL('./bundle-dsh.mjs', import.meta.url), 'utf8')
+  assert.equal(source.includes("'--refresh'"), false, 'bundle-dsh must not auto-run the manifest writer')
+  const preserveAt = source.indexOf('preserveWorkOnExit = plan.preserveWorkOnExit')
+  const printAt = source.indexOf('已保留 payload 根')
+  assert.ok(preserveAt >= 0 && printAt > preserveAt, 'the retained payload root is recorded before the instruction')
+  // hasPayload: a materialized runtime missing EVERY registered payload is fail-closed; a
+  // partial payload is left to the gate's --require.
+  const root = mkdtempSync(join(tmpdir(), 'bundle-gate-payloads-'))
+  try {
+    const patches = [{ packageId: 'pkg-a' }, { packageId: 'pkg-b' }]
+    assert.deepEqual(missingRuntimePatchPayloads(patches, root).map((patch) => patch.packageId), ['pkg-a', 'pkg-b'])
+    mkdirSync(join(root, 'node_modules', 'pkg-b', 'lib'), { recursive: true })
+    writeFileSync(join(root, 'node_modules', 'pkg-b', 'lib', 'client.js'), 'payload\n')
+    assert.deepEqual(missingRuntimePatchPayloads(patches, root).map((patch) => patch.packageId), ['pkg-a'])
+    mkdirSync(join(root, 'node_modules', 'pkg-a', 'lib'), { recursive: true })
+    writeFileSync(join(root, 'node_modules', 'pkg-a', 'lib', 'client.js'), 'payload\n')
+    assert.deepEqual(missingRuntimePatchPayloads(patches, root), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('已物化 pi-ai 的补丁语义：流式工具参数与 Gemini thought_signature 回放（SSE 冒烟）', async () => {
+  // The dist patch is an upstream-byte mirror (Gemini-only after 1.8.0); the retired
+  // chamber partial-suppression hunks mean this smoke is the per-pin evidence that
+  // streaming consumers never read malformed arguments and that the Gemini signature
+  // round-trips. Resolve through the vendor workspace link the root install creates.
+  const openaiCompletions = new URL(
+    '../../../vendor/harness-checkout/packages/llm/llm-pi-ai/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js',
+    import.meta.url,
+  )
+  let stream
+  try {
+    ({ stream } = await import(openaiCompletions.href))
+  } catch (error) {
+    assert.fail('已物化的 pi-ai dist 不可读（先跑根 pnpm install）：' + error.message)
+  }
+  const model = {
+    id: 'smoke', name: 'smoke', api: 'openai-completions', provider: 'google',
+    baseUrl: 'http://pi-ai-smoke.invalid', reasoning: false, input: ['text'],
+  }
+  const chunk = (delta, finishReason = null) => 'data: ' + JSON.stringify({
+    id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'smoke',
+    choices: [{ index: 0, delta, finish_reason: finishReason }],
+  }) + '\n\n'
+  const DONE = 'data: [DONE]\n\n'
+  const sse = [
+    chunk({ role: 'assistant', content: '' }),
+    chunk({
+      tool_calls: [{
+        index: 0, id: 'call_1', type: 'function',
+        function: { name: 'get_weather', arguments: '{"city":' },
+        extra_content: { google: { thought_signature: 'sig123' } },
+      }],
+    }),
+    chunk({ tool_calls: [{ index: 0, function: { arguments: '"Paris"}' } }] }),
+    chunk({}, 'tool_calls'),
+    DONE,
+  ].join('')
+  const fetchSse = (text) => async (_url, init) => {
+    if (init?.body !== undefined) capturedRequest = JSON.parse(init.body)
+    return new Response(text, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  }
+  let capturedRequest
+  const events = []
+  const livePartials = []
+  for await (const event of stream(model, { messages: [{ role: 'user', content: 'weather in Paris?' }] }, {
+    apiKey: 'smoke', fetch: fetchSse(sse),
+  })) {
+    events.push(event)
+    // event.partial aliases the live output message, so snapshot the arguments at
+    // delivery time: after the loop every event would show the final object.
+    if (event.type === 'toolcall_delta') livePartials.push(structuredClone(event.partial.content[0].arguments))
+  }
+  const deltas = events.filter((event) => event.type === 'toolcall_delta')
+  assert.equal(deltas.length, 2, 'the SSE carries two tool-call argument deltas')
+  assert.deepEqual(livePartials, [{}, { city: 'Paris' }],
+    '1.8 ToolCallArgumentsStream publishes tolerant partial arguments as they arrive')
+  const finished = events.find((event) => event.type === 'toolcall_end')
+  assert.deepEqual(finished.toolCall.arguments, { city: 'Paris' }, 'the final arguments parse exactly')
+  assert.equal(finished.toolCall.thoughtSignature, 'sig123', 'the Gemini signature is captured from the tool-call delta')
+
+  // Replay half of the same upstream patch: a same-model assistant tool call keeps the
+  // signature and convertMessages emits extra_content.google.thought_signature; without
+  // the signature the tool call stays byte-identical upstream.
+  const textSse = chunk({ role: 'assistant', content: 'ok' }) + chunk({}, 'stop') + DONE
+  async function replayedToolCall(thoughtSignature) {
+    const context = {
+      messages: [
+        { role: 'user', content: 'weather?' },
+        {
+          role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+          content: [{
+            type: 'toolCall', id: 'call_1', name: 'get_weather', arguments: { city: 'Paris' },
+            ...(thoughtSignature === undefined ? {} : { thoughtSignature }),
+          }],
+        },
+        { role: 'toolResult', toolCallId: 'call_1', toolName: 'get_weather', content: [{ type: 'text', text: '22C' }] },
+        { role: 'user', content: 'and tomorrow?' },
+      ],
+    }
+    for await (const _event of stream(model, context, { apiKey: 'smoke', fetch: fetchSse(textSse) })) { /* drain */ }
+    return capturedRequest.messages.find((message) => message.role === 'assistant').tool_calls[0]
+  }
+  assert.deepEqual((await replayedToolCall('sig123')).extra_content, { google: { thought_signature: 'sig123' } },
+    'a same-model replayed tool call carries the Gemini signature')
+  assert.equal((await replayedToolCall(undefined)).extra_content, undefined,
+    'a tool call without a signature stays on the upstream wire shape')
+})
+
+test('bundle-dsh 在 refresh 模式下缺 DSH_CHAMBER_DSH_VERSION 必须报错（无兜底字面量）', () => {
+  const env = { ...process.env }
+  delete env.DSH_CHAMBER_DSH_VERSION
+  const repoRoot = new URL('../../..', import.meta.url).pathname
+  const result = spawnSync(process.execPath, [new URL('./bundle-dsh.mjs', import.meta.url).pathname, '--refresh-lockfile'], {
+    cwd: repoRoot,
+    env,
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 1, 'refresh without the explicit version must exit before any install/write')
+  assert.match(result.stderr, /--refresh-lockfile 必须显式给出 DSH_CHAMBER_DSH_VERSION/u)
+  const source = readFileSync(new URL('./bundle-dsh.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /return '\d+\.\d+\.\d+(-(?:alpha|beta|rc)\.\d+)?';/u,
+    'the bundle fallback literal must stay deleted (apply-pin owns the value)')
 })

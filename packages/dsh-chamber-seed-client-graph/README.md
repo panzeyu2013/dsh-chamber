@@ -7,6 +7,7 @@
 - 只读：不写 profile、不启停插件、不执行命令。
 - 形状以宿主 `clientModules.graph()` 为准，不在本包重解释。
 - 随包 seed：本地与远端（ready-time 分发）同一份包；宿主不提供 `clientModules` 服务时该行因 `static inject` 未满足而不装载，页面拿不到图。
+- Swift 侧车启动的本地宿主通过私有父子进程通道提供退出任务检查和更新前请求拦截。见 [原生壳设计 §7](../../docs/design/desktop/25-macos-swift-native-shell.md#update-task-protection)。
 
 ## 主要模块
 

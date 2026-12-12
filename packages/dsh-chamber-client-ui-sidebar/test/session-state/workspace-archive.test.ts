@@ -52,7 +52,7 @@ function mount(generation = 1) {
 function action(source = server) {
   let request: WorkspaceArchiveRequest | undefined
   const menu = workspaceMenuActions(source, 'w', {
-    t: key => key, suppressClickRef: { current: false },
+    t: key => key,
     onArchiveWorkspace: value => { request = value },
     onDeleteWorkspace: () => assert.fail('unexpected delete'),
     armWorkspaceRename: () => assert.fail('unexpected rename'),
@@ -99,6 +99,28 @@ test('active work refuses the whole command without stopping or announcing any m
   state.archive = async () => { throw Object.assign(new Error(), { rpcError: { code: 'workspace/sessions-active' } }) }
   assert.equal(await action().request?.confirm(), 'active')
   assert.deepEqual(calls, [['w']])
+})
+
+test('lost and malformed bulk replies request reconciliation without replaying the command or inventing removals', async () => {
+  const { state, calls } = mount()
+  const removed: unknown[] = []
+  cleanup.push(chamberBridge.onSessionRemoved(fact => removed.push(fact)))
+  state.archive = async () => { throw new Error('response lost') }
+  assert.equal(await action().request?.confirm(), 'unknown')
+  state.archive = async () => ['one', 42] as unknown as string[]
+  assert.equal(await action().request?.confirm(), 'unknown')
+  state.archive = async () => { throw { rpcError: { code: 'workspace/not-found' } } }
+  assert.equal(await action().request?.confirm(), 'failed')
+  assert.deepEqual(calls, [['w'], ['w'], ['w']])
+  assert.deepEqual(removed, [])
+})
+
+test('a confirmed empty source projection disables the command even before the owner snapshot catches up', () => {
+  const { calls } = mount()
+  const { menu, request } = action({ ...server, workspaces: [{ ...row, hasUnarchivedMember: false }] })
+  assert.equal(menu?.disabled, true)
+  assert.equal(request, undefined)
+  assert.deepEqual(calls, [])
 })
 
 test('confirm rechecks permissions, membership, and boot identity before dispatch', async () => {

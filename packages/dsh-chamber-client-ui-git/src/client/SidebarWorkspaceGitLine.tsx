@@ -160,6 +160,7 @@ export function SidebarWorkspaceGitLine({
   const removalSource = context === undefined ? undefined : gitCoordinator.getSource(context.sourceId)
   const removal = useCheckoutRemoval({
     sourceId: context?.sourceId ?? '',
+    sourceFingerprint: removalSource?.sourceFingerprint,
     t,
     disabled: removalSource?.busy !== undefined || removalSource?.recovery !== undefined,
   })

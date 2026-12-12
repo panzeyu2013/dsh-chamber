@@ -13,8 +13,51 @@ export const RUNTIME_FAMILY_CORE: readonly string[] = [
   '@deepseek-ai/dsh-web-app',
 ]
 
-/** 官方 opt-in 段（`dsh-experimental-*`）的名字形态：不再是无条件禁名（见白名单）。 */
+/** 官方 opt-in 段的前缀形态（`dsh-experimental-*`）；去前缀名见 {@link RUNTIME_FAMILY_OPT_IN_NAMES}。 */
 export const RUNTIME_FAMILY_OPT_IN_PATTERN = /^@deepseek-ai\/dsh-experimental-/
+
+/**
+ * 官方 experimental 段中**不带 `dsh-experimental-` 前缀**的名字（上游
+ * `scripts/experimental-package-policy.ts` 的例外：它们落在 `packages/experimental/**`，
+ * 但包名不再加前缀）。单独列出，让 C11 对这些名字也有「未登记红 / 已登记缺席红」信号；
+ * 列表只登记当前运行时闭包实测出现、且由上游 OPTIONAL/EXPERIMENTAL 策略覆盖的名字。
+ */
+export const RUNTIME_FAMILY_OPT_IN_NAMES: readonly string[] = [
+  '@deepseek-ai/dsh-app-cast',
+  '@deepseek-ai/dsh-client-ui-connectors',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+  '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
+  '@deepseek-ai/dsh-client-ui-read-aloud',
+  '@deepseek-ai/dsh-client-ui-slot-inspector',
+  '@deepseek-ai/dsh-cua',
+  '@deepseek-ai/dsh-cua-animations',
+  '@deepseek-ai/dsh-cua-bundle',
+  '@deepseek-ai/dsh-cua-macos',
+  '@deepseek-ai/dsh-cua-mcp',
+  '@deepseek-ai/dsh-cua-windows',
+  '@deepseek-ai/dsh-deepseek-chat-import',
+  '@deepseek-ai/dsh-exec-host',
+  '@deepseek-ai/dsh-exec-host-ssh',
+  '@deepseek-ai/dsh-exec-host-ssh-config',
+  '@deepseek-ai/dsh-forge-gitlab',
+  '@deepseek-ai/dsh-frame-forwarding',
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+  '@deepseek-ai/dsh-read-aloud',
+  '@deepseek-ai/dsh-read-aloud-bundle',
+  '@deepseek-ai/dsh-sandbox-policy-git',
+  '@deepseek-ai/dsh-session-auto-resume',
+  '@deepseek-ai/dsh-session-title-all-prompts-llm',
+  '@deepseek-ai/dsh-skill-badge',
+  '@deepseek-ai/dsh-speech-to-text-deepseek',
+  '@deepseek-ai/dsh-terminal-panel',
+  '@deepseek-ai/dsh-text-to-speech',
+  '@deepseek-ai/dsh-text-to-speech-deepseek',
+  '@deepseek-ai/dsh-timeline',
+  '@deepseek-ai/dsh-tool-exec-host',
+  '@deepseek-ai/dsh-tool-ralph',
+  '@deepseek-ai/dsh-tool-session-query',
+  '@deepseek-ai/dsh-tool-terminal',
+]
 
 /**
  * 允许出现在 F 里的官方 opt-in 包（当前 pin 的运行时锁文件闭包实测；pin 由
@@ -32,6 +75,22 @@ export const RUNTIME_FAMILY_OPT_IN_PATTERN = /^@deepseek-ai\/dsh-experimental-/
  * derive 并显式登记」的人工裁决，绝不静默放行。
  */
 export const RUNTIME_FAMILY_OPT_IN_ALLOWED: readonly string[] = [
+  '@deepseek-ai/dsh-app-cast',
+  '@deepseek-ai/dsh-client-ui-connectors',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+  '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
+  '@deepseek-ai/dsh-client-ui-read-aloud',
+  '@deepseek-ai/dsh-client-ui-slot-inspector',
+  '@deepseek-ai/dsh-cua',
+  '@deepseek-ai/dsh-cua-animations',
+  '@deepseek-ai/dsh-cua-bundle',
+  '@deepseek-ai/dsh-cua-macos',
+  '@deepseek-ai/dsh-cua-mcp',
+  '@deepseek-ai/dsh-cua-windows',
+  '@deepseek-ai/dsh-deepseek-chat-import',
+  '@deepseek-ai/dsh-exec-host',
+  '@deepseek-ai/dsh-exec-host-ssh',
+  '@deepseek-ai/dsh-exec-host-ssh-config',
   '@deepseek-ai/dsh-experimental-api-speech-to-text',
   '@deepseek-ai/dsh-experimental-auto-review',
   '@deepseek-ai/dsh-experimental-badge-skill-bundle',
@@ -60,6 +119,24 @@ export const RUNTIME_FAMILY_OPT_IN_ALLOWED: readonly string[] = [
   '@deepseek-ai/dsh-experimental-translator',
   '@deepseek-ai/dsh-experimental-voice-input-bundle',
   '@deepseek-ai/dsh-experimental-worktree',
+  '@deepseek-ai/dsh-forge-gitlab',
+  '@deepseek-ai/dsh-frame-forwarding',
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+  '@deepseek-ai/dsh-read-aloud',
+  '@deepseek-ai/dsh-read-aloud-bundle',
+  '@deepseek-ai/dsh-sandbox-policy-git',
+  '@deepseek-ai/dsh-session-auto-resume',
+  '@deepseek-ai/dsh-session-title-all-prompts-llm',
+  '@deepseek-ai/dsh-skill-badge',
+  '@deepseek-ai/dsh-speech-to-text-deepseek',
+  '@deepseek-ai/dsh-terminal-panel',
+  '@deepseek-ai/dsh-text-to-speech',
+  '@deepseek-ai/dsh-text-to-speech-deepseek',
+  '@deepseek-ai/dsh-timeline',
+  '@deepseek-ai/dsh-tool-exec-host',
+  '@deepseek-ai/dsh-tool-ralph',
+  '@deepseek-ai/dsh-tool-session-query',
+  '@deepseek-ai/dsh-tool-terminal',
 ]
 
 /**
@@ -128,7 +205,8 @@ export function runtimeFamilyNameFindings(names: readonly string[]): RuntimeFami
     for (const rule of RUNTIME_FAMILY_FORBIDDEN) {
       if (rule.pattern.test(name)) findings.push({ kind: 'forbidden', name, label: rule.label, why: rule.why })
     }
-    if (RUNTIME_FAMILY_OPT_IN_PATTERN.test(name) && !allowed.has(name)) {
+    if ((RUNTIME_FAMILY_OPT_IN_PATTERN.test(name) || RUNTIME_FAMILY_OPT_IN_NAMES.includes(name))
+      && !allowed.has(name)) {
       findings.push({
         kind: 'unregistered-opt-in',
         name,

@@ -7,18 +7,22 @@
  * awaited). The split is safe ONLY because no first-screen family root-injects a deferred
  * service (vendor inject lists are the authority); a new deferred family needs one
  * DEFERRED_ROWS row plus the same id in DEFERRED_EXTRA_ROW_IDS.
- * This module is also the module-table provider for the statically imported first-screen
- * families (COVERED_FACTORIES): their rows are dropped from the merged graph, so their
- * factories register here at bundle execution. Seed platform words are answered by the
- * page seed and no-factory covered rows answer nothing (see chamber-covered.ts;
- * map↔list lockstep asserted in apply).
+ * This module is also the module-table provider for two other supply surfaces:
+ *  - the statically imported first-screen families (COVERED_FACTORIES): their rows are
+ *    dropped from the merged graph, so their factories register here at bundle execution;
+ *  - the page's framework module ids (React / ReactDOM / jsx-runtime / TanStack Virtual),
+ *    PROVIDED through the upstream `provides` protocol by this bundle's own
+ *    `immediately` boot row (react-provides.ts). The shell seed answers only cordis /
+ *    zod / client-store now; no-factory covered rows answer nothing (chamber-covered.ts;
+ *    map↔list lockstep asserted in apply).
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 
 import { CHAMBER_COVERED_FACTORY_IDS, CHAMBER_COVERED_IDS } from './chamber-covered.ts'
 import { bootGapSignature, type ShellDegradedFact, type ShellDegradedReport } from './boot-gap.ts'
-import { DEFERRED_ROW_DEADLINE_MS, withDeferredRowDeadline } from './deferred-rows.ts'
+import { PLATFORM_PROVIDES } from './react-provides.ts'
+import { DEFERRED_ROW_DEADLINE_MS, withDeferredRowDeadline, type ScheduleDeferredRows } from './deferred-rows.ts'
 import {
   deferredRegistrationFailureMessage,
   DEFERRED_EXTRA_ROW_IDS,
@@ -80,9 +84,6 @@ import * as UiDockkit from '@deepseek-ai/dsh-client-ui-dockkit/client'
 // alpha.3: the slots library's client face. The seed no longer carries the word (the
 // package became an `immediately` client plugin), so this factory answers every
 // `@deepseek-ai/dsh-client-ui-slots/client` require edge of the extra host rows.
-// The page seed already owns the five modules this row normally provides.
-// Use only its source entry so a host bundle cannot install another React.
-import * as UiReact from '@deepseek-ai/dsh-client-ui-react/client'
 import * as UiSlots from '@deepseek-ai/dsh-client-ui-slots/client'
 // The current pin makes ui-responsive a SERVICE provider (`uiResponsive`, default-exported
 // class). Covered conversation families hard-inject it, so it is covered AND mounted here —
@@ -139,11 +140,49 @@ import * as UiCommands from '@deepseek-ai/dsh-client-ui-commands/client'
 import * as UiInputTrigger from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import * as UiWorkspace from '@deepseek-ai/dsh-client-ui-workspace/client'
 import * as UiModelSelection from '@deepseek-ai/dsh-client-ui-model-selection/client'
-// The page serves every source with the browse backend. The official router
-// fills the three directory flows and the provider supplies the dialog factory.
-import * as DirectoryPickerAuto from '@deepseek-ai/dsh-host-directory-picker-auto/client'
-import { DIRECTORY_PICKER_BACKEND_KEY } from '@deepseek-ai/dsh-host-directory-picker-auto/src/advertisement.ts'
+// Directory picking (0.2.3-alpha.4 M06-B): the two provider packages register only their
+// Component Factories now; the ROUTING surface belongs to the composition root (this
+// per-instance apply) — one unified `directory.browser` Factory plus the three
+// ui-workspace directory-flow occupants, with the surface resolved from THIS source's
+// boot facts. The components are the vendored upstream source (no chamber copy), and the
+// upstream adaptive host row stays covered: it is not mounted, so no page-global
+// advertisement exists to read.
 import * as UiDirectoryPickerBrowse from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
+import { DirectoryFlow } from '@deepseek-ai/dsh-host-directory-picker-auto/src/client/flow.tsx'
+import { DirectoryFlowOutlet } from '@deepseek-ai/dsh-host-directory-picker-auto/src/client/outlet.tsx'
+import {
+  DIRECTORY_FLOW_HOLE_IDS, missingDirectoryPickerHoles, registerDirectoryPickerRouting, resolveDirectoryPickerSurface,
+} from './directory-picker-routing.ts'
+
+/** How long the post-settle routing check waits for the hole declarations. */
+const DIRECTORY_FLOW_HOLE_DEADLINE_MS = 5_000
+
+/**
+ * Post-settle startup validation for the per-source routing (M06-B): the unified Factory
+ * registration is synchronous (a duplicate/invalid registration throws at apply), but the
+ * three hole occupants install when their declaring families apply. A hole whose
+ * declaration never lands leaves the add-workspace surfaces blank, so the settled boot
+ * reports it through the shell's one degrade channel instead of a console-only line. The
+ * fact reuses `deferred-registration-failed` (this page's routing registration that never
+ * landed); no new ServerBootGapKind is introduced by the boot slice.
+ * @param ctx - the per-instance client root context (the effect owns the timer).
+ * @param degradedSeam - the shell's post-settle degrade sink.
+ */
+function reportDirectoryPickerRouting(ctx: Context, degradedSeam: (report: ShellDegradedReport) => void): void {
+  ctx.effect(() => {
+    const timer = setTimeout(() => {
+      const missing = missingDirectoryPickerHoles(ctx)
+      if (missing.length === 0) return
+      const message = `[chamber-entry] (instance ${ctx.chamberInstanceId ?? 'unknown'}) directory-picker routing: `
+        + `${missing.length}/${DIRECTORY_FLOW_HOLE_IDS.length} ui-workspace directory-flow hole(s) have no occupant `
+        + `after ${DIRECTORY_FLOW_HOLE_DEADLINE_MS}ms: ${missing.join(', ')} — the composition root registers one `
+        + 'occupant per hole; without it the add-workspace surfaces render nothing'
+      console.error(message)
+      degradedSeam({ kind: 'deferred-registration-failed', message, failedIds: [...missing] })
+    }, DIRECTORY_FLOW_HOLE_DEADLINE_MS)
+    return () => clearTimeout(timer)
+  }, 'chamber-entry: directory-picker routing probe')
+}
 
 // The coordinator is page-wide. WKWebView can remain document-visible
 // while the host window is entirely occluded.
@@ -229,8 +268,8 @@ const MOUNT_DECORATORS: Readonly<Record<string, (plugin: object) => object>> = {
 const decorateMount = (id: string, plugin: object): object => MOUNT_DECORATORS[id]?.(plugin) ?? plugin
 
 /**
- * Register the non-first-screen ui-* families once their chunks arrive. Fire-and-forget
- * from apply (never awaited), so the entry and the boot settle without waiting.
+ * Register the non-first-screen ui-* families once their chunks arrive. The
+ * shell schedules the fetch after a layout frame and never awaits it.
  *
  * The cluster loads PER ROW: one Promise.all over every chunk would let a single
  * rejection cancel the whole continuation and lose the failing id. Each row keeps its
@@ -245,17 +284,20 @@ async function registerDeferred(
   degradedSeam: (fact: ShellDegradedFact) => void,
   registered: RegisteredPluginInject[],
   probeRearm: ProbeRearmSlot,
+  signal: AbortSignal,
+  canMount: () => boolean,
 ): Promise<void> {
   // Chunks fetch in parallel (one round of requests), but each row keeps its own verdict.
   // Every row is BOUNDED: a chunk that never settles is reported as a failed id at the
   // shared deadline instead of hanging the cluster with zero diagnostics.
   const settled = await Promise.all(DEFERRED_ROWS.map(async ([id, load]) => {
     try {
-      return { id, ok: true as const, plugin: await withDeferredRowDeadline(id, load(), DEFERRED_ROW_DEADLINE_MS), error: undefined }
+      return { id, ok: true as const, plugin: await withDeferredRowDeadline(id, load(), DEFERRED_ROW_DEADLINE_MS, signal), error: undefined }
     } catch (error) {
       return { id, ok: false as const, plugin: undefined, error }
     }
   }))
+  if (!canMount()) return
   const failed: string[] = []
   let mounted = 0
   for (const outcome of settled) {
@@ -301,23 +343,24 @@ async function registerDeferred(
     message,
     settled.filter(outcome => !outcome.ok).map(outcome => outcome.error),
   )
-  // The shell accepts a degrade fact only once the boot SETTLED; a deferred failure is
-  // detected after apply returned, so the report rides a macrotask (the settle has won by
-  // then), and a report a torn-down instance never sees is a no-op rather than a leak.
-  // Own kind: this shares the seam with the required-service probe but not its meaning —
-  // that one names unprovided services, this one names row ids whose chunk never registered.
-  setTimeout(() => degradedSeam({
-    kind: 'deferred-registration-failed',
-    message,
-    failedIds: [...failed],
-  }), 0)
+  // Guard the queued report too: a source can retire between registration and delivery.
+  // This fact identifies the rows whose chunks never registered.
+  setTimeout(() => {
+    if (!canMount()) return
+    degradedSeam({
+      kind: 'deferred-registration-failed',
+      message,
+      failedIds: [...failed],
+    })
+  }, 0)
 }
 
 /** The boot-graph row id this bundle registers under (must match dist/manifest.json). */
 export const CHAMBER_APP_ID = '@dsh-chamber/app'
 
-/** No inject: the composite provides every service the dsh shell needs. */
-export const inject: string[] = []
+/** The directory-picker routing occupies `slots` in this composite's own fiber; the
+ *  kernel's ui-renderer row provides the slots root before the composite applies. */
+export const inject: string[] = ['slots']
 
 /**
  * Union-table lockstep guard: COVERED_FACTORIES must match CHAMBER_COVERED_FACTORY_IDS
@@ -536,9 +579,19 @@ export function apply(ctx: Context): void {
   register('@deepseek-ai/dsh-client-ui-session-status', UiSessionStatus)
   register('@deepseek-ai/dsh-client-ui-chat', UiChat)
   register('@deepseek-ai/dsh-client-ui-approval', UiApproval)
-  // Directory-picker `browse` face for every instance; the host pins the same capability.
+  // Directory-picker `browse` provider face for every instance: since alpha.4 this row
+  // only registers Component Factories; it is the target the unified `directory.browser`
+  // entry forwards to, never a hole occupant itself.
   register('@deepseek-ai/dsh-client-ui-directory-picker-browse', UiDirectoryPickerBrowse)
-  register('@deepseek-ai/dsh-host-directory-picker-auto', DirectoryPickerAuto)
+  // The composition root owns the routing surface for THIS source (M06-B): the unified
+  // `directory.browser` Factory + the three ui-workspace directory-flow occupants, using
+  // the vendored upstream components. No page global: the surface comes from this
+  // instance's own transport fact (see resolveDirectoryPickerSurface). The startup
+  // validation for the hole occupants rides the post-settle degrade seam below.
+  registerDirectoryPickerRouting(ctx, resolveDirectoryPickerSurface(chamberTransport), {
+    flow: DirectoryFlow,
+    outlet: DirectoryFlowOutlet,
+  })
   // Page-level forward bridge (design 28): the trusted preload/Swift shim owns
   // `window.dshChamber.forward` (the wire contract); the deferred remote-browser
   // launcher probes `ctx.chamberForward`. Install the ONE wire→launcher
@@ -552,15 +605,28 @@ export function apply(ctx: Context): void {
   // deferred chunk mounts. Missing namespace (gateway/plain web) provides nothing
   // and the Browser row stays absent (fail-closed).
   installChamberBrowser(ctx)
-  // Deferred families: fetched in the background and registered once loaded, never
-  // awaited. The seam is shared with the required-service probe below, so both
-  // post-settle verdicts land on the one channel the App self-heals from.
+  // The per-entry shell schedules these imports after the layout has a frame.
+  // This effect keeps the scheduled work and eventual mounts within this ctx's lifetime.
   const degradedSeam = createDegradedSeam(ctx)
-  void registerDeferred(ctx, degradedSeam, registered, probeRearm).catch((error) => {
-    console.error('[chamber-entry] deferred plugin registration failed:', error)
-  })
+  const schedule = ctx.get('chamberScheduleDeferredRows') as ScheduleDeferredRows | undefined
+  ctx.effect(() => {
+    const lifetime = new AbortController()
+    const load = (isCurrent?: () => boolean): void => {
+      const canMount = (): boolean => !lifetime.signal.aborted && (isCurrent?.() ?? true)
+      void registerDeferred(ctx, degradedSeam, registered, probeRearm, lifetime.signal, canMount).catch((error) => {
+        console.error('[chamber-entry] deferred plugin registration failed:', error)
+      })
+    }
+    const cancel = schedule?.(load)
+    if (schedule === undefined) load()
+    return () => {
+      lifetime.abort()
+      cancel?.()
+    }
+  }, 'chamber: deferred plugins')
 
   assertRequiredExtraRowServices(ctx, degradedSeam, registered, probeRearm)
+  reportDirectoryPickerRouting(ctx, degradedSeam)
 }
 
 /**
@@ -665,6 +731,13 @@ function assertRequiredExtraRowServices(
 interface ClientPluginHandoff {
   id: string
   factory: (require: (spec: string) => unknown) => Record<string, unknown>
+  /**
+   * Module ids this registration answers for the whole page (upstream `provides`
+   * protocol). Only the entry registration of an `immediately` boot row may carry it;
+   * the chamber app row always is. This is how the page gets one React identity
+   * (see react-provides.ts) without seeding it.
+   */
+  provides?: Readonly<Record<string, () => object>>
 }
 
 /**
@@ -701,7 +774,6 @@ const COVERED_FACTORIES: ReadonlyArray<readonly [id: string, factory: ClientPlug
   ['@deepseek-ai/dsh-client-ui-primitives', coveredFactory(UiPrimitives)],
   // The docking-kit word: factory only, never ctx.plugin'd.
   ['@deepseek-ai/dsh-client-ui-dockkit', coveredFactory(UiDockkit)],
-  ['@deepseek-ai/dsh-client-ui-react', coveredFactory(UiReact)],
   ['@deepseek-ai/dsh-client-ui-slots', coveredFactory(UiSlots)],
   // The module-table face of the service provider; `register()` below provides uiResponsive.
   ['@deepseek-ai/dsh-client-ui-responsive', coveredFactory(UiResponsive)],
@@ -731,12 +803,7 @@ const COVERED_FACTORIES: ReadonlyArray<readonly [id: string, factory: ClientPlug
   ['@deepseek-ai/dsh-client-ui-approval', coveredFactory(UiApproval)],
   ['@deepseek-ai/dsh-client-file-upload', coveredFactory(FileUpload)],
   ['@deepseek-ai/dsh-client-ui-directory-picker-browse', coveredFactory(UiDirectoryPickerBrowse)],
-  ['@deepseek-ai/dsh-host-directory-picker-auto', coveredFactory(DirectoryPickerAuto)],
 ]
-
-// Chamber serves its own index instead of the host's injected HTML. This
-// page-level advertisement selects only the UI, each ctx owns its own RPCs.
-Object.assign(globalThis, { [DIRECTORY_PICKER_BACKEND_KEY]: { kind: 'browse' } })
 
 /** Factory-form self-registration: body runs once, at materialization. */
 const factory: ClientPluginHandoff['factory'] = () => ({ inject, apply })
@@ -747,7 +814,11 @@ const win = globalThis as typeof globalThis & {
 if (win.__ModuleLoader__ === undefined) {
   throw new Error('chamber-entry: window.__ModuleLoader__ is not installed (bundle loaded before the boot kernel)')
 }
-win.__ModuleLoader__.load({ id: CHAMBER_APP_ID, factory })
+// The app row is the page's ONLY boot-manifest entry and is `immediately`, which is
+// exactly what the module system requires of a registration carrying `provides`. React /
+// ReactDOM / jsx-runtime / TanStack Virtual are answered here for every consumer
+// (composite, shell, host-graph bundles) from the bundled instances — one page identity.
+win.__ModuleLoader__.load({ id: CHAMBER_APP_ID, factory, provides: PLATFORM_PROVIDES })
 
 // Union-table completion: register the covered factories. Only the map↔list lockstep is
 // unchecked here (enforced in apply), and a drift fails THIS entry loudly.

@@ -30,11 +30,9 @@
  * rate-limits anonymous callers — release.yml passes the runner's own read-only
  * token, which is not a release credential).
  */
-import { realpathSync } from 'node:fs'
-import { sleep } from '../../lib/cli.mjs'
+import { isCliEntry, sleep } from '../../lib/cli.mjs'
 import { loadGateRegistry, CI_JOB_IDS, CI_PACKAGE_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
 import { argv, env, exit } from 'node:process'
-import { fileURLToPath } from 'node:url'
 
 /** Required push evidence on the release SHA: the Linux chain and macOS
  * XCTest, Darwin lock and bridge lockstep. The release job builds and verifies
@@ -254,18 +252,10 @@ async function main() {
   }
 }
 
-// 入口判定：`file://${argv[1]}` 在 Windows 上恒不等于 import.meta.url
-// （盘符/三斜线差异）→ main() 永不执行而**静默 exit 0**（fail-open）；pathToFileURL 覆盖 Windows，
-// 但符号链接调用仍会 no-op。realpath 双侧比较。
-const isDirectInvocation = (() => {
-  const invoked = argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+// 入口判定：共享 isCliEntry 的 realpath 双侧比较。`file://${argv[1]}` 在 Windows 上恒不等于
+// import.meta.url（盘符/三斜线差异），符号链接路径也不相等——任一都会让 main() 静默
+// exit 0（fail-open），所以两侧都必须先规范化成真实路径。
+const isDirectInvocation = isCliEntry(import.meta.url, argv[1])
 if (isDirectInvocation) {
   try {
     await main()

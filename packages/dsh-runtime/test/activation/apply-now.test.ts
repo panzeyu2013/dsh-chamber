@@ -29,7 +29,8 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_PROBE_WINDOW_MS, REQUIRED_ACTIVATION_PROBES, type ProbeResult } from '../../src/activation-gate.ts'
+import { DEFAULT_PROBE_WINDOW_MS, HOST_IDENTITY_PROBE_ROLE, REQUIRED_ACTIVATION_PROBES, type ProbeResult } from '../../src/activation-gate.ts'
+import { HOST_IDENTITY_METHOD } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import { applyPendingVersion, beginDelayedRollback } from '../../src/apply-phase.ts'
 import { runDelayedRollback } from '../../src/runtime-startup.ts'
 import type { ActivationJournal } from '../../src/dsh-runtime-store.ts'
@@ -56,6 +57,7 @@ function applyPending(
   return applyPendingVersion({
     pendingVersion: '0.2.0',
     builtinVersion: fixture.builtinVersion,
+    compatibilityFloor: fixture.compatibilityFloor,
     sourceVersion: '0.1.0',
     sourceWasKnownGood: true,
     knownGoodVersion: '0.1.0',
@@ -64,9 +66,11 @@ function applyPending(
   })
 }
 
-const passProbes = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => ({ name, ok: true }))
+const passProbes = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => name === HOST_IDENTITY_PROBE_ROLE
+  ? { name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
+  : { name, ok: true })
 const failProbes = (): ProbeResult[] =>
-  passProbes().map(p => p.name === 'desktopFiles/canOpen' ? { ...p, ok: false } : p)
+  passProbes().map(p => (p.role ?? p.name) === HOST_IDENTITY_PROBE_ROLE ? { ...p, ok: false } : p)
 
 /** Resume a crashed fixture's durable state in a fresh fixture and run its entry. */
 async function resumeCrashed(crashed: Parameters<typeof RunPhaseFixture.fromState>[0]): Promise<{ resumed: RunPhaseFixture; result: Awaited<ReturnType<RunPhaseFixture['runEntry']>> }> {

@@ -734,6 +734,73 @@ test('a synchronous socket construction failure still recovers', async (t) => {
   await client.close()
 })
 
+test('a synchronous construction failure is an ordinary carrier loss, never a socket loss', async (t) => {
+  installFakeSocket()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => t.mock.timers.reset())
+  let attempts = 0
+  class ThrowingSocket {
+    static readonly CONNECTING = 0
+    static readonly OPEN = 1
+    static readonly CLOSING = 2
+    static readonly CLOSED = 3
+    constructor() {
+      attempts += 1
+      throw new Error('constructor refused')
+    }
+  }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = ThrowingSocket
+  // A LIVE generation makes the classification observable: a socket loss would record
+  // this snapshot as the lost generation and park the retry lane on the 30 s stale wait,
+  // while an ordinary carrier failure reopens on attempt 1 at once.
+  const source = switchableGeneration()
+  const failures: Error[] = []
+  const client = new RemoteStreamMuxClient({
+    waitForReconnect: true,
+    generation: () => source.generation.getSnapshot(),
+  })
+  client.start()
+  let opens = 0
+  const stream = new RemoteStream(source, {
+    name: 'session/follow',
+    open: (signal) => {
+      opens += 1
+      return client.open('session/follow', {}, signal)
+    },
+    ended: () => new Error('ended'),
+    carrierFailed: (error: Error) => { failures.push(error) },
+  })
+  void stream[Symbol.asyncIterator]().next().catch(() => undefined)
+  await flushMicrotasks()
+  assert.equal(attempts, 1)
+  const failure = failures[0]
+  assert.ok(failure instanceof RemoteStreamCarrierError, 'a construction failure is a carrier failure')
+  assert.ok(!(failure instanceof RemoteStreamSocketLostError),
+    'no physical socket existed, so it must not enter the lost-generation gate')
+  assert.equal(opens, 2, 'a live generation reopens at once instead of waiting 30 s for a lost generation')
+  await stream.dispose()
+  await client.close()
+})
+
+test('an initial connect failure is a socket loss carrying the stale generation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => t.mock.timers.reset())
+  installFakeSocket()
+  const source = switchableGeneration()
+  const client = new RemoteStreamMuxClient({
+    waitForReconnect: true,
+    generation: () => source.generation.getSnapshot(),
+  })
+  client.start()
+  const opening = client.open('session/follow', {}, new AbortController().signal).next()
+  await flushMicrotasks()
+  assert.equal(FakeSocket.instances.length, 1, 'the first connect attempt is in flight')
+  FakeSocket.instances[0].failNow()
+  await assert.rejects(opening, (error: unknown) => error instanceof RemoteStreamSocketLostError
+    && error.lostGeneration === source.generation.getSnapshot())
+  await client.close()
+})
+
 test('a silent socket is REPLACED when an opening item times out on it', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -1037,6 +1104,46 @@ test('an open frame is refused when the socket was replaced before the send', as
   )
   assert.equal(FakeSocket.instances.length, 2, 'the replacement attempt must still start')
   await client.close()
+})
+
+test('a pre-send refusal is a socket loss: the replacement waits for the next generation', async (t) => {
+  installFakeSocket()
+  const source = switchableGeneration()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => t.mock.timers.reset())
+  let client: RemoteStreamMuxClient | undefined
+  try {
+    const answering = await startAnsweringMux(source, { generationRecovery: true })
+    client = answering.client
+    const mux = answering.client
+    const lostGeneration = source.generation.getSnapshot()
+    const failures: Error[] = []
+    const stream = startRemoteStream(
+      source,
+      signal => mux.open('session/follow', {}, signal),
+      { carrierFailed: (error: Error) => { failures.push(error) } },
+    )
+    // The waiter already resolved against the live socket; the lane replaces it before the
+    // opening frame is written. The pre-send refusal must carry the replaced socket's
+    // generation, exactly like every other physical loss, or the retry lane would re-issue
+    // the opening item on the replacement ahead of that generation's readiness item.
+    mux.reconnect()
+    await flushMicrotasks()
+    assert.equal(failures.length, 1, 'the refused opening reaches the retry lane')
+    const refusal = failures[0]!
+    assert.ok(refusal instanceof RemoteStreamSocketLostError, 'a pre-send refusal is a socket loss')
+    assert.equal(refusal.lostGeneration, lostGeneration, 'the refusal records the replaced socket generation')
+    const replacement = FakeSocket.instances[1]!
+    replacement.openNow()
+    await flushMicrotasks()
+    assert.equal(openFrameCount(replacement), 0, 'no reopen while the lost generation is still current')
+    source.set({ id: 2, host: { home: '/h2' } })
+    await flushMicrotasks()
+    assert.equal(openFrameCount(replacement), 1, 'the replacement generation releases exactly one reopen')
+    await stream.dispose()
+  } finally {
+    await client?.close()
+  }
 })
 
 /* ---------------------------------------------------------------------------
@@ -1406,15 +1513,306 @@ test('consecutive genuine failures double the self-heal cadence up to its cap', 
 
 /* ---- the single-consumer Remote stream's bounded retry lane ---- */
 
-/** Observable generation source that never publishes a generation. */
-function parkedConnection(): { generation: { getSnapshot: () => undefined; subscribe: (fn: () => void) => () => void } } {
+/** Observable generation source whose object identity changes on demand. The
+ *  optional initial value lets a parked-lane fixture start with no generation
+ *  (null, not undefined: an explicit undefined would re-trigger the default). */
+function switchableGeneration(
+  initial: { id: number; host: { home: string } } | null = { id: 1, host: { home: '/h1' } },
+): {
+  generation: {
+    getSnapshot: () => { id: number; host: { home: string } } | undefined
+    subscribe: (listener: () => void) => () => void
+  }
+  set: (next: { id: number; host: { home: string } } | undefined) => void
+} {
+  let current: { id: number; host: { home: string } } | undefined = initial ?? undefined
+  const listeners = new Set<() => void>()
   return {
     generation: {
-      getSnapshot: () => undefined,
-      subscribe: () => () => {},
+      getSnapshot: () => current,
+      subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     },
+    set: (next) => { current = next; for (const listener of [...listeners]) listener() },
   }
 }
+
+const openFrameCount = (socket: FakeSocket): number =>
+  socket.sent.filter(frame => frame.includes('"type":"open"')).length
+
+/** Start an answering mux on the fake socket and complete its first handshake. */
+async function startAnsweringMux(
+  source: ReturnType<typeof switchableGeneration>,
+  options: { random?: () => number; generationRecovery?: boolean } = {},
+): Promise<{ client: RemoteStreamMuxClient; socket: FakeSocket }> {
+  const client = new RemoteStreamMuxClient({
+    waitForReconnect: true,
+    generation: () => source.generation.getSnapshot(),
+    random: options.random ?? (() => 0),
+  })
+  if (options.generationRecovery === true) client.useGenerationRecovery()
+  client.start()
+  await flushMicrotasks()
+  const socket = FakeSocket.instances[0]!
+  socket.openNow()
+  await flushMicrotasks()
+  return { client, socket }
+}
+
+/** One RemoteStream over a generation source, with its single consumer started. */
+function startRemoteStream(
+  source: ReturnType<typeof switchableGeneration>,
+  open: (signal: AbortSignal) => AsyncIterable<unknown>,
+  options: { carrierFailed?: (error: Error) => void } = {},
+): RemoteStream<unknown> {
+  const stream = new RemoteStream(source, {
+    name: 'session/follow',
+    open,
+    ended: () => new Error('ended'),
+    ...(options.carrierFailed === undefined ? {} : { carrierFailed: options.carrierFailed }),
+  })
+  void stream[Symbol.asyncIterator]().next().catch(() => undefined)
+  return stream
+}
+
+test('a socket loss records the generation published at teardown and keeps the class through the fan-out spread', async (t) => {
+  installFakeSocket()
+  const source = switchableGeneration()
+  t.after(() => t.mock.timers.reset())
+  let client: RemoteStreamMuxClient | undefined
+  try {
+    const answering = await startAnsweringMux(source, { random: () => 0.5 })
+    client = answering.client
+    const { socket } = answering
+    const iterator = answering.client.open('session/follow', {}, new AbortController().signal)[Symbol.asyncIterator]()
+    const pending = iterator.next()
+    await flushMicrotasks()
+    socket.dieNow()
+    await assert.rejects(pending, (error: unknown) => {
+      assert.ok(error instanceof RemoteStreamSocketLostError, 'the fan-out keeps the socket-loss identity')
+      assert.equal(error.lostGeneration, source.generation.getSnapshot(), 'the lost identity is the teardown snapshot')
+      assert.ok((error.reopenJitterMs ?? 0) > 0, 'the per-stream spread survives the wrapping')
+      return true
+    })
+  } finally {
+    await client?.close()
+  }
+})
+
+test('a stale-generation loss waits for the next generation before reopening', async (t) => {
+  installFakeSocket()
+  const source = switchableGeneration()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => t.mock.timers.reset())
+  let client: RemoteStreamMuxClient | undefined
+  try {
+    // The generation source owns recovery in the managed answer leg; the test supplies the
+    // lane's replacement explicitly so the ordering is deterministic.
+    const answering = await startAnsweringMux(source, { generationRecovery: true })
+    client = answering.client
+    const mux = answering.client
+    const original = answering.socket
+    const stream = startRemoteStream(source, signal => mux.open('session/follow', {}, signal))
+    await flushMicrotasks()
+    assert.equal(openFrameCount(original), 1)
+    original.dieNow()
+    await flushMicrotasks()
+    mux.reconnect()
+    await flushMicrotasks()
+    const replacement = FakeSocket.instances[1]!
+    replacement.openNow()
+    await flushMicrotasks()
+    // The replacement socket is OPEN, but until its $events opening item publishes the
+    // generation (remote-events.ts) this stream must not queue an opening item ahead of it.
+    assert.equal(openFrameCount(replacement), 0, 'no reopen on the stale generation')
+    t.mock.timers.tick(29_000)
+    await flushMicrotasks()
+    assert.equal(openFrameCount(replacement), 0, 'the stale generation still owns the wait at the bound edge')
+    source.set({ id: 2, host: { home: '/h2' } })
+    await flushMicrotasks()
+    assert.equal(openFrameCount(replacement), 1, 'a new generation releases exactly one reopen')
+    await stream.dispose()
+  } finally {
+    await client?.close()
+  }
+})
+
+test('an opening-timeout replacement gates the timed-out stream on the next generation', async (t) => {
+  installFakeSocket()
+  const source = switchableGeneration()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => t.mock.timers.reset())
+  let client: RemoteStreamMuxClient | undefined
+  try {
+    const answering = await startAnsweringMux(source, { generationRecovery: true })
+    client = answering.client
+    const original = answering.socket
+    const stream = startRemoteStream(source, signal => answering.client.open('session/follow', {}, signal))
+    await flushMicrotasks()
+    assert.equal(openFrameCount(original), 1)
+    // The opening deadline expires with zero frames: the reducer sanctions one replacement.
+    t.mock.timers.tick(OPENING_TIMEOUT_MS)
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 2, 'the unanswered opening replaced the carrier')
+    const replacement = FakeSocket.instances[1]!
+    replacement.openNow()
+    await flushMicrotasks()
+    assert.equal(openFrameCount(replacement), 0, 'the timed-out lane waits for the replacement generation')
+    source.set({ id: 2, host: { home: '/h2' } })
+    await flushMicrotasks()
+    assert.equal(openFrameCount(replacement), 1, 'the replacement generation releases the reopen')
+    await stream.dispose()
+  } finally {
+    await client?.close()
+  }
+})
+
+test('a lane-commanded reconnect gates the fan-out on the replacement generation', async (t) => {
+  installFakeSocket()
+  const source = switchableGeneration()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.after(() => t.mock.timers.reset())
+  let client: RemoteStreamMuxClient | undefined
+  try {
+    const answering = await startAnsweringMux(source, { generationRecovery: true })
+    client = answering.client
+    const mux = answering.client
+    const original = answering.socket
+    const stream = startRemoteStream(source, signal => mux.open('session/follow', {}, signal))
+    await flushMicrotasks()
+    assert.equal(openFrameCount(original), 1)
+    // The connection lane asks for a replacement before it reopens its generation source;
+    // the fan-out must still wait for that new generation instead of racing it.
+    mux.reconnect()
+    await flushMicrotasks()
+    const replacement = FakeSocket.instances[1]!
+    replacement.openNow()
+    await flushMicrotasks()
+    assert.equal(openFrameCount(replacement), 0, 'the lane request is a socket loss, not an immediate reopen')
+    source.set({ id: 2, host: { home: '/h2' } })
+    await flushMicrotasks()
+    assert.equal(openFrameCount(replacement), 1, 'the replacement generation releases the reopen')
+    await stream.dispose()
+  } finally {
+    await client?.close()
+  }
+})
+
+test('a socket loss spends no retry: the next live-generation failure still reopens immediately (R-stale)', async (t) => {
+  const source = switchableGeneration()
+  let opens = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => t.mock.timers.reset())
+  const stream = startRemoteStream(source, async function* (signal) {
+    opens += 1
+    if (opens === 1) throw new RemoteStreamSocketLostError('socket lost', source.generation.getSnapshot())
+    if (opens === 2) throw new RemoteStreamCarrierError('plain carrier failure')
+    await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+  })
+  await flushMicrotasks()
+  assert.equal(opens, 1)
+  source.set({ id: 2, host: { home: '/h2' } })
+  await flushMicrotasks()
+  // The socket loss left attempt at 0, so the following plain carrier failure is attempt 1 and
+  // reopens with no backoff. An incremented attempt would park opens at 2 behind the 250 ms rung.
+  assert.equal(opens, 3, 'the socket loss consumed no retry attempt')
+  await stream.dispose()
+})
+
+test('disposing during the stale wait cancels the retry lane without a reopen', async (t) => {
+  const source = switchableGeneration()
+  let opens = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => t.mock.timers.reset())
+  const stream = startRemoteStream(source, async function* () {
+    opens += 1
+    throw new RemoteStreamSocketLostError('socket lost', source.generation.getSnapshot())
+  })
+  await flushMicrotasks()
+  assert.equal(opens, 1)
+  await stream.dispose()
+  await flushMicrotasks()
+  t.mock.timers.tick(REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS)
+  await flushMicrotasks()
+  assert.equal(opens, 1, 'no reopen after the owner disposed')
+})
+
+test('the stale wait is bounded: expiry publishes the carrier condition and reopens', async (t) => {
+  const source = switchableGeneration()
+  let opens = 0
+  const failures: string[] = []
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => t.mock.timers.reset())
+  const stream = startRemoteStream(source, async function* (signal) {
+    opens += 1
+    if (opens === 1) throw new RemoteStreamSocketLostError('socket lost', source.generation.getSnapshot())
+    await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+  }, { carrierFailed: (error: Error) => { failures.push(error.message) } })
+  await flushMicrotasks()
+  assert.equal(opens, 1)
+  t.mock.timers.tick(REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS)
+  await flushMicrotasks()
+  assert.equal(opens, 2, 'the bound is the fallback reopen')
+  assert.ok(failures.some(message => message.includes('without a connection generation')),
+    'the expired wait stays observable on the carrier-failed seam')
+  await stream.dispose()
+})
+
+test('restarting during the stale wait cancels it immediately without a double open', async (t) => {
+  const source = switchableGeneration()
+  let opens = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => t.mock.timers.reset())
+  const stream = startRemoteStream(source, async function* (signal) {
+    opens += 1
+    if (opens === 1) throw new RemoteStreamSocketLostError('socket lost', source.generation.getSnapshot())
+    await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+  })
+  await flushMicrotasks()
+  assert.equal(opens, 1)
+  // The first failure is a socket loss on the CURRENT generation, so the retry lane is
+  // parked on the 30 s stale wait. restart() is a domain teardown: it must abort that wait
+  // through its own controller instead of waiting for the bound to expire.
+  stream.restart()
+  await flushMicrotasks()
+  assert.equal(opens, 2, 'the restart cancels the stale wait at once')
+  // The cancelled bound must not fire later and open the stream a second time.
+  t.mock.timers.tick(REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS)
+  await flushMicrotasks()
+  assert.equal(opens, 2, 'the aborted bound cannot reopen a second time')
+  await stream.dispose()
+})
+
+test('the 30 s bound keeps every stale reopen bounded (no open hot loop)', async (t) => {
+  const source = switchableGeneration()
+  let opens = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => t.mock.timers.reset())
+  const stream = startRemoteStream(source, async function* () {
+    opens += 1
+    // Every attempt fails on the SAME current generation: with no replacement published,
+    // each failure is a socket loss the stale gate must hold for the full bound.
+    throw new RemoteStreamSocketLostError('socket lost', source.generation.getSnapshot())
+  })
+  await flushMicrotasks()
+  assert.equal(opens, 1)
+  t.mock.timers.tick(REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS - 1)
+  await flushMicrotasks()
+  assert.equal(opens, 1, 'no reopen before the bound')
+  t.mock.timers.tick(1)
+  await flushMicrotasks()
+  assert.equal(opens, 2, 'the bound reopens exactly once')
+  // The replacement fails on the same stale generation: a socket loss spends no retry, so
+  // it must wait the SAME bound again rather than reopening immediately.
+  await flushMicrotasks()
+  assert.equal(opens, 2, 'no immediate second reopen after the first expiry')
+  t.mock.timers.tick(REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS - 1)
+  await flushMicrotasks()
+  assert.equal(opens, 2, 'the second stale wait is still bounded')
+  t.mock.timers.tick(1)
+  await flushMicrotasks()
+  assert.equal(opens, 3, 'each expiry reopens exactly once')
+  await stream.dispose()
+})
 
 test('a parked lane no longer waits forever: the bound reopens the stream', async (t) => {
   // The patch lock pins the bound's SHAPE; this is the runtime
@@ -1424,17 +1822,10 @@ test('a parked lane no longer waits forever: the bound reopens the stream', asyn
   t.after(() => t.mock.timers.reset())
   let opens = 0
   const failures: string[] = []
-  const stream = new RemoteStream(parkedConnection(), {
-    name: 'session/follow',
-    open: async function* () {
-      opens += 1
-      throw new RemoteStreamCarrierError('carrier down')
-    },
-    ended: () => new Error('ended'),
-    carrierFailed: (error: Error) => { failures.push(error.message) },
-  })
-  const iterator = stream[Symbol.asyncIterator]()
-  iterator.next().catch(() => {})
+  const stream = startRemoteStream(switchableGeneration(null), async function* () {
+    opens += 1
+    throw new RemoteStreamCarrierError('carrier down')
+  }, { carrierFailed: (error: Error) => { failures.push(error.message) } })
   await flushMicrotasks()
   assert.equal(opens, 1, 'the first attempt ran and failed')
   await flushMicrotasks()

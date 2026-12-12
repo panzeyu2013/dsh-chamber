@@ -170,6 +170,14 @@ export interface SshStatusProjection {
    */
   userActionKind: 'auth' | 'endpoint' | 'instance-auth' | 'hostkey' | 'environment' | null
   /**
+   * Identity generation of a terminal readiness mismatch: 'previous' means the remote
+   * dsh answered the previous-generation host identity (upgrade the remote first).
+   * Mirror of the wire leaf's `HostIdentityFixedArmRole` (the desktop imports that type
+   * directly; this ambient client face cannot import the Node-side leaf). 'current' is
+   * diagnostic-only: a ready host clears the fact and today's probe never projects it.
+   */
+  hostArm?: 'current' | 'previous'
+  /**
    * P0-3 host-key trust projection (present only after a host-key probe): the ssh self-proof's
    * view of the target versus the app-owned known_hosts. Public key material only.
    */
@@ -215,6 +223,7 @@ export interface SshInstancesChangedPayload {
   removedIds: string[]
   /** Deleted ids plus stable-id transport identity replacements. */
   retiredIds: string[]
+  retiredSources?: Array<{ sourceId: string; fingerprint: string }>
 }
 
 /** Remote systemd exec result over IPC: the fresh projection or {error}. */

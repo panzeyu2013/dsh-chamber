@@ -56,7 +56,11 @@
 
 **桌面壳补充真机项（逐项判据在 design，本节只固定怎么跑/看什么/留什么）**：
 
-- **退出确认键位。** 用隔离数据目录启动打包 `.app` 与本地宿主，触发两次 Cmd+Q 确认框，分别按 Escape 和 Return。确认框都应关闭，宿主继续运行。自动 XCTest 在同进程投递合成按键，验证 AppKit 监视器的返回值。
+- **session-auto-resume 开启后的 kill-host 续跑。** 在复用的插件管理器里显式开启 `session-auto-resume`（默认关闭），重启托管宿主；在一个会话里发起可中断的 Turn，随后从 Activity Monitor 或 `kill -9` 杀掉该来源的托管 dsh 进程，让壳按既有 5 次窗口自动重启。确认恢复卡只在该来源的 per-source `shell.overlay` 出现（不串来源、不聚合进通知边），点击恢复后按上游语义续跑被中断的 Turn；记录 bundle 开启态、宿主重启次数、恢复卡来源归属与续跑结果。
+- **非活动窗口首击。** 打包态启动 `.app` 后切到另一应用使窗口失活；分别直接点击主页面按钮/侧栏行与右栏 Browser guest 内容各一次。一次点击应同时激活窗口并执行页面动作（不是「第一次只激活、第二次才点击」）；主文档与 guest 都必须命中 `FirstMouseWebView`，结论写进 PR 证据。[首击契约](../../design/desktop/25-macos-swift-native-shell.md)。
+- **退出确认与键位。** 用隔离数据目录启动打包 `.app`。分别在本地空闲、运行任务、仅有排队消息、仅有定时提醒和仅远端有任务时按 ⌘Q。核对提示只在本地存在受影响的工作时出现，并核对提示类别。用 Escape 和 Return 各取消一次，确认本地工作继续。
+- **更新前任务复查。** 用隔离的打包态安装测试更新。分别从设置和原生菜单进入，验证存在本地任务时可取消，确认后新到达的任务会拒绝原安装，本地实例继续可用。重新确认后核对本地宿主先退出、安装器再重启应用。重复一次已暂存更新后的普通退出。 [任务检查契约](../../design/desktop/25-macos-swift-native-shell.md#update-task-protection)
+- **诊断与插件恢复。** 用隔离数据目录制造本地 Web profile 配置失败、必需插件缺失服务、控制面端口占用和 WebContent 重试耗尽。核查每个终止故障只出现一个恢复框，诊断有正确来源、异常链、服务与提供者。端口占用只提供退出、重启和报告。测试 Return 默认重启、Esc 转常规退出确认、取消后返回恢复框、报告保存中可重查和帮助菜单可在 Finder 定位。执行插件恢复，核查运行任务、排队消息和定时提醒的确认与复查，比较备份原件、已选运行时的启用列表、原 patch 和已安装依赖。持真实 profile 写锁触发拒绝并取消，原窗口应重新连接。核查安全模式和随后普通重启的新旧进程及环境值。 [本地恢复契约](../../design/desktop/25-macos-swift-native-shell.md#local-recovery)
 - **菜单栏会话待办。** 在隔离的打包态连接本机和一台具备会话事实的远端，让两个来源各出现等待交互或完成未读。隐藏窗口后从菜单栏检查顺序、状态和来源。点击远端条目应恢复窗口并打开该会话。切换待办开关后重开菜单，确认条目随设置更新。删除并以原名称重加来源后，原条目不可跳到新来源。 [菜单栏契约](../../design/desktop/25-macos-swift-native-shell.md#session-todo-status-menu)
 - 系统关机/注销豁免（打包态运行本地实例后注销/关机；再正常 Cmd+Q 一次）→ 注销/关机无退出确认、`shell.log` 有 willPowerOff 行；正常 Cmd+Q 确认不变（[design 14 §D2](../../design/runtime/14-sleep-background.md)）。前台/唤醒补充检查（隐藏/最小化后回前台、系统唤醒各一次；距上次检查 ≥600s 或启动后首检，否则 nudge 按判据不触发属预期）→ `shell.log` 有检查相位、无新弹窗、`downloaded` 不被改回 `available`（[design 25 §7](../../design/desktop/25-macos-swift-native-shell.md)）；冷启动首帧（打包态连跑 5 次：`node scripts/perf/collect-boot.mjs --runs 5 --yes`）→ 每轮 `firstFrame`（document commit）与 `pageReady`（renderer handshake）两列；窗口出现后本地实例行先 `starting`、宿主 ready 后自动挂载，不出现「无插件」永久态；另做两次故障目检（初次启动即让本地宿主失败——坏 profile patch；宿主 ready 后再进入 `restart-exhausted`）都要能回到可操作的恢复入口（[design 25 §3.3](../../design/desktop/25-macos-swift-native-shell.md)）；隐藏期降载（最小化与「另一可见 Space」各 60s；打包态读 Activity Monitor 的 WebContent CPU/内存 与 `pmset -g assertions`，另可带 `DSH_CHAMBER_SHELL_DEBUG=1` 的 dev 构建读 `[shell-fps]`，打包态不注入该探针）→ 隐藏期无前台动画/发布推进（design 14 §D1 行为契约）；读数与工况写进 PR 报告；阈值在读数定稿后回填 design/STATE 之外的单源（[design 14 §D1](../../design/runtime/14-sleep-background.md)）；失败技术详情（一次下载/检查失败后看失败行）→ 可展开「技术详情」（已脱敏、无弹窗）（[design 25 §7](../../design/desktop/25-macos-swift-native-shell.md)）。初始/最小视口（打包态首启、拖到最小尺寸）→ 初始 1280×792、最小 520×572（目检）（[design 25 §5.6](../../design/desktop/25-macos-swift-native-shell.md)）。
 - 连接生命周期改造（打包态运行本地实例，另接一条 `dsh × ssh` 与一条 `gateway` 来源；逐项制造/观察）→ ① 退出证明：停止本地实例后，PTY 与插件起的后代（`node-pty` 会话）不得留在已证明退出的进程组；② 粘滞闩锁：手动断开后完全退出重开应用，启动扫描须重新证明（`dsh_writer_quiescence_unknown` 不再复现、行可再连接）；③ sidecar 崩溃重启（非页面重载）后远端来源由宿主 startup 对账自动连回；④ 页面重载不恢复本会话手动断开的来源（行保持 idle、不自动重连）；⑤ 已挂载 gateway 在 SSH↔HTTP 间切换后壳按 boot transport 换代、旧浏览器 guest 租约被回收；⑥ `dsh × ssh` 远端 browser-auth 401 在连接页提示 `instance-auth`（指向改用 Gateway），不显示成 SSH 认证失败。判据 = 六项逐项成立（打包态 `pnpm run build:swift-app` 出包后跑；未判/不成立项显式登记，不得当通过）（[design 02 §3.4/§3.6/§3.7](../../design/runtime/02-host-management-deployment.md)、[design 04 §3.2](../../design/control-plane/04-control-plane-api-data.md)、[design 05 §7.8](../../design/control-plane/05-connection-manager.md)、[design 03 §2.2](../../design/control-plane/03-connections-proxy.md)、[design 28 §2.7/§4.2](../../design/client/28-remote-browser.md)）。
@@ -85,7 +89,9 @@
 
 - **未读/已读标记**（design 06 §4.9）：侧栏会话行菜单出现「标为已读/未读」；未挂载源禁用；点击后行完成点/待办按预期收敛；跨源切源不被隐藏壳 ack 误清（同 Host 第二客户端观察）。
 - **完成失败红点**（design 06 §4.9）：制造一次完成失败（源侧中断/错误）→ 行 `.stateFailed` 红点 + `status.failed`；恢复后消失。
-- **拖会话到右栏**：从侧栏拖会话行到右栏 → 右栏打开该会话（payload `application/x-dsh-session`，非 text/plain）；跨源目标按 rightbar 语义。
+- **拖会话到右栏和输入框**。拖动当前来源的已连接会话，右栏能打开会话，另一会话的可编辑输入框能插入引用。拖动其他来源的会话只能在所属来源排序。拖动中切换来源或替换同名实例，放下后不能插入原会话。完成和取消拖动后，首次点击均可导航。
+- **工作区归档所有会话**。使用有权限且支持批量归档的来源，核对确认框的来源、工作区和数量包含筛选隐藏的会话。取消后不改变归档状态。有活动任务时整组拒绝，任务继续。空闲后重新确认，核对仅该工作区成员归档并可恢复。对不支持或无权限的来源确认入口不出现。确认时更换来源实例或改变成员，确认旧对话框不得提交。
+- **可选文件预览与面板**。在通用设置的显示组切换新版文件预览，确认默认关闭，启用后代码预览支持文件内查找。分别在两个来源启停 IM Bots、Forge 与 Sidechat，核对入口与已挂载插件对应，未启用来源不显示相应入口。
 - **主题色**：切主题/系统外观 → 页面级单例 theme-color 同步（`ThemePresenter.start()` 创建一次；多壳无重复）。
 - **插件客户端同步。** 打开设置的插件管理分节，触发两个测试插件的客户端装载失败，检查所选来源的同步状态和失败列表。保持载体有其他流量并延迟插件事件首帧，检查首帧超时后重试可用。恢复夹具后点重试，确认清除的是该来源的失败。插件页内可见 connector-account（若 runtime 提供）。
 - **插件引用与更新进度。** 在两个插件清单不同的来源分别输入 `@`，检查候选跟随会话所属来源。发送含插件引用的测试消息并点击引用，确认打开对应来源的插件详情。更新一个有可用新版本的测试插件，检查对话框在更新完成前显示宿主上报的步骤，结算后重同步的是当前操作所属来源的插件图。
@@ -95,7 +101,10 @@
 - **remote-connection 关闭**：本地/网关实例不出现连接配对卡；gateway `/` 恢复认证（匿名 landing 不出现）。
 - **Office 技能与 pypdf**：/office 与技能可用（资产面 = 唯一 `office/SKILL.md`，清单单源 = `prepare-office-assets.mjs` 的 `OFFICE_SKILL_FILES`）；Python 载荷含 pypdf（版本单源 = `packages/desktop/primary-runtime-lock.json` 的 `pythonPackages`；`predev`/dry-run 清单核对）。
 - **Swift Office 预览**。在本地、SSH 与网关会话用文件菜单和文档工具栏打开 `.docx`、`.xlsx` 和 `.pptx` 样例，检查 Quick Look 显示与原件一致。关闭预览、切换来源和快速打开另一份文件，核对旧面板退出、临时副本清理。用读权限不足与超过预览上限的样例验证失败反馈。 [原生壳设计](../../design/desktop/25-macos-swift-native-shell.md#511-office-快速查看)
-- **GitHub PR 审阅**。在拥有测试 PR 和 `gh` 认证的托管实例中开启官方 Forge 组合包并重启。在来源头打开审阅页，检查待审计数、链接会话的 PR 行标记与悬停详情。用测试 PR 检查差异、审阅草稿、行评论和提交审阅。切换到第二来源核对入口、计数和 PR 归属。 [Forge 接入设计](../../design/plugins/08-git-worktree-plugin.md#72-p5bforge-bundlegithub-审阅与-node)
+- **GitHub PR 审阅**。在拥有测试 PR 和 `gh` 认证的托管实例中开启官方 Forge 组合包并重启。在来源头打开审阅页，检查待审计数、链接会话的 PR 行标记与悬停详情。用测试 PR 检查差异、审阅草稿、行评论和提交审阅。切换到第二来源核对入口、计数和 PR 归属。 [Forge 接入设计](../../design/plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)
+- **GitLab MR 审阅**。在测试宿主认证 `glab`，从插件管理器启用 Forge 组合包。在应用仍运行时检查提供方、来源审阅入口、计数与会话悬停，再重启实例确认结果一致。用专用测试 MR 验证差异、行评论、提交回执，以及关闭审阅后恢复结果未知的写入。自托管站点另验配置主机名后可列出 MR。用第二来源打开同一 MR，核对草稿、待确认写入和文件已读标记各归其来源。从组合包详情停用 GitLab 提供方并重启，检查 GitHub PR 审阅与 GitLab 的禁用状态。 [Forge 接入设计](../../design/plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)
+- **Forge 与旧 Worktree 配置**。从已启用独立 Worktree 组合包的托管 profile 启用 Forge，再重启。检查两个工作树插件分别只有一个可编辑的行，原有插件设置生效。停用 Forge 后核对独立组合包的工作树功能仍可用，再按相反顺序启用两个组合包。覆盖本机和 Gateway。
+- **Forge 旧审阅数据升级**。在升级前的测试 profile 留下普通草稿、结果未知的写入和本地文件已读标记。升级后从两个来源打开各自的审阅页和会话页，核对草稿与本地已读初始为空，原键字节保持一致。只有结果未知的记录出现核对提示。在一个来源确认后重开，另一个来源仍须核对。[存储契约](../../design/client/09-client-plugin-runtime-loading.md#forge-review-storage)
 - **侧栏更多**。由活动来源的头部打开「更多」，检查浏览插件打开该来源的插件管理分节，创建插件准备草稿。取消固定一个面板入口，检查它可从「更多」打开并重新固定。切换来源、收合窄窗或解除菜单条目注册时检查菜单关闭和入口可达性。 [侧栏设计](../../design/client/06-sidebar-enhancements.md#47-面板轴sidebarpanellist-的宽态落点)
 - **worktree 进退**：enter checkout 的会话可正常 exit 回源根（不再 `WORKTREE_NOT_ENTERED`）；重复 enter 不产生重复记录。
 - **worktree 未发送草稿复用**（[design 08 §4.2](../../design/plugins/08-git-worktree-plugin.md)）。点 checkout 行「+」，输入文本不发送，切到别处后再点「+」，应回到同一会话和草稿。在读取列表与宿主复用之间归档候选时，界面采用宿主返回的新会话并进入原 checkout。

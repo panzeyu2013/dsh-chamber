@@ -11,10 +11,13 @@
  * narrow override stay per-boot transient. Factory logic: `store-core.ts`.
  */
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
+// Extensionless vendor deep-source specifier: the transformed-vendor type
+// program rejects an absolute `.ts` specifier in patch-reached modules (TS2877);
+// see src/vendor-modules.d.ts for the loose face mapping.
 import {
   clampWidth, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN,
   SIDEBAR_AUTO_COLLAPSE, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT, SIDEBAR_MAX, SIDEBAR_MIN,
-} from '@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts'
+} from '@deepseek-ai/dsh-client-ui-layout/client/columns'
 import { getViewPrefs, subscribeViewPrefs, updateViewPrefs } from '@dsh-chamber/dsh-chamber-client-core'
 import {
   createLayoutStore as createStore,

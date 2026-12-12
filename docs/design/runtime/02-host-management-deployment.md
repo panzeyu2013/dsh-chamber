@@ -48,16 +48,18 @@ web profile 的 `--port` 固定（非 0 随机）。起始端口本地默认 175
 参考实现 `managed-process-registry.js` 的安全模型（记录在案 → 重验身份 → 仅 owner 死亡才杀）原样移植；差异：身份 = 命令行含 `--profile web --port N` + `lsof -i :port` 监听者 pid；注册表 `<stateDir>/managed-dsh/<pid>.json`（缺省 `~/.dsh-chamber`，`$DSH_CHAMBER_STATE` 覆写，§3.3）；记录 `{pid, ownerPid, ownerInstanceId, port, binary, profile, source, startedAt}`（profile 固定 `'web'`）。每进程一个 JSON 文件（按 pid 命名，每实例只写/删自己的，零写竞争）。
 
 ### 2.4 健康监控共享失败计数，避免"重连风暴"误触发重启
-沿用 v2（移植 `lifecycle.js`）：周期探活与传输触发走同一 `runHealthCheck`；同一失败窗口（15s）至多计 1 次；探测结果 750ms 缓存与单飞槽归属**探针代**（`healthEpoch`）：start 换代、进入 restart、stop 三处拆代点各自 abort 在途探针、递增代并清缓存/定时器；探针在每个 await 后复检代际，迟到的判词、缓存写入、失败计数与状态迁移一律丢弃，单飞槽带发起代、只由自己的代释放；子进程已退出不计数、直接重启；任何一次成功即清零。探活不按会话忙闲调整宽限期。控制面不消费会话帧，正常探针只读固定大小的能力响应（§3.2）。
+沿用 v2（移植 `lifecycle.js`）：周期探活与传输触发走同一 `runHealthCheck`；同一失败窗口（15s）至多计 1 次；探测结果 750ms 缓存与单飞槽归属**探针代**（`healthEpoch`）：start 换代、进入 restart、stop 三处拆代点各自 abort 在途探针、递增代并清缓存/定时器；探针在每个 await 后复检代际，迟到的判词、缓存写入、失败计数与状态迁移一律丢弃，单飞槽带发起代、只由自己的代释放；子进程已退出不计数、直接重启；任何一次成功即清零。**不保留"忙会话宽限"**——控制面不消费会话帧，探活载荷只有固定小体积身份链 `desktopFiles/canOpen` → `session/canOpenWorkspacePath`（两条零参 boolean Remote，§3.2），健康判定与会话数据量双向解耦；慢响应由请求侧超时面处理。
 
 ### 2.5 instance-id 仲裁（多控制面实例并存）
 控制面首启以 no-follow `O_EXCL` 在状态目录生成 `instance-id`（规范 UUID、0600），完整写入并 fsync 文件与父目录后才返回；读取固定小体积 single-link 普通文件 + UUID 校验（并发首启 loser 对 winner 空/部分 UUID 有界重读，完整长度非法值立即 fail-loud）；构造 local connection 时捕获该身份，pid 记录携带同一 `ownerInstanceId`（不在 spawn 后重读）。各自 spawn 互不干扰：每实例自己的起始端口 + P+1 重试天然错开、记录按 pid 隔离；reaper 不杀活人（owner 存活即永不回收，两实例并发 reaper 安全）；同端口先就绪者占住，后来者按 P+1 或报冲突，不杀进程。
 
 ### 2.6 chamber host 包的 seed 与单一 loader overlay（设计 08/09/20/24；四个 host 包）
 官方 web profile 仍是宿主组装权威；chamber 只追加自身拥有、边界明确的 host package（loader id → package → 职责，领域语义见对应 design）：`client-graph`→`@dsh-chamber/dsh-chamber-seed-client-graph`（只读暴露 client module boot graph）；`git-worktree`→`seed-git-worktree`（实例内受限 Git worktree 操作，设计 08）；`archive-cleanup`→`seed-archive-cleanup`（`archiveCleanup/{probe,purge}` 清理归档会话内容，只删不读，设计 24）；`open-in`→`seed-open-in`（`openInApp/{probe,apps,icon,open}` 本机应用打开域，注册表标 `localOnly`——只进本地 profile，远端 seed 与 gateway 上传跳过，设计 20 §6）。
-本地托管实例接线（顺序固定）：① `createControlPlane` 接收各 `host*PackageSourceDir`（缺省 `DEFAULT_HOST_*_PACKAGE_SOURCE_DIR`；open-in 单独 seam），仅当该源 `dist/index.js` 存在时把 `package.json + dist/index.js` 按内容 hash 幂等复制到 `<DSH_HOME>/profiles/node_modules/@dsh-chamber/<package>/`（install-level fallback：pnpm 只管 `profiles/web/node_modules`）；② 生成**一个** `<stateDir>/dsh-chamber-graph.patch.yml`，`insert` 只含本次确有产物的 row，全缺时不传 `--patch`（保持原生 web profile 基线）；③ 复制先于 overlay，声明产物却缺必需文件属打包损坏、启动 fail-loud，文件与 overlay 原子写 + 0600；④ seed thunk 在每次 spawn（含自动重启）前重新求值（hash 一致跳过）：`dsh plugin` 重链只裁 pnpm 树，fallback 层的 seed 不受影响；每次解析同时把旧位置（`profiles/web/node_modules/@dsh-chamber/*`）的遗留副本先删除（随后按 fallback 层重种；它会 shadow fallback 副本，见 design 09 §3.5）；用户「重启 dsh」（design 18 §3.6 项 8）走同一 spawn 路径。这不是旧 slim profile/业务 patch stack 的回归：控制面不知道各域结果，只做受控文件分发与 loader 挂载。
+本地托管实例接线（顺序固定）：① `createControlPlane` 接收各 `host*PackageSourceDir`（缺省 `DEFAULT_HOST_*_PACKAGE_SOURCE_DIR`；open-in 单独 seam），仅当该源 `dist/index.js` 存在时把 `package.json + dist/index.js` 按内容 hash 幂等复制到 `<DSH_HOME>/profiles/node_modules/@dsh-chamber/<package>/`（install-level fallback：pnpm 只管 `profiles/web/node_modules`）；② 生成**一个** `<stateDir>/dsh-chamber-graph.patch.yml`，`insert` 只含本次确有产物的 row，全缺时不传 `--patch`（保持原生 web profile 基线）；③ 复制先于 overlay，声明产物却缺必需文件属打包损坏、启动 fail-loud，文件与 overlay 原子写 + 0600；④ seed thunk 在每次 spawn（含自动重启）前重新求值（hash 一致跳过）：`dsh plugin` 重链只裁 pnpm 树，fallback 层的 seed 不受影响；每次解析同时把旧位置（`profiles/web/node_modules/@dsh-chamber/*`）的遗留副本先删除（随后按 fallback 层重种；它会 shadow fallback 副本，见 design 09 §3.5）；用户「重启 dsh」（design 18 §3.6 项 8）走同一 spawn 路径。这不是旧 slim profile/业务 patch stack 的回归：控制面不知道各域结果，只做受控文件分发与 loader 挂载。seed 注入以宿主代次为前提：本地仅在运行时激活事务的 compatibility floor（内建版本，18 §3.4）通过后、spawn 的 patchPath thunk 内落盘；宿主包 dist 的静态 import（如 `@deepseek-ai/dsh-session-store`）要求当前代次宿主，floor 拒绝时 spawn 不发生、也不写任何 seed。
 
 ---
+
+Swift sidecar 在复制内建运行时后，为官方 base 和 web-app 预设资源中的默认 `skill-filesystem` 设置 1 秒探测间隔。资源内的显式配置保留优先级，Cordis 继续应用用户的 profile 和 home 层。已有技能根由文件系统事件监听。缺失路径发现和写入稳定检查使用该间隔。关闭监听会延误技能目录创建和编辑的发现。 [装配配置](../../../packages/desktop/scripts/packaged-skill-watch.mjs)
 
 ## 3. 详细设计
 
@@ -116,11 +118,8 @@ ready
 - 就绪成功：`dshPort = P` 写入进程记录，仅从当前 PlaneHandle 投影到 REST/SSE（status `ready`，03 §2.1）；不把运行态写回共享 catalog。
 - 浏览目录由文件夹选择器按需请求。本地宿主通过 TCP 和身份探针后即可服务。
 - 就绪失败（超时 / 进程退出 / 重试耗尽）：显式启动失败，附完整启动输出与 `--dump-config`建议（`dsh --profile web --dump-config` 检查组合树）。
-- **身份握手**。[探针协议](../../../packages/control-plane/src/rpc-envelope.ts) 先请求 `POST /api/desktopFiles/canOpen`，仅在 HTTP 404 时再请求 `POST /api/session/canOpenWorkspacePath` 以兼容旧宿主。两者均发送 `payload: { args: {} }`，响应上限各为 64 KiB。本地探测要求 HTTP 2xx、`server-response` 回显本次 `rpcId`、`result.ok === true` 且 `value` 为布尔值。`false` 表示宿主不提供原生打开能力，同样证明服务可达。两种方法都不读取会话、不激活 Agent，任一成功都无需告警。
-- **本地兼容回退**。仅当两个方法都返回 HTTP 404 时，[probeHostIdentity](../../../packages/control-plane/src/dsh-client.ts) 才请求 `session/list`，发送 `payload: { args: { _request: {} } }`。成功信封的值须为含 `items` 数组的对象，响应上限 1 MiB。这条兼容路径的响应随会话量增长，超过上限仍会失败。控制面同时限制声明长度和实际读取字节数。每个地址仅在连续使用列表期间首次成功时告警，任一布尔方法恢复后可再次告警。
-- **失败边界**。认证拒绝、服务端错误、超时、响应超限、信封或值异常都不触发下一种方法。运行时激活沿用该回退顺序，见 [激活门控](./18-dsh-runtime-version.md#34-激活门控与回退自由选择模型的唯一安全网)。[SSH 验证](../gateway/17-server-side-gateway.md#92-provider-结构) 仅用列表识别旧服务，不能据此置为就绪。
-
-**Rejected alternatives（身份握手）**。只请求旧方法会让迁移了文件能力的宿主每次探活都读取完整会话列表。列表超过 1 MiB 后，健康实例也会被判为不可用。调高列表上限只会推迟误判。保留旧布尔方法还使回滚到旧宿主的实例能继续使用固定大小的探针。
+- **探针 = 统一身份契约（链表单源 = 零依赖 `@dsh-chamber/dsh-chamber-wire/host-identity` 叶子；control-plane `rpc-envelope.ts` 仅兼容 re-export；`probeHostIdentity`）**：按序 POST `/api/desktopFiles/canOpen` 与 `/api/session/canOpenWorkspacePath`（两条零参 boolean Remote——前者是当前宿主 `DesktopFiles` 能力、后者是上一代 SessionController 身份方法；纯同步平台检测，不读会话数据、不激活 Agent、无 IO），单臂 200 + rpcId 回显 + `result.ok === true` + boolean value（**true/false 均健康**）即通过；响应上限 64 KiB（探针专用 per-call cap）。某个身份臂 HTTP 404 只表示**该臂缺席**（剖面未挂 workspace-files、注入缺失、旧树等），探索下一条；两条固定尺寸臂都 404 → 自动回退 legacy `session/list`（默认 1 MiB 上限，与旧版语义逐位一致，老树不劣化）；**回退成功后**写 warning（全 404/transient 安静；每连续 legacy 期至多一条——§3.2 挂账⑦），warning 只陈述方法缺席与 legacy 响应随会话增长，**不推断代次**；某个身份臂 200 但信封/形状坏 = terminal，绝不再下探。404 之外（401 认证门、5xx、超时、畸形）一律如实失败、不回退。
+- 身份探针响应为固定小体积 boolean，只用于就绪与健康探活，不作任何会话级消费（协议细节以 dsh wire /vendor 源码为权威）——探针体积与宿主会话数量彻底解耦；控制面 unary fetch carrier 对单个 JSON 响应实施流式字节上限（身份探针 64 KiB / legacy 回退 1 MiB），声明长度与实际流均受约束，异常宿主不能借探活把响应无界缓冲进控制面。固定尺寸臂的命中结果同时是**代次证据**：本地 `probeHostIdentity` 保持 boolean 语义（previous 仍表示「是 dsh / liveness」，由本地运行时 floor 阻止旧树启动）；远端 `verifyDshEndpoint` 把命中 `previous` 判为终态（`failureKind:'protocol'` + `terminalRetryable:true` + `hostArm:'previous'`），只作身份证据、绝不置 ready（03 §2.2）。因此远端 floor 是**代次级**而非版本号门：identity 臂命中即判，不再叠加第二个 semver 门；版本 floor（18 §3.4）只属于本地受管运行时与 gateway 内建锚。
 
 **Rejected alternatives（重试节奏）**：① 统一去掉 500ms 退避——未就绪或端口被无关服务占用时会把有界重试变成热自旋，故只免「cookie 刚 mint」这一次；② 把退避降到 100ms——对 401 之外的真实失败（5xx/畸形）没有收益，只是把重试次数抬高一个量级。
 
@@ -212,7 +211,7 @@ stopped ──spawn──► starting ──ready(§3.2)──► ready ──fa
 
 | 通道 | 触发 | 实现 |
 |---|---|---|
-| 周期 | 定时器（缺省 30s，可配） | `probeHostIdentity` 复用 §3.2 的身份握手、回退与告警规则，单次请求超时 5s |
+| 周期 | 定时器（缺省 30s，可配） | 统一身份探针 `desktopFiles/canOpen` → `session/canOpenWorkspacePath`（`probeHostIdentity`，§3.2），5s 超时；单臂 404 只表示该臂缺席，两条固定尺寸臂都 404 → legacy `session/list` 回退，回退成功才 warn（每连续 legacy 期至多一条，§3.2 ⑦） |
 | 传输触发 | （设计预留；反代侧连接异常触发健康检查**未实现**——`InstanceProxyDeps` 无健康回调，当前仅周期通道驱动） | — |
 
 - 单飞行探测：并发触发共享一个 in-flight promise，结果带 750ms 缓存；
@@ -324,7 +323,7 @@ systemd 单元完整示例（User/Group/PATH/Environment、gateway 单元形态�
 - **停止**：`systemctl stop` → SIGTERM → dsh profile-boot 优雅退出（exit 0）；
 - **崩溃**：`Restart=on-failure` + `RestartSec=3` 拉起（用户侧单元示例见docs/deploy/remote-dsh-instance.md）；常见崩溃原因：node → `status=127`（`/usr/bin/env: 'node': No such file or directory`），须显式`Environment=PATH=<node-bin-dir>:/usr/local/sbin:...`（整行字面赋值，无追加语法、无变量展开）；
 - **绑定面**：恒 `--host 127.0.0.1`（loopback）——chamber 隧道是唯一入口，不额外暴露面；绕过隧道直连（0.0.0.0）须配套鉴权（v1 实例匿名）或反代前置（dsh 目标匿名 loopback 直连须反代/TLS 前置；gateway 目标自带认证边界与公网请求策略，17 §5.1/§6）。
-- **远端 chamber host 包**：SSH transport 进入 `ready` 后，桌面主进程调用`seedRemoteChamberHostPackages`，把本次实际已构建的 host-graph + Git worktree + archive-cleanup三包写到 `<remoteDshHome>/profiles/node_modules/@dsh-chamber/<package>/`，并对`<remoteDshHome>/profiles/web/cordis.patch.yml` 做一次合并写。它复用受限 `cat/write-file` 通道，仅做分发，**不经 SSH 执行 Git**；已运行的远端 dsh 需重启后才加载新 row，完整原子顺序、去重与失败语义见设计 13 §3。
+- **远端 chamber host 包**：SSH transport 进入 `ready` 后，桌面主进程调用`seedRemoteChamberHostPackages`，把本次实际已构建的 host-graph + Git worktree + archive-cleanup三包写到 `<remoteDshHome>/profiles/node_modules/@dsh-chamber/<package>/`，并对`<remoteDshHome>/profiles/web/cordis.patch.yml` 做一次合并写。它复用受限 `cat/write-file` 通道，仅做分发，**不经 SSH 执行 Git**；已运行的远端 dsh 需重启后才加载新 row，完整原子顺序、去重与失败语义见设计 13 §3。注入只在 SSH transport 的 ready 边沿触发；代次门使上一代宿主永不 ready，因此自动 seed 不会发生。手动 seed IPC 对**已证** `hostArm==='previous'` 直接拒绝（`ok:false`，不调用任何 exec/write）；`hostArm` 未知（null）或 current 仍放行（unknown ≠ 已证 previous），未知时至少写一条 instance log warning。
 
 **gateway 目标单元形态（design 17，v2）**：远程 gateway 部署以`dsh-chamber-gateway.service` 单元持久化（`install-gateway.sh` 一键安装器生成，17 §5），默认监听远端 30801（gateway 目标 `remotePort` 缺省；dsh 目标 30800 不变，17 §2.2）：`ExecStart=<GATEWAY_BIN> serve --host 127.0.0.1 --port 30801 …`，服务账号 / `NoNewPrivileges` / `PrivateTmp` / PATH 环境要求同本单元；凭据经 owner-only systemd `EnvironmentFile` 注入（17 §5）。ssh transport 的 systemd exec 起停目标按 `serviceName` 在该单元与 `dsh.service` 间选择（03 §2.2 schema v2 注）。
 
@@ -338,7 +337,7 @@ systemd 单元完整示例（User/Group/PATH/Environment、gateway 单元形态�
 |---|---|---|
 | web profile 装配（webserver + `/api` 桥 + 前端 + 信任栅栏） | dsh `apps/cli`（`--profile web`、`--host/--port/--trusted-host`） | 拼命令行 + spawn；`--trusted-host 127.0.0.1:<port>` |
 | `/api` 浏览器信任栅栏 | dsh connection（loopback / trustedHosts） | 反代源 127.0.0.1 loopback 直连（03 §3） |
-| 统一身份握手 | dsh `desktopFiles/canOpen`，旧宿主兼容规则见 §3.2 | 就绪探测第二段与健康探活（§3.2、§3.5） |
+| 统一身份握手（`desktopFiles/canOpen` → `session/canOpenWorkspacePath` boolean 链） | 当前宿主 `DesktopFiles` 能力 + 上一代 SessionController `session` namespace（链表单源 = 零依赖 `@dsh-chamber/dsh-chamber-wire/host-identity` 叶子；两条固定尺寸臂都 404 → legacy `session/list` 回退） | 就绪探测第二段 + 健康探活（§3.2/§3.5） |
 | 孤儿回收安全模型 | 参考实现 `managed-process-registry.js`（记录在案 → 重验 → owner 死才杀） | 移植 + 改造：命令串含 `--profile web`、lsof 端口归属校验（§3.4） |
 | 健康监控 / 重启 / 背压 | 参考实现 `lifecycle.js`（共享失败计数、节流、单飞行重启、端口释放） | 探活载荷换统一身份方法；删"忙会话宽限"（§2.4/§3.5） |
 | 优雅退出 | dsh profile-boot（SIGTERM dispose） | SIGTERM 进程组 → SIGKILL 兜底（§3.7） |

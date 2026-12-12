@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import { spawnSync } from 'node:child_process'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -216,4 +217,4 @@ function main() {
   }
 }
 
-if (process.argv[1] && process.argv[1].endsWith('verify-stream-state-swift-parity.mjs')) main()
+if (isCliEntry(import.meta.url)) main()

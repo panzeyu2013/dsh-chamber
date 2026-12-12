@@ -32,7 +32,7 @@ export interface ServerSectionSearchCapsuleProps {
 }
 
 export function ServerSectionSearchCapsule({ server, search, searchRoot, searchInput, capsuleHeldFocus }: ServerSectionSearchCapsuleProps) {
-  const { t, suppressClickRef, chamberInstanceId } = useSidebarSection()
+  const { t, chamberInstanceId } = useSidebarSection()
   // Page shortcut focus is one-shot: the shared state carries the highest request the
   // capsule already consumed, so a remount or a hidden-shell reveal cannot replay an
   // old focus request. Only the painted shell's live snapshot advances the ack.
@@ -73,11 +73,7 @@ export function ServerSectionSearchCapsule({ server, search, searchRoot, searchI
                       type="button"
                       className={cc.searchClear}
                       aria-label={t('search.clear')}
-                      onClick={() => {
-                        // 拖拽尾随 click 守卫：dragend 后的合成 click 不得清掉在途搜索。
-                        if (suppressClickRef.current) return
-                        clearSearch(server.id)
-                      }}
+                      onClick={() => { clearSearch(server.id) }}
                     >
                       <IconCloseFillRegular />
                     </button>

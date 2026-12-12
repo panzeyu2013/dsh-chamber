@@ -6,11 +6,8 @@
  * strands the card. The committed
  * evidence is the cases below and the W-4b-race real-pointer leg.
  *
- * Pinned here: the dwell boundary, the fire-time pointer-inside check that cancels an open whose
- * commit is still in flight, the UNCONDITIONAL grace close, re-entry inside the grace,
- * press-dismiss, owner gating, the idempotent no-op close for a card that never opened, and
- * `dismissVisibleRowCard()` — the page slot's external closer the renderer's view-hide path calls
- * (a card portaled to `document.body` is not hidden by CSS-hiding the view that owns it).
+ * The machine cancels dwell on leave, validates the anchor again at expiry,
+ * and arms grace from its own snapshot even before React commits the card.
  */
 
 import { afterEach, beforeEach, test, mock } from 'node:test'
@@ -20,6 +17,7 @@ import {
   dismissVisibleRowCard,
   HOVER_OPEN_DELAY_MS,
   type HoverIntent,
+  type HoverIntentOptions,
 } from '@dsh-chamber/dsh-chamber-client-core/hover-intent'
 import { HOVER_CLOSE_GRACE_MS } from '../../../dsh-chamber-client-core/src/hover-intent.ts'
 
@@ -37,7 +35,7 @@ afterEach(() => {
  * A machine plus the visibility transitions it publishes — the same view the
  * component gets through `useSyncExternalStore(intent.subscribe, intent.isOpen)`.
  */
-function harness(options: { openDelayMs?: number; graceMs?: number; disabled?: boolean } = {}) {
+function harness(options: HoverIntentOptions = {}) {
   const intent = createHoverIntent(options)
   created.push(intent)
   const events: string[] = []
@@ -61,18 +59,31 @@ test('the dwell opens exactly at openDelayMs while the pointer stays inside', ()
   assert.deepEqual(h.events, ['open'])
 })
 
-test('leaving before the dwell fires never opens — the armed timer fires with the pointer flag false', () => {
-  const h = harness()
+test('leaving before the dwell fires cancels the pending work', () => {
+  let checked = false
+  const h = harness({ canOpen: () => { checked = true; return true } })
   h.intent.enter()
   mock.timers.tick(HOVER_OPEN_DELAY_MS - 1)
   h.intent.leave()
-  // The dwell timer is still armed and fires past the boundary: the pointer
-  // flag — not the timer — decides, so no card is opened or committed.
   mock.timers.tick(1)
   assert.equal(h.card, false)
   mock.timers.tick(10_000)
   assert.equal(h.card, false)
   assert.deepEqual(h.events, [])
+  assert.equal(checked, false, 'fast sweeps do not leave geometry reads queued')
+})
+
+test('the dwell validates the live anchor even if the owner missed a leave', () => {
+  let hovered = true
+  const h = harness({ canOpen: () => hovered })
+  h.intent.enter()
+  hovered = false
+  mock.timers.tick(HOVER_OPEN_DELAY_MS)
+  assert.deepEqual(h.events, [])
+  hovered = true
+  h.intent.enter()
+  mock.timers.tick(HOVER_OPEN_DELAY_MS)
+  assert.equal(h.card, true)
 })
 
 test('a leave handled after the dwell fired still closes the card — the open commit may land late, the close never depends on it', () => {
@@ -118,7 +129,7 @@ test('re-entering inside the grace cancels the close without restarting the dwel
   assert.deepEqual(h.events, ['open'])
 })
 
-test('leaving a card that never opened arms a no-op close (no stray close callback)', () => {
+test('leaving a card that never opened publishes no visibility change', () => {
   const h = harness()
   h.intent.enter()
   mock.timers.tick(10)
@@ -243,18 +254,19 @@ test('the newer card keeps the slot: closing it does not resurrect the older one
   assert.deepEqual([first.card, second.card, third.card], [false, false, true])
 })
 
-test('dispose frees the slot, so a card unmounted while open cannot dismiss the next one', () => {
+test('dispose resets an open snapshot before a retained owner can resume', () => {
   const unmounted = harness()
   unmounted.intent.enter()
   mock.timers.tick(HOVER_OPEN_DELAY_MS)
   assert.equal(unmounted.card, true)
   // The owner unmounts with the card open (view switch, sidebar collapse).
   unmounted.intent.dispose()
+  assert.equal(unmounted.card, false)
   const next = harness()
   next.intent.enter()
   mock.timers.tick(HOVER_OPEN_DELAY_MS)
   assert.equal(next.card, true)
-  assert.deepEqual(unmounted.events, ['open'], 'the dead card must not be dismissed through a stale slot entry')
+  assert.deepEqual(unmounted.events, ['open', 'close'], 'closing a later card cannot affect the disposed owner')
 })
 
 test('dismissVisibleRowCard closes whichever card holds the page slot (the hidden-view closer)', () => {
@@ -292,6 +304,21 @@ test('dismissVisibleRowCard leaves a machine that does not hold the slot untouch
   mock.timers.tick(HOVER_OPEN_DELAY_MS)
   assert.equal(bystander.card, true)
   assert.deepEqual(bystander.events, ['open'])
+})
+
+test('page or source dismissal cancels pending dwells before they can take the visible slot', () => {
+  const visible = harness()
+  const pending = harness()
+  visible.intent.enter()
+  mock.timers.tick(HOVER_OPEN_DELAY_MS)
+  pending.intent.enter()
+  dismissVisibleRowCard()
+  mock.timers.tick(HOVER_OPEN_DELAY_MS)
+  assert.deepEqual(visible.events, ['open', 'close'])
+  assert.deepEqual(pending.events, [])
+  pending.intent.enter()
+  mock.timers.tick(HOVER_OPEN_DELAY_MS)
+  assert.equal(pending.card, true)
 })
 
 test('dismissVisibleRowCard is a no-op when nothing is open (and never claims the slot)', () => {

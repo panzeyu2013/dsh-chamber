@@ -14,7 +14,7 @@
  *       en.lproj/zh-Hans.lproj         ← 本地化：从资源包平移出来的
  *         Localizable.strings，**必须落在 Contents/Resources 根**（Bundle.main 与
  *         系统框架的本地化解析层）；缺席即装配期 fail（assertLocalizationsPresent）
- *       sidecar/{primary-runtime/, office-skills/, sidecar.js, package.json, dist/…}
+ *       sidecar/{primary-runtime/, office-skills/, sidecar.js, local-host-launcher.js, package.json, dist/…}
  *                                     ← build-sidecar 产物（单 Node 裁决：装配内唯一的
  *                                     Node 在 primary-runtime/dependencies/node/bin/node）
  *       dist/web/                     ← renderer 产物（可选；sidecar 静态伺服；
@@ -91,7 +91,7 @@ import { reuseSignedLeaf } from './signed-leaf-reuse.mjs'
 // **装配内门**：.app 里已拷入的字节就是最终发布字节，
 // 因此标记载体只在**一处**定义（scripts/lib/scoper-markers.mjs，跨包相对导入同
 // build-sidecar 的 seam 先例）——绝不在装配脚本里再写一套标记。
-import { missingScoperMarkers } from '../../scripts/lib/scoper-markers.mjs'
+import { inspectScoperArtifact } from '../../scripts/lib/scoper-markers.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const macosDir = path.resolve(here, '..')
@@ -672,7 +672,7 @@ export function sparkleChannelFeedsProblem(feed, key, stableFeed, betaFeed) {
  * 层级 + 任何 .map 文件），不另造第二套规则。relativePath 相对 web dist 根。
  */
 /**
- * 装配内 fail-closed 门：已拷入 .app 的页面 chunk 必须至少有一个携带全部 scoper 标记。
+ * 装配门检查入口的安装调用和随页面预加载的 scoper 实现标记。
  *
  * 判据与 `assert-scoper-artifact.mjs`（CI 的 build:renderer 后步骤）同源、同标记模块；
  * 差别只在**检查对象**：这里是真正进包的字节（覆盖 release 腿只存在性检查的缺口）。
@@ -680,22 +680,18 @@ export function sparkleChannelFeedsProblem(feed, key, stableFeed, betaFeed) {
  */
 export function assertWebDistCarriesScoper(webDistDir) {
   const assetsDir = path.join(webDistDir, 'assets')
-  const chunks = existsSync(assetsDir)
-    ? readdirSync(assetsDir).filter(name => name.endsWith('.js'))
-    : []
-  if (chunks.length === 0) {
+  const report = inspectScoperArtifact(assetsDir)
+  if (report.entries === 0) {
     throw new Error(
-      `装配进的 dist/web 没有可检查的页面 chunk：${assetsDir}`
-      + '——scoper 标记必须在真实构建产物上判定（先跑 pnpm run build:renderer）',
+      `装配进的 dist/web 没有可检查的页面入口：${path.join(webDistDir, 'index.html')}`,
     )
   }
-  for (const name of chunks) {
-    if (missingScoperMarkers(readFileSync(path.join(assetsDir, name), 'utf8')).length === 0) return name
+  if (report.missing.length > 0) {
+    throw new Error(
+      `装配进的页面入口和预加载资源缺少 SVG scoper 标记（${report.missing.join('、')}）：${assetsDir}`,
+    )
   }
-  throw new Error(
-    `装配进的 dist/web 没有任何 chunk 携带 SVG scoper 标记（检查了 ${chunks.length} 个）：${assetsDir}`
-    + '——构建把 scoper 摇掉了，装出来的 .app 会在切源后白屏（先跑 pnpm run build:renderer 再装配）',
-  )
+  return report.installer
 }
 
 /** Verify the actual input, including checkout aliases, before replacing an app. */
@@ -1255,8 +1251,10 @@ export async function runBuildSwiftApp(
         )
       }
     }
-    if (!existsSync(path.join(layout.sidecarDir, 'sidecar.js'))) {
-      throw new Error(`sidecar 装配目录缺少 sidecar.js：${layout.sidecarDir}`)
+    for (const file of [path.join(layout.sidecarDir, 'sidecar.js'), path.join(layout.sidecarDir, 'local-host-launcher.js')]) {
+      if (!existsSync(file)) {
+        throw new Error(`sidecar 装配目录缺少 ${path.basename(file)}：${layout.sidecarDir}`)
+      }
     }
     // 缺 payload Node 时 runtime 会静默回落 PATH 上的系统 node——签名与打包
     // 都会成功，但发布物的运行时依赖构建机环境。存在性与可执行位必须在这里

@@ -1166,17 +1166,34 @@
   display: none;
 }
 
-/* Icon action button (the workspace new-session control, the three-dot kebab
-   trigger, and the session row's dedicated archive button — upstream
-   ArchiveSessionRowButton): 20px hit box. Glyph sizes differ per icon — the kebab is the official 16px
-   ellipsis, the new-session control draws the official new-chat artwork at
-   its 16px default (`IconNewChatOutlineRegular`, upstream’s own glyph on this
-   seat). The full reset (appearance/
-   outline/line-height/font-size) kills every UA chrome artifact — Safari's
-   button chrome and the click-focus ring must never draw a frame around the
-   button; the grid centering pins the glyph to the exact center regardless
-   of glyph metrics. Hover is color-only (no box) — the row hover already
-   carries the background. */
+/* Same 24px hit target on a 16px footprint as the upstream row trigger. */
+.rowMenuButton {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.rowMenuButton:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .rowMenuButton:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+/* Compact 20px workspace and session actions. The row supplies the hover background. */
 .actionIcon {
   flex: none;
   display: grid;
@@ -1234,58 +1251,13 @@
    background); disabled dim and the focus ring come free from the
    .actionIcon base rules. Hit area 20px = the module icon-button standard
    (nav actions alike). */
-/* Hit-area discipline for this whole sheet: NO invisible rims, and the icon
-   controls keep their visual boxes — 
-   `.sourceActions` 2px, the git sheet's `.headerGit` likewise:
-
-     .actionIcon 20px, .searchButton 20px,
-     .searchClear 18px, .foldToggle/.sourceFoldToggle/
-     .railDotButton 16px
-
-   The rims served WCAG 2.2 2.5.8 target size. 
-   WHY they are not used (the canonical statement; design 06 §7 / 08 §3.4 /
-   24 §13-17 / STATUS
-   only register the deviation and point here). A rim is hit-testable, so it
-   shrinks the PLAIN band inside the control's own row/header. Measured with an
-   elementFromPoint sweep in the shipping engine (0.5px sampling, so treat the
-   edges as +/-0.5px): with a rim, `.actionIcon`'s hit band inside a 26px row
-   is 24px — ~0px of plain row above the button and ~1px below; without it the
-   box is its 20px visual box, i.e. ~3px above and below (the fold toggles go
-   from ~1px to 5px in the 26px workspace header and to 6px in the 28px source
-   header). That band is what decides whether React ever hears the leave:
-
-     pointer leaves the row/header FROM the button while the row's :hover ends
-       -> the departing chain yields the native pointerleave chain but NO
-          pointerout (measured with real input; with the rim the deepest hover
-          target is the BUTTON itself — whose hover state is ending in that same
-          frame — while without it the last in-row target is plain row, an
-          element that never disappears)
-       -> React registers enter/leave off pointerout/pointerover only
-          (`registerDirectEvent('onPointerEnter', ['pointerout','pointerover'])`),
-          so no onPointerLeave reaches hover-intent
-       -> its `inside` flag stays true: the open card never arms a close, and a
-          pending dwell still opens a card for the row the pointer already left.
-
-   Which sites actually reach that: `.actionIcon` in the session rows and the
-   workspace headers (both carry a RowHoverCard), `.foldToggle` in the workspace
-   headers, and the git sheet's pair. `.searchButton` has no card but an official
-   Tooltip inside the hover-revealed `.sourceActions`, which can strand the same
-   way; the rail/source-fold/clear rims are inert for this class.
-
-   HONEST SCOPE: this is a MITIGATION of the rank-1 trigger (the everyday exit
-   through the action cluster), not a cure for the class. The missing-pointerout
-   class also fires with NO pointer exit at all — wheel/trackpad with the pointer
-   parked on the band, list reflow/insert/remove, and a blur with a dwell pending
-   — and a single-event fling can still jump the 3px band. The cure is a
-   delivery channel that does not depend on React's synthesis (native
-   pointerenter/pointerleave on the wrapper + portaled card, plus a dwell-time
-   geometry veto); it is NOT implemented — see the hover-port note in design 06
-   §7 and `dsh-chamber-client-core/src/hover-intent.ts`.
-
-   Consequence, accepted and registered: WCAG 2.2 2.5.8 target size is a
-   module deviation for every < 24px icon button here (design 24 §13 item 17,
-   design 08 §3.4, design 06 §7). Do not re-add a rim without re-measuring the
-   plain band between the button's hit box and the row/header edge. */
+/* Icon hit areas follow their visual boxes. A 24px invisible rim inside a
+   26px row left about 0–1px of plain row at the button edges. A 20px box
+   leaves about 3px on each side. Crossing directly from the action to the
+   outside can send native pointerleave without React's pointerout.
+   Row cards, marquees and tooltips listen to native leave during hover.
+   The WCAG target-size deviation and action spacing are recorded in
+   design 06 §7, 08 §3.2 and 24 §13. */
 .actionIcon.actionIconDanger:hover:not(:disabled) {
   color: var(--dsw-alias-state-error-primary);
 }
@@ -2169,7 +2141,7 @@
 }
 
 /* ===== 归档行与普通警示（design 06 §3.4，上游 Rows.module.css 的 .archived 与
-   RowActionToast 的 archivedNotOpenable section 内实例化；归档成功两态提示条已移除）===== */
+   RowActionToast 的 section 内实例化；archived/stoppedAndArchived 两态就地条已移除）===== */
 
 /* 归档行：占原槽位、置灰；标题落到 caption 墨色（上游同一步阶）。 */
 .sessionArchived .sessionTitle {

@@ -35,6 +35,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 // Comment-proof source locks (the same helper every source-lock test uses): a
 // comment that NAMES the table must not satisfy the consumer check - only code
 // can. The helper is a pure TS module; node >= 24 strips its types natively.
@@ -342,5 +343,5 @@ function main() {
   )
 }
 
-const isEntry = process.argv[1] !== undefined && process.argv[1].endsWith('verify-ladder-table-parity.mjs')
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main()

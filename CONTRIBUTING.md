@@ -40,11 +40,13 @@ macOS 上的 `tests` 和 `full` 包含 Swift Release XCTest、Darwin 目录锁�
 | Push / PR CI | Linux 跑仓库门、包测试、类型检查与共享构建。一个 macOS 作业跑 Release XCTest、目录锁和桥接契约。纯文档改动由分类器选择文件检查。 [CI 配置](./.github/workflows/ci.yml) |
 | 发布 | 核对同一 SHA 的普通 CI 证据。发版和发版 dry run 执行 `pnpm run test:macos`（含真实 DMG 往返），组装 .app 并验证包内 Node、sidecar 启动与 Web 资源。正式发布继续验证签名、公证和更新源。 [发布清单](./docs/checklists/release/release-checklist.md) |
 
-用 `--list` 查看某个模式的覆盖，用 `--jobs N` 限制并发。macOS 本地完整检查启用分片时按 XCTest 类分组，核对每个发现的用例都执行一次。已有 renderer 的构建输入和产物摘要都一致时可复用，`--fresh` 强制重建 renderer，CI 始终重建。
+用 `--list` 查看某个模式的覆盖，用 `--jobs N` 限制并发。macOS 本地完整检查按 XCTest 类分片时，核对每个发现的用例都执行一次，并在原生测试完成后把并发名额还给文件池。容量足够时，上游类型基线和变换图各占一个名额并行校验。renderer 的构建输入和产物摘要一致时可复用，`--fresh` 强制重建，CI 始终重建。
+
+改动集中在一个测试域时，可只运行清单里的相应分组，例如 `pnpm run test:renderer-shell --group session-state`。可以重复指定 `--group`。分组仍使用原清单的 Node 参数、超时和用例校验。
 
 日常门禁、包测试入口和 XCTest 为每轮测试在内存文件系统分配临时目录。macOS 使用临时 APFS RAM 盘，Linux 使用 `/dev/shm`。内存目录建立失败时，测试入口报错退出。退出时先回收测试进程，再释放本轮的临时目录或卷。发布打包套件默认同样使用内存盘临时目录；需要观察真实磁盘字节时用 `DSH_PACK_TEST_RAM=0` 退回磁盘。
 
-用 `DSH_TEST_TIMING=1 /usr/bin/time -p pnpm run check:full` 记录总耗时、文件启动偏移、执行耗时和用例汇总。比较时固定机器、命令和构建缓存状态，并核对用例数。发版另记真实装配和验收耗时。PR 的 Validation 记录最终结果及未覆盖的工况。
+用 `pnpm run check:full --profile` 在 `.tmp/check-profiles/` 保存分阶段耗时、并发变化、文件启动偏移和用例汇总。需要进程总耗时或子程序细分时，用 `DSH_TEST_TIMING=1 /usr/bin/time -p pnpm run check:full --profile`。比较时固定机器、并发数和构建缓存状态，并核对用例数。发版另记真实装配和验收耗时。PR 的 Validation 记录最终结果及未覆盖的工况。
 
 ## 代码风格
 

@@ -10,16 +10,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_PROBE_WINDOW_MS,
+  HOST_IDENTITY_PROBE_ROLE,
   REQUIRED_ACTIVATION_PROBES,
   decideVerdict,
   rollbackTarget,
   shouldAutoRollback,
 } from '../../src/activation-gate.ts';
+import { HOST_IDENTITY_METHOD } from '@dsh-chamber/dsh-chamber-wire/host-identity';
 
-const ok = (name: string): { name: string; ok: boolean } => ({ name, ok: true });
+const ok = (key: string): { name: string; role?: string; ok: boolean } => key === HOST_IDENTITY_PROBE_ROLE
+  ? { name: HOST_IDENTITY_METHOD, role: HOST_IDENTITY_PROBE_ROLE, ok: true }
+  : { name: key, ok: true };
 const allOk = () => REQUIRED_ACTIVATION_PROBES.map(ok);
-const withFailure = (name: string) => allOk().map(probe => (
-  probe.name === name ? { ...probe, ok: false, error: 'failed' } : probe
+const withFailure = (key: string) => allOk().map(probe => (
+  (probe.role ?? probe.name) === key ? { ...probe, ok: false, error: 'failed' } : probe
 ));
 
 test('decideVerdict: 全部探针 ok → pass（含多探针；error 字段不影响裁决）', () => {
@@ -40,8 +44,8 @@ test('decideVerdict: 窗口内/外首次失败一律 observe（§3.4 超时不�
     ['commands/execute', 5_000],
     // 窗口边界内（elapsed === windowMs）仍 observe
     ['commands/execute', DEFAULT_PROBE_WINDOW_MS],
-    ['desktopFiles/canOpen', DEFAULT_PROBE_WINDOW_MS + 1],
-    ['desktopFiles/canOpen', 120_000],
+    [HOST_IDENTITY_PROBE_ROLE, DEFAULT_PROBE_WINDOW_MS + 1],
+    [HOST_IDENTITY_PROBE_ROLE, 120_000],
   ];
   for (const [name, elapsedMs] of cases) {
     assert.equal(decideVerdict(withFailure(name), { elapsedMs }), 'observe', name + ' @ ' + elapsedMs + 'ms');
@@ -81,6 +85,14 @@ test('decideVerdict: duplicate or unexpected names fail closed', () => {
   const unexpected = [...allOk().slice(0, -1), ok('unknown/probe')];
   assert.equal(decideVerdict(unexpected, { elapsedMs: 1 }), 'observe');
   assert.equal(decideVerdict(unexpected, { elapsedMs: 1, observedOnce: true }), 'fail');
+});
+
+test('decideVerdict: a bare diagnostic name cannot impersonate the identity role', () => {
+  const spoof = allOk();
+  const index = spoof.findIndex(probe => probe.role === HOST_IDENTITY_PROBE_ROLE);
+  spoof[index] = { name: HOST_IDENTITY_PROBE_ROLE, ok: true };
+  assert.equal(decideVerdict(spoof, { elapsedMs: 1 }), 'observe');
+  assert.equal(decideVerdict(spoof, { elapsedMs: 1, observedOnce: true }), 'fail');
 });
 
 type RollbackInput = Parameters<typeof rollbackTarget>[0];

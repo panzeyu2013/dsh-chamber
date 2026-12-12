@@ -167,6 +167,8 @@ export const GROUPS = {
     'test/runtime/main-decision-gates.test.ts',
     // 同步 spawn 解析器的三态 fail-closed（B3 2.2/2.3：corrupt|unknown 绝不落 builtin）
     'test/runtime/authority-fail-closed.test.ts',
+    // M02/M07 T10: the spawn-seam floor refusal and the env warn-pass asymmetry.
+    'test/runtime/runtime-startup-host.test.ts',
     // B1 §2.6 restore blocked+cause 路径：真实 throw 必须走错误分支（不静默吞掉）
     'test/runtime/restore-pre-rollback-cause.test.ts',
     // swift-side runtime probe diagnostics pure module (flat path, same reason
@@ -190,6 +192,8 @@ export const GROUPS = {
     // surface (flat paths on purpose; kept out of the test/<domain>/ regrouping).
     'electron-free-gate.test.ts',
     'node-edges.test.ts',
+    'test/runtime/local-task-protection.test.ts',
+    'test/runtime/local-profile-recovery.test.ts',
     { file: 'sidecar-stdio.test.ts', startEarly: true },
     'bridge-manifest.test.ts',
     'bridge-shim.test.ts',
@@ -219,6 +223,8 @@ export const GROUPS = {
     // P19：dsh-chamber://open 的 core 分支（quit 门 / focusMainWindow 叶快照 / 非法变体
     // loud），fake edges+ctx 驱动真实 installIpcHandlers（零通道改动由 bridge manifest 测试锁）。
     'test/desktop-shell/deep-link-open-intent.test.ts',
+    'test/desktop-shell/renderer-delivery.test.ts',
+    'test/desktop-shell/sidecar-protocol-writer.test.ts',
     'test/desktop-shell/open-in.test.ts',
     'test/desktop-shell/updater.test.ts',
     { file: 'test/desktop-shell/updater-restart-install.test.ts', startEarly: true },

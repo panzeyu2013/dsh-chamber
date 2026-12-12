@@ -1,6 +1,6 @@
 {
   "name": "@dsh-chamber/dsh-chamber-wire",
-  "version": "0.4.6-beta.12",
+  "version": "0.4.6-beta.18",
   "private": true,
   "description": "Neutral host↔client wire contracts for the chamber host domains (design 24 archiveCleanup first): domain/method names and argument tables shared by the in-host seed bundles and the client packages. Zero runtime dependencies; source is inlined by the seed esbuild bundle and the client bundles.",
   "type": "module",
@@ -41,6 +41,13 @@
       "types": "./src/json-guards.ts",
       "default": "./src/json-guards.ts"
     },
+    "./host-identity": {
+      "types": "./src/host-identity.ts",
+      "default": "./src/host-identity.ts"
+    },
+    "./local-task-protection": "./src/local-task-protection.ts",
+    "./local-plugin-operation": "./src/local-plugin-operation.ts",
+    "./local-host-diagnostic": "./src/local-host-diagnostic.ts",
     "./session-state": {
       "types": "./src/session-state.ts",
       "default": "./src/session-state.ts"

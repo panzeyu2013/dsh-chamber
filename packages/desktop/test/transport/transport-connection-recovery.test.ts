@@ -13,13 +13,15 @@ import type { AddressInfo } from 'node:net'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SpawnOptions } from 'node:child_process'
-import { AUTH_READY_TIMEOUT_MS, connectVerifyBudgetMs, createTransportManager, jitteredBackoffMs, READY_TIMEOUT_MS, RING_BUFFER_LIMIT, RING_LOG_MESSAGE_MAX_CHARS, slowRetryDelayMs, terminalRetryDelayMs, VERIFY_BUDGET_CUSHION_MS } from '../../transport-manager.ts'
+import { AUTH_READY_TIMEOUT_MS, connectVerifyBudgetMs, createTransportManager, jitteredBackoffMs, READY_TIMEOUT_MS, RING_BUFFER_LIMIT, RING_LOG_MESSAGE_MAX_CHARS, slowRetryDelayMs, terminalRetryDelayMs, VERIFY_BUDGET_CUSHION_MS, type TransportManagerOptions } from '../../transport-manager.ts'
 import { CHAMBER_HOST_PACKAGES } from '../../control-plane-module.ts'
 import { CHILD_LINE_MAX_CHARS } from '../../bounded-lines.ts'
 import { configureSshPasswordStore, probeChamberHostLive, purgeSshAuth, setSshPassword, sshProvider, VERIFY_UP_TIMEOUT_MS, verifyDshEndpoint } from '../../ssh-provider.ts'
 import type { TransportInstanceInput, TransportInstanceSpec, TransportKind, TransportProvider, TransportVerifyResult } from '../../transport-provider.ts'
 import { GATEWAY_RUNTIME_IDENTITY, GATEWAY_VERIFY_BUDGET_MS, gatewayProvider } from '../../gateway-provider.ts'
+import { TransportConnectionAdmission } from '../../transport-connection-admission.ts'
 import { reconnectStaleTransports } from '../../transport-reconnect.ts'
+import { identityAnswerBody, identityMethodFor, identityPathFor } from '../support/host-identity-generation.ts'
 import { silentLogger, FakeChild, fakeEnvProvider, makeManager, tempDir, sleep, waitFor, readyThenDrop, EXEC_INSTANCE, type StatusWithNoUrlLeak, type ManagerHarness } from '../support/transport-manager-harness.ts'
 
 /** Bind an ephemeral 127.0.0.1 server for one test and return its port. */
@@ -59,6 +61,29 @@ async function readyManager(t: TestContext, overrides: Parameters<typeof makeMan
   return harness
 }
 
+async function readyWithMockTimers(t: TestContext, overrides: Parameters<typeof makeManager>[1] = {}) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+  const advance = async (milliseconds: number): Promise<void> => {
+    t.mock.timers.tick(milliseconds)
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  const connectionAdmission = new TransportConnectionAdmission({
+    clock: {
+      now: () => Date.now(),
+      schedule(delay, fire) {
+        const timer = setTimeout(fire, delay)
+        return () => clearTimeout(timer)
+      },
+    },
+  })
+  const harness = makeManager(t, { ...overrides, connectionAdmission })
+  harness.setProbe(true)
+  harness.manager.connect('s1')
+  await advance(0)
+  assert.equal(harness.manager.status('s1')?.phase, 'ready')
+  return { ...harness, advance }
+}
+
 /** Exhaust the fast burst: every pre-ready exit until the terminal error. */
 async function exhaustBurst(harness: Pick<ManagerHarness, 'manager' | 'children' | 'spawnCalls'>, maxRetryAttempts: number) {
   for (let attempt = 0; attempt <= maxRetryAttempts; attempt += 1) {
@@ -72,12 +97,12 @@ async function exhaustBurst(harness: Pick<ManagerHarness, 'manager' | 'children'
 
 /** A manager whose allocated local port IS the given identity server (TCP
  *  tunnel shape — the UDS listener cannot be pointed at a test server). */
-function managerOn(dir: string, port: number) {
+function managerOn(dir: string, port: number, options: TransportManagerOptions = {}) {
   return createTransportManager({
     provider: { ...sshProvider, transportSocketPath: () => null },
     spawnFn: () => new FakeChild(), instancesFile: join(dir, 'ssh-instances.json'),
     logger: silentLogger, portProbe: async () => true, allocatePort: async () => port,
-    options: { readyTimeoutMs: 100, probeIntervalMs: 5, retryBaseMs: 10, retryMaxMs: 40, maxRetryAttempts: 3 },
+    options: { readyTimeoutMs: 100, probeIntervalMs: 5, retryBaseMs: 10, retryMaxMs: 40, maxRetryAttempts: 3, ...options },
   })
 }
 /** kind+transport are required inputs since the pre-v2 normalization was
@@ -449,20 +474,21 @@ test('a throwing identity verification is contained: warn, never ready, bounded 
 })
 test('a real dsh identity handshake through the tunnel destination is required for ready', async t => {
   const dir = tempDir(t)
-  // A server that answers /api/desktopFiles/canOpen like a real dsh
-  // host: the client-request envelope is echoed as a valid server-response
-  // with the fixed-size BOOLEAN identity value.
+  // A server that answers the current identity arm like a real dsh host: the
+  // client-request envelope is echoed as a valid server-response with the
+  // fixed-size BOOLEAN identity value.
   let sessionListCalls = 0
   const port = await listen(t, (req, res) => {
     if (req.method === 'POST' && req.url === '/api/session/list') {
       sessionListCalls += 1
     }
-    if (req.method === 'POST' && req.url === '/api/desktopFiles/canOpen') {
+    if (req.method === 'POST' && req.url === identityPathFor('current')) {
       readBody(req, body => {
         let envelope: { type?: unknown; rpcId?: unknown; method?: unknown } | null = null
         try { envelope = JSON.parse(body) } catch { envelope = null }
-        if (envelope?.type === 'client-request' && envelope.method === 'desktopFiles/canOpen' && typeof envelope.rpcId === 'string') {
-          jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: true } })
+        if (envelope?.type === 'client-request' && envelope.method === identityMethodFor('current') && typeof envelope.rpcId === 'string') {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(identityAnswerBody('current', envelope.rpcId))
         } else {
           res.writeHead(400)
           res.end()
@@ -484,6 +510,123 @@ test('a real dsh identity handshake through the tunnel destination is required f
   assert.equal(sessionListCalls, 0, 'the attach probe never re-reads the session list')
   manager.dispose()
 })
+test('a pre-0.1.2 host answering only session/list is terminal check-or-upgrade and never ready', async t => {
+  // The legacy probe is signature evidence only: the destination IS a dsh, but its identity
+  // handshake is obsolete, so the transport must stay red with the upgrade hint — never
+  // present a ready URL.
+  const dir = tempDir(t)
+  const port = await listen(t, (req, res) => {
+    if (req.method === 'POST' && req.url === '/api/session/list') {
+      readBody(req, body => {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: { items: [] } } })
+      })
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  const manager = managerOn(dir, port)
+  saveCompleted(manager, [{ id: 's1', label: 'home', host: 'h.example.com', remotePort: 2222 }])
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')!.phase === 'error', 3000, 'terminal pre-0.1.2 old-host verdict')
+  assert.equal(manager.readyUrl('s1'), null, 'a session/list-only tree never becomes ready')
+  assert.ok(manager.logs('s1').some(entry => entry.message.includes('check or upgrade')),
+    'the terminal check-or-upgrade reason lands in the ring buffer')
+  manager.dispose()
+})
+test('a previous-generation host is terminal with hostArm previous and the ready re-check clears it', async t => {
+  // An alpha.3 host answers ONLY the previous fixed-size identity arm. It is a real dsh but a
+  // cross-generation peer: the connection stays red with the endpoint class, the proven arm rides
+  // the status projection (M07's seed defense reads sm.status(id).hostArm), and the terminal
+  // re-check cadence auto-recovers once the remote is upgraded — the ready edge drops the arm.
+  const dir = tempDir(t)
+  let generation: 'previous' | 'current' = 'previous'
+  const port = await listen(t, (req, res) => {
+    if (req.method !== 'POST') {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    const arm = generation === 'previous' ? 'previous' : 'current'
+    if (req.url === identityPathFor(arm)) {
+      readBody(req, body => {
+        const envelope = JSON.parse(body) as { rpcId?: unknown }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(identityAnswerBody(arm, String(envelope.rpcId)))
+      })
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  const manager = managerOn(dir, port, { terminalRetryBaseMs: 150, terminalRetryMaxMs: 300 })
+  saveCompleted(manager, [{ id: 's1', label: 'home', host: 'h.example.com', remotePort: 2222 }])
+  manager.connect('s1')
+  await waitFor(() => manager.status('s1')!.phase === 'error', 3000, 'previous-generation terminal error')
+  const failed = manager.status('s1')!
+  assert.equal(failed.requiresUserAction, true, 'the user must upgrade the remote first')
+  assert.equal(failed.userActionKind, 'endpoint', 'the wire mismatch is the instance-level endpoint class')
+  assert.equal(failed.hostArm, 'previous', 'the proven generation arm rides the status projection')
+  assert.match(failed.logSummary, /previous-generation host identity/)
+  assert.match(failed.logSummary, /auto re-check \d+ in \d+ms/, 'the rolling-upgrade re-check cadence is armed')
+  assert.equal(manager.readyUrl('s1'), null, 'a previous-generation host never presents as connected')
+  assert.ok(manager.logs('s1').some(entry => entry.message.includes('previous-generation host identity')),
+    'the mismatch reason lands in the ring buffer')
+  // The remote is upgraded while the terminal re-check window runs: the next re-check proves the
+  // current generation and the ready edge must drop the stale mismatch fact.
+  generation = 'current'
+  await waitFor(() => manager.status('s1')!.phase === 'ready', 3000, 'terminal re-check recovers after the remote upgrade')
+  const ready = manager.status('s1')!
+  assert.equal(ready.requiresUserAction, false)
+  assert.equal(ready.userActionKind, null)
+  assert.equal('hostArm' in ready, false, 'ready means the current generation — the mismatch fact is cleared')
+  manager.dispose()
+})
+test('a stale previous-generation arm never survives another class, a plain endpoint verdict, or a disconnect', async t => {
+  // hostArm is evidence for ONE terminal class: every non-generation failure (auth, plain
+  // endpoint) and every idle edge must clear it, or the card keeps claiming an upgrade when the
+  // real repair surface is different.
+  let outcome: TransportVerifyResult = {
+    ok: false, terminal: true, terminalRetryable: true, failureKind: 'protocol',
+    detail: 'previous-generation host identity', hostArm: 'previous',
+  }
+  const harness = makeManager(t, {
+    options: { terminalRetryBaseMs: 60, terminalRetryMaxMs: 120, readyTimeoutMs: 100, probeIntervalMs: 5 },
+    verifyProbe: async () => outcome,
+  })
+  harness.setProbe(true)
+  harness.manager.connect('s1')
+  await waitFor(() => harness.manager.status('s1')!.phase === 'error', 3000, 'previous terminal error')
+  assert.equal(harness.manager.status('s1')!.hostArm, 'previous')
+
+  // 1) The re-check proves the remote dsh browser-auth gate (401): instance-auth wins and must
+  // clear the stale arm — browserAuthAttachHint owns that repair surface.
+  outcome = { ok: false, terminal: true, failureKind: 'auth', detail: 'the destination answered HTTP 401 — a browser-auth-gated dsh' }
+  await waitFor(() => harness.manager.status('s1')!.userActionKind === 'instance-auth', 3000, 'auth class wins the re-check')
+  assert.equal(harness.manager.status('s1')!.hostArm, undefined, 'a non-generation terminal failure clears the arm')
+  await sleep(150)
+  assert.equal(harness.spawnCalls.length, 2, 'the non-retryable auth verdict ends the terminal cadence')
+
+  // 2) A fresh previous verdict followed by a plain endpoint verdict clears it again.
+  outcome = { ok: false, terminal: true, terminalRetryable: true, failureKind: 'protocol', detail: 'previous-generation host identity', hostArm: 'previous' }
+  harness.manager.connect('s1')
+  await waitFor(() => harness.manager.status('s1')!.phase === 'error' && harness.manager.status('s1')!.hostArm === 'previous', 3000, 'second previous verdict')
+  outcome = { ok: false, terminal: true, failureKind: 'protocol', detail: 'the destination answered HTTP 404 to the dsh identity probe — it does not appear to be a dsh instance' }
+  await waitFor(
+    () => harness.manager.status('s1')!.userActionKind === 'endpoint' && harness.manager.status('s1')!.hostArm === undefined,
+    3000,
+    'plain endpoint verdict replaces the generation arm',
+  )
+
+  // 3) A disconnect back to idle drops it too.
+  outcome = { ok: false, terminal: true, terminalRetryable: true, failureKind: 'protocol', detail: 'previous-generation host identity', hostArm: 'previous' }
+  harness.manager.connect('s1')
+  await waitFor(() => harness.manager.status('s1')!.hostArm === 'previous', 3000, 'third previous verdict')
+  harness.manager.disconnect('s1')
+  assert.equal(harness.manager.status('s1')!.phase, 'idle')
+  assert.equal(harness.manager.status('s1')!.hostArm, undefined, 'idle carries no stale generation fact')
+})
 test('a session-list-heavy dsh destination attaches via the fixed-size identity probe', async t => {
   // The endpoint's session/list answer grows with session data (here a 1 MiB+
   // list that would overflow the legacy probe cap). The identity probe never
@@ -500,7 +643,7 @@ test('a session-list-heavy dsh destination attaches via the fixed-size identity 
       })
       return
     }
-    if (req.method === 'POST' && req.url === '/api/desktopFiles/canOpen') {
+    if (req.method === 'POST' && req.url === identityPathFor('current')) {
       readBody(req, body => {
         const envelope = JSON.parse(body) as { rpcId?: unknown }
         jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: true } })
@@ -596,29 +739,36 @@ test('verifyDshEndpoint: an ok:true envelope with a non-boolean value is termina
     assert.equal(result.terminal, true)
   }
 })
-test('verifyDshEndpoint flags an old-version dsh destination (positive legacy signature)', async t => {
-  // The identity method call (desktopFiles/canOpen) answers 404 —
-  // the destination is an old-version dsh (dsh < 0.1.2-rc.1) — but the
-  // signature re-probe's LEGACY session/list arm answers the canonical
-  // legacy payload shape (a plain record carrying an items array, the
-  // single-sourced predicate): positive dsh evidence, so the detail tells the
-  // user the destination IS dsh ("check or upgrade") instead of claiming
-  // "not dsh".
-  let calls = 0
+test('verifyDshEndpoint flags a dsh destination that answered inconsistently (positive signature)', async t => {
+  // The primary pass answers 403 on the current identity arm (not a 401/auth or 5xx/busy
+  // class), so verifyUp re-asks through probeDshSignature. That signature pass walks the
+  // whole chain and the legacy session/list arm answers the canonical payload shape (a
+  // plain record carrying an items array): positive dsh evidence, so the detail tells the
+  // user the destination IS dsh ("check or upgrade") instead of claiming "not dsh".
+  const paths: Array<string | undefined> = []
   const inconsistentDshPort = await listen(t, (req, res) => {
-    calls++
-    if (req.method === 'POST' && req.url === '/api/session/list' && calls > 1) {
+    paths.push(req.url)
+    if (paths.length === 1) {
+      // Primary pass: an answer that is neither the auth gate nor a busy/server class.
+      res.writeHead(403)
+      res.end('forbidden')
+      return
+    }
+    if (req.method === 'POST' && req.url === identityPathFor('legacy')) {
       readBody(req, body => {
         const envelope = JSON.parse(body) as { rpcId?: unknown }
-        jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: { items: [] } } })
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(identityAnswerBody('legacy', String(envelope.rpcId)))
       })
-    } else {
-      res.writeHead(404)
-      res.end()
+      return
     }
+    res.writeHead(404)
+    res.end()
   })
   const stale = await verifyDshEndpoint({ host: '127.0.0.1', port: inconsistentDshPort })
-  assert.equal(calls, 3, 'reuse both 404s and spend the diagnostic budget on session/list')
+  assert.deepEqual(paths, [
+    identityPathFor('current'), identityPathFor('current'), identityPathFor('previous'), identityPathFor('legacy'),
+  ], 'a 403 requires a separate full diagnostic pass')
   assert.equal(stale.ok, false)
   if (!stale.ok) {
     assert.match(stale.detail ?? '', /is a dsh instance/, 'a positive dsh signature wins over the generic not-dsh message')
@@ -627,10 +777,9 @@ test('verifyDshEndpoint flags an old-version dsh destination (positive legacy si
   }
 })
 test('verifyDshEndpoint keeps the generic message when no dsh signature exists', async t => {
-  // 404 on the identity method (the primary probe) AND 404 on both signature
-  // arms (identity + legacy session/list re-answer): indistinguishable from
-  // a plain web server — honesty over guessing, the dsh claim must not be
-  // made without positive evidence.
+  // 404 on every arm (both fixed-size identity methods AND the legacy session/list
+  // probe): indistinguishable from a plain web server — honesty over guessing, the
+  // dsh claim must not be made without positive evidence.
   const plainPort = await listen(t, (_req, res) => { res.writeHead(404); res.end() })
   const result = await verifyDshEndpoint({ host: '127.0.0.1', port: plainPort })
   assert.equal(result.ok, false)
@@ -722,22 +871,17 @@ test('reconnect backoff lower bound (random → 0) is applied and logged', async
   }
 })
 test('the jittered delay is applied to the reconnect timer, not only logged', async t => {
-  const { children, spawnCalls, spawnTimes, setProbe } = await readyManager(t, { options: { retryBaseMs: 1000, retryMaxMs: 4000 }, random: () => 0.5 })
+  const { children, spawnCalls, spawnTimes, setProbe, advance } = await readyWithMockTimers(t, {
+    options: { retryBaseMs: 1000, retryMaxMs: 4000 }, random: () => 0.5,
+  })
   setProbe(false)
   const exitAt = Date.now()
-  // Reference timer with the same jittered delay, started before the exit:
-  // a CI stall inflates BOTH timers equally, so the reconnect gap must track
-  // the reference — a raw 1000ms backoff would lag it by ~250ms no matter
-  // how the loop is stalled (an absolute <990ms cap flaked under pauses).
-  let refDelta = 0
-  const refTimer = setTimeout(() => { refDelta = Date.now() - exitAt }, 750)
   children[0].simulateExit(0)
-  await waitFor(() => spawnCalls.length === 2, 3000, 'jittered reconnect spawn')
-  clearTimeout(refTimer)
-  const gap = spawnTimes[1] - exitAt
-  assert.ok(refDelta > 0, 'the 750ms reference timer fired before the reconnect spawn')
-  assert.ok(gap >= 700, `reconnect fires no earlier than the jittered delay: ${gap}ms`)
-  assert.ok(gap <= refDelta + 50, `reconnect fires with the jittered delay, not the raw backoff (gap ${gap}ms vs reference ${refDelta}ms)`)
+  await advance(749)
+  assert.equal(spawnCalls.length, 1, 'the reconnect waits the full jittered window')
+  await advance(1)
+  assert.equal(spawnCalls.length, 2, 'the reconnect fires at the jittered deadline')
+  assert.equal(spawnTimes[1] - exitAt, 750)
 })
 test("a replaced tunnel's late stderr can never poison the fresh attempt", async t => {
   const harness = makeManager(t)
@@ -1599,7 +1743,7 @@ test('a composite verify budget keeps a slow-but-reachable probe out of the netw
 
 test('a second down restarts the whole confirmation window instead of inheriting the first', async (t) => {
   let mode: 'network' | 'server' | 'ok' = 'ok'
-  const { manager, spawnCalls } = await readyOn(t, 's1', {
+  const { manager, spawnCalls, advance } = await readyWithMockTimers(t, {
     options: {
       readyVerifyIntervalMs: 60_000,
       readyVerifyMinIntervalMs: 0,
@@ -1620,23 +1764,27 @@ test('a second down restarts the whole confirmation window instead of inheriting
   const spawnedAtReady = spawnCalls.length
   mode = 'network'
   manager.reverify('s1')
-  await waitFor(() => manager.status('s1')!.link?.state === 'down', 3_000, 'first down')
-  // Let the FIRST window partially elapse: with the old "early return" the second
-  // down inherited the remaining ~200ms, so the reconnect would arrive almost at
-  // once and this test would fail.
-  await sleep(400)
+  await advance(0)
+  await advance(10)
+  assert.equal(manager.status('s1')!.link?.state, 'down')
+  await advance(400)
   // A reachable answer moves the link back to suspect; the first window must die.
   mode = 'server'
   manager.reverify('s1')
-  await waitFor(() => manager.status('s1')!.link?.state === 'suspect', 3_000, 'reachable failure clears down')
+  await advance(0)
+  assert.equal(manager.status('s1')!.link?.state, 'suspect')
   mode = 'network'
   manager.reverify('s1')
-  await waitFor(() => manager.status('s1')!.link?.state === 'down', 3_000, 'second down')
-  const downAt = Date.now()
-  await waitFor(() => manager.status('s1')!.phase !== 'ready', 3_000, 'reconnect after the grace')
-  const elapsed = Date.now() - downAt
-  assert.ok(elapsed >= 450, `the second down must get its own window (waited ${String(elapsed)}ms of 600ms)`)
-  await waitFor(() => spawnCalls.length > spawnedAtReady, 3_000, 'the grace expiry hands the tunnel to the reconnect')
+  await advance(0)
+  await advance(10)
+  assert.equal(manager.status('s1')!.link?.state, 'down')
+  await advance(599)
+  assert.equal(manager.status('s1')!.phase, 'ready', 'the replacement window lasts a full 600ms')
+  assert.equal(spawnCalls.length, spawnedAtReady)
+  await advance(1)
+  assert.equal(manager.status('s1')!.phase, 'degraded', 'the grace expiry hands the tunnel to the reconnect')
+  await advance(40)
+  assert.equal(spawnCalls.length, spawnedAtReady + 1)
 })
 
 test('probe failures during our own bulk upload never count toward down', async (t) => {
@@ -1947,7 +2095,7 @@ test('disconnect cancels an in-flight ready-state probe', async t => {
 
 test('the heartbeat uses the tight watch cadence after a ready edge, then relaxes', async t => {
   let probes = 0
-  await readyOn(t, 's1', {
+  const { advance } = await readyWithMockTimers(t, {
     // No explicit readyVerifyIntervalMs: the production two-tier default applies
     // (300ms stable here, 40ms inside a 200ms watch window — both small enough to
     // observe, far enough apart to tell apart).
@@ -1966,26 +2114,16 @@ test('the heartbeat uses the tight watch cadence after a ready edge, then relaxe
     verifyProbe: async () => { probes += 1; return { ok: true } },
   })
   const atReady = probes
-  // DISCRIMINATOR for the watch tier: inside the 200ms window a 40ms cadence fires
-  // ~4 times, while the 300ms stable cadence fires 0–1 times. Asserting only "≥2
-  // eventually" would also pass with the watch tier deleted (the stable beat would
-  // supply the two probes), which is exactly the fake-green shape the probes rule out.
-  await sleep(180)
-  const inWindow = probes - atReady
-  assert.ok(inWindow >= 3, `the watch tier sampled ${String(inWindow)}x inside its 200ms window (a deleted watch tier yields 0-1)`)
-  await sleep(80)
-  // The gap to the NEXT probe is what tells the tiers apart: the watch tier would
-  // fire in ~40ms, the stable tier in ~270-330ms (300ms ± 10% jitter).
-  const afterWindow = probes
-  await waitFor(() => probes > afterWindow, 1_000, 'the first stable beat after the window')
-  const firstStableAt = Date.now()
-  const atFirstStable = probes
-  // The NEXT interval is a whole stable beat: ~270-330ms (300ms ± 10% jitter). The
-  // watch tier would fire in ~40ms, a 1s+ cadence would exceed the upper bound.
-  await waitFor(() => probes > atFirstStable, 1_000, 'the second stable beat')
-  const stableGapMs = Date.now() - firstStableAt
-  assert.ok(stableGapMs >= 180, `the stable beat is not a watch-tier 40ms re-probe (${String(stableGapMs)}ms)`)
-  assert.ok(stableGapMs <= 700, `the stable beat is ~300ms, not a longer cadence (${String(stableGapMs)}ms)`)
+  for (let beat = 1; beat <= 5; beat += 1) {
+    await advance(39)
+    assert.equal(probes, atReady + beat - 1)
+    await advance(1)
+    assert.equal(probes, atReady + beat)
+  }
+  await advance(299)
+  assert.equal(probes, atReady + 5, 'the watch window ended at 200ms')
+  await advance(1)
+  assert.equal(probes, atReady + 6, 'the next probe follows the 300ms stable cadence')
 })
 
 

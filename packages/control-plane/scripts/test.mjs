@@ -54,6 +54,9 @@ const GROUPS = {
     'test/protocol/protocol.test.ts',
     'test/protocol/m1-dsh-client.test.ts',
     'test/protocol/rpc-envelope.test.ts',
+    // Identity single-source lock: the wire leaf owns methods/order; consumers and the
+    // activation gate must not hardcode a method (see test/protocol/host-identity-single-source.test.ts).
+    'test/protocol/host-identity-single-source.test.ts',
     'test/protocol/browser-auth-cookie.test.ts',
     // 会话状态 wire 契约单一源（capability 判定矩阵、feature 冻结元组、读标记
     // max 归并、turn/end 分类）与 Typert mux 最小客户端（$events 订阅、每次
@@ -190,6 +193,7 @@ const GROUPS = {
     // 拼错 / 绑定到别的包 / 补丁读不到 = fail-closed；外加生产读取器（profile →
     // dsh 安装锚，与 dsh-app-boot 同序）。纯模块 + mkdtemp 夹具。
     'test/plugins/bundle-row-disables.test.ts',
+    'test/plugins/forge-profile-compat.test.ts',
     // 受保护集合 / 代耦合 / 装后复验的完整判定面（design 21 §6.11，决策 19）。
     // §6.11 的全部 pin 与 familyNamesFromLockfileClosure（C11 同源解析器）是
     // 「官方 opt-in 层可装可卸」这条契约唯一的单测锚点。

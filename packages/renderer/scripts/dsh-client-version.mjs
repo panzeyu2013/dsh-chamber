@@ -16,8 +16,8 @@
  *
  * 与 `packages/desktop/scripts/bundle-dsh.mjs` 的 `lockfileDshVersion` 的关系：
  *  - 该脚本用「整个 lockfile 文本上的首个 `@deepseek-ai/dsh@<semver>` 正则命中」取
- *    版本（`packages:` 区的安装条目也可能先于 importer 命中），取不到时回退到写死的
- *    运行时锚字面量（C10 anchor）；
+ *    版本（`packages:` 区的安装条目也可能先于 importer 命中）；当前 pin 起不再回退
+ *    字面量：非 refresh 模式读已提交锁，refresh 模式必须显式给 DSH_CHAMBER_DSH_VERSION；
  *  - 本模块刻意更严格：只读**根 importer** 的 `@deepseek-ai/dsh` 声明，缺项/结构不符/
  *    非法版本一律 fail loud，绝不回退任何字面量。
  *  已提交 lockfile 上两者当前解析出同一版本（`dsh-client-version.test.mjs` 的漂移护栏

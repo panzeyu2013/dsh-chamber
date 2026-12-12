@@ -42,6 +42,7 @@ import { normalize, stripComments } from '../../../../scripts/dev/test-support/s
 const read = (relative: string): string => stripComments(readFileSync(new URL(relative, import.meta.url), 'utf8'))
 
 const root = read('../../src/client/SidebarRoot.tsx')
+const navigation = read('../../src/client/SidebarNavigation.tsx')
 const header = read('../../src/client/ServerSectionHeader.tsx')
 const chrome = read('../../src/client/sidebar-root-chrome.tsx')
 const section = read('../../src/client/ServerSection.tsx')
@@ -67,9 +68,9 @@ test('the global axis is rail-only and the wide entry renders inside the owning 
 
   // Pin the two `orderedServers.map` sites so a future third occurrence cannot
   // silently re-anchor; `cc.chamberList` remains the unique wide scroll box.
-  assert.equal((root.match(/orderedServers\.map/g) ?? []).length, 2,
+  assert.equal((navigation.match(/orderedServers\.map/g) ?? []).length, 2,
     'expected exactly two orderedServers.map sites (wide sections + rail dots)')
-  assert.equal((root.match(/cc\.chamberList/g) ?? []).length, 1,
+  assert.equal((navigation.match(/cc\.chamberList/g) ?? []).length, 1,
     'expected exactly one chamberList container (the wide branch scroll box)')
 
   // Mount site: exactly one, inside the header's action cluster, left of the
@@ -87,8 +88,8 @@ test('the global axis is rail-only and the wide entry renders inside the owning 
   assert.match(normalize(header),
     /\{server\.id === chamberInstanceId && \(?panels\.map\(\s*\(?panel\)?\s*=>\s*\(\s*<PanelHeaderEntry/,
     'the mount opens with the owning-source gate, never a connection gate')
-  assert.match(normalize(header), /key=\{\s*panel\.id\s*\}/,
-    'one keyed entry per ledger registration (order preserved)')
+  assert.match(normalize(header), /key=\{\x60\$\{owner\}:\$\{panel\.id\}\x60\}/,
+    'one keyed entry per panel in the owning renderer registration')
   const mapAt = header.indexOf('panels.map')
   assert.ok(mapAt !== -1 && mapAt < header.indexOf('<PanelHeaderEntry'),
     'the entry comes from this ctx panel ledger')
@@ -172,8 +173,8 @@ test('the wide entry keeps the list contract, the compact box and the header cli
   assert.match(chrome, /onClick=\{\(event\) => \{\s*event\.stopPropagation\(\)\s*onSelect\(id\)\s*\}\}/,
     'the click stops the header-activation bubble and forwards to the injected selector')
   assert.match(normalize(header),
-    /onSelect=\{\(id\) => \{ if \(suppressClickRef\.current\) return clearPendingClick\(\) selectPanel\(id\) \}\}/,
-    'the header passes the same trailing-click / pending-click gate its sibling actions use')
+    /onSelect=\{\(id\) => \{ clearPendingClick\(\) selectPanel\(id\) \}\}/,
+    'the header passes the same pending-click cleanup its sibling actions use')
 
   // The rail row keeps the upstream RAIL form (the wide half moved away with the
   // entry): 18px glyph, the 500ms tooltip, and no disabled/title branch left.
@@ -190,6 +191,6 @@ test('the wide entry keeps the list contract, the compact box and the header cli
 test('More mounts only for its painted source, in the rail or the owning header', () => {
   assert.match(root, /const panelMore = useMemo\(\(\) => painted && hasMore/)
   assert.match(root, /panelMore !== undefined && <PanelMoreMenu controls=\{panelMore\} compact=\{false\}/)
-  assert.match(normalize(header), /server\.id === chamberInstanceId && panelMore !== undefined && \( <PanelMoreMenu/)
+  assert.match(normalize(header), /server\.id === chamberInstanceId && panelMore !== undefined && \( <PanelMoreMenu key=\{owner\}/)
   assert.match(chrome, /renderSlot\('sidebar\.panellist\.actions', \{/)
 })

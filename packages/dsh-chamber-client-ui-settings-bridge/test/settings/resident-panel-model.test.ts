@@ -13,8 +13,8 @@ import { readFileSync } from 'node:fs'
 import { en, zh } from '../../src/locales.ts'
 import {
   NO_RELEASE_ARM, RELEASE_CONFIRM_WINDOW_MS, decodeResidentSnapshot, formatBytes, formatDuration,
-  hiddenForMs, lastReleaseView, pageHeapView, releaseArmed, releaseArmRemainingMs, releaseClick,
-  releaseReasonKey, residentRowViews, residentStateKey, systemMemorySourceKey, systemMemoryView,
+  hiddenForMs, lastReleasedSourceLabel, pageHeapView, releaseArmed, releaseArmRemainingMs, releaseClick,
+  residentRowViews, residentStateKey, systemMemorySourceKey, systemMemoryView,
 } from '../../src/client/resident-panel-model.ts'
 
 // ---- 解码：未知形状不臆造 ----
@@ -45,12 +45,11 @@ test('decodeResidentSnapshot: 非对象 = 空表；坏行丢弃、未知状态�
   assert.equal(decoded.sources[2]?.lastActiveAt, 1_000)
 })
 
-test('decodeResidentSnapshot: lastRelease 结构校验（原因白名单 + at 有限）', () => {
-  const ok = decodeResidentSnapshot({ sources: [], lastRelease: { sourceId: 'dsh-a', reason: 'manual', at: 5 } })
-  assert.deepEqual(ok.lastRelease, { sourceId: 'dsh-a', reason: 'manual', at: 5 })
-  assert.equal(decodeResidentSnapshot({ lastRelease: { sourceId: 'x', reason: 'bogus', at: 1 } }).lastRelease, undefined)
-  assert.equal(decodeResidentSnapshot({ lastRelease: { sourceId: '', reason: 'cap', at: 1 } }).lastRelease, undefined)
-  assert.equal(decodeResidentSnapshot({ lastRelease: { sourceId: 'x', reason: 'cap', at: -1 } }).lastRelease, undefined)
+test('decodeResidentSnapshot validates the source id and timestamp of a release', () => {
+  const ok = decodeResidentSnapshot({ sources: [], lastRelease: { sourceId: 'dsh-a', at: 5 } })
+  assert.deepEqual(ok.lastRelease, { sourceId: 'dsh-a', at: 5 })
+  assert.equal(decodeResidentSnapshot({ lastRelease: { sourceId: '', at: 1 } }).lastRelease, undefined)
+  assert.equal(decodeResidentSnapshot({ lastRelease: { sourceId: 'x', at: -1 } }).lastRelease, undefined)
 })
 
 // ---- 状态文案键 ----
@@ -225,18 +224,16 @@ test('pageHeapView: 两个字段都在才可读；缺失/非法 = 不可得（�
   assert.deepEqual(pageHeapView(undefined), { kind: 'unavailable' })
 })
 
-test('lastReleaseView: label from snapshot sources; reason mapped to dictionary keys', () => {
-  assert.deepEqual(lastReleaseView({
+test('the last manually released source uses its label or falls back to its id', () => {
+  assert.equal(lastReleasedSourceLabel({
     sources: [{ id: 'dsh-a', label: 'A', state: 'released' }],
-    lastRelease: { sourceId: 'dsh-a', reason: 'pressure', at: 1 },
-  }), { label: 'A', reasonKey: 'generalResidentReleaseReasonPressure' })
-  assert.deepEqual(lastReleaseView({
+    lastRelease: { sourceId: 'dsh-a', at: 1 },
+  }), 'A')
+  assert.equal(lastReleasedSourceLabel({
     sources: [],
-    lastRelease: { sourceId: 'dsh-x', reason: 'manual', at: 1 },
-  }), { label: 'dsh-x', reasonKey: 'generalResidentReleaseReasonManual' }, '缺失标签回落 id，绝不猜身份')
-  assert.equal(lastReleaseView({ sources: [] }), undefined)
-  assert.equal(releaseReasonKey('cap'), 'generalResidentReleaseReasonCap')
-  assert.equal(releaseReasonKey('manual'), 'generalResidentReleaseReasonManual')
+    lastRelease: { sourceId: 'dsh-x', at: 1 },
+  }), 'dsh-x')
+  assert.equal(lastReleasedSourceLabel({ sources: [] }), undefined)
 })
 
 // ---- i18n 键集与组件挂载锁 ----
@@ -250,8 +247,7 @@ test('i18n: resident 组文案在 zh/en 双语字典里齐全且非空', () => {
     'generalResidentStateFailed', 'generalResidentStateReleased', 'generalResidentStateUnknown',
     'generalResidentRelease', 'generalResidentReleaseConfirm', 'generalResidentReleasing',
     'generalResidentReleaseRequested', 'generalResidentReleaseHint', 'generalResidentSettingsTarget',
-    'generalResidentLastRelease', 'generalResidentReleaseReasonManual', 'generalResidentReleaseReasonCap',
-    'generalResidentReleaseReasonPressure',
+    'generalResidentLastRelease',
     'generalResidentMemoryTitle', 'generalResidentSystemLabel', 'generalResidentPageHeapLabel',
     'generalResidentSystemAvailable', 'generalResidentSystemSource',
     'generalResidentMemorySourceProcMeminfo', 'generalResidentMemorySourceOsFreemem',

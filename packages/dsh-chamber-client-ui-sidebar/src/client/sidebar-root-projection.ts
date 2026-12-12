@@ -5,17 +5,17 @@
  * presentational.
  */
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { nextUpdatedOrder, orderServersForDisplay, type ArchivedFilter, type SessionGroupBy, type SessionOrderBy } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import type { ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { nextUpdatedOrder, type ArchivedFilter, type SessionGroupBy, type SessionOrderBy } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import { flatAccountKey } from '@dsh-chamber/dsh-chamber-client-core/flat-account'
 import {
   clearSourceBookkeeping, flushScheduledActivityWrites, getViewPrefs, peekScheduledActivityWrites, scheduleUpdatedOrderWrite,
-  subscribeViewPrefs, updateViewPrefs,
+  updateViewPrefs,
 } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
-import { usePaintedExternalStore, usePaintedGitFlagsVersion } from './sidebar-painted.ts'
-import { createActivitySourceSelector, keepOrderOverride, sidebarProjection } from './sidebar-projection-store.ts'
+import { createActivitySourceSelector, keepOrderOverride } from './sidebar-projection-store.ts'
+import { useSidebarBrowseSnapshot } from './sidebar-painted.ts'
 import { isCheckoutRow, sessionFullOrder } from './checkout-row.ts'
 
 // Updated-order writes and their debounce window belong to the entire page.
@@ -34,10 +34,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
     () => !isHidden(),
     () => true,
   )
-  const servers = usePaintedExternalStore(chamberBridge.subscribe, sidebarProjection.getBrowseSources, painted)
-  // 共享折叠、排序与投影同时读取当前快照，揭示时无需额外的 layout setState。
-  const viewPrefs = usePaintedExternalStore(subscribeViewPrefs, getViewPrefs, painted)
-  usePaintedGitFlagsVersion(painted)
+  const { servers, viewPrefs } = useSidebarBrowseSnapshot(painted)
 
   const setWorkspaceFold = (serverId: string, workspaceId: string, collapsed: boolean): void => {
     const key = `${serverId}/${workspaceId}`
@@ -71,14 +68,6 @@ export function useSidebarProjection(chamberInstanceId?: string) {
       return { ...prev, sourceFolded }
     })
   }
-
-  // Server groups render in the persisted display order when one exists (a
-  // local view preference only: N-ctx residency/prewarm and the instance
-  // registry are untouched, navigation is id-keyed). The rail dots share it.
-  const orderedServers = useMemo(
-    () => orderServersForDisplay(servers, viewPrefs.serverOrder),
-    [servers, viewPrefs.serverOrder],
-  )
 
   // Explicit per-source sort selection through the source-header menu; the
   // choice lives in the shared view prefs (`orderBy` keyed by sourceId,
@@ -286,7 +275,7 @@ export function useSidebarProjection(chamberInstanceId?: string) {
     }
   }, [servers, viewPrefs, painted, isHidden])
   return {
-    servers, viewPrefs, painted, orderedServers, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
+    servers, viewPrefs, painted, setWorkspaceFold, toggleSourceFold, setOrderBy, setGroupBy, setArchivedFilter,
     sessionOrderOverride, setSessionOrderOverride, workspaceOrderOverride, setWorkspaceOrderOverride,
   }
 }

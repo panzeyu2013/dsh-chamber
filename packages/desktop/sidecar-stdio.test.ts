@@ -981,12 +981,13 @@ test('P-02 跨语言锁步：出站帧上限与入站同源常量（writeProtoco
     /export const MAX_INBOUND_FRAME_BYTES = MAX_PROTOCOL_FRAME_BYTES/,
     '入站别名必须与协议常量同源（不得各自写字面量）',
   )
-  const entry = readFileSync(sidecarPath, 'utf8')
-  // 只扫 writeProtocolLine 函数体（整文件正则会命中文件任意位置）。
-  const start = entry.indexOf('function writeProtocolLine(')
-  assert.ok(start !== -1, 'sidecar-entry 必须保留 writeProtocolLine')
-  const end = entry.indexOf('\n}\n', start)
-  assert.ok(end !== -1, 'writeProtocolLine 必须以顶层 } 结束')
+  const entry = readFileSync(path.join(dir, 'sidecar-protocol-writer.ts'), 'utf8')
+  const sidecar = readFileSync(sidecarPath, 'utf8')
+  // 只扫三态写入函数体（整文件正则会命中文件任意位置）。
+  const start = entry.indexOf('function writeProtocolLineResult(')
+  assert.ok(start !== -1, 'sidecar-entry 必须保留 writeProtocolLineResult')
+  const end = entry.indexOf('\n  }\n', start)
+  assert.ok(end !== -1, 'writeProtocolLineResult 必须以顶层 } 结束')
   const body = entry.slice(start, end)
   assert.match(body, /lineBytes > MAX_PROTOCOL_FRAME_BYTES/, '出站门必须读同一常量（函数体内）')
   assert.match(
@@ -1007,29 +1008,24 @@ test('P-02 跨语言锁步：出站帧上限与入站同源常量（writeProtoco
     /const MAX_PENDING_STDOUT_WRITES = 4096/,
     '出站写必须同时限排队帧数（Node 排队 write request 的常驻开销）',
   )
-  assert.match(body, /process\.stdout\.writableLength/, '有界判定必须读队内未写出字节数')
+  assert.match(body, /stdout\.writableLength/, '有界判定必须读队内未写出字节数')
   assert.match(body, /sidecar-frame-backpressure/, '缓冲超限必须回可判定失败帧（有 id）')
   assert.match(body, /sidecar-frame-not-serializable/, '不可序列化帧必须回可判定失败帧（有 id）')
-  // 反空洞：只匹配 return false 字面量会被别处两条 return false 满足（拒发分支
-  // 返回 true 也能过）。这里要求「拒发区域之后必须紧跟 return false」+
-  // 「返回面结构正确（≥2 个 false、≥1 个 true）」。
+  // 拒收分支必须真实返回可重试结果，不能误报已经写入。
   const rejectAt = body.indexOf('sidecar-frame-backpressure')
   assert.ok(rejectAt >= 0, '背压拒发分支必须存在')
   assert.match(
     body.slice(rejectAt, rejectAt + 400),
-    /return false/,
-    '背压拒发分支必须真实返回 false（谎报成功不得通过）',
+    /return 'retryable'/,
+    '背压拒发分支必须返回 retryable',
   )
-  // 无捕获组的全局 match() 会把元素类型推成 never（.includes('return true')
-  // 因此报 TS2345）。显式标注回 string[]，语义不变。
-  const returns: string[] = body.match(/\breturn (?:true|false)\b/g) ?? []
-  assert.ok(
-    returns.filter((value) => value === 'return false').length >= 2,
-    '拒发路径至少两条 return false（超限 / 不可序列化）',
-  )
-  assert.ok(returns.includes('return true'), '正常路径必须返回 true')
+  assert.ok((body.match(/return 'permanent'/g) ?? []).length >= 2, '超限与不可序列化须永久拒收')
+  assert.match(body, /return 'queued'/, '写入后须报告已入队')
+  assert.match(body, /rendererRetryBytes = Math\.min/, '配额拒收须记录下一次可写的重试门槛')
+  assert.match(body, /stdout\.write\(line \+ '\\n', onStdoutWritten\)/, '已写帧完成时重试配额拒收')
+  assert.match(entry, /onStdoutWritten[\s\S]*?onWritable\(\)/, '写入完成回调须通知重试')
   assert.match(
-    entry,
+    sidecar,
     /if \(!writeProtocolLine\(\{ edge: method, payload, edgeId \}\) && pendingEdges\.delete\(edgeId\)\)/,
     'edge 帧被拒发必须立即结算自己的 promise（否则只能等 30s/660s 超时）',
   )

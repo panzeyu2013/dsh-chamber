@@ -33,10 +33,10 @@ const WEB = join(ROOT, 'desktop', 'dist', 'web')
 
 /**
  * One minifier-stable present marker per registered patch file. `route` binds
- * the marker to the asset declaring that route literal (module identity); the
- * layout marker has no vendor file — it is the chamber half of the ui-chat
- * patch (the N-ctx layout fork publishes the prop the patched resolver reads).
- * @type {readonly { vendorFile?: string, what: string, present: RegExp, absent?: RegExp, route?: string }[]}
+ * the marker to the asset declaring that route literal (module identity).
+ * Every marker is bound to a vendor file; the layout entry patches the pinned
+ * ui-layout composition entry, which publishes the prop the ui-chat resolver reads.
+ * @type {readonly { vendorFile: string, what: string, present: RegExp, absent?: RegExp, route?: string }[]}
  */
 export const VENDOR_PATCH_MARKERS = [
   {
@@ -54,6 +54,26 @@ export const VENDOR_PATCH_MARKERS = [
     what: 'document theme compares the current inline color scheme',
     vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts',
     present: /\.getPropertyPriority\(["']color-scheme["']\)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-renderer/src/client/scoped-slots.tsx',
+    what: 'the Chamber sidebar receives its source scope from the slot renderer',
+    present: /(?:\.chamberNavigationScope|\[["']chamberNavigationScope["']\])\s*=\s*[\w$]+\(/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx',
+    what: 'contextual menu cleanup removes its own IDREF from the current trigger controls',
+    present: /\.getAttribute\(["']aria-controls["']\)[\s\S]{0,320}?\.filter\(([\w$]+)\s*=>\s*\1\s*!==\s*[\w$]+\)[\s\S]{0,120}?\.removeAttribute\(["']aria-controls["']\)/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-primitives/src/client/Tooltip.tsx',
+    what: 'tooltip placement requires an anchor with a layout box',
+    present: /(?:const|let)\s+([\w$]+)\s*=\s*[\w$]+\.getBoundingClientRect\(\);?\s*return\s+\1\.width\s*>\s*0\s*&&\s*\1\.height\s*>\s*0\s*\?\s*\1\s*:\s*null/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-primitives/src/client/HoverCard.tsx',
+    what: 'a preview dwell reads the current hover before opening',
+    present: /\.current\s*===\s*([\w$]+)\s*&&\s*\1\.matches\(["']:hover["']\)[\s)&]*[\w$]+\(["']open["']\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts',
@@ -109,8 +129,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/apply.ts',
-    what: 'the chat context exposes the presence of a saved reading position',
-    present: /\.provide\(["']chamberHasSavedReadingPosition["'],\s*\(?([\w$]+)\)?\s*=>\s*[\w$]+\.has\(\1\)\)/u,
+    what: 'the chat context checks one or all saved reading positions against the same map',
+    present: /([\w$]+)\.provide\(["']chamberHasSavedReadingPosition["'],\s*\(?([\w$]+)\)?\s*=>\s*([\w$]+)\.has\(\2\)\)\s*[,;]\s*\1\.provide\(["']chamberHasAnySavedReadingPosition["'],\s*\(\)\s*=>\s*\3\.size\s*>\s*0\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts',
@@ -238,18 +258,33 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
-    what: 'conversation scheduler carries the 80 ms slice state and publishes both history flags',
-    // Patched: the slice scheduler's monotonic timestamps are a NEW PAIR of class fields
-    // (declared flush-then-publish). Binding both in order keeps the marker off the
-    // scheduler reads, which mention the same names in the other order. Unrelated to the
-    // file-route base goal: tightened in the same batch because the old single-name marker
-    // was the only marker a future upstream same-name read could satisfy falsely.
-    present: /lastFlushAt[^\n]{0,40}?lastPublishAt[\s\S]{0,18000}?inheritedHistoryFolded\s*:\s*this\.inheritedHidden\s*,\s*chamberStagedHistory\s*:\s*this\.staged\s*!==\s*null/u,
+    what: 'conversation schedules live updates and extends staged history on an older page',
+    present: /lastFlushAt[^\n]{0,40}?lastArrivalAt[^\n]{0,40}?flushTimer[\s\S]{0,30000}?case\s*["']prepend["']:[\s\S]{0,150}?\.updateStagedWindow\(/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-conversation/src/client/conversation/location-index.ts',
+    what: 'the Location index has a guarded prefix path',
+    present: /\.prefixRebuildSafe[\s\S]{0,180}?\.indexedHead/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/conversation-nodes/chat-snapshot-builder.ts',
+    what: 'the Chat index reuses positions for the unchanged suffix',
+    present: /\.earliestAnchor[\s\S]{0,320}?\.getTurn\(/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatFlow.tsx',
+    what: 'the transcript flow renders measured gaps between retained ranges',
+    present: /["']data-chamber-transcript-gap["']:[\s\S]{0,70}?["']data-chamber-transcript-next["']/u,
+  },
+  {
+    vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx',
+    what: 'the group binds member lifetime and inner scroll to the transcript window',
+    present: /\{\s*mountMembers:\s*[\w$]+,\s*onScroll:\s*[\w$]+\s*\}\s*=[\s\S]{0,200}?revealBody:\s*[\w$]+,\s*onProcessScroll:\s*[\w$]+\.onScroll/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
     what: 'the reader confirms a physical move before cancelling a tail landing',
-    present: /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0)\)/u,
+    present: /confirmReaderIntent\([\w$]+\)\s*\{[\s\S]{0,500}?\.confirmed\s*=\s*(?:true|!0)[\s\S]{0,140}?\.settle\((?:true|!0),/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts',
@@ -262,17 +297,19 @@ export const VENDOR_PATCH_MARKERS = [
     present: /getSnapshotBeforeUpdate\([^)]*\)\s*\{[^}]*\.beforePrepend\(\)[\s\S]{0,10000}?\.historyStaged[\s\S]{0,300}?\.firstSeq\s*<\s*[\w$]+\.firstSeq\s*\|\|\s*[\w$]+\.scheduleTailFollow\([\w$]+\)[\s\S]{0,2400}?\.readerIntentPending[\s\S]{0,900}?\.beginReaderScroll\([\w$]+,/u,
   },
   {
+    vendorFile: 'dsh-client-ui-layout/src/client/index.ts',
     what: 'layout fork publishes the per-entry file API and history reveal root props',
-    // Chamber-package half of the ui-chat patch (not a vendor file): without
-    // the prop the patched resolver falls back to document.baseURI, which is
-    // correct for an official-layout deployment but means the N-ctx fix did
-    // not land. Presence-only: the prop has no unpatched token of its own.
+    // Patched vendor ui-layout entry publishes the root props the patched
+    // ui-chat resolver reads. Presence-only: the prop has no unpatched token of
+    // its own.
     present: /props:\s*\{\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberFileApiBase:\s*[\w$]+\s*\}\)?\s*,\s*\.\.\.\(?[\w$]+\s*===\s*void 0\s*\?\s*\{\}\s*:\s*\{\s*chamberStageWarmHistory:\s*[\w$]+\s*\}/u,
   },
   {
     vendorFile: 'dsh-client-ui-file-actions/src/client/context-menus.tsx',
-    what: 'the saved-file feedback reveals the native receipt before consulting the host',
-    present: /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)/,
+    what: 'the saved-file feedback reveals the native receipt, then falls back to the a4 desktopFiles wire',
+    // Patched: the native short-circuit (chamber-only) precedes the upstream a4 reveal call;
+    // binding both keeps the marker off the unpatched component, which has no .dshDesktop.
+    present: /\.dshDesktop[\s\S]{0,45}\.fileActions[\s\S]{0,85}\.reveal\([\w$]+\.path\)[\s\S]{0,260}?desktopFiles\s*\.\s*open\(/,
   },
   {
     vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx',

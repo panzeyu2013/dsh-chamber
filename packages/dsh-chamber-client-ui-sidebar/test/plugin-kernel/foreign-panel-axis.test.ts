@@ -220,7 +220,7 @@ test('the non-active header renders the two tiers: published entries first, defa
   // Owning tier unchanged: same gate + same entry form + same in-shell selector.
   assert.match(normalize(header), /\{server\.id === chamberInstanceId && panels\.map\(panel => \(/,
     'the owning branch keeps its gate and ledger')
-  assert.match(normalize(header), /<PanelHeaderEntry key=\{panel\.id\} id=\{panel\.id\} label=\{panel\.label\}/)
+  assert.match(normalize(header), /<PanelHeaderEntry key=\{\x60\$\{owner\}:\$\{panel\.id\}\x60\} id=\{panel\.id\} label=\{panel\.label\}/)
   // Foreign tier placement: after the owning map, before the view-options control.
   const owningAt = header.indexOf('panels.map(panel =>')
   const foreignAt = header.indexOf('foreign.map(entry =>')
@@ -237,8 +237,8 @@ test('the non-active header renders the two tiers: published entries first, defa
   assert.ok(!foreignBlock.includes('selectPanel('), 'the foreign form does not select THIS shell layout')
   // Click chain: switch first, then arm the one-shot intent for the target shell.
   assert.match(normalize(header),
-    /onSelect=\{\(\) => \{ if \(suppressClickRef\.current\) return clearPendingClick\(\) chamberBridge\.requestActivateSource\(server\.id\) requestPanelSelect\(\{ sourceId: server\.id, panelId: entry\.id \}\) \}\}/,
-    'the click rides the same suppress/pending gates as its sibling actions')
+    /onSelect=\{\(\) => \{ clearPendingClick\(\) chamberBridge\.requestActivateSource\(server\.id\) requestPanelSelect\(\{ sourceId: server\.id, panelId: entry\.id \}\) \}\}/,
+    'the click rides the same pending-click cleanup as its sibling actions')
   const activateAt = foreignBlock.indexOf('chamberBridge.requestActivateSource(server.id)')
   const intentAt = foreignBlock.indexOf('requestPanelSelect({ sourceId: server.id, panelId: entry.id })')
   assert.ok(activateAt !== -1 && intentAt > activateAt,
@@ -265,7 +265,10 @@ test('the foreign entry form, the fallback axis table and the transcribed dictio
   assert.match(axis, /'forge-review': <IconBranchOutlineRegular size=\{14\} \/>/,
     'a published review entry gets its own glyph while the cold default remains schedules')
   assert.match(axis, /'im-bots': <IconPaperPlaneOutlineRegular size=\{14\} \/>/,
-    'a mounted source with the IM plugin uses the same glyph as its own BotsIcon')
+    'the upstream IM bots panellist keeps its own paper-plane glyph (upstream BotsIcon)')
+  assert.ok(packageImports(axis, '@deepseek-ai/dsh-client-ui-primitives/client')
+    .some(names => names.includes('IconPaperPlaneOutlineRegular')),
+    'the paper-plane glyph rides the shared primitives client face')
   assert.match(normalize(axis),
     /export function foreignPanelGlyph\(id: string\): ReactNode \| undefined \{ return FOREIGN_PANEL_GLYPHS\[id\] \}/,
     'unknown ids resolve to undefined (not rendered)')

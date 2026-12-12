@@ -40,7 +40,7 @@ __perfProbe.dispose()
 
 ## 定位侧栏与揭示开销
 
-侧栏越切越卡时，数一次发布唤醒的壳、来源分组和行。检查隐藏壳订阅、揭示补渲染和每行是否重复读取来源状态。几何热点用深处滚动位置复现，分别让视口上沿落在真实行内和行间空隙。区分位移中的行和退出动画副本。 [侧栏可见订阅](../../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-painted.ts) · [侧栏滚动锚点](../../../../packages/renderer/src/sidebar-scroll-sync.ts)
+侧栏越切越卡时，数一次发布唤醒的壳、来源分组和行。检查隐藏壳订阅、是否复用同一滚动容器和每行是否重复读取来源状态。用深处滚动位置复现几何开销，并区分放置导航、重新绑定插件和定位搜索行的耗时。 [侧栏可见订阅](../../../../packages/dsh-chamber-client-ui-sidebar/src/client/sidebar-painted.ts) · [侧栏定位](../../../../packages/dsh-chamber-client-ui-sidebar/src/client/navigation-placement.ts)
 
 切回应用才慢时，比首个操作与同会话稳态操作。沿 `visible`、`occluded`、`active` 找回前台边沿，量恢复回调扫描的会话数和发出的请求数。已读处理从屏上会话追，事实刷新按来源核对。 [页面注意力](../../../../packages/renderer/src/page-attention.ts) · [通知投影](../../../../packages/renderer/src/app-hooks/use-notifications.ts)
 

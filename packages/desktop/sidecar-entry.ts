@@ -13,12 +13,15 @@
 // ⚠️ 必须是第一条 import：sidecar-console-redirect 的模块体在任何其它依赖求值前把
 // console.log/info/debug 钉到 stderr（stdout 只允许协议写），并取回 safeStringify。
 import { safeStringify } from './sidecar-console-redirect.ts'
+import { createProtocolWriter } from './sidecar-protocol-writer.ts'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { computeQuitRisk, shouldHideToTray } from './chamber-settings.ts'
+import { shouldHideToTray } from './chamber-settings.ts'
+import { createLocalTaskProtection } from './local-task-protection.ts'
+import { createLocalRecoveryDiagnostics, installedDiagnosticHostArgs } from './local-recovery-diagnostics.ts'
 // control-plane 一律经 facade 取（不要 import 裸包名）：装配态目录没有 node_modules，
 // facade 在打包态加载 <sidecar>/dist/control-plane/index.js，裸说明符会 ERR_MODULE_NOT_FOUND。
 import {
@@ -34,6 +37,7 @@ import {
 } from './host-root-lease.ts'
 import {
   drainDeepLinkLaunches,
+  retryRendererDelivery,
   enqueueDeepLink,
   applyDebugRuntime,
   installIpcHandlers,
@@ -48,7 +52,6 @@ import {
 import { readRosterSnapshot } from './registry-projection.ts'
 import {
   MAX_INBOUND_FRAME_BYTES,
-  MAX_PROTOCOL_FRAME_BYTES,
   createNodeEdges,
   HOST_INBOUND,
   QUIT_INBOUND_ERROR,
@@ -153,96 +156,8 @@ const ipcRegistrar: IpcRegistrar = {
   },
 }
 
-/** 出站缓冲上限（8 MiB）：process.stdout 队内字节超限即拒发，有 id 时回一帧合法错误——
- * 把无界堆积变成有界 + loud 失败。不用 fs.writeSync：真阻塞 fd 上它停住主线程（SIGTERM /
- * stdin-EOF 处理器与强退定时器都跑不了），O_NONBLOCK 管道上直接抛 EAGAIN；两种失败面都
- * 由非阻塞写 + 有界拒发避免。 */
-const MAX_PENDING_STDOUT_BYTES = 8 * 1024 * 1024
-/** 单轮排队帧数上限（队内清零后重置）：限制 Node 排队 write request 的常驻开销。 */
-const MAX_PENDING_STDOUT_WRITES = 4096
-/** 单轮缓冲超限拒发回帧配额（队内清零后重置）：保证回帧本身也有界。 */
-let backpressureNotices = 0
-/** 自上一轮队内清零以来已入队的帧数（见 MAX_PENDING_STDOUT_WRITES）。 */
-let queuedStdoutFrames = 0
-
-// 小错误帧走同一预算（队内字节/排队帧数），超限即 loud 丢弃——合法错误帧不得成为绕过
-// 8 MiB / 4096 帧上限的无界通道；背压分支回帧走自己的每轮配额，不重复计预算。
-function writeBoundedErrorFrame(id: number, error: string): void {
-  const text = JSON.stringify({ id, ok: false, error }) + '\n'
-  const pendingBytes = process.stdout.writableLength
-  if (pendingBytes > 0
-      && (pendingBytes + text.length + 1 > MAX_PENDING_STDOUT_BYTES
-          || queuedStdoutFrames >= MAX_PENDING_STDOUT_WRITES)) {
-    console.error(`[sidecar] 出站队列已超限，错误帧（${error}）不再排队`)
-    return
-  }
-  if (pendingBytes === 0) {
-    queuedStdoutFrames = 0
-    backpressureNotices = 0
-  }
-  queuedStdoutFrames += 1
-  process.stdout.write(text)
-}
-
-// stdout 协议行写（单线程写原子；绝不允许其他代码写 stdout）。safeStringify 对不可
-// JSON 化值的非 JSON 文本会被 Swift 侧当非协议帧丢弃且不结算 → invoke 永久悬挂；这里
-// 严格序列化：失败时有 id 回合法错误帧，否则 loud 丢弃，绝不写非协议字节。
-function writeProtocolLine(frame: unknown): boolean {
-  let line: string | null = null
-  try {
-    line = JSON.stringify(frame)
-  } catch {
-    line = null
-  }
-  if (line === undefined || line === null) {
-    const id = (frame as { id?: unknown } | null)?.id
-    if (typeof id === 'number') { writeBoundedErrorFrame(id, 'sidecar-frame-not-serializable') }
-    console.error('[sidecar] 协议帧不可序列化（已丢弃，绝不写非协议字节）：' + String(safeStringify(frame)))
-    return false
-  }
-  // 出站帧门（同源常量 MAX_PROTOCOL_FRAME_BYTES）：超限帧绝不写出——Swift LineReader 会
-  // 溢出重同步，>4 MiB 的结果帧 fail-closed 作废该会话全部未决请求。有 id 回合法错误帧；
-  // 无 id 的 edge/notify loud 丢弃（edge 由 node 侧超时兜底；notify 单向、core 不可见）。
-  // 快判：UTF-16 单元数 × 4 是 UTF-8 字节上界，≤ MAX/4 必然合规；中间带才算精确字节。
-  const lineBytes = line.length * 4 <= MAX_PROTOCOL_FRAME_BYTES
-    ? line.length
-    : Buffer.byteLength(line, 'utf8')
-  if (lineBytes > MAX_PROTOCOL_FRAME_BYTES) {
-    const id = (frame as { id?: unknown } | null)?.id
-    console.error(
-      `[sidecar] 出站帧超过上限（> ${MAX_PROTOCOL_FRAME_BYTES} 字节，实际 ${Buffer.byteLength(line, 'utf8')} 字节）——拒绝发送（出站门）`,
-    )
-    if (typeof id === 'number') { writeBoundedErrorFrame(id, 'sidecar-frame-too-large') }
-    return false
-  }
-  // 有界背压（非阻塞）：字节（MAX_PENDING_STDOUT_BYTES）+ 排队帧数（MAX_PENDING_STDOUT_WRITES）
-  // 双上限。字节上限限制卡住的数据量；帧数上限限制 Node 排队 write request（只限字节时上百万个
-  // 1 字节帧仍会让 RSS 线性增长）。任一超限即拒发，拒发回帧自身也有配额；空闲路径免一次扫描。
-  const pendingBytes = process.stdout.writableLength
-  if (pendingBytes > 0) {
-    const exactBytes = Buffer.byteLength(line, 'utf8')
-    if (pendingBytes + exactBytes + 1 > MAX_PENDING_STDOUT_BYTES
-        || queuedStdoutFrames >= MAX_PENDING_STDOUT_WRITES) {
-      const id = (frame as { id?: unknown } | null)?.id
-      console.error(
-        `[sidecar] 出站缓冲超过上限（队内 ${pendingBytes} 字节 / ${queuedStdoutFrames} 帧；本帧 ${exactBytes} 字节）——拒发（有界背压）`,
-      )
-      if (typeof id === 'number' && backpressureNotices < 64) {
-        backpressureNotices++
-        process.stdout.write(
-          JSON.stringify({ id, ok: false, error: 'sidecar-frame-backpressure' }) + '\n',
-        )
-      }
-      return false
-    }
-  } else {
-    queuedStdoutFrames = 0        // 队内清零 = 上一轮背压结束：配额与帧计数重置
-    backpressureNotices = 0
-  }
-  queuedStdoutFrames += 1
-  process.stdout.write(line + '\n')
-  return true
-}
+const { writeProtocolLineResult } = createProtocolWriter(process.stdout, retryRendererDelivery, safeStringify)
+function writeProtocolLine(frame: unknown): boolean { return writeProtocolLineResult(frame) === 'queued' }
 
 const pendingEdges = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>()
 let nextEdgeId = 1
@@ -287,7 +202,7 @@ const nodeEdges = createNodeEdges({
     })
   },
   sendNotify(event, payload) {
-    writeProtocolLine({ notify: event, payload })
+    return writeProtocolLineResult({ notify: event, payload })
   },
   // 入站汇：Swift 深链与渲染器生命周期事件经 __host.deepLink / __host.rendererLifecycle
   // 原样进 core 权威状态机（归一化去重/队列；ready 位复位 + in-flight requeue/drain）。
@@ -297,9 +212,7 @@ const nodeEdges = createNodeEdges({
   onRendererLifecycle(event) {
     onRendererLifecycle(event)
   },
-  // 关窗/退出决策投影：事实取自无头 ctx（chamber settings 实时 holder +
-  // LOCAL_RUNNING_STATES × localProcessAlive），决策由 chamber-settings 两个纯函数合成。
-  projectQuitFacts(input) {
+  async projectQuitFacts(input) {
     if (headless === null) {
       throw new Error('sidecar-edges:quit-facts-before-ctx-ready')
     }
@@ -309,16 +222,24 @@ const nodeEdges = createNodeEdges({
       input.recoveryAvailable,
       input.quitRequested,
     )
-    const risk = computeQuitRisk({
-      quitConfirmation: facts.quitConfirmation,
-      localRunning: facts.localRunning,
-      updateDownloadReady: facts.updateDownloadReady,
-    })
+    if (!input.quitRequested || (!facts.quitConfirmation && !input.updatePending)) {
+      return { hideOnClose, quitNeedsConfirm: false, quitReasons: [] }
+    }
+    const activity = await localTaskProtection.inspect('quit', input.updatePending)
+    const quitReasons: string[] = []
+    if (activity.activeTasks) quitReasons.push('active-tasks')
+    if (activity.scheduledTasks) quitReasons.push('scheduled-tasks')
     return {
       hideOnClose,
-      quitNeedsConfirm: risk.needsConfirm,
-      quitReasons: risk.reasons,
+      quitNeedsConfirm: quitReasons.length > 0,
+      quitReasons,
+      installToken: activity.installToken,
     }
+  },
+  updateTasks(input) {
+    return input.action === 'prepare'
+      ? localTaskProtection.prepare(input.token)
+      : localTaskProtection.inspect(input.action === 'inspect-quit' ? 'quit' : 'inspect', true)
   },
   // 原生更新阶段入站：__host.nativeUpdatePhase → headless 更新控制器（同一 UpdateState
   // 投影）。装配完成前 loud 拒绝，绝不静默丢弃用户可见阶段；控制器单源。
@@ -383,7 +304,8 @@ async function handleInboundLine(line: string): Promise<void> {
   const hostInbound = Object.values(HOST_INBOUND).includes(method as (typeof HOST_INBOUND)[keyof typeof HOST_INBOUND])
   try {
     if (hostInbound) {
-      const outcome = nodeEdges.handleHostInbound(method, payload ?? null)
+      const decision = nodeEdges.handleHostInbound(method, payload ?? null)
+      const outcome = decision instanceof Promise ? await decision : decision
       // __host.systemResume 是双腿消费点：core 回灌（onSystemResume → held/push 状态机）之外，
       // 装配侧补唤醒后重探陈旧 transport（叶自带早退，失败 loud 且绝不反噬本帧）。
       if (method === HOST_INBOUND.systemResume) {
@@ -433,6 +355,12 @@ const dshPath = resolveSidecarBuiltinDshWorkspace({
 if (args.dshPath === null && dshPath !== null) {
   console.log('[sidecar] dev 内建 dsh 工作区回退：' + dshPath)
 }
+if (process.argv[2] === '--recover-local-profile') {
+  const { recoverLocalProfile } = await import('./local-profile-recovery.ts')
+  const result = await recoverLocalProfile(args.userDataDir, dshPath)
+  await new Promise<void>(resolve => { process.stdout.write(`${JSON.stringify(result)}\n`, () => resolve()) })
+  process.exit(result.ok ? EXIT_GRACEFUL : EXIT_STARTUP_FAILURE)
+}
 const shellVersion = ((): string => {
   try {
     const pkg = JSON.parse(readFileSync(path.join(moduleDir, 'package.json'), 'utf8')) as { version?: string }
@@ -445,6 +373,7 @@ const shellVersion = ((): string => {
 let headless: HeadlessCtxAssembly | null = null
 let ctx: ShellAssemblyCtx | null = null
 let controlPlaneInstance: Awaited<ReturnType<typeof createControlPlane>> | null = null
+const localTaskProtection = createLocalTaskProtection(() => controlPlaneInstance)
 /** <userData> host-root 租约（R2 §3.6 L2）：boot 首段取得，两条写者腿静止后释放。 */
 let hostRootLease: StateRootLease | null = null
 let shuttingDown = false
@@ -594,8 +523,17 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
         canExposeLocal: () => true,
       }
     : (headless!.localSpawnGates as unknown as SpawnGateShape)
+  const recovery = createLocalRecoveryDiagnostics(args.userDataDir, payload => {
+    writeProtocolLine({ notify: 'localHostFailure', payload })
+  })
+  const hostLauncher = path.join(moduleDir, isPackagedSidecarRuntime() ? 'local-host-launcher.js' : 'local-host-launcher.ts')
   const controlPlane = createControlPlane({
     port: args.port ?? 17500,
+    localConnectionOptions: {
+      parentIpc: true,
+      installedHostArgs: argv => installedDiagnosticHostArgs(hostLauncher, argv),
+      observeHostSpawn: recovery.observeHostSpawn,
+    },
     stateDir: stateRootDir(args.userDataDir),
     // 宿主 PATH 无 pnpm 时供给随包 launcher（design 02 §3.1）；与 main.ts 同参。
     pnpmEntry: headless!.pnpmEntry,
@@ -622,7 +560,9 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
         ? { packagedDshWorkspace: dshPath } : {}),
     },
     getDshWorkspacePath: () => spawnGates.getDshWorkspacePath(),
-    canStartLocal: () => spawnGates.canStartLocal(),
+    canStartLocal: () => localTaskProtection.preparing
+      ? { ok: false, reason: 'update-installing' }
+      : spawnGates.canStartLocal(),
     canExposeLocal: () => spawnGates.canExposeLocal(),
   })
 
@@ -637,6 +577,7 @@ const nativeUpdater: NativeUpdaterBridge | undefined = args.nativeUpdater === 's
   console.log('[sidecar] control plane listening on http://127.0.0.1:' + controlPlane.port)
   perfMark('planeListening')
   controlPlaneInstance = controlPlane
+  recovery.bind(controlPlane)
 
   // plane 晚绑定（代理注册/会话 refresh/restart 宿主腿/connectionState 投影/
   // onLocalStateChange 订阅）→ 启动尾部（refreshRuntimeEvidence + 运行时启动事务）。

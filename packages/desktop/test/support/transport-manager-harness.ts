@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SpawnOptions } from 'node:child_process'
 import { createTransportManager } from '../../transport-manager.ts'
-import type { TransportManagerOptions } from '../../transport-manager.ts'
+import type { TransportManagerDeps, TransportManagerOptions } from '../../transport-manager.ts'
 import type { HostKeyGuard } from '../../host-key.ts'
 import type { TransportInstanceInput, TransportInstanceSpec, TransportKind, TransportProvider, TransportStatusProjection, TransportVerifyResult, SpawnedProcess } from '../../transport-provider.ts'
 import { sshProvider } from '../../ssh-provider.ts'
@@ -74,6 +74,7 @@ export function makeManager(t: TestContext, overrides: {
   options?: TransportManagerOptions
   instances?: TransportInstanceInput[]
   random?: () => number
+  connectionAdmission?: TransportManagerDeps['connectionAdmission']
   provider?: TransportProvider
   /** Shrink the provider's declared ready-probe budget (the real ssh provider
    *  declares 5s/20s; a test that overrides `probeTimeoutMs` must also shrink
@@ -121,6 +122,7 @@ export function makeManager(t: TestContext, overrides: {
         : undefined),
     allocatePort: overrides.allocatePort ?? (async () => 43123),
     random: overrides.random,
+    connectionAdmission: overrides.connectionAdmission,
     hostKey: overrides.hostKey,
     options: {
       readyTimeoutMs: 100,

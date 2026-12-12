@@ -15,7 +15,6 @@
 import { CHAMBER_COVERED_FACTORY_IDS, CHAMBER_COVERED_IDS, SEED_PLATFORM_IDS } from './chamber-covered.ts'
 import { graphGapKindFor, type GraphGapKind } from './source-readiness.ts'
 import type { SyncedConfigValues } from './synced-config.ts'
-import { CHAT_IMPORT_PACKAGE_ID } from './client-plugin-patches.ts'
 import { BundlePatchRefusal } from './patched-bundle-load.ts'
 // Boot-graph wire validators are UPSTREAM's own — never hand-rolled — imported
 // by real-source relative path because the renderer has no install-tree copy
@@ -29,7 +28,7 @@ type ClientIsolation = 'script' | 'style' | 'scriptandstyle'
 type ClientIsolationFlags = ReturnType<typeof parseClientIsolation>
 
 import type { PluginGraphDiagnostic, PluginGraphDiagnosticState } from '@dsh-chamber/dsh-chamber-client-core'
-import { hadSchedulingGap, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import { observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import { classifyObservation, isAdmissible } from '@dsh-chamber/dsh-stream-state'
 import { postUnary, type UnaryPostOutcome } from '@dsh-chamber/dsh-chamber-client-core/wire-common'
 import { HttpBudgetUnscheduledError, httpBudgetLaneFor, httpBudgetLeaseFor, httpBudgetSourceIdFromProxyPath, runWithHttpBudget } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
@@ -126,6 +125,16 @@ class HostGraphChannelError extends Error {
   }
 }
 
+class HostGraphTransportError extends Error {
+  readonly schedulingGap: boolean
+
+  constructor(error: unknown, schedulingGap: boolean) {
+    super(wrapGraphTransportFailure(error))
+    if (error instanceof Error) this.name = error.name
+    this.schedulingGap = schedulingGap
+  }
+}
+
 /**
  * Fetch the instance's host boot graph over the reverse proxy. Resolves the
  * composed `entries` rows, or null when the instance is not ready yet (proxy
@@ -157,6 +166,7 @@ export async function fetchHostGraph(basePath: string, readAheadSignal?: AbortSi
   // try (a no-randomUUID environment folds the throw into the local wire error).
   const budgetSource = httpBudgetSourceIdFromProxyPath(basePath)
   let outcome: UnaryPostOutcome
+  let schedulingGap = false
   try {
     outcome = await runWithHttpBudget({
       sourceId: budgetSource,
@@ -168,17 +178,32 @@ export async function fetchHostGraph(basePath: string, readAheadSignal?: AbortSi
       queueDeadlineAt: Date.now() + (readAheadSignal === undefined ? 1_500 : 150),
       label: 'host-graph:clientGraph/graph',
       ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
-    }, () => postUnary(basePath, 'clientGraph/graph', {}, {
-      rpcId: crypto.randomUUID(),
-      ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
-    }))
+    }, async () => {
+      const pageSchedule = observePageScheduling()
+      try {
+        const answer = await postUnary(basePath, 'clientGraph/graph', {}, {
+          rpcId: crypto.randomUUID(),
+          ...(readAheadSignal === undefined ? {} : { signal: readAheadSignal }),
+        })
+        // A body read can expire after the headers arrive. Preserve that
+        // transport outcome instead of reporting it as malformed JSON.
+        const error = answer.jsonError
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw error
+        return answer
+      } catch (error) {
+        schedulingGap = pageSchedule.hadGap()
+        throw error
+      } finally {
+        pageSchedule.dispose()
+      }
+    })
   } catch (error) {
     // A budget refusal is page-local: nothing was attempted and the caller
     // records ONE unbooked summary line per fetch run (never a graph gap).
     if (error instanceof HttpBudgetUnscheduledError) {
       throw new HostGraphNotAttemptedError(error.message)
     }
-    throw new Error(wrapGraphTransportFailure(error))
+    throw new HostGraphTransportError(error, schedulingGap)
   }
   // Shared HTTP/envelope classification; only this boot-policy mapping stays
   // local: 503 → null, channel failure → typed error, malformed → Error, ok → rows.
@@ -306,7 +331,8 @@ const KERNEL_ADOPTED_IDS: readonly string[] = [
  *  - the shell seed's platform words ({@link SEED_PLATFORM_IDS}), and
  *  - the kernel-adopted ids above.
  * Everything else covered is permanently unresolvable: the deliberate skips
- * (hmr / directory-picker-native) are never loaded; the deferred families
+ * (hmr / directory-picker-native / ui-react — the last one is skipped BECAUSE the
+ * composite provides its ids) are never loaded; the deferred families
  * (the desktop account family among them, its onboarding overlay gated off at build
  * time) are mounted with `ctx.plugin` but never register a module-table factory;
  * page-own and replaced official rows register nothing either.
@@ -314,9 +340,10 @@ const KERNEL_ADOPTED_IDS: readonly string[] = [
  * which is why every qualifying id is reported the same way. Only this merge knows
  * the covered/factory/kernel sets without a round trip, so it names the miss here.
  * Requests are matched suffix-stripped as the kernel does; first-screen factories, the
- * seed's platform words and kernel-adopted ids are satisfied, not reported, while kept
- * peers and every other non-covered id are OUTSIDE the domain. Seed ∩ factory = ∅, yet
- * a covered seed word stays satisfied via SEED_PLATFORM_IDS (pinned by test). Three
+ * seed's platform words, the composite boot row's provided ids and kernel-adopted ids
+ * are satisfied, not reported, while kept peers and every other non-covered id are
+ * OUTSIDE the domain. Seed ∩ factory = ∅, yet a covered seed word stays satisfied via
+ * SEED_PLATFORM_IDS (pinned by test). Three
  * boundaries: only the `external` WIRE form is judged (a bundle's bare `inject`-style
  * require was already dropped by toExtraRows and stays the kernel fix's failure face),
  * and the verdict assumes the composite entry EVALUATED — a failed prefetch is not re-derived.
@@ -699,34 +726,34 @@ export async function collectExtraRows(
             }
           } else {
             reachedHost = true
-          // The evidence classifier owns "is this a source fact?": a WebKit cancellation
-          // (superseded) or a deadline that expired while the page was not scheduled
-          // (unscheduled) is NOT one (design 14 §D4) — book nothing, retry in budget.
-          const verdict = classifyObservation({
-            outcome: 'error',
-            errorName: error instanceof Error ? error.name : undefined,
-            errorMessage: error instanceof Error ? error.message : String(error),
-            schedulingGap: hadSchedulingGap(attemptStartedAt, Date.now()),
-          })
-          const detail = {
-            instance: instanceId,
-            attempt,
-            windowMs: Date.now() - attemptStartedAt,
-            reason: error instanceof Error ? error.message : String(error),
-          }
-          if (!isAdmissible(verdict)) {
-            // 取消不是来源事实（挂载被取代 / 我们自己的拆除 / 页面被节流）：不落任何判定，
-            // 在同一有界预算内重试。旧形态把它读成通道失败，把 graph-unreachable 钉在来源上
-            // 交给一次性自愈，留下一个只能手动重载的空壳（实机 P5）。
-            recordEvidence('host-graph', verdict, detail, false)
-            cancelled = true
-          } else {
-            // Non-503 channel failures are NOT transient: fail fast (a hung fetch
-            // already consumed its 30s timeout; retrying would only stack them).
-            recordEvidence('host-graph', verdict, detail, true)
-            lastError = error
-            return { rows: null, error: lastError, starting: false, cancelled: false, notAttempted, reachedHost }
-          }
+            // The evidence classifier owns "is this a source fact?": a WebKit cancellation
+            // (superseded) or a deadline that expired while the page was not scheduled
+            // (unscheduled) is NOT one (design 14 §D4) — book nothing, retry in budget.
+            const verdict = classifyObservation({
+              outcome: 'error',
+              errorName: error instanceof Error ? error.name : undefined,
+              errorMessage: error instanceof Error ? error.message : String(error),
+              schedulingGap: error instanceof HostGraphTransportError && error.schedulingGap,
+            })
+            const detail = {
+              instance: instanceId,
+              attempt,
+              windowMs: Date.now() - attemptStartedAt,
+              reason: error instanceof Error ? error.message : String(error),
+            }
+            if (!isAdmissible(verdict)) {
+              // 取消不是来源事实（挂载被取代 / 我们自己的拆除 / 页面被节流）：不落任何判定，
+              // 在同一有界预算内重试。旧形态把它读成通道失败，把 graph-unreachable 钉在来源上
+              // 交给一次性自愈，留下一个只能手动重载的空壳（实机 P5）。
+              recordEvidence('host-graph', verdict, detail, false)
+              cancelled = true
+            } else {
+              // Non-503 channel failures are NOT transient: fail fast (a hung fetch
+              // already consumed its 30s timeout; retrying would only stack them).
+              recordEvidence('host-graph', verdict, detail, true)
+              lastError = error
+              return { rows: null, error: lastError, starting: false, cancelled: false, notAttempted, reachedHost }
+            }
           }
         }
         if (attempt < retry.attempts) await retry.sleep(retry.delayMs)
@@ -1098,9 +1125,10 @@ export async function collectExtraRows(
       // A page-budget refusal is "never dispatched", not a load verdict: it is deferred
       // (below) WITHOUT a source diagnostic; only real load failures report.
       const realKeptFailures = keptFailures.filter(failure => !(failure.error instanceof HttpBudgetUnscheduledError))
+      // A refusal can exempt only its own row. A shared combo may contain other rows.
       const blockingFailure = realKeptFailures.find(({ row, error }) =>
-        !(error instanceof BundlePatchRefusal && (error.omitOptionalRow
-          || (row.id === CHAT_IMPORT_PACKAGE_ID && error.packageId === row.id))))
+        !(error instanceof BundlePatchRefusal && error.omitOptionalRow
+          && error.packageId === row.id))
       for (const failure of keptFailures) {
         if (failure.error instanceof HttpBudgetUnscheduledError) budgetDeferredRows.push(failure)
       }

@@ -1,17 +1,18 @@
 /** Per-source sort menu and inline workspace rename. */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { usePaintedSourceSearch } from './sidebar-painted.ts'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { renameWorkspaceForSource } from '@dsh-chamber/dsh-chamber-client-core/workspace-mutations'
 import type { RenameTarget } from './sidebar-context.ts'
 import type { RunAction } from './sidebar-root-actions.ts'
 
-export function useSidebarMenus({ servers, runAction, painted }: {
+export function useSidebarMenus({ servers, runAction, painted, collapsed }: {
   servers: readonly ChamberServerAggregate[]
   runAction: RunAction
   /** Shell-level hook: it runs ABOVE SidebarPaintedContext, so the gate is passed in. */
   painted: boolean
+  collapsed: boolean
 }) {
   const [renaming, setRenaming] = useState<RenameTarget | null>(null)
 
@@ -19,23 +20,18 @@ export function useSidebarMenus({ servers, runAction, painted }: {
   // `${sourceId}/…` key could collide with a real workspace's key (workspace ids are
   // wire directory names — one could be literally `sort`); it also allows only ONE sort menu.
   const [sortMenuOpen, setSortMenuOpen] = useState<string | null>(null)
-  // Close the sort menu when its source can no longer render the anchor (source
-  // vanished, disconnected, or a snapshot error with no open search capsule), or the
-  // state leaks and the menu pops open unprompted on reconnect. Shell-wide, because
-  // the per-source sections are UNMOUNTED on the collapsed rail.
+  // Drop the intent when its seat disappears. The retained shell must not
+  // reopen an old menu on return, reconnect or sidebar expansion.
+  const canShowMenu = painted && !collapsed
   // Only the open menu's source and its capsule visibility can affect the anchor.
-  const searchExpanded = usePaintedSourceSearch(sortMenuOpen, search => search?.expanded === true, painted)
-  useEffect(() => {
+  const searchExpanded = usePaintedSourceSearch(sortMenuOpen, search => search?.expanded === true, canShowMenu)
+  useLayoutEffect(() => {
     if (sortMenuOpen === null) return
     const server = servers.find(candidate => candidate.id === sortMenuOpen)
-    if (server === undefined) {
-      setSortMenuOpen(null)
-      return
-    }
-    if (!server.connected || (server.aggregateError !== undefined && !searchExpanded)) {
+    if (!canShowMenu || server?.connected !== true || (server.aggregateError !== undefined && !searchExpanded)) {
       setSortMenuOpen(null)
     }
-  }, [servers, sortMenuOpen, searchExpanded])
+  }, [canShowMenu, servers, sortMenuOpen, searchExpanded])
 
   // A rename armed on a row that leaves the projection (workspace deleted elsewhere,
   // source snapshot dropped / disconnect) must not stay armed invisibly — it would
@@ -60,6 +56,6 @@ export function useSidebarMenus({ servers, runAction, painted }: {
     })
   }
   return {
-    renaming, setRenaming, sortMenuOpen, setSortMenuOpen, commitRename,
+    renaming, setRenaming, sortMenuOpen: canShowMenu ? sortMenuOpen : null, setSortMenuOpen, commitRename,
   }
 }

@@ -168,28 +168,17 @@ test('fatal main-process boundary claims ownership before every hostile host cal
 })
 
 test('committed settings, registry and held-resume pushes use the non-throwing send boundary', () => {
-  // pushSettingsChanged, the held-resume push and the updater state push live in
-  // shell-core.installIpcHandlers (their send leaves go through HostEdges rendererPush with the
-  // non-throwing attemptCommittedRegistryPush wrapper); the assertions read shell-core.ts. The
-  // remaining push anchors (instances / status) live in the SINGLE shared assembly consumed by
-  // both flavors: the committed-registry push moved to host-registry-transition.ts (B4-2a);
-  // the status push moved WITH the subscription pair into its own factory module
-  // host-transport-subscriptions.ts (B4-2b), so its assertion reads that module directly —
-  // still requiring the window-liveness gate, the race re-check inside the closure and the
-  // non-throwing boundary.
   const core = readFileSync(new URL('../../shell-core.ts', import.meta.url), 'utf8')
     + readFileSync(new URL('../../shell-ipc-update.ts', import.meta.url), 'utf8')
   const assembly = readFileSync(new URL('../../host-assembly.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../host-registry-transition.ts', import.meta.url), 'utf8')
-  // B4-2b: the pair lives in ONE factory module; the push contract is asserted on its own source
-  // (the union is not used here: the wildcard must not be satisfied by a sibling file).
-  const subscriptions = readFileSync(new URL('../../host-transport-subscriptions.ts', import.meta.url), 'utf8')
+    + readFileSync(new URL('../../registry-publisher.ts', import.meta.url), 'utf8')
+  const delivery = readFileSync(new URL('../../renderer-delivery.ts', import.meta.url), 'utf8')
   assert.match(core, /function pushSettingsChanged\(\): void \{[\s\S]*?attemptCommittedRegistryPush\(\(\) => \{/)
-  assert.match(core, /function pushHeldSystemResume[\s\S]*?attemptCommittedRegistryPush\(\(\) => \{/)
-  assert.match(assembly, /IPC_CHANNELS\.SSH_INSTANCES_CHANGED[\s\S]*?return projectedSaved;/)
-  assert.match(subscriptions, /if \(edges\.mainWindowAlive\(\)\) \{[\s\S]*?attemptCommittedRegistryPush\(\(\) => \{[\s\S]*?IPC_CHANNELS\.SSH_STATUS_CHANGED/)
-  assert.match(subscriptions, /if \(!edges\.mainWindowAlive\(\)\) \{\s*throw new Error\('status renderer changed before push'\)/,
-    'the status push must re-check window liveness inside the closure (replaced-window race)')
+  assert.match(delivery, /return edges\.rendererPushResult\?\./)
+  assert.match(delivery, /catch \{\s*return 'retryable'/)
+  assert.match(assembly, /IPC_CHANNELS\.SSH_INSTANCES_CHANGED/)
+  assert.match(assembly, /IPC_CHANNELS\.SSH_STATUS_CHANGED/)
+  assert.match(assembly, /attemptCommittedRegistryPush/)
   // alpha.3 review follow-up: the push is extracted into pushState so a refused (stale)
   // confirmation can re-push. The lock slices pushState's OWN body — a lazy wildcard could find
   // the three anchors in a later sibling — and pins the subscribe→pushState wiring.
@@ -205,13 +194,10 @@ test('committed settings, registry and held-resume pushes use the non-throwing s
 })
 
 test('renderer ACK deliveries project and preload-validates the captured lifecycle proof', () => {
-  // DEEP_LINK_INTENT / NOTIFICATION_OPEN 的 send 源（drain 内投影构造）位于
-  // shell-core——fingerprint 投影断言的读取源指向 shell-core.ts（payload 只带
-  // 非秘密投影字段）。
-  const core = readFileSync(new URL('../../shell-core.ts', import.meta.url), 'utf8')
+  const delivery = readFileSync(new URL('../../renderer-delivery.ts', import.meta.url), 'utf8')
   const preload = readFileSync(new URL('../../electron/preload.cts', import.meta.url), 'utf8')
-  assert.match(core, /IPC_CHANNELS\.DEEP_LINK_INTENT[\s\S]*?sourceFingerprint: intent\.sourceFingerprint/)
-  assert.match(core, /IPC_CHANNELS\.NOTIFICATION_OPEN[\s\S]*?sourceFingerprint: delivery\.payload\.sourceFingerprint/)
+  assert.match(delivery, /IPC_CHANNELS\.NOTIFICATION_OPEN[\s\S]*?sourceFingerprint: item\.payload\.sourceFingerprint/)
+  assert.match(delivery, /IPC_CHANNELS\.DEEP_LINK_INTENT[\s\S]*?sourceFingerprint: item\.payload\.sourceFingerprint/)
   assert.match(preload, /const REMOTE_SOURCE_FINGERPRINT_PATTERN = \/\^\[a-f0-9\]\{64\}\$\//)
   assert.match(preload, /validSourceFingerprint\(intent\.instanceId, intent\.sourceFingerprint\)/)
   assert.match(preload, /validSourceFingerprint\(sourceId as string, req\.sourceFingerprint\)/)

@@ -55,10 +55,16 @@ export function registerSshPluginHandlers(ctx: ShellIpcCtx): void {
     const token: ExactOwnershipToken = begun.token;
     const ownsSeed = () => hostPackageSeeding.owns(token) && ownsRemoteTarget(target);
     try {
+      const hostArm = sm.status(id)?.hostArm ?? null
+      // unknown != proven previous: stay permissive, but never silent (design 02 §3.9).
+      if (hostArm === null) {
+        if (ownsSeed()) sm.appendLog(id, 'info', 'chamber host 包注入：远端宿主代次未知（连接未就绪或尚未完成代次探测），按当前代次继续；若注入后相关域不可用，请先升级远端 dsh')
+      }
       const result = await seedRemoteChamberHostPackages(
         scopedExecForTarget(target, ownsSeed),
         target.spec,
         seeds,
+        { hostArm },
       );
       if (!ownsSeed()) return { ok: false, error: 'ssh instance changed while host seed was in progress' };
       // Surface the outcome in the instance's ring-buffer log (never a silent modification).

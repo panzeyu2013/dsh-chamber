@@ -239,9 +239,9 @@ function collectUpstreamReference() {
 // ---------------------------------------------------------------------------
 
 /** Innermost `selector { body }` pairs. `@media` wrappers nest, so the outer
- *  block never matches — which is what we want: the exemptions are keyed by
- *  the rule's own selector. */
-const RULE = /([^{}]*)\{([^{}]*)\}/g
+ *  block never matches. Start at brace boundaries so a rejected selector
+ *  is scanned once instead of retrying from every character in its text. */
+const RULE = /(?:^|(?<=[{}]))([^{}]*)\{([^{}]*)\}/g
 
 /** `border[-side]: <width>px solid var(--dsw-alias-…)`. */
 const SOLID_BORDER = /border(?:-(?:top|right|bottom|left))?\s*:\s*([0-9.]+)px\s+solid\s+var\(\s*(--dsw-alias-[a-z0-9-]+)/g

@@ -32,7 +32,7 @@
  * 快照与 gateway 事实源**同形**，直接喂 App 既有的 applySessionFacts 管线（同一份事实、
  * 同一套完成判定）。
  */
-import { factAtSignatureBucket, hadSchedulingGap, isRecord, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import { factAtSignatureBucket, isRecord, observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import type { CarrierPermit } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
 import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { shouldRunBackgroundPhase } from './background-phase.ts'
@@ -697,7 +697,7 @@ export interface SourceMuxStatus {
 export interface SourceMuxFacts {
   start(): void
   stop(): void
-  reconcile(): void
+  reconcile(reason?: 'resume'): void
   status(): SourceMuxStatus
 }
 
@@ -1123,7 +1123,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
    * unary 带 deadline：半死隧道下 fetch 可能永不落定，到点 abort + reject，调用方照
    * 既有降级路径计数，绝不永久挂起。
    */
-  async function rpc(method: string, payload: unknown, timeoutMs: number, controller: AbortController): Promise<unknown> {
+  async function rpc(
+    method: string, payload: unknown, timeoutMs: number, controller: AbortController, onDispatched: () => void,
+  ): Promise<unknown> {
     const rpcId = 'mux-' + Math.random().toString(36).slice(2, 12)
     const { signal } = controller
     // Budget gate: only a GRANTED slot may call fetch. A request whose deadline
@@ -1154,6 +1156,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       // The generation may have been cancelled after the queue granted its
       // slot and before this continuation resumed.
       signal.throwIfAborted()
+      onDispatched()
       const interrupted = new Promise<never>((_resolve, reject) => {
         onAbort = () => reject(signal.reason)
         signal.addEventListener('abort', onAbort, { once: true })
@@ -1344,8 +1347,11 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     const atRevision = eventRevision
     let value: unknown
     const startedAt = now()
+    let pageSchedule: ReturnType<typeof observePageScheduling> | undefined
     try {
-      value = await rpc('session/list', { args: { _request: {} } }, baselineTimeoutMs, controller)
+      value = await rpc('session/list', { args: { _request: {} } }, baselineTimeoutMs, controller, () => {
+        pageSchedule = observePageScheduling(now())
+      })
     } catch (error) {
       if (stopped || atGeneration !== generation || request !== baselineRequest) return
       // 失败 = 本次连接事实不可信（不能静默：必须能区分「没完成」与「观察者坏了」）。
@@ -1359,8 +1365,8 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
         outcome: 'error',
         errorName: neverDispatched ? 'TimeoutError' : (error instanceof Error ? error.name : undefined),
         errorMessage: failureText(error),
-        schedulingGap: hadSchedulingGap(startedAt, now()),
-        dispatched: neverDispatched ? false : true,
+        schedulingGap: pageSchedule?.hadGap(now()),
+        dispatched: pageSchedule !== undefined,
       })
       const detail = {
         source: deps.sourceId,
@@ -1368,7 +1374,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
         budgetMs: baselineTimeoutMs,
         windowMs: now() - startedAt,
         reason: failureText(error),
-        dispatched: !neverDispatched,
+        dispatched: pageSchedule !== undefined,
         queuedMs: typeof (error as { queuedMs?: unknown }).queuedMs === 'number'
           ? (error as { queuedMs: number }).queuedMs
           : 0,
@@ -1388,6 +1394,8 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
         scheduleBaselineFailureRetry()
       }
       return
+    } finally {
+      pageSchedule?.dispose()
     }
     if (stopped || atGeneration !== generation || request !== baselineRequest) return
     if (atRevision !== eventRevision) {
@@ -2043,11 +2051,15 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       // 基线从连接 open 后取；连接失败时不得宣称已有可信事实。
       connect()
     },
-    reconcile(): void {
+    reconcile(reason): void {
       if (stopped || (cancelOpening && socket === null)) return
       // 相位恢复时把兜底节拍也拉回 30s：只补一轮 baseline 不够——隐藏期武装的 5 分钟
       // 自愈 timer 仍在途，不重臂会让恢复后最长再等 5 分钟才回到常态对账。
       armReconcile()
+      if (reason === 'resume' && socketReady && baselineTrusted && lastTrustedBaselineAt !== null) {
+        const age = now() - lastTrustedBaselineAt
+        if (age >= 0 && age < reconcileIntervalMs / 2) return
+      }
       runBaseline()
     },
     stop(): void {

@@ -307,6 +307,11 @@ test('⑥ 缺 payload Node / 无执行位 / 缺 office 资产 → loud（runtime
   try {
     writeFileSync(path.join(sidecar, 'sidecar.js'), '// fake')
     writeFileSync(path.join(sidecar, 'package.json'), '{}')
+    await assert.rejects(
+      runFixtureBuildSwiftApp(argv(sidecar), { log: () => {}, error: () => {} }),
+      /缺少 local-host-launcher\.js/,
+    )
+    writeFileSync(path.join(sidecar, 'local-host-launcher.js'), '// fake')
     // ① payload 内没有 Node → loud（单 Node 下顶层 helper 不被接受）。
     await assert.rejects(
       runFixtureBuildSwiftApp(argv(sidecar), { log: () => {}, error: () => {} }),
@@ -418,17 +423,18 @@ test('⑭ 缺 renderer dist/web 又要产出归档 → fail-closed；--skip-web-
       ]), { log: () => {}, error: () => {} }),
       /renderer dist\/web 缺失或不完整/,
     )
-    // 合法 dist（含 index.html）→ 装配成功且文件被拷入（--no-zip --no-dmg 也要求
-    // web 界面：release 正式腿就是这个形状）。
-    // 装配门还会断言**已拷入字节**携带 scoper 标记，因此夹具
-    // 必须是一个真实的页面产物形状，而不是只有一个 index.html。
+    // Vite 可把入口安装调用和实现拆到两个页面 chunk。
     const goodDist = path.join(out, 'good-web-dist')
     mkdirSync(path.join(goodDist, 'assets'), { recursive: true })
-    writeFileSync(path.join(goodDist, 'index.html'), '<!doctype html><title>t</title><script src="/assets/main-x.js"></script>')
+    const entry = '<script type="module" crossorigin src="./assets/main-x.js"></script>'
+    const preload = '<link rel="modulepreload" crossorigin href="./assets/scope-x.js">'
+    writeFileSync(path.join(goodDist, 'index.html'), `<!doctype html>${entry}${preload}`)
     writeFileSync(
       path.join(goodDist, 'assets', 'main-x.js'),
-      'data-chamber-svg-scope chamber-csvg globalThis.__chamberSvgScopeInstalled = installSvgResourceScope()',
+      'import { i } from "./scope-x.js";globalThis.__chamberSvgScopeInstalled=i()',
     )
+    const scoperChunk = 'export function i(){document.documentElement.setAttribute("data-chamber-svg-scope","chamber-csvg")}'
+    writeFileSync(path.join(goodDist, 'assets', 'scope-x.js'), scoperChunk)
     const webAlias = path.join(out, 'web-alias')
     symlinkSync(goodDist, webAlias)
     assert.throws(() => verifyWebDistInput(webAlias, { checkout: goodDist, log: () => {} }), /打包前输入断言失败/)
@@ -437,28 +443,38 @@ test('⑭ 缺 renderer dist/web 又要产出归档 → fail-closed；--skip-web-
       '--skip-build', '--skip-sidecar', '--no-sign', '--no-zip', '--no-dmg',
     ]), { log: () => {}, error: () => {} })
     assert.ok(existsSync(appLayout(out).webDist + '/index.html'), 'web dist 必须随装配进 .app')
-    // 负控 1：有 index.html 但没有可检查的页面 chunk → fail-closed（否则空壳能进 .app）。
+    // 注释中的脚本无法启动页面。
     const noChunk = path.join(out, 'no-chunk-web-dist')
     mkdirSync(noChunk, { recursive: true })
-    writeFileSync(path.join(noChunk, 'index.html'), '<!doctype html><title>t</title>')
+    writeFileSync(path.join(noChunk, 'index.html'), `<!doctype html><!--${entry}-->`)
     await assert.rejects(
       runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
         '--out', out, '--web-dist', noChunk,
         '--skip-build', '--skip-sidecar', '--no-sign', '--no-zip', '--no-dmg',
       ]), { log: () => {}, error: () => {} }),
-      /没有可检查的页面 chunk/,
+      /没有可检查的页面入口/,
     )
-    // 负控 2：有 chunk 但构建把 scoper 摇掉了（缺标记）→ fail-closed。
+    // 孤立的旧 chunk 无法证明当前页面带了 scoper。
     const staleChunk = path.join(out, 'stale-web-dist')
     mkdirSync(path.join(staleChunk, 'assets'), { recursive: true })
-    writeFileSync(path.join(staleChunk, 'index.html'), '<!doctype html><title>t</title>')
-    writeFileSync(path.join(staleChunk, 'assets', 'main-x.js'), 'export const nothing = 1')
+    writeFileSync(path.join(staleChunk, 'index.html'), `<!doctype html>${entry}`)
+    writeFileSync(path.join(staleChunk, 'assets', 'main-x.js'), 'function i(){}globalThis.__chamberSvgScopeInstalled=i()')
+    writeFileSync(path.join(staleChunk, 'assets', 'scope-x.js'), scoperChunk)
     await assert.rejects(
       runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
         '--out', out, '--web-dist', staleChunk,
         '--skip-build', '--skip-sidecar', '--no-sign', '--no-zip', '--no-dmg',
       ]), { log: () => {}, error: () => {} }),
-      /没有任何 chunk 携带 SVG scoper 标记/,
+      /缺少 SVG scoper 标记（data-chamber-svg-scope、chamber-csvg）/,
+    )
+    writeFileSync(path.join(staleChunk, 'index.html'), `<!doctype html>${entry}${preload}`)
+    writeFileSync(path.join(staleChunk, 'assets', 'main-x.js'), 'globalThis.__chamberSvgScopeInstalled=null')
+    await assert.rejects(
+      runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
+        '--out', out, '--web-dist', staleChunk,
+        '--skip-build', '--skip-sidecar', '--no-sign', '--no-zip', '--no-dmg',
+      ]), { log: () => {}, error: () => {} }),
+      /缺少 SVG scoper 标记（__chamberSvgScopeInstalled=<call>）/,
     )
     // 显式跳过 → 允许缺位（局部装配形状）。
     await runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
@@ -537,13 +553,13 @@ test('㉑ G40 dist/web 过滤：*.map 与 .vite/ 不进 .app（与 Electron buil
     const dist = path.join(out, 'web-dist')
     mkdirSync(path.join(dist, 'assets', '.vite'), { recursive: true })
     mkdirSync(path.join(dist, '.vite'), { recursive: true })
-    writeFileSync(path.join(dist, 'index.html'), '<!doctype html>')
+    writeFileSync(path.join(dist, 'index.html'), '<!doctype html><script type="module" src="./assets/app.js"></script>')
     writeFileSync(path.join(dist, 'perf-sizes.json'), '{}')
     // 装配门要求真实页面 chunk 携带 scoper 标记（本用例测的是过滤规则，
     // 因此夹具必须是「合法页面产物」形状，否则会被那道门先拦下）。
     writeFileSync(
       path.join(dist, 'assets', 'app.js'),
-      'data-chamber-svg-scope chamber-csvg globalThis.__chamberSvgScopeInstalled = installSvgResourceScope()',
+      'function i(){document.documentElement.setAttribute("data-chamber-svg-scope","chamber-csvg")}globalThis.__chamberSvgScopeInstalled=i()',
     )
     writeFileSync(path.join(dist, 'assets', 'app.js.map'), '{"version":3}')
     writeFileSync(path.join(dist, '.vite', 'manifest.json'), '{"a":1}')

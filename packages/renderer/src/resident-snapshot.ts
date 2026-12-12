@@ -1,10 +1,10 @@
 /**
- * 常驻壳页面级快照的纯构建器（N-ctx 壳常驻 v1.1，D2 的投影半边）。
+ * 常驻壳诊断快照的纯构建器。
  *
  * 单一职责：把「挂载集合 + 活态视图 + shell 状态 + 标签 + 已释放历史 + 活动时刻」投影成
  * `ResidentSnapshot`（页面级契约在 client-core 的 resident-store.ts）。判定与数据采集都不在这里：
  * DOM 节点数由调用方注入（`domNodes`），时钟由调用方给 `now`。因此本模块零运行期 import，
- * 可直接用 node:test 直测；常驻阀只做接线与订阅。
+ * 可直接用 node:test 直测。
  *
  * 两条契约（design 05 §4.1 / design 15 §D5）：
  * - 状态词表 active / resident / booting / failed / released 全部**可被产出**：挂载壳按
@@ -21,7 +21,7 @@ import type {
   ResidentSourceFact,
 } from '@dsh-chamber/dsh-chamber-client-core'
 
-/** 常驻阀需要的最小 shell 状态面（结构兼容 shell.ts 的 ShellState，不引入其运行期依赖）。 */
+/** 常驻诊断需要的最小 shell 状态面。 */
 export interface ResidentShellFactLike {
   readonly booted: boolean
   readonly error: string | null
@@ -37,9 +37,8 @@ export interface ResidentSnapshotInputs {
   readonly labels: Readonly<Record<string, string>>
   /** 已释放但仍注册的来源（壳与视图均已卸载）；与 mounted 的交集会被防御性剔除。 */
   readonly releasedIds: ReadonlySet<string>
-  readonly autoPrewarmed: { has(id: string): boolean }
   readonly lastActiveAt: Readonly<Record<string, number>>
-  /** 本次决策的单调钟时刻（同一时基：performance.now 毫秒）。 */
+  /** 本次采样的单调钟时刻（同一时基：performance.now 毫秒）。 */
   readonly now: number
   /** 设置面板当前目标来源（面板打开期间该壳不可释放；缺席/null = 无目标）。 */
   readonly settingsTargetId?: string | null
@@ -99,7 +98,6 @@ export function buildResidentSnapshot(input: ResidentSnapshotInputs): ResidentSn
         ? { lastActiveAt, hiddenSinceMs: Math.max(0, input.now - lastActiveAt) }
         : {}),
       ...(domNodes === undefined || domNodes <= 0 ? {} : { domNodes }),
-      ...(input.autoPrewarmed.has(id) ? { autoPrewarmed: true } : {}),
       ...(input.settingsTargetId !== undefined && input.settingsTargetId !== null && input.settingsTargetId === id
         ? { settingsTarget: true }
         : {}),

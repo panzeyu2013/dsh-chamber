@@ -37,6 +37,12 @@ const ADMITTED_2026_12_01 = [
   ['dsh-client-ui-renderer/src/client/document-viewport.ts', 'document viewport snapshots'],
 ] as const
 
+const ADMITTED_2026_12_07 = [
+  ['dsh-api-session-controller/src/client/sessions/manager.ts', 'buildListSnapshot'],
+  ['dsh-api-session-controller/src/client/sessions/service.ts', 'projectList'],
+  ['dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts', 'streaming tail growth'],
+] as const
+
 const ADMITTED_EARLIER = [
   'dsh-client-shortcuts/src/client/dom.ts',
   'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx',
@@ -46,6 +52,14 @@ test('the maintainer ruling admits each of the six named interaction groups', ()
   const reasons = new Map(VENDOR_PATCHES.map(patch => [patch.vendorFile, patch.reason]))
   for (const [vendorFile, group] of ADMITTED_2026_12_01) {
     assert.ok(reasons.get(vendorFile)?.includes(`ADMITTED (2026-12-01 maintainer ruling: ${group})`), vendorFile)
+  }
+})
+
+test('the 2026-12-07 owner ruling admits the three remaining pending groups', () => {
+  const reasons = new Map(VENDOR_PATCHES.map(patch => [patch.vendorFile, patch.reason]))
+  for (const [vendorFile, group] of ADMITTED_2026_12_07) {
+    assert.ok(reasons.get(vendorFile)?.includes('ADMITTED (2026-12-07 owner ruling:'), vendorFile)
+    assert.ok(reasons.get(vendorFile)?.includes(group), vendorFile + ' must name its group')
   }
 })
 

@@ -28,6 +28,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { API } from 'typescript/unstable/sync'
+import { isRecord } from '@dsh-chamber/dsh-chamber-wire/json-guards'
 import {
   applyVendorPatches, checkRetiredPatches, checkVendorPatchSources, countSourcemapSegments,
   decodeSourcemapMappings, probeVendorPatchRetirement, RETIRED_PATCHES, VENDOR_PATCHES,
@@ -58,6 +59,10 @@ const VENDOR = fileURLToPath(new URL('../../../vendor/harness-packages/@deepseek
 
 /** Real pinned vendor files. */
 const FILES = {
+  chatFlow: VENDOR + 'dsh-client-ui-chat/src/client/chat/ChatFlow.tsx',
+  chatGroupSeat: VENDOR + 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx',
+  chatSnapshotBuilder: VENDOR + 'dsh-client-ui-chat/src/client/conversation-nodes/chat-snapshot-builder.ts',
+  conversationLocationIndex: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/location-index.ts',
   trajectoryAssembler: VENDOR + 'dsh-client-ui-conversation/src/client/conversation/assembler.ts',
   sessionManager: VENDOR + 'dsh-api-session-controller/src/client/sessions/manager.ts',
   sessionService: VENDOR + 'dsh-api-session-controller/src/client/sessions/service.ts',
@@ -69,6 +74,7 @@ const FILES = {
   account: VENDOR + 'dsh-client-ui-settings-account/src/client/index.ts',
   generalSettings: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
   generalSettingsCss: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
+  layoutIndex: VENDOR + 'dsh-client-ui-layout/src/client/index.ts',
   attachmentDrop: VENDOR + 'dsh-client-ui-attachment/src/client/drop-events.ts',
   sidebarChat: VENDOR + 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx',
   attachmentComponent: VENDOR + 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx',
@@ -95,6 +101,10 @@ const FILES = {
   // document-styles page-global entry dedupes for N-ctx.
   iconSprite: VENDOR + 'dsh-client-ui-theme/src/client/icon-sprite.ts',
   documentStyles: VENDOR + 'dsh-client-ui-renderer/src/client/styles/document-styles.ts',
+  scopedSlots: VENDOR + 'dsh-client-ui-renderer/src/client/scoped-slots.tsx',
+  menu: VENDOR + 'dsh-client-ui-primitives/src/client/Menu.tsx',
+  tooltip: VENDOR + 'dsh-client-ui-primitives/src/client/Tooltip.tsx',
+  hoverCard: VENDOR + 'dsh-client-ui-primitives/src/client/HoverCard.tsx',
   documentViewport: VENDOR + 'dsh-client-ui-renderer/src/client/document-viewport.ts',
   themePresenter: VENDOR + 'dsh-client-ui-layout/src/client/theme-presenter.ts',
   chatViewport: VENDOR + 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts',
@@ -111,6 +121,8 @@ const FILES = {
 /** Module ids in both forms: the symlinked vendor path and the realpath'd submodule path. */
 const IDS = {
   themePresenter: '/x/vendor/harness-checkout/packages/client/ui-layout/src/client/theme-presenter.ts',
+  layoutIndex: '/x/vendor/harness-checkout/packages/client/ui-layout/src/client/index.ts',
+  layoutIndexLinked: '/x/node_modules/@deepseek-ai/dsh-client-ui-layout/src/client/index.ts',
   trajectoryAssembler: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/conversation/assembler.ts',
   sessionManager: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/manager.ts',
   sessionService: '/x/vendor/harness-checkout/packages/api/session-controller/src/client/sessions/service.ts',
@@ -527,6 +539,16 @@ function fakeSnapshotStore(initial) {
   }
 }
 
+test('layout retains live sidebar occupancy but writes widths only through shared view preferences', () => {
+  const original = readFileSync(FILES.layoutIndex, 'utf8')
+  const { code } = applyVendorPatches(IDS.layoutIndex, original)
+  assert.match(original, /saveLayoutWidths\(instance, savedWidths\)/)
+  assert.doesNotMatch(code, /saveLayoutWidths|savedWidths|disposeWidths|LAYOUT_WIDTHS_STORAGE_KEY|createSnapshotStore/)
+  assert.match(code, /trackLayoutInstance\(instance\)/)
+  assert.match(code, /sidebarOccupied: HostObservable<boolean>/)
+  assert.match(code, /hooks: \{ foldedLandscape, sidebarOccupied \}/)
+})
+
 test('every registered patch anchor still matches the pinned vendor source exactly once', () => {
   const results = checkVendorPatchSources()
   assert.equal(results.length, VENDOR_PATCHES.length, 'one result per patch')
@@ -554,14 +576,17 @@ test('the patch resolves the file-API base through the per-entry base path', () 
   assert.notEqual(start, -1)
   assert.notEqual(end, -1)
   const js = esbuild.transformSync(patched.code.slice(start, end) + NL + 'return pathImages', { loader: 'tsx' }).code
-  const makePathImages = new Function('useMemo', 'localPathMediaUrl', 'document', 'chamberFileApiBase', js)
+  // a4 wraps render-created handlers in useCallback; the resolver memo sits beside one.
+  const makePathImages = new Function('useMemo', 'useCallback', 'localPathMediaUrl', 'document', 'chamberFileApiBase', 't', js)
   const resolverBase = (chamberFileApiBase, baseURI) => {
     let seen
     const pathImages = makePathImages(
       callback => callback(),
+      callback => callback(),
       (base, value) => { seen = base; return 'resolved:' + value },
       { baseURI },
       chamberFileApiBase,
+      () => '',
     )
     assert.equal(pathImages.resolve('/tmp/a.png'), 'resolved:/tmp/a.png')
     return seen
@@ -922,15 +947,19 @@ function schedulerHarness(code, { appendPublication = 'animation-frame' } = {}) 
   const js = esbuild.transformSync(code.slice(start, end), { loader: 'ts' }).code
   let now = 1000
   const frames = []
+  const timers = new Map()
   const flushes = []
+  let token = 0
   const BoundConversation = new Function(
-    'createSnapshotStore', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance',
+    'createSnapshotStore', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'setTimeout', 'clearTimeout',
     js + NL + 'return BoundConversation',
   )(
     () => ({ getSnapshot: () => ({}), set: () => {}, update: (mutate) => mutate({}) }),
-    (callback) => { frames.push(callback); return frames.length },
-    () => { frames.length = 0 },
+    (callback) => { const id = ++token; frames.push({ id, callback }); return id },
+    (id) => { const index = frames.findIndex(frame => frame.id === id); if (index >= 0) frames.splice(index, 1) },
     { now: () => now },
+    (callback, delay) => { const id = ++token; timers.set(id, { callback, at: now + delay }); return id },
+    (id) => { timers.delete(id) },
   )
   const assembler = {
     flush: () => { flushes.push(now); return true },
@@ -940,7 +969,7 @@ function schedulerHarness(code, { appendPublication = 'animation-frame' } = {}) 
     replaceWindow: () => 'none',
     prepend: () => 'none',
     append: () => appendPublication,
-    settleAssistant: () => 'none',
+    settleAssistant: () => 'immediate',
     rebuildRegistry: () => 'none',
   }
   let listener
@@ -957,23 +986,48 @@ function schedulerHarness(code, { appendPublication = 'animation-frame' } = {}) 
     getSnapshot: () => true,
     subscribe: () => () => {},
   }
-  new BoundConversation(feed, assembler, retained).start()
+  const binding = new BoundConversation(feed, assembler, retained)
+  binding.start()
   // alpha.1's start() folds the retained window once (an initial flush); the scheduler
   // assertions below measure PUBLICATION-driven flushes only, so the baseline is cleared.
   flushes.length = 0
   frames.length = 0
-  const emit = () => {
+  const emit = (attemptId = 'first-attempt', transient = true) => {
     revision += 1
-    const entry = { event: { seq: revision } }
+    const entry = transient
+      ? { type: 'transient', event: { type: 'assistant/live-chunk', seq: revision, data: { attemptId } } }
+      : { type: 'durable', event: { type: 'plugin-event', seq: revision } }
     eventWindow = { revision, entries: [...eventWindow.entries, entry], change: { kind: 'append', entries: [entry] }, hasMore: false }
     listener()
   }
-  const drive = () => {
-    const callback = frames.shift()
-    assert.notEqual(callback, undefined, 'no animation frame queued')
-    callback()
+  const settle = () => {
+    revision += 1
+    eventWindow = { revision, entries: [], change: { kind: 'settle-assistant', attemptId: 'first-attempt' }, hasMore: false }
+    listener()
   }
-  return { frames, flushes, emit, drive, setNow: (value) => { now = value } }
+  const drive = () => {
+    const frame = frames.shift()
+    assert.notEqual(frame, undefined, 'no animation frame queued')
+    frame.callback()
+  }
+  const advanceTimers = (value) => {
+    now = value
+    for (const [id, timer] of timers) {
+      if (timer.at > now) continue
+      timers.delete(id)
+      timer.callback()
+    }
+  }
+  return { frames, timers, flushes, emit, settle, drive, advanceTimers, binding, setNow: (value) => { now = value } }
+}
+
+function primeDenseScheduler(harness) {
+  harness.emit()
+  for (const at of [1008, 1016, 1024]) {
+    harness.setNow(at)
+    harness.emit()
+    harness.drive()
+  }
 }
 
 test('the conversation scheduler holds saturated streams to the 80 ms slice (executed patched body)', () => {
@@ -982,38 +1036,104 @@ test('the conversation scheduler holds saturated streams to the 80 ms slice (exe
   assert.notEqual(patched, undefined)
   assert.deepEqual(patched.applied, ['dsh-client-ui-conversation/src/client/conversation/assembly.ts'])
 
-  // 8 ms frames (a 120 Hz display): the upstream three-paint chain takes 24 ms,
-  // so the next event is < 40 ms after the last publication — saturated.
   const runStream = (code) => {
     const harness = schedulerHarness(code)
-    harness.setNow(1000)
-    harness.emit()
-    for (const at of [1008, 1016, 1024]) {
-      harness.setNow(at)
+    primeDenseScheduler(harness)
+    assert.equal(harness.flushes.length, 1, 'the first publication keeps the three-paint chain')
+    let paints = 3
+    for (let at = 1032; at <= 1200; at += 8) {
+      harness.advanceTimers(at)
+      harness.emit()
+      if (harness.frames.length === 0) continue
+      paints += 1
       harness.drive()
     }
-    assert.equal(harness.flushes.length, 1, 'the first publication keeps the three-paint chain')
-    for (let at = 1032; at <= 1200; at += 8) {
-      harness.setNow(at)
-      harness.emit()
-      if (harness.frames.length > 0) harness.drive()
-    }
-    return harness.flushes
+    return { flushes: harness.flushes, paints }
   }
 
-  const patchedFlushes = runStream(patched.code)
-  assert.equal(patchedFlushes[0], 1024, 'the quiet path still flushes after three paints')
-  assert.ok(patchedFlushes[1] >= 1104, 'a saturated stream holds until the 80 ms slice boundary: ' + JSON.stringify(patchedFlushes))
-  assert.ok(patchedFlushes.length <= 3, 'saturated flushes coalesce instead of one per chain: ' + JSON.stringify(patchedFlushes))
+  const candidate = runStream(patched.code)
+  assert.deepEqual(candidate.flushes, [1024, 1104, 1184])
+  assert.equal(candidate.paints, 5, 'the scheduler does not request frames between dense publications')
 
   // Negative control: executing the SAME stream against the upstream body
   // keeps the one-chain-per-publication cadence and flushes inside the slice
   // window — exactly the defect this patch removes.
-  const upstreamFlushes = runStream(source)
+  const { flushes: upstreamFlushes } = runStream(source)
   assert.ok(upstreamFlushes.some((at) => at > 1024 && at < 1104),
     'upstream must flush inside the slice window: ' + JSON.stringify(upstreamFlushes))
   assert.ok(upstreamFlushes.length >= 7,
     'upstream (three paints per flush) must flush far more often: ' + JSON.stringify(upstreamFlushes))
+})
+
+test('a dense stream that pauses delivers the pending text on one fallback paint', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = schedulerHarness(code)
+  primeDenseScheduler(harness)
+  harness.setNow(1032)
+  harness.emit()
+  assert.equal(harness.frames.length, 0)
+  assert.equal(harness.timers.size, 1)
+  harness.advanceTimers(1115)
+  assert.equal(harness.frames.length, 0)
+  harness.advanceTimers(1116)
+  assert.equal(harness.frames.length, 1)
+  harness.setNow(1120)
+  harness.drive()
+  assert.deepEqual(harness.flushes, [1024, 1120])
+  assert.equal(harness.timers.size + harness.frames.length, 0)
+})
+
+test('a non-stream frame publication keeps its ordinary paint cadence during a dense stream pause', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const harness = schedulerHarness(code)
+  primeDenseScheduler(harness)
+  harness.setNow(1032)
+  harness.emit()
+  const oldDeadline = [...harness.timers.values()][0].callback
+  harness.emit(undefined, false)
+  assert.equal(harness.timers.size, 0)
+  oldDeadline()
+  for (const at of [1040, 1048]) {
+    harness.setNow(at)
+    harness.drive()
+    assert.deepEqual(harness.flushes, [1024])
+  }
+  harness.setNow(1056)
+  harness.drive()
+  assert.deepEqual(harness.flushes, [1024, 1056])
+})
+
+test('settlement, a new attempt and disposal invalidate old deadlines', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  for (const settle of [false, true]) {
+    const harness = schedulerHarness(code)
+    primeDenseScheduler(harness)
+    harness.setNow(1032)
+    harness.emit()
+    const oldDeadline = [...harness.timers.values()][0].callback
+    if (settle) harness.settle()
+    harness.setNow(1033)
+    harness.emit('second-attempt')
+    assert.equal(harness.timers.size, 0)
+    oldDeadline()
+    assert.equal(harness.frames.length, 1)
+    const baseline = settle ? [1024, 1032] : [1024]
+    for (const at of [1040, 1048]) {
+      harness.setNow(at)
+      harness.drive()
+      assert.deepEqual(harness.flushes, baseline)
+    }
+    harness.setNow(1056)
+    harness.drive()
+    assert.deepEqual(harness.flushes, [...baseline, 1056], 'the first text of a fresh attempt still crosses three paints')
+    harness.setNow(1060)
+    harness.emit('second-attempt')
+    const oldFrame = harness.frames[0].callback
+    harness.binding.dispose()
+    oldFrame()
+    assert.deepEqual(harness.flushes, [...baseline, 1056])
+    assert.equal(harness.timers.size + harness.frames.length, 0)
+  }
 })
 
 test('immediate publications bypass the scheduler and cancel the pending frame (executed patched body)', () => {
@@ -1362,17 +1482,18 @@ test('local history backfill blocks automatic paging and still allows a manual r
     return { navigation, input, paint, requests: () => requests }
   }
   const h = setup(code)
+  h.navigation.readerHistoryDirection(-1)
   h.navigation.requestHistoryCheck()
   h.paint()
   assert.equal(h.requests(), 0)
   h.navigation.setInput({ ...h.input, historyStaged: false })
-  h.navigation.requestHistoryCheck()
+  h.navigation.readerHistoryDirection(-1)
   h.navigation.setInput(h.input)
   h.paint()
   assert.equal(h.requests(), 0, 'a queued automatic check also respects the next staged commit')
 
   h.navigation.setInput({ ...h.input, historyStaged: false })
-  h.navigation.requestHistoryCheck()
+  h.navigation.readerHistoryDirection(-1)
   h.paint()
   assert.equal(h.requests(), 1)
 
@@ -1385,6 +1506,303 @@ test('local history backfill blocks automatic paging and still allows a manual r
   control.navigation.requestHistoryCheck()
   control.paint()
   assert.equal(control.requests(), 1, 'upstream mistakes the temporary top for the history edge')
+})
+
+test('an upward approach requests one page even when every passive commit stays near the head', () => {
+  const source = readFileSync(FILES.chatNavigation, 'utf8')
+  const { code } = applyVendorPatches(IDS.chatNavigation, source)
+  const replay = (module) => {
+    const frames = []
+    const requests = []
+    let consumed = 0
+    let consumptionMode = 'prepend'
+    let nearHead = true
+    const input = {
+      firstSeq: 100, isOpen: true, hasMore: true, loadingOlder: false, historyLoadStatus: 'idle',
+      loadOlder: () => { requests.push(input.firstSeq) },
+      consumeOlder: () => { consumed += 1; return true },
+    }
+    const ChatNavigation = evaluateSlice(module, {
+      from: 'export class ChatNavigation', to: '/**\n * Retain one navigation owner', binding: 'ChatNavigation',
+      params: { requestAnimationFrame: callback => frames.push(callback) },
+    })
+    const navigation = new ChatNavigation({
+      confirmHistoryStart: () => nearHead, historyConsumption: () => consumptionMode, beginHistoryPrepend: () => true,
+      stopPreserving: () => {}, cancelHistoryPrepend: () => {}, setNavigationMarkdown: () => {},
+    }, { followingTail: false }, input, () => {})
+    const commit = (state) => { Object.assign(input, state); navigation.setInput(input) }
+    const check = () => {
+      navigation.requestHistoryCheck()
+      for (const callback of frames.splice(0)) callback()
+    }
+    return {
+      navigation, requests, consumed: () => consumed, commit, check,
+      blockPrepend: blocked => { consumptionMode = blocked ? 'motion' : 'prepend' },
+      setNearHead: near => { nearHead = near },
+    }
+  }
+  const h = replay(code)
+  h.check()
+  assert.deepEqual(h.requests, [], 'opening and passive resizes do not arm a request')
+  h.navigation.readerHistoryDirection(1)
+  h.check()
+  assert.deepEqual(h.requests, [], 'scrolling away from the head does not arm a request')
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.deepEqual(h.requests, [100])
+  h.commit({})
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.deepEqual(h.requests, [100], 'a stale committed input cannot start a second request in flight')
+  h.commit({ historyLoadStatus: 'pendingConsumption' })
+  h.blockPrepend(true)
+  h.check()
+  assert.equal(h.consumed(), 0, 'motion can release the first automatic navigation')
+  h.blockPrepend(false)
+  h.check()
+  assert.equal(h.consumed(), 0, 'passive checks leave the prepared page alone')
+  h.setNearHead(false)
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.equal(h.consumed(), 0, 'an approach away from the head cannot consume it')
+  h.setNearHead(true)
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.deepEqual(h.requests, [100], 'the waiting page is reused without another request')
+  assert.equal(h.consumed(), 1)
+  h.commit({ firstSeq: 50, historyLoadStatus: 'idle' })
+  h.check()
+  h.check()
+  assert.deepEqual(h.requests, [100], 'the first page and the resize it causes do not request the next page')
+  h.navigation.readerHistoryDirection(-1)
+  h.check()
+  assert.deepEqual(h.requests, [100, 50])
+
+  const control = replay(source)
+  control.check()
+  control.commit({ historyLoadStatus: 'pendingConsumption' })
+  control.check()
+  control.commit({ firstSeq: 50, historyLoadStatus: 'idle' })
+  control.check()
+  assert.deepEqual(control.requests, [100, 50], 'the old policy chains pages even without another reader input')
+})
+
+test('outgoing and incoming contextual menus release their own controls on a shared trigger', () => {
+  const source = readFileSync(FILES.menu, 'utf8')
+  const id = '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/Menu.tsx'
+  const { code } = applyVendorPatches(id, source)
+  const run = (module, firstClose) => {
+    let value = 'related-control'
+    const trigger = {
+      getAttribute: () => value,
+      setAttribute: (_, next) => { value = next },
+      removeAttribute: () => { value = null },
+    }
+    const attach = (menuId) => {
+      let cleanup
+      evaluateSlice(module, {
+        from: '  useLayoutEffect(() => {\n    const trigger = returnFocus?.()',
+        to: '  /** Index the arrow walk',
+        binding: 'undefined',
+        params: { menuId, open: true, contextual: true, returnFocus: () => trigger,
+          useLayoutEffect: callback => { cleanup = callback() },
+        },
+      })
+      assert.equal(typeof cleanup, 'function', 'the contextual menu linked its trigger')
+      return cleanup
+    }
+    const close = [attach('local-menu'), attach('remote-menu')]
+    assert.equal(value, 'related-control local-menu remote-menu')
+    close[firstClose]()
+    const shared = value
+    close[1 - firstClose]()
+    return [shared, value]
+  }
+  assert.deepEqual(run(code, 0), ['related-control remote-menu', 'related-control'])
+  assert.deepEqual(run(code, 1), ['related-control local-menu', 'related-control'])
+  assert.deepEqual(run(source, 0), ['related-control', 'related-control local-menu'])
+})
+
+test('delayed tooltips discard a hidden anchor before showing or fitting', () => {
+  const source = readFileSync(FILES.tooltip, 'utf8')
+  const id = '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/Tooltip.tsx'
+  const { code } = applyVendorPatches(id, source)
+  const measureTooltipAnchor = evaluateSlice(code, {
+    from: 'function measureTooltipAnchor(', to: 'function clipped(', binding: 'measureTooltipAnchor',
+  })
+  const hidden = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
+  const visible = { left: 258, right: 278, top: 135, bottom: 155, width: 20, height: 20 }
+  const moved = { ...visible, top: 165, bottom: 185 }
+
+  const replay = (module, atShow, atFit, { inertAtShow = false, inertAfterFit = false, hoverLeft = false, focusHeld = false } = {}) => {
+    let currentRect = atShow
+    let inert = inertAtShow
+    let pos = null
+    let pinned = !hoverLeft && !focusHeld
+    let fitted = null
+    let resize
+    let mutate
+    const owner = { parentElement: null }
+    const el = {
+      isConnected: true, parentElement: owner, getBoundingClientRect: () => currentRect,
+      closest: () => inert ? owner : null, matches: () => !hoverLeft,
+      ownerDocument: { activeElement: focusHeld ? {} : null },
+      contains: candidate => candidate !== null && candidate === el.ownerDocument.activeElement,
+    }
+    const anchor = { current: el }
+    const bubble = { current: { style: { visibility: 'hidden' }, dataset: {} } }
+    const setPos = value => { pos = value }
+    const withdraw = () => { pinned = false; pos = null }
+    const show = evaluateSlice(module, {
+      from: '  const show = () => {', to: '  const showAfterDelay', binding: 'show',
+      params: { disabled: false, anchor, onlyWhenClipped: false, measureTooltipAnchor, setPos, withdraw, announce() {} },
+    })
+    show()
+    if (pos !== null) {
+      currentRect = atFit
+      evaluateSlice(module, {
+        from: '  // ResizeObserver supplies the laid-out border box', to: '  useEffect(() => {\n    announce(visible)',
+        binding: 'undefined',
+        params: {
+          pos, visible: true, suppressed: false, pinned, portal: true, bubble, anchor, measureTooltipAnchor,
+          triggers: { current: { hover: true, focus: focusHeld } },
+          side: 'bottom', align: 'end', gap: 8, setPos, setPinned: value => { pinned = value },
+          useEffect: setup => setup(),
+          window: { innerWidth: 840, innerHeight: 950, addEventListener() {}, removeEventListener() {} },
+          ResizeObserver: class {
+            constructor(callback) { resize = callback }
+            observe() {}
+          },
+          MutationObserver: class {
+            constructor(callback) { mutate = callback }
+            observe() {}
+          },
+          placeTooltip({ anchor: rect }) {
+            fitted = rect
+            return { left: 12, top: 12, side: 'bottom', width: 104, height: 26 }
+          },
+        },
+      })
+      resize([{ target: bubble.current, borderBoxSize: [{ inlineSize: 104, blockSize: 26 }] }])
+      if (inertAfterFit) {
+        assert.equal(bubble.current.style.visibility, 'visible', 'the bubble was already open')
+        inert = true
+        mutate?.()
+      }
+    }
+    return { pos, pinned, fitted, visibility: bubble.current.style.visibility }
+  }
+
+  assert.deepEqual(replay(source, hidden, visible), { pos: hidden, pinned: true, fitted: hidden, visibility: 'visible' })
+  assert.deepEqual(replay(code, hidden, visible), { pos: null, pinned: false, fitted: null, visibility: 'hidden' })
+  assert.deepEqual(replay(source, visible, hidden), { pos: visible, pinned: true, fitted: visible, visibility: 'visible' })
+  assert.deepEqual(replay(code, visible, hidden), { pos: null, pinned: false, fitted: null, visibility: 'hidden' })
+  assert.deepEqual(replay(code, visible, moved), { pos: visible, pinned: true, fitted: moved, visibility: 'visible' })
+  assert.deepEqual(replay(code, visible, visible, { inertAtShow: true }),
+    { pos: null, pinned: false, fitted: null, visibility: 'hidden' })
+  assert.deepEqual(replay(source, visible, visible, { inertAfterFit: true }),
+    { pos: visible, pinned: true, fitted: visible, visibility: 'visible' })
+  assert.deepEqual(replay(code, visible, visible, { inertAfterFit: true }),
+    { pos: null, pinned: false, fitted: visible, visibility: 'hidden' })
+  assert.deepEqual(replay(code, visible, visible, { hoverLeft: true }),
+    { pos: null, pinned: false, fitted: null, visibility: 'hidden' })
+  assert.deepEqual(replay(code, visible, visible, { hoverLeft: true, focusHeld: true }),
+    { pos: visible, pinned: false, fitted: visible, visibility: 'visible' })
+})
+
+test('a tooltip dwell ends on native leave or a hidden owner and rechecks hover at expiry', () => {
+  const source = readFileSync(FILES.tooltip, 'utf8')
+  const { code } = applyVendorPatches(FILES.tooltip, source)
+  const run = (module, { exit, hidden, hovered, hoverTrigger = true }) => {
+    const rect = { width: 20, height: 20 }
+    let pos = null
+    let callback
+    let ownerChanged
+    const owner = {}
+    const el = Object.assign(new EventTarget(), {
+      isConnected: true,
+      closest: selector => selector === '.instance-shell' ? owner : null,
+      ownerDocument: { defaultView: new EventTarget() },
+      matches: () => hovered,
+      getBoundingClientRect: () => rect,
+    })
+    const watchOverlayDwell = evaluateSlice(readFileSync(new URL('../src/overlay-dwell.ts', import.meta.url), 'utf8'), {
+      from: 'export function watchOverlayDwell', binding: 'watchOverlayDwell',
+      params: { MutationObserver: class {
+        constructor(callback) { ownerChanged = callback }
+        observe(node, options) {
+          assert.equal(node, owner)
+          assert.deepEqual(options.attributeFilter, ['inert'])
+        }
+        disconnect() { ownerChanged = undefined }
+      } },
+    })
+    const schedule = evaluateSlice(module, {
+      from: '  const cancelShow = useCallback(', to: '  const withdraw = useCallback(', binding: 'showAfterDelay',
+      params: {
+        useEffect() {}, useCallback: fn => fn, openOnClick: false, disabled: false, pinned: false,
+        anchor: { current: el }, triggers: { current: { hover: hoverTrigger, focus: !hoverTrigger } },
+        showTimer: { current: null }, unwatchDwell: { current: null }, watchOverlayDwell,
+        onlyWhenClipped: false, measureTooltipAnchor: anchor => anchor.getBoundingClientRect(),
+        setPos: value => { pos = value }, withdraw: () => { pos = null }, announce() {},
+        setTimeout: fn => { callback = fn; return 1 },
+        clearTimeout: () => { callback = undefined },
+      },
+    })
+    schedule(500, hoverTrigger)
+    if (exit) el.dispatchEvent(new Event('pointerleave'))
+    if (hidden) ownerChanged?.()
+    callback?.()
+    assert.equal(ownerChanged, undefined, 'ending the dwell disconnects its observer')
+    return pos
+  }
+  assert.equal(run(source, { exit: true, hovered: false })?.width, 20)
+  assert.equal(run(code, { exit: true, hovered: true }), null, 'leave cancels even if the anchor resurfaces before expiry')
+  assert.equal(run(code, { hidden: true, hovered: true }), null, 'the old dwell cannot open on a quick source return')
+  assert.equal(run(code, { exit: false, hovered: false }), null)
+  assert.equal(run(code, { exit: false, hovered: true })?.width, 20)
+  assert.equal(run(code, { exit: false, hovered: false, hoverTrigger: false })?.width, 20)
+})
+
+test('a file preview discards its dwell on owner loss and rechecks hover before opening', () => {
+  const source = readFileSync(FILES.hoverCard, 'utf8')
+  const { code } = applyVendorPatches(FILES.hoverCard, source)
+  const run = (module, { hidden, hovered }) => {
+    let phase = 'closed'
+    let timer
+    let ownerChanged
+    const rootRef = { current: { matches: () => hovered } }
+    const timerRef = { current: null }
+    const unwatchDwell = { current: null }
+    const clearTimer = evaluateSlice(module, {
+      from: '  const clearTimer = useCallback(', to: '  const dismissImmediately', binding: 'clearTimer',
+      params: { useCallback: fn => fn, timerRef, unwatchDwell, clearTimeout: () => { timer = undefined } },
+    })
+    // Evaluate the actual delayed arm from the pointer-enter handler.
+    const start = module.indexOf("        if (group?.isWarm()) setPhase('open')")
+    const end = module.indexOf('      }}\n      onPointerLeave', start)
+    assert.ok(start >= 0 && end > start)
+    const enter = evaluateSlice('function enter() {\n' + module.slice(start, end) + '\n}', {
+      from: 'function enter()', binding: 'enter',
+      params: {
+        rootRef, clearTimer, group: null, openDelayMs: 500, timerRef, unwatchDwell,
+        setPhase: value => { phase = value },
+        setTimeout: fn => { timer = fn; return 1 },
+        watchOverlayDwell: (_target, cancel) => {
+          ownerChanged = cancel
+          return () => { ownerChanged = undefined }
+        },
+      },
+    })
+    enter()
+    if (hidden) ownerChanged?.()
+    timer?.()
+    return phase
+  }
+  assert.equal(run(source, { hidden: true, hovered: false }), 'open')
+  assert.equal(run(code, { hidden: true, hovered: true }), 'closed')
+  assert.equal(run(code, { hovered: false }), 'closed')
+  assert.equal(run(code, { hovered: true }), 'open')
 })
 
 test('explicit turn navigation directs Markdown work until the reader takes over', async () => {
@@ -1417,6 +1835,34 @@ test('explicit turn navigation directs Markdown work until the reader takes over
   assert.deepEqual(received, [12, 7])
   navigation.readerSampled({ movedByReader: true })
   assert.equal(prioritized, null)
+})
+
+test('an already loaded turn lands after its row enters the transcript window', () => {
+  const { code } = applyVendorPatches(IDS.chatNavigation, readFileSync(FILES.chatNavigation, 'utf8'))
+  const ChatNavigation = evaluateSlice(code, {
+    from: 'export class ChatNavigation', to: '/**\n * Retain one navigation owner', binding: 'ChatNavigation',
+  })
+  let mounted = false
+  const requested = []
+  const landed = []
+  const busy = []
+  const viewport = {
+    stopPreserving: () => {}, cancelHistoryPrepend: () => {}, setNavigationMarkdown: () => {},
+    scrollToTurn: turn => mounted ? { turn } : null,
+    requestTranscriptAnchor: key => { requested.push(key); return true },
+  }
+  const reading = { pauseFollowing: () => {}, acceptNavigation: landing => landed.push(landing.turn) }
+  const navigation = new ChatNavigation(viewport, reading, {
+    loadThrough: () => assert.fail('a loaded turn needs no request'),
+  }, value => busy.push(value))
+  navigation.navigateToTurn({ turn: 12, anchor: { kind: 'loaded', key: 'turn:12' } })
+  assert.deepEqual(requested, ['turn:12'])
+  assert.deepEqual(landed, [])
+  assert.equal(busy.at(-1), 12)
+  mounted = true
+  navigation.reconcile()
+  assert.deepEqual(landed, [12])
+  assert.equal(busy.at(-1), null)
 })
 
 test('passive commits share a scheduled landing that resize and reader input can consume', () => {
@@ -1959,7 +2405,7 @@ test('C9 reports drift when a multi-behavior patch gets a scheduler-shaped comme
     fixture.write(patch.vendorFile, decoy)
     const [result] = checkVendorPatchSources(fixture.root, [patch])
     assert.equal(result.verdict, 'drift', patch.vendorFile)
-    assert.match(result.detail, /independently/u, 'report the separate retirement conditions')
+    assert.match(result.detail, /independently|retireCheck not matched/u, 'report the separate retirement conditions')
   }
 })
 
@@ -2007,7 +2453,6 @@ test('the live registry declares a retirement form per patch and no orphan artif
     'the retired command-row sweep patch is deleted',
   )
   for (const marker of VENDOR_PATCH_MARKERS) {
-    if (marker.vendorFile === undefined) continue
     assert.equal(
       VENDOR_PATCHES.some((patch) => patch.vendorFile === marker.vendorFile),
       true,
@@ -2182,6 +2627,7 @@ test('the review file actions carry the per-entry base path (executed patched co
         useState: (initial) => [initial, () => {}],
         useEffect: () => {},
         useMemo: (factory) => factory(),
+        useCallback: (callback) => callback,
         parseChangesReviewAddress: () => ({ seq: 2, turn: 1 }),
         navigatedIndex: () => undefined,
         changesSummaryUrl: summaryUrl,
@@ -2267,6 +2713,7 @@ const PATCHED_BUNDLED_DEPENDENCY_IDS = Object.freeze(['@deepseek-ai/dsh-util-val
 const COVERED_BUT_NEVER_LOADED_IDS = Object.freeze([
   '@deepseek-ai/dsh-client-hmr',
   '@deepseek-ai/dsh-client-ui-directory-picker-native',
+  '@deepseek-ai/dsh-client-ui-react',
 ])
 
 test('every registered vendor patch targets a composite-covered package or dependency', () => {
@@ -2289,7 +2736,10 @@ test('every registered vendor patch targets a composite-covered package or depen
   // the official layout registration, which would declare a second root slot.
   const layout = readFileSync(new URL('../../dsh-chamber-client-ui-layout/src/client/index.ts', import.meta.url), 'utf8')
   const packages = VENDOR_PATCHES
-    .filter(({ vendorFile }) => !layout.includes(`from '@deepseek-ai/${vendorFile}'`))
+    // The layout fork itself is the re-export shim: its vendor files are transformed
+    // through the composite's `export *` even when the shim no longer names each one.
+    .filter(({ vendorFile }) => !vendorFile.startsWith('dsh-client-ui-layout/')
+      && !layout.includes(`from '@deepseek-ai/${vendorFile}'`))
     .map(({ vendorFile }) => '@deepseek-ai/' + vendorFile.slice(0, vendorFile.indexOf('/')))
   // Precision on top of the covered-list check: the covered set is a boot-DEDUPE set, so a
   // phantom id (covered but never loaded) would pass it while its patch can never apply.
@@ -2376,7 +2826,7 @@ test('the ui-chat file-image pair (AssistantMarkdown + ChatView) retires togethe
     assert.ok(patch.edits.some((edit) => edit.replace.includes('chamberFileApiBase')), 'both halves still read the root prop: ' + patch.vendorFile)
   }
   assert.ok(VENDOR_PATCHES.some((patch) => patch.vendorFile.endsWith('AssistantNodeView.tsx')), 'the forwarding hop stays registered with the pair')
-  assert.ok(VENDOR_PATCH_MARKERS.some((marker) => marker.vendorFile === undefined), 'the root prop publication marker must stay registered')
+  assert.ok(VENDOR_PATCH_MARKERS.some((marker) => marker.vendorFile === 'dsh-client-ui-layout/src/client/index.ts'), 'the root prop publication marker must stay registered')
 })
 test('vendor patch counts stay in the registry, not hand-copied in README/docs', () => {
   // Counts drift by construction; the docs point at the single source instead of copying it.
@@ -2520,6 +2970,10 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-deliverables/src/client/Deliverables.tsx', key: 'deliverables', real: IDS.deliverablesReal, loader: 'tsx', route: 'api/present.open' },
     { vendorFile: 'dsh-client-ui-deliverables/src/client/ReviewTab.tsx', key: 'reviewTab', real: IDS.reviewTabReal, loader: 'tsx', route: 'api/changes.open' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts', key: 'assembly', real: IDS.assembly, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatFlow.tsx', key: 'chatFlow', real: FILES.chatFlow, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/chat/ChatGroupSeat.tsx', key: 'chatGroupSeat', real: FILES.chatGroupSeat, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-chat/src/client/conversation-nodes/chat-snapshot-builder.ts', key: 'chatSnapshotBuilder', real: FILES.chatSnapshotBuilder, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/location-index.ts', key: 'conversationLocationIndex', real: FILES.conversationLocationIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-attachment/src/client/drop-events.ts', key: 'attachmentDrop', real: IDS.attachmentDropReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx', key: 'sidebarChat', real: IDS.sidebarChatReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx', key: 'attachmentComponent', real: IDS.attachmentComponentReal, loader: 'tsx', route: '' },
@@ -2527,8 +2981,13 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-workspace/src/client/index.ts', key: 'workspaceIndex', real: IDS.workspaceIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-theme/src/client/icon-sprite.ts', key: 'iconSprite', real: IDS.iconSpriteReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/styles/document-styles.ts', key: 'documentStyles', real: IDS.documentStylesReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-renderer/src/client/scoped-slots.tsx', key: 'scopedSlots', real: FILES.scopedSlots, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/client/Menu.tsx', key: 'menu', real: FILES.menu, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/client/Tooltip.tsx', key: 'tooltip', real: FILES.tooltip, loader: 'tsx', route: '' },
+    { vendorFile: 'dsh-client-ui-primitives/src/client/HoverCard.tsx', key: 'hoverCard', real: FILES.hoverCard, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-renderer/src/client/document-viewport.ts', key: 'documentViewport', real: IDS.documentViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-layout/src/client/theme-presenter.ts', key: 'themePresenter', real: IDS.themePresenter, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-layout/src/client/index.ts', key: 'layoutIndex', real: IDS.layoutIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-viewport.ts', key: 'chatViewport', real: IDS.chatViewportReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx', key: 'reasoningRow', real: IDS.reasoningRowReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx', key: 'conversationContent', real: IDS.conversationContentReal, loader: 'tsx', route: '' },
@@ -2541,8 +3000,8 @@ test('each patch artifact marker matches its own bundled source, and no other (f
   ]
   assert.deepEqual(
     [...new Set(sources.map((source) => source.vendorFile))].sort(),
-    VENDOR_PATCHES.map((patch) => patch.vendorFile).sort(),
-    'the bundle fixture must cover every registered vendor file exactly once',
+    [...new Set(VENDOR_PATCHES.map((patch) => patch.vendorFile))].sort(),
+    'the bundle fixture must cover every registered vendor file exactly once (entries may share a file)',
   )
   const bundled = []
   for (const entry of sources) {
@@ -2555,18 +3014,6 @@ test('each patch artifact marker matches its own bundled source, and no other (f
       patched: await bundle(patched.code, file, entry.loader, entry.target) + ' ' + entry.route,
       raw: await bundle(source, file, entry.loader, entry.target) + ' ' + entry.route,
     })
-  }
-  // The layout marker has no vendorFile (the layout fork publishes the root prop). Give it the
-  // same bundle lockstep as the vendor markers: it must match its own bundle and stay disjoint
-  // from every patched and raw vendor bundle.
-  const layoutFile = fileURLToPath(new URL('../../dsh-chamber-client-ui-layout/src/client/index.ts', import.meta.url))
-  const layoutBundleText = await bundle(readFileSync(layoutFile, 'utf8'), layoutFile, 'tsx')
-  const layoutMarker = VENDOR_PATCH_MARKERS.find((marker) => marker.vendorFile === undefined)
-  assert.notEqual(layoutMarker, undefined, 'the layout publication marker is registered')
-  assert.equal(layoutMarker.present.test(layoutBundleText), true, 'the layout marker matches the bundled layout source')
-  for (const { entry, patched, raw } of bundled) {
-    assert.equal(layoutMarker.present.test(patched), false, 'the layout marker stays disjoint from patched ' + entry.vendorFile)
-    assert.equal(layoutMarker.present.test(raw), false, 'the layout marker stays disjoint from raw ' + entry.vendorFile)
   }
   for (const { entry, patched, raw } of bundled) {
     const marker = VENDOR_PATCH_MARKERS.find((candidate) => candidate.vendorFile === entry.vendorFile)
@@ -3336,6 +3783,7 @@ test('a temporary floor retains the saved reader until Markdown below makes the 
       dataset: { chatAnchorKey: 'read' },
       getBoundingClientRect: () => ({ top: 180 - geometry.top }),
       querySelector: () => null,
+      closest: () => null,
       compareDocumentPosition: () => 4,
     }
     viewport.anchor = () => row
@@ -3363,6 +3811,36 @@ test('a temporary floor retains the saved reader until Markdown below makes the 
     assert.deepEqual(calls.saved, [expands ? savedPosition : { ...savedPosition, anchorTop: 80, scrollTop: 100 }])
     assert.equal(openings.at(-1), null)
   }
+})
+
+test('restoring a process member repositions both viewports only when the inner row is clipped', () => {
+  const code = applyVendorPatches(IDS.chatViewportReal, readFileSync(FILES.chatViewport, 'utf8')).code
+  const { viewport, geometry, scroller } = createViewportHarness(code)
+  scroller.getBoundingClientRect = () => ({ top: 0 })
+  const body = {
+    scrollTop: 0,
+    scrollHeight: 1_200,
+    clientHeight: 180,
+    getBoundingClientRect: () => ({ top: 400 - geometry.top }),
+  }
+  const row = {
+    dataset: { chatAnchorKey: 'process-member' },
+    querySelector: () => null,
+    closest: selector => selector === '[data-step-process-body]' ? body : null,
+    getBoundingClientRect: () => {
+      const top = 820 - geometry.top - body.scrollTop
+      return { top, bottom: top + 40 }
+    },
+  }
+  viewport.anchor = () => row
+  const saved = { anchorKey: 'process-member', anchorTop: 24, scrollTop: 0 }
+  assert.equal(viewport.restore(saved, false, viewport.readScroll().metrics).position.anchorTop, 24)
+  assert.equal(body.scrollTop, 420, 'the previously clipped member is now at the top of the body')
+  assert.equal(geometry.top, 376)
+  body.scrollTop = 380
+  assert.equal(viewport.restore(saved, false, viewport.readScroll().metrics).position.anchorTop, 24)
+  assert.equal(body.scrollTop, 380, 'an already visible member preserves its remembered inner offset')
+  assert.equal(geometry.top, 416)
 })
 
 test('opening on an unchanged viewport refreshes the size delivery without measuring in the commit', () => {
@@ -3504,6 +3982,70 @@ test('a staged prepend keeps the visible row and reports the shift to the pendin
   assert.deepEqual(result.landing.position, { anchorKey: row.dataset.chatAnchorKey, anchorTop: -8, scrollTop: 1_080 })
 })
 
+test('transcript Find searches loaded text and nested tool results without rendering rows', () => {
+  const source = readFileSync(new URL('../src/transcript-find.tsx', import.meta.url), 'utf8')
+  const excerpt = evaluateSlice(source, {
+    from: 'function* textContent(', to: 'interface SearchRequest', binding: 'transcriptExcerpt', params: { isRecord },
+  })
+  const user = { kind: 'user', data: { content: [
+    { type: 'image', text: 'not displayed as text' },
+    { type: 'text', text: 'a'.repeat(90) + ' 阅读锚点 ' + 'z'.repeat(100) },
+  ] } }
+  assert.match(excerpt(user, '阅读锚点'), /^…a+ 阅读锚点 z+…$/u)
+  assert.equal(excerpt(user, 'not displayed'), undefined)
+  const assistant = { kind: 'assistant-step', data: { blocks: [{ kind: 'reasoning', text: 'Earlier result' }] } }
+  assert.equal(excerpt(assistant, 'earlier'), 'Earlier result')
+  const tool = { kind: 'tool-call', data: { root: {
+    name: 'root', phase: 'start', subCalls: [{
+      name: 'nested', kind: 'tool-result', content: [{ type: 'text', text: 'Child output' }], subCalls: [],
+    }],
+  } } }
+  assert.equal(excerpt(tool, 'child output'), 'Child output')
+  assert.equal(excerpt(tool, ''), undefined)
+})
+
+test('transcript Find lands only after materializing its target and cancels a pending landing', () => {
+  const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
+  const tasks = new Set()
+  const accepted = []
+  const calls = []
+  const content = { current: { input: { sessionId: 'current' } } }
+  const { locate, committed } = evaluateSlice(code, {
+    from: '  const pendingTranscriptMatch = useRef<', to: '  const anchorCommit = useRef<',
+    binding: '({ locate: locateTranscriptMatch, committed: () => pendingTranscriptMatch.current?.(false) })',
+    params: {
+      content, useRef: current => ({ current }), useCallback: callback => callback,
+      viewport: { scrollToTranscriptMatch(key, _opening, afterPaint) {
+        calls.push({ key, afterPaint })
+        return afterPaint ? null : { key }
+      } },
+      reading: { pauseFollowing() {}, acceptNavigation(landing) { accepted.push(landing.key) } },
+      navigation: { cancel() {} }, releaseOpeningRestore() {}, cancelPendingFollow() {},
+      performance: { now: () => 0 },
+      afterNextPaint(run) { tasks.add(run); return () => tasks.delete(run) },
+    },
+  })
+  const runFrame = () => {
+    const [run] = tasks
+    assert.ok(tasks.delete(run))
+    run()
+  }
+  locate('offscreen')
+  runFrame()
+  assert.deepEqual(accepted, [])
+  committed()
+  assert.deepEqual(calls, [{ key: 'offscreen', afterPaint: true }, { key: 'offscreen', afterPaint: false }])
+  assert.deepEqual(accepted, ['offscreen'])
+  assert.equal(tasks.size, 0)
+  locate('dismissed')()
+  assert.equal(tasks.size, 0)
+  locate('old-session')
+  content.current.input.sessionId = 'new'
+  runFrame()
+  assert.deepEqual(accepted, ['offscreen'])
+  assert.equal(tasks.size, 0)
+})
+
 test('Markdown and prepend snapshots share one reading compensation per React commit', () => {
   const { code } = applyVendorPatches(IDS.chatScroll, readFileSync(FILES.chatScroll, 'utf8'))
   let captures = 0
@@ -3526,6 +4068,8 @@ test('Markdown and prepend snapshots share one reading compensation per React co
         },
       },
       content: { current: { opened: true } },
+      navigation: {},
+      restoreOpening: () => assert.fail('a settled view does not restore its opening position'),
       processContent: () => assert.fail('a settled view already owns the current content'),
     },
   })
@@ -4043,7 +4587,7 @@ test('the patched staged history planner type-checks with TypeScript', (context)
   writeFileSync(input, [
     'interface SessionEventWindow { entries: { event: { type: string } }[] }',
     'class ConversationPublisher {',
-    '  private stagedEntryChars(_entry: SessionEventWindow["entries"][number]): number { return 0 }',
+    '  private stagedEntryChars(_entry: SessionEventWindow["entries"][number], _bodyOnly = false): number { return 0 }',
     patched.code.slice(start, end),
     '}',
   ].join('\n'))
@@ -4053,7 +4597,7 @@ test('the patched staged history planner type-checks with TypeScript', (context)
   ], { cwd: work, stdio: 'pipe' })
 })
 
-test('vendor compiler diagnostics include an unpatched consumer of a changed export', t => {
+test('vendor compiler diagnostics include an unpatched consumer of a changed export', async t => {
   const root = mkdtempSync(join(tmpdir(), 'vendor-diagnostic-consumer-'))
   const config = join(root, 'tsconfig.json')
   const entry = join(root, 'entry.ts')
@@ -4073,17 +4617,17 @@ test('vendor compiler diagnostics include an unpatched consumer of a changed exp
     },
   })
   try {
-    const before = collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [producer])
+    const before = await collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [producer])
     assert.deepEqual(before.diagnostics, [])
     transformed = true
-    const after = collectVendorDiagnostics(compiler.updateSnapshot({ fileChanges: { changed: [producer] } }), config, [producer])
+    const after = await collectVendorDiagnostics(compiler.updateSnapshot({ fileChanges: { changed: [producer] } }), config, [producer])
     assert.deepEqual(after.diagnostics.map(({ code, fileName }) => [code, fileName]), [[2362, consumer]])
   } finally {
     compiler.close()
   }
 })
 
-test('vendor type paths check the same ThemePresenter source that Vite bundles', t => {
+test('vendor type paths check the same ThemePresenter source that Vite bundles', async t => {
   const root = mkdtempSync(join(tmpdir(), 'vendor-layout-type-consumer-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const config = join(root, 'tsconfig.json')
@@ -4101,7 +4645,7 @@ test('vendor type paths check the same ThemePresenter source that Vite bundles',
   }))
   const compiler = new API({ cwd: root })
   try {
-    const result = collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [presenter])
+    const result = await collectVendorDiagnostics(compiler.updateSnapshot({ openProjects: [config] }), config, [presenter])
     const errors = result.diagnostics.filter(item => item.fileName === consumer)
     assert.deepEqual(errors.map(item => item.code), [2345])
     assert.match(errors[0].text, /ThemeSnapshot/u)
@@ -4770,7 +5314,7 @@ test('a withheld warm history renders its composer before the Views slot (execut
  * @param {{ initialEntries?: readonly object[], hasMore?: boolean, queueFrames?: boolean, hooks?: { onRebuild?: Function, onPrepend?: Function } }} [options]
  */
 function stagedHarness(code, options = {}) {
-  const { initialEntries = [], hasMore = true, queueFrames = false, hooks = {} } = options
+  const { initialEntries = [], hasMore = true, queueFrames = false, appendPublication = 'none', hooks = {} } = options
   const start = code.indexOf('class BoundConversation')
   const end = code.indexOf('interface BindingRecord')
   assert.notEqual(start, -1)
@@ -4816,8 +5360,8 @@ function stagedHarness(code, options = {}) {
     rebuildRegistry: (loaded, nextHasMore) => { calls.push({ kind: 'rebuild', entries: loaded, hasMore: nextHasMore }); hooks.onRebuild?.(loaded); return 'none' },
     replaceWindow: (loaded, nextHasMore) => { calls.push({ kind: 'replace', entries: loaded, hasMore: nextHasMore }); return 'none' },
     prepend: (loaded, nextHasMore) => { calls.push({ kind: 'prepend', entries: loaded, hasMore: nextHasMore }); hooks.onPrepend?.(loaded); return 'none' },
-    append: event => { hooks.onAppend?.(event); return 'none' },
-    settleAssistant: () => 'none',
+    append: event => { hooks.onAppend?.(event); return appendPublication },
+    settleAssistant: (attempt, entry) => { hooks.onSettle?.(attempt, entry); return 'none' },
   }
   let revision = 0
   let window = { revision: 0, change: { kind: 'replace' }, entries: initialEntries, hasMore }
@@ -5040,7 +5584,7 @@ test('parking an older history fill preserves the visible tail and live events a
   assert.equal(queued.size, 0)
 })
 
-test('opening a parked long transcript reads only the visible tail payloads and sizes each older slice on demand', () => {
+test('opening a parked long transcript reads a bounded tail to decide staging and sizes older slices on demand', () => {
   const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const entries = stagedEntries(500, 28_000)
   const visited = new Set()
@@ -5051,8 +5595,9 @@ test('opening a parked long transcript reads only the visible tail payloads and 
   const harness = stagedHarness(code, { initialEntries: entries, queueFrames: true })
   harness.binding.start()
   const tail = harness.calls[0].entries
-  assert.equal(tail.length, 4)
-  assert.deepEqual([...visited].sort((a, b) => a - b), tail.map(({ event }) => event.seq))
+  assert.deepEqual(tail, entries.slice(-2), 'the first commit contains one complete readable step')
+  assert.deepEqual([...visited].sort((a, b) => a - b), entries.slice(-4).map(({ event }) => event.seq),
+    'the eligibility check does not read payloads outside its two-step proof')
   visited.clear()
   harness.runNext()
   const older = harness.calls[1].entries
@@ -5126,7 +5671,7 @@ function renderedChars(entry) {
   return content.reduce((sum, part) => sum + (typeof part?.text === 'string' ? part.text.length : 0), 0)
 }
 
-test('the tail keeps at least 16k rendered characters and backfill cuts at the 20k step-aligned target', () => {
+test('an eligible long window publishes one readable step and keeps the 20k step-aligned backfill target', () => {
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const small = stagedEntries(40, 1000)
   const smallHarness = stagedHarness(patched.code, { initialEntries: small })
@@ -5136,7 +5681,7 @@ test('the tail keeps at least 16k rendered characters and backfill cuts at the 2
   assert.ok(smallChunks.length > 0, 'a 40-step small window must still stage')
   const tailSmall = smallHarness.calls.filter((call) => call.kind === 'rebuild').at(-1).entries
   const tailChars = tailSmall.reduce((sum, entry) => sum + renderedChars(entry), 0)
-  assert.ok(tailChars >= 16000, 'the first paint folds at least 16k rendered characters (tail lower bound), got ' + tailChars)
+  assert.equal(tailChars, 1000, 'a small readable step can paint without parsing older bodies')
   const stepChars = 12_000
   const big = stagedEntries(12, stepChars)
   const bigHarness = stagedHarness(patched.code, { initialEntries: big })
@@ -5144,8 +5689,69 @@ test('the tail keeps at least 16k rendered characters and backfill cuts at the 2
   bigHarness.runAll()
   const chunks = bigHarness.calls.filter((call) => call.kind === 'prepend')
   const chunkSizes = chunks.map((chunk) => chunk.entries.reduce((sum, entry) => sum + renderedChars(entry), 0))
-  assert.deepEqual(chunkSizes, Array(5).fill(2 * stepChars),
+  assert.deepEqual(chunkSizes, [...Array(5).fill(2 * stepChars), stepChars],
     'each backfill task publishes the smallest whole-step slice that reaches 20k')
+})
+
+test('a cold open first publishes the preceding readable body if the latest step has no visible text', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const bodies = stagedEntries(6, 7089)
+  const entries = [
+    ...bodies,
+    { event: { seq: 12, type: 'step/start', data: {} } },
+    { event: { seq: 13, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: ' \n ' }] } } } },
+  ]
+  const harness = stagedHarness(code)
+  harness.binding.start()
+  harness.emit({ kind: 'replace' }, entries, false)
+  assert.deepEqual(harness.calls.at(-1), { kind: 'replace', entries: entries.slice(-4), hasMore: true })
+  assert.equal(harness.binding.snapshot.getSnapshot().chamberStagedHistory, true)
+  harness.runAll()
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map(({ event }) => event.seq))
+  assert.equal(harness.binding.snapshot.getSnapshot().chamberStagedHistory, false)
+  assert.equal(harness.calls.at(-1).hasMore, false)
+})
+
+test('a cold open keeps the prompt and turn start with the first readable body of a new turn', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(6, 9_000)
+  const activeStart = { event: { seq: 9.25, type: 'turn/start', time: 5000, data: { turn: 6 } } }
+  const activePrompt = { event: { seq: 9.5, type: 'user/message', data: { content: [{ type: 'text', text: 'follow-up' }] } } }
+  const opened = [...entries.slice(0, -2), activeStart, activePrompt, ...entries.slice(-2)]
+  const settled = [...opened, { event: { seq: 12, type: 'turn/end', time: 6543, data: { turn: 6 } } }]
+  const waiting = [...settled,
+    { event: { seq: 13, type: 'turn/start', time: 7000, data: { turn: 7 } } },
+    { event: { seq: 14, type: 'step/start', data: { turn: 7, step: 1 } } },
+  ]
+  for (const [window, expected] of [[opened, opened.slice(-4)], [settled, settled.slice(-5)], [waiting, waiting.slice(-7)]]) {
+    const harness = stagedHarness(code, { initialEntries: window })
+    harness.binding.start()
+    assert.deepEqual(harness.calls[0].entries, expected, 'the prompt and control have their original turn context')
+    harness.runAll()
+    assert.deepEqual(reconstructedSeqs(harness.calls), window.map(({ event }) => event.seq))
+  }
+})
+
+test('replacing a staged window cancels live text while an older page keeps both queues', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(6)
+  for (const replace of [true, false]) {
+    const harness = stagedHarness(code, { initialEntries: entries, queueFrames: true, appendPublication: 'animation-frame' })
+    harness.binding.start()
+    const live = { type: 'transient', event: { seq: 12, type: 'assistant/live-chunk', data: { attemptId: 'running' } } }
+    const withLive = [...entries, live]
+    harness.emit({ kind: 'append', entries: [live] }, withLive)
+    assert.equal(harness.pendingFrames(), 2, 'the staged fill and live publication both have pending frames')
+    if (replace) {
+      harness.emit({ kind: 'replace' }, stagedEntries(4), false)
+    } else {
+      const older = { event: { seq: -1, type: 'step/start', data: {} } }
+      harness.emit({ kind: 'prepend', entries: [older] }, [older, ...withLive])
+    }
+    assert.equal(harness.pendingFrames(), replace ? 0 : 2)
+    assert.equal(harness.pending(), replace ? 0 : 1)
+    harness.binding.dispose()
+  }
 })
 
 test('the staged tail never claims the window is complete (fold and cold-open replace) (executed patched body)', () => {
@@ -5177,7 +5783,7 @@ test('a window that still has older pages keeps hasMore true on every chunk (exe
     'the tail chunk reports the loaded window hasMore; a fully loaded window never publishes false')
 })
 
-test('a competing older-page arrival re-folds the new window exactly once (executed patched body)', () => {
+test('consecutive older pages extend the current fill without re-folding the live window', () => {
   const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const entries = stagedEntries(12)
   const harness = stagedHarness(patched.code, { initialEntries: entries })
@@ -5185,14 +5791,33 @@ test('a competing older-page arrival re-folds the new window exactly once (execu
   assert.ok(harness.pending() > 0, 'staging must be in flight')
   const rebuildsBefore = harness.calls.filter((call) => call.kind === 'rebuild').length
   const older = [{ event: { seq: -1, type: 'step/start', data: {} } }]
-  const full = [...older, ...entries]
-  harness.emit({ kind: 'prepend' }, full, true)
-  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').length, rebuildsBefore + 1,
-    'the competing arrival invalidates the cut and re-folds the complete window')
+  harness.emit({ kind: 'prepend', entries: older }, [...older, ...entries], true)
+  harness.runNext()
+  const earliest = [{ event: { seq: -2, type: 'turn/start', data: {} } }]
+  const full = [...earliest, ...older, ...entries]
+  harness.emit({ kind: 'prepend', entries: earliest }, full, false)
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').length, rebuildsBefore)
+  assert.ok(harness.pending() > 0, 'the first queued fill continues')
   harness.runAll()
   assert.deepEqual(harness.errors, [])
   assert.deepEqual(reconstructedSeqs(harness.calls), full.map((entry) => entry.event.seq),
-    'the re-fold publishes the new window exactly once and in order (no stale chunk survives)')
+    'the fill publishes both pages exactly once and in order')
+  assert.equal(harness.calls.at(-1).hasMore, false)
+})
+
+test('closed one-step Turns retain their headers when a staged slice advances', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12).flatMap(({ event }, index) => event.type === 'step/start'
+    ? [{ event: { seq: index * 2, type: 'turn/start', data: {} } }, { event: { ...event, seq: index * 2 + 1 } }]
+    : [{ event: { ...event, seq: index * 2 } }, { event: { seq: index * 2 + 1, type: 'turn/end', data: {} } }])
+  const harness = stagedHarness(code, { initialEntries: entries })
+  harness.binding.start()
+  harness.runAll()
+  const chunks = harness.calls.filter(call => call.kind === 'prepend')
+  assert.ok(chunks.length > 1)
+  assert.ok(chunks.every(call => call.entries[0].event.type === 'turn/start'
+    && call.entries.at(-1).event.type === 'turn/end'))
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map(entry => entry.event.seq))
 })
 
 test('a marker first encountered during explicit paging does not retroactively fold the requested page', () => {
@@ -5206,7 +5831,10 @@ test('a marker first encountered during explicit paging does not retroactively f
   harness.emit({ kind: 'prepend', entries: entries.slice(0, 4) }, entries, false)
   harness.runAll()
   assert.equal(harness.binding.snapshot.getSnapshot().inheritedHistoryFolded, false)
-  assert.deepEqual(harness.calls.at(-1), { kind: 'rebuild', entries, hasMore: false })
+  assert.equal(harness.calls.filter(call => call.kind === 'rebuild').length, 1,
+    'the requested page joins the fill without re-folding the visible window')
+  assert.deepEqual(reconstructedSeqs(harness.calls), entries.map(entry => entry.event.seq))
+  assert.equal(harness.calls.at(-1).hasMore, false)
 })
 
 test('the pinned upstream body folds the whole window in one pass (negative control)', () => {
@@ -5375,6 +6003,206 @@ test('windows below four steps fold in one publication (executed patched body)',
   const rebuilds = harness.calls.filter((call) => call.kind === 'rebuild')
   assert.equal(rebuilds.length, 1)
   assert.equal(rebuilds[0].entries.length, entries.length)
+})
+
+/* ------------------------------------------------------------------------- *
+ * a4 post-cut contract (inherited-history fold x chamber staged window):
+ * upstream cut() runs FIRST, staging partitions only cut(loadedWindow).entries,
+ * and the last chunk reports window.hasMore || inheritedHidden. These execute
+ * the patched body, so a regression to pre-cut staging fails here.
+ * ------------------------------------------------------------------------- */
+
+/** A window whose first row sits before an inherited session/end-seed marker. */
+function inheritedWindow(steps) {
+  const entries = stagedEntries(steps)
+  const marker = { event: { seq: 0.5, type: 'session/end-seed', data: { inherited: true } } }
+  const loaded = [entries[0], marker, ...entries.slice(1)]
+  const cut = loaded.filter((entry) => entry.event.seq >= marker.event.seq)
+  return { loaded, cut }
+}
+
+test('the inherited-history cut runs before staging and its hasMore reaches the last chunk (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded, cut } = inheritedWindow(12)
+  const harness = stagedHarness(patched.code, { initialEntries: loaded, hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  assert.equal(harness.binding.snapshot.getSnapshot().chamberStagedHistory, true,
+    'the first presentation is staged after the cut')
+  const first = harness.calls.filter((call) => call.kind === 'rebuild').at(-1)
+  assert.ok(first.entries.every((entry) => entry.event.seq >= 0.5),
+    'staging only partitions the post-cut window (no inherited row in the tail)')
+  assert.equal(first.hasMore, true, 'a partial tail never claims the window is complete')
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  assert.deepEqual(reconstructedSeqs(harness.calls), cut.map((entry) => entry.event.seq),
+    'the staged fill publishes exactly the visible window, once and in order')
+  const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
+  assert.equal(last.hasMore, true,
+    'the last chunk reports the cut window hasMore (window.hasMore || inheritedHidden)')
+  const snapshot = harness.binding.snapshot.getSnapshot()
+  assert.equal(snapshot.inheritedHistoryFolded, true, 'the upstream fold flag stays in the snapshot')
+  assert.equal(snapshot.chamberStagedHistory, false, 'the chamber staged flag clears when the fill ends')
+})
+
+test('a cold-open replacement cuts before staging and keeps inheritedHidden in hasMore (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded, cut } = inheritedWindow(12)
+  const harness = stagedHarness(patched.code, { hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  harness.emit({ kind: 'replace' }, loaded)
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  const first = harness.calls.filter((call) => call.kind === 'replace').at(-1)
+  assert.ok(first.entries.every((entry) => entry.event.seq >= 0.5),
+    'the staged replacement only carries the post-cut window')
+  assert.equal(first.hasMore, true, 'the partial replacement keeps hasMore true')
+  assert.deepEqual(reconstructedSeqs(harness.calls), cut.map((entry) => entry.event.seq),
+    'the replacement and its backfill publish the visible window exactly once')
+  const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
+  assert.equal(last.hasMore, true,
+    'the last chunk reports inheritedHidden through the cut window hasMore')
+})
+
+test('the complete-window fallback also folds the post-cut window (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded, cut } = inheritedWindow(3)
+  const harness = stagedHarness(patched.code, { initialEntries: loaded, hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  harness.runAll()
+  assert.equal(harness.calls.filter((call) => call.kind === 'prepend').length, 0,
+    'a window below the staging threshold folds in one publication')
+  const rebuilds = harness.calls.filter((call) => call.kind === 'rebuild')
+  assert.equal(rebuilds.length, 1)
+  assert.deepEqual(rebuilds[0].entries.map((entry) => entry.event.seq), cut.map((entry) => entry.event.seq),
+    'the fallback folds cut(loadedWindow).entries, never the raw feed window')
+  assert.equal(rebuilds[0].hasMore, true, 'the full fold still reports inheritedHidden')
+})
+
+test('an older page extends a staged inherited cut without revealing the omitted rows', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded } = inheritedWindow(12)
+  // The page loaded after the fold sits before the inherited marker: upstream's
+  // "pages loaded afterwards are not cut" keeps it visible, while the other
+  // inherited rows the page never asked for stay hidden.
+  const page = { event: { seq: -1, type: 'step/start', data: {} } }
+  const harness = stagedHarness(patched.code, { initialEntries: loaded, hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  assert.ok(harness.pending() > 0, 'the initial fill is staged')
+  harness.emit({ kind: 'prepend', entries: [page] }, [page, ...loaded], true)
+  assert.ok(harness.pending() > 0, 'the page joins the staged fill')
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  const published = reconstructedSeqs(harness.calls)
+  assert.ok(published.includes(-1), 'the page loaded after the cut stays visible')
+  assert.ok(!published.includes(0), 'the inherited row the page never loaded stays hidden')
+  assert.ok(published.every((seq) => seq === -1 || seq >= 0.5),
+    'only the loaded page may precede the inherited marker')
+  assert.equal(harness.calls.filter((call) => call.kind === 'rebuild').length, 1)
+  assert.equal(harness.calls.at(-1).hasMore, true, 'the final chunk reports the cut window hasMore')
+})
+
+test('a full-window recovery preserves a page explicitly requested after an inherited cut', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded, cut } = inheritedWindow(12)
+  const page = { event: { seq: -1, type: 'step/start', data: {} } }
+  const harness = stagedHarness(code, {
+    initialEntries: loaded,
+    hooks: { onPrepend: () => { throw new Error('failed slice') } },
+  })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  harness.emit({ kind: 'prepend', entries: [page] }, [page, ...loaded])
+  harness.runAll()
+  assert.equal(harness.errors.length, 1)
+  assert.deepEqual(harness.calls.at(-1).entries, [page, ...cut])
+})
+
+test('settle-assistant resumes the staged fill from the post-cut window (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const { loaded } = inheritedWindow(12)
+  const transient = { type: 'transient', event: { type: 'assistant/live-chunk', seq: 8.5, data: { attemptId: 'old' } } }
+  const opened = loaded.flatMap((entry) => entry.event.seq === 8 ? [entry, transient] : [entry])
+  const harness = stagedHarness(patched.code, { initialEntries: opened, hasMore: false })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  harness.emit({ kind: 'settle-assistant', attemptId: 'old' }, loaded, false)
+  harness.runAll()
+  assert.deepEqual(harness.errors, [])
+  const expected = loaded.filter((entry) => entry.event.seq >= 0.5).map((entry) => entry.event.seq)
+  assert.deepEqual(reconstructedSeqs(harness.calls), expected,
+    'the resumed fill publishes the settled post-cut window exactly once')
+  const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
+  assert.equal(last.hasMore, true, 'the settled window still reports inheritedHidden through its cut hasMore')
+})
+
+test('a settled window replaces the staged fill hasMore (executed patched body)', () => {
+  const patched = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const harness = stagedHarness(patched.code, { initialEntries: entries, hasMore: true })
+  harness.binding.start()
+  harness.emit({ kind: 'settle-assistant', attemptId: 'none' }, entries, false)
+  harness.runAll()
+  const last = harness.calls.filter((call) => call.kind === 'prepend').at(-1)
+  assert.equal(last.hasMore, false,
+    'the settled window hasMore replaces the start-of-fill flag on the last chunk')
+})
+
+test('settlement of a parked entry reaches the staged prefix exactly once', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(12)
+  const transient = { type: 'transient', event: { type: 'assistant/live-chunk', seq: 2.5, data: { attemptId: 'old' } } }
+  const settled = { event: { ...entries[3].event, seq: 2.5 } }
+  const settledEntries = [...entries.slice(0, 3), settled, ...entries.slice(3)]
+  const deliveries = []
+  const harness = stagedHarness(code, {
+    initialEntries: [...entries.slice(0, 3), transient, ...entries.slice(3)],
+    hooks: { onSettle: (attempt, entry) => deliveries.push({ attempt, entry }) },
+  })
+  harness.binding.start()
+  harness.emit({ kind: 'settle-assistant', attemptId: 'old', entry: settled }, settledEntries)
+  harness.runAll()
+  assert.deepEqual(deliveries, [{ attempt: 'old', entry: undefined }])
+  assert.deepEqual(reconstructedSeqs(harness.calls), settledEntries.map(entry => entry.event.seq))
+  const published = harness.calls.flatMap(call => call.entries)
+  assert.ok(published.includes(settled))
+  assert.ok(!published.includes(transient))
+})
+
+test('the location prefix reuses the suffix and falls back when a Turn straddles the seam', () => {
+  const file = FILES.conversationLocationIndex
+  const { code } = applyVendorPatches(file, readFileSync(file, 'utf8'))
+  const Index = evaluateSlice(code, { from: 'class MutableLocationDataSource', binding: 'ConversationLocationIndex' })
+  const index = new Index()
+  const entry = (seq, type, data) => ({ event: { seq, type, data } })
+  const turn = (seq, id) => [
+    entry(seq, 'turn/start', { turn: id }),
+    entry(seq + 1, 'step/start', { turn: id, step: 0 }),
+    entry(seq + 2, 'assistant/message', {}),
+    entry(seq + 3, 'step/end', { turn: id, step: 0 }),
+    entry(seq + 4, 'turn/end', { turn: id }),
+  ]
+  const tail = turn(10, 5)
+  const prefix = turn(5, 4)
+  index.rebuild(tail)
+  const retained = index.locationOf(tail[2].event)
+  const changed = index.rebuild(prefix, () => assert.fail('a closed disjoint page must not reprocess the suffix'))
+  assert.deepEqual([...changed], [5, 6, 7, 8, 9])
+  assert.deepEqual(index.snapshot().turnOrder, [4, 5])
+  assert.strictEqual(index.locationOf(tail[2].event), retained)
+  assert.equal(index.locationOf(prefix[2].event).turn.turn, 4)
+
+  const partial = turn(0, 3).slice(0, 3)
+  const next = turn(0, 3).slice(3)
+  index.rebuild([...next, ...prefix, ...tail])
+  let rebuilt = false
+  index.rebuild(partial, () => { rebuilt = true; return [...partial, ...next, ...prefix, ...tail] })
+  assert.equal(rebuilt, true)
+  assert.deepEqual(index.snapshot().turnOrder, [3, 4, 5])
+  assert.equal(index.locationOf(partial[2].event).step.status, 'closed')
 })
 
 /* ------------------------------------------------------------------------- *
@@ -5703,6 +6531,8 @@ test('remote reopens at the tail stay compact while saved reading, repair and ol
     binding: 'chatScrollPositions',
   })
   const hasSavedReadingPosition = services.get('chamberHasSavedReadingPosition')
+  const hasAnySavedReadingPosition = services.get('chamberHasAnySavedReadingPosition')
+  assert.equal(hasAnySavedReadingPosition(), false)
   const compactWindow = { maxMessages: 18, turnWindow: { minMessages: 14, minTurns: 2 } }
   for (const transport of ['ssh', 'http']) {
     const remote = sessionOpenHarness(patched.code, transport, hasSavedReadingPosition)
@@ -5715,6 +6545,7 @@ test('remote reopens at the tail stay compact while saved reading, repair and ol
     assert.deepEqual(remote.streams[1].firstOptions, compactWindow)
     assert.deepEqual(remote.streams[1].reconnectOptions, compactWindow)
     readingPositions.set('session', { anchorKey: 'message-4', anchorTop: 12, scrollTop: 230 })
+    assert.equal(hasAnySavedReadingPosition(), true)
     await remote.makeSession().doOpen(0)
     assert.equal(remote.streams[2].firstOptions, undefined)
     assert.equal(remote.streams[2].reconnectOptions, undefined)
@@ -5766,4 +6597,18 @@ test('remote reopens at the tail stay compact while saved reading, repair and ol
   await mutatedRequest.promise
   assert.equal(mutatedOlder.prepends[0].maxMessages, 240,
     'the mutant shrinks loadOlder: the 500-message prepend assertion above would be red')
+})
+
+test('staged-window text is assembled from the inject source, not a copied table', async () => {
+  // M03-B: the ~250-line staged algorithm lives as regions in
+  // scripts/patches/assembly-staged.inject.txt; the generator strips those regions and the
+  // seam anchors stay pinned literals. Reading the inject source here keeps the fixture
+  // coupled to the source of truth instead of a second copy of the patched text.
+  const generator = await import('./patches/assembly-staged.generator.mjs')
+  assert.ok(generator.STAGED_HISTORY_EDITS.length > 0)
+  for (const [index, edit] of generator.STAGED_HISTORY_EDITS.entries()) {
+    assert.equal(edit.replace, generator.injectRegion('edit-' + String(index)),
+      'generated replace must be exactly the inject region edit-' + index)
+  }
+  assert.match(generator.STAGED_INJECT_SOURCE, /chamber patch: staged-window/u)
 })

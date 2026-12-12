@@ -5,7 +5,7 @@
  * through useSidebarSection(). Nothing here is a store — the shell re-renders
  * and rebuilds the value.
  */
-import { createContext, useContext, useRef, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from 'react'
+import { createContext, useContext, useRef, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { ChamberServerAggregate, ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { sourceAccentColor, type ArchivedFilter, type SessionGroupBy, type SessionOrderBy } from '@dsh-chamber/dsh-chamber-client-core/derive'
 import type { WorkspaceDropEnv } from '@dsh-chamber/dsh-chamber-client-core/workspace-drag-order'
@@ -17,6 +17,7 @@ import type {
 } from './contract/slots.ts'
 import type { SourceNoticeKind } from './sidebar-notices-model.ts'
 import type { SourceNotices } from './sidebar-root-notices.ts'
+import type { SidebarDrags } from './sidebar-drag.ts'
 import type { PanelMoreControls } from './sidebar-root-chrome.tsx'
 
 export interface RenameTarget {
@@ -26,64 +27,6 @@ export interface RenameTarget {
   id: string
   value: string
 }
-
-export interface SessionDragState {
-  /** Source the drag started in — cross-source drops are structurally impossible. */
-  sourceId: string
-  /** The row the drag started in (placement identity). Two rows can hold sessions
-   *  of the SAME account (a source row and its derived checkout row), so the
-   *  drop marker and the commit gate on this, never on the account alone. */
-  placementId: string
-  /** Present only when the drag started inside a derived checkout row. The
-   *  placement is a rendering of the source membership: a drop can reorder
-   *  inside this row, and a cross-row drop is a no-op (moving between rows
-   *  would be a workingDirectory change, not a membership one). */
-  checkoutPath?: string
-  /** The SOURCE workspace account the sessions belong to (`familyMainId` for a
-   *  checkout row, the row's own id otherwise) — the only legal wire target. */
-  accountKey: string
-  /** 合成 ungrouped 桶标记：提交时按 id + flag 解析账目，避免真实工作区
-   *  的 wire id 恰好等于 UNGROUPED_WORKSPACE_ID 时劫持桶拖拽的锚点。 */
-  ungrouped: boolean
-  /** 单列表伪账号标记（同 ungrouped 的守卫理由）：真实工作区 id 恰好等于
-   *  FLAT_ACCOUNT_KEY 时不得被 flat 分支劫持。 */
-  flat: boolean
-  /** Keep the drop in the pin partition occupied when the drag started. */
-  pinned: boolean
-  sessionId: string
-  over: { id: string; half: 'before' | 'after' } | null
-}
-
-export interface WorkspaceDragState {
-  sourceId: string
-  workspaceId: string
-  over: { id: string; half: 'before' | 'after' } | null
-}
-
-/**
- * A drag of one DERIVED checkout row. Checkout rows are not host workspaces, so
- * they never ride the family drag resolver: the drop only reorders the family's
- * checkout sub-order (persisted in view-prefs `checkoutOrder`), is blocked
- * outside its own family, and writes no wire. The main row's drag still moves
- * the whole family (checkout rows ride the family block).
- */
-export interface CheckoutDragState {
-  sourceId: string
-  /** The derived row id (`__checkout__:<canonicalPath>`). */
-  rowId: string
-  /** Canonical checkout path — the persisted order value. */
-  path: string
-  /** The family main workspace id: a drag may never leave this family. */
-  mainId: string
-  over: { id: string; half: 'before' | 'after' } | null
-}
-
-export interface ServerDragState {
-  sourceId: string
-  over: { id: string; half: 'before' | 'after' } | null
-}
-
-export type DropOver = { id: string; half: 'before' | 'after' }
 
 /** Per-element accent CSS var for the active source/session left inset: the
  *  remote source's hue, omitted for the local source (default-ink fallback). */
@@ -180,9 +123,11 @@ export function workspaceDropEnv(
   }
 }
 
-export interface SidebarSectionContextValue {
+export interface SidebarSectionContextValue extends SidebarDrags {
   wide: boolean
   t: SidebarRootComponentProps['t']
+  /** Registration identity for Chamber controls holding source-local factory or popup state. */
+  owner: string
   /** The instance id this ctx's shell belongs to (active-view highlight gate). */
   chamberInstanceId: string | undefined
   chamberSourceFingerprint: string | undefined
@@ -232,28 +177,10 @@ export interface SidebarSectionContextValue {
   sessionOrderOverride: Readonly<Record<string, string[]>>
   workspaceOrderOverride: Readonly<Record<string, string[]>>
 
-  sessionDrag: SessionDragState | null
-  setSessionDrag: Dispatch<SetStateAction<SessionDragState | null>>
-  workspaceDrag: WorkspaceDragState | null
-  setWorkspaceDrag: Dispatch<SetStateAction<WorkspaceDragState | null>>
-  checkoutDrag: CheckoutDragState | null
-  setCheckoutDrag: Dispatch<SetStateAction<CheckoutDragState | null>>
-  serverDrag: ServerDragState | null
-  setServerDrag: Dispatch<SetStateAction<ServerDragState | null>>
-  commitSessionDrag: (server: ChamberServerAggregate, drag: SessionDragState, over: DropOver) => void
-  commitWorkspaceDrag: (server: ChamberServerAggregate, drag: WorkspaceDragState, over: DropOver) => void
-  commitCheckoutDrag: (server: ChamberServerAggregate, drag: CheckoutDragState, over: DropOver) => void
-  commitServerDrag: (drag: ServerDragState, over: DropOver) => void
-  /** Drag-end trailing-click suppression + drag-initiation guards (shared refs). */
-  suppressClickRef: MutableRefObject<boolean>
-  dragPressOnButtonRef: MutableRefObject<boolean>
-  sessionDropCommitted: MutableRefObject<boolean>
-  workspaceDropCommitted: MutableRefObject<boolean>
-  checkoutDropCommitted: MutableRefObject<boolean>
-  serverDropCommitted: MutableRefObject<boolean>
   rowErrors: Readonly<Record<string, string>>
   useContextMenu: SidebarRootComponentProps['useContextMenu']
   rowMenuOpener: string | null
+  toggleRowMenu: SidebarRootComponentProps['toggleRowMenu']
   workspaceT: SidebarRootComponentProps['workspaceT']
   onRenameSession: (source: ChamberServerAggregate, sessionId: string, currentTitle: string) => void
   sortMenuOpen: string | null
@@ -269,7 +196,7 @@ export interface SidebarSectionContextValue {
    *  the shell's GUARDED opener, not the raw setter — it refuses while another
    *  chamber dialog layer is up, so the section cannot stack a second Modal by
    *  calling it; closing stays the shell's own business (`browseClose`). */
-  openWorkspaceBrowser: (sourceId: string) => void
+  openWorkspaceBrowser: (server: ChamberServerAggregate) => void
 
   openSession: (serverId: string, sessionId: string) => void
   onNewSession: (sourceId: string, workspaceId: string) => Promise<void> | undefined
@@ -286,7 +213,7 @@ export interface SidebarSectionContextValue {
   onForkSession: (server: ChamberServerAggregate, session: { id: string; title: string }) => void
   /** 归档行的「恢复」出口（design 06 §3.4）。 */
   onUnarchiveSession: (server: ChamberServerAggregate, sessionId: string) => void
-  /** 来源级普通警示（点击归档行不可打开）：per-shell 瞬态，按 sourceId 键控（design 06 §3.4）。 */
+  /** 来源级普通警示（归档行不可打开、复制反馈、批量归档四态）：per-shell 瞬态，按 sourceId 键控（design 06 §3.4）。 */
   notices: SourceNotices
   showNotice: (sourceId: string, kind?: SourceNoticeKind) => void
   onDeleteWorkspace: (server: ChamberServerAggregate, workspaceId: string, title: string) => void
@@ -299,10 +226,10 @@ export const SidebarSectionContext = createContext<SidebarSectionContextValue | 
 // Layout preferences and account-order bookkeeping do not reach mounted
 // session rows through context. Changes to their visible props still reconcile.
 const rowContextKeys = [
-  't', 'onRenameSession', 'sessionDrag', 'workspaceDrag', 'serverDrag', 'setSessionDrag',
-  'commitSessionDrag', 'suppressClickRef', 'sessionDropCommitted', 'openSession',
+  't', 'onRenameSession', 'sessionDrag', 'workspaceDrag', 'serverDrag',
+  'beginSidebarDrag', 'hoverSidebarDrag', 'dropSidebarDrag', 'openSession',
   'onForkSession', 'onArchiveSession', 'onUnarchiveSession', 'onPinSession', 'showNotice', 'useContextMenu',
-  'rowMenuOpener', 'workspaceT', 'renderFactorySlot', 'renderSessionSeat', 'chamberInstanceId', 'chamberSourceFingerprint', 'onMarkSessionRead',
+  'rowMenuOpener', 'toggleRowMenu', 'workspaceT', 'renderSessionSeat', 'chamberInstanceId', 'chamberSourceFingerprint', 'onMarkSessionRead',
 ] as const satisfies readonly (keyof SidebarSectionContextValue)[]
 type SidebarRowContextValue = Pick<SidebarSectionContextValue, typeof rowContextKeys[number]>
 

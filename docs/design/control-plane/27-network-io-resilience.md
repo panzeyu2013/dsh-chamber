@@ -102,7 +102,7 @@ flowchart LR
 - Swift 页面随选择变化通知 sidecar 当前来源，浏览器 online 通过一次桥调用送达。系统唤醒和 online 先提交当前来源，再提交其余合格项。实际建连按 §3.1.1 放行，已就绪端点的复验单独错峰。健康心跳在稳定期 30s、观察窗 10s 的基础上加 ±10% 抖动。
 - **down 确认窗**：连续两次网络失败进入 down 后保留 `downGraceMs`（默认 **30s**，覆盖设计目标里的 10–30s 黑洞）ready 确认窗：窗内新请求/新订阅快速失败，已建立的页面订阅与在途请求继续；**每次进入 down 都重开窗口**（down→可达失败→down 不得继承旧截止点）；窗内继续按 suspect 节奏探针，恢复即取消 grace；窗满仍 down 才交给 reconnect。到期时若有在途探针，最多顺延到「窗口 + 该 provider 的探针预算」这个硬截止点。
 - forced resume/online 探针若撞上 in-flight 探针，会在其 settle 后补跑一次。
-- **终态可自愈**：`verifyUp` 可带 provider 显式 `terminalRetryable`（仅「远端 dsh 版本/身份不匹配」的升级窗口）；manager 只认该位，**不用 `failureKind`/`userActionKind` 猜**——gateway 403 与 dsh 404 同为 `protocol`，gateway 口令拒绝也是 `protocol+terminal`，按 protocol 挂探会向确定性拒绝重发凭据。命中时落 error + `requiresUserAction`，按 5m→15m→45m→60m 上限慢重探；复探期 `phase=connecting` 但修复位保持（连接页提示不闪断），瞬时失败恢复红态并继续，成功 ready 清红。凭据/配置拒绝永不设位。
+- **终态可自愈**：`verifyUp` 可带 provider 显式 `terminalRetryable`（仅「远端 dsh 版本/身份不匹配」的升级窗口）；manager 只认该位，**不用 `failureKind`/`userActionKind` 猜**——gateway 403 与 dsh 404 同为 `protocol`，gateway 口令拒绝也是 `protocol+terminal`，按 protocol 挂探会向确定性拒绝重发凭据。命中时落 error + `requiresUserAction`，按滚动升级窗口上限慢重探（档位不在此复列）；复探期 `phase=connecting` 但修复位保持（连接页提示不闪断），瞬时失败恢复红态并继续，成功 ready 清红。凭据/配置拒绝永不设位。
 - **就绪窗口一次性延展**：到 ready 期限时 child 仍存活且无 auth/hostkey 失败 → 再延一个窗口（默认等长、可注入）；`ConnectTimeout` 已覆盖建连/banner/初始 KEX，本项只救 post-KEX 认证与转发建立；延展只一次。ProxyCommand 到首 banner 仍受 `ConnectTimeout` 约束（`ProxyUseFdpass` 例外）；DNS/配置求值等不受它约束的挂起会吃一次延展。
 - **慢探去同步**：慢重探在当前基准上加 ±20% 抖动，日志写实际值；端口分配失败的慢探同表。
 

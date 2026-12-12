@@ -15,9 +15,10 @@
  *   node scripts/upstream/registry/registry-views.mjs --check   # 只报差异（默认）
  *   node scripts/upstream/registry/registry-views.mjs --write   # 写 registry canonical + 文档块
  */
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 import { CLASSIFIED_TYPES, REGISTRY_PATH, loadRegistry, renderRegistryText, validateRegistry } from './registry.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -224,14 +225,6 @@ function main(argv) {
   console.log(`✓ registry-views: registry canonical，${registry.generatedBlocks.length} 个生成块一致`)
 }
 
-/** 入口判定：realpath 双侧比较（符号链接绝对路径调用时也不静默 no-op）。 */
-const isEntry = (() => {
-  const invoked = process.argv[1]
-  if (invoked === undefined) return false
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))
-  } catch {
-    return false
-  }
-})()
+/** 入口判定：共享 isCliEntry 的 realpath 双侧比较（符号链接绝对路径调用时也不静默 no-op）。 */
+const isEntry = isCliEntry(import.meta.url)
 if (isEntry) main(process.argv.slice(2))

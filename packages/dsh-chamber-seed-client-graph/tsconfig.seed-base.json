@@ -46,6 +46,7 @@
       // below cannot resolve (rc3 did not have them). Explicit before the wildcard.
       "@deepseek-ai/dsh-client-config/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-config/src/types.ts"],
       "@deepseek-ai/dsh-client-script-realm/client": ["../../vendor/harness-packages/@deepseek-ai/dsh-client-script-realm/src/client/index.ts"],
+      "@deepseek-ai/dsh-session/types": ["../../vendor/harness-packages/@deepseek-ai/dsh-session/src/types.ts"],
       "@deepseek-ai/*": ["../../vendor/harness-packages/@deepseek-ai/*/src/index.ts"],
       // @standard-schema/spec (cordis/schemastery dependency, used type-only
       // via `import type`) is not installed as a dependency of the vendor

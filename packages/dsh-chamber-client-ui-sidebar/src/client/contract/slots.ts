@@ -9,6 +9,7 @@
  * cannot fail, but the shell never calls it. The foot is `sidebar.settings`
  * (ui-settings) followed by optional `sidebar.footer.action`.
  */
+import type { ReactNode } from 'react'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, SnapshotSelectorHook,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -20,14 +21,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
-import type { ContextMenuButtonProps, UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type { ContextMenuTarget, MenuPoint, UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { DirectoryBrowserDialogProps } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 import type { ShortcutBridgeReady } from '../shortcut-bridge.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
-    'directory.browser.dialog': { scope: 'root'; props: DirectoryBrowserDialogProps }
-    'contextMenu.button': { scope: 'root'; props: ContextMenuButtonProps }
     'sidebar.panel.icon': {
       scope: 'root'
       props: SidebarPanelIconOwnerProps & { readonly id: string }
@@ -38,6 +37,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       props: SidebarPanelTrailingOwnerProps & { readonly id: string }
       children: { 'sidebar.panellist.trailing': { kind: 'list'; scope: 'root'; inline: true } }
     }
+    'directory.browser.dialog': { scope: 'root'; props: DirectoryBrowserDialogProps }
   }
   interface SlotMap {
     /** Brand mark at the sidebar's top-left; the shell supplies the chamber wordmark fallback. */
@@ -230,6 +230,7 @@ export type SidebarRootInjected = {
   selectPanel: (id: MainPanelId) => void
   setPinned: (id: string, pinned: boolean) => void
   closeRowMenu: () => void
+  toggleRowMenu: (target: ContextMenuTarget, point: MenuPoint, opener: string) => void
   /** Private reactive sources bound to framework selector hooks. */
   hooks: {
     panels: HostObservable<readonly SidebarPanelMetadata[]>
@@ -257,6 +258,8 @@ export type SidebarRootComponentProps =
   & {
     useRemoteAccess: (action: 'session/create') => boolean
     useContextMenu: UseContextMenu
+    /** Optional renderer build seam exposing this entry's real source providers. */
+    chamberNavigationScope?: (children: ReactNode) => ReactNode
   }
   & PropsRenderSlots<
     | 'sidebar.brand.mark'

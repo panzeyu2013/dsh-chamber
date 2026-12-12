@@ -25,12 +25,14 @@ import {
   readActivationJournalState,
   readCurrentPointerState,
 } from '@dsh-chamber/dsh-runtime'
+import { hostIdentityArm } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import {
   silentLogger,
   TEST_BUILTIN_VERSION,
   config,
   fakePlane,
   waitForSettle,
+  answerProbe,
   probeResultsFor,
   makeValidTree,
   armPendingSwitch,
@@ -55,7 +57,7 @@ test('applyNow runs the version-switch activation transaction in stop → transa
       logger: silentLogger,
       probeCandidate: async () => {
         order.push('probe:override')
-        return probeResultsFor(stateDir).map(name => ({ name, ok: true }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, true))
       },
       onActivationQuarantineChange: (active) => { order.push(`quarantine:${active ? 'on' : 'off'}`) },
     })
@@ -123,7 +125,7 @@ test('real manager: the B1 16 MiB settings/describe cap reaches the wire carrier
         answer({ ok: false, error: { code: 'session/not-found', message: 'missing probe session' } })
         return
       }
-      if (method === 'desktopFiles/canOpen') {
+      if (method === hostIdentityArm('current').method) {
         answer({ ok: true, value: true })
         return
       }
@@ -218,7 +220,7 @@ test('shape gate: a synced seed cache flips the activation to the FULL probe set
       plane: passingPlane,
       logger: silentLogger,
       waitBeforeRetry: async () => {},
-      probeCandidate: async () => probeResultsFor(stateDir).map(name => ({ name, ok: true })),
+      probeCandidate: async () => probeResultsFor(stateDir).map(name => answerProbe(name, true)),
     })
     await passing.applyNow()
     await waitForSettle(passing)

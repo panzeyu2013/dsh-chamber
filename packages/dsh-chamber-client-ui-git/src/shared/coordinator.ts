@@ -661,6 +661,16 @@ export function clearActionError(sourceId: string): void {
   }
 }
 
+/** Surface a failed dialog open on the row's own source, if that source is still tracked. */
+export function reportCheckoutRemovalUnavailable(sourceId: string, sourceFingerprint: string | undefined): void {
+  const source = states.get(sourceId)
+  if (source === undefined || source.sourceFingerprint !== sourceFingerprint) return
+  patchSource(sourceId, {
+    actionError: 'The selected source is unavailable',
+    actionErrorCode: 'fresh-facts-unavailable',
+  })
+}
+
 /** Report a partial success the source strip must state: the worktree removal
  *  committed, but the optional local-branch deletion failed. The dialog's row
  *  unmounts with the checkout, so the notice rides the source state instead. */

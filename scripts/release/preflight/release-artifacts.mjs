@@ -31,7 +31,7 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { isCliEntry } from '../../lib/cli.mjs'
 
 /** Electron mac 腿产物（electron-builder 缺省命名：productName-version-arch[-mac].ext）。 */
 export function electronMacArtifacts(version) {
@@ -420,7 +420,6 @@ function main() {
   }
 }
 
-if (process.argv[1] !== undefined
-  && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isCliEntry(import.meta.url)) {
   main()
 }

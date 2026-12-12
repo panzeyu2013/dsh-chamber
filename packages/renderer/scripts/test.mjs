@@ -43,6 +43,7 @@ export const GROUPS = {
     'scripts/dsh-client-version.test.mjs',
     // Boot-blocking build define: the bundled cordis loader reads process.platform.
     'scripts/vite-defines.test.mjs',
+    'scripts/css-module-names.test.mjs',
     // G02 残留：构建产物必须内联版本字面量、不得残留 define 折叠（build 链同款断言的单测）。
     'scripts/assert-client-version-inline.test.mjs',
     // Real-Cordis provide/get join for the public client-plugin base-path contract (design 09 §4).
@@ -72,6 +73,7 @@ export const GROUPS = {
     'test/lifecycle/hmr-events.test.ts',
     // 页面级运行期插件补丁（design 09 §4 base backfill）：URL 断言 / 正反锚点 / probe-policy / degrade 与 refuse 分派 / 壳分派与 fail-closed 锁。
     'test/lifecycle/client-plugin-patches.test.ts',
+    'test/lifecycle/forge-review-storage.test.ts',
     'test/lifecycle/html-document-preview.test.ts',
     // 装载半行为测试（loader 契约/超时 outcome/fetch 文本守卫/new Function 注入面）。
     'test/lifecycle/patched-bundle-load.test.ts',
@@ -80,7 +82,7 @@ export const GROUPS = {
     // 可选 profile 插件适配层（design 09 §4）：通用工厂包裹/baseURI 令牌改写/显式锚点/
     // 组合分类/双 ctx 行为 harness；全部 fixture 为合成插件，注册表为空时也必须全绿。
     'test/lifecycle/profile-plugin-adapters.test.ts',
-    // 证据有效性层：页面调度记录（rAF 心跳/焦点/可见性 → 调度缺口）与有界持久证据账本。
+    // 证据有效性层：定时器、按需帧、焦点与可见性记录调度缺口，判定进入有界证据账本。
     'test/lifecycle/page-schedule.test.ts',
     'test/lifecycle/evidence-log.test.ts',
     // 壳窗口可见性事实（design 14 §D1）：无事件默认可见 + 前台相位门单一判定 + Swift 契约锁。
@@ -106,6 +108,25 @@ export const GROUPS = {
     // 页面根接管安全网：外部 shell.overlay 置 0 #root 的检测 / 上报 / 释放。
     'test/lifecycle/root-takeover-watch.test.ts',
     'test/lifecycle/required-extra-rows.test.ts',
+    // M05-B′: the page's ONE framework supply row (vendored ui-react provides ↔
+    // dsh-client-web platform oracle ↔ composite PLATFORM_PROVIDES identity).
+    'test/lifecycle/react-provides.test.ts',
+    // M04 contract executed against the REAL module system: only an immediately row may
+    // provide, a second provider is rejected, and every import answers the ONE identity.
+    { file: 'test/lifecycle/react-provides-system.test.mjs', nodeArgs: ['--experimental-transform-types'] },
+    // 0.2.3-alpha.4 M06-B: per-source directory-picker routing contract (composition-root
+    // Factory + three-hole occupants + covered dedupe + bounded occupancy diagnostic).
+    'test/lifecycle/directory-picker-routing.test.ts',
+    // M05 contract on the REAL Cordis/SlotRegistry: late hole declaration → occupants,
+    // collapse withdraws them, redeclare reruns, and two per-instance roots stay isolated.
+    {
+      file: 'test/lifecycle/directory-picker-routing-real-context.test.ts',
+      nodeArgs: [
+        '--experimental-transform-types',
+        '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs',
+        '--import', '../../scripts/dev/test-loaders/test-slots-register.mjs',
+      ],
+    },
     // 延迟簇每行的装载期限：悬挂 chunk 是逐行失败报告，不是整簇静默不挂。
     'test/lifecycle/deferred-rows.test.ts',
     // 页面级 chamberForward adapter（design 28）：wire（record/records、snake_case、
@@ -256,21 +277,18 @@ export const GROUPS = {
     // shell.ts（use-bridge-subscriptions），故与上一条同用 web-only 夹具负载器。
     { file: 'test/wiring/source-roster-commit.test.ts', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },
   ],
-  // warm: 常驻壳策略（N-ctx 壳常驻 v1.1）——硬上限/输入保护/压力分档的纯判定、快照纯构建器
-  // （含已释放行与隐藏事实门控），以及输入席位/常驻阀接线的源码锁（无 DOM 可跑的部分）。
+  // warm: 来源诊断快照、显式释放和输入保护。
   warm: [
-    'test/warm/resident-policy.test.ts',
     'test/warm/resident-snapshot.test.ts',
     'test/warm/input-activity-wiring.test.ts',
     'test/warm/resident-wiring.test.ts',
   ],
-  // view-runtime: 视图运行时 —— 视图过渡队列、侧栏滚动恢复、切源揭示
+  // view-runtime: 视图运行时 —— 视图过渡队列、切源揭示
   'view-runtime': [
     'test/view-runtime/view-transition.test.ts',
     'test/view-runtime/frame-coalescer.test.ts',
     'test/view-runtime/transcript-history-schedule.test.ts',
     { file: 'test/view-runtime/recovery-timing.test.mjs', nodeArgs: ['--import', '../../scripts/dev/test-loaders/test-dsh-web-register.mjs'] },
-    'test/view-runtime/sidebar-scroll-sync.test.ts',
     // 揭示门（选择/绘制分离 + 有界持有窗）：规则本体（稳态/不可挂载/settled/失败/到期/回拨）。
     'test/view-runtime/reveal-gate.test.ts',
     // 无白帧判据（三形态 + 温壳进度面 + INFO/严格档语义）；采集腿见 scripts/perf/switch-frame-probe.mjs。
@@ -283,6 +301,7 @@ export const GROUPS = {
     'test/view-runtime/deadline.test.ts',
     // 视图对单一 store（select/paint 单字段 + 退役回落同拍 + 两条 ref 镜像不得复活）。
     'test/view-runtime/view-store.test.ts',
+    'test/view-runtime/warm-conversation.test.ts',
   ],
   // svg-resource: 文档级 SVG 资源 id 归属（N-ctx 失绘不变量，design 05 §4.4）
   'svg-resource': [

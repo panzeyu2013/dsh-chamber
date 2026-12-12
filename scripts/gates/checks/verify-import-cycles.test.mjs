@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   buildGraph,
@@ -20,6 +21,7 @@ import {
   resolveSpec,
   sourceFiles,
   stronglyConnected,
+  workspaceSourceSpecifiers,
 } from './verify-import-cycles.mjs'
 
 test('parseEdges classifies value, type-only and dynamic edges', () => {
@@ -30,13 +32,25 @@ test('parseEdges classifies value, type-only and dynamic edges', () => {
     "import { d, type e } from './d.ts'",
     "const f = await import('./f.ts')",
     "import { external } from 'pkg'",
+    "import './setup.mjs'",
+    "export * as helpers from './helpers.ts'",
+    "type Payload = import('./contracts.ts').Payload",
+    "import type Compat = require('./legacy-types.cts')",
+    "const legacy = require('./legacy.cjs')",
+    "/* import './decoy.ts' */",
   ].join('\n'))
   assert.ok(edges.some((edge) => edge.spec === './a.ts' && edge.typeOnly === false), 'a value import')
   assert.ok(edges.some((edge) => edge.spec === './b.ts' && edge.typeOnly === true), 'a type-only import')
   assert.ok(edges.some((edge) => edge.spec === './c.ts' && edge.typeOnly === true), 'an inline type specifier')
   assert.ok(edges.some((edge) => edge.spec === './d.ts' && edge.typeOnly === false), 'a mixed import is a value edge')
   assert.ok(edges.some((edge) => edge.spec === './f.ts' && edge.typeOnly === false), 'a dynamic import')
-  assert.ok(edges.every((edge) => edge.spec.startsWith('.')), 'a bare specifier is not a filesystem edge')
+  assert.ok(edges.some((edge) => edge.spec === 'pkg' && edge.typeOnly === false), 'bare names can resolve to workspaces')
+  assert.ok(edges.some((edge) => edge.spec === './setup.mjs' && edge.typeOnly === false), 'side-effect imports are value edges')
+  assert.ok(edges.some((edge) => edge.spec === './helpers.ts' && edge.typeOnly === false), 'namespace barrels are value edges')
+  assert.ok(edges.some((edge) => edge.spec === './contracts.ts' && edge.typeOnly === true), 'import types are erased')
+  assert.ok(edges.some((edge) => edge.spec === './legacy-types.cts' && edge.typeOnly === true), 'type-only import equals is erased')
+  assert.ok(edges.some((edge) => edge.spec === './legacy.cjs' && edge.typeOnly === false), 'literal require is a value edge')
+  assert.ok(!edges.some((edge) => edge.spec === './decoy.ts'))
 })
 
 test('the graph finds a value cycle and keeps a type-only cycle out of it', () => {
@@ -66,10 +80,35 @@ test('resolveSpec resolves a relative module and reports a missing one as null',
   try {
     writeFileSync(join(dir, 'a.ts'), '')
     assert.equal(resolveSpec(join(dir, 'b.ts'), './a.ts'), join(dir, 'a.ts'))
+    assert.equal(resolveSpec(join(dir, 'b.ts'), './a.js'), join(dir, 'a.ts'))
     assert.equal(resolveSpec(join(dir, 'b.ts'), './missing.ts'), null)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('workspace export aliases expose a cycle through a side-effect import and a barrel', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'import-cycle-workspace-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const a = join(dir, 'a', 'src', 'index.ts')
+  const b = join(dir, 'b', 'src', 'index.mjs')
+  for (const [name, extension, text] of [
+    ['a', '.ts', "import '@fixture/b/client'\n"],
+    ['b', '.mjs', "export * from '@fixture/a'\n"],
+  ]) {
+    const pkg = join(dir, name)
+    mkdirSync(join(pkg, 'src'), { recursive: true })
+    const subpath = name === 'a' ? '.' : './client'
+    const target = './src/index' + extension
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({
+      name: '@fixture/' + name, exports: { [subpath]: { types: './src/types.ts', import: target } },
+    }))
+    writeFileSync(join(pkg, 'src', 'types.ts'), '')
+    writeFileSync(join(pkg, 'src', 'index' + extension), text)
+  }
+  const files = sourceFiles(dir)
+  const aliases = workspaceSourceSpecifiers(dir, files)
+  assert.deepEqual(stronglyConnected(buildGraph(files, aliases).value).map(group => group.sort()), [[a, b]])
 })
 
 test('sourceFiles skips dot-directories (dev state) and keeps the real sources', () => {
@@ -89,6 +128,7 @@ test('sourceFiles skips dot-directories (dev state) and keeps the real sources',
     writeFileSync(join(hidden, 'other.ts'), "import { x } from './cycle.ts'\n")
 
     const files = sourceFiles(packages)
+    assert.equal(files.length, 3, 'root and nested sources are scanned exactly once')
     assert.ok(files.some((file) => file.endsWith('a.ts')), 'src sources are scanned')
     assert.ok(files.some((file) => file.endsWith(join('nested', 'b.ts'))), 'nested src sources are scanned')
     assert.ok(files.some((file) => file.endsWith('root.ts')), 'the desktop-shaped root scan still works')
@@ -101,7 +141,10 @@ test('sourceFiles skips dot-directories (dev state) and keeps the real sources',
 })
 
 test('the real repository has no value-level import cycle', () => {
-  const files = sourceFiles()
-  assert.ok(files.length > 900, 'the scanner must see the production tree (got ' + files.length + ')')
-  assert.deepEqual(stronglyConnected(buildGraph(files).value), [])
+  const packages = fileURLToPath(new URL('../../../packages/', import.meta.url))
+  const files = sourceFiles(packages)
+  assert.ok(files.length > 800, 'the scanner must see the production tree (got ' + files.length + ')')
+  assert.equal(new Set(files).size, files.length)
+  const graph = buildGraph(files, workspaceSourceSpecifiers(packages, files))
+  assert.deepEqual(stronglyConnected(graph.value), [])
 })

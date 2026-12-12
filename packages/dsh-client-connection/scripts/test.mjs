@@ -18,6 +18,9 @@ const GROUPS = {
   'base-path': [
     'test/base-path/api-path.test.ts',
     'test/base-path/carrier-assembly.test.ts',
+    // alpha.4 bodyless GET/HEAD fix: the real node:http bridge must dispatch a
+    // streaming route with body === null and keep HEAD bodyless.
+    'test/base-path/http-bridge.test.ts',
     {
       // alpha.1's client half imports the real @deepseek-ai/dsh-brand at runtime;
       // the source-only vendor tree has no lib/ build, so the shim maps that one

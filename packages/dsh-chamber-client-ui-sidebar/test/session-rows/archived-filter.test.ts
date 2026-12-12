@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { deriveLocalSearchMatches, deriveServerWorkspaces } from '@dsh-chamber/dsh-chamber-client-core/derive'
+import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { server as aggregate, session, snapshot, workspace } from '../support/derive-fixtures.ts'
 import { projectionToLocalSearchSnapshot } from '../../src/client/server-section-model.ts'
 
@@ -68,6 +69,22 @@ test('an archived row never carries the pin flag (upstream pinned && !archived),
   assert.deepEqual(mixed.map(w => w.id), ['w2'])
 })
 
+test('hasUnarchivedMember is the unfiltered membership fact (archive-all menu enablement)', () => {
+  const rows = [workspace('w1', 'Work', ['s1', 's2'])]
+  const sessions = [session('s1', 10), session('s2', 20)]
+
+  // only 只渲染归档的 s2；s1 仍未被归档，菜单必须按未过滤成员启用。
+  const only = derive(rows, sessions, 'only', { archived: ['s2'] })
+  assert.equal(only[0]?.hasUnarchivedMember, true,
+    'only 过滤下仍有未归档 s1：archive-all 不能因投影过滤而禁用')
+  assert.deepEqual(only[0]?.sessions.map(row => row.id), ['s2'])
+
+  // 全部归档：即使 show 里还有行，未归档事实也必须为 false。
+  const allArchived = derive(rows, sessions, 'show', { archived: ['s1', 's2'] })
+  assert.equal(allArchived[0]?.hasUnarchivedMember, false,
+    '全部成员已归档时 archive-all 没有可归档对象')
+})
+
 test('archived STRAY (ungrouped) rows follow the filter too, not only workspace members', () => {
   // 未归属任何 workspace 的行走 ungrouped 分支：它必须收到同一个 filter 参数，
   // 否则 show/only 下归档的游离行永不出现（与 workspace 成员分支不一致）。
@@ -94,7 +111,7 @@ test('local search follows the filter: default excludes archived hits, show/only
 
 test('the renderer projection wires the per-source filter as a projection input (source lock)', () => {
   const SERVERS = read('../../../../packages/renderer/src/host/servers.ts')
-  const SECTION = read('../../src/client/ServerSection.tsx')
+  const SECTION = stripComments(read('../../src/client/ServerSection.tsx'))
   assert.ok(SERVERS.includes('archivedFilters?: Readonly<Record<string, ArchivedFilter>>'),
     'deriveServers takes the per-source filter map')
   assert.ok(SERVERS.includes('const archivedFilter: ArchivedFilter = aggregate?.archiveSetKnown === true'),
@@ -125,6 +142,12 @@ test('the renderer projection wires the per-source filter as a projection input 
   assert.match(workspaceKey ?? '', /\brepoLayoutSignature\b/u,
     'the per-source layout signature invalidates exactly the sources whose Git layouts changed')
 
+  const menu = read('../../src/client/workspace-menu.ts')
+  assert.ok(SECTION.includes('workspaceMenuActions(menuServer, workspace.id, {'))
+  assert.ok(menu.includes('target.hasUnarchivedMember === false') && menu.includes('request.count === 0'),
+    'archive-all checks unfiltered membership and the authoritative workspace snapshot')
+  assert.ok(menu.includes("t('menu.archiveAllSessions')") && menu.includes('onArchiveWorkspace(request)'),
+    'the workspace kebab carries the archive-all label and opens the confirmation')
   const DERIVE = read('../../../../packages/dsh-chamber-client-core/src/derive.ts')
   assert.ok(DERIVE.includes('archived: x.archived === true,'),
     'the publish signature carries the archived bit (a filter change must republish)')

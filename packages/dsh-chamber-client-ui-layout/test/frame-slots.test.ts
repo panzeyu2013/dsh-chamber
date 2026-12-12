@@ -1,72 +1,33 @@
 /**
- * Frame slot declaration lock (design 06, workspace W15): the fork's `root`
- * registration declares its child seats and its SlotMap mirror must state the
- * same spec. `shell.leading` is mounted by the vendor AppFrame only while the
- * darwin collapse hides the sidebar column entirely; `shell.bottom` (added by
- * the pinned vendor AppFrame) is mounted unconditionally and hosts the Developer
- * Tools bottom panel. The vendor AppFrame resolves through the loose repo
- * ambient seam (`(props: any) => any`), so a missing declaration is NOT a type
- * error: at render the frame's bound renderSlot throws
- * `SlotOwnershipError: slot '...' is not declared by this entry's children`.
- * These source-text locks are the automatic net for that failure.
+ * Frame composition locks (design 06, workspace W15): the seats the frame renders,
+ * its injected face and the registration that declares them must all agree with
+ * the REAL entry — the pinned vendor `ui-layout` client index, which the fork
+ * re-exports instead of copying. `shell.leading` is mounted by the vendor
+ * AppFrame only while the darwin collapse hides the sidebar column entirely;
+ * `shell.bottom` is mounted unconditionally and hosts the Developer Tools bottom
+ * panel. The vendor AppFrame resolves through the loose repo ambient seam
+ * (`(props: any) => any`) in every OTHER program, but this test reads the pinned
+ * SOURCE, so a missing declaration — which reaches the browser as
+ * `SlotOwnershipError: slot '...' is not declared by this entry's children` on the
+ * first frame render — is caught here.
+ *
+ * History: the fork used to carry a hand copy of the composition (282 lines) and
+ * these locks asserted the copy. That copy is gone; the entry is a pure re-export
+ * and the chamber difference is stated by the registered vendor patch, so the
+ * arms below read the vendor source (the real entry) and pin the patch anchors.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import type { SlotMap } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
-const source = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
-
-// Compile-time lock: the SlotMap merge must carry the seat spec (a missing or
-// renamed member fails the package typecheck here, not at a consumer).
-const leadingSpec: SlotMap['shell.leading'] = { kind: 'single', scope: 'root' }
-// Compile-time lock for the bottom seat the pinned vendor AppFrame renders unconditionally.
-const bottomSpec: SlotMap['shell.bottom'] = { kind: 'single', scope: 'root' }
-
-test('the SlotMap mirror declares the frame leading seat spec', () => {
-  // Parse the REAL declaration instead of comparing a literal to itself: the
-  // typed const above is the compile-time arm, this is the source arm.
-  const code = stripComments(source)
-  const mirrorAt = code.indexOf('interface SlotMap {')
-  assert.notEqual(mirrorAt, -1, 'src/client/index.ts declares the SlotMap augmentation')
-  const memberAt = code.indexOf("'shell.leading'", mirrorAt)
-  assert.notEqual(memberAt, -1, 'the SlotMap mirror declares shell.leading')
-  const member = /\{\s*kind:\s*'([^']+)';\s*scope:\s*'([^']+)'\s*\}/u.exec(code.slice(memberAt))
-  assert.ok(member !== null, 'the mirror member carries a kind/scope spec')
-  assert.deepEqual({ kind: member[1], scope: member[2] }, leadingSpec)
-})
-
-test('the root registration declares the frame leading seat as its child', () => {
-  const code = stripComments(source)
-  const childrenAt = code.indexOf('children: {')
-  assert.notEqual(childrenAt, -1, 'the root registration declares its children')
-  const registration = code.slice(childrenAt, code.indexOf('}, AppFrame)', childrenAt))
-  assert.match(registration, /'shell\.leading': \{ kind: 'single', scope: 'root' \},/)
-  assert.match(registration, /'shell\.overlay': \{ kind: 'list', scope: 'root' \},/)
-})
-
-test('the SlotMap mirror declares the frame bottom seat spec', () => {
-  const code = stripComments(source)
-  const mirrorAt = code.indexOf('interface SlotMap {')
-  assert.notEqual(mirrorAt, -1, 'src/client/index.ts declares the SlotMap augmentation')
-  const memberAt = code.indexOf("'shell.bottom'", mirrorAt)
-  assert.notEqual(memberAt, -1, 'the SlotMap mirror declares shell.bottom')
-  const member = /\{\s*kind:\s*'([^']+)';\s*scope:\s*'([^']+)'\s*\}/u.exec(code.slice(memberAt))
-  assert.ok(member !== null, 'the mirror member carries a kind/scope spec')
-  assert.deepEqual({ kind: member[1], scope: member[2] }, bottomSpec)
-})
-
-test('the root registration declares the frame bottom seat as its child', () => {
-  const code = stripComments(source)
-  const childrenAt = code.indexOf('children: {')
-  assert.notEqual(childrenAt, -1, 'the root registration declares its children')
-  const registration = code.slice(childrenAt, code.indexOf('}, AppFrame)', childrenAt))
-  assert.match(registration, /'shell\.bottom': \{ kind: 'single', scope: 'root' \},/)
-})
-
-/** Pinned vendor frame sources (the frame our registration renders). */
-const VENDOR_FRAME_DIR = new URL('../../../vendor/harness-checkout/packages/client/ui-layout/src/client/', import.meta.url)
+/** Pinned vendor entry (what the chamber `/client` re-exports) and its frame. */
+const VENDOR_CLIENT_DIR = new URL('../../../vendor/harness-checkout/packages/client/ui-layout/src/client/', import.meta.url)
+const vendorIndex = stripComments(readFileSync(new URL('index.ts', VENDOR_CLIENT_DIR), 'utf8'))
+const vendorFrame = stripComments(readFileSync(new URL('AppFrame.tsx', VENDOR_CLIENT_DIR), 'utf8'))
+/** Chamber entry and the chamber half of the reused composition. */
+const forkEntry = stripComments(readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8'))
+const forkWiring = stripComments(readFileSync(new URL('../src/client/vendor-wiring.ts', import.meta.url), 'utf8'))
 
 /** The `{ … }` block opened after the first occurrence of `start`, comments already stripped. */
 const bracedBlock = (text: string, start: string): string => {
@@ -85,101 +46,145 @@ const bracedBlock = (text: string, start: string): string => {
   assert.fail(start + ' block is unterminated')
 }
 
-/**
- * Frame store wiring (design 06 §13): the frame's `layoutInfo.rightbarInstant` is only
- * meaningful if the AppFrame reads THIS fork's store instance — the registration's
- * `store` share. The vendor-source locks above never prove that: reverting the import to
- * the vendor store, or dropping `store,` from the registration, leaves them all green
- * while the fork's rightbarInstant never reaches the frame. Pin the two wiring edges.
- */
-test('the frame consumes the fork layout store instance, not the vendor store', () => {
-  const code = stripComments(source)
-  assert.match(code, /import \{[^}]*\bcreateLayoutStore\b[^}]*\} from '\.\/stores\.ts'/u,
-    'createLayoutStore must come from the fork ./stores.ts (the frame must consume the fork store, whose rightbarInstant also covers docked open/close)')
-  const registration = bracedBlock(code, 'ctx.slots.register({')
-  assert.match(registration, /^\s*store,$/mu,
-    'the root registration must pass the fork store instance to the frame')
-})
-
-test('the fork supplies each pinned frame hook and tracks this shell’s sidebar occupancy', () => {
-  const vendor = stripComments(readFileSync(new URL('index.ts', VENDOR_FRAME_DIR), 'utf8'))
-  const hooks = (code: string) => {
-    const injected = bracedBlock(code, 'inject: (): AppFrameInjected')
-    return bracedBlock(injected, 'hooks:').slice(1, -1).split(',').map(key => key.trim()).sort()
-  }
-  const own = stripComments(source)
-  assert.deepEqual(hooks(own), hooks(vendor))
-  assert.ok(hooks(own).includes('sidebarOccupied'))
-  const occupancy = bracedBlock(own, 'const sidebarOccupied')
-  assert.match(occupancy, /getSnapshot: \(\) => ctx\.slots\.entries\('sidebar'\)\.length > 0/u)
-  assert.match(occupancy, /subscribe: listener => ctx\.slots\.subscribe\('sidebar', listener\)/u)
-})
-
 /** Every `'key': { kind: '…', scope: '…' }` spec in one declaration block. */
-const specsIn = (block: string): Array<{ key: string; kind: string; scope: string }> =>
+const specsIn = (block: string): Array<{ key: string, kind: string, scope: string }> =>
   [...block.matchAll(/'([^']+)':\s*\{\s*kind:\s*'(single|keyed|list|chain)'\s*[,;]\s*scope:\s*'([a-z-]+)'/gu)]
     .map((match) => ({ key: match[1] as string, kind: match[2] as string, scope: match[3] as string }))
 
+test('the pinned frame wiring reads the live sidebar occupancy', () => {
+  const occupancy = bracedBlock(vendorIndex, 'const sidebarOccupied')
+  assert.match(occupancy, /getSnapshot: \(\) => ctx\.slots\.entries\('sidebar'\)\.length > 0/u)
+  assert.match(occupancy, /subscribe: listener => ctx\.slots\.subscribe\('sidebar', listener\)/u)
+  assert.match(vendorIndex, /hooks: \{ foldedLandscape, sidebarOccupied \}/u)
+})
+
+test('the fork entry re-exports the pinned composition and carries no copy of it', () => {
+  // The exact specifier is the pin contract: the composite resolves this module
+  // as the plugin, so the vendor patch (id-keyed on that file) is transformed.
+  assert.match(forkEntry, /^export \* from '@deepseek-ai\/dsh-client-ui-layout\/src\/client\/index\.ts'$/mu,
+    'src/client/index.ts must re-export the pinned composition entry')
+  // The loader ABI names are surfaced through a relative re-export (the seam
+  // gate proves a registered ABI name from the client entry's local declarations);
+  // the bindings stay the vendor module's own.
+  assert.match(forkEntry, /^export \{ apply, inject \} from '\.\/vendor-abi\.ts'$/mu,
+    'the loader ABI (apply/inject) must stay locally declared through the relative seam')
+  // A copied composition (the old fork shape) re-introduces the drift this
+  // re-export removes: every upstream composition change would need a manual replay.
+  for (const copied of [
+    'ctx.slots.register({', 'ctx.slots.provideRoot({', 'createLayoutStore()', 'new LayoutController(',
+    'AppFrameInjected', 'new ThemePresenter()', "name: 'root'", 'interface SlotMap',
+  ]) {
+    assert.equal(forkEntry.includes(copied), false, 'the fork entry must not copy the composition: ' + copied)
+  }
+  // The only chamber additions are the two root-standard props (design 09); the
+  // seat declarations / usePanelInfo augmentation come from the vendor entry.
+  assert.match(forkEntry, /interface GlobalStandardProps/u, 'the fork declares the chamber root-standard props')
+  assert.match(forkEntry, /chamberFileApiBase\?: string/u, 'the file-API base prop stays declared')
+  assert.match(forkEntry, /chamberStageWarmHistory\?:/u, 'the history reveal gate stays declared')
+})
+
 /**
- * Cross-lock against the pinned vendor frame (design 06). The two locks above
- * catch a renamed or moved seat; this one catches a NEW unconditional seat the
- * frame starts rendering — a failure that reaches the browser as a
- * SlotOwnershipError on the first frame render, because the loose ambient
- * AppFrame face (`(props: any) => any`) gives typecheck nothing to see. It
- * derives the vendor frame's renderSlot keys, the vendor registration's
- * children, our registration children and our SlotMap mirror; all four must
- * agree on key and spec.
+ * Seat agreement: the pinned frame's renderSlot keys, the pinned registration's
+ * children table and the pinned SlotMap mirror must state the same seats — and
+ * the fork must not re-declare any of them (the copy is gone).
  */
-test('the pinned vendor frame renderSlot keys, children table and our registration agree', () => {
-  const vendorIndex = stripComments(readFileSync(new URL('index.ts', VENDOR_FRAME_DIR), 'utf8'))
-  const vendorFrame = stripComments(readFileSync(new URL('AppFrame.tsx', VENDOR_FRAME_DIR), 'utf8'))
-  const own = stripComments(source)
+test('the pinned frame renderSlot keys, the pinned registration children and the SlotMap mirror agree', () => {
   const vendorChildren = specsIn(bracedBlock(vendorIndex, 'children: {'))
   const vendorRendered = [...new Set([...vendorFrame.matchAll(/renderSlot\(\s*'([^']+)'/gu)].map((match) => match[1] as string))].sort()
-  const ownChildren = specsIn(bracedBlock(own, 'children: {'))
-  const ownMirror = specsIn(bracedBlock(own, 'interface SlotMap {'))
-  // A key the extractor cannot see would silently shrink both sides of the comparison.
+  const vendorMirror = specsIn(bracedBlock(vendorIndex, 'interface SlotMap {'))
   const specOccurrences = (block: string): number => (block.match(/:\s*\{\s*kind:\s*'/gu) ?? []).length
   assert.equal(vendorChildren.length, specOccurrences(bracedBlock(vendorIndex, 'children: {')),
-    'every vendor children entry must be extracted: an unextractable key would hide a new seat')
-  assert.equal(ownChildren.length, specOccurrences(bracedBlock(own, 'children: {')),
-    'every own children entry must be extracted')
-  assert.equal(ownMirror.length, specOccurrences(bracedBlock(own, 'interface SlotMap {')),
+    'every registration children entry must be extracted: an unextractable key would hide a new seat')
+  assert.equal(vendorMirror.length, specOccurrences(bracedBlock(vendorIndex, 'interface SlotMap {')),
     'every SlotMap mirror entry must be extracted')
-  assert.ok(vendorChildren.length >= 6 && vendorRendered.length >= 6 && ownChildren.length >= 6,
-    'the locks must extract non-empty sets (vendor children ' + vendorChildren.length
-    + ', rendered ' + vendorRendered.length + ', own ' + ownChildren.length + ')')
+  assert.ok(vendorChildren.length >= 6 && vendorRendered.length >= 6 && vendorMirror.length >= 6,
+    'the locks must extract non-empty sets (children ' + vendorChildren.length
+    + ', rendered ' + vendorRendered.length + ', mirror ' + vendorMirror.length + ')')
   assert.deepEqual(vendorRendered, vendorChildren.map((entry) => entry.key).sort(),
-    'the vendor AppFrame renderSlot set differs from the vendor registration children set')
+    'the pinned frame renderSlot set differs from the pinned registration children set')
   for (const key of vendorRendered) {
-    const vendorSpec = vendorChildren.find((entry) => entry.key === key)
-    assert.ok(vendorSpec !== undefined, 'the vendor registration lacks the rendered seat ' + key)
-    for (const [label, list] of [['registration children', ownChildren], ['SlotMap mirror', ownMirror]] as const) {
-      const ownSpec = list.find((entry) => entry.key === key)
-      assert.ok(ownSpec !== undefined, 'our ' + label + ' does not declare the seat the pinned frame renders: ' + key)
-      assert.deepEqual({ kind: ownSpec.kind, scope: ownSpec.scope }, { kind: vendorSpec.kind, scope: vendorSpec.scope },
-        'spec drift for ' + key + ' in the ' + label)
-    }
+    const childSpec = vendorChildren.find((entry) => entry.key === key)
+    assert.ok(childSpec !== undefined, 'the pinned registration lacks the rendered seat ' + key)
+    const mirrorSpec = vendorMirror.find((entry) => entry.key === key)
+    assert.ok(mirrorSpec !== undefined, 'the pinned SlotMap mirror does not declare the seat the frame renders: ' + key)
+    assert.deepEqual({ kind: mirrorSpec.kind, scope: mirrorSpec.scope }, { kind: childSpec.kind, scope: childSpec.scope },
+      'spec drift for ' + key + ' between the pinned children table and the SlotMap mirror')
   }
-  // Negative control: the extractor must see keys with hyphens and camel case
-  // (the first revision's [a-z][a-z.]* class silently dropped both), and a
-  // missing key must stay visible to the arms above.
+  // The window-chrome seat and the bottom seat are the two that historically broke.
+  for (const key of ['shell.leading', 'shell.bottom']) {
+    assert.ok(vendorChildren.some((entry) => entry.key === key && entry.kind === 'single' && entry.scope === 'root'),
+      'the pinned registration must declare ' + key + ' as a root single seat')
+  }
+  // Negative control: the extractor must see keys with hyphens and camel case,
+  // and a missing key must stay visible to the arms above.
   const fixture = specsIn("{ 'shell.top-2': { kind: 'single'; scope: 'root' }, 'shell.topBar': { kind: 'list', scope: 'root' } }")
   assert.deepEqual(fixture.map((entry) => entry.key).sort(), ['shell.top-2', 'shell.topBar'],
     'negative control: hyphen/camel keys must be extracted')
-  assert.deepEqual(fixture.map((entry) => entry.key).filter((key) => !['shell.top-2'].includes(key)), ['shell.topBar'],
-    'negative control: a missing key must be visible')
-  assert.equal(fixture.length, specOccurrences("{ 'shell.top-2': { kind: 'single'; scope: 'root' }, 'shell.topBar': { kind: 'list'; scope: 'root' } }"),
+  assert.equal(fixture.length, specOccurrences("{ 'shell.top-2': { kind: 'single'; scope: 'root' }, 'shell.topBar': { kind: 'list', scope: 'root' } }"),
     'negative control: the count arm must see every fixture entry')
+})
+
+/**
+ * alpha.4 frame-face shape lock (design 06). 0.2.3-alpha.4 made
+ * `sidebarOccupied` a required hook of the pinned `AppFrameInjected` face, and
+ * the hand-copied fork compiled while injecting only `foldedLandscape` — the
+ * real frame then destructured an undefined hook and crashed at render. With the
+ * composition re-used, the registration and the ambient face cannot diverge from
+ * the vendor again: this arm pins the vendor registration's inject face to the
+ * vendor frame's required hooks.
+ */
+test('the pinned registration injects exactly the pinned AppFrameInjected hooks', () => {
+  const vendorInjected = bracedBlock(vendorFrame, 'export interface AppFrameInjected')
+  const vendorHooks = [...bracedBlock(vendorInjected, 'hooks: {').matchAll(/(\w+)\s*:\s*HostObservable</gu)]
+    .map((match) => match[1] as string)
+  assert.deepEqual(vendorHooks, ['foldedLandscape', 'sidebarOccupied'],
+    'the pinned AppFrameInjected hook set changed — re-audit the vendor registration inject face')
+  const inject = /inject:\s*\(\):\s*AppFrameInjected\s*=>\s*\(\{\s*hooks:\s*\{([^}]*)\}/u.exec(vendorIndex)
+  assert.notEqual(inject, null, 'the pinned root registration carries the AppFrame inject face')
+  const injectedHooks = (inject as RegExpExecArray)[1]!.split(',').map((name) => name.trim()).filter((name) => name.length > 0)
+  assert.deepEqual(injectedHooks.sort(), [...vendorHooks].sort(), 'the pinned inject face is not the pinned required face')
+  for (const hook of vendorHooks) {
+    const prop = 'use' + hook[0]!.toUpperCase() + hook.slice(1)
+    assert.match(vendorFrame, new RegExp('\\b' + prop + '\\b', 'u'),
+      'the pinned frame does not read ' + hook + ' as ' + prop)
+  }
+  // The fork must not re-derive the occupancy hook (that duplication was the A-hotfix).
+  assert.equal(forkEntry.includes('sidebarOccupied'), false, 'the fork entry must not re-implement the occupancy hook')
+  assert.equal(forkWiring.includes('sidebarOccupied'), false, 'the wiring module must not re-implement the occupancy hook')
+})
+
+/**
+ * Patch-anchor lock (the vendor patch replaces the two module-private halves).
+ * The pinned composition must still mint its store from `./stores.ts` and own the
+ * per-instance theme effect; the registered patch (renderer/scripts/vendor-patches.mjs)
+ * is anchored on exactly these snippets, so a pin move fails C9 there — this arm
+ * gives the package-local early signal and keeps the chamber wiring honest.
+ */
+test('the pinned composition still exposes the store and theme anchors the vendor patch replaces', () => {
+  assert.match(vendorIndex, /^import \{ createLayoutStore, LAYOUT_WIDTHS_STORAGE_KEY, saveLayoutWidths \} from '\.\/stores\.ts'$/mu,
+    'the pinned entry must still import the store factory from ./stores.ts (patch anchor)')
+  assert.match(vendorIndex, /^ {4}const handle = createLayoutStore\(savedWidths\.getSnapshot\(\)\)$/mu,
+    'the pinned entry must still mint the layout store (patch anchor)')
+  assert.match(vendorIndex, /^ {4}const instance = handle\.create\(\)$/mu,
+    'the pinned entry must still create the shared root instance (patch anchor)')
+  assert.match(vendorIndex, /const disposePanelInfo = ctx\.slots\.provideRoot\(\{ hooks: \{ panelInfo: layout\.panelInfo \} \}\)/u,
+    'the pinned entry must still provide the root panel-info hook (patch anchor)')
+  const themeEffect = bracedBlock(vendorIndex, "ctx.effect(() => {\n    const presenter = new ThemePresenter()")
+  assert.match(themeEffect, /new ThemePresenter\(\)/u, 'the pinned entry must still own the per-instance theme presenter')
+  assert.match(themeEffect, /presenter\.dispose\(\)/u, 'the pinned theme effect must still dispose its presenter (the replaced arm)')
+  // The chamber halves the patch splices in.
+  assert.match(forkWiring, /export \{ createLayoutStore, trackLayoutInstance \} from '\.\/stores\.ts'/u,
+    'the wiring module offers the store factory + instance registration the patch splices in')
+  assert.match(forkWiring, /export \{ installChamberDocumentTheme \} from '\.\/document-theme-install\.ts'/u,
+    'the wiring module offers the active-view document theme installer')
 })
 
 test('the pinned frame consumes rightbarInstant as the docked-track transition suppressor', () => {
   // The store flag is only worth anything if the pinned vendor frame actually maps it
   // to `transition: none` on the frame that carries the eased `grid-template-columns`.
   // These are source-text locks on the vendored frame (pin drift fails visibly here).
-  const vendorFrame = stripComments(readFileSync(new URL('AppFrame.tsx', VENDOR_FRAME_DIR), 'utf8'))
   assert.match(vendorFrame, /data-rightbar-instant=\{layoutInfo\.rightbarInstant \|\| undefined\}/u)
-  const vendorCss = stripComments(readFileSync(new URL('AppFrame.module.css', VENDOR_FRAME_DIR), 'utf8'))
+  const vendorCss = stripComments(readFileSync(new URL('AppFrame.module.css', VENDOR_CLIENT_DIR), 'utf8'))
   // The transition the chamber store suppresses: the eased center-column track.
   const eased = bracedBlock(vendorCss, '.frame[data-animating]')
   assert.match(eased, /transition:\s*grid-template-columns/u)
@@ -202,10 +207,6 @@ test('the pinned frame consumes rightbarInstant as the docked-track transition s
     if (/transition\s*:/u.test(match[1])) assert.match(match[1], /transition:\s*none/u)
   }
   // The instant arm must win the cascade: equal specificity means source order decides.
-  // First-occurrence indexOf is NOT enough: a pin upgrade may append ANOTHER
-  // `.frame[data-animating]` rule after the instant block — same specificity, later in
-  // source order — which wins the cascade and resurrects the eased track while the old
-  // first-occurrence check stayed green. Compare every eased animating rule instead.
   const firstInstantAt = Math.min(...instantRules.map((match) => match.index ?? Number.MAX_SAFE_INTEGER))
   assert.ok(Number.isFinite(firstInstantAt), 'the instant rule set must carry a source position')
   const animatingRules = [...vendorCss.matchAll(/[^{}]*\.frame\[data-animating\][^{}]*\{([^}]*)\}/gu)]
@@ -214,9 +215,6 @@ test('the pinned frame consumes rightbarInstant as the docked-track transition s
   /** Every `transition` value declared by one rule body (`none` = a pure suppressor). */
   const transitionValues = (body: string): string[] =>
     [...body.matchAll(/transition\s*:\s*([^;]+)/gu)].map((match) => (match[1] as string).trim())
-  // (1) Every animating rule that declares a transition other than `none` must precede the
-  // instant block — this covers the base `.frame[data-animating]` track AND its `.handle` arm,
-  // so a later equal-specificity easing rule can never win the cascade.
   const easingRules = animatingRules.filter((match) =>
     transitionValues(match[1]).some((value) => value !== 'none'))
   assert.ok(easingRules.length >= 2,
@@ -227,10 +225,6 @@ test('the pinned frame consumes rightbarInstant as the docked-track transition s
       'an eased animating rule must precede the instant suppressor: ' + selector
       + ' @ ' + match.index + ' is not < ' + firstInstantAt)
   }
-  // (2) No animating rule AFTER the instant block may re-enable a transition; the only
-  // legal tail is suppression (the pinned CSS keeps the reduced-motion handle suppressor
-  // after the instant block). A new post-instant `transition: …` rule fails here even
-  // when it escapes the easing-rule scan above.
   for (const match of animatingRules.filter((rule) => (rule.index ?? -1) > firstInstantAt)) {
     for (const value of transitionValues(match[1])) {
       assert.equal(value, 'none',

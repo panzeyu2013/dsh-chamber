@@ -10,7 +10,7 @@ import { indexSubagentDescendants } from '@dsh-chamber/dsh-chamber-client-core/s
 // Liveness evidence (design 14 §D4): the baseline verification records WHY a probe did
 // not answer, and a deadline that expired while the page was not scheduled never books
 // a source fact.
-import { hadSchedulingGap, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import { observePageScheduling, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import { HttpBudgetUnscheduledError } from '@dsh-chamber/dsh-chamber-client-core/http-budget'
 // 页面级面板轴（N-ctx）：发布本壳 ctx 的 `sidebar.panellist` 快照、消费「切到目标来源后选中
 // 该来源自己的面板」的一次性意图（目标来源未挂载时由 core 侧 pending，挂载后消费，TTL 见 core）。
@@ -75,7 +75,7 @@ import { appendAuthorityLog, authorityLogStorage } from '@dsh-chamber/dsh-chambe
 import {
   classifyObservation, isAdmissible, type AuthorityOfficialRow, type AuthorityRead,
 } from '@dsh-chamber/dsh-stream-state'
-import { fetchInstanceSnapshot, getInstanceClient } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
+import { fetchInstanceSnapshot, getInstanceClient, NotForwardedError } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { publishReadingSeat } from './reading-seat.ts'
 import type { SessionStatusFace } from './session-status-face.ts'
 import {
@@ -147,6 +147,11 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: sidebar dictionaries')
   const contextMenus = ctx.get('contextMenus') as ContextMenus
   const rowMenuActive = () => contextMenus.active.getSnapshot()?.kind === SIDEBAR_ROW_MENU
+  const toggleRowMenu: SidebarRootInjected['toggleRowMenu'] = (target, point, opener) => {
+    if (!contextMenus.registeredKinds.getSnapshot().includes(SIDEBAR_ROW_MENU)) return
+    if (contextMenus.opener.getSnapshot() === opener) contextMenus.close()
+    else contextMenus.open(target, point, { opener })
+  }
   ctx.effect(() => contextMenus.register({
     target: SIDEBAR_ROW_MENU,
     id: SIDEBAR_ROW_MENU,
@@ -199,6 +204,7 @@ export function apply(ctx: ClientContext): void {
     closeRowMenu: () => {
       if (rowMenuActive()) contextMenus.close()
     },
+    toggleRowMenu,
     hooks: {
       panels: panels.source,
       entryPins: pins.unpinned,
@@ -479,20 +485,13 @@ export function apply(ctx: ClientContext): void {
      * （I5），显式 `running=false` 行仍是否定证据；等宿主给出 asOfSeq/游标后在此返回
      * 对应 proof，「缺席作证」再由 reducer 的 N=2 把关。
      */
-    const readAuthorityRunning = async (signal?: AbortSignal, onDispatched?: (queuedMs: number) => void): Promise<AuthorityRead | undefined> => {
-      try {
-        const snapshot = await fetchInstanceSnapshot(
-          getInstanceClient(chamberInstanceId), signal, onDispatched === undefined ? undefined : { onDispatched })
-        const rows: Record<string, boolean> = {}
-        for (const row of snapshot.sessions) rows[row.sessionId] = row.running
-        return { ok: true, proof: { kind: 'none' }, rows }
-      } catch (error) {
-        // Provenance for the reconciler: budget refusal (never dispatched) is not a source fact.
-        if (error instanceof HttpBudgetUnscheduledError) throw error
-        console.warn(`[chamber] authority probe failed for ${chamberInstanceId} (no verdict this round):`,
-          error instanceof Error ? error.message : String(error))
-        return undefined
-      }
+    const readAuthorityRunning = async (signal?: AbortSignal, onDispatched?: (queuedMs: number) => void): Promise<AuthorityRead> => {
+      // The reconciler classifies typed deadline, cancellation and transport errors.
+      const snapshot = await fetchInstanceSnapshot(
+        getInstanceClient(chamberInstanceId), signal, onDispatched === undefined ? undefined : { onDispatched })
+      const rows: Record<string, boolean> = {}
+      for (const row of snapshot.sessions) rows[row.sessionId] = row.running
+      return { ok: true, proof: { kind: 'none' }, rows }
     }
 
     /** 官方 store 的投影（reducer 每轮 tick 的输入；子代理行由 reducer 忽略）。 */
@@ -571,19 +570,22 @@ export function apply(ctx: ClientContext): void {
      */
     const authoritativeListedIds = async (): Promise<ReadonlySet<string> | undefined> => {
       const startedAt = Date.now()
+      let pageSchedule: ReturnType<typeof observePageScheduling> | undefined
       try {
-        const snapshot = await fetchInstanceSnapshot(getInstanceClient(chamberInstanceId))
+        const snapshot = await fetchInstanceSnapshot(getInstanceClient(chamberInstanceId), undefined, {
+          onDispatched: () => { pageSchedule = observePageScheduling() },
+        })
         return new Set(snapshot.sessions.map(row => row.sessionId))
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         // Provenance first: is this the source failing, or the page being throttled?
-        const refused = error instanceof HttpBudgetUnscheduledError
+        const refused = error instanceof HttpBudgetUnscheduledError || error instanceof NotForwardedError
         const verdict = classifyObservation({
           outcome: 'error',
           errorName: refused ? 'TimeoutError' : (error instanceof Error ? error.name : undefined),
           errorMessage: reason,
           ...(refused ? { dispatched: false } : {}),
-          schedulingGap: hadSchedulingGap(startedAt, Date.now()),
+          schedulingGap: pageSchedule?.hadGap(),
         })
         recordEvidence('baseline-verification', verdict, {
           instance: chamberInstanceId,
@@ -593,6 +595,8 @@ export function apply(ctx: ClientContext): void {
         console.warn(`[chamber] authoritative session-list probe failed for ${chamberInstanceId}:`,
           error instanceof Error ? error.message : String(error))
         return undefined
+      } finally {
+        pageSchedule?.dispose()
       }
     }
 

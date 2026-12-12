@@ -153,8 +153,8 @@ export function usePreparedMarkdown(
     const presenting = (): boolean => source === undefined || (selection === undefined
       ? !view?.matches('.instance-hidden, .instance-pending') : selection.painted === source)
     const requested = (): boolean => source !== undefined && selection?.active === source
-      && selection.revealSignal?.aborted !== true
-      && (selection.revealSession === undefined || selection.revealSession === boundSession)
+      && (selection.sessionReveal === undefined || (!selection.sessionReveal.signal.aborted
+        && selection.sessionReveal.sessionId === boundSession))
     const ownsBlock = (): boolean => element.isConnected && ref.current === element
       && (session === null || (session.contains(element) && session.dataset.conversationSession === boundSession))
       && (view === null || (view.contains(element) && view.dataset.instance === source))

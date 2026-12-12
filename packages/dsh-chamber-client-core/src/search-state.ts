@@ -36,6 +36,7 @@ export type SearchFetcher = (
   sourceId: string,
   query: string,
   signal: AbortSignal,
+  sourceFingerprint: string,
 ) => Promise<{ items: SearchRow[]; hasMore: boolean }>
 
 let searchFetcher: SearchFetcher = () => Promise.reject(new Error('search fetcher not configured'))
@@ -184,8 +185,9 @@ export function setSearchQuery(sourceId: string, query: string): void {
   const previousJob = jobs.get(sourceId)
   if (previousJob !== undefined) stopJob(sourceId, previousJob)
   const status = sanitized === '' ? 'idle' : (disabledUntil.get(sourceId) ?? 0) > Date.now() ? 'disabled' : 'loading'
-  if (status === 'loading' && chamberBridge.getServers().some(server => server.id === sourceId && server.connected)) {
-    startJob(sourceId, sanitized)
+  if (status === 'loading') {
+    const source = chamberBridge.getServers().find(server => server.id === sourceId && server.connected)
+    if (source !== undefined) startJob(sourceId, sanitized, source.sourceFingerprint)
   }
   setState(sourceId, { ...prev, query: sanitized, status, items: [], hasMore: false })
 }
@@ -195,7 +197,7 @@ export function clearSearch(sourceId: string): void {
 }
 
 /** Arm a search only for the source whose query changed. */
-function startJob(sourceId: string, query: string): void {
+function startJob(sourceId: string, query: string, sourceFingerprint: string): void {
   const controller = new AbortController()
   const settleJob = (): SourceSearchState | undefined => {
     const job = jobs.get(sourceId)
@@ -205,7 +207,12 @@ function startJob(sourceId: string, query: string): void {
     return states.get(sourceId)
   }
   const timer = globalThis.setTimeout(() => {
-    searchFetcher(sourceId, query, controller.signal)
+    // A source client lookup can throw before a fetcher returns its promise.
+    void Promise.resolve()
+      .then(() => {
+        controller.signal.throwIfAborted()
+        return searchFetcher(sourceId, query, controller.signal, sourceFingerprint)
+      })
       .then((result) => {
         const current = settleJob()
         if (current === undefined) return

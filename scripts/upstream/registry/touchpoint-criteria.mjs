@@ -29,7 +29,7 @@ export const CRITERIA = Object.freeze({
   C9: 'vendor 源码补丁锚：每处 expect 在 pin 住的上游文件里恰好命中一次',
   C10: '版本锚一致性 + 活版本字面量白名单（运行时锁文件为单一来源）',
   C11: '运行时线族集合：受保护集合的 F 分量只认运行时锁文件闭包',
-  C12: 'profile 契约锚：dsh.profile.bundles / dsh.bundle.patch / web 模板 / hoisted + 不自动装 peer',
+  C12: 'profile 契约锚：dsh.profile.bundles / dsh.bundle.patch / web 模板 / workspace 设置 / Forge 工作树挂载',
   C13: '播种注册表结构：HOST_*_PACKAGE_NAME ↔ HOST_*_INSERT ↔ CHAMBER_HOST_PACKAGES',
   C14: 'plugin-row 单源（wire ./plugin-row 唯一声明；control-plane/client-core/preload/renderer/settings-connections 只引用不重声明）+ manifest 三方字段集镜像',
   C15: '悬停卡自持移植的上游退役门：竞态两侧形状仍在 + 时间常数锁步',

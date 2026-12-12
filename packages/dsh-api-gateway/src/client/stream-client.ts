@@ -885,7 +885,7 @@ export class RemoteStreamMuxClient {
     } catch (error) {
       // A synchronous constructor throw (mixed content, invalid URL) must become an
       // ordinary carrier failure, or it would kill the heal timer silently.
-      return Promise.reject(this.socketLost(
+      return Promise.reject(new RemoteStreamCarrierError(
         'api gateway: Remote stream WebSocket could not be constructed',
         { cause: error },
       ))

@@ -7,10 +7,16 @@
  * server-response `{type:'server-response', rpcId, result}` whose `result.ok`
  * selects the value/error branch.
  *
- * Identity probe: try desktopFiles/canOpen, then session/canOpenWorkspacePath
- * only on HTTP 404. Both return a fixed-size boolean. Only when both methods
- * are absent may a caller use the larger legacy session/list diagnostic.
- * The dsh-runtime activation probe mirrors the same wire by design.
+ * Identity probe: every chamber identity/health/readiness probe walks the SAME
+ * ordered chain of fixed-size zero-arg boolean Remotes: the current
+ * `desktopFiles/canOpen`, then the previous-generation
+ * `session/canOpenWorkspacePath`, then the legacy `session/list` probe (whose
+ * response grows with session data — the one bounded-1 MiB exception). A 404
+ * only proves that ONE arm is absent; it is never a generation inference. A 200
+ * whose envelope or value is malformed is terminal (a damaged dsh is not
+ * rescued by a later arm). The chain table itself lives in the zero-dependency
+ * `@dsh-chamber/dsh-chamber-wire/host-identity` leaf; this module re-exports the
+ * compat surface and dsh-runtime/desktop/gateway consume the same leaf.
  *
  * Invariants: rpcId is minted by the initiator and must echo back; `payload` passes
  * through verbatim; parseServerResponse NEVER guesses; `result.ok` is not required to
@@ -66,51 +72,36 @@ export function buildClientRequest(
   return { type: 'client-request', rpcId, method, payload }
 }
 
-// Shared host-identity probe contract (single source): every probe sharing this package
-// boundary speaks the SAME method, payload shapes and 64 KiB cap so the fetch and
-// node:http carriers never drift. dsh-runtime mirrors the wire by design.
-
-/** The native opener availability Remote moved from SessionController to
- *  DesktopFiles. Both names describe the same zero-argument boolean check. */
-export const HOST_IDENTITY_METHOD = 'desktopFiles/canOpen'
-export const HOST_IDENTITY_METHODS = [HOST_IDENTITY_METHOD, 'session/canOpenWorkspacePath'] as const
-
-/** Earliest generation with either fixed-size method, for the legacy warning. */
-export const HOST_IDENTITY_METHOD_SINCE = '0.1.2-rc.1'
-
-/**
- * The legacy host probe method (`session/list`). Its response GROWS with the session
- * list — consumers bound it at 1 MiB and only reach it after both identity methods return 404.
- */
-export const LEGACY_HOST_PROBE_METHOD = 'session/list'
-
-/**
- * Response cap for the identity probe (64 KiB). The boolean answer is tiny; the cap
- * bounds memory on a misbehaving endpoint with an enormous margin.
- */
-export const HOST_PROBE_MAX_RESPONSE_BYTES = 64 * 1024
-
-/** Client-request payload of the zero-arg identity Remote (no typed args). */
-export function buildHostIdentityProbePayload(): { args: Record<string, never> } {
-  return { args: {} }
-}
-
-/** Client-request payload of the legacy session/list probe (the empty typed request is carried by the wire `_request` marker). */
-export function buildLegacyHostProbePayload(): { args: { _request: Record<string, never> } } {
-  return { args: { _request: {} } }
-}
-
-/**
- * The canonical legacy session/list answer shape: a PLAIN RECORD carrying an `items`
- * array. An `ok:true` value with any other shape is a damaged legacy host and must
- * fail closed, never pass a health probe. Single-sourced so the control-plane fallback,
- * dsh-runtime's injected `legacyShape` seam and the desktop SSH probes apply the SAME
- * predicate.
- */
-export function isLegacyHostProbeValue(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  return Array.isArray((value as { items?: unknown }).items)
-}
+// Host-identity chain single source: the wire package's zero-dependency leaf owns the
+// ordered arms, methods, generations, payloads, caps and accept predicates. This module
+// re-exports the compat surface; new consumers import
+// '@dsh-chamber/dsh-chamber-wire/host-identity' directly.
+export {
+  buildHostIdentityProbePayload,
+  buildLegacyHostProbePayload,
+  HOST_IDENTITY_ARMS,
+  HOST_IDENTITY_FIXED_ARMS,
+  HOST_IDENTITY_METHOD,
+  HOST_IDENTITY_METHODS,
+  HOST_IDENTITY_PROBE_ROLE,
+  HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES,
+  HOST_PROBE_MAX_RESPONSE_BYTES,
+  hostIdentityArm,
+  hostIdentityArmForMethod,
+  hostIdentityArmMethod,
+  isFixedSizeHostIdentityMethod,
+  isHostIdentityMethod,
+  isLegacyHostProbeValue,
+  LEGACY_HOST_IDENTITY_METHOD,
+  LEGACY_HOST_PROBE_METHOD,
+} from '@dsh-chamber/dsh-chamber-wire/host-identity'
+export type {
+  HostIdentityArm,
+  HostIdentityArmRole,
+  HostIdentityFixedArmRole,
+  HostIdentityGeneration,
+  HostIdentityProbeRole,
+} from '@dsh-chamber/dsh-chamber-wire/host-identity'
 
 /**
  * Narrow a parsed response body to a matching server-response envelope. Never guesses:
@@ -194,9 +185,8 @@ export function postClientRequest(options: {
       headers: { 'content-type': 'application/json' },
       ...(socketPath === undefined ? {} : { socketPath }),
     }, res => {
-      // After headers, a truncated response can error without a request error.
-      // The settled guard also consumes late errors caused by our own destroy.
-      res.on('error', () => done({ status: null, body: null, timeout: false, oversized: false }))
+      // A premature close after our destroy must never escape as an uncaught error (main-process safety discipline).
+      res.on('error', () => {})
       if (res.statusCode !== 200) {
         // Non-200: the caller classifies from the status alone — never accumulate a non-200 body.
         res.resume()

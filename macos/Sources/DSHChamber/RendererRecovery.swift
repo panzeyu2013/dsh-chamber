@@ -22,6 +22,7 @@ public enum HostInboundMethod {
     public static let deepLink = "__host.deepLink"
     public static let rendererLifecycle = "__host.rendererLifecycle"
     public static let quitFacts = "__host.quitFacts"
+    public static let updateTasks = "__host.updateTasks"
     public static let notifyClicked = "__host.notifyClicked"
     public static let systemResume = "__host.systemResume"
     public static let mainWindowShown = "__host.mainWindowShown"

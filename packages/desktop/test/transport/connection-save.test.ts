@@ -7,6 +7,7 @@ import {
   type SaveConnectionRequest,
   type SaveConnectionTransactionDeps,
 } from '../../connection-save.ts'
+import { createRegistryPublisher } from '../../registry-publisher.ts'
 import type { TransportInstanceInput, TransportInstanceSpec } from '../../transport-provider.ts'
 
 const OLD_SECRETS = { ssh: 'old-ssh', token: 'old-token', password: 'old-password' }
@@ -613,4 +614,126 @@ test('exact-id delete is immune to stale delete-A plus concurrent delete-A/add-C
   assert.equal(result.ok, true)
   assert.deepEqual(result.instances, [two, concurrent])
   assert.deepEqual(fake.calls, [], 'idempotent missing-id delete cannot mutate concurrent C')
+})
+
+test('committed partial save retires the old identity before proof flush and publication', async () => {
+  const { createRegistryTransition } = await import('../../host-registry-transition.ts')
+  const { notificationSourceProofs, resolveNotificationSources, synchronizeNotificationSources } = await import('../../notification-sources.ts')
+  const existing = spec()
+  const events: string[] = []
+  let failFlush = false
+  notificationSourceProofs.attach({ load: () => null, save: () => { events.push('proof'); if (failFlush) throw new Error('disk') } })
+  synchronizeNotificationSources(resolveNotificationSources([existing]))
+  notificationSourceProofs.persist()
+  events.length = 0
+  const fake = fakeDeps({ initial: [existing], active: true, mismatchMetadataWrite: 1, failMetadataWrite: 2 })
+  const result = saveConnectionTransaction(fake.deps, { previousId: existing.id, input: { ...existing, host: 'other.example.com' }, credentials: {} })
+  assert.equal(result.ok, false)
+  if (result.ok || !result.metadataCommitted) throw new Error('expected partial metadata commit')
+  const transition = createRegistryTransition({
+    sm: { status: () => null },
+    edges: { retireNotificationsForSources: () => { events.push('native') } },
+    retireSources: () => { events.push('delivery') },
+    publish: () => { events.push('publish') },
+    readySeedEdges: { forget: () => { events.push('forget') } },
+    hostPackageSeeding: { revoke: () => { events.push('seed-revoke') } },
+    startAutomaticHostSeed: () => {},
+    registrations: { commit: () => { events.push('revoke'); return { ok: true, action: 'revoked', reason: 'removed', recovery: null } } },
+  })
+  failFlush = true
+  transition.publishRegistryTransition([existing], result.instances)
+  assert.ok(events.indexOf('delivery') < events.indexOf('proof'))
+  assert.ok(events.indexOf('proof') < events.indexOf('native'))
+  assert.ok(events.indexOf('native') < events.indexOf('publish'))
+  events.length = 0
+  failFlush = false
+  transition.publishRegistryTransition(result.instances, result.instances)
+  assert.deepEqual(events, ['proof'])
+})
+
+test('a rejected retirement retries with its original fingerprint after the id is re-added', () => {
+  let writable = false
+  let alive = true
+  const sent: unknown[] = []
+  const publisher = createRegistryPublisher({
+    mainWindowAlive: () => alive,
+    rendererPush: (_channel, payload) => { if (!writable) return false; sent.push(payload); return true },
+  }, '[test]')
+  publisher.publish({ removedIds: ['one'], retiredIds: ['one'], retiredSources: [{ sourceId: 'dsh-one', fingerprint: 'old' }] })
+  // The same id is re-added before stdout becomes writable. Its new proof must not
+  // replace the retired proof in the queued delta.
+  publisher.publish({ removedIds: [], retiredIds: [], retiredSources: [] })
+  assert.equal(sent.length, 0)
+  writable = true
+  alive = false
+  publisher.retry()
+  assert.equal(sent.length, 0)
+  alive = true
+  publisher.retry()
+  assert.deepEqual(sent, [{ removedIds: ['one'], retiredIds: ['one'], retiredSources: [{ sourceId: 'dsh-one', fingerprint: 'old' }] }])
+  publisher.retry()
+  assert.equal(sent.length, 1)
+})
+
+test('connection IPC save and delete publish the roster actually committed', async () => {
+  const { registerConnectionHandlers } = await import('../../shell-ipc-connections.ts')
+  const { createRegistryTransition } = await import('../../host-registry-transition.ts')
+  const { IPC_CHANNELS } = await import('../../ipc-events.ts')
+  const handlers = new Map<string, (payload: unknown) => unknown>()
+  let rows: TransportInstanceSpec[] = []
+  const observed: string[][] = []
+  const manager = {
+    listInstances: () => [...rows],
+    loadFailure: () => null, registryIncomplete: () => false,
+    status: () => null, readyUrl: () => null,
+    saveInstances: (next: TransportInstanceInput[]) => { rows = next.map(input => normalize(input)!); return [...rows] },
+    disconnect: () => {}, connect: () => {},
+  }
+  const transition = createRegistryTransition({
+    sm: manager, edges: { retireNotificationsForSources: () => {} },
+    retireSources: () => {}, publish: () => {}, readySeedEdges: { forget: () => {} },
+    hostPackageSeeding: { revoke: () => {} }, startAutomaticHostSeed: () => {},
+    registrations: { commit: () => ({ ok: true, action: 'revoked', reason: 'removed', recovery: null }) },
+  })
+  const ctx = {
+    deps: { ipc: { handle: (channel: string, handler: (payload: unknown) => unknown) => handlers.set(channel, handler) },
+      ctx: { transportManager: manager, gatewaySessions: null, audit: () => {},
+        publishRegistryTransition: (_before: TransportInstanceSpec[], after: TransportInstanceSpec[]) => {
+          observed.push(after.map(row => row.id)); return transition.publishRegistryTransition(_before, after)
+        } } },
+    projectInstances: (instances: TransportInstanceSpec[]) => instances,
+  }
+  registerConnectionHandlers(ctx as unknown as Parameters<typeof registerConnectionHandlers>[0])
+  const row = spec({ id: 'ipc-source', kind: 'dsh' })
+  const save = handlers.get(IPC_CHANNELS.SSH_SAVE_CONNECTION)!
+  const remove = handlers.get(IPC_CHANNELS.SSH_DELETE_CONNECTION)!
+  const result = save({ previousId: null, input: row, credentials: {} }) as { ok: boolean }
+  assert.equal(result.ok, true)
+  assert.deepEqual(rows.map(row => row.id), ['ipc-source'])
+  remove({ id: 'ipc-source' })
+  assert.deepEqual(rows, [])
+  assert.deepEqual(observed, [['ipc-source'], []])
+})
+
+test('overflow requests authoritative reconciliation without retaining unbounded identity history', () => {
+  for (const sameId of [false, true]) {
+    let writable = false
+    const sent: Array<{ reconcileSources?: boolean; retiredSources: unknown[] }> = []
+    const publisher = createRegistryPublisher({ mainWindowAlive: () => true, rendererPush: (_channel, value) => {
+      if (!writable) return false
+      sent.push(value as typeof sent[number]); return true
+    } }, '[overflow-test]')
+    const originalWarn = console.warn
+    console.warn = () => {}
+    try {
+      for (let i = 0; i < 1025; i++) publisher.publish({
+        removedIds: [], retiredIds: [],
+        retiredSources: [{ sourceId: sameId ? 'dsh-same' : `dsh-${i}`, fingerprint: `generation-${i}` }],
+      })
+      writable = true
+      publisher.retry()
+    } finally { console.warn = originalWarn }
+    assert.equal(sent[0]?.reconcileSources, true, sameId ? 'same-id rotation' : 'distinct sources')
+    assert.ok(sent[0]!.retiredSources.length <= 1024)
+  }
 })

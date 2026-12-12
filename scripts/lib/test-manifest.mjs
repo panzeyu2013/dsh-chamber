@@ -577,11 +577,24 @@ export function evaluateChildRun(file, result, allowlist = [], { requireNoSkips 
  * @returns the groups to run, the selected leg (when one was), or an error.
  */
 export function selectManifest({ groups, platformFiles = {}, argv = [], allowPlatformFilesOutsideGroups = false }) {
+  const requestedGroups = new Set()
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]
+    if (argument !== '--group' && !argument.startsWith('--group=')) continue
+    const name = argument === '--group' ? argv[++index] : argument.slice('--group='.length)
+    if (!name || name.startsWith('--')) return { error: '--group needs a test group name' }
+    if (!Object.hasOwn(groups, name)) return { error: `unknown test group ${name}. Available groups: ${Object.keys(groups).join(', ')}` }
+    requestedGroups.add(name)
+  }
   const win32 = argv.includes('--win32')
   const macos = argv.includes('--macos')
   if (win32 && macos) return { error: '--win32 and --macos are mutually exclusive' }
   const leg = win32 ? 'win32' : macos ? 'macos' : undefined
-  if (leg === undefined || platformFiles[leg] === undefined) return { groups, leg: undefined }
+  if (leg === undefined || platformFiles[leg] === undefined) {
+    const selected = requestedGroups.size === 0 ? groups
+      : Object.fromEntries(Object.entries(groups).filter(([name]) => requestedGroups.has(name)))
+    return { groups: selected, leg: undefined }
+  }
   // A leg selects a SUBSET of the manifest: every file is looked up in GROUPS so
   // its nodeArgs carry over, and a leg naming a file the manifest does not list
   // is refused instead of quietly running a file no group owns.
@@ -592,12 +605,12 @@ export function selectManifest({ groups, platformFiles = {}, argv = [], allowPla
     const entry = all.find(candidate => candidate.file === file)
     if (entry === undefined) {
       if (!allowPlatformFilesOutsideGroups) return { error: '--' + leg + ' lists a file outside GROUPS: ' + file }
-      entries.push({
+      if (requestedGroups.size === 0) entries.push({
         ...(typeof item === 'string' ? {} : item), group: leg, file, nodeArgs: typeof item === 'string' ? [] : (item.nodeArgs ?? []),
       })
       continue
     }
-    entries.push({ ...entry, group: leg })
+    if (requestedGroups.size === 0 || requestedGroups.has(entry.group)) entries.push({ ...entry, group: leg })
   }
   return { groups: { [leg]: entries }, leg }
 }
@@ -642,6 +655,7 @@ export function emptyManifestProblems(groups) {
  * @param entries - collectEntries() output.
  * @param args.packageRoot - child cwd + listed-file base.
  * @param args.jobs - max concurrent children (>= 1).
+ * @param args.additionalJobs - promise for slots released by another lane.
  * @param args.timeoutMs - optional per-child timeout.
  * @param args.zeroTestAllowlist - explicit zero-test exceptions.
  * @param args.requireNoSkips - refuse skipped tests (macOS leg).
@@ -654,11 +668,13 @@ export function emptyManifestProblems(groups) {
  * @param args.log - group-header sink.
  * @param args.writeStdout - transcript sink.
  * @param args.writeStderr - transcript sink.
+ * @param args.reportTiming - optional receiver for the measured file timings.
  *
  * An entry may override any of the options above (`packageRoot`, `guard`,
  * `zeroTestAllowlist`, `requireNoSkips`, `timeoutMs`) and may carry a
  * `label` (the global scheduling section). A `command` entry spawns an
- * executable invocation (the static/typecheck gates) instead of node+file. A
+ * executable invocation (the static/typecheck gates) instead of node+file and
+ * may reserve `slots` for its own workers. A
  * `preResult` entry is not spawned:
  * its captured result is ordered and flushed like any other (`rawStatus: true`
  * judges it by exit status alone — an && chain has no single node:test summary).
@@ -667,6 +683,7 @@ export function emptyManifestProblems(groups) {
 export async function runEntries(entries, {
   packageRoot,
   jobs = 1,
+  additionalJobs,
   timeoutMs,
   zeroTestAllowlist = [],
   requireNoSkips = false,
@@ -676,6 +693,7 @@ export async function runEntries(entries, {
   runner,
   schedule,
   collectResults = false,
+  reportTiming,
   log = (line) => console.log(line),
   writeStdout = (text) => process.stdout.write(text),
   writeStderr = (text) => process.stderr.write(text),
@@ -685,7 +703,8 @@ export async function runEntries(entries, {
   const failures = []
   const timings = new Array(entries.length)
   const starts = new Array(entries.length)
-  const runStartedAt = Date.now()
+  const runStartedAt = performance.now()
+  const elapsed = () => Math.round(performance.now() - runStartedAt)
   let next = 0
   let active = 0
   let stopped = false
@@ -695,7 +714,10 @@ export async function runEntries(entries, {
   let failedPrinted = false
   let resolveDone
   const done = new Promise((resolvePromise) => { resolveDone = resolvePromise })
-  const limit = Math.max(1, Math.min(jobs, Math.max(1, entries.length)))
+  const workSlots = entries.reduce((sum, entry) => sum + (entry.slots ?? 1), 0)
+  const limitFor = count => Math.max(1, Math.min(count, workSlots))
+  let limit = limitFor(jobs)
+  const capacity = [{ startMs: 0, jobs: limit }]
   // A global scheduling label (the package step / gate display) plus the
   // manifest group when the entry belongs to one.
   const sectionOf = (entry) => {
@@ -736,8 +758,11 @@ export async function runEntries(entries, {
       // permutation): a long file declared last then starts early instead of
       // becoming the tail. Output still flushes in declaration order.
       const index = schedule === undefined ? next : schedule[next]
-      next += 1
       const entry = entries[index]
+      const slots = Math.min(limit, entry.slots ?? 1)
+      if (active + slots > limit) break
+      next += 1
+      const startedAt = performance.now()
       // A pre-run section (a package step that is not manifest-based, or a
       // failed dump) carries its captured result: it is ordered with the rest
       // but never spawned again. rawStatus entries pass on exit 0 alone.
@@ -757,15 +782,14 @@ export async function runEntries(entries, {
               timeoutMs: entry.timeoutMs ?? timeoutMs,
             })
       handles.set(index, handle)
-      active += 1
-      const startedAt = Date.now()
-      if (entry.preResult === undefined) starts[index] = startedAt - runStartedAt
+      active += slots
+      if (entry.preResult === undefined) starts[index] = Math.round(startedAt - runStartedAt)
       handle.promise.then((result) => {
-        active -= 1
+        active -= slots
         handles.delete(index)
         // A pre-run section was captured during resolve, not spawned here:
         // recording 0ms would misreport it as pool work in the timing JSON.
-        timings[index] = entry.preResult !== undefined ? null : Date.now() - startedAt
+        timings[index] = entry.preResult !== undefined ? null : Math.round(performance.now() - startedAt)
         const verdict = entry.rawStatus === true
           ? (result.error != null
             ? { ok: false, reason: String(result.error.message ?? result.error) }
@@ -797,6 +821,13 @@ export async function runEntries(entries, {
     if (active === 0) resolveDone()
   }
   pump()
+  void additionalJobs?.then(released => {
+    const expanded = limitFor(jobs + released)
+    if (stopped || next === entries.length || expanded <= limit) return
+    limit = expanded
+    capacity.push({ startMs: elapsed(), jobs: limit })
+    pump()
+  }, () => { /* The owner of the other lane reports its error. */ })
   await done
   if (!keepGoing && failed !== null && !failedPrinted && failedIndex >= 0) {
     // The ordered walk could not reach the failure: the stop-on-failure kill
@@ -810,10 +841,12 @@ export async function runEntries(entries, {
       if (outcome.result.stderr !== '') writeStderr(outcome.result.stderr)
     }
   }
-  if (process.env[TIMING_ENV] !== undefined && process.env[TIMING_ENV] !== '') {
-    process.stderr.write('[timing] ' + JSON.stringify({
+  const printTiming = Boolean(process.env[TIMING_ENV])
+  if (printTiming || reportTiming !== undefined) {
+    const timing = {
       jobs: limit,
-      totalMs: Date.now() - runStartedAt,
+      totalMs: elapsed(),
+      capacity,
       entries: entries.map((entry, index) => {
         const outcome = results[index]
         const cases = entry.rawStatus === true || outcome === undefined ? undefined
@@ -824,11 +857,14 @@ export async function runEntries(entries, {
           startMs: starts[index] ?? null,
           ms: timings[index] ?? null,
           ok: outcome?.verdict.ok ?? null,
+          ...(entry.slots === undefined ? {} : { slots: entry.slots }),
           ...(cases === undefined ? {} : { cases }),
           ...(entry.preResult === undefined ? {} : { section: true }),
         }
       }),
-    }) + '\n')
+    }
+    if (printTiming) process.stderr.write('[timing] ' + JSON.stringify(timing) + '\n')
+    reportTiming?.(timing)
   }
   return { failed, failures, ...(collectResults ? { results: results.filter(Boolean) } : {}) }
 }

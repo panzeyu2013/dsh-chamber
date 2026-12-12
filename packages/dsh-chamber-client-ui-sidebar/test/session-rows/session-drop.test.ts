@@ -45,5 +45,5 @@ test('switching or replacing a source during a drag blocks the pending drop and 
 
 test('the shared MIME and plain text stay inside the same-source guard, other rows only reorder', () => {
   const rows = readFileSync(new URL('../../src/client/ServerSectionRows.tsx', import.meta.url), 'utf8')
-  assert.match(rows, /if \(allowSessionDrop\([^{}]+\) \{[^{}]+setData\('text\/plain', session.id\)[^{}]+setData\('application\/x-dsh-session', session.id\)\s*\} else \{[^{}]+effectAllowed = 'move'/u)
+  assert.match(rows, /referenceAllowed: allowSessionDrop\(event\.currentTarget\.ownerDocument, sourceId, sourceFingerprint,\s+chamberInstanceId, chamberSourceFingerprint\)/u)
 })

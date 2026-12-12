@@ -23,6 +23,7 @@ test('opening a session wakes at the matching list publication before the poll a
   await bootInstanceShell(instanceId, `/api/i/${instanceId}`, {} as HTMLElement, () => {})
   __testSetSessionsListed(false)
   const opening = openInstanceSession(instanceId, 'newly-listed')
+  await Promise.resolve()
   assert.equal(__testSessionListSubscriberCount(), 1)
   __testPublishSessionList()
   await Promise.resolve()
@@ -33,6 +34,18 @@ test('opening a session wakes at the matching list publication before the poll a
   await opening
   assert.deepEqual(__testOpenedSessions(), [{ label: 'entry-1', sessionId: 'newly-listed' }])
   assert.equal(__testSessionListSubscriberCount(), 0)
+})
+
+test('a mounted open reaches its owner after the click stack without a frame or timer', async (t) => {
+  const instanceId = 'ssh-test-dispatch-without-frame'
+  shellTestScope(t, {}, instanceId)
+  await bootInstanceShell(instanceId, `/api/i/${instanceId}`, {} as HTMLElement, () => {})
+  const stale = openInstanceSession(instanceId, 'stale')
+  const latest = openInstanceSession(instanceId, 'latest')
+  assert.deepEqual(__testOpenedSessions(), [])
+  await Promise.resolve()
+  assert.deepEqual(__testOpenedSessions(), [{ label: 'entry-1', sessionId: 'latest' }])
+  await Promise.all([stale, latest])
 })
 
 test('cold create reads ahead only once and uses the graph for the same source owner', async (t) => {
@@ -73,6 +86,7 @@ test('openInstanceSession: dispose immediately cancels an active list poll and i
   const opening = openInstanceSession(instanceId, 'appears-after-dispose')
   const rejected = assert.rejects(opening, /shell disposed/)
 
+  await Promise.resolve()
   disposeInstanceShell(instanceId)
   await rejected
   assert.equal(__testSessionListSubscriberCount(), 0)
@@ -115,6 +129,7 @@ test('openInstanceSession: hostile delayed list/open throws reject instead of st
   __testSetSessionsListed(false)
   const snapshotOpening = openInstanceSession(instanceId, 'snapshot-hostile')
   const snapshotRejected = assert.rejects(snapshotOpening, /unknown error/)
+  await Promise.resolve()
   __testSetSessionsSnapshotError(hostileThrownValue())
   t.mock.timers.tick(400)
   await snapshotRejected
@@ -125,6 +140,7 @@ test('openInstanceSession: hostile delayed list/open throws reject instead of st
   __testSetSessionsListed(false)
   const openOpening = openInstanceSession(instanceId, 'open-hostile')
   const openRejected = assert.rejects(openOpening, /unknown error/)
+  await Promise.resolve()
   __testSetSessionsListed(true)
   __testSetSessionsOpenError(hostileThrownValue())
   t.mock.timers.tick(400)
@@ -448,6 +464,7 @@ test('a page navigation aborts a warm source poll before a newer source opens', 
   const stale = new AbortController()
   __testSetSessionsListed(false)
   const staleOpen = openInstanceSession(slow, 'not-yet-listed', stale.signal)
+  await Promise.resolve()
   assert.equal(__testSessionListSubscriberCount(), 1)
   stale.abort()
   await staleOpen

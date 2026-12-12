@@ -7,11 +7,15 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import { DISPOSITIONS, judge, judgePackagedBundles, parseOfficialBundles, scanVendorBundles, verifyInstalledBundles } from './verify-opt-in-bundles.mjs'
+import {
+  DISPOSITIONS, checkRepository, judge, judgePackagedBundles, parseBundlePolicy, parseOfficialBundles, scanRepositoryBundles, scanVendorBundles, verifyInstalledBundles,
+} from './verify-opt-in-bundles.mjs'
 
 const BUNDLES_TS = `
 /** doc mention with markdown [links](../../x.md) before every declaration */
@@ -33,6 +37,7 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
 /** another docblock with [brackets] */
 export const OPTIONAL_BUNDLES: readonly string[] = [
   '@scope/optional-one',
+  '@scope/opt-hidden',
 ]
 
 /** retired set */
@@ -46,11 +51,23 @@ export const CONNECTOR_BUNDLES: readonly string[] = ['@scope/connector']
 
 const OFFICIAL = parseOfficialBundles(BUNDLES_TS)
 
+const POLICY_TS = `
+/** docblock mentions HIDDEN_BUNDLES in [prose] before the declaration */
+export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([
+  '@scope/opt-hidden',
+  '@scope/web',
+  '@scope/connector',
+])
+`
+
+const POLICY = parseBundlePolicy(POLICY_TS)
+
 const VENDOR = [
   { package: '@scope/base', path: 'packages/base/package.json', listedByDefault: undefined, platforms: undefined },
   { package: '@scope/web', path: 'packages/web/package.json', listedByDefault: undefined, platforms: undefined },
   { package: '@scope/acp', path: 'packages/acp/package.json', listedByDefault: undefined, platforms: undefined },
   { package: '@scope/optional-one', path: 'packages/optional-one/package.json', listedByDefault: undefined, platforms: undefined },
+  { package: '@scope/opt-hidden', path: 'packages/opt-hidden/package.json', listedByDefault: undefined, platforms: undefined },
   { package: '@scope/hidden', path: 'packages/hidden/package.json', listedByDefault: false, platforms: undefined },
   { package: '@scope/connector', path: 'packages/connector/package.json', listedByDefault: undefined, platforms: undefined },
 ]
@@ -87,7 +104,7 @@ const FILES = {
   'vendor/harness-checkout/packages/base/package.json': '{}',
 }
 
-const HIDDEN = ['hidden-by-default', 'not-carried', 'upstream-unreleased', 'not-applicable']
+const HIDDEN = ['hidden-by-default', 'hidden-from-plugin-page', 'not-carried', 'upstream-unreleased', 'not-applicable']
 const entry = (pkg, disposition, extra = {}) => ({
   package: pkg,
   disposition,
@@ -104,6 +121,7 @@ const LEDGER = {
     entry('@scope/web', 'default-enabled'),
     entry('@scope/acp', 'not-applicable'),
     entry('@scope/optional-one', 'opt-in-visible'),
+    entry('@scope/opt-hidden', 'hidden-from-plugin-page'),
     entry('@scope/hidden', 'hidden-by-default'),
     entry('@scope/connector', 'not-carried'),
   ],
@@ -115,6 +133,7 @@ const judgeWith = (overrides = {}) => judge({
   vendorBundles: VENDOR,
   cliDeps: new Set(),
   rowDisablesText: '',
+  officialPolicy: POLICY,
   readFile: (path) => FILES[path] ?? 'one\ntwo\nthree\n',
   exists: (path) => Object.keys(FILES).some((key) => path.endsWith(key)) || path.includes('package.json'),
   evidenceRoot: '/repo',
@@ -124,6 +143,12 @@ const judgeWith = (overrides = {}) => judge({
 test('the clean fixture passes (and the dispositions are the declared set)', () => {
   assert.deepEqual(judgeWith(), [])
   assert.ok(DISPOSITIONS.includes('opt-in-visible'))
+})
+
+test('hidden-by-default cannot also be named by HIDDEN_BUNDLES (use hidden-from-plugin-page)', () => {
+  const violations = judgeWith({ officialPolicy: { hidden: new Set(['@scope/opt-hidden', '@scope/hidden']) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition'
+    && violation.message.includes('HIDDEN_BUNDLES names it')), violations.map((violation) => violation.message).join('; '))
 })
 
 test('set equality rejects a vendor bundle missing from the ledger', () => {
@@ -241,7 +266,7 @@ test('parseOfficialBundles skips doc-comment brackets, type brackets and quoted 
   assert.deepEqual(OFFICIAL.templates.web, ['@scope/base', '@scope/web'])
   assert.deepEqual(OFFICIAL.templates['sdk-preset'], ['@scope/base', '@scope/sdk', '@scope/sdk-preset'])
   assert.deepEqual(OFFICIAL.templates['sdk-minimal'], ['@scope/base'])
-  assert.deepEqual(OFFICIAL.lists.OPTIONAL_BUNDLES, ['@scope/optional-one'])
+  assert.deepEqual(OFFICIAL.lists.OPTIONAL_BUNDLES, ['@scope/optional-one', '@scope/opt-hidden'])
   assert.deepEqual(OFFICIAL.lists.RETIRED_BUNDLES, ['@scope/retired'])
   assert.deepEqual(OFFICIAL.lists.ON_DEMAND_BUNDLES, ['@scope/on-demand'])
 })
@@ -263,6 +288,20 @@ test('scanVendorBundles keeps private fixtures out and reports listedByDefault',
   const found = scanVendorBundles('/v', (path) => files[path], (dir) => tree[dir] ?? [])
   assert.deepEqual(found.map((bundle) => bundle.package).sort(), ['@scope/a', '@scope/c'])
   assert.equal(found.find((bundle) => bundle.package === '@scope/c').listedByDefault, false)
+})
+
+test('scanRepositoryBundles reads public apps/** manifests and keeps private app fixtures out', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'chamber-repo-bundles-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const pkg = join(root, 'packages', 'pkg')
+  const app = join(root, 'apps', 'public-app')
+  const privateApp = join(root, 'apps', 'private-app')
+  for (const dir of [pkg, app, privateApp]) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@scope/pkg', dsh: { bundle: {} } }))
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ name: '@scope/public-app', dsh: { bundle: {} } }))
+  writeFileSync(join(privateApp, 'package.json'), JSON.stringify({ name: '@scope/private-app', private: true, dsh: { bundle: {} } }))
+  const found = scanRepositoryBundles(root)
+  assert.deepEqual(found.map((bundle) => bundle.package).sort(), ['@scope/pkg', '@scope/public-app'])
 })
 
 test('the installed check uses the first manifest even if it lacks a bundle declaration', t => {
@@ -304,4 +343,103 @@ test('the installed check uses the first manifest even if it lacks a bundle decl
   assert.deepEqual(verify().map(({ rule }) => rule), ['app-duplicate-bundle', 'app-bundle-closure'])
   rmSync(join(shadow, 'package.json'))
   assert.deepEqual(verify(), [])
+})
+
+test('parseBundlePolicy parses the HIDDEN_BUNDLES set and fails closed without a declaration', () => {
+  assert.deepEqual([...POLICY.hidden].sort(), ['@scope/connector', '@scope/opt-hidden', '@scope/web'])
+  assert.throws(() => parseBundlePolicy('export const OTHER_BUNDLES = []'), /HIDDEN_BUNDLES/u)
+  assert.throws(() => parseBundlePolicy('export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([])'), /no package names/u)
+})
+
+test('hidden-from-plugin-page is accepted for an OPTIONAL bundle the vendor HIDDEN policy names', () => {
+  assert.ok(DISPOSITIONS.includes('hidden-from-plugin-page'))
+  assert.deepEqual(judgeWith(), [])
+})
+
+test('hidden-from-plugin-page is rejected when the vendor HIDDEN policy does not name the package', () => {
+  const violations = judgeWith({ officialPolicy: { hidden: new Set(['@scope/web', '@scope/connector']) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition' && violation.message.includes('HIDDEN_BUNDLES does not name it')))
+})
+
+test('hidden-from-plugin-page is rejected for a hidden template member (not an opt-in bundle)', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/web' ? entry('@scope/web', 'hidden-from-plugin-page') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition' && violation.message.includes('OPTIONAL/ON_DEMAND')))
+})
+
+test('hidden-from-plugin-page is rejected for a hidden connector bundle', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/connector' ? entry('@scope/connector', 'hidden-from-plugin-page') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition' && violation.message.includes('OPTIONAL/ON_DEMAND')))
+})
+
+test('opt-in-visible is rejected when the vendor HIDDEN policy keeps the package off the page', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/opt-hidden' ? entry('@scope/opt-hidden', 'opt-in-visible') : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'disposition' && violation.message.includes('HIDDEN_BUNDLES keeps it off the plugin page')))
+})
+
+test('hidden-from-plugin-page must not claim a host listing', () => {
+  const violations = judgeWith({ ledger: { bundles: LEDGER.bundles.map((item) => item.package === '@scope/opt-hidden' ? entry('@scope/opt-hidden', 'hidden-from-plugin-page', { listedIn: ['local'] }) : item) } })
+  assert.ok(violations.some((violation) => violation.rule === 'visibility-shape'))
+})
+
+test('the committed ledger proves against the real vendor tree', (t) => {
+  const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..')
+  if (!existsSync(join(repoRoot, 'vendor/harness-checkout/packages/util/official-bundles/src/plugin-manager.ts'))) {
+    t.skip('vendor checkout not materialized')
+    return
+  }
+  assert.deepEqual(checkRepository(repoRoot), [])
+})
+
+/** A fixture root that reaches the vendor policy read and stops at the missing file. */
+function repositoryRoot(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'chamber-opt-in-root-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'scripts/upstream/registry'), { recursive: true })
+  writeFileSync(join(root, 'scripts/upstream/registry/opt-in-bundles.json'), JSON.stringify({ bundles: [] }))
+  const official = join(root, 'vendor/harness-checkout/packages/util/official-bundles/src')
+  mkdirSync(official, { recursive: true })
+  writeFileSync(join(official, 'bundles.ts'), BUNDLES_TS)
+  return root
+}
+
+test('checkRepository fails closed when the vendor plugin-manager policy is missing', (t) => {
+  assert.throws(() => checkRepository(repositoryRoot(t)), /plugin-manager\.ts/u)
+})
+
+/**
+ * Materialize the CLI gate and its shared entry-guard module inside one fixture root: the
+ * copied script imports \`../../lib/cli.mjs\`, so the guard must exist in the fixture too.
+ */
+function materializeCliGate(root) {
+  const script = join(root, 'scripts/upstream/verify/verify-opt-in-bundles.mjs')
+  mkdirSync(dirname(script), { recursive: true })
+  copyFileSync(fileURLToPath(new URL('./verify-opt-in-bundles.mjs', import.meta.url)), script)
+  const lib = join(root, 'scripts/lib/cli.mjs')
+  mkdirSync(dirname(lib), { recursive: true })
+  copyFileSync(fileURLToPath(new URL('../../lib/cli.mjs', import.meta.url)), lib)
+  return script
+}
+
+test('the CLI reports unusable inputs as exit 2, not as a ledger violation', (t) => {
+  const root = repositoryRoot(t)
+  const script = materializeCliGate(root)
+  const result = spawnSync(process.execPath, [realpathSync(script)], { encoding: 'utf8' })
+  assert.equal(result.status, 2)
+  assert.match(result.stderr, /cannot read its inputs/u)
+})
+
+test('a symlinked-directory invocation still executes the gate (the imported guard never no-ops)', (t) => {
+  const root = repositoryRoot(t)
+  const script = materializeCliGate(root)
+  const linkDir = join(root, 'linked-verify')
+  try {
+    symlinkSync(dirname(script), linkDir)
+  } catch {
+    t.skip('symlinks unavailable on this platform')
+    return
+  }
+  const result = spawnSync(process.execPath, [join(linkDir, 'verify-opt-in-bundles.mjs')], { encoding: 'utf8' })
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.match(result.stderr, /cannot read its inputs/u,
+    'a symlinked invocation must run the CLI; a bare URL comparison exits 0 with empty streams')
 })

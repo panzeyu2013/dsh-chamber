@@ -14,7 +14,8 @@ import type { PagePanelAxisEntry } from '@dsh-chamber/dsh-chamber-client-core'
 /**
  * 已知上游面板 id 的字形回落表（本壳不能 import 上游插件组件——它们不在本 bundle 里，且
  * 每个来源的 glyph 由该来源自己 ctx 的 renderSlot 渲染；非活动来源没有可用的 renderSlot
- * 绑定，只能按 id 使用对应的原语字形）。Schedules 来自默认组合，Forge 审阅与 IM 机器人只在已发布的轴中出现。
+ * 绑定，只能按 id 使用对应的原语字形）。Schedules 来自默认组合；Forge 审阅与 IM bots
+ * 只在已发布的轴中出现（上游注册者）。IM bots 与上游 `BotsIcon` 同用纸飞机原语字形。
  * **上游新增 panellist 注册者时必须在此补映射并上报待裁**；未映射的 id 不渲染。
  */
 const FOREIGN_PANEL_GLYPHS: Readonly<Record<string, ReactNode>> = {

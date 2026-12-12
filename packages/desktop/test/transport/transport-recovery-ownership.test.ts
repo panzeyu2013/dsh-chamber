@@ -175,6 +175,23 @@ test('exec timeout, repeated disconnect and quit share one termination deadline 
   assert.deepEqual(children[1]!.killCalls, ['SIGTERM', 'SIGKILL'])
 })
 
+test('an exec child error after spawn fails the caller and still enforces termination', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+  const { manager, children } = makeManager(t, {
+    instances: [EXEC_INSTANCE], options: { disconnectGraceMs: 100 },
+  })
+  const result = manager.exec('s2', 'start')
+  const child = children[0]!
+  child.pid = 12345
+  child.emit('error', new Error('child process error after spawn'))
+  assert.equal((await result).ok, false)
+  assert.deepEqual(child.killCalls, ['SIGTERM'])
+  t.mock.timers.tick(100)
+  assert.deepEqual(child.killCalls, ['SIGTERM', 'SIGKILL'])
+  child.simulateExit(null, 'SIGKILL')
+  await manager.disposeAsync()
+})
+
 test('shutdown observes a tunnel retired during spawn even if no ready loop was attached', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
   const child = new FakeChild()
@@ -193,6 +210,23 @@ test('shutdown observes a tunnel retired during spawn even if no ready loop was 
   await done
   t.mock.timers.tick(100)
   assert.deepEqual(child.killCalls, ['SIGTERM'])
+})
+
+test('an active tunnel process error retires the live child before recovery', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+  const { manager, children } = makeManager(t, { options: { disconnectGraceMs: 100 } })
+  manager.connect('s1')
+  await flush()
+  const child = children[0]!
+  child.pid = 12345
+  child.emit('error', new Error('child process error after spawn'))
+  assert.equal(manager.status('s1')!.phase, 'degraded')
+  assert.deepEqual(child.killCalls, ['SIGTERM'])
+  const done = manager.disposeAsync()
+  t.mock.timers.tick(100)
+  assert.deepEqual(child.killCalls, ['SIGTERM', 'SIGKILL'])
+  child.simulateExit(null, 'SIGKILL')
+  await done
 })
 
 test('a failed termination signal does not prove exit or cancel escalation for a spawned child', async t => {

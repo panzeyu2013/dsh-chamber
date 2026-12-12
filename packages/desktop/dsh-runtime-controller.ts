@@ -21,6 +21,8 @@ import {
   RUNTIME_LOGICAL_DISK_LIMIT_BYTES,
   effectivePending,
   shouldInvalidate,
+  runtimeMeetsCompatibilityFloor,
+  formatRuntimeFloorRefusal,
 } from '@dsh-chamber/dsh-runtime'
 import type { ActivationIntentInput, CurrentPointerState, OverrideRecord, OverrideState, RuntimeDiskSummary } from '@dsh-chamber/dsh-runtime'
 import type { InstallOptions, InstallResult, RuntimeInstallProgress } from '@dsh-chamber/dsh-runtime'
@@ -535,6 +537,15 @@ export class DshRuntimeController {
     const active = activeResolution.version
     // No-op guard: choosing the already-active version is a no-op (§3.6).
     if (isNoopSelection(version, active)) return this.getState()
+    // Design 18 §3.4 floor: a below-floor tree is outside the support surface and must
+    // never become a pending activation. Refuse before any install/override write.
+    const floorVerdict = runtimeMeetsCompatibilityFloor(version, this.compatibilityBaseline)
+    if (!floorVerdict.ok) {
+      this.error = `${formatRuntimeFloorRefusal(`所选运行时 v${version} 低于当前壳的兼容下限`, floorVerdict)}；跨代混跑不受支持，请选择内建版本或更高版本。`
+      this.phase = transition(this.phase, { type: 'error' })
+      this.emit()
+      return this.getState()
+    }
     // Offline cached rollback: a locally-cached tree skips the registry existence gate (and the fresh install) — switching to it is a pointer swap at next startup.
     this.refreshMetadataOrigin()
     const cached = this.cachedVersions().includes(version)

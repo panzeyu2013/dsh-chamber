@@ -54,10 +54,16 @@ import {
 } from '../../../gateway/src/plugins.ts'
 // The shared dsh-runtime activation-probe set (the desktop shims re-export
 // the package main → dist; this import therefore pins the COMMITTED bundle).
-import { REQUIRED_ACTIVATION_PROBES } from '@dsh-chamber/dsh-runtime'
+import { HOST_IDENTITY_PROBE_ROLE, REQUIRED_ACTIVATION_PROBES } from '@dsh-chamber/dsh-runtime'
 // The control-plane single-source host-identity constants (consumed through
 // the same facade the desktop probes use).
-import { HOST_IDENTITY_METHOD, LEGACY_HOST_PROBE_METHOD } from '../../control-plane-module.ts'
+import {
+  HOST_IDENTITY_METHOD,
+  HOST_IDENTITY_METHODS,
+  LEGACY_HOST_IDENTITY_METHOD,
+  LEGACY_HOST_PROBE_METHOD,
+} from '../../control-plane-module.ts'
+import { HOST_IDENTITY_ARMS, hostIdentityArm } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 
 // Insert ids live in the authoritative seed registry (control-plane-module).
 const CLIENT_GRAPH_INSERT_ID = HOST_GRAPH_INSERT.id
@@ -141,6 +147,15 @@ test('the desktop-consumed client-request envelope is byte-identical to control-
     '{"type":"client-request","rpcId":"test-rpc-id","method":"desktopFiles/canOpen","payload":{"args":{}}}',
     'identity wire bytes drifted',
   )
+  // The previous-generation arm has the same zero-arg payload; its bytes are pinned too so a
+  // silent rename cannot reduce the chain to one generation.
+  const previous = { method: LEGACY_HOST_IDENTITY_METHOD, payload: { args: {} } }
+  assert.equal(
+    JSON.stringify(desktopBuildClientRequest(rpcId, previous.method, previous.payload)),
+    '{"type":"client-request","rpcId":"test-rpc-id","method":"session/canOpenWorkspacePath","payload":{"args":{}}}',
+    'previous-generation identity wire bytes drifted',
+  )
+  assert.deepEqual([...HOST_IDENTITY_METHODS], ['desktopFiles/canOpen', 'session/canOpenWorkspacePath'])
   const legacy = { method: LEGACY_HOST_PROBE_METHOD, payload: { args: { _request: {} } } }
   const desktopLegacy = desktopBuildClientRequest(rpcId, legacy.method, legacy.payload)
   const planeLegacy = planeBuildClientRequest(rpcId, legacy.method, legacy.payload)
@@ -152,17 +167,21 @@ test('the desktop-consumed client-request envelope is byte-identical to control-
   )
 })
 
-test('the dsh-runtime activation set and the control-plane identity method stay in lockstep (A2)', () => {
-  // dsh-runtime (pure Node) mirrors the host-identity wire by design and its desktop/gateway
-  // consumers import the committed dist: pin the CLOSED activation set to the control-plane
-  // single-source method constants — a rename, a re-entered session/list row or a stale dist fails.
+test('the dsh-runtime activation set and the wire identity leaf stay in lockstep (A2)', () => {
+  // dsh-runtime consumes the wire leaf and its desktop/gateway consumers import the committed
+  // dist: the CLOSED activation set carries the hostIdentity ROLE (never a concrete method
+  // name), and the desktop facade constants are the leaf's arms.
   const probeSet = REQUIRED_ACTIVATION_PROBES as readonly string[]
-  assert.equal(probeSet.includes(HOST_IDENTITY_METHOD), true,
-    'the activation set no longer probes the identity method (or dist is stale)')
+  assert.equal(probeSet.includes(HOST_IDENTITY_PROBE_ROLE), true,
+    'the activation set no longer carries the hostIdentity role (or dist is stale)')
+  assert.equal(probeSet.includes(HOST_IDENTITY_METHOD), false,
+    'the activation set must key the identity row by role, not by a concrete method name')
   assert.equal(probeSet.includes(LEGACY_HOST_PROBE_METHOD), false,
     'session/list must not re-enter the activation probe set')
   assert.equal(probeSet.includes('data.sessions'), false,
     'data.sessions must not re-enter the activation probe set')
+  assert.equal(HOST_IDENTITY_METHOD, hostIdentityArm('current').method)
+  assert.deepEqual([...HOST_IDENTITY_METHODS], HOST_IDENTITY_ARMS.filter(arm => arm.fixedSize).map(arm => arm.method))
 })
 
 // ---------------------------------------------------------------------------

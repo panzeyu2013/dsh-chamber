@@ -690,7 +690,7 @@ test('shell dispatch keeps the official table first and wires the optional fallb
   // the latter would let a mixed batch URL that also names a registered profile package
   // fall through to the untouched script path, bypassing the official fail-closed refusal.
   const officialClassifyAt = shell.indexOf('const match = classifyClientPluginBundle(url)')
-  const refuseAt = shell.indexOf("if (match.kind === 'refuse') return Promise.reject(new Error(match.message))")
+  const refuseAt = shell.indexOf("if (match.kind === 'refuse') return Promise.reject(new BundlePatchRefusal(")
   const officialPatchAt = shell.indexOf("if (match.kind === 'patch') return loadPatchedModuleBundle(url, match.patch, carrier)")
   const profileClassifyAt = shell.indexOf('classifyProfilePluginBundle(url, PROFILE_PLUGIN_ADAPTERS)')
   const profilePatchAt = shell.indexOf("if (profile.kind === 'patch') return loadPatchedModuleBundle(url, profile.patch, carrier)")

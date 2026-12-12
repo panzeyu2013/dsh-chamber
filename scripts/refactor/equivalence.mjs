@@ -16,6 +16,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isCliEntry } from '../lib/cli.mjs'
 
 import { reduceCarrierSequence } from '../../packages/dsh-stream-state/src/carrier.ts'
 import { initialCarrierState } from '../../packages/dsh-stream-state/src/state.ts'
@@ -120,4 +121,4 @@ function main() {
   process.exit(drift === 0 ? 0 : 1)
 }
 
-if (process.argv[1] && process.argv[1].endsWith('equivalence.mjs')) main()
+if (isCliEntry(import.meta.url)) main()

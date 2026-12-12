@@ -287,6 +287,11 @@ test('real manager: retry-apply/retry-restore refuse without a matching blocked 
     await assert.rejects(manager.retryRestore(), /no interrupted restore to retry/)
     // A swap-attempted override: retry-apply clears the marker, re-runs the
     // startup transaction (no pending → not blocked) and brings dsh up.
+    // The selection must be resolvable: the normal-boot floor gate now resolves the
+    // live tree, so a record naming a tree with no pointer/tree would (correctly)
+    // fail closed as an unreadable selection instead of resuming.
+    makeValidTree(stateDir, '1.2.3')
+    writeCurrentPointer(stateDir, '1.2.3')
     writeOverrideRow(stateDir, { chosenVersion: '1.2.3', pending: null, swapAttempted: true })
     const result = await manager.retryApply()
     assert.equal(result.accepted, true)

@@ -26,6 +26,7 @@ import {
   fakePlane,
   waitForSettle,
   waitForMutationSettle,
+  answerProbe,
   probeResultsFor,
   makeValidTree,
   armAppliedCandidate,
@@ -134,7 +135,7 @@ test('activation-quarantine ready edges do not count a candidate boot', async ()
       probeCandidate: async () => {
         manager.observeLocalState('ready')
         assert.equal(bootCount(), 0, 'candidate readiness inside quarantine is not an authoritative boot')
-        return probeResultsFor(stateDir).map(name => ({ name, ok: true }))
+        return probeResultsFor(stateDir).map(name => answerProbe(name, true))
       },
     })
 
@@ -263,10 +264,10 @@ test('gateway F7 keeps a failed fallback probe stopped behind a sticky exposure 
       onActivationQuarantineChange: active => {
         if (!active) releasedStates.push(plane.connectionState)
       },
-      probeCandidate: async () => probeResultsFor(stateDir).map(name => (
-        phase === 'initial-apply'
-          ? { name, ok: true }
-          : { name, ok: false, error: 'injected fallback probe failure' }
+      probeCandidate: async () => probeResultsFor(stateDir).map(name => answerProbe(
+        name,
+        phase === 'initial-apply',
+        phase === 'initial-apply' ? undefined : 'injected fallback probe failure',
       )),
     })
 
@@ -572,7 +573,7 @@ test('restart-exhausted rollback defers with no writes when the lease outlives t
       // Test-injected bound: the plugin mutation below holds the lease far
       // longer than the rollback is willing to wait.
       rollbackLeaseWaitMs: 60,
-      probeCandidate: async () => probeResultsFor(stateDir).map(name => ({ name, ok: true })),
+      probeCandidate: async () => probeResultsFor(stateDir).map(name => answerProbe(name, true)),
     })
 
     await manager.applyNow()

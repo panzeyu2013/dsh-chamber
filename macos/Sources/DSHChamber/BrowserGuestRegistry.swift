@@ -90,7 +90,9 @@ final class BrowserGuestRegistry {
     /// 分区表：partitionKey → 非持久 store（进程生命周期）。
     private var partitions: [String: WKWebsiteDataStore] = [:]
     /// 分区归属（partitionKey → sourceId）：来源退役时连无活跃租约的分区一起丢弃。
-    private var partitionSources: [String: String] = [:]
+    private var partitionSources: [String: (sourceId: String, fingerprint: String)] = [:]
+    private var reconciliationTask: Task<Void, Never>?
+    private var reconciliationRevision = 0
     /// 单个 guest 的完整视图事实（崩溃重建/单轴更新合并用；W-20 机检同源）。
     private var viewStates: [String: BrowserGuestViewState] = [:]
     /// 最后请求显示的租约。窗口裁掉整个区域时，仍保留这份请求供回扩使用。
@@ -297,7 +299,7 @@ final class BrowserGuestRegistry {
                 partitions[partitionKey] = created
                 store = created
             }
-            partitionSources[partitionKey] = request.sourceId
+            partitionSources[partitionKey] = (request.sourceId, facts.fingerprint)
             let controller = BrowserGuestController(entry: entry,
                                                     dataStore: store,
                                                     controlPlaneOrigin: controlPlaneOrigin,
@@ -513,19 +515,51 @@ final class BrowserGuestRegistry {
     /// 接线 = 既有 desktop_ssh_instances_changed push（MainWindowController.routeNotify），
     /// 不新增 A 桥通道；返回销毁的 guest 数（0 = 该来源无活跃 guest）。
     @discardableResult
-    func retireSource(sourceId: String) -> Int {
-        let removed = book.retire(sourceId: sourceId)
+    func retireSource(sourceId: String, fingerprint: String? = nil) -> Int {
+        let removed = book.retire(sourceId: sourceId, fingerprint: fingerprint)
         for entry in removed { teardown(lease: entry.lease) }
         // 分区按 source 归属清：无活跃租约的已释放分区同样必须丢弃（design 28:132）。
-        for key in partitionSources.filter({ $0.value == sourceId }).map({ $0.key }) {
+        for key in partitionSources.filter({ $0.value.sourceId == sourceId && (fingerprint == nil || $0.value.fingerprint == fingerprint) }).map({ $0.key }) {
             partitions.removeValue(forKey: key)
             partitionSources.removeValue(forKey: key)
         }
         return removed.count
     }
 
+    /// Overflow recovery: snapshot only the identities held before the roster query.
+    func reconcileSources(bridge: BridgeClient) {
+        reconciliationRevision += 1
+        guard reconciliationTask == nil else { return }
+        reconciliationTask = Task { @MainActor [weak self] in
+            var delay: UInt64 = 1_000_000_000
+            while let self, !Task.isCancelled {
+                let held = Array(self.partitionSources.values)
+                let revision = self.reconciliationRevision
+                do {
+                    let result = try await bridge.invoke(method: "desktop_ssh_roster_snapshot", timeout: 2.0)
+                    guard !Task.isCancelled else { return }
+                    // A fresher retirement may have arrived while this roster was in flight.
+                    // Only the current request can dispose held identities.
+                    if revision != self.reconciliationRevision { continue }
+                    if let current = BrowserGuestSourceRetirement.authoritativeSources(result) {
+                        for source in BrowserGuestSourceRetirement.retiredIdentities(held: held, current: current) {
+                            _ = self.retireSource(sourceId: source.sourceId, fingerprint: source.fingerprint)
+                        }
+                        self.reconciliationTask = nil
+                        return
+                    }
+                } catch { /* no authoritative result; retain work and retry */ }
+                guard !Task.isCancelled else { return }
+                try? await Task.sleep(nanoseconds: delay)
+                delay = min(delay * 2, 30_000_000_000)
+            }
+        }
+    }
+
     /// 退出：销毁全部 guest。
     func closeAll() {
+        reconciliationTask?.cancel()
+        reconciliationTask = nil
         for entry in book.removeAll() { teardown(lease: entry.lease) }
         partitions.removeAll()
         partitionSources.removeAll()
@@ -755,7 +789,7 @@ final class BrowserGuestController: NSObject, WKNavigationDelegate, WKUIDelegate
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.allowsAirPlayForMediaPlayback = false
         if let ruleList { configuration.userContentController.add(ruleList) }
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = FirstMouseWebView(frame: .zero, configuration: configuration)
         // allowsLinkPreview 是 WKWebView 实例属性（不是 WKWebViewConfiguration 的）。
         webView.allowsLinkPreview = false
         if #available(macOS 13.3, *) { webView.isInspectable = inspectable }

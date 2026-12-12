@@ -86,7 +86,6 @@
  * in reason, keep upstream behaviour reachable behind an explicit escape hatch
  * (never a silent permanent disable), carry a bundle marker, and be deleted
  * once upstream stops keying the branch off that carrier.
-
  *
  * SAME CLASS, SECOND ADMITTED FORM (ownership transfer, admitted by maintainer
  * ruling): a shared UI seat whose DECLARATION is owned by an upstream component
@@ -123,8 +122,7 @@
  * symptom and the accepted trade-off in reason, stay DOM-equivalent to upstream on
  * a single-instance page (one resource, removed on dispose, no chamber knob), and
  * carry `noRetireForm` until upstream defines a page-level singleton contract of
- * its own. Admitted entries may ride release builds (design 09 §3.6); the
- * class② measurement discipline above still governs future entries, and the
+ * its own. Admitted entries may ride release builds (design 09 §3.6). The
  * deletion conditions (`noRetireForm` / an upstream page-singleton contract) stay.
  *
  * RETIREMENT (I-7): every entry declares EITHER
@@ -147,6 +145,8 @@ import { attachmentPatches } from './vendor-attachment-patches.mjs'
 import { deliveryHostPatches, deliveryViewPatches } from './vendor-deliverables-patches.mjs'
 import { settingsDividerPatches } from './vendor-settings-patches.mjs'
 import { SHORTCUT_DOM_EDITS } from './vendor-shortcut-patches.mjs'
+import { navigationPatches } from './vendor-navigation-patches.mjs'
+import { layoutPatch } from './vendor-layout-patch.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -345,17 +345,47 @@ export const VENDOR_PATCHES = Object.freeze([
       }),
     ]),
   }),
+  // M03-B: the three edit groups used to ride one entry with noRetireForm prose.
+  // The scheduler half now retires on its own measured upstream shape; the staged/
+  // trajectory half below keeps its own probe. A shared assembly.ts file is covered
+  // by one artifact marker (the emitted scheduler timestamps).
   Object.freeze({
     idSuffixes: Object.freeze([
       'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
       'packages/client/ui-conversation/src/client/conversation/assembly.ts',
     ]),
-    noRetireForm: 'Review the three edit groups independently. Retire stream publication when upstream bounds high-frequency flushes while preserving immediate publications. Retire staged history when upstream stages the first presentation and replaces retained history without temporarily dropping visible rows. Retire trajectory lifetime with assembler.ts when upstream releases the last subscriber. A scheduler change alone cannot retire staged history or trajectory lifetime.',
+    retireCheck: Object.freeze({
+      probes: Object.freeze([
+        Object.freeze({
+          match: Object.freeze([/flush(?:Budget|Interval|Delay|Max)|maxFlush|publishBudget|flushScheduler/i]),
+        }),
+      ]),
+      note: 'Upstream bounds high-frequency transcript publication itself (a flush budget/interval or an admission API) while preserving immediate publications. Delete this entry + its artifact marker, move the scheduler edits to RETIRED_PATCHES, and leave the separate staged-window entry in place; the two assembly groups retire independently.',
+    }),
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
-    reason: 'measured 120 Hz re-render cost: the upstream three-paint publication chain is pinned at 40 flushes/s under a saturated stream (3 frames x 8.3ms) and each flush commits the whole transcript. A/B executing the REAL upstream and patched method bodies verbatim (1500-row React tree, Electron 43.4.0 / Chromium 150 / M5 Pro 120 Hz): 100 events/s 40 flush/s / 22.5% renderer before → 11 flush/s / 9.5% after (-58%); 25 events/s 25 / 16.6% → 14 / 9.6% (-42%); 8 events/s 8 / 5.8% → 8 / 7.4% (same cadence, difference within run noise). The scheduler is module-private; no chamber package can gate it, and hidden-window stalling alone does not cover the visible-but-streaming case. The staged-window edits of this entry (tail fold + step-aligned backfill on first presentation, atomic replacement of retained history, kill switch globalThis.__dshChamberStagedWindow) are ADMITTED (this edit group only; 2026-11-29 maintainer ruling: the group rides the release): measured on this machine (12-40 real sessions, pinned micromark grammar: whole-window parse 68-111 ms, per-step 3-8 ms, chunk 3.7-8.1 ms); the scheduler edits of the same entry keep their own recorded A/B. The staged backfill-budget adjustment is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). On this Mac with the Swift shell, local SSH fixtures and 20 cold long Markdown Sessions per arm (ABBA), reducing the step-aligned target from 40k to 20k changes 9 to 17 backfill chunks. Click-to-first-body p95 is 279 to 270 ms, 50 ms timer drift p95 in the first second after body is 67 to 43 ms, and the rAF-gap p95 is 45 to 51 ms (max 83 to 51 ms). Both render 85 flow items at the 1.1 s check. A same-Mac Swift WKWebView check with two SSH fixture sources and six switches per arm measured the maximum staged steps between frame callbacks at 2 with consecutive timer tasks and 1 with one after-frame task. Both rendered 25 flow items around 700 ms after the first body. The desktop page now admits one older slice per paint across the visible and requested sources, parks slices while occluded, and yields during local input. The standalone binding keeps its fallback timer when the page supplies no admission function. The integrated long-session input, scroll, find and history-jump checks are no longer a release precondition (2026-11-30 maintainer ruling). The trajectory subscription edit group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). Its full snapshots are built on each dirty flush after the seat has been opened once. Release the target with its final subscriber, and rebuild on reactivation.',
+    reason: 'A saturated stream can repeatedly request frames between transcript publications. In an interleaved 120 Hz macOS WKWebView replay with the running animation active and 180 existing messages, the 100-event/s stream ran about 594 → 58 scheduler frame callbacks per 5 s (WebContent CPU 16.05% → 16.29%). At 25 events/s the count was 463 → 64 (WebContent CPU 13.78% → 12.75%). The module-private scheduler advances dense slices on arrival and reserves one timer for the pending fragment if input pauses. Sparse and new attempts use the upstream three paints. Immediate publications cancel pending work and reset the arrival cadence.',
+    edits: Object.freeze([
+      ...STREAM_PUBLICATION_EDITS,
+    ]),
+  }),
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
+      'packages/client/ui-conversation/src/client/conversation/assembly.ts',
+    ]),
+    retireCheck: Object.freeze({
+      probes: Object.freeze([
+        Object.freeze({
+          match: Object.freeze([/firstPresentation|stagedPresentation|presentationSeam|renderFirstPresentation/i]),
+          absent: Object.freeze(['__dshChamberStagedWindow']),
+        }),
+      ]),
+      note: 'Upstream stages the first presentation (or exposes a presentation seam) and replaces retained history without temporarily dropping visible rows; the kill switch is gone. Delete this entry + its artifact marker and retire the trajectory-lifetime edits once assembler.ts releases the last subscriber; the two assembly groups retire independently (the scheduler entry above has its own probe).',
+    }),
+    vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
+    reason: 'The staged-window edits of this entry (tail fold + step-aligned backfill on first presentation, atomic replacement of retained history, kill switch globalThis.__dshChamberStagedWindow) are ADMITTED (this edit group only; 2026-11-29 maintainer ruling: the group rides the release): measured on this machine (12-40 real sessions, pinned micromark grammar: whole-window parse 68-111 ms, per-step 3-8 ms, chunk 3.7-8.1 ms); the scheduler entry keeps its own recorded A/B. The staged backfill-budget adjustment is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). On this Mac with the Swift shell, local SSH fixtures and 20 cold long Markdown Sessions per arm (ABBA), reducing the step-aligned target from 40k to 20k changes 9 to 17 backfill chunks. Click-to-first-body p95 is 279 to 270 ms, 50 ms timer drift p95 in the first second after body is 67 to 43 ms, and the rAF-gap p95 is 45 to 51 ms (max 83 to 51 ms). Both render 85 flow items at the 1.1 s check. A same-Mac Swift WKWebView check with two SSH fixture sources and six switches per arm measured the maximum staged steps between frame callbacks at 2 with consecutive timer tasks and 1 with one after-frame task. Both rendered 25 flow items around 700 ms after the first body. The desktop page now admits one older slice per paint across the visible and requested sources, parks slices while occluded, and yields during local input. The standalone binding keeps its fallback timer when the page supplies no admission function. The integrated long-session input, scroll, find and history-jump checks are no longer a release precondition (2026-11-30 maintainer ruling). The trajectory subscription edit group is ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite). Its full snapshots are built on each dirty flush after the seat has been opened once. Release the target with its final subscriber, and rebuild on reactivation. a4 re-anchor (2026-12): cut() now runs before staging and the snapshot publishes inheritedHistoryFolded, so these staged-window anchors were re-derived against the new upstream text; this pin batch re-anchored 3 files / 5 anchors (assembly.ts 3, context-menus.tsx 1, ConversationContent.tsx 1) — re-derive, never widen the match.',
     edits: Object.freeze([
       ...TRAJECTORY_LIFETIME_EDITS,
-      ...STREAM_PUBLICATION_EDITS,
       ...STAGED_HISTORY_EDITS,
     ]),
   }),
@@ -664,6 +694,7 @@ export const VENDOR_PATCHES = Object.freeze([
       ...SCROLL_DELIVERY_EDITS,
     ]),
   }),
+  ...navigationPatches,
   Object.freeze({
     idSuffixes: Object.freeze([
       'dsh-client-ui-renderer/src/client/styles/document-styles.ts',
@@ -868,6 +899,8 @@ export const VENDOR_PATCHES = Object.freeze([
       + ' Native guest input also needs its actual placeholder as the command target. Lease-resolved replay uses the existing DOM context and command dispatch while ordinary native events keep their upstream path.',
     edits: SHORTCUT_DOM_EDITS,
   }),
+
+  layoutPatch,
 
   ...SESSION_INTERACTION_PATCHES,
   ...settingsDividerPatches,
@@ -1315,7 +1348,9 @@ export function applyVendorPatches(id, code) {
       segments = replaceSegment(segments, at, edit.expect.length, edit.replace.length)
       next = next.slice(0, at) + edit.replace + next.slice(at + edit.expect.length)
     }
-    applied.push(patch.vendorFile)
+    // Two entries may share one file (assembly: scheduler + staged-window); the
+    // artifact report names the FILE once, not once per edit group.
+    if (!applied.includes(patch.vendorFile)) applied.push(patch.vendorFile)
   }
   if (applied.length === 0) return undefined
   return { code: next, applied, map: buildPatchSourcemap(normalized, code, next, segments) }

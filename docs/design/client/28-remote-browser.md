@@ -13,7 +13,7 @@
 | `gateway` + ssh | 有 | 有 | 有 | 同 dsh+ssh；目标 = gateway 宿主 loopback |
 | `gateway` + http | 无入口 | — | — | 无 SSH 隧道，远端 loopback 腿没有载体 |
 
-**注册**：客户端包 `dsh-chamber/dsh-chamber-client-ui-browser`（`packages/dsh-chamber-client-ui-browser`）+ **deferred covered row** + 三处锁步（`DEFERRED_ROWS` / `DEFERRED_EXTRA_ROW_IDS` / `CHAMBER_COVERED_IDS`）；它是 renderer workspace client 包，由 composite 加载、**不需要 seed**。carrier 门：页面存在 `chamberBrowser` 桥 → 注册 native guest 行；桥缺失 → 不注册任何行（fail-closed；无 iframe 兜底）。官方 `ui-sidebar-browser` 在 web profile 恒禁用（desktop-only 条件）：`CHAMBER_COVERED_IDS` **不需要** skip 条目。`apply` 第一行判来源，http/畸形事实 → 直接 return；`resolveBrowserEntry` 是包自带纯函数（`local` 字面量 + `dsh-`/`gateway-` 前缀 + transport 交叉校验，legacy `ssh-` 拼写拒绝）；`sidebarRightTabs` 不进导出 inject，apply 交给 `registry-wait.ts` 用 `ctx.inject` 等它出现。右栏是 **per-session**（无 Session 无右栏，页签与 guest 按 `(session, tab id)` 记账）；forward 列表是 **per-source**（同 source 的两个 Session 共享列表）。切换 tab / 切 Session / 收起右栏不销毁 guest（`keepMounted`）；宿主显式释放路径（隐藏源壳回收、来源退役、硬上限、内存压力、手动释放）销毁该源全部 guest 并释放 forward consumer。
+**注册**：客户端包 `dsh-chamber/dsh-chamber-client-ui-browser`（`packages/dsh-chamber-client-ui-browser`）+ **deferred covered row** + 三处锁步（`DEFERRED_ROWS` / `DEFERRED_EXTRA_ROW_IDS` / `CHAMBER_COVERED_IDS`）；它是 renderer workspace client 包，由 composite 加载、**不需要 seed**。carrier 门：页面存在 `chamberBrowser` 桥 → 注册 native guest 行；桥缺失 → 不注册任何行（fail-closed；无 iframe 兜底）。官方 `ui-sidebar-browser` 在 web profile 恒禁用（desktop-only 条件）：`CHAMBER_COVERED_IDS` **不需要** skip 条目。`apply` 第一行判来源，http/畸形事实 → 直接 return；`resolveBrowserEntry` 是包自带纯函数（`local` 字面量 + `dsh-`/`gateway-` 前缀 + transport 交叉校验，legacy `ssh-` 拼写拒绝）；`sidebarRightTabs` 不进导出 inject，apply 交给 `registry-wait.ts` 用 `ctx.inject` 等它出现。右栏是 **per-session**（无 Session 无右栏，页签与 guest 按 `(session, tab id)` 记账）；forward 列表是 **per-source**（同 source 的两个 Session 共享列表）。切换 tab / 切 Session / 收起右栏不销毁 guest（`keepMounted`）；宿主显式释放路径（来源退役、手动释放）销毁该源全部 guest 并释放 forward consumer。
 
 **入口门**：除纯 HTTP 来源外全部来源都有入口（`local` / `dsh`+ssh / `gateway`+ssh）；唯一无入口 = `gateway`+http。`mayForward` 从 source id / boot transport 派生（不新增 boot fact）。该来源门相对上游桌面（单一本地 workspace、web profile 禁用该插件）属**有意 delta**（§11）。**入口能力随壳的启动传输字重算**：每个壳的 `apply` 从该 ctx 的 `chamberInstanceId` + `chamberTransport`（boot 时经 `packages/renderer/src/shell.ts#createChamberContextSetup` 写入的传输字）解析（`packages/dsh-chamber-client-ui-browser/src/shared/source.ts#resolveBrowserEntry`）——传输机制（ssh↔http）变化不是逻辑来源身份变化：来源不退役、proof/durable 账本保留，壳在权威完整快照提交期窄重挂（design 05 §4.2），新壳按新 boot transport 重算入口（`gateway`+http 因此无入口、旧 guest 随旧 ctx teardown 释放）。
 
@@ -90,7 +90,7 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 ### 4.2 生命周期
 
 - 挂载：tab body mount → `browser.acquire`（登记 lease、解析 workspaceKey、创建或复用数据 store、创建 guest）→ 首次 `browser.navigate`；失败保留地址、显示失败条。
-- `keepMounted`：切换 tab / 切 Session / 收起右栏不销毁 guest；宿主显式释放（隐藏源壳回收、来源退役、硬上限、内存压力、手动释放）以及 renderer 的**传输机制窄重挂**都销毁该源全部 guest 并 release consumer（窄重挂经 ctx teardown 到达，不是 push 边）。**换壳（传输机制 ssh↔http）的 guest 回收走 ctx teardown 主路径**：壳换代 = `disposeInstanceShell` 排空旧 ctx，browser 插件在该 ctx 上的 effect 清理逐 tab `controller.dispose()` → `NativeGuestImpl.dispose()` → `releaseLease`（`packages/dsh-chamber-client-ui-browser/src/client/browser/NativeGuestImpl.ts#NativeGuestImpl`）；新壳按新 boot transport 重新注册入口、重新 acquire，**不需要**额外 A 桥退役边。来源退役由宿主侧消费既有 `desktop_ssh_instances_changed` push（`{removedIds, retiredIds}`，不新增 A 桥通道）调 `retireSource`，与 renderer 的 `retireSources` 幂等——该 push 的 `retiredIds` 只覆盖**真退役**（逻辑来源身份 retarget/删除），窄换代不在其中，故旧租约的主回收路径就是 ctx dispose。
+- `keepMounted`：切换 tab / 切 Session / 收起右栏不销毁 guest；宿主显式释放（来源退役、手动释放）以及 renderer 的**传输机制窄重挂**都销毁该源全部 guest 并 release consumer（窄重挂经 ctx teardown 到达，不是 push 边）。**换壳（传输机制 ssh↔http）的 guest 回收走 ctx teardown 主路径**：壳换代 = `disposeInstanceShell` 排空旧 ctx，browser 插件在该 ctx 上的 effect 清理逐 tab `controller.dispose()` → `NativeGuestImpl.dispose()` → `releaseLease`（`packages/dsh-chamber-client-ui-browser/src/client/browser/NativeGuestImpl.ts#NativeGuestImpl`）；新壳按新 boot transport 重新注册入口、重新 acquire，**不需要**额外 A 桥退役边。来源退役由宿主侧消费既有 `desktop_ssh_instances_changed` push（`{removedIds, retiredIds}`，不新增 A 桥通道）调 `retireSource`，带旧来源指纹时仅关闭该代的租约与分区（旧载荷按 ID 兼容），与 renderer 的 `retireSources` 幂等——该 push 的 `retiredIds` 只覆盖**真退役**（逻辑来源身份 retarget/删除），窄换代不在其中，故旧租约的主回收路径就是 ctx dispose。
 - 壳文档 reload / crash：跨文档导航开始时捕获旧文档（`pendingRetireDocumentId`）。若[候选导航](../desktop/25-macos-swift-native-shell.md)被取消或取代，原文档仍在时清除待退役标志、保留租约。若已见到可信新文档首调，先结清旧文档的租约。收到新文档请求后，旧文档的迟到请求无法改回 `currentDocumentId`。可信壳文档 `didCommit` 时由 registry 释放旧文档租约和视图，已挂载的新文档 guest 保有视图及键盘路由。旧文档未知时保留已观测的存活文档及其 guest，回收其他文档。尚未观察到存活文档时全量回收。壳 WebContent 终止时释放所有 guest，保留数据分区，并退役当前文档及待退役的旧文档。
 - **Rejected alternatives（文档提交时的 guest 回收）**。窗口控制器单独清空原生视图层会拆掉新文档已挂载的 guest，registry 中的租约和键盘目标仍存活。按文档交给 registry 一并释放这些状态。
 - 应用退出：销毁全部 guest；forward 清理由既有 3s 硬顶保证。
@@ -150,7 +150,7 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 5. **原生层几何**。DOM 只能通过遮挡事实隐藏原生 guest。窗口缩放、DPR 与 120Hz 事件节奏由 W-19/W-20 真机验证。
 6. **分区键含 source 身份**：同一 workspace 在不同 source 不共享站点数据（S-62）。
 7. **remote-source 可驱动本机 guest 访问内网**：浏览器语义的既有面，登记 + 验收（S-63）。
-8. **guest 进程数/内存**：每 tab 独立 web content process + keep-all 常驻；内存压力下 WebKit 可终止后台进程（崩溃投影承接）。**不设 guest 数量配额**：总量交给 N-ctx 源壳硬上限 12 的释放路径与 WebKit 内存压力；W-22 采内存曲线。
+8. **guest 进程数/内存**：每 tab 独立 web content process + keep-all 常驻；内存压力下 WebKit 可终止后台进程（崩溃投影承接）。**不设 guest 数量配额**：guest 随标签和来源生命周期释放。W-22 记录多标签内存。
 9. **无 sandbox 开关**：guest 恒隔离（上游桌面同）。
 10. **下载一律取消**：与上游一致（guest 内无下载）。
 11. **站点数据非持久**：重启即失登录态（上游同）；无清除 UI 需求。
@@ -197,7 +197,7 @@ L1–L6 见 [remote-browser-acceptance.md](../../checklists/acceptance/remote-br
 - **只更新 `InstanceView` 的 transport prop、不换壳**：被否——boot ctx 把 `chamberTransport`/`sourceFingerprint` 固化为不可变事实，`startedRef` 会挡住重 boot，浏览器入口/forward 判据会长期停留旧值。
 - **换壳走 `retireSources`**：被否——那条路径同时清 durable 通知账本/outbox/facts/owner，而机制切换只应换壳、保留逻辑来源历史。
 - **用 sourceId 变化表达换代**：被否——`sourceId = kind-id` 在 SSH↔HTTP 切换时不变，逻辑来源会随 id 存续；用 id 变化表达会把「换机制」误升级为「换来源」。
-- **main 侧 guest 数量配额（8/source、32 全局）**：与 N-ctx 源壳硬上限 12、WebKit 内存压力重叠，会打断 keepMounted 与多 tab 语义；删除配额，交给既有释放路径。
+- **main 侧 guest 数量配额（8/source、32 全局）**：固定配额会打断 keepMounted 和多标签使用。租约由现有生命周期管理。
 
 ## 12. 关联
 

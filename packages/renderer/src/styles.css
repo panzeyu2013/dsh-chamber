@@ -92,6 +92,42 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
   background: transparent;
 }
 
+.chamber-transcript-copy-notice,
+.chamber-transcript-find {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: 8px;
+  inset-inline-end: 12px;
+  width: min(340px, calc(100% - 24px));
+  padding: 6px;
+  border: 0.5px solid var(--dsw-alias-border-l2, var(--border));
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-base, var(--bg));
+}
+
+.chamber-transcript-copy-notice {
+  inset-inline: 12px auto;
+  padding: 8px;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.chamber-transcript-find {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  gap: 4px;
+}
+
+.chamber-transcript-find input {
+  min-width: 0;
+}
+
+.chamber-transcript-find output {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- 实例视图（每实例一个 dsh shell） ---------- */
 
 .instance-view {
@@ -140,6 +176,14 @@ html[data-platform='darwin'][data-window-vibrancy] .instance-view {
 :is(.instance-hidden, .instance-pending, .instance-veil-held) .instance-shell [data-chamber-instance-motion]::after {
   animation: none !important;
   transition: none !important;
+}
+
+/* Dockkit's two scroll timelines start before animationstart can mark an owner.
+   Arm the edge fade only after a visible strip reports actual overflow. */
+.instance-shell [data-rightbar-col] [data-dockkit-strip-tabs]:not([data-chamber-dockkit-overflow]),
+:is(.instance-hidden, .instance-pending, .instance-veil-held) .instance-shell [data-rightbar-col] [data-dockkit-strip-tabs] {
+  animation-name: none;
+  mask-image: none;
 }
 
 /* 后台 boot 的视图（空闲预热 / 切换后仍在加载）：仅 visibility 隐藏——
@@ -537,6 +581,11 @@ html[data-vt-intent='cut']::view-transition-new(active-instance) {
    代码块，配 contain-intrinsic-size: auto <兜底>），且必须回归验证 rail 跳转
    与底部跟随；行本身（被测量几何的列表项）永远不能挂估算规则。上游引入行
    虚拟化才是根治方向。 */
+
+/* Hide the measuring rows while leaving loading, error and retry controls visible. */
+.instance-view [data-chamber-reading-pending] [data-slot="conversation.chat.flow"] {
+  visibility: hidden;
+}
 
 /* ---------- 会话活性停滞提示（运行位守卫） ----------
    与上面的降级提示（.boot-gap-layer）同族：顶部非阻断横幅，层

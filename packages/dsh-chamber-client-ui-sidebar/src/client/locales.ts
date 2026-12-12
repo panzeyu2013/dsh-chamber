@@ -118,6 +118,7 @@ export const zh = {
   'menu.unpinSession': '取消置顶',
   'menu.archiveSession': '归档会话',
   'menu.unarchiveSession': '取消归档',
+  'menu.archiveAllSessions': '归档所有会话',
   // 行 hover 归档钮的 tooltip（上游 ui-workspace 字典逐字：zh「归档会话」/ en "Archive"；
   // zh 与 kebab 菜单项的 `menu.archiveSession` 同值，en 照上游按钮座席是 "Archive"（菜单项是
   // "Archive session"）；键与值都照上游的按钮座席）。
@@ -127,8 +128,9 @@ export const zh = {
   'actions.unpin': '取消置顶',
   // 静息置顶标记的无障碍名与 title（上游 row.pinned 逐字）。
   'row.pinned': '已置顶',
-  // 归档行与普通警示（上游 ui-workspace 字典逐字）：行形态、not-openable 警示、空态与恢复；
-  // 归档成功两态（archived / stoppedAndArchived）的提示条文案已随该面一起移除。
+  // 归档行与普通警示：行形态/not-openable 警示/空态与恢复转录上游 ui-workspace；
+  // 下面四个 workspaceSessions* 是本仓 B11 文案（unknown 为丢回答增补），不是上游逐字。
+  // 归档成功两态（archived / stoppedAndArchived）的就地提示条文案已随该面一起移除。
   'row.archived': '已归档',
   'actions.unarchive': '取消归档',
   'toast.archivedNotOpenable': '已归档对话暂时无法查看，请取消归档后查看',
@@ -136,6 +138,10 @@ export const zh = {
   'menu.sessionId': '查看并复制会话 ID',
   'toast.sessionIdCopied': '已复制会话 ID',
   'toast.sessionIdCopyFailed': '复制会话 ID 失败',
+  'toast.workspaceSessionsArchived': '已归档工作区中的会话',
+  'toast.workspaceSessionsActive': '有会话仍在运行，未归档',
+  'toast.workspaceSessionsArchiveFailed': '批量归档失败',
+  'toast.workspaceSessionsArchiveUnknown': '归档结果未知，请刷新后确认',
   'empty.noneArchived': '暂无已归档会话',
   'empty.viewOthers': '查看其他会话',
   // 行级图标钮的无障碍名按本仓政策参数化行名（见上方 `action.newSession.aria` 的说明）；
@@ -161,12 +167,9 @@ export const zh = {
   'archive.confirm.listSeparator': '、',
   'archive.confirm.action': '停止并归档',
   'archive.confirm.pending': '正在停止并归档…',
-  'archive.workspace': '归档所有会话',
   'archive.workspace.desc': '将归档“{source}”中工作区“{name}”的全部 {n} 个未归档会话，包括筛选隐藏的会话。有任务运行时，本次不会归档任何会话。',
   'archive.workspace.pending': '正在归档会话…',
-  'archive.workspace.active': '仍有任务正在运行。未归档任何会话，请等任务完成后重试。',
   'archive.workspace.changed': '工作区会话、连接或权限已变化。请关闭后重新确认。',
-  'archive.workspace.failed': '无法确认归档结果。请刷新会话列表后再试。',
   // Workspace-delete confirm: the in-app Modal/Button dialog; the copy is upstream's
   // (vendor ui-workspace locales.ts delete.workspace / delete.desc / delete.pending).
   'delete.workspace': '删除工作区',
@@ -351,6 +354,7 @@ export const en = {
   'menu.unpinSession': 'Unpin session',
   'menu.archiveSession': 'Archive session',
   'menu.unarchiveSession': 'Unarchive session',
+  'menu.archiveAllSessions': 'Archive all sessions',
   'actions.archive': 'Archive',
   'actions.pin': 'Pin',
   'actions.unpin': 'Unpin',
@@ -361,6 +365,10 @@ export const en = {
   'menu.sessionId': 'View and copy session ID',
   'toast.sessionIdCopied': 'Session ID copied',
   'toast.sessionIdCopyFailed': 'Could not copy the session ID',
+  'toast.workspaceSessionsArchived': 'Archived the workspace sessions',
+  'toast.workspaceSessionsActive': 'Some sessions are still running; nothing was archived',
+  'toast.workspaceSessionsArchiveFailed': 'Could not archive the workspace sessions',
+  'toast.workspaceSessionsArchiveUnknown': 'Archive outcome unknown; refresh to confirm',
   'empty.noneArchived': 'No archived sessions yet',
   'empty.viewOthers': 'View other sessions',
   'action.archive.aria': 'Archive “{name}”',
@@ -381,12 +389,9 @@ export const en = {
   'archive.confirm.listSeparator': ', ',
   'archive.confirm.action': 'Stop and archive',
   'archive.confirm.pending': 'Stopping and archiving…',
-  'archive.workspace': 'Archive all sessions',
   'archive.workspace.desc': 'Archive every unarchived session in “{name}” on “{source}” ({n} total, including hidden sessions)? If any work is running, no sessions will be archived.',
   'archive.workspace.pending': 'Archiving sessions…',
-  'archive.workspace.active': 'Some work is still running. No sessions were archived. Try again when it finishes.',
   'archive.workspace.changed': 'The sessions, connection, or permissions have changed. Close this dialog and review the workspace again.',
-  'archive.workspace.failed': 'Could not confirm the archive result. Refresh the session list before trying again.',
   'delete.workspace': 'Delete workspace',
   'delete.desc': 'This removes “{name}” from the workspace list. The folder and session logs will be kept. Its sessions will appear under Ungrouped.',
   // Statement form for the dialog's orphan

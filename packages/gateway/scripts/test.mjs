@@ -53,6 +53,8 @@ const GROUPS = {
     'test/runtime/runtime-activation-probes.test.ts',
     'test/runtime/runtime-apply-now-recovery.test.ts',
     'test/runtime/runtime-builtin-selection.test.ts',
+    // M02/M07 floor: normal-boot anchor gate, select refusal and env fail-closed.
+    'test/runtime/runtime-floor.test.ts',
     { file: 'test/runtime/runtime-restart-exhausted.test.ts', startEarly: true },
     'test/runtime/runtime-route-gates.test.ts',
     { file: 'test/runtime/runtime-start-lease-invalidation.test.ts', startEarly: true },

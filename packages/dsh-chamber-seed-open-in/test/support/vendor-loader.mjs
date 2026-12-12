@@ -16,5 +16,6 @@ import { createVendorResolve } from '../../../../scripts/dev/test-support/vendor
 /** Vendor specifier → stand-in module. */
 export const resolve = createVendorResolve(new Map([
   ['@deepseek-ai/dsh-native-command', '../fixtures/native-command-stub.mjs'],
+  ['@deepseek-ai/dsh-native-command/lib/index.js', '../fixtures/native-command-stub.mjs'],
   ['@deepseek-ai/dsh-subprocess', '../fixtures/subprocess-stub.mjs'],
 ]), import.meta.url)

@@ -1,14 +1,15 @@
 /**
  * The official `plugin:worktree/entered` record payload (design 08 §4.2 interop;
  * alpha.1 worktree projection). PURE: no vendor import, so the payload contract is
- * testable without the host runtime; the writer lives in `enter-record-write.ts`.
+ * testable without the host runtime; the host writer lives in the package's single
+ * private-API seam, `host-api/session-records.ts`.
  *
  * WHY THIS EXISTS: alpha.1 replaced the model's `working_directory` tool with the
  * Host-owned `enter_worktree`/`exit_worktree` pair, and `exit_worktree` only returns
  * a Session to the checkout it came from when the Session log carries an entry
  * record — `exit` scans `plugin:worktree/entered` + `plugin:worktree/created` and
- * fails `WORKTREE_NOT_ENTERED` otherwise (pinned vendor
- * `dsh-experimental-worktree/src/index.ts` exit + `projection.ts` fold). The chamber
+ * fails `WORKTREE_NOT_ENTERED` otherwise (the vendored
+ * `dsh-experimental-worktree/src/index.ts` exit + `projection.ts` fold are its reader). The chamber
  * seed enters a checkout by committing the working directory only, so a Session
  * created in a chamber checkout had no way back (the removed model tool was the
  * last other path; chamber ships no exit UI, design 08 §3.2).
@@ -20,8 +21,11 @@
  *
  * SCHEMA: `{ path, branch?, repositoryRoot }`, strict — a record whose payload fails
  * the reader's zod schema is skipped silently, so `branch` is omitted for a detached
- * HEAD. The literal + field names are pinned against the vendored projection by
- * `test/enter-record.test.ts`, so a pin bump that renames the record goes red here.
+ * HEAD. `test/enter-record.test.ts` asserts the literal and field names as payload
+ * unit tests; the writer seam and its host-package closure are held by
+ * `test/seed-host-api-contract.test.ts`. The deviation and its exit path are
+ * registered in design 08 §4.2; vendor-worktree-contract.test.ts reads the pinned
+ * projection text to lock ENTERED_RECORD and the payload schema.
  */
 
 /** Record type of an existing checkout the Session entered (upstream literal). */

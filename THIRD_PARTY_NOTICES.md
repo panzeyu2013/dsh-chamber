@@ -7,7 +7,7 @@ dsh-chamber 重新分发以下第三方包。每个包的完整许可证文本�
 |---|---|---|
 | `@electron/asar` | 3.2.1 | MIT |
 | `@shikijs/langs` | 4.4.3 | MIT |
-| `@tanstack/react-virtual` | 3.14.9 | MIT |
+| `@tanstack/react-virtual` | 3.14.10 | MIT |
 | `@types/node` | 26.2.0 | MIT |
 | `@types/react` | 19.2.18 | MIT |
 | `@types/react-dom` | 19.2.4 | MIT |
@@ -23,10 +23,8 @@ dsh-chamber 重新分发以下第三方包。每个包的完整许可证文本�
 | `katex` | 0.16.47 | MIT |
 | `mdast-util-from-markdown` | 2.0.3 | MIT |
 | `mdast-util-gfm` | 3.1.0 | MIT |
-| `mdast-util-math` | 3.0.0 | MIT |
 | `micromark-core-commonmark` | 2.0.4 | MIT |
 | `micromark-extension-gfm` | 3.0.0 | MIT |
-| `micromark-extension-math` | 3.1.0 | MIT |
 | `micromark-factory-space` | 2.1.0 | MIT |
 | `micromark-util-character` | 2.1.1 | MIT |
 | `micromark-util-classify-character` | 2.0.1 | MIT |
@@ -35,8 +33,8 @@ dsh-chamber 重新分发以下第三方包。每个包的完整许可证文本�
 | `micromark-util-types` | 2.0.3 | MIT |
 | `node-pty` | 1.2.0-beta.15 | MIT |
 | `pnpm` | 11.28.5 | MIT |
-| `react` | 19.2.8 | MIT |
-| `react-dom` | 19.2.8 | MIT |
+| `react` | 19.3.1 | MIT |
+| `react-dom` | 19.3.1 | MIT |
 | `shiki` | 4.4.3 | MIT |
 | `typescript` | 7.0.2 | Apache-2.0 |
 | `use-sync-external-store` | 1.2.0 | MIT |

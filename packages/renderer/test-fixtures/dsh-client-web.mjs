@@ -154,6 +154,8 @@ export class AppWebEntry {
       })
       configuredContexts.push(facts)
     }
+    const isolatedRows = this.options?.extraRows?.filter(row => row.isolation.script || row.isolation.style) ?? []
+    if (isolatedRows.length > 0) await this.options.prepareIsolatedRows?.(isolatedRows)
     const gate = runGates.shift()
     if (gate !== undefined) {
       this.label = gate.label

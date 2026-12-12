@@ -153,7 +153,8 @@ test('loadPatchedBundle: a missing anchor refuses the load (reason + anchors in 
   h.setReadText(async () => 'DRIFTED')
   await assert.rejects(
     loadPatchedBundle('http://cp/api/i/local/plugins/??x/client.js', SYNTHETIC_PATCH, h.deps),
-    error => error instanceof Error
+    error => error instanceof BundlePatchRefusal
+      && error.omitOptionalRow
       && error.message.includes(SYNTHETIC_PATCH.packageId)
       && error.message.includes(SYNTHETIC_PATCH.reason)
       && error.message.includes('anchors: 2')

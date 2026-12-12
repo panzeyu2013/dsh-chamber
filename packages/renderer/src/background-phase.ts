@@ -9,23 +9,37 @@ export function shouldRunBackgroundPhase(visibilityState: DocumentVisibilityStat
   return visibilityState === 'visible' && isShellVisible()
 }
 
-/** A change of activation alone never starts a visibility compensation pass. */
-export function subscribeForegroundPhase(change: (visible: boolean) => void): () => void {
-  let last = shouldRunBackgroundPhase(document.visibilityState)
+interface PhaseDocument {
+  readonly visibilityState: DocumentVisibilityState
+  addEventListener(type: 'visibilitychange', listener: () => void): void
+  removeEventListener(type: 'visibilitychange', listener: () => void): void
+}
+
+/** Observe changes to the combined phase from either visibility owner. */
+export function subscribeBackgroundPhase(
+  page: PhaseDocument,
+  listener: (runnable: boolean) => void,
+): () => void {
+  let runnable = shouldRunBackgroundPhase(page.visibilityState)
   let stopped = false
-  const sync = (): void => {
-    const visible = shouldRunBackgroundPhase(document.visibilityState)
-    if (stopped || visible === last) return
-    last = visible
-    change(visible)
+  const onVisibility = (): void => {
+    const next = shouldRunBackgroundPhase(page.visibilityState)
+    if (stopped || runnable === next) return
+    runnable = next
+    listener(next)
   }
-  const unsubscribe = subscribeShellVisibility(sync)
-  document.addEventListener('visibilitychange', sync)
+  const unsubscribe = subscribeShellVisibility(onVisibility)
+  page.addEventListener('visibilitychange', onVisibility)
   return () => {
     stopped = true
     unsubscribe()
-    document.removeEventListener('visibilitychange', sync)
+    page.removeEventListener('visibilitychange', onVisibility)
   }
+}
+
+/** Subscribe the main document using the same combined phase as scoped UI. */
+export function subscribeForegroundPhase(change: (visible: boolean) => void): () => void {
+  return subscribeBackgroundPhase(document, change)
 }
 
 /**

@@ -174,6 +174,7 @@ final class HostInboundMethodTests: XCTestCase {
             ("deepLink", HostInboundMethod.deepLink),
             ("rendererLifecycle", HostInboundMethod.rendererLifecycle),
             ("quitFacts", HostInboundMethod.quitFacts),
+            ("updateTasks", HostInboundMethod.updateTasks),
             ("notifyClicked", HostInboundMethod.notifyClicked),
             ("systemResume", HostInboundMethod.systemResume),
             ("mainWindowShown", HostInboundMethod.mainWindowShown),
@@ -198,8 +199,9 @@ final class HostInboundMethodTests: XCTestCase {
             "sidecar-entry 应把 __host.rendererLifecycle 汇接到 core onRendererLifecycle")
         XCTAssertTrue(
             source.contains("projectQuitFacts(input)") && source.contains("shouldHideToTray(")
-                && source.contains("computeQuitRisk(") && source.contains("headless.quitFacts()"),
-            "sidecar-entry 应用 core 纯函数合成退出决策（事实来自 headless.quitFacts()）")
+                && source.contains("localTaskProtection.inspect('quit', input.updatePending)")
+                && source.contains("localTaskProtection.prepare(input.token)"),
+            "The Swift sidecar reads the current host and routes final update preparation")
     }
 
     /// sidecar 重启 → relay 复位为「未就绪」，其间到达的深链重新缓冲，

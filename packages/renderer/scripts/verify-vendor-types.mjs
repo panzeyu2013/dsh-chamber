@@ -4,10 +4,10 @@
 // dependencies without modifying or copying the vendor checkout.
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { API, DiagnosticCategory } from 'typescript/unstable/sync'
+import { API, DiagnosticCategory } from 'typescript/unstable/async'
 import { applyVendorPatches, VENDOR_PATCHES } from './vendor-patches.mjs'
 import { vendorTypePaths } from './vendor-source-resolution.mjs'
 
@@ -24,8 +24,8 @@ function message({ code, text, messageChain }) {
   return ['TS' + code + ' ' + text, ...(messageChain ?? []).map(message)].join('\n  ')
 }
 
-function compilerPaths(api, configPath, remoteDir) {
-  const { paths, pathsBasePath } = api.parseConfigFile(configPath).options
+async function compilerPaths(api, configPath, remoteDir) {
+  const { paths, pathsBasePath } = (await api.parseConfigFile(configPath)).options
   const inherited = Object.fromEntries(Object.entries(paths).map(([name, targets]) =>
     [name, targets.map(target => resolve(pathsBasePath, target))],
   ))
@@ -38,17 +38,17 @@ function compilerPaths(api, configPath, remoteDir) {
   }
 }
 
-export function collectVendorDiagnostics(snapshot, configPath, files) {
+export async function collectVendorDiagnostics(snapshot, configPath, files) {
   const program = snapshot.getProject(configPath)?.program
   if (program === undefined) throw new Error('TypeScript did not open the vendor project')
-  const checked = new Set(program.getSourceFileNames())
+  const checked = new Set(await program.getSourceFileNames())
   const omitted = files.filter(file => !checked.has(file))
   if (omitted.length > 0) throw new Error('TypeScript omitted: ' + omitted.join(', '))
 
   const configuration = errors([
-    ...program.getConfigFileParsingDiagnostics(),
-    ...program.getGlobalDiagnostics(),
-    ...program.getProgramDiagnostics(),
+    ...await program.getConfigFileParsingDiagnostics(),
+    ...await program.getGlobalDiagnostics(),
+    ...await program.getProgramDiagnostics(),
   ])
   if (configuration.length > 0) throw new Error(configuration.map(message).join('\n'))
 
@@ -56,13 +56,13 @@ export function collectVendorDiagnostics(snapshot, configPath, files) {
   // graph so unpatched consumers of a changed export can also report errors.
   const checkedSources = new Set([...checked].filter(file => !file.includes('/node_modules/')))
   const diagnostics = errors([
-    ...program.getSyntacticDiagnostics(),
-    ...program.getSemanticDiagnostics(),
+    ...await program.getSyntacticDiagnostics(),
+    ...await program.getSemanticDiagnostics(),
   ]).filter(item => checkedSources.has(item.fileName))
   return { sourceCount: checkedSources.size, diagnostics }
 }
 
-function main() {
+async function main() {
   const timing = process.env.DSH_TEST_TIMING
   const reportTiming = (phase, startedAt) => {
     if (timing) console.error('[timing] vendorTypes ' + phase + 'Ms=' + Math.round(performance.now() - startedAt))
@@ -98,11 +98,12 @@ function main() {
     include: [],
   }
 
-  let apply = false
+  const parallel = availableParallelism() >= 6 && Number(process.env.DSH_TEST_JOBS ?? 2) >= 2
+  let apply = parallel
   const loaded = new Set()
-  let api
+  const compilers = new Set()
   try {
-    api = new API({
+    const patchedCompiler = new API({
       cwd: root,
       fs: {
         readFile(file) {
@@ -112,6 +113,9 @@ function main() {
         },
       },
     })
+    compilers.add(patchedCompiler)
+    const baselineCompiler = parallel ? new API({ cwd: root }) : patchedCompiler
+    compilers.add(baselineCompiler)
     // The generated declarations use the installed renderer dependency graph.
     symlinkSync(join(root, 'packages/renderer/node_modules'), join(work, 'node_modules'), 'dir')
     const generator = fileURLToPath(new URL('./gen-typert-remotes.mjs', import.meta.url))
@@ -119,17 +123,27 @@ function main() {
     execFileSync(process.execPath, [generator, '--scratch', work], { stdio: 'inherit' })
     reportTiming('declarations', declarationsStartedAt)
 
-    const baselineStartedAt = performance.now()
     writeFileSync(configPath, JSON.stringify(project))
-    project.compilerOptions.paths = compilerPaths(api, configPath, join(work, 'typert'))
+    project.compilerOptions.paths = await compilerPaths(baselineCompiler, configPath, join(work, 'typert'))
     writeFileSync(configPath, JSON.stringify(project))
-    const baseline = collectVendorDiagnostics(api.updateSnapshot({ openProjects: [configPath] }), configPath, files)
-    reportTiming('baseline', baselineStartedAt)
-
-    apply = true
-    const transformedStartedAt = performance.now()
-    const transformed = collectVendorDiagnostics(api.updateSnapshot({ fileChanges: { changed: files } }), configPath, files)
-    reportTiming('transformed', transformedStartedAt)
+    const check = async (name, api, request) => {
+      const startedAt = performance.now()
+      const result = await collectVendorDiagnostics(await api.updateSnapshot(request), configPath, files)
+      reportTiming(name, startedAt)
+      return result
+    }
+    const open = { openProjects: [configPath] }
+    const baselineCheck = check('baseline', baselineCompiler, open)
+    const transformedCheck = parallel ? check('transformed', patchedCompiler, open) : baselineCheck.then(() => {
+      apply = true
+      return check('transformed', patchedCompiler, { fileChanges: { changed: files } })
+    })
+    // Both compilers must finish before the shared declaration tree is removed.
+    const [before, after] = await Promise.allSettled([baselineCheck, transformedCheck])
+    if (before.status === 'rejected') throw before.reason
+    if (after.status === 'rejected') throw after.reason
+    const baseline = before.value
+    const transformed = after.value
     if (loaded.size !== files.length) throw new Error('TypeScript did not read every transformed module')
 
     // Upstream uses project references; flattening its client graph can already
@@ -154,7 +168,9 @@ function main() {
     return true
   } finally {
     try {
-      api?.close()
+      const closed = await Promise.allSettled([...compilers].map(compiler => compiler.close()))
+      const failed = closed.find(result => result.status === 'rejected')
+      if (failed !== undefined) throw failed.reason
     } finally {
       rmSync(work, { recursive: true, force: true })
     }
@@ -163,7 +179,7 @@ function main() {
 
 if (import.meta.main) {
   try {
-    if (!main()) process.exitCode = 1
+    if (!await main()) process.exitCode = 1
   } catch (error) {
     console.error('vendor types: ' + error.message)
     process.exitCode = 1

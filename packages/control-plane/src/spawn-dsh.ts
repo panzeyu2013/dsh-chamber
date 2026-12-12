@@ -1,16 +1,9 @@
 /**
- * Web-profile dsh spawn + process lifecycle for the control plane.
- *
- * Base command line: `dsh --profile web --host 127.0.0.1 --port <P>
- * --trusted-host 127.0.0.1:<P>`; an optional chamber-owned `--patch <path>` overlay
- * is inserted right after `--profile web` (before the web app's own flags, which
- * the launcher passes through verbatim). --trusted-host admits exactly the
- * 127.0.0.1:<P> Host the reverse proxy forwards.
- *
- * Ports: base DEFAULT_DSH_START_PORT (17510), port+1 per failed attempt (process
- * exit / no listener in 90s / failed identity probe), at most MAX_SPAWN_ATTEMPTS.
- * The child is detached in its own process group (it survives a control-plane
- * crash; the orphan reaper reclaims it).
+ * Managed web-profile dsh starts on loopback. The launcher receives `--patch`
+ * after `--profile web` when an overlay exists, followed by the app's own flags.
+ * `--trusted-host` admits the exact Host forwarded by the reverse proxy.
+ * Each failed readiness attempt advances the port within MAX_SPAWN_ATTEMPTS.
+ * The orphan reaper reclaims detached process groups after a control-plane crash.
  */
 
 import { spawn } from 'node:child_process'
@@ -28,6 +21,7 @@ import {
   registerAuthCookie,
 } from './browser-auth-cookie.ts'
 import { createHostLogWriter } from './host-logs.ts'
+import { forgeProfileCompatibilityArgs } from './forge-profile-compat.ts'
 import { ensurePrivateDirectoryNoFollow, isExecutableFile } from './private-file.ts'
 import { removePidRecord, writePidRecord } from './pid-record.ts'
 import { withNodePath, withPnpmShim } from './pnpm-shim.ts'
@@ -189,16 +183,8 @@ export function webProfileArgs(port: number, patchPath?: string): string[] {
 /** How the dsh CLI entry was resolved for one spawn (see resolveDshEntry). */
 export type DshEntryLayout = 'installed' | 'source'
 
-/**
- * The cwd for one managed-host spawn: installed layouts use the managed dsh home —
- * a stable, 0700, control-plane-owned directory — because an app install/update
- * replaces the runtime tree IN PLACE, and a process whose cwd is that tree keeps the
- * unlinked inode (worker_threads share process.cwd(), so every tool call would fail
- * with `uv_cwd ENOENT` until restart). Source layouts keep the workspace cwd: their
- * tsx loader resolves through the workspace node_modules and a checkout is not
- * replaced in place. The entry itself is always absolute, so neither branch depends
- * on cwd to find the CLI.
- */
+/** Installed hosts use a stable cwd across runtime replacement to avoid uv_cwd ENOENT.
+ * Source hosts load tsx from the checkout. */
 export function resolveSpawnCwd(input: {
   readonly layout: DshEntryLayout
   readonly dshWorkspacePath: string
@@ -207,12 +193,7 @@ export function resolveSpawnCwd(input: {
   return input.layout === 'installed' ? input.dshHome : input.dshWorkspacePath
 }
 
-/**
- * Resolve the dsh CLI entry for a workspace, preferring the installed artifact over
- * the source checkout (packaged runtimes ship the published npm package, dev
- * workspaces run the ref-dsh source tree — the tsx fallback is dev-only). The
- * resolved layout also selects the child cwd (see resolveSpawnCwd).
- */
+/** Prefer the installed CLI and retain the absolute entry token used by the reaper. */
 export function resolveDshEntry(dshWorkspacePath: string, profileFlags: readonly string[]): { args: string[]; binary: string; layout: DshEntryLayout } | null {
   const installed = join(dshWorkspacePath, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   if (existsSync(installed)) {
@@ -226,13 +207,7 @@ export function resolveDshEntry(dshWorkspacePath: string, profileFlags: readonly
   return null
 }
 
-/**
- * One spawn attempt: launch the child with the web-profile flags for `port` and
- * wait for readiness (TCP listener, then a successful unified host-identity probe —
- * probeHostIdentity speaks the fixed-size desktopFiles/canOpen boolean or its
- * previous name, then legacy session/list). The child is the dsh process itself — no pnpm
- * wrapper, so there is no grandchild to orphan.
- */
+/** One direct Node launch of dsh, through TCP and host-identity readiness. */
 interface SpawnAttemptOptions {
   dshHome: string
   stateDir: string
@@ -246,6 +221,9 @@ interface SpawnAttemptOptions {
   pnpmEntry?: string | null
   dshPortBase?: number
   authBootstrapWaitMs?: number
+  parentIpc?: boolean
+  installedHostArgs?: SpawnDshOptions['installedHostArgs']
+  observeHostSpawn?: SpawnDshOptions['observeHostSpawn']
   signal?: AbortSignal
   pidRecordWriter: typeof writePidRecord
   terminateChildFn: (child: ChildProcess) => Promise<void>
@@ -627,6 +605,9 @@ async function spawnAttempt({
   pidRecordWriter,
   terminateChildFn,
   authBootstrapWaitMs,
+  parentIpc,
+  installedHostArgs,
+  observeHostSpawn,
 }: SpawnAttemptOptions): Promise<SpawnAttemptResult> {
   // The caller performs an async port preflight; stop() may abort while it is in
   // flight, so re-check at the actual spawn boundary.
@@ -700,21 +681,24 @@ async function spawnAttempt({
     // so a broken environment is surfaced loudly instead of turning every start into an error.
     logger.warn(`[dsh:${port}] ${nodePath.diagnostic}`)
   }
-  const childEnv = nodePath.env
-  const child = spawn(nodeExec.file, [...nodeExec.args, ...entry.args], {
+  const compatibility = process.versions.electron === undefined ? forgeProfileCompatibilityArgs : []
+  const hostArgs = entry.layout === 'installed' ? installedHostArgs?.(entry.args) ?? entry.args : entry.args
+  const child = spawn(nodeExec.file, [...nodeExec.args, ...compatibility, ...hostArgs], {
     cwd: spawnCwd,
-    env: childEnv,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    // Own process group: the host outlives a control-plane crash and the orphan
-    // reaper reclaims it; windowsHide keeps a detached Windows child headless.
+    env: nodePath.env,
+    stdio: parentIpc ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+    // The detached host outlives a control-plane crash and is reclaimed by the reaper.
     detached: true,
     windowsHide: true,
   })
-  // A spawn failure (ENOENT/EACCES/Electron fuse) arrives as an async 'error' event;
-  // attach the listener BEFORE the pid check, or a throwing pid check would leave it
-  // unhandled and crash the whole plane.
+  // Register before the pid check so asynchronous spawn failures are handled.
   let onSpawnError: ((error: Error) => void) | undefined
   child.on('error', error => onSpawnError?.(error))
+  try {
+    observeHostSpawn?.(child)
+  } catch {
+    logger.warn('[dsh] local host spawn observer failed')
+  }
   const pid = child.pid
   if (pid === undefined) {
     child.kill('SIGKILL')
@@ -778,16 +762,16 @@ async function spawnAttempt({
       settle(null)
     }
     const cleanup = () => {
-      child.stdout.off('data', onStdout)
-      child.stdout.off('end', onStdoutEnd)
+      child.stdout?.off('data', onStdout)
+      child.stdout?.off('end', onStdoutEnd)
       dshWebScanner.cleanup = null
     }
     dshWebScanner.cleanup = cleanup
-    child.stdout.on('data', onStdout)
-    child.stdout.on('end', onStdoutEnd)
+    child.stdout?.on('data', onStdout)
+    child.stdout?.on('end', onStdoutEnd)
   })
-  child.stdout.on('data', chunk => forwardChildOutput(chunk, 'stdout'))
-  child.stderr.on('data', chunk => forwardChildOutput(chunk, 'stderr'))
+  child.stdout?.on('data', chunk => forwardChildOutput(chunk, 'stdout'))
+  child.stderr?.on('data', chunk => forwardChildOutput(chunk, 'stderr'))
   // 'close' fires only after both stdio pipes closed, so every data event is enqueued before retirement.
   child.once('close', () => { void hostLog.close() })
   try {
@@ -952,9 +936,9 @@ async function spawnAttempt({
   const authBootstrapPromise = waitForLaunchToken()
   // The TCP listener comes up before the connection plugin's /api routes, so a unary
   // probe can 404 briefly; retry until success or the listen window expires. Readiness
-  // speaks probeHostIdentity: POST /api/desktopFiles/canOpen (zero-arg boolean
-  // Remote, 64 KiB cap), trying its previous name on HTTP 404. Two HTTP 404s
-  // allow the legacy session/list probe.
+  // speaks probeHostIdentity: POST /api/desktopFiles/canOpen then the previous-generation
+  // /api/session/canOpenWorkspacePath (zero-arg boolean Remotes, 64 KiB cap), falling back
+  // to the legacy session/list probe only when every fixed-size identity arm is absent.
   let lastProbeError: unknown
   let bootstrapRearmed = false
   /** 401→mint 后的第一次重试不再睡 500ms（同一探针实测 1.7–2.6ms）；只免一次，防 401 自旋。 */
@@ -1091,15 +1075,9 @@ export function managedProcessGroupAlive(child: ChildProcess): boolean {
   }
 }
 
-/**
- * Awaitable tree-quiescence proof for the termination paths. POSIX returns
- * managedProcessGroupAlive(). On win32 that is an OpenProcess probe that can read a
- * terminated-but-held process as alive forever; the CIM table enumerates only active
- * processes, so a readable table without the pid proves absence, an unreadable table
- * falls back to kill(0) (unknown ⇒ fail closed), and a dead leader with residual
- * descendants still counts alive. The absence proof is re-proved against a FRESH
- * table (the 500ms cache can predate the pid).
- */
+/** Tree proof uses the process group on POSIX and a fresh CIM table on Windows.
+ * A dead Windows leader with residual descendants still counts alive. If CIM is
+ * unreadable, kill(0) provides the fail-closed fallback. */
 async function managedTreeAliveProved(child: ChildProcess): Promise<boolean> {
   if (process.platform !== 'win32') return managedProcessGroupAlive(child)
   const pid = child.pid
@@ -1111,6 +1089,7 @@ async function managedTreeAliveProved(child: ChildProcess): Promise<boolean> {
 }
 
 const PROCESS_GROUP_POLL_MS = 25
+const forcedStops = new WeakSet<ChildProcess>()
 
 async function waitForManagedGroupExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + Math.max(0, timeoutMs)
@@ -1134,6 +1113,7 @@ export async function terminateChild(child: ChildProcess, graceMs = TERMINATE_GR
     if (!(await managedTreeAliveProved(child))) return
     signalManagedGroup(child, pid, 'SIGTERM')
     if (await waitForManagedGroupExit(child, graceMs)) return
+    forcedStops.add(child)
     signalManagedGroup(child, pid, 'SIGKILL')
     if (await waitForManagedGroupExit(child, graceMs)) return
     throw new SpawnLifecycleError(
@@ -1154,12 +1134,7 @@ export interface SpawnDshOptions {
   ownerInstanceId?: string
   dshHome: string
   dshWorkspacePath: string
-  /**
-   * Environment the managed host inherits. The desktop entries pass the
-   * login-shell merge promise (login-shell-env.ts) so the probe never blocks
-   * the startup path; it is awaited here, immediately before the first spawn.
-   * Absent = the control plane's own process environment (gateway/standalone/tests).
-   */
+  /** Desktop login-shell environment, resolved just before spawn. Other carriers inherit process.env. */
   hostEnv?: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
   logger: Logger
   /** Optional `--patch` overlay passed to the dsh launcher (design 09 module B). */
@@ -1173,15 +1148,27 @@ export interface SpawnDshOptions {
   /** Bounded wait for the `dsh web:` launch-token line (default AUTH_BOOTSTRAP_WAIT_MS). */
   authBootstrapWaitMs?: number
   signal?: AbortSignal
+  parentIpc?: boolean
+  /** A carrier can wrap the installed CLI while preserving its original argv identity token. */
+  installedHostArgs?: (args: readonly string[]) => readonly string[]
+  /** Observe the owned process immediately, including failures before readiness. */
+  observeHostSpawn?: (child: ChildProcess) => void
   /** Injectable ledger writer for deterministic lifecycle-failure tests. */
   pidRecordWriter?: typeof writePidRecord
   /** Injectable terminator for deterministic residual-writer tests. */
   terminateChildFn?: (child: ChildProcess) => Promise<void>
 }
 
+/** The opted-in parent's private channel and its generation's exit evidence. */
+export interface LocalHostIpc {
+  readonly child: ChildProcess
+  readonly exitedWithoutForce: boolean
+}
+
 /** The ready host surface returned by spawnDsh. */
 export interface SpawnedHost {
   child: ChildProcess
+  ipc?: LocalHostIpc
   port: number
   baseUrl: string
   /** The detached leader pid (the durable ledger identity); null when the spawn layer has none. */
@@ -1202,6 +1189,9 @@ export async function spawnDsh({
   signal,
   dshPortBase,
   authBootstrapWaitMs,
+  parentIpc,
+  installedHostArgs,
+  observeHostSpawn,
   pidRecordWriter = writePidRecord,
   terminateChildFn = terminateChild,
 }: SpawnDshOptions): Promise<SpawnedHost> {
@@ -1213,12 +1203,9 @@ export async function spawnDsh({
   if (!isValidInstanceId(resolvedOwnerInstanceId)) {
     throw new Error('spawn ownerInstanceId must be a UUID')
   }
-  // The desktop entries start the login-shell read early and hand its promise
-  // down; it is awaited HERE, immediately before the first spawn attempt, so
-  // window creation and plane construction never wait on the probe.
+  // Await the login-shell read here to keep window creation and plane construction responsive.
   const resolvedHostEnv = inheritedHostEnv === undefined ? undefined : await Promise.resolve(inheritedHostEnv)
-  // One typed record per failed attempt; the terminal error below carries all
-  // of them, so an exhausted retry window always names the real reason.
+  // Preserve the typed reason from each attempt in the exhaustion report.
   const failures: SpawnAttemptFailure[] = []
   for (let attempt = 0; attempt < MAX_SPAWN_ATTEMPTS; attempt++) {
     const port = basePort + attempt
@@ -1260,9 +1247,16 @@ export async function spawnDsh({
         pidRecordWriter,
         terminateChildFn,
         authBootstrapWaitMs,
+        parentIpc,
+        installedHostArgs,
+        observeHostSpawn,
       })
       return {
         ...spawned,
+        ...(parentIpc ? { ipc: {
+          child: spawned.child,
+          get exitedWithoutForce() { return spawned.child.exitCode === 0 && !forcedStops.has(spawned.child) },
+        } } : {}),
         pid: spawned.child.pid ?? null,
         stop: async () => {
           // The browser-auth cookie dies with the child.

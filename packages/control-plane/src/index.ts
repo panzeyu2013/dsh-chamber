@@ -15,6 +15,7 @@
  */
 
 import type { Server } from 'node:http'
+import type { LocalHostIpc } from './spawn-dsh.ts'
 import type { Duplex } from 'node:stream'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -187,13 +188,7 @@ export interface ControlPlaneOptions {
   hostEnv?: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
   /** Injectable orphan reaper (test seam for lifecycle interleavings). */
   reaper?: typeof runReaper
-  /**
-   * Module-A host package source dir: seeded into the local profile so the spawned
-   * host resolves the client-graph row. Defaults to
-   * <repo>/packages/dsh-chamber-seed-client-graph; packaged runtimes pass the
-   * bundled location. An absent source or missing built dist/index.js is skipped,
-   * never an error.
-   */
+  /** Client-graph seed source. Packaged runtimes pass the bundled location. */
   hostGraphPackageSourceDir?: string
   /** Chamber in-host Git worktree package source; same built-artifact gate and profile seed lifecycle as hostGraphPackageSourceDir. */
   hostGitWorktreePackageSourceDir?: string
@@ -257,6 +252,8 @@ export interface PlaneHandle {
   readonly connectionState: string
   /** Whether a real dsh process is currently alive under the local connection (state-string independent). */
   readonly localProcessAlive: boolean
+  /** Private child transport for an opted-in owner. The plane neither sends nor reads its messages. */
+  readonly localHostIpc?: LocalHostIpc | null
   /** True only when startup reaping proved no kept/failed managed host records could still write the shared DSH_HOME. */
   readonly localWritersQuiescent: boolean
   /** Live port of the managed local host; null while it is not serving. */
@@ -1159,6 +1156,9 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     get localProcessAlive() {
       return local.hasLiveProcess()
     },
+    get localHostIpc() {
+      return local.getHostIpc()
+    },
 
     get localWritersQuiescent() {
       return localWritersQuiescent
@@ -1255,8 +1255,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
 }
 
 export { isDshPortBaseValid, resolveNodeExecutable, sanitizeManagedDshEnv, spawnDsh } from './spawn-dsh.ts'
-// Serving-state predicate shared by the local and gateway reverse proxies and the
-// login-phase warmup: `degraded` is still serving (design 02 §3.5).
+export { runReaper } from './reaper.ts'
+// `degraded` still serves the local and gateway reverse proxies (design 02 §3.5).
 export { isServiceableLocalState } from './local-connection.ts'
 /** Desktop login-shell read (design 02 §3.1 sibling): the only runtime face
  *  the desktop entries consume; probe internals stay module-private. */
@@ -1271,8 +1271,9 @@ export { installGracefulShutdown, type GracefulShutdownPlane } from './graceful-
 // same client. The client-response/event-stream helpers belong to the removed
 // session-runtime domain and are not part of this export surface.
 export { call, probeHostIdentity, RpcBusinessError, RpcTransportError } from './dsh-client.ts'
-// The desktop and local probes share the RPC envelope, ordered identity
-// methods, legacy fallback shape, and fixed-size response cap.
+// The dsh RPC wire envelope single source shared with the desktop probes. The identity
+// chain itself is owned by the zero-dependency wire leaf and re-exported here for compat
+// (HOST_IDENTITY_METHOD / HOST_IDENTITY_METHODS / HOST_PROBE_MAX_RESPONSE_BYTES + legacy aliases).
 export {
   buildClientRequest,
   buildHostIdentityProbePayload,
@@ -1281,6 +1282,7 @@ export {
   HOST_IDENTITY_METHODS,
   HOST_PROBE_MAX_RESPONSE_BYTES,
   isLegacyHostProbeValue,
+  LEGACY_HOST_IDENTITY_METHOD,
   LEGACY_HOST_PROBE_METHOD,
   mintRpcId,
   parseServerResponse,

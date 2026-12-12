@@ -8,7 +8,9 @@
  * Fail-open like the projection: unknown painted fact = visible.
  */
 import { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react'
+import { chamberBridge } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { getSourceSearch, subscribeSourceSearch, type SourceSearchState } from '@dsh-chamber/dsh-chamber-client-core/search-state'
+import { getViewPrefs, subscribeViewPrefs } from '@dsh-chamber/dsh-chamber-client-core/view-prefs'
 import { getWorkspaceGitFlagsVersion, subscribeWorkspaceGitFlags } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { paintedSnapshot, type PaintedSnapshotBox } from './painted-snapshot.ts'
 import { sameSidebarRowFacts, sidebarProjection, type SidebarRowFacts } from './sidebar-projection-store.ts'
@@ -20,7 +22,7 @@ import { sameSidebarRowFacts, sidebarProjection, type SidebarRowFacts } from './
 export const HIDDEN_GIT_FLAGS_VERSION = -1
 const skipSubscription = (): (() => void) => () => {}
 
-/** Provided by SidebarRoot: whether THIS shell is the on-screen one. */
+/** Whether navigation is placed in the on-screen shell. */
 export const SidebarPaintedContext = createContext(true)
 
 /** Whether this shell is painted (fail-open when the provider is absent). */
@@ -32,11 +34,10 @@ export function useSidebarPainted(): boolean {
  * Painted-gated git-flags version — the one consumer of the layout channel that must
  * freeze while hidden (design 06 §2.5). The version store is monotonic, so the frozen
  * value is -1: it can never collide with a published version and keeps the hidden
- * snapshot identity-stable. Callers above the provider pass their own gate value.
+ * snapshot identity-stable.
  */
-export function usePaintedGitFlagsVersion(paintedOverride?: boolean): number {
-  const contextPainted = useSidebarPainted()
-  const painted = paintedOverride ?? contextPainted
+export function usePaintedGitFlagsVersion(): number {
+  const painted = useSidebarPainted()
   return useSyncExternalStore(
     painted ? subscribeWorkspaceGitFlags : skipSubscription,
     () => (painted ? getWorkspaceGitFlagsVersion() : HIDDEN_GIT_FLAGS_VERSION),
@@ -73,6 +74,13 @@ export function usePaintedExternalStore<T>(
   const lastVisibleRef = useRef<PaintedSnapshotBox<T> | undefined>(undefined)
   const getSnapshot = (): T => paintedSnapshot(painted, lastVisibleRef, read)
   return useSyncExternalStore(painted ? subscribe : skipSubscription, getSnapshot, getSnapshot)
+}
+
+/** The page list and the shell's own actions read the same browse facts. */
+export function useSidebarBrowseSnapshot(painted: boolean) {
+  const servers = usePaintedExternalStore(chamberBridge.subscribe, sidebarProjection.getBrowseSources, painted)
+  const viewPrefs = usePaintedExternalStore(subscribeViewPrefs, getViewPrefs, painted)
+  return { servers, viewPrefs }
 }
 
 /** Read one source's search state. A null source means the consumer needs no search updates. */
