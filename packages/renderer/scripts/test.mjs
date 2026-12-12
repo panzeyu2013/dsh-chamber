@@ -31,6 +31,7 @@ export const GROUPS = {
   // scripts: 包内构建/契约脚本的自测（留在 scripts/ 原地，不属于 test/<domain>/）
   scripts: [
     'scripts/typert-remote-contract.test.mjs',
+    'scripts/typert-schema-factories.test.mjs',
     // 可选 profile 适配证据工具（design 09 §4）：参数/服务变换/artifact 读取/结构诊断/CLI 退出码自测。
     'scripts/verify-profile-plugin-adapter.test.mjs',
     'scripts/vendor-patches.test.mjs',

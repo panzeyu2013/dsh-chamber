@@ -12,6 +12,22 @@ import { readFileSync } from 'node:fs'
 
 const css = readFileSync(new URL('../../src/styles.css', import.meta.url), 'utf8')
 
+test('the first frame shares static theme modules with ui-theme before applying shell CSS', () => {
+  const main = readFileSync(new URL('../../src/main.tsx', import.meta.url), 'utf8')
+  const modules = [...main.matchAll(/^import\s+['"](@deepseek-ai\/dsh-client-ui-theme\/styles\/[^'"]+|\.\/styles\.css)['"]/gmu)]
+  assert.deepEqual(modules.map(match => match[1]), [
+    '@deepseek-ai/dsh-client-ui-theme/styles/base.css',
+    '@deepseek-ai/dsh-client-ui-theme/styles/design-platform.css',
+    '@deepseek-ai/dsh-client-ui-theme/styles/scrollbar.css',
+    '@deepseek-ai/dsh-client-ui-theme/styles/gradient-shadow-text.css',
+    '@deepseek-ai/dsh-client-ui-theme/styles/shiki.css',
+    './styles.css',
+  ])
+  assert.doesNotMatch(css, /@import\s+[^;]*dsh-client-ui-theme/u, 'CSS @import inlines another copy')
+  assert.match(css, /^body\s*\{[^}]*background:\s*var\(--dsw-alias-bg-base,\s*var\(--bg\)\)/mu,
+    'later shell CSS must preserve the theme body background and fall back only before tokens exist')
+})
+
 test('the document-level color-scheme fallback stays light, matching the token palette default', () => {
   assert.match(css, /:root\s*\{[^}]*color-scheme:\s*light/, ':root must declare the light fallback')
   // Scoped dark rules (e.g. a future boot-skeleton rule) stay legal — only the

@@ -8,6 +8,13 @@ import { installPhaseAttribute } from './phase-attribute.ts'
 import { installRootTakeoverWatch } from './root-takeover-watch.ts'
 import { installPageChannelEventSourceAudit, startPageScheduleProbe } from '@dsh-chamber/dsh-chamber-client-core'
 import { recordIncident } from './incident.ts'
+// Share these module ids with ui-theme's own static imports. CSS @import in
+// styles.css would inline a second copy of the same rules into the page entry.
+import '@deepseek-ai/dsh-client-ui-theme/styles/base.css'
+import '@deepseek-ai/dsh-client-ui-theme/styles/design-platform.css'
+import '@deepseek-ai/dsh-client-ui-theme/styles/scrollbar.css'
+import '@deepseek-ai/dsh-client-ui-theme/styles/gradient-shadow-text.css'
+import '@deepseek-ai/dsh-client-ui-theme/styles/shiki.css'
 import './styles.css'
 
 // The static first-frame skeleton (index.html) carries the served markup's own default-language

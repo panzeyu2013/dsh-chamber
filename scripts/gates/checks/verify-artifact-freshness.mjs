@@ -16,8 +16,8 @@
  *   1. packages/desktop/dist/preload.cjs —— tsc 编译产物，与 preload.cts 的
  *      编译结果逐字节比对（成员面另有 G4 的锁步检查；本门比内容）；
  *   2. packages/renderer/src/generated/typert/<remote>/ —— gen-typert-remotes 的
- *      生成产物，remote 装配契约（C4）读的就是它；生成器 emit 前清空输出树，
- *      本门按「重跑前后相对补集为空 + 目录键集 == C4 roster」判集合，再逐字节
+ *      生成产物，remote 装配契约（C4）读的就是它；本门在独立临时目录生成，
+ *      按「正式与临时树相对补集为空 + 目录键集 == C4 roster」判集合，再逐字节
  *      比对同名文件——单看交集内容会漏掉旧 remote 留下的孤儿产物；
  *   3. packages/gateway/dist/index.js —— build:gateway 的 esbuild 产物（包 exports
  *      的落点）；用包自己的 build.mjs 在临时副本里重建后逐字节比对（模块路径按
@@ -158,48 +158,46 @@ function generatedTreeVerdict(before, after, roster = EXPECTED_GENERATED_REMOTES
   return { added, removed, missing, unexpected, stale }
 }
 
-/** 3. renderer/src/generated/typert：快照 → 重跑生成器 → 集合+字节比对 → 还原（C8 同款纪律）。 */
-function checkGenerated() {
-  const tree = join(ROOT, 'packages', 'renderer', 'src', 'generated', 'typert')
-  const backup = tree + '.freshness-backup'
-  if (!existsSync(tree)) { note('renderer/src/generated/typert', 'skip', '未生成（无 src/generated/typert）'); return }
+/** Generate in a private tree. A second verifier or a concurrent Vite reader
+ * must never see its inputs removed, even if the generator is interrupted. */
+export function compareGeneratedTree(tree, generator, roster = EXPECTED_GENERATED_REMOTES) {
+  const work = mkdtempSync(join(tmpdir(), 'dsh-typert-fresh-'))
   try {
-    rmSync(backup, { recursive: true, force: true })
-    cpSync(tree, backup, { recursive: true })
-    execFileSync(process.execPath, [join(ROOT, 'packages', 'renderer', 'scripts', 'gen-typert-remotes.mjs')], { cwd: ROOT, stdio: 'pipe' })
-    // Paths are relative to the walk ROOT on both sides: the snapshot lives in
-    // a sibling directory, so a hardcoded `tree` base would spell every backup
-    // file as '../typert.freshness-backup/...' and defeat the set comparison.
-    const walk = (dir, base, out = []) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const full = join(dir, entry.name)
-        if (entry.isDirectory()) walk(full, base, out)
-        else out.push(relative(base, full))
-      }
-      return out
-    }
-    const now = walk(tree, tree).sort()
-    const before = walk(backup, backup).sort()
-    const verdict = generatedTreeVerdict(before, now)
-    const changed = []
-    for (const file of now) {
-      if (!sameBytes(join(tree, file), join(backup, file))) changed.push(file)
-    }
+    execFileSync(process.execPath, [generator, '--scratch', work], { cwd: ROOT, stdio: 'pipe' })
+    const staged = join(work, 'typert')
+    const files = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter(entry => !entry.isDirectory())
+      .map(entry => relative(dir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
+      .sort()
+    const before = files(tree)
+    const now = files(staged)
+    const verdict = generatedTreeVerdict(before, now, roster)
+    const changed = now.filter(file => !sameBytes(join(tree, file), join(staged, file)))
     const details = []
     if (verdict.added.length > 0) details.push('重跑多出：' + verdict.added.slice(0, 5).join(', '))
     if (verdict.removed.length > 0) details.push('重跑未产出（旧残留）：' + verdict.removed.slice(0, 5).join(', '))
     if (verdict.missing.length > 0) details.push('缺少清单中的产物：' + verdict.missing.slice(0, 5).join(', '))
     if (verdict.unexpected.length > 0) details.push('生成了清单外产物：' + verdict.unexpected.slice(0, 5).join(', '))
     if (changed.length > 0) details.push('内容不一致：' + changed.slice(0, 5).join(', '))
-    if (verdict.stale || changed.length > 0) {
+    return { count: before.length, details }
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+function checkGenerated() {
+  const tree = join(ROOT, 'packages', 'renderer', 'src', 'generated', 'typert')
+  if (!existsSync(tree)) { note('renderer/src/generated/typert', 'skip', '未生成（无 src/generated/typert）'); return }
+  try {
+    const generator = join(ROOT, 'packages', 'renderer', 'scripts', 'gen-typert-remotes.mjs')
+    const { count, details } = compareGeneratedTree(tree, generator)
+    if (details.length > 0) {
       note('renderer/src/generated/typert', 'stale', details.join('；') + '（重建：pnpm run build:renderer）')
     } else {
-      note('renderer/src/generated/typert', 'ok', before.length + ' 个生成文件与重跑结果一致（集合与 C4 roster 一致）')
+      note('renderer/src/generated/typert', 'ok', count + ' 个生成文件与重跑结果一致（集合与 C4 roster 一致）')
     }
   } catch (error) {
-    note('renderer/src/generated/typert', 'skip', '无法重跑 gen-typert-remotes：' + String(error.message ?? error).split('\n')[0])
-  } finally {
-    if (existsSync(backup)) { rmSync(tree, { recursive: true, force: true }); cpSync(backup, tree, { recursive: true }); rmSync(backup, { recursive: true, force: true }) }
+    note('renderer/src/generated/typert', 'stale', '已有产物无法复验：' + String(error.message ?? error).split('\n')[0])
   }
 }
 

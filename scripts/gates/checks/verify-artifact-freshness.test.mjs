@@ -1,7 +1,7 @@
 /**
  * verify-artifact-freshness.test.mjs — 陈旧门**规范化函数**的负例测试。
  *
- * 只保留 gateway staged rebuild 仍使用的 canonRungs、门的 --self-test 与 G3
+ * 验证生成器隔离、gateway staged rebuild 仍使用的 canonRungs、门的 --self-test 与 G3
  * Electron 冻结归档档位的纯判据（hostPackageFreshnessArm）：mobile 适配包退役后，
  * 逐文件 canonComment 的调用方已删除，测试随实现一起退役。
  *
@@ -9,11 +9,12 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { canonRungs, hostPackageFreshnessArm, summarizeResults } from './verify-artifact-freshness.mjs'
+import { canonRungs, compareGeneratedTree, hostPackageFreshnessArm, summarizeResults } from './verify-artifact-freshness.mjs'
 import {
   ARTIFACT_FRESHNESS_REGISTRY,
   freshnessGuardIds,
@@ -21,6 +22,41 @@ import {
 } from './artifact-freshness-registry.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
+
+test('typert 校验只读正式目录，能发现同名漂移，失败也回收独立工作目录', t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-compare-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const tree = join(root, 'typert')
+  const file = join(tree, 'dsh-a', 'typert.remote-client.js')
+  const script = join(root, 'generate.mjs')
+  const probe = join(root, 'probe')
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, 'live')
+  writeFileSync(join(dirname(file), 'typert.remote-client.d.ts'), 'declaration')
+  const before = statSync(file, { bigint: true })
+  const generate = `
+    import { cpSync, writeFileSync } from 'node:fs'
+    import { join } from 'node:path'
+    const [, , option, work] = process.argv
+    if (option !== '--scratch') throw new Error('missing scratch')
+    writeFileSync(${JSON.stringify(probe)}, work)
+    cpSync(${JSON.stringify(tree)}, join(work, 'typert'), { recursive: true })
+  `
+  const run = () => compareGeneratedTree(tree, script, ['@deepseek-ai/dsh-a'])
+  writeFileSync(script, generate)
+  assert.deepEqual(run(), { count: 2, details: [] })
+  const first = readFileSync(probe, 'utf8')
+  assert.equal(existsSync(first), false)
+  writeFileSync(script, generate + "writeFileSync(join(work, 'typert/dsh-a/typert.remote-client.js'), 'staged')")
+  assert.match(run().details.join(' '), /内容不一致/)
+  writeFileSync(script, generate + 'process.exit(1)')
+  assert.throws(run)
+  const last = readFileSync(probe, 'utf8')
+  assert.notEqual(last, first)
+  assert.equal(existsSync(last), false)
+  assert.equal(readFileSync(file, 'utf8'), 'live')
+  assert.equal(statSync(file, { bigint: true }).ctimeNs, before.ctimeNs)
+})
 
 test('--self-test 走门：门的负控必须真的能失败（挂进 test:scripts）', () => {
   const result = spawnSync(process.execPath, [join(HERE, './verify-artifact-freshness.mjs'), '--self-test'], { encoding: 'utf8' })

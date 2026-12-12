@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { z } from 'zod'
+import { factorRemoteSchemas } from './typert-schema-factories.mjs'
+
+const child = `z.object({ text: z.string().readonly().describe('${'payload '.repeat(80)}') })`
+const makeRemote = expression => `import { z } from 'zod'
+let a, b
+const left = () => (a ??= ${expression})
+const right = () => (b ??= ${expression})
+`
+
+test('share repeated constructor code without eager creation, coalescing objects or dropping metadata', () => {
+  const source = makeRemote(`z.object({ item: ${child}, optional: ${child}.optional() }).readonly()`)
+  const factored = factorRemoteSchemas(source)
+  assert.ok(factored.length < source.length)
+  assert.equal(factored.match(/function __chamberZodFactory/g)?.length, 1, 'only the outer repeat')
+  assert.equal(factorRemoteSchemas(factored), factored)
+  let calls = 0
+  const instrumented = { ...z, object: (...args) => { calls++; return z.object(...args) } }
+  const run = (code, library) => new Function('z', code.slice(code.indexOf('\n')) + '\nreturn [left, right]')(library)
+  const [left, right] = run(factored, instrumented)
+  assert.equal(calls, 0)
+  const schema = left()
+  assert.equal(calls, 3)
+  assert.equal(left(), schema)
+  assert.equal(calls, 3, 'keeps the original lazy cache')
+  const other = right()
+  assert.notEqual(schema, other)
+  assert.notEqual(schema.unwrap().shape.item, other.unwrap().shape.item)
+  const expected = run(source, z)[0]()
+  assert.deepEqual(z.toJSONSchema(schema), z.toJSONSchema(expected))
+  const valid = { item: { text: 'hello' } }
+  assert.deepEqual(schema.parse(valid), expected.parse(valid))
+  assert.ok(Object.isFrozen(schema.parse(valid)))
+  assert.deepEqual(schema.safeParse({}).error.issues, expected.safeParse({}).error.issues)
+})
+
+test('only closed literals inside generated, parameterless Zod cache expressions may move', () => {
+  const object = `z.object({ text: z.string().describe('${'label'.repeat(130)}') })`
+  const source = makeRemote(object)
+  assert.notEqual(factorRemoteSchemas(source), source)
+  for (const unsupported of [
+    source.replace("'zod'", "'other'"),
+    source.replaceAll('() =>', '(z) =>'),
+    source.replaceAll('??=', '='),
+    source.replaceAll('text:', '[computed]:'),
+    source.replaceAll('text:', '...shared, text:'),
+    source.replaceAll('text:', 'text: local, more:'),
+    source.replaceAll('text:', 'text: () =>'),
+    source + 'const __chamberZodFactory0 = 0',
+    makeRemote('z.string()'),
+    makeRemote(JSON.stringify(object)),
+  ]) assert.equal(factorRemoteSchemas(unsupported), unsupported)
+})

@@ -1,13 +1,4 @@
-/* dsh token 表（design 06 §4.x）：五份 ui-theme 样式表是 --dsw-* 的唯一来源。
-   顺序固定：base → design-platform
-   → scrollbar（读 design-platform 的 token）→ gradient-shadow-text → shiki。
-   本文件随首屏 entry 一起进 <head>，且排在 chamber 插件 CSS 之前，因此 token
-   在任何插件样式落地前就已就绪。 */
-@import '@deepseek-ai/dsh-client-ui-theme/styles/base.css';
-@import '@deepseek-ai/dsh-client-ui-theme/styles/design-platform.css';
-@import '@deepseek-ai/dsh-client-ui-theme/styles/scrollbar.css';
-@import '@deepseek-ai/dsh-client-ui-theme/styles/gradient-shadow-text.css';
-@import '@deepseek-ai/dsh-client-ui-theme/styles/shiki.css';
+/* main.tsx 在本文件之前静态引入 ui-theme 的五份主题样式，两个入口共享同一份规则。 */
 
 :root {
   /* 文档级 color-scheme 的兜底值（原生控件/滚动条）。这份文档的调色板权威是
@@ -56,7 +47,8 @@ body,
 }
 
 body {
-  background: var(--bg);
+  /* ui-theme 的 body 底色先于外壳加载，显式保留它。 */
+  background: var(--dsw-alias-bg-base, var(--bg));
   color: var(--text);
   /* The dsh font stack wins once the theme module has
      injected its tokens (this page paints before/while the shell chrome loads),

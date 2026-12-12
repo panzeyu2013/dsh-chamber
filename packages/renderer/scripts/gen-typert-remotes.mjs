@@ -33,6 +33,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, sta
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { factorRemoteSchemas } from './typert-schema-factories.mjs'
 import {
   assertRemotePackageContract, EXPECTED_SELF_MOUNTED_REMOTES, REMOTE_CLIENT_ARTIFACTS, remotePackagesFromAssembly,
 } from './typert-remote-contract.mjs'
@@ -433,7 +434,7 @@ async function main() {
       if (artifact.remote === undefined) continue
       const outDir = join(OUT_ROOT, packageModel.name.replace('@deepseek-ai/', ''))
       mkdirSync(outDir, { recursive: true })
-      writeFileSync(join(outDir, REMOTE_CLIENT_ARTIFACTS.runtime), artifact.remote.js)
+      writeFileSync(join(outDir, REMOTE_CLIENT_ARTIFACTS.runtime), factorRemoteSchemas(artifact.remote.js))
       writeFileSync(join(outDir, REMOTE_CLIENT_ARTIFACTS.declaration), artifact.remote.dts)
       emitted += 1
     }
