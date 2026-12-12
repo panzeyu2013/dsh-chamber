@@ -48,7 +48,6 @@ const sourceEpochs = new Map<string, number>()
 let revision = 0
 let retainCount = 0
 let stopBridge: (() => void) | undefined
-let onVisibilityChange: (() => void) | undefined
 let stopVisibility: (() => void) | undefined
 let pollTimer: ReturnType<typeof setInterval> | undefined
 
@@ -235,7 +234,16 @@ function syncServers(): void {
     }
   }
   if (changed) emit()
-  for (const sourceId of refreshIds) void refreshSource(sourceId, true)
+  // Keep the connection and identity fences current while hidden, but leave
+  // all reads to the bounded resume wave and subsequent rotation.
+  if (!canAutoRefresh()) return
+  for (const sourceId of refreshIds) {
+    void refreshFlights.run(sourceId, 'roster', async () => {
+      // Workspace changes can queue behind a pull that outlives the window.
+      if (!canAutoRefresh() || !connectedSource(sourceId)) return gitCoordinator.getSource(sourceId)
+      return beginRefresh(sourceId)
+    })
+  }
 }
 
 /** One bounded retry chain per source for a page-budget refusal. The chain is
@@ -244,15 +252,16 @@ function syncServers(): void {
 function scheduleNotDispatchedRetry(sourceId: string): void {
   // Detached coordinator: a refusal arriving after stop() must not resurrect a
   // retry chain (and the zombie state it would refresh).
-  if (retainCount === 0) return
+  if (!canAutoRefresh()) return
   if (retryTimers.has(sourceId)) return
   const attempt = retryAttempts.get(sourceId) ?? 0
   const delayMs = notDispatchedRetryDelay(attempt)
   if (delayMs === null) return
   retryAttempts.set(sourceId, attempt + 1)
   const timer = setTimeout(() => {
+    if (retryTimers.get(sourceId) !== timer) return
     retryTimers.delete(sourceId)
-    void refreshSource(sourceId)
+    if (canAutoRefresh() && connectedSource(sourceId)) void refreshSource(sourceId)
   }, delayMs)
   retryTimers.set(sourceId, timer)
 }
@@ -325,7 +334,7 @@ async function beginRefresh(sourceId: string): Promise<GitSourceState> {
 
 /** Refresh one source. `force` waits out and supersedes an older in-flight pull. */
 export async function refreshSource(sourceId: string, force = false): Promise<GitSourceState> {
-  return refreshFlights.run(sourceId, force, () => beginRefresh(sourceId))
+  return refreshFlights.run(sourceId, force ? 'action' : 'join', () => beginRefresh(sourceId))
 }
 
 async function runBusy<T>(source: string | GitSourceClient, busy: GitBusyState, operation: (client: GitSourceClient) => Promise<T>): Promise<T> {
@@ -689,28 +698,41 @@ function refreshWave(cap: number, leading?: string): void {
   for (const sourceId of wave) void refreshSource(sourceId)
 }
 
-function refreshConnectedSources(): void {
-  refreshWave(GIT_POLL_WAVE)
+function canAutoRefresh(): boolean {
+  return pollTimer !== undefined && isPollEligible(visibilityEvents.read())
+}
+
+function armPolling(): void {
+  const timer = globalThis.setInterval(() => {
+    if (pollTimer !== timer) return
+    if (!canAutoRefresh()) return pausePolling()
+    refreshWave(GIT_POLL_WAVE)
+  }, POLL_MS)
+  pollTimer = timer
+}
+
+function pausePolling(): void {
+  if (pollTimer !== undefined) globalThis.clearInterval(pollTimer)
+  pollTimer = undefined
+  for (const timer of retryTimers.values()) clearTimeout(timer)
+  retryTimers.clear()
+  retryAttempts.clear()
 }
 
 function start(): void {
+  if (isPollEligible(visibilityEvents.read())) armPolling()
   stopBridge = chamberBridge.subscribe(syncServers)
-  syncServers()
-  // Hidden-tab polling gate: the timer keeps running but skips while hidden, and
-  // becoming visible re-syncs the roster AND starts the next (wave-capped) refresh.
-  onVisibilityChange = () => {
-    if (visibilityEvents.read() !== 'visible') return
+  stopVisibility = visibilityEvents.onChange(() => {
+    if (retainCount === 0) return
+    if (!isPollEligible(visibilityEvents.read())) return pausePolling()
+    if (pollTimer !== undefined) return
+    // Sync identities with polling still paused. Only the active-first wave
+    // may initiate reads at resume, even if the entire roster changed.
     syncServers()
-    // Waking the page refreshes more than one beat's worth (the user expects the
-    // source on screen to be current) but still not the whole fleet: the visible
-    // edge takes a wider wave, active source first (design 08 §5).
+    armPolling()
     refreshWave(GIT_VISIBILITY_WAVE, chamberBridge.getActiveSource())
-  }
-  stopVisibility = visibilityEvents.onChange(onVisibilityChange)
-  pollTimer = globalThis.setInterval(() => {
-    if (!isPollEligible(visibilityEvents.read())) return
-    refreshConnectedSources()
-  }, POLL_MS)
+  })
+  syncServers()
 }
 
 function stop(): void {
@@ -718,12 +740,7 @@ function stop(): void {
   stopBridge = undefined
   stopVisibility?.()
   stopVisibility = undefined
-  onVisibilityChange = undefined
-  if (pollTimer !== undefined) globalThis.clearInterval(pollTimer)
-  pollTimer = undefined
-  for (const timer of retryTimers.values()) clearTimeout(timer)
-  retryTimers.clear()
-  retryAttempts.clear()
+  pausePolling()
 }
 
 export const gitCoordinator = {

@@ -66,12 +66,12 @@
 
 ### 4.3 运行期装载补丁探针（打包态）
 
-先决：打包态实例启用实验性 chat-import（插件页 More → 实验性插件），按插件页提示重启/等图刷新后重载页面；每步记「操作 → 观察到什么 → 证据路径」。（步骤 5–7、9 不需要该先决；第 9 步先决 = 已安装并启用登记项对应插件，注册表为空时记 NOT RUN。）
+在打包态实例打开「设置 → 通用设置 → 数据管理 → 导入 DeepSeek 会话」。确认所选来源及目标工作区，每步记「操作 → 观察到什么 → 证据路径」。（步骤 5–7、9 不需要该先决；第 9 步先决 = 已安装并启用登记项对应插件，注册表为空时记 NOT RUN。）
 
 1. **eval 可用性**：主窗口页面控制台执行 `new Function('return 1')()`，期望 `1`；抛 `EvalError` / CSP 拒绝 ⇒ 记「CSP/eval 不支持」并阻断后续（本探针面 = design 09 §4 的 classic-script 与 CSP `'unsafe-eval'` 前提，与锚点无关）。
-2. **上传路由**：侧栏 New Session 行点导入钮、选 <300 MiB 的导出 ZIP；DevTools Network 断言 `POST /api/i/<源 id>/api/deepseek-chat-import/archive?workspaceId=…` 返回 200 且 `application/x-ndjson`（若干 progress 行后 1 条 outcome 行）。负向对照：控制面根 `POST /api/deepseek-chat-import/archive` ⇒ 404 JSON；>300 MiB ⇒ 413。
+2. **导入路由**。选小于宿主与代理两者上限的测试 ZIP。DevTools Network 断言 `POST /api/i/<源 id>/api/deepseek-chat-import/archive?workspaceId=…` 返回 200 且 `application/x-ndjson`（若干 progress 行后 1 条 outcome 行）。用测试账号核对账号导入的 `POST /api/i/<源 id>/api/deepseek-chat-import/account`，只记录路径和响应状态。在本机页面的设置中切到 SSH 来源，点击「导入到」，确认工作区列表及「添加工作区」的目录都来自 SSH 实例。取消后切回本机复测，两个请求都只能发给选定来源。超出宿主上限或 300 MiB 的 ZIP 应在发请求前被拒绝。直接向代理发超限测试请求应得到 413，控制面根路径应返回 404。
 3. **served 文本一致性**：经代理取该实例 `GET /api/i/<源 id>/plugins/??@deepseek-ai/dsh-deepseek-chat-import/client.js&rev=…` 的响应文本，与 `packages/desktop/vendor/dsh/node_modules/@deepseek-ai/dsh-deepseek-chat-import/lib/client.js` 按同一 serving 变换（剥 trailer / 补换行）后比较 sha256（变换实现单源 = `verify-runtime-plugin-patches.mjs`；未变换字节直接比 sha 不成立）。
-4. **失败分类**：① 步骤 1 失败 ⇒ eval/CSP 面；② 连接页出现 `bundle-load-failed` 且诊断点名补丁 `reason`/`anchors` ⇒ 锚点或 URL 形态漂移，按 design 09 §4 更新补丁表；③ 上传 404 ⇒ 补丁未生效或前缀错误（先核步骤 2 的 URL）；④ 413 ⇒ 上传超代理上限（登记 512/300 MiB 偏差，不属本机制失败）。
+4. **失败分类**：① 步骤 1 失败 ⇒ eval/CSP 面；② 连接页出现 `bundle-load-failed` 且诊断点名补丁 `reason`/`anchors` ⇒ 锚点或 URL 形态漂移，按 design 09 §4 更新补丁表；③ 上传 404 ⇒ 补丁未生效或前缀错误（先核步骤 2 的 URL）；④ 413 ⇒ 上传超代理上限（若从文件选择器发出则检查大小预检）。
 5. **文档预览本地图片前缀（docpreview 补丁）**：两来源（local + SSH 各一）各放 `/tmp/t1-preview/{README.md,diagram.png}`（README 只含一行相对图片引用，两张 PNG 字节不同）。分别打开右栏文档 tab，Web Inspector 取两个 `<img>` 的 `src`：期望前缀分别为 `/api/i/local/` 与 `/api/i/<ssh-id>/`，`path` 查询相同；分别 `fetch` 两 src → 200 且 sha256 各自等于源文件。负向：`fetch('/api/file?path=…')`（无前缀）⇒ 404 `{"error":"not_found"}`。
 6. **degrade 启动**：受控单实例——只打开该来源、确保它第一个装载 documentpreview（其它已 pinned 来源暂不 boot；否则会经 first-load-wins 复用已补丁 factory 而假红）。把本地实例切到与 pin 不同的运行时线（或接一台**已含该包**但 Markdown 与 HTML 两组锚点均失配的 dsh 远端并让其先装载）→ 期望壳正常启动（无失败覆盖层）、右栏图片保持坏（alt 文本）、Console 有 `degrade-unpatched` 判词；出现 `bundle-load-failed` 覆盖层 = 红灯。**旧远端臂（未证实，登记待远端实证）**：远端 dsh 旧于该包引入的版本时该行**整行缺席**（无右栏文档 tab、无 degrade 判词，壳正常）——该臂不得按 degrade 期望判红。
 7. **回归**：外链 HTTPS 图片及 PDF/Excel 预览仍正常。分别从本地与 SSH 的文件入口打开只有标题的 HTML，再打开直接引用相对 JS/CSS 的 HTML，核对标题、脚本写入的正文和样式。启用「显示代码工作视图」时检查预览的 opaque origin 与主窗口 CSP，关闭时检查静态正文。阻断固定预览页的装载，期望右栏显示失败提示和静态预览。打包态（`http://localhost:<port>`）与 dev（`http://127.0.0.1:<port>`）各打开一次交互预览，并用 `--live --plane` 两个 origin 核对 `frame-src` 与 iframe 实际 URL 同源；127/localhost 错配 = 红灯。最后禁用 documentpreview 行，核对文档 tab 与 `/api/file` 请求消失。

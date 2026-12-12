@@ -316,10 +316,11 @@ declare module '@deepseek-ai/dsh-client-ui-layout/src/client/columns.ts' {
 }
 
 declare module '@deepseek-ai/dsh-client-ui-layout/src/client/AppFrame.tsx' {
-  /** 0.2.2-alpha.3 injected face: the frame reads the browser posture hook. */
+  /** The frame observes device posture and whether the sidebar slot is occupied. */
   export interface AppFrameInjected {
     hooks: {
       foldedLandscape: { getSnapshot(): boolean; subscribe(listener: () => void): () => void }
+      sidebarOccupied: { getSnapshot(): boolean; subscribe(listener: () => void): () => void }
     }
   }
   /** The vendor three-column shell frame (loose face). */
@@ -349,21 +350,27 @@ declare module '@deepseek-ai/dsh-client-ui-layout/src/client/theme-presenter.ts'
   export class ThemePresenter { apply(snapshot: any): void; dispose(): void }
 }
 
-// directory-picker deep faces.
+declare module '@deepseek-ai/dsh-client-ui-react/client' {
+  export function apply(): void
+}
+declare module '@deepseek-ai/dsh-host-directory-picker-auto/src/advertisement.ts' {
+  export const DIRECTORY_PICKER_BACKEND_KEY: '__DSH_DIRECTORY_PICKER_BACKEND__'
+}
+declare module '@deepseek-ai/dsh-host-directory-picker-auto/client' {
+  export const inject: string[]
+  export function apply(ctx: import('@deepseek-ai/cordis').Context): void
+}
 
-declare module '@deepseek-ai/dsh-client-ui-directory-picker-browse/client/DirectoryBrowser.tsx' {
+declare module '@deepseek-ai/dsh-client-ui-directory-picker-browse/client' {
   import type { DirectoryListingRow } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
-  /**
-   * The in-app workspace-directory browser (design 05 §4); props mirror the
-   * vendor component's contract (list/create ride the per-source unary client).
-   */
-  export interface DirectoryBrowserProps {
+  /** Public factory inputs. The browse provider supplies its own localized labels. */
+  export interface DirectoryBrowserDialogProps {
     open: boolean; busy: boolean; onOpen: (path: string) => void; onClose: () => void
     listDirectory: (path?: string, signal?: AbortSignal) => Promise<DirectoryListingRow>
-    createDirectory: (path: string, name: string) => Promise<string>
-    t: import('@deepseek-ai/dsh-client-locale/client').Translate
+    createDirectory?: (path: string, name: string) => Promise<string>
   }
-  export const DirectoryBrowser: (props: DirectoryBrowserProps) => import('react').ReactNode
+  export const inject: string[]
+  export function apply(ctx: import('@deepseek-ai/cordis').Context): void
 }
 
 // ui-primitives: union of every atom/icon the chamber packages consume.
@@ -493,6 +500,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const IconChevronRightOutlineRegular: IconComponent
   export const IconChevronsUpDownOutlineRegular: IconComponent
   export const IconClockOutlineRegular: IconComponent
+  export const IconPaperPlaneOutlineRegular: IconComponent
   export const IconBranchOutlineRegular: IconComponent
   export const IconCloseFillRegular: IconComponent
   export const IconCloseOutlineRegular: IconComponent
@@ -561,6 +569,10 @@ declare module '@dsh-chamber/dsh-chamber-client-ui-sidebar/client' {
 }
 declare module '@dsh-chamber/dsh-chamber-client-ui-git/client' {
   export const inject: string[]; export function apply(ctx: any): void
+  export function setGitVisibilityEvents(events: {
+    read(): DocumentVisibilityState
+    onChange(listener: () => void): () => void
+  } | undefined): void
 }
 declare module '@dsh-chamber/dsh-chamber-client-ui-open-in/client' {
   export const inject: string[]; export function apply(ctx: any): void
@@ -601,7 +613,6 @@ declare module '@deepseek-ai/dsh-client-ui-commands/client'
 declare module '@deepseek-ai/dsh-client-ui-conversation/client'
 declare module '@deepseek-ai/dsh-client-ui-deliverables/client'
 declare module '@deepseek-ai/dsh-client-ui-file-actions/client'
-declare module '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 declare module '@deepseek-ai/dsh-client-ui-goal/client'
 declare module '@deepseek-ai/dsh-client-ui-input-trigger/client'
 declare module '@deepseek-ai/dsh-client-ui-jobs/client'

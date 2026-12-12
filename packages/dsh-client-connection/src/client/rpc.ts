@@ -17,9 +17,9 @@ export interface WebConnectionRpcOptions {
 
 /** The proxy's after-body marker, read with a hard byte cap WHILE streaming (a
  *  hostile/oversized error body is cancelled, never buffered). */
-async function hasAfterBodyMarker(response: Response): Promise<boolean> {
+async function afterBodyMarker(response: Response): Promise<'lost' | 'unknown' | undefined> {
   const body = response.body
-  if (body === null) return false
+  if (body === null) return undefined
   const reader = body.getReader()
   const chunks: Uint8Array[] = []
   let received = 0
@@ -30,21 +30,23 @@ async function hasAfterBodyMarker(response: Response): Promise<boolean> {
       received += value.byteLength
       if (received > 4096) {
         void reader.cancel().catch(() => {})
-        return false
+        return undefined
       }
       chunks.push(value)
     }
   } catch {
-    return false
+    return undefined
   }
   const bytes = new Uint8Array(received)
   let offset = 0
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { details?: { phase?: unknown } } | null
-    return parsed?.details?.phase === 'after-body'
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { code?: unknown; details?: { phase?: unknown } } | null
+    if (parsed?.details?.phase !== 'after-body') return undefined
+    return (response.status === 502 && parsed.code === 'upstream_failed')
+      || (response.status === 504 && parsed.code === 'upstream_timeout') ? 'lost' : 'unknown'
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -58,10 +60,15 @@ export function createWebConnectionRpc(options: WebConnectionRpcOptions = {}): C
     const response = await send(input, init)
     if (!response.ok) {
       const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-      const lostAfterBody = (response.status === 502 || response.status === 504)
-        && mediaType === 'application/json' && await hasAfterBodyMarker(response)
+      const phase = (response.status === 502 || response.status === 504) && mediaType === 'application/json'
+        ? await afterBodyMarker(response) : undefined
       init.signal?.throwIfAborted()
-      if (lostAfterBody) {
+      if (phase !== undefined) {
+        // Only this idempotent page read can ask its journal for a fresh follow.
+        // The generic RPC transport never retries a request, including this one.
+        if (phase === 'lost' && route === 'api/session/page') {
+          throw Object.assign(new Error('the host did not answer /api/session/page'), { dshSessionPageResponseLost: true })
+        }
         throw new Error(`the host did not answer /${route} after the request was sent; the call may have applied — refresh before retrying`)
       }
     }

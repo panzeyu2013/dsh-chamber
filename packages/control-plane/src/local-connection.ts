@@ -633,10 +633,10 @@ export function createLocalConnection({ stateDir, dshHome, dshWorkspacePath, log
       return
     }
     try {
-      // The unified host-identity probe: fixed-size session/canOpenWorkspacePath boolean,
-      // legacy session/list fallback on an identity-method 404. The probe never re-reads
-      // session data, so its verdict stays decoupled from session-count growth and its
-      // response size is independent of session count.
+      // The unified host-identity probe checks desktopFiles/canOpen and its
+      // previous name. Both have fixed-size answers independent of session count.
+      // Only two HTTP 404s permit the legacy session/list fallback, whose
+      // response grows with the session data.
       await probeHostIdentity(`http://127.0.0.1:${dshPort}`, {
         timeoutMs: healthProbeTimeoutMs,
         generationSignal: healthGeneration.signal,

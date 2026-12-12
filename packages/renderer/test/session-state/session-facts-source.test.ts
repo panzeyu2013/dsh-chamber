@@ -15,6 +15,7 @@ import {
   applySessionFactsDelta,
   classifySessionFactsProbe,
   createSessionFactsSource,
+  isFactsDecisionUsable,
   isFactsUsable,
   parseSessionFactsGoalFact,
   parseSessionFactsRow,
@@ -631,6 +632,47 @@ test('delta: hint priority is added > removed > changed (a mixed frame pulls onc
   assert.equal(pureRemoval.hint, 'removed')
 })
 
+test('delta shares unchanged rows while advancing cursor, recovery, and exact observation time', () => {
+  const wire = { sessionId: 's1', running: false, updatedAt: 10, factAt: 100 }
+  const rows = Object.freeze({ s1: Object.freeze(parseSessionFactsRow(wire)!) })
+  const current = {
+    verdict: 'ok' as const, degradation: null, mode: 'sse' as const,
+    hostState: 'ready', serviceable: true, stale: true, cursor: 7, rows, lastEventAt: null,
+  }
+  for (const patch of [{}, { sessions: [wire] }, { removedSessionIds: ['absent'] }, { host: { serviceable: false } }]) {
+    const { next, hint } = applySessionFactsDelta(current, { cursor: 8, ...patch })
+    assert.equal(hint, null)
+    assert.equal(next!.rows, rows)
+    assert.equal(next!.cursor, 8)
+    assert.equal(next!.stale, false)
+    assert.equal(next!.serviceable, !patch.host)
+  }
+  const fresh = applySessionFactsDelta(current, { cursor: 9, sessions: [{ ...wire, factAt: 101 }] })
+  assert.equal(fresh.hint, null)
+  assert.equal(fresh.next!.rows.s1!.factAt, 101)
+  const mixed = applySessionFactsDelta(current, { cursor: 10, sessions: [wire, { sessionId: 's2' }] })
+  assert.equal(mixed.next!.rows.s1, rows.s1)
+  assert.equal(mixed.hint, 'added')
+  assert.equal(rows.s1.factAt, 100)
+})
+
+test('delta treats session ids matching inherited names as data', () => {
+  const current = {
+    verdict: 'ok' as const, degradation: null, mode: 'sse' as const,
+    hostState: 'ready', serviceable: true, stale: false, cursor: 7, rows: {}, lastEventAt: null,
+  }
+  for (const sessionId of ['toString', '__proto__']) {
+    const unknown = applySessionFactsDelta(current, { cursor: 8, removedSessionIds: [sessionId] })
+    assert.equal(unknown.hint, null)
+    const added = applySessionFactsDelta(current, { cursor: 9, sessions: [{ sessionId }] })
+    assert.equal(added.hint, 'added')
+    assert.ok(Object.hasOwn(added.next!.rows, sessionId))
+    const removed = applySessionFactsDelta(added.next!, { cursor: 10, removedSessionIds: [sessionId, sessionId] })
+    assert.equal(removed.hint, 'removed')
+    assert.deepEqual(removed.next!.rows, {})
+  }
+})
+
 test('A7 ①: the delta change detector and sessionFactsRowSignature judge the SAME field set', () => {
   // 结构共享的前提（A7）：delta 用 sameRowFacts 逐字段比较，mux 交付摘要用签名串；两者
   // 字段集必须逐字一致，否则同一行一处判「变」、另一处判「不变」。下面逐字段改动一行，
@@ -857,6 +899,56 @@ test('G2: switching from the poll delivery to the channel subscription stops the
   } finally {
     source.stop()
   }
+})
+
+test('occlusion pauses the silence watchdog, keeps the subscription and never rearms after stop', async t => {
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
+  let armed = 0
+  let disarmed = 0
+  const timers = {
+    setInterval: () => ++armed,
+    clearInterval: () => { disarmed++ },
+  }
+  for (const [key, value] of Object.entries({ document: doc, window: timers })) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => {
+      if (old) Object.defineProperty(globalThis, key, old)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  const setPhase = (state: string): void => {
+    doc.visibilityState = state
+    doc.dispatchEvent(new Event('visibilitychange'))
+  }
+  const channel = channelHarness()
+  let probes = 0
+  const source = createSessionFactsSource({
+    sourceId: 'gw-hidden', subscribeSessionFacts: channel.option,
+    fetchImpl: async () => { probes++; return Response.json(SSE_PROBE_BODY) },
+  })
+  try {
+    source.update({ fingerprint: 'f1', connected: true })
+    await waitFor(() => channel.liveCount() === 1)
+    assert.equal(armed, 0)
+    setPhase('visible')
+    setPhase('visible')
+    assert.equal(armed, 1)
+    assert.equal(probes, 1, 'no independent resume probe')
+    setPhase('hidden')
+    assert.equal(disarmed, 1)
+    assert.equal(channel.liveCount(), 1)
+    channel.item('sync', { ...SSE_PROBE_BODY, cursor: 19 })
+    await waitFor(() => source.getSnapshot()?.cursor === 19)
+    setPhase('visible')
+    assert.equal(armed, 2)
+  } finally {
+    source.stop()
+  }
+  assert.equal(disarmed, 2)
+  setPhase('hidden')
+  setPhase('visible')
+  assert.equal(armed, 2)
 })
 
 test('R21: a silent subscription (OPEN, no items) is marked stale and reconciled without a local resubscribe', async () => {
@@ -1982,3 +2074,165 @@ test('P2a lineage: a running-count-only change changes the row signature (delta 
   )
 })
 
+
+test('a lost delta cannot advance past a removal, even if more data arrives during repair', async () => {
+  const channel = channelHarness()
+  const probe = deferredProbe()
+  const source = createSessionFactsSource({
+    sourceId: 'gateway-loss', fetchImpl: probe.fetchImpl, silenceMs: 0, pollIntervalMs: 0,
+    subscribeSessionFacts: channel.option,
+  })
+  try {
+    source.update({ fingerprint: 'source', connected: true })
+    await waitFor(() => probe.calls() === 1)
+    probe.resolve(0, { ...SSE_PROBE_BODY, sessions: [{ sessionId: 'gone' }], diagnostics: { baselines: 1 } })
+    await waitFor(() => channel.liveCount() === 1)
+    // Cursor 4 removed "gone". Cursor 5 alone cannot tell us about that removal.
+    channel.item('delta', { cursor: 5, sessions: [{ sessionId: 'a', running: true }] })
+    assert.equal(source.getSnapshot()?.stale, true)
+    assert.equal(source.getSnapshot()?.cursor, 3)
+    assert.ok(source.getSnapshot()?.rows.gone)
+    await waitFor(() => probe.calls() === 2)
+    source.reconcile()
+    channel.item('delta', { cursor: 6, sessions: [{ sessionId: 'b', running: true }] })
+    channel.item('delta', { cursor: 7, removedSessionIds: ['a'] })
+    const published: number[] = []
+    source.subscribe(s => { if (s && !s.stale) published.push(s.cursor) })
+    probe.resolve(1, { ...SSE_PROBE_BODY, cursor: 5, sessions: [{ sessionId: 'a', running: true }] })
+    await waitFor(() => source.getSnapshot()?.cursor === 7)
+    assert.deepEqual(Object.keys(source.getSnapshot()!.rows), ['b'])
+    assert.deepEqual(published, [7], 'only publish the caught-up state')
+    assert.equal(probe.calls(), 2)
+    assert.equal(channel.subscriptions.length, 1)
+  } finally { source.stop() }
+})
+
+test('a new stream snapshot wins over a late failed refresh without leaving a retry', async () => {
+  const channel = channelHarness()
+  const probe = deferredProbe()
+  const source = createSessionFactsSource({
+    sourceId: 'gateway-stream', fetchImpl: probe.fetchImpl, silenceMs: 0, pollIntervalMs: 0,
+    reconnectMs: 5, subscribeSessionFacts: channel.option,
+  })
+  try {
+    source.update({ fingerprint: 'source', connected: true })
+    await waitFor(() => probe.calls() === 1)
+    probe.resolve(0, SSE_PROBE_BODY)
+    await waitFor(() => channel.liveCount() === 1)
+    channel.item('resync', {})
+    await waitFor(() => probe.calls() === 2)
+    channel.item('snapshot', { ...SSE_PROBE_BODY, cursor: 6, sessions: [{ sessionId: 'kept' }] })
+    probe.resolve(1, { malformed: true })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(source.getSnapshot()?.stale, false)
+    assert.equal(source.getSnapshot()?.verdict, 'ok')
+    assert.ok(source.getSnapshot()?.rows.kept)
+    assert.equal(probe.calls(), 2)
+    assert.equal(readHttpBudgetStats().inflight, 0)
+  } finally { source.stop() }
+})
+
+async function repairHarness() {
+  const channel = channelHarness()
+  const probe = deferredProbe()
+  const source = createSessionFactsSource({
+    sourceId: 'gateway-repair', fetchImpl: probe.fetchImpl, silenceMs: 0, pollIntervalMs: 0,
+    reconnectMs: 5, subscribeSessionFacts: channel.option,
+  })
+  source.update({ fingerprint: 'source', connected: true })
+  await waitFor(() => probe.calls() === 1)
+  probe.resolve(0, { ...SSE_PROBE_BODY, sessions: [{ sessionId: 'original' }], diagnostics: { baselines: 1 } })
+  await waitFor(() => channel.liveCount() === 1)
+  return { channel, probe, source }
+}
+
+for (const limit of ['frames', 'chars']) {
+  test('repair: a duplicate at the ' + limit + ' limit cannot rewind the required snapshot', async t => {
+    const { channel, probe, source } = await repairHarness()
+    t.after(() => source.stop())
+    channel.item('delta', { cursor: 5, sessions: [] })
+    await waitFor(() => probe.calls() === 2)
+    const end = limit === 'frames' ? 37 : 6
+    for (let cursor = 6; cursor <= end; cursor++) {
+      const frame = JSON.stringify({ cursor, sessions: [{ sessionId: 'tail' }] })
+      channel.item('delta', limit === 'frames' ? frame : frame.padEnd(256 * 1024))
+    }
+    // This older frame must not discard the full suffix or lower the repair target.
+    channel.item('delta', { cursor: 4, sessions: [] })
+    channel.item('snapshot', { ...SSE_PROBE_BODY, cursor: 4 })
+    assert.equal(source.getSnapshot()?.cursor, 3)
+    assert.equal(source.getSnapshot()?.stale, true)
+    assert.equal(probe.signals[1]?.aborted, false)
+    // A genuinely newer overflow advances the required watermark. Only the
+    // subsequent contiguous suffix may be replayed on a new baseline.
+    channel.item('delta', { cursor: end + 1, sessions: [] })
+    channel.item('delta', { cursor: end + 2, sessions: [{ sessionId: 'next' }] })
+    probe.resolve(1, { ...SSE_PROBE_BODY, cursor: end })
+    await waitFor(() => probe.calls() === 3)
+    assert.equal(source.getSnapshot()?.cursor, 3)
+    assert.ok(source.getSnapshot()?.rows.original)
+    probe.resolve(2, { ...SSE_PROBE_BODY, cursor: end + 1 })
+    await waitFor(() => source.getSnapshot()?.cursor === end + 2)
+    assert.deepEqual(Object.keys(source.getSnapshot()!.rows), ['next'])
+    assert.equal(source.getSnapshot()?.stale, false)
+  })
+}
+
+test('repair: incompatible stream snapshots cannot cancel a pending read or become decision evidence', async t => {
+  const { channel, probe, source } = await repairHarness()
+  t.after(() => source.stop())
+  channel.item('delta', { cursor: 5, sessions: [] })
+  await waitFor(() => probe.calls() === 2)
+  for (const invalid of [{ protocol: 2 }, { mode: 'off' }]) {
+    channel.item('snapshot', { ...SSE_PROBE_BODY, cursor: 5, ...invalid })
+    assert.equal(probe.signals[1]?.aborted, false)
+    assert.equal(isFactsDecisionUsable(source.getSnapshot()!), false)
+    assert.ok(source.getSnapshot()?.rows.original)
+  }
+  probe.resolve(1, { ...SSE_PROBE_BODY, cursor: 5 })
+  await waitFor(() => source.getSnapshot()?.cursor === 5)
+  assert.equal(isFactsDecisionUsable(source.getSnapshot()!), true)
+  channel.item('sync', { protocol: 1, cursor: 6, sessions: [{ sessionId: 'legacy' }] })
+  assert.ok(source.getSnapshot()?.rows.legacy)
+  assert.equal(source.getSnapshot()?.mode, 'sse')
+})
+
+test('repair: resync and malformed frames after dispatch coalesce behind the old read', async t => {
+  const { channel, probe, source } = await repairHarness()
+  t.after(() => source.stop())
+  source.reconcile()
+  await waitFor(() => probe.calls() === 2)
+  channel.item('resync', {})
+  channel.item('session-state', '{')
+  channel.item('sync', { invalid: true })
+  channel.item('delta', { cursor: 4, sessions: [{ sessionId: 'tail' }] })
+  assert.equal(source.getSnapshot()?.stale, true)
+  assert.equal(source.getSnapshot()?.cursor, 3)
+  assert.equal(probe.calls(), 2)
+  probe.resolve(1, { ...SSE_PROBE_BODY, cursor: 4, sessions: [{ sessionId: 'late' }] })
+  await waitFor(() => probe.calls() === 3)
+  assert.ok(source.getSnapshot()?.rows.original)
+  assert.equal(source.getSnapshot()?.stale, true)
+  probe.resolve(2, SSE_PROBE_BODY)
+  await waitFor(() => source.getSnapshot()?.stale === false)
+  assert.equal(source.getSnapshot()?.cursor, 4)
+  assert.deepEqual(Object.keys(source.getSnapshot()!.rows), ['tail'])
+  assert.equal(readHttpBudgetStats().inflight, 0)
+})
+
+test('repair: a queued read already covers pre-dispatch damage', async t => {
+  const { channel, probe, source } = await repairHarness()
+  t.after(() => source.stop())
+  const holder = await acquireHttpBudget({ sourceId: 'gateway-repair', kind: 'unary', lane: 'background' })
+  assert.equal(holder.kind, 'granted')
+  source.reconcile()
+  assert.equal(readHttpBudgetStats().queued, 1)
+  channel.item('delta', { cursor: -1 })
+  assert.equal(source.getSnapshot()?.stale, true)
+  holder.slot.release()
+  await waitFor(() => probe.calls() === 2)
+  probe.resolve(1, { ...SSE_PROBE_BODY, cursor: 4 })
+  await waitFor(() => source.getSnapshot()?.cursor === 4)
+  assert.equal(source.getSnapshot()?.stale, false)
+  assert.equal(probe.calls(), 2)
+})

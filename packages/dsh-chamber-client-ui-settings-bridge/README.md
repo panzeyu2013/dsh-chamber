@@ -99,6 +99,9 @@ from retention reclaim); closing the panel releases both guarantees.
   rendered through the same outlet with the Factory's own contract (owner props
   `{ close }`, `only` = the requested section id) inside the official
   `[data-slot-factory]` occurrence anchor and its `[data-factory-error]` crash face.
+  Chat Import uses `workspace.picker`. The selected source renders the picker and
+  its nested directory browser into the dialog through a React portal. The
+  shell displaying Settings never resolves the other source’s factory.
   Every other Factory name — including a registered Factory this bridge cannot resolve,
   whose real component is therefore not rendered — follows upstream's missing-definition
   behavior (caller `options.fallback ?? null`, one warning per name): arbitrary Factory

@@ -3,7 +3,7 @@
  * sharing): the factory only, because a module-level handle would pin the
  * store's identity across plugin reloads; `client/index.ts` mints ONE instance
  * eagerly and shares it with the registration.
- * The vendor store keeps the preference per boot, so this fork seeds `sidebar`
+ * The vendor's persisted widths do not synchronize live boots. Seed `sidebar`
  * from the chamber page-wide view-prefs store (one in-memory store shared by
  * every boot, persisted under one localStorage key), writes every drag back
  * into it, and has every live instance subscribe so width changes propagate

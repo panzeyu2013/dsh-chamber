@@ -215,6 +215,33 @@ test('ready registration auth fails closed only for password-only missing-cookie
   assert.equal(gatewayRegistrationAuthHeaders('invalid-token', true, null, 'cookie').ok, false, 'a vanished cookie proof cannot silently downgrade to bearer')
 })
 
+test('a transient HTTP login response keeps password verification recoverable without authorizing a probe', async () => {
+  const statuses = [408, 425, 500, 502, 503, 504, 401, 403]
+  let calls = 0
+  const gw = await startGateway((req, res) => {
+    req.resume()
+    res.writeHead(statuses[calls++])
+    res.end()
+  })
+  const mgr = createGatewaySessionManager()
+  const unbind = bindSessionManager(mgr)
+  try {
+    for (const status of statuses) {
+      const result = await verifyGatewayPasswordSession(gw.origin, PASSWORD, async () => assert.fail('no cookie'))
+      const terminal = status === 401 || status === 403
+      assert.equal(result.ok, false)
+      assert.equal(result.terminal === true, terminal, String(status))
+      assert.equal(result.failureKind, terminal ? 'protocol' : 'server')
+      assert.equal(mgr.cachedCookie(gw.origin), null)
+    }
+    assert.equal(calls, statuses.length, 'no internal replay')
+  } finally {
+    unbind()
+    mgr.dispose()
+    await gw.close()
+  }
+})
+
 test('invalidation of a held login returns stale and prevents cookie probe, bearer fallback, and re-login', async () => {
   const responders: Array<() => void> = []
   const mgr = createGatewaySessionManager({ request: deferredLoginFactory(responders) })

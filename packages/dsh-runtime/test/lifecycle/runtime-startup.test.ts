@@ -42,7 +42,7 @@ function countingStartupDeps(fixture: RunPhaseFixture): { deps: ReturnType<RunPh
 }
 
 const pass = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => ({ name, ok: true }))
-const fail = (): ProbeResult[] => pass().map(item => item.name === 'session/canOpenWorkspacePath' ? { ...item, ok: false } : item)
+const fail = (): ProbeResult[] => pass().map(item => item.name === 'desktopFiles/canOpen' ? { ...item, ok: false } : item)
 
 const journal = journalBuilder({
   targetVersion: '0.2.0',

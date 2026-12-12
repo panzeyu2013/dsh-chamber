@@ -178,6 +178,7 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
     './runtime-management',
     './search-reveal',
     './search-state',
+    './semver',
     './session-correction-marks',
     './session-create-ledger',
     './session-fact-reconcile',

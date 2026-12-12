@@ -22,6 +22,9 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
   web: {
     bundles: ['@scope/base', '@scope/web'],
   },
+  'sdk-preset': {
+    bundles: ['@scope/base', '@scope/sdk', '@scope/sdk-preset'],
+  },
   'sdk-minimal': {
     bundles: ['@scope/base'],
   },
@@ -236,6 +239,7 @@ test('not-applicable is rejected for a shipped web template member', () => {
 
 test('parseOfficialBundles skips doc-comment brackets, type brackets and quoted keys', () => {
   assert.deepEqual(OFFICIAL.templates.web, ['@scope/base', '@scope/web'])
+  assert.deepEqual(OFFICIAL.templates['sdk-preset'], ['@scope/base', '@scope/sdk', '@scope/sdk-preset'])
   assert.deepEqual(OFFICIAL.templates['sdk-minimal'], ['@scope/base'])
   assert.deepEqual(OFFICIAL.lists.OPTIONAL_BUNDLES, ['@scope/optional-one'])
   assert.deepEqual(OFFICIAL.lists.RETIRED_BUNDLES, ['@scope/retired'])

@@ -1,7 +1,7 @@
 /**
  * Bridge factory seat: the entry-kit `renderFactorySlot` capability (mirror of the official
- * `boundRenderFactorySlot` + `FactoryOutlet`, scoped to the settings-page Factory the settings
- * surface actually renders — see factory-seat.ts for why arbitrary Factories cannot be
+ * `boundRenderFactorySlot` + `FactoryOutlet`, scoped to the settings-page Factory and
+ * the selected source’s workspace picker — see factory-seat.ts for why arbitrary Factories cannot be
  * resolved from the published ledger face).
  *
  * Mirrored from the official FactoryOutlet: a layout-neutral `[data-slot-factory="<name>"]`
@@ -14,9 +14,11 @@
 import { Component, createContext, useContext, useMemo, type ReactNode } from 'react'
 import { ANCHOR_STYLE, BridgeAssemblyError, BridgeOwnershipError } from './bridge-primitives.ts'
 import {
-  SETTINGS_SECTION_VIEW_FACTORY, planFactorySeat,
+  planFactorySeat,
   type SettingsSectionViewInput,
 } from './factory-seat.ts'
+import type { WorkspacePickerSeat } from './workspace-picker-seat.ts'
+import { WorkspacePickerTarget } from './WorkspacePickerPortal.tsx'
 
 /** Factory names currently being rendered up the tree (official FactoryAncestryContext guard). */
 const FactoryAncestryContext = createContext<ReadonlySet<string>>(new Set())
@@ -79,18 +81,23 @@ export type BridgeRenderFactorySlot = (name: string, props: object, options?: {
  * Build the entry-kit factory seat over one source's ledger.
  * @param renderSection - renders one `settings.section` entry through the bridge outlet
  *   (owner props `{ close }`, `only` = the Factory input's id).
+ * @param picker - only the selected source may host the workspace picker.
  * @returns the `renderFactorySlot` seat.
  */
 export function createFactorySeat(
   renderSection: (input: SettingsSectionViewInput) => ReactNode,
+  picker?: WorkspacePickerSeat,
 ): BridgeRenderFactorySlot {
   return (name, props, options) => {
     const plan = planFactorySeat(name, props, options)
+    if (plan.kind === 'workspace-picker') {
+      return picker ? <WorkspacePickerTarget seat={picker} input={plan.input} /> : <>{plan.fallback}</>
+    }
     if (plan.kind === 'fallback') {
       if (!warnedFactories.has(name)) {
         warnedFactories.add(name)
         console.warn(
-          `[dsh-chamber] settings bridge: factory '${name}' is not bridgeable (only '${SETTINGS_SECTION_VIEW_FACTORY}' is); rendering its fallback`)
+          `[dsh-chamber] settings bridge: factory '${name}' is not bridgeable; rendering its fallback`)
       }
       return <>{plan.fallback}</>
     }

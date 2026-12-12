@@ -32,7 +32,7 @@
  * 快照与 gateway 事实源**同形**，直接喂 App 既有的 applySessionFacts 管线（同一份事实、
  * 同一套完成判定）。
  */
-import { hadSchedulingGap, isRecord, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
+import { factAtSignatureBucket, hadSchedulingGap, isRecord, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
 import type { CarrierPermit } from '@dsh-chamber/dsh-chamber-client-core/page-recovery'
 import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { shouldRunBackgroundPhase } from './background-phase.ts'
@@ -42,7 +42,7 @@ import type {
 } from './session-facts-source.ts'
 // 行字段集的唯一 owner（gateway 平面同一份签名）：交付去重必须与 gateway 空发去重同规，
 // 行 wire 字段增删只改那一处，这里不另写第二份字段清单。
-import { sessionFactsRowSignature } from './session-facts-source.ts'
+import { sameRowFacts, sessionFactsRowSignature, storeSessionFactsRow } from './session-facts-source.ts'
 import {
   FOLLOW_MAX_MESSAGES,
   REMOTE_EVENT_STREAM_ENDPOINT,
@@ -140,15 +140,6 @@ export const DEFAULT_BASELINE_FAILURE_RETRY_MAX_MS = 5_000
 export const DEFAULT_CARRIER_GRACE_MS = 3_000
 /** 可用 host 时间（epoch ms）的下界；小于它的数字不是 host 域观测，绝不臆造。 */
 export const HOST_EPOCH_MS_FLOOR = 1e12
-/**
- * 交付去重里 factAt 的量化桶宽（毫秒），与 client-core `derive.ts` 的 factAt 发布签名桶
- * 同一语义（1000ms）：同一秒内的连续观测是同一份「这一行有多新」的读数，重复 status/心跳帧
- * 不得让 factsStore 换对象；跨桶仍交付，锚点最坏晚一个桶边界。刻意保持模块私有——那个常量
- * 在 derive.ts 也是模块私有值，为一个整数扩大 client-core 公共导出面不划算（出现第三个消费者
- * 时再抽单源）。
- */
-const FACT_AT_PUBLISH_BUCKET_MS = 1_000
-
 /**
  * 一行观察者事实。除 gateway SessionFactsRow 字段外，多一个**客户端内部**的时间域
  * 标注（不进 wire）：'host' = completedAt 取自 host turn/end.time（可进 host 域水位）；
@@ -412,7 +403,6 @@ export function lineageFactsForRows(
   const counts = new Map<string, number>()
   // 本拍有在跑证据的父链集合：`known` 的第二条证据面（第一条 = 保留表）。谱系未认证
   // 时保留表可能是空的，而本拍刚观察到的在跑子代仍必须 fail-closed 压制父的完成。
-  const liveParents = new Set<string>()
   for (const [child, parent] of state.edges) {
     // 在跑证据 = 观察者内部行 ∪ 列表事实的 running 位。生产路径上带父边的子代理在
     // P2b 一律不建行（基线/added 揭示即退役），计数实际由 running 位承担；行内状态面
@@ -423,7 +413,6 @@ export function lineageFactsForRows(
     while (ancestor !== undefined && !seen.has(ancestor)) {
       seen.add(ancestor)
       counts.set(ancestor, (counts.get(ancestor) ?? 0) + 1)
-      liveParents.add(ancestor)
       ancestor = state.edges.get(ancestor)
     }
   }
@@ -432,7 +421,7 @@ export function lineageFactsForRows(
     facts.set(sessionId, {
       count: counts.get(sessionId) ?? 0,
       verified: state.verified,
-      known: state.children.has(sessionId) || liveParents.has(sessionId),
+      known: state.children.has(sessionId) || counts.has(sessionId),
     })
   }
   return facts
@@ -946,6 +935,9 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     }, carrierGraceMs)
   }
 
+  // Rows from a verified baseline need a lineage overlay even when the count
+  // is zero. Preserve the projected identity until the row or its lineage changes.
+  const projectedRows = new WeakMap<SourceMuxRow, SessionFactsRow>()
   /** **与 gateway 事实源同形**的快照（同一套字段，App 因此走同一条管线）。 */
   function snapshot(): SessionFactsSnapshot {
     syncStaleSince()
@@ -964,15 +956,18 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       const facts = lineage.get(sessionId)
       const verified = facts?.verified === true ? true : undefined
       const known = facts?.known === true ? true : undefined
-      record[sessionId] = facts === undefined
-        || (row.subagentCount === facts.count && row.lineageVerified === verified && row.subagentKnown === known)
-        ? row
-        : {
-            ...row,
-            subagentCount: facts.count,
-            ...(verified === undefined ? {} : { lineageVerified: true }),
-            ...(known === undefined ? {} : { subagentKnown: true }),
-          }
+      let projected = projectedRows.get(row) ?? row
+      if (facts !== undefined && (projected.subagentCount !== facts.count
+        || projected.lineageVerified !== verified || projected.subagentKnown !== known)) {
+        projected = {
+          ...row,
+          subagentCount: facts.count,
+          ...(verified === undefined ? {} : { lineageVerified: true }),
+          ...(known === undefined ? {} : { subagentKnown: true }),
+        }
+        projectedRows.set(row, projected)
+      }
+      storeSessionFactsRow(record, projected)
     }
     return {
       // 观察者自带通道：verdict=ok 表示"这条通道可用"，与网关镜像的版本协商无关
@@ -1024,7 +1019,7 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
       if (digest === undefined) {
         digest = JSON.stringify(row.sessionId) + '\u0000' + sessionFactsRowSignature(row)
           + '|' + (row.completedAtDomain ?? '')
-          + '|' + (row.factAt > 0 ? String(Math.floor(row.factAt / FACT_AT_PUBLISH_BUCKET_MS)) : '')
+          + '|' + factAtSignatureBucket(row.factAt)
           + '|' + (row.firstSeenByDelta === true ? 'f' : '')
           + '|' + (row.identityConfirmed === false ? '0' : '')
         rowDigests.set(row, digest)
@@ -1674,15 +1669,22 @@ export function createSourceMuxFacts(deps: SourceMuxDeps): SourceMuxFacts {
     // beforeBaseline 支；基线/added 建的行不带它。网关平面不赋该位（P1，见
     // session-facts-source.applySessionFactsDelta）。
     const firstSeen = known === undefined ? { firstSeenByDelta: true } : {}
-    rows.set(sessionId, running
+    const next = running
       ? { ...previous, running: true, pendingKind: null, completedAt: null, completedAtSource: null, lastTurnEnd: null, factAt: now(), ...firstSeen }
-      : { ...previous, running: false, factAt: now(), ...firstSeen })
+      : { ...previous, running: false, factAt: now(), ...firstSeen }
+    rows.set(sessionId, next)
     if (previousRunning === true && running === false) {
       edges += 1
       void readTail(sessionId, markObservedEdge(sessionId))
-    } else {
-      emit()
+      return
     }
+    // A pending follow may still have unpublished changes on another row.
+    // During carrier grace a repeat can also be the first sign of lost lineage.
+    // Outside those windows, only the touched row can change the digest.
+    if (known !== undefined && socketReady && baselineTrusted && carrierLostAt === null
+      && publishedDigest !== null && pendingTails.size === 0 && sameRowFacts(known, next)
+      && factAtSignatureBucket(known.factAt) === factAtSignatureBucket(next.factAt)) return
+    emit()
   }
 
   /** api-session/added：白名单行直接建/合行（不产边沿；状态边沿仍由 status 负责）。 */

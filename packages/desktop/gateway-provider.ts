@@ -12,6 +12,7 @@
  */
 
 import { dirname } from 'node:path'
+import { classifyProbeFailure } from './transport-health.ts'
 import { INSTANCE_ID_PATTERN, MAX_INSTANCE_LABEL_CHARS } from './transport-provider.ts'
 import { gatewayCredentialBinding, isCredentialBinding } from './credential-binding.ts'
 // Shared corrupt preserve + legacy-`.tmp` sweep mechanics for the owner-only
@@ -113,8 +114,7 @@ export const GATEWAY_VERIFY_MAX_BODY_BYTES = 1024 * 1024
  * deterministic, except timeout/early-data/rate-limit statuses, and every 5xx is
  * transient (gateway startup, overload, maintenance, upstream dsh failures). */
 export function gatewayHttpFailureIsTerminal(statusCode: number): boolean {
-  if (statusCode === 408 || statusCode === 425 || statusCode === 429) return false
-  if (statusCode >= 500 && statusCode < 600) return false
+  if (classifyProbeFailure({ statusCode }) === 'server') return false
   // Any other actual HTTP answer is deterministic protocol/config evidence:
   // redirects and alternate 2xx statuses are not the required dsh RPC
   // envelope and will not heal through transport retry.
@@ -817,7 +817,7 @@ export function gatewaySessionOriginFor(spec: TransportInstanceSpec): GatewaySes
 }
 
 /** Map a login-exchange failure onto the probe verdict (design 17 §7.3): a refused
- *  password and 'other' protocol answers are terminal; rate_limited/auth_busy/network transient. */
+ *  password and 'other' protocol answers are terminal. Server and network failures are transient. */
 function gatewaySessionFailureToVerify(result: Extract<GatewaySessionResult, { ok: false }>): TransportVerifyResult {
   if (result.code === 'invalid_credentials' || result.code === 'other') {
     return { ok: false, detail: result.error, terminal: true, failureKind: 'protocol' }

@@ -55,7 +55,8 @@ const CHAT_IMPORT_FIXTURE = [
   'function uploadArchive(file,workspaceId,onProgress,signal){const url=new URL(`${UPLOAD_ROUTE}?${new URLSearchParams({workspaceId}).toString()}`,document.baseURI);',
   'const carrier=globalThis.__DSH_TRANSPORT__?.fetch;',
   'return carrier===void 0?sendWithXhr(file,url,onProgress,signal):sendWithCarrier(carrier,file,url,onProgress,signal)}',
-  'function registerUi(ctx){const injected={importArchive:async(file,workspaceId,onProgress,signal)=>{',
+  'function registerUi(ctx){const injected={importArchive:async(file,workspaceId,onProgress,signal)=>{const limits=ctx.limits;',
+  'const limit=limits.value.maxUploadBytes;if(file.size>limit)return {ok:false,reason:"too-large",limit};',
   'const answer=await uploadArchive(file,workspaceId,onProgress,signal);',
   'return answer}};return injected}',
   'function sendWithXhr(){return Promise.resolve({ok:false})}',
@@ -102,10 +103,10 @@ test('the pure patch module has zero imports (the upgrade verifier imports it di
   assert.equal(CLIENT_PLUGIN_PATCHES.length, 2)
   const chatImport = findClientPluginPatch('/api/i/local/plugins/??' + CHAT_IMPORT_PACKAGE_ID + '/client.js&rev=abc')
   assert.equal(chatImport?.packageId, CHAT_IMPORT_PACKAGE_ID)
-  assert.equal(chatImport?.anchors, 2)
+  assert.equal(chatImport?.anchors, 6)
   assert.equal(chatImport?.anchorMiss, 'refuse')
-  assert.deepEqual(chatImport?.probe, { token: 'chamberSourceBoundBasePath', count: 1 })
-  assert.deepEqual(chatImport?.anchorTexts, [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR])
+  assert.deepEqual(chatImport?.probe, { token: 'chamberSourceBoundBasePath', count: 2 })
+  assert.deepEqual(chatImport?.anchorTexts.slice(0, 2), [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR])
   const documentPreview = findClientPluginPatch('/api/i/local/plugins/??' + DOCUMENT_PREVIEW_PACKAGE_ID + '/client.js&rev=abc')
   assert.equal(documentPreview?.packageId, DOCUMENT_PREVIEW_PACKAGE_ID)
   assert.equal(documentPreview?.anchors, 4)
@@ -155,7 +156,7 @@ test('classification: patch only for the registered single-id combo; registered-
     assert.equal(batch.patch.packageId, id)
     assert.ok(batch.message.includes(id), 'the refusal names the package')
     assert.ok(batch.message.includes(batch.patch.reason), 'the refusal carries the patch reason')
-    assert.ok(batch.message.includes('anchors: 2'), 'the refusal carries the anchor count')
+    assert.ok(batch.message.includes('anchors: 6'), 'the refusal carries the anchor count')
   }
   const wrongResource = classifyClientPluginBundle('/plugins/??' + id + '/client.other.js&rev=1')
   assert.equal(wrongResource.kind, 'refuse')
@@ -191,7 +192,7 @@ test('the patched base expression resolves the upload route under the per-entry 
   assert.equal(resolve(undefined, page), page.baseURI)
 })
 
-test('the chat-import patch adds the per-entry base once and keeps the carrier branch', () => {
+test('the legacy archive-only import still gets the per-entry base and keeps the carrier branch', () => {
   const patched = applyChatImportUploadBasePatch(CHAT_IMPORT_FIXTURE)
   if (patched === null) assert.fail('the upstream-shaped fixture must patch')
   assert.equal(count(patched, UPLOAD_ANCHOR), 0)
@@ -203,10 +204,50 @@ test('the chat-import patch adds the per-entry base once and keeps the carrier b
   assert.equal(count(patched, 'document.baseURI'), 2)
   // The page-transport carrier branch is untouched (a shell carrier still wins).
   assert.equal(count(patched, '__DSH_TRANSPORT__'), 1)
-  // Everything outside the two anchors is byte-identical.
+  // Everything outside the anchors is byte-identical.
   const head = CHAT_IMPORT_FIXTURE.slice(0, CHAT_IMPORT_FIXTURE.indexOf(UPLOAD_ANCHOR))
   assert.ok(patched.startsWith(head))
   assert.ok(patched.endsWith('//# sourceMappingURL=/plugins/??@deepseek-ai/dsh-deepseek-chat-import/client.js.map&rev=abc'))
+})
+
+test('one shared importer sends both writes through the invoking source and rejects partial account rewrites', async () => {
+  const fixture = [
+    'const ACCOUNT_ROUTE="api/deepseek-chat-import/account", UPLOAD_ROUTE="api/deepseek-chat-import/archive";',
+    'function uploadArchive(file,workspaceId,onProgress,signal){const url=new URL(`${UPLOAD_ROUTE}?${new URLSearchParams({workspaceId}).toString()}`,document.baseURI);return url}',
+    'function importFromAccount(workspaceId,client,onProgress,signal){return new URL(ACCOUNT_ROUTE,document.baseURI)}',
+    'async function invoke(ctx,accountUi,workspaceId,file,onProgress,signal){',
+    'if(!file)return await importFromAccount(workspaceId,accountUi.clientMetadata(ctx.locale.getSnapshot().active),onProgress,signal);',
+    'const limits=ctx.limits;const limit=limits.value.maxUploadBytes;if(file.size>limit)return {ok:false,reason:"too-large",limit};',
+    'return await uploadArchive(file,workspaceId,onProgress,signal)}',
+  ].join('')
+  const patched = applyChatImportUploadBasePatch(fixture)
+  assert.ok(patched)
+  const invoke = new Function('document', patched + ';return invoke')({ baseURI: 'http://localhost/' })
+  for (const prefix of ['/api/i/local', '/api/i/remote/source/abc']) {
+    const ctx = {
+      get: (name: string) => name === 'chamberSourceBoundBasePath' ? prefix : '/wrong',
+      locale: { getSnapshot: () => ({ active: 'zh' }) },
+    }
+    const account = await invoke(ctx, { clientMetadata: () => ({}) }, 'a & b')
+    const fileCtx = { ...ctx, limits: { value: { maxUploadBytes: 5 * 1024 ** 3 } } }
+    const proxyLimit = 300 * 1024 ** 2
+    const archive = await invoke(fileCtx, null, 'a & b', { size: proxyLimit })
+    assert.equal(account.pathname, prefix + '/api/deepseek-chat-import/account')
+    assert.equal(archive.pathname, prefix + '/api/deepseek-chat-import/archive')
+    assert.equal(archive.searchParams.get('workspaceId'), 'a & b')
+    assert.deepEqual(await invoke(fileCtx, null, 'w', { size: proxyLimit + 1 }), {
+      ok: false, reason: 'too-large', limit: proxyLimit,
+    })
+    fileCtx.limits.value.maxUploadBytes = 1024
+    assert.deepEqual(await invoke(fileCtx, null, 'w', { size: 1025 }), {
+      ok: false, reason: 'too-large', limit: 1024,
+    })
+  }
+  for (const anchor of CLIENT_PLUGIN_PATCHES[0]!.anchorTexts) {
+    assert.equal(applyChatImportUploadBasePatch(fixture.replace(anchor, '')), null)
+    assert.equal(applyChatImportUploadBasePatch(fixture + anchor), null)
+  }
+  assert.equal(applyChatImportUploadBasePatch(CHAT_IMPORT_FIXTURE + '/* /api/deepseek-chat-import/account */'), null)
 })
 
 test('a duplicated or missing anchor refuses the patch (fail-closed)', () => {

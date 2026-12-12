@@ -25,8 +25,9 @@ import {
 import type { SidebarRootInjected, SidebarWorkspaceGitContext } from './contract/slots.ts'
 import { SidebarRoot } from './SidebarRoot.tsx'
 import { observeSidebarRowMenu, SIDEBAR_ROW_MENU } from './sidebar-row-menu.ts'
+import { bindWorkspaceArchive } from './workspace-archive.ts'
 import { SidebarLeadingControls } from './SidebarLeadingControls.tsx'
-import { currentAfterRetentionUpdate, resolveInstanceListFace } from './instance-list-face.ts'
+import { currentAfterRetentionUpdate, resolveInstanceListFace, subscribeSessionProjection } from './instance-list-face.ts'
 import {
   getOpenIntent,
   beginSessionNavigation,
@@ -142,6 +143,7 @@ export const inject = [
  * its own multi-source list in that region instead — declared, never rendered (I-4).
  */
 export function apply(ctx: ClientContext): void {
+  bindWorkspaceArchive(ctx)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: sidebar dictionaries')
   const contextMenus = ctx.get('contextMenus') as ContextMenus
   const rowMenuActive = () => contextMenus.active.getSnapshot()?.kind === SIDEBAR_ROW_MENU
@@ -213,8 +215,7 @@ export function apply(ctx: ClientContext): void {
     },
     // renderer 壳在任何插件物化前装好的不可变 per-entry 事实。
     chamberInstanceId: (ctx as any).chamberInstanceId as string | undefined,
-    // 应用内目录浏览器对话框文案：由 directory-picker 包（每次 boot 都挂载）拥有该命名空间。
-    directoryBrowserT: ctx.locale.bind('directory-browser'),
+    chamberSourceFingerprint: (ctx as any).chamberSourceFingerprint as string | undefined,
     workspaceT: ctx.locale.bind('workspace'),
     // P1-4: bridge readiness gates each keycap; the bridge itself republishes any
     // instance's official command-store edge onto the page request bus.
@@ -269,10 +270,8 @@ export function apply(ctx: ClientContext): void {
         'sidebar.session.row.hover': { kind: 'list', scope: 'root' },
         'sidebar.settings': { kind: 'single', scope: 'root' },
         'sidebar.footer.action': { kind: 'list', scope: 'root' },
-        // rc.3 同步：New-session 行内容的外部 HOC 层（与上游同一声明）。当前占位者
-        // 是 optional 包 deepseek-chat-import 的导入入口；未启用时无 occupant，出口按
-        // 上游语义原样渲染 children（不多包一层盒）。声明必须在运行时表里：只留型别
-        // 声明会让占用者的 slots.inject 永久等待而静默缺席。
+        // 会话导入已移入设置，保留上游的通用新建会话行扩展点。
+        // 未注册扩展时原样渲染 children，第三方扩展仍可通过 slots.inject 挂载。
         'sidebar.session.action': { kind: 'hoc', scope: 'root' },
       },
       inject: injectProps,
@@ -1084,15 +1083,13 @@ export function apply(ctx: ClientContext): void {
     goalActivation.start()
     sync()
     queueSnapshot()
-    const unsubscribeSessions = sessionsList.subscribe(() => {
+    const unsubscribeSessions = subscribeSessionProjection(sessionsList, sessionStatus, () => {
       syncSessionList()
       if (verifiedSessionBaseline) scheduleLegacyGraceRecheck()
       else verifySessionBaseline()
-    })
+    }, sync)
     verifySessionBaseline()
     const unsubscribeWorkspaces = workspacesList.subscribe(queueSnapshot)
-    // sessionStatus 的 pendingInteraction / completionUnread 变化只影响运行时事实（琥珀点/通知边沿/完成点）；sync() 内 queueSnapshot 有签名去重兜底，重复触发无副作用。
-    const unsubscribePending = sessionStatus.subscribe(sync)
     // Page-level reading seat (alpha.1; design 06 §4.1): rows of EVERY source render in
     // every shell, but a mark is per-instance — so each mounted shell publishes whether ITS
     // source's Host reading baseline arrived (`readingReady`). The row menu consults the
@@ -1118,7 +1115,6 @@ export function apply(ctx: ClientContext): void {
       purgedRows.dispose()
       unsubscribeSessions()
       unsubscribeWorkspaces()
-      unsubscribePending()
       unsubscribeSessionListRefresh()
       unsubscribeRestored()
       unsubscribeBaselineVerification()

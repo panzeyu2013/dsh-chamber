@@ -69,3 +69,31 @@ test('an oversized error body is never buffered to find the marker', async () =>
   await assert.rejects(rpc.call('/api', 'session/rename', {}), /transport failure/)
 })
 
+
+test('the local response-loss marker is exclusive to the exact read-only session/page route', async () => {
+  for (const [channel, endpoint, expected] of [
+    ['/api', 'session/page', true],
+    ['/api', 'session/rename', false],
+    ['/api', 'session/page/child', false],
+    ['/other', 'session/page', false],
+  ] as const) {
+    const rpc = clientWith(Response.json({ code: 'upstream_timeout', details: { phase: 'after-body' } }, { status: 504 }))
+    await assert.rejects(rpc.call(channel, endpoint, {}), (error: unknown) => {
+      assert.ok(error instanceof Error)
+      assert.equal('dshSessionPageResponseLost' in error && error.dshSessionPageResponseLost === true, expected)
+      if (!expected) assert.match(error.message, /may have applied/)
+      return true
+    })
+  }
+})
+
+test('caller abort wins over a racing proxy timeout for a page read', async () => {
+  const controller = new AbortController()
+  const rpc = createWebConnectionRpc({
+    doFetch: async () => {
+      controller.abort()
+      return Response.json({ code: 'upstream_timeout', details: { phase: 'after-body' } }, { status: 504 })
+    },
+  })
+  await assert.rejects(rpc.call('/api', 'session/page', {}, controller.signal), error => error === controller.signal.reason)
+})

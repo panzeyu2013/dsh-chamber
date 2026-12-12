@@ -103,7 +103,7 @@ chamber 自研侧边栏插件（设计 05 §2）：拷贝官方 ui-sidebar 外�
 - 行操作（v1 最小集，走该来源自己的 unary wire 客户端
   `packages/dsh-chamber-client-core/src/instance-api.ts`）**收在行菜单与行内按钮**：会话 = 行菜单的置顶/重命名/分叉/归档
   + 行内悬停的归档钮与置顶钮（design 06 §7）；
-  真实 workspace = 行内 new-chat 字形新建会话钮（worktree 行也有）+ kebab 里的重命名/
+  真实 workspace = 行内 new-chat 字形新建会话钮（worktree 行也有）+ kebab 里的重命名/归档所有会话/
   删除（仅非 worktree 行——派生 worktree 刻意无 kebab，OpenChamber parity）。
   派生 worktree 的 workspace 一旦成为孤儿（注册路径已消失），在常驻的「已消失」徽标旁多一个
   常驻垃圾篓钮——worktree 行没有 kebab，工作树记录被 prune 后 Git occupant 也不再渲染，
@@ -117,6 +117,9 @@ chamber 自研侧边栏插件（设计 05 §2）：拷贝官方 ui-sidebar 外�
   确认后带 `stopActivity` 重发，停止由宿主 provider 完成（design 24 §5）。
   失败内联呈现，绝不静默。每个成功操作后触发
   `chamberBridge.requestRefresh(sourceId)`——App 层立即重拉该来源快照。
+- **归档所有会话**要求该来源已连接、已挂载，宿主支持 `workspace/archiveAllSessions`
+  并允许此操作。确认时显示的会话数包含被筛选隐藏的会话。侧栏在提交时复核成员和权限，
+  通过该来源的 `uiWorkspace` 发送一条命令。若有任务运行，整组保持原状，任务继续运行。
 - 工作区删除由**应用内 `Modal`** 确认，绝不用原生 OS 确认框（后者骑不上
   alias token）：上游 chrome——标题与说明句取上游字典键
   `delete.workspace`/`delete.desc`（孤儿态用自己那句陈述文案
@@ -130,7 +133,7 @@ chamber 自研侧边栏插件（设计 05 §2）：拷贝官方 ui-sidebar 外�
   任何时刻最多只有**一层**
   chamber Modal，而这条保证是加在**开启点**上的**对称闸门**、不是关于遮罩的说法：官方
   Modal 没有焦点陷阱，nav 在每一层遮罩之后仍可 Tab 到（含始终渲染的孤儿徽标与它旁边的
-  常驻清理钮、来源头控件）——因此四个开启点（武装本确认、武装归档活动确认、打开归档管理器、打开添加工作区浏览器）在其余任
+  常驻清理钮、来源头控件）——因此所有开启点（工作区删除、会话重命名、单条和整工作区归档确认、归档管理器、添加工作区浏览器）在其余任
   一层已打开时都被拒绝，与用户先够到哪一个无关。两层 Modal 会各自注册 document 级
   Escape 监听、一次 Escape 关掉两层——这正是归档管理器自己拒绝第二层的理由。什么也没
   失去：每一层都可关闭（取消 / X / 遮罩 / Escape），被拒的控件在另一层消失的那一刻立即可用。
@@ -149,8 +152,8 @@ chamber 自研侧边栏插件（设计 05 §2）：拷贝官方 ui-sidebar 外�
   添加工作区用官方 project-add 字形；触发钮
   打开三轴视图选项菜单（portal + `align="end"`、`viewOptions.label`）。浏览树带上可访问名
   `section.sessions`，与搜索结果树一致。
-- 新建工作区：每个已连接来源打开同一个应用内目录浏览对话框（browse
-  directory-picker 表面，设计 05 §4），按该来源的 unary client 驱动
+- 新建工作区时，每个已连接来源打开同一个应用内目录浏览对话框
+  （`directory.browser.dialog`，设计 05 §4），按该来源的 unary client 驱动
   （`host.listDirectory`/`host.createDirectory`）；确认路径后走**该实例**的
   `workspace.create`——路径须为该实例宿主上已存在的目录（远程路径即远端
   服务器路径）。
@@ -253,7 +256,8 @@ pre-create 位置意图账本（`packages/dsh-chamber-client-core/src/workspace-
   workspace 经 wire（`insertSessionBefore`/`insertBefore`）提交，渲染期以
   瞬态乐观序覆盖、下轮拉取自愈；未分组序持久化于视图偏好。原生拖拽在
   列表上下 48px 带内自动滚动。会话和工作区拖拽沿用上游收尾行为，以最后有效
-  落点提交排序。会话被复制目标消费时跳过排序。
+  落点提交排序。会话被复制目标消费时跳过排序。仅当前可见来源的行携带供输入框或
+  右栏使用的会话 ID。拖动期间切换来源或实例指纹发生变化时，取消本次放置。
 - **来源组拖拽排序（2026-09，设计 06 §2.4）**：来源分组头为拖柄，落点在
   section 边界即重排来源组。**纯显示偏好**：新序持久化到共享 `serverOrder`
   视图偏好（跨 ctx 实时联动；无 wire、不动 App 层 N-ctx/注册表——导航按

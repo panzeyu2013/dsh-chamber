@@ -90,10 +90,10 @@ test('sanitizeErrorText: caller-declared tokens survive redaction', () => {
   );
   assert.equal(
     sanitizeErrorText(
-      'session/canOpenWorkspacePath and commands/execute both survived',
-      ['commands/execute', 'session/canOpenWorkspacePath'],
+      'desktopFiles/canOpen and commands/execute both survived',
+      ['commands/execute', 'desktopFiles/canOpen'],
     ),
-    'session/canOpenWorkspacePath and commands/execute both survived',
+    'desktopFiles/canOpen and commands/execute both survived',
   );
   // URL-path redaction and the kept token do not interfere.
   assert.equal(

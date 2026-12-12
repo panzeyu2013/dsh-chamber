@@ -66,7 +66,7 @@ function applyPending(
 
 const passProbes = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => ({ name, ok: true }))
 const failProbes = (): ProbeResult[] =>
-  passProbes().map(p => p.name === 'session/canOpenWorkspacePath' ? { ...p, ok: false } : p)
+  passProbes().map(p => p.name === 'desktopFiles/canOpen' ? { ...p, ok: false } : p)
 
 /** Resume a crashed fixture's durable state in a fresh fixture and run its entry. */
 async function resumeCrashed(crashed: Parameters<typeof RunPhaseFixture.fromState>[0]): Promise<{ resumed: RunPhaseFixture; result: Awaited<ReturnType<RunPhaseFixture['runEntry']>> }> {

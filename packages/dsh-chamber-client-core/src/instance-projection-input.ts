@@ -4,6 +4,8 @@
  * could stay inside the file-budget ratchet; the shapes are unchanged apart from
  * the OPTIONAL `pinnedSessionIds` the pin landing added (absent = unknown set).
  */
+import type { SessionRow } from './instance-snapshot-rows.ts'
+
 export interface ProjectionWorkspaceBaseline {
   items?: readonly {
     workspaceId: string
@@ -32,7 +34,7 @@ export interface ProjectionSessionBaseline {
     displayTitle?: string
     cwd?: string
     parentId?: string
-    origin?: 'subagent' | 'side'
+    origin?: SessionRow['origin']
     running?: boolean
     blank?: boolean
     updatedAt?: number

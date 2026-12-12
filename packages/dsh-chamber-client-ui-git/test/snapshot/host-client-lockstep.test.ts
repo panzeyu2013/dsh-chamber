@@ -377,7 +377,7 @@ test('PR1 create/enter refusals exist in the host vocabulary; agent-not-ready st
   const hostSourceCodes = new Set(
     Array.from(HOST_CORE_SOURCE.matchAll(/'([a-z][a-z0-9]*(?:[-/][a-z0-9]+)*)'/gu), match => match[1]!),
   )
-  for (const code of ['not-a-repo', 'worktree-not-listed', 'outside-writable-root', 'source-not-main-checkout', 'ignore-unavailable']) {
+  for (const code of ['not-a-repo', 'worktree-not-listed', 'outside-writable-root', 'execution-host-selected', 'source-not-main-checkout', 'ignore-unavailable']) {
     assert.ok(hostSourceCodes.has(code), `client-deterministic '${code}' does not exist in the host core source`)
     assert.ok(DETERMINISTIC_GIT_REJECTION_CODES.has(code), `'${code}' must be a client deterministic rejection`)
   }

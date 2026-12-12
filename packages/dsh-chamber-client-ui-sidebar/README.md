@@ -131,7 +131,7 @@ The shell declares and renders the three holes the alpha.2 official
   `packages/dsh-chamber-client-core/src/instance-api.ts`) live in the ROW MENUS or on the row
   itself: session = pin / rename / fork / archive in the menu plus the row's own hover pin and
   archive buttons (design 06 §7); real workspace = a new-chat-glyph new-session button in the row (worktree rows
-  included) plus rename / delete behind the kebab — non-worktree rows only,
+  included) plus rename / archive all sessions / delete behind the kebab — non-worktree rows only,
   since a derived worktree deliberately keeps no kebab (OpenChamber parity).
   An ORPHANED workspace that is a derived worktree (its registered path is gone)
   shows a resident trash button beside the always-rendered `Missing` badge:
@@ -151,6 +151,11 @@ The shell declares and renders the three holes the alpha.2 official
   host's own providers stop the work (design 24 §5). Failures surface inline,
   never silently; every success triggers `chamberBridge.requestRefresh(sourceId)` —
   the App layer re-pulls that source's snapshot immediately.
+- **Archive all sessions** requires a connected, mounted source whose Host
+  supports `workspace/archiveAllSessions` and grants the workspace action.
+  Confirmation includes hidden members. The sidebar checks membership and
+  access again before sending one command through the source's `uiWorkspace`.
+  Active work prevents archiving the entire group and keeps running.
 - Workspace delete is confirmed by an in-app `Modal`, never by a native OS
   confirm (which cannot ride the alias tokens): upstream chrome — its
   `delete.workspace` title, its `delete.desc` description (the orphaned case
@@ -169,9 +174,8 @@ The shell declares and renders the three holes the alpha.2 official
   openers, not a claim about the mask: the official Modal has no focus trap, so
   the nav stays tabbable behind every mask — the always-rendered orphan badge
   and its resident cleanup button, plus the source-header controls — and all
-  four openers (arming this
-  delete confirm, arming the archive-activity confirm, opening the archive
-  manager, opening the add-workspace browser)
+  openers (workspace deletion, session rename, single-session and workspace
+  archive confirmations, archive manager and add-workspace browser)
   refuse while any of the other layers is up, in whichever order the user
   reaches them. Two layers would each register a document Escape listener and
   close on one Escape — the reason the archive manager itself refuses a second
@@ -202,7 +206,7 @@ The shell declares and renders the three holes the alpha.2 official
   menu (portal + `align="end"`, `viewOptions.label`). The browse tree carries the
   accessible name `section.sessions`, exactly like its search-results sibling.
 - Add workspace: each connected source opens one in-app directory-browser
-  dialog (the browse directory-picker surface, design 05 §4) driven over THAT
+  dialog (`directory.browser.dialog`, design 05 §4) driven over THAT
   source's unary client (`host.listDirectory`/`host.createDirectory`); a confirmed
   path commits `workspace.create` on that instance — the path must be an existing
   directory on that instance's host (remote paths are remote-server paths).
@@ -347,7 +351,9 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
   pull; the ungrouped order persists in view prefs. Native drags auto-scroll
   the list inside a 48 px top/bottom band. Session and workspace ordering use
   the last valid target at drag end, as upstream does. A session drop claimed
-  by a copy target skips ordering.
+  by a copy target skips ordering. Only rows from the painted source carry
+  a Session ID for the composer or right sidebar. A change of source or source
+  fingerprint between drag start and drop cancels the drop.
 - Source-group drag ordering (2026-09, design 06 §2.4): source headers are
   the drag handles — dropping on a section boundary reorders the source
   groups. A pure DISPLAY preference: the new order persists into the shared

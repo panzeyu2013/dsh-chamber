@@ -3,6 +3,23 @@
   "note": "能力面（capability）登记：每条 = 一个 vendor 源探针 + 期望（present/absent）+ chamber 侧消费者。判定阶梯与校验见 scripts/upstream/verify/verify-capabilities.mjs 头注（唯一 legend）；expect=absent 的条目必须带 localWorkaround.retireWhen（上游落地 = 本地替代退役触发）。",
   "capabilities": [
     {
+      "id": "desktopFiles/canOpen",
+      "note": "轻量宿主身份探测要求已注册的无参布尔 Remote。返回 false 同样证明宿主可用，不能静默退回全量会话列表。",
+      "probe": {
+        "anchors": [
+          "packages/api/workspace-files/src/index.ts#=literal:ctx.plugin(DesktopFiles, config)",
+          "packages/api/workspace-files/src/desktop-files.ts#=literal:super(ctx, 'desktopFiles')",
+          "packages/api/workspace-files/src/desktop-files.ts#=literal:@Remote\n  canOpen(): boolean"
+        ],
+        "expect": "present"
+      },
+      "requires": [
+        "packages/control-plane/src/rpc-envelope.ts",
+        "packages/dsh-runtime/src/runtime-probes.ts",
+        "packages/desktop/ssh-provider.ts"
+      ]
+    },
+    {
       "id": "workspace/unarchiveSession",
       "note": "0.1.7 官方单条恢复 wire（幂等移除归档集合成员）：chamber 归档管理器的「恢复」入口与本地归档墓碑清除依赖它。探针根收窄到声明该 Remote 的包——registry 服务上也有同名方法。",
       "probe": {
@@ -22,6 +39,20 @@
         ],
         "retireWhen": "官方归档管理 UI 在 chamber 开始渲染（sidebar.workspaces 洞被调用）后，本地归档墓碑与恢复入口整体退役"
       }
+    },
+    {
+      "id": "workspace/archiveAllSessions",
+      "note": "工作区批量归档依赖宿主的原子操作。旧来源无此能力时隐藏入口，活跃会话由宿主拒绝。",
+      "probe": {
+        "anchors": [
+          "packages/api/workspace-controller/src/index.ts#=literal:@Remote('archiveAllSessions')",
+          "packages/api/workspace-controller/src/commands.ts#=literal:'workspace/sessions-active'"
+        ],
+        "expect": "present"
+      },
+      "requires": [
+        "packages/dsh-chamber-client-ui-sidebar/src/client/workspace-archive.ts"
+      ]
     },
     {
       "id": "workspace/pinSession",

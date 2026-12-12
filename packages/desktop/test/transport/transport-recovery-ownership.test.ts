@@ -8,10 +8,11 @@ import { TransportConnectionAdmission } from '../../transport-connection-admissi
 import { createTransportManager } from '../../transport-manager.ts'
 import { gatewayProvider } from '../../gateway-provider.ts'
 import { sshProvider } from '../../ssh-provider.ts'
-import { FakeChild, makeManager, sleep, tempDir, waitFor } from '../support/transport-manager-harness.ts'
+import { EXEC_INSTANCE, FakeChild, makeManager, sleep, tempDir, waitFor } from '../support/transport-manager-harness.ts'
 import { INITIAL_LINK_HEALTH, LINK_POLICY, reduceLinkHealth } from '../../transport-health.ts'
 
 const rows = (ids: string[]) => ids.map(id => ({ id, label: id, host: id + '.example.com', remotePort: 3080 }))
+const flush = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 const changed: HostKeyProbeOutcome = {
   state: 'changed', type: 'ssh-ed25519', blob: 'fixture', fingerprints: ['changed'],
   previousFingerprints: ['prior'], changed: true, probedAt: 100,
@@ -124,6 +125,111 @@ test('serial foreground demand reuses one healthy identity proof until it expire
   assert.equal(calls, 3)
 })
 
+test('a physical foreground success replaces the old heartbeat, cached proof reuse never postpones it', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+  const calls: number[] = []
+  const { manager, setProbe } = makeManager(t, {
+    random: () => 0.5,
+    verifyProbe: async () => { calls.push(Date.now()); return { ok: true } },
+  })
+  setProbe(true)
+  manager.connect('s1')
+  await flush()
+  const interval = LINK_POLICY.watchProbeIntervalMs
+  t.mock.timers.tick(interval - 50)
+  await manager.reconcileForeground('s1')
+  const fresh = Date.now()
+  assert.deepEqual(calls, [100_000, fresh])
+  t.mock.timers.tick(interval - 1)
+  await manager.reconcileForeground('s1')
+  assert.equal(calls.length, 2)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.deepEqual(calls, [100_000, fresh, fresh + interval])
+})
+
+test('exec timeout, repeated disconnect and quit share one termination deadline per live child', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+  const { manager, children } = makeManager(t, {
+    instances: [EXEC_INSTANCE], options: { execTimeoutMs: 100, disconnectGraceMs: 1_000 },
+  })
+  const jobs = [manager.exec('s2', 'start'), manager.exec('s2', 'stop')]
+  t.mock.timers.tick(100)
+  assert.ok((await Promise.all(jobs)).every(result => !result.ok))
+  children[0]!.simulateExit(143, 'SIGTERM')
+  t.mock.timers.tick(200)
+  manager.disconnect('s2')
+  manager.disconnect('s2')
+  let settled = false
+  const done = manager.disposeAsync().then(() => { settled = true })
+  t.mock.timers.tick(800)
+  await flush()
+  assert.deepEqual(children[0]!.killCalls, ['SIGTERM'], 'a child that exited never receives the late escalation')
+  assert.deepEqual(children[1]!.killCalls, ['SIGTERM', 'SIGKILL'], 'the original grace still applies')
+  assert.equal(settled, false, 'requesting a kill is not proof of exit')
+  children[1]!.simulateExit(null, 'SIGKILL')
+  await flush()
+  assert.equal(settled, true, 'shutdown finishes on exit without polling')
+  await done
+  t.mock.timers.tick(1_000)
+  assert.deepEqual(children[1]!.killCalls, ['SIGTERM', 'SIGKILL'])
+})
+
+test('shutdown observes a tunnel retired during spawn even if no ready loop was attached', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+  const child = new FakeChild()
+  const { manager } = makeManager(t, {
+    spawnFn: () => { manager.disconnect('s1'); return child },
+    options: { disconnectGraceMs: 100 },
+  })
+  manager.connect('s1')
+  await flush()
+  assert.deepEqual(child.killCalls, ['SIGTERM'])
+  child.simulateExit(143, 'SIGTERM')
+  let settled = false
+  const done = manager.disposeAsync().then(() => { settled = true })
+  await flush()
+  assert.equal(settled, true)
+  await done
+  t.mock.timers.tick(100)
+  assert.deepEqual(child.killCalls, ['SIGTERM'])
+})
+
+test('a failed termination signal does not prove exit or cancel escalation for a spawned child', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+  const { manager, children } = makeManager(t, { options: { disconnectGraceMs: 100 } })
+  manager.connect('s1')
+  await flush()
+  const child = children[0]!
+  child.pid = 12345
+  let settled = false
+  const done = manager.disposeAsync().then(() => { settled = true })
+  child.emit('error', Object.assign(new Error('kill failed'), { syscall: 'kill', code: 'EPERM' }))
+  await flush()
+  assert.equal(settled, false)
+  t.mock.timers.tick(100)
+  assert.deepEqual(child.killCalls, ['SIGTERM', 'SIGKILL'])
+  child.simulateExit(null, 'SIGKILL')
+  await done
+})
+
+test('shutdown still has a finite bound if a child reports neither exit nor spawn failure', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 })
+  const { manager, children } = makeManager(t, { options: { disconnectGraceMs: 100 } })
+  manager.connect('s1')
+  await flush()
+  let settled = false
+  const done = manager.disposeAsync().then(() => { settled = true })
+  t.mock.timers.tick(1_099)
+  await flush()
+  assert.deepEqual(children[0]!.killCalls, ['SIGTERM', 'SIGKILL'])
+  assert.equal(settled, false)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(settled, true)
+  await done
+})
+
 test('password renewals share ready-probe capacity, serve the selected source and cancel withdrawn work', async () => {
   const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
   const pool = new RecoveryAdmission(4)
@@ -214,12 +320,12 @@ test('manager paces provider starts after local preparation, across gateways, SS
     provider: { ...sshProvider, transportSocketPath: () => null }, providers: { http: gatewayProvider },
     allocatePort: () => new Promise(resolve => { released.push(() => resolve(3981)) }),
     spawnFn: () => { physical.push(['ssh-tunnel', tick]); return new FakeChild() },
-    portProbe: async (_port, options) => {
-      if (options?.host === 'gw.example.com') { physical.push(['gateway-connect', tick]); return true }
-      return ++probeCount > 1
-    },
+    portProbe: async () => ++probeCount > 1,
     verifyProbe: async spec => {
-      if (spec.transport === 'http') await new Promise<void>(resolve => { finishGateway = resolve })
+      if (spec.transport === 'http') {
+        physical.push(['gateway-connect', tick])
+        await new Promise<void>(resolve => { finishGateway = resolve })
+      }
       return { ok: true }
     },
     options: { readyTimeoutMs: 10, readyExtensionMs: 0, probeIntervalMs: 1 },

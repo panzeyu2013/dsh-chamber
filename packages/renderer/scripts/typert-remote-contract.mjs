@@ -13,7 +13,7 @@ import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
 /**
  * The pinned assembly contract: the package list `dsh-api-remotes`' client
- * half mounts into `ctx.remote()`, in apply() mount order (34 rows). Mount
+ * half mounts into `ctx.remote()`, in apply() mount order. Mount
  * order is runtime-significant, so it is the ONE ordered table. The `/remote`
  * import selection has no runtime order semantics: callers compare its SET
  * against this same table (single source — the lockstep test
@@ -45,11 +45,12 @@ export const EXPECTED_MOUNT_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-message-feedback',
   '@deepseek-ai/dsh-command-feedback',
   '@deepseek-ai/dsh-client-file-upload',
+  '@deepseek-ai/dsh-file-reference',
   '@deepseek-ai/dsh-session-reference',
   '@deepseek-ai/dsh-permission-presets',
   '@deepseek-ai/dsh-subagent',
   '@deepseek-ai/dsh-api-session-controller',
-  // 0.2.3-alpha.1: the Host Session reading records — mounted at position 25 (the
+  // 0.2.3-alpha.1: the Host Session reading records (the
   // ui-session-status row injects `remote.sessionStatus`).
   '@deepseek-ai/dsh-client-ui-session-status',
   '@deepseek-ai/dsh-api-job-controller',
@@ -59,7 +60,7 @@ export const EXPECTED_MOUNT_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-office-kit',
   '@deepseek-ai/dsh-user-questions',
   '@deepseek-ai/dsh-web',
-  // 0.2.3-alpha.1: recommendation cards — mounted at positions 33 and 34.
+  // 0.2.3-alpha.1: recommendation cards.
   '@deepseek-ai/dsh-action-cards',
   '@deepseek-ai/dsh-plugin-recommendations',
 ])

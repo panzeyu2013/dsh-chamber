@@ -168,25 +168,12 @@ export interface ConnectionInstallOptions {
   readonly interactions?: ConnectionInteractions
   /** Explicit physical carrier; omit for the browser HTTP + WebSocket carrier. */
   readonly transport?: ClientTransportHooks
-  /** Reconnect timing overrides; omitted fields use controller defaults. */
+  /** Recovery policy overrides. Omitted fields use controller defaults. */
   readonly recovery?: ConnectionRecoveryConfig
   /** Page location; omit for a non-browser composition. */
   readonly location?: ConnectionLocation
   /** chamber patch: per-entry api base path from the entry Context (`/api/i/<id>`). */
   readonly basePath?: string
-  /**
-   * chamber patch: which side of the wire this page's carrier serves — `'local'`
-   * when the Host is this machine (the managed local instance), `'remote'` for a
-   * source reached through a network carrier. This is a per-entry CARRIER fact,
-   * never a page-origin fact: the chamber shell serves every entry from the same
-   * control-plane loopback origin, so origin-based locality would classify a
-   * remote source as local.
-   * A local carrier must not gate its loop on the browser network state: loopback
-   * traffic keeps working while `navigator.onLine` is false, so the first attempt
-   * must run offline and the loop must never park on an `offline` event.
-   * Omitted = `'remote'` (stock browser-gated behaviour unchanged).
-   */
-  readonly carrier?: 'local' | 'remote'
 }
 
 /**
@@ -203,7 +190,7 @@ export interface ConnectionHandle {
    * chamber patch: this is a PRIVILEGED-SURFACE verdict, not a carrier-locality
    * verdict — the chamber shell serves every entry from the control-plane
    * loopback origin, so it is true for local and remote sources alike. The
-   * carrier class is {@link ConnectionInstallOptions.carrier}.
+   * carrier class comes from each entry's `chamberTransport` service.
    */
   readonly isLoopback: boolean
   /** Current Remote event generation and the Host facts carried by its opening frame. */
@@ -286,10 +273,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   const transport = options.transport
   const recovery = options.recovery ?? {}
   const interactions = options.interactions ?? (pageLocation === undefined ? 'none' : 'answer')
-  // chamber patch: the carrier class decides whether the browser network gate is
-  // installed at start(); omission keeps upstream's browser-gated loop.
-  const carrier = options.carrier ?? 'remote'
-  const admission = carrier === 'remote' ? options.chamberRecovery : undefined
+  const admission = options.chamberRecovery
   // chamber patch: the per-entry prefix fans into the generic RPC carrier; an
   // explicit decoded carrier keeps upstream's precedence.
   const rpc = transport?.rpc ?? assembleConnectionCarriers(
@@ -416,7 +400,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
           cancelOpening: () => { controller.cancelOpening() },
           stop: () => { releaseOwner(current) },
         })
-      } else if (carrier === 'remote') {
+      } else if (controller.followsBrowserNetwork) {
         current.detach = watchBrowserNetwork(controller)
       }
       if (ownsGeneration()) controller.start()
@@ -447,12 +431,13 @@ export function apply(ctx: Context, config: SyncedConfig<ConnectionConfig>): voi
     : undefined
   const admission = port && typeof port === 'object' && 'attach' in port && typeof port.attach === 'function'
     && 'acquire' in port && typeof port.acquire === 'function' ? port as ChamberRecoveryPort : undefined
+  const recovery = resolveConnectionConfig(config.recovery.get())
   installConnection(ctx, {
     ...(admission === undefined ? {} : { chamberRecovery: admission }),
     ...(transport === undefined ? {} : { transport }),
-    recovery: resolveConnectionConfig(config.recovery.get()),
+    // A managed loopback Host remains reachable while the browser is offline.
+    recovery: carrier === 'local' ? { ...recovery, followBrowserNetwork: false } : recovery,
     ...(pageLocation === undefined ? {} : { location: pageLocation }),
     ...(basePath === undefined ? {} : { basePath }),
-    ...(carrier === undefined ? {} : { carrier }),
   })
 }

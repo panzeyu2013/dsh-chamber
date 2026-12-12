@@ -227,7 +227,7 @@ export function validateRegistry(registry) {
           if (!isPlainObject(item.exportKinds)) push(`${at}.exportKinds 必须是对象`)
           else for (const [symbol, kind] of Object.entries(item.exportKinds)) {
             if (!Array.isArray(item.symbols) || !item.symbols.includes(symbol)
-              || !['const', 'interface', 'type'].includes(kind)) push(`${at}.exportKinds 非法: ${symbol}`)
+              || !['class', 'const', 'interface', 'type'].includes(kind)) push(`${at}.exportKinds 非法: ${symbol}`)
           }
         }
         if (typeof item.consumer === 'string' && typeof item.vendorFile === 'string') {

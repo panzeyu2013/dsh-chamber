@@ -117,6 +117,18 @@
       ],
       "reason": "boot-graph wire validators are upstream's own (never a hand-rolled copy); plain-node tests cannot resolve @deepseek-ai/* and the module is browser-safe with zero runtime imports",
       "retiresWhen": "dsh-client-modules exports optionalStringArray on its public ./client face"
+    },
+    {
+      "consumer": "packages/renderer/src/synced-config.ts",
+      "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/synced-config.ts",
+      "symbols": [
+        "SyncedConfigEntry"
+      ],
+      "exportKinds": {
+        "SyncedConfigEntry": "class"
+      },
+      "reason": "Use the upstream activation, frozen snapshots and atomic subscriber notifications with one entry per instance and package.",
+      "retiresWhen": "The public client-modules API exports per-entry configuration independently of the single page loader."
     }
   ],
   "patches": [
@@ -127,10 +139,10 @@
       "note": "oar 委派（experimental subagent-oar）依赖；上游 build/dev 图依赖，不在运行期闭包（运行期安装不登记该补丁）；补丁随上游 pin 重锚"
     },
     {
-      "spec": "@earendil-works/pi-ai@1.3.0",
-      "file": "patches/@earendil-works__pi-ai@1.3.0.patch",
+      "spec": "@earendil-works/pi-ai@1.9.0",
+      "file": "patches/@earendil-works__pi-ai@1.9.0.patch",
       "runtimeClosure": true,
-      "note": "pi-ai 流式修复：delta 期间不解析参数（toolcall partial 保持 {}），并回放 Gemini thought_signature（写入 block.thoughtSignature + convertMessages 透传 extra_content.google.thought_signature）；运行期闭包内的依赖（runtime lock 记录 patch_hash）；补丁随上游 pin 重锚"
+      "note": "pi-ai 回放 Gemini thought_signature（写入 block.thoughtSignature + convertMessages 透传 extra_content.google.thought_signature）；运行期闭包内的依赖（runtime lock 记录 patch_hash）；补丁随上游 pin 重锚"
     },
     {
       "spec": "@electron/osx-sign@1.3.3",
@@ -218,8 +230,8 @@
           "package.json": "[patch-mod] 追加 chamber test 脚本 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）；deps 面按本仓消费面裁剪（不逐字镜像上游 host/dev 依赖集合）",
           "src/api-path.ts": "[patch-mod] 追加 resolveInstanceBasePath + 头部 chamber 说明（basePath 语义，design 05 §6）",
           "src/client/connection.ts": "[patch-mod] erasableSyntaxOnly 显式字段改写（两个构造参数属性）+ 顶部 chamber 说明 + 若干上游 JSDoc 压缩删除；Chamber 托管远端按来源传输状态准入，从实际握手到认证就绪持有名额；独立 Web 保留上游网络门（design 14 §D4 / design 27 §3.1）；loopEpoch 守卫与 CONNECTION_BACKOFF_MAX_MS 导出退役，改由原生 reconnect/setNetworkAvailable",
-          "src/client/index.ts": "[patch-mod] 当前代重锚：apply(ctx, config: SyncedConfig<ConnectionConfig>) 从第二参取 recovery 时序（上游本代签名；已退役的 __DSH_CONNECTION_RECOVERY__ 页面全局不再读取，ClientTransportGlobal 的该全局声明随上游删除）→ 读 entry Context 的 chamberSourceBoundBasePath，缺席时读 chamberBasePath → installConnection({basePath, recovery}) → 载波装配（design 05 §6）+ chamberTransport → carrier 分类（local 载体不装 navigator.onLine 网络门：浏览器离线时首连照发、offline 不停泊；托管远端注入来源专属恢复端口，独立 Web 继续使用浏览器网络门，design 14 §D4）+ 远端网络事件订阅与 SYSTEM_RESUME_EVENT 转出 + recovery-policy 转出 + ConnectionHandle.retryIfWaiting 按 foreground/transport-ready 交给当前来源控制器（design 27 §3.1）；上游的 installConnection/ConnectionInstallOptions/transport.rpc 原样保留（ConnectionInstallOptions 加可选 carrier，省略 = remote = 上游行为；isLoopback 语义不变，仅注明它不判载体）",
-          "src/client/rpc.ts": "[patch-mod] 复用上游 unary RPC 源模块，适配实例 base path 与代理 after-body 错误（design 27 §3.5）。",
+          "src/client/index.ts": "[patch-mod] 当前代重锚：apply(ctx, config: SyncedConfig<ConnectionConfig>) 从第二参取 recovery 时序（上游本代签名；已退役的 __DSH_CONNECTION_RECOVERY__ 页面全局不再读取，ClientTransportGlobal 的该全局声明随上游删除）→ 读 entry Context 的 chamberSourceBoundBasePath，缺席时读 chamberBasePath → installConnection({basePath, recovery}) → 载波装配（design 05 §6）+ chamberTransport → carrier 分类（local 载体不装 navigator.onLine 网络门：浏览器离线时首连照发、offline 不停泊；托管远端注入来源专属恢复端口，独立 Web 继续使用浏览器网络门，design 14 §D4）+ 远端网络事件订阅与 SYSTEM_RESUME_EVENT 转出 + recovery-policy 转出 + ConnectionHandle.retryIfWaiting 按 foreground/transport-ready 交给当前来源控制器（design 27 §3.1）；上游的 installConnection/ConnectionInstallOptions/transport.rpc 原样保留（本地来源通过 recovery.followBrowserNetwork=false 跳过网络门；isLoopback 语义不变，仅注明它不判载体）",
+          "src/client/rpc.ts": "[patch-mod] 复用上游 unary RPC 源模块，适配实例 base path 与代理 after-body 错误（design 27 §3.5）。只为 session/page 的代理 502/504 丢失读响应保留进程内标记。",
           "tsconfig.client.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（与上游 files 增量同步维护）",
           "tsconfig.host.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + vendor paths + files 列表（src/peer.ts、src/client/rpc.ts、src/authentication.ts、src/types.ts；上游删除的 browser-auth.ts 不再列入）"
         },
@@ -263,7 +275,9 @@
         "C6"
       ],
       "deviations": [],
-      "relatedGates": [],
+      "relatedGates": [
+        "packages/dsh-client-connection/test/base-path/rpc-after-body.test.ts"
+      ],
       "symbols": [
         "src/api-path.ts#resolveInstanceBasePath"
       ],
@@ -285,8 +299,7 @@
           "package.json": "[patch-mod] 描述/测试脚本/deps·peerDeps 面差异 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）；本代 pin delta = 新增 devDep @deepseek-ai/dsh-package-manifest（seed 静态 module-manifest 类型面）；deps 面不逐字镜像上游 host/dev 依赖集合",
           "src/boot.ts": "[patch-mod] N-ctx boot kernel（extraRows / __ModuleLoader__ / configureContext / 异步 dispose）；本代 pin：上游把 module system dispose 收进单壳 dispose，chamber 的 module system 是页面级共享（window.__DSH_MODULES__ 缓存、页面 teardown 才拥有生命周期）⇒ 单壳 dispose 不销毁 modules（:177 偏差注释 + boot-nctx-dispose.test.ts 源锁钉住）",
           "src/index.ts": "[patch-mod] 入口差异（module-system 宿主接线）",
-          "src/platform.ts": "[patch-mod] PLATFORM_MODULES 逐词镜像上游本代 pin 的 11 词（含三个 immediately 客户端包 ui-slots/ui-primitives/ui-dockkit）+ 重放上游 STATIC_MODULE_MANIFEST_EXPORT 常量；平台词表 ≠ seed 表：seed 只注册 8 个 staticLinked 词，三包由组合体 covered factory 应答（C3 偏差已被上游吸收而退役）",
-          "src/seed.ts": "[patch-mod] seed 只注册 8 个 staticLinked 词（satisfies Partial<Record<PlatformModule, …>>，与上游本代 pin 的 seed 面一致；三个 immediately 客户端包不 seed）+ compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
+          "src/seed.ts": "[patch-mod] 页面 seed 保留 8 个共享模块，含上游交给 ui-react 提供的 React、React DOM 和虚拟列表模块，避免第二份 React 并兼容旧实例+ compiledModule 在 vendor 源码消费形态下缺 __$dsh_client_module_manifest 导出时用本仓 platform(id, exports) 等价包装（manifest 存在则按上游严格校验、损坏即 throw；seed-manifest.test.ts 钉住）",
           "tsconfig.json": "[patch-mod] chamber 构面（vendor paths/检查面）"
         },
         "own": {
@@ -346,11 +359,11 @@
         "patched": {
           "README.md": "[own-divergent] chamber 包契约（职责/边界/模块；补丁与载体语义见 design 14 §D4），非上游镜像",
           "package.json": "[patch-mod] description/peer 集裁剪（host 依赖 dropped）+ chamber test 脚本 + 删除死发布面 files/main/types（本仓不构建 lib、无发布路径；exports 面保持上游 lib 目标供 renderer 按包名消费；版本行随上游推进）",
-          "src/client/index.ts": "[patch-mod] apply(ctx) 从本 entry Context 优先读 chamberSourceBoundBasePath，缺席时读 chamberBasePath → /api/remote.mux 落到实例前缀 + start(sinks, recoveryOverridesForTransport(transport))（design 05 §6）+ $stream 工厂组合 carrierFailed 发布 dsh-chamber:stream-carrier-failed 页面事实（design 14 §D4）+ 生命周期取证通道 dsh-chamber:stream-forensics（generation 就绪/丢失；卡死排查）；本代 pin：转出 isRemoteStreamCarrierFailure/RemoteStreamCarrierFailure，$stream carrierFailed 类型与 openRemoteStream reporter 谓词改 code 判定（auth 先于 carrier 的终态/重试顺序不变）",
-          "src/client/journal-stream.ts": "[patch-mod] 静默看门狗对照游标与域进度，丢弃换代或有新发布期间的迟到探针（design 14 §D4）。初开总期限 90s，用户分页与复连补前段各有 60s 上界。保留紧凑复连和普通窗口回落，普通快照缺前段时按游标补齐并持续读取主流（design 09 §3.6）。保留上游 protected releaseBefore(cursor)",
+          "src/client/index.ts": "[patch-mod] apply(ctx) 从本 entry Context 优先读 chamberSourceBoundBasePath，缺席时读 chamberBasePath → /api/remote.mux 落到实例前缀 + start(sinks, recoveryOverridesForTransport(transport))（design 05 §6）+ $stream 工厂组合 carrierFailed 发布 dsh-chamber:stream-carrier-failed 页面事实（design 14 §D4）+ 生命周期取证通道 dsh-chamber:stream-forensics（generation 就绪/丢失；卡死排查）；session/follow 调度与 $waitForJournalProbe 共用每次引导的会话需求判定，session/page 本地传输错误保留只读丢失标记。转出 isRemoteStreamCarrierFailure/RemoteStreamCarrierFailure，$stream carrierFailed 类型与 openRemoteStream reporter 谓词改 code 判定（auth 先于 carrier 的终态/重试顺序不变）",
+          "src/client/journal-stream.ts": "[patch-mod] 静默看门狗在启动超时前按地址等候探测需求，对照游标与域进度，丢弃换代或有新发布期间的迟到探针（design 14 §D4）。初开总期限 90s，用户分页、复连补前段、一次缺口修复各有 60s 上界。补前段与缺口修复各最多暂存 4096 帧，超限、失联或代理丢失读响应时对同一未解决缺口只重开一次。保留紧凑复连和普通窗口回落，普通快照缺前段时按游标补齐并持续读取主流（design 09 §3.6）。保留上游 protected releaseBefore(cursor)",
           "src/client/remote-events.ts": "[patch-mod] 来源换代立即取消事件交付。插件回调自行释放持有的 Context，退役代不能投递回答或阻塞下一代握手（design 14 §D4）",
-          "src/client/remote-stream.ts": "[patch-mod] 载波失败走有界错峰退避，活载波上的开流超时只通知并重试当前请求。4401/4403 先映射为终态 gateway/auth，再判断 gateway/carrier-lost（排除 Host RemoteError）",
-          "src/client/stream-client.ts": "[patch-mod] 每 entry 的 basePath，发送前确认当前 OPEN socket。首帧期限由共享表提供，安静连接与有帧连接均等待 60s。零帧到期走载波判定，有帧到期只失败当前逻辑请求。静默 teardown 用单调时钟，满 15s 且无其他待开流时可触发替换。mux 物理拨号与托管来源的连接代共享来源名额，自查重连退避 1s 至 10s，握手期限 30s。非 OPEN 绕过重建窗口并按 50ms 防抖。证据型拒绝在窗口边排期一次，判词取 reducer，lane 拒绝直接走既有恢复。取证与单一替换所有权见 design 14 §D4 和 design 27 §3.6",
+          "src/client/remote-stream.ts": "[patch-mod] 共享载波失连后在总期限内等待新连接代就绪，错峰后复核连接代。其他载波故障走有界退避，活载波上的开流超时只通知并重试当前请求。4401/4403 先映射为终态 gateway/auth，再判断 gateway/carrier-lost（排除 Host RemoteError）",
+          "src/client/stream-client.ts": "[patch-mod] 每 entry 的 basePath，发送前确认当前 OPEN socket。物理连接丢失时立即中止对应请求的 signal，区分 socket 丢失和宿主错误。首帧期限由共享表提供，安静连接与有帧连接均等待 60s。零帧到期走载波判定，有帧到期只失败当前逻辑请求。静默 teardown 用单调时钟，满 15s 且无其他待开流时可触发替换。mux 物理拨号与托管来源的连接代共享来源名额，自查重连退避 1s 至 10s，握手期限 30s。非 OPEN 绕过重建窗口并按 50ms 防抖。证据型拒绝在窗口边排期一次，判词取 reducer，lane 拒绝直接走既有恢复。取证与单一替换所有权见 design 14 §D4 和 design 27 §3.6",
           "src/remote-error-codes.ts": "[patch-mod] P1-3 auth close 词表：登记 gateway/auth{closeCode}，供 remote-stream 把 4401/4403 映射为终态 gateway/auth（不重试）",
           "tsconfig.client.json": "[patch-mod] chamber client 构面（files 表随新增 client 文件同步）",
           "tsconfig.json": "[patch-mod] chamber 构面（files 表随新增 client 文件同步）"
@@ -411,6 +424,7 @@
         "packages/dsh-api-gateway/test/behavior/carrier-code.test.ts",
         "packages/dsh-api-gateway/test/behavior/client-unary-result.test.ts",
         "packages/dsh-api-gateway/test/behavior/client-uplink-support.test.ts",
+        "packages/dsh-api-gateway/test/behavior/journal-reconnect-window.test.ts",
         "packages/dsh-api-gateway/test/behavior/mux-self-heal.test.ts",
         "packages/dsh-api-gateway/test/behavior/stream-auth-close.test.ts",
         "packages/dsh-api-gateway/test/behavior/upstream-parity.test.mjs",
@@ -514,8 +528,8 @@
         "patched": {
           "README.md": "[own-divergent] chamber fork 说明（动机/形状/深引 frame 面），非上游镜像",
           "package.json": "[patch-mod] chamber 自有包名/版本/测试脚本/deps·peerDeps 面（上游发布面与类型入口不复制；版本行不随上游）",
-          "src/client/index.ts": "[patch-mod] 上游 client index 逐字副本上的 chamber 增量：store 换本包 stores.ts（共享+持久侧栏宽度，design 06）+ 根 standard prop chamberFileApiBase（design 09 §3.6）+ 活动视图门控的文档级 theme 投影；frame/service/columns/theme-presenter 深引 vendor 源，inject 面、注册顺序与 priority 不变；本代 pin：页面级单例 ThemePresenter 创建处补 start?.()（MutationObserver 刷新 meta[name=theme-color]，仅创建时一次、永不 dispose；theme-presenter-lifecycle.test.ts 钉住，design 06 §4.6）",
-          "src/client/stores.ts": "[patch-mod] vendor 每 boot 未持久 store → 本包共享/持久 store：view-prefs 播种与写回（150ms 尾随去抖）+ 跨 boot 订阅采纳（关闭态不回开/同值不循环）；右栏与窄屏覆盖保持 transient（design 06）",
+          "src/client/index.ts": "[patch-mod] 上游 client index 逐字副本上的 chamber 增量：store 换本包 stores.ts（共享+持久侧栏宽度，design 06）+ 根 standard prop chamberFileApiBase（design 09 §3.6）+ 活动视图门控的文档级 theme 投影；跟随上游注入 sidebarOccupied，frame/service/columns/theme-presenter 深引 vendor 源，inject 面、注册顺序与 priority 不变；本代 pin：页面级单例 ThemePresenter 创建处补 start?.()（MutationObserver 刷新 meta[name=theme-color]，仅创建时一次、永不 dispose；theme-presenter-lifecycle.test.ts 钉住，design 06 §4.6）",
+          "src/client/stores.ts": "[patch-mod] 上游宽度可持久化，仍需本包跨 boot 同步的共享 store：view-prefs 播种与写回（150ms 尾随去抖）+ 跨 boot 订阅采纳（关闭态不回开/同值不循环）；右栏与窄屏覆盖保持 transient（design 06）",
           "tsconfig.json": "[patch-mod] chamber 构面：extends ../../tsconfig.json + rootDir ../.. + 排除 vendor；上游 project references 不镜像"
         },
         "own": {

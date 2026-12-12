@@ -28,7 +28,7 @@ import {
   buildClientRequest,
   buildHostIdentityProbePayload,
   buildLegacyHostProbePayload,
-  HOST_IDENTITY_METHOD,
+  HOST_IDENTITY_METHODS,
   HOST_PROBE_MAX_RESPONSE_BYTES,
   isLegacyHostProbeValue,
   LEGACY_HOST_PROBE_METHOD,
@@ -42,7 +42,9 @@ import {
 import { RUN_STDOUT_MAX_BYTES, WRITE_FILE_MAX_BYTES } from './control-plane-module.ts'
 import { CHILD_LINE_MAX_CHARS, createBoundedLineProcessor } from './bounded-lines.ts'
 import { GATEWAY_VERIFY_BUDGET_MS, getGatewayPassword, getGatewaySessionHooks, getGatewayToken, verifyGatewayPasswordSession, verifyGatewayRuntimeIdentity } from './gateway-provider.ts'
-import { INSTANCE_ID_PATTERN, MAX_INSTANCE_LABEL_CHARS, signalChild } from './transport-provider.ts'
+import { INSTANCE_ID_PATTERN, MAX_INSTANCE_LABEL_CHARS } from './transport-provider.ts'
+import { classifyProbeFailure } from './transport-health.ts'
+import { onTransportChildEnd, stopTransportChild } from './transport-child-shutdown.ts'
 import { sshCredentialBinding } from './credential-binding.ts'
 import type {
   SpawnedProcess,
@@ -159,120 +161,96 @@ export const VERIFY_UP_MAX_BODY_BYTES = 1024 * 1024
 /** Timeout of the secondary dsh-signature probe (identity + legacy re-answer cycle on a 404). */
 export const VERIFY_UP_SIGNATURE_TIMEOUT_MS = 2_000
 
-/**
- * Secondary dsh-signature probe: re-answer the unified host-identity handshake and classify by the
- * answer. A positive signature requires a matching server-response envelope with result.ok === true
- * AND a boolean value (false is equally positive — only method presence/protocol/controller assembly
- * are under test). A 404 means the runtime tree predates the identity method: re-answer the legacy
- * session/list probe (1 MiB cap) so an old-version dsh keeps a positive signature. Anything else is
- * no signature; a destination that failed the primary probe but answers here IS a dsh instance that
- * answered inconsistently, so the caller can say "check or upgrade" instead of "not dsh".
- */
-export function probeDshSignature(
+/** Both availability methods have the same wire. Try the previous name
+ *  only after a 404, sharing one deadline across all attempts. */
+async function probeBooleanIdentity(
+  endpoint: TransportProbeEndpoint,
+  remaining: () => number,
+  maxBodyBytes: number,
+  signal?: AbortSignal,
+) {
+  const ask = async (method: string) => {
+    const rpcId = mintRpcId()
+    const outcome = await postClientRequest({
+      url: `http://${endpoint.host}:${endpoint.port}/api/${method}`,
+      envelope: buildClientRequest(rpcId, method, buildHostIdentityProbePayload()),
+      timeoutMs: remaining(),
+      maxBodyBytes,
+      socketPath: endpoint.socketPath,
+      signal,
+    })
+    return { rpcId, outcome }
+  }
+  const [current, previous] = HOST_IDENTITY_METHODS
+  const first = await ask(current)
+  return first.outcome.status === 404 ? ask(previous) : first
+}
+
+/** A legacy session/list answer is evidence of dsh only for diagnostics.
+ *  It cannot make the primary SSH verification succeed. */
+export async function probeDshSignature(
   endpoint: TransportProbeEndpoint,
   timeoutMs = VERIFY_UP_SIGNATURE_TIMEOUT_MS,
   signal?: AbortSignal,
 ): Promise<'dsh' | 'none'> {
   const deadline = Date.now() + timeoutMs
   const remaining = () => Math.max(1, deadline - Date.now())
-  const identityUrl = `http://${endpoint.host}:${endpoint.port}/api/${HOST_IDENTITY_METHOD}`
-  const identityRpcId = mintRpcId()
-  return postClientRequest({
-    url: identityUrl,
-    // The identity unary is a zero-arg Remote: the empty `{args}` payload, the same probe the
-    // control-plane readiness uses.
-    envelope: buildClientRequest(identityRpcId, HOST_IDENTITY_METHOD, buildHostIdentityProbePayload()),
-    timeoutMs: remaining(),
-    maxBodyBytes: HOST_PROBE_MAX_RESPONSE_BYTES,
-    ...(endpoint.socketPath === undefined ? {} : { socketPath: endpoint.socketPath }),
-    ...(signal === undefined ? {} : { signal }),
-  }).then(async outcome => {
-    if (outcome.timeout || outcome.status === null) return 'none'
-    if (outcome.status === 200) {
-      if (outcome.oversized) return 'none'
-      const parsed = parseServerResponse(outcome.body, identityRpcId)
-      if (parsed.kind === 'ok' && parsed.envelope.result.ok === true
-        && typeof parsed.envelope.result.value === 'boolean') {
-        return 'dsh'
-      }
-      // Any other 200 answer is a deterministic non-signature — never retry the legacy arm against
-      // a host that ANSWERED the identity method.
-      return 'none'
-    }
-    // 404 = a runtime tree predating the identity method: re-answer the legacy session/list probe.
-    if (outcome.status !== 404) return 'none'
-    const legacyUrl = `http://${endpoint.host}:${endpoint.port}/api/${LEGACY_HOST_PROBE_METHOD}`
-    const legacyRpcId = mintRpcId()
-    const legacyOutcome = await postClientRequest({
-      url: legacyUrl,
-      envelope: buildClientRequest(legacyRpcId, LEGACY_HOST_PROBE_METHOD, buildLegacyHostProbePayload()),
-      timeoutMs: remaining(),
-      maxBodyBytes: VERIFY_UP_MAX_BODY_BYTES,
-      ...(endpoint.socketPath === undefined ? {} : { socketPath: endpoint.socketPath }),
-      ...(signal === undefined ? {} : { signal }),
-    })
-    if (legacyOutcome.timeout || legacyOutcome.status === null
-      || legacyOutcome.status !== 200 || legacyOutcome.oversized) return 'none'
-    const legacyParsed = parseServerResponse(legacyOutcome.body, legacyRpcId)
-    // A positive legacy signature must prove the legacy session/list shape (control-plane canonical
-    // predicate), so a malformed old host is never taken for dsh.
-    return legacyParsed.kind === 'ok' && legacyParsed.envelope.result.ok === true
-      && isLegacyHostProbeValue(legacyParsed.envelope.result.value) ? 'dsh' : 'none'
-  })
+  const { rpcId, outcome } = await probeBooleanIdentity(endpoint, remaining, HOST_PROBE_MAX_RESPONSE_BYTES, signal)
+  if (outcome.status === 200 && !outcome.oversized) {
+    const parsed = parseServerResponse(outcome.body, rpcId)
+    return parsed.kind === 'ok' && parsed.envelope.result.ok === true
+      && typeof parsed.envelope.result.value === 'boolean' ? 'dsh' : 'none'
+  }
+  if (outcome.status !== 404) return 'none'
+  return probeLegacySignature(endpoint, remaining(), signal)
 }
 
-/**
- * One-shot dsh identity probe (POST /api/session/canOpenWorkspacePath, standard envelope):
- * - requires a valid echo with result.ok === true and a boolean value (true and false are both
- *   healthy); the fixed-size identity Remote (cap HOST_PROBE_MAX_RESPONSE_BYTES) is the same
- *   handshake the local readiness probe uses — a port that merely accepts TCP is rejected;
- * - classification is honest: an HTTP-level failure re-answers via probeDshSignature (on 404 the
- *   legacy session/list handshake) to separate "IS dsh but answered inconsistently" from
- *   "not a dsh instance"; anything that ANSWERED is terminal, only connection-level failures
- *   (no answer, timeout) stay transient for the bounded reconnect path.
- */
+async function probeLegacySignature(endpoint: TransportProbeEndpoint, timeoutMs: number, signal?: AbortSignal): Promise<'dsh' | 'none'> {
+  const legacyRpcId = mintRpcId()
+  const legacy = await postClientRequest({
+    url: `http://${endpoint.host}:${endpoint.port}/api/${LEGACY_HOST_PROBE_METHOD}`,
+    envelope: buildClientRequest(legacyRpcId, LEGACY_HOST_PROBE_METHOD, buildLegacyHostProbePayload()),
+    timeoutMs,
+    maxBodyBytes: VERIFY_UP_MAX_BODY_BYTES,
+    socketPath: endpoint.socketPath,
+    signal,
+  })
+  if (legacy.status !== 200 || legacy.oversized) return 'none'
+  const parsed = parseServerResponse(legacy.body, legacyRpcId)
+  return parsed.kind === 'ok' && parsed.envelope.result.ok === true
+    && isLegacyHostProbeValue(parsed.envelope.result.value) ? 'dsh' : 'none'
+}
+
+/** Require a boolean identity response. Recheck HTTP failures through the
+ *  diagnostic probe to distinguish a dsh protocol mismatch from a non-dsh
+ *  destination. Network and transient server failures remain retryable. */
 export async function verifyDshEndpoint(
   endpoint: TransportProbeEndpoint,
   timeoutMs = VERIFY_UP_TIMEOUT_MS,
   maxBodyBytes = HOST_PROBE_MAX_RESPONSE_BYTES,
   signal?: AbortSignal,
 ): Promise<TransportVerifyResult> {
-  // Bracketed IPv6 literals already carry their brackets in the URL.
-  const url = `http://${endpoint.host}:${endpoint.port}/api/${HOST_IDENTITY_METHOD}`
   const deadline = Date.now() + timeoutMs
   const remaining = () => Math.max(1, deadline - Date.now())
-  const rpcId = mintRpcId()
-  const outcome = await postClientRequest({
-    url,
-    envelope: buildClientRequest(rpcId, HOST_IDENTITY_METHOD, buildHostIdentityProbePayload()),
-    timeoutMs,
-    maxBodyBytes,
-    ...(endpoint.socketPath === undefined ? {} : { socketPath: endpoint.socketPath }),
-    ...(signal === undefined ? {} : { signal }),
-  })
+  const { rpcId, outcome } = await probeBooleanIdentity(endpoint, remaining, maxBodyBytes, signal)
   if (outcome.timeout) {
     return { ok: false, failureKind: 'network', detail: `the destination did not answer the dsh identity probe within ${timeoutMs}ms` }
   }
   if (outcome.status === null) {
     return { ok: false, failureKind: 'network', detail: 'the destination did not answer the dsh identity probe' }
   }
-  // Non-200 (404 from a non-dsh web server or an old dsh without the identity method, 403, 5xx, …):
-  // classify with the dsh-signature probe before choosing the message.
+  // Only a deterministic mismatch needs the additional diagnostic.
   if (outcome.status !== 200) {
-    // Browser-auth gate: the web-profile host answers 401 without the signed cookie, and the launch
-    // token is process-memory random printed only on the REMOTE console — unrecoverable over the
-    // tunnel. Fail loud with the honest reason instead of "not a dsh"; the signature probe is gated
-    // the same way, so the message hedges the non-dsh 401 case.
+    // A browser-auth gate would also block the diagnostic request.
     if (outcome.status === 401) {
       return { ok: false, failureKind: 'auth', detail: 'the destination answered HTTP 401 — a 0.1.2 browser-auth-gated dsh (its launch token is unrecoverable over SSH; remote attach is blocked until upstream exposes a token retrieval mechanism) or a non-dsh server', terminal: true }
     }
-    // 5xx/408/425/429 prove the destination is REACHABLE but busy; they are
-    // transient and must never become a terminal identity verdict. The link
-    // probe's server-failure class deliberately does not count toward link down.
-    if (outcome.status === 408 || outcome.status === 425 || outcome.status === 429 || outcome.status >= 500) {
+    if (classifyProbeFailure({ statusCode: outcome.status }) === 'server') {
       return { ok: false, failureKind: 'server', detail: `the destination answered HTTP ${String(outcome.status)} to the dsh identity probe` }
     }
-    const signature = await probeDshSignature(endpoint, Math.min(VERIFY_UP_SIGNATURE_TIMEOUT_MS, remaining()), signal)
+    // A final 404 covers both boolean probes. Preserve the diagnostic budget for the list.
+    const diagnose = outcome.status === 404 ? probeLegacySignature : probeDshSignature
+    const signature = await diagnose(endpoint, Math.min(VERIFY_UP_SIGNATURE_TIMEOUT_MS, remaining()), signal)
     if (signature !== 'none') {
       return { ok: false, failureKind: 'protocol', detail: 'the destination is a dsh instance, but it did not answer the dsh identity probe — check or upgrade the remote dsh', terminal: true, terminalRetryable: true }
     }
@@ -879,8 +857,8 @@ export const sshProvider: TransportProvider = {
  * single-sourced: settle + finish, the askpass auth lease, timeout SIGTERM → grace SIGKILL,
  * bounded stderr lines, spawn error.
  *
- * INVARIANT: finish() clears killTimer, so a bound-stop path must call finish() BEFORE arming the
- * SIGKILL fallback — arming first would let finish clear the fallback immediately.
+ * Caller settlement is independent of the child lifetime. The manager shares
+ * the same termination deadline if disconnect or quit follows a timeout.
  */
 interface BoundedSshRun<T> {
   spec: TransportInstanceSpec
@@ -920,12 +898,10 @@ function spawnBoundedSsh<T>(options: BoundedSshRun<T>): Promise<T> {
      *  successful exit consults it. */
     let stdinFailure: string | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
-    let killTimer: ReturnType<typeof setTimeout> | null = null
     const finish = (result: T) => {
       if (settled) return
       settled = true
       if (timer !== null) { clearTimeout(timer); timer = null }
-      if (killTimer !== null) { clearTimeout(killTimer); killTimer = null }
       resolve(result)
     }
     let child: SpawnedProcess
@@ -942,10 +918,7 @@ function spawnBoundedSsh<T>(options: BoundedSshRun<T>): Promise<T> {
       finish(options.spawnFailureResult(detail))
       return
     }
-    if (authLease !== null) {
-      child.on('error', () => authLease.release())
-      child.on('exit', () => authLease.release())
-    }
+    if (authLease !== null) onTransportChildEnd(child, () => authLease.release())
     if (options.stdin !== undefined && child.stdin !== null) {
       const stdin = child.stdin
       let stdinFinished = false
@@ -984,12 +957,8 @@ function spawnBoundedSsh<T>(options: BoundedSshRun<T>): Promise<T> {
       deps.log('error', stdinFailure === null
         ? options.timeoutLog
         : `${options.timeoutLog} (stdin write failed: ${stdinFailure})`)
-      signalChild(child, 'SIGTERM')
-      // INVARIANT: finish() clears killTimer - settle BEFORE arming the
-      // SIGKILL fallback.
       finish(options.timeoutResult)
-      killTimer = setTimeout(() => signalChild(child, 'SIGKILL'), deps.disconnectGraceMs)
-      killTimer.unref?.()
+      void stopTransportChild(child, deps.disconnectGraceMs)
     }, timeoutMs)
     timer.unref?.()
     // Line-buffered stderr, mirroring the tunnel channel: redaction and auth detection run on
@@ -1008,13 +977,12 @@ function spawnBoundedSsh<T>(options: BoundedSshRun<T>): Promise<T> {
         const stop = onStdout(bytes, settled)
         if (stop === null || settled) return
         deps.log('error', stop.log)
-        signalChild(child, 'SIGTERM')
         finish(stop.result)
-        killTimer = setTimeout(() => signalChild(child, 'SIGKILL'), deps.disconnectGraceMs)
-        killTimer.unref?.()
+        void stopTransportChild(child, deps.disconnectGraceMs)
       })
     }
     child.on('error', error => {
+      if (settled) return
       // Spawn failure (e.g. the ssh binary is missing): loud result, never swallowed; the tunnel's
       // terminal classification stays untouched.
       const detail = String(error)

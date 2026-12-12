@@ -215,6 +215,7 @@ interface ProbedConnection {
 function probedConnection(options: {
   basePath: string
   chamberTransport?: CarrierTransport
+  followBrowserNetwork?: boolean
   chamberRecovery?: ReturnType<ReturnType<typeof createPageRecovery>['forSource']>
   failFirst?: boolean
   /** false = a pre-fact shell that exposes only the Context property, no `ctx.get`. */
@@ -234,7 +235,9 @@ function probedConnection(options: {
     }
     ctx.get = (name: string): unknown => services[name]
   }
-  apply(ctx as never, syncedConfig())
+  apply(ctx as never, syncedConfig(options.followBrowserNetwork === undefined ? {} : {
+    followBrowserNetwork: options.followBrowserNetwork,
+  }))
   if (handle === undefined) throw new Error('apply did not provide the connection service')
   const connection = handle
   const attempts = { count: 0 }
@@ -324,7 +327,7 @@ test('wake and online preserve a healthy generation and leave a failed peer on i
 
 test('a local carrier makes its first attempt while the browser reports offline', async () => {
   await withFakePage(false, async (win) => {
-    const probe = probedConnection({ basePath: '/api/i/local', chamberTransport: 'local' })
+    const probe = probedConnection({ basePath: '/api/i/local', chamberTransport: 'local', followBrowserNetwork: true })
     const loop = probe.start()
     await until(() => probe.states.at(-1) === 'connected', 'the local carrier to connect')
     assert.equal(probe.attempts(), 1, 'navigator.onLine === false must not delay the first attempt')
@@ -332,6 +335,20 @@ test('a local carrier makes its first attempt while the browser reports offline'
     assert.equal(win.listenerTypes().includes('offline'), false, 'a local carrier installs no browser network gate')
     assert.deepEqual(win.listenerTypes(), [], 'loopback subscribes to no network or wake events')
     loop.stop()
+  })
+})
+
+test('a standalone host can disable browser network gating in its synced recovery config', async () => {
+  await withFakePage(false, async win => {
+    const probe = probedConnection({ basePath: '', followBrowserNetwork: false })
+    const loop = probe.start()
+    try {
+      await until(() => probe.states.at(-1) === 'connected', 'the opted-out connection to start offline')
+      win.emit('offline')
+      await new Promise(resolve => setImmediate(resolve))
+      assert.deepEqual(probe.states, ['connected'])
+      assert.deepEqual(win.listenerTypes(), [])
+    } finally { loop.stop() }
   })
 })
 

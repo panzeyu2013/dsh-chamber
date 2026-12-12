@@ -1,12 +1,11 @@
 /**
  * Chamber dialog layers: add-workspace directory browser, per-source archive
- * manager, workspace-delete and archive-active confirmations, and session
- * rename. One hook owns the state, openers and single-dialog-layer predicate.
+ * manager, deletion, workspace and single-session archive confirmations, and
+ * session rename. One hook owns the state, openers and single-dialog-layer predicate.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { DirectoryBrowser } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client/DirectoryBrowser.tsx'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import { createHostDirectory, getInstanceClient, listHostDirectory, renameSession } from '@dsh-chamber/dsh-chamber-client-core/instance-api'
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
@@ -16,6 +15,8 @@ import { createWorkspaceForSource, deleteWorkspaceForSource } from '@dsh-chamber
 import { getWorkspaceGitFlag } from '@dsh-chamber/dsh-chamber-client-core/workspace-git-flags'
 import { ArchiveManagerDialog } from './ArchiveManagerDialog.tsx'
 import { SessionArchiveConfirmDialog } from './SessionArchiveConfirmDialog.tsx'
+import { WorkspaceArchiveDialog } from './WorkspaceArchiveDialog.tsx'
+import type { WorkspaceArchiveRequest } from './workspace-archive.ts'
 import { actionErrorText } from './action-error-copy.ts'
 import { findConnectedSidebarSource } from './sidebar-row-menu.ts'
 import type { SessionArchiveConfirmRequest } from './session-archive-confirm.ts'
@@ -61,6 +62,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
   // select-all 再确认计数删除，purge 绝不覆盖对话框列不出的行；破坏性调用在对话框内确认。
   const [archiveManagerServerId, setArchiveManagerServerId] = useState<string | null>(null)
   const [sessionRename, setSessionRename] = useState<SessionRenameRequest | null>(null)
+  const [workspaceArchive, setWorkspaceArchive] = useState<WorkspaceArchiveRequest | null>(null)
   // Focus restore：对话框关闭时把焦点还给打开它的归档入口按钮，否则键盘用户会落到 <body>。
   const archiveManagerOpenerRef = useRef<HTMLElement | null>(null)
 
@@ -71,7 +73,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
    * Escape，一次 Escape 关掉**两层**。
    * 唯一谓词在此，每个打开方都必须查询（只闸 delete 会漏掉反向顺序）：`onDeleteWorkspace`
    * 武装删除确认、`onOpenArchiveManager` 打开归档管理器、`openWorkspaceBrowser` 打开目录
-   * 浏览器、`openArchiveConfirm` 武装归档活动确认。拒绝不丢功能：每层都可取消/X/mask/Escape
+   * 浏览器、`openArchiveConfirm` 武装归档活动确认。工作区整组归档与会话重命名也在打开时检查。拒绝不丢功能：每层都可取消/X/mask/Escape
    * 关闭，关闭后被拒控件立即可用（归档确认的拒绝由调用方回退成原始失败上报，见 opener）。
    * 刻意用 hoisted `function`：各 opener 与下方 arm 处理器共用一条规则（函数声明提升），
    * 但它判定的是 `openLayersRef` 而不是渲染闭包里的 state：
@@ -87,19 +89,36 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     archive: false,
     browser: false,
     sessionArchive: false,
+    workspaceArchive: false,
     /** 本层已武装的会话（同步权威）：跨行换靶与"第二段在飞"两道保护都读它，绝不读过期闭包里的 state。 */
     archiveTarget: null as string | null,
     archivePending: false,
   })
 
-  function otherChamberDialogOpen(self: 'delete' | 'archive' | 'browser' | 'sessionArchive' | 'sessionRename'): boolean {
+  function otherChamberDialogOpen(self: 'delete' | 'archive' | 'browser' | 'sessionArchive' | 'sessionRename' | 'workspaceArchive'): boolean {
     const open = openLayersRef.current
     return (self !== 'delete' && open.delete)
       || (self !== 'archive' && open.archive)
       || (self !== 'browser' && open.browser)
       || (self !== 'sessionArchive' && open.sessionArchive)
+      || (self !== 'workspaceArchive' && open.workspaceArchive)
       || (self !== 'sessionRename' && activeSessionRename !== null)
   }
+
+  const onArchiveWorkspace = (request: WorkspaceArchiveRequest): void => {
+    if (!painted || openLayersRef.current.workspaceArchive || otherChamberDialogOpen('workspaceArchive')) return
+    openLayersRef.current.workspaceArchive = true
+    setWorkspaceArchive(request)
+  }
+  const closeWorkspaceArchive = useCallback(() => {
+    openLayersRef.current.workspaceArchive = false
+    setWorkspaceArchive(null)
+  }, [])
+  useEffect(() => {
+    if (workspaceArchive && (!painted || !findConnectedSidebarSource(workspaceArchive.sourceId, workspaceArchive.sourceFingerprint))) {
+      closeWorkspaceArchive()
+    }
+  }, [servers, painted, workspaceArchive, closeWorkspaceArchive])
 
   const onRenameSession = ({ id: sourceId, sourceFingerprint }: ChamberServerAggregate, sessionId: string, currentTitle: string): void => {
     if (!painted || activeSessionRename !== null || otherChamberDialogOpen('sessionRename')) return
@@ -181,7 +200,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
    * nav 行在打开的 Modal mask 之后可达（orphan 徽标是 hover 簇之外的常驻可 Tab 按钮，官方
    * Modal 无焦点陷阱），键盘用户能在任一 chamber 对话框 mask 后 Tab 并武装本确认，两层随后
    * 各注册 document Escape，一次 Escape 关掉**两层**。真正的不变量因此在打开方而非 mask：
-   * `otherChamberDialogOpen` 被全部四个打开方查询（含本确认与归档活动确认），任一顺序下至多一层。
+   * `otherChamberDialogOpen` 被全部打开方查询（含本确认与归档活动确认），任一顺序下至多一层。
    */
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceDeleteTarget | null>(null)
   const [deletePending, setDeletePending] = useState(false)
@@ -204,7 +223,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
   }, [servers, deleteTarget, deletePending, deleteError])
 
   /**
-   * ARMED 归档活动确认：**唯一**会先问一次的归档场合——宿主以
+   * ARMED 单条会话归档活动确认。宿主以
    * `workspace/session-active` 拒绝，details 列出将被停止的工作（回合/子代理后代/
    * 后台任务/定时提醒）。任一行级归档入口在首调失败后武装它，确认才发第二调（stopActivity）。
    * 状态放在 SHELL（同删除确认）：打开它的行可能在确认仍开着时卸载/断连，行级 rowErrors
@@ -228,11 +247,11 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
 
   /**
    * 每次提交后把闸门 ref 对齐 state 兜底：显式关闭方已同步释放，但来源断连的自动丢弃
-   * （上面三个 effect）与任何将来的关闭路径都只改 state——没有这层对齐，漏写一次释放就会
-   * 让闸门永久关闭（其余三层再也打不开）。
+   * （上面的 effect）与任何将来的关闭路径都只改 state——没有这层对齐，漏写一次释放就会
+   * 让闸门永久关闭（其余层再也打不开）。
    */
   useEffect(() => {
-    // 原地改写而不是整体替换：本兜底只对齐四个「层是否在屏」的布尔。`archiveTarget` /
+    // 原地改写而不是整体替换：本兜底只对齐「层是否在屏」的布尔。`archiveTarget` /
     // `archivePending` 是打开方在同一 tick 声明的同步权威（见上），不由 state 派生——整体
     // 替换会把已武装的目标与在飞标记一起清成 undefined，两道保护（跨行换靶 / 第二次点击
     // 在飞）随即失效（类型上也要求补齐这两个字段）。
@@ -241,6 +260,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     open.archive = archiveManagerServerId !== null
     open.browser = addingWorkspace !== null
     open.sessionArchive = archiveConfirm !== null
+    open.workspaceArchive = workspaceArchive !== null
   })
 
   /**
@@ -446,6 +466,7 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
     deleteTarget, deletePending, deleteError, deleteBodyRef,
     archiveConfirm, archiveConfirmPending, archiveConfirmError, archiveConfirmBodyRef,
     sessionRename, onRenameSession, closeSessionRename,
+    workspaceArchive, onArchiveWorkspace, closeWorkspaceArchive,
     openWorkspaceBrowser, onOpenArchiveManager, onDeleteWorkspace, openArchiveConfirm,
     closeArchiveManager, closeDeleteWorkspace, confirmDeleteWorkspace,
     closeArchiveConfirm, confirmArchive,
@@ -454,11 +475,11 @@ export function useSidebarDialogs({ servers, painted, chamberInstanceId, runActi
 }
 
 /** The sidebar dialogs, rendered at the shell root. */
-export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, workspaceT, onNewSession }: {
+export function SidebarRootDialogs({ dialogs, servers, t, renderFactorySlot, workspaceT, onNewSession }: {
   dialogs: ReturnType<typeof useSidebarDialogs>
   servers: readonly ChamberServerAggregate[]
   t: SidebarRootComponentProps['t']
-  directoryBrowserT: SidebarRootComponentProps['directoryBrowserT']
+  renderFactorySlot: SidebarRootComponentProps['renderFactorySlot']
   workspaceT: SidebarRootComponentProps['workspaceT']
   onNewSession: (sourceId: string, workspaceId: string, navigation: AbortSignal) => void
 }) {
@@ -467,12 +488,16 @@ export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, wor
     deleteTarget, deletePending, deleteError, deleteBodyRef,
     archiveConfirm, archiveConfirmPending, archiveConfirmError, archiveConfirmBodyRef,
     sessionRename, closeSessionRename,
+    workspaceArchive, closeWorkspaceArchive,
     closeArchiveManager, closeDeleteWorkspace, confirmDeleteWorkspace,
     closeArchiveConfirm, confirmArchive,
     browseListDirectory, browseCreateDirectory, browsePick, browseClose,
   } = dialogs
   return (
     <>
+      {workspaceArchive !== null && (
+        <WorkspaceArchiveDialog request={workspaceArchive} t={t} onClose={closeWorkspaceArchive} />
+      )}
       {sessionRename !== null && (
         <SessionRenameDialog
           useRenameRequest={select => select(sessionRename)}
@@ -493,17 +518,14 @@ export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, wor
         />
       )}
       {/* 添加工作区目录浏览器（单实例；仅在选定来源时挂载——重新挂载即重置对话框）。 */}
-      {addingWorkspace !== null && (
-        <DirectoryBrowser
-          open
-          listDirectory={browseListDirectory}
-          createDirectory={browseCreateDirectory}
-          busy={addingWorkspaceBusy}
-          t={directoryBrowserT}
-          onOpen={path => { browsePick(path, onNewSession) }}
-          onClose={browseClose}
-        />
-      )}
+      {addingWorkspace !== null && renderFactorySlot('directory.browser.dialog', {
+        open: true,
+        listDirectory: browseListDirectory,
+        createDirectory: browseCreateDirectory,
+        busy: addingWorkspaceBusy,
+        onOpen: path => { browsePick(path, onNewSession) },
+        onClose: browseClose,
+      })}
       {/* chamber (design 24): per-source 归档管理器——查看归档（按工作区分组），支持逐行/
           批量恢复与删除；整集删除只能经显式 select-all。仅在选定来源时挂载。 */}
       {archiveManagerServerId !== null && (
@@ -517,7 +539,7 @@ export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, wor
       {/* chamber: 工作区删除确认——应用内 Modal（上游 chrome：outline 取消/危险确认、
           描述句、role="status" pending 行、role="alert" 失败行）。仅在武装目标存在时挂载，
           开启它的行可能已不在。单层不变量：本确认绝不在另一 chamber 对话框之上或之下——
-          四个打开方都查询 `otherChamberDialogOpen`，任一顺序下只有一层。 */}
+          所有打开方都查询 `otherChamberDialogOpen`，任一顺序下只有一层。 */}
       <Modal
         open={deleteTarget !== null}
         onClose={closeDeleteWorkspace}
@@ -556,7 +578,7 @@ export function SidebarRootDialogs({ dialogs, servers, t, directoryBrowserT, wor
         </div>
       </Modal>
       {/* chamber: 归档活动确认——宿主以 `workspace/session-active` 拒绝后的第二段。仅在
-          武装目标存在时挂载；开启它的行可能已不在。单层不变量同删除确认：四个打开方都查询
+          武装目标存在时挂载；开启它的行可能已不在。单层不变量同删除确认：所有打开方都查询
           `otherChamberDialogOpen`。 */}
       {archiveConfirm !== null && (
         <SessionArchiveConfirmDialog

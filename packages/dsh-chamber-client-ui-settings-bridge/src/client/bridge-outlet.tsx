@@ -182,7 +182,7 @@ function boundRenderSlot(
 
 /**
  * The entry-kit factory seat (mirror of the official `renderFactorySlot` capability):
- * the bridge renders the one settings-page Factory itself — see `factory-seat.ts` for why
+ * the bridge renders the settings-page Factory and delegates the workspace picker to its source — see `factory-seat.ts` for why
  * arbitrary Factory definitions are not resolvable from the published ledger face.
  *
  * Cached per (entry, ledger, locale, standard): a panel re-render with the same inputs
@@ -221,7 +221,7 @@ function factorySeatOf(
       ownerProps={{ close: input.close }}
       opts={{ only: input.id }}
     />
-  ))
+  ), standard?.workspacePicker)
   factorySeats.set(entry, { slots, locale, standard, seat })
   return seat
 }
@@ -290,7 +290,7 @@ function renderEntry(
     }
   }
   // Every renderer-created Component carries this capability upstream (standardKit); the
-  // settings surface's only reachable Factory is the page Factory rendered by the seat.
+  // bridge can dispatch the settings page and the selected source’s workspace picker.
   kit['renderFactorySlot'] = factorySeatOf(slots, locale, standard, entry)
   const injected = cachedRootInject(entry, actions)
   return <Comp {...kit} {...injected} {...ownerProps} />
@@ -387,7 +387,7 @@ function entryKeyOf(entry: StoredEntry): number {
  * anchor; `data-plugin` is the isolation/portal attribution anchor. The bridge dispatches
  * root-scope LIST/KEYED/SINGLE only, so hoc/chain/`data-slot-children` anchors never apply here,
  * and generic Factory occurrences are not resolvable from the published ledger face — the
- * one settings-page Factory is rendered by the entry-kit factory seat
+ * settings-page Factory is rendered by the entry-kit factory seat
  * (`bridge-factory.tsx`: `[data-slot-factory]` occurrence anchor + factory crash face). A
  * newly dispatched kind must extend this set together with
  * `test/bridge/anchor-contract.test.ts`.

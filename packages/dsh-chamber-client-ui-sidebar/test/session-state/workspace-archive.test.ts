@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+import type { Context } from '@deepseek-ai/cordis'
+import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { recordInstanceGraphRelease } from '@dsh-chamber/dsh-chamber-client-core/client-plugin-loader'
+import { bindWorkspaceArchive, type WorkspaceArchiveRequest } from '../../src/client/workspace-archive.ts'
+import { workspaceMenuActions } from '../../src/client/workspace-menu.ts'
+
+const id = 'ssh-dev'
+const fingerprint = 'a'.repeat(64)
+const row = { id: 'w', title: 'Project', sessions: [], sessionIds: [] }
+const server: ChamberServerAggregate = {
+  id, sourceFingerprint: fingerprint, label: 'Dev', connected: true, workspaces: [row],
+  kind: 'dsh', transport: 'ssh', phase: 'ready', updatedAt: 0,
+}
+const cleanup: (() => void)[] = []
+afterEach(() => {
+  for (const fn of cleanup.splice(0)) fn()
+  chamberBridge.publish([])
+  recordInstanceGraphRelease(id, undefined)
+})
+
+function mount(generation = 1) {
+  const calls: unknown[] = []
+  const state = {
+    allowed: true, phase: 'ready', ids: ['one', 'hidden', 'already'],
+    archive: async (): Promise<readonly string[]> => ['one', 'hidden'],
+  }
+  const services: Record<string, unknown> = {
+    chamberInstanceId: id, chamberSourceFingerprint: fingerprint, chamberBootGeneration: generation,
+    uiWorkspace: { archiveAllSessions: (...args: unknown[]) => { calls.push(args); return state.archive() } },
+  }
+  const ctx = {
+    get: (key: string) => services[key],
+    inject: (_deps: string[], apply: (scope: unknown) => void) => apply(ctx),
+    effect: (effect: () => (() => void) | undefined) => { const retire = effect(); if (retire) cleanup.push(retire) },
+    workspaces: { list: { getSnapshot: () => ({
+      phase: state.phase, state: 'idle', archivedSessionIds: ['already'], items: [{ workspaceId: 'w', sessionIds: state.ids }],
+    }) } },
+    remoteAccess: { source: (...args: string[]) => {
+      assert.deepEqual(args, ['workspace', 'w', 'workspace/archiveAllSessions'])
+      return { getSnapshot: () => state.allowed }
+    } },
+    emit: (...args: unknown[]) => { calls.push(args) },
+  }
+  bindWorkspaceArchive(ctx as unknown as Context)
+  chamberBridge.publish([server])
+  recordInstanceGraphRelease(id, '0.2.3-alpha.4')
+  return { state, calls }
+}
+
+function action(source = server) {
+  let request: WorkspaceArchiveRequest | undefined
+  const menu = workspaceMenuActions(source, 'w', {
+    t: key => key, suppressClickRef: { current: false },
+    onArchiveWorkspace: value => { request = value },
+    onDeleteWorkspace: () => assert.fail('unexpected delete'),
+    armWorkspaceRename: () => assert.fail('unexpected rename'),
+  }).find(entry => entry.id === 'archiveAllSessions')
+  menu?.run?.()
+  return { menu, request }
+}
+
+test('the menu needs a mounted, supported, allowed owner with a ready workspace baseline', () => {
+  assert.equal(action().menu, undefined)
+  const { state } = mount()
+  assert.ok(action().menu)
+  for (const version of [undefined, 'malformed', '0.2.3-alpha.3']) {
+    recordInstanceGraphRelease(id, version)
+    assert.equal(action().menu, undefined)
+  }
+  recordInstanceGraphRelease(id, '0.3.0-alpha.1')
+  state.allowed = false
+  assert.equal(action().menu, undefined)
+  state.allowed = true
+  state.phase = 'pending'
+  assert.equal(action().menu, undefined)
+  state.phase = 'ready'
+  state.ids = ['already']
+  assert.equal(action().menu?.disabled, true)
+  assert.equal(action().request, undefined)
+})
+
+test('confirm sends one Host command for the complete membership and reports only newly archived ids', async () => {
+  const { calls, state } = mount()
+  state.archive = async () => ['hidden']
+  const { request } = action()
+  assert.deepEqual(calls, [])
+  assert.equal(request?.count, 2)
+  const removed: unknown[] = []
+  cleanup.push(chamberBridge.onSessionRemoved(fact => removed.push(fact)))
+  assert.equal(await request?.confirm(), 'archived')
+  assert.deepEqual(calls, [['w'], ['workspace/sessions-archived', ['hidden']]])
+  assert.deepEqual(removed, [{ sourceId: id, sessionId: 'hidden' }])
+})
+
+test('active work refuses the whole command without stopping or announcing any member', async () => {
+  const { state, calls } = mount()
+  state.archive = async () => { throw Object.assign(new Error(), { rpcError: { code: 'workspace/sessions-active' } }) }
+  assert.equal(await action().request?.confirm(), 'active')
+  assert.deepEqual(calls, [['w']])
+})
+
+test('confirm rechecks permissions, membership, and boot identity before dispatch', async () => {
+  const { state, calls } = mount()
+  const { request } = action()
+  state.allowed = false
+  assert.equal(await request?.confirm(), 'changed')
+  state.allowed = true
+  state.ids = ['one', 'changed']
+  assert.equal(await request?.confirm(), 'changed')
+  state.ids = ['one', 'hidden']
+  const next = mount(2)
+  assert.equal(await request?.confirm(), 'changed')
+  assert.deepEqual(calls, [])
+  mount(1)
+  assert.equal(await action().request?.confirm(), 'archived')
+  assert.deepEqual(next.calls[0], ['w'])
+})
+
+test('an in-flight response from an obsolete source cannot update the replacement', async () => {
+  const { calls } = mount()
+  const removed: unknown[] = []
+  cleanup.push(chamberBridge.onSessionRemoved(fact => removed.push(fact)))
+  const pending = action().request?.confirm()
+  chamberBridge.publish([{ ...server, sourceFingerprint: 'b'.repeat(64) }])
+  await pending
+  assert.deepEqual(calls, [['w']])
+  assert.deepEqual(removed, [])
+})

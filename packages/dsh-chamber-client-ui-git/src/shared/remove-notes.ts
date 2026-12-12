@@ -42,6 +42,7 @@ export function removeFailureCopyKey(code: string | undefined): GitSidebarKey | 
     case 'not-a-repo': return 'notARepoSource'
     case 'worktree-not-listed': return 'worktreeNotListed'
     case 'outside-writable-root': return 'outsideWritableRoot'
+    case 'execution-host-selected': return 'executionHostSelected'
     case 'ignore-unavailable': return 'ignoreUnavailable'
     case 'agent-not-ready': return 'agentNotReady'
     // Picker/self-heal refusals (previewCreate): a localized, actionable answer.

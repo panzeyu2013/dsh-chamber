@@ -12,7 +12,7 @@
  * chamber consumes it as a per-instance Remote `pluginEvents` stream instead (design 09 §3.7; the old page-channel `pluginGraph` topic is retired)
  * and keeps the official client row unloaded (chamber-covered.ts).
  *
- * SCOPE (v1): row ADD/REMOVE by id. A rev change for a mounted id is a fact, not
+ * SCOPE: row ADD/REMOVE by id and volatile configuration updates to retained extra rows. A rev change for a mounted id is a fact, not
  * a re-mount: the page-level module table is first-load-wins per id, so the panel
  * reports `restart-required` (or `instance-version-conflict` across sources) and
  * waits for a MANUAL page reload (the automatic restart→reload completion is retired). Rebuilt frames need no handling: upstream's
@@ -115,6 +115,7 @@ export interface LiveRowDiff {
   add: ExtraModuleRow[]
   revChanged: { mounted: MountedLiveRow; incoming: ExtraModuleRow }[]
   recheck: { id: string; mounted: MountedLiveRow }[]
+  retained: { mounted: MountedLiveRow; incoming: ExtraModuleRow }[]
 }
 
 /**
@@ -133,6 +134,7 @@ export function diffLiveRows(
   const add: ExtraModuleRow[] = []
   const revChanged: LiveRowDiff['revChanged'] = []
   const recheck: LiveRowDiff['recheck'] = []
+  const retained: LiveRowDiff['retained'] = []
   for (const [id, row] of byId) {
     const entry = mounted.get(id)
     if (entry === undefined) {
@@ -143,9 +145,10 @@ export function diffLiveRows(
       revChanged.push({ mounted: entry, incoming: row })
       continue
     }
+    if (entry.row.config !== undefined || row.config !== undefined) retained.push({ mounted: entry, incoming: row })
     if (entry.pending === true) recheck.push({ id, mounted: entry })
   }
-  return { remove, add, revChanged, recheck }
+  return { remove, add, revChanged, recheck, retained }
 }
 
 /** One parsed SSE frame; `null` = malformed (the caller counts it and moves on). */
@@ -237,9 +240,9 @@ export interface LiveGraphSyncDeps {
    *  Absent = a shell without the supply seam: the row still mounts, its Config fields read
    *  undefined (the documented empty-config fallback). */
   registerSyncedConfigRow?(id: string, config: unknown): void
-  /** Drop one row's cached synced-config registration + activation on live remove /
-   *  add rollback, so a remove→re-add rebuilds the refs from the row's current values
-   *  (the supply has no live writer; a kept activation would freeze the first values). */
+  /** Publish a complete snapshot only when revision and isolation match the running code. */
+  updateSyncedConfigRow?(id: string, config: ExtraModuleRow['config']): void
+  /** Forget the activation on live remove or add rollback. */
   forgetSyncedConfigRow?(id: string): void
   loadBundle(url: string, row: ExtraModuleRow): Promise<void>
   realmProviderIds?: readonly string[]
@@ -610,6 +613,11 @@ export function startLiveGraphSync(deps: LiveGraphSyncDeps): LiveGraphSync {
     const incoming = toExtraRows(dedupeCoveredRows(rows, CHAMBER_COVERED_IDS), deps.basePath)
     const diff = diffLiveRows(mounted, incoming)
     const facts: LiveFact[] = []
+    for (const item of diff.retained) {
+      if (!deps.isCurrent()) return
+      item.mounted.row = item.incoming
+      deps.updateSyncedConfigRow?.(item.incoming.id, item.incoming.config)
+    }
     for (const item of diff.remove) {
       if (!deps.isCurrent()) return
       await removeMounted(item)

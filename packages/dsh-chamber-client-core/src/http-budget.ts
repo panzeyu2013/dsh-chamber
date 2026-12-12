@@ -16,7 +16,7 @@
  * 契约：
  * - 调度：只有 `local` 车道有严格保留（lane 级，不承诺多个 local 请求下的基线优先）；
  *   交互优先于新排队的后台请求，等待过一秒的后台请求恢复 FIFO 顺位。后台与 bundle 各有子帽，
- *   远端来源的后台 unary 另有每源在飞上限。
+ *   同一远端的 unary 和 bundle 合计给其他来源留一个名额（仅有一槽时允许使用），后台 unary 另有每源上限。
  * - 队列：只有显式带 `queueDeadlineAt` 的调用方受 `queueMax`/`perSourceQueueMax` 约束；
  *   无 deadline 的调用方由各自生产者的单飞/波控收敛，永不因队列深度被拒，local 永不被拒。
  * - 租约：已派发槽带 lease；watchdog 只回收不重派——回收后真实连接可能短暂超帽
@@ -241,19 +241,23 @@ function canStart({ lane, kind, sourceId }: HttpBudgetRequest): boolean {
   // non-local quota a second time (review M2).
   if (inflightCount() >= limits.totalMax) return false
   if (lane === 'local') return true
-  if (lane === 'background') {
-    if (nonLocalInflightCount(true) >= limits.backgroundMax) return false
-    // Count the slow background reads of this remote. Bundle boot keeps its
-    // own wave limit and control-plane REST groups independent local endpoints.
-    if (kind === 'unary' && sourceId !== CONTROL_PLANE_SOURCE_ID) {
-      let sourceReads = 0
-      for (const { record } of active.values()) {
-        if (record.sourceId === sourceId && record.lane === lane && record.kind === kind) sourceReads += 1
-      }
-      if (sourceReads >= limits.perSourceBackgroundUnaryMax) return false
+  if (lane === 'background' && nonLocalInflightCount(true) >= limits.backgroundMax) return false
+  const remoteCapacity = limits.totalMax - limits.localReserve
+  if (nonLocalInflightCount() >= remoteCapacity) return false
+  // Bundle and unary requests share the same pool. Whichever arrives last
+  // must leave room for a peer. Management REST groups independent endpoints.
+  if (sourceId !== CONTROL_PLANE_SOURCE_ID) {
+    let total = 0
+    let backgroundUnary = 0
+    for (const { record } of active.values()) {
+      if (record.sourceId !== sourceId || record.lane === 'local') continue
+      total += 1
+      if (record.kind === 'unary' && record.lane === 'background') backgroundUnary += 1
     }
+    if (total >= Math.max(1, remoteCapacity - 1)) return false
+    if (kind === 'unary' && lane === 'background' && backgroundUnary >= limits.perSourceBackgroundUnaryMax) return false
   }
-  return nonLocalInflightCount() < limits.totalMax - limits.localReserve
+  return true
 }
 
 /** Remember a POSITIVE queue wait, whatever ended the wait. Zero waittimes are

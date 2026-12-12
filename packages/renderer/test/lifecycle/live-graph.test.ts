@@ -1015,9 +1015,7 @@ test('a live-added row registers its synced Config BEFORE loader.create and forg
   // The per-instance internal/config listener only activates ids the supply already knows,
   // so a row added live must be registered before its entry materializes; otherwise a
   // config-consuming plugin mounts without its reference object (the W4-0 empty shell).
-  // The supply has no live writer, so a remove must forget the row: a remove→re-add
-  // rebuilds the per-field refs from the row's CURRENT values instead of serving the
-  // first activation forever.
+  // A remove→re-add needs fresh references to isolate the old activation.
   const registered: string[] = []
   const forgotten: string[] = []
   const h = harness(t, {
@@ -1074,3 +1072,25 @@ test('a live-added row registers its synced Config BEFORE loader.create and forg
 })
 
 
+
+test('only the first retained row with matching code and isolation can update the running config', async t => {
+  const changes: unknown[] = []
+  const h = harness(t, { updateSyncedConfigRow: (id, config) => changes.push([id, config]) })
+  const id = '@scope/preview'
+  const emit = async (...rows: HostGraphRow[]) => {
+    h.channel.emit(graphFrame(rows))
+    await tick()
+  }
+  const enabled = row(id, { config: { newFilePreview: true } })
+  const disabled = row(id, { config: { newFilePreview: false } })
+  await emit(disabled)
+  await emit(enabled, disabled)
+  await emit(row(id, { ...disabled, rev: 'different' }))
+  await emit(row(id, { ...disabled, isolation: 'scriptandstyle' }))
+  assert.deepEqual(changes, [[id, { newFilePreview: true }]])
+  await emit(row(id))
+  assert.deepEqual(changes[1], [id, undefined])
+  h.setIsCurrent(false)
+  await emit(enabled)
+  assert.equal(changes.length, 2)
+})

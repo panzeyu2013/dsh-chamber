@@ -5,12 +5,20 @@
 export const COMPOSER_OPENING_EDITS = Object.freeze([
   Object.freeze({
     expect: `    let width: number | undefined
+    // Each measurement is written only when its own value changes: the observer
+    // reports both boxes whenever either moves, and repeating a value would
+    // restyle every inheritor of it for nothing.
+    let seatHeight: number | undefined
+    let viewportHeight: number | undefined
     seatObserver.current = new ResizeObserver(() => {
-      scroller.style.setProperty('--dsh-composer-height', \`\${seat.offsetHeight}px\`)
-      scroller.style.setProperty(
-        '--dsh-conversation-viewport-height',
-        \`\${scroller.clientHeight}px\`,
-      )
+      if (seat.offsetHeight !== seatHeight) {
+        seatHeight = seat.offsetHeight
+        scroller.style.setProperty('--dsh-composer-height', \`\${seatHeight}px\`)
+      }
+      if (scroller.clientHeight !== viewportHeight) {
+        viewportHeight = scroller.clientHeight
+        scroller.style.setProperty('--dsh-conversation-viewport-height', \`\${viewportHeight}px\`)
+      }
       // The body is an ancestor of the whole transcript: write its property only when the width changes,
       // not on every report of the composer's height.
       if (scroller.clientWidth === width) return
@@ -169,15 +177,17 @@ class BoundConversation implements ConversationBinding {`,
   Object.freeze({
     expect: `    if (changed) this.snapshot.set(this.currentSnapshot())
     this.openTurn.set(this.assembler.openTurn())`,
-    replace: `    if (changed || this.snapshot.getSnapshot().chamberStagedHistory !== (this.staged !== null)) {
+    replace: `    const previous = this.snapshot.getSnapshot()
+    if (changed || previous.chamberStagedHistory !== (this.staged !== null)
+      || previous.inheritedHistoryFolded !== this.inheritedHidden) {
       this.snapshot.set(this.currentSnapshot())
     }
     this.openTurn.set(this.assembler.openTurn())`,
   }),
   Object.freeze({
-    expect: `      activeTargets: this.assembler.activityTargets(),
+    expect: `      inheritedHistoryFolded: this.inheritedHidden,
     }`,
-    replace: `      activeTargets: this.assembler.activityTargets(),
+    replace: `      inheritedHistoryFolded: this.inheritedHidden,
       chamberStagedHistory: this.staged !== null,
     }`,
   }),
@@ -185,7 +195,7 @@ class BoundConversation implements ConversationBinding {`,
     expect: `  private folded = false`,
     replace: `  private folded = false
   /** chamber patch: staged window fill state (open-time fold cost). */
-  private staged: { entries: SessionEventWindow['entries']; end: number; settled?: SessionEventWindow } | null = null
+  private staged: { entries: SessionEventWindow['entries']; end: number; settled?: SessionEventWindow['entries'] } | null = null
   private stagedHasMore = false
   private stagedTimer: ReturnType<typeof setTimeout> | undefined
   private cancelHistoryFill: (() => void) | undefined
@@ -208,7 +218,7 @@ class BoundConversation implements ConversationBinding {`,
   }),
   Object.freeze({
     expect: '  private foldWindow(): void {',
-    replace: '  private foldWindow(opening: boolean): void {',
+    replace: '  private foldWindow(opening: boolean, pagedWindow?: SessionEventWindow): void {',
   }),
   Object.freeze({
     expect: `  private accept(window: SessionEventWindow): void {
@@ -223,7 +233,7 @@ class BoundConversation implements ConversationBinding {`,
     replace: '      this.replace(window, opening)',
   }),
   Object.freeze({
-    expect: `    const window = this.feed.getSnapshot()
+    expect: `    const window = this.cut(this.feed.getSnapshot())
     this.folded = false
     this.cancelFrame()
     this.publishing(() => {
@@ -233,7 +243,7 @@ class BoundConversation implements ConversationBinding {`,
       return this.assembler.flush()
     })
   }`,
-    replace: `    const loaded = this.feed.getSnapshot()
+    replace: `    const loaded = pagedWindow ?? this.cut(this.feed.getSnapshot())
     this.folded = false
     this.cancelFrame()
     this.cancelStaged()
@@ -243,7 +253,7 @@ class BoundConversation implements ConversationBinding {`,
     // globalThis.__dshChamberStagedWindow = false (sampled per fold and per chunk).
     const plan = opening && this.stagedEnabled() ? this.stagedPlan(loaded.entries) : null
     if (plan === null) {
-      this.foldFullWindow()
+      this.foldFullWindow(loaded)
       return
     }
     this.startStaged(loaded.entries, plan, loaded.hasMore)
@@ -259,8 +269,7 @@ class BoundConversation implements ConversationBinding {`,
     }
   }
   /** chamber patch: fold the complete window once (the upstream shape). */
-  private foldFullWindow(): void {
-    const loaded = this.feed.getSnapshot()
+  private foldFullWindow(loaded = this.cut(this.feed.getSnapshot())): void {
     this.publishing(() => {
       this.assembler.rebuildRegistry(loaded.entries, loaded.hasMore)
       this.revision = loaded.revision
@@ -375,7 +384,7 @@ class BoundConversation implements ConversationBinding {`,
       // A settlement can remove transient rows from the not-yet-presented prefix.
       // Resume from the newest authoritative window, strictly before our last cut.
       const before = entries[end]!.event.seq
-      entries = staged.settled.entries
+      entries = staged.settled
       let low = 0
       let high = entries.length
       while (low < high) {
@@ -416,8 +425,13 @@ class BoundConversation implements ConversationBinding {`,
   }),
   // chamber patch: staged-window (open-time fold cost) - staged-replace
   Object.freeze({
-    expect: "  private replace(window: SessionEventWindow): void {\n    this.revision = window.revision\n    this.publish(this.assembler.replaceWindow(window.entries, window.hasMore))\n  }",
-    replace: `  private replace(window: SessionEventWindow, opening: boolean): void {
+    expect: `  private replace(window: SessionEventWindow): void {
+    const visible = this.cut(window)
+    this.revision = window.revision
+    this.publish(this.assembler.replaceWindow(visible.entries, visible.hasMore))
+  }`,
+    replace: `  private replace(loaded: SessionEventWindow, opening = false): void {
+    const window = this.cut(loaded)
     this.cancelStaged()
     this.revision = window.revision
     // Preserve the visible window until its whole authoritative replacement is ready.
@@ -448,12 +462,20 @@ class BoundConversation implements ConversationBinding {`,
   }),
   Object.freeze({
     expect: "      case 'settle-assistant':\n        this.publish(this.assembler.settleAssistant(",
-    replace: "      case 'settle-assistant':\n        if (this.staged !== null) this.staged.settled = window\n        this.publish(this.assembler.settleAssistant(",
+    replace: "      case 'settle-assistant':\n        if (this.staged !== null) this.staged.settled = this.inheritedHidden ? this.cut(window).entries : window.entries\n        this.publish(this.assembler.settleAssistant(",
   }),
   // chamber patch: staged-window (open-time fold cost) - staged-accept-prepend
   Object.freeze({
     expect: "      case 'prepend':\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
-    replace: "      case 'prepend':\n        // chamber patch: a competing older-page arrival invalidates the staged cut.\n        if (this.staged !== null) {\n          this.cancelStaged()\n          this.foldWindow(false)\n          return\n        }\n        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))\n        return",
+    replace: `      case 'prepend':
+        // An explicit older page supersedes staging. A marker newly loaded
+        // by paging must not hide rows the user just requested.
+        if (this.staged !== null) {
+          this.foldWindow(false, this.inheritedHidden ? undefined : window)
+          return
+        }
+        this.publish(this.assembler.prepend(window.change.entries, window.hasMore))
+        return`,
   }),
 ])
 
@@ -1851,14 +1873,15 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/transport.ts", "packages/api/session-controller/src/client/transport.ts"]),
     vendorFile: "dsh-api-session-controller/src/client/transport.ts",
-    reason: 'ADMITTED (2026-12-01 maintainer ruling: passive one-message probe). The Chamber journal watchdog compares the opening cursor with the applied window and uses the assistant revision and attempt identity when the cursor is unchanged. Reusing the normal history window made two quiet sessions receive six full opening snapshots (2,578,938 UTF-16 code units) while the Swift window was hidden for 328 seconds. In a paired Swift WKWebView test, one-message probes kept cursor 435 and assistant revision 0 while reducing a snapshot from 429,815 to 24,485 code units. Use a passive one-message follow so a progress check cannot promote a prepared agent. Full follow, pagination and recovery retain their own requests. A large final message or assistant stream still contributes to the probe.',
+    reason: 'ADMITTED (2026-12-01 maintainer ruling: passive one-message probe). The Chamber journal watchdog compares the opening cursor with the applied window and uses the assistant revision and attempt identity when the cursor is unchanged. Reusing the normal history window made two quiet sessions receive six full opening snapshots (2,578,938 UTF-16 code units) while the Swift window was hidden for 328 seconds. In a paired Swift WKWebView test, one-message probes kept cursor 435 and assistant revision 0 while reducing a snapshot from 429,815 to 24,485 code units. Use a passive one-message follow so a progress check cannot promote a prepared agent. Full follow, pagination and recovery retain their own requests. A large final message or assistant stream still contributes to the probe. Supply the address to the journal so an idle remote recent view can wait for demand before starting a probe.',
     noRetireForm: 'Retire the continuity read and probe overrides independently when upstream keeps the published history across reconnects and exposes bounded cursor and assistant-attempt evidence.',
     edits: Object.freeze([
       Object.freeze({
         expect: "    const buffered: BufferedRecords = { records: [], hostHasMore: false }\n    super(remote, {",
         replace: `    const buffered: BufferedRecords = { records: [], hostHasMore: false }
     let appliedAssistant: { revision: number; activeAttemptId: SessionAssistantStreamFrame['attemptId'] | undefined } | undefined
-    super(remote, {`,
+    super(remote, {
+      probeAddress: address,`,
       }),
       Object.freeze({
         expect: "      publish: (change) => {\n        if (change.type === 'replace') buffered.records = []\n        options.publish(toSessionJournalChange(change))\n      },",
@@ -1943,20 +1966,9 @@ export function documentViewport(page: Document): HostObservable<DocumentViewpor
   Object.freeze({
     idSuffixes: Object.freeze(["dsh-api-session-controller/src/client/sessions/session.ts", "packages/api/session-controller/src/client/sessions/session.ts"]),
     vendorFile: "dsh-api-session-controller/src/client/sessions/session.ts",
-    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. A compact journal also reconnects with the same budget while the response covers its published prefix. In a Swift WKWebView fixture hidden for 36 seconds, this kept three resumed journals at 49 entries each with the same cursor, where the ordinary reconnect returned 157. Saved reading, explicit resync, paging and gap repair keep their ordinary budgets. One oversized message or tool result still costs its full bytes. Transient assistant chunks publish through the conversation event source without a second notification to the unchanged SessionSnapshot. In the isolated long stream, removing that notification reduced repeated whole-session React subscriber updates while the transcript still received all chunks. The paired Swift foreground replay published 483 full Session notices on baseline and 5 on the candidate for the same 480 live chunks.",
+    reason: "SECOND ADMITTED CLASS (open-time cost): ADMITTED (2026-11-30 maintainer ruling: it rides the release with no real-machine-test prerequisite) applies to the 240-message cap. ADMITTED (2026-12-01 maintainer ruling: smaller first SSH or HTTP page). With 380 ms RTT and 384 Kibit/s downstream, three cold SSH opens in Swift WKWebView went from 1.93–2.12 s to 1.03–1.19 s before the first body. Recreated Sessions returning to the tail now also use the compact page, so eviction and revisit cannot enlarge the opening window simply because the Session was seen before. In paired Swift WKWebView builds at 1360×846 on two loopback SSH sources, 56 visits grew the same re-opened target from 25 to 85 rendered items on baseline. The candidate kept 25. For six cross-source row switches per build after those visits, the median maximum frame interval went from 246.5 to 113.5 ms with the sidebar layout changes included. The baseline range was 70 ms. A compact journal also reconnects with the same budget while the response covers its published prefix. In a Swift WKWebView fixture hidden for 36 seconds, this kept three resumed journals at 49 entries each with the same cursor, where the ordinary reconnect returned 157. Saved reading, explicit resync, paging and gap repair keep their ordinary budgets. One oversized message or tool result still costs its full bytes.",
     noRetireForm: "Retire once the vendor bounds opening and reconnect history for tail views while preserving saved reading, repair and explicit older reads.",
     edits: Object.freeze([
-      Object.freeze({
-        expect: `    } else if (result?.type === 'transient') {
-      this.eventSource.append(result.entry)
-      this.notifier.markDirty()
-    }`,
-        replace: `    } else if (result?.type === 'transient') {
-      // The conversation's event feed owns live chunks. No SessionSnapshot
-      // field changes here, so waking whole-session subscribers is redundant.
-      this.eventSource.append(result.entry)
-    }`,
-      }),
       Object.freeze({
         expect: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }",
         replace: "const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }\n"

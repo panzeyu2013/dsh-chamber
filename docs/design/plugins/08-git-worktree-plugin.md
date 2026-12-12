@@ -48,7 +48,7 @@
 │ composer/创建卡/hold/restore/右栏 tab；GitHub 行 disabled    │
 └───────────────────────────────────────────────────────────┘
 ```
-- `packages/renderer` 只把客户端插件静态注册到复合 entry，不拥有 Git 事实、轮询或 UI。
+- `packages/renderer` 在复合入口静态注册插件并提供页面可见性。Git 插件拥有事实、轮询与 UI。
 - `packages/desktop` 仅在远程实例 ready 时分发同一 host 包，不暴露 `desktopGit`，也不运行 `ssh ... git ...`。
 - `packages/control-plane` 只负责 seed/overlay 与通用反代；P5b-0 的 bundle 行 disable、 node PATH shim 属于控制面，不属于本域执行面。
 - **v1 明确不做**：worktree 内 stage/commit/diff 的自研执行面；GitHub PR 面板/行图标；任意 Git 终端；一树一活跃会话锁；自研 restore。
@@ -125,7 +125,9 @@ sidebar 包声明座位（kind single / scope root / `{wide}` owner）与 `hookC
 插件模块内有一个页面级 singleton coordinator：
 
 - 订阅 neutral `chamberBridge` 获得 `local | dsh-<id> | gateway-<id>`（`ssh-<id>` 为 v2 迁移前 legacy）和 connected 事实；
-- 每来源一个 in-flight promise，30s tick **轮转波**（每拍最多刷新 2 个 connected 来源， `pollCursor` 轮转）：单来源仍按 30s 节拍，N>2 时单源有效周期 **≤30s·ceil(N/2)**——页面 6 槽同源池的波控（design 26 §D7），不是每源独立并发；新连接/动作后的即时刷新不受波控；可见性恢复边一拍最多取 4 个来源（当前 active 优先）；
+- 每个来源同时最多读取一次快照。前台每 30 秒轮转刷新至多两个已连接且无动作在途的来源。符合条件的 N 个来源保持稳定时，每个来源至多等待 `30s × ceil(N/2)` 就会被选中。前台新连接、工作区集合变化和用户操作后的刷新可以立即发起。
+- [复合入口](../../../packages/renderer/src/chamber-entry.ts) 在首次挂载前通过 `setGitVisibilityEvents` 注入页面和壳的[前台判定](../../../packages/renderer/src/background-phase.ts)。独立浏览器默认使用文档可见性。窗口隐藏或完全遮挡时，[协调器](../../../packages/dsh-chamber-client-ui-git/src/shared/coordinator.ts) 撤销轮询和未派发重试的定时器，继续同步来源身份与断连，暂停自动读取。已发出的读取仍可按连接代交付。用户动作要求的刷新即使与排队中的自动刷新合并也会执行。
+- 恢复可见后立即刷新一轮，当前来源优先，最多四个来源，随后重新开始 30 秒轮转。重复的可见通知不会额外刷新。所有壳共用一组订阅和定时器，最后一个壳卸载时退订并停表。
 - **分支候选是动作触发的有界只读 unary**：打开创建对话框（含重开）、点重试、`previewCreate` 返回 `branch-not-found`/`branch-checked-out` 时自动重读；Existing 页签激活时，若该仓已 settled 的列表距上次读超过 15s 再读一次（判定只在 effect 依赖变化时发生——打开/切换页签/查询 settle/来源变化——不设 timer，普通重渲染不判定；旧宿主 `unsupported` 后同一对话框不再重探 404）。来源 workspace 在对话框打开时由预填决定（对话框没有独立 repo 选择器）。该读不进 30s 轮询波、不进 busy/recovery 账本，也不进 coordinator 的 facts store（对话框局部状态；多壳各自打开对话框各自读一次，无跨壳去重）。
 - 断连立即清该来源事实；迟到响应用 sequence 拒绝；
 - `repos` 与 path/repo 级 `errors` 并存，一个失败不抹掉其它完整实体；
@@ -175,22 +177,24 @@ sidebar 包声明座位（kind single / scope root / `{wide}` owner）与 `hookC
 - **已知边界**：unborn 仓库分支候选必空（`show-ref` 空输出是真空仓库事实，不是读取失败）；读取成功但候选为空（unborn 仓 / 旧宿主空快照）时 Existing 页签保留既有的手输回退（host 仍以 `branch-not-found` 拒绝，与改动前一致）；detached/unborn 主 checkout 记过分支后 MenuSelect 无“回到默认”；快照回退路径的既有边界是 host `show-ref` 失败静默返回 `[]`，选择器可能只剩已 checkout 分支——按需读的失败走显式错误 + 重试，不经过该静默路径；非 git 工作区不渲染入口是设计行为。
 
 ### 4.2 在 checkout 新建会话（source + enter）
-`createSessionHere`（行内「+」）刷新 Git 事实并检查目标与源 workspace。宿主确认目标 checkout 内的草稿后可直接打开。新会话用 `gitWorkTree/enter` 放置。
+`createSessionHere`（行内「+」）刷新 Git 事实并检查目标与源 workspace。宿主确认目标 checkout 内的草稿后可直接打开。新会话用 `gitWorktree/enter` 放置。
 
 - **复用未发送的草稿**。新鲜 `session.list` 提供候选。候选须为空会话，header cwd 等于源 workspace，生效目录（`workingDirectory ?? cwd`）等于目标 checkout，且为未归档的普通会话。排除 fork 子会话。多个候选优先取最早的 `updatedAt`，全部缺失时取宿主列表尾项。归档集未知或列表读取失败时走预分配 id 的创建路径。候选递交 `session.create` 复核空白、归档和成员关系。宿主返回新 id 时使用该会话。宿主返回候选 id 时，通过官方 `session/projections` 核验其中的精确 `workingDirectory`。精确目录仍等于目标时直接打开候选。目录已变、同 id 重建后落在源根或缺少精确目录时，另建会话并放置。核验请求失败显示原有动作错误。
-- 新会话先按宿主回执打开，再执行 enter。enter 失败时会话留在源根并撤销放置回声。复用或放弃的候选跟随其宿主目录。
+- 新会话先按宿主回执打开，再执行 enter。enter 失败时撤销放置回声，按宿主已提交的目录显示会话。目录切换前失败会留在源根，目录提交后记录写入失败不会自动回滚。
 - enter 校验：`agent-not-ready`（retryable，client 在 open 后重试一次）、`not-a-repo`、 `worktree-not-listed`（含 missing）、`outside-writable-root`（target 在 `header.cwd` 之下）。 **不查 commonDir**（池注册边界冲突，Git facts 已足够），不检查 idle/blank，无 changed/session-busy/invalid-input。
+- **执行主机**。工作树属于当前 dsh 实例所在的机器。宿主在切换目录前读取 `workingDirectory.host(session)`，执行异步切换后再检查一次。如果检查时会话已选择其他执行主机，即使本机目录相同，也返回 `execution-host-selected`，保留该选择，不写入工作树记录。没有 `host` 方法的旧宿主只支持本机目录。`workingDirectory` 投影仍从 `workspace-root/change` 的 `cwd` 取值，独立的 `workingDirectoryHost` 投影只表示工具执行位置。
 - 新会话的 echo 带可选 `workingDirectory`（放置意图），App merge 后 derive 立即放置，不先落源行再跳。 **宿主事实**：`working-directory` 投影的 `init` 是 `header.cwd`（该 client-visible unit 默认进 session summary），所以会话行**从创建那一刻起**就带 `workingDirectory = 源主 workspace 路径`； `gitWorkTree/enter` 只让这个值**偏离**创建种子。因此意图的退休点是「权威 `workingDirectory` **已偏离创建种子**」——既不是成员位（`enter` 是第二次 unary），也不是「字段存在」（创建种子会让意图在第一条 push 就被提前退休，正是本条要避免的「先落源行再跳」缺陷）。意图存活期间 `withSessionEcho` 只覆盖**缺失**或**仍等于创建种子**的 `workingDirectory`（其它宿主值永远优先，按 canonical 路径比较）。`enter` 成功侧不直接发 settle（权威事实即收敛点）：由 create/enter 触发的官方 session-list 刷新把壳 summary 里陈旧的种子值换掉（design 05 §2.2.1——projection-only 的目录变化不会重发 `api-session/added`，故必须主动重读）；失败侧发 `reportSessionPlacementFailed` 立刻作废意图（会话已提交在源根，行立即跟随权威 cwd）；回声 TTL 只是丢事实时的泄漏兜底。 **取舍**：①按成员位退休（否决：即本条的「先落源行再跳」缺陷，动效从根组开始）；②按「字段存在」退休（否决：宿主创建即投影源根种子，等于第一条 push 就退休，同一缺陷变形成「一条 push 后跳」）； ③按固定时间窗持有（否决：`enter` 时长无客户端上界，辩护成本是把一次晚跳变成常驻错误位置；仓内 workspace 放置意图已有「失败事实 + TTL 兜底」的同一形态）；④`session.create` 直接带 `cwd` 建在 checkout（否决：宿主 `cwd` 创建不挂 workspace 成员位，违反 I1「会话根 = 源主 checkout」且行会落未分组）。
 - **已知边界**：放置意图的退休依赖「观察到宿主值偏离创建 seed」；若用户在创建后、客户端首次观察到偏离之前又把会话目录切回源根（反向 cd），意图会把行暂留 checkout，直到下一次权威重读（create/enter 收敛臂或重连）或 10min TTL 生效——窗口极小，接受并登记。
 - 同一 checkout 可被多个会话进入；不引入宿主互斥，不做“一树一活跃会话”提示。
 
-- **本代 pin exit_worktree 互操作（enter record）**：上游 `exit_worktree` 只认 `plugin:worktree/entered` / `created` 记录；chamber seed 的 enter 只提交 workingDirectory，故 enter 成功后必须向 Session log 追加**仅 ENTERED** 记录（`{ path, branch?, repositoryRoot }`，repositoryRoot = 会话不可变 header 根），**绝不写 `created`**（上游归档清理会回收 created 行，chamber 自建池由 seed 管理，design 08 §1 第 5 条）。重复 enter 同一路径时同进程内去重，避免重复记录；记录 literal/字段由 `enter-record.test.ts` 与 vendor projection 对拍。**已知偏差（repositoryRoot 口径，登记）**：上游自己的 enter 记 git toplevel，chamber 记会话不可变 header 根。差异仅在 header 为子目录/嵌套 enter 时影响 `exit_worktree` 的**回向目录**（上游 exit 按「包含 cwd 的最长 entered path」匹配，repositoryRoot 只作回向目的地）；chamber 不写 `created`，entered 是唯一回向记录，且 header 根 = 本仓 containment 根 ⇒ **接受，不改行为**。触发面 = opt-in forge bundle 开启时的真实多 worktree 会话；最便宜验证 = macOS + forge bundle 真实 session（本机 NOT RUN）。**被否方案**：① 同时写 `created` 记录——上游归档清理会回收 created 行，chamber 自建池由 seed 管理（§1 第 5 条），会与上游回收对打；② 完全不写记录——上游 `exit_worktree` 判 `WORKTREE_NOT_ENTERED`，退出回向失效；③ 改上游 exit 的匹配/记录 shape——vendor 只读且属上游宿主契约。故取「仅 ENTERED + 同进程去重 + repositoryRoot deviation 登记」。enter 只提交 workingDirectory 与记录，不注册 sandbox grant；checkout 内 git 写的边界与授权见 §1.9（部署 `additionalWritableRoots` / host 插件 / 审批或会话级 `danger-full-access`）。
+- [记录写入器](../../../packages/dsh-chamber-seed-git-worktree/src/enter-record-write.ts)随实例解析 `appendPluginRecord`。会话契约和存储分包的宿主由 `@deepseek-ai/dsh-session-store` 提供实现。旧宿主从 `@deepseek-ai/dsh-session` 直接导出该方法时，插件使用旧导出，回滚不需要额外安装存储包。
+- **exit_worktree 互操作（enter record）**：上游 `exit_worktree` 只认 `plugin:worktree/entered` / `created` 记录；chamber seed 的 enter 只提交 workingDirectory，故 enter 成功后必须向 Session log 追加**仅 ENTERED** 记录（`{ path, branch?, repositoryRoot }`，repositoryRoot = 会话不可变 header 根），**绝不写 `created`**（上游归档清理会回收 created 行，chamber 自建池由 seed 管理，design 08 §1 第 5 条）。重复 enter 同一路径时同进程内去重，避免重复记录；记录 literal/字段由 `enter-record.test.ts` 与 vendor projection 对拍。**已知偏差（repositoryRoot 口径，登记）**：上游自己的 enter 记 git toplevel，chamber 记会话不可变 header 根。差异仅在 header 为子目录/嵌套 enter 时影响 `exit_worktree` 的**回向目录**（上游 exit 按「包含 cwd 的最长 entered path」匹配，repositoryRoot 只作回向目的地）；chamber 不写 `created`，entered 是唯一回向记录，且 header 根 = 本仓 containment 根 ⇒ **接受，不改行为**。触发面 = opt-in forge bundle 开启时的真实多 worktree 会话；最便宜验证 = macOS + forge bundle 真实 session（本机 NOT RUN）。**被否方案**：① 同时写 `created` 记录——上游归档清理会回收 created 行，chamber 自建池由 seed 管理（§1 第 5 条），会与上游回收对打；② 完全不写记录——上游 `exit_worktree` 判 `WORKTREE_NOT_ENTERED`，退出回向失效；③ 改上游 exit 的匹配/记录 shape——vendor 只读且属上游宿主契约。故取「仅 ENTERED + 同进程去重 + repositoryRoot deviation 登记」。enter 只提交 workingDirectory 与记录，不注册 sandbox grant；checkout 内 git 写的边界与授权见 §1.9（部署 `additionalWritableRoots` / host 插件 / 审批或会话级 `danger-full-access`）。
 
 ### 4.3 forge composer、agent 工具与 restore（P5b）
 - forge 的 composer “New worktree”/创建卡/hold/取消/重试/不带工作树继续、右栏 tab、toast、行 hover 都保留；它创建的是同一个池里的 checkout，会话放置/行表现由本设计统一。
 - 官方 agent 工具 `enter_worktree`（进入已有 checkout；无则创建并进入）与 `exit_worktree`（回到源 checkout）由 forge bundle 的 `worktree` + `tool-worktree` 行提供，产物自动成行/放置；linked 源不可用；工具树可被侧栏删除（running 守卫读 effective cwd）。
 - **restore 仅 forge record**：forge 的 missing 树可 restore/continue；seed 自建的树没有 restore（不对称，接受并写入发布说明）。seed 删除 forge 树后 forge 显示 missing/restore，我们的派生行不显示幽灵；反向删除后行消失。
-- 同一池的三条断言：forge 创建 → 侧栏在单源有效周期（≤30s·ceil(N/2)，§3.1）内成行且会话 placed；seed 创建 → forge tab 可见； seed 删除 forge 树 → forge missing/restore 且反向行消失。
+- 同一池的三条断言：forge 创建 → 侧栏在前台轮转周期（§3.1）内成行且会话 placed；seed 创建 → forge tab 可见； seed 删除 forge 树 → forge missing/restore 且反向行消失。
 
 ## 5. 删除事务（path-based，不隐式归档）
 ```text
@@ -219,7 +223,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 
 ### 5.4 删除对话框与文案
 - 对话框是应用内 `CheckoutRemoveDialog`（`Modal` + `Button` 原语；三个选择需要同框，故不是单一 `RiskConfirmation`）。身份行给路径与分支；**会话闭包标题列表** （≤5 + “还有 N 条”，unary snapshot 的标题；未命名会话用占位）在勾选归档后展示。
-- **归档 roots = 物理在该 checkout 内的会话**（`workingDirectory ?? cwd` 按路径段边界），再加 `parentSessionId` 的 fork 闭包；**不依赖轮询的 workspace membership**（宿主 canonical-cwd 索引退化或 30s 轮询窗口内新建的会话也能被归档）。归档集用 mounted aggregate 的权威集（`archiveSetKnown === true`）跳过已归档；unary 的未知集不冒充。
+- **归档 roots = 物理在该 checkout 内的会话**（`workingDirectory ?? cwd` 按路径段边界），再加 `parentSessionId` 的普通 fork 闭包。`origin = rewind` 的接替会话按自己的生效目录归属，原会话的目录不扩大归档范围。**不依赖轮询的 workspace membership**（宿主 canonical-cwd 索引退化或 30s 轮询窗口内新建的会话也能被归档）。归档集用 mounted aggregate 的权威集（`archiveSetKnown === true`）跳过已归档；unary 的未知集不冒充。
 - **blank（未首发）会话不计数也不归档**：`session.list` 的 `blank` 事实（首回合 `turn/start` 前为真）标出的行是建而未用的“新建会话”默认占位——checkout 行「+」的 `createSessionHere` 建出（或按 §4.2 复用）、`workingDirectory = checkout path` 且 echo `blank:true` 的行即此形态（宿主建而未用的空行同形）：无内容、无 durable 标题，弹窗里只会落到「未命名会话」占位（用户报告的默认会话即此形态）。它既不是 root 也不进 closure 输出：不计入归档计数/标题列表，也不发起归档调用；fork 闭包遍历仍可穿过它到达有内容的 descendant。冷行无投影时 `blank` 不可知按 false 处理（fail-open：宁可多算，不误删有内容的历史行）； wire 重命名不会清 `blank`，所以被外部改名的空会话仍按空会话排除（语义不变）。
 - **归档勾选默认关闭**：这是客户端 consumer 的一步，不是宿主 remove 的一部分，也不改变“删除默认不归档”的语义。勾选后**确认时重新拉取 unary 并重算**（对话框打开时的预览只用于计数/标题；可能已过期）；先 plain `archiveSession`，`workspace/session-active` 拒绝时由用户确认（停止对话框逐类列出 turn/subagent/job/schedule）再带 `stopActivity` 重发；归档失败/确认取消则中止删除。归档与删除非原子（已归档的保持归档）。另有“同时删除本地分支”勾选（§5.3）。
 - **dirty**：删除图标不禁用（仅 dirty），点击进对话框显示警示；对话框内勾选后以 `discardChanges: true` 跑同一删除路径。**关闭/遮罩/Escape 在删除进行中被忽略**（footer Cancel 也禁用），避免“看起来取消、实际继续删”；取消只在未开始时复位授权。
@@ -305,6 +309,10 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 判据 = §1–§6 契约 + §7.3 的 P5b 四条；执行入口见 [gui-acceptance §4.4](../../checklists/acceptance/gui-acceptance-checklist.md)；未跑项按验收清单开账，不以「代码已合」代替。
 
 ## 8. Rejected alternatives（统一模型与 P5b）
+
+- Swift 窗口被完全遮挡时，WKWebView 仍可能报告文档可见。仅在轮询回调中检查文档会继续唤醒页面，也挡不住来源列表变化与预算重试触发的读取。暂停整个协调器又会错过断线和来源替换，导致恢复时沿用失效的快照。
+
+- 让工作树切换覆盖会话选择的执行主机会改变后续工具调用的目标。`workingDirectory.set` 写入本机目录时会清空执行主机，`plugin:worktree/entered` 又会阻止之后切换主机。宿主在两次写入前拒绝此类请求。
 
 - 仅按来源 ID 串联预览、建树、归档和进入会话，用户确认期间重配同名来源会让后续步骤作用于另一个宿主。操作在起点绑定客户端，保留到最后一次宿主调用。正常链路重连保留所属来源的操作记录，来源替换清理该身份的恢复和投影。[Git 操作协调器](../../../packages/dsh-chamber-client-ui-git/src/shared/coordinator.ts)
 

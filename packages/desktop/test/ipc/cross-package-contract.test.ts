@@ -138,7 +138,7 @@ test('the desktop-consumed client-request envelope is byte-identical to control-
   assert.deepEqual(desktopIdentity, planeIdentity, 'the desktop-consumed identity envelope drifted from the control-plane envelope')
   assert.equal(
     JSON.stringify(desktopIdentity),
-    '{"type":"client-request","rpcId":"test-rpc-id","method":"session/canOpenWorkspacePath","payload":{"args":{}}}',
+    '{"type":"client-request","rpcId":"test-rpc-id","method":"desktopFiles/canOpen","payload":{"args":{}}}',
     'identity wire bytes drifted',
   )
   const legacy = { method: LEGACY_HOST_PROBE_METHOD, payload: { args: { _request: {} } } }

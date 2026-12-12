@@ -126,6 +126,8 @@ test('the removal flow is close-safe, re-plans the archive at confirm, and arms 
     'an unknown archive set is never read as nothing-archived')
   assert.match(flat(ARCHIVE_FACTS), /blank: session\.blank/,
     'the unary blank fact reaches the plan: a default "new session" placeholder is never archived')
+  assert.match(flat(ARCHIVE_FACTS), /origin: session\.origin/,
+    'the plan must distinguish rewind replacements from historical fork edges')
   assert.match(flat(REMOVAL), /fetchCheckoutArchiveFacts\(client, target\.path/,
     'the confirm path re-plans with fresh facts')
   assert.doesNotMatch(flat(REMOVAL), /main\.sessionIds/, 'archive roots do not depend on polled membership')

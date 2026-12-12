@@ -18,7 +18,7 @@ import { CHAMBER_HOST_PACKAGES } from '../../control-plane-module.ts'
 import { CHILD_LINE_MAX_CHARS } from '../../bounded-lines.ts'
 import { configureSshPasswordStore, probeChamberHostLive, purgeSshAuth, setSshPassword, sshProvider, VERIFY_UP_TIMEOUT_MS, verifyDshEndpoint } from '../../ssh-provider.ts'
 import type { TransportInstanceInput, TransportInstanceSpec, TransportKind, TransportProvider, TransportVerifyResult } from '../../transport-provider.ts'
-import { GATEWAY_VERIFY_BUDGET_MS, gatewayProvider } from '../../gateway-provider.ts'
+import { GATEWAY_RUNTIME_IDENTITY, GATEWAY_VERIFY_BUDGET_MS, gatewayProvider } from '../../gateway-provider.ts'
 import { reconnectStaleTransports } from '../../transport-reconnect.ts'
 import { silentLogger, FakeChild, fakeEnvProvider, makeManager, tempDir, sleep, waitFor, readyThenDrop, EXEC_INSTANCE, type StatusWithNoUrlLeak, type ManagerHarness } from '../support/transport-manager-harness.ts'
 
@@ -449,7 +449,7 @@ test('a throwing identity verification is contained: warn, never ready, bounded 
 })
 test('a real dsh identity handshake through the tunnel destination is required for ready', async t => {
   const dir = tempDir(t)
-  // A server that answers /api/session/canOpenWorkspacePath like a real dsh
+  // A server that answers /api/desktopFiles/canOpen like a real dsh
   // host: the client-request envelope is echoed as a valid server-response
   // with the fixed-size BOOLEAN identity value.
   let sessionListCalls = 0
@@ -457,11 +457,11 @@ test('a real dsh identity handshake through the tunnel destination is required f
     if (req.method === 'POST' && req.url === '/api/session/list') {
       sessionListCalls += 1
     }
-    if (req.method === 'POST' && req.url === '/api/session/canOpenWorkspacePath') {
+    if (req.method === 'POST' && req.url === '/api/desktopFiles/canOpen') {
       readBody(req, body => {
         let envelope: { type?: unknown; rpcId?: unknown; method?: unknown } | null = null
         try { envelope = JSON.parse(body) } catch { envelope = null }
-        if (envelope?.type === 'client-request' && envelope.method === 'session/canOpenWorkspacePath' && typeof envelope.rpcId === 'string') {
+        if (envelope?.type === 'client-request' && envelope.method === 'desktopFiles/canOpen' && typeof envelope.rpcId === 'string') {
           jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: true } })
         } else {
           res.writeHead(400)
@@ -500,7 +500,7 @@ test('a session-list-heavy dsh destination attaches via the fixed-size identity 
       })
       return
     }
-    if (req.method === 'POST' && req.url === '/api/session/canOpenWorkspacePath') {
+    if (req.method === 'POST' && req.url === '/api/desktopFiles/canOpen') {
       readBody(req, body => {
         const envelope = JSON.parse(body) as { rpcId?: unknown }
         jsonReply(res, { type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: true } })
@@ -597,7 +597,7 @@ test('verifyDshEndpoint: an ok:true envelope with a non-boolean value is termina
   }
 })
 test('verifyDshEndpoint flags an old-version dsh destination (positive legacy signature)', async t => {
-  // The identity method call (session/canOpenWorkspacePath) answers 404 —
+  // The identity method call (desktopFiles/canOpen) answers 404 —
   // the destination is an old-version dsh (dsh < 0.1.2-rc.1) — but the
   // signature re-probe's LEGACY session/list arm answers the canonical
   // legacy payload shape (a plain record carrying an items array, the
@@ -618,6 +618,7 @@ test('verifyDshEndpoint flags an old-version dsh destination (positive legacy si
     }
   })
   const stale = await verifyDshEndpoint({ host: '127.0.0.1', port: inconsistentDshPort })
+  assert.equal(calls, 3, 'reuse both 404s and spend the diagnostic budget on session/list')
   assert.equal(stale.ok, false)
   if (!stale.ok) {
     assert.match(stale.detail ?? '', /is a dsh instance/, 'a positive dsh signature wins over the generic not-dsh message')
@@ -2284,11 +2285,34 @@ test('disconnect cancels the terminal re-check cadence (zero spawns)', async t =
   assert.equal(harness.spawnCalls.length, 1, 'a manual disconnect ends the terminal cadence')
 })
 
-test('a direct endpoint never gets the post-KEX readiness extension', async t => {
+test('a direct gateway proves reachability with the identity request, without a second TCP dial', async t => {
+  let sockets = 0
+  let requests = 0
+  const server = createServer((req, res) => {
+    requests++
+    assert.equal(req.url, '/chamber/runtime/status')
+    jsonReply(res, { kind: GATEWAY_RUNTIME_IDENTITY })
+  })
+  server.on('connection', () => { sockets++ })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.close() })
+  const manager = createTransportManager({
+    provider: gatewayProvider, instancesFile: join(tempDir(t), 'instances.json'), logger: silentLogger,
+  })
+  t.after(() => manager.dispose())
+  manager.saveInstances([{ id: 'gateway', label: 'gw', kind: 'gateway', transport: 'http',
+    host: '127.0.0.1', insecureHttp: true, remotePort: (server.address() as AddressInfo).port }])
+  manager.connect('gateway')
+  await waitFor(() => manager.status('gateway')?.phase === 'ready')
+  assert.equal(requests, 1)
+  assert.equal(sockets, 1)
+})
+
+test('a direct endpoint without identity verification polls the port without a post-KEX extension', async t => {
   const harness = makeManager(t, {
     includeDefault: false,
     instances: [{ id: 'g1', label: 'gw', kind: 'gateway', transport: 'http', host: '127.0.0.1', remotePort: 9 }],
-    provider: gatewayProvider,
+    provider: endpointProvider('gateway'),
     options: { readyTimeoutMs: 40, readyExtensionMs: 40, probeIntervalMs: 5, maxRetryAttempts: 0, slowRetryMs: 1_000 },
   })
   harness.setProbe(false)

@@ -57,6 +57,7 @@
     "./workspace-git-flags": "./src/workspace-git-flags.ts",
     "./workspace-mutations": "./src/workspace-mutations.ts",
     "./runtime-management": "./src/runtime-management.ts",
+    "./semver": "./src/semver.ts",
     "./svg-resource-scope": "./src/svg-resource-scope.ts",
     "./package.json": "./package.json"
   },

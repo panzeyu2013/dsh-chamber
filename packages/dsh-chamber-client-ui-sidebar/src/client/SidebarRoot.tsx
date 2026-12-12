@@ -97,7 +97,7 @@ export function SidebarRoot({
   useShortcuts,
   shortcutBridge,
   chamberInstanceId,
-  directoryBrowserT,
+  chamberSourceFingerprint,
   workspaceT,
   t,
   renderSlot,
@@ -192,7 +192,7 @@ export function SidebarRoot({
   // 对话框状态先于会话动作：归档的两段式确认层归 dialogs 所有（单层规则在
   // 那里执行一次），行级归档入口只在宿主拒绝后代 dialogs.openArchiveConfirm 武装它。
   const dialogs = useSidebarDialogs({ servers, painted, chamberInstanceId, runActionWithOutcome, setRowErrors, beginSessionNavigation })
-  const { onOpenArchiveManager, openWorkspaceBrowser, onDeleteWorkspace, openArchiveConfirm, onRenameSession } = dialogs
+  const { onOpenArchiveManager, openWorkspaceBrowser, onDeleteWorkspace, onArchiveWorkspace, openArchiveConfirm, onRenameSession } = dialogs
   const { onForkSession, onNewSession, onArchiveSession, onUnarchiveSession, onPinSession, onMarkSessionRead } =
     useSidebarSessionActions({ runAction, openArchiveConfirm, beginSessionNavigation })
 
@@ -245,6 +245,7 @@ export function SidebarRoot({
     onOpenArchiveManager,
     openWorkspaceBrowser,
     onDeleteWorkspace,
+    onArchiveWorkspace,
     onNewSession,
     onArchiveSession,
     onPinSession,
@@ -259,6 +260,7 @@ export function SidebarRoot({
     wide,
     t,
     chamberInstanceId,
+    chamberSourceFingerprint,
     useShortcuts,
     shortcutSearchWired,
     shortcutAddWired,
@@ -299,7 +301,7 @@ export function SidebarRoot({
     notices,
     showNotice,
   }), [
-    wide, t, chamberInstanceId, useShortcuts, shortcutSearchWired, shortcutAddWired,
+    wide, t, chamberInstanceId, chamberSourceFingerprint, useShortcuts, shortcutSearchWired, shortcutAddWired,
     renderWorkspaceGit, renderSessionSeat, panels, selectPanel,
     usePanelInfo, renderFactorySlot, panelMore, viewPrefs, actions,
     sessionOrderOverride, workspaceOrderOverride,
@@ -414,8 +416,7 @@ export function SidebarRoot({
 
       {/* Expanded, the button carries its own label plus the hover keycap; the
           tooltip is only on the rail. Upstream ui-sidebar SidebarRoot.tsx同款。
-          行内容经 `sidebar.session.action` HOC 层（rc.3 同步）：占用方（如启用的
-          deepseek-chat-import）把按钮作为 children 收到并追加自己的控件；无 occupant
+          行内容经 `sidebar.session.action` HOC 层，扩展可把按钮作为 children 收到并追加自己的控件。无 occupant
           时出口原样渲染 children（renderer 的 display:contents 锚点让按钮仍是行的
           flex 子项，不多一层盒）。只此一处渲染该槽：字标按钮/shell.leading/工作区 + 与
           上游同形不装饰。 */}
@@ -556,7 +557,7 @@ export function SidebarRoot({
         dialogs={dialogs}
         servers={servers}
         t={t}
-        directoryBrowserT={directoryBrowserT}
+        renderFactorySlot={renderFactorySlot}
         workspaceT={workspaceT}
         onNewSession={onNewSession}
       />

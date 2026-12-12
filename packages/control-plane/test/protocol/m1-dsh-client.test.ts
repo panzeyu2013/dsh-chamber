@@ -1,7 +1,7 @@
 /**
  * Protocol-layer self-tests:
  *   - probeHostIdentity: the unified host-identity probe — the fixed-size
- *     session/canOpenWorkspacePath boolean handshake, its legacy session/list
+ *     desktopFiles/canOpen boolean handshake, its legacy session/list
  *     fallback on an HTTP 404 (with the mandatory warn), the boolean-value
  *     requirement, the 64 KiB response cap, and the 401/timeout/abort/
  *     generation semantics;
@@ -181,7 +181,7 @@ test('probeHostIdentity passes on the identity method and never touches session/
     const verdict = await probeHostIdentity(host, { logger: warn.logger })
     assert.equal(verdict, true)
     assert.equal(recorder.calls.length, 1)
-    assert.equal(new URL(recorder.calls[0].url).pathname, '/api/session/canOpenWorkspacePath')
+    assert.equal(new URL(recorder.calls[0].url).pathname, '/api/desktopFiles/canOpen')
     assert.deepEqual(recorder.calls[0].body.payload, { args: {} })
     assert.equal(recorder.calls[0].body.method, HOST_IDENTITY_METHOD)
     // The health-path probe must never read the session list.
@@ -219,6 +219,24 @@ test('probeHostIdentity fails loud on a non-boolean value and a malformed envelo
   })
 })
 
+test('probeHostIdentity: the previous boolean method works on rollback and cannot downgrade on error', async () => {
+  const previous = 'session/canOpenWorkspacePath'
+  for (const value of [false, true, 'malformed', 'unavailable']) {
+    const warn = warnRecorder()
+    await withFetchHandler(routeHost({
+      [previous]: value === 'unavailable' ? async () => new Response('busy', { status: 503 }) : identityAnswer(value),
+    }), async recorder => {
+      const check = probeHostIdentity(uniqueHost(), { logger: warn.logger })
+      if (typeof value === 'boolean') assert.equal(await check, true)
+      else await assert.rejects(check, error => error instanceof RpcTransportError)
+      assert.deepEqual(recorder.calls.map(entry => entry.body.method), ['desktopFiles/canOpen', previous])
+      assert.deepEqual(recorder.calls[1].body.payload, { args: {} })
+      assert.notEqual(recorder.calls[1].body.rpcId, recorder.calls[0].body.rpcId)
+      assert.deepEqual(warn.warnings, [])
+    })
+  }
+})
+
 test('probeHostIdentity: an HTTP 404 with a successful legacy fallback passes WITH a warning', async () => {
   const host = uniqueHost()
   const warn = warnRecorder()
@@ -233,7 +251,7 @@ test('probeHostIdentity: an HTTP 404 with a successful legacy fallback passes WI
   await withFetchHandler(routeHost({ [HOST_IDENTITY_METHOD]: identityAnswer(null, true), [LEGACY_HOST_PROBE_METHOD]: legacyHandler }), async recorder => {
     const verdict = await probeHostIdentity(host, { logger: warn.logger })
     assert.equal(verdict, true)
-    assert.equal(recorder.calls.length, 2, 'identity 404 → legacy fallback')
+    assert.equal(recorder.calls.length, 3, 'both identity methods 404 → legacy fallback')
     assert.equal(legacyCalls, 1)
     assert.equal(warn.warnings.length, 1)
     assert.match(warn.warnings[0], /404/)
@@ -241,8 +259,8 @@ test('probeHostIdentity: an HTTP 404 with a successful legacy fallback passes WI
   })
 })
 
-test('probeHostIdentity: 404 on BOTH methods fails loud WITHOUT a fallback warning', async () => {
-  // A transient modern-tree 404 (routes still mounting) or a both-404 failure
+test('probeHostIdentity: 404 on all methods fails loud WITHOUT a fallback warning', async () => {
+  // A transient modern-tree 404 (routes still mounting) or a triple-404 failure
   // never reaches a fallback — the warning is reserved for the successful
   // legacy fallback that proves a pre-identity tree.
   const host = uniqueHost()
@@ -250,7 +268,7 @@ test('probeHostIdentity: 404 on BOTH methods fails loud WITHOUT a fallback warni
   await withFetchHandler(routeHost({}), async recorder => {
     await assert.rejects(probeHostIdentity(host, { logger: warn.logger }),
       error => error instanceof RpcTransportError && error.code === 'protocol_violation')
-    assert.equal(recorder.calls.length, 2, 'identity 404 + legacy 404')
+    assert.equal(recorder.calls.length, 3, 'both identity methods 404 + legacy 404')
     assert.deepEqual(warn.warnings, [], 'no successful fallback → no warning')
   })
 })
@@ -271,7 +289,7 @@ test('probeHostIdentity: a malformed legacy value slot fails loud WITHOUT a warn
       await assert.rejects(probeHostIdentity(host, { logger: warn.logger }),
         error => error instanceof RpcTransportError && error.code === 'protocol_violation'
           && /malformed value slot/.test(error.message))
-      assert.equal(recorder.calls.length, 2, 'identity 404 + one legacy call')
+      assert.equal(recorder.calls.length, 3, 'both identity methods 404 + one legacy call')
       assert.deepEqual(warn.warnings, [], 'no successful legacy answer → no warning')
     })
   }
@@ -343,7 +361,7 @@ test('probeHostIdentity: a legacy fallback that throws non-404 propagates that f
   }), async recorder => {
     await assert.rejects(probeHostIdentity(host, { logger: warn.logger }),
       error => error instanceof RpcTransportError && error.status === 503)
-    assert.equal(recorder.calls.length, 2)
+    assert.equal(recorder.calls.length, 3)
     assert.deepEqual(warn.warnings, [], 'only a SUCCESSFUL legacy fallback warns')
   })
 })
@@ -420,13 +438,13 @@ test('probeHostIdentity warns at most once per baseUrl for a persistent legacy h
     assert.equal(await probeHostIdentity(host, { logger: warn.logger }), true)
     assert.equal(warn.warnings.length, 1, 'first successful fallback warns')
     assert.equal(await probeHostIdentity(host, { logger: warn.logger }), true)
-    assert.equal(recorder.calls.length, 4, 'both probes keep falling back per call')
+    assert.equal(recorder.calls.length, 6, 'both probes keep falling back per call')
     assert.equal(warn.warnings.length, 1, 'the second successful fallback on the same host stays silent')
   })
 })
 
 test('probeHostIdentity: a transient modern-tree 404 window never warns and self-heals', async () => {
-  // The identity route is not mounted yet (spawn window): identity 404 +
+  // The identity route is not mounted yet (spawn window): both identity methods 404 +
   // legacy 404 fail loud WITHOUT a warning (no fallback happened). Once the
   // identity route mounts, the probe passes directly — still no warning.
   const host = uniqueHost()
@@ -442,7 +460,7 @@ test('probeHostIdentity: a transient modern-tree 404 window never warns and self
       await assert.rejects(probeHostIdentity(host, { logger: warn.logger }),
         error => error instanceof RpcTransportError && error.code === 'protocol_violation')
     })
-    assert.deepEqual(warn.warnings, [], 'a both-404 transient window is quiet')
+    assert.deepEqual(warn.warnings, [], 'a triple-404 transient window is quiet')
     recorder.setHandler(async entry => {
       if (entry.body.method === HOST_IDENTITY_METHOD) {
         return jsonResponse({ type: 'server-response', rpcId: entry.body.rpcId, result: { ok: true, value: true } })

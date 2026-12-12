@@ -26,13 +26,13 @@ function tempBase(t: { after(fn: () => void): void }): string {
 /** A UDS HTTP server that answers the dsh identity handshake like a real host. */
 async function identityServer(socketPath: string) {
   const server = createServer((req, res) => {
-    if (req.method === 'POST' && req.url === '/api/session/canOpenWorkspacePath') {
+    if (req.method === 'POST' && req.url === '/api/desktopFiles/canOpen') {
       const chunks: Buffer[] = []
       req.on('data', chunk => chunks.push(Buffer.from(chunk)))
       req.on('end', () => {
         let envelope: { type?: unknown; rpcId?: unknown; method?: unknown } | null = null
         try { envelope = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { envelope = null }
-        if (envelope?.type === 'client-request' && envelope.method === 'session/canOpenWorkspacePath'
+        if (envelope?.type === 'client-request' && envelope.method === 'desktopFiles/canOpen'
           && typeof envelope.rpcId === 'string') {
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(JSON.stringify({ type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: true } }))

@@ -21,10 +21,12 @@ import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/c
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
 import type { ContextMenuButtonProps, UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type { DirectoryBrowserDialogProps } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 import type { ShortcutBridgeReady } from '../shortcut-bridge.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
+    'directory.browser.dialog': { scope: 'root'; props: DirectoryBrowserDialogProps }
     'contextMenu.button': { scope: 'root'; props: ContextMenuButtonProps }
     'sidebar.panel.icon': {
       scope: 'root'
@@ -240,9 +242,8 @@ export type SidebarRootInjected = {
   /** chamber: the immutable per-entry instance id this ctx's shell belongs to
    *  (installed by AppWebEntry.configureContext); the list highlights it. */
   chamberInstanceId?: string
-  /** chamber: the directory-browser dialog's copy (`directory-browser` namespace,
-   *  mounted by every boot); the wire calls come from each source's own ctx. */
-  directoryBrowserT: Translate
+  /** Identity of the mounted shell, independent of the row's current aggregate. */
+  chamberSourceFingerprint?: string
   workspaceT: Translate
   /** Page shortcut bridge readiness (P1-4): false hides the matching keycap/aria
    *  while the button itself stays usable. */

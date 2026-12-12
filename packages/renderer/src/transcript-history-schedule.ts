@@ -1,7 +1,6 @@
-import { shouldRunBackgroundPhase } from './background-phase.ts'
+import { shouldRunBackgroundPhase, subscribeForegroundPhase } from './background-phase.ts'
 import { afterNextPaint } from './frame-coalescer.ts'
 import type { ViewStore } from './host/view-store.ts'
-import { subscribeShellVisibility } from './shell-visibility.ts'
 
 type Cancel = () => void
 type ScheduleHistory = (source: string, run: () => void) => Cancel
@@ -17,12 +16,10 @@ const inputEvents = ['wheel', 'touchmove', 'scroll', 'keydown', 'beforeinput', '
 const surface: HistorySurface = {
   visible: () => shouldRunBackgroundPhase(document.visibilityState),
   observe(onPhase, onInput) {
-    const unsubscribe = subscribeShellVisibility(onPhase)
-    document.addEventListener('visibilitychange', onPhase)
+    const unsubscribe = subscribeForegroundPhase(onPhase)
     for (const type of inputEvents) document.addEventListener(type, onInput, { capture: true, passive: true })
     return () => {
       unsubscribe()
-      document.removeEventListener('visibilitychange', onPhase)
       for (const type of inputEvents) document.removeEventListener(type, onInput, true)
     }
   },

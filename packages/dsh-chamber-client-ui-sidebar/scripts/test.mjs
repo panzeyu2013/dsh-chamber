@@ -32,6 +32,7 @@ export const GROUPS = {
     'test/session-rows/drag-over-state.test.ts',
     // P1-2 拖拽边缘滚动：纯速度/边界 + document capture/stop/padding suppress 源码锁。
     'test/session-rows/drag-edge-scroll.test.ts',
+    'test/session-rows/session-drop.test.ts',
     'test/session-rows/derive.test.ts',
     // N-ctx 完成修正臂（官方 completionUnread 之外的唯一 App 侧状态）；facts-merge /
     // ordering / label / search-archive 契约在 derive.test.ts。
@@ -119,6 +120,7 @@ export const GROUPS = {
     'test/session-state/session-mutations.test.ts',
     // 归档两段式的纯逻辑：失败分类 + 活动家族 → 文案行（官方 activityLine 的逐分支对照）。
     'test/session-state/session-archive-confirm.test.ts',
+    'test/session-state/workspace-archive.test.ts',
     'test/session-state/workspace-drag-order.test.ts',
     'test/session-state/workspace-git-flags.test.ts',
     'test/session-state/view-prefs.test.ts',

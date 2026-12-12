@@ -5,7 +5,7 @@
  * the renderer inserts its `display: contents` `[data-slot]` anchor between the
  * row and the content, so the row's flex children are the buttons themselves and
  * no wrapper box joins the row. These values are what lets an occupant's square
- * control (36px rail / 38px wide, e.g. deepseek-chat-import's import trigger) sit
+ * control (36px rail / 38px wide) sit
  * beside the button; they follow upstream rc.3's layout but keep chamber's own
  * rhythm (2px inset / 12px below).
  *

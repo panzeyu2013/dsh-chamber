@@ -561,13 +561,14 @@ test('C16: a vendor export that is renamed/removed as a function fails', () => {
   assert.match(renamed.failures.join('\n'), /不再以 export function stripClientSuffix 导出/)
 })
 
-test('C16 enforces specifically registered const, interface and type declarations', () => {
-  const symbols = ['Catalog', 'Entry', 'Result']
-  const entries = [{ ...VENDOR_ENTRY, symbols, exportKinds: { Catalog: 'const', Entry: 'interface', Result: 'type' } }]
+test('C16 enforces specifically registered class, const, interface and type declarations', () => {
+  const symbols = ['Catalog', 'Entry', 'Result', 'Store']
+  const entries = [{ ...VENDOR_ENTRY, symbols, exportKinds: { Catalog: 'const', Entry: 'interface', Result: 'type', Store: 'class' } }]
   const imports = [vendorImport({ symbols })]
-  const code = 'export const Catalog = []; export interface Entry {}; export type Result = Entry'
+  const code = 'export const Catalog = []; export interface Entry {}; export type Result = Entry; export class Store {}'
   const verdict = text => vendorSourceVerdict({ entries, imports, vendorSources: { [VENDOR_FILE]: text } })
   assert.ok(verdict(code).ok)
+  assert.match(verdict(code.replace('export class Store', 'export interface Store')).failures.join('\n'), /export class Store/u)
   assert.match(verdict(code.replace('export const Catalog', 'export type Catalog')).failures.join('\n'), /export const Catalog/u)
 })
 

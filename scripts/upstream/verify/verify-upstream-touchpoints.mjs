@@ -760,6 +760,7 @@ for (const fork of FORKS) {
       ['packages/dsh-client-connection/package.json', { anchor: true, reason: 'fork 副本版本 = 上游基线' }],
       ['packages/dsh-client-web/package.json', { anchor: true, reason: 'fork 副本版本 = 上游基线' }],
       ['packages/dsh-api-gateway/package.json', { anchor: true, reason: 'fork 副本版本 = 上游基线' }],
+      ['packages/dsh-chamber-client-ui-sidebar/src/client/workspace-archive.ts', { anchor: false, reason: '首个提供 workspace/archiveAllSessions 的宿主版本，供跨版本来源判定' }],
       ['packages/control-plane/src/rpc-envelope.ts', { anchor: false, reason: 'HOST_IDENTITY_METHOD_SINCE：身份探针「自哪一代起注册」的唯一常量（历史事实，不等于 current）' }],
       ['packages/dsh-runtime/src/runtime-probes.ts', { anchor: false, reason: '上条常量的跨包镜像（本包不依赖控制面）' }],
     ])

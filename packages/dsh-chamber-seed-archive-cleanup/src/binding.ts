@@ -101,12 +101,11 @@ export function makeHostBinding(ctx: HostCtxServices): ArchiveCleanupHost {
           'archiveCleanup: sessionPersistence.list() did not answer an array — refusing the read (pinned-vendor surface drift)',
         )
       }
-      // list() answers SessionPersistenceSnapshot[] — the header is the snapshot's `header` field.
-      const headers = snapshots.map(snapshot => (snapshot as { header?: unknown } | undefined)?.header)
-      for (const header of headers) assertHeaderShape(header)
-      for (const header of headers) {
-        const typed = header as SessionHeaderLike
-        if (!byId.has(typed.id)) byId.set(typed.id, typed)
+      // The persisted snapshot and live query record both carry a nested header.
+      for (const snapshot of snapshots) {
+        const header = snapshot?.header
+        assertHeaderShape(header)
+        if (!byId.has(header.id)) byId.set(header.id, header)
       }
       sawEnumeration = true
     }

@@ -7,19 +7,20 @@
  * 默认组合回落一个 chamber 自有的时钟快捷键。本模块只拥有回落表与默认组合投影，点击链与
  * 激活语义在 ServerSectionHeader / index.ts。
  */
-import { IconBranchOutlineRegular, IconClockOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconBranchOutlineRegular, IconClockOutlineRegular, IconPaperPlaneOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ReactNode } from 'react'
 import type { PagePanelAxisEntry } from '@dsh-chamber/dsh-chamber-client-core'
 
 /**
  * 已知上游面板 id 的字形回落表（本壳不能 import 上游插件组件——它们不在本 bundle 里，且
  * 每个来源的 glyph 由该来源自己 ctx 的 renderSlot 渲染；非活动来源没有可用的 renderSlot
- * 绑定，只能按 id 使用对应的原语字形）。Schedules 来自默认组合；Forge 审阅只在已发布的轴中出现。
+ * 绑定，只能按 id 使用对应的原语字形）。Schedules 来自默认组合，Forge 审阅与 IM 机器人只在已发布的轴中出现。
  * **上游新增 panellist 注册者时必须在此补映射并上报待裁**；未映射的 id 不渲染。
  */
 const FOREIGN_PANEL_GLYPHS: Readonly<Record<string, ReactNode>> = {
   schedules: <IconClockOutlineRegular size={14} />,
   'forge-review': <IconBranchOutlineRegular size={14} />,
+  'im-bots': <IconPaperPlaneOutlineRegular size={14} />,
 }
 
 /**

@@ -336,9 +336,12 @@ test('every RENDERED runtime row field rides the report signature (factAt, quant
   assert.match(clientCore, /const FACT_AT_SIGNATURE_BUCKET_MS = 1_000/, 'factAt 的签名桶宽必须是 1000ms')
   assert.match(
     clientCore,
-    /const factAtBucket = factAt > 0 \? Math\.floor\(factAt \/ FACT_AT_SIGNATURE_BUCKET_MS\) : ''/,
+    /return factAt > 0 \? Math\.floor\(factAt \/ FACT_AT_SIGNATURE_BUCKET_MS\) : ''/,
     'factAt 只签量化桶（0/缺席同为「无观察者事实」，不制造 churn）',
   )
+  assert.ok(clientCore.includes('const factAtBucket = factAtSignatureBucket(facts.factAt ?? 0)'))
+  const mux = stripComments(readFileSync(new URL('../../src/source-mux-facts.ts', import.meta.url), 'utf8'))
+  assert.ok(mux.includes('factAtSignatureBucket(row.factAt)'), '两条事实路径必须共用发布桶')
   assert.ok(!clientCore.includes("? facts.factAt : ''"), '不得回到按原始 factAt 签名（那是发布风暴的来源）')
 })
 

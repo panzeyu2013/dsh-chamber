@@ -64,6 +64,7 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   // alpha.3: ui-slots / ui-primitives / ui-dockkit are `immediately` dynamic client
   // packages (each carries `dsh.client`). The composite answers all three client faces
   // through covered factories, so the host rows are deduped here; nothing is seeded.
+  '@deepseek-ai/dsh-client-ui-react',
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-primitives',
   '@deepseek-ai/dsh-client-ui-dockkit',
@@ -127,6 +128,7 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   // Directory picking: the composite pins the `browse` interaction (the host pins
   // the same per spawn), so the picker-auto-mounted browse row is covered too.
   '@deepseek-ai/dsh-client-ui-directory-picker-browse',
+  '@deepseek-ai/dsh-host-directory-picker-auto',
   '@deepseek-ai/dsh-client-ui-permission-presets',
   // The session-log export client is composite-covered (deferred) for the same
   // reason as file-upload: its vendor bundle builds a same-origin absolute export
@@ -198,8 +200,7 @@ export const CHAMBER_COVERED_IDS: readonly string[] = [
   // document-relative open-in-app/* routes, which resolve to the control-plane
   // origin this composite page is served from (only host-graph bundle urls get
   // the per-instance prefix — host-graph.ts toExtraRows; the control plane answers
-  // the SPA fallback HTML, which the controller's json() rejects and swallows as an
-  // empty app list), and the official HOST half is disabled by the per-spawn overlay
+  // the catalog request with 404, which the controller treats as an empty app list), and the official HOST half is disabled by the per-spawn overlay
   // while dsh-chamber-seed-open-in is seeded — so both directory entries render null
   // here. The effective directory-open entry is
   // @dsh-chamber/dsh-chamber-client-ui-open-in (id open-in) in BOTH slots (header
@@ -242,6 +243,7 @@ export const CHAMBER_COVERED_FACTORY_IDS: readonly string[] = [
   // the seed registers it before any bundle executes and a second registration is
   // boot-fatal. C3: ui-primitives joins here — a platform word the seed dropped
   // (factory only).
+  '@deepseek-ai/dsh-client-ui-react',
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-primitives',
   // the docking-kit word answered by the composite factory.
@@ -286,4 +288,5 @@ export const CHAMBER_COVERED_FACTORY_IDS: readonly string[] = [
   '@deepseek-ai/dsh-client-ui-approval',
   '@deepseek-ai/dsh-client-file-upload',
   '@deepseek-ai/dsh-client-ui-directory-picker-browse',
+  '@deepseek-ai/dsh-host-directory-picker-auto',
 ]

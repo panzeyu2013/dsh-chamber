@@ -137,7 +137,7 @@ export function createStartupTransactionRunner(deps: StartupTransactionDeps): St
             // must agree, or exact-set drift fails a healthy activation.
             hostDomainNames,
             // The legacy identity-method fallback must never be silent: a
-            // legacy answer proves this tree predates session/canOpenWorkspacePath.
+            // legacy answer means neither fixed-size method is registered.
             warn: line => logger.warn(sanitizeErrorText(line, PROBE_TEXT_KEEP_TOKENS)),
             legacyShape: isLegacyHostProbeValue,
             call: async (url, method, payload, opts) => {

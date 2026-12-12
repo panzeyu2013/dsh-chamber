@@ -173,7 +173,30 @@ test('the session row also writes the covered drop-zone MIME', () => {
     )), 'utf8')
     assert.match(drop, /SESSION_DRAG_TYPE: SessionDragType = 'application\/x-dsh-session'/u,
       'the ui-subagent overlay reads application/x-dsh-session; renaming our payload would silently kill the drop')
+    const reference = read('../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-reference/src/client/session-drop.ts')
+    assert.match(reference, /SESSION_DRAG_TYPE: SessionDragType = 'application\/x-dsh-session'/u)
+    assert.match(reference, /sessionId === dragged/u, 'the composer excludes self-references')
+    assert.match(reference, /!drops\.editable\(composerId\) \|\| !input\.canInsertReferences\(\)/u,
+      'the upstream handler rechecks the input at drop time')
   })
+})
+
+seeIt('the optional sidebar entries and document preview are owned by their upstream plugins', () => {
+  const upstream = (path: string) => stripComments(read('../../../../vendor/harness-packages/@deepseek-ai/' + path))
+  const im = upstream('dsh-client-ui-im-connector/src/client/mount.ts')
+  assert.match(im, /PANEL_ID = 'im-bots'/u)
+  assert.match(im, /name: 'main', key: PANEL_ID/u)
+  assert.match(im, /name: 'sidebar\.panellist', id: PANEL_ID/u)
+  const review = upstream('dsh-experimental-client-ui-forge/src/client/review-page/review-mount.ts')
+  assert.match(review, /name: 'sidebar\.right\.pane\.tab', key: REVIEW_ID/u)
+  assert.match(review, /name: 'sidebar\.right\.pane\.tab\.title', key: REVIEW_ID/u)
+  const sidechat = upstream('dsh-client-ui-sidechat/src/client/mount.ts')
+  assert.match(sidechat, /name: 'sidebar\.right\.tab\.guide\.entry'/u)
+  const preview = 'dsh-client-ui-sidebar-documentpreview/src/'
+  assert.match(upstream(preview + 'index.ts'), /newFilePreview: z\.boolean\(\)\.default\(false\)/u)
+  const body = upstream(preview + 'client/source/index.ts')
+  assert.match(body, /newFilePreview\.get\(\) === true/u)
+  assert.match(body, /whileEnabled\(\(\) => ctx\.slots\.inject\('sidebar\.right\.tab\.document'/u)
 })
 
 seeIt('the trailing factory and pin store match the pinned sidebar', () => {

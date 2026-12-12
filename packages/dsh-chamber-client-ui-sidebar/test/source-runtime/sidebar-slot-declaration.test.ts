@@ -38,6 +38,12 @@ const shell = readdirSync(clientDir, { recursive: true, encoding: 'utf8' })
   .map(name => stripComments(readFileSync(join(clientDir, name), 'utf8')))
   .join('\n')
 
+test('the add-workspace dialog uses the public factory with the selected source’s two callbacks', () => {
+  assert.match(slots, /'directory\.browser\.dialog': \{ scope: 'root'; props: DirectoryBrowserDialogProps \}/u)
+  assert.match(shell, /renderFactorySlot\('directory\.browser\.dialog', \{\s*open: true,\s*listDirectory: browseListDirectory,\s*createDirectory: browseCreateDirectory,/u)
+  assert.doesNotMatch(shell, /ui-directory-picker-browse\/src\//u)
+})
+
 test('sidebar.workspaces is declared for registrant compatibility but never rendered', () => {
   assert.match(slots, /'sidebar\.workspaces': \{/, 'the declaration must stay: revoking it silently drops the official registrant')
   assert.match(slots, /owner: \{ wide: boolean; expandSidebar: \(\) => void \}/, 'the owner type stays wire-compatible with the official declaration')
@@ -64,8 +70,7 @@ test('the sidebar declares each transferred session-row seat once', () => {
 })
 
 test('sidebar.session.action is declared as an rc.3 HOC layer and rendered once with its row content', () => {
-  // rc.3 同步：上游 ui-sidebar 新增的通用扩展槽（当前占用者 = optional 包
-  // deepseek-chat-import 的导入入口）。两处声明缺一不可：SlotMap 是型别面，运行时
+  // 上游 ui-sidebar 的通用扩展槽。两处声明缺一不可。SlotMap 是型别面，运行时
   // children 表才是 registrant 的解析目标——只留型别会让 slots.inject 永久等待（静默
   // 缺席、不报错；与上面 `sidebar.workspaces` 同一失效形态）。
   assert.match(slots, /'sidebar\.session\.action': \{ kind: 'hoc'; scope: 'root'; owner: SidebarSessionActionOwnerProps \}/,

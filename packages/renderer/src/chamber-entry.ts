@@ -30,6 +30,7 @@ import {
 } from './required-extra-rows.ts'
 import { syncedConfigActivationFor } from './synced-config.ts'
 import { withLocaleOwnership } from './locale-ownership.ts'
+import { shouldRunBackgroundPhase, subscribeForegroundPhase } from './background-phase.ts'
 import { isChamberSourceId } from './transport-source.ts'
 import { isRemoteSourceProof } from '@dsh-chamber/dsh-chamber-wire'
 import { installChamberBrowser, installChamberForward } from './chamber-forward-adapter.ts'
@@ -79,6 +80,9 @@ import * as UiDockkit from '@deepseek-ai/dsh-client-ui-dockkit/client'
 // alpha.3: the slots library's client face. The seed no longer carries the word (the
 // package became an `immediately` client plugin), so this factory answers every
 // `@deepseek-ai/dsh-client-ui-slots/client` require edge of the extra host rows.
+// The page seed already owns the five modules this row normally provides.
+// Use only its source entry so a host bundle cannot install another React.
+import * as UiReact from '@deepseek-ai/dsh-client-ui-react/client'
 import * as UiSlots from '@deepseek-ai/dsh-client-ui-slots/client'
 // The current pin makes ui-responsive a SERVICE provider (`uiResponsive`, default-exported
 // class). Covered conversation families hard-inject it, so it is covered AND mounted here —
@@ -135,12 +139,18 @@ import * as UiCommands from '@deepseek-ai/dsh-client-ui-commands/client'
 import * as UiInputTrigger from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import * as UiWorkspace from '@deepseek-ai/dsh-client-ui-workspace/client'
 import * as UiModelSelection from '@deepseek-ai/dsh-client-ui-model-selection/client'
-// Directory picking: native|browse occupy the same `single` directoryFlow holes of
-// ui-workspace, so exactly ONE surface may register per ctx. Chamber pins `browse` for
-// EVERY managed host (the host-side picker-auto resolves browse for SSH-launched local
-// hosts and for headless remotes alike), so the hero and sidebar share the same in-app
-// directory browser and the OS chooser is never surfaced.
+// The page serves every source with the browse backend. The official router
+// fills the three directory flows and the provider supplies the dialog factory.
+import * as DirectoryPickerAuto from '@deepseek-ai/dsh-host-directory-picker-auto/client'
+import { DIRECTORY_PICKER_BACKEND_KEY } from '@deepseek-ai/dsh-host-directory-picker-auto/src/advertisement.ts'
 import * as UiDirectoryPickerBrowse from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
+
+// The coordinator is page-wide. WKWebView can remain document-visible
+// while the host window is entirely occluded.
+UiGit.setGitVisibilityEvents({
+  read: () => shouldRunBackgroundPhase(document.visibilityState) ? 'visible' : 'hidden',
+  onChange: subscribeForegroundPhase,
+})
 
 // ── Deferred families: dynamic-import chunks, fetched in parallel and registered after
 // ── arrival. Each roster row pairs the boot-graph ID with its chunk loader — a
@@ -528,6 +538,7 @@ export function apply(ctx: Context): void {
   register('@deepseek-ai/dsh-client-ui-approval', UiApproval)
   // Directory-picker `browse` face for every instance; the host pins the same capability.
   register('@deepseek-ai/dsh-client-ui-directory-picker-browse', UiDirectoryPickerBrowse)
+  register('@deepseek-ai/dsh-host-directory-picker-auto', DirectoryPickerAuto)
   // Page-level forward bridge (design 28): the trusted preload/Swift shim owns
   // `window.dshChamber.forward` (the wire contract); the deferred remote-browser
   // launcher probes `ctx.chamberForward`. Install the ONE wire→launcher
@@ -690,6 +701,7 @@ const COVERED_FACTORIES: ReadonlyArray<readonly [id: string, factory: ClientPlug
   ['@deepseek-ai/dsh-client-ui-primitives', coveredFactory(UiPrimitives)],
   // The docking-kit word: factory only, never ctx.plugin'd.
   ['@deepseek-ai/dsh-client-ui-dockkit', coveredFactory(UiDockkit)],
+  ['@deepseek-ai/dsh-client-ui-react', coveredFactory(UiReact)],
   ['@deepseek-ai/dsh-client-ui-slots', coveredFactory(UiSlots)],
   // The module-table face of the service provider; `register()` below provides uiResponsive.
   ['@deepseek-ai/dsh-client-ui-responsive', coveredFactory(UiResponsive)],
@@ -719,7 +731,12 @@ const COVERED_FACTORIES: ReadonlyArray<readonly [id: string, factory: ClientPlug
   ['@deepseek-ai/dsh-client-ui-approval', coveredFactory(UiApproval)],
   ['@deepseek-ai/dsh-client-file-upload', coveredFactory(FileUpload)],
   ['@deepseek-ai/dsh-client-ui-directory-picker-browse', coveredFactory(UiDirectoryPickerBrowse)],
+  ['@deepseek-ai/dsh-host-directory-picker-auto', coveredFactory(DirectoryPickerAuto)],
 ]
+
+// Chamber serves its own index instead of the host's injected HTML. This
+// page-level advertisement selects only the UI, each ctx owns its own RPCs.
+Object.assign(globalThis, { [DIRECTORY_PICKER_BACKEND_KEY]: { kind: 'browse' } })
 
 /** Factory-form self-registration: body runs once, at materialization. */
 const factory: ClientPluginHandoff['factory'] = () => ({ inject, apply })

@@ -3,8 +3,16 @@
  * `appendPluginRecord` call, split from the pure payload module so the payload stays
  * testable without the host runtime.
  */
-import { appendPluginRecord, type Session } from '@deepseek-ai/dsh-session'
+import * as sessionApi from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { ENTERED_RECORD, type EnteredWorktreeRecord } from './enter-record.ts'
+
+// Older managed and attached Hosts publish the writer on the Session contract.
+// Probe the actual export so a rollback never tries to resolve a missing store.
+const { appendPluginRecord } = 'appendPluginRecord' in sessionApi
+  ? sessionApi
+  : await import('@deepseek-ai/dsh-session-store')
+if (typeof appendPluginRecord !== 'function') throw new TypeError('Missing Session plugin record writer')
 
 /**
  * The vendor writer narrowed to the seed's needs.

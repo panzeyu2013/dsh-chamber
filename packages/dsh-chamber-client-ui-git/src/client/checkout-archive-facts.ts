@@ -53,6 +53,7 @@ export async function fetchCheckoutArchiveFacts(
     instance.sessions.map(session => ({
       sessionId: session.sessionId,
       blank: session.blank,
+      ...(session.origin === undefined ? {} : { origin: session.origin }),
       ...(session.workingDirectory === undefined ? {} : { workingDirectory: session.workingDirectory }),
       ...(session.cwd === undefined ? {} : { cwd: session.cwd }),
       ...(session.parentSessionId === undefined ? {} : { parentSessionId: session.parentSessionId }),

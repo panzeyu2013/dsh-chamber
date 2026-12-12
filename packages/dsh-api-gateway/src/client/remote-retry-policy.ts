@@ -1,9 +1,8 @@
 /**
- * Carrier-retry pacing for {@link RemoteStream}: upstream treats a second carrier
- * failure inside one live generation as terminal and the session controller latches
- * it, so the surface never reopens — yet a mux socket can legitimately die several
- * times per generation, so this lane paces and reopens instead of escaping (delay
- * math only, pure). Ceiling = the connection lane's own `backoffMaxMs` default
+ * Carrier-retry pacing for {@link RemoteStream}. A shared socket loss waits for
+ * the replacement generation. Individual failures during one live generation
+ * keep retrying with backoff, including after the second failure that upstream
+ * makes terminal. Ceiling = the connection lane's own `backoffMaxMs` default
  * (10_000); base 250 is half its `backoffBaseMs` (500), since a stream reopen is
  * cheaper than a transport restart. The base opening deadline and the
  * silent-teardown floor live in the shared stream-state tables, read by the mux client.

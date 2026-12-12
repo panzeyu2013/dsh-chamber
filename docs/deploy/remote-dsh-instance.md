@@ -8,7 +8,7 @@
 
 在远端 loopback 上启动 dsh web profile。Chamber 由本地前端提供界面，经 SSH 与 `/api/i/dsh-<id>/*` 同源反代访问远端 API。
 
-> **BrowserAuth 兼容性**：官方 dsh web profile 的宿主启用 browser-auth 门——每个 `/api` 请求与 `/api/remote.mux` 升级都必须携带启动期签发的签名 cookie，换取它的 launch token 只出现在宿主进程的启动输出里，桌面只在同机 spawn 时捕获、SSH 附着没有取得面。桌面经 SSH 的身份探测（`POST /api/session/canOpenWorkspacePath`）因此会得到 HTTP 401 并终态失败：裸 dsh 的 SSH 接入只适用于不带该门的远端部署（旧版本或其它不带该门的部署形态）。远端带门时请按 [deploy-gateway.md](./deploy-gateway.md) 部署 Gateway，并以 `gateway` 目标接入。
+> **BrowserAuth 兼容性**。官方 dsh web profile 要求每个 `/api` 请求和 `/api/remote.mux` 升级携带签名 Cookie。桌面只能在同机启动宿主时捕获换取 Cookie 的启动令牌。经 SSH 接入裸 dsh 时，身份探测先请求 `POST /api/desktopFiles/canOpen`，仅当返回 HTTP 404 时才尝试旧版方法。HTTP 401 会终止接入，SSH 隧道本身可能正常。仅未启用该认证的部署可使用裸 dsh 接入。需要认证的远端请按 [Gateway 部署说明](./deploy-gateway.md) 部署，并以 `gateway` 目标连接。
 
 1. 环境要求 — systemd Linux、Node.js 满足 pin 的 dsh 运行期 `engines`（单源 = 仓库 `package.json` / `.nvmrc`；安装器与 CI 同判）、chamber桌面机器对该服务器的SSH访问
 （密钥认证；桌面经SSH驱动 `systemctl`）。

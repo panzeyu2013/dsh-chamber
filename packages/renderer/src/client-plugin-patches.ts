@@ -2,14 +2,14 @@
  * Page-level runtime patch table for host-graph client plugin bundles.
  *
  * WHY. The chamber N-ctx page is ONE document for N instances: a plugin that resolves
- * its host route against `document.baseURI` (the upstream chat-import upload does) lands
+ * its host route against `document.baseURI` (the upstream chat-import account and ZIP flows do) lands
  * on the control-plane origin instead of its instance, which drives the owner-only
  * upload route to the management API (404 JSON). The chamber per-entry contract for
  * client plugins is `ctx.get('chamberBasePath')` (design 09 §4); a plugin that predates
  * that contract cannot be fixed in the shell's own packages without patching the
  * published bundle text. This module is the PURE declaration half of that mechanism
  * (zero imports, so the upgrade-time verifier imports this file directly): the patch
- * table (the chat-import upload base and the document-preview image and HTML adapters),
+ * table (both chat-import bases and the proxy upload cap and the document-preview image and HTML adapters),
  * the URL classification, each entry's anchor rewriter and probe
  * declaration, the sourceURL sanitizer, and the per-entry anchor-miss policy decision
  * (`refuse` or `degrade-unpatched`). The loading half (page-budget text read, 30s loader
@@ -29,12 +29,11 @@
  * `new Function` depends on the page CSP's `script-src 'unsafe-eval'` (the control-plane
  * page sends it); a CSP tightening that drops it breaks this mechanism loudly.
  *
- * ANCHOR-MISS POLICY (per entry, design 09 §4). Both anchors must appear exactly once.
- *  - `refuse` (optional rows): a bundle whose shape no longer matches is REFUSED (never
+ * ANCHOR-MISS POLICY (per entry, design 09 §4). Each required anchor must appear exactly once.
+ *  - `refuse` (source-bound writes): a bundle whose shape no longer matches is REFUSED (never
  *    silently loaded unpatched); the refusal is a plain load failure, so the row reports
- *    `bundle-load-failed` (reason + anchor count) and a kept-row failure makes that
- *    instance's WHOLE shell boot fail — the intended trade-off where a wrong-origin
- *    upload is worse than a failed boot;
+ *    `bundle-load-failed` (reason + anchor count). After bounded retries the host
+ *    graph omits the incompatible Chat Import client so other rows can still boot;
  *  - `degrade-unpatched` (CORE official rows only, gated by the per-pin artifact
  *    verifier): the loader reports the miss through its optional callback and loads the
  *    served text through the untouched script-element path — the instance still boots
@@ -66,7 +65,7 @@ export interface ClientPluginPatch {
   /** The exact literal anchors, in served-text order (the upgrade verifier greps these). */
   readonly anchorTexts: readonly string[]
   /**
-   * What a non-matching anchor means for this row (design 09 §4): optional rows keep the
+   * What a non-matching anchor means for this row (design 09 §4): source-bound writes keep the
    * fail-closed `refuse`; a CORE official row degrades to the untouched script-element
    * load path so a version-skewed instance still boots (the per-pin verifier gates that
    * only the registered core row may opt in).
@@ -92,7 +91,7 @@ export interface ClientPluginPatch {
  */
 export const PATCHED_UPLOAD_BASE_EXPRESSION = 'basePath===void 0?document.baseURI:new URL(basePath+`/`,document.baseURI).href'
 
-/** The DeepSeek chat export importer (optional, enabled per instance). */
+/** DeepSeek chat import (account and archive, or just archives on older hosts). */
 export const CHAT_IMPORT_PACKAGE_ID = '@deepseek-ai/dsh-deepseek-chat-import'
 
 /**
@@ -104,7 +103,18 @@ export const CHAT_IMPORT_UPLOAD_ANCHOR =
   'function uploadArchive(file,workspaceId,onProgress,signal){const url=new URL(`${UPLOAD_ROUTE}?${new URLSearchParams({workspaceId}).toString()}`,document.baseURI)'
 
 /** The one call site inside `registerUi(ctx)`, where the per-entry Context is in scope. */
-export const CHAT_IMPORT_CALL_ANCHOR = 'const answer=await uploadArchive(file,workspaceId,onProgress,signal);'
+export const CHAT_IMPORT_CALL_ANCHOR = 'await uploadArchive(file,workspaceId,onProgress,signal)'
+// Keep this table import-free. The verifier suite checks the byte cap against
+// proxy-forward.MAX_REQUEST_BODY_BYTES and HTTP_SERVER_LIMITS.expectContinueMaxBytes.
+const PROXY_UPLOAD_BYTES = 300 * 1024 * 1024
+const ARCHIVE_LIMIT = 'const limit=limits.value.maxUploadBytes;if(file.size>limit)'
+const ARCHIVE_ANCHORS = [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR, ARCHIVE_LIMIT]
+const ACCOUNT_FUNCTION = 'function importFromAccount(workspaceId,client,onProgress,signal){'
+const ACCOUNT_URL = 'new URL(ACCOUNT_ROUTE,document.baseURI)'
+const ACCOUNT_CALL = 'await importFromAccount(workspaceId,accountUi.clientMetadata(ctx.locale.getSnapshot().active),onProgress,signal)'
+const IMPORT_ANCHORS = Object.freeze([
+  ...ARCHIVE_ANCHORS, ACCOUNT_FUNCTION, ACCOUNT_URL, ACCOUNT_CALL,
+])
 
 /** Count non-overlapping literal occurrences of one anchor. */
 function anchorCount(text: string, anchor: string): number {
@@ -118,30 +128,32 @@ function anchorCount(text: string, anchor: string): number {
 }
 
 /**
- * Fill the chat-import upload route's missing per-entry base into one served bundle.
- * The upload function takes the base as an argument and the call site passes the
- * plugin Context's effective base path (absent on a native dsh page → document base).
- * @param text - the served combo script text.
- * @returns the patched text, or null when either anchor is missing or duplicated.
+ * Bind both writes to the calling context. Preserve the upstream too-large
+ * feedback for files above either the host or proxy cap. Only accept the legacy
+ * archive-only shape when the bundle contains no trace of the account route.
+ * The upgrade verifier always requires the full current set of anchors.
  */
 export function applyChatImportUploadBasePatch(text: string): string | null {
-  const anchors = [CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR] as const
-  for (const anchor of anchors) {
-    if (anchorCount(text, anchor) !== 1) return null
+  const legacy = text.includes('const answer=await uploadArchive(file,workspaceId,onProgress,signal);')
+    && !/importFromAccount|ACCOUNT_ROUTE|deepseek-chat-import\/account/.test(text)
+  const required = legacy ? ARCHIVE_ANCHORS : IMPORT_ANCHORS
+  if (required.some(anchor => anchorCount(text, anchor) !== 1)) return null
+  const base = 'ctx.get(`chamberSourceBoundBasePath`)??ctx.get(`chamberBasePath`)'
+  const bindCall = (call: string): string => call.slice(0, -1) + ',' + base + ')'
+  let patched = text
+    .replace(CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_UPLOAD_ANCHOR
+      .replace('signal){', 'signal,basePath){')
+      .replace('document.baseURI', PATCHED_UPLOAD_BASE_EXPRESSION))
+    .replace(CHAT_IMPORT_CALL_ANCHOR, bindCall(CHAT_IMPORT_CALL_ANCHOR))
+    .replace(ARCHIVE_LIMIT, `const limit=Math.min(limits.value.maxUploadBytes,${PROXY_UPLOAD_BYTES});if(file.size>limit)`)
+  if (!legacy) {
+    patched = patched
+      .replace(ACCOUNT_FUNCTION, ACCOUNT_FUNCTION.replace('signal){', 'signal,basePath){'))
+      .replace(ACCOUNT_URL, 'new URL(ACCOUNT_ROUTE,' + PATCHED_UPLOAD_BASE_EXPRESSION + ')')
+      .replace(ACCOUNT_CALL, bindCall(ACCOUNT_CALL))
   }
-  const patchedCall = 'uploadArchive(file,workspaceId,onProgress,signal,ctx.get(`chamberSourceBoundBasePath`)??ctx.get(`chamberBasePath`))'
-  const patched = text
-    .replace(CHAT_IMPORT_UPLOAD_ANCHOR,
-      'function uploadArchive(file,workspaceId,onProgress,signal,basePath){const url=new URL(`${UPLOAD_ROUTE}?${new URLSearchParams({workspaceId}).toString()}`,'
-      + PATCHED_UPLOAD_BASE_EXPRESSION + ')')
-    .replace(CHAT_IMPORT_CALL_ANCHOR,
-      'const answer=await ' + patchedCall + ';')
-  // Structural re-check: both anchors are gone and the parameterized call exists once.
-  for (const anchor of anchors) {
-    if (patched.includes(anchor)) return null
-  }
-  if (anchorCount(patched, patchedCall) !== 1) return null
-  return patched
+  if (required.some(anchor => patched.includes(anchor))) return null
+  return anchorCount(patched, base) === (legacy ? 1 : 2) ? patched : null
 }
 
 /** The right-sidebar document preview (official web-app row; instance-served bundle). */
@@ -220,11 +232,11 @@ export function applyDocumentPreviewHtmlFramePatch(text: string): string | null 
 export const CLIENT_PLUGIN_PATCHES: readonly ClientPluginPatch[] = Object.freeze([
   {
     packageId: CHAT_IMPORT_PACKAGE_ID,
-    anchors: 2,
-    reason: 'chat-import resolves its owner-only upload route against document.baseURI; the N-ctx page needs the source-bound upload base (design 09 §4). Delete when upstream exposes a per-context host route with the same source ownership.',
-    anchorTexts: Object.freeze([CHAT_IMPORT_UPLOAD_ANCHOR, CHAT_IMPORT_CALL_ANCHOR]) as readonly string[],
+    anchors: IMPORT_ANCHORS.length,
+    reason: 'chat-import needs a source-bound base for both writes and the proxy cap for archive uploads (design 09 §4). Retire each rewrite when upstream supports the corresponding host or transport constraint.',
+    anchorTexts: IMPORT_ANCHORS,
     anchorMiss: 'refuse',
-    probe: Object.freeze({ token: 'chamberSourceBoundBasePath', count: 1 }),
+    probe: Object.freeze({ token: 'chamberSourceBoundBasePath', count: 2 }),
     apply: applyChatImportUploadBasePatch,
   },
   {

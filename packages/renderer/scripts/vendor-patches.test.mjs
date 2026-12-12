@@ -70,6 +70,7 @@ const FILES = {
   generalSettings: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
   generalSettingsCss: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
   attachmentDrop: VENDOR + 'dsh-client-ui-attachment/src/client/drop-events.ts',
+  sidebarChat: VENDOR + 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx',
   attachmentComponent: VENDOR + 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx',
   nodeView: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx',
   chatView: VENDOR + 'dsh-client-ui-chat/src/client/chat/ChatView.tsx',
@@ -125,6 +126,7 @@ const IDS = {
   generalSettings: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.tsx',
   generalSettingsCss: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.module.css',
   attachmentDropReal: '/x/vendor/harness-checkout/packages/client/ui-attachment/src/client/drop-events.ts',
+  sidebarChatReal: '/x/vendor/harness-checkout/packages/client/ui-subagent/src/client/sidebar-chat/index.tsx',
   attachmentComponentReal: '/x/vendor/harness-checkout/packages/client/ui-attachment/src/client/ComposerAttachments.tsx',
   nodeView: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx',
   chatViewReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/ChatView.tsx',
@@ -429,7 +431,7 @@ test('the conversation viewport reads its three dimensions before applying chang
   }
   const baseline = fixture(raw, '    let width: number | undefined')
   baseline.run()
-  assert.deepEqual(baseline.calls.slice(0, 3), ['seat', '--dsh-composer-height', 'height'])
+  assert.deepEqual(baseline.calls.slice(0, 4), ['seat', 'seat', '--dsh-composer-height', 'height'])
   const candidate = fixture(patched.code, '    let composerHeight: number | undefined')
   candidate.run()
   assert.deepEqual(candidate.calls, [
@@ -548,7 +550,7 @@ test('the patch resolves the file-API base through the per-entry base path', () 
   // Behaviour: evaluate the patched memo with a recording resolver; the base it
   // hands the resolver must be this entry's own file-API directory.
   const start = patched.code.indexOf('  const pathImages = useMemo')
-  const end = patched.code.indexOf(NL + '  const last =', start)
+  const end = patched.code.indexOf(NL + '  const truncatedLabel =', start)
   assert.notEqual(start, -1)
   assert.notEqual(end, -1)
   const js = esbuild.transformSync(patched.code.slice(start, end) + NL + 'return pathImages', { loader: 'tsx' }).code
@@ -1983,6 +1985,7 @@ test('the live registry declares a retirement form per patch and no orphan artif
   // TextShimmer and the intrinsic check became engine-independent. A
   // retire-candidate moves here and deletes its patch + marker in the same change.
   assert.deepEqual(RETIRED_PATCHES.map((entry) => entry.vendorFile), [
+    'dsh-api-session-controller/src/client/sessions/session.ts',
     'dsh-client-ui-primitives/src/client/TextShimmer.module.css',
     'dsh-util-values/src/index.ts',
     // 0.2.3-alpha.1: upstream compiles theme CSS into bundle resources (plain CSS
@@ -2050,6 +2053,48 @@ test('the summary/diff store prefixes only the wire URL and keeps the state key 
     'the state key stays the authenticated URL the callers and the controller key on')
 })
 
+test('saved-file feedback reveals the local receipt without sending the path to a remote Session', async () => {
+  const source = readFileSync(FILES.fileMenus, 'utf8')
+  const { code } = applyVendorPatches(IDS.fileMenus, source)
+  const run = async (desktop, status = 'saved') => {
+    const opened = []
+    let action
+    const lifetime = new AbortController()
+    const save = evaluateSlice(code, {
+      from: '  const save = async',
+      to: '  const copy = async',
+      loader: 'tsx',
+      binding: 'save',
+      params: {
+        actions: { save: async () => ({ status, path: '/local/receipt.png' }) },
+        lifetime, t: key => key,
+        document: { documentElement: { dataset: { platform: 'darwin' } } },
+        window: { dshDesktop: desktop },
+        ctx: {
+          contextMenus: { notify: (_message, _ok, value) => { action = value } },
+          remote: { desktopFiles: { open: async (...args) => { opened.push(args); return { ok: true } } } },
+        },
+      },
+    })
+    await save({}, 'download')
+    return { action, lifetime, opened }
+  }
+  const revealed = []
+  const native = { fileActions: { reveal: async path => { revealed.push(path) } } }
+  const local = await run(native)
+  await local.action.run()
+  assert.deepEqual(revealed, ['/local/receipt.png'])
+  assert.deepEqual(local.opened, [])
+  local.lifetime.abort()
+  await assert.rejects(local.action.run(), { name: 'AbortError' })
+  assert.equal(revealed.length, 1)
+  const web = await run(undefined)
+  await web.action.run()
+  assert.deepEqual(web.opened, [[{ path: '/local/receipt.png', action: 'reveal' }, web.lifetime.signal]])
+  assert.equal((await run(native, 'requested')).action, undefined)
+  assert.equal((await run(native, 'cancelled')).action, undefined)
+})
+
 test('the delivery-card file actions carry the per-entry base path (executed patched component)', () => {
   const source = readFileSync(FILES.deliverables, 'utf8')
   const patched = applyVendorPatches(IDS.deliverablesReal, source)
@@ -2067,10 +2112,11 @@ test('the delivery-card file actions carry the per-entry base path (executed pat
         React,
         css: {},
         COLLAPSED_PRESENTED_COUNT: 4,
+        useCallback: callback => callback,
         useState: (initial) => [initial, () => {}],
         useEffect: () => {},
-        PresentedFileCard: function PresentedFileCard() {},
-        ChangedFiles: function ChangedFiles() {},
+        PresentedFileRow: function PresentedFileRow() {},
+        TurnChangedFiles: function TurnChangedFiles() {},
         Button: function Button() {},
         IconChevronDownOutlineRegular: function IconChevronDownOutlineRegular() {},
         IconChevronUpOutlineRegular: function IconChevronUpOutlineRegular() {},
@@ -2132,6 +2178,7 @@ test('the review file actions carry the per-entry base path (executed patched co
         React,
         css: {},
         diffCss: {},
+        useCallback: callback => callback,
         useState: (initial) => [initial, () => {}],
         useEffect: () => {},
         useMemo: (factory) => factory(),
@@ -2474,6 +2521,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-deliverables/src/client/ReviewTab.tsx', key: 'reviewTab', real: IDS.reviewTabReal, loader: 'tsx', route: 'api/changes.open' },
     { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts', key: 'assembly', real: IDS.assembly, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-attachment/src/client/drop-events.ts', key: 'attachmentDrop', real: IDS.attachmentDropReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx', key: 'sidebarChat', real: IDS.sidebarChatReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx', key: 'attachmentComponent', real: IDS.attachmentComponentReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-workspace/src/client/navigation.ts', key: 'workspaceNavigation', real: IDS.workspaceNavigation, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-workspace/src/client/index.ts', key: 'workspaceIndex', real: IDS.workspaceIndex, loader: 'ts', route: '' },
@@ -2557,7 +2605,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
 })
 
 /** Evaluate one installDocumentDropEvents body with fake document/window/Element/Node. */
-function createDropHarness(code, { Element, Node, querySelector = () => null } = {}) {
+function createDropHarness(code, { Element, Node, querySelector = () => null, querySelectorAll = () => [] } = {}) {
   // Slice both module-level helpers: onDrop calls droppedDirectories too.
   const start = code.indexOf('function droppedDirectories')
   assert.notEqual(start, -1, 'installer slice start marker not found')
@@ -2574,6 +2622,7 @@ function createDropHarness(code, { Element, Node, querySelector = () => null } =
     },
     removeEventListener: () => {},
     querySelector,
+    querySelectorAll,
     documentElement,
     body,
   }
@@ -2595,6 +2644,7 @@ function createDropHarness(code, { Element, Node, querySelector = () => null } =
   return {
     install,
     dispatch: (type, event) => {
+      event.type = type
       for (const listener of listeners.get(type) ?? []) listener(event)
     },
     dispatchWindow: (type, event) => {
@@ -2611,6 +2661,49 @@ function installDropEvents(code, options) {
   return { install: harness.install, drop: (event) => harness.dispatch('drop', event) }
 }
 
+test('a Session drag publishes right-sidebar targets in its own shell only', () => {
+  const raw = readFileSync(FILES.sidebarChat, 'utf8')
+  const { code } = applyVendorPatches(IDS.sidebarChatReal, raw)
+  const measure = (module, { standalone = false, outside = false, hidden = false } = {}) => {
+    const panel = width => ({
+      getAttribute: () => 'current', hasAttribute: () => false, getBoundingClientRect: () => ({ width }),
+    })
+    const owner = {
+      getAttribute: () => 'remote', matches: () => hidden, querySelectorAll: () => [panel(360)],
+    }
+    const doc = Object.assign(new EventTarget(), {
+      documentElement: { clientWidth: 1200, clientHeight: 900 },
+      querySelector: () => standalone ? null : owner,
+      // A different shell has the same Session id and appears first in the page.
+      querySelectorAll: () => standalone ? [panel(360)] : [panel(210), panel(360)],
+      closest: () => standalone || outside ? null : owner, parentElement: null,
+    })
+    const trackSessionDrags = evaluateSlice(module, {
+      from: 'function frameColumnOf(', to: '/** Navigation injected',
+      binding: 'trackSessionDrags', params: { SESSION_DRAG_TYPE: 'application/x-dsh-session' },
+    })
+    const mount = chamberInstanceId => evaluateSlice(module, {
+      from: module === raw ? '    const drags = trackSessionDrags' : '    const sourceId = (ctx as',
+      to: '    const injected: SessionDropZoneInjected', loader: 'tsx',
+      binding: 'drags',
+      params: { document: doc, trackSessionDrags,
+        ctx: { chamberInstanceId, sidebarRight: { mounted: { getSnapshot: () => 'current' } } } },
+    })
+    const targets = (standalone ? [undefined] : ['local', 'remote', undefined]).map(mount)
+    doc.dispatchEvent(Object.assign(new Event('dragstart'), {
+      dataTransfer: { getData: key => key === 'application/x-dsh-session' ? 'dragged' : '' },
+    }))
+    const widths = targets.map(target => target.source.getSnapshot()?.targets[0].width)
+    for (const target of targets) target.dispose()
+    return widths
+  }
+  assert.deepEqual(measure(raw), [210, 210, 210])
+  assert.deepEqual(measure(code), [undefined, 360, undefined])
+  assert.deepEqual(measure(code, { hidden: true }), [undefined, undefined, undefined])
+  assert.deepEqual(measure(code, { outside: true }), [undefined, undefined, undefined])
+  assert.deepEqual(measure(code, { standalone: true }), measure(raw, { standalone: true }))
+})
+
 test('the attachment drop intake is contained to the view its listener belongs to (executed patched installer)', () => {
   const source = readFileSync(FILES.attachmentDrop, 'utf8')
   const patched = applyVendorPatches(IDS.attachmentDropReal, source)
@@ -2618,10 +2711,10 @@ test('the attachment drop intake is contained to the view its listener belongs t
   assert.deepEqual(patched.applied, ['dsh-client-ui-attachment/src/client/drop-events.ts'])
 
   class NodeStub {}
-  class ElementStub extends NodeStub {}
+  class ElementStub extends NodeStub { closest() { return null } }
   const insideNode = new ElementStub()
   const outsideNode = new ElementStub()
-  const owner = { contains: (node) => node === insideNode }
+  const owner = { matches: () => false, contains: (node) => node === insideNode }
   // 0.2.2 intakes only when the resolved file list is non-empty (an empty drop is a no-op),
   // so the fixture has to carry one file for the intake path to be observable.
   const dropEvent = (target) => ({
@@ -2732,10 +2825,10 @@ test('a hidden shell cannot veto or overlay the visible shell drag (executed pat
   assert.notEqual(patched, undefined)
 
   class NodeStub {}
-  class ElementStub extends NodeStub {}
+  class ElementStub extends NodeStub { closest() { return null } }
   const insideNode = new ElementStub()
-  const visibleOwner = { contains: (node) => node === insideNode }
-  const hiddenOwner = { contains: () => false }
+  const visibleOwner = { matches: () => false, contains: (node) => node === insideNode }
+  const hiddenOwner = { matches: () => true, contains: () => false }
   const run = (code) => {
     const harness = createDropHarness(code, { Element: ElementStub, Node: NodeStub })
     const active = []
@@ -2764,6 +2857,117 @@ test('a hidden shell cannot veto or overlay the visible shell drag (executed pat
   assert.deepEqual(rawRun.active.filter(([who]) => who === 'hidden'), [['hidden', true], ['hidden', false]], 'negative control: the hidden shell reacts too')
 })
 
+test('only the target shell and page-level modal dialogs can claim a file drag', () => {
+  const { code } = applyVendorPatches(IDS.attachmentDropReal, readFileSync(FILES.attachmentDrop, 'utf8'))
+  class NodeStub {}
+  class ElementStub extends NodeStub {
+    constructor(owner) { super(); this.owner = owner }
+    closest(selector) { return selector === '[data-instance]' ? this.owner : null }
+  }
+  const owner = (inactive = false) => ({
+    inactive, contains(node) { return node.owner === this },
+    matches(selector) {
+      assert.equal(selector, '.instance-hidden, .instance-pending, .instance-veil-held')
+      return this.inactive
+    },
+  })
+  const visible = owner()
+  const hidden = owner(true)
+  const target = new ElementStub(visible)
+  const portal = new ElementStub(null)
+  const dialogs = [new ElementStub(hidden)]
+  const harness = createDropHarness(code, {
+    Element: ElementStub,
+    Node: NodeStub,
+    querySelectorAll: selector => {
+      assert.equal(selector, '[role="dialog"][aria-modal="true"]')
+      return dialogs
+    },
+  })
+  const deliveries = []
+  const active = []
+  for (const view of [hidden, visible]) {
+    harness.install(true, () => deliveries.push(view), { current: 0 }, value => active.push([view, value]), () => undefined, () => view)
+  }
+  const drag = (type, node, claimed = false) => {
+    const event = {
+      target: node, defaultPrevented: claimed, preventDefault() { this.defaultPrevented = true },
+      dataTransfer: { types: ['Files'], files: [{ name: 'local.png' }], items: [], dropEffect: claimed ? 'copy' : 'unset' },
+    }
+    harness.dispatch(type, event)
+    return event
+  }
+  assert.equal(drag('dragover', target).dataTransfer.dropEffect, 'copy')
+  drag('dragenter', target)
+  drag('drop', target)
+  assert.deepEqual(deliveries, [visible], 'a background dialog cannot claim a visible drop')
+  assert.deepEqual(active, [[visible, true], [visible, false]])
+
+  drag('dragenter', target)
+  const dialog = new ElementStub(visible)
+  dialogs.push(dialog)
+  assert.equal(drag('dragover', dialog, true).dataTransfer.dropEffect, 'copy', 'keep a local handler’s effect')
+  assert.deepEqual(active.at(-1), [visible, false], 'the dialog clears the old overlay')
+  assert.equal(drag('dragover', target).dataTransfer.dropEffect, 'none')
+  assert.equal(drag('dragover', portal).dataTransfer.dropEffect, 'none', 'a visible modal guards outside its shell too')
+  for (const type of ['dragenter', 'dragleave', 'drop']) assert.equal(drag(type, target).defaultPrevented, true)
+  assert.ok(active.every(([view]) => view === visible), 'the hidden shell cannot mutate its overlay for the visible target')
+
+  dialogs.splice(0, dialogs.length, portal)
+  assert.equal(drag('dragover', target).dataTransfer.dropEffect, 'none', 'the page dialog blocks the underlying composer')
+  assert.equal(drag('dragover', portal).dataTransfer.dropEffect, 'none')
+  assert.equal(drag('dragover', portal, true).dataTransfer.dropEffect, 'copy')
+  assert.equal(drag('drop', portal).defaultPrevented, true)
+  drag('drop', target)
+  dialogs.length = 0
+  assert.equal(drag('drop', portal).defaultPrevented, true, 'outside the shells a dropped file cannot navigate the page')
+  assert.deepEqual(deliveries, [visible])
+
+  drag('dragenter', target)
+  visible.inactive = true
+  hidden.inactive = false
+  const next = new ElementStub(hidden)
+  assert.equal(drag('dragover', next).dataTransfer.dropEffect, 'copy')
+  assert.deepEqual(active.at(-1), [visible, false], 'switching sources during a drag clears the pending overlay')
+  drag('drop', target)
+  assert.deepEqual(deliveries, [visible], 'a late drop on the old target cannot reach its hidden composer')
+  drag('drop', next)
+  assert.deepEqual(deliveries, [visible, hidden])
+})
+
+test('a retained image token resolves only in the target composer and never behind a modal', () => {
+  const { code } = applyVendorPatches(IDS.attachmentDropReal, readFileSync(FILES.attachmentDrop, 'utf8'))
+  class NodeStub {}
+  class ElementStub extends NodeStub {
+    constructor(owner) { super(); this.owner = owner }
+    closest(selector) { return selector === '[data-instance]' ? this.owner : this }
+  }
+  const previous = { matches: () => true, contains: node => node.owner === previous }
+  const current = { matches: () => false, contains: node => node.owner === current }
+  const dialogs = []
+  const harness = createDropHarness(code, { Element: ElementStub, Node: NodeStub, querySelectorAll: () => dialogs })
+  const deliveries = []
+  const reads = []
+  for (const source of [previous, current]) {
+    harness.install(true, files => deliveries.push(files), { current: 0 }, () => {}, transfer => {
+      reads.push(source)
+      return transfer.getData('application/x-dsh-file') === source ? { name: 'original.png' } : undefined
+    }, () => source)
+  }
+  const drop = token => harness.dispatch('drop', {
+    target: new ElementStub(current), preventDefault() {},
+    dataTransfer: { types: ['application/x-dsh-file'], files: [], items: [], getData: () => token },
+  })
+  drop(previous)
+  assert.deepEqual(reads, [current])
+  assert.deepEqual(deliveries, [])
+  drop(current)
+  dialogs.push(new ElementStub(current))
+  drop(current)
+  assert.deepEqual(reads, [current, current])
+  assert.deepEqual(deliveries, [[{ name: 'original.png' }]])
+})
+
 test('the upstream viewport-left reset and dragend still clear the overlay (escape hatches)', () => {
   const source = readFileSync(FILES.attachmentDrop, 'utf8')
   const patched = applyVendorPatches(IDS.attachmentDropReal, source)
@@ -2772,7 +2976,7 @@ test('the upstream viewport-left reset and dragend still clear the overlay (esca
   class NodeStub {}
   class ElementStub extends NodeStub {}
   const insideNode = new ElementStub()
-  const owner = { contains: (node) => node === insideNode }
+  const owner = { matches: () => false, contains: (node) => node === insideNode }
   const harness = createDropHarness(patched.code, { Element: ElementStub, Node: NodeStub })
   const active = []
   harness.install(true, () => {}, { current: 0 }, (value) => { active.push(value) }, () => undefined, () => owner)
@@ -4106,6 +4310,8 @@ test('Worker results and carrier failures remain parked until the window is visi
 test('view selection changes parser subscriptions even when two sources name the same session', () => {
   const work = []
   const deliveries = []
+  let phase
+  let phaseChanges = 0
   let listening
   let selected = { active: 'a', painted: 'a' }
   const scope = evaluateSlice(settledMarkdownSource, {
@@ -4119,10 +4325,9 @@ test('view selection changes parser subscriptions even when two sources name the
       useLayoutEffect: callback => callback(), startTransition: callback => callback(),
       WORKER_MIN_CHARS: 1, Worker: function () {}, IntersectionObserver: undefined,
       readTree: () => undefined, Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
-      document: { addEventListener: () => {}, removeEventListener: () => {} },
-      subscribeShellVisibility: () => () => {},
+      subscribeForegroundPhase: listener => { phase = listener; return () => { phase = undefined } },
       queue: {
-        changed: () => {}, visibilityChanged: () => {},
+        changed: () => {}, visibilityChanged: () => { phaseChanges++ },
         subscribe(text, subscriber) {
           const entry = { text, subscriber, stopped: false }
           work.push(entry)
@@ -4174,7 +4379,11 @@ test('view selection changes parser subscriptions even when two sources name the
   assert.deepEqual(work.map(item => item.text), ['a', 'b', 'a'])
   assert.equal(work[1].subscriber.priority(), 0, 'a departing view releases its jump priority immediately')
   assert.deepEqual(deliveries.map(item => item.value), [{ ready: true }])
+  phase(false)
+  phase(true)
+  assert.equal(phaseChanges, 2)
   stop()
+  assert.equal(phase, undefined)
 })
 
 /** Evaluate the patched deferred-text predicate from the real patched MarkdownText body. */
@@ -4692,6 +4901,51 @@ function reconstructedSeqs(calls) {
   return seqs
 }
 
+test('opening and settling a staged inherited conversation never restores its hidden prefix', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(9)
+  for (const seq of [3, 7, 11]) {
+    entries[seq] = { event: { seq, type: 'session/end-seed', data: { inherited: seq !== 11 } } }
+  }
+  for (const cold of [false, true]) {
+    const harness = stagedHarness(code, { initialEntries: cold ? [] : entries, hasMore: false })
+    const snapshot = () => harness.binding.snapshot.getSnapshot()
+    harness.binding.setInheritedHistoryFolded(true)
+    harness.binding.start()
+    if (cold) harness.emit({ kind: 'replace' }, entries)
+    assert.equal(snapshot().inheritedHistoryFolded, true)
+    assert.equal(snapshot().chamberStagedHistory, true)
+    harness.emit({ kind: 'settle-assistant', attemptId: 'old' }, entries)
+    harness.runAll()
+    assert.deepEqual(harness.errors, [])
+    assert.deepEqual(reconstructedSeqs(harness.calls), entries.slice(7).map(({ event }) => event.seq))
+    assert.ok(harness.calls.filter(call => call.entries.length > 0).every(call => call.hasMore))
+    assert.equal(snapshot().inheritedHistoryFolded, true)
+    assert.equal(snapshot().chamberStagedHistory, false)
+    harness.binding.setInheritedHistoryFolded(false)
+    assert.deepEqual(harness.calls.at(-1), { kind: 'replace', entries, hasMore: false })
+    assert.equal(snapshot().inheritedHistoryFolded, false)
+  }
+})
+
+test('folding during a staged fill cancels old tasks and a silent replacement clears the history flag', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(8)
+  entries[5] = { event: { seq: 5, type: 'session/end-seed', data: { inherited: true } } }
+  const harness = stagedHarness(code, { initialEntries: entries, hasMore: false, queueFrames: true })
+  harness.binding.start()
+  assert.equal(harness.pendingFrames(), 1)
+  harness.binding.setInheritedHistoryFolded(true)
+  assert.equal(harness.pendingFrames(), 0)
+  assert.equal(harness.pending(), 0)
+  assert.deepEqual(harness.calls.at(-1), { kind: 'replace', entries: entries.slice(5), hasMore: true })
+  assert.equal(harness.binding.snapshot.getSnapshot().inheritedHistoryFolded, true)
+  assert.equal(harness.binding.snapshot.getSnapshot().chamberStagedHistory, false)
+  harness.emit({ kind: 'replace' }, entries.slice(5))
+  assert.equal(harness.binding.snapshot.getSnapshot().inheritedHistoryFolded, false)
+  assert.deepEqual(harness.calls.at(-1), { kind: 'replace', entries: entries.slice(5), hasMore: false })
+})
+
 test('the observed staged window settles even when the last slice has no view publication', () => {
   const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
   const harness = stagedHarness(code)
@@ -4939,6 +5193,20 @@ test('a competing older-page arrival re-folds the new window exactly once (execu
   assert.deepEqual(harness.errors, [])
   assert.deepEqual(reconstructedSeqs(harness.calls), full.map((entry) => entry.event.seq),
     'the re-fold publishes the new window exactly once and in order (no stale chunk survives)')
+})
+
+test('a marker first encountered during explicit paging does not retroactively fold the requested page', () => {
+  const { code } = applyVendorPatches(IDS.assembly, readFileSync(FILES.assembly, 'utf8'))
+  const entries = stagedEntries(9)
+  entries[3] = { event: { seq: 3, type: 'session/end-seed', data: { inherited: true } } }
+  const harness = stagedHarness(code, { initialEntries: entries.slice(4) })
+  harness.binding.setInheritedHistoryFolded(true)
+  harness.binding.start()
+  assert.equal(harness.binding.snapshot.getSnapshot().chamberStagedHistory, true)
+  harness.emit({ kind: 'prepend', entries: entries.slice(0, 4) }, entries, false)
+  harness.runAll()
+  assert.equal(harness.binding.snapshot.getSnapshot().inheritedHistoryFolded, false)
+  assert.deepEqual(harness.calls.at(-1), { kind: 'rebuild', entries, hasMore: false })
 })
 
 test('the pinned upstream body folds the whole window in one pass (negative control)', () => {

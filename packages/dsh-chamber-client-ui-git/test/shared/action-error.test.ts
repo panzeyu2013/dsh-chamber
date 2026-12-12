@@ -75,7 +75,7 @@ test('every GitActionError thrown by the coordinator is a declared code with cop
 })
 
 test('the host refusal codes keep their dedicated copy and the whole en dictionary is CJK-free', () => {
-  for (const code of ['running-agent', 'main-worktree', 'worktree-locked', 'worktree-dirty', 'worktree-invalid', 'git-host-not-loaded']) {
+  for (const code of ['running-agent', 'main-worktree', 'worktree-locked', 'worktree-dirty', 'worktree-invalid', 'git-host-not-loaded', 'execution-host-selected']) {
     const key = removeFailureCopyKey(code)
     assert.notEqual(key, undefined, code + ' lost its code→copy entry')
     assert.doesNotMatch(en[key!], CJK, code + ' en copy must not fall back to Chinese')

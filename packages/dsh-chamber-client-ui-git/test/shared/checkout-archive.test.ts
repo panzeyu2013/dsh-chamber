@@ -40,6 +40,17 @@ test('the plan takes EVERY session physically in the checkout plus its fork clos
   ])
 })
 
+test('rewind replacements follow their own directory independently of the archived source', () => {
+  const sessions = [
+    { sessionId: 'old', cwd: CHECKOUT, blank: false },
+    { sessionId: 'replacement', cwd: '/repo', blank: false, origin: 'rewind' as const, parentSessionId: 'old' },
+  ]
+  const archived = new Set(['old'])
+  assert.deepEqual(planCheckoutArchive(sessions, CHECKOUT, archived).toArchive, [])
+  sessions[1]!.cwd = CHECKOUT
+  assert.deepEqual(planCheckoutArchive(sessions, CHECKOUT, archived).toArchive, ['replacement'])
+})
+
 test('no workspace membership argument: a session with no membership entry is still a root', () => {
   const plan = planCheckoutArchive([{ sessionId: 'orphan', cwd: CHECKOUT, blank: false }], CHECKOUT)
   assert.deepEqual(plan.roots, ['orphan'])

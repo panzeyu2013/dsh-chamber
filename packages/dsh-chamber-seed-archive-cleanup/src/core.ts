@@ -26,11 +26,9 @@ export const MAX_SWEEP_CONTENT_PROBES = 4_096
 
 export interface ArchivedSessionState {
   readonly sessionId: string
-  /** Coarse durable origin (wire: absent or 'subagent'). The vendor's 'side' forked origin
-   *  stays coarse-absent here: only 'subagent' edges carry lineage (design 24 §5). */
+  /** Only delegated subagents participate in the cleanup cascade (design 24 §5). */
   readonly origin?: 'subagent'
-  /** Link to the parent session: for a 'subagent' row it is the lineage edge; a side fork's
-   *  parent only records its source and terminates the chain (origin stays coarse-absent). */
+  /** Side conversations and rewind replacements retain a source id for provenance only. */
   readonly parentSessionId?: string
   /** Canonical working directory (header cwd) — lets the binding resolve the
    *  official artifact WITHOUT re-enumerating the corpus per delete. */
@@ -221,15 +219,15 @@ export function subtreeLiveness(
   facts: { readonly running: ReadonlySet<string>; readonly loaded: ReadonlySet<string> },
 ): SubtreeLiveness {
   const visited = new Set<string>()
-  const queue = [sessionId]
+  const stack = [sessionId]
   let sawLoaded = false
-  while (queue.length > 0) {
-    const current = queue.shift() as string
+  while (stack.length > 0) {
+    const current = stack.pop() as string
     if (visited.has(current)) continue
     visited.add(current)
     if (facts.running.has(current)) return 'running'
     if (facts.loaded.has(current)) sawLoaded = true
-    for (const child of childrenOf.get(current) ?? []) queue.push(child)
+    for (const child of childrenOf.get(current) ?? []) stack.push(child)
   }
   return sawLoaded ? 'loaded' : 'clear'
 }
@@ -255,6 +253,31 @@ export function indexChildren(
     else list.push(state.sessionId)
   }
   return childrenOf
+}
+
+/** The registry can archive descendants first. Walk each parent edge at most
+ *  once, including intervening unselected subagents, but emit only candidates.
+ *  Reaching a known path (or a cycle) ends the walk without recursion. */
+function ancestorsFirst(
+  candidateIds: readonly string[],
+  states: ReadonlyMap<string, ArchivedSessionState>,
+): string[] {
+  const candidates = new Set(candidateIds)
+  const seen = new Set<string>()
+  const ordered: string[] = []
+  for (const candidate of candidates) {
+    if (seen.has(candidate)) continue
+    const path: string[] = []
+    let id: string | undefined = candidate
+    while (id !== undefined && !seen.has(id)) {
+      seen.add(id)
+      if (candidates.has(id)) path.push(id)
+      const state = states.get(id)
+      id = state?.origin === 'subagent' ? state.parentSessionId : undefined
+    }
+    for (let i = path.length - 1; i >= 0; i -= 1) ordered.push(path[i] as string)
+  }
+  return ordered
 }
 
 /** Children-first post-order over one subtree (cycle-guarded, iterative);
@@ -399,11 +422,11 @@ export class ArchiveCleanupCore {
   }
 
   /** Resolve the run plan: candidate roots not already covered by another
-   *  deletable root's subtree, each mapped to its deletable tree, else skipped
+   *  selected root's subtree, each mapped to its deletable tree, else skipped
    *  (running / loaded without `force` / closure contains a PROTECTED id).
    *  Candidates are the full archived set or the requested subset ∩ archived
-   *  set; a root that is a subagent descendant of an earlier deletable root is
-   *  covered and skipped (no double deletion). Orphan candidates (no session
+   *  set. A selected ancestor owns its whole tree even when skipped, so a
+   *  nested selection cannot bypass a guard. Orphan candidates (no session
    *  record) are no tree — the registry-global sweep covers them. PROTECTION is
    *  checked against the FULL closure (a protected descendant protects its
    *  ancestor tree) and BEFORE liveness, since protection outranks `force`. */
@@ -420,9 +443,7 @@ export class ArchiveCleanupCore {
     let skippedLoaded = 0
     let skippedProtected = 0
     const covered = new Set<string>()
-    for (const id of candidateIds) {
-      // Covered check FIRST: a deletable ancestor implies every member is
-      // non-running, so a covered descendant needs no BFS — O(A) not O(A²).
+    for (const id of ancestorsFirst(candidateIds, statesBySession)) {
       if (covered.has(id)) continue
       if (!statesBySession.has(id)) {
         // Orphan/archived id without a session record — nothing to delete;
@@ -432,6 +453,7 @@ export class ArchiveCleanupCore {
       // Classification order: closure FIRST, then protection, then liveness —
       // protection is authoritative over `force`.
       const order = subtreeOrder(id, childrenOf)
+      for (const member of order) covered.add(member)
       if (protectedIds.size > 0 && order.some(member => protectedIds.has(member))) {
         skippedProtected += 1
         continue
@@ -449,7 +471,6 @@ export class ArchiveCleanupCore {
         skippedLoaded += 1
         continue
       }
-      for (const member of order) covered.add(member)
       trees.push({ rootSessionId: id, order, subagentCount: order.length - 1 })
     }
     return { trees, skippedRunning, skippedLoaded, skippedProtected }

@@ -1,8 +1,8 @@
 /**
  * 运行时激活门控裁决——纯逻辑、无 electron、无副作用。探针列表由 host 侧执行并汇成
  * `ProbeResult[]`（commands/execute 冒烟 / 固定小体积身份方法
- * `session/canOpenWorkspacePath`（零参 boolean Remote，绝不读会话数据；老 runtime 树
- * 答 404 时由 host 侧回退 legacy session/list）/ graph 通道 / settings RPC /
+ * `desktopFiles/canOpen`（旧名 session/canOpenWorkspacePath，两个零参 boolean Remote
+ * 均答 404 时才由 host 侧回退 legacy session/list）/ graph 通道 / settings RPC /
  * git-worktree 只读 / archive-cleanup 只读 / 数据可读性）；本模块只做裁决，
  * 不 spawn、不 fetch、不读盘。
  *
@@ -19,15 +19,15 @@
  *
  * Wire baseline: the pinned upstream tree's surviving read-only unaries (slash-form
  * names; `host.describe` is deleted and `workspace.list` is now a stream). The
- * host-capability role is the fixed-size `session/canOpenWorkspacePath` boolean
+ * host-capability role is the fixed-size `desktopFiles/canOpen` boolean
  * Remote (pure platform detection, no session data, no Agent activation, no IO), so
- * responses never grow with session count; pre-identity trees answer 404 and are
+ * responses never grow with session count. Trees missing both names answer 404 and are
  * served by the probe layer's legacy session/list fallback. `data.sessions` is
  * deliberately not part of the set: session storage health is not in the contract.
  */
 export const REQUIRED_ACTIVATION_PROBES = [
   'commands/execute',
-  'session/canOpenWorkspacePath',
+  'desktopFiles/canOpen',
   'clientGraph/graph',
   'settings/describe',
   'gitWorktree/previewCreate',
@@ -84,7 +84,7 @@ export function activationProbeNamesForDomains(domains: readonly string[]): read
 
 /** 单条探针结果（host 侧执行汇总；name 用于完整性校验、日志与定位）。 */
 export interface ProbeResult {
-  /** 探针名（如 'commands/execute' / 'session/canOpenWorkspacePath' / 'data.settings' …）。 */
+  /** 探针名（如 'commands/execute' / 'desktopFiles/canOpen' / 'data.settings' …）。 */
   name: string;
   /** 探针是否通过；false 时建议附 error 说明失败原因（脱敏，design 18 §6）。 */
   ok: boolean;

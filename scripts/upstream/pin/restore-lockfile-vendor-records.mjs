@@ -20,8 +20,8 @@
  *     --frozen-lockfile` 的 preinstall 断言报「锁文件有、链接缺」。判定依据 =
  *     当前 `vendor/harness-packages/@deepseek-ai/<name>` 链接是否存在（断链视为
  *     不存在）；跳过项会 loud 打印，便于升级时确认是预期移除；
- *   - 对 packages:/snapshots: 做并集恢复——真实裁剪会连同 vendor 图的全部
- *     传递依赖条目一起清掉（实测 347+ 条），HEAD 中缺失的条目全部补回；
+ *   - 只在确实补回 importer 时恢复 packages:/snapshots: 的缺失条目。若
+ *     patchedDependencies 已变化，写入前拒绝跨补丁版本恢复旧依赖图；
  *   - 每个 vendor importer 再与**当前成员 package.json** 的声明边做并集：
  *     恢复的记录来自 HEAD，升级新增的 specifier 边它没有；workspace 边写
  *     `link:../<member>`，registry 范围原样落 version，交给 frozen 响亮拒绝
@@ -407,29 +407,32 @@ function merge(currentText, headText) {
   }
 
   const added = { packages: 0, snapshots: 0 }
-  // 真实裁剪（pnpm 11.21 实测）不只是删 importer 记录：vendor 图的全部
-  // 传递依赖条目（packages:/snapshots:）也随重解一起被清掉。直接对这两个
-  // 节做并集恢复——HEAD 中有而当前缺失的条目全部补回（它们本就在提交版
-  // lockfile 中，补回后仍为合法条目；若某依赖是被有意移除的，其条目恢复为
-  // 未被引用的惰性数据，不影响 frozen 检查）。
-  for (const sectionName of ['packages', 'snapshots']) {
-    const curSection = curSections.get(sectionName)
-    const headSection = headSections.get(sectionName)
-    if (!curSection || !headSection) continue
-    const keys = new Set(curSection.blocks.map((b) => normalizeKey(b.key)))
-    for (const block of headSection.blocks) {
-      const key = normalizeKey(block.key)
-      if (!keys.has(key)) {
-        curSection.blocks.push({ key: block.key, lines: [...block.lines] })
-        keys.add(key)
-        added[sectionName]++
+  // pnpm 裁剪 importer 时会连同它的传递图一起删除。仅补 manifest 新边时
+  // 应保留当前解析结果，不能把升级正常淘汰的包和旧补丁快照带回。
+  if (addedImporters > 0) {
+    // frozen 也会检查未被引用的 patch_hash。哈希还可能嵌入 importer 的
+    // version 或其他快照的依赖边，单独跳过带哈希的快照键不能保证一致。
+    const patches = sections => sections.get('patchedDependencies')?.blocks.flatMap(block => block.lines).join('\n') ?? ''
+    if (patches(curSections) !== patches(headSections)) {
+      console.error('[restore-lockfile] vendor importer 缺失且 patchedDependencies 与 HEAD 不同。旧依赖图可能含失效的 patch_hash，未写入锁文件。请按当前补丁重新解析缺失的 importer。')
+      process.exit(1)
+    }
+    for (const sectionName of ['packages', 'snapshots']) {
+      const curSection = curSections.get(sectionName)
+      const headSection = headSections.get(sectionName)
+      if (!curSection || !headSection) continue
+      const keys = new Set(curSection.blocks.map((b) => normalizeKey(b.key)))
+      for (const block of headSection.blocks) {
+        const key = normalizeKey(block.key)
+        if (!keys.has(key)) {
+          curSection.blocks.push({ key: block.key, lines: [...block.lines] })
+          keys.add(key)
+          added[sectionName]++
+        }
       }
     }
-  }
 
-  // pnpm 按归一化键排序这三个节（提交版实测 SORTED）；新增块按同样排序落位，
-  // 既有块位置不动，diff 最小且接近 pnpm 自身输出。
-  if (addedImporters > 0 || added.packages > 0 || added.snapshots > 0) {
+    // 新增块按 pnpm 的归一化键排序落位。
     for (const sectionName of ['importers', 'packages', 'snapshots']) {
       const section = curSections.get(sectionName)
       if (section) section.blocks.sort((a, b) => (normalizeKey(a.key) < normalizeKey(b.key) ? -1 : 1))

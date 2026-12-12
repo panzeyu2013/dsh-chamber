@@ -46,6 +46,10 @@ export const SESSION_FACTS_SILENCE_MS = 60_000
 /** poll 档的快照重取周期（与 30s unary watchdog 同量级）。 */
 export const SESSION_FACTS_POLL_MS = 30_000
 
+/** A repair may retain only this much contiguous stream history (UTF-16 code units). */
+const MAX_REPAIR_TAIL_FRAMES = 32
+const MAX_REPAIR_TAIL_CHARS = 256 * 1024
+
 /**
  * 化身内「增量帧缺 diagnostics.baselines 时补快照」的上限（S4）：增量帧不带诊断，
  * 若首份快照落在 mux ready 但首个 session/list 基线未成功的窗口，闩锁会停在 0
@@ -73,7 +77,7 @@ import {
   type SessionTurnEndCause,
   type SessionTurnEndKind,
 } from '@dsh-chamber/dsh-chamber-client-core/session-state'
-import { shouldRunBackgroundPhase } from './background-phase.ts'
+import { startForegroundInterval } from './background-phase.ts'
 import { isWatermark } from './watermark.ts'
 import { isPlainRecord } from './plain-record.ts'
 import { hadSchedulingGap, recordEvidence } from '@dsh-chamber/dsh-chamber-client-core'
@@ -454,12 +458,19 @@ export function parseSessionFactsRow(value: unknown): SessionFactsRow | null {
   }
 }
 
+// Session ids are opaque. Keep ordinary record semantics even for "__proto__".
+export function storeSessionFactsRow(rows: Record<string, SessionFactsRow>, row: SessionFactsRow): void {
+  if (row.sessionId === '__proto__') {
+    Object.defineProperty(rows, row.sessionId, { value: row, writable: true, configurable: true, enumerable: true })
+  } else rows[row.sessionId] = row
+}
+
 function parseRows(value: unknown): Record<string, SessionFactsRow> {
   const rows: Record<string, SessionFactsRow> = {}
   if (!Array.isArray(value)) return rows
   for (const item of value) {
     const row = parseSessionFactsRow(item)
-    if (row !== null) rows[row.sessionId] = row
+    if (row !== null) storeSessionFactsRow(rows, row)
   }
   return rows
 }
@@ -533,6 +544,13 @@ export function classifySessionFactsProbe(outcome: SessionFactsProbeOutcome): Se
   if (parsed === null) {
     return { verdict: 'degraded', degradation: 'unversioned', ...empty, status }
   }
+  return classifyParsedSnapshot(parsed, status)
+}
+
+function classifyParsedSnapshot(
+  parsed: NonNullable<ReturnType<typeof parseSessionFactsSnapshotValue>>,
+  status: number,
+): SessionFactsProbe {
   const base = {
     status,
     protocol: parsed.protocol,
@@ -607,7 +625,7 @@ function sameGoalFact(left: SessionFactsRow['goal'], right: SessionFactsRow['goa
     && (left.updatedAt ?? null) === (right.updatedAt ?? null)
 }
 
-function sameRowFacts(left: SessionFactsRow, right: SessionFactsRow): boolean {
+export function sameRowFacts(left: SessionFactsRow, right: SessionFactsRow): boolean {
   return left.running === right.running
     && left.pendingKind === right.pendingKind
     && left.subagentCount === right.subagentCount
@@ -634,11 +652,11 @@ function snapshotRowHint(
   let changed = false
   for (const [sessionId, row] of Object.entries(after.rows)) {
     const previous = before.rows[sessionId]
-    if (previous === undefined) return 'added'
+    if (previous === undefined || !Object.hasOwn(before.rows, sessionId)) return 'added'
     if (!changed && !sameRowFacts(previous, row)) changed = true
   }
   for (const sessionId of Object.keys(before.rows)) {
-    if (after.rows[sessionId] === undefined) return 'removed'
+    if (!Object.hasOwn(after.rows, sessionId)) return 'removed'
   }
   return changed ? 'changed' : null
 }
@@ -659,7 +677,7 @@ export interface SessionFactsDeltaOutcome {
 export function applySessionFactsDelta(current: SessionFactsSnapshot, value: unknown): SessionFactsDeltaOutcome {
   if (!isPlainRecord(value)) return { next: null, refetch: true, hint: null }
   // 非法/缺失游标一律走重取：降为 0 后会被当「更旧帧」静默丢弃，与「坏载荷 ⇒ refetch」矛盾。
-  if (typeof value.cursor !== 'number' || !Number.isInteger(value.cursor) || value.cursor <= 0) {
+  if (!isWatermark(value.cursor) || value.cursor === 0) {
     return { next: null, refetch: true, hint: null }
   }
   const cursor = value.cursor
@@ -669,23 +687,28 @@ export function applySessionFactsDelta(current: SessionFactsSnapshot, value: unk
     ? value.removedSessionIds.filter((id): id is string => typeof id === 'string' && id !== '')
     : []
   const host = isPlainRecord(value.host) ? value.host : null
-  const nextRows: Record<string, SessionFactsRow> = { ...current.rows }
+  // Most host frames advance only the cursor. Copy at the first write, including
+  // a factAt-only update (needed by the next publication even without a hint).
+  let nextRows: Record<string, SessionFactsRow> | undefined
   let added = 0
   let changed = 0
   let removedRows = 0
   for (const [sessionId, row] of Object.entries(rows)) {
-    const before = nextRows[sessionId]
+    const before = Object.hasOwn(current.rows, sessionId) ? current.rows[sessionId] : undefined
     if (before === undefined) added += 1
     // A7 ①：逐字段比较（不产生签名串）。字段集与 sessionFactsRowSignature 逐字一致，
     // 见该函数的契约注释；两处字段集必须同批修改。
     else if (!sameRowFacts(before, row)) changed += 1
+    else if (before.factAt === row.factAt && before.firstSeenByDelta === undefined
+      && before.identityConfirmed === undefined && before.completedAtDomain === undefined) continue
     // 行来源位不在网关平面赋值（P1）：added/activity/tombstone 行都会误带该位；上游
     // observeRunning 的第二支只由 status 事件触发——该位只由无壳观察者的 status 首建
     // （source-mux-facts.handleStatus），增量帧只写 wire 行。
-    nextRows[sessionId] = row
+    storeSessionFactsRow(nextRows ??= { ...current.rows }, row)
   }
   for (const sessionId of removed) {
-    if (nextRows[sessionId] !== undefined) {
+    if (Object.hasOwn(nextRows ?? current.rows, sessionId)) {
+      nextRows ??= { ...current.rows }
       delete nextRows[sessionId]
       removedRows += 1
       changed += 1
@@ -696,7 +719,7 @@ export function applySessionFactsDelta(current: SessionFactsSnapshot, value: unk
     ...current,
     mode: mode ?? current.mode,
     cursor,
-    rows: nextRows,
+    rows: nextRows ?? current.rows,
     hostState: host !== null && typeof host.state === 'string' && host.state !== '' ? host.state : current.hostState,
     serviceable: host !== null && typeof host.serviceable === 'boolean' ? host.serviceable : current.serviceable,
     stale: false,
@@ -708,6 +731,11 @@ export function applySessionFactsDelta(current: SessionFactsSnapshot, value: unk
   return { next, refetch: false, hint }
 }
 
+
+interface ProbeFlight {
+  controller: AbortController
+  phase: 'queued' | 'dispatched' | 'superseded'
+}
 
 interface SourceState {
   fingerprint: string
@@ -730,11 +758,10 @@ interface SourceState {
   lastFrameAt: number
   /** 传输水位：最后一条状态帧**或上游 keepalive**（区分「安静」与「载体已死」）。 */
   lastLivenessAt: number
-  reconnectTimer: ReturnType<typeof setTimeout> | null
   probeTimer: ReturnType<typeof setTimeout> | null
   pollTimer: ReturnType<typeof setInterval> | null
-  silenceTimer: ReturnType<typeof setInterval> | null
-  probing: boolean
+  stopSilenceWatchdog: (() => void) | null
+  probe: ProbeFlight | null
   stopped: boolean
   /**
    * 「增量帧缺 diagnostics 时补快照」的化身内已用次数与上次触发时刻（S4/T3）：增量帧
@@ -745,8 +772,9 @@ interface SourceState {
    */
   diagnosticsRefetchAttempts: number
   lastDiagnosticsRefetchAt: number
-  /** 整量补快照单飞门（坏帧/静默恢复与诊断补快照共用；T3①：同一批多条项不得并发再发 GET）。 */
-  refetchInFlight: boolean
+  // The first omitted batch must be in the authoritative snapshot. Only a
+  // contiguous, bounded suffix can be replayed while that read is in flight.
+  gap?: { through: number; tail: unknown[]; chars: number }
 }
 
 export function createSessionFactsSource(options: SessionFactsSourceOptions): SessionFactsSource {
@@ -769,15 +797,13 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     subscriptionStartedAt: 0,
     lastFrameAt: 0,
     lastLivenessAt: 0,
-    reconnectTimer: null,
     probeTimer: null,
     pollTimer: null,
-    silenceTimer: null,
-    probing: false,
+    stopSilenceWatchdog: null,
+    probe: null,
     stopped: false,
     diagnosticsRefetchAttempts: 0,
     lastDiagnosticsRefetchAt: 0,
-    refetchInFlight: false,
   }
 
   const diagnostic = (message: string, error?: unknown): void => {
@@ -834,7 +860,18 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
   ): boolean => {
     if (state.snapshot !== undefined && parsed.cursor < state.snapshot.cursor) return false
     const before = state.snapshot
-    state.snapshot = buildSnapshot(parsed, verdict, degradation, mode)
+    let next = buildSnapshot(parsed, verdict, degradation, mode)
+    const gap = state.gap
+    if (gap) {
+      if (next.cursor < gap.through) return false
+      for (const delta of gap.tail) {
+        next = applySessionFactsDelta(next, delta).next ?? next
+      }
+      delete state.gap
+    }
+    if (state.probeTimer !== null) clearTimeout(state.probeTimer)
+    state.probeTimer = null
+    state.snapshot = next
     emit()
     emitHint(snapshotRowHint(before, state.snapshot))
     return true
@@ -865,7 +902,8 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
 
   /** 清掉当前订阅的静默看门狗（closeSubscription / clearTimers 共用）。 */
   const clearSilenceTimer = (): void => {
-    if (state.silenceTimer !== null) { clearInterval(state.silenceTimer); state.silenceTimer = null }
+    state.stopSilenceWatchdog?.()
+    state.stopSilenceWatchdog = null
   }
 
   /**
@@ -878,7 +916,6 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
   }
 
   const clearTimers = (): void => {
-    if (state.reconnectTimer !== null) { clearTimeout(state.reconnectTimer); state.reconnectTimer = null }
     if (state.probeTimer !== null) { clearTimeout(state.probeTimer); state.probeTimer = null }
     stopPollTimer()
     clearSilenceTimer()
@@ -910,7 +947,8 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
    * 唯一——本函数只拥有 carrier。非 2xx 与坏 JSON 体以 status/body 交回、**永不 throw**；
    * 超时经 abort 归入 failure('timeout')，已经作废的代际返回 null。
    */
-  const observeProbe = async (generationSignal: AbortSignal): Promise<SessionFactsProbeAttempt | null> => {
+  const observeProbe = async (request: ProbeFlight): Promise<SessionFactsProbeAttempt | null> => {
+    const { signal: generationSignal } = request.controller
     // Budget gate (design 26 §D7): wait in chamber's own dispatcher and start the
     // 5s deadline only at dispatch, so a same-origin pool backlog cannot be
     // recorded as the gateway source being degraded.
@@ -949,6 +987,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       timer = setTimeout(() => deadline.abort(), SESSION_FACTS_PROBE_TIMEOUT_MS)
       return await Promise.race([
         (async (): Promise<SessionFactsProbeOutcome> => {
+          request.phase = 'dispatched'
           const response = await fetchImpl(urlFor(SESSION_FACTS_ROUTE), {
             method: 'GET',
             headers: { accept: 'application/json' },
@@ -997,10 +1036,12 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
   const publishProbe = (
     outcome: SessionFactsProbeOutcome,
   ): { probe: SessionFactsProbe; parsed: ReturnType<typeof parseSessionFactsSnapshotValue> } => {
-    const probe = classifySessionFactsProbe(outcome)
-    const is2xx = probe.status !== null && probe.status >= 200 && probe.status < 300
-    const parsed = parseSessionFactsSnapshotValue(is2xx && outcome.kind === 'response' ? outcome.body : undefined)
-    if (parsed !== null) {
+    const parsed = outcome.kind === 'response' && outcome.status >= 200 && outcome.status < 300
+      ? parseSessionFactsSnapshotValue(outcome.body) : null
+    const probe = parsed !== null && outcome.kind === 'response'
+      ? classifyParsedSnapshot(parsed, outcome.status) : classifySessionFactsProbe(outcome)
+    // A version/service verdict cannot supply the missing authoritative rows.
+    if (parsed !== null && (!state.gap || probe.verdict === 'ok')) {
       // 内容水位只认**游标前进**，不认「探测成功」：同游标的快照只是来源在复述既有状态，
       // 若把它算作内容进度，静默看门狗会用自己的对账响应重置水位，真实的静默年龄被掩盖
       // （载体的增量面可能早已停摆）。游标门拒绝的迟到快照更不得计数——否则一次迟到拒绝
@@ -1081,12 +1122,19 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     || probe.degradation === 'legacy-gateway'
 
   const probeOnce = async (): Promise<void> => {
-    if (state.probing || state.stopped || !state.connected) return
-    state.probing = true
-    const { signal } = state.generationController
+    if (state.probe || state.stopped || !state.connected) return
+    const request: ProbeFlight = { controller: new AbortController(), phase: 'queued' }
+    const { signal } = request.controller
+    state.probe = request
     try {
-      const outcome = await observeProbe(signal)
+      const outcome = await observeProbe(request)
       if (outcome === null || signal.aborted) return
+      // A resync without a trustworthy cursor arrived after dispatch. This
+      // answer could predate it. Coalesce all such signals into one later GET.
+      if (request.phase === 'superseded') {
+        scheduleProbe(reconnectMs)
+        return
+      }
       // Never dispatched: not an observation. Leave the current facts untouched
       // and re-arm the bounded probe ladder (the producer's own backoff owns it).
       if (outcome.kind === 'unscheduled') {
@@ -1096,6 +1144,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       const { probe, parsed } = publishProbe(outcome)
       if (signal.aborted) return
       if (probe.verdict === 'ok' && parsed !== null) {
+        if (state.gap) { scheduleProbe(reconnectMs); return }
         startDelivery(parsed.mode, parsed.features)
         return
       }
@@ -1108,9 +1157,7 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
         scheduleProbe(reconnectMs)
       }
     } finally {
-      // 只有仍属当前代的 finally 才能释放单飞门：指纹翻转会重置门并由新代另起 probe，
-      // 旧代迟到时若照样清零，reconcile 会在新代在途时叠发第三条并发 unary GET。
-      if (!signal.aborted) state.probing = false
+      if (state.probe === request) state.probe = null
     }
   }
 
@@ -1133,19 +1180,18 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
    * control-plane 的 error 帧 + 通道阶梯承担，这里只把权威面拉回一致。
    */
   const armSilenceWatchdog = (): void => {
-    if (silenceMs <= 0 || state.silenceTimer !== null) return
-    state.silenceTimer = setInterval(() => {
+    if (silenceMs <= 0 || state.stopSilenceWatchdog !== null) return
+    // Keep receiving events during occlusion. Only the redundant snapshot
+    // check pauses. The page resume pass owns the immediate reconciliation.
+    state.stopSilenceWatchdog = startForegroundInterval(() => {
       if (state.stopped) return
-      // 前台相位门（design 14 §D1）：隐藏期不做静默对账（会经 SSH 拉整量快照）。
-      // 定时器不 clear：恢复后的第一拍自然补一次对账。
-      if (typeof document !== 'undefined' && !shouldRunBackgroundPhase(document.visibilityState)) return
       const at = now()
       if (at - state.lastFrameAt <= silenceMs) return
       const transportAlive = state.lastLivenessAt > 0 && at - state.lastLivenessAt <= silenceMs
       diagnostic('[session-facts] session-facts channel silent beyond ' + String(silenceMs) + 'ms; reconciling via snapshot'
         + (transportAlive ? ' (transport alive; not marking stale)' : ''))
       if (!transportAlive) markStale()
-      void refetchSnapshot()
+      void probeOnce()
     }, Math.max(1000, Math.floor(silenceMs / 3)))
   }
 
@@ -1243,7 +1289,19 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       return
     }
     if (signal.aborted || pollIntervalMs <= 0 || state.pollTimer !== null) return
+    // A polling-only source has no live stream to deliver background
+    // notifications. Its delivery clock is independent of foreground sampling.
     state.pollTimer = setInterval(() => { void probeOnce() }, pollIntervalMs)
+  }
+
+  /** Keep subsequent deltas provisional until a compatible full snapshot arrives.
+   * A queued GET will see the request for resync before it starts. A valid but
+   * incompatible stream frame is ignored without disqualifying a pending GET. */
+  const requireSnapshot = (reason: 'resync' | 'incompatible' = 'resync'): void => {
+    if (state.snapshot) state.gap ??= { through: state.snapshot.cursor, tail: [], chars: 0 }
+    if (reason === 'resync' && state.probe?.phase === 'dispatched') state.probe.phase = 'superseded'
+    markStale()
+    if (state.probeTimer === null) void probeOnce()
   }
 
   /**
@@ -1262,24 +1320,50 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
       value = JSON.parse(data)
     } catch {
       diagnostic('[session-facts] malformed session-facts item; refetching snapshot')
-      void refetchSnapshot()
+      requireSnapshot()
       return
     }
     if (event === 'resync') {
-      void refetchSnapshot()
+      requireSnapshot()
       return
     }
     if (event === 'sync' || event === 'snapshot') {
       const parsed = parseSessionFactsSnapshotValue(value)
-      if (parsed === null) { void refetchSnapshot(); return }
+      if (parsed === null) { requireSnapshot(); return }
+      if (classifyParsedSnapshot(parsed, 200).verdict !== 'ok') { requireSnapshot('incompatible'); return }
       // 整量帧与 probe/refetch 共用同一道游标单调门：旧 sync 帧不得回退快照。
-      publishCompleteSnapshot(parsed, 'ok', null, parsed.mode ?? state.snapshot?.mode ?? 'sse')
+      const pending = state.probe
+      if (publishCompleteSnapshot(parsed, 'ok', null, parsed.mode ?? state.snapshot?.mode ?? 'sse')
+        && pending && pending === state.probe) {
+        // A fresher authoritative stream snapshot supersedes this read. Its late
+        // failure must neither mark the new snapshot stale nor re-arm a retry.
+        state.probe = null
+        pending.controller.abort()
+      }
       return
     }
     const current = state.snapshot
-    if (current === undefined) { void refetchSnapshot(); return }
+    if (current === undefined) { void probeOnce(); return }
+    // One committed gateway batch increments the cursor by exactly one. A
+    // missing removal or completion is not repaired by a later unrelated delta.
+    const cursor = isPlainRecord(value) ? value.cursor : undefined
+    if (isWatermark(cursor) && cursor > current.cursor && (state.gap || cursor > current.cursor + 1)) {
+      const gap = state.gap
+      const latest = gap ? gap.through + gap.tail.length : current.cursor
+      if (cursor <= latest) return
+      if (!gap || cursor > latest + 1 || gap.tail.length >= MAX_REPAIR_TAIL_FRAMES
+        || gap.chars + data.length > MAX_REPAIR_TAIL_CHARS) {
+        state.gap = { through: cursor, tail: [], chars: 0 }
+      } else {
+        gap.tail.push(value)
+        gap.chars += data.length
+      }
+      markStale()
+      if (state.probeTimer === null) void probeOnce()
+      return
+    }
     const outcome = applySessionFactsDelta(current, value)
-    if (outcome.refetch) { void refetchSnapshot(); return }
+    if (outcome.refetch) { requireSnapshot(); return }
     if (outcome.next === null) return
     const next = outcome.next
     // 增量**空发去重**（P0 facts 发布风暴）：应用后的快照只在**内容**变化时发布——行集/行
@@ -1312,57 +1396,24 @@ export function createSessionFactsSource(options: SessionFactsSourceOptions): Se
     // 拿到 ≥1 立即停，既收敛又不抖动。unknown（旧端从未给过诊断）同样按 0 处理。
     // 单飞：在途补快照不再叠发（同一批多条项只算一次）；计数用尽后距上次触发满
     // SESSION_FACTS_DIAGNOSTICS_REFETCH_MIN_MS 允许新的一轮（首基线可能更晚成功）。
-    if ((state.snapshot.baselines ?? 0) === 0 && !state.refetchInFlight) {
+    if ((state.snapshot.baselines ?? 0) === 0 && !state.probe) {
       const exhausted = state.diagnosticsRefetchAttempts >= SESSION_FACTS_DIAGNOSTICS_REFETCH_MAX
       if (!exhausted || now() - state.lastDiagnosticsRefetchAt >= SESSION_FACTS_DIAGNOSTICS_REFETCH_MIN_MS) {
         if (exhausted) state.diagnosticsRefetchAttempts = 0
         state.diagnosticsRefetchAttempts += 1
         state.lastDiagnosticsRefetchAt = now()
-        void refetchSnapshot()
+        void probeOnce()
       }
-    }
-  }
-
-  const refetchSnapshot = async (): Promise<void> => {
-    // 单飞：坏帧/静默恢复与诊断补快照共用这一个在途门，不并发叠发整量 GET。
-    if (state.stopped || !state.connected || state.refetchInFlight) return
-    state.refetchInFlight = true
-    const { signal } = state.generationController
-    try {
-      const outcome = await observeProbe(signal)
-      if (outcome === null || signal.aborted) return
-      // Never dispatched: not an observation (see probeOnce); re-arm the ladder.
-      if (outcome.kind === 'unscheduled') {
-        scheduleProbe(reconnectMs)
-        return
-      }
-      const { probe, parsed } = publishProbe(outcome)
-      if (signal.aborted) return
-      if (probe.verdict === 'ok' && parsed !== null) {
-        startDelivery(parsed.mode, parsed.features)
-        return
-      }
-      // 该重取是坏帧/静默后的再对账：与 probe 共用 shouldRetryProbe，恢复动作是**同一条
-      // unary 有界重探**——流载体的重建归通道，本模块不得再排流重连阶梯；版本/服务事实
-      // 不重探，也不留静止降级。
-      if (shouldRetryProbe(probe)) {
-        diagnostic(
-          '[session-facts] snapshot refetch failed',
-          new Error('session-state probe ' + String(probe.status ?? outcome.kind)),
-        )
-        scheduleProbe(reconnectMs)
-      }
-    } finally {
-      // 与 probeOnce 同一纪律：旧代迟到不得释放新代的整量对账单飞门。
-      if (!signal.aborted) state.refetchInFlight = false
     }
   }
 
   const endGeneration = (): void => {
     const previous = state.generationController
     state.generationController = new AbortController()
-    state.probing = false
-    state.refetchInFlight = false
+    const probe = state.probe
+    state.probe = null
+    delete state.gap
+    probe?.controller.abort()
     previous.abort()
   }
 

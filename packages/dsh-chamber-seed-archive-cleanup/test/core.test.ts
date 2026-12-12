@@ -648,6 +648,65 @@ test('purge subset: an archived descendant selected WITH its ancestor is covered
   assert.deepEqual(new Set(host.removalCalls[0]), new Set(['s1', 'a1', 's-orphan']))
   assert.equal(host.archived.has('s2'), true)
 })
+function overlappingHost(descendantFirst: boolean): FakeHost {
+  const host = new FakeHost()
+  // The intermediate subagent is not archived. Its parent edge is still part of the closure.
+  for (const id of descendantFirst ? ['leaf', 'root'] : ['root', 'leaf']) host.archived.add(id)
+  host.states.set('root', state('root'))
+  host.states.set('mid', subagent('mid', 'root'))
+  host.states.set('leaf', subagent('leaf', 'mid'))
+  return host
+}
+
+test('overlapping candidates form one deletion tree regardless of registry or request order', async () => {
+  for (const descendantFirst of [true, false]) {
+    for (const selection of [undefined, ['root', 'leaf'], ['leaf', 'root']]) {
+      const host = overlappingHost(descendantFirst)
+      const result = await new ArchiveCleanupCore(host).purge(selection)
+      assert.equal(result.deletedSessions, 1)
+      assert.equal(result.deletedSubagents, 2)
+      assert.equal(host.liveListCalls, 3, 'snapshot, one recheck for the whole tree, and a final check before writing')
+      assert.deepEqual(host.deleteLog, ['leaf', 'mid', 'root'])
+      assert.equal(host.archived.size, 0)
+    }
+  }
+})
+
+test('an overlapping candidate cannot bypass a protected, running or loaded ancestor', async () => {
+  for (const descendantFirst of [true, false]) {
+    for (const gate of ['protected', 'running', 'loaded']) {
+      const host = overlappingHost(descendantFirst)
+      if (gate === 'running') host.live.add('root')
+      if (gate === 'loaded') host.loaded.add('root')
+      const result = await new ArchiveCleanupCore(host).purge(
+        ['leaf', 'root'], gate !== 'loaded', gate === 'protected' ? ['mid'] : [],
+      )
+      assert.equal(result.skippedProtected, gate === 'protected' ? 1 : 0)
+      assert.equal(result.skippedRunning, gate === 'running' ? 1 : 0)
+      assert.equal(result.skippedLoaded, gate === 'loaded' ? 1 : 0)
+      assert.deepEqual(host.deleteLog, [])
+      assert.equal(host.archived.size, 2)
+    }
+  }
+})
+
+test('a descendant failure aborts its ancestor tree without an implicit second attempt', async () => {
+  const host = overlappingHost(true)
+  host.failDeletes.set('leaf', { code: 'storage', remaining: 1 })
+  const result = await new ArchiveCleanupCore(host).purge()
+  assert.equal(result.errors[0]?.code, 'storage')
+  assert.deepEqual(host.deleteLog, [])
+  assert.equal(host.archived.size, 2)
+})
+
+test('a cycle of nested candidates terminates with a single protected tree', async () => {
+  const host = overlappingHost(true)
+  host.states.set('root', subagent('root', 'leaf'))
+  const result = await new ArchiveCleanupCore(host).purge(undefined, true, ['mid'])
+  assert.equal(result.skippedProtected, 1)
+  assert.deepEqual(host.deleteLog, [])
+})
+
 test('orphanArchivedMembers: record-less members only; a live record-less id is excluded (fail-closed predicate)', () => {
   const states = new Map<string, ArchivedSessionState>([
     ['with-record', state('with-record')],

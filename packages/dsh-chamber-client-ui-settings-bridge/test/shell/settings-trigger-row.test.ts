@@ -38,8 +38,9 @@ test('⟨P02⟩ 指示器点击 = 打开设置并落在客户端页的更新组�
 });
 
 test('⟨P02⟩ 同一 update-store 单例投影（不新开订阅、不新开发现腿）', () => {
-  assert.match(shell, /useSyncExternalStore\(subscribeUpdateState, getUpdateState\)/);
-  assert.match(shell, /const updateView = updateIndicatorView\(update, wide\)/);
+  // 只读取指示器快照，进度百分比仍由打开的更新行消费。
+  assert.match(shell, /const updateView = useSyncExternalStore\(subscribeUpdateState, \(\) => updateIndicatorView\(getUpdateState\(\), wide\)\)/);
+  assert.doesNotMatch(shell, /useSyncExternalStore\(subscribeUpdateState, getUpdateState\)/);
   // 官方组件不 import（跨插件禁令；自持实现）。
   assert.doesNotMatch(indicator, /dsh-client-ui-settings-general/);
   // 指示器自身不订阅：纯门投影由 shell 传入（只检查 import/调用面，注释可提 update-store）。

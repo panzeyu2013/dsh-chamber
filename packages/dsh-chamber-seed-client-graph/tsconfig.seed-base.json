@@ -74,7 +74,7 @@
       // resolves it nowhere, so the four host typechecks only passed locally
       // because a stale vendor node_modules masked the gap — map the lockfile
       // pin into the virtual store like the seams above.
-      "zod": ["../../node_modules/.pnpm/zod@4.4.3/node_modules/zod"],
+      "zod": ["../../node_modules/.pnpm/zod@4.6.6/node_modules/zod"],
       // dsh-host-webserver's src/index.ts imports 'ipaddr.js' the same way (the
       // host-graph seed reaches that source first). Same seam, same lock pin.
       "ipaddr.js": ["../../node_modules/.pnpm/ipaddr.js@2.5.0/node_modules/ipaddr.js"]

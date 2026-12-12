@@ -296,3 +296,13 @@ test('updateActionFailureView: busy and no-update refusals are not reported as "
   assert.equal(typeof en.updateActionNoUpdate, 'string')
 })
 
+
+test('indicator snapshots stay stable through progress, hidden phases and rail changes', () => {
+  const start = updateState('downloading')
+  const progress = { ...start, downloadPercent: 42, revision: start.revision + 1 }
+  assert.equal(updateIndicatorView(start, true), updateIndicatorView(progress, true))
+  assert.equal(updateIndicatorView(start, false), updateIndicatorView(updateState('error'), false))
+  assert.equal(updateIndicatorView(null, true), updateIndicatorView(updateState('up-to-date'), true))
+  assert.notEqual(updateIndicatorView(start, true), updateIndicatorView(updateState('checking'), true),
+    'changing the tooltip even when the spinner stays visible must re-render')
+})

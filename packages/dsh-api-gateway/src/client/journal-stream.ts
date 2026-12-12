@@ -1,6 +1,6 @@
 /** Cursor, page, and live-tail coordination over a reconnecting Remote stream. */
 
-import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { RemoteStreamCarrierError, UNREF_SCHEDULER, type RemoteStreamCarrierFailure } from './stream-client.ts'
 import {
   decideStreamStallAction,
@@ -58,7 +58,15 @@ type JournalStreamItem<Page, Entry, Cursor, Notification> = RemoteStreamItem<
   RemoteJournalFrame<Entry, Cursor, Page, Notification>
 >
 
+// Both opening history and gap repair have to drain the live tail to observe a
+// generation change. Bound retained frames even if the page never answers.
+const MAX_PENDING_TAIL = 4_096
+
+/** Private to the gateway client. A Host error cannot supply this identity. */
+export const SESSION_PAGE_RESPONSE_LOST = Symbol('session page response lost')
+
 type JournalRead<Page, Item> =
+  | { readonly type: 'read-limit'; readonly error: unknown }
   | { readonly type: 'page'; readonly page: Page }
   | { readonly type: 'page-error'; readonly error: unknown }
   | { readonly type: 'superseded'; readonly item: Item }
@@ -72,6 +80,8 @@ interface JournalOpening<Page, Cursor> {
 
 /** Gateway capability used to create one reconnecting Remote stream. */
 export interface RemoteStreamFactory {
+  /** Optional per-boot demand policy. The address is opaque to the gateway. */
+  $waitForJournalProbe?(address: unknown, signal: AbortSignal): Promise<void> | undefined
   /** Create one independently cancellable logical stream. */
   $stream<Item>(options: RemoteStreamOptions<Item>): RemoteStream<Item>
 }
@@ -79,6 +89,7 @@ export interface RemoteStreamFactory {
 /** Domain publication and cursor operations for one addressed journal stream. */
 export interface RemoteJournalStreamOptions<Page, Entry, Cursor, Notification = never> {
   readonly name: string
+  readonly probeAddress?: unknown
   /** Cursor representing a journal with no entries. */
   readonly emptyCursor: Cursor
   readonly entries: (page: Page) => readonly Entry[]
@@ -145,9 +156,12 @@ export abstract class RemoteJournalStream<
   /** Tail items received while an opening's history was filling, newest first for replay. */
   private replay: JournalStreamItem<Page, Entry, Cursor, Notification>[] = []
   private retryingReconnectPage = false
+  private repairingGap = false
+  private retryingGap: { through: Cursor } | undefined
   // chamber patch: silence-watchdog state; `lastProgressAt` advances on every
   // published item, so a producing stream never reaches the probe window.
   private readonly stallTiming: StreamStallTiming
+  private readonly waitForProbe?: (signal: AbortSignal) => Promise<void> | undefined
   private stallTimer: ReturnType<typeof setTimeout> | undefined
   private stallWakeAt: number | undefined
   private lastProgressAt: number
@@ -166,6 +180,9 @@ export abstract class RemoteJournalStream<
   ) {
     this.openDeadlineMs = options.openDeadlineMs ?? LADDER_TABLES.streamHealth.loadingFailedMs
     this.stallTiming = { ...DEFAULT_STREAM_STALL_TIMING, ...options.stall }
+    if (options.probeAddress !== undefined && remote.$waitForJournalProbe) {
+      this.waitForProbe = signal => remote.$waitForJournalProbe?.(options.probeAddress, signal)
+    }
     this.lastProgressAt = elapsedClock()
     this.stream = remote.$stream<RemoteJournalFrame<Entry, Cursor, Page, Notification>>({
       name: options.name,
@@ -361,7 +378,7 @@ export abstract class RemoteJournalStream<
 
   /** Arm one wake at the next eligible probe time once the opening is published. */
   private startStallWatchdog(): void {
-    if (this.disposed || this.appliedSignal?.aborted !== false) return
+    if (this.disposed || this.repairingGap || this.appliedSignal?.aborted !== false) return
     const clock = this.stallClock()
     const delay = streamStallProbeDelayMs(clock, this.stallTiming)
     if (delay === undefined) return
@@ -391,15 +408,24 @@ export abstract class RemoteJournalStream<
    */
   private async checkStall(): Promise<void> {
     const appliedSignal = this.appliedSignal
-    if (this.disposed || appliedSignal?.aborted !== false) return
+    if (this.disposed || this.repairingGap || appliedSignal?.aborted !== false) return
     const publication = this.publicationRevision
     const clock = this.stallClock()
     const action = decideStreamStallAction(clock, this.stallTiming)
     if (action !== 'probe') return
     this.probing = true
-    this.lastProbeAt = clock.now
+    const stale = (): boolean => this.disposed || this.repairingGap || appliedSignal.aborted
+      || appliedSignal !== this.appliedSignal || publication !== this.publicationRevision
     let advanced = false
     try {
+      // Waiting for demand owns no deadline, lease or sibling stream. The live
+      // generation keeps publishing and its abort also retires the wait.
+      try {
+        const demand = this.waitForProbe?.(appliedSignal)
+        if (demand) await demand
+      } catch { /* an unavailable policy must not disable progress detection */ }
+      if (stale()) return
+      this.lastProbeAt = elapsedClock()
       advanced = await this.probeHostAdvance(appliedSignal)
     } catch {
       // Diagnostic only: a probe failure never escapes, and counts as "no advance"
@@ -407,8 +433,7 @@ export abstract class RemoteJournalStream<
     } finally {
       this.probing = false
     }
-    if (this.disposed || appliedSignal.aborted || appliedSignal !== this.appliedSignal
-      || publication !== this.publicationRevision) return
+    if (stale()) return
     if (advanced) {
       this.lastRestartAt = elapsedClock()
       this.lastProgressAt = elapsedClock()
@@ -474,6 +499,7 @@ export abstract class RemoteJournalStream<
         const next = await this.takeNext(iterator)
         if (next.done) return
         const item = next.value
+        if (item.signal.aborted) continue
         if (item.generation !== this.generation) {
           await this.resumeGeneration(item, iterator)
           continue
@@ -488,7 +514,10 @@ export abstract class RemoteJournalStream<
         await this.acceptEntry(item.value.entry, item, iterator)
       }
     } catch (error) {
-      if (!this.disposed) this.options.failed(error)
+      if (this.disposed) return
+      this.stopStallWatchdog()
+      void this.stream.dispose()
+      this.options.failed(error)
     }
   }
 
@@ -498,6 +527,7 @@ export abstract class RemoteJournalStream<
   ): Promise<void> {
     let item: JournalStreamItem<Page, Entry, Cursor, Notification> | undefined = initial
     while (item !== undefined) {
+      if (item.signal.aborted) return
       const opening = this.opening(item, true)
       const entries = this.openingEntries(opening.page, opening.cursor)
       const first = entries[0]
@@ -525,36 +555,20 @@ export abstract class RemoteJournalStream<
     hasMore: boolean,
     iterator: AsyncIterator<JournalStreamItem<Page, Entry, Cursor, Notification>>,
   ): Promise<JournalStreamItem<Page, Entry, Cursor, Notification> | undefined> {
-    const started = elapsedClock()
-    const timeout = () => protocolViolation(`${this.options.name} reconnect history read exceeded ${String(this.stallTiming.readDeadlineMs)}ms`)
+    const deadline = elapsedClock() + this.stallTiming.readDeadlineMs
     const pages: (readonly Entry[])[] = []
     const queued: JournalStreamItem<Page, Entry, Cursor, Notification>[] = []
     while (this.firstCursor !== undefined && this.options.compare(before, this.firstCursor) > 0) {
-      const remaining = this.stallTiming.readDeadlineMs - (elapsedClock() - started)
-      if (remaining <= 0) {
-        this.retryReconnectPage(timeout())
-        return
-      }
-      const readAbort = new AbortController()
-      const signal = AbortSignal.any([opening.signal, readAbort.signal])
-      const reading = this.readReconnectPage(this.initialRequest, before, this.firstCursor, signal)
-      if (reading === undefined) break
-      const aborted = Promise.withResolvers<never>()
-      const onAbort = (): void => { aborted.reject(signal.reason) }
-      signal.addEventListener('abort', onAbort, { once: true })
-      if (signal.aborted) onAbort()
-      const bounded = withDeadline(Promise.race([reading, aborted.promise]), {
-        ms: remaining,
-        scheduler: UNREF_SCHEDULER,
-        onExpire: () => { throw timeout() },
-      }).then(result => result.value as Page)
-      const read = await this.readWhileFollowing(bounded, opening.generation, opening.signal, iterator, item => { queued.push(item) })
-        .finally(() => {
-          readAbort.abort()
-          signal.removeEventListener('abort', onAbort)
-        })
+      const retainFrom = this.firstCursor
+      const read = await this.readBoundedPage(
+        signal => this.readReconnectPage(this.initialRequest, before, retainFrom, signal),
+        deadline, opening.generation, opening.signal, iterator, MAX_PENDING_TAIL - queued.length,
+        item => { queued.push(item) },
+      )
+      if (read === undefined) break
       if (read.type === 'superseded') return read.item
-      if (read.type === 'page-error') {
+      if (opening.signal.aborted) return
+      if (read.type !== 'page') {
         this.retryReconnectPage(read.error)
         return
       }
@@ -580,14 +594,14 @@ export abstract class RemoteJournalStream<
     })
     // Commit against the same window we just checked, before another prepend can
     // move its start. A timed-out or superseded read never publishes its result.
-    opening.signal.throwIfAborted()
+    if (opening.signal.aborted) return
     this.replay = queued.reverse()
     this.replaceFromOpening(opening, [...prefix, ...tail], hasMore)
   }
 
   /** Give a failed unary read a fresh opening before failing the published journal. */
   private retryReconnectPage(error: unknown): void {
-    if (this.retryingReconnectPage) throw error
+    if (this.retryingReconnectPage || this.retryingGap !== undefined) throw error
     this.retryingReconnectPage = true
     this.stream.restart()
   }
@@ -651,18 +665,17 @@ export abstract class RemoteJournalStream<
       throw protocolViolation(`${this.options.name} emitted a partially overlapping entry`)
     }
     if (!this.options.follows(last, first)) {
-      const request = this.repairPageRequest()
-      const superseded = await this.replaceThrough(
-        request,
-        cursor,
-        item.generation,
-        item.signal,
-        iterator,
-        [entry],
-        [],
-      )
-      if (superseded !== undefined) {
-        await this.resumeGeneration(superseded, iterator)
+      // An in-flight gap read already checks Host progress. A second passive
+      // probe could cancel a legitimate slow reply before its own deadline.
+      this.reconnectRequest = undefined
+      this.repairingGap = true
+      this.stopStallWatchdog()
+      try {
+        const next = await this.replaceThrough(entry, cursor, item, iterator)
+        if (next !== undefined) await this.resumeGeneration(next, iterator)
+      } finally {
+        this.repairingGap = false
+        this.startStallWatchdog()
       }
       return
     }
@@ -673,83 +686,94 @@ export abstract class RemoteJournalStream<
   }
 
   private async replaceThrough(
-    request: PageRequest,
-    requiredCursor: Cursor,
-    generation: number,
-    signal: AbortSignal,
+    entry: Entry,
+    through: Cursor,
+    item: JournalStreamItem<Page, Entry, Cursor, Notification>,
     iterator: AsyncIterator<JournalStreamItem<Page, Entry, Cursor, Notification>>,
-    queued: Entry[],
-    notifications: Notification[],
   ): Promise<JournalStreamItem<Page, Entry, Cursor, Notification> | undefined> {
-    let read = await this.readPageWhileFollowing(
-      request,
-      requiredCursor,
-      generation,
-      signal,
-      iterator,
-      queued,
-      notifications,
-    )
-    if (read.type === 'superseded') return read.item
-    let page = read.page
-    this.assertPageThrough(page, requiredCursor)
-    let entries = this.mergeReplacement(page, queued)
-    let target = this.maxCursor(requiredCursor, queued)
-    if (entries === undefined || this.options.compare(this.tailCursor(entries), target) < 0) {
-      read = await this.readPageWhileFollowing(
-        this.repairPageRequest(),
-        target,
-        generation,
-        signal,
-        iterator,
-        queued,
-        notifications,
+    const deadline = elapsedClock() + this.stallTiming.readDeadlineMs
+    const queued = [entry]
+    const notifications: Notification[] = []
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const request = this.repairRequest(this.initialRequest)
+      const read = await this.readBoundedPage(
+        signal => this.readPage(request, through, signal),
+        deadline, item.generation, item.signal, iterator, MAX_PENDING_TAIL - queued.length - notifications.length,
+        ({ value }) => {
+          if (value.type === 'notification') notifications.push(value.notification)
+          else if (value.type === 'entry') queued.push(value.entry)
+        },
       )
+      if (read === undefined) throw protocolViolation(`${this.options.name} missing gap read`)
       if (read.type === 'superseded') return read.item
-      page = read.page
-      this.assertPageThrough(page, target)
-      entries = this.mergeReplacement(page, queued)
-      target = this.maxCursor(requiredCursor, queued)
+      if (item.signal.aborted) return
+      if (read.type !== 'page') {
+        if (read.type === 'page-error' && remoteErrorOf(read.error)?.cause !== SESSION_PAGE_RESPONSE_LOST) throw read.error
+        // One fresh opening per unresolved gap. An opening at the old cursor
+        // must not replenish the retry and loop on the same missing sequence.
+        if (this.retryingGap !== undefined) throw read.error
+        this.retryingGap = { through }
+        this.stream.restart()
+        return
+      }
+      const page = read.page
+      this.assertPageThrough(page, through)
+      const entries = this.mergeReplacement(page, queued)
+      through = this.maxCursor(through, queued)
+      if (entries === undefined || this.options.compare(this.tailCursor(entries), through) < 0) continue
+      const first = entries[0]
+      this.firstCursor = first === undefined ? undefined : this.options.first(first)
+      this.lastCursor = this.tailCursor(entries)
+      this.setResumeCursor(this.lastCursor)
+      this.windowRevision++
+      this.publish({ type: 'replace', page, entries, hasMore: this.options.hasMore(page) })
+      // A publication callback can synchronously move to another generation.
+      for (const notification of notifications) {
+        if (item.signal.aborted) break
+        this.publishNotification(notification)
+      }
+      return
     }
-    if (entries === undefined || this.options.compare(this.tailCursor(entries), target) < 0) {
-      throw protocolViolation(`${this.options.name} page did not reach its opening cursor`)
-    }
-    const first = entries[0]
-    /* v8 ignore next -- a successful positive-cursor replacement page cannot be empty. */
-    this.firstCursor = first === undefined ? undefined : this.options.first(first)
-    this.lastCursor = this.tailCursor(entries)
-    this.setResumeCursor(this.lastCursor)
-    this.windowRevision++
-    this.publish({
-      type: 'replace',
-      page,
-      entries,
-      hasMore: this.options.hasMore(page),
-    })
-    for (const notification of notifications) {
-      this.publishNotification(notification)
-    }
-    return undefined
+    throw protocolViolation(`${this.options.name} page did not reach its opening cursor`)
   }
 
-  private async readPageWhileFollowing(
-    request: PageRequest,
-    through: Cursor,
+  /** Race only the page, never the shared iterator. A hung page cannot hold
+   * the journal or its timer past a deadline, overflow, disposal or restart. */
+  private async readBoundedPage(
+    read: (signal: AbortSignal) => Promise<Page> | undefined,
+    deadline: number,
     generation: number,
     signal: AbortSignal,
     iterator: AsyncIterator<JournalStreamItem<Page, Entry, Cursor, Notification>>,
-    queued: Entry[],
-    notifications: Notification[],
-  ): Promise<
-    | { readonly type: 'page'; readonly page: Page }
-    | { readonly type: 'superseded'; readonly item: JournalStreamItem<Page, Entry, Cursor, Notification> }
-  > {
-    const result = await this.readWhileFollowing(this.readPage(request, through, signal), generation, signal, iterator, ({ value }) => {
-      if (value.type === 'notification') notifications.push(value.notification)
-      else if (value.type === 'entry') queued.push(value.entry)
-    })
-    if (result.type === 'page-error') throw result.error
-    return result
+    capacity: number,
+    onTail: (item: JournalStreamItem<Page, Entry, Cursor, Notification>) => void,
+  ): Promise<JournalRead<Page, JournalStreamItem<Page, Entry, Cursor, Notification>> | undefined> {
+    const remaining = deadline - elapsedClock()
+    const timeout = () => protocolViolation(`${this.options.name} history read exceeded ${String(this.stallTiming.readDeadlineMs)}ms`)
+    if (remaining <= 0) return { type: 'read-limit', error: timeout() }
+    const readAbort = new AbortController()
+    const readSignal = AbortSignal.any([signal, readAbort.signal])
+    const reading = read(readSignal)
+    if (reading === undefined) return
+    const aborted = Promise.withResolvers<never>()
+    const onAbort = (): void => { aborted.reject(readSignal.reason) }
+    readSignal.addEventListener('abort', onAbort, { once: true })
+    if (readSignal.aborted) onAbort()
+    let expired = false
+    const bounded = withDeadline(Promise.race([reading, aborted.promise]), {
+      ms: remaining,
+      scheduler: UNREF_SCHEDULER,
+      onExpire: () => { expired = true; throw timeout() },
+    }).then(result => result.value as Page)
+    try {
+      const result = await this.readWhileFollowing(bounded, generation, signal, iterator, capacity, onTail)
+      if (result.type === 'page-error' && expired) return { type: 'read-limit', error: result.error }
+      return result
+    } finally {
+      // A stubborn read might ignore the abort, including after a tail overflow.
+      readAbort.abort()
+      readSignal.removeEventListener('abort', onAbort)
+    }
   }
 
   private async readWhileFollowing(
@@ -757,6 +781,7 @@ export abstract class RemoteJournalStream<
     generation: number,
     signal: AbortSignal,
     iterator: AsyncIterator<JournalStreamItem<Page, Entry, Cursor, Notification>>,
+    capacity: number,
     onTail: (item: JournalStreamItem<Page, Entry, Cursor, Notification>) => void,
   ): Promise<JournalRead<Page, JournalStreamItem<Page, Entry, Cursor, Notification>>> {
     const page = reading.then(
@@ -785,6 +810,9 @@ export abstract class RemoteJournalStream<
       if (item.generation !== generation) return { type: 'superseded', item }
       if (item.value.type === 'opened') {
         throw protocolViolation(`${this.options.name} emitted more than one opening cursor`)
+      }
+      if (capacity-- <= 0) {
+        return { type: 'read-limit', error: protocolViolation(`${this.options.name} pending history tail exceeded ${String(MAX_PENDING_TAIL)} frames`) }
       }
       onTail(item)
     }
@@ -879,12 +907,8 @@ export abstract class RemoteJournalStream<
     } as RemoteJournalChange<Page, Entry, Notification>)
   }
 
-  private repairPageRequest(): PageRequest {
-    this.reconnectRequest = undefined
-    return this.repairRequest(this.initialRequest)
-  }
-
   private setResumeCursor(cursor: Cursor): void {
+    if (this.retryingGap !== undefined && this.options.compare(cursor, this.retryingGap.through) >= 0) this.retryingGap = undefined
     this.resumeCursor = cursor
     this.hasResumeCursor = true
   }

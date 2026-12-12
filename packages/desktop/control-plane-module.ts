@@ -86,6 +86,7 @@ export const mintRpcId = controlPlaneModule.mintRpcId
 // Unified host-identity probe contract (rpc-envelope single source) consumed by
 // ssh-provider endpoint probes; same methods/payloads/64 KiB cap as control-plane probeHostIdentity.
 export const HOST_IDENTITY_METHOD = controlPlaneModule.HOST_IDENTITY_METHOD
+export const HOST_IDENTITY_METHODS = controlPlaneModule.HOST_IDENTITY_METHODS
 export const LEGACY_HOST_PROBE_METHOD = controlPlaneModule.LEGACY_HOST_PROBE_METHOD
 export const HOST_PROBE_MAX_RESPONSE_BYTES = controlPlaneModule.HOST_PROBE_MAX_RESPONSE_BYTES
 export const buildHostIdentityProbePayload = controlPlaneModule.buildHostIdentityProbePayload

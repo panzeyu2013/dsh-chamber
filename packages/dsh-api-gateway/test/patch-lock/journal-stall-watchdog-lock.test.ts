@@ -60,7 +60,9 @@ test('the restart requires a probe-proven advance — no blind idle restart exis
   const restartAt = checkStall.indexOf('this.stream.restart()')
   const probeAt = checkStall.indexOf('await this.probeHostAdvance(appliedSignal)')
   assert.ok(probeAt >= 0 && restartAt > probeAt, 'the restart must sit behind the probe result')
-  assert.match(checkStall, /let advanced = false\s*\n\s*try \{\s*\n\s*advanced = await this\.probeHostAdvance\(appliedSignal\)/u, 'the probe result must be captured before any action')
+  assert.match(checkStall, /let advanced = false\s*try \{[\s\S]*?const demand = this\.waitForProbe\?\.\(appliedSignal\)\s*if \(demand\) await demand/u)
+  assert.match(checkStall, /if \(stale\(\)\) return\s*this\.lastProbeAt = elapsedClock\(\)\s*advanced = await this\.probeHostAdvance\(appliedSignal\)/u,
+    'only current demand starts the probe clock and captures the probe result')
   const advancedAt = checkStall.lastIndexOf('if (advanced)', restartAt)
   assert.ok(advancedAt >= 0 && advancedAt < restartAt, 'the restart must sit behind the advanced branch')
   assert.doesNotMatch(checkStall.slice(advancedAt, restartAt), /\}/u, 'nothing may close the advanced branch before the restart')
@@ -68,7 +70,8 @@ test('the restart requires a probe-proven advance — no blind idle restart exis
   assert.doesNotMatch(checkStall, /if \(await this\.probeHostAdvance/u, 'the probe must not be read straight into the condition')
   assert.match(probe, /const compared = this\.options\.compare\(next\.value\.cursor, applied\)/u)
   assert.match(probe, /if \(compared < 0\) return false\s*\n\s*return this\.options\.isProbeAhead\?\.\(next\.value\.page\) \?\? false/u)
-  assert.match(checkStall, /appliedSignal !== this\.appliedSignal\s*\n\s*\|\| publication !== this\.publicationRevision\) return/u)
+  assert.match(checkStall, /const stale = \(\): boolean => this\.disposed \|\| this\.repairingGap \|\| appliedSignal\.aborted\s*\|\| appliedSignal !== this\.appliedSignal \|\| publication !== this\.publicationRevision/u)
+  assert.match(checkStall.slice(probeAt, restartAt), /if \(stale\(\)\) return\s*if \(advanced\)/u)
   assert.doesNotMatch(checkStall.slice(0, probeAt), /this\.stream\.restart\(\)/u, 'nothing before the probe may restart the stream')
 })
 

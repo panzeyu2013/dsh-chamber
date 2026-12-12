@@ -21,8 +21,6 @@ const COVERED_FILE = join(ROOT, 'packages/renderer/src/chamber-covered.ts')
  */
 const NOT_A_ROSTER_ROW = new Map([
   ['@deepseek-ai/dsh-client-store', 'provider group 的平台 store word（PLATFORM_MODULES 种子），由组合体覆盖，不是 loader 行'],
-  ['@deepseek-ai/dsh-client-ui-directory-picker-browse', 'composite pin 住 browse 交互（宿主同 pin），picker-auto 挂载行被覆盖，但 roster 不含它'],
-  ['@deepseek-ai/dsh-client-ui-directory-picker-native', '宿主 pin browse ⇒ native face 永不取胜，不是 roster 行'],
 ])
 
 /** pin 的 bundle roster：所有 bundle 包 cordis.patch.yml 里的 `name:` 集。 */

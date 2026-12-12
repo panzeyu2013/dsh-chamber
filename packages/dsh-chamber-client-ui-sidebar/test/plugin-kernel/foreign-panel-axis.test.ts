@@ -264,6 +264,8 @@ test('the foreign entry form, the fallback axis table and the transcribed dictio
   assert.match(axis, /schedules: <IconClockOutlineRegular size=\{14\} \/>/)
   assert.match(axis, /'forge-review': <IconBranchOutlineRegular size=\{14\} \/>/,
     'a published review entry gets its own glyph while the cold default remains schedules')
+  assert.match(axis, /'im-bots': <IconPaperPlaneOutlineRegular size=\{14\} \/>/,
+    'a mounted source with the IM plugin uses the same glyph as its own BotsIcon')
   assert.match(normalize(axis),
     /export function foreignPanelGlyph\(id: string\): ReactNode \| undefined \{ return FOREIGN_PANEL_GLYPHS\[id\] \}/,
     'unknown ids resolve to undefined (not rendered)')

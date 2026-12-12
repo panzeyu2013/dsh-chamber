@@ -185,6 +185,7 @@ export interface SidebarSectionContextValue {
   t: SidebarRootComponentProps['t']
   /** The instance id this ctx's shell belongs to (active-view highlight gate). */
   chamberInstanceId: string | undefined
+  chamberSourceFingerprint: string | undefined
   /** The page shortcut catalog bound as a selector hook (`hooks.shortcuts`): every
    *  row-level affordance selects its own command row for the tooltip keycap and
    *  `aria-keyshortcuts`, exactly as upstream threads `useShortcuts` down. */
@@ -289,6 +290,7 @@ export interface SidebarSectionContextValue {
   notices: SourceNotices
   showNotice: (sourceId: string, kind?: SourceNoticeKind) => void
   onDeleteWorkspace: (server: ChamberServerAggregate, workspaceId: string, title: string) => void
+  onArchiveWorkspace: (request: import('./workspace-archive.ts').WorkspaceArchiveRequest) => void
 }
 
 /** @internal — provided by SidebarRoot; sections consume via useSidebarSection. */
@@ -300,7 +302,7 @@ const rowContextKeys = [
   't', 'onRenameSession', 'sessionDrag', 'workspaceDrag', 'serverDrag', 'setSessionDrag',
   'commitSessionDrag', 'suppressClickRef', 'sessionDropCommitted', 'openSession',
   'onForkSession', 'onArchiveSession', 'onUnarchiveSession', 'onPinSession', 'showNotice', 'useContextMenu',
-  'rowMenuOpener', 'workspaceT', 'renderFactorySlot', 'renderSessionSeat', 'chamberInstanceId', 'onMarkSessionRead',
+  'rowMenuOpener', 'workspaceT', 'renderFactorySlot', 'renderSessionSeat', 'chamberInstanceId', 'chamberSourceFingerprint', 'onMarkSessionRead',
 ] as const satisfies readonly (keyof SidebarSectionContextValue)[]
 type SidebarRowContextValue = Pick<SidebarSectionContextValue, typeof rowContextKeys[number]>
 

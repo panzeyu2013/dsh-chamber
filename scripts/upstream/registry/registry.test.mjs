@@ -80,13 +80,13 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
   // 有 locale 目录的五个 fork/seed（connection、api-gateway、seed-open-in、layout、ui-sidebar）因此
   // 各少一条 dropped 记录；client-web 的镜像里从来没有 locale 目录（其 dropped 计数不变）。
   // seed-open-in / client-web 的 own 含 scripts/test.mjs（测试清单统一委托共享 runner）；
-  // client-web 另以 own 登记 extra-chunk-owners.ts（design 09 动态 chunk 边界）。
+  // client-web 的 extra-chunk-owners.ts 属于 own，platform.ts 逐字沿用上游。
   // layout（chamber-named 副本）的 frame 面按深引 vendor 源、不镜像；死 tsdown.config.ts 由 P6 删除后归
   // dropped；ui-sidebar 的 PanelIcon 和 panel-pins 逐字复用。
   // 计数以本文件下方 verifierForks 的 deepEqual 为唯一来源，注释不重复计数。
   assert.equal(
     createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 16),
-    'c42745e05dad6fb0',
+    '4356834e0091614a',
     '分类桶形状变了（桶间搬家或增删文件）——必须同批改本断言的哈希；当前形状：' + JSON.stringify(shape),
   )
   assert.deepEqual(
@@ -176,7 +176,7 @@ test('verifierForks 与迁移前内嵌 FORKS 同形：顺序、路径、分类�
   ])
   assert.deepEqual(
     forks.map((fork) => [Object.keys(fork.patched).length, Object.keys(fork.own).length, fork.ownPrefix.length, fork.dropped.length]),
-    [[10, 4, 4, 4], [9, 4, 1, 5], [10, 8, 1, 10], [5, 4, 1, 9], [5, 5, 1, 12], [13, 1, 3, 6]],
+    [[10, 4, 4, 4], [8, 4, 1, 5], [10, 8, 1, 10], [5, 4, 1, 9], [5, 5, 1, 12], [13, 1, 3, 6]],
   )
   assert.equal(forks[3].versionAnchor, 'chamber')
   assert.equal(forks[4].versionAnchor, 'chamber')

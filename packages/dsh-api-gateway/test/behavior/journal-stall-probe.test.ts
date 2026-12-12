@@ -11,8 +11,9 @@
  * executed. Vendor leaves are stubbed by test/support/vendor-stub-loader.mjs.
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { RemoteJournalStream } from '../../src/client/journal-stream.ts'
+import { RemoteStream, type RemoteStreamOptions } from '../../src/client/remote-stream.ts'
 import { DEFAULT_STREAM_STALL_TIMING } from '../../src/client/stream-stall-policy.ts'
 
 interface OpenedFrame { readonly type: 'opened'; readonly cursor: number; readonly page: unknown }
@@ -283,6 +284,92 @@ test('the watchdog wakes only when a probe is due, and live progress can shorten
   const disposed = clock.mock.callCount()
   t.mock.timers.tick(180_000)
   assert.equal(clock.mock.callCount(), disposed, 'disposal cancels the pending wake')
+})
+
+function probeDemand(t: TestContext) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+  t.mock.method(performance, 'now', () => Date.now())
+  const waiting: { target: unknown; signal: AbortSignal; release: () => void }[] = []
+  const waitForProbe = (target: unknown, signal: AbortSignal) => new Promise<void>(resolve => {
+    waiting.push({ target, signal, release: resolve })
+    signal.addEventListener('abort', () => resolve(), { once: true })
+  })
+  const advance = async (ms: number) => {
+    t.mock.timers.tick(ms)
+    await new Promise<void>(resolve => { setImmediate(resolve) })
+  }
+  return { waiting, waitForProbe, advance }
+}
+
+test('a parked watchdog has no request deadline, rechecks progress and spaces probes from actual admission', async t => {
+  const { waiting, waitForProbe, advance } = probeDemand(t)
+  const stream = fakeLogicalStream([{ type: 'opened', cursor: 5, page: { entries: [{ seq: 5 }] } }])
+  const address = { kind: 'session', sessionId: 's' }
+  const factory = { $stream: () => stream, $waitForJournalProbe: waitForProbe }
+  class PagingJournal extends ScriptedJournal {
+    override async readPage(): Promise<unknown> { return { entries: [{ seq: 4 }] } }
+  }
+  const options = { ...journalOptions([]), probeAddress: address, stall: DEFAULT_STREAM_STALL_TIMING }
+  const journalStream = new PagingJournal(factory, options, [5])
+  try {
+    await journalStream.open({ maxMessages: 10 })
+    await advance(45_000)
+    assert.equal(waiting[0]?.target, address)
+    await advance(180_000)
+    assert.equal(waiting.length, 1)
+    assert.equal(journalStream.probeCount, 0)
+    await journalStream.prepend({ maxMessages: 1 })
+    waiting[0]!.release()
+    await advance(0)
+    assert.equal(journalStream.probeCount, 0, 'fresh progress invalidates parked work')
+    await advance(45_000)
+    await advance(180_000)
+    waiting[1]!.release()
+    await advance(0)
+    assert.equal(journalStream.probeCount, 1)
+    await advance(89_999)
+    assert.equal(waiting.length, 2)
+    await advance(1)
+    assert.equal(waiting.length, 3)
+  } finally {
+    await journalStream.dispose()
+  }
+  await advance(180_000)
+  assert.equal(waiting[2]?.signal.aborted, true)
+  assert.equal(journalStream.probeCount, 1)
+  assert.equal(stream.calls.restarts, 0)
+})
+
+test('promotion racing restart or disposal never probes the retired physical generation', async t => {
+  const { waiting, waitForProbe, advance } = probeDemand(t)
+  const connection = { generation: { getSnapshot: () => undefined, subscribe: () => () => {} } }
+  const factory = {
+    $stream: <Item>(options: RemoteStreamOptions<Item>) => new RemoteStream(connection, options),
+    $waitForJournalProbe: waitForProbe,
+  }
+  const options = { ...journalOptions([]), probeAddress: 's', stall: DEFAULT_STREAM_STALL_TIMING }
+  const journalStream = new ScriptedJournal(factory, options, [5, 5, 5])
+  t.after(() => journalStream.dispose())
+  await journalStream.open({ maxMessages: 10 })
+  await advance(45_000)
+  waiting[0]!.release()
+  journalStream.restart()
+  await advance(0)
+  assert.equal(waiting[0]?.signal.aborted, true)
+  assert.deepEqual(journalStream.passiveFollows, [undefined, undefined])
+  await advance(44_999)
+  assert.equal(waiting.length, 1)
+  await advance(1)
+  waiting[1]!.release()
+  await advance(0)
+  assert.deepEqual(journalStream.passiveFollows, [undefined, undefined, true])
+  await advance(90_000)
+  waiting[2]!.release()
+  await journalStream.dispose()
+  await advance(180_000)
+  assert.equal(waiting[2]?.signal.aborted, true)
+  assert.equal(waiting.length, 3)
+  assert.deepEqual(journalStream.passiveFollows, [undefined, undefined, true])
 })
 
 test('the watchdog uses the domain probe request after a compact opening', async () => {

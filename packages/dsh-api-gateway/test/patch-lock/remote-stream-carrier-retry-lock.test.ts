@@ -25,7 +25,7 @@ const policy = source('src/client/remote-retry-policy.ts')
  * a terminal escape for a carrier that keeps failing while the lane is up.
  */
 function liveGenerationBranch(sourceText: string): string {
-  const start = sourceText.indexOf('if (connection.generation.getSnapshot() !== undefined) {')
+  const start = sourceText.indexOf('if (ready()) {')
   // The no-generation wait begins at its Promise (it is the operation the
   // shared bound races, so the exact generic does not name the upstream outcome).
   const end = sourceText.indexOf('new Promise', start)
@@ -43,18 +43,20 @@ test('the live-generation branch never throws — a keep-failing carrier cannot 
 })
 
 test('the reopen loop keeps the revision/abort guards around the retry', () => {
-  // attempt 1 also carries the mux's per-stream reopen spread (0 on failures the
-  // mux did not fan out), so a failure fan-out does not reopen every stream in one tick.
+  // A lost socket carries the same per-stream spread as the first retry, without
+  // consuming the individual request's immediate retry.
   assert.match(
     carrier,
-    /await waitForRemoteStreamRetry\(\s*this\.connection,\s*attempt,\s*signal,\s*attempt === 1 \? reopenJitterOf\(error\) : 0,\s*\)/u,
+    /await waitForRemoteStreamRetry\(\s*this\.connection,\s*socketLoss \? 1 : attempt,\s*retrySignal,\s*reopenJitterOf\(error\),\s*socketLoss \? error\.lostGeneration : undefined,\s*\)/u,
   )
   assert.match(
     carrier,
     /import \{[\s\S]*?remoteStreamRetryDelayMs[\s\S]*?\} from '\.\/remote-retry-policy\.ts'/u,
     'the pacing math must stay imported from the pure policy module',
   )
-  assert.match(carrier, /if \(revision !== this\.revision\) continue\s*\n\s*attempt\+\+/u, 'a superseded generation must not start an episode')
+  const guarded = carrier.slice(carrier.indexOf('throw terminalStreamFailure(error)'), carrier.indexOf('const retryAbort'))
+  assert.match(guarded, /if \(revision !== this\.revision\) continue[\s\S]+if \(!socketLoss\) attempt\+\+/u,
+    'a superseded generation must not start an episode')
   assert.match(
     carrier,
     /const retryOutcome = await waitForRemoteStreamRetry\(/u,
@@ -92,7 +94,8 @@ test('the no-generation wait keeps the upstream probe AND is bounded', () => {
   // owns it, and test/async-op/async-op.test.ts pins it there. What must NOT happen
   // is the bound silently disappearing - hence the withDeadline assertion.
   assert.match(carrier, /dispose = connection\.generation\.subscribe\(inspect\)/u)
-  assert.match(carrier, /if \(connection\.generation\.getSnapshot\(\) !== undefined\) resolve\(\)/u)
+  assert.match(carrier, /const current = connection\.generation\.getSnapshot\(\)\s*return current !== undefined && current !== lostGeneration/u)
+  assert.match(carrier, /if \(ready\(\)\) resolve\(\)/u)
   assert.match(
     carrier,
     /await withDeadline\(generationArrived, \{/u,

@@ -76,7 +76,7 @@ function probes(
 }
 
 function successfulValue(method: string): unknown {
-  if (method === 'session/canOpenWorkspacePath') return true
+  if (method === 'desktopFiles/canOpen') return true
   if (method === 'clientGraph/graph') return { rev: 1, entries: [] }
   if (method === 'settings/describe') return { writable: true, namespaces: [] }
   if (method === 'gitWorktree/previewCreate') {
@@ -146,7 +146,7 @@ test('real probe runner executes the closed read-only set with bounded RPCs', as
         submittedAttachments: [],
       },
     })
-    assert.deepEqual(fx.calls.find(entry => entry.method === 'session/canOpenWorkspacePath')?.payload, { args: {} })
+    assert.deepEqual(fx.calls.find(entry => entry.method === 'desktopFiles/canOpen')?.payload, { args: {} })
     assert.deepEqual(fx.calls.find(entry => entry.method === 'settings/describe')?.payload, { args: {} })
     assert.deepEqual(fx.calls.find(entry => entry.method === 'clientGraph/graph')?.payload, { args: {} })
     assert.deepEqual(fx.calls.find(entry => entry.method === 'gitWorktree/previewCreate')?.payload, { args: { input: {} } })
@@ -213,7 +213,7 @@ test('a failing probe reports its method name verbatim and still redacts paths',
   }
 })
 
-test('the both-404 legacy diagnosis keeps both method names through a projection pass', async () => {
+test('the all-404 legacy diagnosis keeps all method names through a projection pass', async () => {
   // The composed text names the required identity method AND `session/list`,
   // which is deliberately NOT part of REQUIRED_ACTIVATION_PROBES. A projection
   // pass carrying only the required set republishes the legacy name as
@@ -227,14 +227,14 @@ test('the both-404 legacy diagnosis keeps both method names through a projection
     }
     const call: RuntimeProbeCall = async (_base, method, payload) => {
       fx.calls.push({ method, payload })
-      if (method === 'session/canOpenWorkspacePath' || method === 'session/list') notFound()
+      if (method === 'desktopFiles/canOpen' || method === 'session/canOpenWorkspacePath' || method === 'session/list') notFound()
       return { result: { value: successfulValue(method) } }
     }
     const results = await probes(fx, call, { windowMs: 1_000, rpcTimeoutMs: 100 })
-    const identity = results.find(result => result.name === 'session/canOpenWorkspacePath')
+    const identity = results.find(result => result.name === 'desktopFiles/canOpen')
     assert.equal(identity?.ok, false)
     const raw = identity?.error ?? ''
-    assert.match(raw, /neither session\/canOpenWorkspacePath nor the legacy session\/list method is registered/)
+    assert.match(raw, /desktopFiles\/canOpen and session\/canOpenWorkspacePath and legacy session\/list all answered HTTP 404/)
     // the vocabulary is complete for this text …
     assert.match(sanitizeErrorText(raw, PROBE_TEXT_KEEP_TOKENS), /session\/list/)
     // … and a required-set-only pass is exactly what would lose it
@@ -263,7 +263,7 @@ test('the identity probe accepts value false; the closed set never reads session
       if (method === 'commands/execute') {
         throw missingSessionError()
       }
-      if (method === 'session/canOpenWorkspacePath') return { result: { value: false } }
+      if (method === 'desktopFiles/canOpen') return { result: { value: false } }
       return { result: { value: successfulValue(method) } }
     }
     const results = await probes(fx, call)
@@ -288,29 +288,51 @@ test('settings/describe rides a per-call 16 MiB response cap (aligned with SETTI
     }
     const results = await probes(fx, call)
     assert.ok(results.every(result => result.ok))
-    // Only settings/describe gets the widened cap; every other probe keeps
-    // the carrier's default (0 = no per-call cap passed).
+    // Settings gets a larger cap and the boolean RPC has its own smaller cap.
     assert.equal(seenCaps.get('settings/describe'), SETTINGS_FILE_MAX_BYTES)
-    assert.equal(seenCaps.get('session/canOpenWorkspacePath'), 0)
+    assert.equal(seenCaps.get('desktopFiles/canOpen'), 64 * 1024)
     assert.equal(seenCaps.get('clientGraph/graph'), 0)
   } finally {
     rmSync(fx.root, { recursive: true, force: true })
   }
 })
 
-test('identity 404 legacy session/list fallback: success, double-404, malformed, carrier failure, and 401 no-downgrade', async () => {
+test('activation keeps one identity verdict for the previous zero-argument method on rollback', async () => {
+  const fx = fixture()
+  try {
+    const visited: string[] = []
+    const results = await probes(fx, async (_base, method, payload, options) => {
+      if (method === 'commands/execute') throw missingSessionError()
+      if (method === 'desktopFiles/canOpen' || method === 'session/canOpenWorkspacePath' || method === 'session/list') {
+        visited.push(method)
+        assert.equal(options?.maxResponseBytes, 64 * 1024)
+        assert.deepEqual(payload, { args: {} })
+        if (method === 'desktopFiles/canOpen') throw Object.assign(new Error('not found'), { status: 404 })
+        return { result: { value: false } }
+      }
+      return { result: { value: successfulValue(method) } }
+    }, { warn: line => assert.fail(line) })
+    assert.deepEqual(visited, ['desktopFiles/canOpen', 'session/canOpenWorkspacePath'])
+    assert.equal(results.find(row => row.name === 'desktopFiles/canOpen')?.ok, true)
+    assert.equal(results.some(row => row.name === 'session/canOpenWorkspacePath'), false)
+  } finally {
+    rmSync(fx.root, { recursive: true, force: true })
+  }
+})
+
+test('identity 404 legacy session/list fallback: success, triple-404, malformed, carrier failure, and 401 no-downgrade', async () => {
   const cases = [
     // identity method 404 = the runtime tree does not register it (the
     // control-plane unary client attaches status to its transport errors).
     { name: 'successful legacy fallback', identity: 404, legacy: 'items', expectOk: true, expectWarn: 1 },
     {
-      name: 'double 404',
+      name: 'triple 404',
       identity: 404,
       legacy: '404',
       expectOk: false,
       expectWarn: 0,
       // No raw carrier text, no paths — the closed combined constant wording.
-      error: /neither session\/canOpenWorkspacePath nor the legacy session\/list method is registered \(HTTP 404\)/,
+      error: /desktopFiles\/canOpen and session\/canOpenWorkspacePath and legacy session\/list all answered HTTP 404/,
     },
     // A value without the {items} session list is malformed.
     { name: 'legacy answer without items', identity: 404, legacy: 'no-items', expectOk: false, expectWarn: 0, error: /malformed session list/ },
@@ -325,7 +347,7 @@ test('identity 404 legacy session/list fallback: success, double-404, malformed,
       const call: RuntimeProbeCall = async (_base, method) => {
         fx.calls.push({ method, payload: {} });
         if (method === 'commands/execute') throw missingSessionError();
-        if (method === 'session/canOpenWorkspacePath') {
+        if (method === 'desktopFiles/canOpen' || method === 'session/canOpenWorkspacePath') {
           const error = new Error(c.identity === 404 ? 'not found' : 'gated') as Error & { status?: number };
           error.status = c.identity;
           throw error;
@@ -340,7 +362,7 @@ test('identity 404 legacy session/list fallback: success, double-404, malformed,
         return { result: { value: successfulValue(method) } };
       };
       const results = await probes(fx, call, { warn: line => warnings.push(line) });
-      const session = results.find(result => result.name === 'session/canOpenWorkspacePath');
+      const session = results.find(result => result.name === 'desktopFiles/canOpen');
       assert.equal(session?.ok, c.expectOk, c.name);
       if ('error' in c && c.error !== undefined) assert.match(session?.error ?? '', c.error, c.name);
       if (c.expectWarn === 1) {
@@ -368,7 +390,7 @@ test('legacyShape seam owns the legacy value check; the default stays the item-o
     // decides instead — the seam, not an edit of this core.
     const legacyCall: RuntimeProbeCall = async (_base, method) => {
       if (method === 'commands/execute') throw missingSessionError();
-      if (method === 'session/canOpenWorkspacePath') {
+      if (method === 'desktopFiles/canOpen' || method === 'session/canOpenWorkspacePath') {
         const error = new Error('not found') as Error & { status?: number };
         error.status = 404;
         throw error;
@@ -379,7 +401,7 @@ test('legacyShape seam owns the legacy value check; the default stays the item-o
 
     const defaultWarnings: string[] = [];
     const byDefault = await probes(fx, legacyCall, { warn: line => defaultWarnings.push(line) });
-    const strictSession = byDefault.find(result => result.name === 'session/canOpenWorkspacePath');
+    const strictSession = byDefault.find(result => result.name === 'desktopFiles/canOpen');
     assert.equal(strictSession?.ok, false, 'the default predicate keeps rejecting a list-less legacy answer');
     assert.match(strictSession?.error ?? '', /malformed session list/);
     assert.equal(defaultWarnings.length, 0, 'a rejected legacy value never warns');
@@ -389,7 +411,7 @@ test('legacyShape seam owns the legacy value check; the default stays the item-o
       warn: line => seamWarnings.push(line),
       legacyShape: value => typeof value === 'object' && value !== null,
     });
-    assert.equal(injected.find(result => result.name === 'session/canOpenWorkspacePath')?.ok, true,
+    assert.equal(injected.find(result => result.name === 'desktopFiles/canOpen')?.ok, true,
       'the injected predicate decides the legacy shape');
     assert.equal(seamWarnings.length, 1, 'a successful legacy fallback still warns through the mandatory sink');
     assert.match(seamWarnings[0], /session\/list/);
@@ -403,7 +425,7 @@ test('the default legacy predicate rejects an array that merely owns an items pr
   try {
     const legacyCall: RuntimeProbeCall = async (_base, method) => {
       if (method === 'commands/execute') throw missingSessionError();
-      if (method === 'session/canOpenWorkspacePath') {
+      if (method === 'desktopFiles/canOpen' || method === 'session/canOpenWorkspacePath') {
         const error = new Error('not found') as Error & { status?: number };
         error.status = 404;
         throw error;
@@ -414,7 +436,7 @@ test('the default legacy predicate rejects an array that merely owns an items pr
       return { result: { value: successfulValue(method) } };
     };
     const results = await probes(fx, legacyCall)
-    const strictSession = results.find(result => result.name === 'session/canOpenWorkspacePath')
+    const strictSession = results.find(result => result.name === 'desktopFiles/canOpen')
     assert.equal(strictSession?.ok, false, 'an array is never a legacy session list')
     assert.match(strictSession?.error ?? '', /malformed session list/)
   } finally {
@@ -434,7 +456,7 @@ test('an empty hostDomainNames list returns the reduced set and never invokes th
     assert.equal(fx.calls.some(entry => entry.method === 'gitWorktree/previewCreate'), false)
     assert.equal(fx.calls.some(entry => entry.method === 'archiveCleanup/probe'), false)
     // The rest of the closed set still runs.
-    assert.ok(fx.calls.some(entry => entry.method === 'session/canOpenWorkspacePath'))
+    assert.ok(fx.calls.some(entry => entry.method === 'desktopFiles/canOpen'))
     assert.ok(fx.calls.some(entry => entry.method === 'settings/describe'))
   } finally {
     rmSync(fx.root, { recursive: true, force: true })
@@ -449,12 +471,12 @@ test('a malformed identity value and unreadable settings fail explicit probes', 
       if (method === 'commands/execute') {
         throw missingSessionError('missing')
       }
-      if (method === 'session/canOpenWorkspacePath') return { result: { value: {} } }
+      if (method === 'desktopFiles/canOpen') return { result: { value: {} } }
       return { result: { value: successfulValue(method) } }
     }
     const results = await runRuntimeActivationProbes({ baseUrl: 'http://127.0.0.1:1', dshHome: fx.dshHome, call, warn: NO_WARN })
     const failed = new Set(results.filter(result => !result.ok).map(result => result.name))
-    assert.ok(failed.has('session/canOpenWorkspacePath'))
+    assert.ok(failed.has('desktopFiles/canOpen'))
     assert.ok(failed.has('data.settings'))
     assert.equal(results.find(result => result.name === 'commands/execute')?.ok, true)
   } finally {
@@ -665,7 +687,7 @@ test('probe layer enforces per-RPC and whole-window timeouts when call ignores i
     })
     assert.ok(Date.now() - startedAt < 500, 'ignored AbortSignal must not hang the runner')
     for (const name of [
-      'commands/execute', 'session/canOpenWorkspacePath',
+      'commands/execute', 'desktopFiles/canOpen',
       'clientGraph/graph', 'settings/describe', 'gitWorktree/previewCreate',
       'archiveCleanup/probe', 'openInApp/probe',
     ]) {
@@ -735,7 +757,7 @@ test('settings errors are path-redacted and projected error text is bounded', as
   try {
     rmSync(fx.settingsPath)
     const call: RuntimeProbeCall = async (_base, method) => {
-      if (method === 'session/canOpenWorkspacePath') {
+      if (method === 'desktopFiles/canOpen') {
         throw new Error(`failed at '${fx.root}/Secret Folder/${'x'.repeat(4_000)}'`)
       }
       return { result: { value: successfulValue(method) } }
@@ -743,7 +765,7 @@ test('settings errors are path-redacted and projected error text is bounded', as
     const results = await runRuntimeActivationProbes({
       baseUrl: 'http://127.0.0.1:1', dshHome: fx.dshHome, call, warn: NO_WARN,
     })
-    const hostError = results.find(result => result.name === 'session/canOpenWorkspacePath')?.error ?? ''
+    const hostError = results.find(result => result.name === 'desktopFiles/canOpen')?.error ?? ''
     const settingsError = results.find(result => result.name === 'data.settings')?.error ?? ''
     assert.ok(hostError.length <= 2_000)
     assert.equal(hostError.includes(fx.root), false)

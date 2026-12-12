@@ -1,19 +1,20 @@
 /**
  * Factory-seat planning for bridged entries (pure — no React runtime import, node:test-runnable).
  *
- * WHY only the settings-page Factory: an entry's `renderFactorySlot` seat resolves a Factory by
+ * WHY only two named Factories: an entry's `renderFactorySlot` seat resolves a Factory by
  * name from the source's OWN slot registry. The bridge's published ledger face exposes the
  * public SlotRegistry read API only; Factory definitions live behind the renderer-private host
  * face (`registry.ts` `hostFace()`: factoryOf / subscribeFactory / getFactoryVersion /
  * isFactoryLive / reportFactoryError / factoryStoreOf) and are NOT published, so the bridge
- * cannot resolve arbitrary factories. The ONE factory reachable from the settings surface is
+ * cannot resolve arbitrary factories. The bridge emulates
  * the official `settings.section.view` Factory (ui-settings-general): the plugins page renders
  * its bundle/row settings pages through it. That Factory's whole body is a `settings.section`
  * list dispatch with `{ close }` owner props and an `only` id filter — the exact dispatch this
- * bridge already owns. So the seat renders that one Factory itself and follows the official
+ * bridge already owns. Chat Import uses workspace.picker in the selected renderer. Follow the
  * missing-definition behavior for every other name (`options.fallback ?? null`).
  */
 import type { ReactNode } from 'react'
+import { WORKSPACE_PICKER_FACTORY } from './workspace-picker-seat.ts'
 
 /** The official settings-page Factory (ui-settings-general, `FactoryComponentPropsOf<'settings.section.view'>`). */
 export const SETTINGS_SECTION_VIEW_FACTORY = 'settings.section.view'
@@ -31,6 +32,7 @@ export interface SettingsSectionViewInput {
 
 /** One factory-seat dispatch plan. */
 export type FactorySeatPlan =
+  | { kind: 'workspace-picker'; input: object; fallback: ReactNode }
   | {
     kind: 'settings-section'
     sectionId: string | undefined
@@ -56,6 +58,9 @@ export function planFactorySeat(
   props: object,
   options?: { slots?: Readonly<Record<string, unknown>>; fallback?: ReactNode },
 ): FactorySeatPlan {
+  if (name === WORKSPACE_PICKER_FACTORY) {
+    return { kind: 'workspace-picker', input: props, fallback: options?.fallback ?? null }
+  }
   if (name !== SETTINGS_SECTION_VIEW_FACTORY) {
     return { kind: 'fallback', fallback: options?.fallback ?? null }
   }

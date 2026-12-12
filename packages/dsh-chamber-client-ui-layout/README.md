@@ -11,11 +11,10 @@ imported from the vendor source through deep subpaths
 
 ## Why the fork exists
 
-The sidebar width is a **per-shell/per-boot** layout-store preference: each
-N-ctx shell boot instantiates its own store (`ui-layout stores.ts`), and the
-vendor `defineStore` persistence is opt-in and unpersisted. As a result the
-width the user drags in ONE shell was invisible in the other shells, and every
-restart reset to the 280px contract default.
+Upstream saves both panel widths under `dsh.layout.widths`. Each running shell
+has a separate store, so saving widths alone leaves other live shells out of
+sync. Chamber shares the left sidebar width across shells and keeps the right
+panel width local to each running shell.
 
 The chamber fork feeds the store from — and writes every drag back to — the
 client-core page-wide view-prefs store (`@dsh-chamber/dsh-chamber-client-core`,
@@ -49,14 +48,9 @@ one-declarer rule); it stays covered in
 
 ## Shape
 
-- `src/client/index.ts` — the vendor `ui-layout` client index copied verbatim,
-  with the imports switched to the vendor deep source paths and the store to
-  this fork's `stores.ts` (the `'root'` registration, the child-slot
-  declarations `sidebar` / keyed `main` / `rightbar` / `shell.overlay`, the
-  `usePanelInfo` root-hook projection, `SidebarOwnerProps` /
-  `RightbarOwnerProps` / `LayoutController` / `ILayout`,
-  `inject: ['slots', 'theme', 'locale', 'shortcuts']`, registration order and
-  priority unchanged).
+- `src/client/index.ts` registers the vendor `AppFrame` with the chamber store
+  and document theme presenter. Its `sidebarOccupied` observable tracks the
+  current shell's `sidebar` registrations so an empty slot takes no width.
 - `src/client/store-core.ts` — the pure, dependency-injected store factory
   (alpha.2 nested `LayoutState`, eight actions) so the behavior is testable
   under plain node.

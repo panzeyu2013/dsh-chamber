@@ -61,18 +61,13 @@ reaper（回收孤儿实例）→ 快照 DSH_HOME（§3.7，断言无存活写�
 
 ### 3.4 激活门控与回退（自由选择模型的唯一安全网）
 
-换树后、宣布生效前跑探针列表（全部复用现有设施，**全部只读、无副作用**；与当前 pin（`harness.commit`）的 wire 对齐，`REQUIRED_ACTIVATION_PROBES` 八项（4 项官方 + 4 项 chamber 宿主域，见 `activation-gate.ts`），slash端点；探针响应与**会话数据量彻底解耦**——会话面探针是固定小体积身份方法）：
+换树后、宣布生效前，[激活门](../../../packages/dsh-runtime/src/activation-gate.ts) 按本次启动实际挂载的域确定必需项。[运行时探针](../../../packages/dsh-runtime/src/runtime-probes.ts) 使用现有接口做只读验证，桌面和 Gateway 共用以下规则。
 
-- `commands/execute` 以固定不存在 session 调用并精确期待 `session/not-found`，只验wire 解码、不
-
-进 CommandRuntime；**身份探针 `session/canOpenWorkspacePath`**（SessionController `session` namespace 零参 boolean Remote——纯同步平台检测，不读会话数据、不激活 Agent、无 IO，true/false 均健康；老 runtime 树（dsh <0.1.2-rc.1）对其答 HTTP 404 → 探针层自动回退 legacy `session/list`（1 MiB上限，行为与旧版逐位一致，老树激活/回退照常通过），回退经可选 `warn` sink 发warning（两生产 owner 未注入即静默，可见性由并行 control-plane `probeHostIdentity`的 logger 兜底，见
-
-design 02 §3.5）；graph 通道 `clientGraph/graph`；host settings 只读 RPC `settings/describe`（**per-call 响应上限 = 16 MiB**，与 `SETTINGS_FILE_MAX_BYTES`对齐——合法大配置永不误伤；cap 经 seam `RuntimeProbeRpcOptions.maxResponseBytes`透传——desktop 直传 control-plane `call` 自动生效，gateway runtime-manager 两处call seam 同样转发，两
-
-端行为一致）；`gitWorktree/previewCreate` 以空输入期待`invalid-input`，在 Git 进程/仓库扫描前停止；`archiveCleanup/probe`（design 24 第三chamber 域）零参执行，accept = 形态良好的 domain carrier（`ok:true` + 对象 value健康；形态良好的 `ok:false` = 在位但异常 → fail-closed；无
-
-legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot + 数据可读性探测**：0.1.7 的 `settings/describe` 成功加载活跃 Profile 且报告 `hasDocument: true` 即通过；旧树未提供该字段时，仍对 `settings.yaml` 做有界、不跟随符号链接的读取。**`data.sessions` 已移出探针集**：会话存储健康不在激活契约内——`session/list` 与 `data.sessions` 双双退出。`host.describe`与 `workspace.list` 随上游删除、不在探针集内；三个 chamber 域在空缓存形态（本次 spawn 未 seed 任何宿主域，见下）跳过，该形态期望集 = `PROBE_NAMES_WITHOUT_HOST_DOMAINS` 四项（上列四个非宿主域探针）。
-- **探针形态化（design 17 §10；design 24 §7 C 的按域派生）**：`clientGraph/graph`、`gitWorktree/previewCreate` 与 `archiveCleanup/probe`三个 chamber 宿主域只在「种子缓存就绪」时验证——gateway 宿主包由连接的桌面经`/chamber/plugins` 同步，缓存缺包时托管 dsh 是纯 dsh。**期望集按本次spawn 实际 seed 的宿主域派生**（`activationProbeNamesForDomains` 于 dsh-runtime、`syncedHostDomainProbeNames` 于 gateway：空缓存 = 缩减`PROBE_NAMES_WITHOUT_HOST_DOMAINS` 四项；部分同步（2-of-3，老桌面↔新 gateway）=基础四项 + 已挂载域；全量 = 7 项），替代二元 `hostDomains` 布尔；激活裁决期望集（`probeExpectedNames`）与探针结果集同源同快照。桌面形态恒为全域验证。desktop-synced 源缺失 ≠ 版本不可用——激活照常通过，宿主层在桌面同步只写缓存之后，由显式受控重启或任意下一次 spawn（含健康自动重启与激活事务的候选 spawn）补上。
+- **宿主身份**。裁决只记录 `desktopFiles/canOpen` 一项。调用和回退顺序与[本地身份握手](./02-host-management-deployment.md#32-就绪探测与端口占用判定tcp-统一身份探针)一致。旧布尔方法成功时直接通过，允许旧版本激活与回滚。只有两个布尔方法均返回 HTTP 404，才允许用 `session/list` 的有效应答通过该项，成功后由宿主记录警告。列表不作为独立探针，激活也不检查会话存储健康。
+- **命令解码**。`commands/execute` 使用固定的不存在会话，只允许 `session/not-found`，不会进入 CommandRuntime。
+- **活跃配置**。`settings/describe` 的响应上限为 16 MiB，与 `SETTINGS_FILE_MAX_BYTES` 一致。桌面和 Gateway 都经 `RuntimeProbeRpcOptions.maxResponseBytes` 向调用方传递上限。`data.settings` 要求返回 `hasDocument: true`，仅在旧宿主省略该字段时有界读取 `settings.yaml`，且不跟随符号链接。
+- **已挂载的 Chamber 宿主域**。图通道读取 `clientGraph/graph`。工作树以空输入调用 `gitWorktree/previewCreate`，只接受启动 Git 进程和扫描仓库之前的 `invalid-input`。归档清理和本机打开分别调用 `archiveCleanup/probe`、`openInApp/probe`，均要求成功且应答结构有效。业务失败或应答异常不能降级通过。
+- **按域派生**。`activationProbeNamesForDomains` 从同一次启动的域列表派生执行项和裁决期望集。桌面检查全部本机域。Gateway 的 `syncedHostDomainProbeNames` 只包含实际播种的远端域，空缓存使用 `PROBE_NAMES_WITHOUT_HOST_DOMAINS`。仅本机可用的 `openInApp/probe` 不进入 Gateway。同步写入缓存的宿主包在下一次启动后参与对应验证。
 - **探测窗口与裁决**：默认 ≤60s 超时；超时**不立即判失败**——进入「继续观察 + 延迟裁决」（给慢迁移二次确认窗口），再失败才回退。
 - **回退目标**：**自动回退 = 切换前版本（若曾探针通过或为 known-good），否则最近known-good**——与 §5「切回旧指针」一致，绝不在两棵坏树间交替。
 - **known-good 维护**：探针通过 + **连续健康 24h 且至少 1 次成功 boot** 才推进（离线墙钟时间不算健康时间）；「上一可运行版本」= 最近 known-good。**回退连续失败一次即落内建树 + 响亮终态**。
@@ -100,6 +95,10 @@ legacy 回退）；`data.settings` **带既有 `$DSH_HOME` profile 数据 boot +
 - **pending 清除与重放**：pending 清除与探针裁决**同一次原子写**（override.json单一事务）；重放幂等——当前指针版本 == pending 版本 → 跳过切换直接探针；快照记录 pre-swap 时间戳。
 - **恢复内建在 dev/env**：`DSH_CHAMBER_DSH_PATH` 优先于 override → UI 对 env 来源显示标记「(env)」且禁用版本 mutation；非 env 的 dev 来源仍走 reset-builtin完整事务，成功后回落现有 fallback 链。
 - **dev 工作流边界**。有效的用户 override 优先于 dev 的 `ref-dsh` 回落。持续调试源码树时用 `DSH_CHAMBER_DSH_PATH` 指定生效路径。Swift 开发壳的 userData 默认是 `~/Library/Application Support/dsh-chamber-dev`，可用 `DSH_CHAMBER_SHELL_USER_DATA` 指定，运行时树与快照随该目录隔离。 [目录解析](../../../macos/Sources/DSHChamber/ChamberResources.swift) · [运行时选择](../../../packages/desktop/shell-core.ts)
+
+[磁盘核算](../../../packages/dsh-runtime/src/dsh-runtime-store.ts)遍历运行时目录与 `dsh-home.old*` 备份，版本数与分类来自同一次顶层目录枚举。一次遍历最多并行读取 8 个节点，按批等待读取全部结束，默认每 512 个节点让出事件循环。符号链接仅计自身。顶层条目已消失按零处理，嵌套条目消失或目录读取失败会中止核算。分类按路径累计，未分类项目在本类内按设备号和 inode 去重，`totalBytes` 在全部目录间按同一标识去重。跨类硬链接会使总量小于各类之和。APFS 克隆共享的物理块无法由 stat 精确区分。
+
+[Gateway 磁盘缓存](../../../packages/gateway/src/runtime-disk-projection.ts)从每次遍历开始计时，普通状态查询在 30 秒内复用结果。缓存失效后，旧遍历的结果不能写回缓存。安装准入绕过缓存，失效后的首次查询或安装准入若遇到旧遍历，会请求[有界补跑](../../../packages/dsh-runtime/src/coalesced-refresh.ts)。同一批请求至多遍历三遍。触顶时新加入者共享最后一遍结果。
 
 ### 3.6 状态机与 UI
 
@@ -132,7 +131,7 @@ applied → 下一周期 checking；rollback/failed → 终态（回滚后可再
 - A. 版本源行：只读当前源 + `[检查更新]` + `[编辑]`⇄ 编辑态（`npmjs（默认）`/`npmmirror`/`自定义…`；桌面走原生确认；自定义走 §6 URL 白名单）；检查由宿主进程执行一次并对失败回显原因。
 - A. 状态/进度行：无块标题与 claim 类文案；机器状态用彩色徽标（正常/检查中/下载中/安装中/待应用/应用中/回退中/重启中/切换失败/快照失败/恢复受阻/启动受阻/操作失败/错误/元数据异常，绿/蓝/黄/红四色）；详情行只承载真实状态/操作/终态（失败文案脱敏）。
 - A. 失败记录行：仅失败时「vY 安装失败：<原因> — 建议升级 dsh-chamber / 重试」；失败现场清除仅本地（`dsh-chamber:runtime-clear-failure` → `clearRuntimeFailure`；gateway 无清除按钮，登记偏差）。
-- A. 快照+占用事实块（`.runtimeDiskFacts`）：快照行 + 失败态「快照失败：<原因> [重试应用] [恢复建]」；磁盘行真实字节 = 整棵 runtime 根 + `dsh-home.old*` 一次 walk、按 `(dev,ino)` 去重，`totalBytes=Σ分类（含 unclassified）`；**诚实边界** = APFS reflink/clone 共享块经 stat 不可识别（与 `du` 一致的已知近似）。
+- A. 快照与占用事实块（`.runtimeDiskFacts`）展示快照、失败态「快照失败：<原因> [重试应用] [恢复建]」及 §3.5 的磁盘核算结果。
 - A. 重启 dsh（刷新插件挂载）：二次确认后受控重启（SIGTERM 进程组 → 1s → SIGKILL → 重新 spawn（同端口/P+1）→ 就绪探测）；语义 = host 包 seed thunk 每次 spawn 前重求值、boot 重读 DSH_HOME profiles + `--patch` overlay、前端页面不重 boot；页面 client 行刷新走 design 09 §3.7 的 per-instance `pluginEvents` Remote 流（投递层重连归 api-gateway fork 的 `$stream` 策略；设置面 resync 以 close+re-open 换取新 baseline，成帧即整图热同步）；通道持续不可用退回 boot 现状（须手动重载页面/重启应用）。
 - A. 互斥：与健康状态机 `restarting` 单飞互斥、applying 期间禁用；失败不回滚、不改指针（同一激活树，仅进程级刷新）；per-server：local = `restartLocal()` 事务（§9.3），gateway = `POST /chamber/runtime/restart`（202+轮询）。**完成确认不重载窗口**：`restart-window-reload.ts` 的 page-owned completion 不存在。
 - 组件/样式落点（实现细节以源码为单源）：`packages/desktop/.../DshRuntimeSection.tsx`（约 36 处官方 `ui-primitives` Button 调用）、`*.module.css`（`--dsw-alias-*` token、官方 settings-section 词汇）；下拉箭头统一 `IconChevronDownOutlineRegular`；空/占位纪律：桥未水合时控件 disabled + 占位，绝不假 off/假「已是最新」。
@@ -318,6 +317,11 @@ Gateway 在 `DSH_GATEWAY_DSH_PATH` env 来源下，startup core 的 `env-overrid
 - 运行时事实的插件加载与设置呈现。 [客户端插件运行时加载](../client/09-client-plugin-runtime-loading.md) · [Chamber 设置](../client/15-chamber-settings-page.md)
 
 ### Rejected alternatives（架构调整）
+
+- 逐节点串行等待读盘会拖慢大型运行时目录的安装准入。按目录递归并行会让并发量随目录分支数增长。整次遍历共享上限可保留其他文件操作的调度机会。
+- 仅清空已缓存的磁盘统计会让在途遍历重新填入失效前的读数。每次遍历以开始时的缓存代次判定能否写回。
+
+- 将兼容方法也列为必需探针会让只注册其中一个方法的宿主无法激活，也会阻断回滚。固定一个裁决名，由探针在请求时选择兼容方法。
 
 - **继续要求所有版本的 `settings.yaml` 存在**：0.1.7 正常启动会把它改名为 `.imported`，因此该规则必然误判并停掉健康的本地实例；也不把 `.imported` 当活配置读取。
 - **保持 wholesale `export *` 入口**：否决——入口面看不出谁真正消费，死导出无从判定（审计实测该包曾有一批零消费者导出）；改为显式具名面（137 个 runtime 值 = 有生产消费者的名字），内部实现留在各模块供包内相对 import。

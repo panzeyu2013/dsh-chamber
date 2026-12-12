@@ -39,6 +39,7 @@ import {
   type RemoteStreamCarrierFailure,
 } from './stream-client.ts'
 import { ClientRemoteEvents } from './remote-events.ts'
+import { SESSION_PAGE_RESPONSE_LOST } from './journal-stream.ts'
 import {
   RemoteStream,
   type RemoteStreamOptions,
@@ -166,7 +167,8 @@ class ClientRemoteService extends Service implements ClientRemote {
   private readonly streams: RemoteStreamMuxClient
   private readonly events: ClientRemoteEvents | undefined
   private readonly sessionOpenGate: {
-    wait(signal: AbortSignal): (() => void) | Promise<(() => void) | undefined> | undefined
+    waitForProbe?(signal: AbortSignal, address: unknown): Promise<void> | undefined
+    wait(signal: AbortSignal, request: unknown): (() => void) | Promise<(() => void) | undefined> | undefined
   } | undefined
   /** chamber (design 14 §D4): page-level carrier-failure fact for the active source (diagnostics only). */
   private readonly reportCarrierFailure: (error: unknown) => void
@@ -200,6 +202,7 @@ class ClientRemoteService extends Service implements ClientRemote {
       ...(admission ? { admitCarrier: (attempt: AbortController) => admission.acquireCarrier(attempt) } : {}),
       openSocket: path => connection.openWebSocket(path),
       waitForReconnect: connection.interactions === 'answer',
+      generation: () => connection.generation.getSnapshot(),
     })
     const unsubscribeRetirement = admission?.onDispose(() => {
       // A healthy socket no longer has a handshake lease. Retirement must
@@ -225,9 +228,8 @@ class ClientRemoteService extends Service implements ClientRemote {
     if (connection.rpc.open === undefined) this.streams.start()
     let disposed = false
     let loop: ReturnType<ConnectionHandle['start']> | undefined
-    // chamber patch: the `__DSH_CONNECTION_RECOVERY__` page global is absent under the
-    // chamber shell, so remote sources would run the loopback-tuned 15 s readiness
-    // deadline; pass the per-source override through `start(sinks, config)`.
+    // Give cold remote transports a longer readiness window. Connection retains
+    // the rest of this entry's synced recovery policy.
     const recoveryOverrides = recoveryOverridesForTransport(
       (ctx as { readonly chamberTransport?: unknown }).chamberTransport,
     )
@@ -254,6 +256,10 @@ class ClientRemoteService extends Service implements ClientRemote {
       loop?.stop()
       await Promise.all([this.events?.dispose(), this.streams.close()])
     }, 'api-gateway.client.transport')
+  }
+
+  $waitForJournalProbe(address: unknown, signal: AbortSignal): Promise<void> | undefined {
+    return this.sessionOpenGate?.waitForProbe?.(signal, address)
   }
 
   $stream<Item>(options: RemoteStreamOptions<Item>): RemoteStream<Item> {
@@ -339,7 +345,7 @@ class ClientRemoteService extends Service implements ClientRemote {
     }
     const gate = endpoint === 'session/follow' ? this.sessionOpenGate : undefined
     const paced = async function* (): AsyncGenerator<unknown> {
-      let releaseOpening = await gate?.wait(signal)
+      let releaseOpening = await gate?.wait(signal, (payload as { args?: { request?: unknown } })?.args?.request)
       try {
         signal.throwIfAborted()
         for await (const item of open()) {
@@ -973,7 +979,14 @@ function withdrawn(endpoint: string): Extract<RemoteResult<never>, { readonly ok
 }
 
 function carrierFailure(endpoint: string, error: unknown): Extract<RemoteResult<never>, { readonly ok: false }> {
-  return internalFailure(`client api: ${endpoint} failed: ${error instanceof Error ? error.message : String(error)}`)
+  const message = `client api: ${endpoint} failed: ${error instanceof Error ? error.message : String(error)}`
+  // Only a thrown local carrier error can carry this in-process cause. Never
+  // derive it from a Host's wire message, code, or details in rebuiltFailure().
+  if (endpoint === 'session/page' && error instanceof Error
+    && 'dshSessionPageResponseLost' in error && error.dshSessionPageResponseLost === true) {
+    return { ok: false, error: new RemoteError('gateway/internal', message, {}, { cause: SESSION_PAGE_RESPONSE_LOST }) }
+  }
+  return internalFailure(message)
 }
 
 function cancelledFailure(endpoint: string, cause: unknown): Extract<RemoteResult<never>, { readonly ok: false }> {

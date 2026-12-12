@@ -7,12 +7,10 @@
  * server-response `{type:'server-response', rpcId, result}` whose `result.ok`
  * selects the value/error branch.
  *
- * Identity probe: every chamber identity/health/readiness probe converges on
- * `session/canOpenWorkspacePath` (zero-arg Remote → boolean; present since dsh
- * 0.1.2-rc.1), a fixed-size answer that never touches session data. Trees that
- * predate it answer 404 and are served by the legacy `session/list` probe (whose
- * response grows with session data — the one bounded-1 MiB exception). The
- * dsh-runtime activation probe mirrors the same wire by design.
+ * Identity probe: try desktopFiles/canOpen, then session/canOpenWorkspacePath
+ * only on HTTP 404. Both return a fixed-size boolean. Only when both methods
+ * are absent may a caller use the larger legacy session/list diagnostic.
+ * The dsh-runtime activation probe mirrors the same wire by design.
  *
  * Invariants: rpcId is minted by the initiator and must echo back; `payload` passes
  * through verbatim; parseServerResponse NEVER guesses; `result.ok` is not required to
@@ -72,24 +70,17 @@ export function buildClientRequest(
 // boundary speaks the SAME method, payload shapes and 64 KiB cap so the fetch and
 // node:http carriers never drift. dsh-runtime mirrors the wire by design.
 
-/**
- * The unified host-identity probe method: `session/canOpenWorkspacePath`, a zero-arg
- * Typert Remote → boolean on the upstream SessionController. Pure platform detection:
- * no session read, no Agent activation, no IO, so the response is a fixed-size boolean
- * regardless of session count. HTTP 404 = the tree predates it; fall back to legacy.
- */
-export const HOST_IDENTITY_METHOD = 'session/canOpenWorkspacePath'
+/** The native opener availability Remote moved from SessionController to
+ *  DesktopFiles. Both names describe the same zero-argument boolean check. */
+export const HOST_IDENTITY_METHOD = 'desktopFiles/canOpen'
+export const HOST_IDENTITY_METHODS = [HOST_IDENTITY_METHOD, 'session/canOpenWorkspacePath'] as const
 
-/**
- * Earliest pinned generation whose SessionController registers
- * {@link HOST_IDENTITY_METHOD}; named so the operator-facing legacy-fallback warning
- * has ONE home and a re-anchor changes one line.
- */
+/** Earliest generation with either fixed-size method, for the legacy warning. */
 export const HOST_IDENTITY_METHOD_SINCE = '0.1.2-rc.1'
 
 /**
  * The legacy host probe method (`session/list`). Its response GROWS with the session
- * list — consumers bound it at 1 MiB and only reach it on an identity-method 404.
+ * list — consumers bound it at 1 MiB and only reach it after both identity methods return 404.
  */
 export const LEGACY_HOST_PROBE_METHOD = 'session/list'
 
@@ -203,8 +194,9 @@ export function postClientRequest(options: {
       headers: { 'content-type': 'application/json' },
       ...(socketPath === undefined ? {} : { socketPath }),
     }, res => {
-      // A premature close after our destroy must never escape as an uncaught error (main-process safety discipline).
-      res.on('error', () => {})
+      // After headers, a truncated response can error without a request error.
+      // The settled guard also consumes late errors caused by our own destroy.
+      res.on('error', () => done({ status: null, body: null, timeout: false, oversized: false }))
       if (res.statusCode !== 200) {
         // Non-200: the caller classifies from the status alone — never accumulate a non-200 body.
         res.resume()

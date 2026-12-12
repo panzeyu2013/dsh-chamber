@@ -35,7 +35,7 @@ import {
 // The graph-channel decision (kind) is owned by source-readiness.ts; this module carries it.
 import type { GraphGapKind } from './source-readiness.ts'
 import { scheduleTranscriptHistory } from './transcript-history-schedule.ts'
-import type { WaitForSessionOpen } from './session-open-pacer.ts'
+import { createSessionOpenGate, type WaitForSessionOpen } from './session-open-pacer.ts'
 import { instanceBasePath, isChamberSourceId, rawInstanceIdFromSourceId } from './transport-source.ts'
 import {
   collectExtraRows, failedIdsFromThrown, fetchHostGraph, restartRequiredMessage, usesModuleIsolation,
@@ -1009,9 +1009,8 @@ export function bootInstanceShell(
         const viewStore = options.pageViewStore
         if (viewStore) targetContext.provide('chamberScheduleHistoryFill', (run: () => void) => scheduleTranscriptHistory(viewStore, instanceId, run))
         if (waitForSessionOpen !== undefined) {
-          targetContext.provide('chamberSessionOpenGate', {
-            wait: (signal: AbortSignal) => waitForSessionOpen(instanceId, signal),
-          })
+          targetContext.provide('chamberSessionOpenGate',
+            createSessionOpenGate(targetContext, instanceId, transport === 'local', waitForSessionOpen))
         }
         syncedConfigSupply.handle = installSyncedConfigSupply(targetContext, supply)
       }
@@ -1156,6 +1155,7 @@ export function bootInstanceShell(
             registerSyncedConfigRow: (id, config) => {
               syncedConfigSupply.handle?.register(id, config as SyncedConfigValues | undefined)
             },
+            updateSyncedConfigRow: (id, config) => { syncedConfigSupply.handle?.update(id, config) },
             forgetSyncedConfigRow: id => {
               syncedConfigSupply.handle?.forget(id)
             },

@@ -20,6 +20,7 @@ import { RowHoverCard } from './RowHoverCard.tsx'
 import { readingReadyOf } from './reading-seat.ts'
 import { usePaintedExternalStore, useSidebarRowFacts } from './sidebar-painted.ts'
 import { findConnectedSidebarSource, sidebarRowMenu } from './sidebar-row-menu.ts'
+import { allowSessionDrop } from './session-drop.ts'
 import { sessionHoverStatuses } from './session-hover-status.ts'
 import { ROW_CARD_OPEN_DELAY_MS, dragOverState, findProjectedRow, rowHalf } from './server-section-model.ts'
 import { sessionRowPresentation } from './server-section-session-state.tsx'
@@ -129,6 +130,7 @@ const SessionRow = memo(function SessionRow({
     renderFactorySlot,
     renderSessionSeat,
     chamberInstanceId,
+    chamberSourceFingerprint,
     onMarkSessionRead,
   } = useSidebarRow()
   // A committed current row is masked by any open. Other rows only follow their own target.
@@ -305,14 +307,17 @@ const SessionRow = memo(function SessionRow({
       onDragStart={synthetic || session.archived === true || session.blank === true
         ? undefined
         : (event) => {
-          // Upstream Rows.tsx drag contract (alpha.1): the row id also rides the shared
-          // `application/x-dsh-session` type that covered drop targets read (ui-subagent's
-          // `SessionDropZone` overlay opens the Session's chat in the right Sidebar). Chamber's
-          // own reorder keeps text/plain and is reorderable, so effectAllowed matches upstream's
-          // reorder arm ('copyMove'); a claimed copy drop is what the local commit respects.
-          event.dataTransfer.effectAllowed = 'copyMove'
-          event.dataTransfer.setData('text/plain', session.id)
-          event.dataTransfer.setData('application/x-dsh-session', session.id)
+          // The upstream composer and right sidebar both accept a bare Session id.
+          // A foreign row can only reorder. Never expose its id as insertable text.
+          if (allowSessionDrop(event.currentTarget.ownerDocument, sourceId, sourceFingerprint,
+            chamberInstanceId, chamberSourceFingerprint)) {
+            event.dataTransfer.effectAllowed = 'copyMove'
+            event.dataTransfer.setData('text/plain', session.id)
+            event.dataTransfer.setData('application/x-dsh-session', session.id)
+          } else {
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('application/x-dsh-chamber-reorder', 'session')
+          }
           suppressClickRef.current = true
           sessionDropCommitted.current = false
           setSessionDrag({

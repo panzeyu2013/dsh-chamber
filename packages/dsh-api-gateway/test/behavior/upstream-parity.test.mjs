@@ -28,10 +28,8 @@ const aliases = new Map([
   ['@deepseek-ai/dsh-error', vendor('util/error/src/index.ts')],
   ['@deepseek-ai/dsh-llm', vendor('llm/llm/src/assistant-stream.ts')],
   ['@deepseek-ai/dsh-session/surface', vendor('core/session/src/surface.ts')],
-  ['@deepseek-ai/dsh-session', sourceModule(
-    `export { SessionLogOffset } from ${JSON.stringify(vendor('core/session/src/types.ts'))}
-     export { isAppendSurfaceEvent } from ${JSON.stringify(vendor('core/session/src/surface.ts'))}`,
-  )],
+  ['@deepseek-ai/dsh-session/types', vendor('core/session/src/types.ts')],
+  ['@deepseek-ai/dsh-session', vendor('core/session/src/types.ts')],
 ])
 registerHooks({
   resolve(specifier, context, next) {
@@ -381,6 +379,41 @@ test('a socket loss can supersede a blocked prefix read and reach the next openi
   assert.equal(chamber.changes.length, 2, 'the superseded read cannot publish its late result')
 })
 
+test('a missing durable event and a lost repair page recover through the pinned session follow', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.mock.method(performance, 'now', () => Date.now())
+  const log = logOf(6)
+  const held = Promise.withResolvers()
+  let signal
+  const chamber = journalFixture(ChamberSession, RemoteStream, log, {
+    afterOpening(attempt) {
+      if (attempt !== 1) return
+      log.push(...logOf(9).slice(6))
+      return pageRecords(log.slice(7)) // record 6 is missing on the live stream
+    },
+    async beforePage(attempt, pageSignal) {
+      if (attempt !== 1) return
+      signal = pageSignal
+      await held.promise // transport ignores cancellation
+    },
+  })
+  t.after(async () => { held.resolve(); await chamber.journal.dispose() })
+  await chamber.journal.open({ maxMessages: 2 })
+  await flush()
+  assert.deepEqual(chamber.reads, [7])
+  t.mock.timers.tick(60_000)
+  await flush()
+  assert.equal(signal?.aborted, true)
+  assert.deepEqual(chamber.requests, [2, 2])
+  assert.deepEqual(chamber.reads, [7, 6, 4])
+  assert.deepEqual(chamber.changes[1].entries, pageRecords(log.slice(4)))
+  assert.equal(chamber.changes[1].page.assistantStream.revision, 2)
+  held.resolve()
+  await flush()
+  assert.equal(chamber.changes.length, 2)
+  assert.deepEqual(chamber.failures, [])
+})
+
 test('a transient prefix failure reopens once and a one-entry gap reads a one-message page', { timeout: 3000 }, async t => {
   const log = logOf(1000)
   const chamber = journalFixture(ChamberSession, RemoteStream, log, {
@@ -479,4 +512,62 @@ test('ending an event generation cancels an unresolved plugin without blocking i
   next.abort()
   await second
   await events.dispose()
+})
+
+// Follow the production error path through the upstream browser RPC, Chamber's
+// generated Remote methods, and the pinned SessionEventStream. A host can repeat
+// the same text or details without gaining the local transport's retry right.
+test('only proven proxy loss of session/page can reopen a gap, once across repeated failures', async t => {
+  const { apply } = await import('../../src/client/index.ts')
+  const { createFakeContext } = await import('../support/client-service-context.ts')
+  const { createWebConnectionRpc } = await import('../../../dsh-client-connection/src/client/rpc.ts')
+  for (const scenario of ['timeout', 'reset', 'repeated', 'host', 'mismatched', 'unmarked']) {
+    const calls = []
+    const rpc = createWebConnectionRpc({
+      basePath: '/api/i/local',
+      openStream() { throw new Error('only the unary page read reaches this carrier') },
+      async doFetch(input, init) {
+        calls.push(input)
+        const { rpcId } = JSON.parse(init.body)
+        const details = { phase: 'after-body', dshSessionPageResponseLost: true }
+        if (scenario === 'host') {
+          const error = { code: 'gateway/internal', message: 'the host did not answer /api/session/page', details }
+          return Response.json({ type: 'server-response', rpcId, result: { ok: false, error } })
+        }
+        const code = scenario === 'reset' || scenario === 'mismatched' ? 'upstream_failed' : 'upstream_timeout'
+        return Response.json({ code, details: scenario === 'unmarked' ? {} : details }, { status: scenario === 'reset' ? 502 : 504 })
+      },
+    })
+    const ctx = createFakeContext({
+      rpc, ...connection, registerGenerationSource: () => () => {}, start: () => ({ stop() {} }), isLoopback: true,
+    })
+    apply(ctx)
+    await ctx.remote.$mount({ package: '@fixture/page', descriptors: [{
+      id: '@fixture/page#session/page', service: 'session', namespace: 'session', method: 'page',
+      invocation: { kind: 'direct' }, parameters: [], cancellation: { parameter: 'signal' },
+      result: { mode: 'strict', typeSymbol: 'result', create: () => ({ parse: v => v }) },
+    }] })
+    const log = logOf(6)
+    const recoverable = scenario === 'timeout' || scenario === 'reset'
+    const repeated = scenario === 'repeated'
+    const chamber = journalFixture(ChamberSession, RemoteStream, log, {
+      afterOpening(attempt) {
+        if (attempt > (repeated ? 2 : 1)) return
+        log.push(...logOf(9).slice(6))
+        return pageRecords(logOf(9).slice(7))
+      },
+      async beforePage(_attempt, signal) {
+        if (repeated) log.length = 6 // next generation repeats the old opening and gap
+        const result = await ctx.remote.session.page(signal)
+        if (!result.ok) throw result.error
+      },
+    })
+    t.after(async () => { await chamber.journal.dispose(); await ctx.disposeAll() })
+    await chamber.journal.open({ maxMessages: 12 })
+    await flush()
+    assert.deepEqual(calls, Array(repeated ? 2 : 1).fill('/api/i/local/api/session/page'), scenario)
+    assert.equal(chamber.requests.length, recoverable || repeated ? 2 : 1, scenario)
+    assert.deepEqual(chamber.failures.map(error => error.code), recoverable ? [] : ['gateway/internal'], scenario)
+    assert.deepEqual(chamber.changes.at(-1).entries, pageRecords(log.slice(0, recoverable ? 9 : 6)), scenario)
+  }
 })

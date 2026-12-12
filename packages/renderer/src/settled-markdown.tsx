@@ -1,9 +1,8 @@
 import { Component, createContext, startTransition, useContext, useLayoutEffect, useState, type ContextType, type ReactNode, type RefObject } from 'react'
 import type { parseGfmWithMath } from '@deepseek-ai/dsh-client-ui-primitives/src/client/markdown/parse.ts'
-import { shouldRunBackgroundPhase } from './background-phase.ts'
+import { shouldRunBackgroundPhase, subscribeForegroundPhase } from './background-phase.ts'
 import { afterNextPaint } from './frame-coalescer.ts'
 import type { ViewSnapshot, ViewStore } from './host/view-store.ts'
-import { subscribeShellVisibility } from './shell-visibility.ts'
 import { SettledMarkdownQueue, type MarkdownDelivery } from './settled-markdown-queue.ts'
 
 type Tree = ReturnType<typeof parseGfmWithMath>
@@ -87,15 +86,12 @@ export function bindMarkdownViewStore(store: ViewStore): () => void {
     }
     queue.changed()
   }
-  const visibility = (): void => { queue.visibilityChanged() }
   const stopSelection = store.subscribe(update)
-  const stopVisibility = subscribeShellVisibility(visibility)
-  document.addEventListener('visibilitychange', visibility)
+  const stopVisibility = subscribeForegroundPhase(() => queue.visibilityChanged())
   update()
   return () => {
     stopSelection()
     stopVisibility()
-    document.removeEventListener('visibilitychange', visibility)
     selection = undefined
   }
 }

@@ -48,7 +48,7 @@
     },
     {
       "path": "packages/desktop/ssh-provider.ts",
-      "lines": 1414,
+      "lines": 1382,
       "target": 1450,
       "note": "ssh transport provider: probe/verify budgets by kind, bounded stdin lifecycle, host-key argv/classification, POSIX UDS argv and the cat multi-path whitelist. Target 1450 (actual 1416, 44-line headroom; stdin/askpass extraction is the next candidate).",
       "kind": "ceiling"
@@ -61,13 +61,13 @@
     },
     {
       "path": "packages/dsh-chamber-client-core/src/derive.ts",
-      "lines": 1682,
+      "lines": 1674,
       "target": 1200,
       "note": "aggregate/session derive: projection rows, sparse publish signatures and cross-generation retention; per-source view options and the derived checkout rows are threaded through it. Target 1200; nearest extraction = the checkout-family derivation helpers. −48 = 2026-11-30 blank-row ghost ledger extraction to blank-ghost.ts; target 1200 unchanged."
     },
     {
       "path": "packages/desktop/transport-manager.ts",
-      "lines": 1774,
+      "lines": 1690,
       "target": 1300,
       "note": "Transport manager: registry/link-loop/link-health/instance-state extracted (B2); target 1300 assumes the exec channel (~110 lines) moves next. The leftover tunnel lifecycle callbacks form one call graph; the extraction candidate is the host-key attempt path (probe/failHostKey/gate) as a leaf."
     },
@@ -115,7 +115,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-sidebar/src/client/ServerSection.tsx",
-      "lines": 1175,
+      "lines": 1164,
       "target": 400,
       "note": "sidebar section container (header + browsing region + rows + view options + pin partition); the 2026-09 pin merge added 198 net (view options, pin partition, flat and tree modes). Nearest extraction: the ordering/partition preparation block (394-469) into server-section-order.ts; −3 = the panel-axis mount moved into the source header (ServerSectionPanels deleted; design 06 §4.7); +30 = alpha.3 #6062 attention-watermark window (requiredAttentionIndex + monotonic per-workspace floor, upstream WorkspaceBrowser parity; feature, review-justified raise; recorded with the budget history (git)); +174 = PR2 derived checkout rows (design 11 §4-§5): the derived-row git-flag fallback + family fold/tree anchors, the checkout header (independent fold toggle — branch glyph at rest / chevron on hover —, branch/path title, health hint, 0-session empty state, no kebab/rename), the checkout Git-occupant mount with the source workspace id + display identity, the empty keyboard-reveal cluster, and the in-family checkout drag handlers/markers (+ the shared row-identity threading). Feature, review-justified raise; nearest extraction stays the ordering/partition preparation block, and the checkout header block is the next candidate (server-section-checkout.tsx); −16 = PR3 removed the legacy repo-scope unregistered-worktree mount (the derived checkout row owns that surface now)；−8 = 0 会话 checkout 空态提示退役（design 08 §3.2：行头照旧、行下不再有占位文案）；−11 = 行内 health 徽标退役（用户裁决：上游无 worktree 清单面，健康只留动作门控）；+6（2026-11-28 渲染性能批：section 的 git flags 版本与 search 快照改走 sidebar-painted 的 painted 闸，隐藏壳不再随布局发布/击键重渲；review-justified raise）；−1 = 同批删除随拍退役的 SourceSearchState 类型导入（快照改经 usePaintedExternalStore 后不再被引用）；−5 = loop-1 单一化：git flags 版本闸收进 sidebar-painted.ts 的 usePaintedGitFlagsVersion（本文件删本地快照/三元与随之失效的 import），棘轮重录 1399；−3 = 2026-11-30 hover 门控改由 FLIP 动画器触发（section 不再逐提交扫描行键），棘轮重录 1396；−7 = P1-3 reveal 抽到 use-server-section-reveal.ts，棘轮重录 1389"
     },
@@ -145,7 +145,7 @@
     },
     {
       "path": "packages/desktop/transport-link-loop.ts",
-      "lines": 390,
+      "lines": 386,
       "target": 300,
       "note": "Link-health loop split out of transport-manager: down grace, ready heartbeat + single-flight verify, online wake wave, link failure notifier, bounded reverify ladder, probe deadline; verifyProbe is optional. Target 300 = extract the heartbeat/verify legs."
     },
@@ -331,7 +331,7 @@
     },
     {
       "path": "packages/dsh-runtime/src/runtime-probes.ts",
-      "lines": 538,
+      "lines": 527,
       "target": 538,
       "note": "FROZEN, no adjudicated target: activation probe list + pinned wire (read-only, injectable). Probe semantics are pinned to the upstream tree shape; the row locks growth only."
     },
@@ -415,7 +415,7 @@
     },
     {
       "path": "packages/renderer/scripts/vendor-patches.mjs",
-      "lines": 1576,
+      "lines": 1525,
       "target": 2000,
       "kind": "ceiling",
       "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton). 2026-11-28: +51 = the assembly.ts open-time fold-cost edit group (second admitted form of class 2) merged from sync; the performance-candidate batch adds 4 more entries (V1b ui-shortcuts/dom, V3 ConversationContent, V4 MarkdownText, V5 ReasoningRow) and withdraws V1/V2 after review found defects. 2026-11-16 / 2026-11-29 / 2026-11-30: maintainer rulings admit those entries and edit groups without a same-machine A/B prerequisite; their reasons read ADMITTED and the 2026-11-30 cleanup removed the waiver/A-B debt wording (decision record = design 09 §3.6). verify-vendor-admission.mjs gates release builds on a literal ADMISSION PENDING reason only (release-preflight runs it in release mode; per entry — group-level exclusion needs a build-time mechanism). review-justified raise."

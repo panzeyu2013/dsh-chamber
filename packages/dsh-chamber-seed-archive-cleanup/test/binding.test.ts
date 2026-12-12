@@ -43,7 +43,7 @@ function isCaseInsensitiveFs(): boolean {
   }
 }
 
-function header(id: string, extra: Partial<{ cwd: string; parentSession: string; origin: 'subagent' | 'side' }> = {}) {
+function header(id: string, extra: Partial<{ cwd: string; parentSession: string; origin: 'subagent' | 'side' | 'rewind' }> = {}) {
   return { id, ...extra }
 }
 
@@ -93,7 +93,7 @@ async function withTempDir<T>(prefix: string, body: (dir: string) => Promise<T>)
 }
 
 /** sessionPersistence over a project dir: locate + the sweep's decisive existence probe. */
-function projectPersistence(projectDir: string, list: () => Promise<unknown[]> = async () => []) {
+function projectPersistence(projectDir: string, list: () => Promise<{ header: ReturnType<typeof header> }[]> = async () => []) {
   return {
     list,
     locate: (h: { id: string; cwd?: string }) => ({ kind: 'jsonl', path: join(h.cwd ?? '', h.id, 'session.jsonl') }),
@@ -658,6 +658,31 @@ test('binding F3: absent optional header fields still pass and keep the cascade 
   assert.equal(states.length, 3)
   assert.equal(states.find(s => s.sessionId === 'sub')?.parentSessionId, 'plain')
   assert.equal(states.find(s => s.sessionId === 'sidechat')?.origin, undefined)
+})
+
+test('purging an archived source keeps the replacement Session after a rewind, including its own subagents', async () => {
+  await withTempDir('archive-rewind-', async cwd => {
+    const registry = registryFake(['source'])
+    const records = [
+      { header: header('source', { cwd }) },
+      { header: header('replacement', { cwd, parentSession: 'source', origin: 'rewind' }) },
+      { header: header('delegate', { cwd, parentSession: 'replacement', origin: 'subagent' }) },
+    ]
+    for (const { header: { id } } of records) {
+      mkdirSync(join(cwd, id))
+      writeFileSync(join(cwd, id, 'session.jsonl'), '{}')
+    }
+    const host = makeHostBinding(makeCtx({
+      sessionQuery: { listSessions: async () => records },
+      sessionPersistence: projectPersistence(cwd, async () => records),
+    }, registry))
+    const result = await new ArchiveCleanupCore(host).purge()
+    assert.equal(result.deletedSessions, 1)
+    assert.equal(result.deletedSubagents, 0)
+    assert.deepEqual(registry.archived, [])
+    assert.equal(existsSync(join(cwd, 'source', 'session.jsonl')), false)
+    for (const id of ['replacement', 'delegate']) assert.ok(existsSync(join(cwd, id, 'session.jsonl')))
+  })
 })
 
 test('binding F3: a malformed header refuses a full purge before ANY mutation', async () => {

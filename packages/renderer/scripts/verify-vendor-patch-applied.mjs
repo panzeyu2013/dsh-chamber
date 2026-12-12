@@ -88,8 +88,8 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-api-session-controller/src/client/transport.ts',
-    what: 'the Session journal sends a passive one-message progress probe',
-    present: /activate:\s*![A-Za-z_$][\w$]*,\s*assistantStream:\s*(?:true|!0)[\s\S]*?stallProbeRequest\(\)\s*\{\s*return\s*\{\s*maxMessages:\s*1\s*\}/u,
+    what: 'the Session journal addresses and sends a passive one-message progress probe',
+    present: /probeAddress:\s*[$\w]+[\s\S]*?activate:\s*![A-Za-z_$][\w$]*,\s*assistantStream:\s*(?:true|!0)[\s\S]*?stallProbeRequest\(\)\s*\{\s*return\s*\{\s*maxMessages:\s*1\s*\}/u,
   },
   {
     vendorFile: 'dsh-api-session-controller/src/client/sessions/manager.ts',
@@ -238,13 +238,13 @@ export const VENDOR_PATCH_MARKERS = [
   },
   {
     vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembly.ts',
-    what: 'conversation scheduler carries the 80 ms slice state',
+    what: 'conversation scheduler carries the 80 ms slice state and publishes both history flags',
     // Patched: the slice scheduler's monotonic timestamps are a NEW PAIR of class fields
     // (declared flush-then-publish). Binding both in order keeps the marker off the
     // scheduler reads, which mention the same names in the other order. Unrelated to the
     // file-route base goal: tightened in the same batch because the old single-name marker
     // was the only marker a future upstream same-name read could satisfy falsely.
-    present: /lastFlushAt[^\n]{0,40}?lastPublishAt/,
+    present: /lastFlushAt[^\n]{0,40}?lastPublishAt[\s\S]{0,18000}?inheritedHistoryFolded\s*:\s*this\.inheritedHidden\s*,\s*chamberStagedHistory\s*:\s*this\.staged\s*!==\s*null/u,
   },
   {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-reading.ts',
@@ -302,12 +302,15 @@ export const VENDOR_PATCH_MARKERS = [
     route: '/api/changes.summary',
   },
   {
+    vendorFile: 'dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx',
+    what: 'the right-sidebar drop portal accepts session drags only from its visible source',
+    present: /\.getAttribute\(["']data-instance["']\)\s*===\s*[\w$]+\s*&&\s*![\w$]+\.matches\(["']\.instance-hidden, \.instance-pending, \.instance-veil-held["']\)/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-attachment/src/client/drop-events.ts',
-    what: 'the drop intake is contained to the attachment view its listener belongs to',
-    // Patched shape: target instanceof Element ? target : (target instanceof Node ? target.parentElement : null),
-    // then the null guard and owner.contains(node). Element/Node are environment globals
-    // (never renamed); the unpatched module has no contains() call.
-    present: /instanceof Element\s*\?[\s\S]{0,80}instanceof Node\s*\?[\s\S]{0,60}\.parentElement[\s\S]{0,60}:\s*null[\s\S]{0,240}\.contains\([\s\S]{0,500}?(?:&&\s*[A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\)|if\s*\(!\s*[A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\)\s*\)\s*return)/u,
+    what: 'the drop target and modal dialogs are scoped to the mounting shell',
+    // Both checks belong to the same guard. A page-level portal has no instance ancestor.
+    present: /instanceof Element\s*\?[\s\S]{0,80}instanceof Node\s*\?[\s\S]{0,60}\.parentElement[\s\S]{0,60}:\s*null[\s\S]{0,240}\.contains\([\s\S]{0,400}?\.querySelectorAll\([^)]{0,60}aria-modal[^)]*\)[\s\S]{0,180}?\.closest\(["']\[data-instance\]["']\)/u,
   },
   {
     vendorFile: 'dsh-client-ui-attachment/src/client/ComposerAttachments.tsx',

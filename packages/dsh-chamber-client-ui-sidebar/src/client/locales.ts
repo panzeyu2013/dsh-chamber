@@ -161,6 +161,12 @@ export const zh = {
   'archive.confirm.listSeparator': '、',
   'archive.confirm.action': '停止并归档',
   'archive.confirm.pending': '正在停止并归档…',
+  'archive.workspace': '归档所有会话',
+  'archive.workspace.desc': '将归档“{source}”中工作区“{name}”的全部 {n} 个未归档会话，包括筛选隐藏的会话。有任务运行时，本次不会归档任何会话。',
+  'archive.workspace.pending': '正在归档会话…',
+  'archive.workspace.active': '仍有任务正在运行。未归档任何会话，请等任务完成后重试。',
+  'archive.workspace.changed': '工作区会话、连接或权限已变化。请关闭后重新确认。',
+  'archive.workspace.failed': '无法确认归档结果。请刷新会话列表后再试。',
   // Workspace-delete confirm: the in-app Modal/Button dialog; the copy is upstream's
   // (vendor ui-workspace locales.ts delete.workspace / delete.desc / delete.pending).
   'delete.workspace': '删除工作区',
@@ -375,6 +381,12 @@ export const en = {
   'archive.confirm.listSeparator': ', ',
   'archive.confirm.action': 'Stop and archive',
   'archive.confirm.pending': 'Stopping and archiving…',
+  'archive.workspace': 'Archive all sessions',
+  'archive.workspace.desc': 'Archive every unarchived session in “{name}” on “{source}” ({n} total, including hidden sessions)? If any work is running, no sessions will be archived.',
+  'archive.workspace.pending': 'Archiving sessions…',
+  'archive.workspace.active': 'Some work is still running. No sessions were archived. Try again when it finishes.',
+  'archive.workspace.changed': 'The sessions, connection, or permissions have changed. Close this dialog and review the workspace again.',
+  'archive.workspace.failed': 'Could not confirm the archive result. Refresh the session list before trying again.',
   'delete.workspace': 'Delete workspace',
   'delete.desc': 'This removes “{name}” from the workspace list. The folder and session logs will be kept. Its sessions will appear under Ungrouped.',
   // Statement form for the dialog's orphan

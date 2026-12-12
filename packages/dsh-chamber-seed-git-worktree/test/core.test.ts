@@ -25,7 +25,7 @@ import {
   type GitRunner,
   type WorkspaceFact,
 } from '../src/core.ts'
-import { pickEffectiveCwd, readWorkingDirectory } from '../src/core-validation.ts'
+import { assertLocalWorktreeSession, pickEffectiveCwd, readWorkingDirectory } from '../src/core-validation.ts'
 import { HOOK_GUARD } from '../src/core-git-runner.ts'
 import {
   MAIN,
@@ -667,6 +667,26 @@ test('readWorkingDirectory reads through the host working-directory service and 
     'an empty value is the absent case')
   assert.equal(readWorkingDirectory({ get: () => { throw new Error('collapsed') } }, session), undefined,
     'a throwing read must not darken the whole source')
+})
+
+test('enter refuses to clear an execution host, even for the same checkout path', () => {
+  const session = {}
+  const local = { get: () => '/repo/wt' }
+  assert.doesNotThrow(() => assertLocalWorktreeSession(local, session))
+  assert.doesNotThrow(() => assertLocalWorktreeSession({ ...local, host: () => undefined }, session))
+  assert.throws(() => assertLocalWorktreeSession({
+    ...local,
+    host: target => {
+      assert.equal(target, session)
+      return { id: 'other', cwd: '/repo/wt' }
+    },
+  }, session), { code: 'execution-host-selected', retryable: false })
+  const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+  const check = 'assertLocalWorktreeSession(workingDirectory, agent.session)'
+  const guard = source.indexOf(check)
+  assert.ok(guard >= 0 && guard < source.indexOf('workingDirectory.get(agent.session)'))
+  const recheck = source.lastIndexOf(check)
+  assert.ok(source.indexOf('await workingDirectory.set(') < recheck && recheck < source.indexOf('appendEnteredRecord('))
 })
 
 test('the gateway reads the committed working directory from the host service, never the retired projection key', () => {

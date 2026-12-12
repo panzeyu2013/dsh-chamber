@@ -1,18 +1,12 @@
 /**
- * Initial module manifests: the ONLY entities the shell shares into the frozen table,
- * so fetch bundles resolve their externals against exactly this set. Keys come from
- * {@link ./platform.ts} (single source of truth with the tsdown client externals);
- * values stay shell-static imports so every bundle sees the same instance.
+ * Chamber's Vite renderer already imports React and React DOM before any host
+ * graph loads. Seed those exact identities, the JSX runtime and TanStack Virtual
+ * alongside the upstream static modules so every instance uses the same hooks.
  *
- * Since alpha.3 the platform list and the seed table are NOT the same set: ui-slots,
- * ui-primitives and ui-dockkit are `immediately` dynamic client packages whose client
- * faces are answered by the composite's covered factories, so none of them is seeded
- * here (a seeded word that the host graph can also emit as a row is boot-fatal). The
- * `satisfies Partial<Record<...>>` pin only allows the eight seeded entries; the
- * tests lock the seed keys and the platform words separately.
- *
- * alpha.1 protocol: `staticModules` is an array of `DshClientModuleManifest`s
- * ({ id, factory, meta? }), not a specifier→namespace record.
+ * Upstream builds those five providers into ui-react's bundle. Its source entry
+ * has an empty apply(). The composite covers that row to prevent the host bundle
+ * from registering the same providers again. ui-slots, ui-primitives and
+ * ui-dockkit still resolve through their respective covered factories.
  */
 import * as React from 'react'
 import * as ReactJsxRuntime from 'react/jsx-runtime'

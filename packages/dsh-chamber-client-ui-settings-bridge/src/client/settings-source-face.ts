@@ -16,6 +16,8 @@
  * this package's own client bundle, so no cross-package shared face is needed.
  */
 
+import type { WorkspacePickerSeat } from './workspace-picker-seat.ts'
+
 /** One registered entry of a slots ledger (structural: no upstream type import). */
 export interface SettingsSourceEntry {
   component: unknown
@@ -81,6 +83,7 @@ export interface SettingsSourceLocale {
 export interface SettingsSourceSeats {
   /** Every root standard seat of that ctx (props keys + `use<Name>` hooks), values untouched. */
   standard: Record<string, unknown>
+  workspacePicker?: WorkspacePickerSeat
 }
 
 /** The live face of one source's own settings surface. */

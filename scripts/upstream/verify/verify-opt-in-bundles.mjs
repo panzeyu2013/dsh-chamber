@@ -62,7 +62,7 @@ export const DISPOSITIONS = Object.freeze([
 const LIST_NAMES = ['OPTIONAL_BUNDLES', 'ON_DEMAND_BUNDLES', 'CONNECTOR_BUNDLES', 'RETIRED_BUNDLES']
 
 /** The template names the vendor bundles module ships (parse target; the gate derives membership from it). */
-const TEMPLATE_NAMES = ['acp', 'web', 'headless', 'sdk', 'sdk-minimal']
+const TEMPLATE_NAMES = ['acp', 'web', 'headless', 'sdk', 'sdk-preset', 'sdk-minimal']
 
 /** Extract the quoted package names of one `name = [...]` / `name: [...]` block. */
 function arrayBlock(text, name) {

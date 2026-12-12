@@ -17,7 +17,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { pickEffectiveCwd, readWorkingDirectory, type WorkingDirectoryReader } from './core-validation.ts'
+import { assertLocalWorktreeSession, pickEffectiveCwd, readWorkingDirectory, type WorkingDirectoryReader } from './core-validation.ts'
 import { enteredWorktreeRecord, rememberEnteredPath } from './enter-record.ts'
 import { appendEnteredRecord } from './enter-record-write.ts'
 import {
@@ -67,8 +67,7 @@ interface GitWorktreeHostContext extends Context {
 
 /** Structural view of the host's working-directory service: `get` reads the committed
  *  directory without I/O, `set` commits a durable change and returns the canonical path. */
-interface WorkingDirectoryHost {
-  get(session: object): string
+interface WorkingDirectoryHost extends WorkingDirectoryReader {
   set(agent: object, path: string, signal?: AbortSignal): Promise<string>
 }
 
@@ -110,8 +109,7 @@ export class GitWorktreeGateway extends TypertRemoteService {
           path: workspace.path,
           sessionIds: workspace.sessionIds.map(String),
         })),
-        // Agent-registry membership is live state; only the `subagent` origin is a lineage
-        // edge for the running guard, so every other alpha.3 origin (`side`) is dropped here.
+        // Only delegated agents contribute a lineage edge to the running guard.
         listAgents: () => host.agents.list().map(agent => ({
           sessionId: String(agent.id),
           status: agent.status,
@@ -119,8 +117,7 @@ export class GitWorktreeGateway extends TypertRemoteService {
           ...(agent.session.header.parentSession === undefined
             ? {}
             : { parentSessionId: String(agent.session.header.parentSession) }),
-          // alpha.3 widened SessionOrigin to 'subagent' | 'side'; the worktree lineage guard
-          // only follows subagent edges, so every other origin stays "no lineage" here.
+          // A side conversation or rewind replacement is independent of its source.
           ...(agent.session.header.origin === 'subagent' ? { origin: 'subagent' as const } : {}),
         })),
         // Authoritative archived set: a malformed/absent surface throws into a loud
@@ -199,9 +196,12 @@ export class GitWorktreeGateway extends TypertRemoteService {
         { retryable: true },
       )
     }
+    assertLocalWorktreeSession(workingDirectory, agent.session)
     // Idempotent: entering the directory the session already has commits no new change.
     if (workingDirectory.get(agent.session) !== entered.path) {
       await workingDirectory.set(agent, entered.path)
+      // A host selected while the setter settled must stay switchable.
+      assertLocalWorktreeSession(workingDirectory, agent.session)
     }
     // alpha.1 interop (design 08 §4.2): the official `exit_worktree` only returns a
     // Session to the checkout it entered from when the log carries the entry record.

@@ -73,10 +73,10 @@ export const deliveryViewPatches = (NO_RETIRE_FORM_ENTRY_BASE_API) => [
     noRetireForm: 'remove when the upstream native file-actions carrier can reveal the saved destination.',
     edits: Object.freeze([
       Object.freeze({
-        expect: "          const opened = await ctx.remote.session.openWorkspacePath({ path: result.path, action: 'reveal' }, lifetime.signal)",
+        expect: "          const opened = await ctx.remote.desktopFiles.open({ path: result.path, action: 'reveal' }, lifetime.signal)",
         replace: "          const desktop = (window as Window & { dshDesktop?: { fileActions?: { reveal?: (path: string) => Promise<void> } } }).dshDesktop?.fileActions\n"
           + "          if (desktop?.reveal !== undefined) return desktop.reveal(result.path)\n"
-          + "          const opened = await ctx.remote.session.openWorkspacePath({ path: result.path, action: 'reveal' }, lifetime.signal)",
+          + "          const opened = await ctx.remote.desktopFiles.open({ path: result.path, action: 'reveal' }, lifetime.signal)",
       }),
     ]),
   }),

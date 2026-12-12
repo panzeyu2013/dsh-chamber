@@ -82,6 +82,7 @@ export const DETERMINISTIC_GIT_REJECTION_CODES: ReadonlySet<string> = new Set([
   'not-a-repo',
   'worktree-not-listed',
   'outside-writable-root',
+  'execution-host-selected',
   'ignore-unavailable',
 ])
 

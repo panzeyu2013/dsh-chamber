@@ -19,6 +19,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { RowHoverCard } from './RowHoverCard.tsx'
 import { sidebarRowMenu } from './sidebar-row-menu.ts'
+import { workspaceMenuActions } from './workspace-menu.ts'
 import { chamberBridge, type ChamberServerAggregate, type ChamberServerWorkspace } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
   deriveLocalSearchMatches, mergeSearchResults,
@@ -86,6 +87,7 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
     renaming,
     setRenaming,
     onDeleteWorkspace,
+    onArchiveWorkspace,
     setArchivedFilter,
     notices,
   } = useSidebarSection()
@@ -648,23 +650,10 @@ export const ServerSection = memo(function ServerSection({ server }: { server: C
                             setRenaming({ sourceId: server.id, sourceFingerprint: server.sourceFingerprint, kind: 'workspace', id: workspace.id, value: title })
                           }
                           const workspaceMenu = checkout || workspace.ungrouped || workspace.synthetic
-                            || isWorktree || renamingThisWorkspace ? undefined : sidebarRowMenu(menuOpener, server, menuServer => {
-                              const target = menuServer.workspaces.find(row => row.id === workspace.id)
-                              if (target === undefined || target.ungrouped || target.synthetic) return []
-                              return [
-                                {
-                                  id: 'rename', label: t('action.rename'), icon: { key: 'workspace.rename' },
-                                  run: () => { if (!suppressClickRef.current) armWorkspaceRename(target.title) },
-                                },
-                                {
-                                  id: 'delete', label: t('delete.workspace'), icon: { key: 'workspace.delete' },
-                                  danger: true, separatorBefore: true,
-                                  run: () => {
-                                    if (!suppressClickRef.current) onDeleteWorkspace(menuServer, target.id, target.title)
-                                  },
-                                },
-                              ]
-                            })
+                            || isWorktree || renamingThisWorkspace ? undefined : sidebarRowMenu(menuOpener, server, menuServer =>
+                              workspaceMenuActions(menuServer, workspace.id, {
+                                t, suppressClickRef, armWorkspaceRename, onArchiveWorkspace, onDeleteWorkspace,
+                              }))
                           const toggleFold = (): void => {
                             if (suppressClickRef.current) return
                             clearPendingClick()

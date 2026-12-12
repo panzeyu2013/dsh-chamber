@@ -149,27 +149,24 @@ export function restartFailureView(error: string | null | undefined): RestartFai
 export type UpdateIndicatorKind = 'none' | 'busy' | 'download' | 'error'
 
 export interface UpdateIndicatorView {
-  kind: UpdateIndicatorKind
+  readonly kind: UpdateIndicatorKind
   /** Tooltip / aria-label dictionary key; null when the indicator is not rendered. */
-  labelKey: SettingsBridgeKey | null
+  readonly labelKey: SettingsBridgeKey | null
+}
+
+// React reads these as external-store snapshots. Progress and revision
+// changes affect the full update row, but do not change the sidebar icon.
+const hiddenIndicator: UpdateIndicatorView = { kind: 'none', labelKey: null }
+const indicators: Partial<Record<UpdateState['phase'], UpdateIndicatorView>> = {
+  checking: { kind: 'busy', labelKey: 'updateIndicatorChecking' },
+  downloading: { kind: 'busy', labelKey: 'updateIndicatorDownloading' },
+  installing: { kind: 'busy', labelKey: 'updateIndicatorInstalling' },
+  available: { kind: 'download', labelKey: 'updateIndicatorAvailable' },
+  downloaded: { kind: 'download', labelKey: 'updateIndicatorDownloaded' },
+  error: { kind: 'error', labelKey: 'updateIndicatorError' },
 }
 
 export function updateIndicatorView(update: UpdateState | null, wide: boolean): UpdateIndicatorView {
-  if (!wide || update === null) return { kind: 'none', labelKey: null }
-  switch (update.phase) {
-    case 'checking':
-      return { kind: 'busy', labelKey: 'updateIndicatorChecking' }
-    case 'downloading':
-      return { kind: 'busy', labelKey: 'updateIndicatorDownloading' }
-    case 'installing':
-      return { kind: 'busy', labelKey: 'updateIndicatorInstalling' }
-    case 'available':
-      return { kind: 'download', labelKey: 'updateIndicatorAvailable' }
-    case 'downloaded':
-      return { kind: 'download', labelKey: 'updateIndicatorDownloaded' }
-    case 'error':
-      return { kind: 'error', labelKey: 'updateIndicatorError' }
-    default:
-      return { kind: 'none', labelKey: null }
-  }
+  if (!wide || update === null) return hiddenIndicator
+  return indicators[update.phase] ?? hiddenIndicator
 }

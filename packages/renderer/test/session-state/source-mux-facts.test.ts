@@ -291,6 +291,7 @@ test('a verified baseline publishes lineage-verified subagent counts (I-12)', as
     openSocket: () => socket,
     fetchImpl: rpcFetch({ 'session/list': () => ({ items: [
       { sessionId: 'p', running: false, updatedAt: 1 },
+      { sessionId: 'other', running: false, updatedAt: 1 },
       { sessionId: 'c1', origin: 'subagent', parentSessionId: 'p', running: true, updatedAt: 2 },
     ] }) }) as never,
   })
@@ -307,6 +308,9 @@ test('a verified baseline publishes lineage-verified subagent counts (I-12)', as
     // 子代理结束（status false）：行不建、不产边沿，但父的计数同拍回落（I-12 计数证据面）。
     socket.item({ type: 'emit', event: 'api-session/status', args: ['c1', false] })
     await waitFor(() => snapshots.at(-1)?.rows.p?.subagentCount === 0, 'subagent stop must drop the parent count')
+    assert.equal(rows.p?.subagentCount, 1, 'old snapshots must remain stable')
+    assert.notEqual(snapshots.at(-1)?.rows.p, rows.p)
+    assert.equal(snapshots.at(-1)?.rows.other, rows.other, 'an unrelated verified row should retain its digest key')
     assert.equal(facts.status().edges, 0, '子代理状态帧不产边沿')
   } finally { facts.stop() }
 })
@@ -2221,6 +2225,22 @@ test('B2/A3: an unattributable added subagent de-verifies the lineage, and repar
 // status/ready 帧（只有 factAt 前进）不交付；真实内容变化与状态边沿必须**同步**交付，
 // 完成/通知候选不得被吞。
 
+test("A1': restarting an observer publishes its initial empty snapshot again", () => {
+  const snapshots: unknown[] = []
+  const facts = createSourceMuxFacts({
+    sourceId: 'restart', origin: 'http://cp', openSocket: () => new FakeSocket(),
+    onSnapshot: snapshot => snapshots.push(snapshot),
+  })
+  try {
+    facts.start()
+    facts.stop()
+    assert.equal(snapshots.length, 1)
+    facts.start()
+    assert.equal(snapshots.length, 2)
+    assert.deepEqual(snapshots[0], snapshots[1])
+  } finally { facts.stop() }
+})
+
 test("A1': a duplicate status frame publishes nothing inside one factAt bucket; the edge and the bucket crossing do", async () => {
   const socket = new FakeSocket()
   const snapshots: Array<{ rows: Record<string, { running?: boolean; pendingKind?: string | null; factAt?: number }> }> = []
@@ -2258,6 +2278,14 @@ test("A1': a duplicate status frame publishes nothing inside one factAt bucket; 
     socket.item({ type: 'waterfall', event: 'approval/request', eventId: 'e1', agentId: 's1' })
     assert.equal(snapshots.length, published + 3, 'a pending edge must publish inside a bucket')
     assert.equal(row()?.pendingKind, 'approval')
+    socket.item({ type: 'emit', event: 'api-session/status', args: ['s1', true] })
+    assert.equal(row()?.pendingKind, null, 'same running state can still clear an approval')
+    clock += 123
+    const seen = clock
+    socket.item({ type: 'emit', event: 'api-session/status', args: ['s1', true] })
+    clock += 1
+    socket.item({ type: 'emit', event: 'api-session/added', args: [{ sessionId: 's2', running: false, updatedAt: 8 }] })
+    assert.equal(row()?.factAt, seen, 'the next real publication includes the latest unquantized observation')
   } finally { facts.stop() }
 })
 

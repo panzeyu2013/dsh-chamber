@@ -334,7 +334,7 @@ export function projectRuntimeFacts(
   snapshot: {
     byId?: Record<string, {
       running?: boolean
-      origin?: 'subagent' | 'side'
+      origin?: SessionRow['origin']
       updatedAt?: number
       /** The store row's `projectionValues` — read for the goal fact. */
       projectionValues?: Readonly<Record<string, unknown>>
@@ -619,8 +619,8 @@ export function projectInstanceSnapshot(
         ...(typeof row.updatedAt === 'number' ? { updatedAt: row.updatedAt } : {}),
         running: resolveSessionRunning(statusRunning, sessionId, row.running),
         blank: row.blank === true,
-        // Official display label: the mounted vendor store already resolved it;
-        // the resolver's cwd/id ladder applies only if a producer drops it.
+        ...(row.origin === 'rewind' ? { origin: row.origin } : {}),
+        // Use the mounted store label with the official cwd/id fallback.
         displayTitle: sessionDisplayTitle({
           displayTitle: row.displayTitle,
           title: row.title,
@@ -860,6 +860,11 @@ export function runningRingVisible(_channelRunning: boolean | undefined, polledR
  */
 const FACT_AT_SIGNATURE_BUCKET_MS = 1_000
 
+/** Shared by runtime report identity and the renderer's source observer. */
+export function factAtSignatureBucket(factAt: number): number | '' {
+  return factAt > 0 ? Math.floor(factAt / FACT_AT_SIGNATURE_BUCKET_MS) : ''
+}
+
 /** Content signature of one runtime-facts report (current + per-session facts;
  *  `running` always, `completed`/`failed`/`pending`/`runningSubagents` as sparse extras).
  *  `failed` is a RENDERED fact (the sidebar's `Failed` label / `.stateFailed` red dot /
@@ -893,22 +898,9 @@ export function runtimeReportSignature(
     .filter(([id]) => onlyIds === undefined || onlyIds.has(id))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([id, facts]) => {
-      // factAt is RENDERED (the row's `data-chamber-fact-at` evidence anchor) and it
-      // is the only clock a facts-only source can advance: leaving it out of the
-      // signature let the App's report dedupe freeze the anchor at its first-seen
-      // value, so every freshness readout lied. But signing the RAW value is a
-      // publish storm: the observer refreshes it on every observation (27 publishes/s
-      // measured on device), so the dedupe gate never hits and every facts frame
-      // re-publishes. The signature therefore signs a 1000 ms BUCKET
-      // (`Math.floor(factAt / FACT_AT_SIGNATURE_BUCKET_MS)`): observations inside one
-      // second are the same freshness reading and do not re-publish, bucket crossings
-      // do. The report keeps the raw factAt untouched for rendering — the anchor's
-      // worst case is a sub-second lag at a bucket boundary, never a frozen first-seen
-      // value — so this coarsens ONLY the "re-publish?" criterion, never the data.
-      // Sparse on purpose: 0 and absent both mean "no observer fact", so the encoding
-      // invents no churn for them. `corrected`（I-3 修正 provenance）像 `running` 一样只签身份路径：它必须重发（否则 App 的去重会吞掉修正标记），而投影从不渲染它、不得为它单独重发布。
-      const factAt = facts.factAt ?? 0
-      const factAtBucket = factAt > 0 ? Math.floor(factAt / FACT_AT_SIGNATURE_BUCKET_MS) : ''
+      // Only the freshness signature is quantized. The DOM anchor retains the
+      // raw timestamp. Like running, correction provenance only affects identity.
+      const factAtBucket = factAtSignatureBucket(facts.factAt ?? 0)
       return `${id}:${includeRunning && facts.running === true ? 'r' : ''}${includeRunning && facts.corrected === true ? 'x' : ''}${facts.completed === true ? 'c' : ''}${facts.failed === true ? 'f' : ''}${facts.pending ?? ''}:${facts.runningSubagents ?? 0}:${facts.subagentActivity ?? ''}:${factAtBucket}${goalFactSignature(facts.goal)}`
     })
   // L1 对账回执也是事实内容的一部分，必须进签名——App 的运行时事实提交按本签名
@@ -1122,7 +1114,7 @@ export function serversProjectionSignature(servers: readonly ChamberServerAggreg
  * source passes a current session id.
  */
 function sessionVisible(
-  session: { sessionId: string; blank: boolean; origin?: 'subagent' | 'side' },
+  session: Pick<SessionRow, 'sessionId' | 'blank' | 'origin'>,
   currentSessionId: string | undefined,
   archived: ReadonlySet<string>,
   archivedFilter: ArchivedFilter = 'default',
@@ -1491,7 +1483,7 @@ export function findReusableBlankSession(
     // checkout is NOT the main directory's blank, so "+" on the source row must
     // create instead of reopening a row that now lives in a checkout.
     if ((session.workingDirectory ?? session.cwd) !== workspace.path) continue
-    if (isHiddenSessionOrigin(session.origin) || session.parentSessionId !== undefined) continue
+    if (session.origin !== undefined || session.parentSessionId !== undefined) continue
     if (!workspace.sessionIds.includes(session.sessionId)) continue
     if (archived.has(session.sessionId)) continue
     return session.sessionId

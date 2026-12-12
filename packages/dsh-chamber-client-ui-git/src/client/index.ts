@@ -11,6 +11,7 @@ export type {
   SidebarWorkspaceGitInjected, SidebarWorkspaceGitLineProps, WorkspaceGitContext,
 } from './SidebarWorkspaceGitLine.tsx'
 export type { GitSidebarKey } from '../locales.ts'
+export { setGitVisibilityEvents } from '../shared/visibility-gate.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {

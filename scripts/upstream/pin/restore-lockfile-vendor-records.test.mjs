@@ -40,10 +40,11 @@ function lockfile(importers) {
     '',
   ].join('\n')
 }
-function run(env) {
+function run(env, args = []) {
   try {
-    const stdout = execFileSync(process.execPath, [scriptPath], {
+    const stdout = execFileSync(process.execPath, [scriptPath, ...args], {
       encoding: 'utf8',
+      stdio: 'pipe',
       env: { ...process.env, ...env },
     })
     return { code: 0, stdout }
@@ -59,6 +60,74 @@ function fixture() {
   const head = join(dir, 'head-lock.yaml')
   return { dir, linkDir, current, head }
 }
+
+// The parent snapshot's key has no hash. Its dependency on a patched
+// package can still make a full union inconsistent with the new lockfile.
+function patchedGraph(hash, { pruned = false, old = false } = {}) {
+  const importers = [importerBlock('dsh-client-store', '    dependencies: {}')]
+  if (!pruned) importers.push(importerBlock('dsh-client-ui-slots',
+    '    dependencies:\n      parent:\n        specifier: 1.0.0\n        version: 1.0.0'))
+  const base = lockfile(importers).replace('importers:', `patchedDependencies:\n  child@1.0.0: ${hash}\n\nimporters:`)
+  if (pruned) return base
+  const child = `1.0.0(patch_hash=${hash})`
+  return base.replace('packages:\n', 'packages:\n\n  child@1.0.0: {}\n\n  parent@1.0.0: {}\n'
+    + (old ? '\n  obsolete@1.0.0: {}\n' : ''))
+    + `\n  child@${child}: {}\n\n  parent@1.0.0:\n    dependencies:\n      child: ${child}\n`
+    + (old ? `\n  obsolete@1.0.0:\n    dependencies:\n      child: ${child}\n` : '')
+}
+
+test('a complete vendor importer set keeps pnpm’s new graph byte-identical, including --check', () => {
+  const { linkDir, current, head } = fixture()
+  const fresh = patchedGraph('current')
+  writeFileSync(current, fresh)
+  writeFileSync(head, patchedGraph('prior', { old: true }))
+  const env = { RESTORE_LOCKFILE_PATH: current, RESTORE_LOCKFILE_HEAD: head, RESTORE_VENDOR_LINK_DIR: linkDir }
+  for (const args of [['--check'], []]) {
+    const result = run(env, args)
+    assert.equal(result.code, 0, result.stdout)
+    assert.match(result.stdout, /无需修复/)
+    assert.equal(readFileSync(current, 'utf8'), fresh)
+  }
+  writeManifest(linkDir, 'dsh-client-store', { dependencies: { '@deepseek-ai/dsh-client-ui-slots': 'workspace:*' } })
+  const result = run(env)
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stdout, /specifier 边 1 条、packages 0 条、snapshots 0 条/)
+  const merged = readFileSync(current, 'utf8')
+  assert.match(merged, /version: link:\.\.\/dsh-client-ui-slots/)
+  assert.doesNotMatch(merged, /obsolete|patch_hash=prior/)
+})
+
+test('a pruned importer recovers its packages and snapshots under matching patch declarations', () => {
+  const { linkDir, current, head } = fixture()
+  mkdirSync(join(linkDir, 'dsh-client-ui-slots'))
+  const before = patchedGraph('current', { pruned: true })
+  writeFileSync(current, before)
+  writeFileSync(head, patchedGraph('current'))
+  const env = { RESTORE_LOCKFILE_PATH: current, RESTORE_LOCKFILE_HEAD: head, RESTORE_VENDOR_LINK_DIR: linkDir }
+  const check = run(env, ['--check'])
+  assert.equal(check.code, 1, check.stdout)
+  assert.match(check.stdout, /packages 2 条、snapshots 2 条/)
+  assert.equal(readFileSync(current, 'utf8'), before)
+  const result = run(env)
+  assert.equal(result.code, 0, result.stdout)
+  assert.match(result.stdout, /已补回 vendor importer 1 条、specifier 边 0 条、packages 2 条、snapshots 2 条/)
+  assert.match(readFileSync(current, 'utf8'), /child: 1\.0\.0\(patch_hash=current\)/)
+  assert.equal(run(env, ['--check']).code, 0)
+})
+
+test('a pruned importer cannot replay a previous patch graph, even through an unpatched parent', () => {
+  const { linkDir, current, head } = fixture()
+  mkdirSync(join(linkDir, 'dsh-client-ui-slots'))
+  const before = patchedGraph('current', { pruned: true })
+  writeFileSync(current, before)
+  writeFileSync(head, patchedGraph('prior'))
+  for (const args of [['--check'], []]) {
+    const result = run({ RESTORE_LOCKFILE_PATH: current, RESTORE_LOCKFILE_HEAD: head, RESTORE_VENDOR_LINK_DIR: linkDir }, args)
+    assert.equal(result.code, 1, result.stdout)
+    assert.match(result.stdout, /patchedDependencies .*patch_hash/)
+    assert.equal(readFileSync(current, 'utf8'), before)
+  }
+})
 
 test('restore: a record pnpm pruned is补回 when the member still exists', () => {
   const { linkDir, current, head } = fixture()

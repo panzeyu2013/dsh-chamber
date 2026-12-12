@@ -1,7 +1,6 @@
 /**
  * RENDER-KIT SEAT LOCK — the entry kit must carry the official capability seats for the
- * kinds this bridge can serve, and the ONE bridgeable slot Factory (the settings-page
- * Factory `settings.section.view`) must be rendered through the bridge outlet.
+ * kinds this bridge can serve, and dispatch settings sections and workspace pickers with the selected source.
  *
  * Background (gap this lock pins): upstream's `standardKit` always supplies
  * `renderFactorySlot`; the bridge did not, so the bridged official plugins page
@@ -13,7 +12,7 @@
  * host face (factoryOf / subscribeFactory / factoryVersion / isFactoryLive / ...) — so
  * arbitrary Factories cannot be resolved cross-source. The settings-page Factory's whole
  * body is a `settings.section` list dispatch with `{ close }` owner props and an `only`
- * id filter, i.e. exactly what the bridge outlet owns; every other Factory name follows
+ * id filter, i.e. exactly what the bridge outlet owns. The selected source renders workspace.picker itself. Other names follow
  * the official missing-definition behavior (caller fallback ?? null).
  *
  * Pure plan truth table + source wiring lock (this package has no DOM renderer facility —
@@ -24,6 +23,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createWorkspacePickerSeat } from '../../src/client/workspace-picker-seat.ts'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import {
   SETTINGS_SECTION_SLOT, SETTINGS_SECTION_VIEW_FACTORY, planFactorySeat,
@@ -109,8 +109,47 @@ test('entry kit: chain / session-scope child capabilities fail LOUD instead of u
     'only a genuinely miswired surface (no locale face) is an assembly failure that escapes the entry boundary')
 })
 
-test('the settings surface renders exactly one Factory: the pinned consumers agree', () => {
-  // The seat is a special case ONLY because the settings surface calls exactly this Factory.
+test('workspace.picker retains the caller input and renders only in the chosen shell', () => {
+  const input = { selectedId: 'shared-name', anchorRef: { current: null }, onPick() {} }
+  const plan = planFactorySeat('workspace.picker', input, { fallback: 'unavailable' })
+  assert.equal(plan.kind, 'workspace-picker')
+  assert.equal(plan.input, input)
+  assert.equal(plan.fallback, 'unavailable')
+  assert.match(bridge, /standard\?\.workspacePicker/u)
+  const shell = codeOf('../../src/client/SettingsShell.tsx')
+  assert.match(shell, /useState\(createWorkspacePickerSeat\)/u)
+  assert.match(shell, /<WorkspacePickerHost seat=\{workspacePicker\} render=\{props\.renderFactorySlot\}/u)
+  const portal = codeOf('../../src/client/WorkspacePickerPortal.tsx')
+  assert.match(portal, /createPortal\(render\(WORKSPACE_PICKER_FACTORY, input\), target, id\)/u)
+})
+
+test('a replaced picker survives stale cleanup and cannot transfer to a different source', () => {
+  const a = createWorkspacePickerSeat()
+  const b = createWorkspacePickerSeat()
+  let changed = 0
+  const off = a.subscribe(() => { changed++ })
+  const initial = { id: 'same', target: {} as HTMLElement, input: { open: false } }
+  const next = { ...initial, input: { open: true } }
+  const closeOld = a.mount(initial)
+  const closeNew = a.mount(next)
+  closeOld()
+  assert.deepEqual(a.snapshot(), [next])
+  assert.deepEqual(b.snapshot(), [])
+  const closeOther = b.mount(initial)
+  closeNew()
+  assert.deepEqual(a.snapshot(), [])
+  assert.deepEqual(b.snapshot(), [initial])
+  assert.equal(changed, 3)
+  off()
+  closeOther()
+  assert.deepEqual(b.snapshot(), [])
+})
+
+test('the plugin page and Chat Import use the two supported settings factories', () => {
+  const dialog = codeOf('../../../../vendor/harness-checkout/packages/account/deepseek-chat-import/src/client/ImportSessions.tsx')
+  assert.deepEqual([...dialog.matchAll(/renderFactorySlot\('([^']+)'/gu)].map(match => match[1]), ['workspace.picker'])
+  const workspace = codeOf('../../../../vendor/harness-checkout/packages/client/ui-workspace/src/client/index.ts')
+  assert.match(workspace, /name: 'workspace\.picker', scope: 'root'/u)
   // Pin the consumers: if upstream/opt-in plugins start calling another Factory from a
   // settings-reachable component, this lock forces a strategy decision instead of a silent
   // fallback blank.

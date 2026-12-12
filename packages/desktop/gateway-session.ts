@@ -18,6 +18,7 @@ import { request as nodeHttpsRequest } from 'node:https'
 import { createHash } from 'node:crypto'
 import type { ClientRequest, IncomingMessage } from 'node:http'
 import type { TransportInstanceSpec } from './transport-provider.ts'
+import { classifyProbeFailure } from './transport-health.ts'
 import {
   attachSpkiPinVerifier,
   SPKI_PIN_MISMATCH_CODE,
@@ -149,7 +150,7 @@ export function gatewayRegistrationAuthHeaders(
  *  logged or persisted. */
 export type GatewaySessionResult =
   | { ok: true; cookie: string }
-  | { ok: false; error: string; code: 'invalid_credentials' | 'rate_limited' | 'auth_busy' | 'network' | 'other' | 'stale' }
+  | { ok: false; error: string; code: 'invalid_credentials' | 'rate_limited' | 'auth_busy' | 'server' | 'network' | 'other' | 'stale' }
 
 /** The session manager surface. */
 export interface GatewaySessionManager {
@@ -390,6 +391,9 @@ export function createGatewaySessionManager(deps: GatewaySessionDeps = {}): Gate
     }
     if (statusCode === 503) {
       return { ok: false, code: 'auth_busy', error: 'the gateway login service is overloaded (503) — retry shortly' }
+    }
+    if (statusCode < 600 && classifyProbeFailure({ statusCode }) === 'server') {
+      return { ok: false, code: 'server', error: `the gateway login service temporarily failed (HTTP ${statusCode})` }
     }
     return { ok: false, code: 'other', error: `the gateway answered an unexpected login status (HTTP ${statusCode})` }
   }

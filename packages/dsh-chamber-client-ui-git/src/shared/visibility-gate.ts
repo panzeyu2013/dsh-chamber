@@ -24,9 +24,9 @@ export const browserVisibility: VisibilityEvents = {
   },
 }
 
-/** Injectable visibility face (default = browser; tests swap a fake and restore by passing undefined). */
+/** The page injects its combined shell/document visibility before the first attach. */
 export let visibilityEvents: VisibilityEvents = browserVisibility
 
-export function __setVisibilityEventsForTests(events: VisibilityEvents | undefined): void {
+export function setGitVisibilityEvents(events: VisibilityEvents | undefined): void {
   visibilityEvents = events ?? browserVisibility
 }

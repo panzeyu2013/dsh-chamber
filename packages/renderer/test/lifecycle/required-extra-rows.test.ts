@@ -231,7 +231,7 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
   ['@deepseek-ai/dsh-client-ui-workspace',
     ['contextMenus', 'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'layout', 'shortcuts', 'remoteAccess', 'uiSession', 'uiSession.sessionStatus']],
   ['@deepseek-ai/dsh-client-ui-model-selection',
-    ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.subagents', 'uiResponsive']],
+    ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'remote.models', 'remote.subagents', 'uiResponsive']],
   ['@deepseek-ai/dsh-client-ui-session', ['sessions', 'slots', 'remoteAccess']],
   // alpha.1: the Session status table extracted from ui-session; the covered conversation/
   // workspace families and the chamber sidebar inject `uiSession.sessionStatus`.
@@ -241,6 +241,7 @@ const AUDITED_FIRST_SCREEN_FACES: ReadonlyArray<readonly [id: string, members: r
     ['slots', 'sessions', 'uiWorkspace', 'uiSession', 'uiConversation', 'locale', 'configForms', 'connection', 'remote', 'remote.session', 'sidebarRight', 'fileDrag']],
   ['@deepseek-ai/dsh-client-ui-approval', ['sessions', 'remote', 'uiSession', 'slots', 'locale']],
   ['@deepseek-ai/dsh-client-ui-directory-picker-browse', ['slots', 'uiWorkspace', 'locale']],
+  ['@deepseek-ai/dsh-host-directory-picker-auto', ['slots', 'remoteAccess']],
 ]
 
 /**

@@ -48,7 +48,7 @@ web profile 的 `--port` 固定（非 0 随机）。起始端口本地默认 175
 参考实现 `managed-process-registry.js` 的安全模型（记录在案 → 重验身份 → 仅 owner 死亡才杀）原样移植；差异：身份 = 命令行含 `--profile web --port N` + `lsof -i :port` 监听者 pid；注册表 `<stateDir>/managed-dsh/<pid>.json`（缺省 `~/.dsh-chamber`，`$DSH_CHAMBER_STATE` 覆写，§3.3）；记录 `{pid, ownerPid, ownerInstanceId, port, binary, profile, source, startedAt}`（profile 固定 `'web'`）。每进程一个 JSON 文件（按 pid 命名，每实例只写/删自己的，零写竞争）。
 
 ### 2.4 健康监控共享失败计数，避免"重连风暴"误触发重启
-沿用 v2（移植 `lifecycle.js`）：周期探活与传输触发走同一 `runHealthCheck`；同一失败窗口（15s）至多计 1 次；探测结果 750ms 缓存与单飞槽归属**探针代**（`healthEpoch`）：start 换代、进入 restart、stop 三处拆代点各自 abort 在途探针、递增代并清缓存/定时器；探针在每个 await 后复检代际，迟到的判词、缓存写入、失败计数与状态迁移一律丢弃，单飞槽带发起代、只由自己的代释放；子进程已退出不计数、直接重启；任何一次成功即清零。**不保留"忙会话宽限"**——控制面不消费会话帧，探活载荷只有统一身份方法 `session/canOpenWorkspacePath`（小体积 boolean，§3.2），健康判定与会话数据量双向解耦；慢响应由请求侧超时面处理。
+沿用 v2（移植 `lifecycle.js`）：周期探活与传输触发走同一 `runHealthCheck`；同一失败窗口（15s）至多计 1 次；探测结果 750ms 缓存与单飞槽归属**探针代**（`healthEpoch`）：start 换代、进入 restart、stop 三处拆代点各自 abort 在途探针、递增代并清缓存/定时器；探针在每个 await 后复检代际，迟到的判词、缓存写入、失败计数与状态迁移一律丢弃，单飞槽带发起代、只由自己的代释放；子进程已退出不计数、直接重启；任何一次成功即清零。探活不按会话忙闲调整宽限期。控制面不消费会话帧，正常探针只读固定大小的能力响应（§3.2）。
 
 ### 2.5 instance-id 仲裁（多控制面实例并存）
 控制面首启以 no-follow `O_EXCL` 在状态目录生成 `instance-id`（规范 UUID、0600），完整写入并 fsync 文件与父目录后才返回；读取固定小体积 single-link 普通文件 + UUID 校验（并发首启 loser 对 winner 空/部分 UUID 有界重读，完整长度非法值立即 fail-loud）；构造 local connection 时捕获该身份，pid 记录携带同一 `ownerInstanceId`（不在 spawn 后重读）。各自 spawn 互不干扰：每实例自己的起始端口 + P+1 重试天然错开、记录按 pid 隔离；reaper 不杀活人（owner 存活即永不回收，两实例并发 reaper 安全）；同端口先就绪者占住，后来者按 P+1 或报冲突，不杀进程。
@@ -116,8 +116,11 @@ ready
 - 就绪成功：`dshPort = P` 写入进程记录，仅从当前 PlaneHandle 投影到 REST/SSE（status `ready`，03 §2.1）；不把运行态写回共享 catalog。
 - 浏览目录由文件夹选择器按需请求。本地宿主通过 TCP 和身份探针后即可服务。
 - 就绪失败（超时 / 进程退出 / 重试耗尽）：显式启动失败，附完整启动输出与 `--dump-config`建议（`dsh --profile web --dump-config` 检查组合树）。
-- **探针 = 统一身份契约（rpc-envelope.ts 单源；`probeHostIdentity`）**：POST `/api/session/canOpenWorkspacePath`（SessionController `session` namespace 零参 boolean Remote，钉住上游 dsh ≥ 0.1.2-rc.1；纯同步平台检测，不读会话数据、不激活 Agent、无 IO），200 + rpcId 回显 + `result.ok === true` + boolean value（**true/false 均健康**）即通过；响应上限 64 KiB（探针专用 per-call cap）。HTTP 404 = 部分 0.1.2-alpha.x 早期树 / dsh < 0.1.2-rc.1（无此方法）→ 自动回退 legacy `session/list`（默认 1 MiB 上限，与旧版语义逐位一致，老树不劣化）；**回退成功后**写 warning（双 404/transient 安静；每连续 legacy 期至多一条——§3.2 挂账⑦），使上游未来方法漂移可见、不静默；404 之外（401 认证门、5xx、超时、畸形）一律如实失败、不回退。
-- 身份探针响应为固定小体积 boolean，只用于就绪与健康探活，不作任何会话级消费（协议细节以 dsh wire /vendor 源码为权威）——探针体积与宿主会话数量彻底解耦；控制面 unary fetch carrier 对单个 JSON 响应实施流式字节上限（身份探针 64 KiB / legacy 回退 1 MiB），声明长度与实际流均受约束，异常宿主不能借探活把响应无界缓冲进控制面。
+- **身份握手**。[探针协议](../../../packages/control-plane/src/rpc-envelope.ts) 先请求 `POST /api/desktopFiles/canOpen`，仅在 HTTP 404 时再请求 `POST /api/session/canOpenWorkspacePath` 以兼容旧宿主。两者均发送 `payload: { args: {} }`，响应上限各为 64 KiB。本地探测要求 HTTP 2xx、`server-response` 回显本次 `rpcId`、`result.ok === true` 且 `value` 为布尔值。`false` 表示宿主不提供原生打开能力，同样证明服务可达。两种方法都不读取会话、不激活 Agent，任一成功都无需告警。
+- **本地兼容回退**。仅当两个方法都返回 HTTP 404 时，[probeHostIdentity](../../../packages/control-plane/src/dsh-client.ts) 才请求 `session/list`，发送 `payload: { args: { _request: {} } }`。成功信封的值须为含 `items` 数组的对象，响应上限 1 MiB。这条兼容路径的响应随会话量增长，超过上限仍会失败。控制面同时限制声明长度和实际读取字节数。每个地址仅在连续使用列表期间首次成功时告警，任一布尔方法恢复后可再次告警。
+- **失败边界**。认证拒绝、服务端错误、超时、响应超限、信封或值异常都不触发下一种方法。运行时激活沿用该回退顺序，见 [激活门控](./18-dsh-runtime-version.md#34-激活门控与回退自由选择模型的唯一安全网)。[SSH 验证](../gateway/17-server-side-gateway.md#92-provider-结构) 仅用列表识别旧服务，不能据此置为就绪。
+
+**Rejected alternatives（身份握手）**。只请求旧方法会让迁移了文件能力的宿主每次探活都读取完整会话列表。列表超过 1 MiB 后，健康实例也会被判为不可用。调高列表上限只会推迟误判。保留旧布尔方法还使回滚到旧宿主的实例能继续使用固定大小的探针。
 
 **Rejected alternatives（重试节奏）**：① 统一去掉 500ms 退避——未就绪或端口被无关服务占用时会把有界重试变成热自旋，故只免「cookie 刚 mint」这一次；② 把退避降到 100ms——对 401 之外的真实失败（5xx/畸形）没有收益，只是把重试次数抬高一个量级。
 
@@ -209,14 +212,14 @@ stopped ──spawn──► starting ──ready(§3.2)──► ready ──fa
 
 | 通道 | 触发 | 实现 |
 |---|---|---|
-| 周期 | 定时器（缺省 30s，可配） | 统一身份探针 `session/canOpenWorkspacePath`（`probeHostIdentity`，§3.2），5s 超时；老树 404 → legacy `session/list` 回退，回退成功才 warn（每连续 legacy 期至多一条，§3.2 ⑦） |
+| 周期 | 定时器（缺省 30s，可配） | `probeHostIdentity` 复用 §3.2 的身份握手、回退与告警规则，单次请求超时 5s |
 | 传输触发 | （设计预留；反代侧连接异常触发健康检查**未实现**——`InstanceProxyDeps` 无健康回调，当前仅周期通道驱动） | — |
 
 - 单飞行探测：并发触发共享一个 in-flight promise，结果带 750ms 缓存；
 - 计频节流：两次计数至少间隔一个窗口 W（独立于探活周期，缺省 15s）；
 - 进程死亡分支：探活失败且子进程已退出 → 不计数，立即重启；
 - 阈值：N=20（连续计数，可经构造参数覆写）；
-- 检出预算：30s 周期 × N=20 ≈ 10min 才累计到挂起判定；child-exit（立即重启）与传输触发（设计预留）兜底；身份探针固定小体积、不读会话列表——健康判定与宿主会话量增长彻底解耦；
+- 缺省探活周期 30s，连续 20 次失败约需 10 分钟才判定挂起。
 - 成功 → 清零计数 + 状态回 ready。
 
 ### 3.6 重启序列与背压
@@ -295,6 +298,8 @@ stopped ──spawn──► starting ──ready(§3.2)──► ready ──fa
 - 写入面按 backing path 共享一条**异步串行 lane**（stdout/stderr 与 lifecycle writer 共用队列及compaction ring，append 与临界 rename 绝不并行）：child `data` 回调先在 Buffer 层截为最多 64 KiB、加固定截断摘要，再解码一次供 logger/writer 共用；writer 只入队、不同步文件 I/O，在 child `close`（stdio 已关闭）后退役。每 host 在途最多 256 条 / 512 KiB，达任一高水位即丢弃**最新**诊断条目，绝不反向暂停/阻塞宿主 pipe；未跨行数 cap 的批次只 append，跨 cap 的批次直接原子替换为尾部 ring（不先 append 再整文件重写）；`flush/close` 可等待调用前已接纳条目落定。append 绑定 no-follow `O_APPEND` active inode，首次创建 O_EXCL 0600，完整写 + file fsync；compaction 用随机同目录O_EXCL temp、identity 复验、rename + parent fsync；active leaf 被删/换即切新 generation 并丢弃旧ring，绝不穿越 symlink/硬链接或复活被移除 backing；
 - 读取面：`GET /api/host/logs`（04 §3.3，local-only）——桌面 chamber-settings 插件展示"本地实例日志"；远程实例日志经 `desktop_ssh_logs` IPC（03 §2.2）；
 - 写入或压缩失败即丢弃失败批次及其后已排队诊断并切到新日志代次（清空旧内存 ring/计数并重新 setup）；只有失败后到达的**新写入**发起一次新 setup，永久磁盘故障不会形成无限重试队列；旧 backing file 被删除后绝不由临界压缩把历史 ring 复活，失败写也不在下次重建时重复；
+- [本地日志尾读](../../../packages/control-plane/src/host-logs.ts)从末尾按换行字节逆向定位，只解码请求页。默认窗口 256 KiB，另读前一字节判断首行是否完整。窗口不足时，至多 4 MiB 的文件可整读，超过上限则报告截断，即使窗口中没有一行完整内容。空行计入物理偏移。CLI 跟随用前一窗口后缀匹配当前前缀，重复行通过前缀表线性匹配。
+- **Rejected alternatives（日志读取）**。对整个窗口解码并分行会在小页查询中创建大量未使用的字符串。固定删除窗口首行会遗漏刚好落在行首的记录。
 - **控制面自身日志落盘**（取证缺口修复）：`createControlPlane` 无条件给注入的`options.logger`（默认 console）加文件 sink，写 `<stateDir>/logs/control-plane.log`（JSONL `{ts,level,line}`；单文件 2 MiB、3 份轮转环（最小 2 份）；目录 0700、文件 0600、**常驻句柄 + O_NOFOLLOW**——与本节 host-logs 的 no-follow/0600 纪律同族）。动机：控制面是`proxy-forward` WS splice 取证行（`WebSocket stream <id> closed (<cause>, Nms)`、`heartbeat lost …`）的**权威**来源，而打包态由 Finder/Dock 启动时 console 不落盘（design 14 §D4 实测）；控制面拥有 stateDir，故 Electron 与 Swift 壳**共用同一实现**（Electron 壳已冻结归档，共享实现仍现行、Swift 腿继续使用）。写失败/轮转失败只降级为「不落盘 + 告警一次」，日志绝不能成为新失败面；`stop()` 关句柄、`start()` 重开（plane 支持 stop→start 重启）。**被否替代**：①写进 `host-logs/<port>.log`——那是**被管理宿主**的stdout/stderr 管道（按端口寻址、有读侧 API），混入会冒充宿主日志；②只依赖 stdout——打包态不落盘，正是本条动机；③两 flavor 各写一份——多的只是漂移面；④删原生壳 `sidecar.log` 只留`control-plane.log`——两链生命周期不同步：`sidecar.log` 覆盖控制面 sink 建立**之前**的 stderr（含 fatal 启动输出），兜底价值大于重复成本（保留量差异登记 deviations T-25）。**与原生壳的关系**：原生壳另有 `<userData>/logs/sidecar.log`（design 25 §3.1）作**兜底**；同一批 console 行两处各存一份、保留量不同（Electron 腿冻结归档，其 `2 MiB × 3` = 6 MiB 为历史值；原生壳另有 `256 KiB × 2` = 512 KiB，合计6 MiB + 512 KiB），该 flavor 偏差登记在 deviations。
   - **写入面纪律**：①日志行**同步**追加（每行一次 `writeSync`，无 fsync）——与本节 host-logs 的"只入队、不阻塞"不同，取舍是"崩溃前最后几行必须在页缓存里"（取证价值）换"每行一次系统调用"，开销有界；若实测到事件循环停顿，改法是入队 + 批量 flush（代价：崩溃时丢队列里的行）。②`logs/` 与 `control-plane.log` 的 0700/0600 在**每次打开时显式收紧**（`mode` 只在创建时生效），且**先判符号链接再 chmod**（chmod 跟随链接）；best-effort——chmod/fchmod 失败的平台继续落盘，不把日志变成新失败面。③常驻句柄每 64 行做一次 dev/ino 巡检：文件被外部删除/替换即重开（否则会一直写进已 unlink 的 inode，最多丢掉整个上限的日志而不自知）。④**多进程共享**同一 stateDir时不做跨进程锁：桌面两 flavor 由目录锁串行，`dsh serve`/standalone 没有——整行 O_APPEND 保证行不撕裂，但轮转环可能出现两份水位（影响限于日志内容）。
   - **重复面（有意，不是双写缺陷）**：被管理宿主的 stdout/stderr 每行都经控制面 logger，**同时**进入 `host-logs/<port>.log`（宿主面、按端口寻址、有读侧 API）与 `control-plane.log`（控制面面、统一时间线）。
@@ -333,7 +338,7 @@ systemd 单元完整示例（User/Group/PATH/Environment、gateway 单元形态�
 |---|---|---|
 | web profile 装配（webserver + `/api` 桥 + 前端 + 信任栅栏） | dsh `apps/cli`（`--profile web`、`--host/--port/--trusted-host`） | 拼命令行 + spawn；`--trusted-host 127.0.0.1:<port>` |
 | `/api` 浏览器信任栅栏 | dsh connection（loopback / trustedHosts） | 反代源 127.0.0.1 loopback 直连（03 §3） |
-| 统一身份握手（`session/canOpenWorkspacePath` boolean） | dsh SessionController `session` namespace（rpc-envelope.ts 单源契约；legacy `session/list` 404 回退） | 就绪探测第二段 + 健康探活（§3.2/§3.5） |
+| 统一身份握手 | dsh `desktopFiles/canOpen`，旧宿主兼容规则见 §3.2 | 就绪探测第二段与健康探活（§3.2、§3.5） |
 | 孤儿回收安全模型 | 参考实现 `managed-process-registry.js`（记录在案 → 重验 → owner 死才杀） | 移植 + 改造：命令串含 `--profile web`、lsof 端口归属校验（§3.4） |
 | 健康监控 / 重启 / 背压 | 参考实现 `lifecycle.js`（共享失败计数、节流、单飞行重启、端口释放） | 探活载荷换统一身份方法；删"忙会话宽限"（§2.4/§3.5） |
 | 优雅退出 | dsh profile-boot（SIGTERM dispose） | SIGTERM 进程组 → SIGKILL 兜底（§3.7） |

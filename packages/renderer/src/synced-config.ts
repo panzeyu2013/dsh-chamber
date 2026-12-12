@@ -32,102 +32,18 @@
  * empty-shell failure occurs. A row added LIVE (the HMR plugin-graph add path) is registered
  * into the supply before `loader.create` via the install handle (`register`/`forget`), so it
  * takes the same activation as a boot row and a remove→re-add rebuilds from the row's then
- * current values; live volatile UPDATES remain unapplied (the boot/add value is the
- * activation's value); design 09 §3.8 registers that intentional difference.
+ * current values. Matching live graph rows update the extra plugin's current activation.
+ * Covered plugins keep the configuration they received at boot.
  */
+import { SyncedConfigEntry } from '../../../vendor/harness-packages/@deepseek-ai/dsh-client-modules/src/client/synced-config.ts'
 
-/** One plugin's synced Config values, keyed by field name (the upstream wire shape). */
+/** Parsed JSON from the host graph. The public row parser deliberately knows no plugin schema. */
 export type SyncedConfigValues = Readonly<Record<string, unknown>>
+type HostValues = ConstructorParameters<typeof SyncedConfigEntry>[0]
 
-/** One synced Config field's read-only volatile view (the subset plugins consume). */
-export interface SyncedConfigRef<T = unknown> {
-  /** Current value; `undefined` when the Host sent none. */
-  get(): T | undefined
-  /** Same value as {@link get} (React's `useSyncExternalStore` contract). */
-  getSnapshot(): T | undefined
-  /** Observe changes; returns the disposer. The boot supply never notifies (no live writer yet). */
-  subscribe(listener: () => void): () => void
-}
-
-/** Deep-freeze a JSON value the way the upstream controller freezes host values. */
-function freezeDeep<T>(value: T): T {
-  if (value !== null && typeof value === 'object') {
-    for (const child of Object.values(value as Record<string, unknown>)) freezeDeep(child)
-    Object.freeze(value)
-  }
-  return value
-}
-
-/**
- * One field's reference: immutable value, observable identity. The boot supply is immutable in
- * this batch — a reference never changes — so `subscribe` is an inert registration whose
- * disposer is a no-op: shipping a never-notified listener set plus a never-called writer would
- * be dead machinery. A future live-config batch adds the writer and the notification together
- * (the upstream `SyncedConfigEntry.update` semantics); see the module header.
- */
-class FieldRef<T = unknown> implements SyncedConfigRef<T> {
-  readonly #value: T | undefined
-
-  constructor(value: T | undefined) {
-    this.#value = value
-  }
-
-  readonly get = (): T | undefined => this.#value
-  readonly getSnapshot = (): T | undefined => this.#value
-
-  /** Inert registration (boot supply is immutable); returns the disposable handle. */
-  readonly subscribe = (_listener: () => void): (() => void) => () => {}
-}
-
-/**
- * One plugin activation's synced Config object: an inert read-only view whose properties are
- * per-field references created on first access (the upstream `SyncedConfigActivation` shape).
- * Every field may read `undefined`; the object is not extensible, writable or deletable.
- */
-export class SyncedConfigActivation {
-  readonly #values: SyncedConfigValues
-  readonly #refs = new Map<string, FieldRef>()
-  /** The object handed to the activation's `apply(ctx, config)`. */
-  readonly config: object
-
-  /**
-   * @param values - Host-validated values for this row; absent fields read `undefined`.
-   */
-  constructor(values: SyncedConfigValues = {}) {
-    this.#values = freezeDeep(structuredClone(values) as SyncedConfigValues)
-    // An extensible empty target keeps the Proxy invariants satisfied for fields that
-    // appear later (the upstream implementation, same reason).
-    this.config = new Proxy({}, {
-      set: () => false,
-      defineProperty: () => false,
-      deleteProperty: () => false,
-      get: (_target, property) => typeof property === 'string' ? this.#ref(property) : undefined,
-      has: (_target, property) => typeof property === 'string' && Object.hasOwn(this.#values, property),
-      ownKeys: () => Object.keys(this.#values),
-      getOwnPropertyDescriptor: (_target, property) =>
-        typeof property === 'string' && Object.hasOwn(this.#values, property)
-          ? { configurable: true, enumerable: true, value: this.#ref(property) }
-          : undefined,
-    })
-  }
-
-  #ref(field: string): FieldRef {
-    let ref = this.#refs.get(field)
-    if (ref === undefined) {
-      ref = new FieldRef(this.#values[field])
-      this.#refs.set(field, ref)
-    }
-    return ref
-  }
-}
-
-/**
- * Build the config object for one activation.
- * @param values - the row's synced values; omitted ⇒ an all-`undefined` reference object.
- * @returns the object to pass as the plugin's second `apply` argument.
- */
-export function createSyncedConfigActivation(values?: SyncedConfigValues): object {
-  return new SyncedConfigActivation(values).config
+/** A covered activation has no live writer. Its read-only references use the same upstream implementation. */
+export function createSyncedConfigActivation(values: SyncedConfigValues = {}): object {
+  return new SyncedConfigEntry(values as HostValues).activate()
 }
 
 /**
@@ -163,7 +79,7 @@ export interface SyncedConfigSupply {
   readonly extraRowIds: Set<string>
 }
 
-/** Live lifecycle of the per-instance supply: the shell hands these two verbs to the live
+/** Live lifecycle of the per-instance supply: the shell hands these operations to the live
  *  plugin-graph reconciler. */
 export interface SyncedConfigSupplyHandle {
   /**
@@ -176,6 +92,8 @@ export interface SyncedConfigSupplyHandle {
    * (the empty activation an extra row without Config receives, upstream parity).
    */
   register(id: string, values?: SyncedConfigValues): void
+  /** Replace a retained row's snapshot without remounting the plugin. */
+  update(id: string, values?: SyncedConfigValues): void
   /** Drop one row's registration + cached activation (live remove / add rollback). The
    *  next materialization of that id rebuilds from the wire values then registered. */
   forget(id: string): void
@@ -223,30 +141,12 @@ export function installSyncedConfigSupply(
   supply: SyncedConfigSupply,
 ): SyncedConfigSupplyHandle {
   ctx.provide?.('chamberSyncedConfig', supply)
-  const forgetRow = (id: string): void => {
-    supply.extraRowIds.delete(id)
-    supply.values.delete(id)
+  const entries = new Map<string, SyncedConfigEntry>()
+  const setValues = (id: string, values?: SyncedConfigValues): void => {
+    if (values === undefined) supply.values.delete(id)
+    else supply.values.set(id, values)
   }
-  if (typeof ctx.on !== 'function') {
-    return {
-      register(id: string, values?: SyncedConfigValues): void {
-        supply.extraRowIds.add(id)
-        if (values !== undefined) supply.values.set(id, values)
-      },
-      forget: forgetRow,
-    }
-  }
-  /** One activation per extra-row entry, built on first materialization. */
-  const activations = new Map<string, object>()
-  const activationFor = (id: string): object => {
-    let activation = activations.get(id)
-    if (activation === undefined) {
-      activation = createSyncedConfigActivation(supply.values.get(id))
-      activations.set(id, activation)
-    }
-    return activation
-  }
-  ctx.on('internal/config', (fiber: any, next: () => unknown) => {
+  ctx.on?.('internal/config', (fiber: any, next: () => unknown) => {
     // Reflection of a hostile fiber shape must never break another entry's config.
     let entry: any
     let parentEntry: any
@@ -276,21 +176,31 @@ export function installSyncedConfigSupply(
     }
     // Every no-schema extra row gets an activation even without wire values (upstream
     // entries.ts applyConfig treats an absent row config as {}); fields read undefined.
-    return activationFor(name)
+    let synced = entries.get(name)
+    if (synced === undefined) {
+      synced = new SyncedConfigEntry((supply.values.get(name) ?? {}) as HostValues)
+      entries.set(name, synced)
+    }
+    if (synced.config !== undefined) return synced.config
+    const activation = synced.activate()
+    fiber.ctx?.effect?.(() => () => synced.release(activation), 'chamber: synced configuration activation')
+    return activation
   }, { global: true, prepend: true })
-  const forget = (id: string): void => {
-    supply.extraRowIds.delete(id)
-    supply.values.delete(id)
-    activations.delete(id)
-  }
   return {
-    register(id: string, values?: SyncedConfigValues): void {
+    register(id, values) {
       supply.extraRowIds.add(id)
-      if (values !== undefined) supply.values.set(id, values)
-      // A cached activation carries refs frozen to the FIRST values it saw (the supply has
-      // no live writer); dropping it is what makes remove→re-add pick up the new row.
-      activations.delete(id)
+      setValues(id, values)
+      entries.delete(id)
     },
-    forget,
+    update(id, values) {
+      if (!supply.extraRowIds.has(id)) return
+      setValues(id, values)
+      entries.get(id)?.update((values ?? {}) as HostValues)
+    },
+    forget(id) {
+      supply.extraRowIds.delete(id)
+      supply.values.delete(id)
+      entries.delete(id)
+    },
   }
 }

@@ -75,18 +75,46 @@ test('probeDshSignature classifies the dsh identity signature (boolean value)', 
     assert.equal(await probeDshSignature({ host: '127.0.0.1', port }), 'none')
     assert.equal(await probeDshSignature({ host: '127.0.0.1', port }), 'none')
     assert.equal(await probeDshSignature({ host: '127.0.0.1', port }), 'none')
-    // The final 404 re-answers the legacy session/list probe (behavior
+    // The final 404 retries the previous identity method (behavior
     // table exhausted → 500) — still no signature.
     assert.equal(await probeDshSignature({ host: '127.0.0.1', port }), 'none')
   })
 })
+test('SSH accepts the previous boolean method only after 404 and never needs the session list', async () => {
+  const methods: string[] = []
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', chunk => { body += String(chunk) })
+    req.on('end', () => {
+      const envelope = JSON.parse(body)
+      methods.push(envelope.method)
+      assert.deepEqual(envelope.payload, { args: {} })
+      assert.equal(req.url, '/api/' + envelope.method)
+      if (envelope.method !== 'session/canOpenWorkspacePath') {
+        res.writeHead(404)
+        res.end()
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ type: 'server-response', rpcId: envelope.rpcId, result: { ok: true, value: false } }))
+    })
+  })
+  await withLoopbackServer(server, async port => {
+    const endpoint = { host: '127.0.0.1', port }
+    assert.deepEqual(await verifyDshEndpoint(endpoint), { ok: true })
+    assert.equal(await probeDshSignature(endpoint), 'dsh')
+    const pair = ['desktopFiles/canOpen', 'session/canOpenWorkspacePath']
+    assert.deepEqual(methods, [...pair, ...pair])
+  })
+})
+
 test('probeDshSignature: an identity 404 re-answers the legacy session/list probe (old runtime tree)', async () => {
   let sessionListCalls = 0
   const server = createServer((req, res) => {
     let body = ''
     req.on('data', (chunk: Buffer) => { body += String(chunk) })
     req.on('end', () => {
-      if (req.url === '/api/session/canOpenWorkspacePath') {
+      if (req.url === '/api/desktopFiles/canOpen') {
         // The runtime tree predates the identity method (dsh < 0.1.2-rc.1).
         res.writeHead(404)
         res.end('nope')
@@ -113,7 +141,7 @@ test('probeDshSignature: a malformed legacy session/list answer is NOT a dsh sig
     let body = ''
     req.on('data', (chunk: Buffer) => { body += String(chunk) })
     req.on('end', () => {
-      if (req.url === '/api/session/canOpenWorkspacePath') {
+      if (req.url === '/api/desktopFiles/canOpen') {
         res.writeHead(404)
         res.end('nope')
         return
@@ -137,7 +165,7 @@ test('probeDshSignature: a malformed legacy session/list answer is NOT a dsh sig
 test('probeDshSignature: a non-404 identity failure never re-answers the legacy probe', async () => {
   let sessionListCalls = 0
   const server = createServer((req, res) => {
-    if (req.url === '/api/session/canOpenWorkspacePath') {
+    if (req.url === '/api/desktopFiles/canOpen') {
       res.writeHead(503)
       res.end('down')
       return
@@ -160,7 +188,7 @@ test('verifyDshEndpoint: a 401 answer is the 0.1.2 browser-auth gate — termina
   // A 0.1.2 web-profile host answers 401 without the signed cookie; the
   // launch token is unrecoverable over the tunnel, so the probe must fail loud
   // with the auth-required reason (never "not a dsh"). The identity probe
-  // (session/canOpenWorkspacePath) AND the signature probe both hit the 401
+  // (desktopFiles/canOpen) AND the signature probe both hit the 401
   // gate; a bare 401 from a NON-dsh server keeps the neutral message.
   const server = createServer((_req, res) => { res.writeHead(401); res.end('unauthorized') })
   await withLoopbackServer(server, async port => {
@@ -187,7 +215,7 @@ test('probeDshSignature: the identity arm cap is the 64 KiB default (a >64 KiB p
     let body = ''
     req.on('data', (chunk: Buffer) => { body += String(chunk) })
     req.on('end', () => {
-      if (req.url === '/api/session/canOpenWorkspacePath') {
+      if (req.url === '/api/desktopFiles/canOpen') {
         const envelope = JSON.parse(body) as { rpcId?: unknown }
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify({
@@ -321,7 +349,7 @@ test('ssh provider verifyUp: a dsh target NEVER carries an auth header, even whe
       seenAuth = req.headers.authorization ?? null
       let rpcId: string | null = null
       try { rpcId = (JSON.parse(body) as { rpcId?: unknown }).rpcId as string | null } catch { /* ignore */ }
-      // A real dsh host answers the identity method (session/canOpenWorkspacePath)
+      // A real dsh host answers the identity method (desktopFiles/canOpen)
       // with a BOOLEAN value — ok:true alone is not a positive identity.
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ type: 'server-response', rpcId, result: { ok: true, value: true } }))

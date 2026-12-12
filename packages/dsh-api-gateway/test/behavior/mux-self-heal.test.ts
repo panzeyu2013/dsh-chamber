@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { RemoteStream } from '../../src/client/remote-stream.ts'
-import { ClientUplinkQueue, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamMuxClient } from '../../src/client/stream-client.ts'
+import { ClientUplinkQueue, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamMuxClient, RemoteStreamSocketLostError } from '../../src/client/stream-client.ts'
 import { createPageRecovery } from '../../../dsh-chamber-client-core/src/page-recovery.ts'
 import { apply } from '../../src/client/index.ts'
 import { createFakeContext } from '../support/client-service-context.ts'
@@ -319,6 +319,60 @@ test('a socket that dies inside the heal interval is still replaced', async (t) 
   await client.close()
 })
 
+test('an eager carrier that opens and dies in one turn recovers alongside a healthy source', async t => {
+  installFakeSocket()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const page = createPageRecovery()
+  page.setFocus('healthy', 'healthy')
+  const clients = ['healthy', 'weak'].map(id => {
+    page.setRoute(id, id, 'ready')
+    return new RemoteStreamMuxClient({
+      basePath: '/' + id, waitForReconnect: true, admitCarrier: page.forSource(id, id).acquireCarrier,
+    })
+  })
+  try {
+    for (const client of clients) client.start()
+    await flushMicrotasks()
+    const [healthy, weak] = FakeSocket.instances
+    healthy!.openNow()
+    weak!.openNow()
+    weak!.dieNow()
+    await flushMicrotasks()
+    t.mock.timers.tick(REMOTE_STREAM_MAINTAIN_MIN_INTERVAL_MS - 1)
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 2)
+    t.mock.timers.tick(1)
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 3, 'the weak source gets one replacement at the first rung')
+    assert.equal(FakeSocket.instances[2]!.url, weak!.url)
+    assert.notEqual(healthy!.url, weak!.url)
+    assert.equal(healthy!.readyState, FakeSocket.OPEN)
+  } finally {
+    await Promise.all(clients.map(client => client.close()))
+  }
+})
+
+test('repeated startup shares both the eager attempt and its failure backoff', async t => {
+  installFakeSocket()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const client = new RemoteStreamMuxClient({ waitForReconnect: true })
+  try {
+    client.start()
+    client.start()
+    FakeSocket.instances[0]!.failNow()
+    await flushMicrotasks()
+    client.start()
+    t.mock.timers.tick(REMOTE_STREAM_MAINTAIN_MIN_INTERVAL_MS * 2 - 1)
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 1)
+    t.mock.timers.tick(1)
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 2)
+  } finally {
+    await client.close()
+  }
+})
+
 test('a reconnect that fails before opening is retried', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
@@ -328,8 +382,7 @@ test('a reconnect that fails before opening is retried', async (t) => {
   await flushMicrotasks()
   assert.equal(FakeSocket.instances.length, 1)
   FakeSocket.instances[0].openNow()
-  // The settled-open bookkeeping must clear keepAlive before the death: a close
-  // inside the same task would otherwise find the attempt still in flight.
+  // This case exercises a later close once the handshake has settled.
   await flushMicrotasks()
   t.mock.timers.tick(20)
   FakeSocket.instances[0].dieNow()
@@ -1089,7 +1142,7 @@ test('a socket that outlives the stability window resets the cadence when it is 
   await client.close()
 })
 
-test('one carrier failure spreads the first reopens by the injected per-stream jitter', async (t) => {
+test('one carrier loss waits for a new generation before spreading the first reopens', async (t) => {
   installFakeSocket()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   t.after(() => t.mock.timers.reset())
@@ -1097,8 +1150,19 @@ test('one carrier failure spreads the first reopens by the injected per-stream j
   // backoff, so without the per-stream spread both would re-issue together; the injected
   // draws (0.2 / 0.8 of the 250 ms bound) put them at 50 ms and 200 ms.
   const draws = [0.2, 0.8]
+  const originalGeneration = { id: 1, host: { home: '/fixture' } }
+  let current: typeof originalGeneration | undefined = originalGeneration
+  const listeners = new Set<() => void>()
+  const generation = {
+    getSnapshot: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
   const client = new RemoteStreamMuxClient({
     waitForReconnect: true,
+    generation: generation.getSnapshot,
     random: () => draws.shift() ?? 0,
   })
   client.start()
@@ -1108,8 +1172,7 @@ test('one carrier failure spreads the first reopens by the injected per-stream j
   original.openNow()
   await flushMicrotasks()
 
-  const connection = { generation: { getSnapshot: () => ({ id: 1 }), subscribe: () => () => {} } }
-  const createStream = (): RemoteStream<unknown> => new RemoteStream(connection as never, {
+  const createStream = (): RemoteStream<unknown> => new RemoteStream({ generation }, {
     name: 'session/follow',
     open: signal => client.open('session/follow', { args: {} }, signal),
     ended: () => new Error('ended'),
@@ -1118,12 +1181,18 @@ test('one carrier failure spreads the first reopens by the injected per-stream j
   const streamB = createStream()
   const first = streamA[Symbol.asyncIterator]()
   const second = streamB[Symbol.asyncIterator]()
-  void first.next().catch(() => undefined)
+  const firstItem = first.next()
   void second.next().catch(() => undefined)
   await flushMicrotasks()
   const opensOn = (socket: FakeSocket): number =>
     socket.sent.filter(frame => frame.includes('"type":"open"')).length
   assert.equal(opensOn(original), 2, 'both logical streams opened on the original socket')
+  original.answerNow(original.openStreamId())
+  const item = await firstItem
+  assert.ok(!item.done)
+  item.value.accept()
+  void first.next().catch(() => undefined)
+  await flushMicrotasks()
 
   client.reconnect()
   await flushMicrotasks()
@@ -1133,8 +1202,19 @@ test('one carrier failure spreads the first reopens by the injected per-stream j
   replacement.openNow()
   await flushMicrotasks()
 
-  // The carrier FAILURE was delivered synchronously (both streams are in their retry
-  // wait); only the reopen is spread.
+  assert.equal(item.value.signal.aborted, true, 'the old item must expire before readiness')
+  assert.equal(listeners.size, 2, 'both streams wait while the lost generation is still published')
+  t.mock.timers.tick(500)
+  await flushMicrotasks()
+  assert.equal(opensOn(replacement), 0, 'no reopening while the stale snapshot is published')
+  current = undefined
+  for (const listener of listeners) listener()
+  await flushMicrotasks()
+  assert.equal(listeners.size, 2)
+  current = { id: 2, host: originalGeneration.host }
+  for (const listener of listeners) listener()
+  await flushMicrotasks()
+  assert.equal(listeners.size, 0)
   assert.equal(opensOn(replacement), 0)
   t.mock.timers.tick(49)
   await flushMicrotasks()
@@ -1154,6 +1234,137 @@ test('one carrier failure spreads the first reopens by the injected per-stream j
   await streamA.dispose()
   await streamB.dispose()
   await client.close()
+})
+
+/** A failing stream and a generation source that can flap during a fixed 100 ms spread. */
+function jitteredReopen(t: TestContext, initial: 'ready' | 'stale') {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stale = { id: 1, host: { home: '/fixture' } }
+  let current: typeof stale | undefined = initial === 'ready' ? { ...stale, id: 2 } : stale
+  const listeners = new Set<() => void>()
+  const generation = {
+    getSnapshot: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+  let opens = 0
+  const stream = new RemoteStream({ generation }, {
+    name: 'session/follow',
+    async *open() {
+      if (++opens === 1) {
+        const loss = new RemoteStreamSocketLostError('socket failed', stale)
+        loss.reopenJitterMs = 100
+        throw loss
+      }
+      yield 'fresh'
+    },
+    ended: () => new Error('ended'),
+  })
+  t.after(() => stream.dispose())
+  return {
+    result: stream[Symbol.asyncIterator]().next(),
+    get opens() { return opens },
+    get waiting() { return listeners.size },
+    publish(id: number | undefined) {
+      current = id === undefined ? undefined : { ...stale, id }
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
+test('a replacement lost during reopen jitter cannot release the request ahead of readiness', async t => {
+  const retry = jitteredReopen(t, 'ready')
+  await flushMicrotasks()
+  for (const id of [3, 4]) {
+    retry.publish(undefined)
+    t.mock.timers.tick(100)
+    await flushMicrotasks()
+    assert.equal(retry.opens, 1)
+    assert.equal(retry.waiting, 1)
+    retry.publish(id)
+    await flushMicrotasks()
+  }
+  t.mock.timers.tick(100)
+  await flushMicrotasks()
+  assert.equal(retry.opens, 2)
+  assert.equal(retry.waiting, 0)
+  assert.equal((await retry.result).value.value, 'fresh')
+})
+
+test('a short-lived ready generation cannot extend the original retry deadline', async t => {
+  const retry = jitteredReopen(t, 'stale')
+  await flushMicrotasks()
+  t.mock.timers.tick(REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS - 150)
+  retry.publish(2)
+  await flushMicrotasks()
+  retry.publish(undefined)
+  t.mock.timers.tick(149)
+  await flushMicrotasks()
+  assert.equal(retry.opens, 1)
+  assert.equal(retry.waiting, 1)
+  t.mock.timers.tick(1)
+  await flushMicrotasks()
+  assert.equal(retry.opens, 2)
+  assert.equal(retry.waiting, 0)
+  assert.equal((await retry.result).value.value, 'fresh')
+})
+
+test('a late socket loss preserves the immediate retry for the next isolated failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const old = { id: 1, host: { home: '/fixture' } }
+  const ready = { ...old, id: 2 }
+  const generation = {
+    getSnapshot: () => ready,
+    subscribe() { throw new Error('the replacement is already live') },
+  }
+  let opens = 0
+  const stream = new RemoteStream({ generation }, {
+    name: 'session/follow',
+    async *open() {
+      if (++opens === 1) throw new RemoteStreamSocketLostError('late socket failure', old)
+      if (opens === 2) throw new RemoteStreamCarrierError('one isolated failure')
+      yield 'fresh'
+    },
+    ended: () => new Error('ended'),
+  })
+  t.after(() => stream.dispose())
+  const result = stream[Symbol.asyncIterator]().next()
+  await flushMicrotasks()
+  assert.equal(opens, 3, 'no backoff timer should be needed')
+  assert.equal((await result).value.value, 'fresh')
+})
+
+test('restart and disposal can interrupt a wait for a replacement generation', async () => {
+  const stale = { id: 1, host: { home: '/fixture' } }
+  let listeners = 0
+  let opens = 0
+  const generation = {
+    getSnapshot: () => stale,
+    subscribe() {
+      listeners++
+      return () => { listeners-- }
+    },
+  }
+  const stream = new RemoteStream({ generation }, {
+    name: 'session/follow',
+    async *open() {
+      opens++
+      throw new RemoteStreamSocketLostError('socket closed', stale)
+    },
+    ended: () => new Error('ended'),
+  })
+  const pending = stream[Symbol.asyncIterator]().next()
+  await flushMicrotasks()
+  assert.equal(listeners, 1)
+  stream.restart()
+  await flushMicrotasks()
+  assert.equal(opens, 2)
+  assert.equal(listeners, 1, 'restart replaces the generation subscription')
+  await stream.dispose()
+  assert.equal((await pending).done, true)
+  assert.equal(listeners, 0)
 })
 
 test('consecutive genuine failures double the self-heal cadence up to its cap', async (t) => {
@@ -1340,6 +1551,74 @@ test('a pre-open 4401 stops the mux self-heal ladder (R4 C-M1)', async (t) => {
   await flushMicrotasks()
   assert.equal(FakeSocket.instances.length, 1, 'auth must not be retried on the 10s ladder')
   await client.close()
+})
+
+test('a lane replacement supersedes a parked heal even if the replacement gets a pre-open 4403', async t => {
+  installFakeSocket()
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const client = new RemoteStreamMuxClient({ waitForReconnect: true })
+  try {
+    client.start()
+    FakeSocket.instances[0]!.openNow()
+    await flushMicrotasks()
+    FakeSocket.instances[0]!.dieNow()
+    t.mock.timers.tick(250)
+    client.reconnect()
+    FakeSocket.instances[1]!.closeWithCode(4403)
+    await flushMicrotasks()
+    t.mock.timers.tick(REMOTE_STREAM_MAINTAIN_MAX_INTERVAL_MS)
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 2, 'the expired heal must not dial again with rejected credentials')
+    await assert.rejects(client.open('$events', {}, new AbortController().signal).next(), RemoteStreamAuthError)
+    client.reconnect()
+    assert.equal(FakeSocket.instances.length, 3, 'a new explicit request can start another attempt')
+  } finally {
+    await client.close()
+  }
+})
+
+test('loader startup sharing an eager handshake cannot undo a terminal 4401', async () => {
+  installFakeSocket()
+  const client = new RemoteStreamMuxClient({ waitForReconnect: true })
+  try {
+    client.start()
+    client.start()
+    FakeSocket.instances[0]!.closeWithCode(4401)
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 1)
+    client.start()
+    assert.equal(FakeSocket.instances.length, 1)
+    await assert.rejects(client.open('$events', {}, new AbortController().signal).next(), RemoteStreamAuthError)
+  } finally {
+    await client.close()
+  }
+})
+
+test('a pre-open 4403 survives withdrawal of the shared handshake permit', async () => {
+  installFakeSocket()
+  const page = createPageRecovery()
+  const port = page.forSource('endpoint', 'target')
+  page.setRoute('endpoint', 'target', 'ready', 'one')
+  const client = new RemoteStreamMuxClient({ waitForReconnect: true, admitCarrier: port.acquireCarrier })
+  try {
+    client.start()
+    const waiting = client.open('$events', {}, new AbortController().signal).next()
+    await flushMicrotasks()
+    FakeSocket.instances[0]!.closeWithCode(4403)
+    await assert.rejects(waiting, RemoteStreamAuthError)
+    const rejected = page.authenticationRejection('endpoint')
+    assert.equal(rejected?.fingerprint, 'target')
+    assert.equal(rejected?.proof, 'one')
+    client.useGenerationRecovery()
+    client.start()
+    await assert.rejects(client.open('$events', {}, new AbortController().signal).next(), RemoteStreamAuthError)
+    page.retryAuthentication('endpoint')
+    client.reconnect()
+    await flushMicrotasks()
+    assert.equal(FakeSocket.instances.length, 2)
+  } finally {
+    await client.close()
+  }
 })
 
 test('a managed eager socket waits for its own route, withdraws an in-flight candidate and yields ordinary loss to the event generation', async () => {

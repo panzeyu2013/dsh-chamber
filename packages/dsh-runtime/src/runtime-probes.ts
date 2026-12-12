@@ -3,9 +3,9 @@
  *
  * Wire shape is the pinned upstream dsh tree: unary endpoints use the slash form
  * (`session/list`, `settings/describe`) and typert remotes require `payload.args`. The
- * host-capability role is the fixed-size identity probe `session/canOpenWorkspacePath` — a
+ * host-capability role is the fixed-size identity probe `desktopFiles/canOpen` — a
  * zero-arg boolean Remote that never reads session data, never activates an Agent and performs
- * no IO. Pre-identity trees answer 404 and fall back to `session/list` (old-tree behavior
+ * no IO. HTTP 404 tries its previous name before `session/list` (old-tree behavior
  * unchanged, the REQUIRED `warn` sink fires); 0.1.7 settings use the active profile's
  * `hasDocument` fact while older trees retain a bounded legacy-file read; `commands/execute`'s third wire argument is
  * `submittedAttachments`, and drift is rejected loud with `gateway/arguments-invalid`.
@@ -37,7 +37,7 @@ export interface RuntimeProbeRpcOptions {
 }
 
 /** Warning sink for the legacy identity-method fallback, fired only AFTER the legacy
- *  session/list fallback succeeded; a both-404 or a failing fallback stays quiet. */
+ *  session/list fallback succeeded. A failed fallback stays quiet. */
 export type RuntimeProbeWarn = (line: string) => void
 
 export type RuntimeProbeCall = (
@@ -56,12 +56,12 @@ export interface RuntimeProbeOptions {
   windowMs?: number
   /** Per-RPC cap so one endpoint cannot consume the entire window. */
   rpcTimeoutMs?: number
-  /** Warning sink fired when the legacy session/list fallback SUCCEEDS after an
-   *  identity-method 404. REQUIRED: this layer is the only place the fallback is observable,
+  /** Warning sink fired when session/list SUCCEEDS after both identity
+   *  methods return 404. REQUIRED: this layer is the only place the fallback is observable,
    *  so the type rejects omission up front instead of silently degrading the wire. */
   warn: RuntimeProbeWarn
   /**
-   * Legacy-fallback value predicate seam: after an identity-method 404 the session/list value
+   * Legacy-fallback value predicate seam: after two 404s the session/list value
    * must prove the old-tree session shape. The default (defaultLegacyShape) demands an object
    * carrying an `items` array; a host owning a different canonical predicate (the control
    * plane's isLegacyHostProbeValue) injects it here instead of editing this core.
@@ -85,9 +85,10 @@ export interface RuntimeProbeOptions {
 /**
  * The fixed-size host-identity wire method, mirrored textually from the control-plane's
  * `rpc-envelope.ts` (cross-package single-sourcing): this package must not depend on the
- * control plane, so the two constants are kept identical by hand.
+ * control plane, so the methods are kept in lockstep by the contract tests.
  */
-const HOST_IDENTITY_METHOD = 'session/canOpenWorkspacePath'
+const HOST_IDENTITY_METHOD = 'desktopFiles/canOpen'
+const PREVIOUS_HOST_IDENTITY_METHOD = 'session/canOpenWorkspacePath'
 const LEGACY_HOST_PROBE_METHOD = 'session/list'
 const HOST_IDENTITY_METHOD_SINCE = '0.1.2-rc.1'
 
@@ -95,9 +96,9 @@ const HOST_IDENTITY_METHOD_SINCE = '0.1.2-rc.1'
  * Probe-engine failure-text literals the shared path sanitizer must NOT read as filesystem
  * material. {@link sanitizeErrorText} matches `word/word` from inside a token, so without this
  * vocabulary `commands/execute` is republished as `commands[path]`. The legacy method is
- * included because the both-404 diagnosis names it while it is deliberately NOT required.
+ * included because the all-404 diagnosis names it while it is deliberately NOT required.
  */
-export const PROBE_TEXT_KEEP_TOKENS = [...REQUIRED_ACTIVATION_PROBES, LEGACY_HOST_PROBE_METHOD] as const
+export const PROBE_TEXT_KEEP_TOKENS = [...REQUIRED_ACTIVATION_PROBES, PREVIOUS_HOST_IDENTITY_METHOD, LEGACY_HOST_PROBE_METHOD] as const
 
 export const SETTINGS_FILE_MAX_BYTES = 16 * 1024 * 1024
 const MAX_TIMER_MS = 2_147_483_647
@@ -356,50 +357,38 @@ export async function runRuntimeActivationProbes(opts: RuntimeProbeOptions): Pro
   const hostDomainNames = opts.hostDomainNames ?? [...HOST_DOMAIN_PROBE_NAMES]
   const wantsDomain = (domain: string): boolean => hostDomainNames.includes(domain)
   const [sessions, graph, settings, git, archiveCleanup, openInApp] = await Promise.all([
-    // Both true and false values are healthy: only method presence, protocol
-    // correctness and controller assembly are under test. A pre-identity tree
-    // answers 404 here and is served by the legacy session/list probe below.
+    // The activation slot stays the same on rollback. Only an HTTP 404 may
+    // move to the previous name and eventually to the data-bearing legacy RPC.
     (async (): Promise<ProbeResult> => {
       const name = HOST_IDENTITY_METHOD
-      try {
-        const response = await call(name, { args: {} })
-        return typeof response.result?.value === 'boolean'
-          ? { name, ok: true }
-          : { name, ok: false, error: 'malformed probe response' }
-      } catch (error) {
-        if (identityMethodNotFound(error)) {
-          try {
-            const legacy = await call(LEGACY_HOST_PROBE_METHOD, { args: { _request: {} } })
-            // This core leg's DEFAULT demands Array.isArray(items) — stricter than the
-            // control-plane twin's object-only check and not relaxed without a ruling
-            // (dsh-runtime cannot import the control plane); alignment rides the
-            // legacyShape injection seam. An ok:true legacy envelope without the items
-            // list is a damaged host, not a healthy old tree.
-            const legacyValue = legacy.result?.value
-            if (!(opts.legacyShape ?? defaultLegacyShape)(legacyValue)) {
-              return { name, ok: false, error: 'malformed session list' }
-            }
-            // Warn only after the fallback SUCCEEDED; a both-404 or failing fallback is
-            // already loud.
-            opts.warn(`runtime activation session probe: ${name} answered HTTP 404 while the legacy ${LEGACY_HOST_PROBE_METHOD} probe succeeded — the runtime tree predates the identity method (dsh < ${HOST_IDENTITY_METHOD_SINCE}); the legacy probe response grows with session data`)
-            return { name, ok: true }
-          } catch (legacyError) {
-            if (identityMethodNotFound(legacyError)) {
-              // Sanitized with the probe vocabulary: the diagnosis names BOTH methods, and a
-              // pass without it republishes them as path material.
-              return {
-                name,
-                ok: false,
-                error: sanitizeErrorText(
-                  `neither ${name} nor the legacy ${LEGACY_HOST_PROBE_METHOD} method is registered (HTTP 404)`,
-                  PROBE_TEXT_KEEP_TOKENS,
-                ),
-              }
-            }
-            return { name, ok: false, error: resultError(legacyError, name) }
-          }
+      for (const method of [name, PREVIOUS_HOST_IDENTITY_METHOD]) {
+        try {
+          const response = await call(method, { args: {} }, 64 * 1024)
+          return typeof response.result?.value === 'boolean'
+            ? { name, ok: true }
+            : { name, ok: false, error: 'malformed probe response' }
+        } catch (error) {
+          if (!identityMethodNotFound(error)) return { name, ok: false, error: resultError(error, method) }
         }
-        return { name, ok: false, error: resultError(error, name) }
+      }
+      const methods = `${name} and ${PREVIOUS_HOST_IDENTITY_METHOD}`
+      try {
+        const legacy = await call(LEGACY_HOST_PROBE_METHOD, { args: { _request: {} } }, 1024 * 1024)
+        if (!(opts.legacyShape ?? defaultLegacyShape)(legacy.result?.value)) {
+          return { name, ok: false, error: 'malformed session list' }
+        }
+        opts.warn(`runtime activation session probe: ${methods} answered HTTP 404 while the legacy ${LEGACY_HOST_PROBE_METHOD} probe succeeded — the runtime predates the identity methods (dsh < ${HOST_IDENTITY_METHOD_SINCE}) or does not register them. The legacy probe response grows with session data`)
+        return { name, ok: true }
+      } catch (error) {
+        if (!identityMethodNotFound(error)) return { name, ok: false, error: resultError(error, LEGACY_HOST_PROBE_METHOD) }
+        return {
+          name,
+          ok: false,
+          error: sanitizeErrorText(
+            `${methods} and legacy ${LEGACY_HOST_PROBE_METHOD} all answered HTTP 404`,
+            PROBE_TEXT_KEEP_TOKENS,
+          ),
+        }
       }
     })(),
     wantsDomain('clientGraph/graph')

@@ -101,6 +101,20 @@ test('the frame consumes the fork layout store instance, not the vendor store', 
     'the root registration must pass the fork store instance to the frame')
 })
 
+test('the fork supplies each pinned frame hook and tracks this shell’s sidebar occupancy', () => {
+  const vendor = stripComments(readFileSync(new URL('index.ts', VENDOR_FRAME_DIR), 'utf8'))
+  const hooks = (code: string) => {
+    const injected = bracedBlock(code, 'inject: (): AppFrameInjected')
+    return bracedBlock(injected, 'hooks:').slice(1, -1).split(',').map(key => key.trim()).sort()
+  }
+  const own = stripComments(source)
+  assert.deepEqual(hooks(own), hooks(vendor))
+  assert.ok(hooks(own).includes('sidebarOccupied'))
+  const occupancy = bracedBlock(own, 'const sidebarOccupied')
+  assert.match(occupancy, /getSnapshot: \(\) => ctx\.slots\.entries\('sidebar'\)\.length > 0/u)
+  assert.match(occupancy, /subscribe: listener => ctx\.slots\.subscribe\('sidebar', listener\)/u)
+})
+
 /** Every `'key': { kind: '…', scope: '…' }` spec in one declaration block. */
 const specsIn = (block: string): Array<{ key: string; kind: string; scope: string }> =>
   [...block.matchAll(/'([^']+)':\s*\{\s*kind:\s*'(single|keyed|list|chain)'\s*[,;]\s*scope:\s*'([a-z-]+)'/gu)]

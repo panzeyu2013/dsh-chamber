@@ -178,9 +178,9 @@ test('concurrent forced refresh waiters coalesce into one serialized successor',
     return value
   }
 
-  const initial = gate.run('local', false, task)
-  const forcedA = gate.run('local', true, task)
-  const forcedB = gate.run('local', true, task)
+  const initial = gate.run('local', 'join', task)
+  const forcedA = gate.run('local', 'action', task)
+  const forcedB = gate.run('local', 'action', task)
   assert.equal(fetches, 1)
   resolveFirst('old')
   assert.equal(await initial, 'old')
@@ -191,6 +191,16 @@ test('concurrent forced refresh waiters coalesce into one serialized successor',
   assert.deepEqual(await Promise.all([forcedA, forcedB]), ['fresh', 'fresh'])
   assert.equal(fetches, 2)
   assert.deepEqual(writes, ['old', 'fresh'])
+})
+
+test('an action arriving after a deferred roster pull started cannot consume its skipped result', async () => {
+  const gate = new SerializedRefreshes<string>()
+  const initial = gate.run('local', 'join', async () => 'old')
+  const roster = gate.run('local', 'roster', async () => 'hidden')
+  await initial
+  const action = gate.run('local', 'action', async () => 'fresh')
+  assert.equal(await roster, 'hidden')
+  assert.equal(await action, 'fresh')
 })
 
 test('snapshot passes through unknown sourceError codes while keeping partial facts', () => {

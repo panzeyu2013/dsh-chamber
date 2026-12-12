@@ -17,9 +17,8 @@ export interface SessionHeaderLike {
   readonly id: string
   readonly cwd?: string
   readonly parentSession?: string
-  /** Durable origin recorded by the vendor: 'subagent' for delegated children, 'side' for
-   *  a forked side conversation (alpha.3). The coarse wire below keeps only 'subagent'. */
-  readonly origin?: 'subagent' | 'side'
+  /** Side conversations and rewind replacements are independent of their source for cleanup. */
+  readonly origin?: 'subagent' | 'side' | 'rewind'
 }
 
 export interface SessionRecordLike {
@@ -46,7 +45,7 @@ export interface HostCtxServices {
   readonly sessions?: { list?(): readonly { id: unknown }[] }
   readonly agents?: { list?(): readonly { id: unknown; status?: unknown }[] }
   readonly sessionPersistence?: {
-    list?(signal?: unknown): Promise<readonly SessionHeaderLike[]>
+    list?(options?: unknown): Promise<readonly SessionRecordLike[]>
     locate?(header: SessionHeaderLike): { kind?: string; path?: string } | undefined
     /** Official single-session observation: resolves the session across every
      *  project directory and every format generation, answering `undefined`
@@ -81,10 +80,9 @@ export function assertHeaderShape(header: unknown): void {
   if (h.parentSession !== undefined && typeof h.parentSession !== 'string') {
     malformed('parentSession', 'a string when present')
   }
-  // Known durable origins only. alpha.3 added 'side' (a forked side conversation) next to
-  // 'subagent'; any other value is header drift and must refuse the read loudly.
-  if (h.origin !== undefined && h.origin !== 'subagent' && h.origin !== 'side') {
-    malformed('origin', "absent, 'subagent' or 'side' when present")
+  // A new origin must be classified explicitly before a purge may traverse it.
+  if (h.origin !== undefined && h.origin !== 'subagent' && h.origin !== 'side' && h.origin !== 'rewind') {
+    malformed('origin', "absent, 'subagent', 'side' or 'rewind'")
   }
 }
 

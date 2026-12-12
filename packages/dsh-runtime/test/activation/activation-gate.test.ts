@@ -40,8 +40,8 @@ test('decideVerdict: 窗口内/外首次失败一律 observe（§3.4 超时不�
     ['commands/execute', 5_000],
     // 窗口边界内（elapsed === windowMs）仍 observe
     ['commands/execute', DEFAULT_PROBE_WINDOW_MS],
-    ['session/canOpenWorkspacePath', DEFAULT_PROBE_WINDOW_MS + 1],
-    ['session/canOpenWorkspacePath', 120_000],
+    ['desktopFiles/canOpen', DEFAULT_PROBE_WINDOW_MS + 1],
+    ['desktopFiles/canOpen', 120_000],
   ];
   for (const [name, elapsedMs] of cases) {
     assert.equal(decideVerdict(withFailure(name), { elapsedMs }), 'observe', name + ' @ ' + elapsedMs + 'ms');

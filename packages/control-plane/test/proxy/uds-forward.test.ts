@@ -169,8 +169,8 @@ test('postClientRequest (the verifyUp carrier) can probe a UDS endpoint', async 
   await listenUds(upstream, socketPath)
   t.after(() => closeServer(upstream))
   const outcome = await postClientRequest({
-    url: 'http://127.0.0.1:2222/api/session/canOpenWorkspacePath',
-    envelope: { type: 'client-request', rpcId: 'r1', method: 'session/canOpenWorkspacePath', payload: { args: [] } },
+    url: 'http://127.0.0.1:2222/api/desktopFiles/canOpen',
+    envelope: { type: 'client-request', rpcId: 'r1', method: 'desktopFiles/canOpen', payload: { args: [] } },
     timeoutMs: 1_000,
     maxBodyBytes: 4_096,
     socketPath,

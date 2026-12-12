@@ -78,7 +78,6 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     state.downGraceTimer.unref?.()
   }
 
-  /** Arm the periodic ready-state re-verification for one READY transport. */
   /**
    * Stable vs watch-window heartbeat. Right after a ready edge or a health
    * transition, a relay/NAT is most likely to have dropped state, so the link is
@@ -97,6 +96,7 @@ export function createLinkLoop(deps: LinkLoopDeps) {
   }
 
   function armReadyVerify(id: string, state: InstanceState, delayMs?: number): void {
+    if (isDisposed() || !isCurrentState(id, state) || state.phase !== 'ready') return
     if (state.readyProbeTimer !== null) return
     const spec = instances.get(id)
     if (spec === undefined) return
@@ -116,11 +116,20 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       ? Math.floor((doRandom() - 0.5) * effectiveDelay * 0.2)
       : 0
     const timer = setTimeout(() => {
+      if (state.readyProbeTimer !== timer) return
       state.readyProbeTimer = null
       void requestVerify(id, state, 'periodic')
     }, Math.max(1, effectiveDelay + jitter))
     timer.unref?.()
     state.readyProbeTimer = timer
+  }
+
+  /** A completed physical probe owns the next sampling interval. Reusing a
+   * recent proof never comes through this path and cannot defer a heartbeat. */
+  function rescheduleVerify(id: string, state: InstanceState, delayMs?: number): void {
+    if (state.readyProbeTimer !== null) clearTimeout(state.readyProbeTimer)
+    state.readyProbeTimer = null
+    armReadyVerify(id, state, delayMs)
   }
 
   /**
@@ -205,8 +214,7 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       // The health reducer already published a changed health/reason.
       if (forced && before.health === state.link.health && before.reason === state.link.reason) deps.emitStatus(id, state)
       clearDownGrace(state)
-      // An on-demand verification can consume the periodic tick via single-flight.
-      if (state.readyProbeTimer === null) armReadyVerify(id, state)
+      rescheduleVerify(id, state)
       // A successful probe is the only moment a session may have rotated inside
       // verifyUp (401 → re-login): surface it so the proxy can re-register.
       for (const listener of bus.listeners('verified')) {
@@ -245,11 +253,7 @@ export function createLinkLoop(deps: LinkLoopDeps) {
     if (failureClass === 'network' && linkBusy?.(id) === true) {
       appendLogInternal(state, 'info',
         `probe failed while a bulk upload owns the link; not counted as link loss (${reason})`)
-      if (state.readyProbeTimer !== null) {
-        clearTimeout(state.readyProbeTimer)
-        state.readyProbeTimer = null
-      }
-      armReadyVerify(id, state, linkPolicy.suspectProbeIntervalMs)
+      rescheduleVerify(id, state, linkPolicy.suspectProbeIntervalMs)
       return
     }
     const reduction = applyLinkHealth(id, state, {
@@ -266,22 +270,14 @@ export function createLinkLoop(deps: LinkLoopDeps) {
       // on-demand probe may have run with it armed) must be replaced, never left
       // to swallow the grace cadence.
       armDownGrace(id, state, `ready-state verification down: ${reason}`)
-      if (state.readyProbeTimer !== null) {
-        clearTimeout(state.readyProbeTimer)
-        state.readyProbeTimer = null
-      }
-      armReadyVerify(id, state, linkPolicy.suspectProbeIntervalMs)
+      rescheduleVerify(id, state, linkPolicy.suspectProbeIntervalMs)
       return
     }
     // Suspect/reachable failures keep the tunnel and re-probe on the reducer's
     // cadence. They must never revoke in-flight traffic. An on-demand probe may
     // have run while the healthy periodic timer was still armed: replace that timer
     // with the short suspect cadence instead of waiting out the old window.
-    if (state.readyProbeTimer !== null) {
-      clearTimeout(state.readyProbeTimer)
-      state.readyProbeTimer = null
-    }
-    armReadyVerify(id, state, reduction.nextProbeDelayMs ?? undefined)
+    rescheduleVerify(id, state, reduction.nextProbeDelayMs ?? undefined)
   }
 
   const pendingOnlineReverify = new Set<string>()

@@ -54,15 +54,12 @@ test('createSyncedConfigActivation: per-field refs, absent fields undefined, ide
   assert.equal(Object.hasOwn(config, 'recentViewLimit'), false)
   assert.equal(config.recentViewLimit.get(), undefined)
   assert.deepEqual(Object.keys(config), ['recovery', 'maxConcurrentFileUploads'])
-  // Subscribe/unsubscribe is the observable contract (a live writer would notify; boot supply
-  // never writes, so unsubscribe is asserted by not throwing and returning a disposer).
+  // The one-shot activation used by covered rows has no writer.
   const listeners: number[] = []
   const dispose = config.recovery.subscribe(() => { listeners.push(1) })
   dispose()
   assert.deepEqual(listeners, [])
-  // The boot supply is immutable in this batch: there is no live writer on the ref (a live-config
-  // batch adds the writer + notification together, per the module header). This also pins the P2
-  // dead-surface cleanup: a never-called FieldRef.write must not come back on its own.
+  // Only the upstream controller can change a reference.
   assert.equal('write' in recovery, false, 'the boot-supply ref carries no live writer')
   // The object is read-only: writes are refused, never silently accepted.
   assert.throws(() => { config.recovery = 1 }, TypeError)
@@ -303,7 +300,7 @@ test('wiring: the live reconciler lets the per-instance listener activate a newl
   assert.match(live, /registerSyncedConfigRow\?\.\(row\.id, row\.config\)[\s\S]*?loader\.create/,
     'registration must happen BEFORE loader.create')
   assert.match(live, /deps\.forgetSyncedConfigRow\?\.\(/,
-    'a live remove/rollback MUST forget the row: the supply has no live writer and would serve the first refs')
+    'a live remove/rollback must detach the old activation before the same id reappears')
   assert.match(readSource('../../src/shell.ts'), /registerSyncedConfigRow: \(id, config\) => \{[\s\S]*?\.register\(id/,
     'the shell must wire the live registration to the per-instance supply handle')
   assert.match(readSource('../../src/shell.ts'), /forgetSyncedConfigRow: id => \{[\s\S]*?\.forget\(id\)/,
@@ -312,4 +309,44 @@ test('wiring: the live reconciler lets the per-instance listener activate a newl
   const supply = readSource('../../src/synced-config.ts')
   assert.match(supply, /prepend: true/, 'the listener must run before loader interpolation')
   assert.match(supply, /entry root|parent.*fiber.*entry/i, 'the entry-root predicate must match the loader convention')
+})
+
+test('live file preview updates only its source, reports an atomic snapshot and releases a disposed fiber', () => {
+  const name = '@deepseek-ai/dsh-client-ui-sidebar-documentpreview'
+  const boot = () => {
+    let load!: (fiber: unknown, next: () => unknown) => unknown
+    let teardown!: () => void
+    const handle = installSyncedConfigSupply({
+      on: (_name, listener) => { load = listener },
+    }, { extraRowIds: new Set([name]), values: new Map([[name, { newFilePreview: false }]]) })
+    const activate = () => load({
+      entry: { options: { name } }, parent: { fiber: {} },
+      ctx: { effect: (start: () => () => void) => { teardown = start() } },
+    }, () => null) as Record<string, any>
+    return { handle, activate, release: () => teardown() }
+  }
+  const left = boot()
+  const right = boot()
+  const a = left.activate()
+  const b = right.activate()
+  const changes: unknown[] = []
+  const off = a.newFilePreview.subscribe(() => changes.push([a.newFilePreview.get(), a.office.getSnapshot()]))
+  const fields = { newFilePreview: true, office: { max: 123 } }
+  left.handle.update(name, fields)
+  left.handle.update(name, { office: { max: 123 }, newFilePreview: true })
+  assert.equal(b.newFilePreview.get(), false)
+  assert.equal(Object.isFrozen(a.office.get()), true)
+  assert.deepEqual(changes, [[true, { max: 123 }]])
+  left.handle.update(name)
+  assert.deepEqual(changes[1], [undefined, undefined], 'omitted config resets fields')
+  off()
+  left.release()
+  left.handle.update(name, fields)
+  assert.equal(a.newFilePreview.get(), undefined)
+  const replacement = left.activate()
+  assert.notEqual(replacement, a)
+  assert.equal(replacement.newFilePreview.get(), true)
+  left.handle.forget(name)
+  left.handle.update(name, { newFilePreview: false })
+  assert.equal(replacement.newFilePreview.get(), true)
 })

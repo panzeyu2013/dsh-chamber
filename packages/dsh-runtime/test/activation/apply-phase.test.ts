@@ -24,7 +24,7 @@ import { RunPhaseFixture, type RunPhaseEvent } from '../support/run-phase-fixtur
 
 const pass = (): ProbeResult[] => REQUIRED_ACTIVATION_PROBES.map(name => ({ name, ok: true }))
 const fail = (): ProbeResult[] =>
-  pass().map(probe => probe.name === 'session/canOpenWorkspacePath' ? { ...probe, ok: false } : probe)
+  pass().map(probe => probe.name === 'desktopFiles/canOpen' ? { ...probe, ok: false } : probe)
 
 type ProbeScriptEntry = ProbeResult[] | 'pass' | 'fail'
 
@@ -182,7 +182,7 @@ test('rollback target probe failure falls to builtin once and ends loud', async 
   assert.match(outcome.error ?? '', /内建运行时探针均失败/)
   // The verdict names the failing probe: "probe failed" with no name is an
   // invisible failure.
-  assert.match(outcome.error ?? '', /内建：session\/canOpenWorkspacePath/)
+  assert.match(outcome.error ?? '', /内建：desktopFiles\/canOpen/)
   assert.equal(outcome.retainPending, true)
   assert.equal(outcome.retryAction, 'apply')
   assert.equal(outcome.runtimeBlocked, true)
@@ -198,7 +198,7 @@ test('a resumed builtin fallback that fails again names the failing probe', asyn
   assert.equal(outcome.status, 'failed')
   assert.equal(outcome.failureKind, 'terminal')
   assert.match(outcome.error ?? '', /内建回退运行时探针失败/)
-  assert.match(outcome.error ?? '', /session\/canOpenWorkspacePath/)
+  assert.match(outcome.error ?? '', /desktopFiles\/canOpen/)
 })
 
 test('rollback target falls to known-good when source not trusted', async () => {

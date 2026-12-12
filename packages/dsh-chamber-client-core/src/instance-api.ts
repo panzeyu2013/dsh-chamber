@@ -631,8 +631,8 @@ export async function fetchInstanceSnapshot(client: InstanceApiClient, signal?: 
     const title = titleOf(summary)
     if (title !== undefined) row.title = title
     if (typeof summary.cwd === 'string' && summary.cwd !== '') row.cwd = summary.cwd
-    // Effective working directory (alpha.2 projection): the SAME sparse rule as
-    // the mounted-store producer — placement reads `workingDirectory ?? cwd`.
+    if (summary.origin === 'rewind') row.origin = 'rewind'
+    // Keep the mounted-store producer's sparse workingDirectory projection.
     const workingDirectory = workingDirectoryOf(summary?.projections?.values)
     if (workingDirectory !== undefined) row.workingDirectory = workingDirectory
     // Official display label: the unary wire has no `displayTitle`, so the

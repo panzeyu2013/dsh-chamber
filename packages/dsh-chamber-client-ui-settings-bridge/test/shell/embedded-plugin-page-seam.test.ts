@@ -25,9 +25,8 @@ const read = (relative: string): string =>
 const page = read('../../../../vendor/harness-checkout/packages/client/ui-plugin-manager/src/client/PluginManagerPage.tsx')
 const index = read('../../../dsh-chamber-client-ui-settings-plugin-manager/src/client/index.ts')
 const shell = read('../../src/client/SettingsShell.tsx')
-// alpha.1: `ui-settings-plugins` (the rc.3 inventory section, order 15) was DELETED upstream;
-// the order-15 anchor is now `ui-plugin-manager`'s own `settings.section` ('plugins' link)
-// registration, which chamber does not load. This lock reads that page package instead.
+// The upstream entry now owns a sidebar panel only. Chamber owns the single
+// embedded settings page and must never mount a second navigation link.
 const pluginManagerIndex = read('../../../../vendor/harness-checkout/packages/client/ui-plugin-manager/src/client/index.ts')
 
 test('the embedded page keeps the upstream h1 + div.pageIntro shape the section renders', () => {
@@ -50,7 +49,7 @@ test('the chamber mounts the page as the plugin-manager settings section', () =>
   // The id is single-sourced (the seat opens the same constant); its VALUE is pinned here.
   assert.match(index, /const PLUGIN_SECTION_ID = 'plugin-manager'/u)
   assert.match(registration, /id: PLUGIN_SECTION_ID/u)
-  assert.match(registration, /order: 16/u, 'the section sits directly after the upstream plugins inventory (order 15)')
+  assert.match(registration, /order: 16/u, 'the chamber section keeps its stable navigation order')
   assert.match(registration, /label: \(\) => sectionLabel\('nav'\)/u, 'the nav label comes from the chamber section dictionary')
   assert.match(registration, /locale: MANAGER_NS/u, "the page's t seat must be the pluginManager dictionary")
   assert.match(registration, /store,/u, 'the navigation store must ride the registration')
@@ -74,9 +73,10 @@ test('the chamber mounts the page as the plugin-manager settings section', () =>
   assert.doesNotMatch(index, /syncing: true/u, 'the fallback never claims a sync in flight')
   assert.match(index, /ctx\.reflect\.provide\('pluginChanges', \{\s*bundle: \(packageName: string\) => controller\.observeChanges\(packageName\),/u,
     'pluginChanges is available on the same context independently of opening the settings section')
-  assert.match(pluginManagerIndex, /order: 15,/u,
-    'the upstream plugins-link settings.section stays at order 15 (chamber 16 sits directly after the upstream sequence)')
-  assert.match(pluginManagerIndex, /settingsEntry/u, 'the order-15 anchor is the upstream Plugins settings link')
+  assert.match(pluginManagerIndex, /name: 'sidebar\.panellist',\s*id: PANEL_ID/u)
+  assert.doesNotMatch(pluginManagerIndex, /['"]settings\.section['"]|PluginsSettingsLink/u,
+    'a new upstream settings contribution requires a fresh decision on the embedded page')
+  assert.doesNotMatch(index, /name: 'sidebar\.panellist'/u)
   assert.doesNotMatch(index, /settings\.plugins\.tab/u, 'the old inventory-tab embedding is retired')
   assert.match(registration, /children: MANAGER_CHILDREN/u, 'the page children table must be declared')
   assert.match(shell, /id === 'plugin-manager'/u, 'the settings shell needs a nav glyph for the new section id')

@@ -12,7 +12,7 @@
  * converges on the rpcId pending table (settle-once), and reads its body under a per-call
  * byte cap. Probe semantics are decoupled from session-data growth: the identity probe
  * speaks the fixed-size boolean and only falls back to the session-data-bearing legacy
- * probe on an HTTP 404.
+ * probe after two HTTP 404s.
  */
 
 // The wire envelope is single-sourced in rpc-envelope.ts: envelope construction and
@@ -22,7 +22,7 @@ import {
   buildClientRequest,
   buildHostIdentityProbePayload,
   buildLegacyHostProbePayload,
-  HOST_IDENTITY_METHOD,
+  HOST_IDENTITY_METHODS,
   HOST_IDENTITY_METHOD_SINCE,
   HOST_PROBE_MAX_RESPONSE_BYTES,
   isLegacyHostProbeValue,
@@ -411,14 +411,11 @@ const legacyFallbackWarnedBaseUrls = new Set<string>()
  * The unified host-identity probe (contract single-sourced in rpc-envelope.ts): verify
  * the host answers the dsh identity wire without reading session data.
  *
- *  1. POST the `session/canOpenWorkspacePath` identity Remote (zero-arg → boolean,
- *     bounded at HOST_PROBE_MAX_RESPONSE_BYTES). Passes when the response echoes the
- *     rpcId with result.ok === true and a BOOLEAN value — true and false are equally
- *     healthy: the probe verifies method presence, protocol correctness and controller
- *     assembly, not the platform answer.
- *  2. HTTP 404 falls back to the legacy `session/list` probe (1 MiB cap). The caller is
- *     warned only when the fallback SUCCEEDS (the real signal of a pre-identity tree),
- *     at most once per consecutive legacy episode per baseUrl.
+ *  1. Try desktopFiles/canOpen, then its previous name only on HTTP 404.
+ *     Both are zero-argument Remotes with a 64 KiB cap. Either boolean means
+ *     the method is present and healthy, independent of desktop availability.
+ *  2. Only two HTTP 404s allow the legacy session/list probe (1 MiB cap).
+ *     Warn on success at most once per consecutive legacy episode per baseUrl.
  *  3. Anything else — 401, 5xx, timeout, malformed/non-boolean envelope — fails loud;
  *     failures are never cached.
  *
@@ -430,72 +427,51 @@ export async function probeHostIdentity(
   baseUrl: string,
   { signal, generationSignal, timeoutMs, logger }: ProbeHostIdentityOptions,
 ): Promise<boolean> {
+  const options = { signal, generationSignal, timeoutMs }
+  for (const method of HOST_IDENTITY_METHODS) {
+    try {
+      const { result } = await call(baseUrl, method, buildHostIdentityProbePayload(), {
+        ...options, maxResponseBytes: HOST_PROBE_MAX_RESPONSE_BYTES,
+      })
+      if (typeof result.value !== 'boolean') {
+        throw new RpcTransportError(
+          `dsh ${method}: malformed value slot (expected boolean)`,
+          0,
+          'protocol_violation',
+        )
+      }
+      legacyFallbackWarnedBaseUrls.delete(baseUrl)
+      return true
+    } catch (error) {
+      if (!isHostIdentityNotFound(error)) throw error
+    }
+  }
+  const methods = HOST_IDENTITY_METHODS.join(' and ')
   try {
-    const { result } = await call(
-      baseUrl,
-      HOST_IDENTITY_METHOD,
-      buildHostIdentityProbePayload(),
-      {
-        signal,
-        generationSignal,
-        timeoutMs,
-        maxResponseBytes: HOST_PROBE_MAX_RESPONSE_BYTES,
-      },
-    )
-    if (typeof result.value !== 'boolean') {
+    const { result } = await call(baseUrl, LEGACY_HOST_PROBE_METHOD, buildLegacyHostProbePayload(), options)
+    if (!isLegacyHostProbeValue(result.value)) {
       throw new RpcTransportError(
-        `dsh ${HOST_IDENTITY_METHOD}: malformed value slot (expected boolean)`,
+        `dsh ${LEGACY_HOST_PROBE_METHOD}: malformed value slot`,
         0,
         'protocol_violation',
       )
     }
-    // Both boolean answers are healthy. The identity method answering also closes the
-    // current legacy episode; a later downgrade re-arms the warning.
-    legacyFallbackWarnedBaseUrls.delete(baseUrl)
-    return true
   } catch (error) {
-    if (isHostIdentityNotFound(error)) {
-      // Legacy trees answer session/list; a 404 on BOTH methods (or any non-404 fallback failure) fails loud.
-      try {
-        const { result } = await call(
-          baseUrl,
-          LEGACY_HOST_PROBE_METHOD,
-          buildLegacyHostProbePayload(),
-          { signal, generationSignal, timeoutMs },
-        )
-        // Legacy-answer shape check, single-sourced in rpc-envelope.ts
-        // (isLegacyHostProbeValue): an ok:true value that is not a plain record carrying
-        // an `items` array is a protocol_violation, never a healthy host.
-        if (!isLegacyHostProbeValue(result.value)) {
-          throw new RpcTransportError(
-            `dsh ${LEGACY_HOST_PROBE_METHOD}: malformed value slot`,
-            0,
-            'protocol_violation',
-          )
-        }
-      } catch (legacyError) {
-        if (isHostIdentityNotFound(legacyError)) {
-          throw new RpcTransportError(
-            `dsh host identity probe: neither ${HOST_IDENTITY_METHOD} nor legacy ${LEGACY_HOST_PROBE_METHOD} is registered (HTTP 404)`,
-            404,
-            'protocol_violation',
-          )
-        }
-        throw legacyError
-      }
-      // Warn only after the fallback SUCCEEDED: a successful legacy answer proves the host
-      // predates the identity method. Transient modern-tree 404s never reach this line.
-      if (!legacyFallbackWarnedBaseUrls.has(baseUrl)) {
-        legacyFallbackWarnedBaseUrls.add(baseUrl)
-        logger.warn(
-          `dsh host identity probe: ${HOST_IDENTITY_METHOD} answered HTTP 404 while the legacy ${LEGACY_HOST_PROBE_METHOD} probe succeeded — `
-          + `the host runtime tree predates the identity method (dsh < ${HOST_IDENTITY_METHOD_SINCE}) or does not register it; `
-          + 'the legacy probe response grows with session data (1 MiB cap). '
-          + '(reported once per legacy episode — re-armed when the identity method answers again)',
-        )
-      }
-      return true
-    }
-    throw error
+    if (!isHostIdentityNotFound(error)) throw error
+    throw new RpcTransportError(
+      `dsh host identity probe: ${methods} and legacy ${LEGACY_HOST_PROBE_METHOD} all answered HTTP 404`,
+      404,
+      'protocol_violation',
+    )
   }
+  if (!legacyFallbackWarnedBaseUrls.has(baseUrl)) {
+    legacyFallbackWarnedBaseUrls.add(baseUrl)
+    logger.warn(
+      `dsh host identity probe: ${methods} answered HTTP 404 while the legacy ${LEGACY_HOST_PROBE_METHOD} probe succeeded — `
+      + `the host predates the identity methods (dsh < ${HOST_IDENTITY_METHOD_SINCE}) or does not register them. `
+      + 'The legacy probe response grows with session data (1 MiB cap). '
+      + '(reported once per legacy episode — re-armed when an identity method answers again)',
+    )
+  }
+  return true
 }

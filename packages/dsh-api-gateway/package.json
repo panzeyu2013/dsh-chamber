@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-api-gateway",
   "description": "Chamber fork of the upstream API Gateway client. It supplies per-instance proxy URLs, paced stream recovery, evidence-based opening deadlines and an ordered session journal.",
-  "version": "0.2.3-alpha.3",
+  "version": "0.3.0-alpha.1",
   "publishConfig": {
     "access": "public"
   },

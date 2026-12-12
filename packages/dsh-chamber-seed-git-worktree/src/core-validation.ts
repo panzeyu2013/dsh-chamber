@@ -286,6 +286,20 @@ export function assertSafeGitArgv(args: readonly string[]): void {
  *  directory without I/O (the same source the sandbox boundary reads). */
 export interface WorkingDirectoryReader {
   get(session: object): string
+  /** Hosts predating execution-host selection only expose the local directory. */
+  host?(session: object): { readonly id: string; readonly cwd: string } | undefined
+}
+
+/** A local working-directory change clears a non-local execution host and an
+ *  entered record prevents switching back. Never do either on such a Session. */
+export function assertLocalWorktreeSession(source: WorkingDirectoryReader, session: object): void {
+  if (source.host?.(session) !== undefined) {
+    throw new GitWorktreeError(
+      'execution-host-selected',
+      'select local execution before entering a worktree',
+      { retryable: false },
+    )
+  }
 }
 
 /**

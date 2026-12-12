@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createViewStore } from '../../src/host/view-store.ts'
-import { createTranscriptHistorySchedule } from '../../src/transcript-history-schedule.ts'
+import { createTranscriptHistorySchedule, scheduleTranscriptHistory } from '../../src/transcript-history-schedule.ts'
+import { installShellVisibilityListener, SHELL_VISIBILITY_EVENT, type ShellVisibilityEventTarget } from '../../src/shell-visibility.ts'
 
 function fixture() {
   const store = createViewStore('painted')
@@ -96,4 +97,39 @@ test('replacing a parked session disposes its history work and subscriptions wit
   f.store.select('other', true)
   f.paint(60)
   assert.deepEqual(f.delivered, [])
+})
+
+test('focus changes leave parked history alone and a combined document and shell reveal checks it once', t => {
+  const shell = new EventTarget()
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.assign(globalThis, { document: doc })
+  const detach = installShellVisibilityListener(shell as unknown as ShellVisibilityEventTarget)
+  const phase = (active: boolean, occluded = false) => {
+    shell.dispatchEvent(new CustomEvent(SHELL_VISIBILITY_EVENT, { detail: { visible: true, active, occluded } }))
+  }
+  const store = createViewStore('current')
+  const read = t.mock.method(store, 'getSnapshot')
+  const cancel = scheduleTranscriptHistory(store, 'parked', () => assert.fail('parked history rendered'))
+  try {
+    read.mock.resetCalls()
+    phase(false)
+    phase(true)
+    assert.equal(read.mock.callCount(), 0)
+    phase(false, true)
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    phase(true)
+    assert.equal(read.mock.callCount(), 0)
+    doc.visibilityState = 'visible'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    doc.dispatchEvent(new Event('visibilitychange'))
+    assert.equal(read.mock.callCount(), 1)
+  } finally {
+    cancel()
+    phase(true)
+    detach()
+    if (original) Object.defineProperty(globalThis, 'document', original)
+    else Reflect.deleteProperty(globalThis, 'document')
+  }
 })

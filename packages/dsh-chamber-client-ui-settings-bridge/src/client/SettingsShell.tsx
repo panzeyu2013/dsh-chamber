@@ -19,6 +19,8 @@ import { Button, IconAgentPresetOutlineRegular, IconChevronDownOutlineRegular, I
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SettingsBridgeKey } from '../locales.ts'
 import { ConnectionsSection } from '@dsh-chamber/dsh-chamber-client-ui-settings-connections/section'
+import { createWorkspacePickerSeat } from './workspace-picker-seat.ts'
+import { WorkspacePickerHost } from './WorkspacePickerPortal.tsx'
 import { GeneralView } from './GeneralView.tsx'
 import {
   CONNECTIONS_SECTION_ID,
@@ -676,8 +678,7 @@ export function SettingsShell(props: SettingsShellProps) {
   // 设置触发行更新指示器（P02 / design 05 §5）：复用「更新」组同一个 update-store 模块
   // 单例快照（不新开订阅、不新开通道）；更新状态是 app 全局的（一个桌面包），N-ctx 下
   // 每个 settings 壳实例各自订阅同一份只读投影。
-  const update = useSyncExternalStore(subscribeUpdateState, getUpdateState)
-  const updateView = updateIndicatorView(update, wide)
+  const updateView = useSyncExternalStore(subscribeUpdateState, () => updateIndicatorView(getUpdateState(), wide))
   const [open, setOpen] = useState(false)
   const [activeId, setActiveId] = useState<string | undefined>(undefined)
   const [servers, setServers] = useState<BridgeServerRow[]>(() => getServers())
@@ -709,9 +710,10 @@ export function SettingsShell(props: SettingsShellProps) {
   if (!sameStandardSeats(standardCache.current.seats, projectedStandard)) {
     standardCache.current = { seats: projectedStandard }
   }
+  const [workspacePicker] = useState(createWorkspacePickerSeat)
   const ownSeats = useMemo<BridgeStandardSeats>(
-    () => ({ standard: standardCache.current.seats }),
-    [standardCache.current],
+    () => ({ standard: standardCache.current.seats, workspacePicker }),
+    [standardCache.current, workspacePicker],
   )
   useEffect(() => {
     if (chamberInstanceId === undefined) return () => {}
@@ -853,6 +855,7 @@ export function SettingsShell(props: SettingsShellProps) {
 
   return (
     <>
+      <WorkspacePickerHost seat={workspacePicker} render={props.renderFactorySlot} />
       {wide ? (
         // 宽栏：上游的 42px triggerRow 行（按钮 flex:1 + 右侧更新指示器）；指示器见
         // UpdateIndicator（P02）。窄栏（rail）只渲染单个 36x36 按钮，与官方一致。

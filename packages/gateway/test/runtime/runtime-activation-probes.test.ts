@@ -123,7 +123,7 @@ test('real manager: the B1 16 MiB settings/describe cap reaches the wire carrier
         answer({ ok: false, error: { code: 'session/not-found', message: 'missing probe session' } })
         return
       }
-      if (method === 'session/canOpenWorkspacePath') {
+      if (method === 'desktopFiles/canOpen') {
         answer({ ok: true, value: true })
         return
       }

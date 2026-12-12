@@ -86,7 +86,7 @@ function answeringFakeHostBody(prelude: readonly string[]): string {
     "    res.writeHead(303, { location: '/', 'set-cookie': authCookieName(req.headers.host) + '=sess; Max-Age=3600; Path=/; HttpOnly; SameSite=Strict' })",
     "    res.end(); return",
     "  }",
-    "  if (req.url === '/api/session/canOpenWorkspacePath') {",
+    "  if (req.url === '/api/desktopFiles/canOpen') {",
     "    if ((req.headers.cookie || '').includes(authCookieName(req.headers.host) + '=sess')) {",
     "      let body = ''",
     "      req.on('data', c => { body += c })",
@@ -405,7 +405,7 @@ test('spawnDsh: abort during the post-TCP host-identity probe wait kills the det
     "const port = Number(args[args.indexOf('--port') + 1])",
     // The identity probe arrives and never answers (the host boots): the
     // abort must cut the wait short instead of grinding to the 90s window.
-    "createServer((req) => { if (req.url === '/api/session/canOpenWorkspacePath') writeFileSync(" + JSON.stringify(identityMarker) + ", 'yes') }).listen(port, '127.0.0.1', () => writeFileSync(" + JSON.stringify(listeningMarker) + ", 'yes'))",
+    "createServer((req) => { if (req.url === '/api/desktopFiles/canOpen') writeFileSync(" + JSON.stringify(identityMarker) + ", 'yes') }).listen(port, '127.0.0.1', () => writeFileSync(" + JSON.stringify(listeningMarker) + ", 'yes'))",
     '',
   ].join('\n'))
   const controller = new AbortController()
@@ -450,7 +450,7 @@ test('spawnDsh: the installed layout runs the host with the stable managed home 
     "const args = process.argv.slice(2)",
     "const port = Number(args[args.indexOf('--port') + 1])",
     "createServer((req, res) => {",
-    "  if (req.url === '/api/session/canOpenWorkspacePath') {",
+    "  if (req.url === '/api/desktopFiles/canOpen') {",
     "    let body = ''",
     "    req.on('data', c => { body += c })",
     "    req.on('end', () => {",
@@ -489,7 +489,7 @@ test('spawnDsh: the installed layout runs the host with the stable managed home 
 test('spawnDsh: the 0.1.2 browser-auth bootstrap mints the cookie and the host-identity probe passes with it', async () => {
   // The web profile prints `dsh web: <url>?token=<t>` at
   // readiness; the spawn performs the token exchange and injects the cookie
-  // into the host-identity probe — session/canOpenWorkspacePath (the fake
+  // into the host-identity probe — desktopFiles/canOpen (the fake
   // host 401s the whole /api surface without it, the browser-auth gate).
   const stateDir = tempDir()
   const dshWorkspacePath = join(stateDir, 'ws')
@@ -732,7 +732,7 @@ test('spawnDsh: a gated host with no launch token fails loud with the browser-au
     "const { createServer } = require('node:http')",
     "const args = process.argv.slice(2)",
     "const port = Number(args[args.indexOf('--port') + 1])",
-    "createServer((req, res) => { if (req.url === '/api/session/canOpenWorkspacePath') { res.writeHead(401); res.end('unauthorized'); return } res.writeHead(404); res.end() }).listen(port, '127.0.0.1')",
+    "createServer((req, res) => { if (req.url === '/api/desktopFiles/canOpen') { res.writeHead(401); res.end('unauthorized'); return } res.writeHead(404); res.end() }).listen(port, '127.0.0.1')",
     '',
   ].join('\n'))
   const controller = new AbortController()
@@ -779,7 +779,7 @@ test('spawnDsh: a 401 that arrives before the launch-token line re-arms the boun
     "    res.writeHead(303, { location: '/', 'set-cookie': authCookieName(req.headers.host) + '=sess; Max-Age=3600; Path=/; HttpOnly; SameSite=Strict' })",
     "    res.end(); return",
     "  }",
-    "  if (req.url === '/api/session/canOpenWorkspacePath') {",
+    "  if (req.url === '/api/desktopFiles/canOpen') {",
     "    if ((req.headers.cookie || '').includes(authCookieName(req.headers.host) + '=sess')) {",
     "      let body = ''; req.on('data', c => { body += c }); req.on('end', () => {",
     "        res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'server-response', rpcId: JSON.parse(body).rpcId, result: { ok: true, value: true } })) })",
@@ -828,7 +828,7 @@ test('spawnDsh: a readiness line split across chunks is still fully redacted and
     "process.stdout.write('ken=launch-secret (LAN: http://10.0.0.5:' + port + '/?token=launch-secret)\\n')",
     "createServer((req, res) => {",
     "  if (req.url === '/?token=launch-secret') { res.writeHead(303, { location: '/', 'set-cookie': authCookieName(req.headers.host) + '=sess; Max-Age=3600; Path=/; HttpOnly; SameSite=Strict' }); res.end(); return }",
-    "  if (req.url === '/api/session/canOpenWorkspacePath') {",
+    "  if (req.url === '/api/desktopFiles/canOpen') {",
     "    if ((req.headers.cookie || '').includes(authCookieName(req.headers.host) + '=sess')) {",
     "      let body = ''; req.on('data', c => { body += c }); req.on('end', () => {",
     "        res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'server-response', rpcId: JSON.parse(body).rpcId, result: { ok: true, value: true } })) })",
@@ -904,7 +904,7 @@ test('spawnDsh: an oversized unterminated child chunk is bounded on the REAL for
     // exchange, so the cookie assertion below cannot race the concurrently running
     // bootstrap — an ungated 200 let spawnDsh return mid-bootstrap, and CI's loaded
     // runner lost that race.
-    "    if (req.url === '/api/session/canOpenWorkspacePath') {",
+    "    if (req.url === '/api/desktopFiles/canOpen') {",
     "      if ((req.headers.cookie || '').includes(authCookieName(req.headers.host) + '=sess')) {",
     "        let body = ''; req.on('data', c => { body += c }); req.on('end', () => {",
     "          res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'server-response', rpcId: JSON.parse(body).rpcId, result: { ok: true, value: true } })) })",
@@ -965,7 +965,7 @@ test('spawnDsh: the launch token never reaches the control-plane log or host-log
     "console.log('dsh web: http://127.0.0.1:' + port + '/?token=launch-secret (LAN: http://10.0.0.5:' + port + '/?token=launch-secret)')",
     "createServer((req, res) => {",
     "  if (req.url === '/?token=launch-secret') { res.writeHead(303, { location: '/', 'set-cookie': authCookieName(req.headers.host) + '=sess; Max-Age=3600; Path=/; HttpOnly; SameSite=Strict' }); res.end(); return }",
-    "  if (req.url === '/api/session/canOpenWorkspacePath') {",
+    "  if (req.url === '/api/desktopFiles/canOpen') {",
     "    if ((req.headers.cookie || '').includes(authCookieName(req.headers.host) + '=sess')) {",
     "      let body = ''; req.on('data', c => { body += c }); req.on('end', () => {",
     "        res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'server-response', rpcId: JSON.parse(body).rpcId, result: { ok: true, value: true } })) })",
@@ -1028,7 +1028,7 @@ test('spawnDsh: a token line with a failed exchange fails loud with the browser-
     "console.log('dsh web: http://127.0.0.1:' + port + '/?token=launch-1')",
     "createServer((req, res) => {",
     "  if (req.url === '/?token=launch-1') { res.writeHead(401); res.end('unauthorized'); return }",
-    "  if (req.url === '/api/session/canOpenWorkspacePath') { res.writeHead(401); res.end('unauthorized'); return }",
+    "  if (req.url === '/api/desktopFiles/canOpen') { res.writeHead(401); res.end('unauthorized'); return }",
     "  res.writeHead(404); res.end()",
     "}).listen(port, '127.0.0.1')",
     '',
@@ -1047,7 +1047,7 @@ test('spawnDsh: a token line with a failed exchange fails loud with the browser-
 
 test('spawnDsh: an old runtime tree (only session/list, no launch token) spawns via the legacy fallback without a cookie', async () => {
   // Old hosts print the URL line without a
-  // token AND predate the session/canOpenWorkspacePath identity method: the
+  // token AND predate the desktopFiles/canOpen identity method: the
   // identity probe answers HTTP 404, probeHostIdentity falls back to the
   // legacy session/list probe, and the spawn proceeds without a cookie. The
   // fake host answers ONLY session/list, proving the 404-split readiness path.
@@ -1184,7 +1184,7 @@ test('spawnDsh: the ready line wakes the pending TCP retry and only the identity
     "const { existsSync, writeFileSync } = require('node:fs')",
     'const server = createServer((req, res) => {',
     `  if (req.url === '/api/directoryPicker/list') writeFileSync(${JSON.stringify(browseRequested)}, '')`,
-    "  if (req.url !== '/api/session/canOpenWorkspacePath') { res.writeHead(404); res.end(); return }",
+    "  if (req.url !== '/api/desktopFiles/canOpen') { res.writeHead(404); res.end(); return }",
     "  let body = ''; req.on('data', chunk => { body += chunk })",
     "  req.on('end', () => {",
     "    res.writeHead(200, { 'content-type': 'application/json' })",
@@ -1242,7 +1242,7 @@ test('spawnDsh: a minted cookie retries the identity probe without the 500ms sle
     "    res.writeHead(303, { location: '/', 'set-cookie': authCookieName(req.headers.host) + '=sess; Max-Age=3600; Path=/; HttpOnly; SameSite=Strict' })",
     '    res.end(); return',
     '  }',
-    "  if (req.url === '/api/session/canOpenWorkspacePath') {",
+    "  if (req.url === '/api/desktopFiles/canOpen') {",
     "    const authed = (req.headers.cookie || '').includes(authCookieName(req.headers.host) + '=sess')",
     '    if (authed) {',
     "      if (first401At !== 0) { try { writeFileSync(gapFile, String(Date.now() - first401At)) } catch {} }",
@@ -1296,7 +1296,7 @@ test('spawnDsh: the free immediate retry happens once — a still-401 minted pro
     "    res.writeHead(303, { location: '/', 'set-cookie': authCookieName(req.headers.host) + '=sess; Max-Age=3600; Path=/; HttpOnly; SameSite=Strict' })",
     '    res.end(); return',
     '  }',
-    "  if (req.url !== '/api/session/canOpenWorkspacePath') { res.writeHead(404); res.end(); return }",
+    "  if (req.url !== '/api/desktopFiles/canOpen') { res.writeHead(404); res.end(); return }",
     "  const authed = (req.headers.cookie || '').includes(authCookieName(req.headers.host) + '=sess')",
     '  if (!authed) { res.writeHead(401); res.end("unauthorized"); return }',
     '  authedAt.push(Date.now())',

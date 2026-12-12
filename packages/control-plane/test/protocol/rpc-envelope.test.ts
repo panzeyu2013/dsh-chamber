@@ -32,7 +32,7 @@ test('the unified host-identity probe contract is single-sourced here', () => {
   // Every chamber identity/health probe speaks the SAME identity method —
   // control-plane probeHostIdentity, the desktop SSH endpoint probes and the
   // dsh-runtime activation session probe all consume these constants.
-  assert.equal(HOST_IDENTITY_METHOD, 'session/canOpenWorkspacePath')
+  assert.equal(HOST_IDENTITY_METHOD, 'desktopFiles/canOpen')
   assert.equal(LEGACY_HOST_PROBE_METHOD, 'session/list')
   assert.equal(HOST_PROBE_MAX_RESPONSE_BYTES, 64 * 1024)
   // The zero-arg identity Remote carries the empty `{args}` form.
@@ -46,12 +46,12 @@ test('the unified host-identity probe contract is single-sourced here', () => {
   assert.deepEqual(envelope, {
     type: 'client-request',
     rpcId: 'rpc-id',
-    method: 'session/canOpenWorkspacePath',
+    method: 'desktopFiles/canOpen',
     payload: { args: {} },
   })
   assert.equal(
     JSON.stringify(envelope),
-    '{"type":"client-request","rpcId":"rpc-id","method":"session/canOpenWorkspacePath","payload":{"args":{}}}',
+    '{"type":"client-request","rpcId":"rpc-id","method":"desktopFiles/canOpen","payload":{"args":{}}}',
   )
 })
 
@@ -207,6 +207,25 @@ test('postClientRequest resolves a non-200 answer with its status and no body', 
     assert.equal(outcome.status, 404)
     assert.equal(outcome.body, null)
     assert.equal(outcome.timeout, false)
+  } finally {
+    await close()
+  }
+})
+
+test('postClientRequest reports a truncated 200 as connection loss, not timeout or a complete answer', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-length': '512' })
+    res.write('{"ok":true}', () => res.destroy())
+  })
+  const { port, close } = await listen(server)
+  try {
+    const outcome = await postClientRequest({
+      url: `http://127.0.0.1:${port}/api/session/list`,
+      envelope: buildClientRequest('rpc-1', 'session/list', {}),
+      timeoutMs: 2000,
+      maxBodyBytes: 1024,
+    })
+    assert.deepEqual(outcome, { status: null, body: null, timeout: false, oversized: false })
   } finally {
     await close()
   }

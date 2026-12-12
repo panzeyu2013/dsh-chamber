@@ -7,7 +7,7 @@
  */
 
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
-import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
+import type { ConnectionGeneration, ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import {
   delayRemoteStreamRetry,
   remoteStreamRetryDelayMs,
@@ -15,6 +15,7 @@ import {
 } from './remote-retry-policy.ts'
 import {
   isRemoteStreamCarrierFailure, RemoteStreamAuthError, RemoteStreamCarrierError, RemoteStreamGenerationRestart, RemoteStreamOpeningTimeoutError,
+  RemoteStreamSocketLostError,
   type RemoteStreamCarrierFailure,
 } from './stream-client.ts'
 import { withDeadline } from '@dsh-chamber/dsh-stream-state'
@@ -180,10 +181,18 @@ export class RemoteStream<Item> implements AsyncIterable<RemoteStreamItem<Item>>
             throw terminalStreamFailure(error)
           }
           if (revision !== this.revision) continue
-          attempt++
+          // A shared socket failure consumes no retry of the individual request.
+          const socketLoss = error instanceof RemoteStreamSocketLostError
+          if (!socketLoss) attempt++
+          // Invalidate outstanding page reads now. A separate controller keeps
+          // this wait interruptible, including restart() from an abort listener.
+          const retryAbort = new AbortController()
+          this.generationAbort = retryAbort
+          const retrySignal = AbortSignal.any([this.lifetime.signal, retryAbort.signal])
+          generationAbort.abort(new Error(`${this.options.name} generation ended`))
           try {
             if (!carrierFailed) {
-              await delayRemoteStreamRetry(remoteStreamRetryDelayMs(attempt), signal)
+              await delayRemoteStreamRetry(remoteStreamRetryDelayMs(attempt), retrySignal)
               continue
             }
             // The mux spreads the FIRST reopen of a failure fan-out so the retry
@@ -191,9 +200,10 @@ export class RemoteStream<Item> implements AsyncIterable<RemoteStreamItem<Item>>
             // jittered exponential backoff.
             const retryOutcome = await waitForRemoteStreamRetry(
               this.connection,
-              attempt,
-              signal,
-              attempt === 1 ? reopenJitterOf(error) : 0,
+              socketLoss ? 1 : attempt,
+              retrySignal,
+              reopenJitterOf(error),
+              socketLoss ? error.lostGeneration : undefined,
             )
             // The wait for a live generation is bounded; on expiry the reopen below
             // IS the recovery attempt, published on the same seam a carrier loss uses
@@ -288,33 +298,34 @@ async function waitForRemoteStreamRetry(
   attempt: number,
   signal: AbortSignal,
   firstReopenJitterMs = 0,
+  lostGeneration?: ConnectionGeneration,
 ): Promise<RemoteStreamRetryOutcome> {
   signal.throwIfAborted()
-  if (connection.generation.getSnapshot() !== undefined) {
+  // The socket can fail before Connection withdraws its published generation.
+  // Reopening on that snapshot would compete with the new $events ready frame.
+  const ready = (): boolean => {
+    const current = connection.generation.getSnapshot()
+    return current !== undefined && current !== lostGeneration
+  }
+  if (ready()) {
     // Attempt 1 has no backoff; a failure fan-out still must not reopen every stream in
     // one tick, so the mux's per-stream spread is the only wait there.
     const delayMs = attempt === 1 && firstReopenJitterMs > 0
       ? firstReopenJitterMs
       : remoteStreamRetryDelayMs(attempt)
     if (delayMs > 0) await delayRemoteStreamRetry(delayMs, signal)
-    return 'generation'
+    if (ready()) return 'generation'
   }
-  // A PUSH wait, not a poll: the announcement arrives through subscribe, so the
-  // condition is never re-inspected on a timer (which would delay detection).
-  let dispose: (() => void) | undefined
-  let onAbort: (() => void) | undefined
-  const generationArrived = new Promise<void>((resolve, reject) => {
-    onAbort = (): void => {
-      reject(new Error('Remote stream retry aborted', { cause: signal.reason }))
-    }
-    const inspect = (): void => {
-      if (connection.generation.getSnapshot() !== undefined) resolve()
-    }
-    dispose = connection.generation.subscribe(inspect)
-    signal.addEventListener('abort', onAbort, { once: true })
-    if (signal.aborted) onAbort()
-    else inspect()
-  })
+  // A brief recovery can disappear during the spread. Keep the same deadline
+  // across all such announcements and cancel any outstanding wait on expiry.
+  const deadline = new AbortController()
+  const waiting = AbortSignal.any([signal, deadline.signal])
+  const generationArrived = (async () => {
+    do {
+      await waitForGeneration(connection, ready, waiting)
+      if (attempt === 1 && firstReopenJitterMs > 0) await delayRemoteStreamRetry(firstReopenJitterMs, waiting)
+    } while (!ready())
+  })()
   try {
     const raced = await withDeadline(generationArrived, {
       ms: REMOTE_STREAM_NO_GENERATION_WAIT_MAX_MS,
@@ -322,6 +333,32 @@ async function waitForRemoteStreamRetry(
       scheduler: RETRY_SCHEDULER,
     })
     return raced.settled === 'deadline' ? 'expired' : 'generation'
+  } finally {
+    deadline.abort()
+  }
+}
+
+/** Subscribe until the first ready snapshot or the enclosing retry wait ends. */
+async function waitForGeneration(
+  connection: Pick<ConnectionHandle, 'generation'>,
+  ready: () => boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  let dispose: (() => void) | undefined
+  let onAbort: (() => void) | undefined
+  try {
+    await new Promise<void>((resolve, reject) => {
+      onAbort = (): void => {
+        reject(new Error('Remote stream retry aborted', { cause: signal.reason }))
+      }
+      const inspect = (): void => {
+        if (ready()) resolve()
+      }
+      dispose = connection.generation.subscribe(inspect)
+      signal.addEventListener('abort', onAbort, { once: true })
+      if (signal.aborted) onAbort()
+      else inspect()
+    })
   } finally {
     dispose?.()
     if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)

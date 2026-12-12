@@ -68,7 +68,9 @@ registration/owner/能力名——手挑子集会漏掉官方座（如 `useDocum
   `settings.section.view`（官方插件管理页用它在其行/包详情里渲染插件自己的设置页）
   ——按 Factory 自己的契约（owner props `{ close }`、`only` = 请求的分节 id）经同一
   出口渲染，并带官方 `[data-slot-factory]` occurrence 锚与其 `[data-factory-error]`
-  崩溃面。其它 Factory 名——包括**已注册但本桥无法解析**、因而不会渲染其真实组件的
+  崩溃面。导入 DeepSeek 会话时，所选来源用自己的 `workspace.picker` 渲染工作区列表和
+  嵌套的目录浏览器，借助 React portal 显示在当前对话框。这样切换来源后仍会访问正确的实例。
+  其它 Factory 名——包括**已注册但本桥无法解析**、因而不会渲染其真实组件的
   名字——按上游 missing-definition 语义回落（调用方 `options.fallback ?? null`，每名
   warn 一次）：任意 Factory 定义只在渲染器私有 host face 上、不在 slot registry 的已
   发布读 API 里，跨来源桥无法解析（登记限制见

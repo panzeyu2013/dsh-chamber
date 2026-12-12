@@ -440,9 +440,9 @@ export interface TransportProvider {
   redactOutput?(text: string): string
   /**
    * Optional one-shot endpoint identity verification (dsh: the unified host-identity handshake —
-   * fixed-size session/canOpenWorkspacePath boolean; the legacy session/list arm only re-answers a
-   * pre-identity runtime tree on 404). Called once after the probe reports the endpoint up and
-   * BEFORE the phase may become ready — a port merely accepting TCP is not proof of a dsh instance.
+   * fixed-size desktopFiles/canOpen boolean or its previous name. A session/list answer can
+   * only classify a failure). Called before ready, after local listener readiness for a
+   * tunnel. A direct provider's handshake includes reaching its endpoint.
    * Absent = the transport probe is trusted alone.
    * CONTRACT: every leg inside verifyUp is bounded by the provider; the ready-state
    * probe additionally has an outer deadline sized by `verifyUpBudgetMs` (see below),

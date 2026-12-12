@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { MAX_REQUEST_BODY_BYTES } from '../../../packages/control-plane/src/proxy-forward.ts'
+import { HTTP_SERVER_LIMITS } from '../../../packages/control-plane/src/http-limits.ts'
 import {
   DEGRADE_ALLOWED_PACKAGE_IDS,
   countOccurrences,
@@ -28,12 +30,18 @@ const PATCH_MODULE_PATH = fileURLToPath(PATCH_MODULE)
 const patchModule = await import(PATCH_MODULE)
 const patch = patchModule.CLIENT_PLUGIN_PATCHES.find(entry => entry.packageId === patchModule.CHAT_IMPORT_PACKAGE_ID)
 
-/** A minimal valid bundle carrying both real anchors (built from the exports, not copied). */
-function positiveFixture() {
+/** The archive preflight is common to the account-capable and archive-only bundles. */
+function positiveFixture(legacy = false) {
   return 'const UPLOAD_ROUTE=\'api/deepseek-chat-import/archive\';\n'
     + patchModule.CHAT_IMPORT_UPLOAD_ANCHOR
-    + ';}\n'
-    + 'async function registerUi(ctx){' + patchModule.CHAT_IMPORT_CALL_ANCHOR + '}'
+    + ';return url}\n'
+    + 'async function registerUi(ctx,limits,file,workspaceId,onProgress,signal){'
+    + 'const limit=limits.value.maxUploadBytes;if(file.size>limit)return {reason:"too-large",limit};'
+    + (legacy ? 'const answer=' + patchModule.CHAT_IMPORT_CALL_ANCHOR + ';return answer}'
+      : 'return ' + patchModule.CHAT_IMPORT_CALL_ANCHOR + '}'
+      + 'function importFromAccount(workspaceId,client,onProgress,signal){return new URL(ACCOUNT_ROUTE,document.baseURI)}'
+      + 'async function account(ctx,accountUi,workspaceId,onProgress,signal){'
+      + 'return await importFromAccount(workspaceId,accountUi.clientMetadata(ctx.locale.getSnapshot().active),onProgress,signal)}')
 }
 
 /**
@@ -66,18 +74,36 @@ test('serving transform reproduces the upstream combo shape (strip module traile
   assert.equal(withUrl.includes('sourceURL='), false, 'the sourceURL trailer is stripped too')
 })
 
+test('both importers report the actual proxy or host byte cap before sending a file', async () => {
+  assert.equal(HTTP_SERVER_LIMITS.expectContinueMaxBytes, MAX_REQUEST_BODY_BYTES)
+  for (const legacy of [false, true]) {
+    const fixture = positiveFixture(legacy)
+    const patched = patch.apply(fixture)
+    assert.ok(patched)
+    const run = new Function('document', patched + ';return registerUi')({ baseURI: 'http://localhost/' })
+    const ctx = { get: () => '/api/i/local' }
+    for (const maxUploadBytes of [1024, 5 * 1024 ** 3]) {
+      const limit = Math.min(maxUploadBytes, MAX_REQUEST_BODY_BYTES)
+      const limits = { value: { maxUploadBytes } }
+      assert.deepEqual(await run(ctx, limits, { size: limit + 1 }, 'w'), { reason: 'too-large', limit })
+      assert.equal((await run(ctx, limits, { size: limit }, 'w')).pathname, '/api/i/local/api/deepseek-chat-import/archive')
+    }
+    assert.equal(patch.apply(fixture.replace('limits.value.maxUploadBytes', 'limits.value.bytes')), null)
+  }
+})
+
 test('the raw fixture passes every contract check and the drift controls fire', () => {
   const fixture = positiveFixture()
   const outcome = verifyPatchText(patch, fixture, 'fixture [raw]')
   assert.deepEqual(outcome.problems, [])
   assert.notEqual(outcome.patched, null)
-  assert.equal(countOccurrences(outcome.patched, 'chamberBasePath'), 1)
+  assert.equal(countOccurrences(outcome.patched, 'chamberBasePath'), 2)
   for (const anchor of patch.anchorTexts) assert.equal(outcome.patched.includes(anchor), false)
-  // Both anchors are load-bearing: drop the call anchor -> apply refuses.
+  // Drop the call anchor -> apply refuses.
   const missing = verifyPatchText(patch, fixture.replace(patchModule.CHAT_IMPORT_CALL_ANCHOR, ''), 'fixture [missing]')
   assert.equal(missing.problems.length > 0, true)
   assert.equal(missing.patched, null)
-  // Duplicating either anchor is a drift failure, not a best-effort rewrite.
+  // Duplicating any anchor is a drift failure.
   const duplicated = verifyPatchText(patch, fixture + '\n;' + fixture, 'fixture [dup]')
   assert.equal(duplicated.patched, null)
   assert.match(duplicated.problems.join('\n'), /anchor .* matched 2 times/u)
@@ -152,7 +178,7 @@ test('runGate: the degrade allowlist is enforced at the gate call site (a bad ta
   } finally {
     rmSync(healthyRoot, { recursive: true, force: true })
   }
-  // The same root with the optional chat-import row flipped to the core-row degrade policy
+  // The same root with the source-bound chat-import row flipped to the core-row degrade policy
   // must be red: this is the only test that exercises the gate's validatePatchEntry call
   // site (the pure-function cases above pass with a bad table, and every CLI case runs the
   // real table).

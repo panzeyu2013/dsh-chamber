@@ -1,10 +1,7 @@
 /**
- * Per-source connection-recovery timing: upstream resolves it once per page from
- * the host-injected `__DSH_CONNECTION_RECOVERY__` global, which the chamber shell
- * does not carry, so every instance would run the loopback-tuned 15 s deadline and
- * a working-but-slow remote source (cold SSH tunnel) would livelock below it.
- * The fork widens `ssh`/`http`; local/unknown keep upstream defaults. 45 s/5 s =
- * 3× upstream, bounding a genuinely dead path to one retry per ~45 s.
+ * Gateway passes these timing overrides to start() on top of the Host's synced
+ * recovery policy. A cold SSH tunnel can exceed the default 15 s deadline on
+ * every attempt. Remote sources get 45 s with a slow-handshake warning at 5 s.
  */
 
 /** The recovery-timing subset the chamber overrides per source. */
@@ -20,7 +17,7 @@ export const REMOTE_GENERATION_READY_WARN_MS = 5_000
 export const REMOTE_GENERATION_READY_TIMEOUT_MS = 45_000
 
 /** Overrides for one entry's transport: `ssh`/`http` get the widened deadline;
- *  `local`, unknown or absent transports keep the upstream defaults. */
+ *  `local`, unknown or absent transports keep their configured timing. */
 export function recoveryOverridesForTransport(transport: unknown): ConnectionRecoveryOverrides {
   if (transport !== 'ssh' && transport !== 'http') return {}
   return {

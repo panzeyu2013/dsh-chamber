@@ -19,6 +19,7 @@
  * Missing vendor tree fails LOUDLY; `DSH_CHAMBER_VENDOR_ABSENT=skip` is the only skip.
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -57,6 +58,33 @@ test('the entered payload is the strict upstream shape', () => {
 
 test('the record literal is the official projection type', () => {
   assert.equal(ENTERED_RECORD, 'plugin:worktree/entered')
+})
+
+test('the entry writer follows the host Session package split and still loads on rollback', async () => {
+  for (const legacy of [true, false]) {
+    const hooks = registerHooks({
+      resolve(specifier, context, next) {
+        if (specifier !== '@deepseek-ai/dsh-session' && specifier !== '@deepseek-ai/dsh-session-store') {
+          return next(specifier, context)
+        }
+        const store = specifier === '@deepseek-ai/dsh-session-store'
+        assert.ok(!legacy || !store, 'a rollback has no separate Session store package')
+        const source = legacy || store
+          ? 'export function appendPluginRecord(session, type, data) { session.push(type, data) }'
+          : 'export {}'
+        return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) }
+      },
+    })
+    try {
+      const { appendEnteredRecord } = await import('../src/enter-record-write.ts?legacy=' + legacy)
+      const events: unknown[] = []
+      const record = enteredWorktreeRecord('/repo/.agents/worktrees/topic', '/repo')
+      appendEnteredRecord(events, record)
+      assert.deepEqual(events, [ENTERED_RECORD, record])
+    } finally {
+      hooks.deregister()
+    }
+  }
 })
 
 seeIt('the pinned upstream projection still folds this record name and payload', () => {

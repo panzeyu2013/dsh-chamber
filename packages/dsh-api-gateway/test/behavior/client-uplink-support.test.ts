@@ -146,11 +146,23 @@ test('session follow holds its opening lease through the first item and control 
   const get = ctx.get
   let admit!: (release: () => void) => void
   const opening = new Promise<() => void>(resolve => { admit = resolve })
-  ctx.get = key => key === 'chamberSessionOpenGate' ? { wait: () => opening } : get(key)
+  const gated: unknown[] = []
+  const probes: unknown[] = []
+  ctx.get = key => key === 'chamberSessionOpenGate'
+    ? {
+        wait: (_signal: AbortSignal, request: unknown) => { gated.push(request); return opening },
+        waitForProbe: (signal: AbortSignal, address: unknown) => { probes.push([signal, address]) },
+      }
+    : get(key)
   t.after(() => ctx.disposeAll())
   apply(ctx as unknown as Context)
-  const descriptor = { ...attachDescriptor(false), namespace: 'session', service: 'session' }
+  const base = attachDescriptor(false)
+  const descriptor = {
+    ...base, namespace: 'session', service: 'session',
+    parameters: base.parameters.map(p => ({ ...p, wire: 'request', name: 'request' })),
+  }
   const remote = ctx.remote as typeof ctx.remote & {
+    $waitForJournalProbe(address: unknown, signal: AbortSignal): Promise<void> | undefined
     session: Record<'follow' | 'control', (topic: string) => GeneratedStreamHandle<string>>
   }
   assert.ok(remote)
@@ -159,6 +171,11 @@ test('session follow holds its opening lease through the first item and control 
     { ...descriptor, id: '@fixture/session#session/control', method: 'control' },
   ] })
 
+  const address = { kind: 'session', sessionId: 's' }
+  const { signal } = new AbortController()
+  assert.equal(remote.$waitForJournalProbe(address, signal), undefined)
+  assert.deepEqual(probes, [[signal, address]])
+  assert.deepEqual(gated, [])
   const journal = remote.session.follow('topic')[Symbol.asyncIterator]()
   const first = journal.next()
   assert.deepEqual(recorder.streams, [])
@@ -169,6 +186,7 @@ test('session follow holds its opening lease through the first item and control 
   let releases = 0
   admit(() => { releases += 1 })
   assert.deepEqual(await first, { value: 'first', done: false })
+  assert.deepEqual(gated, ['topic'], 'only the follow request reaches the per-context gate')
   assert.equal(releases, 1)
   assert.deepEqual(await journal.next(), { value: 'next', done: false })
   await journal.return?.(undefined)

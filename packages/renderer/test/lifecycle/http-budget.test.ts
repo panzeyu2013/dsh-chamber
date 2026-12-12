@@ -259,17 +259,17 @@ test('source retirement evicts queued requests only and counts them', async () =
 
 test('a deep queue does not reject a bounded caller while capacity is free', async () => {
   const restore = configureHttpBudgetForTests({
-    totalMax: 4, localReserve: 1, bundleMax: 2, queueMax: 64, perSourceQueueMax: 8,
+    totalMax: 4, localReserve: 1, bundleMax: 2, queueMax: 8, perSourceQueueMax: 8,
   })
   try {
     const bundleA = granted(await acquireHttpBudget(request('q', 'background', { kind: 'bundle' })))
-    const bundleB = granted(await acquireHttpBudget(request('q', 'background', { kind: 'bundle' })))
+    const bundleB = granted(await acquireHttpBudget(request('other', 'background', { kind: 'bundle' })))
     const queued: Promise<HttpBudgetAcquire>[] = []
     for (let index = 0; index < 9; index += 1) {
       queued.push(acquireHttpBudget(request('q', 'background', { kind: 'bundle' })))
     }
-    await sleep(5)
-    // Queue depth >= perSourceQueueMax, but a unary slot is free right now: admit it.
+    assert.equal(readHttpBudgetStats().queued, 9)
+    // Depth exceeds queueMax, but q still has capacity for a foreground unary.
     const bounded = await acquireHttpBudget(request('q', 'foreground', {
       queueDeadlineAt: Date.now() + 5_000,
     }))
@@ -701,4 +701,56 @@ test('the follow deadline is ONE 2s budget across renderer and control-plane', (
   const pattern = /export const DEFAULT_FOLLOW_TIMEOUT_MS = 2_000/u
   assert.match(rendererSrc, pattern, 'renderer follow deadline stays 2s')
   assert.match(proxySrc, pattern, 'proxy follow deadline stays 2s')
+})
+
+test('a stalled remote leaves room for a healthy interaction across unary and bundle dispatch', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
+  const unary = request('dsh-wan', 'foreground')
+  const bundle = { sourceId: 'dsh-wan', lane: 'background', kind: 'bundle' } as const
+  for (const [first, second, third] of [
+    [unary, unary, unary],
+    [request('dsh-wan', 'background'), unary, unary],
+    [bundle, bundle, unary],
+    [unary, unary, bundle],
+    [bundle, unary, bundle],
+    [unary, bundle, unary],
+  ] as const) {
+    resetHttpBudgetForTests()
+    try {
+      const slow = granted(await acquireHttpBudget(first))
+      const held = granted(await acquireHttpBudget(second))
+      const queued = acquireHttpBudget(third)
+      const peerRead = acquireHttpBudget(request('gateway-peer', 'foreground', { queueDeadlineAt: Date.now() + 50 }))
+      const local = granted(await acquireHttpBudget(request('local', 'local')))
+      t.mock.timers.tick(380)
+      const peer = granted(await peerRead)
+      assert.equal(peer.queuedMs, 0)
+      assert.equal(local.queuedMs, 0)
+      assert.equal(readHttpBudgetStats().queued, 1)
+      slow.slot.release()
+      const next = granted(await queued)
+      assert.equal(next.queuedMs, 380)
+      for (const item of [next, held, peer, local]) item.slot.release()
+      assert.equal(readHttpBudgetStats().inflight, 0)
+    } finally {
+      resetHttpBudgetForTests()
+    }
+  }
+})
+
+test('a single remote slot can still serve both bundles and unary requests in turn', async () => {
+  const restore = configureHttpBudgetForTests({ totalMax: 2, localReserve: 1 })
+  try {
+    const bundle = granted(await acquireHttpBudget({ sourceId: 'remote', lane: 'background', kind: 'bundle' }))
+    const waiting = acquireHttpBudget(request('remote', 'foreground'))
+    const local = granted(await acquireHttpBudget(request('local', 'local')))
+    assert.equal(readHttpBudgetStats().queued, 1)
+    bundle.slot.release()
+    granted(await waiting).slot.release()
+    local.slot.release()
+    assert.equal(readHttpBudgetStats().inflight, 0)
+  } finally {
+    resetHttpBudgetForTests()
+    restore()
+  }
 })

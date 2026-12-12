@@ -1,16 +1,12 @@
-/**
- * Hidden-tab polling gate + visibility seam unit tests — pure
- * Node, no document, no sidebar bridge: the gate and the injectable face
- * live in the dependency-free visibility-gate.ts module on purpose (the
- * coordinator only passes the seam through; its start()/stop() wiring is
- * covered by typecheck and the code review — the bridge it imports cannot
- * load under plain node).
- */
-
-import { test } from 'node:test'
+/** Page visibility and the real coordinator, with an in-memory roster and snapshot RPC. */
+import { test, type TestContext } from 'node:test'
+import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core'
+import { gitCoordinator, refreshSource } from '../../src/shared/coordinator.ts'
+import { GitWorktreeRpcError, gitWorktreeApi } from '../../src/shared/git-api.ts'
+import { NOT_DISPATCHED_CODE } from '../../src/shared/not-dispatched.ts'
 import assert from 'node:assert/strict'
 import {
-  isPollEligible, visibilityEvents, browserVisibility, __setVisibilityEventsForTests,
+  isPollEligible, visibilityEvents, browserVisibility, setGitVisibilityEvents,
   type VisibilityEvents,
 } from '../../src/shared/visibility-gate.ts'
 
@@ -51,7 +47,7 @@ test('isPollEligible: hidden gates the 30s refresh, visible runs it', () => {
 
 test('visibility seam: injection replaces the reader, undefined restores the browser default', () => {
   const fake = fakeVisibility()
-  __setVisibilityEventsForTests(fake.events)
+  setGitVisibilityEvents(fake.events)
   try {
     // The coordinator reads the LIVE injectable, so the fake's state is what
     // the polling gate sees.
@@ -59,7 +55,7 @@ test('visibility seam: injection replaces the reader, undefined restores the bro
     fake.setVisibility('visible')
     assert.equal(visibilityEvents.read(), 'visible', 'the seam serves the fake reader')
   } finally {
-    __setVisibilityEventsForTests(undefined)
+    setGitVisibilityEvents(undefined)
   }
   // Restored default is the browser face (document — not exercised here, the
   // assertion is only that the injectable slot points back at the default).
@@ -68,7 +64,7 @@ test('visibility seam: injection replaces the reader, undefined restores the bro
 
 test('visibility seam: onChange registers and the returned unsubscribe is symmetric', () => {
   const fake = fakeVisibility()
-  __setVisibilityEventsForTests(fake.events)
+  setGitVisibilityEvents(fake.events)
   try {
     const unsubscribe = visibilityEvents.onChange(() => {})
     assert.equal(fake.registered(), true, 'onChange registers the listener')
@@ -76,6 +72,115 @@ test('visibility seam: onChange registers and the returned unsubscribe is symmet
     assert.equal(fake.unsubscribed(), true, 'the returned unsubscribe is invoked')
     assert.equal(fake.registered(), false, 'listener is cleared')
   } finally {
-    __setVisibilityEventsForTests(undefined)
+    setGitVisibilityEvents(undefined)
   }
 })
+
+function server(id: string, workspace = 'one'): ChamberServerAggregate {
+  return {
+    id, label: id, kind: 'dsh', transport: 'ssh', phase: 'ready', connected: true,
+    sourceFingerprint: id, updatedAt: 0, workspaces: [{ id: workspace, title: workspace, sessions: [] }],
+  }
+}
+
+function setup(t: TestContext, initial: DocumentVisibilityState, read: () => Promise<void> = async () => {}) {
+  const fake = fakeVisibility()
+  fake.setVisibility(initial)
+  setGitVisibilityEvents(fake.events)
+  const reads: string[] = []
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const arms = t.mock.method(globalThis, 'setInterval')
+  const stops = t.mock.method(globalThis, 'clearInterval')
+  t.mock.method(gitWorktreeApi, 'snapshot', async (id: string) => {
+    reads.push(id)
+    await read()
+    return { repos: [], errors: [] }
+  })
+  const detach = gitCoordinator.attach()
+  t.after(() => {
+    chamberBridge.publish([])
+    chamberBridge.setActiveSource(undefined)
+    detach()
+    setGitVisibilityEvents(undefined)
+  })
+  return {
+    reads, fake, detach,
+    intervals: () => arms.mock.callCount() - stops.mock.callCount(),
+    phase(state: DocumentVisibilityState) { fake.setVisibility(state); fake.fire() },
+  }
+}
+
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 12; turn++) await Promise.resolve()
+}
+
+test('hidden startup and roster changes stay idle, resume takes one active-first wave, last detach stops polling', async t => {
+  const { reads, fake, detach, intervals, phase } = setup(t, 'hidden')
+  chamberBridge.publish(['a', 'b', 'c', 'd', 'e'].map(id => server(id)))
+  chamberBridge.setActiveSource('e')
+  assert.equal(intervals(), 0)
+  assert.deepEqual(reads, [])
+  phase('visible')
+  await settle()
+  phase('visible')
+  assert.deepEqual(reads, ['e', 'a', 'b', 'c'])
+  assert.equal(intervals(), 1)
+  t.mock.timers.tick(29_999)
+  assert.equal(reads.length, 4)
+  t.mock.timers.tick(1)
+  assert.equal(reads.length, 6)
+  await settle()
+  phase('hidden')
+  chamberBridge.publish([{ ...server('e'), connected: false }, server('a', 'new')])
+  assert.equal(gitCoordinator.getSource('e').connected, false)
+  assert.equal(intervals(), 0)
+  t.mock.timers.tick(90_000)
+  assert.equal(reads.length, 6)
+  phase('visible')
+  assert.equal(reads.length, 7)
+  assert.equal(intervals(), 1)
+  const release = gitCoordinator.attach()
+  detach()
+  assert.equal(intervals(), 1)
+  release()
+  assert.equal(intervals(), 0)
+  assert.equal(fake.unsubscribed(), true)
+  chamberBridge.publish([server('f')])
+  assert.equal(reads.length, 7)
+})
+
+test('hiding cancels scheduled retries and a late page refusal cannot restart them', async t => {
+  const { reads, phase } = setup(t, 'visible', async () => {
+    throw new GitWorktreeRpcError(NOT_DISPATCHED_CODE, 'page busy')
+  })
+  chamberBridge.publish([server('retry')])
+  await settle()
+  phase('hidden')
+  t.mock.timers.tick(3_000)
+  assert.deepEqual(reads, ['retry'])
+  phase('visible')
+  phase('hidden')
+  await settle()
+  t.mock.timers.tick(30_000)
+  assert.deepEqual(reads, ['retry', 'retry'])
+  phase('visible')
+  await settle()
+  t.mock.timers.tick(3_000)
+  assert.equal(reads.length, 4, 'a fresh visible retry chain starts at 3s')
+})
+
+for (const explicit of [false, true]) {
+  test('a queued roster refresh survives hiding only when a user action also needs it: ' + String(explicit), async t => {
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const { reads, phase } = setup(t, 'visible', () => pending)
+    chamberBridge.publish([server('queued')])
+    chamberBridge.publish([server('queued', 'changed')])
+    phase('hidden')
+    const action = explicit ? refreshSource('queued', true) : undefined
+    release()
+    await action
+    await settle()
+    assert.equal(reads.length, explicit ? 2 : 1)
+  })
+}

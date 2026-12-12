@@ -2,7 +2,7 @@
  * Generic transport runtime: source-agnostic half of the connection manager.
  * Instances carry orthogonal kind/transport; this module owns the generic
  * lifecycle: atomic persisted registry, phase machine (idle/connecting/ready/
- * degraded/error), readiness (TCP + provider verifyUp), and injectable
+ * degraded/error), readiness (listener and endpoint checks), and injectable
  * provider/spawn/probe/allocator/RNG seams. The transport URL never leaves raw.
  * - terminal failures set requiresUserAction and are not auto-retried by default;
  *   the sole exception is a provider-declared terminalRetryable verdict, which gets
@@ -29,7 +29,7 @@ import type { HostKeyGuard, HostKeyProbeOutcome } from './host-key.ts'
 import { EventEmitter } from 'node:events'
 import { spawn } from 'node:child_process'
 import type { SpawnOptions } from 'node:child_process'
-import { signalChild } from './transport-provider.ts'
+import { onTransportChildEnd, stopTransportChild } from './transport-child-shutdown.ts'
 import { clearSshChild, recordSshChild } from './ssh-orphan.ts'
 import net from 'node:net'
 import { dirname } from 'node:path'
@@ -69,12 +69,12 @@ export const RING_BUFFER_LIMIT = 200
 export const RING_LOG_MESSAGE_MAX_CHARS = 4 * 1024
 const RING_LOG_TRUNCATION_SUFFIX = ' … [truncated]'
 
-/** How long the transport listener has to accept TCP (local port / direct endpoint)
- *  before the attempt counts as unreachable. This window bounds REACHABILITY only:
- *  once the port accepts, the identity/composite verify gets its own window. */
+/** Listener readiness window for tunnels and direct endpoints without verifyUp.
+ *  A tunnel's identity exchange has its own deadline after listener readiness.
+ *  A direct verifier starts immediately with its own deadline. */
 export const READY_TIMEOUT_MS = 10_000
 
-/** Authentication / composite-verify window once the endpoint accepts TCP. The
+/** Authentication / composite-verify window, including direct connections. The
  *  connect-time verify budget is max(this, provider.verifyUpBudgetMs + cushion), so a
  *  slow multi-exchange gateway login is never judged by the 10s reachability window. */
 export const AUTH_READY_TIMEOUT_MS = 20_000
@@ -89,8 +89,8 @@ export const VERIFY_BUDGET_CUSHION_MS = 5_000
  * (gateway password flow: login 10s → probe 5s → 401 → re-login 10s → re-probe 5s =
  * 30s, declared 35s); the cushion keeps the manager's outer deadline behind that
  * declared flow, and the authentication window is the floor for single-exchange
- * providers. The total attempt deadline is therefore
- * READY_TIMEOUT_MS + this budget, never just READY_TIMEOUT_MS.
+ * providers. The separate listener readiness window only applies when
+ * the transport has to wait for a local forward before verifying.
  */
 export function connectVerifyBudgetMs(
   authReadyTimeoutMs: number,
@@ -204,9 +204,9 @@ export interface TransportManagerDeps {
   /** `socketPath` present = dial the UDS listener (port/host are then display
    *  facts only); absent = TCP. */
   portProbe?: (port: number, opts?: { timeoutMs?: number; host?: string; socketPath?: string }) => Promise<boolean>
-  /** One-shot endpoint identity verification; defaults to the provider's
-   *  verifyUp. Runs after the port probe reports the endpoint up and before the
-   *  phase may become ready. Injectable so tests can fake it. */
+  /** Endpoint identity verification, defaulting to the provider's verifyUp.
+   *  Direct providers with verifyUp dial the target as part of verification.
+   *  A tunnel first needs its local listener. */
   verifyProbe?: (spec: TransportInstanceSpec, endpoint: TransportProbeEndpoint, signal?: AbortSignal) => Promise<TransportVerifyResult>
   allocatePort?: () => Promise<number>
   /** Injectable RNG for the jittered reconnect backoff (tests pass a fixed value). */
@@ -528,13 +528,9 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
   const execChildren = new Set<SpawnedProcess>()
   /** Teardown gate: after dispose starts, no path may create a new child. */
   let disposed = false
-  /** Exec-child SIGTERM → SIGKILL escalations: same grace as tunnel children;
-   *  disposeAsync waits for both — a SIGTERM-ignoring ssh exec must not survive quit. */
-  const execKillEscalations = new Map<SpawnedProcess, ReturnType<typeof setTimeout>>()
-  /** Global tunnel escalation tracker: instance state may be deleted as soon as
-   *  its row is removed, but app shutdown must still wait for that generation's
-   *  SIGKILL/real exit and askpass-lease release. */
-  const tunnelKillEscalations = new Map<SpawnedProcess, ReturnType<typeof setTimeout>>()
+  // A removed row can still own a live process. Track the child's exit
+  // independently of the registry, including attempts retired during spawn.
+  const pendingExits = new Set<Promise<void>>()
   const bus = new EventEmitter()
   function sameOperationalSpec(left: TransportInstanceSpec | undefined, right: TransportInstanceSpec): boolean {
     return left !== undefined
@@ -669,44 +665,17 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     }
   }
 
-/** Arm the SIGTERM → SIGKILL escalation for ONE specific child: only that child's
- *  exit clears it, and arming another child never cancels a pending one — a
- *  SIGTERM-ignoring child always gets its SIGKILL. */
-  function armKillEscalation(child: SpawnedProcess) {
-    // One non-renewable deadline per child; repeated disconnect cannot postpone it.
-    if (tunnelKillEscalations.has(child)) return
-    const timer = setTimeout(() => {
-      // Keep the GLOBAL entry until the actual child exit/error, so disposeAsync
-      // cannot return between SIGKILL and the askpass-lease release.
-      signalChild(child, 'SIGKILL')
-    }, disconnectGraceMs)
-    timer.unref?.()
-    tunnelKillEscalations.set(child, timer)
+  function stopChild(child: SpawnedProcess): void {
+    const exit = stopTransportChild(child, disconnectGraceMs)
+    if (pendingExits.has(exit)) return
+    pendingExits.add(exit)
+    void exit.then(() => { pendingExits.delete(exit) })
   }
 
-  /** A child lifecycle terminal event owns both escalation indexes; also used for a
-   *  spawn `error`, which Node may emit without a later `exit` — retaining it
-   *  would make shutdown wait for a process that was never created. */
-  function clearTunnelKillEscalation(child: SpawnedProcess) {
-    const escalation = tunnelKillEscalations.get(child)
-    if (escalation !== undefined) {
-      clearTimeout(escalation)
-      tunnelKillEscalations.delete(child)
-    }
-  }
-
-  /** Arm one non-renewable SIGTERM → SIGKILL deadline for an exec child:
-   *  disconnect(), repeated disconnects and dispose() share the map, so none can
-   *  postpone the deadline or deliver a second manager-owned KILL. */
-  function armExecKillEscalation(child: SpawnedProcess) {
-    if (execKillEscalations.has(child)) return
-    const timer = setTimeout(() => {
-      // Keep tracking until the child lifecycle reports exit/error; the grace
-      // timer merely requests termination.
-      signalChild(child, 'SIGKILL')
-    }, disconnectGraceMs)
-    timer.unref?.()
-    execKillEscalations.set(child, timer)
+  function stopTunnel(state: InstanceState): void {
+    const child = state.child
+    state.child = null
+    if (child !== null) stopChild(child)
   }
 
   /**
@@ -738,11 +707,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       state.reconnectTimer = null
     }
     stopReadyLoop(state)
-    if (state.child !== null) {
-      signalChild(state.child, 'SIGTERM')
-      armKillEscalation(state.child)
-    }
-    state.child = null
+    stopTunnel(state)
     state.localPort = null
     state.socketPath = null
     state.retryAttempt = 0
@@ -835,11 +800,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
         clearTimeout(state.reconnectTimer)
         state.reconnectTimer = null
       }
-      if (state.child !== null) {
-        signalChild(state.child, 'SIGTERM')
-        armKillEscalation(state.child)
-      }
-      state.child = null
+      stopTunnel(state)
       state.localPort = null
       state.socketPath = null
       state.retryAttempt = 0
@@ -853,11 +814,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     const now = Date.now()
     if (state.phase === 'ready') recentDropUntil.set(state, now + RECENT_DROP_WINDOW_MS)
     stopReadyLoop(state)
-    if (state.child !== null) {
-      signalChild(state.child, 'SIGTERM')
-      armKillEscalation(state.child)
-    }
-    state.child = null
+    stopTunnel(state)
     state.localPort = null
     state.socketPath = null
     if (state.retryAttempt >= maxRetryAttempts) {
@@ -926,9 +883,6 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
   } = linkLoop
 
   function onChildExit(id: string, state: InstanceState, child: SpawnedProcess, code: number | null, signal: NodeJS.Signals | null) {
-    // Clear global tracking before registry ownership: removal may already have
-    // deleted the state while this child releases its provider/askpass lease.
-    clearTunnelKillEscalation(child)
     if (!isCurrentState(id, state)) return
     if (state.child !== child) return
     state.child = null
@@ -999,10 +953,7 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       clearTimeout(state.reconnectTimer)
       state.reconnectTimer = null
     }
-    if (state.child !== null) {
-      signalChild(state.child, 'SIGTERM')
-      armKillEscalation(state.child)
-    }
+    stopTunnel(state)
     state.childExited = false
     state.portBindFailed = false
     state.authFailed = false
@@ -1125,18 +1076,15 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
         }
         // Bind provider-owned ephemeral resources to the ACTUAL child lifetime before
         // stale-epoch handling can signal it (Node may emit both error and exit).
-        child.on('exit', releaseTransportLease)
-        child.on('error', releaseTransportLease)
+        onTransportChildEnd(child, releaseTransportLease)
         // Ledger the child BEFORE the stale-epoch branch can signal it: a replaced
         // child that is already in flight must still be reclaimable after a crash.
         recordOrphan(child, spec)
-        child.on('exit', () => clearOrphan(child))
-        child.on('error', () => clearOrphan(child))
+        onTransportChildEnd(child, () => clearOrphan(child))
         if (!isCurrentState(id, state) || state.phase !== 'connecting' || epoch !== state.tunnelEpoch) {
           // A stale epoch (newer attempt took over mid-spawn): the fresh child must
           // still get the SIGKILL escalation or it becomes an unreaped orphan.
-          signalChild(child, 'SIGTERM')
-          armKillEscalation(child)
+          stopChild(child)
           return
         }
         state.child = child
@@ -1234,25 +1182,22 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
           // Spawn failure (e.g. binary missing): terminal, user action. A REPLACED
           // child's late spawn-error must never fail the fresh transport; it may have
           // no exit event, so it ends this child's shutdown/escalation tracking.
-          if (state.child !== child) {
-            clearTunnelKillEscalation(child)
-            return
-          }
+          if (state.child !== child) return
+          state.child = null
           const detail = describeTransportError(error)
           appendLogInternal(state, 'error', `transport spawn error: ${detail}`)
           state.requiresUserAction = true
           failTerminal(id, state, `failed to spawn transport: ${detail}`, true, spawnFailureKind(error))
-          clearTunnelKillEscalation(child)
         })
       }
 
       if (!valid()) return
       const controller = new AbortController()
       state.readyLoop = controller
-      // REACHABILITY deadline only (the port/endpoint must accept TCP). The identity
-      // verification below is a separate phase with its own budget: a slow but
-      // successful composite verify must never be judged by this 10s window, so the
-      // total attempt deadline is this window + the verify budget by construction.
+      // Poll local listeners and endpoints without an identity handshake. A
+      // direct handshake already covers DNS + TCP within its provider budget.
+      // An extra 400ms TCP poll would exclude slower but reachable gateways.
+      const directHandshake = directEndpoint && providerForSpec.verifyUp !== undefined
       let deadline = Date.now() + readyTimeoutMs
       // One bounded extension for a child that is still STARTING (post-KEX auth,
       // PAM/LDAP, forward setup). A TCP/KEX black hole normally exits via ConnectTimeout
@@ -1268,15 +1213,15 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
           if (state.childExited) return
           // A rejecting probe is simply "not up yet" — never a hang or a crash.
           if (firstDirectProbe) { markStarted(); firstDirectProbe = false }
-          const up = await doProbe(probeTarget.port, {
+          const up = directHandshake || await doProbe(probeTarget.port, {
             host: probeTarget.host,
             ...(probeTarget.socketPath === undefined ? {} : { socketPath: probeTarget.socketPath }),
           }).catch(() => false)
           if (controller.signal.aborted || !isCurrentState(id, state) || state.phase !== 'connecting' || epoch !== state.tunnelEpoch) return
           if (up) {
-            // TCP-up is not an honest "the destination is dsh" signal — ANY service
-            // would accept the connection. Verify the destination protocol before
-            // declaring ready, or a non-dsh service presents as a ready instance.
+            // Verify the destination protocol before declaring ready. A direct
+            // handshake starts here synchronously, inside its admission slot.
+            // A tunnel has only proved that the local listener accepts a dial.
             if (doVerify !== undefined) {
               let verification: TransportVerifyResult
               const connectProbeAbort = new AbortController()
@@ -1401,22 +1346,10 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
       const child = doSpawn(command, args, spawnOptions)
       execChildren.add(child)
       state.execChildren.add(child)
-      let trackingReleased = false
-      const releaseTracking = () => {
-        if (trackingReleased) return
-        trackingReleased = true
+      onTransportChildEnd(child, () => {
         execChildren.delete(child)
         state.execChildren.delete(child)
-        // A real exit or spawn failure cancels the pending manager escalation;
-        // askpass keeps its own per-child lease bound to the same lifecycle.
-        const escalation = execKillEscalations.get(child)
-        if (escalation !== undefined) {
-          clearTimeout(escalation)
-          execKillEscalations.delete(child)
-        }
-      }
-      child.on('exit', releaseTracking)
-      child.on('error', releaseTracking)
+      })
       return child
     }
     try {
@@ -1550,19 +1483,11 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     state.probeAbort?.abort()
     state.probeAbort = null
     stopReadyLoop(state)
-    if (state.child !== null) {
-      const child = state.child
-      state.child = null
-      signalChild(child, 'SIGTERM')
-      armKillEscalation(child)
-    }
+    stopTunnel(state)
     // In-flight provider execs belong to this transport: a disconnect cancels them
     // too (late callbacks are stale via the execEpoch bump). Enforce the short
     // disconnect grace — the provider's 120s run timeout is no teardown boundary.
-    for (const child of state.execChildren) {
-      signalChild(child, 'SIGTERM')
-      armExecKillEscalation(child)
-    }
+    for (const child of state.execChildren) stopChild(child)
     // Provider-owned per-instance resources retire with the transport, but SSH
     // askpass generations stay available to SIGTERM-pending children until their
     // leases release. The password survives disconnect/quit; only an explicit clear
@@ -1683,32 +1608,23 @@ export function createTransportManager({ provider, providers, spawnFn, portProbe
     for (const id of [...states.keys()]) disconnect(id)
     // Hygiene sweep: a state that never left ready must not keep a probe timer.
     for (const state of states.values()) cancelReadyVerify(state)
-    for (const child of execChildren) {
-      signalChild(child, 'SIGTERM')
-      // Same SIGTERM → SIGKILL escalation as tunnel children: disposeAsync drains
-      // these, so a SIGTERM-ignoring ssh exec cannot be orphaned at app quit.
-      armExecKillEscalation(child)
-    }
+    for (const child of execChildren) stopChild(child)
     bus.removeAllListeners('status-changed')
     bus.removeAllListeners('verified')
   }
 
-  /** dispose() then wait for every SIGKILL escalation to resolve (the child exits on
-   *  SIGTERM, or the grace-period SIGKILL fires). Without the wait an ssh child
-   *  ignoring SIGTERM would be orphaned — the timers are unref'd. Bounded by
-   *  disconnectGraceMs + 1s. */
-
+  /** Quit waits for real exits, including askpass lease release. A child
+   * that never reports its exit cannot keep the sidecar alive indefinitely. */
   async function disposeAsync(): Promise<void> {
     dispose()
-    const deadline = Date.now() + disconnectGraceMs + 1000
-    await new Promise<void>((resolve) => {
-      const check = () => {
-        const pending = tunnelKillEscalations.size > 0 || execKillEscalations.size > 0
-        if (!pending || Date.now() >= deadline) resolve()
-        else setTimeout(check, 25)
-      }
-      check()
-    })
+    if (pendingExits.size === 0) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, disconnectGraceMs + 1_000) })
+    try {
+      await Promise.race([Promise.all(pendingExits), deadline])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   return {

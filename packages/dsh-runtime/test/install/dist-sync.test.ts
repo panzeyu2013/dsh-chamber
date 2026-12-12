@@ -65,7 +65,7 @@ test('dist/index.js carries the CURRENT probe-contract and prune-rule constant v
   // activation set (a stale pre-migration bundle carries session/list +
   // data.sessions instead).
   const required = dist.REQUIRED_ACTIVATION_PROBES as readonly string[]
-  assert.equal(required.includes('session/canOpenWorkspacePath'), true,
+  assert.equal(required.includes('desktopFiles/canOpen'), true,
     'the committed dist predates the identity probe — rebuild with `pnpm run build:dsh-runtime`')
   assert.equal(required.includes('session/list'), false,
     'the committed dist still probes session/list — rebuild with `pnpm run build:dsh-runtime`')

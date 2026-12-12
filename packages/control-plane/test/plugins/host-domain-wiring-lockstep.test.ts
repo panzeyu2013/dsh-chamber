@@ -186,7 +186,7 @@ function recordingCall(observed: Array<{ method: string; payload: unknown }>): R
       error.code = 'session/not-found'
       throw error
     }
-    if (method === 'session/canOpenWorkspacePath') return { result: { value: true } }
+    if (method === 'desktopFiles/canOpen') return { result: { value: true } }
     if (method === 'settings/describe') return { result: { value: { writable: true, namespaces: [] } } }
     return { result: { value: CANONICAL_DOMAIN_VALUE[method] ?? null } }
   }

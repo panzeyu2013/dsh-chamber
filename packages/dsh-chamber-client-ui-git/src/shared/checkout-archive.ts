@@ -14,7 +14,7 @@
  * the user's confirmation re-sends with `stopActivity`. Nothing here stops work
  * on its own.
  */
-import { pathIsWithin } from '@dsh-chamber/dsh-chamber-client-core'
+import { pathIsWithin, type SessionRow } from '@dsh-chamber/dsh-chamber-client-core'
 
 /** One session fact needed to decide whether it belongs to a checkout. */
 export interface ArchiveSessionFacts {
@@ -22,6 +22,7 @@ export interface ArchiveSessionFacts {
   readonly workingDirectory?: string
   readonly cwd?: string
   readonly parentSessionId?: string
+  readonly origin?: SessionRow['origin']
   readonly title?: string
   /**
    * The host `session.list` provisional blank fact: true until the session's
@@ -98,7 +99,9 @@ export function planCheckoutArchive(
     .map(session => session.sessionId)
   const children = new Map<string, string[]>()
   for (const session of sessions) {
-    if (session.parentSessionId === undefined) continue
+    // A rewind replaces its archived source. It belongs to its own checkout
+    // and must never be archived merely because the old source belonged here.
+    if (session.parentSessionId === undefined || session.origin === 'rewind') continue
     const siblings = children.get(session.parentSessionId)
     if (siblings === undefined) children.set(session.parentSessionId, [session.sessionId])
     else siblings.push(session.sessionId)

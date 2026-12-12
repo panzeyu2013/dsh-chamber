@@ -229,8 +229,8 @@ export function resolveDshEntry(dshWorkspacePath: string, profileFlags: readonly
 /**
  * One spawn attempt: launch the child with the web-profile flags for `port` and
  * wait for readiness (TCP listener, then a successful unified host-identity probe —
- * probeHostIdentity speaks the fixed-size session/canOpenWorkspacePath boolean with
- * a legacy session/list fallback). The child is the dsh process itself — no pnpm
+ * probeHostIdentity speaks the fixed-size desktopFiles/canOpen boolean or its
+ * previous name, then legacy session/list). The child is the dsh process itself — no pnpm
  * wrapper, so there is no grandchild to orphan.
  */
 interface SpawnAttemptOptions {
@@ -952,9 +952,9 @@ async function spawnAttempt({
   const authBootstrapPromise = waitForLaunchToken()
   // The TCP listener comes up before the connection plugin's /api routes, so a unary
   // probe can 404 briefly; retry until success or the listen window expires. Readiness
-  // speaks probeHostIdentity: POST /api/session/canOpenWorkspacePath (zero-arg boolean
-  // Remote, 64 KiB cap), falling back to the legacy session/list probe for runtime trees
-  // that predate the identity method.
+  // speaks probeHostIdentity: POST /api/desktopFiles/canOpen (zero-arg boolean
+  // Remote, 64 KiB cap), trying its previous name on HTTP 404. Two HTTP 404s
+  // allow the legacy session/list probe.
   let lastProbeError: unknown
   let bootstrapRearmed = false
   /** 401→mint 后的第一次重试不再睡 500ms（同一探针实测 1.7–2.6ms）；只免一次，防 401 自旋。 */
