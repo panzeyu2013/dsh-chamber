@@ -9,7 +9,8 @@ import {
   type LocalTaskFacts,
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 
-const LOCK_LEASE_MS = LOCAL_TASK_DRAIN_TIMEOUT_MS + 5_000
+// Cover Swift's full 20s prepare deadline, including the protected host's disposal window.
+const LOCK_LEASE_MS = LOCAL_TASK_DRAIN_TIMEOUT_MS + 10_000
 
 /** Mount on the managed host's private parent channel. There is no Web endpoint. */
 export function installLocalTaskProtection(ctx: Context): void {

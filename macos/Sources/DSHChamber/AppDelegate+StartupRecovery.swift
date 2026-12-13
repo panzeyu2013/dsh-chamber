@@ -325,7 +325,7 @@ extension AppDelegate {
             switch refusal {
             case .unavailable: return NativeText.string(.recoveryTasksUnavailable)
             case .changed: return NativeText.string(.recoveryTasksChanged)
-            case .stopFailed: return NativeText.string(.recoveryWritersUnproven)
+            case .stopUnproven, .stopFailed: return refusal.detail
             }
         }
         let failure = error as? LocalProfileRecovery.Failure ?? .init("write-failed")

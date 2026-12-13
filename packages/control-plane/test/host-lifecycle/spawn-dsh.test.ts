@@ -21,6 +21,7 @@ import { createServer as createNetServer } from 'node:net'
 import { delimiter, isAbsolute, join, relative, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { createControlPlane } from '../../src/index.ts'
 import {
   probePortBusy,
   resolvePlainNodeExecutable,
@@ -217,6 +218,35 @@ async function holdSpawnWindow(count: number): Promise<{ base: number; holders: 
   }
   throw new Error('could not reserve a consecutive loopback port window')
 }
+
+test('protected stop lets the inspected host finish cleanup beyond the ordinary one-second grace', {
+  skip: process.platform === 'win32' && 'POSIX managed host',
+  timeout: 15_000,
+}, async t => {
+  const stateDir = tempDir()
+  const dshWorkspacePath = join(stateDir, 'ws')
+  writeFakeDshEntry(dshWorkspacePath, answeringFakeHostBody([
+    "process.once('SIGTERM', () => setTimeout(() => process.exit(0), 1400))",
+  ]))
+  const plane = createControlPlane({
+    stateDir, dshWorkspacePath, port: 0, dshPortBase: await freeDshPortBase(), logger: silentLogger,
+    safeMode: true, // The fixture has no shipped web template or plugin bundles.
+    localConnectionOptions: { parentIpc: true },
+  })
+  try {
+    await plane.start()
+    await plane.startLocal()
+    const host = plane.localHostIpc
+    assert.ok(host)
+    await Promise.all([once(host.child, 'exit', { signal: t.signal }), plane.stopLocal('protected')])
+    assert.equal(plane.connectionState, 'stopped')
+    assert.equal(host.child.exitCode, 0)
+    assert.equal(host.exitedWithoutForce, true)
+  } finally {
+    await plane.stop()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
 
 test('spawnDsh: an exhausted window records every occupied port with its concrete reason (F1)', async () => {
   const stateDir = tempDir()

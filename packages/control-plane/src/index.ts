@@ -15,7 +15,7 @@
  */
 
 import type { Server } from 'node:http'
-import type { LocalHostIpc } from './spawn-dsh.ts'
+import type { HostStopMode, LocalHostIpc } from './spawn-dsh.ts'
 import type { Duplex } from 'node:stream'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -298,8 +298,8 @@ export interface PlaneHandle {
    * so the first screen finds the instance ready.
    */
   startLocal(): Promise<void>
-  /** Stop the managed local host without tearing down the control plane; resolves after queued/in-flight start and restart writers settle. */
-  stopLocal(): Promise<void>
+  /** Stop after all local writers settle. Protected stops allow extra disposal time after task inspection. */
+  stopLocal(mode?: HostStopMode): Promise<void>
   /**
    * Transactional user-triggered dsh restart: refresh mounted plugins without a
    * stopLocal()+startLocal() pairing. Shares the health state machine's restart
@@ -1311,8 +1311,8 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     },
 
     /** Stop only the local managed host (the HTTP control plane stays up). */
-    stopLocal: async () => {
-      await local.stop()
+    stopLocal: async mode => {
+      await local.stop(mode)
     },
 
     /** Transactional user-triggered dsh restart (design 18 §9.3). */

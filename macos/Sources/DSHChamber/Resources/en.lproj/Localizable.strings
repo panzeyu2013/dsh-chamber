@@ -100,7 +100,7 @@
 "update.tasksLater" = "Install Later";
 "update.tasksUnavailable" = "Chamber could not check local tasks. Wait for the local instance to recover, or stop the instance in Connections before trying again.";
 "update.tasksChanged" = "New local work or a scheduled reminder appeared after confirmation. Check again before continuing.";
-"update.tasksStopFailed" = "Chamber could not verify that the local instance shut down cleanly. Check the local instance and try again.";
+"update.tasksStopFailed" = "The local instance stopped, but Chamber could not confirm that it finished cleaning up. Check your local tasks and try again.";
 
 /* ===== 致命提示标题与正文（AppDelegate.fatalStartup 的用户可见原因；日志仍中文） ===== */
 "fatal.startupFailedTitle" = "%@ failed to start";
@@ -124,7 +124,7 @@
 "recovery.cancel" = "Cancel";
 "recovery.profileBusy" = "Another process is using the local profile. Try again once it has stopped.";
 "recovery.profileUnsafe" = "Chamber could not safely read the local Web profile.";
-"recovery.writersUnproven" = "Chamber could not verify that all local profile writers have stopped.";
+"recovery.writersUnproven" = "Chamber could not confirm that all processes writing local data have stopped. Check the local instance and try again.";
 "recovery.tasksUnavailable" = "Chamber could not check local tasks. Try again once the local instance has settled.";
 "recovery.tasksChanged" = "Local tasks changed after confirmation. Review the tasks and confirm recovery again.";
 "recovery.runtimeUnavailable" = "Chamber could not load the installed dsh runtime's recovery tools.";

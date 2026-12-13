@@ -11,6 +11,15 @@ import XCTest
 @testable import DSHChamber
 
 final class AppUpdaterTests: XCTestCase {
+    func testTaskRefusalDistinguishesUnknownWritersFromStoppedHost() {
+        func detail(_ reason: String) -> String {
+            let error = NSError(domain: "sidecar", code: 1, userInfo: [NSLocalizedDescriptionKey: reason])
+            return UpdateTaskProtection.Refusal(error: error).detail
+        }
+        XCTAssertEqual(detail("update-tasks-stop-unproven"), NativeText.string(.recoveryWritersUnproven))
+        XCTAssertEqual(detail("update-tasks-stop-failed"), NativeText.string(.updateTasksStopFailed))
+    }
+
     /// 增量更新观测面：shell.log 必须记录 Sparkle 实际选择的产物（`*.delta` vs 整包 zip），
     /// 据此可判断「相邻版本走增量、跳版本回退整包」。
     func testDownloadArtifactNameDistinguishesDeltaFromFullArchive() {

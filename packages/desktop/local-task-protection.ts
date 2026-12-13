@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import {
   isLocalTaskFacts,
@@ -12,6 +13,7 @@ import {
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 
 const TASK_REQUEST_TIMEOUT_MS = 1500
+const EXIT_EVENT_TIMEOUT_MS = 1_000
 const INSTALL_HANDOFF_MS = 5000
 const NO_TASKS: LocalTaskFacts = { activeTasks: false, scheduledTasks: false }
 type LocalHostIpc = NonNullable<PlaneHandle['localHostIpc']>
@@ -112,11 +114,18 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
         // The host refuses new requests until stopped. The sidecar also fences local respawn
         // through the same gate used by runtime changes until Swift takes over the quit.
         try {
-          await plane.stopLocal()
+          await plane.stopLocal(host === null ? 'normal' : 'protected')
         } catch {
-          throw new Error('update-tasks-stop-failed')
+          throw new Error('update-tasks-stop-unproven')
         }
-        if (host !== null && !host.exitedWithoutForce) throw new Error('update-tasks-stop-failed')
+        if (host !== null) {
+          // The OS group probe can settle before Node delivers this child's exit status.
+          // Keep the respawn fence up and use only the inspected generation's evidence.
+          if (host.child.exitCode === null && host.child.signalCode === null) {
+            await once(host.child, 'exit', { signal: AbortSignal.timeout(EXIT_EVENT_TIMEOUT_MS) }).catch(() => {})
+          }
+          if (!host.exitedWithoutForce) throw new Error('update-tasks-stop-failed')
+        }
         const expiresAt = Date.now() + INSTALL_HANDOFF_MS
         setTimeout(() => {
           preparing = false

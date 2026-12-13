@@ -17,11 +17,12 @@ enum UpdateTaskProtection {
     }
 
     enum Refusal: Error {
-        case unavailable, changed, stopFailed
+        case unavailable, changed, stopUnproven, stopFailed
 
         init(error: Error) {
             switch error.localizedDescription {
             case "update-tasks-changed": self = .changed
+            case "update-tasks-stop-unproven": self = .stopUnproven
             case "update-tasks-stop-failed": self = .stopFailed
             default: self = .unavailable
             }
@@ -31,6 +32,7 @@ enum UpdateTaskProtection {
             switch self {
             case .unavailable: return NativeText.string(.updateTasksUnavailable)
             case .changed: return NativeText.string(.updateTasksChanged)
+            case .stopUnproven: return NativeText.string(.recoveryWritersUnproven)
             case .stopFailed: return NativeText.string(.updateTasksStopFailed)
             }
         }
@@ -56,11 +58,12 @@ enum UpdateTaskProtection {
     }
 
     static func prepare(token: String, using bridge: BridgeClient) async throws {
+        // Allow for request drain (10s), TERM/KILL (4s + 1s), and a late child exit event (1s).
         let reply = try await bridge.invoke(
             method: HostInboundMethod.updateTasks,
             payload: .object([
                 "action": .string("prepare"), "token": .string(token),
-            ]), timeout: 15)
+            ]), timeout: 20)
         guard case .object(let result) = reply,
             case .number(let expiresAt)? = result["expiresAt"],
             expiresAt > Date().timeIntervalSince1970 * 1000

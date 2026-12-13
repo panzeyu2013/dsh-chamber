@@ -19,7 +19,7 @@ import {
   spawnDsh,
   type SpawnDshOptions,
 } from './spawn-dsh.ts'
-import type { LocalHostIpc } from './spawn-dsh.ts'
+import type { HostStopMode, LocalHostIpc } from './spawn-dsh.ts'
 import { clearAuthCookie } from './browser-auth-cookie.ts'
 import { probeHostIdentity as probeHostIdentityFn } from './dsh-client.ts'
 import { createHostLogWriter } from './host-logs.ts'
@@ -62,7 +62,7 @@ export interface SpawnedDsh {
   ipc?: LocalHostIpc
   /** The managed host pid (the durable ledger identity), when the spawn layer knows it. */
   readonly pid?: number
-  stop(): Promise<void>
+  stop(mode?: HostStopMode): Promise<void>
 }
 
 /**
@@ -209,7 +209,7 @@ export interface LocalConnection {
    */
   acceptsNewRequests(): boolean
   start(): Promise<void>
-  stop(): Promise<void>
+  stop(mode?: HostStopMode): Promise<void>
   /**
    * Transactional user-triggered dsh restart: refresh mounted plugins without a
    * stop()+start() pairing. Serialized on the same single-flight as the automatic
@@ -394,7 +394,7 @@ export function createLocalConnection({
    * otherwise keeps the child handle + suspect evidence and returns the coded error the
    * caller must propagate. Nothing may clear the reference/state before this returns.
    */
-  async function retireCurrentChild(context: string): Promise<Error | null> {
+  async function retireCurrentChild(context: string, mode?: HostStopMode): Promise<Error | null> {
     const current = child
     if (current === null) {
       if (writerSuspect === null) return null
@@ -410,7 +410,7 @@ export function createLocalConnection({
     try {
       // Unconditional: an observed leader death (exitCode OR signalCode) says nothing about
       // the detached group — terminateChild's group proof is the only quiescence fact.
-      await current.stop()
+      await current.stop(mode)
     } catch (retireError) {
       const pid = childPid(current) ?? errorPid(retireError)
       const typed = annotateWriterUnknown(
@@ -1147,7 +1147,7 @@ export function createLocalConnection({
      * even with no in-memory child) rejects with the coded writer-quiescence error and
      * never reports 'stopped'.
      */
-    stop(): Promise<void> {
+    stop(mode?: HostStopMode): Promise<void> {
       if (stopPromise !== null) return stopPromise
       if (
         state === 'stopped' &&
@@ -1191,7 +1191,7 @@ export function createLocalConnection({
           )
           // Second (and final) reclamation through the single primitive: unconditional group
           // proof — a leader already observed dead (exitCode/signalCode) still leaves a group.
-          const retired = await retireCurrentChild('stop')
+          const retired = await retireCurrentChild('stop', mode)
           if (retired !== null) {
             setState('error', retired.message)
             throw retired

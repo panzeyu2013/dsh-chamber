@@ -108,7 +108,7 @@
 "update.tasksLater" = "稍后安装";
 "update.tasksUnavailable" = "无法确认本地任务状态。请等待本地实例恢复，或先在连接设置中停止本地实例再重试。";
 "update.tasksChanged" = "确认后出现了新的本地任务、排队消息或定时提醒。请重新检查后再确认。";
-"update.tasksStopFailed" = "未能确认本地实例已正常停止。请检查本地实例后重试。";
+"update.tasksStopFailed" = "本地实例已停止，但无法确认退出前的清理工作已完成。请检查本地任务后重试。";
 
 /* ===== 致命提示标题与正文（AppDelegate.fatalStartup 的用户可见原因；日志仍中文） ===== */
 "fatal.startupFailedTitle" = "%@ 启动失败";
@@ -132,7 +132,7 @@
 "recovery.cancel" = "取消";
 "recovery.profileBusy" = "本地 profile 正被另一进程使用。请等它停止后重试。";
 "recovery.profileUnsafe" = "无法安全读取本地 Web profile。";
-"recovery.writersUnproven" = "无法确认所有本地 profile 写入进程均已停止。";
+"recovery.writersUnproven" = "无法确认写入本地数据的进程是否已全部停止。请检查本地实例后重试。";
 "recovery.tasksUnavailable" = "无法核对本地任务。请等本地实例状态稳定后重试。";
 "recovery.tasksChanged" = "确认后本地任务发生了变化。请重新核对任务并确认恢复。";
 "recovery.runtimeUnavailable" = "无法加载随 dsh 运行时安装的恢复工具。";

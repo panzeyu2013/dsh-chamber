@@ -63,12 +63,11 @@ export function isDshPortBaseValid(value: number): boolean {
   return Number.isInteger(value) && value >= 1 && value <= 65535
 }
 
-/**
- * Grace window between SIGTERM and SIGKILL when stopping a managed host. Kept short
- * so app quit is fast; the host persists session JSONL continuously, so 1s flushes
- * the tail and SIGKILL then releases the port/fds deterministically.
- */
+/** Ordinary TERM grace and the maximum wait for group removal after KILL. */
 export const TERMINATE_GRACE_MS = 1_000
+/** Allow profile disposal after task inspection, short of dsh's own 5s force-exit timer. */
+const PROTECTED_TERM_GRACE_MS = 4_000
+export type HostStopMode = 'normal' | 'protected'
 
 /** Maximum spawn attempts (port +1 per retry). */
 export const MAX_SPAWN_ATTEMPTS = 5
@@ -249,7 +248,7 @@ interface SpawnAttemptOptions {
   observeHostSpawn?: SpawnDshOptions['observeHostSpawn']
   signal?: AbortSignal
   pidRecordWriter: typeof writePidRecord
-  terminateChildFn: (child: ChildProcess) => Promise<void>
+  terminateChildFn: typeof terminateChild
 }
 
 export const DSH_SPAWN_NON_RETRYABLE_CODE = 'dsh_spawn_non_retryable'
@@ -451,11 +450,12 @@ function readinessAttemptError(
 
 async function terminateAndProveQuiet(
   child: ChildProcess,
-  terminateChildFn: (child: ChildProcess) => Promise<void>,
+  terminateChildFn: typeof terminateChild,
   context: string,
+  mode: HostStopMode = 'normal',
 ): Promise<void> {
   try {
-    await terminateChildFn(child)
+    await terminateChildFn(child, mode === 'protected' ? PROTECTED_TERM_GRACE_MS : TERMINATE_GRACE_MS)
   } catch (error) {
     throw writerQuiescenceUnknown(child, context, error)
   }
@@ -1182,7 +1182,7 @@ export async function terminateChild(child: ChildProcess, graceMs = TERMINATE_GR
     if (await waitForManagedGroupExit(child, graceMs)) return
     forcedStops.add(child)
     signalManagedGroup(child, pid, 'SIGKILL')
-    if (await waitForManagedGroupExit(child, graceMs)) return
+    if (await waitForManagedGroupExit(child, Math.min(graceMs, TERMINATE_GRACE_MS))) return
     throw new SpawnLifecycleError(
       DSH_WRITER_QUIESCENCE_UNKNOWN_CODE,
       `dsh process group ${pid} did not exit after SIGKILL`,
@@ -1223,7 +1223,7 @@ export interface SpawnDshOptions {
   /** Injectable ledger writer for deterministic lifecycle-failure tests. */
   pidRecordWriter?: typeof writePidRecord
   /** Injectable terminator for deterministic residual-writer tests. */
-  terminateChildFn?: (child: ChildProcess) => Promise<void>
+  terminateChildFn?: typeof terminateChild
 }
 
 /** The opted-in parent's private channel and its generation's exit evidence. */
@@ -1240,7 +1240,7 @@ export interface SpawnedHost {
   baseUrl: string
   /** The detached leader pid (the durable ledger identity); null when the spawn layer has none. */
   pid: number | null
-  stop(): Promise<void>
+  stop(mode?: HostStopMode): Promise<void>
 }
 
 /** Spawn a ready dsh host on a free port from DEFAULT_DSH_START_PORT upward. */
@@ -1331,10 +1331,10 @@ export async function spawnDsh({
             }
           : {}),
         pid: spawned.child.pid ?? null,
-        stop: async () => {
+        stop: async mode => {
           // The browser-auth cookie dies with the child.
           clearAuthCookie(spawned.baseUrl)
-          await terminateAndProveQuiet(spawned.child, terminateChildFn, 'managed host stop failed')
+          await terminateAndProveQuiet(spawned.child, terminateChildFn, 'managed host stop failed', mode)
           const pid = spawned.child.pid
           // terminateChild rejects on residual group liveness, so a failed proof leaves
           // this record for the startup reaper/fail-closed gate.
