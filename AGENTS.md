@@ -20,6 +20,10 @@ This file is an action guide, not a record: purpose, hard facts, and the flows w
 
 ## Execution Flows
 
+### After editing Chamber source
+
+Run `pnpm run quality` before committing and read the counts even on exit 0. For full diagnostics use `pnpm run lint` (Oxlint), `pnpm run fmt:check` (Oxfmt) or `pnpm run lint:swift` (Swift format). These read-only checks accept paths and run separately from `check:static` and `check:full`. See [scope and exclusions](./docs/DEVELOPMENT.md#22-克隆与安装).
+
 ### Before release
 
 - Read and execute `docs/checklists/release/release-checklist.md` — any ❌ blocks the release (version, preflight, changelog/i18n, full suite on the exact release commit, build, tag, CI dry-run first). Changes to packaged modules, build scripts, `build.files` or `extraResources` additionally require `docs/checklists/release/packaging-closure-checklist.md`; the release workflow is policy-tested (`pnpm run test:release-workflow`).

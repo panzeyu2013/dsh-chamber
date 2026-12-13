@@ -9,6 +9,8 @@ description: Select verification for a dsh-chamber change. Use before committing
 
 ## 工作方法
 
+改过自有源码时，提交前单独运行 `pnpm run quality`，可追加文件或目录缩小范围。它会汇总 Oxlint、Oxfmt 和可用的 Swift 格式检查。即使退出码为 0 也要看提示数和格式差异数，用 `pnpm run lint`、`pnpm run fmt:check` 或 `pnpm run lint:swift` 展开对应明细。核对改动涉及的文件，记录跳过项。这些只读检查独立于 `static` 和 `full`。 [范围和工具链](../../../docs/DEVELOPMENT.md#22-克隆与安装)
+
 ```sh
 node scripts/gates/runners/run-checks.mjs static --list
 ```
