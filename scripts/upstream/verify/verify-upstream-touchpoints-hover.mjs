@@ -26,8 +26,8 @@
  *      FIX, not the racy shape. One bare, ref-guarded or disjunctive occurrence
  *      means the premise may be gone and a human must adjudicate — it is NOT
  *      auto-passed;
- *   2. the racy OPEN shape is still there: the dwell timer that opens the card
- *      re-checks NOTHING about the pointer, and its callback may hold only the
+ *   2. the racy OPEN shape is still there: neither dwell timer re-checks
+ *      pointer presence at expiry. Each callback may hold only the
  *      open call plus a `= null` cleanup of the very timer ref the dwell
  *      assignment writes (any other member write — e.g. `intentRef.current =
  *      true` — is a repair and reads as drift). The timer is identified by its
@@ -38,8 +38,8 @@
  *      race has two ends, and the minimal upstream fix on the OPEN end —
  *      `if (!insideRef.current) return` inside the dwell callback — would leave
  *      `onPointerLeave` byte-identical, so a close-side-only gate would keep
- *      printing ✓ after the retirement condition was met. Zero dwell timers
- *      (the open path was rewritten) and several candidates are DRIFT too;
+ *      printing ✓ after the retirement condition was met. Each path must own
+ *      exactly one timer: pointer entry and the pinned re-enable effect;
  *   3. NO post-commit dismissal outside the pinned set may appear: every
  *      `useEffect`/`useLayoutEffect`/`useInsertionEffect` callback in the
  *      component that closes or moves the phase must be one of the pinned
@@ -705,11 +705,16 @@ export function openCallbackDrift(callback, timerRef = null) {
   const statements = callbackStatements(callback)
   if (statements.length === 0) return { drift: true, statement: '', detail: 'dwell 回调体为空' }
   const cleanup = cleanupWriteOf(timerRef)
+  let opens = 0
   for (const statement of statements) {
-    if (OPEN_CALL.test(statement)) continue
+    if (OPEN_CALL.test(statement)) {
+      opens++
+      continue
+    }
     if (cleanup !== null && statement.replace(/\s+/g, '') === cleanup) continue
     return { drift: true, statement, detail: `回调里多出了「${statement}」` }
   }
+  if (opens !== 1) return { drift: true, statement: callback, detail: `dwell 回调调用 setPhase 共 ${opens} 次` }
   return { drift: false, statement: '', detail: '' }
 }
 
@@ -782,32 +787,32 @@ export function dwellOpenTimers(code) {
  * Whether the OPEN path still lacks a pointer-presence re-check — i.e. whether
  * the racy half this port compensates for is still there.
  *
- * STRICT on purpose: zero dwell timers (the open path was rewritten) and several
- * candidates (an ambiguous/duplicated open path) are both DRIFT, never a pass —
- * the day upstream fixes the race from this side, a maintainer must retire the
- * port or re-adjudicate it, and a structural rewrite deserves the same review.
- * The same goes for a callback that has grown beyond "open the card (+ clean up
- * its own timer ref)": the verdict says only that the shape moved, never which
- * of the two it was.
+ * Check both owners as well as the total. A duplicated pointer-enter timer
+ * must never stand in for the re-enable timer, or vice versa. The re-enable
+ * effect reads hoveredRef before scheduling. The race is at timer expiry.
  * @param {string} component - the `HoverCard` component body (code-only).
  * @returns {{ racy: boolean, detail: string }} verdict + human-readable detail.
  */
 export function racyOpenPathShape(component) {
   const timers = dwellOpenTimers(component)
-  if (timers.length === 0) {
+  const enters = jsxArrowHandlers(component, 'onPointerEnter')
+  const resumes = postCommitCallbacks(component).filter(
+    callback => callback.replace(/\s+/g, ' ').trim() === REENABLE_EFFECT,
+  )
+  if (
+    timers.length !== 2 ||
+    enters.length !== 1 ||
+    dwellOpenTimers(enters[0].body).length !== 1 ||
+    resumes.length !== 1
+  ) {
     return {
       racy: false,
-      detail: "找不到「openDelayMs dwell 定时器里 setPhase('open')」这一 OPEN 路径（已改写/移除）",
+      detail: `openDelayMs 定时器共 ${timers.length} 处，指针进入和重新启用必须各有一处，生效点不唯一或已改写`,
     }
   }
-  if (timers.length > 1) {
-    return {
-      racy: false,
-      detail: `有 ${timers.length} 处以 openDelayMs 为延迟的 setTimeout 会开卡，生效点不唯一`,
-    }
-  }
-  const drift = openCallbackDrift(timers[0].callback, timers[0].timerRef)
-  if (drift.drift) {
+  for (const timer of timers) {
+    const drift = openCallbackDrift(timer.callback, timer.timerRef)
+    if (!drift.drift) continue
     return {
       racy: false,
       detail:
@@ -888,6 +893,11 @@ export function postCommitCallbacks(code) {
   return found
 }
 
+// Owner disabling dismisses the card. A pointer still inside on re-enable
+// starts a fresh dwell without rechecking that pointer when the timer fires.
+const REENABLE_EFFECT =
+  "() => { const wasDisabled = prevDisabledRef.current prevDisabledRef.current = disabled if (disabled) { clearTimer() cancelClose() close() return } if (wasDisabled && hoveredRef.current) { cancelClose() clearTimer() timerRef.current = setTimeout(() => { setPhase('') }, openDelayMs) } }, [disabled, openDelayMs, cancelClose, clearTimer, close]"
+
 /**
  * The post-commit dismissal callbacks pinned in the frozen HoverCard, as
  * whitespace-normalized code-only first-argument regions (the FULL argument
@@ -902,8 +912,7 @@ export function postCommitCallbacks(code) {
 export const PINNED_POST_COMMIT_DISMISSALS = [
   // Preview fade: closing -> closed through a nested timer.
   "() => { if (!closing) return const timer = setTimeout(() => { setPhase('') }, PREVIEW_FADE_MS) return () => { clearTimeout(timer) } }, [closing]",
-  // Owner disabling mid-hover (menu opened, drag started).
-  '() => { if (!disabled) return clearTimer() cancelClose() close() }, [disabled, cancelClose, close]',
+  REENABLE_EFFECT,
   // Escape keydown: the dismissal rides a nested keydown listener.
   "() => { if (!open || (variant !== '' && !inline)) return const dismiss = (event: KeyboardEvent): void => { if (event.key !== '') return if (inline) event.stopPropagation() clearTimer() cancelClose() close() } window.addEventListener('', dismiss, inline) return () => { window.removeEventListener('', dismiss, inline) } }, [open, variant, inline, cancelClose, close]",
 ]
@@ -923,9 +932,8 @@ export const PINNED_POST_COMMIT_DISMISSALS = [
  * returns the whole argument list, deps included). The previous rule required a
  * literal .current read inside the callback, so moving the pointer fact to
  * module scope or behind a helper defeated it; here the drift is the dismissal
- * itself. The pinned dismissal callbacks that do NOT read pointer state
- * (owner-disable, Escape) are admitted by the whitelist; ref bookkeeping that
- * never dismisses is not this shape and stays green.
+ * itself. The pinned owner effect only consults the pointer to restart dwell.
+ * Ref bookkeeping that never dismisses stays green.
  * @param {string} component - the HoverCard component body (code-only).
  * @param {string | null} armName - identifier from {@link pointerGraceArmName}.
  * @returns {{ recheck: boolean, detail: string }} verdict + human-readable detail.
@@ -1144,7 +1152,7 @@ export function hoverPortVerdict({ upstreamHoverCard, upstreamPointerGrace, cham
     ok: true,
     failures: [],
     summary:
-      "✓ C15 hover 移植保鲜: 上游竞态两侧形状仍在（OPEN: openDelayMs dwell 回调只 setPhase('open')" +
+      "✓ C15 hover 移植保鲜: 上游竞态两侧形状仍在（OPEN: 指针进入和重新启用的 dwell 回调只 setPhase('open')" +
       '（至多把该 timer ref 清成 null）、不复查指针在场；' +
       'CLOSE: onPointerLeave 的 arm 只在直接/合取含已提交 open 的守卫内、不接受 || 析取；' +
       'post-commit: 组件体内无白名单外的关闭/相位回调）' +

@@ -6962,94 +6962,6 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1
 
-  vendor/harness-packages/@deepseek-ai/dsh-client-ui-rewind:
-    dependencies:
-      '@deepseek-ai/dsh-brand':
-        specifier: workspace:*
-        version: link:../dsh-brand
-      '@deepseek-ai/dsh-typert-protocol':
-        specifier: workspace:*
-        version: link:../dsh-typert-protocol
-      zod:
-        specifier: 4.6.6
-        version: 4.6.6
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: workspace:~
-        version: link:../cordis
-      '@deepseek-ai/dsh-agent':
-        specifier: workspace:*
-        version: link:../dsh-agent
-      '@deepseek-ai/dsh-agent-default-model':
-        specifier: workspace:*
-        version: link:../dsh-agent-default-model
-      '@deepseek-ai/dsh-agent-loop-testkit':
-        specifier: workspace:*
-        version: link:../dsh-agent-loop-testkit
-      '@deepseek-ai/dsh-agent-preset-registry':
-        specifier: workspace:*
-        version: link:../dsh-agent-preset-registry
-      '@deepseek-ai/dsh-api-remotes':
-        specifier: workspace:*
-        version: link:../dsh-api-remotes
-      '@deepseek-ai/dsh-api-session-controller':
-        specifier: workspace:*
-        version: link:../dsh-api-session-controller
-      '@deepseek-ai/dsh-client-locale':
-        specifier: workspace:*
-        version: link:../dsh-client-locale
-      '@deepseek-ai/dsh-client-store':
-        specifier: workspace:*
-        version: link:../dsh-client-store
-      '@deepseek-ai/dsh-client-test-runtime':
-        specifier: workspace:*
-        version: link:../dsh-client-test-runtime
-      '@deepseek-ai/dsh-client-ui-chat':
-        specifier: workspace:*
-        version: link:../dsh-client-ui-chat
-      '@deepseek-ai/dsh-client-ui-layout':
-        specifier: workspace:*
-        version: link:../dsh-client-ui-layout
-      '@deepseek-ai/dsh-client-ui-primitives':
-        specifier: workspace:*
-        version: link:../dsh-client-ui-primitives
-      '@deepseek-ai/dsh-client-ui-renderer':
-        specifier: workspace:*
-        version: link:../dsh-client-ui-renderer
-      '@deepseek-ai/dsh-client-ui-slots':
-        specifier: workspace:*
-        version: link:../dsh-client-ui-slots
-      '@deepseek-ai/dsh-client-ui-workspace':
-        specifier: workspace:*
-        version: link:../dsh-client-ui-workspace
-      '@deepseek-ai/dsh-llm':
-        specifier: workspace:*
-        version: link:../dsh-llm
-      '@deepseek-ai/dsh-session':
-        specifier: workspace:*
-        version: link:../dsh-session
-      '@deepseek-ai/dsh-session-projection':
-        specifier: workspace:*
-        version: link:../dsh-session-projection
-      '@deepseek-ai/dsh-session-query':
-        specifier: workspace:*
-        version: link:../dsh-session-query
-      '@deepseek-ai/dsh-session-store':
-        specifier: workspace:*
-        version: link:../dsh-session-store
-      '@deepseek-ai/dsh-workspace':
-        specifier: workspace:*
-        version: link:../dsh-workspace
-      '@testing-library/react':
-        specifier: ^16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.2.4(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.3.1
-        version: 19.3.1(react@19.3.1)
-
   vendor/harness-packages/@deepseek-ai/dsh-client-ui-schedule:
     devDependencies:
       '@deepseek-ai/cordis':
@@ -10001,6 +9913,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:*
         version: link:../dsh-error
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../dsh-session
       '@deepseek-ai/dsh-subprocess':
         specifier: workspace:*
         version: link:../dsh-subprocess

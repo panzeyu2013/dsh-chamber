@@ -1170,10 +1170,8 @@ for (const fork of FORKS) {
 // `clearTimer()` + `if (open) armClose()`），dwell 定时器触发到 React 提交之间
 // 落下的 pointerleave 什么都不 arm，卡片随后挂载而指针已经离开 ⇒ 再无事件能关掉
 // 它。vendor 只读，故修正落在本包；退役条件只有一个
-// ——「上游修掉该竞态」。pin 的 preview/inline 相位机把开卡语句从 setOpen(true)
-// 换成 setPhase('open')，但既不复查指针在场、onPointerLeave 也逐字未变 ⇒ 竞态仍在，
-// 偏差继续保留，以下判据已按相位机形态重新裁决。本门把该条件变成机器判据，读的是
-// **冻结 pin**：
+// ——「上游修掉该竞态」。重新启用时只在计时前读 hoveredRef。指针进入和重新启用
+// 各有一个定时器，到期均不复查指针，离场仍按已提交的 open 收卡。本门核对冻结 pin。
 //   ① 竞态两侧形状仍在——CLOSE：arm 的守卫必须是已提交 open 本身或含 open 的 `&&`
 //      合取（顶层 `||` 析取即红：`open || intentRef.current` / `open || true` 是修复
 //      而非已知形状；裸 arm 与 ref/其他标志守卫同样红）；OPEN：以 openDelayMs 为

@@ -206,8 +206,9 @@ const hoverReplace = (from, to) => replaceOnce(readHoverSource('upstreamHoverCar
 const graceReplace = (from, to) => replaceOnce(readHoverSource('upstreamPointerGrace'), from, to)
 const chamberReplace = (from, to) => replaceOnce(readHoverSource('chamberHoverIntent'), from, to)
 
-/** Real pinned HoverCard whose dwell timer callback body is statements (OPEN-side mutants). */
-const dwellMutant = (statements) => hoverReplace(DWELL_TIMER,
+// Both owners use the same timer text. Only the pointer-enter one follows an else.
+const replaceEntryTimer = replacement => hoverReplace('else ' + DWELL_TIMER, 'else ' + replacement)
+const dwellMutant = (statements) => replaceEntryTimer(
   'timerRef.current = setTimeout(() => { ' + statements + ' }, openDelayMs)')
 
 /** Real pinned HoverCard with effect inserted after the grace binding; moduleScope lands before the declaration. */
@@ -241,10 +242,12 @@ test('C15: the pinned racy shape passes, both ends are locatable and the locked 
   assert.doesNotMatch(code, /\$\{/, 'template expressions are dropped with their literal')
   const body = componentBody(code, 'HoverCard').text
   const timers = dwellOpenTimers(body)
-  assert.equal(timers.length, 1, 'the PREVIEW_FADE_MS close timer must not read as a dwell')
-  assert.equal(timers[0].timerRef, 'timerRef.current', 'the assignment target is the ref whose cleanup is admissible')
-  assert.deepEqual(callbackStatements(timers[0].callback), ["setPhase('')"])
-  assert.equal(openCallbackDrift(timers[0].callback, timers[0].timerRef).drift, false)
+  assert.equal(timers.length, 2, 'entry and re-enable dwell, excluding the PREVIEW_FADE_MS close timer')
+  for (const { callback, timerRef } of timers) {
+    assert.equal(timerRef, 'timerRef.current')
+    assert.deepEqual(callbackStatements(callback), ["setPhase('')"])
+    assert.equal(openCallbackDrift(callback, timerRef).drift, false)
+  }
   assert.equal(racyOpenPathShape(body).racy, true)
   const armName = pointerGraceArmName(body)
   assert.equal(armName, 'armClose', 'the pin aliases the hook arm; a rename must be re-adjudicated')
@@ -344,6 +347,8 @@ test('C15 (OPEN): only a null cleanup of the dwell timer ref is admitted', { ski
   const cleanup = hoverPortVerdict(hoverMutant(dwellMutant("timerRef.current = null; setPhase('open')")))
   assert.equal(cleanup.ok, true, cleanup.failures.join('\n'))
   for (const callback of [
+    'timerRef.current = null',
+    "setPhase('open'); setPhase('open')",
     "intentRef.current = true; setPhase('open')",
     "otherRef.current = null; setPhase('open')",
     "openEpochRef.current += 1; setPhase('open')",
@@ -354,22 +359,36 @@ test('C15 (OPEN): only a null cleanup of the dwell timer ref is admitted', { ski
     assert.match(verdict.failures.join('\n'), /竞态 OPEN 形状已变/)
   }
   // With no assignment target there is no admitted cleanup (fail-closed).
-  const unassigned = hoverPortVerdict(hoverMutant(hoverReplace(DWELL_TIMER,
+  const unassigned = hoverPortVerdict(hoverMutant(replaceEntryTimer(
     "void setTimeout(() => { timerRef.current = null; setPhase('open') }, openDelayMs)")))
   assert.equal(unassigned.ok, false, 'an unassigned dwell timer has no ref whose cleanup is admissible')
 })
 
+test('C15 (OPEN): re-enable owns its own dwell and checks hover only before scheduling', { skip: pinSkip }, () => {
+  const guarded = hoverReplace(DWELL_TIMER, DWELL_TIMER.replace('setPhase', 'if (hoveredRef.current) setPhase'))
+  const missing = hoverReplace(DWELL_TIMER, 'openSoon(openDelayMs)')
+  const duplicateEntry = replaceOnce(missing, 'else ' + DWELL_TIMER, 'else ' + DWELL_TIMER + '\n' + DWELL_TIMER)
+  const moved = replaceOnce(replaceEntryTimer('openSoon(openDelayMs)'), GRACE_BINDING, GRACE_BINDING + '\n' + DWELL_TIMER)
+  for (const mutant of [guarded, missing, duplicateEntry, moved]) {
+    const verdict = hoverPortVerdict(hoverMutant(mutant))
+    assert.equal(verdict.ok, false)
+    assert.match(verdict.failures.join('\n'), /竞态 OPEN 形状已变/)
+  }
+  const changedGate = hoverReplace('wasDisabled && hoveredRef.current', 'wasDisabled')
+  assert.match(hoverPortVerdict(hoverMutant(changedGate)).failures.join('\n'), /白名单外的 post-commit/)
+})
+
 test('C15 (OPEN): a rewritten, duplicated or comment-decoyed open path is drift, never a silent pass', { skip: pinSkip }, () => {
-  const rewritten = hoverPortVerdict(hoverMutant(hoverReplace(DWELL_TIMER, 'openSoon(openDelayMs)')))
+  const rewritten = hoverPortVerdict(hoverMutant(replaceEntryTimer('openSoon(openDelayMs)')))
   assert.equal(rewritten.ok, false, 'an unlocatable open path must not read as "race still present"')
   assert.match(rewritten.failures.join('\n'), /竞态 OPEN 形状已变/)
 
-  const duplicated = hoverPortVerdict(hoverMutant(hoverReplace(DWELL_TIMER,
+  const duplicated = hoverPortVerdict(hoverMutant(replaceEntryTimer(
     DWELL_TIMER + "\n        otherRef.current = setTimeout(() => { setPhase('open') }, openDelayMs)")))
-  assert.equal(duplicated.ok, false, 'two opening timers are ambiguous, not a pass')
+  assert.equal(duplicated.ok, false, 'an extra pointer-enter timer must be reviewed')
   assert.match(duplicated.failures.join('\n'), /生效点不唯一/)
 
-  const comment = hoverPortVerdict(hoverMutant(hoverReplace(DWELL_TIMER,
+  const comment = hoverPortVerdict(hoverMutant(replaceEntryTimer(
     '// upstream once considered: if (!insideRef.current) return\n        ' + DWELL_TIMER)))
   assert.equal(comment.ok, true, comment.failures.join('\n'))
 })

@@ -174,6 +174,53 @@ test('owner gating closes an open card and suppresses the dwell until it clears'
   assert.equal(h.card, true)
 })
 
+test('re-enabling under a stationary pointer restarts a full dwell, including an entry while disabled', () => {
+  for (const state of ['disabled', 'dwelling', 'open']) {
+    const h = harness({ disabled: state === 'disabled', openDelayMs: 800 })
+    h.intent.enter()
+    mock.timers.tick(state === 'open' ? 800 : 799)
+    h.intent.setDisabled(true)
+    mock.timers.tick(2000)
+    assert.equal(h.card, false, state)
+    h.intent.setDisabled(false)
+    mock.timers.tick(799)
+    assert.equal(h.card, false, state)
+    mock.timers.tick(1)
+    assert.equal(h.card, true, state)
+    h.intent.dispose()
+  }
+})
+
+test('a cancelled hover cannot resume when the owner gate clears', () => {
+  for (const cancel of ['leave', 'press', 'dispose', 'page'] as const) {
+    const h = harness({ disabled: true })
+    h.intent.enter()
+    if (cancel === 'page') dismissVisibleRowCard()
+    else h.intent[cancel]()
+    h.intent.setDisabled(false)
+    mock.timers.tick(HOVER_OPEN_DELAY_MS)
+    assert.deepEqual(h.events, [], cancel)
+  }
+  const h = harness()
+  h.intent.enter()
+  mock.timers.tick(HOVER_OPEN_DELAY_MS)
+  h.intent.leave()
+  h.intent.setDisabled(true)
+  h.intent.setDisabled(false)
+  mock.timers.tick(HOVER_OPEN_DELAY_MS)
+  assert.deepEqual(h.events, ['open', 'close'], 'closing during grace must not restart the dwell')
+})
+
+test('a resumed dwell still checks the live anchor at expiry', () => {
+  let hovered = true
+  const h = harness({ disabled: true, canOpen: () => hovered })
+  h.intent.enter()
+  h.intent.setDisabled(false)
+  hovered = false
+  mock.timers.tick(HOVER_OPEN_DELAY_MS)
+  assert.deepEqual(h.events, [])
+})
+
 test('dispose drops pending timers (StrictMode effect cleanups re-run setup)', () => {
   const h = harness()
   h.intent.enter()

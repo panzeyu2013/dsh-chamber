@@ -83,7 +83,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DSH_CHAMBER_DSH_VERSION: 0.3.0-alpha.1
+  DSH_CHAMBER_DSH_VERSION: 0.3.0-rc.1
 
 jobs:
   create-release:

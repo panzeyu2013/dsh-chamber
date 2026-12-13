@@ -19,6 +19,8 @@ assertSingletonModule('hover-intent')
  * mounts its own sidebar tree, and only one card may be visible on the page.
  */
 let visibleCard: (() => void) | null = null
+// Includes pointers waiting for the owner to re-enable a row. A page or
+// source dismissal must forget those entries even while no timer is running.
 const pendingCards = new Set<() => void>()
 
 /** Cancel row hover on a page or source visibility loss, including dwells. */
@@ -71,7 +73,7 @@ export interface HoverIntent {
   leave(): void
   /** A press outside the card: dismiss now, stay closed until the next enter. */
   press(): void
-  /** Owner gating (menu open, drag, inline rename): true closes and suppresses. */
+  /** Closing the owner gate suspends hover. Reopening starts a full dwell if still inside. */
   setDisabled(disabled: boolean): void
   /** Cancel hover and reset the snapshot. The owner may later resume. */
   dispose(): void
@@ -95,8 +97,7 @@ export function createHoverIntent(options: HoverIntentOptions = {}): HoverIntent
   let grace: ReturnType<typeof setTimeout> | null = null
 
   const clearDwell = (): void => {
-    if (dwell === null) return
-    clearTimeout(dwell)
+    if (dwell !== null) clearTimeout(dwell)
     dwell = null
     pendingCards.delete(dismiss)
   }
@@ -132,19 +133,21 @@ export function createHoverIntent(options: HoverIntentOptions = {}): HoverIntent
     for (const listener of listeners) listener()
   }
 
+  const enter = (): void => {
+    clearGrace()
+    if (open || dwell !== null) return
+    bindDismissWatch()
+    pendingCards.add(dismiss)
+    if (disabled) return
+    dwell = setTimeout(() => {
+      dwell = null
+      pendingCards.delete(dismiss)
+      if (canOpen?.() !== false) setOpen(true)
+    }, openDelayMs)
+  }
+
   return {
-    enter(): void {
-      if (disabled) return
-      clearGrace()
-      if (open || dwell !== null) return
-      bindDismissWatch()
-      pendingCards.add(dismiss)
-      dwell = setTimeout(() => {
-        dwell = null
-        pendingCards.delete(dismiss)
-        if (canOpen?.() !== false) setOpen(true)
-      }, openDelayMs)
-    },
+    enter,
     leave(): void {
       clearDwell()
       if (!open || grace !== null) return
@@ -155,8 +158,16 @@ export function createHoverIntent(options: HoverIntentOptions = {}): HoverIntent
     },
     press: dismiss,
     setDisabled(next: boolean): void {
+      if (disabled === next) return
       disabled = next
-      if (next) dismiss()
+      if (disabled) {
+        // Grace means the pointer already left. Only a live hover can resume.
+        const inside = dwell !== null || (open && grace === null)
+        clearDwell()
+        clearGrace()
+        if (inside) pendingCards.add(dismiss)
+        setOpen(false)
+      } else if (pendingCards.has(dismiss)) enter()
     },
     dispose: dismiss,
     isOpen: () => open,
