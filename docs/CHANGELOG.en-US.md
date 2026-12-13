@@ -10,6 +10,29 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.6] - 2026-12-13
+
+### Added
+
+- **Find text and reference sessions.** Press Cmd+F in a conversation to search loaded messages, reasoning and tool output. Drag a session from the sidebar into another composer on the same source to insert a reference. The session status panel can open subagent conversations in the right sidebar.
+- **Return to sessions from the menu bar.** The menu lists recent items by source, with sessions waiting for input ahead of unread completions. Select one to bring back the main window and open that session.
+- **Archive a workspace’s sessions and review code.** The workspace menu can archive all sessions in one action. If any session is running, the entire operation is cancelled. Enable Forge to review GitHub PRs and GitLab MRs from the sidebar. Each source keeps its own review drafts and read markers.
+- **Work with remote files on your Mac.** Save session artifacts or drag them to Finder, preview Office files from local, SSH and gateway sources with Quick Look, or open SSH files with VS Code Remote-SSH. General settings now offer a code preview with search and copy.
+- **Recovery and diagnostics.** When startup fails or the app encounters a serious error, the recovery dialog can offer a restart, Safe Mode, or a way to back up the local plugin configuration and disable third-party plugins. The Help menu locates the latest report on your Mac.
+
+### Changed
+
+- **Bundled dsh updated to `0.3.0-rc.1`.** You can import DeepSeek conversations into a selected source. Word, PowerPoint and Excel guidance now uses `/office`. Update any custom workflows that reference the old Office commands. Local instances and gateways check the minimum runtime version before starting.
+- **Faster startup and switching.** The app starts the local service while creating the window and loads optional plugins later. Long conversations first show recent content and messages near your reading position, loading older history as you scroll up. When you switch servers, the current conversation stays visible until the next one is ready.
+- **Local work checks before quitting and updating.** The default quit confirmation lists tasks, queued messages and scheduled reminders that could be interrupted. The app checks for updates automatically. You choose when to download and can defer installation while tasks are running.
+- **Sidebar and browser controls.** Pin frequently used panels next to their source. After a menu closes or a drag ends, the preview delay restarts if the pointer remains over the row. The right sidebar browser supports local file uploads, and voice input can request microphone access.
+
+### Fixed
+
+- **Switching between sources.** Late replies from old connections no longer override the current selection. Plugin settings, directory selection, file previews and worktree actions stay with the initiating source. Different SSH sources can open services on the same port at the same time.
+- **Recovery on unreliable connections and in the background.** Chamber retries stalled handshakes and fills gaps in session history after reconnecting. It reduces duplicate completion alerts, corrects unread badges in the background and preserves notification clicks and deep links across window reloads.
+- **Drafts and history.** The worktree “+” button recovers unsent drafts. Archived-session cleanup preserves independent side conversations and sessions created by rewinding. Logs mask temporary credentials in links even when startup messages and diagnostics interleave.
+
 ## [0.4.6-beta.20] - 2026-12-12
 
 ### Changed
