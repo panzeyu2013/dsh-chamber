@@ -293,7 +293,10 @@ stopped ──spawn──► starting ──ready(§3.2)──► ready ──fa
 
 ### 3.7 优雅停止
 
-- `DELETE /api/connections/local`（04 §3.2）、桌面常规退出和 systemd stop 向进程组发送 SIGTERM，等待 1 秒。只有 [Swift 任务复查](../desktop/25-macos-swift-native-shell.md#7-更新design-11-的-swift-侧形态)通过后的 `stopLocal('protected')` 等待 4 秒，让宿主清理插件，同时早于 dsh 自身 5 秒的强制退出计时器。进程组仍存活时发送 SIGKILL，再等最多 1 秒。确认进程组消失后注销记录，状态回到 `stopped`。无法确认时保留写租约，DELETE 返回 **409**（`dsh_writer_quiescence_unknown`，详情为 `{pid, since, reason}`），`GET /api/connections/local/writers` 暴露同一诊断结构。
+- `DELETE /api/connections/local`（04 §3.2）、桌面常规退出和 systemd stop 向进程组发送 SIGTERM，等待 1 秒。仍有进程时发送 SIGKILL，再等最多 1 秒。
+- [Swift 任务复查](../desktop/25-macos-swift-native-shell.md#7-更新design-11-的-swift-侧形态)通过后，`stopLocal` 先关闭请求准入、解除自动重启，再调用 sidecar 提供的 `requestShutdown`。sidecar 负责私有 IPC。控制面等待整个进程组退出，最多 10 秒，超时后依次发送 SIGTERM、SIGKILL，各等最多 5 秒。只要升级到信号回收，本次重启或安装就不能继续。
+- 两条路径都在确认进程组消失后注销记录并回到 `stopped`。无法确认时保留写租约，DELETE 返回 **409**（`dsh_writer_quiescence_unknown`，详情为 `{pid, since, reason}`），`GET /api/connections/local/writers` 暴露同一诊断结构。
+- **Rejected alternatives（停止顺序）**。在进入回收流程前发送关闭请求会让自动重启把主动退出当成崩溃。只等宿主进程退出会漏掉仍能写入本地数据的子进程。
 - stop 单飞行：并发或紧邻的停止调用共享同一 promise；已完全静止（无 child、无在途 start/restart、无 `writerSuspect`）时为无日志 no-op，故同一代生命周期只落一条 `state=stopped`；
 - stop 入口进入回收原语的退出证明期间，新请求入口由 admission 关闭：新请求 503（`instance_unavailable`，不带 `details.state`）、已转发请求继续；unknown 仍拒绝 `stopped`，证明成功后 admission 已复位；
 - 停止同时取消在途手工 spawn，等待其 owner 清理后释放 single-flight 槽；不响应取消的迟到测试seam/适配器仍由 epoch 守卫隔离，不能复活或覆盖随后启动的新代；

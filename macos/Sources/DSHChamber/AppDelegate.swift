@@ -713,7 +713,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 之前——菜单项按 isAvailable 决定 enable。安装前清理链在此注入。
         AppUpdater.shared.authorizeInstallation = { [weak self] in
             guard let self, !self.recoveryInProgress, !self.quitGate.isConfirmed, !self.awaitingTerminateReply else {
-                return false
+                return nil
             }
             return await UpdateTaskProtection.authorize(
                 using: self.bridge, quitGate: self.quitGate,

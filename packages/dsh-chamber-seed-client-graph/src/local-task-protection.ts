@@ -4,20 +4,33 @@ import { installDesktopQuitInspection, installDesktopUpdateTaskControl } from '.
 import {
   isLocalTaskLockAction,
   isLocalTaskRequest,
-  LOCAL_TASK_DRAIN_TIMEOUT_MS,
+  LOCAL_TASK_LOCK_LEASE_MS,
   LOCAL_TASK_PROTECTION,
+  type LocalShutdownComplete,
   type LocalTaskFacts,
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 
-// Cover Swift's full 20s prepare deadline, including the protected host's disposal window.
-const LOCK_LEASE_MS = LOCAL_TASK_DRAIN_TIMEOUT_MS + 10_000
+// dsh can exit(0) inside shutdown on disposal failure or timeout. Only a
+// completed shutdown gets a receipt, flushed before disconnecting the IPC pipe.
+async function shutdownHost(shutdown: () => Promise<void>, reply: LocalShutdownComplete): Promise<void> {
+  await shutdown()
+  const send = process.send?.bind(process)
+  if (process.connected && send) {
+    await new Promise<void>((resolve, reject) => {
+      send(reply, error => (error ? reject(error) : resolve()))
+    })
+    if (process.connected) process.disconnect?.()
+  }
+  process.exit()
+}
 
 /** Mount on the managed host's private parent channel. There is no Web endpoint. */
-export function installLocalTaskProtection(ctx: Context): void {
+export function installLocalTaskProtection(ctx: Context, getShutdown: () => (() => Promise<void>) | undefined): void {
   if (process.send === undefined) return
   const inspectQuit = installDesktopQuitInspection(ctx)
   const controlUpdate = installDesktopUpdateTaskControl(ctx)
-  let lock: { lease: string; timeout: NodeJS.Timeout } | undefined
+  let lock: { lease: string; ready: boolean; deadline: number; timeout: NodeJS.Timeout } | undefined
+  let closing = false
 
   async function release(lease: string): Promise<void> {
     if (lock?.lease !== lease) return
@@ -31,11 +44,25 @@ export function installLocalTaskProtection(ctx: Context): void {
   }
 
   function receive(message: unknown): void {
-    if (!isLocalTaskRequest(message)) return
+    if (closing || !isLocalTaskRequest(message)) return
+    if (message.action === 'shutdown') {
+      const shutdown = getShutdown()
+      if (!shutdown || !lock?.ready || lock.lease !== message.lease || performance.now() >= lock.deadline) return
+      closing = true
+      clearTimeout(lock.timeout)
+      lock = undefined // Keep admission closed, including during context disposal.
+      void shutdownHost(shutdown, {
+        type: LOCAL_TASK_PROTECTION,
+        id: message.id,
+        lease: message.lease,
+        action: 'shutdown-complete',
+      }).catch(() => process.exit(1))
+      return
+    }
     const locking = isLocalTaskLockAction(message.action)
     const send = (facts: LocalTaskFacts | null) => {
       if (process.connected) {
-        process.send?.({ type: LOCAL_TASK_PROTECTION, id: message.id, facts }, error => {
+        process.send?.({ type: LOCAL_TASK_PROTECTION, id: message.id, facts, canShutdown: !!getShutdown() }, error => {
           if (error && locking && message.lease !== undefined) void release(message.lease)
         })
       }
@@ -47,18 +74,22 @@ export function installLocalTaskProtection(ctx: Context): void {
         return { activeTasks: await controlUpdate('inspect'), scheduledTasks: false }
       }
       const lease = message.lease
-      if (lease === undefined || lock !== undefined) return null
+      if (lease === undefined || lock !== undefined || !getShutdown()) return null
       // Release admission even if a request never drains or its parent abandons the attempt.
       lock = {
         lease,
+        ready: false,
+        deadline: performance.now() + LOCAL_TASK_LOCK_LEASE_MS,
         timeout: setTimeout(() => {
           void release(lease)
-        }, LOCK_LEASE_MS).unref(),
+        }, LOCAL_TASK_LOCK_LEASE_MS).unref(),
       }
       try {
         const activeTasks = await controlUpdate('lock')
         const facts = message.action === 'lock-quit' ? await inspectQuit() : { activeTasks, scheduledTasks: false }
-        return lock?.lease === lease ? facts : null
+        if (lock?.lease !== lease || performance.now() >= lock.deadline) return null
+        lock.ready = true
+        return facts
       } catch {
         await release(lease)
         return null

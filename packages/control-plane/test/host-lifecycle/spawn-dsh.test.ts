@@ -219,14 +219,15 @@ async function holdSpawnWindow(count: number): Promise<{ base: number; holders: 
   throw new Error('could not reserve a consecutive loopback port window')
 }
 
-test('protected stop lets the inspected host finish cleanup beyond the ordinary one-second grace', {
+test('cooperative stop waits for the inspected host and treats even a zero-exit TERM fallback as forced', {
   skip: process.platform === 'win32' && 'POSIX managed host',
   timeout: 15_000,
 }, async t => {
   const stateDir = tempDir()
   const dshWorkspacePath = join(stateDir, 'ws')
   writeFakeDshEntry(dshWorkspacePath, answeringFakeHostBody([
-    "process.once('SIGTERM', () => setTimeout(() => process.exit(0), 1400))",
+    "process.once('SIGTERM', () => process.exit(0))",
+    "process.once('message', () => setTimeout(() => process.exit(0), 1400))",
   ]))
   const plane = createControlPlane({
     stateDir, dshWorkspacePath, port: 0, dshPortBase: await freeDshPortBase(), logger: silentLogger,
@@ -235,13 +236,26 @@ test('protected stop lets the inspected host finish cleanup beyond the ordinary 
   })
   try {
     await plane.start()
-    await plane.startLocal()
-    const host = plane.localHostIpc
-    assert.ok(host)
-    await Promise.all([once(host.child, 'exit', { signal: t.signal }), plane.stopLocal('protected')])
-    assert.equal(plane.connectionState, 'stopped')
-    assert.equal(host.child.exitCode, 0)
-    assert.equal(host.exitedWithoutForce, true)
+    for (const cooperative of [true, false]) {
+      await plane.startLocal()
+      const host = plane.localHostIpc
+      assert.ok(host)
+      let requests = 0
+      const exit = once(host.child, 'exit', { signal: t.signal })
+      const stop = plane.stopLocal({
+        graceMs: cooperative ? 5_000 : 50,
+        requestShutdown(child) {
+          assert.equal(child, host.child)
+          requests++
+          if (cooperative) child.send('dispose')
+        },
+      })
+      await Promise.all([exit, stop, plane.stopLocal()])
+      assert.equal(requests, 1)
+      assert.equal(plane.connectionState, 'stopped')
+      assert.equal(host.child.exitCode, 0)
+      assert.equal(host.exitedWithoutForce, cooperative)
+    }
   } finally {
     await plane.stop()
     rmSync(stateDir, { recursive: true, force: true })

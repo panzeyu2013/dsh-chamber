@@ -11,6 +11,22 @@ import XCTest
 @testable import DSHChamber
 
 final class AppUpdaterTests: XCTestCase {
+    func testAbortedInstallationCancelsOnlyItsOwnPreparationOnce() {
+        var cancelled: [String] = []
+        let first = UUID()
+        var handoff = UpdateTaskProtection.Handoff.checking(first)
+        handoff.abort()
+        let next = UUID()
+        handoff = .checking(next)
+        XCTAssertFalse(handoff.finish(first, installation: .init { cancelled.append("late") }))
+        XCTAssertTrue(handoff.isChecking)
+        XCTAssertTrue(handoff.finish(next, installation: .init { cancelled.append("next") }))
+        XCTAssertFalse(handoff.isChecking)
+        handoff.abort()
+        handoff.abort()
+        XCTAssertEqual(cancelled, ["late", "next"])
+    }
+
     func testTaskRefusalDistinguishesUnknownWritersFromStoppedHost() {
         func detail(_ reason: String) -> String {
             let error = NSError(domain: "sidecar", code: 1, userInfo: [NSLocalizedDescriptionKey: reason])

@@ -570,6 +570,21 @@ test('⑮ 退出在途拒绝形状与 Electron app_quitting 围栏逐字同形�
   )
 })
 
+test('the private update task edge requires a token for preparation and cancellation', async () => {
+  const edges = createNodeEdges({
+    sendEdge: async () => null,
+    sendNotify: () => {},
+    updateTasks: async input => input,
+  })
+  for (const action of ['prepare', 'cancel']) {
+    const request = { action, token: 'one-attempt' }
+    assert.deepEqual(await edges.handleHostInbound(HOST_INBOUND.updateTasks, request), { ok: true, result: request })
+    assert.deepEqual(await edges.handleHostInbound(HOST_INBOUND.updateTasks, { action }), {
+      ok: false, error: 'update-tasks-invalid-input',
+    })
+  }
+})
+
 test('⑯ __host.nativeUpdatePhase：八值相位 + 可空 version/error 校验，合法即入汇（S-19/S-21）', () => {
   const seen: Array<{ phase: string; version: string | null; error: string | null }> = []
   const edges = createNodeEdges({

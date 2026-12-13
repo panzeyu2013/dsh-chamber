@@ -66,10 +66,10 @@ async function launch() {
     import(pathToFileURL(resolve('@deepseek-ai/dsh/profile-boot')).href),
     import(pathToFileURL(resolve('@deepseek-ai/dsh-app-boot')).href),
   ])
-  const { ctx } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles, args: rest })
+  const { ctx, shutdown } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles, args: rest })
   // Safe mode omits the seed overlay. The shared observer attaches only once per process.
   const { installLocalHostLifecycle } = await import('@dsh-chamber/dsh-chamber-seed-client-graph/local-host-lifecycle')
-  installLocalHostLifecycle(ctx)
+  installLocalHostLifecycle(ctx, shutdown)
 }
 
 try {

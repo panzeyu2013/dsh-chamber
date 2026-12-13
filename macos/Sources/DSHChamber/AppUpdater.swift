@@ -313,8 +313,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
 
     /// 安装前清理回调（AppDelegate 注入：停 sidecar、收 keep-awake/角标）。
     var onWillInstall: (() -> Void)?
-    var authorizeInstallation: (@MainActor () async -> Bool)?
-    private(set) var checkingInstallationTasks = false
+    var authorizeInstallation: (@MainActor () async -> UpdateTaskProtection.Installation?)?
+    private var installationHandoff = UpdateTaskProtection.Handoff.idle
+    var checkingInstallationTasks: Bool { installationHandoff.isChecking }
     private var installerMayBeStaged = false
     // A download can finish and stage the installer while AppKit is still terminating.
     var mayInstallOnQuit: Bool {
@@ -839,11 +840,12 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         _ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
         untilInvokingBlock installHandler: @escaping () -> Void
     ) -> Bool {
-        checkingInstallationTasks = true
+        let id = UUID()
+        installationHandoff = .checking(id)
         Task { @MainActor in
-            let approved = await self.authorizeInstallation?() ?? false
-            self.checkingInstallationTasks = false
-            self.vetoInstallContinuation = !approved
+            let installation = await self.authorizeInstallation?()
+            guard self.installationHandoff.finish(id, installation: installation) else { return }
+            self.vetoInstallContinuation = installation == nil
             // Sparkle re-enters its installer synchronously and consults shouldRelaunch
             // before it sends the install command. A veto ends this attempt cleanly.
             installHandler()
@@ -858,6 +860,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
 
     /// Sparkle 替换 bundle 前先停受管进程（安装路径不保证先走我们的退出链）。
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        installationHandoff = .idle
         note(.installWillStart(version: item.displayVersionString))
         shellLog(
             "[shell] Sparkle 即将安装 \(item.displayVersionString)："
@@ -887,6 +890,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
     }
 
     private func handleUpdateAbort(_ error: Error) {
+        installationHandoff.abort()
         let nsError = error as NSError
         if nsError.domain == SUSparkleErrorDomain,
             nsError.code == Int(SUError.noUpdateError.rawValue)

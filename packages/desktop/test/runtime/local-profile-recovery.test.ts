@@ -12,6 +12,7 @@ import { recoverLocalProfile } from '../../local-profile-recovery.ts'
 import { createLocalRecoveryDiagnostics, recordLocalPluginOperation } from '../../local-recovery-diagnostics.ts'
 import { LOCAL_PLUGIN_OPERATION } from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
 import { describeLocalHostFailure, LOCAL_HOST_DIAGNOSTIC } from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
+import { LOCAL_TASK_PROTECTION } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 
 const manifest = '{"name":"web","dependencies":{"@test/third-party":"1.0.0"},"dsh":{"profile":{"bundles":["@test/third-party"],"custom":true}}}\n'
@@ -230,6 +231,54 @@ function launcherFixture(t: TestContext) {
   const launcher = fileURLToPath(new URL('../../local-host-launcher.ts', import.meta.url))
   return { cli, dsh, launcher, home: join(userData, 'state', 'dsh-home') }
 }
+
+test('the installed launcher acknowledges only a locked, completed profile shutdown', { timeout: 10_000 }, async t => {
+  const { cli, dsh, launcher, home } = launcherFixture(t)
+  const seed = new URL('../../../dsh-chamber-seed-client-graph/src/local-host-lifecycle.mjs?seed', import.meta.url)
+  writeFileSync(join(dsh, 'profile.js'), `
+    import { installLocalHostLifecycle } from ${JSON.stringify(seed.href)}
+    export function runProfile() {
+      const disposers = []
+      const ctx = {
+        effect(fn) { disposers.push(fn()) },
+        get() { return { list: () => [] } },
+        on(event) { if (event === 'plugin-manager/operation') process.send('ready') },
+      }
+      if (process.env.SEED_FIRST === '1') installLocalHostLifecycle(ctx)
+      return { ctx, shutdown: { async shutdown(code) {
+        for (const dispose of disposers) dispose()
+        if (process.env.FAIL_DISPOSE === '1') process.exit(0)
+        await new Promise(resolve => setImmediate(resolve))
+        process.send({ disposed: code })
+      } } }
+    }
+  `)
+  for (const mode of ['seed', 'safe', 'failure']) {
+    const child = fork(launcher, [cli, '--profile', 'web'], {
+      silent: true, execArgv: [],
+      env: { ...process.env, DSH_HOME: home, SEED_FIRST: mode === 'safe' ? '0' : '1', FAIL_DISPOSE: mode === 'failure' ? '1' : '0' },
+    })
+    t.after(() => { if (child.connected) child.kill() })
+    const messages: unknown[] = []
+    const request = { type: LOCAL_TASK_PROTECTION, id: 'stop', lease: 'current', action: 'shutdown' }
+    child.on('message', value => {
+      if (value === 'ready') {
+        child.send(request) // No lock yet.
+        child.send({ ...request, action: 'lock', id: 'lock' })
+      } else if ((value as { id?: string }).id === 'lock') {
+        assert.equal((value as { canShutdown?: boolean }).canShutdown, true)
+        child.send({ ...request, id: 'old', lease: 'expired' })
+        child.send(request)
+        child.send({ ...request, id: 'replay' })
+      } else messages.push(value)
+    })
+    const [code] = await once(child, 'close', { signal: t.signal })
+    assert.equal(code, 0)
+    assert.deepEqual(messages, mode === 'failure' ? [] : [
+      { disposed: 0 }, { ...request, action: 'shutdown-complete' },
+    ])
+  }
+})
 
 test('the installed launcher keeps compilation local and honors opt-outs and unsafe cache paths', { timeout: 10_000 }, async t => {
   const { cli, dsh, launcher, home } = launcherFixture(t)

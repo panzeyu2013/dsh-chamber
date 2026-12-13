@@ -469,10 +469,13 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 - **双 flavor 分工**：壳声明原生更新器可用时检查也由壳承担——页面「检查更新」经 `updateNativeAction kind=check` 转 Sparkle，页面只消费壳推回的 `dsh-chamber:update-state-changed` 相位（checking/available/downloading/downloaded/installing/failed），不再发 GitHub Releases 查询；Electron（无原生腿）保留 headless GitHub 检查。sidecar 清空 `installBlockedReason`，「更新 / 重启并安装」经 edge（`updateNativeCapability` / `updateNativeAction`）：`kind=check` → 壳内检查，`kind=download|install` → Sparkle 标准窗口（无「仅下载」公开 API），忙碌/未配置/未知 kind 如实拒绝；能力查询回 `{available, error}`，坏 feed/密钥不再「假装可用」（S-38/S-39）；无原生腿时仍回显「原生壳不支持自动安装」。
 <a id="update-task-protection"></a>
 
-- **安装前任务保护**。Sparkle 的 `shouldPostponeRelaunchForUpdate` 暂停安装，Swift 从 `__host.updateTasks` 查询本地宿主。宿主检查复用官方任务口径，有在途工作时由 Swift 提示确认。确认后，sidecar 针对同一宿主进程关闭新 API 请求准入，等已经准入的请求完成，再复查任务。普通退出可能触发安装时，复查还包含定时提醒。复查发现用户尚未确认的工作类别，或宿主换代、检查超时、停止失败时，取消安装并提供可重试提示。停止通过以进程组消失、宿主退出码为零且终止未升级为强制回收为据，再让 Sparkle 继续并在 `willInstallUpdate` 收尾 sidecar。应用继续自动检查更新，下载由用户触发。
-- **任务检查通道**。只有 Swift sidecar 为其管理的本地 Node 宿主打开父进程 IPC。宿主包复用上游 `quit-inspection.ts` 和 `update-tasks.ts`。B 桥只返回任务类别、安装确认标识和准备结果。宿主收到取消、父进程断开或锁期限届满时恢复准入。sidecar 在复查和停止期间禁止本地实例启动，并从停止完成起保留五秒给 Swift 接管。打包由 `build-swift-app` 将 `Sparkle.framework` 嵌入 `Contents/Frameworks` 后签名。
-- **停止确认**。复查通过的宿主使用[受保护的停止时限](../runtime/02-host-management-deployment.md#37-优雅停止)。若进程组先消失，sidecar 最多再等 1 秒接收同一宿主的退出事件。Swift 的准备请求限时 20 秒，覆盖请求排空、停止和退出事件。进程组消失后仍缺少正常退出证据时，提示本地实例已停止、清理结果未知。无法证明进程组消失时，提示仍可能有本地写入进程。两种情况都拒绝本次操作，重试须重新检查任务。
-- **被否方案（安装前检查）**。页面按钮无法覆盖 Sparkle 的菜单与恢复路径。`willInstallUpdate` 到达时安装已经获准，无法可靠取消。单凭进程组消失会将强制回收误判为正常停止。沿用常规退出的一秒时限会中断仍在清理的宿主，统一延长时限则会占用常规退出时 sidecar 的清理时间。安装判定使用 Sparkle 的暂停回调、实时任务复查和宿主退出证据。
+- **更新装配**。`build-swift-app` 将 `Sparkle.framework` 嵌入 `Contents/Frameworks` 后签名。应用自动检查更新，下载由用户触发。
+- **安装前任务保护**。Sparkle 的 `shouldPostponeRelaunchForUpdate` 暂停安装，Swift 从 `__host.updateTasks` 查询本地宿主。有在途工作时由 Swift 提示确认。确认后，sidecar 针对同一宿主关闭新 API 请求准入，等待已准入的请求完成，再复查任务。退出时可能安装更新、重启应用或恢复插件时，复查还包含定时提醒。发现未确认的任务类别、宿主换代、检查超时或缺少关闭能力时，取消操作并释放任务锁。
+- **任务检查通道**。Swift sidecar 为本地 Node 宿主打开私有 IPC，宿主包复用上游 `quit-inspection.ts` 和 `update-tasks.ts`。安装态启动器将 `runProfile()` 返回的关闭控制器交给同一组监听器，兼容宿主包先加载和安全模式。只有完成复查且仍有效的任务锁能接受一次 `shutdown`。开始清理前，取消、断连或锁过期会恢复准入。开始清理后保持关闭。
+- **停止确认**。宿主等待 `shutdown.shutdown(0)` 完成，发送带请求标识和任务锁标识的 `shutdown-complete`，写完 IPC 后断开并退出。sidecar 必须收到匹配的回执和零退出码，并由控制面确认[整个进程组已自行退出](../runtime/02-host-management-deployment.md#37-优雅停止)。Swift 准备请求和任务锁各限时 35 秒，覆盖请求排空 10 秒、主动关闭 10 秒、两次信号各 5 秒和通信开销。
+- **失败恢复**。复查和停止期间禁止重新启动，成功后再保留 5 秒交给 Swift。若已证明本次停止的进程组消失，但清理回执或正常退出证据不足，sidecar 拒绝放行并通过常规启动入口尝试恢复实例。原本已停、其他操作发起的停止、无法证明写进程已退出或 sidecar 正在退出时均不自动启动。
+- **取消交接**。Swift 准备请求失败或 Sparkle 在 `willInstallUpdate` 前中止时，按本次令牌发送 `cancel`。5 秒过后，Swift 无权继续交接，但仍可取消并恢复同一次停止的实例。任何新的本地状态变化或下一次确认检查都会使旧令牌失效。恢复期间暂停新检查，重试必须重新确认。
+- **被否方案（安装前检查）**。页面按钮无法覆盖 Sparkle 的菜单与恢复路径。`willInstallUpdate` 到达时安装已经获准，无法可靠取消。仅延长 SIGTERM 等待时间仍可能中断清理。dsh 在清理抛错或超时时可能以零退出码结束，单凭退出码和进程组消失会误放行。
 - **发布（增量更新）**：`SPARKLE_PUBLIC_ED_KEY` 注入 feed/公钥、`SPARKLE_PRIVATE_KEY` 签名 appcast；**单钥匙是发布 FAIL**，两钥匙都缺才是 loud 降级；stable 与 beta 的收件目录/feed 上传面完全分开（`generate_appcast` 按内嵌 `SUFeedURL` 分组，同目录会 `multiple appcasts found`）；**两个前缀是契约**：beta 期抄来的 final 走版本固定前缀 `releases/download/<stable-tag>/`，stable 刷新后的 final 走滚动前缀；stable `--maximum-versions 1`、beta 保留最近 3 条；delta 逐基线账目 + Ed25519 逐条真验签；`SPARKLE_DELTA_SOURCES` 默认 2、上限 5。
 - **发布流程细节**（draft 顺序、同版本重跑字节比对、DMG 外层公证与应用票据、S-23 feed 合并、逐基线 FAIL 判据）单源 = [发布工作流](../../../.github/workflows/release.yml) 和 `scripts/release/`；发布前置清单见 [release-checklist](../../checklists/release/release-checklist.md)。
 

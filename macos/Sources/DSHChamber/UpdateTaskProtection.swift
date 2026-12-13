@@ -57,30 +57,77 @@ enum UpdateTaskProtection {
         return Inspection(activeTasks: activeTasks, scheduledTasks: scheduledTasks, token: token)
     }
 
-    static func prepare(token: String, using bridge: BridgeClient) async throws {
-        // Allow for request drain (10s), TERM/KILL (4s + 1s), and a late child exit event (1s).
-        let reply = try await bridge.invoke(
+    struct Installation {
+        let cancel: () -> Void
+    }
+
+    // Sparkle can abort while the task request is still in flight. A late
+    // response belongs to that attempt even if a new check has already begun.
+    enum Handoff {
+        case idle
+        case checking(UUID)
+        case prepared(Installation)
+
+        var isChecking: Bool {
+            if case .checking = self { return true }
+            return false
+        }
+
+        mutating func finish(_ id: UUID, installation: Installation?) -> Bool {
+            guard case .checking(id) = self else {
+                installation?.cancel()
+                return false
+            }
+            self = installation.map(Handoff.prepared) ?? .idle
+            return true
+        }
+
+        mutating func abort() {
+            let previous = self
+            self = .idle
+            if case .prepared(let installation) = previous { installation.cancel() }
+        }
+    }
+
+    private static func cancel(token: String, using bridge: BridgeClient) {
+        bridge.enqueueRequest(
             method: HostInboundMethod.updateTasks,
-            payload: .object([
-                "action": .string("prepare"), "token": .string(token),
-            ]), timeout: 20)
-        guard case .object(let result) = reply,
-            case .number(let expiresAt)? = result["expiresAt"],
-            expiresAt > Date().timeIntervalSince1970 * 1000
-        else { throw Refusal.unavailable }
+            payload: .object(["action": .string("cancel"), "token": .string(token)]), timeout: 2
+        ) { result in
+            if case .failure = result { shellLog("[shell] 未能通知 sidecar 取消本次重启") }
+        }
+    }
+
+    static func prepare(token: String, using bridge: BridgeClient) async throws {
+        // Request drain (10s), cooperative shutdown (10s), TERM/KILL (5s each) and bridge overhead.
+        do {
+            let reply = try await bridge.invoke(
+                method: HostInboundMethod.updateTasks,
+                payload: .object([
+                    "action": .string("prepare"), "token": .string(token),
+                ]), timeout: 35)
+            guard case .object(let result) = reply,
+                case .number(let expiresAt)? = result["expiresAt"],
+                expiresAt > Date().timeIntervalSince1970 * 1000
+            else { throw Refusal.unavailable }
+        } catch {
+            // The sidecar may finish a stop after the bridge has timed out.
+            cancel(token: token, using: bridge)
+            throw error
+        }
     }
 
     @MainActor
     static func authorize(
         using bridge: BridgeClient?, quitGate: QuitGate,
         runConfirmation: (NSAlert) -> NSApplication.ModalResponse
-    ) async -> Bool {
+    ) async -> Installation? {
         do {
             guard let bridge else { throw Refusal.unavailable }
             let inspection = try await inspect(using: bridge)
-            guard !quitGate.isConfirmed else { return false }
+            guard !quitGate.isConfirmed else { return nil }
             if inspection.activeTasks {
-                guard quitGate.beginConfirm() else { return false }
+                guard quitGate.beginConfirm() else { return nil }
                 defer { quitGate.endConfirm() }
                 let alert = NSAlert()
                 alert.alertStyle = .warning
@@ -89,14 +136,18 @@ enum UpdateTaskProtection {
                 alert.addButton(withTitle: NativeText.string(.updateTasksInstall))
                 alert.addButton(withTitle: NativeText.string(.updateTasksLater)).keyEquivalent = "\r"
                 NSApp.activate()
-                guard runConfirmation(alert) == .alertFirstButtonReturn else { return false }
+                guard runConfirmation(alert) == .alertFirstButtonReturn else { return nil }
             }
-            guard !quitGate.isConfirmed else { return false }
+            guard !quitGate.isConfirmed else { return nil }
             try await prepare(token: inspection.token, using: bridge)
-            return !quitGate.isConfirmed
+            guard !quitGate.isConfirmed else { return nil }
+            return Installation { [weak bridge] in
+                guard let bridge, !quitGate.isConfirmed else { return }
+                cancel(token: inspection.token, using: bridge)
+            }
         } catch {
             showRefusal(.init(error: error), quitGate: quitGate)
-            return false
+            return nil
         }
     }
 

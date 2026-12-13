@@ -100,7 +100,7 @@
 "update.tasksLater" = "Install Later";
 "update.tasksUnavailable" = "Chamber could not check local tasks. Wait for the local instance to recover, or stop the instance in Connections before trying again.";
 "update.tasksChanged" = "New local work or a scheduled reminder appeared after confirmation. Check again before continuing.";
-"update.tasksStopFailed" = "The local instance stopped, but Chamber could not confirm that it finished cleaning up. Check your local tasks and try again.";
+"update.tasksStopFailed" = "Chamber could not confirm that the local instance finished cleaning up. It will try to restart the instance. Check your local tasks and try again.";
 
 /* ===== 致命提示标题与正文（AppDelegate.fatalStartup 的用户可见原因；日志仍中文） ===== */
 "fatal.startupFailedTitle" = "%@ failed to start";

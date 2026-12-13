@@ -1,10 +1,11 @@
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import {
+  isLocalShutdownComplete,
   isLocalTaskFacts,
   isLocalTaskLockAction,
+  LOCAL_HOST_SHUTDOWN_TIMEOUT_MS,
   LOCAL_TASK_DRAIN_TIMEOUT_MS,
   LOCAL_TASK_PROTECTION,
   type LocalTaskAction,
@@ -13,12 +14,15 @@ import {
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 
 const TASK_REQUEST_TIMEOUT_MS = 1500
-const EXIT_EVENT_TIMEOUT_MS = 1_000
 const INSTALL_HANDOFF_MS = 5000
 const NO_TASKS: LocalTaskFacts = { activeTasks: false, scheduledTasks: false }
 type LocalHostIpc = NonNullable<PlaneHandle['localHostIpc']>
 
-function requestTasks(child: ChildProcess, action: LocalTaskAction, lease?: string): Promise<LocalTaskFacts> {
+function requestTasks(
+  child: ChildProcess,
+  action: Exclude<LocalTaskAction, 'shutdown'>,
+  lease?: string,
+): Promise<LocalTaskFacts> {
   if (!child.connected) return Promise.reject(new Error('update-tasks-unavailable'))
   const message: LocalTaskRequest = { type: LOCAL_TASK_PROTECTION, id: randomUUID(), action, lease }
   const timeoutMs = isLocalTaskLockAction(action) ? LOCAL_TASK_DRAIN_TIMEOUT_MS : TASK_REQUEST_TIMEOUT_MS
@@ -34,10 +38,11 @@ function requestTasks(child: ChildProcess, action: LocalTaskAction, lease?: stri
     const unavailable = () => finish()
     const receive = (value: unknown) => {
       if (typeof value !== 'object' || value === null) return
-      const reply = value as { type?: unknown; id?: unknown; facts?: unknown }
+      const reply = value as { type?: unknown; id?: unknown; facts?: unknown; canShutdown?: unknown }
       if (reply.type === LOCAL_TASK_PROTECTION && reply.id === message.id) {
         // An IPC callback can be delivered before an overdue timer after the parent resumes.
-        finish(performance.now() < deadline && isLocalTaskFacts(reply.facts) ? reply.facts : undefined)
+        const supported = !isLocalTaskLockAction(action) || reply.canShutdown === true
+        finish(supported && performance.now() < deadline && isLocalTaskFacts(reply.facts) ? reply.facts : undefined)
       }
     }
     const timeout = setTimeout(unavailable, timeoutMs).unref()
@@ -53,12 +58,108 @@ function requestTasks(child: ChildProcess, action: LocalTaskAction, lease?: stri
   })
 }
 
+// Group disappearance, Node's exit event and the last buffered IPC message can
+// arrive in different orders. A zero exit alone can also mean failed disposal.
+function requestShutdown(child: ChildProcess, lease: string): Promise<boolean> {
+  if (!child.connected) return Promise.resolve(false)
+  const id = randomUUID()
+  const deadline = performance.now() + LOCAL_HOST_SHUTDOWN_TIMEOUT_MS
+  return new Promise(resolve => {
+    let acknowledged = false
+    function finish(ok: boolean) {
+      clearTimeout(timer)
+      child.off('message', receive)
+      child.off('exit', checkExit)
+      child.off('disconnect', disconnected)
+      resolve(ok && performance.now() < deadline)
+    }
+    function checkExit() {
+      if (child.signalCode !== null || (child.exitCode !== null && child.exitCode !== 0)) finish(false)
+      else if (acknowledged && child.exitCode === 0) finish(true)
+    }
+    function receive(value: unknown) {
+      if (!isLocalShutdownComplete(value, id, lease)) return
+      acknowledged = true
+      checkExit()
+    }
+    function disconnected() {
+      if (!acknowledged) finish(false)
+    }
+    const timer = setTimeout(() => finish(false), LOCAL_HOST_SHUTDOWN_TIMEOUT_MS).unref()
+    child.on('message', receive)
+    child.once('exit', checkExit)
+    child.once('disconnect', disconnected)
+    try {
+      child.send({ type: LOCAL_TASK_PROTECTION, id, action: 'shutdown', lease } satisfies LocalTaskRequest, error => {
+        if (error) finish(false)
+      })
+    } catch {
+      finish(false)
+    }
+  })
+}
+
+interface Preparation {
+  token: string
+  cancelled: boolean
+}
+
 /** Swift lifecycle decisions use one fresh inspection of the owned local host generation. */
 export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
   let inspection:
     | { token: string; host: LocalHostIpc | null; action: 'quit' | 'inspect'; facts: LocalTaskFacts }
     | undefined
-  let preparing = false
+  let preparing: Preparation | undefined
+  let handoff: { token: string; retire(): void; cancel(): void } | undefined
+  let restoring = false
+
+  function restore(plane: PlaneHandle) {
+    if (
+      getPlane() !== plane ||
+      plane.connectionState !== 'stopped' ||
+      plane.localProcessAlive ||
+      !plane.localWritersQuiescent ||
+      restoring
+    )
+      return
+    // Starting a replacement can take longer than Swift's request deadline.
+    // Use the ordinary spawn gates and refuse another inspection until it settles.
+    restoring = true
+    void plane
+      .startLocal()
+      .catch(() => {
+        console.warn('[sidecar] Could not restore the local instance after a cancelled relaunch')
+      })
+      .finally(() => {
+        restoring = false
+      })
+  }
+
+  // The five-second window limits Swift's permission to proceed. An explicit
+  // abort can arrive later, but only until the next local transition or inspection.
+  function beginHandoff(plane: PlaneHandle, token: string, wasRunning: boolean) {
+    const expiresAt = Date.now() + INSTALL_HANDOFF_MS
+    const timeout = setTimeout(() => {
+      preparing = undefined
+      if (!wasRunning) retire()
+    }, INSTALL_HANDOFF_MS).unref()
+    const unsubscribe = plane.onLocalStateChange(retire)
+    function retire() {
+      clearTimeout(timeout)
+      unsubscribe()
+      preparing = undefined
+      handoff = undefined
+    }
+    handoff = {
+      token,
+      retire,
+      cancel() {
+        retire()
+        if (wasRunning) restore(plane)
+      },
+    }
+    return { expiresAt }
+  }
 
   function currentHost(plane: PlaneHandle): LocalHostIpc | null {
     if (
@@ -76,7 +177,12 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
 
   return {
     get preparing() {
-      return preparing
+      return preparing !== undefined
+    },
+
+    cancel(token: string) {
+      if (handoff?.token === token) handoff.cancel()
+      else if (preparing?.token === token) preparing.cancelled = true
     },
 
     async inspect(
@@ -84,11 +190,13 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
       prepareInstall: boolean,
     ): Promise<LocalTaskFacts & { installToken?: string }> {
       const plane = getPlane()
-      if (plane === null || (prepareInstall && preparing)) throw new Error('update-tasks-unavailable')
+      if (plane === null || restoring || (prepareInstall && preparing)) throw new Error('update-tasks-unavailable')
       const host = currentHost(plane)
       const facts = host === null ? NO_TASKS : await requestTasks(host.child, action)
-      if (currentHost(plane) !== host) throw new Error('update-tasks-unavailable')
+      if (getPlane() !== plane || currentHost(plane) !== host || restoring || (prepareInstall && preparing))
+        throw new Error('update-tasks-unavailable')
       if (!prepareInstall) return facts
+      handoff?.retire()
       inspection = { token: randomUUID(), host, action, facts }
       return { ...facts, installToken: inspection.token }
     },
@@ -96,44 +204,52 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
     async prepare(token: string) {
       const plane = getPlane()
       const accepted = inspection
-      if (plane === null || accepted?.token !== token || preparing) throw new Error('update-tasks-unavailable')
+      if (plane === null || accepted?.token !== token || preparing || restoring)
+        throw new Error('update-tasks-unavailable')
       inspection = undefined
       const { host } = accepted
       if (currentHost(plane) !== host) throw new Error('update-tasks-unavailable')
-      preparing = true
+      const attempt: Preparation = { token, cancelled: false }
+      preparing = attempt
+      let stopped = false
+      let completed: Promise<boolean> | undefined
       try {
         if (host !== null) {
           const facts = await requestTasks(host.child, accepted.action === 'quit' ? 'lock-quit' : 'lock', token)
-          if (currentHost(plane) !== host) throw new Error('update-tasks-unavailable')
+          if (getPlane() !== plane || currentHost(plane) !== host || attempt.cancelled)
+            throw new Error('update-tasks-unavailable')
           if (
             (facts.activeTasks && !accepted.facts.activeTasks) ||
             (facts.scheduledTasks && !accepted.facts.scheduledTasks)
           )
             throw new Error('update-tasks-changed')
         }
-        // The host refuses new requests until stopped. The sidecar also fences local respawn
-        // through the same gate used by runtime changes until Swift takes over the quit.
+        // Initiate shutdown only inside the connection's retirement barrier, after
+        // it has detached crash recovery. A concurrent normal stop gives no receipt.
         try {
-          await plane.stopLocal(host === null ? 'normal' : 'protected')
+          await plane.stopLocal(
+            host === null
+              ? 'normal'
+              : {
+                  graceMs: LOCAL_HOST_SHUTDOWN_TIMEOUT_MS,
+                  requestShutdown(child) {
+                    if (child === host.child) completed = requestShutdown(child, token)
+                  },
+                },
+          )
+          stopped = true
         } catch {
           throw new Error('update-tasks-stop-unproven')
         }
-        if (host !== null) {
-          // The OS group probe can settle before Node delivers this child's exit status.
-          // Keep the respawn fence up and use only the inspected generation's evidence.
-          if (host.child.exitCode === null && host.child.signalCode === null) {
-            await once(host.child, 'exit', { signal: AbortSignal.timeout(EXIT_EVENT_TIMEOUT_MS) }).catch(() => {})
-          }
-          if (!host.exitedWithoutForce) throw new Error('update-tasks-stop-failed')
-        }
-        const expiresAt = Date.now() + INSTALL_HANDOFF_MS
-        setTimeout(() => {
-          preparing = false
-        }, INSTALL_HANDOFF_MS).unref()
-        return { expiresAt }
+        if (host !== null && !completed) throw new Error('update-tasks-unavailable')
+        if (host !== null && (!(await completed) || !host.exitedWithoutForce))
+          throw new Error('update-tasks-stop-failed')
+        if (attempt.cancelled || getPlane() !== plane) throw new Error('update-tasks-unavailable')
+        return beginHandoff(plane, token, host !== null)
       } catch (error) {
-        if (host?.child.connected) await requestTasks(host.child, 'unlock', token).catch(() => {})
-        preparing = false
+        if (!stopped && host?.child.connected) await requestTasks(host.child, 'unlock', token).catch(() => {})
+        preparing = undefined
+        if (stopped && completed) restore(plane)
         throw error
       }
     },

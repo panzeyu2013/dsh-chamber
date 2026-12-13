@@ -88,7 +88,7 @@ export const HOST_RENDERER_LIFECYCLE_EVENTS = ['did-start-loading', 'did-finish-
 export type HostRendererLifecycleEvent = (typeof HOST_RENDERER_LIFECYCLE_EVENTS)[number]
 
 type HostInboundOutcome = { ok: boolean; result?: unknown; error?: string }
-type UpdateTaskRequest = { action: 'inspect' | 'inspect-quit' } | { action: 'prepare'; token: string }
+type UpdateTaskRequest = { action: 'inspect' | 'inspect-quit' } | { action: 'prepare' | 'cancel'; token: string }
 
 export interface NodeEdgesDeps {
   /** 发 edge 请求并等 Swift 应答（edgeId 关联由调用方保证唯一）。 */
@@ -600,9 +600,9 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
         if (p.action === 'inspect' || p.action === 'inspect-quit') {
           return deps.updateTasks({ action: p.action }).then(result => ({ ok: true, result }))
         }
-        if (p.action !== 'prepare' || typeof p.token !== 'string')
+        if ((p.action !== 'prepare' && p.action !== 'cancel') || typeof p.token !== 'string' || !p.token)
           return { ok: false, error: 'update-tasks-invalid-input' }
-        return deps.updateTasks({ action: 'prepare', token: p.token }).then(result => ({ ok: true, result }))
+        return deps.updateTasks({ action: p.action, token: p.token }).then(result => ({ ok: true, result }))
       }
       case HOST_INBOUND.debugModeApplied: {
         const enabled = p.enabled

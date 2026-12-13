@@ -108,7 +108,7 @@
 "update.tasksLater" = "稍后安装";
 "update.tasksUnavailable" = "无法确认本地任务状态。请等待本地实例恢复，或先在连接设置中停止本地实例再重试。";
 "update.tasksChanged" = "确认后出现了新的本地任务、排队消息或定时提醒。请重新检查后再确认。";
-"update.tasksStopFailed" = "本地实例已停止，但无法确认退出前的清理工作已完成。请检查本地任务后重试。";
+"update.tasksStopFailed" = "无法确认本地实例已完成退出清理。Chamber 会尝试重新启动本地实例，请检查本地任务后重试。";
 
 /* ===== 致命提示标题与正文（AppDelegate.fatalStartup 的用户可见原因；日志仍中文） ===== */
 "fatal.startupFailedTitle" = "%@ 启动失败";

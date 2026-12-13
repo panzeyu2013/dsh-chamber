@@ -6,8 +6,7 @@
  * The orphan reaper reclaims detached process groups after a control-plane crash.
  */
 
-import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -63,11 +62,10 @@ export function isDshPortBaseValid(value: number): boolean {
   return Number.isInteger(value) && value >= 1 && value <= 65535
 }
 
-/** Ordinary TERM grace and the maximum wait for group removal after KILL. */
+/** Grace per signal. A cooperative stop gets a separate window before either signal. */
 export const TERMINATE_GRACE_MS = 1_000
-/** Allow profile disposal after task inspection, short of dsh's own 5s force-exit timer. */
-const PROTECTED_TERM_GRACE_MS = 4_000
-export type HostStopMode = 'normal' | 'protected'
+const ESCALATION_GRACE_MS = 5_000
+export type HostStopMode = 'normal' | { graceMs: number; requestShutdown(child: ChildProcess): void }
 
 /** Maximum spawn attempts (port +1 per retry). */
 export const MAX_SPAWN_ATTEMPTS = 5
@@ -455,7 +453,13 @@ async function terminateAndProveQuiet(
   mode: HostStopMode = 'normal',
 ): Promise<void> {
   try {
-    await terminateChildFn(child, mode === 'protected' ? PROTECTED_TERM_GRACE_MS : TERMINATE_GRACE_MS)
+    if (mode !== 'normal') {
+      // Admission and auto-restart are fenced. The caller owns its protocol.
+      mode.requestShutdown(child)
+      if (await waitForManagedGroupExit(child, mode.graceMs)) return
+      forcedStops.add(child)
+    }
+    await terminateChildFn(child, mode === 'normal' ? TERMINATE_GRACE_MS : ESCALATION_GRACE_MS)
   } catch (error) {
     throw writerQuiescenceUnknown(child, context, error)
   }
@@ -1159,20 +1163,17 @@ const PROCESS_GROUP_POLL_MS = 25
 const forcedStops = new WeakSet<ChildProcess>()
 
 async function waitForManagedGroupExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + Math.max(0, timeoutMs)
+  const deadline = performance.now() + Math.max(0, timeoutMs)
   while (await managedTreeAliveProved(child)) {
-    const remaining = deadline - Date.now()
+    const remaining = deadline - performance.now()
     if (remaining <= 0) return false
     await new Promise(resolve => setTimeout(resolve, Math.min(PROCESS_GROUP_POLL_MS, remaining)))
   }
   return true
 }
 
-/**
- * Stop a managed child and prove the complete detached process group is gone. The
- * leader's `exit` is insufficient: PTY/plugin descendants can keep the PGID and
- * continue writing DSH_HOME. The caller removes the pid ledger only after success.
- */
+/** Prove group disappearance before removing the pid ledger. PTY/plugin descendants
+ * can keep writing DSH_HOME after their leader exits. */
 export async function terminateChild(child: ChildProcess, graceMs = TERMINATE_GRACE_MS): Promise<void> {
   const pid = child.pid
   if (pid === undefined) return
@@ -1182,7 +1183,7 @@ export async function terminateChild(child: ChildProcess, graceMs = TERMINATE_GR
     if (await waitForManagedGroupExit(child, graceMs)) return
     forcedStops.add(child)
     signalManagedGroup(child, pid, 'SIGKILL')
-    if (await waitForManagedGroupExit(child, Math.min(graceMs, TERMINATE_GRACE_MS))) return
+    if (await waitForManagedGroupExit(child, graceMs)) return
     throw new SpawnLifecycleError(
       DSH_WRITER_QUIESCENCE_UNKNOWN_CODE,
       `dsh process group ${pid} did not exit after SIGKILL`,
@@ -1336,8 +1337,7 @@ export async function spawnDsh({
           clearAuthCookie(spawned.baseUrl)
           await terminateAndProveQuiet(spawned.child, terminateChildFn, 'managed host stop failed', mode)
           const pid = spawned.child.pid
-          // terminateChild rejects on residual group liveness, so a failed proof leaves
-          // this record for the startup reaper/fail-closed gate.
+          // A failed group proof retains the record for the startup reaper.
           if (pid !== undefined) removePidRecord(stateDir, pid)
         },
       }

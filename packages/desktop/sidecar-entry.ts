@@ -233,7 +233,11 @@ const nodeEdges = createNodeEdges({
       installToken: activity.installToken,
     }
   },
-  updateTasks(input) {
+  async updateTasks(input) {
+    if (input.action === 'cancel') {
+      localTaskProtection.cancel(input.token)
+      return null
+    }
     return input.action === 'prepare'
       ? localTaskProtection.prepare(input.token)
       : localTaskProtection.inspect(input.action === 'inspect-quit' ? 'quit' : 'inspect', true)
@@ -372,7 +376,7 @@ const shellVersion = ((): string => {
 let headless: HeadlessCtxAssembly | null = null
 let ctx: ShellAssemblyCtx | null = null
 let controlPlaneInstance: Awaited<ReturnType<typeof createControlPlane>> | null = null
-const localTaskProtection = createLocalTaskProtection(() => controlPlaneInstance)
+const localTaskProtection = createLocalTaskProtection(() => (shuttingDown ? null : controlPlaneInstance))
 /** <userData> host-root 租约（R2 §3.6 L2）：boot 首段取得，两条写者腿静止后释放。 */
 let hostRootLease: StateRootLease | null = null
 let shuttingDown = false
