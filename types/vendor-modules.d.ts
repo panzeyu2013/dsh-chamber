@@ -79,6 +79,7 @@ declare module '@deepseek-ai/dsh-client-web' {
    */
   export interface AppWebEntryOptions extends BootSeams {
     nativeDragRegions?: boolean
+    adaptPlugin?: (id: string, plugin: unknown) => unknown
     extraRows?: ExtraBootRow[]
     prepareIsolatedRows?: (rows: readonly ExtraBootRow[]) => Promise<ReadonlySet<string>>
     configureContext?: (ctx: Context) => void

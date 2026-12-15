@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { shouldHideToTray } from './chamber-settings.ts'
 import { createLocalTaskProtection } from './local-task-protection.ts'
 import { createLocalRecoveryDiagnostics, installedDiagnosticHostArgs } from './local-recovery-diagnostics.ts'
+import { observeTexturePeer } from './shared-texture-host.ts'
 // control-plane 一律经 facade 取（不要 import 裸包名）：装配态目录没有 node_modules，
 // facade 在打包态加载 <sidecar>/dist/control-plane/index.js，裸说明符会 ERR_MODULE_NOT_FOUND。
 import {
@@ -172,36 +173,38 @@ const SWIFT_INTERACTIVE_LEG_TIMEOUT_MS = 600_000
 const INTERACTIVE_EDGE_TIMEOUT_MS = SWIFT_INTERACTIVE_LEG_TIMEOUT_MS + 60_000
 const INTERACTIVE_EDGE_METHODS = new Set(['showMessage'])
 
-const nodeEdges = createNodeEdges({
-  sendEdge(method, payload) {
-    return new Promise<unknown>((resolve, reject) => {
-      const edgeId = nextEdgeId
-      nextEdgeId += 1
-      const timeoutMs = INTERACTIVE_EDGE_METHODS.has(method) ? INTERACTIVE_EDGE_TIMEOUT_MS : EDGE_TIMEOUT_MS
-      const timer = setTimeout(() => {
-        if (!pendingEdges.has(edgeId)) return
-        pendingEdges.delete(edgeId)
-        reject(new Error(`host edge 应答超时（${timeoutMs}ms）：${method}`))
-      }, timeoutMs)
-      timer.unref?.()
-      pendingEdges.set(edgeId, {
-        resolve(v) {
-          clearTimeout(timer)
-          resolve(v)
-        },
-        reject(e) {
-          clearTimeout(timer)
-          reject(e)
-        },
-      })
-      // 拒发（超限/背压/不可序列化）必须让本次 edge 立即失败：edge 帧只有 edgeId 没有 id，
-      // 写不出可判定失败帧 → 在 node 内直接结算自己的 pendingEdges，无协议往返。
-      if (!writeProtocolLine({ edge: method, payload, edgeId }) && pendingEdges.delete(edgeId)) {
-        clearTimeout(timer) // 显式取消超时兜底（delete 已使回调 no-op，这里避免悬挂定时器）
-        reject(new Error(`host edge 帧被拒发（出站门/有界背压）：${method}`))
-      }
+function sendEdge(method: string, payload: unknown): Promise<unknown> {
+  return new Promise<unknown>((resolve, reject) => {
+    const edgeId = nextEdgeId
+    nextEdgeId += 1
+    const timeoutMs = INTERACTIVE_EDGE_METHODS.has(method) ? INTERACTIVE_EDGE_TIMEOUT_MS : EDGE_TIMEOUT_MS
+    const timer = setTimeout(() => {
+      if (!pendingEdges.has(edgeId)) return
+      pendingEdges.delete(edgeId)
+      reject(new Error(`host edge 应答超时（${timeoutMs}ms）：${method}`))
+    }, timeoutMs)
+    timer.unref?.()
+    pendingEdges.set(edgeId, {
+      resolve(v) {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      reject(e) {
+        clearTimeout(timer)
+        reject(e)
+      },
     })
-  },
+    // 拒发（超限/背压/不可序列化）必须让本次 edge 立即失败：edge 帧只有 edgeId 没有 id，
+    // 写不出可判定失败帧 → 在 node 内直接结算自己的 pendingEdges，无协议往返。
+    if (!writeProtocolLine({ edge: method, payload, edgeId }) && pendingEdges.delete(edgeId)) {
+      clearTimeout(timer) // 显式取消超时兜底（delete 已使回调 no-op，这里避免悬挂定时器）
+      reject(new Error(`host edge 帧被拒发（出站门/有界背压）：${method}`))
+    }
+  })
+}
+
+const nodeEdges = createNodeEdges({
+  sendEdge,
   sendNotify(event, payload) {
     return writeProtocolLineResult({ notify: event, payload })
   },
@@ -549,6 +552,9 @@ async function boot(): Promise<void> {
       parentIpc: true,
       installedHostArgs: argv => installedDiagnosticHostArgs(hostLauncher, argv),
       observeHostSpawn: child => {
+        if (process.platform === 'darwin') {
+          observeTexturePeer(child, sendEdge, () => nodeEdges.rendererPush(IPC_CHANNELS.TEXTURE_CHANGED, null))
+        }
         recovery.observeHostSpawn(child)
         if (observedFirstSpawn) return
         observedFirstSpawn = true

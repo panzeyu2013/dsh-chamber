@@ -417,6 +417,14 @@ public final class SwiftEdgeHostLegs {
         completion: @escaping (AnyCodable?, String?) -> Void
     ) {
         switch method {
+        case "setTexturePeer":
+            DispatchQueue.main.async {
+                guard isCurrent() else {
+                    completion(nil, "stale-sidecar")
+                    return
+                }
+                completion(SharedTextureHost.shared.setPeer(payload), nil)
+            }
         case "showNativeNotification":
             scheduleNotification(payload: payload, isCurrent: isCurrent, completion: completion)
         case "showMessage":
@@ -486,6 +494,9 @@ public final class SwiftEdgeHostLegs {
     /// Keep headless and unknown methods on the synchronous rejection path.
     public func canHandleAsync(method: String) -> Bool {
         switch method {
+        case "setTexturePeer":
+            // Unlike notifications, a Mach receiver needs no app bundle.
+            return mainWindowProvider != nil || config.canShowUI()
         case "showNativeNotification", "showMessage", "updateNativeAction",
             "focusMainWindow", "setBadge", "setDebugMode", "setKeepAwake",
             "showItemInFolder", "showError", "setLoginItem", "openExternal", "openPath":

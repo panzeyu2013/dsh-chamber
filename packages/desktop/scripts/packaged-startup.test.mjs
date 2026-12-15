@@ -62,6 +62,43 @@ test('a new preflight sees modified requirements even with warm package metadata
   assert.ok(check().every(row => !row.disabled))
 })
 
+test('packaged boot preserves the host migration from the optional CUA bundle to the web settings row', async t => {
+  const { root, load } = stage(t, ['dsh-app-boot', 'dsh-hmr'])
+  assert.ok(adaptPackagedProfileStartup(root))
+  const { loadProfileDirectory, composeEntries } = await load('dsh-app-boot')
+  const anchor = join(vendor, '@deepseek-ai/dsh/package.json')
+  const retired = '@deepseek-ai/dsh-cua-bundle'
+  const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
+  for (const { label, selected, override, expected } of [
+    { label: 'enabled', selected: true, expected: true },
+    { label: 'explicitly-disabled', selected: true, override: { enabled: false, blockPreview: true }, expected: false },
+    { label: 'dependency-only', selected: false, expected: undefined },
+  ]) {
+    const profile = join(root, label, 'web')
+    mkdirSync(profile, { recursive: true })
+    if (override) writeFileSync(join(profile, 'cordis.patch.yml'), `- id: ui-cua\n  config: ${JSON.stringify(override)}\n`)
+    const file = join(profile, 'package.json')
+    writeFileSync(file, JSON.stringify({
+      name: 'dsh-profile-web', private: true, dependencies: { [retired]: '*' },
+      dsh: { profile: { bundles: selected ? [...bundles, retired] : bundles } },
+    }))
+    const read = () => {
+      const loaded = loadProfileDirectory('dsh', profile, anchor)
+      assert.deepEqual(loaded.skippedBundles, [])
+      const rows = composeEntries([...loaded.layers.map(layer => layer.patches), loaded.patches])
+      const cua = rows.filter(row => row.id === 'ui-cua')
+      assert.equal(cua.length, 1)
+      assert.equal(cua[0].config?.enabled, expected, label)
+      if (override) assert.deepEqual(cua[0].config, override)
+    }
+    read()
+    const migrated = JSON.parse(readFileSync(file, 'utf8'))
+    assert.deepEqual(migrated.dsh.profile.bundles, bundles)
+    assert.deepEqual(migrated.dependencies, {})
+    read()
+  }
+})
+
 test('plugin adaptations skip changed entries, hard links and symlinks independently', t => {
   const { root, entry } = stage(t, plugins)
   linkSync(entry('dsh-tool-web'), join(root, 'linked'))

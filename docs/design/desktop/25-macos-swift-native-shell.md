@@ -24,7 +24,8 @@
 - 不做 Swift 原生 UI 渐进替换（路线 B/C，按 [ADR-0002](../decisions/0002-swift-only-flavor.md) 单独评估）。
 - 不做第二个 gateway、不进匿名控制面的执行域（根 AGENTS.md 硬纪律）。
 - 不做 Sparkle 全自动安装之外的更新路径（§7 为现形）；不采纳上游 Electron 的 `develop`/`nightly` 频道与 `updatesChannelUnlock`（用户裁决 v4：stable/beta 两档）。
-- 不默认打包/签名/公证上游 CUA 的独立 helper app（`@deepseek-ai/dsh-cua-macos` 的 `DSH Computer Use.app` 有独立 Accessibility/Screen Recording TCC）；`cua-bundle` 虽可在复用的插件管理器 More 列表里启用（未启用时只在 More，启用后回主列表），本壳不承诺其 helper 可用性，启用属上游 experimental 自担；如需支持，按 packaging-closure 增嵌套签名/公证/TCC 验收。
+- 自动电脑操作沿用宿主 Web profile 的内置插件设置，默认关闭。宿主在启动时迁移旧组合包的选择，保留显式关闭的设置。独立的 `cua-mcp` 模板不随 Web 启动。macOS 辅助程序 `DSH Computer Use.app` 随上游 npm 包分发，仍需在实机验收嵌套签名、公证、辅助功能和屏幕录制授权。
+- 自动电脑操作的实时预览仅支持本机托管实例。SSH 实例和独立部署的 Web 宿主不共享桌面接收端，详见 §5.14。
 - 不做 dsh CLI 的安装/接管（上游 Manage dsh Command 产品面）：用户自行安装 dsh，本仓不提供命令注册/回滚面（§9.2）。
 
 ## 2. 关键设计前提（复用可行性）
@@ -60,7 +61,7 @@ dsh web profile 实例（Node）×N ── 远程宿主（ssh/gateway）
 仓库落位与打包入口的单源：`macos/Package.swift`、`macos/scripts/build-swift-app.mjs`、`packages/desktop/scripts/build-sidecar.mjs`、`packages/desktop/scripts/emit-bridge-manifest.mjs`；目录形状由这些脚本与 CI 装配断言维持。
 
 - sidecar 的 JS 面不动仓库布局：`packages/desktop` 仍是宿主核心包（Electron entry `main.ts` 保留为冻结归档（`packages/desktop/electron/main.ts`），不随默认开发演进；`sidecar-entry.ts` 及 host-edge 适配见 §4.1）。sidecar 打包布局 = **编译产物 `dist/control-plane/` + host 包 `dist/dsh-chamber-seed-*/` + 内嵌 `vendor/dsh/` 与 `pnpm/` + `primary-runtime/`（全量 payload：node/pnpm/python）+ `office-skills/`**；renderer 产物 `dist/web` 属 .app 的 `Contents/Resources/dist/web`（不在 sidecar 目录内）。复用 build-control-plane.mjs 的「双路径解析」（打包态 import 编译产物、dev/测试走 pnpm 符号链接，`control-plane-module.ts` 注释）——sidecar 与 Electron 共享 `packages/desktop/dist/control-plane`；**host 包不同源**：Electron 走 `build-host-graph-package.mjs` 产的 `dist/host-*-package`，sidecar 直接读 `packages/dsh-chamber-seed-*/{package.json,dist/index.js}` 拷进自己的 `dist/dsh-chamber-seed-*/`（两条腿别混目录名）。
-- **装配目录**（`packages/desktop/scripts/build-sidecar.mjs` 的 `sidecarLayout`）：`<out>/{sidecar.js, package.json, dist/control-plane/, dist/dsh-chamber-seed-*/, vendor/dsh/, pnpm/, primary-runtime/, office-skills/}`。要点：`sidecar.js` = esbuild 入口（shell-core 全家 + sidecar-ctx + node-edges + dsh-runtime）；`@dsh-chamber/control-plane`、`electron` 与 `./dist/control-plane/index.js` 为运行期外部；装配目录必须带 `package.json`（`{type:'module'}` + chamber 版本）——shell-core 模块级 `version` 读取（`new URL('./package.json', import.meta.url)`）与 ESM 判定依赖它。
+- **装配目录**（`packages/desktop/scripts/build-sidecar.mjs` 的 `sidecarLayout`）：`<out>/{sidecar.js, local-host-launcher.js, package.json, textures/, dist/control-plane/, dist/dsh-chamber-seed-*/, vendor/dsh/, pnpm/, primary-runtime/, office-skills/}`。要点：`sidecar.js` = esbuild 入口（shell-core 全家 + sidecar-ctx + node-edges + dsh-runtime）；`@dsh-chamber/control-plane`、`electron` 与 `./dist/control-plane/index.js` 为运行期外部；装配目录必须带 `package.json`（`{type:'module'}` + chamber 版本）——shell-core 模块级 `version` 读取（`new URL('./package.json', import.meta.url)`）与 ESM 判定依赖它。
 - **四个 chamber host 包**（`packages/dsh-chamber-seed-{client-graph,git-worktree,archive-cleanup,open-in}`）：拷贝进 `<out>/dist/<同名>/`，Swift 侧按 `--host-graph-dir/--host-git-dir/--host-archive-dir/--host-open-in-dir` 注入同一基名（`BuildSidecar.HOST_PACKAGES` 单源；`sidecar-ctx` 的 `hostPackageSourceDir` dev 兜底按同名在 `packages/` 探测）——`scripts/release/preflight/packaging-manifest-lockstep.test.mjs` 在 build-sidecar / control-plane / 根构建链 / `HOST_PACKAGE_BUILD_ROWS` / AppDelegate 五处锁步，改名/加包要一起改。
 - **open-in 是 localOnly 行**（[20-open-in-registry.md](../desktop/20-open-in-registry.md) §6）：随 .app 分发、只喂本地实例播种（`sidecar-entry --host-open-in-dir` → control-plane 的 `hostOpenInPackageSourceDir`）；远端（SSH）种子表永不携带它（`sidecar-ctx` 远端种子仍三项可移植行，`portableChamberHostPackageSeeds` 按 registry 的 `localOnly` 过滤，与 Electron 侧 `chamberHostSourceDirs` 同源）——加进远端 seed 会把本地形态专属域上传到别人的机器。
 - **运行期标记**：Swift Supervisor 装配态 spawn 注入 `DSH_CHAMBER_SIDECAR_COMPILED=1`（`control-plane-module.isPackagedSidecarRuntime`）→ control-plane 走相对编译入口；装配目录无 node_modules，裸说明符不可解析。
@@ -407,7 +408,7 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 
 `artifactTransfer.previewOffice` 接收当前壳文档的 Blob URL、文件名和请求 ID。AppKit 使用 `WKDownload` 写入私有临时目录，校验写入长度后把只读副本交给 `QLPreviewView`。面板显示后立即解除 Blob URL。同一窗口最多持有一个预览。关闭面板、更换预览、切换来源、重载壳文档或 sidecar 失去就绪时取消下载并清除临时副本。文件菜单与工具栏都保留所属来源的取消信号，工具栏还追踪当前文档操作组件的生命周期。实现见 [OfficeQuickLookPreview.swift](../../../macos/Sources/DSHChamber/OfficeQuickLookPreview.swift) 和 [office-preview.tsx](../../../packages/dsh-chamber-client-ui-open-in/src/client/office-preview.tsx)。
 
-**Rejected alternatives**。纹理转发需要 Electron 的接收端和文档编辑生命周期。原生进程直接读取路径无法统一验证本地与远程会话的读权限。JSON 桥传文件内容会引入整文件的编码与拷贝。Quick Look 使用会话读接口和现有 WebKit 文件传输。
+**Rejected alternatives**。Office 编辑器需要自己的文档生命周期和呈现协议，§5.14 的窗口预览只接受自动电脑操作的画面。原生进程直接读取路径无法统一验证本地与远程会话的读权限。JSON 桥传文件内容会引入整文件的编码与拷贝。Quick Look 使用会话读接口和现有 WebKit 文件传输。
 
 ### 5.12 麦克风语音输入
 
@@ -424,6 +425,22 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 录制器开启时，Swift 将当前主网页焦点收到的 Command 组合键直接交给 WebKit。shim 暂停常规快捷键和关闭页面命令，录制器继续收到物理按键。结束录制或壳文档失效时清除录制状态。sidecar 重启后，可信壳文档在桥恢复就绪时等在途录制请求结算，再向 Swift 重报最新状态。录制器如果已关闭，Swift 随即恢复原生快捷键。原生关窗请求被拒绝时，桥将失败返回给命令调用方。
 
 **被否方案**。为 AppKit 菜单固定登记 ⌘W 会与用户改键后的页面命令争抢按键。仅在 DOM 中拦截录制按键无法阻止 AppKit 抢先执行菜单动作。sidecar 一断开就解除录制会让仍在录制的 Command 组合键触发原生菜单。
+
+### 5.14 自动电脑操作的实时预览
+
+用户启用自动电脑操作后，可在该插件的偏好设置中切换「显示实时预览」。预览偏好沿用上游默认值（开）。只有上游发起投屏并取得系统授权后才会产生画面。关闭预览不改变自动电脑操作的开关。上游继续管理目标窗口、屏幕录制权限、采集、浮窗交互和停止操作。
+
+本机托管进程沿用 Web profile。sidecar 从实际启动的子进程取得 PID，经私有原生接口创建 Mach 接收端，只通过子进程 IPC 返回端点。接收端复用上游 Darwin 传输，按内核审计信息校验发送进程。宿主注入 `sharedTexture` 与 `desktopFrameReceiver`，由上游帧转发插件独占使用。子进程断连、退出或 sidecar 断开时释放接收端。
+
+渲染器先订阅 `sharedTexture.onChanged`，再查询原生接收端。接收端晚到、退出或重建时，本机插件重新判定能力，旧查询的结果失效。原生接收端不可用或来源为远程时，只在自动电脑操作插件内关闭桌面预览入口，其他插件的快捷键服务不变。本机 `app-cast` 的显示适配器在独立作用域内复用上游 `adaptFrameForwardingBridge` 的通道快照和事件顺序。单帧错误交给上游诊断，通道关闭或事件流无法恢复时卸载相应图层并通知浮窗。
+
+`sharedTexture.frame` 只接受能力查询、浮窗定位和移除。渲染器在尺寸、拖动、遮挡和焦点变化时更新位置，只在浮窗归位动画期间连续采样。切换来源或页面不可见时立即隐藏图层，丢弃在途的旧定位和视口回执。WebKit 导航开始时暂时隐藏当前页面的图层，取消导航后恢复，页面退役时清理。
+
+Swift 按页面、接收通道和挂载标识管理图层，校验尺寸代次与帧序号，只呈现当前窗口流。画面从 IOSurface 经 Metal 绘入不接收点击的原生图层。每个浮窗允许一帧在 GPU 上绘制，另保留最新的一帧等候，替换时立即归还未提交的表面。GPU 读完才归还已提交的表面。帧数据不进入 JS 桥。
+
+macOS 的 `build:sidecar` 从固定的上游源码编译两个 Node 原生模块，连同协议清单和许可证放入 `textures/`。源码模式可先运行 `node packages/desktop/scripts/build-textures.mjs`。Node 头文件默认取当前 Node 安装的 `include/node`，也可用 `DSH_NODE_INCLUDE` 指向头文件目录。SwiftPM 直接编入同一份上游 Mach 接收代码。升级时复核插件注入、浮窗结构、帧元数据与两端协议。上游若提供可直接在 WKWebView 使用的接收端，再评估退役适配层。
+
+**被否方案**。将 Chromium 的视频轨道写入器注入所有实例会把本机显示能力暴露给远端和其他消费者。逐帧经 JS 桥传位图会增加编码和拷贝开销。应用仅为本机预览提供独立的显示路径。
 
 ## 6. 数据、状态兼容与共存
 

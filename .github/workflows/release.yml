@@ -83,7 +83,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DSH_CHAMBER_DSH_VERSION: 0.3.0-rc.1
+  DSH_CHAMBER_DSH_VERSION: 0.3.0-rc.2
 
 jobs:
   create-release:
@@ -1049,6 +1049,9 @@ jobs:
             done
           }
           trap cleanup_lanes EXIT
+          # SwiftPM compiles the pinned Darwin shared-texture transport.
+          git submodule update --init --depth 1 -- vendor/harness-checkout
+          node scripts/dev/bootstrap/ensure-harness-vendor.mjs
           swift build --package-path macos -c release \
             -Xlinker -rpath -Xlinker @executable_path/../Frameworks &
           SWIFT_BUILD_PID=$!
@@ -1056,8 +1059,6 @@ jobs:
             bash scripts/release/feed/prefetch-signing-baseline.sh &
             SIGNATURE_HISTORY_PID=$!
           fi
-          git submodule update --init --depth 1 -- vendor/harness-checkout
-          node scripts/dev/bootstrap/ensure-harness-vendor.mjs
           pnpm install --frozen-lockfile
           git diff --exit-code -- pnpm-lock.yaml
           # Payload preparation copies the installed pnpm and pinned office assets.

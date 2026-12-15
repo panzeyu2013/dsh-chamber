@@ -180,6 +180,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.match(swiftBuild, /pnpm run build:swift-app --out "\$APP_OUT"/u)
   const swiftInputs = between('- name: Build Release Swift and sidecar inputs', '- name: Test native packaging scripts')
   assert.doesNotMatch(swiftInputs, /secrets\.(?!SPARKLE_PUBLIC_ED_KEY\b)/u, 'input builds must not receive private credentials')
+  const beforeSwift = swiftInputs.slice(0, swiftInputs.indexOf('swift build --package-path macos'))
+  assert.match(beforeSwift, /git submodule update --init --depth 1 -- vendor\/harness-checkout\n\s+node scripts\/dev\/bootstrap\/ensure-harness-vendor\.mjs/u)
   assert.match(swiftInputs, /SWIFT_BUILD_PID=\$![\s\S]+pnpm install --frozen-lockfile\n\s+git diff --exit-code -- pnpm-lock\.yaml/u)
   assert.match(swiftInputs, /if \[\[ "\$DRY_RUN" != "true" && -n "\$\{SPARKLE_PUBLIC_ED_KEY:-\}" \]\]; then\n\s+bash scripts\/release\/feed\/prefetch-signing-baseline\.sh &/u,
     'only Sparkle-enabled formal builds prefetch a signing baseline')
@@ -1389,12 +1391,12 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.equal(macCommands[0], "node scripts/lib/test-ram.mjs bash -euo pipefail -c '")
   let start = 0
   for (const command of [
+    'git submodule update --init --depth 1 -- vendor/harness-checkout',
+    'node scripts/dev/bootstrap/ensure-harness-vendor.mjs',
     'node scripts/gates/runners/run-swift-tests.mjs --list >"$discovery_file" &',
     'trap cleanup_discovery EXIT',
     'export TMPDIR="${RUNNER_TEMP%/}/" TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"',
     'unset NODE_COMPILE_CACHE',
-    'git submodule update --init --depth 1 -- vendor/harness-checkout',
-    'node scripts/dev/bootstrap/ensure-harness-vendor.mjs',
     'pnpm install --frozen-lockfile',
     'pnpm run ensure:artifacts',
     'wait "$swift_pid"',

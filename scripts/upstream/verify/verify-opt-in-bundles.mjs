@@ -69,9 +69,6 @@ export const DISPOSITIONS = Object.freeze([
 /** Official list names the vendor bundles module exports (arrays of package names). */
 const LIST_NAMES = ['OPTIONAL_BUNDLES', 'ON_DEMAND_BUNDLES', 'CONNECTOR_BUNDLES', 'RETIRED_BUNDLES']
 
-/** The template names the vendor bundles module ships (parse target; the gate derives membership from it). */
-const TEMPLATE_NAMES = ['acp', 'web', 'headless', 'sdk', 'sdk-preset', 'sdk-minimal']
-
 /** Extract the quoted package names of one `name = [...]` / `name: [...]` block. */
 function arrayBlock(text, name) {
   // Match the DECLARATION (`NAME = [` / `NAME: [`), never a doc-comment mention — the
@@ -106,17 +103,12 @@ export function parseOfficialBundles(text) {
   const lists = {}
   for (const name of LIST_NAMES) lists[name] = arrayBlock(text, name)
   const templates = {}
-  for (const name of TEMPLATE_NAMES) {
-    // Template keys are quoted when they are not identifiers ('sdk-minimal').
-    let marker = -1
-    for (const variant of [name + ':', "'" + name + "':", '"' + name + '":']) {
-      const at = text.indexOf(variant)
-      if (at !== -1 && (marker === -1 || at < marker)) marker = at
-    }
-    if (marker === -1) continue
-    const bundleStart = text.indexOf('bundles:', marker)
-    if (bundleStart === -1) continue
-    templates[name] = arrayBlock(text.slice(bundleStart), 'bundles')
+  // Read the keys from PROFILE_TEMPLATES. A template may be new or quoted
+  // (cua-mcp), and a missing bundles field must never borrow the next one.
+  const block = text.match(/export const PROFILE_TEMPLATES\b[^=]*=\s*\{([\s\S]*?)^\}/mu)?.[1] ?? ''
+  for (const match of block.matchAll(/^\s*(?:'([^']+)'|"([^"]+)"|([\w$]+)):\s*\{([^{}]*)\}/gmu)) {
+    const [, single, double, identifier, fields] = match
+    templates[single ?? double ?? identifier] = arrayBlock(fields, 'bundles')
   }
   return { lists, templates }
 }

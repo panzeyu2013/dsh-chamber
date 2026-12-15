@@ -3,6 +3,28 @@
   "note": "能力面（capability）登记：每条 = 一个 vendor 源探针 + 期望（present/absent）+ chamber 侧消费者。判定阶梯与校验见 scripts/upstream/verify/verify-capabilities.mjs 头注（唯一 legend）；expect=absent 的条目必须带 localWorkaround.retireWhen（上游落地 = 本地替代退役触发）。",
   "capabilities": [
     {
+      "id": "appCast/localPreview",
+      "note": "Swift 只替换本机预览的呈现端。保留宿主独占声明、视口更新、窗口采集和上游偏好页，升级时检查浮窗挂载及接收协议。",
+      "probe": {
+        "anchors": [
+          "packages/shared-texture/frame-forwarding/src/index.ts#=literal:ctx.inject(['sharedTexture', 'desktopFrameReceiver']",
+          "packages/shared-texture/frame-forwarding/src/index.ts#=literal:async viewport(rx: FrameRxId, viewport: FrameForwardingViewport)",
+          "packages/shared-texture/frame-forwarding/src/client/service.ts#=literal:open: signal => remote.events(signal)",
+          "packages/computer-use/app-cast/src/client/display.ts#=literal:rx.mount(element,",
+          "packages/computer-use/app-cast/src/client/mount.ts#=literal:attach: frameAttacher(ctx.frameForwarding, report)",
+          "packages/computer-use/cua/src/client/mount.ts#=literal:desktopApp: ctx.shortcuts.runtime === 'desktop'"
+        ],
+        "expect": "present"
+      },
+      "requires": [
+        "packages/desktop/shared-texture-host.ts",
+        "packages/desktop/scripts/build-textures.mjs",
+        "packages/renderer/src/shared-texture.ts",
+        "packages/renderer/src/texture-channels.ts",
+        "packages/renderer/src/texture-position.ts"
+      ]
+    },
+    {
       "id": "desktopFiles/canOpen",
       "note": "轻量宿主身份探测要求已注册的无参布尔 Remote。返回 false 同样证明宿主可用，不能静默退回全量会话列表。",
       "probe": {
@@ -190,6 +212,21 @@
         "expect": "present"
       },
       "requires": []
+    },
+    {
+      "id": "plugin-navigation/openItem",
+      "note": "内置插件用 openItem 直接进入详情。Chamber 在当前实例的插件管理分节提供导航，并将卡片和详情页的开关交给上游的 keyed 子座席。",
+      "probe": {
+        "anchors": [
+          "packages/client/ui-plugin-manager/src/client/index.ts#=literal:openItem(id: string): void",
+          "packages/client/ui-plugin-manager/src/client/slot-contract.ts#=literal:'plugins.item.control': { kind: 'keyed'"
+        ],
+        "expect": "present"
+      },
+      "requires": [
+        "packages/dsh-chamber-client-ui-settings-plugin-manager/src/client/index.ts",
+        "packages/dsh-chamber-client-ui-settings-plugin-manager/src/client/plugin-navigation.ts"
+      ]
     },
     {
       "id": "plugin-navigation/openList",

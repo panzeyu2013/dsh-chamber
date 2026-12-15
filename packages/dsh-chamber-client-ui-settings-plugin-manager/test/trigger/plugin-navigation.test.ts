@@ -1,5 +1,5 @@
 /**
- * pluginNavigation provider (`plugin-navigation.ts`): openList/openBundle queue a page
+ * pluginNavigation provider (`plugin-navigation.ts`): all three methods queue a page
  * target and surface the settings dialog. Either consumer may arrive late (both peers
  * are deferred chunks), so a queued request must never be dropped or thrown.
  */
@@ -9,9 +9,19 @@ import {
   createOpenRetryScheduler, createPluginNavigation, type PluginNavigationTarget,
 } from '../../src/client/plugin-navigation.ts'
 
-test('the provider exposes exactly openList and openBundle', () => {
-  const navigation = createPluginNavigation({ openSection: () => true })
-  assert.deepEqual(Object.keys(navigation.provider).sort(), ['openBundle', 'openList'])
+test('a built-in item supersedes an earlier bundle and survives both deferred peers', () => {
+  let ready = false
+  const navigation = createPluginNavigation({ openSection: () => ready })
+  navigation.provider.openBundle('old')
+  navigation.provider.openItem('ui-cua')
+  const targets: PluginNavigationTarget[] = []
+  navigation.attach(target => targets.push(target))
+  ready = true
+  assert.equal(navigation.retryOpen(), true)
+  assert.equal(navigation.retryOpen(), false)
+  assert.deepEqual(targets, [{ kind: 'item', id: 'ui-cua' }])
+  navigation.provider.openItem('other')
+  assert.deepEqual(targets[1], { kind: 'item', id: 'other' })
 })
 
 test('a request before the page store exists applies on attach', () => {

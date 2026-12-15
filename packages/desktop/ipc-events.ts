@@ -81,6 +81,10 @@ export const IPC_CHANNELS = {
   BROWSER_INPUT: 'dsh-chamber:browser-input',
   BROWSER_FORWARD_NEEDED: 'dsh-chamber:browser-forward-needed',
 
+  // Swift-only application preview geometry. Pixels travel on the native Mach port.
+  TEXTURE_FRAME: 'dsh-chamber:texture-frame',
+  TEXTURE_CHANGED: 'dsh-chamber:texture-changed',
+
   // Swift-only artifact delivery and preview channels.
   ARTIFACT_SAVE: 'dsh-chamber:artifact-save',
   ARTIFACT_REVEAL: 'dsh-chamber:artifact-reveal',

@@ -952,6 +952,19 @@ export interface ArtifactTransferSurface {
 
 import type { SessionTodoMenuSurface } from './session-todo-menu.ts'
 
+type TextureRect = { x: number; y: number; width: number; height: number }
+export type TexturePosition = { frame: TextureRect; depth: number; radius: number; controls: boolean; visible: boolean }
+type TextureUpdate = { source: 'local' } & (
+  | { op: 'available' }
+  | { op: 'drop'; rx: string; lease: string }
+  | ({ op: 'place'; rx: string; lease: string; version: number } & TexturePosition)
+)
+
+export interface TextureBridge {
+  onChanged(listener: () => void): () => void
+  frame(input: TextureUpdate): Promise<boolean>
+}
+
 export interface DshChamberBridge {
   controlPlaneUrl: string | null
   dshVersion: string | null
@@ -973,6 +986,8 @@ export interface DshChamberBridge {
   forward: ForwardSurface
   /** Swift 原生 guest 载体（design 28 v3）：缺失即不注册 Browser 行。 */
   browser?: BrowserSurface
+  /** Only Swift exposes the local preview layer. The document sends geometry, never a capture target. */
+  sharedTexture?: TextureBridge
   artifactTransfer?: ArtifactTransferSurface
   sessionTodoMenu?: SessionTodoMenuSurface
 }

@@ -290,7 +290,12 @@ test('parseDshDesktopCarrierDomains accepts double-quoted rows but rejects a par
 
 test('the shape gate agrees on the committed Swift-only surfaces', () => {
   const swiftOnly = loadSwiftOnlyAdditions()
-  assert.equal(swiftOnly.length, 25)
+  assert.equal(swiftOnly.length, 27)
+  assert.deepEqual(swiftOnly.filter(entry => entry.namespace === 'sharedTexture')
+    .map(entry => [entry.channel, entry.direction, entry.method]), [
+    ['dsh-chamber:texture-frame', 'invoke', 'frame'],
+    ['dsh-chamber:texture-changed', 'push', 'onChanged'],
+  ])
   const verdict = comparePayloadShapes({
     preloadText: REAL_PRELOAD, shimText: REAL_SHIM, manifest: REAL_MANIFEST, swiftOnly,
   })

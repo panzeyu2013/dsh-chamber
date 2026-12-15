@@ -24,6 +24,8 @@
 
 ### 3.2 载荷闭包（单 Node 裁决 + 资源落位）
 
+- [ ] 核对 [自动电脑操作实时预览](../../design/desktop/25-macos-swift-native-shell.md#514-自动电脑操作的实时预览) 所需的两个原生模块、协议清单和许可证。用包内 Node 装载模块，核对架构、嵌套签名和采集辅助程序。在实机验证授权与拒绝、关闭预览、切换来源和宿主重启后的清理。
+
 - [ ] sidecar 装配目录含 `sidecar.js`、`local-host-launcher.js`、`dist/control-plane/**`、`primary-runtime/**`、`office-skills/**`、`package.json`；**单 Node 裁决**：装配内唯一 Node = `primary-runtime/dependencies/node/bin/node`（无独立 helper），`sidecar/package.json` 版本必须等于壳版本（build 时断言）；payload 完整且 fail-closed（发布腿在打包产物上验，本地可在源目录先验）：`node packages/desktop/scripts/prepare-python-payload.mjs --verify "macos/release/dsh-chamber.app/Contents/Resources/sidecar/primary-runtime"`、`node packages/desktop/scripts/prepare-office-assets.mjs --verify "macos/release/dsh-chamber.app/Contents/Resources/sidecar/office-skills"`（源目录形态 = `packages/desktop/resources/primary-runtime` / `.../office-skills`；缺件/摘要不符即红，`--require-python` / `--require-office-assets` 把缺件升级为 fail-closed）；Office 资产面与启动行单挂：`office-skills/**` 只含 skill-office 包当前资产清单的 SKILL.md（清单单源 = `prepare-office-assets.mjs` 的 `OFFICE_SKILL_FILES`，改资产面时同批同步 `startup-plugin-rows.ts` 的 `OFFICE_SKILL_NAMES` 门控与测试）；核对运行时仍保有 `dsh-skill-office/assets/office/SKILL.md`，启动 overlay 配置官方 `skill-office` 行使用 bundled Python；启动日志和插件图确认 `dsh-office` provider 只注册一次；runtime 载荷的源码/文档面：打包产物内 `.../sidecar/vendor/dsh/node_modules/@deepseek-ai/dsh/docs` 在场且可读（dsh-doc 资料面），闭包内包级 `src` 保留、`.d.ts`/`.map` 仍被裁剪；prune 规则未变时 `dsh.pruneRevision` 不动（规则/版本改一处必须同批 bump，并改 `prune-runtime.test.ts` 的 revision 断言与 `dist-sync.test.ts` 的 `PRUNE_RULES_REVISION` 常量锁，再跑 `pnpm run build:dsh-runtime`——陈旧 dist 会红）。runtime 树由 `bundle:dsh` 生成（`pnpm run build:desktop` 链内），prune 规则/版本写在 manifest 的 `dsh.pruneRevision`，声明目标（`docs/DETAIL*.md` 等）与技能面 Markdown（`skills/`、`references/` 下）删掉即封装失败，技能面为空同样失败（design 18）。runtime 闭包新增包不需要 per-package 资源（无 native/install script 时）；闭包内出现原生/install 面时同批登记 allowBuilds 与裁剪规则并重生成 lock。
 - [ ] 资源落位：`icon.icns`、SwiftPM 资源包 `DSHChamber_DSHChamber.bundle`、`en.lproj` / `zh-Hans.lproj` 必须在 `Contents/Resources` 根（放错被 codesign 判未密封内容/本地化解析不到）；`Info.plist` 由模板渲染（版本占位替换）、`plutil -lint` 通过；`assertLocalizationsPresent` 缺席即装配失败；第三方声明：`pnpm run gen:notices` 的 `THIRD_PARTY_NOTICES.md` 与随包载荷（primary runtime）声明同批更新；`release.yml` 的「Third-party notices current」步以 git diff 判。共享契约面：`node scripts/gates/checks/verify-shim-payload-shape.mjs`（preload ↔ shim ↔ manifest 三方锁步）与 `node scripts/gates/checks/verify-test-wiring.mjs` 的生成物锁步必须绿。
 
@@ -42,6 +44,14 @@
   BUNDLED_NODE="$SIDECAR/primary-runtime/dependencies/node/bin/node"
   test -f "$BUNDLED_NODE"
   test -x "$BUNDLED_NODE"
+  test -s "$SIDECAR/textures/frame-forwarding.LICENSE"
+  "$BUNDLED_NODE" -e '
+    const dir = process.argv[1]
+    const { platform } = require(dir + "/frame-forwarding.json")
+    if (platform !== process.platform + "-" + process.arch) process.exit(1)
+    require(dir + "/shared-texture-hop.node")
+    require(dir + "/frame-forwarding.node")
+  ' "$SIDECAR/textures"
   DSH_CHAMBER_SIDECAR_DIR="$SIDECAR" pnpm run test:sidecar:compiled
   node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly \
     --sidecar-dir "$SIDECAR" --web-dist "$RESOURCES/dist/web"

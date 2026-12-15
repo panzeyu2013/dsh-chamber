@@ -130,7 +130,7 @@ test('② 重生成 Swift 与提交物 BridgeManifest.swift 逐字节一致', ()
 test('③ 通道数守恒：固定的通道数与两列表长度自洽', () => {
   const { manifest } = regenerated()
   // 通道增删时与 Swift 白名单和 shim 测试同步更新。
-  assert.deepEqual(manifest.counts, { invoke: 77, push: 15, total: 92 })
+  assert.deepEqual(manifest.counts, { invoke: 78, push: 16, total: 94 })
   assert.equal(manifest.invoke.length, manifest.counts.invoke)
   assert.equal(manifest.push.length, manifest.counts.push)
   assert.equal(manifest.invoke.length + manifest.push.length, manifest.counts.total)
@@ -173,6 +173,7 @@ test('⑤ 方向抽查：invoke/push 归属与主进程及 Swift 注册一致', 
   assert.equal(directionOf('desktop_ssh_instances_get'), 'invoke')
   assert.equal(directionOf('dsh-chamber:runtime-restart'), 'invoke')
   assert.equal(directionOf('dsh-chamber:session-todo-menu-publish'), 'invoke')
+  assert.equal(directionOf('dsh-chamber:texture-frame'), 'invoke')
   assert.equal(directionOf('dsh-chamber:shortcuts-recording'), 'invoke')
   assert.equal(directionOf('dsh-chamber:keyboard-close-window'), 'invoke')
   // ……与键↔通道配对。
@@ -198,6 +199,7 @@ test('⑤ 方向抽查：invoke/push 归属与主进程及 Swift 注册一致', 
     'dsh-chamber:browser-input',
     'dsh-chamber:browser-forward-needed',
     'dsh-chamber:session-todo-menu-open',
+    'dsh-chamber:texture-changed',
     'dsh-chamber:keyboard-close-page',
   ].sort()
   assert.deepEqual(

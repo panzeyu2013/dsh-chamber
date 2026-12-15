@@ -29,7 +29,12 @@ import type { PluginManagerLocaleKey } from '@deepseek-ai/dsh-client-ui-plugin-m
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/slot-contract.ts'
 import { EmbeddedPluginManagerPage, type ClientSyncFace } from './EmbeddedPluginManagerPage.tsx'
 import { createPluginActionTracker } from './plugin-action-tracker.ts'
-import { createOpenRetryScheduler, createPluginNavigation, type PluginNavigationTarget } from './plugin-navigation.ts'
+import {
+  createOpenRetryScheduler,
+  createPluginNavigation,
+  type PluginNavigationProvider,
+  type PluginNavigationTarget,
+} from './plugin-navigation.ts'
 import { sectionLocales, type PluginManagerSectionLocaleKey } from './section-locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -42,10 +47,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Cross-plugin navigation to the Plugins page (upstream shape). */
-    pluginNavigation: {
-      openBundle(packageName: string): void
-      openList(): void
-    }
+    pluginNavigation: PluginNavigationProvider
     /**
      * 本实例设置壳的座席（per-ctx）：settings-bridge 通过 `ctx.reflect.provide` 提供。
      * 结构声明放在这里，消费方就不必写显式类型实参——cordis 的 `get` 只接受 key
@@ -106,6 +108,7 @@ const MANAGER_CHILDREN = {
   'plugins.add.actions': { kind: 'list', scope: 'root' },
   'plugins.tab': { kind: 'list', scope: 'root' },
   'plugins.item': { kind: 'list', scope: 'root' },
+  'plugins.item.control': { kind: 'keyed', scope: 'root' },
   'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
   'plugins.bundle.config': { kind: 'keyed', scope: 'root' },
   'plugins.row.config': { kind: 'keyed', scope: 'root' },
@@ -270,7 +273,7 @@ export function apply(ctx: ClientContext): void {
     const applyNavigation = (target: PluginNavigationTarget): void => {
       // The page has tabs: any programmatic open lands on Installed first.
       instance.actions.setTab('installed')
-      instance.actions.setView(target === 'list' ? { kind: 'list' } : { kind: 'package', name: target.name })
+      instance.actions.setView(target === 'list' ? { kind: 'list' } : target)
     }
     yield navigation.attach(applyNavigation)
     yield ctx.slots.register(

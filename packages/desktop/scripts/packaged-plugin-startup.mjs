@@ -95,7 +95,7 @@ async function loadMcpSdk() {
 
 // Independent digests allow an unfamiliar module to keep its original behavior.
 const plugins = [
-  ['dsh-client-modules', '2ba26a5b01c6b47296669d504e92c4eb287956d54e7697e017e2a2eb8fadfd62', clientModules],
+  ['dsh-client-modules', '4aaec1c078c539cfff3806d327b9a4dcef8337818227736227f4bf32391207ce', clientModules],
   ['dsh-plugin-manager', '38c364fab0d24b29609878cd1d0538cee4c73482ef28947c763a5dd0a1080aca', pluginManager],
   ['dsh-tool-web', '61dea0de88107ed3cd077fd6a8dea1c0dd5f760e492f966e99c6321ce1078127', webTools],
   ['dsh-mcp-client', '2b75e7f32dd32674cc634eaadd62d51a2686c38eafc5cf9504089472cb39cd5b', mcpClient],

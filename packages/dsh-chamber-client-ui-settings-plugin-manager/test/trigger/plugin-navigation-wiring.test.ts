@@ -27,10 +27,12 @@ const bridgeIndex = read('../../../../packages/dsh-chamber-client-ui-settings-br
 const seatModule = read('../../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/settings-navigation.ts')
 const shell = read('../../../../packages/dsh-chamber-client-ui-settings-bridge/src/client/SettingsShell.tsx')
 
-test('the provider owns both upstream methods and queues the page target', () => {
+test('the provider queues each upstream target and forwards it to the installed tab', () => {
   assert.match(navModule, /openList: \(\) => \{\s*request\('list'\)\s+\}/)
   assert.match(navModule, /openBundle: packageName => \{\s*request\(\{ kind: 'package', name: packageName \}\)\s+\}/)
   assert.match(navModule, /openPending = !deps\.openSection\(\)/)
+  assert.match(navModule, /openItem: id => \{\s*request\(\{ kind: 'item', id \}\)\s+\}/)
+  assert.match(pmIndex, /setTab\('installed'\)\s+instance\.actions\.setView\(target === 'list' \? \{ kind: 'list' \} : target\)/)
 })
 
 test('the plugin body provides the service, reads the seat, and flushes a queued open', () => {

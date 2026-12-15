@@ -645,6 +645,21 @@ test('⑥ 真实装配（--skip-node）：sidecar.js / package.json / control-pl
     const layout = sidecarLayout(out)
     assert.ok(existsSync(layout.entry), 'sidecar.js 应产出')
     assert.ok(existsSync(layout.hostLauncher), '诊断宿主入口应随 sidecar 装配')
+    if (process.platform === 'darwin') {
+      const record = JSON.parse(readFileSync(path.join(layout.textures, 'frame-forwarding.json'), 'utf8'))
+      assert.equal(record.platform, 'darwin-' + process.arch)
+      assert.ok(readFileSync(path.join(layout.textures, 'frame-forwarding.LICENSE'), 'utf8').length > 0)
+      execFileSync(process.execPath, ['-e', `
+        const assert = require('node:assert/strict')
+        const dir = process.argv[1]
+        const hop = require(dir + '/shared-texture-hop.node')
+        const receiver = require(dir + '/frame-forwarding.node')
+        for (const method of [hop.connect, hop.close, receiver.createBudget, receiver.create, receiver.attachSink])
+          assert.equal(typeof method, 'function')
+      `, layout.textures])
+    } else {
+      assert.equal(existsSync(layout.textures), false)
+    }
     assert.ok(existsSync(layout.controlPlaneEntry), 'control-plane 编译产物应拷贝')
     const pkg = JSON.parse(readFileSync(layout.packageJson, 'utf8'))
     assert.equal(pkg.type, 'module')

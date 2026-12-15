@@ -296,7 +296,7 @@ importers:
         version: link:../dsh-stream-state
       react-dom:
         specifier: ^19.0.0
-        version: 19.2.8(react@19.2.8)
+        version: 19.3.1(react@19.3.1)
     devDependencies:
       '@types/react':
         specifier: ^19.2.18
@@ -306,7 +306,7 @@ importers:
         version: 19.2.4(@types/react@19.2.18)
       react:
         specifier: ^19.0.0
-        version: 19.2.8
+        version: 19.3.1
 
   packages/dsh-chamber-client-ui-settings-bridge:
     dependencies:
@@ -1173,9 +1173,6 @@ importers:
       '@deepseek-ai/dsh-cordis-client-runner':
         specifier: workspace:*
         version: link:../dsh-cordis-client-runner
-      '@deepseek-ai/dsh-cua-bundle':
-        specifier: workspace:*
-        version: link:../dsh-cua-bundle
       '@deepseek-ai/dsh-cua-mcp':
         specifier: workspace:*
         version: link:../dsh-cua-mcp
@@ -2976,6 +2973,9 @@ importers:
       semver:
         specifier: ^7.8.5
         version: 7.8.5
+      yaml:
+        specifier: ^2.8.1
+        version: 2.9.0
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -9741,6 +9741,9 @@ importers:
       '@deepseek-ai/dsh-client-resources':
         specifier: workspace:*
         version: link:../dsh-client-resources
+      '@deepseek-ai/dsh-client-shortcuts':
+        specifier: workspace:*
+        version: link:../dsh-client-shortcuts
       '@deepseek-ai/dsh-client-store':
         specifier: workspace:*
         version: link:../dsh-client-store
@@ -9920,41 +9923,6 @@ importers:
         specifier: workspace:*
         version: link:../dsh-subprocess
 
-  vendor/harness-packages/@deepseek-ai/dsh-cua-bundle:
-    dependencies:
-      '@deepseek-ai/dsh-app-cast':
-        specifier: workspace:*
-        version: link:../dsh-app-cast
-      '@deepseek-ai/dsh-computer-use':
-        specifier: workspace:*
-        version: link:../dsh-computer-use
-      '@deepseek-ai/dsh-cua':
-        specifier: workspace:*
-        version: link:../dsh-cua
-      '@deepseek-ai/dsh-cua-animations':
-        specifier: workspace:*
-        version: link:../dsh-cua-animations
-      '@deepseek-ai/dsh-frame-forwarding':
-        specifier: workspace:*
-        version: link:../dsh-frame-forwarding
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: workspace:~
-        version: link:../cordis
-      '@deepseek-ai/cordis-plugin-include':
-        specifier: workspace:~
-        version: link:../cordis-plugin-include
-      '@deepseek-ai/cordis-plugin-loader':
-        specifier: workspace:~
-        version: link:../cordis-plugin-loader
-    optionalDependencies:
-      '@deepseek-ai/dsh-cua-macos':
-        specifier: workspace:*
-        version: link:../dsh-cua-macos
-      '@deepseek-ai/dsh-cua-windows':
-        specifier: workspace:*
-        version: link:../dsh-cua-windows
-
   vendor/harness-packages/@deepseek-ai/dsh-cua-macos:
     dependencies:
       '@deepseek-ai/dsh-cua':
@@ -10054,6 +10022,12 @@ importers:
       '@deepseek-ai/dsh-storage-json':
         specifier: workspace:*
         version: link:../dsh-storage-json
+      '@deepseek-ai/dsh-subagent':
+        specifier: workspace:*
+        version: link:../dsh-subagent
+      '@deepseek-ai/dsh-subagent-spawn-in-process':
+        specifier: workspace:*
+        version: link:../dsh-subagent-spawn-in-process
       '@deepseek-ai/dsh-subprocess':
         specifier: workspace:*
         version: link:../dsh-subprocess
@@ -23881,6 +23855,9 @@ importers:
       '@deepseek-ai/dsh-app-boot':
         specifier: workspace:*
         version: link:../dsh-app-boot
+      '@deepseek-ai/dsh-app-cast':
+        specifier: workspace:*
+        version: link:../dsh-app-cast
       '@deepseek-ai/dsh-client-connection':
         specifier: workspace:*
         version: link:../../../../packages/dsh-client-connection
@@ -24133,6 +24110,9 @@ importers:
       '@deepseek-ai/dsh-compaction-tool-result-pruner':
         specifier: workspace:*
         version: link:../dsh-compaction-tool-result-pruner
+      '@deepseek-ai/dsh-computer-use':
+        specifier: workspace:*
+        version: link:../dsh-computer-use
       '@deepseek-ai/dsh-cordis-client-runner':
         specifier: workspace:*
         version: link:../dsh-cordis-client-runner
@@ -24142,6 +24122,12 @@ importers:
       '@deepseek-ai/dsh-creation-recommendations':
         specifier: workspace:*
         version: link:../dsh-creation-recommendations
+      '@deepseek-ai/dsh-cua':
+        specifier: workspace:*
+        version: link:../dsh-cua
+      '@deepseek-ai/dsh-cua-animations':
+        specifier: workspace:*
+        version: link:../dsh-cua-animations
       '@deepseek-ai/dsh-deepseek-chat-import':
         specifier: workspace:*
         version: link:../dsh-deepseek-chat-import
@@ -24157,6 +24143,9 @@ importers:
       '@deepseek-ai/dsh-file-reference-local':
         specifier: workspace:*
         version: link:../dsh-file-reference-local
+      '@deepseek-ai/dsh-frame-forwarding':
+        specifier: workspace:*
+        version: link:../dsh-frame-forwarding
       '@deepseek-ai/dsh-harness-dev-context':
         specifier: workspace:*
         version: link:../dsh-harness-dev-context
@@ -24416,6 +24405,13 @@ importers:
       '@deepseek-ai/libreoffice-kit':
         specifier: 0.2.5
         version: 0.2.5
+    optionalDependencies:
+      '@deepseek-ai/dsh-cua-macos':
+        specifier: workspace:*
+        version: link:../dsh-cua-macos
+      '@deepseek-ai/dsh-cua-windows':
+        specifier: workspace:*
+        version: link:../dsh-cua-windows
 
   vendor/harness-packages/@deepseek-ai/dsh-web-deepseek-api:
     dependencies:
@@ -30384,11 +30380,6 @@ packages:
     resolution: {integrity: sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==}
     engines: {node: '>= 0.10'}
 
-  react-dom@19.2.8:
-    resolution: {integrity: sha512-rVprimfGBG3DR+Tq0IQG2DT5PxKth1WIGDmj5yPmlzr4YBe7uyE+Du4oVqTDXZSHGGGXRtTJEGSSePyQCMBglQ==}
-    peerDependencies:
-      react: ^19.2.8
-
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
@@ -30538,9 +30529,6 @@ packages:
   saxes@6.0.0:
     resolution: {integrity: sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA==}
     engines: {node: '>=v12.22.7'}
-
-  scheduler@0.27.0:
-    resolution: {integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==}
 
   scheduler@0.28.0:
     resolution: {integrity: sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==}
@@ -36281,7 +36269,7 @@ snapshots:
       '@types/mdast': 4.0.4
       devlop: 1.1.0
       longest-streak: 3.1.0
-      mdast-util-from-markdown: 2.0.3(supports-color@9.4.0)
+      mdast-util-from-markdown: 2.1.0(supports-color@9.4.0)
       mdast-util-to-markdown: 2.1.0
       unist-util-remove-position: 5.0.0
     transitivePeerDependencies:
@@ -37096,11 +37084,6 @@ snapshots:
       iconv-lite: 0.7.3
       unpipe: 1.0.0
 
-  react-dom@19.2.8(react@19.2.8):
-    dependencies:
-      react: 19.2.8
-      scheduler: 0.27.0
-
   react-dom@19.3.1(react@19.3.1):
     dependencies:
       react: 19.3.1
@@ -37277,8 +37260,6 @@ snapshots:
   saxes@6.0.0:
     dependencies:
       xmlchars: 2.2.0
-
-  scheduler@0.27.0: {}
 
   scheduler@0.28.0: {}
 

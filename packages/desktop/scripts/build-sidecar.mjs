@@ -69,6 +69,7 @@ import {
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { verifyPayload } from './prepare-python-payload.mjs'
+import { buildTextures } from './build-textures.mjs'
 import { verifyOfficeAssets } from './prepare-office-assets.mjs'
 import { assertPackArtifactsFresh } from './pack-input-guards.mjs'
 import { runBuildArtifacts } from '../../../scripts/dev/bootstrap/ensure-artifacts.mjs'
@@ -161,6 +162,7 @@ export function sidecarLayout(outDir) {
     outDir,
     entry: path.join(outDir, 'sidecar.js'),
     hostLauncher: path.join(outDir, 'local-host-launcher.js'),
+    textures: path.join(outDir, 'textures'),
     packageJson: path.join(outDir, 'package.json'),
     dist: path.join(outDir, 'dist'),
     controlPlaneDist: path.join(outDir, 'dist', 'control-plane'),
@@ -589,6 +591,9 @@ export function buildPlan(options) {
   ]
   if (options.skipBundle) steps.push('[2] 跳过 esbuild 打包（--skip-bundle）')
   else steps.push(`[2] esbuild 打包 sidecar-entry.ts 与 local-host-launcher.ts → ${layout.entry}、${layout.hostLauncher}`)
+  if (!options.skipBundle && process.platform === 'darwin') {
+    steps.push(`[2b] 编译本机实时预览模块（${options.arch ?? process.arch}）→ ${layout.textures}`)
+  }
   steps.push(`[3] 拷贝 dist/control-plane → ${layout.controlPlaneDist}`)
   steps.push(`[3b] 写装配 package.json（shell-core 模块级 version 读取依赖）→ ${layout.packageJson}`)
   if (options.skipHostPackages) steps.push('[3c] 跳过 host 包拷贝（--skip-host-packages）')
@@ -865,9 +870,11 @@ export async function runBuildSidecar(options, io = {}) {
   const compiled = spawnSync(process.execPath, [tscEntry, '-p', tsconfig], { stdio: 'inherit', shell: false })
   if (compiled.status !== 0) throw new Error(`tsc 编译失败（exit ${compiled.status}）`)
 
-  // 2. esbuild 打包。
+  // 2. esbuild 打包。macOS 两个原生组件与 launcher 同进同出。
+  rmSync(layout.textures, { recursive: true, force: true })
   if (!options.skipBundle) {
     await bundleSidecar(layout)
+    if (process.platform === 'darwin') buildTextures(layout.textures, options.arch ?? process.arch)
     if (!existsSync(layout.entry)) throw new Error(`打包产物缺失：${layout.entry}`)
     io.log(`[build-sidecar] sidecar.js → ${layout.entry}`)
   }

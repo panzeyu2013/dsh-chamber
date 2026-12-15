@@ -225,6 +225,7 @@ export const GROUPS = {
     'test/desktop-shell/deep-link-open-intent.test.ts',
     'test/desktop-shell/renderer-delivery.test.ts',
     'test/desktop-shell/sidecar-protocol-writer.test.ts',
+    'test/desktop-shell/shared-texture.test.ts',
     'test/desktop-shell/open-in.test.ts',
     'test/desktop-shell/updater.test.ts',
     { file: 'test/desktop-shell/updater-restart-install.test.ts', startEarly: true },
@@ -261,6 +262,7 @@ export const GROUPS = {
   ],
   // scripts: package build/packaging helper tests (stay in scripts/ by design)
   scripts: [
+    'scripts/build-textures.test.mjs',
     'scripts/bundle-swap.test.mjs',
     'scripts/bundle-pnpm-launcher.test.mjs',
     'scripts/control-plane-freshness.test.mjs',

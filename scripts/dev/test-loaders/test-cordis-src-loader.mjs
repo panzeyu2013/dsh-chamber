@@ -4,12 +4,16 @@
  *
  * The vendored Cordis/cosmokit tree is source-only (no lib build), so the bare
  * package specifiers cannot resolve under plain Node. This loader maps the two
- * runtime specifiers to their pinned vendor sources; Node's
+ * runtime specifiers and the frame-forwarding wire's utility to pinned sources. Node's
  * --experimental-transform-types handles the upstream parameter-property syntax.
  */
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const SOURCE_URLS = new Map([
+  [
+    '@deepseek-ai/dsh-util-values',
+    new URL('../../../vendor/harness-packages/@deepseek-ai/dsh-util-values/src/index.ts', import.meta.url).href,
+  ],
   [
     '@deepseek-ai/cordis',
     pathToFileURL(

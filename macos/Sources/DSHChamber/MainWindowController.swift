@@ -181,7 +181,9 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     private var browserLayer: BrowserGuestLayerView?
     /// A 桥壳文档世代（D4：shim 每文档一个 documentId；commit/reload 退役旧 generation，
     /// acquire 的 await 后复验与壳 crash 清理都走这里）。
-    private var browserDocuments = BrowserGuestDocumentGeneration()
+    private var browserDocuments = BrowserGuestDocumentGeneration() {
+        didSet { SharedTextureHost.shared.synchronize(browserDocuments) }
+    }
     private var browserGuests: BrowserGuestRegistry?
     private var browserIPC: BrowserIPCRouter?
     private var artifactTransfer: ArtifactTransfer?
@@ -1443,7 +1445,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         mainWindowDeliverable = false
         retireCommittedPage()
         cancelPendingRecoveryReload()
-        invalidateNativePageState()
         pushHostFacts(["mainWindowAlive": false])
         // willClose 时窗口对象仍在且 isVisible 可能还是 true：按「即将不在屏」强制派发。
         dispatchShellVisibility(.hidden, force: true)
@@ -1579,13 +1580,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     // MARK: - B 桥 invoke / sidecar 事件回写页面
 
-    private static func invokeDeadline(for method: String) -> TimeInterval {
-        if method.hasPrefix("dsh-chamber:runtime-") || method.hasPrefix("dsh-chamber:update-") {
-            return 720
-        }
-        return 45
-    }
-
     private func handleInvoke(documentId: String, id: Int, method: String, payload: AnyCodable?) {
         browserDocuments.noteInvoke(documentId: documentId)
         guard browserDocuments.isAlive(documentId) else {
@@ -1602,10 +1596,12 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             replyToNativeInvoke(documentId: documentId, id: id, result: .bool(accepted))
             return
         }
-        if method == SessionTodoStatusMenu.publishChannel {
+        if method == SessionTodoStatusMenu.publishChannel || method == SharedTextureHost.channel {
             let accepted =
                 acceptsNativePage(documentId, binding: true)
-                && sessionTodoMenu?.publish(payload, documentId: documentId) == true
+                && (method == SharedTextureHost.channel
+                    ? SharedTextureHost.shared.update(payload, in: webView, documents: browserDocuments)
+                    : sessionTodoMenu?.publish(payload, documentId: documentId) == true)
             replyToNativeInvoke(documentId: documentId, id: id, result: .bool(accepted))
             return
         }
@@ -1639,7 +1635,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
         let started = ShellDebug.isEnabledCached ? Date() : nil
         if started != nil { shellLog("[shell] invoke #\(id) \(method)") }
-        let timeout = Self.invokeDeadline(for: method)
+        let timeout = bridgeInvokeDeadline(for: method)
         let target = PageInvoke(tokenLiteral: nativeTokenLiteral, documentId: documentId, id: id)
         // Both ready calls have no payload. Submit them in the same ordered
         // stream as lifecycle changes so an old ready cannot follow a reset.
@@ -2568,6 +2564,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 就绪只由 ready 帧开启；形状未识别的自定义 DSH_CHAMBER_SHELL_SIDECAR 自负 ready 协议。
     func noteSidecarReady(_ ready: Bool = true) {
         sidecarReady = ready
+        if !ready { SharedTextureHost.shared.stop() }
         guard hasInstalledWebView else { return }
         if !ready {
             artifactTransfer?.invalidateOfficePreview()
@@ -2598,13 +2595,14 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     func noteQuitting() {
         quitting = true
         retireCommittedPage()
-        invalidateNativePageState()
         browserGuests?.closeAll()
     }
 
     private func retireCommittedPage() {
         documentLoad = ShellDocumentLoad()
         invalidateDocumentBindings()
+        invalidateNativePageState()
+        SharedTextureHost.shared.resetDocument()
     }
 
     private func invalidateDocumentBindings() {
@@ -2926,7 +2924,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // （design §4.4）；closeAll() 会清 partitions，只留给退出用。
         browserGuests?.releaseAllDocuments()
         browserDocuments.resetAfterShellCrash()
-        invalidateNativePageState()
 
         // 重载走共享的有界恢复策略（不置永久放弃位：滚动窗口自身限制 60s 内 ≤3 次）。
         // 卡死腿同用这一份预算。

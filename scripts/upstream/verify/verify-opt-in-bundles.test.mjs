@@ -271,6 +271,24 @@ test('parseOfficialBundles skips doc-comment brackets, type brackets and quoted 
   assert.deepEqual(OFFICIAL.lists.ON_DEMAND_BUNDLES, ['@scope/on-demand'])
 })
 
+test('profile template discovery stays within each entry and ignores unrelated bundle lists', () => {
+  const { templates } = parseOfficialBundles(`
+export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
+  incomplete: {},
+  'cua-mcp': { bundles: ['@scope/cua-mcp'] },
+  "another-profile": { bundles: ['@scope/another'] },
+}
+const extra = {
+  other: { bundles: ['@scope/not-a-profile'] },
+}
+`)
+  assert.deepEqual(templates, {
+    incomplete: [],
+    'cua-mcp': ['@scope/cua-mcp'],
+    'another-profile': ['@scope/another'],
+  })
+})
+
 test('scanVendorBundles keeps private fixtures out and reports listedByDefault', () => {
   const files = {
     '/v/a/package.json': JSON.stringify({ name: '@scope/a', dsh: { bundle: {} } }),

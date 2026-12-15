@@ -2,7 +2,7 @@
  * Cross-plugin navigation to the embedded plugin-manager settings page.
  *
  * The service (`pluginNavigation`) is consumed by the upstream entry-customization row
- * (and by any other registrant): `openList`/`openBundle` must select the page's view
+ * (and by any other registrant): `openList`/`openBundle`/`openItem` must select the page's view
  * AND surface the settings dialog. The dialog is owned by the settings shell, so the
  * view half lives here (the page store, bound when the `settings.section` declaration
  * lands) while the open half goes through the per-ctx `chamberSettingsNavigation`
@@ -11,7 +11,10 @@
  */
 
 /** Where the plugin page should land. */
-export type PluginNavigationTarget = 'list' | { readonly kind: 'package'; readonly name: string }
+export type PluginNavigationTarget =
+  | 'list'
+  | { readonly kind: 'package'; readonly name: string }
+  | { readonly kind: 'item'; readonly id: string }
 
 /** The service shape other plugins consume (upstream's `pluginNavigation`). */
 export interface PluginNavigationProvider {
@@ -27,6 +30,8 @@ export interface PluginNavigationProvider {
    * @param packageName - npm package name of the bundle.
    */
   openBundle(packageName: string): void
+  /** Open the settings page of a registered built-in item in this instance. */
+  openItem(id: string): void
 }
 
 /** Wiring face for the page store and for a late settings-navigation seat. */
@@ -132,6 +137,9 @@ export function createPluginNavigation(deps: PluginNavigationDeps): PluginNaviga
       },
       openBundle: packageName => {
         request({ kind: 'package', name: packageName })
+      },
+      openItem: id => {
+        request({ kind: 'item', id })
       },
     },
     attach: next => {

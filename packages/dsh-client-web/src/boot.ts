@@ -84,6 +84,8 @@ export interface AppWebEntryOptions extends BootSeams {
   prepareIsolatedRows?: (rows: readonly BootModuleRow[]) => Promise<ReadonlySet<string>>
   /** The native shell handles hit-testing against data-window-drag itself. */
   nativeDragRegions?: boolean
+  /** Adapt an imported plugin only for this entry, leaving the shared module table intact. */
+  adaptPlugin?: (id: string, plugin: unknown) => unknown
   /**
    * Per-entry context initializer. N-ctx boots may overlap, so instance identity
    * and connection base paths must never ride page-global mutable knobs: the shell
@@ -223,7 +225,10 @@ export class AppWebEntry {
     const loader = ctx.loader
     // Inject the module system BEFORE any entry exists: tree.import falls back to a
     // bare dynamic import when internal is undefined, which in a browser is a loud failure.
-    loader.internal = this.modules as never
+    const adapt = this.seams?.adaptPlugin
+    loader.internal = (adapt === undefined ? this.modules : {
+      import: async (id: string) => adapt(id, await this.modules.import(id)),
+    }) as never
 
     // Status projection from fiber truth: every internal/status transition
     // re-projects the entry's row from its ROOT fiber.

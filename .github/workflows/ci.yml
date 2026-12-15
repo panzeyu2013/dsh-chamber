@@ -324,6 +324,13 @@ jobs:
         run: |
           node scripts/lib/test-ram.mjs bash -euo pipefail -c '
             echo "::group::Build Release XCTest and prepare sidecar sources"
+            # The native preview target includes the pinned Darwin transport.
+            (
+              export TMPDIR="${RUNNER_TEMP%/}/" TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
+              unset NODE_COMPILE_CACHE
+              git submodule update --init --depth 1 -- vendor/harness-checkout
+              node scripts/dev/bootstrap/ensure-harness-vendor.mjs
+            )
             discovery_file="${TMPDIR%/}/chamber-xctest.list"
             node scripts/gates/runners/run-swift-tests.mjs --list >"$discovery_file" &
             swift_pid=$!
@@ -335,11 +342,9 @@ jobs:
             }
             trap cleanup_discovery EXIT
             (
-              # Keep checkout, install, and artifact generation out of test scratch.
+              # Keep installation and artifact generation out of test scratch.
               export TMPDIR="${RUNNER_TEMP%/}/" TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
               unset NODE_COMPILE_CACHE
-              git submodule update --init --depth 1 -- vendor/harness-checkout
-              node scripts/dev/bootstrap/ensure-harness-vendor.mjs
               pnpm install --frozen-lockfile
               pnpm run ensure:artifacts
             )

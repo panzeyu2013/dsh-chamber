@@ -1,7 +1,7 @@
 // chamber-bridge.stub.js — GENERATED, do not edit.
 //
 // shim 存根（design 25 §4.4.3）：manifest 通道常量单源桥
-// （92 通道 = 77 invoke + 15 push）。
+// （94 通道 = 78 invoke + 16 push）。
 // 与手写 bridge-shim.js（POC 运行时面）并存——全量 shim 生成以此为准。
 // 重新生成（工作目录 packages/desktop）：node scripts/emit-bridge-manifest.mjs
 // 用法：在 WebKit 页面上下文执行本文件后，window.__DSH_CHAMBER_MANIFEST__
@@ -38,6 +38,7 @@
         "dsh-chamber:browser-command",
         "dsh-chamber:browser-frame",
         "dsh-chamber:browser-keymap",
+        "dsh-chamber:texture-frame",
         "dsh-chamber:artifact-save",
         "dsh-chamber:artifact-reveal",
         "dsh-chamber:artifact-drag-prepare",
@@ -97,6 +98,7 @@
         "dsh-chamber:browser-open-requested",
         "dsh-chamber:browser-input",
         "dsh-chamber:browser-forward-needed",
+        "dsh-chamber:texture-changed",
         "dsh-chamber:session-todo-menu-open",
         "dsh-chamber:keyboard-close-page",
         "dsh-chamber:system-resume",
@@ -105,7 +107,7 @@
         "desktop_ssh_instances_changed",
         "dsh-chamber:runtime-state-changed",
     ],
-    counts: { invoke: 77, push: 15, total: 92 }
+    counts: { invoke: 78, push: 16, total: 94 }
   };
   var invokeSet = {};
   manifest.invoke.forEach(function (ch) { invokeSet[ch] = true; });

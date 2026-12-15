@@ -5,16 +5,19 @@ import { join } from 'node:path'
 import { replaceOnce, reviewedEntry } from './packaged-module.mjs'
 
 const helper = 'profile-startup-inputs.mjs'
-const bootDigest = '38bf4048eb3e9a74007dd0fc74226fbeb72d724eb6c9ec0424f689028aae9554'
+const bootDigest = '97f6fdd5beb6eaa9765ed113c090ce3385f23e0891748ea167237cd9799efbfe'
 const hmrDigest = 'f021dd78f59b9eac4e69636a4efacd8007caecd06dee8e21ebf3cecba391aa66'
 
 function adaptBoot(source) {
   let code = replaceOnce(source,
     'return anchorInsertedPluginNames(parsed, file);',
     'return parsedLayer(anchorInsertedPluginNames(parsed, file), file, content);')
+  // Keep the host's migration in the load path exactly once. HMR must see the
+  // same post-migration manifest that determined the initial bundle layers.
+  const manifest = 'dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir)))'
   code = replaceOnce(code,
-    'const bundles = dropRetiredBundles(dir, readProfileManifest(binName, dir)).dsh?.profile?.bundles ?? [];',
-    'const manifest = dropRetiredBundles(dir, readProfileManifest(binName, dir)); const bundles = manifest.dsh?.profile?.bundles ?? [];')
+    `const bundles = ${manifest}.dsh?.profile?.bundles ?? [];`,
+    `const manifest = ${manifest}; const bundles = manifest.dsh?.profile?.bundles ?? [];`)
   const userLayer = 'const patches = options.userLayer !== false && existsSync(patchPath) ? loadOverlayPatches(binName, patchPath) : [];'
   code = replaceOnce(code, userLayer, userLayer + ' loadedProfile(patches, manifest);')
   const signature = 'function readProfilePatches(binName, context, initialProfile) {'

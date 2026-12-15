@@ -18,6 +18,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
+import { createPluginNavigation } from '../../src/client/plugin-navigation.ts'
 
 /** pin 住的 vendor 链接树（`scripts/dev/bootstrap/ensure-harness-vendor.mjs` 建链）。 */
 const VENDOR_PAGE_DIR = fileURLToPath(new URL('../../../../vendor/harness-packages/@deepseek-ai/dsh-client-ui-plugin-manager/src/client/', import.meta.url))
@@ -42,6 +43,17 @@ const vendorTest = (name: string, body: () => void): void => {
     body()
   })
 }
+
+// 内嵌页跳过了上游 apply()，跨插件调用依赖本地提供的全部导航方法。
+vendorTest('pluginNavigation 提供上游声明的每一个导航方法', () => {
+  const source = stripComments(readFileSync(VENDOR_PAGE_DIR + 'index.ts', 'utf8'))
+  const declaration = source.match(/\bpluginNavigation:\s*\{([^{}]+)\}/u)?.[1]
+  assert.ok(declaration, '未找到上游 pluginNavigation 声明')
+  const methods = [...declaration.matchAll(/\b(\w+)\s*\(/gu)].map(match => match[1]!)
+  const { provider } = createPluginNavigation({ openSection: () => true })
+  assert.ok(methods.length > 0)
+  assert.deepEqual(Object.keys(provider).sort(), methods.sort())
+})
 
 /**
  * 按**符号**定位页面文件（与 `vendor-session-fact-contract.test.ts` 同口径）：路径不是契约，

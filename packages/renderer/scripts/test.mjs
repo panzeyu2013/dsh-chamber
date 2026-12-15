@@ -319,6 +319,10 @@ export const GROUPS = {
     'test/frame-chrome/page-language-hook.test.ts',
     // 桌面宿主路径面的范围门控：文档根 data-chamber-painted-source 的写/读与 App 接线。
     'test/frame-chrome/host-path-scope.test.ts',
+    {
+      file: 'test/frame-chrome/shared-texture.test.ts',
+      nodeArgs: ['--experimental-transform-types', '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs'],
+    },
   ],
 }
 

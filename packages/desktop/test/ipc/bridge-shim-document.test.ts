@@ -237,6 +237,32 @@ test('sidecar reset rejects pending invokes and ready announces a new handshake'
   assert.deepEqual(page.events, ['dsh-chamber:bridge-exposed', 'dsh-chamber:sidecar-ready'])
 })
 
+test('texture probes started by reset survive the reset and track only this document until unsubscribe', async () => {
+  const page = document('fb943a6b-676b-4d12-9c6a-0d330c8417a3')
+  await boot(page)
+  const { sharedTexture } = page.window.dshChamber as {
+    sharedTexture: { frame(input: unknown): Promise<boolean>; onChanged(listener: () => void): () => void }
+  }
+  const responses: Promise<boolean>[] = []
+  const unsubscribe = sharedTexture.onChanged(() => {
+    responses.push(sharedTexture.frame({ op: 'available', source: 'local' }))
+  })
+  const reset = page.window.__dshChamberBridgeReset as (token: string) => void
+  const ready = page.window.__dshChamberSidecarReady as (token: string) => void
+  const emit = page.window.__dshChamberEmit as (...args: unknown[]) => void
+  reset(TOKEN)
+  reply(page, lastRequest(page, 'dsh-chamber:texture-frame')!, false)
+  ready(TOKEN)
+  reply(page, lastRequest(page, 'dsh-chamber:texture-frame')!, false)
+  emit(TOKEN, 'dsh-chamber:texture-changed', null, 'retired')
+  emit(TOKEN, 'dsh-chamber:texture-changed', null, page.posted[0]!.documentId)
+  reply(page, lastRequest(page, 'dsh-chamber:texture-frame')!, true)
+  unsubscribe()
+  emit(TOKEN, 'dsh-chamber:texture-changed', null)
+  assert.equal(responses.length, 3)
+  assert.deepEqual(await Promise.all(responses), [false, false, true])
+})
+
 test('the bridge exposure event sees the installed surface and fires once per document', async () => {
   const page = document('37770183-adc3-4b2c-ba06-04a269f54511')
   const exposed: unknown[] = []

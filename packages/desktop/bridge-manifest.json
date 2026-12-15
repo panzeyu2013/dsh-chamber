@@ -113,6 +113,10 @@
       "key": "BROWSER_KEYMAP"
     },
     {
+      "channel": "dsh-chamber:texture-frame",
+      "key": "TEXTURE_FRAME"
+    },
+    {
       "channel": "dsh-chamber:artifact-save",
       "key": "ARTIFACT_SAVE"
     },
@@ -343,6 +347,10 @@
       "key": "BROWSER_FORWARD_NEEDED"
     },
     {
+      "channel": "dsh-chamber:texture-changed",
+      "key": "TEXTURE_CHANGED"
+    },
+    {
       "channel": "dsh-chamber:session-todo-menu-open",
       "key": "SESSION_TODO_MENU_OPEN"
     },
@@ -372,8 +380,8 @@
     }
   ],
   "counts": {
-    "invoke": 77,
-    "push": 15,
-    "total": 92
+    "invoke": 78,
+    "push": 16,
+    "total": 94
   }
 }

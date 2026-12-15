@@ -62,11 +62,19 @@ let package = Package(
             path: "Sources/DSHChamberWebKitSupport",
             publicHeadersPath: "include"
         ),
+        .target(
+            name: "DSHChamberTexture",
+            path: "Sources/DSHChamberTexture",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedFramework("IOSurface"), .linkedFramework("CoreFoundation"), .linkedLibrary("bsm"),
+            ]
+        ),
         .executableTarget(
             name: "DSHChamber",
             dependencies: [
                 .product(name: "Sparkle", package: "Sparkle"),
-                "DSHChamberWebKitSupport"
+                "DSHChamberWebKitSupport", "DSHChamberTexture",
             ],
             // JS 锁步生成物（chamber-bridge.stub.js）留在源码树供测试断言，
             // 但不属于 Swift target 的输入——不 exclude 会得到 SwiftPM 的
@@ -80,13 +88,14 @@ let package = Package(
                 // .process("Resources")——那会把测试用锁步产物
                 // chamber-bridge.stub.js 一并打进资源包。
                 .process("Resources/en.lproj"),
-                .process("Resources/zh-Hans.lproj")
+                .process("Resources/zh-Hans.lproj"),
             ]
         ),
         .testTarget(
             name: "DSHChamberTests",
             // 显式依赖 C target：测试直接 import DSHChamberWebKitSupport（而非依赖传递可见性）。
             dependencies: ["DSHChamber", "DSHChamberWebKitSupport"]
-        )
-    ]
+        ),
+    ],
+    cxxLanguageStandard: .cxx17
 )

@@ -99,7 +99,7 @@ export function apply(ctx: ClientContext): void {
   }
 
   // Per-ctx settings-navigation seat (design 05 §5): another plugin in THIS boot ctx
-  // asks the shell to open one section (pluginNavigation.openList/openBundle). The seat
+  // asks the shell to open one section (pluginNavigation.openList/openBundle/openItem). The seat
   // is provided before the shell registration so a request that lands later still finds
   // its consumer, and it stays alive across shell unmounts (the shell consumes on mount).
   const navigation = createSettingsNavigationSeat()

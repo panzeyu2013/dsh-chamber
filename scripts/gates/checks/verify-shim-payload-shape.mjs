@@ -135,10 +135,10 @@ export function swiftOnlySurfaceSets(swiftOnly = []) {
  * row. Counts are per `FACTORY_TO_NAMESPACE` namespace.
  */
 export const EXPECTED_SURFACE = {
-  namespaces: 16,
-  members: 88,
-  invoke: 73,
-  push: 15,
+  namespaces: 17,
+  members: 90,
+  invoke: 74,
+  push: 16,
   perNamespace: {
     artifactTransfer: 8,
     badge: 1,
@@ -155,6 +155,7 @@ export const EXPECTED_SURFACE = {
     rendererStall: 1,
     runtime: 13,
     sessionTodoMenu: 2,
+    sharedTexture: 2,
     settings: 3,
     systemResume: 1,
     update: 6,

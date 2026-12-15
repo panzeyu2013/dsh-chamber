@@ -1,5 +1,12 @@
 import Foundation
 
+func bridgeInvokeDeadline(for method: String) -> TimeInterval {
+    if method.hasPrefix("dsh-chamber:runtime-") || method.hasPrefix("dsh-chamber:update-") {
+        return 720
+    }
+    return 45
+}
+
 /// The caller holds the owning lock through registration. A short deadline
 /// can race publication, but its handler must take that lock before settling.
 func makeBridgeDeadline(

@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync } from 'node:fs'
 import { createRequire, enableCompileCache } from 'node:module'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import process from 'node:process'
+import { prepareSharedTexture } from './shared-texture-host.ts'
 import { pathToFileURL } from 'node:url'
 import { describeLocalHostFailure, LOCAL_HOST_DIAGNOSTIC } from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
 
@@ -61,6 +62,9 @@ async function launch() {
     patchFiles.push(file)
   }
   enableHostCompileCache()
+  const installTexture = prepareSharedTexture(
+    join(import.meta.dirname, import.meta.url.endsWith('.ts') ? 'dist/textures' : 'textures'),
+  )
   const resolve = createRequire(installedCli).resolve
   const [{ runProfile }, { loadLayeredEnv }] = await Promise.all([
     import(pathToFileURL(resolve('@deepseek-ai/dsh/profile-boot')).href),
@@ -70,6 +74,7 @@ async function launch() {
   // Safe mode omits the seed overlay. The shared observer attaches only once per process.
   const { installLocalHostLifecycle } = await import('@dsh-chamber/dsh-chamber-seed-client-graph/local-host-lifecycle')
   installLocalHostLifecycle(ctx, shutdown)
+  installTexture?.(ctx)
 }
 
 try {

@@ -181,6 +181,7 @@
     DEEP_LINK_INTENT: 'dsh-chamber:deep-link-intent',
     RUNTIME_STATE_CHANGED: 'dsh-chamber:runtime-state-changed',
     SYSTEM_RESUME: 'dsh-chamber:system-resume',
+    TEXTURE_CHANGED: 'dsh-chamber:texture-changed',
     UPDATE_STATE_CHANGED: 'dsh-chamber:update-state-changed',
     BROWSER_STATE: 'dsh-chamber:browser-state',
     BROWSER_OPEN_REQUESTED: 'dsh-chamber:browser-open-requested',
@@ -310,11 +311,14 @@
     var entries = Array.from(pending.values())
     pending.clear()
     for (var i = 0; i < entries.length; i += 1) entries[i].reject(errorFromRejection('ipc_not_ready'))
+    // A listener can synchronously submit a fresh native capability probe.
+    emitToListeners(token, PUSH_EVENTS.TEXTURE_CHANGED, null)
   }
 
   function sidecarReady(token) {
     requireNativeToken(token)
     window.dispatchEvent(new Event('dsh-chamber:sidecar-ready'))
+    emitToListeners(token, PUSH_EVENTS.TEXTURE_CHANGED, null)
     // P08：hydrate 起点之一（另一处 = info 首次成功）。先派事件再 hydrate，渲染端
     // 先看到 ready 边沿，随后的 shortcuts 快照推送才是同一次就绪的后果。
     noteBridgeReady()
@@ -1310,6 +1314,11 @@
     else mark()
   }
 
+  var sharedTexture = {
+    frame: function (input) { return invoke('dsh-chamber:texture-frame', input) },
+    onChanged: function (callback) { return subscribe(PUSH_EVENTS.TEXTURE_CHANGED, callback) }
+  }
+
   // Keep large file bytes out of the JSON bridge. WKDownload consumes a
   // document Blob or a scoped original whose per-instance proxy is already authenticated.
   var artifactTransfer = {
@@ -1412,6 +1421,7 @@
     badge: badge,
     forward: forward,
     browser: browser,
+    sharedTexture: sharedTexture,
     artifactTransfer: artifactTransfer,
     sessionTodoMenu: sessionTodoMenu
   }

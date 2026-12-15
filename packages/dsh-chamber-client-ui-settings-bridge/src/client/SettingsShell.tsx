@@ -798,7 +798,7 @@ export function SettingsShell(props: SettingsShellProps) {
   }, [servers, selectedId, chamberInstanceId])
 
   // External "open a section" requests: a plugin that wants the plugin-management page
-  // (pluginNavigation.openList/openBundle) asks this shell through its own ctx's seat.
+  // (pluginNavigation.openList/openBundle/openItem) asks this shell through its own ctx's seat.
   // Consume the newest request, re-anchor the dropdown to THIS shell's own instance (the
   // requested section lives in that source's ledger), and acknowledge it only AFTER the
   // commit that shows the requested section: a teardown between consume() and commit

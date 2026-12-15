@@ -148,6 +148,15 @@
       },
       "reason": "Use the upstream activation, frozen snapshots and atomic subscriber notifications with one entry per instance and package.",
       "retiresWhen": "The public client-modules API exports per-entry configuration independently of the single page loader."
+    },
+    {
+      "consumer": "packages/renderer/src/texture-channels.ts",
+      "vendorFile": "vendor/harness-packages/@deepseek-ai/dsh-frame-forwarding/src/client/wire.ts",
+      "symbols": [
+        "adaptFrameForwardingBridge"
+      ],
+      "reason": "Reuse upstream channel snapshots, stale-event handling and failure routing while Metal owns frame delivery.",
+      "retiresWhen": "The public frame-forwarding client exposes event routing independently of its VideoFrame display."
     }
   ],
   "patches": [

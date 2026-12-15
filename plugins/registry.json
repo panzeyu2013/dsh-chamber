@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "bundleName": "@dsh-chamber/plugin-pack",
+  "defaults": ["mcp", "memcurio", "free-search"],
+  "plugins": {
+    "mcp": {
+      "name": "@dsh-chamber/mcp",
+      "version": "0.3.1",
+      "repository": "https://github.com/panzeyu2013/dsh-chamber-mcp",
+      "entryId": "mcp-scope"
+    },
+    "memcurio": {
+      "name": "@dsh-chamber/memcurio",
+      "version": "0.0.18",
+      "repository": "https://github.com/panzeyu2013/dsh-chamber-memcurio",
+      "entryId": "memcurio"
+    },
+    "free-search": {
+      "name": "@dsh-chamber/free-search",
+      "version": "1.0.9-chamber.2",
+      "repository": "https://github.com/panzeyu2013/dsh-chamber-free-search",
+      "entryId": "web-search-free"
+    },
+    "super": {
+      "name": "@dsh-chamber/super",
+      "version": "0.1.0",
+      "repository": "../../dsh-chamber-super",
+      "entryId": "dsh-chamber-super",
+      "private": true
+    }
+  }
+}
