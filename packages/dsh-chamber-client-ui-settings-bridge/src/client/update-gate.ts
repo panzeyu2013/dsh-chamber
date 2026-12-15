@@ -141,11 +141,12 @@ export function restartFailureView(error: string | null | undefined): RestartFai
  * 渲染门 = wide（窄栏 rail 只渲染触发按钮；官方 DesktopUpdateIndicator 同样 !wide → null）
  * 且更新面已水合（update === null = 桥未就绪：未知不等于「无更新」，绝不渲染）。
  * 相位映射：checking / downloading / installing = busy（转圈）；available / downloaded =
- * download（下载图标）；error = error（红点）；idle / up-to-date = none。
+ * download（下载图标）；idle / up-to-date / error = none（失败不渲染侧栏红点，失败信息只在
+ * 设置「更新」组呈现；design 05 §5 被否方案④）。
  * `labelKey` 同时是 tooltip 与 aria-label 的词条——指示器没有可见文本（42px 触发行放不下
  * 官方那枚 label）。
  */
-export type UpdateIndicatorKind = 'none' | 'busy' | 'download' | 'error'
+export type UpdateIndicatorKind = 'none' | 'busy' | 'download'
 
 export interface UpdateIndicatorView {
   readonly kind: UpdateIndicatorKind
@@ -162,7 +163,6 @@ const indicators: Partial<Record<UpdateState['phase'], UpdateIndicatorView>> = {
   installing: { kind: 'busy', labelKey: 'updateIndicatorInstalling' },
   available: { kind: 'download', labelKey: 'updateIndicatorAvailable' },
   downloaded: { kind: 'download', labelKey: 'updateIndicatorDownloaded' },
-  error: { kind: 'error', labelKey: 'updateIndicatorError' },
 }
 
 export function updateIndicatorView(update: UpdateState | null, wide: boolean): UpdateIndicatorView {

@@ -80,7 +80,7 @@
    DesktopUpdateIndicator renders an icon + label + Tooltip; the 42px chamber row
    carries no room for the label and the settings panel's update group shows the
    full status row). Colour follows the page's business-blue「attention」convention
-   (same reasoning as .generalCardCheck) — the error state uses the error dot. */
+   (same reasoning as .generalCardCheck); the failure phase renders no indicator. */
 .updateIndicator {
   flex: none;
   display: inline-flex;
@@ -110,14 +110,6 @@
   place-items: center;
   width: 14px;
   height: 14px;
-}
-
-.updateIndicatorErrorDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--dsw-alias-state-error-primary);
 }
 
 .updateIndicatorSpinner {
@@ -1309,5 +1301,4 @@
   flex-direction: column;
   gap: 4px;
 }
-
 

@@ -48,9 +48,7 @@ export function UpdateIndicator({
         }}
       >
         <span className={css.updateIndicatorIcon} aria-hidden="true">
-          {view.kind === 'error' ? (
-            <span className={css.updateIndicatorErrorDot} />
-          ) : view.kind === 'busy' ? (
+          {view.kind === 'busy' ? (
             <IconLoadingOutlineRegular className={css.updateIndicatorSpinner} size={14} />
           ) : (
             <IconDownloadOutlineRegular size={14} />

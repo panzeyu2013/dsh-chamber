@@ -169,7 +169,6 @@ export const zh = {
   updateIndicatorDownloading: '正在下载更新',
   updateIndicatorDownloaded: '更新已下载，打开设置安装',
   updateIndicatorInstalling: '正在安装更新',
-  updateIndicatorError: '更新失败，打开设置查看',
   // 「重启并安装」的全屏准备超时（P20-B / design 25 §7）：壳在安装前先退出全屏，5s 内
   // 未退出即拒绝安装；downloaded 行保留「重启并安装」可重试。
   updateFullscreenTimeout: '无法退出全屏以准备安装（超时），请退出全屏后重试',
@@ -542,7 +541,6 @@ export const en: Record<keyof typeof zh, string> = {
   updateIndicatorDownloading: 'Downloading update',
   updateIndicatorDownloaded: 'Update downloaded — open settings to install',
   updateIndicatorInstalling: 'Installing update',
-  updateIndicatorError: 'Update failed — open settings',
   // Full-screen preparation timeout for "Restart & Install" (P20-B / design 25 §7): the
   // shell leaves full screen before installing and refuses the install after 5s; the
   // downloaded row keeps the retry action.

@@ -48,15 +48,14 @@ test('⟨P02⟩ 同一 update-store 单例投影（不新开订阅、不新开�
   assert.doesNotMatch(indicator, /from '\.\/update-store\.ts'/);
 });
 
-test('⟨P02⟩ UpdateIndicator：icon + Tooltip + aria-label，无可见 label；busy/download/error 三态', () => {
+test('⟨P02⟩ UpdateIndicator：icon + Tooltip + aria-label，无可见 label；busy/download 两态，无失败红点', () => {
   assert.match(indicator, /<Tooltip label=\{label\} side="top">/);
   assert.match(indicator, /aria-label=\{label\}/);
   assert.match(indicator, /if \(!wide \|\| view\.kind === 'none' \|\| view\.labelKey === null\) return null/);
   assert.match(indicator, /t\(view\.labelKey\)/);
-  // 三态图标：转圈 / 下载 / 红点。
+  // 两态图标：转圈 / 下载；失败相位不渲染指示器（无红点）。
   assert.match(indicator, /IconLoadingOutlineRegular className=\{css\.updateIndicatorSpinner\} size=\{14\}/);
   assert.match(indicator, /IconDownloadOutlineRegular size=\{14\}/);
-  assert.match(indicator, /css\.updateIndicatorErrorDot/);
   // 无可见文本：label 只进 tooltip 与 aria-label，绝不渲染成文本节点。
   assert.doesNotMatch(indicator, /\{label\}\s*<\/span>/);
   assert.doesNotMatch(indicator, /triggerLabel/);
@@ -70,7 +69,7 @@ test('⟨P02⟩ CSS：恢复上游 triggerRow 行度量，trigger 行内 flex:1�
   // rail 仍是单个 36x36 圆形按钮（无行容器，不能被 flex:1 拉伸）。
   assert.match(css, /\.trigger\.rail \{[\s\S]*?flex: none;[\s\S]*?width: 36px;[\s\S]*?height: 36px;/);
   // 指示器自身的三个状态类存在（组件 className 必须有样式）。
-  for (const cls of ['updateIndicator', 'updateIndicatorIcon', 'updateIndicatorErrorDot', 'updateIndicatorSpinner']) {
+  for (const cls of ['updateIndicator', 'updateIndicatorIcon', 'updateIndicatorSpinner']) {
     assert.match(css, new RegExp('\\.' + cls + ' \\{'), cls + ' 缺 CSS 规则');
   }
 });

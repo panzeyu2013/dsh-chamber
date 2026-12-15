@@ -5,7 +5,7 @@
 ## 1. 壳形态
 
 - `SettingsShell`（`packages/dsh-chamber-client-ui-settings-bridge`）：服务器下拉（local 默认 + 远程按连接态着色）→ **选中来源自己 boot ctx 的 `settings.section` 台账**（models/agent-presets/plugins/… 及该来源自己的第三方分节，完整桥接见 [05](../control-plane/05-connection-manager.md) §5）→ `navDivider` → **固定 chamber 全局入口平铺**：`__connections`（连接）、`__general`（客户端——含设计 11 的更新块）。
-- 壳 chrome 与上游对齐（细节见 design 05 §5）：头部不重复分节标题、触发器行 42px、面板圆角 32px、关闭后焦点还给触发器；触发行 = 触发按钮 + 更新指示器（与「更新」组共用同一 update-store 快照，不新开订阅/通道；仅 wide 渲染——chamber 无 `connectionIndicator`，指示器的 hidden 退化为 wide）。官方 indicator 的 failed / opening 视图位不与本壳同形（chamber 以 `phase=error` 红点、opening 并入 busy）；N-ctx 下每个已挂载设置壳各自订阅同一只读 update-store 快照（接受）。
+- 壳 chrome 与上游对齐（细节见 design 05 §5）：头部不重复分节标题、触发器行 42px、面板圆角 32px、关闭后焦点还给触发器；触发行 = 触发按钮 + 更新指示器（与「更新」组共用同一 update-store 快照，不新开订阅/通道；仅 wide 渲染——chamber 无 `connectionIndicator`，指示器的 hidden 退化为 wide）。官方 indicator 的 failed / opening 视图位不与本壳同形（chamber 的 `phase=error` 不渲染触发行指示器，失败信息只在设置「更新」组呈现；opening 并入 busy）；N-ctx 下每个已挂载设置壳各自订阅同一只读 update-store 快照（接受）。
 - chamber 全局组件内嵌渲染（不依赖选中服务器连接）。
 - 设置面**不为选中来源二次装载插件**，故不存在「设置组装诊断」块（未激活/未落座/能力降级的报告）；仍然可见的是连接页该来源卡片上的「客户端插件状态」（`pluginDiagnostic`，来自 boot/extra-row 诊断通道）。该事实的可操作面**不回 nav**：选中来源的插件刷新事实（restart / 挂载失败）以 header 区的 `role="status"` 事实条呈现（壳 chrome，见 [§3](#3-完整桥接形态)），nav 分组语义不变；**跨实例冲突不在其中**（无就地动作，其面 = 连接页：每实例诊断行 + 由它打开的插件对话框，见 §3）。
 - 插件管理在连接页内（`PluginSyncModal`/`PluginAddView`，经 `desktop_ssh_plugin_*` IPC）——**不搬家**。

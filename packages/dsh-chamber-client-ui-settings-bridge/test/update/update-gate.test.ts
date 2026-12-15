@@ -224,22 +224,22 @@ test('⟨P20-B⟩ UpdateSection: 保存 result.error，超时走专文案并保�
   assert.match(updateSectionSource, /updateActionFailureView\(actionFailure\)/);
 });
 
-test('⟨P02⟩ updateIndicatorView: 未水合 / 窄栏 / idle / up-to-date 一律不渲染', () => {
+test('⟨P02⟩ updateIndicatorView: 未水合 / 窄栏 / idle / up-to-date / error 一律不渲染', () => {
   assert.deepEqual(updateIndicatorView(null, true), { kind: 'none', labelKey: null });
   assert.deepEqual(updateIndicatorView(updateState('idle'), true), { kind: 'none', labelKey: null });
   assert.deepEqual(updateIndicatorView(updateState('up-to-date'), true), { kind: 'none', labelKey: null });
+  // 失败不显示侧栏红点：失败信息只在设置「更新」组呈现（design 05 §5 被否方案④）。
+  assert.deepEqual(updateIndicatorView(updateState('error'), true), { kind: 'none', labelKey: null });
   // 窄栏 rail 只渲染触发按钮（官方 DesktopUpdateIndicator 同样 !wide → null）。
   assert.deepEqual(updateIndicatorView(updateState('available'), false), { kind: 'none', labelKey: null });
-  assert.deepEqual(updateIndicatorView(updateState('error'), false), { kind: 'none', labelKey: null });
 });
 
-test('⟨P02⟩ updateIndicatorView: wide 的六个相位 → busy/download/error + 专属文案键', () => {
+test('⟨P02⟩ updateIndicatorView: wide 的五个相位 → busy/download + 专属文案键', () => {
   assert.deepEqual(updateIndicatorView(updateState('checking'), true), { kind: 'busy', labelKey: 'updateIndicatorChecking' });
   assert.deepEqual(updateIndicatorView(updateState('downloading'), true), { kind: 'busy', labelKey: 'updateIndicatorDownloading' });
   assert.deepEqual(updateIndicatorView(updateState('installing'), true), { kind: 'busy', labelKey: 'updateIndicatorInstalling' });
   assert.deepEqual(updateIndicatorView(updateState('available'), true), { kind: 'download', labelKey: 'updateIndicatorAvailable' });
   assert.deepEqual(updateIndicatorView(updateState('downloaded'), true), { kind: 'download', labelKey: 'updateIndicatorDownloaded' });
-  assert.deepEqual(updateIndicatorView(updateState('error'), true), { kind: 'error', labelKey: 'updateIndicatorError' });
 });
 
 test('⟨P02/P05/P20⟩ 新词条 zh/en 同批有值，且每条都被消费（无死键）', () => {
@@ -248,7 +248,7 @@ test('⟨P02/P05/P20⟩ 新词条 zh/en 同批有值，且每条都被消费（�
   const keys = [
     'updateTechDetails', 'updateFullscreenTimeout',
     'updateIndicatorChecking', 'updateIndicatorAvailable', 'updateIndicatorDownloading',
-    'updateIndicatorDownloaded', 'updateIndicatorInstalling', 'updateIndicatorError',
+    'updateIndicatorDownloaded', 'updateIndicatorInstalling',
   ] as const;
   for (const key of keys) {
     assert.equal(typeof zh[key], 'string', key + ' 缺 zh 词条');
