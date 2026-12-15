@@ -10,6 +10,20 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.7] - 2026-12-15
+
+### Added
+
+- **Watch live previews of computer use.** After granting permission on your Mac, you can watch the app windows being automated by your local instance in floating panels. “Show live previews” is on by default in the Computer use plugin. Turning it off leaves automation running. Switching to a remote instance hides local previews.
+
+### Changed
+
+- **Bundled dsh updated to `0.3.0-rc.2`.** Open the current instance’s plugin details directly from a Computer use permission prompt or preview panel to review and configure the required system permissions.
+
+### Fixed
+
+- **Restart after a clean local shutdown.** Fixed a false warning that could block a restart even after the local instance had stopped normally. If Chamber cannot confirm that shutdown cleanup finished, it pauses the restart and tries to bring the local instance back online.
+
 ## [0.4.6] - 2026-12-13
 
 ### Added
