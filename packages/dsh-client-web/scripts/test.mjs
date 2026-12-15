@@ -26,6 +26,7 @@ export const GROUPS = {
   ],
   // configureContext resolves the upstream module surface through the vendor register.
   context: [
+    { file: 'test/boot-module-system.test.ts', nodeArgs: ['--experimental-transform-types', '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs'] },
     { file: 'test/configure-context.test.ts', nodeArgs: ['--experimental-transform-types', '--import', '../../scripts/dev/test-loaders/test-client-web-register.mjs'] },
   ],
 }

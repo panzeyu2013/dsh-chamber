@@ -12,6 +12,8 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 ## [0.4.7] - 2026-12-15
 
+> **If you installed the original v0.4.7, reinstall it manually.** This build fixes the “3 required entries did not activate” error when opening an instance. The version number is unchanged, so the app will not offer this fix as an update. Quit Chamber, download the DMG again from this release, and replace the installed app.
+
 ### Added
 
 - **Watch live previews of computer use.** After granting permission on your Mac, you can watch the app windows being automated by your local instance in floating panels. “Show live previews” is on by default in the Computer use plugin. Turning it off leaves automation running. Switching to a remote instance hides local previews.

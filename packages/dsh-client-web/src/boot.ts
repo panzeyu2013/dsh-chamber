@@ -223,12 +223,16 @@ export class AppWebEntry {
   private async runPluginBoot(ctx: Context, prefetching: Promise<void>, isolatedRows: readonly BootModuleRow[]): Promise<void> {
     await ctx.plugin(Loader)
     const loader = ctx.loader
-    // Inject the module system BEFORE any entry exists: tree.import falls back to a
-    // bare dynamic import when internal is undefined, which in a browser is a loud failure.
+    // The upstream enrollment plugin reads loader.internal and publishes that
+    // exact page object as ctx.modules, including its entries and config lookup.
+    loader.internal = this.modules as never
     const adapt = this.seams?.adaptPlugin
-    loader.internal = (adapt === undefined ? this.modules : {
-      import: async (id: string) => adapt(id, await this.modules.import(id)),
-    }) as never
+    if (adapt !== undefined) {
+      // Only this context's EntryTree imports see the adapted plugin. Preserve
+      // the shared module cache and Cordis's resolution and error handling.
+      const importEntry = loader.import.bind(loader)
+      loader.import = async (name, getOuterStack) => adapt(name, await importEntry(name, getOuterStack))
+    }
 
     // Status projection from fiber truth: every internal/status transition
     // re-projects the entry's row from its ROOT fiber.

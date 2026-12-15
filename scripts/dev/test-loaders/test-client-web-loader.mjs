@@ -23,8 +23,27 @@ const FIXTURE_SPECIFIERS = new Set([
   'react-dom/client',
 ])
 
+// The integration case uses test-cordis-src-register for Cordis and cosmokit.
+const vendor = new URL('../../../vendor/harness-packages/@deepseek-ai/', import.meta.url)
+const BOOT_MODULES = new Map([
+  ['@deepseek-ai/cordis-plugin-loader', new URL('cordis-plugin-loader/src/index.ts', vendor)],
+  ['@deepseek-ai/dsh-client-modules/client', new URL('dsh-client-modules/src/client/index.ts', vendor)],
+  ['@deepseek-ai/dsh-client-ui-renderer/client', new URL('./boot-renderer.mjs', FIXTURE_URL)],
+])
+
+let realModules = false
+
+export function initialize(options) {
+  realModules = options?.realModules === true
+}
+
 /** @type {import('node:module').ResolveHook} */
 export async function resolve(specifier, context, nextResolve) {
+  if (realModules) {
+    if (specifier === '@deepseek-ai/cordis') return nextResolve(specifier, context)
+    const source = BOOT_MODULES.get(specifier)
+    if (source) return { url: source.href, shortCircuit: true }
+  }
   if (FIXTURE_SPECIFIERS.has(specifier)) {
     return { url: FIXTURE_URL, shortCircuit: true }
   }
