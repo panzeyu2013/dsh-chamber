@@ -2,7 +2,17 @@ import { HOST_PATH_SCOPE_ATTRIBUTE } from './host-path-scope.ts'
 
 import type { TexturePosition as Position } from './global.d.ts'
 
-function position(element: HTMLElement): Position {
+export function isLocalTextureSource(doc: Document) {
+  return doc.documentElement.getAttribute(HOST_PATH_SCOPE_ATTRIBUTE) === 'local'
+}
+
+export function observeTextureSource(doc: Document, changed: () => void) {
+  const observer = new MutationObserver(changed)
+  observer.observe(doc.documentElement, { attributes: true, attributeFilter: [HOST_PATH_SCOPE_ATTRIBUTE] })
+  return () => observer.disconnect()
+}
+
+function position(element: HTMLElement) {
   // Screen → surface → panel is the app-cast panel's owned DOM.
   const doc = element.ownerDocument
   const surface = element.parentElement
@@ -20,12 +30,14 @@ function position(element: HTMLElement): Position {
     !element.closest('[inert], [hidden]') &&
     !doc.querySelector('dialog[open], [aria-modal="true"]'),
   )
+  let blocker: Element | null = null
   if (visible && panel) {
     // A native view would otherwise paint over a WebKit menu or popover.
     const hit = doc.elementFromPoint(x + width / 2, y + height / 2)
     visible = hit !== null && (panel.contains(hit) || hit.closest('[data-chamber-cast]') !== null)
+    if (!visible) blocker = hit
   }
-  return { frame, depth, controls, radius, visible }
+  return { placement: { frame, depth, controls, radius, visible }, blocker }
 }
 
 const popup = 'dialog, [aria-modal], [role="menu"], [role="listbox"], [popover]'
@@ -45,9 +57,9 @@ export function observeTexturePosition(element: HTMLElement, update: (value: Pos
   const view = doc.defaultView
   const panel = element.parentElement?.parentElement
   if (!view || !panel) throw new Error('No preview target')
-  const active = () =>
-    doc.visibilityState === 'visible' && doc.documentElement.getAttribute(HOST_PATH_SCOPE_ATTRIBUTE) === 'local'
+  const active = () => doc.visibilityState === 'visible' && isLocalTextureSource(doc)
   const moving = new Set<string>()
+  let blocker: Element | null = null
   let last: Position | undefined
   let raf: number | undefined
   let disposed = false
@@ -56,7 +68,9 @@ export function observeTexturePosition(element: HTMLElement, update: (value: Pos
     raf = view.requestAnimationFrame(() => {
       raf = undefined
       if (disposed || !active()) return
-      last = position(element)
+      const sample = position(element)
+      blocker = sample.blocker
+      last = sample.placement
       update(last, view.devicePixelRatio)
       if (moving.size) schedule()
     })
@@ -82,7 +96,9 @@ export function observeTexturePosition(element: HTMLElement, update: (value: Pos
   const intersection = new IntersectionObserver(schedule)
   intersection.observe(element)
   const layout = new MutationObserver(changes => {
-    if (active() && changes.some(changesOverlay)) schedule()
+    // A plain element can win the hit test during a resize. Its removal (or
+    // an ancestor's) must wake the preview even if it wasn't a known popup.
+    if (active() && ((blocker && !blocker.isConnected) || changes.some(changesOverlay))) schedule()
   })
   layout.observe(panel, { attributes: true, attributeFilter: ['style', 'data-returning'] })
   layout.observe(doc.body, {
@@ -91,8 +107,7 @@ export function observeTexturePosition(element: HTMLElement, update: (value: Pos
     attributes: true,
     attributeFilter: ['hidden', 'inert', 'open', 'aria-modal'],
   })
-  const source = new MutationObserver(visibility)
-  source.observe(doc.documentElement, { attributes: true, attributeFilter: [HOST_PATH_SCOPE_ATTRIBUTE] })
+  const stopSource = observeTextureSource(doc, visibility)
   const listeners = new AbortController()
   const options = { signal: listeners.signal }
   for (const type of ['transitionrun', 'transitioncancel', 'transitionend'] as const)
@@ -106,7 +121,7 @@ export function observeTexturePosition(element: HTMLElement, update: (value: Pos
     disposed = true
     listeners.abort()
     if (raf !== undefined) view.cancelAnimationFrame(raf)
-    source.disconnect()
+    stopSource()
     layout.disconnect()
     intersection.disconnect()
     size.disconnect()

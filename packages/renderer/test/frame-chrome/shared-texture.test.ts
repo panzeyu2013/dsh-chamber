@@ -276,11 +276,12 @@ test('the hide viewport overtakes an outstanding resize and ignores its late rej
 })
 
 function previewTarget(t: import('node:test').TestContext) {
-  const observers = new Map<unknown, (records: { type: string }[]) => void>()
+  type Change = { type: string; addedNodes?: unknown[]; removedNodes?: unknown[] }
+  const observers = new Map<unknown, (records: Change[]) => void>()
   class Observer {
     targets: unknown[] = []
-    callback: (records: { type: string }[]) => void
-    constructor(callback: (records: { type: string }[]) => void) {
+    callback: (records: Change[]) => void
+    constructor(callback: (records: Change[]) => void) {
       this.callback = callback
     }
     observe(target: unknown) {
@@ -291,7 +292,15 @@ function previewTarget(t: import('node:test').TestContext) {
       for (const target of this.targets) observers.delete(target)
     }
   }
+  class Cover {
+    isConnected = true
+    closest = () => null
+    matches = () => false
+    querySelector = () => null
+  }
+  let cover: Cover | undefined
   const globals = {
+    Element: Cover,
     MutationObserver: Observer,
     ResizeObserver: Observer,
     IntersectionObserver: Observer,
@@ -324,13 +333,13 @@ function previewTarget(t: import('node:test').TestContext) {
     defaultView: view,
     body: {},
     documentElement: { getAttribute: () => source },
-    elementFromPoint: () => ({}),
+    elementFromPoint: () => cover ?? panel,
     querySelector: () => null,
   })
   let hovered = false
   const panel = Object.assign(new EventTarget(), {
     style: { zIndex: '2' },
-    contains: () => true,
+    contains: (hit: unknown) => hit === panel,
     matches: () => hovered,
     setAttribute() {},
     removeAttribute() {},
@@ -353,6 +362,16 @@ function previewTarget(t: import('node:test').TestContext) {
     observers,
     reads: () => reads,
     scheduled: () => !!pending,
+    cover() {
+      cover = new Cover()
+      view.dispatchEvent(new Event('resize'))
+      return cover
+    },
+    remove(node: Cover) {
+      node.isConnected = false
+      if (node === cover) cover = undefined
+      observers.get(doc.body)!([{ type: 'childList', addedNodes: [], removedNodes: [node] }])
+    },
     paint() {
       const run = pending
       pending = undefined
@@ -376,6 +395,27 @@ function previewTarget(t: import('node:test').TestContext) {
     },
   }
 }
+
+test('removing an ordinary cover restores the native preview without pointer input or continuous polling', t => {
+  const target = previewTarget(t)
+  const visible: boolean[] = []
+  const stop = observeTexturePosition(target.element, p => visible.push(p.visible))
+  target.paint()
+  const first = target.cover()
+  target.paint()
+  assert.equal(target.scheduled(), false)
+  const second = target.cover()
+  target.paint()
+  target.remove(first)
+  assert.equal(target.scheduled(), false)
+  target.remove(second)
+  assert.ok(target.scheduled())
+  target.paint()
+  assert.deepEqual(visible, [true, false, false, true])
+  assert.equal(target.scheduled(), false)
+  stop()
+  assert.equal(target.observers.size, 0)
+})
 
 test('geometry sleeps when idle, follows drag and return, and never reads layout for a hidden source', t => {
   const target = previewTarget(t)
@@ -414,6 +454,84 @@ test('geometry sleeps when idle, follows drag and return, and never reads layout
   assert.equal(target.scheduled(), false)
 })
 
+function source<T>(initial: T) {
+  let value = initial
+  const listeners = new Set<() => void>()
+  return {
+    getSnapshot: () => value,
+    subscribe(fn: () => void) {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    set(next: T) {
+      value = next
+      for (const fn of listeners) fn()
+    },
+    listeners,
+  }
+}
+
+test('only the local cast sees a mounted session matching the painted instance and the main binding', async t => {
+  const target = previewTarget(t)
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: target.doc })
+  t.after(() => {
+    if (prior) Object.defineProperty(globalThis, 'document', prior)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  const { bridge, change } = peer()
+  const ctx = new Context()
+  const mounted = source<string | undefined>('A')
+  const current = source({ key: 'A' })
+  const sidebar = { mounted }
+  ctx.provide('sidebarRight', sidebar)
+  ctx.provide('uiSession', { adapter: { current } })
+  const stream = new PassThrough({ objectMode: true })
+  const frames = {}
+  ctx.provide('remote', {
+    frameForwarding: frames,
+    $stream: () => Object.assign(stream, { dispose: () => stream.destroy() }),
+  })
+  ctx.provide('remote.frameForwarding', frames)
+  const watched: (string | undefined)[] = []
+  const plugin = {
+    inject: ['remote', 'sidebarRight'],
+    apply(scope: { sidebarRight: { mounted: Pick<typeof mounted, 'getSnapshot' | 'subscribe'> } }) {
+      const view = scope.sidebarRight.mounted
+      const follow = () => {
+        const session = view.getSnapshot()
+        if (!watched.length || session !== watched.at(-1)) watched.push(session)
+      }
+      const off = view.subscribe(follow)
+      follow()
+      return off
+    },
+  }
+  change(true)
+  const fiber = ctx.plugin(await texturePluginAdapter('local', bridge)!(cast, plugin))
+  await fiber.await()
+  assert.equal(ctx.get('sidebarRight'), sidebar)
+  assert.deepEqual(watched, ['A'])
+  current.set({ key: 'B' })
+  assert.deepEqual(watched, ['A', undefined])
+  assert.equal(mounted.getSnapshot(), 'A')
+  mounted.set('B')
+  target.switchTo('ssh')
+  assert.deepEqual(watched, ['A', undefined, 'B', undefined])
+  mounted.set('A')
+  current.set({ key: 'A' })
+  assert.equal(watched.length, 4)
+  target.switchTo('local')
+  mounted.set(undefined)
+  mounted.set('B')
+  current.set({ key: 'B' })
+  assert.deepEqual(watched, ['A', undefined, 'B', undefined, 'A', undefined, 'B'])
+  await fiber.dispose()
+  assert.equal(current.listeners.size, 0)
+  assert.equal(mounted.listeners.size, 0)
+  assert.equal(target.observers.size, 0)
+})
+
 test('local app-cast reuses upstream snapshots, nonterminal errors and terminal stream failures', async t => {
   const target = previewTarget(t)
   const { bridge, change, listeners, probes } = peer()
@@ -447,6 +565,8 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
     },
   })
   ctx.provide('remote.frameForwarding', frames)
+  ctx.provide('sidebarRight', { mounted: source('A') })
+  ctx.provide('uiSession', { adapter: { current: source({ key: 'A' }) } })
   type Event = { kind: string; error: string }
   type Display = {
     connect(rx: string): {
@@ -456,15 +576,15 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
   }
   let display!: Display
   const plugin = {
-    inject: ['remote'],
+    inject: ['remote', 'sidebarRight'],
     apply(ctx: { frameForwarding: Display }) {
       display = ctx.frameForwarding
     },
   }
   change(true)
   const adapted = (await texturePluginAdapter('local', bridge)!(cast + '/client', plugin)) as typeof plugin
-  assert.deepEqual(plugin.inject, ['remote'])
-  assert.deepEqual(adapted.inject, ['remote', 'remote.frameForwarding'])
+  assert.deepEqual(plugin.inject, ['remote', 'sidebarRight'])
+  assert.deepEqual(adapted.inject, ['remote', 'sidebarRight', 'remote.frameForwarding', 'uiSession'])
   const fiber = ctx.plugin(adapted)
   await fiber.await()
   assert.equal(ctx.get('frameForwarding'), undefined)

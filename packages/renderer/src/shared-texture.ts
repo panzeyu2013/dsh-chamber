@@ -1,5 +1,5 @@
 import type { TextureBridge, TexturePosition as Position } from './global.d.ts'
-import { observeTexturePosition } from './texture-position.ts'
+import { isLocalTextureSource, observeTexturePosition, observeTextureSource } from './texture-position.ts'
 import type { TextureRemote, textureChannels } from './texture-channels.ts'
 
 // The host still owns capture, permissions and channel IDs. Only the local
@@ -9,12 +9,18 @@ type Viewport = { version: number; width: number; height: number; deviceScaleFac
 type PlacementBridge = Pick<TextureBridge, 'frame'>
 type SetViewport = (viewport: Viewport) => Promise<{ applied: boolean; currentVersion?: number }>
 type Fiber = { await(): Promise<void>; dispose(): Promise<void> }
+interface Snapshot<T> {
+  getSnapshot(): T
+  subscribe(listener: () => void): () => void
+}
 interface PluginContext {
   isolate(name: string): PluginContext
   provide(name: string, service: unknown): void
   plugin(apply: (ctx: PluginContext) => unknown): Fiber
   effect(setup: () => () => void): void
   remote: TextureRemote
+  sidebarRight: { mounted: Snapshot<string | undefined> }
+  uiSession: { adapter: { current: Snapshot<{ key?: string }> } }
   logger: { warn(error: unknown): void }
 }
 interface ClientPlugin {
@@ -208,6 +214,33 @@ function webShortcuts(ctx: PluginContext) {
   return scope
 }
 
+// The upstream FloatLayer portals into document.body, outside the instance
+// that owns it. Give only app-cast an empty mounted session when its instance
+// leaves the screen or the right sidebar falls behind the main binding.
+// Upstream watch(undefined) aborts the viewer and clears both stores without
+// dismissing the window or stopping the CUA operation.
+function castSidebar(ctx: PluginContext) {
+  const { mounted } = ctx.sidebarRight
+  const { current } = ctx.uiSession.adapter
+  const session: Snapshot<string | undefined> = {
+    getSnapshot() {
+      const id = mounted.getSnapshot()
+      return isLocalTextureSource(document) && current.getSnapshot().key === id ? id : undefined
+    },
+    subscribe(listener) {
+      const offMounted = mounted.subscribe(listener)
+      const offMain = current.subscribe(listener)
+      const offSource = observeTextureSource(document, listener)
+      return () => {
+        offSource()
+        offMain()
+        offMounted()
+      }
+    },
+  }
+  return { mounted: session }
+}
+
 // Probe after subscribing. A peer may become ready after the host graph loads,
 // and disposal of the prior plugin must finish before registering its slots again.
 function followPeer(ctx: PluginContext, bridge: TextureBridge, cast: boolean, apply: (ctx: PluginContext) => unknown) {
@@ -229,7 +262,8 @@ function followPeer(ctx: PluginContext, bridge: TextureBridge, cast: boolean, ap
         child = ctx.plugin(async scope => {
           if (!cast) return apply(available ? scope : webShortcuts(scope))
           const { textureChannels } = await import('./texture-channels.ts')
-          const local = scope.isolate('frameForwarding')
+          const local = scope.isolate('frameForwarding').isolate('sidebarRight')
+          local.provide('sidebarRight', castSidebar(scope))
           const peer = textureChannels(local.remote)
           local.effect(() => peer.dispose)
           local.provide('frameForwarding', appCastDisplay(local, bridge, peer.channels))
@@ -267,7 +301,7 @@ export function texturePluginAdapter(instanceId: string, bridge?: TextureBridge)
     if (instanceId !== 'local' && cast) return module
     return {
       ...plugin,
-      inject: cast ? [...plugin.inject, 'remote.frameForwarding'] : plugin.inject,
+      inject: cast ? [...plugin.inject, 'remote.frameForwarding', 'uiSession'] : plugin.inject,
       apply(ctx: PluginContext, ...args: unknown[]) {
         if (instanceId !== 'local') return plugin.apply(webShortcuts(ctx), ...args)
         return followPeer(ctx, bridge, cast, scope => plugin.apply(scope, ...args))
