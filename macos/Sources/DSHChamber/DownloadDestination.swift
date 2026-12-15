@@ -2,11 +2,11 @@
 //  DownloadDestination.swift
 //  DSHChamber
 //
-//  下载落盘目标（双 flavor 对齐）。
+//  下载落盘目标（macOS Swift 壳；下载目录与 Windows Electron app.getPath('downloads') 同源）。
 //
-//  Electron 侧全仓无 will-download/setSavePath ⇒ 走 Chromium 默认下载例程：
-//  静默写入 app.getPath('downloads')（= ~/Downloads），无保存面板、无下载 UI、
-//  无用户同意，重名按 " (1)" / " (2)" 去重。本文件实现与 Electron 等价的静默路径。
+//  Swift 侧沿用 Chromium 的默认 Downloads 静默路径：
+//  静默写入 FileManager 的 .downloadsDirectory（= ~/Downloads），无保存面板、无下载 UI、
+//  无用户同意，重名按 " (1)" / " (2)" 去重。显式产物另存为走 FileActions，不经过本文件。
 //
 //  WebKit 契约（SDK WKDownloadDelegate.h decideDestinationUsing… 注释逐字）：
 //  「If the destination file URL is non-null, it must be a file that does not
@@ -20,7 +20,7 @@ import Foundation
 
 public enum DownloadDestination {
 
-    /// 默认下载目录：FileManager 的 .downloadsDirectory（Electron
+    /// 默认下载目录：FileManager 的 .downloadsDirectory（与 Windows Electron
     /// app.getPath('downloads') 的对偶；macOS 上两者都读系统下载目录偏好）。
     public static func defaultDirectory() -> URL? {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first

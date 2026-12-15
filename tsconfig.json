@@ -82,6 +82,7 @@
     "packages/renderer/src/**/*.tsx",
     "packages/renderer/test/**/*.ts",
     "packages/desktop/*.ts",
+    "packages/desktop/electron/**/*.ts",
     "packages/desktop/test/**/*.ts",
     "packages/gateway/src/**/*.ts",
     "packages/gateway/test/**/*.ts"

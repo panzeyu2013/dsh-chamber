@@ -8,14 +8,16 @@
     "build:control-plane": "node scripts/build-control-plane.mjs",
     "build:host-graph-package": "node scripts/build-host-graph-package.mjs",
     "build:preload": "node scripts/build-preload.mjs",
+    "build:host-launcher": "node scripts/build-host-launcher.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs",
+    "dev": "node scripts/electron-dev.mjs",
     "prepare:python-payload": "node scripts/prepare-python-payload.mjs",
     "prepare:python-payload:dry-run": "node scripts/prepare-python-payload.mjs --dry-run",
     "verify:python-payload": "node scripts/prepare-python-payload.mjs --verify resources/primary-runtime",
     "prepare:office-assets": "node scripts/prepare-office-assets.mjs",
     "verify:office-assets": "node scripts/prepare-office-assets.mjs --verify resources/office-skills",
     "test": "node ../../scripts/dev/bootstrap/ensure-artifacts.mjs && node ./scripts/test.mjs",
-    "test:frozen": "node ../../scripts/dev/bootstrap/ensure-artifacts.mjs && node ./scripts/test.mjs --frozen",
+    "test:win32": "node ../../scripts/dev/bootstrap/ensure-artifacts.mjs && node ./scripts/test.mjs --win32",
     "test:macos": "node ./scripts/test.mjs --macos"
   },
   "dependencies": {
@@ -29,8 +31,8 @@
     "@dsh-chamber/dsh-chamber-seed-client-graph": "workspace:^",
     "@dsh-chamber/dsh-chamber-wire": "workspace:^",
     "@electron/asar": "^3.2.1",
-    "electron": "43.4.0",
-    "electron-builder": "^26.0.12"
+    "electron": "44.11.5",
+    "electron-builder": "^26.17.0"
   },
   "build": {
     "appId": "com.dshchamber.desktop",
@@ -56,6 +58,7 @@
       "!*.test.ts",
       "!sidecar-stub.ts",
       "dist/**/*",
+      "lib/native/**/*",
       "!dist/**/*.map",
       "package.json",
       "!node_modules/@dsh-chamber/control-plane/**",
@@ -66,7 +69,10 @@
     ],
     "asarUnpack": [
       "sanitize-error.ts",
-      "dsh-runtime-controller.ts"
+      "dsh-runtime-controller.ts",
+      "lib/native/**/*",
+      "dist/local-host-launcher.js",
+      "dist/package.json"
     ],
     "extraResources": [
       {
@@ -100,8 +106,16 @@
         "to": "icon.png"
       },
       {
+        "from": "resources/icon.ico",
+        "to": "icon.ico"
+      },
+      {
         "from": "resources/primary-runtime",
         "to": "primary-runtime"
+      },
+      {
+        "from": "resources/office-skills",
+        "to": "office-skills"
       }
     ],
     "electronFuses": {
@@ -111,48 +125,26 @@
       "en-US",
       "zh-CN"
     ],
-    "mac": {
-      "icon": "resources/icon.icns",
-      "notarize": true,
-      "minimumSystemVersion": "14.4",
-      "electronLanguages": [
-        "en",
-        "zh_CN"
-      ],
-      "entitlements": "resources/entitlements.mac.plist",
-      "entitlementsInherit": "resources/entitlements.mac.plist",
-      "extendInfo": {
-        "NSAppTransportSecurity": {
-          "NSAllowsArbitraryLoads": false,
-          "NSAllowsLocalNetworking": true,
-          "NSExceptionDomains": {
-            "127.0.0.1": {
-              "NSIncludesSubdomains": false,
-              "NSTemporaryExceptionAllowsInsecureHTTPLoads": true
-            },
-            "localhost": {
-              "NSIncludesSubdomains": false,
-              "NSTemporaryExceptionAllowsInsecureHTTPLoads": true
-            }
-          }
-        }
-      },
-      "target": [
-        "dmg",
-        "zip"
-      ],
-      "category": "public.app-category.developer-tools"
-    },
-    "dmg": {
-      "writeUpdateInfo": false
-    },
     "win": {
       "icon": "resources/icon.ico",
       "target": [
         "nsis"
-      ]
+      ],
+      "forceCodeSigning": false,
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      }
     },
     "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "uninstallDisplayName": "${productName}",
       "differentialPackage": false,
       "useZip": false,
       "include": "scripts/nsis-uninstall-cleanup.nsh"
@@ -164,22 +156,6 @@
         "repo": "dsh-chamber"
       }
     ],
-    "linux": {
-      "icon": "resources/icons",
-      "target": [
-        "AppImage"
-      ],
-      "category": "Development",
-      "executableName": "dsh-chamber-electron",
-      "desktop": {
-        "entry": {
-          "Name": "dsh-chamber",
-          "Comment": "dsh-chamber desktop connection manager",
-          "Icon": "dsh-chamber",
-          "StartupWMClass": "dsh-chamber"
-        }
-      }
-    },
     "beforePack": "./scripts/before-pack.mjs"
   }
 }

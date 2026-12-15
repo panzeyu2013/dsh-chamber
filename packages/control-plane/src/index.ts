@@ -151,14 +151,14 @@ export interface ControlPlaneOptions {
   /** Enable the fixed sandboxed HTML preview page for the Swift shell. */
   htmlDocumentPreview?: boolean
   /**
-   * v2 embedded-browser frame sources (design 28 §16.3), RETIRED under v3
-   * (design 28 §5「CSP」, ADR-0004). Absent/null = the default `frame-src blob:`
-   * claim byte-for-byte; the embedded browser is now the Swift native guest
-   * carrier (a top-level WKWebView document frame-src does not constrain), so
-   * no startup point passes this any more. The validator is retained for the
-   * frozen Electron entry (archived): invalid entries throw at construction (no
-   * widening to 'self', `*`, or an arbitrary host-source; only the two explicit
-   * bare web schemes are allowed).
+   * v2 embedded-browser frame sources (design 28 §16.3), RETIRED as the general
+   * carrier under v3 (design 28 §5「CSP」, ADR-0004). Absent/null = the default
+   * `frame-src blob:` claim byte-for-byte. The Swift v3 sidecar passes none (native
+   * guest carrier; a top-level WKWebView document frame-src is not constrained),
+   * while the Windows Electron entry still passes the widened list for its child
+   * WebContentsView frames. The validator applies to that active Windows Electron
+   * entry: invalid entries throw at construction (no widening to 'self', `*`, or
+   * an arbitrary host-source; only the two explicit bare web schemes are allowed).
    */
   frameSources?: readonly string[]
   /**
@@ -321,7 +321,11 @@ export interface PlaneHandle {
    * unverified process is signalled), then start the local connection. Throws
    * connection_busy (with detail) when a live writer remains.
    */
-  reclaimLocal?(): Promise<{ reclaimed: number[]; connection: ConnectionRowView | null; spawned: boolean }>
+  reclaimLocal?(): Promise<{
+    reclaimed: number[]
+    connection: ConnectionRowView | null
+    spawned: boolean
+  }>
   /** Defaults to the internal host lifecycle used by rollback. Public subscribers
    * see the same activation-gated status as /health, including exposure changes. */
   onLocalStateChange(
@@ -718,11 +722,17 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     const row = catalog.getConnection('local')
     if (row === null) return null
     const publicSnapshot = currentPublicLocalSnapshot()
-    const view: { id: string; label?: string; accentColor?: string; status: string; dshPort?: number; error?: string } =
-      {
-        id: row.connectionId,
-        status: publicSnapshot.status,
-      }
+    const view: {
+      id: string
+      label?: string
+      accentColor?: string
+      status: string
+      dshPort?: number
+      error?: string
+    } = {
+      id: row.connectionId,
+      status: publicSnapshot.status,
+    }
     if (typeof row.label === 'string' && row.label !== '') view.label = row.label
     if (typeof row.accentColor === 'string' && row.accentColor !== '') view.accentColor = row.accentColor
     const livePort = publicSnapshot.port
@@ -812,13 +822,19 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
       const snapshot = currentPublicLocalSnapshot()
       return {
         ok: true,
-        dsh: { status: snapshot.status, port: snapshot.port ?? 0, error: snapshot.error ?? undefined },
+        dsh: {
+          status: snapshot.status,
+          port: snapshot.port ?? 0,
+          error: snapshot.error ?? undefined,
+        },
       }
     },
     getConnectionRow: connectionRowView,
     startConnection: ({ kind, label, accentColor }) => {
       if (kind !== 'local') {
-        const error = new Error(`unknown connection kind: ${String(kind)}`) as Error & { code: string }
+        const error = new Error(`unknown connection kind: ${String(kind)}`) as Error & {
+          code: string
+        }
         error.code = 'connection_kind_unsupported'
         throw error
       }
@@ -882,7 +898,10 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
         error.code = 'quarantined'
         throw error
       }
-      return hostLogsModule.readManagedLog(query?.port ?? 'local', { limit: query?.limit, offset: query?.offset })
+      return hostLogsModule.readManagedLog(query?.port ?? 'local', {
+        limit: query?.limit,
+        offset: query?.offset,
+      })
     },
     instanceProxy,
   })
@@ -1355,16 +1374,28 @@ export { installGracefulShutdown, type GracefulShutdownPlane } from './graceful-
 // same client. The client-response/event-stream helpers belong to the removed
 // session-runtime domain and are not part of this export surface.
 export { call, probeHostIdentity, RpcBusinessError, RpcTransportError } from './dsh-client.ts'
-// The dsh RPC wire envelope single source shared with the desktop probes. The identity
-// chain itself is owned by the zero-dependency wire leaf and re-exported here for compat
-// (HOST_IDENTITY_METHOD / HOST_IDENTITY_METHODS / HOST_PROBE_MAX_RESPONSE_BYTES + legacy aliases).
+// dsh RPC wire envelope + host-identity chain (single source: rpc-envelope.ts / the zero-dependency
+// wire leaf); the compiled entry inlines them so the packaged desktop main process never resolves
+// the TS-only wire workspace package at runtime.
 export {
   buildClientRequest,
   buildHostIdentityProbePayload,
   buildLegacyHostProbePayload,
+  HOST_IDENTITY_ARMS,
+  HOST_IDENTITY_COMPATIBLE_ARMS,
+  HOST_IDENTITY_FIXED_ARMS,
   HOST_IDENTITY_METHOD,
   HOST_IDENTITY_METHODS,
+  HOST_IDENTITY_PROBE_ROLE,
+  HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES,
   HOST_PROBE_MAX_RESPONSE_BYTES,
+  hostIdentityArm,
+  hostIdentityArmForMethod,
+  hostIdentityArmMethod,
+  hostIdentityArmValue,
+  isCompatibleHostIdentityArm,
+  isFixedSizeHostIdentityMethod,
+  isHostIdentityMethod,
   isLegacyHostProbeValue,
   LEGACY_HOST_IDENTITY_METHOD,
   LEGACY_HOST_PROBE_METHOD,
@@ -1374,10 +1405,33 @@ export {
 } from './rpc-envelope.ts'
 export type {
   ClientRequestEnvelope,
+  HostIdentityArm,
+  HostIdentityArmRole,
+  HostIdentityFixedArmRole,
+  HostIdentityGeneration,
+  HostIdentityProbeRole,
   RawUnaryOutcome,
   ServerResponseEnvelope,
   ServerResponseParse,
 } from './rpc-envelope.ts'
+// Local task-protection wire leaf (shared with the Swift sidecar host): desktop Electron main reads
+// these from the compiled control-plane entry instead of the TS-only wire package.
+export {
+  isLocalShutdownComplete,
+  isLocalTaskFacts,
+  isLocalTaskLockAction,
+  isLocalTaskRequest,
+  LOCAL_HOST_SHUTDOWN_TIMEOUT_MS,
+  LOCAL_TASK_DRAIN_TIMEOUT_MS,
+  LOCAL_TASK_LOCK_LEASE_MS,
+  LOCAL_TASK_PROTECTION,
+} from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
+export type {
+  LocalShutdownComplete,
+  LocalTaskAction,
+  LocalTaskFacts,
+  LocalTaskRequest,
+} from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 // The cordis loader `insert` row render/parse/conflict single source, shared with
 // the desktop remote seed and the local overlay seed.
 export { fieldCount, hasExactInsert, insertConflict, parseLoaderRows, renderCordisInserts } from './cordis-inserts.ts'

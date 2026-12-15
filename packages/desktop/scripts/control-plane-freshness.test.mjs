@@ -31,11 +31,12 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildControlPlane, nonBuiltinSpecifiers, residualBundleInputs, runtimeImportSpecifiers } from './build-control-plane.mjs'
 import { inspectControlPlane } from './pack-input-guards.mjs'
 import { loadEsbuild } from '../../../scripts/lib/esbuild.mjs'
+import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 let fixtureDesktop
@@ -121,6 +122,120 @@ test('packaged dist/control-plane is self-contained: only node: builtins are imp
     [realpathSync(distFile)],
     're-bundling the packaged entry must resolve to the entry itself alone (no workspace/relative import survives)',
   )
+})
+
+test('packaged dist/control-plane exports the wire runtime symbols the Electron main process consumes', async () => {
+  const mod = await import(pathToFileURL(distFile).href)
+  const required = [
+    'buildHostIdentityProbePayload',
+    'buildLegacyHostProbePayload',
+    'HOST_IDENTITY_ARMS',
+    'HOST_IDENTITY_COMPATIBLE_ARMS',
+    'HOST_IDENTITY_FIXED_ARMS',
+    'HOST_IDENTITY_METHOD',
+    'HOST_IDENTITY_METHODS',
+    'HOST_IDENTITY_PROBE_ROLE',
+    'HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES',
+    'HOST_PROBE_MAX_RESPONSE_BYTES',
+    'hostIdentityArm',
+    'hostIdentityArmForMethod',
+    'hostIdentityArmMethod',
+    'hostIdentityArmValue',
+    'isCompatibleHostIdentityArm',
+    'isFixedSizeHostIdentityMethod',
+    'isHostIdentityMethod',
+    'isLegacyHostProbeValue',
+    'LEGACY_HOST_IDENTITY_METHOD',
+    'LEGACY_HOST_PROBE_METHOD',
+    'isLocalShutdownComplete',
+    'isLocalTaskFacts',
+    'isLocalTaskLockAction',
+    'isLocalTaskRequest',
+    'LOCAL_HOST_SHUTDOWN_TIMEOUT_MS',
+    'LOCAL_TASK_DRAIN_TIMEOUT_MS',
+    'LOCAL_TASK_LOCK_LEASE_MS',
+    'LOCAL_TASK_PROTECTION',
+  ]
+  for (const name of required) assert.ok(name in mod, `dist/control-plane is missing ${name}`)
+  assert.equal(mod.HOST_IDENTITY_PROBE_ROLE, 'hostIdentity')
+  assert.equal(mod.LOCAL_TASK_PROTECTION, 'dsh-chamber:local-task-protection')
+  assert.equal(mod.isCompatibleHostIdentityArm('current'), true)
+  assert.equal(mod.isCompatibleHostIdentityArm('previous'), false)
+  assert.equal(mod.isLocalTaskLockAction('lock'), true)
+  assert.equal(mod.isLocalTaskFacts({ activeTasks: false, scheduledTasks: false }), true)
+})
+
+test('the Electron main runtime closure never resolves the TS-only wire package', () => {
+  const seen = new Set()
+  const wireHits = []
+  const bareSpecifiers = new Set()
+  function resolveRelative(from, specifier) {
+    const base = resolve(dirname(from), specifier)
+    for (const candidate of [base, `${base}.ts`, `${base}.cts`, `${base}.mts`, `${base}.mjs`, join(base, 'index.ts')]) {
+      try {
+        readFileSync(candidate)
+        if (!candidate.endsWith('/')) return candidate
+      } catch { /* try next */ }
+    }
+    return null
+  }
+  function runtimeSpecifiers(file) {
+    const code = stripComments(readFileSync(file, 'utf8'))
+    const specs = []
+    let match
+    const staticRe = /(?:^|\n)[ \t]*(import|export)\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g
+    while ((match = staticRe.exec(code)) !== null) {
+      if (/^type\s/.test(match[2].trim())) continue
+      if (match[1] === 'import' && /\brequire\s*\(/.test(match[2])) continue
+      specs.push(match[3])
+    }
+    const sideEffectRe = /(?:^|\n)[ \t]*import\s+['"]([^'"]+)['"]/g
+    while ((match = sideEffectRe.exec(code)) !== null) specs.push(match[1])
+    const dynamicRe = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+    while ((match = dynamicRe.exec(code)) !== null) specs.push(match[1])
+    return specs
+  }
+  function visit(file) {
+    if (seen.has(file)) return
+    seen.add(file)
+    for (const specifier of runtimeSpecifiers(file)) {
+      if (specifier.startsWith('@dsh-chamber/dsh-chamber-wire')) {
+        wireHits.push(`${file} -> ${specifier}`)
+        continue
+      }
+      if (specifier.startsWith('node:') || specifier === 'electron') continue
+      if (!specifier.startsWith('.')) {
+        bareSpecifiers.add(specifier)
+        continue
+      }
+      const target = resolveRelative(file, specifier)
+      if (target !== null && target.startsWith(packageDir) && !target.includes(`${packageDir}/test/`)) visit(target)
+    }
+  }
+  visit(join(packageDir, 'electron', 'main.ts'))
+  assert.ok(seen.size > 50, `main closure scan visited only ${seen.size} files`)
+  assert.deepEqual(wireHits, [], 'main.ts must not runtime-import the TS-only wire package in dev or packaged mode')
+  // Every bare runtime package the main closure reaches must be either packaged
+  // as a production dependency (electron-updater, materialized dsh-runtime) or
+  // the compiled control-plane entry's dev-branch workspace specifier.
+  assert.deepEqual(
+    [...bareSpecifiers].sort(),
+    ['@dsh-chamber/control-plane', '@dsh-chamber/dsh-runtime', 'electron-updater'],
+    'main closure gained a bare package dependency: declare it for packaging and verify it in verify-windows-pack',
+  )
+  assert.equal(seen.has(join(packageDir, 'local-recovery-diagnostics.ts')), false,
+    'main must use the wire-free installed-diagnostic-host-args leaf; local-recovery-diagnostics is sidecar/compiled-bundle only')
+  // electron-builder's files globs must ship every desktop file the main closure
+  // reaches (top-level *.ts, electron/**/*.ts, built dist/**/*).
+  for (const file of seen) {
+    const rel = relative(packageDir, file).split(sep).join('/')
+    assert.match(rel, /^(?:electron\/.+\.(?:ts|cts)|[^/]+\.(?:ts|cts|mjs)|dist\/.+\.js)$/u,
+      `main-reachable file is outside electron-builder files globs: ${rel}`)
+  }
+  const wiringSource = readFileSync(join(packageDir, 'electron', 'shared-texture', 'wiring.ts'), 'utf8')
+  assert.match(wiringSource, /import \{ installedDiagnosticHostArgs \} from '\.\.\/\.\.\/installed-diagnostic-host-args\.ts'/)
+  const leafSource = readFileSync(join(packageDir, 'installed-diagnostic-host-args.ts'), 'utf8')
+  assert.doesNotMatch(stripComments(leafSource), /@dsh-chamber\/dsh-chamber-wire/)
 })
 
 test('a failure after esbuild writes a candidate preserves the published control plane and manifest', async t => {

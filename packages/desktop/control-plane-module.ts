@@ -81,28 +81,41 @@ export const parseServerResponse = controlPlaneModule.parseServerResponse
 export const postClientRequest = controlPlaneModule.postClientRequest
 export const mintRpcId = controlPlaneModule.mintRpcId
 
-// Host-identity chain single source: the zero-dependency wire leaf. This facade keeps the
-// historical desktop-consumer names, but no identity method/order value is owned here or in
-// the control-plane re-export.
-export {
-  buildHostIdentityProbePayload,
-  buildLegacyHostProbePayload,
-  HOST_IDENTITY_ARMS,
-  HOST_IDENTITY_FIXED_ARMS,
-  HOST_IDENTITY_METHOD,
-  HOST_IDENTITY_METHODS,
-  HOST_IDENTITY_PROBE_ROLE,
-  HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES,
-  HOST_PROBE_MAX_RESPONSE_BYTES,
-  hostIdentityArm,
-  hostIdentityArmForMethod,
-  hostIdentityArmMethod,
-  isFixedSizeHostIdentityMethod,
-  isHostIdentityMethod,
-  isLegacyHostProbeValue,
-  LEGACY_HOST_IDENTITY_METHOD,
-  LEGACY_HOST_PROBE_METHOD,
-} from '@dsh-chamber/dsh-chamber-wire/host-identity'
+// Host-identity chain single source: the zero-dependency wire leaf, re-exported
+// through the control-plane entry so the packaged main process reads the values
+// inlined in dist/control-plane/index.js instead of resolving the TS-only wire
+// workspace package at runtime. No identity method/order value is owned here.
+export const buildHostIdentityProbePayload = controlPlaneModule.buildHostIdentityProbePayload
+export const buildLegacyHostProbePayload = controlPlaneModule.buildLegacyHostProbePayload
+export const HOST_IDENTITY_ARMS = controlPlaneModule.HOST_IDENTITY_ARMS
+export const HOST_IDENTITY_COMPATIBLE_ARMS = controlPlaneModule.HOST_IDENTITY_COMPATIBLE_ARMS
+export const HOST_IDENTITY_FIXED_ARMS = controlPlaneModule.HOST_IDENTITY_FIXED_ARMS
+export const HOST_IDENTITY_METHOD = controlPlaneModule.HOST_IDENTITY_METHOD
+export const HOST_IDENTITY_METHODS = controlPlaneModule.HOST_IDENTITY_METHODS
+export const HOST_IDENTITY_PROBE_ROLE = controlPlaneModule.HOST_IDENTITY_PROBE_ROLE
+export const HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES = controlPlaneModule.HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES
+export const HOST_PROBE_MAX_RESPONSE_BYTES = controlPlaneModule.HOST_PROBE_MAX_RESPONSE_BYTES
+export const hostIdentityArm = controlPlaneModule.hostIdentityArm
+export const hostIdentityArmForMethod = controlPlaneModule.hostIdentityArmForMethod
+export const hostIdentityArmMethod = controlPlaneModule.hostIdentityArmMethod
+export const hostIdentityArmValue = controlPlaneModule.hostIdentityArmValue
+export const isCompatibleHostIdentityArm = controlPlaneModule.isCompatibleHostIdentityArm
+export const isFixedSizeHostIdentityMethod = controlPlaneModule.isFixedSizeHostIdentityMethod
+export const isHostIdentityMethod = controlPlaneModule.isHostIdentityMethod
+export const isLegacyHostProbeValue = controlPlaneModule.isLegacyHostProbeValue
+export const LEGACY_HOST_IDENTITY_METHOD = controlPlaneModule.LEGACY_HOST_IDENTITY_METHOD
+export const LEGACY_HOST_PROBE_METHOD = controlPlaneModule.LEGACY_HOST_PROBE_METHOD
+
+// Local task-protection runtime leaf (shared with the Swift sidecar): the
+// packaged main process consumes these through the compiled control-plane entry.
+export const isLocalShutdownComplete = controlPlaneModule.isLocalShutdownComplete
+export const isLocalTaskFacts = controlPlaneModule.isLocalTaskFacts
+export const isLocalTaskLockAction = controlPlaneModule.isLocalTaskLockAction
+export const isLocalTaskRequest = controlPlaneModule.isLocalTaskRequest
+export const LOCAL_HOST_SHUTDOWN_TIMEOUT_MS = controlPlaneModule.LOCAL_HOST_SHUTDOWN_TIMEOUT_MS
+export const LOCAL_TASK_DRAIN_TIMEOUT_MS = controlPlaneModule.LOCAL_TASK_DRAIN_TIMEOUT_MS
+export const LOCAL_TASK_LOCK_LEASE_MS = controlPlaneModule.LOCAL_TASK_LOCK_LEASE_MS
+export const LOCAL_TASK_PROTECTION = controlPlaneModule.LOCAL_TASK_PROTECTION
 
 // Cordis loader insert primitives (cordis-inserts.ts) — consumed by plugin-sync.
 export const renderCordisInserts = controlPlaneModule.renderCordisInserts
@@ -196,6 +209,11 @@ export type {
   FamilyVersions,
   HostPackageInsert,
   HostPackageSeedFile,
+  HostIdentityArm,
+  HostIdentityArmRole,
+  HostIdentityFixedArmRole,
+  HostIdentityGeneration,
+  HostIdentityProbeRole,
   InsertConflictKind,
   ParsedInsertRow,
   PluginManifestFault,
@@ -230,6 +248,10 @@ export type {
   SessionTurnEndCause,
   SessionTurnEndDisposition,
   SessionTurnEndKind,
+  LocalShutdownComplete,
+  LocalTaskAction,
+  LocalTaskFacts,
+  LocalTaskRequest,
   StateRootLease,
   StateRootLeaseFlavor,
   StateRootLeaseScope,

@@ -230,6 +230,8 @@ test('debug capability: the row routes every decision through the pure gate modu
   assert.match(updateSectionSource, /debugToggleDisabled\(\{ hydrated, supported, saving \}\)/);
   assert.match(updateSectionSource, /debugFactsCard\(\{ kind, saving, reason: runtime\?\.reason \}\)/);
   assert.match(updateSectionSource, /debugFactsCardVisible\(\{/);
+  // 平台文案选择同样走纯门：载体分类 → 文案键。
+  assert.match(updateSectionSource, /debugCopyKeys\(debugInspectionSurface\(bridgePlatform\)\)/);
 });
 
 test('debug capability: switch/card/state wiring is pinned (no reversed switch, no swallowed error)', () => {
@@ -244,8 +246,16 @@ test('debug capability: switch/card/state wiring is pinned (no reversed switch, 
 });
 
 test('debug capability: the unsupported copy is only claimed when the capability fact is known', () => {
-  // 未水合（supported 未知）不得断言「当前壳不支持」。
-  assert.match(updateSectionSource, /!hydrated \|\| supported \? t\('debugModeDesc'\) : t\('debugModeUnsupported'\)/);
+  // 未水合（supported 未知）不得断言「当前壳不支持」；描述键按平台分面。
+  assert.match(updateSectionSource, /!hydrated \|\| supported \? t\(copy\.descKey\) : t\('debugModeUnsupported'\)/);
+});
+
+test('debug capability: platform copy is consumed through the pure key map (no per-platform JSX branch)', () => {
+  // 三条平台文案键都经 copy 映射消费；JSX 里不再直接出现平台字符串判断。
+  assert.match(updateSectionSource, /t\(copy\.descKey\)/);
+  assert.match(updateSectionSource, /t\(copy\.statusOnKey\)/);
+  assert.match(updateSectionSource, /t\(copy\.hintKey\)/);
+  assert.doesNotMatch(updateSectionSource, /platform === '(win32|windows|darwin|macos)'/);
 });
 
 test('debug capability: the patch rides as a partial nested block through applySettingsPatch', () => {
@@ -258,9 +268,11 @@ test('debug capability: the in-flight save gate is wired to the switch', () => {
 });
 
 test('debug capability: every dictionary key is consumed by the row (no dead key)', () => {
+  // 平台分面键（debugModeDesc/StatusOn/SafariHint 与 Devtools 三条）由
+  // debugCopyKeys 映射消费，其真值与 locale 存在性由 debug-mode-gate.test.ts 覆盖。
   for (const key of [
-    'debugModeLabel', 'debugModeDesc', 'debugModeUnsupported', 'debugModeStatusOn',
-    'debugModeStatusUnknown', 'debugModeStatusError', 'debugModeSafariHint', 'debugModeWarning',
+    'debugModeLabel', 'debugModeUnsupported', 'debugModeStatusUnknown',
+    'debugModeStatusError', 'debugModeWarning',
   ]) {
     assert.match(updateSectionSource, new RegExp("t\\('" + key + "'"), key + ' 未被 UpdateSection 消费')
   }

@@ -74,10 +74,10 @@ test('看门狗不干扰正常路径：立即完成的检查与下载照常落�
   await controller.checkNow()
   fake.emit('update-available', { version: '9.9.9' })
   fake.downloadResult = Promise.resolve({})
-  await controller.download()
+  const download = controller.download()
   fake.emit('download-progress', { percent: 55 })
   fake.emit('update-downloaded', { version: '9.9.9' })
-  await waitFor(() => false, 1) // 让事件同步落地
+  assert.deepEqual(await download, { ok: true })
   assert.equal(controller.state().phase, 'downloaded')
   assert.equal(controller.state().downloadPercent, 100)
   assert.equal(controller.state().failureKind, undefined)
@@ -135,7 +135,7 @@ test('A2 回归：checkForUpdates 永不 settle 时看门狗超时必须让 runC
   })
   fake.checkResult = new Promise(() => {}) // 永不 settle = electron-updater 对 in-flight check 去重
   controller.start()
-  controller.noteActivity('focus') // 立即走同一条 runScheduledCheck 腿
+  t.mock.timers.tick(15_000) // 15s 首检到点，走同一条 runScheduledCheck 腿
   await flushAsync()
   assert.equal(fake.checkCalls, 1)
   t.mock.timers.tick(40)
@@ -277,16 +277,101 @@ test('C2 回归：停滞后的用户显式 download() 重试仍放行，重试�
   assert.equal(await waitFor(() => controller.state().phase === 'error'), true)
   assert.equal(controller.state().failureKind, 'download-network')
   // 显式重试必须放行（停滞待决不能堵住用户的重试），并重新武装看门狗。
-  let settleRetry = null as ((value: unknown) => void) | null
-  fake.downloadResult = new Promise((resolve) => { settleRetry = resolve })
+  let rejectRetry = null as ((error: Error) => void) | null
+  fake.downloadResult = new Promise((_resolve, reject) => { rejectRetry = reject })
   const retry = controller.download()
   assert.equal(fake.downloadCalls, 2, '停滞后的显式重试必须真的再次调用 downloadUpdate')
   const checksBefore = fake.checkCalls
   await controller.checkNow()
   assert.equal(fake.checkCalls, checksBefore, '重试在飞期间检查仍被单飞排除')
-  settleRetry?.({})
-  assert.deepEqual(await retry, { ok: true })
-  // 重试结算 → 待决解除：相位仍是 error + latestVersion，允许新一轮检查。
+  rejectRetry?.(new Error('retry failed'))
+  assert.deepEqual(await retry, { ok: false, error: 'retry failed' })
+  // 重试失败结算 → 待决解除：相位 error + latestVersion，允许新一轮检查。
   await controller.checkNow()
   assert.equal(fake.checkCalls, checksBefore + 1, '重试结算后检查排除必须解除')
+})
+
+test('P3: an abandoned download generation rejection cannot overwrite a newer retry/downloaded state', async () => {
+  const { fake, controller } = makeController({ deps: { updateIdleTimeoutMs: 40 } })
+  fake.emit('update-available', { version: '9.9.9' })
+  let rejectFirst: (error: Error) => void = () => { throw new Error('first generation was not deferred yet') }
+  fake.downloadResult = new Promise((_resolve, reject) => { rejectFirst = reject })
+  const first = controller.download()
+  assert.equal(await waitFor(() => controller.state().phase === 'error'), true, 'first generation stalls')
+  assert.equal(controller.state().failureKind, 'download-network')
+  // Explicit retry starts the next generation and succeeds.
+  fake.downloadResult = Promise.resolve({})
+  const retry = controller.download()
+  fake.emit('update-downloaded', { version: '9.9.9' })
+  assert.deepEqual(await retry, { ok: true })
+  assert.equal(controller.state().phase, 'downloaded')
+  // The abandoned generation rejects late: it must not flip downloaded back to error.
+  rejectFirst(new Error('old generation failed late'))
+  assert.deepEqual(await first, { ok: false, error: 'old generation failed late' })
+  assert.equal(controller.state().phase, 'downloaded', 'stale catch must not overwrite the newer generation')
+  assert.equal(controller.state().latestVersion, '9.9.9')
+  assert.equal(controller.state().error, null)
+})
+
+test('A4/退避回归：focus/resume nudge 不得绕过当前 arm 的退避 delay（含抖动）', async () => {
+  const timers = captureTimeouts()
+  const { fake, controller } = makeController({
+    deps: { updateIdleTimeoutMs: 30_000, random: () => 0.5 },
+    env: {
+      DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS: '1000',
+      DSH_DESKTOP_UPDATE_CHECK_MAX_BACKOFF_MS: '60000',
+      DSH_DESKTOP_UPDATE_CHECK_JITTER: '0.2',
+    },
+  })
+  const realNow = Date.now
+  let patched = false
+  try {
+    controller.start()
+    assert.equal(timers.calls.length, 1, 'startup arms the 15s first check')
+    assert.equal(timers.calls[0]!.ms, 15_000)
+    fake.checkResult = Promise.reject(new Error('feed down'))
+    timers.calls[0]!.fn() // 首检 15s 到点后完成（失败）
+    await flushAsync(4)
+    assert.equal(fake.checkCalls, 1)
+    assert.equal(controller.state().phase, 'error')
+    // 失败一次 → arm 的 delay = 2 × 1000ms（random=0.5 对称中点）。
+    const base = Date.now()
+    let now = base + 1_000
+    Date.now = () => now
+    patched = true
+    controller.noteActivity('resume')
+    await flushAsync(4)
+    assert.equal(fake.checkCalls, 1, '退避期内 resume nudge 不得提前检查')
+    controller.noteActivity('focus')
+    await flushAsync(4)
+    assert.equal(fake.checkCalls, 1, '退避期内 focus nudge 不得提前检查')
+    now = base + 3_000
+    controller.noteActivity('focus')
+    await flushAsync(4)
+    assert.equal(fake.checkCalls, 2, '当前 arm 的退避 delay 到点后 nudge 才允许再次检查')
+  } finally {
+    if (patched) Date.now = realNow
+    timers.restore()
+  }
+})
+
+test('P2-4 首检延迟门：start 的 15s 首检不得被 focus/resume 绕过', async () => {
+  const timers = captureTimeouts()
+  const { fake, controller } = makeController({ deps: { updateIdleTimeoutMs: 30_000 } })
+  try {
+    fake.checkResult = Promise.resolve({})
+    controller.start()
+    assert.equal(timers.calls.length, 1)
+    assert.equal(timers.calls[0]!.ms, 15_000)
+    controller.noteActivity('focus')
+    controller.noteActivity('resume')
+    await flushAsync(4)
+    assert.equal(fake.checkCalls, 0, 'focus/resume before the first check must not bypass the 15s delay')
+    assert.equal(controller.state().phase, 'idle')
+    timers.calls[0]!.fn()
+    await flushAsync(4)
+    assert.equal(fake.checkCalls, 1, 'only the 15s timer starts the first check')
+  } finally {
+    timers.restore()
+  }
 })

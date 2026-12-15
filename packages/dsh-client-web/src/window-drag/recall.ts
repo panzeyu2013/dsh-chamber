@@ -1,12 +1,13 @@
 /**
- * Window drag recollection for the macOS desktop shell. Electron rebuilds the
- * window's `-webkit-app-region` rects only when a style pass changes a computed
- * app-region value (electron#32341), and Blink skips hidden boxes when it collects
- * them, so a chrome row that appears, moves, or disappears without such a change
- * leaves the native window holding the previous geometry: a press inside the row
- * drags from where it used to be, and a row that slid under the pointer keeps its
- * controls unreachable or its blank runs undraggable. This module owns the one
- * watcher that closes that gap, so no chrome row has to know the trap.
+ * Window drag recollection for the upstream Electron desktop shell. Electron
+ * rebuilds the window's `-webkit-app-region` rects only when a style pass changes
+ * a computed app-region value (electron#32341), and Blink skips hidden boxes when
+ * it collects them, so a chrome row that appears, moves, or disappears without
+ * such a change leaves the native window holding the previous geometry: a press
+ * inside the row drags from where it used to be, and a row that slid under the
+ * pointer keeps its controls unreachable or its blank runs undraggable. This
+ * module owns the one watcher that closes that gap, so no chrome row has to know
+ * the trap.
  *
  * A row's viewport box is the measurement: every row in this composition shows and
  * hides by mounting, unmounting, or moving, so a changed box is the signal. The
@@ -17,6 +18,12 @@
  * long as any box keeps changing. Each frame that changed sets the recall mark, and
  * the frame that finds the same geometry clears it and stops once the short grace
  * window below has passed: that clear is the collection the steady state comes from.
+ *
+ * In this repository the module stays as the pinned upstream-shared contract:
+ * neither shipping shell installs it (the renderer passes `nativeDragRegions`
+ * because `window.dshChamber.browser` exists). The macOS Swift shell drags marked
+ * rows through `ShellWindowDrag.swift`, and Windows Electron drags through its
+ * own titlebar (`[data-windows-titlebar]` / AppFrame).
  * @module @deepseek-ai/dsh-client-web/src/window-drag/recall
  */
 import { DRAG_MARK, RECALL_MARK } from './regions.ts'
@@ -34,7 +41,7 @@ const GRACE_FRAMES = 2
 /** The event types that mark a box starting or finishing a transition or animation. */
 const MOTION_EVENTS = ['transitionstart', 'transitionend', 'animationstart', 'animationend'] as const
 
-/** How the shell installs the one window drag watcher. */
+/** How a shell installs the one window drag watcher. */
 export interface WindowDragRecallOptions {
   /** Document whose marked rows are watched. */
   readonly document: Document
@@ -53,8 +60,10 @@ export interface WindowDragRecallOptions {
 
 /**
  * Watch the window's marked drag rows and pulse the recall mark whenever their
- * geometry can have moved. Installs nothing outside the darwin platform, where no
- * app-region rule exists.
+ * geometry can have moved. Installs nothing outside the darwin platform, where
+ * no app-region rule exists; the macOS Swift shell passes `nativeDragRegions`
+ * (it drags via `ShellWindowDrag.swift`) and Windows Electron never matches
+ * `darwin` (its drag surface is its own titlebar).
  * @param options - the document to watch and the two scheduling seams.
  * @returns a disposer that stops watching, drops any pending frame, and clears the mark.
  */
@@ -80,8 +89,8 @@ export function installWindowDragRecall(options: WindowDragRecallOptions): () =>
   const measure = (): void => {
     // Clearing first is part of the pulse, and the clear must be flushed before the
     // measurement below reads it: one style pass between the two writes is what makes
-    // Electron observe a computed app-region value that changed back. Reordering these
-    // two statements silently drops the pulse.
+    // the app-region model observe a computed app-region value that changed back.
+    // Reordering these two statements silently drops the pulse.
     doc.body.removeAttribute(RECALL_MARK)
     const rows = Array.from(doc.querySelectorAll(ROW_SELECTOR))
     watchBoxes(rows)

@@ -8,17 +8,17 @@
  * buildVscodeRemoteUrl (IPv6 bracketing, host:port and sshPort≠22 rejected, segment-wise
  * encoding, hardcoded `vscode:` scheme), detectVscodeAvailability (pure fs + PATH scan,
  * never spawns) and runVscodeLaunch (shared pipeline: registry → authority → availability
- * re-check → openExternal, every failure loud). Linux desktop entries target $APPIMAGE.
+ * re-check → openExternal, every failure loud).
  */
 
-import { accessSync, constants as fsConstants, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
 import { describeError } from './describe-error.ts'
 // 深链 scheme 的单一来源（leaf——避免 shell-core ↔ deep-link 的 ESM 循环）：
 // 大小写规范化与比较只有那一份实现。
-import { DEEP_LINK_SCHEME, isDeepLinkProtocol } from './deep-link-scheme.ts'
+import { isDeepLinkProtocol } from './deep-link-scheme.ts'
 
 /** A normalized deep-link launch request (design 16 §3.1). */
 export interface VscodeLaunchRequest {
@@ -251,20 +251,15 @@ export class BoundedAckDeliveryQueue<T extends object> {
   }
 }
 
-// Protocol registration is packaged-only. On a cold Linux protocol start argv[1] can
-// itself be the URL, so it must not be persisted; Electron executable+script args form
-// is only for `process.defaultApp` (dev), which this app deliberately skips. Windows:
-// packaged builds use the no-args form (the NSIS installer may also write HKCU classes
-// entries — same target, idempotent). Dev builds never register.
+// Protocol registration is packaged-only and Windows-only (the Electron shell is Windows;
+// packaged builds use the no-args form — the NSIS installer may also write HKCU classes
+// entries for the same target, idempotent). Dev builds and non-Windows hosts never register.
 export function decideDeepLinkProtocolRegistration(input: {
   isPackaged: boolean
   platform: string
 }): { action: 'skip' } | { action: 'register' } {
-  // `platform` is intentionally NOT read: dev-skip is platform-independent and packaged
-  // registration is the no-args form everywhere; it stays an input contract so a future
-  // per-platform policy can branch without changing the signature.
-  if (!input.isPackaged) return { action: 'skip' }
-  return { action: 'register' }
+  if (input.platform !== 'win32') return { action: 'skip' }
+  return input.isPackaged ? { action: 'register' } : { action: 'skip' }
 }
 
 /** Every restore entry point shares the same terminal quit fence. */
@@ -281,127 +276,6 @@ export function attemptDeepLinkProtocolRegistration(
     return register() ? { ok: true } : { ok: false, error: 'setAsDefaultProtocolClient returned false' }
   } catch (error) {
     return { ok: false, error: `setAsDefaultProtocolClient failed: ${describeUnknownError(error)}` }
-  }
-}
-
-// Linux distributes protocol handlers and XDG autostart via .desktop files. A packaged
-// AppImage runs from a per-launch squashfs mount that disappears on exit, so every
-// persistent entry MUST target the running AppImage ($APPIMAGE). Pure/injectable.
-
-/** Desktop Exec-field quoting: quote only when needed and escape the spec-reserved
- * characters inside; a literal `%` is doubled (`%%`) so a path like `/opt/v2%beta/`
- * can never be parsed as a field code. */
-export function quoteDesktopExecValue(value: string): string {
-  const escapedPercent = value.replace(/%/g, '%%')
-  if (!/[ \t\n"\\]/.test(escapedPercent)) return escapedPercent
-  return `"${escapedPercent.replace(/(["\\`$])/g, '\\$1')}"`
-}
-
-/** Launch target for persistent Linux entries: the running AppImage when started from
- * one ($APPIMAGE, absolute), otherwise the main-process binary. */
-export function resolveLinuxLaunchExecutable(input: {
-  env?: Record<string, string | undefined>
-  execPath: string
-}): string {
-  const env = input.env ?? process.env
-  const appImage = env.APPIMAGE
-  if (typeof appImage === 'string' && appImage !== '' && path.isAbsolute(appImage)) return appImage
-  return input.execPath
-}
-
-/** XDG base-dir resolution: only an ABSOLUTE env value counts — relative values are
- * unset per spec, and writing under the cwd leaves an entry the desktop never reads. */
-function xdgBaseDirectory(envValue: string | undefined, fallback: string): string {
-  if (typeof envValue === 'string' && envValue.trim() !== '' && path.isAbsolute(envValue.trim())) {
-    return envValue.trim()
-  }
-  return fallback
-}
-
-/** Linux XDG autostart directory: absolute XDG_CONFIG_HOME, else ~/.config/autostart;
- * shared by enable and disable so both address the same file. */
-export function linuxAutostartDirectory(
-  input: {
-    env?: Record<string, string | undefined>
-    homeDir?: string
-  } = {},
-): string {
-  const env = input.env ?? process.env
-  const homeDir = input.homeDir ?? os.homedir()
-  return path.join(xdgBaseDirectory(env.XDG_CONFIG_HOME, path.join(homeDir, '.config')), 'autostart')
-}
-
-/** XDG autostart .desktop content; null when the executable is not an absolute path
- * (never persist a mount-relative or bare launch target). */
-export function linuxAutostartDesktopEntry(input: { name?: string; executable: string }): string | null {
-  const { executable } = input
-  if (typeof executable !== 'string' || executable === '' || !path.isAbsolute(executable)) return null
-  const name = (input.name ?? 'dsh-chamber').replace(/[\r\n]/g, ' ').trim() || 'dsh-chamber'
-  return [
-    '[Desktop Entry]',
-    'Type=Application',
-    `Name=${name}`,
-    `Exec=${quoteDesktopExecValue(executable)}`,
-    'Terminal=false',
-    'X-GNOME-Autostart-enabled=true',
-    'StartupWMClass=dsh-chamber',
-    'Icon=dsh-chamber',
-    '',
-  ].join('\n')
-}
-
-const LINUX_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,63}$/
-
-/** Per-user protocol-handler .desktop content: the `x-scheme-handler/<scheme>` MimeType
- * makes `dsh-chamber://` routable and `%u` passes the full URL as argv; null for an
- * invalid scheme or a non-absolute executable. */
-export function linuxProtocolDesktopEntry(input: {
-  name?: string
-  scheme?: string
-  executable: string
-}): string | null {
-  const scheme = input.scheme ?? DEEP_LINK_SCHEME
-  if (!LINUX_SCHEME_PATTERN.test(scheme)) return null
-  const { executable } = input
-  if (typeof executable !== 'string' || executable === '' || !path.isAbsolute(executable)) return null
-  const name = (input.name ?? 'dsh-chamber').replace(/[\r\n]/g, ' ').trim() || 'dsh-chamber'
-  return [
-    '[Desktop Entry]',
-    'Type=Application',
-    `Name=${name}`,
-    `Exec=${quoteDesktopExecValue(executable)} %u`,
-    'Terminal=false',
-    'NoDisplay=true',
-    `MimeType=x-scheme-handler/${scheme};`,
-    '',
-  ].join('\n')
-}
-
-/** Write/refresh the per-user protocol-handler entry under $XDG_DATA_HOME/applications
- * (default ~/.local/share/applications), rewritten on every packaged-Linux launch so an
- * upgraded AppImage path stays routable. Loud failure, never silent. */
-export function ensureLinuxProtocolDesktopFile(input: {
-  executable: string
-  scheme?: string
-  env?: Record<string, string | undefined>
-  homeDir?: string
-  mkdirSync?: (dir: string, options: { recursive: boolean }) => void
-  writeFileSync?: (file: string, data: string, options: { mode: number }) => void
-}): { ok: true } | { ok: false; error: string } {
-  try {
-    const env = input.env ?? process.env
-    const homeDir = input.homeDir ?? os.homedir()
-    const entry = linuxProtocolDesktopEntry({ scheme: input.scheme, executable: input.executable })
-    if (entry === null) return { ok: false, error: 'invalid linux protocol desktop entry' }
-    const dataHome = xdgBaseDirectory(env.XDG_DATA_HOME, path.join(homeDir, '.local', 'share'))
-    const applicationsDir = path.join(dataHome, 'applications')
-    const makeDirs = input.mkdirSync ?? mkdirSync
-    const write = input.writeFileSync ?? writeFileSync
-    makeDirs(applicationsDir, { recursive: true })
-    write(path.join(applicationsDir, 'dsh-chamber.desktop'), entry, { mode: 0o644 })
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, error: describeUnknownError(error) }
   }
 }
 
@@ -719,14 +593,6 @@ export function detectVscodeAvailability(
     if (exists('/Applications/Visual Studio Code.app')) return { available: true }
     if (exists(path.join(homeDir, 'Applications', 'Visual Studio Code.app'))) return { available: true }
     return { available: hasExecutableInPath('code', pathEnv, ':', accessX) }
-  }
-  if (platform === 'linux') {
-    if (hasExecutableInPath('code', pathEnv, ':', accessX)) return { available: true }
-    // Common install paths as a PATH-independent fallback (deb / snap).
-    for (const candidate of ['/usr/share/code/bin/code', '/snap/bin/code']) {
-      if (accessX(candidate)) return { available: true }
-    }
-    return { available: false }
   }
   if (platform === 'win32') {
     if (

@@ -94,14 +94,12 @@ test('extraResources 过滤器与 build-sidecar 的 VENDOR_DSH_FILES / PNPM_BIN_
     'pnpm 的 package.json + bin/pnpm.{cjs,mjs} + dist 过滤器必须等于 PNPM_BIN_FILES 派生集')
 })
 
-test('真实 DMG 和 sidecar 夹具由发版打包入口执行，目录锁有独立入口', () => {
+test('真实 DMG 和 sidecar 夹具由发版打包入口执行（macOS Swift 打包；Electron macOS 已移除）', () => {
   assert.equal(rootPkg.scripts['test:macos'], 'pnpm --filter @dsh-chamber/desktop run test:macos',
-    'root test:macos 必须转发到 desktop 的 macOS 打包套件')
+    'root test:macos 必须转发到 desktop 的 macOS Swift 打包套件')
   assert.match(desktopPkg.scripts['test:macos'], /node \.\/scripts\/test\.mjs --macos$/u)
   assert.ok(MACOS_FILES.includes('scripts/build-swift-app-dmg.test.mjs'))
   assert.ok(MACOS_FILES.includes('scripts/build-sidecar.test.mjs'))
-  assert.ok(!MACOS_FILES.includes('chamber-lock.test.ts'))
-  assert.equal(rootPkg.scripts['test:macos-lock'], 'node scripts/lib/test-ram.mjs node packages/desktop/chamber-lock.test.ts')
   const dailyFiles = Object.values(GROUPS).flat().map(entry => typeof entry === 'string' ? entry : entry.file)
   assert.deepEqual(dailyFiles.filter(file => MACOS_FILES.includes(file)), [])
 })

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// ARCHIVED（Electron 冻结）：本文件属冻结归档面，文件不删、默认不运行；需要复活时按其 §6 复活清单执行。
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -29,6 +28,9 @@ function fail(message) {
 }
 
 async function main() {
+  if (process.platform !== 'win32') {
+    fail(`Electron 仅支持 Windows（macOS 出货 Swift 原生壳；Linux Electron 支持已移除）；当前平台：${process.platform}`);
+  }
   // Shared Electron dist (electron-shared.mjs): ONE binary per machine per
   // version under the platform cache dir — git worktrees and repeated dev
   // runs reuse it instead of downloading/extracting ~300MB each. The zip
@@ -56,7 +58,7 @@ async function main() {
     const result = spawnSync('npm', ['run', 'build:renderer'], {
       cwd: repoRoot,
       stdio: 'inherit',
-      shell: process.platform === 'win32',
+      shell: true,
     });
     if (result.error || result.status !== 0) {
       fail(`渲染层构建失败（exit ${result.status ?? 'null'}）`);
@@ -71,7 +73,7 @@ async function main() {
     const result = spawnSync('node', ['scripts/build-preload.mjs'], {
       cwd: desktopDir,
       stdio: 'inherit',
-      shell: process.platform === 'win32',
+      shell: true,
     });
     if (result.error || result.status !== 0) {
       fail(`preload 编译失败（exit ${result.status ?? 'null'}）`);
@@ -93,27 +95,10 @@ async function main() {
     cwd: desktopDir,
     env: childEnv,
     stdio: 'inherit',
-    detached: process.platform !== 'win32',
   });
 
   function killTree(child) {
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    try {
-      if (process.platform !== 'win32') {
-        process.kill(-child.pid, 'SIGTERM');
-        // 升级兜底：launcher 是被监督进程（Electron）的监督者，退出必须确定性
-        // 回收它——SIGTERM 1s 后仍活着则 SIGKILL 整个进程组，绝不留下无头
-        // Electron（SIGTERM 可能被 Chromium 消费/忽略，2s 硬顶 process.exit
-        // 会让 detached 的 Electron 残留在后台）。
-        const escalate = setTimeout(() => {
-          if (child.exitCode === null && child.signalCode === null) {
-            try { process.kill(-child.pid, 'SIGKILL'); } catch {}
-          }
-        }, 1000);
-        escalate.unref?.();
-        return;
-      }
-    } catch {}
     try {
       child.kill();
     } catch {}

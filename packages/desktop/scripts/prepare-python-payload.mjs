@@ -32,7 +32,7 @@
  * CI 与发布腿不设置这些变量，始终用官方源。
  *
  * CLI：
- *   node scripts/prepare-python-payload.mjs --dry-run [--target mac-arm64]
+ *   node scripts/prepare-python-payload.mjs --dry-run [--target mac-arm64|win-x64]
  *   node scripts/prepare-python-payload.mjs [--target <t>] [--out <dir>] [--cache <dir>] [--with-node] [--with-pnpm]
  *   node scripts/prepare-python-payload.mjs --verify <dir>
  * 退出码：0 成功；1 失败（锁不合法 / 摘要不匹配 / 载荷不完整）。
@@ -69,10 +69,12 @@ export const PAYLOAD_ABSENT = 'absent'
 
 /**
  * 本仓登记的目标（键名与上游锁一致）。没有登记的平台 = 不出货，resolveTarget 拒绝。
- * linux/windows 目标不在本仓发布面（design 22/23），故意缺席。
+ * mac-arm64 = macOS Swift sidecar（design 25）；win-x64 = Windows Electron（design 23 /
+ * ADR-0007）。Linux Electron 已移除、mac-x64 不出货，故故意缺席。
  */
 export const REGISTERED_TARGETS = {
   'mac-arm64': { platform: 'darwin', arch: 'arm64' },
+  'win-x64': { platform: 'win32', arch: 'x64' },
 }
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u
@@ -248,18 +250,21 @@ export function mirrorDownloadUrl(url, mirrors) {
   return url
 }
 
-/** site-packages 的相对路径（dry-run 打印与落位共用）。 */
-export function sitePackagesRelative(lock) {
+/** site-packages 的相对路径（dry-run 打印与落位共用；Windows 是 Lib/site-packages）。 */
+export function sitePackagesRelative(lock, platform = 'darwin') {
+  if (platform === 'win32') return path.posix.join('dependencies', 'python', 'Lib', 'site-packages')
   const [major, minor] = lock.pythonVersion.split('.')
   return path.posix.join('dependencies', 'python', 'lib', 'python' + major + '.' + minor, 'site-packages')
 }
 
-/** python 解释器在载荷内的相对路径（darwin）。 */
-export function pythonBinaryRelative() {
-  return path.posix.join('dependencies', 'python', 'bin', 'python3')
+/** python 解释器在载荷内的相对路径（POSIX 在 bin/python3；Windows 在 python/python.exe）。 */
+export function pythonBinaryRelative(platform = 'darwin') {
+  return platform === 'win32'
+    ? path.posix.join('dependencies', 'python', 'python.exe')
+    : path.posix.join('dependencies', 'python', 'bin', 'python3')
 }
 
-/** node 解释器在载荷内的相对路径（win32 用 node.exe；本仓当前只出货 darwin）。 */
+/** node 解释器在载荷内的相对路径（win32 用 node.exe，其余平台 bin/node）。 */
 export function nodeBinaryRelative(platform = 'darwin') {
   return path.posix.join('dependencies', 'node', 'bin', platform === 'win32' ? 'node.exe' : 'node')
 }
@@ -341,8 +346,8 @@ export function payloadPlan(lock, target, options = {}) {
     pythonPackages: lock.pythonPackages,
     pnpm: pnpm === null ? null : { version: pnpm.version, source: pnpm.source },
     payloadDigest: payloadDigest(lock, target, pnpm === null ? undefined : pnpm.version),
-    sitePackages: sitePackagesRelative(lock),
-    pythonBinary: pythonBinaryRelative(),
+    sitePackages: sitePackagesRelative(lock, REGISTERED_TARGETS[target].platform),
+    pythonBinary: pythonBinaryRelative(REGISTERED_TARGETS[target].platform),
     entries,
   }
 }
@@ -684,20 +689,41 @@ export function extractWheel(buffer, destination) {
   return written
 }
 
-/** node 归档 → dependencies/node（只取 bin/node + LICENSE；npm/headers 不落位）。 */
-export function extractNodePayload(buffer, destination) {
-  const wanted = new Map([['bin/node', 'node/bin/node'], ['LICENSE', 'node/LICENSE']])
+/**
+ * node 归档 → dependencies/node（只取 bin/node 或 bin/node.exe + LICENSE；npm/headers 不落位）。
+ * POSIX 目标是 tar.gz（<root>/bin/node），Windows 目标是 zip（<root>/node.exe）；两者落位后
+ * 统一为 dependencies/node/bin/{node,node.exe}（上游 workspaceDependencyPaths 同式）。
+ */
+export function extractNodePayload(buffer, destination, options = {}) {
+  const platform = options.platform ?? 'darwin'
+  const wanted = new Map([
+    [platform === 'win32' ? 'node.exe' : 'bin/node', platform === 'win32' ? 'node/bin/node.exe' : 'node/bin/node'],
+    ['LICENSE', 'node/LICENSE'],
+  ])
   let written = 0
-  for (const entry of readTarGz(buffer)) {
-    if (entry.type !== '0') continue
-    const segments = safeEntryPath(entry.name).split('/')
-    const mapped = wanted.get(segments.slice(1).join('/'))
-    if (mapped === undefined) continue
+  const write = (mapped, data, mode) => {
     const target = path.join(destination, mapped)
     mkdirSync(path.dirname(target), { recursive: true })
-    writeFileSync(target, entry.data)
-    applyMode(target, entry.mode === 0 ? 0o755 : entry.mode & 0o777)
+    writeFileSync(target, data)
+    applyMode(target, mode)
     written += 1
+  }
+  if (platform === 'win32') {
+    for (const entry of readZip(buffer)) {
+      if (entry.name.endsWith('/')) continue
+      const segments = safeEntryPath(entry.name).split('/')
+      const mapped = wanted.get(segments.slice(1).join('/'))
+      if (mapped === undefined) continue
+      write(mapped, readZipEntryData(buffer, entry), entry.unixMode === 0 ? 0o755 : (entry.unixMode & 0o777) || 0o755)
+    }
+  } else {
+    for (const entry of readTarGz(buffer)) {
+      if (entry.type !== '0') continue
+      const segments = safeEntryPath(entry.name).split('/')
+      const mapped = wanted.get(segments.slice(1).join('/'))
+      if (mapped === undefined) continue
+      write(mapped, entry.data, entry.mode === 0 ? 0o755 : entry.mode & 0o777)
+    }
   }
   if (written !== wanted.size) {
     throw new Error('node 归档缺件（期望 ' + [...wanted.keys()].join(' / ') + '，实际命中 ' + String(written)
@@ -935,14 +961,17 @@ export function verifyPayload(dir) {
     }
   }
   const problems = []
+  const platform = typeof manifest.platform === 'string' ? manifest.platform : 'darwin'
+  const components = manifest.components !== null && typeof manifest.components === 'object' ? manifest.components : {}
   if (manifest.format !== PAYLOAD_FORMAT) problems.push('runtime.json format=' + String(manifest.format) + '，期望 ' + String(PAYLOAD_FORMAT))
   if (manifest.payload !== PAYLOAD_COMPLETE) problems.push('runtime.json payload=' + String(manifest.payload) + '，只有 ' + PAYLOAD_COMPLETE + ' 才是真实载荷')
   if (typeof manifest.target !== 'string' || !Object.prototype.hasOwnProperty.call(REGISTERED_TARGETS, manifest.target)) {
     problems.push('runtime.json target 非法：' + JSON.stringify(manifest.target))
   }
-  const pythonBinary = path.join(dir, typeof manifest.layout?.python === 'string' ? manifest.layout.python : pythonBinaryRelative())
+  const pythonVersion = typeof components.python === 'string' ? components.python : '3.12'
+  const pythonBinary = path.join(dir, typeof manifest.layout?.python === 'string' ? manifest.layout.python : pythonBinaryRelative(platform))
   if (!existsSync(pythonBinary)) problems.push('缺 python 解释器：' + pythonBinary)
-  const sitePackages = path.join(dir, typeof manifest.layout?.sitePackages === 'string' ? manifest.layout.sitePackages : sitePackagesRelative({ pythonVersion: '3.12' }))
+  const sitePackages = path.join(dir, typeof manifest.layout?.sitePackages === 'string' ? manifest.layout.sitePackages : sitePackagesRelative({ pythonVersion }, platform))
   const sitePackagesExists = existsSync(sitePackages)
   if (!sitePackagesExists) problems.push('缺 site-packages 目录：' + sitePackages)
   const distributions = sitePackagesExists ? listDirectories(sitePackages) : []
@@ -972,13 +1001,12 @@ export function verifyPayload(dir) {
     }
   }
   // 声明了 node/pnpm 的载荷必须真有对应构件，且 pnpm 版本与清单一致、不夹带外平台原生包。
-  const components = manifest.components !== null && typeof manifest.components === 'object' ? manifest.components : {}
-  const platform = typeof manifest.platform === 'string' ? manifest.platform : 'darwin'
   if (components.node !== undefined) {
     const nodeBinary = path.join(dir, typeof manifest.layout?.node === 'string' ? manifest.layout.node : nodeBinaryRelative(platform))
     if (!isRegularFile(nodeBinary)) {
       problems.push('components.node 声明了 node ' + String(components.node) + '，但缺 ' + nodeBinary)
-    } else if ((statSync(nodeBinary).mode & 0o111) === 0) {
+    } else if (platform !== 'win32' && (statSync(nodeBinary).mode & 0o111) === 0) {
+      // Windows 没有 POSIX 可执行位（Node 合成的 mode 恒含可写位），只在 POSIX 目标上断言。
       problems.push('components.node 声明的 node 没有可执行位：' + nodeBinary)
     }
   }
@@ -1065,7 +1093,7 @@ export async function materialize(options) {
         const { bytes } = archives[index]
         if (entry.kind === 'python') files += extractTarGz(bytes, path.join(staging, 'dependencies'))
         else if (entry.kind === 'wheel') files += extractWheel(bytes, path.join(staging, plan.sitePackages))
-        else if (entry.kind === 'node') files += extractNodePayload(bytes, path.join(staging, 'dependencies'))
+        else if (entry.kind === 'node') files += extractNodePayload(bytes, path.join(staging, 'dependencies'), { platform: plan.platform })
         else throw new Error('未知载荷条目：' + String(entry.kind))
       }
     }
@@ -1098,7 +1126,7 @@ export async function materialize(options) {
 
 const USAGE = [
   '用法：',
-  '  node scripts/prepare-python-payload.mjs --dry-run [--target mac-arm64] [--with-node] [--with-pnpm]',
+  '  node scripts/prepare-python-payload.mjs --dry-run [--target mac-arm64|win-x64] [--with-node] [--with-pnpm]',
   '  node scripts/prepare-python-payload.mjs [--target <t>] [--out <dir>] [--cache <dir>] [--with-node] [--with-pnpm] [--pnpm-source <dir>]',
   '  node scripts/prepare-python-payload.mjs --verify <dir>',
   '镜像：默认官方源；本地测试用 DSH_PAYLOAD_MIRRORS=1 打开（TUNA / npmmirror / gh-proxy），',

@@ -1,9 +1,10 @@
-// Swift's installed managed Web host. The pinned dsh profile entry still owns boot and shutdown.
+// The installed managed Web host for both desktop shells. The pinned dsh
+// profile entry still owns boot and shutdown.
 import { lstatSync, mkdirSync } from 'node:fs'
 import { createRequire, enableCompileCache } from 'node:module'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import process from 'node:process'
-import { prepareSharedTexture } from './shared-texture-host.ts'
+import { extractFrameReceiverPath, prepareSharedTexture } from './shared-texture-host.ts'
 import { pathToFileURL } from 'node:url'
 import { describeLocalHostFailure, LOCAL_HOST_DIAGNOSTIC } from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
 
@@ -61,16 +62,28 @@ async function launch() {
     if (file === undefined) throw new Error('invalid managed profile overlay')
     patchFiles.push(file)
   }
+  // Electron Main passes the receiver addon path from spawn arguments; the flag
+  // belongs to this launcher, not the dsh profile.
+  const { args: profileArgs, frameReceiverPath } = extractFrameReceiverPath(rest)
   enableHostCompileCache()
-  const installTexture = prepareSharedTexture(
-    join(import.meta.dirname, import.meta.url.endsWith('.ts') ? 'dist/textures' : 'textures'),
-  )
+  const installTexture = prepareSharedTexture({
+    platform: process.platform,
+    ...(process.platform === 'darwin'
+      ? { dir: join(import.meta.dirname, import.meta.url.endsWith('.ts') ? 'dist/textures' : 'textures') }
+      : {}),
+    ...(frameReceiverPath === undefined ? {} : { frameReceiverPath }),
+  })
   const resolve = createRequire(installedCli).resolve
   const [{ runProfile }, { loadLayeredEnv }] = await Promise.all([
     import(pathToFileURL(resolve('@deepseek-ai/dsh/profile-boot')).href),
     import(pathToFileURL(resolve('@deepseek-ai/dsh-app-boot')).href),
   ])
-  const { ctx, shutdown } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles, args: rest })
+  const { ctx, shutdown } = await runProfile({
+    environment: loadLayeredEnv('dsh'),
+    profile,
+    patchFiles,
+    args: profileArgs,
+  })
   // Safe mode omits the seed overlay. The shared observer attaches only once per process.
   const { installLocalHostLifecycle } = await import('@dsh-chamber/dsh-chamber-seed-client-graph/local-host-lifecycle')
   installLocalHostLifecycle(ctx, shutdown)

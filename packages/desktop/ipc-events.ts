@@ -65,11 +65,10 @@ export const IPC_CHANNELS = {
   FORWARD_LIST: 'dsh-chamber:forward-list',
   FORWARD_OPEN_IN_BROWSER: 'dsh-chamber:forward-open-in-browser',
 
-  /** Remote-browser native guest carrier (design 28 v3 §3): Swift-only A-bridge
-   *  `browser` namespace (6 invoke + 4 push). No Electron preload/main
-   *  registration — the frozen flavor never grows it; whitelist policy =
-   *  冻结面 A 桥白名单政策, single source =
-   *  packages/desktop/bridge-manifest.json. */
+  /** Remote-browser native guest carrier (design 28 v3 §3): shared A-bridge
+   *  `browser` namespace registered on both flavors (macOS Swift WKWebView,
+   *  Windows Electron WebContentsView); not in the Swift-only whitelist.
+   *  Single source = packages/desktop/bridge-manifest.json. */
   BROWSER_ACQUIRE: 'dsh-chamber:browser-acquire',
   BROWSER_RELEASE: 'dsh-chamber:browser-release',
   BROWSER_NAVIGATE: 'dsh-chamber:browser-navigate',
@@ -95,7 +94,7 @@ export const IPC_CHANNELS = {
   ARTIFACT_OFFICE_PREVIEW: 'dsh-chamber:artifact-office-preview',
   ARTIFACT_OFFICE_PREVIEW_CLOSE: 'dsh-chamber:artifact-office-preview-close',
 
-  // Swift-only session to-do status menu.
+  // Session to-do status menu: shared A-bridge namespace (Swift + Windows Electron).
   SESSION_TODO_MENU_PUBLISH: 'dsh-chamber:session-todo-menu-publish',
   SESSION_TODO_MENU_OPEN: 'dsh-chamber:session-todo-menu-open',
 

@@ -3,5 +3,5 @@
 # authority; after editing either side, bring the other along and update both
 # hashes here (重录由 `pnpm run verify:i18n -- --write`；该门禁现在会校验这里的哈希).
 # Chamber package (design 05 §2): the READMEs describe the self-built multi-source sidebar plugin (zh = key source).
-README.md: 2fdb8db136efcc8cc7f09590f8ffd389395a31e4331d8d42fad3c7a0dbbf9cb8
-README.zh.md: 87feba5fecd2ca59f0b11c4eaeb690ab2fcb1ddd353bda128fa662f133b8c6c6
+README.md: e0664c1cd9d486ed89b7aa6a26daf84ea4b54a547e3f3c5cd04c8acf0cde26b6
+README.zh.md: b2110857288d741976aa1c0879bcb724892b0a2e12e3d40f9735ad75d69cda5c

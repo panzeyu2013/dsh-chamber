@@ -345,7 +345,7 @@ Gateway 身份独立于托管 dsh 的会话面。运行时控制器在托管 dsh
 - **SPKI pre-write 门**：gateway+HTTPS 配置 pin 时，desktop 登录与 verifyUp 探针、 control-plane HTTP/WS 反代均先在 TLS `secureConnect` 匹配 peer SPKI，再调用请求 `write/end` 或发送 upgrade handshake；匹配前不发送 header、Bearer/Cookie、密码 body 或任何应用层字节，mismatch 显式 terminal/502，目标 server handler/upgrade 均不可见。
 
 ### 9.4 密码会话专项
-登录响应/失败**永不含密码或 cookie 进日志**；cookie 仅主进程内存、仅注入 exact connection-target scope 所有的目标；重登有界（一次 + 429 退避），不成为爆破放大器（服务器侧已有 scrypt work gate + 登录限流）；session cookie 为 HttpOnly，桌面仅作代理转发头，renderer 永不可见。**内存态只有会话 Cookie**；password/token 不是内存态，按 §13.4.1 持久化加密镜像（不可用时 0600 明文回退并登记），读取/注入时与当前 registry 精确复验。
+登录响应/失败**永不含密码或 cookie 进日志**；cookie 仅主进程内存、仅注入 exact connection-target scope 所有的目标；重登有界（一次 + 429 退避），不成为爆破放大器（服务器侧已有 scrypt work gate + 登录限流）；session cookie 为 HttpOnly，桌面仅作代理转发头，renderer 永不可见。**内存态只有会话 Cookie**；password/token 不是内存态，按 §13.4.1 持久化加密镜像（Windows Electron 经 safeStorage/DPAPI；启动时不可用拒绝明文镜像、仅内存驻留；Swift 无适配器时走已登记的 0600 明文回退；运行期 safeStorage 失效/加密失败 fail-closed，绝不把既有密文改写为 plaintext），读取/注入时与当前 registry 精确复验。
 
 ## 10. Gateway 编排面
 > **编排面已整体剥离，不得回流**：审批/提问（dsh 原生，官方前端承担）、跨会话调度（dsh 没有定时能力，gateway 不添加）、会话索引（唯一消费者是仪表盘）、Git worktree 服务器侧记录（侧边栏走 design 08 实例内插件，托管 dsh 由种子机制注入宿主包）、功能开关（`/chamber/settings`）与 feature host 全部移出范围——这些域在 gateway **没有任何管理 API 或 UI**（相关路由一律 404，§10.5）；重建它们等于把 dsh 宿主能力复制进控制面，违反 AGENTS.md 边界。存活的编排面只剩下面几节（10.1 是退役记录）：
@@ -500,7 +500,7 @@ Gateway state 与 dsh `$DSH_HOME` 分离；store 只拥有凭据与 state 根租
 
 **桌面凭据存储（`<userData>/gateway-secrets.json`，schema v3）**：`{schemaVersion:3, storage:'safeStorage'|'plaintext', tokens, passwords, tokenBindings, passwordBindings}`（binding = sha256 gateway-domain fingerprint；binding 与值同一次原子写、读取/注入必须匹配当前 registry 的 gateway domain）。
 
-- **OS keychain 集成（Electron `safeStorage`）**：加密优先（macOS Keychain / Windows DPAPI / Linux libsecret），落盘加密 blob、密钥由 OS 保管（§13.4.1）；`isEncryptionAvailable()` 不可用时回退 0600 明文镜像（登记为既有延续）；`storage` 是落盘事实而非 capability——密文不以形状猜明文。
+- **OS keychain 集成（Windows Electron `safeStorage`）**：加密优先（Windows DPAPI），落盘加密 blob、密钥由 OS 保管（§13.4.1）；Windows Electron 启动时 `isEncryptionAvailable()` 不可用则拒绝明文镜像回退（gateway 凭据仅内存驻留，每次连接重录）；Swift 形态无 OS 密钥链集成，走已登记的 0600 明文镜像；运行期 safeStorage 失效或加密失败时 fail-closed（不把既有 safeStorage 密文改写为 plaintext）；`storage` 是落盘事实而非 capability——密文不以形状猜明文。Linux Electron 已移除（ADR-0009）。
 - 非当前 schemaVersion（旧 v1/v2 或缺失版本）一律 fail closed：保留 `.corrupt`、禁用并要求显式重录（无就地迁移）；plaintext 文件在 keychain 可用后立即原子升级，成功后才投影 `safeStorage`。
 - 载入先 no-follow + regular-file + inode 校验，以已打开 fd `fchmod 0600` 后才读 secret bytes；宽权限旧文件不再原样使用、symlink 不跟随；旧 `gateway-tokens.json` 兄弟文件不再读取/迁移。
 - 其余纪律不变：原子写、corrupt 响亮失败（保留 `.corrupt`）、删除实例/显式清除即删；凭据仅表单瞬时 write-only 输入，永不由主进程返回/回填或持久化到 renderer，也不进注册表/日志。
@@ -510,7 +510,7 @@ Gateway state 与 dsh `$DSH_HOME` 分离；store 只拥有凭据与 state 根租
 | 保证 | 机制 |
 |---|---|
 | 认证不减配 | 配置了凭据就一定注入且被 gateway 强制；401/403/421 如实分类（§7.3），绝无静默降级 |
-| 秘密纪律 | token/密码仅以表单瞬时 write-only 输入进入 IPC，随后只在主进程内存 + safeStorage 加密落盘（0600 明文回退）；永不返回/回填或持久化到 renderer，也不进注册表/日志；删除/清除即删；头注入仅作用于本连接注册的反代目标，不跨连接泄漏 |
+| 秘密纪律 | token/密码仅以表单瞬时 write-only 输入进入 IPC，随后只在主进程内存 + safeStorage 加密落盘（Swift 无适配器时 0600 明文回退；Windows Electron 启动不可用时拒绝明文、仅内存驻留；运行期加密失效 fail-closed）；永不返回/回填或持久化到 renderer，也不进注册表/日志；删除/清除即删；头注入仅作用于本连接注册的反代目标，不跨连接泄漏 |
 | 默认安全 | 缺省 https + 凭据；http 必须显式写 `http://` 前缀（`insecureHttp` 归一） |
 | 诚实状态 | `insecureHttp`/凭据存在性进入非秘密投影；配置时安全姿态提示 + 卡片常驻徽标（`HTTP 明文`红标 / `无认证`灰标），配完不忘 |
 | 边界诚实 | 探针/反代失败显式（503/401/421/403 分类），错配的 no-auth 网关绝不伪装成 ready |
@@ -531,9 +531,9 @@ Gateway state 与 dsh `$DSH_HOME` 分离；store 只拥有凭据与 state 根租
 | http + 无认证 | ✗ | ✗ | ✗ | 完全开放明文——仅限可信网络；红标注明，服务器 `--no-auth` 是授权决策方 |
 ### 13.4 安全增强（行业最优实践评估与集成决策）
 #### 13.4.1 OS keychain 集成 —— **集成**
-- **机制**：Electron `safeStorage.encryptString/decryptString`（macOS Keychain / Windows DPAPI / Linux libsecret）。加密 blob 仍存既有 0600 JSON 文件，密钥由 OS 会话保管；
+- **机制**：Windows Electron `safeStorage.encryptString/decryptString`（Windows DPAPI）。加密 blob 仍存既有 0600 JSON 文件，密钥由 OS 会话保管；
 - **价值**：静态磁盘拷贝/文件窃取不再能直接读出凭据；破解门槛提升到「同 OS 登录会话 + 调 API」；
-- **决策**：集成（§12 桌面凭据存储 v3）；`isEncryptionAvailable()` 为 false 时回退 0600 明文（登记延续既有）；回退路径在 UI 设置页可见。
+- **决策**：集成（§12 桌面凭据存储 v3）；Windows Electron 启动时 `isEncryptionAvailable()` 为 false 时拒绝明文镜像回退（gateway 凭据仅内存驻留）；Swift 无适配器时走已登记的 0600 明文回退并在 UI 设置页可见；运行期 safeStorage 失效或加密失败 fail-closed（不改写既有密文为 plaintext）。
 
 #### 13.4.2 mTLS 与证书固定 —— **证书固定集成，mTLS 槽位**
 - **证书固定（SPKI pin）**：https 直连的可选高级字段——用户提供期望服务器证书的 SPKI 指纹，desktop 登录/探针与 control-plane HTTP/WS 反代校验，不匹配即 terminal/502。pin 是该连接的信任锚，pre-write 门见 §9.3（匹配前不发送任何应用层字节；mismatch 的上游 handler/upgrade 观察为零）。 **价值：直接解决内部 CA 信任痛点**——Caddy `tls internal` 场景不再需要 `NODE_EXTRA_CA_CERTS` 全局注入，改为在单条连接上钉住 Caddy 证书；同时对抗 MITM；
@@ -569,7 +569,7 @@ Gateway state 与 dsh `$DSH_HOME` 分离；store 只拥有凭据与 state 根租
 
 运行时版本管理（design 18 §9）：`@dsh-chamber/dsh-runtime` 以 workspace devDependency 经 `packages/gateway/scripts/build.mjs` 与 control-plane 一起打入 `dist/`；gateway 另新增钉版本运行时依赖 `pnpm`（版本单源 = 根 `package.json` 的 `packageManager`；与 desktop 同源，design 18 §9.2 D1）。pack/install smoke 必须覆盖 pnpm 依赖安装成功与 `gateway --help`。gateway 不再打包任何客户端插件； gateway 不再产出 `host-packages/`，也没有任何 packaged client plugin（seed 只来自桌面同步）。
 
-CI 运行 Gateway typecheck、完整测试、release workflow policy 和 pack/install CLI smoke。release workflow 的 Gateway 打包与桌面产物腿并行（同一 tag-bound SHA，不下载桌面产物），finalize-release 等全部 build 腿（含恒 skipped 的 ARCHIVED Electron 腿）后才公开，把 tgz 安装到干净临时前缀并执行 `gateway --help`，生成同名 `.tgz.sha256`，再把这两项上传同一个 GitHub draft Release。**本阶段不执行 npm publish、不持有 `NPM_TOKEN`、不维护 npm dist-tag；npm 正式分发明确延后。**版本门以数据驱动方式检查 root 与全部非 fork `@dsh-chamber/*` 包，防止发布漂移；版本只经受校验的 workflow output 进入 shell，并先校验 canonical SemVer、tag peeled commit 等于 checkout SHA。所有发布全局串行且不取消运行中事务；已公开的 GitHub Release 永不删除，只有 stale draft 可替换； dry-run 无条件清空签名/公证环境变量与 `GH_TOKEN`（即使仓库已配置正式 secrets），使用 `--publish=never`，不创建/修改 Release、不上传任何产物，只做 ad-hoc 本地验证。正式构建不使用仓库内固定的第三方 Electron mirror。
+CI 运行 Gateway typecheck、完整测试、release workflow policy 和 pack/install CLI smoke。release workflow 的 Gateway 打包与桌面产物腿并行（同一 tag-bound SHA，不下载桌面产物），finalize-release 等全部有效 build 腿成功后公开，把 tgz 安装到干净临时前缀并执行 `gateway --help`，生成同名 `.tgz.sha256`，再把这两项上传同一个 GitHub draft Release。**本阶段不执行 npm publish、不持有 `NPM_TOKEN`、不维护 npm dist-tag；npm 正式分发明确延后。**版本门以数据驱动方式检查 root 与全部非 fork `@dsh-chamber/*` 包，防止发布漂移；版本只经受校验的 workflow output 进入 shell，并先校验 canonical SemVer、tag peeled commit 等于 checkout SHA。所有发布全局串行且不取消运行中事务；已公开的 GitHub Release 永不删除，只有 stale draft 可替换； dry-run 无条件清空签名/公证环境变量与 `GH_TOKEN`（即使仓库已配置正式 secrets），使用 `--publish=never`，不创建/修改 Release、不上传任何产物，只做 ad-hoc 本地验证。正式构建不使用仓库内固定的第三方 Electron mirror。
 
 ## 16. 验收门禁
 Gateway 面的自动化门与实机门是发布 procedure 的组成部分：门的成员与落位以 `scripts/gates/registry/gate-surfaces.json`（机器单源）与 [release-checklist](../../checklists/release/release-checklist.md) 为准，本文不重复枚举。契约性覆盖结论：
@@ -601,7 +601,7 @@ PWA 安装资产由上游 web 入口提供（标识见 §18）；gateway 不注�
 | S19 | dsh runtime：状态/凭据（registry 源、失败记录、install 子进程 env）不进日志；状态文件 0600/0700；install 源钉死 + env scrubbing |
 | S20 | dsh runtime：切换不得削弱 S12（普通 control-plane loopback 门）；`/chamber/runtime` 全部认证后 |
 | S21 | http 明文/无认证接入是显式决策（URL 协议 + 凭据留空）；UI 与文档如实注明风险，绝不静默降级 |
-| S22 | 桌面凭据（token/密码）经 safeStorage 加密落盘；不可用时回退 0600 明文并登记；仅表单瞬时 write-only 输入，永不返回/回填或持久化到 renderer，也不进注册表/日志 |
+| S22 | 桌面凭据（token/密码）经 safeStorage 加密落盘；Windows Electron 启动不可用时拒绝明文镜像（仅内存驻留），Swift 无适配器时回退 0600 明文并登记；运行期加密失效 fail-closed；仅表单瞬时 write-only 输入，永不返回/回填或持久化到 renderer，也不进注册表/日志 |
 | S23 | 证书固定（SPKI）为 https 直连可选门：peer 匹配前 desktop 登录/探针与 control-plane HTTP/WS 反代不得发送任何应用层字节；不匹配即 terminal/502，http 模式不得声称任何 TLS 保护 |
 | S24 | 审计日志只记非秘密事件（时间/来源/认证结果），绝不包含凭据、cookie 与会话正文 |
 | S25 | 运行时凭据变更需非环境性证明（bearer principal 自证或 currentPassword 校验，仅 cookie principal 拒绝 403）；运行时拒绝删除最后一个凭据（S1 不可在运行时削弱；none↔auth 双向转换仍仅部署期） |
@@ -613,7 +613,7 @@ PWA 安装资产由上游 web 入口提供（标识见 §18）；gateway 不注�
 **残余裁决**：键盘遮挡 composer 走上游提案或最小可回退补丁；会话打开停滞归 host/session 首帧期限；44px 触控走上游补丁；safe-area 接受浏览器内缩。
 
 ### 18.6 验收门禁
-ARCHIVED 移动端走查与真机抽检随 Electron flavor 冻结；静态门与复活条件见 [electron-frozen](../../progress/electron-frozen.md)、[release-checklist](../../checklists/release/release-checklist.md)。
+移动端 CDP 设备模拟走查（`mobile-walkthrough` 等工具归档保留、不属现行验收）随 macOS Electron 支持移除（[ADR-0008](../decisions/0008-remove-macos-electron-keep-linux.md)）；真机触控/安全区/键盘验收保留（[gui-acceptance-checklist](../../checklists/acceptance/gui-acceptance-checklist.md) 真机项）；Linux Electron 已彻底移除（[ADR-0009](../decisions/0009-remove-linux-electron-windows-only.md)）；静态门与保留面见 [electron-frozen](../../progress/electron-frozen.md)、[release-checklist](../../checklists/release/release-checklist.md)。
 
 ### 18.8 被否决的替代方案
 - **保留并行移动 UI 包 / 反代 HTML 改写 / UA 嗅探 / no-op 兼容 flag**：均否决——并行包产生双 opener/双遮罩与锚点漂移；HTML 改写违反流式透传；UA 不承载安全语义；兼容 flag 只延后删除。

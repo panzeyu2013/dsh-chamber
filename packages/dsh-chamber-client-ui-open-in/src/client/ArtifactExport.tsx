@@ -5,16 +5,14 @@ import { Button, IconDownloadOutlineRegular, Tooltip } from '@deepseek-ai/dsh-cl
 import { getPaintedSource, subscribePaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Translate } from '../shared/coordinator.ts'
-import { registerOfficePreview, type Notify, type OfficePreviewBridge, type ReadOriginal } from './office-preview.tsx'
+import {
+  resolveArtifactBridge,
+  resolveOfficePreviewBridge,
+  type ArtifactBridge,
+  type ArtifactCarrierWindow,
+} from './artifact-bridge.ts'
+import { registerOfficePreview, type Notify, type ReadOriginal } from './office-preview.tsx'
 import css from './ArtifactExport.module.css'
-
-interface ArtifactBridge extends Partial<OfficePreviewBridge> {
-  save(request: { url: string; name: string; mode: 'saveAs' }): Promise<{ status: 'saved' | 'cancelled' }>
-  dragPrepare(request: { request: string; url: string; name: string }): Promise<string>
-  dragCancel(request: string): Promise<void>
-  dragStart(handle: string): Promise<boolean>
-  dragRelease(handle: string): Promise<void>
-}
 
 type Preparation = {
   request: string
@@ -88,16 +86,11 @@ function ArtifactExport({ sourceId, sessionId, artifactPath: path, bridge, read,
     void (async () => {
       const blob = await read(sessionId, path, job.abort.signal)
       job.abort.signal.throwIfAborted()
-      const url = URL.createObjectURL(blob)
-      try {
-        const handle = await bridge.dragPrepare({ request: job.request, url, name })
-        if (transfer.current !== job) await bridge.dragRelease(handle)
-        else {
-          job.handle = handle
-          setPhase('ready')
-        }
-      } finally {
-        URL.revokeObjectURL(url)
+      const handle = await bridge.dragPrepare({ request: job.request, blob, name })
+      if (transfer.current !== job) await bridge.dragRelease(handle)
+      else {
+        job.handle = handle
+        setPhase('ready')
       }
     })().catch(() => {
       if (transfer.current !== job) return
@@ -115,13 +108,8 @@ function ArtifactExport({ sourceId, sessionId, artifactPath: path, bridge, read,
     void (async () => {
       const blob = await read(sessionId, path, owner.signal)
       owner.signal.throwIfAborted()
-      const url = URL.createObjectURL(blob)
-      try {
-        const result = await bridge.save({ url, name, mode: 'saveAs' })
-        if (!owner.signal.aborted && result.status === 'saved') notify(t('artifact.saved'), true)
-      } finally {
-        URL.revokeObjectURL(url)
-      }
+      const result = await bridge.save({ blob, name, mode: 'saveAs' })
+      if (!owner.signal.aborted && result.status === 'saved') notify(t('artifact.saved'), true)
     })()
       .catch(() => {
         if (!owner.signal.aborted) notify(t('artifact.saveError'), false)
@@ -194,9 +182,10 @@ function ArtifactExport({ sourceId, sessionId, artifactPath: path, bridge, read,
 export const DELIVERY_FILE_SLOT = 'deliverables.file.actions'
 
 export function registerArtifactExport(ctx: Context, t: Translate): void {
-  const desktop = window as Window & { dshChamber?: { artifactTransfer?: ArtifactBridge } }
-  const bridge = desktop.dshChamber?.artifactTransfer
-  if (bridge === undefined) return
+  const carriers = window as Window & ArtifactCarrierWindow
+  const bridge = resolveArtifactBridge(carriers)
+  const office = resolveOfficePreviewBridge(carriers)
+  if (bridge === undefined && office === undefined) return
   const sourceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId
   ctx.inject(['contextMenus', 'remote', 'remote.workspaceFiles'], (child: Context) => {
     const read: ReadOriginal = async (sessionId, path, signal) => {
@@ -205,17 +194,21 @@ export function registerArtifactExport(ctx: Context, t: Translate): void {
       return new Blob([new Uint8Array(result.value.data)])
     }
     const notify: Notify = (text, success) => child.contextMenus.notify(text, success)
-    registerOfficePreview(child, bridge, read, notify, t)
-    child.slots.inject(DELIVERY_FILE_SLOT, () =>
-      child.slots.register(
-        {
-          name: DELIVERY_FILE_SLOT,
-          id: 'chamber-artifact-export',
-          label: () => t('artifact.export'),
-          inject: () => ({ sourceId, bridge, read, notify, t }),
-        },
-        ArtifactExport,
-      ),
-    )
+    // Office Quick Look has only the Swift artifactTransfer carrier; Electron
+    // has no upstream dshDesktop equivalent, so no preview entry registers there.
+    if (office !== undefined) registerOfficePreview(child, office, read, notify, t)
+    if (bridge !== undefined) {
+      child.slots.inject(DELIVERY_FILE_SLOT, () =>
+        child.slots.register(
+          {
+            name: DELIVERY_FILE_SLOT,
+            id: 'chamber-artifact-export',
+            label: () => t('artifact.export'),
+            inject: () => ({ sourceId, bridge, read, notify, t }),
+          },
+          ArtifactExport,
+        ),
+      )
+    }
   })
 }

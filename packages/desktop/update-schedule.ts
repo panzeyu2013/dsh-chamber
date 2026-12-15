@@ -96,17 +96,20 @@ export function resolveUpdateScheduleConfig(env: Record<string, string | undefin
 }
 
 /**
- * 下一次静默检查的延迟：指数退避（×2，封顶 maxBackoffMs）后再乘 ±jitter 抖动。
+ * 下一次静默检查的延迟：指数退避（×2，封顶 maxBackoffMs）后再乘 ±jitter 抖动；
+ * 抖动区间的上界同样封顶 maxBackoffMs（上游 update-schedule.ts:7,95-99：
+ * maxBackoffMs caps the final randomized delay）。
  * @param input.attempt - 连续失败次数（0 = 上一次成功）。
  * @param input.config - 来自 resolveUpdateScheduleConfig。
  * @param input.random - [0,1) 随机源（测试注入固定值）。
- * @returns 毫秒延迟，≥ UPDATE_MIN_DELAY_MS。
+ * @returns 毫秒延迟，∈ [UPDATE_MIN_DELAY_MS, maxBackoffMs]。
  */
 export function nextCheckDelay(input: { attempt: number; config: UpdateScheduleConfig; random: () => number }): number {
   const attempt = Math.max(0, Math.floor(input.attempt))
   const base = Math.min(input.config.maxBackoffMs, input.config.intervalMs * 2 ** attempt)
-  const span = base * input.config.jitter
-  const jittered = base - span + input.random() * span * 2
+  const lower = Math.max(UPDATE_MIN_DELAY_MS, base * (1 - input.config.jitter))
+  const upper = Math.min(input.config.maxBackoffMs, base * (1 + input.config.jitter))
+  const jittered = lower + (upper - lower) * input.random()
   return Math.min(MAX_TIMER_MS, Math.max(UPDATE_MIN_DELAY_MS, Math.round(jittered)))
 }
 

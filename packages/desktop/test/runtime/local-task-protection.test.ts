@@ -110,6 +110,17 @@ test('quit reads live tasks and scheduled reminders without taking the install l
   assert.deepEqual(events, ['quit'])
 })
 
+test('cancel clears a matching pending inspection token; the cancelled token cannot prepare', async () => {
+  const { protection } = fixture()
+  const inspection = await protection.inspect('inspect', true)
+  assert.ok(inspection.installToken)
+  protection.cancel(inspection.installToken!)
+  await assert.rejects(protection.prepare(inspection.installToken!), /update-tasks-unavailable/u)
+  const next = await protection.inspect('inspect', true)
+  assert.ok(next.installToken)
+  assert.notEqual(next.installToken, inspection.installToken)
+})
+
 test('new work after confirmation refuses the install, releases admission and permits a retry', async () => {
   const { protection, host, events } = fixture()
   const idle = await protection.inspect('inspect', true)

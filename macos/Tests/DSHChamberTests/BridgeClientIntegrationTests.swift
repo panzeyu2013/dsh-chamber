@@ -8,7 +8,7 @@
 //  fixture（显式 DSH_CHAMBER_SHELL_SIDECAR 才会被壳加载）。类名
 //  BridgeClientStubIntegrationTests 明确桩身份；真入口的进程级覆盖见本文件
 //  末尾的 BridgeClientRealEntryIntegrationTests 与 BridgeClientEdgeIntegrationTests
-//  （63 通道 + edge/notify 全量）。
+//  （invoke 通道 + edge/notify 全量）。
 //
 //  覆盖对象：BridgeClient.swift 的进程/帧/配对面在 **POC 桩 fixture** 下的行为
 //  （design 25 §4.4.2 B 桥 Swift ↔ sidecar 进程客户端）。
@@ -25,10 +25,10 @@
 //
 //  环境纪律（与 AppDelegate.swift 同规，全部可跳过而非失败——无 Node 的
 //  机器上本文件属「不可运行」，不应把 CI 染红）：
-//    - Node：env DSH_CHAMBER_SHELL_NODE_BIN → 否则 /Applications/dsh-chamber-electron.app/
-//      Contents/MacOS/dsh-chamber-electron（Electron 腿二进制，basename 含
-//      "dsh-chamber"，需注入 ELECTRON_RUN_AS_NODE=1 才当 Node 用——AppDelegate.swift:45-52 同规）
-//      存在则用之 → 否则 XCTSkip（提示本机路径）。
+//    - Node：env DSH_CHAMBER_SHELL_NODE_BIN → 否则 PATH 中的 node（经
+//      PackagedLayout.resolveNode 的 dev 路径解析，与壳同源）→ 否则 XCTSkip
+//      （提示本机路径）。macOS 仅 Swift 壳，Node 解析只接受名为 node 的可执行文件；
+//      任何 app 内的 Electron 二进制都不再是缺省 Node。
 //    - sidecar：env DSH_CHAMBER_SHELL_SIDECAR → 否则自 cwd 向上（≤6 层，AppDelegate.
 //      findSidecarUpwards 同款循环）找 packages/desktop/sidecar-stub.ts
 //      （swift test 的 cwd 是 macos/ 包根，上溯 1 层即仓库根）→ 找不到
@@ -49,8 +49,6 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
 
     // MARK: - 环境解析（与 AppDelegate 同规）
 
-    /// 缺省 Node：打包态 dsh-chamber 的 Electron 二进制（AppDelegate 同款常量）
-    private static let defaultNodePath = "/Applications/dsh-chamber-electron.app/Contents/MacOS/dsh-chamber-electron"
     /// dev 态 sidecar 脚本相对仓库根的位置（AppDelegate 同款常量）
     private static let sidecarRelativePath = "packages/desktop/sidecar-stub.ts"
     /// 单次 invoke 的超时护栏（sidecar 应答一切请求；10s 是「永不达」的余量）
@@ -69,21 +67,7 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
     private func makeLauncher() throws -> Launcher {
         let env = ProcessInfo.processInfo.environment
 
-        let nodePath: String
-        // 校验存在性：`DSH_CHAMBER_SHELL_NODE_BIN=node`（字面名而非路径）不得直接
-        // spawn——否则 11 例失败而非跳过。
-        if let configured = env["DSH_CHAMBER_SHELL_NODE_BIN"],
-            !configured.isEmpty,
-            FileManager.default.isExecutableFile(atPath: configured)
-        {
-            nodePath = configured
-        } else if FileManager.default.fileExists(atPath: Self.defaultNodePath) {
-            nodePath = Self.defaultNodePath
-        } else {
-            throw XCTSkip(
-                "未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 \(Self.defaultNodePath) 不存在；"
-                    + "请设置 DSH_CHAMBER_SHELL_NODE_BIN 指向本机 node（如 /usr/local/bin/node）或安装 dsh-chamber-electron.app")
-        }
+        let nodePath = try IntegrationTestNodeResolver.resolve(env: env)
 
         let sidecarPath: String
         if let configured = env["DSH_CHAMBER_SHELL_SIDECAR"], !configured.isEmpty {
@@ -96,15 +80,9 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
                     + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
         }
 
-        // Electron 二进制当 Node 用（本文件 = POC 桩用例；AppDelegate.swift:45-52 同规）：basename
-        // 含 "dsh-chamber" 时必须注入 ELECTRON_RUN_AS_NODE=1，否则启动的是
-        // GUI 应用而非 Node。只传增量：BridgeClient.start() 会把本字典合并到
-        // 当前进程环境之上（BridgeClient.childEnvironment）。
+        // 只传增量：BridgeClient.start() 会把本字典合并到当前进程环境之上
+        // （BridgeClient.childEnvironment）。
         var childEnvironment: [String: String] = [:]
-        let nodeBasename = (nodePath as NSString).lastPathComponent
-        if nodeBasename.contains("dsh-chamber") {
-            childEnvironment["ELECTRON_RUN_AS_NODE"] = "1"
-        }
 
         return Launcher(nodePath: nodePath, sidecarPath: sidecarPath, environment: childEnvironment)
     }
@@ -424,7 +402,6 @@ final class BridgeClientStubIntegrationTests: XCTestCase {
 /// 不把不可运行的机器染红）；spawn 参数带隔离的 --user-data-dir 与端口。
 final class BridgeClientRealEntryIntegrationTests: XCTestCase {
 
-    private static let defaultNodePath = "/Applications/dsh-chamber-electron.app/Contents/MacOS/dsh-chamber-electron"
     private static let sidecarRelativePath = "packages/desktop/sidecar-entry.ts"
     private static let invokeTimeout: TimeInterval = 10
     private static let readyTimeout: TimeInterval = 30
@@ -437,19 +414,7 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
 
     private func makeLauncher() throws -> Launcher {
         let env = ProcessInfo.processInfo.environment
-        let nodePath: String
-        if let configured = env["DSH_CHAMBER_SHELL_NODE_BIN"],
-            !configured.isEmpty,
-            FileManager.default.isExecutableFile(atPath: configured)
-        {
-            nodePath = configured
-        } else if FileManager.default.fileExists(atPath: Self.defaultNodePath) {
-            nodePath = Self.defaultNodePath
-        } else {
-            throw XCTSkip(
-                "未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 "
-                    + "\(Self.defaultNodePath) 不存在；请设置 DSH_CHAMBER_SHELL_NODE_BIN")
-        }
+        let nodePath = try IntegrationTestNodeResolver.resolve(env: env)
         let sidecarPath: String
         if let configured = env["DSH_CHAMBER_SHELL_SIDECAR"], !configured.isEmpty {
             sidecarPath = configured
@@ -461,9 +426,6 @@ final class BridgeClientRealEntryIntegrationTests: XCTestCase {
                     + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
         }
         var environment: [String: String] = ["DSH_SIDECAR_TEST_NO_UPDATE_CHECK": "1"]
-        if (nodePath as NSString).lastPathComponent.contains("dsh-chamber") {
-            environment["ELECTRON_RUN_AS_NODE"] = "1"
-        }
         return Launcher(nodePath: nodePath, sidecarPath: sidecarPath, environment: environment)
     }
 

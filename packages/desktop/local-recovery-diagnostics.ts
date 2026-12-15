@@ -1,6 +1,4 @@
 import type { ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 import { isRecord } from '@dsh-chamber/dsh-chamber-wire/json-guards'
@@ -22,6 +20,7 @@ import {
   ensurePrivateDirectoryNoFollow,
   readPrivateFileNoFollow,
 } from './control-plane-module.ts'
+export { installedDiagnosticHostArgs } from './installed-diagnostic-host-args.ts'
 
 const HISTORY_LIMIT = 100
 const HISTORY_BYTES = 64 * 1024
@@ -85,19 +84,6 @@ export function recordLocalPluginOperation(userDataDir: string, value: unknown):
     json = JSON.stringify(records)
   }
   atomicWritePrivateFileNoFollow(filename, `${json}\n`, { mode: 0o600 })
-}
-
-/** Older or source runtimes retain their own CLI entry when the public profile adapter is unavailable. */
-export function installedDiagnosticHostArgs(launcher: string, args: readonly string[]): readonly string[] {
-  if (!existsSync(launcher) || args[0] === undefined) return args
-  try {
-    const resolve = createRequire(args[0]).resolve
-    resolve('@deepseek-ai/dsh/profile-boot')
-    resolve('@deepseek-ai/dsh-app-boot')
-    return [launcher, ...args]
-  } catch {
-    return args
-  }
 }
 
 /** Observe the local host as soon as it spawns. The connection manager supplies ownership and phases. */

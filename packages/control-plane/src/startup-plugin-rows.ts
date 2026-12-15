@@ -16,10 +16,11 @@
  * local overlay force-disables the bundle row by id (bundle-row-disables.ts) — mounting
  * both would register the `dsh-office` skill provider twice and fail the second mount.
  *
- * Scope is the LOCAL Swift instance only: the resource roots ship inside the sidecar
- * assembly and a remote (gateway/SSH) instance never sees them, so no capability is
- * read from env and no version gate is applied — a row is emitted purely from
- * "resource present + the ACTIVE workspace installs the plugin package".
+ * Scope is the LOCAL desktop instance only (the Swift sidecar entry and the Windows
+ * Electron main process): the resource roots ship inside the sidecar/Electron assembly
+ * and a remote (gateway/SSH) instance never sees them, so no capability is read from
+ * env and no version gate is applied — a row is emitted purely from "resource present
+ * + the ACTIVE workspace installs the plugin package".
  *
  * Unlike the chamber host packages (cordis-inserts.ts renders `--patch` insert rows
  * whose names are on the chamber scope whitelist and whose config is absent), these
@@ -44,21 +45,22 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { parseLoaderRows } from './cordis-inserts.ts'
 
 /**
- * Resource capability roots resolved by the owning shell (the Swift sidecar entry).
+ * Resource capability roots resolved by the owning desktop shell (the Swift sidecar
+ * entry or the Windows Electron main process).
  * Both roots are optional on purpose: absent means this deployment does not carry the
  * resource (no row is mounted); a supplied root must be absolute.
  */
 export interface StartupPluginCapabilities {
   /** Workspace for the immutable built-in dsh shipped with the Swift app. */
   readonly packagedDshWorkspace?: string
-  /** Primary-runtime payload dir (`runtime.json` + `dependencies/`), a sibling of the
-   *  sidecar entry: packaged `<sidecar>/primary-runtime`, dev
-   *  `packages/desktop/resources/primary-runtime`. */
+  /** Primary-runtime payload dir (`runtime.json` + `dependencies/`): packaged
+   *  `<sidecar>/primary-runtime` (Swift) or `<resources>/primary-runtime` (Windows
+   *  Electron), dev `packages/desktop/resources/primary-runtime`. */
   readonly primaryRuntimeDir?: string
-  /** Office skill assets dir (the four skill folders carrying SKILL.md), a sibling of
-   *  the payload: packaged `<sidecar>/office-skills`, dev
-   *  `packages/desktop/resources/office-skills`. The dir survives runtime prune, which
-   *  deletes the packaged markdown inside `node_modules`. */
+  /** Office skill assets dir (skill folders carrying SKILL.md), a sibling of the
+   *  payload: packaged `<sidecar>/office-skills` (Swift) or `<resources>/office-skills`
+   *  (Windows Electron), dev `packages/desktop/resources/office-skills`. The dir
+   *  survives runtime prune, which deletes the packaged markdown inside `node_modules`. */
   readonly officeSkillsDir?: string
 }
 
@@ -125,6 +127,9 @@ export interface PlanStartupPluginRowsInput {
   readonly dshHome: string
   /** The user profile patch text (`profiles/web/cordis.patch.yml`), or null when absent. */
   readonly profilePatch: string | null
+  /** Platform whose runtime metadata pin and payload layout are checked; defaults to
+   *  the host process.platform (tests / embedding hosts may inject it). */
+  readonly platform?: NodeJS.Platform
   /** Informational sink (skip reasons the operator may want). */
   readonly log?: (message: string) => void
   /** Warning sink (a supplied capability root exists but its resource set is incomplete). */
@@ -218,11 +223,14 @@ function warnIncomplete(
 
 /**
  * The primary-runtime payload gate: `runtime.json` parses and targets this
- * platform/arch, `dependencies/python/bin/python3` is a file, at least one
- * `dependencies/python/lib/pythonX.Y/site-packages` directory exists, and the active
- * workspace installs the tool package (the loader row resolves from that anchor).
+ * platform/arch, the platform's Python interpreter is a file and its site-packages
+ * directory exists, and the active workspace installs the tool package (the loader
+ * row resolves from that anchor). POSIX payloads use `dependencies/python/bin/python3`
+ * + `dependencies/python/lib/pythonX.Y/site-packages`; Windows payloads use
+ * `dependencies/python/python.exe` + `dependencies/python/Lib/site-packages`
+ * (prepare-python-payload.mjs layout).
  */
-function hasUsablePrimaryRuntime(primaryRuntimeDir: string): string[] {
+function hasUsablePrimaryRuntime(primaryRuntimeDir: string, platform: NodeJS.Platform = process.platform): string[] {
   const missing: string[] = []
   const runtimeJsonPath = join(primaryRuntimeDir, 'runtime.json')
   let metadata: Record<string, unknown> | null = null
@@ -240,16 +248,26 @@ function hasUsablePrimaryRuntime(primaryRuntimeDir: string): string[] {
       missing.push(`${runtimeJsonPath} cannot be parsed (${errorText(error)})`)
     }
   }
-  if (metadata !== null && (metadata.platform !== process.platform || metadata.arch !== process.arch)) {
+  if (metadata !== null && (metadata.platform !== platform || metadata.arch !== process.arch)) {
     missing.push(
       `${runtimeJsonPath} targets ${String(metadata.platform)}/${String(metadata.arch)}, ` +
-        `not ${process.platform}/${process.arch}`,
+        `not ${platform}/${process.arch}`,
     )
   }
-  const pythonPath = join(primaryRuntimeDir, 'dependencies', 'python', 'bin', 'python3')
-  if (!isFile(pythonPath)) missing.push(`${pythonPath} is not a file`)
-  const libDir = join(primaryRuntimeDir, 'dependencies', 'python', 'lib')
-  if (!hasPythonSitePackages(libDir)) missing.push(`no pythonX.Y/site-packages directory under ${libDir}`)
+  const pythonDir = join(primaryRuntimeDir, 'dependencies', 'python')
+  if (platform === 'win32') {
+    const pythonPath = join(pythonDir, 'python.exe')
+    if (!isFile(pythonPath)) missing.push(`${pythonPath} is not a file`)
+    const libDir = join(pythonDir, 'Lib')
+    if (!isDirectory(join(libDir, 'site-packages'))) {
+      missing.push(`no Lib/site-packages directory under ${libDir}`)
+    }
+  } else {
+    const pythonPath = join(pythonDir, 'bin', 'python3')
+    if (!isFile(pythonPath)) missing.push(`${pythonPath} is not a file`)
+    const libDir = join(pythonDir, 'lib')
+    if (!hasPythonSitePackages(libDir)) missing.push(`no pythonX.Y/site-packages directory under ${libDir}`)
+  }
   return missing
 }
 
@@ -281,6 +299,7 @@ function missingOfficeAssets(officeSkillsDir: string): string[] {
  */
 function planWorkspaceDependenciesRow(
   input: PlanStartupPluginRowsInput,
+  platform: NodeJS.Platform,
   log: (message: string) => void,
   warn: (message: string) => void,
 ): StartupPluginRow | null {
@@ -304,7 +323,7 @@ function planWorkspaceDependenciesRow(
     warnIncomplete(identity, [`dshHome is not an absolute path (${JSON.stringify(input.dshHome)})`], warn)
     return null
   }
-  const missing = hasUsablePrimaryRuntime(primaryRuntimeDir)
+  const missing = hasUsablePrimaryRuntime(primaryRuntimeDir, platform)
   if (workspacePackageManifest(input.workspacePath, WORKSPACE_DEPENDENCIES_NAME) === null) {
     missing.push(
       `the active workspace ${input.workspacePath} does not install ${WORKSPACE_DEPENDENCIES_NAME} ` +
@@ -375,6 +394,7 @@ function planOfficeSkillsRow(
 export function planStartupPluginRows(input: PlanStartupPluginRowsInput): StartupPluginRow[] {
   const capabilities = input.capabilities
   if (capabilities === undefined) return []
+  const platform = input.platform ?? process.platform
   const log = input.log ?? (() => {})
   const warn = input.warn ?? (() => {})
   assertAbsoluteRoot('primaryRuntimeDir', capabilities.primaryRuntimeDir)
@@ -386,7 +406,7 @@ export function planStartupPluginRows(input: PlanStartupPluginRowsInput): Startu
     return []
   }
   const rows: StartupPluginRow[] = []
-  const workspaceDependencies = planWorkspaceDependenciesRow(input, log, warn)
+  const workspaceDependencies = planWorkspaceDependenciesRow(input, platform, log, warn)
   if (workspaceDependencies !== null) rows.push(workspaceDependencies)
   const officeSkills = planOfficeSkillsRow(input, log, warn)
   if (officeSkills !== null) rows.push(officeSkills)

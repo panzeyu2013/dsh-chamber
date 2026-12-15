@@ -1,15 +1,24 @@
-// Swift-only. The local managed subprocess gets a private Mach endpoint over
-// child IPC. Neither the browser nor dsh's HTTP API can request an endpoint.
+// Host-side shared textures. The Swift shell pairs the managed subprocess with
+// a private Mach endpoint over child IPC; the Windows Electron shell follows
+// the upstream Desktop Host control protocol, where Main names the hop addon
+// and ingress endpoint and frames travel on the hop addon's native connection.
 import type { ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 const request = 'chamber:open-texture-peer'
 const reply = 'chamber:texture-peer'
+const sharedTextureMessage = 'shared-texture'
+const adapterLuidPattern = /^[0-9a-f]{1,8}:[0-9a-f]{1,8}$/u
+const cordisTracker = Symbol.for('cordis.tracker')
 
 function hasType(value: unknown, type: string): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && 'type' in value && value.type === type
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export function observeTexturePeer(
@@ -97,13 +106,13 @@ export function createSharedTexture(hop: Hop, endpoint: string) {
 interface LocalContext {
   provide(name: string, value: unknown): void
   get(name: string): unknown
-  effect(start: () => () => void): void
+  effect(start: () => void | (() => void)): unknown
 }
 
 // Start the private peer handshake before the web profile starts accepting
 // connections. The endpoint and the Cordis context may arrive in either order.
-export function prepareSharedTexture(dir: string) {
-  if (process.platform !== 'darwin' || !process.connected || !process.send) return
+function prepareDarwinSharedTexture(dir: string) {
+  if (!process.connected || !process.send) return
   const receiver = join(dir, 'frame-forwarding.node')
   const addon = join(dir, 'shared-texture-hop.node')
   if (![receiver, addon, join(dir, 'frame-forwarding.json')].every(file => existsSync(file))) return
@@ -162,4 +171,491 @@ export function prepareSharedTexture(dir: string) {
     ctx.effect(() => stop)
     provide()
   }
+}
+
+// —— Windows Electron: upstream Desktop Host shared-texture protocol ——
+
+interface SharedTextureHostChannel {
+  readonly connected: boolean
+  readonly send?: (message: object, callback: (error: Error | null) => void) => void
+  onMessage(listener: (message: unknown) => void): void
+  offMessage(listener: (message: unknown) => void): void
+  onDisconnect(listener: () => void): void
+  offDisconnect(listener: () => void): void
+}
+
+interface SharedTextureMainCapabilities {
+  readonly supported: boolean
+  readonly reason?: string
+  readonly pid: number
+  readonly hop?: { readonly addon: string }
+  readonly ingress?: { readonly endpoint: string }
+}
+
+type SharedTextureHostRequest =
+  | { readonly op: 'capabilities' }
+  | { readonly op: 'adapter-luid'; readonly timeoutMs: number }
+
+interface SharedTextureCapabilities {
+  readonly supported: boolean
+  readonly reason?: string
+}
+
+interface SharedTextureClaim {
+  capabilities(timeoutMs: number): Promise<SharedTextureCapabilities>
+  nativeSink(timeoutMs: number): Promise<object>
+  adapterLuid(timeoutMs: number): Promise<string | null>
+  release(): void
+}
+
+interface SharedTextureHopConnection {
+  readonly sink: object
+  close(): void
+}
+
+interface SharedTextureHopAddon {
+  connect(endpoint: string, onDisconnect: () => void): SharedTextureHopConnection
+}
+
+interface NativeHopAddon {
+  connect(endpoint: string, onEvent: (event: { type: 'disconnected' }) => void): { native: object; sink: object }
+  close(native: object): void
+}
+
+interface Pending {
+  resolve(value: unknown): void
+  reject(error: Error): void
+}
+
+interface Connection {
+  readonly desktop: SharedTextureMainCapabilities
+  readonly hop: SharedTextureHopConnection
+}
+
+function parseSharedTextureReply(
+  message: unknown,
+): { requestId: number; value?: unknown; error?: string } | 'other' | 'malformed' {
+  if (!isRecord(message) || message.type !== sharedTextureMessage) return 'other'
+  const requestId = message.requestId
+  if (typeof requestId !== 'number' || !Number.isSafeInteger(requestId)) return 'malformed'
+  let error: string | undefined
+  const rawError = message.error
+  if (rawError !== undefined) {
+    if (typeof rawError !== 'string') return 'malformed'
+    error = rawError
+  }
+  return {
+    requestId,
+    ...(error === undefined ? {} : { error }),
+    ...('value' in message ? { value: message.value } : {}),
+  }
+}
+
+/** Main's capabilities answer; an invalid answer means the channel cannot be trusted. */
+function parseSharedTextureCapabilities(value: unknown): SharedTextureMainCapabilities {
+  const invalid = (): never => {
+    throw new Error('Invalid Desktop shared-texture capabilities')
+  }
+  if (!isRecord(value)) return invalid()
+  const { supported, reason, pid, hop, ingress } = value
+  if (typeof supported !== 'boolean' || typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid < 1)
+    return invalid()
+  let reasonValue: string | undefined
+  if (reason !== undefined) {
+    if (typeof reason !== 'string') return invalid()
+    reasonValue = reason
+  }
+  let hopValue: { addon: string } | undefined
+  if (hop !== undefined) {
+    if (!isRecord(hop) || typeof hop.addon !== 'string' || hop.addon === '') return invalid()
+    hopValue = { addon: hop.addon }
+  }
+  let ingressValue: { endpoint: string } | undefined
+  if (ingress !== undefined) {
+    if (!isRecord(ingress) || typeof ingress.endpoint !== 'string' || ingress.endpoint === '') return invalid()
+    ingressValue = { endpoint: ingress.endpoint }
+  }
+  return {
+    supported,
+    ...(reasonValue === undefined ? {} : { reason: reasonValue }),
+    pid,
+    ...(hopValue === undefined ? {} : { hop: hopValue }),
+    ...(ingressValue === undefined ? {} : { ingress: ingressValue }),
+  }
+}
+
+/**
+ * Load the hop addon Main names in its capabilities.
+ * @param path - Absolute addon path from Main's capabilities.
+ * @returns Hop operations; throws when Main named no addon or it cannot load.
+ */
+export function loadSharedTextureHop(path: string | undefined): SharedTextureHopAddon {
+  if (path === undefined) throw new Error('Desktop reported no shared-texture hop addon')
+  const addon = createRequire(import.meta.url)(path) as NativeHopAddon
+  return {
+    connect(endpoint, onDisconnect) {
+      let closed = false
+      let native: object | undefined
+      const end = (): void => {
+        if (closed) return
+        closed = true
+        if (native !== undefined) addon.close(native)
+      }
+      const connection = addon.connect(endpoint, () => {
+        if (closed) return
+        end()
+        onDisconnect()
+      })
+      native = connection.native
+      if (closed) addon.close(native)
+      return {
+        sink: connection.sink,
+        close() {
+          end()
+        },
+      }
+    },
+  }
+}
+
+/**
+ * Host-side `sharedTexture` service for the Windows Electron shell. Main's capabilities name the hop addon and
+ * ingress endpoint; every control message is validated and a malformed reply or child disconnect closes the native
+ * connection. One claimant holds the service; releasing it closes a connection whose sink the claim took.
+ */
+export class DesktopSharedTextureService {
+  private readonly channel: SharedTextureHostChannel
+  private readonly platform: NodeJS.Platform
+  private readonly loadHop: (path: string | undefined) => SharedTextureHopAddon
+  private nextRequestId = 1
+  private readonly pending = new Map<number, Pending>()
+  private hop: { addon: SharedTextureHopAddon; path: string } | undefined
+  private connection: Connection | undefined
+  private connecting: Promise<Connection> | undefined
+  private closed = false
+  private claimed: SharedTextureClaim | undefined
+  private listening = false
+  private readonly receiveListener = (message: unknown): void => {
+    this.receive(message)
+  }
+  private readonly disconnectListener = (): void => {
+    this.rejectAll()
+  }
+  /** The Cordis scope whose access binds a claim; Cordis replaces it with the accessing scope. */
+  ctx?: LocalContext
+
+  constructor(options: {
+    channel: SharedTextureHostChannel
+    platform?: NodeJS.Platform
+    loadHop?: (path: string | undefined) => SharedTextureHopAddon
+  }) {
+    this.channel = options.channel
+    this.platform = options.platform ?? process.platform
+    this.loadHop = options.loadHop ?? loadSharedTextureHop
+    // Match Cordis's Service tracker so claim() sees the scope that read the service.
+    Object.defineProperty(this, cordisTracker, { value: { associate: 'sharedTexture', property: 'ctx' } })
+  }
+
+  /** Listen for Main's replies and disconnects; returns the listener disposer. */
+  listen(): () => void {
+    if (!this.listening) {
+      this.listening = true
+      this.channel.onMessage(this.receiveListener)
+      this.channel.onDisconnect(this.disconnectListener)
+    }
+    return () => {
+      this.detach()
+    }
+  }
+
+  private detach(): void {
+    if (!this.listening) return
+    this.listening = false
+    this.channel.offMessage(this.receiveListener)
+    this.channel.offDisconnect(this.disconnectListener)
+  }
+
+  /** Remove listeners, reject pending work and close the native connection. */
+  stop(): void {
+    this.detach()
+    this.rejectAll()
+    this.claimed = undefined
+  }
+
+  private rejectAll(): void {
+    this.closed = true
+    for (const request of this.pending.values()) request.reject(new Error('Desktop shared textures disconnected'))
+    this.pending.clear()
+    if (this.connection !== undefined) this.drop(this.connection)
+  }
+
+  private receive(message: unknown): void {
+    const parsed = parseSharedTextureReply(message)
+    if (parsed === 'other') return
+    if (parsed === 'malformed') {
+      this.rejectAll()
+      return
+    }
+    const request = this.pending.get(parsed.requestId)
+    if (request === undefined) return
+    if (parsed.error === undefined) request.resolve(parsed.value)
+    else request.reject(new Error(parsed.error))
+  }
+
+  private async request(request: SharedTextureHostRequest, timeoutMs: number): Promise<unknown> {
+    if (this.closed) throw new Error('Desktop shared textures disconnected')
+    const requestId = this.nextRequestId++
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    const send = this.channel.send
+    try {
+      return await new Promise<unknown>((resolve, reject) => {
+        if (!this.channel.connected || send === undefined) throw new Error('Desktop shared textures are unavailable')
+        this.pending.set(requestId, { resolve, reject })
+        timeout = setTimeout(() => {
+          reject(new Error('Desktop shared-texture request timed out'))
+        }, timeoutMs)
+        timeout.unref()
+        send({ type: sharedTextureMessage, requestId, request }, error => {
+          if (error !== null) reject(error)
+        })
+      })
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout)
+      this.pending.delete(requestId)
+    }
+  }
+
+  /** Take the only claim for the accessing scope. */
+  claim(): SharedTextureClaim {
+    if (this.claimed !== undefined) throw new Error('Desktop shared textures are already claimed')
+    const held = (): void => {
+      if (this.claimed !== claim) throw new Error('Desktop shared-texture claim was released')
+    }
+    const sinks = new Set<Connection>()
+    let released = false
+    const releaseInternal = (): void => {
+      if (released) return
+      released = true
+      if (this.claimed === claim) this.claimed = undefined
+      for (const connection of sinks) this.drop(connection)
+      sinks.clear()
+    }
+    let dispose: (() => unknown) | undefined
+    const claim: SharedTextureClaim = {
+      capabilities: async timeoutMs => {
+        held()
+        return this.capabilities(timeoutMs)
+      },
+      nativeSink: async timeoutMs => {
+        held()
+        const connection = await this.connected(timeoutMs)
+        held()
+        sinks.add(connection)
+        return connection.hop.sink
+      },
+      adapterLuid: async timeoutMs => {
+        held()
+        return this.adapterLuid(timeoutMs)
+      },
+      release: () => {
+        if (dispose !== undefined) void dispose()
+        else releaseInternal()
+      },
+    }
+    const scope = this.ctx
+    if (scope !== undefined) {
+      const disposer = scope.effect(() => {
+        this.claimed = claim
+        return releaseInternal
+      })
+      if (typeof disposer === 'function') dispose = disposer as () => unknown
+    }
+    if (this.claimed !== claim) this.claimed = claim
+    return claim
+  }
+
+  private drop(connection: Connection): void {
+    if (this.connection !== connection) return
+    this.connection = undefined
+    connection.hop.close()
+  }
+
+  private async capabilities(timeoutMs: number): Promise<SharedTextureCapabilities> {
+    const { supported, reason, pid, ingress } = await this.queryCapabilities(timeoutMs)
+    const connection = this.connection
+    const changed =
+      !supported ||
+      connection === undefined ||
+      connection.desktop.pid !== pid ||
+      connection.desktop.ingress?.endpoint !== ingress?.endpoint
+    if (connection !== undefined && changed) this.drop(connection)
+    return reason === undefined ? { supported } : { supported, reason }
+  }
+
+  private async queryCapabilities(timeoutMs: number): Promise<SharedTextureMainCapabilities> {
+    return parseSharedTextureCapabilities(await this.request({ op: 'capabilities' }, timeoutMs))
+  }
+
+  private connected(timeoutMs: number): Promise<Connection> {
+    if (this.closed) return Promise.reject(new Error('Desktop shared textures disconnected'))
+    if (this.connection !== undefined) return Promise.resolve(this.connection)
+    if (this.connecting !== undefined) return this.connecting
+    const connecting = this.connect(timeoutMs).finally(() => {
+      if (this.connecting === connecting) this.connecting = undefined
+    })
+    this.connecting = connecting
+    return connecting
+  }
+
+  private async connect(timeoutMs: number): Promise<Connection> {
+    const desktop = await this.queryCapabilities(timeoutMs)
+    if (this.closed) throw new Error('Desktop shared textures disconnected')
+    if (!desktop.supported)
+      throw new Error(`Desktop shared textures are unavailable: ${desktop.reason ?? 'unsupported'}`)
+    if (desktop.hop === undefined || desktop.ingress === undefined) {
+      throw new Error('Desktop reported no shared-texture hop addon or ingress')
+    }
+    if (this.hop?.path !== desktop.hop.addon)
+      this.hop = { addon: this.loadHop(desktop.hop.addon), path: desktop.hop.addon }
+    let connection: Connection | undefined
+    const hop = this.hop.addon.connect(desktop.ingress.endpoint, () => {
+      if (connection !== undefined && this.connection === connection) this.connection = undefined
+    })
+    connection = { desktop, hop }
+    this.connection = connection
+    return connection
+  }
+
+  private async adapterLuid(timeoutMs: number): Promise<string | null> {
+    // Only Chromium's Windows compositor exports Direct3D textures whose adapter Main can read.
+    if (this.platform !== 'win32') return null
+    const value = await this.request({ op: 'adapter-luid', timeoutMs }, timeoutMs)
+    if (value !== null && (typeof value !== 'string' || !adapterLuidPattern.test(value))) {
+      throw new Error('Invalid Desktop shared-texture adapter')
+    }
+    return value
+  }
+}
+
+function createProcessChannel(): SharedTextureHostChannel {
+  return {
+    get connected() {
+      return process.connected === true
+    },
+    get send() {
+      if (typeof process.send !== 'function') return undefined
+      return (message: object, callback: (error: Error | null) => void): void => {
+        if (process.connected !== true || process.send === undefined) {
+          callback(new Error('Desktop shared textures are unavailable'))
+          return
+        }
+        process.send(message, callback)
+      }
+    },
+    onMessage(listener) {
+      process.on('message', listener)
+    },
+    offMessage(listener) {
+      process.off('message', listener)
+    },
+    onDisconnect(listener) {
+      process.on('disconnect', listener)
+    },
+    offDisconnect(listener) {
+      process.off('disconnect', listener)
+    },
+  }
+}
+
+export interface SharedTextureHostOptions {
+  /** Host platform; defaults to `process.platform`. */
+  platform?: NodeJS.Platform
+  /** Darwin: directory holding the Swift sidecar's addons. */
+  dir?: string
+  /** Windows: absolute receiver addon path from Electron Main's `--frame-receiver-path`. */
+  frameReceiverPath?: string
+  /** Test seam for the child-process control channel. */
+  channel?: SharedTextureHostChannel
+  /** Test seam for the hop addon loader. */
+  loadHop?: (path: string | undefined) => SharedTextureHopAddon
+}
+
+/**
+ * Remove the Windows Electron receiver flag from the host's profile arguments.
+ * @param args - Arguments after the installed CLI and `--profile web`.
+ * @returns Remaining profile arguments and the absolute receiver path when supplied.
+ */
+export function extractFrameReceiverPath(args: readonly string[]): { args: string[]; frameReceiverPath?: string } {
+  const remaining: string[] = []
+  let frameReceiverPath: string | undefined
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === undefined) break
+    if (arg.startsWith('--frame-receiver-path=')) {
+      const value = arg.slice('--frame-receiver-path='.length)
+      if (value === '') throw new Error('--frame-receiver-path requires a path')
+      if (!isAbsolute(value)) throw new Error('--frame-receiver-path must be absolute')
+      frameReceiverPath = value
+      continue
+    }
+    if (arg !== '--frame-receiver-path') {
+      remaining.push(arg)
+      continue
+    }
+    const value = args[index + 1]
+    if (value === undefined) throw new Error('--frame-receiver-path requires a path')
+    if (!isAbsolute(value)) throw new Error('--frame-receiver-path must be absolute')
+    frameReceiverPath = value
+    index++
+  }
+  return frameReceiverPath === undefined ? { args: remaining } : { args: remaining, frameReceiverPath }
+}
+
+function prepareWindowsSharedTexture(
+  options: SharedTextureHostOptions,
+  channel: SharedTextureHostChannel,
+): ((context: LocalContext) => void) | undefined {
+  if (!channel.connected || channel.send === undefined) return
+  const frameReceiverPath = options.frameReceiverPath
+  if (frameReceiverPath !== undefined && !isAbsolute(frameReceiverPath)) {
+    throw new Error('--frame-receiver-path must be absolute')
+  }
+  return (context: LocalContext) => {
+    if (context.get('sharedTexture') || context.get('desktopFrameReceiver')) return
+    const service = new DesktopSharedTextureService({ channel, platform: 'win32', loadHop: options.loadHop })
+    service.ctx = context
+    service.listen()
+    try {
+      if (frameReceiverPath !== undefined) context.provide('desktopFrameReceiver', { path: frameReceiverPath })
+      context.provide('sharedTexture', service)
+      context.effect(() => () => {
+        service.stop()
+      })
+    } catch {
+      service.stop()
+      process.stderr.write('dsh: native application previews unavailable\n')
+    }
+  }
+}
+
+/**
+ * Prepare the shared-texture host service for this shell.
+ * @param input - Addon directory string (Darwin) or platform options.
+ * @returns The Cordis installer, or undefined when this host cannot provide textures.
+ */
+export function prepareSharedTexture(
+  input: SharedTextureHostOptions | string,
+): ((context: LocalContext) => void) | undefined {
+  if (typeof input === 'string') {
+    if (process.platform !== 'darwin') return undefined
+    return prepareDarwinSharedTexture(input)
+  }
+  const options = input
+  const platform = options.platform ?? process.platform
+  if (platform === 'darwin') {
+    if (options.dir === undefined) throw new Error('Missing shared-texture addon directory')
+    return prepareDarwinSharedTexture(options.dir)
+  }
+  if (platform === 'win32') return prepareWindowsSharedTexture(options, options.channel ?? createProcessChannel())
+  return undefined
 }

@@ -8,18 +8,18 @@
 //  UNUserNotificationCenter.removeDeliveredNotifications(withIdentifiers:) 清除；没有
 //  该映射时，侧车退役来源后 OS 通知中心里的存量横幅清不掉。
 //
-//  语义对齐 node-edges/electron-edges：identifier 由
+//  语义对齐 node-edges 与 Windows Electron electron-edges：identifier 由
 //  node-edges 的 nextNotificationId 生成，而该计数器**每个 sidecar 进程都从 1
 //  重置**——supervisor 在同一 app 进程内重启 sidecar 时 identifier 会重用。因此
 //  退役记忆只承载「retire 时仍在途」的投递（按 sourceId+identifier 成对记忆，
 //  完成回执即消费），已完成的退役绝不记忆，避免把重用 identifier 的新横幅当成
 //  旧的在途条目而立即删除。
 //
-//  语义对齐 node-edges/electron-edges：
+//  语义对齐 node-edges 与 Windows Electron electron-edges：
 //  - sourceId 缺省/null = unknown-source：仍投递，但无法归属退役集 → 不登记
 //    （node-edges 的 clickRoutes 同样只登记有 token 的通知）；
 //  - 登记表必须有界：长期运行的壳会持续投递通知，登记表按插入序
-//    淘汰最旧（与 electron-edges 活跃通知上限同向；退役已淘汰条目为
+//    淘汰最旧（与 Windows Electron electron-edges 活跃通知上限同向；退役已淘汰条目为
 //    best-effort，OS 侧横幅不再有登记可清）。
 //
 //  线程：SwiftEdgeHostLegs 在 UNUserNotificationCenter.add 完成回调（任意
@@ -29,9 +29,9 @@ import Foundation
 
 /// 已投递原生通知的 sourceId → identifier 登记表（线程安全，有界）。
 public final class NotificationDeliveryRegistry {
-    /// 登记上限：与 electron-edges 的 MAX_ACTIVE_NATIVE_NOTIFICATIONS 同量级
+    /// 登记上限：与 Windows Electron electron-edges 的 MAX_ACTIVE_NATIVE_NOTIFICATIONS 同量级
     /// （16）；超出按插入序淘汰最旧一条（退役集丢失为 best-effort，OS 横幅
-    /// 不再有登记可清——与 electron-edges 淘汰最旧活跃通知同向）。
+    /// 不再有登记可清——与 Windows Electron electron-edges 淘汰最旧活跃通知同向）。
     public static let maxTrackedDeliveries = 16
 
     /// 退役记忆上限（仅承载在途竞态；完成回执即消费）。有界 FIFO 防无界增长。

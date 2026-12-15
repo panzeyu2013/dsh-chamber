@@ -126,10 +126,13 @@ const PRUNE_FILE_PATTERNS = [
  * 对已安装的 pnpm 运行时树执行裁剪（原地删除）。
  * @param root - 安装根（内含 node_modules/.pnpm，如 bundle-dsh 的 work 目录或
  *   已封装的 vendor/dsh）。
+ * @param options - 目标平台注入（默认 process.platform/arch；测试可在 POSIX 上模拟 win32-x64）。
  * @returns {{removedFiles: number, removedDirs: number}} — 删除的文件数
  *   （含整目录内的）与整目录数。
  */
-export function pruneRuntimeArtifacts(root) {
+export function pruneRuntimeArtifacts(root, options = {}) {
+  const targetPlatform = options.platform ?? process.platform
+  const targetArch = options.arch ?? process.arch
   const pnpmDir = join(root, 'node_modules', '.pnpm')
 
   /**
@@ -161,7 +164,7 @@ export function pruneRuntimeArtifacts(root) {
     }
     const prebuilds = join(pkg, 'prebuilds')
     if (existsSync(prebuilds)) {
-      const current = `${process.platform}-${process.arch}`
+      const current = `${targetPlatform}-${targetArch}`
       for (const entry of readdirSync(prebuilds)) {
         if (entry !== current) rmSync(join(prebuilds, entry), { recursive: true, force: true })
       }

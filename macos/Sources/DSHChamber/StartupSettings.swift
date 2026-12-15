@@ -2,7 +2,7 @@
 //  StartupSettings.swift
 //  DSHChamber
 //
-//  Swift 启动期 chamber-settings reconcile。Electron flavor
+//  Swift 启动期 chamber-settings reconcile。Windows Electron
 //  在 main.ts:1428-1438 读 <userData>/chamber-settings.json 并应用
 //  keepAwake/launchAtLogin；启动期 reconcile 归 Swift 宿主
 //  （sidecar-ctx.ts:506-511），否则持久化的 keep-awake 重启后静默失效。
@@ -12,18 +12,18 @@
 //
 //  语义（与 chamber-settings.ts readSettingsFile 对齐）：
 //  - 缺文件 = 默认（keepAwake off），无日志噪音；
-//  - 读取失败/JSON/形状损坏 = loud 警告 + 默认（Electron 侧还会保留
-//    *.corrupt；Swift 只读不写，不与 Electron 的保留动作竞争）。
+//  - 读取失败/JSON/形状损坏 = loud 警告 + 默认（Windows Electron 侧还会保留
+//    *.corrupt；Swift 只读不写，不与 Windows Electron 的保留动作竞争）。
 //
 import Foundation
 
 public enum StartupSettings {
-    /// settings 文件名（Electron chamberSettingsFilePath 同拼写）。
+    /// settings 文件名（Windows Electron chamberSettingsFilePath 同拼写）。
     public static let fileName = "chamber-settings.json"
 
     /// 文件读取结果。
     public enum ReadOutcome: Equatable {
-        /// 合法 JSON 对象且 keepAwake 为布尔（缺键 = Electron 默认 false）。
+        /// 合法 JSON 对象且 keepAwake 为布尔（缺键 = Windows Electron 默认 false）。
         case ok(keepAwake: Bool)
         /// 文件不存在 → 默认（无日志）。
         case missing
@@ -33,17 +33,17 @@ public enum StartupSettings {
 
     /// 读取 <userDataDir>/chamber-settings.json 的 keepAwake。
     ///
-    /// 与 Electron 的差异（有意）：校验严格度整体更高
+    /// 与 Windows Electron 的差异（有意）：校验严格度整体更高
     /// ——重复键（任意层级）、非 UTF-8 编码、>1 MiB、RTL/私用区/非 ASCII 数字主机、
-    /// 端口前导 +、IPv6 字面量等一律判损坏（Electron 在这些形态上或放行或只做
-    /// WHATWG 归一）；方向恒为 fail-closed，绝不会把 Electron 判损坏的字节流当合法
-    /// 信任锚。差距仅在 Electron 接受而 Swift 拒绝的一侧（keep-awake 静默按默认 off）。
+    /// 端口前导 +、IPv6 字面量等一律判损坏（Windows Electron 在这些形态上或放行或只做
+    /// WHATWG 归一）；方向恒为 fail-closed，绝不会把 Windows Electron 判损坏的字节流当合法
+    /// 信任锚。差距仅在 Windows Electron 接受而 Swift 拒绝的一侧（keep-awake 静默按默认 off）。
     /// 未镜像 private-file.ts 的父目录钉定与读后复核（同用户 TOCTOU，非 fail-open）。
     ///
-    /// 读取纪律与 Electron 的 readPrivateFileNoFollow 同规（chamber-settings.ts:274-291）：
+    /// 读取纪律与 Windows Electron 的 readPrivateFileNoFollow 同规（chamber-settings.ts:274-291）：
     /// 缺文件 = 默认（无日志）；符号链接叶 / 多硬链接叶 = 不可读 → corrupt
     /// （绝不透过链接读，也绝不读一个被换过的 inode）；Swift 只读不写，不与
-    /// Electron 的 *.corrupt 保留动作竞争。
+    /// Windows Electron 的 *.corrupt 保留动作竞争。
     public static func readKeepAwake(userDataDir: String) -> ReadOutcome {
         switch readValidatedData(userDataDir: userDataDir) {
         case .missing:
@@ -58,7 +58,7 @@ public enum StartupSettings {
     /// 读取 <userDataDir>/chamber-settings.json 的 debug.enabled（设置 → 通用 →
     /// 更新区「调试模式」的启动对偶）。缺文件 → .missing（不动作、无日志）；损坏 →
     /// .corrupt（loud + 不动作——绝不猜一个值去开检查器，也绝不静默关）；键缺失 =
-    /// false（Electron 默认同值）。文件级纪律与 readKeepAwake 完全同一套（含 no-follow、
+    /// false（Windows Electron 默认同值）。文件级纪律与 readKeepAwake 完全同一套（含 no-follow、
     /// inode 稳定性、重复键与编码拒绝）。
     ///
     /// S-41 辨析（为何不像 readStartupLaunchAtLogin 那样叠加 *.corrupt 副本判定）：
@@ -116,7 +116,7 @@ public enum StartupSettings {
     /// 读取 <userDataDir>/chamber-settings.json 的 betaUpdates（设置 → 通用 →
     /// 更新区「接收预览版（beta）更新」的启动对偶）。缺文件 → .missing（未订阅、
     /// 无日志）；损坏 → .corrupt（loud + 未订阅——绝不猜一个值去切更新通道）；
-    /// 键缺失 = false（Electron 默认同值）。文件级纪律与 readKeepAwake 完全同一套
+    /// 键缺失 = false（Windows Electron 默认同值）。文件级纪律与 readKeepAwake 完全同一套
     /// （含 no-follow、inode 稳定性、重复键与编码拒绝）。
     public static func readBetaUpdates(userDataDir: String) -> BetaUpdatesReadOutcome {
         switch readValidatedData(userDataDir: userDataDir) {
@@ -162,24 +162,24 @@ public enum StartupSettings {
         return isBoolean(raw) ? ((raw as? NSNumber)?.boolValue ?? false) : nil
     }
 
-    /// 读取 <userDataDir>/chamber-settings.json 的 launchAtLogin（Electron
+    /// 读取 <userDataDir>/chamber-settings.json 的 launchAtLogin（Windows Electron
     /// main.ts:1434-1440 启动期重放的对偶）。键缺失 / 文件不可用 / 损坏 → nil（本层不动作，绝不猜一个值去
     /// 动登录项）；文件级纪律与 readKeepAwake 完全同一套（含 no-follow、inode
     /// 稳定性、重复键与编码拒绝）。
     public static func readLaunchAtLogin(userDataDir: String) -> Bool? {
         switch readValidatedData(userDataDir: userDataDir) {
         case .missing:
-            // 文件缺失 = Electron 的默认设置（chamber-settings 默认 launchAtLogin:
+            // 文件缺失 = Windows Electron 的默认设置（chamber-settings 默认 launchAtLogin:
             // false）→ 同样要重放 false（注销残留登录项），与每次启动
             // applyLaunchAtLogin 对偶。
             return false
         case .corrupt:
-            // 损坏文件：Electron 也回落默认值，但这里选择**不动作**——绝不因为一个
+            // 损坏文件：Windows Electron 也回落默认值，但这里选择**不动作**——绝不因为一个
             // 读不懂的文件去改动系统登录项（有意偏离）。
             return nil
         case .ok(let data):
             // 先跑整文件校验（编码/重复键/形状/已知键取值全规）再取键——与 keepAwake
-            // 同一条纪律，绝不因为「只要一个键」就放行 Electron 判为损坏的文件。
+            // 同一条纪律，绝不因为「只要一个键」就放行 Windows Electron 判为损坏的文件。
             guard case .ok = validatedSettingsRecord(fromJSON: data) else { return nil }
             return decodeLaunchAtLogin(fromJSON: data) ?? false
         }
@@ -229,7 +229,7 @@ public enum StartupSettings {
 
     static func validatedSettingsRecord(fromJSON data: Data) -> ValidatedSettingsRecord {
         // JSON.parse 只接受 UTF-8：任何 BOM（UTF-8/16/32）与裸 NUL 都必须判损坏，
-        // 否则 JSONSerialization 的自动识别会把 Electron 判损坏的文件当合法
+        // 否则 JSONSerialization 的自动识别会把 Windows Electron 判损坏的文件当合法
         // 读入（fail-open）。
         if hasRejectedEncoding(data) {
             return .corrupt(reason: "编码不受支持（BOM/UTF-16/UTF-32/NUL；JSON.parse 只接受 UTF-8）")
@@ -254,12 +254,12 @@ public enum StartupSettings {
 
     /// JSON 数据 → keepAwake 决策（纯函数，单测直测）。
     ///
-    /// **整文件形状**与 Electron readSettingsFile 的 isValidSettingsFile
+    /// **整文件形状**与 Windows Electron readSettingsFile 的 isValidSettingsFile
     /// （chamber-settings.ts:222-262）逐键同规：顶层非对象/非 JSON → corrupt；
     /// 任一已知键类型或取值非法 → corrupt（跨键损坏同样意味着整个文件不可信，
     /// 绝不因为 keepAwake 恰好合法就静默采信——只看 keepAwake 键会把
-    /// Electron 判为损坏的文件当合法读）；未知键容忍
-    /// （前瞻兼容）；keepAwake 缺省 = Electron 默认 false。
+    /// Windows Electron 判为损坏的文件当合法读）；未知键容忍
+    /// （前瞻兼容）；keepAwake 缺省 = Windows Electron 默认 false。
     public static func decodeKeepAwake(fromJSON data: Data) -> ReadOutcome {
         switch validatedSettingsRecord(fromJSON: data) {
         case .corrupt(let reason):
@@ -322,7 +322,7 @@ public enum StartupSettings {
     /// 无 userinfo、无路径/查询/片段。按 WHATWG URL 的容错补齐（剥 tab/LF/CR、
     /// 允许省略 `//`、空 query/fragment 视为无、点段含 %2e 归一），并且
     /// **不做 percent 解码**——/%2f 这类转义必须保持非根路径而被拒绝（用
-    /// URLComponents 会 percent 解码，把 Electron 判非法的锚点当合法，方向恰好相反）。
+    /// URLComponents 会 percent 解码，把 Windows Electron 判非法的锚点当合法，方向恰好相反）。
     static func isAllowedRegistryOrigin(_ raw: String) -> Bool {
         let stripped = raw.filter { $0 != "\t" && $0 != "\n" && $0 != "\r" }
         guard stripped.lowercased().hasPrefix("https:") else { return false }
@@ -417,7 +417,7 @@ public enum StartupSettings {
 
     /// 编码纪律：JSON.parse 只接受 UTF-8 文本。任何 BOM（UTF-8/UTF-16/UTF-32）
     /// 或裸 NUL 字节都判损坏——JSONSerialization 会自动识别 UTF-16/32，从而把
-    /// Electron 判损坏的字节流当合法文档（fail-open）。
+    /// Windows Electron 判损坏的字节流当合法文档（fail-open）。
     static func hasRejectedEncoding(_ data: Data) -> Bool {
         let prefixes: [[UInt8]] = [
             [0x00, 0x00, 0xFE, 0xFF],  // UTF-32BE BOM

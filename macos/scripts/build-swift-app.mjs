@@ -8,7 +8,7 @@
  *     MacOS/dsh-chamber               ← swift build -c release 产物（SwiftPM target DSHChamber）
  *     Resources/
  *       icon.icns                     ← packages/desktop/resources/icon.icns（缺件 fail
- *                                       closed——electron-builder 同样 fatal）
+ *                                       closed——旧 Electron macOS 打包的 mac.icon 缺件同样 fatal）
  *       DSHChamber_DSHChamber.bundle   ← SwiftPM 资源包（bridge-shim 等）；
  *         **必须放 Contents/Resources**（放 .app 根会被 codesign 判为未密封内容）
  *       en.lproj/zh-Hans.lproj         ← 本地化：从资源包平移出来的
@@ -18,7 +18,7 @@
  *                                     ← build-sidecar 产物（单 Node 裁决：装配内唯一的
  *                                     Node 在 primary-runtime/dependencies/node/bin/node）
  *       dist/web/                     ← renderer 产物（可选；sidecar 静态伺服；
- *                                       过滤 *.map 与 .vite/，与 Electron build.files
+ *                                       过滤 *.map 与 .vite/，与 Windows Electron build.files
  *                                       逐条对齐）
  *
  * 步骤：swift build（可 --skip-build）→ 组装（sidecar 必须自带 primary-runtime
@@ -665,10 +665,10 @@ export function sparkleChannelFeedsProblem(feed, key, stableFeed, betaFeed) {
 }
 
 /**
- * web dist 条目的跨侧过滤（纯函数，单测直测）：Electron 的 build.files
+ * web dist 条目的跨侧过滤（纯函数，单测直测）：Windows Electron 的 build.files
  * （packages/desktop/package.json）排除 dist 下任意 .map 文件与 dist/.vite 目录，
  * 装配无条件 cpSync 整棵 dist/web 会随包带出 .vite/manifest.json 与
- * 源码映射等构建内部文件。规则**逐条对齐 Electron**（目录名 .vite 出现在任意
+ * 源码映射等构建内部文件。规则**逐条对齐 Windows Electron**（目录名 .vite 出现在任意
  * 层级 + 任何 .map 文件），不另造第二套规则。relativePath 相对 web dist 根。
  */
 /**
@@ -793,10 +793,10 @@ export function dryRunPlanReport(options) {
       throw new Error(`dry-run：${kind} 产物路径与 --artifact-basename 不一致：${file}`)
     }
   }
-  // 图标缺件在 electron-builder 是 fatal（InvalidConfigurationError），
-  // Swift 装配也必须 fail closed——dry-run 是 CI 的计划校验面，计划不合法直接抛。
+  // 图标缺件必须 fail closed（历史纪律 G38：旧 Electron macOS 打包缺 mac.icon
+  // 同样是 fatal）；dry-run 是 CI 的计划校验面，计划不合法直接抛。
   if (!existsSync(options.iconPath)) {
-    throw new Error(`dry-run：缺少图标（${options.iconPath}）——electron-builder 在缺 mac.icon 时同样致命（G38）`)
+    throw new Error(`dry-run：缺少图标（${options.iconPath}）——缺图标不可交付（G38 fail-closed；先补齐 packages/desktop/resources/icon.icns 或用 --icon 指定）`)
   }
   // 声明面与资源面同源。CFBundleLocalizations 声明了却缺 .lproj（或反之）
   // 会让 Bundle 的本地化解析静默回退 DevelopmentRegion；dry-run 是计划校验面，
@@ -1207,12 +1207,11 @@ export async function runBuildSwiftApp(
   assertMicrophoneUsageDescription(layout.infoPlist)
   io.log(`[build-swift-app] Info.plist（version=${version}）→ ${layout.infoPlist}`)
 
-  // 图标缺件在 electron-builder 是 fatal（app-builder-lib 的
-  // InvalidConfigurationError），装配只警告并继续会产出无图标 .app。
-  // 对称 fail closed：发布腿永远拿不到「带默认图标」的次品。
+  // 图标缺件必须 fail closed（历史纪律 G38：旧 Electron macOS 打包缺 mac.icon
+  // 同样致命）；装配只警告并继续会产出无图标 .app。发布腿永远拿不到「带默认图标」的次品。
   if (!existsSync(options.iconPath)) {
     throw new Error(
-      `缺少图标：${options.iconPath}——electron-builder 在缺 mac.icon 时同样失败（G38）；`
+      `缺少图标：${options.iconPath}——缺图标不可交付（G38 fail-closed）；`
       + '先补齐 packages/desktop/resources/icon.icns 或用 --icon <path> 指定',
     )
   }
@@ -1319,9 +1318,9 @@ export async function runBuildSwiftApp(
   if (webDistInput === undefined) {
     io.log('[build-swift-app] 跳过 renderer dist/web 拷贝（--skip-web-dist）')
   } else {
-    // 过滤规则与 Electron 的 build.files 逐条对齐（no *.map / no .vite）——
+    // 过滤规则与 Windows Electron 的 build.files 逐条对齐（no *.map / no .vite）——
     // 过滤是跨侧对称契约，不是「少拷几个文件」：.vite/manifest.json 与源码映射
-    // 属构建内部文件，不得随 .app 分发（Electron 侧同样不打进 asar）。
+    // 属构建内部文件，不得随 .app 分发（Windows Electron 侧同样不打进 asar）。
     cpSync(webDistInput, layout.webDist, {
       recursive: true,
       filter: (source) => source === webDistInput
@@ -1331,7 +1330,7 @@ export async function runBuildSwiftApp(
     // 若没有标记门（只断 index.html），「构建把 scoper 摇掉」的空壳可以装进
     // .app 并发布——切源白屏就回来了。缺标记即 throw（提示先跑 build:renderer）。
     assertWebDistCarriesScoper(layout.webDist)
-    io.log(`[build-swift-app] renderer dist/web → ${layout.webDist}（过滤 *.map 与 .vite/，与 Electron build.files 对齐；已断言 scoper 标记）`)
+    io.log(`[build-swift-app] renderer dist/web → ${layout.webDist}（过滤 *.map 与 .vite/，与 Windows Electron build.files 对齐；已断言 scoper 标记）`)
   }
 
   // 3b. 嵌入 Sparkle.framework：必须在签名之前——

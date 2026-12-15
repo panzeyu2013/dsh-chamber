@@ -105,15 +105,19 @@ export const zh = {
   generalNotificationsOpenSettingsFailed: '无法打开系统设置，请手动前往「系统设置 → 通知」。',
   generalUnavailable: '当前平台不支持',
   generalSaveFailed: '保存失败：{error}',
-  // 调试模式（放在「更新」section 内，见 UpdateSection.tsx）：开启后 Swift 原生壳
-  // 把 WKWebView 置为可检查，Safari「开发」菜单即可附着 Web Inspector。
+  // 调试模式（放在「更新」section 内，见 UpdateSection.tsx）：两套平台文案由
+  // debug-mode-gate.ts 的纯函数选择——macOS Swift 置 WKWebView 可检查，Safari「开发」
+  // 菜单附着 Web Inspector；Windows Electron 开启后自动打开独立 DevTools 窗口。
   debugModeLabel: '调试模式',
   debugModeDesc: '允许 Safari Web Inspector 检查本应用界面；关闭时立即收回',
+  debugModeDescDevtools: '开启后自动打开开发者工具窗口；关闭时立即关闭',
   debugModeUnsupported: '当前壳不支持调试模式',
   debugModeStatusOn: '已开启检查：Safari →「开发」菜单可附着本窗口',
+  debugModeStatusOnDevtools: '已开启开发者工具',
   debugModeStatusUnknown: '尚未收到宿主回读',
   debugModeStatusError: '未能开启：{reason}',
   debugModeSafariHint: '若「开发」菜单未出现，请在 Safari 设置 → 高级中勾选「显示网页开发者功能」。',
+  debugModeDevtoolsHint: '开发者工具在独立窗口中打开；若关闭了该窗口，可重新开关本调试模式再次打开。',
   debugModeWarning: '开启后本机任何程序都能读取并操作本应用页面（含当前输入内容），仅在需要时开启。',
   updateTitle: '更新',
   updateCheckAction: '检查更新',
@@ -122,8 +126,6 @@ export const zh = {
   updateUpToDate: '已是最新版本',
   updateAvailable: '新版本 {version} 可用',
   updateAvailableBeta: '新版本 {version} 可用（beta 通道）',
-  updateAvailableBlocked: '新版本 {version} 可用，自动安装不可用（未配置签名），请手动安装',
-  updateAvailableBlockedBeta: '新版本 {version} 可用（beta 通道），自动安装不可用（未配置签名），请手动安装',
   // 原生壳 blocked-available 行：原因不是签名，而是壳本身没有自动安装腿。
   updateAvailableBlockedNativeShell: '新版本 {version} 可用，原生壳不支持自动安装，请前往下载页手动安装',
   // 未知阻塞原因（诚实透传，不套用「未配置签名」文案）。
@@ -141,7 +143,6 @@ export const zh = {
   // 原生安装中行（Sparkle 正在替换 bundle；Electron 不产生该相位）。
   updateInstalling: '正在安装更新…',
   updateDownloadBlocked: '已下载（{reason}），请手动安装',
-  updateInstallBlockedMacSigning: '已下载（未配置自动安装签名），请手动安装',
   updateInstallBlockedNativeShell: '已下载（原生壳不支持自动安装），请手动安装',
   updateDownloadFailed: '更新下载失败',
   updateCheckFailed: '无法检查更新',
@@ -469,15 +470,21 @@ export const en: Record<keyof typeof zh, string> = {
   generalUnavailable: 'Not supported on this platform',
   generalSaveFailed: 'Save failed: {error}',
   // Debug mode (rendered inside the Update section — see UpdateSection.tsx): the Swift
-  // native shell makes its WKWebView inspectable so Safari Web Inspector can attach.
+  // native shell makes its WKWebView inspectable so Safari Web Inspector can attach;
+  // Windows Electron opens a detached DevTools window. debug-mode-gate.ts picks
+  // the platform copy.
   debugModeLabel: 'Debug mode',
   debugModeDesc: 'Let Safari Web Inspector inspect this app\u2019s UI; turning it off revokes access immediately',
+  debugModeDescDevtools: 'Opens a DevTools window automatically when enabled; closes it immediately when disabled',
   debugModeUnsupported: 'This shell does not support debug mode',
   debugModeStatusOn: 'Inspection enabled: attach from Safari\u2019s Develop menu',
+  debugModeStatusOnDevtools: 'DevTools enabled',
   debugModeStatusUnknown: 'No host read-back yet',
   debugModeStatusError: 'Could not enable: {reason}',
   debugModeSafariHint:
     'If the Develop menu is missing, enable "Show features for web developers" in Safari Settings \u2192 Advanced.',
+  debugModeDevtoolsHint:
+    'DevTools opens in a separate window; if you close it, turn debug mode off and on to reopen it.',
   debugModeWarning:
     'Once on, any local program can read and drive this app\u2019s page (including what you type). Enable it only when needed.',
   updateTitle: 'Update',
@@ -487,10 +494,6 @@ export const en: Record<keyof typeof zh, string> = {
   updateUpToDate: 'You\u2019re up to date',
   updateAvailable: 'New version {version} available',
   updateAvailableBeta: 'New version {version} available (beta channel)',
-  updateAvailableBlocked:
-    'New version {version} available — automatic install unavailable (missing signature); install manually',
-  updateAvailableBlockedBeta:
-    'New version {version} available (beta channel) — automatic install unavailable (missing signature); install manually',
   // Native-shell blocked-available line: the block is the missing auto-install leg, not signing.
   updateAvailableBlockedNativeShell:
     'New version {version} available — the native shell cannot auto-install; install manually from the download page',
@@ -510,7 +513,6 @@ export const en: Record<keyof typeof zh, string> = {
   // Native installing row (Sparkle is replacing the bundle; Electron never emits it).
   updateInstalling: 'Installing update…',
   updateDownloadBlocked: 'Downloaded ({reason}) — install manually',
-  updateInstallBlockedMacSigning: 'Downloaded (missing auto-install signature) — install manually',
   updateInstallBlockedNativeShell: 'Downloaded (the native shell cannot auto-install) — install manually',
   updateDownloadFailed: 'Update download failed',
   updateCheckFailed: 'Unable to check for updates',

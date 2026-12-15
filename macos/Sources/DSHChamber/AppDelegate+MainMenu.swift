@@ -19,7 +19,7 @@ extension AppDelegate {
         let appMenuItem = NSMenuItem()
         appMenuItem.tag = Self.appSectionTag
         mainMenu.addItem(appMenuItem)
-        // App 菜单补齐 macOS 标准项（Electron 未自定义 setApplicationMenu，即系统默认
+        // App 菜单补齐 macOS 标准项（上游 Electron 未自定义 setApplicationMenu，即系统默认
         // 菜单）。
         // 用户可见文案一律走 NativeText（壳内本地化席位）；app 名用
         // displayName 拼，绝不把它写进死文案（HIG：app 菜单标题显示 app 名）。
@@ -95,15 +95,16 @@ extension AppDelegate {
             withTitle: pasteAndMatchStyleTitle, action: Selector(("pasteAndMatchStyle:")), keyEquivalent: "v")
         pasteAndMatchAlias.keyEquivalentModifierMask = [.command, .option, .shift]
         pasteAndMatchAlias.allowsKeyEquivalentWhenHidden = true
-        pasteAndMatchAlias.isHidden = true  // 兼容别名 = Electron 44 的 ⌥⇧⌘V（visible:false + acceleratorWorksWhenHidden 同义）
+        // 兼容别名 = 上游 Electron 44 的 ⌥⇧⌘V（visible:false + acceleratorWorksWhenHidden 同义）
+        pasteAndMatchAlias.isHidden = true
         editMenu.addItem(withTitle: NativeText.string(.menuDelete), action: Selector(("delete:")), keyEquivalent: "")
         editMenu.addItem(
             withTitle: NativeText.string(.menuSelectAll), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
-        // macOS Substitutions 子菜单（Electron 默认 editMenu role
-        // 在 darwin 上的标准分组：全选之后、Speech 之前 = Substitutions 子菜单，
+        // macOS Substitutions 子菜单（上游 Electron 默认 editMenu role
+        // 在上游 Electron 历史 macOS 形态上的标准分组：全选之后、Speech 之前 = Substitutions 子菜单，
         // 含 Show Substitutions + Smart Quotes/Smart Dashes/Text Replacement 四个
-        // role；Electron Framework menu-item-roles 实测同一拼写）。动作走 AppKit/
+        // role；上游 Electron Framework menu-item-roles 实测同一拼写）。动作走 AppKit/
         // WebKit 响应链标准 selector（无响应者时系统自动禁用，绝不伪造可用）。
         let substitutionsItem = NSMenuItem(title: NativeText.string(.menuSubstitutions), action: nil, keyEquivalent: "")
         let substitutionsMenu = NSMenu(title: NativeText.string(.menuSubstitutions))
@@ -139,7 +140,7 @@ extension AppDelegate {
         editMenu.addItem(speechItem)
         editMenuItem.submenu = editMenu
 
-        // View 组（Electron 未自定义菜单 → 系统默认 View 菜单含 Reload /
+        // View 组（上游 Electron 未自定义菜单 → 系统默认 View 菜单含 Reload /
         // 缩放 / 全屏）。动作经响应链到
         // AppDelegate（reload/zoom 绑 webView.pageZoom），全屏走 NSWindow。
         let viewMenuItem = NSMenuItem()
@@ -150,8 +151,8 @@ extension AppDelegate {
             withTitle: NativeText.string(.menuReload),
             action: #selector(AppDelegate.reloadWebView(_:)),
             keyEquivalent: "r")
-        // Force Reload（Shift+Cmd+R；Electron 默认菜单 forceReload
-        // role = reloadIgnoringCache 对偶，标定见 Electron Framework
+        // Force Reload（Shift+Cmd+R；上游 Electron 默认菜单 forceReload
+        // role = reloadIgnoringCache 对偶，标定见上游 Electron Framework
         // menu-item-roles 实测「Force Reload / Shift+CmdOrCtrl+R」）。
         let forceReload = viewMenu.addItem(
             withTitle: NativeText.string(.menuForceReload),

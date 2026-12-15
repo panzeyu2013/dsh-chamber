@@ -130,23 +130,27 @@ test('state 根派生单源：sidecar 两文件不再裸 join <userData>/state�
     'sidecar 时序必须是 host-root 租约 → buildHeadlessCtx → createControlPlane → start')
 })
 
-test('desktop main：flock → host-root 租约 → plane，quit 先放 L2 再放 L1', () => {
+test('desktop main：single-instance + host-root 租约 → plane，quit 释放 L2（macOS Electron L1 目录锁已移除）', () => {
   const main = desktopSource('electron/main.ts')
-  const lockAt = main.indexOf('acquireChamberLock({')
+  assert.ok(!main.includes('acquireChamberLock') && !main.includes('chamber-lock'),
+    'main 不再取 macOS Electron 的 L1 目录锁（chamber-lock.ts 已删除）')
+  assert.match(main, /app\.requestSingleInstanceLock\(\)/, '单实例是 Electron 写者的第一道闸')
   const leaseAt = main.indexOf('acquireHostRootLease(runtimeBaseDir,')
   const planeAt = main.indexOf('createControlPlane({')
-  assert.ok(lockAt >= 0, 'main 必须取 L1 目录锁（acquireChamberLock）')
-  assert.ok(leaseAt > lockAt, 'host-root 租约必须在 flock 成功之后取得')
+  assert.ok(leaseAt >= 0, 'main 必须取 host-root 租约（L2）')
   assert.ok(planeAt > leaseAt, 'host-root 租约必须早于 control-plane 构造（state-root 租约在构造期自取）')
   assert.match(main, /createControlPlane\(\{[\s\S]{0,400}?pnpmEntry,/u,
     'main 必须把随包 pnpm 入口交给控制面（design 02 §3.1）')
   // C4 启动与修复：租约冲突走统一的（非单键 showErrorBox）
-  // 三选恢复框（reportFatalStartupFailure）；标题仍经 shell-locale，不写死语言。
-  assert.match(main, /reportFatalStartupFailure\(\s*\{ title: shellStrings\(app\.getLocale\(\)\)\.startupFailedTitle, detail \},\s*'startup',/u,
-    '租约冲突必须 loud 到原生恢复框（标题经 shell-locale，不写死语言）')
+  // 恢复框（reportFatalStartupFailure）；state_root_locked（活属主占用）走受限的
+  // already-running 动作集 + alreadyRunningTitle 文案，其余租约错误仍 startup。
+  assert.match(main, /const conflict = isHostRootLeaseConflict\(error\);/u,
+    'host-root 租约失败按 state_root_locked 分类')
+  assert.match(main, /reportFatalStartupFailure\(\s*\{ title: conflict \? copy\.alreadyRunningTitle : copy\.startupFailedTitle, detail \},\s*conflict \? 'already-running' : 'startup',/u,
+    '活属主租约冲突必须 loud 到受限 already-running 恢复框（标题经 shell-locale，不写死语言）')
   assert.ok(main.includes('app.exit(1)'), '租约冲突必须 exit 1（fail-closed，不继续装配）')
-  assert.match(main, /hostRootLease\?\.release\(\);([\s\S]{0,300}?)chamberLock\.handle\.release\(\);/u,
-    'quit 必须按 L2→L1 逆序释放（反序会制造瞬时假冲突）')
+  assert.match(main, /app\.on\('quit', \(\) => \{[\s\S]{0,400}?hostRootLease\?\.release\(\);/u,
+    'quit 必须释放 host-root 租约（清理链 settle 之后）')
 })
 
 test('host-root 租约：owner.json 记录 scope/flavor，同进程重复拒绝，release 精确删除', () => {

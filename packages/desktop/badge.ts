@@ -1,11 +1,12 @@
 /**
  * Dock/taskbar unread badge count (pure logic, no electron): the renderer pushes its
  * 「完成未读」 merged count over `dsh-chamber:badge-count`; main adjudicates — payload
- * whitelist → notifications.badgeEnabled → platform gate → `app.setBadgeCount(n)`, 0 = clear.
+ * whitelist → notifications.badgeEnabled → platform gate → main-window taskbar overlay
+ * hook (Windows Electron) / Swift Dock, 0 = clear.
  * SINGLE AUTHORITY: no ledger, no runtime-facts row, no per-source map; the holder is
  * replace-on-push, so the renderer reload fallback (push 0) clears the OS badge.
- * Platform honesty: OS-visible only on macOS (Dock) and Linux (Unity); GNOME/KDE show
- * nothing (never a fake success); Windows needs setOverlayIcon and is gated off loudly.
+ * Platform honesty: OS-visible on macOS Swift (Dock) and Windows Electron (taskbar overlay
+ * via BrowserWindow.setOverlayIcon; capability = electron-edges badgeCountApiAvailable).
  */
 
 /** 计数硬上限：会话数级别远小于此值，上限约束被攻破的 renderer 不能请求任意大数值；
@@ -39,10 +40,10 @@ export function adjudicateBadgeCount(settings: { badgeEnabled: boolean }, count:
   return settings.badgeEnabled ? count : 0
 }
 
-/** 平台能力门（v1）：setBadgeCount 只在 macOS（Dock）与 Linux（Unity launcher）有 OS 可见
- * 效果；win32 需要 setOverlayIcon 数字角标图，门控跳过并 loud 记一次日志，绝不假装成功。
- * 平台判断先于 API 可用性判断（win32 上该 API 恒 undefined，先查 API 会把专属原因吞成
- * 泛化的 API 缺失）。返回 true 表示已应用到 OS API，不是可见性保证。 */
+/** 平台能力门：darwin = Swift Dock（setBadgeCount 可用性）；win32 = Windows 任务栏
+ * overlay 角标能力（main.ts 的 win.setOverlayIcon 钩子，由 electron-edges
+ * badgeCountApiAvailable 上报）。Linux Electron 已移除；未知平台诚实拒绝。
+ * 返回 true 表示已应用到 OS API，不是可见性保证。 */
 export function badgePlatformGate(
   platform: string,
   setBadgeCountAvailable: boolean,
@@ -52,13 +53,10 @@ export function badgePlatformGate(
       ? { supported: true, reason: '' }
       : { supported: false, reason: 'app.setBadgeCount is unavailable on this Electron build' }
   }
-  if (platform === 'linux') {
+  if (platform === 'win32') {
     return setBadgeCountAvailable
       ? { supported: true, reason: '' }
-      : { supported: false, reason: 'app.setBadgeCount is unavailable on this Electron build' }
-  }
-  if (platform === 'win32') {
-    return { supported: false, reason: 'Windows taskbar overlay badge is not wired in v1 (design 23 follow-up)' }
+      : { supported: false, reason: 'Windows taskbar overlay badge is unavailable on this Electron build' }
   }
   return { supported: false, reason: `unsupported platform for badge presentation: ${platform}` }
 }

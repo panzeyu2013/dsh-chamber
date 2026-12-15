@@ -8,7 +8,7 @@
 //  receive native key and mouse events. A navigation or hidden window pauses
 //  the judgment because WebKit may legitimately suspend animation frames.
 //  A slow JS reply is its own evidence: a long task blocks the probe round trip
-//  while animation frames still advance (Electron's input-block leg, same table).
+//  while animation frames still advance (Windows Electron's input-block leg, same table).
 //
 import Foundation
 
@@ -19,7 +19,7 @@ struct RendererHangWatchdog {
     static let probeTimeout: TimeInterval = 3
     static let maxStrikes = 3
     /// Input-block round-trip budget in seconds: the shared delivery ladder's
-    /// `scheduleProbe.inputBlockRttMs` (1000 ms), the same leaf the Electron
+    /// `scheduleProbe.inputBlockRttMs` (1000 ms), the same leaf the Windows Electron
     /// watchdog's `RENDERER_INPUT_BLOCK_RTT_MS` is locked to. The parity gate
     /// compares this constant with that shared-table leaf on every run (and the
     /// mirror decodes the leaf itself in CarrierDecision.swift), so the shell owns

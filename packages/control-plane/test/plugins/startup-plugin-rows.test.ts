@@ -73,7 +73,9 @@ interface FixtureOptions {
   primaryRuntime?: boolean
   /** `null` omits runtime.json; a string replaces the default manifest. */
   runtimeJson?: string | null
-  /** Default true: dependencies/python/bin/python3 file + lib/python3.12/site-packages dir. */
+  /** Platform for runtime.json + Python payload layout; defaults to process.platform. */
+  platform?: NodeJS.Platform
+  /** Default true: platform Python interpreter + site-packages directory. */
   pythonPayload?: boolean
   /** Default true: create the office skill dir. */
   officeSkills?: boolean
@@ -88,10 +90,12 @@ interface Fixture {
   primaryRuntimeDir: string
   officeSkillsDir: string
   capabilities: { primaryRuntimeDir: string; officeSkillsDir: string }
+  platform: NodeJS.Platform
 }
 
 function buildFixture(t: TestContext, options: FixtureOptions = {}): Fixture {
   const layout = options.layout ?? 'installed'
+  const platform = options.platform ?? process.platform
   const root = tempDir(t)
   const workspacePath = join(root, 'workspace')
   const dshHome = join(root, 'dsh-home')
@@ -106,12 +110,17 @@ function buildFixture(t: TestContext, options: FixtureOptions = {}): Fixture {
 
   if (options.primaryRuntime !== false) {
     const runtimeJson = options.runtimeJson === undefined
-      ? JSON.stringify({ platform: process.platform, arch: process.arch, components: { python: '3.12.14' } })
+      ? JSON.stringify({ platform, arch: process.arch, components: { python: '3.12.14' } })
       : options.runtimeJson
     if (runtimeJson !== null) write(join(primaryRuntimeDir, 'runtime.json'), runtimeJson)
     if (options.pythonPayload !== false) {
-      write(join(primaryRuntimeDir, 'dependencies', 'python', 'bin', 'python3'), '#!/usr/bin/env python3\n')
-      mkdirSync(join(primaryRuntimeDir, 'dependencies', 'python', 'lib', 'python3.12', 'site-packages'), { recursive: true })
+      if (platform === 'win32') {
+        write(join(primaryRuntimeDir, 'dependencies', 'python', 'python.exe'), 'MZ\n')
+        mkdirSync(join(primaryRuntimeDir, 'dependencies', 'python', 'Lib', 'site-packages'), { recursive: true })
+      } else {
+        write(join(primaryRuntimeDir, 'dependencies', 'python', 'bin', 'python3'), '#!/usr/bin/env python3\n')
+        mkdirSync(join(primaryRuntimeDir, 'dependencies', 'python', 'lib', 'python3.12', 'site-packages'), { recursive: true })
+      }
     }
   }
 
@@ -130,6 +139,7 @@ function buildFixture(t: TestContext, options: FixtureOptions = {}): Fixture {
     primaryRuntimeDir,
     officeSkillsDir,
     capabilities: { primaryRuntimeDir, officeSkillsDir },
+    platform,
   }
 }
 
@@ -139,6 +149,7 @@ function plan(fixture: Fixture, overrides: Partial<PlanStartupPluginRowsInput> =
     workspacePath: fixture.workspacePath,
     dshHome: fixture.dshHome,
     profilePatch: null,
+    platform: fixture.platform,
     ...overrides,
   })
 }
@@ -213,18 +224,48 @@ test('planner: a platform/arch mismatch drops the workspace-dependencies row', t
 })
 
 test('planner: a payload without python3 or site-packages drops the workspace-dependencies row', t => {
-  const missingPython = buildFixture(t, { pythonPayload: false })
+  const missingPython = buildFixture(t, { pythonPayload: false, platform: 'linux' })
   const pythonWarns: string[] = []
   const pythonRows = plan(missingPython, { warn: message => pythonWarns.push(message) })
   assert.deepEqual(pythonRows.map(row => row.id), [OFFICE_SKILLS.id])
   assert.ok(pythonWarns[0]!.includes('python3 is not a file'), pythonWarns[0])
 
-  const hollow = buildFixture(t)
+  const hollow = buildFixture(t, { platform: 'linux' })
   rmSync(join(hollow.primaryRuntimeDir, 'dependencies', 'python', 'lib'), { recursive: true, force: true })
   const hollowWarns: string[] = []
   const hollowRows = plan(hollow, { warn: message => hollowWarns.push(message) })
   assert.deepEqual(hollowRows.map(row => row.id), [OFFICE_SKILLS.id])
   assert.ok(hollowWarns[0]!.includes('no pythonX.Y/site-packages directory'), hollowWarns[0])
+})
+
+test('planner: a Windows primary-runtime payload (python.exe + Lib/site-packages) mounts both rows', t => {
+  const fixture = buildFixture(t, { platform: 'win32' })
+  const warns: string[] = []
+  const rows = plan(fixture, { warn: message => warns.push(message) })
+  assert.deepEqual(rows.map(row => row.id), [WORKSPACE_DEPS.id, OFFICE_SKILLS.id])
+  assert.deepEqual(rows[0]!.config, {
+    source: fixture.primaryRuntimeDir,
+    root: join(fixture.dshHome, 'dsh-runtimes', 'dsh-primary-runtime'),
+  })
+  assert.deepEqual(rows[1]!.config, { assetRoot: fixture.officeSkillsDir })
+  assert.deepEqual(warns, [])
+})
+
+test('planner: a Windows payload missing python.exe or Lib/site-packages drops only the workspace-dependencies row', t => {
+  const missingPython = buildFixture(t, { pythonPayload: false, platform: 'win32' })
+  const pythonWarns: string[] = []
+  const pythonRows = plan(missingPython, { warn: message => pythonWarns.push(message) })
+  assert.deepEqual(pythonRows.map(row => row.id), [OFFICE_SKILLS.id])
+  assert.ok(pythonWarns[0]!.includes('python.exe is not a file'), pythonWarns[0])
+  assert.ok(pythonWarns[0]!.includes('no Lib/site-packages directory'), pythonWarns[0])
+
+  const hollow = buildFixture(t, { platform: 'win32' })
+  rmSync(join(hollow.primaryRuntimeDir, 'dependencies', 'python', 'Lib'), { recursive: true, force: true })
+  const hollowWarns: string[] = []
+  const hollowRows = plan(hollow, { warn: message => hollowWarns.push(message) })
+  assert.deepEqual(hollowRows.map(row => row.id), [OFFICE_SKILLS.id])
+  assert.ok(hollowWarns[0]!.includes('no Lib/site-packages directory'), hollowWarns[0])
+  assert.equal(hollowWarns[0]!.includes('python.exe is not a file'), false, hollowWarns[0])
 })
 
 test('planner: one missing office SKILL.md drops only the office row (no half assets)', t => {

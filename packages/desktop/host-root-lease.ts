@@ -1,11 +1,12 @@
 /**
- * <userData> host-root 租约（本模块）—— 与 L1 app 实例锁（<userData>/.dsh-chamber.lock
- * 的 O_EXLOCK / Swift flock：内核仲裁、随进程死亡释放，只挡同一 userData 的两个
- * flavor 兄弟）正交且可同时持有。
+ * <userData> host-root 租约（本模块）—— 与 L1 app 实例锁（Swift 壳的
+ * <userData>/.dsh-chamber.lock flock：内核仲裁、随进程死亡释放，只挡同一 userData 的
+ * 两个 flavor 兄弟；Windows Electron 无 L1）正交且可同时持有。
  * L2 = <userData>/owner.json：跨平台 O_EXCL + rename 认领 + token/inode，挡**任何**
  * 声明同一 userData 的进程，含被显式指向 userData 的 gateway/standalone；desktop main
- * 在 acquireChamberLock 成功后、Swift sidecar 在 boot() 首段取租约，都早于 runtime
- * 元数据写入与 buildHeadlessCtx 装配。
+ * 在单实例取得（Electron requestSingleInstanceLock）后、Swift sidecar 在 boot() 首段取
+ * 租约，都早于 runtime 元数据写入与 buildHeadlessCtx 装配（macOS Electron 的 O_EXLOCK
+ * L1 目录锁已随其移除，Windows Electron 腿只靠单实例 + L2 租约）。
  * state 根（<userData>/state）的租约是另一个文件、另一个 scope，由 createControlPlane
  * 构造期自取；失败诊断（sidecar stderr / desktop 对话框共用）= code + root 路径 + holder
  * pid/flavor + 操作提示，调用方 fail-closed 退出。

@@ -549,7 +549,7 @@ export function installChamberForward(
 /** Service name the deferred browser launcher probes on its ctx (design 28 v3 §3). */
 const CHAMBER_BROWSER_SERVICE = 'chamberBrowser'
 
-/** The browser guest surface the page (Swift shim) may own. */
+/** The browser guest surface the page's desktop carrier (Windows Electron preload / macOS Swift shim) may own. */
 type PageBrowserSurface = {
   acquire(input: unknown): Promise<unknown>
   release(input: unknown): Promise<unknown>
@@ -568,7 +568,7 @@ type PageBrowserSurface = {
 /**
  * The six invokes the page carrier MUST expose (design 28 v3 §3): SINGLE
  * SOURCE = the launcher's BrowserBridge.ts (`REQUIRED_BROWSER_INVOKES` plus the
- * documented optional sixth `keymap`; the v3 Swift shim always exposes it, and
+ * documented optional sixth `keymap`; both v3 carriers always expose it, and
  * treating it as required keeps a half-built carrier fail-closed here). Kept as
  * a local literal on purpose: the adapter must not runtime-import the launcher
  * half (it is a deferred chunk; importing it here would pull it into the eager
@@ -579,7 +579,7 @@ type PageBrowserSurface = {
 const BROWSER_INVOKES = ['acquire', 'release', 'navigate', 'command', 'frame', 'keymap'] as const // = REQUIRED_BROWSER_INVOKES + optional 'keymap'
 const BROWSER_EVENTS = ['state', 'openRequested', 'input', 'forwardNeeded'] as const
 
-/** Structural probe for `<page>.dshChamber.browser` (Swift-only carrier). */
+/** Structural probe for `<page>.dshChamber.browser` (shared desktop guest carrier; both shells expose it). */
 function readPageBrowserSurface(page: unknown): PageBrowserSurface | null {
   const chamber = readPageNamespace(page, 'dshChamber')
   if (typeof chamber !== 'object' || chamber === null) return null
@@ -784,9 +784,10 @@ const GUEST_KEY_REPLAY_PAGES = new WeakSet<object>()
  * Install the page-level `chamberBrowser` service (design 28 v3 §3).
  *
  * Mirrors `installChamberForward`: the launcher's ctx probe resolves before the
- * deferred chunk mounts, a page without the Swift shim's browser namespace gets NO
- * service (the Browser row then stays absent, fail-closed), and the page-global
- * fallback in the launcher stays for early boots.
+ * deferred chunk mounts, a page without the desktop carrier's
+ * `dshChamber.browser` namespace gets NO service (the Browser row then stays
+ * absent, fail-closed), and the page-global fallback in the launcher stays for
+ * early boots.
  *
  * @param ctx - the per-entry context (structural: only `provide` is used).
  * @param page - the page scope to read; defaults to `globalThis` (tests pass a literal scope).
@@ -838,7 +839,7 @@ export function installChamberBrowser(
   return true
 }
 
-/** The shell-facing combination (design 28 v3 §4.5): Swift KeyboardBridge keymap row. */
+/** The shell-facing combination (design 28 v3 §4.5): the desktop carrier's keymap row. */
 export interface ShortcutCombo {
   readonly code: string
   readonly primary: boolean

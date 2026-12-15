@@ -1,6 +1,7 @@
 /** Remote files enter the same Open In adapter after the owning Session
  * resolves its execution path. The editor opens that remote path via SSH. */
 import type { Context } from '@deepseek-ai/cordis'
+import { hasDesktopOpenInCarrier, type ArtifactCarrierWindow } from './artifact-bridge.ts'
 import { OpenInButton, type OpenInInjected } from './OpenInButton.tsx'
 import type { OpenInSourceAdapter } from './source-adapter.ts'
 import { OPEN_IN_APP_LABEL_KEY } from '../locales.ts'
@@ -20,11 +21,7 @@ export function registerRemoteFileOpen(
   injected: () => OpenInInjected,
   t: Translate,
 ): void {
-  if (
-    adapter.source.transport !== 'ssh' ||
-    (window as Window & { dshChamber?: { artifactTransfer?: unknown } }).dshChamber?.artifactTransfer === undefined
-  )
-    return
+  if (adapter.source.transport !== 'ssh' || !hasDesktopOpenInCarrier(window as Window & ArtifactCarrierWindow)) return
 
   ctx.inject(['contextMenus', 'remote', 'remote.workspaceFiles'], (child: Context) => {
     const lifetime = new AbortController()

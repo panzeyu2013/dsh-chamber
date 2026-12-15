@@ -82,7 +82,7 @@ test('the manager detail is relayed verbatim and never augmented with payload co
   })
   assert.deepEqual(result, { ok: false, error: { code: 'auth_failed', detail: 'Authentication failed' } })
   assert.equal(JSON.stringify(result).includes('hunter2'), false)
-  // The manager receives the frozen argument table only — hostile extras die here.
+  // The manager receives the fixed argument table only — hostile extras die here.
   assert.deepEqual(Object.keys(service.calls[0]?.args as object).sort(),
     ['port', 'scheme', 'sourceFingerprint', 'sourceId'])
 })

@@ -9,13 +9,11 @@
 
   CFBundleURLTypes 是 E13 深链的注册面：Swift 侧 application(_:open:) 只有
   在 LaunchServices 注册了 dsh-chamber scheme 后才会被投递（冷/热启动同路，
-  见 design 25 §4.5）。**共存（S-04，已 accepted）**：Electron 版同样注册
-  dsh-chamber://（packages/desktop/package.json build.protocols）；两 flavor
-  共用同一 <userData>/.dsh-chamber.lock，同机同一时刻只有一个能持锁运行，
-  因此 scheme 归属不存在两个进程争抢的生产路径；被 LaunchServices 判给另一
-  flavor 时的后果（链接进另一实例而它因锁退出）与登记见 deviations S-04。
-  新 scheme 会破坏既有深链生产者，故不新增；本模板不改 scheme，保持与
-  Electron 版一致。
+  见 design 25 §4.5）。macOS 仅出货 Swift 原生壳（Electron 仅支持 Windows；ADR-0008）：
+  macOS 上只有本壳注册 dsh-chamber://，不存在两 flavor 共用
+  <userData>/.dsh-chamber.lock 或争抢 scheme 的共存路径；历史上的 S-04 共存
+  登记仅作归档（docs/progress/deviations.md）。新 scheme 会破坏既有深链生产者，
+  故不新增；本模板不改 scheme。
 -->
 <plist version="1.0">
 <dict>
@@ -44,9 +42,8 @@
     <string>dsh-chamber</string>
     <!-- W-24：build-swift-app 把 icon.icns 平移到 Contents/Resources；
          CFBundleIconFile 是 Dock/访达读取散装 .icns 的键（带扩展名），
-         CFBundleIconName 是同一图标的 asset-catalog 名（本壳无 Assets.car，
-         为与 Electron flavor 的 icon 命名对齐而保留，缺失时回落到
-         CFBundleIconFile）。 -->
+         CFBundleIconName 是同一图标的 asset-catalog 名（本壳无 Assets.car；
+         沿用上游 icon 命名契约保留，缺失时回落到 CFBundleIconFile）。 -->
     <key>CFBundleIconFile</key>
     <string>icon.icns</string>
     <key>CFBundleIconName</key>
@@ -74,16 +71,16 @@
          major：Package.swift 写 .macOS(.v14)）。为什么是 14.4：原生壳用 OS WebKit，
          出货 bundle 在审批决策、用户提问/计划评审、PDF 预览构造路径直接调用
          Promise.withResolvers（A3-1），该 API 自 Safari 17.4 / macOS 14.4 才存在；
-         13.x 与 14.0–14.3 会在构造期 TypeError。Electron 自带 V8 不受影响，但同一
+         13.x 与 14.0–14.3 会在构造期 TypeError。上游 Electron 自带 V8 不受影响，但同一
          支持矩阵只有一个下限（不做 polyfill，2026-12 用户裁决）。三处一致性由
          scripts/release/preflight/release-workflow-policy.test.mjs 钉住。 -->
     <key>LSMinimumSystemVersion</key>
     <string>14.4</string>
     <!-- S-46：标准 About 面板（orderFrontStandardAboutPanel）的版权行。
-         Electron 侧未显式配 copyright，app-builder-lib 以
+         Windows Electron 打包未显式配 copyright，上游 app-builder-lib 以
          「Copyright © <构建年> <productName>」生成（appInfo.js:129-135），
          即 Copyright © 2026 dsh-chamber；本模板是静态装配输入，年份取加入
-         时的构建年（跨年后随装配更新，与 Electron 的构建期生成同义）。 -->
+         时的构建年（跨年后随装配更新，与 Windows Electron 的构建期生成同义）。 -->
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 dsh-chamber</string>
     <key>NSHighResolutionCapable</key>
@@ -113,7 +110,7 @@
              NSAllowsLocalNetworking 与 NSExceptionDomains 保持。
              **绝不**把本键升级成进程级 NSAllowsArbitraryLoads=true。
              同步断言：ShellStartupTests（plist）、build-swift-app.test.mjs（产物）、
-             after-pack-adhoc-sign.mjs（Electron flavor 仍只断言 false）。 -->
+             after-pack-adhoc-sign.mjs（Windows Electron 打包仍只断言 false）。 -->
         <key>NSAllowsArbitraryLoadsInWebContent</key>
         <true/>
         <key>NSAllowsLocalNetworking</key>
@@ -143,8 +140,8 @@
          SUEnableAutomaticChecks 是模板常量 true（D9 修正：renderInfoPlist 只替换
          __VERSION__/__BUNDLE_VERSION__/__SPARKLE_*，**不写**该键）——自动检查开：
          原生腿启动即检、之后每 SUScheduledCheckInterval=600s（10min）一次，与
-         Electron 侧 update-schedule.ts 的 600s 基准对齐（Sparkle 默认 24h，这里显式
-         写 600 保持双 flavor 同节奏；Electron 侧另有 ±20% 抖动与失败退避）。scheduled 更新的弹窗在代码里抑制
+         Windows Electron 侧 update-schedule.ts 的 600s 基准对齐（Sparkle 默认 24h，这里显式
+         写 600 保持两端同节奏；Windows Electron 侧另有 ±20% 抖动与失败退避）。scheduled 更新的弹窗在代码里抑制
          （SPUStandardUserDriverDelegate 把展示权收回壳，见 AppUpdater.swift），
          展示面是设置页（nativeUpdatePhase）；用户手动的「检查更新…」仍走 Sparkle
          标准窗口——这两条都是代码行为，模板只声明自动检查与检查间隔。 -->

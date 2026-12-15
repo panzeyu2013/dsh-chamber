@@ -2,8 +2,8 @@
  * verify-artifact-freshness.test.mjs — 陈旧门**规范化函数**的负例测试。
  *
  * 验证生成器隔离、gateway staged rebuild 仍使用的 canonRungs、门的 --self-test 与 G3
- * Electron 冻结归档档位的纯判据（hostPackageFreshnessArm）：mobile 适配包退役后，
- * 逐文件 canonComment 的调用方已删除，测试随实现一起退役。
+ * Windows Electron 打包输入档位的纯判据（hostPackageFreshnessArm，默认逐行比对）：
+ * mobile 适配包退役后，逐文件 canonComment 的调用方已删除，测试随实现一起退役。
  *
  * 跑法：node --test scripts/gates/checks/verify-artifact-freshness.test.mjs。
  */
@@ -91,7 +91,7 @@ test('main：--help 打印用法（exit 0），未知参数 exit 2 且不跑任�
   assert.equal(help.status, 0, help.stdout + help.stderr)
   assert.match(help.stdout, /用法: node scripts\/gates\/checks\/verify-artifact-freshness\.mjs/)
   assert.match(help.stdout, /--require-compare/, '严格档必须写进用法（否则没人知道它存在）')
-  assert.match(help.stdout, /--include-electron/, 'Electron 复活严格档必须写进用法（否则没人知道冻结归档怎么复核）')
+  assert.match(help.stdout, /--include-electron/, '兼容旧命令的 --include-electron 别名仍写进用法')
   const typo = spawnSync(process.execPath, [join(HERE, './verify-artifact-freshness.mjs'), '--mobil-rebuild'], { encoding: 'utf8' })
   assert.equal(typo.status, 2, typo.stdout + typo.stderr)
   assert.match(typo.stderr, /未知参数 --mobil-rebuild/)
@@ -99,32 +99,34 @@ test('main：--help 打印用法（exit 0），未知参数 exit 2 且不跑任�
   assert.equal(typo.stdout.trim(), '', '未知参数不得静默退化成普通检查（一个产物状态字符都不许打）')
 })
 
-test('G3 Electron-frozen host packages: default loud SKIP, --include-electron keeps the line-by-line compare', () => {
-  // The four dist/host-*-package trees are the Electron packaging leg's copies
-  // (design 25 §3.2: the Swift sidecar reads packages/dsh-chamber-seed-* instead).
-  // Default must read as a frozen-archive SKIP that names the revival flag — not a
-  // silent pass and not a gate-blocking red; the strict arm must keep comparing.
-  const frozen = hostPackageFreshnessArm()
-  assert.equal(frozen.compare, false, 'the default arm must not compare the frozen artifacts')
-  assert.match(frozen.detail, /冻结归档/, 'the skip must be loud (named as a frozen archive)')
-  assert.match(frozen.detail, /--include-electron/, 'the skip must name the revival/strict flag')
-  assert.match(frozen.detail, /缺目录\/旧摘要/, 'the strict-arm semantics must stay stated')
-  const strict = hostPackageFreshnessArm({ includeElectron: true })
-  assert.equal(strict.compare, true, '--include-electron must restore the line-by-line compare')
-  // G2 two-way lockstep: the frozen arm still emits the same id and stays a
+test('G3 Windows Electron host packages compare by default; --include-electron stays a compatible alias', () => {
+  // The four dist/host-*-package trees are the active Windows Electron packaging
+  // leg's copies (design 25 §3.2: the Swift sidecar reads packages/dsh-chamber-seed-*
+  // instead). Missing dirs in a clean checkout stay SKIP; present trees compare.
+  const byDefault = hostPackageFreshnessArm()
+  assert.equal(byDefault.compare, true, 'the default arm must compare the Windows Electron packaging inputs')
+  assert.equal(byDefault.detail, '')
+  const legacyFlag = hostPackageFreshnessArm({ includeElectron: true })
+  assert.equal(legacyFlag.compare, true, '--include-electron keeps the line-by-line compare')
+  const explicitSkip = hostPackageFreshnessArm({ includeElectron: false })
+  assert.equal(explicitSkip.compare, false, 'the defensive opt-out branch still emits a loud skip')
+  assert.match(explicitSkip.detail, /默认逐行比对/, 'the opt-out must name the default compare behavior')
+  // G2 two-way lockstep: the arm still emits the same id and stays a
   // freshness guard (not an exemption — exempting it would hollow the table).
   const hostEntry = ARTIFACT_FRESHNESS_REGISTRY.find(entry => entry.id === 'desktop/dist/host-*-package')
   assert.ok(hostEntry, 'the host-package artifact must stay registered')
-  assert.equal(hostEntry.guard.kind, 'freshness', 'the frozen default is not an exemption; G2 lockstep keeps the id observed')
-  assert.match(hostEntry.guard.detail, /--include-electron/, 'the registry must name the strict/revival arm')
+  assert.equal(hostEntry.guard.kind, 'freshness', 'the default compare is not an exemption; G2 lockstep keeps the id observed')
+  assert.match(hostEntry.guard.detail, /默认逐行比对/, 'the registry must describe the default compare behavior')
+  assert.doesNotMatch(hostEntry.guard.detail, /冻结归档/, 'Windows Electron host packages are active packaging inputs, not a frozen archive')
   const source = readFileSync(new URL('./verify-artifact-freshness.mjs', import.meta.url), 'utf8')
   const bodyStart = source.indexOf('function checkHostPackageBuildManifests(')
   assert.ok(bodyStart > 0, 'the host-package arm must stay a named function')
   const armBody = source.slice(bodyStart, source.indexOf('\nfunction ', bodyStart + 1))
   assert.match(armBody, /if \(!arm\.compare\) \{\s*note\('desktop\/dist\/host-\*-package', 'skip', arm\.detail\)/,
-    'the frozen arm must emit the registered id itself (removing it must not stay green on another arm)')
+    'the opt-out arm must emit the registered id itself (removing it must not stay green on another arm)')
   assert.match(armBody, /note\('desktop\/dist\/host-\*-package', 'stale'/, 'the strict arm keeps the stale verdict')
-  assert.match(source, /checkHostPackageBuildManifests\(\{ includeElectron \}\)/, 'main must pass the strict flag into the host-package arm')
+  assert.match(source, /checkHostPackageBuildManifests\(\)/, 'main must run the default compare arm')
+  assert.doesNotMatch(source, /checkHostPackageBuildManifests\(\{ includeElectron \}\)/, 'main must not opt out of the host-package compare')
 })
 
 test('G2/G8: the shipped artifact registry is valid — every artifact has a guard or a signed exemption', () => {
@@ -176,4 +178,3 @@ test('G2 two-way lockstep: the freshness ids are exactly the ids the verifier em
   assert.match(source, /artifactFreshnessSummary\(\)/, 'the gate must print the registry summary')
   assert.match(source, /freshnessGuardIds\(\)/, 'the gate must enforce the two-way lockstep itself')
 })
-

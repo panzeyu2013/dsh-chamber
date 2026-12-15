@@ -1,10 +1,10 @@
-# 28 · 右栏浏览器（Browser：Swift 原生 guest 载体 + SSH 反代）
+# 28 · 右栏浏览器（Browser：原生 guest 载体 + SSH 反代）
 
-> 契约 = 上游 `ui-sidebar-browser` **桌面端 guest 语义**在 Swift 壳的 native 复刻（每 tab 一个子 `WKWebView`）+ SSH 反代；载体决策 = [ADR-0004](../decisions/0004-swift-guest-per-tab.md)（取代 v2 iframe 契约）。Electron flavor 冻结归档（[`../../progress/electron-frozen.md`](../../progress/electron-frozen.md)）。
+> 契约 = 上游 `ui-sidebar-browser` **桌面端 guest 语义**在桌面壳的 native 复刻（macOS Swift：每 tab 一个子 `WKWebView`；Windows Electron：每 tab 一个子 `WebContentsView`，见 [design 23](../desktop/23-windows-support.md)）+ SSH 反代；载体决策 = [ADR-0004](../decisions/0004-swift-guest-per-tab.md)（取代 v2 iframe 契约）。macOS Electron 与 Linux Electron 支持均已移除（[ADR-0008](../decisions/0008-remove-macos-electron-keep-linux.md)、[ADR-0009](../decisions/0009-remove-linux-electron-windows-only.md)）；Electron 仅支持 Windows；范围见 [`../../progress/electron-frozen.md`](../../progress/electron-frozen.md)。
 
 ## 1. 形态与来源
 
-右栏 `sidebar.right` 的「浏览器」页签 = 上游官方 `@deepseek-ai/dsh-client-ui-sidebar-browser`（当前 pin 见 `harness.commit`）的**桌面 carrier 语义复刻**：地址栏 + 面板内独立浏览上下文 + 工具栏「在系统浏览器打开」出口。载体 = **每 tab 一个子 `WKWebView`（guest）**，由 Swift 壳持有、独立 web content process、独立非持久数据 store；renderer 只负责地址栏/历史/store/标题/恢复/失败条与占位几何。UI、地址解析、历史、持久化、多标签、快捷键、标题、8 语言与上游同源：`BrowserNavigation`/`BrowserPersistence`/`url`/`BrowserPresentation`/`BrowserTitle`/`Browser.module.css`/`locales`/`src/index.ts` 8 个文件与上游逐字节一致并 SHA-256 冻结；`BrowserPage` 是 fork-diff 面（v3 page 契约增加 `tabId`/`carrier` 身份字段）。升 pin 时按上游触点纪律重拷贝这 8 个文件并**有意**重生成 digest（表的本地副本与 pinned vendor 两侧同时比对，任一不一致即红）；重锚是升级动作，不是放宽锁。载体实现（`NativeGuestImpl`/`NativeGuestPresentation`/`pages`）是上游 `ElectronWebViewImpl`/`ElectronWebviewPresentation`/`electron/pages`/`electron/workspace` 的语义移植，不逐字复制。**唯一有意功能差异 = SSH 反代**（forward alias 加载、external alias 投影、远端 loopback 导航期协商；载体/引擎等已知差异见 §8）。它不碰 gateway 的 HTTP 面；不做 gateway 隧道、不做共享 `127.0.0.1` 回退、不做服务端抓取渲染。
+右栏 `sidebar.right` 的「浏览器」页签 = 上游官方 `@deepseek-ai/dsh-client-ui-sidebar-browser`（当前 pin 见 `harness.commit`）的**桌面 carrier 语义复刻**：地址栏 + 面板内独立浏览上下文 + 工具栏「在系统浏览器打开」出口。载体 = **每 tab 一个子 guest**（macOS Swift = `WKWebView`，独立 web content process、独立非持久数据 store；Windows Electron = 子 `WebContentsView`，非持久分区按 (source, workspace)，见 design 23 §3），由壳持有；renderer 只负责地址栏/历史/store/标题/恢复/失败条与占位几何。UI、地址解析、历史、持久化、多标签、快捷键、标题、8 语言与上游同源：`BrowserNavigation`/`BrowserPersistence`/`url`/`BrowserPresentation`/`BrowserTitle`/`Browser.module.css`/`locales`/`src/index.ts` 8 个文件与上游逐字节一致并 SHA-256 冻结；`BrowserPage` 是 fork-diff 面（v3 page 契约增加 `tabId`/`carrier` 身份字段）。升 pin 时按上游触点纪律重拷贝这 8 个文件并**有意**重生成 digest（表的本地副本与 pinned vendor 两侧同时比对，任一不一致即红）；重锚是升级动作，不是放宽锁。载体实现（`NativeGuestImpl`/`NativeGuestPresentation`/`pages`）是上游 `ElectronWebViewImpl`/`ElectronWebviewPresentation`/`electron/pages`/`electron/workspace` 的语义移植，不逐字复制。**唯一有意功能差异 = SSH 反代**（forward alias 加载、external alias 投影、远端 loopback 导航期协商；载体/引擎等已知差异见 §8）。它不碰 gateway 的 HTTP 面；不做 gateway 隧道、不做共享 `127.0.0.1` 回退、不做服务端抓取渲染。
 
 | 来源 | 地址栏 | 面板内 guest | 系统浏览器 | 说明 |
 |---|---|---|---|---|
@@ -69,9 +69,9 @@ forward 面由 Electron-free 的 `remote-forward-*.ts` 与 `shell-ipc-browser.ts
 
 forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourceFingerprint, port, scheme?, consumer?, path?}) -> {ok:true, record, frameUrl?} | {ok:false,error}`、`forward.release`、`forward.list`、`forward.openInBrowser`；均返回判别形态。
 
-`browser` 命名空间（main 独占 guest 生命周期，renderer 只发意图与几何）：invoke = `acquire` / `release` / `navigate`（target = direct url | forward `{recordId, path}`）/ `command` / `frame`（renderer 恒全量上报 `{tabId, lease, frame, visible, occluded}`，Swift 解码逐项 optional 容错）/ `keymap`（code + 四个修饰位）；push = `state`（`{canGoBack, canGoForward, loading, address:"observed", error, url?, title?}`，url/title 缺省即省略键）、`openRequested`、`forward-needed`（url 是被挂起导航目标 B，只做类别门：http(s) loopback `127.0.0.1`/`localhost`；`::1` 归一后不建 forward）、`input`（modifiers canonical = meta/alt/shift/control；双键 chord 不推送）。顺序与其它五面一致（manifest/镜像锁步）；`browser` 只存在于 Swift 侧 → 进 `bridge-swift-only-additions.json` 白名单（政策见 [electron-frozen.md](../../progress/electron-frozen.md) §5.2）。
+`browser` 命名空间（main 独占 guest 生命周期，renderer 只发意图与几何）：invoke = `acquire` / `release` / `navigate`（target = direct url | forward `{recordId, path}`）/ `command` / `frame`（renderer 恒全量上报 `{tabId, lease, frame, visible, occluded}`，两侧宿主解码逐项 optional 容错）/ `keymap`（code + 四个修饰位）；push = `state`（`{canGoBack, canGoForward, loading, address:"observed", error, url?, title?}`，url/title 缺省即省略键）、`openRequested`、`forward-needed`（url 是被挂起导航目标 B，只做类别门：http(s) loopback `127.0.0.1`/`localhost`；`::1` 归一后不建 forward）、`input`（modifiers canonical = meta/alt/shift/control；双键 chord 不推送）。顺序与其它五面一致（manifest/镜像锁步）；`browser` 命名空间已两侧注册（macOS Swift shim 与 Windows Electron preload/main，载体分别为每 tab 子 `WKWebView` / `WebContentsView`），**不在** `bridge-swift-only-additions.json` 白名单（政策见 [electron-frozen.md](../../progress/electron-frozen.md) §5.2）。[ADR-0004](../decisions/0004-swift-guest-per-tab.md) 正文保留 2026-11-10 的 Swift-only 白名单历史决定；Windows Electron 恢复后 `browser` 已按 design 23 两侧注册，现行载体与通道以本设计与 design 23 为准。
 
-- `state.address` 是 wire 额外字段（Swift 恒发 `observed`）；renderer 的 `BrowserGuestState`/`global.d.ts` 不含它，地址态由 renderer 按 target 自算 `empty/requested/observed`。
+- `state.address` 是 wire 额外字段（两侧宿主恒发 `observed`）；renderer 的 `BrowserGuestState`/`global.d.ts` 不含它，地址态由 renderer 按 target 自算 `empty/requested/observed`。
 - 信任规则：四次复验（主帧 + 壳文档围栏 → `verifySource` 来源证明（`forward-list` 返回 ok:true 才成立，否则拒绝并写审计日志）→ source/session/tab 归属 + lease capability → 异步边界后复验）；lease 绑定 document generation + tabId + sessionId；`acquire` 在 content rule 就绪后、mint/attach 前复验 document 存活与归属；URL 只由 main 构造/放行（mayForward 来源上 loopback 目标由 main 返回 `forwardNeeded`，`navigate(.direct)` 拒绝）；伪造/越租一律拒绝并审计，验收含越权反例。
 - 载荷上限：`navigate.forward.recordId` 1–128 且拒收 url；`path` 走 `normalizePath`（`/` 开头、非 `//`、无控制字符/空格/`#`/反斜杠、纯 ASCII、`%` 必须 `%HH`、≤4096 字节，query 只取第一个 `?` 后同规则）；`state.url/title` ≤4096/512；`input.code` ≤64；`acquire.workspaceKey` ≤4096；`frame` 数值 finite 且按 CSS px 取整。
 - **重编码（实现约束）**：renderer 发送 forward `path`/query 前按 Swift `normalizePath` 允许集重编码（合法 `%HH` 保留、裸 `%` → `%25`、其余 UTF-8 `%XX`）；逻辑 URL 与地址栏不变。实现点 = `ForwardFrameResolver.encodeForwardComponent`。
@@ -128,7 +128,7 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 - **门（对齐上游 `browser-guests`）**：① lease 一次性挂载校验（owner=壳文档、tab/session/source 归属、指纹；`acquire` 在 content rule 就绪等待后复验）；② 主 frame 导航仅 http(s)、无凭据、非 app-host（引擎初始 `about:blank` 例外）；`blob:`/`data:` 与其余 scheme 主 frame cancel（子帧 `blob:`/`data:` allow）；③ 新窗 `createWebViewWith` 一律不建 guest：仅「http(s)、无凭据、非 app-host、且非 POST/PUT/PATCH」→ 推 `browser.openRequested` 由面板开新 tab（按 tab occurrence 限流 6 次/60s），其余丢弃；④ 权限：媒体采集 deny，其余 WebKit 无回调 = 隐式拒；⑤ 下载：navigation action 的 `shouldPerformDownload` cancel + response 的不可展示 MIME cancel（无 `WKDownload` 面）；⑥ HTTP auth：`didReceive challenge` 对 HTTP auth cancel；⑦ 证书：server trust 走 performDefaultHandling（错误自然投影失败条，不做 `certificate-error` 放宽）；`shouldAllowDeprecatedTLS` 返回 false；⑧ 对话框：alert/confirm/prompt 立即关闭；⑨ 数据 store 隔离 + guest 独立进程；⑩ guest 无注入脚本/桥；⑪ URL 只由 main 构造。
 - **app-host 定义**（与上游 `isApplicationHost` 的必要差异）：只拒 **控制面 origin 的 host:port**（`127.0.0.1:cpPort` / `localhost:cpPort` / `[::1]:cpPort`），含所有 `*.localhost:cpPort`。host 先经 RT-01 归一（尾点 / 十进制 IPv4 / IPv4-mapped IPv6 / `[::1]` 与 `[0:0:0:0:0:0:0:1]` 等全展开 loopback 写法在比较前收敛）再判 loopback/app-host。请求级门 = `WKContentRuleList` **两变体**（`BrowserGuestPolicy.ruleObjects(controlPlanePort:blocksDirectLoopback:)`，输出 WebKit 接受的**顶层规则数组**，`url-filter` 只用 `^`/`$`/`.`/`*`/`+`/`?`/`[...]`/字面量/反斜杠转义——无 `|`、无 `{m,n}`、无分组括号）：**base** = block `http(s)/ws(s)://<cpHost>:<cpPort>/*`（local/非 ssh 源，只挡 cp origin）；**ssh 变体**（mayForward 来源）= base + block 直接 loopback 子资源与 ws（任意端口），先阻止 `*.localhost` 子域，再为合法的 `dsh-chamber-<slot>.localhost` 开例外，并继续封锁控制面端口。用显式枚举覆盖 `127.0.0.1`/`localhost`/`[::1]` 及其 legacy 写法（`127.1`、`127.0.0.1.`、前导零、`2130706433`、`0x7f000001`、`017700000001`、`[::ffff:127.0.0.1]`/`[::ffff:7f00:1]`、`[0:0:0:0:0:0:0:1]` 等）与 `127/8` 中除 alias 之外的段。两变体**各自独立**编译与就绪（local 只等 base；ssh 失败只影响 mayForward 源）；每次编译 3s 超时并自动重试一次，仍失败才 fail-closed（`content_rules_unavailable`），不以静默降级绕过。未枚举的混合进制/任意前导零逐段写法、其它 IPv6 展开写法与带 userinfo 的子资源 URL 登记 S-59（判据 = 真机 W-17/W-25）。
 - **子帧门**：子帧导航按上游语义拦「非 http(s)/带凭据/app-host」（实现面 = `isMainFrame == false` 分支）。**可拦截性由真机探针定性（guest 页内子帧发起 http(s)/`file://` 导航，观察 `decidePolicyFor navigationAction` 是否投递、`isMainFrame` 取值）**：投递 ⇒ 按上游语义实现、S-59 可闭合；不投递 ⇒ 降级为 `WKContentRuleList` 资源级兜底（顶层规则数组；app-host 与 ssh 来源直接 loopback 子资源）并把探针证据与限制写进 §8-3；反例验收 = 子帧 `file://` 与子帧发起的下载不落盘（W-25/W-28）。
-- **CSP**：Browser guest 是顶层文档。Swift 主窗口的 `frame-src` 允许 Blob 与[固定 HTML 文档预览地址](09-client-plugin-runtime-loading.md#html-document-preview)，主窗口继续由 `frame-ancestors 'none'`、XFO 和 COOP 保护。冻结 Electron 入口的 `ControlPlaneOptions.frameSources` 归 [Electron 冻结清单](../../progress/electron-frozen.md) §3。**ATS**：`NSAllowsArbitraryLoadsInWebContent = true`（guest 任意 http）。
+- **CSP**：Browser guest 是顶层文档。Swift 主窗口的 `frame-src` 允许 Blob 与[固定 HTML 文档预览地址](09-client-plugin-runtime-loading.md#html-document-preview)，主窗口继续由 `frame-ancestors 'none'`、XFO 和 COOP 保护。Electron Windows 腿的 `ControlPlaneOptions.frameSources` 扩展源集归 design 23 / [Electron 范围登记](../../progress/electron-frozen.md) §3。**ATS**：`NSAllowsArbitraryLoadsInWebContent = true`（guest 任意 http）。
 - **remote-source 残余风险**：远端实例的 client 插件能驱动本页开 browser tab（http(s)/非 app-host），即可让本机 guest 访问本机/内网地址（浏览器语义，但属新可驱动面）——登记 §8；缓解 = URL 类别门不变、guest 无桥/无凭据注入、一条「远端插件不能改变 chamber/dsh 状态」验收。
 
 ## 6. 系统浏览器出口（failure/外部打开）
@@ -138,7 +138,7 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 ## 7. Swift / Electron flavor
 
 - **Swift = 载体**：guest 由主进程独占；`BrowserGuestRegistry`（lease/分区/guest 表）、`BrowserGuestLayerView`（几何/命中/遮挡）、`BrowserGuestPolicy`（导航/请求/权限/下载/证书/对话框）、`KeyboardBridge`（guest 聚焦时的 keymap 匹配与 input 推送）、`BrowserIPC`（`browser` 命名空间 registrar + push）。
-- **Electron 腿**：冻结归档，不复刻 guest 语义（[`../../progress/electron-frozen.md`](../../progress/electron-frozen.md)）。
+- **Windows Electron 腿**：每 tab 一个子 `WebContentsView`（`electron/browser-guests.ts`），lease / 导航门 / 权限沿用上游语义，分区按 (source, workspace)，桥面同为 `dshChamber.browser`；契约见 [design 23](../desktop/23-windows-support.md) §3。
 - 与上游实现的已知差异：引导文档（不加载 `about:blank#lease`）、app-host 定义、子帧门引擎可拦截性、引擎（WebKit）、错误码词汇表、非 GET popup 不可承载、z-order/rect 协议、快捷键转发（`browser.input` 带 lease、chord 不转发）、content rule 正则子集。
 
 ## 8. 已知限制与风险
@@ -179,7 +179,7 @@ L1–L6 见 [remote-browser-acceptance.md](../../checklists/acceptance/remote-br
 
 - **iframe 载体（v2）**：被否——受目标站 XFO/frame-ancestors 限制、失败不可见、与壳共享存储/进程、弹窗无反应；与「与上游桌面端一致」的目标冲突（[ADR-0004](../decisions/0004-swift-guest-per-tab.md)）。
 - **同版本双载体（iframe 兜底）**：被否——兜底与 CSP 收窄互斥（兜底触发即被 CSP 全拒），且 Swift 恒有 native 桥（「无桥」在出货面不成立），双载体带来双验收/双文档/双安全面。
-- **Electron 复活**：不在范围（[ADR-0002](../decisions/0002-swift-only-flavor.md) / electron-frozen）。
+- **Windows Electron 恢复**：2026-12 用户裁决后改为子 WebContentsView guest 载体（[design 23](../desktop/23-windows-support.md)）；iframe 兜底仍不保留。
 - **整帧节流（几何 ≤10Hz）**：被否——占位/guest 最多滞后 100ms，展开/收起/拖动时可见错位；只节流遮挡档。
 - **单点/少点命中**：被否——只盖一角/一边中点的对话框/菜单会漏判；v2 的多点采样保留。
 - **候选否定预判**：被否——9 点是主判据、候选 selector 只是 `pointer-events:none` 补充，否定式预判会把「非候选浮层盖住 guest」变成可见回归。
@@ -188,12 +188,12 @@ L1–L6 见 [remote-browser-acceptance.md](../../checklists/acceptance/remote-br
 - **服务端抓取渲染（控制面代理取页再内嵌）**：新域（登录态/JS/证书/安全边界全部重做），且把控制面变成任意 URL 抓取面。拒绝。
 - **gateway 隧道（`/chamber/browser/<port>` 反代）**：把控制面变成任意远端端口的执行/转发面。拒绝。
 - **由 SSH 争抢已探测的 TCP 端口**会留下释放后重绑的窗口。要求用户注册 `lo0` 别名会给普通安装引入系统前置。Swift 统一使用由 sidecar 连续持有的监听，并按来源生成 `.localhost` 站点名。共享 IP 字面量作为 URL 主机名会让本机页面与转发站点共用 Cookie 主机。
-- **原生子视图在 v2 被否决、v3 重启**：否决理由是「第二套渲染路径与安全边界 + N-ctx 耦合」；v3 的目标（上游桌面一致 + XFO 可用）使该成本成立，且载体面收敛到 Swift 单 flavor。见 ADR-0004。
+- **原生子视图在 v2 被否决、v3 重启**：否决理由是「第二套渲染路径与安全边界 + N-ctx 耦合」；v3 的目标（上游桌面一致 + XFO 可用）使该成本成立，且载体面按平台收敛到 Swift（macOS）与 Windows Electron（[design 23](../desktop/23-windows-support.md)）。见 ADR-0004。
 - **窄门（只对 `dsh`+ssh 开入口）/ http 来源也给入口**：前者让 gateway+ssh 不可达；后者页签退化成第二个外链入口。维持「除 http 外全部来源」。
 - **pin / retry / subscribe、renderer 内模块 + synthetic id、`sidebarRightTabs` 进导出 inject、一次性 `ctx.get` 探测、`chamberTargetKind` boot fact、把 URL 交给 renderer 构造、https 静默降级、ControlMaster 复用、Windows Job Object、alias 由 sourceId/fingerprint 哈希、加载官方包再打 vendor patch、自研 launcher / 远端转发列表 / 自定义 refusing 面板**：沿用既有否决理由（见 §13 映射与 git 历史）。
 - **把 `::1` 当 forward 目标**：ssh 远端的 IPv6 loopback 转发假设不成立，且本机 `::1` 直连会绕过「远端 loopback 必须经 forward」的语义；`::1` 只做类别门，协商后以失败条结束。
 - **content rule 使用完整正则（含 `|`/`{m,n}`）**：WebKit 的 `WKContentRuleList` 只接受正则子集，超出子集的 filter 会编译失败；用顶层规则数组 + 子集内显式枚举换取可编译、可测试。
-- **为壳换代给 `desktop_ssh_instances_changed` 加 `remountIds` 字段**：被否——载荷有三方镜像（shim 重建对象并丢弃未知字段、冻结 preload、renderer 类型）与三个消费者，且 push 载荷没有门可锁；换代真值改由 renderer 在完整权威快照提交期比较 `bootTransport` 与权威行 `transport` 得出，丢推送由回读兜底。
+- **为壳换代给 `desktop_ssh_instances_changed` 加 `remountIds` 字段**：被否——载荷有三方镜像（shim 重建对象并丢弃未知字段、Electron preload、renderer 类型）与三个消费者，且 push 载荷没有门可锁；换代真值改由 renderer 在完整权威快照提交期比较 `bootTransport` 与权威行 `transport` 得出，丢推送由回读兜底。
 - **只更新 `InstanceView` 的 transport prop、不换壳**：被否——boot ctx 把 `chamberTransport`/`sourceFingerprint` 固化为不可变事实，`startedRef` 会挡住重 boot，浏览器入口/forward 判据会长期停留旧值。
 - **换壳走 `retireSources`**：被否——那条路径同时清 durable 通知账本/outbox/facts/owner，而机制切换只应换壳、保留逻辑来源历史。
 - **用 sourceId 变化表达换代**：被否——`sourceId = kind-id` 在 SSH↔HTTP 切换时不变，逻辑来源会随 id 存续；用 id 变化表达会把「换机制」误升级为「换来源」。
@@ -205,7 +205,7 @@ L1–L6 见 [remote-browser-acceptance.md](../../checklists/acceptance/remote-br
 - [09](./09-client-plugin-runtime-loading.md) §4：远端 web 内容进入 shell document 的条款。
 - [25](../desktop/25-macos-swift-native-shell.md)：Swift 壳窗口层级、child WKWebView、键盘与 ATS。
 - [ADR-0004](../decisions/0004-swift-guest-per-tab.md)：载体决策；[ADR-0003](../decisions/0003-remote-browser-v2-iframe.md)：被取代的 v2 记录。
-- [`../../progress/electron-frozen.md`](../../progress/electron-frozen.md) §3：Electron 冻结面，含其保留的 v2 `frameSources` CSP 扩展例外。
+- [`../../progress/electron-frozen.md`](../../progress/electron-frozen.md) §3：Electron 共享契约与 range 登记，含 Windows Electron 腿保留的 v2 `frameSources` CSP 扩展例外。
 - 验收清单与残余：[`docs/checklists/acceptance/remote-browser-acceptance.md`](../../checklists/acceptance/remote-browser-acceptance.md)。
 
 ## 13. 旧节号对照（既有代码/清单引用）

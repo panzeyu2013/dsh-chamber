@@ -10,14 +10,21 @@
  *   may legitimately be wired by the root manifest (`packages/control-plane/
  *   test/smoke.test.ts` is the root `smoke` script), so root references count
  *   for every package.
- * - A reference only counts when it RESOLVES to the file: a path-shaped token
- *   (a script argument or a quoted file-list entry) is resolved against the
- *   scope that declares it — the package dir for package evidence, the repo
- *   root for root evidence — and compared with the file's own path. The
- *   criterion is the shared one in `scripts/lib/test-manifest.mjs`
- *   (`referenceResolvesToFile`), so the standalone exemption in the package
- *   lockstep and this gate can never drift. A bare basename substring, an
- *   `echo` mention or another package's same-named file does not wire.
+ * - Evidence is structured, not prose. Test references come from the
+ *   authoritative manifest lists (a package's `GROUPS` object and `*_FILES`
+ *   platform arrays, plus the root entry points' manifest lists) and from
+ *   actual command argv tokens in root/package `package.json` scripts. The
+ *   gate never scans helper or test sources for path mentions, so comments,
+ *   `echo`/`printf` commands and string sentinels such as
+ *   `console.log('...test.ts')` or prose constants cannot wire a file.
+ * - A reference only counts when it RESOLVES to the file: each extracted
+ *   reference is resolved against the scope that declares it — the package dir
+ *   for package evidence, the repo root for root evidence — and compared with
+ *   the file's own path. The criterion is the shared one in
+ *   `scripts/lib/test-manifest.mjs` (`referenceResolvesToFile`), so the
+ *   standalone exemption in the package lockstep and this gate can never
+ *   drift. A bare basename substring, an `echo` mention or another package's
+ *   same-named file does not wire.
  * - An empty corpus is a failure: a gate that scans nothing has not passed.
  *
  * Usage:
@@ -33,6 +40,10 @@ import { isCliEntry } from '../../lib/cli.mjs'
 // (scripts/lib/test-manifest.mjs): a reference wires a file only when it
 // RESOLVES to that file's own path.
 import { referenceResolvesToFile, wiringPathReferences } from '../../lib/test-manifest.mjs'
+// Comment-proof source scanning: the manifest extractor strips comments before
+// reading the authoritative list initializers (the same pure helper the source
+// locks use; node >= 24 strips its types natively).
+import { stripComments } from '../../dev/test-support/source-text.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -83,6 +94,324 @@ export const SWIFT_TEST_FUNC_PATTERN = /\bfunc\s+test[A-Za-z0-9_]*\s*\(/u
  * @type {readonly { path: string, reason: string }[]}
  */
 export const UNWIRED_ALLOWLIST = []
+
+/** String literal suffix of a test file reference. */
+const TEST_PATH_LITERAL = /\.test\.(?:ts|mjs)$/u
+
+/** Top-level const names whose initializers are authoritative test manifests. */
+const MANIFEST_LIST_NAME = /^(?:GROUPS|[A-Z][A-Z0-9_]*_FILES)$/u
+
+/**
+ * Blank the contents of string, template and regex literals while preserving
+ * offsets and newlines, so braces/keywords inside them cannot be mistaken for
+ * declarations. Comments are already removed by stripComments.
+ * @param {string} source - comment-free module source.
+ * @returns {string} mask of the same length.
+ */
+function maskLiterals(source) {
+  const out = source.split('')
+  const regexPrefix = new Set([
+    '',
+    '(',
+    '[',
+    '{',
+    ',',
+    ';',
+    ':',
+    '=',
+    '!',
+    '&',
+    '|',
+    '?',
+    '+',
+    '-',
+    '*',
+    '%',
+    '^',
+    '~',
+    '<',
+    '>',
+  ])
+  const regexKeywords = new Set([
+    'return',
+    'case',
+    'typeof',
+    'instanceof',
+    'in',
+    'of',
+    'delete',
+    'void',
+    'new',
+    'throw',
+    'yield',
+    'await',
+    'else',
+    'do',
+  ])
+  let lastChar = ''
+  let lastWord = ''
+  let i = 0
+  const blank = (from, to) => {
+    for (let j = from; j < to; j += 1) if (out[j] !== '\n') out[j] = ' '
+  }
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const from = i
+      const quote = ch
+      i += 1
+      while (i < source.length) {
+        if (source[i] === '\\') i += 2
+        else if (source[i] === quote) {
+          i += 1
+          break
+        } else i += 1
+      }
+      blank(from, i)
+      lastChar = quote
+      lastWord = ''
+      continue
+    }
+    if (
+      ch === '/' &&
+      source[i + 1] !== '/' &&
+      source[i + 1] !== '*' &&
+      (regexPrefix.has(lastChar) || regexKeywords.has(lastWord))
+    ) {
+      const from = i
+      i += 1
+      let inClass = false
+      while (i < source.length) {
+        const c = source[i]
+        if (c === '\\') {
+          i += 2
+          continue
+        }
+        if (c === '[') inClass = true
+        else if (c === ']') inClass = false
+        else if (c === '/' && !inClass) {
+          i += 1
+          break
+        } else if (c === '\n') break
+        i += 1
+      }
+      while (i < source.length && /[A-Za-z]/u.test(source[i])) i += 1
+      blank(from, i)
+      lastChar = '/'
+      lastWord = ''
+      continue
+    }
+    if (/[A-Za-z_$]/u.test(ch)) {
+      let j = i
+      while (j < source.length && /[\w$]/u.test(source[j])) j += 1
+      lastWord = source.slice(i, j)
+      lastChar = source[j - 1] ?? ch
+      i = j
+      continue
+    }
+    if (!/\s/u.test(ch)) {
+      lastChar = ch
+      lastWord = ''
+    }
+    i += 1
+  }
+  return out.join('')
+}
+
+/**
+ * End offset (exclusive) of the balanced bracket literal starting at start.
+ * @param {string} code - comment-free source.
+ * @param {number} start - index of '{' or '['.
+ * @returns {number} exclusive end offset, or -1 when unbalanced.
+ */
+function balancedInitializerEnd(code, start) {
+  let depth = 0
+  for (let i = start; i < code.length; i += 1) {
+    const ch = code[i]
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i += 1
+      while (i < code.length) {
+        if (code[i] === '\\') i += 2
+        else if (code[i] === ch) break
+        else i += 1
+      }
+      continue
+    }
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1
+    else if (ch === '}' || ch === ']' || ch === ')') {
+      depth -= 1
+      if (depth === 0) return i + 1
+    }
+  }
+  return -1
+}
+
+/**
+ * Decode the string/template literal values inside one initializer slice.
+ * @param {string} text - initializer slice.
+ * @returns {string[]} literal values, in source order.
+ */
+function stringLiteralValues(text) {
+  const values = []
+  let i = 0
+  while (i < text.length) {
+    const quote = text[i]
+    if (quote !== "'" && quote !== '"' && quote !== '`') {
+      i += 1
+      continue
+    }
+    i += 1
+    let value = ''
+    while (i < text.length) {
+      const ch = text[i]
+      if (ch === '\\') {
+        const escaped = text[i + 1] ?? ''
+        value += escaped === 'n' ? '\n' : escaped === 't' ? '\t' : escaped === 'r' ? '\r' : escaped
+        i += 2
+        continue
+      }
+      if (ch === quote) {
+        i += 1
+        break
+      }
+      value += ch
+      i += 1
+    }
+    values.push(value)
+  }
+  return values
+}
+
+/**
+ * Extract the test entries a manifest declares in its authoritative list
+ * initializers (GROUPS / *_FILES). Comments are stripped and only string
+ * literals inside a top-level const initializer of one of those names are
+ * read, so prose, echo strings and console.log sentinels cannot wire a file.
+ * @param {string} source - manifest module source.
+ * @returns {string[]} listed test references (deduped, declaration order).
+ */
+export function manifestEntriesFromSource(source) {
+  const code = stripComments(String(source ?? ''))
+  const masked = maskLiterals(code)
+  const depth = new Array(masked.length + 1).fill(0)
+  let level = 0
+  for (let i = 0; i < masked.length; i += 1) {
+    depth[i] = level
+    const ch = masked[i]
+    if (ch === '{' || ch === '[' || ch === '(') level += 1
+    else if (ch === '}' || ch === ']' || ch === ')') level = Math.max(0, level - 1)
+  }
+  depth[masked.length] = level
+  const entries = []
+  const declaration = /\bconst\s+([A-Za-z_$][\w$]*)\s*=/gu
+  for (const match of masked.matchAll(declaration)) {
+    if (depth[match.index] !== 0 || !MANIFEST_LIST_NAME.test(match[1])) continue
+    let start = match.index + match[0].length
+    while (start < code.length && /\s/u.test(code[start])) start += 1
+    if (code[start] !== '{' && code[start] !== '[') continue
+    const end = balancedInitializerEnd(code, start)
+    if (end === -1) continue
+    for (const value of stringLiteralValues(code.slice(start, end))) {
+      if (TEST_PATH_LITERAL.test(value) && !value.includes('$')) entries.push(value)
+    }
+  }
+  return [...new Set(entries)]
+}
+
+/**
+ * Split a shell command into argv token segments. Quotes/escapes are resolved,
+ * &&/||/;/| and newlines end a segment, and shell comments end the segment.
+ * @param {string} command - one package.json script command.
+ * @returns {string[][]} token arrays per segment.
+ */
+function shellSegments(command) {
+  const segments = []
+  let tokens = []
+  let token = ''
+  let quote
+  let started = false
+  const text = String(command ?? '')
+  const pushToken = () => {
+    if (started) {
+      tokens.push(token)
+      token = ''
+      started = false
+    }
+  }
+  const pushSegment = () => {
+    pushToken()
+    if (tokens.length > 0) segments.push(tokens)
+    tokens = []
+  }
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (quote !== undefined) {
+      if (ch === '\\' && quote !== "'" && i + 1 < text.length) {
+        token += text[i + 1]
+        i += 1
+        started = true
+        continue
+      }
+      if (ch === quote) {
+        quote = undefined
+        started = true
+        continue
+      }
+      token += ch
+      started = true
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      started = true
+      continue
+    }
+    if (ch === '\\' && i + 1 < text.length) {
+      token += text[i + 1]
+      i += 1
+      started = true
+      continue
+    }
+    if (ch === '#' && !started) {
+      while (i + 1 < text.length && text[i + 1] !== '\n') i += 1
+      continue
+    }
+    if (ch === '&' || ch === '|' || ch === ';' || ch === '\n') {
+      if ((ch === '&' && text[i + 1] === '&') || (ch === '|' && text[i + 1] === '|')) i += 1
+      pushSegment()
+      continue
+    }
+    if (/\s/u.test(ch)) {
+      pushToken()
+      continue
+    }
+    token += ch
+    started = true
+  }
+  pushSegment()
+  return segments
+}
+
+/**
+ * Extract test-file references from the executable argv of one shell command
+ * string. Only exact test-path argv tokens of non-echo/printf segments count.
+ * @param {string} command - one package.json script command.
+ * @returns {string[]} path tokens (deduped, order preserved).
+ */
+export function scriptReferences(command) {
+  const refs = []
+  for (const tokens of shellSegments(command)) {
+    const first = tokens[0]
+    if (first === undefined) continue
+    if (first === 'echo' || first === 'printf' || first === ':' || first === 'true' || first.startsWith('#')) continue
+    for (const token of tokens) {
+      if (token.startsWith('#')) break
+      const matched = wiringPathReferences(token)
+      if (matched.length === 1 && matched[0] === token) refs.push(token)
+    }
+  }
+  return [...new Set(refs)]
+}
 
 /**
  * Collect test files from each scan root.
@@ -223,40 +552,19 @@ export function findUnwiredSwiftTests({ testFiles, targets, readFile, allowlist 
 }
 
 /**
- * Read every string a manifest contributes as wiring evidence.
- * @param {string} manifestPath - absolute `package.json` path.
- * @returns {string} concatenated script text, empty when unreadable.
+ * Read the `scripts` map of one package.json.
+ * @param {string} manifestPath - absolute manifest path.
+ * @returns {Record<string, unknown>} scripts map, empty when unreadable.
  */
 function manifestScripts(manifestPath) {
-  if (!existsSync(manifestPath)) return ''
   try {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     const scripts = manifest !== null && typeof manifest === 'object' ? manifest.scripts : undefined
-    if (scripts === null || typeof scripts !== 'object') return ''
-    return Object.values(scripts)
-      .filter(value => typeof value === 'string')
-      .join('\n')
+    if (scripts === null || typeof scripts !== 'object') return {}
+    return scripts
   } catch {
-    return ''
+    return {}
   }
-}
-
-/**
- * Read every `.mjs`/`.mts` helper beside a package that may carry a file list.
- * @param {string} directory - absolute directory to read.
- * @returns {string} concatenated text of helper modules.
- */
-function helperText(directory) {
-  if (!existsSync(directory)) return ''
-  const parts = []
-  for (const path of walkFiles(directory, candidate => /\.(?:mjs|mts|ts)$/u.test(candidate))) {
-    try {
-      parts.push(readFileSync(path, 'utf8'))
-    } catch {
-      /* unreadable helper contributes no wiring evidence */
-    }
-  }
-  return parts.join('\n')
 }
 
 /**
@@ -283,42 +591,47 @@ export function rootEntryPoints(scripts) {
 }
 
 /**
- * Read the root manifest's declared entry points as wiring text.
+ * Read the test files one root entry point declares in its authoritative
+ * manifest lists (GROUPS / *_FILES). Entry-point lists are repo-root-relative
+ * (the scripts runner contract); the module is never executed and its prose is
+ * never read: only the list initializers count.
  * @param {string} repoRoot - repository root.
- * @returns {string} concatenated entry point text, empty when none is readable.
+ * @param {string} entryPoint - repository-relative scripts/...mjs path.
+ * @returns {string[]} test references declared by the entry point.
  */
-function rootEntryPointText(repoRoot) {
-  const manifestPath = join(repoRoot, 'package.json')
-  if (!existsSync(manifestPath)) return ''
-  let scripts
+function rootEntryPointManifestEntries(repoRoot, entryPoint) {
   try {
-    scripts = JSON.parse(readFileSync(manifestPath, 'utf8'))?.scripts
+    return manifestEntriesFromSource(readFileSync(join(repoRoot, entryPoint), 'utf8'))
   } catch {
-    /* an unreadable root manifest contributes no evidence */
-    return ''
+    /* an unreadable entry point contributes no evidence */
+    return []
   }
-  const parts = []
-  for (const path of rootEntryPoints(scripts)) {
-    try {
-      parts.push(readFileSync(join(repoRoot, path), 'utf8'))
-    } catch {
-      /* an unreadable entry point contributes no evidence */
-    }
-  }
-  return parts.join('\n')
 }
 
 /**
- * Build the wiring-evidence map keyed by the package that owns each test file.
+ * Build the structured wiring evidence keyed by the scope that declares each
+ * reference.
+ *
+ * Root references are repo-root-relative: the argv tokens of actual root
+ * package.json script commands, plus the test lists declared by the entry
+ * points those scripts invoke (e.g. run-script-tests.mjs GROUPS). Package
+ * references are package-relative: the list entries of the package
+ * `scripts/test.mjs` manifest (GROUPS / *_FILES) plus argv tokens of that
+ * package's own script commands. Comments, echo/printf commands and string
+ * sentinels are never read as evidence.
  * @param {string} repoRoot - repository root.
  * @param {string[]} testFiles - repository-relative test file paths.
- * @returns {{ root: string, byPackage: Map<string, string> }} wiring texts.
+ * @returns {{ root: string[], byPackage: Map<string, string[]> }} wiring references.
  */
 export function wiringEvidence(repoRoot, testFiles) {
-  // Root evidence is the root manifest plus the tool entry points it declares:
-  // every repository-level test file is wired from a root script, and reading
-  // `scripts/**` wholesale would let an unrelated gate's prose count as wiring.
-  const root = [manifestScripts(join(repoRoot, 'package.json')), rootEntryPointText(repoRoot)].join('\n')
+  const rootScripts = manifestScripts(join(repoRoot, 'package.json'))
+  const root = []
+  for (const command of Object.values(rootScripts)) {
+    if (typeof command === 'string') root.push(...scriptReferences(command))
+  }
+  for (const entryPoint of rootEntryPoints(rootScripts)) {
+    root.push(...rootEntryPointManifestEntries(repoRoot, entryPoint))
+  }
   const byPackage = new Map()
   const packages = new Set()
   for (const file of testFiles) {
@@ -327,32 +640,42 @@ export function wiringEvidence(repoRoot, testFiles) {
   }
   for (const name of packages) {
     const directory = join(repoRoot, 'packages', name)
-    byPackage.set(
-      name,
-      [manifestScripts(join(directory, 'package.json')), helperText(join(directory, 'scripts'))].join('\n'),
-    )
+    const refs = []
+    const testManifest = join(directory, 'scripts', 'test.mjs')
+    if (existsSync(testManifest)) {
+      try {
+        refs.push(...manifestEntriesFromSource(readFileSync(testManifest, 'utf8')))
+      } catch {
+        /* an unreadable test manifest contributes no evidence */
+      }
+    }
+    for (const command of Object.values(manifestScripts(join(directory, 'package.json')))) {
+      if (typeof command === 'string') refs.push(...scriptReferences(command))
+    }
+    byPackage.set(name, [...new Set(refs)])
   }
-  return { root, byPackage }
+  return { root: [...new Set(root)], byPackage }
 }
 
 /**
  * Decide which test files no script reaches.
  *
- * A file is wired when a path-shaped reference in one of its scopes resolves to
- * it: the owning package's evidence (package manifest scripts + helper sources,
- * resolved against `packages/<pkg>`) or the root evidence (root manifest
- * scripts + declared entry points, resolved against the repository root). The
- * criterion is shared with the package lockstep in scripts/lib/test-manifest.mjs
- * — a bare basename substring, an `echo` mention or another package's
- * same-named file does not wire.
+ * A file is wired when a structured reference in one of its scopes resolves to
+ * it: the owning package's evidence (its manifest list entries and command argv
+ * tokens, resolved against `packages/<pkg>`) or root evidence (root script
+ * argv tokens and entry-point manifest lists, resolved against the repository
+ * root). The criterion is shared with the package lockstep in
+ * scripts/lib/test-manifest.mjs — a bare basename substring, an `echo` mention,
+ * a comment or a prose string does not wire.
  * @param {object} input - collected inputs.
  * @param {string[]} input.testFiles - repository-relative test file paths.
- * @param {{ root: string, byPackage: Map<string, string> }} input.evidence - wiring texts.
+ * @param {{ root: string[], byPackage: Map<string, string[]> }} input.evidence - structured references.
  * @param {readonly { path: string, reason: string }[]} [input.allowlist] - accepted exceptions.
  * @returns {{ unwired: string[], allowlisted: string[], corpusSize: number }} verdict.
  */
 export function findUnwiredTests({ testFiles, evidence, allowlist = UNWIRED_ALLOWLIST }) {
   const allowlistedPaths = new Set(allowlist.map(entry => entry.path))
+  const rootRefs = Array.isArray(evidence.root) ? evidence.root : []
   const unwired = []
   const allowlisted = []
   for (const file of testFiles) {
@@ -361,13 +684,12 @@ export function findUnwiredTests({ testFiles, evidence, allowlist = UNWIRED_ALLO
       continue
     }
     const segments = file.split('/')
-    const scopes = [{ text: evidence.root, scopeDir: '' }]
+    const scopes = [{ refs: rootRefs, scopeDir: '' }]
     if (segments[0] === 'packages' && segments.length > 2) {
-      scopes.push({ text: evidence.byPackage.get(segments[1]) ?? '', scopeDir: 'packages/' + segments[1] })
+      scopes.push({ refs: evidence.byPackage.get(segments[1]) ?? [], scopeDir: 'packages/' + segments[1] })
     }
-    const wired = scopes.some(
-      ({ text, scopeDir }) =>
-        text !== '' && wiringPathReferences(text).some(reference => referenceResolvesToFile(reference, scopeDir, file)),
+    const wired = scopes.some(({ refs, scopeDir }) =>
+      refs.some(reference => referenceResolvesToFile(reference, scopeDir, file)),
     )
     if (!wired) unwired.push(file)
   }
@@ -379,7 +701,7 @@ export function findUnwiredTests({ testFiles, evidence, allowlist = UNWIRED_ALLO
  *
  * A manifest groups its files under a top-level `'name': [` key, and a JavaScript
  * object literal keeps the LAST value of a repeated key: a path listed under an
- * earlier duplicate never runs while `wiringEvidence` still matches its text, so
+ * earlier duplicate never runs while the structured `wiringEvidence` still lists the path, so
  * the gate would report it as wired. Unique keys are what make the text-match
  * verdict trustworthy.
  * @param {string} source - manifest source text.

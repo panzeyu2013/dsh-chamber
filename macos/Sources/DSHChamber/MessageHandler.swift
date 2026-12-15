@@ -24,17 +24,17 @@
 //                7. payload → AnyCodable（失败 = 信封不合法）
 //             全过 → onInvoke(id, method, payload)
 //         └→ onInvoke → controller → BridgeClient.invoke(method:payload:)
-//              → sidecar（64 invoke 通道的处理器语义校验原样，design 25 §3.1）
+//              → sidecar（invoke 通道的处理器语义校验原样，design 25 §3.1）
 //             任一不过 → evaluateJavaScript
 //             "__dshChamberResolve(id, null, <错误码>)"（错误码与
-//             renderer-trust / design 25 §4.4.1 同族：Electron 侧投
+//             renderer-trust / design 25 §4.4.1 同族：Windows Electron 侧投
 //             { code:'ipc_sender_forbidden' }，A 桥版沿用字符串族）
 //
 //   反向事件（sidecar push → web）：
 //     sidecar 的 notify 帧（node-edges sendNotify/rendererPush）→ B 桥
 //     BridgeClient.onNotify → MainWindowController.notify 路由解包 →
 //     evaluateJS 直写 __dshChamberEmit(event, payload) → web shim 订阅表派发
-//     （通道名以 IPC_CHANNELS / 05 §7.4 为权威，manifest 13 push 通道）。
+//     （通道名以 IPC_CHANNELS / 05 §7.4 与生成的 BridgeManifest.pushChannels 为权威）。
 //     本 handler 不参与事件下行（双写纪律「乙」：事件唯一入口是
 //     controller 的 notify 路由）。
 //     event 帧族已整体退役（BridgeClient 只余 request/response/notify/edge 四族）。
@@ -64,8 +64,8 @@ final class ChamberMessageHandler: NSObject, WKScriptMessageHandler {
     // MARK: - 构造参数（共享契约，MainWindowController 按此构造，勿改名）
 
     /// 方法白名单：MainWindowController 实传 BridgeManifest.invokeChannels
-    /// （生成物，64 invoke 通道；design 25 §4.4.3），其余通道一律
-    /// method_not_allowed。事件订阅面（13 push 通道）属 shim 侧 PUSH_EVENTS，
+    /// （生成物，BridgeManifest.invokeChannels 全集；design 25 §4.4.3），其余通道一律
+    /// method_not_allowed。事件订阅面（BridgeManifest.pushChannels）属 shim 侧 PUSH_EVENTS，
     /// 不经本白名单。
     private let whitelist: Set<String>
 
@@ -184,7 +184,7 @@ final class ChamberMessageHandler: NSObject, WKScriptMessageHandler {
     }
 
     /// 围栏流水线（纯函数）：
-    ///   ① 通道名 + 主 frame（对应 Electron event.senderFrame ===
+    ///   ① 通道名 + 主 frame（对应 Windows Electron event.senderFrame ===
     ///      webContents.mainFrame，renderer-trust.ts 同族）；
     ///   ② origin 文档信任（ready 前 expectedOrigin == nil → 一律
     ///      ipc_sender_forbidden）；
@@ -275,7 +275,7 @@ final class ChamberMessageHandler: NSObject, WKScriptMessageHandler {
     // MARK: - 回执与私有工具
 
     /// 错误码（A 桥版，与 renderer-trust / design 25 §4.4.1 拒绝语义同族：
-    /// Electron 侧为 { code: 'ipc_sender_forbidden' } 等，web 侧 shim 据码
+    /// Windows Electron 侧为 { code: 'ipc_sender_forbidden' } 等，web 侧 shim 据码
     /// reject Promise，UI 按既有错误投影呈现——loud，绝不静默吞错）。
     static let codeSenderForbidden = "ipc_sender_forbidden"  // origin / 主 frame 信任失败
     /// 就绪门：expectedOrigin 为 nil（sidecar 未 ready / 重启落闸）。

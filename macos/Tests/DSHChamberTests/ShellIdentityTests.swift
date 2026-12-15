@@ -408,7 +408,7 @@ final class ShellIdentityTests: XCTestCase {
     }
 
     func testWindowAndWebViewUseFrontendBackgroundToken() throws {
-        // #0f1115 = rgb(15, 17, 21)：与 Electron backgroundColor 及前端骨架同值。
+        // #0f1115 = rgb(15, 17, 21)：与 Windows Electron backgroundColor 及前端骨架同值。
         XCTAssertEqual(MainWindowController.backgroundRed, 15.0 / 255.0, accuracy: 0.0001)
         XCTAssertEqual(MainWindowController.backgroundGreen, 17.0 / 255.0, accuracy: 0.0001)
         XCTAssertEqual(MainWindowController.backgroundBlue, 21.0 / 255.0, accuracy: 0.0001)

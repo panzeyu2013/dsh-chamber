@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// ARCHIVED（Electron 冻结）：本文件属冻结归档面，文件不删、默认不运行；需要复活时按其 §6 复活清单执行。
 /**
  * electron-builder beforePack hook: materialize the shared runtime core
  * inside the desktop's node_modules as a real directory before the
@@ -24,14 +23,99 @@
  * `TS7016 … implicitly has an 'any' type`; neither `pnpm install
  * --frozen-lockfile` nor a rerun repairs it, because pnpm already sees the path
  * as satisfied.
+ *
+ * The hook also enforces the Electron packaging closure before the
+ * electron-builder dependency scan: every built input the packaged app carries
+ * (dist/web G3 manifest, compiled dist/preload.cjs mtime, control-plane G3
+ * manifest, the four host-package copies' G3 manifests, the win32-x64
+ * shared-texture addons, and dist/local-host-launcher.js) is checked at the
+ * consumer. Missing or stale inputs fail the pack instead of shipping a white
+ * screen, a stale host package, or a missing native preview carrier. Electron
+ * is Windows-only (2026-12): the hook first compiles the win32 shared-texture
+ * addons, the self-contained local-host launcher and the Office skill assets;
+ * beforePack and afterPack reject every non-win32 platform explicitly.
  */
+import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { assertPackArtifactsFresh } from './pack-input-guards.mjs'
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const REPO_ROOT = resolve(desktopDir, '..', '..')
 const DEFAULT_SOURCE_DIR = resolve(desktopDir, '..', 'dsh-runtime')
 const DEFAULT_TARGET_DIR = join(desktopDir, 'node_modules', '@dsh-chamber', 'dsh-runtime')
+const NODE_API_HEADERS_CANDIDATES = [
+  join(REPO_ROOT, 'vendor', 'harness-checkout', 'packages', 'shared-texture', 'frame-forwarding', 'node_modules', 'node-api-headers'),
+  join(REPO_ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'node_modules', 'node-api-headers'),
+]
+
+/**
+ * Resolve the Node-API headers directory (include/node_api.h + def/node_api.def)
+ * for the Windows shared-texture native build, preferring the explicit env and
+ * otherwise the already-installed vendor node-api-headers (no new dependency).
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {string[]} [candidates]
+ * @returns {string | null}
+ */
+export function resolveNodeApiHeaders(env = process.env, candidates = NODE_API_HEADERS_CANDIDATES) {
+  const configured = env.DSH_NODE_API_HEADERS
+  if (typeof configured === 'string' && configured.trim() !== '') return configured.trim()
+  for (const candidate of candidates) {
+    if (existsSync(join(candidate, 'include', 'node_api.h')) && existsSync(join(candidate, 'def', 'node_api.def'))) return candidate
+  }
+  return null
+}
+
+/**
+ * Compile the Windows Electron native inputs before the pack-input guard runs:
+ * the three shared-texture addons + frame-forwarding.json/LICENSE into
+ * lib/native/win32-x64, and the self-contained dist/local-host-launcher.js.
+ * @param {{ desktopDir?: string, env?: NodeJS.ProcessEnv, spawn?: typeof spawnSync, log?: (line: string) => void, arch?: string }} [options]
+ * @returns {{ outDir: string, headers: string }}
+ */
+export function prepareWindowsPackInputs({
+  desktopDir: desktop = desktopDir,
+  env = process.env,
+  spawn = spawnSync,
+  log = console.log,
+  arch = 'x64',
+  candidates = NODE_API_HEADERS_CANDIDATES,
+} = {}) {
+  const headers = resolveNodeApiHeaders(env, candidates)
+  if (headers === null) {
+    throw new Error('before-pack: node-api-headers not found (include/node_api.h + def/node_api.def) — set DSH_NODE_API_HEADERS')
+  }
+  const childEnv = { ...env, DSH_NODE_API_HEADERS: headers }
+  const outDir = join(desktop, 'lib', 'native', 'win32-x64')
+  log('[before-pack] building Windows shared-texture addons -> ' + outDir)
+  const textures = spawn(process.execPath, [join(desktop, 'scripts', 'build-textures.mjs'), '--out', outDir, '--arch', arch], { cwd: desktop, stdio: 'inherit', env: childEnv })
+  if (textures.error) throw textures.error
+  if (textures.status !== 0) throw new Error('before-pack: Windows shared-texture build failed (exit ' + (textures.status ?? 'null') + ')')
+  buildHostLauncher({ desktop, env: childEnv, spawn, log })
+  prepareOfficeSkillAssets({ desktop, env: childEnv, spawn, log })
+  return { outDir, headers }
+}
+
+function buildHostLauncher({ desktop, env, spawn, log }) {
+  log('[before-pack] building dist/local-host-launcher.js')
+  const launcher = spawn(process.execPath, [join(desktop, 'scripts', 'build-host-launcher.mjs')], { cwd: desktop, stdio: 'inherit', env })
+  if (launcher.error) throw launcher.error
+  if (launcher.status !== 0) throw new Error('before-pack: local-host-launcher build failed (exit ' + (launcher.status ?? 'null') + ')')
+}
+
+/** Materialize the generated Office skill assets into resources/office-skills so
+ *  extraResources can ship the Windows primary-runtime companion directory. */
+function prepareOfficeSkillAssets({ desktop, env, spawn, log }) {
+  log('[before-pack] preparing Office skill assets -> resources/office-skills')
+  const assets = spawn(process.execPath, [join(desktop, 'scripts', 'prepare-office-assets.mjs')], {
+    cwd: desktop,
+    stdio: 'inherit',
+    env,
+  })
+  if (assets.error) throw assets.error
+  if (assets.status !== 0) throw new Error('before-pack: Office skill assets build failed (exit ' + (assets.status ?? 'null') + ')')
+}
 
 /** `lstat` that tolerates a missing path (and does NOT follow links, so a
  *  dangling link is still reported as a link). */
@@ -163,12 +247,31 @@ export function registerExitRestore({ sourceDir = DEFAULT_SOURCE_DIR, targetDir 
 
 /**
  * electron-builder beforePack entry. Accepts the builder's pack context (its
- * keys are ignored) and, for tests, an explicit `{ sourceDir, targetDir, log }`.
+ * keys are ignored) and, for tests, an explicit
+ * `{ sourceDir, targetDir, log, verifyInputs }`. An explicit sourceDir/targetDir
+ * fixture skips the repo-layout pack-input guard; `verifyInputs` injects a
+ * guard for tests.
  */
 export default async function beforePack(options = {}) {
   const sourceDir = options.sourceDir ?? DEFAULT_SOURCE_DIR
   const targetDir = options.targetDir ?? DEFAULT_TARGET_DIR
   const log = options.log ?? console.log
+  const builderCall = options.sourceDir === undefined && options.targetDir === undefined
+  const platformName = options.electronPlatformName ?? (builderCall ? 'win32' : null)
+  if (builderCall && platformName !== 'win32') {
+    throw new Error(`before-pack: Electron packaging supports Windows (win32) only; got ${String(platformName)}`)
+  }
+  if (builderCall && options.prepareInputs !== false) {
+    const prepare = options.prepareInputs ?? prepareWindowsPackInputs
+    prepare({ log })
+  }
+  const verifyInputs = options.verifyInputs
+    ?? (builderCall ? assertPackArtifactsFresh : null)
+  if (verifyInputs !== null) {
+    // Fail closed before touching the workspace link: a stale or missing
+    // payload is reported with its rebuild command and the pack stops.
+    verifyInputs({ mode: 'electron-pack', requirePresence: true, platform: platformName ?? 'win32', log })
+  }
   // Registered BEFORE materializing, and also when the tree already arrived
   // materialized: that is how a SIGKILLed pack (whose handlers cannot run) is
   // healed by the next one, and how a copy that dies mid-way still restores.

@@ -3,18 +3,19 @@
  * dmg.mjs —— 样式化 DMG 的**单一实现**。
  *
  * 背景与目标：DMG 卷只有 `.app + /Applications 快捷方式`（能拖但没有引导）。
- * Electron 侧由 electron-builder/dmg-builder 给出「背景箭头 + 图标定位」的明确
- * 拖拽提示，原生腿没有 —— 本模块把同一体验显式做出来，并且**只做一份**：
+ * 历史 Electron macOS 打包（已随 macOS 仅 Swift 壳裁决移除）曾由 electron-builder/
+ * dmg-builder 给出「背景箭头 + 图标定位」的明确拖拽提示；Swift 原生腿没有，
+ * 本模块把同一体验显式做出来，并且**只做一份**：
  *   - 本地/装配腿：macos/scripts/build-swift-app.mjs 直接 import 本模块；
  *   - 正式发布腿：release.yml 的「Notarize + staple」步调用本文件的 CLI。
  * 两处若各自实现必然漂移，故实现与资产都收敛在这里。
  *
- * 卷布局（Finder 语义）——与 electron-builder 的 dmg 默认形态对齐：
+ * 卷布局（Finder 语义）——沿用历史 electron-builder dmg 默认形态作为视觉基准：
  *   - 背景图按**内容区左下角**锚定、按点尺寸绘制（不缩放）；窗口标题栏会吃掉
- *     约 28px 顶部。资产是与 electron-builder 同款的**双 rep TIFF**
+ *     约 28px 顶部。资产是与历史 electron-builder dmg-builder 同款的**双 rep TIFF**
  *     （540×380@72dpi + 1080×760@144dpi）：Retina 上由系统挑 2x rep，
  *     1x PNG 那种清晰度不足的问题由此消除（用户实测反馈）。
- *   - 图标坐标采用 electron-builder 的默认 contents（app 130,220 / Applications
+ *   - 图标坐标采用历史 electron-builder dmg 默认 contents（app 130,220 / Applications
  *     410,220），与背景箭头保持同一视觉关系。
  *   - 图标定位/背景图/窗口尺寸都写在卷内 `.DS_Store`，只能由 Finder 写出：
  *     因此流程是「UDRW 可写镜像 → 挂载 → osascript 驱动 Finder → 等 .DS_Store
@@ -22,7 +23,7 @@
  *   - 失败一律 loud（抛错）：产出没有拖拽提示的 DMG 不可接受——
  *     静默降级等于把这种 DMG 发出去。
  *
- * 与 electron-builder 的取舍（design 25 §8.5「Rejected alternatives」）：
+ * 与 electron-builder dmg-builder 的取舍（历史参照；design 25 §8.5「Rejected alternatives」）：
  * dmg-builder 用的是**下载+校验**的独立 dmgbuild 工具（不驱动 Finder）。本模块
  * 不引外部工具/网络依赖，代价是依赖 Finder 自动化；CI 上由 osascript 失败即刻
  * 红灯兜住（绝不产出无提示卷）。
@@ -45,10 +46,11 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 export const macosDir = path.resolve(here, '..')
 
 /** 背景图资产（仓库内、随 checkout 一起进 CI；绝不放 packages/desktop 的
- *  buildResources —— electron-builder 的 computeBackground 会优先吃那里的
- *  background.tiff/png，放错位置会顺手改掉 Electron 的 DMG）。 */
+ *  buildResources —— 那里是 Windows Electron 的打包资源面，历史 Electron macOS
+ *  的 computeBackground 也曾优先消费该处 background.tiff/png；放错位置会干扰
+ *  打包资源边界）。 */
 export const DMG_BACKGROUND_FILE_NAME = 'background.tiff'
-/** 仓库内源资产（electron-builder dmg-builder 模板同款双 rep TIFF；MIT，
+/** 仓库内源资产（历史 electron-builder dmg-builder 模板同款双 rep TIFF；MIT，
  *  署名见 THIRD_PARTY_NOTICES.md）。卷内一律以 background.tiff 落位——
  *  Finder 脚本按卷内名寻址。 */
 export const DMG_BACKGROUND_SOURCE_NAME = 'dmg-background.tiff'
@@ -59,7 +61,7 @@ export const DMG_WINDOW = { width: 540, height: 380 }
 /** 窗口左上角（全局坐标点）——Finder 脚本与内容级校验共用一处，避免两边各写一份。 */
 export const DMG_WINDOW_ORIGIN = { x: 200, y: 120 }
 export const DMG_ICON_SIZE = 128
-/** 图标中心（窗口内容坐标，原点左上）——electron-builder dmg 默认 contents 坐标，
+/** 图标中心（窗口内容坐标，原点左上）——历史 electron-builder dmg 默认 contents 坐标，
  *  与背景箭头保持同一视觉关系。 */
 export const DMG_ICON_POSITIONS = { app: { x: 130, y: 220 }, applications: { x: 410, y: 220 } }
 

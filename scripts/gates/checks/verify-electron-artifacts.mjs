@@ -2,11 +2,14 @@
 /**
  * verify-electron-artifacts.mjs —— executed Electron-compiled-artifact gate.
  *
- * **ARCHIVED（Electron 冻结）**：默认门禁 / CI /
- * 发布流程不再调用本 CLI（`gate-surfaces.json` 已移除 `macos.electron-artifacts`，ci.yml
- * 的 Electron compiled-artifacts smoke 步已删）。文件保留为复活基线：其纯判定函数仍被
- * `scripts/gates/runners/run-checks.test.mjs` 与 `packages/desktop/scripts/after-pack-adhoc-sign.test.mjs`
- * 引用；`--check-dir` 那类需要真实构建产物的执行面默认不运行。
+ * **Windows Electron 激活（2026-12，design 23）**：本 gate 以 `packaging.electron-artifacts` 重新登记进
+ * `scripts/gates/registry/gate-surfaces.json`：本地 static 模式、CI `test-linux-build`（先
+ * `build:preload` + `build:control-plane`）与 Windows `test-windows-pack`（`build:desktop` 后）执行；
+ * release validation 不构建这两份编译产物（release
+ * build-windows 由 verify-windows-pack 校验打包产物），因此 release surface=false。两份产物都缺席时
+ * loud SKIP（全新 checkout 正常）；任一存在即严格运行，半构建=红。Electron 仅保留 Windows
+ * （2026-12：macOS 走 Swift 原生壳，Linux Electron 已移除）；本 gate 校验 compiled
+ * control-plane + preload 两份 Electron 编译产物。
  *
  * The sidecar half is covered by compiled-sidecar-smoke.mjs (the shipped
  * `sidecar.js` boots and answers the B bridge); the Electron compiled
@@ -25,10 +28,12 @@
  * This gate therefore:
  *   (a) spawns the COMPILED control-plane entry electron-free (plain Node, no
  *       Electron module), requires it to bind a loopback port and answer an
- *       HTTP `/health` probe, then SIGTERMs it and requires a clean exit 0;
+ *       HTTP `/health` probe, then closes its stdin (EOF) and requires a clean
+ *       exit 0 — stdin EOF is the portable graceful-shutdown signal on both
+ *       POSIX and Windows (child.kill('SIGTERM') terminates abruptly on Windows);
  *   (b) runs the COMPILED `dist/preload.cjs` inside node:vm with a stubbed
  *       `electron` module and asserts it parses and exposes the frozen
- *       surface: the 4 info scalars + the 9 namespace objects whose members
+ *       surface: the 4 info scalars + every namespace in BRIDGE_NAMESPACE_KEYS whose members
  *       are functions and whose subscribe members return an unsubscribe, plus
  *       the TOP-LEVEL `dshDesktop` carrier (present, protocolVersion === 1 and
  *       every carrier member a function — a compiled preload that dropped it
@@ -38,15 +43,10 @@
  *       packages/desktop/test/ipc/desktop-carrier-surface.test.ts and the
  *       compiled artifact is byte-compared with the source by
  *       verify-artifact-freshness, so a third source-text comparison would only
- *       duplicate (and break on preload refactors) without adding a fact;
- *   (c) when a real electron-builder mac product is staged
- *       (`packages/desktop/release/mac-arm64/dsh-chamber.app`, or the app named
- *       by `DSH_CHAMBER_ELECTRON_APP`), asserts the packaged `.lproj/locale.pak`
- *       resources for every `build.electronLanguages` entry survive
- *       (app-builder-lib's matcher can delete `zh_CN.lproj` while the
- *       config said `zh-CN`; dist/ carries no .lproj, so only a real product
- *       can be asserted — the mac packaging rehearsal calls this gate right
- *       after electron-builder, and afterPack runs the same fail-closed check).
+ *       duplicate (and break on preload refactors) without adding a fact.
+ *
+ * Electron packaging is Windows-only (2026-12), so the old packaged-mac-app
+ * locale assertion and its `DSH_CHAMBER_ELECTRON_APP` discovery are gone.
  *
  * Discipline: with BOTH artifacts absent the gate prints a loud `SKIP:` and
  * exits 0 (a fresh checkout has no build). When either artifact exists the
@@ -61,24 +61,21 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../lib/cli.mjs'
 import vm from 'node:vm'
-import { verifyPackagedMacLocales } from '../../../packages/desktop/scripts/after-pack-adhoc-sign.mjs'
 import { FACTORY_TO_NAMESPACE } from './verify-shim-payload-shape.mjs'
 
 export const DESKTOP_DIST_ENV = 'DSH_CHAMBER_DESKTOP_DIST'
-export const MAC_APP_ENV = 'DSH_CHAMBER_ELECTRON_APP'
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 export const DEFAULT_DESKTOP_DIST = join(REPO_ROOT, 'packages', 'desktop', 'dist')
-export const DEFAULT_RELEASE_DIR = join(REPO_ROOT, 'packages', 'desktop', 'release')
 
 /** The 4 info scalars of the frozen `window.dshChamber` surface. */
 export const BRIDGE_SCALAR_KEYS = ['controlPlaneUrl', 'dshVersion', 'version', 'platform']
-/** The 9 namespaces, single-sourced from the payload gate's factory mapping. */
+/** The 12 namespaces, single-sourced from the payload gate's factory mapping. */
 export const BRIDGE_NAMESPACE_KEYS = Object.values(FACTORY_TO_NAMESPACE).sort()
 
 /**
@@ -99,39 +96,6 @@ export function resolveDesktopDist(env = process.env, cwd = process.cwd()) {
   const configured = typeof env[DESKTOP_DIST_ENV] === 'string' ? env[DESKTOP_DIST_ENV].trim() : ''
   if (configured !== '') return isAbsolute(configured) ? configured : resolve(cwd, configured)
   return DEFAULT_DESKTOP_DIST
-}
-
-/**
- * Locate the packaged mac app whose locale resources must be asserted.
- * `dist/` carries no `.lproj` at all, so the only place the
- * electronLanguages deletion bug is visible is a real electron-builder product:
- *
- *   - `DSH_CHAMBER_ELECTRON_APP` (absolute or cwd-relative) is authoritative and
- *     must exist — an explicitly named product that vanished is a failure;
- *   - otherwise the staged `packages/desktop/release/mac-arm64/dsh-chamber.app`
- *     (any `mac*` output dir) is used when one exists (the mac packaging
- *     rehearsal calls this gate right after electron-builder; a fresh checkout
- *     has none).
- * @param {NodeJS.ProcessEnv} env - process environment.
- * @param {string} releaseDir - electron-builder output root to scan.
- * @returns {string | null} absolute app path, or null when no product is staged.
- */
-export function resolvePackagedMacApp(env = process.env, releaseDir = DEFAULT_RELEASE_DIR) {
-  const configured = typeof env[MAC_APP_ENV] === 'string' ? env[MAC_APP_ENV].trim() : ''
-  if (configured !== '') {
-    const appPath = isAbsolute(configured) ? configured : resolve(process.cwd(), configured)
-    if (!existsSync(appPath)) {
-      throw new Error(`${MAC_APP_ENV} points at a missing app bundle: ${appPath}`)
-    }
-    return appPath
-  }
-  if (!existsSync(releaseDir)) return null
-  for (const entry of readdirSync(releaseDir)) {
-    if (!entry.startsWith('mac')) continue
-    const candidate = join(releaseDir, entry, 'dsh-chamber.app')
-    if (existsSync(candidate)) return candidate
-  }
-  return null
 }
 
 /**
@@ -192,6 +156,10 @@ const shutdown = async () => {
 }
 process.on('SIGTERM', () => { void shutdown() })
 process.on('SIGINT', () => { void shutdown() })
+process.stdin.resume()
+process.stdin.on('end', () => { void shutdown() })
+process.stdin.on('close', () => { void shutdown() })
+process.stdin.on('error', () => { void shutdown() })
 `
 
 /**
@@ -203,7 +171,7 @@ export async function bootCompiledControlPlane({ nodeBinary, entry, stateDir, ti
   const child = spawn(nodeBinary, ['--input-type=module', '-e', CONTROL_PLANE_BOOT_WRAPPER], {
     cwd: dirname(entry),
     env: { ...process.env, DSH_ELECTRON_CP_ENTRY: entry, DSH_ELECTRON_CP_STATE: stateDir },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
   let stdout = ''
   let stderr = ''
@@ -243,7 +211,10 @@ export async function bootCompiledControlPlane({ nodeBinary, entry, stateDir, ti
     } catch {
       throw new Error(`compiled control-plane /health is not JSON: ${body.slice(0, 200)}`)
     }
-    child.kill('SIGTERM')
+    // Close stdin (EOF): the wrapper's portable shutdown path runs plane.stop()
+    // and exits 0 on POSIX and Windows. child.kill('SIGTERM') is abrupt on Windows.
+    child.stdin.on('error', () => {})
+    child.stdin.end()
     // The 10s grace timer must be cleared once the child exits: an uncancelled
     // timer keeps the caller alive for its full window (the smoke ran inside a
     // node:test file, so the leaked handle delayed the whole suite by 10s).
@@ -255,7 +226,7 @@ export async function bootCompiledControlPlane({ nodeBinary, entry, stateDir, ti
       }),
     ]).finally(() => { clearTimeout(graceTimer) })
     if (outcome.code !== 0) {
-      throw new Error(`compiled control-plane SIGTERM exit was ${String(outcome.code)} signal ${String(outcome.signal)}, expected 0 (graceful shutdown)\n---- stderr tail ----\n${stderr.slice(-800)}`)
+      throw new Error(`compiled control-plane shutdown exit was ${String(outcome.code)} signal ${String(outcome.signal)}, expected 0 (graceful shutdown)\n---- stderr tail ----\n${stderr.slice(-800)}`)
     }
     return { port: ready.port, health }
   } finally {
@@ -333,7 +304,7 @@ export async function inspectPreloadSurface(preloadSource, options = {}) {
 }
 
 /**
- * Assert the exposed bridge is the frozen surface: 4 scalars + 9 namespaces;
+ * Assert the exposed bridge is the frozen surface: 4 scalars + every bridge namespace;
  * every member is a function; every `on*` member returns an unsubscribe.
  * @param {unknown} bridge - `contextBridge.exposeInMainWorld('dshChamber', bridge)` value.
  * @param {{ expectedScalars?: Record<string, unknown> }} [options] - scalar assertions.
@@ -360,6 +331,19 @@ export function assertFrozenPreloadSurface(bridge, { expectedScalars } = {}) {
       throw new Error(`preload namespace ${namespace} is not an object (got ${String(value)})`)
     }
     for (const [name, member] of Object.entries(value)) {
+      if (namespace === 'browser' && name === 'events') {
+        // browser.events wraps the four push subscriptions (same channels as the
+        // flat on* aliases); it is a container, not a separate counted member.
+        if (member === null || typeof member !== 'object') {
+          throw new Error(`preload namespace ${namespace}.events is not an object (got ${String(member)})`)
+        }
+        for (const [eventName, eventMember] of Object.entries(member)) {
+          if (typeof eventMember !== 'function') {
+            throw new Error(`preload namespace ${namespace}.events.${eventName} is not a function (got ${typeof eventMember})`)
+          }
+        }
+        continue
+      }
       if (typeof member !== 'function') {
         throw new Error(`preload namespace ${namespace}.${name} is not a function (got ${typeof member})`)
       }
@@ -417,16 +401,13 @@ export function assertFrozenDesktopCarrier(carrier, { protocolVersion = DESKTOP_
 
 /**
  * Run the gate. Returns a verdict instead of exiting so tests can call it.
- * @param {{ desktopDist?: string, nodeBinary?: string, log?: Function, packagedMacApp?: string | null }} [options] - inputs.
- * `packagedMacApp` (undefined = discover, null = assert none) is the staged
- * electron-builder mac product whose locale resources must be intact.
- * @returns {Promise<{ action: 'skip', reason: string } | { action: 'run', port: number, members: number, carrierMembers: number, health: unknown, locales: string[] }>} verdict.
+ * @param {{ desktopDist?: string, nodeBinary?: string, log?: Function }} [options] - inputs.
+ * @returns {Promise<{ action: 'skip', reason: string } | { action: 'run', port: number, members: number, carrierMembers: number, health: unknown }>} verdict.
  */
 export async function runElectronArtifactSmoke({
   desktopDist = resolveDesktopDist(),
   nodeBinary = process.execPath,
   log = console.log,
-  packagedMacApp,
 } = {}) {
   const controlPlaneEntry = join(desktopDist, 'control-plane', 'index.js')
   const preloadEntry = join(desktopDist, 'preload.cjs')
@@ -467,18 +448,7 @@ export async function runElectronArtifactSmoke({
       throw new Error('compiled preload never invoked dsh-chamber:info — the exposure branch was not exercised')
     }
     log(`electron-artifacts: control-plane booted on port ${boot.port} and answered /health; preload exposed ${surface.namespaces} namespaces / ${surface.members} members and the dshDesktop carrier (${carrier.namespaces} namespaces / ${carrier.members} members)`)
-    // When a real electron-builder mac product is staged, the locale
-    // resources Electron loads its UI strings from are part of the product
-    // assertion — app-builder-lib's electronLanguages matcher can delete a
-    // declared language (zh-CN vs the on-disk zh_CN) with no other gate seeing
-    // it (dist has no .lproj). The packaging test suite pins the same helper.
-    const macApp = packagedMacApp === undefined ? resolvePackagedMacApp() : packagedMacApp
-    let locales = []
-    if (macApp !== null) {
-      locales = verifyPackagedMacLocales(macApp).checked
-      log(`electron-artifacts: packaged mac locale resources verified (${macApp})`)
-    }
-    return { action: 'run', port: boot.port, members: surface.members, carrierMembers: carrier.members, health: boot.health, locales }
+    return { action: 'run', port: boot.port, members: surface.members, carrierMembers: carrier.members, health: boot.health }
   } finally {
     rmSync(stateDir, { recursive: true, force: true })
   }

@@ -26,13 +26,13 @@ import {
   NotificationSourceProofs,
   REMOTE_SOURCE_FINGERPRINT_PATTERN,
   claimNotificationDetailed,
+  classifyNativeNotificationFailure,
   decideNotification,
   describeNativeNotificationFailure,
   interpretNativeNotificationReply,
   notificationDeliveryKey,
   notificationSuppressionError,
   notificationWindowAttended,
-  shouldFocusApplicationBeforeShowing,
   showNativeNotificationHonestly,
   validateNotificationRequest,
 } from '../../notifications.ts';
@@ -453,7 +453,7 @@ test('notificationWindowAttended: the focused edge is the one notification atten
   // 宿主 edge 负责异常安全（探测异常 ≡ 未聚焦）；本 helper 是纯委托：不吞错、不伪造 false。
   assert.throws(() => notificationWindowAttended({ isFocused: () => { throw new Error('probe boom') } }), /probe boom/)
 })
-test('shell-ipc-delivery: the skip receipt keeps the frozen shape and names the decision reason', () => {
+test('shell-ipc-delivery: the skip receipt keeps the locked shape and names the decision reason', () => {
   const source = stripComments(readFileSync(new URL('../../shell-ipc-delivery.ts', import.meta.url), 'utf8'))
   // 唯一注意力取数点：focused 事实经 helper 进入（Swift key&&foregroundAllowed / Electron visible&&focused），
   // 不得在裁决侧裸读 edge。
@@ -461,7 +461,7 @@ test('shell-ipc-delivery: the skip receipt keeps the frozen shape and names the 
     'the focused fact enters through the one attention helper')
   assert.ok(!source.includes('edges.isFocused()'), 'no bare focus probe outside the helper')
   // 回执形状 {shown,outcome,error?} 不变；decision.reason 只并入既有 error 文本（design 19 §4.1），
-  // 不新增字段（冻结 preload.cts / global.d.ts 镜像与 ipc-surface-mirror golden 零变化）。
+  // 不新增字段（锁定 preload.cts / global.d.ts 镜像与 ipc-surface-mirror golden 零变化）。
   assert.ok(source.includes('error: notificationSuppressionError(decision.reason)'),
     'the skip reply formats decision.reason through the one suppression helper')
   assert.ok(!source.includes('notification suppressed by settings or window focus'),
@@ -862,11 +862,6 @@ test('showNativeNotificationHonestly rolls back partial listener setup and conta
   hostileCleanup.removeListener = () => { throw new Error('removeListener boom') }
   assert.deepEqual(await showNativeNotificationHonestly(hostileCleanup, 20), { shown: true })
 })
-test('Darwin application focus policy is explicit and platform-scoped', () => {
-  assert.equal(shouldFocusApplicationBeforeShowing('darwin'), true)
-  assert.equal(shouldFocusApplicationBeforeShowing('linux'), false)
-  assert.equal(shouldFocusApplicationBeforeShowing('win32'), false)
-})
 test('validateNotificationRequest: accepts a valid payload', () => {
   const valid = validateNotificationRequest(makeRequest());
   assert.ok(valid.ok);
@@ -1072,36 +1067,47 @@ test('BoundedActiveNotifications: entries() yields live insertion-ordered pairs 
 });
 
 // ---------------------------------------------------------------------------
-// Electron 侧 macOS 通知授权的诚实面——主进程没有授权查询/申请 API，
-// 授权状态只经 addNotificationRequest 的 completion handler 回话（非 nil
-// error → 原生 failed 事件）。唯一可得的诚实面 = 把 OS 拒绝投递/限时无回执
-// 如实表述为「可能未授权/被抑制」；预检查询/申请仍是登记在案的残余。
+// Electron 通知投递失败的诚实面（Windows）：只保留 OS/本地原文（空 detail
+// 归一为 'no detail'），不回填已移除的 macOS Electron 授权/抑制归因。
 // ---------------------------------------------------------------------------
-test('S-44 describeNativeNotificationFailure: OS refusal/doubt is named honestly, local artifacts are not', () => {
-  const refused = describeNativeNotificationFailure('darwin', 'failed', 'Notifications are not allowed for this application.');
-  assert.match(refused, /authorization may be denied/);
-  assert.match(refused, /Notifications are not allowed for this application./, 'the OS text must be preserved verbatim');
-  const timedOut = describeNativeNotificationFailure('darwin', 'timed-out', 'notification show timed out');
-  assert.match(timedOut, /authorization may be denied/);
-  assert.match(timedOut, /Focus\/Do Not Disturb/);
-  assert.match(timedOut, /notification show timed out/);
-  // Local construction/eviction failures are NOT an OS authorization verdict
-  // (a capped-registry eviction closes before show; a listener throw is our bug).
-  assert.equal(describeNativeNotificationFailure('darwin', 'threw', 'listener boom'), 'listener boom');
-  assert.equal(describeNativeNotificationFailure('darwin', 'closed', 'notification closed before show'), 'notification closed before show');
-  assert.equal(describeNativeNotificationFailure('darwin', undefined, 'plain'), 'plain');
-  // Non-darwin keeps the raw error (Windows' failed is a delivery error, not auth).
+test('S-44 describeNativeNotificationFailure: keeps raw OS/local detail without macOS authorization rewording', () => {
   assert.equal(describeNativeNotificationFailure('win32', 'failed', 'toast failed'), 'toast failed');
-  assert.equal(describeNativeNotificationFailure('linux', 'timed-out', 'timeout'), 'timeout');
-  // An empty OS detail still has to describe the failure itself.
-  assert.match(describeNativeNotificationFailure('darwin', 'failed', '   '), /no detail/);
+  assert.equal(describeNativeNotificationFailure('win32', 'timed-out', 'timeout'), 'timeout');
+  assert.equal(describeNativeNotificationFailure('win32', 'threw', 'listener boom'), 'listener boom');
+  assert.equal(describeNativeNotificationFailure('win32', 'closed', 'notification closed before show'), 'notification closed before show');
+  assert.equal(describeNativeNotificationFailure('win32', undefined, 'plain'), 'plain');
+  assert.match(describeNativeNotificationFailure('win32', 'failed', '   '), /no detail/);
 });
-test('S-44 electron-edges routes every macOS delivery failure through the honest describer', () => {
+test('S-44 classifyNativeNotificationFailure: Windows OS policy refusals are permanent like Swift denied, others stay retryable default', () => {
+  assert.equal(
+    classifyNativeNotificationFailure('win32', 'failed', 'Notification failed - Settings prevent the notification from being delivered. (HRESULT: -2143420143)'),
+    'permanent',
+  );
+  assert.equal(
+    classifyNativeNotificationFailure('win32', 'failed', 'Notification failed - Settings prevent the notification type from being delivered. (HRESULT: -2143420140)'),
+    'permanent',
+  );
+  assert.equal(
+    classifyNativeNotificationFailure('win32', 'failed', 'Notification failed - Application capabilities prevent the notification from being delivered. (HRESULT: -2143420142)'),
+    'permanent',
+  );
+  assert.equal(
+    classifyNativeNotificationFailure('win32', 'failed', 'Notification failed - The notification platform does not have the proper privileges to complete the request. (HRESULT: -2143419896)'),
+    'permanent',
+  );
+  assert.equal(classifyNativeNotificationFailure('win32', 'timed-out', 'Settings prevent the notification from being delivered.'), undefined);
+  assert.equal(classifyNativeNotificationFailure('win32', 'failed', 'Notification failed - The notification platform is unavailable. (HRESULT: -2143420155)'), undefined);
+  assert.equal(classifyNativeNotificationFailure('win32', 'failed', 'toast failed'), undefined);
+  assert.equal(classifyNativeNotificationFailure('freebsd', 'failed', 'Settings prevent the notification from being delivered.'), undefined);
+});
+test('S-44 electron-edges routes every Electron delivery failure through the honest describer', () => {
   // electron-edges imports electron, so the wiring is pinned on comment-stripped
   // source: the raw outcome must be translated before core's claim release.
   const source = stripComments(readFileSync(new URL('../../electron/electron-edges.ts', import.meta.url), 'utf8'));
   assert.match(source, /describeNativeNotificationFailure\(process\.platform, outcome\.reason, outcome\.error\)/,
-    'the NOTIFY host leg must surface why the OS refused/never confirmed the banner');
+    'the NOTIFY host leg must surface the OS failure verbatim');
   assert.match(source, /showNativeNotificationHonestly\(created\)/,
     'the honest-show settlement must remain the single source of the outcome');
+  assert.doesNotMatch(source, /darwin/i, 'Electron macOS support was removed from the HostEdges edge');
+  assert.doesNotMatch(source, /sound\s*:/, 'Electron notifications carry no macOS sound option');
 });

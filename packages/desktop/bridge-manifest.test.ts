@@ -193,7 +193,7 @@ test('⑤ 方向抽查：invoke/push 归属与主进程及 Swift 注册一致', 
     'desktop_ssh_instances_changed',
     'dsh-chamber:runtime-state-changed',
     'dsh-chamber:renderer-stall-evidence',
-    // Swift-only browser namespace pushes (design 28 v3 §3, whitelist §5.2).
+    // Browser namespace pushes (design 28 v3 §3; both Electron sides register them).
     'dsh-chamber:browser-state',
     'dsh-chamber:browser-open-requested',
     'dsh-chamber:browser-input',

@@ -17,10 +17,23 @@ import {
   RENDERER_RECOVERY_MAX_RELOADS,
   RENDERER_RECOVERY_WINDOW_MS,
   noteRendererReload,
+  shouldRecoverMainFrameLoadFailure,
   shouldReloadAfterChildProcessGone,
   shouldReloadAfterCrash,
   shouldScheduleHangReload,
+  shouldWriteRendererGoneCrashReport,
 } from '../../shell-core.ts'
+import {
+  MAX_RENDERER_FAILURE_CONTEXT_CHARS,
+  createMainFrameLoadFailure,
+  createPreloadFailure,
+  formatRendererFailureContext,
+} from '../../renderer-failure-context.ts'
+import {
+  decideQuitFinalization,
+  decideRecoveryUpdateGuard,
+  finalizeQuitUpdateRace,
+} from '../../quit-update-race.ts'
 import type { RuntimePhase } from '@dsh-chamber/dsh-runtime'
 import { balancedBlock } from './source-blocks.ts'
 
@@ -218,6 +231,18 @@ test('G21 renderer recovery: crash and hang gates', () => {
   assert.equal(shouldScheduleHangReload(true), true)
   assert.equal(RENDERER_HANG_RELOAD_DELAY_MS, 15_000)
   assert.equal(RENDERER_CRASH_RELOAD_DELAY_MS, 500)
+  // P2 crash-report hygiene: only real abnormal renderer exits write crash-*.log.
+  assert.equal(shouldWriteRendererGoneCrashReport('clean-exit', false), false)
+  assert.equal(shouldWriteRendererGoneCrashReport('clean-exit', true), false, 'clean exit never reports')
+  assert.equal(shouldWriteRendererGoneCrashReport('crashed', true), false, 'quit in flight never reports')
+  for (const reason of ['crashed', 'oom', 'killed', 'launch-failed', 'integrity-failure']) {
+    assert.equal(shouldWriteRendererGoneCrashReport(reason, false), true, `${reason} is a real abnormal exit`)
+  }
+  // P2 main-frame fatal recovery: aborted navigation (-3), quit and destroyed windows are ignored.
+  assert.equal(shouldRecoverMainFrameLoadFailure(-3, false, false), false, 'ERR_ABORTED is normal navigation')
+  assert.equal(shouldRecoverMainFrameLoadFailure(-105, false, false), true)
+  assert.equal(shouldRecoverMainFrameLoadFailure(-105, true, false), false, 'quit in flight never reloads')
+  assert.equal(shouldRecoverMainFrameLoadFailure(-105, false, true), false, 'destroyed window never reloads')
 })
 test('G21 renderer recovery: main.ts routes every decision through the shared policy', () => {
   // The main process cannot be imported here (it loads electron); this lock keeps
@@ -233,6 +258,138 @@ test('G21 renderer recovery: main.ts routes every decision through the shared po
   assert.match(main, /RENDERER_HANG_RELOAD_DELAY_MS/)
   assert.match(main, /RENDERER_RECOVERY_MAX_RELOADS/)
   assert.doesNotMatch(main, /if \(now - reloadWindowStart > 60_000\)/, 'the inline budget must stay extracted')
+})
+
+test('renderer failure context: bounded main-frame/preload summary for fatal recovery', () => {
+  assert.equal(formatRendererFailureContext({}), '')
+  const mainFailure = createMainFrameLoadFailure(-105, 'ERR_NAME_NOT_RESOLVED', 'http://127.0.0.1:17500/', true)
+  assert.deepEqual(mainFailure, {
+    errorCode: -105,
+    description: 'ERR_NAME_NOT_RESOLVED',
+    validatedURL: 'http://127.0.0.1:17500/',
+    isMainFrame: true,
+  })
+  const preloadFailure = createPreloadFailure('/tmp/preload.cjs', 'SyntaxError: boom')
+  const onlyLoad = formatRendererFailureContext({ loadFailure: mainFailure })
+  assert.match(onlyLoad, /主 frame 加载失败：errorCode=-105 description=ERR_NAME_NOT_RESOLVED url=http:\/\/127\.0\.0\.1:17500\/ isMainFrame=true/u)
+  assert.doesNotMatch(onlyLoad, /preload 失败/u)
+  const both = formatRendererFailureContext({ loadFailure: mainFailure, preloadFailure })
+  assert.match(both, /主 frame 加载失败/u)
+  assert.match(both, /preload 失败：path=\/tmp\/preload\.cjs error=SyntaxError: boom/u)
+  // Bounded: huge hostile fields and control characters are capped/normalized.
+  const huge = createMainFrameLoadFailure(1, 'x'.repeat(10_000), '\u0000'.repeat(100) + 'u'.repeat(10_000), true)
+  const formatted = formatRendererFailureContext({
+    loadFailure: huge,
+    preloadFailure: createPreloadFailure('p'.repeat(10_000), 'e'.repeat(10_000)),
+  })
+  assert.ok([...formatted].length <= MAX_RENDERER_FAILURE_CONTEXT_CHARS, 'formatted context is capped')
+  assert.ok(!formatted.includes('\u0000'), 'control characters are stripped from labels')
+  assert.ok(huge.description.length < 1_000 && huge.validatedURL.length < 1_000, 'fields are bounded first')
+})
+
+test('quit update race: late update pending re-enters protection once, then blocks; prepared allows', () => {
+  assert.equal(decideQuitFinalization({ updateDownloadReady: false, updateInstallReady: false, retryUsed: false }), 'allow')
+  assert.equal(decideQuitFinalization({ updateDownloadReady: true, updateInstallReady: true, retryUsed: false }), 'allow')
+  assert.equal(decideQuitFinalization({ updateDownloadReady: true, updateInstallReady: false, retryUsed: false }), 'retry-protection')
+  assert.equal(decideQuitFinalization({ updateDownloadReady: true, updateInstallReady: false, retryUsed: true }), 'block')
+  assert.equal(decideRecoveryUpdateGuard({ action: 'restart', updateDownloadReady: true, updateInstallReady: false, retryUsed: false }), 'block')
+  assert.equal(decideRecoveryUpdateGuard({ action: 'safe-mode-restart', updateDownloadReady: true, updateInstallReady: true, retryUsed: false }), 'block')
+  assert.equal(decideRecoveryUpdateGuard({ action: 'disable-plugins', updateDownloadReady: false, updateInstallReady: false, retryUsed: true }), 'allow')
+  assert.equal(decideRecoveryUpdateGuard({ action: 'exit', updateDownloadReady: true, updateInstallReady: false, retryUsed: false }), 'retry-protection')
+  assert.equal(decideRecoveryUpdateGuard({ action: 'exit', updateDownloadReady: true, updateInstallReady: true, retryUsed: false }), 'allow')
+  assert.equal(decideRecoveryUpdateGuard({ action: 'exit', updateDownloadReady: true, updateInstallReady: false, retryUsed: true }), 'block')
+
+  // Behavior: each finalization resamples immediately; a late download (first pass)
+  // requests re-entry, a second late sample blocks instead of looping, prepared allows.
+  let updateDownloadReady = false
+  let updateInstallReady = false
+  const calls: string[] = []
+  const hooks = {
+    currentUpdateDownloadReady: () => { calls.push('resample-update'); return updateDownloadReady },
+    currentUpdateInstallReady: () => { calls.push('resample-install'); return updateInstallReady },
+    allow: () => { calls.push('allow') },
+    retryProtection: () => { calls.push('retry') },
+    block: () => { calls.push('block') },
+  }
+  assert.equal(finalizeQuitUpdateRace(false, hooks), 'allow')
+  assert.deepEqual(calls, ['resample-update', 'resample-install', 'allow'])
+  calls.length = 0
+  updateDownloadReady = true
+  assert.equal(finalizeQuitUpdateRace(false, hooks), 'retry-protection')
+  assert.deepEqual(calls, ['resample-update', 'resample-install', 'retry'])
+  calls.length = 0
+  assert.equal(finalizeQuitUpdateRace(true, hooks), 'block')
+  assert.deepEqual(calls, ['resample-update', 'resample-install', 'block'])
+  calls.length = 0
+  updateInstallReady = true
+  assert.equal(finalizeQuitUpdateRace(true, hooks), 'allow')
+  assert.deepEqual(calls, ['resample-update', 'resample-install', 'allow'])
+})
+
+test('quit update race: an update completing during an await is rescanned and re-protected', async () => {
+  let updateDownloadReady = false
+  let updateInstallReady = false
+  const events: string[] = []
+  const inspect = async (): Promise<void> => {
+    await Promise.resolve()
+    updateDownloadReady = true
+  }
+  await inspect()
+  const decision = finalizeQuitUpdateRace(false, {
+    currentUpdateDownloadReady: () => { events.push('resample'); return updateDownloadReady },
+    currentUpdateInstallReady: () => updateInstallReady,
+    allow: () => { events.push('allow') },
+    retryProtection: () => { events.push('retry') },
+    block: () => { events.push('block') },
+  })
+  assert.equal(decision, 'retry-protection')
+  assert.deepEqual(events, ['resample', 'retry'])
+  // After the re-entered protection flow prepares the install token, finalization allows.
+  updateInstallReady = true
+  events.length = 0
+  const allowed = finalizeQuitUpdateRace(true, {
+    currentUpdateDownloadReady: () => { events.push('resample'); return updateDownloadReady },
+    currentUpdateInstallReady: () => updateInstallReady,
+    allow: () => { events.push('allow') },
+    retryProtection: () => { events.push('retry') },
+    block: () => { events.push('block') },
+  })
+  assert.equal(allowed, 'allow')
+  assert.deepEqual(events, ['resample', 'allow'])
+})
+
+test('quit update race: Force after task-facts failure still resamples late update (no direct allow)', async () => {
+  let updateDownloadReady = false
+  let installReady = false
+  const events: string[] = []
+  const inspectFailure = async (): Promise<void> => {
+    await Promise.resolve()
+    throw new Error('update-tasks-unavailable')
+  }
+  await inspectFailure().catch(() => undefined)
+  // Download completes during the unavailable-facts dialog await; user picks Force.
+  updateDownloadReady = true
+  const decision = finalizeQuitUpdateRace(false, {
+    currentUpdateDownloadReady: () => { events.push('resample'); return updateDownloadReady },
+    currentUpdateInstallReady: () => installReady,
+    allow: () => { events.push('allow') },
+    retryProtection: () => { events.push('retry') },
+    block: () => { events.push('block') },
+  })
+  assert.equal(decision, 'retry-protection')
+  assert.deepEqual(events, ['resample', 'retry'])
+  // Re-entered protection prepares the install token; finalization then allows.
+  installReady = true
+  events.length = 0
+  const allowed = finalizeQuitUpdateRace(true, {
+    currentUpdateDownloadReady: () => { events.push('resample'); return updateDownloadReady },
+    currentUpdateInstallReady: () => installReady,
+    allow: () => { events.push('allow') },
+    retryProtection: () => { events.push('retry') },
+    block: () => { events.push('block') },
+  })
+  assert.equal(allowed, 'allow')
+  assert.deepEqual(events, ['resample', 'allow'])
 })
 
 test('the frame watchdog exposes strike counters for the page evidence push', () => {
@@ -366,7 +523,7 @@ test('P-20 main.ts: applyLaunchAtLogin reads the OS state back before reporting 
     'the read-back verdict must go through the tested predicate')
   assert.doesNotMatch(fn, /setLoginItemSettings\(\{ openAtLogin: enabled \}\);\s*return \{ ok: true \}/,
     'the write must not answer ok:true without the read-back')
-  assert.match(fn, /if \(existsSync\(desktopFile\) !== enabled\)/,
-    'the Linux file leg must verify its own post-write state')
+  assert.match(fn, /if \(process\.platform !== 'win32'\) \{\s*return \{ ok: false, error: 'login autostart is only supported on Windows' \};\s*\}/,
+    'Linux Electron is removed: non-Windows honestly reports unsupported')
 })
 

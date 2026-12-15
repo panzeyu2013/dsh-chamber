@@ -9,9 +9,7 @@
  *  ④ edit() 真落盘（内存 storage 收到 JSON）、revision 换代后旧键不再命中；
  *  ⑤ closeWindow 的 revision/focus 门与 recording 的菜单抑制形态；
  *  ⑥ desktopKeyEvent 透传 Electron 事实并标注 frame/window；
- *  ⑦ linux 主文档命中不进原生投递段（不 preventDefault、不投递；菜单抑制不变）；
- *  ⑧ linux 嵌入式 frame 命中仍按 upstream 转发（主文档走 DOM、frame 转发）；
- *  ⑨ windows/macos 的原生投递与 chord/priority 分支不落 Linux 门；
+ *  ⑨ windows/macos 的原生投递与 chord/priority 分支（Linux Electron 已移除）；
  *  ⑩ 形状缺 parseShortcutEdit 的 protocol 候选在加载期被拒（不半接线、名字进错误）；
  *  ⑪ N-ctx 偏差证据锁：命令目录是窗口级单槽（末位实例 get() 独占 match），
  *     投递 input 只带共享 revision、无实例身份（按活动源路由时本用例必须被替换）。
@@ -139,9 +137,6 @@ const SINGLE = [
 const CHORD = [
   { id: 'test.chord', defaults: { 'desktop:macos': { code: 'KeyK', secondCode: 'KeyO', modifiers: ['primary'] } } },
 ]
-const LINUX = [
-  { id: 'test.open', defaults: { 'desktop:linux': { code: 'KeyK', modifiers: ['control'] } } },
-]
 const WINDOWS = [
   { id: 'test.open', defaults: { 'desktop:windows': { code: 'KeyK', modifiers: ['primary'] } } },
 ]
@@ -241,57 +236,7 @@ test('⑥ desktopKeyEvent 透传 Electron 事实并标注 frame/window', () => {
   assert.equal(fact.windowActive, false)
 })
 
-treeTest('⑦ linux：主文档命中组合不进原生投递段（upstream scopedDesktop 门）', async () => {
-  const { bridge } = await makeBridge('linux')
-  const snapshot = await bridge.get(LINUX)
-  assert.equal(snapshot.status, 'ready')
-
-  // 旧缺陷负控：修复前这里 match 直接抬 priority ⇒ preventDefault + 原生 input，
-  // 命中组合的 DOM keydown 被吞（fixed 序列面收不到键）。
-  const hit = bridge.handleKeyEvent(keyEvent({ control: true }))
-  assert.equal(hit.preventDefault, false, 'Linux 主文档命中不得 preventDefault（键必须留给 DOM 分发）')
-  assert.equal(hit.input, null, 'Linux 主文档不得产出 native input')
-  assert.equal(hit.ignoreMenuShortcuts, true, '命中仍压住菜单加速器（upstream keyboard.ts:151）')
-
-  const repeat = bridge.handleKeyEvent(keyEvent({ control: true, isAutoRepeat: true }))
-  assert.equal(repeat.preventDefault, false)
-  assert.equal(repeat.input, null)
-
-  const release = bridge.handleKeyEvent(keyEvent({ type: 'keyUp', control: true }))
-  assert.equal(release.preventDefault, false)
-  assert.equal(release.input, null)
-
-  const miss = bridge.handleKeyEvent(keyEvent({ key: 'j', code: 'KeyJ', control: true }))
-  assert.equal(miss.preventDefault, false)
-  assert.equal(miss.input, null)
-  assert.equal(miss.ignoreMenuShortcuts, false)
-})
-
-treeTest('⑧ linux：嵌入式 frame 命中仍转发（主文档 DOM + frame 原生转发）', async () => {
-  const { bridge } = await makeBridge('linux')
-  await bridge.get(LINUX)
-
-  const hit = bridge.handleKeyEvent(keyEvent({ control: true, frameName: 'html-preview' }))
-  assert.equal(hit.preventDefault, true)
-  assert.ok(hit.input !== null)
-  assert.equal(hit.input.kind, 'iframe')
-  assert.equal(hit.input.frameName, 'html-preview')
-  if (hit.input.kind !== 'iframe') throw new Error('unreachable')
-  assert.equal(hit.input.code, 'KeyK')
-  assert.equal(hit.input.control, true)
-  assert.equal(hit.input.repeat, false)
-
-  // upstream keyboard.ts:182-184：命中先 preventDefault，keyUp/char 不再 send。
-  const release = bridge.handleKeyEvent(keyEvent({ type: 'keyUp', control: true, frameName: 'html-preview' }))
-  assert.equal(release.preventDefault, true)
-  assert.equal(release.input, null)
-
-  const miss = bridge.handleKeyEvent(keyEvent({ key: 'j', code: 'KeyJ', control: true, frameName: 'html-preview' }))
-  assert.equal(miss.preventDefault, false)
-  assert.equal(miss.input, null)
-})
-
-treeTest('⑨ windows/macos 不受 Linux 门影响：主文档命中仍原生投递', async () => {
+treeTest('⑨ windows/macos：主文档命中仍原生投递', async () => {
   const { bridge: windows } = await makeBridge('windows')
   await windows.get(WINDOWS)
   const hit = windows.handleKeyEvent(keyEvent({ control: true }))
@@ -306,7 +251,7 @@ treeTest('⑨ windows/macos 不受 Linux 门影响：主文档命中仍原生投
   const first = macos.handleKeyEvent(keyEvent({ meta: true }))
   assert.equal(first.input, null)
   const second = macos.handleKeyEvent(keyEvent({ key: 'o', code: 'KeyO', meta: true }))
-  assert.ok(second.input !== null, 'macOS chord/priority 分支必须留在 Linux 门之外')
+  assert.ok(second.input !== null, 'macOS chord/priority 分支保持原生投递')
   assert.equal(second.preventDefault, true)
 })
 

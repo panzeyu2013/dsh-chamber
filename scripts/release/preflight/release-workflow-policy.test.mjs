@@ -76,10 +76,8 @@ const validation = between('\n  validation:', '\n  validation-metadata:')
   .split('\n')
   .filter((line) => !/^[ \t]*#/.test(line))
   .join('\n')
-const gatewayBuild = between('\n  build-gateway:', '\n  build-macos:')
-const macBuild = between('\n  build-macos:', '\n  build-windows:')
-const windowsBuild = between('\n  build-windows:', '\n  build-linux:')
-const linuxBuild = between('\n  build-linux:', '\n  build-swift:')
+const gatewayBuild = between('\n  build-gateway:', '\n  build-windows:')
+const windowsBuild = between('\n  build-windows:', '\n  build-swift:')
 // 整行注释必须先剥掉，否则被 `#` 注释掉的命令仍能满足锚点断言（notarytool 提交被注释后测试仍绿）；所有 swiftBuild.* 断言只看代码行。
 const swiftBuild = between('\n  build-swift:', '\n  finalize-release:')
   .split('\n')
@@ -112,8 +110,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     assert.ok(swiftKey.includes(part), `the SwiftPM cache key must include ${part}`)
   }
   assert.match(workflow, /uses: \.\/\.github\/actions\/swift-package-cache\n\s+with:\n\s+profile: app/)
-  assert.match(cacheKeys, /key: electron-toolchain-macos-\$\{\{ hashFiles\('packages\/desktop\/package\.json'\) \}\}/,
-    'the macOS electron-toolchain cache key must hash desktop package.json')
+  assert.doesNotMatch(cacheKeys, /electron-toolchain-macos-/,
+    'macOS Electron was removed; no macOS electron-toolchain cache key may remain')
   assert.match(cacheKeys, /key: electron-toolchain-windows-\$\{\{ hashFiles\('packages\/desktop\/package\.json'\) \}\}/,
     'the Windows electron-toolchain cache key must hash desktop package.json')
   // ensure:artifacts already builds every artifact group on a clean runner; the
@@ -171,8 +169,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // --- Swift native shell leg (design 25) -----------------------------------
   // Native artifacts ship from the same tag under a -native name; the dry run is
   // credential-free and the formal run fail-closed on the signing identity (missing Apple
-  // credentials block the release, never an ad-hoc downgrade), and the leg sits between
-  // build-linux and finalize-release. Every claim is an exact string or an order assertion:
+  // credentials block the release, never an ad-hoc downgrade), and the leg sits after
+  // build-windows and before finalize-release. Every claim is an exact string or an order assertion:
   // an alternation match could be satisfied by the wrong code, and staple-before-archive
   // order must be pinned.
   assert.match(swiftBuild, /pnpm run build:sidecar/)
@@ -869,89 +867,74 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.ok(swiftBuild.includes('"${BASE}.dmg" "${BASE}.zip" --clobber'),
     'the upload must name exactly the manifest artifacts (no stale sibling swept in)')
 
-  // G36: the Electron leg must not glob its own output dir either. A reused
-  // packages/desktop/release can hold older versions side by side, so every
-  // reference names the exact staged artifact and the zip verify step must carry VERSION.
-  assert.ok(macBuild.includes('BASE="packages/desktop/release/dsh-chamber-electron-${VERSION}-arm64"'),
-    'G36: the mac leg must derive the exact artifact base from VERSION')
-  assert.ok(macBuild.includes('APP_DIR="packages/desktop/release/mac-arm64/dsh-chamber-electron.app"'),
-    'G36: the app bundle path must be exact, not find|head')
-  assert.ok(macBuild.includes('test -f "${BASE}.dmg"') && macBuild.includes('test -f "${BASE}-mac.zip"'),
-    'G36: the verify step must assert the exact dmg/zip names')
-  assert.ok(macBuild.includes('DMG="${BASE}.dmg"') && macBuild.includes('ZIP="${BASE}-mac.zip"'),
-    'G36: notarize/verify must target the exact artifacts')
-  assert.doesNotMatch(macBuild, /ls packages\/desktop\/release\/\*\.(dmg|zip)/,
-    'G36: no glob in the Electron release leg')
-  assert.doesNotMatch(macBuild, /find packages\/desktop\/release[^\n]*head -n 1/,
-    'G36: no find|head -1 in the Electron release leg')
-  assert.match(between('      - name: Verify mac zip contents', '  build-windows:'), /env:\n\s+VERSION: \$\{\{ needs\.create-release\.outputs\.version \}\}\n/,
-    'G36: the zip verify step must receive VERSION (its path interpolation uses it)')
+  // macOS and Linux Electron were both removed (2026-12): macOS ships only the
+  // Swift native shell and Electron is Windows-only.
+  assert.equal(workflow.includes('build-macos'), false,
+    'macOS Electron was removed; release.yml must not define or reference a build-macos job')
+  assert.equal(workflow.includes('build-linux'), false,
+    'Linux Electron was removed; release.yml must not define or reference a build-linux job')
+  assert.doesNotMatch(workflow, /latest-linux\.yml|beta-linux\.yml|--linux\b/u,
+    'Linux Electron feeds and packaging flags must not remain in release.yml')
 
-  // ---------------------------------------------------------------- G28
-  // electron-builder notarizes the .app only; the dmg needs its own notarytool submit +
-  // staple (+ validate) or offline Gatekeeper rejects the mounted volume. The build step
-  // already published the unstapled dmg, so the stapled file is re-uploaded over it.
-  const dmgStep = between(
-    '      - name: Notarize + staple the Electron dmg',
-   ' - name: Verify mac zip contents')
-    .split('\n')
-    .filter((line) => !/^[ \t]*#/.test(line))
-    .join('\n')
-  assert.ok(macBuild.indexOf('Notarize + staple the Electron dmg') > macBuild.indexOf('Build and package macOS app'),
-    'dmg notarization must follow the build that produces the dmg (S-31)')
-  assert.match(dmgStep, /if: \$\{\{ github\.event\.inputs\.dry_run != 'true' \}\}/,
-    'dmg notarization is release-only: the dry run must skip it')
-  const dmgSubmitIndex = dmgStep.indexOf('xcrun notarytool submit "$DMG"')
-  assert.notEqual(dmgSubmitIndex, -1, 'the dmg must be submitted to notarytool')
-  assert.ok(dmgStep.indexOf('xcrun stapler staple "$DMG"') > dmgSubmitIndex,
-    'the dmg staple must follow its own notarization')
-  assert.ok(dmgStep.indexOf('xcrun stapler validate "$DMG"') > dmgStep.indexOf('xcrun stapler staple "$DMG"'),
-    'the stapled dmg must be validated')
-  // Real-release check: electron-builder signs only the .app, so an unsigned but stapled dmg
-  // is rejected by `spctl --type open --context primary-signature`; stay fail-closed for a signed
-  // image and degrade loudly for an unsigned one.
-  assert.match(dmgStep, /if codesign -dv "\$DMG" >\/dev\/null 2>&1; then\n\s+spctl --assess --type open[^\n]*"\$DMG"/,
-    'the dmg Gatekeeper assessment must be gated on the dmg actually carrying a signature')
-  assert.match(dmgStep, /stapled but unsigned[^\n]*primary-signature assertion/,
-    'an unsigned dmg must degrade loudly instead of failing the release')
-  assert.match(dmgStep, /gh release upload "v\$\{VERSION\}" "\$DMG" --clobber/,
-    'the stapled dmg must replace the unstapled asset electron-builder published')
-  // G28: the uploaded zip is not just `test -n`-ed — it is extracted and the .app inside re-verified.
-  const zipVerifyStep = between(
-    '      - name: Verify mac zip contents',
-    '\n  build-windows:')
-    .split('\n')
-    .filter((line) => !/^[ \t]*#/.test(line))
-    .join('\n')
-  assert.ok(zipVerifyStep.includes('ditto -x -k "$ZIP" "$EXTRACT"'), 'the uploaded zip must be extracted (G28)')
-  assert.ok(zipVerifyStep.includes('codesign --verify --deep --strict --verbose=2 "$ZIP_APP"'),
-    'the app inside the zip must be codesign-verified')
-  assert.ok(zipVerifyStep.includes('xcrun stapler validate "$ZIP_APP"'),
-    'the app inside the zip must carry the stapled notarization ticket')
-  assert.ok(zipVerifyStep.includes('spctl --assess --type execute --verbose=4 "$ZIP_APP"'),
-    'the app inside the zip must pass Gatekeeper assessment')
-
-  for (const build of [macBuild, windowsBuild, linuxBuild]) {
+  for (const build of [windowsBuild]) {
     assert.match(build, /electron-builder\.beta\.yml/)
     assert.match(build, /VERSION.*\*-\*/s)
     assert.match(build, /if \[\[ "\$DRY_RUN" == "true" \]\]/)
     assert.match(build, /unset .*GH_TOKEN/)
   }
-  for (const credential of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']) {
-    assert.match(macBuild, new RegExp(`unset [^\\n]*${credential}`), `dry-run mac build must strip ${credential}`)
-  }
-  assert.match(macBuild, /beta-mac\.yml/)
-  assert.match(macBuild, /latest-mac\.yml/)
+  assert.match(windowsBuild, /CSC_LINK: \$\{\{ secrets\.WIN_CSC_LINK \}\}/,
+    'the Windows leg must expose the optional Authenticode CSC_LINK position')
+  assert.match(windowsBuild, /CSC_KEY_PASSWORD: \$\{\{ secrets\.WIN_CSC_KEY_PASSWORD \}\}/,
+    'the Windows leg must expose the optional Authenticode CSC_KEY_PASSWORD position')
+  assert.match(windowsBuild, /WIN_CSC_PUBLISHER_NAME: \$\{\{ secrets\.WIN_CSC_PUBLISHER_NAME \}\}/,
+    'the Windows leg must expose the optional app-update.yml publisherName override')
+  assert.match(windowsBuild, /--config\.win\.forceCodeSigning=true/,
+    'signed Windows builds must force code signing verification so electron-builder writes app-update.yml publisherName')
+  assert.match(windowsBuild, /--config\.win\.signtoolOptions\.publisherName=/,
+    'an explicit publisherName must be injectable for the signed Windows release leg')
+  assert.match(windowsBuild, /WINDOWS_SIGNED: \$\{\{ steps\.package-windows\.outputs\.signed \}\}/,
+    'the Windows verify step must know whether the build was signed')
+  assert.match(windowsBuild, /verify-windows-pack\.mjs packages\/desktop\/release\/win-unpacked/,
+    'the Windows release verify step must run the shared win-unpacked verifier')
+  assert.match(windowsBuild, /--signed --verify-signer/,
+    'signed Windows builds must verify the Authenticode signer against app-update.yml publisherName')
+  assert.match(windowsBuild, /VERIFY_ARGS=\(--unsigned\)/,
+    'unsigned builds verify the unsigned publisherName policy')
+  assert.match(windowsBuild, /formal Windows release requires WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD/,
+    'formal Windows releases must fail closed without Authenticode credentials (design 23 §6/F6: unsigned artifacts never enter the official feed)')
+  assert.match(windowsBuild, /unsigned Windows build cannot publish the official update feed/,
+    'the verify step must also reject an unsigned formal Windows build')
+  assert.match(windowsBuild, /--installer "\$INSTALLER"/,
+    'signed verification must include the NSIS installer that electron-updater checks after download')
+  assert.match(createJob, /prerelease: \$\{\{ contains\(steps\.get_version\.outputs\.version, '-'\) \}\}/,
+    'beta (version contains -) must create a GitHub prerelease; stable must not')
+  assert.match(windowsBuild, /unset [^\n]*CSC_LINK[^\n]*CSC_KEY_PASSWORD/,
+    'a dry-run Windows build must strip signing credentials')
+  assert.match(windowsBuild, /prepare-python-payload\.mjs --target win-x64/,
+    'the Windows leg prepares the win-x64 primary-runtime payload before packaging')
+  assert.match(windowsBuild, /prepare-python-payload\.mjs --verify[\s\S]*?win-unpacked\/resources\/primary-runtime/,
+    'the Windows leg verifies the packaged primary-runtime payload fail-closed')
+  assert.match(windowsBuild, /prepare-office-assets\.mjs --verify[\s\S]*?win-unpacked\/resources\/office-skills/,
+    'the Windows leg verifies the packaged office-skills assets fail-closed')
   assert.match(windowsBuild, /beta\.yml/)
   assert.match(windowsBuild, /latest\.yml/)
-  assert.match(linuxBuild, /beta-linux\.yml/)
-  assert.match(linuxBuild, /latest-linux\.yml/)
   assert.match(workflow, /make_latest=false/)
   assert.match(workflow, /make_latest=true/)
   // finalize-release carries BOTH: the draft (create-release) and the full
   // validation job — the split lets the build legs start early without letting the
   // publish path skip the heavy suite.
-  assert.match(workflow, /needs: \[validation, create-release, build-gateway, build-macos, build-windows, build-linux, build-swift\]/)
+  assert.match(workflow, /needs: \[validation, create-release, build-gateway, build-windows, build-swift\]/)
+  const finalizeJob = jobBlock(workflow, 'finalize-release')
+  assert.match(finalizeJob, /needs\.build-windows\.result == 'success'/,
+    'finalize-release must require the active Windows Electron leg to succeed')
+  assert.match(finalizeJob, /needs\.build-gateway\.result == 'success'/,
+    'finalize-release must require the gateway tarball leg to succeed, not merely tolerate it')
+  assert.doesNotMatch(finalizeJob, /needs\.build-gateway\.result != 'failure'/,
+    'a skipped build-gateway leg must never publish without its tarball')
+  assert.doesNotMatch(finalizeJob, /needs\.build-macos\.result/,
+    'macOS Electron was removed; finalize-release must not reference a build-macos leg')
+  assert.doesNotMatch(finalizeJob, /needs\.build-linux\.result/,
+    'Linux Electron was removed; finalize-release must not reference a build-linux leg')
   // The release path validates itself because a tag push runs ci.yml and release.yml in
   // PARALLEL — publishing an untested commit must be impossible. The list below must therefore
   // track ci.yml's gate set, including the gates only ci.yml runs (design-token conformance,
@@ -1009,6 +992,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     ['pnpm run build:dsh-runtime', `validation's ensure:artifacts step builds the same dsh-runtime bundle the build:artifacts manifest names (the same leaf build script), which the C8 gate above rebuild-compares byte-for-byte; the gateway leg builds it again for its own tarball, so a third identical build in validation adds no evidence.`],
     ['pnpm run build:host-packages', `same five-group build: ensure:artifacts runs the four seed packages' own build scripts (the groups the build:artifacts manifest names) for the C8 gate above to rebuild-compare; the explicit rebuild was a third copy of that same build.`],
     ['node scripts/release/preflight/verify-pin-alignment.mjs', `release.yml runs the same source/runtime pairing arm in validation-metadata (Bootstrap vendor tree → Pin alignment (payload / pnpm / runtime)), which create-release and every build leg depend on; the push-path twin is the file-only pre-install gate.`],
+    ['pnpm --filter @dsh-chamber/desktop run build:preload', 'Windows Electron is active (design 23): the push path builds the preload to feed the compiled-artifact smoke gate; release validation runs only the shared desktop sub-steps, while release build-windows rebuilds the full build:desktop chain (which includes build:preload) and the CI proof requires the test-linux-build preload step to have succeeded.'],
+    ['node scripts/gates/checks/verify-electron-artifacts.mjs', 'packaging.electron-artifacts is a local/push-path gate (surfaces.release=false): release validation does not compile Electron artifacts, and the release build-windows leg instead verifies the packaged payload with verify-windows-pack; the exact-SHA CI proof requires the test-linux-build smoke step to have succeeded.'],
     ...Object.keys(CI_PACKAGE_CHECK_STEPS).map(mode => [
       `node scripts/gates/runners/run-checks.mjs ${mode}${mode === 'tests' ? ' --remote-state' : ''}`,
       'The exact-SHA CI proof requires this step to have completed successfully.',
@@ -1047,30 +1032,55 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     ciWorkflow,
     /^\s+tags:\s*\[[^\]]*'v\*'[^\]]*\]\s*$/m,
     'ci.yml must not trigger on tag pushes: release.yml owns the tag path and rejects a commit main never validated')
-  // Electron freeze (frozen-surface registry): the Windows/Linux
-  // desktop legs and the Electron packaging/update legs are ARCHIVED. Their ci.yml
-  // jobs must not come back by accident, the proof must not require them, and
-  // release.yml keeps the Electron publication legs as explicitly archived
-  // `if: ${{ false }}` jobs — re-opening the scope is an explicit scope decision plus a deliberate
-  // edit of this test, never a "restore" from a stale comment.
-  assert.doesNotMatch(ciWorkflow, /^  test-windows:/m,
-    'the Windows contract leg is archived: restore it only under a user scope ruling')
-  assert.doesNotMatch(ciWorkflow, /^  test-windows-pack:/m,
-    'the Windows packaging leg is archived: restore it only under a user scope ruling')
-  assert.doesNotMatch(ciWorkflow, /test:win32/,
-    'the Windows test manifests are archived with the Electron freeze')
-  assert.doesNotMatch(ciWorkflow, /electron-builder|verify-electron-artifacts\.mjs/,
-    'the Electron packaging gates are archived: ci.yml must not run electron-builder or the Electron artifact smoke')
+  // Windows Electron is active (2026-12 scope ruling, design 23): ci.yml runs
+  // the Windows contract leg and the packaging rehearsal; release.yml publishes
+  // the Windows installer + feed from build-windows. macOS and Linux Electron
+  // legs were removed (2026-12): macOS ships the Swift native shell only and
+  // Electron is Windows-only.
+  const ciWindowsContract = jobBlock(ciWorkflow, 'test-windows')
+  const ciWindowsPack = jobBlock(ciWorkflow, 'test-windows-pack')
+  assert.match(ciWindowsContract, /^    runs-on: windows-2022$/m)
+  assert.match(ciWindowsContract, /run: pnpm run test:win32/)
+  assert.match(ciWindowsContract, /Assert lockfile not rewritten/)
+  assert.match(ciWindowsPack, /^    runs-on: windows-2022$/m)
+  assert.match(ciWindowsPack, /prepare-python-payload\.mjs --target win-x64/)
+  assert.match(ciWindowsPack, /electron-builder --win --x64 --publish=never/)
+  assert.doesNotMatch(ciWindowsPack, /electron-builder --win --x64 --dir/,
+    'the rehearsal must build the NSIS target so app-update.yml is generated and the NSIS scripts compile')
+  assert.match(ciWindowsPack, /Verify packaged Windows app rehearsal/)
+  assert.match(ciWindowsPack, /- name: Windows Electron compiled artifacts smoke \(control-plane boot \+ preload surface\)/,
+    'the Windows packaging leg also executes the compiled control-plane/preload smoke on Windows')
+  assert.ok(ciWindowsPack.indexOf('pnpm run build:desktop') < ciWindowsPack.indexOf('Windows Electron compiled artifacts smoke'),
+    'the Windows compiled-artifacts smoke must run after build:desktop produced both artifacts')
+  assert.match(ciWindowsPack, /electron-builder --win --x64 --publish=never[\s\S]*?Verify packaged Windows app rehearsal/,
+    'the Windows packaging rehearsal must build the unpacked app before verifying it')
+  assert.match(ciWindowsPack, /verify-windows-pack\.mjs "\$APP" --unsigned/,
+    'the rehearsal verifies app-update.yml and the unsigned publisherName policy')
+  assert.match(ciWindowsPack, /prepare-python-payload\.mjs --verify/,
+    'the Windows rehearsal verifies the packaged primary-runtime payload')
+  assert.match(ciWindowsPack, /prepare-office-assets\.mjs --verify/,
+    'the Windows rehearsal verifies the packaged office-skills assets')
+  const ciLinuxBuild = jobBlock(ciWorkflow, 'test-linux-build')
+  // test-linux-build is generic Linux CI; it still compiles the cross-platform Windows
+  // Electron preload/control-plane artifacts for the compiled-artifact smoke (Windows
+  // Electron gate, not a Linux Electron desktop leg).
+  assert.match(ciLinuxBuild, /- name: Desktop preload build/,
+    'Windows Electron (design 23) compiles the preload on the push path')
+  assert.match(ciLinuxBuild, /run: node scripts\/gates\/checks\/verify-electron-artifacts\.mjs/,
+    'the restored packaging.electron-artifacts gate runs on the push path')
+  assert.match(ciWindowsPack, /verify-windows-pack\.mjs/, 'the Windows packaging rehearsal verifies the unpacked app')
+  assert.doesNotMatch(workflow, /verify-electron-artifacts\.mjs/,
+    'release validation does not compile Electron artifacts; the release build-windows leg uses verify-windows-pack')
   assert.doesNotMatch(workflow, /TEMPORARY/,
     'the frozen scope is marked ARCHIVED; a TEMPORARY marker would invite restoring the Electron legs by deleting a guard')
-  for (const archivedJob of ['build-macos', 'build-windows', 'build-linux']) {
-    assert.match(jobBlock(workflow, archivedJob), /^\s+if: \$\{\{ false \}\}$/m,
-      archivedJob + ' must stay skipped by its job-level archived guard')
-  }
+  assert.equal(workflow.includes('build-macos'), false, 'macOS Electron was removed; no build-macos job remains')
+  assert.equal(workflow.includes('build-linux'), false, 'Linux Electron was removed; no build-linux job remains')
+  assert.doesNotMatch(jobBlock(workflow, 'build-windows'), /^\s+if: \$\{\{ false \}\}$/m,
+    'build-windows is an active publication leg (design 23) and must not be skipped')
   assert.doesNotMatch(ciWorkflow, /^  test-macos-pack:/mu, 'branch CI uses one macOS job')
   const ciCommands = ciWorkflow.split('\n').filter(line => !/^\s*#/u.test(line)).join('\n')
   assert.doesNotMatch(ciCommands,
-    /test:macos\b(?!-lock)|build:sidecar|build:swift-app|compiled-sidecar-smoke\.mjs|test:sidecar:compiled|--require-assembly|hdiutil\b/u,
+    /test:macos\b|build:sidecar|build:swift-app|compiled-sidecar-smoke\.mjs|test:sidecar:compiled|--require-assembly|hdiutil\b/u,
     'ordinary CI must keep native packaging and real DMG mounts on the release path')
   // The proof names every required leg explicitly, so release validation cannot pass on a commit whose linux chain or macOS legs never ran.
   assert.match(
@@ -1162,20 +1172,56 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     desktopPackage.build?.electronDownload,
     undefined,
     'formal desktop builds must not trust a committed third-party Electron mirror')
-  // Support-matrix floor: the native shell runs the SHIPPED BUNDLE on the OS WebKit, so
-  // the floor is the JS baseline that bundle needs, not the Electron runtime's own floor (12.0
-  // in Electron 43.x). The bundle calls Promise.withResolvers unconditionally (approval /
-  // user-question / PDF-preview paths), which first ships in Safari 17.4 / macOS 14.4, so
-  // 13.x and 14.0–14.3 are unservable and the floor is 14.4. Both flavors ship from the same
-  // tag, so pin Electron's declaration, the Swift plist and the SwiftPM platform together; no
-  // pre-14.4 fallback on either leg. SwiftPM names a major (.macOS(.v14)) while the plist
-  // carries the EXACT 14.4, so the plist assertion below is the exact-floor check.
+  // Windows Electron packaging surface (design 23, upstream electron-builder
+  // alignment): chamber appId/protocol stay, the NSIS installer is the trimmed
+  // per-user assisted installer with directory selection, differential/blockmap
+  // uploads stay off (design 11 §5 whole-directory cache cleanup), and the
+  // unsigned channel stays explicit with a documented Authenticode position.
+  assert.ok(
+    Array.isArray(desktopPackage.build?.protocols)
+    && desktopPackage.build.protocols.some(protocol => Array.isArray(protocol.schemes) && protocol.schemes.includes('dsh-chamber')),
+    'the Windows installer must register the dsh-chamber protocol from build.protocols')
+  assert.ok(desktopPackage.build?.win?.target?.includes('nsis'), 'the Windows target is NSIS')
+  assert.equal(desktopPackage.build?.win?.forceCodeSigning, false,
+    'unsigned Windows builds are an explicit supported channel (design 11 §7 / design 23 F6)')
+  assert.equal(desktopPackage.build?.win?.signtoolOptions?.publisherName, undefined,
+    'the unsigned default must not pin a publisherName; the signed release leg injects it')
+  assert.deepEqual(desktopPackage.build?.win?.signtoolOptions?.signingHashAlgorithms, ['sha256'],
+    'Authenticode uses the upstream sha256 signing algorithm')
+  assert.equal(desktopPackage.build?.win?.signtoolOptions?.rfc3161TimeStampServer, 'http://timestamp.digicert.com',
+    'Authenticode uses the upstream DigiCert RFC 3161 timestamp server')
+  assert.equal(desktopPackage.build?.nsis?.oneClick, false, 'the assistant installer replaces the default one-click installer')
+  assert.equal(desktopPackage.build?.nsis?.perMachine, false, 'Windows installs per user like upstream')
+  assert.equal(desktopPackage.build?.nsis?.allowElevation, false, 'per-user installs need no elevation')
+  assert.equal(desktopPackage.build?.nsis?.allowToChangeInstallationDirectory, true,
+    'the trimmed assistant installer keeps directory selection without upstream custom UI')
+  assert.equal(desktopPackage.build?.nsis?.differentialPackage, false,
+    'Windows differential packages stay off: the update feed never references blockmaps')
+  assert.equal(desktopPackage.build?.nsis?.include, 'scripts/nsis-uninstall-cleanup.nsh',
+    'the NSIS uninstall cleanup include (Run values + protocol key) must be wired')
+  // Electron pin alignment (2026-12 Windows revival): the desktop devDependency
+  // follows the upstream apps/desktop pin (44.11.5 / ^26.17.0) and the electron
+  // download stays resolved through the committed lockfile, never a mirror.
+  const upstreamDesktopPackage = JSON.parse(
+    readFileSync(new URL('../../../vendor/harness-checkout/apps/desktop/package.json', import.meta.url), 'utf8'))
+  assert.equal(
+    desktopPackage.devDependencies?.electron?.replace(/^[~^]/u, ''),
+    upstreamDesktopPackage.devDependencies?.electron?.replace(/^[~^]/u, ''),
+    'the Electron devDependency must follow the upstream desktop pin')
+  assert.equal(
+    desktopPackage.devDependencies?.['electron-builder'],
+    upstreamDesktopPackage.devDependencies?.['electron-builder'],
+    'electron-builder must follow the upstream desktop range')
+  // Support-matrix floor (S-30): macOS Electron was removed (2026-12), so macOS
+  // ships only the Swift native shell. The shell runs the SHIPPED BUNDLE on the OS
+  // WebKit, so the floor is the JS baseline that bundle needs. The bundle calls
+  // Promise.withResolvers unconditionally (approval / user-question / PDF-preview
+  // paths), which first ships in Safari 17.4 / macOS 14.4, so 13.x and 14.0–14.3 are
+  // unservable and the floor is 14.4. SwiftPM names a major (.macOS(.v14)) while the
+  // plist carries the EXACT 14.4, so the plist assertion below is the exact-floor
+  // check. (build.mac.minimumSystemVersion is gone with macOS Electron.)
   const nativeInfoPlistTemplate = readFileSync(new URL('../../../macos/Info.plist.template', import.meta.url), 'utf8')
   const swiftPackageManifest = readFileSync(new URL('../../../macos/Package.swift', import.meta.url), 'utf8')
-  assert.equal(
-    desktopPackage.build?.mac?.minimumSystemVersion,
-    '14.4',
-    'the Electron flavor must declare the native macOS floor 14.4 (S-30)')
   assert.match(
     nativeInfoPlistTemplate,
     /<key>LSMinimumSystemVersion<\/key>\s*<string>14\.4<\/string>/,
@@ -1198,13 +1244,13 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'no pre-14.4 fallback may be reintroduced in the native plist')
   assert.doesNotMatch(swiftPackageManifest, /\.macOS\(\.v1[23]\)/,
     'no pre-14.4 fallback may be reintroduced in the Swift package')
-  // Dual-flavor identity lockstep (design 25 §6.2): both shells install side by side
-  // in /Applications and share one userData root + directory lock, so their bundle
-  // identifiers MUST differ — one shared id would fold LaunchServices registration,
-  // notification authorization and WebKit storage (T-18/T-23) into one identity while
-  // the two flavors are separate apps. Each identifier is also pinned BY NAME here:
+  // Identity lockstep: the Swift shell (macOS) and the Electron shell (Windows
+  // only; macOS and Linux Electron removed) keep distinct bundle identifiers; appId is the
+  // Electron identity (same string as main.ts setAppUserModelId) and the native
+  // plist identifier is the Swift shell's. Each identifier is pinned BY NAME here:
   // the native plist and the Electron manifest live in different trees, so renaming
-  // either side must be an explicit, reviewed edit (T-14/T-29).
+  // either side must be an explicit, reviewed edit (T-14/T-29). macOS Electron was
+  // removed (2026-12), so the two shells no longer coexist on macOS.
   const nativeBundleIdentifier = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/
     .exec(nativeInfoPlistTemplate)?.[1]
   assert.equal(
@@ -1219,28 +1265,27 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     nativeBundleIdentifier,
     desktopPackage.build?.appId,
     'the two flavors must never share a bundle id — they coexist on one machine and must stay distinguishable')
-  // app-builder-lib keeps a locale only when wanted === basename or wanted.startsWith(
-  // basename + '-' | '_') (ElectronFramework.js:81-88). Mac locale dirs use an UNDERSCORE
-  // (zh_CN.lproj), so the hyphenated "zh-CN" of the win/linux .pak legs can never match and
-  // silently deletes the packaged Chinese resources; the mac leg overrides electronLanguages
-  // with the real lproj basenames while the top-level value keeps the hyphenated spelling.
-  assert.ok(
-    Array.isArray(desktopPackage.build?.mac?.electronLanguages)
-    && desktopPackage.build.mac.electronLanguages.includes('zh_CN'),
-    'the mac leg must declare the real lproj basename zh_CN (zh-CN never matches zh_CN.lproj)')
+  // macOS and Linux Electron were removed (2026-12): build.mac / build.dmg and
+  // the Linux packaging configuration are gone; the top-level electronLanguages
+  // stays for the Windows Electron leg.
+  assert.equal(desktopPackage.build?.mac, undefined,
+    'macOS Electron was removed; build.mac must not be configured')
+  assert.equal(desktopPackage.build?.dmg, undefined,
+    'macOS Electron was removed; build.dmg must not be configured')
   assert.ok(
     Array.isArray(desktopPackage.build?.electronLanguages)
     && desktopPackage.build.electronLanguages.includes('zh-CN'),
-    'the win/linux .pak legs keep the hyphenated zh-CN spelling')
+    'the Windows Electron .pak leg keeps the hyphenated zh-CN spelling')
 
-  // Every build job (build-gateway / build-macos / build-windows / build-linux / build-swift)
+  // Every build job (build-gateway / build-windows / build-swift)
   // must build from the exact SHA create-release validated and bound the tag to; a default-branch
-  // advance must never ship an unvalidated commit under a validated tag.
+  // advance must never ship an unvalidated commit under a validated tag. macOS
+  // and Linux Electron were removed, so there are three build-job checkout pins.
   const buildJobs = workflow.slice(workflow.indexOf('  build-gateway:'))
   const buildRefPins = buildJobs.match(/ref: \$\{\{ github\.sha \}\}/g) ?? []
   assert.equal(
     buildRefPins.length,
-    5,
+    3,
     'every build-job checkout must pin ref: ${{ github.sha }} to the validated workflow SHA')
   assert.match(
     swiftBuild,
@@ -1342,8 +1387,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // a leg a deliberate edit, and the native artifacts ship from the same tag.
   assert.deepEqual(
     REQUIRED_JOBS,
-    ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos'],
-    'the proof must require the Linux chain and the macOS source-level tests')
+    ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos', 'test-windows', 'test-windows-pack'],
+    'the proof must require the Linux chain, the macOS source-level tests and the Windows Electron legs')
   // G25: job names alone are not a proof. Every required job pins its load-bearing steps, and
   // those names must exist verbatim in the ci.yml job the proof watches (rename => two-file edit).
   assert.deepEqual(
@@ -1352,19 +1397,20 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'every required job must pin the load-bearing steps the proof checks')
   assert.deepEqual(REQUIRED_JOB_STEPS['test-macos'], [CI_MACOS_VERIFICATION_STEP],
     'the proof must require the combined native verification step')
-  // The Electron packaging rehearsal is ARCHIVED with the Electron flavor: neither the
-  // push path nor release validation may rehearse the Electron app any more (the archived
-  // publication legs stay skipped, asserted above). The native assembly steps keep their
-  // own required pins; this guard is what stops the Electron rehearsal from quietly
-  // returning as a "cheap extra check".
+  // macOS Electron support was removed (2026-12): neither the push path nor
+  // release validation may rehearse a macOS Electron app. The native Swift
+  // assembly steps keep their own required pins; this guard stops a macOS
+  // Electron rehearsal from quietly returning.
   assert.equal(ciWorkflow.includes('macOS packaging rehearsal'), false,
-    'the Electron mac packaging rehearsal is archived with the Electron freeze')
-  assert.equal(ciWorkflow.includes('Windows packaging rehearsal'), false,
-    'the Windows packaging rehearsal is archived with the Electron freeze')
-  assert.equal(ciBuildJob.includes('build:preload'), false,
-    'the Electron preload build is archived: the push path runs the shared desktop sub-steps only')
+    'macOS Electron was removed; no macOS Electron packaging rehearsal may exist')
+  assert.equal(ciWorkflow.includes('Windows packaging rehearsal'), true,
+    'the Windows packaging rehearsal is active (design 23)')
+  assert.equal(ciBuildJob.includes('build:preload'), true,
+    'Windows Electron is active (design 23): the push path builds the preload so the compiled-artifact smoke gate has both inputs')
+  assert.match(ciBuildJob, /Electron compiled artifacts smoke \(control-plane boot \+ preload surface\)/,
+    'the push path must run the restored packaging.electron-artifacts gate')
   assert.equal(validation.includes('build:preload'), false,
-    'the Electron preload build is archived: release validation runs the shared sub-steps only')
+    'release validation does not compile Electron artifacts; build-windows verifies its own package')
   for (const [jobName, steps] of Object.entries(REQUIRED_JOB_STEPS)) {
     const block = CI_PACKAGE_JOB_IDS.includes(jobName) ? ciPackageJob : jobBlock(ciWorkflow, jobName)
     for (const step of steps) {
@@ -1403,8 +1449,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'trap - EXIT',
     'git diff --exit-code -- pnpm-lock.yaml',
     'node scripts/gates/runners/run-swift-tests.mjs --shards 2 --discovery-file "$discovery_file"',
+    'node --test packages/desktop/test/forward/forward-macos-listener.test.ts',
     'node scripts/gates/checks/verify-shim-payload-shape.mjs',
-    'pnpm run test:macos-lock',
   ]) {
     const index = macCommands.indexOf(command, start)
     assert.notEqual(index, -1, 'required macOS verification command is missing or out of order: ' + command)
@@ -1416,7 +1462,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
 
 test('the macOS proof step cannot turn command failures into a successful conclusion', () => {
   const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
-  const bodyEnd = '            pnpm run test:macos-lock\n            echo "::endgroup::"\n          \'\n'
+  const bodyEnd = '            node scripts/gates/checks/verify-shim-payload-shape.mjs\n            echo "::endgroup::"\n          \'\n'
   assert.ok(ci.includes(bodyEnd))
   assert.throws(() => macVerificationShell(ci.replace(bodyEnd, bodyEnd + '        continue-on-error: true\n')),
     /required macOS step must propagate failures/u)
@@ -1456,7 +1502,7 @@ test('macOS CI separates preparation from test scratch and reaps discovery on fa
       echo "DSHChamberTests.FixtureTests/testDiscovery"
     }
     pnpm() {
-      if [[ "$*" == 'run test:macos-lock' ]]; then expectTestTemp; else expectPreparationTemp; fi
+      expectPreparationTemp
       echo "probe:pnpm:$*"
       if [[ "$FAIL_STAGE" == bootstrap && "$1" == install ]]; then
         until [[ -f "$PROBE_RAM/swift-started" ]]; do sleep 0.01; done
@@ -1495,16 +1541,15 @@ test('macOS CI separates preparation from test scratch and reaps discovery on fa
   })
   const success = execute('none')
   assert.equal(success.status, 0, success.stderr)
-  assert.match(success.stdout, /^probe:pnpm:run test:macos-lock$/mu)
+  assert.match(success.stdout, /^probe:pnpm:run ensure:artifacts$/mu)
   const discovery = execute('discovery')
   assert.equal(discovery.status, 7, discovery.stderr)
   assert.doesNotMatch(discovery.stdout, /^probe:node:scripts\/gates\/runners\/run-swift-tests\.mjs$/mu)
   const suite = execute('xctest')
   assert.equal(suite.status, 13, suite.stderr)
-  // XCTest failure must stop the composite before the next payload/lock group.
-  // The observation points are the commands that follow the sharded XCTest run.
+  // XCTest failure must stop the composite before the next payload group.
+  // The observation point is the command that follows the sharded XCTest run.
   assert.doesNotMatch(suite.stdout, /^probe:node:scripts\/gates\/checks\/verify-shim-payload-shape\.mjs$/mu)
-  assert.doesNotMatch(suite.stdout, /^probe:pnpm:run test:macos-lock$/mu)
   const bootstrap = execute('bootstrap')
   assert.equal(bootstrap.status, 9, bootstrap.stderr)
   assert.match(bootstrap.stderr, /^probe:discovery-stopped$/mu)

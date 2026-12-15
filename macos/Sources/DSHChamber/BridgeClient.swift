@@ -195,8 +195,8 @@ public final class BridgeClient {
 
     /// 构造（AppDelegate 按此签名调用，勿改名——第四参数带默认值）。
     /// - Parameters:
-    ///   - nodePath: Node 可执行文件路径（系统 node 或 Electron 二进制
-    ///     + ELECTRON_RUN_AS_NODE=1，见 AppDelegate）。
+    ///   - nodePath: Node 可执行文件路径（系统 node 或装配态 payload Node，
+    ///     由 PackagedLayout.resolveNode 解析，见 AppDelegate）。
     ///   - arguments: sidecar 脚本路径与参数（sidecar-entry.ts / sidecar.js）。
     ///   - environment: 附加环境变量（合并进当前进程环境，同名覆盖）。
     ///   - defaultEdgeResponder: true（默认）= init 时把 v1 默认 edge 应答器
@@ -1295,7 +1295,7 @@ public final class BridgeClient {
     func handleIncomingLine(_ data: Data, generation: Int?) {
         guard data.count <= FrameCodec.maxFrameBytes else {
             // 超长行连 id 都解析不出（响应被截断），
-            // 若它正对应某个未决请求，该 continuation 会永久悬挂（Electron 侧
+            // 若它正对应某个未决请求，该 continuation 会永久悬挂（Windows Electron 侧
             // 无长度上限）。fail-closed：loud 上报并作废全部未决请求，绝不静默
             // 留一个永不 settle 的 Promise。
             log("收到超长行（> \(FrameCodec.maxFrameBytes) 字节），丢弃该帧：\(Self.preview(data))")
@@ -1799,8 +1799,8 @@ public final class BridgeClient {
         logSink.enqueue("[bridge] \(message)\n")
     }
 
-    /// sidecar stderr 行 → 透传文本（Swift flavor 无 Electron safeStorage
-    /// adapter，Electron 写的 safeStorage 凭证文件不可读时，sidecar 的精确 loud
+    /// sidecar stderr 行 → 透传文本（Swift flavor 无 Windows Electron safeStorage
+    /// adapter，Windows Electron 写的 safeStorage 凭证文件不可读时，sidecar 的精确 loud
     /// 文案只经这条日志链到达用户——逐字保留，绝不截断/改写；抽成静态纯函数
     /// 供单测钉住）。
     static func relayedSidecarLogLine(_ line: String) -> String {

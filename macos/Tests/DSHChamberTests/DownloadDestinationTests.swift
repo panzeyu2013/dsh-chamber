@@ -2,10 +2,10 @@
 //  DownloadDestinationTests.swift
 //  DSHChamberTests
 //
-//  静默落盘路径的纯决策面 + 源码锁步（对齐 Electron 默认下载）。
-//  Electron 全仓无 will-download/setSavePath ⇒ Chromium 默认静默写
-//  app.getPath('downloads')，重名按 " (1)" 去重、绝不弹保存面板。本文件把
-//  「静默 + 不覆盖 + 不弹面板」钉在代码上。
+//  静默落盘路径的纯决策面 + 源码锁步（macOS Swift 壳）。
+//  Swift 侧沿用 Chromium 的默认 Downloads 静默路径（下载目录与 Windows Electron
+//  app.getPath('downloads') 同源；显式产物另存为走 FileActions）：重名按 " (1)" 去重、
+//  绝不弹保存面板。本文件把「静默 + 不覆盖 + 不弹面板」钉在代码上。
 //
 import XCTest
 
@@ -128,11 +128,11 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(url?.path, "/tmp/downloads/x (1).txt")
     }
 
-    func testDefaultDirectoryMirrorsElectronDownloadsPath() {
+    func testDefaultDirectoryMirrorsWindowsElectronDownloadsPath() {
         // 不硬编码 "Downloads" 段名：用户可以把下载目录改到别处（FileManager 与
-        // Electron app.getPath('downloads') 读的是同一个系统偏好，值本身随人）。
+        // Windows Electron app.getPath('downloads') 读的是同一个系统偏好，值本身随人）。
         let directory = DownloadDestination.defaultDirectory()
-        XCTAssertNotNil(directory, "FileManager 的下载目录必须可解析（Electron app.getPath('downloads') 对偶）")
+        XCTAssertNotNil(directory, "FileManager 的下载目录必须可解析（Windows Electron app.getPath('downloads') 对偶）")
         XCTAssertTrue(directory?.isFileURL ?? false)
         XCTAssertTrue(directory?.path.hasPrefix("/") ?? false)
     }
@@ -145,10 +145,10 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(controller.components(separatedBy: "download.delegate = webDownloads").count - 1, 2)
         XCTAssertFalse(
             source.contains("NSSavePanel"),
-            "S-26：下载绝不弹保存面板（Electron 默认下载没有面板）")
+            "S-26：下载绝不弹保存面板（Swift 侧走 Chromium 默认下载静默路径）")
         XCTAssertTrue(
             source.contains("DownloadDestination.defaultDirectory()"),
-            "下载目录必须取 Electron 等价的下载目录")
+            "下载目录必须取默认下载目录（与 Windows Electron app.getPath('downloads') 同源）")
         XCTAssertTrue(
             source.contains("DownloadDestination.destination("),
             "落盘目标必须经静默决策（去重 + 目录准备）")
@@ -157,7 +157,7 @@ final class DownloadDestinationTests: XCTestCase {
             "同批并发下载必须相互避让（WebKit 要求目标文件决策时不存在）")
         XCTAssertTrue(
             source.contains("静默落盘"),
-            "注释必须写明这是与 Electron 等价的静默路径")
+            "注释必须写明这是 Swift 壳的静默落盘路径")
     }
 
     func testDownloadDestinationDocumentsWebKitContract() throws {
@@ -168,6 +168,6 @@ final class DownloadDestinationTests: XCTestCase {
             "必须记下 WebKit 契约（目标文件不存在、目录存在）")
         XCTAssertTrue(
             source.contains("downloadsDirectory"),
-            "默认目录 = FileManager .downloadsDirectory（Electron app.getPath('downloads') 对偶）")
+            "默认目录 = FileManager .downloadsDirectory（Windows Electron app.getPath('downloads') 对偶）")
     }
 }

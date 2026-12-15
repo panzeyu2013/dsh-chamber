@@ -5,7 +5,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { materializeRuntimeCore, restoreRuntimeCoreLink } from './before-pack.mjs';
+import beforePack, { materializeRuntimeCore, prepareWindowsPackInputs, resolveNodeApiHeaders, restoreRuntimeCoreLink } from './before-pack.mjs';
 
 const MODULE_URL = pathToFileURL(fileURLToPath(new URL('./before-pack.mjs', import.meta.url))).href;
 const MODULE_PATH = fileURLToPath(new URL('./before-pack.mjs', import.meta.url));
@@ -29,11 +29,19 @@ function fixture() {
 }
 
 /** Run the real hook (default export) in a child process that then exits. */
-function runHook(sourceDir, targetDir) {
+function runHook(sourceDir, targetDir, { verifyFail = false } = {}) {
   const script = `
     const mod = await import(process.env.BP_MODULE)
     try {
-      await mod.default({ sourceDir: process.env.BP_SOURCE, targetDir: process.env.BP_TARGET, log: (line) => console.log(line) })
+      await mod.default({
+        sourceDir: process.env.BP_SOURCE,
+        targetDir: process.env.BP_TARGET,
+        log: (line) => console.log(line),
+        verifyInputs: (options) => {
+          console.log('verify ' + options.mode + ' requirePresence=' + options.requirePresence)
+          if (process.env.BP_VERIFY_FAIL === '1') throw new Error('stale pack inputs')
+        },
+      })
     } catch (error) {
       console.error('materialize failed: ' + error.message)
       process.exitCode = 1
@@ -41,7 +49,7 @@ function runHook(sourceDir, targetDir) {
   `;
   return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     encoding: 'utf8',
-    env: { ...process.env, BP_MODULE: MODULE_URL, BP_SOURCE: sourceDir, BP_TARGET: targetDir },
+    env: { ...process.env, BP_MODULE: MODULE_URL, BP_SOURCE: sourceDir, BP_TARGET: targetDir, BP_VERIFY_FAIL: verifyFail ? '1' : '0' },
   });
 }
 
@@ -169,4 +177,107 @@ test('a materialization failure still restores the link (handler armed first)', 
   }
 });
 
+test('the packaged hook verifies electron-pack inputs before materializing', () => {
+  const { root, sourceDir, targetDir } = fixture();
+  try {
+    const run = runHook(sourceDir, targetDir);
+    assert.equal(run.status, 0, `child failed: ${run.stderr}`);
+    assert.match(run.stdout, /verify electron-pack requirePresence=true/);
+    assert.ok(
+      run.stdout.indexOf('verify electron-pack') < run.stdout.indexOf('materialized @dsh-chamber/dsh-runtime'),
+      'the pack-input guard must run before the workspace link is replaced',
+    );
+    assert.match(run.stdout, /restored the workspace link/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
+test('a stale pack-input verdict aborts before touching the workspace link', () => {
+  const { root, sourceDir, targetDir, linkTarget } = fixture();
+  try {
+    const run = runHook(sourceDir, targetDir, { verifyFail: true });
+    assert.notEqual(run.status, 0, 'the child must fail when the pack inputs are stale');
+    assert.match(`${run.stdout}${run.stderr}`, /stale pack inputs/);
+    assert.equal(lstatSync(targetDir).isSymbolicLink(), true, 'the workspace link must be untouched');
+    assert.equal(readlinkSync(targetDir), linkTarget);
+    assert.doesNotMatch(run.stdout, /materialized @dsh-chamber\/dsh-runtime/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('resolveNodeApiHeaders prefers DSH_NODE_API_HEADERS and falls back to installed vendor headers', () => {
+  assert.equal(resolveNodeApiHeaders({ DSH_NODE_API_HEADERS: '/custom/headers' }, []), '/custom/headers');
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-node-api-'));
+  try {
+    const headers = path.join(root, 'node-api-headers');
+    mkdirSync(path.join(headers, 'include'), { recursive: true });
+    mkdirSync(path.join(headers, 'def'), { recursive: true });
+    writeFileSync(path.join(headers, 'include', 'node_api.h'), '// headers');
+    writeFileSync(path.join(headers, 'def', 'node_api.def'), 'EXPORTS');
+    assert.equal(resolveNodeApiHeaders({}, [headers]), headers);
+    assert.equal(resolveNodeApiHeaders({}, [path.join(root, 'missing')]), null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('prepareWindowsPackInputs builds textures into lib/native/win32-x64 then the host launcher', () => {
+  const calls = [];
+  const desktop = '/fake/desktop';
+  const result = prepareWindowsPackInputs({
+    desktopDir: desktop,
+    env: { DSH_NODE_API_HEADERS: '/headers' },
+    spawn: (command, args, options) => { calls.push({ command, args, options }); return { status: 0, stdout: '', stderr: '' }; },
+    log: () => {},
+  });
+  assert.equal(result.headers, '/headers');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0].args, [
+    path.join(desktop, 'scripts', 'build-textures.mjs'),
+    '--out', path.join(desktop, 'lib', 'native', 'win32-x64'),
+    '--arch', 'x64',
+  ]);
+  assert.equal(calls[0].options.env.DSH_NODE_API_HEADERS, '/headers');
+  assert.deepEqual(calls[1].args, [path.join(desktop, 'scripts', 'build-host-launcher.mjs')]);
+  assert.deepEqual(calls[2].args, [path.join(desktop, 'scripts', 'prepare-office-assets.mjs')]);
+  assert.throws(
+    () => prepareWindowsPackInputs({
+      desktopDir: desktop,
+      env: {},
+      candidates: [],
+      spawn: () => ({ status: 0 }),
+      log: () => {},
+    }),
+    /node-api-headers not found/,
+  );
+  assert.throws(
+    () => prepareWindowsPackInputs({
+      desktopDir: desktop,
+      env: { DSH_NODE_API_HEADERS: '/headers' },
+      spawn: (command, args) => ({ status: args[0].endsWith('build-textures.mjs') ? 1 : 0 }),
+      log: () => {},
+    }),
+    /shared-texture build failed/,
+  );
+  assert.throws(
+    () => prepareWindowsPackInputs({
+      desktopDir: desktop,
+      env: { DSH_NODE_API_HEADERS: '/headers' },
+      spawn: (command, args) => ({ status: args[0].endsWith('prepare-office-assets.mjs') ? 1 : 0 }),
+      log: () => {},
+    }),
+    /Office skill assets build failed/,
+  );
+
+});
+
+test('beforePack rejects non-Windows Electron packaging platforms', async () => {
+  for (const platform of ['linux', 'darwin']) {
+    await assert.rejects(
+      () => beforePack({ electronPlatformName: platform, prepareInputs: false }),
+      /supports Windows \(win32\) only/,
+    );
+  }
+});

@@ -73,6 +73,7 @@ import { createGatewaySessionRefresh, type GatewaySessionRefreshDeps } from './g
 import { createDesktopAuditLog } from './audit-log.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
 import { describeError } from './describe-error.ts'
+import { applyWindowsStartupAclTightening } from './win-acl.ts'
 import { preserveFileAside } from './store-file-hygiene.ts'
 import type { ChamberHostPackageDescriptor } from './control-plane-module.ts'
 import type { ChamberHostPackageSeed, ExecFn, RemoteSpec } from './plugin-sync.ts'
@@ -151,7 +152,7 @@ export interface HostAssemblyDeps {
   pnpmEntry: string
   updateController: ShellAssemblyCtx['updateController']
   /** beta 通道开关（Swift sidecar 的 --native-updater-beta = 构建期两条通道 feed URL 成对注入；
-   *  Electron 冻结装配不传 → false）→ ShellAssemblyCtx.nativeBetaChannelSwitch。 */
+   *  Electron 装配不传（仅 Windows）→ false）→ ShellAssemblyCtx.nativeBetaChannelSwitch。 */
   nativeBetaChannelSwitch?: boolean
   /** 更新退出腿撤回叶（Electron 真实实现；Swift v1 显式 no-op）；reason 由 core 提供，必须原样转发。 */
   disarmUpdaterQuit(reason: string): void
@@ -161,7 +162,7 @@ export interface HostAssemblyDeps {
   pinnedRuntimeLockfilePath(): string | null
   /** 内建树缺失时启动尾部的静默窗（sidecar 1500ms；Electron 0 = 不延迟）。 */
   missingBuiltinStartupTailDelayMs?: number
-  /** 非秘密应用会话身份（Swift 壳注入；缺省 null = 意图功能关闭，Electron 冻结装配行为不变）。 */
+  /** 非秘密应用会话身份（Swift 壳注入；缺省 null = 意图功能关闭，Electron 装配行为不变）。 */
   appSessionId?: string | null
   /** runtimeInstance 回填（Electron 的 will-quit 模块级 ref 可读性）。 */
   onRuntimeInstance?(instance: DshRuntimeController): void
@@ -221,11 +222,49 @@ export function createRefreshRegisterLeg(deps: {
   }
 }
 
+/**
+ * Gateway credentials mirror path for this host process. Windows has no POSIX
+ * mode bit, so without a working safeStorage (DPAPI) adapter the mirror is
+ * memory-only (null) — a plaintext file is never written there (design 23 C16).
+ * POSIX keeps the documented 0600 plaintext fallback when no adapter exists.
+ * @param input - Host userData, optional platform and credential crypto adapter.
+ * @returns Mirror file path, or null for the Windows memory-only policy.
+ */
+export function resolveGatewaySecretMirrorPath(input: {
+  runtimeBaseDir: string
+  platform?: NodeJS.Platform
+  crypto?: Pick<SecretCryptoAdapter, 'isAvailable'>
+}): string | null {
+  const platform = input.platform ?? process.platform
+  if (platform !== 'win32') return gatewaySecretsFilePath(input.runtimeBaseDir)
+  if (input.crypto === undefined) return null
+  try {
+    return input.crypto.isAvailable() === true ? gatewaySecretsFilePath(input.runtimeBaseDir) : null
+  } catch {
+    return null
+  }
+}
+
 /** 装配两个 flavor 共用的宿主。async：启动前导先回收本地插件写进程账目（stale writer 证明先于任何本地 spawn/写路径）。 */
 export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAssembly> {
   const { logTag } = deps
   const runtimeBaseDir = deps.userDataDir
   const localDshHome = localDshHomeDir(runtimeBaseDir)
+  const stateRoot = stateRootDir(runtimeBaseDir)
+  // Windows 无 POSIX 0600：在**任何秘密/配置读写之前**收紧 owner-private 目录与既有叶子
+  // （SSH/gateway 凭据、chamber settings、audit log）。失败 loud 但绝不阻断启动；单个秘密
+  // 叶子无法证明私有由各 store 读点 fail-closed（owner-only-secret-file 的 win32 复验）。
+  if (process.platform === 'win32') {
+    const aclErrors = applyWindowsStartupAclTightening({
+      userDataDir: runtimeBaseDir,
+      stateRootDir: stateRoot,
+      sshPasswordsFile: sshPasswordsFilePath(runtimeBaseDir),
+      gatewaySecretsFile: gatewaySecretsFilePath(runtimeBaseDir),
+      chamberSettingsFile: chamberSettingsFilePath(runtimeBaseDir),
+      auditLogFile: auditLogFilePath(runtimeBaseDir),
+    })
+    for (const aclError of aclErrors) console.error(`${logTag} windows ACL tightening failed: ${aclError}`)
+  }
   const shellVersion = deps.shellVersion
   const builtinDshWorkspace = deps.builtinDshWorkspace
   const runtimeWriterFence = new RuntimeOperationFence()
@@ -241,7 +280,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   const planeRef: { current: PlaneHandle | null } = { current: null }
   const plane = (): PlaneHandle | null => planeRef.current
   const envOverrideActive = Boolean(process.env.DSH_CHAMBER_DSH_PATH)
-  // Windows runtime mutations stay read-only（两 flavor 同表达式，防御一致）；win32 与 DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS 是冻结的 Windows 复活面（design 23 ARCHIVED / electron-frozen §6），macOS 出货腿不执行、不按死码删除。
+  // Windows runtime mutations stay read-only（两 flavor 同表达式，防御一致）；Windows Electron 腿已激活（design 23），但 win32 runtime mutation 只读门在 win32 CI 与实机故障矩阵通过前保持关闭，macOS 出货腿不执行、不按死码删除。
   const runtimeManagementSupported =
     process.platform !== 'win32' || process.env.DSH_CHAMBER_WINDOWS_RUNTIME_MUTATIONS === '1'
   const bundledVersion = readDshVersion(builtinDshWorkspace)
@@ -313,7 +352,6 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
   // StreamLocalBindUnlink=yes 原路径替换，不需要启动期扫描。
   // Windows 两者均为 no-op（无 UDS 隧道、TCP 监听由内核随进程回收）。
   configureSshSocketNamespace(runtimeBaseDir)
-  const stateRoot = stateRootDir(runtimeBaseDir)
   const orphanSweep = sweepSshOrphans({ stateDir: stateRoot, log: message => console.warn(`${logTag} ${message}`) })
   if (orphanSweep.killed > 0 || orphanSweep.removed > 0 || orphanSweep.kept > 0) {
     console.warn(
@@ -336,7 +374,11 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
 
   // Gateway credentials store（schema v3, 0600, 原子写）：Electron 经 safeStorage 加密镜像；Swift 无
   // safeStorage → 非 win32 = 0600 plaintext loud 回退（renderer 见 secretStorage:'plaintext'），win32 = memory-only 拒绝明文。
-  const windowsRefusePlaintext = process.platform === 'win32' && deps.credentialCrypto?.isAvailable() !== true
+  const gatewaySecretMirrorPath = resolveGatewaySecretMirrorPath({
+    runtimeBaseDir,
+    crypto: deps.credentialCrypto,
+  })
+  const windowsRefusePlaintext = process.platform === 'win32' && gatewaySecretMirrorPath === null
   if (deps.credentialCrypto?.isAvailable() !== true) {
     if (windowsRefusePlaintext) {
       // win32 无 DPAPI：loud 拒绝而非 plaintext 回退；gateway 凭据仅本次会话内存驻留。
@@ -352,7 +394,7 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     }
   }
   const gatewaySecretNotice = configureGatewaySecretStore(
-    windowsRefusePlaintext ? null : gatewaySecretsFilePath(runtimeBaseDir),
+    gatewaySecretMirrorPath,
     deps.credentialCrypto,
     resolveCredentialSpec,
   )
@@ -842,8 +884,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     publishRegistryTransition,
     confirmRegistryOriginSwitch: async (currentOrigin, nextOrigin) => {
       // registryOrigin 切换确认（SETTINGS_SET——信任边界变更需原生用户确认）。文案/按钮/
-      // 默认序单源在本模块；宿主腿 = edges.showNativeMessage。无存活主窗预检 =
-      // edges.mainWindowAlive；预检与调用间窗口销毁的竞态 = 腿抛错 → loud + 折算 'unavailable'。
+      // 默认序单源在本模块；宿主腿 = edges.showNativeMessage（可见主窗作 parent，隐藏/
+      // 最小化/无可见窗时 parentless）。无主窗预检 = edges.mainWindowAlive；腿抛错 → loud + 'unavailable'。
       if (!deps.edges.mainWindowAlive()) return 'unavailable' as const
       try {
         const response = await deps.edges.showNativeMessage({

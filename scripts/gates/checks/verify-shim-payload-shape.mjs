@@ -24,19 +24,21 @@
  * counts.invoke=64 (both internals included) + 13 push = 77, and the
  * desktopSsh namespace alone is 26 invoke + 2 push (host-key probe/trust), with
  * the forward namespace adding 4 invoke, 0 push — design 28 §3. The browser
- * namespace (Swift-only, 6 invoke + 4 push) is likewise manifest-locked; the user plugin write
+ * namespace (native guest carrier, 6 invoke + 4 push on both Electron sides) is
+ * likewise manifest-locked; the user plugin write
  * surface (apply / undo / materialize / npm search / local add-remove) is
  * retired.
  *
  * Swift-only A-bridge additions (packages/desktop/bridge-swift-only-additions.json,
- * 冻结面 A 桥白名单政策) are the ONE bounded exemption: the Electron
- * side is frozen, so a channel may exist only on the Swift shim. For those entries
- * the gate waives the two-side equality but still proves that the shim really
- * implements the declared member/channel/direction, that preload NEVER exposes it,
- * and that the committed manifest lists the channel. The committed table currently
- * carries the Swift-only browser namespace (6 invoke + 4 push); counts are NOT
- * hand-written here — EXPECTED_SURFACE below is the single source of the surface
- * totals, and each whitelist entry is proven against the shim itself.
+ * Swift-only A 桥白名单政策) are the ONE bounded exemption: a channel may exist only
+ * on the Swift shim. For those entries the gate waives the two-side equality but
+ * still proves that the shim really implements the declared member/channel/direction,
+ * that preload NEVER exposes it, and that the committed manifest lists the channel.
+ * The browser namespace is now registered on BOTH sides (preload + main, Windows
+ * Electron leg), so it is no longer whitelisted; its `events` object is a wrapper
+ * over the same four push channels as the flat on* aliases and is verified as a
+ * container (not counted as an extra member). Counts are NOT hand-written here —
+ * EXPECTED_SURFACE below is the single source of the surface totals.
  *
  * It is static text parsing on purpose: no runtime dependency, no surface
  * execution, the same discipline as bridge-shim-surface.test.ts. Changing a
@@ -66,9 +68,9 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..
 export const INTERNAL_INVOKE_CHANNELS = new Set(['dsh-chamber:info', 'dsh-chamber:native-theme-set'])
 
 /**
- * Committed Swift-only A-bridge additions whitelist (仓库冻结登记
- * §5.2). Entries are channels/namespaces/methods that exist ONLY on the Swift shim
- * and are intentionally absent from preload.cts / the frozen Electron main. They are
+ * Committed Swift-only A-bridge additions whitelist (仓库 Swift-only A 桥白名单登记).
+ * Entries are channels/namespaces/methods that exist ONLY on the Swift shim and are
+ * intentionally absent from preload.cts / the Windows Electron main. They are
  * exempt from the two-side equality below, but the gate still proves the shim really
  * implements them and that preload never exposes them. Empty table = no-op: every
  * comparison and every printed total is byte-identical to the pre-whitelist gate.
@@ -88,7 +90,7 @@ export function loadSwiftOnlyAdditions(file = SWIFT_ONLY_ADDITIONS_FILE, root = 
   const parsed = JSON.parse(readFileSync(join(root, file), 'utf8'))
   if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.entries)) {
     throw new Error(
-      'Swift-only whitelist must be { version: 1, entries: [...] } (frozen-surface A-bridge whitelist policy)',
+      'Swift-only whitelist must be { version: 1, entries: [...] } (Swift-only A-bridge whitelist policy)',
     )
   }
   for (const entry of parsed.entries) {
@@ -127,7 +129,7 @@ export function swiftOnlySurfaceSets(swiftOnly = []) {
 }
 
 /**
- * The frozen surface totals. The per-member comparison only proves that
+ * The locked surface totals. The per-member comparison only proves that
  * the members it FOUND agree; a silently removed member (an emptied namespace,
  * a dropped row in one block) shrank the corpus without failing anything. These
  * counts are the pin, so adding or removing a member is a deliberate two-file
@@ -142,7 +144,8 @@ export const EXPECTED_SURFACE = {
   perNamespace: {
     artifactTransfer: 8,
     badge: 1,
-    // Swift-only native guest carrier (design 28 v3 §3): 6 invoke + 4 push.
+    // Native guest carrier (design 28 v3 §3): 6 invoke + 4 push (the events
+    // wrapper is verified separately and not counted as a member).
     browser: 10,
     deepLink: 3,
     desktopKeyboard: 2,
@@ -243,6 +246,8 @@ export const FACTORY_TO_NAMESPACE = {
   notificationsApi: 'notifications',
   badgeApi: 'badge',
   forwardApi: 'forward',
+  browserApi: 'browser',
+  sessionTodoMenuApi: 'sessionTodoMenu',
 }
 
 /** preload factory declarations: `function <name>Api(): <Surface> {`. */
@@ -256,6 +261,28 @@ const PRELOAD_FACTORY = /function ([A-Za-z_$][A-Za-z0-9_$]*)\(\)\s*:\s*([A-Za-z_
 
 /** The placeholder the Swift injector must replace with the per-window token. */
 export const NATIVE_TOKEN_PLACEHOLDER = '__DSH_CHAMBER_NATIVE_TOKEN__'
+
+/** The browser namespace's `events` object wraps the four push subscriptions. */
+const BROWSER_EVENTS_NAMESPACE = 'browser'
+const BROWSER_EVENTS_CONTAINER = 'events'
+const BROWSER_EVENT_NAMES = ['state', 'openRequested', 'input', 'forwardNeeded']
+
+/** Nested 6-space members of a container member span (e.g. browser.events). */
+function containerMemberSpans(span) {
+  const spans = new Map()
+  let current = null
+  for (const line of String(span ?? '').split('\n')) {
+    const match = line.match(/^ {6}([a-zA-Z_$][a-zA-Z0-9_$]*):/)
+    if (match !== null) {
+      current = match[1]
+      spans.set(current, [])
+    }
+    if (current !== null) spans.get(current).push(line)
+  }
+  const out = new Map()
+  for (const [name, lines] of spans) out.set(name, lines.join('\n'))
+  return out
+}
 
 /** A fresh 32-hex (128-bit) native-channel token, matching BridgeShimInjector. */
 export function makeNativeToken() {
@@ -547,9 +574,9 @@ export function describeShape(shape) {
 
 /**
  * Check one Swift-only whitelist entry's SHIM implementation against its declaration
- * and the manifest. The whitelist exists because the Electron side is frozen: the
- * channel may be absent from preload, but the shim must really implement it and
- * preload must never expose it. Shared by existing and Swift-only namespaces.
+ * and the manifest. The whitelist covers Swift-only A-bridge additions that exist only
+ * on the Swift shim: the channel may be absent from preload, but the shim must really
+ * implement it and preload must never expose it. Shared by existing and Swift-only namespaces.
  * @param {object} input - entry, shim member span, push table, manifest sets, exposed sets, mismatch sink.
  * @returns {boolean} true when the entry is implemented and manifest-covered.
  */
@@ -608,10 +635,11 @@ function checkSwiftOnlyImplementation({
 /**
  * Compare every namespace member's payload shape across the two surfaces.
  *
- * Swift-only whitelist entries (frozen-surface A-bridge whitelist policy) are exempt
- * from the two-side method-set equality (the Electron side is frozen and cannot be
- * extended), but the gate still proves: shim implements the declared member/channel/
- * direction, preload never exposes it, and the committed manifest lists the channel.
+ * Swift-only whitelist entries (Swift-only A-bridge whitelist policy) are exempt
+ * from the two-side method-set equality (they exist only on the Swift shim and are
+ * intentionally absent from the Windows Electron preload/main), but the gate still
+ * proves: shim implements the declared member/channel/direction, preload never exposes
+ * it, and the committed manifest lists the channel.
  * Empty table (the committed state) = zero behavior change.
  * @param {{ preloadText: string, shimText: string, manifest: object, swiftOnly?: object[] }} input - surface sources + manifest + whitelist.
  * @returns {{ checked: number, mismatches: string[], missingFromManifest: string[], unexposedManifestChannels: string[], namespaces: number, perNamespace: Record<string, number> }} verdict.
@@ -643,13 +671,14 @@ export function comparePayloadShapes({ preloadText, shimText, manifest, swiftOnl
     const namespace = FACTORY_TO_NAMESPACE[factory]
     const preloadMembers = extractMemberSpans(preloadApiBlock(preloadText, factory))
     const shimMembers = extractMemberSpans(shimNamespaceBlock(shimText, namespace))
-    const preloadNames = [...preloadMembers.keys()]
-    const shimNames = [...shimMembers.keys()]
+    const isBrowserEvents = name => namespace === BROWSER_EVENTS_NAMESPACE && name === BROWSER_EVENTS_CONTAINER
+    const preloadNames = [...preloadMembers.keys()].filter(name => !isBrowserEvents(name))
+    const shimNames = [...shimMembers.keys()].filter(name => !isBrowserEvents(name))
     // Counted from the PRELOAD block (the Electron surface authority);
     // a namespace whose block lost a row changes this count even when both
     // sides lost it together, which the per-member comparison cannot see.
     namespaces += 1
-    perNamespace[namespace] = preloadMembers.size
+    perNamespace[namespace] = preloadNames.length
     const preloadSwiftOnly = preloadNames.filter(name => swift.methods.has(namespace + '.' + name))
     if (preloadSwiftOnly.length > 0) {
       mismatches.push(
@@ -721,6 +750,62 @@ export function comparePayloadShapes({ preloadText, shimText, manifest, swiftOnl
         )
       }
     }
+    // The browser namespace's `events` wrapper: same four push channels as the
+    // flat on* aliases; verified as a container instead of an extra member.
+    if (
+      isBrowserEvents(BROWSER_EVENTS_CONTAINER) &&
+      (preloadMembers.has(BROWSER_EVENTS_CONTAINER) || shimMembers.has(BROWSER_EVENTS_CONTAINER))
+    ) {
+      const preloadEvents = preloadMembers.get(BROWSER_EVENTS_CONTAINER)
+      const shimEvents = shimMembers.get(BROWSER_EVENTS_CONTAINER)
+      if (preloadEvents === undefined || shimEvents === undefined) {
+        mismatches.push(namespace + '.events: events wrapper missing on one side')
+      } else {
+        const preloadNested = containerMemberSpans(preloadEvents)
+        const shimNested = containerMemberSpans(shimEvents)
+        const preloadEventNames = [...preloadNested.keys()].sort()
+        const shimEventNames = [...shimNested.keys()].sort()
+        if (JSON.stringify(preloadEventNames) !== JSON.stringify(shimEventNames)) {
+          mismatches.push(
+            namespace +
+              '.events: member set differs (preload=[' +
+              preloadEventNames.join(', ') +
+              '] shim=[' +
+              shimEventNames.join(', ') +
+              '])',
+          )
+        } else {
+          for (const eventName of preloadEventNames) {
+            const preloadCall = parseMemberCall(preloadNested.get(eventName), 'preload')
+            const shimCall = parseMemberCall(shimNested.get(eventName), 'shim', pushEvents)
+            if (preloadCall === null || shimCall === null) {
+              mismatches.push(namespace + '.events.' + eventName + ': one side has no parseable channel call')
+              continue
+            }
+            if (preloadCall.channel !== shimCall.channel) {
+              mismatches.push(
+                namespace + '.events.' + eventName + ': channel ' + preloadCall.channel + ' != ' + shimCall.channel,
+              )
+              continue
+            }
+            if (preloadCall.kind !== 'push' || shimCall.kind !== 'push') {
+              mismatches.push(namespace + '.events.' + eventName + ': events members must subscribe on both surfaces')
+              continue
+            }
+            if (!manifestPush.has(preloadCall.channel)) {
+              mismatches.push(
+                namespace +
+                  '.events.' +
+                  eventName +
+                  ': push channel ' +
+                  preloadCall.channel +
+                  ' is not in bridge-manifest.json',
+              )
+            }
+          }
+        }
+      }
+    }
     // Whitelist entries that extend an EXISTING namespace: the member set was
     // filtered above, so prove the shim implementation + manifest coverage here.
     for (const entry of swiftOnly.filter(item => item.namespace === namespace)) {
@@ -784,7 +869,14 @@ export function comparePayloadShapes({ preloadText, shimText, manifest, swiftOnl
       !INTERNAL_INVOKE_CHANNELS.has(channel) &&
       !swift.invokeChannels.has(channel),
   )
-  return { checked, mismatches, missingFromManifest, unexposedManifestChannels, namespaces, perNamespace }
+  return {
+    checked,
+    mismatches,
+    missingFromManifest,
+    unexposedManifestChannels,
+    namespaces,
+    perNamespace,
+  }
 }
 
 /**
@@ -803,6 +895,7 @@ export function preloadMemberCalls(preloadText, shimText) {
     if (namespace === undefined) continue
     const members = extractMemberSpans(preloadApiBlock(preloadText, factory))
     for (const [name, span] of members) {
+      if (namespace === BROWSER_EVENTS_NAMESPACE && name === BROWSER_EVENTS_CONTAINER) continue
       const call = parseMemberCall(span, 'preload')
       if (call === null) continue
       calls.set(namespace + '.' + name, {
@@ -879,8 +972,8 @@ function argsForMember(fn, shape) {
  * Execute the injected shim, drive EVERY namespace member, and compare the
  * emitted postMessage envelopes key-by-key against the preload.cts call sites.
  *
- * Swift-only whitelist members have no preload call site by definition (the
- * Electron side is frozen): they are skipped by the drive (their manifest/channel
+ * Swift-only whitelist members have no preload call site by definition (they exist
+ * only on the Swift shim): they are skipped by the drive (their manifest/channel
  * wiring is proven by the static arm) but still required to be real functions, and
  * they are excluded from the per-namespace count pin. Empty table = no change.
  * @param {{ preloadText: string, shimText: string, token?: string, swiftOnly?: object[] }} input - sources + optional token + whitelist.
@@ -912,9 +1005,25 @@ export async function compareRuntimePayloads({
     // shim stopped exposing cannot hide behind the per-member comparison. The
     // Swift-only whitelist members are shim-only by definition and excluded here.
     namespaces += 1
-    perNamespace[namespace] = Object.keys(members).filter(name => !swift.methods.has(namespace + '.' + name)).length
+    perNamespace[namespace] = Object.keys(members).filter(
+      name =>
+        !(namespace === BROWSER_EVENTS_NAMESPACE && name === BROWSER_EVENTS_CONTAINER) &&
+        !swift.methods.has(namespace + '.' + name),
+    ).length
     for (const [name, member] of Object.entries(members)) {
       const key = namespace + '.' + name
+      if (namespace === BROWSER_EVENTS_NAMESPACE && name === BROWSER_EVENTS_CONTAINER) {
+        if (member === null || typeof member !== 'object') {
+          mismatches.push(key + ': events wrapper is not an object')
+        } else {
+          for (const eventName of BROWSER_EVENT_NAMES) {
+            if (typeof member[eventName] !== 'function') {
+              mismatches.push(key + '.' + eventName + ': events wrapper member is not a function')
+            }
+          }
+        }
+        continue
+      }
       if (swift.methods.has(key)) {
         // No preload counterpart by design; the static arm proves its channel,
         // direction and manifest coverage. Only require it to stay callable.
@@ -1104,7 +1213,9 @@ export async function assertShimReinjectionNoop({ shimText, token = makeNativeTo
     resolve: harness.sandbox.__dshChamberResolve,
     surface: harness.surface(),
   }
-  vm.runInContext(injectShimToken(shimText, token), harness.sandbox, { filename: 'bridge-shim.js' })
+  vm.runInContext(injectShimToken(shimText, token), harness.sandbox, {
+    filename: 'bridge-shim.js',
+  })
   await new Promise(resolveTick => setImmediate(resolveTick))
   const second = {
     envelopes: harness.envelopes.length,

@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// ARCHIVED（Electron 冻结）：本文件属冻结归档面，文件不删、默认不运行；需要复活时按其 §6 复活清单执行。
 /**
  * Ensure the shared Electron dist is present after install.
  *
- * electron@43.x 的 npm 发布包缺失 scripts 字段（无 postinstall），pnpm/npm
+ * electron@44.x 的 npm 发布包缺失 scripts 字段（无 postinstall），pnpm/npm
  * 都不会下载其二进制；桌面开发需要真实的 Electron 可执行文件。本脚本在根
  * postinstall 中兜底，物化「每机器共享 dist」（平台缓存目录，逻辑见
  * packages/desktop/scripts/electron-shared.mjs）：git worktree 并行开发时，
@@ -13,9 +12,12 @@
  *
  * 惰性门：Electron 二进制
  * 只在桌面端需要——server 部署（gateway/control-plane/CLI）完全不需要它。
- * 默认 SKIP；仅当显式设置 DSH_CHAMBER_ELECTRON=1（桌面开发 dev:desktop，现已随 Electron 冻结归档，
- * electron-dev.mjs 会在共享 dist 缺失时自动物化；打包 electron-builder 自行
- * 拉取自己的缓存）时才下载。全新环境先跑 gateway/单测无需白下 ~100MB 二进制。
+ * 默认 SKIP；仅当显式设置 DSH_CHAMBER_ELECTRON=1（Windows Electron 桌面开发
+ * dev:desktop，或 root postinstall 显式开启；electron-dev.mjs 会在共享 dist
+ * 缺失时自动物化；打包 electron-builder 自行拉取自己的缓存）时才下载。
+ * Electron 仅支持 Windows（2026-12）：macOS 只出货 Swift 原生壳，Linux Electron
+ * 已移除，本脚本在非 win32 直接跳过。
+ * 全新环境跑 gateway/单测无需白下 ~100MB 二进制。
  */
 import { ensureSharedElectronDist, resolveElectronPackageDir } from '../../../packages/desktop/scripts/electron-shared.mjs'
 
@@ -23,6 +25,11 @@ if (process.env.DSH_CHAMBER_ELECTRON !== '1') {
   console.log(
     '[ensure-electron] 跳过（未设置 DSH_CHAMBER_ELECTRON=1；仅桌面开发/打包需要，server 部署无需 Electron 二进制）',
   )
+  process.exit(0)
+}
+
+if (process.platform !== 'win32') {
+  console.log('[ensure-electron] 跳过（Electron 仅支持 Windows：macOS 使用 Swift 原生壳，Linux Electron 已移除）')
   process.exit(0)
 }
 

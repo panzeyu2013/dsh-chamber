@@ -1,7 +1,8 @@
 /**
  * Native guest carrier provider (design 28 v3 §4, ADR-0004; R3 review fixes).
  *
- * The guest is a child WKWebView owned by the Swift shell. The renderer keeps the
+ * The guest is a child native view owned by the desktop shell (WKWebView on
+ * macOS Swift, WebContentsView on Windows Electron). The renderer keeps the
  * upstream chrome and sends intents: `acquire` → `navigate`/`command`/`frame`,
  * and consumes pushed `state`/`openRequested`/`input`/`forwardNeeded`.
  *

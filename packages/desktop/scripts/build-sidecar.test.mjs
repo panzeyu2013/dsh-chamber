@@ -59,6 +59,7 @@ import {
   missingArtifactOutputs,
   normalizeSymlinks,
   parseBuildSidecarArgs,
+  payloadPlatformFor,
   resolvePnpmPin,
   runBuildSidecar,
   sidecarLayout,
@@ -71,7 +72,6 @@ import { loadedProfile, observeLayers, parsedLayer, takeInitialInputs } from './
 import { tunePackagedSkillWatchers } from './packaged-skill-watch.mjs'
 // office 资产的 4 文件清单与在场判定单源 = prepare-office-assets.mjs（装配侧不另抄一份）。
 import { OFFICE_SKILL_FILES, verifyOfficeAssets } from './prepare-office-assets.mjs'
-import { platformExecutableName, resolveElectronPackageDir, sharedDistDirFor } from './electron-shared.mjs'
 import { payloadNodePath } from '../../../scripts/lib/sidecar-assembly.mjs'
 import { copyFileClone, copyTreeClone } from '../../../scripts/lib/clone-copy.mjs'
 import { ensureArtifacts } from '../../../scripts/dev/bootstrap/ensure-artifacts.mjs'
@@ -539,6 +539,37 @@ test('③f payload 门控纯函数：node/pnpm 存在性 + 可执行位 + target
   }
 })
 
+test('③f Windows payload 门控：node.exe 路径、win32 不要求 POSIX 可执行位、target win32 断言', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-sidecar-payload-win-'))
+  try {
+    assert.equal(payloadPlatformFor('win32'), 'win32')
+    assert.equal(payloadPlatformFor('darwin'), 'darwin')
+    // Linux hosts keep the macOS sidecar layout this script serves.
+    assert.equal(payloadPlatformFor('linux'), 'darwin')
+    const payload = path.join(dir, 'primary-runtime')
+    const missing = verifyPayloadNodeAndPnpm(payload, { requireNode: true, platform: 'win32' })
+    assert.equal(missing.ok, false)
+    assert.match(missing.problems.join('\n'), /dependencies\/node\/bin\/node\.exe/)
+    const nodeBin = path.join(payload, 'dependencies', 'node', 'bin')
+    mkdirSync(nodeBin, { recursive: true })
+    writeFileSync(path.join(nodeBin, 'node.exe'), 'MZ node')
+    chmodSync(path.join(nodeBin, 'node.exe'), 0o644)
+    const win = verifyPayloadNodeAndPnpm(payload, { requireNode: true, platform: 'win32' })
+    assert.equal(win.ok, true, win.problems.join('；'))
+    assert.equal(win.node, path.join(nodeBin, 'node.exe'))
+    // Same file under the default (darwin) platform is the bare-bin layout -> missing.
+    assert.equal(verifyPayloadNodeAndPnpm(payload, { requireNode: true }).ok, false)
+
+    const manifest = path.join(payload, 'runtime.json')
+    writeFileSync(manifest, JSON.stringify({ payload: 'complete', platform: 'win32', arch: 'x64' }))
+    assert.equal(assertPayloadTarget(payload, 'x64', 'win32'), 'x64')
+    assert.throws(() => assertPayloadTarget(payload, 'x64'), /目标平台不是 darwin/)
+    assert.throws(() => assertPayloadTarget(payload, 'arm64', 'win32'), /payload 目标架构 "x64" != --arch arm64/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 /** 造 office 资产文件（与 OFFICE_SKILL_FILES 同形；omit 用于缺件用例）。 */
 function writeOfficeAssetsFixture(root, { omit = [] } = {}) {
   for (const relative of OFFICE_SKILL_FILES) {
@@ -818,23 +849,6 @@ test('G6 缺源 fail-closed：不跳过的源缺失是非零失败，不再 warn
     rmSync(dir, { recursive: true, force: true })
   }
 })
-
-/** The Electron binary of the installed electron package, or null (no dist → loud skip). */
-function findElectronBinary() {
-  const pkgDir = resolveElectronPackageDir()
-  if (pkgDir === null) return null
-  let version
-  try {
-    version = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8')).version
-  } catch {
-    return null
-  }
-  for (const distDir of [path.join(pkgDir, 'dist'), sharedDistDirFor(version, { env: process.env })]) {
-    const executable = path.join(distDir, platformExecutableName())
-    if (existsSync(executable)) return executable
-  }
-  return null
-}
 
 test('G39 vendor/dsh 版本 + 平台装配断言：漂移的 vendor 树在拷贝前 fail-closed', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-vendor-runtime-'))

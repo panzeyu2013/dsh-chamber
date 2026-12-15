@@ -8,42 +8,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { createUpdateController } from '../../updater.ts'
+import { createUpdateController, STALE_CONFIRMATION_ERROR, type InstallAuthorizationResult } from '../../updater.ts'
 import { silentLogger, FakeAutoUpdater, makeController, waitFor } from '../support/updater-harness.ts'
-test('restartAndInstall refuses before a download completed (quitAndInstall never armed)', () => {
+test('restartAndInstall refuses before a download completed (quitAndInstall never armed)', async () => {
   const { fake, controller } = makeController()
   // `available` (and every earlier phase) is not a completed download.
   fake.emit('checking-for-update')
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
   fake.emit('update-available', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
   fake.emit('error', new Error('EAI_AGAIN https://github.com'))
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
-  assert.equal(fake.quitAndInstallCalls, 0)
-})
-test('restartAndInstall refuses when automatic installation is blocked even in the downloaded phase', () => {
-  // Downloaded + blocked is unreachable through download(), but the restart
-  // gate re-checks the install-block at the IPC boundary (not just UI hiding).
-  const { fake, controller } = makeController({ deps: { platform: 'darwin', app: { isPackaged: false } } })
-  fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.equal(controller.state().phase, 'downloaded')
-  assert.equal(controller.state().installBlockedReason, 'development build')
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'automatic installation blocked on this platform' })
-  assert.equal(fake.quitAndInstallCalls, 0)
-})
-test('restartAndInstall refuses on linux even on an installable AppImage shape (H1 single-instance race)', () => {
-  // AppImage quitAndInstall spawns the new instance BEFORE this process quits,
-  // so it collides with the old one under the single-instance lock;
-  // Linux keeps the quit-install leg but the restart action is refused.
-  const { fake, controller } = makeController({
-    deps: { platform: 'linux', app: { isPackaged: true }, linuxAppImage: { path: '/opt/dsh-chamber.AppImage' } },
-  })
-  fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.equal(controller.state().phase, 'downloaded')
-  assert.equal(controller.state().installBlockedReason, null, 'AppImage shape is installable — only the RESTART is refused')
-  const result = controller.restartAndInstall()
-  assert.equal(result.ok, false)
-  if (!result.ok) assert.match(result.error, /linux/)
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
   assert.equal(fake.quitAndInstallCalls, 0)
 })
 test('restartAndInstall arms quitAndInstall once the download completed (fire-and-forget single-flight)', async () => {
@@ -54,20 +29,20 @@ test('restartAndInstall arms quitAndInstall once the download completed (fire-an
   await download
   assert.equal(controller.state().phase, 'downloaded')
   assert.equal(controller.state().installBlockedReason, null)
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   assert.equal(fake.quitAndInstallCalls, 1, 'a completed download on an installable shape arms quitAndInstall')
-  // Silent install + forced relaunch (design 11: no NSIS window; the restart
-  // must end in the new version — mac Squirrel relaunches regardless).
+  // Silent install + forced relaunch (design 11: no NSIS window; --force-run
+  // ends in the new version).
   assert.deepEqual(fake.quitAndInstallArgs, [[true, true]])
   // The action is fire-and-forget: success is deliberately NOT reset (the app
   // is on its way out) — a second arming is refused.
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
   assert.equal(fake.quitAndInstallCalls, 1)
 })
 test('restartAndInstall fires the arming hook immediately before quitAndInstall, never on refusals', async () => {
-  // macOS close-order: the host's close-to-tray exception must be armed by the
-  // LAST synchronous instruction before quitAndInstall (which closes every
-  // window inside the call) and never on a refusal that would arm a dead quit.
+  // Windows close-order: the host's close-to-tray exception must be armed by the
+  // LAST synchronous instruction before quitAndInstall (which begins the app quit and
+  // closes every window) and never on a refusal that would arm a dead quit.
   const fake = new FakeAutoUpdater()
   const order: string[] = []
   const controller = createUpdateController(
@@ -79,27 +54,24 @@ test('restartAndInstall fires the arming hook immediately before quitAndInstall,
     {
       app: { isPackaged: true },
       autoUpdater: fake,
-      platform: 'darwin',
-      linuxAppImage: null,
-      probeMacSignature: async () => true,
+      platform: 'win32',
     },
   )
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(controller.state().installBlockedReason, null, 'the injected Developer ID probe cleared the mac gate')
+  assert.equal(controller.state().installBlockedReason, null, 'win32 has no install-shape block')
   fake.emit('update-available', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
   assert.deepEqual(order, [], 'a phase refusal must never reach the hook')
   fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   assert.deepEqual(order, ['hook(quitAndInstallCalls=0)'],
-    'the hook must run immediately BEFORE quitAndInstall — arming after the returned ok:true would be too late on macOS')
+    'the hook must run immediately BEFORE quitAndInstall — arming after the returned ok:true would be too late')
   assert.equal(fake.quitAndInstallCalls, 1)
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
   assert.equal(order.length, 1, 'the already-armed refusal must not re-fire the hook')
 })
 
-test('native autoUpdater before-quit-for-update is bridged to the host (close-order + quit fallback)', () => {
-  // Electron's native updater emits this INSIDE quitAndInstall(), before it
+test('native autoUpdater before-quit-for-update is bridged to the host (close-order + quit fallback)', async () => {
+  // Windows BaseUpdater emits this INSIDE quitAndInstall(), before app.quit()
   // closes every window — the host arms its close-to-tray exception on it.
   const fake = new FakeAutoUpdater()
   const native = new EventEmitter()
@@ -109,21 +81,19 @@ test('native autoUpdater before-quit-for-update is bridged to the host (close-or
     {
       app: { isPackaged: true },
       autoUpdater: fake,
-      platform: 'darwin',
-      linuxAppImage: null,
+      platform: 'win32',
       nativeAutoUpdater: native,
-      probeMacSignature: async () => true,
     },
   )
   assert.deepEqual(calls, [], 'the bridge must not fire without a native quit')
   native.emit('before-quit-for-update')
   native.emit('before-quit-for-update')
   assert.deepEqual(calls, ['native-quitting', 'native-quitting'], 'every occurrence is reported (a late native quit must re-arm the host)')
-  // No callback (or no native updater — the Linux shape) is a silent no-op.
+  // No callback (or no native updater) is a silent no-op.
   const other = new EventEmitter()
   createUpdateController(
     { version: '0.1.5', logger: silentLogger },
-    { app: { isPackaged: true }, autoUpdater: new FakeAutoUpdater(), platform: 'darwin', linuxAppImage: null, nativeAutoUpdater: other, probeMacSignature: async () => true },
+    { app: { isPackaged: true }, autoUpdater: new FakeAutoUpdater(), platform: 'win32', nativeAutoUpdater: other },
   )
   other.emit('before-quit-for-update')
 })
@@ -140,18 +110,14 @@ test('the native quit event RE-ANCHORS the stall watchdog: it must not fire mid-
     {
       app: { isPackaged: true },
       autoUpdater: fake,
-      platform: 'darwin',
-      linuxAppImage: null,
+      platform: 'win32',
       nativeAutoUpdater: native,
-      probeMacSignature: async () => true,
       restartWatchdogMs: 1000,
     },
   )
-  assert.equal(await waitFor(() => controller.state().installBlockedReason === null), true,
-    'the injected mac signature probe must clear the install block')
   t.mock.timers.enable({ apis: ['setTimeout'] })
   fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: true }, 'the restart arms the fallback path')
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true }, 'the restart arms the fallback path')
   t.mock.timers.tick(600)
   native.emit('before-quit-for-update')
   assert.deepEqual(calls, ['native-quitting'], 'the host is still told the native leg is quitting')
@@ -163,10 +129,13 @@ test('the native quit event RE-ANCHORS the stall watchdog: it must not fire mid-
   t.mock.timers.tick(1)
   assert.ok(controller.state().restartFailureText, 'a native leg that never completes must still report a stall')
   assert.ok(controller.state().restartFailureText!.includes('stalled'), 'the watchdog text says the restart stalled')
-  assert.deepEqual(controller.restartAndInstall(), { ok: true },
-    'the release must leave an in-place retry available (never a permanently "in progress" restart)')
+  // The win32 stall latch refuses re-entry instead of leaving "in progress" forever.
+  const refused = await controller.restartAndInstall()
+  assert.equal(refused.ok, false)
+  if (!refused.ok) assert.match(refused.error, /did not complete/)
+  assert.equal(fake.quitAndInstallCalls, 1)
 })
-test('a native-updater subscription failure is loud but never breaks controller creation', () => {
+test('a native-updater subscription failure is loud but never breaks controller creation', async () => {
   const warnings: string[] = []
   const controller = createUpdateController(
     {
@@ -177,15 +146,14 @@ test('a native-updater subscription failure is loud but never breaks controller 
     {
       app: { isPackaged: false },
       autoUpdater: new FakeAutoUpdater(),
-      platform: 'darwin',
-      linuxAppImage: null,
+      platform: 'win32',
       nativeAutoUpdater: { on() { throw new Error('no native updater here') } },
     },
   )
   assert.equal(controller.state().phase, 'idle', 'the controller still works — the hook path covers the click itself')
   assert.ok(warnings.some(line => line.includes('无法订阅原生更新器退出事件')), 'the failure is logged, not swallowed')
 })
-test('real-electron resolution is guarded: the electron package is never loaded outside the Electron runtime', () => {
+test('real-electron resolution is guarded: the electron package is never loaded outside the Electron runtime', async () => {
   // The `electron` specifier SPAWNS A ~100MB BINARY DOWNLOAD when its dist/ is
   // absent (the shared-dist shape), so every real-value path is gated and a
   // wiring bug that reaches the real branch must fail loudly, not download.
@@ -199,16 +167,16 @@ test('real-electron resolution is guarded: the electron package is never loaded 
   // resolves to null (no bridge) instead of loading the package.
   const controller = createUpdateController(
     { version: '0.1.5', logger: silentLogger, onNativeUpdaterQuitting: () => {} },
-    { app: { isPackaged: false }, autoUpdater: new FakeAutoUpdater(), platform: 'linux', linuxAppImage: null },
+    { app: { isPackaged: false }, autoUpdater: new FakeAutoUpdater(), platform: 'win32' },
   )
   assert.equal(controller.state().phase, 'idle')
 })
-test('restartAndInstall failure (sync throw) keeps the downloaded row and releases the single-flight', () => {
+test('restartAndInstall failure (sync throw) keeps the downloaded row and releases the single-flight', async () => {
   const { fake, controller } = makeController()
   fake.emit('update-available', { version: '0.2.0' })
   fake.emit('update-downloaded', { version: '0.2.0' })
   fake.quitAndInstallError = new Error('Cannot read /opt/dsh-chamber/resources/app.asar')
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'Cannot read [path]' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'Cannot read [path]' })
   assert.equal(fake.quitAndInstallCalls, 0, 'a throw means nothing was armed')
   // The phase deliberately stays `downloaded`: the settings row keeps
   // the「重启并安装」button for an in-place RESTART retry — regressing to 'error'
@@ -218,34 +186,34 @@ test('restartAndInstall failure (sync throw) keeps the downloaded row and releas
   assert.equal(controller.state().error, null, 'no error state is pushed on a restart-only failure')
   assert.equal(controller.state().restartFailureText, 'Cannot read [path]')
   fake.quitAndInstallError = null
-  assert.deepEqual(controller.restartAndInstall(), { ok: true }, 'the failure released the single-flight for an in-place retry')
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true }, 'the failure released the single-flight for an in-place retry')
   assert.equal(fake.quitAndInstallCalls, 1)
   // A successful re-arm clears the stale carry (the row then shows in-progress).
   assert.equal(controller.state().restartFailureText, undefined)
 })
-test('an error event after an armed ok:true is a RESTART failure: phase stays downloaded, single-flight released, restartFailureText set', () => {
+test('an error event after an armed ok:true is a RESTART failure: phase stays downloaded, single-flight released, restartFailureText set', async () => {
   const { fake, controller } = makeController()
   fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   assert.equal(fake.quitAndInstallCalls, 1)
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
-  // Async failure AFTER the arm (mac staging fetch errors later; install()
-  // returning false → dispatchError) never reaches the synchronous call: the
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
+  // Async failure AFTER the arm (BaseUpdater install() returning false →
+  // dispatchError, or a late installer-spawn error) never reaches the synchronous call: the
   // 'error' listener must release the flag AND keep the phase `downloaded`
   // — an 'error' phase misreads as a download failure, so the failure
   // rides restartFailureText with an enabled retry button instead.
-  fake.emit('error', new Error('Cannot read /tmp/x/update.zip'))
+  fake.emit('error', new Error('Cannot read C:\\Users\\x\\AppData\\Local\\dsh-chamber-updater\\pending'))
   const state = controller.state()
   assert.equal(state.phase, 'downloaded', 'an armed-restart error must never regress the phase to error')
   assert.equal(state.error, null, 'not a download/check failure — the generic error field stays null')
   assert.equal(state.restartFailureText, 'Cannot read [path]', 'the sanitized restart failure rides restartFailureText')
-  assert.ok(!state.restartFailureText!.includes('/tmp/'), 'no path material may reach the projection')
+  assert.ok(!state.restartFailureText!.includes('C:\\'), 'no path material may reach the projection')
   // Phase is still `downloaded`: the released flight + valid phase re-arm.
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   assert.equal(fake.quitAndInstallCalls, 2)
   assert.equal(controller.state().restartFailureText, undefined, 'a successful re-arm clears the stale carry')
 })
-test('restartAndInstall: quitAndInstall returning false without an event is a not-armed failure on restartFailureText', () => {
+test('restartAndInstall: quitAndInstall returning false without an event is a not-armed failure on restartFailureText', async () => {
   const { fake, controller } = makeController()
   fake.emit('update-downloaded', { version: '0.2.0' })
   // The real 6.8.9 non-dispatching refusal (install() false while its
@@ -253,7 +221,7 @@ test('restartAndInstall: quitAndInstall returning false without an event is a no
   // restartStalled gate BEFORE this call, so a silent falsy return here is
   // fake-seam-only — yet it must still not mislabel an armed restart.
   fake.quitAndInstallResult = false
-  const result = controller.restartAndInstall()
+  const result = await controller.restartAndInstall()
   assert.equal(result.ok, false)
   const state = controller.state()
   assert.equal(state.phase, 'downloaded', 'no error-phase regression on a restart-only failure')
@@ -262,11 +230,11 @@ test('restartAndInstall: quitAndInstall returning false without an event is a no
     'a silent falsy return synthesizes the honest not-armed text')
   // Released flight: with the seam cleared the next click arms in place.
   fake.quitAndInstallResult = undefined
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   assert.equal(fake.quitAndInstallCalls, 2)
   assert.equal(controller.state().restartFailureText, undefined, 'a successful re-arm clears the stale carry')
 })
-test('restartAndInstall: every post-hook not-armed result republishes, even over a stale carry (host release rule)', () => {
+test('restartAndInstall: every post-hook not-armed result republishes, even over a stale carry (host release rule)', async () => {
   // The host's close-to-tray exception is armed by the hook and released by a
   // restartFailureText PUSH: a silent falsy return must publish even over a
   // stale carry, or a host latch keyed on the push stays armed forever.
@@ -275,13 +243,13 @@ test('restartAndInstall: every post-hook not-armed result republishes, even over
   let publishes = 0
   controller.subscribe(state => { if (state.restartFailureText !== undefined) publishes += 1 })
   fake.quitAndInstallResult = false
-  assert.equal(controller.restartAndInstall().ok, false)
+  assert.equal((await controller.restartAndInstall()).ok, false)
   assert.equal(publishes, 1)
   // The stale carry still stands (only a successful arm clears it): publish again.
-  assert.equal(controller.restartAndInstall().ok, false)
+  assert.equal((await controller.restartAndInstall()).ok, false)
   assert.equal(publishes, 2, 'a post-hook refusal must always publish, never hide behind an earlier carry')
 })
-test('restartAndInstall: quitAndInstall dispatching error mid-call (real 6.8.9 sync shape) is a not-armed failure with the dispatched text', () => {
+test('restartAndInstall: quitAndInstall dispatching error mid-call (real 6.8.9 sync shape) is a not-armed failure with the dispatched text', async () => {
   const { fake, controller } = makeController()
   fake.emit('update-downloaded', { version: '0.2.0' })
   // Real 6.8.9 sync failure: install() dispatches 'error' and returns false,
@@ -289,7 +257,7 @@ test('restartAndInstall: quitAndInstall dispatching error mid-call (real 6.8.9 s
   // and surface the dispatched (sanitized) text, not a fake ok:true.
   fake.quitAndInstallDispatchError = new Error('Cannot read /opt/dsh-chamber/resources/app.asar')
   fake.quitAndInstallResult = false
-  const result = controller.restartAndInstall()
+  const result = await controller.restartAndInstall()
   assert.equal(result.ok, false)
   if (!result.ok) assert.equal(result.error, 'Cannot read [path]')
   const state = controller.state()
@@ -298,33 +266,7 @@ test('restartAndInstall: quitAndInstall dispatching error mid-call (real 6.8.9 s
   assert.equal(state.restartFailureText, 'Cannot read [path]', 'the mid-call dispatch text rides restartFailureText')
   fake.quitAndInstallDispatchError = null
   fake.quitAndInstallResult = undefined
-  assert.deepEqual(controller.restartAndInstall(), { ok: true }, 'the failure released the flight for an in-place retry')
-  assert.equal(fake.quitAndInstallCalls, 2)
-})
-test('restart stall watchdog: an armed restart that neither quits nor errors releases the single-flight after the grace (F4)', async () => {
-  // darwin leg: the stall releases the flight and a retry RE-ARMS (a mac
-  // re-entry only re-registers the native staging listener). The injected
-  // signature probe clears the install-block
-  // gate because the real one reads process.execPath and never passes here.
-  const { fake, controller } = makeController({
-    deps: { platform: 'darwin', app: { isPackaged: true }, probeMacSignature: async () => true, restartWatchdogMs: 30 },
-  })
-  assert.equal(await waitFor(() => controller.state().installBlockedReason === null), true,
-    'the injected mac signature probe must clear the install block')
-  fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
-  assert.equal(fake.quitAndInstallCalls, 1)
-  // Still armed immediately after the arm — the grace has not elapsed.
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
-  assert.equal(controller.state().restartFailureText, undefined)
-  // The fake never quits or errors: after the grace the watchdog must release.
-  assert.equal(await waitFor(() => controller.state().restartFailureText !== undefined), true,
-    'the stall watchdog must release the flight and set restartFailureText')
-  const state = controller.state()
-  assert.equal(state.phase, 'downloaded', 'a stalled restart never regresses the phase to error')
-  assert.equal(state.error, null)
-  assert.ok(state.restartFailureText!.includes('stalled'), 'the watchdog text says the restart stalled')
-  assert.deepEqual(controller.restartAndInstall(), { ok: true }, 'the watchdog released the flight for an in-place retry')
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true }, 'the failure released the flight for an in-place retry')
   assert.equal(fake.quitAndInstallCalls, 2)
 })
 test('win32 stall latch: after a stalled armed attempt a retry is refused BEFORE quitAndInstall (A2)', async () => {
@@ -334,12 +276,12 @@ test('win32 stall latch: after a stalled armed attempt a retry is refused BEFORE
   // per-boot restartStalled latch refuses win32 retries with an honest text.
   const { fake, controller } = makeController({ deps: { restartWatchdogMs: 30 } })
   fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   assert.equal(fake.quitAndInstallCalls, 1)
   assert.equal(await waitFor(() => controller.state().restartFailureText !== undefined), true,
     'the stall watchdog must release the flight and set restartFailureText')
   assert.ok(controller.state().restartFailureText!.includes('stalled'))
-  const refused = controller.restartAndInstall()
+  const refused = await controller.restartAndInstall()
   assert.equal(refused.ok, false)
   if (!refused.ok) {
     assert.match(refused.error, /did not complete/, 'the refusal text says the previous quit never completed')
@@ -350,16 +292,16 @@ test('win32 stall latch: after a stalled armed attempt a retry is refused BEFORE
   assert.equal(state.phase, 'downloaded', 'the refusal never regresses the phase')
   assert.equal(state.error, null)
   // The latch is per-boot: only a real quit/install (an app restart) clears it.
-  assert.equal(controller.restartAndInstall().ok, false)
+  assert.equal((await controller.restartAndInstall()).ok, false)
   assert.equal(fake.quitAndInstallCalls, 1)
 })
 test('restart stall watchdog does not interfere with the normal armed-ok path when the grace is large (F4)', async () => {
   const { fake, controller } = makeController({ deps: { restartWatchdogMs: 60_000 } })
   fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   // Inside the grace the flight stays held and no failure text may appear.
   await new Promise(resolve => setTimeout(resolve, 80))
-  assert.deepEqual(controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
   assert.equal(controller.state().restartFailureText, undefined)
   assert.equal(controller.state().phase, 'downloaded')
 })
@@ -379,7 +321,7 @@ test('a non-restart error (nothing armed, not at phase downloaded) still reaches
   // carry is cleared by the next fresh phase push (the clearing rule).
   fake.emit('update-downloaded', { version: '0.2.0' })
   fake.quitAndInstallError = new Error('boom')
-  controller.restartAndInstall() // restart failure → carry set
+  await controller.restartAndInstall() // restart failure → carry set
   state = controller.state()
   assert.equal(state.restartFailureText, 'boom')
   fake.quitAndInstallError = null
@@ -387,9 +329,9 @@ test('a non-restart error (nothing armed, not at phase downloaded) still reaches
   assert.equal(controller.state().restartFailureText, undefined, 'every non-failure push clears the carry')
   assert.equal(controller.state().phase, 'checking')
 })
-test('an error event at phase downloaded with NOTHING armed is still a restart failure (A1: late staging re-emission never regresses the phase)', () => {
+test('an error event at phase downloaded with NOTHING armed is still a restart failure (A1: late error never regresses the phase)', async () => {
   // Nothing else can error at phase `downloaded` (runCheck()/download()
-  // gate on earlier phases), so an error there is quit/staging-related by
+  // gate on earlier phases), so an error there is quit/install-related by
   // construction, including after the flight was released (MacUpdater's
   // native-error bridge re-emits indefinitely). It rides the restart channel —
   // phase stays `downloaded`, `error` stays null.
@@ -397,7 +339,7 @@ test('an error event at phase downloaded with NOTHING armed is still a restart f
   fake.emit('update-available', { version: '0.2.0' })
   fake.emit('update-downloaded', { version: '0.2.0' })
   assert.equal(controller.state().phase, 'downloaded')
-  // No restart was attempted: a plain late error arrives (mac staging re-emission).
+  // No restart was attempted: a plain late error arrives (e.g. installer-spawn failure).
   fake.emit('error', new Error('Cannot read /tmp/x/update.zip'))
   const state = controller.state()
   assert.equal(state.phase, 'downloaded', 'a downloaded-phase error must never regress the phase to error')
@@ -405,19 +347,19 @@ test('an error event at phase downloaded with NOTHING armed is still a restart f
   assert.equal(state.restartFailureText, 'Cannot read [path]', 'the sanitized error rides restartFailureText')
   assert.equal(state.latestVersion, '0.2.0', 'the downloaded projection stays intact')
   // Flight never held: the next click arms cleanly and clears the stale carry.
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   assert.equal(fake.quitAndInstallCalls, 1)
   assert.equal(controller.state().restartFailureText, undefined, 'a successful arm clears the stale carry')
 })
 test('an error arriving AFTER the stall watchdog fired replaces the stall text with the real error (A1)', async () => {
   const { fake, controller } = makeController({ deps: { restartWatchdogMs: 30 } })
   fake.emit('update-downloaded', { version: '0.2.0' })
-  assert.deepEqual(controller.restartAndInstall(), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
   // The armed attempt stalls (no quit, no error): watchdog releases + pushes text.
   assert.equal(await waitFor(() => controller.state().restartFailureText !== undefined), true,
     'the stall watchdog must release the flight and set restartFailureText')
   assert.ok(controller.state().restartFailureText!.includes('stalled'))
-  // A LATE native staging error arrives — flight released, phase still
+  // A LATE error arrives — flight released, phase still
   // `downloaded`: it must REPLACE the stall text with the real sanitized error
   // and keep the phase (a not-armed branch would mislabel a download failure).
   fake.emit('error', new Error('Cannot read /tmp/x/update.zip'))
@@ -448,11 +390,232 @@ test('win32 retry after a NORMAL sync failure (no stall) is not blocked by the s
   const { fake, controller } = makeController()
   fake.emit('update-downloaded', { version: '0.2.0' })
   fake.quitAndInstallError = new Error('Cannot read C:\\Users\\foo\\AppData\\Local\\dsh-chamber-updater\\pending')
-  const failed = controller.restartAndInstall()
+  const failed = await controller.restartAndInstall()
   assert.equal(failed.ok, false)
   if (!failed.ok) assert.equal(failed.error, 'Cannot read [path]')
   fake.quitAndInstallError = null
-  assert.deepEqual(controller.restartAndInstall(), { ok: true }, 'a no-stall sync failure leaves the win32 in-place retry open')
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true }, 'a no-stall sync failure leaves the win32 in-place retry open')
   assert.equal(fake.quitAndInstallCalls, 1)
   assert.equal(controller.state().restartFailureText, undefined, 'a successful re-arm clears the stale carry')
+})
+
+test('authorizeInstall is awaited before arming; checks/downloads and stale refusals never call it', async () => {
+  const fake = new FakeAutoUpdater()
+  const order: string[] = []
+  let resolveAuth = null as ((result: InstallAuthorizationResult) => void) | null
+  const controller = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: async () => {
+        order.push('authorize-enter')
+        const result = await new Promise<InstallAuthorizationResult>((resolve) => { resolveAuth = resolve })
+        order.push('authorize-return')
+        return result
+      },
+      onQuitAndInstallArmed: () => order.push('armed'),
+    },
+    {
+      app: { isPackaged: true },
+      autoUpdater: fake,
+      platform: 'win32',
+      restartWatchdogMs: 60_000,
+    },
+  )
+  // Refusal before any completed download happens before the authorization hook.
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'no downloaded update to install' })
+  assert.deepEqual(order, [])
+  fake.emit('update-available', { version: '0.2.0' })
+  const pendingDownload = controller.download()
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  assert.deepEqual(await pendingDownload, { ok: true })
+  assert.deepEqual(order, [], 'check/download/update-downloaded never call authorizeInstall')
+  assert.equal(controller.state().phase, 'downloaded')
+  // Stale revision is refused before authorization too.
+  const revision = controller.state().revision
+  assert.deepEqual(await controller.restartAndInstall(revision - 1), { ok: false, error: STALE_CONFIRMATION_ERROR })
+  assert.deepEqual(order, [])
+  const pending = controller.restartAndInstall(revision)
+  assert.deepEqual(order, ['authorize-enter'], 'arming hook must wait for authorization')
+  assert.equal(fake.quitAndInstallCalls, 0, 'quitAndInstall never runs while authorization is pending')
+  assert.equal(controller.state().phase, 'downloaded', 'authorization does not regress the phase')
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' },
+    'pending authorization holds the restart single-flight')
+  resolveAuth?.({ ok: true })
+  assert.deepEqual(await pending, { ok: true })
+  assert.deepEqual(order, ['authorize-enter', 'authorize-return', 'armed'])
+  assert.equal(fake.quitAndInstallCalls, 1)
+  assert.deepEqual(fake.quitAndInstallArgs, [[true, true]])
+})
+
+test('authorizeInstall refusal/throw never arms; state stays downloaded with failure text and retry succeeds', async () => {
+  const fake = new FakeAutoUpdater()
+  let hook: () => Promise<InstallAuthorizationResult> = async () => ({ ok: false, error: 'update-tasks-unavailable' })
+  let armedCalls = 0
+  const controller = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: () => hook(),
+      onQuitAndInstallArmed: () => { armedCalls += 1 },
+    },
+    {
+      app: { isPackaged: true },
+      autoUpdater: fake,
+      platform: 'win32',
+      restartWatchdogMs: 60_000,
+    },
+  )
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'update-tasks-unavailable' })
+  let state = controller.state()
+  assert.equal(state.phase, 'downloaded')
+  assert.equal(state.error, null)
+  assert.equal(state.installBlockedReason, null)
+  assert.equal(state.restartFailureText, 'update-tasks-unavailable')
+  assert.equal(armedCalls, 0)
+  assert.equal(fake.quitAndInstallCalls, 0)
+  hook = async () => { throw new Error('prepare failed at /private/tmp/secret') }
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'prepare failed at [path]' })
+  state = controller.state()
+  assert.equal(state.phase, 'downloaded')
+  assert.equal(state.error, null)
+  assert.equal(state.restartFailureText, 'prepare failed at [path]')
+  assert.equal(armedCalls, 0)
+  assert.equal(fake.quitAndInstallCalls, 0)
+  hook = async () => ({ ok: true })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
+  assert.equal(armedCalls, 1)
+  assert.equal(fake.quitAndInstallCalls, 1)
+  assert.equal(controller.state().restartFailureText, undefined, 'successful arming clears the stale failure carry')
+})
+
+test('authorizeInstall user cancel (update-tasks-cancelled) is silent and preserves the existing carry', async () => {
+  const fake = new FakeAutoUpdater()
+  let result: InstallAuthorizationResult = { ok: false, error: 'previous failure' }
+  let armedCalls = 0
+  const controller = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: async () => result,
+      onQuitAndInstallArmed: () => { armedCalls += 1 },
+    },
+    {
+      app: { isPackaged: true },
+      autoUpdater: fake,
+      platform: 'win32',
+      restartWatchdogMs: 60_000,
+    },
+  )
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'previous failure' })
+  assert.equal(controller.state().restartFailureText, 'previous failure')
+  result = { ok: false, error: 'update-tasks-cancelled' }
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'update-tasks-cancelled' })
+  assert.equal(controller.state().phase, 'downloaded')
+  assert.equal(controller.state().error, null)
+  assert.equal(controller.state().restartFailureText, 'previous failure', 'cancel must neither write nor clear restartFailureText')
+  assert.equal(armedCalls, 0)
+  assert.equal(fake.quitAndInstallCalls, 0)
+  // A cancel reported by throwing the same code is silent too.
+  const throwingFake = new FakeAutoUpdater()
+  const throwingController = createUpdateController(
+    { version: '0.1.5', logger: silentLogger, authorizeInstall: async () => { throw new Error('update-tasks-cancelled') } },
+    { app: { isPackaged: true }, autoUpdater: throwingFake, platform: 'win32', restartWatchdogMs: 60_000 },
+  )
+  throwingFake.emit('update-downloaded', { version: '0.2.0' })
+  assert.deepEqual(await throwingController.restartAndInstall(), { ok: false, error: 'update-tasks-cancelled' })
+  assert.equal(throwingController.state().restartFailureText, undefined)
+  assert.equal(throwingFake.quitAndInstallCalls, 0)
+  // Retry after cancel arms normally.
+  result = { ok: true }
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
+  assert.equal(armedCalls, 1)
+  assert.equal(fake.quitAndInstallCalls, 1)
+})
+
+test('authorizeInstall abort runs exactly once on post-authorization failures and never on success', async () => {
+  const fake = new FakeAutoUpdater()
+  let aborts = 0
+  const controller = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: async () => ({ ok: true, abort: () => { aborts += 1 } }),
+    },
+    {
+      app: { isPackaged: true },
+      autoUpdater: fake,
+      platform: 'win32',
+      restartWatchdogMs: 60_000,
+    },
+  )
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  fake.quitAndInstallResult = false
+  const notArmed = await controller.restartAndInstall()
+  assert.equal(notArmed.ok, false)
+  assert.equal(aborts, 1, 'a not-armed quitAndInstall aborts the host authorization exactly once')
+  assert.equal(controller.state().phase, 'downloaded')
+  fake.quitAndInstallResult = undefined
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
+  assert.equal(aborts, 1, 'a successful arming must not call abort')
+  fake.emit('error', new Error('installer spawn failed'))
+  assert.equal(aborts, 2, 'an error after arming aborts the host authorization exactly once')
+  fake.emit('error', new Error('late duplicate error'))
+  assert.equal(aborts, 2, 'a duplicate late error must not call abort again')
+  assert.equal(controller.state().phase, 'downloaded')
+
+  // Watchdog stall after arming aborts once and publishes the stall text.
+  const stalled = new FakeAutoUpdater()
+  let stallAborts = 0
+  const stalledController = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: async () => ({ ok: true, abort: () => { stallAborts += 1 } }),
+    },
+    {
+      app: { isPackaged: true },
+      autoUpdater: stalled,
+      platform: 'win32',
+      restartWatchdogMs: 20,
+    },
+  )
+  stalled.emit('update-downloaded', { version: '0.2.0' })
+  assert.deepEqual(await stalledController.restartAndInstall(), { ok: true })
+  assert.equal(await waitFor(() => stalledController.state().restartFailureText !== undefined), true)
+  assert.equal(stallAborts, 1, 'a post-arm watchdog stall aborts the host authorization exactly once')
+  assert.match(stalledController.state().restartFailureText ?? '', /stalled/u)
+  stalled.emit('error', new Error('late error after stall'))
+  assert.equal(stallAborts, 1, 'a late error after the stall must not double-abort')
+})
+
+test('an error during authorization supersedes it; a late ok authorization never arms and releases abort once', async () => {
+  const fake = new FakeAutoUpdater()
+  let resolveAuth = null as ((result: InstallAuthorizationResult) => void) | null
+  let aborts = 0
+  const controller = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: () => new Promise<InstallAuthorizationResult>((resolve) => { resolveAuth = resolve }),
+    },
+    {
+      app: { isPackaged: true },
+      autoUpdater: fake,
+      platform: 'win32',
+      restartWatchdogMs: 60_000,
+    },
+  )
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  const pending = controller.restartAndInstall()
+  fake.emit('error', new Error('updater error during authorization'))
+  assert.equal(controller.state().phase, 'downloaded')
+  assert.equal(controller.state().restartFailureText, 'updater error during authorization')
+  resolveAuth?.({ ok: true, abort: () => { aborts += 1 } })
+  assert.deepEqual(await pending, { ok: false, error: 'updater error during authorization' })
+  assert.equal(fake.quitAndInstallCalls, 0, 'a superseded authorization must never arm quitAndInstall')
+  assert.equal(aborts, 1, 'a superseded ok authorization releases its host callback exactly once')
+  assert.equal(controller.state().restartFailureText, 'updater error during authorization')
 })

@@ -25,7 +25,7 @@ interface Harness {
 }
 
 /** A captured-handler fake ctx: only the members registerUpdateHandlers actually touches. */
-function makeHarness(options: { asyncRestart?: boolean } = {}): Harness {
+function makeHarness(options: { asyncRestart?: boolean; promiseRestart?: boolean } = {}): Harness {
   const handlers = new Map<string, Handler>()
   const pushes: string[] = []
   const calls: Array<[string, number | null | undefined]> = []
@@ -47,10 +47,19 @@ function makeHarness(options: { asyncRestart?: boolean } = {}): Harness {
       calls.push(['download', revision])
       return guard(revision)
     },
-    restartAndInstall(revision?: number | null) {
-      calls.push(['restart', revision])
-      return guard(revision)
-    },
+    ...(options.promiseRestart === true
+      ? {
+          async restartAndInstall(revision?: number | null) {
+            calls.push(['restart', revision])
+            return guard(revision)
+          },
+        }
+      : {
+          restartAndInstall(revision?: number | null) {
+            calls.push(['restart', revision])
+            return guard(revision)
+          },
+        }),
     ...(options.asyncRestart === true
       ? {
           async restartAndInstallAsync(revision?: number | null) {
@@ -130,4 +139,14 @@ test('state / check registrations stay payload-free and reach the controller', a
   assert.equal(state.revision, 3)
   assert.deepEqual(await handlers.get(IPC_CHANNELS.UPDATE_CHECK)!(undefined), { ok: true })
   assert.equal(calls.length, 0, 'state/check never enter the confirmation legs')
+})
+
+test('update restart awaits an async Electron restartAndInstall result and resyncs on refusal', async () => {
+  const { handlers, pushes, calls } = makeHarness({ promiseRestart: true })
+  const restart = handlers.get(IPC_CHANNELS.UPDATE_RESTART)!
+  assert.deepEqual(await restart({ revision: 2 }), { ok: false, error: STALE_CONFIRMATION_ERROR })
+  assert.equal(pushes.length, 1, 'an async refusal re-pushes the current state')
+  assert.deepEqual(await restart({ revision: 3 }), { ok: true })
+  assert.deepEqual(calls, [['restart', 2], ['restart', 3]])
+  assert.equal(pushes.length, 1, 'an async success adds no artificial push')
 })

@@ -1,8 +1,9 @@
 /**
  * Register the HTTP(S) Browser tab type in the right Sidebar (design 28 v3).
  *
- * The carrier is the Swift shell's native guest: one child WKWebView per tab,
- * acquired through the Swift-only `browser` bridge and driven by
+ * The carrier is the desktop shells' native guest: one child WKWebView per tab
+ * on macOS Swift, one child WebContentsView per tab on Windows Electron,
+ * acquired through the shared `browser` bridge and driven by
  * `NativeGuestImpl`. The iframe carrier is retired — a page without that bridge
  * registers NOTHING (fail-closed, no iframe fallback).
  *
@@ -204,9 +205,10 @@ function install(
  * Probe the trusted native guest bridge.
  *
  * The renderer adapter installs `chamberBrowser` before deferred rows mount; the
- * page-global fallback (`window.dshChamber.browser`, owned by the Swift shim)
- * stays last so the carrier works before that adapter wiring lands. A page
- * without the bridge registers no row (fail-closed).
+ * page-global fallback (`window.dshChamber.browser`, owned by the Windows
+ * Electron preload / macOS Swift shim) stays last so the carrier works before
+ * that adapter wiring lands. A page without the bridge registers no row
+ * (fail-closed).
  */
 /**
  * Build the authoritative workspace-partition reader (design 28 §4.4).

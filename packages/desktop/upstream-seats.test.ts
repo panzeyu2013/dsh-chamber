@@ -46,7 +46,16 @@ test('native theme seat: the Electron arm observes data-ds-theme-source like ups
   assert.match(preload, /'dsh-chamber:native-theme-set'/, 'the observer invokes the theme channel')
   assert.match(preload, /typeof MutationObserver === 'undefined'\) return/, 'DOM-less hosts skip')
   assert.match(preload, /function syncNativeTheme\(\): void \{/, 'bootstrap-internal observer')
-  assert.match(preload, /if \(process\.platform !== 'darwin'\) return/, 'macOS-only like upstream')
+  // Upstream current pin (preload-app.ts:133 syncNativeTheme() + preload-theme.ts):
+  // the observer runs on EVERY platform — Windows titleBarOverlay chrome and
+  // prefers-color-scheme queries follow the app palette too. A darwin-only guard
+  // would leave electron-edges.nativeThemeSet without a Windows caller.
+  const syncNativeThemeBody = preload.slice(
+    preload.indexOf('function syncNativeTheme(): void {'),
+    preload.indexOf('function markDocumentPlatform(): void {'),
+  )
+  assert.ok(syncNativeThemeBody.includes('MutationObserver'), 'the theme observer body is present')
+  assert.doesNotMatch(syncNativeThemeBody, /process\.platform/, 'the Electron theme observer must run on every platform like upstream')
   assert.match(preload, /MutationObserver\(send\)\.observe\(document\.documentElement/,
     'the observer watches the root attribute')
   const shellSettings = read(join(DESKTOP, 'shell-ipc-settings.ts'))
@@ -64,10 +73,15 @@ test('native theme seat: the Electron arm observes data-ds-theme-source like ups
 test('S-52: the carrier classifies the failed operation like upstream', () => {
   // Upstream DesktopUpdateFailureKind: the official error copy is chosen from
   // presentation.failure. Both arms track the in-flight operation and name it on
-  // error (we ship the three non-network kinds; the *-network refinements need a
-  // transport verdict the chamber does not carry).
+  // error; the Electron preload further prefers UpdateState.failureKind for the
+  // two network classes the updater now classifies (Swift shim stays untouched).
   assert.match(preload, /let upstreamActiveOperation: 'check' \| 'download' \| 'install' = 'check'/)
-  assert.match(preload, /failure: upstreamActiveOperation/)
+  assert.match(preload, /failure: state\.failureKind \?\? upstreamActiveOperation/,
+    'Electron error presentation prefers the classified network failureKind (upstream desktopUpdateFailureKind subset)')
+  assert.match(preload, /percent: Math\.floor\(state\.downloadPercent\)/,
+    'Electron downloading percent is floored like upstream presentDesktopUpdate')
+  assert.match(preload, /readonly failure\?: 'check' \| 'download' \| 'install' \| 'check-network' \| 'download-network'/,
+    'Electron presentation failure union carries the two network kinds the updater exposes')
   assert.match(shim, /var upstreamActiveOperation = 'check'/)
   assert.match(shim, /failed\.failure = upstreamActiveOperation/)
   for (const [name, text] of [['preload', preload], ['shim', shim]] as [string, string][]) {
@@ -77,51 +91,125 @@ test('S-52: the carrier classifies the failed operation like upstream', () => {
   }
 })
 
+test('S-52: both flavors expose the chamber fileActions.reveal compatibility extension', () => {
+  // Upstream preload-app.ts fileActions has no reveal; the Swift shim already exposes
+  // desktopFileActions.reveal (artifactTransfer.reveal) and the renderer's vendor
+  // patch tries window.dshDesktop.fileActions.reveal(path) before remote.desktopFiles.open.
+  // The Electron preload mirrors it over the private dsh-desktop:file-reveal channel.
+  assert.match(preload, /reveal: \(path: string\) => ipcRenderer\.invoke\(DESKTOP_FILE_CHANNELS\.fileReveal, path\)/)
+  assert.match(shim, /reveal: function \(path\) \{ return invoke\('dsh-chamber:artifact-reveal', \{ path: path \}\) \}/)
+  assert.match(shim, /reveal: artifactTransfer\.reveal/)
+})
+
 test('Windows caption seat: preload marker + hidden-titlebar window branch', () => {
-  // Upstream preload-windows.ts:8-14 + windows-layout.ts:4: the shared Web UI's
-  // Windows branch keys off html[data-windows-titlebar] and the height variable.
+  // Upstream preload-windows.ts + preload-menu.ts + windows-layout.ts: the shared
+  // Web UI's Windows branch keys off html[data-windows-titlebar] and the height
+  // variable; the caption menubar/appearance observer runs only on win32.
   assert.match(preload, /process\.platform !== 'win32'\) return/, 'the mark is win32-only')
   assert.match(preload, /root\.dataset\.windowsTitlebar = ''/)
   assert.match(preload, /root\.style\.setProperty\('--dsh-windows-titlebar-height', WINDOWS_TITLEBAR_HEIGHT \+ 'px'\)/)
+  assert.match(preload, /const syncWindowsAppearance = \(\): void => \{/, 'upstream syncWindowsAppearance is inlined')
+  assert.match(preload, /markWindowsTitlebar\(\);/)
   // Mirrored constants must stay equal (preload cannot import across the CJS boundary).
   const main = read(join(DESKTOP, 'electron', 'main.ts'))
-  const constant = /const WINDOWS_TITLEBAR_HEIGHT = (\d+);/
-  const preloadHeight = preload.match(constant)?.[1]
-  const mainHeight = main.match(constant)?.[1]
-  assert.equal(preloadHeight, '40', 'preload mirrors upstream windows-layout.ts:4')
-  assert.equal(mainHeight, preloadHeight, 'main and preload must agree on the caption height')
+  const shippedLayout = read(join(DESKTOP, 'electron', 'windows-layout.ts'))
+  const layoutHeight = shippedLayout.match(/export const WINDOWS_TITLEBAR_HEIGHT = (\d+)/)?.[1]
+  const preloadHeight = preload.match(/const WINDOWS_TITLEBAR_HEIGHT = (\d+);/)?.[1]
+  assert.equal(layoutHeight, '40', 'windows-layout.ts mirrors upstream windows-layout.ts:4')
+  assert.equal(preloadHeight, layoutHeight, 'preload mirrors the caption height (self-contained CJS copy)')
+  assert.match(main, /import \{ WINDOWS_TITLEBAR_HEIGHT \} from '\.\/windows-layout\.ts'/,
+    'main imports the shipped single-source caption height')
+  assert.match(main, /height: WINDOWS_TITLEBAR_HEIGHT,/, 'overlay dimensions use the imported constant')
   assert.match(main, /titleBarStyle: 'hidden' as const/, 'upstream main.ts:118-122 win32 branch')
   assert.match(main, /titleBarOverlay: \{/)
   assert.match(preload, /markWindowsTitlebar\(\);/, 'bootstrap installs the mark')
 })
 
-test('S-54: the macOS window chrome mirrors the upstream darwin branch', () => {
-  // Upstream apps/desktop/src/main.ts:219-225 (darwin): hiddenInset puts the
-  // traffic lights inside the sidebar strip, sidebar vibrancy needs the window's
-  // background to stay transparent, and 'active' keeps the material stable when
-  // the window blurs. The page side is upstream ui-web/ui-layout CSS (transparent
-  // frame, --dsh-frame-top-clearance 48px); the fullscreen mark is S-53.
-  const main = read(join(DESKTOP, 'electron', 'main.ts'))
-  assert.match(main, /process\.platform === 'darwin'/, 'the darwin branch must exist')
-  assert.match(main, /titleBarStyle: 'hiddenInset' as const/)
-  assert.match(main, /trafficLightPosition: \{ x: 16, y: 18 \}/)
-  assert.match(main, /vibrancy: 'sidebar' as const/)
-  assert.match(main, /visualEffectState: 'active' as const/)
-  assert.match(main, /backgroundColor: '#00000000'/, 'the vibrancy material needs a transparent window background')
-  // The non-macOS/non-Windows fallback keeps the first-frame fill (no white flash).
-  assert.match(main, /: \{ backgroundColor: '#0f1115' \}/)
+test('Windows caption appearance/menu/locale seat: upstream preload-windows + preload-menu inlined', () => {
+  // Electron-internal channels (not A-bridge manifest members; desktop-carrier-surface
+  // pins the preload literals equal to main's windows-ui-channels.ts).
+  assert.match(preload, /APPEARANCE: 'dsh-desktop:windows-appearance'/)
+  assert.match(preload, /MENU: 'dsh-desktop:windows-menu'/)
+  assert.match(preload, /LOCALE_CHANGED: 'dsh-desktop:locale-changed'/)
+  // Caption menubar: Shadow DOM host, Application/Edit buttons (zh/en labels follow
+  // the page language), mounted into the upstream AppFrame overlay seat, keyboard
+  // navigation, editor focus/selection restore, native popup invoke.
+  assert.match(preload, /host\.dataset\.windowsMenu = ''/)
+  assert.match(preload, /host\.attachShadow\(\{ mode: 'open' \}\)/)
+  assert.match(preload, /application: '应用', edit: '编辑', menuBar: '应用菜单'/)
+  assert.match(preload, /application: 'Application', edit: 'Edit', menuBar: 'Application menu'/)
+  assert.match(preload, /document\.querySelector\('\[data-shell-overlay\]'\)/)
+  assert.match(preload, /createButton\('application', 0\), createButton\('edit', 1\)/)
+  assert.match(preload, /ipcRenderer\.invoke\(DESKTOP_WINDOWS_CHANNELS\.MENU, name, rect\.left, rect\.bottom\)/)
+  assert.match(preload, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/)
+  assert.match(preload, /event\.key === 'ArrowDown'/)
+  assert.match(preload, /document\.addEventListener\('focusout', rememberEditor, true\)/)
+  assert.match(preload, /restoreEditor\(\)/)
+  // Palette probe + appearance/locale pushes: CSS tokens measured through a 1x1 canvas,
+  // observers on root lang / body attributes / head, pagehide cleanup.
+  assert.match(preload, /--dsw-specific-sidebar-fill\);color:var\(--dsw-alias-label-primary\)/)
+  assert.match(preload, /canvas\.getContext\('2d', \{ willReadFrequently: true \}\)/)
+  assert.match(preload, /observer\.observe\(root, \{ attributes: true, attributeFilter: \['lang'\] \}\)/)
+  assert.match(preload, /attributeFilter: \['data-ds-dark-theme', 'style'\]/)
+  assert.match(preload, /observer\.observe\(document\.head, \{ childList: true, subtree: true, characterData: true \}\)/)
+  assert.match(preload, /ipcRenderer\.send\(DESKTOP_WINDOWS_CHANNELS\.LOCALE_CHANGED, lang\)/)
+  assert.match(preload, /ipcRenderer\.send\(DESKTOP_WINDOWS_CHANNELS\.APPEARANCE, lang, color, symbolColor\)/)
+  assert.match(preload, /window\.addEventListener\('pagehide'/)
+  assert.match(preload, /document\.head\.addEventListener\('load', send, true\)/)
 })
 
-test('S-55: the darwin mark publishes the vibrancy marker the page rules gate on', () => {
-  // The page's "yield the fill to the window material" rules (renderer/styles.css
-  // .app/.instance-view, the sidebar's .root/.brand/.newSession) are gated on
-  // html[data-platform=darwin][data-window-vibrancy], never on data-platform alone;
-  // macos CrossLanguageLockstepTests locks the Swift shim half. The Electron window
-  // now carries the same material, so its preload mark must publish the marker too —
-  // without it the vibrancy stays hidden behind the page's opaque fills.
-  assert.match(preload, /dataset\.windowVibrancy = 'true'/)
-  assert.match(preload, /if \(process\.platform === 'darwin'\) document\.documentElement\.dataset\.windowVibrancy = 'true'/)
+test('Windows shared-texture seat: preload exposes dshDesktop.textures only on the Electron arm', () => {
+  // Upstream preload-app.ts:69 wires createSharedTextureClientExport(ipcRenderer) into
+  // dshDesktop.textures; the Swift shim's dshDesktopApi carries no textures member.
+  assert.match(preload, /textures: createSharedTextureClientExport\(ipcRenderer\),/)
+  assert.match(preload, /finishTransferSharedTexture\(message\.transfer\)/)
+  assert.match(preload, /'dsh-desktop:shared-texture'/)
+  const shimCarrier = shim.match(/var dshDesktopApi = \{([\s\S]*?)\n  \}/)
+  assert.ok(shimCarrier !== null, 'bridge-shim.js must keep dshDesktopApi')
+  assert.equal(/\btextures\s*:/.test(shimCarrier[1]), false, 'Swift shim stays without dshDesktop.textures')
+})
+
+test('S-54: Electron window options have no darwin/Linux branch; Swift keeps the macOS chrome seats', () => {
+  // macOS and Linux Electron support are removed (2026-12 rulings): Electron supports
+  // Windows only (titleBarStyle hidden + titleBarOverlay caption). There is no
+  // hiddenInset/traffic-light/vibrancy or Linux first-frame fallback left.
+  const main = read(join(DESKTOP, 'electron', 'main.ts'))
+  assert.doesNotMatch(main, /process\.platform === 'darwin'/, 'Electron main must not carry a darwin branch')
+  assert.doesNotMatch(main, /titleBarStyle: 'hiddenInset' as const/, 'hiddenInset is gone with macOS Electron')
+  assert.doesNotMatch(main, /trafficLightPosition:/, 'traffic-light inset is Swift-only now')
+  assert.doesNotMatch(main, /vibrancy: 'sidebar' as const/)
+  assert.doesNotMatch(main, /visualEffectState: 'active' as const/)
+  assert.doesNotMatch(main, /backgroundColor: '#00000000'/)
+  assert.doesNotMatch(main, /acceptFirstMouse/)
+  // Windows keeps its overlay caption and opaque chrome fill; no Linux fallback remains.
+  assert.doesNotMatch(main, /: \{ backgroundColor: '#0f1115' \}/, 'the removed Linux Electron first-frame fallback is gone')
+  assert.doesNotMatch(main, /process\.platform === 'linux'/, 'no Linux Electron branch remains in main')
+  assert.match(main, /titleBarStyle: 'hidden' as const/, 'the Windows caption branch stays')
+  // Swift shell retains its own macOS chrome seats (hiddenInset equivalent + sidebar material).
+  const swiftController = readFileSync(
+    join(REPO_ROOT, 'macos', 'Sources', 'DSHChamber', 'MainWindowController.swift'),
+    'utf8',
+  )
+  assert.match(swiftController, /\.fullSizeContentView/, 'Swift keeps full-size content / hidden titlebar')
+  assert.match(swiftController, /window\.titlebarAppearsTransparent = true/, 'Swift keeps the transparent titlebar')
+  assert.match(swiftController, /ShellWindowMaterial\.install\(in: window, webView: webView\)/, 'Swift keeps the sidebar material seat')
+  assert.match(swiftController, /ShellTrafficLightInset\.apply\(to: window\)/, 'Swift keeps the traffic-light inset seat')
+  const swiftMaterial = readFileSync(
+    join(REPO_ROOT, 'macos', 'Sources', 'DSHChamber', 'ShellWindowMaterial.swift'),
+    'utf8',
+  )
+  assert.match(swiftMaterial, /effect\.material = \.sidebar/, 'Swift keeps the sidebar vibrancy material')
+})
+
+test('S-55: Electron preload no longer publishes the darwin vibrancy marker; Swift shim keeps it', () => {
+  // The page rules gate on html[data-platform=darwin][data-window-vibrancy]. That
+  // marker is Swift-shell only now: Electron preload writes data-platform and has
+  // no darwin branch, while the Swift shim (macos/) keeps publishing the vibrancy
+  // marker locked by CrossLanguageLockstepTests.
+  assert.equal(preload.includes('windowVibrancy'), false, 'Electron preload must not publish the darwin vibrancy marker')
+  assert.doesNotMatch(preload, /process\.platform === 'darwin'/, 'Electron preload must not carry a darwin branch')
   assert.match(preload, /dataset\.platform = process\.platform/, 'the platform mark stays (upstream preload-platform.ts)')
+  assert.match(shim, /dataset\.windowVibrancy = 'true'/, 'Swift shim keeps the darwin vibrancy marker')
 })
 
 test('S-52: the carrier is installed before info hydration', () => {

@@ -210,7 +210,7 @@ final class HostInboundMethodTests: XCTestCase {
     /// 新 sidecar ready 后按序补发（isReady 不重置会直通并丢弃）。
 
     /// giveUp 不是永久位——窗口滑出后必须重新允许重载
-    /// （Electron 用「窗口起点 + 60s 重置计数」；本策略用 60s 滚动窗口等价）。
+    /// （Windows Electron 用「窗口起点 + 60s 重置计数」；本策略用 60s 滚动窗口等价）。
     func testGiveUpIsPerWindowNotPermanent() {
         let policy = RendererRecoveryPolicy()
         var attempts: [Double] = []

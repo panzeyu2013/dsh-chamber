@@ -3,7 +3,7 @@ import AppKit
 extension MainWindowController {
     /// 窗口几何单源（P11，design 25 §5.6）：**先把官方数值立成窗口外框**，再按
     /// macOS 标题栏 28pt 折算成本壳内容尺寸。
-    /// - 官方 Electron（main.ts 的 createMainWindow）不设 useContentSize，
+    /// - 官方 Windows Electron（main.ts 的 createMainWindow）不设 useContentSize，
     ///   1280×820 / min 520×600 都是**窗口外框**；hiddenInset 不带
     ///   NSWindowStyleMaskFullSizeContentView，其 web 视口 = 外框 − 28pt 标题栏
     ///   = 1280×792 / min 520×572。
@@ -18,7 +18,7 @@ extension MainWindowController {
     /// contentMinSize 用 minContentSize（parity 对齐）。
     /// internal 可见性：@testable 单测直接钉住数值单源（不做源码文本锁）。
     enum WindowMetrics {
-        /// 官方窗口外框（Electron main.ts createMainWindow 的 width/height）。
+        /// 官方窗口外框（Windows Electron main.ts createMainWindow 的 width/height）。
         static let upstreamFrameSize = NSSize(width: 1280, height: 820)
         /// 官方最小窗口外框（minWidth/minHeight）。
         static let upstreamMinFrameSize = NSSize(width: 520, height: 600)

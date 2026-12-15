@@ -584,6 +584,11 @@ export function parseBuildSidecarArgs(argv) {
   return options
 }
 
+/** Payload target platform to verify: Swift sidecar ships on macOS; a Windows host checks the win32 layout. */
+export function payloadPlatformFor(platform = process.platform) {
+  return platform === 'win32' ? 'win32' : 'darwin'
+}
+
 export function buildPlan(options) {
   const layout = sidecarLayout(options.outDir)
   const steps = [
@@ -616,7 +621,7 @@ export function buildPlan(options) {
   if (options.requirePnpm) steps.push(`[4b] 断言 payload pnpm：${layout.payloadPnpmEntry}（--require-pnpm：缺件 fail-closed）`)
   else steps.push(`[4b] payload pnpm：${layout.payloadPnpmEntry}（未要求；发布腿用 --require-pnpm）`)
   if (options.arch !== null) {
-    steps.push(`[4c] payload 目标架构：darwin-${options.arch}（与 runtime.json 比对；payload node 的真实架构由 build-swift-app lipo 断言）`)
+    steps.push(`[4c] payload 目标架构：${payloadPlatformFor(process.platform)}-${options.arch}（与 runtime.json 比对；payload node 的真实架构由 build-swift-app lipo 断言）`)
   }
   if (options.skipOfficeAssets) steps.push('[4d] 跳过 office 技能资产（--skip-office-assets）')
   else {
@@ -636,7 +641,8 @@ export function buildPlan(options) {
  * @returns {{ ok: boolean, node: string, pnpm: string, problems: string[] }}
  */
 export function verifyPayloadNodeAndPnpm(payloadDir, options = {}) {
-  const node = path.join(payloadDir, 'dependencies', 'node', 'bin', 'node')
+  const platform = options.platform ?? 'darwin'
+  const node = path.join(payloadDir, 'dependencies', 'node', 'bin', platform === 'win32' ? 'node.exe' : 'node')
   const pnpm = path.join(payloadDir, 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')
   const problems = []
   if (options.skipNode !== true && options.requireNode === true) {
@@ -644,7 +650,7 @@ export function verifyPayloadNodeAndPnpm(payloadDir, options = {}) {
       problems.push('缺 payload node：' + node + '（prepare-python-payload 需 --with-node）')
     } else if (!statSync(node).isFile()) {
       problems.push('payload node 不是常规文件：' + node)
-    } else if ((statSync(node).mode & 0o111) === 0) {
+    } else if (platform !== 'win32' && (statSync(node).mode & 0o111) === 0) {
       problems.push('payload node 没有可执行位：' + node
         + '（mode ' + (statSync(node).mode & 0o777).toString(8) + '）')
     }
@@ -657,14 +663,16 @@ export function verifyPayloadNodeAndPnpm(payloadDir, options = {}) {
 
 /**
  * payload 目标架构断言（--arch 保留的语义）：runtime.json 存在且 complete 时，
- * platform 必须是 darwin、arch 必须等于声明的 --arch——防止把别的目标架构的
- * payload 装进 macOS .app（单 Node 后 payload node 的真实架构由 build-swift-app
- * 的 lipo 断言复核）。payload 未准备时返回 null（是否要求由 --require-* 决定）。
+ * platform 必须是期望平台（缺省 darwin；Windows 复核传 win32）、arch 必须等于声明的
+ * --arch——防止把别的目标架构的 payload 装进 .app/安装包（单 Node 后 payload node
+ * 的真实架构由 build-swift-app 的 lipo 断言复核）。payload 未准备时返回 null
+ * （是否要求由 --require-* 决定）。
  * @param {string} payloadDir - primary-runtime 目录。
  * @param {string | null} arch - 声明的目标架构（--arch）。
+ * @param {NodeJS.Platform} platform - 期望的平台（默认 darwin：本脚本服务 Swift sidecar）。
  * @returns {string | null} 已断言的 payload arch。
  */
-export function assertPayloadTarget(payloadDir, arch) {
+export function assertPayloadTarget(payloadDir, arch, platform = 'darwin') {
   if (arch === null || arch === undefined) return null
   const manifestPath = path.join(payloadDir, 'runtime.json')
   if (!existsSync(manifestPath)) return null
@@ -676,8 +684,8 @@ export function assertPayloadTarget(payloadDir, arch) {
       + (error instanceof Error ? error.message : String(error)))
   }
   if (manifest.payload !== 'complete') return null
-  if (manifest.platform !== 'darwin') {
-    throw new Error('payload 目标平台不是 darwin：' + JSON.stringify(manifest.platform) + '（' + manifestPath + '）')
+  if (manifest.platform !== platform) {
+    throw new Error('payload 目标平台不是 ' + platform + '：' + JSON.stringify(manifest.platform) + '（' + manifestPath + '）')
   }
   if (manifest.arch !== arch) {
     throw new Error('payload 目标架构 ' + JSON.stringify(manifest.arch) + ' != --arch ' + arch + '（' + manifestPath + '）')
@@ -749,11 +757,11 @@ export async function runBuildSidecar(options, io = {}) {
       }
     }
     // 单 Node：node/pnpm 要求只核对 payload 内容（不下载任何 Node）。
-    const components = verifyPayloadNodeAndPnpm(options.pythonPayloadDir, options)
+    const components = verifyPayloadNodeAndPnpm(options.pythonPayloadDir, { ...options, platform: payloadPlatformFor(process.platform) })
     if (!components.ok) {
       throw new Error(`payload node/pnpm 不可用（${options.pythonPayloadDir}）：${components.problems.join('；')}`)
     }
-    assertPayloadTarget(options.pythonPayloadDir, options.arch)
+    assertPayloadTarget(options.pythonPayloadDir, options.arch, payloadPlatformFor(process.platform))
     if (!options.skipOfficeAssets) {
       if (options.officeAssetsExplicit && !existsSync(options.officeAssetsDir)) {
         throw new Error(`--office-assets 源不存在：${options.officeAssetsDir}`)
@@ -972,7 +980,7 @@ export async function runBuildSidecar(options, io = {}) {
   }
 
   // 4a/4b. payload node/pnpm 门控（只核对内容，不下载任何 Node）。
-  const components = verifyPayloadNodeAndPnpm(layout.primaryRuntime, options)
+  const components = verifyPayloadNodeAndPnpm(layout.primaryRuntime, { ...options, platform: payloadPlatformFor(process.platform) })
   if (!components.ok) {
     throw new Error(`payload node/pnpm 不可用（${layout.primaryRuntime}）：${components.problems.join('；')}`)
   }
@@ -988,7 +996,7 @@ export async function runBuildSidecar(options, io = {}) {
   } else {
     io.log(`[build-sidecar] payload pnpm 未就绪（${components.pnpm}）——发布腿必须 --require-pnpm`)
   }
-  assertPayloadTarget(layout.primaryRuntime, options.arch)
+  assertPayloadTarget(layout.primaryRuntime, options.arch, payloadPlatformFor(process.platform))
 
   // 4c. office 技能资产（可选；发布腿用 --require-office-assets 让缺件变红）。
   // 缺件默认只跳过：本地/未 prepare 的装配不应因此失败，但 release 腿先跑

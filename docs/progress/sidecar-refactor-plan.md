@@ -59,7 +59,7 @@
 
 ## 交付验收
 
-每项交付都要指出生产调用方移除了哪些依赖，并通过公开入口验证相应行为。优先沿用现有用例，为两条故障和已有断言观察不到的顺序补回归证据。涉及共享边界的实现同步更新所属设计中的模块归属和取舍。桥清单用 `node packages/desktop/scripts/emit-bridge-manifest.mjs --check` 核对，自动化执行 `pnpm run test:runtime`、`pnpm run test:desktop`、`pnpm run test:control-plane`、`pnpm run typecheck` 和 `pnpm run check:static`。页面侧回归用 `pnpm run test:client-core`、`pnpm run test:renderer-shell`，涉及原生共享契约时加跑 `pnpm run test:swift` 和 `pnpm run test:macos-lock`。 [命令入口](../../package.json)
+每项交付都要指出生产调用方移除了哪些依赖，并通过公开入口验证相应行为。优先沿用现有用例，为两条故障和已有断言观察不到的顺序补回归证据。涉及共享边界的实现同步更新所属设计中的模块归属和取舍。桥清单用 `node packages/desktop/scripts/emit-bridge-manifest.mjs --check` 核对，自动化执行 `pnpm run test:runtime`、`pnpm run test:desktop`、`pnpm run test:control-plane`、`pnpm run typecheck` 和 `pnpm run check:static`。页面侧回归用 `pnpm run test:client-core`、`pnpm run test:renderer-shell`，涉及原生共享契约时加跑 `pnpm run test:swift`。 [命令入口](../../package.json)
 
 最后在独立数据目录中启动同一份实现组装的 Swift 应用，走查本地手动启动、休眠唤醒、通知点击、深链、窗口重开与重载。相邻功能覆盖 SSH 手动断开后唤醒、Gateway 旧代续期、标签关闭与转发释放、HTTP/WS/SSE 代理及页面通道重订阅、过期更新确认、种子任务撤销和退出时先回收写者再释放租约。记录可复现的触发条件、用户可见结果及仍缺少真机证据的场景。 [构建与打包](../DEVELOPMENT.md#4-构建与打包) · [原生 GUI 验收](../checklists/acceptance/gui-acceptance-checklist.md) · [远程浏览器验收](../checklists/acceptance/remote-browser-acceptance.md)
 

@@ -2,18 +2,19 @@
  * startup-recovery.test.ts —— C4（启动与修复）纯决策 + main.ts 接线锁步。
  *
  * 覆盖三层：
- *   ① startup-error.ts 的纯决策：三选（退出/重启/安全模式重启）按钮布局、默认项
- *      与 Esc 都落安全项（S-43 纪律）、越界响应回落安全项；
+ *   ① startup-error.ts 的纯决策：恢复动作（退出/重启/可选禁用插件/可选诊断报告/安全模式重启）按钮布局、默认项
+ *      与 Esc 都落安全项（恢复框自身的安全项取舍，非 S-43 退出确认 Esc 语义）、越界响应回落安全项；
  *   ② 备份腿：copied / identical（幂等）/ absent / failed（失败不中断）与
  *      「只备份 chamber 自持文件、绝不碰 dsh profile」白名单；
- *   ③ main.ts 接线（Electron main 无法在 node 单测里真跑）：五条 fatal 路径都经
+ *   ③ main.ts 接线（Electron main 无法在 node 单测里真跑）：fatal 路径都经
  *      reportFatalStartupFailure、重启腿先 app.relaunch() 再 await 既有清理链、
- *      释放目录锁后才 app.exit(0)、安全模式 env 一行声明生效面；
+ *      释放 host-root 租约后才 app.exit(0)、安全模式 env 一行声明生效面；
  *      另钉跨包/跨语言字面量（env 名与页面全局名）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -21,17 +22,41 @@ import {
   backupChamberOwnedState,
   chamberBackupTargets,
   createDiskBackupIo,
-  formatStartupFailureDetail,
+  formatStartupRecoveryDetail,
+  formatStartupRecoveryReportStatus,
+  isAddressInUseError,
   isSafeModeEnabled,
   planStartupRecovery,
   recoveryBackupDir,
   resolveStartupRecoveryAction,
 } from '../../startup-error.ts'
+import type { StartupRecoveryCopy, StartupRecoveryReportState } from '../../startup-error.ts'
+import { controlledRecoveryReportPath, isCrashReportFileName, latestCrashReportPath, logsDirectory, profileRecoveryFailureCopyKey, profileRecoveryFailureMessage } from '../../electron/recovery.ts'
+import { classifyRecoveryTaskError, prepareRecoveryTaskStop, recoveryTaskFailureMessage } from '../../electron/recovery-task-protection.ts'
+import type { RecoveryTaskInspection, RecoveryTaskProtectionDeps } from '../../electron/recovery-task-protection.ts'
+import { crashReportFileName } from '../../crash-report.ts'
+import { shellStrings } from '../../shell-locale.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.join(here, '..', '..', '..', '..')
 const mainSource = readFileSync(path.join(here, '..', '..', 'electron', 'main.ts'), 'utf8')
-const COPY = { exit: '退出', restart: '重启', safeModeRestart: '安全模式重启' }
+const COPY: StartupRecoveryCopy = {
+  exit: '退出',
+  restart: '重启',
+  safeModeRestart: '安全模式重启',
+  disablePlugins: '备份并禁用第三方插件',
+  diagnosticReport: '获取诊断报告',
+  reportPending: '正在保存诊断报告。',
+  reportUnavailable: '诊断报告暂不可用。',
+  reportLocation: '诊断报告：%@',
+  addressInUse: '另一个 DSH 实例正在使用所需端口。',
+  reinstallAdvice: '如果应用文件缺失或损坏，请退出并重新安装 Chamber。',
+  detailTruncated: '… 错误详情已截短。',
+}
+const READY_REPORT: StartupRecoveryReportState = {
+  kind: 'ready',
+  path: '/userData/logs/crash-2026-01-01T00-00-00-000Z-main.log',
+}
 
 test('三选恢复：默认项与 Esc 都落安全模式重启（绝不误退出/误普通重启）', () => {
   const plan = planStartupRecovery(COPY, 'startup')
@@ -58,6 +83,145 @@ test('已在运行（锁冲突）：两选，默认与 Esc 都落安全项「重
   assert.equal(resolveStartupRecoveryAction(plan, 42), 'restart')
 })
 
+test('恢复动作扩展（Swift RecoveryDialog 对齐）：报告可用且可禁用插件时按顺序提供，Esc 仍落安全项', () => {
+  const plan = planStartupRecovery(COPY, 'startup', {
+    canRestart: true,
+    canDisablePlugins: true,
+    report: READY_REPORT,
+  })
+  assert.deepEqual(plan.actions, ['exit', 'restart', 'disable-plugins', 'diagnostic-report', 'safe-mode-restart'])
+  assert.deepEqual(plan.buttons, ['退出', '重启', '备份并禁用第三方插件', '获取诊断报告', '安全模式重启'])
+  assert.equal(plan.defaultId, 4, '默认项仍是安全模式重启')
+  assert.equal(plan.cancelId, 4, 'Esc 仍落安全模式重启（不跟随上游 Esc=退出）')
+  assert.equal(resolveStartupRecoveryAction(plan, 0), 'exit')
+  assert.equal(resolveStartupRecoveryAction(plan, 1), 'restart')
+  assert.equal(resolveStartupRecoveryAction(plan, 2), 'disable-plugins')
+  assert.equal(resolveStartupRecoveryAction(plan, 3), 'diagnostic-report')
+  assert.equal(resolveStartupRecoveryAction(plan, 4), 'safe-mode-restart')
+  for (const unknown of [-1, 5, 99]) {
+    assert.equal(resolveStartupRecoveryAction(plan, unknown), 'safe-mode-restart', '越界响应仍落安全项')
+  }
+})
+
+test('锁冲突与地址占用：不提供禁用插件/安全模式重启；报告按可用性保留；默认与 Esc 落重启', () => {
+  for (const [kind, options] of [
+    ['already-running', { canRestart: true, canDisablePlugins: true, report: READY_REPORT }],
+    ['startup', { canRestart: true, canDisablePlugins: true, report: READY_REPORT, addressInUse: true }],
+  ] as const) {
+    const plan = planStartupRecovery(COPY, kind, options)
+    assert.deepEqual(plan.actions, ['exit', 'restart', 'diagnostic-report'])
+    assert.equal(plan.defaultId, 1, kind + ' 的安全项是重启')
+    assert.equal(plan.cancelId, 1)
+    assert.equal(resolveStartupRecoveryAction(plan, 1), 'restart')
+    assert.equal(resolveStartupRecoveryAction(plan, 2), 'diagnostic-report')
+    assert.equal(resolveStartupRecoveryAction(plan, 77), 'restart')
+  }
+  const lockedNoReport = planStartupRecovery(COPY, 'already-running', { canDisablePlugins: true })
+  assert.deepEqual(lockedNoReport.actions, ['exit', 'restart'])
+  assert.equal(lockedNoReport.defaultId, 1)
+})
+
+test('不可重启：只保留退出与可用报告动作（默认退出）；report pending 也提供获取报告', () => {
+  const plan = planStartupRecovery(COPY, 'startup', {
+    canRestart: false,
+    canDisablePlugins: true,
+    report: READY_REPORT,
+  })
+  assert.deepEqual(plan.actions, ['exit', 'diagnostic-report'])
+  assert.equal(plan.defaultId, 0)
+  assert.equal(plan.cancelId, 0)
+  const pending = planStartupRecovery(COPY, 'startup', { report: { kind: 'pending' } })
+  assert.deepEqual(pending.actions, ['exit', 'restart', 'diagnostic-report', 'safe-mode-restart'])
+  const unavailable = planStartupRecovery(COPY, 'startup', { report: { kind: 'unavailable' } })
+  assert.deepEqual(unavailable.actions, ['exit', 'restart', 'safe-mode-restart'])
+})
+
+test('恢复框 detail：显示 crash 报告位置/状态、地址占用不附重装建议、失败前缀与字符预算', () => {
+  assert.equal(formatStartupRecoveryReportStatus(COPY, { kind: 'pending' }), COPY.reportPending)
+  assert.equal(formatStartupRecoveryReportStatus(COPY, { kind: 'unavailable' }), COPY.reportUnavailable)
+  assert.equal(formatStartupRecoveryReportStatus(COPY, READY_REPORT), '诊断报告：' + READY_REPORT.path)
+  const longStatus = formatStartupRecoveryReportStatus(COPY, { kind: 'ready', path: '/x'.repeat(300) })
+  assert.ok(longStatus.startsWith('诊断报告：…') && longStatus.length === '诊断报告：…'.length + 399,
+    '超长路径按 Swift 同款截成 … + 末 399 字符')
+
+  const detail = formatStartupRecoveryDetail('控制面启动失败：boom', COPY, { report: READY_REPORT })
+  assert.ok(detail.includes('诊断报告：' + READY_REPORT.path), 'detail 必须引用 crash 报告位置')
+  assert.ok(detail.endsWith(COPY.reinstallAdvice), '非受限场景附重装建议')
+  assert.ok(!detail.includes(COPY.detailTruncated))
+
+  assert.equal(isAddressInUseError('Error: listen EADDRINUSE: address already in use 127.0.0.1:17500'), true)
+  assert.equal(isAddressInUseError('address in use'), false)
+  const addressDetail = formatStartupRecoveryDetail('control failed: listen EADDRINUSE', COPY, {
+    report: READY_REPORT,
+    addressInUse: true,
+  })
+  assert.equal(addressDetail, COPY.addressInUse + '\n\n' + formatStartupRecoveryReportStatus(COPY, READY_REPORT),
+    '地址占用用本地化正文且不附重装建议')
+  const lockDetail = formatStartupRecoveryDetail('lock conflict', COPY, { report: READY_REPORT, showReinstallAdvice: false })
+  assert.ok(!lockDetail.includes(COPY.reinstallAdvice), '锁冲突不附重装建议')
+
+  const failureDetail = formatStartupRecoveryDetail('err', COPY, { report: READY_REPORT, failure: 'F'.repeat(500) })
+  assert.ok(failureDetail.startsWith('F'.repeat(420) + '\n\n'), '失败正文最多 420 字符并前置')
+  const manyLines = Array.from({ length: 20 }, (_, index) => 'line-' + index + '-' + 'x'.repeat(80)).join('\n')
+  const truncated = formatStartupRecoveryDetail(manyLines, COPY, { report: READY_REPORT, limit: 600 })
+  assert.ok(truncated.length <= 600, '整段 detail 受字符预算约束')
+  assert.ok(truncated.includes(COPY.detailTruncated), '截断时保留本地化截短标记')
+  assert.ok(truncated.endsWith(formatStartupRecoveryReportStatus(COPY, READY_REPORT) + '\n\n' + COPY.reinstallAdvice),
+    '报告状态行与建议必须保留在预算内')
+  assert.ok(truncated.includes('line-19-'), '保留错误尾部')
+  assert.ok(!truncated.includes('line-0-'), '裁掉头部行')
+})
+
+test('诊断报告定位：只认 logs 目录内合法 crash-*.log、不读内容、无报告返回 null', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'chamber-recovery-report-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const logs = logsDirectory(root)
+  assert.equal(latestCrashReportPath(logs), null, '日志目录不存在 = 无报告（不编造路径）')
+  mkdirSync(logs, { recursive: true })
+  assert.equal(latestCrashReportPath(logs), null)
+  const older = path.join(logs, 'crash-2026-01-01T00-00-00-000Z-main.log')
+  const newer = path.join(logs, 'crash-2026-01-02T00-00-00-000Z-renderer.log')
+  writeFileSync(older, 'older body')
+  writeFileSync(newer, 'newer body')
+  writeFileSync(path.join(logs, 'fatal-report.log'), 'legacy')
+  mkdirSync(path.join(logs, 'crash-2026-01-03T00-00-00-000Z-main.log'))
+  assert.equal(isCrashReportFileName(crashReportFileName(new Date('2026-01-01T00:00:00.000Z'), 'web-boot')), true,
+    'recovery.ts report-name filter stays lockstep with crash-report.ts names')
+  assert.equal(isCrashReportFileName('fatal-report.log'), false)
+  assert.equal(latestCrashReportPath(logs), newer, '目录/非 crash-*.log 文件不算报告')
+  assert.equal(controlledRecoveryReportPath(logs, older), older)
+  assert.equal(controlledRecoveryReportPath(logs, path.join(logs, 'fatal-report.log')), newer,
+    'fatal-report.log 不是 crash 报告，回落目录内最新 crash-*.log')
+  assert.equal(controlledRecoveryReportPath(logs, path.join(root, 'outside.log')), newer,
+    'logs 目录外的路径绝不 reveal')
+  rmSync(newer)
+  assert.equal(controlledRecoveryReportPath(logs, newer), older, '记录路径被清理 → 回落磁盘最新')
+  rmSync(older)
+  assert.equal(controlledRecoveryReportPath(logs, null), null)
+  assert.equal(controlledRecoveryReportPath(logs, older), null)
+})
+
+test('本地 profile 恢复失败原因映射与备份回执对齐 Swift Failure.message', () => {
+  const copy = shellStrings('zh-CN')
+  const expected: Record<string, string> = {
+    'profile-busy': 'recoveryProfileBusy',
+    'writers-unproven': 'recoveryWritersUnproven',
+    'profile-unsafe': 'recoveryProfileUnsafe',
+    'runtime-unavailable': 'recoveryRuntimeUnavailable',
+    'restart-failed': 'recoveryRestartFailed',
+    'resume-failed': 'recoveryResumeFailed',
+    'update-pending': 'recoveryWaitForUpdate',
+    'write-failed': 'recoveryProfileFailed',
+    unknown: 'recoveryProfileFailed',
+  }
+  for (const [reason, key] of Object.entries(expected)) {
+    assert.equal(profileRecoveryFailureCopyKey(reason), key, reason)
+  }
+  assert.equal(profileRecoveryFailureMessage('write-failed', copy, null), copy.recoveryProfileFailed)
+  const withBackup = profileRecoveryFailureMessage('write-failed', copy, '/userData/state/dsh-home/profiles/web/plugin-recovery/1-x')
+  assert.equal(withBackup, copy.recoveryProfileFailed + '\n\nProfile 备份位置 /userData/state/dsh-home/profiles/web/plugin-recovery/1-x')
+})
+
 test('安全模式 env：只有字面量 1 生效（与既有 DSH_CHAMBER_* 开关同契约）', () => {
   assert.equal(isSafeModeEnabled({ [SAFE_MODE_ENV]: '1' }), true)
   for (const value of [undefined, '', '0', 'true', 'yes', ' 1', '2']) {
@@ -66,18 +230,6 @@ test('安全模式 env：只有字面量 1 生效（与既有 DSH_CHAMBER_* 开�
   assert.equal(isSafeModeEnabled({}), false)
 })
 
-test('致命 detail：短错误原样、超长取尾部并带截断标记', () => {
-  assert.equal(formatStartupFailureDetail('控制面启动失败：端口占用'), '控制面启动失败：端口占用')
-  const long = 'X'.repeat(5000)
-  const formatted = formatStartupFailureDetail(long, { limit: 300 })
-  assert.ok(formatted.startsWith('[已截断]'))
-  assert.ok(formatted.length < 400, '截断必须真的缩短 detail')
-  assert.ok(formatted.endsWith('X'.repeat(50)), '截断保留尾部（栈尾信息量更大）')
-  const manyLines = Array.from({ length: 20 }, (_, i) => `line-${i}`).join('\n')
-  const tail = formatStartupFailureDetail(manyLines)
-  assert.ok(tail.includes('line-12') && tail.includes('line-19'), '只保留最后 8 行')
-  assert.ok(!tail.includes('line-11'), '更早的行必须被裁掉')
-})
 
 test('备份白名单：只有 chamber 自持文件，绝不包含 dsh profile / 凭据 / runtime 树', () => {
   const targets = chamberBackupTargets()
@@ -169,37 +321,141 @@ test('备份腿：目标清单可注入（用例回归面）+ 实盘 IO 缺失�
   assert.equal(typeof createDiskBackupIo().readBackup, 'function')
 })
 
-test('main.ts 接线：五条 fatal 路径都走三选恢复框，单键 showErrorBox 已清零', () => {
+test('main.ts 接线：fatal 路径都走三选恢复框（含 whenReady 装配异常），单键 showErrorBox 已清零', () => {
   const callSites = mainSource.split('reportFatalStartupFailure(').length - 1
-  assert.ok(callSites >= 5, `五条致命路径（渲染器反复崩溃/preload 缺失/loadURL 失败/锁冲突/控制面启动失败）都必须走恢复框，实际 ${callSites}`)
+  assert.ok(callSites >= 5, `致命路径（渲染器反复崩溃/preload 缺失/loadURL 失败/host-root 租约冲突/控制面启动失败/whenReady 装配异常）都必须走恢复框，实际 ${callSites}`)
   assert.ok(!mainSource.includes('dialog.showErrorBox'), 'main.ts 的致命路径不得再有单键 showErrorBox')
-  assert.match(mainSource, /\{ title: copy\.rendererCrashedTitle, detail: copy\.rendererCrashedMessage \},\s*\n\s*'startup',/)
-  assert.match(mainSource, /alreadyRunningTitle, detail: chamberLock\.error \},\s*\n\s*'already-running',/)
+  assert.match(mainSource, /const failureContext = formatRendererFailureContext\(rendererFailure\);[\s\S]*?reportFatalStartupFailure\(\{ title: copy\.rendererCrashedTitle, detail \}, 'startup'\)/,
+    'renderer crash fatal includes bounded failure context')
+  assert.ok(!mainSource.includes('acquireChamberLock') && !mainSource.includes('chamberLockHandle'),
+    'L1 目录锁已随 macOS Electron 移除（L2 host-root 冲突仍走 already-running 恢复框）')
+  // P2: host-root L2 lease conflict (state_root_locked) is the limited already-running
+  // recovery (alreadyRunningTitle); other acquire failures stay regular startup recovery.
+  assert.match(mainSource, /isHostRootLeaseConflict\(error\)/,
+    'host-root conflict classification must go through the state_root_locked predicate')
+  assert.match(mainSource, /alreadyRunningTitle/,
+    'host-root conflict dialog uses the alreadyRunningTitle copy')
+  assert.match(mainSource, /'already-running' \: 'startup'|\? 'already-running' : 'startup'/,
+    'state_root_locked selects the limited already-running recovery action set')
   assert.match(mainSource, /控制面启动失败：/, '控制面启动失败必须是恢复框的一条路径')
   assert.match(mainSource, /preload 构建产物缺失/)
 })
 
-test('main.ts 重启腿：先 relaunch、再 await 既有清理链、释放目录锁后才 app.exit(0)', () => {
+test('main.ts 重启腿：先 relaunch、再 await 既有清理链、释放 host-root 租约后才 app.exit(0)', () => {
   const relaunchStart = mainSource.indexOf('async function relaunchForRecovery')
   assert.ok(relaunchStart > 0, 'relaunchForRecovery 必须存在')
   const body = mainSource.slice(relaunchStart, mainSource.indexOf('function runQuitCleanupChain', relaunchStart))
   const relaunchIndex = body.indexOf('app.relaunch()')
   const cleanupIndex = body.indexOf('await runQuitCleanupChain()')
-  const releaseIndex = body.indexOf('chamberLockHandle?.release()')
+  const releaseIndex = body.indexOf('hostRootLeaseHandle?.release()')
   const exitIndex = body.indexOf('app.exit(0)')
   assert.ok(relaunchIndex > 0 && cleanupIndex > relaunchIndex, 'app.relaunch() 必须先排队（清理腿超时也不丢重启）')
-  assert.ok(releaseIndex > cleanupIndex, '目录锁必须在清理链之后显式释放')
-  assert.ok(exitIndex > releaseIndex, '释放目录锁之后才 app.exit(0)——绝不在锁未释放时退出重启')
+  assert.ok(releaseIndex > cleanupIndex, 'host-root 租约必须在清理链之后显式释放')
+  assert.ok(exitIndex > releaseIndex, '释放 host-root 租约之后才 app.exit(0)——绝不在锁未释放时退出重启')
+  assert.ok(!body.includes('chamberLockHandle'), '重启腿不再释放已移除的 L1 目录锁')
   assert.match(body, /backupChamberStateForRecovery/, '安全模式重启必须先备份 chamber 自持文件')
-  assert.match(body, /process\.env\[SAFE_MODE_ENV\] = '1'/, '安全模式重启必须把 env 交给新实例')
+  assert.match(body, /process\.env\[SAFE_MODE_ENV\] = safeMode \? '1' : '0'/, '重启腿必须把安全模式/普通模式 env 显式交给新实例')
 })
 
 test('main.ts：既有清理链单飞（will-quit 与恢复重启共享同一 promise）', () => {
   assert.match(mainSource, /function runQuitCleanupChain\(\): Promise<void> \{/)
   assert.match(mainSource, /if \(quitCleanupPromise !== null\) return quitCleanupPromise/)
   assert.match(mainSource, /void runQuitCleanupChain\(\)\.finally\(\(\) => \{\s*\n\s*app\.quit\(\);\s*\n\s*\}\)/)
-  assert.match(mainSource, /applyStartupRecoveryAction\(response === null \? 'exit' : resolveStartupRecoveryAction\(plan, response\)\)/,
+  assert.match(mainSource, /if \(response === null\) \{\s*failClosedRecoveryExit\(\);\s*return;\s*\}/,
     '对话框失败必须 fail-closed 按退出处理')
+  const failClosedStart = mainSource.indexOf('function failClosedRecoveryExit()')
+  assert.ok(failClosedStart > 0)
+  const failClosedFn = mainSource.slice(failClosedStart, mainSource.indexOf('/**\n * 恢复重启腿', failClosedStart))
+  assert.match(failClosedFn, /runQuitCleanupChain\(\)[\s\S]*?releaseHostRootLease\('恢复框不可用退出'\)[\s\S]*?app\.exit\(1\)/,
+    'fail-closed 退出也先执行清理链并释放 host-root 租约（不再裸 app.exit(1)）')
+  assert.ok(!mainSource.includes("applyStartupRecoveryAction('exit')"), '恢复退出不得再绕过清理链/任务保护')
+})
+
+test('main.ts：恢复框扩展接线（crash 报告路径/禁用插件/诊断报告定位/Help）', () => {
+  assert.match(mainSource, /function reportFatalStartupFailure[\s\S]*?const note = noteFatalReport\(\{[\s\S]*?latestCrashReportPath = note\.crashReportPath \?\? latestCrashReportPath;/,
+    '恢复框记录最新 crash 报告路径')
+  assert.match(mainSource, /function reportFatalStartupFailure\(\s*input: \{ title: string; detail: string \},\s*kind: StartupFailureKind,\s*phaseOverride\?: 'startup' \| 'running',\s*\): void/,
+    'fatal report accepts an explicit phase override')
+  assert.match(mainSource, /const phase = phaseOverride \?\? \(kind === 'already-running' \|\| mainWindow === null \|\| mainWindow\.isDestroyed\(\) \? 'startup' : 'running'\);/,
+    'phase defaults to startup for already-running/pre-window failures and accepts override')
+  assert.match(mainSource, /reportFatalStartupFailure\(\s*\{ title: currentShellCopy\(\)\.startupFailedTitle, detail: `前端加载失败：\\n\$\{detail\}` \},\s*'startup',\s*'startup',\s*\);/,
+    'initial loadURL fatal explicitly reports startup phase even after mainWindow exists')
+  assert.match(mainSource, /note\.crashReportPath === undefined \? \{ kind: 'unavailable' \} : \{ kind: 'ready', path: note\.crashReportPath \}/,
+    '报告状态由 crash-*.log 写入结果给定（不编造路径）')
+  assert.match(mainSource, /const plan = planStartupRecovery\(copy, kind, \{\s*canRestart: true,\s*canDisablePlugins: true,\s*report,\s*addressInUse,\s*\}\)/,
+    '恢复框按报告/地址占用/禁用插件能力规划动作')
+  assert.match(mainSource, /const detail = formatStartupRecoveryDetail\(input\.detail, copy, \{[\s\S]*?report,[\s\S]*?failure,/,
+    'detail 由 formatStartupRecoveryDetail 生成（含报告位置/状态与失败前缀）')
+  assert.match(mainSource, /if \(action === 'diagnostic-report'\) \{\s*showStartupDiagnosticReport\(report\);\s*continue;\s*\}/,
+    '获取诊断报告动作在恢复框内定位并重绘')
+  assert.match(mainSource, /if \(action === 'disable-plugins'\) \{\s*startLocalProfileRecovery\(input, kind, report\);\s*return;\s*\}/,
+    '禁用插件动作进入异步离线恢复')
+  assert.match(mainSource, /startRecoveryAction\(action, input, kind, report\);\s*\n\s*return;\s*\n  \}\n\}/,
+    '退出/重启/安全模式动作进入统一任务保护恢复流')
+  const reportStart = mainSource.indexOf('function showStartupDiagnosticReport(')
+  assert.ok(reportStart > 0, '诊断报告定位 helper 必须存在')
+  const reportFn = mainSource.slice(reportStart, mainSource.indexOf('/** Help → 定位最新诊断报告', reportStart))
+  assert.match(reportFn, /controlledRecoveryReportPath\(/, '报告定位路径受控（logs 目录内 + crash 文件名 + 常规文件）')
+  assert.match(reportFn, /shell\.showItemInFolder\(target\)/, '用 shell.showItemInFolder 定位报告')
+  assert.doesNotMatch(reportFn, /readFileSync|readFile\(|createReadStream/, '定位诊断报告绝不读取文件内容')
+  assert.match(reportFn, /if \(target === null\) \{\s*showInfoBox\(\s*\n\s*copy\.recoveryGetDiagnosticReport,/)
+
+  const recoveryStart = mainSource.indexOf('async function performLocalProfileRecovery(')
+  assert.ok(recoveryStart > 0, '本地插件恢复主路径必须存在')
+  const recoveryFn = mainSource.slice(recoveryStart, mainSource.indexOf('/** 恢复腿显式释放', recoveryStart))
+  const prepIndex = recoveryFn.indexOf("await runRecoveryTaskProtection('disable-plugins', copy(), async (reasons) =>")
+  const cleanupIndex = recoveryFn.indexOf('await runQuitCleanupChain()')
+  const releaseIndex = recoveryFn.indexOf("releaseHostRootLease('本地插件恢复')")
+  const recoverIndex = recoveryFn.indexOf("recoverLocalProfile(app.getPath('userData'), builtinDshWorkspace, undefined, { flavor: 'desktop' })")
+  const relaunchIndex = recoveryFn.indexOf('await relaunchForRecovery(false)')
+  assert.ok(prepIndex >= 0 && cleanupIndex > prepIndex && releaseIndex > cleanupIndex && recoverIndex > releaseIndex && relaunchIndex > recoverIndex,
+    '本地插件恢复顺序：统一任务保护（含定时提醒/确认/prepare）→ 清理链 → 释放 host-root 租约 → recoverLocalProfile → relaunch')
+  assert.match(recoveryFn, /confirmRecoveryProfile\(copy\(\), reasons\)/, '禁用插件确认框附任务原因且默认取消')
+  const actionStart = mainSource.indexOf('async function performRecoveryAction(')
+  assert.ok(actionStart > 0, '统一恢复动作执行入口必须存在')
+  const actionFn = mainSource.slice(actionStart, mainSource.indexOf('/** 恢复腿显式释放', actionStart))
+  assert.match(actionFn, /runRecoveryTaskProtection\(action, copy, confirmAction, raceGuard\)/, '退出/重启先走统一任务保护（带 late-update race guard）')
+  assert.match(actionFn, /const confirmAction = async \(reasons: readonly string\[\], updatePending: boolean\): Promise<boolean> =>/, '恢复确认回调保持 updatePending 参数语义')
+  assert.match(actionFn, /action === 'exit'[\s\S]*?await runQuitCleanupChain\(\);[\s\S]*?releaseHostRootLease\('恢复退出'\);[\s\S]*?app\.exit\(1\);/,
+    '恢复退出：清理链 → 释放 host-root 租约（state-root 由 controlPlane.stop）→ app.exit(1)')
+  assert.match(actionFn, /await relaunchForRecovery\(safeMode\);/,
+    '恢复重启/安全模式仍复用既有 relaunch 清理腿')
+  assert.match(mainSource, /async function runRecoveryTaskProtection\([\s\S]*?action: RecoveryTaskAction,[\s\S]*?copy: ShellStrings,[\s\S]*?prepareRecoveryTaskStop\(\{/,
+    '统一保护通过 electron-free 的 prepareRecoveryTaskStop 执行')
+  assert.match(mainSource, /prepareRecoveryTaskStop\(\{[\s\S]*?inspect: async \(_action, prepareInstall\) => \(controlPlane === null \? null : await quitTaskProtection\.inspect\('quit', prepareInstall\)\)/,
+    '恢复任务检查走 inspect(quit, …) 含定时提醒')
+  assert.match(mainSource, /confirm: async \(reasons, promptUpdatePending\) => \{\s*const confirmed = await confirm\(reasons, promptUpdatePending\);[\s\S]*?if \(confirmed && action !== 'exit' && liveUpdatePending\(\)\) \{[\s\S]*?raceGuard\.lateUpdateDetected = true;\s*return false;/,
+    '非退出恢复动作在确认 await 后重采样 updatePending，新变为待装则拒绝继续')
+  assert.match(mainSource, /prepare: async token => \{\s*\/\/ Re-sample after inspect\/confirm awaits before stopping the host for a recovery action\.\s*if \(action !== 'exit' && liveUpdatePending\(\)\) \{[\s\S]*?raceGuard\.lateUpdateDetected = true;[\s\S]*?throw new Error\('recovery-wait-for-update'\);/,
+    '恢复动作在 prepare 前再重采样 updatePending，避免 await 后陈旧 sample')
+  assert.match(mainSource, /confirmingQuit \|\| recoveryOperation !== null\)/, 'authorizeUpdateInstall 在恢复在途时拒绝')
+  assert.match(recoveryFn, /if \(!result\.ok\) \{\s*console\.warn[\s\S]*?profileRecoveryFailureMessage\(result\.reason, copy\(\), result\.backup\)/,
+    '失败必须带原因/备份路径如实返回（绝不假成功）')
+  assert.match(recoveryFn, /result = await recoverLocalProfile\([\s\S]*?\n  \} catch[\s\S]*?recoveryProfileFailed/)
+  assert.match(recoveryFn, /if \(quitRequested \|\| quitConfirmed\) return \{ status: 'finished' \}/,
+    '退出在途时不得恢复后 relaunch')
+  assert.match(mainSource, /if \(recoveryOperation !== null\) \{[\s\S]*?event\.preventDefault\(\);\s*return;\s*\}/,
+    'before-quit 在本地插件恢复在途时延后退出')
+  assert.match(mainSource, /const pending = recoveryOperation;\s*if \(pending !== null\) \{[\s\S]*?void pending\.finally\(\(\) => \{ app\.quit\(\); \}\);\s*return;\s*\}/,
+    'SIGTERM/SIGINT 等待恢复操作结算后再退出')
+
+  const appItemsAt = mainSource.indexOf('const applicationMenuItems = (): MenuItemConstructorOptions[] => {')
+  const appItems = mainSource.slice(appItemsAt, mainSource.indexOf('const editMenuItems = ', appItemsAt))
+  assert.match(appItems, /label: copy\.menuShowLatestReport,\s*click: \(\) => \{ showLatestRecoveryReport\(\); \}/,
+    'Help 子菜单新增定位最新诊断报告')
+  assert.match(appItems, /label: copy\.menuOpenLogsFolder,\s*click: \(\) => \{ openRecoveryLogsFolder\(\); \}/,
+    'Help 子菜单新增打开日志目录')
+  const latestStart = mainSource.indexOf('function showLatestRecoveryReport(')
+  assert.ok(latestStart > 0)
+  const latestFn = mainSource.slice(latestStart, mainSource.indexOf('/** Help → 打开日志目录', latestStart))
+  assert.match(latestFn, /controlledRecoveryReportPath\(logsDir, latestCrashReportPath\)/, 'Help 定位走受控路径')
+  assert.match(latestFn, /showInfoBox\(copy\.menuShowLatestReport, copy\.recoveryNoReport\)/, '无报告时诚实提示')
+  const logsStart = mainSource.indexOf('function openRecoveryLogsFolder(')
+  assert.ok(logsStart > 0)
+  const logsFn = mainSource.slice(logsStart, mainSource.indexOf('/**\n * 呈一次致命启动失败恢复框', logsStart))
+  assert.match(logsFn, /logsDirectory\(app\.getPath\('userData'\)\)/, '日志目录是受控的 userData/logs 路径')
+  assert.match(logsFn, /showInfoBox\(copy\.menuOpenLogsFolder, copy\.recoveryLogsUnavailable\)/, '目录缺失时诚实提示')
+  assert.match(logsFn, /shell\.openPath\(dir\)/, '受控日志目录用 shell.openPath 打开')
 })
 
 test('main.ts 安全模式声明行 + 显式传给控制面', () => {
@@ -224,4 +480,326 @@ test('跨包/跨语言字面量锁步：env 名与页面全局名四处一致', 
   assert.ok(cpSafeMode.includes("SAFE_MODE_GLOBAL = '__DSH_CHAMBER_SAFE_MODE__'"))
   assert.ok(rendererSafeMode.includes("SAFE_MODE_GLOBAL = '__DSH_CHAMBER_SAFE_MODE__'"),
     '注入方与消费方的页面全局名必须逐字相同')
+})
+
+const RECOVERY_TASK_COPY = {
+  recoveryWaitForUpdate: 'wait-update',
+  recoveryTasksUnavailable: 'tasks-unavailable',
+  recoveryTasksChanged: 'tasks-changed',
+  updateTasksStopUnproven: 'stop-unproven',
+  updateTasksStopFailed: 'stop-failed',
+  quitActiveTasks: 'active tasks',
+  quitScheduledTasks: 'scheduled reminders',
+}
+
+interface RecoveryHarnessOptions extends Partial<RecoveryTaskProtectionDeps> {
+  facts?: RecoveryTaskInspection | null
+  confirmResult?: boolean
+  inspectError?: Error
+  prepareError?: Error
+  supersededAfterInspect?: boolean
+  supersededAfterPrepare?: boolean
+}
+
+/** Fake recovery-task dependencies with an observable call log (pure behavior test, no Electron). */
+function recoveryHarness(options: RecoveryHarnessOptions = {}) {
+  const calls: string[] = []
+  const facts = options.facts === undefined
+    ? { activeTasks: false, scheduledTasks: false, installToken: 'token-1' }
+    : options.facts
+  let supersededNow = false
+  const deps: RecoveryTaskProtectionDeps = {
+    action: options.action ?? 'exit',
+    copy: RECOVERY_TASK_COPY,
+    updatePending: options.updatePending ?? false,
+    updateInstallInFlight: options.updateInstallInFlight ?? false,
+    quitRequested: options.quitRequested ?? false,
+    quitConfirmed: options.quitConfirmed ?? false,
+    confirmingQuit: options.confirmingQuit ?? false,
+    superseded: options.superseded ?? (() => supersededNow),
+    inspect: options.inspect ?? (async (action, prepareInstall) => {
+      calls.push('inspect:' + action + ':' + String(prepareInstall))
+      if (options.inspectError !== undefined) throw options.inspectError
+      if (options.supersededAfterInspect === true) supersededNow = true
+      return facts
+    }),
+    confirm: options.confirm ?? (async (reasons, updatePending) => {
+      calls.push('confirm:' + reasons.join('+') + ':' + String(updatePending))
+      return options.confirmResult ?? true
+    }),
+    prepare: options.prepare ?? (async (token) => {
+      calls.push('prepare:' + token)
+      if (options.prepareError !== undefined) throw options.prepareError
+      if (options.supersededAfterPrepare === true) supersededNow = true
+    }),
+    cancel: options.cancel ?? ((token) => { calls.push('cancel:' + token) }),
+    log: () => {},
+  }
+  return { deps, calls, supersede: () => { supersededNow = true } }
+}
+
+test('恢复退出：无任务直接 ready（inspect quit 不含安装 token 时不 prepare）', async () => {
+  const { deps, calls } = recoveryHarness({
+    action: 'exit',
+    updatePending: false,
+    facts: { activeTasks: false, scheduledTasks: false },
+  })
+  const result = await prepareRecoveryTaskStop(deps)
+  assert.deepEqual(result, { status: 'ready', token: null, updatePending: false })
+  assert.deepEqual(calls, ['inspect:quit:false'])
+})
+
+test('恢复退出：有活动/定时任务先确认（默认取消路径）——取消回恢复框、不 prepare/不退出', async () => {
+  const { deps, calls } = recoveryHarness({
+    action: 'exit',
+    updatePending: false,
+    facts: { activeTasks: true, scheduledTasks: true, installToken: 'tok-exit' },
+    confirmResult: false,
+  })
+  const result = await prepareRecoveryTaskStop(deps)
+  assert.deepEqual(result, { status: 'cancelled' })
+  assert.deepEqual(calls, [
+    'inspect:quit:false',
+    'confirm:active tasks+scheduled reminders:false',
+    'cancel:tok-exit',
+  ], '取消后通知 cancel(inspection token) 且绝不 prepare')
+})
+
+test('恢复退出：确认后允许（updatePending=false 时无需 prepare token）', async () => {
+  const { deps, calls } = recoveryHarness({
+    action: 'exit',
+    updatePending: false,
+    facts: { activeTasks: true, scheduledTasks: false, installToken: 'tok-exit' },
+    confirmResult: true,
+  })
+  const result = await prepareRecoveryTaskStop(deps)
+  assert.deepEqual(result, { status: 'ready', token: null, updatePending: false })
+  assert.deepEqual(calls, [
+    'inspect:quit:false',
+    'confirm:active tasks:false',
+  ], '普通退出无需 install handoff prepare（Swift finishQuit token 仅在更新待装时存在）')
+})
+
+test('恢复退出 + 更新待装：inspect(quit, true) 取 token → 确认（update 对话框标记）→ prepare(token)', async () => {
+  const { deps, calls } = recoveryHarness({
+    action: 'exit',
+    updatePending: true,
+    facts: { activeTasks: true, scheduledTasks: false, installToken: 'tok-update' },
+    confirmResult: true,
+  })
+  const result = await prepareRecoveryTaskStop(deps)
+  assert.deepEqual(result, { status: 'ready', token: 'tok-update', updatePending: true })
+  assert.deepEqual(calls, [
+    'inspect:quit:true',
+    'confirm:active tasks:true',
+    'prepare:tok-update',
+  ])
+})
+
+test('恢复退出 + 更新待装：无任务也 prepare；prepare 失败取消 token 并按 Swift recovery 文案返回', async () => {
+  const noTasks = recoveryHarness({
+    action: 'exit',
+    updatePending: true,
+    facts: { activeTasks: false, scheduledTasks: false, installToken: 'tok-update' },
+  })
+  assert.deepEqual(await prepareRecoveryTaskStop(noTasks.deps), { status: 'ready', token: 'tok-update', updatePending: true })
+  assert.deepEqual(noTasks.calls, ['inspect:quit:true', 'prepare:tok-update'], '无任务不弹确认，直接 prepare')
+
+  for (const [message, expected] of [
+    ['update-tasks-changed', 'tasks-changed'],
+    ['update-tasks-stop-unproven', 'stop-unproven'],
+    ['update-tasks-stop-failed', 'stop-failed'],
+    ['update-tasks-unavailable', 'tasks-unavailable'],
+  ] as const) {
+    const failed = recoveryHarness({
+      action: 'exit',
+      updatePending: true,
+      facts: { activeTasks: false, scheduledTasks: false, installToken: 'tok-update' },
+      prepareError: new Error(message),
+    })
+    assert.deepEqual(await prepareRecoveryTaskStop(failed.deps), { status: 'failed', message: expected })
+    assert.ok(failed.calls.includes('cancel:tok-update'), 'prepare 失败必须 cancel token')
+  }
+})
+
+test('恢复重启/安全模式/禁用插件：更新待装或安装授权在途一律拒绝（recoveryWaitForUpdate），不 inspect', async () => {
+  for (const action of ['restart', 'safe-mode-restart', 'disable-plugins'] as const) {
+    for (const variant of ['updatePending', 'updateInstallInFlight', 'quitRequested', 'quitConfirmed', 'confirmingQuit'] as const) {
+      const harness = recoveryHarness({ action, [variant]: true })
+      const result = await prepareRecoveryTaskStop(harness.deps)
+      assert.deepEqual(result, { status: 'failed', message: 'wait-update' }, action + ' / ' + variant)
+      assert.deepEqual(harness.calls, [], action + ' / ' + variant + ' 不得触碰任务检查/确认/prepare')
+    }
+  }
+})
+
+test('恢复重启/安全模式/禁用插件：inspect(quit,true) 含定时提醒，有任务确认后 prepare(token)', async () => {
+  for (const action of ['restart', 'safe-mode-restart', 'disable-plugins'] as const) {
+    const harness = recoveryHarness({
+      action,
+      updatePending: false,
+      facts: { activeTasks: false, scheduledTasks: true, installToken: 'tok-recovery' },
+      confirmResult: true,
+    })
+    const result = await prepareRecoveryTaskStop(harness.deps)
+    assert.deepEqual(result, { status: 'ready', token: 'tok-recovery', updatePending: false })
+    assert.deepEqual(harness.calls, [
+      'inspect:quit:true',
+      'confirm:scheduled reminders:false',
+      'prepare:tok-recovery',
+    ], action + ' 必须包含定时提醒检查并 prepare')
+  }
+})
+
+test('禁用插件恢复：即使无任务也弹确认（默认取消），取消不 prepare', async () => {
+  const cancelled = recoveryHarness({
+    action: 'disable-plugins',
+    facts: { activeTasks: false, scheduledTasks: false, installToken: 'tok-profile' },
+    confirmResult: false,
+  })
+  assert.deepEqual(await prepareRecoveryTaskStop(cancelled.deps), { status: 'cancelled' })
+  assert.deepEqual(cancelled.calls, ['inspect:quit:true', 'confirm::false', 'cancel:tok-profile'])
+
+  const ready = recoveryHarness({
+    action: 'disable-plugins',
+    facts: { activeTasks: false, scheduledTasks: false, installToken: 'tok-profile' },
+    confirmResult: true,
+  })
+  assert.deepEqual(await prepareRecoveryTaskStop(ready.deps), { status: 'ready', token: 'tok-profile', updatePending: false })
+  assert.deepEqual(ready.calls, ['inspect:quit:true', 'confirm::false', 'prepare:tok-profile'])
+})
+
+test('恢复任务检查/停止失败映射对齐 Swift recoveryErrorText', async () => {
+  assert.equal(classifyRecoveryTaskError(new Error('update-tasks-changed')), 'update-tasks-changed')
+  assert.equal(classifyRecoveryTaskError(new Error('update-tasks-stop-unproven')), 'update-tasks-stop-unproven')
+  assert.equal(classifyRecoveryTaskError(new Error('update-tasks-stop-failed')), 'update-tasks-stop-failed')
+  assert.equal(classifyRecoveryTaskError(new Error('update-tasks-unavailable')), 'update-tasks-unavailable')
+  assert.equal(recoveryTaskFailureMessage(new Error('update-tasks-changed'), RECOVERY_TASK_COPY), 'tasks-changed')
+  assert.equal(recoveryTaskFailureMessage(new Error('update-tasks-unavailable'), RECOVERY_TASK_COPY), 'tasks-unavailable')
+  assert.equal(recoveryTaskFailureMessage(new Error('update-tasks-stop-unproven'), RECOVERY_TASK_COPY), 'stop-unproven')
+  assert.equal(recoveryTaskFailureMessage(new Error('update-tasks-stop-failed'), RECOVERY_TASK_COPY), 'stop-failed')
+  for (const action of ['exit', 'restart', 'safe-mode-restart', 'disable-plugins'] as const) {
+    const harness = recoveryHarness({ action, inspectError: new Error('update-tasks-changed'), updatePending: false })
+    assert.deepEqual(await prepareRecoveryTaskStop(harness.deps), { status: 'failed', message: 'tasks-changed' })
+    assert.deepEqual(harness.calls, ['inspect:quit:' + (action === 'exit' ? 'false' : 'true')])
+  }
+})
+
+test('恢复任务保护 Superseded：系统退出/确认后不再弹框或 prepare', async () => {
+  const before = recoveryHarness({ action: 'disable-plugins', facts: { activeTasks: true, scheduledTasks: false, installToken: 'tok' } })
+  before.supersede()
+  assert.deepEqual(await prepareRecoveryTaskStop(before.deps), { status: 'superseded' })
+  assert.deepEqual(before.calls, [])
+
+  const afterInspect = recoveryHarness({
+    action: 'restart',
+    facts: { activeTasks: true, scheduledTasks: false, installToken: 'tok' },
+    supersededAfterInspect: true,
+  })
+  assert.deepEqual(await prepareRecoveryTaskStop(afterInspect.deps), { status: 'superseded' })
+  assert.deepEqual(afterInspect.calls, ['inspect:quit:true'], '退出确认后不弹确认/不 prepare')
+
+  const afterPrepare = recoveryHarness({
+    action: 'disable-plugins',
+    facts: { activeTasks: false, scheduledTasks: false, installToken: 'tok' },
+    supersededAfterPrepare: true,
+  })
+  assert.deepEqual(await prepareRecoveryTaskStop(afterPrepare.deps), { status: 'superseded' })
+  assert.deepEqual(afterPrepare.calls, ['inspect:quit:true', 'confirm::false', 'prepare:tok', 'cancel:tok'],
+    'prepare 后系统退出已确认：cancel handoff 并停止恢复')
+})
+
+test('恢复退出：另一退出在途按 superseded 处理；安装授权/确认在途拒绝', async () => {
+  for (const flag of ['quitRequested', 'quitConfirmed'] as const) {
+    const harness = recoveryHarness({ action: 'exit', [flag]: true })
+    assert.deepEqual(await prepareRecoveryTaskStop(harness.deps), { status: 'superseded' })
+    assert.deepEqual(harness.calls, [])
+  }
+  for (const flag of ['updateInstallInFlight', 'confirmingQuit'] as const) {
+    const harness = recoveryHarness({ action: 'exit', [flag]: true })
+    assert.deepEqual(await prepareRecoveryTaskStop(harness.deps), { status: 'failed', message: 'wait-update' })
+    assert.deepEqual(harness.calls, [])
+  }
+})
+
+test('P2：恢复在途拒绝更新安装授权、before-quit await 后复查 quitConfirmed、隐藏窗对话框不加 parent', () => {
+  const authorizeAt = mainSource.indexOf('async function authorizeUpdateInstall(')
+  assert.ok(authorizeAt > 0)
+  const authorize = mainSource.slice(authorizeAt, mainSource.indexOf('/** Refresh the tray menu', authorizeAt))
+  assert.match(authorize, /if \(recoveryOperation !== null\) \{[\s\S]*?console\.warn\('\[dsh-chamber\] 本地恢复在途，拒绝更新安装授权'\);\s*return \{ ok: false, error: currentShellCopy\(\)\.updateTasksUnavailable \};\s*\}/,
+    '恢复在途时拒绝更新安装授权（不与恢复共享 task protection 竞争）')
+  assert.match(authorize, /if \(confirmingQuit \|\| recoveryOperation !== null\) \{[\s\S]*?quitTaskProtection\.cancel\(token\);/,
+    'prepare 后再次复查恢复/确认在途并 cancel handoff')
+  assert.match(authorize, /const concurrentQuit = \(\): boolean => quitConfirmed \|\| systemSessionEnding;/)
+  assert.ok((authorize.match(/if \(concurrentQuit\(\)\) \{/g) ?? []).length >= 5, '授权各 await 后必须复查并发退出')
+  assert.match(authorize, /let resumeConcurrentQuit = false;[\s\S]*?finally \{[\s\S]*?updateInstallAuthorizeInFlight = false;[\s\S]*?if \(resumeConcurrentQuit\) app\.quit\(\);/,
+    '并发退出放行：finally 清单飞标志后重试 app.quit()')
+
+  const beforeQuitAt = mainSource.indexOf("app.on('before-quit'")
+  const beforeQuit = mainSource.slice(beforeQuitAt, mainSource.indexOf("app.on('will-quit'", beforeQuitAt))
+  assert.match(beforeQuit, /const superseded = \(\): boolean => quitConfirmed \|\| systemSessionEnding;/)
+  assert.match(beforeQuit, /const resumeSupersededQuit = \(\): void => \{[\s\S]*?confirmingQuit = false;[\s\S]*?quitRequested = true;[\s\S]*?quitConfirmed = true;[\s\S]*?app\.quit\(\);\s*\};/,
+    'SIGTERM/系统注销后的放行助手：复位单飞并按新状态继续退出')
+  const supersededChecks = beforeQuit.match(/if \(superseded\(\)\) \{/g) ?? []
+  assert.ok(supersededChecks.length >= 6, '每个 await 后都必须复查 quitConfirmed/systemSessionEnding（实际 ' + supersededChecks.length + ' 处）')
+  assert.match(beforeQuit, /await quitTaskProtection\.inspect\('quit', updatePending\);\s*\} catch \(error\) \{\s*if \(superseded\(\)\) \{/,
+    'inspect await 失败/返回后先复查是否已有并发退出')
+  assert.match(beforeQuit, /await confirmUpdateTasks\(copy\);\s*if \(superseded\(\)\) \{/,
+    '更新任务确认 await 后复查')
+  assert.match(beforeQuit, /await showUpdateTaskRefusal\(error, copy\);\s*if \(superseded\(\)\) \{/,
+    'refusal 对话框 await 后复查')
+  assert.match(beforeQuit, /await showVisibleMessageBox\(\{[\s\S]*?if \(superseded\(\)\) \{/,
+    '退出确认对话框 await 后复查')
+
+  const visibleAt = mainSource.indexOf('function visibleDialogWindow(): BrowserWindow | null {')
+  assert.ok(visibleAt > 0, '可见父窗选择 helper 必须存在')
+  const visible = mainSource.slice(visibleAt, mainSource.indexOf('/** 诚实信息提示框', visibleAt))
+  assert.match(visible, /return win\.isVisible\(\) && !win\.isMinimized\(\) \? win : null;/,
+    '隐藏/最小化托盘窗不得作为任务/恢复对话框 parent')
+  for (const fn of ['showUpdateTasksMessage', 'confirmUpdateTasks', 'confirmRecoveryRestart', 'confirmRecoveryQuit', 'confirmRecoveryProfile']) {
+    const at = mainSource.indexOf('async function ' + fn + '(')
+    assert.ok(at > 0, fn + ' must exist')
+    const until = mainSource.indexOf('\n}', at)
+    const body = mainSource.slice(at, until)
+    assert.ok(body.includes('showVisibleMessageBox('), fn + ' 必须使用可见父窗 helper（隐藏时无 parent）')
+    assert.ok(!/const win = mainWindow;/.test(body), fn + ' 不得直接用可能隐藏的 mainWindow 作 parent')
+  }
+  // Every dialog goes through the visible-parent helpers; only the helpers themselves
+  // call dialog.showMessageBox* directly.
+  const helperAt = mainSource.indexOf('async function showVisibleMessageBox(')
+  const helper = mainSource.slice(helperAt, mainSource.indexOf('/** 诚实信息提示框', helperAt))
+  assert.match(helper, /return win !== null \? dialog\.showMessageBox\(win, options\) : dialog\.showMessageBox\(options\);/, 'async dialog helper uses visible parent or none')
+  assert.match(helper, /return win !== null \? dialog\.showMessageBoxSync\(win, options\) : dialog\.showMessageBoxSync\(options\);/, 'sync dialog helper uses visible parent or none')
+  const outsideHelpers = mainSource.slice(0, helperAt) + mainSource.slice(helperAt + helper.length)
+  assert.doesNotMatch(outsideHelpers, /dialog\.showMessageBox(?:Sync)?\(/, 'no direct dialog.showMessageBox call outside the visible-parent helpers')
+  assert.doesNotMatch(outsideHelpers, /dialog\.showMessageBox\(win, opts\)/, 'native confirmation must also route the visible-parent helper')
+  const dragPrepareAt = mainSource.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragPrepare')
+  const dragPrepare = mainSource.slice(dragPrepareAt, mainSource.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragCancel', dragPrepareAt))
+  assert.doesNotMatch(dragPrepare, /cancellable\(files\.prepare\(/, 'fileDragPrepare 不得用 cancellable 竞争 prepare（会泄漏暂存文件）')
+  assert.match(dragPrepare, /const handle = await files\.prepare\(parsed\.bytes, parsed\);\s*if \(controller\.signal\.aborted\) \{\s*await files\.release\(handle\)/, 'prepare 后取消立即 release 暂存文件')
+  assert.match(dragPrepare, /if \(controller\.signal\.aborted\) \{\s*fileDragIcons\.delete\(handle\);\s*await files\.release\(handle\)/, 'icon 期间取消也 release 暂存文件')
+  const permAt = mainSource.indexOf('session.defaultSession.setPermissionRequestHandler')
+  assert.match(mainSource.slice(permAt), /isPrimaryContents: isPrimaryMicrophoneContents\(wc, mainWindow\?\.webContents\),/,
+    '麦克风 permission 走非空 contents 守卫')
+  assert.match(mainSource, /isPrimaryContents: isPrimaryMicrophoneContents\(wc, mainWindow\?\.webContents\),\s*isMainFrame: details\.isMainFrame === true,/)
+})
+
+test('恢复 P0 回归锁：dispose 的 markQuitting 不得吞掉禁用插件恢复；恢复退出待装更新走 quit 安装路径', () => {
+  assert.match(mainSource, /let recoveryCleanupInProgress = false;/, '恢复清理中标记必须存在')
+  assert.match(mainSource, /markQuitting: \(\) => \{ if \(!recoveryCleanupInProgress\) quitRequested = true; \}/,
+    'dispose 的 markQuitting 在本地插件恢复清理期间不得置 quitRequested')
+  const recoveryStart = mainSource.indexOf('async function performLocalProfileRecovery(')
+  const recoveryEnd = mainSource.indexOf('/** 恢复腿显式释放', recoveryStart)
+  const recoveryFn = mainSource.slice(recoveryStart, recoveryEnd)
+  assert.match(recoveryFn, /recoveryCleanupInProgress = true;[\s\S]*?await runQuitCleanupChain\(\);[\s\S]*?finally \{\s*recoveryCleanupInProgress = false;\s*\}/,
+    '禁用插件清理链必须在该标记内执行（恢复失败后仍回恢复框）')
+  assert.ok(recoveryFn.indexOf('recoveryCleanupInProgress = true;') < recoveryFn.indexOf("releaseHostRootLease('本地插件恢复')"))
+  const exitAt = mainSource.indexOf("if (action === 'exit') {\n    // Re-sample")
+  assert.ok(exitAt > 0, '恢复动作退出分支必须在 await 后重新采样 updatePending')
+  const exitFn = mainSource.slice(exitAt, mainSource.indexOf("const safeMode = action === 'safe-mode-restart';", exitAt))
+  assert.match(exitFn, /decideRecoveryUpdateGuard\(\{[\s\S]*?action,\s*updateDownloadReady: liveUpdatePending,\s*updateInstallReady: preparation\.updatePending \|\| updateInstallAuthorized \|\| updateTasksPrepared,/,
+    '恢复退出在保护 await 后重采样，并区分已准备/未准备安装 token')
+  assert.match(exitFn, /preparation = await runRecoveryTaskProtection\(action, copy, confirmAction, raceGuard\);/, '未准备的 late update 重新进入一次保护流程')
+  assert.match(exitFn, /const liveUpdatePending = hostAssembly\?\.quitFacts\(\)\.updateDownloadReady \?\? false;/, '恢复退出清理后再次读取更新待装事实')
+  assert.match(exitFn, /if \(preparation\.updatePending \|\| liveUpdatePending\) \{[\s\S]*?quitConfirmed = true;[\s\S]*?app\.quit\(\);/, '恢复退出且更新待装时走 app.quit() 让 electron-updater 安装（exit 0）')
 })

@@ -2,7 +2,7 @@
  * HostPathCatalog.swift — 桌面宿主路径面（上游 `__DSH_HOST_PATHS__`）的 Swift 端。
  *
  * WKWebView 拿不到 DOM `File` 的宿主路径（WebKit 不暴露 path，`webkitGetAsEntry`
- * 只有相对的 fullPath），所以 Swift 腿不能像 Electron 的
+ * 只有相对的 fullPath），所以 Swift 腿不能像 Windows Electron 的
  * `webUtils.getPathForFile` 那样「按需查询」，只能「事件前快照 + 事件中同步配对」：
  *
  *  - `HostPathCatalogModel`：纯值目录（去重 / 封顶 / 目录大小归一），由文件 URL 构造；

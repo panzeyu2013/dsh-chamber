@@ -52,7 +52,7 @@
 
 ### 2.2 远程实例：桌面主进程注册表（`ssh-instances.json`，schema v2）
 
-- **位置与所有权**：`<userData>/ssh-instances.json`，由**桌面主进程**（`main.ts` 的 transport-manager + 实例注册表；Electron 入口已归档、现行宿主为 Swift sidecar，design 25）读写；**不进控制面 catalog**（05 §1）。
+- **位置与所有权**：`<userData>/ssh-instances.json`，由**桌面宿主进程**（Electron 腿 `main.ts` / Swift 腿 sidecar 的 transport-manager + 实例注册表；Windows Electron 见 design 23，macOS Swift 见 design 25）读写；**不进控制面 catalog**（05 §1）。
 - **schema v2**（17 §9.1 同源；05 §7.4 的 IPC spec 同源）：`kind` 是目标类型（dsh|gateway，17 §2.1），`transport` 独立成维（ssh|http，开放联合，provider 按 transport 注册，17 §2.2）：
 
 ```jsonc

@@ -55,8 +55,8 @@ test('the strip and the logo row carry the window-drag mark', () => {
   // 单一真源 packages/dsh-client-web/src/window-drag/regions.ts 的 DRAG_MARK）。
   // Swift 壳不认 -webkit-app-region：标记行上的按下经 ShellWindowDrag.swift 的通道转成
   // 原生窗口拖拽（实测 WKWebView.mouseDownCanMoveWindow 恒 false，isMovableByWindowBackground
-  // 对页面无效）；Electron 腿的拖拽面来自 base.css 的 app-region 规则。两行漏标 →
-  // 顶部带（红绿灯所在带 + 字标行）无法拖动整窗。
+  // 对页面无效）；Windows Electron 的拖拽面是自有标题栏（[data-windows-titlebar]/AppFrame），
+  // 不读 data-window-drag。两行漏标 → 顶部带（红绿灯所在带 + 字标行）无法拖动整窗。
   assert.match(tsx, /className=\{css\.topStrip\} data-window-drag/u,
     'the hiddenInset strip is a window-chrome row')
   assert.match(tsx, /className=\{css\.logoRow\} data-window-drag/u,
@@ -80,9 +80,9 @@ test('the darwin transparency rules keep the pinned upstream bodies', (context) 
   }
   // design 25 §5.6：这三组规则是「窗口 vibrancy 从侧栏列透出」的承重面，页面自身没有像素判据
   // 能发现它们被删/改。规则体与 pin 住的 vendor ui-sidebar 同名文件逐条比对；本仓选择器多一层
-  // data-window-vibrancy 门控（无材质的 darwin 窗口形态下跟着透明会把侧栏压到窗口底色上，见
-  // design 25 §5.6 的 Rejected alternatives）；两 flavor 的 darwin 窗口都带材质，标记由各自
-  // documentStart 落（Swift shim / Electron preload），故比对前只从选择器里去掉该门控。
+  // data-window-vibrancy 门控（Swift 跨语言锁步契约）；标记由 macOS Swift bridge-shim 的
+  // documentStart 落，Windows Electron 没有 darwin 窗口分支、也不设该标记，故比对前只从
+  // 选择器里去掉该门控。
   // 缺 vendor 子模块时响亮失败并给出补救（仓内同款：control-plane host-log-bridge）——
   // 「本地绿」不能靠静默跳过换来，树在时这条体逐字比对是唯一覆盖；唯一例外是显式
   // DSH_CHAMBER_VENDOR_ABSENT=skip（见函数开头的 opt-out 分支）。
@@ -97,8 +97,9 @@ test('the darwin transparency rules keep the pinned upstream bodies', (context) 
   const gatedNoFullscreen = (suffix: string): string => ":global([data-platform='darwin'][data-window-vibrancy]:not([data-fullscreen]))" + suffix
   // [name, ours selector, vendor selector]: the transparency rules add the
   // vibrancy gate on our side; `.brand` compares its ungated darwin body (the
-  // upstream shape, which covers the Electron leg) and the gated twin the Swift
-  // cross-language lockstep requires is asserted right after this loop.
+  // pinned upstream shape kept for vendor parity; Windows Electron never sets
+  // data-platform='darwin') and the gated twin the Swift cross-language lockstep
+  // requires is asserted right after this loop.
   const pairs: [string, string, string][] = [
     ['.root', gated(' .root'), pinned(' .root')],
     ['.brand', pinned(' .brand'), pinned(' .brand')],
@@ -129,7 +130,7 @@ test('the darwin transparency rules keep the pinned upstream bodies', (context) 
 
   // Swift 侧 CrossLanguageLockstepTests.testWindowVibrancyMarkerLockstep 逐字要求
   // `.root/.brand/.newSession` 三处都带 vibrancy 标记；.brand 的双份规则是有意的
-  // （Electron darwin 腿同样命中但无标记）。
+  // （一份是上游 ungated 形状，一份是 Swift 锁步要求的 vibrancy 门控）。
   for (const selector of [' .root', ' .brand', ' .newSession']) {
     // alpha.3 drops the darwin fill in fullscreen, so the .newSession fills carry that guard;
     // the marker literal is the contract, either form satisfies it (Swift lockstep checks it).

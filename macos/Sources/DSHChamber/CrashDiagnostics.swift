@@ -46,7 +46,7 @@ public enum CrashDiagnostics {
     public static let crashLogFileName = "shell-crash.log"
     /// 「上次异常退出」标记文件名（同目录；存在即异常，启动期消费后清除）。
     public static let markerFileName = "shell-crash.marker"
-    /// 记录体里的 source（跨语言同一字段名：Electron 侧写 electron-main）。
+    /// 记录体里的 source（跨语言同一字段名：Windows Electron 侧写 electron-main）。
     public static let recordSource = "native-shell"
     /// 相位标签：安装后至 markPhaseRunning 之间写 startup，之后写 running（上游报告含 source/phase）。
     public static let phaseStartupLabel = "startup"

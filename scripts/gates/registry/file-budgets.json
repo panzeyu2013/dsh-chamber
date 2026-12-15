@@ -16,9 +16,9 @@
     },
     {
       "path": "packages/desktop/shell-core.ts",
-      "lines": 1032,
+      "lines": 1046,
       "target": 1450,
-      "note": "shell assembly + IPC ctx (breaks the shell-ipc type cycle): renderer-lifecycle provisioning funnel, beta update capability gate, and dsh-chamber://open intent routing. Target 1450.",
+      "note": "shell assembly + IPC ctx (breaks the shell-ipc type cycle): renderer-lifecycle provisioning funnel, beta update capability gate, and dsh-chamber://open intent routing. Target 1450. +14 = audit fixes: shouldRecoverMainFrameLoadFailure and shouldWriteRendererGoneCrashReport helpers / recovery coordination.",
       "kind": "ceiling"
     },
     {
@@ -41,9 +41,9 @@
     },
     {
       "path": "packages/desktop/gateway-provider.ts",
-      "lines": 1124,
+      "lines": 1150,
       "target": 1400,
-      "note": "gateway transport provider: probe/verify budgets, failureKind classification and signal pass-through. Target 1400.",
+      "note": "gateway transport provider: probe/verify budgets, failureKind classification and signal pass-through. Target 1400. +13 = security audit fix: runtime safeStorage availability transition fails closed instead of rewriting the mirror as plaintext. +13 = oxfmt formatting;",
       "kind": "ceiling"
     },
     {
@@ -97,9 +97,9 @@
     },
     {
       "path": "packages/desktop/host-assembly.ts",
-      "lines": 1082,
+      "lines": 1124,
       "target": 991,
-      "note": "Composition root: exit leg, committed registry transition and the status/verified factory (host-transport-subscriptions.ts) are separate; the six shared closure states stay owned here. Target 991; no further extraction planned."
+      "note": "Composition root: exit leg, committed registry transition and the status/verified factory (host-transport-subscriptions.ts) are separate; the six shared closure states stay owned here. Target 991; no further extraction planned. +42 (2026-12 Windows Electron revival, ADR-0007/design 23): win32 startup ACL tightening before credential reads (applyWindowsStartupAclTightening) lives at the composition root; review-justified raise."
     },
     {
       "path": "packages/desktop/host-transport-subscriptions.ts",
@@ -283,9 +283,9 @@
     },
     {
       "path": "packages/control-plane/src/index.ts",
-      "lines": 1621,
+      "lines": 1675,
       "target": 1537,
-      "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only. +2 (alpha.4 identity chain wiring; review-justified raise)."
+      "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only. +2 (alpha.4 identity chain wiring; review-justified raise). +54 = oxfmt formatting of host-identity/local-task re-export block"
     },
     {
       "path": "packages/control-plane/src/proxy-forward.ts",
@@ -297,7 +297,7 @@
       "path": "packages/control-plane/src/spawn-dsh.ts",
       "lines": 1355,
       "target": 1286,
-      "note": "FROZEN, no adjudicated target: managed dsh spawn + process lifecycle (port ladder, readiness window, writer-quiescence classification, node executable discovery, group signalling). The node-discovery block is the only self-contained leaf and it carries the platform fallback order pinned by design 22/23; no split is adjudicated yet, so the row locks growth only.；SpawnLifecycleError 携带 pid + sanitizeManagedDshEnv 剥 DSH_CHAMBER_*（子进程环境不扩散会话身份）；+1 (alpha.4 identity chain wiring; review-justified raise)."
+      "note": "FROZEN, no adjudicated target: managed dsh spawn + process lifecycle (port ladder, readiness window, writer-quiescence classification, node executable discovery, group signalling). The node-discovery block is the only self-contained leaf and it carries the platform fallback order pinned by design 23 (Windows Electron) / design 02/17 (generic POSIX); no split is adjudicated yet, so the row locks growth only.；SpawnLifecycleError 携带 pid + sanitizeManagedDshEnv 剥 DSH_CHAMBER_*（子进程环境不扩散会话身份）；+1 (alpha.4 identity chain wiring; review-justified raise)."
     },
     {
       "path": "packages/gateway/src/dispatch.ts",
@@ -361,25 +361,25 @@
     },
     {
       "path": "packages/desktop/updater.ts",
-      "lines": 1449,
-      "target": 1449,
-      "note": "FROZEN, no adjudicated target: shared update controller (schedule + check/download + beta feed + cache cleanup + Linux/AppImage gates + the native/Swift headless leg). Electron packaging is frozen but this controller still ships for the Swift sidecar; the row locks growth only."
+      "lines": 1492,
+      "target": 1562,
+      "note": "Shared update controller (schedule + check/download + beta feed + cache cleanup + Windows NSIS + the native/Swift headless leg), active for Windows Electron (design 11) and the macOS Swift sidecar; Linux Electron AppImage support was removed (ADR-0009) and macOS Electron support removed earlier (ADR-0008). +65 = upstream/Swift parity (schedule backoff cap, focus/resume arm-delay gate, immediate downloading state, progress clamp, network failure classification, readiness/version guards); +103 = async authorizeInstall hook (Electron update-task protection: await authorization before quitAndInstall, cancel/refusal projection, abort once on arm failures); −80 = Linux Electron removal (AppImage probe/shape gate/cache root/start-check gates). Review-justified raise/lower; the row locks growth only. +10 = audit/perf fixes: first-check focus gate (noteActivity before first completion) and download catch generation guard."
     },
     {
       "path": "packages/desktop/electron/main.ts",
-      "lines": 1685,
+      "lines": 3938,
       "target": 1685,
-      "note": "FROZEN: archived Electron entry (docs/progress/electron-frozen.md) — not built or shipped and not to be edited; the row makes accidental growth fail. A revival change goes through the frozen-scope checklist and may raise this row with a note."
+      "note": "REVIVED (2026-12, ADR-0007/design 23): Windows Electron entry active (Electron is Windows-only; Linux Electron removed by ADR-0009, macOS Electron removed by ADR-0008). +291 = startup drift fixes, L2→L1 release, win32 chrome/theme/tray, browser guest wiring, ToastActivator CLSID; sharedTexture wiring in electron/shared-texture/; −78 = macOS Electron removal (ADR-0008). +986 = upstream Windows & Swift parity (design 23): 1280x820/min 520x600, windowsAppearance/windowsMenu/localeChanged/context-menu, caption Application/Edit menus (About/Check updates/Timed keep-awake), microphone permission, debug DevTools readback/replay, sessionTodo tray, keep-awake visibility gate, taskbar overlay badge, focus update nudge, quit task facts via local-task-protection, file-actions/file-drag handlers + joint will-download gate, crash-report write/prune. +261 = second parity round: update install task protection (authorizeInstall/prepare/refusals, update-pending before-quit), main-page downloads allowed while guest downloads stay denied, reveal receipts, Help menu, sessionTodo renderer-gone clear. +321 = recovery parity (Swift RecoveryDialog): crash report path receipt, diagnostic-report/disable-plugins recovery plan, local-profile-recovery Electron path, Help locate-report/open-logs, clean relaunch env. +220 = recovery task protection/timing (inspect(quit) for exit/restart/safe-mode/disable-plugins, update-pending refusal, before-quit post-await superseded rechecks, recovery/authorize mutual exclusion, visible dialog parents, guest editing bypass, drag cancel cleanup, mic null guards). +16 = verifier P0 fix: recoveryCleanupInProgress keeps dispose markQuitting from suppressing disable-plugins recovery; recovery exit with pending update uses quit(exit 0) so electron-updater installs. −62 = Linux Electron removal (ADR-0009): XDG autostart, Linux .desktop protocol helpers, powerMonitor shutdown, Linux tray/first-frame branches, Linux platform mapping. Review-justified raise/lower; target to be re-baselined after Windows leg stabilizes. +110 = audit fixes/P2 + performance low-risk: default application menu suppressed (Menu.setApplicationMenu(null)), host-root lease conflict already-running, visible-dialog helpers, main-frame did-fail-load/preload-error bounded recovery, crash report filtering, fileSave done cleanup, primary-runtime capabilities, silent main-page Downloads, updater focus/first-check, ACL duplicate pass removed, show:false+ready-to-show, explicit webSecurity/devTools, startup performance marks. +67 = Windows Electron sweep: bounded renderer failure context into fatal/crash report, Downloads directory creation, startup locale cache wiring, frame-probe visibility interval gate, startup mark placement/once, exit lease hardening, inspection-token cancel; review-justified raise. +120 = quit/recovery updatePending late-ready race re-sampling (quit-update-race.ts) and re-entry/block; setSavePath failure reservation cleanup; initial loadURL fatal phase startup; review-justified raise. +1 = Force quit-unavailable branch routed through finalizeAllowQuit late update re-sample."
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3268,
+      "lines": 3277,
       "target": 3272,
-      "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first."
+      "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first. +9 = native channel constants lockstep with BridgeManifest (Swift parity audit)."
     },
     {
       "path": "macos/Sources/DSHChamber/AppDelegate.swift",
-      "lines": 1962,
+      "lines": 1958,
       "target": 2160,
       "note": "FROZEN, no adjudicated target: app lifecycle assembly (env/packaged-path resolution, BridgeClient creation, sidecar start, main window, tray, quit confirmation), including system-shutdown quit confirmation and the visibility-restore legs. The row locks growth only; DSH_CHAMBER_APP_SESSION_ID injection stays non-secret."
     },

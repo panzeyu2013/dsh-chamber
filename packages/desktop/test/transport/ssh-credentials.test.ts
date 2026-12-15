@@ -47,7 +47,7 @@ function fakeCrypto(): SshCredentialCryptoAdapter {
   }
 }
 
-/** 适配器存在但 keyring 不可用（Electron on Linux without GNOME Keyring/KWallet）。 */
+/** 适配器存在但 keyring 不可用（Linux 非 Electron 宿主/gateway without GNOME Keyring/KWallet）。 */
 function unavailableCrypto(): SshCredentialCryptoAdapter {
   return {
     isAvailable: () => false,

@@ -2,9 +2,9 @@
 //  ShellWindowMaterial.swift
 //  DSHChamber
 //
-//  窗口 chrome：侧栏材质（上游 Electron `vibrancy: 'sidebar'` 的 AppKit 等价面）。
+//  窗口 chrome：侧栏材质（上游 Electron 历史 macOS 形态 `vibrancy: 'sidebar'` 的 AppKit 等价面；macOS 仅 Swift 壳）。
 //
-//  上游 macOS 窗口**背后是材质**：ui-web base.css 在 `html[data-platform='darwin']` 下把
+//  历史上游 Electron macOS 窗口**背后是材质**：ui-web base.css 在 `html[data-platform='darwin']` 下把
 //  html/body 的背景设为透明（"the window's sidebar vibrancy shows only through a
 //  transparent page background"），ui-layout 的窗格只染半透明层，材质因此透出。Swift 壳
 //  不装材质腿时窗口是不透明主题色，页面透明区域露出的是那层色。
@@ -16,7 +16,7 @@
 //  AppKit 的默认值**正是** followsWindowActiveState（NSVisualEffectView.h：Defaults to
 //  NSVisualEffectStateFollowsWindowActiveState）＝上游拒用的那个形态，所以这里必须显式写
 //  .active——删掉它等于退回被拒的观感）；窗口必须不透明关掉且底色清空，否则材质采样到的是
-//  窗口自己的色。最小化/隐藏期间的兜底见 applyBackdrop（上游 deminiaturize 重挂间隙的等价面）。
+//  窗口自己的色。最小化/隐藏期间的兜底见 applyBackdrop（历史上游 Electron macOS 形态 deminiaturize 重挂间隙的等价面）。
 //
 //  露底色判定在 `underPageColor(usesTransparentPage:themed:)`：**它只看 WebKit 是否真能透明**
 //  ——`drawsBackground` 是私有键、随 OS 版本可能
@@ -57,7 +57,7 @@ enum ShellWindowMaterial {
             : NSColor(srgbRed: 249 / 255, green: 250 / 255, blue: 251 / 255, alpha: 1)
     }
 
-    /// 最小化 / 隐藏期间的后备背板（上游 darwin `applyBackdrop` 的 AppKit 等价面）。
+    /// 最小化 / 隐藏期间的后备背板（上游 Electron 历史 macOS 形态 `applyBackdrop` 的 AppKit 等价面）。
     /// 上游在 minimize/hide/restore/show 上切 `setVibrancy(null)` + 不透明底再切回，盖住
     /// electron#25368（deminiaturize 后材质重挂晚，透明窗把桌面漏进侧栏）的间隙；本壳材质是
     /// contentView 的常驻子视图（探针：最小化后仍在层级里、hidden=false），这条是对上游同形

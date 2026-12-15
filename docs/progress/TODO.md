@@ -10,7 +10,7 @@
 | 类别 | 待办 |
 |---|---|
 | A 上游 | 会话与事实 §1、§3–§4、§6–§8、§12。插件、座席与资源 §2、§5、§9–§11、§13、§17–§18。升级与交互对照 §14–§15。 |
-| B 平台 | 冻结平台复活时的补验 §2。 |
+| B 平台 | Windows Electron 实机验收与已移除 Electron 平台复活时的补验 §2。 |
 | C 功能 | 账户 §1，子代理导航 §2，Open In §3，被动提醒 §4，可选插件能力 §5。 |
 | D 工程 | 结构、产物和升级 §1–§2、§7。页面侧性能 §3、[多来源常驻与外壳](#4-多实例常驻的后续研究未排期)、[主栏滚动与输入](#8-主栏滚动与输入)。右栏浏览器 §5，通知结算 §6，[Sidecar 真机验收](#9-sidecar-功能重构)。 |
 
@@ -150,9 +150,9 @@
 
 ## B. 平台复活待办（B 类）
 
-### 2. Windows/Linux 桌面腿（冻结）
+### 2. Windows Electron 实机验收与已移除 Electron 平台
 
-用户重开发布范围时按复活清单执行。Windows 用户路径的既有取舍见归档设计。Linux 装配腿恢复时，在 Linux CI 验证 `build-sidecar` 按架构选择 glibc Office 引擎，并验证打包态加载。 [复活清单](./electron-frozen.md#6-复活清单按序) · [Windows 归档设计](../design/archive/23-windows-support.md)
+Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md)）；Windows 11 x64 实机打包、安装、更新与 runtime mutation 解锁矩阵（含故障注入）通过前不翻 runtime 只读门。macOS Electron 已彻底移除（ADR-0008）；Linux Electron 已彻底移除（ADR-0009；恢复需用户重新裁决并从历史重建）；非 Electron 的 Linux 共享核心 / gateway / CLI / dsh-runtime 支持与 Linux 通用 CI 测试保留。 [复活清单](./electron-frozen.md#6-复活清单) · [ADR-0009](../design/decisions/0009-remove-linux-electron-windows-only.md)
 
 ## C. 未实现功能想法（C 类）
 
@@ -222,6 +222,8 @@
 
 根 `pnpm-workspace.yaml` 和运行时 `ALLOW_BUILDS`/`DENY_BUILDS` 仍人工同步。新增原生依赖、实际漂移或排期到 G7 时，按两处的有意差异建立锁步断言。以漏 allow、漏 deny 的负例和 registry 登记更新为出口。 [现有守卫与豁免](../../scripts/gates/checks/artifact-freshness-registry.mjs) · [运行时白名单](../../packages/dsh-runtime/src/allow-builds.mjs)
 
+- **Windows Electron 依赖卫生（未排期）**：`pnpm-workspace.yaml` 仍为 `electron-winstaller: true`，`pnpm-lock.yaml` 保留不可达的旧 Electron 快照（`electron-builder@26.15.3`、`electron@43.4.0` 等）；当前无活动引用、不影响 Windows Electron 构建。按锁刷新流程（可达性核验 + `--lockfile-only` 幂等 + frozen 安装）清理后，把 `electron-winstaller` 对齐上游 NSIS-only 的 `false` 并恢复理由。
+
 
 ### 3. 页面侧性能残项（未排期）
 
@@ -279,9 +281,9 @@
 |---|---|---|
 | 0 | 通用 alias 到逻辑 URL 反查 | 地址栏需要覆盖跨 alias origin 时，补反查与未知 alias 的呈现判据，以 W-26 验收。 |
 | 1 | 统一浮层生命周期信号 | 候选几何检测覆盖不到真实浮层时，接可见性信号，同时验证几何回落与 W-19。 |
-| 2 | 浏览器来源证明 | `forward.list` 诊断语义需要变更时，评估把来源指纹证明收拢到独立入口，拒绝失败与不匹配的判据由 Swift/sidecar 联合验证。 |
+| 2 | 浏览器来源证明 | `forward.list` 诊断语义需要变更时，评估把来源指纹证明收拢到独立入口，拒绝失败与不匹配的判据由 macOS Swift / Windows Electron 与 sidecar 联合验证。 |
 | 3 | Forward 类型单源 | 有 workspace 依赖调整时复用 wire 类型与错误码。验证两侧解析形状及桥接兼容后退役镜像。 |
-| 4 | `browser.state` 的 `visible/occluded` 兼容字段 | 下次改 state 载荷时核对真实 Swift 生产者、旧客户端兼容解析及几何 seam，再决定删除或明确生产，覆盖混合版本。 |
+| 4 | `browser.state` 的 `visible/occluded` 兼容字段 | 下次改 state 载荷时核对真实 Swift / Windows Electron 生产者、旧客户端兼容解析及几何 seam，再决定删除或明确生产，覆盖混合版本。 |
 | 6 | Guest 资源级拦截边界 | W-17/W-25 暴露差异或产品要求加强资源级门时，再取真机证据和覆盖判据，按设计 28 的 S-59 退役条件收口。 |
 | 7 | 浏览器调用截止 | 真机出现长时间等待来源证明或规则编译时，验证 renderer 的截止与失败投影，含迟到响应及重试。 |
 

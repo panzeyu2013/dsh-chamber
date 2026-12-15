@@ -24,10 +24,44 @@ const MANIFEST_LIMIT = 1024 * 1024
 const PATCH_LIMIT = 4 * 1024 * 1024
 
 type ProfileLock = <T>(file: string, operation: () => Promise<T>) => Promise<T>
-type RecoveryFailure = 'runtime-unavailable' | 'profile-busy' | 'writers-unproven' | 'profile-unsafe' | 'write-failed'
-type RecoveryResult =
+export type RecoveryFailure =
+  | 'runtime-unavailable'
+  | 'profile-busy'
+  | 'writers-unproven'
+  | 'profile-unsafe'
+  | 'write-failed'
+export type RecoveryResult =
   | { ok: true; backup: string | null }
   | { ok: false; reason: RecoveryFailure; backup: string | null }
+
+/** 调用方的写者身份（租约诊断 flavor；Electron main 用 desktop，Swift sidecar 用 sidecar）。 */
+export type LocalProfileRecoveryFlavor = 'desktop' | 'sidecar'
+
+/** {@link isManagedProfileDirectory} 的最小 Stats 形状（测试可注入假件）。 */
+export interface ManagedProfileDirectoryStat {
+  isDirectory(): boolean
+  isSymbolicLink(): boolean
+  readonly uid: number
+  readonly mode: number
+}
+
+/**
+ * 受管 Web profile 目录的私有性检查：任何平台都必须是真实目录且不是符号链接；
+ * POSIX 还要求属主为当前用户且 group/other 不可写（mode & 0o022 == 0）。
+ * Windows 无 POSIX uid/mode 语义（uid 恒 0、process.getuid 不存在），只保留目录/
+ * 符号链接检查；私有 ACL 由启动期 applyWindowsStartupAclTightening 另行收紧。
+ * @param stat - 目标目录的 lstat 结果。
+ * @param platform - 平台（默认 process.platform；测试注入）。
+ * @returns true = 可安全视为受管目录。
+ */
+export function isManagedProfileDirectory(
+  stat: ManagedProfileDirectoryStat,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return false
+  if (platform === 'win32') return true
+  return stat.uid === process.getuid?.() && (stat.mode & 0o022) === 0
+}
 
 function object(value: unknown): Record<string, unknown> {
   if (value === undefined) return {}
@@ -59,7 +93,7 @@ function managedProfile(stateRoot: string): string | null {
     dir = join(dir, name)
     const stat = lstatSync(dir, { throwIfNoEntry: false })
     if (stat === undefined) return null
-    if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o022) !== 0) {
+    if (!isManagedProfileDirectory(stat)) {
       throw new Error('unsafe managed profile directory')
     }
   }
@@ -75,11 +109,13 @@ function optionalPrivateFile(file: string, maxBytes: number) {
   }
 }
 
-/** Explicit offline action. The Swift caller holds the application lock until this worker exits. */
+/** Explicit offline action. The Swift caller holds the application lock until this worker exits;
+ *  Electron stops its control plane/host, releases both leases and calls this in-process. */
 export async function recoverLocalProfile(
   userDataDir: string,
   builtinWorkspace: string | null,
   removePatch = removePrivateFileNoFollow,
+  options: { readonly flavor?: LocalProfileRecoveryFlavor } = {},
 ): Promise<RecoveryResult> {
   const failure = (reason: RecoveryFailure, backup: string | null = null): RecoveryResult => ({
     ok: false,
@@ -87,12 +123,13 @@ export async function recoverLocalProfile(
     backup,
   })
   const stateRoot = stateRootDir(userDataDir)
+  const flavor = options.flavor ?? 'sidecar'
   let hostLease, stateLease
   let backup: string | null = null
   try {
     try {
-      hostLease = acquireHostRootLease(userDataDir, 'sidecar')
-      stateLease = acquireStateRootLease(stateRoot, { scope: 'state-root', flavor: 'sidecar' })
+      hostLease = acquireHostRootLease(userDataDir, flavor)
+      stateLease = acquireStateRootLease(stateRoot, { scope: 'state-root', flavor })
     } catch {
       return failure('profile-busy')
     }

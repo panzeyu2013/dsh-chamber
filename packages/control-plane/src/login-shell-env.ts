@@ -284,9 +284,11 @@ export async function readLoginShellEnvironment(
   options: LoginShellEnvironmentOptions = {},
 ): Promise<LoginShellEnvironmentResult> {
   const platform = options.platform ?? process.platform
-  // Windows has no POSIX login shell to read; skip before any probe option can spawn.
-  if (platform === 'win32') return { environment: { ...baseEnv }, failures: [] }
+  // Validate the shared timeout config first: an invalid override is a configuration
+  // error on every platform (upstream resolves it before the read as well). Then
+  // Windows skips the probe — GUI launches already inherit the registry environment.
   const timeoutMs = resolveTimeoutMs(options, baseEnv)
+  if (platform === 'win32') return { environment: { ...baseEnv }, failures: [] }
   const beginMarker = options.beginMarker ?? LOGIN_SHELL_ENV_BEGIN
   const endMarker = options.endMarker ?? LOGIN_SHELL_ENV_END
   const accountShell = (() => {

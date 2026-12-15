@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { publishBundleIfChanged } from '../../../scripts/lib/build-artifacts.mjs'
 import {
@@ -23,6 +24,7 @@ import {
 } from './build-manifest.mjs'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+const require = createRequire(import.meta.url)
 const SIDECAR_SCRIPT = join(REPO_ROOT, 'packages', 'desktop', 'scripts', 'build-sidecar.mjs')
 const BEFORE_PACK_SCRIPT = join(REPO_ROOT, 'packages', 'desktop', 'scripts', 'before-pack.mjs')
 
@@ -84,6 +86,7 @@ function fixture() {
     'packages/desktop/tsconfig.preload.build.json',
     'packages/control-plane/src/index.ts',
     'packages/dsh-chamber-wire/src/index.ts',
+    'packages/dsh-chamber-wire/src/local-host-diagnostic.ts',
     'packages/desktop/scripts/build-control-plane.mjs',
     'packages/desktop/scripts/bundle-swap.mjs',
     'packages/desktop/tsconfig.control-plane.build.json',
@@ -114,13 +117,27 @@ function fixture() {
     inputs: hostPackageInputFiles(sourceDir, { root }),
     toolVersion: hostPackageToolVersion(),
   })
+  // ---- Windows sharedTexture addons (lib/native/win32-x64) + local-host launcher ----
+  for (const file of [
+    'packages/desktop/local-host-launcher.ts',
+    'packages/desktop/shared-texture-host.ts',
+    'packages/desktop/scripts/build-host-launcher.mjs',
+  ]) put(root, file, '// fixture\n')
+  put(root, 'packages/desktop/dist/local-host-launcher.js', 'export const launcher = 1\n')
+  put(root, 'packages/desktop/dist/package.json', JSON.stringify({ type: 'module' }))
+  for (const file of ['shared-texture-hop.node', 'shared-texture-ingress.node', 'frame-forwarding.node', 'frame-forwarding.LICENSE']) {
+    put(root, 'packages/desktop/lib/native/win32-x64/' + file, 'fixture')
+  }
+  put(root, 'packages/desktop/lib/native/win32-x64/frame-forwarding.json', JSON.stringify({
+    platform: 'win32-x64', protocolVersion: 1, capabilities: ['transferable-tx', 'producer-local-handles'],
+  }))
   const rows = [{ label: 'fixture', sourceDir, outDir }]
   return { root, desktopDir, rows, sourceDir, outDir }
 }
 
 const guardOptions = (fixtureValue, extra = {}) => ({ root: fixtureValue.root, desktopDir: fixtureValue.desktopDir, rows: fixtureValue.rows, ...extra })
 
-test('electron-pack mode: all four artifacts fresh', () => {
+test('electron-pack mode: all six artifact groups fresh', () => {
   const f = fixture()
   try {
     const verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack' }))
@@ -129,9 +146,29 @@ test('electron-pack mode: all four artifacts fresh', () => {
       'dist/preload.cjs',
       'dist/control-plane',
       'desktop/dist/host-*-package',
+      'lib/native/win32-x64',
+      'dist/local-host-launcher.js',
     ])
     for (const verdict of verdicts) assert.equal(verdict.status, 'fresh', verdict.id + ': ' + verdict.detail)
     assert.doesNotThrow(() => assertPackArtifactsFresh(guardOptions(f, { mode: 'electron-pack', log: () => {} })))
+  } finally {
+    rmSync(f.root, { recursive: true, force: true })
+  }
+})
+
+test('electron-pack mode rejects non-Windows platforms', () => {
+  const f = fixture()
+  try {
+    for (const platform of ['linux', 'darwin']) {
+      assert.throws(
+        () => inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack', platform })),
+        /supports Windows \(win32\) only/,
+      )
+      assert.throws(
+        () => assertPackArtifactsFresh(guardOptions(f, { mode: 'electron-pack', platform, log: () => {} })),
+        /supports Windows \(win32\) only/,
+      )
+    }
   } finally {
     rmSync(f.root, { recursive: true, force: true })
   }
@@ -261,14 +298,50 @@ test('fresh-checkout absence: default is a loud SKIP, requirePresence turns it i
   const logs = []
   try {
     rmSync(join(f.desktopDir, 'dist'), { recursive: true, force: true })
+    rmSync(join(f.desktopDir, 'lib'), { recursive: true, force: true })
     const verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack' }))
-    assert.deepEqual(verdicts.map((verdict) => verdict.status), ['missing', 'missing', 'missing', 'missing'])
+    assert.deepEqual(verdicts.map((verdict) => verdict.status), ['missing', 'missing', 'missing', 'missing', 'missing', 'missing'])
     assert.doesNotThrow(() => assertPackArtifactsFresh(guardOptions(f, { mode: 'electron-pack', log: (line) => logs.push(line) })))
-    assert.ok(logs.filter((line) => /SKIP/.test(line)).length === 4, logs.join('\n'))
+    assert.ok(logs.filter((line) => /SKIP/.test(line)).length === 6, logs.join('\n'))
     assert.ok(logs.every((line) => /重建：/.test(line)), 'every SKIP names the rebuild command')
     assert.throws(
       () => assertPackArtifactsFresh(guardOptions(f, { mode: 'electron-pack', requirePresence: true, log: () => {} })),
-      /打包前输入断言失败（4 项）/,
+      /打包前输入断言失败（6 项）/,
+    )
+  } finally {
+    rmSync(f.root, { recursive: true, force: true })
+  }
+})
+
+test('electron-pack mode enforces sharedTexture addons, frame-forwarding record and the host launcher', () => {
+  const f = fixture()
+  try {
+    const frameDir = join(f.desktopDir, 'lib', 'native', 'win32-x64')
+    rmSync(join(frameDir, 'frame-forwarding.node'))
+    assert.throws(
+      () => assertPackArtifactsFresh(guardOptions(f, { mode: 'electron-pack', requirePresence: true, log: () => {} })),
+      error => error instanceof Error
+        && error.message.includes('lib/native/win32-x64')
+        && error.message.includes(PACK_INPUT_REBUILD_COMMANDS.nativeTextures),
+    )
+    put(f.root, 'packages/desktop/lib/native/win32-x64/frame-forwarding.node', 'fixture')
+    writeFileSync(join(frameDir, 'frame-forwarding.json'), JSON.stringify({
+      platform: 'darwin-arm64', protocolVersion: 1, capabilities: ['transferable-tx'],
+    }))
+    let verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack' }))
+    assert.equal(verdicts.find((verdict) => verdict.id === 'lib/native/win32-x64').status, 'stale')
+    writeFileSync(join(frameDir, 'frame-forwarding.json'), JSON.stringify({
+      platform: 'win32-x64', protocolVersion: 1, capabilities: ['transferable-tx'],
+    }))
+    setMtime(join(f.desktopDir, 'dist', 'local-host-launcher.js'), Date.now() - 3600 * 1000)
+    verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack' }))
+    assert.equal(verdicts.find((verdict) => verdict.id === 'dist/local-host-launcher.js').status, 'stale')
+    rmSync(join(f.desktopDir, 'dist', 'local-host-launcher.js'))
+    assert.throws(
+      () => assertPackArtifactsFresh(guardOptions(f, { mode: 'electron-pack', requirePresence: true, log: () => {} })),
+      error => error instanceof Error
+        && error.message.includes('dist/local-host-launcher.js')
+        && error.message.includes(PACK_INPUT_REBUILD_COMMANDS.hostLauncher),
     )
   } finally {
     rmSync(f.root, { recursive: true, force: true })
@@ -312,9 +385,231 @@ test('the native commands enter the argument parser before build, then verify th
   const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'))
   assert.equal(scripts['build:sidecar'], 'node packages/desktop/scripts/build-sidecar.mjs')
   assert.equal(scripts['build:swift-app'], 'node macos/scripts/build-swift-app.mjs')
-  // Electron freeze (仓库冻结登记 §2/§5.1): before-pack.mjs is
-  // archived read-only; G5 must not be wired there without a user scope reopening.
+  // Windows Electron packaging closure (design 23): before-pack verifies the
+  // electron-pack inputs (web / preload / control-plane / host package copies)
+  // at the consumer before electron-builder materializes the runtime core.
   const beforePack = readFileSync(BEFORE_PACK_SCRIPT, 'utf8')
-  assert.ok(!beforePack.includes('pack-input-guards'), 'before-pack.mjs is frozen — do not wire G5 into it without a scope reopening')
+  assert.match(beforePack, /from '\.\/pack-input-guards\.mjs'/)
+  assert.match(beforePack, /mode: 'electron-pack', requirePresence: true/)
+  const defaultStart = beforePack.indexOf('export default async function beforePack')
+  const guardAt = beforePack.indexOf("mode: 'electron-pack'", defaultStart)
+  const materializeAt = beforePack.indexOf('materializeRuntimeCore({', defaultStart)
+  assert.ok(
+    defaultStart !== -1 && guardAt > defaultStart && materializeAt > guardAt,
+    'the pack-input guard must run before the workspace link is replaced',
+  )
   assert.ok(existsSync(join(REPO_ROOT, 'docs', 'progress', 'electron-frozen.md')))
+})
+
+test('Windows Electron packaging config stays aligned with upstream electron-builder and chamber-owned identity', () => {
+  const desktopDir = join(REPO_ROOT, 'packages', 'desktop')
+  const pkg = JSON.parse(readFileSync(join(desktopDir, 'package.json'), 'utf8'))
+  assert.equal(pkg.build.appId, 'com.dshchamber.desktop')
+  assert.ok(pkg.build.protocols.some((entry) => entry.schemes.includes('dsh-chamber')))
+  assert.ok(pkg.build.files.includes('lib/native/**/*'), 'sharedTexture addons must be collected into app.asar')
+  assert.ok(pkg.build.asarUnpack.includes('lib/native/**/*'), 'sharedTexture addons must be unpacked for native loading')
+  assert.ok(pkg.build.asarUnpack.includes('dist/local-host-launcher.js'), 'the managed-host launcher must be unpacked for the runtime Node')
+  assert.ok(pkg.build.asarUnpack.includes('dist/package.json'), 'the unpacked dist ESM marker package.json must be unpacked with the launcher')
+  assert.equal(pkg.scripts['build:host-launcher'], 'node scripts/build-host-launcher.mjs')
+  assert.deepEqual(pkg.build.win.target, ['nsis'])
+  assert.equal(pkg.build.win.forceCodeSigning, false)
+  assert.deepEqual(pkg.build.win.signtoolOptions.signingHashAlgorithms, ['sha256'])
+  assert.equal(pkg.build.win.signtoolOptions.rfc3161TimeStampServer, 'http://timestamp.digicert.com')
+  assert.equal(pkg.build.nsis.oneClick, false)
+  assert.equal(pkg.build.nsis.perMachine, false)
+  assert.equal(pkg.build.nsis.allowElevation, false)
+  assert.equal(pkg.build.nsis.allowToChangeInstallationDirectory, true)
+  assert.equal(pkg.build.nsis.deleteAppDataOnUninstall, false)
+  assert.equal(pkg.build.nsis.differentialPackage, false)
+  assert.equal(pkg.build.nsis.include, 'scripts/nsis-uninstall-cleanup.nsh')
+  assert.equal(pkg.build.beforePack, './scripts/before-pack.mjs')
+  assert.equal(pkg.build.afterPack, './scripts/after-pack-adhoc-sign.mjs')
+  assert.ok(
+    pkg.build.extraResources.some((entry) => entry.from === 'resources/icon.ico' && entry.to === 'icon.ico'),
+    'Windows tray icon resource must ship as resources/icon.ico (main tray candidate list)',
+  )
+  const nsh = readFileSync(join(desktopDir, 'scripts', 'nsis-uninstall-cleanup.nsh'), 'utf8')
+  assert.match(nsh, /!include "LogicLib\.nsh"/)
+  assert.match(nsh, /\$\{If\} \$\{isUpdated\}/)
+  for (const value of ['dsh-chamber', '@dsh-chamber/desktop', 'com.dshchamber.desktop'])
+    assert.ok(nsh.includes('"' + value + '"'), 'the uninstaller must clean the Run value ' + value)
+  assert.ok(nsh.includes('DeleteRegKey HKCU "Software\\Classes\\dsh-chamber"'))
+  assert.ok(nsh.includes('WriteRegStr HKCU "Software\\Classes\\dsh-chamber\\shell\\open\\command"'), 'the installer must register the dsh-chamber protocol')
+  assert.ok(nsh.includes('WriteRegStr HKCU "Software\\Classes\\CLSID\\${DSH_CHAMBER_TOAST_ACTIVATOR_CLSID}\\LocalServer32"'), 'the installer must pre-register the fixed ToastActivator LocalServer32')
+  assert.match(nsh, /Goto dshChamberUninstallCleanupDone/)
+  // Fixed ToastActivator CLSID single source: electron-edges.ts constant and
+  // the NSIS installer/uninstaller literal must stay in step.
+  const edges = readFileSync(join(desktopDir, 'electron', 'electron-edges.ts'), 'utf8')
+  const clsid = /WINDOWS_TOAST_ACTIVATOR_CLSID = '([0-9a-fA-F-]+)'/.exec(edges)?.[1]
+  assert.ok(clsid, 'electron-edges.ts must export WINDOWS_TOAST_ACTIVATOR_CLSID')
+  assert.ok(nsh.toLowerCase().includes(clsid.toLowerCase()), 'NSIS must use the same ToastActivator CLSID literal as electron-edges.ts')
+  assert.match(nsh, /WriteRegStr HKCU "Software\\Classes\\CLSID\\\$\{DSH_CHAMBER_TOAST_ACTIVATOR_CLSID\}\\LocalServer32"/)
+  assert.match(nsh, /DeleteRegKey HKCU "Software\\Classes\\CLSID\\\$\{DSH_CHAMBER_TOAST_ACTIVATOR_CLSID\}"/)
+  assert.match(nsh, /WinShell::SetLnkAUMI "\$newStartMenuLink" "\$\{APP_ID\}"/)
+  assert.match(nsh, /CreateShortCut "\$newStartMenuLink" "\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}"/)
+  const beta = readFileSync(join(desktopDir, 'electron-builder.beta.yml'), 'utf8')
+  assert.match(beta, /extends: \.\/electron-builder\.base\.cjs/)
+  assert.match(beta, /dshChamberUpdateChannel: beta/)
+  assert.match(beta, /channel: beta/)
+  const base = readFileSync(join(desktopDir, 'electron-builder.base.cjs'), 'utf8')
+  assert.match(base, /require\('\.\/package\.json'\)\.build/)
+  // Root script surface the Windows packaging/release legs depend on.
+  const rootPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'))
+  assert.equal(rootPkg.scripts.postinstall, 'node scripts/dev/bootstrap/ensure-electron.mjs')
+  assert.equal(rootPkg.scripts['dev:desktop'], 'pnpm --filter @dsh-chamber/desktop run dev')
+  assert.match(rootPkg.scripts['build:desktop'], /build:preload/)
+  assert.match(rootPkg.scripts['build:desktop'], /build:host-graph-package/)
+  assert.match(rootPkg.scripts['test:win32'], /--filter @dsh-chamber\/desktop run test:win32/)
+  assert.equal(pkg.scripts.dev, 'node scripts/electron-dev.mjs')
+  assert.match(pkg.scripts['test:win32'], /scripts\/test\.mjs --win32/)
+})
+
+async function windowsPackFixture(root, { updateText } = {}) {
+  const appDir = join(root, 'win-unpacked')
+  const resources = join(appDir, 'resources')
+  const runtimeDir = join(resources, 'vendor', 'dsh')
+  mkdirSync(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
+  writeFileSync(join(appDir, 'dsh-chamber-electron.exe'), '')
+  const asarSrc = join(root, 'asar-src')
+  for (const relativePath of [
+    'package.json',
+    'electron/main.ts',
+    'dist/preload.cjs',
+    'dist/control-plane/index.js',
+    'dist/web/index.html',
+  ]) {
+    put(asarSrc, relativePath, relativePath.endsWith('.html') ? '<!doctype html>' : 'export {};')
+  }
+  await require('@electron/asar').createPackage(asarSrc, join(resources, 'app.asar'))
+  writeFileSync(join(runtimeDir, 'package.json'), JSON.stringify({
+    dependencies: { '@deepseek-ai/dsh': '0.3.0-rc.2' },
+    dsh: { platform: 'win32-x64' },
+  }))
+  writeFileSync(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.2' }))
+  const unpacked = join(resources, 'app.asar.unpacked')
+  const textures = join(unpacked, 'lib', 'native', 'win32-x64')
+  mkdirSync(textures, { recursive: true })
+  for (const file of ['shared-texture-hop.node', 'shared-texture-ingress.node', 'frame-forwarding.node', 'frame-forwarding.LICENSE']) {
+    writeFileSync(join(textures, file), 'fixture')
+  }
+  writeFileSync(join(textures, 'frame-forwarding.json'), JSON.stringify({ platform: 'win32-x64', protocolVersion: 1, capabilities: ['transferable-tx'] }))
+  mkdirSync(join(unpacked, 'dist'), { recursive: true })
+  writeFileSync(join(unpacked, 'dist', 'local-host-launcher.js'), 'export const launcher = 1\n')
+  writeFileSync(join(unpacked, 'dist', 'package.json'), JSON.stringify({ type: 'module' }))
+  for (const relativePath of ['package.json', 'bin/pnpm.cjs', 'bin/pnpm.mjs', 'dist/pnpm.mjs']) {
+    put(resources, join('pnpm', relativePath), relativePath === 'package.json' ? '{"name":"pnpm","version":"11.28.5"}' : '')
+  }
+  put(resources, 'primary-runtime/runtime.json', JSON.stringify({ platform: 'win32', arch: 'x64', payload: 'complete' }))
+  put(resources, 'primary-runtime/dependencies/python/python.exe', 'MZ')
+  mkdirSync(join(resources, 'primary-runtime', 'dependencies', 'python', 'Lib', 'site-packages'), { recursive: true })
+  put(resources, 'office-skills/office/SKILL.md', '# office\n')
+  if (updateText !== undefined) writeFileSync(join(resources, 'app-update.yml'), updateText)
+  return appDir
+}
+const STABLE_APP_UPDATE = [
+  'provider: github',
+  'owner: panzeyu2013',
+  'repo: dsh-chamber',
+  'updaterCacheDirName: dsh-chamber-electron-updater',
+  '',
+].join('\n')
+
+test('verify-windows-pack: app-update.yml parser handles scalars and publisherName lists', async () => {
+  const { parseAppUpdateYaml } = await import('./verify-windows-pack.mjs')
+  const parsed = parseAppUpdateYaml([
+    'provider: github',
+    'publisherName:',
+    '  - CN=Chamber, O=Chamber, C=CN',
+    'updaterCacheDirName: x',
+  ].join('\n'))
+  assert.equal(parsed.provider, 'github')
+  assert.deepEqual(parsed.publisherName, ['CN=Chamber, O=Chamber, C=CN'])
+  assert.equal(parsed.updaterCacheDirName, 'x')
+})
+
+test('verify-windows-pack: unsigned stable pack passes and enforces publisherName absence', async () => {
+  const { verifyWindowsPack } = await import('./verify-windows-pack.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-win-pack-'))
+  try {
+    const appDir = await windowsPackFixture(root, { updateText: STABLE_APP_UPDATE })
+    assert.deepEqual(verifyWindowsPack({ appDir, signed: false }).problems, [])
+    const leaks = await windowsPackFixture(join(root, 'leak'), { updateText: STABLE_APP_UPDATE + 'publisherName:\n  - CN=Leak\n' })
+    assert.match(verifyWindowsPack({ appDir: leaks, signed: false }).problems.join('\n'), /unsigned Windows build must not write/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verify-windows-pack: signed pack requires publisherName, beta requires channel: beta', async () => {
+  const { verifyWindowsPack } = await import('./verify-windows-pack.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-win-pack-'))
+  try {
+    const unsignedApp = await windowsPackFixture(join(root, 'unsigned'), { updateText: STABLE_APP_UPDATE })
+    assert.match(verifyWindowsPack({ appDir: unsignedApp, signed: true }).problems.join('\n'), /must write app-update.yml publisherName/)
+    const signedApp = await windowsPackFixture(join(root, 'signed'), {
+      updateText: STABLE_APP_UPDATE + 'publisherName:\n  - CN=Chamber\n',
+    })
+    assert.deepEqual(verifyWindowsPack({ appDir: signedApp, signed: true }).problems, [])
+    assert.match(verifyWindowsPack({ appDir: signedApp, signed: true, beta: true }).problems.join('\n'), /must carry channel: beta/)
+    const betaApp = await windowsPackFixture(join(root, 'beta'), {
+      updateText: STABLE_APP_UPDATE + 'publisherName: CN=Chamber\nchannel: beta\n',
+    })
+    assert.deepEqual(verifyWindowsPack({ appDir: betaApp, signed: true, beta: true }).problems, [])
+    assert.match(verifyWindowsPack({ appDir: betaApp, signed: true }).problems.join('\n'), /must not carry a channel/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verify-windows-pack: missing app-update.yml fails (dir-only rehearsal would not write it)', async () => {
+  const { verifyWindowsPack } = await import('./verify-windows-pack.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-win-pack-'))
+  try {
+    const appDir = await windowsPackFixture(root)
+    assert.match(verifyWindowsPack({ appDir, signed: false }).problems.join('\n'), /missing .*app-update\.yml/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verify-windows-pack: unpacked sharedTexture addons and host launcher are required', async () => {
+  const { verifyWindowsPack } = await import('./verify-windows-pack.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'dsh-win-pack-'))
+  try {
+    const appDir = await windowsPackFixture(join(root, 'base'), { updateText: STABLE_APP_UPDATE })
+    assert.deepEqual(verifyWindowsPack({ appDir, signed: false }).problems, [])
+    const missingAddon = await windowsPackFixture(join(root, 'addon'), { updateText: STABLE_APP_UPDATE })
+    rmSync(join(missingAddon, 'resources', 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'frame-forwarding.node'))
+    assert.match(verifyWindowsPack({ appDir: missingAddon, signed: false }).problems.join('\n'), /frame-forwarding\.node/)
+    const badRecord = await windowsPackFixture(join(root, 'record'), { updateText: STABLE_APP_UPDATE })
+    writeFileSync(join(badRecord, 'resources', 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'frame-forwarding.json'), JSON.stringify({ platform: 'darwin-arm64', protocolVersion: 1, capabilities: ['x'] }))
+    assert.match(verifyWindowsPack({ appDir: badRecord, signed: false }).problems.join('\n'), /platform must be win32-x64/)
+    const missingLauncher = await windowsPackFixture(join(root, 'launcher'), { updateText: STABLE_APP_UPDATE })
+    rmSync(join(missingLauncher, 'resources', 'app.asar.unpacked', 'dist', 'local-host-launcher.js'))
+    assert.match(verifyWindowsPack({ appDir: missingLauncher, signed: false }).problems.join('\n'), /local-host-launcher\.js/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verify-windows-pack: signer verification checks the app exe and NSIS installer with LiteralPath', async () => {
+  const { verifyWindowsSigner } = await import('./verify-windows-pack.mjs')
+  const calls = []
+  const result = verifyWindowsSigner({
+    files: ['/x/win-unpacked/dsh-chamber-electron.exe', '/x/dsh-chamber-electron Setup 0.4.7.exe'],
+    publisherName: 'CN=Chamber',
+    spawn: (command, args, options) => { calls.push({ command, args, options }); return { status: 0, stdout: '', stderr: '' } },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].args.join(' '), /Get-AuthenticodeSignature -LiteralPath/)
+  assert.equal(calls[0].options.env.DSH_CHAMBER_SIGN_FILES,
+    '/x/win-unpacked/dsh-chamber-electron.exe\n/x/dsh-chamber-electron Setup 0.4.7.exe')
+  assert.equal(calls[0].options.env.DSH_CHAMBER_PUBLISHER, 'CN=Chamber')
+})
+
+test('verify-windows-pack: bare launcher imports are rejected', async () => {
+  const { bareLauncherSpecifiers } = await import('./build-host-launcher.mjs')
+  assert.deepEqual(bareLauncherSpecifiers("import { readFileSync } from 'node:fs'\nimport x from './x.js'\n"), [])
+  assert.deepEqual(bareLauncherSpecifiers("import { app } from 'electron'\n"), ['electron'])
 })

@@ -81,7 +81,7 @@ final class CrossLanguageLockstepTests: XCTestCase {
     /// 共享常量 + 纯函数（`noteRendererReload` / `shouldScheduleHangReload` /
     /// `shouldReloadAfterCrash`；main.ts 只留计时器 glue）——文本锚在
     /// shell-core 而不是 installRendererRecovery 体内，否则该文件假红且
-    /// Electron 侧失去唯一文本钉。
+    /// Windows Electron 侧失去唯一文本钉。
     func testRendererRecoveryPolicyMatchesMainTs() throws {
         let mainText = try source("packages/desktop/electron/main.ts")
         guard let body = functionBody(mainText, named: "function installRendererRecovery") else {
@@ -139,7 +139,7 @@ final class CrossLanguageLockstepTests: XCTestCase {
             "A 桥信封上限与 B 桥帧上限必须同值（4 MiB）")
     }
 
-    /// 期望字面量从**两侧源码**读出：Electron
+    /// 期望字面量从**两侧源码**读出：Windows Electron
     /// （shell-core.ts 的 `QUIT_CLEANUP_TIMEOUT_MS = 5_000`）与 Swift
     /// （BridgeClient.swift 的 `quitCleanupGracePeriod: TimeInterval = 5.0`）；
     /// 先断言两侧字面量相等，再把两个 Swift 常量分别钉到这个共享字面量。
@@ -249,9 +249,9 @@ final class CrossLanguageLockstepTests: XCTestCase {
     }
 
     /// 窗口拖拽契约锁步：Swift 注入脚本的标记属性与控件选择器必须与 TS 单源
-    /// （packages/dsh-client-web/src/window-drag/regions.ts）逐值一致。两侧消费**同一批**
-    /// 页面标记——Electron 走 base.css 的 app-region 盒，Swift 壳走 ShellWindowDrag 的
-    /// mousedown 通道；选择器漂移会让「控件不拖」在其中一侧失效（按在按钮上会拖动整窗）。
+    /// （packages/dsh-client-web/src/window-drag/regions.ts）逐值一致。macOS 仅 Swift 单壳：
+    /// Swift 壳走 ShellWindowDrag 的 mousedown 通道；Windows Electron 使用自有 titlebar（AppFrame），
+    /// 不消费 data-window-drag 标记集；本锁步保证 Swift 与共享 TS 标记/选择器形状不漂移。
     func testWindowDragMarkAndInteractiveSelectorLockstep() throws {
         let regions = try source("packages/dsh-client-web/src/window-drag/regions.ts")
         XCTAssertTrue(
@@ -265,7 +265,7 @@ final class CrossLanguageLockstepTests: XCTestCase {
             "recall 脉冲标记的单源仍在 regions.ts")
         XCTAssertTrue(
             ShellWindowDragScript.source.contains("'data-window-drag-recall'"),
-            "Swift 脚本必须认识 recall 标记（它只表示 Electron 需重采集，不参与本侧判定）")
+            "Swift 脚本必须认识 recall 标记（它只表示上游 Electron 需重采集，两出货壳均不安装 watcher，不参与本侧判定）")
 
         // INTERACTIVE_SELECTOR 数组字面量 → 逐项（含顺序）比对。
         guard let start = regions.range(of: "export const INTERACTIVE_SELECTOR = ["),
@@ -288,11 +288,11 @@ final class CrossLanguageLockstepTests: XCTestCase {
             "注入源码下发的必须正是这份列表")
     }
 
-    /// 窗口 vibrancy 契约锁步：两个 flavor 的 darwin 窗口都带 material vibrancy（Swift
-    /// ShellWindowMaterial；Electron main 的 darwin 分支 hiddenInset + vibrancy + 透明底），
-    /// 各自的 documentStart 标记都要落 `data-window-vibrancy`；页面侧所有「让出底色给窗后
-    /// 材质」的 darwin 规则都必须按它门控。缺任一侧 → 材质不可见（页面留了不透明底）；
-    /// 只按 data-platform 门控则会在无材质的窗口形态下把侧栏/中列压到窗口底色上。
+    /// 窗口 vibrancy 契约锁步（macOS Swift 单壳）：只有 Swift 壳窗口带 material vibrancy
+    /// （ShellWindowMaterial），documentStart 必须落 `data-window-vibrancy`；页面侧所有
+    /// 「让出底色给窗后材质」的 darwin 规则都必须按它门控。Windows Electron 不在 darwin 平台，
+    /// 无 darwin 窗口/材质分支。缺标记 → 材质不可见（页面留了不透明底）；只按 data-platform
+    /// 门控则会在无材质的窗口形态下把侧栏/中列压到窗口底色上。
     func testWindowVibrancyMarkerLockstep() throws {
         let shim = try source("macos/Sources/DSHChamber/Resources/bridge-shim.js")
         XCTAssertTrue(
@@ -335,9 +335,10 @@ final class CrossLanguageLockstepTests: XCTestCase {
     /// ready 帧先于 runtime 启动尾部（pre-spawn 在尾部事务内）。这不是实现细节
     /// 而是启动次序契约：若改回「先 pre-spawn 再 ready」，全新 profile 的
     /// runtime 探针/安装会把 ready 帧推迟数秒到数分钟，Swift 壳的呈现门（S-42）
-    /// 整段停在无窗状态，且页面与 spawn 不再重叠。Electron flavor 同序
-    /// （main.ts controlPlane.start → 建窗 → runStartupTail，:1521-1523 注释自证）。
-    func testSidecarReadyPrecedesRuntimeStartupTailLikeElectron() throws {
+    /// 整段停在无窗状态，且页面与 spawn 不再重叠。Windows Electron 同序
+    /// （main.ts controlPlane.start → 建窗 → runStartupTail，:1521-1523 注释自证）；
+    /// 本锁步针对 Windows Electron main.ts；macOS 仅 Swift 壳。
+    func testSidecarReadyPrecedesRuntimeStartupTailLikeWindowsElectron() throws {
         let entry = try source("packages/desktop/sidecar-entry.ts")
         guard let start = entry.range(of: "await controlPlane.start()"),
             let ready = entry.range(of: "writeProtocolLine({ notify: 'ready'"),
@@ -368,10 +369,10 @@ final class CrossLanguageLockstepTests: XCTestCase {
         }
         XCTAssertLessThan(
             mStart.lowerBound, mWindow.lowerBound,
-            "Electron：窗口创建必须晚于控制面 start（白窗防护）")
+            "Windows Electron：窗口创建必须晚于控制面 start（白窗防护）")
         XCTAssertLessThan(
             mWindow.lowerBound, mTail.lowerBound,
-            "Electron：runtime 启动尾部必须晚于窗口创建（spawn 与页面加载重叠）")
+            "Windows Electron：runtime 启动尾部必须晚于窗口创建（spawn 与页面加载重叠）")
     }
 
     /// 壳版本与 sidecar 版本同源 = packages/desktop/package.json：build-sidecar

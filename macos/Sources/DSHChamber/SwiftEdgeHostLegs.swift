@@ -18,7 +18,7 @@
 //    setKeepAwake / setLoginItem（E14：SMAppService.mainApp——
 //    swift run 无 bundle 时 guard 诚实报 no-bundle）/ showError /
 //    setDebugMode（调试模式：WKWebView.isInspectable 运行时开关，应答带实测
-//    回读）/ launchApp 已按 E12 退役（`swift-edge-unimplemented:launchApp`，与 Electron 侧对称）。
+//    回读）/ launchApp 已按 E12 退役（`swift-edge-unimplemented:launchApp`，与 Windows Electron 侧对称）。
 //  - 退役：edge 面 "retireNotifications" 不在本类（node-edges 以 notify 发送
 //    退役，不经 edge）——notify 消费路由在 MainWindowController：按
 //    sourceId→identifier 登记表调 UNUserNotificationCenter
@@ -131,7 +131,7 @@ struct NotificationDispatch: Equatable {
     var title: String
     var body: String
     var silent: Bool
-    /// 具名音效（Electron darwin: spec.sound ?? 'Glass'；nil = 用默认名 Glass）。
+    /// 具名音效（沿用上游 Electron 通知 spec 的 `sound ?? 'Glass'` 语义；macOS 仅 Swift 壳；nil = 用默认名 Glass）。
     var sound: String?
 
     /// 本壳进程的投递标识纪年。
@@ -148,14 +148,14 @@ struct NotificationDispatch: Equatable {
         "chamber-edge-\(Self.identifierEpoch).\(sequence).\(notificationId)"
     }
 
-    /// 音效名解析（纯函数，单测直测）：空名/缺省回落 Electron darwin 的默认
-    /// 'Glass'（electron-edges.ts:161 spec.sound ?? 'Glass'）。
+    /// 音效名解析（纯函数，单测直测）：空名/缺省回落默认名 'Glass'
+    /// （历史上游 Electron spec.sound ?? 'Glass' 的对偶）。
     static func notificationSoundName(_ name: String?) -> String {
         (name?.isEmpty == false) ? name! : "Glass"
     }
 
     /// 具名音效：UNUserNotificationCenter 以系统
-    /// 音效名等价表达 Electron 的具名音效；名字无法解析时系统回落默认声。
+    /// 音效名等价表达上游 Electron 的具名音效语义；名字无法解析时系统回落默认声。
     static func notificationSound(named name: String?) -> UNNotificationSound {
         UNNotificationSound(named: UNNotificationSoundName(notificationSoundName(name)))
     }
@@ -281,10 +281,10 @@ public final class SwiftEdgeHostLegs {
     /// 最近一次收到的窗口可见性（D3）。无接线 / headless = 默认可见 → 旧行为。
     private var windowVisible = true
 
-    /// 只防【系统】休眠，不阻止显示器关闭——Electron 用 powerSaveBlocker
+    /// 只防【系统】休眠，不阻止显示器关闭——Windows Electron 用 powerSaveBlocker
     /// prevent-app-suspension（main.ts），design 14 D5 亦写明「仅防应用挂起，
     /// 不阻止显示器关闭」。.idleDisplaySleepDisabled（屏幕永不熄灭）与
-    /// Electron 可感不一致，故不采用。
+    /// Windows Electron 可感不一致，故不采用。
     ///
     /// D3 按需：断言 = 设置开启 **且** 窗口可见。可见性事实来自 D2 的宿主可见性腿
     /// （MainWindowController.pushShellVisibility → windowVisibilityDidChange），
@@ -333,7 +333,7 @@ public final class SwiftEdgeHostLegs {
         updateKeepAwake(enabled: false)
     }
 
-    /// 退出清理：清空 Dock 角标（Electron will-quit 同序）。
+    /// 退出清理：清空 Dock 角标（Windows Electron will-quit 同序）。
     public func clearBadge() {
         let run: () -> Void = { NSApp.dockTile.badgeLabel = nil }
         // 本方法是**对外直接 API**（不经 performUI body）：调用点（Sparkle
@@ -397,7 +397,7 @@ public final class SwiftEdgeHostLegs {
     /// 非交互 UI 腿的有界等待：主线程可能正被 BridgeClient.stop() 的收尾轮询
     /// 占用，退出优先；超时 loud 失败（core 可重试），body 幂等。
     static let uiLegTimeout: TimeInterval = 1.0
-    /// 通知 add 的有界等待（5s；与 Electron
+    /// 通知 add 的有界等待（5s；与 Windows Electron
     /// NATIVE_NOTIFICATION_OUTCOME_TIMEOUT_MS 同值）。超时回
     /// {shown:false,error:"..."}，core 据此释放 5s 去重 claim。
     public static let notificationAddTimeout: TimeInterval = 5.0
@@ -531,10 +531,10 @@ public final class SwiftEdgeHostLegs {
         let content = UNMutableNotificationContent()
         content.title = dispatch.title
         content.body = dispatch.body
-        // 声音映射：silent → 无声音；否则与
-        // Electron darwin 一致地用具名音效（electron-edges.ts:161
-        // sound: spec.sound ?? 'Glass'）——UNUserNotificationCenter 以系统音效名
-        // 等价表达，缺省名 Glass，名字无法解析时系统回落默认声。
+        // 声音映射：silent → 无声音；否则沿用上游 Electron 通知 spec 的具名音效语义
+        // （`sound: spec.sound ?? 'Glass'`；Windows Electron 无 macOS 系统音效名面）——
+        // UNUserNotificationCenter 以系统音效名等价表达，缺省名 Glass，名字无法解析时
+        // 系统回落默认声。
         content.sound =
             dispatch.silent
             ? nil
@@ -778,7 +778,7 @@ public final class SwiftEdgeHostLegs {
             }
         case "setKeepAwake":
             // E5 keep-awake 叶：payload {on: bool}；ProcessInfo activity 防休眠
-            // （blocker id 语义注释同 electron-edges）。窗口上下文守卫防
+            // （blocker id 语义注释同 Windows Electron electron-edges）。窗口上下文守卫防
             // headless 测试副作用（真实用途恒有主窗）。
             return performUI(method: method) {
                 guard self.mainWindowProvider?() != nil else {
@@ -815,7 +815,7 @@ public final class SwiftEdgeHostLegs {
                     alert.messageText = title
                     alert.informativeText = detail
                     // 有可见窗口时用 sheet 呈现，不在主线程 runModal 冻住整个
-                    // UI（Electron 的 dialog.showErrorBox 不阻塞渲染器）；无窗口
+                    // UI（Windows Electron 的 dialog.showErrorBox 不阻塞渲染器）；无窗口
                     // 才退回 runModal。
                     if let window = self.mainWindowProvider?(), window.isVisible {
                         alert.beginSheetModal(for: window, completionHandler: nil)
@@ -829,15 +829,15 @@ public final class SwiftEdgeHostLegs {
                 run()
                 return (nil, nil)
             }
-        // E12 open-in 原生拉起叶（launchApp）不实现：Electron 侧未实现该叶
+        // E12 open-in 原生拉起叶（launchApp）不实现：Windows Electron 侧未实现该叶
         // （`electron-edges.ts:59`「launchApp moves with its first consumer」），
         // core 零调用点；自建 `vscode://` URL 与 appId 白名单等于在无人可达的
         // 路径上留一份与 core 注册表重复的决策。未知方法走默认分支 →
         // `swift-edge-unimplemented:launchApp`，两端对称、诚实。
         case "setLoginItem":
-            // E14 登录自启叶：payload {enabled: bool}。Electron
+            // E14 登录自启叶：payload {enabled: bool}。Windows Electron
             // 语义 = app.setLoginItemSettings({openAtLogin: enabled})（main.ts
-            // applyLaunchAtLogin darwin 分支；失败 loud {error} 绝不静默假
+            // applyLaunchAtLogin；失败 loud {error} 绝不静默假
             // 成功——设置面语义 design 14 D6）。Swift = SMAppService.mainApp
             // （macOS 14.4+；Package 声明 .macOS(.v14)、精确下限由 Info.plist
             // 的 14.4 承担 → 旧系统 NSLoginItem/SMLoginItemSetEnabled 兜底分支
@@ -847,7 +847,7 @@ public final class SwiftEdgeHostLegs {
             // run dev 态无 bundle → ui-unavailable:setLoginItem:no-bundle 诚实
             // 错误，绝不碰运气调 register）。打包态 register/unregister 真实
             // 调用，失败 loud（status 预检幂等：目标态已达成 → ok，不重复
-            // 调用）。登录项本身无需窗口（Electron 侧无窗照常设置）→ 本腿
+            // 调用）。登录项本身无需窗口（Windows Electron 侧无窗照常设置）→ 本腿
             // 不做 no-window 守卫（canShowUI 已表达 POC 的 UI 上下文门）。
             return performUI(method: method) {
                 guard self.config.isAppBundled() else {
@@ -873,7 +873,7 @@ public final class SwiftEdgeHostLegs {
         case "showMessage":
             // dialog.showMessageBox 对应腿（交互模态）：payload
             // HostMessageOptions 形状 {type,title,message,detail,buttons[],
-            // defaultId,cancelId,noLink?}；应答 = 按钮序（0 基，electron-edges
+            // defaultId,cancelId,noLink?}；应答 = 按钮序（0 基，Windows Electron electron-edges
             // 同契约）。同步面按 10 分钟上限等待、超时弃权；默认应答器经
             // canHandleAsync 走 respondAsync。
             return performUI(method: method, timeout: Self.interactiveLegTimeout) {
@@ -1030,7 +1030,7 @@ public final class SwiftEdgeHostLegs {
         }
         // 缺省按钮本地化：common.ok（调用方未给 buttons 时的 fallback）。
         if buttons.isEmpty { buttons = [NativeText.string(.commonOk)] }
-        // defaultId / cancelId：Electron
+        // defaultId / cancelId：Windows Electron
         // dialog.showMessageBox 用 defaultId 指定 Enter 命中的按钮、cancelId 指定
         // Esc 命中的按钮；NSAlert 用 keyEquivalent 表达同一语义。两者相同或越界
         // 时不额外设置（避免一键双义；NSAlert 缺省即首个按钮回车）。

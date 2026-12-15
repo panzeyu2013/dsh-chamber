@@ -4,11 +4,11 @@
 
 > English: [DEVELOPMENT.en-US.md](./DEVELOPMENT.en-US.md)
 
-现行桌面开发和发布走 macOS Swift 壳与共享包。Electron、Windows 和 Linux 桌面归档的范围与复活流程见 [冻结登记](./progress/electron-frozen.md)。
+macOS 桌面开发和发布只走 Swift 壳与共享包（macOS Electron 已移除）；Windows 桌面走 Electron 壳与同一份共享包（Electron 仅支持 Windows）；Linux Electron 已彻底移除，仅保留非 Electron 的共享核心、gateway / CLI / control-plane 的 Linux 服务器支持与 Linux 通用 CI 测试。Electron 范围登记见 [design 23](./design/desktop/23-windows-support.md) 与 [范围登记](./progress/electron-frozen.md)。
 
 ## 1. 架构总览
 
-Swift 窗口通过 WKWebView 加载控制面的同源页面。Node sidecar 管理本地 dsh、远程连接和静态前端资源。复用的 dsh 前端按来源挂载各自的实例上下文，实例请求经 `/api/i/<id>/*` 代理。 [桌面壳设计](./design/desktop/25-macos-swift-native-shell.md) · [连接管理器设计](./design/control-plane/05-connection-manager.md)
+Swift 窗口通过 WKWebView 加载控制面的同源页面。Windows 的 Electron 主进程通过进程内共享宿主装配加载控制面同源页面。macOS 的 Node sidecar 管理本地 dsh、远程连接和静态前端资源。复用的 dsh 前端按来源挂载各自的实例上下文，实例请求经 `/api/i/<id>/*` 代理。 [桌面壳设计](./design/desktop/25-macos-swift-native-shell.md) · [连接管理器设计](./design/control-plane/05-connection-manager.md)
 
 Gateway 是单独启动的服务端部署形态，在默认认证的入口后管理自己的本地 dsh。各包职责以仓库约束与包 README 为准。 [Gateway 设计](./design/gateway/17-server-side-gateway.md) · [包职责](../AGENTS.md#runtime-boundaries)
 
@@ -18,7 +18,7 @@ Gateway 是单独启动的服务端部署形态，在默认认证的入口后管
 
 - Node.js 匹配 `engines.node`，推荐版本见 `.nvmrc`。TypeScript 源码由 Node 原生类型擦除运行。 [版本声明](../package.json)
 - 使用 `packageManager` 指定的 pnpm，并安装 Git。 [工具链声明](../package.json)
-- 构建和测试桌面壳需要 macOS 与 Swift/Xcode。发行签名与公证凭据由发布流程检查。 [原生环境和验收](./checklists/acceptance/gui-acceptance-checklist.md) · [发布清单](./checklists/release/release-checklist.md)
+- 构建和测试桌面壳：macOS Swift 腿需要 macOS 与 Swift/Xcode；Windows Electron 腿需要 Windows 11 x64、Node.js 与 pnpm（Electron 二进制由 `dev:desktop` / `build:desktop` 按需物化，不要求 Xcode）。发行签名与公证凭据（macOS / Windows）由发布流程检查。 [原生环境和验收](./checklists/acceptance/gui-acceptance-checklist.md) · [发布清单](./checklists/release/release-checklist.md) · [Windows design](./design/desktop/23-windows-support.md)
 
 ### 2.2 克隆与安装
 
@@ -50,7 +50,7 @@ pnpm run lint:swift macos/Sources
 
 ### 2.3 封装 dsh 运行时
 
-`build:desktop` 备齐构建期产物（dsh-runtime、四个 seed 宿主包、renderer、control-plane）并生成 `packages/desktop/vendor/dsh`；它不装配 sidecar 或 `.app`（见 §4）。只准备运行时时，从干净检出按下面两条命令构建。 [运行时锁文件](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [运行时设计](./design/runtime/18-dsh-runtime-version.md)
+`build:desktop` 备齐构建期产物（dsh-runtime、四个 seed 宿主包、renderer、control-plane）并生成 `packages/desktop/vendor/dsh`；它不装配 sidecar、`.app` 或 Windows NSIS 安装包（见 §4）。只准备运行时时，从干净检出按下面两条命令构建。 [运行时锁文件](../packages/desktop/vendor/dsh/pnpm-lock.yaml) · [运行时设计](./design/runtime/18-dsh-runtime-version.md)
 
 ```bash
 pnpm run build:dsh-runtime
@@ -75,9 +75,15 @@ pnpm run build:renderer
 swift run --package-path macos DSHChamber
 ```
 
+Windows Electron 桌面界面在 Windows 11 x64 上从仓库根目录调试；dev 入口按需物化 Electron 二进制、构建 renderer/preload，并使用独立的 `.dev-user-data` 数据目录。 [Windows Electron 开发与调试](../packages/desktop/README.md)
+
+```bash
+pnpm run dev:desktop
+```
+
 ## 4. 构建与打包
 
-本机桌面构建依次准备 Web、宿主包与 dsh 运行时，准备载荷，最后装配 sidecar 和 Swift .app。载荷脚本按宿主平台与架构选择锁定目标。 [构建入口](../package.json) · [打包闭包](./checklists/release/packaging-closure-checklist.md)
+macOS Swift 桌面构建依次准备 Web、宿主包与 dsh 运行时，准备载荷，最后装配 sidecar 和 Swift .app；Windows Electron 打包命令见下。载荷脚本按宿主平台与架构选择锁定目标。 [构建入口](../package.json) · [打包闭包](./checklists/release/packaging-closure-checklist.md)
 
 载荷下载默认用官方源。本地测试需要加速时显式设置 `DSH_PAYLOAD_MIRRORS=1`，走国内镜像（PyPI 轮子→清华 TUNA、node 归档→npmmirror、GitHub 归档→gh-proxy），`DSH_PAYLOAD_PYPI_MIRROR` / `DSH_PAYLOAD_NODE_MIRROR` / `DSH_PAYLOAD_GITHUB_MIRROR` 可逐项覆盖。镜像只改写下载地址，构件仍按锁的 sha256 逐件校验；CI 与发布腿不设置这些变量。 [载荷脚本](../packages/desktop/scripts/prepare-python-payload.mjs)
 
@@ -92,23 +98,31 @@ codesign --verify --deep --strict macos/release/dsh-chamber.app
 
 上述命令生成 ad-hoc 签名的 `macos/release/dsh-chamber.app`，用于安装态验收。关闭占用相同数据目录的实例后，打开该产物核对窗口与 sidecar 就绪。 [原生验收](./checklists/acceptance/gui-acceptance-checklist.md)
 
-正式安装包、Sparkle feed、签名、公证和发行证明由发布流程统一验证。 [发布清单](./checklists/release/release-checklist.md)
+Windows Electron 打包在 Windows 11 x64 执行；`beforePack` 构建 sharedTexture/launcher 并生成 `resources/office-skills`，`afterPack` 校验 asar 载荷、运行时、pnpm 与 `office/SKILL.md`；产物为 NSIS 安装器与 `latest.yml` / `beta.yml` feed，正式发布签名与发布腿见 design 23 与发布清单。 [打包闭包](./checklists/release/packaging-closure-checklist.md) · [design 23](./design/desktop/23-windows-support.md)
+
+```bash
+node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
+pnpm run build:desktop
+pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64   # dry-run 加 --publish=never
+```
+
+正式安装包、Sparkle feed、Windows NSIS 安装包与更新 feed、签名、公证和发行证明由发布流程统一验证。 [发布清单](./checklists/release/release-checklist.md)
 
 ## 5. CI 与发布
 
-提交前按改动面选验证。普通 CI 在 macOS 跑 XCTest、目录锁和桥接契约，原生 sidecar 装配和 DMG 往返由发布工作流执行。日常模式的成员以验证门登记为准。 [提交前验证](../CONTRIBUTING.md#提交前验证) · [CI 工作流](../.github/workflows/ci.yml) · [验证门登记](../scripts/gates/registry/gate-surfaces.json)
+提交前按改动面选验证。普通 CI 在 Linux 跑仓库门、包测试、类型检查与共享构建，在 macOS 跑 `test-macos`（Release XCTest、目录锁与桥接契约），在 Windows 跑 `test-windows`（win32 合约与 Electron 壳测试）与 `test-windows-pack`（NSIS 打包排练）；发布工作流执行原生 sidecar 装配、DMG 往返、Windows NSIS 构建与签名 / feed 发布。日常模式的成员以验证门登记为准。 [提交前验证](../CONTRIBUTING.md#提交前验证) · [CI 工作流](../.github/workflows/ci.yml) · [验证门登记](../scripts/gates/registry/gate-surfaces.json)
 
 CI 并行执行 Linux 静态与类型检查、共享构建和四份包测试。包测试与远端状态验收按仓库相对路径分片，保证同一文件的验收可以复用包测试结果。复现单份 CI 用 `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4`，完整本地门禁用 `pnpm run check:full`。衡量 CI 耗时时，分别记录各作业从开始到结束的时间，并按作业依赖取关键路径。 [运行器](../scripts/gates/runners/run-checks.mjs)
 
 测试进程的 `TMPDIR` 与 Node 编译缓存使用本轮 RAM 空间；打包测试（`test:macos`）默认也在其中——`.app` 拷贝、codesign 临时件与 hdiutil 镜像写内存盘，而仓库内的构建产物（`packages/*/dist`、`macos/.build/<fixture-config>`）仍写磁盘。macOS 默认容量 256 MiB，扩容示例：`DSH_TEST_RAM_MIB=1024 pnpm run check:full`、`DSH_TEST_RAM_MIB=1024 pnpm run test:macos`。需要观察真实磁盘字节、或本机内存盘承载不了时，用 `DSH_PACK_TEST_RAM=0 pnpm run test:macos` 退回真实 `TMPDIR`。监管进程被 SIGKILL 时内存盘可能残留：`hdiutil info` 找到 `/Volumes/CT*` 对应设备后 `hdiutil detach <device> -force`；镜像已 attach 但未挂载时（`/Volumes` 下没有对应目录），在同一段 `hdiutil info` 信息里按 `image-path: ram://…` 找相邻的 `/dev/diskN`，再执行 `hdiutil detach /dev/diskN -force`。Linux 默认使用 `/dev/shm`，可用 `DSH_TEST_RAM_DIR` 指定另一个允许执行测试夹具的 tmpfs。Swift 测试夹具通过 `testTemporaryDirectory` 显式读取 `TMPDIR`，因为 macOS Foundation 可能返回系统临时目录。SwiftPM、依赖和 renderer 等可复用的构建产物保存在各自的构建目录。直接执行单个测试文件时，临时目录由调用者提供。 [RAM 测试入口](../scripts/lib/test-ram.mjs)
 
-发布按清单准备版本和双语发布说明，验证精确提交及打包闭包。工作流产出 Swift 桌面包和独立 Gateway 分发包。发版 dry run 使用真实装配执行测试，正式发布继续签名、公证与验证更新源。 [发布清单](./checklists/release/release-checklist.md) · [发布工作流](../.github/workflows/release.yml)
+发布按清单准备版本和双语发布说明，验证精确提交及打包闭包。工作流产出 Swift 桌面包、Windows Electron NSIS 安装包与更新 feed、独立 Gateway 分发包。发版 dry run 使用真实装配执行测试，正式发布继续签名、公证、Windows Authenticode 签名与验证更新源。 [发布清单](./checklists/release/release-checklist.md) · [发布工作流](../.github/workflows/release.yml)
 
 ## 6. 仓库结构
 
 ```text
 macos/      Swift 壳与原生装配
-packages/   共享包、renderer、Node sidecar 和 Gateway
+packages/   共享包、renderer、Windows Electron、Node sidecar 和 Gateway
 scripts/    构建、验证、上游维护与诊断工具
 vendor/     固定 dsh 源码检出与工作区符号链接
 docs/       设计、操作流程、计划与运维指引

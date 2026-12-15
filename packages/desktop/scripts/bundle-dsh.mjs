@@ -111,7 +111,7 @@ const upstreamPatchBlock = upstreamPatchedDependencies();
 const runtimePatchBlock = runtimePatchedDependencies(upstreamPatchBlock);
 const installed = path.join(dest, 'node_modules', '@deepseek-ai', 'dsh');
 // 平台感知的幂等跳过：node_modules 内含平台原生二进制（node-pty/sharp/ripgrep），
-// 跨平台复用会把错误平台的运行时打进包（如 linux 产物用于 mac 打包）。
+// 跨平台复用会把错误平台的运行时打进包（如 win32 产物用于 macOS Swift 打包）。
 // 裁剪规则版本同样进跳过键：只比版本/平台会把旧规则裁出的树当成已完成，
 // 规则变更（例如 docs 运行时文档的保留面）就永远到不了安装包。
 const platform = `${process.platform}-${process.arch}`;

@@ -80,7 +80,7 @@ export function registerUpdateHandlers(ctx: ShellIpcCtx): void {
   // The settings「重启并安装」button: a completed download restarts into the install
   // (quitAndInstall); controller-side gates mirror the rendered state (phase downloaded +
   // no install block). The native Sparkle async variant is preferred when provided, else
-  // Electron synchronous implementation.
+  // Electron's async restart leg (awaits its install authorization hook).
   deps.ipc.handle(IPC_CHANNELS.UPDATE_RESTART, async (payload: unknown) => {
     const revision = parseConfirmationRevision(payload)
     if (revision === null) {

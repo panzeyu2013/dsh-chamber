@@ -373,7 +373,7 @@ export interface NotificationSettingsLike {
  *     可见且未遮挡），隐藏/最小化/完全遮挡/应用失活全部 false（design 19 §3.3 注意力事实：Swift 由
  *     key ∧ 相位 ∧ active 派生，失活另有 didResignActive 显式推 false 兜底；遮挡里
  *     window 是否仍 key 由 gui P6 的 shell.log `key=` 值判定）；
- *   - Electron 冻结腿：deps.edges.isFocused() 已是 `visible && focused`。
+ *   - Windows Electron 腿：deps.edges.isFocused() 已是 `visible && focused`。
  * 渲染端的会话级 requireHidden（painted ∧ current ∧ pageForeground）比它更细，主进程
  * 再用本事实复核（信任切分见 decideNotification 头注）。纯委托：宿主 edge 负责异常
  * 安全恒 boolean（探测异常 ≡ 未聚焦）；本 helper 不吞错、不重复探测。
@@ -678,9 +678,9 @@ export class BoundedRateLimiter {
 
 /**
  * 活跃原生通知的有界登记（design 19 §3.3 项 7）：上界约束的是为保住 click 监听
- * 而持有的存活引用/OS 监听器，不是投递配额。满员不拒发——macOS 横幅进入通知
- * 中心后不触发 close，拒发会让存量横幅永久卡死通知流；改为按插入序淘汰最旧一条
- * 交调用方退役，硬上界不变，仅最旧条目的 click 随之失效。
+ * 而持有的存活引用/OS 监听器，不是投递配额。满员不拒发——拒发会让存量通知
+ * 永久卡死通知流；改为按插入序淘汰最旧一条交调用方退役，硬上界不变，仅最旧条目
+ * 的 click 随之失效。
  */
 export class BoundedActiveNotifications<T> {
   readonly #limit: number
@@ -817,25 +817,35 @@ export function showNativeNotificationHonestly(
 }
 
 /**
- * macOS 授权状态在 Electron 侧只经通知投递的 completion handler 回话（error →
- * failed 事件，成功 → show 事件），没有查询/申请 API。因此「OS 明确拒绝投递」
- * 与「限时内无回执」只能表述为「可能未授权 / 可能被系统抑制」并保留 OS 原文，
- * 绝不冒充已授权。非 darwin 原样返回（Windows 的 failed 是投递错误）。
+ * Electron 通知投递失败描述（Windows）：只把 OS/本地原文归一为非空文本
+ * （空 detail → 'no detail'），不回填已移除的 macOS Electron 授权/抑制归因。
  */
 export function describeNativeNotificationFailure(
-  platform: string,
-  reason: NativeNotificationFailureReason | undefined,
+  _platform: string,
+  _reason: NativeNotificationFailureReason | undefined,
   detail: string,
 ): string {
-  const text = detail.trim() === '' ? 'no detail' : detail
-  if (platform !== 'darwin') return text
-  if (reason === 'failed') {
-    return `macOS refused to deliver the notification (notification authorization may be denied — check System Settings > Notifications): ${text}`
-  }
-  if (reason === 'timed-out') {
-    return `macOS did not confirm notification delivery within the bounded window (authorization may be denied, or Focus/Do Not Disturb suppresses banners): ${text}`
-  }
-  return text
+  return detail.trim() === '' ? 'no detail' : detail
+}
+
+/**
+ * Electron 通知失败的 permanent 归类（Swift denied→failureClass permanent 的对齐）：
+ * Electron 没有授权查询/申请 API，但 Windows 上 Electron 44 toast 失败串对「系统设置 /
+ * 应用能力 / 权限明确拒绝投递」有稳定英文证据（windows_toast_notification.cc
+ * FailureResultToString）。命中即返回 'permanent'；其余失败返回 undefined，由 core 按
+ * retryable 缺省处理——绝不把普通投递错误误判为永久拒绝。
+ */
+export function classifyNativeNotificationFailure(
+  platform: string,
+  reason: NativeNotificationFailureReason | undefined,
+  error: string,
+): 'permanent' | undefined {
+  if (platform !== 'win32' || reason !== 'failed') return undefined
+  return /Settings prevent the notification|Application capabilities prevent the notification|does not have the proper privileges to complete the request/.test(
+    error,
+  )
+    ? 'permanent'
+    : undefined
 }
 
 /** 把 Swift 宿主腿的 showNativeNotification 应答折成 honest-show 结果：
@@ -847,7 +857,11 @@ export function interpretNativeNotificationReply(
   reply: unknown,
 ): { shown: true } | { shown: false; error: string; failureClass?: 'retryable' | 'permanent' } {
   if (reply === null || reply === undefined) {
-    return { shown: false, error: 'native notification leg returned no display receipt', failureClass: 'retryable' }
+    return {
+      shown: false,
+      error: 'native notification leg returned no display receipt',
+      failureClass: 'retryable',
+    }
   }
   if (typeof reply === 'object' && !Array.isArray(reply)) {
     const record = reply as { shown?: unknown; error?: unknown; failureClass?: unknown }
@@ -866,10 +880,6 @@ export function interpretNativeNotificationReply(
     }
   }
   return { shown: false, error: 'native notification leg returned an unrecognized outcome' }
-}
-
-export function shouldFocusApplicationBeforeShowing(platform: string): boolean {
-  return platform === 'darwin'
 }
 
 /** 字段长度上限（防异常 title/body 刷屏）：sourceId 另受 local | dsh-<id> |
@@ -920,7 +930,10 @@ export function validateNotificationRequest(
   }
   const sourceId = canonicalNotificationSourceId(record.sourceId)
   if (sourceId === null) {
-    return { ok: false, error: 'sourceId must be "local", "dsh-<registry id>", or "gateway-<registry id>"' }
+    return {
+      ok: false,
+      error: 'sourceId must be "local", "dsh-<registry id>", or "gateway-<registry id>"',
+    }
   }
   if (
     typeof record.sourceFingerprint !== 'string' ||
@@ -982,7 +995,10 @@ export function validateNotificationRequest(
     record.eventKey !== undefined &&
     (typeof record.eventKey !== 'string' || record.eventKey.length === 0 || record.eventKey.length > 1_024)
   ) {
-    return { ok: false, error: 'eventKey must be a non-empty string of at most 1024 characters when present' }
+    return {
+      ok: false,
+      error: 'eventKey must be a non-empty string of at most 1024 characters when present',
+    }
   }
   return {
     ok: true,

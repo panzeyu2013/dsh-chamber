@@ -326,7 +326,7 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         // canShowUI=true + isAppBundled=false（swift run dev 态等价）：无 bundle
         // → ui-unavailable:setLoginItem:no-bundle 诚实错误（绝不碰
         // ServiceManagement——SMAppService.mainApp 需 Info.plist 注册）。
-        // setLoginItem 无需窗口（Electron setLoginItemSettings 无窗照常）——
+        // setLoginItem 无需窗口（Windows Electron setLoginItemSettings 无窗照常）——
         // 未接主窗也应先报 no-bundle。
         let legs = SwiftEdgeHostLegs(
             config: .init(
@@ -373,12 +373,12 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         }
     }
 
-    // MARK: - launchApp 叶（与 Electron 对称）
+    // MARK: - launchApp 叶（与 Windows Electron 对称）
 
-    /// Electron 侧从未实现 launchApp（`electron-edges.ts:59`「moves with its first
+    /// Windows Electron 侧从未实现 launchApp（`electron-edges.ts:59`「moves with its first
     /// consumer」），core 也零调用点；Swift 侧同样不实现。未知方法一律诚实回落 unimplemented，两端能力面
     /// 因此一致（本地 open 由实例内 host 包负责，壳只执行 openExternal）。
-    func testLaunchAppIsUnimplementedLikeElectron() {
+    func testLaunchAppIsUnimplementedLikeWindowsElectron() {
         let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
         let outcome = legs.respond(
             method: "launchApp",

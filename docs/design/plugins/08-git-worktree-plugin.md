@@ -11,8 +11,8 @@
 4. **checkout 不是 workspace**（不变量 I3）：创建只产生 Git 工作树，不调 `workspace.create`、不调 `session.create`、不产生注册表行；侧栏的 checkout 行由 App 从 Git layout **派生**（`kind:'checkout'`，§3）。
 5. **同池**：seed 的 `create` 与 forge 的 worktree 服务都写 `<主 checkout>/.agents/worktrees/`，遵守同一自忽略协议；seed 的 snapshot 是两者的唯一 inventory，删除/守卫统一由 seed 负责。
 6. **P5b opt-in**。实例的插件管理中可开启官方「Change requests & worktrees」组合包。GitHub PR 和 GitLab MR 审阅分别使用该实例的 `gh` 和 `glab` 认证。见 §7.2。
-7. **node 已保证，不做回退形态**：Swift 用 sidecar 自带 node（Electron 归档参考由 control-plane 的 PATH shim / string-only 解析提供 `node`，绝不写 `process.execPath`）；远程用 bundle 默认的 `node` + 部署方 PATH。缺失 = fail-fast + 诊断，不设计 E1/E2 回退。
-8. **Swift 原生壳与 sidecar 是唯一出货形态**：P5b 在 Swift 壳内验收（§7.3；Electron 冻结归档，不再作为验收形态——见 `../progress/electron-frozen.md`）。
+7. **node 已保证，不做回退形态**：Swift 用 sidecar 自带 node（Electron 腿由 control-plane 的 PATH shim / string-only 解析提供 `node`，绝不写 `process.execPath`）；远程用 bundle 默认的 `node` + 部署方 PATH。缺失 = fail-fast + 诊断，不设计 E1/E2 回退。
+8. **macOS = Swift 原生壳 + sidecar；Windows = Electron 壳（Electron 仅支持 Windows）**：P5b 在 Swift 壳内验收（§7.3），Windows Electron 按 [design 23](../desktop/23-windows-support.md) 验收；Linux Electron 已彻底移除（[ADR-0009](../decisions/0009-remove-linux-electron-windows-only.md)）。
 9. **目录与 Git 写授权**。`workingDirectory.set` 切换会话目录，`sandboxPolicy.resolve({ session })` 从生效目录派生 `workspaceRoot`。Git common dir 位于 linked checkout 之外，由上游 worktree 服务初始化时挂载的 `@deepseek-ai/dsh-sandbox-policy-git` 按会话授权。默认 Web profile 保持上游组成。启用 forge 或 tool-worktree bundle 后，插件在 macOS/Linux 的 linked checkout 顶层提供 Git 目录写权限。在其他部署中，授权由部署方的宿主策略提供。chamber 派生行的会话仍属于源 workspace。fork、subagent、AGENTS.md 与 skills 的目录解析跟随生效目录。退役的 `working-directory/change` 日志由上游忽略，旧会话显式 enter 后回到 checkout。
 
 ### 1.10 与上游 worktree 引擎的 owner 矩阵
@@ -296,7 +296,7 @@ fresh facts -> 客户端守卫 -> host remove（mutex 内复验）-> refresh
 - **filters**：forge 与 seed 使用同一两段 + 枚举 + required 语义（§2.3）；LFS/clean-smudge 降级登记，发布说明写明手动 `git lfs pull`。
 
 ### 7.3 Swift 腿与 node 来源
-- **Swift 原生壳 + sidecar 是唯一出货形态**：node 来自 sidecar 自带（Electron 归档参考用 PATH shim/string-only `resolvePlainNodeExecutable()`，不写 `process.execPath`）；不改 design 25 的宿主结构。
+- **macOS = Swift 原生壳 + sidecar；Windows = Electron 壳**（design 23、ADR-0007）：macOS node 来自 sidecar 自带（Electron 腿用 PATH shim/string-only `resolvePlainNodeExecutable()`，不写 `process.execPath`）；不改 design 25 的宿主结构。
 - **P5b 验收**：Swift 打包态（Finder 启动）跑 P0——四项 UI、同池三条、node 实际创建。
 - **门禁**：不得删除/弱化既有门禁（`release-workflow-policy.test.mjs`、`gate-surfaces.json`、`package.json`、`compiled-sidecar-smoke.mjs`、`remote-state-acceptance.mjs`、`gui-acceptance/drivers/native.mjs`、`release.yml` 的 Swift 腿、packaging-closure 的 Swift 段）；新增套件按 `gate-surfaces.json` 注册表登记；只加 Swift 腿 P5b 验收。
 

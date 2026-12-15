@@ -5,7 +5,6 @@ import {
   CHAMBER_PERMISSION_ALLOWLIST,
   createTrustedIpc,
   forwardFrameErrorFromElectronError,
-  isAllowedBrowserDownloadUrl,
   isAllowedBrowserFrameUrl,
   isChamberPermissionGranted,
   isExternalLinkUrl,
@@ -49,7 +48,7 @@ test('T-13: a same-origin URL carrying userinfo is never the trusted shell docum
   assert.equal(isTrustedIpcSender({ sender: userinfoContents, senderFrame: userinfoFrame }, userinfoContents, origin), false)
 })
 
-test('G21 permission posture: deny-by-default with the single clipboard-sanitized-write exception', () => {
+test('G21 permission posture: deny-by-default allowlist + trusted main-frame microphone seat', () => {
   assert.deepEqual([...CHAMBER_PERMISSION_ALLOWLIST], ['clipboard-sanitized-write'])
   assert.equal(isChamberPermissionGranted('clipboard-sanitized-write'), true)
   for (const denied of [
@@ -59,11 +58,17 @@ test('G21 permission posture: deny-by-default with the single clipboard-sanitize
     assert.equal(isChamberPermissionGranted(denied), false, `${denied} must stay denied`)
   }
   // main.ts wiring lock: the request handler and the permissions.query check
-  // handler consume the same predicate, and no stray literal can re-introduce a
-  // second posture. (The handlers cannot be imported here — main.ts loads electron.)
+  // handler consume the same predicate for every non-media permission, and the
+  // single additional exception (primary-window main-frame audio) routes through
+  // electron/windows-permissions.ts (Swift ShellMicrophonePermission / upstream
+  // installMicrophonePermissions); no stray literal can re-introduce a second posture.
   const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
-  assert.match(main, /setPermissionRequestHandler\(\(_wc, permission, callback\) =>\s*callback\(isChamberPermissionGranted\(permission\)\)\)/)
-  assert.match(main, /setPermissionCheckHandler\(\(_wc, permission\) => isChamberPermissionGranted\(permission\)\)/)
+  const requestHandler = main.slice(main.indexOf('setPermissionRequestHandler('), main.indexOf('setPermissionCheckHandler('))
+  const checkHandler = main.slice(main.indexOf('setPermissionCheckHandler('), main.indexOf('setPermissionCheckHandler(') + 1600)
+  assert.match(requestHandler, /if \(permission === 'media'\) \{[\s\S]*?allowsMicrophoneRequest\(\{/)
+  assert.match(requestHandler, /callback\(isChamberPermissionGranted\(permission\)\)/)
+  assert.match(checkHandler, /if \(permission === 'media'\) \{[\s\S]*?allowsMicrophoneCheck\(\{/)
+  assert.match(checkHandler, /return isChamberPermissionGranted\(permission\)/)
   assert.doesNotMatch(main, /permission === 'clipboard-sanitized-write'/)
 })
 test('external-link allowlist is external http(s) and mailto by scheme and origin', () => {
@@ -174,7 +179,12 @@ test('committed settings, registry and held-resume pushes use the non-throwing s
     + readFileSync(new URL('../../registry-publisher.ts', import.meta.url), 'utf8')
   const delivery = readFileSync(new URL('../../renderer-delivery.ts', import.meta.url), 'utf8')
   assert.match(core, /function pushSettingsChanged\(\): void \{[\s\S]*?attemptCommittedRegistryPush\(\(\) => \{/)
-  assert.match(delivery, /return edges\.rendererPushResult\?\./)
+  // rendererPushResult (W4 的合流回执) 必须优先；无该 seam 时回退布尔 rendererPush，
+  // 两种形态的失败都折成 'retryable'（catch 分支保底），绝不让推送异常冒泡打断宿主。
+  assert.match(
+    delivery,
+    /return \(\s*edges\.rendererPushResult\?\.\(channel, payload\) \?\? \(edges\.rendererPush\(channel, payload\) \? 'queued' : 'retryable'\)\s*\)/,
+  )
   assert.match(delivery, /catch \{\s*return 'retryable'/)
   assert.match(assembly, /IPC_CHANNELS\.SSH_INSTANCES_CHANGED/)
   assert.match(assembly, /IPC_CHANNELS\.SSH_STATUS_CHANGED/)
@@ -184,13 +194,13 @@ test('committed settings, registry and held-resume pushes use the non-throwing s
   // the three anchors in a later sibling — and pins the subscribe→pushState wiring.
   const pushStart = core.indexOf('const pushState = (updateState: UpdateState): void => {')
   assert.ok(pushStart >= 0, 'the update push must stay extracted as pushState')
-  const pushEnd = core.indexOf('\n  };', pushStart)
+  const pushEnd = core.indexOf('\n  }\n', pushStart)
   assert.ok(pushEnd > pushStart, 'pushState must keep a closed body')
   const pushBody = core.slice(pushStart, pushEnd)
-  assert.match(pushBody, /if \(!deps\.edges\.mainWindowAlive\(\)\) return;/)
+  assert.match(pushBody, /if \(!deps\.edges\.mainWindowAlive\(\)\) return;?/)
   assert.match(pushBody, /attemptCommittedRegistryPush\(\(\) => \{/)
   assert.equal((pushBody.match(/IPC_CHANNELS\.UPDATE_STATE_CHANGED/g) ?? []).length, 1)
-  assert.match(core, /updater\.subscribe\(\(updateState\) => \{[\s\S]*?pushState\(updateState\)/)
+  assert.match(core, /updater\.subscribe\(\(?updateState\)? => \{[\s\S]*?pushState\(updateState\)/)
 })
 
 test('renderer ACK deliveries project and preload-validates the captured lifecycle proof', () => {
@@ -233,15 +243,6 @@ test('v2 browser child-frame gate: any http(s) subframe, credentials/non-web ref
   }
 })
 
-test('v2 download gate: only the shell origin blob exports may be saved', () => {
-  assert.equal(isAllowedBrowserDownloadUrl('blob:http://127.0.0.1:17500/uuid', origin), true)
-  assert.equal(isAllowedBrowserDownloadUrl('blob:http://127.0.0.1:17501/uuid', origin), false)
-  assert.equal(isAllowedBrowserDownloadUrl('blob:https://example.com/uuid', origin), false)
-  assert.equal(isAllowedBrowserDownloadUrl('http://127.0.0.1:17500/file.txt', origin), false)
-  assert.equal(isAllowedBrowserDownloadUrl('data:text/plain,x', origin), false)
-  assert.equal(isAllowedBrowserDownloadUrl('not a url', origin), false)
-})
-
 test('did-fail-load classification for the v2 frameError projection', () => {
   assert.equal(forwardFrameErrorFromElectronError(-3), null, 'superseded navigation is not a failure')
   assert.equal(forwardFrameErrorFromElectronError(-27), 'blocked_by_response')
@@ -258,15 +259,32 @@ test('main.ts wires the v2 child-frame / download / did-fail-load gates', () => 
   // keep the record projection (an empty validatedURL falls back to the exact
   // failing child frame). A committed child navigation clears both.
   assert.match(main, /did-fail-load', \(_event, errorCode, _description, validatedURL, isMainFrame, frameProcessId, frameRoutingId\) => \{\s*if \(isMainFrame\) return;[\s\S]*?framesInSubtree\.find\([\s\S]*?if \(resolvedUrl === ''\) return;[\s\S]*?const frameError = forwardFrameErrorFromElectronError\(errorCode\);[\s\S]*?if \(isLocalBrowserFrameUrl\(resolvedUrl\)\) noteLocalFrameError\(resolvedUrl, frameError\);[\s\S]*?else noteForwardFrameError\(resolvedUrl, frameError\);/)
+  // P2: a main-frame did-fail-load / preload-error enters the bounded renderer recovery
+  // reload budget (ERR_ABORTED and quit/destroyed windows ignored); a failed preload
+  // must never leave a permanently dead document.
+  assert.match(main, /did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{\s*if \(!isMainFrame\) return;\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, quitRequested, win\.isDestroyed\(\)\)\) return;\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;[\s\S]*?reload\(\);/)
+  assert.match(main, /preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);/)
   assert.match(main, /did-frame-navigate', \(_event, url, httpResponseCode, _httpStatusText, isMainFrame\) => \{\s*if \(isMainFrame \|\| httpResponseCode < 200 \|\| httpResponseCode >= 400\) return;\s*if \(isLocalBrowserFrameUrl\(url\)\) noteLocalFrameError\(url, null\);\s*else noteForwardFrameError\(url, null\);/);
-  assert.match(main, /will-download', \(event, item\) => \{\s*if \(!isAllowedBrowserDownloadUrl\(item\.getURL\(\), rendererOrigin\)\) event\.preventDefault\(\);/)
+  // Combined download gate (G-04): a pending native file-save request (#dsh-download= id)
+  // is matched first; the main window's own page downloads ordinary http(s)/blob links
+  // silently to Downloads (Swift WebDownloads implicit policy: no save dialog, unique
+  // path dedupe, incomplete reservation cleanup); browser-guest/other downloads are
+  // cancelled (design 28 §16.7).
+  assert.match(
+    main,
+    /will-download', \(event, item, contents\) => \{[\s\S]*?if \(handleFileSaveDownload\(\(\) => \{ event\.preventDefault\(\); \}, item, contents\)\) return;[\s\S]*?if \(contents === mainWindow\?\.webContents\) \{\s*if \(!isAllowedMainPageDownloadUrl\(item\.getURL\(\)\)\) \{[\s\S]*?const name = resolveMainPageDownloadName\(item\.getFilename\(\)\);[\s\S]*?const downloadsDir = app\.getPath\('downloads'\);[\s\S]*?ensureDownloadsDirectory\(downloadsDir\);[\s\S]*?const destination = reserveUniqueDownloadPath\(downloadsDir, name\);[\s\S]*?item\.setSavePath\(destination\);[\s\S]*?item\.once\('done', \(_event, state\) => \{[\s\S]*?if \(state !== 'completed'\) cleanupReservedFile\(destination\);[\s\S]*?return;\s*\}[\s\S]*?event\.preventDefault\(\);/,
+  )
 })
 
-test('the Swift sidecar enables the fixed HTML preview without enabling archived Browser frame sources', async () => {
+test('the Swift sidecar enables the fixed HTML preview without the Windows Electron v2 frameSources widening', async () => {
   const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
   const sidecar = readFileSync(new URL('../../sidecar-entry.ts', import.meta.url), 'utf8')
-  // The frozen Electron archive retains the retired v2 widening in its own file
-  // (frozen Electron archive); it never ships. Do not "sync" the shipped entry to it.
+  // Windows Electron (the only Electron shell, design 23) is the active consumer of
+  // the v2 frameSources extension from forwardFrameSources() (design 28 §5 /
+  // electron-frozen §3): its child browser frames use loopback/alias sources. The
+  // Swift sidecar keeps the short frame-src blob: default via htmlDocumentPreview
+  // and must not grow frameSources (v3 native-guest carrier), so the two entries
+  // intentionally have different CSP options.
   assert.match(main, /frameSources: \[\.\.\.forwardFrameSources\(\), 'http:', 'https:'\]/)
   // The top-level Browser guest is outside the shell's frame-src (design 28 §5).
   assert.doesNotMatch(sidecar, /frameSources\s*:/u, 'sidecar-entry.ts must not pass frameSources (v3 CSP narrowing)')

@@ -139,7 +139,7 @@ final class ShellWindowChromeTests: XCTestCase {
 
     // MARK: - 窗口几何单源（P11）
 
-    /// 官方外框 → 本壳视口的折算单源（design 25 §5.6，P11）：官方 Electron
+    /// 官方外框 → 本壳视口的折算单源（design 25 §5.6，P11）：官方 Windows Electron
     /// （main.ts createMainWindow）的 1280×820 / min 520×600 是**窗口外框**；
     /// 本壳 `.fullSizeContentView` 下 contentRect == 视口，故内容尺寸 = 外框 −
     /// 28pt 标题栏 = 1280×792 / min 520×572（视口 parity，不保留 880×600 的混合层）。

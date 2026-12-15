@@ -1,7 +1,8 @@
 /**
- * release-artifacts.test.mjs —— 双端同 tag 产物清单断言：两族产物名不碰撞、feed
- * 归属唯一（Electron 腿 yml feed vs Swift 腿 Sparkle appcast 双通道）、命名规则可预测
- * （stable/beta 通道），并与 release.yml 的 --artifact-basename 命名参数一致。
+ * release-artifacts.test.mjs —— macOS Swift 原生壳产物清单断言：命名规则可预测
+ * （stable/beta 通道）、Sparkle appcast 双通道归属唯一，并与 release.yml 的
+ * --artifact-basename 命名参数一致。macOS Electron 已移除（2026-12），清单不再有
+ * Electron 产物/yml feed。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,9 +19,6 @@ import {
   appcastItems,
   appcastSparkleField,
   assertAppcastAdvertises,
-  assertNoCollision,
-  electronMacArtifacts,
-  electronMacFeed,
   missingArtifacts,
   nativeAppcastDownloadPrefix,
   nativeBetaRollingDownloadPrefix,
@@ -38,24 +36,16 @@ import { bundleVersionFor } from '../../../macos/scripts/build-swift-app.mjs'
 const script = fileURLToPath(new URL('./release-artifacts.mjs', import.meta.url))
 const appcastScript = fileURLToPath(new URL('../feed/verify-native-appcast.mjs', import.meta.url))
 
-test('两族产物名不碰撞（-electron 命名空间隔离）', () => {
-  const electron = electronMacArtifacts('0.3.0')
+test('macOS 只剩 Swift 原生壳产物族（Electron mac 已移除，命名仍可预测）', () => {
   const native = nativeMacArtifacts('0.3.0')
-  assert.equal(assertNoCollision(electron, native), true)
-  assert.deepEqual(electron, ['dsh-chamber-electron-0.3.0-arm64.dmg', 'dsh-chamber-electron-0.3.0-arm64-mac.zip'])
   assert.deepEqual(native, [
     'dsh-chamber-0.3.0-macos-arm64.dmg',
     'dsh-chamber-0.3.0-macos-arm64.zip',
   ])
-  assert.throws(
-    () => assertNoCollision(electron, [electron[0]]),
-    /产物名碰撞/,
-  )
+  assert.ok(native.every(name => !name.includes('-electron')), 'macOS Electron artifacts were removed')
 })
 
-test('feed 归属唯一：Electron 产出 yml，Swift 产出 appcast（S-22 双通道）', () => {
-  assert.equal(electronMacFeed('0.3.0'), 'latest-mac.yml')
-  assert.equal(electronMacFeed('0.3.0-beta.2'), 'beta-mac.yml')
+test('feed 归属唯一：Swift 原生壳产出 appcast（S-22 双通道；Electron mac yml feed 已移除）', () => {
   assert.equal(nativeMacFeed('0.3.0'), 'appcast-swift.xml')
   assert.equal(nativeMacFeed('0.3.0-beta.2'), 'appcast-swift-beta.xml',
     'beta 是 GitHub prerelease，/releases/latest 解析不到，必须有自己的 appcast')
@@ -122,11 +112,11 @@ test('S-36 enclosure 前缀单源：beta 走滚动 tag 下载目录，stable 不
     `https://github.com/o/r/releases/latest/download/${stableZip}`)
 })
 
-test('CLI 输出 JSON 清单（stable/beta 通道 feed 各自正确）', () => {
+test('CLI 输出 JSON 清单（stable/beta 通道 feed 各自正确；无 Electron mac 字段）', () => {
   const out = execFileSync(process.execPath, [script, '0.4.0'], { encoding: 'utf8' })
   const manifest = JSON.parse(out)
   assert.equal(manifest.version, '0.4.0')
-  assert.deepEqual(manifest.electron.artifacts, electronMacArtifacts('0.4.0'))
+  assert.equal('electron' in manifest, false, 'macOS Electron was removed; no Electron manifest family exists')
   assert.deepEqual(manifest.native.artifacts, nativeMacArtifacts('0.4.0'))
   assert.equal(manifest.native.feed, 'appcast-swift.xml')
 
@@ -134,7 +124,7 @@ test('CLI 输出 JSON 清单（stable/beta 通道 feed 各自正确）', () => {
   assert.equal(beta.version, '0.4.0-beta.3')
   assert.deepEqual(beta.native.artifacts, nativeMacArtifacts('0.4.0-beta.3'))
   assert.equal(beta.native.feed, 'appcast-swift-beta.xml')
-  assert.equal(beta.electron.feed, 'beta-mac.yml')
+  assert.equal('electron' in beta, false)
 })
 
 test('--check-dir：清单成为真实消费者的断言，缺一即红（W-26 上传前门禁）', () => {

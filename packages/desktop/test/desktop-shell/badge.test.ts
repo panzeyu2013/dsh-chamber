@@ -69,23 +69,20 @@ test('adjudicateBadgeCount: badgeEnabled off forces 0 (clear), on passes through
 });
 
 // ---- 平台门 ----
-test('badgePlatformGate: darwin/linux supported when the API exists', () => {
+// darwin gate 服务 macOS Swift 壳的 Dock 角标（共享 core 逻辑，Swift 仍用）；
+// win32 走 Electron 主窗 setOverlayIcon 能力钩子；非 Windows/darwin 平台（Linux Electron 已移除）诚实拒绝。
+test('badgePlatformGate: darwin (Swift macOS) supported when the API exists; other platforms are unsupported', () => {
   assert.equal(badgePlatformGate('darwin', true).supported, true);
-  assert.equal(badgePlatformGate('linux', true).supported, true);
+  assert.equal(badgePlatformGate('freebsd', true).supported, false);
 });
-test('badgePlatformGate: win32 is gated off in v1 with a reason (overlay icon follow-up)', () => {
-  const win = badgePlatformGate('win32', true);
-  assert.equal(win.supported, false);
-  assert.ok(win.reason.length > 0);
-});
-test('badgePlatformGate: the win32 design-23 reason survives a missing API (platform judged before API availability)', () => {
-  // win32 上 setBadgeCount 恒为 undefined：平台判定必须先于 API 判定。
+test('badgePlatformGate: win32 accepted only when the taskbar overlay capability exists', () => {
+  assert.deepEqual(badgePlatformGate('win32', true), { supported: true, reason: '' });
   const win = badgePlatformGate('win32', false);
   assert.equal(win.supported, false);
-  assert.match(win.reason, /Windows taskbar overlay/);
+  assert.match(win.reason, /Windows taskbar overlay badge is unavailable/);
 });
-test('badgePlatformGate: a missing API is unsupported on every platform', () => {
-  for (const platform of ['darwin', 'linux', 'win32']) {
+test('badgePlatformGate: a missing API is unsupported on every shipping platform', () => {
+  for (const platform of ['darwin', 'win32']) {
     assert.equal(badgePlatformGate(platform, false).supported, false, platform);
   }
   assert.equal(badgePlatformGate('freebsd', true).supported, false);
@@ -132,7 +129,7 @@ test('quit clear: guarded by an existing intent, resets the holder, and is wired
   assert.match(clear, /if \(badgeTarget !== null\)/, '曾有意图才触碰——无意图时不得写原生面（避免无谓日志）');
   assert.match(clear, /badgeTarget = null/, '清除后必须复位意图（第二次退出/重放不得再触碰）');
   assert.match(clear, /applyNativeClear\(\);?\s+\} catch/, '退出路径 best-effort：清失败不得阻断退出');
-  assert.match(mainSource(), /clearBadgeIntentForQuit\(/, 'main.ts 的 will-quit 必须调用它（退出在途不留 Dock 残留）');
+  assert.match(mainSource(), /clearBadgeIntentForQuit\(/, 'main.ts 的 will-quit 必须调用它（退出在途不留角标残留）');
 });
 
 test('main-window show is a badge replay edge, bound to the count reconcile at assembly', () => {

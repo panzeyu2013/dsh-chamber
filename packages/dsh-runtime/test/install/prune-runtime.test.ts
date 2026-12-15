@@ -226,6 +226,22 @@ test('Office assets survive both runtime layouts while unrelated assets are stil
   }
 })
 
+test('pruneRuntimeArtifacts: node-pty keeps only the target-platform prebuild (win32-x64 simulated on POSIX)', (t) => {
+  const tree = fixture(t);
+  for (const platform of ['darwin-arm64', 'linux-x64', 'win32-x64', 'win32-arm64']) {
+    tree.put('node_modules/node-pty/prebuilds/' + platform + '/pty.node');
+  }
+  tree.put('node_modules/node-pty/deps/third_party/src/winpty.cc');
+  tree.put('node_modules/node-pty/lib/index.js');
+  pruneRuntimeArtifacts(tree.root, { platform: 'win32', arch: 'x64' });
+  assert.ok(tree.has('node_modules/node-pty/prebuilds/win32-x64/pty.node'), 'the target win32-x64 prebuild survives');
+  for (const platform of ['darwin-arm64', 'linux-x64', 'win32-arm64']) {
+    assert.equal(tree.has('node_modules/node-pty/prebuilds/' + platform), false, platform + ' prebuild must be pruned');
+  }
+  assert.equal(tree.has('node_modules/node-pty/deps'), false, 'node-pty build sources are pruned');
+  assert.ok(tree.has('node_modules/node-pty/lib/index.js'), 'runtime loader stays');
+})
+
 test('PRUNE_RULES_REVISION: 规则集版本显式登记（改规则即改版本与封装跳过语义）', () => {
   assert.equal(PRUNE_RULES_REVISION, 3);
 });

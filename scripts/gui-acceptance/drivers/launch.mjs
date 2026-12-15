@@ -16,7 +16,7 @@
  * (frozen-surface registry). This launcher is kept as the revival path;
  * GUI acceptance defaults to the native flavor.
  */
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -35,7 +35,7 @@ const DESKTOP_DIR = path.join(REPO, 'packages/desktop')
 function preflight() {
   const required = [
     [path.join(DESKTOP_DIR, ...RENDERER_DIST_RELATIVE), 'pnpm run build:renderer'],
-    [path.join(DESKTOP_DIR, 'dist/preload.cjs'), 'pnpm --filter @dsh-chamber/desktop run build:preload（Electron 归档流；复活后使用）'],
+    [path.join(DESKTOP_DIR, 'dist/preload.cjs'), 'pnpm --filter @dsh-chamber/desktop run build:preload（Electron 归档工具；macOS Electron 支持已移除）'],
     [path.join(DESKTOP_DIR, 'dist/control-plane/index.js'), 'pnpm --filter @dsh-chamber/desktop run build:control-plane'],
     [path.join(DESKTOP_DIR, 'vendor/dsh/node_modules'), 'pnpm --filter @dsh-chamber/desktop run bundle:dsh'],
   ]
@@ -70,44 +70,6 @@ async function waitForHealth(cpPort, { timeoutMs = 180_000 } = {}) {
 }
 
 /**
- * PIDs listening on a TCP port, with their cwd — used only to reclaim OUR OWN
- * leftovers. Returns [] on platforms without lsof (the caller then relies on the
- * graceful stop alone and says so).
- */
-function listenersOn(port) {
-  try {
-    const pids = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' })
-      .split('\n').map(line => line.trim()).filter(Boolean)
-    return [...new Set(pids)].map(pid => {
-      let cwd = ''
-      try {
-        cwd = execFileSync('lsof', ['-a', '-p', pid, '-d', 'cwd', '-Fn'], { encoding: 'utf8' })
-          .split('\n').find(line => line.startsWith('n'))?.slice(1) ?? ''
-      } catch { /* process gone between the two calls */ }
-      return { pid: Number(pid), cwd }
-    })
-  } catch {
-    return []
-  }
-}
-
-/**
- * Kill a leftover process ONLY when it is provably ours: its cwd must be inside
- * this repo's bundled dsh tree (`packages/desktop/vendor/dsh`). Anything else —
- * notably the packaged app's own instance on 17510 — is left untouched.
- */
-function reclaimOwnLeftover(port) {
-  const expectedRoot = path.join(DESKTOP_DIR, 'vendor/dsh')
-  const reclaimed = []
-  for (const listener of listenersOn(port)) {
-    if (!listener.cwd.startsWith(expectedRoot)) continue
-    try { process.kill(listener.pid, 'SIGTERM') } catch { /* gone */ }
-    reclaimed.push(listener.pid)
-  }
-  return reclaimed
-}
-
-/**
  * Launch the dev instance and wait until its control plane and CDP target exist.
  * @param opts.outDir artifact dir; the throwaway user-data dir lives here
  * @param opts.cpPort dev control-plane port (dev default range starts at 17520)
@@ -115,6 +77,9 @@ function reclaimOwnLeftover(port) {
  * @param opts.electronArgs extra Electron switches (e.g. ['--no-sandbox'] in sandboxed CI/dev containers)
  */
 export async function launchDevInstance({ outDir = '.tmp/gui-acceptance', cpPort = 17530, cdpPort = 9333, electronArgs = [] } = {}) {
+  if (process.platform !== 'win32') {
+    throw new Error('Electron dev launcher 仅支持 Windows（macOS 与 Linux Electron 已移除）')
+  }
   preflight()
   // RESOLVE ABSOLUTE: Electron resolves a relative --user-data-dir against its
   // own cwd, and the spawn below sets cwd to packages/desktop — a relative
@@ -143,7 +108,7 @@ export async function launchDevInstance({ outDir = '.tmp/gui-acceptance', cpPort
   const child = spawn(
     executable,
     [`--user-data-dir=${userDataDir}`, `--remote-debugging-port=${cdpPort}`, ...electronArgs, '.'],
-    { cwd: DESKTOP_DIR, env, stdio: ['ignore', logFd, logFd], detached: process.platform !== 'win32' },
+    { cwd: DESKTOP_DIR, env, stdio: ['ignore', logFd, logFd] },
   )
   closeSync(logFd)
   child.unref()
@@ -152,8 +117,7 @@ export async function launchDevInstance({ outDir = '.tmp/gui-acceptance', cpPort
 
   const killGroup = signal => {
     try {
-      if (process.platform !== 'win32') process.kill(-child.pid, signal)
-      else child.kill(signal)
+      child.kill(signal)
     } catch { /* already gone */ }
   }
 
@@ -175,12 +139,6 @@ export async function launchDevInstance({ outDir = '.tmp/gui-acceptance', cpPort
     }
     killGroup('SIGKILL')
     await sleep(500)
-    if (dshPort !== null) {
-      const reclaimed = reclaimOwnLeftover(dshPort)
-      if (reclaimed.length > 0) console.log(`已回收遗留的托管 dsh 进程：${reclaimed.join(', ')}（端口 ${dshPort}）`)
-      const left = listenersOn(dshPort).length
-      if (left > 0) console.warn(`注意：端口 ${dshPort} 仍有监听者（非本仓 vendor/dsh 进程，未动）：${JSON.stringify(listenersOn(dshPort))}`)
-    }
   }
 
   try {

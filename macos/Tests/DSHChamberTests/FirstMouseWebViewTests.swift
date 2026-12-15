@@ -2,9 +2,10 @@
 //  FirstMouseWebViewTests.swift
 //  DSHChamberTests
 //
-//  Electron `acceptFirstMouse: true` parity (alpha.4): the shell's WKWebView must
-//  accept the first mouse of an inactive window so one click both activates the
-//  window and performs the page action.
+//  upstream Electron `acceptFirstMouse: true` option parity (alpha.4; historical
+//  macOS behavior; macOS 仅 Swift 壳): the shell's WKWebView must accept the
+//  first mouse of an inactive window so one click both activates the window and
+//  performs the page action.
 //
 
 import WebKit

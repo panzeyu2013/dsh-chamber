@@ -171,6 +171,13 @@ test('readLoginShellEnvironment: Windows skips the read even with explicit shell
   assert.deepEqual(result, { environment: { ...BASE }, failures: [] })
 })
 
+test('readLoginShellEnvironment: Windows still validates the timeout config before skipping the probe', async () => {
+  await assert.rejects(
+    () => readLoginShellEnvironment({ ...BASE, [LOGIN_SHELL_TIMEOUT_ENV]: '10' }, { platform: 'win32', shells: ['/bin/sh'] }),
+    /must be an integer from 1000 through 2147483647/,
+  )
+})
+
 test('readLoginShellEnvironment: an invalid timeout override is a loud configuration error', async () => {
   await assert.rejects(
     () => readLoginShellEnvironment({ ...BASE, [LOGIN_SHELL_TIMEOUT_ENV]: '10' }, { shells: ['/bin/sh'] }),

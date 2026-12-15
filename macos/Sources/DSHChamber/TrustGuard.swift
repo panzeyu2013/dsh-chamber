@@ -9,7 +9,7 @@
 //   ① 主 frame 判定 —— 不在本文件：WKScriptMessageHandler 回调天然保证
 //      sender 为注册了该 handler 的 userContentController 所属 webView，
 //      主 frame 限定在 MessageHandler 内用 message.frameInfo.isMainFrame 完成
-//      （对应 Electron 侧 event.senderFrame === webContents.mainFrame，
+//      （对应 Windows Electron 侧 event.senderFrame === webContents.mainFrame，
 //      renderer-trust.ts 同族语义）；
 //   ② origin 判定 —— isTrustedOrigin()（design 25 §4.4.1 第 2 条：origin ===
 //      当前控制面 origin；期望 origin 只在 ready 帧后放开）；
@@ -35,7 +35,7 @@ enum TrustGuard {
     /// origin 判定：把 urlString 解析为 URLComponents，与期望 origin 按
     /// `scheme://host:port` 精确比较（path/query/fragment 不参与——POC 按
     /// design 25 §4.4.1 第 2 条「origin === 当前控制面 origin」字面执行；
-    /// 对拍：Electron 侧 isTrustedRendererUrl 还限定 pathname == "/" 且无
+    /// 对拍：Windows Electron 侧 isTrustedRendererUrl 还限定 pathname == "/" 且无
     /// query（renderer-trust.ts），若控制面 origin 下出现可注入文档
     /// 面（如 /api/i/* 远端 HTML 直开主 frame）需在此补同款判定）。
     ///
@@ -81,11 +81,11 @@ enum TrustGuard {
     }
 
     /// 文档面判定：A 桥只信任**固定壳文档**——
-    /// 与 Electron `isTrustedRendererUrl`（renderer-trust.ts:20-30）逐条对齐：
+    /// 与 Windows Electron `isTrustedRendererUrl`（renderer-trust.ts:20-30）逐条对齐：
     /// 期望 origin 必须 http(s)、origin 相等、`pathname == "/"`、无 query。
     /// 原因：控制面同一 origin 下还透传远端实例响应（`/api/i/<id>/*`），
-    /// 仅 origin 相等会让被代理的远端 HTML 继承 shim 与全部 77 个 IPC 通道
-    /// （64 invoke + 13 push）。
+    /// 仅 origin 相等会让被代理的远端 HTML 继承 shim 与全部 manifest IPC 通道
+    /// （BridgeManifest.invokeChannels + pushChannels）。
     /// 消息护栏与导航护栏都改用本判定（isTrustedOrigin 保留为 origin 原语）。
     static func isTrustedDocument(_ urlString: String?, expectedOrigin: String) -> Bool {
         guard let urlString, !urlString.isEmpty,
@@ -98,7 +98,7 @@ enum TrustGuard {
         }
         guard isTrustedOrigin(urlString, expectedOrigin: expectedOrigin) else { return false }
         // 与 WHATWG URL 对齐：无路径的 authority-only URL（`http://h:p`）pathname
-        // 等价于 "/"（URLComponents 给空串，Electron `new URL(...).pathname` 给 "/"）。
+        // 等价于 "/"（URLComponents 给空串，Windows Electron `new URL(...).pathname` 给 "/"）。
         let path = actual.path
         return (path.isEmpty || path == "/") && (actual.query ?? "").isEmpty
     }
@@ -115,7 +115,7 @@ enum TrustGuard {
             return false
         }
         if scheme == "mailto" {
-            // 与 Electron 对齐（renderer-trust.ts：`parsed.href !== 'mailto:'`）：
+            // 与 Windows Electron 对齐（renderer-trust.ts：`parsed.href !== 'mailto:'`）：
             // `mailto:?subject=x` 也是有效外链（path 为空但 query 非空）。
             return urlString.lowercased() != "mailto:"
         }

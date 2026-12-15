@@ -161,6 +161,20 @@ export function shouldReloadAfterCrash(reason: string, quitRequested: boolean): 
   return reason !== 'clean-exit' && !quitRequested
 }
 
+/** renderer-gone 是否属于真实异常退出：只有它写 crash-*.log；clean-exit/退出在途不写。 */
+export function shouldWriteRendererGoneCrashReport(reason: string, quitRequested: boolean): boolean {
+  return reason !== 'clean-exit' && !quitRequested
+}
+
+/** 主 frame did-fail-load 是否进入有界恢复：ERR_ABORTED(-3)、退出在途、窗口销毁均忽略。 */
+export function shouldRecoverMainFrameLoadFailure(
+  errorCode: number,
+  quitRequested: boolean,
+  destroyed: boolean,
+): boolean {
+  return errorCode !== -3 && !quitRequested && !destroyed
+}
+
 /**
  * A dead GPU process freezes PAINTING while the renderer's JS keeps running: rAF
  * is serviced through the renderer's own compositor proxy, so the frame probe
@@ -578,7 +592,7 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
     const status: ChamberSettingsStatus = {
       settings: settingsIO.current(),
       // beta 门不是 flavor 的直接函数：Swift 壳还必须在构建期注入两条通道 feed URL（sidecar 收到
-      // --native-updater-beta）；Electron 冻结装配恒 false。组合门在 core，纯函数只回填事实。
+      // --native-updater-beta）；Windows Electron 装配恒 false。组合门在 core，纯函数只回填事实。
       supported: computeSupported(
         hostFacts.platform,
         hostFacts.trayPresent(),
@@ -1005,8 +1019,8 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
   // 'runtime:check' / 'runtime:install' / 'runtime:cleanup-version'）；动作门 =
   // runtimeActionAllowed；宿主叶 = refreshRuntimeEvidence / runStorePruneIfNeeded；
   // restartLocalDsh = PlaneHandle 宿主腿（resolve ≠ success 的白名单判据在注册体）。
-  // 确认对话框 = confirmRuntimeMutation（无窗预检 + edges.showMessage；无窗 → false，
-  // 调用方静默返回当前 state）。runRuntimeCheck 的 quit 门 = quittingLeaf，装配槽在
+  // 确认对话框 = confirmRuntimeMutation（无主窗预检 + edges.showMessage；隐藏/最小化时
+  // parentless 显示，无主窗 → false，调用方静默返回当前 state）。runRuntimeCheck 的 quit 门 = quittingLeaf，装配槽在
   // J 组段尾部赋值——main 侧计时器经 runRuntimeCheckCycle 调用同一实现。
   const confirmRuntimeMutation = async (message: string, detail: string, confirmLabel: string): Promise<boolean> => {
     if (!deps.edges.mainWindowAlive()) return false

@@ -1,26 +1,23 @@
 #!/usr/bin/env node
 /**
- * release-artifacts.mjs —— 双端同 tag 产物清单（design 25 §8.4/§六）
+ * release-artifacts.mjs —— macOS Swift 原生壳产物清单（design 25 §8.4/§六）
  *
- * ARCHIVED（Electron 冻结）：Electron 产物族与
- * `*.yml` feed 不再随发布产出；本模块保留其命名清单作为**复活基线**（`releaseManifest`
- * 仍列出两族，且两族仍在断言里互不碰撞），而 `--check-dir` 只断言实际出货的 native 产物。
- * 冻结前单 tag 下两个 macOS 产物族并存：
- *   Electron 腿（build-macos，既有）：dsh-chamber-electron-<v>-arm64.dmg /
- *     dsh-chamber-electron-<v>-arm64-mac.zip + 更新 feed（latest-mac.yml | beta-mac.yml）
- *   Swift 腿（build-swift）：dsh-chamber-<v>-macos-arm64.dmg /
- *     .zip + Sparkle appcast（双通道：稳定版
- *     appcast-swift.xml，beta 版 appcast-swift-beta.xml——beta 是 GitHub
- *     prerelease，releases/latest 解析不到它，因此 beta appcast 每次发布都覆盖
- *     到**滚动 tag/release**（NATIVE_BETA_ROLLING_TAG）上的同名 asset，beta.N
- *     客户端据此能看到 beta.N+1；appcast 引用的每个 zip 也上传到该滚动
- *     release（enclosure 逐条可下载），且 beta appcast 同时收最新 final 条目
- *     （beta 客户端能看到 final，与 Electron 的 latest.yml 回退对齐）。
+ * 2026-12 用户裁决：macOS 与 Linux Electron 支持均已彻底移除（build-macos /
+ * build-linux 删除、对应打包/签名/公证/feed 配置删除），macOS 只出货 Swift 原生壳，
+ * Electron 仅保留 Windows。因此本模块只描述 Swift 原生壳一族的 Mac 产物，Electron
+ * 产物/feed 不在本清单（Windows 侧由 release.yml build-windows + verify-windows-pack 自检）。
  *
- * 本模块把"产物名不得碰撞 / feed 归属唯一"从散文变成可执行断言（演练清单 +
- * 策略测试共用）：Electron 的名字必含 `-electron`，Swift 原生腿用裸名 `dsh-chamber-`；
- * 冻结前只有 Electron 腿产出 `*.yml` feed（现随 Electron 冻结归档），Swift 腿的更新源是
- * `*.xml` appcast。
+ * Swift 腿（build-swift）：dsh-chamber-<v>-macos-arm64.dmg /
+ *   .zip + Sparkle appcast（双通道：稳定版
+ *   appcast-swift.xml，beta 版 appcast-swift-beta.xml——beta 是 GitHub
+ *   prerelease，releases/latest 解析不到它，因此 beta appcast 每次发布都覆盖
+ *   到**滚动 tag/release**（NATIVE_BETA_ROLLING_TAG）上的同名 asset，beta.N
+ *   客户端据此能看到 beta.N+1；appcast 引用的每个 zip 也上传到该滚动
+ *   release（enclosure 逐条可下载），且 beta appcast 同时收最新 final 条目
+ *   （beta 客户端能看到 final，与 Windows Electron 的 latest.yml 回退对齐）。
+ *
+ * 本模块把产物命名/feed 归属从散文变成可执行断言（演练清单 + 策略测试共用）：
+ * Swift 原生腿用裸名 `dsh-chamber-`，更新源是 `*.xml` appcast。
  *
  * CLI：`node scripts/release/preflight/release-artifacts.mjs <version> [--check-dir <dir>]`。
  * `--check-dir` 进一步断言清单里的 native 产物确实存在于发布腿输出目录——
@@ -32,16 +29,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { isCliEntry } from '../../lib/cli.mjs'
-
-/** Electron mac 腿产物（electron-builder 缺省命名：productName-version-arch[-mac].ext）。 */
-export function electronMacArtifacts(version) {
-  return [`dsh-chamber-electron-${version}-arm64.dmg`, `dsh-chamber-electron-${version}-arm64-mac.zip`]
-}
-
-/** Electron mac 更新 feed（稳定通道 latest / beta 通道 beta，二选一）。 */
-export function electronMacFeed(version) {
-  return version.includes('-') ? `beta-mac.yml` : `latest-mac.yml`
-}
 
 /** Swift 原生壳产物（build-swift：裸名 dsh-chamber-…；更新源 = Sparkle appcast）。 */
 export function nativeMacArtifacts(version) {
@@ -378,23 +365,11 @@ export function assertAppcastAdvertises(
   }
 }
 
-/** 两族产物名必须互不碰撞（防同 tag 上传互相覆盖/--clobber 误删）。 */
-export function assertNoCollision(left, right) {
-  const overlap = left.filter(name => right.includes(name))
-  if (overlap.length > 0) {
-    throw new Error(`产物名碰撞：${overlap.join(', ')}`)
-  }
-  return true
-}
-
-/** 单 tag 完整清单（演练用；不含 .blockmap——finalize 会删除）。 */
+/** 单 tag 完整清单（演练用；不含 .blockmap——finalize 会删除）。macOS Electron 已移除，只剩 Swift 原生壳一族。 */
 export function releaseManifest(version) {
-  const electron = electronMacArtifacts(version)
   const native = nativeMacArtifacts(version)
-  assertNoCollision(electron, native)
   return {
     version,
-    electron: { artifacts: electron, feed: electronMacFeed(version) },
     // 原生壳的更新源是 Sparkle appcast（双通道）：
     // release 腿在 EdDSA 私钥存在时生成 nativeMacFeed(version) 并随 release 上传。
     // 它不是与产物同名的文件，故不进 artifacts（--check-dir 也不强制它存在——
@@ -437,7 +412,7 @@ function main() {
   const manifest = releaseManifest(version)
   console.log(JSON.stringify(manifest, null, 2))
   // 发布腿在 build:swift-app 之后用它断言**实际要上传的** native
-  // 文件名与清单逐字一致（Electron 腿的产物由 build-macos 生成，不在本检查面）。
+  // 文件名与清单逐字一致（macOS 只有 Swift 原生壳这一族；build-macos 已随 macOS Electron 移除）。
   if (checkDir !== null) {
     const missing = missingArtifacts(manifest.native.artifacts, checkDir)
     if (missing.length > 0) {

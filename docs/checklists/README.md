@@ -20,7 +20,7 @@
 
 ## 步骤写法
 
-每步对应一条命令或一个可观察结果。脚本承担机械检查，清单承担执行顺序和人工证据。判据变更先改所属设计或单源，冻结范围以归档登记为准。 [验证门登记](../../scripts/gates/registry/gate-surfaces.json) · [上游触点单源](../../scripts/upstream/registry/registry.json) · [冻结范围](../progress/electron-frozen.md)
+每步对应一条命令或一个可观察结果。脚本承担机械检查，清单承担执行顺序和人工证据。判据变更先改所属设计或单源，Electron 范围（Windows 激活；macOS 与 Linux Electron 已移除）以 [范围登记](../progress/electron-frozen.md) 为准。 [验证门登记](../../scripts/gates/registry/gate-surfaces.json) · [上游触点单源](../../scripts/upstream/registry/registry.json) · [范围登记](../progress/electron-frozen.md)
 
 ## 维护
 

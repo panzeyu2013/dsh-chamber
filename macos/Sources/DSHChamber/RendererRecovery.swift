@@ -6,10 +6,10 @@
 //  installRendererRecovery:605-700）：renderer 崩溃的有界自动重载策略与
 //  sidecar 就绪前的深链缓冲。
 //
-//  与 Electron 版的差异（有意，注释声明）：
+//  与 Windows Electron 的差异（有意，注释声明）：
 //  - WKWebView 无 unresponsive 事件；MainWindowController 以可见页 JS/rAF
 //    探针替代，与 webViewWebContentProcessDidTerminate 共用本策略的预算。
-//  - Electron 用「窗口起点 + 60s 后重置计数」；本策略用 60s 滚动窗口（等价
+//  - Windows Electron 用「窗口起点 + 60s 后重置计数」；本策略用 60s 滚动窗口（等价
 //    上界：60s 内至多 3 次重载），实现更简且无跨窗口状态。
 //
 

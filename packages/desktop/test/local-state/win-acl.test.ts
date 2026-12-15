@@ -8,12 +8,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { userInfo } from 'node:os'
+import { join } from 'node:path'
 import {
   applyWindowsAclTightening,
+  applyWindowsStartupAclTightening,
   buildIcaclsTightenArgs,
   currentWindowsUserName,
   tightenWindowsAcl,
   verifyIcaclsOutput,
+  windowsAclStartupTargets,
 } from '../../win-acl.ts'
 test('buildIcaclsTightenArgs removes inheritance and grants the user full control', () => {
   assert.deepEqual(buildIcaclsTightenArgs('C:\\state\\dir', 'directory', 'alice'), [
@@ -179,4 +182,61 @@ test('verifyIcaclsOutput matches the principal exactly (equality or domain prefi
   assert.equal(verifyIcaclsOutput('C:\\state\\dir xalice:(OI)(CI)(F)', 'alice', 'directory').ok, false)
   // A path fragment ending in the user name is not a principal either.
   assert.equal(verifyIcaclsOutput('C:\\Users\\alice\\state bob:(OI)(CI)(F)', 'alice', 'directory').ok, false)
+})
+
+test('windowsAclStartupTargets: directories first (propagating grant), then secret/config leaves', () => {
+  const paths = {
+    userDataDir: 'C:\\Users\\alice\\AppData\\Roaming\\@dsh-chamber\\desktop',
+    stateRootDir: 'C:\\Users\\alice\\AppData\\Roaming\\@dsh-chamber\\desktop\\state',
+    sshPasswordsFile: 'C:\\Users\\alice\\AppData\\Roaming\\@dsh-chamber\\desktop\\ssh-passwords.json',
+    gatewaySecretsFile: 'C:\\Users\\alice\\AppData\\Roaming\\@dsh-chamber\\desktop\\gateway-secrets.json',
+    chamberSettingsFile: 'C:\\Users\\alice\\AppData\\Roaming\\@dsh-chamber\\desktop\\chamber-settings.json',
+    auditLogFile: 'C:\\Users\\alice\\AppData\\Roaming\\@dsh-chamber\\desktop\\logs\\audit.jsonl',
+  }
+  assert.deepEqual(windowsAclStartupTargets(paths), [
+    { path: paths.userDataDir, kind: 'directory' },
+    { path: paths.stateRootDir, kind: 'directory' },
+    { path: join(paths.userDataDir, 'logs'), kind: 'directory' },
+    { path: paths.sshPasswordsFile, kind: 'file' },
+    { path: paths.gatewaySecretsFile, kind: 'file' },
+    { path: paths.chamberSettingsFile, kind: 'file' },
+    { path: paths.auditLogFile, kind: 'file' },
+  ])
+})
+
+test('applyWindowsStartupAclTightening: win32 tightens existing targets in order, off-win32 is a no-op', () => {
+  const paths = {
+    userDataDir: 'C:\\userData',
+    stateRootDir: 'C:\\userData\\state',
+    sshPasswordsFile: 'C:\\userData\\ssh-passwords.json',
+    gatewaySecretsFile: 'C:\\userData\\gateway-secrets.json',
+    chamberSettingsFile: 'C:\\userData\\chamber-settings.json',
+    auditLogFile: 'C:\\userData\\logs\\audit.jsonl',
+  }
+  const calls: Array<{ path: string; kind: 'directory' | 'file' }> = []
+  const tighten = ((path: string, kind: 'directory' | 'file') => {
+    calls.push({ path, kind })
+    return path.endsWith('gateway-secrets.json')
+      ? { ok: false as const, error: 'icacls denied' }
+      : { ok: true as const }
+  }) as typeof tightenWindowsAcl
+  const existing = new Set([paths.userDataDir, paths.sshPasswordsFile, paths.gatewaySecretsFile])
+  const errors = applyWindowsStartupAclTightening(paths, {
+    platform: 'win32',
+    tighten,
+    exists: (path: string) => existing.has(path),
+  })
+  assert.deepEqual(errors, [paths.gatewaySecretsFile + ' (file): icacls denied'])
+  assert.deepEqual(calls, [
+    { path: paths.userDataDir, kind: 'directory' },
+    { path: paths.sshPasswordsFile, kind: 'file' },
+    { path: paths.gatewaySecretsFile, kind: 'file' },
+  ])
+  calls.length = 0
+  assert.deepEqual(applyWindowsStartupAclTightening(paths, {
+    platform: 'linux',
+    tighten,
+    exists: () => true,
+  }), [], 'POSIX uses mode bits; the win32 startup tightening is an explicit no-op')
+  assert.deepEqual(calls, [], 'off-win32 must never invoke icacls')
 })

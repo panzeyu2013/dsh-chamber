@@ -14,8 +14,10 @@ import type { SettingsBridgeKey } from '../locales.ts'
 import type { UpdateState } from '../ambient/update-bridge.d.ts'
 import { applySettingsPatch, getSettingsStatus, subscribeSettings } from './settings-store.ts'
 import {
+  debugCopyKeys,
   debugFactsCard,
   debugFactsCardVisible,
+  debugInspectionSurface,
   debugStatusKind,
   debugSupported,
   debugToggleDisabled,
@@ -31,6 +33,7 @@ import {
 } from './update-store.ts'
 import {
   betaUpdatesSwitchState,
+  isRestartCancellation,
   restartFailureView,
   updateActionFailureView,
   updateCheckDisabled,
@@ -59,8 +62,6 @@ function blockedCopy(update: UpdateState, t: UpdateTranslate): string {
   switch (classifyBlockedReason(update.installBlockedReason)) {
     case 'native-shell':
       return t('updateInstallBlockedNativeShell')
-    case 'mac-signing':
-      return t('updateInstallBlockedMacSigning')
     default:
       // 未知原因：原样透出（诚实，不编造签名缺失）。
       return t('updateDownloadBlocked', { reason: update.installBlockedReason ?? '' })
@@ -111,9 +112,8 @@ function StatusRow({
 }) {
   const busy = busyKind !== null
   const { phase, latestVersion, downloadPercent, installBlockedReason, releaseUrl } = update
-  // window.dshChamber.platform: Linux never offers the「重启并安装」action
-  // (update-gate — AppImage single-instance race; the quit-install leg stays).
-  const bridgePlatform = typeof window !== 'undefined' ? (window.dshChamber?.platform ?? null) : null
+  // update-gate: only a completed download without installBlockedReason offers
+  // the「重启并安装」action.
   // Real href + preventDefault: the accessible URL hint stays meaningful, but the
   // actual open goes through the allowlisted main-process bridge.
   const releaseLink =
@@ -137,9 +137,7 @@ function StatusRow({
       case 'up-to-date':
         return <p className={css.updateStatusText}>{t('updateUpToDate')}</p>
       case 'available':
-        // On mac WITHOUT a Developer ID signature the auto-install (deferred to quit)
-        // would fail — Squirrel.Mac refuses unsigned updates — so a download is a doomed
-        // install path. The blocked case offers no「更新」button, only the honest manual
+        // A blocked install shape offers no「更新」button, only the honest manual
         // hint + the release page. The main process ALSO refuses download() there.
         return installBlockedReason !== null ? (
           <div className={css.updateStatusLine}>
@@ -149,10 +147,6 @@ function StatusRow({
                 switch (classifyBlockedReason(installBlockedReason)) {
                   case 'native-shell':
                     return t('updateAvailableBlockedNativeShell', { version })
-                  case 'mac-signing':
-                    return update.channel === 'beta'
-                      ? t('updateAvailableBlockedBeta', { version })
-                      : t('updateAvailableBlocked', { version })
                   default:
                     return t('updateAvailableBlockedUnknown', {
                       version,
@@ -194,9 +188,9 @@ function StatusRow({
         // action (main-process quitAndInstall) whenever the restart can hold; quitting
         // alone is not a controllable install flow on every shape. The gate mirrors
         // updater.restartAndInstall() exactly (phase downloaded + no install block + NOT
-        // linux), which the main process also enforces at the IPC boundary. Outcomes:
-        // restart offered / install blocked → manual hint / Linux AppImage → quit-leg text.
-        if (updateRestartAvailable(update.phase, installBlockedReason, bridgePlatform)) {
+        // unsupported platforms), which the main process also enforces at the IPC
+        // boundary. Outcomes: restart offered / install blocked → manual hint.
+        if (updateRestartAvailable(update.phase, installBlockedReason)) {
           // Restart-failure carry: the restart was attempted and FAILED (main keeps phase
           // `downloaded` for restart-only failures, since 'error' would mislabel it as a
           // download failure). Show the restart-specific line with the row's button as retry.
@@ -286,9 +280,12 @@ function StatusRow({
  *
  * 状态来自 settings 投影的 `debugRuntime`（宿主实测回读），**不是** `enabled` 的
  * 回声：缺省 = 本进程尚未应用过 → 「未知」；`inspectable:false` 且带 reason →
- * 「未能开启 + 原因」。平台门 `supported.debugInspectable` 为假（Electron 本版
- * 未接线）时禁用开关并给出原因——绝不呈现一个永远无效的开关。
- * Safari 只能人工打开检查器（无法程序化），故这里只给路径与前置说明。
+ * 「未能开启 + 原因」。平台门 `supported.debugInspectable` 为假（旧主进程 / 未接线
+ * 的壳）时禁用开关并给出原因——绝不呈现一个永远无效的开关。
+ * 文案按平台分面（debug-mode-gate.debugInspectionSurface）：macOS Swift（darwin）与
+ * 无法判定保持 Safari Web Inspector 文案（Safari 只能人工打开检查器，故只给路径与
+ * 前置说明）；Windows Electron 走 DevTools 语义（开启自动打开独立窗口、关闭
+ * 立即关闭），不显示 Safari 提示，只给独立窗口提示与共用的信任边界。
  */
 function DebugModeRow({ t }: { t: UpdateTranslate }) {
   const status = useSyncExternalStore(subscribeSettings, getSettingsStatus)
@@ -300,6 +297,9 @@ function DebugModeRow({ t }: { t: UpdateTranslate }) {
   const runtime = status?.debugRuntime
   const kind = debugStatusKind(runtime, enabled)
   const facts = debugFactsCard({ kind, saving, reason: runtime?.reason })
+  // 平台事实来自桥（process.platform 投影）；载体分类与文案键映射都在纯函数里。
+  const bridgePlatform = typeof window !== 'undefined' ? (window.dshChamber?.platform ?? null) : null
+  const copy = debugCopyKeys(debugInspectionSurface(bridgePlatform))
   const factsVisible = debugFactsCardVisible({
     supported,
     enabled,
@@ -324,7 +324,7 @@ function DebugModeRow({ t }: { t: UpdateTranslate }) {
         <div className={css.generalCardText}>
           <span className={css.generalFieldLabel}>{t('debugModeLabel')}</span>
           {/* 未水合时能力事实未知：不得断言「当前壳不支持」（那是把未知说成已知）。 */}
-          <p className={css.generalHint}>{!hydrated || supported ? t('debugModeDesc') : t('debugModeUnsupported')}</p>
+          <p className={css.generalHint}>{!hydrated || supported ? t(copy.descKey) : t('debugModeUnsupported')}</p>
         </div>
         <span className={css.generalSwitchBox}>
           <Switch checked={enabled} label={t('debugModeLabel')} disabled={disabled} onChange={onToggle} />
@@ -343,7 +343,7 @@ function DebugModeRow({ t }: { t: UpdateTranslate }) {
               aria-live="polite"
             >
               {facts.statusKey === 'debugModeStatusOn'
-                ? t('debugModeStatusOn')
+                ? t(copy.statusOnKey)
                 : facts.statusKey === 'debugModeStatusError'
                   ? t('debugModeStatusError', { reason: facts.reason ?? t('generalUnavailable') })
                   : t('debugModeStatusUnknown')}
@@ -351,9 +351,9 @@ function DebugModeRow({ t }: { t: UpdateTranslate }) {
           )}
           {facts.showEnableHints && (
             <>
-              {/* 不做菜单路径的编造：WKWebView 在 Safari「开发」下的落点是 app 名（本页
-                  拿不到），精确路径与实测值写在宿主日志行（[shell] 调试模式已开启）。 */}
-              <p className={css.generalHint}>{t('debugModeSafariHint')}</p>
+              {/* Safari 不做菜单路径的编造：WKWebView 在 Safari「开发」下的落点是 app 名
+                  （本页拿不到）；Electron 给独立窗口提示。信任边界两载体都显示。 */}
+              <p className={css.generalHint}>{t(copy.hintKey)}</p>
               {/* 信任边界写在开关旁边：本机任意程序可读页面 + 注入 JS。 */}
               <p className={css.generalHint}>{t('debugModeWarning')}</p>
             </>
@@ -496,11 +496,16 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
     // ok → quitAndInstall armed: the app is on its way out, so keep the button
     // disabled (the main-process single-flight would refuse a second click anyway).
     // Only a refused/failed call re-enables the row for an in-place retry.
-    // Failure split (P20-B): fullscreen-timeout keeps the retry row and surfaces the
-    // dedicated copy; every other refusal is mapped by updateActionFailureView().
+    // Failure split (P20-B): user cancellation of the install-task prompt is silent
+    // (busy already released, no refusal row / console refusal); fullscreen-timeout keeps
+    // the retry row and surfaces the dedicated copy; every other refusal is mapped by
+    // updateActionFailureView().
     void requestUpdateRestart(revision).then(result => {
       if (result.ok) return
       setBusyKind(null)
+      // 取消任务保护确认框不是拒绝：主进程返回 update-tasks-cancelled（updater 不写
+      // restartFailureText、不假成功），这里静默收掉 busy，不落拒绝行与 console 拒绝。
+      if (isRestartCancellation(result.error)) return
       if (restartFailureView(result.error) === 'fullscreen-timeout') {
         setRestartError(result.error)
         return
@@ -535,7 +540,7 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
   const currentVersion = update?.currentVersion ?? bridgeVersion
   // Manual check gates: no bridge yet, an action in flight, a phase that already
   // owns the flow (checkImpossible — mirrors main's runCheck() gates), or a platform
-  // where the main process refuses checks outright (linux — no installer feed).
+  // where the main process refuses checks outright (unsupported non-Windows hosts).
   const checkDisabled =
     update === null ||
     checking ||

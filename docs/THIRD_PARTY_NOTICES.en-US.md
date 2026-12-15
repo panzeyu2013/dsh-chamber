@@ -17,8 +17,8 @@ Generated with `npm run gen:notices`.
 | `anser` | 2.3.5 | MIT |
 | `clsx` | 2.1.1 | MIT |
 | `diff` | 9.0.0 | BSD-3-Clause |
-| `electron` | 43.4.0 | MIT |
-| `electron-builder` | 26.15.3 | MIT |
+| `electron` | 44.11.5 | MIT |
+| `electron-builder` | 26.17.0 | MIT |
 | `electron-updater` | 6.8.9 | MIT |
 | `immer` | 10.1.1 | MIT |
 | `katex` | 0.16.47 | MIT |

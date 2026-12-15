@@ -16,8 +16,13 @@ final class HiddenPageStatePushes: @unchecked Sendable {
     }
 
     private static let batchSize = 32
-    private static let runtime = "dsh-chamber:runtime-state-changed"
-    private static let update = "dsh-chamber:update-state-changed"
+    /// A 桥 push 通道名（与生成的 BridgeManifest.pushChannels 锁步；见
+    /// BridgeManifestConsistencyTests.testNativeChannelConstantsLockstepWithManifest）。
+    static let runtimeStateChannel = "dsh-chamber:runtime-state-changed"
+    static let updateStateChannel = "dsh-chamber:update-state-changed"
+    static let notificationOpenChannel = "dsh-chamber:notification-open"
+    static let deepLinkIntentChannel = "dsh-chamber:deep-link-intent"
+    static let sshStatusChannel = "desktop_ssh_status_changed"
     private static let updateSnapshotPhases: Set<String> = [
         "idle", "checking", "available", "blocked-available", "downloading", "downloaded", "installing",
     ]
@@ -30,13 +35,13 @@ final class HiddenPageStatePushes: @unchecked Sendable {
     private var scheduled: UInt64?
 
     static func isIntent(_ event: String) -> Bool {
-        event == "dsh-chamber:notification-open" || event == "dsh-chamber:deep-link-intent"
+        event == notificationOpenChannel || event == deepLinkIntentChannel
     }
 
     static func isQueued(_ event: String) -> Bool {
         // Roster invalidation must reach the page before any later click
         // or deep link, even when a batch of status updates is suspended.
-        event == runtime || event == update || event == "desktop_ssh_status_changed"
+        event == runtimeStateChannel || event == updateStateChannel || event == sshStatusChannel
     }
 
     /// Called before scheduling a main-thread task. Other channels keep their
@@ -84,9 +89,12 @@ final class HiddenPageStatePushes: @unchecked Sendable {
     /// channel. Only known snapshots may wait for the next visible phase.
     private static func snapshot(_ push: Push) -> AnyCodable? {
         guard case .object(let state) = push.payload else { return nil }
-        if push.event == runtime { return push.payload }
-        guard push.event == update, case .string(let phase) = state["phase"], updateSnapshotPhases.contains(phase),
-            state["restartFailureText"] == nil, state["failureKind"] == nil
+        if push.event == runtimeStateChannel { return push.payload }
+        guard push.event == updateStateChannel,
+            case .string(let phase) = state["phase"],
+            updateSnapshotPhases.contains(phase),
+            state["restartFailureText"] == nil,
+            state["failureKind"] == nil
         else { return nil }
         return push.payload
     }
@@ -136,7 +144,7 @@ final class HiddenPageStatePushes: @unchecked Sendable {
 
     private func drainDeferred() -> [Push] {
         guard !deferred.isEmpty else { return [] }
-        return [Self.runtime, Self.update].compactMap { event in
+        return [Self.runtimeStateChannel, Self.updateStateChannel].compactMap { event in
             deferred.removeValue(forKey: event).map { (event, $0) }
         }
     }

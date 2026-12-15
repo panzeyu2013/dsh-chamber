@@ -18,7 +18,7 @@ import Foundation
 public enum ControlPlanePort {
     /// 装配态缺省（design 25 §3.3 A3；DSH_CHAMBER_SHELL_PORT 可覆盖）。
     public static let packagedDefault = 17500
-    /// dev 缺省起点（Electron DSH_CHAMBER_ELECTRON_DEV 同起点）。
+    /// dev 缺省起点（Windows Electron DSH_CHAMBER_ELECTRON_DEV 同起点）。
     public static let devDefault = 17520
     /// dev 退避尝试次数（free-port.ts 缺省 200）。
     public static let devProbeAttempts = 200
@@ -38,7 +38,7 @@ public enum ControlPlanePort {
         public var port: Int
         public var source: Source
         /// 降级说明（loud 打印用）。非法显式端口 / 退避耗尽一律
-        /// **降级不致命**，对齐 Electron `resolveControlPlanePort()`
+        /// **降级不致命**，对齐 Windows Electron `resolveControlPlanePort()`
         /// （`shell-core.ts:425-442`：忽略非法值 + 退避耗尽回退系统临时端口 0）。
         public var notices: [String] = []
     }
@@ -117,7 +117,7 @@ public enum ControlPlanePort {
     }
 
     /// 系统临时端口（bind 0 → getsockname 取实际端口 → 立即释放）：与
-    /// Electron 的 `findFreePort` 失败回退（`port 0`，shell-core.ts:437-441）同语义。
+    /// Windows Electron 的 `findFreePort` 失败回退（`port 0`，shell-core.ts:437-441）同语义。
     /// 与区间探测同一 bind-and-release 内核（free-port.ts probePort）。
     public static func probeEphemeralPort() -> Int? {
         probeBind(0)

@@ -4,14 +4,19 @@
  * Why this exists: the tag always points at a commit that was pushed to `main`
  * first, so a tag run only repeats work on the identical SHA. "A release cannot
  * ship an untested commit" rests on this proof. Release consumes the Linux
- * package checks and the macOS test legs from the exact SHA on `main`.
- * The Windows/Linux desktop
- * legs are ARCHIVED with the Electron flavor (frozen): they are not part
- * of the required set.
+ * package checks, the macOS Swift test leg and the Windows Electron legs
+ * (test-windows / test-windows-pack) from the exact SHA on `main`. The Linux
+ * jobs remain generic shared CI (test-linux-checks / test-linux-build /
+ * test-packages). macOS Electron and Linux Electron were removed (2026-12):
+ * there is no Electron macOS or Linux desktop job/step in the required set.
+ * The generic Linux `test-linux-build` job still runs the cross-platform Windows
+ * Electron compiled-artifact smoke steps (build:preload / build:control-plane /
+ * verify-electron-artifacts); those compile and exercise Windows Electron artifacts,
+ * not a Linux Electron app.
  *
  * This gate asserts the proof directly: the release
  * commit must carry a COMPLETED, SUCCESSFUL `ci.yml` push run on `main` whose
- * Linux checks, shared builds, package shards and macOS jobs all succeeded AND whose
+ * Linux checks, shared builds, package shards, macOS and Windows jobs all succeeded AND whose
  * load-bearing steps actually ran (REQUIRED_JOB_STEPS — job names alone can
  * stay green after `swift test` or a leg step is deleted, and a classifier-
  * skipped step can never prove a release). A run still in
@@ -34,9 +39,10 @@ import { isCliEntry, sleep } from '../../lib/cli.mjs'
 import { loadGateRegistry, CI_JOB_IDS, CI_PACKAGE_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
 import { argv, env, exit } from 'node:process'
 
-/** Required push evidence on the release SHA: the Linux chain and macOS
- * XCTest, Darwin lock and bridge lockstep. The release job builds and verifies
- * its own native packaging outputs. */
+/** Required push evidence on the release SHA: the Linux chain, macOS Swift
+ * XCTest + bridge lockstep, and the Windows Electron contract + packaging
+ * rehearsal legs. The release job builds and verifies its own native Swift /
+ * Windows packaging outputs. */
 export const REQUIRED_JOBS = [...CI_JOB_IDS]
 
 /**
@@ -59,10 +65,12 @@ const NON_GATE_STEPS = {
   'test-linux-checks': ['Assert lockfile not rewritten', CI_PACKAGE_CHECK_STEPS.typecheck],
   'test-linux-build': [
     'Assert lockfile not rewritten',
+    'Host package builds',
     'Renderer build',
     'Renderer page bundle carries the SVG scope code',
-    'Host package builds',
+    'Desktop preload build',
     'Desktop build sub-steps',
+    'Electron compiled artifacts smoke (control-plane boot + preload surface)',
     'Third-party notices current',
     'Gateway package build and installed CLI smoke',
   ],
@@ -70,6 +78,13 @@ const NON_GATE_STEPS = {
     CI_PACKAGE_JOB_IDS.map(job => [job, ['Assert lockfile not rewritten', CI_PACKAGE_CHECK_STEPS.tests]]),
   ),
   'test-macos': [CI_MACOS_VERIFICATION_STEP],
+  'test-windows': ['Assert lockfile not rewritten', 'Windows contract tests (win32 suites)'],
+  'test-windows-pack': [
+    'Assert lockfile not rewritten',
+    'Windows packaging rehearsal',
+    'Windows Electron compiled artifacts smoke (control-plane boot + preload surface)',
+    'Verify packaged Windows app rehearsal',
+  ],
 }
 
 /**

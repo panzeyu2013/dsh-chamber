@@ -46,6 +46,9 @@ const GROUPS = {
     // rc.2 座席锁（裁决 D-01 = B）：官方 files 洞的声明形状 + 我方自有 id 占座 +
     // owner absolutePath 优先（纯路径判定在 launch-flow/open-in-path.test.ts）。
     'test/ui-lock/files-seat-declaration.test.ts',
+    // Artifact carriers: upstream dshDesktop.fileActions/fileDrag preferred,
+    // Swift dshChamber.artifactTransfer fallback, Swift-only office preview.
+    'test/ui-lock/artifact-carrier.test.ts',
   ],
   // session-health: the conversation stream-health ladder (error ⇒ automatic
   // heal; parked loading ⇒ stall notice — the page delivery ladder re-issues it)

@@ -162,22 +162,6 @@ export function isAllowedBrowserFrameUrl(url: string): boolean {
 }
 
 /**
- * Download gate: only the shell's own blob exports (document previews / file
- * save arm) may reach the download manager; every other child-frame download is
- * cancelled. `item.getURL()` carries no initiator-frame attribution, so this is
- * intentionally a URL-prefix check (defense in depth; the sandbox has no
- * allow-downloads).
- */
-export function isAllowedBrowserDownloadUrl(url: string, controlPlaneOrigin: string): boolean {
-  if (!url.startsWith('blob:')) return false
-  try {
-    return new URL(url).origin === new URL(controlPlaneOrigin).origin
-  } catch {
-    return false
-  }
-}
-
-/**
  * Map an Electron did-fail-load error code onto the v2 frame-error projection.
  * ERR_ABORTED (-3) is a superseded child navigation, not a page failure: null
  * clears/keeps the record projection unchanged.

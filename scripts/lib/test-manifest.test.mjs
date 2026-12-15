@@ -746,11 +746,7 @@ const MANIFEST_SPECIFIC_WIRING = {
     /platformFiles: \{ win32: WIN32_FILES \}/u,
   ],
   desktop: [
-    // Electron freeze: the default leg rides the frozen group through
-    // platformFiles.frozen, and the --frozen leg hands GROUPS back as 'rest'; both
-    // shapes are pinned so a forgotten FROZEN_GROUPS registration fails here.
-    /platformFiles: \{ win32: WIN32_FILES, macos: MACOS_FILES, frozen: flatFiles\(FROZEN_GROUPS\) \}/u,
-    /platformFiles: \{ win32: WIN32_FILES, macos: MACOS_FILES, rest: flatFiles\(GROUPS\) \}/u,
+    /platformFiles: \{ win32: WIN32_FILES, macos: MACOS_FILES \}/u,
     /zeroTestAllowlist: ZERO_TEST_ALLOWLIST/u,
     /requireNoSkipsLegs: \['macos'\]/u,
     /allowPlatformFilesOutsideGroups: true/u,
@@ -790,4 +786,3 @@ test('every package manifest is a wired data table for the shared runner', () =>
     for (const pattern of patterns) assert.match(source, pattern, name + ': manifest wiring drifted')
   }
 })
-

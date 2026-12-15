@@ -324,11 +324,12 @@ export function SidebarRoot({
   }, [owner, chamberNavigationScope, ctxValue, requestTodoOpen])
   useSidebarNavigation(chamberInstanceId, region, wide, renderNavigation)
 
-  // macOS 隐藏标题栏（红绿灯浮在侧栏顶，Swift 壳 titlebarAppearsTransparent；上游官方
+  // macOS Swift 隐藏标题栏（红绿灯浮在侧栏顶，Swift 壳 titlebarAppearsTransparent；上游官方
   // 桌面 titleBarStyle:'hiddenInset' 同形）：该带与红绿灯同一行，展开/折叠两态都把面板
   // 开关停在这一行——上游同一块（ui-sidebar SidebarRoot.tsx 的 darwin 分支）；chamber
-  // fork 补齐该带，字标与红绿灯同行（web 无窗控件，同一布局看着正常）。
-  // 判定读壳写的 <html data-platform>（Electron preload / Swift bridge-shim 的
+  // fork 补齐该带，字标与红绿灯同行（web 无窗控件，同一布局看着正常）。Windows Electron
+  // 使用自有标题栏（[data-windows-titlebar]/AppFrame），不走这条 darwin 分支。
+  // 判定读壳写的 <html data-platform>（Windows Electron preload / Swift bridge-shim 的
   // markDocumentPlatform，documentStart 注入 + DOMContentLoaded 兜底）；侧栏经 client-plugin
   // 图加载后才挂载，此刻标记必已就位，故渲染期直读即可（上游同款读法）。
   const darwinDesktop = isDarwinDesktop()
@@ -391,16 +392,16 @@ export function SidebarRoot({
       )}
       style={wide ? { width: collapsed ? lastWideWidth.current : width } : undefined}
     >
-      {/* macOS 隐藏标题栏：带内只有面板开关（红绿灯由原生窗画在同一行的左端）。带与
-          logo 行都打 data-window-drag：Swift 壳据此把按下的行转成原生窗口拖拽
-          （ShellWindowDrag.swift），Electron 腿据此走 ui-web base.css 的 app-region
-          规则（与上游 CHROME_ROWS 清单同形）。 */}
+      {/* macOS Swift 隐藏标题栏：带内只有面板开关（红绿灯由原生窗画在同一行的左端）。
+          带与 logo 行都打上游同款 data-window-drag 标记（与 CHROME_ROWS 清单同形）：
+          Swift 壳据此把按下的行转成原生窗口拖拽（ShellWindowDrag.swift）；Windows
+          Electron 的窗口拖拽面是自有标题栏（[data-windows-titlebar]/AppFrame），不读该标记。 */}
       {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
 
       <div className={css.logoRow} data-window-drag>
         {/* 展开时 wordmark 兼作 New Session 快捷方式（rail 的展开入口在 toggle 内）。
-            darwin 的字标是窗口拖拽面（壳把按下的行转成原生拖拽），故与上游同款退化为
-            不可点的 span；其余平台是带键帽提示的按钮。 */}
+            macOS Swift 的字标是窗口拖拽面（ShellWindowDrag 把按下的行转成原生拖拽），
+            故与上游同款退化为不可点的 span；其余平台是带键帽提示的按钮。 */}
         {wide && (darwinDesktop || !canStartSession ? (
           <span className={css.brand}>{brandIdentity}</span>
         ) : (

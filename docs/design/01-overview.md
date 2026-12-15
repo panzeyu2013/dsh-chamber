@@ -1,8 +1,7 @@
 # dsh-chamber 设计总览（v1：多来源会话统一导航）
 
 > **设计体系入口与索引（v1）**——dsh-chamber = dsh 的
-> **桌面连接管理器**：原生壳包装 dsh 官方前端（当前出货 = macOS Swift 原生壳；Electron flavor 已冻结归档，
-> 见 [../progress/electron-frozen.md](../progress/electron-frozen.md)），本地实例与远程服务器**同等接入**；
+> **桌面连接管理器**：原生壳包装 dsh 官方前端（macOS = Swift 原生壳，[design 25](./desktop/25-macos-swift-native-shell.md)；Windows = Electron 壳，[design 23](./desktop/23-windows-support.md)；Electron 仅支持 Windows；macOS Electron 与 Linux Electron 支持均已移除（[ADR-0008](./decisions/0008-remove-macos-electron-keep-linux.md)、[ADR-0009](./decisions/0009-remove-linux-electron-windows-only.md)）），本地实例与远程服务器**同等接入**；
 > 界面 = **dsh 官方前端源码复用自建**，首屏即 dsh 主界面，**多来源 session/workspace
 > 在 dsh 原生侧边栏平等呈现**（仅按来源分类、远程以颜色标注——
 > codex 式"导航统一、执行按来源路由"）；未完成门禁见 `scripts/gates/registry/gate-surfaces.json` 与各 owning design 的已知限制段。
@@ -75,12 +74,12 @@ roster 来自该 session 所属实例，选择结果写回该实例。因此"本
 
 | 域 | 处置 | 依据 |
 |---|---|---|
-| 认证/审计（统一登录/Passkey/会话 cookie/client token/审计 SQLite） | **从桌面/control-plane 移除；gateway 入口认证 + 桌面 S22/S24 受限形态为有界例外** | loopback-only 是桌面 v1 安全面；design 17 的独立公网进程必须有认证（默认；`--no-auth` 为有界偏差），但不提供 control-plane 审计域。**design 17 有界例外**：S22——桌面凭据经 safeStorage 加密落盘（`<userData>/gateway-secrets.json` schema v3 target binding，不可用时回退 0600 明文）；S24——桌面/gateway 轻量非秘密审计（连接/认证事件）。两者都不构成域回流：凭据仅表单瞬时 write-only 输入，永不由主进程返回/回填或持久化到 renderer，也不进注册表/日志；审计永不回流匿名控制面 |
+| 认证/审计（统一登录/Passkey/会话 cookie/client token/审计 SQLite） | **从桌面/control-plane 移除；gateway 入口认证 + 桌面 S22/S24 受限形态为有界例外** | loopback-only 是桌面 v1 安全面；design 17 的独立公网进程必须有认证（默认；`--no-auth` 为有界偏差），但不提供 control-plane 审计域。**design 17 有界例外**：S22——桌面凭据经 safeStorage 加密落盘（`<userData>/gateway-secrets.json` schema v3 target binding；Windows Electron 启动不可用时拒绝明文镜像、仅内存驻留，Swift 无适配器时走已登记的 0600 明文回退；运行期加密失效 fail-closed）；S24——桌面/gateway 轻量非秘密审计（连接/认证事件）。两者都不构成域回流：凭据仅表单瞬时 write-only 输入，永不由主进程返回/回填或持久化到 renderer，也不进注册表/日志；审计永不回流匿名控制面 |
 | 控制面薄壳聊天/会话列表/审批弹窗 | **移除** | dsh 官方前端复用取代 |
 | 控制面会话运行时/统一索引/交互管线 | **移除** | 各实例前端 runtime 自有（N-ctx） |
 | 连接注入适配器 / broker / 绑定 | **移除** | 远程实例由桌面主进程注册表管理，不再 seed 控制面 |
 | 协议层深挖文档/委托映射独立文档 | **移除（文档）** | 协议细节以 dsh 自身 wire 与 vendor 源码为权威；处置映射并入本文 §4 |
-| walkthrough、通知中心、MCP、文件夹/笔记、web 预览、目标/终端渲染等宿主 UI 职责面 | **仍移出**；「web 预览」裁决见下：design 28 v3 是**右栏浏览器的有界例外**：Swift 原生 guest 载体（每 tab 一个子 WKWebView、独立 web content process，[ADR-0004](./decisions/0004-swift-guest-per-tab.md)），不是 web 预览域回流 | 宿主原生覆盖，控制面只接入/服务 |
+| walkthrough、通知中心、MCP、文件夹/笔记、web 预览、目标/终端渲染等宿主 UI 职责面 | **仍移出**；「web 预览」裁决见下：design 28 v3 是**右栏浏览器的有界例外**：双 flavor 原生 guest 载体（macOS Swift 每 tab 子 WKWebView、独立 web content process；Windows Electron 每 tab 子 WebContentsView；Swift 载体决策见 [ADR-0004](./decisions/0004-swift-guest-per-tab.md)，Windows 对偶见 design 23 §3），不是 web 预览域回流 | 宿主原生覆盖，控制面只接入/服务 |
 | 跨会话调度/审批通知投影 | **桌面移出；gateway 有界例外** | design 17 只消费控制帧/权威摘要并驱动既有 dsh API；不消费 session 内容、不实现聊天 runtime。gateway 编排面整体剥离——审批/提问经侧边栏既有事实通道呈现（与本地/ssh 实例同一通道），调度/会话索引/服务器侧 worktree 记录/功能开关全部移除；gateway 只剩认证壳 + 反代 + runtime 管理（design 18 §9）+ 凭据面板 + 种子注册表（宿主包由桌面同步；移动适配包已退役，design 17 §10/§18）+ **只读插件投影**（`GET …/installed`；install/remove/materialize/tasks 写面已退役，读契约见 design 21 §6.2/§6.3） |
 | git/GitHub | **插件化** | design 08 的 seed Git Remote 是唯一实现（本地/ssh/gateway 同通道，宿主包由控制面/远程同步/gateway 种子注入）；P5b 的官方 `forge-bundle` 是实例内**官方工作树 UI 面**（opt-in；GitHub provider 由 overlay 关闭；仅 worktree UI/本地 diff，不新增 chamber 执行面）；gateway 服务器侧 worktree 记录已随编排面剥离 |
 

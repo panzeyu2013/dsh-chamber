@@ -511,8 +511,8 @@ test('missing sidecar and inputs under the old app fail before replacement', asy
 test('⑳ G38 缺图标 fail closed：装配与 dry-run 计划都不接受无图标 .app', async () => {
   const out = tempOut()
   try {
-    // electron-builder 在缺 mac.icon 时抛 InvalidConfigurationError；Swift 装配
-    // 必须同样致命，否则能签名打包出无图标 .app。
+    // Swift 装配必须拒绝无图标 .app（macOS Electron 已移除，electron-builder 的
+    // 历史行为仅作对照），否则能签名打包出无图标 .app。
     const missing = path.join(out, 'no-such-icon.icns')
     await assert.rejects(
       runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([

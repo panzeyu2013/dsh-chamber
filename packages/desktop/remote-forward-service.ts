@@ -220,7 +220,7 @@ export interface RemoteForwardService extends ForwardIpcService {
   retireSource(sourceId: string): Promise<ForwardRetireResult>
   /** v2 renderer-lifecycle revoke: close every record a renderer consumer holds. */
   revokeAttached(): Promise<number>
-  /** Diagnostic projection (per-record frameError; frozen Electron renderer only — never page text). */
+  /** Diagnostic projection (per-record frameError; Windows Electron renderer only — never page text). */
   noteFrameErrorForUrl(url: string, frameError: ForwardFrameError | null): Promise<number>
   /** App exit / sidecar shutdown: close every child (best effort, never throws). */
   dispose(): Promise<void>
@@ -639,10 +639,12 @@ function authorizeOptions(source: ForwardSource, targetPort: number, sshPort: nu
 }
 
 /**
- * One native confirmation, then the browser permission is remembered — but only
- * for the SAME source incarnation: a retarget during the dialog (or a source
- * replaced behind it) yields false, and the registrar's post-await proof then
- * turns the call into source_changed.
+ * One native confirmation (parented to the visible main window when there is one;
+ * parentless while hidden-to-tray/minimized, handled by the Electron edge's
+ * showMessage), then the browser permission is remembered — but only for the SAME
+ * source incarnation: a retarget during the dialog (or a source replaced behind it)
+ * yields false, and the registrar's post-await proof then turns the call into
+ * source_changed.
  */
 async function authorizeForward(
   ctx: ShellIpcCtx,

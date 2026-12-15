@@ -57,7 +57,7 @@ final class NavigationDecisionTests: XCTestCase {
             .download, "壳文档 URL 带 download 属性也走下载")
         XCTAssertEqual(
             decide("https://evil.example/file.zip", shouldPerformDownload: true),
-            .download, "外链下载静默落盘下载目录（不装载、不开浏览器；与 Electron 默认下载同向）")
+            .download, "外链下载静默落盘下载目录（不装载、不开浏览器；Swift 壳按 Chromium 默认下载路径落盘）")
         XCTAssertEqual(
             decide("blob:http://127.0.0.1:17500/abc", shouldPerformDownload: true),
             .download, "blob URL 导出（如有）同样转下载")
@@ -152,7 +152,7 @@ final class NavigationDecisionTests: XCTestCase {
     }
 
     /// 子 frame 同源 URL 也不再按 origin 收紧——§16.11 覆盖 §16.8 的「任何 frame
-    /// cancel」以对齐 Electron `isAllowedBrowserFrameUrl`（任意 http(s)）；桥面安全
+    /// cancel」以对齐 Windows Electron `isAllowedBrowserFrameUrl`（任意 http(s)）；桥面安全
     /// 由「shim 只注主 frame + 消息围栏丢弃非主 frame」保证，不依赖这条 origin 规则。
     /// 服务端的 frame-ancestors 'none'/XFO DENY 仍在响应侧兜底应用自身文档。
     func testSubframeAllowsSameOriginDocumentsWithoutBridge() {
@@ -170,7 +170,7 @@ final class NavigationDecisionTests: XCTestCase {
             "主 frame 壳文档仍放行")
     }
 
-    /// 子 frame 仍拒 credentials（userinfo）——与 Electron isAllowedBrowserFrameUrl 的
+    /// 子 frame 仍拒 credentials（userinfo）——与 Windows Electron isAllowedBrowserFrameUrl 的
     /// username/password 判定同义：壳从不构造或接受凭据型 frame target。
     func testSubframeRejectsCredentialedURLs() {
         let reason = "子 frame 带凭据 URL"
@@ -193,7 +193,7 @@ final class NavigationDecisionTests: XCTestCase {
                 URL(string: "https://example.com/")!))
     }
 
-    /// 子 frame 的非 web scheme 拒绝（与 Electron 子 frame 门「仍拒非 web scheme」
+    /// 子 frame 的非 web scheme 拒绝（与 Windows Electron 子 frame 门「仍拒非 web scheme」
     /// 同义）：file:/javascript:/data:/chrome:/ftp:/mailto:/自定义 scheme。
     func testSubframeRejectsNonWebSchemes() {
         let reason = "非 http(s) scheme"
@@ -227,7 +227,7 @@ final class NavigationDecisionTests: XCTestCase {
         XCTAssertEqual(decide("about:blank#frag", isMainFrame: false), .allow)
         XCTAssertEqual(
             decide("about:srcdoc", isMainFrame: false), .allow,
-            "<iframe srcdoc> 的文档 URL（与 Electron about 分支一致）")
+            "<iframe srcdoc> 的文档 URL（与 Windows Electron about 分支一致）")
         XCTAssertEqual(
             decide("about:config", isMainFrame: false),
             .cancel(reason: "非 http(s) scheme"))

@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// 打包态路径解析集中在 `PackagedLayout`（纯函数、可单测）：装配态
     /// node/sidecar/userData/vendor-dsh 都按 `<App>/Contents/Resources/...`
-    /// 与 Electron 同根 userData 解析，`DSH_CHAMBER_SHELL_*` 环境变量始终优先。
+    /// 与 Windows Electron 同根 userData 解析，`DSH_CHAMBER_SHELL_*` 环境变量始终优先。
     /// dev 态 sidecar 脚本相对仓库根的位置（自当前工作目录向上查找）。
     /// dev 缺省指向真实 sidecar-entry.ts，不做 sidecar-stub 桩回退
     /// （桩不开 A 桥 gate、字段形状与 shim 矛盾，是「另一条矛盾路径」）。
@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             shellLog("[shell] 收到二次启动转发深链 (raw)")
             self?.deepLinks.enqueue(raw)
         }
-        // 二次启动显窗请求（Electron second-instance 的 showMainWindow 对偶）。
+        // 二次启动显窗请求（Windows Electron second-instance 的 showMainWindow 对偶）。
         // 跨进程无法替目标实例 order-in 已隐藏的窗口（NSRunningApplication.activate
         // 只激活应用、不带出隐藏窗口），因此 secondary 发这条本壳私有通知，primary
         // 收到后走既有恢复链（makeKeyAndOrderFront + deminiaturize + activate）。
@@ -150,11 +150,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
         let isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
         if isPackaged { shellLog("[shell] 装配态（.app）——按 Contents/Resources 解析缺省路径") }
-        // userData 根（与 Electron 打包实根同根）：无论 sidecar 形状都要
+        // userData 根（与 Windows Electron 打包实根同根）：无论 sidecar 形状都要
         // 读 chamber-settings.json，故提前解析（lockDir 仍只给真实 sidecar 形状）。
         let stateDir = PackagedLayout.resolveUserData(
             env: env, home: NSHomeDirectory(), isPackaged: isPackaged)
-        // 原生壳落盘日志（<userData>/logs/shell.log）。Electron 侧无
+        // 原生壳落盘日志（<userData>/logs/shell.log）。Windows Electron 侧无
         // 对应文件（其唯一日志目录是控制面管理的 state/host-logs/<port>.log），
         // 完整路径核实见 ShellLog 头注释。配置点尽可能早——启动、sidecar、
         // 导航失败、更新相位、退出链的关键行都在其后。
@@ -173,8 +173,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if Bundle.main.bundleIdentifier != nil {
             let center = UNUserNotificationCenter.current()
             center.delegate = self
-            // 授权时机：与 Electron 一致，延后到**首次通知**
-            // 才向系统申请权限——首启即弹框时用户还没收到任何通知。
+            // 授权时机：延后到**首次通知**才向系统申请权限——首启即弹框时用户
+            // 还没收到任何通知。
             // 授权请求发生在真正调度第一条通知时（SwiftEdgeHostLegs），这里只
             // 接线 delegate（前台展示 + click 回灌）。
             shellLog("[shell] 通知 delegate 已接线（授权在首次通知时请求）")
@@ -204,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // ① Node 路径：DSH_CHAMBER_SHELL_NODE_BIN（须可执行）→ 装配态自带
         //    <Resources>/sidecar/primary-runtime/dependencies/node/bin/node（payload 内
         //    唯一 Node，单 Node 裁决）→ dev PATH node。皆无 → fatal（绝不 spawn 裸
-        //    node，也绝不拿另一个 app 的 Electron 二进制顶替）。
+        //    node，也绝不拿其他 Electron 应用（或其他 app）的二进制顶替）。
         let nodePath: String
         do {
             nodePath = try PackagedLayout.resolveNode(
@@ -379,19 +379,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
 
-        // ③ 子进程环境：node 路径 basename 含 "dsh-chamber"（即 Electron 二进制）
-        //    时注入 ELECTRON_RUN_AS_NODE=1（写进传给子进程的 process environment）
+        // ③ 子进程环境：Node 路径只能来自 PackagedLayout.resolveNode
+        //    （显式 env → 装配态 payload Node → dev PATH node）；macOS 只出货 Swift 壳，
+        //    不再存在其他应用二进制当 Node 的兼容分支。
         var childEnv = env
         // 应用会话 ID 不含秘密，sidecar 崩溃重启时复用，退出应用后重新生成。
         childEnv["DSH_CHAMBER_APP_SESSION_ID"] = UUID().uuidString.lowercased()
         if compiledSidecar {
             childEnv["DSH_CHAMBER_SIDECAR_COMPILED"] = "1"
             shellLog("[shell] 注入 DSH_CHAMBER_SIDECAR_COMPILED=1（装配态 control-plane 相对入口）")
-        }
-        let nodeBasename = (nodePath as NSString).lastPathComponent
-        if nodeBasename.contains("dsh-chamber") {
-            childEnv["ELECTRON_RUN_AS_NODE"] = "1"
-            shellLog("[shell] 注入 ELECTRON_RUN_AS_NODE=1（Electron 二进制当 Node 用）")
         }
         if isRealSidecarScript {
             localProfileRecovery = LocalProfileRecovery(
@@ -452,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             guard let self else { return }
             // ready.port 必须与壳即将加载的控制面 URL 端口一致；不一致
             // = 控制面实际在别的 origin（白窗 + A 桥全拒）。绝不静默加载错
-            // origin：可见错误 + exit(1)（与 Electron 控制面启动失败分流同向）。
+            // origin：可见错误 + exit(1)（与 Windows Electron 控制面启动失败分流同向）。
             if let mismatch = Self.readyPortMismatchMessage(readyPort: port, cpURL: cpURL) {
                 DispatchQueue.main.async { self.fatalStartup(mismatch) }
                 return
@@ -480,7 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self.handleSidecarReady()
             }
         }
-        // fail-closed（对齐 Electron preload 加载失败 → showErrorBox +
+        // fail-closed（对齐 Windows Electron preload 加载失败 → showErrorBox +
         // app.exit(1)）：shim 资源缺失/为空时绝不带着无桥页面开窗。
         let shimSource = MainWindowController.readShimSource() ?? ""
         if let shimFailure = MainWindowController.shimStartupFailure(source: shimSource) {
@@ -503,8 +499,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self?.presentMainWindow()
         }
         // 宿主腿接线：canShowUI = **有 app bundle（可呈现 UI/通知）**，
-        // 不以窗口可见性为门（Electron 的通知面没有
-        // 可见性门，hide-to-tray 后 orderOut 会让通知被误判 ui-unavailable）。
+        // 不以窗口可见性为门（hide-to-tray 后 orderOut 会让通知被误判
+        // ui-unavailable）。
         // 需要窗口的腿（focusMainWindow/setBadge/setKeepAwake）各自经
         // mainWindowProvider 守卫；headless（swift run 无 bundle）仍诚实降级。
         let legs = SwiftEdgeHostLegs(
@@ -600,7 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self.supervisor = supervisor
                 try supervisor.start()
             } catch {
-                // 二次直接启动：Electron 的
+                // 二次直接启动：Windows Electron 的
                 // requestSingleInstanceLock 失败会**静默激活**已有窗口，不能只弹 flock
                 // 致命框（用户以为程序坏了）。锁被同一个本壳的另一实例
                 // 持有时 → 激活它并安静退出；被别的程序（另一个 flavor/其他进程）
@@ -608,7 +604,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if case .heldByAnotherProcess? = error as? SidecarDirectoryLock.LockError,
                     Self.activateExistingInstance()
                 {
-                    // 二次实例的深链不能丢：Electron 的 second-instance
+                    // 二次实例的深链不能丢：Windows Electron 的 second-instance
                     // 事件会把 secondary 的 argv 转发给 primary，不能只激活
                     // 窗口。这里把 argv 里的 dsh-chamber:// 经本壳私有分布式通知
                     // 交给已运行实例，再安静退出。
@@ -681,7 +677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
         // 登录自启每次启动重放：
-        // Electron main.ts:1434-1440 每次都 applyLaunchAtLogin——系统移除登录项
+        // Windows Electron main.ts:1434-1440 每次都 applyLaunchAtLogin——系统移除登录项
         // （例如 .app 被移动）后必须重放修复，否则设置页仍显示「已开启」。
         // 键缺失/文件损坏 = 不动作（绝不猜一个值去动登录项）。
         // 腿回执不得被静默丢弃——失败 loud 打印但绝不 fatal（dev 无
@@ -705,7 +701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 此处**不**显示/激活主窗口——呈现由首个已提交内容触发
         // （controller.onFirstCommittedContent → presentMainWindow，didCommit
         // 覆盖正常壳文档与失败说明页）；页面首载若早于控制面就绪由导航退避
-        // 重试兜底。Electron 的 controlPlane.start() 完成先于 createMainWindow，
+        // 重试兜底。Windows Electron 的 controlPlane.start() 完成先于 createMainWindow，
         // 用户因此不会先看到一个无内容空窗。
         shellLog("[shell] 装配完成（主窗口等首个已提交内容后呈现，S-42）")
 
@@ -727,7 +723,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self?.supervisor?.stop()
         }
         // Sparkle 阶段 → 冻结线 __host.nativeUpdatePhase → sidecar →
-        // 页面 update-state 投影（页面因此看到与 Electron 相同的 checking/
+        // 页面 update-state 投影（页面因此看到与 Windows Electron 相同的 checking/
         // available/downloading/downloaded/installing/failed 行）。失败 loud 不
         // 重试：下一次阶段变化会再报。
         AppUpdater.shared.onPhase = { [weak self] report in
@@ -769,7 +765,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 最小主菜单（WKWebView 文本编辑快捷键路由需要）
         installMainMenu()
         // SIGTERM/SIGINT 转入标准退出链
-        // （design 25 §3.3(5)；Electron 同场景走 before-quit）。
+        // （design 25 §3.3(5)；Windows Electron 同场景走 before-quit）。
         installSignalHandlers()
         // 二次启动转发的深链接收在函数开头注册（注册必须早于取锁，
         // 且要校验 scheme）——此处不重复注册，否则同一通知会入队两次。
@@ -1082,7 +1078,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // 注入传输/运行时工作（renderer-trust.ts createTrustedIpc 对偶）。
         mainWindowController?.noteQuitting()
         // 退出清理显式收回 keep-awake 与 Dock
-        // 角标（Electron will-quit 同序）。窗口可能已关闭，故走不经 no-window
+        // 角标（Windows Electron will-quit 同序）。窗口可能已关闭，故走不经 no-window
         // 守卫的直接清理入口，而不是 A 桥 respond（会被守卫挡掉）。
         bridge?.edgeHostLegs?.clearKeepAwake()
         bridge?.edgeHostLegs?.clearBadge()
@@ -1099,7 +1095,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // 5s 硬顶 = **直接退出**，不再 reply 放行后让 applicationWillTerminate
             // 二次同步 stop()：那条路径会在 AppKit 的 willTerminate 里等仍在飞行的
             // stop() 收尾（SIGTERM 5s + 有界收尸 2s，最坏 ≈7s），突破设计硬顶。
-            // 与 Electron 同向（main.ts runQuitCleanupChain 超时 = app.exit(1)）。
+            // 与 Windows Electron 同向（main.ts runQuitCleanupChain 超时 = app.exit(1)）。
             // 不截断持久化：此刻 SIGTERM 已发出 ≥5s，sidecar 自己的清理硬顶
             // （QUIT_CLEANUP_TIMEOUT_MS − 500ms = 4.5s）早已到期。
             shellLog("[shell] 退出清理超时，强制退出（与 Electron app.exit(1) 同向；可能有子进程残留）")
@@ -1313,11 +1309,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return nil
     }
 
-    /// 二次启动深链转发通知名（本壳私有，Electron 的 second-instance
+    /// 二次启动深链转发通知名（本壳私有，Windows Electron 的 second-instance
     /// 事件对偶）。
     static let secondaryDeepLinkNotification = Notification.Name("com.dshchamber.native.deep-link")
 
-    /// 二次启动显窗通知名（本壳私有，Electron second-instance 的
+    /// 二次启动显窗通知名（本壳私有，Windows Electron second-instance 的
     /// showMainWindow 对偶）。接收端恢复主窗（含 deminiaturize），发送端 = 二次
     /// 启动实例（activateExistingInstance）。
     static let secondaryShowWindowNotification = Notification.Name("com.dshchamber.native.show-window")
@@ -1336,10 +1332,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// 已运行的**同 bundle** 实例：请求它显示/恢复主窗并激活其应用，返回 true；
-    /// 没有则 false。只用 bundle id 判定，绝不按进程名猜（Electron flavor 的
+    /// 没有则 false。只用 bundle id 判定，绝不按进程名猜（其他 app 或其他形态的
     /// bundle id 不同，因此不会被误激活）。
     ///
-    /// Electron second-instance 的 show/restore/focus 对偶：跨进程无法
+    /// Windows Electron second-instance 的 show/restore/focus 对偶：跨进程无法
     /// 替目标实例 order-in 已隐藏的窗口——NSRunningApplication.activate 只把
     /// 应用带到前台，隐藏/最小化窗口仍可能不现身。因此先 post 本壳私有显窗通知
     /// （primary 收到后 makeKeyAndOrderFront + deminiaturize + activate），再激活
@@ -1621,7 +1617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// argv 深链筛选（纯函数，单测直测）：跳过 argv[0]，只留本 scheme 的参数。
     static func commandLineDeepLinks(arguments: [String]) -> [String] {
-        // 前缀与 Electron 对齐（shell-core.ts 的 startsWith('dsh-chamber://')）：
+        // 前缀与 Windows Electron 对齐（shell-core.ts 的 startsWith('dsh-chamber://')）：
         // 只收完整 scheme 形态，裸 "dsh-chamber:foo" 不入队。
         arguments.dropFirst().filter { $0.hasPrefix(deepLinkScheme + "//") }
     }
@@ -1630,18 +1626,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc func closeCurrentPage(_ sender: Any?) { mainWindowController?.closeCurrentPage() }
 
-    /// 「重新加载」（Cmd+R；Electron 默认菜单 reload role 对偶）。
+    /// 「重新加载」（Cmd+R；上游 Electron 默认菜单 reload role 对偶）。
     @objc func reloadWebView(_ sender: Any?) {
         mainWindowController?.reloadPage()
     }
 
-    /// 「强制重新加载」（Shift+Cmd+R；Electron 默认菜单 forceReload role 对偶：
+    /// 「强制重新加载」（Shift+Cmd+R；上游 Electron 默认菜单 forceReload role 对偶：
     /// 忽略缓存重新取源）。
     @objc func forceReloadWebView(_ sender: Any?) {
         mainWindowController?.forceReloadPage()
     }
 
-    /// 「放大」/「缩小」/「实际大小」绑 WKWebView.pageZoom（Electron 默认菜单
+    /// 「放大」/「缩小」/「实际大小」绑 WKWebView.pageZoom（上游 Electron 默认菜单
     /// zoomIn/zoomOut/resetZoom role 对偶；步进与边界见 MainWindowController）。
     @objc func zoomInWebView(_ sender: Any?) {
         mainWindowController?.zoomIn()
@@ -1737,7 +1733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// 读取启动期 launchAtLogin，并叠加 `*.corrupt`
-    /// 保留副本证据。共享读取器（chamber-settings.ts；Electron main.ts 与 Swift
+    /// 保留副本证据。共享读取器（chamber-settings.ts；Windows Electron main.ts 与 Swift
     /// flavor 的 sidecar-ctx.ts 同源）把损坏文件改名为 `*.corrupt`，所以损坏后的
     /// 下一次启动看到的是「live 文件缺失 + 副本存在」——StartupSettings 的
     /// `.missing` 会返回默认 false，重放出去就是一次静默注销登录项。这里在

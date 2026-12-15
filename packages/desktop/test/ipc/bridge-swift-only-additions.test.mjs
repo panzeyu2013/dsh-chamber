@@ -1,7 +1,7 @@
 /**
  * bridge-swift-only-additions.test.mjs — Swift-only A 桥白名单的最小解析/合并单测。
  *
- * 政策与 schema：冻结面 A 桥白名单政策；生成器
+ * 政策与 schema：当前 Swift-only A 桥白名单政策；生成器
  * scripts/emit-bridge-manifest.mjs。这里锁「白名单解析 + 校验 + 合入 manifest +
  * 空表三产物逐字节不变」+ 白名单与 dshDesktop 域不相交 + verify-shim-payload-shape
  * 的白名单豁免（正例/负例/空表不变）——通道面本身仍由 bridge-manifest.test.ts /
@@ -106,17 +106,16 @@ function manifestWithProbe() {
   return copy
 }
 
-test('the committed whitelist carries the Swift-only browser bridge surface (10 entries)', () => {
+test('the browser namespace is registered on both Electron sides and left the Swift-only whitelist', () => {
   const entries = loadSwiftOnlyAdditions().filter(entry => entry.namespace === 'browser')
   const raw = JSON.parse(readFileSync(COMMITTED_SWIFT_ONLY, 'utf8'))
   assert.equal(raw.version, 1)
   assert.equal(typeof raw.policy, 'string')
   assert.ok(raw.policy.length > 0)
-  assert.equal(entries.length, 10, 'design 28 v3 §3: 6 invoke + 4 push')
-  assert.equal(entries.filter((entry) => entry.direction === 'invoke').length, 6)
-  assert.equal(entries.filter((entry) => entry.direction === 'push').length, 4)
-  for (const entry of entries) assert.equal(entry.namespace, 'browser', entry.key)
-  const channels = new Set(entries.map((entry) => entry.channel))
+  assert.equal(entries.length, 0, 'preload + main 两侧都注册的 browser 通道属于常规通道，不得留在白名单')
+  // The ten browser channels stay in the manifest as regular A-bridge channels.
+  const manifest = JSON.parse(readFileSync(COMMITTED_MANIFEST, 'utf8'))
+  const channels = new Set([...manifest.invoke, ...manifest.push].map((entry) => entry.channel))
   for (const channel of [
     'dsh-chamber:browser-acquire', 'dsh-chamber:browser-release',
     'dsh-chamber:browser-navigate', 'dsh-chamber:browser-command',
@@ -138,6 +137,16 @@ test('the committed artifact transfer namespace exposes only Swift invoke channe
     ['dsh-chamber:artifact-office-preview', 'invoke'],
     ['dsh-chamber:artifact-office-preview-close', 'invoke'],
   ])
+})
+
+test('the sessionTodoMenu namespace is registered on both Electron sides and left the Swift-only whitelist', () => {
+  const entries = loadSwiftOnlyAdditions().filter(entry => entry.namespace === 'sessionTodoMenu')
+  assert.equal(entries.length, 0, 'preload + main 两侧都注册的 sessionTodoMenu 通道属于常规 A 桥通道，不得留在白名单')
+  const manifest = JSON.parse(readFileSync(COMMITTED_MANIFEST, 'utf8'))
+  const invoke = new Set(manifest.invoke.map((entry) => entry.channel))
+  const push = new Set(manifest.push.map((entry) => entry.channel))
+  assert.ok(invoke.has('dsh-chamber:session-todo-menu-publish'), 'publish stays a manifest invoke channel')
+  assert.ok(push.has('dsh-chamber:session-todo-menu-open'), 'onOpen stays a manifest push channel')
 })
 
 test('loadSwiftOnlyAdditions fails loudly on a missing file, bad JSON or a wrong shape', () => {
@@ -290,7 +299,9 @@ test('parseDshDesktopCarrierDomains accepts double-quoted rows but rejects a par
 
 test('the shape gate agrees on the committed Swift-only surfaces', () => {
   const swiftOnly = loadSwiftOnlyAdditions()
-  assert.equal(swiftOnly.length, 27)
+  assert.equal(swiftOnly.length, 15, 'browser 10 条 + sessionTodoMenu 2 条迁出后白名单只剩 15 条 Swift-only 通道')
+  assert.equal(swiftOnly.some(entry => entry.namespace === 'browser'), false)
+  assert.equal(swiftOnly.some(entry => entry.namespace === 'sessionTodoMenu'), false)
   assert.deepEqual(swiftOnly.filter(entry => entry.namespace === 'sharedTexture')
     .map(entry => [entry.channel, entry.direction, entry.method]), [
     ['dsh-chamber:texture-frame', 'invoke', 'frame'],
@@ -316,9 +327,11 @@ test('the shape gate exempts a whitelisted shim-only member but still fails with
   assert.deepEqual(exempted.mismatches, [])
   assert.deepEqual(exempted.unexposedManifestChannels, [], '白名单通道计入已暴露集')
   assert.equal(exempted.checked, EXPECTED_SURFACE.members, 'the extra fixture member extends a shared namespace without changing the pin')
-  // 同一源不给白名单 = 旧的严格行为，必须红（豁免不是普遍放宽）。
+  // 同一源不给白名单 = 旧的严格行为，必须红（豁免不是普遍放宽）；
+  // browser 已在两侧注册，这里的反例由注入的 badge.swiftProbe 承担。
   const strict = comparePayloadShapes({ preloadText: REAL_PRELOAD, shimText: shim, manifest })
-  assert.ok(strict.unexposedManifestChannels.length >= 6, 'stricter arm sees the unexempted browser channels')
+  assert.ok(strict.mismatches.some((m) => m.includes('badge: method set differs')), 'stricter arm sees the unexempted probe member')
+  assert.ok(strict.unexposedManifestChannels.includes(SWIFT_ONLY_PROBE.channel), 'stricter arm sees the unexempted probe channel')
   // 全新 Swift-only 命名空间同样可放行（shim 真实现 + manifest 已收录）。
   const newNamespace = comparePayloadShapes({
     preloadText: REAL_PRELOAD,

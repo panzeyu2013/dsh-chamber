@@ -16,6 +16,7 @@ pnpm install
 pnpm run build:artifacts
 pnpm run build:renderer
 swift run --package-path macos DSHChamber  # macOS 桌面界面源码调试
+pnpm run dev:desktop                      # Windows Electron 桌面界面源码调试
 ```
 
 ## 测试
@@ -29,16 +30,16 @@ node scripts/gates/runners/run-checks.mjs typecheck --list  # 类型检查模式
 node scripts/gates/runners/run-checks.mjs full --list       # full = static + typecheck + tests
 ```
 
-macOS 上的 `tests` 和 `full` 包含 Swift Release XCTest、Darwin 目录锁和 renderer 校验。发布流程执行打包套件与候选 .app 的装配验收。验证门登记列出远端态验收等独立门。`pnpm run smoke` 未安装 dsh 时打印 `SKIP`。 [发布清单](./docs/checklists/release/release-checklist.md) · [验证门登记](./scripts/gates/registry/gate-surfaces.json)
+macOS 上的 `tests` 和 `full` 包含 Swift Release XCTest、Darwin 目录锁和 renderer 校验；Windows 上的 `tests` 和 `full` 覆盖 win32 平台门与 Electron 壳测试。发布流程执行打包套件、候选 .app 的装配验收与 Windows NSIS 安装包 / 更新 feed 验证。验证门登记列出远端态验收等独立门。`pnpm run smoke` 未安装 dsh 时打印 `SKIP`。 [发布清单](./docs/checklists/release/release-checklist.md) · [验证门登记](./scripts/gates/registry/gate-surfaces.json)
 
 ## 提交前验证
 
 | 阶段 | 入口与覆盖 |
 |---|---|
 | 本地迭代与提交 | 单包用 `pnpm --filter <pkg> run test`，Swift 用 `pnpm run test:swift`。按改动面补 `check:static`、`check:typecheck` 或其他聚焦复现。纯文档走 [文档验证](./docs/AGENTS.md#5-文档变更流程)。 |
-| 推送代码前 | 在最终改动上完成 `pnpm run check:full`。静态、类型、脚本单测和包测试共用并发池。macOS 还跑 Release XCTest、Darwin 目录锁与 renderer 校验。 |
-| Push / PR CI | Linux 跑仓库门、包测试、类型检查与共享构建。一个 macOS 作业跑 Release XCTest、目录锁和桥接契约。纯文档改动由分类器选择文件检查。 [CI 配置](./.github/workflows/ci.yml) |
-| 发布 | 核对同一 SHA 的普通 CI 证据。发版和发版 dry run 执行 `pnpm run test:macos`（含真实 DMG 往返），组装 .app 并验证包内 Node、sidecar 启动与 Web 资源。正式发布继续验证签名、公证和更新源。 [发布清单](./docs/checklists/release/release-checklist.md) |
+| 推送代码前 | 在最终改动上完成 `pnpm run check:full`。静态、类型、脚本单测和包测试共用并发池。macOS 还跑 Release XCTest、Darwin 目录锁与 renderer 校验；Windows 还跑 win32 平台门与 Electron 壳测试。 |
+| Push / PR CI | Linux 跑仓库门、包测试、类型检查与共享构建。一个 macOS 作业跑 Release XCTest、目录锁和桥接契约；一个 Windows 作业跑 `test-windows`（win32 合约与 Electron 壳测试）与 `test-windows-pack`（NSIS 打包排练）。纯文档改动由分类器选择文件检查。 [CI 配置](./.github/workflows/ci.yml) |
+| 发布 | 核对同一 SHA 的普通 CI 证据。发版和发版 dry run 执行 `pnpm run test:macos`（含真实 DMG 往返），组装 .app 与 Windows NSIS 安装包，验证包内 Node、sidecar 启动、Web 资源与 Windows `app-update.yml` / feed。正式发布继续验证 macOS 签名、公证和 Sparkle 更新源，以及 Windows Authenticode 签名与 `latest.yml` / `beta.yml`。 [发布清单](./docs/checklists/release/release-checklist.md) |
 
 用 `--list` 查看某个模式的覆盖，用 `--jobs N` 限制并发。macOS 本地完整检查按 XCTest 类分片时，核对每个发现的用例都执行一次，并在原生测试完成后把并发名额还给文件池。容量足够时，上游类型基线和变换图各占一个名额并行校验。renderer 的构建输入和产物摘要一致时可复用，`--fresh` 强制重建，CI 始终重建。
 
@@ -88,10 +89,10 @@ docs: document the commit message convention
   - 设计08的实例内Git worktree插件
   - 设计17的独立gateway（shell/host职责/种子注册表）
   - 设计18的共享dsh运行时管理核心
-  - 设计19的桌面原生通知投影（Swift `UNUserNotificationCenter`；Electron 呈现腿归档）
+  - 设计19的桌面原生通知投影（Swift `UNUserNotificationCenter`；Windows Electron 通知边沿见 design 23）
   - 设计20的可信open-in边缘能力（含仅本地形态的实例内host域 `openInApp`，边界见design 20 §6.3）
   - 设计24的实例内归档清理宿主域 `archiveCleanup/{probe,purge}`（只删不读、运行中整棵跳过、幂等；最窄边界见design 24 §2）
-  - 设计28的右栏浏览器客户端插件（remote-browser：Swift 原生 guest 载体，每 tab 子 `WKWebView`，唯一差异是 SSH 反代的 alias 与租约生命周期；最窄边界见 design 28 §1/§4/§5）。
+  - 设计28的右栏浏览器客户端插件（remote-browser：桌面双 flavor 原生 guest 载体——macOS Swift 每 tab 子 `WKWebView`，Windows Electron 每 tab 子 `WebContentsView`；唯一有意差异是 SSH 反代的 alias 与租约生命周期；最窄边界见 design 28 §1/§4/§5）。
 
   它们不得把执行面、session消费者、通知历史或事实权威带进 `packages/control-plane` 或renderer。
 - 任何新领域功能提案先回答：dsh原生、插件生态或宿主web前端是否已覆盖？有 → 不开发。

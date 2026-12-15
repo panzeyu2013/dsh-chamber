@@ -19,8 +19,7 @@
  * Upstream parity: the before-input-event decision table, the chord/dead-key
  * bookkeeping, the 'only matching input is delivered' rule and the persistence
  * transaction are the pinned upstream apps/desktop/src/keyboard.ts + keybindings.ts
- * semantics, including the scopedDesktop gate: Linux keeps DOM dispatch for
- * main-document shortcuts and only forwards accepted embedded-frame bindings.
+ * semantics on the Windows Electron shell (macOS/Linux Electron removed).
  * The upstream protocol implementation itself is loaded from the
  * active dsh runtime tree (the same tree whose client packages the page
  * loads), never re-implemented here: see loadDesktopShortcutProtocol.
@@ -53,8 +52,8 @@ export const DESKTOP_SHORTCUTS_CHANNELS = {
   CHANGED: 'dsh-desktop:shortcuts-changed',
 } as const
 
-/** Input platform of the receiving device (upstream ShortcutPlatform). */
-export type ShortcutPlatform = 'macos' | 'windows' | 'linux'
+/** Input platform of the receiving device (Windows Electron; macOS is Swift-only). */
+export type ShortcutPlatform = 'macos' | 'windows'
 
 /** Normalized physical binding (upstream NormalizedBinding). */
 export interface NormalizedBinding {
@@ -357,34 +356,6 @@ export class DesktopShortcutsBridge {
       this.held.clear()
       this.consumed.clear()
       return { preventDefault: false, ignoreMenuShortcuts, input: null }
-    }
-    // Upstream scopedDesktop (apps/desktop/src/keyboard.ts:45,158,184) gates the
-    // chord/priority bookkeeping to windows||macos. Linux dispatches
-    // main-document shortcuts through the DOM (client/shortcuts/src/client/
-    // index.ts:71 passes native=false; desktop README:41) and only forwards
-    // accepted embedded-frame bindings, so a Linux main-frame event must never
-    // preventDefault or produce native input.
-    if (this.platform === 'linux') {
-      const main = event.frameName === ''
-      if (!match || main) return { preventDefault: false, ignoreMenuShortcuts, input: null }
-      return {
-        preventDefault: true,
-        ignoreMenuShortcuts,
-        input:
-          event.type === 'keyDown'
-            ? {
-                revision: this.revision,
-                kind: 'iframe',
-                frameName: event.frameName,
-                code: event.code,
-                repeat: event.isAutoRepeat,
-                control: event.control,
-                alt: event.alt,
-                shift: event.shift,
-                meta: event.meta,
-              }
-            : null,
-      }
     }
     if (this.inputFrame !== event.frameName || this.inputRevision !== this.revision) {
       this.held.clear()

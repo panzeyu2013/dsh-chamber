@@ -4,7 +4,7 @@
  * bridge-manifest.json invoke/push 集。
  *
  * 断言链（全部静态文本解析，不执行 shim）：
- *  ① 11 命名空间各自的方法名集合：preload（*Api 工厂返回对象）== shim
+ *  ① 13 命名空间各自的方法名集合：preload（*Api 工厂返回对象）== shim
  *     （var <ns> = {…} 块）——无缺无多（含 on* 订阅方法；update/runtime 的
  *     onStateChanged 等 preload 面外别名不得出现）；
  *  ② 方法→通道逐条映射：同 (命名空间, 方法) 下 preload 的
@@ -13,15 +13,15 @@
  *     的解包方法、ready/ack 的 {deliveryId,attempt} 类形状方法——本测试锁
  *     通道名；update 面两个确认动作的 payload 键由 ⑥ 逐条锁死，其余面的
  *     payload 形状由实现注释与 Swift 集成测试覆盖）；
- *  ③ 顶层面：preload exposeInMainWorld('dshChamber', {…}) 的 15 个键
- *     （4 标量 + 11 命名空间）== shim dshChamberApi 键；
+ *  ③ 顶层面：preload exposeInMainWorld('dshChamber', {…}) 的 17 个键
+ *     （4 标量 + 13 命名空间）== shim dshChamberApi 键（扣除 Swift-only 命名空间）；
  *  ④ invoke 通道集：preload 全部 invoke 字面量 == shim 全部 invoke 字面量
  *     == manifest invoke 集（64）；push 通道集：preload 全部
  *     ipcRenderer.on 字面量 == shim PUSH_EVENTS 值 == manifest push 集（13）；
  *  ⑤ 无 poc-unimplemented 兜底残留：shim 不含 pocUnimplemented/rejectMethods
  *     代码形态（头部注记文本仅描述 sidecar 桩，不属于兜底代码）。
  *  ⑥ Swift-only A 桥白名单（bridge-swift-only-additions.json，政策见
- *     冻结面 A 桥白名单政策）：白名单项只存在于 shim（preload 面外），
+ *     Swift-only A 桥白名单政策）：白名单项只存在于 shim（preload 面外），
  *     ①②③④ 的「两侧相等」对它们豁免；但 shim 必须真的实现它（缺方法/缺通道映射仍红），
  *     preload 不得暴露同名成员、manifest 必须已收录该通道。空表 = 全部 no-op。
  */
@@ -43,7 +43,7 @@ const manifest = JSON.parse(
 ) as { invoke: { channel: string }[]; push: { channel: string }[]; counts: { invoke: number; push: number } }
 const manifestInvoke = new Set(manifest.invoke.map((e) => e.channel))
 const manifestPush = new Set(manifest.push.map((e) => e.channel))
-/** Swift-only A 桥 additions 白名单（冻结面 A 桥白名单政策）：只存在于
+/** Swift-only A 桥 additions 白名单（Swift-only A 桥白名单政策）：只存在于
  *  Swift shim、无需 Electron preload / 主进程注册的通道。空表时下面所有豁免都是
  *  no-op——本文件的断言行为与加白名单前逐字一致。 */
 interface SwiftOnlyAddition {
@@ -85,6 +85,8 @@ const API_FACTORY_TO_NAMESPACE: Record<string, string> = {
   notificationsApi: 'notifications',
   badgeApi: 'badge',
   forwardApi: 'forward',
+  browserApi: 'browser',
+  sessionTodoMenuApi: 'sessionTodoMenu',
 }
 const NAMESPACES = Object.values(API_FACTORY_TO_NAMESPACE)
 
@@ -281,15 +283,15 @@ test('② 方法→通道映射逐条相等（preload 字面量 == shim 解析�
     }
   }
 })
-test('③ 顶层面：preload expose 键 == 4 标量 + 11 命名空间；shim 另可带 Swift-only 命名空间', () => {
+test('③ 顶层面：preload expose 键 == 4 标量 + 13 命名空间；shim 另可带 Swift-only 命名空间', () => {
   const base = new Set([...EXPECTED_SCALARS, ...NAMESPACES])
   const exposeKeys = extractExposeKeys(preloadSource)
-  assert.deepEqual(exposeKeys, base, 'preload exposeInMainWorld 键应为 4 标量 + 11 命名空间（Swift-only 不得进 preload）')
+  assert.deepEqual(exposeKeys, base, 'preload exposeInMainWorld 键应为 4 标量 + 13 命名空间（browser/sessionTodoMenu 已两侧注册；Swift-only 不得进 preload）')
   const shimKeys = extractShimTopKeys()
   assert.deepEqual(
     shimKeys,
     new Set([...base, ...[...swiftOnlyNamespaces].filter(name => !swiftDesktopNamespaces.has(name))]),
-    'shim dshChamberApi 键应为 4 标量 + 11 命名空间 + Swift-only 白名单命名空间',
+    'shim dshChamberApi 键应为 4 标量 + 13 命名空间 + Swift-only 白名单命名空间',
   )
 })
 test('④ invoke/push 通道集：preload == shim（Swift-only 白名单项除外）== manifest', () => {
@@ -302,6 +304,9 @@ test('④ invoke/push 通道集：preload == shim（Swift-only 白名单项除�
     const factory = Object.keys(API_FACTORY_TO_NAMESPACE).find((k) => API_FACTORY_TO_NAMESPACE[k] === namespace)
     assert.ok(factory !== undefined)
     for (const [name, memberText] of memberSpans(preloadApiBlock(factory))) {
+      // browser.events is the renderer-facing wrapper over the four on* pushes;
+      // it maps to the same channels and must not be re-counted as an invoke.
+      if (namespace === 'browser' && name === 'events') continue
       const channel = preloadMemberChannel(memberText)
       if (channel === '') continue
       if (name.startsWith('on')) preloadPush.add(channel)
@@ -466,9 +471,9 @@ test('⑦ Swift-only browser carrier: shim events object == BrowserBridge.BROWSE
       'flat ' + alias + ' alias must subscribe the same PUSH_EVENTS constant as events.' + event,
     )
   }
-  // D1 keeps the flat onX aliases the whitelist registers; they remain the push
-  // face test ④ collects, so their disappearance is red too.
-  for (const addition of swiftOnlyAdditions.filter((entry) => entry.namespace === 'browser' && entry.direction === 'push')) {
-    assert.ok(browserSpans.has(addition.method), 'shim keeps the whitelisted flat alias ' + addition.method)
+  // The four flat onX aliases stay part of the browser namespace on both surfaces
+  // (test ①/②/④ lock the preload mirror; this pins the shim side explicitly).
+  for (const alias of Object.keys(ALIAS_TO_EVENT)) {
+    assert.ok(browserSpans.has(alias), 'shim keeps the browser flat alias ' + alias)
   }
 })

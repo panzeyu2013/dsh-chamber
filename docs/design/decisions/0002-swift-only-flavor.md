@@ -1,6 +1,6 @@
 # ADR-0002：唯一出货 flavor = macOS Swift 原生壳
 
-- 状态：accepted
+- 状态：superseded（Windows 恢复 Electron 腿，见 [ADR-0007](./0007-windows-electron-reactivation.md)；macOS Swift 唯一出货范围仍成立）
 - 日期：2026-11-08
 
 ## 背景

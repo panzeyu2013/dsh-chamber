@@ -10,7 +10,8 @@ import { NativeGuestPresentation } from './view/NativeGuestPresentation.ts'
  * Assemble one native guest page (design 28 §4, ADR-0004).
  *
  * The iframe carrier is retired: the presentation only measures the placeholder
- * and the provider drives main's child WKWebView through the `browser` bridge.
+ * and the provider drives main's child native guest (WKWebView on macOS Swift,
+ * WebContentsView on Windows Electron) through the `browser` bridge.
  *
  * @param options - saved navigation and callbacks.
  * @param carrier - the bridge plus the boot-bound lease identity.

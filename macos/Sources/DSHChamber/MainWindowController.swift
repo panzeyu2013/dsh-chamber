@@ -8,7 +8,7 @@
 //  注册为 "dshChamber" 消息通道并回接 evaluateJavaScript；B 桥 invoke 结果与
 //  sidecar notify 帧经 __dshChamberResolve / __dshChamberEmit 回写页面；
 //  导航护栏：主 frame 仅放行**壳文档**（origin 相等 + pathname=/ + 无 query，与
-//  Electron isTrustedRendererUrl 对齐）——同源非壳文档（/api/i/* 代理 HTML）一律
+//  Windows Electron isTrustedRendererUrl 对齐）——同源非壳文档（/api/i/* 代理 HTML）一律
 //  取消，其余交给系统打开或一律取消；v2 §16.11（上游 ui-sidebar-browser 对齐）
 //  右栏 iframe 的子 frame 允许任意 http(s)（仍拒 credentials/非 web scheme），
 //  blob: 与 about:blank/srcdoc 保留；子 frame 的下载/新窗一律取消（见
@@ -17,15 +17,15 @@
 //  窗口 key/关闭通知与 WKNavigationDelegate 生命周期回调经
 //  pushHostFacts 以 __host.hostFacts 推送 sidecar（node-edges.ts 同步门
 //  缓存 focused/mainWindowAlive/webViewLoading/webViewContentAlive 刷新，
-//  见本文件 hostFacts 段注释），使通知裁决等同步门与 Electron 侧行为一致。
-//  focused 不再等价于「窗口 key」：按 Electron isFocused 文档口径派生为
+//  见本文件 hostFacts 段注释），使通知裁决等同步门与 Windows Electron 侧行为一致。
+//  focused 不再等价于「窗口 key」：按上游 Electron isFocused 文档口径派生为
 //  key && 前台相位允许（visible && !occluded）&& 应用激活（NSApp.isActive，见
 //  focusedFact）；应用失活另有 didResignActive 显式推 false 兜底——隐藏/最小化/
 //  遮挡/离开应用四类都不可打扰。
 //  notify 消费路由：sidecar 出站 notify 帧（node-edges sendNotify 族
 //  ——rendererPush/setBadge/showItemInFolder/retireNotifications）经
 //  BridgeClient.onNotify 到本控制器的 notify 路由：rendererPush 解包进页面
-//  emit（Electron webContents.send 同语义），setBadge/showItemInFolder 走
+//  emit（Windows Electron webContents.send 同语义），setBadge/showItemInFolder 走
 //  SwiftEdgeHostLegs 原生腿（守卫同 edge 面、失败 loud），retireNotifications
 //  按 NotificationDeliveryRegistry 的 sourceId→identifier 登记表调
 //  UNUserNotificationCenter.removeDeliveredNotifications，
@@ -57,7 +57,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// lazy 缓存（每个 invoke/emit 少一次字符串插值分配；访问恒在主线程）。
     private lazy var nativeTokenLiteral: String = "\"\(nativeChannelToken)\""
     /// 可 invoke 的 method 白名单 = BridgeManifest.invokeChannels 全集
-    /// （61/61 真实现都在 sidecar 侧，语义权威与护栏仍在 sidecar/TrustGuard；
+    /// （绝大多数处理器在 sidecar 侧，语义权威与护栏仍在 sidecar/TrustGuard；
     /// readiness/badge 等通道不被 POC 层拒绝）。与桥 shim 暴露面一致性问题：shim
     /// 只暴露其脚本内实现的方法，未暴露方法在页面层即 stub——两处均以 manifest
     /// 为准，全量 shim（chamber-bridge.stub.js）由生成物承载。
@@ -72,7 +72,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 与本值同源（dsh-chamber，见 Info.plist.template 与 build-swift-app.mjs 的 EXECUTABLE_NAME）。
     static let displayName = "dsh-chamber"
 
-    /// 首帧/重载底色：与 Electron backgroundColor:#0f1115、前端
+    /// 首帧/重载底色：与 Windows Electron backgroundColor:#0f1115、前端
     /// packages/renderer/index.html 骨架底色同一 token 值
     /// #0f1115 = rgb(15, 17, 21)。WKWebView 缺省白底在首帧/重载时会白闪。
     static let backgroundRed: CGFloat = 15.0 / 255.0
@@ -120,7 +120,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// renderer 有界重载策略（design 25 §5 E19；500ms/60s≤3）及其当前工作项。
     private var recoverySchedule = RendererRecoverySchedule()
     private var recoveryReloadWorkItem: DispatchWorkItem?
-    /// 退出中/已开始清理 → 抑制渲染恢复（Electron `reload()` 的 `quitRequested`
+    /// 退出中/已开始清理 → 抑制渲染恢复（Windows Electron `reload()` 的 `quitRequested`
     /// 早退）。
     private var recoverySuppressed = false
     /// give-up 的**一次性闸门**。放弃是「这一轮恢复结束」的判断，不是「每次崩溃都
@@ -176,8 +176,9 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     private var webView: WKWebView!
     var hasInstalledWebView: Bool { webView != nil }
-    /// 右栏浏览器 v3：原生 guest 宿主层 / 注册表 / 快捷键桥 / Swift-only browser 桥面
-    /// （design 28 v3 §4/§5/§7；生成物通道名由 E1 与本文件常量锁步）。
+    /// 右栏浏览器 v3：原生 guest 宿主层 / 注册表 / 快捷键桥 / `browser` A 桥面
+    /// （design 28 v3 §4/§5/§7；`browser` 命名空间两侧注册、已迁出 Swift-only 白名单，
+    /// 通道名与生成的 BridgeManifest 锁步）。
     private var browserLayer: BrowserGuestLayerView?
     /// A 桥壳文档世代（D4：shim 每文档一个 documentId；commit/reload 退役旧 generation，
     /// acquire 的 await 后复验与壳 crash 清理都走这里）。
@@ -363,7 +364,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 ])
                 do {
                     let result = try await self.bridge.invoke(
-                        method: "dsh-chamber:forward-list",
+                        method: Self.forwardListChannel,
                         payload: payload, timeout: 1.0)
                     // D7：只有 {ok:true,...} 才证明来源；{ok:false}/异形回执一律 nil
                     // （fail-closed），拒绝时打一行审计（sourceId + 原因）。
@@ -394,7 +395,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 ])
                 do {
                     let result = try await self.bridge.invoke(
-                        method: "dsh-chamber:forward-list",
+                        method: Self.forwardListChannel,
                         payload: payload, timeout: 1.5)
                     return Self.parseForwardRecord(id: recordId, from: result, lease: lease)
                 } catch {
@@ -496,7 +497,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
         // A 桥 shim 注入（BridgeShimInjector.install 负责落 WKUserScript）。
         // 资源缺失/为空已在 AppDelegate 启动门 fail-closed（可见错误 +
-        // exit(1)，对齐 Electron showErrorBox + app.exit），这里没有
+        // exit(1)，对齐 Windows Electron showErrorBox + app.exit），这里没有
         // 「警告后照常开窗」的 fail-open 分支。
         // 注入前把占位符换成窗口随机令牌（内部管路 resolve/emit/
         // rehydrate 都要带对令牌才生效）；install 幂等。
@@ -510,7 +511,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // 整页（含 position: fixed 层）会被整体平移再弹回。按 CSS Overscroll
         // Behavior 规范，视口越界效果由根元素的 overscroll-behavior 决定，故由
         // 壳以 WKUserScript（documentStart、仅主 frame）注入根规则，只落文档根、
-        // 不给上游滚动容器加 contain（design 25 §5.2；Electron flavor 未同步）。
+        // 不给上游滚动容器加 contain（design 25 §5.2；Windows Electron 未同步）。
         // 与 shim 同段：必须在 WKWebView 构造前生效。
         ShellOverscrollPolicy.install(config: configuration)
         shellLog("[shell] 视口越界策略注入完成（\(ShellOverscrollPolicy.rootOverscrollCSS)）")
@@ -729,7 +730,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             ],
             backing: .buffered,
             defer: false)
-        // 可见标题 = dsh-chamber（功能对齐 Electron 的标题冻结行为；不可见
+        // 可见标题 = dsh-chamber（功能对齐 Windows Electron 的标题冻结行为；不可见
         // target/可执行名保持 DSHChamber）。
         window.title = Self.displayName
         // 上游 macOS 窗口形态（官方 desktop titleBarStyle:'hiddenInset' 的 AppKit 等价物）：
@@ -900,7 +901,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // 证明「发过」也不能证明「没发」，真机验收因此分不开「壳没发」与
         // 「页面没消费」。
         shellLog("[shell] 系统唤醒——发送 __host.systemResume")
-        // P03：唤醒也是静默检查的一个触发点（Electron 的 powerMonitor resume →
+        // P03：唤醒也是静默检查的一个触发点（Windows Electron 的 powerMonitor resume →
         // noteActivity 对偶）。判据/合并窗在 AppUpdater.nudgeBackgroundCheck，
         // 壳里**不**新增定时器、不改 600s 周期与退避（节奏仍归 Sparkle 调度器）。
         AppUpdater.shared.nudgeBackgroundCheck()
@@ -1374,7 +1375,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 不硬编码：关窗期间（窗口对象不销毁但同步门一律不过）若在重启快照里谎报 true，
     /// 新 sidecar 会以为可投递 ⇒ 开通知/深链在窗口关着的整个时段被静默丢。
     /// `focused` 由 focusedFact 派生（key && 前台相位 && 应用激活）——语义对齐
-    /// Electron 文档「可见且聚焦」：隐藏/最小化/遮挡/应用失活都 false。
+    /// 上游 Electron 文档「可见且聚焦」：隐藏/最小化/遮挡/应用失活都 false。
     /// `foregroundAllowed`/`appIsActive` 无默认值：重启快照必须显式传实时事实，
     /// 否则会向新 sidecar 谎报「可打扰」。
     static func resetFacts(
@@ -1392,7 +1393,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     /// focused 事实的纯派生（单测直测）：既有 focused 键的唯一消费者
     /// （sidecar 通知裁决同步门 shell-ipc-settings.ts 的 isFocused）语义 =
-    /// Electron 文档口径「可见且聚焦」——窗口在 key ∧ 前台相位允许 ∧ 应用激活。
+    /// 上游 Electron 文档口径「可见且聚焦」——窗口在 key ∧ 前台相位允许 ∧ 应用激活。
     /// 三项都由调用方给（纯函数可测）；应用失活另有 appDidResignActive 显式推
     /// false 兜底。active 并入派生式后，任一事实重算都不会把失活态写回 true。
     static func focusedFact(
@@ -1639,7 +1640,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         let target = PageInvoke(tokenLiteral: nativeTokenLiteral, documentId: documentId, id: id)
         // Both ready calls have no payload. Submit them in the same ordered
         // stream as lifecycle changes so an old ready cannot follow a reset.
-        if method == "dsh-chamber:notifications-ready" || method == "dsh-chamber:deep-link-ready" {
+        if method == Self.notificationsReadyChannel || method == Self.deepLinkReadyChannel {
             bridge.enqueueRequest(method: method, payload: .null, timeout: timeout) { [weak self] response in
                 DispatchQueue.main.async { [weak self] in
                     self?.completePageInvoke(response.map { target.reply($0) }, target, method, started)
@@ -1667,7 +1668,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         guard browserDocuments.isAlive(target.documentId) else { return }
         switch response {
         case .success(let result):
-            if method == "dsh-chamber:notifications-ready", result.accepted, !quitting,
+            if method == Self.notificationsReadyChannel, result.accepted, !quitting,
                 browserDocuments.pendingRetireDocumentId != target.documentId
             {
                 ShellPerf.markPageReady()
@@ -1865,13 +1866,13 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 let outcome = legs.respond(method: method, payload: payload)
                 if let error = outcome.error {
                     // notify 无回执通道（sidecar fire-and-forget）——失败只能
-                    // 本侧 loud（Electron 侧同步 setBadge 失败同样不回执
+                    // 本侧 loud（Windows Electron 侧同步 setBadge 失败同样不回执
                     // renderer，见 SwiftEdgeHostLegs.setBadge 注释的 parity 结论）。
                     shellLog("[shell] notify \(method) 消费失败（loud）：\(error)")
                 }
             }
         case .retireNotifications(let sourceIds, let notificationIds):
-            // Electron 退役语义 = 关闭登记中的活跃原生通知。Swift 侧经
+            // Windows Electron 退役语义 = 关闭登记中的活跃原生通知。Swift 侧经
             // NotificationDeliveryRegistry（sourceId→chamber-edge-<id>；identifier
             // 末段 = sidecar notificationId）取回已投递 identifier，调
             // UNUserNotificationCenter.removeDeliveredNotifications 清除 OS 通知
@@ -1962,7 +1963,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         applicationHide.willHide(mainWindow: window, keyWindow: NSApp.keyWindow, appMainWindow: NSApp.mainWindow)
     }
 
-    /// 最小化/隐藏期间的材质兜底（上游 darwin `applyBackdrop` 的等价面）。
+    /// 最小化/隐藏期间的材质兜底（上游 Electron 历史 macOS 形态 `applyBackdrop` 的等价面）。
     /// 同一观察者覆盖 didMiniaturize / didDeminiaturize / 应用 didHide / didUnhide：
     /// 先派发可见性事实（D2），再走材质分支（guard 掉材质时事实仍已派发）。
     @objc private func windowBackdropVisibilityDidChange(_ note: Notification) {
@@ -2141,7 +2142,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 启动门（纯函数，单测直测）：shim 源码缺失/为空 → 返回不可启动的
     /// 致命说明（含已查找目录与修复动作）；可用 → nil。
     ///
-    /// 对齐 Electron：preload 脚本加载失败会经 dialog.showErrorBox + app.exit(1)
+    /// 对齐 Windows Electron：preload 脚本加载失败会经 dialog.showErrorBox + app.exit(1)
     /// 拒绝开窗（fail-closed）——照常开窗会让用户得到一个没有桥、全部本机能力
     /// 静默缺席的页面。
     /// 本说明是**用户可见**文案——内部资源名（bridge-shim.js）与 SwiftPM
@@ -2229,7 +2230,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         case cancel(reason: String)
     }
 
-    /// 子 frame 目标 URL 是否携带 userinfo（凭据类 URL）。与 Electron
+    /// 子 frame 目标 URL 是否携带 userinfo（凭据类 URL）。与 Windows Electron
     /// `isAllowedBrowserFrameUrl` 的 username/password 判定同义：带凭据的 http(s)
     /// 子 frame 一律拒绝（壳从不构造或接受凭据型 frame target；同源判定
     /// TrustGuard 也拒绝 userinfo）。解析失败 fail-closed = true。
@@ -2270,7 +2271,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
             }
             // 子 frame（右栏 iframe，design 28 §16.11）：上游 ui-sidebar-browser
             // 的 iframe 允许任意 http(s) 页面（含 https、任意 host），只拒
-            // credentials（与 Electron isAllowedBrowserFrameUrl 同义）。桥面不扩大：
+            // credentials（与 Windows Electron isAllowedBrowserFrameUrl 同义）。桥面不扩大：
             // shim 只注入主 frame，MessageHandler 丢弃非主 frame 消息——同源非壳
             // 文档在 iframe 里同样拿不到桥，故不再按 origin 收紧，避免双 flavor
             // 行为分叉（§16.11 覆盖 §16.8 的「任何 frame cancel」）。
@@ -2303,12 +2304,12 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 aboutPath == "blank" || aboutPath == "srcdoc"
             {
                 // 空白/内联子 frame 的初始文档（about:blank）与 <iframe srcdoc>
-                // 的 about:srcdoc 放行；与 Electron isAllowedBrowserFrameUrl 的
+                // 的 about:srcdoc 放行；与 Windows Electron isAllowedBrowserFrameUrl 的
                 // about 分支一致。主 frame 的 about: 仍只经失败说明页一次性门。
                 return .allow
             }
             // 其余非 web scheme 子 frame（data:/file:/javascript:/chrome:/自定义）
-            // 取消——与 Electron 子 frame 门「仍拒非 web scheme」同义。
+            // 取消——与 Windows Electron 子 frame 门「仍拒非 web scheme」同义。
             return .cancel(reason: "非 http(s) scheme")
         }
         // 主 frame 的 blob 仍按主 frame 围栏取消：壳文档只允许 ready 的 cp origin。
@@ -2499,7 +2500,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         navRetries = 0
         navRetryWorkItem?.cancel()
         navRetryWorkItem = nil
-        // 首载成功前卡死探测器不 ping/不重载（Electron loadedOnce 门）——
+        // 首载成功前卡死探测器不 ping/不重载（Windows Electron loadedOnce 门）——
         // 建窗到控制面就绪之间的白屏加载不得被误判卡死。
         hangWatchdog.noteFirstLoadFinished()
         // 加载完成 → webViewLoading:false + webViewContentAlive:true。
@@ -2555,8 +2556,16 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         handleLoadFailure(in: webView, error: error, committed: true)
     }
 
+    // MARK: - 原生 A 桥通道常量（与生成的 BridgeManifest 锁步）
+
     /// 设置变化 push 通道（与 ipc-events.ts SETTINGS_CHANGED 同字面量）。
     static let settingsChangedChannel = "dsh-chamber:settings-changed"
+    /// 页面经 A 桥调用的 forward-list invoke 通道（B 桥 forward-list 证明/记录读取）。
+    static let forwardListChannel = "dsh-chamber:forward-list"
+    /// 通知桥就绪 invoke 通道（与 `bridge-shim.js` / ipc-events.ts 同字面量）。
+    static let notificationsReadyChannel = "dsh-chamber:notifications-ready"
+    /// 深链桥就绪 invoke 通道（与 `bridge-shim.js` / ipc-events.ts 同字面量）。
+    static let deepLinkReadyChannel = "dsh-chamber:deep-link-ready"
 
     /// sidecar 就绪态（AppDelegate 的 bridge.onReady / 重启回调）。
     /// `false` = 新进程未就绪 → A 桥 origin 门落闸（重启窗口不放行）。
@@ -2650,9 +2659,9 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 语义；读写见 ZoomPersistence 与 setupWindow/zoomIn/zoomOut/resetPageZoom）。
     private var zoomDefaultsKey: String { ZoomPersistence.defaultsKey(cpOrigin: cpOrigin) }
 
-    /// 页面缩放步进（Electron 默认 View 菜单 role 对偶；WKWebView.pageZoom 是倍率）。
+    /// 页面缩放步进（上游 Electron 默认 View 菜单 role 对偶；WKWebView.pageZoom 是倍率）。
     static let zoomStep = 0.1
-    /// pageZoom 上下限（Electron zoomLevel ±0.5 的可见等价区间，绝不无限缩放）。
+    /// pageZoom 上下限（上游 Electron zoomLevel ±0.5 的可见等价区间，绝不无限缩放）。
     static let zoomRange: ClosedRange<Double> = 0.5...3.0
 
     /// 缩放决策（纯逻辑单测直测）：clamp 到 zoomRange；非有限值回落 1.0。
@@ -2666,7 +2675,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         webView.reload()
     }
 
-    /// 「强制重新加载」（Electron 默认菜单 forceReload role 对偶：
+    /// 「强制重新加载」（上游 Electron 默认菜单 forceReload role 对偶：
     /// reloadIgnoringCache 忽略缓存重新取源）。
     func forceReloadPage() {
         shellLog("[shell] 菜单强制重新加载（忽略缓存）")
@@ -2729,7 +2738,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     // MARK: - 窗口恢复（Dock/托盘/取消退出共用）
 
     /// 恢复动作序列（纯值单测直测）：最小化窗口必须先 deminiaturize——
-    /// makeKeyAndOrderFront 对最小化窗口不解除最小化（Electron isMinimized →
+    /// makeKeyAndOrderFront 对最小化窗口不解除最小化（Windows Electron isMinimized →
     /// restore()+show()+focus() 对偶）。
     enum RestoreAction: Equatable {
         case deminiaturize
@@ -2830,7 +2839,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                     shellLog("[shell] 可见页面 JS/rAF 连续无进度或 JS 线程连续延迟 \(RendererHangWatchdog.maxStrikes) 次 → 有界重载")
                     self.scheduleRecoveryReload(reason: .unresponsive)
                 case .inputBlock(let rtt):
-                    // 与 Electron main.ts 的 input-block 证据行同向：单次只记录并计数，
+                    // 与 Windows Electron main.ts 的 input-block 证据行同向：单次只记录并计数，
                     // 连续超预算才在第三次走同一条有界重载道。
                     shellLog(
                         "[shell] 可见页面 WebKit 探针往返 \(String(format: "%.3f", rtt))s 超预算 \(RendererHangWatchdog.inputBlockRtt)s"
@@ -2888,7 +2897,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
     }
 
-    /// WKWebView 渲染进程终止（崩溃/被系统回收；Electron render-process-gone
+    /// WKWebView 渲染进程终止（崩溃/被系统回收；Windows Electron render-process-gone
     /// 对应）→ webViewContentAlive:false（内容已死——通知/深链投递门即刻不
     /// 过，绝不向死 frame 推送）+ crashed 上报 + **有界自动重载**
     /// （design 25 §5 E19 / main.ts installRendererRecovery:605-700 同参数：
@@ -2907,7 +2916,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         shellLog(
             "[shell] Web 内容进程终止（webViewWebContentProcessDidTerminate）——"
                 + RendererCrashAttribution.describe(secondsSinceLoad: sinceLoad, ordinal: crashesSinceLoad))
-        // 退出中：不重载、不上报（Electron render-process-gone 在 quitRequested
+        // 退出中：不重载、不上报（Windows Electron render-process-gone 在 quitRequested
         // 时直接 return）。
         guard !recoverySuppressed else {
             shellLog("[shell] 退出中——抑制渲染恢复")
@@ -3000,7 +3009,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
-    /// 首载失败的可见错误面：Electron 失败时显示浏览器错误页；只打印 stderr
+    /// 首载失败的可见错误面：Windows Electron 失败时显示浏览器错误页；只打印 stderr
     /// 会让用户面对白屏。这里落一张最小说明页（原因 + 控制面地址 + sidecar
     /// 真实原因），绝不自行重开会话。
     private func showLoadFailurePage(in webView: WKWebView, error: Error, exhausted: Bool) {
@@ -3154,7 +3163,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 只有**主文档**发起的外链才走既有系统打开预算；子 frame（右栏 iframe）一律
     /// deny——远端页面不得借新窗把 URL 丢给系统浏览器/邮件客户端。上游 sandbox
     /// **含** allow-popups（§16.11），引擎会放行 window.open，本判定是引擎外的
-    /// 第二道；Electron 的既有 window-open 腿按 URL 转系统（不经 frame 归属），
+    /// 第二道；Windows Electron 的既有 window-open 腿按 URL 转系统（不经 frame 归属），
     /// 因此这是 Swift 有意更严的一处差异（design 28 §16.11）。
     static func shouldOpenNewWindowExternally(
         url: String?,
@@ -3172,7 +3181,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         // 一律不开新窗；但 target=_blank 的**外链**必须先交系统打开再拒绝
-        // （Electron main.ts setWindowOpenHandler 先 openExternally 再 deny；
+        // （Windows Electron main.ts setWindowOpenHandler 先 openExternally 再 deny；
         // vendor markdown 的外链恒 _blank，静默丢弃会让点击无反应）。
         // v2：只有主文档发起的外链走这条腿；子 frame 的新窗请求一律拒绝。
         let url = navigationAction.request.url
@@ -3253,7 +3262,7 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         case .allow:
             break
         }
-        // 打开失败必须 loud：Electron 的 openExternal 失败会 reject 并记录；
+        // 打开失败必须 loud：Windows Electron 的 openExternal 失败会 reject 并记录；
         // 把错误回调整个吞掉会让用户点了链接没反应且日志无痕。
         if #available(macOS 14.0, *) {
             NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { _, error in

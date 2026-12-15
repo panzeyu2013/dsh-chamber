@@ -5,6 +5,8 @@
  * 同款——真值表可以真测，源码断言只留结构锚（不 pin 变量名）。
  */
 
+import type { SettingsBridgeKey } from '../locales.ts'
+
 /** 宿主实测回读的形状子集（settings 投影的 `debugRuntime`）。 */
 export interface DebugRuntimeLike {
   inspectable: boolean
@@ -39,12 +41,12 @@ export function debugFactsCardVisible(input: {
  *  说明是否需要。三处「不要」都有真实场景：
  *  - `off`（用户本就关着且回读也是关）：无可说，渲染状态行 = 报假错；
  *  - `saving`：宿主回读是跨进程 await，在飞期间展示的是**上一次**结果，暂缓；
- *  - `off` 时也不渲染 Safari/信任边界两段：那次保存在失败回滚后开关是关的，讲「开启」
+ *  - `off` 时也不渲染检查器提示/信任边界两段：那次保存在失败回滚后开关是关的，讲「开启」
  *    的注意事项会误导。 */
 export interface DebugFactsCard {
   /** 状态行文案键；null = 不渲染状态行。 */
   statusKey: 'debugModeStatusOn' | 'debugModeStatusError' | 'debugModeStatusUnknown' | null
-  /** 是否渲染「Safari 如何附着」与「信任边界」两段。 */
+  /** 是否渲染平台检查器提示（Safari 如何附着 / DevTools 独立窗口）与「信任边界」两段。 */
   showEnableHints: boolean
   /** 失败原因原文（宿主/系统文案不翻译）。 */
   reason?: string
@@ -89,4 +91,43 @@ export function debugSupported(supported: { debugInspectable?: boolean } | undef
  *  留在页面上。壳不支持调试模式时开关恒不可用（enabled 恒 false），面板自然缺席。 */
 export function debugOnlySectionsVisible(input: { hydrated: boolean; enabled: boolean }): boolean {
   return input.hydrated && input.enabled
+}
+
+/** 调试检查器的载体：macOS Swift 的 WKWebView Web Inspector（Safari）与 Electron 的 DevTools。 */
+export type DebugInspectionSurface = 'web-inspector' | 'devtools'
+
+/**
+ * 平台 → 检查器载体（纯函数）。`window.dshChamber.platform` 是宿主 `process.platform`
+ * 的投影：Electron 仅 Windows，`win32`（及短名 `windows`）走 DevTools 语义；macOS Swift
+ * 的 `darwin` 与无法判定（桥未就绪 / 字段缺省 / 未来未知值）一律回落到既有 Safari Web
+ * Inspector 文案——绝不凭未知平台改说 DevTools。
+ */
+export function debugInspectionSurface(platform: string | null | undefined): DebugInspectionSurface {
+  if (platform === 'win32' || platform === 'windows') return 'devtools'
+  return 'web-inspector'
+}
+
+/** 载体对应的三条平台文案键：描述、状态行 on、开启后的提示（信任边界两载体共用）。 */
+export interface DebugCopyKeys {
+  readonly descKey: SettingsBridgeKey
+  readonly statusOnKey: SettingsBridgeKey
+  readonly hintKey: SettingsBridgeKey
+}
+
+const DEBUG_COPY_KEYS: Record<DebugInspectionSurface, DebugCopyKeys> = {
+  'web-inspector': {
+    descKey: 'debugModeDesc',
+    statusOnKey: 'debugModeStatusOn',
+    hintKey: 'debugModeSafariHint',
+  },
+  devtools: {
+    descKey: 'debugModeDescDevtools',
+    statusOnKey: 'debugModeStatusOnDevtools',
+    hintKey: 'debugModeDevtoolsHint',
+  },
+}
+
+/** 载体 → 文案键（纯映射）：组件只做 t(key)，不在 JSX 里按平台分支文案。 */
+export function debugCopyKeys(surface: DebugInspectionSurface): DebugCopyKeys {
+  return DEBUG_COPY_KEYS[surface]
 }

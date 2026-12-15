@@ -33,13 +33,22 @@ import { CI_PACKAGE_SHARD_COUNT } from '../../lib/test-manifest.mjs'
 export const GATE_REGISTRY_PATH = fileURLToPath(new URL('./gate-surfaces.json', import.meta.url))
 
 /** The ci.yml jobs release-proof pins; workflows may only place a gate on one of these.
- *  The Windows/Linux desktop legs are ARCHIVED with the Electron flavor
- *  (frozen-surface registry) and do not exist in ci.yml. */
+ *  Windows Electron is the only Electron shell (design 23) and carries
+ *  test-windows / test-windows-pack; macOS and Linux Electron legs do not
+ *  exist in ci.yml (Linux generic CI jobs remain below). */
 export const CI_PACKAGE_JOB_IDS = Array.from(
   { length: CI_PACKAGE_SHARD_COUNT },
   (_, index) => `test-packages-${index + 1}`,
 )
-export const CI_JOB_IDS = ['test', 'test-linux-checks', 'test-linux-build', ...CI_PACKAGE_JOB_IDS, 'test-macos']
+export const CI_JOB_IDS = [
+  'test',
+  'test-linux-checks',
+  'test-linux-build',
+  ...CI_PACKAGE_JOB_IDS,
+  'test-macos',
+  'test-windows',
+  'test-windows-pack',
+]
 
 /** Modes the runner recognises; 'full' is derived, never stored. */
 const GATE_MODES = Object.freeze(['static', 'typecheck', 'tests'])
@@ -210,7 +219,7 @@ export function deriveModes(registry, { platform = process.platform } = {}) {
 /**
  * The release preflight's "FULL unit battery" — package unit-test gates plus package
  * typecheck gates, derived from the same registry instead of a hand-copied list.
- * Platform-specific gates (e.g. test:swift / test:macos-lock) are excluded: the battery
+ * Platform-specific gates (e.g. test:swift) are excluded: the battery
  * is the unit suite, not the macOS legs.
  * @param {object} registry - validated gate-surfaces registry.
  * @returns {{ unitTests: string[], typechecks: string[] }} command names in registry order, deduped.

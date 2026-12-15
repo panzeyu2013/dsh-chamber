@@ -29,18 +29,25 @@ const macTarget = {
 }
 const pythonPackages = { numpy: '2.3.5', pandas: '3.0.1' }
 const crossWheels = [{ url: 'https://example.invalid/six.whl', sha256: 'e'.repeat(64) }]
+const winTarget = {
+  nodeArchive: 'win-x64.zip',
+  nodeSha256: 'f'.repeat(64),
+  pythonTarget: 'x86_64-pc-windows-msvc',
+  pythonSha256: '1'.repeat(64),
+  wheels: [{ url: 'https://example.invalid/win.whl', sha256: '2'.repeat(64) }],
+}
 const lock = {
   provenance: { upstreamCommit: PIN },
   nodeVersion: '1.2.3',
   pythonVersion: '3.12.14',
   pythonRelease: '20260901',
   pythonPackages,
-  targets: { 'mac-arm64': macTarget },
+  targets: { 'mac-arm64': macTarget, 'win-x64': winTarget },
   wheels: crossWheels,
 }
 const upstreamLock = {
   ...lock,
-  targets: { ...lock.targets, 'win-x64': { ...macTarget, nodeArchive: 'win-x64.zip' } },
+  targets: { ...lock.targets, 'linux-x64': { ...macTarget, nodeArchive: 'linux-x64.tar.gz' } },
 }
 const kitLines = [
   "'@deepseek-ai/libreoffice-kit@" + KIT + "':",
@@ -163,6 +170,32 @@ test('verify-pin-alignment：payload nodeVersion 漂移 → exit 1 + DRIFT 行',
     const result = run(root)
     assert.equal(result.status, 1)
     assert.match(result.stderr, /nodeVersion/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verify-pin-alignment：targets 多出 linux-x64 → exit 1（只允许 mac-arm64 + win-x64）', () => {
+  const root = fixture()
+  try {
+    write(root, 'packages/desktop/primary-runtime-lock.json',
+      JSON.stringify({ ...lock, targets: { ...lock.targets, 'linux-x64': { ...macTarget, nodeArchive: 'linux-x64.tar.gz' } } }, null, 2))
+    const result = run(root)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /targets 必须精确为 mac-arm64, win-x64/u)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verify-pin-alignment：targets 缺 win-x64 → exit 1', () => {
+  const root = fixture()
+  try {
+    write(root, 'packages/desktop/primary-runtime-lock.json',
+      JSON.stringify({ ...lock, targets: { 'mac-arm64': macTarget } }, null, 2))
+    const result = run(root)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /targets 必须精确为 mac-arm64, win-x64/u)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

@@ -11,25 +11,26 @@
 //  窗 + WKWebView 作 contentView + 该开关为 true，hitTest 命中 WKWebView，其
 //  canMove=false；合成 leftMouseDown 后窗口纹丝不动），故隐藏标题栏后整窗无法移动。
 //
-//  等价面（与 Electron flavor 的 app-region 同义、同一批标记）：页面用
-//  `data-window-drag` 标记「窗口 chrome 行」——ui-web base.css 的 app-region 规则读
+//  等价面（与上游 app-region 同义、同一批标记）：页面用
+//  `data-window-drag` 标记「窗口 chrome 行」——上游 ui-web base.css 的 app-region 规则读
 //  同一批标记，必带清单见 vendor …/dsh-client-ui-theme/tests/app-region-styles.client.spec.ts
-//  的 CHROME_ROWS；chamber 侧栏的顶部带与 logo 行同款（SidebarRoot.tsx）。Electron
-//  （Chromium）原生消费 -webkit-app-region，WKWebView 不认，故本文件在 documentStart、
+//  的 CHROME_ROWS；chamber 侧栏的顶部带与 logo 行同款（SidebarRoot.tsx）。本仓 Windows Electron
+//  使用自有 titlebar（[data-windows-titlebar] / AppFrame），不消费 data-window-drag；WKWebView 不认
+//  -webkit-app-region，故本文件在 documentStart、
 //  仅主 frame 注入一段脚本：mousedown 命中标记行且未命中控件时 preventDefault 并经独立
 //  消息通道交回壳；壳用**当前鼠标位置**合成 leftMouseDown 事件调 NSWindow.performDrag
 //  （AppKit 的窗口拖拽循环接管，直到抬键）。合成事件的位置取窗口坐标系下的当前鼠标
 //  点——与真实 mousedown 的 locationInWindow 同口径，起拖瞬间抓取偏移为零，窗口不跳。
 //
 //  判定三条纪律（与 base.css / window-drag/regions.ts 的 rc.2 显式拖拽域对齐）：
-//   1. 只有标记行是拖拽面：未标记处（正文、滚动区）永不触发；Electron 侧靠几何盒
-//      合成，本侧靠 DOM 真实命中，二者要求同一批标记（DRAG_MARK）；
+//   1. 只有标记行是拖拽面：未标记处（正文、滚动区）永不触发；上游 app-region 侧靠几何盒
+//      合成，本侧靠 DOM 真实命中，共享同一标记形状（DRAG_MARK）；
 //   2. 控件优先：命中控件（button/a/input/… 见 interactiveSelector）一律不拖，点击、
 //      文本选择与页签原行为不变；
 //   3. 修饰键按下时不拖（⌘/⌃/⌥/⇧ + 拖动留给页面，与 app-region 一致）。
 //
 //  rc.2 的显式拖拽域（vendor/harness-checkout/packages/client/web/src/base.css:90-105、
-//  window-drag/regions.ts:1-13）：Electron 侧新增两种显式声明——
+//  window-drag/regions.ts:1-13）：上游 app-region 侧新增两种显式声明——
 //   - data-window-drag-exclude：一个可见视口/覆盖层整盒声明 no-drag（被裁切的后代不再
 //     参与几何盒，避免「滚出视口的可聚焦内容减掉 chrome 行」）；
 //   - data-window-drag-controls：控件减除的作用域限定（控件只在标记行或该作用域内被减除）。
@@ -39,11 +40,11 @@
 //  不在标记行内时两种规则都不产生拖拽，在行内时两者都减除控件；exclude 盒内控件由
 //  exclude 祖先先命中，结果同样是不拖。
 //  与 base.css 的三处已知偏差（有意）：
-//   ① 不消费 data-window-drag-recall 脉冲（那是 Electron 重采集几何的专用脉冲，
+//   ① 不消费 data-window-drag-recall 脉冲（那是上游 Electron 重采集几何的专用脉冲，
 //      本侧不缓存几何、无需重采集）；
 //   ② 命中用 DOM 命中而非几何盒序——可见且被按下的那一层决定结果（几何盒序在
 //      「后声明的覆盖层压在标记行之下」这类堆叠怪例上与命中不同，本侧更贴近用户所见）；
-//   ③ 不消费 -webkit-app-region 的继承与几何剪裁语义（rc.2 修的两个 Electron 专属
+//   ③ 不消费 -webkit-app-region 的继承与几何剪裁语义（rc.2 修的两个上游 app-region 专属
 //      缺陷——属性继承让后代越界减除、几何盒不做 overflow/clip 裁剪——在 WKWebView
 //      不消费该属性、且本侧按真实 DOM 命中判定时不适用）。
 //
@@ -72,7 +73,7 @@ enum ShellWindowDragScript {
     /// DOM 命中判定：属性出现在按下元素或其祖先链上即不拖（祖先最近命中，见文件头）。
     static let excludeAttribute = "data-window-drag-exclude"
 
-    /// rc.2 控件减除作用域（base.css:99-105）。Electron 侧控件只在标记行或该作用域内
+    /// rc.2 控件减除作用域（base.css:99-105）。上游 app-region 侧控件只在标记行或该作用域内
     /// 被减除；本侧 INTERACTIVE_SELECTOR 全局减除是可见等价超集（见文件头等价判定段），
     /// 脚本不判定该属性。名字在此登记，供说明与测试锁字面量。
     static let controlsScopeAttribute = "data-window-drag-controls"

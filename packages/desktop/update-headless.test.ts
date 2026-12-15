@@ -711,7 +711,7 @@ function recordingLogger(lines: string[]): {
   return { log: push, warn: push, error: push }
 }
 
-test('A4 回归：noteActivity 到点后必须触发检查（与 Electron 同语义：elapsed < interval 才 return）', async () => {
+test('A4 回归：noteActivity 到点后必须触发检查（与 Electron 同语义：elapsed < 当前 arm 的 delay 才 return）', async () => {
   const lines: string[] = []
   let requests = 0
   const request = (async () => {
@@ -738,7 +738,7 @@ test('A4 回归：noteActivity 到点后必须触发检查（与 Electron 同语
       'nudge 必须留日志')
     assert.equal(controller.state().phase, 'up-to-date')
 
-    // 刚查完（elapsed < interval）→ nudge 必须被合并，不重复检查。
+    // 刚查完（elapsed < 当前 arm 的 delay）→ nudge 必须被合并，不重复检查。
     controller.noteActivity('focus')
     await flushHeadlessAsync()
     assert.equal(requests, 1, 'elapsed < interval 的 nudge 必须合并')
@@ -753,6 +753,54 @@ test('A4 回归：noteActivity 到点后必须触发检查（与 Electron 同语
       Date.now = realNow
     }
     assert.equal(requests, 2, 'elapsed >= interval 后 nudge 必须再次检查')
+  } finally {
+    controller.stop()
+  }
+})
+
+test('A4/退避回归：退避期内 focus/resume nudge 不得提前触发检查（arm delay 门控，与 Electron 同语义）', async () => {
+  const lines: string[] = []
+  let requests = 0
+  const request = (async () => {
+    requests += 1
+    throw new Error('feed down')
+  }) as unknown as typeof fetch
+  const controller = createHeadlessUpdateController({
+    version: '0.2.2',
+    logger: recordingLogger(lines),
+    request,
+    env: {
+      DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS: '1000',
+      DSH_DESKTOP_UPDATE_CHECK_MAX_BACKOFF_MS: '60000',
+      DSH_DESKTOP_UPDATE_CHECK_JITTER: '0.2',
+    },
+    random: () => 0.5,
+  })
+  controller.start()
+  try {
+    controller.noteActivity('resume') // 从未完成过检查 → 立即触发首轮
+    await flushHeadlessAsync()
+    assert.equal(requests, 1)
+    assert.equal(controller.state().phase, 'error')
+    // 失败一次 → arm 的 delay = 2 × 1000ms（random=0.5 对称中点）。
+    const realNow = Date.now
+    const base = Date.now()
+    try {
+      let now = base + 1_000
+      Date.now = () => now
+      controller.noteActivity('resume')
+      await flushHeadlessAsync()
+      assert.equal(requests, 1, '退避期内 resume nudge 不得提前检查')
+      controller.noteActivity('focus')
+      await flushHeadlessAsync()
+      assert.equal(requests, 1, '退避期内 focus nudge 不得提前检查')
+      now = base + 3_000
+      controller.noteActivity('focus')
+      await flushHeadlessAsync()
+      assert.equal(requests, 2, '当前 arm 的退避 delay 到点后 nudge 才允许再次检查')
+    } finally {
+      Date.now = realNow
+    }
   } finally {
     controller.stop()
   }

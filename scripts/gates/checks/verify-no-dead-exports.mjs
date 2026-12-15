@@ -445,7 +445,25 @@ export const ENTRYLESS_SEAMS = [
     package: 'desktop',
     name: 'localFrameErrors',
     reason:
-      'frozen-Electron-only local-frame store snapshot (design 28 v3 §3 retired forward.list.frameErrors); the forward-service suite asserts the writer/bounding behavior',
+      'Windows-Electron-only local-frame store snapshot (design 28 v3 §3 retired forward.list.frameErrors); the forward-service suite asserts the writer/bounding behavior',
+  },
+  {
+    package: 'desktop',
+    name: 'RendererConsoleTail',
+    reason:
+      'bounded renderer console ring (upstream crash-report.ts); production uses it via writeCrashReport, the crash-report suite asserts byte/line bounds directly',
+  },
+  {
+    package: 'desktop',
+    name: 'matchesDragResource',
+    reason:
+      'resource-borrow identity validation from upstream file-drag.ts; Electron wiring currently passes bytes only (resolveResource is the optional upstream optimization), the file-drag suite pins the pure contract',
+  },
+  {
+    package: 'desktop',
+    name: 'verifiedFileVersion',
+    reason:
+      'resource-borrow hash/version proof from upstream file-drag.ts; the file-drag suite pins the pure contract while Electron stays bytes-only',
   },
 ]
 

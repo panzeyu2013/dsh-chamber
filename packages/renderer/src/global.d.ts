@@ -1,8 +1,8 @@
 /**
  * The window.dshChamber bridge contract (desktop preload.cts, design 05
- * §7.4). The Electron shell exposes this via contextBridge; the web build
- * has no injection, so the property is optional and every consumer guards
- * with ?. / typeof checks.
+ * §7.4). The Windows Electron preload exposes this via contextBridge (the
+ * macOS Swift shim provides the same shape); the web build has no injection, so
+ * the property is optional and every consumer guards with ?. / typeof checks.
  *
  * Mirrors the interface declared in packages/desktop/electron/preload.cts; the two
  * declarations must stay structurally identical (interface merging).
@@ -509,8 +509,8 @@ export type WindowCloseBehavior = 'hide-to-tray' | 'quit'
 /** Chamber-global runtime settings (design 14 v1 scope). */
 export interface ChamberSettings {
   windowCloseBehavior: WindowCloseBehavior
-  /** Login autostart (design 14 D6): darwin/win32/linux (win32 = HKCU Run
-   *  key via setLoginItemSettings, design 21 M4). */
+  /** Login autostart (design 14 D6): Swift macOS / Windows Electron (win32 = HKCU
+   *  Run key via setLoginItemSettings, design 21 M4; Linux Electron removed). */
   launchAtLogin: boolean
   /** prevent-app-suspension (design 14 D5); default off. */
   keepAwake: boolean
@@ -533,7 +533,8 @@ export interface ChamberSettings {
   sessionTodo: ChamberSessionTodoSettings
   /** 调试模式（设置 → 通用 → 更新区内）：嵌套键，默认值镜像 desktop
    *  chamber-settings.ts 的 DEFAULT_CHAMBER_SETTINGS.debug（默认关闭）。开启后
-   *  Swift 原生壳置 WKWebView.isInspectable，Safari Web Inspector 可附着。 */
+   *  Swift 原生壳置 WKWebView.isInspectable（Safari Web Inspector 可附着），
+   *  Windows Electron 打开/关闭 detached DevTools 并回读状态。 */
   debug: ChamberDebugSettings
   /** 接收预览版（beta）更新：可选（缺省 = 未设置，读作未订阅；false = 明确关闭；
    *  true = 订阅）。镜像 desktop/chamber-settings.ts 与 preload.cts 的同名字段。 */
@@ -621,13 +622,13 @@ export interface ChamberSettingsSupported {
    *  Optional so a differently-versioned shell stays compatible (absent = legacy
    *  shape; consumers must default to "supported" when the field is absent). */
   badgeSupported?: boolean
-  /** 调试模式平台能力：只有 Swift 原生壳（WKWebView isInspectable）可用；本版
-   *  Electron 腿未接线 → false（设置页禁用开关并给出原因）。
+  /** 调试模式平台能力：Swift 原生壳（WKWebView isInspectable）与 Windows
+   *  Electron（DevTools 开关 + 回读）可用；其它平台为 false（设置页禁用开关并给出原因）。
    *  同样可选：缺字段 = 早于本门的主进程 → 消费端按「不支持」读（禁用 + 原因），
    *  绝不呈现一个可能无效的开关（与 badgeSupported 的非对称读法有意不同）。 */
   debugInspectable?: boolean
   /** 「接收预览版更新」能力门（design 11 §6）：只有 Swift 原生壳且构建期注入了
-   *  两条通道 feed URL 才为 true；Electron 冻结装配恒 false。可选：缺字段按「不支持」读
+   *  两条通道 feed URL 才为 true；Windows Electron 恒 false（beta 通道仅 Swift 提供）。可选：缺字段按「不支持」读
    *  （与 debugInspectable 同款非对称纪律）。 */
   betaUpdatesSupported?: boolean
 }
@@ -713,13 +714,14 @@ export interface OpenInSurface {
  * Remote-browser forward wire mirror (design 28 §3; the `forward` namespace).
  *
  * The cross-process authority is `packages/dsh-chamber-wire/src/forward.ts`
- * (wire v3), relayed unchanged by the trusted carrier (the Swift shim; the
- * chamber client adapter maps wire records onto the launcher's UI buckets, so
- * the bridge itself never rewrites shapes). The frozen Electron preload
- * (`packages/desktop/electron/preload.cts`) is the archived v2 surface and still
- * declares the retired iframe-era paper fields (`embedding`/`frameErrors`); this
- * renderer mirror models the v3 shipping list: those paper fields are retired,
- * while the per-record diagnostic `frameError` stays (wire v3 keeps it and the
+ * (wire v3), relayed unchanged by the trusted desktop carrier (Windows Electron
+ * preload and the macOS Swift shim; the chamber client adapter maps wire
+ * records onto the launcher's UI buckets, so the bridge itself never rewrites
+ * shapes). The active Windows Electron preload
+ * (`packages/desktop/electron/preload.cts`) mirrors this namespace on the
+ * Windows side; any iframe-era v2 paper fields it still carries
+ * (`embedding`/`frameErrors`) are retired from this v3 renderer mirror, while
+ * the per-record diagnostic `frameError` stays (wire v3 keeps it and the
  * launcher face reads it as a diagnostic — no UI renders it, because the native
  * guest reports load failures through `browser.state`). Outside those retired
  * paper fields this file must mirror the namespace methods, payload types and
@@ -873,9 +875,10 @@ export type ForwardOpenResult =
  *  'forward:changed' push is deliberately absent. v3 keeps the v2 additive
  *  fields (consumer/path/frameUrl and the release_timeout error code) and
  *  retires the iframe-era paper list fields (embedding/frameErrors). The
- *  `dshChamber` bridge surface is 64 invoke + 13 push (the browser namespace's
- *  six invokes + four pushes included; the frozen Electron leg keeps its
- *  archived counts). */
+ *  `dshChamber` bridge surface is shared by the Windows Electron preload and
+ *  the macOS Swift shim (the browser namespace's six invokes + four pushes are
+ *  part of both); per-carrier channel counts are lockstepped to
+ *  `packages/desktop/bridge-manifest.json` rather than restated here. */
 export interface ForwardSurface {
   request(input: ForwardRequestArgs): Promise<ForwardRequestResult>
   release(input: ForwardReleaseArgs): Promise<ForwardReleaseResult>
@@ -919,9 +922,8 @@ export type {
 
 /** window.dshChamber.badge — 未读徽标计数（design 19 §3.7）：推当前「完成未读」
  *  会话数（0 = 清除）；主进程白名单校验 + badgeEnabled 裁决 + 平台门后应用
- *  app.setBadgeCount（macOS Dock / Linux Unity launcher 家族）。返回 true =
- *  已提交给 OS 徽标 API，不是可见性保证（GNOME/KDE 默认形态无可见效果，
- *  文档化平台限制）；win32 v1 门控。
+ *  Windows 任务栏 overlay 角标（setOverlayIcon；Swift 走自己的 Dock 腿）。返回 true =
+ *  已提交给 OS 徽标 API，不是可见性保证；Linux Electron 已移除。
  *  桥与 desktopSsh 同一批 expose，desktopSsh 存在则 badge 必存在。 */
 export interface BadgeSurface {
   /** invoke 'dsh-chamber:badge-count'；返回主进程是否实际应用（含清除）。 */
@@ -984,7 +986,7 @@ export interface DshChamberBridge {
   badge: BadgeSurface
   /** Remote-browser forward surface (design 28 §7): four invokes, no subscribe. */
   forward: ForwardSurface
-  /** Swift 原生 guest 载体（design 28 v3）：缺失即不注册 Browser 行。 */
+  /** 桌面原生 guest 载体（design 28 v3；macOS Swift WKWebView 与 Windows Electron WebContentsView 均提供）：缺失即不注册 Browser 行。 */
   browser?: BrowserSurface
   /** Only Swift exposes the local preview layer. The document sends geometry, never a capture target. */
   sharedTexture?: TextureBridge
@@ -999,10 +1001,11 @@ export interface DshChamberBridge {
 export type DesktopShortcutInput = { readonly revision: string } & (
   | { readonly kind: 'menu'; readonly commandId: string }
   | {
-    /** The shipping Swift shim only emits main-document input (kind 'keyboard',
-     *  frameName ''); the frozen Electron preload still declares 'iframe'/'webview'
-     *  and is deliberately NOT mirrored here — a renderer branching on those kinds
-     *  would be dead code on the shipped flavor (frozen-surface registry). */
+    /** Both desktop carriers deliver main-document input here (kind 'keyboard',
+     *  frameName ''); the Windows Electron preload also declares 'iframe'/'webview'
+     *  arms for upstream embedding surfaces, deliberately NOT mirrored here — the
+     *  chamber renderer consumes only main-document keyboard input, so branching
+     *  on those kinds would be dead code. */
     readonly kind: 'keyboard'
     readonly frameName: string
     readonly code: string
@@ -1052,7 +1055,45 @@ export interface DesktopUpdatePresentation {
   readonly phase: 'idle' | 'checking' | 'available' | 'downloading' | 'verifying' | 'installing' | 'ready' | 'error'
   readonly version?: string
   readonly percent?: number
-  readonly failure?: 'check' | 'download' | 'install'
+  readonly failure?: 'check' | 'download' | 'install' | 'check-network' | 'download-network'
+}
+
+/** 上游 `FileSaveResult`（@deepseek-ai/dsh-client-ui-file-actions/types）：显式保存动作的
+ *  原生完成回执；`requested` 仅为 Web anchor 下载路径，桌面 carrier 不返回。 */
+export type FileSaveResult =
+  | { readonly status: 'cancelled' }
+  | { readonly status: 'requested' }
+  | { readonly status: 'saved'; readonly path: string }
+
+/** 上游 `DesktopFileSource`（@deepseek-ai/dsh-util-file-drag）：字节复制或可校验的资源借用。 */
+export type DesktopFileSource = {
+  readonly name?: string | undefined
+  readonly mediaType: string
+  readonly outputExtension?: string | undefined
+} & (
+  | { readonly kind: 'bytes'; readonly bytes: Uint8Array }
+  | { readonly kind: 'resource'; readonly address: string; readonly sha256?: string; readonly size?: number }
+)
+
+/** window.dshDesktop.fileActions —— 上游 `DesktopFileActions` 类型镜像
+ *  （apps/desktop/src/preload-app.ts + @deepseek-ai/dsh-client-ui-file-actions/types）。 */
+export interface DesktopFileActions {
+  save(this: void, request: { url: string; name?: string; mediaType?: string; mode: 'download' | 'saveAs' }): Promise<FileSaveResult>
+  readClipboardImage(this: void, url: string): Promise<{ bytes: Uint8Array; mediaType: string }>
+  /** Chamber compatibility extension (both desktop carriers expose
+   *  desktopFileActions.reveal; the official upstream file-actions carrier has
+   *  no reveal): reveal a saved receipt. */
+  reveal?(this: void, path: string): Promise<void>
+}
+
+/** window.dshDesktop.fileDrag —— 上游 `DesktopFileDrag` 类型镜像
+ *  （apps/desktop/src/preload-app.ts + @deepseek-ai/dsh-util-file-drag）。上游铸造的
+ *  不透明 handle/requestId 在本渲染镜像中按 string 表示。 */
+export interface DesktopFileDrag {
+  prepare(this: void, source: DesktopFileSource, requestId: string): Promise<string | undefined>
+  cancel(this: void, requestId: string): void
+  start(this: void, handle: string): Promise<boolean>
+  release(this: void, handle: string): void
 }
 
 export interface DshDesktopCarrier {
@@ -1064,10 +1105,20 @@ export interface DshDesktopCarrier {
   }
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi
+  /** 上游 `dshDesktop.fileActions`（保存 + 剪贴板原图读取）。可选：允许较旧/局部 carrier
+   *  保持结构兼容，消费方按函数存在性守卫。 */
+  readonly fileActions?: DesktopFileActions
+  /** 上游 `dshDesktop.fileDrag`（字节/资源准备 + 原生拖拽生命周期）。可选。 */
+  readonly fileDrag?: DesktopFileDrag
   /** Official feedback questionnaire's machine description (`platform=…; os=…;
    *  app_arch=…; cpu=…; memory_gib=…`, unavailable fields omitted). Optional:
    *  an older bridge without the reader makes the client report the UA. */
   deviceInfo?(): Promise<string>
+  /** Windows Electron shared-texture bridge (`dshDesktop.textures`; upstream `SharedTextureClientExport`).
+   *  Swift shim omits it; the Swift overlay uses `dshChamber.sharedTexture` instead. */
+  readonly textures?: {
+    onFrame(listener: (lease: { readonly metadata: unknown; readonly frame: VideoFrame; release(): void }) => void): () => void
+  }
 }
 
 /** Placeholder geometry only; visibility/occlusion are TOP-LEVEL fields (design 28 §3:85). */
@@ -1117,10 +1168,12 @@ export interface BrowserGuestInput {
 /** Pushed forward negotiation request (main suspends the loopback navigation). */
 export interface BrowserGuestForwardNeeded { readonly tabId: string; readonly url: string; /** Lease the negotiation belongs to (absent = older shim). */ readonly lease?: string }
 export type BrowserGuestAck = { readonly ok: true } | { readonly ok: false; readonly code: string }
-/** window.dshChamber.browser —— Swift 原生 guest 载体（design 28 v3 §3）。
+/** window.dshChamber.browser —— 桌面原生 guest 载体（design 28 v3 §3；
+ *  macOS Swift 的 WKWebView 与 Windows Electron 的 WebContentsView 共用此面）。
  *  6 个 invoke（acquire/release/navigate/command/frame/keymap）+ 4 条推送
- *  （state/openRequested/input/forwardNeeded）；只有 Swift shim 提供（Electron
- *  冻结不注册）。keymap 为可选面：旧 shim 缺它时 guest 快捷键不转发、绝不吞键
+ *  （state/openRequested/input/forwardNeeded）；两侧注册（Windows Electron
+ *  preload 与 Swift shim 均提供，不在 bridge-swift-only-additions.json 白名单）。
+ *  keymap 为可选面：旧 carrier 缺它时 guest 快捷键不转发、绝不吞键
  *  （与 BrowserBridge.keymap? 契约一致）。形状单源 =
  *  packages/dsh-chamber-client-ui-browser/src/client/browser/BrowserBridge.ts：
  *  invoke 名与 REQUIRED_BROWSER_INVOKES、推送名与 BROWSER_PUSHES 逐名一致；

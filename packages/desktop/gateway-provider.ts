@@ -159,6 +159,10 @@ type GatewaySecretFileStorage = 'safeStorage' | 'plaintext'
 /** Honest durable mode of the loaded mirror — intentionally not
  *  `secretCrypto.isAvailable()`: a plaintext file stays plaintext until the rewrite succeeds. */
 let durableSecretStorage: GatewaySecretFileStorage = 'plaintext'
+/** Startup-time crypto availability: only a store that started without safeStorage may
+ *  keep writing the documented plaintext fallback; a runtime availability flip must never
+ *  downgrade an existing safeStorage mirror to plaintext. */
+let startupSecretCryptoAvailable = false
 
 /** 当前镜像文件是 Electron flavor 以 safeStorage 写出的密文，而本进程（Electron-free
  *  sidecar）没有壳 Keychain 适配器 ⇒ 无法解密。文件**不是损坏**（Electron flavor 仍可读
@@ -238,8 +242,9 @@ export function configureGatewaySecretStore(
   secretFile = file
   secretCrypto = crypto ?? plaintextSecretCrypto
   secretSpecResolver = resolveSpec ?? null
+  startupSecretCryptoAvailable = secretCrypto.isAvailable()
   // Missing/memory-only stores use this on their first write; an existing bound v3 file replaces it below.
-  durableSecretStorage = secretCrypto.isAvailable() ? 'safeStorage' : 'plaintext'
+  durableSecretStorage = startupSecretCryptoAvailable ? 'safeStorage' : 'plaintext'
   crossFlavorSafeStorageUnreadable = false
   tokens.clear()
   passwords.clear()
@@ -540,7 +545,9 @@ function commitGatewaySecrets(
 /** Mirror the in-memory maps to the durable file (schemaVersion 3, 0600, atomic — random
  *  O_EXCL tmp with explicit mode 0600 → fsync → rename → parent fsync; a planted symlink /
  *  multi-link leaf is refused fail-closed). The file-level storage discriminator is written
- *  in the same atomic payload as the values, so a later startup never infers ciphertext. */
+ *  in the same atomic payload as the values, so a later startup never infers ciphertext.
+ *  Runtime crypto loss fails closed: an existing safeStorage mirror is never rewritten as
+ *  plaintext (only a store that started without encryption may use the documented fallback). */
 function persistGatewaySecrets(
   nextTokens: ReadonlyMap<string, string>,
   nextPasswords: ReadonlyMap<string, string>,
@@ -548,6 +555,16 @@ function persistGatewaySecrets(
   nextPasswordBindings: ReadonlyMap<string, string>,
 ): void {
   if (secretFile === null) return
+  if (durableSecretStorage === 'safeStorage' && !secretCrypto.isAvailable()) {
+    throw new Error(
+      'gateway credential encryption became unavailable at runtime; refusing to downgrade the safeStorage mirror to plaintext',
+    )
+  }
+  if (startupSecretCryptoAvailable && !secretCrypto.isAvailable()) {
+    throw new Error(
+      'gateway credential encryption became unavailable at runtime; refusing to rewrite the mirror as plaintext',
+    )
+  }
   const storage: GatewaySecretFileStorage = secretCrypto.isAvailable() ? 'safeStorage' : 'plaintext'
   const encode = (value: string): string => (storage === 'safeStorage' ? secretCrypto.encrypt(value) : value)
   const payload = `${JSON.stringify(
@@ -739,7 +756,11 @@ export async function verifyGatewayRuntimeIdentity(
         detail: `the gateway did not answer the runtime identity probe within ${timeoutMs}ms`,
       }
     }
-    return { ok: false, failureKind: 'network', detail: 'the gateway did not answer the runtime identity probe' }
+    return {
+      ok: false,
+      failureKind: 'network',
+      detail: 'the gateway did not answer the runtime identity probe',
+    }
   }
   const statusCode = outcome.status
   // 401 = auth required/rejected; 403 = an origin/Host policy rejection (design 17 §7.3:
@@ -889,7 +910,12 @@ function gatewaySessionFailureToVerify(result: Extract<GatewaySessionResult, { o
 
 function gatewaySessionSuperseded(): TransportVerifyResult {
   // A newer session generation owns the next health observation.
-  return { ok: false, detail: 'gateway session verification was superseded', failureKind: 'server', superseded: true }
+  return {
+    ok: false,
+    detail: 'gateway session verification was superseded',
+    failureKind: 'server',
+    superseded: true,
+  }
 }
 
 /**

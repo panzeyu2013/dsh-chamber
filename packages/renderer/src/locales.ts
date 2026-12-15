@@ -81,7 +81,7 @@ export const zh = {
   'boot.sourceFailedHint': '该来源的连接已中断：可以先重试，或离开这个来源。',
   /** Honest retry-queue note: the new attempt waits for the still-running predecessor. */
   'boot.retryQueued': '这次重试排在上一次启动之后（最长约 {seconds} 秒）；若上一次已经结束，会立即开始。',
-  'boot.reloadHint': '若界面长时间无响应，可按 ⌘R（Windows/Linux 为 Ctrl+R）重新加载。',
+  'boot.reloadHint': '若界面长时间无响应，可按 ⌘R（Windows 为 Ctrl+R）重新加载。',
   /** Connect affordance of the deferred-boot veil (same semantics as the settings page). */
   'action.connect': '连接',
   /** Settled-boot gap notice: the source's interface is reachable, but part of its frontend never registered. */
@@ -193,7 +193,7 @@ export const en: Record<FrameKey, string> = {
   'boot.sourceFailedHint': 'This source’s connection dropped: retry, or leave this source for now.',
   'boot.retryQueued':
     'This retry waits behind the previous attempt (up to about {seconds}s); it starts at once if that attempt has already ended.',
-  'boot.reloadHint': 'If the interface stays unresponsive, press ⌘R (Ctrl+R on Windows/Linux) to reload.',
+  'boot.reloadHint': 'If the interface stays unresponsive, press ⌘R (Ctrl+R on Windows) to reload.',
   'action.connect': 'Connect',
   'bootGap.title': 'This source’s interface is limited',
   'bootGap.body.graphUnavailable':

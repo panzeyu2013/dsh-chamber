@@ -1,14 +1,17 @@
 /**
  * Native guest carrier contract (design 28 v3 §3/§4, ADR-0004).
  *
- * The Swift shell owns one child WKWebView per tab. The renderer never touches
- * the guest: it acquires a lease, sends navigation intents (navigate / command /
- * frame / keymap), reports the placeholder geometry and consumes the four pushed
- * event faces (state / openRequested / input / forwardNeeded). The live lease is
- * mirrored onto the placeholder as `data-chamber-browser-lease` so the page-level
- * input replay addresses the focused occurrence (D12). The page-level carrier is the
- * Swift-only `dshChamber.browser` namespace (whitelisted in
- * `packages/desktop/bridge-swift-only-additions.json`); a page without it does
+ * Each desktop shell owns one child native guest per tab: macOS Swift hosts a
+ * child WKWebView, Windows Electron hosts a child WebContentsView. The renderer
+ * never touches the guest: it acquires a lease, sends navigation intents
+ * (navigate / command / frame / keymap), reports the placeholder geometry and
+ * consumes the four pushed event faces (state / openRequested / input /
+ * forwardNeeded). The live lease is mirrored onto the placeholder as
+ * `data-chamber-browser-lease` so the page-level input replay addresses the
+ * focused occurrence (D12). The page-level carrier is the shared
+ * `dshChamber.browser` namespace, registered on both sides (Windows Electron
+ * preload/main and the macOS Swift shim) and NOT listed in
+ * `packages/desktop/bridge-swift-only-additions.json`; a page without it does
  * NOT register the Browser row (fail-closed — the iframe carrier is retired).
  *
  * Pure: types + runtime guards, no DOM/Node access. Every pushed payload is
@@ -72,7 +75,7 @@ export interface BrowserGuestOpenRequest {
  * §3:89). Canonical wire shape =
  * `{tabId, code, modifiers: ['meta'|'alt'|'shift'|'control'], repeat?, lease?}`.
  * The legacy boolean shape (`primary/alt/shift/control/repeat`) stays accepted so
- * a shim/Swift rollout order cannot break the replay.
+ * an older carrier rollout order cannot break the replay.
  *
  * `lease` is the focused tab occurrence's live guest lease (D12). The page-level
  * replay prefers the placeholder carrying `data-chamber-browser-lease` (written by
@@ -203,8 +206,8 @@ export type BrowserGuestCommand = 'goBack' | 'goForward' | 'reload' | 'stop'
 
 /**
  * The invokes a carrier MUST provide, in invoke order. This is the product
- * single source for the whitelist; `keymap` is the optional sixth (absent on an
- * older shim = guest keys stay inert), so the full six-name face is
+ * single source for the invoke list; `keymap` is the optional sixth (absent on
+ * an older carrier = guest keys stay inert), so the full six-name face is
  * `[...REQUIRED_BROWSER_INVOKES, 'keymap']`.
  */
 export const REQUIRED_BROWSER_INVOKES = ['acquire', 'release', 'navigate', 'command', 'frame'] as const

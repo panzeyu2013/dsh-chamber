@@ -17,7 +17,6 @@ import {
   ELECTRON_PKG_DIR_ENV,
   RENDERER_DIST_RELATIVE,
   distIsUsable,
-  effectiveDownloadArch,
   ensureSharedElectronDist,
   platformExecutableName,
   resolveCacheRoot,
@@ -33,76 +32,74 @@ function withTmp(fn) {
   }
 }
 
-test('platformExecutableName per platform', () => {
-  assert.equal(platformExecutableName('darwin'), 'Electron.app/Contents/MacOS/Electron')
-  assert.equal(platformExecutableName('linux'), 'electron')
+test('platformExecutableName per platform (Electron is Windows-only)', () => {
   assert.equal(platformExecutableName('win32'), 'electron.exe')
+  assert.throws(() => platformExecutableName('linux'), /not available/, 'Linux Electron was removed')
+  assert.throws(() => platformExecutableName('darwin'), /not available/, 'macOS Electron support was removed')
   assert.throws(() => platformExecutableName('freebsd'), /not available/)
 })
 
 test('resolveCacheRoot platform defaults and env override', () => {
   const home = '/home/u'
-  assert.equal(
-    resolveCacheRoot('darwin', {}, home),
-    path.join(home, 'Library', 'Caches', 'dsh-chamber'),
-  )
-  assert.equal(
-    resolveCacheRoot('linux', { XDG_CACHE_HOME: '/xdg' }, home),
-    path.join('/xdg', 'dsh-chamber'),
-  )
-  assert.equal(
-    resolveCacheRoot('linux', {}, home),
-    path.join(home, '.cache', 'dsh-chamber'),
-  )
+  assert.throws(() => resolveCacheRoot('linux', {}, home), /no cache root/, 'Linux Electron was removed')
   assert.equal(
     resolveCacheRoot('win32', { LOCALAPPDATA: 'C:\\AppData\\Local' }, home),
     path.join('C:\\AppData\\Local', 'dsh-chamber', 'Cache'),
   )
   const custom = '/custom/cache'
   assert.equal(
-    resolveCacheRoot('darwin', { [ELECTRON_CACHE_ROOT_ENV]: custom }, home),
+    resolveCacheRoot('win32', { [ELECTRON_CACHE_ROOT_ENV]: custom }, home),
     custom,
   )
+  assert.throws(() => resolveCacheRoot('darwin', {}, home), /no cache root/, 'macOS Electron support was removed')
   assert.throws(() => resolveCacheRoot('freebsd', {}, home), /no cache root/)
 })
 
 test('sharedDistDirFor is versioned under the cache root with platform+arch', () => {
   const home = '/home/u'
+  assert.throws(
+    () => sharedDistDirFor('44.11.5', { platform: 'linux', arch: 'x64', env: {}, home }),
+    /no cache root/,
+  )
   assert.equal(
-    sharedDistDirFor('43.4.0', { platform: 'darwin', arch: 'arm64', env: {}, home }),
-    path.join(home, 'Library', 'Caches', 'dsh-chamber', 'electron', 'v43.4.0-darwin-arm64'),
+    sharedDistDirFor('44.11.5', { platform: 'win32', arch: 'x64', env: { LOCALAPPDATA: 'C:\\AppData\\Local' }, home }),
+    path.join('C:\\AppData\\Local', 'dsh-chamber', 'Cache', 'electron', 'v44.11.5-win32-x64'),
   )
 })
 
+// ensureSharedElectronDist is Windows-only in production; tests inject the
+// win32 platform/arch option so every branch runs hermetically on Linux/macOS
+// CI too (never downloading on the override/legacy/cached paths).
+const WIN32 = { platform: 'win32', arch: process.arch }
 test('distIsUsable requires matching marker and executable', () =>
   withTmp((root) => {
     const dist = path.join(root, 'dist')
     mkdirSync(dist, { recursive: true })
-    const execRel = platformExecutableName(process.platform)
+    const execRel = platformExecutableName('win32')
     const exec = path.join(dist, execRel)
     mkdirSync(path.dirname(exec), { recursive: true })
     writeFileSync(exec, '')
-    const meta = { version: '43.4.0', platform: process.platform, arch: process.arch }
+    const meta = { version: '44.11.5', platform: 'win32', arch: process.arch }
     // no marker yet
-    assert.equal(distIsUsable(dist, '43.4.0', process.platform, process.arch), false)
+    assert.equal(distIsUsable(dist, '44.11.5', 'win32', process.arch), false)
     writeFileSync(path.join(dist, DIST_META_FILE), `${JSON.stringify(meta)}\n`)
-    assert.equal(distIsUsable(dist, '43.4.0', process.platform, process.arch), true)
+    assert.equal(distIsUsable(dist, '44.11.5', 'win32', process.arch), true)
     // version mismatch → not usable
-    assert.equal(distIsUsable(dist, '43.4.1', process.platform, process.arch), false)
+    assert.equal(distIsUsable(dist, '44.11.6', 'win32', process.arch), false)
     // corrupt marker → not usable
     writeFileSync(path.join(dist, DIST_META_FILE), 'not json\n')
-    assert.equal(distIsUsable(dist, '43.4.0', process.platform, process.arch), false)
+    assert.equal(distIsUsable(dist, '44.11.5', 'win32', process.arch), false)
   }))
 
 test('ensure uses DSH_CHAMBER_ELECTRON_DIST as-is', () =>
   withTmp(async (root) => {
-    const execRel = platformExecutableName(process.platform)
+    const execRel = platformExecutableName('win32')
     const dist = path.join(root, 'real-dist')
     const exec = path.join(dist, execRel)
     mkdirSync(path.dirname(exec), { recursive: true })
     writeFileSync(exec, 'x')
     const env = { [ELECTRON_DIST_ENV]: dist }
-    const result = await ensureSharedElectronDist(env)
+    const result = await ensureSharedElectronDist(env, WIN32)
     assert.equal(result.status, 'override')
     assert.equal(result.distDir, dist)
   }))
@@ -112,7 +109,7 @@ test('ensure rejects a dist override without the platform executable', () =>
     const dist = path.join(root, 'empty-dist')
     mkdirSync(dist, { recursive: true })
     const env = { [ELECTRON_DIST_ENV]: dist }
-    await assert.rejects(() => ensureSharedElectronDist(env), /不存在可执行文件/)
+    await assert.rejects(() => ensureSharedElectronDist(env, WIN32), /不存在可执行文件/)
   }))
 
 test('ensure reuses a legacy local dist when the shared cache is cold', () =>
@@ -121,16 +118,16 @@ test('ensure reuses a legacy local dist when the shared cache is cold', () =>
     // executable, no shared cache). Offline machines keep working.
     const pkgDir = path.join(root, 'electron-pkg')
     const legacyDist = path.join(pkgDir, 'dist')
-    const exec = path.join(legacyDist, platformExecutableName(process.platform))
+    const exec = path.join(legacyDist, platformExecutableName('win32'))
     mkdirSync(path.dirname(exec), { recursive: true })
     writeFileSync(exec, 'x')
-    writeFileSync(path.join(legacyDist, 'version'), 'v43.4.0\n')
-    writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'electron', version: '43.4.0' }))
+    writeFileSync(path.join(legacyDist, 'version'), 'v44.11.5\n')
+    writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'electron', version: '44.11.5' }))
     const env = {
       [ELECTRON_PKG_DIR_ENV]: pkgDir,
       [ELECTRON_CACHE_ROOT_ENV]: path.join(root, 'cache'),
     }
-    const result = await ensureSharedElectronDist(env)
+    const result = await ensureSharedElectronDist(env, WIN32)
     assert.equal(result.status, 'legacy')
     assert.equal(result.distDir, legacyDist)
   }))
@@ -140,24 +137,24 @@ test('ensure returns cached when marker and executable match', () =>
     // Fake electron npm package (only version is read on the cached path).
     const pkgDir = path.join(root, 'electron-pkg')
     mkdirSync(pkgDir, { recursive: true })
-    writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'electron', version: '43.4.0' }))
+    writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'electron', version: '44.11.5' }))
     // Pre-materialized shared dist with matching marker. Arch must match the
-    // implementation's effectiveDownloadArch() (Rosetta x64 node downloads
-    // arm64), not raw process.arch.
+    // implementation's effectiveDownloadArch() (host arch now that the darwin
+    // Rosetta branch was removed).
     const cacheRoot = path.join(root, 'cache')
-    const dist = sharedDistDirFor('43.4.0', { env: { [ELECTRON_CACHE_ROOT_ENV]: cacheRoot }, home: root })
-    const exec = path.join(dist, platformExecutableName(process.platform))
+    const dist = sharedDistDirFor('44.11.5', { platform: 'win32', arch: process.arch, env: { [ELECTRON_CACHE_ROOT_ENV]: cacheRoot }, home: root })
+    const exec = path.join(dist, platformExecutableName('win32'))
     mkdirSync(path.dirname(exec), { recursive: true })
     writeFileSync(exec, 'x')
     writeFileSync(
       path.join(dist, DIST_META_FILE),
-      `${JSON.stringify({ version: '43.4.0', platform: process.platform, arch: effectiveDownloadArch() })}\n`,
+      `${JSON.stringify({ version: '44.11.5', platform: 'win32', arch: process.arch })}\n`,
     )
     const env = {
       [ELECTRON_PKG_DIR_ENV]: pkgDir,
       [ELECTRON_CACHE_ROOT_ENV]: cacheRoot,
     }
-    const result = await ensureSharedElectronDist(env)
+    const result = await ensureSharedElectronDist(env, WIN32)
     assert.equal(result.status, 'cached')
     assert.equal(result.distDir, dist)
   }))

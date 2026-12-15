@@ -6,8 +6,8 @@
  *  - A5：powerMonitor 的 resume 监听必须顺带驱动 updateController.noteActivity('resume')
  *    ——接口/模块头承诺的 system resume 检查腿必须有调用者；
  *  - F8：createUpdateController 的 flashFrame 必须有宿主接线（main.ts
- *    构造对象传入），否则 Windows 的任务栏注意力不触发；macOS 继续走既有的
- *    app.dock.bounce，不得双触发。
+ *    构造对象传入），否则 Windows 的任务栏注意力不触发（非 Windows 不闪；macOS
+ *    Electron 已移除）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -50,7 +50,7 @@ test('F8 main.ts: createUpdateController 必须注入 flashFrame 窗口注意力
     'flashFrame 必须转发给 seam，并在调用时取当前主窗（无窗/已销毁由 seam 静默）')
 })
 
-test('F8: 注意力 seam 只在 win32 驱动窗口；darwin 不调用、无窗/已销毁静默', async () => {
+test('F8: 注意力 seam 只在 win32 驱动窗口；非 Windows 不调用、无窗/已销毁静默', async () => {
   // 动态 import：seam 是本次修复新增的导出——静态 import 会让本文件在修复前整体
   // 加载失败，遮掉上面 A5/F8 接线两条断言的红证据。
   type Seam = (
@@ -71,8 +71,35 @@ test('F8: 注意力 seam 只在 win32 驱动窗口；darwin 不调用、无窗/�
   calls.length = 0
   seam?.(true, { platform: 'darwin', window: live })
   seam?.(false, { platform: 'darwin', window: live })
-  assert.equal(calls.length, 0, 'macOS 的注意力归 app.dock.bounce——不得再驱动窗口闪烁（双触发）')
+  assert.equal(calls.length, 0, '非 Windows Electron 没有任务栏闪烁注意力：不得驱动窗口 flashFrame')
   seam?.(true, { platform: 'win32', window: null })
   seam?.(true, { platform: 'win32', window: { flashFrame: (on: boolean) => calls.push(on), isDestroyed: () => true } })
   assert.equal(calls.length, 0, 'win32 下无窗口/已销毁必须静默（绝不抛）')
+})
+
+test('Windows 更新退出链：quitAndInstall 的关窗豁免/原生退出桥/退确认豁免必须接线', () => {
+  const start = main.indexOf('createUpdateController({')
+  assert.notEqual(start, -1, 'createUpdateController 构造点消失')
+  const options = balancedBlock(main, start)
+  assert.match(options, /onQuitAndInstallArmed:\s*armUpdaterQuit/,
+    '控制器调用 quitAndInstall 前必须同步武装关窗豁免（否则关窗 hide 会截断更新退出链）')
+  assert.match(options, /onNativeUpdaterQuitting:\s*armNativeUpdaterQuit/,
+    '原生 before-quit-for-update 桥必须接线（Windows BaseUpdater 同样发出）')
+  assert.match(options, /isWindowFocused:/, '窗口聚焦事实必须注入（注意力的聚焦豁免）')
+  assert.ok(main.includes('disarmUpdaterQuit: reason => disarmUpdaterQuit(reason)'),
+    '失败/停滞时状态订阅必须能撤回武装（由装配侧注入）')
+  // 已下载待装时退出确认豁免：autoInstallOnAppQuit 才能无弹窗地完成安装。
+  const exemptStart = main.indexOf('updateQuitExempt:')
+  assert.notEqual(exemptStart, -1, 'updateQuitExempt 接线消失')
+  const exempt = balancedBlock(main, exemptStart)
+  assert.match(exempt, /state\.phase === 'downloaded'/, '只有 downloaded 相位才豁免')
+  assert.match(exempt, /state\.installBlockedReason === null/, '安装被阻塞时绝不豁免')
+})
+
+test('G-01 main.ts: createUpdateController 必须注入安装任务保护 authorizeInstall 钩子', () => {
+  const start = main.indexOf('createUpdateController({')
+  assert.notEqual(start, -1, 'createUpdateController 构造点消失')
+  const options = balancedBlock(main, start)
+  assert.match(options, /authorizeInstall:\s*[^,\n}]+/,
+    'main must wire the async install authorization hook (inspect/prepare tasks before quitAndInstall)')
 })

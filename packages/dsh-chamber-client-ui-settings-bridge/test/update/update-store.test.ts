@@ -185,14 +185,14 @@ test('native (Sparkle) phase pushes hydrate the same snapshot the Electron path 
     // (the same requestUpdateRestart the Electron path uses).
     push(downloadedState({ phase: 'downloaded', downloadPercent: 100, installBlockedReason: null }))
     assert.equal(store.getUpdateState()?.phase, 'downloaded')
-    assert.equal(updateRestartAvailable(store.getUpdateState()?.phase, store.getUpdateState()?.installBlockedReason ?? null, 'darwin'), true)
+    assert.equal(updateRestartAvailable(store.getUpdateState()?.phase, store.getUpdateState()?.installBlockedReason ?? null), true)
     assert.deepEqual(await store.requestUpdateRestart(REVISION), { ok: true })
     assert.equal(surface.restartCalls, 1)
     // installing is a distinct native phase: no second restart affordance, and
     // the single-flight stays armed (the app is being replaced, not failed).
     push(downloadedState({ phase: 'installing', installBlockedReason: null }))
     assert.equal(store.getUpdateState()?.phase, 'installing')
-    assert.equal(updateRestartAvailable(store.getUpdateState()?.phase, null, 'darwin'), false)
+    assert.equal(updateRestartAvailable(store.getUpdateState()?.phase, null), false)
     // failed → error + sanitized text, releasing the restart gate for retry.
     push(downloadedState({ phase: 'error', downloadPercent: null, error: 'sparkle boom' }))
     assert.equal(store.getUpdateState()?.phase, 'error')

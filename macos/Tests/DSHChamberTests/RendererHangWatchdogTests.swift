@@ -58,7 +58,7 @@ final class RendererHangWatchdogTests: XCTestCase {
         XCTAssertEqual(watchdog.strikes, 0)
     }
 
-    // MARK: - 输入阻塞往返（Electron main.ts 的 inputBlockRttMs 腿）
+    // MARK: - 输入阻塞往返（Windows Electron main.ts 的 inputBlockRttMs 腿）
 
     /// 首次回执建立帧基线，超预算只记录往返延迟。
     func testSlowRoundTripIsInputBlockEvidenceNotAFrameStrike() {

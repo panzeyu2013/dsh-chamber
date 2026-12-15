@@ -8,7 +8,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { writeCurrentPointer } from '@dsh-chamber/dsh-runtime'
 import { acquireHostRootLease } from '../../host-root-lease.ts'
-import { recoverLocalProfile } from '../../local-profile-recovery.ts'
+import { isManagedProfileDirectory, recoverLocalProfile } from '../../local-profile-recovery.ts'
 import { createLocalRecoveryDiagnostics, recordLocalPluginOperation } from '../../local-recovery-diagnostics.ts'
 import { LOCAL_PLUGIN_OPERATION } from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
 import { describeLocalHostFailure, LOCAL_HOST_DIAGNOSTIC } from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
@@ -66,6 +66,33 @@ test('an uninitialized Web profile can clear its patch before normal manifest in
   assert.equal(readFileSync(join(result.backup, 'cordis.patch.yml'), 'utf8'), patch)
   assert.throws(() => statSync(join(profile, 'cordis.patch.yml')), { code: 'ENOENT' })
   assert.throws(() => statSync(join(profile, 'package.json')), { code: 'ENOENT' })
+})
+
+test('managed profile directory check keeps POSIX owner/mode semantics and adapts for Windows', () => {
+  const stat = (uid: number, mode: number, options: { directory?: boolean; symlink?: boolean } = {}) => ({
+    isDirectory: () => options.directory ?? true,
+    isSymbolicLink: () => options.symlink ?? false,
+    uid,
+    mode,
+  })
+  if (typeof process.getuid === 'function') {
+    const currentUid = process.getuid()
+    assert.equal(isManagedProfileDirectory(stat(currentUid, 0o700), 'linux'), true)
+    assert.equal(isManagedProfileDirectory(stat(currentUid, 0o775), 'linux'), false, 'group/other writable rejected')
+    assert.equal(isManagedProfileDirectory(stat(currentUid + 1, 0o700), 'linux'), false, 'foreign owner rejected')
+    assert.equal(isManagedProfileDirectory(stat(currentUid, 0o700, { symlink: true }), 'linux'), false)
+    assert.equal(isManagedProfileDirectory(stat(currentUid, 0o700, { directory: false }), 'linux'), false)
+  }
+  assert.equal(isManagedProfileDirectory(stat(0, 0o666), 'win32'), true,
+    'Windows has no POSIX uid/mode semantics (uid 0, no process.getuid)')
+  assert.equal(isManagedProfileDirectory(stat(0, 0o700, { symlink: true }), 'win32'), false, 'symlink still rejected')
+  assert.equal(isManagedProfileDirectory(stat(0, 0o700, { directory: false }), 'win32'), false)
+})
+
+test('offline profile recovery accepts the Electron desktop lease flavor', async t => {
+  const { userData, runtime } = fixture(t)
+  const result = await recoverLocalProfile(userData, runtime, undefined, { flavor: 'desktop' })
+  assert.equal(result.ok, true)
 })
 
 test('offline recovery uses the selected runtime and refuses an untrusted selection', async t => {

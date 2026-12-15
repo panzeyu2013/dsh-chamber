@@ -41,7 +41,7 @@ export function registerDeliveryHandlers(ctx: ShellIpcCtx): void {
     }
     // 注意力事实（design 19 §3.3）：notificationWindowAttended 是唯一取数点——Swift 派生
     // focused = isKeyWindow && foregroundAllowed && NSApp.isActive（失活另有显式推 false），
-    // Electron 冻结腿 isFocused = visible && focused；实现侧保证异常安全恒 boolean。
+    // Electron 腿 isFocused = visible && focused；实现侧保证异常安全恒 boolean。
     const windowAttended = notificationWindowAttended(deps.edges)
     const decision = decideNotification({
       request,

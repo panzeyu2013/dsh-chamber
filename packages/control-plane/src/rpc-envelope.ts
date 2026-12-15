@@ -75,6 +75,7 @@ export function buildClientRequest(rpcId: string, method: string, payload: unkno
 export {
   buildHostIdentityProbePayload,
   buildLegacyHostProbePayload,
+  HOST_IDENTITY_COMPATIBLE_ARMS,
   HOST_IDENTITY_ARMS,
   HOST_IDENTITY_FIXED_ARMS,
   HOST_IDENTITY_METHOD,
@@ -85,6 +86,8 @@ export {
   hostIdentityArm,
   hostIdentityArmForMethod,
   hostIdentityArmMethod,
+  hostIdentityArmValue,
+  isCompatibleHostIdentityArm,
   isFixedSizeHostIdentityMethod,
   isHostIdentityMethod,
   isLegacyHostProbeValue,

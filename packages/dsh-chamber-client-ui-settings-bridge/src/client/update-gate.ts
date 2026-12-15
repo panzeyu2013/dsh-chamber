@@ -21,31 +21,23 @@ export function updateCheckDisabled(phase: UpdatePhase | undefined): boolean {
 /**
  * Whether the「重启并安装」button (restart into the downloaded update,
  * quitAndInstall) may be offered: only a COMPLETED download on a shape where
- * automatic installation is possible AND the restart semantics can hold. Mirrors
- * updater.restartAndInstall() exactly (phase `downloaded` + installBlockedReason
- * null + NOT linux) — the main process enforces the same conditions.
- *
- * Linux is excluded regardless of shape: electron-updater's AppImageUpdater swaps
- * the running file and spawns the new instance BEFORE the old process quits, and the
- * fresh instance collides with the still-alive old one under Electron's
- * single-instance lock — the promised auto-restart structurally cannot happen. Linux
- * keeps the quit-install leg. `platform` is the window.dshChamber.platform projection.
+ * automatic installation is possible (installBlockedReason null). Mirrors
+ * updater.restartAndInstall() — the main process enforces the same conditions; the
+ * Electron shell is Windows-only, and non-Windows hosts are already blocked by
+ * installBlockedReason.
  */
 export function updateRestartAvailable(
   phase: UpdatePhase | undefined,
   installBlockedReason: string | null | undefined,
-  platform?: string | null,
 ): boolean {
-  return platform !== 'linux' && phase === 'downloaded' && installBlockedReason === null
+  return phase === 'downloaded' && installBlockedReason === null
 }
 
 /**
  * Whether a manual check is pointless on this platform: the main process refuses
- * checkNow() on Linux NON-AppImage shapes (dev / unpacked dir / deb — no installer
- * feed) and never schedules checks there, so an enabled button would be a permanently
- * silent no-op. mac WITHOUT a Developer ID signature must stay checkable (only the
- * install leg is blocked), so this keys on the exact linux reason string, never on
- * installBlockedReason.
+ * checkNow() on unsupported (non-Windows Electron) hosts and never schedules checks
+ * there, so an enabled button would be a permanently silent no-op. This keys on the
+ * exact reason string, never on installBlockedReason.
  */
 export function updateCheckPlatformBlocked(installBlockedReason: string | null | undefined): boolean {
   return installBlockedReason === 'auto-update is not supported on this platform'
@@ -132,6 +124,19 @@ export function updateActionFailureView(error: string | null | undefined): Updat
 export function restartFailureView(error: string | null | undefined): RestartFailureView {
   if (error === null || error === undefined) return 'none'
   return error === UPDATE_FULLSCREEN_TIMEOUT_ERROR ? 'fullscreen-timeout' : 'refused'
+}
+
+/**
+ * 用户取消更新安装的保留错误码（main-shell 契约；与 desktop/updater.ts 的
+ * INSTALL_AUTHORIZATION_CANCELLED 逐字同源）：用户在更新任务保护确认框点取消时，
+ * 主进程返回 `{ok:false, error:'update-tasks-cancelled'}`，updater 不写
+ * restartFailureText、不假成功。这不是一次拒绝——UI 必须静默释放 busy，不渲染拒绝行、
+ * 不写 console 拒绝日志、不留 fullscreen-timeout 提示。其他错误一律不是取消。
+ */
+const UPDATE_TASKS_CANCELLED_ERROR = 'update-tasks-cancelled'
+
+export function isRestartCancellation(error: string | null | undefined): boolean {
+  return error === UPDATE_TASKS_CANCELLED_ERROR
 }
 
 /**

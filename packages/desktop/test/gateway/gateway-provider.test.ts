@@ -338,6 +338,57 @@ test('a plaintext mirror written without crypto still loads when crypto becomes 
   }
 })
 
+test('runtime safeStorage loss fails closed: an existing ciphertext mirror is never rewritten as plaintext', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-gw-secret-runtime-flip-'))
+  const file = join(dir, 'gateway-secrets.json')
+  let available = true
+  const crypto: SecretCryptoAdapter = {
+    isAvailable: () => available,
+    encrypt: plain => Buffer.from(plain, 'utf8').toString('base64'),
+    decrypt: blob => Buffer.from(blob, 'base64').toString('utf8'),
+  }
+  try {
+    assert.equal(configureGatewaySecretStore(file, crypto), null)
+    setGatewayToken('rt-token', TOKEN)
+    const before = readFileSync(file, 'utf8')
+    assert.equal((JSON.parse(before) as { storage: string }).storage, 'safeStorage')
+    // Startup had safeStorage; the adapter disappears at runtime (keychain locked/lost).
+    available = false
+    assert.throws(() => setGatewayToken('rt-token-2', TOKEN), /encryption became unavailable at runtime/u)
+    assert.throws(() => setInstanceSecrets('rt-token', TOKEN, PASSWORD), /encryption became unavailable at runtime/u)
+    assert.equal(readFileSync(file, 'utf8'), before, 'the on-disk ciphertext + safeStorage discriminator stay byte-identical')
+    assert.equal(gatewaySecretStorageMode(), 'safeStorage', 'the durable projection does not claim a plaintext downgrade')
+    assert.equal(getGatewayToken('rt-token'), TOKEN, 'existing in-memory credentials stay usable')
+    assert.equal(getGatewayToken('rt-token-2'), null, 'the refused write never commits in memory')
+    // Recovered adapter: the next write stays encrypted and the mirror remains safeStorage-tagged.
+    available = true
+    setGatewayToken('rt-token-2', TOKEN)
+    const after = JSON.parse(readFileSync(file, 'utf8')) as { storage: string; tokens: Record<string, string> }
+    assert.equal(after.storage, 'safeStorage')
+    assert.notEqual(after.tokens['rt-token-2'], TOKEN)
+    assert.equal(getGatewayToken('rt-token-2'), TOKEN)
+  } finally {
+    configureGatewaySecretStore(null)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('startup-time crypto unavailability still allows the documented plaintext fallback', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-gw-secret-startup-unavailable-'))
+  const file = join(dir, 'gateway-secrets.json')
+  try {
+    assert.equal(configureGatewaySecretStore(file, { isAvailable: () => false, encrypt: p => p, decrypt: b => b }), null)
+    setGatewayToken('plain-token', TOKEN)
+    const stored = JSON.parse(readFileSync(file, 'utf8')) as { storage: string; tokens: Record<string, string> }
+    assert.equal(stored.storage, 'plaintext')
+    assert.equal(stored.tokens['plain-token'], TOKEN)
+    assert.equal(gatewaySecretStorageMode(), 'plaintext')
+  } finally {
+    configureGatewaySecretStore(null)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 /** Raw-base64 crypto adapter — the SHAPE the real Electron safeStorage
  * adapter produces (`encryptString(...).toString('base64')`, no test prefix):
  * the flip cases must exercise exactly what the shell writes. */

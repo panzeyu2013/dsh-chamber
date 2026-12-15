@@ -1,17 +1,22 @@
 /**
- * The window drag-region contract for the macOS desktop shell: Electron hands
- * the page's `-webkit-app-region` boxes to the native window, which hit-tests
- * them by geometry in DOM order, ignoring stacking and overflow clipping.
- * The shipped Electron runtime inherits the property; base.css resets it on each
- * element so only explicit owners contribute boxes. Authored `none` computes to
- * `no-drag`, while `initial` computes to `none` and contributes no box. Blink
- * collects visible layout boxes with computed `drag` or `no-drag` values:
- * `drag` adds geometry and `no-drag` removes it.
+ * The shared window drag-region contract (the upstream `dsh-client-web` mirror):
+ * Electron hands the page's `-webkit-app-region` boxes to the native window,
+ * which hit-tests them by geometry in DOM order, ignoring stacking and overflow
+ * clipping. The Electron runtime inherits the property; base.css resets it on
+ * each element so only explicit owners contribute boxes. Authored `none`
+ * computes to `no-drag`, while `initial` computes to `none` and contributes no
+ * box. Blink collects visible layout boxes with computed `drag` or `no-drag`
+ * values: `drag` adds geometry and `no-drag` removes it.
  * A point is draggable when the last collected box containing it is `drag`.
  *
- * This module is the executable statement of that rule. Production CSS authors
+ * The module is the executable statement of that rule. Production CSS authors
  * the boxes; tests and the browser coverage scenario both decide points through
- * this module so a claim about coverage has one meaning.
+ * this module so a claim about coverage has one meaning. In this repository the
+ * shipping shells do not drive app-region hit-testing through it: the macOS
+ * Swift shell turns presses on `data-window-drag` rows into native dragging
+ * (`ShellWindowDrag.swift`), and Windows Electron uses its own titlebar drag
+ * surface (`[data-windows-titlebar]` + AppFrame). The Darwin `base.css` rules
+ * and the marks below remain the pinned upstream / Swift lockstep shape.
  */
 
 /**
@@ -35,16 +40,22 @@ export interface RegionRect {
 
 /**
  * The attribute a chrome row puts on the element that owns its window drag.
- * ui-web `base.css` turns the mark into the one darwin drag rule, so the row's
- * own box is the window's draggable geometry.
+ * ui-web `base.css` turns the mark into the one darwin app-region rule (the
+ * pinned upstream shape), and the macOS Swift shell's `ShellWindowDrag.swift`
+ * reads the same mark to turn presses on the row into native window dragging.
+ * Windows Electron does not read it: its drag surface is its own titlebar
+ * (`[data-windows-titlebar]` / AppFrame).
  */
 export const DRAG_MARK = 'data-window-drag'
 
 /**
- * The attribute the shell sets for one frame to make Electron recollect the
- * window's drag rects (electron#32341). While it is set, ui-web `base.css`
- * subtracts the marked box; the row marks inside it still declare drag and win in
- * document order, so the mark's only effect is that app-region values changed.
+ * The attribute the watcher sets for one frame to pulse the window's drag rects
+ * (electron#32341). While it is set, ui-web `base.css` subtracts the marked
+ * box; the row marks inside it still declare drag and win in document order, so
+ * the mark's only effect is that app-region values changed. Kept as the pinned
+ * upstream / Swift lockstep constant; the shipping shells do not run the watcher
+ * (the macOS Swift shell drags via `ShellWindowDrag.swift`, Windows Electron via
+ * its own titlebar).
  */
 export const RECALL_MARK = 'data-window-drag-recall'
 
@@ -52,8 +63,8 @@ export const RECALL_MARK = 'data-window-drag-recall'
  * The interactive-element selector that subtracts controls inside marked drag
  * rows or explicit controls scopes. Interactive viewports without nested drag
  * rows own their whole box instead of their clipped controls. ui-web `base.css`
- * scopes this on darwin; this constant is the source that sheet and its contract
- * spec compare against.
+ * scopes this on darwin; this constant is the source that sheet, its contract
+ * spec and the macOS Swift `ShellWindowDrag.swift` script compare against.
  */
 export const INTERACTIVE_SELECTOR = [
   'button', 'a', 'input', 'select', 'textarea', 'summary', "[contenteditable='true']", '[tabindex]',

@@ -3,14 +3,14 @@
 //  DSHChamber
 //
 //  Chromium 按 origin 持久化页面缩放
-//  （Electron 的 Preferences 里实测有 partition.per_host_zoom_levels），
+//  （Windows Electron 的 Preferences 里实测有 partition.per_host_zoom_levels），
 //  而 WKWebView.pageZoom 只活在实例里、每次启动回 100%。本文件用 UserDefaults
 //  按 origin 存取 pageZoom，在装配时恢复（读侧见 MainWindowController.setupWindow，
-//  写侧见 zoomIn/zoomOut/resetPageZoom），使「重启后仍保持缩放」与 Electron 同向。
+//  写侧见 zoomIn/zoomOut/resetPageZoom），使「重启后仍保持缩放」与 Windows Electron 同向。
 //
 //  键 = keyPrefix + origin（origin 串由 MainWindowController.origin(of:) 生成，
 //  含 scheme/host/port；与 Chromium 按 host 记 zoom 的粒度一致）。存储介质是
-//  各 flavor 自己的 UserDefaults（原生壳 bundle id 独立），不写 Electron 的
+//  各 flavor 自己的 UserDefaults（原生壳 bundle id 独立），不写 Windows Electron 的
 //  Preferences——跨 flavor 共享的是一个 userData 目录，不是浏览器的私有存储。
 //  读取一律经 normalize（非有限值/越界值收敛，绝不把坏数据灌进 pageZoom）。
 //

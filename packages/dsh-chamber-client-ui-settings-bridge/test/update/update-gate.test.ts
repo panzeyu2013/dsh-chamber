@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  betaUpdatesSwitchState, restartFailureView, updateCheckDisabled, updateCheckPlatformBlocked,
+  betaUpdatesSwitchState, isRestartCancellation, restartFailureView, updateCheckDisabled, updateCheckPlatformBlocked,
   updateActionFailureView, updateIndicatorView, updateRestartAvailable, updateTechDetailsVisible,
 } from '../../src/client/update-gate.ts';
 import type { UpdatePhase, UpdateState } from '../../src/ambient/update-bridge.d.ts';
@@ -38,43 +38,35 @@ test('updateCheckDisabled: checkable phases stay enabled', () => {
   assert.equal(updateCheckDisabled('error'), false);
 });
 
-test('updateCheckPlatformBlocked: linux is blocked, mac-signing is not', () => {
+test('updateCheckPlatformBlocked: unsupported-platform reason is blocked, other reasons stay checkable', () => {
   assert.equal(updateCheckPlatformBlocked('auto-update is not supported on this platform'), true);
-  assert.equal(updateCheckPlatformBlocked('missing Developer ID signature'), false);
+  assert.equal(updateCheckPlatformBlocked('some other reason'), false);
   assert.equal(updateCheckPlatformBlocked(null), false);
   assert.equal(updateCheckPlatformBlocked(undefined), false);
 });
 
 test('updateRestartAvailable: only a completed download on an installable shape offers the restart action', () => {
-  assert.equal(updateRestartAvailable('downloaded', null, 'darwin'), true);
-  assert.equal(updateRestartAvailable('downloaded', null, 'win32'), true);
-  assert.equal(updateRestartAvailable('downloaded', null, undefined), true);
-  assert.equal(updateRestartAvailable('downloaded', null, null), true);
+  assert.equal(updateRestartAvailable('downloaded', null), true);
+  assert.equal(updateRestartAvailable('downloaded', null), true);
+  assert.equal(updateRestartAvailable('downloaded', null), true);
 });
 
 test('updateRestartAvailable: every non-downloaded phase is not restartable', () => {
-  assert.equal(updateRestartAvailable(undefined, null, 'darwin'), false);
-  assert.equal(updateRestartAvailable('idle', null, 'darwin'), false);
-  assert.equal(updateRestartAvailable('checking', null, 'darwin'), false);
-  assert.equal(updateRestartAvailable('up-to-date', null, 'darwin'), false);
-  assert.equal(updateRestartAvailable('available', null, 'darwin'), false);
-  assert.equal(updateRestartAvailable('downloading', null, 'darwin'), false);
-  assert.equal(updateRestartAvailable('error', null, 'darwin'), false);
+  assert.equal(updateRestartAvailable(undefined, null), false);
+  assert.equal(updateRestartAvailable('idle', null), false);
+  assert.equal(updateRestartAvailable('checking', null), false);
+  assert.equal(updateRestartAvailable('up-to-date', null), false);
+  assert.equal(updateRestartAvailable('available', null), false);
+  assert.equal(updateRestartAvailable('downloading', null), false);
+  assert.equal(updateRestartAvailable('error', null), false);
   // 原生安装中（phase installing）绝不提供第二次「重启并安装」入口。
-  assert.equal(updateRestartAvailable('installing', null, 'darwin'), false);
+  assert.equal(updateRestartAvailable('installing', null), false);
 });
 
 test('updateRestartAvailable: a blocked install shape never offers the restart action', () => {
-  assert.equal(updateRestartAvailable('downloaded', 'auto-update is not supported on this platform', 'darwin'), false);
-  assert.equal(updateRestartAvailable('downloaded', 'missing Developer ID signature', 'darwin'), false);
-  assert.equal(updateRestartAvailable('downloaded', 'development build', 'darwin'), false);
-  assert.equal(updateRestartAvailable('downloaded', undefined, 'darwin'), false);
-});
-
-test('updateRestartAvailable: linux never offers the restart action (AppImage single-instance race, H1)', () => {
-  // Even a completed download on an installable linux shape (AppImage) keeps
-  // only the quit-install leg — updater.restartAndInstall() refuses linux too.
-  assert.equal(updateRestartAvailable('downloaded', null, 'linux'), false);
+  assert.equal(updateRestartAvailable('downloaded', 'auto-update is not supported on this platform'), false);
+  assert.equal(updateRestartAvailable('downloaded', 'some blocked reason'), false);
+  assert.equal(updateRestartAvailable('downloaded', undefined), false);
 });
 
 // --- 「接收预览版（beta）更新」开关门（design 11 §6 / design 25 §7；v4 = 纯偏好通道） ---
@@ -146,9 +138,8 @@ test('原生壳 blocked reason：分类、跨包锁步与未知原因诚实透�
   assert.equal(NATIVE_SHELL_BLOCKED_REASON, match[1], '原生壳 reason 字面量必须跨包锁步');
   assert.equal(NATIVE_SHELL_BLOCKED_REASON, '原生壳不支持自动安装');
 
-  // 分类：两类已知 + 未知兜底（未知绝不套「未配置签名」文案）。
+  // 分类：一类已知（原生壳）+ 未知兜底。
   assert.equal(classifyBlockedReason('原生壳不支持自动安装'), 'native-shell');
-  assert.equal(classifyBlockedReason('missing Developer ID signature'), 'mac-signing');
   assert.equal(classifyBlockedReason('some future reason'), 'unknown');
   assert.equal(classifyBlockedReason(null), 'unknown');
   assert.equal(classifyBlockedReason(undefined), 'unknown');
@@ -212,6 +203,28 @@ test('⟨P20-B⟩ restartFailureView: fullscreen-timeout 是唯一专属文案�
   assert.equal(restartFailureView(undefined), 'none');
 });
 
+test('⟨P20-B⟩ isRestartCancellation: 仅用户取消码静默，其他拒绝/超时/未知一律不是取消', () => {
+  assert.equal(isRestartCancellation('update-tasks-cancelled'), true);
+  // 任何其他码都不得被误吞成取消（拒绝/超时/未知仍需走既有可见拒绝面）。
+  assert.equal(isRestartCancellation('fullscreen-timeout'), false);
+  assert.equal(isRestartCancellation('restart already in progress'), false);
+  assert.equal(isRestartCancellation('update-tasks-unavailable'), false);
+  assert.equal(isRestartCancellation('native updater refused'), false);
+  assert.equal(isRestartCancellation(''), false);
+  assert.equal(isRestartCancellation(null), false);
+  assert.equal(isRestartCancellation(undefined), false);
+});
+
+test('⟨P20-B⟩ isRestartCancellation: 取消码与 desktop updater 契约逐字锁步', () => {
+  // main-shell 的 authorizeUpdateInstall 与 updater 的 INSTALL_AUTHORIZATION_CANCELLED
+  // 必须与本桥的静默码一致；漂移会让用户取消弹出假拒绝行。
+  const desktopUpdater = readFileSync(path.resolve(here, '../../../desktop/updater.ts'), 'utf8');
+  const match = /INSTALL_AUTHORIZATION_CANCELLED = '([^']+)'/.exec(desktopUpdater);
+  assert.ok(match, 'desktop 侧应声明 INSTALL_AUTHORIZATION_CANCELLED');
+  assert.equal(match[1], 'update-tasks-cancelled');
+  assert.equal(isRestartCancellation(match[1]), true);
+});
+
 test('⟨P20-B⟩ UpdateSection: 保存 result.error，超时走专文案并保留重试，其余走 actionRefused', () => {
   assert.match(updateSectionSource, /restartFailureView\(result\.error\) === 'fullscreen-timeout'/);
   assert.match(updateSectionSource, /setRestartError\(result\.error\)/);
@@ -222,6 +235,30 @@ test('⟨P20-B⟩ UpdateSection: 保存 result.error，超时走专文案并保�
   assert.match(updateSectionSource, /setActionFailure\(result\.error\)/);
   // 拒绝原因必须经纯门分文案，而不是一律「状态已变化」。
   assert.match(updateSectionSource, /updateActionFailureView\(actionFailure\)/);
+});
+
+test('⟨P20-B⟩ UpdateSection: 用户取消任务保护（update-tasks-cancelled）在 busy 释放后静默返回', () => {
+  const callback = /void requestUpdateRestart\(revision\)\.then\(result => \{([\s\S]*?)\n    \}\)/.exec(
+    updateSectionSource,
+  );
+  assert.ok(callback, 'onRestart 的 requestUpdateRestart 回调应保持可识别结构');
+  const body = callback[1];
+  const busyRelease = body.indexOf('setBusyKind(null)');
+  const cancelReturn = body.indexOf('if (isRestartCancellation(result.error)) return');
+  assert.ok(busyRelease >= 0, '拒绝/取消分支必须先释放 busy');
+  assert.ok(cancelReturn > busyRelease, '取消分支必须在 busy 释放之后');
+  // 取消分支之前不得写拒绝行、不得落 console 拒绝、不得写全屏超时错误。
+  const beforeCancel = body.slice(0, cancelReturn);
+  assert.equal(beforeCancel.includes('console.warn'), false, '取消不得写 console 拒绝');
+  assert.equal(beforeCancel.includes('setActionFailure'), false, '取消不得写拒绝行');
+  assert.equal(beforeCancel.includes('setRestartError'), false, '取消不得写超时/拒绝原文');
+  // 既有分流保持：fullscreen-timeout 走专属文案，其余拒绝仍 console.warn + actionFailure。
+  const fullscreen = body.indexOf("restartFailureView(result.error) === 'fullscreen-timeout'");
+  const warn = body.indexOf("console.warn('[update] restart refused:', result.error)");
+  const actionFailure = body.indexOf('setActionFailure(result.error)');
+  assert.ok(fullscreen > cancelReturn, 'fullscreen-timeout 分支必须保留在取消分支之后');
+  assert.ok(warn > fullscreen, '非取消拒绝仍写 console 拒绝');
+  assert.ok(actionFailure > warn, '非取消拒绝仍写 actionFailure');
 });
 
 test('⟨P02⟩ updateIndicatorView: 未水合 / 窄栏 / idle / up-to-date / error 一律不渲染', () => {

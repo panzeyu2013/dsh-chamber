@@ -23,26 +23,48 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DESKTOP_SHORTCUTS_CHANNELS } from '../../shortcuts-bridge.ts'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
+import { SHARED_TEXTURE_CHANNELS } from '../../electron/shared-texture/channels.ts'
+import { WINDOWS_UI_CHANNELS } from '../../electron/windows-ui-channels.ts'
+import { DESKTOP_FILE_CHANNELS } from '../../file-transfer-channels.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..')
 const preload = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'preload.cts'), 'utf8')
 const main = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'main.ts'), 'utf8')
+const textureWiring = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'shared-texture', 'wiring.ts'), 'utf8')
 const bridge = readFileSync(join(ROOT, 'packages', 'desktop', 'shortcuts-bridge.ts'), 'utf8')
 const shim = readFileSync(join(ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources', 'bridge-shim.js'), 'utf8')
 
-function preloadChannelTable(): Record<string, string> {
-  const block = preload.match(/const DESKTOP_SHORTCUTS_CHANNELS = \{([\s\S]*?)\n\} as const;/)
-  assert.ok(block !== null, 'preload.cts 应声明 DESKTOP_SHORTCUTS_CHANNELS 字面量表')
+function preloadLiteralTable(name: string): Record<string, string> {
+  const block = preload.match(new RegExp('const ' + name + ' = \\{([\\s\\S]*?)\\n\\} as const;'))
+  assert.ok(block !== null, 'preload.cts 应声明 ' + name + ' 字面量表')
   const table: Record<string, string> = {}
   for (const line of block[1].split('\n')) {
-    const row = /^ {2}([A-Z_]+): '([^']+)',$/.exec(line)
+    const row = /^ {2}([a-zA-Z_]+): '([^']+)',$/.exec(line)
     if (row !== null) table[row[1]] = row[2]
   }
   return table
 }
 
+test('dshDesktop.updates projection carries version for checking/available (upstream presentDesktopUpdate)', () => {
+  assert.match(preload, /case 'checking': return withVersion\('checking'\)/)
+  assert.match(preload, /case 'available': return withVersion\('available'\)/)
+  assert.match(preload, /const version = state\?\.latestVersion \?\? undefined/)
+})
+
 test('① preload 通道字面量 == main 侧单源（无缺无多）', () => {
-  assert.deepEqual(preloadChannelTable(), { ...DESKTOP_SHORTCUTS_CHANNELS })
+  assert.deepEqual(preloadLiteralTable('DESKTOP_SHORTCUTS_CHANNELS'), { ...DESKTOP_SHORTCUTS_CHANNELS })
+  assert.deepEqual(preloadLiteralTable('DESKTOP_SHARED_TEXTURE_CHANNELS'), { ...SHARED_TEXTURE_CHANNELS })
+  // Windows caption/menu/locale: Electron-internal channels (upstream DESKTOP_IPC
+  // subset), mirrored inline in the self-contained preload and pinned to main's
+  // windows-ui-channels.ts single source.
+  assert.deepEqual(preloadLiteralTable('DESKTOP_WINDOWS_CHANNELS'), {
+    APPEARANCE: WINDOWS_UI_CHANNELS.windowsAppearance,
+    MENU: WINDOWS_UI_CHANNELS.windowsMenu,
+    LOCALE_CHANGED: WINDOWS_UI_CHANNELS.localeChanged,
+  })
+  // Desktop file actions/drag: Electron-internal channels (upstream preload-app.ts),
+  // mirrored inline in the self-contained preload and pinned to file-transfer-channels.ts.
+  assert.deepEqual(preloadLiteralTable('DESKTOP_FILE_CHANNELS'), { ...DESKTOP_FILE_CHANNELS })
 })
 
 test('② preload 用常量 invoke/on；main 用常量 handle；bridge 用常量推送', () => {
@@ -58,6 +80,47 @@ test('② preload 用常量 invoke/on；main 用常量 handle；bridge 用常量
     'shortcuts-bridge.ts 的 publish 应推送 CHANGED')
   assert.ok(main.includes('win.webContents.send(DESKTOP_SHORTCUTS_CHANNELS.INPUT'),
     'main.ts 的 before-input-event 应推送 INPUT')
+  assert.equal((preload.match(/textures: createSharedTextureClientExport\(ipcRenderer\),/g) ?? []).length, 1,
+    'preload.cts 应把 createSharedTextureClientExport 接到 dshDesktop.textures')
+  for (const key of ['sharedTexture', 'sharedTextureImported', 'sharedTextureReleased']) {
+    assert.ok(preload.includes('DESKTOP_SHARED_TEXTURE_CHANNELS.' + key),
+      'preload.cts 应以共享纹理常量引用 ' + key)
+  }
+  for (const key of ['sharedTextureImported', 'sharedTextureReleased']) {
+    assert.ok(textureWiring.includes('ipcMain.on(SHARED_TEXTURE_CHANNELS.' + key),
+      'electron/shared-texture/wiring.ts 应以常量注册 ' + key)
+  }
+  for (const key of ['fileSave', 'fileReveal', 'clipboardImageRead', 'fileDragPrepare', 'fileDragCancel', 'fileDragStart', 'fileDragRelease']) {
+    assert.ok(preload.includes('DESKTOP_FILE_CHANNELS.' + key),
+      'preload.cts 应以常量引用 fileActions/fileDrag 通道 ' + key)
+  }
+  // Chamber compatibility extension: dshDesktop.fileActions.reveal(path) (Swift shim
+  // has the same member; upstream fileActions does not) sends the path string on the
+  // private fileReveal channel and the renderer type mirror keeps it optional.
+  assert.ok(
+    preload.includes('reveal: (path: string) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileReveal, path)'),
+    'preload.cts must expose dshDesktop.fileActions.reveal(path) over DESKTOP_FILE_CHANNELS.fileReveal',
+  )
+  assert.match(shim, /reveal: artifactTransfer\.reveal/, 'Swift shim keeps its desktopFileActions.reveal')
+  assert.ok(
+    main.includes('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileReveal, trustedIpc('),
+    'main.ts must register fileReveal through the shared channel table + trustedIpc fence',
+  )
+  // Windows caption UI channels: main registers with the shared constants and preload
+  // talks through its inline mirror (both pinned to WINDOWS_UI_CHANNELS above).
+  for (const call of [
+    'ipcRenderer.invoke(DESKTOP_WINDOWS_CHANNELS.MENU',
+    'ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.APPEARANCE',
+    'ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.LOCALE_CHANGED',
+  ]) {
+    assert.ok(preload.includes(call), `preload.cts must use ${call}`)
+  }
+  assert.ok(main.includes('ipcMain.handle(WINDOWS_UI_CHANNELS.windowsMenu'),
+    'main.ts must register the caption menu with WINDOWS_UI_CHANNELS.windowsMenu')
+  assert.ok(main.includes('ipcMain.on(WINDOWS_UI_CHANNELS.windowsAppearance'),
+    'main.ts must listen on WINDOWS_UI_CHANNELS.windowsAppearance')
+  assert.ok(main.includes('ipcMain.on(WINDOWS_UI_CHANNELS.localeChanged'),
+    'main.ts must listen on WINDOWS_UI_CHANNELS.localeChanged')
 })
 
 test('③ dshDesktop 共享键与 Swift 文件动作表面', () => {
@@ -68,7 +131,10 @@ test('③ dshDesktop 共享键与 Swift 文件动作表面', () => {
     const row = /^ {4}([a-zA-Z_$][a-zA-Z0-9_$]*):/.exec(line)
     if (row !== null) keys.add(row[1])
   }
-  assert.deepEqual([...keys].sort(), ['deviceInfo', 'keyboard', 'protocolVersion', 'shortcuts', 'updates'])
+  // Electron dshDesktop carries the upstream product keys (fileActions/fileDrag) plus
+  // the Electron-only Windows textures bridge; the Swift shim carries fileActions/fileDrag
+  // through artifactTransfer and omits textures (design 23 §3/§5.10).
+  assert.deepEqual([...keys].sort(), ['deviceInfo', 'fileActions', 'fileDrag', 'keyboard', 'protocolVersion', 'shortcuts', 'textures', 'updates'])
   const shimCarrier = shim.match(/var dshDesktopApi = \{([\s\S]*?)\n  \}/)
   assert.ok(shimCarrier !== null, 'bridge-shim.js 应声明 dshDesktopApi')
   const shimKeys = new Set<string>()
@@ -77,6 +143,14 @@ test('③ dshDesktop 共享键与 Swift 文件动作表面', () => {
     if (row !== null) shimKeys.add(row[1])
   }
   assert.deepEqual([...shimKeys].sort(), ['deviceInfo', 'fileActions', 'fileDrag', 'keyboard', 'protocolVersion', 'shortcuts', 'updates'])
+})
+
+test('⑨ dshDesktop.fileActions.reveal type mirror + preload/shim member parity', () => {
+  const rendererTypes = readFileSync(join(ROOT, 'packages', 'renderer', 'src', 'global.d.ts'), 'utf8')
+  assert.match(rendererTypes, /reveal\?\(this: void, path: string\): Promise<void>/,
+    'renderer DesktopFileActions must mirror the optional reveal(path) extension')
+  assert.match(preload, /reveal: \(path: string\) => ipcRenderer\.invoke\(DESKTOP_FILE_CHANNELS\.fileReveal, path\)/)
+  assert.match(shim, /reveal: artifactTransfer\.reveal/)
 })
 
 test('④ 两 flavor 都写 documentElement.dataset.platform', () => {
@@ -113,7 +187,12 @@ test('⑦ INFO 的 deviceInfo 描述保持上游 name=value 格式', () => {
 
 test('⑥ dshDesktop 通道域与 A 桥 IPC_CHANNELS 零交集', () => {
   const aBridge = new Set<string>(Object.values(IPC_CHANNELS))
-  for (const channel of Object.values(DESKTOP_SHORTCUTS_CHANNELS)) {
+  for (const channel of [
+    ...Object.values(DESKTOP_SHORTCUTS_CHANNELS),
+    ...Object.values(SHARED_TEXTURE_CHANNELS),
+    ...Object.values(WINDOWS_UI_CHANNELS),
+    ...Object.values(DESKTOP_FILE_CHANNELS),
+  ]) {
     assert.equal(aBridge.has(channel), false, `dshDesktop 通道 ${channel} 不得进入 A 桥 manifest`)
   }
 })

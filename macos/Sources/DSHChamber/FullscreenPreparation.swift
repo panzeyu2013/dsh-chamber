@@ -3,7 +3,7 @@
 //  DSHChamber
 //
 //  更新安装前的显示准备（P20-B，design 25 §7 / §4.5 update-window）：
-//  安装确认面出现在 macOS 全屏 Space 时用户可能看不到它。官方 Electron 腿在
+//  安装确认面出现在 macOS 全屏 Space 时用户可能看不到它。历史上游 Electron 的 macOS 腿在
 //  **展示安装确认之前**先请求窗口退出全屏并最多等 5s（update-window.ts 的
 //  FULLSCREEN_EXIT_TIMEOUT_MS = 5000；main.ts 在 prepareDesktopUpdateWindow 之后
 //  才展示安装确认）。本壳在设置行/页面的「重启并安装」路径上做同一件事：
@@ -26,7 +26,7 @@ import AppKit
 
 /// 更新安装前的全屏退出准备（纯判定 + 有界等待）。
 enum FullscreenPreparation {
-    /// 退出全屏的等待上限（与官方 update-window.ts 的 FULLSCREEN_EXIT_TIMEOUT_MS 同值）。
+    /// 退出全屏的等待上限（与上游 update-window.ts 的 FULLSCREEN_EXIT_TIMEOUT_MS 同值）。
     static let timeout: TimeInterval = 5.0
 
     /// 超时的稳定错误码：逐字 "fullscreen-timeout"（沿用上游同名拒绝码命名；

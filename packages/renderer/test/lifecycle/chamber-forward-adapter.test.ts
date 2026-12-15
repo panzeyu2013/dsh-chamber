@@ -567,7 +567,7 @@ test('⑧ the adapter browser invoke probe is locked to the launcher invoke sing
   // launcher's exported constant instead of drifting silently.
   // The launcher's full six-name face is REQUIRED_BROWSER_INVOKES + the
   // documented optional sixth 'keymap' (BrowserBridge.ts:187); the adapter
-  // requires it because the shipped v3 Swift shim always exposes it.
+  // requires it because the shipped v3 carriers always expose it.
   const match = /const BROWSER_INVOKES = \[([^\]]*)\] as const/u.exec(ADAPTER_SOURCE)
   assert.ok(match !== null, 'the adapter browser invoke list moved; re-read the adapter')
   const adapterList = match[1]

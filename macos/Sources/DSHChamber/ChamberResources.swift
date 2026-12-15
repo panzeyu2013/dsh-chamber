@@ -73,7 +73,7 @@ public enum ChamberResources {
 
 /// 打包态路径解析。
 ///
-/// 问题：dev 缺省在打包态不成立（Electron 二进制当 node、按
+/// 问题：dev 缺省在打包态不成立（历史上 Electron 应用二进制当 node、按
 /// CWD 向上找 dev 脚本 `sidecar-entry.ts`、userData 落
 /// `dsh-chamber-dev`）——Finder
 /// 双击 `.app`（CWD=/）时找不到自带 sidecar 的 payload Node，跨 flavor 目录锁也各锁各的
@@ -83,21 +83,17 @@ public enum ChamberResources {
 /// 装配态布局（design 25 §3.2，`macos/scripts/build-swift-app.mjs`）：
 ///   <App>/Contents/Resources/sidecar/{primary-runtime/, office-skills/, sidecar.js, dist/, vendor/dsh, pnpm}
 ///   <App>/Contents/Resources/dist/web/index.html
-/// userData 与 Electron 打包实根同根（design 25 §6.1 的「同根」不变量；双 flavor
-/// 目录锁据此互斥）。
+/// userData 与 Windows Electron 的 `app.getName()` 拼写同根（design 25 §6.1 的
+/// 同根不变量；macOS 仅 Swift 壳（Electron 仅支持 Windows））。
 ///
-/// **实根拼写**：Electron `app.getPath('userData')`
-/// = appData + `app.getName()`，而 `app.getName()` 只认 package.json 的**顶层**
-/// `productName`，其次 `name`。`packages/desktop/package.json` 的 productName 位于
-/// electron-builder 的 `build.productName`（只影响 .app/DMG 名），顶层没有 →
-/// 实际取到包名 `@dsh-chamber/desktop`。运行中的打包宿主实证：
-/// `--user-data-dir=~/Library/Application Support/@dsh-chamber/desktop`
-/// （同源声明见 `packages/desktop/scripts/electron-dev.mjs:14-23`）。
-/// 本常量必须与该拼写逐字一致，由 `packages/desktop/chamber-lock.test.ts` 的
-/// lockstep 断言（从本文件提取字面量 + 按 `productName ?? name` 推导）钉住。
+/// **实根拼写**：`app.getPath('userData')` = appData + `app.getName()`，而 `app.getName()`
+/// 只认 package.json 的**顶层** `productName`，其次 `name`。`packages/desktop/package.json`
+/// 的 productName 位于 Windows Electron 的 electron-builder `build.productName`（只影响打包名），顶层没有 →
+/// 实际取到包名 `@dsh-chamber/desktop`。
+/// 本常量必须与该拼写逐字一致，由 Swift 打包布局测试钉住。
 public enum PackagedLayout {
-    /// Electron 打包实根（双 flavor 目录锁据此互斥）。改这里必须同步
-    /// `packages/desktop/package.json` 的 identity 推导结论（lockstep 测试会红）。
+    /// Swift 打包实根（与 Windows Electron 的 `app.getName()` 拼写同根）。改这里
+    /// 必须同步 `packages/desktop/package.json` 的 identity 推导结论（Swift 布局测试会红）。
     public static func userDataDir(home: String) -> String {
         home + "/Library/Application Support/@dsh-chamber/desktop"
     }
@@ -133,7 +129,7 @@ public enum PackagedLayout {
     }
 
     /// 路径解析失败：缺 node/sidecar 一律 fatal（调用方 fatalStartup），
-    /// 绝不 spawn 裸 node 或另一个 app 的 Electron 二进制。
+    /// 绝不 spawn 裸 node 或把另一个 app 的二进制当 Node 用。
     public enum PathResolutionError: Error, Equatable {
         case explicitNodeMissing(path: String)
         case packagedNodeMissing(path: String)
@@ -157,8 +153,8 @@ public enum PackagedLayout {
     /// node 解析：`DSH_CHAMBER_SHELL_NODE_BIN`（显式，须可执行）→ 装配态自带
     /// `<Resources>/sidecar/primary-runtime/dependencies/node/bin/node`（payload 内唯一
     /// Node，须可执行）→ dev 从 PATH 找 node（逐目录检查可执行）→ 皆无 → 抛错。
-    /// 绝不能用「Electron 二进制当 Node」顶替：那是另一个 app 的二进制
-    /// （/Applications/dsh-chamber-electron.app/…），缺自带 node 时绝不能拿它顶替。
+    /// 绝不能用「其他 Electron 应用（或其他 app）的二进制当 Node」顶替：macOS 只出货 Swift 壳，
+    /// 缺自带 node 时必须 fatal，不得回落到别的应用二进制。
     /// `isExecutable` 注入以便单测。
     public static func resolveNode(
         env: [String: String],

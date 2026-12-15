@@ -13,7 +13,7 @@
  *        `(?:ipcMain|deps\.ipc).handle(IPC_CHANNELS.X`  →  invoke
  *        `(?:webContents\.send|rendererPush)(IPC_CHANNELS.X` →  push
  *   ③ Swift-only 白名单 packages/desktop/bridge-swift-only-additions.json（schema =
- *      冻结面 A 桥白名单政策）：只登记只存在于 Swift shim、无需
+ *      Swift-only A 桥白名单政策）：只登记只存在于 Swift shim、无需
  *      Electron preload / 主进程注册的 A 桥通道。条目方向由白名单给（invoke|push）；
  *      死键检查对该白名单键豁免，但白名单键一旦在 main 侧也出现引用即 loud
  *      （两侧都注册 = 常规通道，不得进白名单）。默认空表：三件生成物与加白名单前
@@ -99,8 +99,8 @@ export const COMMITTED_SHIM_STUB = join(
   'chamber-bridge.stub.js',
 )
 
-/** Swift-only A 桥 additions 白名单提交物（冻结政策单源；schema 见
- *  冻结面 A 桥白名单政策）。空表 = 当前没有任何 Swift-only 通道：
+/** Swift-only A 桥 additions 白名单提交物（政策单源；schema 见
+ *  Swift-only A 桥白名单政策）。空表 = 当前没有任何 Swift-only 通道：
  *  生成器按空表合入时三件生成物与加白名单前逐字节一致。 */
 export const COMMITTED_SWIFT_ONLY = join(desktopDir, 'bridge-swift-only-additions.json')
 
@@ -208,7 +208,7 @@ export function parseIpcChannels(source) {
   return entries
 }
 
-/** Swift-only A 桥 additions 白名单条目的 schema（冻结面 A 桥白名单政策）。
+/** Swift-only A 桥 additions 白名单条目的 schema（Swift-only A 桥白名单政策）。
  *  只登记只存在于 Swift shim、无需 Electron preload / 主进程注册的通道：key 必须在
  *  ipc-events.ts 的 IPC_CHANNELS 表里（通道名单一来源），但 main 侧注册文件对该 key
  *  的引用必须为零（两侧都注册的通道属于常规通道，不得进白名单）。
@@ -225,7 +225,7 @@ export function loadSwiftOnlyAdditions(path = COMMITTED_SWIFT_ONLY) {
     throw new Error(`Swift-only 白名单不可读或不是合法 JSON：${path}（${error instanceof Error ? error.message : String(error)}）`)
   }
   if (parsed === null || typeof parsed !== 'object' || parsed.version !== 1 || !Array.isArray(parsed.entries)) {
-    throw new Error('Swift-only 白名单必须是 { version: 1, entries: [...] } 形状（冻结面 A 桥白名单政策）')
+    throw new Error('Swift-only 白名单必须是 { version: 1, entries: [...] } 形状（Swift-only A 桥白名单政策）')
   }
   return parsed.entries
 }

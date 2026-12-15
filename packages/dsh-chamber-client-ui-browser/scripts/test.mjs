@@ -8,9 +8,10 @@
  * Entries: a path, or { file, nodeArgs } when a loader (--import ...) is needed.
  *
  * The Browser plugin keeps upstream `@deepseek-ai/dsh-client-ui-sidebar-browser`
- * (0.2.2-rc.2) chrome/address/history and drives the Swift shell's native guest
- * (one child WKWebView per tab, design 28 v3 / ADR-0004). The only behavior
- * difference is the SSH reverse proxy (forward recordRef + alias external exit).
+ * (0.2.2-rc.2) chrome/address/history and drives the desktop shells' native guest
+ * (macOS Swift: child WKWebView; Windows Electron: child WebContentsView; one per
+ * tab, design 28 v3 / ADR-0004). The only behavior difference is the SSH reverse
+ * proxy (forward recordRef + alias external exit).
  * The URL and navigation suites are node:test dialects of the upstream specs, the
  * forward resolver suite covers the one diff, the carrier suite pins the bridge
  * guard/geometry model, and the locks suite pins the fork surface.

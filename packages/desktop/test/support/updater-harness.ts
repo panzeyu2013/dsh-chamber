@@ -17,7 +17,16 @@ export class FakeAutoUpdater extends EventEmitter implements AutoUpdaterLike {
   autoInstallOnAppQuit = false
   allowPrerelease = false
   allowDowngrade = true
-  channel: string | null = null
+  // electron-updater 6.8.9's channel setter RESETS allowDowngrade to true; mirror
+  // that side effect so the controller's post-channel re-assertion is really tested.
+  private _channel: string | null = null
+  get channel(): string | null {
+    return this._channel
+  }
+  set channel(value: string | null) {
+    this._channel = value
+    this.allowDowngrade = true
+  }
   forceDevUpdateConfig = false
   feedUrl: Record<string, unknown> | null = null
   checkCalls = 0
@@ -73,32 +82,21 @@ export function makeController(overrides: {
     app: { isPackaged: false },
     autoUpdater: fake,
     platform: 'win32',
-    // The default probe would touch the REAL process.env + fs; tests inject
-    // the Linux shape explicitly (pure by construction) or keep it closed.
-    linuxAppImage: null,
+    ...(overrides.env === undefined ? {} : { env: overrides.env }),
     ...overrides.deps,
   }
-  const prevChannel = process.env.DSH_CHAMBER_UPDATE_CHANNEL
-  // finally, not straight-line: a throwing constructor must not leak the injected env.
-  try {
-    if (overrides.env) {
-      for (const [key, value] of Object.entries(overrides.env)) process.env[key] = value
-    }
-    const controller = createUpdateController(
-      {
-        version: overrides.version ?? '0.1.5',
-        logger: silentLogger,
-        ...(overrides.sealedChannel !== undefined ? { sealedChannel: overrides.sealedChannel } : {}),
-      },
-      deps,
-    )
-    return { fake, controller }
-  } finally {
-    if (overrides.env) {
-      for (const key of Object.keys(overrides.env)) delete process.env[key]
-    }
-    if (prevChannel !== undefined) process.env.DSH_CHAMBER_UPDATE_CHANNEL = prevChannel
-  }
+  // Env is injected through deps (schedule/journal/channel all read it): the harness
+  // never mutates the ambient process.env, so a developer's own beta opt-in cannot
+  // leak into a test.
+  const controller = createUpdateController(
+    {
+      version: overrides.version ?? '0.1.5',
+      logger: silentLogger,
+      ...(overrides.sealedChannel !== undefined ? { sealedChannel: overrides.sealedChannel } : {}),
+    },
+    deps,
+  )
+  return { fake, controller }
 }
 
 export async function waitFor(condition: () => boolean, tries = 100): Promise<boolean> {

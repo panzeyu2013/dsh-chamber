@@ -16,6 +16,7 @@ pnpm install
 pnpm run build:artifacts
 pnpm run build:renderer
 swift run --package-path macos DSHChamber  # debug the macOS desktop UI from source
+pnpm run dev:desktop                      # debug the Windows Electron desktop UI from source
 ```
 
 ## Testing
@@ -29,16 +30,16 @@ node scripts/gates/runners/run-checks.mjs typecheck --list  # type-check mode
 node scripts/gates/runners/run-checks.mjs full --list       # full = static + typecheck + tests
 ```
 
-On macOS, `tests` and `full` include Swift Release XCTest, the Darwin directory-lock test, and renderer validation. The release workflow runs packaging tests and acceptance of the candidate app. The gate registry lists standalone checks such as remote-state acceptance. `pnpm run smoke` prints `SKIP` when dsh is absent. [Release checklist](./checklists/release/release-checklist.md) · [Gate registry](../scripts/gates/registry/gate-surfaces.json)
+On macOS, `tests` and `full` include Swift Release XCTest, the Darwin directory-lock test, and renderer validation; on Windows, `tests` and `full` cover the win32 platform gates and Electron shell tests. The release workflow runs packaging tests, acceptance of the candidate app, and Windows NSIS installer / update feed verification. The gate registry lists standalone checks such as remote-state acceptance. `pnpm run smoke` prints `SKIP` when dsh is absent. [Release checklist](./checklists/release/release-checklist.md) · [Gate registry](../scripts/gates/registry/gate-surfaces.json)
 
 ## Before Submitting
 
 | Stage | Entry point and coverage |
 |---|---|
 | Local development and commit | Run `pnpm --filter <pkg> run test` for a package or `pnpm run test:swift` for Swift. Add `check:static`, `check:typecheck`, or a focused reproduction as the change warrants. Follow [document validation](./AGENTS.md#5-文档变更流程) for prose. |
-| Before pushing code | Finish `pnpm run check:full` on the final changes. Static checks, type checks, script unit tests, and package tests share a pool. macOS also runs Release XCTest, the Darwin directory-lock test, and renderer validation. |
-| Push / PR CI | Linux runs repository gates, package and type checks, and shared builds. One macOS job runs Release XCTest, the directory-lock test, and bridge contract checks. The classifier selects file checks for prose-only changes. [CI workflow](../.github/workflows/ci.yml) |
-| Release | Verify ordinary CI for the same SHA. Release and release dry runs run `pnpm run test:macos`, including a real DMG round trip, and assemble and verify the app's bundled Node, sidecar startup, and web assets. Formal releases also verify signing, notarization, and the update feed. [Release checklist](./checklists/release/release-checklist.md) |
+| Before pushing code | Finish `pnpm run check:full` on the final changes. Static checks, type checks, script unit tests, and package tests share a pool. macOS also runs Release XCTest, the Darwin directory-lock test, and renderer validation; Windows also runs the win32 platform gates and Electron shell tests. |
+| Push / PR CI | Linux runs repository gates, package and type checks, and shared builds. One macOS job runs Release XCTest, the directory-lock test, and bridge contract checks; one Windows job runs `test-windows` (win32 contracts and Electron shell tests) and `test-windows-pack` (NSIS packaging rehearsal). The classifier selects file checks for prose-only changes. [CI workflow](../.github/workflows/ci.yml) |
+| Release | Verify ordinary CI for the same SHA. Release and release dry runs run `pnpm run test:macos`, including a real DMG round trip, and assemble the app and the Windows NSIS installer, verifying bundled Node, sidecar startup, web assets, and the Windows `app-update.yml` / feeds. Formal releases also verify macOS signing, notarization, and the Sparkle update feed, plus Windows Authenticode signing and `latest.yml` / `beta.yml`. [Release checklist](./checklists/release/release-checklist.md) |
 
 Use `--list` for a mode's coverage and `--jobs N` for its concurrency limit. When local full checks on macOS shard XCTest by class, they verify every discovered case executes once and return the native slots to the file pool when finished. With enough capacity, the baseline and transformed upstream type graphs each take one slot and run in parallel. The renderer may be reused when the build input digest and output fingerprints match. `--fresh` forces a rebuild, and CI always rebuilds it.
 
@@ -88,10 +89,10 @@ One logical change per commit; split commits that bundle unrelated changes.
   - Design 08's in-instance Git worktree plugin
   - Design 17's separately invoked gateway (shell + host duties + seed registry)
   - Design 18's shared dsh runtime-management core
-  - Design 19's desktop native notification projection (Swift `UNUserNotificationCenter`; the Electron presentation leg is archived)
+  - Design 19's desktop native notification projection (Swift `UNUserNotificationCenter`; the Windows Electron notification edge is owned by design 23)
   - Design 20's trusted open-in edge capability (including its local-shape in-instance host domain `openInApp`, boundaries in design 20 §6.3)
   - Design 24's in-instance archive-cleanup host domain `archiveCleanup/{probe,purge}` (delete-only, whole-subtree skip while running, idempotent; narrowest boundaries in design 24 §2)
-  - Design 28's right-sidebar browser client plugin (remote-browser: a Swift native guest carrier, one child `WKWebView` per tab, whose only difference is the SSH reverse-proxied alias and its lease lifecycle; narrowest boundaries in design 28 §1/§4/§5).
+  - Design 28's right-sidebar browser client plugin (remote-browser: desktop dual-flavor native guest carriers — one child `WKWebView` per tab on macOS Swift and one child `WebContentsView` per tab on Windows Electron; the only intentional difference is the SSH reverse-proxied alias and its lease lifecycle; narrowest boundaries in design 28 §1/§4/§5).
 
   None may introduce an execution surface, session consumer, notification history, or fact authority into `packages/control-plane` or the renderer.
 - For any new domain feature, ask first whether dsh native, the plugin ecosystem, or the host web frontend already covers it; if so, don't build.

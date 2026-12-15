@@ -1,24 +1,24 @@
 # @dsh-chamber/desktop
 
-> **ARCHIVED（2026-11 用户裁决）**：Electron 入口与打包已**冻结归档**（不删除文件、可复活）：Electron
-> 主进程 / 边沿 / preload 位于 `electron/`（`main.ts` / `electron-edges.ts` / `preload.cts`），Electron
-> 打包与更新腿冻结。本包其余核心继续被 **Swift sidecar** 使用（`host-assembly.ts` / `shell-core.ts` /
-> `node-edges.ts` / transport providers / `updater.ts` 的纯函数等），**不是归档面**。范围、共享契约与复活
-> 清单见 [`../../docs/progress/electron-frozen.md`](../../docs/progress/electron-frozen.md)；归档目录说明见
-> `electron/ARCHIVED.md`。
+> **Windows Electron（2026-12 用户裁决，ADR-0007、ADR-0009）**：**Electron 仅支持 Windows**，Electron 入口与打包在 Windows 腿**激活**（design 23）；**macOS Electron 支持已彻底移除**（ADR-0008；macOS 只出货 Swift 原生壳，design 25）；**Linux Electron 支持已彻底移除**（ADR-0009；Linux 仅保留非 Electron 共享核心 / 服务器 / 通用 CI 能力）。
+> 主进程 / 边沿 / preload 位于 `electron/`（`main.ts` / `electron-edges.ts` / `preload.cts`）。本包其余核心继续被 **Swift sidecar** 使用
+> （`host-assembly.ts` / `shell-core.ts` / `node-edges.ts` / transport providers / `updater.ts` 的纯函数等）。范围、共享契约与禁用面
+> 见 [`../../docs/progress/electron-frozen.md`](../../docs/progress/electron-frozen.md)；`electron/README.md` 说明 Windows Electron 激活与 macOS / Linux Electron 移除。
 
-dsh-chamber 的 Electron 壳（v4 连接管理器形态，**ARCHIVED 冻结归档参考**——不删除文件、可复活；现行出货面是 Swift 原生壳）：单 frame 加载控制面 origin 上的 dsh 官方前端；归档的主进程承担正交目标/传输管理（`dsh|gateway × ssh|http`，其中 `dsh × http` 禁用 ⇒ 三种可达组合）、实例注册表、write-only 凭据事务与 IPC。
+dsh-chamber 的 Electron 壳（Windows 腿，v4 连接管理器形态，design 23）：单 frame 加载控制面 origin 上的 dsh 官方前端；主进程承担正交目标/传输管理（`dsh|gateway × ssh|http`，其中 `dsh × http` 禁用 ⇒ 三种可达组合）、实例注册表、write-only 凭据事务与 IPC。
 
 ## 目录
 
-- `electron/main.ts`（**归档**）— Electron 主进程入口：单窗口单 frame、control-plane 生命周期、Electron edge 接线（edges/dialog/safeStorage/tray/窗口）、退出清理与 IPC 注册点；宿主装配本体在 `host-assembly.ts`。避免并存一套未导入的 handler 实现。
-- `host-assembly.ts` — **两 flavor 共享的宿主装配单一实现**（`createHostAssembly(deps)`：运行时启动前导 / 凭据存储 / gateway 会话 / transportManager / host 包 seed / `publishRegistryTransition` / runtime 启动事务宿主 / ctx / 启动尾部 / 回收腿）。`electron/main.ts`（Electron，归档）与 `sidecar-ctx.ts`（Swift sidecar）只保留各自的 edge 差异注入；差异全部在依赖参数层，装配体内无 flavor 分支。
+- `electron/main.ts`（Windows 腿）— Electron 主进程入口：单窗口单 frame、control-plane 生命周期、Electron edge 接线（edges/dialog/safeStorage/tray/窗口）、退出清理与 IPC 注册点；宿主装配本体在 `host-assembly.ts`。避免并存一套未导入的 handler 实现。
+- `host-assembly.ts` — **两 flavor 共享的宿主装配单一实现**（`createHostAssembly(deps)`：运行时启动前导 / 凭据存储 / gateway 会话 / transportManager / host 包 seed / `publishRegistryTransition` / runtime 启动事务宿主 / ctx / 启动尾部 / 回收腿）。`electron/main.ts`（Electron Windows 腿）与 `sidecar-ctx.ts`（Swift sidecar）只保留各自的 edge 差异注入；差异全部在依赖参数层，装配体内无 flavor 分支。
 - `ipc-events.ts` — IPC 通道名常量（`IPC_CHANNELS`，主进程侧单一来源；preload 重复字面量由 `test/ipc/ipc-surface-mirror.test.ts` 守卫）
 - `control-plane-module.ts` — `@dsh-chamber/control-plane` 双路径门面（dev/测试 → workspace 源码；打包态 → `dist/control-plane/index.js` 自包含 esbuild 产物），导出 `createControlPlane`、共享协议工具（rpc-envelope / cordis-inserts）与 wire plugin-manifest 读算法（parsePluginManifest / readManifestVersion / isMaterializedValue）
 - `update-headless.ts` — **Swift 现行更新控制器**（headless sidecar）：共享 `update-discovery.ts` 的有界查询 + 原生腿（Sparkle）check 转发、revision 护栏、idle 看门狗与可选 `update-journal.ts` 取证；Electron-free（只 import `updater.ts` 的纯函数）
+- `locale-cache.ts` — 启动语言缓存（`<userData>/desktop/locale-cache`，canonical `zh-CN` / `en`，目录 0700 / 文件 0600；缺失/非法/不可读回落系统 locale，写失败仅警告；electron-free）
+- `renderer-failure-context.ts` — 主 frame `did-fail-load` / `preload-error` 有界失败上下文（字段 ≤400、合计 ≤1200 字符，清洗控制字符）用于恢复框与 `crash-*.log` detail；成功 `did-finish-load` 清空；electron-free
 - `update-schedule.ts` — 静默检查节奏单源（首检延迟 / 周期 / 失败退避 / 抖动常量，两 flavor 共用）
-- `updater.ts` — **Electron 归档更新控制器**（设计 11；`update-headless.ts` 复用其纯函数）：stable 走 GitHub provider；beta 按应用自身版本自动锁定，经有界 Releases API 选择最高 canonical published beta 后切 exact-tag Generic feed（发现失败绝不回退 `latest*`）；静默检查（启动延迟 + 6h 周期）+ 状态机 + 用户确认后下载（autoDownload=false）+ 退出时安装；非秘密状态投影
-- `electron/preload.cts`（**归档**）— 沙箱 preload 源码，经 contextBridge 暴露 `window.dshChamber`；运行时使用编译产物 `dist/preload.cjs`（见 `scripts/build-preload.mjs`）
+- `updater.ts` — **Electron 更新控制器**（设计 11；`update-headless.ts` 复用其纯函数）：stable 走 GitHub provider；beta 按应用自身版本自动锁定，经有界 Releases API 选择最高 canonical published beta 后切 exact-tag Generic feed（发现失败绝不回退 `latest*`）；静默检查（首次 15s 启动延迟，`lastCheckCompletedAt===null` 时 focus/resume 不绕过；此后 600s 基准 ±20% 周期，失败指数退避且最终随机延迟封顶 1h）+ 状态机 + 用户确认后下载（autoDownload=false）+ 退出时安装；focus 单源 = updater 的 `app.on('browser-window-focus')`，resume 由宿主调 `noteActivity('resume')`；非秘密状态投影
+- `electron/preload.cts`（Windows 腿）— 沙箱 preload 源码，经 contextBridge 暴露 `window.dshChamber`；运行时使用编译产物 `dist/preload.cjs`（见 `scripts/build-preload.mjs`）
 - `renderer-trust.ts` — IPC 围栏（`createTrustedIpc`：sender/frame/origin 校验，语义不变抛 `ipc_sender_forbidden`）+ 渲染进程 URL 信任判定
 - `transport-provider.ts` — TransportProvider 接口（来源无关契约：spec 校验 / 可选传输 argv / stderr 分类 / 可选 exec + verifyUp；缺省为无子进程的 direct-endpoint 模式，SSH provider 才拥有本地隧道）
 - `transport-manager.ts` — 通用传输运行时：实例注册表 + phase 机 + 两段式重连（快速有界 jitter 退避突发 + 慢速周期重探）+ 环形日志 + 子进程监督 + 非秘密投影
@@ -34,51 +34,52 @@ dsh-chamber 的 Electron 壳（v4 连接管理器形态，**ARCHIVED 冻结归�
 - `plugin-sync.ts` — 插件**读面 + chamber 宿主包 seed** 纯逻辑：manifest 解析/行投影/spec 分类/远端 probe/seed（cordis insert 渲染与 wire manifest 读算法/掩码判据均经 control-plane-module 共享实现——打包态不引裸包名）。用户插件写面（apply/materialize/undo）已随 2026-09 C 分层裁决退役
 - `scripts/bundle-dsh.mjs` — 将官方发布包 `@deepseek-ai/dsh` 安装为本地运行时（`vendor/dsh`）
 - `scripts/build-control-plane.mjs` — 打包态将 `@dsh-chamber/control-plane` esbuild 打包为**自包含 ESM 单文件**（`dist/control-plane/index.js`，依赖全部内联，见下）
-- `electron/electron-edges.ts`（**归档**）— Electron 的 `HostEdges` 实现（`createElectronEdges`）；Electron-only
-- `scripts/build-preload.mjs`（**ARCHIVED**：Electron 打包腿冻结，保留为复活参考）— 将 `electron/preload.cts` 编译为纯 CJS（`dist/preload.cjs`；沙箱 preload 无 TS 类型擦除，`import type` 直接 SyntaxError，dev/打包统一用编译产物）
-- `scripts/electron-dev.mjs`（**ARCHIVED**：Electron dev 冻结，保留为复活参考）— dev 编排：共享 Electron dist（每机器一份，worktree 共用，见 `scripts/electron-shared.mjs`）缺失时自动物化 → 按需构建 renderer/preload → 以进程组方式启动 Electron → 信号/退出时清理子进程
+- `electron/electron-edges.ts`（Windows 腿）— Electron 的 `HostEdges` 实现（`createElectronEdges`）；Electron-only
+- `scripts/build-preload.mjs` — 将 `electron/preload.cts` 编译为纯 CJS（`dist/preload.cjs`；沙箱 preload 无 TS 类型擦除，`import type` 直接 SyntaxError，dev/打包统一用编译产物）
+- `scripts/electron-dev.mjs` — dev 编排（Windows 激活；Electron 仅支持 Windows，macOS / Linux Electron 已移除）：共享 Electron dist（每机器一份，worktree 共用，见 `scripts/electron-shared.mjs`）缺失时自动物化 → 按需构建 renderer/preload → 启动 Electron → 信号/退出时清理子进程
 - `dist/` — 渲染层构建产物（由 renderer 包构建输出到这里，不在此提交）
 
 ## 依赖安装
 
-> **ARCHIVED 提示（2026-11）**：Electron 二进制按需物化（`DSH_CHAMBER_ELECTRON=1` / `dev:desktop` 首启）
-> 随 Electron flavor 冻结；默认开发/门禁不需要 Electron 二进制。下列说明保留为复活参考。
+> **Electron 二进制提示**：二进制按需物化（`DSH_CHAMBER_ELECTRON=1` / `dev:desktop` 首启）；server 部署与单测不需要 Electron 二进制。
 
 ```sh
 # 仓库根目录一次安装（pnpm workspaces 会把 @dsh-chamber/control-plane symlink 进来）
 pnpm install
 ```
 
-- pnpm install 默认不再下载 Electron 二进制（DSH_CHAMBER_ELECTRON=1 或 dev:desktop 首启时经 electron_mirror 物化；**Electron dev 已冻结归档，默认开发不需要该二进制**）。二进制是**每机器共享 dist**（见 `scripts/electron-shared.mjs`）：位于平台缓存目录、按 `<版本>-<平台>-<架构>` 分键（macOS `~/Library/Caches/dsh-chamber/electron/v43.4.0-darwin-arm64/`；Linux `$XDG_CACHE_HOME|~/.cache/dsh-chamber/electron/...`；Windows `%LOCALAPPDATA%\dsh-chamber\Cache\electron\...`），所有 git worktree / 重复 dev 运行共用同一份——每台机器每个 (版本, 平台, 架构) 只需下载解压一次，不再每个 worktree 各 ~300MB。旧流程遗留的本地 dist（electron 包目录内、版本匹配）会被自动复用（status=legacy，离线可用），`DSH_CHAMBER_ELECTRON_DIST` 可显式指向任意现成 dist 目录并跳过缓存。
-- `@dsh-chamber/control-plane` 是工作区包，dev/测试态经 `control-plane-module.ts` 门面直接 `import` 工作区源码；打包态该门面改加载 esbuild 自包含产物（同一条 `electron/main.ts` 代码路径，归档面）。
+- pnpm install 默认不再下载 Electron 二进制（DSH_CHAMBER_ELECTRON=1 或 dev:desktop 首启时经 electron_mirror 物化）。二进制是**每机器共享 dist**（见 `scripts/electron-shared.mjs`）：位于平台缓存目录、按 `<版本>-<平台>-<架构>` 分键（Windows `%LOCALAPPDATA%\dsh-chamber\Cache\electron\...`；macOS 与 Linux Electron 已移除、无 darwin/linux 缓存分支），所有 git worktree / 重复 dev 运行共用同一份——每台机器每个 (版本, 平台, 架构) 只需下载解压一次，不再每个 worktree 各 ~300MB。旧流程遗留的本地 dist（electron 包目录内、版本匹配）会被自动复用（status=legacy，离线可用），`DSH_CHAMBER_ELECTRON_DIST` 可显式指向任意现成 dist 目录并跳过缓存。
+- `@dsh-chamber/control-plane` 是工作区包，dev/测试态经 `control-plane-module.ts` 门面直接 `import` 工作区源码；打包态该门面改加载 esbuild 自包含产物（同一条 `electron/main.ts` 代码路径，Windows 腿）。
 
 ## 运行
 
-> **ARCHIVED 提示（2026-11）**：`build:desktop` 仍现行（Swift sidecar 复用其 control-plane / renderer 产物），
-> 但 `pnpm run dev:desktop` 已从默认脚本面移除（Electron 冻结；复活命令见
-> [`../../docs/progress/electron-frozen.md`](../../docs/progress/electron-frozen.md) §6）；现行壳入口 = macOS
-> `build:sidecar` + `build:swift-app`。
+> **dev 提示**：`build:desktop` 为 Electron 与 Swift 腿共用（`build:artifacts` / `build:renderer` / `build:preload` / `build:control-plane` / `build:host-graph-package` / `bundle:dsh`）；`pnpm run dev:desktop` 走 Electron dev 启动器（[`electron-dev.mjs`](./scripts/electron-dev.mjs)），是 **Windows Electron** 的开发入口（Electron 仅支持 Windows）；**macOS Electron 与 Linux Electron 已移除**，macOS 走 Swift 原生壳（`build:sidecar` + `build:swift-app`，design 25）。
 
 ```sh
-# 编译到可运行产物（renderer 构建 + 控制面编译 + dsh 封装），仓库根目录执行：
+# 仓库根目录执行：编译到可运行产物（renderer / preload / control-plane / host 包副本 / dsh 封装）：
 pnpm run build:desktop
 
-# ARCHIVED（Electron 冻结；复活参考）：
-# dev 模式：renderer 产物缺失时自动构建，然后启动 Electron
-#（可传 --build 强制重建 renderer 产物；Ctrl+C 退出时级联清理 Electron 进程树）
-# pnpm run dev:desktop
+# Windows Electron dev：renderer/preload 产物缺失时自动构建，然后启动 Electron
+#（可传 --build 强制重建 renderer 产物；Ctrl+C 退出时级联清理 Electron 进程树）；macOS Electron 已移除，无 macOS Electron dev 入口（macOS 走 Swift 壳）
+pnpm run dev:desktop
 ```
 
-### 打包为可分发的软件（**ARCHIVED**）
+### 打包为可分发的软件（Windows Electron 现行；Linux 与 macOS Electron 已移除）
 
-> `dist:desktop*` 已从默认脚本面移除，不再产出 Electron 安装包；下列命令保留为复活参考。
+> 当前发布 Windows Electron 安装包（`.github/workflows/release.yml` 的 `build-windows`，design 23）；**Linux Electron 已彻底移除**（无 `build.linux` / AppImage / `latest-linux.yml` / `build-linux` job，ADR-0009）；**macOS Electron 已彻底移除**（无 `build.mac` / `build.dmg` / `build-macos` job / macOS feed / mac 签名公证，ADR-0008），macOS 只由 Swift 原生壳（`build:swift-app`）出货。
 
 ```sh
-# macOS（产出 dmg + zip 到 packages/desktop/release/）
-pnpm run dist:desktop:mac   # 仓库根目录：build:desktop + electron-builder --mac
+# Windows（产出 NSIS 安装包与 latest.yml / beta.yml feed 到 packages/desktop/release/）：
+node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
+pnpm run build:desktop
+pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64   # dry-run 加 --publish=never
 
-# 其他平台
-pnpm run dist:desktop
+# CI 排练（.github/workflows/ci.yml 的 test-windows-pack）：
+# electron-builder --win --x64 --publish=never（仍产 NSIS 安装器与 app-update.yml，不上传），
+# 先跑 verify-electron-artifacts 编译产物 smoke（control-plane 启动 + preload 面；stdin EOF 优雅关停），
+# 再跑 verify-windows-pack 校验 asar 载荷（package.json/electron/main.ts/preload/control-plane/web）、
+# pnpm 四文件、primary-runtime win32 布局、office-skills 与 app-update.yml 的 provider/channel/publisherName 策略；
+# release.yml build-windows 的 verify 步另执行 prepare-office-assets --verify
 ```
 
 ## 构建链
@@ -90,36 +91,38 @@ pnpm run dist:desktop
   `npx --yes pnpm@<同一版本>` 兜底（版本从 `packageManager` 读取，不手抄），不解析浮动 major tag。
 - pnpm 11 两个坑（bundle-dsh 已处理）：① 默认拦截依赖构建脚本 → 生成的 `pnpm-workspace.yaml` 用 `allowBuilds` 白名单放行 node-pty/koffi/protobufjs/@google/genai/@deepseek-ai/dsh-subprocess-local（原生模块）；② 默认发布年龄策略可能过滤指定版本 → 临时 workspace 使用 `minimumReleaseAge: 0`，但输入仍必须是精确 semver，不引入浮动解析。
 - **安装后清理运行期不需要的内容**（`pruneRuntimeArtifacts`）：node-pty 的构建源料（deps/third_party/src/scripts/typings/binding.gyp）与**异平台**预编译归档——运行时按 build/Release → build/Debug → `prebuilds/<platform>` 顺序加载，因此**保留当前平台的 prebuilds 子目录**，只删其余平台；mistralai/openai 的 TS 源码/示例/测试；全树 `*.d.ts`/`*.d.cts`/`*.d.mts`/`*.map`；文档/许可/测试类文件（`*.md`、README/CHANGELOG/LICENSE、`*.test.*`）——**例外：`docs/`、`skills/`、`references/` 下的 Markdown 保留**（任意深度、目录名大小写不敏感；三面内的 `test`/`examples` 等附属物目录仍整目录删除）：`docs/` 是插件管理器 bundle 详情页在运行期要读的 locale `meta.detail` 指名文档，`skills/` 是技能正文、`references/` 是技能参考文档（两者只能从包内相对路径读到，裁掉即技能装载 ENOENT）。`bundle-dsh` 在 prune 前后核对声明目标的详情文档与 `collectRuntimeSkillFiles()` 收集的技能面 Markdown：**删掉即封装失败，技能面为空同样失败**（`judgeRuntimeMarkdownRetention`）。正确性由安装后冒烟与上述核对兜底。
-- 控制面 spawn 入口统一为 `<node> <workspace>/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web`（`resolveDshEntry` + `resolveNodeExecutable`，spawn-dsh.ts）。node 可执行不假设在 PATH 上：Electron 主进程（**归档**）内用 `process.execPath` + `ELECTRON_RUN_AS_NODE=1`（另前置 `--expose-internals`，dsh loader 需要），纯 node 环境用 `process.execPath`，兜底 PATH 搜索——打包 App 从 Finder 启动时 PATH 极简，裸 `spawn('node')` 会 ENOENT。
+- 控制面 spawn 入口统一为 `<node> <workspace>/node_modules/@deepseek-ai/dsh/lib/bin.js --profile web`（`resolveDshEntry` + `resolveNodeExecutable`，spawn-dsh.ts）。node 可执行不假设在 PATH 上：Electron Windows 主进程内用 `process.execPath` + `ELECTRON_RUN_AS_NODE=1`（另前置 `--expose-internals`，dsh loader 需要），纯 node 环境用 `process.execPath`，兜底 PATH 搜索——打包 App 从 Finder 启动时 PATH 极简，裸 `spawn('node')` 会 ENOENT。
 - 封装完成后 `vendor/dsh/package.json` 记录实际解析到的精确版本（`dependencies["@deepseek-ai/dsh"]`）、封装平台（`dsh.platform`）与裁剪规则版本（`dsh.pruneRevision`）；已封装且**平台、版本与裁剪规则一致**时再次 bundle 跳过（跨平台复用会打进错误平台的原生二进制，自动重封装；裁剪规则一变也重封，旧规则裁出的树不会被当成已完成），`--force` 刷新当前 pin。重新封装期间保留 last-known-good 目录；只有安装、裁剪、版本核验与 smoke 全部通过后才交换目录，交换失败自动回滚，进程中断后的下次运行会恢复备份。
 
 ### build:control-plane：打包态控制面打包（scripts/build-control-plane.mjs）
 
-- `build:desktop` 先执行 `build:control-plane`（① `tsc -p tsconfig.control-plane.build.json --noEmit` 编译闭包校验；② esbuild 打包 `packages/control-plane/src/index.ts` 为**自包含 ESM 单文件** `dist/control-plane/index.js`）。**（ARCHIVED）** 默认 `build:desktop` 不再调用 `build:preload`（`electron/preload.cts` → `dist/preload.cjs` 属冻结打包腿，保留为复活参考）。
-- 打包态 `electron/main.ts`（**归档**；经 `control-plane-module.ts` 门面，打包分支走相对入口 `./dist/control-plane/index.js`；sidecar 装配同路径）条件导入该产物；开发态仍走 workspace 符号链接零构建直接运行源码（`pnpm run dev:desktop` 不需要编译步骤；**该 dev 流程已随 Electron 冻结归档**）。
+- `build:desktop` 依次执行 `build:artifacts`、`build:renderer`、`build:preload`、`build:control-plane`（① `tsc -p tsconfig.control-plane.build.json --noEmit` 编译闭包校验；② esbuild 打包 `packages/control-plane/src/index.ts` 为**自包含 ESM 单文件** `dist/control-plane/index.js`）、`build:host-graph-package` 与 `bundle:dsh`。
+- 打包态 `electron/main.ts`（Windows 腿；经 `control-plane-module.ts` 门面，打包分支走相对入口 `./dist/control-plane/index.js`；sidecar 装配同路径）条件导入该产物；开发态仍走 workspace 符号链接零构建直接运行源码（`pnpm run dev:desktop` 不需要编译步骤）。
 - 原因：Node 类型擦除不覆盖 node_modules，workspace 包的 raw TS 无法在 asar/装配目录内运行；而**逐文件 tsc 产物会残留裸说明符**（如 `@dsh-chamber/dsh-chamber-wire/plugin-manifest`，打包树里解析到 node_modules 下的 .ts → `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`；sidecar 装配目录没有 node_modules → `ERR_MODULE_NOT_FOUND`）。因此打包必须把 workspace/运行时依赖**全部内联**（与 gateway dist 同规；`ws` 的 CJS 内建 require 由 createRequire banner 承接）。构建脚本在产物上断言「只含 `node:` 说明符」，`scripts/control-plane-freshness.test.mjs` 对既有产物重复同一断言与保鲜标记检查。沙箱 preload 没有类型擦除，必须预编译为纯 CJS（`electron/main.ts` 优先加载 `dist/preload.cjs`，`electron-dev.mjs` 缺失时自动编译）。
 
-### electron-builder 配置要点（packages/desktop/package.json 的 `build` 键）（**ARCHIVED**）
+### electron-builder 配置要点（packages/desktop/package.json 的 `build` 键）
 
-> Electron 打包冻结；本节保留为复活参考。`build.files` **已含** `electron/**/*.ts` / `electron/**/*.cts`
-> （与 `packages/desktop/package.json` 一致），复活时只需核对、不再补 glob；根 `tsconfig.json` 默认不含
-> `electron/**`（有意不让冻结类型检查反向绑定共享契约改动），复活按需加回（见 electron-frozen.md §6 第 4 步）。
+> Windows Electron 打包现行（design 23；Electron 仅支持 Windows）；`build.files` 含 `electron/**/*.ts` / `electron/**/*.cts`，根 `tsconfig.json` 的 include 也含 `packages/desktop/electron/**/*.ts`（Electron 入口参与根 typecheck）；**macOS 与 Linux Electron 已移除**（无 `build.mac` / `build.dmg` / `build.linux` / macOS dmg/zip/feed / mac 签名公证）；macOS 只由 Swift 原生壳出货。
 
-- `files` 只收主进程/预加载/transport/settings/plugin-sync 源文件、package.json 与 dist（vendor 与 scripts 不进 asar；`node_modules/@dsh-chamber/control-plane` 显式排除）；`vendor/dsh` 经两个精确的 `extraResources` FileSet 拷入产物：根 manifest/lock/workspace 文件一组，`vendor/dsh/node_modules` 作为独立复制根一组（electron-builder 会无条件忽略任一 FileSet 根下名为 `node_modules` 的直接子目录，不能只复制 `vendor/dsh`）。`afterPack` 在生成 DMG/ZIP/NSIS 前校验 dsh package manifest、版本与目标平台，缺失/漂移直接使打包失败；暂存树和交换备份不会进入产物。
-- `electronLanguages: ["en-US", "zh-CN"]` 裁剪 locales；mac 腿另有 `build.mac.electronLanguages: ["en","zh_CN"]`——`zh-CN` 匹配不到实际目录 `zh_CN.lproj`，app-builder-lib 会静默删除中文 `locale.pak`（S-47）。
-- **更新 feed（设计 11 §6）**：stable 使用 package 默认 GitHub publish 配置且只产 `latest.yml`/`latest-mac.yml`；SemVer beta 使用独立 `electron-builder.beta.yml`（经 `electron-builder.base.cjs` 继承同一 files/signing/runtime 配置）且只产 `beta.yml`/`beta-mac.yml`，发布策略测试同时做另一通道缺失断言。mac target 增加 `zip`（electron-updater mac 需要，dmg 保留首装）；`nsis.differentialPackage: false`（Windows 无 exe blockmap，更新全量下载）。`--publish=never` 不生成 update-info yml。
-- **公开 release fail-closed**：正式 macOS 缺少五项签名/公证凭据时在任何 Release mutation 前阻断；构建后必须通过 Developer ID、公证、stapler 与 spctl 才能公开 finalize。dry-run 即使正式 secrets 已配置也强制清空签名/Apple 环境与 `GH_TOKEN`，只产 ad-hoc 包，且不创建/修改 Release、不上传资产。Windows 首版未签名，SmartScreen 是明确让步（设计 11 §7）。
+- `files` 只收主进程/预加载/transport/settings/plugin-sync 源文件、package.json 与 dist（vendor 与 scripts 不进 asar；`node_modules/@dsh-chamber/control-plane` 显式排除）；`vendor/dsh` 经两个精确的 `extraResources` FileSet 拷入产物：根 manifest/lock/workspace 文件一组，`vendor/dsh/node_modules` 作为独立复制根一组（electron-builder 会无条件忽略任一 FileSet 根下名为 `node_modules` 的直接子目录，不能只复制 `vendor/dsh`）。`beforePack`（`scripts/before-pack.mjs`）先把 `@dsh-chamber/dsh-runtime` 工作区链接物化为 dist-only 实体目录（Windows junction 下打包确定性），构建 sharedTexture addons 与 `dist/local-host-launcher.js`，运行 `prepare-office-assets.mjs` 从 pin 的 vendor `skill-office` assets 生成 `resources/office-skills`，并在替换链接前用 `pack-input-guards.mjs` 的 `electron-pack` 严格档校验 `dist/web`、`dist/preload.cjs`、`dist/control-plane` 与四个 host 包副本，缺件/旧摘要直接失败；`afterPack`（`scripts/after-pack-adhoc-sign.mjs`；跨平台载荷校验，macOS Electron 移除后的签名/ATS/entitlements/locale 断言已删除）在生成 NSIS 等目标前校验 dsh package manifest、版本与目标平台、pnpm 运行时、`app.asar` 内的 `@dsh-chamber/dsh-runtime/dist/index.js`、四份 host 包副本与 `resources/office-skills/office/SKILL.md`，缺失/漂移直接使打包失败；darwin 平台显式 fail-closed（macOS 只允许 Swift 壳）；暂存树和交换备份不会进入产物。
+- **Windows sharedTexture / managed-host launcher（design 23 §6）**：`build-textures.mjs --out packages/desktop/lib/native/win32-x64 --arch x64` 产 `shared-texture-hop.node` / `shared-texture-ingress.node` / `frame-forwarding.node` / `frame-forwarding.json` / `frame-forwarding.LICENSE`（+ 可选 `win-delay-load.LICENSE`）；`scripts/build-host-launcher.mjs` 将 `local-host-launcher.ts` esbuild 成单文件 ESM `dist/local-host-launcher.js` 并写 `dist/package.json`（`{"type":"module"}`）。`beforePack` 在 Windows 打包前先执行两者（`DSH_NODE_API_HEADERS` 优先环境变量，否则回退 vendor 已装 `node-api-headers` 1.9.0，不新增依赖）；`files` 收 `lib/native/**/*`，`asarUnpack` 解包 `lib/native/**/*`、`dist/local-host-launcher.js` 与 `dist/package.json`，运行期物理路径 = `resources/app.asar.unpacked/lib/native/win32-x64/...` 与 `resources/app.asar.unpacked/dist/local-host-launcher.js`（dev 用 `packages/desktop/lib/native/win32-x64` 与 `local-host-launcher.ts`）。`verify-windows-pack.mjs` 校验解包后的 5 个 addon/记录文件、launcher 与其 ESM `package.json`，并校验 asar 载荷（`package.json` / `electron/main.ts` / `dist/preload.cjs` / `dist/control-plane/index.js` / `dist/web/index.html`）、`resources/pnpm` 四文件（`package.json` / `bin/pnpm.cjs` / `bin/pnpm.mjs` / `dist/pnpm.mjs`）、`primary-runtime` win32 布局（`runtime.json` + `python.exe` + `Lib/site-packages`）与 `office-skills/office/SKILL.md`；`verify-windows-pack.test.mjs` 登记 scripts 组。`control-plane-freshness.test.mjs` 锁 main 闭包裸包依赖与 electron-builder `files` glob，并断言 main 不触达 sidecar/compiled-only 的 `local-recovery-diagnostics.ts`。
+- `electronLanguages: ["en-US", "zh-CN"]` 裁剪 Windows Electron 的 locales（top-level 保留）；macOS 与 Linux Electron 移除后不再有 `build.mac.electronLanguages` 或 Linux locale 覆盖。
+- **更新 feed（设计 11 §6）**：Windows Electron 现行：stable 使用 package 默认 GitHub publish 配置且只产 `latest.yml`；SemVer beta 使用独立 `electron-builder.beta.yml`（经 `electron-builder.base.cjs` 继承同一 files/signing/runtime 配置）且只产 `beta.yml`，发布策略测试同时做另一通道缺失断言，`nsis.differentialPackage: false`（Windows 无 exe blockmap，更新全量下载）；`--publish=never` 不生成 update-info yml。**macOS 与 Linux Electron 已移除**：无 `latest-mac.yml` / `beta-mac.yml`、无 `mac.zip`/dmg、无 `build.mac`/`build.dmg`；无 `latest-linux.yml` / `beta-linux.yml`、`build.linux` / AppImage（ADR-0008 / ADR-0009）。
+- **Windows 签名/未签名与 NSIS（design 11 §7 / design 23 F6）**：默认未签名通道（`build.win.forceCodeSigning: false`，SmartScreen 告警是明确让步）；未签名只用于开发 / `--publish=never` 排练 / dry-run（`build.win.forceCodeSigning: false`）；正式发布（非 dry-run）缺 `WIN_CSC_LINK` + `WIN_CSC_KEY_PASSWORD` 时 `release.yml` 的 `build-windows` fail-closed（design 23 §6/F6：unsigned 制品不进正式 update feed）。签名时 `release.yml` 注入 `--config.win.forceCodeSigning=true`（可选 `WIN_CSC_PUBLISHER_NAME` 显式覆盖 `signtoolOptions.publisherName`），electron-builder 走 Authenticode（`build.win.signtoolOptions.signingHashAlgorithms: ["sha256"]`、`rfc3161TimeStampServer: "http://timestamp.digicert.com"`）并把 `publisherName` 写进 `app-update.yml`，electron-updater 才会对下载的安装包执行 Authenticode 校验；Azure Trusted Signing 需改用 electron-builder 的 `win.azureSignOptions`（与 `signtoolOptions` 互斥，当前未配置账号）。未签名/dry-run 构建不写 `publisherName`（`verify-windows-pack.mjs` 在 `test-windows-pack` 与 `build-windows` 中按 signed/unsigned 分别断言，signed 时 `--verify-signer --installer <setup.exe>` 同时核对 win-unpacked exe 与 NSIS 安装器的签名 subject 均匹配 `publisherName`）。固定 ToastActivator CLSID 的单源是 `electron/electron-edges.ts` 的 `WINDOWS_TOAST_ACTIVATOR_CLSID`（main 在首条通知前调用 `app.setToastActivatorCLSID`；NSIS 同值字面量由 `pack-input-guards.test.mjs` 锁步）：安装器写 `HKCU\Software\Classes\CLSID\<clsid>\LocalServer32`、重建开始菜单快捷方式（清掉旧版随机 CLSID 属性），卸载器删除该 CLSID 键；AUMID 与开始菜单快捷方式名和 Electron `EnsureShortcut` 对齐（`com.dshchamber.desktop` / `dsh-chamber-electron.lnk`）。NSIS 为 per-user assisted 安装器（`oneClick: false`、`perMachine: false`、`allowElevation: false`、`allowToChangeInstallationDirectory: true`、`deleteAppDataOnUninstall: false`、`uninstallDisplayName: "${productName}"`），`include` 指向 `scripts/nsis-uninstall-cleanup.nsh`：非更新卸载路径清 Run 自启值（`dsh-chamber` / `@dsh-chamber/desktop` / `com.dshchamber.desktop`）与运行时注册的 `HKCU\Software\Classes\dsh-chamber` 协议键，`${isUpdated}` 路径跳过。上游自定义 NSIS 窗口框架 / 安装目录 promotion / 重启状态助手不移植（chamber 更新走 electron-updater `quitAndInstall`）。
+- **公开 release fail-closed**：正式 macOS（Swift 腿；macOS Electron 已移除）缺少五项签名/公证凭据时在任何 Release mutation 前阻断；构建后必须通过 Developer ID、公证、stapler 与 spctl 才能公开 finalize。dry-run 即使正式 secrets 已配置也强制清空签名/Apple 环境、Windows 签名凭据与 `GH_TOKEN`，只产 ad-hoc/未签名包，且不创建/修改 Release、不上传资产。
 
-## 主进程（**ARCHIVED**：以下为 Electron 主进程的归档参考；共享契约见 AGENTS.md / electron-frozen.md）
+## 主进程（Windows 腿；共享契约见 AGENTS.md / design 23）
 
 ### 单 frame
 
-- `BrowserWindow` 1280x800，`loadURL` 控制面 origin（`http://127.0.0.1:<port>`，默认 17500）；webPreferences 无 `webviewTag`——N-ctx 是同窗口内 ctx 切换，不是 webview 嵌套。右栏 Browser 的面板内容由 Swift 壳的每 tab 子 `WKWebView` guest 承载（design 28 v3 / [ADR-0004](../../docs/design/decisions/0004-swift-guest-per-tab.md)），不是 Electron `webviewTag`/iframe 载体。
-- `contextIsolation: true`、`nodeIntegration: false`，默认 sandbox。
+- `BrowserWindow` 1280×820（最小 520×600），以 `show:false` 隐藏创建、`once('ready-to-show')` 后首次显示（一次性；隐藏托盘后的 reload/导航不重新显示；加载失败未就绪不显示，走既有 fatal/恢复框），`loadURL` 控制面 origin（`http://127.0.0.1:<port>`，默认 17500）；`webPreferences` 显式 `webSecurity:true` / `devTools:true` / `contextIsolation:true` / `nodeIntegration:false` / `sandbox:true`，无 `webviewTag`——N-ctx 是同窗口内 ctx 切换，不是 webview 嵌套。右栏 Browser 的面板内容由各 flavor 的原生子载体承载：macOS Swift 壳为每 tab 子 `WKWebView` guest（design 28 v3 / [ADR-0004](../../docs/design/decisions/0004-swift-guest-per-tab.md)），Windows Electron 为每 tab 子 web contents（`browser` 命名空间，按 design 28 / ADR-0004 的同一分区/租约语义）；不是 `webviewTag`/iframe 载体。
+- `contextIsolation: true`、`nodeIntegration: false`，默认 sandbox；`webSecurity` / `devTools` 显式 true（与上游 `createWindow` 同形；不复制上游 `webviewTag:true`）。
+- **启动/语言/失败上下文**：启动 marks `[dsh-chamber] startup <stage>: <N>ms` 的顺序与一次语义见验收 step 1（`create-main-window` 在 `createMainWindow` 返回后；基线不含静态 import/TS strip）；语言先读 `<userData>/desktop/locale-cache`，`localeChanged` 写 canonical `zh-CN`/`en`（0600；缺失/非法回落系统 locale，写失败仅警告），恢复/托盘/启动失败/About 走 `currentShellCopy`；`app.whenReady` 后先读 locale cache，随后、创建任何窗口前调用 `Menu.setApplicationMenu(null)`（唯一 app-menu 抑制动作）；主 frame `did-fail-load`/`preload-error` 的有界摘要（≤1200 字符，字段 ≤400）在重载预算耗尽时附恢复框与 `crash-*.log` detail，成功 `did-finish-load` 清空；初始 `loadURL.catch` 失败显式以 `phaseOverride='startup'` 记 phase=startup。
+- **帧探针/退出/诊断与安全**：`RendererFrameWatchdog` 的 1s interval 仅在可见/未最小化/聚焦/已加载/非恢复/非退出时持有，hide/minimize/blur/did-start-loading/关闭停止并 reset，show/restore/focus/did-stop-loading 重开（5s 节奏与 60s/3 次预算不变）；退出清理超时、`fatalMainError`、`process.on('exit')` 与恢复重启/退出腿幂等释放 host-root 租约；`local-task-protection.cancel(token)` 清理 inspection/preparing/handoff 状态；`fatal-report.log` 目录 0700/文件 0600、POSIX `O_NOFOLLOW`、win32 `lstat` 拒符号链接+常规文件、写失败不伪造路径，`win-acl` 启动目标含 `<userData>/logs`；`readClipboardImage` hostname 去尾点/小写后拒绝同端口 loopback 绕过；`DragFiles` 以 `pendingReservations` 计并发预留槽，活动+待处理+借出真实活动句柄 ≤64（并发测试覆盖）；主页面普通下载与显式保存前 `ensureDownloadsDirectory` 创建缺失 Downloads（reserve 后 `setSavePath` 抛错立即清理预留占位，失败日志 + `preventDefault`/取消）；MIME 表按 upstream mime@4 本地子集补齐常见图像/Office/PDF/文本/音视频，未知不发明扩展名（design 23 F18）。装配前 fatal 写 logs 早于 host-assembly ACL 收紧（F14/F24 残余；Windows 依赖继承 ACL，实机验证）。
 
 ### 控制面
 
-`createControlPlane({ stateDir: <userData>/state, dshWorkspacePath })`：`stateDir` 固定为 `app.getPath('userData')/state`；`dshWorkspacePath` 为 dsh 工作区解析结果（打包态 `<resources>/vendor/dsh`；开发态环境变量 `DSH_CHAMBER_DSH_PATH` → `<repoRoot>/ref-dsh` → `<pkg>/vendor/dsh`；找不到时为 null，控制面内部回退到默认解析）。port 默认 17500、host 默认 127.0.0.1，start 后经 `controlPlane.port` 读取实际绑定端口。**dev 隔离**：`electron-dev.mjs` 以独立 `--user-data-dir`（`packages/desktop/.dev-user-data`，gitignored）启动，且 dev 模式控制面端口从 17520 起**自动退避到首个空闲端口**（多 worktree 并行 dev 各占各的端口；`DSH_CHAMBER_CP_PORT` 可固定覆盖；退避区间全占时回退系统临时端口）——与运行中的打包版实例（共享同一应用名 `@dsh-chamber/desktop` → 同一 userData 与单实例锁、占用 17500）互不冲突；renderer origin 始终取自实际绑定端口（`controlPlane.port`），无硬编码地址。dev 的注册表/密码/状态独立存放，绝不触碰打包版线上数据。本地 dsh 的**起始端口默认 17510**（spawn 失败逐次 +1，最多 5 次）；`DSH_CHAMBER_DSH_PORT_BASE` 可覆盖它——dev/验收实例与在跑安装并存时用它避开 17510..17514 的 `connection_busy`（非法值 loud 一次后回落默认）。
+`createControlPlane({ stateDir: <userData>/state, dshWorkspacePath, startupPluginCapabilities })`：`stateDir` 固定为 `app.getPath('userData')/state`；`startupPluginCapabilities` 传 `primaryRuntimeDir`（打包态 `<resources>/primary-runtime`、dev 态 `packages/desktop/resources/primary-runtime`）与 `officeSkillsDir`（打包态 `<resources>/office-skills`、dev 态 `packages/desktop/resources/office-skills`），控制面按目录存在性逐能力挂载、缺目录跳过；`dshWorkspacePath` 为 dsh 工作区解析结果（打包态 `<resources>/vendor/dsh`；开发态环境变量 `DSH_CHAMBER_DSH_PATH` → `<repoRoot>/ref-dsh` → `<pkg>/vendor/dsh`；找不到时为 null，控制面内部回退到默认解析）。port 默认 17500、host 默认 127.0.0.1，start 后经 `controlPlane.port` 读取实际绑定端口。**dev 隔离**：`electron-dev.mjs` 以独立 `--user-data-dir`（`packages/desktop/.dev-user-data`，gitignored）启动，且 dev 模式控制面端口从 17520 起**自动退避到首个空闲端口**（多 worktree 并行 dev 各占各的端口；`DSH_CHAMBER_CP_PORT` 可固定覆盖；退避区间全占时回退系统临时端口）——与运行中的打包版实例（共享同一应用名 `@dsh-chamber/desktop` → 同一 userData 与单实例锁、占用 17500）互不冲突；renderer origin 始终取自实际绑定端口（`controlPlane.port`），无硬编码地址。dev 的注册表/密码/状态独立存放，绝不触碰打包版线上数据。本地 dsh 的**起始端口默认 17510**（spawn 失败逐次 +1，最多 5 次）；`DSH_CHAMBER_DSH_PORT_BASE` 可覆盖它——dev/验收实例与在跑安装并存时用它避开 17510..17514 的 `connection_busy`（非法值 loud 一次后回落默认）。
 
 ### transport-manager + providers（transport-provider.ts / transport-manager.ts / ssh-provider.ts / gateway-provider.ts）
 
@@ -141,9 +144,9 @@ pnpm run dist:desktop
 
 ### 运行数据位置
 
-- **打包态**：`userData = appData + app.getName()`；`app.getName()` 取 package.json 的**顶层** `productName`、其次 `name`。本仓顶层没有 `productName`（`build.productName` 只命名 .app/DMG）→ 目录名是包名：macOS `~/Library/Application Support/@dsh-chamber/desktop`（2026-09 实机核实；Windows/Linux 同推导）。Swift 壳同根（`PackagedLayout.userDataDir`，由 `chamber-lock.test.ts` ⑦ lockstep 断言钉住）。
+- **打包态**：`userData = appData + app.getName()`；`app.getName()` 取 package.json 的**顶层** `productName`、其次 `name`。本仓顶层没有 `productName`（`build.productName` 只命名安装包/应用）→ 目录名是包名：Windows Electron 推导到 `.../@dsh-chamber/desktop`，macOS Swift 壳同根（`PackagedLayout.userDataDir`，由 Swift shell 测试钉住；Electron-Darwin 的 `chamber-lock.test.ts` 随 macOS Electron 移除）。
 - **dev 态**：`electron-dev.mjs` 显式传 `--user-data-dir=packages/desktop/.dev-user-data`（gitignored）——**dev 与打包态目录不同、状态互不共享**（注册表/密码/目录各自独立）。
-- userData 下内容：`ssh-instances.json`、`ssh-passwords.json`（schema v2 binding）、`gateway-secrets.json`（schema v3 binding；safeStorage 优先、诚实 0600 plaintext fallback）与 `state/`（Electron 自身缓存为归档参考）。
+- userData 下内容：`ssh-instances.json`、`ssh-passwords.json`（schema v2 binding）、`gateway-secrets.json`（schema v3 binding；safeStorage 优先、诚实 0600 plaintext fallback）与 `state/`（Windows Electron 自身缓存）。
 - **不在 userData 下**：askpass 助手位于 `os.tmpdir()/dsh-chamber-ssh-<pid>-<random>/`；独立控制面默认 `~/.dsh-chamber` 或 `$DSH_CHAMBER_STATE`。
 
 ### IPC 清单（preload 白名单）
@@ -175,15 +178,15 @@ pnpm run dist:desktop
 | `desktop_ssh_status_changed` | 主进程推送 | 状态变化事件 `{id, status}` |
 | `desktop_ssh_instances_changed` | 主进程推送 | 注册表增删改后触发（renderer 重拉 roster；另有 30s 轮询兜底） |
 
-preload 暴露 `window.dshChamber` = **4 个 info 标量**（`controlPlaneUrl`/`dshVersion`/`version`/`platform`）+ **10 个命名空间面**（`desktopSsh`/`update`/`settings`/`systemResume`/`rendererStall`/`openIn`/`deepLink`/`runtime`/`notifications`/`badge`；`update` 为设计 11 的更新面：`state/download/openReleasePage/onChanged`）。宿主 seam 的保留成员不属于这层暴露面。
+preload 暴露 `window.dshChamber` = **4 个 info 标量**（`controlPlaneUrl`/`dshVersion`/`version`/`platform`）+ **13 个命名空间面**（`desktopSsh`/`update`/`settings`/`systemResume`/`rendererStall`/`openIn`/`deepLink`/`runtime`/`notifications`/`badge`/`forward`/`browser`/`sessionTodoMenu`；`update` 为设计 11 的更新面：`state/download/openReleasePage/onChanged`；`forward` 为 remote-browser forward；`browser` 为 Electron Windows browser guest 载体；`sessionTodoMenu` 为共享 A 桥托盘菜单面）。实时预览走 `window.dshDesktop.textures`（Electron-only，上游 createSharedTextureClientExport）；Swift 的 `dshChamber.sharedTexture` overlay 不在 Windows preload 暴露。宿主 seam 的保留成员不属于这层暴露面。
 
 ### 零 core 消费者的保留面（退役判据）
 
 HostEdges 的 `trayAvailable`/`setKeepAwake`/`launchApp`/`setLoginItem`/`isPackaged` 当前全仓无调用点（core 未 Pick；`.member(` grep 排除测试）。它们保留的是**两 flavor 同形的契约面**而不是用户路径，删除会让 Electron/Swift 两条 HostEdges 实现失去锁步面；HostEdges 不在 preload/bridge-manifest 内，删除不会动 A 桥暴露面：
 
-- `launchApp`（design 25 E12/S-05）：两 flavor 均无实现，等第一个消费者；消费者出现即在两侧实现，若 open-in 最终确认永不由壳执行（实例内 seed-open-in 包独占），随该裁决删除。
+- `launchApp`（design 25 E12/S-05）：Electron 不实现；`node-edges` 只转发、Swift 腿拒绝 unimplemented；等第一个消费者，消费者出现即在两侧实现，若 open-in 最终确认永不由壳执行（实例内 seed-open-in 包独占），随该裁决删除。
 - 同步 `setKeepAwake`/`setLoginItem`：settings 路径走装配 ctx 的 async 叶（`shell-assembly-ctx.ts`）；到保留面复核时仍无 HostEdges 直接调用方 → 删除成员、保留 ctx 叶。
-- `trayAvailable`/`isPackaged`（E2/B1）：Electron 侧本就未实现；关闭行为与打包裁决不再需要经本 seam 暴露 → 删除成员与 node-edges 缓存。
+- `trayAvailable`/`isPackaged`（E2/B1）：Windows Electron 已实现（`trayAvailable` host 钩子 / `app.isPackaged`）；Swift 侧保留 seam 成员；仍无 core 直接消费者，复核时决定是否删除成员与 node-edges 缓存。
 
 `focusMainWindow` 已**离开**该保留面：core 的 `enqueueDeepLink` 消费 `dsh-chamber://open`（design 16 §3.1），只抬升已有主窗、零新通道；Swift 实现把该成员折算成 `sendEdge('focusMainWindow')`（restore+activate），通知 click 仍在各自宿主内自办。
 
@@ -193,8 +196,8 @@ HostEdges 的 `trayAvailable`/`setKeepAwake`/`launchApp`/`setLoginItem`/`isPacka
 
 - 退出时 `will-quit` 中 `transportManager.disposeAsync()`（终止所有隧道与在途 exec，等待 SIGKILL 升级完成，传输生命周期归运行时）与 `cp.stop()` 级联终止 dsh 子进程以 `Promise.allSettled` **并行**执行。
 - 单实例锁：`requestSingleInstanceLock`；二次启动只 focus 已存在的窗口。
-- 出错不静默：控制面启动失败 / 渲染层产物（`dist/index.html`）缺失 / 打包态控制面编译产物（`dist/control-plane/index.js`）缺失 / 前端 loadURL 失败时 `dialog.showErrorBox` 并以退出码 1 退出；损坏实例文件先改名保留 `*.corrupt` 再置空。
-- 打包态且图标资源存在时创建托盘（状态 tooltip + 显示/退出菜单）；任何失败只记日志，不阻塞启动。
+- 出错不静默：控制面启动失败 / 渲染层产物（`dist/index.html`）缺失 / 打包态控制面编译产物（`dist/control-plane/index.js`）缺失 / preload 产物缺失 / 初始 loadURL 失败 / `app.whenReady` 装配异常统一进入 `reportFatalStartupFailure` 恢复框（退出 / 普通重启 / 禁用插件 / 诊断报告 / 安全模式；默认与 Esc 落安全项），随后经清理链并释放 host-root 租约按 fail-closed 退出（更新待装时走正常 quit exit 0 安装）；恢复框不可用按 fail-closed 先清理链+释放租约再 `app.exit(1)`；损坏实例文件先改名保留 `*.corrupt` 再置空。
+- Windows Electron 启动时尝试创建托盘（打包态与开发态；图标资源存在时创建成功；状态 tooltip=产品名、菜单含显示/退出与 sessionTodo 待办项）；任何失败只记日志，不阻塞启动。
 
 ## 安全
 
@@ -203,11 +206,20 @@ HostEdges 的 `trayAvailable`/`setKeepAwake`/`launchApp`/`setLoginItem`/`isPacka
 - **凭据由主进程拥有（表单瞬时 write-only 输入例外）**：默认 ssh key/agent；可选 SSH 密码与 gateway token/password 只由表单瞬时采集并经 write-only IPC 进入主进程及上述 owner-only 镜像，永不返回/回填或由 renderer 持久化；askpass 永不上命令行，Gateway 仅向 exact connection-target scope 对应的注册 transport 注入白名单头；generation/proof/refresh epoch 阻止撤销后的迟到认证结果。HTTPS pin 匹配前登录/探针/HTTP/WS 反代发送零应用层字节；日志只含非秘密存在性/主机端口。
 - **插件写面退役（2026-09 C 分层裁决）**：安装/卸载/物化/撤销/npm 搜索/tarball 应用及对应的 ssh/gateway 写 IPC 已全部删除；仅保留只读清单投影（`plugin_list` / `local_plugin_list`，依赖值路径脱敏）、行投影与 capability 探针。chamber 宿主包 seed 与其 gateway seed-cache 同步是供给面，保留。
 
-## 桌面环境验收清单（**ARCHIVED**：Electron dev 已冻结；现行 Swift 壳验收见 design 25 / GUI 验收清单）
+## 桌面环境验收清单（Windows Electron；macOS Swift 壳验收见 design 25 / GUI 验收清单）
 
-1. 运行 `pnpm run dev:desktop`（**ARCHIVED**，复活参考）后出现 1280x800 主窗口，本地实例的 dsh Web UI 加载（v1 无登录面）。
-2. DevTools 无报错：Menu > View > Toggle Developer Tools（或 Ctrl/Cmd+Shift+I）查看 console，无 error。
+1. 运行 `pnpm run dev:desktop`（Windows Electron dev 入口）后控制台按序出现 `[dsh-chamber] startup <stage>: <N>ms` 标记（when-ready → host-assembly → control-plane-started → shortcut-protocol → tray-and-deep-link → create-main-window → ready-to-show → did-finish-load；`create-main-window` 在 `createMainWindow` 返回后、后两者各一次，基线不含静态 import/TS strip），窗口以 `show:false` 创建并在首个 `ready-to-show` 后显示（1280×820、最小 520×600），本地实例的 dsh Web UI 加载（v1 无登录面）；隐藏到托盘后的 reload/导航不重新显示窗口，启动 loadURL 失败未就绪时走 fatal/恢复框。
+2. DevTools 无报错：打开「设置 → 通用 → 更新组 → 调试模式」，在独立 DevTools 窗口查看 console，无 error（应用启动时以 `Menu.setApplicationMenu(null)` 抑制默认 File/Edit/View/Window 菜单，不提供 F12 或 DevTools 菜单项）。
 3. chamber 侧栏可见（管理 | 本地 dsh | 远程实例列表），实例分区展开显示 workspace/session 聚合，点击会话行打开该实例 shell（N-ctx 切换正常）。
 4. chamber 管理视图中远程实例 CRUD/连接/断开/日志可用；配了 `serviceName` 时 systemd 起停生效。
 5. 退出应用后无残留进程（`ps aux | grep dsh` 无 dsh 相关子进程、无 ssh -N 隧道进程）。
 6. 再次启动应用只 focus 已有窗口，不重复开新窗口。
+7. 更新首次检查按 15s 启动延迟：首检完成前切回窗口/触发系统 resume 不触发额外检查（`lastCheckCompletedAt===null` 时 focus/resume 不绕过）；首检之后 focus 仅来自 updater 的 `app.on('browser-window-focus')` 单一订阅（main 无重复 `noteUpdaterFocus`），resume 仅经宿主 `noteActivity('resume')`。
+8. 启动语言缓存：在设置中切换 zh/en 并重启，`<userData>/desktop/locale-cache` 内容为 canonical `zh-CN`/`en`（0600，目录 0700），恢复框/托盘/启动失败/About 文案使用缓存语言；删除或写坏缓存后回落系统 locale，写失败只告警不阻断。
+9. 文件下载与拖出：移除 Downloads 目录后分别触发主页面普通下载与显式 `#dsh-download=` 保存，目录应自动创建；普通下载静默落盘且重名 ` (n)` 去重，显式保存保留面板；让 Downloads 不可写时失败只记日志并取消，不崩溃；常见图像/Office/PDF/文本/音视频拖出得到预期扩展名，未知 MIME 不发明扩展名；持续借用/准备超过 64 个拖出句柄应被拒绝。
+10. 失败上下文：在本地页面制造主 frame `did-fail-load` 与 `preload-error` 直至重载预算耗尽，恢复框与 `crash-*.log` 的 detail 应附最近失败的有界摘要（字段 ≤400、合计 ≤1200 字符）；重新加载成功后再次触发故障，摘要不得带入上一次失败。
+11. 帧探针：主窗可见且聚焦并加载完成后保持 1s 探针；隐藏、最小化、失焦、开始导航或关闭时探针停止并 reset，show/restore/focus/did-stop-loading 后重开；5s 采样与 60s/3 次重载预算不变，隐藏/最小化/失焦期不得累计失败或触发探针唤醒。
+12. 诊断与安全抽查：`<userData>/logs/fatal-report.log` 为 0600 且目录 0700（win32 拒符号链接/非常规文件，POSIX 不跟随符号链接），启动 ACL 收紧覆盖 `logs` 目录；装配前 fatal（host-root 冲突/whenReady 装配异常）可能早于 ACL 收紧写 logs，Windows 实机核对继承 ACL（F14/F24）；退出清理超时、主进程 fatal 或进程退出后 host-root 租约可被新实例取得；取消任务保护后无残留 inspection token；带回尾点/大写的 `localhost.` 等图片 URL 不得绕过控制面同端口/loopback 守卫。
+13. 退出/恢复更新待装竞态：在 before-quit 任务 inspect/确认等待期间令更新完成下载，放弃本轮退出后重入应重新 `inspect('quit', true)`/确认/prepare 或再次竞态时弹出 `update-tasks-changed` 拒绝框并保留窗口（不静默安装）；`inspect('quit', updatePending=false)` 失败后选 Force 同样经 `finalizeAllowQuit(true)` 重采样（等待期间完成下载须重入保护/拒绝，不直接退出）；取消/失败/被取代分支复位 once guard；系统结束/SIGTERM 的既有 `superseded`/`resumeSupersededQuit` 豁免不变；恢复侧在 confirm 后、prepare 前并清理后再采样（非退出动作出现待装应回恢复框显示 `recoveryWaitForUpdate`；恢复退出在清理链期间完成下载走正常 quit exit 0 安装而非 app.exit(1)）。
+
+已知边界：sessionTodo 无 documentId/文档代际（F22）；关键 Electron 行为测试仍以 source 正则/字符串断言为主，green ≠ 运行期行为已验证（F23）；F24 极窄竞态与 ACL-before-logs 见 design 23 §8。

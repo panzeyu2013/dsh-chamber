@@ -39,7 +39,7 @@ final class TrustGuardTests: XCTestCase {
     }
 
     /// A 桥只信任固定壳文档（origin + pathname=="/"
-    /// + 无 query），与 Electron isTrustedRendererUrl 逐条对齐——同源非根文档
+    /// + 无 query），与 Windows Electron isTrustedRendererUrl 逐条对齐——同源非根文档
     /// （如 /api/i/<id>/* 代理回传的远端 HTML）不得继承 shim/IPC 面。
     func testTrustedDocumentIsShellDocumentOnly() {
         XCTAssertTrue(TrustGuard.isTrustedDocument("http://127.0.0.1:17520/", expectedOrigin: origin))

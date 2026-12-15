@@ -31,13 +31,13 @@ import type { ForwardFrameError } from './remote-forward-manager.ts'
 let forwardService: RemoteForwardService | null = null
 let forwardServiceCreated = false
 /**
- * Bounded main-side local-frame failure store — FROZEN ELECTRON ONLY.
+ * Bounded main-side local-frame failure store — Windows Electron only.
  *
  * The iframe carrier is retired (design 28 v3 / ADR-0004) and wire v3 dropped the
  * `forward.list.frameErrors` field, so no shipped reader remains. The store stays
- * because the frozen Electron main (electron/main.ts) still imports
+ * because the Windows Electron main (electron/main.ts) still imports
  * `noteLocalFrameError`/`noteForwardFrameError`/`isLocalBrowserFrameUrl` and
- * calls them from its did-fail-load observers; the shipped Swift shell has no
+ * calls them from its did-fail-load observers; the Swift shell has no
  * child-frame error face. The snapshot accessor remains as the forward-service
  * suite's read seam (ENTRYLESS_SEAMS); it has no production reader since wire v3.
  * Keyed by canonical origin; insertion order is the eviction order.
@@ -48,7 +48,7 @@ const localFrameErrorsByOrigin = new Map<string, ForwardFrameError>()
 /**
  * True for a direct local browser frame URL: http(s) on 127.0.0.1 / localhost.
  * The alias range 127.0.0.2..254 is a forwarded page (record frameError path),
- * so it is deliberately NOT local here. FROZEN ELECTRON ONLY (see the store
+ * so it is deliberately NOT local here. Windows Electron only (see the store
  * comment above); the Swift v3 shell never calls it.
  */
 export function isLocalBrowserFrameUrl(url: string): boolean {
@@ -67,7 +67,7 @@ export function isLocalBrowserFrameUrl(url: string): boolean {
  * Project one observed local child-frame failure (or clear one origin with null).
  * Non-local / unparsable URLs are ignored: an alias failure belongs to its record,
  * and a foreign scheme has no local iframe to paint. Bounded, never throws.
- * FROZEN ELECTRON ONLY: the only caller is the frozen electron/main.ts observer.
+ * Windows Electron only: the only caller is the electron/main.ts observer.
  */
 export function noteLocalFrameError(url: string, frameError: ForwardFrameError | null): void {
   if (!isLocalBrowserFrameUrl(url)) return
@@ -97,6 +97,11 @@ export function localFrameErrors(): readonly { readonly origin: string; readonly
 /** Drop every stored local-frame failure (document restart / renderer revoke). */
 export function clearLocalFrameErrors(): void {
   localFrameErrorsByOrigin.clear()
+}
+
+/** Electron browser guest forward resolver: the process singleton (null before assembly / after dispose). */
+export function currentForwardService(): RemoteForwardService | null {
+  return forwardService
 }
 
 /** The module-level singleton (tests pass `options` to inject fakes). */
@@ -135,8 +140,8 @@ export type ForwardRendererLifecycleEvent = 'did-start-loading' | 'did-finish-lo
 /** Revoke every forward a renderer consumer holds (idempotent, never throws). */
 export function revokeForwardRenderer(event: ForwardRendererLifecycleEvent): void {
   if (event !== 'did-start-loading' && event !== 'crashed' && event !== 'closed') return
-  // The frozen Electron observer's previous-document origin observations must not
-  // leak into the next document (the shipped Swift v3 shell has no such face).
+  // The Windows Electron observer's previous-document origin observations must not
+  // leak into the next document (the Swift v3 shell has no such face).
   clearLocalFrameErrors()
   const service = forwardService
   if (service === null) return
@@ -166,7 +171,7 @@ export async function disposeForwardService(): Promise<void> {
  * Per-record frame-failure projection: main forwards an observed child-frame load
  * failure for a browser record's alias origin. Safe before the service exists
  * (no-op) and async by contract (returns before the patch lands).
- * FROZEN ELECTRON ONLY (electron/main.ts did-fail-load observer); the per-record
+ * Windows Electron only (electron/main.ts did-fail-load observer); the per-record
  * frameError stays in the wire as a diagnostic projection.
  */
 export function noteForwardFrameError(url: string, frameError: ForwardFrameError | null): void {

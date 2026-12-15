@@ -9,7 +9,7 @@
  *    只追加（轮转不做：证据不该被自己删掉）。
  * 3. **诚实**：写入失败绝不谎报路径——只有真正 append 成功才返回 written=true。
  */
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describeError } from './describe-error.ts'
 
@@ -78,10 +78,28 @@ export interface FatalReportResult {
 
 const diskIo: FatalReportIo = {
   ensureDir: path => {
-    mkdirSync(path, { recursive: true })
+    mkdirSync(path, { recursive: true, mode: 0o700 })
   },
   append: (path, text) => {
-    appendFileSync(path, text, { encoding: 'utf8', mode: 0o600 })
+    // Owner-only no-follow append: never follow a pre-planted symlink, require a regular
+    // file, and tighten mode on POSIX. Failures surface as written=false (never a fake path).
+    if (process.platform === 'win32') {
+      // O_NOFOLLOW is POSIX-only; refuse a symlinked leaf before the Windows append.
+      try {
+        if (lstatSync(path).isSymbolicLink()) throw new Error('fatal report path is a symbolic link')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+    const noFollow = process.platform !== 'win32' && typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0
+    const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | noFollow, 0o600)
+    try {
+      if (!fstatSync(fd).isFile()) throw new Error('fatal report path is not a regular file')
+      if (process.platform !== 'win32') fchmodSync(fd, 0o600)
+      writeSync(fd, text)
+    } finally {
+      closeSync(fd)
+    }
   },
 }
 

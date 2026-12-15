@@ -2,11 +2,12 @@
  * electron-free-gate.test.ts — core 对 electron 零 import 门禁
  *
  * design 25 §4.1 判定标准 + §8.2：Electron 依赖面收敛为白名单
- * 文件（归档面 electron/main.ts / electron/preload.cts / electron/electron-edges.ts，
- * 共享面 updater.ts），其余 packages/desktop 顶层源码（业务模块与 shell-core 家族）
- * 一律不得 import/require electron——shell-core/node-edges/sidecar-entry 这类顶层源码
- * 自动被本门禁覆盖。归档目录不参与顶层面 A 扫描，但集合与「确实依赖 electron」的
- * 正例面仍按 ARCHIVED_ENTRY_FILES 断言（缺文件、夹带未登记文件、丢依赖都红）。
+ * 文件（Windows Electron 入口 electron/main.ts / electron/preload.cts /
+ * electron/electron-edges.ts，共享面 updater.ts），其余 packages/desktop 顶层源码
+ * （业务模块与 shell-core 家族）一律不得 import/require electron——shell-core/node-edges/
+ * sidecar-entry 这类顶层源码自动被本门禁覆盖。electron/ 入口目录不参与顶层面 A 扫描，
+ * 但集合与「确实依赖 electron」的正例面仍按 ELECTRON_ENTRY_FILES 断言（缺文件、
+ * 夹带未登记文件、丢依赖都红）。
  *
  * 面 A（禁止）：白名单外文件无 electron import（逐行去注释后检测）。
  * 面 B（正例防腐化）：白名单文件确实含 electron（防白名单滥用）。
@@ -20,7 +21,7 @@
  * 面 D（传递闭包）：core 家族的相对 import 传递闭包零**加载期** electron
  *   依赖（面 A 只看顶层直接 import）。
  *
- * 注：electron/electron-edges.ts 是归档白名单文件（Electron HostEdges
+ * 注：electron/electron-edges.ts 是 Windows Electron 入口白名单文件（HostEdges
  * 实现，含 from 'electron' import——面 B 正例）。
  *
  * fail-closed 门禁：
@@ -51,8 +52,7 @@ const RELATIVE_SPECIFIER = /(?:\bfrom\b\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)[
 const SPECIFIER_QUOTES: readonly string[] = ["'", '"', String.fromCharCode(96)]
 
 /** 调用位窗口：说明符前 24 字符内必须出现 from/import/require，否则
- *  'electron' 只是壳 flavor 标识（shell-core.ts:1458、chamber-lock.ts:147 的
- *  `'electron' | 'swift'`）或普通函数实参（pickFlavor('electron')）——都不
+ *  'electron' 只是壳 flavor 标识（shell-core.ts 的 `'electron' | 'swift'`）或普通函数实参（pickFlavor('electron')）——都不
  *  是模块依赖。 */
 const SPECIFIER_CALLERS = ['from', 'import', 'require']
 
@@ -165,10 +165,42 @@ function hasStaticElectronImport(code: string): boolean {
 /** 顶层仍可 import electron 的文件（updater.ts 是 electron-free 共享面的
  *  typed 例外，仍留在 packages/desktop 根）。 */
 const WHITELIST = ['updater.ts']
-/** 冻结归档在 electron/ 子目录的 Electron 入口/边沿/preload：
+/** Windows Electron 激活入口（electron/ 子目录的 main/边沿/preload）：
  *  不参与顶层面 A，但仍是期望文件（缺失即红）、仍须确实依赖 electron（面 B 正例），
- *  且归档目录不得夹带未登记的源码文件（防新文件逃出扫描面）。 */
-const ARCHIVED_ENTRY_FILES = ['electron/main.ts', 'electron/electron-edges.ts', 'electron/preload.cts']
+ *  且 electron/ 目录不得夹带未登记的源码文件（防新文件逃出扫描面）。 */
+const ELECTRON_ENTRY_FILES = ['electron/main.ts', 'electron/electron-edges.ts', 'electron/preload.cts']
+/** Extra Electron entry/module files under electron/ (Windows Electron leg active
+ *  2026-12): explicit allowlist so a new file still cannot escape registration;
+ *  they are not required by the synthetic fixture (only the three ELECTRON_ENTRY_FILES
+ *  are face-B positives). */
+const ELECTRON_MODULE_FILES = [
+  'electron/browser-guests.ts',
+  'electron/browser-guest-policy.ts',
+  'electron/windows-layout.ts',
+  // Windows caption UI channels / session-todo snapshot / microphone policy (design 23
+  // F13 alignment; electron-free pure modules used by main.ts and lockstep tests).
+  'electron/windows-ui-channels.ts',
+  'electron/session-todo-menu.ts',
+  'electron/windows-permissions.ts',
+  'electron/recovery-task-protection.ts',
+  // Recovery report location + profile-recovery failure copy helpers (Swift
+  // RecoveryDialog parity; electron-free pure module used by main.ts and tests).
+  'electron/recovery.ts',
+  // Windows shared textures (design 23 §3/F9): presenter, ingress, transfer, import cache,
+  // probe and the managed-host control channel under electron/shared-texture/.
+  'electron/shared-texture/channel.ts',
+  'electron/shared-texture/channels.ts',
+  'electron/shared-texture/environment.ts',
+  'electron/shared-texture/host-connection.ts',
+  'electron/shared-texture/import-cache.ts',
+  'electron/shared-texture/ingress.ts',
+  'electron/shared-texture/main.ts',
+  'electron/shared-texture/presenter.ts',
+  'electron/shared-texture/probe.ts',
+  'electron/shared-texture/transfer.ts',
+  'electron/shared-texture/types.ts',
+  'electron/shared-texture/wiring.ts',
+]
 // 已知扫描边界（均为**构造性**且当前树不触发；面 A 覆盖顶层
 // 文件，下列边界仅影响未来新增的子目录闭包文件）：
 //   - 跨行断开的调用（`const e =` + 换行 + `require('electron')`）不累积；
@@ -260,6 +292,19 @@ function isFile(candidate: string): boolean {
   return existsSync(candidate) && statSync(candidate).isFile()
 }
 
+/** Recursively list TS/CTS sources under one directory, prefixed with its package-relative path. */
+function sourceFiles(directory: string, prefix: string): string[] {
+  const files: string[] = []
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      files.push(...sourceFiles(path.join(directory, entry.name), prefix + entry.name + '/'))
+      continue
+    }
+    if (/\.(ts|cts)$/.test(entry.name) && !/\.test\.(ts|mjs)$/.test(entry.name)) files.push(prefix + entry.name)
+  }
+  return files
+}
+
 /** 相对说明符 → 包内完整路径（.js→.ts 的 nodenext 映射；无扩展名补
  *  .ts/.cts；目录补 index.ts/index.cts）。找不到存在的文件返回 null。 */
 function resolveSpecifier(root: string, importer: string, spec: string): string | null {
@@ -276,10 +321,10 @@ function resolveSpecifier(root: string, importer: string, spec: string): string 
 interface GateResult {
   /** 顶层源码发现集（已排序）。 */
   topLevel: string[]
-  /** 期望文件（白名单 ∪ core 家族 ∪ 归档入口）中不存在的项——缺失即失败。 */
+  /** 期望文件（白名单 ∪ core 家族 ∪ Electron 入口）中不存在的项——缺失即失败。 */
   missingExpected: string[]
-  /** 归档目录 electron/ 中不属于 ARCHIVED_ENTRY_FILES 的源码文件（逃出扫描面即失败）。 */
-  archivedUnexpected: string[]
+  /** electron/ 目录中不属于 ELECTRON_ENTRY_FILES/ELECTRON_MODULE_FILES 的源码文件（逃出扫描面即失败）。 */
+  electronUnexpected: string[]
   /** 面 A：白名单外顶层源码含 electron 依赖的文件。 */
   faceAOffenders: string[]
   /** 面 A 实际解析（读取并扫描）的文件数——防"扫描集被空集骗过"。 */
@@ -305,18 +350,14 @@ function evaluateGate(root: string): GateResult {
   const topLevel = readdirSync(root)
     .filter((name) => /\.(ts|cts)$/.test(name) && !/\.test\.(ts|mjs)$/.test(name))
     .sort()
-  // 归档目录只允许三个登记文件；改名前后的文件都要显式登记，绝不静默逃出扫描面。
-  const archivedDir = path.join(root, 'electron')
-  const archivedPresent = existsSync(archivedDir) && statSync(archivedDir).isDirectory()
-  const archivedFiles = archivedPresent
-    ? readdirSync(archivedDir)
-      .filter((name) => /\.(ts|cts)$/.test(name) && !/\.test\.(ts|mjs)$/.test(name))
-      .sort()
-    : []
-  const archivedUnexpected = archivedFiles
-    .map((name) => 'electron/' + name)
-    .filter((name) => !ARCHIVED_ENTRY_FILES.includes(name))
-  const missingExpected = [...WHITELIST, ...CORE_FAMILY, ...ARCHIVED_ENTRY_FILES]
+  // electron/ 目录（含 shared-texture/ 等子目录）只允许登记文件；改名前后的文件都要
+  // 显式登记，绝不静默逃出扫描面。
+  const electronDir = path.join(root, 'electron')
+  const electronPresent = existsSync(electronDir) && statSync(electronDir).isDirectory()
+  const electronFiles = electronPresent ? sourceFiles(electronDir, 'electron/').sort() : []
+  const electronUnexpected = electronFiles
+    .filter((name) => !ELECTRON_ENTRY_FILES.includes(name) && !ELECTRON_MODULE_FILES.includes(name))
+  const missingExpected = [...WHITELIST, ...CORE_FAMILY, ...ELECTRON_ENTRY_FILES]
     .filter((name) => !isFile(path.join(root, name)))
 
   // 面 A：白名单外顶层源码零 electron；逐文件解析并计数。
@@ -329,9 +370,9 @@ function evaluateGate(root: string): GateResult {
     if (referencesElectron(code)) faceAOffenders.push(name)
   }
 
-  // 面 B：白名单文件（含归档入口）确实含 electron（缺失文件已由 missingExpected 捕获）。
+  // 面 B：白名单文件（含 Electron 入口）确实含 electron（缺失文件已由 missingExpected 捕获）。
   const faceBMissing: string[] = []
-  for (const name of [...WHITELIST, ...ARCHIVED_ENTRY_FILES]) {
+  for (const name of [...WHITELIST, ...ELECTRON_ENTRY_FILES]) {
     if (!isFile(path.join(root, name))) continue
     const code = stripComments(readFileSync(path.join(root, name), 'utf8'))
     if (!referencesElectron(code)) faceBMissing.push(name)
@@ -387,7 +428,7 @@ function evaluateGate(root: string): GateResult {
   return {
     topLevel,
     missingExpected,
-    archivedUnexpected,
+    electronUnexpected,
     faceAOffenders,
     faceAParsed,
     faceBMissing,
@@ -413,8 +454,8 @@ const gate = evaluateGate(dir)
 /** 全部门禁面的失败断言集合：任何一面为红即抛。真实根由下面五个面测试
  *  逐面断言；自测用它证明 fixture 缺文件/含违规时确实会红、干净时确实会绿。 */
 function assertGateGreen(result: GateResult): void {
-  assert.deepEqual(result.missingExpected, [], '白名单/core 家族/归档入口文件缺失必须先红（不得静默跳过）')
-  assert.deepEqual(result.archivedUnexpected, [], '归档目录只允许 ARCHIVED_ENTRY_FILES（新文件不得逃出扫描面）')
+  assert.deepEqual(result.missingExpected, [], '白名单/core 家族/Electron 入口文件缺失必须先红（不得静默跳过）')
+  assert.deepEqual(result.electronUnexpected, [], 'electron/ 只允许已登记的入口与模块文件（新文件不得逃出扫描面）')
   assert.deepEqual(result.unresolved, [], '闭包内相对 import 必须解析到存在的文件（不得静默丢弃子目录/未知形态）')
   assert.deepEqual(outsideViolations(result), [], '跳出包根的相对 import 必须显式登记在 OUTSIDE_ALLOWLIST')
   assert.deepEqual(result.faceAOffenders, [], '白名单外文件不得 import/require electron')
@@ -430,8 +471,8 @@ function assertGateGreen(result: GateResult): void {
 }
 
 test('面 0（前置）：期望文件齐全、闭包相对 import 全部可解析（缺失/断链即失败，不跳过）', () => {
-  assert.deepEqual(gate.missingExpected, [], '白名单/core 家族/归档入口文件缺失必须先红（不得静默跳过）')
-  assert.deepEqual(gate.archivedUnexpected, [], '归档目录只允许 ARCHIVED_ENTRY_FILES（新文件不得逃出扫描面）')
+  assert.deepEqual(gate.missingExpected, [], '白名单/core 家族/Electron 入口文件缺失必须先红（不得静默跳过）')
+  assert.deepEqual(gate.electronUnexpected, [], 'electron/ 只允许已登记的入口与模块文件（新文件不得逃出扫描面）')
   assert.deepEqual(gate.unresolved, [], '闭包内相对 import 必须解析到存在的文件（不得静默丢弃子目录/未知形态）')
   assert.deepEqual(outsideViolations(gate), [], '跳出包根的相对 import 必须显式登记在 OUTSIDE_ALLOWLIST')
 })
@@ -489,7 +530,7 @@ function without(files: FixtureSpec, omitted: string): FixtureSpec {
   return out
 }
 
-/** 干净 fixture：顶层白名单正例（updater.ts）+ 归档面（electron/）、子目录传递链、
+/** 干净 fixture：顶层白名单正例（updater.ts）+ Windows Electron 入口面（electron/）、子目录传递链、
  *  side-effect import 链、require 链。 */
 const GREEN_FIXTURE: FixtureSpec = {
   'electron/main.ts': "import { app } from 'electron'\n",
@@ -584,7 +625,7 @@ test('自测 ⑤：字符串/注释扫描与说明符形态（验证轮的三处
       //    import 必须被抓。注意用不带 // 的
       //    'a/*b'（带 http:// 的样本会先命中 // 行注释分支，
       //    使该用例对「块注释状态机」的变异仍为绿，等于空断言）。两个样本都放。
-      'chamber-lock.ts': "export const url = 'a/*b'\nimport { app } from 'electron'\nexport const lock = url + String(app)\n",
+      'feature-module.ts': "export const url = 'a/*b'\nimport { app } from 'electron'\nexport const lock = url + String(app)\n",
       'update-headless.ts': "export const base = 'http://127.0.0.1/*'\nimport { app } from 'electron'\nexport const probe = base + String(app)\n",
       // ② 合法用法：'electron' 作为壳 flavor 字面量（无调用位）与普通函数实参
       //    （pickFlavor('electron')）都不得误报。
@@ -598,7 +639,7 @@ test('自测 ⑤：字符串/注释扫描与说明符形态（验证轮的三处
     },
     (root) => {
       const result = evaluateGate(root)
-      assert.ok(result.faceAOffenders.includes('chamber-lock.ts'),
+      assert.ok(result.faceAOffenders.includes('feature-module.ts'),
         '字符串里的 /* 不得吞掉其后的 electron import（旧 stripComments 缺陷）')
       assert.ok(!result.faceAOffenders.includes('shell-core.ts'),
         "'electron' 作为壳 flavor 字面量/普通实参不是模块依赖，不得误报")
@@ -621,7 +662,7 @@ test('自测 ⑥：多行 import/export-from 与关键字边界', () => {
       'sub/deep.ts': "export { app } from 'electron/main'\nexport const deep = 1\n",
       'sub/require-leaf.ts': "import {\n  app\n} from 'electron/main'\nexport const required = app\n",
       // 面 A 误报控制：关键字前后必须是边界（prerequire/myimport/fromage 不是调用位）。
-      'chamber-lock.ts': "export const a = prerequire('electron')\nexport const b = myimport('electron')\nexport const c = fromage('electron')\n",
+      'feature-module.ts': "export const a = prerequire('electron')\nexport const b = myimport('electron')\nexport const c = fromage('electron')\n",
     },
     (root) => {
       const result = evaluateGate(root)
@@ -629,7 +670,7 @@ test('自测 ⑥：多行 import/export-from 与关键字边界', () => {
         assert.ok(result.faceDOffenders.includes(offender),
           '深度感知扫描应抓住多行/export-from 形态：' + offender)
       }
-      assert.ok(!result.faceAOffenders.includes('chamber-lock.ts'),
+      assert.ok(!result.faceAOffenders.includes('feature-module.ts'),
         'prerequire/myimport/fromage 不是调用位，不得误报')
       assert.deepEqual(result.faceBMissing, [])
     },
@@ -641,7 +682,7 @@ test('自测 ⑦：调用位窗口、成员访问与函数体懒加载', () => {
     {
       ...GREEN_FIXTURE,
       // 误报控制：成员访问不是模块依赖；上一行的 import 也不得污染本行判定。
-      'chamber-lock.ts': "import './leaf.ts'\nexport const a = Buffer.from('electron')\nexport const b = loader.import('electron')\nexport const c = pick('electron')\n",
+      'feature-module.ts': "import './leaf.ts'\nexport const a = Buffer.from('electron')\nexport const b = loader.import('electron')\nexport const c = pick('electron')\n",
       // 漏检控制：require 与引号之间可以有任意空白（窗口 64 且按行/按语句）。
       'update-headless.ts': "export const mod = require(" + ' '.repeat(30) + "'electron/main')\n",
       // 函数/类体是懒加载：顶格 export function 体内的 require 不算加载期依赖。
@@ -653,7 +694,7 @@ test('自测 ⑦：调用位窗口、成员访问与函数体懒加载', () => {
     },
     (root) => {
       const result = evaluateGate(root)
-      assert.ok(!result.faceAOffenders.includes('chamber-lock.ts'),
+      assert.ok(!result.faceAOffenders.includes('feature-module.ts'),
         '成员访问/普通实参不得误报为 electron 依赖')
       assert.ok(result.faceAOffenders.includes('update-headless.ts'),
         'require 与引号之间的长空白也必须命中')
@@ -667,5 +708,18 @@ test('自测 ⑦：调用位窗口、成员访问与函数体懒加载', () => {
   )
 })
 
-
+test('自测 ⑧：electron 子目录（shared-texture/）未登记源码文件逃出扫描面即红', () => {
+  withFixture(
+    {
+      ...GREEN_FIXTURE,
+      'electron/shared-texture/unregistered.ts': 'export const hidden = 1\n',
+    },
+    (root) => {
+      const result = evaluateGate(root)
+      assert.deepEqual(result.electronUnexpected, ['electron/shared-texture/unregistered.ts'],
+        'electron 子目录源码必须显式登记（防新文件逃出扫描面）')
+      assert.throws(() => assertGateGreen(result))
+    },
+  )
+})
 

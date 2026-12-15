@@ -674,13 +674,40 @@ test('the forward surface keeps its four-method contract across preload and rend
     'request(input: ForwardRequestArgs):Promise<ForwardRequestResult>',
   ]
   assert.deepEqual(interfaceMethodSignatures(preload, 'ForwardSurface'), signatures,
-    'preload.cts ForwardSurface signatures drifted from the frozen API')
+    'preload.cts ForwardSurface signatures drifted from the locked API')
   assert.deepEqual(interfaceMethodSignatures(renderer, 'ForwardSurface'), signatures,
-    'renderer global.d.ts ForwardSurface signatures drifted from the frozen API')
+    'renderer global.d.ts ForwardSurface signatures drifted from the locked API')
   for (const field of interfaceFieldSignatures(preload, 'DshChamberBridge')) {
     if (field.startsWith('forward')) {
       assert.equal(field, 'forward:ForwardSurface', 'DshChamberBridge.forward must stay the ForwardSurface field')
     }
+  }
+})
+
+test('the sessionTodoMenu surface keeps its two-method contract across preload and renderer (design 25 §5.10)', () => {
+  const rendererTodo = readFileSync(join(ROOT, 'packages', 'renderer', 'src', 'session-todo-menu.ts'), 'utf8')
+  const golden = ['onOpen', 'publish']
+  assert.deepEqual(interfaceMethodNames(preload, 'SessionTodoMenuSurface'), golden,
+    'preload.cts SessionTodoMenuSurface drifted from the design 25 §5.10 API')
+  assert.deepEqual(interfaceMethodNames(rendererTodo, 'SessionTodoMenuSurface'), golden,
+    'renderer session-todo-menu.ts SessionTodoMenuSurface drifted from the design 25 §5.10 API')
+  const signatures = [
+    'onOpen(callback: (target: SessionTodoMenuTarget) => void):() => void',
+    'publish(snapshot: SessionTodoMenuSnapshot):Promise<boolean>',
+  ]
+  assert.deepEqual(interfaceMethodSignatures(preload, 'SessionTodoMenuSurface'), signatures,
+    'preload.cts SessionTodoMenuSurface signatures drifted from the shared contract')
+  assert.deepEqual(interfaceMethodSignatures(rendererTodo, 'SessionTodoMenuSurface'), signatures,
+    'renderer session-todo-menu.ts SessionTodoMenuSurface signatures drifted from the shared contract')
+  for (const field of interfaceFieldSignatures(preload, 'DshChamberBridge')) {
+    if (field.startsWith('sessionTodoMenu')) {
+      assert.equal(field, 'sessionTodoMenu?:SessionTodoMenuSurface',
+        'DshChamberBridge.sessionTodoMenu must stay the optional SessionTodoMenuSurface field')
+    }
+  }
+  for (const typeName of ['SessionTodoMenuTarget', 'SessionTodoMenuItem', 'SessionTodoMenuSnapshot']) {
+    assert.deepEqual(interfaceFieldNames(preload, typeName), interfaceFieldNames(rendererTodo, typeName),
+      typeName + ' payload fields drifted across the preload/renderer mirrors')
   }
 })
 
@@ -689,7 +716,7 @@ test('the five remaining surfaces keep identical normalized signatures across pr
     const authoritative = surfaceMethodSignatures(preload, surface)
     assert.ok(authoritative.length > 0, `${surface} produced no comparable signature — the guard would pass vacuously`)
     // The shipped Swift shim appends one optional file target to Open In.
-    // The four-argument workspace call remains the frozen preload contract.
+    // The four-argument workspace call remains the locked preload contract.
     if (surface === 'OpenInSurface') assert.match(interfaceBlock(renderer, surface), /target\?: 'file'/)
     const shared = surface === 'OpenInSurface'
       ? authoritative.map(signature => signature.replace(
@@ -1088,9 +1115,12 @@ function mainSideSource(): string {
 function collectMainChannels(source: string, calls: string | string[]): string[] {
   const spellings = Array.isArray(calls) ? calls : [calls]
   const channels = new Set<string>()
+  // Comments must not satisfy or poison the channel scan (a prose example such as
+  // `webContents.send(IPC_CHANNELS.X)` would otherwise abort module evaluation).
+  const code = stripCommentsRobust(source)
   const pattern = new RegExp(`(?:${spellings.join('|')})\\(\\s*(?:IPC_CHANNELS\\.([A-Z][A-Z0-9_]*)|'([^']*)'|"([^"]*)")`, 'g')
   let match: RegExpExecArray | null
-  while ((match = pattern.exec(source)) !== null) {
+  while ((match = pattern.exec(code)) !== null) {
     if (match[1] !== undefined) {
       const key = match[1] as keyof typeof IPC_CHANNELS
       assert.ok(key in IPC_CHANNELS, `main-side code references an unknown IPC_CHANNELS member: ${match[1]}`)
@@ -1127,7 +1157,7 @@ const mainHandleChannels = collectMainChannels(mainSideSource(), MAIN_HANDLE_CAL
 const mainSendChannels = collectMainSendChannels(mainSideSource())
 const preloadInvokeChannels = collectPreloadChannels(preload, 'invoke')
 const preloadOnChannels = collectPreloadChannels(preload, 'on')
-/** Swift-only A 桥白名单（冻结面 A 桥白名单政策）：这些 IPC_CHANNELS 键只有
+/** Swift-only A 桥白名单（当前 Swift-only A 桥白名单政策）：这些 IPC_CHANNELS 键只有
  *  Swift shim 实现、主进程（Electron 侧）按定义零注册——死键检查对它们豁免；
  *  但 preload 不得暴露其通道（只有 shim 实现），且白名单键在 main 侧一旦出现引用
  *  就判红（两侧都注册的通道属于常规通道，不得进白名单）。空表 = 全部 no-op。 */
@@ -1186,7 +1216,7 @@ test('no IPC_CHANNELS constant is dead or duplicated across the main-side files 
 // design 19 §3.7: badge wiring pin — the handler has no direct unit seam, so the load-bearing
 // call shapes are pinned as source assertions. The BADGE_COUNT registration
 // (deps.ipc.handle) and the intent holder live in shell-core, while the quit-time clear keeps its
-// "had an intent" guard and the native app.setBadgeCount(0) leaf stays injected from main.ts.
+// "had an intent" guard and the Windows taskbar-overlay clear leaf stays injected from main.ts.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1198,5 +1228,6 @@ test('badge wiring is pinned: handler registration + toggle-gated reconcile + qu
   assert.match(mainSource, /validated\.patch\.notifications\?\.badgeEnabled !== undefined/, 'reconcile must stay gated on badgeEnabled flips only')
   assert.match(mainSource, /reconcileBadgeCount\(\)/, 'toggle reconcile call must stay wired')
   assert.match(mainSource, /if \(badgeTarget !== null\)/, 'quit-time clear guard must stay')
-  assert.match(mainSource, /app\.setBadgeCount\(0\)/, 'quit-time clear must stay a real native call')
+  assert.match(mainSource, /clearBadgeIntentForQuit\(\(\) => \{\s*applyTaskbarOverlayBadge\(0\);\s*\}\)/, 'quit-time clear must stay a real Windows overlay-clear call')
+  assert.doesNotMatch(mainSource, /app\.setBadgeCount\(0\)/, 'Linux/macOS setBadgeCount quit clear is removed (Electron is Windows-only)')
 })

@@ -59,8 +59,8 @@ export type HostSetBadgeResult = { applied: true } | { applied: false; reason: s
  *  为零，排除测试）：isPackaged、trayAvailable、launchApp 与
  *  同步 setKeepAwake/setLoginItem。它们保留的是**契约本身**（两 flavor 的同形
  *  seam + 逐成员 doc 注释）而不是用户路径；逐成员退役判据：
- *    - launchApp（E12/S-05）：两 flavor 均无实现，等第一个消费者——消费者出现即
- *      在两侧实现；若 open-in 最终确认永不由壳执行（实例内 seed-open-in 包独占），
+ *    - launchApp（E12/S-05）：Electron 未实现；node-edges 转发、Swift 腿拒绝
+ *      unimplemented；等第一个消费者——消费者出现即在两侧实现；若 open-in 最终确认永不由壳执行（实例内 seed-open-in 包独占），
  *      随该裁决连同 node-edges 的转发一起删除。
  *    - 同步 setKeepAwake/setLoginItem：settings 路径走装配 ctx 的 async 叶
  *      （shell-assembly-ctx.ts），这两个成员只服务未来的 HostEdges 直接调用方；
@@ -80,7 +80,7 @@ export interface HostEdges {
    *  通道名（Electron 侧恒为 IPC_CHANNELS 常量值），payload 为纯非秘密投影；
    *  返回 false = 当前无存活主窗（单窗身份），调用侧自行折算失败语义。 */
   rendererPush(channel: string, payload: unknown): boolean
-  /** Swift transport acceptance; optional for the frozen boolean edge. */
+  /** Swift transport acceptance; the Windows Electron edge keeps the boolean rendererPush shape. */
   rendererPushResult?(channel: string, payload: unknown): 'queued' | 'retryable' | 'permanent'
   // —— 原生显示/系统集成 ——
   /** 构造并显示原生通知（B4：宿主对象登记/淘汰/evict 全留实现侧私有）。clickRoute
@@ -134,9 +134,8 @@ export interface HostEdges {
   /** 任一窗口是否聚焦（通知裁决的窗口注意力事实）：true = 窗口可见且未遮挡、
    *  key window、应用处于前台。设计语义单源 = design 19 §3.3（Swift 侧由
    *  `isKeyWindow && foregroundAllowed && NSApp.isActive` 派生；隐藏/最小化/遮挡/
-   *  应用失活均为 false，失活另有 didResignActive 显式推 false 兜底）。Electron
-   *  冻结实现 = `win.isVisible() && win.isFocused()`（不含遮挡/应用激活收窄，
-   *  归档面不回填本语义）。 */
+   *  应用失活均为 false，失活另有 didResignActive 显式推 false 兜底）。Windows Electron
+   *  实现 = `win.isVisible() && win.isFocused()`（不含遮挡/应用激活收窄）。 */
   isFocused(): boolean
   /** 窗口激活腿（D3）：restore+focus，无窗则重建，完成后 resolve。两个消费者 =
    *  通知 click 的宿主实现与 core 的 `dsh-chamber://open` 深链（只抬升已有主窗）。 */

@@ -113,8 +113,7 @@ export const TEST_ARTIFACT_GROUPS = ARTIFACT_GROUPS.filter(
 const GATE_STEPS = new Set([...MODES.static, ...MODES.typecheck])
 
 /**
- * Package-test steps are the platform-neutral test manifests. The standalone
- * Darwin directory-lock test runs as a direct Node step.
+ * Package-test steps are the platform-neutral test manifests.
  */
 const PACKAGE_TEST_STEPS = new Set(
   GATE_REGISTRY.gates

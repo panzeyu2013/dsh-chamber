@@ -59,7 +59,7 @@ final class PackagedLayoutTests: XCTestCase {
             "/Users/tester/Library/Application Support/@dsh-chamber/desktop")
     }
 
-    /// node 解析不得有「另一个 app 的 Electron 二进制」fail-open 缺省——
+    /// node 解析不得有「其他应用二进制（包括 Electron 应用二进制）」fail-open 缺省——
     /// 每一层都要求可执行，否则抛精确错误（调用方 fatalStartup）。单 Node 裁决后
     /// 装配态的自带 node 是 primary-runtime payload 内的唯一 Node。
     func testResolveNode() {
@@ -74,7 +74,7 @@ final class PackagedLayoutTests: XCTestCase {
             try? PackagedLayout.resolveNode(
                 env: [:], resourcesDir: resources, isPackaged: true,
                 isExecutable: { $0 == bundled }), bundled)
-        // 装配态但缺 node → 抛错（绝不回落 Electron 二进制）
+        // 装配态但缺 node → 抛错（绝不回落其他应用二进制）
         XCTAssertThrowsError(
             try PackagedLayout.resolveNode(
                 env: [:], resourcesDir: resources, isPackaged: true,
@@ -126,6 +126,12 @@ final class PackagedLayoutTests: XCTestCase {
             PackagedLayout.resolvePathNode(
                 env: ["PATH": ""], isExecutable: { $0 == "/usr/local/bin/node" }),
             "/usr/local/bin/node", "PATH 空串 → 系统缺省目录序列")
+        // PATH 只接受名为 node 的可执行文件：任何 app 内的 Electron/其他二进制
+        // 都不是缺省 Node（macOS 仅 Swift 壳）。
+        XCTAssertNil(
+            PackagedLayout.resolvePathNode(
+                env: ["PATH": "/opt/electron"],
+                isExecutable: { $0 == "/opt/electron/electron" }))
     }
 
     func testResolveSidecar() {
@@ -152,9 +158,8 @@ final class PackagedLayoutTests: XCTestCase {
             PackagedLayout.resolveUserData(
                 env: ["DSH_CHAMBER_SHELL_USER_DATA": "/custom/ud"], home: "/Users/tester", isPackaged: true),
             "/custom/ud")
-        // 装配态与 Electron 打包实根同根（design 25 §6.1 U1；实根拼写 =
-        // appData + `app.getName()`，见 ChamberResources.swift 注释与
-        // packages/desktop/chamber-lock.test.ts 的 lockstep 断言）
+        // 装配态与 Windows Electron 的 `app.getName()` 拼写同根（design 25 §6.1 U1；
+        // 实根拼写 = appData + app.getName()，见 ChamberResources.swift 注释与布局测试断言）
         XCTAssertEqual(
             PackagedLayout.resolveUserData(
                 env: [:], home: "/Users/tester", isPackaged: true),

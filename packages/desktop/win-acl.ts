@@ -14,6 +14,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { userInfo } from 'node:os'
+import { join } from 'node:path'
 
 const ICACLS_TIMEOUT_MS = 10_000
 
@@ -43,6 +44,55 @@ export function applyWindowsAclTightening(
     if (!result.ok) errors.push(`${target.path} (${target.kind}): ${result.error}`)
   }
   return errors
+}
+
+/** Paths whose Windows ACLs are tightened at desktop startup (single source for the
+ *  shared host assembly; the Electron main startup list mirrors the same targets). */
+export interface WindowsStartupAclPaths {
+  userDataDir: string
+  stateRootDir: string
+  sshPasswordsFile: string
+  gatewaySecretsFile: string
+  chamberSettingsFile: string
+  auditLogFile: string
+}
+
+/** Ordered startup targets: directories first (their (OI)(CI) grant propagates to
+ *  children created later), then pre-existing config/secret leaves. The diagnostic
+ *  `<userData>/logs` directory is included so pre-existing loose logs/fatal-report.log
+ *  are tightened too (P3-4). */
+export function windowsAclStartupTargets(paths: WindowsStartupAclPaths): WindowsAclTarget[] {
+  return [
+    { path: paths.userDataDir, kind: 'directory' },
+    { path: paths.stateRootDir, kind: 'directory' },
+    { path: join(paths.userDataDir, 'logs'), kind: 'directory' },
+    { path: paths.sshPasswordsFile, kind: 'file' },
+    { path: paths.gatewaySecretsFile, kind: 'file' },
+    { path: paths.chamberSettingsFile, kind: 'file' },
+    { path: paths.auditLogFile, kind: 'file' },
+  ]
+}
+
+/**
+ * Tighten the startup targets on win32 BEFORE any secret or config file is read.
+ * Off-win32 this is an explicit no-op (POSIX privacy uses mode bits); failures are
+ * returned, never thrown, so the caller can log them loudly and keep the store
+ * policy explicit (secret leaves fail closed at their own read sites).
+ * @param paths - Resolved desktop paths to tighten.
+ * @param deps - Injectable platform/exec/exists seams for off-platform tests.
+ * @returns Per-target failure strings (empty = every existing target is private).
+ */
+export function applyWindowsStartupAclTightening(
+  paths: WindowsStartupAclPaths,
+  deps: {
+    platform?: NodeJS.Platform
+    tighten?: typeof tightenWindowsAcl
+    exists?: (path: string) => boolean
+  } = {},
+): string[] {
+  const platform = deps.platform ?? process.platform
+  if (platform !== 'win32') return []
+  return applyWindowsAclTightening(windowsAclStartupTargets(paths), deps)
 }
 
 function assertWindows(): void {

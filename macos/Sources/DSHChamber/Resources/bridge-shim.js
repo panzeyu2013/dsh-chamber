@@ -5,14 +5,12 @@
  * macos/Sources/DSHChamber/Resources/.
  *
  * It mirrors the window.dshChamber surface of packages/desktop/electron/preload.cts
- * (design 05 §7.4): 4 info scalars (controlPlaneUrl/dshVersion/version/
- * platform) + 12 namespaces (desktopSsh/update/settings/systemResume/
- * rendererStall/openIn/deepLink/runtime/notifications/badge/forward/browser)（全表面
- * 实现）：每个方法的通道、payload 形状与返回映射逐字对齐 preload.cts
- * （manifest invoke 通道共 64 个，含 info/native-theme-set 两个内部通道
- * + 13 个 on* 订阅 → 13 manifest push 通道，合计 77；其中 6 invoke + 4 push
- * 属 Swift-only `browser` 命名空间；其 events 四键是 on* 订阅的别名映射，不新增通道），
- * 文件内零 poc-unimplemented 兜底。用户插件写面（apply/undo/
+ * (design 05 §7.4): 4 info scalars (controlPlaneUrl/dshVersion/version/platform)
+ * plus the shared A-bridge namespaces（全表面实现）。成员、通道与计数以
+ * bridge-manifest.json 的 counts 与 preload.cts 为单源，不在注释里手抄；
+ * `browser` 命名空间在 Swift 与 Windows Electron 两侧注册（Swift 原生 guest
+ * 载体），已迁出 Swift-only 白名单；其 events 四键是 on* 订阅的别名映射，
+ * 不新增通道。文件内零 poc-unimplemented 兜底。用户插件写面（apply/undo/
  * materialize/npm search/local add-remove）已随 2026-09 C 分层裁决退役。语义校验（payload schema、来源
  * 指纹、ACK 队列……）在 sidecar 原处理器（design 25 §4.4.1）；本文件是
  * 传输 + preload 逐字面。
@@ -69,7 +67,7 @@
  *     在两个 flavor 之间按装配切换（sidecar-ctx.ts:2734-2752）。壳声明
  *     --native-updater sparkle（配好 feed + 公钥的装配）时，sidecar 把
  *     download/install 转发给壳内的 Sparkle 标准更新窗口，并清空
- *     installBlockedReason——与 Electron 的 quitAndInstall 用户可见流程等价。
+ *     installBlockedReason——与 Windows Electron 的 quitAndInstall 用户可见流程等价。
  *     未声明时保持 v1 blocked-available 诚实形态：invoke 回显式拒绝文案
  *     （原生壳不支持自动安装），绝不假成功。
  *   - desktop_ssh_* 载荷用官方 {id} schema（sidecar-entry/shell-core 同款）。
@@ -104,9 +102,10 @@
  * dshDesktop carrier (rc.2 calibration): the official client families
  * (shortcuts / ui-settings-general / ui-sidebar-browser) read
  * globalThis.dshDesktop. This shim exposes protocolVersion + updates + keyboard
- * + shortcuts. The keyboard arm is DOM-sourced: WKWebView has no Electron
- * before-input-event, so window main-document keydown/keyup events are
- * normalized into the upstream DesktopShortcutInput shape and delivered with
+ * + shortcuts. The keyboard arm is DOM-sourced: WKWebView has no native
+ * before-input-event hook (Windows Electron drives it from Main), so window
+ * main-document keydown/keyup events are normalized into the upstream
+ * DesktopShortcutInput shape and delivered with
  * the revision owned by the in-memory shortcuts adapter below. Child guest
  * keys and the native Close Page menu action use the focused browser lease.
  * Recording suspends these dispatch paths, and the Swift window handles the
@@ -149,7 +148,7 @@
   var INFO_RETRY_MS = 50
   var INFO_MAX_ATTEMPTS = 10
 
-  /** Swift 拒绝码 → 与 Electron 渲染端逐字一致的文案与 error.code：
+  /** Swift 拒绝码 → 与 Windows Electron 渲染端逐字一致的文案与 error.code：
    *  renderer-trust.ts 抛 Error('forbidden IPC sender') 且带
    *  code='ipc_sender_forbidden'，Error('app is quitting') 且
    *  code='app_quitting'；已知码一律映射成对应文案，未知码原样透传。 */
@@ -344,7 +343,7 @@
       try {
         snapshot[i](value)
       } catch (err) {
-        // 监听器抛错的可见性：Electron 的
+        // 监听器抛错的可见性：Windows Electron 的
         // ipcRenderer.on 是 EventEmitter，抛错会作为未捕获异常面世（devtools/
         // 全局 error 处理器可见）；这里保持
         // 「一个监听器抛错不吞掉其余监听器、不让异常穿回 Swift 的
@@ -678,8 +677,9 @@
     }
   }
 
-  /** browser — Swift-only native guest carrier（design 28 v3 §3；白名单政策见
-   *  docs/progress/electron-frozen.md §5.2）：6 invoke + 4 push。main 独占 guest
+  /** browser — A 桥共享命名空间（Swift 原生 guest 入口；Windows Electron 同通道
+   *  两侧注册，已迁出 Swift-only 白名单；design 28 v3 §3）：6 invoke + 4 push。
+   *  main 独占 guest
    *  生命周期（lease 是 capability），renderer 只发意图与几何；shim 只做传输，
    *  URL 构造/renderer 归属/四重复验在 sidecar 的 BrowserIPC。载荷键逐字
    *  design 28 §3（可选字段恒写键——Swift JSON 桥会丢 undefined 键）。 */
@@ -1300,8 +1300,8 @@
    *  同处落 data-window-vibrancy：**只有本壳**的窗口背后有 material vibrancy
    *  （ShellWindowMaterial 的 .sidebar + behindWindow）。页面侧所有"让出底色给窗后材质"
    *  的 darwin 规则（ui-web 的 html/body、自建侧栏的 .root/.newSession/.brand、renderer
-   *  的 .app/.instance-view）都按这个标记门控——Electron 腿同样是 darwin 但窗口不透明，
-   *  跟着透明会在浅色主题下把侧栏/中列压到窗口底色上。 */
+   *  的 .app/.instance-view）都按这个标记门控——Windows Electron 不在 darwin 平台、
+   *  不存在 darwin 窗口材质；无窗后材质的形态也不会跟着透明而露出窗口底色。 */
   function markDocumentPlatform() {
     if (typeof document === 'undefined' || document === null || document.documentElement === undefined) return
     var platform = /win/i.test(hostNavigatorPlatform()) ? 'win32'
@@ -1670,7 +1670,7 @@
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('paste', function (event) {
       // 粘贴不是本载体的通道（v1 只覆盖拖入/回形针）：清掉批次，防止 5s 内的粘贴借用
-      // 上一次拖入未消费的条目拿到错误路径（Electron 腿按 File 身份取路径，不依赖批次）。
+      // 上一次拖入未消费的条目拿到错误路径（Windows Electron 按 File 身份取路径，不依赖批次）。
       if (!isTrustedUserEvent(event)) return
       hostPathBatch = null
     }, true)

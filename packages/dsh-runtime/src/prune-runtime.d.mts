@@ -5,7 +5,10 @@
  * allowJs. The .mjs is the runtime-prune source; this `.d.mts` mirrors its
  * public exports.
  */
-export function pruneRuntimeArtifacts(root: string): { removedFiles: number; removedDirs: number }
+export function pruneRuntimeArtifacts(
+  root: string,
+  options?: { platform?: NodeJS.Platform; arch?: NodeJS.Architecture },
+): { removedFiles: number; removedDirs: number }
 
 /** The declared bundle detail documents (`locale/*.json` `meta.detail`) that exist in `root`. */
 export function collectDeclaredDetailFiles(root: string): string[]

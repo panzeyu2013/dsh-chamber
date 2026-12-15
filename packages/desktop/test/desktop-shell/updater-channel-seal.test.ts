@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { normalizeSealedChannel } from '../../updater.ts'
+import { normalizeSealedChannel, resolveChannel } from '../../updater.ts'
 import { makeController } from '../support/updater-harness.ts'
 
 const pkgDir = join(import.meta.dirname, '..', '..')
@@ -26,9 +26,9 @@ test('① normalizeSealedChannel: only the two canonical channel names are a sea
 })
 
 test('② resolveChannel precedence: env opt-in > build seal > version suffix', () => {
-  // Hermetic by construction: every case clears the ambient DSH_CHAMBER_UPDATE_CHANNEL
-  // (the harness restores the developer's own value afterwards), so a local beta opt-in
-  // can never turn the "no seal / no env" expectations red.
+  // Hermetic by construction: the harness injects env through the controller deps
+  // (schedule/journal/channel share that seam), so a local beta opt-in in the
+  // developer's process.env can never turn the "no seal / no env" expectations red.
   const noEnv = { DSH_CHAMBER_UPDATE_CHANNEL: '' }
   const channelOf = (
     version: string,
@@ -52,6 +52,22 @@ test('② resolveChannel precedence: env opt-in > build seal > version suffix', 
     'beta',
     'a non-beta env value never removes beta (unchanged pre-seal semantics)',
   )
+})
+
+test('② resolveChannel reads the injected env (never ambient process.env)', () => {
+  assert.equal(resolveChannel('1.2.3', null, {}), 'stable')
+  assert.equal(resolveChannel('1.2.3', null, { DSH_CHAMBER_UPDATE_CHANNEL: 'beta' }), 'beta')
+  assert.equal(resolveChannel('1.2.3-beta.2', 'stable', { DSH_CHAMBER_UPDATE_CHANNEL: 'beta' }), 'beta')
+  assert.equal(resolveChannel('1.2.3', 'stable', { DSH_CHAMBER_UPDATE_CHANNEL: 'beta' }), 'beta')
+  const previous = process.env.DSH_CHAMBER_UPDATE_CHANNEL
+  process.env.DSH_CHAMBER_UPDATE_CHANNEL = 'beta'
+  try {
+    assert.equal(resolveChannel('1.2.3', null, {}), 'stable',
+      'an injected empty env must win over a beta opt-in in the ambient process env')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_CHAMBER_UPDATE_CHANNEL
+    else process.env.DSH_CHAMBER_UPDATE_CHANNEL = previous
+  }
 })
 
 test('③ the beta build config seals extraMetadata; the dev/stable manifest carries no key', () => {

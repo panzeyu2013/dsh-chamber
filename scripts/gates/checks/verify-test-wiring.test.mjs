@@ -19,16 +19,19 @@ import {
   findSwiftTestScript,
   findUnwiredSwiftTests,
   findUnwiredTests,
+  manifestEntriesFromSource,
   parseSwiftTestTargets,
   rootEntryPoints,
+  scriptReferences,
   swiftWiringProblems,
+  wiringEvidence,
   IGNORED_DIRECTORIES,
   TEST_FILE_PATTERN,
   TEST_WIRING_IGNORED_DIRECTORIES,
   UNWIRED_ALLOWLIST,
 } from './verify-test-wiring.mjs'
-/** Build the wiring evidence shape the gate consumes. */
-function evidenceOf({ root = '', packages = {} } = {}) {
+/** Build the structured wiring evidence the gate consumes. */
+function evidenceOf({ root = [], packages = {} } = {}) {
   return { root, byPackage: new Map(Object.entries(packages)) }
 }
 test('a repeated manifest group key is reported as a shadow', () => {
@@ -82,64 +85,137 @@ test('collectTestFiles scans scripts/release but keeps the release ignore under 
     rmSync(root, { recursive: true, force: true })
   }
 })
-test('a package-relative path in the owning package script counts as wired', () => {
+test('a package manifest list entry counts as wired', () => {
   const verdict = findUnwiredTests({
     testFiles: ['packages/alpha/test/one.test.ts'],
-    evidence: evidenceOf({ packages: { alpha: 'node test/one.test.ts' } }),
+    evidence: evidenceOf({ packages: { alpha: ['test/one.test.ts'] } }),
   })
   assert.deepEqual(verdict.unwired, [])
   assert.equal(verdict.corpusSize, 1)
 })
-test('a file list inside the package helper script counts when it names the package-relative path', () => {
-  const verdict = findUnwiredTests({
-    testFiles: ['packages/alpha/test/two.test.ts'],
-    evidence: evidenceOf({ packages: { alpha: "const FILES = ['test/two.test.ts']" } }),
-  })
-  assert.deepEqual(verdict.unwired, [])
+test('manifest lists are extracted from GROUPS and *_FILES, never from prose or strings', () => {
+  const source = [
+    'const GROUPS = {',
+    "  alpha: ['test/one.test.ts', { file: 'test/two.test.ts', startEarly: true }],",
+    '}',
+    "const WIN32_FILES = ['test/win.test.ts']",
+    "const MACOS_FILES = ['test/mac.test.ts']",
+    "const NOTE = 'test/ghost-note.test.ts'",
+    "console.log('test/ghost-log.test.ts')",
+    "// 'test/ghost-comment.test.ts'",
+    '/* test/ghost-block.test.ts */',
+  ].join('\n')
+  assert.deepEqual(manifestEntriesFromSource(source), [
+    'test/one.test.ts',
+    'test/two.test.ts',
+    'test/win.test.ts',
+    'test/mac.test.ts',
+  ])
 })
-test('a basename-only, echo or substring mention does not wire a file it does not name', () => {
+test('a basename-only entry, echo, comment or console sentinel does not wire a file it does not name', () => {
   const file = ['packages/alpha/test/smoke.test.ts']
-  // A bare basename does not resolve to test/smoke.test.ts from the package root.
+  // A bare basename resolves to packages/alpha/smoke.test.ts, not test/smoke.test.ts.
   assert.deepEqual(
-    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: "const FILES = ['smoke.test.ts']" } }) }).unwired,
+    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: ['smoke.test.ts'] } }) }).unwired,
     file,
   )
-  // An echo of the basename is prose, not wiring.
+  // An echo/console.log/comment string never becomes manifest evidence.
+  assert.deepEqual(scriptReferences('echo test/smoke.test.ts'), [])
+  assert.deepEqual(scriptReferences("node -e \"console.log('test/smoke.test.ts')\""), [])
+  const sentinel = [
+    "// 'test/smoke.test.ts'",
+    'const GROUPS = { alpha: [] }',
+    "const NOTE = 'test/smoke.test.ts'",
+    "console.log('test/smoke.test.ts')",
+  ].join('\n')
+  assert.deepEqual(manifestEntriesFromSource(sentinel), [])
+  const real = manifestEntriesFromSource("const GROUPS = { alpha: ['test/smoke.test.ts'] }")
   assert.deepEqual(
-    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: 'echo smoke.test.ts' } }) }).unwired,
+    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: real } }) }).unwired,
+    [],
+  )
+  assert.deepEqual(
+    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: manifestEntriesFromSource(sentinel) } }) }).unwired,
     file,
   )
   // A substring of another path (my-smoke.test.ts) is not the file either.
   assert.deepEqual(
-    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: 'node test/my-smoke.test.ts' } }) }).unwired,
+    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: ['test/my-smoke.test.ts'] } }) }).unwired,
     file,
   )
-  // The path that DOES resolve is the positive control for the three negatives.
+})
+test('root script argv wires a package test file; an echo command does not', () => {
+  const file = ['packages/alpha/test/smoke.test.ts']
+  const refs = scriptReferences('node packages/alpha/test/smoke.test.ts')
+  assert.deepEqual(refs, file)
+  assert.deepEqual(findUnwiredTests({ testFiles: file, evidence: evidenceOf({ root: refs }) }).unwired, [])
+  assert.deepEqual(scriptReferences('echo packages/alpha/test/smoke.test.ts'), [])
   assert.deepEqual(
-    findUnwiredTests({ testFiles: file, evidence: evidenceOf({ packages: { alpha: 'node test/smoke.test.ts' } }) }).unwired,
-    [],
+    findUnwiredTests({
+      testFiles: file,
+      evidence: evidenceOf({ root: scriptReferences('echo packages/alpha/test/smoke.test.ts') }),
+    }).unwired,
+    file,
   )
 })
-test('a root manifest reference wires a package test file', () => {
-  const verdict = findUnwiredTests({
-    testFiles: ['packages/alpha/test/smoke.test.ts'],
-    evidence: evidenceOf({ root: 'node packages/alpha/test/smoke.test.ts' }),
-  })
-  assert.deepEqual(verdict.unwired, [])
+test('scriptReferences reads only exact argv tokens of executed shell segments', () => {
+  assert.deepEqual(
+    scriptReferences('node scripts/lib/test-ram.mjs node packages/alpha/test/smoke.test.ts'),
+    ['packages/alpha/test/smoke.test.ts'],
+  )
+  assert.deepEqual(scriptReferences('echo test/one.test.ts && node "test/two.test.ts"'), ['test/two.test.ts'])
+  assert.deepEqual(scriptReferences("node -e \"console.log('test/sentinel.test.ts')\""), [])
+  assert.deepEqual(scriptReferences('printf test/one.test.ts'), [])
 })
 test('an unreferenced file is reported even when another package has the same basename', () => {
   const verdict = findUnwiredTests({
     testFiles: ['packages/alpha/test/shared.test.ts', 'packages/beta/test/shared.test.ts'],
-    evidence: evidenceOf({ packages: { alpha: 'node test/shared.test.ts', beta: 'node test/other.test.ts' } }),
+    evidence: evidenceOf({ packages: { alpha: ['test/shared.test.ts'], beta: ['test/other.test.ts'] } }),
   })
   assert.deepEqual(verdict.unwired, ['packages/beta/test/shared.test.ts'])
 })
 test('a repository-level test file needs a root reference, not a package reference', () => {
   const verdict = findUnwiredTests({
     testFiles: ['scripts/dev/gate.test.mjs'],
-    evidence: evidenceOf({ root: 'node --test scripts/dev/other.test.mjs', packages: { alpha: 'gate.test.mjs' } }),
+    evidence: evidenceOf({ root: ['scripts/dev/other.test.mjs'], packages: { alpha: ['gate.test.mjs'] } }),
   })
   assert.deepEqual(verdict.unwired, ['scripts/dev/gate.test.mjs'])
+})
+test('wiringEvidence reads manifest lists only; helper sources and comments contribute nothing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'test-wiring-structured-'))
+  try {
+    mkdirSync(join(root, 'packages', 'alpha', 'scripts'), { recursive: true })
+    mkdirSync(join(root, 'packages', 'alpha', 'test'), { recursive: true })
+    writeFileSync(join(root, 'packages', 'alpha', 'test', 'one.test.ts'), '')
+    writeFileSync(
+      join(root, 'packages', 'alpha', 'scripts', 'test.mjs'),
+      "// test/one.test.ts is the only test\nconst GROUPS = { one: ['test/one.test.ts'] }\n",
+    )
+    writeFileSync(
+      join(root, 'packages', 'alpha', 'scripts', 'helper.mjs'),
+      "// test/one.test.ts\nconsole.log('test/one.test.ts')\n",
+    )
+    const files = ['packages/alpha/test/one.test.ts']
+    const first = wiringEvidence(root, files)
+    assert.deepEqual(first.byPackage.get('alpha'), ['test/one.test.ts'])
+    assert.deepEqual(findUnwiredTests({ testFiles: files, evidence: first }).unwired, [])
+    // Removing the manifest entry makes the file unwired even though helper
+    // sources and comments still name it.
+    writeFileSync(join(root, 'packages', 'alpha', 'scripts', 'test.mjs'), "const GROUPS = { one: [] }\n")
+    const second = wiringEvidence(root, files)
+    assert.deepEqual(findUnwiredTests({ testFiles: files, evidence: second }).unwired, files)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+test('the shipped repository wiring evidence covers the known root and package entry forms', () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+  const files = collectTestFiles(repoRoot)
+  const evidence = wiringEvidence(repoRoot, files)
+  assert.ok(evidence.root.includes('packages/control-plane/test/smoke.test.ts'), 'root smoke argv token')
+  assert.ok(evidence.root.includes('scripts/gates/checks/verify-md-links.test.mjs'), 'run-script-tests GROUPS')
+  assert.ok(evidence.byPackage.get('desktop')?.includes('test/desktop-shell/windows-main-shell.test.ts'))
+  assert.deepEqual(findUnwiredTests({ testFiles: files, evidence }).unwired, [])
 })
 test('root entry points are followed, deduped, and never a test file itself', () => {
   // The scripts suites delegate their file list to one runner: without following
@@ -163,7 +239,7 @@ test('root entry points are followed, deduped, and never a test file itself', ()
 test('an allowlisted file is accepted and reported separately', () => {
   const verdict = findUnwiredTests({
     testFiles: ['packages/alpha/test/parked.test.ts'],
-    evidence: evidenceOf({ packages: { alpha: '' } }),
+    evidence: evidenceOf(),
     allowlist: [{ path: 'packages/alpha/test/parked.test.ts', reason: 'driven by an external harness' }],
   })
   assert.deepEqual(verdict.unwired, [])

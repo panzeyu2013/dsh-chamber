@@ -397,17 +397,18 @@ session-echo ledger (`packages/dsh-chamber-client-core/src/session-echo.ts`) and
   the current source), the wide/rail fold state machine (slide + class-driven
   crossfade; no entrance animations — design 06 §7), the pointer-followed scrollbar discipline, the foot
   (`sidebar.footer.action` + `sidebar.settings`), i18n namespace `sidebar` (zh key source; `src/client/locales.ts`).
-- The macOS top strip (`.topStrip`): the hiddenInset titlebar floats the traffic
+- The macOS Swift top strip (`.topStrip`): the hiddenInset titlebar floats the traffic
   lights over the column's top edge, so the strip reserves that band and carries
   the panel toggle (upstream ui-sidebar geometry: a 52px band whose negative
   margins cancel the root padding, the logo row tucking 12px back under it; the
   toggle's centre stays level with the collapsed `shell.leading` seat, so
   collapse/expand never shifts it vertically). Off macOS the toggle stays at the
   logo row's right edge. The strip and the logo row carry upstream's
-  `data-window-drag` mark (a window-chrome row): the Swift shell turns presses on
-  marked rows into native window dragging (`ShellWindowDrag.swift`, design 25 §5.5)
-  and the Electron leg reads the same mark through `base.css`'s app-region rule —
-  controls inside a row are never dragged.
+  `data-window-drag` mark (a window-chrome row): the macOS Swift shell turns
+  presses on marked rows into native window dragging (`ShellWindowDrag.swift`,
+  design 25 §5.5) and controls inside a row are never dragged. (Windows Electron
+  uses its own titlebar drag surface — `data-windows-titlebar` / AppFrame — and
+  does not read these marks.)
 - The frame's `shell.leading` window-chrome seat (`SidebarLeadingControls.tsx`):
   on macOS the collapsed sidebar hides the whole column, so the frame mounts
   this seat beside the traffic lights and the occupant restores the reopen

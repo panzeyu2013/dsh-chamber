@@ -96,22 +96,33 @@ if (upstreamLock === null) {
     upstream: (upstreamLock.wheels?.length ?? '?') + ' 个',
   })
   const targets = Object.keys(lock.targets ?? {})
+  // design 23 (2026-12): Windows Electron ships, so the chamber target set is
+  // exactly macOS Swift (mac-arm64) + Windows Electron (win-x64); anything else
+  // (e.g. linux-x64) must not be added without re-opening the shipping scope.
+  const shippedTargets = ['mac-arm64', 'win-x64']
+  const targetSetOk =
+    targets.length === shippedTargets.length && shippedTargets.every(target => targets.includes(target))
   rows.push({
     item: 'targets（本仓收窄）',
     repo: targets.join(','),
-    upstream: '⊆ 上游；本仓只出货 mac-arm64',
-    ok: targets.length === 1 && targets[0] === 'mac-arm64',
+    upstream: '⊆ 上游；本仓出货 ' + shippedTargets.join(' + '),
+    ok: targetSetOk,
   })
-  if (!(targets.length === 1 && targets[0] === 'mac-arm64'))
-    problems.push('targets 必须收窄为 mac-arm64（design 18 §4.2）')
-  const ours = lock.targets?.['mac-arm64']
-  const theirs = upstreamLock.targets?.['mac-arm64']
-  for (const field of ['nodeArchive', 'nodeSha256', 'pythonTarget', 'pythonSha256'])
-    check('targets.mac-arm64.' + field, ours?.[field], theirs?.[field])
-  check('targets.mac-arm64.wheels', ours?.wheels, theirs?.wheels, {
-    repo: (ours?.wheels?.length ?? '?') + ' 个',
-    upstream: (theirs?.wheels?.length ?? '?') + ' 个',
-  })
+  if (!targetSetOk) problems.push('targets 必须精确为 ' + shippedTargets.join(', ') + '（design 18 §4.2 / design 23）')
+  for (const target of shippedTargets) {
+    const ours = lock.targets?.[target]
+    const theirs = upstreamLock.targets?.[target]
+    if (theirs === undefined) {
+      problems.push('上游锁缺 target ' + target)
+      continue
+    }
+    for (const field of ['nodeArchive', 'nodeSha256', 'pythonTarget', 'pythonSha256'])
+      check('targets.' + target + '.' + field, ours?.[field], theirs?.[field])
+    check('targets.' + target + '.wheels', ours?.wheels, theirs?.wheels, {
+      repo: (ours?.wheels?.length ?? '?') + ' 个',
+      upstream: (theirs?.wheels?.length ?? '?') + ' 个',
+    })
+  }
 }
 
 // --- pnpm pin：声明单源 + 全部镜像 -----------------------------------------

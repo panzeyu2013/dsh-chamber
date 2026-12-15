@@ -1,10 +1,9 @@
 // ============================================================================
-// ARCHIVED / FROZEN — Electron flavor: preload.cts.
-// Electron 已冻结归档：本文件不参与默认开发 / 门禁 / 发布，仅作为可复活参考保留。
-// 冻结范围与复活清单见仓库冻结登记；目录说明：./ARCHIVED.md
-// 位置变更：从 packages/desktop/ 根迁入本归档目录（old → new 见 ./ARCHIVED.md）。
-// 沙箱 preload 仍编译为 dist/preload.cjs（tsconfig.preload.build.json / build-preload.mjs 同步）。
-// 默认不要修改本文件；需要解冻时按仓库冻结登记执行。
+// Electron flavor: preload.cts — Windows Electron only (design 23).
+// macOS Electron support was removed (macOS runs the Swift shell only) and Linux
+// Electron support was removed; no macOS/Linux-specific preload branches live here.
+// 沙箱 preload 编译为 dist/preload.cjs（tsconfig.preload.build.json / build-preload.mjs 同步）。
+// 桥面 manifest/镜像锁步仍以本文件为 Electron 面单源（见 test/ipc/*）。
 // ============================================================================
 import type { IpcRendererEvent } from 'electron';
 import type {
@@ -17,7 +16,8 @@ import type { SshConfigDiscovery } from '../ssh-config.ts';
 import type { UpdateState } from '../updater.ts';
 import type { RuntimeState } from '../dsh-runtime-controller.ts'
 import type { PluginRow as PluginRowProjection } from '@dsh-chamber/dsh-chamber-client-core/plugin-row';
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+import type { SharedTextureClientExport, SharedTextureLease } from './shared-texture/types.ts';
+const { contextBridge, ipcRenderer, sharedTexture, webUtils } = require('electron');
 
 /**
  * Desktop-carrier IPC channels (upstream apps/desktop/src/ipc.ts DESKTOP_IPC
@@ -35,6 +35,60 @@ const DESKTOP_SHORTCUTS_CHANNELS = {
   CHANGED: 'dsh-desktop:shortcuts-changed',
 } as const;
 
+/**
+ * Desktop-carrier shared-texture IPC channels (upstream apps/desktop/src/ipc.ts
+ * DESKTOP_IPC subset: sharedTexture / sharedTextureImported / sharedTextureReleased).
+ * Duplicated literals are deliberate: the sandboxed preload build is a self-contained
+ * CJS file; the main-side single source is electron/shared-texture/channels.ts and the
+ * lockstep test is test/ipc/desktop-carrier-surface.test.ts.
+ */
+const DESKTOP_SHARED_TEXTURE_CHANNELS = {
+  sharedTexture: 'dsh-desktop:shared-texture',
+  sharedTextureImported: 'dsh-desktop:shared-texture-imported',
+  sharedTextureReleased: 'dsh-desktop:shared-texture-released',
+} as const;
+
+/**
+ * Windows caption/menu internal desktop channels (upstream preload-windows.ts /
+ * preload-menu.ts / ipc.ts DESKTOP_IPC). Electron-internal: NOT A-bridge
+ * IPC_CHANNELS / manifest members. The sandboxed preload build is self-contained
+ * CJS, so the literals are mirrored here; main's single source is
+ * electron/windows-ui-channels.ts and desktop-carrier-surface.test.ts pins the
+ * two sides equal (same precedent as DESKTOP_SHARED_TEXTURE_CHANNELS).
+ */
+const DESKTOP_WINDOWS_CHANNELS = {
+  APPEARANCE: 'dsh-desktop:windows-appearance',
+  MENU: 'dsh-desktop:windows-menu',
+  LOCALE_CHANGED: 'dsh-desktop:locale-changed',
+} as const;
+
+/**
+ * Desktop file actions / drag channels (upstream preload-app.ts:20-36 + ipc.ts
+ * DESKTOP_IPC subset). Electron-internal like the other dshDesktop channels: the
+ * sandboxed preload mirrors the literals inline; main's single source is
+ * packages/desktop/file-transfer-channels.ts and desktop-carrier-surface.test.ts pins
+ * both sides (not A-bridge IPC_CHANNELS / manifest).
+ */
+const DESKTOP_FILE_CHANNELS = {
+  fileSave: 'dsh-desktop:file-save',
+  fileReveal: 'dsh-desktop:file-reveal',
+  clipboardImageRead: 'dsh-desktop:clipboard-image-read',
+  fileDragPrepare: 'dsh-desktop:file-drag-prepare',
+  fileDragCancel: 'dsh-desktop:file-drag-cancel',
+  fileDragStart: 'dsh-desktop:file-drag-start',
+  fileDragRelease: 'dsh-desktop:file-drag-release',
+} as const;
+
+/** Windows caption-menu button labels (upstream preload-menu.ts + locale.ts, zh/en scope). */
+const WINDOWS_MENU_LABELS = {
+  'zh-CN': { application: '应用', edit: '编辑', menuBar: '应用菜单' },
+  en: { application: 'Application', edit: 'Edit', menuBar: 'Application menu' },
+} as const;
+
+/** Upstream resolveDesktopLocale: any zh* language -> zh-CN, everything else -> en. */
+const resolveWindowsMenuLocale = (lang: string): keyof typeof WINDOWS_MENU_LABELS =>
+  lang.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+
 // Keep preload runtime self-contained: importing a value from a TypeScript ESM
 // module crosses the emitted CommonJS preload boundary. This strict mirror is
 // intentionally local; main remains authoritative for the delta contents.
@@ -50,16 +104,211 @@ const INSTANCE_ID_PATTERN = /^(?!local$)[a-zA-Z0-9_-]{1,64}$/;
 const WINDOWS_TITLEBAR_HEIGHT = 40;
 function markWindowsTitlebar(): void {
   if (process.platform !== 'win32') return;
-  if (typeof document === 'undefined' || document === null || document.documentElement === undefined) return;
+  syncWindowsAppearance();
+}
+
+/**
+ * Windows caption appearance (upstream preload-windows.ts syncWindowsAppearance +
+ * preload-menu.ts installWindowsMenu, inlined for the self-contained preload).
+ *
+ * - marks html[data-windows-titlebar] + --dsh-windows-titlebar-height (40px);
+ * - mounts the Application/Edit caption menubar inside a shadow root once the
+ *   upstream AppFrame overlay seat ([data-shell-overlay]) exists; buttons keep
+ *   editor focus/selection across the native popup and expose keyboard navigation;
+ * - probes the page's CSS palette (--dsw-specific-sidebar-fill / --dsw-alias-label-primary)
+ *   through a 1x1 canvas and sends dsh-desktop:windows-appearance(lang, color,
+ *   symbolColor) whenever language/palette change; language changes also send
+ *   dsh-desktop:locale-changed for main's shell-language cache (tray/popup labels).
+ */
+const syncWindowsAppearance = (): void => {
+  if (process.platform !== 'win32') return;
+  if (typeof document === 'undefined' || document === null) return;
   const mark = (): void => {
     const root = document.documentElement;
+    if (root === null || root === undefined) return;
     root.dataset.windowsTitlebar = '';
-    root.style.setProperty('--dsh-windows-titlebar-height', WINDOWS_TITLEBAR_HEIGHT + 'px');
+    if (root.style !== undefined && typeof root.style.setProperty === 'function') {
+      root.style.setProperty('--dsh-windows-titlebar-height', WINDOWS_TITLEBAR_HEIGHT + 'px');
+    }
   };
-  const root = document.documentElement as HTMLElement | null;
-  if (root === null) window.addEventListener('DOMContentLoaded', mark);
-  else mark();
-}
+  const rootNow = document.documentElement as HTMLElement | null;
+  if (rootNow === null || rootNow === undefined) {
+    if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', mark, { once: true });
+  } else {
+    mark();
+  }
+  const install = (): void => {
+    if (typeof document.body === 'undefined' || document.body === null) return;
+    if (typeof document.createElement !== 'function') return;
+    if (typeof document.head === 'undefined' || document.head === null) return;
+    mark();
+    const root = document.documentElement;
+    if (root === null || root === undefined) return;
+
+    const installWindowsMenu = (): { update(): void; dispose(): void } => {
+      const host = document.createElement('div');
+      host.dataset.windowsMenu = '';
+      const shadow = host.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = [
+        ':host { position: fixed; top: 0; left: var(--dsh-windows-menu-start, 48px); z-index: 1100;',
+        '  height: var(--dsh-windows-titlebar-height); display: flex; align-items: center;',
+        '  font-family: var(--dsw-font-family); -webkit-app-region: no-drag; }',
+        ':host-context(html[data-fullscreen]) { display: none; }',
+        '[role=menubar] { display: flex; gap: 2px; }',
+        'button { height: 28px; padding: 0 10px; border: 0; border-radius: 6px;',
+        '  background: transparent; color: var(--dsw-alias-label-secondary);',
+        '  font: inherit; font-size: 14px; cursor: default; }',
+        'button:hover, button[aria-expanded=true] { background: var(--dsw-alias-interactive-bg-hover);',
+        '  color: var(--dsw-alias-label-primary); }',
+        'button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }',
+        ":host-context(html[data-input-modality='pointer']) button:focus-visible { outline-color: transparent; }",
+      ].join('\n');
+      const bar = document.createElement('div');
+      bar.setAttribute('role', 'menubar');
+      let restoreEditor = (): void => {};
+      const rememberEditor = (event: FocusEvent): void => {
+        const target = event.composedPath()[0];
+        if (!(target instanceof HTMLElement) || target === host || shadow.contains(target)) return;
+        if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLTextAreaElement)
+          && !target.matches('[contenteditable="true"]')) return;
+        const selection = document.getSelection();
+        const ranges = selection === null ? [] : Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i).cloneRange());
+        const input = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target : undefined;
+        const start = input?.selectionStart;
+        const end = input?.selectionEnd;
+        const direction = input?.selectionDirection;
+        restoreEditor = () => {
+          if (!target.isConnected) return;
+          target.focus({ preventScroll: true });
+          if (input !== undefined && start != null && end != null) input.setSelectionRange(start, end, direction ?? undefined);
+          else if (selection !== null && ranges.length > 0) {
+            selection.removeAllRanges();
+            for (const range of ranges) selection.addRange(range);
+          }
+        };
+      };
+      document.addEventListener('focusout', rememberEditor, true);
+      const createButton = (name: 'application' | 'edit', index: 0 | 1): HTMLButtonElement => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.setAttribute('role', 'menuitem');
+        button.setAttribute('aria-haspopup', 'menu');
+        button.setAttribute('aria-expanded', 'false');
+        button.tabIndex = index === 0 ? 0 : -1;
+        button.addEventListener('pointerdown', (event) => { event.preventDefault(); });
+        button.addEventListener('mousedown', (event) => { event.preventDefault(); });
+        const open = async (): Promise<void> => {
+          if (button.getAttribute('aria-expanded') === 'true') return;
+          const rect = button.getBoundingClientRect();
+          button.setAttribute('aria-expanded', 'true');
+          if (document.activeElement === host) restoreEditor();
+          try {
+            await ipcRenderer.invoke(DESKTOP_WINDOWS_CHANNELS.MENU, name, rect.left, rect.bottom);
+          } catch (error) {
+            console.error('Desktop caption menu failed', error);
+          } finally {
+            button.setAttribute('aria-expanded', 'false');
+          }
+        };
+        button.addEventListener('click', () => { void open(); });
+        button.addEventListener('keydown', (event) => {
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            const next = buttons[index === 0 ? 1 : 0];
+            button.tabIndex = -1;
+            next.tabIndex = 0;
+            next.focus();
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            void open();
+          }
+        });
+        bar.append(button);
+        return button;
+      };
+      const buttons = [createButton('application', 0), createButton('edit', 1)] as const;
+      shadow.append(style, bar);
+      const mount = (): void => {
+        // AppFrame owns this seat; boot readiness alone precedes the rendered application.
+        if (document.querySelector('[data-shell-overlay]') === null) return;
+        document.body.append(host);
+        observer.disconnect();
+      };
+      const observer = new MutationObserver(mount);
+      observer.observe(document.body, { childList: true, subtree: true });
+      mount();
+      const update = (): void => {
+        const labels = WINDOWS_MENU_LABELS[resolveWindowsMenuLocale(document.documentElement.lang)];
+        bar.setAttribute('aria-label', labels.menuBar);
+        buttons[0].textContent = labels.application;
+        buttons[1].textContent = labels.edit;
+      };
+      update();
+      return {
+        update,
+        dispose: () => {
+          observer.disconnect();
+          document.removeEventListener('focusout', rememberEditor, true);
+          host.remove();
+        },
+      };
+    };
+
+    const menu = installWindowsMenu();
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;background-color:var(--dsw-specific-sidebar-fill);color:var(--dsw-alias-label-primary)';
+    document.body.append(probe);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (context === null) throw new Error('Desktop caption requires a 2D canvas context');
+    const nativeColor = (color: string): string => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+      return 'rgba(' + red + ', ' + green + ', ' + blue + ', ' + Number(alpha) / 255 + ')';
+    };
+    let previous = '';
+    let previousLanguage = '';
+    const send = (): void => {
+      const style = getComputedStyle(probe);
+      const color = nativeColor(style.backgroundColor);
+      const symbolColor = nativeColor(style.color);
+      const lang = root.lang;
+      const values: [string, string, string] = [lang, color, symbolColor];
+      const current = JSON.stringify(values);
+      if (current === previous) return;
+      previous = current;
+      menu.update();
+      if (lang !== '' && lang !== previousLanguage) {
+        previousLanguage = lang;
+        ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.LOCALE_CHANGED, lang);
+      }
+      ipcRenderer.send(DESKTOP_WINDOWS_CHANNELS.APPEARANCE, lang, color, symbolColor);
+    };
+    const observer = new MutationObserver(send);
+    observer.observe(root, { attributes: true, attributeFilter: ['lang'] });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme', 'style'] });
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+    document.head.addEventListener('load', send, true);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => {
+        observer.disconnect();
+        menu.dispose();
+        probe.remove();
+        document.head.removeEventListener('load', send, true);
+      }, { once: true });
+    }
+    send();
+  };
+  if (document.readyState === 'loading') {
+    if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', install, { once: true });
+  } else {
+    install();
+  }
+};
 const REMOTE_SOURCE_FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/;
 
 function validSourceFingerprint(sourceId: string, value: unknown): value is string {
@@ -348,7 +597,7 @@ export type WindowCloseBehavior = 'hide-to-tray' | 'quit'
 /** Chamber-global runtime settings (design 14 v1 scope). */
 export interface ChamberSettings {
   windowCloseBehavior: WindowCloseBehavior
-  /** Login autostart (design 14 D6): darwin/win32/linux (design 21 M4). */
+  /** Login autostart (design 14 D6): Windows Electron only (macOS login item is served by the Swift shell; design 21 M4). */
   launchAtLogin: boolean
   /** prevent-app-suspension (design 14 D5); default off. */
   keepAwake: boolean
@@ -438,21 +687,19 @@ export interface ChamberSettingsStatus {
 /** ChamberSettingsStatus.supported 的平台能力门投影（与 chamber-settings.ts /
  *  renderer global.d.ts 的 ChamberSettingsSupported 逐字段一致——镜像同步纪律）。 */
 export interface ChamberSettingsSupported {
-  /** True on all shipping platforms (design 21 M4). */
+  /** Windows Electron login item capability (design 14 D6 / 21 M4). */
   launchAtLogin: boolean
-  /** false when no tray recovery surface exists (dev); macOS always safe. */
+  /** false when no tray recovery surface exists (dev); Swift macOS is always safe (Dock recovery). */
   closeToTray: boolean
-  /** Unread-badge overlay capability (design 19 §3.7 / design 23 M3): false on win32.
-   *  Optional so a differently-versioned shell stays compatible (absent = legacy
-   *  shape; consumers must default to "supported" when the field is absent). */
+  /** Unread-badge overlay capability (design 19 §3.7 / design 23 M3): Windows taskbar
+   *  overlay is supported on Windows Electron. Optional so a differently-versioned
+   *  shell stays compatible (absent = legacy shape; consumers default to "supported"). */
   badgeSupported?: boolean
-  /** 调试模式平台能力：只有 Swift 原生壳（WKWebView isInspectable）可用；
-   *  本版 Electron 腿未接线 → false（设置页禁用开关并给出原因）。
-   *  同样可选：缺字段 = 早于本门的主进程 → 消费端按「不支持」读（禁用 + 原因），
-   *  绝不呈现一个可能无效的开关（与 badgeSupported 的非对称读法有意不同）。 */
+  /** 调试模式平台能力：Windows Electron 经 setDebugMode 打开/关闭 DevTools（win32 true）；
+   *  Swift 原生壳有自己的状态投影。可选：缺字段 = 早于本门的主进程 → 消费端按「不支持」读。 */
   debugInspectable?: boolean
   /** 「接收预览版更新」能力门：只有 Swift 原生壳且构建期成对注入了两条通道 feed URL 才为 true；
-   *  可选，缺字段按「不支持」读（与 debugInspectable 同款非对称纪律）。 */
+   *  Windows Electron 不支持（false）。可选，缺字段按「不支持」读。 */
   betaUpdatesSupported?: boolean
 }
 
@@ -735,31 +982,123 @@ export interface NotificationOpenRequest {
  *  ready() signals that the renderer registered its onOpen listener (the main
  *  process only drains notification-open pushes after this); onOpen subscribes
  *  to the notification-click push and returns an unsubscribe; openSystemSettings()
- *  opens the macOS notification pane (recovery entry after a denied permission,
- *  the only remedy macOS offers once the status is denied). */
+ *  is a shared A-bridge member: its macOS behavior is served by the Swift shell,
+ *  while Windows Electron keeps the method and the handler honestly returns
+ *  false (no macOS Electron branch). */
 export interface NotificationSurface {
   notify(payload: NotificationRequest): Promise<{ shown: boolean; outcome: 'shown' | 'suppressed' | 'retryable' | 'permanent'; error?: string }>
   ready(): Promise<boolean>
   /** Commit only after App has accepted/queued this exact click. */
   ack(deliveryId: number, attempt: number): Promise<boolean>
   onOpen(callback: (req: NotificationOpenRequest) => void): () => void
-  /** Open the macOS「System Settings → Notifications」pane (false off darwin). */
+  /** Shared A-bridge member: macOS behavior is Swift-served; Windows Electron returns false. */
   openSystemSettings(): Promise<boolean>
 }
 
 /** 未读徽标计数面（design 19 §3.7）：renderer 推当前「完成未读」会话数
  *  （0 = 清除），主进程按 notifications.badgeEnabled 裁决并经平台门应用
- *  app.setBadgeCount。返回 true 表示已提交给 OS 徽标 API（macOS Dock /
- *  Linux Unity launcher 家族），**不是可见性保证**——无消费方的桌面环境
- *  （如 GNOME/KDE 默认形态）无可见效果（文档化平台限制）。平台不支持时
- *  false + 主进程 loud 记一次日志——渲染端静默容忍 false。 */
+ *  Windows 任务栏 overlay 角标（setOverlayIcon）。返回 true 表示已提交给 OS 徽标 API，
+ *  **不是可见性保证**。平台不支持时 false + 主进程 loud 记一次日志——渲染端静默容忍 false。 */
 export interface BadgeSurface {
   set(count: number): Promise<boolean>
 }
 
+/** Placeholder geometry in CSS pixels, relative to the shell viewport (design 28 v3 §3). */
+export interface BrowserGuestFrame { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+/** One geometry report: geometry plus top-level visibility flags. */
+export interface BrowserFrameReport { readonly frame: BrowserGuestFrame; readonly visible: boolean; readonly occluded: boolean }
+/** One forwarded shortcut combination (`browser.keymap`; canonical wire shape). */
+export interface BrowserKeyCombo { readonly code: string; readonly primary: boolean; readonly alt: boolean; readonly shift: boolean; readonly control: boolean }
+/** Guest navigation target: direct URL, or a forward record main composes as its alias. */
+export type BrowserGuestTarget =
+  | { readonly kind: 'direct'; readonly url: string }
+  | { readonly kind: 'forward'; readonly recordId: string; readonly path: string }
+/** Lease identity: one tab occurrence, minted by main. */
+export interface BrowserGuestLease { readonly tabId: string; readonly lease: string }
+/** Pushed guest state (browser-state). */
+export interface BrowserGuestState {
+  readonly tabId: string; readonly lease: string
+  readonly url: string; readonly title: string
+  readonly canGoBack: boolean; readonly canGoForward: boolean; readonly loading: boolean
+  readonly error?: { readonly code?: number; readonly description?: string }
+  readonly visible?: boolean
+  readonly occluded?: boolean
+}
+/** Pushed new-window request (browser-open-requested). */
+export interface BrowserGuestOpenRequest { readonly tabId: string; readonly url: string; readonly lease?: string }
+/** Pushed guest-focused shortcut (browser-input); canonical modifier names. */
+export interface BrowserGuestInput {
+  readonly tabId: string
+  readonly code: string
+  readonly modifiers: readonly string[]
+  readonly repeat?: boolean
+  readonly primary?: boolean
+  readonly lease?: string
+}
+/** Pushed forward negotiation request (browser-forward-needed). */
+export interface BrowserGuestForwardNeeded { readonly tabId: string; readonly url: string; readonly lease?: string }
+export type BrowserGuestAck = { readonly ok: true } | { readonly ok: false; readonly code: string }
+
+/** window.dshChamber.browser — native guest carrier (design 28 v3 §3).
+ *  Six invokes (acquire/release/navigate/command/frame/keymap) and four pushes
+ *  (state/openRequested/input/forwardNeeded). The shape single source is
+ *  packages/dsh-chamber-client-ui-browser/src/client/browser/BrowserBridge.ts;
+ *  the flat on* aliases mirror the Swift shim's browser namespace (events is the
+ *  renderer-facing wrapper over the same four push channels). */
+export interface BrowserSurface {
+  acquire(input: { tabId: string; sessionId: string; sourceId: string; sourceFingerprint: string; workspaceKey: string } & BrowserFrameReport): Promise<{ readonly ok: true; readonly lease: string } | { readonly ok: false; readonly code: string }>
+  release(input: BrowserGuestLease): Promise<BrowserGuestAck>
+  navigate(input: BrowserGuestLease & { readonly target: BrowserGuestTarget }): Promise<BrowserGuestAck>
+  command(input: BrowserGuestLease & { readonly command: 'goBack' | 'goForward' | 'reload' | 'stop' }): Promise<BrowserGuestAck>
+  frame(input: BrowserGuestLease & BrowserFrameReport): Promise<BrowserGuestAck>
+  /** Optional on a shim that predates the keyboard bridge (fail-safe: keys inert). */
+  keymap?(input: BrowserGuestLease & { readonly combos: readonly BrowserKeyCombo[] }): Promise<BrowserGuestAck>
+  events: {
+    state(listener: (value: BrowserGuestState) => void): () => void
+    openRequested(listener: (value: BrowserGuestOpenRequest) => void): () => void
+    input(listener: (value: BrowserGuestInput) => void): () => void
+    forwardNeeded(listener: (value: BrowserGuestForwardNeeded) => void): () => void
+  }
+}
+
+/** Flat on* aliases the Swift shim keeps for older consumers (same channels). */
+interface BrowserSurfaceAliases {
+  onState(listener: (value: BrowserGuestState) => void): () => void
+  onOpenRequested(listener: (value: BrowserGuestOpenRequest) => void): () => void
+  onInput(listener: (value: BrowserGuestInput) => void): () => void
+  onForwardNeeded(listener: (value: BrowserGuestForwardNeeded) => void): () => void
+}
+
+/** One session-to-do tray-menu target (Swift SessionTodoStatusMenu parity). */
+export interface SessionTodoMenuTarget {
+  readonly sourceId: string
+  readonly sourceFingerprint: string
+  readonly sessionId: string
+}
+
+/** One bounded tray-menu item (design 25 §5.10; renderer session-todo-menu.ts). */
+export interface SessionTodoMenuItem extends SessionTodoMenuTarget {
+  readonly title: string
+  readonly sourceLabel: string
+  readonly kind: 'approval' | 'question' | 'completed' | 'plan-review'
+  readonly stale: boolean
+}
+
+/** The current document's bounded attention snapshot (items <= 8). */
+export interface SessionTodoMenuSnapshot {
+  readonly items: SessionTodoMenuItem[]
+  readonly remaining: number
+}
+
+/** window.dshChamber.sessionTodoMenu — shared A bridge (Swift AppKit / Electron tray). */
+export interface SessionTodoMenuSurface {
+  publish(snapshot: SessionTodoMenuSnapshot): Promise<boolean>
+  onOpen(callback: (target: SessionTodoMenuTarget) => void): () => void
+}
+
 /** The full bridge: app info + platform + ssh + update + chamber settings
  *  + system resume + open-in + deep-link + notifications + badge + forward
- *  surfaces. */
+ *  + browser + sessionTodoMenu surfaces. */
 export interface DshChamberBridge {
   controlPlaneUrl: string | null
   dshVersion: string | null
@@ -780,6 +1119,10 @@ export interface DshChamberBridge {
   badge: BadgeSurface
   /** Remote-browser forward surface (design 28 §7): four invokes, no subscribe. */
   forward: ForwardSurface
+  /** Native guest carrier (design 28 v3): presence gates the renderer Browser row. */
+  browser?: BrowserSurface
+  /** Session-to-do tray menu (design 25 §5.10; Swift AppKit / Electron tray same shape). */
+  sessionTodoMenu?: SessionTodoMenuSurface
 }
 
 /** dsh runtime version management surface (design 18 M2 IPC). */
@@ -977,6 +1320,79 @@ function openInApi(): OpenInSurface {
 }
 
 /**
+ * The dshChamber.browser IPC surface (design 28 v3 §3; Window Electron carrier).
+ *
+ * Six invokes and four pushes; every method spells its payload keys explicitly
+ * (verify:shim-payload compares the key set written here with the Swift shim's
+ * call site — a spread would parse as an empty key set on both sides). The
+ * flat on* aliases keep the same shape as the Swift shim's browser namespace;
+ * events is the renderer-facing wrapper over the same four push channels.
+ * Lease ownership / URL construction / navigation gates live in main
+ * (electron/browser-guests.ts); preload only transports.
+ */
+function browserApi(): BrowserSurface {
+  const api: BrowserSurface & BrowserSurfaceAliases = {
+    acquire: input => ipcRenderer.invoke('dsh-chamber:browser-acquire', { tabId: input.tabId, sessionId: input.sessionId, sourceId: input.sourceId, sourceFingerprint: input.sourceFingerprint, workspaceKey: input.workspaceKey, frame: input.frame, visible: input.visible, occluded: input.occluded }),
+    release: input => ipcRenderer.invoke('dsh-chamber:browser-release', { tabId: input.tabId, lease: input.lease }),
+    navigate: input => ipcRenderer.invoke('dsh-chamber:browser-navigate', { tabId: input.tabId, lease: input.lease, target: input.target }),
+    command: input => ipcRenderer.invoke('dsh-chamber:browser-command', { tabId: input.tabId, lease: input.lease, command: input.command }),
+    frame: input => ipcRenderer.invoke('dsh-chamber:browser-frame', { tabId: input.tabId, lease: input.lease, frame: input.frame, visible: input.visible, occluded: input.occluded }),
+    keymap: input => ipcRenderer.invoke('dsh-chamber:browser-keymap', { tabId: input.tabId, lease: input.lease, combos: input.combos }),
+    onState: callback => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event: IpcRendererEvent, payload: BrowserGuestState) => callback(payload);
+      ipcRenderer.on('dsh-chamber:browser-state', listener);
+      return () => ipcRenderer.removeListener('dsh-chamber:browser-state', listener);
+    },
+    onOpenRequested: callback => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event: IpcRendererEvent, payload: BrowserGuestOpenRequest) => callback(payload);
+      ipcRenderer.on('dsh-chamber:browser-open-requested', listener);
+      return () => ipcRenderer.removeListener('dsh-chamber:browser-open-requested', listener);
+    },
+    onInput: callback => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event: IpcRendererEvent, payload: BrowserGuestInput) => callback(payload);
+      ipcRenderer.on('dsh-chamber:browser-input', listener);
+      return () => ipcRenderer.removeListener('dsh-chamber:browser-input', listener);
+    },
+    onForwardNeeded: callback => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event: IpcRendererEvent, payload: BrowserGuestForwardNeeded) => callback(payload);
+      ipcRenderer.on('dsh-chamber:browser-forward-needed', listener);
+      return () => ipcRenderer.removeListener('dsh-chamber:browser-forward-needed', listener);
+    },
+    events: {
+      state: callback => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event: IpcRendererEvent, payload: BrowserGuestState) => callback(payload);
+        ipcRenderer.on('dsh-chamber:browser-state', listener);
+        return () => ipcRenderer.removeListener('dsh-chamber:browser-state', listener);
+      },
+      openRequested: callback => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event: IpcRendererEvent, payload: BrowserGuestOpenRequest) => callback(payload);
+        ipcRenderer.on('dsh-chamber:browser-open-requested', listener);
+        return () => ipcRenderer.removeListener('dsh-chamber:browser-open-requested', listener);
+      },
+      input: callback => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event: IpcRendererEvent, payload: BrowserGuestInput) => callback(payload);
+        ipcRenderer.on('dsh-chamber:browser-input', listener);
+        return () => ipcRenderer.removeListener('dsh-chamber:browser-input', listener);
+      },
+      forwardNeeded: callback => {
+        if (typeof callback !== 'function') return () => {};
+        const listener = (_event: IpcRendererEvent, payload: BrowserGuestForwardNeeded) => callback(payload);
+        ipcRenderer.on('dsh-chamber:browser-forward-needed', listener);
+        return () => ipcRenderer.removeListener('dsh-chamber:browser-forward-needed', listener);
+      },
+    },
+  };
+  return api;
+}
+
+/**
  * The dsh-chamber:forward-* IPC surface (design 28 §7; shell-ipc-browser.ts).
  *
  * Every method takes ONE input object and spells its payload keys explicitly.
@@ -1058,6 +1474,8 @@ function deepLinkApi(): DeepLinkSurface {
  * main process only drains notification-open pushes after this — did-finish-load
  * fires before the listener exists); onOpen subscribes to the notification-click
  * push ({sourceId, sessionId} → renderer openSession) and returns an unsubscribe.
+ * openSystemSettings is a shared A-bridge member: its macOS behavior is served by
+ * the Swift shell; the Windows Electron handler honestly returns false.
  */
 function notificationsApi(): NotificationSurface {
   return {
@@ -1109,6 +1527,21 @@ function notificationsApi(): NotificationSurface {
 function badgeApi(): BadgeSurface {
   return {
     set: count => ipcRenderer.invoke('dsh-chamber:badge-count', { count }),
+  };
+}
+
+/** sessionTodoMenu — shared A-bridge surface (design 25 §5.10): publish the current
+ *  page's bounded attention snapshot (main validates/binds it to the document and
+ *  rebuilds the tray menu); onOpen delivers a tray selection back to the page. */
+function sessionTodoMenuApi(): SessionTodoMenuSurface {
+  return {
+    publish: snapshot => ipcRenderer.invoke('dsh-chamber:session-todo-menu-publish', snapshot),
+    onOpen: callback => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event: IpcRendererEvent, payload: SessionTodoMenuTarget) => callback(payload);
+      ipcRenderer.on('dsh-chamber:session-todo-menu-open', listener);
+      return () => ipcRenderer.removeListener('dsh-chamber:session-todo-menu-open', listener);
+    },
   };
 }
 
@@ -1174,7 +1607,7 @@ export interface DesktopUpdatePresentation {
   readonly phase: 'idle' | 'checking' | 'available' | 'downloading' | 'verifying' | 'installing' | 'ready' | 'error'
   readonly version?: string
   readonly percent?: number
-  readonly failure?: 'check' | 'download' | 'install'
+  readonly failure?: 'check' | 'download' | 'install' | 'check-network' | 'download-network'
 }
 
 /** The operation in flight, so an error receiver can name what failed (upstream
@@ -1192,14 +1625,14 @@ function toUpstreamUpdatePresentation(state: UpdateState | null | undefined): De
   else if (state?.phase === 'installing') upstreamActiveOperation = 'install'
   else if (state?.phase === 'checking') upstreamActiveOperation = 'check'
   switch (state?.phase) {
-    case 'checking': return { phase: 'checking' }
+    case 'checking': return withVersion('checking')
     case 'available': return withVersion('available')
     case 'downloading': return { phase: 'downloading',
-      ...(state.downloadPercent === null ? {} : { percent: state.downloadPercent }),
+      ...(state.downloadPercent === null ? {} : { percent: Math.floor(state.downloadPercent) }),
       ...(version === undefined ? {} : { version }) }
     case 'downloaded': return withVersion('ready')
     case 'installing': return withVersion('installing')
-    case 'error': return { ...withVersion('error'), failure: upstreamActiveOperation }
+    case 'error': return { ...withVersion('error'), failure: state.failureKind ?? upstreamActiveOperation }
     default: return { phase: 'idle' }
   }
 }
@@ -1271,9 +1704,147 @@ function shortcutsApi(): DesktopShortcutsApi {
   }
 }
 
+/** Shared-texture renderer IPC (upstream apps/desktop/src/shared-texture/preload.ts). */
+interface SharedTextureRendererIpc {
+  on(channel: string, listener: (event: unknown, value: unknown) => void): unknown;
+  send(channel: string, ...args: unknown[]): void;
+}
+
+/** The renderer's import result on DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTextureImported. */
+type SharedTextureRendererImport =
+  | { readonly syncToken: string }
+  | { readonly error: string; readonly invalidated?: true };
+
+interface SharedTextureTransferMessage {
+  readonly id: number;
+  readonly transfer: Electron.SharedTextureTransfer;
+  readonly metadata: string;
+}
+
+function isSharedTextureRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSharedTextureNumber(value: unknown): value is number {
+  return typeof value === 'number';
+}
+
+function parseSharedTextureTransferData(value: unknown): Electron.SharedTextureTransfer | undefined {
+  if (!isSharedTextureRecord(value) || !isSharedTextureRecord(value.codedSize) || !isSharedTextureRecord(value.visibleRect)) return undefined;
+  const { transfer, syncToken, pixelFormat, timestamp } = value;
+  const { width, height } = value.codedSize;
+  const { x, y, width: visibleWidth, height: visibleHeight } = value.visibleRect;
+  if (typeof transfer !== 'string' || typeof syncToken !== 'string' || typeof pixelFormat !== 'string' || !isSharedTextureNumber(timestamp)
+    || !isSharedTextureNumber(width) || !isSharedTextureNumber(height) || !isSharedTextureNumber(x) || !isSharedTextureNumber(y)
+    || !isSharedTextureNumber(visibleWidth) || !isSharedTextureNumber(visibleHeight)) {
+    return undefined;
+  }
+  return {
+    transfer, syncToken, pixelFormat, timestamp, codedSize: { width, height },
+    visibleRect: { x, y, width: visibleWidth, height: visibleHeight },
+  };
+}
+
+/** Main is the only sender on the channel; a transfer without an identifier cannot be answered. */
+function parseSharedTextureTransfer(value: unknown): { id: number; message: SharedTextureTransferMessage | undefined } | undefined {
+  if (!isSharedTextureRecord(value) || typeof value.id !== 'number') return undefined;
+  const transfer = parseSharedTextureTransferData(value.transfer);
+  const { metadata } = value;
+  return { id: value.id, message: transfer === undefined || typeof metadata !== 'string' ? undefined : { id: value.id, transfer, metadata } };
+}
+
+/** The Host serializes metadata with JSON.stringify, and Main forwards the text; an empty text carries no metadata. */
+function parseSharedTextureMetadata(text: string): { value: unknown } | undefined {
+  if (text === '') return { value: null };
+  try {
+    return { value: JSON.parse(text) };
+  } catch (_invalidJson) {
+    return undefined;
+  }
+}
+
+/**
+ * Receive Main's texture transfers and return the operations exposed as
+ * dshDesktop.textures (upstream apps/desktop/src/shared-texture/preload.ts inlined
+ * because the sandboxed preload build is a self-contained CJS file). For each texture
+ * the document reports its import result to Main at once, and its release only after
+ * the consumer released the lease and the GPU work that used the texture completed.
+ * A transfer whose metadata is not JSON, or that arrives while no consumer is
+ * registered, is refused before import, so Main releases it at once.
+ * @param ipc - The application preload's ipcRenderer.
+ * @returns Texture consumption; native handles stay in Electron.
+ */
+function createSharedTextureClientExport(ipc: SharedTextureRendererIpc): SharedTextureClientExport {
+  let listener: ((lease: SharedTextureLease) => void) | undefined;
+  const report = (id: number, result: SharedTextureRendererImport): void => {
+    ipc.send(DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTextureImported, id, result);
+  };
+  ipc.on(DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTexture, (_event, value: unknown) => {
+    const parsed = parseSharedTextureTransfer(value);
+    if (parsed === undefined) {
+      console.error('Desktop shared texture: ignored a transfer without an identifier');
+      return;
+    }
+    const { id, message } = parsed;
+    if (message === undefined) {
+      report(id, { error: 'Invalid shared-texture transfer' });
+      return;
+    }
+    const metadata = parseSharedTextureMetadata(message.metadata);
+    if (metadata === undefined) {
+      report(id, { error: 'Shared-texture metadata is not valid JSON' });
+      return;
+    }
+    const consumer = listener;
+    if (consumer === undefined) {
+      report(id, { error: 'Shared textures have no consumer' });
+      return;
+    }
+    let imported: Electron.SharedTextureImportedSubtle | undefined;
+    try {
+      const finished = sharedTexture.subtle.finishTransferSharedTexture(message.transfer);
+      imported = finished;
+      report(id, finished.getFrameCreationSyncToken());
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (imported === undefined) report(id, { error: text });
+      else {
+        try { report(id, { error: text, invalidated: true }) } finally { imported.release(); }
+      }
+      return;
+    }
+    if (imported === undefined) return;
+    const texture = imported;
+    let frame: VideoFrame | undefined;
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      frame?.close();
+      texture.release(() => { ipc.send(DESKTOP_SHARED_TEXTURE_CHANNELS.sharedTextureReleased, id); });
+    };
+    try {
+      frame = texture.getVideoFrame();
+      consumer({ metadata: metadata.value, frame, release });
+    } catch (error) {
+      release();
+      throw error;
+    }
+  });
+  return {
+    onFrame(next) {
+      if (listener !== undefined) throw new Error('Shared textures already have a consumer');
+      listener = next;
+      return () => {
+        if (listener === next) listener = undefined;
+      };
+    },
+  };
+}
+
 /** Expose the upstream desktop carrier (apps/desktop/src/preload-app.ts
  *  createProductApi): rc.2 official client families read
- *  globalThis.dshDesktop.keyboard/shortcuts/updates. Installed before the
+ *  globalThis.dshDesktop.keyboard/shortcuts/updates/textures. Installed before the
  *  bridge payload is requested because the official shell constructs its
  *  shortcuts service during boot, not after info hydration. */
 function exposeDesktopCarrier(): void {
@@ -1282,6 +1853,34 @@ function exposeDesktopCarrier(): void {
     updates: desktopUpdatesApi(),
     keyboard: keyboardApi(),
     shortcuts: shortcutsApi(),
+    // Desktop file actions/drag (upstream preload-app.ts:20-36; Swift shim
+    // implements the same dshDesktop members through artifactTransfer).
+    fileActions: {
+      save: (request: unknown) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileSave, request),
+      // Chamber compatibility extension (Swift shim desktopFileActions.reveal): the
+      // official file-actions upstream has no reveal member; the renderer tries it
+      // before falling back to remote.desktopFiles.open({action:'reveal'}).
+      reveal: (path: string) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileReveal, path),
+      readClipboardImage: (url: string) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.clipboardImageRead, url),
+    },
+    fileDrag: {
+      prepare: (source: unknown, requestId: string) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragPrepare, source, requestId),
+      cancel: (requestId: string) => {
+        void ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragCancel, requestId).catch(() => {
+          // Main-process shutdown cancels any remaining preparations.
+        });
+      },
+      start: (handle: unknown) => ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragStart, handle),
+      release: (handle: unknown) => {
+        void ipcRenderer.invoke(DESKTOP_FILE_CHANNELS.fileDragRelease, handle).catch(() => {
+          // Main-process shutdown also releases every prepared file.
+        });
+      },
+    },
+    // Windows shared textures (design 23 §3): Electron-only carrier member; the Swift
+    // shim intentionally does not expose dshDesktop.textures. Transfers arrive on
+    // dsh-desktop:shared-texture and import/release reports go back to Main.
+    textures: createSharedTextureClientExport(ipcRenderer),
     // Official feedback questionnaire (apps/desktop/src/preload-app.ts): the
     // machine description rides the existing info payload, read on demand so the
     // carrier still installs before hydration.
@@ -1332,10 +1931,10 @@ function exposeHostPaths(): void {
  *  before the document root exists. */
 function syncNativeTheme(): void {
   // Upstream syncNativeTheme() (apps/desktop/src/preload-theme.ts): the Web UI writes
-  // html[data-ds-theme-source]; the bootstrap mirrors it to the host so window chrome
-  // follows the APP palette instead of the OS appearance ('system' keeps following the
-  // OS). Bootstrap-internal: not part of the page's dshChamber surface.
-  if (process.platform !== 'darwin') return;
+  // html[data-ds-theme-source]; the bootstrap mirrors it to the host on EVERY platform
+  // so native chrome — including the Windows titleBarOverlay — and prefers-color-scheme
+  // queries follow the APP palette instead of the OS appearance ('system' keeps
+  // following the OS). Bootstrap-internal: not part of the page's dshChamber surface.
   if (typeof document === 'undefined' || document === null || document.documentElement === undefined) return;
   if (typeof MutationObserver === 'undefined') return;
   const attribute = 'data-ds-theme-source';
@@ -1356,15 +1955,11 @@ function markDocumentPlatform(): void {
   // A host without a document (text-level test harnesses) skips: a real renderer
   // always has the root, which is what upstream assumes too.
   if (typeof document === 'undefined' || document === null || document.documentElement === undefined) return;
-  // The darwin window carries the sidebar material (main.ts's darwin branch: vibrancy
-  // 'sidebar' + transparent background), so the page's "yield the fill to the material"
-  // rules must apply: they are gated on this marker, never on data-platform alone
-  // (renderer/styles.css, the self-built sidebar). Twin of the Swift shim's mark
-  // (bridge-shim.js `dataset.windowVibrancy = 'true'`), locked by upstream-seats S-55
-  // and the macOS CrossLanguageLockstepTests.
+  // Electron is Windows-only (macOS/Linux Electron removed). Only data-platform is
+  // written here — the window-vibrancy marker
+  // belongs to the Swift shell's shim (bridge-shim.js), never to Electron.
   const mark = () => {
     document.documentElement.dataset.platform = process.platform;
-    if (process.platform === 'darwin') document.documentElement.dataset.windowVibrancy = 'true';
   };
   const root = document.documentElement;
   if (root === null) window.addEventListener('DOMContentLoaded', mark);
@@ -1435,6 +2030,8 @@ requestAppInfo().then(
       notifications: notificationsApi(),
       badge: badgeApi(),
       forward: forwardApi(),
+      browser: browserApi(),
+      sessionTodoMenu: sessionTodoMenuApi(),
     });
   },
   (err: unknown) => {
@@ -1455,6 +2052,8 @@ requestAppInfo().then(
       notifications: notificationsApi(),
       badge: badgeApi(),
       forward: forwardApi(),
+      browser: browserApi(),
+      sessionTodoMenu: sessionTodoMenuApi(),
     });
   },
 );

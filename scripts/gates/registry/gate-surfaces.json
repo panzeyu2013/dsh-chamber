@@ -1025,23 +1025,7 @@
       "reason": "Release uses exact-commit XCTest evidence from test-macos on main."
     },
     {
-      "id": "macos.directory-lock",
-      "title": "Darwin directory lock",
-      "command": "test:macos-lock",
-      "modes": [
-        "tests"
-      ],
-      "tier": "test",
-      "surfaces": {
-        "local": true,
-        "ci": true,
-        "release": false
-      },
-      "platform": "darwin",
-      "reason": "Release uses exact-commit directory-lock evidence from test-macos on main."
-    },
-    {
-      "id": "macos.renderer-build",
+      "id": "renderer.build",
       "title": "Renderer build (shell index + assets)",
       "command": "pnpm run build:renderer",
       "modes": [
@@ -1053,8 +1037,23 @@
         "ci": true,
         "release": true
       },
-      "platform": "darwin",
       "coveredBy": "ci.yml test-linux-build and release.yml validation/build-swift"
+    },
+    {
+      "id": "packaging.electron-artifacts",
+      "title": "Electron compiled artifacts smoke (control-plane boot + preload surface)",
+      "command": "node scripts/gates/checks/verify-electron-artifacts.mjs",
+      "modes": [
+        "static"
+      ],
+      "tier": "policy",
+      "surfaces": {
+        "local": true,
+        "ci": true,
+        "release": false
+      },
+      "reason": "Windows Electron is active (design 23): the compiled-artifact smoke runs on the push path on both the generic Linux build leg (ci.yml test-linux-build after build:preload + build:control-plane) and the Windows packaging leg (test-windows-pack after build:desktop), and locally; release validation does not build these artifacts (the release build-windows leg verifies its own package with verify-windows-pack), so the release surface is omitted. It loudly SKIPs when both compiled artifacts are absent and fails hard on a partial build.",
+      "coveredBy": "ci.yml test-linux-build and test-windows-pack: Electron compiled artifacts smoke (control-plane boot + preload surface)"
     }
   ]
 }

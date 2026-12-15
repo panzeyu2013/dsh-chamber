@@ -54,8 +54,10 @@ test('the shipped registry resolves to the documented per-mode counts', () => {
     return [modes.static.length, modes.typecheck.length, modes.tests.length, modes.full.length]
   }
   // static includes payload.bridge-manifest (emit-bridge-manifest --check): keep the counts golden in sync.
-  assert.deepEqual(counts('linux'), [24, 18, 22, 64], 'linux mode counts drifted: a gate was added/removed without updating this golden')
-  assert.deepEqual(counts('darwin'), [24, 18, 25, 67], 'darwin mode counts drifted')
+  // renderer.build is cross-platform (the macOS-only platform filter was removed):
+  // it runs locally on Linux and in ci.yml test-linux-build / release validation.
+  assert.deepEqual(counts('linux'), [25, 18, 23, 66], 'linux mode counts drifted: a gate was added/removed without updating this golden')
+  assert.deepEqual(counts('darwin'), [25, 18, 24, 67], 'darwin mode counts drifted')
   const linux = deriveModes(registry, { platform: 'linux' })
   assert.deepEqual(linux.full, [...linux.static, ...linux.typecheck, ...linux.tests], 'full must be exactly static+typecheck+tests')
 })
@@ -70,18 +72,22 @@ test('the gate identity surface is a golden (id -> command, and the proof set)',
   const registry = loadGateRegistry()
   const pairs = registry.gates.map(gate => gate.id + ' ' + gate.command)
   const hash = createHash('sha256').update(JSON.stringify(pairs)).digest('hex').slice(0, 16)
-  assert.equal(hash, '5e153384997d57a0', 'the gate identity or declaration order changed: update this golden in the same change')
+  assert.equal(hash, '4fecb9f45e22b4ac', 'the gate identity or declaration order changed: update this golden in the same change')
   assert.deepEqual(proofGateIds(registry), ['policy.workflow-pins', 'upstream.registry', 'upstream.anchors'],
     'the proof set is a release contract; changing it must be a deliberate edit of this assertion')
 })
 
-test('the archived Electron packaging gates are not part of the default gate set', () => {
-  // The Electron compiled-artifact smoke and the preload build stay in the tree as
-  // archived tools; the default tests mode must not run them (frozen-surface registry).
+test('the removed macOS Electron preload gate stays out; the compiled-artifact smoke is restored for Windows Electron', () => {
+  // macOS Electron support was removed (2026-12): the old macos-scoped ids must
+  // stay out; the Windows Electron leg restores the compiled-artifact smoke as a
+  // local/push-path gate (release validation does not build these artifacts).
   const registry = loadGateRegistry()
-  for (const id of ['macos.preload-build', 'macos.electron-artifacts']) {
-    assert.equal(registry.gates.some(gate => gate.id === id), false, id + ' must stay out of the gate registry while the Electron flavor is frozen')
-  }
+  assert.equal(registry.gates.some(gate => gate.id === 'macos.preload-build'), false, 'macos.preload-build must not return after macOS Electron removal')
+  assert.equal(registry.gates.some(gate => gate.id === 'macos.electron-artifacts'), false, 'the removed macOS-scoped id must not return')
+  const gate = registry.gates.find(candidate => candidate.id === 'packaging.electron-artifacts')
+  assert.ok(gate, 'the Electron compiled-artifact smoke gate must be registered for the active Windows Electron leg')
+  assert.equal(gate.command, 'node scripts/gates/checks/verify-electron-artifacts.mjs')
+  assert.equal(gate.surfaces.release, false, 'release validation does not build compiled Electron artifacts; build-windows verifies its own package')
 })
 test('a proof gate must be placed on release validation, on a legal ci job and on both surfaces', () => {
   const base = {

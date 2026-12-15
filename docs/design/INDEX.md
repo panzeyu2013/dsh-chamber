@@ -36,9 +36,9 @@
 | 07 | [07-models-params.md](./client/07-models-params.md) | deferred | 模型额外参数与默认推理等级（deferral 记录） | client |
 | 09 | [09-client-plugin-runtime-loading.md](./client/09-client-plugin-runtime-loading.md) | current | 每实例客户端插件运行时加载、活实例热同步、信任边界 | renderer |
 | 15 | [15-chamber-settings-page.md](./client/15-chamber-settings-page.md) | current | Chamber 设置呈现：settings 壳固定入口、全局/实例配置分离 | client |
-| 19 | [19-notifications.md](./client/19-notifications.md) | current | 桌面通知与未读徽标；Swift 原生边沿投影，Electron 呈现腿归档 | renderer / desktop |
+| 19 | [19-notifications.md](./client/19-notifications.md) | current | 桌面通知与未读徽标；Swift macOS 与 Windows Electron 原生边沿投影（design 23） | renderer / desktop |
 | 26 | [26-page-channel.md](./client/26-page-channel.md) | current | 页面级多路复用通道：长活流、instanceId、信用窗口、I-1、HTTP 预算 | control-plane |
-| 28 | [28-remote-browser.md](./client/28-remote-browser.md) | current | 右栏浏览器 v3：Swift 原生 guest 载体（每 tab 子 WKWebView）+ SSH 反代 alias | client-ui-browser |
+| 28 | [28-remote-browser.md](./client/28-remote-browser.md) | current | 右栏浏览器 v3：Swift WKWebView / Windows Electron WebContentsView guest 载体 + SSH 反代 alias | client-ui-browser |
 
 ## desktop — 桌面壳与系统集成
 
@@ -46,7 +46,9 @@
 |---|---|---|---|---|
 | 16 | [16-vscode-deeplink.md](./desktop/16-vscode-deeplink.md) | current | VS Code OS 深链：`dsh-chamber://` → 远端目录；主进程注册表与可用性探测 | desktop |
 | 20 | [20-open-in-registry.md](./desktop/20-open-in-registry.md) | current | open-in 打开面（fork & supersede 官方两份）：seed 宿主半 + 客户端插件超集 | desktop |
-| 25 | [25-macos-swift-native-shell.md](./desktop/25-macos-swift-native-shell.md) | current（唯一出货 flavor） | macOS Swift 原生壳：WKWebView + Node sidecar、A/B 桥、目录锁、原生边沿 | desktop |
+| 11 | [11-auto-update.md](./desktop/11-auto-update.md) | current（Windows Electron 腿） | Electron 更新链（Windows 现行；macOS Electron 与 Linux Electron 均已移除）；macOS Swift 更新见 [25 §7](./desktop/25-macos-swift-native-shell.md) | desktop |
+| 23 | [23-windows-support.md](./desktop/23-windows-support.md) | current | Windows Electron 壳（Electron 仅 Windows）：上游对齐、进程内共享宿主、A 桥/HostEdges、Windows 平台适配、打包与发布；macOS 仅 Swift，Linux Electron 已移除 | desktop |
+| 25 | [25-macos-swift-native-shell.md](./desktop/25-macos-swift-native-shell.md) | current（macOS 唯一出货 flavor） | macOS Swift 原生壳：WKWebView + Node sidecar、A/B 桥、目录锁、原生边沿；macOS Electron 已移除；Electron 仅支持 Windows | desktop |
 
 ## plugins — 实例内 chamber 宿主包
 
@@ -54,14 +56,6 @@
 |---|---|---|---|---|
 | 08 | [08-git-worktree-plugin.md](./plugins/08-git-worktree-plugin.md) | current（opt-in） | Git worktree 插件：seed host Remote + 打包客户端插件 + `sidebar.workspace.git` 座位 | client-ui-git |
 | 24 | [24-archived-session-cleanup.md](./plugins/24-archived-session-cleanup.md) | current | 已归档会话内容清理 `archiveCleanup/{probe,purge}` 与归档管理器 | seed-archive-cleanup |
-
-## archive — 冻结归档
-
-| ID | 文档 | 状态 | 主题 | Owner |
-|---|---|---|---|---|
-| 11 | [11-auto-update.md](./archive/11-auto-update.md) | archived | Electron 更新链，现行 Swift 更新见 [25 §7](./desktop/25-macos-swift-native-shell.md) | desktop |
-| 22 | [22-linux-desktop.md](./archive/22-linux-desktop.md) | archived | Linux 桌面支持（Electron 冻结） | archive |
-| 23 | [23-windows-support.md](./archive/23-windows-support.md) | archived | Windows 支持（Electron 冻结） | archive |
 
 ## 决策记录
 

@@ -53,11 +53,22 @@ test('退避：×2 封顶 maxBackoff，抖动在 ±jitter 内，且不低于下�
   assert.equal(nextCheckDelay({ attempt: 0, config, random: noJitter }), 600_000)
   assert.equal(nextCheckDelay({ attempt: 1, config, random: noJitter }), 1_200_000)
   assert.equal(nextCheckDelay({ attempt: 2, config, random: noJitter }), 2_400_000)
-  assert.equal(nextCheckDelay({ attempt: 3, config, random: noJitter }), 3_600_000, '封顶 1h')
-  assert.equal(nextCheckDelay({ attempt: 9, config, random: noJitter }), 3_600_000)
+  // 封顶后的抖动区间 = [0.8×maxBackoff, maxBackoff]；0.5 是对称中点。
+  assert.equal(nextCheckDelay({ attempt: 3, config, random: noJitter }), 3_240_000, '封顶后抖动区间止于 1h')
+  assert.equal(nextCheckDelay({ attempt: 9, config, random: noJitter }), 3_240_000)
   // 抖动边界：random=0 → -jitter；random→1 → +jitter。
   assert.equal(nextCheckDelay({ attempt: 0, config, random: () => 0 }), 480_000)
   assert.equal(nextCheckDelay({ attempt: 0, config, random: () => 1 }), 720_000)
+  // 封顶时抖动上界也不得超过 maxBackoffMs（上游：maxBackoffMs caps the final randomized delay）。
+  assert.equal(nextCheckDelay({ attempt: 3, config, random: () => 0 }), 2_880_000)
+  assert.equal(nextCheckDelay({ attempt: 3, config, random: () => 1 }), 3_600_000, '退避封顶后 +jitter 不得越过 1h')
+  assert.equal(nextCheckDelay({ attempt: 9, config, random: () => 1 }), 3_600_000)
+  for (const attempt of [0, 1, 2, 3, 9]) {
+    for (const roll of [0, 0.5, 1]) {
+      const delay = nextCheckDelay({ attempt, config, random: () => roll })
+      assert.ok(delay <= config.maxBackoffMs && delay >= 1_000, 'delay must stay inside [1s, maxBackoff]')
+    }
+  }
   // 下限：jitter=1 时 base - base = 0 → 必须抬到 1s（绝不热循环）。
   assert.equal(
     nextCheckDelay({ attempt: 0, config: { intervalMs: 1_000, maxBackoffMs: 1_000, jitter: 1 }, random: () => 0 }),

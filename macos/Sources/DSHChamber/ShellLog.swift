@@ -7,10 +7,11 @@
 //  可看）；启动、sidecar spawn/退出、导航失败、更新相位、退出链关键点都写一份
 //  到磁盘，排障时可考古。
 //
-//  路径与 Electron 侧的关系：
-//    - 双 flavor 共享同一个 userData 根（PackagedLayout.userDataDir；design 25
-//      §6.1 同根不变量，chamber-lock.test.ts 锁步）；
-//    - Electron 侧自身唯一的日志目录是控制面管理的
+//  路径与 Windows Electron 侧的关系：
+//    - Swift 打包根与 Windows Electron 的 userData 拼写同根
+//      （PackagedLayout.userDataDir；design 25 §6.1 同根不变量，Swift 布局测试锁步；
+//      macOS 仅 Swift 壳（Electron 仅支持 Windows））；
+//    - Windows Electron 侧自身唯一的日志目录是控制面管理的
 //      <userData>/state/host-logs/<port>.log（packages/control-plane/src/
 //      host-logs.ts LOG_DIR = 'host-logs'；packages/desktop/electron/main.ts 传
 //      stateDir = stateRootDir(userData) = <userData>/state）。那是**被管理 dsh
@@ -18,7 +19,7 @@
 //      原生壳没有那条管道（它自己就是 sidecar 的父进程），不能把壳日志塞进
 //      按端口寻址的 host-logs 里冒充宿主日志。
 //    - 因此壳自身日志用同根下的独立目录：<userData>/logs/shell.log。
-//      Electron 无对应文件（该不对称已登记），这是新增的原生面，不冲突。
+//      Windows Electron 无对应文件（该不对称已登记），这是新增的原生面，不冲突。
 //
 //  纪律：大小上限 + 单份轮转（shell.log → shell.log.1），
 //  失败静默降级为 stdout（日志写不进去绝不能成为新的致命面）；0600/0700；
@@ -53,7 +54,7 @@ public final class ShellLog {
     /// unanswered ping(s)`）会丢失，事故只能靠猜。
     ///
     /// 用独立文件而不并入 shell.log：sidecar 日志的量级与轮转需求与壳
-    /// 自身日志不同，混写会让 256 KiB 轮转把壳日志顶掉（Electron 侧对偶 =
+    /// 自身日志不同，混写会让 256 KiB 轮转把壳日志顶掉（Windows Electron 侧对偶 =
     /// 控制面自己的 `<stateDir>/logs/control-plane.log`）。
     public static let sidecar = ShellLog()
 

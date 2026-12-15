@@ -1,6 +1,6 @@
 # 14 · 睡眠/后台常驻（窗口收起而 dsh 继续运行）
 
-> **状态：现行（v1 范围）**——窗口隐藏/关闭到托盘时，**本地 dsh 实例、远程隧道、控制面全部继续运行**（长时间任务进行中收起窗口不被中断），OS 睡眠唤醒后快速恢复，可选登录自启后台常驻。本文是睡眠/后台常驻的契约（关窗行为、托盘、退出确认、唤醒恢复与连接活性、防休眠、登录自启、设置权威边界）。**实现面口径（2026-11 用户裁决）**：现行壳 = macOS Swift 原生壳 + 打包 Node sidecar（[25-macos-swift-native-shell.md](../desktop/25-macos-swift-native-shell.md)）；本设计的设置/退出决策纯函数（`packages/desktop/chamber-settings.ts` 等）两 flavor 共享，文中 Electron / `main.ts` 实现细节为归档参考（[../progress/electron-frozen.md](../../progress/electron-frozen.md)）。
+> **状态：现行（v1 范围）**——窗口隐藏/关闭到托盘时，**本地 dsh 实例、远程隧道、控制面全部继续运行**（长时间任务进行中收起窗口不被中断），OS 睡眠唤醒后快速恢复，可选登录自启后台常驻。本文是睡眠/后台常驻的契约（关窗行为、托盘、退出确认、唤醒恢复与连接活性、防休眠、登录自启、设置权威边界）。**实现面口径（2026-12 用户裁决）**：macOS 现行壳 = macOS Swift 原生壳 + 打包 Node sidecar（[25-macos-swift-native-shell.md](../desktop/25-macos-swift-native-shell.md)）；Windows 现行壳 = Electron（[design 23](../desktop/23-windows-support.md)；Electron 仅支持 Windows）；macOS Electron 与 Linux Electron 支持均已移除（[ADR-0008](../decisions/0008-remove-macos-electron-keep-linux.md)、[ADR-0009](../decisions/0009-remove-linux-electron-windows-only.md)）；本设计的设置/退出决策纯函数（`packages/desktop/chamber-settings.ts` 等）两 flavor 共享，文中 Electron / `main.ts` 实现细节随 Windows Electron 腿现行（[../progress/electron-frozen.md](../../progress/electron-frozen.md) 登记范围）。
 
 ---
 
@@ -8,10 +8,10 @@
 
 | 项 | 事实 | 证据 |
 |---|---|---|
-| 进程拓扑 | 控制面（`createControlPlane`）、transport-manager 与全部 dsh 子进程都由**打包 Node sidecar** 持有（共享 `host-assembly`）；Swift 窗口只是视图 | `packages/desktop/sidecar-ctx.ts`、`host-assembly.ts`（Electron 归档面：`electron/main.ts`） |
+| 进程拓扑 | 控制面（`createControlPlane`）、transport-manager 与全部 dsh 子进程都由**打包 Node sidecar** 持有（共享 `host-assembly`）；Swift 窗口只是视图 | `packages/desktop/sidecar-ctx.ts`、`host-assembly.ts`（Windows Electron 腿：`electron/main.ts`） |
 | 断链恢复 | **已具备**：transport-manager jittered 指数退避重连 + 慢速重探（隧道断线自动恢复）；dsh-client-connection 原生 connect/pump/reconnect 循环（长活流断线自动重连） | `transport-manager.ts`（重连状态机）；`dsh-client-connection/src/client/connection.ts`（connect/pump/reconnect） |
-| 托盘 | 打包态防御式最小托盘/状态项：tooltip + 「显示窗口/退出」，无状态投影、无设置 | Swift `AppDelegate.swift`（`statusItem`）；Electron 归档面 `electron/main.ts`（`maybeCreateTray`） |
-| 退出清理所有权 | 退出链 single-flight 完整 dispose 插件同步/本地插件子进程、传输层、控制面与 runtime 工作 | `sidecar-entry.ts` / `host-exit.ts`（两 flavor 共享退出链）；Electron 归档面 `will-quit` |
+| 托盘 | 打包态防御式最小托盘/状态项：tooltip = 产品名；菜单 = 显示窗口 / 会话待办快照（仅有内容时）/ 退出；无独立状态投影/无设置（快照来自当前可信文档，§D3） | Swift `AppDelegate.swift`（`statusItem`）；Windows Electron 腿 `electron/main.ts`（`maybeCreateTray`、`refreshTrayMenu`）+ `electron/session-todo-menu.ts` |
+| 退出清理所有权 | 退出链 single-flight 完整 dispose 插件同步/本地插件子进程、传输层、控制面与 runtime 工作 | `sidecar-entry.ts` / `host-exit.ts`（两 flavor 共享退出链）；Windows Electron 腿 `will-quit` |
 
 **结论**：进程拓扑与断链自愈已存在，本设计的全部内容都是**窗口生命周期与设置面**（关窗不杀进程、唤醒后复检连接、防休眠 / 登录自启 / 退出确认）——`hide` 窗口后没有任何东西需要额外保活。
 
@@ -20,13 +20,13 @@
 ### D1 关闭到托盘（v1 核心，跨平台一致）
 
 - 新设置 `windowCloseBehavior`（**用户可设**，settings 壳固定入口「通用」`__general`，设计 15 平铺形态）：`hide-to-tray`（默认，关窗 → 托盘，dsh 继续运行）/ `quit`（关窗 = 退出应用，与现状行为一致）。
-- 关窗裁决（行为契约）：设置 = hide-to-tray 且非显式退出 ⇒ **隐藏不销毁**；控制面/传输层/dsh 子进程继续运行（**Swift**：`windowShouldClose` 委托 core 决策后 `orderOut`，`MainWindowController.swift` / `AppDelegate.swift`；Electron 归档面：`close` + `preventDefault`/`hide`）。显式退出（托盘「退出」/ Cmd+Q / 应用菜单）走退出清理 single-flight：先阻止新的 runtime 启动并中止在途 runtime operation，再并行等待 plugin-sync/本地插件子进程、transport、control-plane、runtime installer 与在途 runtime transaction；有界超时 fail-loud，不留下孤儿进程（**Swift**：`QuitCoordinator.swift` → sidecar 退出链；Electron 归档面 `will-quit`）。**更新退出腿例外（[design 11](../archive/11-auto-update.md) §3）**：`quitAndInstall` 在 macOS 上**先关闭全部窗口、再退出**（`before-quit` 晚于关窗），因此关窗裁决还接收`updateRestartArmed`——更新重启已武装时 `shouldHideToTray` 恒 false，关窗必须真正关闭；被 hide 吞掉会截断安装/重启链，留下「无窗口仍在运行」的进程（Swift 更新安装链同样武装该门，design 25 §7）。
+- 关窗裁决（行为契约）：设置 = hide-to-tray 且非显式退出 ⇒ **隐藏不销毁**；控制面/传输层/dsh 子进程继续运行（**macOS Swift**：`windowShouldClose` 委托 core 决策后 `orderOut`，`MainWindowController.swift` / `AppDelegate.swift`；Windows Electron 腿：`close` + `preventDefault`/`hide`）。显式退出（托盘「退出」/ Cmd+Q / 应用菜单）走退出清理 single-flight：先阻止新的 runtime 启动并中止在途 runtime operation，再并行等待 plugin-sync/本地插件子进程、transport、control-plane、runtime installer 与在途 runtime transaction；有界超时 fail-loud，不留下孤儿进程（**macOS Swift**：`QuitCoordinator.swift` → sidecar 退出链；Windows Electron 腿 `will-quit`）。**Windows Electron 退出清理超时（`app.exit(1)` 前）、`fatalMainError` 与 `process.on('exit')` 兜底**均幂等释放 host-root 租约（`app.exit` 不保证 quit/exit 事件）；恢复重启/退出腿同样显式释放（design 23 §5）。**更新退出腿例外（[design 11](../desktop/11-auto-update.md) §3）**：更新退出链的 `quitAndInstall` 关闭全部窗口并退出（窗口 `close` 发生在退出路径内；Windows Electron 现行），因此关窗裁决还接收`updateRestartArmed`——更新重启已武装时 `shouldHideToTray` 恒 false，关窗必须真正关闭；被 hide 吞掉会截断安装/重启链，留下「无窗口仍在运行」的进程（Swift 更新安装链同样武装该门，design 25 §7）。
 - 设置为 `quit` 时，关窗与 `⌘Q` 一样走 D2 的本地任务检查。
 - Swift 在原生关窗时按 `windowCloseBehavior` 决定隐藏或退出。⌘W 优先执行当前页面的关闭命令。该命令请求关窗时也沿用同一策略。⌘R 整页重载。 [原生快捷键](../desktop/25-macos-swift-native-shell.md#513-关闭页面与录制快捷键)
-- **前置门控：hide-to-tray 仅在恢复入口可用时生效**：托盘/状态项缺失（图标资源缺失 → Electron 归档面 `maybeCreateTray` 跳过 / Swift `statusItem` 构造跳过）时，非 darwin 回退现状（关窗即退出，仍受 D2 确认保护）——**绝不允许窗口被隐藏后无任何恢复入口**。macOS 无托盘也安全（Dock 图标常驻可恢复，`recoveryAvailable` 恒 true，hide 是系统惯例）。
-- **隐藏窗口不消耗前台算力（行为契约）**：隐藏期 renderer 不得继续推进前台动画/发布——前台相位门 `packages/renderer/src/background-phase.ts#shouldRunBackgroundPhase` 必须生效。归档的 Electron 腿（`createMainWindow` webPreferences 不设置 `backgroundThrottling: false`）在 Electron 43.4.0 / Chromium 150 / M5 Pro 120 Hz 上的实测对照（**归档参考**）：
+- **前置门控：hide-to-tray 仅在恢复入口可用时生效**：托盘/状态项缺失（图标资源缺失 → Windows Electron 腿 `maybeCreateTray` 跳过 / Swift `statusItem` 构造跳过）时，非 darwin 回退现状（关窗即退出，仍受 D2 确认保护）——**绝不允许窗口被隐藏后无任何恢复入口**。macOS 无托盘也安全（Dock 图标常驻可恢复，`recoveryAvailable` 恒 true，hide 是系统惯例）。
+- **隐藏窗口不消耗前台算力（行为契约）**：隐藏期 renderer 不得继续推进前台动画/发布——前台相位门 `packages/renderer/src/background-phase.ts#shouldRunBackgroundPhase` 必须生效。Electron 腿（`createMainWindow` webPreferences 不设置 `backgroundThrottling: false`）在 Electron 43.4.0 / Chromium 150 / M5 Pro 120 Hz 上的实测对照（历史证据）：
   - 关闭节流的真实后果是 Electron **永久抑制隐藏态**（`disable_hidden_ = !backgroundThrottling_`，`shell/browser/api/electron_api_web_contents.cc`）：窗口隐藏后 rAF 仍 120/s、帧照画照交换、`document.visibilityState` 恒 `'visible'`、`visibilitychange` 0 次。于是 `packages/renderer/src/background-phase.ts#shouldRunBackgroundPhase` 的前台相位门控在Electron 上 **从不生效**，隐藏期 renderer CPU 最高 28.1%（上游常驻动画 19.0% + 发布 19.4%）。
-  - 恢复默认节流后同一测量台：隐藏期 rAF 0、CSS 动画暂停、`visibilitychange` 恢复，renderer CPU 0.0–0.1%；**网络流不受影响**（该轮实测的载体是页面 SSE；design 26 §D6 之后长活流走页面通道 WS，同为网络流、结论不变）（隐藏 9s 收 9/9 条、`maxGap` 1005ms、0 错误），唤醒后的连接复检走宿主事件（Swift：`didWakeNotification` → `__host.systemResume`；Electron 归档面 `powerMonitor.on('resume')`）→ `dsh-chamber:system-resume` 的推送（非计时器，不受节流影响）。被节流的只有<1s 定时器（100ms→1Hz；1s 保持 1Hz），3s/15s/30s/60s/120s 各档看门狗节奏不变。
+  - 恢复默认节流后同一测量台：隐藏期 rAF 0、CSS 动画暂停、`visibilitychange` 恢复，renderer CPU 0.0–0.1%；**网络流不受影响**（该轮实测的载体是页面 SSE；design 26 §D6 之后长活流走页面通道 WS，同为网络流、结论不变）（隐藏 9s 收 9/9 条、`maxGap` 1005ms、0 错误），唤醒后的连接复检走宿主事件（Swift：`didWakeNotification` → `__host.systemResume`；Windows Electron 腿 `powerMonitor.on('resume')`）→ `dsh-chamber:system-resume` 的推送（非计时器，不受节流影响）。被节流的只有<1s 定时器（100ms→1Hz；1s 保持 1Hz），3s/15s/30s/60s/120s 各档看门狗节奏不变。
   - **Swift 腿**：实机取证确认窗口隐藏时（未区分最小化与其他 Space）WebContent 仍 24–25% CPU 且 `document.visibilityState` 仍为 `visible`（WebKit 不把「不在可见 Space / 完全遮挡」映射到页面可见性）⇒ 宿主在可见性变化时向页面派发 `dsh-chamber:shell-visibility` 事件（`detail = {visible, occluded, active}`，覆盖 orderOut/最小化/Cmd+H/失去 key/遮挡与另一可见 Space/恢复/导航重放；`active = NSApp.isActive`、`occluded = visible && !window.occlusionState.contains(.visible)`；同值去重、失败 loud 不阻断、didFinish 首次注入并每次导航重放；旧壳缺 `active` 的回退见下条）；页面 `shell-visibility.ts` 归一后供 `background-phase.ts#shouldRunBackgroundPhase = document.visibilityState === 'visible' && isShellVisible()`（无事件默认可见，浏览器直开/SSR 保持旧行为），相位消费方统一经该门判定、不在消费方另开第二判断（`InstanceView` 的 1Hz 会话健康采样、`session-facts-source` 的静默对账、`use-shell-retry` 的图返回探针、**每源 mux 的 30s 基线对账**——隐藏/遮挡期只留 5 分钟自愈兜底，恢复边沿对每个观察者立即 `reconcile()` 补偿一轮——同经该门，见 §7「隐藏期不采样、不重臂」）；恢复补偿订阅同一事件的 visible 边沿（visible 且未遮挡）并与页面 visibilitychange 共用一轮去重（250ms），隐藏态没有页面事件也不会漏掉「恢复后补偿一轮」。**边界**：相位门同时停掉壳侧两个常驻定时器——6.7Hz 拖拽板轮询（停表，遮挡只停表、隐藏才清 drag 快照）与 1Hz 渲染看门狗（停表并 reset 证据），映射 = `ShellPhasePlan`，落点与取舍见 [design 25 §5.7](../desktop/25-macos-swift-native-shell.md)；边沿是主事实通道：可见边沿后 250ms 补读一次、停表期每 30s 低频补读兜底（同值命中派发去重，不成环），漏接的可见通知最多 30s 自愈。不断 vendor 会话流，隐藏壳的 WS/React 仍跑（design 06 §4.2 的隐藏壳降载裁决）。**验收**：手工清单归 §5；验收程序归 `docs/checklists/`。
   - **前台定时器**。[统一相位门](../../../packages/renderer/src/background-phase.ts)合并文档和宿主事件。隐藏或完全遮挡时，页面撤销会话采样、启动耗时显示、连接和注册表刷新、托管运行时探针、聚合与挂载检查、压力采样、图恢复探针以及订阅静默检查的周期表。连接与注册表共用一个周期，注册表仍要求监听已就绪。[Git 协调器](../plugins/08-git-worktree-plugin.md)消费同一相位。仅应用激活变化不会重启这些周期表。Markdown 解析与历史回填也只订阅实际前后台转换，原生消息与文档可见性事件报告同一变化时只处理一次。恢复时重新计时，共享补偿轮仍负责事实、连接和预热的错峰刷新。没有实时订阅的来源依赖轮询交付后台通知，保留其交付周期。
   - **Rejected alternatives（前台定时器）**。只在回调入口返回仍会按秒唤醒页面，还会漏掉两次采样之间的短暂遮挡。把所有网络时钟一起暂停会丢失后台完成通知。由每个周期任务在恢复时立即重拉又会重复现有的补偿轮。
@@ -40,28 +40,29 @@
   - **被否方案（可见性回执）**。若每次派发都等待前一份事实确认，挂起的隐藏页面会挡住真正的前台事件。复用已有回执观测耗时，不增加定时器或页面往返。
   - **Rejected alternatives（Swift 渲染看门狗）**。只门控宿主而保留页面自续链，窗口失活后仍可能执行页面定时器和帧回调。把宿主的每秒期限检查也变成探针，会增加 JS 求值和帧唤醒。只让 tick 提前返回会继续唤醒进程，并使旧证据可能跨激活期残留。仅停探针会留下已排队的重载。统一取消又会丢失真实 WebContent 终止后的恢复。
   - **keep-awake 条件**：`ProcessInfo.beginActivity` 只在 `keepAwake` 开启**且**窗口可见时持有；orderOut/最小化/切 Space（遮挡）后释放、恢复可见重新持有；默认 off 与启动期 reconcile 语义不变（[design 25 §5 E7](../desktop/25-macos-swift-native-shell.md)）。
-  - **Rejected alternatives（Electron 归档面）**：① 保留 `backgroundThrottling: false` + 新增「窗口隐藏」IPC 推送由渲染侧暂停动画/发布——多一条宿主桥面（preload / bridge manifest / 锁步测试）而收益已被恢复节流完全覆盖（隐藏期已是 0.0%），故不采纳；② 运行时`webContents.backgroundThrottling = true`——实测对**已隐藏**窗口不生效（rAF 仍120/s、`visibilityState` 仍 visible），只在建窗时有效，故不作为恢复手段。
+  - **Rejected alternatives（Windows Electron 腿）**：① 保留 `backgroundThrottling: false` + 新增「窗口隐藏」IPC 推送由渲染侧暂停动画/发布——多一条宿主桥面（preload / bridge manifest / 锁步测试）而收益已被恢复节流完全覆盖（隐藏期已是 0.0%），故不采纳；② 运行时`webContents.backgroundThrottling = true`——实测对**已隐藏**窗口不生效（rAF 仍120/s、`visibilityState` 仍 visible），只在建窗时有效，故不作为恢复手段。
   - **恢复错峰**：统一可见相位恢复后给界面一次绘制机会。先推进 watchdog 与屏上、本地 facts，其他来源依次对账。连接、注册表与托管运行时刷新随后启动，探针提交后才推进预热。mux 在同一连接世代至多发出一条 baseline，在途后收到的新事件引发有界重采样。后台 `session/follow` 按队列间隔至少 120 ms 打开，最多持有两个首包名额，名额在首次交付、流结束或 1.2 秒保护到期时归还。有会话需求的请求进入来源队列后，屏上、选中及本地来源立即派发，等待中的来源一旦选中也立即放行。`session/control` 的来源事实独立派发。
   - **Rejected alternatives（恢复错峰与后台打开 pacing）**：① 恢复时一次性并行推进全部来源（主线程与宿主请求波峰值最高，正是要削的突发）；② 只恢复屏上来源、其余留到下次激活（隐藏源事实陈旧窗口变大）；③ 用固定 delay 线性串联（无自适应，来源多时总时长线性增长；改为事件门 + 有界名额 + 1.2s 首包保护）；④ 后台 `session/follow` 不设名额（冷启动/恢复波占满宿主打开预算）。
   - **Rejected alternatives（Swift 隐藏态）**：① 只读 `document.visibilityState`——另一可见 Space/完全遮挡下 WebKit 仍报 visible（实机证据），门不生效；② 私有 SPI 改 WKWebView 可见性/节流——非公开面、升级即碎；③ 隐藏期暂停/断开每壳 vendor 会话流——与「会话保活」及「mounted shell 是行权威」冲突（design 06 §4.2），需产品裁决，不采纳；④ 隐藏/电池时把刷新率降回 60fps——建页后改 `PreferPageRenderingUpdatesNear60FPSEnabled` 实测不生效（[design 25 §5.1](../desktop/25-macos-swift-native-shell.md)），不采纳；⑤ 遮挡即释放（隐藏后销毁 WKWebView、恢复时重建重载）——通知与徽标的**事件判定**由页面计算（`use-notifications`/`use-badge-count`，主进程只裁决投递），而控制面不消费宿主帧（根 [`AGENTS.md`](../../../AGENTS.md) 的边界），释放整页等于把 facts 消费搬进宿主：成本高一个数量级；且壳常驻本身已由 [design 05 §4.1](../control-plane/05-connection-manager.md) 裁定为 keep-all（无常规空闲退役），故不采纳；⑥ 隐藏期完全停止页面定时器（clearInterval）——恢复后需要重建定时器与一次性补采，反而引入漏采窗口，改为「每条拍过统一门、间隔保留」。
-- `showMainWindow()` 保留：隐藏 ≠ 销毁，`activate` / `second-instance` /托盘点击 → `show()+focus()`；销毁后才走重建分支（现有逻辑已覆盖）。
+- `showMainWindow()` 保留：隐藏 ≠ 销毁，`activate` / `second-instance` /托盘点击 → `show()+focus()`；销毁后才走重建分支（现有逻辑已覆盖）。Windows Electron 主窗以 `show:false` 隐藏创建，只在首个 `ready-to-show` 显示一次（隐藏到托盘后的 reload/导航不重新显示；加载失败未就绪不显示，走既有 fatal/恢复框）；`webPreferences` 显式 `webSecurity:true` / `devTools:true`、无 `webviewTag`（design 23 §2）。
 
 ### D2 退出确认（quitRisk 投影）
 
-- `quitConfirmation` 默认开启。普通退出读取本地宿主的实时任务状态，提示运行中的代理（含子代理和待审批回合）、排队的下一步或下一轮消息、运行中或正在停止的后台任务，以及已加载会话中仍在计时的定时提醒。提示列出实际受影响的类别。仅有远程工作时直接退出。关窗隐藏只取窗口设置。失去本地任务事实时，提示继续等待或强制退出。
-- Sparkle 正在下载或已暂存更新时，退出也走 [安装前检查](../desktop/25-macos-swift-native-shell.md#update-task-protection)，即使普通退出确认已关闭。安装前检查成功触发的退出使用已确认分支。
+- `quitConfirmation` 默认开启。普通退出读取本地宿主的实时任务状态（两 flavor 共用 `local-task-protection.ts` 的 `inspect('quit', updatePending)`：activeTasks / scheduledTasks / installToken；不再用 `computeQuitRisk`、`localRunning` 或进程/页面列表推断），提示运行中的代理（含子代理和待审批回合）、排队的下一步或下一轮消息、运行中或正在停止的后台任务，以及已加载会话中仍在计时的定时提醒。提示列出实际受影响的类别。仅有远程工作时直接退出。关窗隐藏只取窗口设置。失去本地任务事实时，提示继续等待或强制退出。
+- Sparkle 正在下载或已暂存更新时，Windows Electron 的 update-downloaded 退出路径走[安装前检查](../desktop/25-macos-swift-native-shell.md#update-task-protection)（`inspect('quit', updatePending)` → 用户确认 → `prepare(installToken)`），即使普通退出确认已关闭；用户显式点 [重启并安装] 走 `authorizeInstall` 的 `inspect('inspect', true)`（仅 activeTasks，不含定时提醒，见 design 11 §3 / design 23 §6）。安装前检查成功触发的退出使用已确认分支；用户在任务保护确认框取消返回 `update-tasks-cancelled`（Swift nil 同义），控制器静默释放请求，不写失败行、不假成功，并调用 `cancel(installToken)` 清理 local-task-protection 的 inspection / preparing / handoff 状态。`before-quit` 最终放行前由 `quit-update-race.ts` 重采样 updateDownloadReady 与 install-prepared：late 待装未准备则 reset 单飞并 `app.quit()` 重入一次完整 `inspect('quit', true)`/确认/prepare，二次仍竞态则 block + `showUpdateTaskRefusal('update-tasks-changed')` 并保持/显示窗口；取消/失败/被取代分支复位 once guard；`inspect('quit', updatePending=false)` 失败后用户选 Force 的分支同样走 `finalizeAllowQuit(true)` 重采样（不再直接 `quitConfirmed`）；系统结束/SIGTERM 的 `superseded`/`resumeSupersededQuit` 既有豁免不变（仍置 quitRequested/quitConfirmed 并重入 quit；design 23 §8 F24 记录清理链期间新完成下载的极窄残余）。
+- **恢复动作任务保护**：Windows Electron 的恢复框动作（退出/重启/安全模式重启/禁用插件）同样经 `local-task-protection`：`inspect('quit', true)`（含定时提醒；恢复退出若有 updatePending 取 installToken）→ 有活动/定时任务或禁用插件时确认（restart/safe 用重启确认、disable-plugins 用 profile 确认、updatePending 退出用更新任务确认；默认安全项=取消/稍后）→ `prepare(token)` → 清理链/重启/插件恢复。非退出恢复动作在更新待装（updateDownloadReady）、安装授权在途、退出确认/退出在途时拒绝并回恢复框显示 `recoveryWaitForUpdate`；恢复退出在更新待装时走安装前检查并在清理后走正常 quit（exit 0）以安装更新、在安装授权/退出确认在途时拒绝；恢复侧在 confirm 后、prepare 前并清理后再采样 live `updateDownloadReady`：非退出动作发现待装即拒绝并回恢复框显示 `recoveryWaitForUpdate`；恢复退出清理链后以 `preparation.updatePending || livePending` 决定正常 `app.quit()`（exit 0 安装）或 `app.exit(1)`；取消/失败回恢复框不硬退（任务保护取消清理 inspection token）；恢复框不可用按 fail-closed 先清理链并释放租约再退出；恢复动作与 `authorizeUpdateInstall` 互斥，`before-quit`/`authorizeUpdateInstall` 在 await 后复查 `quitConfirmed`/`systemSessionEnding`。恢复框默认项与 Esc 落安全项，与 Swift `RecoveryDialog`（Return=普通重启、Esc=退出）不同（intentional-diff；S-43 只指退出确认框 Esc，不适用于恢复框）。
 - **被否方案（任务检查）**。以本地进程存活决定是否提示，会把空闲实例误当成活跃任务。页面会话列表无法权威读取后台任务、排队消息和已启动的提醒，因此通过宿主检查。
-- **豁免：系统关机/注销不确认**——`NSWorkspace.willPowerOffNotification`（注册在 `NSWorkspace.shared.notificationCenter`）置 `sessionEnding`；`applicationShouldTerminate` 最前复用已确认分支，跳过 quitFacts 与确认框（确认框在开时先 `abortModal`），应用重新激活（`NSApplication.didBecomeActiveNotification`）时复位。依据 = 上游桌面 `powerMonitor` 的 shutdown 分支置 `sessionEnding`（归档参考）。复位腿 = 应用激活；登出被取消且应用始终未失活时标志可能残留到下一次激活（真机验收项）。
+- **豁免：系统关机/注销不确认**——`NSWorkspace.willPowerOffNotification`（注册在 `NSWorkspace.shared.notificationCenter`）置 `sessionEnding`；`applicationShouldTerminate` 最前复用已确认分支，跳过 quitFacts 与确认框（确认框在开时先 `abortModal`），应用重新激活（`NSApplication.didBecomeActiveNotification`）时复位。依据 = 上游桌面 `powerMonitor` 的 shutdown 分支置 `sessionEnding`（Windows Electron 同源）。复位腿 = 应用激活；登出被取消且应用始终未失活时标志可能残留到下一次激活（真机验收项）。
 - **被否方案（关机/注销豁免）**：不观察 `willPowerOff`（无法区分系统结束与应用内退出）；用 `NSWorkspaceSessionDidResignActive`（Fast User Switching 也发，会误置位）；在关窗委托里豁免（系统注销走 terminate，不必然经关窗）。
-- **单飞**：`quitRequested` 标志置位后不再重复弹确认（防连点/双路径触发两次对话框）；异步退出清理也有独立 single-flight（Electron 归档面 `will-quit`），第二次 quit 事件继续 `preventDefault`，不能因首轮已把 controlPlane holder 清空而提前退出。
-- renderer 崩溃/无响应恢复 timer 由窗口生命周期持有（**Swift**：`RendererHangWatchdog` / `RendererRecoveryPolicy`，design 25 §5 E19；Electron 归档面 `render-process-gone`/unresponsive 支路）：新导航、恢复或窗口 close 会清旧 timer，quit 在途禁止 reload/show/loadURL 失败路径复活窗口或重入 teardown。
+- **单飞**：`quitRequested` 标志置位后不再重复弹确认（防连点/双路径触发两次对话框）；异步退出清理也有独立 single-flight（Windows Electron 腿 `will-quit`），第二次 quit 事件继续 `preventDefault`，不能因首轮已把 controlPlane holder 清空而提前退出。Windows Electron 的确认/消息对话框（任务、恢复、更新、凭据、源切换、运行时变更与转发授权）统一走 `visibleDialogWindow`：主窗可见且未最小化时才附父窗，隐藏到托盘或最小化时以 parentless 显示（不抛 unavailable）。
+- renderer 崩溃/无响应恢复 timer 由窗口生命周期持有（**macOS Swift**：`RendererHangWatchdog` / `RendererRecoveryPolicy`，design 25 §5 E19；Windows Electron 腿 `render-process-gone`/unresponsive 支路）：新导航、恢复或窗口 close 会清旧 timer，quit 在途禁止 reload/show/loadURL 失败路径复活窗口或重入 teardown。
 
 ### D3 托盘增强（可选）
 
-- 状态 tooltip：`dsh-chamber · 控制面 http://127.0.0.1:<port> · <connectionState>· 连接 N/本地实例运行中`（非秘密投影，来自 transport-manager status push +control plane `/health`）。
-- 菜单：显示窗口 / 退出（现状）+ 可选「N 个远程连接活动」只读行。
-- 保持防御式构造（无图标资源/构造失败 → 跳过并日志，绝不阻塞启动；Electron 归档面沿用 `maybeCreateTray` 的 try/catch 语义，Swift 为 `AppDelegate` 的 `statusItem` 构造）。
-- **不做** OpenChamber 式会话级托盘（会话业务归各实例前端 runtime，P2 纪律）。
+- 状态 tooltip = 产品名（不再拼诊断 URL/连接状态；诊断进日志），与 Swift `MainWindowController.displayName` / 上游 aboutProduct 一致。
+- 菜单：显示窗口 / 会话待办快照（标题、前八项、剩余条数；仅当前文档发布非空快照时出现）/ 退出；左键恢复主窗；待办菜单契约见 design 25 §5.10，Windows Electron 对偶见 design 23 §4。
+- 保持防御式构造（无图标资源/构造失败 → 跳过并日志，绝不阻塞启动；Windows Electron 腿沿用 `maybeCreateTray` 的 try/catch 语义，Swift 为 `AppDelegate` 的 `statusItem` 构造）。
+- **不做** OpenChamber 式会话级托盘状态机（会话业务归各实例前端 runtime；托盘只呈现当前文档发布的待办快照，不轮询宿主，P2 纪律）。
 
 ### D4 唤醒恢复与连接活性
 
@@ -235,30 +236,30 @@
 
 ### D5 keep-awake（v1 设置项，默认关）
 
-- **保持唤醒设置。** `keepAwake` 默认关。开启时只在窗口可见且未遮挡期间持有系统空闲睡眠断言。隐藏、遮挡、最小化、退出或停用即释放，恢复可见重新持有。 [Swift 宿主腿](../../../macos/Sources/DSHChamber/SwiftEdgeHostLegs.swift)
-- **临时后台保活。** macOS 应用菜单可为长任务主动防止系统空闲睡眠 30 分钟，窗口隐藏期间仍生效。用户可通过同一菜单提前结束，退出也释放。macOS 电源管理器负责计时和到期释放。两种断言均允许显示器休眠。 [限时断言](../../../macos/Sources/DSHChamber/TimedKeepAwake.swift)
+- **保持唤醒设置。** `keepAwake` 默认关。开启时只在窗口可见且未遮挡期间持有系统空闲睡眠断言。隐藏、遮挡、最小化、退出或停用即释放，恢复可见重新持有。两 flavor 同门：Swift 由 `SwiftEdgeHostLegs.swift` / `reconcileKeepAwake`；Windows Electron 由 `electron/main.ts` 的 `applyKeepAwakeBlocker` / `reconcileKeepAwake`（Electron 无遮挡 API，`occluded` 恒 false，只按可见门）。 [Swift 宿主腿](../../../macos/Sources/DSHChamber/SwiftEdgeHostLegs.swift) · [Windows 宿主腿](../desktop/23-windows-support.md)
+- **临时后台保活。** macOS 应用菜单与 Windows caption Application 菜单均可为长任务主动防止系统空闲睡眠 30 分钟，窗口隐藏期间仍生效；用户可通过同一菜单提前结束，退出也释放。macOS 由电源管理器计时与到期释放；Windows 由 `powerSaveBlocker` 持断言、30 分钟定时器到期释放；两种断言均允许显示器休眠。 [限时断言](../../../macos/Sources/DSHChamber/TimedKeepAwake.swift) · [Windows 菜单](../desktop/23-windows-support.md) §2
 
 **Rejected alternatives（keep-awake 可见性门）**。隐藏时无限期持有断言曾持续约 89 小时。由应用 UI 计时释放可能受挂起、卡顿和后台计时合并影响。系统期限提供独立的释放边界。
 
 ### D6 登录自启（v1 设置项）+ 后台启动（v1 不做）
 
 - 新设置 `launchAtLogin`（**用户可设**，settings 壳「通用」入口）：登录时自动启动 dsh-chamber（**开窗**启动；v1 不做无窗口后台启动）。
-- 实现：**Swift 现行 = macOS `SMAppService.mainApp`**（design 25 §5 E14）；**Electron 归档面** = `app.setLoginItemSettings({ openAtLogin })`。Windows HKCU Run（design 23 M4）与 Linux XDG autostart 腿**随 Electron 冻结归档**（归档参考，不再维护）。
+- 实现：**Swift 现行 = macOS `SMAppService.mainApp`**（design 25 §5 E14）；**Windows Electron 腿** = `app.setLoginItemSettings({ openAtLogin, name: AUMID })` 并按上游回读校验（design 23）。Linux Electron（含 XDG autostart 腿）已彻底移除（ADR-0009）。
 - `--background` 无窗口后台启动（对齐 OpenChamber `shouldStartInBackground`）**v1 明确不做**：登录自启 = 开窗启动；「无窗口常驻」由「关窗到托盘」覆盖。
 
 ### D7 设置存储与权威边界
 
-- 全部 chamber 级运行设置 → 宿主新 **`<userData>/chamber-settings.json`**（原子写、0600、非秘密；共享 `packages/desktop/chamber-settings.ts`，`dsh-chamber:settings-get/set` IPC + 变更 push；Swift 腿由打包 Node sidecar 持有，Electron 归档面由 `main.ts` 持有）。
+- 全部 chamber 级运行设置 → 宿主新 **`<userData>/chamber-settings.json`**（原子写、0600、非秘密；共享 `packages/desktop/chamber-settings.ts`，`dsh-chamber:settings-get/set` IPC + 变更 push；Swift 腿由打包 Node sidecar 持有，Windows Electron 腿由 `main.ts` 持有）。
 - **绝不进任何实例的 dsh home**（01 §2 P2：每实例配置平面权威，控制面只透传；chamber 设置是 app 级，与实例配置平面不相交）。
-- 依赖面：Swift 腿用系统 API（`NSWorkspace` / `ProcessInfo` / `NSStatusItem` / `SMAppService`，无新依赖）；Electron 归档面用内置 `powerMonitor` / `powerSaveBlocker` / `Tray`。
+- 依赖面：Swift 腿用系统 API（`NSWorkspace` / `ProcessInfo` / `NSStatusItem` / `SMAppService`，无新依赖）；Windows Electron 腿用内置 `powerMonitor` / `powerSaveBlocker` / `Tray`。
 - **运行时只读观测快照**：`settings.get` 应答里的 `ChamberSettingsStatus.system`（`{totalBytes, availableBytes, source, capturedAt}`，`packages/desktop/system-memory.ts#readSystemMemory`）是**观测快照，不是设置项**：不持久化、不写 `chamber-settings.json`、不参与`validatePatch`/文件 schema/`DEFAULT_CHAMBER_SETTINGS`，也不进入 settings 变更 push（只随`get` 应答返回；字段缺失 = 宿主早于本版/不支持，消费端读「不可得」，绝不按 0 或 100% 猜）。
 
 ## 3. 面与接线（契约）
 
 | 面 | 改动 |
 |---|---|
-| `packages/desktop/chamber-settings.ts`（两 flavor 共享） | `chamber-settings.json` store + 纯决策：关窗 hide/quit（`shouldHideToTray` / `decideWindowClose`，恢复入口门控）、退出风险（`computeQuitRisk`）、`launchAtLoginReconcileDecision`、keep-awake；`dsh-chamber:settings-get/set` IPC + 变更 push |
-| 壳与宿主（现行 Swift / 归档 Electron） | **Swift**：`AppDelegate.swift` / `MainWindowController.swift`（关窗 hide-to-tray + Dock 恢复、托盘、退出确认 `NSAlert` + 更新安装豁免/单飞、`didWakeNotification` → `__host.systemResume`）、`QuitCoordinator.swift`（退出单飞）、`SwiftEdgeHostLegs.swift`（keep-awake）、`SMAppService` 登录自启；**Electron 归档面**：`electron/main.ts`（关窗分支、`powerMonitor` resume、`powerSaveBlocker`、退出确认、`will-quit` single-flight）+ `electron/preload.cts`（`settings` 面 + `systemResume` 订阅；归档参考） |
+| `packages/desktop/chamber-settings.ts`（两 flavor 共享） | `chamber-settings.json` store + 纯决策：关窗 hide/quit（`shouldHideToTray` / `decideWindowClose`，恢复入口门控）、`launchAtLoginReconcileDecision`、keep-awake；退出任务事实/安装前保护由 `local-task-protection.ts` 提供（不再用 `computeQuitRisk`/`localRunning`）；`dsh-chamber:settings-get/set` IPC + 变更 push |
+| 壳与宿主（macOS Swift / Windows Electron） | **Swift**：`AppDelegate.swift` / `MainWindowController.swift`（关窗 hide-to-tray + Dock 恢复、托盘、退出确认 `NSAlert` + 更新安装豁免/单飞、`didWakeNotification` → `__host.systemResume`）、`QuitCoordinator.swift`（退出单飞）、`SwiftEdgeHostLegs.swift`（keep-awake）、`TimedKeepAwake.swift`、`SMAppService` 登录自启；**Windows Electron 腿**：`electron/main.ts`（关窗分支、`powerMonitor` resume、`powerSaveBlocker` 可见门 + 30 分钟限时断言、退出确认 + 更新任务保护、`will-quit` single-flight、sessionTodo 托盘菜单）、`electron/preload.cts`（`settings` 面 + `systemResume` 订阅 + `dshChamber.sessionTodoMenu`）、`electron/session-todo-menu.ts`（Windows 腿现行） |
 | `packages/renderer` | 分发系统唤醒供远端连接复核离线等待，回前台后唤醒屏上来源的在线退避；**D4 升级 ladder 的宿主与呈现**：30s tick 请求 producer 对账；`planLadder` + `sessionAuthorityEscalationLadder`（阈值读 `tables.json` 的 `ladders.authority`）决定 reconnect / notice；共享 per-source 重连账本；notice 横幅 + 忽略集合 |
 | `packages/dsh-chamber-client-ui-sidebar` | **D4 的执行端**：`packages/dsh-chamber-client-core/src/session-fact-reconcile.ts`（唯一 I/O：官方 store 读、独立 unary 读、tier-3 写回、probe ladder 单飞、有界动作 ring）；producer 订阅 App 的 tick 通道并驱动它，快照经 `InstanceRuntimeReport.sessionAuthority` 回流（05 §3） |
 | `packages/dsh-chamber-client-ui-open-in` | **D4 对话流健康臂的座席宿主**：`src/client/session-stream-health.ts`（纯决策）+ `session-stream-health-probe.ts`（经 `binding(id)` 的具象 `Session.resync()`、`retainedBy.mainView` 呈现判定与面形状，全部 fail-closed）+ `SessionStreamHealthChip.tsx`、`session-stream-health-seat.ts`（注册进 `conversation.session.header.actions`，list/session 作用域）；error 臂自动执行具象 resync；chip 只报告提示，不含任何用户控件（手动出口退役） |
@@ -275,7 +276,7 @@
 
 ## 5. 范围与验证门
 
-**v1 范围（定稿）**：`windowCloseBehavior`（hide-to-tray 默认 / quit，可设）、`launchAtLogin`（可设；mac/linux/win，win 门控）、关窗到托盘 + 托盘显示/退出、退出确认（`quitConfirmation`）、`chamber-settings.json` store + IPC、唤醒即时重连（powerMonitor resume）、keep-awake 设置项（默认关）。**v1 明确不做**：`--background` 无窗口后台启动（登录自启 = 开窗启动；「无窗口常驻」由「关窗到托盘」覆盖）；会话级托盘（P2 纪律）。
+**v1 范围（定稿）**：`windowCloseBehavior`（hide-to-tray 默认 / quit，可设）、`launchAtLogin`（可设；mac/win）、关窗到托盘 + 托盘显示/待办快照/退出、退出确认（`quitConfirmation` + `local-task-protection` 任务事实）、`chamber-settings.json` store + IPC、唤醒即时重连（powerMonitor resume）、keep-awake 设置项（默认关，可见性门两 flavor）+ 30 分钟临时保活、更新安装前任务保护。**v1 明确不做**：`--background` 无窗口后台启动（登录自启 = 开窗启动；「无窗口常驻」由「关窗到托盘」覆盖）；独立会话级托盘状态机（托盘只呈现页面发布的待办快照，§D3/design 25 §5.10）。
 
 验证门与手工清单见 [release-checklist](../../checklists/release/release-checklist.md)、[gui-acceptance](../../checklists/acceptance/gui-acceptance-checklist.md) 与 `docs/checklists/`；D4 判据见 design 14 关联测试。
 
@@ -312,13 +313,13 @@ Swift 立即按最新窗口状态切换原生相位。对应的文档可见性�
 
 Journal 用单调时钟计算静默，所有已发布变化都推进计时。静默 45 s 后按[远程会话需求](../client/09-client-plugin-runtime-loading.md)决定何时通过被动单条消息 follow 读取宿主游标。等候期间原流继续消费，换代或销毁取消等候。放行时再次检查代际、缺口修复和发布版本，期间有进展就按新静默窗口重新计算。探测期限与下一次探测的间隔从实际发起检查时算起。同游标时，由会话适配器比较助手修订号和活动 attempt 身份。活动 attempt 变化或清空可证明本地呈现已经落后，即使修订号重置。已交付的 end 帧同时更新活动状态。只采用发起探针后仍处于同一已发布世代、且期间没有新发布的结果。探针 20 s 到期，未发现进展时探测间隔最长放宽到 90 s。**被否方案**。只比较数字修订号会遗漏 Agent 换代。固定每 15 s 检查会在退避间隔内反复唤醒页面。把等待排在探测超时内会让空闲视图反复超时，回访时还得等下一次退避结束。
 
-Swift 的宿主表以 1 Hz 检查看门狗期限，窗口可见、未遮挡且应用激活时每 5 秒至多求值一次。每次探针最多安排一个页面 rAF。连续三次 3 秒无 JS 应答、求值失败或帧计数未前进时，进入有界渲染重载预算。失活、隐藏或导航复位证据，迟到回执按探针身份丢弃。离开可探测相位会取消已排队的探针重载并退还该次预算。工作项执行前再次核对实时相位。真实 WebContent 终止可以升级同一工作项，保留离屏恢复。归档 Electron 腿在主窗聚焦、可见且加载完成后同样每 5 秒采样，但读的是页面自续的帧计数。两条路径只观察 JS 应答和帧调度，最终像素合成另需取证。
+Swift 的宿主表以 1 Hz 检查看门狗期限，窗口可见、未遮挡且应用激活时每 5 秒至多求值一次。每次探针最多安排一个页面 rAF。连续三次 3 秒无 JS 应答、求值失败或帧计数未前进时，进入有界渲染重载预算。失活、隐藏或导航复位证据，迟到回执按探针身份丢弃。离开可探测相位会取消已排队的探针重载并退还该次预算。工作项执行前再次核对实时相位。真实 WebContent 终止可以升级同一工作项，保留离屏恢复。Electron 腿主进程 1s interval 仅在主窗聚焦、可见、未最小化、已加载且非恢复/导航中持有；hide/minimize/blur/导航开始/关闭停止并 reset；show/restore/focus/did-stop-loading 重开，仍按 5 秒节奏读页面自续帧计数，共用 60 秒/3 次重载预算。两条路径只观察 JS 应答和帧调度，最终像素合成另需取证。
 
 [Swift 看门狗](../../../macos/Sources/DSHChamber/RendererHangWatchdog.swift)分别统计连续无进展和连续慢应答，任一连续三次才进入同一恢复预算。新帧中断无进展计数，超时和求值失败中断慢应答计数。探针用单调时钟计算往返，阈值为 1 秒。若发送与接收两端的时钟读数均表明页面在预算内完成求值，而仅回程已超过预算，记录回程延迟，仍核对帧进展。网页没有提供可用时间戳时沿用单调往返读数。
 
 **被否方案（渲染归因）**。把全部慢回执算作网页阻塞，会在原生主循环积压时误重载持续出帧的页面。忽略所有慢回执又会漏掉帧仍在推进的连续网页长任务。回程耗时只用于排除有证据的误判，不能单独区分主线程与进程通信延迟。
 
-**隐藏期不采样、不重臂**。Swift 页面由宿主探针触发单帧，页面隐藏时拒绝申请 rAF，已经排入的回调在隐藏期也不增加计数。恢复后由宿主重新采样。归档 Electron 的页面脚本保留 1 秒自续链，隐藏时停止申请后继帧，恢复可见时重新武装一条链。
+**隐藏期不采样、不重臂**。Swift 页面由宿主探针触发单帧，页面隐藏时拒绝申请 rAF，已经排入的回调在隐藏期也不增加计数。恢复后由宿主重新采样。Electron 的页面脚本保留 1 秒自续链，但主进程 interval 在隐藏/最小化/失焦/导航开始/关闭时已停表并 reset；页面链在恢复可见/聚焦后重新武装。
 
 `InstanceView` 只为当前可见、已结算且持有会话的视图挂载 1 Hz 健康采样。文档隐藏或壳窗口遮挡立即停表，丢弃打开等待、调度停顿、输入阻塞和本次重同步的证据。定时回调若比可见性事件更早到达，也会先检查文档和壳的状态。恢复时立刻取一次新读数，旧表已入队的回调不能推进新的恢复阶梯。
 

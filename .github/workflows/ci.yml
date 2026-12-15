@@ -3,9 +3,11 @@ name: CI
 on:
   # Branch pushes and PRs only: a release PROVES its commit passed here.
   # release.yml's validation runs scripts/release/preflight/verify-release-ci-proof.mjs, which
-  # requires a completed, successful ci.yml push run on main whose linux and
-  # macOS legs all passed. The Windows/Linux desktop legs are ARCHIVED with the
-  # Electron flavor (2026-11; docs/progress/electron-frozen.md).
+  # requires a completed, successful ci.yml push run on main whose generic Linux
+  # CI legs, macOS Swift and Windows Electron legs all passed. macOS Electron and
+  # Linux Electron support were removed (2026-12: macOS ships Swift only,
+  # Electron is Windows-only); the test-linux-* jobs are generic shared CI and
+  # stay.
   push:
     branches: [main]
   pull_request:
@@ -234,11 +236,19 @@ jobs:
       - name: Renderer page bundle carries the SVG scope code
         if: steps.classify.outputs.code == 'true'
         run: node scripts/gates/checks/assert-scoper-artifact.mjs
+      # Windows Electron is active (design 23): compile the sandbox preload on the
+      # push path so the compiled-artifact smoke gate sees both Electron artifacts.
+      - name: Desktop preload build
+        if: steps.classify.outputs.code == 'true'
+        run: pnpm --filter @dsh-chamber/desktop run build:preload
       # Swift packages the control-plane bundle and consumes the seed outputs
       # directly. Runtime packaging is exercised by the release workflow.
       - name: Desktop build sub-steps
         if: steps.classify.outputs.code == 'true'
         run: pnpm --filter @dsh-chamber/desktop run build:control-plane
+      - name: Electron compiled artifacts smoke (control-plane boot + preload surface)
+        if: steps.classify.outputs.code == 'true'
+        run: node scripts/gates/checks/verify-electron-artifacts.mjs
       # Third-party notices must track the installed dependency set; a
       # stale committed file fails the push.
       - name: Third-party notices current
@@ -287,7 +297,8 @@ jobs:
           PACKAGE_SHARD: ${{ matrix.shard }}
         run: node scripts/gates/runners/run-checks.mjs tests --remote-state --shard "$PACKAGE_SHARD/4"
 
-  # macOS development gate: SwiftPM XCTest, the Darwin lock and bridge lockstep.
+  # macOS development gate: SwiftPM XCTest and bridge lockstep (Swift shell
+  # only; macOS and Linux Electron were removed).
   # release.yml runs the native packaging suites and verifies its shipped assembly.
   test-macos:
     runs-on: macos-latest
@@ -357,11 +368,133 @@ jobs:
             node scripts/gates/runners/run-swift-tests.mjs --shards 2 --discovery-file "$discovery_file"
             echo "::endgroup::"
 
+            echo "::group::macOS forward listener tests (darwin-only safety suite)"
+            node --test packages/desktop/test/forward/forward-macos-listener.test.ts
+            echo "::endgroup::"
+
             echo "::group::Bridge payload shape (preload ↔ shim ↔ manifest)"
             node scripts/gates/checks/verify-shim-payload-shape.mjs
             echo "::endgroup::"
-
-            echo "::group::Darwin directory lock"
-            pnpm run test:macos-lock
-            echo "::endgroup::"
           '
+
+  # Windows Electron contract leg: win32-real and platform-neutral suites from
+  # every package manifest that declares test:win32 (root test:win32 aggregates
+  # control-plane, dsh-runtime, renderer, sidebar and desktop).
+  test-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # The pinned harness source tree is a git submodule
+          # (vendor/harness-checkout, gitlink == harness.commit).
+          submodules: true
+          fetch-depth: 1
+      - name: Classify the change (prose-only pushes skip the Windows leg)
+        id: classify
+        env:
+          CI_BEFORE: ${{ github.event.before }}
+          CI_AFTER: ${{ github.sha }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
+      - if: steps.classify.outputs.code == 'true'
+        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
+        with:
+          version: 11.28.5
+      - if: steps.classify.outputs.code == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      # Bootstrap the vendor symlink tree BEFORE pnpm install (see test-linux-checks).
+      - name: Bootstrap vendor tree (verify pin + ensure links)
+        run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs
+      # File-only pre-install gate: the Windows leg historically ran it before the
+      # frozen install (scripts/upstream/verify/verify-upstream-touchpoints-args.test.mjs).
+      - name: Upstream touchpoint registry (pre-install, C8 advisory)
+        run: node scripts/upstream/verify/verify-upstream-touchpoints.mjs --no-artifact-rebuild
+      - if: steps.classify.outputs.code == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Assert lockfile not rewritten
+        if: steps.classify.outputs.code == 'true'
+        run: git diff --exit-code -- pnpm-lock.yaml
+      - name: Windows contract tests (win32 suites)
+        if: steps.classify.outputs.code == 'true'
+        run: pnpm run test:win32
+
+  # Windows Electron packaging rehearsal: builds the desktop payload and runs
+  # electron-builder --win --x64 (NSIS installer + app-update.yml, no publish),
+  # then verifies the unpacked app payload and installer on a Windows runner.
+  test-windows-pack:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: true
+          fetch-depth: 1
+      - name: Classify the change (prose-only pushes skip the Windows packaging leg)
+        id: classify
+        env:
+          CI_BEFORE: ${{ github.event.before }}
+          CI_AFTER: ${{ github.sha }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/gates/registry/classify-ci-changes.mjs --fetch-base
+      - if: steps.classify.outputs.code == 'true'
+        uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
+        with:
+          version: 11.28.5
+      - if: steps.classify.outputs.code == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - name: Bootstrap vendor tree (verify pin + ensure links)
+        run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs
+      - if: steps.classify.outputs.code == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Assert lockfile not rewritten
+        if: steps.classify.outputs.code == 'true'
+        run: git diff --exit-code -- pnpm-lock.yaml
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: steps.classify.outputs.code == 'true'
+        with:
+          path: |
+            ~/AppData/Local/electron-builder/Cache
+            ~/AppData/Local/electron/Cache
+          key: electron-toolchain-windows-${{ hashFiles('packages/desktop/package.json') }}
+          restore-keys: |
+            electron-toolchain-windows-
+      - name: Prepare python payload (win-x64 — sha256 from the lock)
+        if: steps.classify.outputs.code == 'true'
+        run: node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
+      - name: Windows packaging rehearsal
+        if: steps.classify.outputs.code == 'true'
+        shell: bash
+        env:
+          # node-api-headers is installed through the pinned vendor tree; no new
+          # dependency or lockfile change. before-pack also falls back to this path.
+          DSH_NODE_API_HEADERS: ${{ github.workspace }}/vendor/harness-checkout/packages/shared-texture/frame-forwarding/node_modules/node-api-headers
+        run: |
+          set -euo pipefail
+          pnpm run build:desktop
+          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 --publish=never
+      - name: Windows Electron compiled artifacts smoke (control-plane boot + preload surface)
+        if: steps.classify.outputs.code == 'true'
+        shell: bash
+        run: node scripts/gates/checks/verify-electron-artifacts.mjs
+      - name: Verify packaged Windows app rehearsal
+        if: steps.classify.outputs.code == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p 'process.platform + "-" + process.arch')" = "win32-x64"
+          APP="packages/desktop/release/win-unpacked"
+          test -f "$APP/dsh-chamber-electron.exe"
+          test -f "$APP/resources/app.asar"
+          node packages/desktop/scripts/verify-windows-pack.mjs "$APP" --unsigned
+          test -n "$(ls packages/desktop/release/*.exe 2>/dev/null | head -n 1)"
+          test -z "$(ls packages/desktop/release/*.blockmap 2>/dev/null | head -n 1)"
+          RUNTIME="$APP/resources/vendor/dsh"
+          test -f "$RUNTIME/node_modules/@deepseek-ai/dsh/package.json"
+          node -e "const fs=require('node:fs');const p=JSON.parse(fs.readFileSync('$RUNTIME/package.json','utf8'));if(!p.dsh?.platform?.startsWith('win32-')){throw new Error('wrong bundled dsh platform: '+p.dsh?.platform)};console.log('bundled dsh: '+(p.dependencies?.['@deepseek-ai/dsh']??'?')+' ('+p.dsh.platform+')')"
+          node packages/desktop/scripts/prepare-python-payload.mjs --verify "$APP/resources/primary-runtime"
+          node packages/desktop/scripts/prepare-office-assets.mjs --verify "$APP/resources/office-skills"

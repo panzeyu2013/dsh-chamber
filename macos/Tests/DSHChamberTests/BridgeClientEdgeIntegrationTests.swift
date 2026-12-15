@@ -1,6 +1,6 @@
 //
 //  BridgeClientEdgeIntegrationTests.swift — B 桥 sidecar 出站 edge/notify 集成
-//  测试（61 通道无 GUI 全量冒烟 + Swift 侧 edge 应答）
+//  测试（无 GUI 全量冒烟 + Swift 侧 edge 应答）
 //
 //  覆盖对象：BridgeClient.swift 的出站面（design 25 §4.4.2 + sidecar-entry.ts/
 //  node-edges.ts 的 B 桥协议；无 GUI 下用真实 sidecar 全量冒烟，Swift harness
@@ -8,13 +8,13 @@
 //
 //  与既有 BridgeClientStubIntegrationTests（sidecar-stub.ts 桩）的差异：本文件
 //  拉起的 sidecar 是 **packages/desktop/sidecar-entry.ts**——真实 shell-core
-//  61/61 注册体 + 无头 ctx（未实现字段 loud 抛 'sidecar-ctx-unavailable:*'）+
+//  注册体 + 无头 ctx（未实现字段 loud 抛 'sidecar-ctx-unavailable:*'）+
 //  node-edges 宿主腿。其中 NOTIFY 类通道的宿主腿会把宿主动作经 B 桥 **edge
 //  出站帧** {"edge":…,"edgeId":N} 发给 Swift 并 await 应答（node-edges 的
 //  pendingEdges 无超时——Swift 不应答 = sidecar 永久挂起），UI push 面经
 //  **notify 出站帧** {"notify":…}（ready/rendererPush）。本文件验证：
-//    1. invoke 通道逐个全量冒烟（集合 = 生成的 BridgeManifest.invokeChannels，
-//       用户插件写面退役后为 51）：每通道 ≤5s 应答且 (ok==true) 或
+//    1. invoke 通道逐个全量冒烟（集合 = 生成的 BridgeManifest.invokeChannels）：
+//       每通道 ≤5s 应答且 (ok==true) 或
 //       (ok=false 带 error 文案)——绝无挂起（Swift v1 默认 edge 应答策略兜底）；
 //       记录 ok/error 计数与任何超时；不止二值判定——按命名空间
 //       对代表通道断言具体 wire 形状（与 sidecar-stdio.test.ts 同形状），
@@ -27,21 +27,20 @@
 //       BridgeClient.lastTerminationStatus）。
 //
 //  环境纪律（与 BridgeClientStubIntegrationTests 同规，全部可跳过而非失败）：
-//    - Node：env DSH_CHAMBER_SHELL_NODE_BIN → 否则 /Applications/dsh-chamber-electron.app/…/
-//      dsh-chamber-electron（Electron 腿二进制，basename 含 "dsh-chamber"，需注入
-//      ELECTRON_RUN_AS_NODE=1 才当 Node 用——AppDelegate.swift:45-52 同规）
-//      存在则用之 → 否则 XCTSkip（提示本机路径）。
+//    - Node：env DSH_CHAMBER_SHELL_NODE_BIN → 否则 PATH 中的 node（经
+//      PackagedLayout.resolveNode 的 dev 路径解析，与壳同源）→ 否则 XCTSkip
+//      （提示本机路径）。macOS 仅 Swift 壳，Node 解析只接受名为 node 的可执行文件；
+//      任何 app 内的 Electron 二进制都不再是缺省 Node。
 //    - sidecar：env DSH_CHAMBER_SHELL_SIDECAR → 否则自 cwd 向上（≤6 层，AppDelegate.
 //      findSidecarUpwards 同款循环）找 packages/desktop/sidecar-entry.ts
 //      （swift test 的 cwd 是 macos/ 包根，上溯 1 层即仓库根）→ 找不到
 //      XCTSkip。spawn 参数 --user-data-dir <mkdtemp> --port 0。
 //
-//  61 通道清单：直接迭代生成物 BridgeManifest.invokeChannels（由
-//  ipc-events.ts + main 侧注册事实生成；其余 8 个是主进程→渲染器单向 push
-//  通道，不在此列）。
+//  通道清单：直接迭代生成物 BridgeManifest.invokeChannels（单源 =
+//  packages/desktop/bridge-manifest.json；主进程→渲染器 push 通道不在此列）。
 //
-//  超时纪律：onReady 30s；每通道 invoke 5s（侧car 全量应 <1s，5s 是「永不
-//  达」余量）；事件等待 10s；单用例心智上限 10s 级（61 通道全绿 ~1-3s）。
+//  超时纪律：onReady 30s；每通道 invoke 5s（sidecar 全量应 <1s，5s 是「永不
+//  达」余量）；事件等待 10s；单用例心智上限 10s 级（全量通道 ~1-3s）。
 //  整文件心智上限 120s（5 次 spawn 各 ~1-2s + 冒烟 2 轮）。
 //
 import Foundation
@@ -49,12 +48,39 @@ import XCTest
 
 @testable import DSHChamber
 
+/// 集成测试 Node 解析：复用壳的 PackagedLayout.resolveNode（显式 env → PATH node），
+/// 不依赖任何 app 内的 Electron 二进制（Node 解析只接受 node）；找不到时按测试策略 XCTSkip。
+enum IntegrationTestNodeResolver {
+    static func resolve(env: [String: String]) throws -> String {
+        do {
+            return try PackagedLayout.resolveNode(
+                env: env, resourcesDir: nil, isPackaged: false,
+                isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
+        } catch {
+            let detail: String
+            if let resolution = error as? PackagedLayout.PathResolutionError {
+                switch resolution {
+                case .explicitNodeMissing(let path):
+                    detail = "DSH_CHAMBER_SHELL_NODE_BIN 不可执行：\(path)"
+                case .packagedNodeMissing(let path):
+                    detail = "打包态 Node 不可用：\(path)"
+                case .pathNodeMissing:
+                    detail = "PATH 中未找到 node"
+                }
+            } else {
+                detail = error.localizedDescription
+            }
+            throw XCTSkip(
+                "未找到 Node：\(detail)；请设置 DSH_CHAMBER_SHELL_NODE_BIN 指向本机 node（如 /usr/local/bin/node）"
+                    + "或在 PATH 中提供 node")
+        }
+    }
+}
+
 final class BridgeClientEdgeIntegrationTests: XCTestCase {
 
     // MARK: - 环境解析（与 BridgeClientStubIntegrationTests 同规）
 
-    /// 缺省 Node：打包态 dsh-chamber 的 Electron 二进制（AppDelegate 同款常量）
-    private static let defaultNodePath = "/Applications/dsh-chamber-electron.app/Contents/MacOS/dsh-chamber-electron"
     /// sidecar 入口脚本相对仓库根的位置（真实 sidecar，非 poc 桩）
     private static let sidecarRelativePath = "packages/desktop/sidecar-entry.ts"
     /// 单通道 invoke 超时（sidecar 全量应答 <1s；5s 是「永不达」的余量）
@@ -74,21 +100,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
     private func makeLauncher() throws -> Launcher {
         let env = ProcessInfo.processInfo.environment
 
-        let nodePath: String
-        // 校验存在性：`DSH_CHAMBER_SHELL_NODE_BIN=node`（字面名而非路径）不得直接
-        // spawn——否则 11 例失败而非跳过。
-        if let configured = env["DSH_CHAMBER_SHELL_NODE_BIN"],
-            !configured.isEmpty,
-            FileManager.default.isExecutableFile(atPath: configured)
-        {
-            nodePath = configured
-        } else if FileManager.default.fileExists(atPath: Self.defaultNodePath) {
-            nodePath = Self.defaultNodePath
-        } else {
-            throw XCTSkip(
-                "未找到 Node：DSH_CHAMBER_SHELL_NODE_BIN 未设置且缺省路径 \(Self.defaultNodePath) 不存在；"
-                    + "请设置 DSH_CHAMBER_SHELL_NODE_BIN 指向本机 node（如 /usr/local/bin/node）或安装 dsh-chamber-electron.app")
-        }
+        let nodePath = try IntegrationTestNodeResolver.resolve(env: env)
 
         let sidecarPath: String
         if let configured = env["DSH_CHAMBER_SHELL_SIDECAR"], !configured.isEmpty {
@@ -101,19 +113,13 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
                     + "向上 ≤6 层未找到 \(Self.sidecarRelativePath)；请设置 DSH_CHAMBER_SHELL_SIDECAR")
         }
 
-        // Electron 二进制当 Node 用（本文件 = 真入口用例；AppDelegate.swift:45-52 同规）：basename
-        // 含 "dsh-chamber" 时必须注入 ELECTRON_RUN_AS_NODE=1，否则启动的是
-        // GUI 应用而非 Node。只传增量：BridgeClient.start() 会把本字典合并到
-        // 当前进程环境之上（BridgeClient.swift）。
+        // 只传增量：BridgeClient.start() 会把本字典合并到当前进程环境之上
+        // （BridgeClient.swift）。
         var childEnvironment: [String: String] = [:]
         // 关掉 sidecar 的周期更新检查：集成测试 spawn 同一
         // 入口，存活 >15s 的实例会真打 api.github.com（非 hermetic）。dev 态门，
         // 装配态忽略。
         childEnvironment["DSH_SIDECAR_TEST_NO_UPDATE_CHECK"] = "1"
-        let nodeBasename = (nodePath as NSString).lastPathComponent
-        if nodeBasename.contains("dsh-chamber") {
-            childEnvironment["ELECTRON_RUN_AS_NODE"] = "1"
-        }
 
         return Launcher(nodePath: nodePath, sidecarPath: sidecarPath, environment: childEnvironment)
     }
@@ -383,7 +389,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         return (port, shellVersion)
     }
 
-    /// 61 通道逐个 invoke 的冒烟循环：返回 ok/error 计数与逐通道结果；
+    /// 全量 invoke 通道逐个冒烟的循环：返回 ok/error 计数与逐通道结果；
     /// 首个超时/桥失活即停（后续通道不再跑，避免叠 5s 超时拖时间）。
     private struct SmokeReport {
         let total: Int
@@ -475,7 +481,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
         return report
     }
 
-    /// 61 通道冒烟必须不止「ok 或任意非空业务错误」的二值
+    /// 全量通道冒烟必须不止「ok 或任意非空业务错误」的二值
     /// 判定（一个对每个调用都回泛化错误的通道会照样全绿）。本助手按命名空间
     /// 对代表通道断言具体 wire 形状——形状集与
     /// sidecar-stdio.test.ts 逐条对应；形状漂移即失败。
@@ -634,7 +640,7 @@ final class BridgeClientEdgeIntegrationTests: XCTestCase {
 
     // MARK: - 用例
 
-    /// 全量冒烟 + 默认 edge 应答：61 通道逐个 invoke，每通道 ≤5s
+    /// 全量冒烟 + 默认 edge 应答：逐个 invoke 全部 manifest 通道，每通道 ≤5s
     /// 应答、ok 或带文案 loud 错误（无头 ctx 下未实现字段 loud 抛
     /// 'sidecar-ctx-unavailable:*'——绝大多数通道预期 loud 错误，绝无挂起）。
     /// Swift 侧用构造默认装入的 v1 默认应答器应答 sidecar 的一切 edge 出站帧。

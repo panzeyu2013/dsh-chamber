@@ -221,6 +221,9 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
   // 失败退避封顶），退避按连续失败次数递进。
   let scheduleTimer: ReturnType<typeof setTimeout> | null = null
   let lastCheckCompletedAt: number | null = null
+  // 当前已 arm 的静默检查延迟（含失败退避/抖动），与 Electron updater.ts 同义：
+  // focus/resume nudge 必须尊重退避，不能按固定 interval 提前触发。
+  let nextCheckDelayMs: number = schedule.intervalMs
   let checkAttempt = 0
   // A7: stop() 必须终局。只清「当前」timer 时，若 stop 时有
   // runScheduledCheck 卡在 await（fetch 未结算），它完成后仍会 arm ⇒ sidecar 退出
@@ -235,6 +238,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
   }
   function arm(delayMs: number): void {
     if (stopped) return
+    nextCheckDelayMs = delayMs
     if (scheduleTimer !== null) clearTimeout(scheduleTimer)
     scheduleTimer = setTimeout(() => {
       scheduleTimer = null
@@ -504,13 +508,13 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     noteActivity(reason) {
       if (deps.nativeUpdater !== undefined) return
       // A4: 与 Electron(updater.ts 的 noteActivity) 同一语义——最后一次完成检查
-      // 早于 interval（或从未完成）才触发，此前只做合并。门的方向不得反置
-      // （scheduleTimer === null && elapsed < interval 才查）⇒ 首检定时器在挂时
-      // 永不触发，headless 的 focus/resume nudge 形同虚设。
+      // 早于当前 arm 的实际 delay（含失败退避/抖动；或从未完成）才触发，此前只做
+      // 合并。门的方向不得反置（scheduleTimer === null && elapsed < delay 才查）
+      // ⇒ 首检定时器在挂时永不触发，headless 的 focus/resume nudge 形同虚设。
       if (!started || stopped) return
       if (state.phase === 'downloaded' || state.phase === 'downloading' || state.phase === 'installing' || checking)
         return
-      if (lastCheckCompletedAt !== null && Date.now() - lastCheckCompletedAt < schedule.intervalMs) return
+      if (lastCheckCompletedAt !== null && Date.now() - lastCheckCompletedAt < nextCheckDelayMs) return
       deps.logger.log('[updater-headless] 前台/唤醒触发静默检查（' + reason + '）')
       void runScheduledCheck()
     },

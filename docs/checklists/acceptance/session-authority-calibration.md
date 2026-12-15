@@ -19,7 +19,7 @@
 
 ## 4. 采集
 
-- renderer：`authority action <probe|read-failed|correct|correct-failed|complete|recovered>` 行与 `[chamber] session authority …`；快照 `sessionAuthority.recent`（有界 ring）。控制面：`WebSocket stream <id> closed (<cause>, <ms>ms)` 与 `heartbeat lost …`；机内持久环：`localStorage['dsh-chamber.authority-log.v1']`（每来源最近 `AUTHORITY_LOG_MAX_PER_SOURCE` 条、最多 `AUTHORITY_LOG_MAX_SOURCES` 个来源；跨重载/重启可回读；Swift 与冻结的 Electron 壳共用同一 web renderer 的 profile store）。时间线：宿主真实结束 t0 → 运行位掉落 t1 → 通知到达 t2（外部秒表或 perf marks）。
+- renderer：`authority action <probe|read-failed|correct|correct-failed|complete|recovered>` 行与 `[chamber] session authority …`；快照 `sessionAuthority.recent`（有界 ring）。控制面：`WebSocket stream <id> closed (<cause>, <ms>ms)` 与 `heartbeat lost …`；机内持久环：`localStorage['dsh-chamber.authority-log.v1']`（每来源最近 `AUTHORITY_LOG_MAX_PER_SOURCE` 条、最多 `AUTHORITY_LOG_MAX_SOURCES` 个来源；跨重载/重启可回读；Swift 与 Windows Electron 壳（Electron 仅支持 Windows；Linux Electron 已移除）共用同一 web renderer 的 profile store）。时间线：宿主真实结束 t0 → 运行位掉落 t1 → 通知到达 t2（外部秒表或 perf marks）。
 
 ## 5. 判据（全满足才判 PASS）
 

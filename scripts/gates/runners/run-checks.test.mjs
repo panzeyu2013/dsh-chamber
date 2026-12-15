@@ -55,6 +55,7 @@ import {
   artifactDecision,
   assertFrozenDesktopCarrier,
   assertFrozenPreloadSurface,
+  bootCompiledControlPlane,
   inspectPreloadSurface,
   resolveDesktopDist,
   runElectronArtifactSmoke,
@@ -391,7 +392,7 @@ test('a failed gate suppresses XCTest dispatch after an in-flight discovery', { 
   assert.deepEqual(swiftCalls, ['list'])
 })
 
-test('the local renderer build is reused only when verified and the Darwin lock still runs', async t => {
+test('the local renderer build is reused only when verified; macOS release packaging and the removed Darwin lock stay outside tests mode', async t => {
   const ci = process.env.CI
   t.after(() => {
     if (ci === undefined) delete process.env.CI
@@ -418,8 +419,7 @@ test('the local renderer build is reused only when verified and the Darwin lock 
     assert.deepEqual(result.failed, [])
     const rendererIndex = calls.findIndex(args => args.includes('run build:renderer'))
     assert.equal(rendererIndex >= 0, shouldBuild)
-    assert.ok(calls.includes('scripts/lib/test-ram.mjs node packages/desktop/chamber-lock.test.ts'))
-    assert.ok(calls.every(args => !/build:sidecar|build:swift-app|test:macos\b(?!-lock)|--require-assembly/u.test(args)))
+    assert.ok(calls.every(args => !/build:sidecar|build:swift-app|test:macos\b|--require-assembly|chamber-lock/u.test(args)))
   }
 })
 test('resolvePackageTestPlan: a dump expands to entries; a chain step stays one ordered pre-run section', async () => {
@@ -543,16 +543,19 @@ test('stepInvocation resolves script names and explicit command entries without 
   assert.equal(viaPnpm.command, '/usr/bin/node')
   assert.deepEqual(viaPnpm.args, ['/pnpm.cjs', 'run', 'build:sidecar', '--skip-node'])
 })
-test('ordinary verification excludes release assembly and archived Electron packaging on both platforms', () => {
+test('ordinary verification keeps release assembly out; the Electron compiled-artifact smoke is a registered gate', () => {
   const registry = loadGateRegistry()
   for (const platform of ['darwin', 'linux']) {
     const modes = deriveModes(registry, { platform })
     for (const [mode, steps] of Object.entries(modes)) {
       assert.doesNotMatch(steps.join('\n'),
-        /test:macos\b(?!-lock)|build:sidecar|build:swift-app|test:sidecar:compiled|--require-assembly|verify-electron-artifacts\.mjs|build:preload/u,
+        /test:macos\b|build:sidecar|build:swift-app|test:sidecar:compiled|--require-assembly|build:preload/u,
         `${platform} ${mode} must keep release packaging out of daily verification`)
     }
   }
+  const staticSteps = deriveModes(registry, { platform: 'linux' }).static
+  assert.ok(staticSteps.includes('node scripts/gates/checks/verify-electron-artifacts.mjs'),
+    'Windows Electron (design 23) restores the compiled-artifact smoke as a static gate; it loudly SKIPs when compiled artifacts are absent')
 })
 // A5: the root tsc program is part of the typecheck mode, so
 // a local check:typecheck cannot stay green while root tsc regresses. It must be
@@ -570,10 +573,12 @@ test('tests and full cover XCTest and the directory lock on Darwin', () => {
   const registry = loadGateRegistry()
   for (const platform of ['darwin', 'linux']) {
     const modes = deriveModes(registry, { platform })
-    for (const step of ['test:swift', 'test:macos-lock']) {
+    for (const step of ['test:swift']) {
       assert.equal(modes.tests.includes(step), platform === 'darwin')
       assert.equal(modes.full.includes(step), platform === 'darwin')
     }
+    assert.equal(modes.tests.includes('test:macos-lock'), false)
+    assert.equal(modes.full.includes('test:macos-lock'), false)
   }
 })
 test('swiftTestArgs pins the shipped release configuration (G23)', () => {
@@ -706,9 +711,9 @@ test('the shipped preload/shim surfaces agree on every payload shape and stay ma
       'utf8',
     ),
     manifest: JSON.parse(readFileSync(join(REPO_ROOT, 'packages/desktop/bridge-manifest.json'), 'utf8')),
-    // The browser namespace is Swift-only: the gate main passes the committed
-    // whitelist, so the shipped comparison must too (otherwise every browser
-    // member reads as "in the shim, not in preload").
+    // The whitelist now holds the remaining Swift-only channels (browser and
+    // sessionTodoMenu are two-sided); the gate main passes the committed
+    // whitelist, so the shipped comparison must too.
     swiftOnly: loadSwiftOnlyAdditions(),
   })
   assert.deepEqual(verdict.mismatches, [])
@@ -872,6 +877,33 @@ test('runElectronArtifactSmoke returns skip for an empty dist and fail for a par
     rmSync(partial, { recursive: true, force: true })
   }
 })
+test('bootCompiledControlPlane shuts down cleanly via stdin EOF (Windows-safe, no SIGTERM signal dependency)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-electron-boot-'))
+  try {
+    const entry = join(dir, 'index.js')
+    writeFileSync(entry, [
+      "import { createServer } from 'node:http'",
+      'export function createControlPlane() {',
+      '  let server = null',
+      '  return {',
+      '    port: 0,',
+      '    async start() {',
+      "      server = createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ ok: true })) })",
+      "      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))",
+      '      this.port = server.address().port',
+      '    },',
+      '    async stop() { await new Promise((resolve) => server.close(() => resolve())) },',
+      '  }',
+      '}',
+    ].join('\n'))
+    const boot = await bootCompiledControlPlane({ nodeBinary: process.execPath, entry, stateDir: dir, timeoutMs: 15_000 })
+    assert.equal(typeof boot.port, 'number')
+    assert.ok(boot.port > 0)
+    assert.deepEqual(boot.health, { ok: true })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 test('resolveDesktopDist honors the override, default points at packages/desktop/dist', () => {
   assert.equal(resolveDesktopDist({}, '/repo'), DEFAULT_DESKTOP_DIST)
   assert.equal(resolveDesktopDist({ DSH_CHAMBER_DESKTOP_DIST: '/tmp/dist' }, '/repo'), '/tmp/dist')
@@ -969,20 +1001,20 @@ test('the REAL compiled Electron artifacts execute when present (loud skip other
   const controlPlaneEntry = join(DEFAULT_DESKTOP_DIST, 'control-plane', 'index.js')
   const preloadEntry = join(DEFAULT_DESKTOP_DIST, 'preload.cjs')
   if (!existsSync(controlPlaneEntry) || !existsSync(preloadEntry)) {
-    // ARCHIVED Electron artifact smoke: ci.yml does not run this gate any more (Electron
-    // frozen, 仓库冻结登记); the case stays as a unit-only check of
-    // the archived tool and skips loudly when the compiled artifacts are absent.
-    t.diagnostic('SKIP: archived Electron artifact smoke — compiled artifacts absent under ' + DEFAULT_DESKTOP_DIST
-      + ' (not run by default; Electron frozen)')
+    // Fresh checkout has no compiled artifacts: the registered packaging.electron-artifacts
+    // gate loudly SKIPs in the same situation; this case stays a real execution check
+    // whenever build:preload + build:control-plane have produced the artifacts.
+    t.diagnostic('SKIP: Electron compiled-artifact smoke — artifacts absent under ' + DEFAULT_DESKTOP_DIST
+      + ' (packaging.electron-artifacts skips loudly until build:preload + build:control-plane)')
     return
   }
   const verdict = await runElectronArtifactSmoke({ desktopDist: DEFAULT_DESKTOP_DIST })
   assert.equal(verdict.action, 'run')
   assert.ok(verdict.port > 0)
   // G34 产物臂：`>= 60` 下限会让陈旧的 dist 在本机一路绿，故仍按精确钉子比对；红时先跑 `pnpm --filter @dsh-chamber/desktop run build:preload` 刷新编译产物。
-  // 预载可见面 = 钉子全集减去「只存在于 Swift shim 的命名空间」：`browser` 登记在
-  // packages/desktop/bridge-swift-only-additions.json（政策 = 冻结面 A 桥白名单、design 28 v3 §3），
-  // 冻结的 Electron preload 没有它的 factory，故编译产物合法地只暴露子集。数量按同一份白名单派生，
+  // 预载可见面 = 钉子全集减去「只存在于 Swift shim 的命名空间」（bridge-swift-only-additions.json，
+  // 政策 = 白名单、design 28 v3 §3）。`browser` 已在 preload + main 两侧注册（Windows Electron 腿），
+  // 不再是白名单命名空间；仍只存在于 Swift 侧的命名空间按同一份白名单派生扣除，
   // 不另写死魔数——真实成员增删仍会让本断言变红。
   const preloadNamespaces = new Set(BRIDGE_NAMESPACE_KEYS)
   const swiftOnlyOnlyMembers = loadSwiftOnlyAdditions()
@@ -992,9 +1024,10 @@ test('the REAL compiled Electron artifacts execute when present (loud skip other
     'the COMPILED preload must equal the preload-visible member total（陈旧 dist 先跑 '
     + 'pnpm --filter @dsh-chamber/desktop run build:preload）')
   // F7 产物臂：dshDesktop 载体也必须真的在编译产物里（protocolVersion 1 +
-  // updates 3 / keyboard 2 / shortcuts 4 个函数，由 preload.cts 单源声明）。
-  assert.equal(verdict.carrierMembers, 9,
-    'the COMPILED preload must expose the 9 dshDesktop carrier members')
+  // updates 3 / keyboard 2 / shortcuts 4 / textures 1 / fileActions 3 /
+  // fileDrag 4 个成员，由 preload.cts 单源声明）。
+  assert.equal(verdict.carrierMembers, 17,
+    'the COMPILED preload must expose the 17 dshDesktop carrier members')
 })
 
 // G35: the matrix must stay on the push path. With the gate registry as the single

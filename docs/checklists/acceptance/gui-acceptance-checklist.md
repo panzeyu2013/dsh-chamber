@@ -1,21 +1,19 @@
 # GUI 验收 Checklist（acceptance）
 
 - 阶段：acceptance；触发：改动 renderer / 侧栏 / 设置面 / 布局 / 右栏或任何界面判据、移动入口后；发布前跑打包态/真机腿；Owner：改动 author 出证据，评审复核；真机项由验收人执行；Timebox：机械 A ≤15 分钟；机械 B / 目检 ≤1 小时；打包态真机另计（按 §4 分组）
-- 退出标准：机械腿无 FAIL（INFO 逐条解释）；目检逐条一句结论（含「未判」）；打包态/真机项有可复核证据；自动化入口：`pnpm run acceptance:gui`、`node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web`、`pnpm run acceptance:mobile`（ARCHIVED）；证据：PR 附 `gui-live-report.md`（或 `.json`）与 `gui-walkthrough-report.json` + 关键截图；未判项显式登记
+- 退出标准：机械腿无 FAIL（INFO 逐条解释）；目检逐条一句结论（含「未判」）；打包态/真机项有可复核证据；自动化入口：`pnpm run acceptance:gui`、`node scripts/gui-acceptance/drivers/run.mjs --flavor native --require-assembly --web-dist packages/desktop/dist/web`；证据：PR 附 `gui-live-report.md`（或 `.json`）与 `gui-walkthrough-report.json` + 关键截图；未判项显式登记
 
-> 本清单**不是**判据副本：判据权威在 `docs/design/`（契约）与本清单 §4.2（打包态/真机验收项）；开放工程项以 owning design 的「已知限制」段为准（本仓不另设进度记录）。本文件只固定流程——跑什么、看什么、留什么证据；判据要改就改 design / TODO。工具箱 [`scripts/gui-acceptance/`](../../../scripts/gui-acceptance/README.md) 的说明、已登记容忍与边界见其 README；放宽容忍先改那里，不在工具箱里猜。范围：现行 = `--flavor native`（默认）与 `--live`、Swift 真机/目检；Electron CDP 腿（`--dev`、`--dev --flavor electron`、`--attach` 的 Electron 档、`acceptance:mobile` 的 CDP 驱动）**冻结归档、不进默认验收**，复活后按原表执行（见 [`../../progress/electron-frozen.md`](../../progress/electron-frozen.md)）。
+> 本清单**不是**判据副本：判据权威在 `docs/design/`（契约）与本清单 §4.2（打包态/真机验收项）；开放工程项以 owning design 的「已知限制」段为准（本仓不另设进度记录）。本文件只固定流程——跑什么、看什么、留什么证据；判据要改就改 design / TODO。工具箱 [`scripts/gui-acceptance/`](../../../scripts/gui-acceptance/README.md) 的说明、已登记容忍与边界见其 README；放宽容忍先改那里，不在工具箱里猜。范围：现行 = `--flavor native`（默认）与 `--live`、Swift 真机/目检；Electron CDP 腿（`--dev`、`--dev --flavor electron`、`--attach` 的 Electron 档、`acceptance:mobile` 的 CDP 驱动）**仍冻结归档（工具保留；macOS 与 Linux Electron 支持均已移除，[ADR-0008](../../design/decisions/0008-remove-macos-electron-keep-linux.md)、[ADR-0009](../../design/decisions/0009-remove-linux-electron-windows-only.md)），不属现行验收**；Windows Electron 实机验收见 [design 23](../../design/desktop/23-windows-support.md) §7。
 
 ## 0. 选择腿
 
 |腿|何时用|命令|产物|
 |---|---|---|---|
 |机械 A（只读探测）|每次改动控制面/反代/静态壳后；也可对安装态跑|`pnpm run acceptance:gui`|`.tmp/gui-acceptance/gui-live-report.md`|
-|机械 B（界面走查；**ARCHIVED = Electron CDP 腿，复活参考**）|冻结期改为 Swift 真机/目检；复活参考流程：用 `--dev` 跑 W-13/W-14a/W-15/W-15b（local fixture），远端内嵌另用 `--attach --embed-port <port>`（真实 ssh 源）|`pnpm run acceptance:gui -- --attach`（已有 dev 实例）或 `-- --dev`（自起自关）；`--require-embed` 把内嵌腿的 INFO 改判 FAIL|`gui-walkthrough-report.md` + `shots/*.png`|
-|机械 B-mobile（CDP 移动档走查；**ARCHIVED = Electron CDP 驱动**）|冻结期改为真机抽检：移动端判据见 design 17 §18.6；复活参考：一个带 `--remote-debugging-port` 的实例|`pnpm run acceptance:mobile`（`-- --cdp-port 9333`；认证 gateway 加 `--url` 与凭据环境变量；`-- --require-run` 把未执行的 INFO 改判 FAIL）|`gui-mobile-walkthrough-report.md` + `shots/*.png` + `mobile-ws-frames.json`|
 |目检|机械腿跑完后按 §3 逐条看图|人|截图 + 一句结论|
 |打包态/真机|发布前，或涉及安装包、更新、深链、通知、运行时事务|见 §4（真机项）/ design|见 §4|
 
-普通 CI 执行源码测试，发布和发布 dry run 执行 native 装配机器门。原生 WKWebView 界面和右栏 W-13 至 W-30 走真机验收（§4.2）。`--live` 的 SH-7 使用纯 HTTP。Electron CDP 走查为归档参考。
+普通 CI 执行源码测试，发布和发布 dry run 执行 native 装配机器门。原生 WKWebView 界面和右栏 W-13 至 W-30 走真机验收（§4.2）。`--live` 的 SH-7 使用纯 HTTP。Electron CDP 走查仍冻结归档（工具保留；macOS 与 Linux Electron 支持均已移除，[ADR-0008](../../design/decisions/0008-remove-macos-electron-keep-linux.md)、[ADR-0009](../../design/decisions/0009-remove-linux-electron-windows-only.md)）。
 
 ## 1. 机械 A：只读运行态（`--live`）
 
@@ -23,9 +21,9 @@
 
 通过判据：无 `FAIL`；`INFO` 是环境事实、不是通过——旧安装态没有该路由时 `CP-4` 记 INFO（判据 `quiescent === true`，`writers` 列 `reclaimed` 孤儿正常、`kept` 才是活写者）；实例未就绪（`dsh.status != ready`）时 `IP-*` / `IN-1` / `CP-5` 转 INFO（design 18 §3.4 隔离期 503 属预期）；`--dev` 干净状态无远程来源（`MX-*` 记 INFO）。
 
-## 2. 机械 B：界面走查（`--attach` / `--dev`）（**ARCHIVED**）
+## 2. 机械 B：Electron CDP 界面走查（冻结归档；不属现行验收）
 
-> 该腿 = 归档 Electron CDP 走查（`--dev`/`--attach`/`--require-embed`/`--embed-port`/`--ssh-fixture`；native driver 拒绝这些参数），判据定义与登记容忍见 [scripts/gui-acceptance/README.md](../../../scripts/gui-acceptance/README.md)（W-1…W-12 的 ARCHIVED 镜像）与 [../../progress/electron-frozen.md](../../progress/electron-frozen.md) §5；现行 Swift 界面走查 = §3 目检 + §4.2 真机。假绿防护（CI 绿 ≠ 载体验收，G-01…G-08 / C-3…C-11）见 [remote-browser-acceptance.md](./remote-browser-acceptance.md) 的「假绿防护」节。
+> Electron CDP 走查（`--dev`/`--attach`/`--require-embed`/`--embed-port`/`--ssh-fixture`）与 `acceptance:mobile` 仍冻结归档（工具保留；macOS 与 Linux Electron 支持均已移除，[ADR-0008](../../design/decisions/0008-remove-macos-electron-keep-linux.md)、[ADR-0009](../../design/decisions/0009-remove-linux-electron-windows-only.md)），不属现行验收；现行 Swift 界面走查 = §3 目检 + §4.2 真机，Windows Electron 实机验收见 [design 23](../../design/desktop/23-windows-support.md) §7。假绿防护（CI 绿 ≠ 载体验收，G-01…G-08 / C-3…C-11）见 [remote-browser-acceptance.md](./remote-browser-acceptance.md) 的「假绿防护」节。
 ## 3. 目检腿（机械腿不能替代的部分）
 
 逐张看 `shots/`，只判「人眼才能判」的事；看不出来就写「未判」，不要写成通过：
@@ -36,7 +34,7 @@
 只能在打包态或真机上判，逐条判据见 design 与本清单 §4.2 真机项（开放工程项以 owning design 的「已知限制」段为准；本节不复述判据）：
 
 - 安装/更新事务、quitAndInstall、缓存清理 → design 11 §9；桌面更新补充面（nudge / 失败技术详情 / 全屏安装准备）、`dsh-chamber://open` 深链前置、初始/最小视口、快捷键持久化、更新指示器 → design 14 §D2、16 §3.1、25 §5.6/§7/§8.4、05 §5（逐项见 §4.2 真机表）；dsh 运行时版本事务（激活/回退/恢复）→ design 18 §3.5–§3.6、§9；通知与未读徽标、Dock/托盘/任务栏三形态；子代理谱系压制（父会话闲置等子代理时不误报完成点/徽标，子代理结束即释放，断连窗口不误报）→ design 19、§3.2/§3.5；多实例页级持久面（两个来源各自的会话选择/折叠等 scope 互不覆盖，重载后各自恢复）→ design 09 §3.6（第四类补丁）；open-in 拉起外部应用、图标、深链冷热启动 → design 16、20 §6/§10；N-ctx 文件动作 URL 前缀（交付卡文件夹菜单 / 聊天图片）→ design 09 §3.6、20 §2.2；N-ctx 文档预览图片前缀与 degrade（§4.3 第 5–7 步；第三方 profile 适配项为第 9 步）→ design 09 §4；Git worktree 全链（真实远程 Linux 仓库）→ design 08；孤儿 workspace 注册清理（真实仓库两态：①外部删除目录；②目录+Git 记录都已 prune；判据＝该行仍有显式删除入口且可点：②在同一会话内先以 worktree 形态出现过时为常驻清理钮，冷启/重连后为普通 kebab 项（等价，均只注销注册、会话转未分组、行消失）；Git 来源整轮失败期间入口可缺席（design 08 §6.4），须待恢复后复测）→ design 06 §7、§11、08 §3.4、§6.4；归档管理器与 force 清理链（入口字形 = 归档盒、hover/aria = 「查看已归档内容」；保护三态：无会话打开仍可删 + 顶部降级说明行 / 正在查看的会话所在树被 `skippedProtected` 跳过 / 归档即终止）→ design 24 §5、§6、§13。
-- gateway 形态（生产 TLS、`/chamber/*`、移动端）→ design 17、21 §9；移动端 Web 面（真机触控档、安全区、键盘只能真机；CDP 设备模拟半边见 §0 已标 ARCHIVED 的机械 B-mobile 行）→ design 17 §18.6，机器侧 = native 真机/目检（§4.2）；native guest 面（Swift .app 一次；Electron 打包态随冻结归档）：远端 dsh+ssh / gateway+ssh 的 loopback guest 加载与关 tab 释放、XFO 站点可见、失败可见性（code+description）、系统浏览器出口（alias 投影）、https 证书错误不绕过、跨源 cookie/登录、新窗/下载/权限/键盘焦点、guest 崩溃恢复、远端页面不能改 chamber 状态 → design 28 §4/§5/§8/§9、design 25 §8.5；**ARCHIVED（随 Electron 冻结）** Linux 桌面 / Windows 首版 → design 22 §6、23（ARCHIVED）。
+- gateway 形态（生产 TLS、`/chamber/*`、移动端）→ design 17、21 §9；移动端 Web 面（真机触控档、安全区、键盘只能真机；原 CDP 设备模拟半边随 macOS Electron 支持移除）→ design 17 §18.6，机器侧 = native 真机/目检（§4.2）；native guest 面（macOS Swift .app 一次；Windows Electron 打包态见 design 23，Windows 实机矩阵执行）：远端 dsh+ssh / gateway+ssh 的 loopback guest 加载与关 tab 释放、XFO 站点可见、失败可见性（code+description）、系统浏览器出口（alias 投影）、https 证书错误不绕过、跨源 cookie/登录、新窗/下载/权限/键盘焦点、guest 崩溃恢复、远端页面不能改 chamber 状态 → design 28 §4/§5/§8/§9、design 25 §8.5；Windows Electron 验收 → design 23 §7；Linux Electron 已彻底移除（[ADR-0009](../../design/decisions/0009-remove-linux-electron-windows-only.md)），不设 Linux Electron 验收面。
 ### 4.1 I-15 矩阵执行序
 
 既有矩阵 + 两组新增（I-12/I-14）——矩阵清单**以下表为准**（含置顶两面；早期「六组矩阵」口径不含该行）。每行 = 怎么跑 → 看什么 → 留什么证据；判据在指针文档，本表只固定流程。跑完把「一句结论 + 截图/日志路径」记进 PR 证据（不另设进度登记）。
@@ -45,14 +43,14 @@
 
 ### 4.2 原生 flavor（Swift）腿
 
-原生壳（design 25）的窗口是 WKWebView，**没有 CDP 端点**，界面走查不能像 Electron 那样驱动；本节固定「哪些腿机器能跑、哪些只能真机」。
+原生壳（design 25）的窗口是 WKWebView，**没有 CDP 端点**；本节固定「哪些腿机器能跑、哪些只能真机」。
 
 **机械腿（本仓可跑）**
 
-- 装配与验收按 [打包闭包](../release/packaging-closure-checklist.md#4-闭包复核命令发布前逐条跑) 操作。发版执行 `pnpm run test:macos` 并在候选 .app 上核对 N-1 至 N-7（ready、B 桥、health、Origin 围栏、壳 index 和声明资源、SIGTERM）。保留 `.tmp/gui-acceptance/gui-native-report.*`。日常源代码门使用 `pnpm run test:swift` 和 `pnpm run test:macos-lock`。
+- 装配与验收按 [打包闭包](../release/packaging-closure-checklist.md#4-闭包复核命令发布前逐条跑) 操作。发版执行 `pnpm run test:macos` 并在候选 .app 上核对 N-1 至 N-7（ready、B 桥、health、Origin 围栏、壳 index 和声明资源、SIGTERM）。保留 `.tmp/gui-acceptance/gui-native-report.*`。日常源代码门使用 `pnpm run test:swift`。
 - B 桥载荷 parity：`pnpm run verify:shim-payload`（macOS 腿）→ preload ↔ shim 的成员/通道/载荷键一致，留脚本收尾行。
 
-**只能真机（工具箱不可替代）**：更新通道订阅（design 25 §7：稳定构建开/关订阅后的后台检查与 beta 发现、beta 构建默认只收正式版、打开订阅后继续 beta、final 收口后偏好保留、构建缺两条通道 feed URL 时开关禁用+原因；逐项记录 `[shell] Sparkle 更新通道=…` 日志与设置行状态）、`.app` 双击/首启、WKWebView 页面装载与 §5.2 视口、W1–W7 矩阵、C1/C2（含 S-10 隐藏态/App Nap 与心跳）、刷新率三工况（S-48）、通知音效回落、键盘桥（S-54）、macOS 14.4 首启（S-50）、Developer ID/公证/stapler/spctl 与首个 build-swift 发布腿（凭据）。逐条判据在 design 25 §8（§8.1 门定义、§8.5 实机矩阵）与 `scripts/perf/README.md`，本节只固定怎么跑与留什么。**右栏浏览器 v3 载体验收（W-13…W-30）按 [`remote-browser-acceptance.md`](./remote-browser-acceptance.md) §E2 真机执行**：本工具箱不实现（native 壳无 CDP；`--dev`/`--attach`/`--require-embed`/`--embed-port`/`--ssh-fixture` 属归档 Electron CDP 腿，native driver 拒绝这些参数）；主 frame 导航门、app-host 定义、`NSAllowsArbitraryLoadsInWebContent`（只放宽 Web 内容）、下载 cancel、证书/权限/对话框策略由 design 28 §5 规定。
+**只能真机（工具箱不可替代）**：更新通道订阅（design 25 §7：稳定构建开/关订阅后的后台检查与 beta 发现、beta 构建默认只收正式版、打开订阅后继续 beta、final 收口后偏好保留、构建缺两条通道 feed URL 时开关禁用+原因；逐项记录 `[shell] Sparkle 更新通道=…` 日志与设置行状态）、`.app` 双击/首启、WKWebView 页面装载与 §5.2 视口、W1–W7 矩阵、C1/C2（含 S-10 隐藏态/App Nap 与心跳）、刷新率三工况（S-48）、通知音效回落、键盘桥（S-54）、macOS 14.4 首启（S-50）、Developer ID/公证/stapler/spctl 与首个 build-swift 发布腿（凭据）。逐条判据在 design 25 §8（§8.1 门定义、§8.5 实机矩阵）与 `scripts/perf/README.md`，本节只固定怎么跑与留什么。**右栏浏览器 v3 载体验收（W-13…W-30）按 [`remote-browser-acceptance.md`](./remote-browser-acceptance.md) §E2 真机执行**：本工具箱不实现（native 壳无 CDP；`--dev`/`--attach`/`--require-embed`/`--embed-port`/`--ssh-fixture` 属冻结归档的 Electron CDP 腿——工具保留给 Windows Electron，macOS 与 Linux Electron 支持均已移除（ADR-0008 / ADR-0009）；native driver 拒绝这些参数）；主 frame 导航门、app-host 定义、`NSAllowsArbitraryLoadsInWebContent`（只放宽 Web 内容）、下载 cancel、证书/权限/对话框策略由 design 28 §5 规定。
 
 **桌面壳补充真机项（逐项判据在 design，本节只固定怎么跑/看什么/留什么）**：
 
@@ -73,7 +71,7 @@
 在打包态实例打开「设置 → 通用设置 → 数据管理 → 导入 DeepSeek 会话」。确认所选来源及目标工作区，每步记「操作 → 观察到什么 → 证据路径」。（步骤 5–7、9 不需要该先决；第 9 步先决 = 已安装并启用登记项对应插件，注册表为空时记 NOT RUN。）
 
 1. **eval 可用性**：主窗口页面控制台执行 `new Function('return 1')()`，期望 `1`；抛 `EvalError` / CSP 拒绝 ⇒ 记「CSP/eval 不支持」并阻断后续（本探针面 = design 09 §4 的 classic-script 与 CSP `'unsafe-eval'` 前提，与锚点无关）。
-2. **导入路由**。选小于宿主与代理两者上限的测试 ZIP。DevTools Network 断言 `POST /api/i/<源 id>/api/deepseek-chat-import/archive?workspaceId=…` 返回 200 且 `application/x-ndjson`（若干 progress 行后 1 条 outcome 行）。用测试账号核对账号导入的 `POST /api/i/<源 id>/api/deepseek-chat-import/account`，只记录路径和响应状态。在本机页面的设置中切到 SSH 来源，点击「导入到」，确认工作区列表及「添加工作区」的目录都来自 SSH 实例。取消后切回本机复测，两个请求都只能发给选定来源。超出宿主上限或 300 MiB 的 ZIP 应在发请求前被拒绝。直接向代理发超限测试请求应得到 413，控制面根路径应返回 404。
+2. **导入路由**。选小于宿主与代理两者上限的测试 ZIP。用调试模式打开的开发者工具 Network（macOS Swift 为 Safari Web Inspector；Windows Electron 为设置 → 调试模式打开的独立 DevTools）断言 `POST /api/i/<源 id>/api/deepseek-chat-import/archive?workspaceId=…` 返回 200 且 `application/x-ndjson`（若干 progress 行后 1 条 outcome 行）。用测试账号核对账号导入的 `POST /api/i/<源 id>/api/deepseek-chat-import/account`，只记录路径和响应状态。在本机页面的设置中切到 SSH 来源，点击「导入到」，确认工作区列表及「添加工作区」的目录都来自 SSH 实例。取消后切回本机复测，两个请求都只能发给选定来源。超出宿主上限或 300 MiB 的 ZIP 应在发请求前被拒绝。直接向代理发超限测试请求应得到 413，控制面根路径应返回 404。
 3. **served 文本一致性**：经代理取该实例 `GET /api/i/<源 id>/plugins/??@deepseek-ai/dsh-deepseek-chat-import/client.js&rev=…` 的响应文本，与 `packages/desktop/vendor/dsh/node_modules/@deepseek-ai/dsh-deepseek-chat-import/lib/client.js` 按同一 serving 变换（剥 trailer / 补换行）后比较 sha256（变换实现单源 = `verify-runtime-plugin-patches.mjs`；未变换字节直接比 sha 不成立）。
 4. **失败分类**：① 步骤 1 失败 ⇒ eval/CSP 面；② 连接页出现 `bundle-load-failed` 且诊断点名补丁 `reason`/`anchors` ⇒ 锚点或 URL 形态漂移，按 design 09 §4 更新补丁表；③ 上传 404 ⇒ 补丁未生效或前缀错误（先核步骤 2 的 URL）；④ 413 ⇒ 上传超代理上限（若从文件选择器发出则检查大小预检）。
 5. **文档预览本地图片前缀（docpreview 补丁）**：两来源（local + SSH 各一）各放 `/tmp/t1-preview/{README.md,diagram.png}`（README 只含一行相对图片引用，两张 PNG 字节不同）。分别打开右栏文档 tab，Web Inspector 取两个 `<img>` 的 `src`：期望前缀分别为 `/api/i/local/` 与 `/api/i/<ssh-id>/`，`path` 查询相同；分别 `fetch` 两 src → 200 且 sha256 各自等于源文件。负向：`fetch('/api/file?path=…')`（无前缀）⇒ 404 `{"error":"not_found"}`。
@@ -81,7 +79,7 @@
 7. **回归**：外链 HTTPS 图片及 PDF/Excel 预览仍正常。分别从本地与 SSH 的文件入口打开只有标题的 HTML，再打开直接引用相对 JS/CSS 的 HTML，核对标题、脚本写入的正文和样式。启用「显示代码工作视图」时检查预览的 opaque origin 与主窗口 CSP，关闭时检查静态正文。阻断固定预览页的装载，期望右栏显示失败提示和静态预览。打包态（`http://localhost:<port>`）与 dev（`http://127.0.0.1:<port>`）各打开一次交互预览，并用 `--live --plane` 两个 origin 核对 `frame-src` 与 iframe 实际 URL 同源；127/localhost 错配 = 红灯。最后禁用 documentpreview 行，核对文档 tab 与 `/api/file` 请求消失。
 8. **gateway 形态 smoke**：gateway 页面（官方前端、单实例）启用该 bundle 后按步骤 2 上传一次；URL 无 `/api/i/` 前缀（root 直达），期望同样 200 NDJSON（验证「gateway 不需要该机制」的契约）。
 
-9. **可选 profile 适配项（仅当注册表有登记项时逐条执行）**：先决 = 对应第三方插件已安装在目标实例且其 client 行可加载。① 设置选中该实例 → 打开该插件的配置面 → 读取/保存/重开，DevTools Network 断言请求走所选实例并返回 200，Swift 托管远端路径同时带 `/_source/<proof>`；负向对照：控制面根同名路径 ⇒ 404 JSON。② 同一插件在两个来源都安装并启用时分别读取/保存，A 的改动不影响 B（再打开 B 配置仍为 B 原值）。③ 若该插件提供侧栏面板或斜杠命令：先在 A 打开/捕获其动作，切到 B 后执行 A 的延迟动作，写请求仍只带 A 前缀；B 的命令列表读到 B 的值。更换 A 的宿主并复用其 ID 后，替换前捕获的写请求返回 `409 instance_replaced`，替换后的宿主收不到该请求。④ 原生 dsh 部署（root 与带路径前缀两种）不变：请求按 `document.baseURI` 原样。⑤ 制造形状漂移（换一个未登记版本或改 bundle 文本）：实例照常启动。要求正确宿主路由的条目仅省略对应客户端行并给出该来源的 `bundle-load-failed` 诊断，普通条目通过 Console 报告原脚本回退。
+9. **可选 profile 适配项（仅当注册表有登记项时逐条执行）**：先决 = 对应第三方插件已安装在目标实例且其 client 行可加载。① 设置选中该实例 → 打开该插件的配置面 → 读取/保存/重开，用调试模式打开的开发者工具 Network（macOS Swift 为 Safari Web Inspector；Windows Electron 为设置 → 调试模式打开的独立 DevTools）断言请求走所选实例并返回 200，Swift 托管远端路径同时带 `/_source/<proof>`；负向对照：控制面根同名路径 ⇒ 404 JSON。② 同一插件在两个来源都安装并启用时分别读取/保存，A 的改动不影响 B（再打开 B 配置仍为 B 原值）。③ 若该插件提供侧栏面板或斜杠命令：先在 A 打开/捕获其动作，切到 B 后执行 A 的延迟动作，写请求仍只带 A 前缀；B 的命令列表读到 B 的值。更换 A 的宿主并复用其 ID 后，替换前捕获的写请求返回 `409 instance_replaced`，替换后的宿主收不到该请求。④ 原生 dsh 部署（root 与带路径前缀两种）不变：请求按 `document.baseURI` 原样。⑤ 制造形状漂移（换一个未登记版本或改 bundle 文本）：实例照常启动。要求正确宿主路由的条目仅省略对应客户端行并给出该来源的 `bundle-load-failed` 诊断，普通条目通过 Console 报告原脚本回退。
 
 ### 4.4 适配增量用户可见面验收
 

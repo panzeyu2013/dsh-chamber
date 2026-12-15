@@ -2,9 +2,10 @@
 /**
  * Check built inputs at their consumer before replacing an assembly (design 21 §7).
  * Sidecar verifies the compiled control plane, and the Swift app verifies its
- * served Web tree. The frozen Electron mode also covers preload and host copies.
+ * served Web tree. The Electron-pack mode (Windows Electron release) also
+ * covers preload and host copies.
  */
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -37,6 +38,8 @@ export const PACK_INPUT_REBUILD_COMMANDS = Object.freeze({
   preload: 'pnpm --filter @dsh-chamber/desktop run build:preload',
   controlPlane: CONTROL_PLANE_REBUILD_COMMAND,
   hostPackages: HOST_PACKAGE_REBUILD_COMMAND,
+  nativeTextures: 'DSH_NODE_API_HEADERS=<node-api-headers> node packages/desktop/scripts/build-textures.mjs --out packages/desktop/lib/native/win32-x64 --arch x64',
+  hostLauncher: 'node packages/desktop/scripts/build-host-launcher.mjs',
 })
 
 /** Input files that only mtime-freshness can judge (no manifest builder writes them). */
@@ -50,6 +53,24 @@ const PRELOAD_INPUT_FILES = Object.freeze([
   'packages/desktop/scripts/build-preload.mjs',
   'packages/desktop/tsconfig.preload.build.json',
   'tsconfig.json',
+])
+
+/** Windows Electron shared-texture addons (lead ruling: upstream lib/native layout). */
+export const WINDOWS_NATIVE_TEXTURE_DIR = 'lib/native/win32-x64'
+export const WINDOWS_NATIVE_TEXTURE_FILES = Object.freeze([
+  'shared-texture-hop.node',
+  'shared-texture-ingress.node',
+  'frame-forwarding.node',
+  'frame-forwarding.json',
+  'frame-forwarding.LICENSE',
+])
+
+/** Inputs of the packaged Electron local-host launcher bundle. */
+const HOST_LAUNCHER_INPUT_FILES = Object.freeze([
+  'packages/desktop/local-host-launcher.ts',
+  'packages/desktop/shared-texture-host.ts',
+  'packages/desktop/scripts/build-host-launcher.mjs',
+  'packages/dsh-chamber-wire/src/local-host-diagnostic.ts',
 ])
 /** Names never walked while collecting mtime inputs. */
 const SKIP_INPUT_DIRS = new Set(['node_modules', 'dist', 'test', 'tests', 'test-fixtures', 'coverage', 'release'])
@@ -124,13 +145,77 @@ export function inspectWebDist({ desktopDir = DESKTOP_DIR, webDistDir = join(des
 export function inspectPreload({ desktopDir = DESKTOP_DIR, root = REPO_ROOT } = {}) {
   const artifact = join(desktopDir, 'dist', 'preload.cjs')
   const rebuild = PACK_INPUT_REBUILD_COMMANDS.preload
-  if (!existsSync(artifact)) return verdict('dist/preload.cjs', 'missing', '未构建（Electron 归档件；复活打包时才会产出）', rebuild)
+  if (!existsSync(artifact)) return verdict('dist/preload.cjs', 'missing', '未构建（Electron 打包需要 preload 编译产物；先跑 build:preload）', rebuild)
   const newest = newestMtime(root, [], PRELOAD_INPUT_FILES)
   const artifactMtime = statSync(artifact).mtimeMs
   if (artifactMtime + MTIME_TOLERANCE_MS < newest) {
     return verdict('dist/preload.cjs', 'stale', '产物早于编译输入（artifact mtime ' + new Date(artifactMtime).toISOString() + ' < input ' + new Date(newest).toISOString() + '）', rebuild)
   }
   return verdict('dist/preload.cjs', 'fresh', '产物不早于全部编译输入', rebuild)
+}
+
+/**
+ * lib/native/win32-x64: the three shared-texture addons + the frame-forwarding
+ * build record/LICENSE that the Windows Electron main and managed host load
+ * (lead ruling: upstream lib/native/<platform>-<arch> layout). Presence plus
+ * the frame-forwarding.json record's platform/protocolVersion/capabilities.
+ * @param {{ desktopDir?: string }} [options]
+ */
+export function inspectWindowsNativeTextures({ desktopDir = DESKTOP_DIR } = {}) {
+  const dir = join(desktopDir, ...WINDOWS_NATIVE_TEXTURE_DIR.split('/'))
+  const rebuild = PACK_INPUT_REBUILD_COMMANDS.nativeTextures
+  const id = WINDOWS_NATIVE_TEXTURE_DIR
+  const missing = WINDOWS_NATIVE_TEXTURE_FILES.filter((file) => !existsSync(join(dir, file)))
+  if (missing.length > 0) {
+    return verdict(id, 'missing', '未构建（缺 ' + missing.join(' / ') + '；Windows Electron 打包需要 win32-x64 shared-texture addons）', rebuild)
+  }
+  let record
+  try {
+    record = JSON.parse(readFileSync(join(dir, 'frame-forwarding.json'), 'utf8'))
+  } catch (error) {
+    return verdict(id, 'stale', 'frame-forwarding.json 无法解析：' + (error instanceof Error ? error.message : String(error)), rebuild)
+  }
+  if (record?.platform !== 'win32-x64') {
+    return verdict(id, 'stale', 'frame-forwarding.json platform 必须为 win32-x64，实际 ' + JSON.stringify(record?.platform), rebuild)
+  }
+  if (!Number.isInteger(record.protocolVersion) || !Array.isArray(record.capabilities) || record.capabilities.length === 0) {
+    return verdict(id, 'stale', 'frame-forwarding.json 缺 protocolVersion 或 capabilities', rebuild)
+  }
+  return verdict(id, 'fresh', WINDOWS_NATIVE_TEXTURE_FILES.length + ' 个 win32-x64 addon/记录在场（protocol ' + record.protocolVersion + '）', rebuild)
+}
+
+/**
+ * dist/local-host-launcher.js: self-contained ESM bundle of local-host-launcher.ts
+ * that the packaged Electron main spawns for the managed local host; presence +
+ * mtime freshness against its bundle inputs.
+ * @param {{ desktopDir?: string, root?: string }} [options]
+ */
+export function inspectHostLauncher({ desktopDir = DESKTOP_DIR, root = REPO_ROOT } = {}) {
+  const artifact = join(desktopDir, 'dist', 'local-host-launcher.js')
+  const rebuild = PACK_INPUT_REBUILD_COMMANDS.hostLauncher
+  const id = 'dist/local-host-launcher.js'
+  if (!existsSync(artifact)) {
+    return verdict(id, 'missing', '未构建（Electron 打包需要 local-host-launcher 单文件 JS；先跑 build-host-launcher）', rebuild)
+  }
+  const packageJsonPath = join(desktopDir, 'dist', 'package.json')
+  if (!existsSync(packageJsonPath)) {
+    return verdict(id, 'missing', '缺 dist/package.json（unpacked launcher 需 {\"type\":\"module\"} 才按 ESM 执行；先跑 build-host-launcher）', rebuild)
+  }
+  let distPackage
+  try {
+    distPackage = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
+  } catch (error) {
+    return verdict(id, 'stale', 'dist/package.json 无法解析：' + (error instanceof Error ? error.message : String(error)), rebuild)
+  }
+  if (distPackage?.type !== 'module') {
+    return verdict(id, 'stale', 'dist/package.json type 必须为 module，实际 ' + JSON.stringify(distPackage?.type), rebuild)
+  }
+  const newest = newestMtime(root, [], HOST_LAUNCHER_INPUT_FILES)
+  const artifactMtime = statSync(artifact).mtimeMs
+  if (artifactMtime + MTIME_TOLERANCE_MS < newest) {
+    return verdict(id, 'stale', '产物早于打包输入（artifact mtime ' + new Date(artifactMtime).toISOString() + ' < input ' + new Date(newest).toISOString() + '）', rebuild)
+  }
+  return verdict(id, 'fresh', '产物不早于全部打包输入', rebuild)
 }
 
 /**
@@ -191,7 +276,7 @@ export function inspectHostPackages({ desktopDir = DESKTOP_DIR, root = REPO_ROOT
   const stale = results.filter((result) => result.status === 'stale')
   const detail = results.filter((result) => result.status !== 'fresh').map((result) => result.label + '：' + result.problems.join('；')).join('、')
   if (missing.length === results.length) {
-    return verdict(HOST_PACKAGE_ARTIFACT_ID, 'missing', '未构建（Electron 侧拷贝；当前出货腿不产出）', rebuild)
+    return verdict(HOST_PACKAGE_ARTIFACT_ID, 'missing', '未构建（Electron Windows 打包需要 host 包副本；先跑 build:host-graph-package）', rebuild)
   }
   if (stale.length > 0 || missing.length > 0) {
     return verdict(HOST_PACKAGE_ARTIFACT_ID, 'stale', detail, rebuild)
@@ -205,26 +290,34 @@ export const PACK_INPUT_MODES = Object.freeze(['sidecar', 'swift-app', 'electron
 /**
  * G5 verdicts. Missing artifacts are 'missing' (caller decides whether that is
  * a SKIP or a failure); existing-but-drifted artifacts are 'stale'.
- * @param {{ desktopDir?: string, webDistDir?: string, root?: string, rows?: readonly object[], mode?: 'sidecar' | 'swift-app' | 'electron-pack' }} [options]
+ * @param {{ desktopDir?: string, webDistDir?: string, root?: string, rows?: readonly object[], mode?: 'sidecar' | 'swift-app' | 'electron-pack', platform?: 'win32' }} [options]
  * @returns {{ id: string, status: 'fresh' | 'missing' | 'stale', detail: string, rebuild: string }[]}
  */
 export function inspectPackArtifacts(options = {}) {
-  const { mode = 'electron-pack' } = options
+  const { mode = 'electron-pack', platform = 'win32' } = options
   if (!PACK_INPUT_MODES.includes(mode)) throw new Error('pack-input-guards: 未知 mode ' + JSON.stringify(mode))
   if (mode === 'sidecar') return [inspectControlPlane(options)]
   if (mode === 'swift-app') return [inspectWebDist(options)]
-  return [inspectWebDist(options), inspectPreload(options), inspectControlPlane(options), inspectHostPackages(options)]
+  if (platform !== 'win32') throw new Error('pack-input-guards: Electron packaging supports Windows (win32) only; got ' + String(platform))
+  return [
+    inspectWebDist(options),
+    inspectPreload(options),
+    inspectControlPlane(options),
+    inspectHostPackages(options),
+    inspectWindowsNativeTextures(options),
+    inspectHostLauncher(options),
+  ]
 }
 
 /**
  * Pack/build-time assertion: fresh = OK log line; missing = loud SKIP (default)
  * or failure (requirePresence); stale = failure with the rebuild command.
- * @param {{ desktopDir?: string, webDistDir?: string, root?: string, rows?: readonly object[], mode?: 'sidecar' | 'swift-app' | 'electron-pack', requirePresence?: boolean, log?: (line: string) => void }} [options]
+ * @param {{ desktopDir?: string, webDistDir?: string, root?: string, rows?: readonly object[], mode?: 'sidecar' | 'swift-app' | 'electron-pack', platform?: 'win32', requirePresence?: boolean, log?: (line: string) => void }} [options]
  * @returns {{ verdicts: readonly object[] }}
  * @throws Error aggregating every stale/missing problem and its rebuild command.
  */
-export function assertPackArtifactsFresh({ desktopDir = DESKTOP_DIR, webDistDir, root = REPO_ROOT, rows = HOST_PACKAGE_BUILD_ROWS, mode = 'electron-pack', requirePresence = false, log = console.log } = {}) {
-  const verdicts = inspectPackArtifacts({ desktopDir, webDistDir, root, rows, mode })
+export function assertPackArtifactsFresh({ desktopDir = DESKTOP_DIR, webDistDir, root = REPO_ROOT, rows = HOST_PACKAGE_BUILD_ROWS, mode = 'electron-pack', platform = 'win32', requirePresence = false, log = console.log } = {}) {
+  const verdicts = inspectPackArtifacts({ desktopDir, webDistDir, root, rows, mode, platform })
   const failures = []
   for (const item of verdicts) {
     if (item.status === 'fresh') {

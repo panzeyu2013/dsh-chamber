@@ -14,28 +14,14 @@
  * enter node:test and report a summary on every leg.
  *
  * Platform split (same precedent as packages/control-plane/scripts/test.mjs):
- * `test` runs GROUPS below; `test:frozen` runs FROZEN_GROUPS via --frozen (the
- * Electron-only tests, Electron freeze); `test:macos` runs the macOS release
- * packaging suites via --macos. The Darwin lock has a standalone root script.
- * WIN32_FILES / --win32 is retained for the ARCHIVED Windows leg (no package
- * script while that leg is frozen; the flag still runs the set if the archived CI
- * leg is restored). win-acl.test.ts exercises the icacls argument builders /
- * output verifiers on every leg (the win32 exec helper is platform-gated inside
- * the module), so it is both part of the full set and the archived Windows leg.
- * The macOS-only files need macOS tools (O_EXLOCK/plutil/codesign/ditto), so
- * --macos is their only entry point and they never ride the ubuntu leg.
- *
- * Electron freeze (frozen-surface registry): Electron-only tests
- * moved to FROZEN_GROUPS. The default `test` run never schedules them (they are still
- * registered here so verify-test-wiring keeps them wired); `test:frozen` (`--frozen`)
- * is their only entry point. The shared lockstep suites (bridge manifest / shim
- * surface / IPC mirror / dshDesktop carrier surface / electron-free gate / upstream
- * seats / node edges …) stay in the default groups — they lock contracts the Swift
- * leg still consumes. The dshDesktop carrier surface (desktop-carrier-surface) is
- * NOT frozen: besides the frozen preload literals it pins the LIVE Swift shim carrier
- * key set, the shared shell-ipc-settings.ts deviceInfo description format and the
- * A-bridge ∥ dshDesktop channel-domain separation, so freezing it would silently
- * drop those live/shared assertions.
+ * `test` runs GROUPS below (Windows Electron tests included since the Windows
+ * leg is active); `test:macos` runs the macOS release packaging suites via
+ * --macos. WIN32_FILES / --win32
+ * runs the Windows platform leg (win32 CI). win-acl.test.ts exercises the icacls
+ * argument builders / output verifiers on every leg (the win32 exec helper is
+ * platform-gated inside the module). The macOS-only files need macOS tools
+ * (plutil/codesign/ditto), so --macos is their only entry point and
+ * they never ride the ubuntu leg.
  * Release packaging skip discipline: the macOS suites
  * carry five environment-conditional `t.skip` sites (codesign/hdiutil, the
  * SwiftPM .build/release product, the resolved Sparkle artifact). A skipped case
@@ -210,6 +196,12 @@ export const GROUPS = {
     { file: 'test/ipc/bridge-shim-document.test.ts', startEarly: true },
     // 宿主路径面（上游 __DSH_HOST_PATHS__）：painted-source 门控 / 批次配对 / 消费一次。
     'test/ipc/bridge-shim-host-paths.test.ts',
+    // Electron preload 信任面与键盘桥行为（Windows Electron 激活后回到默认组）。
+    'test/ipc/browser-bridge-surface.test.ts',
+    'test/ipc/texture-preload-surface.test.ts',
+    'test/ipc/texture-main-wiring.test.ts',
+    'test/ipc/desktop-shortcuts-bridge.test.ts',
+    'test/ipc/renderer-trust.test.ts',
   ],
   // desktop-shell: OS-facing shell surfaces (deep links, open-in, notifications, badge) and the update lifecycle
   'desktop-shell': [
@@ -226,6 +218,7 @@ export const GROUPS = {
     'test/desktop-shell/renderer-delivery.test.ts',
     'test/desktop-shell/sidecar-protocol-writer.test.ts',
     'test/desktop-shell/shared-texture.test.ts',
+    'test/desktop-shell/shared-texture-host.test.ts',
     'test/desktop-shell/open-in.test.ts',
     'test/desktop-shell/updater.test.ts',
     { file: 'test/desktop-shell/updater-restart-install.test.ts', startEarly: true },
@@ -242,6 +235,20 @@ export const GROUPS = {
     // 上游节奏单源 + 可选取证 JSONL
     'update-schedule.test.ts',
     'update-journal.test.ts',
+    // Windows Electron 更新链（上游对齐/稳定-beta/NSIS 缓存路径）。
+    'test/desktop-shell/updater-windows-electron.test.ts',
+    // Electron 壳 / 更新工具链（Windows Electron 激活后回到默认组）。
+    'test/desktop-shell/windows-main-startup.test.ts',
+    'test/desktop-shell/windows-edges.test.ts',
+    'test/desktop-shell/windows-texture-presenter.test.ts',
+    'test/desktop-shell/windows-texture-protocol.test.ts',
+    'test/desktop-shell/windows-main-shell.test.ts',
+    'test/desktop-shell/fatal-report.test.ts',
+    'test/desktop-shell/renderer-frame-watchdog.test.ts',
+    'shell-locale.test.ts',
+    'test/desktop-shell/startup-recovery.test.ts',
+    'test/desktop-shell/updater-channel-seal.test.ts',
+    'test/desktop-shell/updater-main-wiring.test.ts',
   ],
   // local-state: durable local files — settings, audit log, owner-private ACLs and
   // the installed-runtime closure sample
@@ -256,9 +263,15 @@ export const GROUPS = {
     'test/local-state/runtime-tree-check.test.ts',
     // lockfile-derived family facts memo：mtime+size 失效
     'test/local-state/lockfile-facts-memo.test.ts',
+    'test/local-state/windows-platform.test.ts',
     // <userData> host-root 租约（R2 §3.6 L2）：desktop/sidecar 接线 + sidecar
     // 冲突 stderr/exit 契约与生命周期（源文本锁 + 真进程端到端）。
     'test/local-state/host-root-lease.test.ts',
+    // Windows Electron upstream/Swift parity shared leaves: file actions, native drag,
+    // crash report files.
+    'test/local-state/file-actions.test.ts',
+    'test/local-state/file-drag.test.ts',
+    'test/local-state/crash-report.test.ts',
   ],
   // scripts: package build/packaging helper tests (stay in scripts/ by design)
   scripts: [
@@ -280,49 +293,33 @@ export const GROUPS = {
     'scripts/prepare-office-assets.test.mjs',
     // 上游 pnpm patch 通道（§17-C）：pin 集合 → 运行期 workspace → runtime lock 的锁步
     'scripts/upstream-patches.test.mjs',
-  ],
-}
-
-/**
- * Electron-only FROZEN tests (Electron freeze).
- *
- * 冻结面 = 依赖归档入口/边沿/preload（`electron/main.ts` / `electron/electron-edges.ts` /
- * `electron/preload.cts`）或 Electron 打包/更新工具链、且不覆盖 Swift 腿 / 共享契约的测试。
- * 默认 `test` 不运行它们；`test:frozen`（`--frozen`）是唯一入口。它们仍登记在本清单里，
- * 所以 verify-test-wiring 的「每个测试文件必须有脚本引用」保持成立。
- *
- * 不冻结（留在 GROUPS 默认组）的共享锁步：electron-free-gate / bridge-manifest /
- * bridge-shim / bridge-shim-surface / ipc-surface-mirror / desktop-carrier-surface /
- * upstream-seats / node-edges / notifications / badge / cross-package-contract /
- * host-root-lease 等——它们锁的是 Swift 腿仍在用的共享契约，冻结文件只作为只读对照
- * 参与，不需要 Electron 侧同步改动。desktop-carrier-surface 例外地留在默认组：它的 ③/⑥/⑦ 分别锁活 Swift shim 的 dshDesktop 键集、共享
- * shell-ipc-settings.ts 的 deviceInfo 格式与 A 桥∥dshDesktop 通道域隔离，冻结即静默丢校验。
- */
-export const FROZEN_GROUPS = {
-  'frozen-desktop-shell': [
-    'test/desktop-shell/fatal-report.test.ts',
-    'test/desktop-shell/renderer-frame-watchdog.test.ts',
-    'shell-locale.test.ts',
-    'test/desktop-shell/startup-recovery.test.ts',
-    'test/desktop-shell/updater-channel-seal.test.ts',
-    'test/desktop-shell/updater-main-wiring.test.ts',
-  ],
-  // 只测 Electron preload/main 信任面与键盘桥行为（无 Swift 侧/共享面结论）——
-  // desktop-carrier-surface 因含活 Swift shim + 共享 sidecar 断言，已回默认组。
-  'frozen-ipc': [
-    'test/ipc/desktop-shortcuts-bridge.test.ts',
-    'test/ipc/renderer-trust.test.ts',
-  ],
-  'frozen-scripts': [
+    // Electron 打包 / 共享 dist 工具链。
     'scripts/after-pack-adhoc-sign.test.mjs',
     'scripts/before-pack.test.mjs',
     'scripts/electron-shared.test.mjs',
+    // Windows packaged-app verifier: positive/negative win-unpacked fixtures
+    // (asar payload, extraResources payloads, update/publisher policy, CLI).
+    'scripts/verify-windows-pack.test.mjs',
   ],
 }
 
 /** Windows CI leg (`test:win32` / `--win32`): win32-real or platform-neutral units only. */
 export const WIN32_FILES = [
   'test/local-state/win-acl.test.ts',
+  // Windows Electron shell/bridge/update/first-run coverage (platform-neutral unit tests).
+  'test/desktop-shell/windows-edges.test.ts',
+  'test/desktop-shell/windows-main-startup.test.ts',
+  'test/desktop-shell/windows-main-shell.test.ts',
+  'test/desktop-shell/updater-windows-electron.test.ts',
+  'test/local-state/windows-platform.test.ts',
+  'test/local-state/file-actions.test.ts',
+  'test/local-state/file-drag.test.ts',
+  'test/local-state/crash-report.test.ts',
+  'test/ipc/browser-bridge-surface.test.ts',
+  'test/desktop-shell/windows-texture-presenter.test.ts',
+  'test/desktop-shell/windows-texture-protocol.test.ts',
+  'test/ipc/texture-preload-surface.test.ts',
+  'test/ipc/texture-main-wiring.test.ts',
   // design 28 §9.6 ssh argv golden: argv + the shared `-o` discipline are
   // platform-neutral (the ssh binary differs, the argv contract does not), so
   // the Windows leg runs the same lockstep. The win32-only forward pieces
@@ -353,32 +350,12 @@ export const MACOS_FILES = [
  */
 export const ZERO_TEST_ALLOWLIST = []
 
-/** Flat file list of every group: the shared manifest lockstep must see every
- *  on-disk test file while a run selects only one side of the Electron freeze. */
-const flatFiles = (groups) =>
-  Object.values(groups).flat().map((entry) => (typeof entry === 'string' ? entry : entry.file))
 
 async function main() {
-  // Electron-only FROZEN group: default `test` never runs it (the other side's files
-  // ride platformFiles.frozen only so the lockstep sees them), and `test:frozen`
-  // (`--frozen`) runs ONLY the frozen group. Both sides stay registered here, so
-  // verify-test-wiring keeps seeing a script reference for every test file.
-  if (process.argv.includes('--frozen')) {
-    runTestManifest({
-      label: 'desktop (frozen)',
-      packageRoot: PACKAGE_ROOT,
-      groups: FROZEN_GROUPS,
-      platformFiles: { win32: WIN32_FILES, macos: MACOS_FILES, rest: flatFiles(GROUPS) },
-      zeroTestAllowlist: ZERO_TEST_ALLOWLIST,
-      allowPlatformFilesOutsideGroups: true,
-      useTestRam: false,
-    })
-    return
-  }
   // Packaging suites spawn tsc/esbuild, assemble the real Swift shell and run the
   // shortcut-protocol generator; a missing input must fail before the RAM volume
   // and the child processes exist, with the command that fixes it. The check
-  // lives after the --frozen early return on purpose (frozen tests never need it).
+  // runs before the RAM volume and the child processes exist.
   if (process.argv.includes('--macos')) {
     const { missingPackagingPrerequisites } = await import('./packaging-prereqs.mjs')
     const missing = missingPackagingPrerequisites()
@@ -409,7 +386,7 @@ async function main() {
     label: 'desktop',
     packageRoot: PACKAGE_ROOT,
     groups: GROUPS,
-    platformFiles: { win32: WIN32_FILES, macos: MACOS_FILES, frozen: flatFiles(FROZEN_GROUPS) },
+    platformFiles: { win32: WIN32_FILES, macos: MACOS_FILES },
     zeroTestAllowlist: ZERO_TEST_ALLOWLIST,
     requireNoSkipsLegs: ['macos'],
     // The --macos leg signs and assembles real fixtures: bound each child so a

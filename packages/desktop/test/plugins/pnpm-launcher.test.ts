@@ -44,3 +44,18 @@ test('firstExistingPnpmEntry: the first existing candidate wins, null when nothi
   assert.equal(firstExistingPnpmEntry([], () => true), null)
 })
 
+test('bundledPnpmEntryCandidates: win32 joins by the TARGET platform and still never names pnpm.cmd', () => {
+  const candidates = bundledPnpmEntryCandidates({
+    platform: 'win32',
+    moduleDir: 'C:\\Program Files\\dsh-chamber-electron\\resources\\app.asar',
+    resourcesPath: 'C:\\Program Files\\dsh-chamber-electron\\resources',
+  })
+  assert.deepEqual(candidates, [
+    'C:\\Program Files\\dsh-chamber-electron\\resources\\pnpm\\bin\\pnpm.cjs',
+    'C:\\Program Files\\dsh-chamber-electron\\resources\\app.asar\\node_modules\\pnpm\\bin\\pnpm.cjs',
+  ])
+  for (const candidate of candidates) {
+    assert.ok(candidate.endsWith('pnpm.cjs'), 'only the bundled pnpm.cjs entry is offered: ' + candidate)
+    assert.doesNotMatch(candidate, /\.(?:cmd|bat)$/iu)
+  }
+})

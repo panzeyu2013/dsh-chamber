@@ -86,7 +86,7 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
   // 计数以本文件下方 verifierForks 的 deepEqual 为唯一来源，注释不重复计数。
   assert.equal(
     createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 16),
-    '9abbeff291ca0925',
+    '5d978232fc610108',
     '分类桶形状变了（桶间搬家或增删文件）——必须同批改本断言的哈希；当前形状：' + JSON.stringify(shape),
   )
   assert.deepEqual(
@@ -123,14 +123,13 @@ test('registry 值锁：分类桶形状 + 符号锚字符串（防"同计数下�
       'packages/desktop/shortcuts-bridge.ts#DesktopShortcutsBridge',
       'packages/desktop/shortcuts-bridge.ts#desktopKeyEvent',
       'macos/Sources/DSHChamber/AppDelegate.swift#requestQuitFromRecovery',
-    'packages/desktop/chamber-lock.ts#acquireChamberLock',
         'packages/desktop/shell-locale.ts#resolveShellLocale',
       'packages/desktop/startup-error.ts#planStartupRecovery',
       'packages/desktop/update-confirmation.ts#parseConfirmationRevision',
       'packages/desktop/update-headless.ts#selectLatestReleaseVersion',
       'packages/desktop/update-journal.ts#updateJournalState',
       'packages/desktop/update-schedule.ts#UPDATE_SCHEDULE_DEFAULTS',
-      'packages/desktop/updater.ts#LINUX_UPDATE_UNSUPPORTED_REASON',
+      'packages/desktop/updater.ts#createUpdateController',
       'packages/renderer/src/hmr-events.ts#subscribeHmrPluginEvents',
       'packages/renderer/src/live-graph.ts#parsePluginEventFrame',
     ],
@@ -178,7 +177,7 @@ test('verifierForks 与迁移前内嵌 FORKS 同形：顺序、路径、分类�
   ])
   assert.deepEqual(
     forks.map((fork) => [Object.keys(fork.patched).length, Object.keys(fork.own).length, fork.ownPrefix.length, fork.dropped.length]),
-    [[10, 4, 4, 4], [9, 4, 1, 5], [10, 8, 1, 10], [5, 4, 1, 9], [4, 2, 4, 12], [5, 9, 1, 13], [13, 1, 3, 6]],
+    [[10, 4, 4, 4], [11, 4, 1, 5], [10, 8, 1, 10], [5, 4, 1, 9], [4, 2, 4, 12], [5, 9, 1, 13], [13, 1, 3, 6]],
   )
   assert.equal(forks[3].versionAnchor, 'chamber')
   assert.equal(forks[4].versionAnchor, 'chamber')
@@ -230,7 +229,7 @@ test('校验器抓退化：未知判据 / 分区缺口 / accepted 缺理由 / up
 
 test('符号锚下限：每个 fork/seed 至少一条，且总数被 pin（清空探针 = 测试红）', () => {
   const total = registry.entries.reduce((sum, entry) => sum + (entry.symbols ?? []).length, 0)
-  assert.equal(total, 41, '符号锚总数是 golden：增删锚点必须同批改本断言（D15 机械化方向不可被清空）')
+  assert.equal(total, 40, '符号锚总数是 golden：增删锚点必须同批改本断言（D15 机械化方向不可被清空）')
   for (const entry of registry.entries) {
     if (entry.type === 'fork' || entry.type === 'seed') assert.ok(entry.symbols.length >= 1, entry.id + ' 缺符号锚')
   }

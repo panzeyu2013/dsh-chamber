@@ -11,7 +11,7 @@ import XCTest
 
 final class QuitCoordinatorTests: XCTestCase {
 
-    /// 本类钉的是**中文整句**（与 Electron main.ts 的硬编码中文逐字锁步：
+    /// 本类钉的是**中文整句**（与 Windows Electron main.ts 的硬编码中文逐字锁步：
     /// `退出将停止${reasons.join('与')}。确定退出？`；提示框的按钮/正文同理），
     /// 故显式固定语言：NativeText 默认走进程 bundle 解析（= 机器语言），不固定的话
     /// 英文语言机器（如 CI 的 macOS runner）上这些断言会红。
@@ -97,7 +97,7 @@ final class QuitCoordinatorTests: XCTestCase {
             .terminate)
     }
 
-    func testConfirmDetailMatchesElectronWording() {
+    func testConfirmDetailMatchesWindowsElectronWording() {
         // main.ts before-quit：`退出将停止${risk.reasons.join('与')}。确定退出？`
         XCTAssertEqual(
             QuitCoordinator.confirmDetail(reasons: ["正在运行的本地 dsh 实例"]),
@@ -374,7 +374,7 @@ final class QuitCoordinatorTests: XCTestCase {
     /// 5s 硬顶 = 直接退出（design 25 §3.3(4)「Swift terminate 超时 = exit(_:)」）：
     /// 若超时只 replyTerminate(true)，AppKit 随后在 applicationWillTerminate 里
     /// 再同步 stop() 一次，会等仍在飞行的 SIGTERM 宽限（5s）+ 有界收尸（2s），
-    /// 最坏 ≈7s 突破硬顶。Electron 侧同一超时是 app.exit(1)（main.ts
+    /// 最坏 ≈7s 突破硬顶。Windows Electron 侧同一超时是 app.exit(1)（main.ts
     /// runQuitCleanupChain）——这里同时钉两侧，任一改回「放行后二次等待」即红。
     func testQuitCleanupTimeoutExitsInsteadOfSecondSynchronousStop() throws {
         let appDelegate = Self.codeOnly(try Self.macOSSource("Sources/DSHChamber/AppDelegate.swift"))
@@ -406,9 +406,9 @@ final class QuitCoordinatorTests: XCTestCase {
                 .appendingPathComponent("packages/desktop/electron/main.ts"), encoding: .utf8)
         XCTAssertTrue(
             mainTs.contains("退出清理超时，强制退出"),
-            "Electron 侧同一超时分支必须保留")
+            "Windows Electron 侧同一超时分支必须保留")
         XCTAssertTrue(
             mainTs.contains("app.exit(1)"),
-            "Electron 超时强退 = app.exit(1)（两 flavor 退出口径一致）")
+            "Windows Electron 超时强退 = app.exit(1)（两 flavor 退出口径一致）")
     }
 }

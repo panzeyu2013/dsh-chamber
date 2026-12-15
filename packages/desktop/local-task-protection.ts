@@ -8,9 +8,11 @@ import {
   LOCAL_HOST_SHUTDOWN_TIMEOUT_MS,
   LOCAL_TASK_DRAIN_TIMEOUT_MS,
   LOCAL_TASK_PROTECTION,
-  type LocalTaskAction,
-  type LocalTaskFacts,
-  type LocalTaskRequest,
+} from './control-plane-module.ts'
+import type {
+  LocalTaskAction,
+  LocalTaskFacts,
+  LocalTaskRequest,
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 
 const TASK_REQUEST_TIMEOUT_MS = 1500
@@ -183,6 +185,7 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
     cancel(token: string) {
       if (handoff?.token === token) handoff.cancel()
       else if (preparing?.token === token) preparing.cancelled = true
+      else if (inspection?.token === token) inspection = undefined
     },
 
     async inspect(

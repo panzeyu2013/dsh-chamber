@@ -9,7 +9,7 @@
 
 ## 0. 目的与允许的例外
 
-- 目的：证明出货内容依赖的 pin 全部指向同一组上游坐标，且没有第二来源在漂；允许的例外（写清即不算漂移）：① `targets` 只保留 mac-arm64 是本仓设计收窄（见 `primary-runtime-lock.json` 的 `provenance.targets`；载荷边界见 design 18 §4.2、design 25 §3.2）；② Electron 冻结面按 [`../../progress/electron-frozen.md`](../../progress/electron-frozen.md) 的复活清单处理，不在发布门内；③ 本仓产品版本与上游版本不同轴（根与各 `@dsh-chamber/*` 包同批 bump 由 [`../release/release-checklist.md`](../release/release-checklist.md) §1 管）；④ 三个 fork 副本携带上游版本、种子包随 chamber 发版（design 20 §10）。判据是可复现的相等（校验器退出码 + 逐项输出），不是人工目检。
+- 目的：证明出货内容依赖的 pin 全部指向同一组上游坐标，且没有第二来源在漂；允许的例外（写清即不算漂移）：① `targets` = mac-arm64（完整载荷）+ win-x64（Windows Electron）是本仓设计收窄（见 `primary-runtime-lock.json` 的 `provenance.targets`；载荷边界见 design 18 §4.2、design 25 §3.2、design 23）；② macOS Electron 与 Linux Electron 均已彻底移除（ADR-0008 / ADR-0009，不在仓库/发布门内）；Windows Electron 腿在发布门内；非 Electron 的 Linux 共享核心 / gateway / CLI / 通用 CI 保留；③ 本仓产品版本与上游版本不同轴（根与各 `@dsh-chamber/*` 包同批 bump 由 [`../release/release-checklist.md`](../release/release-checklist.md) §1 管）；④ 三个 fork 副本携带上游版本、种子包随 chamber 发版（design 20 §10）。判据是可复现的相等（校验器退出码 + 逐项输出），不是人工目检。
 
 ## 1. 前置：单源就位（只读）
 
@@ -17,7 +17,7 @@
 
 ## 2. 机器门：验证器（阻断项）
 
-- [ ] `node scripts/release/preflight/verify-pin-alignment.mjs` 退出 0（vendor 在场时阻断发布）。它逐项比对（值都在脚本里从单源读取，本清单不抄）：`harness.commit` ↔ `primary-runtime-lock.json` 的 `provenance.upstreamCommit`；primary-runtime 全字段（`nodeVersion` / `nodeSha256`、`pythonVersion` / `pythonRelease` / `pythonTarget` / `pythonSha256`、`pythonPackages`、`wheels`）↔ `vendor/harness-checkout/scripts/primary-runtime/lock.json`；pnpm 单源（根 `package.json` 的 `packageManager`）↔ 根锁 importer、desktop / gateway `dependencies.pnpm`、`bundle-dsh.mjs` 的 `BUNDLE_PNPM_VERSION`、`ci.yml` / `release.yml` 的 `pnpm/action-setup` `version:`；dsh 运行时版本（`vendor/dsh/pnpm-lock.yaml` 的 `@deepseek-ai/dsh` 解析值）↔ 上游 pin 树同名包版本与各 dsh 版本锚；LibreOffice kit 运行时钟（`@deepseek-ai/libreoffice-kit*` 的解析值）↔ 上游 pin 根锁；node engines 单源（根 / gateway `package.json` 的 `engines.node`、安装器 `NODE_ENGINES_REQUIRED`、上游 pin 树根 `engines.node` 三者相等；`.nvmrc`、payload `nodeVersion` 与全部 workflow `node-version` 满足/镜像该版本）；锁步用例：`node --test packages/desktop/scripts/prepare-python-payload.test.mjs` 绿（payload 锁与上游 pin 锁逐项相等、`targets` 只允许 mac-arm64）。退出 1 / 报差异 = **阻断**：归位单源（改锁走升级流程，改脚本走对应 owner），不允许改文档或注释绕过。
+- [ ] `node scripts/release/preflight/verify-pin-alignment.mjs` 退出 0（vendor 在场时阻断发布）。它逐项比对（值都在脚本里从单源读取，本清单不抄）：`harness.commit` ↔ `primary-runtime-lock.json` 的 `provenance.upstreamCommit`；primary-runtime 全字段（`nodeVersion` / `nodeSha256`、`pythonVersion` / `pythonRelease` / `pythonTarget` / `pythonSha256`、`pythonPackages`、`wheels`）↔ `vendor/harness-checkout/scripts/primary-runtime/lock.json`；pnpm 单源（根 `package.json` 的 `packageManager`）↔ 根锁 importer、desktop / gateway `dependencies.pnpm`、`bundle-dsh.mjs` 的 `BUNDLE_PNPM_VERSION`、`ci.yml` / `release.yml` 的 `pnpm/action-setup` `version:`；dsh 运行时版本（`vendor/dsh/pnpm-lock.yaml` 的 `@deepseek-ai/dsh` 解析值）↔ 上游 pin 树同名包版本与各 dsh 版本锚；LibreOffice kit 运行时钟（`@deepseek-ai/libreoffice-kit*` 的解析值）↔ 上游 pin 根锁；node engines 单源（根 / gateway `package.json` 的 `engines.node`、安装器 `NODE_ENGINES_REQUIRED`、上游 pin 树根 `engines.node` 三者相等；`.nvmrc`、payload `nodeVersion` 与全部 workflow `node-version` 满足/镜像该版本）；锁步用例：`node --test packages/desktop/scripts/prepare-python-payload.test.mjs` 绿（payload 锁与上游 pin 锁逐项相等、`targets` 只允许 mac-arm64 与 win-x64 且各自构件逐项一致）。退出 1 / 报差异 = **阻断**：归位单源（改锁走升级流程，改脚本走对应 owner），不允许改文档或注释绕过。
 
 ## 3. 内部镜像与生成投影
 

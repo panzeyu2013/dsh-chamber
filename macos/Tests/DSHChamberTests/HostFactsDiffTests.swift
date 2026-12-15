@@ -218,7 +218,7 @@ final class HostFactsDiffTests: XCTestCase {
             ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
     }
 
-    /// focused 派生真值表（v3 A7）：语义对齐 Electron isFocused 文档「可见且聚焦」——
+    /// focused 派生真值表（v3 A7）：语义对齐上游 Electron isFocused 文档「可见且聚焦」——
     /// 窗口 key **且**前台相位允许（visible && !occluded）**且**应用激活；任一为 false
     /// 都不可算 focused（隐藏/最小化/遮挡/应用失活都 false）。
     func testFocusedFactCombinesWindowKeyForegroundPhaseAndAppActivation() {

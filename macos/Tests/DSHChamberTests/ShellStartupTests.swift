@@ -56,7 +56,7 @@ final class ShellStartupTests: XCTestCase {
         let dir = try tempUserData()
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let path = dir + "/" + StartupSettings.fileName
-        // 键缺省但文件合法 → 按 Electron 默认 false 重放（注销残留登录项）
+        // 键缺省但文件合法 → 按 Windows Electron 默认 false 重放（注销残留登录项）
         try "{\"keepAwake\": true}".write(toFile: path, atomically: true, encoding: .utf8)
         XCTAssertEqual(StartupSettings.readLaunchAtLogin(userDataDir: dir), false)
         // true / false 逐字读取
@@ -74,7 +74,7 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertNil(
             StartupSettings.readLaunchAtLogin(userDataDir: dir),
             "跨键损坏必须整文件判损坏（与 readKeepAwake 同纪律）")
-        // 缺文件 → false（重放 Electron 默认值：注销残留登录项），而非 nil
+        // 缺文件 → false（重放 Windows Electron 默认值：注销残留登录项），而非 nil
         try? FileManager.default.removeItem(atPath: path)
         XCTAssertEqual(StartupSettings.readLaunchAtLogin(userDataDir: dir), false)
         // 键缺失但文件合法 → 同样按默认 false 重放
@@ -96,7 +96,7 @@ final class ShellStartupTests: XCTestCase {
         try "{\"keepAwake\": true}".write(toFile: path, atomically: true, encoding: .utf8)
         XCTAssertEqual(
             StartupSettings.readDebugEnabled(userDataDir: dir), .ok(false),
-            "键缺失 = Electron 默认 false")
+            "键缺失 = Windows Electron 默认 false")
         try "{\"debug\": {\"enabled\": true}}".write(toFile: path, atomically: true, encoding: .utf8)
         XCTAssertEqual(StartupSettings.readDebugEnabled(userDataDir: dir), .ok(true))
         try "{\"debug\": {\"enabled\": false}}".write(toFile: path, atomically: true, encoding: .utf8)
@@ -141,7 +141,7 @@ final class ShellStartupTests: XCTestCase {
         try "{\"keepAwake\": true}".write(toFile: path, atomically: true, encoding: .utf8)
         XCTAssertEqual(
             StartupSettings.readBetaUpdates(userDataDir: dir), .ok(false),
-            "键缺失 = Electron 默认 false（未订阅）")
+            "键缺失 = Windows Electron 默认 false（未订阅）")
         for value in ["true", "false"] {
             try "{\"betaUpdates\": \(value)}".write(toFile: path, atomically: true, encoding: .utf8)
             XCTAssertEqual(StartupSettings.readBetaUpdates(userDataDir: dir), .ok(value == "true"))
@@ -301,7 +301,7 @@ final class ShellStartupTests: XCTestCase {
     }
 
     /// 损坏状态是瞬态的——共享读取器
-    /// （chamber-settings.ts；Electron main.ts 与 Swift flavor 的 sidecar-ctx.ts
+    /// （chamber-settings.ts；Windows Electron main.ts 与 Swift flavor 的 sidecar-ctx.ts
     /// 同源）把损坏文件改名为 *.corrupt，下一次启动 live 文件缺失。若把
     /// 「缺失 + 副本存在」读成 missing，就会重放默认 launchAtLogin=false，
     /// 静默注销用户的登录项（一次损坏 = 一次注销）。AppDelegate 的启动读取器
@@ -399,18 +399,18 @@ final class ShellStartupTests: XCTestCase {
         guard case .corrupt = StartupSettings.readKeepAwake(userDataDir: dir) else {
             return XCTFail("keepAwake 非布尔必须报 corrupt")
         }
-        // keepAwake 缺省 → Electron 默认 false。
+        // keepAwake 缺省 → Windows Electron 默认 false。
         try "{\"quitConfirmation\": true}".write(toFile: path, atomically: true, encoding: .utf8)
         XCTAssertEqual(StartupSettings.readKeepAwake(userDataDir: dir), .ok(keepAwake: false))
     }
 
-    func testStartupSettingsMirrorsElectronWholeFileValidation() throws {
+    func testStartupSettingsMirrorsWindowsElectronWholeFileValidation() throws {
         let dir = try tempUserData()
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let path = dir + "/" + StartupSettings.fileName
-        // 跨键损坏：keepAwake 本身合法，但 Electron 的 isValidSettingsFile
+        // 跨键损坏：keepAwake 本身合法，但 Windows Electron 的 isValidSettingsFile
         // （chamber-settings.ts:222-262）判整个文件损坏 → Swift 必须同判
-        // （只看 keepAwake 键会把 Electron 判为
+        // （只看 keepAwake 键会把 Windows Electron 判为
         // 损坏的文件当合法采信）。
         let corruptCases: [String] = [
             "{\"keepAwake\": true, \"registryOrigin\": 123}",
@@ -455,9 +455,9 @@ final class ShellStartupTests: XCTestCase {
         }
     }
 
-    /// 与 Electron readSettingsFile 的 9 个分歧样本逐例对齐
+    /// 与 Windows Electron readSettingsFile 的 9 个分歧样本逐例对齐
     /// （BOM、重复键、WHATWG 容错、%2e/%2f 点段语义）。
-    func testStartupSettingsValidatorMatchesElectronEdgeCases() throws {
+    func testStartupSettingsValidatorMatchesWindowsElectronEdgeCases() throws {
         let cases: [(json: String, expectCorrupt: Bool, note: String)] = [
             ("{\"keepAwake\": true, \"registryOrigin\": \"https://example.com?\"}", false, "空 query 视为无"),
             ("{\"keepAwake\": true, \"registryOrigin\": \"https://example.com#\"}", false, "空 fragment 视为无"),
@@ -500,9 +500,9 @@ final class ShellStartupTests: XCTestCase {
             .ok(keepAwake: true))
     }
 
-    /// 这些锚点 Electron 的 normalizeRegistryOrigin 一律拒绝；
+    /// 这些锚点 Windows Electron 的 normalizeRegistryOrigin 一律拒绝；
     /// 严格主机字符集 + 端口范围把它们全部收回。
-    func testStartupSettingsStrictOriginRejectsElectronFailOpenCases() {
+    func testStartupSettingsStrictOriginRejectsWindowsElectronFailOpenCases() {
         let backslash = String(Unicode.Scalar(0x5C)!)
         let control = String(Unicode.Scalar(0x01)!)
         let rejected = [
@@ -647,7 +647,7 @@ final class ShellStartupTests: XCTestCase {
     }
 
     /// 非法显式端口与退避耗尽一律**降级不致命**，
-    /// 对齐 Electron `resolveControlPlanePort()`（shell-core.ts:425-442）。
+    /// 对齐 Windows Electron `resolveControlPlanePort()`（shell-core.ts:425-442）。
     func testPortResolutionDegradesInsteadOfFailing() {
         let invalidPortOverride = ControlPlanePort.resolve(
             env: ["DSH_CHAMBER_SHELL_PORT": "abc"], isPackaged: true, probeDevPort: nil)
@@ -701,7 +701,7 @@ final class ShellStartupTests: XCTestCase {
     }
 
     /// dev 退避耗尽后的最后一档必须是 **bind 0 的系统临时端口**（真
-    /// socket 探针），不是固定 17520——对齐 Electron 最后一档把 port 0 交给
+    /// socket 探针），不是固定 17520——对齐 Windows Electron 最后一档把 port 0 交给
     /// OS（free-port.ts / shell-core.ts:425-442）。早前的优先端口不变。
     func testDevPortLastTierAsksOSForFreePortInsteadOfFixedDefault() {
         let resolved = ControlPlanePort.resolve(
@@ -819,7 +819,7 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertEqual(miniItem?.keyEquivalent, "m")
     }
 
-    /// App 菜单含 About/隐藏/退出（对齐 Electron 的
+    /// App 菜单含 About/隐藏/退出（对齐 Windows Electron 的
     /// 系统默认菜单），窗口菜单含缩放与前置全部窗口。
     func testMainMenuCarriesStandardAppMenuItems() {
         let menu = AppDelegate.makeMainMenu()
@@ -945,7 +945,7 @@ final class ShellStartupTests: XCTestCase {
     // MARK: - shim 资源缺失 = fail-closed 决策
 
     /// 缺失/空 → 返回可见且可操作的致命说明（含已查找目录与修复动作）；
-    /// 有源码 → nil（可继续）。AppDelegate 据此对齐 Electron 的
+    /// 有源码 → nil（可继续）。AppDelegate 据此对齐 Windows Electron 的
     /// showErrorBox + app.exit(1)，绝不带着无桥页面开窗。
     /// 内部资源名（bridge-shim.js）不得露进用户可见文案——它只进
     /// shell.log（AppDelegate 调用点显式落盘）。
@@ -997,7 +997,7 @@ final class ShellStartupTests: XCTestCase {
         guard let editMenu = section(menu, AppDelegate.editSectionTag) else {
             return XCTFail("主菜单缺少「编辑」子菜单")
         }
-        // rc.2 macOS Edit 菜单语义：⇧⌘V 为主 binding（macOS 标准），Electron 44 的
+        // rc.2 macOS Edit 菜单语义：⇧⌘V 为主 binding（macOS 标准），上游 Electron 44 的
         // ⌥⇧⌘V 保留为隐藏别名（vendor rc.2 apps/desktop/src/main.ts:1171-1196）。
         let pasteAndMatchItems = editMenu.items.filter { $0.action == Selector(("pasteAndMatchStyle:")) }
         XCTAssertEqual(
@@ -1011,15 +1011,16 @@ final class ShellStartupTests: XCTestCase {
             pasteAndMatch.keyEquivalentModifierMask, [.command, .shift],
             "主 binding = ⇧⌘V（macOS 标准；rc.2 main.ts pasteAndMatchStyle）")
         guard let pasteAndMatchAlias = pasteAndMatchItems.first(where: { $0.isHidden }) else {
-            return XCTFail("⌥⇧⌘V 必须保留为隐藏兼容别名（Electron acceleratorWorksWhenHidden 同义）")
+            return XCTFail("⌥⇧⌘V 必须保留为隐藏兼容别名（上游 Electron acceleratorWorksWhenHidden 同义）")
         }
         XCTAssertEqual(pasteAndMatchAlias.keyEquivalent, "v")
         XCTAssertEqual(
             pasteAndMatchAlias.keyEquivalentModifierMask, [.command, .option, .shift],
-            "隐藏别名保留 Electron 44 的 ⌥⇧⌘V")
+            "隐藏别名保留上游 Electron 44 的 ⌥⇧⌘V")
         XCTAssertTrue(
             pasteAndMatchAlias.allowsKeyEquivalentWhenHidden,
-            "隐藏项的 key equivalent 默认不参与 command matching——必须显式开启（AppKit 10.13+；Electron acceleratorWorksWhenHidden 同义）")
+            "隐藏项的 key equivalent 默认不参与 command matching——必须显式开启"
+                + "（AppKit 10.13+；上游 Electron acceleratorWorksWhenHidden 同义）")
         XCTAssertNotNil(
             editMenu.items.first { $0.action == Selector(("delete:")) },
             "Edit 菜单应含「删除」")
@@ -1097,7 +1098,7 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.restoreActions(isMiniaturized: true),
             [.deminiaturize, .makeKeyAndOrderFront],
-            "最小化窗口必须先 deminiaturize 再前置（Electron restore 对偶）")
+            "最小化窗口必须先 deminiaturize 再前置（Windows Electron restore 对偶）")
         XCTAssertEqual(
             MainWindowController.restoreActions(isMiniaturized: false),
             [.makeKeyAndOrderFront])
@@ -1123,13 +1124,13 @@ final class ShellStartupTests: XCTestCase {
 
     // MARK: - File 组 / Force Reload / Substitutions
 
-    /// Electron 默认 macOS 菜单装配次序 = appMenu/fileMenu/editMenu/viewMenu/
+    /// 上游 Electron 默认 macOS 菜单装配次序 = appMenu/fileMenu/editMenu/viewMenu/
     /// Close Page routes to the renderer registry at the standard File position.
     func testFileMenuCarriesClosePageAtFilePosition() {
         let menu = AppDelegate.makeMainMenu()
         XCTAssertEqual(
             menu.items.indices.contains(1) ? menu.items[1].tag : nil, AppDelegate.fileSectionTag,
-            "File 组必须在 App 之后、Edit 之前（Electron 默认菜单次序）")
+            "File 组必须在 App 之后、Edit 之前（上游 Electron 默认菜单次序）")
         guard let fileMenu = section(menu, AppDelegate.fileSectionTag) else {
             return XCTFail("主菜单缺少「文件」子菜单（S-24）")
         }
@@ -1153,8 +1154,8 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertEqual(force.keyEquivalent, "r", "Force Reload 的键 = R")
         XCTAssertEqual(
             force.keyEquivalentModifierMask, [.command, .shift],
-            "Force Reload = Shift+Cmd+R（Electron forceReload role）")
-        // Electron 次序：Reload 紧接 Force Reload。
+            "Force Reload = Shift+Cmd+R（上游 Electron forceReload role）")
+        // 上游 Electron 次序：Reload 紧接 Force Reload。
         let reloadIndex = viewMenu.items.firstIndex {
             $0.action == #selector(AppDelegate.reloadWebView(_:))
         }
@@ -1163,7 +1164,7 @@ final class ShellStartupTests: XCTestCase {
         }
         XCTAssertEqual(
             forceIndex, reloadIndex.map { $0 + 1 },
-            "Force Reload 必须紧跟重新加载（Electron 默认菜单次序）")
+            "Force Reload 必须紧跟重新加载（上游 Electron 默认菜单次序）")
     }
 
     func testEditMenuCarriesSubstitutionsSubmenu() {
@@ -1193,7 +1194,7 @@ final class ShellStartupTests: XCTestCase {
             substitutions.items.first {
                 $0.action == #selector(NSTextView.toggleAutomaticTextReplacement(_:))
             }, "替换子菜单应含「文本替换」")
-        // Electron editMenu（darwin）：全选 → Substitutions → Speech。
+        // Edit 菜单次序沿用上游 Electron 历史 macOS 形态：全选 → Substitutions → Speech。
         let selectAll = editMenu.items.firstIndex { $0.action == #selector(NSText.selectAll(_:)) }
         let substitutionsIndex = editMenu.items.firstIndex { item in
             item.submenu?.items.contains {
@@ -1216,7 +1217,7 @@ final class ShellStartupTests: XCTestCase {
 
     /// 手动二次启动（open -n / 直接 exec）走 activateExistingInstance：必须对
     /// 同 bundle 的另一进程做两件事——请求它显示/恢复主窗（本壳私有通知，对偶
-    /// Electron second-instance 的 showMainWindow）+ 激活其应用；当前进程自己
+    /// Windows Electron second-instance 的 showMainWindow）+ 激活其应用；当前进程自己
     /// 不算「已有实例」。
     func testSecondLaunchRequestsShowAndActivateForAnotherInstance() {
         var shown = 0
@@ -1285,7 +1286,7 @@ final class ShellStartupTests: XCTestCase {
             "后续提交不得重复呈现")
     }
 
-    /// 初始空文档不算「有内容」——启动期窗口保持隐藏（Electron 在
+    /// 初始空文档不算「有内容」——启动期窗口保持隐藏（Windows Electron 在
     /// controlPlane.start() 完成后才建窗的对偶）；失败说明页必须可见。
     func testPresentableCommitDecisionExcludesInitialBlankDocument() {
         XCTAssertFalse(MainWindowController.isPresentableCommit(url: nil, failurePage: false))
@@ -1382,9 +1383,9 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertFalse(gate.presented)
     }
 
-    // MARK: - Info.plist 模板（About 版权行 + 共存注释）
+    // MARK: - Info.plist 模板（About 版权行 + Swift-only 范围说明）
 
-    func testInfoPlistTemplateCarriesAboutCopyrightAndAcceptedCoexistence() throws {
+    func testInfoPlistTemplateCarriesAboutCopyrightAndSwiftOnlyScope() throws {
         // #filePath = macos/Tests/DSHChamberTests/ShellStartupTests.swift
         let macosDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()  // DSHChamberTests
@@ -1402,10 +1403,13 @@ final class ShellStartupTests: XCTestCase {
             compact.range(
                 of: "Copyright © [0-9]{4} dsh-chamber",
                 options: .regularExpression) != nil,
-            "S-46：版权行形状与 Electron app-builder 默认一致")
+            "S-46：版权行形状与 Windows Electron 打包（上游 app-builder-lib）默认一致")
         XCTAssertTrue(
-            compact.contains("deviations S-04"),
-            "D14：模板注释应指向 accepted 的登记（S-04）")
+            compact.contains("macOS 仅出货 Swift 原生壳"),
+            "模板注释应明示 macOS 仅 Swift 壳、Electron 仅支持 Windows（ADR-0008）")
+        XCTAssertTrue(
+            compact.contains("历史上的 S-04"),
+            "D14：S-04 仅作历史说明，不再声明两 flavor 共存")
         // ATS 例外必须用正确键名
         // NSExceptionAllowsInsecureHTTPLoads（NSTemporary... 写法实测不生效），
         // 且打包态导航 origin http://localhost:<port> 的例外挂在 localhost 下。

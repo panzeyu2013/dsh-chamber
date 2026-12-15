@@ -5,7 +5,7 @@
  * <userData>/chamber-settings.json (non-secret, 0600, atomic write) and NEVER
  * touch any instance's dsh home (design 01 §2 P2: per-instance config planes
  * are authoritative; chamber settings are app-level and disjoint). The electron
- * side effects (powerSaveBlocker / setLoginItemSettings / XDG autostart /
+ * side effects (powerSaveBlocker / setLoginItemSettings / Windows login item /
  * window lifecycle) live in main.ts.
  */
 import { parseShortcutEnvelope } from './shortcut-document.mjs'
@@ -42,7 +42,8 @@ export interface ChamberNotificationSettings {
 /** 调试模式（设置 → 通用 → 更新区内）：开启后 Swift 原生壳把 WKWebView 的
  *  isInspectable 置真，Safari「开发」菜单即可附着 Web Inspector；关闭立即收回。
  *  默认关：开启 = 显式降低信任边界（本机可读写页面 DOM/console/网络、执行 JS）。
- *  Electron 腿本版不接线（supported.debugInspectable=false 时 UI 禁用开关）。 */
+ *  Electron 腿经主进程 setDebugMode 打开/关闭 detached DevTools 并回读
+ *  isDevToolsOpened()（Windows debugInspectable=true；macOS/Linux Electron 已移除）。 */
 export interface ChamberDebugSettings {
   enabled: boolean
 }
@@ -64,7 +65,7 @@ export interface ChamberSessionTodoSettings {
 /** Chamber-global runtime settings (design 14 v1 scope). */
 export interface ChamberSettings {
   windowCloseBehavior: WindowCloseBehavior
-  /** Login autostart (design 14 D6): darwin/win32/linux (design 21 M4). */
+  /** Login autostart (design 14 D6): Swift macOS / Windows Electron (design 21 M4). */
   launchAtLogin: boolean
   /** prevent-app-suspension (design 14 D5); default off. */
   keepAwake: boolean
@@ -143,8 +144,8 @@ export interface ChamberSettingsSupported {
   badgeSupported?: boolean
   debugInspectable?: boolean
   /** 「接收预览版更新」开关的能力门（design 11 §6）：只有 Swift 原生壳且构建期注入
-   * 了成对的通道 feed URL（sidecar 收到 --native-updater-beta）才为 true；Electron 冻结装配恒
-   *  false。可选：缺字段 = 早于本门的主进程 → 消费端按「不支持」读。 */
+   * 了成对的通道 feed URL（sidecar 收到 --native-updater-beta）才为 true；Windows Electron
+   *  装配恒 false。可选：缺字段 = 早于本门的主进程 → 消费端按「不支持」读。 */
   betaUpdatesSupported?: boolean
 }
 
@@ -677,23 +678,22 @@ function preserveCorrupt(filePath: string): void {
 }
 
 /** 关窗隐藏到托盘的「恢复入口可用」判定（design 14 D1）：macOS Dock 图标常驻
- *  （激活即恢复窗口），其余平台必须有托盘。 */
+ *  （激活即恢复窗口）；Windows Electron 必须有托盘（Linux Electron 已移除）。 */
 export function closeToTrayRecoveryAvailable(platform: NodeJS.Platform, trayAvailable: boolean): boolean {
-  return platform === 'darwin' || trayAvailable
+  return platform === 'darwin' || (platform === 'win32' && trayAvailable)
 }
 
 /** Platform capability gates (design 14 D6/D1; design 21 M4: launchAtLogin on
- *  win32 via the HKCU Run key). `badgeSupported` mirrors the badge.ts platform
- *  gate: the unread badge is wired on macOS (Dock) and Linux only, so the
- *  settings page must disable the switch instead of offering one that can never
- *  take effect. `debugInspectable` is the debug-mode gate: the inspecting leg is
- *  WKWebView.isInspectable (Safari Web Inspector), which only the Swift native
- *  shell has — the Electron leg wires no debug surface in this version, so its
- *  switch is disabled with a reason rather than offering a switch that can never
- *  take effect. `betaUpdatesSupported` is the beta-channel gate (design 11 §6): it is
- *  the caller's fact (Swift native shell AND a build-time channel feed URL pair), NOT
- *  derivable from the flavor alone — an Electron build and a beta-feed-less Swift
- *  build both must disable the switch. Default false = the safe asymmetry. */
+ *  win32 via the HKCU Run key / Swift macOS). `badgeSupported` mirrors the badge.ts
+ *  platform gate: macOS Dock (Swift) and Windows taskbar overlay (Electron) expose
+ *  the switch. `debugInspectable` is the debug-mode gate: the Swift shell's
+ *  WKWebView.isInspectable and Windows Electron's DevTools toggle
+ *  (`webContents.openDevTools`/`closeDevTools` with read-back); macOS/Linux Electron
+ *  are removed. `betaUpdatesSupported` is
+ *  the beta-channel gate (design 11 §6): it is the caller's fact (Swift native shell
+ *  AND a build-time channel feed URL pair), NOT derivable from the flavor alone — an
+ *  Electron build and a beta-feed-less Swift build both must disable the switch.
+ *  Default false = the safe asymmetry. */
 export function computeSupported(
   platform: NodeJS.Platform,
   trayAvailable: boolean,
@@ -701,10 +701,10 @@ export function computeSupported(
   betaUpdatesSupported = false,
 ): ChamberSettingsSupported {
   return {
-    launchAtLogin: true,
+    launchAtLogin: flavor === 'swift' || platform === 'win32',
     closeToTray: closeToTrayRecoveryAvailable(platform, trayAvailable),
-    badgeSupported: platform === 'darwin' || platform === 'linux',
-    debugInspectable: flavor === 'swift',
+    badgeSupported: platform === 'darwin' || platform === 'win32',
+    debugInspectable: flavor === 'swift' || platform === 'win32',
     betaUpdatesSupported,
   }
 }
@@ -793,7 +793,7 @@ export function verifyLaunchAtLoginReadBack(
 
 /**
  * Close-window decision (design 14 D1): hide to tray only when the behavior is
- * hide-to-tray, a recovery surface exists (tray on win/linux; Dock on macOS) and
+ * hide-to-tray, a recovery surface exists (tray on Windows Electron; Dock on macOS) and
  * no real quit is in flight — never hide a window the user could not get back to.
  * `updateRestartArmed` is the「重启并安装」leg: the updater's `quitAndInstall()`
  * closes every window itself on macOS (`before-quit` runs AFTER that close), so
@@ -825,24 +825,6 @@ export function shouldUpdaterQuitTakeOver(
   windowAlive: boolean,
 ): boolean {
   return !quitRequested && updateRestartArmed && !windowAlive
-}
-
-/**
- * Quit-risk projection (design 14 D2): confirm before quitting only while the
- * LOCAL dsh instance is running (remote tunnels never prompt) — except when the
- * confirmation is off, or a downloaded update is ready to install on quit (the
- * user already confirmed「更新」and was told「退出时安装」— never block it).
- */
-export function computeQuitRisk(input: {
-  quitConfirmation: boolean
-  localRunning: boolean
-  updateDownloadReady: boolean
-}): { needsConfirm: boolean; reasons: string[] } {
-  if (input.updateDownloadReady) return { needsConfirm: false, reasons: [] }
-  if (!input.quitConfirmation) return { needsConfirm: false, reasons: [] }
-  const reasons: string[] = []
-  if (input.localRunning) reasons.push('正在运行的本地 dsh 实例')
-  return { needsConfirm: reasons.length > 0, reasons }
 }
 
 /** Validate a renderer-supplied settings patch: known keys + types only. Failures

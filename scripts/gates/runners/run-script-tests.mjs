@@ -67,6 +67,8 @@ export const GROUPS = {
     // dead-export gate's surface resolver (G-H negative control).
     'scripts/gates/checks/verify-ladder-table-parity.test.mjs',
     'scripts/gates/checks/verify-no-dead-exports.test.mjs',
+    // Swift parity compiler resolution (shared doctor fallback) + assertion corpus.
+    'scripts/gates/checks/verify-stream-state-swift-parity.test.mjs',
     // The god-file ratchet's schema/classifier/CLI controls and the
     // import-cycle resolver's parser/graph controls — the two gate self-tests
     // made automatic, so a malformed budget or a silently-matching resolver

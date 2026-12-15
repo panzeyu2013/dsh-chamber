@@ -1,61 +1,40 @@
 name: Release
 
-# ARCHIVED SCOPE (2026-11 Electron freeze): the Electron/Windows/Linux publishing flow described
-# in the paragraphs below is frozen; only build-swift + build-gateway publish. Read the ARCHIVED
-# block further down (before the `on:` section) and docs/progress/electron-frozen.md first.
+# SCOPE (2026-12): Electron is Windows-only. build-gateway, build-windows
+# (Windows Electron, design 23) and build-swift (macOS Swift native shell,
+# design 25) publish. macOS Electron and Linux Electron support were removed
+# (2026-12); no Electron macOS or Linux release job exists.
 
 # Tag-triggered (v*) or manual (workflow_dispatch) desktop release, modeled
 # on OpenChamber's release.yml: an ubuntu job creates a draft GitHub Release
 # first, per-platform jobs build and PUBLISH their artifacts into it
 # (electron-builder --publish with GH_TOKEN — this is what generates and
 # uploads the update feed, see below), and a finalize job flips the draft to
-# public. Since design 11 (desktop auto-update) each platform also ships its
-# UPDATE FEED: stable builds use the package's GitHub publish configuration
-# and upload latest.yml / latest-mac.yml / latest-linux.yml; canonical beta.N
-# builds select the explicit electron-builder.beta.yml configuration and
-# upload beta.yml / beta-mac.yml / beta-linux.yml (design 21).
-# The two channels are generated, verified, and consumed independently — beta
-# never overwrites the stable feed. A beta is also a GitHub prerelease. NO
-# .blockmap sidecars ship: Windows has differentialPackage=false (no exe.blockmap)
-# and the mac zip's hardcoded .zip.blockmap is deleted from the draft release
-# before finalize — the feeds never reference blockmaps, so updates fall back
-# to full downloads. macOS v1 ships arm64 ONLY:
-# macos-13, the last public Intel x64 runner, is retired; macos-14 is
-# deprecated and unsupported, so the mac leg runs on macos-latest (= macOS 26,
-# arm64; Intel Macs are unsupported in the current release scope). Windows builds on
-# windows-2022 (windows-latest's VS 18 toolchain is not detected correctly by
-# the node-gyp stack — same finding as OpenChamber). Formal macOS releases
-# require signing
-# and notarization credentials (CSC_LINK/CSC_KEY_PASSWORD + APPLE_ID/
-# APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID); the verify step then fails closed
-# unless the .app carries a Developer ID signature and a valid stapled
-# notarization ticket, so a missing/misconfigured secret can never publish an
-# ad-hoc build as a formal release (native finalize waits on build-swift; the
-# Electron mac leg is ARCHIVED and skipped — docs/progress/electron-frozen.md). Dry runs
-# stay ad-hoc tolerant (no secrets → ad-hoc via the afterPack hook, which is a
-# structurally valid signature so no "app is damaged" on Gatekeeper-relaxed
-# systems; a default Gatekeeper still requires right-click/open or "allow
-# anywhere"). The Windows exe goes out unsigned — its auto-install proceeds
-# with a SmartScreen warning (documented tradeoff, design 11 §7); the macOS
-# INSTALL step is blocked without a Developer ID signature (design 11 §8).
+# public. Since design 11 (desktop auto-update) the Windows Electron leg ships
+# its UPDATE FEED: stable builds use the package's GitHub publish configuration
+# and upload latest.yml; canonical beta.N builds select the explicit
+# electron-builder.beta.yml configuration and upload beta.yml. The two
+# channels are generated, verified, and consumed
+# independently — beta never overwrites the stable feed. A beta is also a
+# GitHub prerelease. NO .blockmap sidecars ship: Windows has
+# differentialPackage=false (no exe.blockmap), and finalize-release deletes
+# any Electron .blockmap uploaded to the draft before publication — the feeds
+# never reference blockmaps, so updates fall back to full downloads. Windows
+# builds on windows-2022 (windows-latest's VS 18 toolchain is not detected
+# correctly by the node-gyp stack — same finding as OpenChamber). Formal macOS
+# releases are the Swift native shell's: they require signing and notarization
+# credentials (CSC_LINK/CSC_KEY_PASSWORD + APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/
+# APPLE_TEAM_ID); build-swift's verify step fails closed unless the .app
+# carries a Developer ID signature and a valid stapled notarization ticket, so
+# a missing/misconfigured secret can never publish an ad-hoc build as a formal
+# release. Dry runs stay ad-hoc tolerant (no secrets → ad-hoc, no
+# notarization/upload; a default Gatekeeper still requires right-click/open or
+# "allow anywhere"). The Windows exe goes out unsigned unless WIN_CSC_LINK /
+# WIN_CSC_KEY_PASSWORD are configured (Authenticode signing position restored
+# through electron-builder CSC_LINK; config in packages/desktop/package.json
+# build.win) — its auto-install proceeds with a SmartScreen warning (documented
+# tradeoff, design 11 §7).
 #
-# ---------------------------------------------------------------- ARCHIVED SCOPE
-# Electron flavor frozen (2026-11 user ruling; scope + revival checklist in
-# docs/progress/electron-frozen.md). The Electron publication paragraphs above
-# describe the ARCHIVED path, not the current release: of the platform legs, ONLY
-# build-swift and build-gateway publish. The three Electron publishing legs —
-# build-macos, build-windows and build-linux — carry a job-level
-# `if: ${{ false }}` and stay skipped; finalize-release tolerates that skipped
-# state while still refusing to publish after a failure, a cancellation or a red
-# validation. A v* tag (or a manual dispatch) therefore produces a release whose
-# assets are the native ones (zip / dmg / delta / signed appcast) plus the
-# gateway tarball with its SHA256: no Electron artifact and no Electron update
-# feed is built, uploaded or published.
-# Every site below carries the same ARCHIVED marker pointing back here. Do NOT
-# delete the `if: ${{ false }}` guards or otherwise "restore" the Electron legs
-# from these comments: re-opening the frozen scope is an explicit user ruling that
-# follows the revival checklist in docs/progress/electron-frozen.md.
-
 on:
   push:
     tags:
@@ -63,7 +42,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to release — MUST equal every chamber package and be stable X.Y.Z or canonical X.Y.Z-beta.N. A beta suffix selects the Swift beta channel (rolling tag appcast-swift-beta) and a GitHub prerelease; the Electron feeds are ARCHIVED (docs/progress/electron-frozen.md).'
+        description: 'Version to release — MUST equal every chamber package and be stable X.Y.Z or canonical X.Y.Z-beta.N. A beta suffix selects the Swift beta channel (rolling tag appcast-swift-beta) and the Electron Windows beta feed (beta.yml), plus a GitHub prerelease. macOS Electron and Linux Electron support were removed (2026-12; macOS ships the Swift shell only and Electron is Windows-only).'
         required: true
         type: string
       dry_run:
@@ -405,15 +384,16 @@ jobs:
       - name: Desktop build sub-steps
         run: |
           pnpm --filter @dsh-chamber/desktop run build:control-plane
-      # Release CI proof: the release must prove its commit passed the Linux
-      # chain and the Swift XCTest, Darwin lock and bridge checks on main. It
+      # Release CI proof: the release must prove its commit passed the Linux CI
+      # chain, the macOS Swift XCTest + bridge checks and the Windows Electron
+      # contract/packaging legs on main. It
       # runs at the END of the heavy chain on purpose: the proof
       # polls the ci.yml run for this SHA (bounded), so doing the local validation
       # first overlaps that wait with real work instead of idling on the API — the
       # 2026-09 dry run spent 366s in this step while ci.yml was still running. A
       # commit main never validated still fails here, and one still in flight is
       # waited for; the step needs only this checked-out script (no node_modules).
-      - name: Release commit passed CI on main (Linux and macOS)
+      - name: Release commit passed CI on main (Linux CI + macOS Swift + Windows Electron)
         env:
           RELEASE_SHA: ${{ github.sha }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -465,8 +445,8 @@ jobs:
     # it packs from the same tag-bound SHA and downloads no
     # desktop artifact, so nothing serializes on the platform legs. Public
     # atomicity is enforced by finalize-release, which needs every build leg —
-    # gateway + build-swift, plus the ARCHIVED Electron mac/windows/linux legs
-    # (skipped by their own `if: false`) — before flipping the draft public —
+    # gateway + build-swift + build-windows — before
+    # flipping the draft public —
     # a failed leg keeps the release private, and the next run's create-release
     # stale-draft replacement clears any orphan assets. npm publication is
     # deliberately out of scope and has no dormant workflow step here.
@@ -552,285 +532,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 
-  build-macos:
-    # ARCHIVED Electron mac publication (see the header note): the Electron
-    # flavor is frozen (docs/progress/electron-frozen.md), so the mac zip/dmg and
-    # its update feed no longer ship. The job-level `if: ${{ false }}` keeps this
-    # job skipped — do not delete it outside an explicit user scope ruling.
-    if: ${{ false }}
-    needs: [create-release]
-    permissions:
-      contents: write
-    # Public arm64 runner label only (OpenChamber 踩坑：非公开标签
-    # macos-26 / macos-15-intel 会找不到 runner 而失败)。v1 ships arm64 only:
-    # macos-13, the last public x64 runner, is retired; macos-14 is deprecated
-    # and unsupported, so the mac leg builds on macos-latest (= macOS 26,
-    # arm64)。bundle:dsh bakes the host platform's dsh runtime, so x64 cannot
-    # be cross-built on an arm64 runner without Rosetta toolchain work
-    # (deferred: cross-build is out of scope for the Swift leg).
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          # Build from the exact SHA the create-release job bound the tag to
-          # a branch advance between jobs must not ship an unvalidated
-          # commit under a validated tag.
-          ref: ${{ github.sha }}
-          # Pinned harness source tree is a git submodule (gitlink ==
-          # harness.commit); shallow keeps the multi-hundred-package monorepo fast.
-          submodules: true
-      - uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
-        with:
-          version: 11.28.5
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24.22.3
-          cache: pnpm
-      - name: Bootstrap vendor tree (verify pin + ensure links)
-        run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs
-      - run: pnpm install --frozen-lockfile
-      - name: Assert lockfile not rewritten
-        run: git diff --exit-code -- pnpm-lock.yaml
-
-      - name: Prepare python payload (mac-arm64 — sha256 from the lock)
-        # C5：版本与摘要的唯一来源是 packages/desktop/primary-runtime-lock.json；
-        # 下载失败或 sha256 不符即 job 红（绝不静默退回空载荷——extraResources 会把
-        # 缺件或旧载荷原样打进 .app）。
-        run: node packages/desktop/scripts/prepare-python-payload.mjs --target mac-arm64
-      # Electron 归档腿缓存：ci.yml 已无这些排练步（Electron 冻结，见
-      # docs/progress/electron-frozen.md），本 job 复活时才会冷下载 Electron 发行包与
-      # dmg/nsis 工具链；键含 package.json 哈希。
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/Library/Caches/electron-builder
-            ~/Library/Caches/electron
-          key: electron-toolchain-macos-${{ hashFiles('packages/desktop/package.json') }}
-          restore-keys: |
-            electron-toolchain-macos-
-      - name: Build and package macOS app (arm64)
-        # electron-builder runs the afterPack hook
-        # (packages/desktop/scripts/after-pack-adhoc-sign.mjs), which ad-hoc
-        # signs the bundle first; when the Apple secrets below are present it
-        # then replaces that with a Developer ID signature and notarizes
-        # (mac.notarize=true reads APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/
-        # APPLE_TEAM_ID). publish=always (unless dry_run) uploads every
-        # artifact into the draft release created above — INCLUDING the update
-        # feed (zip + exactly one of latest-mac.yml / beta-mac.yml) that electron-updater
-        # consumes (design 11 §6): update-info files are only generated when a
-        # publish policy other than "never" is active.
-        run: |
-          # A dry run is always ad-hoc and mutation-free even when repository
-          # secrets exist: strip every signing/notarization/upload credential
-          # before electron-builder starts. Formal releases keep the fail-closed
-          # credential gate in create-release and use Developer ID + notarization.
-          if [[ "$DRY_RUN" == "true" ]]; then
-            unset CSC_LINK CSC_KEY_PASSWORD CSC_KEYCHAIN APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID GH_TOKEN
-          else
-            # electron-builder's chooseNotNull treats "" as present, so omit
-            # empty values rather than passing an invalid credential.
-            if [[ -z "$CSC_LINK" ]]; then unset CSC_LINK; fi
-            if [[ -z "$CSC_KEY_PASSWORD" ]]; then unset CSC_KEY_PASSWORD; fi
-            if [[ -z "$APPLE_ID" ]]; then unset APPLE_ID; fi
-            if [[ -z "$APPLE_APP_SPECIFIC_PASSWORD" ]]; then unset APPLE_APP_SPECIFIC_PASSWORD; fi
-            if [[ -z "$APPLE_TEAM_ID" ]]; then unset APPLE_TEAM_ID; fi
-
-            # --- Developer ID signing keychain bootstrap ---
-            # electron-builder 26.15.3's CSC_LINK path (macCodeSign.js
-            # createKeychain/importCerts) creates its temp keychain with a
-            # RANDOM password yet calls `security set-key-partition-list
-            # -k <p12 password>` against it — a password mismatch by
-            # construction. macOS validates -k against the real keychain
-            # password and fails the whole mac leg with "SecKeychainUnlock:
-            # passphrase incorrect". Provision the keychain
-            # HERE with one consistent password, then run electron-builder
-            # WITHOUT CSC_LINK so it skips its temp-keychain path and signs
-            # with the pre-provisioned keychain via CSC_KEYCHAIN (macPackager:
-            # `keychainFile: process.env.CSC_KEYCHAIN || null`; identity is
-            # the single imported Developer ID certificate).
-            KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
-            KEYCHAIN_FILE="$RUNNER_TEMP/dsh-chamber-signing.keychain"
-            P12_FILE="$RUNNER_TEMP/dsh-chamber-cert.p12"
-            # CSC_LINK mirrors electron-builder's importCertificate handling:
-            # https URL → download; base64 (data: prefix / long / trailing
-            # '=') → decode; else file path (file:// stripped).
-            TRIMMED_LINK="$(printf '%s' "$CSC_LINK" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-            if [[ "$TRIMMED_LINK" == https://* ]]; then
-              curl -fsSL "$TRIMMED_LINK" -o "$P12_FILE"
-            else
-              B64_ARG=""
-              if [[ "$TRIMMED_LINK" == data:*base64,* ]]; then
-                B64_ARG="${TRIMMED_LINK#*,}"
-              elif (( ${#TRIMMED_LINK} > 2048 )) || [[ "$TRIMMED_LINK" == *= ]]; then
-                B64_ARG="$TRIMMED_LINK"
-              fi
-              if [[ -n "$B64_ARG" ]]; then
-                printf '%s' "$B64_ARG" | base64 --decode > "$P12_FILE"
-              else
-                [[ "$TRIMMED_LINK" != file://* ]] || TRIMMED_LINK="${TRIMMED_LINK#file://}"
-                cp "$TRIMMED_LINK" "$P12_FILE"
-              fi
-            fi
-            test -s "$P12_FILE"
-            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_FILE"
-            # 6h auto-lock timeout: signing happens minutes later, after
-            # build:desktop — a re-locked keychain would fail codesign.
-            security set-keychain-settings -lut 21600 "$KEYCHAIN_FILE"
-            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_FILE"
-            security import "$P12_FILE" -k "$KEYCHAIN_FILE" -P "$CSC_KEY_PASSWORD" \
-              -T /usr/bin/codesign -T /usr/bin/productbuild
-            # -k must be the KEYCHAIN's own password (the p12 password would
-            # be wrong here — exactly electron-builder's bug).
-            security set-key-partition-list -S apple-tool:,apple: -s \
-              -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_FILE"
-            security list-keychains -d user -s "$KEYCHAIN_FILE" \
-              $(security list-keychains -d user | tr -d '"')
-            rm -f "$P12_FILE"
-            unset CSC_LINK CSC_KEY_PASSWORD
-            export CSC_KEYCHAIN="$KEYCHAIN_FILE"
-          fi
-          pnpm run build:desktop
-          BUILDER_CONFIG=()
-          if [[ "$VERSION" == *-* ]]; then
-            BUILDER_CONFIG=(--config electron-builder.beta.yml)
-          fi
-          # Re-unlock right before signing: the keychain must be unlocked
-          # (and in the search list) when electron-builder resolves the
-          # identity from CSC_KEYCHAIN.
-          if [[ -n "${CSC_KEYCHAIN:-}" && -n "${KEYCHAIN_PASSWORD:-}" ]]; then
-            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_FILE"
-          fi
-          pnpm --filter @dsh-chamber/desktop exec electron-builder --mac --arm64 "${BUILDER_CONFIG[@]}" --publish=${{ github.event.inputs.dry_run == 'true' && 'never' || 'always' }}
-        env:
-          VERSION: ${{ needs.create-release.outputs.version }}
-          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-
-      - name: Verify python payload inside the packaged Electron app (mac-arm64)
-        # C5：extraResources 的载荷必须真的进包且完整（runtime.json=complete +
-        # 解释器 + 每个锁定发行版的 dist-info）；占位 README 通过 extraResources
-        # 让缺零件的构建仍能打包，这条断言就是「占位/半载荷不得出货」的闸门。
-        run: |
-          set -euo pipefail
-          node packages/desktop/scripts/prepare-python-payload.mjs --verify \
-            "packages/desktop/release/mac-arm64/dsh-chamber-electron.app/Contents/Resources/primary-runtime"
-      - name: Verify macOS app — Developer ID + notarization (fail-closed on release)
-        # Structural checks run for every build (ad-hoc dry runs included): the
-        # .app bundle exists, its signature verifies, and the darwin dsh
-        # runtime is baked in (extraResources vendor). A REAL release
-        # (dry_run != true) additionally FAILS CLOSED unless the .app carries a
-        # Developer ID signature, a stapled notarization ticket, and Gatekeeper
-        # accepts it — missing/misconfigured secrets fail this job, which (via
-        # the finalize `needs`) keeps the draft unpublished. The update feed
-        # (zip + channel yml) must also exist when not dry-running.
-        run: |
-          set -euo pipefail
-          # 按 release-artifacts 的精确产物名验证（不用 find|head / glob ——
-          # 复用工作目录时旧归档可以满足验证而新产物已坏）。
-          BASE="packages/desktop/release/dsh-chamber-electron-${VERSION}-arm64"
-          APP_DIR="packages/desktop/release/mac-arm64/dsh-chamber-electron.app"
-          test -d "$APP_DIR"
-          echo "app bundle: $APP_DIR"
-          codesign --verify --deep --strict --verbose=2 "$APP_DIR"
-          RUNTIME="$APP_DIR/Contents/Resources/vendor/dsh"
-          test -f "$RUNTIME/node_modules/@deepseek-ai/dsh/package.json"
-          node -e "const fs=require('node:fs');const p=JSON.parse(fs.readFileSync('$RUNTIME/package.json','utf8'));if(!p.dsh?.platform?.startsWith('darwin-')){throw new Error('wrong bundled dsh platform: '+p.dsh?.platform)};console.log('bundled dsh: '+(p.dependencies?.['@deepseek-ai/dsh']??'?')+' ('+p.dsh.platform+')')"
-          test -f "${BASE}.dmg"
-          if [[ "${{ github.event.inputs.dry_run }}" != "true" ]]; then
-            codesign -dv --verbose=4 "$APP_DIR" 2>&1 | tee /tmp/codesign-dv.txt
-            grep -q 'Authority=Developer ID' /tmp/codesign-dv.txt
-            xcrun stapler validate "$APP_DIR"
-            spctl --assess --type execute --verbose=4 "$APP_DIR"
-            test -f "${BASE}-mac.zip"
-            if [[ "$VERSION" == *-* ]]; then
-              test -f packages/desktop/release/beta-mac.yml
-              test ! -e packages/desktop/release/latest-mac.yml
-            else
-              test -f packages/desktop/release/latest-mac.yml
-              test ! -e packages/desktop/release/beta-mac.yml
-            fi
-          fi
-        env:
-          VERSION: ${{ needs.create-release.outputs.version }}
-
-      - name: Notarize + staple the Electron dmg (release only)
-        # electron-builder 的 mac.notarize=true 只覆盖 appPath（.app），
-        # dmg-builder 不会提交/装订 dmg 本体——离线或默认 Gatekeeper 打开挂载卷
-        # 仍可能报未公证。这里复用同一组 Apple 凭据对 dmg 本体提交 notarytool、
-        # staple 装订并用 stapler/spctl 校验。构建步的 electron-builder publish
-        # 已把未装订的 dmg 传进 draft，因此装订后必须 --clobber 重传同名资产。
-        if: ${{ github.event.inputs.dry_run != 'true' }}
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-        run: |
-          set -euo pipefail
-          BASE="packages/desktop/release/dsh-chamber-electron-${VERSION}-arm64"
-          DMG="${BASE}.dmg"
-          test -f "$DMG" || { echo "::error::missing $DMG (the mac leg produced no exact-named dmg)"; exit 1; }
-          xcrun notarytool submit "$DMG" \
-            --apple-id "$APPLE_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" \
-            --wait
-          xcrun stapler staple "$DMG"
-          xcrun stapler validate "$DMG"
-          # `spctl --type open --context primary-signature` 要求 **dmg 自身**
-          # 有 Developer ID 签名，而 electron-builder 只签 .app（dmg 只有装订票据），因此会以
-          # "source=no usable signature" 判死。有签名则强制校验（fail-closed），无签名则 loud 降级：
-          # 票据已由上面的 stapler validate 证明，用户打开挂载卷时 Gatekeeper 评估的是卷内
-          # 已签名并公证的 .app。
-          if codesign -dv "$DMG" >/dev/null 2>&1; then
-            spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG"
-          else
-            echo "::warning::$DMG is stapled but unsigned (electron-builder signs only the .app) — skipping the spctl primary-signature assertion"
-          fi
-          gh release upload "v${VERSION}" "$DMG" --clobber
-          echo "dmg notarized + stapled + re-uploaded: $DMG"
-
-      - name: Verify mac zip contents — extract and re-verify the uploaded app (G28)
-        # 上传物只验 staging .app 不够——解出
-        # zip 内的 .app 再跑 codesign/架构；正式腿加 Developer ID/票据/Gatekeeper
-        # 复核，与 Swift 腿同一纪律。dry run 也解包验结构（ad-hoc 可过）。
-        run: |
-          set -euo pipefail
-          BASE="packages/desktop/release/dsh-chamber-electron-${VERSION}-arm64"
-          ZIP="${BASE}-mac.zip"
-          test -f "$ZIP" || { echo "::error::missing $ZIP (the mac leg produced no exact-named zip)"; exit 1; }
-          EXTRACT="$RUNNER_TEMP/dsh-chamber-electron-zip-verify"
-          rm -rf "$EXTRACT"
-          mkdir -p "$EXTRACT"
-          ditto -x -k "$ZIP" "$EXTRACT"
-          ZIP_APP=""
-          for candidate in "$EXTRACT"/*.app; do
-            if [[ -d "$candidate" ]]; then ZIP_APP="$candidate"; break; fi
-          done
-          test -n "$ZIP_APP" || { echo "::error::no .app at the root of $ZIP"; exit 1; }
-          codesign --verify --deep --strict --verbose=2 "$ZIP_APP"
-          if [[ "${{ github.event.inputs.dry_run }}" != "true" ]]; then
-            codesign -dv --verbose=4 "$ZIP_APP" 2>&1 | tee /tmp/electron-zip-codesign-dv.txt
-            grep -q 'Authority=Developer ID' /tmp/electron-zip-codesign-dv.txt
-            xcrun stapler validate "$ZIP_APP"
-            spctl --assess --type execute --verbose=4 "$ZIP_APP"
-          fi
-          echo "zip content verified: $ZIP -> $ZIP_APP"
-        env:
-          VERSION: ${{ needs.create-release.outputs.version }}
-
   build-windows:
-    # ARCHIVED Electron Windows publication (see the header note): the Electron
-    # flavor is frozen (docs/progress/electron-frozen.md), so the unsigned exe
-    # and its update feed no longer ship. The job-level `if: ${{ false }}` keeps
-    # this job skipped — do not delete it outside an explicit user scope ruling.
-    if: ${{ false }}
+    # Active Windows Electron publication (design 23, 2026-12): ships the NSIS
+    # installer and its update feed (latest.yml / beta.yml). Unsigned unless
+    # WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD are configured; signing goes through
+    # electron-builder's Authenticode path (packages/desktop/package.json build.win).
     needs: [create-release]
     permissions:
       contents: write
@@ -862,9 +568,8 @@ jobs:
       - name: Assert lockfile not rewritten
         run: git diff --exit-code -- pnpm-lock.yaml
 
-      # Electron 归档腿缓存：ci.yml 已无 Windows 排练步（Electron/Windows 冻结，见
-      # docs/progress/electron-frozen.md）；本 job 复活时才会冷下载 Electron 发行包与
-      # NSIS 工具链，键含 package.json 哈希。
+      # Windows Electron 打包工具链缓存：ci.yml 的 test-windows-pack 与这里共用，
+      # 键含 package.json 哈希（Electron 发行包 + NSIS 工具链）。
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -873,37 +578,115 @@ jobs:
           key: electron-toolchain-windows-${{ hashFiles('packages/desktop/package.json') }}
           restore-keys: |
             electron-toolchain-windows-
+      - name: Prepare python payload (win-x64 — sha256 from the lock)
+        # C5：版本与摘要的唯一来源是 packages/desktop/primary-runtime-lock.json；
+        # 下载失败或 sha256 不符即 job 红。resources/primary-runtime 是单目录载荷，
+        # 各平台发布腿在各自 runner 上独立准备（不要在同一工作树并行准备 Windows Electron 与 macOS Swift 载荷）。
+        run: node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
+
       - name: Build and package Windows app
+        id: package-windows
         shell: bash
+        env:
+          # node-api-headers is installed through the pinned vendor tree; no new
+          # dependency or lockfile change. before-pack also falls back to this path.
+          DSH_NODE_API_HEADERS: ${{ github.workspace }}/vendor/harness-checkout/packages/shared-texture/frame-forwarding/node_modules/node-api-headers
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
+          # Optional Authenticode position (CSC_LINK / CSC_KEY_PASSWORD consumed by
+          # electron-builder). Absent secrets => unsigned channel, which is the
+          # documented Windows defect (design 11 §7 / design 23 F6).
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          # Optional explicit publisherName for app-update.yml; when unset,
+          # electron-builder derives the certificate CN with forceCodeSigning=true.
+          WIN_CSC_PUBLISHER_NAME: ${{ secrets.WIN_CSC_PUBLISHER_NAME }}
         run: |
-          if [[ "$DRY_RUN" == "true" ]]; then unset GH_TOKEN; fi
+          # A dry run is always unsigned and mutation-free even when repository
+          # secrets exist: strip upload and Windows signing credentials before
+          # electron-builder starts. Formal releases keep electron-builder's
+          # Authenticode path: empty secrets are omitted (electron-builder's
+          # chooseNotNull treats "" as present, so an empty value would try to
+          # decode an empty certificate).
+          if [[ "$DRY_RUN" == "true" ]]; then
+            unset GH_TOKEN CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD WIN_CSC_PUBLISHER_NAME
+          else
+            if [[ -z "${CSC_LINK:-}" ]]; then unset CSC_LINK; fi
+            if [[ -z "${CSC_KEY_PASSWORD:-}" ]]; then unset CSC_KEY_PASSWORD; fi
+            if [[ -z "${WIN_CSC_LINK:-}" ]]; then unset WIN_CSC_LINK; fi
+            if [[ -z "${WIN_CSC_KEY_PASSWORD:-}" ]]; then unset WIN_CSC_KEY_PASSWORD; fi
+            if [[ -z "${WIN_CSC_PUBLISHER_NAME:-}" ]]; then unset WIN_CSC_PUBLISHER_NAME; fi
+            # design 23 §6/F6: unsigned artifacts never enter the official update
+            # feed. Formal releases require the Authenticode secrets; only the
+            # dry-run path (--publish=never, no feed upload) stays unsigned.
+            if [[ -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" ]]; then
+              echo "::error::formal Windows release requires WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD (design 23 §6/F6: unsigned artifacts must not enter the official update feed)"
+              exit 1
+            fi
+          fi
+          # Signed formal releases force code signing verification so
+          # electron-builder writes app-update.yml publisherName (electron-updater
+          # skips Authenticode verification of downloaded installers without it).
+          # Unsigned/dry-run builds keep forceCodeSigning=false and no publisherName.
+          SIGN_CONFIG=()
+          if [[ -n "${CSC_LINK:-}" || -n "${CSC_KEY_PASSWORD:-}" ]]; then
+            if [[ -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" ]]; then
+              echo "::error::WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD must be configured together"
+              exit 1
+            fi
+            SIGN_CONFIG=(--config.win.forceCodeSigning=true)
+            if [[ -n "${WIN_CSC_PUBLISHER_NAME:-}" ]]; then
+              SIGN_CONFIG+=(--config.win.signtoolOptions.publisherName="${WIN_CSC_PUBLISHER_NAME}")
+            fi
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
           pnpm run build:desktop
           BUILDER_CONFIG=()
           if [[ "$VERSION" == *-* ]]; then
             BUILDER_CONFIG=(--config electron-builder.beta.yml)
           fi
-          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 "${BUILDER_CONFIG[@]}" --publish=${{ github.event.inputs.dry_run == 'true' && 'never' || 'always' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
+          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 "${BUILDER_CONFIG[@]}" "${SIGN_CONFIG[@]}" --publish=${{ github.event.inputs.dry_run == 'true' && 'never' || 'always' }}
 
-      - name: Verify packaged Windows app (OpenChamber-style, unsigned)
+      - name: Verify python payload inside the packaged Electron app (win-x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node packages/desktop/scripts/prepare-python-payload.mjs --verify \
+            "packages/desktop/release/win-unpacked/resources/primary-runtime"
+          node packages/desktop/scripts/prepare-office-assets.mjs --verify \
+            "packages/desktop/release/win-unpacked/resources/office-skills"
+
+      - name: Verify packaged Windows app (signed or unsigned per secrets)
         # Assert the runner is win32-x64 (bundle:dsh bakes the host platform)
         # and that the win32 dsh runtime made it into the unpacked app. When
         # not dry-running, also assert the UPDATE FEED (design 11 §6): the
         # channel yml electron-updater consumes. NO .blockmap is expected
         # (differentialPackage=false — the feed never references a
-        # blockmap, updates fall back to full downloads).
+        # blockmap, updates fall back to full downloads). verify-windows-pack
+        # enforces app-update.yml provider/cache/channel and the publisherName
+        # policy (signed => required + signer subject match; unsigned => absent).
         shell: bash
         run: |
           set -euo pipefail
           test "$(node -p 'process.platform + "-" + process.arch')" = "win32-x64"
           test -d packages/desktop/release/win-unpacked
+          test -f packages/desktop/release/win-unpacked/resources/app.asar
+          if [[ "${{ github.event.inputs.dry_run }}" != "true" && "$WINDOWS_SIGNED" != "true" ]]; then
+            echo "::error::unsigned Windows build cannot publish the official update feed (design 23 §6/F6)"
+            exit 1
+          fi
+          INSTALLER="$(ls packages/desktop/release/*.exe 2>/dev/null | head -n 1 || true)"
+          test -n "$INSTALLER" || { echo "::error::no Windows installer .exe produced"; exit 1; }
+          VERIFY_ARGS=(--unsigned)
+          if [[ "$WINDOWS_SIGNED" == "true" ]]; then VERIFY_ARGS=(--signed --verify-signer); fi
+          if [[ "$VERSION" == *-* ]]; then VERIFY_ARGS+=(--beta); fi
+          node packages/desktop/scripts/verify-windows-pack.mjs packages/desktop/release/win-unpacked "${VERIFY_ARGS[@]}" --installer "$INSTALLER"
           RUNTIME=packages/desktop/release/win-unpacked/resources/vendor/dsh
           test -f "$RUNTIME/node_modules/@deepseek-ai/dsh/package.json"
           node -e "const fs=require('node:fs');const p=JSON.parse(fs.readFileSync('$RUNTIME/package.json','utf8'));if(!p.dsh?.platform?.startsWith('win32-')){throw new Error('wrong bundled dsh platform: '+p.dsh?.platform)};console.log('bundled dsh: '+(p.dependencies?.['@deepseek-ai/dsh']??'?')+' ('+p.dsh.platform+')')"
-          test -n "$(ls packages/desktop/release/*.exe 2>/dev/null | head -n 1)"
           if [[ "${{ github.event.inputs.dry_run }}" != "true" ]]; then
             test -z "$(ls packages/desktop/release/*.blockmap 2>/dev/null | head -n 1)"
             if [[ "$VERSION" == *-* ]]; then
@@ -916,96 +699,14 @@ jobs:
           fi
         env:
           VERSION: ${{ needs.create-release.outputs.version }}
+          WINDOWS_SIGNED: ${{ steps.package-windows.outputs.signed }}
 
-  build-linux:
-    # ARCHIVED Electron Linux publication (see the header note): the Electron
-    # flavor is frozen (docs/progress/electron-frozen.md), so the AppImage and
-    # its update feed no longer ship. The job-level `if: ${{ false }}` keeps this
-    # job skipped — do not delete it outside an explicit user scope ruling.
-    if: ${{ false }}
-    needs: [create-release]
-    permissions:
-      contents: write
-    # ubuntu-22.04, not ubuntu-latest: the AppImage's glibc floor equals the
-    # BUILD runner's (2.35 on 22.04) — building on 24.04 would exclude every
-    # 22.04-era desktop (design 21, Linux desktop support). x64 only for now —
-    # bundle:dsh bakes native modules for the host platform; arm64 needs a
-    # native arm runner leg (deferred, mirror OpenChamber's per-arch matrix).
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          # Build from the exact SHA the create-release job bound the tag to
-          # a branch advance between jobs must not ship an unvalidated
-          # commit under a validated tag.
-          ref: ${{ github.sha }}
-          # Pinned harness source tree is a git submodule (gitlink ==
-          # harness.commit); shallow keeps the multi-hundred-package monorepo fast.
-          submodules: true
-      - uses: pnpm/action-setup@fe02b34f77f8bc703788d5817da081398fad5dd2 # v4.1.0
-        with:
-          version: 11.28.5
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24.22.3
-          cache: pnpm
-      - name: Bootstrap vendor tree (verify pin + ensure links)
-        run: node scripts/dev/bootstrap/ensure-harness-vendor.mjs
-      - run: pnpm install --frozen-lockfile
-      - name: Assert lockfile not rewritten
-        run: git diff --exit-code -- pnpm-lock.yaml
-
-      - name: Build and package Linux AppImage
-        shell: bash
-        run: |
-          if [[ "$DRY_RUN" == "true" ]]; then unset GH_TOKEN; fi
-          pnpm run build:desktop
-          BUILDER_CONFIG=()
-          if [[ "$VERSION" == *-* ]]; then
-            BUILDER_CONFIG=(--config electron-builder.beta.yml)
-          fi
-          pnpm --filter @dsh-chamber/desktop exec electron-builder --linux --x64 "${BUILDER_CONFIG[@]}" --publish=${{ github.event.inputs.dry_run == 'true' && 'never' || 'always' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
-
-      - name: Verify packaged Linux AppImage (OpenChamber-style)
-        # Assert the runner is linux-x64 (bundle:dsh bakes the host platform)
-        # and that the linux dsh runtime made it into the unpacked app. When
-        # not dry-running, also assert the UPDATE FEED (design 11 §6 / 21):
-        # electron-updater consumes latest-linux.yml / beta-linux.yml on
-        # linux-x64. NO .blockmap is expected (AppImage ships none; the feed
-        # never references one — updates fall back to full downloads).
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(node -p 'process.platform + "-" + process.arch')" = "linux-x64"
-          test -d packages/desktop/release/linux-unpacked
-          RUNTIME=packages/desktop/release/linux-unpacked/resources/vendor/dsh
-          test -f "$RUNTIME/node_modules/@deepseek-ai/dsh/package.json"
-          node -e "const fs=require('node:fs');const p=JSON.parse(fs.readFileSync('$RUNTIME/package.json','utf8'));if(!p.dsh?.platform?.startsWith('linux-')){throw new Error('wrong bundled dsh platform: '+p.dsh?.platform)};console.log('bundled dsh: '+(p.dependencies?.['@deepseek-ai/dsh']??'?')+' ('+p.dsh.platform+')')"
-          test -n "$(ls packages/desktop/release/*.AppImage 2>/dev/null | head -n 1)"
-          if [[ "${{ github.event.inputs.dry_run }}" != "true" ]]; then
-            test -z "$(ls packages/desktop/release/*.blockmap 2>/dev/null | head -n 1)"
-            if [[ "$VERSION" == *-* ]]; then
-              test -f packages/desktop/release/beta-linux.yml
-              test ! -e packages/desktop/release/latest-linux.yml
-            else
-              test -f packages/desktop/release/latest-linux.yml
-              test ! -e packages/desktop/release/beta-linux.yml
-            fi
-          fi
-        env:
-          VERSION: ${{ needs.create-release.outputs.version }}
-
-  # Swift 原生壳产物腿（design 25 §8.4）：与 Electron mac 腿同 tag 并行，产物名分族防碰撞
-  # （native = dsh-chamber-<ver>-macos-arm64.*，Electron = dsh-chamber-electron-<ver>-arm64-mac.*，
-  # 由 release-artifacts.mjs 单源定义）。dry-run 走 ad-hoc 且不发布（与 build-macos 同纪律：
-  # 剥离一切签名/公证/上传凭据）；正式腿 fail-closed——CSC_LINK 已在
-  # create-release 前置门校验，本腿导入同一 p12 并解析 Developer ID 身份，
-  # 缺失即失败（finalize 的 needs 因此挡住发布）。Apple 凭据类外部阻断是已知
-  # 外部约束（见 release-checklist）。
+  # Swift 原生壳产物腿（design 25 §8.4）：macOS Electron 支持已移除（2026-12），
+  # 本腿是唯一的 macOS 产物来源；产物名 native = dsh-chamber-<ver>-macos-arm64.*
+  # （由 release-artifacts.mjs 单源定义）。dry-run 走 ad-hoc 且不发布（剥离一切
+  # 签名/公证/上传凭据）；正式腿 fail-closed——CSC_LINK 已在 create-release 前置门
+  # 校验，本腿导入同一 p12 并解析 Developer ID 身份，缺失即失败（finalize 的 needs
+  # 因此挡住发布）。Apple 凭据类外部阻断是已知外部约束（见 release-checklist）。
   build-swift:
     needs: [create-release]
     permissions:
@@ -1602,35 +1303,31 @@ jobs:
           echo "${APPCAST} uploaded to the draft release after the archives"
 
   finalize-release:
-    # needs keeps the full leg set (the publish contract): the three Electron
-    # legs are ARCHIVED and stay skipped by their own `if: ${{ false }}` while
-    # the gateway and Swift legs publish — see the header note and
-    # docs/progress/electron-frozen.md.
-    needs: [validation, create-release, build-gateway, build-macos, build-windows, build-linux, build-swift]
-    # ARCHIVED scope: a skipped dependency would normally skip this job too, which
-    # would also drop the native publication. `always()` is what bypasses that
-    # dependency gate (the documented way to run a job whose needs were skipped);
+    # needs keeps the full leg set (the publish contract): the Windows Electron
+    # leg (build-windows) and the Swift native shell leg (build-swift) are
+    # active and must succeed. macOS Electron and Linux Electron were removed
+    # (2026-12): there are no Electron macOS/Linux legs or needs entries.
+    needs: [validation, create-release, build-gateway, build-windows, build-swift]
+    # A skipped dependency would normally skip this job too, which would also
+    # drop publication of the active legs. `always()` bypasses that dependency
+    # gate (the documented way to run a job whose needs were skipped);
     # `!cancelled()` keeps a cancelled run from publishing, and the explicit
-    # needs checks keep the gate fail-closed — the three load-bearing jobs must
-    # have succeeded and no leg may have failed, so a red validation (or a leg
-    # that fails if the frozen scope is re-opened) cannot publish.
-    if: ${{ always() && !cancelled() && needs.validation.result == 'success' && needs.create-release.result == 'success' && needs.build-swift.result == 'success' && needs.build-gateway.result != 'failure' && needs.build-macos.result != 'failure' && needs.build-windows.result != 'failure' && needs.build-linux.result != 'failure' }}
+    # needs checks keep the gate fail-closed — validation, create-release,
+    # build-gateway, build-swift and build-windows must have succeeded, so a
+    # red validation, gateway pack or platform build cannot
+    # publish.
+    if: ${{ always() && !cancelled() && needs.validation.result == 'success' && needs.create-release.result == 'success' && needs.build-swift.result == 'success' && needs.build-windows.result == 'success' && needs.build-gateway.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Drop mac zip.blockmap assets from the draft release
-        # ARCHIVED with the Electron flavor: with build-macos skipped no
-        # .blockmap is uploaded, so this step is a no-op today; it is kept so
-        # re-opening the frozen scope needs no workflow edit.
-        # electron-builder hardcodes the mac zip
-        # target's isWriteUpdateInfo=true (MacPackager.createTargets), so the
-        # mac leg always uploads a .zip.blockmap sidecar. The feeds never
-        # reference it (latest-mac.yml carries only zip sha512/size/url), so
-        # it is deleted from the DRAFT before finalize — releases ship without
-        # any .blockmap (Windows has differentialPackage=false already). The
-        # blockmap is harmless-but-extra; deleting keeps the artifact list
-        # minimal.
+      - name: Drop Electron .blockmap assets from the draft release
+        # Electron .blockmap sidecars never ship: Windows has
+        # differentialPackage=false (no exe.blockmap), so this step is a no-op
+        # today; it is kept as defense in depth. The feeds never reference blockmaps, so
+        # any .blockmap is deleted from the DRAFT before finalize — releases
+        # ship without any .blockmap and updates fall back to full downloads.
+        # Deleting keeps the artifact list minimal.
         #
         # Resolved by RELEASE ID from create-release (not tags/{tag} — that
         # endpoint does not reliably resolve a draft). FAILS LOUD on any gh

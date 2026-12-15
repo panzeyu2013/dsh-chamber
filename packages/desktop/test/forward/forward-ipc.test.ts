@@ -8,7 +8,7 @@
  *   - the full rejection matrix (no source, local, dsh+http, malformed
  *     fingerprint, impossible ports, unknown scheme) — none of these may reach
  *     the manager;
- *   - the frozen argument table per method (one input object, explicit keys);
+ *   - the fixed argument table per method (one input object, explicit keys);
  *   - the four-step source proof, including the post-await re-proof
  *     (source_changed) and the record-ownership re-check (forward_not_owned);
  *   - the not-assembled state: channels stay registered and answer a typed
@@ -73,7 +73,7 @@ test('registers exactly the four forward invoke channels (names, count, zero pus
   assert.equal(harness.handlers.size, 4)
 })
 
-test('request relays the frozen argument table and returns the manager result verbatim', async () => {
+test('request relays the fixed argument table and returns the manager result verbatim', async () => {
   const harness = new ForwardIpcHarness()
   const service = new FakeForwardService()
   harness.install(service)

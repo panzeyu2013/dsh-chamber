@@ -17,7 +17,7 @@
  *   - `openInBrowser`: main composes `scheme://alias:port + path` and awaits the
  *     platform open; the renderer never passes a URL (security ruling).
  *
- * WHAT IT DOES NOT OWN (typed adapters, never a frozen-file edit):
+ * WHAT IT DOES NOT OWN (typed adapters; these stay outside this module):
  *   - process spawning and ssh auth (askpass leases) — ForwardChildLauncher;
  *   - the actual ssh argv — buildForwardArgs() in remote-forward-args.ts;
  *   - local port probing/listener probing — ForwardPortAllocator;
@@ -115,7 +115,7 @@ export function isForwardConsumer(value: unknown): value is ForwardConsumer {
 
 /**
  * Best-effort per-record frame failure projection (wire mirror; diagnostic face
- * kept in wire v3): the frozen Electron main observes a child-frame load failure
+ * kept in wire v3): the Windows Electron main observes a child-frame load failure
  * for the record's alias origin and exposes the classification here. `null` =
  * unknown; never page content or stderr text.
  */

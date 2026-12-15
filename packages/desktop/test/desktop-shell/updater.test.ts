@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cachedUpdateVersion, cleanupStaleUpdateCache, compareChamberVersions, createUpdateController, isAllowedReleaseUrl, LINUX_UPDATE_UNSUPPORTED_REASON, openReleasePage, probeLinuxAppImage, resolveUpdaterCacheDir, sanitizeErrorText, updaterCacheDirNameFromYaml, updaterCacheRoot } from '../../updater.ts'
+import { cachedUpdateVersion, cleanupStaleUpdateCache, compareChamberVersions, createUpdateController, isAllowedReleaseUrl, openReleasePage, resolveUpdaterCacheDir, sanitizeErrorText, updaterCacheDirNameFromYaml, updaterCacheRoot } from '../../updater.ts'
 import type { UpdateController, UpdatePhase, UpdateState } from '../../updater.ts'
 import { FakeAutoUpdater, makeController, waitFor } from '../support/updater-harness.ts'
 test('release-page allowlist pins scheme/origin/repository and rejects encoded traversal or userinfo', () => {
@@ -70,71 +70,16 @@ test('initial state is idle with the injected version/channel (win32: no install
   assert.equal(state.installBlockedReason, null)
   assert.equal(state.error, null)
 })
-test('installBlockedReason follows platform/install shape (linux AppImage vs other shapes, darwin dev)', () => {
-  // Linux packaged but not from a writable AppImage (dev/unpacked/deb): inert.
-  const linuxUnpacked = makeController({ deps: { platform: 'linux', app: { isPackaged: true }, linuxAppImage: null } }).controller.state()
-  assert.equal(linuxUnpacked.installBlockedReason, LINUX_UPDATE_UNSUPPORTED_REASON)
-  const linuxDev = makeController({ deps: { platform: 'linux', app: { isPackaged: false } } }).controller.state()
-  assert.equal(linuxDev.installBlockedReason, LINUX_UPDATE_UNSUPPORTED_REASON)
-  // dev + a NON-NULL probe stays blocked: only the packaged shape opens the gate.
-  const linuxDevWithProbe = makeController({
-    deps: { platform: 'linux', app: { isPackaged: false }, linuxAppImage: { path: '/opt/dsh-chamber.AppImage' } },
-  }).controller.state()
-  assert.equal(linuxDevWithProbe.installBlockedReason, LINUX_UPDATE_UNSUPPORTED_REASON)
-  // Linux packaged AppImage: the shape gate passes — updates are possible.
-  const linuxAppImage = makeController({
-    deps: { platform: 'linux', app: { isPackaged: true }, linuxAppImage: { path: '/opt/dsh-chamber.AppImage' } },
-  }).controller.state()
-  assert.equal(linuxAppImage.installBlockedReason, null)
-  const darwinDev = makeController({ deps: { platform: 'darwin', app: { isPackaged: false } } }).controller.state()
-  assert.equal(darwinDev.installBlockedReason, 'development build')
-})
-test('probeLinuxAppImage requires an AppImage launch shape with an absolute regular file in a writable parent', () => {
-  const mountExec = '/tmp/.mount_dsh-chamberAbC123/dsh-chamber'
-  const extractExec = '/tmp/appimage_extracted_a119dd1b0/dsh-chamber'
-  const file = () => ({ isFile: () => true })
-  const notFile = () => ({ isFile: () => false })
-  const ok = { access: () => {} }
-  const base = { env: { APPIMAGE: '/opt/dsh-chamber.AppImage' }, stat: file, ...ok }
-  assert.deepEqual(probeLinuxAppImage({ ...base, execPath: mountExec }), { path: '/opt/dsh-chamber.AppImage' })
-  assert.deepEqual(probeLinuxAppImage({ ...base, execPath: extractExec }), { path: '/opt/dsh-chamber.AppImage' })
-  // Unpacked-dir / dev shapes never open the gate, even with a stale inherited
-  // APPIMAGE (quit-install must never unlink a foreign file).
-  assert.equal(probeLinuxAppImage({ ...base, execPath: '/opt/dsh-chamber/linux-unpacked/dsh-chamber' }), null)
-  assert.equal(probeLinuxAppImage({ ...base, execPath: '/home/user/bin/dsh-chamber' }), null)
-  // Missing / relative / non-file APPIMAGE → null.
-  assert.equal(probeLinuxAppImage({ env: {}, stat: file, ...ok, execPath: mountExec }), null)
-  assert.equal(probeLinuxAppImage({ env: { APPIMAGE: '' }, stat: file, ...ok, execPath: mountExec }), null)
-  assert.equal(probeLinuxAppImage({ env: { APPIMAGE: 'dsh-chamber.AppImage' }, stat: file, ...ok, execPath: mountExec }), null)
-  assert.equal(probeLinuxAppImage({ env: { APPIMAGE: '/opt/x' }, stat: notFile, ...ok, execPath: mountExec }), null)
-  // stat failure → null.
-  assert.equal(
-    probeLinuxAppImage({ env: { APPIMAGE: '/opt/x' }, stat: () => { throw new Error('ENOENT') }, ...ok, execPath: mountExec }),
-    null,
-  )
-  // Parent-dir write denied → null (AppImageUpdater moves INTO the parent).
-  assert.equal(
-    probeLinuxAppImage({
-      env: { APPIMAGE: '/opt/dsh-chamber.AppImage' },
-      stat: file,
-      access: () => { throw new Error('EACCES') },
-      execPath: mountExec,
-    }),
-    null,
-  )
-  // File writable but parent read-only → null (the operative permission).
-  assert.equal(
-    probeLinuxAppImage({
-      env: { APPIMAGE: '/opt/dsh-chamber.AppImage' },
-      stat: file,
-      access: (target, _mode) => {
-        if (String(target).endsWith('.AppImage')) return
-        throw new Error('EACCES')
-      },
-      execPath: mountExec,
-    }),
-    null,
-  )
+test('installBlockedReason: only Windows Electron is install-capable; non-Windows hosts are honestly blocked', () => {
+  const nonWindowsPackaged = makeController({ deps: { platform: 'darwin', app: { isPackaged: true } } }).controller.state()
+  assert.equal(nonWindowsPackaged.installBlockedReason, 'auto-update is not supported on this platform')
+  const nonWindowsDev = makeController({ deps: { platform: 'darwin', app: { isPackaged: false } } }).controller.state()
+  assert.equal(nonWindowsDev.installBlockedReason, 'auto-update is not supported on this platform')
+  // Windows NSIS is installable both packaged and dev: no shape/platform block.
+  const windowsPackaged = makeController({ deps: { platform: 'win32', app: { isPackaged: true } } }).controller.state()
+  assert.equal(windowsPackaged.installBlockedReason, null)
+  const windowsDev = makeController({ deps: { platform: 'win32', app: { isPackaged: false } } }).controller.state()
+  assert.equal(windowsDev.installBlockedReason, null)
 })
 test('contract invariants are asserted on the injected fake (stable channel + dev app)', () => {
   const { fake } = makeController()
@@ -267,11 +212,11 @@ test('update-not-available transitions to up-to-date and clears latestVersion/re
 test('error event: phase error, message sanitized, latestVersion KEPT (download-retry semantics)', () => {
   const { fake, controller } = makeController()
   fake.emit('update-available', { version: '0.2.0' })
-  fake.emit('error', new Error('Cannot read /Users/example/Library/Caches/dsh-chamber-updater/x'))
+  fake.emit('error', new Error('Cannot read /home/example/.cache/dsh-chamber-updater/x'))
   const state = controller.state()
   assert.equal(state.phase, 'error')
   assert.equal(state.error, 'Cannot read [path]')
-  assert.ok(!state.error!.includes('/Users/'), 'no path material may reach the projection')
+  assert.ok(!state.error!.includes('/home/'), 'no path material may reach the projection')
   assert.equal(state.latestVersion, '0.2.0', 'a download-side error keeps latestVersion for the retry path')
 })
 test('subscribe pushes every transition and unsubscribe stops them', () => {
@@ -285,20 +230,12 @@ test('subscribe pushes every transition and unsubscribe stops them', () => {
   fake.emit('update-not-available')
   assert.deepEqual(seen, ['checking', 'available'], 'an unsubscribed listener must not be called')
 })
-test('checkNow refuses loudly on linux non-AppImage shapes without touching the fake', async () => {
-  const { fake, controller } = makeController({ deps: { platform: 'linux', linuxAppImage: null } })
+test('checkNow refuses loudly on non-Windows hosts without touching the fake', async () => {
+  const { fake, controller } = makeController({ deps: { platform: 'darwin' } })
   const result = await controller.checkNow()
   assert.equal(result.ok, false)
-  if (!result.ok) assert.equal(result.error, LINUX_UPDATE_UNSUPPORTED_REASON)
+  if (!result.ok) assert.equal(result.error, 'auto-update is not supported on this platform')
   assert.equal(fake.checkCalls, 0)
-})
-test('checkNow runs the shared check path on a linux AppImage build (shape gate open)', async () => {
-  const { fake, controller } = makeController({
-    deps: { platform: 'linux', app: { isPackaged: true }, linuxAppImage: { path: '/opt/dsh-chamber.AppImage' } },
-  })
-  const result = await controller.checkNow()
-  assert.equal(result.ok, true)
-  assert.equal(fake.checkCalls, 1, 'AppImage linux must reach electron-updater like mac/win')
 })
 test('checkNow is a no-op once a download completed (downloaded is final)', async () => {
   const { fake, controller } = makeController()
@@ -331,6 +268,9 @@ test('checkNow is a no-op while a download is in flight', async () => {
   const result = await controller.checkNow()
   assert.equal(result.ok, true)
   assert.equal(fake.checkCalls, 0, 'no re-check while the download is in flight')
+  assert.equal(controller.state().phase, 'downloading', 'the confirmed download enters downloading immediately')
+  assert.equal(controller.state().downloadPercent, 0)
+  fake.emit('update-downloaded', { version: '0.2.0' })
   gate.resolve()
   const downloadResult = await download
   assert.equal(downloadResult.ok, true)
@@ -355,22 +295,13 @@ test('download refuses after a check failure (latestVersion cleared — never a 
   if (!result.ok) assert.equal(result.error, 'no update available')
   assert.equal(fake.downloadCalls, 0)
 })
-test('download refuses when automatic installation is blocked (linux non-AppImage shape)', async () => {
-  const { fake, controller } = makeController({ deps: { platform: 'linux', linuxAppImage: null } })
+test('download refuses when automatic installation is blocked (non-Windows host)', async () => {
+  const { fake, controller } = makeController({ deps: { platform: 'darwin' } })
   fake.emit('update-available', { version: '0.2.0' })
   const result = await controller.download()
   assert.equal(result.ok, false)
   if (!result.ok) assert.equal(result.error, 'automatic installation blocked on this platform')
   assert.equal(fake.downloadCalls, 0)
-})
-test('download proceeds on a linux AppImage build (shape gate open)', async () => {
-  const { fake, controller } = makeController({
-    deps: { platform: 'linux', app: { isPackaged: true }, linuxAppImage: { path: '/opt/dsh-chamber.AppImage' } },
-  })
-  fake.emit('update-available', { version: '0.2.0' })
-  const result = await controller.download()
-  assert.equal(result.ok, true)
-  assert.equal(fake.downloadCalls, 1, 'AppImage linux must reach the electron-updater download like mac/win')
 })
 test('download single-flights (a second click before the first progress event is refused)', async () => {
   const { fake, controller } = makeController()
@@ -379,12 +310,15 @@ test('download single-flights (a second click before the first progress event is
   fake.downloadResult = gate.promise
   const first = controller.download()
   assert.equal(fake.downloadCalls, 1)
+  assert.equal(controller.state().phase, 'downloading', 'immediate downloading phase (upstream coordinator)')
+  assert.equal(controller.state().downloadPercent, 0)
   const second = await controller.download()
   assert.equal(second.ok, false)
   if (!second.ok) assert.equal(second.error, 'download already in progress')
   assert.equal(fake.downloadCalls, 1)
+  fake.emit('update-downloaded', { version: '0.2.0' })
   gate.resolve()
-  await first
+  assert.deepEqual(await first, { ok: true })
 })
 test('download failure: phase error, sanitized message, latestVersion KEPT for retry', async () => {
   const { fake, controller } = makeController()
@@ -396,7 +330,109 @@ test('download failure: phase error, sanitized message, latestVersion KEPT for r
   const state = controller.state()
   assert.equal(state.phase, 'error')
   assert.equal(state.error, 'Cannot read [path]')
+  assert.equal(state.downloadPercent, null, 'a failed download clears the progress projection')
+  assert.equal(state.failureKind, undefined, 'a non-network filesystem failure stays unclassified in the existing union')
   assert.equal(state.latestVersion, '0.2.0', 'a DOWNLOAD failure keeps latestVersion for the retry path')
+})
+test('download enters downloading with percent 0 immediately and clamps progress to 0..100', async () => {
+  const { fake, controller } = makeController()
+  fake.emit('update-available', { version: '0.2.0' })
+  const gate = deferred<void>()
+  fake.downloadResult = gate.promise
+  const pending = controller.download()
+  assert.equal(controller.state().phase, 'downloading', 'user-confirmed download is downloading before any progress event')
+  assert.equal(controller.state().downloadPercent, 0)
+  assert.equal(controller.state().error, null)
+  fake.emit('download-progress', { percent: -7 })
+  assert.equal(controller.state().downloadPercent, 0, 'negative feed progress clamps to 0')
+  fake.emit('download-progress', { percent: 150 })
+  assert.equal(controller.state().downloadPercent, 100, 'progress > 100 clamps to 100')
+  assert.equal(controller.state().phase, 'downloading')
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  gate.resolve()
+  assert.deepEqual(await pending, { ok: true })
+})
+test('download resolving without update-downloaded fails honestly instead of claiming success', async () => {
+  const { fake, controller } = makeController()
+  fake.emit('update-available', { version: '0.2.0' })
+  fake.downloadResult = Promise.resolve({})
+  const result = await controller.download()
+  assert.deepEqual(result, { ok: false, error: 'the update download did not report readiness' })
+  const state = controller.state()
+  assert.equal(state.phase, 'error', 'an event-less resolve must not leave the phase stuck at downloading')
+  assert.equal(state.downloadPercent, null)
+  assert.equal(state.latestVersion, '0.2.0', 'readiness failure keeps the retry target')
+})
+test('a mismatched update-downloaded event is ignored; the download still fails as not ready', async () => {
+  const { fake, controller } = makeController()
+  fake.emit('update-available', { version: '0.2.0' })
+  const gate = deferred<void>()
+  fake.downloadResult = gate.promise
+  const pending = controller.download()
+  fake.emit('update-downloaded', { version: '9.9.9' })
+  assert.equal(controller.state().phase, 'downloading', 'a completion for another version must not project downloaded')
+  assert.equal(controller.state().latestVersion, '0.2.0')
+  gate.resolve()
+  assert.equal((await pending).ok, false, 'settling without the candidate readiness is a failure')
+  assert.equal(controller.state().phase, 'error')
+})
+test('a null checkForUpdates result is a named error, not a parked checking phase', async () => {
+  const { fake, controller } = makeController()
+  fake.checkResult = Promise.resolve(null)
+  await controller.checkNow()
+  assert.equal(controller.state().phase, 'error')
+  assert.equal(controller.state().latestVersion, null)
+  assert.match(controller.state().error ?? '', /did not return a check result/)
+  assert.equal(controller.state().failureKind, undefined)
+})
+test('network-coded failures use the existing check-network/download-network union', async () => {
+  // Check rejection path.
+  const check = makeController()
+  check.fake.checkResult = Promise.reject(new Error('connect ETIMEDOUT 140.82.112.3:443'))
+  await check.controller.checkNow()
+  assert.equal(check.controller.state().phase, 'error')
+  assert.equal(check.controller.state().failureKind, 'check-network')
+
+  // Check error event while the check is in flight.
+  const checkEvent = makeController()
+  const checkGate = deferred<unknown>()
+  checkEvent.fake.checkResult = checkGate.promise
+  const pendingCheck = checkEvent.controller.checkNow()
+  checkEvent.fake.emit('error', new Error('net::ERR_CONNECTION_RESET while fetching the feed'))
+  assert.equal(checkEvent.controller.state().phase, 'error')
+  assert.equal(checkEvent.controller.state().failureKind, 'check-network')
+  checkGate.reject(new Error('net::ERR_CONNECTION_RESET while fetching the feed'))
+  await pendingCheck
+  assert.equal(checkEvent.controller.state().failureKind, 'check-network')
+
+  // Download error event + rejection path.
+  const download = makeController()
+  download.fake.emit('update-available', { version: '0.2.0' })
+  const downloadGate = deferred<unknown>()
+  download.fake.downloadResult = downloadGate.promise
+  const pendingDownload = download.controller.download()
+  download.fake.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED'))
+  assert.equal(download.controller.state().phase, 'error')
+  assert.equal(download.controller.state().failureKind, 'download-network')
+  downloadGate.reject(new Error('net::ERR_INTERNET_DISCONNECTED'))
+  const failed = await pendingDownload
+  assert.equal(failed.ok, false)
+  assert.equal(download.controller.state().failureKind, 'download-network')
+  assert.equal(download.controller.state().downloadPercent, null)
+
+  // A following push without a network request clears the one-shot classification.
+  download.fake.emit('checking-for-update')
+  assert.equal(download.controller.state().failureKind, undefined)
+
+  // A direct download rejection with a network code (no separate error event) is classified too.
+  const direct = makeController()
+  direct.fake.emit('update-available', { version: '0.2.0' })
+  direct.fake.downloadResult = Promise.reject(new Error('connect ETIMEDOUT 140.82.112.3:443'))
+  const rejected = await direct.controller.download()
+  assert.equal(rejected.ok, false)
+  assert.equal(direct.controller.state().phase, 'error')
+  assert.equal(direct.controller.state().failureKind, 'download-network')
+  assert.equal(direct.controller.state().downloadPercent, null)
 })
 test('full happy path: available → download-progress → update-downloaded in sequence', async () => {
   const { fake, controller } = makeController()
@@ -406,6 +442,8 @@ test('full happy path: available → download-progress → update-downloaded in 
   assert.equal(controller.state().phase, 'available')
   assert.equal(controller.state().latestVersion, '0.2.0')
   const download = controller.download()
+  assert.equal(controller.state().phase, 'downloading')
+  assert.equal(controller.state().downloadPercent, 0)
   fake.emit('download-progress', { percent: 42 })
   assert.equal(controller.state().phase, 'downloading')
   assert.equal(controller.state().downloadPercent, 42)
@@ -433,7 +471,7 @@ test('after a check failure, checkNow retries from error and can reach available
   assert.equal(state.latestVersion, '0.3.0')
   assert.equal(state.error, null, 'a successful retry clears the error')
 })
-test('start() on linux non-AppImage shapes is inert (no timers, just a log)', () => {
+test('start() on non-Windows hosts is inert (no timers, just a log)', () => {
   const logs: string[] = []
   const fake = new FakeAutoUpdater()
   const controller = createUpdateController(
@@ -441,13 +479,14 @@ test('start() on linux non-AppImage shapes is inert (no timers, just a log)', ()
       version: '0.1.5',
       logger: { log: (...args: unknown[]) => logs.push(args.join(' ')), warn: () => {}, error: () => {} },
     },
-    { app: { isPackaged: true }, autoUpdater: fake, platform: 'linux', linuxAppImage: null },
+    { app: { isPackaged: true }, autoUpdater: fake, platform: 'darwin' },
   )
+  assert.equal(controller.state().installBlockedReason, 'auto-update is not supported on this platform')
   controller.start()
-  assert.ok(logs.some(line => line.includes('跳过更新检查')), 'non-AppImage linux start must log the skip and never schedule')
+  assert.ok(logs.some(line => line.includes('跳过更新检查')), 'non-Windows start must log the skip and never schedule')
   assert.equal(fake.checkCalls, 0)
 })
-test('start() schedules checks on a linux AppImage build (shape gate open)', () => {
+test('start() schedules checks on Windows', () => {
   const logs: string[] = []
   const fake = new FakeAutoUpdater()
   const controller = createUpdateController(
@@ -455,16 +494,11 @@ test('start() schedules checks on a linux AppImage build (shape gate open)', () 
       version: '0.1.5',
       logger: { log: (...args: unknown[]) => logs.push(args.join(' ')), warn: () => {}, error: () => {} },
     },
-    {
-      app: { isPackaged: true },
-      autoUpdater: fake,
-      platform: 'linux',
-      linuxAppImage: { path: '/opt/dsh-chamber.AppImage' },
-    },
+    { app: { isPackaged: true }, autoUpdater: fake, platform: 'win32' },
   )
   assert.equal(controller.state().installBlockedReason, null)
   controller.start()
-  assert.ok(logs.some(line => line.includes('更新检查已启动')), 'AppImage linux start must schedule the periodic checks')
+  assert.ok(logs.some(line => line.includes('更新检查已启动')), 'Windows start must schedule the periodic checks')
 })
 
 // ---------------------------------------------------------------------------
@@ -474,7 +508,7 @@ test('start() schedules checks on a linux AppImage build (shape gate open)', () 
 // ---------------------------------------------------------------------------
 
 test('sanitizeErrorText redacts absolute paths on both platforms and leaves URLs intact', () => {
-  assert.equal(sanitizeErrorText('Cannot read /Users/example/Library/Caches/dsh-chamber-updater/x'), 'Cannot read [path]')
+  assert.equal(sanitizeErrorText('Cannot read /home/example/.cache/dsh-chamber-updater/x'), 'Cannot read [path]')
   assert.equal(sanitizeErrorText('a /opt/x and /usr/local/bin/y'), 'a [path] and [path]')
   assert.equal(sanitizeErrorText('/root/x at start'), '[path] at start')
   assert.equal(sanitizeErrorText('Cannot read C:\\Users\\foo\\AppData\\Local\\dsh-chamber-updater'), 'Cannot read [path]')
@@ -482,7 +516,7 @@ test('sanitizeErrorText redacts absolute paths on both platforms and leaves URLs
   const tagUrl = 'https://github.com/panzeyu2013/dsh-chamber/releases/tag/v0.2.0'
   assert.equal(sanitizeErrorText(`failed ${tagUrl}`), `failed ${tagUrl}`)
   assert.equal(
-    sanitizeErrorText(`Cannot download ${tagUrl}: ENOENT /Users/x/Library/Caches/y`),
+    sanitizeErrorText(`Cannot download ${tagUrl}: ENOENT /home/x/.cache/y`),
     `Cannot download ${tagUrl}: ENOENT [path]`,
   )
 })
@@ -498,45 +532,65 @@ test('updaterCacheDirNameFromYaml reads the baked scalar and refuses traversal n
   }
 })
 
-test('updaterCacheRoot follows the electron-updater platform branches', () => {
-  const env = (extra: Record<string, string> = {}) => ({ HOME: '/h', ...extra })
-  assert.equal(updaterCacheRoot('darwin', env(), '/Users/t'), '/Users/t/Library/Caches')
-  assert.equal(updaterCacheRoot('win32', env({ LOCALAPPDATA: 'C:\\Users\\t\\AppData\\Local' }), 'C:\\Users\\t'), 'C:\\Users\\t\\AppData\\Local')
-  assert.equal(updaterCacheRoot('win32', env(), 'C:\\Users\\t'), join('C:\\Users\\t', 'AppData', 'Local'))
-  assert.equal(updaterCacheRoot('linux', env(), '/home/t'), join('/home', 't', '.cache'))
-  assert.equal(updaterCacheRoot('linux', env({ XDG_CACHE_HOME: '/var/cache/x' }), '/home/t'), '/var/cache/x')
+test('updaterCacheRoot uses the Windows electron-updater cache root only', () => {
+  const env = (extra: Record<string, string> = {}) => ({ HOME: 'C:\\Users\\t', ...extra })
+  assert.equal(updaterCacheRoot(env({ LOCALAPPDATA: 'C:\\Users\\t\\AppData\\Local' }), 'C:\\Users\\t'), 'C:\\Users\\t\\AppData\\Local')
+  assert.equal(updaterCacheRoot(env(), 'C:\\Users\\t'), 'C:\\Users\\t\\AppData\\Local',
+    'Windows root joins with Windows separator rules, independent of the test host')
+})
+
+test('macOS/Linux Electron update support stays removed from updater.ts (no mac/Linux probes, AppImage, or XDG cache)', async () => {
+  const source = await readFile(new URL('../../updater.ts', import.meta.url), 'utf8')
+  for (const forbidden of [
+    'probeMacSignature',
+    'probeMacDeveloperIdSignature',
+    'Library/Caches',
+    'app.dock',
+    'codesign',
+    'Squirrel',
+    'latest-mac',
+    "platform === 'darwin'",
+    "platform !== 'darwin'",
+    'probeLinuxAppImage',
+    'LINUX_UPDATE_UNSUPPORTED_REASON',
+    'AppImage',
+    'XDG_CACHE_HOME',
+    "platform === 'linux'",
+  ]) {
+    assert.equal(source.includes(forbidden), false, 'removed macOS Electron update support must not return: ' + forbidden)
+  }
 })
 
 test('resolveUpdaterCacheDir: packaged resolves; dev/unreadable/traversal/relative roots all fail closed to null', async () => {
   const yml = "owner: panzeyu2013\nrepo: dsh-chamber\nprovider: github\nupdaterCacheDirName: '@dsh-chamberdesktop-updater'\n"
   const read = async (path: string) => {
-    assert.ok(path.endsWith(join('Resources', 'app-update.yml')) || path.endsWith('app-update.yml'), `unexpected read: ${path}`)
+    assert.match(path, /(?:^|[\\/])app-update\.yml$/, `unexpected read: ${path}`)
     return yml
   }
   assert.equal(
     await resolveUpdaterCacheDir({ isPackaged: true, platform: 'darwin', home: '/Users/t', resourcesPath: '/Applications/dsh-chamber.app/Contents/Resources', readFile: read }),
-    '/Users/t/Library/Caches/@dsh-chamberdesktop-updater',
+    null,
+    'non-Windows Electron hosts resolve no cache dir',
   )
   assert.equal(
     await resolveUpdaterCacheDir({ isPackaged: true, platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\t\\AppData\\Local' }, home: 'C:\\Users\\t', resourcesPath: 'C:\\dsh-chamber\\resources', readFile: read }),
-    join('C:\\Users\\t\\AppData\\Local', '@dsh-chamberdesktop-updater'),
+    'C:\\Users\\t\\AppData\\Local\\@dsh-chamberdesktop-updater',
   )
   assert.equal(await resolveUpdaterCacheDir({ isPackaged: false, readFile: read }), null, 'dev never resolves')
   assert.equal(await resolveUpdaterCacheDir({ isPackaged: true, resourcesPath: '/nonexistent', readFile: async () => { throw new Error('ENOENT') } }), null, 'unreadable yml')
   assert.equal(await resolveUpdaterCacheDir({ isPackaged: true, home: '/Users/t', resourcesPath: '/r', readFile: async () => 'updaterCacheDirName: ../../evil\n' }), null, 'traversal name refused')
-  // A relative XDG_CACHE_HOME / LOCALAPPDATA / home must never yield a relative deletion target.
+  // A relative LOCALAPPDATA must never yield a relative deletion target.
   const rel = async () => "updaterCacheDirName: '@dsh-chamberdesktop-updater'\n"
-  assert.equal(await resolveUpdaterCacheDir({ isPackaged: true, platform: 'linux', env: { XDG_CACHE_HOME: 'relative/cache' }, home: 'relative/home', resourcesPath: '/opt/dsh-chamber/resources', readFile: rel }), null)
   assert.equal(await resolveUpdaterCacheDir({ isPackaged: true, platform: 'win32', env: { LOCALAPPDATA: 'Relative\\AppData\\Local' }, resourcesPath: 'C:\\dsh-chamber\\resources', readFile: rel }), null)
-  assert.equal(await resolveUpdaterCacheDir({ isPackaged: true, platform: 'linux', env: {}, home: 'home-relative', resourcesPath: '/opt/dsh-chamber/resources', readFile: rel }), null)
+  assert.equal(await resolveUpdaterCacheDir({ isPackaged: true, platform: 'win32', env: {}, home: 'relative-home', resourcesPath: 'C:\\dsh-chamber\\resources', readFile: rel }), null)
 })
 
 test('cachedUpdateVersion reads the first canonical version and refuses non-strings', () => {
-  assert.equal(cachedUpdateVersion('dsh-chamber-electron-0.2.2-arm64-mac.zip'), '0.2.2')
-  assert.equal(cachedUpdateVersion('dsh-chamber-electron-0.2.2-beta.1-arm64-mac.zip'), '0.2.2-beta.1')
-  assert.equal(cachedUpdateVersion('dsh-chamber-electron-0.2.2.1-arm64.zip'), '0.2.2')
+  assert.equal(cachedUpdateVersion('dsh-chamber-electron Setup 0.2.2.exe'), '0.2.2')
+  assert.equal(cachedUpdateVersion('dsh-chamber-electron Setup 0.2.2-beta.1.exe'), '0.2.2-beta.1')
+  assert.equal(cachedUpdateVersion('dsh-chamber-electron-0.2.2.1-x64.exe'), '0.2.2')
   assert.equal(cachedUpdateVersion('0.2.2'), '0.2.2')
-  assert.equal(cachedUpdateVersion('dsh-chamber-latest-mac.zip'), null)
+  assert.equal(cachedUpdateVersion('dsh-chamber-latest.exe'), null)
   assert.equal(cachedUpdateVersion(null), null)
   assert.equal(cachedUpdateVersion(undefined), null)
   assert.equal(cachedUpdateVersion(42), null)
@@ -565,29 +619,29 @@ async function writePendingInfo(cacheDir: string, fileName: string): Promise<voi
 
 test('cleanupStaleUpdateCache deletes only a provably stale pending tree (installed/older/beta-superseded)', async () => {
   for (const [name, pendingName, running] of [
-    ['equal', 'dsh-chamber-electron-0.2.2-arm64-mac.zip', '0.2.2'],
-    ['older', 'dsh-chamber-electron-0.2.1-arm64-mac.zip', '0.2.2'],
-    ['beta-stale', 'dsh-chamber-electron-0.2.2-beta.1-arm64-mac.zip', '0.2.2'],
+    ['equal', 'dsh-chamber-electron Setup 0.2.2.exe', '0.2.2'],
+    ['older', 'dsh-chamber-electron Setup 0.2.1.exe', '0.2.2'],
+    ['beta-stale', 'dsh-chamber-electron Setup 0.2.2-beta.1.exe', '0.2.2'],
   ] as const) {
     const { root, cacheDir } = await makeCacheTree(name)
     try {
       await writePendingInfo(cacheDir, pendingName)
-      await writeFile(join(cacheDir, 'update.zip'), 'x', 'utf8')
+      await writeFile(join(cacheDir, 'update.exe'), 'x', 'utf8')
       assert.equal(await cleanupStaleUpdateCache(cacheDir, running), true, name)
-      assert.equal(existsSync(cacheDir), false, `${name} cache dir (incl. update.zip) must be removed`)
+      assert.equal(existsSync(cacheDir), false, `${name} cache dir (incl. update.exe) must be removed`)
     } finally { await rm(root, { recursive: true, force: true }) }
   }
   // A genuinely newer pending (0.2.3 > 0.2.2; stable pending > running beta) is never deleted.
   for (const [name, pendingName, running] of [
-    ['newer', 'dsh-chamber-electron-0.2.3-arm64-mac.zip', '0.2.2'],
-    ['beta-fresh', 'dsh-chamber-electron-0.2.2-arm64-mac.zip', '0.2.2-beta.1'],
+    ['newer', 'dsh-chamber-electron Setup 0.2.3.exe', '0.2.2'],
+    ['beta-fresh', 'dsh-chamber-electron Setup 0.2.2.exe', '0.2.2-beta.1'],
   ] as const) {
     const { root, cacheDir } = await makeCacheTree(name)
     try {
       await writePendingInfo(cacheDir, pendingName)
-      await writeFile(join(cacheDir, 'update.zip'), 'x', 'utf8')
+      await writeFile(join(cacheDir, 'update.exe'), 'x', 'utf8')
       assert.equal(await cleanupStaleUpdateCache(cacheDir, running), false, name)
-      assert.equal(existsSync(join(cacheDir, 'update.zip')), true, `${name} cache must stay untouched`)
+      assert.equal(existsSync(join(cacheDir, 'update.exe')), true, `${name} cache must stay untouched`)
       assert.ok((await readFile(join(cacheDir, 'pending', 'update-info.json'), 'utf8')).includes(pendingName.slice(0, 0) || 'dsh-chamber'), 'pending metadata must stay')
     } finally { await rm(root, { recursive: true, force: true }) }
   }
@@ -598,34 +652,34 @@ async function expectCacheKept(name: string, setup: (cacheDir: string) => Promis
   try {
     await setup(cacheDir)
     assert.equal(await cleanupStaleUpdateCache(cacheDir, '0.2.2'), false, name)
-    assert.equal(existsSync(join(cacheDir, 'update.zip')), true, `${name} must keep the cache`)
+    assert.equal(existsSync(join(cacheDir, 'update.exe')), true, `${name} must keep the cache`)
   } finally { await rm(root, { recursive: true, force: true }) }
 }
 
 test('cleanupStaleUpdateCache keeps the cache when nothing is provably stale (fail-closed, never throws)', async () => {
-  const withZip = async (cacheDir: string) => { await writeFile(join(cacheDir, 'update.zip'), 'x', 'utf8') }
-  await expectCacheKept('no-info', async c => { await mkdir(c, { recursive: true }); await withZip(c) })
-  await expectCacheKept('no-file', async c => { await mkdir(join(c, 'pending'), { recursive: true }); await withZip(c) })
+  const withPayload = async (cacheDir: string) => { await writeFile(join(cacheDir, 'update.exe'), 'x', 'utf8') }
+  await expectCacheKept('no-info', async c => { await mkdir(c, { recursive: true }); await withPayload(c) })
+  await expectCacheKept('no-file', async c => { await mkdir(join(c, 'pending'), { recursive: true }); await withPayload(c) })
   await expectCacheKept('corrupt', async c => {
     await mkdir(join(c, 'pending'), { recursive: true })
     await writeFile(join(c, 'pending', 'update-info.json'), '{not json', 'utf8')
-    await withZip(c)
+    await withPayload(c)
   })
-  await expectCacheKept('no-version', async c => { await writePendingInfo(c, 'dsh-chamber-latest-arm64-mac.zip'); await withZip(c) })
+  await expectCacheKept('no-version', async c => { await writePendingInfo(c, 'dsh-chamber-latest.exe'); await withPayload(c) })
   const shapes = ['null', '[]', '"a string"', '42', '{}', '{"sha512":"abc"}', '{"fileName":42}']
   for (const [index, content] of shapes.entries()) {
     await expectCacheKept(`shape-${index}`, async c => {
       await mkdir(join(c, 'pending'), { recursive: true })
       await writeFile(join(c, 'pending', 'update-info.json'), content, 'utf8')
-      await withZip(c)
+      await withPayload(c)
     })
   }
   // A failing removal reports false, leaves the cache intact and never throws.
   const failing = await makeCacheTree('rm-fail')
   try {
-    await writePendingInfo(failing.cacheDir, 'dsh-chamber-electron-0.2.2-arm64-mac.zip')
+    await writePendingInfo(failing.cacheDir, 'dsh-chamber-electron Setup 0.2.2.exe')
     assert.equal(await cleanupStaleUpdateCache(failing.cacheDir, '0.2.2', {
-      removeTree: async () => { throw new Error('EACCES /private/var') },
+      removeTree: async () => { throw new Error('EACCES /var/cache') },
     }), false)
     assert.equal(existsSync(failing.cacheDir), true, 'a failed removal leaves the cache intact')
   } finally { await rm(failing.root, { recursive: true, force: true }) }
@@ -634,14 +688,14 @@ test('cleanupStaleUpdateCache keeps the cache when nothing is provably stale (fa
 test('controller startup cleans a stale injected cache dir and a null override disables it', async () => {
   const stale = await makeCacheTree('controller-stale')
   try {
-    await writePendingInfo(stale.cacheDir, 'dsh-chamber-electron-0.2.2-arm64-mac.zip')
+    await writePendingInfo(stale.cacheDir, 'dsh-chamber-electron Setup 0.2.2.exe')
     const { controller } = makeController({ version: '0.2.2', deps: { staleCache: { cacheDir: stale.cacheDir } } })
     assert.equal(controller.state().phase, 'idle', 'controller construction is not affected by the cleanup')
     assert.equal(await waitFor(() => !existsSync(stale.cacheDir)), true, 'the controller must asynchronously remove the stale cache dir')
   } finally { await rm(stale.root, { recursive: true, force: true }) }
   const kept = await makeCacheTree('controller-kept')
   try {
-    await writePendingInfo(kept.cacheDir, 'dsh-chamber-electron-0.2.2-arm64-mac.zip')
+    await writePendingInfo(kept.cacheDir, 'dsh-chamber-electron Setup 0.2.2.exe')
     const { controller } = makeController({ version: '0.2.2', deps: { staleCache: { cacheDir: null } } })
     assert.equal(controller.state().phase, 'idle')
     await new Promise(resolve => setTimeout(resolve, 80))

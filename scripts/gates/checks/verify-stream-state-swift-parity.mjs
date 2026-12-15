@@ -16,12 +16,17 @@
  * FAILURE, not a silent skip: the file is deliberately platform-neutral, so a
  * compile error means the mirror broke. The only sanctioned skip is the explicit
  * env var, and it prints that it skipped.
+ *
+ * The compiler is located through the shared doctor resolver (findExecutable +
+ * the same Linux /opt/swift fallback quality uses): a missing compiler is still
+ * a FAILURE, now with an actionable message instead of a bare spawn failure.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../lib/cli.mjs'
+import { findExecutable } from '../../dev/bootstrap/doctor.mjs'
 import { spawnSync } from 'node:child_process'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -31,6 +36,21 @@ const MIRROR = join(PACKAGE, 'swift', 'CarrierDecision.swift')
 const TABLES = join(PACKAGE, 'tables.json')
 
 export const SWIFT_PARITY_SKIP_ENV = 'DSH_CHAMBER_SWIFT_PARITY_SKIP'
+
+/**
+ * Locate the Swift compiler with the same Linux fallback doctor.mjs applies to
+ * swift: a Linux development image may install the toolchain under /opt/swift
+ * outside the login PATH. A missing compiler stays a FAILURE in main (never a
+ * silent skip); this helper only resolves the executable.
+ * @param {(name: string, path?: string) => { path?: string }} [locate] - executable finder.
+ * @param {string} [platform] - process.platform.
+ * @returns {string | undefined} absolute compiler path.
+ */
+export function swiftcExecutable(locate = findExecutable, platform = process.platform) {
+  const found = locate('swiftc')
+  if (found.path || platform !== 'linux') return found.path
+  return locate('swiftc', '/opt/swift/usr/bin').path
+}
 
 /** The assertions the mirror must satisfy. Exported so a test can assert the
  * corpus is non-empty (a gate that checks nothing must not read as green). */
@@ -148,6 +168,15 @@ function main() {
   }
   if (!existsSync(MIRROR)) fail('Swift mirror missing: ' + MIRROR)
   if (!existsSync(TABLES)) fail('shared tables missing: ' + TABLES)
+  const swiftc = swiftcExecutable()
+  if (swiftc === undefined) {
+    fail(
+      'swiftc not found — install the Swift toolchain or put swiftc on PATH ' +
+        '(Linux dev image: /opt/swift/usr/bin; run node scripts/dev/bootstrap/doctor.mjs); ' +
+        SWIFT_PARITY_SKIP_ENV +
+        '=1 is the only sanctioned skip',
+    )
+  }
   // The Apple-only watchdog is Foundation-pure by contract (its header says so), so
   // this Linux-runnable gate locks its literals to the same delivery.scheduleProbe
   // leaves the Electron watchdog is locked to, and typechecks the file. If it ever
@@ -197,7 +226,7 @@ function main() {
       join(REPO_ROOT, 'macos', 'Sources', 'DSHChamber', name),
     )
     const policyTypecheck = spawnSync(
-      'swiftc',
+      swiftc,
       ['-typecheck', '-module-cache-path', cache, ...typecheckMirrors, ...policyMirrors],
       { encoding: 'utf8' },
     )
@@ -208,7 +237,7 @@ function main() {
     // No optimization flag: this gate asserts behaviour, never speed, and the
     // shipped macOS binary is optimized by SwiftPM in release.yml - optimizing
     // here only bought CI seconds.
-    const compile = spawnSync('swiftc', ['-module-cache-path', cache, '-o', out, MIRROR, main], { encoding: 'utf8' })
+    const compile = spawnSync(swiftc, ['-module-cache-path', cache, '-o', out, MIRROR, main], { encoding: 'utf8' })
     if (compile.status !== 0) {
       process.stdout.write(compile.stdout ?? '')
       process.stderr.write(compile.stderr ?? '')

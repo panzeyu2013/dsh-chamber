@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describeFatalError } from '../../describe-error.ts'
 import {
@@ -86,6 +88,30 @@ test('appendFatalReport：IO 注入 → 成功/失败，路径恒为 <userData>/
   })
   assert.equal(failed.written, false)
   assert.ok((failed.reason ?? '').includes('disk full'), JSON.stringify(failed))
+})
+
+test('disk fatal report: owner-only 0600 and no-follow append refuses a pre-planted symlink', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-fatal-report-'))
+  try {
+    const target = path.join(dir, 'logs', 'fatal-report.log')
+    const ok = appendFatalReport({ path: target, text: 'line\n' })
+    assert.equal(ok.written, true)
+    assert.equal(readFileSync(target, 'utf8'), 'line\n')
+    if (process.platform !== 'win32') assert.equal(statSync(target).mode & 0o777, 0o600)
+    if (process.platform !== 'win32') {
+      const outside = path.join(dir, 'outside.log')
+      writeFileSync(outside, 'safe')
+      const linkDir = path.join(dir, 'logs-link')
+      mkdirSync(linkDir)
+      const linkPath = path.join(linkDir, 'fatal-report.log')
+      symlinkSync(outside, linkPath)
+      const blocked = appendFatalReport({ path: linkPath, text: 'evil' })
+      assert.equal(blocked.written, false, 'O_NOFOLLOW refuses a symlinked fatal report')
+      assert.equal(readFileSync(outside, 'utf8'), 'safe', 'the symlink target is never written')
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('recordFatalReport：成功给路径、失败如实说不（绝不给假路径）', () => {

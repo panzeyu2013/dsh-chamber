@@ -56,7 +56,7 @@ allowBuilds:
   "@larksuite/cli": false
   "@tencentcloud/tmeet": false
 
-# app-builder-lib 26.15.3 声明 @electron/get@^3.0.0，但 3.0.0 缺少其代码引用的
+# app-builder-lib 26.17.0 声明 @electron/get@^3.0.0，但 3.0.0 缺少其代码引用的
 # ElectronDownloadCacheMode 导出（3.1.0 才有）；锁文件在 3.1.0 发布前生成，
 # pnpm 不会在满足范围内重解析，故显式钉住。electron 自身依赖的 v5 不受影响。
 overrides:

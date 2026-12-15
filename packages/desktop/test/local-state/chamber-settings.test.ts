@@ -19,7 +19,6 @@ import {
   MAX_SETTINGS_FILE_BYTES,
   MAX_SHORTCUTS_DOCUMENT_CHARS,
   closeToTrayRecoveryAvailable,
-  computeQuitRisk,
   computeSupported,
   decideMainWindowClose,
   launchAtLoginReconcileDecision,
@@ -610,13 +609,15 @@ test('validatePatch: debug accepts only a boolean enabled; unknown nested keys a
   assert.deepEqual(validatePatch({ debug: 7 }), { ok: false, error: 'debug must be an object' });
 });
 
-test('computeSupported: debugInspectable only on the Swift native shell (Electron leg is unwired)', () => {
-  // 只有 Swift 原生壳有 WKWebView.isInspectable；Electron 腿本版不接线 → 开关禁用
-  // （绝不呈现一个永远无效的开关，同 badgeSupported 纪律）。
+test('computeSupported: debugInspectable on Swift native shell and Windows Electron (macOS/Linux Electron removed)', () => {
+  // Swift 原生壳 = WKWebView.isInspectable；Windows Electron = 运行时 DevTools 开关
+  // （setDebugMode 实测回读）；macOS/Linux Electron 已移除 → 非 win32 Electron 门关闭。
   assert.equal(computeSupported('darwin', true, 'swift').debugInspectable, true);
   assert.equal(computeSupported('darwin', true, 'electron').debugInspectable, false);
-  assert.equal(computeSupported('darwin', true).debugInspectable, false, '缺省 flavor = electron');
-  assert.equal(computeSupported('linux', false, 'electron').debugInspectable, false);
+  assert.equal(computeSupported('darwin', true).debugInspectable, false, '缺省 flavor = electron；macOS Electron 已移除');
+  assert.equal(computeSupported('win32', true, 'electron').debugInspectable, true);
+  assert.equal(computeSupported('win32', true).debugInspectable, true, '缺省 flavor = electron');
+  assert.equal(computeSupported('freebsd', false, 'electron').debugInspectable, false, 'Linux Electron 已移除：非 Windows Electron 无调试门');
 });
 
 test('readSettingsFile: malformed nested debug block is preserved as corrupt (never a silent default)', () => {
@@ -938,25 +939,26 @@ test('P-12: a persisted strict-rejected origin is preserved as corrupt (read pat
     rmSync(dir, { recursive: true, force: true })
   }
 })
-test('computeSupported: launchAtLogin on all shipping platforms; closeToTray follows tray availability, always on darwin', () => {
-  // design 21: win32 launchAtLogin is supported (HKCU Run key). debugInspectable
-  // 缺省 flavor = electron → false（Electron 腿本版不接线调试面）。
-  assert.deepEqual(computeSupported('win32', true), { launchAtLogin: true, closeToTray: true, badgeSupported: false, debugInspectable: false, betaUpdatesSupported: false });
-  assert.deepEqual(computeSupported('win32', false), { launchAtLogin: true, closeToTray: false, badgeSupported: false, debugInspectable: false, betaUpdatesSupported: false });
-  assert.deepEqual(computeSupported('darwin', false), { launchAtLogin: true, closeToTray: true, badgeSupported: true, debugInspectable: false, betaUpdatesSupported: false });
-  assert.deepEqual(computeSupported('linux', true), { launchAtLogin: true, closeToTray: true, badgeSupported: true, debugInspectable: false, betaUpdatesSupported: false });
-  assert.deepEqual(computeSupported('linux', false), { launchAtLogin: true, closeToTray: false, badgeSupported: true, debugInspectable: false, betaUpdatesSupported: false });
-  // Swift 原生壳（WKWebView isInspectable）才把调试门打开。
+test('computeSupported: launchAtLogin on Windows Electron/Swift; closeToTray follows tray on Windows, always on darwin', () => {
+  // design 21: win32 launchAtLogin is supported (HKCU Run key); Swift macOS uses its own
+  // login item (flavor='swift'). Windows taskbar overlay badge and Windows Electron
+  // DevTools toggle are wired; macOS/Linux Electron are removed (Electron darwin row is
+  // only the shared Swift platform projection: badgeSupported true, debugInspectable false).
+  assert.deepEqual(computeSupported('win32', true), { launchAtLogin: true, closeToTray: true, badgeSupported: true, debugInspectable: true, betaUpdatesSupported: false });
+  assert.deepEqual(computeSupported('win32', false), { launchAtLogin: true, closeToTray: false, badgeSupported: true, debugInspectable: true, betaUpdatesSupported: false });
+  assert.deepEqual(computeSupported('darwin', false), { launchAtLogin: false, closeToTray: true, badgeSupported: true, debugInspectable: false, betaUpdatesSupported: false });
+  assert.deepEqual(computeSupported('darwin', true, 'swift'), { launchAtLogin: true, closeToTray: true, badgeSupported: true, debugInspectable: true, betaUpdatesSupported: false });
+  assert.deepEqual(computeSupported('freebsd', true), { launchAtLogin: false, closeToTray: false, badgeSupported: false, debugInspectable: false, betaUpdatesSupported: false }, '非 Windows Electron（Linux Electron 已移除）诚实全部关闭');
+  // Swift 原生壳（WKWebView isInspectable）同样把调试门打开。
   assert.equal(computeSupported('darwin', true, 'swift').debugInspectable, true);
 });
 
-test('closeToTrayRecoveryAvailable: macOS Dock always recovers; elsewhere the tray is the gate', () => {
+test('closeToTrayRecoveryAvailable: macOS Dock always recovers; Windows needs the tray; other platforms have no Electron recovery surface', () => {
   assert.equal(closeToTrayRecoveryAvailable('darwin', false), true, 'macOS Dock icon recovery is always available');
   assert.equal(closeToTrayRecoveryAvailable('darwin', true), true);
-  assert.equal(closeToTrayRecoveryAvailable('linux', true), true);
-  assert.equal(closeToTrayRecoveryAvailable('linux', false), false, 'no tray on linux → no recovery surface');
   assert.equal(closeToTrayRecoveryAvailable('win32', true), true);
   assert.equal(closeToTrayRecoveryAvailable('win32', false), false);
+  assert.equal(closeToTrayRecoveryAvailable('freebsd', true), false, 'Linux Electron 已移除：非 Windows/darwin 无恢复面');
 });
 
 test('shouldHideToTray: needs behavior + recovery surface + no quit in flight', () => {
@@ -984,24 +986,6 @@ test('shouldUpdaterQuitTakeOver: only a released-free, armed leg with the window
   assert.equal(shouldUpdaterQuitTakeOver(false, false, false), false, 'the arming was released → never self-quit');
   assert.equal(shouldUpdaterQuitTakeOver(false, true, true), false, 'the window is still there → the user owns the exit');
   assert.equal(shouldUpdaterQuitTakeOver(true, false, true), false);
-});
-test('computeQuitRisk: only a running local instance triggers confirm (2026-08: remote tunnels never prompt)', () => {
-  const local = computeQuitRisk({ quitConfirmation: true, localRunning: true, updateDownloadReady: false });
-  assert.equal(local.needsConfirm, true);
-  assert.deepEqual(local.reasons, ['正在运行的本地 dsh 实例']);
-  const none = computeQuitRisk({ quitConfirmation: true, localRunning: false, updateDownloadReady: false });
-  assert.equal(none.needsConfirm, false);
-  assert.deepEqual(none.reasons, []);
-});
-test('computeQuitRisk: quitConfirmation off never confirms', () => {
-  const off = computeQuitRisk({ quitConfirmation: false, localRunning: true, updateDownloadReady: false });
-  assert.equal(off.needsConfirm, false);
-  assert.deepEqual(off.reasons, []);
-});
-test('computeQuitRisk: downloaded update exempts confirmation (design 14 D2)', () => {
-  const risk = computeQuitRisk({ quitConfirmation: true, localRunning: true, updateDownloadReady: true });
-  assert.equal(risk.needsConfirm, false);
-  assert.deepEqual(risk.reasons, []);
 });
 test('validatePatch: rejects unknown keys and bad types loudly', () => {
   const unknown = validatePatch({ nope: true });
@@ -1259,7 +1243,7 @@ test('computeSupported: betaUpdatesSupported 是调用方事实（Swift 壳 + �
   assert.equal(computeSupported('darwin', true, 'swift', true).betaUpdatesSupported, true);
   assert.equal(computeSupported('darwin', true, 'swift').betaUpdatesSupported, false, '缺省 = 不支持（安全的一侧）');
   // 与既有门同一形状：字段恒在（可选只是一种跨版本读法）。
-  assert.equal(computeSupported('linux', false).betaUpdatesSupported, false);
+  assert.equal(computeSupported('freebsd', false).betaUpdatesSupported, false);
   assert.equal(computeSupported('win32', true, 'electron').betaUpdatesSupported, false);
 });
 

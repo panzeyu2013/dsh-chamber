@@ -257,7 +257,7 @@ final class AppUpdaterTests: XCTestCase {
     }
 
     /// willInstallUpdateOnQuit 零调用（只在
-    /// automaticallyDownloadsUpdates 的 automatic-update driver 里被调用）而 Electron
+    /// automaticallyDownloadsUpdates 的 automatic-update driver 里被调用）而 Windows Electron
     /// 是 autoDownload=false + autoInstallOnAppQuit=true ⇒ 钩子不接线；
     /// 退出时安装由 Sparkle 标准 resumable 路径承担（见 AppUpdater 头注释）。
     func testQuitInstallHookIsNotWired() {
@@ -265,7 +265,7 @@ final class AppUpdaterTests: XCTestCase {
             AppUpdater.shared.responds(
                 to: NSSelectorFromString(
                     "updater:willInstallUpdateOnQuit:immediateInstallationBlock:")),
-            "潜伏钩子已删除——重新接线必须是有意识的决定（并同步 Electron 的自动下载语义）")
+            "潜伏钩子已删除——重新接线必须是有意识的决定（并同步 Windows Electron 的自动下载语义）")
     }
 
     func testSparkleCanPauseAndVetoInstallationBeforeRelaunch() {
@@ -450,7 +450,7 @@ final class AppUpdaterTests: XCTestCase {
         let compact = xml.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         XCTAssertTrue(
             compact.contains("<key>SUEnableAutomaticChecks</key> <true/>"),
-            "自动检查必须是模板常量 true（与 Electron 的 600s 基准静默检查对齐）")
+            "自动检查必须是模板常量 true（与 Windows Electron 的 600s 基准静默检查对齐）")
         XCTAssertFalse(
             compact.contains("<key>SUEnableAutomaticChecks</key> <false/>"),
             "D9 修正后不得回退到「只手动检查」")
@@ -459,7 +459,7 @@ final class AppUpdaterTests: XCTestCase {
             "更新需要通过应用内确认和任务复查")
         XCTAssertTrue(
             compact.contains("<key>SUScheduledCheckInterval</key> <integer>600</integer>"),
-            "600s = update-schedule.ts 的基准，与 Electron 同节奏")
+            "600s = update-schedule.ts 的基准，与 Windows Electron 同节奏")
     }
 
     func testDownloadInFlightProtectsQuitUntilItIsCancelled() {

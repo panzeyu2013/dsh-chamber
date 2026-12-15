@@ -1,37 +1,37 @@
 #!/usr/bin/env node
-// ARCHIVED（Electron 冻结）：本文件属冻结归档面，文件不删、默认不运行；需要复活时按其 §6 复活清单执行。
 /**
  * Shared Electron dist bootstrap (multi-worktree parallel dev).
  *
  * Problem: every git worktree used for parallel desktop development would
  * otherwise materialize its own ~300MB Electron binary into its own pnpm
  * virtual-store electron package dir (node_modules/.pnpm/…/electron/dist) on
- * the first dev run (electron@43.x ships no postinstall, so nothing downloads
+ * the first dev run (electron 44.x ships no postinstall, so nothing downloads
  * at install time). With N worktrees that is
  * N downloads/extractions of byte-identical content — electron is pinned
- * exactly (e.g. 43.4.0), so the artifact is identical across worktrees and
+ * exactly (e.g. 44.11.5), so the artifact is identical across worktrees and
  * branches.
  *
  * This module keeps ONE dist per machine per electron version/platform/arch
  * under the platform cache dir and hands its executable to every worktree:
  *
- *   darwin: ~/Library/Caches/dsh-chamber/electron/v<version>-<platform>-<arch>/
- *   linux : $XDG_CACHE_HOME|~/.cache/dsh-chamber/electron/v<version>-<platform>-<arch>/
  *   win32 : %LOCALAPPDATA%\dsh-chamber\Cache\electron\v<version>-<platform>-<arch>\
  *
- * Keying the dir by version+platform+arch means an arch switch (e.g. a
- * Rosetta toggle) never deletes a dist another running dev instance may still
- * be using — each (version, platform, arch) triple has its own dir, and the
- * marker file only guards against corruption/stale writes.
+ * Keying the dir by version+platform+arch means an arch switch never deletes a
+ * dist another running dev instance may still be using — each (version,
+ * platform, arch) triple has its own dir, and the marker file only guards
+ * against corruption/stale writes.
  *
- * The zip download itself is cached by electron's own @electron/get
- * (~/Library/Caches/electron on macOS), so wiping the shared dist does not
- * re-download.
+ * Electron is Windows-only (2026-12 user ruling): macOS ships the Swift native
+ * shell and Linux Electron was removed, so this helper has no POSIX branch.
  *
- * Consumers (ARCHIVED with the Electron flavor):
+ * The zip download itself is cached by electron's own @electron/get, so wiping
+ * the shared dist does not re-download.
+ *
+ * Consumers (Windows Electron only):
  *   - packages/desktop/scripts/electron-dev.mjs (dev launcher, auto-ensure);
- *   - scripts/dev/bootstrap/ensure-electron.mjs (former root postinstall; the postinstall
- *     hook was removed when Electron was frozen — revival only).
+ *   - scripts/dev/bootstrap/ensure-electron.mjs (root postinstall; downloads only with
+ *     DSH_CHAMBER_ELECTRON=1 so server-only installs skip the binary);
+ *   - scripts/gui-acceptance/drivers/launch.mjs (shared dev-launch plumbing).
  * A per-worktree node_modules/electron/dist (status 'legacy') is still
  * reused automatically when present — offline machines that already
  * materialized a local dist keep working without any download.
@@ -66,7 +66,6 @@ import {
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 export const ELECTRON_DIST_ENV = 'DSH_CHAMBER_ELECTRON_DIST'
@@ -95,16 +94,8 @@ const REPO_ROOT = path.resolve(THIS_DIR, '..', '..', '..')
 
 /** The platform executable path relative to a dist dir (install.js parity). */
 export function platformExecutableName(platform = process.platform) {
-  switch (platform) {
-    case 'darwin':
-      return 'Electron.app/Contents/MacOS/Electron'
-    case 'win32':
-      return 'electron.exe'
-    case 'linux':
-      return 'electron'
-    default:
-      throw new Error(`Electron builds are not available on platform: ${platform}`)
-  }
+  if (platform === 'win32') return 'electron.exe'
+  throw new Error(`Electron builds are not available on platform: ${platform} (Electron is Windows-only)`)
 }
 
 /**
@@ -114,18 +105,13 @@ export function platformExecutableName(platform = process.platform) {
 export function resolveCacheRoot(platform = process.platform, env = process.env, home = os.homedir()) {
   const override = env[ELECTRON_CACHE_ROOT_ENV]
   if (override !== undefined && override !== '') return override
-  if (platform === 'darwin') return path.join(home, 'Library', 'Caches', 'dsh-chamber')
-  if (platform === 'linux') {
-    const xdg = env.XDG_CACHE_HOME
-    return xdg !== undefined && xdg !== '' ? path.join(xdg, 'dsh-chamber') : path.join(home, '.cache', 'dsh-chamber')
-  }
   if (platform === 'win32') {
     const local = env.LOCALAPPDATA
     return local !== undefined && local !== ''
       ? path.join(local, 'dsh-chamber', 'Cache')
       : path.join(home, 'AppData', 'Local', 'dsh-chamber', 'Cache')
   }
-  throw new Error(`no cache root for platform: ${platform}`)
+  throw new Error(`no cache root for platform: ${platform} (Electron is Windows-only)`)
 }
 
 /**
@@ -139,18 +125,9 @@ export function sharedDistDirFor(version, opts = {}) {
 }
 
 /**
- * Download arch for the current machine. Mirrors electron's install.js: under
- * Rosetta a darwin x64 node must fetch the arm64 build.
+ * Download arch for the current machine (Electron is Windows-only; host arch).
  */
 export function effectiveDownloadArch() {
-  if (process.platform === 'darwin' && process.arch === 'x64') {
-    try {
-      const out = spawnSync('sysctl', ['-in', 'sysctl.proc_translated'], { encoding: 'utf8' })
-      if (out.status === 0 && out.stdout.trim() === '1') return 'arm64'
-    } catch {
-      // sysctl unavailable → keep x64
-    }
-  }
   return process.arch
 }
 
@@ -200,15 +177,16 @@ function readNpmrcElectronMirror() {
 /**
  * Ensure a usable dist and return { distDir, status } where status is
  * 'override' | 'legacy' | 'cached' | 'installed'. Never touches the network
- * on the override/legacy/cached paths.
+ * on the override/legacy/cached paths. Optional platform/arch inject the
+ * Windows target for hermetic tests on non-Windows hosts.
  */
-export async function ensureSharedElectronDist(env = process.env) {
+export async function ensureSharedElectronDist(env = process.env, { platform = process.platform, arch = effectiveDownloadArch() } = {}) {
   const override = env[ELECTRON_DIST_ENV]
   if (override !== undefined && override !== '') {
-    const executable = path.join(override, platformExecutableName())
+    const executable = path.join(override, platformExecutableName(platform))
     if (!existsSync(executable)) {
       throw new Error(
-        `${ELECTRON_DIST_ENV}=${override} 下不存在可执行文件 ${platformExecutableName()}（须指向完整 Electron dist 目录）`,
+        `${ELECTRON_DIST_ENV}=${override} 下不存在可执行文件 ${platformExecutableName(platform)}（须指向完整 Electron dist 目录）`,
       )
     }
     return { distDir: override, status: 'override' }
@@ -221,9 +199,7 @@ export async function ensureSharedElectronDist(env = process.env) {
     )
   }
   const version = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8')).version
-  const platform = process.platform
-  const arch = effectiveDownloadArch()
-  const distDir = sharedDistDirFor(version, { env })
+  const distDir = sharedDistDirFor(version, { platform, arch, env })
 
   if (distIsUsable(distDir, version, platform, arch)) {
     return { distDir, status: 'cached' }

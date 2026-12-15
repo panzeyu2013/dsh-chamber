@@ -21,7 +21,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +38,7 @@ import {
   crc32,
   desktopPnpmVersion,
   extractTarGz,
+  extractNodePayload,
   extractWheel,
   fetchVerifiedArchive,
   foreignPnpmNativePackages,
@@ -52,6 +53,7 @@ import {
   payloadPlan,
   pnpmBinaryRelative,
   pnpmDirectoryRelative,
+  pythonBinaryRelative,
   pythonArchiveName,
   pythonArchiveUrl,
   resolveMirrors,
@@ -59,6 +61,7 @@ import {
   resolveTarget,
   safeEntryPath,
   sha256Hex,
+  sitePackagesRelative,
   verifyPayload,
 } from './prepare-python-payload.mjs'
 
@@ -194,6 +197,26 @@ function fakeNodeArchive() {
   ])
 }
 
+/** 夹具 Windows python 安装树（python-build-standalone install_only: python/python.exe + python/Lib/site-packages）。 */
+function fakeWindowsPythonArchive() {
+  return buildTarGz([
+    { name: 'python/', type: '5', mode: 0o755 },
+    { name: 'python/python.exe', data: 'MZ python', mode: 0o755 },
+    { name: 'python/Lib/', type: '5', mode: 0o755 },
+    { name: 'python/Lib/site-packages/', type: '5', mode: 0o755 },
+    { name: 'python/Lib/site-packages/.keep', data: '', mode: 0o644 },
+  ])
+}
+
+/** 夹具 Windows node 归档（zip: <root>/node.exe + <root>/LICENSE）。 */
+function fakeWindowsNodeArchive() {
+  const root = 'node-v' + LOCK.nodeVersion + '-win-x64'
+  return buildZip([
+    { name: root + '/node.exe', data: 'MZ node', mode: 0o755 },
+    { name: root + '/LICENSE', data: 'Node.js LICENSE\n', mode: 0o644 },
+  ])
+}
+
 /**
  * 夹具 pnpm 包：版本必须等于 desktop dependencies.pnpm（单一来源），并带齐
  * prune 需要的外平台 optional 原生包（@reflink 的 darwin-arm64 / darwin-x64 /
@@ -285,9 +308,9 @@ function fixtureFetch(pythonBytes, wheelBytes, nodeBytes = undefined) {
 
 test('① 锁：结构、登记目标与来源字段', () => {
   assert.equal(assertLock(LOCK), LOCK)
-  // x64 腿未启用：锁与白名单都只登记 arm64。
-  assert.deepEqual(Object.keys(LOCK.targets).sort(), ['mac-arm64'])
-  assert.deepEqual(Object.keys(REGISTERED_TARGETS).sort(), ['mac-arm64'])
+  // 出货目标 = macOS Swift sidecar（mac-arm64）+ Windows Electron（win-x64）；其余未登记。
+  assert.deepEqual(Object.keys(LOCK.targets).sort(), ['mac-arm64', 'win-x64'])
+  assert.deepEqual(Object.keys(REGISTERED_TARGETS).sort(), ['mac-arm64', 'win-x64'])
   assert.match(LOCK.pythonVersion, /^\d+\.\d+\.\d+$/u)
   assert.ok(Object.keys(LOCK.pythonPackages).length >= 14, 'alpha.2 载荷至少 14 个 python 发行版（含 pypdf）')
   assert.ok(typeof LOCK.provenance === 'object' && typeof LOCK.provenance.structure === 'string')
@@ -309,9 +332,9 @@ test('① 锁：alpha.2 载荷契约 —— office 技能正文承诺的 pypdf �
 
 test('① 锁：未出货目标 / 坏摘要 / 空清单一律拒绝', () => {
   const clone = () => JSON.parse(LOCK_TEXT)
-  const winTarget = clone()
-  winTarget.targets['win-x64'] = winTarget.targets['mac-arm64']
-  assert.throws(() => assertLock(winTarget), /未出货的目标 win-x64/u)
+  const linuxTarget = clone()
+  linuxTarget.targets['linux-x64'] = linuxTarget.targets['mac-arm64']
+  assert.throws(() => assertLock(linuxTarget), /未出货的目标 linux-x64/u)
 
   const badSha = clone()
   badSha.targets['mac-arm64'].pythonSha256 = 'XYZ'
@@ -371,10 +394,10 @@ test('① 下载镜像：默认官方源，本地测试显式开启，可逐项�
 
 test('① 目标解析与 URL 派生（上游同式）', () => {
   assert.equal(resolveTarget(LOCK, 'darwin', 'arm64'), 'mac-arm64')
-  // x64 暂时移除：darwin/x64 没有登记目标，必须响亮拒绝（不是回退 arm64）。
+  assert.equal(resolveTarget(LOCK, 'win32', 'x64'), 'win-x64')
+  // darwin/x64 与 linux/x64 没有登记目标，必须响亮拒绝（不是回退 arm64）。
   assert.throws(() => resolveTarget(LOCK, 'darwin', 'x64'), /没有登记 darwin\/x64/u)
   assert.throws(() => resolveTarget(LOCK, 'linux', 'x64'), /没有登记 linux\/x64/u)
-  assert.throws(() => resolveTarget(LOCK, 'win32', 'x64'), /没有登记 win32\/x64/u)
 
   assert.equal(
     pythonArchiveName(LOCK, 'mac-arm64'),
@@ -385,6 +408,39 @@ test('① 目标解析与 URL 派生（上游同式）', () => {
     'https://github.com/astral-sh/python-build-standalone/releases/download/20260901/'
       + 'cpython-3.12.14%2B20260901-aarch64-apple-darwin-install_only_stripped.tar.gz',
   )
+  assert.equal(
+    pythonArchiveName(LOCK, 'win-x64'),
+    'cpython-3.12.14+20260901-x86_64-pc-windows-msvc-install_only_stripped.tar.gz',
+  )
+  assert.equal(nodeArchiveName(LOCK, 'mac-arm64'), 'node-v' + LOCK.nodeVersion + '-darwin-arm64.tar.gz')
+  assert.equal(nodeArchiveName(LOCK, 'win-x64'), 'node-v' + LOCK.nodeVersion + '-win-x64.zip')
+})
+
+test('① Windows 目标：计划与 manifest 走 win32 布局（python.exe / Lib/site-packages / node.exe）', () => {
+  const plan = payloadPlan(LOCK, 'win-x64', { includeNode: true })
+  assert.equal(plan.platform, 'win32')
+  assert.equal(plan.arch, 'x64')
+  assert.equal(plan.pythonBinary, 'dependencies/python/python.exe')
+  assert.equal(plan.sitePackages, 'dependencies/python/Lib/site-packages')
+  assert.equal(plan.pythonBinary, pythonBinaryRelative('win32'))
+  assert.equal(plan.sitePackages, sitePackagesRelative(LOCK, 'win32'))
+  assert.equal(nodeBinaryRelative('win32'), 'dependencies/node/bin/node.exe')
+  const nodeEntry = plan.entries.find((entry) => entry.kind === 'node')
+  assert.ok(nodeEntry !== undefined)
+  assert.equal(nodeEntry.archive, 'node-v' + LOCK.nodeVersion + '-win-x64.zip')
+  assert.equal(nodeEntry.url, 'https://nodejs.org/dist/v' + LOCK.nodeVersion + '/node-v' + LOCK.nodeVersion + '-win-x64.zip')
+  assert.equal(nodeEntry.sha256, LOCK.targets['win-x64'].nodeSha256)
+  const pythonEntry = plan.entries.find((entry) => entry.kind === 'python')
+  assert.ok(pythonEntry !== undefined)
+  assert.equal(pythonEntry.sha256, LOCK.targets['win-x64'].pythonSha256)
+  const manifest = payloadManifest(LOCK, 'win-x64', { includeNode: true })
+  assert.equal(manifest.target, 'win-x64')
+  assert.equal(manifest.platform, 'win32')
+  assert.equal(manifest.layout.python, 'dependencies/python/python.exe')
+  assert.equal(manifest.layout.sitePackages, 'dependencies/python/Lib/site-packages')
+  assert.equal(manifest.layout.node, 'dependencies/node/bin/node.exe')
+  // 与 mac-arm64 的载荷身份必须不同（target 进入 payloadDigest）。
+  assert.notEqual(plan.payloadDigest, payloadPlan(LOCK, 'mac-arm64', { includeNode: true }).payloadDigest)
 })
 
 test('④ 镜像：下载走镜像 URL，字节仍按锁的 sha256 校验', async () => {
@@ -513,6 +569,17 @@ test('② wheel：只允许 .data/scripts scheme，其余安装 scheme 拒绝', 
   })
 })
 
+test('② Windows node zip 解包：<root>/node.exe + LICENSE → bin/node.exe + LICENSE；缺件拒绝', () => {
+  withTempDir((dir) => {
+    const dest = path.join(dir, 'dependencies')
+    assert.equal(extractNodePayload(fakeWindowsNodeArchive(), dest, { platform: 'win32' }), 2)
+    assert.equal(readFileSync(path.join(dest, 'node', 'bin', 'node.exe'), 'utf8'), 'MZ node')
+    assert.equal(readFileSync(path.join(dest, 'node', 'LICENSE'), 'utf8'), 'Node.js LICENSE\n')
+    const missing = buildZip([{ name: 'node-v-x-win-x64/LICENSE', data: 'x' }])
+    assert.throws(() => extractNodePayload(missing, path.join(dir, 'missing'), { platform: 'win32' }), /node 归档缺件/u)
+  })
+})
+
 test('③ dry-run：零 fetch、零写盘，且计划完整可打印', async () => {
   const { impl, calls } = fixtureFetch(Buffer.alloc(0), new Map())
   const outDir = path.join(tmpdir(), 'dsh-python-payload-never-written')
@@ -571,6 +638,47 @@ test('③ 真实落位：布局 + runtime.json + 自检（site-packages 每个�
     const second = fixtureFetch(pythonBytes, wheelBytes)
     await materialize({ lock, target: 'mac-arm64', outDir, cacheDir: path.join(dir, 'cache'), fetchImpl: second.impl })
     assert.equal(second.calls.length, 0, '缓存命中后不得再联网')
+  })
+})
+
+test('③ Windows 真实落位：python.exe / Lib/site-packages / node.exe；win32 不要求 POSIX 可执行位', async () => {
+  const { lock, wheelBytes } = fixtureLock({ includeNode: true })
+  const pythonBytes = fakeWindowsPythonArchive()
+  const nodeBytes = fakeWindowsNodeArchive()
+  lock.targets['win-x64'].pythonSha256 = sha256Hex(pythonBytes)
+  lock.targets['win-x64'].nodeSha256 = sha256Hex(nodeBytes)
+  const { impl, calls } = fixtureFetch(pythonBytes, wheelBytes, nodeBytes)
+  await withTempDir(async (dir) => {
+    const outDir = path.join(dir, 'primary-runtime')
+    const result = await materialize({
+      lock, target: 'win-x64', includeNode: true, outDir, cacheDir: path.join(dir, 'cache'), fetchImpl: impl,
+    })
+    assert.equal(result.dryRun, false)
+    assert.equal(calls.length, 1 + 1 + lock.targets['win-x64'].wheels.length + lock.wheels.length)
+    const manifest = JSON.parse(readFileSync(path.join(outDir, 'runtime.json'), 'utf8'))
+    assert.equal(manifest.target, 'win-x64')
+    assert.equal(manifest.platform, 'win32')
+    assert.equal(manifest.arch, 'x64')
+    assert.equal(manifest.layout.python, 'dependencies/python/python.exe')
+    assert.equal(manifest.layout.sitePackages, 'dependencies/python/Lib/site-packages')
+    assert.equal(manifest.layout.node, 'dependencies/node/bin/node.exe')
+    assert.equal(existsSync(path.join(outDir, 'dependencies/python/python.exe')), true)
+    assert.equal(existsSync(path.join(outDir, 'dependencies/python/bin/python3')), false, 'Windows 载荷不落 POSIX python3 布局')
+    assert.equal(existsSync(path.join(outDir, 'dependencies/node/bin/node.exe')), true)
+    assert.equal(existsSync(path.join(outDir, 'dependencies/node/bin/node')), false)
+    const sitePackages = path.join(outDir, manifest.layout.sitePackages)
+    const installed = readdirSync(sitePackages)
+    for (const [name, version] of Object.entries(lock.pythonPackages)) {
+      const normalized = name.toLowerCase().replace(/[-_.]+/gu, '_')
+      assert.ok(installed.some((entry) => entry.startsWith(normalized + '-' + version)),
+        '缺 ' + name + ' ' + version + '（site-packages: ' + installed.join(',') + '）')
+    }
+    const check = verifyPayload(outDir)
+    assert.equal(check.ok, true, check.problems.join('；'))
+    // win32 目标没有 POSIX 可执行位：去掉 0o111 后自检仍必须通过（POSIX 目标仍会拒绝）。
+    chmodSync(path.join(outDir, 'dependencies/node/bin/node.exe'), 0o644)
+    const noExec = verifyPayload(outDir)
+    assert.equal(noExec.ok, true, 'win32 不检查可执行位：' + noExec.problems.join('；'))
   })
 })
 
@@ -917,26 +1025,28 @@ test('⑦ 锁 provenance 的 upstreamCommit 与 harness.commit 一致（pin 升�
  * 唯一允许的差异是 targets 收窄到本仓真实出货平台（当前 mac-arm64，design 18 §4.2）。
  * 上游锁路径 = vendor/harness-checkout/scripts/primary-runtime/lock.json（pin 子模块）。
  */
-test('⑦b 锁的 node/python 坐标与上游 pin 锁逐项相等（targets 只允许 mac-arm64）', () => {
+test('⑦b 锁的 node/python 坐标与上游 pin 锁逐项相等（targets = mac-arm64 + win-x64）', () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
   const upstreamPath = path.join(repoRoot, 'vendor/harness-checkout/scripts/primary-runtime/lock.json')
   assert.ok(existsSync(upstreamPath), 'pin 子模块未初始化：' + upstreamPath)
   const upstream = JSON.parse(readFileSync(upstreamPath, 'utf8'))
   const lock = JSON.parse(LOCK_TEXT)
-  assert.deepEqual(Object.keys(lock.targets).sort(), ['mac-arm64'],
-    '本仓只出货 darwin/arm64；targets 收窄属设计裁决（design 18 §4.2 provenance.targets）')
+  assert.deepEqual(Object.keys(lock.targets).sort(), ['mac-arm64', 'win-x64'],
+    '本仓出货 darwin/arm64（macOS Swift）与 win32/x64（Windows Electron）；Linux/mac-x64 未登记')
   assert.equal(lock.nodeVersion, upstream.nodeVersion, 'nodeVersion 必须等于上游 pin 锁')
   assert.equal(lock.pythonVersion, upstream.pythonVersion, 'pythonVersion 必须等于上游 pin 锁')
   assert.equal(lock.pythonRelease, upstream.pythonRelease, 'pythonRelease 必须等于上游 pin 锁')
   assert.deepEqual(lock.pythonPackages, upstream.pythonPackages, 'pythonPackages 必须与上游逐项相等')
   assert.deepEqual(lock.wheels, upstream.wheels, '跨平台 wheels 必须与上游逐项相等（URL+sha256）')
-  const ours = lock.targets['mac-arm64']
-  const theirs = upstream.targets['mac-arm64']
-  assert.ok(theirs !== undefined, '上游 pin 锁缺 mac-arm64 目标——先对齐上游')
-  for (const field of ['nodeArchive', 'nodeSha256', 'pythonTarget', 'pythonSha256']) {
-    assert.equal(ours[field], theirs[field], 'targets.mac-arm64.' + field + ' 必须等于上游 pin 锁')
+  for (const target of ['mac-arm64', 'win-x64']) {
+    const ours = lock.targets[target]
+    const theirs = upstream.targets[target]
+    assert.ok(theirs !== undefined, '上游 pin 锁缺 ' + target + ' 目标——先对齐上游')
+    for (const field of ['nodeArchive', 'nodeSha256', 'pythonTarget', 'pythonSha256']) {
+      assert.equal(ours[field], theirs[field], 'targets.' + target + '.' + field + ' 必须等于上游 pin 锁')
+    }
+    assert.deepEqual(ours.wheels, theirs.wheels, 'targets.' + target + '.wheels 必须与上游逐项相等')
   }
-  assert.deepEqual(ours.wheels, theirs.wheels, 'targets.mac-arm64.wheels 必须与上游逐项相等')
 })
 /**
  * ⑧ full 载荷的 pnpm 半边。

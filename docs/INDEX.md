@@ -22,7 +22,7 @@
 ## 计划与历史
 
 - 查未排期计划及记录规则。 [TODO](./progress/TODO.md) · [进度索引](./progress/README.md)
-- 查 Electron 冻结范围、共享契约和复活流程。 [冻结登记](./progress/electron-frozen.md)
+- 查 Electron 范围登记（Windows 激活；macOS 与 Linux Electron 已移除）、共享契约和复活流程。 [范围登记](./progress/electron-frozen.md)
 - 查冻结前的双 flavor 差异。 [历史偏差](./progress/deviations.md)
 
 ## 双语镜像

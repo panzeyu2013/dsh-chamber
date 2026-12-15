@@ -10,9 +10,9 @@
 //
 // 调用契约（共享契约，MainWindowController 以
 // `BridgeShimInjector.install(config:source:)` 调用，勿改名）：
-//   - source：bridge-shim.js 源码（全表面：4 标量 + 12 命名空间 +
-//     62 个命名空间 invoke 方法（另 2 个内部通道）；manifest 77 通道 =
-//     64 invoke + 13 push；文件内零 poc-unimplemented 兜底，错误如实上抛）；
+//   - source：bridge-shim.js 源码（全表面：4 标量 + 共享 A 桥命名空间与方法；
+//     成员/通道与计数单源 = bridge-manifest.json 的 counts 与生成物
+//     BridgeManifest；文件内零 poc-unimplemented 兜底，错误如实上抛）；
 //   - install 必须在用该 configuration 构造 WKWebView 之前调用（user
 //     script 随 configuration 生效于首次导航）。
 

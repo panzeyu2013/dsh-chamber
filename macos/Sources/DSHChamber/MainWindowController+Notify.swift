@@ -9,7 +9,7 @@ import Foundation
 ///   notifyClicked（正常应走 __host.notifyClicked 入站请求，不经 notify）。
 enum NotifyRoute: Equatable {
     /// rendererPush 解包结果：页面 emit(channel, payload)（channel/payload
-    /// 原样透传，绝不改写——与 electron-edges rendererPush 到 preload 的
+    /// 原样透传，绝不改写——与 Windows Electron electron-edges rendererPush 到 preload 的
     /// 推送语义一致）。
     case emitToPage(channel: String, payload: AnyCodable?)
     /// 原生宿主腿执行（method + 形状校验后的原载荷；执行经

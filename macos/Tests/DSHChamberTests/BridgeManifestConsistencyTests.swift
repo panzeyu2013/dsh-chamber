@@ -13,6 +13,11 @@
 //    4. push 精确集：逐条转录自提交物 packages/desktop/bridge-manifest.json
 //       的 push 数组（勿臆造）——通道增删必须同 PR 同步提交物与两侧测试
 //       （bridge-manifest.test.ts 同款「同步是故意为之」纪律）。
+//    5. 原生通道常量锁步：KeyboardBridge / SessionTodoStatusMenu /
+//       ArtifactTransfer / BrowserIPCChannel / SharedTextureHost /
+//       MainWindowController / HiddenPageStatePushes 的 Swift 侧字面量必须全部
+//       属于生成的 BridgeManifest（invoke / push 对应面），防重命名时只有 macOS
+//       运行期静默失配。
 //
 //  生成物落位：macos/Sources/DSHChamber/Generated/BridgeManifest.swift
 //  （DSHChamber target 内随编译接线；scripts/emit-bridge-manifest.mjs
@@ -79,5 +84,51 @@ final class BridgeManifestConsistencyTests: XCTestCase {
             BridgeManifest.pushChannels, golden,
             "push 通道集必须与提交物的 push 数组一致"
         )
+    }
+
+    /// Swift 原生处理器（KeyboardBridge / SessionTodoStatusMenu / ArtifactTransfer /
+    /// BrowserIPC / SharedTexture / 主窗 ready-forward / 隐藏期状态推送）使用的通道
+    /// 常量必须全部落在生成的 BridgeManifest 正确方向上。生成物是单源；任何一侧
+    /// 重命名而未同步另一侧时，这里立即变红，而不是等到运行期落到 sidecar。
+    @MainActor
+    func testNativeChannelConstantsLockstepWithManifest() {
+        let nativeInvoke: Set<String> = Set([
+            KeyboardBridge.recordingChannel,
+            KeyboardBridge.closeWindowChannel,
+            SessionTodoStatusMenu.publishChannel,
+            SharedTextureHost.channel,
+            MainWindowController.notificationsReadyChannel,
+            MainWindowController.deepLinkReadyChannel,
+            MainWindowController.forwardListChannel,
+        ])
+        .union(ArtifactTransfer.invokeChannels)
+        .union(BrowserIPCChannel.invokeChannels)
+
+        let nativePush: Set<String> = Set([
+            KeyboardBridge.closePageChannel,
+            SessionTodoStatusMenu.openChannel,
+            MainWindowController.settingsChangedChannel,
+            HiddenPageStatePushes.runtimeStateChannel,
+            HiddenPageStatePushes.updateStateChannel,
+            HiddenPageStatePushes.notificationOpenChannel,
+            HiddenPageStatePushes.deepLinkIntentChannel,
+            HiddenPageStatePushes.sshStatusChannel,
+        ])
+        .union(BrowserIPCChannel.pushChannels)
+
+        XCTAssertTrue(
+            BridgeManifest.invokeChannels.isSuperset(of: nativeInvoke),
+            "Swift 原生 invoke 通道必须全部在 BridgeManifest.invokeChannels："
+                + "\(nativeInvoke.subtracting(BridgeManifest.invokeChannels).sorted())")
+        XCTAssertTrue(
+            BridgeManifest.pushChannels.isSuperset(of: nativePush),
+            "Swift 原生 push 通道必须全部在 BridgeManifest.pushChannels："
+                + "\(nativePush.subtracting(BridgeManifest.pushChannels).sorted())")
+        XCTAssertTrue(
+            nativeInvoke.isDisjoint(with: nativePush),
+            "原生 invoke/push 通道集不得重叠：\(nativeInvoke.intersection(nativePush).sorted())")
+        XCTAssertEqual(ArtifactTransfer.invokeChannels.count, 8, "artifactTransfer 应有 8 个 invoke 通道")
+        XCTAssertEqual(BrowserIPCChannel.invokeChannels.count, 6, "browser 应有 6 个 invoke 通道")
+        XCTAssertEqual(BrowserIPCChannel.pushChannels.count, 4, "browser 应有 4 个 push 通道")
     }
 }

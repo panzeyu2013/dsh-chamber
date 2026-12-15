@@ -4,17 +4,18 @@
  * Electron packaged/CDP counterpart; the shipped native shell has no CDP endpoint.
  *
  * Packaged-app SSH smoke: run the W-13…W-15b walkthrough against an already
- * BUILT desktop payload (release/<platform>-unpacked) with the local SSH
+ * BUILT Windows Electron payload (release/win-unpacked) with the local SSH
  * fixture. This is the packaged counterpart of `run.mjs --dev --ssh-fixture`:
  * the fixture seeds a throwaway userData tree, the packaged binary launches
  * with that tree + the fixture ssh-agent, and the normal CDP walkthrough drives
  * the upstream BrowserBody / real SSH alias iframe end to end.
  *
- *   xvfb-run -a node scripts/gui-acceptance/drivers/packaged-ssh-smoke.mjs \
- *     --binary packages/desktop/release/linux-unpacked/dsh-chamber-electron \
+ *   node scripts/gui-acceptance/drivers/packaged-ssh-smoke.mjs \
+ *     --binary packages/desktop/release/win-unpacked/dsh-chamber-electron.exe \
  *     --out .tmp/gui-acceptance-pkg-ssh
  *
- * Requires a display (Xvfb is fine) and a packaged payload; it never touches
+ * Windows Electron only (macOS and Linux Electron were removed); requires a desktop
+ * session and a packaged payload; it never touches
  * the real userData or the real ~/.ssh. Exit 0 iff the walkthrough has no FAIL.
  */
 import { spawn } from 'node:child_process'

@@ -80,6 +80,8 @@ export function registerOfficePreview(
 ): void {
   const { previewOffice, closeOfficePreview } = bridge
   const sourceId = (ctx as { chamberInstanceId?: string }).chamberInstanceId
+  // Quick Look is a Swift-only artifactTransfer surface; Electron has no
+  // upstream dshDesktop preview equivalent, so the entry stays unregistered.
   if (sourceId === undefined || typeof previewOffice !== 'function' || typeof closeOfficePreview !== 'function') return
 
   const lifetime = new AbortController()

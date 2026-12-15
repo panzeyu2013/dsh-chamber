@@ -12,8 +12,8 @@
  * Two upstream rules are deliberately NOT copied: the `.railIn …` entrance
  * animation selectors (chamber retired the whole entrance-animation group; see
  * `sidebar-entrance-visibility.test.ts`) and the Windows
- * `[data-windows-titlebar]` row margin (that leg is frozen and the copy is
- * archived). A bare `.newSessionRow > *` rule is
+ * `[data-windows-titlebar]` row margin (the copy is deliberately not carried;
+ * chamber's own row geometry owns the anchor). A bare `.newSessionRow > *` rule is
  * forbidden too: it only matches the renderer's boxless anchor, so it would look
  * wired while animating nothing (upstream's own sidebar-styles spec locks this).
  */
@@ -124,7 +124,7 @@ test('the rail stacks an occupant’s controls under the 36px icon control', () 
   assert.equal(button.has('align-self'), false, 'the row\'s align-items owns the rail anchor (a leftover align-self would restate it)')
 })
 
-test('no bare star, entrance animation or frozen-leg rule may reach the slot anchor', () => {
+test('no bare star, entrance animation or Windows-titlebar rule may reach the slot anchor', () => {
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, ' ')
   // `.newSessionRow > *` matches the renderer's boxless display:contents anchor, so
   // such a selector animates/hides nothing while looking wired.
@@ -134,5 +134,5 @@ test('no bare star, entrance animation or frozen-leg rule may reach the slot anc
   assert.doesNotMatch(withoutComments, /\.newSessionRow[^{}]*\{[^}]*animation:/u,
     'the row keeps no entrance animation (chamber has none to begin with)')
   assert.doesNotMatch(withoutComments, /\[data-windows-titlebar\][^{}]*\.newSessionRow/u,
-    'the Windows titlebar row margin is frozen-leg upstream, deliberately not copied')
+    'the Windows titlebar row margin is upstream-only, deliberately not copied')
 })

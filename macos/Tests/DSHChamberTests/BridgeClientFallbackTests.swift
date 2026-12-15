@@ -8,8 +8,8 @@
 //  loud 拒绝 {ok:false,error:...}。
 //  打包态子进程环境从基底与 overlay 双方剔除 DSH_CHAMBER_SHELL_*（否则基底合并会
 //  把被壳过滤过的键重新泄漏给 sidecar）。
-//  sidecar stderr 透传逐字保留——Swift flavor 无 Electron safeStorage
-//  adapter，Electron 写的凭证文件的精确 loud 文案只经这条链到达用户。
+//  sidecar stderr 透传逐字保留——Swift flavor 无 Windows Electron safeStorage
+//  adapter，Windows Electron 写的凭证文件的精确 loud 文案只经这条链到达用户。
 //
 import XCTest
 
@@ -45,14 +45,14 @@ final class BridgeClientFallbackTests: XCTestCase {
             "DSH_CHAMBER_CP_PORT": "17500",
             "PATH": "/usr/bin",
         ]
-        let overlay = ["ELECTRON_RUN_AS_NODE": "1", "DSH_CHAMBER_SHELL_NODE_BIN": "/tmp/node"]
+        let overlay = ["NODE_OPTIONS": "--trace-warnings", "DSH_CHAMBER_SHELL_NODE_BIN": "/tmp/node"]
         let packaged = BridgeClient.childEnvironment(base: base, overlay: overlay, isPackaged: true)
         XCTAssertEqual(
             packaged,
             [
                 "DSH_CHAMBER_CP_PORT": "17500",
                 "PATH": "/usr/bin",
-                "ELECTRON_RUN_AS_NODE": "1",
+                "NODE_OPTIONS": "--trace-warnings",
             ])
         XCTAssertNil(packaged["DSH_CHAMBER_SHELL_DEBUG"])
         XCTAssertNil(packaged["DSH_CHAMBER_SHELL_NODE_BIN"])

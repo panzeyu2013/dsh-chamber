@@ -45,7 +45,7 @@ import { isRecord, isWatermark } from './json-guards.ts'
  * v2 = design 28 §16: consumer attach/detach, frameUrl and release_timeout.
  * v3 = design 28 v3 §3: the iframe-era paper list fields (`embedding`/`frameErrors`)
  * are REMOVED (a semantic change, hence the bump); the per-record `frameError`
- * stays as a diagnostic projection for the frozen Electron renderer only.
+ * stays as a diagnostic projection for the Windows Electron renderer only.
  * All remaining additions are optional fields.
  */
 export const FORWARD_WIRE_VERSION = 3
@@ -284,8 +284,8 @@ export const FORWARD_LOCAL_LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', 'localho
 /**
  * Allowed `frame-src` host sources for the RETIRED v2 embedded browser (iframe
  * carrier): `blob:` (document preview), the local loopback hosts, and every
- * per-source alias host. Kept for the frozen Electron entry, which is the only
- * startup point that still passes it; the shipped Swift v3 sidecar keeps the
+ * per-source alias host. Kept for the Windows Electron entry, which is the only
+ * startup point that still passes it; the Swift v3 sidecar keeps the
  * control-plane default short claim (`frame-src blob:`). It deliberately
  * contains no `'self'` and no bare `http:`/`https:` scheme source.
  */

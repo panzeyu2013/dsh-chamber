@@ -21,7 +21,7 @@ import { isStaleConfirmation, STALE_CONFIRMATION_ERROR } from '../../updater.ts'
 import { INVALID_CONFIRMATION_ERROR, parseConfirmationRevision } from '../../update-confirmation.ts'
 import { makeController } from '../support/updater-harness.ts'
 
-test('① revision is a monotonic generation: every pushed state advances it by one', () => {
+test('① revision is a monotonic generation: every pushed state advances it by one', async () => {
   const { fake, controller } = makeController()
   assert.equal(controller.state().revision, 0, 'the initial snapshot is generation 0')
   fake.emit('checking-for-update')
@@ -42,31 +42,36 @@ test('② download refuses a stale revision without touching electron-updater', 
   assert.deepEqual(await controller.download(current + 1), { ok: false, error: STALE_CONFIRMATION_ERROR },
     'a revision the process has not reached is refused too: the guard is equality, not <')
   assert.equal(fake.downloadCalls, 0, 'neither a stale nor a future confirmation may start a download')
-  assert.deepEqual(await controller.download(current), { ok: true })
+  const pending = controller.download(current)
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  assert.deepEqual(await pending, { ok: true })
   assert.equal(fake.downloadCalls, 1)
 })
 
-test('③ restartAndInstall refuses a stale revision and arms only the current one', () => {
+test('③ restartAndInstall refuses a stale revision and arms only the current one', async () => {
   const { fake, controller } = makeController()
   fake.emit('update-downloaded', { version: '0.2.0' })
   assert.equal(controller.state().phase, 'downloaded')
   const current = controller.state().revision
-  assert.deepEqual(controller.restartAndInstall(current - 1), { ok: false, error: STALE_CONFIRMATION_ERROR })
-  assert.deepEqual(controller.restartAndInstall(current + 1), { ok: false, error: STALE_CONFIRMATION_ERROR })
+  assert.deepEqual(await controller.restartAndInstall(current - 1), { ok: false, error: STALE_CONFIRMATION_ERROR })
+  assert.deepEqual(await controller.restartAndInstall(current + 1), { ok: false, error: STALE_CONFIRMATION_ERROR })
   assert.equal(fake.quitAndInstallCalls, 0, 'neither a stale nor a future restart may arm quitAndInstall')
-  assert.deepEqual(controller.restartAndInstall(current), { ok: true })
+  assert.deepEqual(await controller.restartAndInstall(current), { ok: true })
   assert.equal(fake.quitAndInstallCalls, 1)
 })
 
 test('④ no expectation (undefined/null) is the internal-caller path, not the shell path', async () => {
-  const { fake, controller } = makeController()
-  fake.emit('update-available', { version: '0.2.0' })
-  assert.deepEqual(await controller.download(), { ok: true })
-  assert.deepEqual(await controller.download(null), { ok: true })
-  assert.equal(fake.downloadCalls, 2, 'undefined/null mean "no expectation" (tests + internal callers)')
+  for (const expectation of [undefined, null] as const) {
+    const { fake, controller } = makeController()
+    fake.emit('update-available', { version: '0.2.0' })
+    const pending = controller.download(expectation)
+    fake.emit('update-downloaded', { version: '0.2.0' })
+    assert.deepEqual(await pending, { ok: true })
+    assert.equal(fake.downloadCalls, 1, 'undefined/null mean "no expectation" (tests + internal callers)')
+  }
 })
 
-test('⑤ parseConfirmationRevision fails closed on every malformed payload', () => {
+test('⑤ parseConfirmationRevision fails closed on every malformed payload', async () => {
   assert.equal(parseConfirmationRevision({ revision: 0 }), 0)
   assert.equal(parseConfirmationRevision({ revision: 7 }), 7)
   const malformed: unknown[] = [
@@ -88,7 +93,7 @@ test('⑤ parseConfirmationRevision fails closed on every malformed payload', ()
   assert.match(INVALID_CONFIRMATION_ERROR, /revision/)
 })
 
-test('⑥ isStaleConfirmation: only a numeric mismatch (past OR future) is stale', () => {
+test('⑥ isStaleConfirmation: only a numeric mismatch (past OR future) is stale', async () => {
   assert.equal(isStaleConfirmation(3, 3), false)
   assert.equal(isStaleConfirmation(3, 2), true, 'an older answer is stale')
   assert.equal(isStaleConfirmation(3, 4), true, 'a revision the process has not reached is not current either')
@@ -102,7 +107,7 @@ test('⑥ isStaleConfirmation: only a numeric mismatch (past OR future) is stale
   assert.equal(isStaleConfirmation(3, -1), true)
 })
 
-test('⑦ shell wiring: each confirmation handler parses, fails closed and re-pushes on refusal', () => {
+test('⑦ shell wiring: each confirmation handler parses, fails closed and re-pushes on refusal', async () => {
   const source = readFileSync(join(import.meta.dirname, '..', '..', 'shell-ipc-update.ts'), 'utf8')
   const slice = (marker: string): string => {
     const start = source.indexOf(marker)

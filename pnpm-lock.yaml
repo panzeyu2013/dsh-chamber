@@ -109,11 +109,11 @@ importers:
         specifier: ^3.2.1
         version: 3.2.1
       electron:
-        specifier: 43.4.0
-        version: 43.4.0(supports-color@9.4.0)
+        specifier: 44.11.5
+        version: 44.11.5(supports-color@9.4.0)
       electron-builder:
-        specifier: ^26.0.12
-        version: 26.15.3(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
+        specifier: ^26.17.0
+        version: 26.17.0(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
 
   packages/dsh-api-gateway:
     dependencies:

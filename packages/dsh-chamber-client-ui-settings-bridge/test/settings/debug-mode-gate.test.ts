@@ -9,13 +9,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  debugCopyKeys,
   debugFactsCard,
   debugFactsCardVisible,
+  debugInspectionSurface,
   debugOnlySectionsVisible,
   debugStatusKind,
   debugSupported,
   debugToggleDisabled,
 } from '../../src/client/debug-mode-gate.ts'
+import { en, zh } from '../../src/locales.ts'
 
 test('debugStatusKind: 回读缺省 = 未知（绝不按 enabled 推断）', () => {
   assert.equal(debugStatusKind(undefined, false), 'unknown')
@@ -59,7 +62,7 @@ test('debugFactsCard: 状态行键的映射（on/error/unknown），off 与在�
   assert.equal(debugFactsCard({ saving: true, kind: 'on' }).showEnableHints, true)
 })
 
-test('debugFactsCard: 只有在「开启面」才讲 Safari/信任边界；原因原文只在 error 时透传', () => {
+test('debugFactsCard: 只有在「开启面」才讲检查器提示/信任边界；原因原文只在 error 时透传', () => {
   assert.equal(debugFactsCard({ kind: 'off', saving: false }).showEnableHints, false)
   assert.equal(debugFactsCard({ kind: 'on', saving: false }).showEnableHints, true)
   assert.equal(debugFactsCard({ kind: 'error', saving: false, reason: 'no-window' }).reason, 'no-window')
@@ -90,4 +93,53 @@ test('debugSupported: 缺字段 = 早于该门的主进程 → 按不支持读�
   assert.equal(debugSupported({ debugInspectable: false }), false)
   assert.equal(debugSupported({}), false, '缺字段绝不乐观成支持（否则呈现一个可能无效的开关）')
   assert.equal(debugSupported(undefined), false, 'status 未水合 → 未知按不支持门控（文案另行区分）')
+})
+
+// --- 平台化文案（macOS Swift = Safari Web Inspector；Windows Electron = DevTools） ---
+
+test('debugInspectionSurface: Windows Electron → DevTools；macOS Swift（darwin/macos）与未知 → Web Inspector', () => {
+  assert.equal(debugInspectionSurface('win32'), 'devtools')
+  assert.equal(debugInspectionSurface('windows'), 'devtools')
+  // macOS Swift 壳的桥平台是 process.platform = darwin；短名 macos 同样保留 Safari 语义。
+  assert.equal(debugInspectionSurface('darwin'), 'web-inspector')
+  assert.equal(debugInspectionSurface('macos'), 'web-inspector')
+  // 无法判定（桥未就绪 / 字段缺省 / 未来未知值）绝不猜成 DevTools。
+  assert.equal(debugInspectionSurface(undefined), 'web-inspector')
+  assert.equal(debugInspectionSurface(null), 'web-inspector')
+  assert.equal(debugInspectionSurface(''), 'web-inspector')
+  assert.equal(debugInspectionSurface('freebsd'), 'web-inspector')
+})
+
+test('debugCopyKeys: 两载体各取自己的描述/状态 on/提示键，绝不串用 Safari 键', () => {
+  const swift = debugCopyKeys('web-inspector')
+  assert.deepEqual(swift, {
+    descKey: 'debugModeDesc',
+    statusOnKey: 'debugModeStatusOn',
+    hintKey: 'debugModeSafariHint',
+  })
+  const electron = debugCopyKeys('devtools')
+  assert.deepEqual(electron, {
+    descKey: 'debugModeDescDevtools',
+    statusOnKey: 'debugModeStatusOnDevtools',
+    hintKey: 'debugModeDevtoolsHint',
+  })
+  for (const key of [electron.descKey, electron.statusOnKey, electron.hintKey]) {
+    assert.notEqual(key, swift.descKey)
+    assert.notEqual(key, swift.statusOnKey)
+    assert.notEqual(key, swift.hintKey)
+  }
+})
+
+test('debug platform copy: DevTools 文案不含 Safari，信任边界保留，zh/en 键集合镜像', () => {
+  for (const dict of [zh, en]) {
+    for (const key of ['debugModeDescDevtools', 'debugModeStatusOnDevtools', 'debugModeDevtoolsHint'] as const) {
+      assert.equal(typeof dict[key], 'string')
+      assert.notEqual(dict[key].trim(), '', key + ' 不能为空')
+      assert.doesNotMatch(dict[key], /Safari/i, key + ' 不得出现 Safari')
+    }
+    // 信任边界两载体共用，保留。
+    assert.equal(typeof dict.debugModeWarning, 'string')
+    assert.notEqual(dict.debugModeWarning.trim(), '')
+  }
+  assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort(), 'en/zh 键集合必须一致')
 })

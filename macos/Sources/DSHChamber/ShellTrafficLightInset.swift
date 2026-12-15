@@ -2,9 +2,9 @@
 //  ShellTrafficLightInset.swift
 //  DSHChamber
 //
-//  窗口 chrome：红绿灯内缩（上游 `titleBarStyle:'hiddenInset'` 的 AppKit 等价面）。
+//  窗口 chrome：红绿灯内缩（历史上游 Electron macOS 形态 `titleBarStyle:'hiddenInset'` 的 AppKit 等价面；macOS 仅 Swift 壳）。
 //
-//  上游 macOS 窗口是 hiddenInset（Electron `titleBarStyle:'hiddenInset'`）：标题栏隐藏、内容延伸进
+//  历史上游 Electron macOS 窗口是 hiddenInset（`titleBarStyle:'hiddenInset'`）：标题栏隐藏、内容延伸进
 //  标题栏，官方桌面把**灯组左上角** pin 在 `trafficLightPosition: {x:16, y:18}`（vendor
 //  `apps/desktop/src/main.ts`；ui-sidebar 侧注释同写 "(16, 18)"）。本机 AppKit 灯盒 14×14、
 //  中心距 23 ⇒ 对齐上游 pin 后首灯中心 = (16+7, 18+7) = **(23,25)**：y 与页面 chrome 行同为

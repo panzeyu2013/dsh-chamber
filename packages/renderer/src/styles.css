@@ -81,12 +81,12 @@ body {
   background: var(--bg);
 }
 
-/* macOS 窗口（material vibrancy）时，两处 chamber 容器必须让出底色，材质才能经侧栏列
+/* macOS Swift 窗口（material vibrancy）时，两处 chamber 容器必须让出底色，材质才能经侧栏列
    透出；否则整视口被 --bg / --dsw-alias-bg-base 盖住，isOpaque=false 与材质都是无效面。
-   按 data-window-vibrancy 门控而非 data-platform：标记由带材质的 flavor 的 documentStart
-   落（Swift 壳 bridge-shim / Electron preload 的 darwin 分支——两 flavor 的窗口都带材质）；
-   无材质的 darwin 窗口形态不落标记，让出底色会露窗口底。.dsh-boot 骨架、.instance-loading
-   与 .fatal* 都自带不透明底，首帧/加载/失败态不白闪。 */
+   按 data-window-vibrancy 门控而非仅 data-platform：标记由 Swift 壳 bridge-shim 的
+   documentStart 落（design 25 §5.6）；Windows Electron 没有 darwin 窗口分支，也不设该标记
+   （其窗口拖拽/标题栏走自有 [data-windows-titlebar]/AppFrame）。.dsh-boot 骨架、
+   .instance-loading 与 .fatal* 都自带不透明底，首帧/加载/失败态不白闪。 */
 html[data-platform='darwin'][data-window-vibrancy] .app,
 html[data-platform='darwin'][data-window-vibrancy] .instance-view {
   background: transparent;

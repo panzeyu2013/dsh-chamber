@@ -394,8 +394,8 @@ final class NotifyRouteTests: XCTestCase {
         XCTAssertEqual(dispatch.identifier(sequence: 1), first)
     }
 
-    /// 音效名缺省/空串回落 Electron darwin 的 Glass。
-    func testNotificationSoundNameFallsBackToElectronGlass() {
+    /// 音效名缺省/空串回落默认名 Glass（Swift 壳通知音效面）。
+    func testNotificationSoundNameFallsBackToDefaultGlass() {
         XCTAssertEqual(NotificationDispatch.notificationSoundName(nil), "Glass")
         XCTAssertEqual(NotificationDispatch.notificationSoundName(""), "Glass")
         XCTAssertEqual(NotificationDispatch.notificationSoundName("Ping"), "Ping")

@@ -1,12 +1,13 @@
 //
-//  BrowserIPC.swift — 右栏浏览器 v3 的 Swift-only `browser` 桥面（design 28 v3 §3/§7）
+//  BrowserIPC.swift — 右栏浏览器 v3 的 `browser` A 桥命名空间
+//  （design 28 v3 §3/§7；Swift 原生 guest 实现）。
 //
-//  通道名是本文件常量（Swift 侧单源）；**生成物单源是 E1**：bridge-swift-only-additions.json
-//  的登记 + bridge-manifest.json/BridgeManifest.swift/bridge-shim.js 的重生成由 E1 负责，
-//  两边名字必须逐字一致（本文件即 E4 对 E1 的契约输入）：
+//  `browser` 通道在 Swift 与 Windows Electron 两侧注册（数据面共用 A 桥，
+//  载体各自实现），已迁出 bridge-swift-only-additions.json 白名单；通道/计数
+//  单源 = bridge-manifest.json 的 counts 与生成的 BridgeManifest.swift，
+//  本文件常量必须与该生成物逐字一致（BridgeManifestConsistencyTests 锁步）：
 //    invoke（6）：acquire/release/navigate/command/frame/keymap
 //    push  （4）：state/openRequested/input/forward-needed
-//  故 A 桥计数 64 invoke、13 push、合计 77 通道（design 28 §3 单源）。
 //
 //  router 只做「解码 → registry 调用 → 编码回执」；护栏（主帧/壳文档/尺寸/白名单/quoting）
 //  由既有 ChamberMessageHandler.fence 完成。
@@ -27,9 +28,9 @@ enum BrowserIPCChannel {
     static let input = "dsh-chamber:browser-input"
     static let forwardNeeded = "dsh-chamber:browser-forward-needed"
 
-    /// invoke 白名单集合（E1 生成 manifest 时必须与 BridgeManifest.invokeChannels 取并集）。
+    /// invoke 通道集合（必须等于 BridgeManifest.invokeChannels 的 browser 子集）。
     static let invokeChannels: Set<String> = [acquire, release, navigate, command, frame, keymap]
-    /// push 集合（E1 同批并入 push 面）。
+    /// push 通道集合（必须等于 BridgeManifest.pushChannels 的 browser 子集）。
     static let pushChannels: Set<String> = [state, openRequested, input, forwardNeeded]
 }
 
@@ -262,7 +263,7 @@ final class BrowserIPCRouter {
         self.pageZoom = pageZoom
     }
 
-    /// 是否由本 router 处理（E1 的 manifest 白名单必须含同一集合）。
+    /// 是否由本 router 处理（生成的 manifest 白名单必须含同一集合）。
     func handles(_ method: String) -> Bool {
         BrowserIPCChannel.invokeChannels.contains(method)
     }

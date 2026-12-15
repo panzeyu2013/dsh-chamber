@@ -4,7 +4,7 @@ import WebKit
 
 @MainActor
 final class ArtifactTransfer: NSObject, NSDraggingSource {
-    private enum Method: String {
+    enum Method: String, CaseIterable {
         case save = "dsh-chamber:artifact-save"
         case reveal = "dsh-chamber:artifact-reveal"
         case prepare = "dsh-chamber:artifact-drag-prepare"
@@ -14,6 +14,10 @@ final class ArtifactTransfer: NSObject, NSDraggingSource {
         case previewOffice = "dsh-chamber:artifact-office-preview"
         case closeOfficePreview = "dsh-chamber:artifact-office-preview-close"
     }
+
+    /// 本类处理的 invoke 通道全集（Swift-only A 桥；与生成的
+    /// BridgeManifest.invokeChannels 锁步，见 BridgeManifestConsistencyTests）。
+    static let invokeChannels: Set<String> = Set(Method.allCases.map(\.rawValue))
 
     private final class Save {
         let documentId: String

@@ -3,7 +3,7 @@ import Foundation
 import Sparkle
 
 /// 原生壳的应用内更新器：Sparkle 2 承担
-/// 检查 → 下载 → 重启并安装整条腿。与 Electron flavor 的语义对齐，实现方式换成
+/// 检查 → 下载 → 重启并安装整条腿。与 Windows Electron 的语义对齐，实现方式换成
 /// macOS 的通行方案（Sparkle + appcast + EdDSA 签名）。
 ///
 /// 装配形态：
@@ -22,7 +22,7 @@ import Sparkle
 ///   user defaults，并在「scheduled 找到更新、展示权归壳（页面投影）」期间保持
 ///   会话打开——这段会话里 Sparkle 与壳都不再发起新的后台检查，直到用户在
 ///   Sparkle 标准窗内作出选择或应用重启；下次启动的强制检查因此是唯一保证的
-///   恢复点。Electron 的进程内自排程（update-schedule.ts）没有会话依赖，这是两端节奏语义的
+///   恢复点。Windows Electron 的进程内自排程（update-schedule.ts）没有会话依赖，这是两端节奏语义的
 ///   唯一剩余差异。
 /// - scheduled 更新不弹 Sparkle 标准窗：SPUStandardUserDriverDelegate 把展示权
 ///   收回本类（supportsGentleScheduledUpdateReminders=true +
@@ -155,7 +155,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         return nil
     }
 
-    /// 是否在 startUpdater 之后强制一次后台检查（每启动一次）——Electron
+    /// 是否在 startUpdater 之后强制一次后台检查（每启动一次）——Windows Electron
     /// 每次启动 15s 后静默首检，Sparkle 的持久化 lastUpdateCheckDate 会在「距上次
     /// < 6h」时跳过，因此壳补一次显式后台检查（官方推荐：仅在自动检查开启时、紧跟
     /// startUpdater 调用）。纯函数，单测直测。
@@ -504,7 +504,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
 
     /// 唤醒与激活两次 nudge 的合并窗（秒）：解锁回前台通常同时产生
     /// didWake + didBecomeActive 两条通知，不合并会连发两次后台检查
-    /// （与 Electron/headless 的 noteActivity 一次性语义对齐）。
+    /// （与 Windows Electron/headless 的 noteActivity 一次性语义对齐）。
     static let nudgeCoalescingWindow: TimeInterval = 60
 
     /// 最近一次 nudge 触发时刻（只服务合并窗；nudge 只在主线程调用）。
@@ -538,7 +538,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDeleg
         return true
     }
 
-    /// 前台/唤醒的静默检查 nudge（design 25 §7）：把 Electron/headless 的
+    /// 前台/唤醒的静默检查 nudge（design 25 §7）：把 Windows Electron/headless 的
     /// noteActivity 判据搬到 Sparkle 上——两个调用点 = MainWindowController 的
     /// hostWakeUp 与 appDidBecomeActive。**不改周期/退避**（周期归 Sparkle
     /// 调度器，S-21）；只补「用户刚回到壳」这一刻的即时性，判据见纯函数。

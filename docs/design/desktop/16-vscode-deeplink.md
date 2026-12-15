@@ -86,13 +86,13 @@ Swift 的 `application(_:open:)` 与冷启动 argv 共用 `DeepLinkRelay`，side
 
 renderer 先注册监听，再调用 `deepLink.ready()`。导航或失去 renderer 时复位就绪，未 ACK 项按 FIFO 回放并递增 attempt。只有当前 `deliveryId` 与 attempt 的确认能释放队列和去重键。同步投递失败时回滚本条，先前已投递的记录仍等各自确认。远程 intent 在界面选择来源前继续按 §2 核对 roster 与来源指纹。 [共享核心](../../../packages/desktop/shell-core.ts)
 
-Electron 的 `open-url`、`second-instance` 与 preload 接线参见归档。 [冻结范围](../../progress/electron-frozen.md)
+Windows Electron 的协议注册、`second-instance` argv 与冷启动 argv 解析见 [design 23](./23-windows-support.md) §2。 [范围登记](../../progress/electron-frozen.md)
 
 ### 4.3 协议注册（打包门控）
 
 打包 .app 的 `Info.plist` 通过 `CFBundleURLTypes` 声明 `dsh-chamber`。用装配产物验证 LaunchServices 的冷启、已运行实例和二次启动投递。开发时可直接传 argv 验证解析。 [协议模板](../../../macos/Info.plist.template) · [原生验收](../../checklists/acceptance/gui-acceptance-checklist.md)
 
-Electron 的 protocol 注册与 Windows/Linux argv 投递按冻结复活流程复核。 [归档边界](../../progress/electron-frozen.md)
+Windows Electron 的 protocol 注册与 argv 投递由 design 23 与 Windows 实机验收覆盖（Electron 仅支持 Windows）。 [范围登记](../../progress/electron-frozen.md)
 
 ## 5. VS Code 可用性探测
 
@@ -101,7 +101,7 @@ Electron 的 protocol 注册与 Windows/Linux argv 投递按冻结复活流程�
 可用性判定：`detectVscodeAvailability(platform): { available: boolean }`（纯 fs + PATH 扫描，绝不 spawn、<1ms；只认稳定版 VS Code，Insiders/Cursor/VSCodium 视为不存在）。
 
 - **纯 fs + PATH 扫描，绝不 spawn、绝不执行任何东西**（探测自身无副作用、<1ms）。
-- macOS：`/Applications/Visual Studio Code.app` 或 `~/Applications/Visual Studio Code.app` 存在，或 PATH 中存在 `code`；Linux：PATH 中存在 `code`，或常见安装路径存在；Windows：`%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe` 存在，或 PATH 中存在 `code.cmd`。
+- macOS：`/Applications/Visual Studio Code.app` 或 `~/Applications/Visual Studio Code.app` 存在，或 PATH 中存在 `code`；Windows：`%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe` 存在，或 PATH 中存在 `code.cmd`。
 - 用 `access(X_OK)` 校验可执行位（PATH 中 `code` 为目录/无执行位不算存在）。
 - **只认稳定版 VS Code**：Insiders / Cursor / VSCodium / oss 检出为「不存在」→ 按钮隐藏，文档明示。
 - 诚实边界：探测是 best-effort 正信号，未检出 ≠ 保证不存在，但足以决定「显示/隐藏」。
@@ -169,7 +169,7 @@ Electron 的 protocol 注册与 Windows/Linux argv 投递按冻结复活流程�
 ## 10. 边界与已知限制
 
 1. `openExternal` 的结果覆盖系统打开请求。VS Code 是否出现并打开了目标目录由真机验证。
-2. Linux 的协议验收归 Electron 冻结范围。 [Linux 归档设计](../archive/22-linux-desktop.md)
+2. Linux Electron 已彻底移除（[ADR-0009](../decisions/0009-remove-linux-electron-windows-only.md)）；不提供 Linux 桌面深链 / 协议验收。
 3. 深链 path 的 `+` 按表单编码解为空格是标准行为。
 4. 路径段 `..` 不额外编码（合法路径段，无穿越沙箱/无法逃逸 scheme-host——VS Code 在远端解析）。
 5. 插件以局部桥面结构子集 cast 消费桥（未声明全局 Window 增强——避免与 renderer 桥契约 interface-merging 冲突，属 §7.2 第 7 条的文档化偏离）。

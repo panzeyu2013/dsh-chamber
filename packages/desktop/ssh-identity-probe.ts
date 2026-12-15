@@ -5,15 +5,18 @@
  * ssh-provider.ts re-exports this module's public surface unchanged, so transport-manager
  * and the tests keep one import site.
  */
-import { buildClientRequest, mintRpcId, parseServerResponse, postClientRequest } from './control-plane-module.ts'
 import {
+  buildClientRequest,
   HOST_IDENTITY_FIXED_ARMS,
   HOST_LEGACY_PROBE_MAX_RESPONSE_BYTES,
   HOST_PROBE_MAX_RESPONSE_BYTES,
   hostIdentityArm,
   isCompatibleHostIdentityArm,
-  type HostIdentityFixedArmRole,
-} from '@dsh-chamber/dsh-chamber-wire/host-identity'
+  mintRpcId,
+  parseServerResponse,
+  postClientRequest,
+} from './control-plane-module.ts'
+import type { HostIdentityFixedArmRole } from '@dsh-chamber/dsh-chamber-wire/host-identity'
 import type { TransportProbeEndpoint, TransportVerifyResult } from './transport-provider.ts'
 import { classifyProbeFailure } from './transport-health.ts'
 

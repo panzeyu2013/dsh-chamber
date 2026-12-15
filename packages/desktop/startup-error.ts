@@ -1,18 +1,18 @@
 /**
- * 启动/致命失败面的纯决策（上游 apps/desktop/src/fatal-recovery.ts 的等价物）：
- * 三选恢复框（退出 / 重启 / 安全模式重启）的按钮布局与响应映射、安全模式 env
+ * 启动/致命失败面的纯决策（上游 apps/desktop/src/fatal-recovery.ts 与 Swift
+ * RecoveryDialog 的等价物）：恢复框按钮布局与响应映射（退出 / 重启 / 安全模式
+ * 重启，以及对齐 Swift 的「备份并禁用本地 Web profile 插件后重启」「获取/定位
+ * 诊断报告」）、detail 的报告状态/建议/截断格式化、安全模式 env
  * （DSH_CHAMBER_SAFE_MODE）读取，以及「只备份 chamber 自持文件」的计划与执行。
  *
- * 本模块零 electron import：main.ts 只做「弹框 → 既有退出清理链 → relaunch」的
- * 接线，决策与备份语义在此直测。上游的 disableAllPlugins/sanitizeProfile 不在
- * 此实现——离线摘 dsh profile 插件属插件写面（C 分层冲突），替代动作 = 安全模式
- * 重启 + chamber 自持状态备份（理由与替代动作见
- * docs/checklists/upgrade/upstream-touchpoints.md 的 fatal-recovery 行）。
+ * 本模块零 electron import：main.ts 只做「弹框 → 既有退出清理链 → 离线 profile
+ * 恢复 → relaunch」的接线，决策与备份语义在此直测。disablePlugins 的实际离线
+ * 恢复走 local-profile-recovery.ts（与 Swift sidecar 同一实现），本模块只规划
+ * 动作与文案。
  *
- * 按键纪律（S-43，上游 fatal-recovery 的 defaultId=1/cancelId=0 不跟随）：
+ * 按键纪律（本模块既有安全项取舍；不是 S-43——S-43 是退出确认框的 Esc 语义；上游 fatal-recovery 的 defaultId=1/cancelId=0 不跟随）：
  * **默认项与 Esc 都落安全项**——致命启动失败时安全项 = 安全模式重启，已在运行
- * 时安全项 = 重启；两者都不误退出（上游 Esc = 退出）、都不把用户丢进必再次
- * 崩溃的普通重启。
+ * 或地址占用/锁冲突时安全项 = 重启；绝不让 Esc/未知响应误退出（上游 Esc = 退出）。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -29,17 +29,46 @@ export function isSafeModeEnabled(env: Readonly<Record<string, string | undefine
   return env[SAFE_MODE_ENV] === '1'
 }
 
-/** 恢复动作：退出 / 普通重启 / 安全模式重启。 */
-export type StartupRecoveryAction = 'exit' | 'restart' | 'safe-mode-restart'
+/** 恢复动作：退出 / 普通重启 / 安全模式重启 / 备份并禁用本地插件后重启 / 获取诊断报告。 */
+export type StartupRecoveryAction = 'exit' | 'restart' | 'safe-mode-restart' | 'disable-plugins' | 'diagnostic-report'
+
+/** 直接改变进程去向的恢复动作（诊断报告只是回执/定位面）。 */
+export type StartupRelaunchAction = 'exit' | 'restart' | 'safe-mode-restart'
 
 /** 启动失败的种类：致命启动失败 vs 已有实例占住（锁冲突）。 */
 export type StartupFailureKind = 'startup' | 'already-running'
+
+/** 诊断报告状态（对齐 Swift RecoveryReportReceipt.State）。 */
+export type StartupRecoveryReportState =
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'unavailable' }
+  | { readonly kind: 'ready'; readonly path: string }
 
 /** 恢复框按钮文案（由调用方从 shell-locale 字典注入，保持本地化单源）。 */
 export interface StartupRecoveryCopy {
   readonly exit: string
   readonly restart: string
   readonly safeModeRestart: string
+  readonly disablePlugins: string
+  readonly diagnosticReport: string
+  readonly reportPending: string
+  readonly reportUnavailable: string
+  readonly reportLocation: string
+  readonly addressInUse: string
+  readonly reinstallAdvice: string
+  readonly detailTruncated: string
+}
+
+/** 恢复框动作规划的可选条件（全部缺省 = 既有三选/两选行为，安全默认不变）。 */
+export interface StartupRecoveryOptions {
+  /** 是否允许重启（Swift canRestart）；默认 true。 */
+  readonly canRestart?: boolean
+  /** 本地 Web profile 离线恢复是否可用（Swift canDisablePlugins）；默认 false。 */
+  readonly canDisablePlugins?: boolean
+  /** 诊断报告状态；默认 unavailable（不提供按钮）。 */
+  readonly report?: StartupRecoveryReportState
+  /** 地址占用（Swift incident.addressInUse）：与锁冲突同属受限项。 */
+  readonly addressInUse?: boolean
 }
 
 /** 恢复框的按钮布局：labels/actions 同序，defaultId/cancelId 都指安全项。 */
@@ -51,27 +80,47 @@ export interface StartupRecoveryPlan {
 }
 
 /**
- * 计划恢复框按钮。
- * - `startup`：退出 / 重启 / 安全模式重启，默认与取消（Esc）= 安全模式重启；
- * - `already-running`：退出 / 重启（安全模式救不了锁冲突），默认与取消 = 重启。
- * @param copy - 本地化按钮文案。
+ * 计划恢复框按钮（动作顺序对齐 Swift RecoveryDialog.actions）：
+ * - `startup`：退出 / 重启 /（可禁用插件且非受限时）备份并禁用第三方插件 /
+ *   （报告可用时）获取诊断报告 /（非受限时）安全模式重启；
+ * - `already-running`（锁冲突）或地址占用：受限 → 不提供禁用插件与安全模式重启；
+ *   诊断报告仍按可用性提供（Swift 同款）。
+ * 默认与取消（Esc）恒指安全项：安全模式重启 > 重启 > 退出（绝不误退出）。
+ * @param copy - 本地化按钮/报告文案。
  * @param kind - 失败种类。
+ * @param options - 重启/禁用插件能力、报告状态与地址占用事实。
  * @returns 按钮布局与响应映射。
  */
-export function planStartupRecovery(copy: StartupRecoveryCopy, kind: StartupFailureKind): StartupRecoveryPlan {
-  if (kind === 'already-running') {
-    return {
-      buttons: [copy.exit, copy.restart],
-      actions: ['exit', 'restart'],
-      defaultId: 1,
-      cancelId: 1,
-    }
+export function planStartupRecovery(
+  copy: StartupRecoveryCopy,
+  kind: StartupFailureKind,
+  options: StartupRecoveryOptions = {},
+): StartupRecoveryPlan {
+  const canRestart = options.canRestart ?? true
+  const report = options.report ?? { kind: 'unavailable' }
+  const limited = kind === 'already-running' || options.addressInUse === true
+  const actions: StartupRecoveryAction[] = ['exit']
+  if (canRestart) actions.push('restart')
+  if (canRestart && (options.canDisablePlugins ?? false) && !limited) actions.push('disable-plugins')
+  if (report.kind !== 'unavailable') actions.push('diagnostic-report')
+  if (canRestart && !limited) actions.push('safe-mode-restart')
+  const labels: Record<StartupRecoveryAction, string> = {
+    exit: copy.exit,
+    restart: copy.restart,
+    'safe-mode-restart': copy.safeModeRestart,
+    'disable-plugins': copy.disablePlugins,
+    'diagnostic-report': copy.diagnosticReport,
   }
+  const safeIndex = actions.includes('safe-mode-restart')
+    ? actions.indexOf('safe-mode-restart')
+    : actions.includes('restart')
+      ? actions.indexOf('restart')
+      : 0
   return {
-    buttons: [copy.exit, copy.restart, copy.safeModeRestart],
-    actions: ['exit', 'restart', 'safe-mode-restart'],
-    defaultId: 2,
-    cancelId: 2,
+    buttons: actions.map(action => labels[action]),
+    actions,
+    defaultId: safeIndex,
+    cancelId: safeIndex,
   }
 }
 
@@ -85,31 +134,78 @@ export function resolveStartupRecoveryAction(plan: StartupRecoveryPlan, response
   return plan.actions[response] ?? plan.actions[plan.cancelId] ?? 'exit'
 }
 
-/** 启动失败 detail 的格式化选项。 */
-export interface StartupFailureDetailOptions {
-  /** 整段 detail 上限（含截断标记），默认 1200 字符（与上游 dialogDetail 同预算）。 */
-  readonly limit?: number
-  /** 截断标记（本地化文案；默认中文）。 */
-  readonly truncatedLabel?: string
+/**
+ * 地址占用判定（Swift FatalRecoveryIncident.addressInUse / 上游 fatal-recovery 同款
+ * 字面量）：`listen EADDRINUSE`。
+ * @param message - 失败正文。
+ * @returns true = 端口地址占用。
+ */
+export function isAddressInUseError(message: string): boolean {
+  return /\blisten EADDRINUSE\b/u.test(message)
 }
 
 /**
- * 致命启动失败 detail：保留最后 8 行、按字符预算尾部截断（上游 dialogDetail
- * 的等价物；首行摘要常被超长堆栈淹没，故取尾部而不是头部）。
+ * 诊断报告在恢复框 detail 中的状态行（Swift RecoveryDialog.detail 的 status 半边）。
+ * 路径过长按 Swift 同款截成 `…` + 末 399 字符；绝不编造不存在的路径。
+ * @param copy - 本地化文案。
+ * @param report - 报告状态。
+ * @returns 可直接拼进 detail 的一行状态。
+ */
+export function formatStartupRecoveryReportStatus(
+  copy: StartupRecoveryCopy,
+  report: StartupRecoveryReportState,
+): string {
+  if (report.kind === 'pending') return copy.reportPending
+  if (report.kind === 'unavailable') return copy.reportUnavailable
+  const shown = report.path.length > 400 ? '…' + report.path.slice(-399) : report.path
+  return copy.reportLocation.replace(/%@/gu, shown)
+}
+
+/** 恢复框 detail 的格式选项。 */
+export interface StartupRecoveryDetailOptions {
+  /** 诊断报告状态；默认 unavailable。 */
+  readonly report?: StartupRecoveryReportState
+  /** 地址占用：正文用地址占用文案、不附重装建议（Swift 同款）。 */
+  readonly addressInUse?: boolean
+  /** 是否附重装建议；默认 true（Swift 对锁冲突/地址占用不附）。 */
+  readonly showReinstallAdvice?: boolean
+  /** 恢复操作失败正文（Swift failure：最多 420 字符，前置在错误尾部之前）。 */
+  readonly failure?: string | null
+  /** 整段 detail 上限，默认 1200 字符。 */
+  readonly limit?: number
+}
+
+/**
+ * 恢复框 detail（对齐 Swift RecoveryDialog.detail）：错误尾部 8 行 + 报告状态行 +
+ * 重装建议（受限时不附）+ 可选恢复操作失败前缀；整段受 limit 字符预算约束，
+ * 状态行与建议始终保留，错误尾部按预算截断。
  * @param error - 完整错误文案。
- * @param options - 预算与截断标记。
+ * @param copy - 本地化文案。
+ * @param options - 报告状态、地址占用、失败前缀与字符预算。
  * @returns 可直接进对话框 detail 的文本。
  */
-export function formatStartupFailureDetail(error: string, options: StartupFailureDetailOptions = {}): string {
+export function formatStartupRecoveryDetail(
+  error: string,
+  copy: StartupRecoveryCopy,
+  options: StartupRecoveryDetailOptions = {},
+): string {
   const limit = options.limit ?? 1200
-  const truncatedLabel = options.truncatedLabel ?? '[已截断]'
-  const tail = error
-    .split(/\r\n|[\n\r\u2028\u2029]/u)
-    .slice(-8)
-    .join('\n')
-  const budget = Math.max(0, limit - truncatedLabel.length - 1)
-  const shortened = tail.slice(-budget).replace(/^[\uDC00-\uDFFF]/u, '')
-  return shortened === error ? error : `${truncatedLabel}\n${shortened}`
+  const report = options.report ?? { kind: 'unavailable' }
+  const status = formatStartupRecoveryReportStatus(copy, report)
+  const addressInUse = options.addressInUse === true
+  const advice = addressInUse || options.showReinstallAdvice === false ? '' : `\n\n${copy.reinstallAdvice}`
+  const suffix = `\n\n${status}${advice}`
+  const failure = options.failure ?? null
+  const context = failure === null ? '' : `${failure.slice(0, 420)}\n\n`
+  const body = addressInUse ? copy.addressInUse : error
+  const lines = body.replace(/\r\n/gu, '\n').split('\n')
+  const tail = lines.slice(-8).join('\n')
+  const notice = `${copy.detailTruncated}\n`
+  const available = limit - suffix.length - context.length
+  if (lines.length <= 8 && tail.length <= available) return `${context}${tail}${suffix}`
+  const keep = Math.max(0, available - notice.length)
+  const shortened = keep === 0 ? '' : tail.slice(-keep)
+  return `${context}${notice}${shortened}${suffix}`
 }
 
 /** 一个 chamber 自持备份目标：id 用于日志，relativePath 相对 <userData>。 */
