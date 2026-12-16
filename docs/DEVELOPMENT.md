@@ -116,7 +116,7 @@ CI 并行执行 Linux 静态与类型检查、共享构建和四份包测试。�
 
 测试进程的 `TMPDIR` 与 Node 编译缓存使用本轮 RAM 空间；打包测试（`test:macos`）默认也在其中——`.app` 拷贝、codesign 临时件与 hdiutil 镜像写内存盘，而仓库内的构建产物（`packages/*/dist`、`macos/.build/<fixture-config>`）仍写磁盘。macOS 默认容量 256 MiB，扩容示例：`DSH_TEST_RAM_MIB=1024 pnpm run check:full`、`DSH_TEST_RAM_MIB=1024 pnpm run test:macos`。需要观察真实磁盘字节、或本机内存盘承载不了时，用 `DSH_PACK_TEST_RAM=0 pnpm run test:macos` 退回真实 `TMPDIR`。监管进程被 SIGKILL 时内存盘可能残留：`hdiutil info` 找到 `/Volumes/CT*` 对应设备后 `hdiutil detach <device> -force`；镜像已 attach 但未挂载时（`/Volumes` 下没有对应目录），在同一段 `hdiutil info` 信息里按 `image-path: ram://…` 找相邻的 `/dev/diskN`，再执行 `hdiutil detach /dev/diskN -force`。Linux 默认使用 `/dev/shm`，可用 `DSH_TEST_RAM_DIR` 指定另一个允许执行测试夹具的 tmpfs。Swift 测试夹具通过 `testTemporaryDirectory` 显式读取 `TMPDIR`，因为 macOS Foundation 可能返回系统临时目录。SwiftPM、依赖和 renderer 等可复用的构建产物保存在各自的构建目录。直接执行单个测试文件时，临时目录由调用者提供。 [RAM 测试入口](../scripts/lib/test-ram.mjs)
 
-发布按清单准备版本和双语发布说明，验证精确提交及打包闭包。工作流产出 Swift 桌面包、Windows Electron NSIS 安装包与更新 feed、独立 Gateway 分发包。发版 dry run 使用真实装配执行测试，正式发布继续签名、公证、Windows Authenticode 签名与验证更新源。 [发布清单](./checklists/release/release-checklist.md) · [发布工作流](../.github/workflows/release.yml)
+发布按清单准备版本和双语发布说明，验证精确提交及打包闭包。工作流产出 Swift 桌面包、Windows Electron NSIS 安装包与更新 feed、独立 Gateway 分发包。发版 dry run 使用真实装配执行测试，发布时执行 macOS 签名与公证，按[版本策略](./design/desktop/23-windows-support.md)决定 Windows 签名，并校验两端更新源。 [发布清单](./checklists/release/release-checklist.md) · [发布工作流](../.github/workflows/release.yml)
 
 ## 6. 仓库结构
 

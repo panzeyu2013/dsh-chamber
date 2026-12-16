@@ -10,11 +10,11 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
-## [0.4.8-beta.1] - 2026-12-16
+## [0.4.8-beta.1] - 2026-12-17
 
 ### Added
 
-- **The Windows 11 x64 desktop app is back.** Manage local and remote instances in one window, use system notifications, the tray and keyboard shortcuts, and open files in the current workspace. Live previews of computer use show windows from the local instance only.
+- **The Windows 11 x64 desktop app is back.** Manage local and remote instances in one window, use system notifications, the tray and keyboard shortcuts, and open files in the current workspace. Live previews of computer use show windows from the local instance only. This beta’s Windows installer is unsigned. SmartScreen may flag the publisher as unknown. The macOS app remains signed and notarized.
 - **Follow the virtual pointer in live previews.** On macOS and Windows, you can see where the agent moves the pointer, clicks and drags.
 
 ### Changed

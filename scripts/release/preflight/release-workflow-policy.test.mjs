@@ -163,11 +163,13 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   const credentialGate = between(
     '      - name: Require release signing credentials before mutation',
     '      - name: Refuse published release and replace stale drafts for this tag')
-  assert.match(credentialGate, /WIN_CSC_LINK: \$\{\{ secrets\.WIN_CSC_LINK \}\}/,
+  assert.match(createJob, /sign_windows: \$\{\{ steps\.get_version\.outputs\.sign_windows \}\}/)
+  assert.match(credentialGate, /SIGN_WINDOWS: \$\{\{ steps\.get_version\.outputs\.sign_windows \}\}/)
+  assert.match(credentialGate, /WIN_CSC_LINK: \$\{\{ steps\.get_version\.outputs\.sign_windows == 'true' && secrets\.WIN_CSC_LINK \|\| '' \}\}/,
     'the pre-mutation credential gate must check Windows Authenticode secrets before creating the draft')
-  assert.match(credentialGate, /WIN_CSC_KEY_PASSWORD: \$\{\{ secrets\.WIN_CSC_KEY_PASSWORD \}\}/,
+  assert.match(credentialGate, /WIN_CSC_KEY_PASSWORD: \$\{\{ steps\.get_version\.outputs\.sign_windows == 'true' && secrets\.WIN_CSC_KEY_PASSWORD \|\| '' \}\}/,
     'the pre-mutation credential gate must check WIN_CSC_KEY_PASSWORD before any Release mutation')
-  assert.match(credentialGate, /WIN_CSC_LINK, and WIN_CSC_KEY_PASSWORD/,
+  assert.match(credentialGate, /WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD/,
     'the missing-credential error must name both Windows signing secrets')
   assert.ok(
     createJob.indexOf('Require release signing credentials before mutation') <
@@ -177,12 +179,6 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     createJob.indexOf('Require release signing credentials before mutation') <
       createJob.indexOf('Create GitHub Release (draft)'),
     'the credential gate must precede draft creation')
-  // Negative control: a gate that only mentions Apple secrets must not satisfy the Windows check.
-  const appleOnlyGate = credentialGate
-    .replace(/^\s+WIN_CSC_LINK:.*\n/m, '')
-    .replace(/^\s+WIN_CSC_KEY_PASSWORD:.*\n/m, '')
-  assert.doesNotMatch(appleOnlyGate, /WIN_CSC_LINK: \$\{\{ secrets\.WIN_CSC_LINK \}\}/,
-    'the policy guard must reject an Apple-only credential gate')
   assert.doesNotMatch(workflow, /npm publish|npm dist-tag/)
   assert.match(gatewayBuild, /sha256sum/)
   assert.match(gatewayBuild, /packages\/gateway\/release\/\*\.tgz\.sha256/)
@@ -903,9 +899,9 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     assert.match(build, /if \[\[ "\$DRY_RUN" == "true" \]\]/)
     assert.match(build, /unset .*GH_TOKEN/)
   }
-  assert.match(windowsBuild, /CSC_LINK: \$\{\{ secrets\.WIN_CSC_LINK \}\}/,
+  assert.match(windowsBuild, /CSC_LINK: \$\{\{ env\.SIGN_WINDOWS == 'true' && secrets\.WIN_CSC_LINK \|\| '' \}\}/,
     'the Windows leg must expose the optional Authenticode CSC_LINK position')
-  assert.match(windowsBuild, /CSC_KEY_PASSWORD: \$\{\{ secrets\.WIN_CSC_KEY_PASSWORD \}\}/,
+  assert.match(windowsBuild, /CSC_KEY_PASSWORD: \$\{\{ env\.SIGN_WINDOWS == 'true' && secrets\.WIN_CSC_KEY_PASSWORD \|\| '' \}\}/,
     'the Windows leg must expose the optional Authenticode CSC_KEY_PASSWORD position')
   assert.match(windowsBuild, /WIN_CSC_PUBLISHER_NAME: \$\{\{ secrets\.WIN_CSC_PUBLISHER_NAME \}\}/,
     'the Windows leg must expose the optional app-update.yml publisherName override')
@@ -922,9 +918,11 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.match(windowsBuild, /VERIFY_ARGS=\(--unsigned\)/,
     'unsigned builds verify the unsigned publisherName policy')
   assert.match(windowsBuild, /formal Windows release requires WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD/,
-    'formal Windows releases must fail closed without Authenticode credentials (design 23 §6/F6: unsigned artifacts never enter the official feed)')
-  assert.match(windowsBuild, /unsigned Windows build cannot publish the official update feed/,
-    'the verify step must also reject an unsigned formal Windows build')
+    'a required signature cannot silently fall back to an unsigned release')
+  assert.match(windowsBuild, /SIGN_WINDOWS: \$\{\{ needs\.create-release\.outputs\.sign_windows \}\}/)
+  assert.match(windowsBuild, /Windows signing preflight\n\s+if: env\.SIGN_WINDOWS == 'true'/)
+  assert.match(windowsBuild, /if \[\[ "\$WINDOWS_SIGNED" != "\$SIGN_WINDOWS" \]\]; then[\s\S]*?exit 1/,
+    'the packaged app must match the signing decision made before draft creation')
   assert.match(windowsBuild, /--installer "\$INSTALLER"/,
     'signed verification must include the NSIS installer that electron-updater checks after download')
   assert.match(windowsBuild, /- name: Windows signing preflight/,
@@ -1550,6 +1548,37 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   console.log('release workflow policy: commit-bound, published-immutable, beta-isolated, signed, GitHub-only gateway')
 })
 
+test('only the approved Windows beta can publish unsigned, with Apple credentials still required', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'windows-signing-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const output = join(dir, 'result')
+  function run(start, end, env) {
+    const script = between('      - name: ' + start, '      - name: ' + end).split('        run: |\n')[1]
+    assert.ok(script)
+    return spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+      encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, ...env },
+    })
+  }
+  const apple = { CSC_LINK: 'mac', CSC_KEY_PASSWORD: 'key', APPLE_ID: 'id', APPLE_TEAM_ID: 'team', APPLE_APP_SPECIFIC_PASSWORD: 'app' }
+  const windows = { WIN_CSC_LINK: 'win', WIN_CSC_KEY_PASSWORD: 'key' }
+  for (const [version, dry, sign] of [
+    ['0.4.8-beta.1', false, false], ['0.4.8-beta.2', false, true], ['0.4.8', false, true], ['0.4.8', true, false],
+  ]) {
+    writeFileSync(output, '')
+    const result = run('Get version', 'Bind release tag', {
+      RELEASE_INPUT_VERSION: dry ? version : '', RELEASE_REF: 'refs/tags/v' + version, DRY_RUN: String(dry),
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(readFileSync(output, 'utf8').split('\n').includes('sign_windows=' + sign))
+  }
+  const gate = env => run('Require release signing credentials', 'Refuse published release', env).status
+  assert.equal(gate({ ...apple, SIGN_WINDOWS: 'false' }), 0)
+  for (const key of Object.keys(apple)) assert.notEqual(gate({ ...apple, [key]: '', SIGN_WINDOWS: 'false' }), 0)
+  for (const key of Object.keys(windows)) assert.notEqual(gate({ ...apple, ...windows, [key]: '', SIGN_WINDOWS: 'true' }), 0)
+  assert.equal(gate({ ...apple, ...windows, SIGN_WINDOWS: 'true' }), 0)
+  assert.notEqual(gate({ ...apple, SIGN_WINDOWS: '' }), 0)
+})
+
 test('the macOS proof step cannot turn command failures into a successful conclusion', () => {
   const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
   const bodyEnd = '            node scripts/gates/checks/verify-shim-payload-shape.mjs\n            echo "::endgroup::"\n          \'\n'
@@ -2122,7 +2151,7 @@ test('release workflow verifies Windows feed after upload and draft assets befor
     return code.slice(start, next === -1 ? undefined : next)
   }
   const packageStep = stepOf('Build and package Windows app')
-  const verifyStep = stepOf('Verify packaged Windows app (signed or unsigned per secrets)')
+  const verifyStep = stepOf('Verify packaged Windows app against the signing policy')
   const draftStep = stepOf('Verify draft Windows release assets (feed + installer)')
   const smokeStep = stepOf('Windows packaged runtime smoke')
   assert.ok(packageStep.includes('--publish='), 'the package step performs the upload')
@@ -2141,7 +2170,7 @@ test('release workflow verifies Windows feed after upload and draft assets befor
   assert.ok(draftStep.includes('--draft-release-id'))
   assert.equal(draftStep.includes('continue-on-error'), false, 'draft readback failure must block build-windows/finalize')
   const packageAt = code.indexOf('Build and package Windows app')
-  const verifyAt = code.indexOf('Verify packaged Windows app (signed or unsigned per secrets)')
+  const verifyAt = code.indexOf('Verify packaged Windows app against the signing policy')
   const draftAt = code.indexOf('Verify draft Windows release assets (feed + installer)')
   const smokeAt = code.indexOf('Windows packaged runtime smoke')
   assert.ok(packageAt < verifyAt && verifyAt < draftAt && draftAt < smokeAt, 'upload -> local verify -> draft readback -> runtime smoke')

@@ -29,8 +29,8 @@ name: Release
 # a missing/misconfigured secret can never publish an ad-hoc build as a formal
 # release. Dry runs stay ad-hoc tolerant (no secrets → ad-hoc, no
 # notarization/upload; a default Gatekeeper still requires right-click/open or
-# "allow anywhere"). Windows publication requires WIN_CSC_LINK and
-# WIN_CSC_KEY_PASSWORD for Authenticode signing. Only dry runs build unsigned.
+# "allow anywhere"). Windows requires Authenticode by default. Get version
+# selects the single approved unsigned beta before any draft mutation.
 #
 on:
   push:
@@ -77,6 +77,7 @@ jobs:
       # tags/{tag} endpoint does not reliably resolve a DRAFT release and a
       # bare `gh api` failure must not be swallowed.
       release_id: ${{ steps.create_release.outputs.id }}
+      sign_windows: ${{ steps.get_version.outputs.sign_windows }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -88,6 +89,7 @@ jobs:
         id: get_version
         env:
           RELEASE_INPUT_VERSION: ${{ github.event.inputs.version }}
+          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
           RELEASE_REF: ${{ github.ref }}
         run: |
           if [[ -n "$RELEASE_INPUT_VERSION" ]]; then
@@ -105,6 +107,12 @@ jobs:
             exit 1
           fi
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+          # The unsigned Windows exception expires on the next version.
+          SIGN_WINDOWS=true
+          if [[ "$DRY_RUN" == "true" || "$VERSION" == "0.4.8-beta.1" ]]; then
+            SIGN_WINDOWS=false
+          fi
+          echo "sign_windows=$SIGN_WINDOWS" >> "$GITHUB_OUTPUT"
 
       - name: Bind release tag to the checked-out commit
         env:
@@ -185,12 +193,19 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          SIGN_WINDOWS: ${{ steps.get_version.outputs.sign_windows }}
+          WIN_CSC_LINK: ${{ steps.get_version.outputs.sign_windows == 'true' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ steps.get_version.outputs.sign_windows == 'true' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
-          if [[ -z "$CSC_LINK" || -z "$CSC_KEY_PASSWORD" || -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" || -z "$APPLE_TEAM_ID" || -z "$WIN_CSC_LINK" || -z "$WIN_CSC_KEY_PASSWORD" ]]; then
-            echo "::error::formal releases require CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID, WIN_CSC_LINK, and WIN_CSC_KEY_PASSWORD"
+          if [[ -z "$CSC_LINK" || -z "$CSC_KEY_PASSWORD" || -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
+            echo "::error::formal releases require CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID"
+            exit 1
+          fi
+          if [[ "$SIGN_WINDOWS" == "false" ]]; then
+            echo "::warning::This beta ships an unsigned Windows installer without Authenticode publisher verification."
+          elif [[ "$SIGN_WINDOWS" != "true" || -z "$WIN_CSC_LINK" || -z "$WIN_CSC_KEY_PASSWORD" ]]; then
+            echo "::error::formal Windows release requires WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD"
             exit 1
           fi
       - name: Refuse published release and replace stale drafts for this tag
@@ -543,6 +558,8 @@ jobs:
     # x64 only — bundle:dsh bakes native modules (node-pty etc.) for the host
     # platform; arm64 would need an arm64 runner, not cross-compilation.
     runs-on: windows-2022
+    env:
+      SIGN_WINDOWS: ${{ needs.create-release.outputs.sign_windows }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -583,14 +600,14 @@ jobs:
         run: node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
 
       - name: Windows signing preflight
+        if: env.SIGN_WINDOWS == 'true'
         shell: bash
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           WIN_CSC_PUBLISHER_NAME: ${{ secrets.WIN_CSC_PUBLISHER_NAME }}
           WIN_CSC_THUMBPRINT: ${{ secrets.WIN_CSC_THUMBPRINT }}
-          DSH_CHAMBER_REQUIRE_SIGNED: ${{ github.event.inputs.dry_run == 'true' && '0' || '1' }}
-          DSH_CHAMBER_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '0' }}
+          DSH_CHAMBER_REQUIRE_SIGNED: '1'
         run: node packages/desktop/scripts/windows-signing-preflight.mjs
 
       - name: Build and package Windows app
@@ -607,43 +624,19 @@ jobs:
           # by verify-windows-pack (the checkout is clean on a release run).
           DSH_CHAMBER_BUILD_COMMIT: ${{ github.sha }}
           DSH_CHAMBER_BUILD_DIRTY: 'false'
-          # Both stable and beta require Authenticode credentials for publication.
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          # Optional explicit publisherName for app-update.yml; when unset,
-          # electron-builder derives the certificate CN with forceCodeSigning=true.
-          WIN_CSC_PUBLISHER_NAME: ${{ secrets.WIN_CSC_PUBLISHER_NAME }}
+          CSC_LINK: ${{ env.SIGN_WINDOWS == 'true' && secrets.WIN_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ env.SIGN_WINDOWS == 'true' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          WIN_CSC_PUBLISHER_NAME: ${{ env.SIGN_WINDOWS == 'true' && secrets.WIN_CSC_PUBLISHER_NAME || '' }}
         run: |
-          # A dry run is always unsigned and mutation-free even when repository
-          # secrets exist: strip upload and Windows signing credentials before
-          # electron-builder starts. Formal releases keep electron-builder's
-          # Authenticode path: empty secrets are omitted (electron-builder's
-          # chooseNotNull treats "" as present, so an empty value would try to
-          # decode an empty certificate).
+          set -euo pipefail
           if [[ "$DRY_RUN" == "true" ]]; then
-            unset GH_TOKEN CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD WIN_CSC_PUBLISHER_NAME
-          else
-            if [[ -z "${CSC_LINK:-}" ]]; then unset CSC_LINK; fi
-            if [[ -z "${CSC_KEY_PASSWORD:-}" ]]; then unset CSC_KEY_PASSWORD; fi
-            if [[ -z "${WIN_CSC_LINK:-}" ]]; then unset WIN_CSC_LINK; fi
-            if [[ -z "${WIN_CSC_KEY_PASSWORD:-}" ]]; then unset WIN_CSC_KEY_PASSWORD; fi
-            if [[ -z "${WIN_CSC_PUBLISHER_NAME:-}" ]]; then unset WIN_CSC_PUBLISHER_NAME; fi
-            # design 23 §6/F6: unsigned artifacts never enter the official update
-            # feed. Formal releases require the Authenticode secrets; only the
-            # dry-run path (--publish=never, no feed upload) stays unsigned.
-            if [[ -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" ]]; then
-              echo "::error::formal Windows release requires WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD (design 23 §6/F6: unsigned artifacts must not enter the official update feed)"
-              exit 1
-            fi
+            unset GH_TOKEN
+            test "$SIGN_WINDOWS" == "false"
           fi
-          # Signed formal releases force code signing verification so
-          # electron-builder writes app-update.yml publisherName (electron-updater
-          # skips Authenticode verification of downloaded installers without it).
-          # Unsigned/dry-run builds keep forceCodeSigning=false and no publisherName.
           SIGN_CONFIG=()
-          if [[ -n "${CSC_LINK:-}" || -n "${CSC_KEY_PASSWORD:-}" ]]; then
+          if [[ "$SIGN_WINDOWS" == "true" ]]; then
             if [[ -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" ]]; then
-              echo "::error::WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD must be configured together"
+              echo "::error::formal Windows release requires WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD"
               exit 1
             fi
             SIGN_CONFIG=(--config.win.forceCodeSigning=true)
@@ -651,8 +644,14 @@ jobs:
               SIGN_CONFIG+=(--config.win.signtoolOptions.publisherName="${WIN_CSC_PUBLISHER_NAME}")
             fi
             echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
+          elif [[ "$SIGN_WINDOWS" == "false" ]]; then
+            # Preserve the upload token for the approved beta. Only dry runs skip publishing.
+            unset CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD WIN_CSC_PUBLISHER_NAME
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
             echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::missing Windows signing decision"
+            exit 1
           fi
           pnpm run build:desktop
           BUILDER_CONFIG=()
@@ -674,7 +673,7 @@ jobs:
           node packages/desktop/scripts/prepare-office-assets.mjs --verify \
             "packages/desktop/release/win-unpacked/resources/office-skills"
 
-      - name: Verify packaged Windows app (signed or unsigned per secrets)
+      - name: Verify packaged Windows app against the signing policy
         # Assert the runner is win32-x64 (bundle:dsh bakes the host platform)
         # and that the win32 dsh runtime made it into the unpacked app. When
         # not dry-running, also assert the UPDATE FEED (design 11 §6): the
@@ -689,8 +688,8 @@ jobs:
           test "$(node -p 'process.platform + "-" + process.arch')" = "win32-x64"
           test -d packages/desktop/release/win-unpacked
           test -f packages/desktop/release/win-unpacked/resources/app.asar
-          if [[ "${{ github.event.inputs.dry_run }}" != "true" && "$WINDOWS_SIGNED" != "true" ]]; then
-            echo "::error::unsigned Windows build cannot publish the official update feed (design 23 §6/F6)"
+          if [[ "$WINDOWS_SIGNED" != "$SIGN_WINDOWS" ]]; then
+            echo "::error::Windows signing result disagrees with the release policy"
             exit 1
           fi
           SUFFIX=""
@@ -720,7 +719,7 @@ jobs:
         env:
           VERSION: ${{ needs.create-release.outputs.version }}
           WINDOWS_SIGNED: ${{ steps.package-windows.outputs.signed }}
-          WIN_CSC_THUMBPRINT: ${{ secrets.WIN_CSC_THUMBPRINT }}
+          WIN_CSC_THUMBPRINT: ${{ env.SIGN_WINDOWS == 'true' && secrets.WIN_CSC_THUMBPRINT || '' }}
           DSH_CHAMBER_BUILD_COMMIT: ${{ github.sha }}
 
       - name: Verify draft Windows release assets (feed + installer)
