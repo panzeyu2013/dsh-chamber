@@ -593,7 +593,9 @@ test('packaged app smoke requires hosted Windows and isolates the application en
     ELECTRON_RUN_AS_NODE: '1',
     HTTPS_PROXY: 'https://user:password@remote.test',
   })
-  assert.equal(env.Path, 'node-on-path')
+  assert.ok(env.Path.split(';').includes('C:\\Windows\\System32\\WindowsPowerShell\\v1.0'))
+  assert.ok(!env.Path.includes('node-on-path'))
+  assert.equal(env.PATH, undefined)
   assert.equal(env.SystemRoot, 'C:/Windows')
   assert.equal(env.COMPUTERNAME, 'smoke-vm')
   assert.equal(env.PSModulePath, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules')

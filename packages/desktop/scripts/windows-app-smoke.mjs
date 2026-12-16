@@ -5,6 +5,7 @@ import { createServer } from 'node:net'
 import { join, resolve, win32 } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 import { isCliEntry } from '../../../scripts/lib/cli.mjs'
 import { APP_EXECUTABLE } from './verify-windows-pack.mjs'
 
@@ -41,8 +42,20 @@ export function smokeLaunchEnvironment(root, port, parent) {
   const home = join(root, 'home')
   const drive = win32.parse(home).root.replace(/[\\/]$/u, '')
   const system = Object.entries(parent).find(([key]) => key.toLowerCase() === 'systemroot')?.[1]
+  const inherited = Object.fromEntries(Object.entries(parent).filter(([key]) => keys.test(key)))
+  // Model a Windows installation without the runner's package-manager shims,
+  // SDK directories or shell aliases. The app must supply its own runtime.
+  const pathKey = Object.keys(inherited).find(key => key.toLowerCase() === 'path') ?? 'Path'
+  if (system) {
+    inherited[pathKey] = [
+      win32.join(system, 'System32'), system, win32.join(system, 'System32', 'Wbem'),
+      win32.join(system, 'System32', 'WindowsPowerShell', 'v1.0'), win32.join(system, 'System32', 'OpenSSH'),
+    ].join(';')
+  }
   return {
-    ...Object.fromEntries(Object.entries(parent).filter(([key]) => keys.test(key))),
+    ...inherited,
+    POWERSHELL_TELEMETRY_OPTOUT: '1',
+    POWERSHELL_UPDATECHECK: 'Off',
     ...(system ? { PSModulePath: win32.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') } : {}),
     APPDATA: join(root, 'roaming'),
     LOCALAPPDATA: join(root, 'local'),
@@ -276,21 +289,15 @@ export function smokeDiagnostics(userData, host, renderer, failureCode) {
   return 'stages=' + (marks.join(',') || 'none') + ' host=' + state + ' page=' + page + ' error=' + code + ' quit=' + quit
 }
 
-// Check the live parent as well as the ledger. The app uses Windows PowerShell
-// and CIM again during shutdown. Run this in exactly the child's environment,
-// without reading or emitting any command line.
+// Use the production CIM probe in a separate process with the exact app
+// environment. No command line, error text or other process data crosses back.
 export function verifySmokeParent(env, hostPid, ownerPid) {
   const start = Date.now()
-  const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-  const check = spawnSync(powershell, [
-    '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-    "$ErrorActionPreference = 'Stop'; " +
-    "$hostProcess = Get-CimInstance Win32_Process -Property ParentProcessId -Filter ('ProcessId=' + $env:CHAMBER_HOST_PID); " +
-    'if (!$hostProcess -or $hostProcess.ParentProcessId -ne [int]$env:CHAMBER_OWNER_PID) { exit 2 }',
-  ], {
-    env: { ...env, CHAMBER_HOST_PID: String(hostPid), CHAMBER_OWNER_PID: String(ownerPid) },
+  const probe = fileURLToPath(new URL('./windows-smoke-parent.mjs', import.meta.url))
+  const check = spawnSync(process.execPath, [probe, String(hostPid), String(ownerPid)], {
+    env,
     windowsHide: true,
-    timeout: 30_000,
+    timeout: 32_000,
     stdio: 'ignore',
   })
   if (check.error?.code === 'ETIMEDOUT') throw new Error('isolated Windows CIM process query timed out')

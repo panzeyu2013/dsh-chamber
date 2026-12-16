@@ -157,8 +157,35 @@ test('isolated packaged desktop environment supports Windows process ownership q
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const env = smoke.smokeLaunchEnvironment(root, 17601, process.env)
   for (const dir of [env.APPDATA, env.LOCALAPPDATA, env.USERPROFILE, env.TEMP]) mkdirSync(dir)
-  smoke.verifySmokeParent(env, process.pid, process.ppid)
-  assert.throws(() => smoke.verifySmokeParent(env, process.pid, process.pid), /live parent does not match/)
+  const started = Date.now()
+  try {
+    smoke.verifySmokeParent(env, process.pid, process.ppid)
+    assert.throws(() => smoke.verifySmokeParent(env, process.pid, process.pid), /live parent does not match/)
+  } finally {
+    // Classify slow Windows process probes without logging environment values.
+    if (Date.now() - started > 8_000) {
+      const controller = new URL('../../scripts/windows-smoke-parent.mjs', import.meta.url)
+      const plain = { ...env }
+      for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY']) delete plain[key]
+      const profile = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+        /^(?:userprofile|appdata|localappdata|homedrive|homepath|home|temp|tmp|psmodulepath|path)$/iu.test(key),
+      ))
+      const baseline = Object.fromEntries(Object.entries(plain).filter(([key]) =>
+        !Object.keys(profile).some(name => name.toLowerCase() === key.toLowerCase()),
+      ))
+      for (const [name, probeEnv] of Object.entries({
+        'without-proxy': plain,
+        'controller-profile': { ...baseline, ...profile },
+        'controller-path': { ...env, Path: process.env.PATH, PATH: process.env.PATH, PSModulePath: process.env.PSModulePath },
+      })) {
+        const before = Date.now()
+        const child = spawnSync(process.execPath, [fileURLToPath(controller), String(process.pid), String(process.ppid)], {
+          env: probeEnv, windowsHide: true, timeout: 6_000, stdio: 'ignore',
+        })
+        t.diagnostic(name + ': ' + (child.status === 0 ? 'ok' : 'unavailable') + ' in ' + (Date.now() - before) + 'ms')
+      }
+    }
+  }
 })
 
 test('existing window close settings survive repeated reads without being quarantined', t => {
