@@ -170,11 +170,11 @@ test('Windows Electron does not expose dshChamber.sharedTexture; Swift shim has 
   const carrier = rendererTypes.match(/export interface DshDesktopCarrier \{([\s\S]*?)\n\}/)
   assert.ok(carrier !== null, 'global.d.ts must keep DshDesktopCarrier')
   assert.match(carrier[1], /readonly textures\?: \{[\s\S]*?onFrame\(listener: \(lease: \{ readonly metadata: unknown; readonly frame: VideoFrame; release\(\): void \}\) => void\): \(\) => void/)
-  // The renderer adapter stays inert without the bridge, letting the upstream sharedTexture chain work.
+  // Swift probes its native peer. Electron mounts the scoped session with upstream frame forwarding.
   const shell = readFileSync(join(ROOT, 'packages', 'renderer', 'src', 'shell.ts'), 'utf8')
   const adapter = readFileSync(join(ROOT, 'packages', 'renderer', 'src', 'shared-texture.ts'), 'utf8')
   assert.match(shell, /window\.dshChamber\?\.sharedTexture/)
-  assert.match(adapter, /if \(!bridge\) return undefined/)
+  assert.match(adapter, /return bridge \? followPeer\(ctx, bridge, cast, mount\) : mount\(ctx\)/)
 })
 
 test('preload shared-texture client consumes transfers, reports import/release and refuses invalid input', () => {

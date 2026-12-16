@@ -165,9 +165,9 @@ test('window, GPU, host and quit lifecycles reset or dispose the shared textures
 test('Windows Electron renderer path: no dshChamber.sharedTexture, local upstream chain enabled and remote preview chain disabled', () => {
   // Without the Swift bridge the Windows adapter only activates when the Electron carrier exposes
   // dshDesktop.textures; the local instance keeps the upstream chain, while remote instances fail closed.
-  assert.match(shell, /adaptPlugin:\s*texturePluginAdapter\(\s*instanceId,\s*typeof window === 'undefined' \? undefined : window\.dshChamber\?\.sharedTexture,\s*\) \?\? windowsTexturePluginAdapter\(instanceId\)/)
-  assert.match(adapter, /export function texturePluginAdapter\(instanceId: string, bridge\?: TextureBridge\) \{\s*if \(!bridge\) return undefined/)
-  assert.match(adapter, /export function windowsTexturePluginAdapter\(instanceId: string\) \{\s*if \(instanceId === 'local' \|\| !hasDesktopTextures\(\)\) return undefined/)
+  assert.match(shell, /adaptPlugin:\s*texturePluginAdapter\(\s*instanceId,\s*typeof window === 'undefined' \? undefined : window\.dshChamber\?\.sharedTexture,\s*\)/)
+  assert.match(adapter, /if \(!bridge && !hasDesktopTextures\(\)\) return undefined/)
+  assert.match(adapter, /local\.provide\('sidebarRight', castSidebar\(scope\)\)/)
   assert.match(adapter, /name === SHARED_TEXTURE_PLUGIN \|\| name === FRAME_FORWARDING_PLUGIN \|\| name === APP_CAST_PLUGIN/)
   assert.match(adapter, /if \(name === CUA_PLUGIN\) return adaptCuaWithoutPreview\(module\)/)
   // preload dshChamber both branches omit sharedTexture; dshDesktop.textures is exposed instead.

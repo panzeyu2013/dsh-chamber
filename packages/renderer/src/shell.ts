@@ -28,7 +28,7 @@ import { pageRecovery } from '@dsh-chamber/dsh-chamber-client-core/page-recovery
 import { sourceBoundBasePath } from '@dsh-chamber/dsh-chamber-wire'
 import { parseAuthoritativeSourceFingerprint } from './deep-link-activation.ts'
 import { BOOT_TIMEOUT_MS } from './boot-budget.ts'
-import { texturePluginAdapter, windowsTexturePluginAdapter } from './shared-texture.ts'
+import { texturePluginAdapter } from './shared-texture.ts'
 import { createDeferredRowsScheduler } from './deferred-rows.ts'
 import { withDeadline } from '@dsh-chamber/dsh-stream-state'
 
@@ -1215,11 +1215,10 @@ export function bootInstanceShell(
           return omitted
         },
         nativeDragRegions: typeof window !== 'undefined' && window.dshChamber?.browser !== undefined,
-        adaptPlugin:
-          texturePluginAdapter(
-            instanceId,
-            typeof window === 'undefined' ? undefined : window.dshChamber?.sharedTexture,
-          ) ?? windowsTexturePluginAdapter(instanceId),
+        adaptPlugin: texturePluginAdapter(
+          instanceId,
+          typeof window === 'undefined' ? undefined : window.dshChamber?.sharedTexture,
+        ),
         configureContext: configureContextWithSyncedConfig,
       })
       staleEntry = entry

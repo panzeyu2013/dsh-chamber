@@ -10,6 +10,23 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.8-beta.1] - 2026-12-16
+
+### Added
+
+- **The Windows 11 x64 desktop app is back.** Manage local and remote instances in one window, use system notifications, the tray and keyboard shortcuts, and open files in the current workspace. Live previews of computer use show windows from the local instance only.
+- **Follow the virtual pointer in live previews.** On macOS and Windows, you can see where the agent moves the pointer, clicks and drags.
+
+### Changed
+
+- **Bundled dsh updated to `0.3.0-rc.3`.** Computer use is on by default. If you switched it off, it stays off. A notice appears on first use. By default, unanswered app access requests are denied after 30 seconds. You can turn off Computer use under Built-in plugin settings in Plugins.
+- **Chat mode uses only web search and fetch.** The default Chat preset also omits the usual working directory reminder. Start a new session in Standard mode to work with files or use other tools.
+
+### Fixed
+
+- Switching instances or sessions hides the previous session’s local previews. Automation continues in the background.
+- A failed update check or download no longer puts a red dot on the Settings button in the sidebar. Error details remain available in Settings.
+
 ## [0.4.7] - 2026-12-15
 
 > **If you installed the original v0.4.7, reinstall it manually.** This build fixes the “3 required entries did not activate” error when opening an instance. The version number is unchanged, so the app will not offer this fix as an update. Quit Chamber, download the DMG again from this release, and replace the installed app.

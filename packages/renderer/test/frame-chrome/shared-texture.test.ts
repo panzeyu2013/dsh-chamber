@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import type { TextureBridge, TexturePosition as Position } from '../../src/global.d.ts'
 import { observeTexturePosition } from '../../src/texture-position.ts'
-import { bindTexture, texturePluginAdapter, windowsTexturePluginAdapter } from '../../src/shared-texture.ts'
+import { bindTexture, texturePluginAdapter } from '../../src/shared-texture.ts'
 
 const frame = { x: 5, y: 9, width: 321, height: 240 }
 const place = { frame, depth: 1, radius: 8, controls: false, visible: true }
@@ -536,66 +536,81 @@ function source<T>(initial: T) {
   }
 }
 
-test('only the local cast sees a mounted session matching the painted instance and the main binding', async t => {
-  const target = previewTarget(t)
-  const prior = Object.getOwnPropertyDescriptor(globalThis, 'document')
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: target.doc })
-  t.after(() => {
-    if (prior) Object.defineProperty(globalThis, 'document', prior)
-    else Reflect.deleteProperty(globalThis, 'document')
+for (const carrier of ['Swift', 'Windows'] as const) {
+  test(carrier + ' app-cast follows only the painted source and matching main session', async t => {
+    const target = previewTarget(t)
+    const prior = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: target.doc })
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, 'document', prior)
+      else Reflect.deleteProperty(globalThis, 'document')
+    })
+    const { bridge, change } = peer()
+    if (carrier === 'Windows') {
+      const desktop = Object.getOwnPropertyDescriptor(globalThis, 'dshDesktop')
+      Object.defineProperty(globalThis, 'dshDesktop', { configurable: true, value: { textures: {} } })
+      t.after(() => {
+        if (desktop) Object.defineProperty(globalThis, 'dshDesktop', desktop)
+        else Reflect.deleteProperty(globalThis, 'dshDesktop')
+      })
+    }
+    const ctx = new Context()
+    const nativeFrames = {}
+    ctx.provide('frameForwarding', nativeFrames)
+    const mounted = source<string | undefined>('A')
+    const current = source({ key: 'A' })
+    const sidebar = { mounted }
+    ctx.provide('sidebarRight', sidebar)
+    ctx.provide('uiSession', { adapter: { current } })
+    const stream = new PassThrough({ objectMode: true })
+    const frames = {}
+    ctx.provide('remote', {
+      frameForwarding: frames,
+      $stream: () => Object.assign(stream, { dispose: () => stream.destroy() }),
+    })
+    ctx.provide('remote.frameForwarding', frames)
+    const watched: (string | undefined)[] = []
+    const plugin = {
+      inject: ['remote', 'sidebarRight'],
+      apply(scope: { sidebarRight: { mounted: Pick<typeof mounted, 'getSnapshot' | 'subscribe'> }; frameForwarding: unknown }) {
+        if (carrier === 'Windows') assert.equal(scope.frameForwarding, nativeFrames)
+        const view = scope.sidebarRight.mounted
+        const follow = () => {
+          const session = view.getSnapshot()
+          if (!watched.length || session !== watched.at(-1)) watched.push(session)
+        }
+        const off = view.subscribe(follow)
+        follow()
+        return off
+      },
+    }
+    change(true)
+    const adapt = texturePluginAdapter('local', carrier === 'Windows' ? undefined : bridge)
+    assert.ok(adapt)
+    const fiber = ctx.plugin(await adapt(cast, plugin))
+    await fiber.await()
+    assert.equal(ctx.get('sidebarRight'), sidebar)
+    assert.deepEqual(watched, ['A'])
+    current.set({ key: 'B' })
+    assert.deepEqual(watched, ['A', undefined])
+    assert.equal(mounted.getSnapshot(), 'A')
+    mounted.set('B')
+    target.switchTo('ssh')
+    assert.deepEqual(watched, ['A', undefined, 'B', undefined])
+    mounted.set('A')
+    current.set({ key: 'A' })
+    assert.equal(watched.length, 4)
+    target.switchTo('local')
+    mounted.set(undefined)
+    mounted.set('B')
+    current.set({ key: 'B' })
+    assert.deepEqual(watched, ['A', undefined, 'B', undefined, 'A', undefined, 'B'])
+    await fiber.dispose()
+    assert.equal(current.listeners.size, 0)
+    assert.equal(mounted.listeners.size, 0)
+    assert.equal(target.observers.size, 0)
   })
-  const { bridge, change } = peer()
-  const ctx = new Context()
-  const mounted = source<string | undefined>('A')
-  const current = source({ key: 'A' })
-  const sidebar = { mounted }
-  ctx.provide('sidebarRight', sidebar)
-  ctx.provide('uiSession', { adapter: { current } })
-  const stream = new PassThrough({ objectMode: true })
-  const frames = {}
-  ctx.provide('remote', {
-    frameForwarding: frames,
-    $stream: () => Object.assign(stream, { dispose: () => stream.destroy() }),
-  })
-  ctx.provide('remote.frameForwarding', frames)
-  const watched: (string | undefined)[] = []
-  const plugin = {
-    inject: ['remote', 'sidebarRight'],
-    apply(scope: { sidebarRight: { mounted: Pick<typeof mounted, 'getSnapshot' | 'subscribe'> } }) {
-      const view = scope.sidebarRight.mounted
-      const follow = () => {
-        const session = view.getSnapshot()
-        if (!watched.length || session !== watched.at(-1)) watched.push(session)
-      }
-      const off = view.subscribe(follow)
-      follow()
-      return off
-    },
-  }
-  change(true)
-  const fiber = ctx.plugin(await texturePluginAdapter('local', bridge)!(cast, plugin))
-  await fiber.await()
-  assert.equal(ctx.get('sidebarRight'), sidebar)
-  assert.deepEqual(watched, ['A'])
-  current.set({ key: 'B' })
-  assert.deepEqual(watched, ['A', undefined])
-  assert.equal(mounted.getSnapshot(), 'A')
-  mounted.set('B')
-  target.switchTo('ssh')
-  assert.deepEqual(watched, ['A', undefined, 'B', undefined])
-  mounted.set('A')
-  current.set({ key: 'A' })
-  assert.equal(watched.length, 4)
-  target.switchTo('local')
-  mounted.set(undefined)
-  mounted.set('B')
-  current.set({ key: 'B' })
-  assert.deepEqual(watched, ['A', undefined, 'B', undefined, 'A', undefined, 'B'])
-  await fiber.dispose()
-  assert.equal(current.listeners.size, 0)
-  assert.equal(mounted.listeners.size, 0)
-  assert.equal(target.observers.size, 0)
-})
+}
 
 test('local app-cast reuses upstream snapshots, nonterminal errors and terminal stream failures', async t => {
   const target = previewTarget(t)
@@ -736,17 +751,21 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
 })
 
 test('Windows Electron adapter gates only the remote preview chain and keeps the local upstream chain', async t => {
-  assert.equal(windowsTexturePluginAdapter('ssh-1'), undefined, 'plain web has no Electron texture carrier')
+  assert.equal(texturePluginAdapter('ssh-1'), undefined, 'plain web has no Electron texture carrier')
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'dshDesktop')
   Object.defineProperty(globalThis, 'dshDesktop', { configurable: true, writable: true, value: { textures: {} } })
   t.after(() => {
     if (prior !== undefined) Object.defineProperty(globalThis, 'dshDesktop', prior)
     else Reflect.deleteProperty(globalThis, 'dshDesktop')
   })
-  const remote = windowsTexturePluginAdapter('ssh-1')
+  const remote = texturePluginAdapter('ssh-1')
   assert.ok(remote)
-  assert.equal(windowsTexturePluginAdapter('local'), undefined, 'the local instance keeps the upstream chain untouched')
-  assert.equal(texturePluginAdapter('local', undefined), undefined)
+  const local = texturePluginAdapter('local')
+  assert.ok(local)
+  for (const name of ['dsh-shared-texture', 'dsh-frame-forwarding', 'dsh-cua', 'dsh-cua-animations']) {
+    const original = { inject: ['remote'], apply() {} }
+    assert.equal(await local('@deepseek-ai/' + name + '/client', original), original)
+  }
   const ctx = new Context()
   ctx.provide('shortcuts', { runtime: 'desktop' })
   ctx.provide('remote', {})

@@ -467,6 +467,7 @@ jobs:
         if: steps.classify.outputs.code == 'true'
         run: node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
       - name: Windows packaging rehearsal
+        id: windows_pack
         if: steps.classify.outputs.code == 'true'
         shell: bash
         env:
@@ -478,8 +479,16 @@ jobs:
         run: |
           set -euo pipefail
           pnpm run build:desktop
+          # Exercise the same sealed update channel as the release candidate.
+          VERSION="$(node -p "require('./packages/desktop/package.json').version")"
+          CHANNEL="$(node scripts/release/preflight/release-semver.mjs channel "$VERSION")"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          BUILDER_CONFIG=()
+          if [[ "$CHANNEL" == "beta" ]]; then
+            BUILDER_CONFIG=(--config electron-builder.beta.yml)
+          fi
           # Rehearsal artifacts must be distinguishable from release-signed names.
-          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 --publish=never \
+          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 --publish=never "${BUILDER_CONFIG[@]}" \
             --config.win.artifactName='dsh-chamber-electron-${version}-${arch}-unsigned.${ext}'
       - name: Windows Electron compiled artifacts smoke (control-plane boot + preload surface)
         if: steps.classify.outputs.code == 'true'
@@ -489,6 +498,7 @@ jobs:
         if: steps.classify.outputs.code == 'true'
         shell: bash
         env:
+          CHANNEL: ${{ steps.windows_pack.outputs.channel }}
           DSH_CHAMBER_BUILD_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -496,7 +506,9 @@ jobs:
           APP="packages/desktop/release/win-unpacked"
           test -f "$APP/dsh-chamber-electron.exe"
           test -f "$APP/resources/app.asar"
-          node packages/desktop/scripts/verify-windows-pack.mjs "$APP" --unsigned
+          VERIFY_ARGS=()
+          if [[ "$CHANNEL" == "beta" ]]; then VERIFY_ARGS+=(--beta); fi
+          node packages/desktop/scripts/verify-windows-pack.mjs "$APP" --unsigned "${VERIFY_ARGS[@]}"
           VERSION="$(node -p "require('./packages/desktop/package.json').version")"
           INSTALLER="packages/desktop/release/dsh-chamber-electron-${VERSION}-x64-unsigned.exe"
           test -f "$INSTALLER" || { echo "::error::missing expected unsigned installer: $INSTALLER"; exit 1; }

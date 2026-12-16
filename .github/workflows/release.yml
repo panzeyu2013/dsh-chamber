@@ -29,11 +29,8 @@ name: Release
 # a missing/misconfigured secret can never publish an ad-hoc build as a formal
 # release. Dry runs stay ad-hoc tolerant (no secrets → ad-hoc, no
 # notarization/upload; a default Gatekeeper still requires right-click/open or
-# "allow anywhere"). The Windows exe goes out unsigned unless WIN_CSC_LINK /
-# WIN_CSC_KEY_PASSWORD are configured (Authenticode signing position restored
-# through electron-builder CSC_LINK; config in packages/desktop/package.json
-# build.win) — its auto-install proceeds with a SmartScreen warning (documented
-# tradeoff, design 11 §7).
+# "allow anywhere"). Windows publication requires WIN_CSC_LINK and
+# WIN_CSC_KEY_PASSWORD for Authenticode signing. Only dry runs build unsigned.
 #
 on:
   push:
@@ -536,8 +533,7 @@ jobs:
 
   build-windows:
     # Active Windows Electron publication (design 23, 2026-12): ships the NSIS
-    # installer and its update feed (latest.yml / beta.yml). Unsigned unless
-    # WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD are configured; signing goes through
+    # installer and its update feed (latest.yml / beta.yml). Signing goes through
     # electron-builder's Authenticode path (packages/desktop/package.json build.win).
     needs: [create-release]
     permissions:
@@ -611,9 +607,7 @@ jobs:
           # by verify-windows-pack (the checkout is clean on a release run).
           DSH_CHAMBER_BUILD_COMMIT: ${{ github.sha }}
           DSH_CHAMBER_BUILD_DIRTY: 'false'
-          # Optional Authenticode position (CSC_LINK / CSC_KEY_PASSWORD consumed by
-          # electron-builder). Absent secrets => unsigned channel, which is the
-          # documented Windows defect (design 11 §7 / design 23 F6).
+          # Both stable and beta require Authenticode credentials for publication.
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           # Optional explicit publisherName for app-update.yml; when unset,

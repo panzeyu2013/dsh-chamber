@@ -319,8 +319,7 @@ function followPeer(ctx: PluginContext, bridge: TextureBridge, cast: boolean, ap
         child = ctx.plugin(async scope => {
           if (!cast) return apply(available ? scope : webShortcuts(scope))
           const { textureChannels } = await import('./texture-channels.ts')
-          const local = scope.isolate('frameForwarding').isolate('sidebarRight')
-          local.provide('sidebarRight', castSidebar(scope))
+          const local = scope.isolate('frameForwarding')
           const peer = textureChannels(local.remote)
           local.effect(() => peer.dispose)
           local.provide('frameForwarding', appCastDisplay(bridge, peer.channels))
@@ -345,41 +344,41 @@ function followPeer(ctx: PluginContext, bridge: TextureBridge, cast: boolean, ap
   return refresh()
 }
 
-/** Keep the renderer-specific mount local to app-cast. Office, other
- * instances and the page-wide module cache never inherit this service. */
+/**
+ * Only local app-cast may watch the painted session. Its portal sits outside
+ * the instance container on both shells. Windows keeps upstream frame routing,
+ * while the Swift peer supplies a Metal display exclusively to this plugin.
+ */
 export function texturePluginAdapter(instanceId: string, bridge?: TextureBridge) {
-  if (!bridge) return undefined
+  if (!bridge && !hasDesktopTextures()) return undefined
   return async (id: string, module: unknown) => {
     const name = id.replace(/\/client$/u, '')
+    if (instanceId !== 'local') {
+      // Only Electron exposes the document's single texture consumer globally.
+      if (!bridge && (name === SHARED_TEXTURE_PLUGIN || name === FRAME_FORWARDING_PLUGIN || name === APP_CAST_PLUGIN))
+        return disabledClientPlugin(module)
+      if (name === CUA_PLUGIN) return adaptCuaWithoutPreview(module)
+      return module
+    }
     const cast = name === APP_CAST_PLUGIN
-    if (!cast && name !== CUA_PLUGIN) return module
-    if (instanceId !== 'local') return cast ? module : adaptCuaWithoutPreview(module)
+    if (!cast && (!bridge || name !== CUA_PLUGIN)) return module
     const plugin = module as ClientPlugin
     if (typeof plugin?.apply !== 'function' || !Array.isArray(plugin.inject)) return module
+    const inject = [...plugin.inject]
+    if (cast && bridge) inject.push('remote.frameForwarding')
+    if (cast) inject.push('uiSession')
     return {
       ...plugin,
-      inject: cast ? [...plugin.inject, 'remote.frameForwarding', 'uiSession'] : plugin.inject,
+      inject,
       apply(ctx: PluginContext, ...args: unknown[]) {
-        return followPeer(ctx, bridge, cast, scope => plugin.apply(scope, ...args))
+        const mount = (scope: PluginContext) => {
+          if (!cast) return plugin.apply(scope, ...args)
+          const local = scope.isolate('sidebarRight')
+          local.provide('sidebarRight', castSidebar(scope))
+          return plugin.apply(local, ...args)
+        }
+        return bridge ? followPeer(ctx, bridge, cast, mount) : mount(ctx)
       },
     }
-  }
-}
-
-/**
- * Windows Electron has no dshChamber.sharedTexture bridge: the upstream client chain is active for
- * the local instance, while remote instances must not consume the document's one
- * dshDesktop.textures consumer or expose a local-only preview entry. Returns undefined outside
- * that Windows carrier path so plain web and Swift documents keep their existing adapters.
- */
-export function windowsTexturePluginAdapter(instanceId: string) {
-  if (instanceId === 'local' || !hasDesktopTextures()) return undefined
-  return async (id: string, module: unknown) => {
-    const name = id.replace(/\/client$/u, '')
-    if (name === SHARED_TEXTURE_PLUGIN || name === FRAME_FORWARDING_PLUGIN || name === APP_CAST_PLUGIN) {
-      return disabledClientPlugin(module)
-    }
-    if (name === CUA_PLUGIN) return adaptCuaWithoutPreview(module)
-    return module
   }
 }

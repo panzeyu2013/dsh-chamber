@@ -1103,6 +1103,12 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the Windows packaging rehearsal must build the unpacked app before verifying it')
   assert.match(ciWindowsPack, /verify-windows-pack\.mjs "\$APP" --unsigned/,
     'the rehearsal verifies app-update.yml and the unsigned publisherName policy')
+  assert.match(ciWindowsPack, /release-semver\.mjs channel "\$VERSION"/,
+    'the push rehearsal derives the channel from the desktop package version')
+  assert.match(ciWindowsPack, /if \[\[ "\$CHANNEL" == "beta" \]\]; then[\s\S]*?--config electron-builder\.beta\.yml[\s\S]*?electron-builder --win --x64 --publish=never "\$\{BUILDER_CONFIG\[@\]\}"/,
+    'a beta candidate must use the same channel configuration as the release workflow')
+  assert.match(ciWindowsPack, /if \[\[ "\$CHANNEL" == "beta" \]\]; then VERIFY_ARGS\+=\(--beta\); fi\s+node packages\/desktop\/scripts\/verify-windows-pack\.mjs "\$APP" --unsigned "\$\{VERIFY_ARGS\[@\]\}"/,
+    'the packaged-app rehearsal verifies the selected channel')
   assert.match(ciWindowsPack, /prepare-python-payload\.mjs --verify/,
     'the Windows rehearsal verifies the packaged primary-runtime payload')
   assert.match(ciWindowsPack, /prepare-office-assets\.mjs --verify/,
