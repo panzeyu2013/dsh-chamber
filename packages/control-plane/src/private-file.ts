@@ -327,7 +327,14 @@ export function readPrivateFileNoFollow(path: string, options: PrivateFileReadOp
     if (!stableFileSnapshot(leafBefore, opened)) {
       throw new Error(`private state leaf changed while opening: ${path}`)
     }
-    if (options.tightenMode !== undefined && (opened.mode & 0o777) !== options.tightenMode) {
+    // The Windows read handle cannot change attributes and its mode bits are
+    // synthetic. ACLs are enforced by the owner. Explicit requiredMode checks
+    // below still fail closed for consumers that require POSIX semantics.
+    if (
+      process.platform !== 'win32' &&
+      options.tightenMode !== undefined &&
+      (opened.mode & 0o777) !== options.tightenMode
+    ) {
       fchmodSync(fd, options.tightenMode)
     }
     // fchmod changes ctime, so capture the authoritative pre-read snapshot after the optional tightening.

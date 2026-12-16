@@ -43,9 +43,9 @@ function invalidInstanceId(file: string, observed: string): Error & { code: stri
 function readValidatedInstanceId(file: string): string {
   const value = readPrivateFileNoFollow(file, {
     maxBytes: INSTANCE_ID_MAX_BYTES,
-    // Startup (write-capable owner) migrates the legacy umask-derived mode, then verifies the pinned inode is owner-only.
-    tightenMode: 0o600,
-    requiredMode: 0o600,
+    // Windows protects the persistent UUID with the state directory ACL.
+    // POSIX also migrates and verifies the mode of the pinned inode.
+    ...(process.platform === 'win32' ? {} : { tightenMode: 0o600, requiredMode: 0o600 }),
   }).value.trim()
   if (!isValidInstanceId(value)) throw invalidInstanceId(file, value)
   return value

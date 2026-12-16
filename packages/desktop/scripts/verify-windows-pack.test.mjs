@@ -16,7 +16,7 @@ import {
   verifyWindowsPack,
   verifyWindowsSigner,
 } from './verify-windows-pack.mjs'
-import { assertSmokeRunner, CHECK_PAGE, discoverSmokeTarget, rendererReady, runtimeFailure, smokeDiagnostics, smokeLaunchEnvironment, smokePorts } from './windows-app-smoke.mjs'
+import { assertSmokeRunner, CHECK_PAGE, CLOSE_PAGE, discoverSmokeTarget, rendererReady, runtimeFailure, smokeDiagnostics, smokeLaunchEnvironment, smokePorts } from './windows-app-smoke.mjs'
 import { planWindowsSigningPreflight } from './windows-signing-preflight.mjs'
 import { NATIVE_TEXTURE_NAMES, inspectPeFile, isAllowedWindowsRuntimePe, nativeTextureRecord, peMachine, sha256Hex } from './native-texture-records.mjs'
 import {
@@ -644,6 +644,31 @@ test('packaged app smoke only opens the expected local main-page DevTools socket
   ]
   assert.equal(discoverSmokeTarget(decoys, origin, port), null)
   assert.equal(discoverSmokeTarget([...decoys, page], origin, port), page.webSocketDebuggerUrl)
+})
+
+test('desktop smoke requests normal close only on the configured main document', async () => {
+  const close = new Function('window', 'location', 'setTimeout', 'return ' + CLOSE_PAGE)
+  const origin = 'http://127.0.0.1:17601'
+  const settings = { windowCloseBehavior: 'hide-to-tray', quitConfirmation: false }
+  let closed = false
+  const window = {
+    dshChamber: { controlPlaneUrl: origin, settings: { get: async () => ({ settings }) } },
+    close: () => { closed = true },
+  }
+  const pending = []
+  const request = (href = origin + '/') => close(window, { origin, href }, fn => pending.push(fn))
+  assert.equal(await request(origin + '/guest'), 'wrong-page')
+  assert.equal(await request(), 'wrong-settings')
+  settings.windowCloseBehavior = 'quit'
+  settings.quitConfirmation = true
+  assert.equal(await request(), 'wrong-settings')
+  assert.equal(pending.length, 0)
+  settings.quitConfirmation = false
+  assert.equal(await request(), 'requested')
+  assert.equal(closed, false)
+  assert.equal(pending.length, 1)
+  pending[0]()
+  assert.equal(closed, true)
 })
 
 test('packaged app smoke requires the mounted visible local instance after host readiness', async () => {

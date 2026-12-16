@@ -22,12 +22,25 @@ import { writeFileSync, rmSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:net'
+import { ensureInstanceId } from '../../src/instance-id.ts'
+import { readPrivateFileNoFollow } from '../../src/private-file.ts'
 import {
   hasWindowsResidualTree,
   treeKillWindows,
   windowsIdentity,
   windowsPortOwnedBy,
 } from '../../src/win-probes.ts'
+
+test('a second launch reuses the same state UUID while strict POSIX readers still reject synthetic modes', { skip: process.platform !== 'win32' }, t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chamber-instance-id-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const first = ensureInstanceId(dir)
+  assert.equal(ensureInstanceId(dir), first)
+  const file = join(dir, 'instance-id')
+  assert.throws(() => readPrivateFileNoFollow(file, { requiredMode: 0o600 }), /must have mode 0600/)
+  writeFileSync(file, 'bad UUID')
+  assert.throws(() => ensureInstanceId(dir, { retryAttempts: 0 }), /UUID/)
+})
 
 const CHILD_MARKER = '__dsh_win_probe_child_ready__'
 const GRANDCHILD_MARKER = '__dsh_win_probe_grandchild_ready__'

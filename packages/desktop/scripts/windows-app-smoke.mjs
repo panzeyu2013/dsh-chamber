@@ -265,34 +265,17 @@ export function smokeDiagnostics(userData, host, renderer, failureCode) {
   return 'stages=' + (marks.join(',') || 'none') + ' host=' + state + ' page=' + page + ' error=' + code
 }
 
-function powershell(script, env, options = {}) {
-  return execFile(
-    join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    // The app environment intentionally drops PowerShell's module search path.
-    // The cleanup controller only needs the system CimCmdlets module.
-    {
-      env: { ...env, PSModulePath: join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') },
-      timeout: 15_000, windowsHide: true, ...options,
-    },
-  )
-}
-
-async function closeMainWindow(pid, env, signal) {
-  try {
-    await powershell(
-      [
-        "$ErrorActionPreference = 'Stop'",
-        '$main = Get-Process -Id ([int]$env:CHAMBER_SMOKE_PID)',
-        'if (!$main.CloseMainWindow()) { exit 1 }',
-      ].join('\n'),
-      { ...env, CHAMBER_SMOKE_PID: String(pid) },
-      { signal },
-    )
-  } catch {
-    throw new Error('could not ask the packaged Windows main window to close')
-  }
-}
+// Ask the same trusted document we inspected to close its owning BrowserWindow.
+// Wait for actual process exit and ledger retirement independently of this call.
+export const CLOSE_PAGE = `(async () => {
+  const bridge = window.dshChamber
+  if (bridge?.controlPlaneUrl !== location.origin || location.href !== location.origin + '/') return 'wrong-page'
+  const { settings } = await bridge.settings.get()
+  if (settings?.windowCloseBehavior !== 'quit' || settings.quitConfirmation !== false) return 'wrong-settings'
+  // Acknowledge the request before the web contents and CDP socket disappear.
+  setTimeout(() => window.close(), 50)
+  return 'requested'
+})()`
 
 async function forceCleanup(child, exited, root, env) {
   // Terminate the spawned app tree while the child handle proves ownership.
@@ -314,28 +297,39 @@ async function forceCleanup(child, exited, root, env) {
   // live command lines carrying this exact temporary profile (e.g. --patch).
   // A PID file alone is never authority to signal a potentially reused PID.
   try {
-    await powershell(
-      [
-        "$ErrorActionPreference = 'Stop'",
-        'function Get-SmokeProcesses {',
-        '  Get-CimInstance Win32_Process | Where-Object {',
-        '    $_.CommandLine -and $_.CommandLine.IndexOf($env:CHAMBER_SMOKE_ROOT, [System.StringComparison]::OrdinalIgnoreCase) -ge 0',
-        '  }',
-        '}',
-        'foreach ($item in @(Get-SmokeProcesses)) {',
-        "  $live = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $item.ProcessId)",
-        '  if ($live -and $live.CreationDate -eq $item.CreationDate) {',
-        "    & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $item.ProcessId /T /F *> $null",
-        '  }',
-        '}',
-        'for ($attempt = 0; $attempt -lt 10; $attempt++) {',
-        '  if (@(Get-SmokeProcesses).Count -eq 0) { exit 0 }',
-        '  Start-Sleep -Milliseconds 200',
-        '}',
-        'exit 1',
-      ].join('\n'),
-      { ...env, CHAMBER_SMOKE_ROOT: root },
-    )
+    const psHome = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0')
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      'function Get-SmokeProcesses {',
+      '  Get-CimInstance Win32_Process | Where-Object {',
+      '    $_.CommandLine -and $_.CommandLine.IndexOf($env:CHAMBER_SMOKE_ROOT, [System.StringComparison]::OrdinalIgnoreCase) -ge 0',
+      '  }',
+      '}',
+      'foreach ($item in @(Get-SmokeProcesses)) {',
+      "  $live = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $item.ProcessId)",
+      '  if ($live -and $item.CreationDate -and $live.CreationDate -eq $item.CreationDate) {',
+      "    & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $item.ProcessId /T /F *> $null",
+      '  }',
+      '}',
+      'for ($attempt = 0; $attempt -lt 10; $attempt++) {',
+      '  if (@(Get-SmokeProcesses).Count -eq 0) { exit 0 }',
+      '  Start-Sleep -Milliseconds 200',
+      '}',
+      'exit 1',
+    ].join('\n')
+    // Run the controller outside the isolated app profile. Never forward CI
+    // credentials to the process inspecting the disposable VM.
+    const profile = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+      /^(?:userprofile|appdata|localappdata|homedrive|homepath|temp|tmp)$/iu.test(key),
+    ))
+    const cleanup = execFile(join(psHome, 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...env, ...profile, PSModulePath: join(psHome, 'Modules'), CHAMBER_SMOKE_ROOT: root },
+      timeout: 15_000,
+      windowsHide: true,
+    })
+    // Windows PowerShell can wait for EOF on a redirected input pipe.
+    cleanup.child.stdin?.end()
+    await cleanup
   } catch {
     throw new Error('could not prove isolated Windows smoke processes were cleaned up')
   }
@@ -413,7 +407,7 @@ async function runWindowsAppSmoke(appDir) {
 
     console.log('windows-app-smoke: local host ready and ownership verified')
     let last = null
-    await poll(
+    const mainPage = await poll(
       async () => {
         if (exit) throw new Error('packaged app exited before renderer and bridge checks completed')
         const endpoint = await pageEndpoint()
@@ -421,7 +415,7 @@ async function runWindowsAppSmoke(appDir) {
         if (endpoint === null) return null
         last = await evaluatePage(endpoint, bootSignal)
         renderer = last?.page ?? 'no-response'
-        return rendererReady(last)
+        return rendererReady(last) ? endpoint : null
       },
       bootSignal,
       () => {
@@ -433,7 +427,10 @@ async function runWindowsAppSmoke(appDir) {
     console.log('windows-app-smoke: visible local shell and desktop bridge IPC verified')
 
     const quitSignal = AbortSignal.any([interrupt.signal, AbortSignal.timeout(EXIT_TIMEOUT_MS)])
-    await closeMainWindow(child.pid, env, quitSignal)
+    const close = await evaluatePage(mainPage, quitSignal, CLOSE_PAGE)
+    if (close === 'wrong-settings') throw new Error('app did not load the isolated window close settings')
+    if (close !== 'requested') throw new Error('could not request close on the verified main page')
+    console.log('windows-app-smoke: quit settings verified and normal window close requested')
     const result = await poll(
       () => exit,
       quitSignal,

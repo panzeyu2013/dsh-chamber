@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { normalize, stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
+import { readSettingsFile } from '../../chamber-settings.ts'
 import { sshCredentialBinding } from '../../credential-binding.ts'
 import { acquireHostRootLease } from '../../host-root-lease.ts'
 import { resolveGatewaySecretMirrorPath } from '../../host-assembly.ts'
@@ -147,6 +148,22 @@ test('SSH 密码 store：win32 无 DPAPI 时拒绝新明文；旧明文保留可
     assert.equal(readFileSync(file, 'utf8'), legacy, 'DPAPI 不可用时绝不重写明文镜像')
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('existing window close settings survive repeated reads without being quarantined', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'chamber-close-settings-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = path.join(root, 'chamber-settings.json')
+  const json = JSON.stringify({ windowCloseBehavior: 'quit', quitConfirmation: false })
+  writeFileSync(file, json)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const loaded = readSettingsFile(file)
+    assert.equal(loaded.state, 'ok', loaded.notice ?? 'expected saved settings')
+    assert.equal(loaded.settings.windowCloseBehavior, 'quit')
+    assert.equal(loaded.settings.quitConfirmation, false)
+    assert.equal(readFileSync(file, 'utf8'), json)
+    assert.equal(existsSync(file + '.corrupt'), false)
   }
 })
 
