@@ -1010,12 +1010,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     )
     // onLocalStateChange 订阅：degraded/restarting/error/restart-exhausted → 关 known-good 候选健康窗口；restart-exhausted → 自动回退事务。
     planeInstance.onLocalStateChange(snapshot => {
-      if (
-        snapshot.status === 'degraded' ||
-        snapshot.status === 'restarting' ||
-        snapshot.status === 'error' ||
-        snapshot.status === 'restart-exhausted'
-      ) {
+      if (!runtimeManagementSupported) return
+      if (['degraded', 'restarting', 'error', 'restart-exhausted'].includes(snapshot.status)) {
         try {
           resetCandidateHealthWindow(runtimeBaseDir)
         } catch (error) {

@@ -16,7 +16,7 @@ import {
   verifyWindowsPack,
   verifyWindowsSigner,
 } from './verify-windows-pack.mjs'
-import { assertSmokeRunner, CHECK_PAGE, discoverSmokeTarget, rendererReady, smokeDiagnostics, smokeLaunchEnvironment, smokePorts } from './windows-app-smoke.mjs'
+import { assertSmokeRunner, CHECK_PAGE, discoverSmokeTarget, rendererReady, runtimeFailure, smokeDiagnostics, smokeLaunchEnvironment, smokePorts } from './windows-app-smoke.mjs'
 import { planWindowsSigningPreflight } from './windows-signing-preflight.mjs'
 import { NATIVE_TEXTURE_NAMES, inspectPeFile, isAllowedWindowsRuntimePe, nativeTextureRecord, peMachine, sha256Hex } from './native-texture-records.mjs'
 import {
@@ -599,6 +599,15 @@ test('packaged app smoke requires hosted Windows and isolates the application en
   for (const key of ['DSH_CHAMBER_DSH_PATH', 'GITHUB_TOKEN', 'WIN_CSC_KEY_PASSWORD', 'NODE_OPTIONS', 'ELECTRON_RUN_AS_NODE']) {
     assert.equal(env[key], undefined, key)
   }
+})
+
+test('quarantined runtime diagnostics distinguish terminal failure and never print raw IPC text', () => {
+  const blocked = { runtimeBlocked: true, runtimeBlockedReason: 'credentials /private/home' }
+  assert.equal(runtimeFailure(null), null)
+  assert.equal(runtimeFailure({ ...blocked, phase: 'idle' }), null)
+  assert.equal(runtimeFailure({ ...blocked, phase: 'failed' }), 'unclassified')
+  assert.equal(runtimeFailure({ ...blocked, phase: 'failed', runtimeBlockedReason: 'EPERM at private/path' }), 'EPERM')
+  assert.equal(runtimeFailure({ ...blocked, phase: 'failed', runtimeBlockedReason: 'settings/describe: private' }), 'settings/describe')
 })
 
 test('packaged smoke reports only known startup marks and fixed failure categories', t => {

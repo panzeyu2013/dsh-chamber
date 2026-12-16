@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
@@ -48,6 +48,8 @@ function harness(userData: string, options: {
   localProcessAlive?: boolean
   builtinDshWorkspace?: string | null
   writersQuiescent?: boolean
+  runtimeManagementSupported?: boolean
+  runStorePruneIfNeeded?: () => Promise<void>
   fence?: RuntimeOperationFence
   stopLocal?: () => Promise<void>
   runtimeProbeCall?: RuntimeProbeCall
@@ -85,16 +87,47 @@ function harness(userData: string, options: {
     shellVersion: SHELL_VERSION,
     bundledVersion: BUILTIN_VERSION,
     envOverrideActive: options.envOverrideActive === true,
-    runtimeManagementSupported: true,
+    runtimeManagementSupported: options.runtimeManagementSupported ?? true,
     runtimeBootstrapFailure: null,
     bootstrapMetadataCorrupt: false,
     pnpmEntry: '/nonexistent/pnpm',
     runtimeNodeExecutor: () => ({ file: process.execPath, args: [], env: {} }),
-    runStorePruneIfNeeded: async () => {},
+    runStorePruneIfNeeded: options.runStorePruneIfNeeded ?? (async () => {}),
     runtimeProbeCall: options.runtimeProbeCall,
   })
   return { run: host.runRuntimeStartup, state, startCalls: () => startCalls, host }
 }
+
+test('read-only runtime startup probes the bundled host without creating a writable runtime store', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'chamber-readonly-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const builtin = join(root, 'builtin')
+  mkdirSync(builtin)
+  writeFileSync(join(builtin, 'package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh': BUILTIN_VERSION } }))
+  let prunes = 0
+  for (const pass of [true, false]) {
+    const h = harness(root, {
+      runtimeManagementSupported: false,
+      builtinDshWorkspace: builtin,
+      runStorePruneIfNeeded: async () => { prunes++ },
+      runtimeProbeCall: async (_base, method) => {
+        if (method === 'commands/execute') throw Object.assign(new Error('missing'), { code: 'session/not-found' })
+        return { result: { value: method === 'settings/describe' ? { namespaces: [], hasDocument: pass } : true } }
+      },
+    })
+    try {
+      await h.host.refreshRuntimeEvidence()
+      await h.run()
+      assert.equal(h.startCalls(), 1)
+      assert.equal(h.host.canExposeLocal(), pass, h.state.startBlockedReason)
+      assert.equal(h.host.runtimeInstance.getState().managementSupported, false)
+      assert.equal(existsSync(join(root, 'dsh-runtime')), false)
+      assert.equal(prunes, 0)
+    } finally {
+      h.host.dispose()
+    }
+  }
+})
 
 test('M02 T10: a pending target below the builtin floor is refused before any spawn', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'dsh-host-floor-'))

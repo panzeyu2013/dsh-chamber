@@ -91,13 +91,13 @@
     },
     {
       "path": "packages/desktop/runtime-startup-host.ts",
-      "lines": 1395,
+      "lines": 1394,
       "target": 500,
       "note": "createRuntimeStartupHost function budget (file proxy)"
     },
     {
       "path": "packages/desktop/host-assembly.ts",
-      "lines": 1121,
+      "lines": 1117,
       "target": 991,
       "note": "Composition root: exit leg, committed registry transition and the status/verified factory (host-transport-subscriptions.ts) are separate; the six shared closure states stay owned here. Target 991; no further extraction planned. +42 (2026-12 Windows Electron revival, ADR-0007/design 23): win32 startup ACL tightening before credential reads (applyWindowsStartupAclTightening) lives at the composition root; review-justified raise."
     },

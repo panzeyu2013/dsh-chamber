@@ -150,7 +150,7 @@ async function fetchLocalJson(url, signal) {
   return null
 }
 
-function evaluatePage(endpoint, signal) {
+function evaluatePage(endpoint, signal, expression = CHECK_PAGE) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
   return new Promise(resolveResult => {
     if (deadline.aborted) {
@@ -174,7 +174,7 @@ function evaluatePage(endpoint, signal) {
           JSON.stringify({
             id: 1,
             method: 'Runtime.evaluate',
-            params: { expression: CHECK_PAGE, returnByValue: true, awaitPromise: true },
+            params: { expression, returnByValue: true, awaitPromise: true },
           }),
         ),
       { once: true },
@@ -233,8 +233,25 @@ const BOOT_STAGES = [
 const FAILURE_CODES = [
   'ERR_MODULE_NOT_FOUND', 'ERR_UNKNOWN_FILE_EXTENSION', 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
   'ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_DLOPEN_FAILED', 'MODULE_NOT_FOUND',
-  'SyntaxError', 'ReferenceError', 'TypeError', 'EACCES', 'EPERM', 'EADDRINUSE', 'ENOENT',
+  'SyntaxError', 'ReferenceError', 'TypeError', 'EACCES', 'EPERM', 'EADDRINUSE', 'ENOENT', 'EISDIR', 'EBADF', 'EINVAL', 'ENOTDIR', 'EBUSY', 'ENOSPC',
 ]
+
+// Public health hides a quarantined candidate. Query the desktop's separate
+// runtime verdict without publishing its free-form text.
+const RUNTIME_CHECK = 'window.dshChamber?.runtime?.state()'
+const RUNTIME_FAILURES = [
+  ...FAILURE_CODES, 'port-busy', 'child-exit', 'listen-timeout', 'spawn-error', 'identity-probe', 'auth-bootstrap',
+  'runtime compatibility probes failed', 'clientGraph/graph', 'settings/describe', 'data.settings',
+  'gitWorktree/previewCreate', 'archiveCleanup/probe', 'openInApp/probe', 'commands/execute',
+  'runtime current pointer', 'no readable exact dsh version', 'workspace not found', 'managed Web profile startup failed',
+  'dsh failed to start', 'dsh CLI entry', '写进程', '元数据', '数据恢复', 'private state', 'seed', 'patch',
+]
+
+export function runtimeFailure(state) {
+  if (state?.runtimeBlocked !== true || state.phase !== 'failed') return null
+  const reason = typeof state.runtimeBlockedReason === 'string' ? state.runtimeBlockedReason : ''
+  return RUNTIME_FAILURES.filter(key => reason.includes(key)).join(',') || 'unclassified'
+}
 
 export function smokeDiagnostics(userData, host, renderer, failureCode) {
   let log = ''
@@ -265,7 +282,7 @@ async function closeMainWindow(pid, env, signal) {
   try {
     await powershell(
       [
-        '$ErrorActionPreference = "Stop"',
+        "$ErrorActionPreference = 'Stop'",
         '$main = Get-Process -Id ([int]$env:CHAMBER_SMOKE_PID)',
         'if (!$main.CloseMainWindow()) { exit 1 }',
       ].join('\n'),
@@ -299,16 +316,16 @@ async function forceCleanup(child, exited, root, env) {
   try {
     await powershell(
       [
-        '$ErrorActionPreference = "Stop"',
+        "$ErrorActionPreference = 'Stop'",
         'function Get-SmokeProcesses {',
         '  Get-CimInstance Win32_Process | Where-Object {',
         '    $_.CommandLine -and $_.CommandLine.IndexOf($env:CHAMBER_SMOKE_ROOT, [System.StringComparison]::OrdinalIgnoreCase) -ge 0',
         '  }',
         '}',
         'foreach ($item in @(Get-SmokeProcesses)) {',
-        '  $live = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $item.ProcessId)',
+        "  $live = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $item.ProcessId)",
         '  if ($live -and $live.CreationDate -eq $item.CreationDate) {',
-        '    & (Join-Path $env:SystemRoot "System32/taskkill.exe") /PID $item.ProcessId /T /F *> $null',
+        "    & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $item.ProcessId /T /F *> $null",
         '  }',
         '}',
         'for ($attempt = 0; $attempt -lt 10; $attempt++) {',
@@ -367,6 +384,10 @@ async function runWindowsAppSmoke(appDir) {
 
     const origin = `http://${LOOPBACK}:${port}`
     const bootSignal = AbortSignal.any([interrupt.signal, AbortSignal.timeout(BOOT_TIMEOUT_MS)])
+    const pageEndpoint = async () => discoverSmokeTarget(
+      await fetchLocalJson(`http://${LOOPBACK}:${debugPort}/json/list`, bootSignal), origin, debugPort,
+    )
+    let nextRuntimeCheck = Date.now() + 5_000
     const hostPid = await poll(
       async () => {
         if (exit) throw new Error('packaged app exited before local dsh was ready')
@@ -374,6 +395,14 @@ async function runWindowsAppSmoke(appDir) {
         if (health?.dsh) host = health.dsh.status
         if (typeof health?.dsh?.error === 'string') {
           failureCode ??= FAILURE_CODES.find(key => health.dsh.error.includes(key))
+        }
+        if ((host === 'starting' || host === 'error') && Date.now() >= nextRuntimeCheck) {
+          nextRuntimeCheck = Date.now() + 5_000
+          const endpoint = await pageEndpoint()
+          if (endpoint !== null) {
+            const failure = runtimeFailure(await evaluatePage(endpoint, bootSignal, RUNTIME_CHECK))
+            if (failure !== null) throw new Error('managed runtime startup blocked: ' + failure)
+          }
         }
         if (health?.dsh?.status !== 'ready' || !Number.isSafeInteger(health.dsh.port)) return null
         return findManagedHost(userData, child.pid, health.dsh.port)
@@ -387,8 +416,7 @@ async function runWindowsAppSmoke(appDir) {
     await poll(
       async () => {
         if (exit) throw new Error('packaged app exited before renderer and bridge checks completed')
-        const targets = await fetchLocalJson(`http://${LOOPBACK}:${debugPort}/json/list`, bootSignal)
-        const endpoint = discoverSmokeTarget(targets, origin, debugPort)
+        const endpoint = await pageEndpoint()
         renderer = 'no-target'
         if (endpoint === null) return null
         last = await evaluatePage(endpoint, bootSignal)
@@ -422,9 +450,10 @@ async function runWindowsAppSmoke(appDir) {
     try {
       if (child?.pid !== undefined) await forceCleanup(child, () => exit, root, env)
       removeProfile()
-    } catch {
+    } catch (cleanupError) {
       // Never hide a boot failure behind a secondary teardown failure.
-      console.error('windows-app-smoke: isolated profile cleanup could not be verified')
+      const code = FAILURE_CODES.find(key => key === cleanupError.code)
+      console.error('windows-app-smoke: isolated profile cleanup could not be verified: ' + (code ?? 'process-check'))
     }
     throw error
   } finally {

@@ -600,6 +600,15 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
     }
   }
 
+  const scheduleMaintenance = (pruneSnapshots: boolean) => {
+    if (!runtimeManagementSupported) return
+    void runStorePruneIfNeeded()
+    if (pruneSnapshots)
+      void runSnapshotMaintenance().catch(error => {
+        console.error(`[${logTag}] dsh runtime snapshot maintenance failed:`, sanitizeErrorText(describeError(error)))
+      })
+  }
+
   const publishApplyOutcome = async (
     outcome: NonNullable<StartupResult['applyOutcome']>,
     targetVersion: string | null,
@@ -852,9 +861,9 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
       setRuntimeGate(true, '正在确认 dsh 运行时与数据恢复状态')
       operationLease = await writerFence.acquire('runtime:startup', hostState.operationAbort.signal)
 
-      // A persisted wall clock is not uptime: close every candidate health window
-      // before the first probe of this transaction; a successful probe opens a fresh one.
-      resetCandidateHealthWindow(runtimeBaseDir)
+      // Reset candidate uptime before probing. Read-only hosts cannot promote candidates
+      // and even an empty reset would create and fsync a runtime directory on Windows.
+      if (runtimeManagementSupported) resetCandidateHealthWindow(runtimeBaseDir)
 
       if (runtimeBootstrapFailure !== null) {
         await publishBlockedStartup(runtimeBootstrapFailure)
@@ -1116,10 +1125,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         operationLease?.release()
         hostState.operationAbort = null
         hostState.operation = null
-        void runStorePruneIfNeeded()
-        void runSnapshotMaintenance().catch(error => {
-          console.error(`[${logTag}] dsh runtime snapshot maintenance failed:`, sanitizeErrorText(describeError(error)))
-        })
+        scheduleMaintenance(true)
       })
     hostState.operation = operation
     return operation
@@ -1211,14 +1217,7 @@ export function createRuntimeStartupHost(host: RuntimeStartupHostDeps) {
         operationLease?.release()
         hostState.operationAbort = null
         hostState.operation = null
-        void runStorePruneIfNeeded()
-        if (rollbackBegun)
-          void runSnapshotMaintenance().catch(error => {
-            console.error(
-              `[${logTag}] dsh runtime snapshot maintenance failed:`,
-              sanitizeErrorText(describeError(error)),
-            )
-          })
+        scheduleMaintenance(rollbackBegun)
       })
     hostState.operation = operation
     return operation
