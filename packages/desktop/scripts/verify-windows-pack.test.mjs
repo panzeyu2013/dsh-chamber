@@ -16,7 +16,7 @@ import {
   verifyWindowsPack,
   verifyWindowsSigner,
 } from './verify-windows-pack.mjs'
-import { assertSmokeRunner, CHECK_PAGE, discoverSmokeTarget, rendererReady, smokeLaunchEnvironment, smokePorts } from './windows-app-smoke.mjs'
+import { assertSmokeRunner, CHECK_PAGE, discoverSmokeTarget, rendererReady, smokeDiagnostics, smokeLaunchEnvironment, smokePorts } from './windows-app-smoke.mjs'
 import { planWindowsSigningPreflight } from './windows-signing-preflight.mjs'
 import { NATIVE_TEXTURE_NAMES, inspectPeFile, isAllowedWindowsRuntimePe, nativeTextureRecord, peMachine, sha256Hex } from './native-texture-records.mjs'
 import {
@@ -599,6 +599,17 @@ test('packaged app smoke requires hosted Windows and isolates the application en
   for (const key of ['DSH_CHAMBER_DSH_PATH', 'GITHUB_TOKEN', 'WIN_CSC_KEY_PASSWORD', 'NODE_OPTIONS', 'ELECTRON_RUN_AS_NODE']) {
     assert.equal(env[key], undefined, key)
   }
+})
+
+test('packaged smoke reports only known startup marks and fixed failure categories', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chamber-smoke-log-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  assert.equal(smokeDiagnostics(dir, 'secret', 'secret', 'secret'),
+    'stages=none host=unreachable page=not-checked error=none')
+  write(join(dir, 'logs', 'shell.log'),
+    '[perf] boot when-ready +15ms\n[perf] boot sensitive-value +30ms\nERR_MODULE_NOT_FOUND private-file\n')
+  assert.equal(smokeDiagnostics(dir, 'error', 'no-target'),
+    'stages=when-ready host=error page=no-target error=ERR_MODULE_NOT_FOUND')
 })
 
 test('the packaged control plane and local DevTools use distinct ephemeral ports', async () => {

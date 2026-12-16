@@ -224,11 +224,40 @@ function pidExists(pid) {
   }
 }
 
+// Report only fixed labels. App output can include URLs, paths or credentials.
+const BOOT_STAGES = [
+  'when-ready', 'precreate-main-window', 'host-assembly', 'control-plane-started', 'controlPlaneReady',
+  'shortcut-protocol', 'tray-and-deep-link', 'create-main-window', 'ready-to-show', 'first-frame',
+  'did-finish-load', 'pageReady',
+]
+const FAILURE_CODES = [
+  'ERR_MODULE_NOT_FOUND', 'ERR_UNKNOWN_FILE_EXTENSION', 'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
+  'ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_DLOPEN_FAILED', 'MODULE_NOT_FOUND',
+  'SyntaxError', 'ReferenceError', 'TypeError', 'EACCES', 'EPERM', 'EADDRINUSE', 'ENOENT',
+]
+
+export function smokeDiagnostics(userData, host, renderer, failureCode) {
+  let log = ''
+  try {
+    log = readFileSync(join(userData, 'logs', 'shell.log'), 'utf8')
+  } catch { /* startup can fail before the log is configured */ }
+  const marks = BOOT_STAGES.filter(stage => log.includes('[perf] boot ' + stage + ' +'))
+  const code = FAILURE_CODES.find(key => key === failureCode || log.includes(key)) ?? 'none'
+  const state = ['stopped', 'starting', 'ready', 'degraded', 'restarting', 'error'].includes(host) ? host : 'unreachable'
+  const page = ['no-target', 'no-response', 'loading', 'ready', 'fatal', 'boot-gap'].includes(renderer) ? renderer : 'not-checked'
+  return 'stages=' + (marks.join(',') || 'none') + ' host=' + state + ' page=' + page + ' error=' + code
+}
+
 function powershell(script, env, options = {}) {
   return execFile(
     join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-    { env, timeout: 15_000, windowsHide: true, ...options },
+    // The app environment intentionally drops PowerShell's module search path.
+    // The cleanup controller only needs the system CimCmdlets module.
+    {
+      env: { ...env, PSModulePath: join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') },
+      timeout: 15_000, windowsHide: true, ...options,
+    },
   )
 }
 
@@ -277,12 +306,16 @@ async function forceCleanup(child, exited, root, env) {
         '  }',
         '}',
         'foreach ($item in @(Get-SmokeProcesses)) {',
-        '  $live = Get-CimInstance Win32_Process -Filter "ProcessId=$($item.ProcessId)"',
-        '  if ($live.CreationDate -eq $item.CreationDate) {',
+        '  $live = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $item.ProcessId)',
+        '  if ($live -and $live.CreationDate -eq $item.CreationDate) {',
         '    & (Join-Path $env:SystemRoot "System32/taskkill.exe") /PID $item.ProcessId /T /F *> $null',
         '  }',
         '}',
-        'if (@(Get-SmokeProcesses).Count -ne 0) { exit 1 }',
+        'for ($attempt = 0; $attempt -lt 10; $attempt++) {',
+        '  if (@(Get-SmokeProcesses).Count -eq 0) { exit 0 }',
+        '  Start-Sleep -Milliseconds 200',
+        '}',
+        'exit 1',
       ].join('\n'),
       { ...env, CHAMBER_SMOKE_ROOT: root },
     )
@@ -305,7 +338,10 @@ async function runWindowsAppSmoke(appDir) {
   for (const signal of signals) process.on(signal, onInterrupt)
   let child
   let exit
-  let successful = false
+  let host
+  let renderer
+  let failureCode
+  const removeProfile = () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   try {
     for (const dir of [userData, env.APPDATA, env.LOCALAPPDATA, env.USERPROFILE, env.TEMP]) mkdirSync(dir)
     writeFileSync(join(userData, 'chamber-settings.json'), JSON.stringify(SMOKE_CLOSE_SETTINGS))
@@ -317,8 +353,11 @@ async function runWindowsAppSmoke(appDir) {
         '--remote-debugging-port=' + debugPort,
         '--proxy-server=' + OFFLINE_PROXY,
       ],
-      { cwd: root, env, stdio: 'ignore' },
+      { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] },
     )
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      failureCode ??= FAILURE_CODES.find(key => chunk.includes(key))
+    })
     child.once('error', () => {
       exit = { spawnFailed: true }
     })
@@ -332,6 +371,10 @@ async function runWindowsAppSmoke(appDir) {
       async () => {
         if (exit) throw new Error('packaged app exited before local dsh was ready')
         const health = await fetchLocalJson(origin + '/health', bootSignal)
+        if (health?.dsh) host = health.dsh.status
+        if (typeof health?.dsh?.error === 'string') {
+          failureCode ??= FAILURE_CODES.find(key => health.dsh.error.includes(key))
+        }
         if (health?.dsh?.status !== 'ready' || !Number.isSafeInteger(health.dsh.port)) return null
         return findManagedHost(userData, child.pid, health.dsh.port)
       },
@@ -339,14 +382,17 @@ async function runWindowsAppSmoke(appDir) {
       () => 'timed out waiting for a ready, isolated managed dsh host',
     )
 
+    console.log('windows-app-smoke: local host ready and ownership verified')
     let last = null
     await poll(
       async () => {
         if (exit) throw new Error('packaged app exited before renderer and bridge checks completed')
         const targets = await fetchLocalJson(`http://${LOOPBACK}:${debugPort}/json/list`, bootSignal)
         const endpoint = discoverSmokeTarget(targets, origin, debugPort)
+        renderer = 'no-target'
         if (endpoint === null) return null
         last = await evaluatePage(endpoint, bootSignal)
+        renderer = last?.page ?? 'no-response'
         return rendererReady(last)
       },
       bootSignal,
@@ -371,15 +417,20 @@ async function runWindowsAppSmoke(appDir) {
       quitSignal,
       () => 'local dsh process or its ledger survived app quit',
     )
-    successful = true
-  } finally {
+  } catch (error) {
+    console.error('windows-app-smoke: ' + smokeDiagnostics(userData, host, renderer, failureCode))
     try {
-      if (!successful && child?.pid !== undefined) await forceCleanup(child, () => exit, root, env)
-      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-    } finally {
-      for (const signal of signals) process.off(signal, onInterrupt)
+      if (child?.pid !== undefined) await forceCleanup(child, () => exit, root, env)
+      removeProfile()
+    } catch {
+      // Never hide a boot failure behind a secondary teardown failure.
+      console.error('windows-app-smoke: isolated profile cleanup could not be verified')
     }
+    throw error
+  } finally {
+    for (const signal of signals) process.off(signal, onInterrupt)
   }
+  removeProfile()
 }
 
 if (isCliEntry(import.meta.url)) {
