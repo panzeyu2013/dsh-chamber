@@ -25,11 +25,16 @@ import { join } from 'node:path'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { connect } from 'node:net'
+import { createServer as createHttpServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { HTML_PREVIEW_META, HTML_PREVIEW_PATH, HTML_PREVIEW_READY } from '@dsh-chamber/dsh-chamber-wire/html-preview'
 import { createControlPlane } from '../../src/index.ts'
 import { createStaticServing } from '../../src/static-serving.ts'
+import { clearAuthCookie, registerAuthCookie } from '../../src/browser-auth-cookie.ts'
+import { OAUTH_CALLBACK_PATH, planOAuthCallbackRequest } from '../../src/oauth-callback.ts'
 import type { ApiRequest, ApiResponse } from '../../src/api.ts'
-import { fakeWire } from '../support/utils.ts'
+import { fakeWire, waitFor } from '../support/utils.ts'
+import { fakeHttpRequest, fakeRequest, fakeResponse, proxyFor, sleep } from '../support/proxy-fakes.ts'
 
 const silentLogger = { log() {}, warn() {}, error() {} }
 
@@ -914,5 +919,249 @@ test('createControlPlane rejects an invalid frameSources list at construction', 
     )
   } finally {
     rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+// ---- official web account login closure: root /oauth/callback (local only) ----
+
+/** A fake managed-dsh host that records the forwarded callback request. */
+async function startFakeOAuthHost(response: { status: number; headers?: Record<string, string>; body?: string }) {
+  const seen: Array<{ method: string | undefined; url: string | undefined; headers: Record<string, string | string[] | undefined> }> = []
+  const server = createHttpServer((req, res) => {
+    seen.push({ method: req.method, url: req.url, headers: req.headers })
+    res.writeHead(response.status, response.headers ?? { 'content-type': 'text/plain' })
+    res.end(response.body ?? '')
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve())
+  })
+  const port = (server.address() as AddressInfo).port
+  let closing: Promise<void> | undefined
+  return {
+    seen,
+    port,
+    close: () => (closing ??= new Promise<void>(resolve => {
+      server.closeAllConnections?.()
+      server.close(() => resolve())
+    })),
+  }
+}
+
+/** Decode a chunked raw response body (writeError uses writeHead+end without content-length). */
+function rawBodyText(response: RawResponse): string {
+  const chunked = /chunked/iu.test(response.headers['transfer-encoding'] ?? '')
+  if (!chunked) return response.body.toString('utf8')
+  let out = ''
+  let offset = 0
+  while (offset < response.body.length) {
+    const lineEnd = response.body.indexOf('\r\n', offset)
+    if (lineEnd === -1) break
+    const size = Number.parseInt(response.body.subarray(offset, lineEnd).toString('latin1'), 16)
+    if (!Number.isFinite(size) || size === 0) break
+    out += response.body.subarray(lineEnd + 2, lineEnd + 2 + size).toString('utf8')
+    offset = lineEnd + 2 + size + 2
+  }
+  return out
+}
+
+test('planOAuthCallbackRequest accepts only GET /oauth/callback with a loopback Host', () => {
+  const base = { method: 'GET', pathname: OAUTH_CALLBACK_PATH, search: '?code=code-1&state=state-1', host: '127.0.0.1:17500' }
+  assert.deepEqual(planOAuthCallbackRequest(base), {
+    ok: true,
+    plan: { authority: '127.0.0.1:17500', search: '?code=code-1&state=state-1' },
+  })
+  for (const host of ['localhost:17500', '[::1]:17500', 'LOCALHOST:17500']) {
+    const decision = planOAuthCallbackRequest({ ...base, host })
+    assert.equal(decision.ok, true, host)
+    if (decision.ok) assert.equal(decision.plan.authority, host)
+  }
+  assert.deepEqual(
+    planOAuthCallbackRequest({ ...base, method: 'POST' }),
+    { ok: false, rejection: { status: 405, code: 'method_not_allowed', message: 'oauth callback requires GET', allow: 'GET' } },
+  )
+  for (const host of [undefined, [], 'evil.example:17500', 'localhost', 'localhost:0', 'user@localhost:17500', 'localhost:17500/path', '127.0.0.2:17500']) {
+    const decision = planOAuthCallbackRequest({ ...base, host: host as never })
+    assert.equal(decision.ok, false, JSON.stringify(host))
+    if (!decision.ok) assert.equal(decision.rejection.code, 'invalid_host', JSON.stringify(host))
+  }
+  assert.deepEqual(
+    planOAuthCallbackRequest({ ...base, pathname: '/oauth/callback/x' }),
+    { ok: false, rejection: { status: 404, code: 'not_found', message: 'not found' } },
+  )
+  assert.deepEqual(
+    planOAuthCallbackRequest({ ...base, search: '?code=' + 'a'.repeat(16 * 1024) }),
+    { ok: false, rejection: { status: 414, code: 'query_too_long', message: 'oauth callback query is too long' } },
+  )
+  for (const search of ['code=x', '?code=\u0000', '?code=x#frag']) {
+    const decision = planOAuthCallbackRequest({ ...base, search })
+    assert.equal(decision.ok, false, JSON.stringify(search))
+    if (!decision.ok) assert.equal(decision.rejection.code, 'invalid_query', JSON.stringify(search))
+  }
+})
+
+test('root /oauth/callback forwards to the local host with Host+cookie preserved and never remote/static', async () => {
+  const fixture = fixtureDist()
+  const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-oauth-state-'))
+  const local = await startFakeOAuthHost({
+    status: 302,
+    headers: {
+      location: 'https://platform.example/authorized?login_source=web',
+      'cache-control': 'no-store',
+    },
+  })
+  const remote = await startFakeOAuthHost({ status: 200, body: 'remote-must-not-be-hit' })
+  const logs: string[] = []
+  const logger = {
+    log: (message: string) => { logs.push(message) },
+    warn: (message: string) => { logs.push(message) },
+    error: (message: string) => { logs.push(message) },
+  }
+  const plane = createControlPlane({
+    port: 0,
+    stateDir,
+    webDistDir: fixture.dir,
+    logger,
+    hostGraphPackageSourceDir: join(stateDir, 'no-graph'),
+    hostGitWorktreePackageSourceDir: join(stateDir, 'no-git'),
+    hostArchiveCleanupPackageSourceDir: join(stateDir, 'no-archive'),
+    hostOpenInPackageSourceDir: join(stateDir, 'no-open-in'),
+    localConnectionDeps: {
+      spawnDsh: async () => ({ child: { on() {}, exitCode: null }, port: local.port, stop: async () => {} }),
+      probeHostIdentity: async () => true,
+    },
+  })
+  const localBase = `http://127.0.0.1:${local.port}`
+  try {
+    await plane.start()
+    registerAuthCookie(localBase, 'dsh_auth=test-cookie')
+    await plane.startLocal()
+    await waitFor(() => plane.connectionState === 'ready', 2000, 'local ready')
+    plane.registerInstanceTransport('dsh:remote', `http://127.0.0.1:${remote.port}`, undefined, { transport: 'http' })
+    const callbackPath = '/oauth/callback?code=secret-code&state=secret-state'
+    // A browser-supplied Cookie must be stripped: only the local launch-token cookie reaches the host.
+    const response = await rawRequest(plane.port!, 'GET', callbackPath, { cookie: 'dsh_auth=spoofed; attacker=1' })
+    assert.equal(response.status, 302)
+    assert.equal(response.headers.location, 'https://platform.example/authorized?login_source=web')
+    assert.equal(response.headers['cache-control'], 'no-store')
+    assert.equal(local.seen.length, 1, 'the local host receives the callback exactly once')
+    assert.equal(local.seen[0].method, 'GET')
+    assert.equal(local.seen[0].url, callbackPath, 'the callback query is preserved verbatim')
+    assert.equal(local.seen[0].headers.host, `127.0.0.1:${plane.port}`, 'the browser Host stays the callbackOrigin')
+    assert.equal(local.seen[0].headers.cookie, 'dsh_auth=test-cookie', 'the browser Cookie is replaced by the local auth cookie')
+    assert.equal(remote.seen.length, 0, 'a registered remote transport is never eligible for the root callback')
+    assert.equal(logs.some(line => line.includes('secret-code') || line.includes('secret-state')), false, 'code/state never enter logs')
+
+    const seenBeforeBadHost = local.seen.length
+    const badHost = await rawRequest(plane.port!, 'GET', callbackPath, {}, 'evil.example:1234')
+    assert.equal(badHost.status, 400)
+    assert.equal(JSON.parse(rawBodyText(badHost)).code, 'invalid_host')
+    assert.equal(local.seen.length, seenBeforeBadHost, 'an invalid Host never reaches the local host')
+
+    const post = await rawRequest(plane.port!, 'POST', callbackPath)
+    assert.equal(post.status, 405)
+    assert.equal(post.headers.allow, 'GET')
+    assert.equal(JSON.parse(rawBodyText(post)).code, 'method_not_allowed')
+    assert.equal(local.seen.length, seenBeforeBadHost, 'non-GET never reaches the local host')
+    assert.equal(logs.some(line => line.includes('secret-code') || line.includes('secret-state')), false, 'rejected requests log no callback secrets')
+
+    // Upstream failure: closing the local host makes the forward fail. The failure log
+    // must stay fixed/safe — no query (code/state/token), path or browser cookie.
+    await local.close()
+    const failurePath = '/oauth/callback?code=failure-code&state=failure-state&token=failure-token'
+    const failed = await rawRequest(plane.port!, 'GET', failurePath, { cookie: 'dsh_auth=browser-cookie' })
+    assert.equal(failed.status, 502)
+    assert.equal(JSON.parse(rawBodyText(failed)).code, 'upstream_failed')
+    const callbackFailureLogs = logs.filter(line => line.includes('oauth-callback'))
+    assert.equal(callbackFailureLogs.length, 1, 'the failure path emitted one callback log')
+    assert.match(callbackFailureLogs[0], /^instance-proxy: upstream oauth-callback request failed: /u, 'the failure log starts with the fixed label')
+    assert.equal(callbackFailureLogs[0].includes('?'), false, 'the failure log carries no query')
+    for (const token of ['failure-code', 'failure-state', 'failure-token', 'browser-cookie', 'secret-code', 'secret-state', '?code=', 'state=']) {
+      assert.equal(logs.some(line => line.includes(token)), false, 'logger leaked ' + token + ': ' + logs.filter(line => line.includes(token)).join(' | '))
+    }
+    assert.equal(logs.some(line => line.includes('/oauth/callback')), false, 'callback path/query never enters logs')
+  } finally {
+    await plane.stop().catch(() => {})
+    clearAuthCookie(localBase)
+    await local.close()
+    await remote.close()
+    rmSync(stateDir, { recursive: true, force: true })
+    rmSync(fixture.dir, { recursive: true, force: true })
+  }
+})
+
+test('local OAuth callback upstream timeout logger exposes only fixed safe info', async () => {
+  const upstream = fakeHttpRequest(() => undefined) // hang until the upstream timeout
+  const logs: string[] = []
+  const logger = {
+    log: (message: string) => { logs.push(message) },
+    warn: (message: string) => { logs.push(message) },
+    error: (message: string) => { logs.push(message) },
+  }
+  const localBase = 'http://127.0.0.1:17510'
+  registerAuthCookie(localBase, 'dsh_auth=timeout-local-cookie')
+  const proxy = proxyFor(upstream.fn, { logger, upstreamTimeoutMs: 25 })
+  const search = '?code=timeout-code&state=timeout-state&token=timeout-token'
+  const callbackPath = '/oauth/callback' + search
+  const response = fakeResponse()
+  try {
+    await proxy.handleLocalOAuthCallback(
+      fakeRequest(callbackPath, 'GET', { host: '127.0.0.1:17500', cookie: 'dsh_auth=timeout-browser-cookie' }),
+      response,
+      new URL('http://127.0.0.1:17500' + callbackPath),
+    )
+    assert.equal(response.status, null, 'the timeout decides, not a synchronous answer')
+    await sleep(80)
+    assert.equal(response.status, 504)
+    assert.ok(response.body.includes('upstream_timeout'))
+    assert.equal(upstream.calls.length, 1)
+    assert.equal(upstream.calls[0].url.pathname, '/oauth/callback')
+    assert.equal(upstream.calls[0].url.search, search, 'the query is forwarded verbatim')
+    const upstreamHeaders = upstream.calls[0].options.headers as Record<string, string> | undefined
+    assert.equal(upstreamHeaders?.cookie, 'dsh_auth=timeout-local-cookie', 'the browser Cookie is replaced by the local auth cookie')
+    assert.ok(logs.some(line => line.includes('upstream oauth-callback request timed out')), 'the timeout path logged through the captured logger')
+    assert.deepEqual(logs, ['instance-proxy: upstream oauth-callback request timed out (25ms)'], 'the timeout log is fixed safe info only')
+    for (const token of ['timeout-code', 'timeout-state', 'timeout-token', 'timeout-browser-cookie', '?code=', 'state=']) {
+      assert.equal(logs.some(line => line.includes(token)), false, 'logger leaked ' + token + ': ' + logs.filter(line => line.includes(token)).join(' | '))
+    }
+    assert.equal(logs.some(line => line.includes('/oauth/callback')), false, 'callback path/query never enters logs')
+  } finally {
+    clearAuthCookie(localBase)
+    proxy.closeAllStreams()
+  }
+})
+
+test('root /oauth/callback fails closed without a local instance and never falls through to static or remote', async () => {
+  const fixture = fixtureDist()
+  const stateDir = mkdtempSync(join(tmpdir(), 'dsh-chamber-oauth-nolocal-state-'))
+  const remote = await startFakeOAuthHost({ status: 200, body: 'remote-must-not-be-hit' })
+  const plane = createControlPlane({
+    port: 0,
+    stateDir,
+    webDistDir: fixture.dir,
+    logger: silentLogger,
+    hostGraphPackageSourceDir: join(stateDir, 'no-graph'),
+    hostGitWorktreePackageSourceDir: join(stateDir, 'no-git'),
+    hostArchiveCleanupPackageSourceDir: join(stateDir, 'no-archive'),
+    hostOpenInPackageSourceDir: join(stateDir, 'no-open-in'),
+  })
+  try {
+    await plane.start()
+    plane.registerInstanceTransport('dsh:remote', `http://127.0.0.1:${remote.port}`, undefined, { transport: 'http' })
+    const callback = await rawRequest(plane.port!, 'GET', '/oauth/callback?code=c&state=s')
+    assert.equal(callback.status, 503)
+    const callbackText = rawBodyText(callback)
+    assert.equal(JSON.parse(callbackText).code, 'instance_unavailable')
+    assert.equal(remote.seen.length, 0)
+    // The static shell is live at the same origin; the callback must not be served as its SPA.
+    const index = await rawRequest(plane.port!, 'GET', '/')
+    assert.equal(index.status, 200)
+    assert.ok(rawBodyText(index).includes('<div id="root"></div>'))
+    assert.equal(callbackText.includes('<div id="root"></div>'), false)
+  } finally {
+    await plane.stop().catch(() => {})
+    await remote.close()
+    rmSync(stateDir, { recursive: true, force: true })
+    rmSync(fixture.dir, { recursive: true, force: true })
   }
 })

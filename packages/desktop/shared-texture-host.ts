@@ -107,6 +107,127 @@ interface LocalContext {
   provide(name: string, value: unknown): void
   get(name: string): unknown
   effect(start: () => void | (() => void)): unknown
+  inject?(deps: readonly string[], callback: (scope: LocalContext) => void): unknown
+  emit?(name: string, ...args: unknown[]): void
+}
+
+interface PreviewPreference {
+  available?: () => boolean
+  blocked?: { get(): boolean }
+}
+
+interface PreviewGateState {
+  supported: () => boolean
+  onQuery: (() => void) | undefined
+  originalAvailable: () => boolean
+}
+
+const previewGateStates = new WeakMap<object, PreviewGateState>()
+
+function emitPreviewPreferenceChange(context: { emit?(name: string, ...args: unknown[]): void }): void {
+  try {
+    context.emit?.('loader/volatile-update', [['blockPreview']])
+  } catch {
+    // The Host may be disposing, when no consumer can observe the notification.
+  }
+}
+
+function gatedBlocked(original: { get(): boolean }, state: PreviewGateState): object {
+  const descriptors = Object.getOwnPropertyDescriptors(original)
+  descriptors.get = {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: () => {
+      state.onQuery?.()
+      return Boolean(original.get() || !state.supported())
+    },
+  }
+  return Object.freeze(Object.create(Object.getPrototypeOf(original), descriptors))
+}
+
+/**
+ * Narrow the Host's CUA preview preference to the presentation capability reported by Main.
+ * The preference service is provided by the upstream CUA plugin; app-cast reads its `blocked`
+ * flag to stop preview captures and its `available` flag to expose the preview preference.
+ * Both are gated here and consumers are asked to re-read them through the upstream
+ * `loader/volatile-update` event when the gate is (re)applied or the capability changes.
+ * @param context - Host scope exposing `cuaPreviewPreference`.
+ * @param supported - Current presentation capability; read on every access.
+ * @param onQuery - Called when a consumer reads a false gate, allowing a fresh capability probe.
+ * @returns Whether a preference service was found and gated.
+ */
+export function gateCuaPreviewPreference(
+  context: { get(name: string): unknown; emit?(name: string, ...args: unknown[]): void },
+  supported: () => boolean,
+  onQuery?: () => void,
+): boolean {
+  const value = context.get('cuaPreviewPreference')
+  if (typeof value !== 'object' || value === null) return false
+  const preference = value as PreviewPreference
+  if (typeof preference.available !== 'function') return false
+  const existing = previewGateStates.get(preference)
+  if (existing !== undefined) {
+    existing.supported = supported
+    existing.onQuery = onQuery
+    emitPreviewPreferenceChange(context)
+    return true
+  }
+  const originalAvailable = preference.available
+  const originalBlocked =
+    typeof preference.blocked === 'object' &&
+    preference.blocked !== null &&
+    typeof preference.blocked.get === 'function'
+      ? preference.blocked
+      : undefined
+  const state: PreviewGateState = {
+    supported,
+    onQuery,
+    originalAvailable: originalAvailable.bind(preference),
+  }
+  try {
+    if (originalBlocked !== undefined) {
+      Object.defineProperty(preference, 'blocked', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: gatedBlocked(originalBlocked, state),
+      })
+    }
+    Object.defineProperty(preference, 'available', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: () => {
+        state.onQuery?.()
+        return state.supported() && state.originalAvailable()
+      },
+    })
+    previewGateStates.set(preference, state)
+    emitPreviewPreferenceChange(context)
+    return true
+  } catch {
+    // Restore upstream methods when a frozen or non-configurable preference cannot be wrapped.
+    try {
+      Object.defineProperty(preference, 'available', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: originalAvailable,
+      })
+    } catch {}
+    if (originalBlocked !== undefined) {
+      try {
+        Object.defineProperty(preference, 'blocked', {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: originalBlocked,
+        })
+      } catch {}
+    }
+    return false
+  }
 }
 
 // Start the private peer handshake before the web profile starts accepting
@@ -335,6 +456,9 @@ export class DesktopSharedTextureService {
   private closed = false
   private claimed: SharedTextureClaim | undefined
   private listening = false
+  private previewSupported = false
+  private previewProbe: Promise<boolean> | undefined
+  private readonly onPreviewSupportChanged: (() => void) | undefined
   private readonly receiveListener = (message: unknown): void => {
     this.receive(message)
   }
@@ -348,10 +472,12 @@ export class DesktopSharedTextureService {
     channel: SharedTextureHostChannel
     platform?: NodeJS.Platform
     loadHop?: (path: string | undefined) => SharedTextureHopAddon
+    onPreviewSupportChanged?: () => void
   }) {
     this.channel = options.channel
     this.platform = options.platform ?? process.platform
     this.loadHop = options.loadHop ?? loadSharedTextureHop
+    this.onPreviewSupportChanged = options.onPreviewSupportChanged
     // Match Cordis's Service tracker so claim() sees the scope that read the service.
     Object.defineProperty(this, cordisTracker, { value: { associate: 'sharedTexture', property: 'ctx' } })
   }
@@ -380,6 +506,7 @@ export class DesktopSharedTextureService {
     this.detach()
     this.rejectAll()
     this.claimed = undefined
+    this.setPreviewSupported(false)
   }
 
   private rejectAll(): void {
@@ -481,7 +608,7 @@ export class DesktopSharedTextureService {
   }
 
   private async capabilities(timeoutMs: number): Promise<SharedTextureCapabilities> {
-    const { supported, reason, pid, ingress } = await this.queryCapabilities(timeoutMs)
+    const { supported, reason, pid, ingress, hop } = await this.queryCapabilities(timeoutMs)
     const connection = this.connection
     const changed =
       !supported ||
@@ -489,7 +616,48 @@ export class DesktopSharedTextureService {
       connection.desktop.pid !== pid ||
       connection.desktop.ingress?.endpoint !== ingress?.endpoint
     if (connection !== undefined && changed) this.drop(connection)
+    // A usable preview needs Chromium's compositor, Main's ingress and the Host's hop addon.
+    this.setPreviewSupported(supported && hop !== undefined && ingress !== undefined && existsSync(hop.addon))
     return reason === undefined ? { supported } : { supported, reason }
+  }
+
+  private setPreviewSupported(value: boolean): void {
+    if (this.previewSupported === value) return
+    this.previewSupported = value
+    try {
+      this.onPreviewSupportChanged?.()
+    } catch {
+      // Consumer notification must not break capability probing.
+    }
+  }
+
+  /** Whether the last capability answer reported a usable presentation host and hop addon. */
+  get previewAvailable(): boolean {
+    return this.previewSupported
+  }
+
+  /**
+   * Probe Main once so the Host can report true preview availability before any capture opens.
+   * Concurrent callers share one in-flight probe; callers that observe a false gate ask again.
+   * @param timeoutMs - Deadline for the capability answer; failures stay fail-closed.
+   * @returns Whether the Host has a usable presentation path right now.
+   */
+  refreshPreviewSupport(timeoutMs = 5_000): Promise<boolean> {
+    if (this.previewProbe !== undefined) return this.previewProbe
+    const probe = this.probePreviewSupport(timeoutMs).finally(() => {
+      if (this.previewProbe === probe) this.previewProbe = undefined
+    })
+    this.previewProbe = probe
+    return probe
+  }
+
+  private async probePreviewSupport(timeoutMs: number): Promise<boolean> {
+    try {
+      await this.capabilities(timeoutMs)
+    } catch {
+      this.setPreviewSupported(false)
+    }
+    return this.previewSupported
   }
 
   private async queryCapabilities(timeoutMs: number): Promise<SharedTextureMainCapabilities> {
@@ -622,18 +790,46 @@ function prepareWindowsSharedTexture(
   }
   return (context: LocalContext) => {
     if (context.get('sharedTexture') || context.get('desktopFrameReceiver')) return
-    const service = new DesktopSharedTextureService({ channel, platform: 'win32', loadHop: options.loadHop })
+    const notify = () => emitPreviewPreferenceChange(context)
+    const service = new DesktopSharedTextureService({
+      channel,
+      platform: 'win32',
+      loadHop: options.loadHop,
+      onPreviewSupportChanged: notify,
+    })
     service.ctx = context
     service.listen()
+    let installed = false
     try {
       if (frameReceiverPath !== undefined) context.provide('desktopFrameReceiver', { path: frameReceiverPath })
       context.provide('sharedTexture', service)
       context.effect(() => () => {
         service.stop()
       })
+      installed = true
     } catch {
       service.stop()
       process.stderr.write('dsh: native application previews unavailable\n')
+    }
+    if (installed) {
+      const supported = () =>
+        frameReceiverPath !== undefined && existsSync(frameReceiverPath) && service.previewAvailable
+      const onQuery = () => {
+        void service.refreshPreviewSupport().catch(() => {})
+      }
+      // Gate an existing preference now, and gate late or replaced providers through Cordis injection.
+      gateCuaPreviewPreference(context, supported, onQuery)
+      if (typeof context.inject === 'function') {
+        try {
+          context.inject(['cuaPreviewPreference'], scope => {
+            gateCuaPreviewPreference(scope, supported, onQuery)
+            notify()
+          })
+        } catch {
+          // A scope without service injection keeps the immediate gate only.
+        }
+      }
+      void service.refreshPreviewSupport().catch(() => {})
     }
   }
 }

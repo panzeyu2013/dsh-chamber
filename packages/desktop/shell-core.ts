@@ -427,28 +427,54 @@ export function clearBadgeIntentForQuit(applyNativeClear: () => void): void {
 
 // OS 深链启动队列 + 外链打开预算器（模块级业务状态）：有界 64 条 single-flight
 // 启动队列；消费循环闭包在 installIpcHandlers 内装配（装配前到达的 VS Code 深链只
-// 入队，装配后按触发消费），quit 门 = quittingLeaf。`dsh-chamber://open` 不经过该
-// 队列——它只经装配期快照的 edges.focusMainWindow 抬升已有主窗（零新通道）。外链
+// 入队，装配后按触发消费），quit 门 = quittingLeaf。`dsh-chamber://open` 有独立有界
+// 等待队列：冷启动 argv 在 whenReady 顶层先于 IPC/主窗到达时缓冲，主窗创建完成后的
+// drainDeepLinkLaunches() 才消费（聚焦叶 = edges.focusMainWindow，零新通道）。外链
 // 统一入口 openExternally：URL 规范化 + 10s/8 次预算 + 超限 30s 冷却（log-and-drop）；
 // 宿主叶 = 装配期快照的 edges.openExternal（白名单/预算/冷却/规范化留 core，edge 只执行 open）。
 const pendingIntents = new BoundedVscodeIntentQueue(64)
+const MAX_PENDING_OPEN_INTENTS = 64
+const pendingOpenIntents: string[] = []
+let openIntentDrainReady = false
 let drainingPendingIntents = false
 /** 消费循环装配槽：installIpcHandlers 装配后赋值；null = 未装配（只入队不消费）。 */
 let drainPendingIntents: (() => void) | null = null
 
-/** 深链入队：quit 在途 ignore（不启动 VS Code）；`dsh-chamber://open` = 只抬升已有主窗
- *  （不进 VS Code 队列，聚焦叶未装配时 loud）；其余目标 single-flight；解析失败 loud。 */
+function focusOpenWindow(): void {
+  const focus = focusMainWindowLeaf
+  if (typeof focus !== 'function') {
+    console.error('[dsh-chamber] open 深链到达时 focusMainWindow 仍未装配：保留等待队列，不丢弃')
+    return
+  }
+  void focus().catch(error => {
+    console.error('[dsh-chamber] open 深链聚焦主窗口失败：', describeUnknownError(error))
+  })
+}
+
+function drainPendingOpenIntents(): void {
+  if (quittingLeaf()) {
+    pendingOpenIntents.length = 0
+    return
+  }
+  if (typeof focusMainWindowLeaf !== 'function' || pendingOpenIntents.length === 0) return
+  const queued = pendingOpenIntents.splice(0)
+  for (let index = 0; index < queued.length; index += 1) focusOpenWindow()
+}
+
+/** 深链入队：quit 在途 ignore（不启动 VS Code）；`dsh-chamber://open` = 主窗/IPC 就绪
+ *  前入有界等待队列、就绪后只抬升主窗（不进 VS Code 队列）；其余目标 single-flight；解析失败 loud。 */
 export function enqueueDeepLink(rawUrl: string): void {
   if (quittingLeaf()) return
   if (parseOpenWindowIntent(rawUrl).ok) {
-    const focus = focusMainWindowLeaf
-    if (typeof focus !== 'function') {
-      console.error('[dsh-chamber] open 深链在 IPC 装配前到达：focusMainWindow 未装配——拒绝（不静默丢弃）')
+    if (openIntentDrainReady && typeof focusMainWindowLeaf === 'function') {
+      focusOpenWindow()
       return
     }
-    void focus().catch(error => {
-      console.error('[dsh-chamber] open 深链聚焦主窗口失败：', describeUnknownError(error))
-    })
+    if (pendingOpenIntents.length >= MAX_PENDING_OPEN_INTENTS) {
+      pendingOpenIntents.shift()
+      console.warn('[dsh-chamber] open 深链等待队列已满，丢弃最旧 intent')
+    }
+    pendingOpenIntents.push(rawUrl)
     return
   }
   const parsed = parseOpenVscodeIntent(rawUrl)
@@ -469,8 +495,11 @@ export function enqueueDeepLink(rawUrl: string): void {
   drainPendingIntents?.()
 }
 
-/** 启动尾部 drain 入口（装配就绪后顺序消费冷启动 intent；未装配时 no-op）。 */
+/** 启动尾部 drain 入口（主窗创建完成、IPC 装配后顺序消费冷启动 intent并标记
+ *  open 深链就绪；未装配时 no-op）。 */
 export function drainDeepLinkLaunches(): void {
+  openIntentDrainReady = true
+  drainPendingOpenIntents()
   drainPendingIntents?.()
 }
 
@@ -482,8 +511,8 @@ const externalOpenTimes: number[] = []
 let externalOpenCooldownUntil = 0
 /** 宿主打开叶（装配期快照 deps.edges.openExternal；null = 未装配，静默跳过）。 */
 let externalOpenLeaf: ((url: string) => Promise<void>) | null = null
-/** 窗口聚焦叶（装配期快照 deps.edges.focusMainWindow；null = 未装配，loud 拒绝——
- *  open 深链不得在 IPC 装配前静默丢弃）。 */
+/** 窗口聚焦叶（装配期快照 deps.edges.focusMainWindow；open 深链在装配前入等待队列，
+ *  主窗就绪后 drain 消费）。 */
 let focusMainWindowLeaf: (() => Promise<void>) | null = null
 
 /**
@@ -555,6 +584,8 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
   externalOpenLeaf = deps.edges.openExternal
   // 窗口聚焦叶快照（open 深链：只抬升已有窗口，零新通道）。
   focusMainWindowLeaf = deps.edges.focusMainWindow
+  // If the ready drain somehow ran before assembly (tests/alternate hosts), consume queued opens now.
+  if (openIntentDrainReady) drainPendingOpenIntents()
   const {
     hostFacts,
     settingsIO,
@@ -598,6 +629,7 @@ export function installIpcHandlers(deps: ShellIpcDeps): void {
         hostFacts.trayPresent(),
         hostFacts.flavor,
         hostFacts.flavor === 'swift' && deps.ctx.nativeBetaChannelSwitch === true,
+        deps.edges.badgeCountApiAvailable(),
       ),
     }
     if (debugRuntime !== undefined) status.debugRuntime = debugRuntime

@@ -3,9 +3,9 @@
  * ShellMicrophonePermission; upstream apps/desktop/src/microphone-permissions.ts).
  *
  * Only the primary window's trusted shell main frame may request audio capture.
- * Every other permission stays on the chamber deny-by-default allowlist
- * (renderer-trust isChamberPermissionGranted). No darwin branch: macOS Electron
- * support is removed.
+ * Every other permission retains Electron's defaults (upstream microphone-permissions.ts:
+ * check returns true and request calls callback(true)); no chamber deny-by-default path.
+ * No darwin branch: macOS Electron support is removed.
  */
 import { isTrustedRendererUrl } from '../renderer-trust.ts'
 
@@ -61,7 +61,7 @@ export function isPrimaryMicrophoneContents(contents: unknown, primary: unknown)
 
 /** Request handler: only primary shell main frame, trusted shell root document, audio-only. */
 export function allowsMicrophoneRequest(facts: MicrophoneRequestFacts): boolean {
-  if (facts.permission !== 'media') return false
+  if (facts.permission !== 'media') return true
   if (!facts.isPrimaryContents || !facts.isMainFrame) return false
   if (facts.mediaTypes === undefined || facts.mediaTypes.length !== 1 || facts.mediaTypes[0] !== 'audio') return false
   if (!isTrustedRendererUrl(facts.requestingUrl, facts.controlPlaneOrigin)) return false
@@ -71,7 +71,7 @@ export function allowsMicrophoneRequest(facts: MicrophoneRequestFacts): boolean 
 
 /** Check handler: must mirror the request posture for permissions.query. */
 export function allowsMicrophoneCheck(facts: MicrophoneCheckFacts): boolean {
-  if (facts.permission !== 'media') return false
+  if (facts.permission !== 'media') return true
   if (!facts.isPrimaryContents || !facts.isMainFrame) return false
   if (facts.mediaType !== 'audio') return false
   if (!isTrustedOrigin(facts.requestingOrigin, facts.controlPlaneOrigin)) return false

@@ -78,3 +78,35 @@ test('⟨P05⟩ CSS：技术详情 details/pre 行内样式存在（P05 组件�
   assert.match(css, /\.updateTechDetails \{[\s\S]*?flex-basis: 100%;[\s\S]*?\}/);
   assert.match(css, /\.updateTechDetails pre \{[\s\S]*?white-space: pre-wrap;[\s\S]*?overflow-wrap: anywhere;[\s\S]*?\}/);
 });
+
+test('⟨账号登录入口⟩ wide triggerRow mounts the official settings.launcher for the local source and onboarding explicit/openOnboarding are wired', () => {
+  // The official account menu (Sign in / Add API key) is the persistent login
+  // entry; the composite mounts it in the wide trigger row alongside the settings
+  // trigger, matching upstream SettingsRoot's settings.launcher seat.
+  assert.match(shell, /<BridgeEntryBoundary containAll slotKey="settings\.launcher">/);
+  assert.match(shell, /slotKey="settings\.launcher"/);
+  // Fail-closed source gate: only a literal local instance renders the launcher;
+  // undefined (a missing/unbound source) and every remote id do not.
+  const launcherGate = /const accountLauncher =\s*ownSlots !== undefined && ownFace !== undefined\s*&& (chamberInstanceId === 'local') \?/.exec(shell);
+  assert.ok(launcherGate !== null, 'the launcher condition is strict chamberInstanceId === local');
+  assert.doesNotMatch(shell, /chamberInstanceId === undefined \|\| chamberInstanceId === 'local'/);
+  const launcherAllowed = new Function('ownSlots', 'ownFace', 'chamberInstanceId', `return (ownSlots !== undefined && ownFace !== undefined && ${launcherGate[1]})`);
+  assert.equal(launcherAllowed({}, {}, 'local'), true, 'the local source renders the launcher');
+  assert.equal(launcherAllowed({}, {}, undefined), false, 'undefined chamberInstanceId fails closed');
+  assert.equal(launcherAllowed({}, {}, 'ssh-box'), false, 'a remote SSH source does not render the launcher');
+  assert.equal(launcherAllowed({}, {}, 'http-box'), false, 'a remote HTTP source does not render the launcher');
+  assert.equal(launcherAllowed(undefined, {}, 'local'), false, 'no source face means no launcher');
+  assert.equal(launcherAllowed({}, undefined, 'local'), false, 'no locale/source face means no launcher');
+  assert.match(shell, /<div className=\{css\.triggerRow\}>\s*\{accountLauncher\}\s*<button/);
+  // openOnboarding closes the panel and requests the named step, which mounts
+  // even when the blank-session automatic stage is closed; completion clears it.
+  assert.match(shell, /const openOnboarding = useCallback\(\(id: string\) => \{[\s\S]*?setOpen\(false\)[\s\S]*?setRequestedOnboarding\(id\)[\s\S]*?\}, \[\]\)/);
+  assert.match(shell, /const onboardingStep =\s*requestedOnboarding !== undefined\s*\? requestedOnboardingStep\(onboardingSteps, requestedOnboarding\)\s*: onboardingStageState\.step/);
+  assert.match(shell, /explicit: requestedOnboarding !== undefined,/);
+  assert.match(shell, /setRequestedOnboarding\(undefined\)\s*setCompletedOnboarding/);
+  // The launcher receives the official owner share (settingsOpen/openSettings/openOnboarding).
+  assert.match(shell, /ownerProps=\{\{[\s\S]*?wide,[\s\S]*?settingsOpen: open,[\s\S]*?openSettings,[\s\S]*?openOnboarding,[\s\S]*?\}\}/);
+  // The narrow rail remains the single settings button; the launcher is wide-only.
+  assert.equal((shell.match(/\{accountLauncher\}/gu) ?? []).length, 1);
+  assert.equal((shell.match(/slotKey="settings\.launcher"/gu) ?? []).length, 2, 'boundary + outlet at the same single render site');
+});

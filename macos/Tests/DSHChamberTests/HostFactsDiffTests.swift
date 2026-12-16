@@ -12,6 +12,16 @@ import XCTest
 
 final class HostFactsDiffTests: XCTestCase {
 
+    /// 源码锁步用（同 PageFactsReconcileGuardTests）。
+    private func source(_ relative: String) throws -> String {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(relative)
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
     /// 模拟调用方（与 pushHostFacts 同款簿记循环）：去重判定 + 空载荷跳过。
     private func feed(
         _ changes: [String: Bool], last: inout [String: Bool],
@@ -197,7 +207,11 @@ final class HostFactsDiffTests: XCTestCase {
                 isKeyWindow: true,
                 foregroundAllowed: true,
                 appIsActive: true),
-            ["mainWindowAlive": true, "webViewContentAlive": true, "focused": true])
+            [
+                "mainWindowAlive": true, "webViewContentAlive": true, "focused": true,
+                "isPackaged": false, "trayAvailable": false,
+                "badgeCountApiAvailable": false, "notificationSupported": false,
+            ])
         XCTAssertEqual(
             MainWindowController.resetFacts(
                 isKeyWindow: false,
@@ -215,7 +229,11 @@ final class HostFactsDiffTests: XCTestCase {
             MainWindowController.resetFacts(
                 isKeyWindow: false, mainWindowAlive: false,
                 foregroundAllowed: true, appIsActive: true),
-            ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
+            [
+                "mainWindowAlive": false, "webViewContentAlive": true, "focused": false,
+                "isPackaged": false, "trayAvailable": false,
+                "badgeCountApiAvailable": false, "notificationSupported": false,
+            ])
     }
 
     /// focused 派生真值表（v3 A7）：语义对齐上游 Electron isFocused 文档「可见且聚焦」——
@@ -254,22 +272,85 @@ final class HostFactsDiffTests: XCTestCase {
             MainWindowController.resetFacts(
                 isKeyWindow: true, foregroundAllowed: true,
                 appIsActive: false),
-            ["mainWindowAlive": true, "webViewContentAlive": true, "focused": false],
+            [
+                "mainWindowAlive": true, "webViewContentAlive": true, "focused": false,
+                "isPackaged": false, "trayAvailable": false,
+                "badgeCountApiAvailable": false, "notificationSupported": false,
+            ],
             "an inactive app must report focused=false in the restart snapshot")
         XCTAssertEqual(
             MainWindowController.resetFacts(
                 isKeyWindow: true, foregroundAllowed: false,
                 appIsActive: true),
-            ["mainWindowAlive": true, "webViewContentAlive": true, "focused": false])
+            [
+                "mainWindowAlive": true, "webViewContentAlive": true, "focused": false,
+                "isPackaged": false, "trayAvailable": false,
+                "badgeCountApiAvailable": false, "notificationSupported": false,
+            ])
         XCTAssertEqual(
             MainWindowController.resetFacts(
                 isKeyWindow: false, mainWindowAlive: false,
                 foregroundAllowed: true, appIsActive: true),
-            ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
+            [
+                "mainWindowAlive": false, "webViewContentAlive": true, "focused": false,
+                "isPackaged": false, "trayAvailable": false,
+                "badgeCountApiAvailable": false, "notificationSupported": false,
+            ])
         XCTAssertEqual(
             MainWindowController.resetFacts(
                 isKeyWindow: true, mainWindowAlive: false,
                 foregroundAllowed: false, appIsActive: true),
-            ["mainWindowAlive": false, "webViewContentAlive": true, "focused": false])
+            [
+                "mainWindowAlive": false, "webViewContentAlive": true, "focused": false,
+                "isPackaged": false, "trayAvailable": false,
+                "badgeCountApiAvailable": false, "notificationSupported": false,
+            ])
+    }
+
+    /// 能力四项是重启/首帧快照的一部分；缺省 fail-closed=false，显式传真实值时全量保留。
+    func testResetFactsCarryLiveHostCapabilities() {
+        XCTAssertEqual(
+            MainWindowController.resetFacts(
+                isKeyWindow: true, foregroundAllowed: true, appIsActive: true,
+                isPackaged: true, trayAvailable: true,
+                badgeCountApiAvailable: true, notificationSupported: true),
+            [
+                "mainWindowAlive": true, "webViewContentAlive": true, "focused": true,
+                "isPackaged": true, "trayAvailable": true,
+                "badgeCountApiAvailable": true, "notificationSupported": true,
+            ])
+        let failClosed = MainWindowController.resetFacts(
+            isKeyWindow: false, foregroundAllowed: false, appIsActive: false)
+        for key in [
+            "isPackaged", "trayAvailable", "badgeCountApiAvailable", "notificationSupported",
+        ] {
+            XCTAssertEqual(failClosed[key], false, "\(key) 缺省必须 fail-closed=false")
+        }
+    }
+
+    /// 能力来源必须取真实 Swift 聚合而非乐观常量：.app 装配、状态栏载体、Dock tile、bundle id。
+    /// 首帧（resetHostFactsBookkeeping）推全量；每次 pushHostFacts 合并当前能力以便变化收敛。
+    func testHostCapabilitySourcesAndSnapshotWiring() throws {
+        let controllerSource = try source("Sources/DSHChamber/MainWindowController.swift")
+        for anchor in [
+            "PackagedLayout.isAppBundle(executablePath: executablePath)",
+            "\"trayAvailable\": sessionTodoMenu != nil",
+            "\"badgeCountApiAvailable\": NSApp?.dockTile != nil",
+            "\"notificationSupported\": Bundle.main.bundleIdentifier != nil",
+            "let capabilities = currentHostCapabilityFacts()",
+            "for (key, value) in currentHostCapabilityFacts() where fullChanges[key] == nil",
+            "isPackaged: capabilities[\"isPackaged\"] ?? false",
+            "trayAvailable: capabilities[\"trayAvailable\"] ?? false",
+            "badgeCountApiAvailable: capabilities[\"badgeCountApiAvailable\"] ?? false",
+            "notificationSupported: capabilities[\"notificationSupported\"] ?? false",
+            "\"isPackaged\": isPackaged",
+            "\"trayAvailable\": trayAvailable",
+            "\"badgeCountApiAvailable\": badgeCountApiAvailable",
+            "\"notificationSupported\": notificationSupported",
+        ] {
+            XCTAssertTrue(
+                controllerSource.contains(anchor),
+                "hostFacts 能力来源/快照接线缺失：\(anchor)")
+        }
     }
 }

@@ -11,7 +11,7 @@
  *     → 命中注入汇 / 未注入汇 loud；
  *  ④ __host.rendererLifecycle 命中注入汇，未知事件 → loud；
  *  ⑤ 未注入汇 → loud；
- *  ⑥ hostFacts 仍刷新同步门缓存（回归）；
+ *  ⑥ hostFacts 仍刷新同步门缓存（回归）+ 能力四项 fail-closed 缺省/快照刷新；
  *  ⑦ 未知 __host.* → loud；
  *  ⑩ 通知 click 路由生命周期（shown 后仍可激活 / 显示失败即注销 / 来源退役即注销 /
  *     未知 id 静默 ok）；
@@ -196,6 +196,10 @@ test('⑥ __host.hostFacts 仍刷新同步门缓存（回归）+ 交付信号诚
   // 「未知 = 不可交付」——rendererPush 必须诚实返回 false（core 据此 hold）。
   assert.equal(edges.webViewContentAlive(), false)
   assert.equal(edges.isFocused(), false)
+  assert.equal(edges.notificationSupported(), false)
+  assert.equal(edges.badgeCountApiAvailable(), false)
+  assert.equal(edges.trayAvailable(), false)
+  assert.equal(edges.isPackaged, false)
   assert.equal(edges.rendererPush('dsh-chamber:test', {}), false, '未知存活 → 未投递')
   assert.deepEqual(
     edges.handleHostInbound(HOST_INBOUND.hostFacts, {
@@ -203,17 +207,61 @@ test('⑥ __host.hostFacts 仍刷新同步门缓存（回归）+ 交付信号诚
       mainWindowAlive: true,
       webViewContentAlive: true,
       webViewLoading: true,
+      trayAvailable: true,
+      badgeCountApiAvailable: true,
+      notificationSupported: true,
+      isPackaged: true,
     }),
     { ok: true },
   )
   assert.equal(edges.isFocused(), true)
   assert.equal(edges.webViewContentAlive(), true)
   assert.equal(edges.webViewLoading(), true)
+  assert.equal(edges.trayAvailable(), true)
+  assert.equal(edges.badgeCountApiAvailable(), true)
+  assert.equal(edges.notificationSupported(), true)
+  assert.equal(edges.isPackaged, true)
   assert.equal(edges.rendererPush('dsh-chamber:test', {}), true, '存活 → 已投递')
 
   // 渲染器死掉后交付信号必须回到 false（不静默丢事件）。
   edges.handleHostInbound(HOST_INBOUND.hostFacts, { webViewContentAlive: false })
   assert.equal(edges.rendererPush('dsh-chamber:test', {}), false)
+
+  // 真实快照可再次刷新能力为 false（未打包/无通知/无托盘/无徽标）。
+  assert.deepEqual(
+    edges.handleHostInbound(HOST_INBOUND.hostFacts, {
+      trayAvailable: false,
+      badgeCountApiAvailable: false,
+      notificationSupported: false,
+      isPackaged: false,
+    }),
+    { ok: true },
+  )
+  assert.equal(edges.trayAvailable(), false)
+  assert.equal(edges.badgeCountApiAvailable(), false)
+  assert.equal(edges.notificationSupported(), false)
+  assert.equal(edges.isPackaged, false)
+})
+
+test('⑥b hostFacts capability seed is honored and refreshed by later snapshots', () => {
+  const edges = makeEdges({
+    hostFacts: {
+      trayAvailable: true, badgeCountApiAvailable: true,
+      notificationSupported: true, isPackaged: true,
+    },
+  })
+  assert.equal(edges.trayAvailable(), true)
+  assert.equal(edges.badgeCountApiAvailable(), true)
+  assert.equal(edges.notificationSupported(), true)
+  assert.equal(edges.isPackaged, true)
+  edges.handleHostInbound(HOST_INBOUND.hostFacts, {
+    trayAvailable: false, badgeCountApiAvailable: false,
+    notificationSupported: false, isPackaged: false,
+  })
+  assert.equal(edges.trayAvailable(), false)
+  assert.equal(edges.badgeCountApiAvailable(), false)
+  assert.equal(edges.notificationSupported(), false)
+  assert.equal(edges.isPackaged, false)
 })
 
 test('⑦ 未知 __host.* → loud 拒绝', () => {
@@ -530,6 +578,7 @@ test('the edges contract keeps the inbound click feedback and no unsyncable outb
   const edges = makeEdges() as unknown as Record<string, unknown>
   assert.equal('notifyClicked' in edges, false, 'outbound notifyClicked member must be gone')
   assert.equal('resolveResource' in edges, false, 'resolveResource member must be gone')
+  assert.equal('launchApp' in edges, false, 'zero-consumer launchApp member and forwarding must be gone')
 
   // The live inbound click feedback (Swift -> core) still dispatches.
   assert.equal(typeof edges.handleHostInbound, 'function')

@@ -219,6 +219,10 @@ export const GROUPS = {
     'test/desktop-shell/sidecar-protocol-writer.test.ts',
     'test/desktop-shell/shared-texture.test.ts',
     'test/desktop-shell/shared-texture-host.test.ts',
+    {
+      file: 'test/desktop-shell/shared-texture-host-real-context.test.ts',
+      nodeArgs: ['--experimental-transform-types', '--import', '../../scripts/dev/test-loaders/test-cordis-src-register.mjs'],
+    },
     'test/desktop-shell/open-in.test.ts',
     'test/desktop-shell/updater.test.ts',
     { file: 'test/desktop-shell/updater-restart-install.test.ts', startEarly: true },
@@ -240,6 +244,7 @@ export const GROUPS = {
     // Electron 壳 / 更新工具链（Windows Electron 激活后回到默认组）。
     'test/desktop-shell/windows-main-startup.test.ts',
     'test/desktop-shell/windows-edges.test.ts',
+    'test/desktop-shell/windows-background-notice.test.ts',
     'test/desktop-shell/windows-texture-presenter.test.ts',
     'test/desktop-shell/windows-texture-protocol.test.ts',
     'test/desktop-shell/windows-main-shell.test.ts',
@@ -310,7 +315,11 @@ export const WIN32_FILES = [
   'test/desktop-shell/windows-edges.test.ts',
   'test/desktop-shell/windows-main-startup.test.ts',
   'test/desktop-shell/windows-main-shell.test.ts',
+  'test/desktop-shell/windows-background-notice.test.ts',
   'test/desktop-shell/updater-windows-electron.test.ts',
+  // startup/recovery crash-report + recovery observer wiring; mode/symlink assertions are
+  // platform-guarded and the libuv fstat 0o666 path is covered by simulated-win32 tests.
+  'test/desktop-shell/startup-recovery.test.ts',
   'test/local-state/windows-platform.test.ts',
   'test/local-state/file-actions.test.ts',
   'test/local-state/file-drag.test.ts',

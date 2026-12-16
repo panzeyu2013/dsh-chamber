@@ -92,8 +92,10 @@ test('Windows 更新退出链：quitAndInstall 的关窗豁免/原生退出桥/�
   const exemptStart = main.indexOf('updateQuitExempt:')
   assert.notEqual(exemptStart, -1, 'updateQuitExempt 接线消失')
   const exempt = balancedBlock(main, exemptStart)
-  assert.match(exempt, /state\.phase === 'downloaded'/, '只有 downloaded 相位才豁免')
-  assert.match(exempt, /state\.installBlockedReason === null/, '安装被阻塞时绝不豁免')
+  assert.match(exempt, /state\.phase === 'downloaded'/, 'downloaded 相位豁免')
+  assert.match(exempt, /state\.phase === 'installing'[\s\S]*?updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed/,
+    'installing 仅在授权/准备/武装后豁免（显式重启退出腿）')
+  assert.match(exempt, /state\.installBlockedReason !== null\) return false/, '安装被阻塞时绝不豁免')
 })
 
 test('G-01 main.ts: createUpdateController 必须注入安装任务保护 authorizeInstall 钩子', () => {

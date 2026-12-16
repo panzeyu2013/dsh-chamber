@@ -46,12 +46,15 @@ export function registerUpdateHandlers(ctx: ShellIpcCtx): void {
   }
   updater.subscribe(updateState => {
     // Before quitAndInstall the assembly arms the updater quit leg (close does not hide).
-    // While armed the only pushes are a one-shot restart failure (restartFailureText; phase stays
-    // downloaded) or a phase leaving downloaded — both prove the quit leg did not happen → ctx.disarmUpdaterQuit
+    // G-04: installing is the normal projection for BOTH authorization (not armed yet) and an
+    // armed quitAndInstall, so installing pushes must never withdraw the quit leg. Only a
+    // one-shot restart failure (restartFailureText; phase returns to downloaded) or a phase
+    // leaving {installing, downloaded} proves the quit leg did not happen → ctx.disarmUpdaterQuit
     // withdraws it (the assembly leaf pulls the window back so settings shows the failure and
     // lets retry). The core holds no armed flag; the Swift flavor never arms. The real fallback
     // is the settings page UPDATE_STATE pull on mount.
-    if (updateState.restartFailureText !== undefined || updateState.phase !== 'downloaded') {
+    const settlingPhase = updateState.phase === 'downloaded' || updateState.phase === 'installing'
+    if (updateState.restartFailureText !== undefined || !settlingPhase) {
       disarmUpdaterQuit?.(
         updateState.restartFailureText !== undefined ? 'restart failed' : `phase=${updateState.phase}`,
       )

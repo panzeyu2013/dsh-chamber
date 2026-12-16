@@ -29,9 +29,35 @@ final class RendererDiagnosticTail: NSObject, WKScriptMessageHandler {
         ]
     }
 
+    /// Admission for one diagnostic message: main frame + same-origin live document.
+    ///
+    /// The shell is a SPA: `history.pushState`/`replaceState` changes the live
+    /// document URL (and `message.webView?.url`) while `frameInfo.request.url` can stay
+    /// stale. Follow the page-facts carrier (MainWindowController.factsDocumentURL):
+    /// live webView URL first, frame request URL only as fallback; then use the shared
+    /// origin gate rather than the strict A-bridge shell-document gate. These fields
+    /// carry no text payload or native actions (kind/name/line/column only), so the
+    /// origin-only check keeps diagnostics alive after in-app navigation without
+    /// widening any privileged surface.
+    static func accepts(
+        messageName: String, isMainFrame: Bool,
+        webViewURL: String?, frameRequestURL: String?,
+        expectedOrigin: String?
+    ) -> Bool {
+        guard messageName == Self.name, isMainFrame else { return false }
+        let url = MainWindowController.factsDocumentURL(
+            webViewURL: webViewURL, frameRequestURL: frameRequestURL)
+        return MainWindowController.isSameOriginDocument(url: url, expectedOrigin: expectedOrigin)
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == Self.name, message.frameInfo.isMainFrame,
-            TrustGuard.isTrustedDocument(message.frameInfo.request.url?.absoluteString, expectedOrigin: origin),
+        guard
+            Self.accepts(
+                messageName: message.name,
+                isMainFrame: message.frameInfo.isMainFrame,
+                webViewURL: message.webView?.url?.absoluteString,
+                frameRequestURL: message.frameInfo.request.url?.absoluteString,
+                expectedOrigin: origin),
             let row = message.body as? [String: Any], let kind = row["kind"] as? String,
             ["console-error", "exception", "unhandled-rejection", "resource-error"].contains(kind)
         else { return }

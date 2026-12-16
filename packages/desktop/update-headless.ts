@@ -170,7 +170,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
   const schedule = scheduleResolution.config
   const journalDir = resolveUpdateJournalDir(scheduleEnv)
   if (journalDir.problem !== null) deps.logger.warn('[updater-headless] ' + journalDir.problem + '（更新取证关闭）')
-  const journal = createUpdateJournal({ dir: journalDir.dir, version: deps.version, logger: deps.logger })
+  const journal = createUpdateJournal({ dir: journalDir.dir, version: deps.version })
   const random = deps.random ?? Math.random
   const listeners = new Set<(state: HeadlessUpdateState) => void>()
   let checking = false
@@ -265,7 +265,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     else if (previous === 'checking') state.failedOperation = 'check'
     else if (previous === 'downloading') state.failedOperation = 'download'
     else if (previous === 'installing') state.failedOperation = 'install'
-    journal?.record(state)
+    journal?.state(state)
     for (const listener of listeners) {
       // 推送腿（宿主 subscribe 回调）抛错绝不能反噬控制器：既不能让 checking 卡死，
       // 也不能把 IPC 变成 reject（缺失成员 stub 会在该路径抛出）。失败记日志，继续。
@@ -507,14 +507,15 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
      *  自己的调度器（S-21），这里保持无定时器语义 = 空操作。 */
     noteActivity(reason) {
       if (deps.nativeUpdater !== undefined) return
-      // A4: 与 Electron(updater.ts 的 noteActivity) 同一语义——最后一次完成检查
-      // 早于当前 arm 的实际 delay（含失败退避/抖动；或从未完成）才触发，此前只做
-      // 合并。门的方向不得反置（scheduleTimer === null && elapsed < delay 才查）
-      // ⇒ 首检定时器在挂时永不触发，headless 的 focus/resume nudge 形同虚设。
+      // A4/G-03: 与 Electron(updater.ts 的 noteActivity) 同一语义——首次检查仍未完成
+      // （lastCheckCompletedAt === null）时直接返回，不能绕过 15s 首检延迟；此后只有
+      // 距上次检查完成达到当前 arm 的实际 delay（含失败退避/抖动）、无在途操作且相位
+      // 允许时才补一次检查。
       if (!started || stopped) return
       if (state.phase === 'downloaded' || state.phase === 'downloading' || state.phase === 'installing' || checking)
         return
-      if (lastCheckCompletedAt !== null && Date.now() - lastCheckCompletedAt < nextCheckDelayMs) return
+      if (lastCheckCompletedAt === null) return
+      if (Date.now() - lastCheckCompletedAt < nextCheckDelayMs) return
       deps.logger.log('[updater-headless] 前台/唤醒触发静默检查（' + reason + '）')
       void runScheduledCheck()
     },
@@ -523,6 +524,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
     async checkNow() {
       // 与 Electron 同契约：返回值恒 {ok:true}，真实结果由 update-state 推送判定；
       // 原生腿在场时 runCheck 走冻结边 kind=check，页面只认壳推送的相位。
+      journal?.action('check-requested')
       await runCheck()
       return { ok: true }
     },
@@ -547,6 +549,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
         if (state.latestVersion === null || (state.phase !== 'available' && state.phase !== 'error')) {
           return { ok: false, error: 'no update available' }
         }
+        journal?.action('download-requested')
         return deps.nativeUpdater.trigger('download')
       }
       if (state.latestVersion === null || (state.phase !== 'available' && state.phase !== 'error')) {
@@ -586,6 +589,7 @@ export function createHeadlessUpdateController(deps: HeadlessUpdateControllerDep
           return refuse('restart already in progress') as { ok: false; error: string }
         }
         if (state.phase === 'downloaded') {
+          journal?.action('install-confirmed')
           // B 桥边应答 ok:false 会以 reject 到达（sidecar-entry 的 pendingEdges 对 error 帧
           // reject(new Error(frame.error))）：必须收敛成普通拒绝回执，页面才能拿到**逐字**
           // 原因（P20-B 的 fullscreen-timeout 专文案依赖它；否则 IPC 错误帧 + String(error)

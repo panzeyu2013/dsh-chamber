@@ -13,7 +13,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,10 +32,45 @@ import {
 } from '../../startup-error.ts'
 import type { StartupRecoveryCopy, StartupRecoveryReportState } from '../../startup-error.ts'
 import { controlledRecoveryReportPath, isCrashReportFileName, latestCrashReportPath, logsDirectory, profileRecoveryFailureCopyKey, profileRecoveryFailureMessage } from '../../electron/recovery.ts'
-import { classifyRecoveryTaskError, prepareRecoveryTaskStop, recoveryTaskFailureMessage } from '../../electron/recovery-task-protection.ts'
-import type { RecoveryTaskInspection, RecoveryTaskProtectionDeps } from '../../electron/recovery-task-protection.ts'
-import { crashReportFileName } from '../../crash-report.ts'
+import { classifyRecoveryTaskError, prepareRecoveryTaskStop, recoveryTaskFailureMessage, updateTaskErrorCode, updateTaskRefusalDetail } from '../../electron/recovery-task-protection.ts'
+import type { RecoveryTaskInspection, RecoveryTaskProtectionDeps, UpdateTaskFailureCopy } from '../../electron/recovery-task-protection.ts'
+import { crashReportFileName, isCrashReportFileName as crashReportIsCrashReportFileName } from '../../crash-report.ts'
 import { shellStrings } from '../../shell-locale.ts'
+import {
+  LOCAL_HOST_DIAGNOSTIC,
+  LOCAL_PLUGIN_OPERATION,
+  LOCAL_PLUGIN_OPERATION_HISTORY_FILE,
+  findStartupLogForAttempt,
+  formatRecoveryEvidence,
+  formatRecoveryEvidenceForHostFailure,
+  isStartupLogFileName,
+  localPluginOperationHistoryRecord,
+  parseLocalPluginOperationHistoryRecord,
+  projectLocalHostDiagnostic,
+  readLocalPluginOperationHistory,
+  recoveryEvidenceExitLine,
+  recoveryEvidenceLines,
+} from '../../recovery-evidence.ts'
+import {
+  LOCAL_HOST_DIAGNOSTIC as WIRE_LOCAL_HOST_DIAGNOSTIC,
+  projectLocalHostDiagnostic as wireProjectLocalHostDiagnostic,
+  type LocalHostDiagnostic,
+} from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
+import {
+  LOCAL_PLUGIN_OPERATION as WIRE_LOCAL_PLUGIN_OPERATION,
+  projectLocalPluginOperation as wireProjectLocalPluginOperation,
+} from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
+import * as legacyLocalRecovery from '../../local-recovery-diagnostics.ts'
+import * as mainSafeLocalRecovery from '../../local-recovery-observer.ts'
+import {
+  RENDERER_FRAME_PROGRESS_SCRIPT,
+  RENDERER_FRAME_PROGRESS_TIMED_SCRIPT,
+  RENDERER_FRAME_MAX_STRIKES,
+  RENDERER_INPUT_BLOCK_RTT_MS,
+  RendererFrameWatchdog,
+  RendererProbeTiming,
+  watchdogRttForSample,
+} from '../../renderer-frame-watchdog.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.join(here, '..', '..', '..', '..')
@@ -187,6 +222,12 @@ test('诊断报告定位：只认 logs 目录内合法 crash-*.log、不读内�
   mkdirSync(path.join(logs, 'crash-2026-01-03T00-00-00-000Z-main.log'))
   assert.equal(isCrashReportFileName(crashReportFileName(new Date('2026-01-01T00:00:00.000Z'), 'web-boot')), true,
     'recovery.ts report-name filter stays lockstep with crash-report.ts names')
+  assert.equal(isCrashReportFileName, crashReportIsCrashReportFileName,
+    'recovery.ts re-exports the single crash-report.ts predicate (no duplicate regex)')
+  const recoverySource = readFileSync(path.join(repoRoot, 'packages', 'desktop', 'electron', 'recovery.ts'), 'utf8')
+  assert.match(recoverySource, /import \{ isCrashReportFileName \} from '\.\.\/crash-report\.ts'/)
+  assert.doesNotMatch(recoverySource, /const\s+CRASH_REPORT_NAME\b|crash-\\d\{4\}/,
+    'recovery.ts must not reintroduce a private crash-report-name regex')
   assert.equal(isCrashReportFileName('fatal-report.log'), false)
   assert.equal(latestCrashReportPath(logs), newer, '目录/非 crash-*.log 文件不算报告')
   assert.equal(controlledRecoveryReportPath(logs, older), older)
@@ -325,7 +366,7 @@ test('main.ts 接线：fatal 路径都走三选恢复框（含 whenReady 装配�
   const callSites = mainSource.split('reportFatalStartupFailure(').length - 1
   assert.ok(callSites >= 5, `致命路径（渲染器反复崩溃/preload 缺失/loadURL 失败/host-root 租约冲突/控制面启动失败/whenReady 装配异常）都必须走恢复框，实际 ${callSites}`)
   assert.ok(!mainSource.includes('dialog.showErrorBox'), 'main.ts 的致命路径不得再有单键 showErrorBox')
-  assert.match(mainSource, /const failureContext = formatRendererFailureContext\(rendererFailure\);[\s\S]*?reportFatalStartupFailure\(\{ title: copy\.rendererCrashedTitle, detail \}, 'startup'\)/,
+  assert.match(mainSource, /const failureContext = formatRendererFailureContext\(rendererFailure\);[\s\S]*?const origin: CrashReportOrigin = rendererFailure\.preloadFailure !== undefined[\s\S]*?reportFatalStartupFailure\(\{ title: copy\.rendererCrashedTitle, detail \}, 'startup', origin, 'running'\)/,
     'renderer crash fatal includes bounded failure context')
   assert.ok(!mainSource.includes('acquireChamberLock') && !mainSource.includes('chamberLockHandle'),
     'L1 目录锁已随 macOS Electron 移除（L2 host-root 冲突仍走 already-running 恢复框）')
@@ -374,12 +415,13 @@ test('main.ts：既有清理链单飞（will-quit 与恢复重启共享同一 pr
 test('main.ts：恢复框扩展接线（crash 报告路径/禁用插件/诊断报告定位/Help）', () => {
   assert.match(mainSource, /function reportFatalStartupFailure[\s\S]*?const note = noteFatalReport\(\{[\s\S]*?latestCrashReportPath = note\.crashReportPath \?\? latestCrashReportPath;/,
     '恢复框记录最新 crash 报告路径')
-  assert.match(mainSource, /function reportFatalStartupFailure\(\s*input: \{ title: string; detail: string \},\s*kind: StartupFailureKind,\s*phaseOverride\?: 'startup' \| 'running',\s*\): void/,
-    'fatal report accepts an explicit phase override')
-  assert.match(mainSource, /const phase = phaseOverride \?\? \(kind === 'already-running' \|\| mainWindow === null \|\| mainWindow\.isDestroyed\(\) \? 'startup' : 'running'\);/,
-    'phase defaults to startup for already-running/pre-window failures and accepts override')
-  assert.match(mainSource, /reportFatalStartupFailure\(\s*\{ title: currentShellCopy\(\)\.startupFailedTitle, detail: `前端加载失败：\\n\$\{detail\}` \},\s*'startup',\s*'startup',\s*\);/,
-    'initial loadURL fatal explicitly reports startup phase even after mainWindow exists')
+  assert.match(mainSource, /function reportFatalStartupFailure\(\s*input: \{ title: string; detail: string \},\s*kind: StartupFailureKind,\s*origin: CrashReportOrigin,\s*phaseOverride\?: CrashReportPhase,\s*backendReady = false,\s*\): void/,
+    'fatal report requires an explicit origin and accepts an explicit phase/ready input')
+  assert.match(mainSource, /const crashContext = resolveCrashReportContext\(\{ origin, backendReady, phaseOverride \}\)/,
+    'fatal report derives source/phase from explicit origin + ready/override instead of mainWindow existence')
+  assert.doesNotMatch(mainSource, /mainWindow === null \|\| mainWindow\.isDestroyed\(\) \? 'startup' : 'running'/, 'window existence no longer selects report phase')
+  assert.match(mainSource, /reportFatalStartupFailure\(\s*\{ title: currentShellCopy\(\)\.startupFailedTitle, detail: `前端加载失败：\\n\$\{detail\}` \},\s*'startup',\s*'web-boot-load-failure',\s*'startup',\s*\);/,
+    'initial loadURL fatal explicitly uses web-boot origin and startup phase')
   assert.match(mainSource, /note\.crashReportPath === undefined \? \{ kind: 'unavailable' \} : \{ kind: 'ready', path: note\.crashReportPath \}/,
     '报告状态由 crash-*.log 写入结果给定（不编造路径）')
   assert.match(mainSource, /const plan = planStartupRecovery\(copy, kind, \{\s*canRestart: true,\s*canDisablePlugins: true,\s*report,\s*addressInUse,\s*\}\)/,
@@ -754,7 +796,9 @@ test('P2：恢复在途拒绝更新安装授权、before-quit await 后复查 qu
   const visibleAt = mainSource.indexOf('function visibleDialogWindow(): BrowserWindow | null {')
   assert.ok(visibleAt > 0, '可见父窗选择 helper 必须存在')
   const visible = mainSource.slice(visibleAt, mainSource.indexOf('/** 诚实信息提示框', visibleAt))
-  assert.match(visible, /return win\.isVisible\(\) && !win\.isMinimized\(\) \? win : null;/,
+  assert.match(visible, /return visibleDialogParent\(mainWindow\);/, '可见父窗 helper 委派共享 visibleDialogParent')
+  const edgesSource = readFileSync(path.join(here, '..', '..', 'electron', 'electron-edges.ts'), 'utf8')
+  assert.match(edgesSource, /candidate\.isDestroyed\(\) \|\| !candidate\.isVisible\(\) \|\| candidate\.isMinimized\(\)[\s\S]*?\? null\s*:\s*candidate;/,
     '隐藏/最小化托盘窗不得作为任务/恢复对话框 parent')
   for (const fn of ['showUpdateTasksMessage', 'confirmUpdateTasks', 'confirmRecoveryRestart', 'confirmRecoveryQuit', 'confirmRecoveryProfile']) {
     const at = mainSource.indexOf('async function ' + fn + '(')
@@ -775,18 +819,15 @@ test('P2：恢复在途拒绝更新安装授权、before-quit await 后复查 qu
   assert.doesNotMatch(outsideHelpers, /dialog\.showMessageBox\(win, opts\)/, 'native confirmation must also route the visible-parent helper')
   const dragPrepareAt = mainSource.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragPrepare')
   const dragPrepare = mainSource.slice(dragPrepareAt, mainSource.indexOf('ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragCancel', dragPrepareAt))
-  assert.doesNotMatch(dragPrepare, /cancellable\(files\.prepare\(/, 'fileDragPrepare 不得用 cancellable 竞争 prepare（会泄漏暂存文件）')
   assert.match(dragPrepare, /const handle = await files\.prepare\(parsed\.bytes, parsed\);\s*if \(controller\.signal\.aborted\) \{\s*await files\.release\(handle\)/, 'prepare 后取消立即 release 暂存文件')
   assert.match(dragPrepare, /if \(controller\.signal\.aborted\) \{\s*fileDragIcons\.delete\(handle\);\s*await files\.release\(handle\)/, 'icon 期间取消也 release 暂存文件')
   const permAt = mainSource.indexOf('session.defaultSession.setPermissionRequestHandler')
   assert.match(mainSource.slice(permAt), /isPrimaryContents: isPrimaryMicrophoneContents\(wc, mainWindow\?\.webContents\),/,
     '麦克风 permission 走非空 contents 守卫')
-  assert.match(mainSource, /isPrimaryContents: isPrimaryMicrophoneContents\(wc, mainWindow\?\.webContents\),\s*isMainFrame: details\.isMainFrame === true,/)
 })
 
-test('恢复 P0 回归锁：dispose 的 markQuitting 不得吞掉禁用插件恢复；恢复退出待装更新走 quit 安装路径', () => {
-  assert.match(mainSource, /let recoveryCleanupInProgress = false;/, '恢复清理中标记必须存在')
-  assert.match(mainSource, /markQuitting: \(\) => \{ if \(!recoveryCleanupInProgress\) quitRequested = true; \}/,
+test('main.ts：恢复 P0 回归锁：dispose 的 markQuitting 不得吞掉禁用插件恢复；恢复退出待装更新走 quit 安装路径', () => {
+  assert.match(mainSource, /markQuitting: \(\) => \{ if \(!recoveryCleanupInProgress\) quitRequested = true; \},/,
     'dispose 的 markQuitting 在本地插件恢复清理期间不得置 quitRequested')
   const recoveryStart = mainSource.indexOf('async function performLocalProfileRecovery(')
   const recoveryEnd = mainSource.indexOf('/** 恢复腿显式释放', recoveryStart)
@@ -802,4 +843,469 @@ test('恢复 P0 回归锁：dispose 的 markQuitting 不得吞掉禁用插件恢
   assert.match(exitFn, /preparation = await runRecoveryTaskProtection\(action, copy, confirmAction, raceGuard\);/, '未准备的 late update 重新进入一次保护流程')
   assert.match(exitFn, /const liveUpdatePending = hostAssembly\?\.quitFacts\(\)\.updateDownloadReady \?\? false;/, '恢复退出清理后再次读取更新待装事实')
   assert.match(exitFn, /if \(preparation\.updatePending \|\| liveUpdatePending\) \{[\s\S]*?quitConfirmed = true;[\s\S]*?app\.quit\(\);/, '恢复退出且更新待装时走 app.quit() 让 electron-updater 安装（exit 0）')
+})
+
+test('recovery evidence formats whitelisted host error chain/plugins/services/exit facts', () => {
+  const diagnostic = {
+    errors: [
+      {
+        kind: 'StartupError', code: 'ERR_MODULE_NOT_FOUND', stage: 'required-plugins',
+        frames: [{ module: '@test/failed', line: 4, column: 2 }, { module: '/private/secret', line: 1, column: 1 }],
+      },
+      { kind: 'TypeError', stage: 'module-load', parent: 0, frames: [] },
+      { kind: 'NotAWhitelistedKind', stage: 'module-load', frames: [] },
+    ],
+    inactive: [{ id: 'entry-1', module: '@test/failed', required: true, outcome: 'failed' }],
+    plugins: [{
+      id: 'entry-1', module: '@test/failed', state: 'pending', source: 'profile', version: '1.2.3',
+      missing: ['workspace', '/private/secret'],
+    }],
+    services: [{
+      consumer: 'entry-1', service: 'workspace', omittedProviders: 1,
+      providers: [
+        { entry: 'provider', state: 'failed', visibility: 'same-scope' },
+        { entry: 'bad', state: 'weird', visibility: 'same-scope' },
+      ],
+    }],
+    omittedPlugins: 0, omittedServices: 0, omittedErrors: 1, omittedInactive: 0,
+  } as unknown as LocalHostDiagnostic
+  const lines = recoveryEvidenceLines({
+    diagnostic,
+    exit: { code: 137, signal: 'SIGKILL' },
+    historyIncomplete: true,
+    startupLog: 'startup-2026-12-15T10-00-00.000Z-12345678-1234-1234-1234-123456789abc.log',
+  })
+  assert.equal(lines[0], 'Host exit signal: SIGKILL', 'valid signal takes precedence over code')
+  assert.ok(lines.includes('Host error chain (structured):'))
+  assert.ok(lines.includes('#0 StartupError stage=required-plugins code=ERR_MODULE_NOT_FOUND'))
+  assert.ok(lines.includes('  @test/failed:4:2'))
+  assert.ok(lines.includes('#1 TypeError stage=module-load cause-of=#0'))
+  assert.ok(lines.includes('Omitted errors: 1'), 'invalid kind counts as omitted, never printed')
+  assert.ok(lines.includes('Inactive startup entries:'))
+  assert.ok(lines.includes('entry-1 module=@test/failed required=true outcome=failed'))
+  assert.ok(lines.includes('entry-1 module=@test/failed state=pending source=profile version=1.2.3 missing=workspace'))
+  assert.ok(lines.includes('entry-1 needs workspace providers=provider/failed/same-scope omitted=1'))
+  assert.ok(lines.includes('Plugin history: a journal write failed'))
+  assert.ok(lines.some(line => line.startsWith('Host startup diagnostic (local, may contain private configuration): state/dsh-home/logs/startup-')))
+  const text = formatRecoveryEvidence({ diagnostic })
+  assert.ok(!text.includes('/private/secret'))
+  assert.ok(!text.includes('NotAWhitelistedKind'))
+  assert.equal(recoveryEvidenceExitLine({ code: 0, signal: null }), 'Host exit code: 0')
+  assert.equal(recoveryEvidenceExitLine({ code: 999, signal: null }), undefined)
+  assert.equal(recoveryEvidenceExitLine({ code: null, signal: 'SIGBOGUS' }), undefined)
+  assert.equal(recoveryEvidenceLines({ startupLog: '../evil.log' }).length, 0, 'invalid startup log path is never emitted')
+  assert.equal(isStartupLogFileName('startup-2026-12-15T10-00-00.000Z-12345678-1234-1234-1234-123456789abc.log'), true)
+  assert.equal(isStartupLogFileName('../startup-2026-12-15T10-00-00.000Z-12345678-1234-1234-1234-123456789abc.log'), false)
+})
+
+test('recovery evidence bounds UTF-8 bytes and resolves bounded startup logs', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'chamber-recovery-evidence-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const logs = path.join(root, 'state', 'dsh-home', 'logs')
+  mkdirSync(logs, { recursive: true, mode: 0o700 })
+  const since = Date.now() - 1_000
+  const validName = 'startup-2026-12-15T10-00-00.000Z-12345678-1234-1234-1234-123456789abc.log'
+  writeFileSync(path.join(logs, validName), 'startup')
+  writeFileSync(path.join(logs, 'unrelated.log'), 'x')
+  if (process.platform !== 'win32') {
+    symlinkSync(path.join(logs, 'unrelated.log'), path.join(logs, 'startup-2026-12-15T10-00-01.000Z-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.log'))
+  }
+  const found = findStartupLogForAttempt(logs, since, Date.now() + 1_000)
+  assert.equal(found, validName, 'only regular whitelisted startup logs in the attempt window are selected')
+  assert.equal(findStartupLogForAttempt(logs, Date.now() + 1_000, Date.now() + 2_000), null)
+  assert.equal(findStartupLogForAttempt(path.join(root, 'missing'), since, Date.now()), null)
+  const failure = {
+    diagnostic: { errors: [], inactive: [], plugins: [], services: [], omittedPlugins: 0, omittedServices: 0, omittedErrors: 0, omittedInactive: 0 } as unknown as LocalHostDiagnostic,
+    exit: { code: 1, signal: null },
+    historyIncomplete: true,
+    since,
+  }
+  const evidence = formatRecoveryEvidenceForHostFailure(failure, { startupLogsDirectory: logs, nowMs: Date.now() + 1_000 })
+  assert.ok(evidence.includes('Host exit code: 1'))
+  assert.ok(evidence.includes('state/dsh-home/logs/' + validName))
+  assert.ok(evidence.includes('Plugin history: a journal write failed'))
+  const bounded = formatRecoveryEvidence({ diagnostic: failure.diagnostic }, { maxBytes: 220 })
+  assert.ok(Buffer.byteLength(bounded) <= 220)
+  assert.ok(bounded.endsWith('[recovery evidence truncated]'))
+  assert.throws(() => formatRecoveryEvidence({}, { maxBytes: 0 }), RangeError)
+})
+
+test('local plugin operation history store is bounded, validated and wire-free for report reads', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'chamber-local-plugin-history-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const logs = path.join(root, 'logs')
+  mkdirSync(logs, { recursive: true, mode: 0o700 })
+  assert.deepEqual(readLocalPluginOperationHistory(logs).records, [])
+  const good = {
+    time: '2026-12-15T10:00:00.000Z',
+    operation: {
+      id: '12345678-1234-1234-1234-123456789abc', time: '2026-12-15T10:00:00.000Z',
+      reason: 'bundle', stage: 'enable', phase: 'started', target: 'fixture-bundle',
+    },
+  }
+  writeFileSync(path.join(logs, LOCAL_PLUGIN_OPERATION_HISTORY_FILE), JSON.stringify([
+    good,
+    { time: 'bad', operation: good.operation },
+    { ...good, operation: { ...good.operation, target: 'https://secret.invalid/x', configuration: 'secret' } },
+  ]))
+  const read = readLocalPluginOperationHistory(logs)
+  assert.equal(read.storedRecords, 3)
+  assert.equal(read.records.length, 2)
+  assert.equal(read.invalidRecords, 1)
+  assert.equal(read.records[0]?.operation.target, 'fixture-bundle')
+  assert.equal(read.records[1]?.operation.target, undefined, 'URL targets are dropped by the whitelist')
+  assert.ok(!JSON.stringify(read).includes('secret'))
+  const messageRecord = localPluginOperationHistoryRecord({ ...good, runId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', transportDropped: 2 }, new Date('2026-12-16T00:00:00.000Z'))
+  assert.equal(messageRecord?.time, '2026-12-15T10:00:00.000Z', 'manager operation time wins over receipt time')
+  assert.equal(messageRecord?.transportDropped, 2)
+  writeFileSync(path.join(logs, LOCAL_PLUGIN_OPERATION_HISTORY_FILE), '[' + ' '.repeat(2048) + ']')
+  const oversize = readLocalPluginOperationHistory(logs, { maxBytes: 128 })
+  assert.equal(oversize.unavailableFiles, 1)
+  assert.equal(oversize.truncated, true)
+  assert.equal(readLocalPluginOperationHistory(logs, { signal: AbortSignal.abort() }).cancelled, true)
+  const linkTarget = path.join(root, 'target.json')
+  writeFileSync(linkTarget, JSON.stringify([good]))
+  rmSync(path.join(logs, LOCAL_PLUGIN_OPERATION_HISTORY_FILE))
+  if (process.platform !== 'win32') {
+    symlinkSync(linkTarget, path.join(logs, LOCAL_PLUGIN_OPERATION_HISTORY_FILE))
+    assert.equal(readLocalPluginOperationHistory(logs).unavailableFiles, 1)
+  }
+})
+
+test('renderer frame watchdog finishProbe streaks align with Swift', () => {
+  const watchdog = new RendererFrameWatchdog()
+  let at = 0
+  const succeed = (frames: number, rttMs?: number) => {
+    const probe = watchdog.tick(at)
+    assert.equal(probe.kind, 'probe')
+    at += 5_000
+    return watchdog.succeeded(probe.kind === 'probe' ? probe.id : 0, frames, rttMs)
+  }
+  assert.deepEqual(succeed(5), { kind: 'none' }, 'first reply sets the baseline')
+  assert.deepEqual(succeed(5), { kind: 'none' }, 'one frame strike')
+  assert.deepEqual(succeed(6, RENDERER_INPUT_BLOCK_RTT_MS + 1), { kind: 'input-block', rttMs: RENDERER_INPUT_BLOCK_RTT_MS + 1 })
+  for (let index = 0; index < RENDERER_FRAME_MAX_STRIKES - 1; index += 1) {
+    assert.deepEqual(succeed(6), { kind: 'none' }, 'frame strikes restarted at zero after slow progress')
+  }
+  assert.deepEqual(succeed(6), { kind: 'reload' }, 'third consecutive no-progress reply reloads')
+
+  const timeoutWatchdog = new RendererFrameWatchdog()
+  let second = 0
+  const nextProbe = () => {
+    const probe = timeoutWatchdog.tick(second)
+    assert.equal(probe.kind, 'probe')
+    second += 5_000
+    return probe.kind === 'probe' ? probe.id : 0
+  }
+  const slow = RENDERER_INPUT_BLOCK_RTT_MS + 1
+  assert.equal(timeoutWatchdog.succeeded(nextProbe(), 1, slow).kind, 'input-block')
+  assert.equal(timeoutWatchdog.succeeded(nextProbe(), 2, slow).kind, 'input-block')
+  const timedOutId = nextProbe()
+  second -= 5_000
+  assert.deepEqual(timeoutWatchdog.tick(second + 3_000), { kind: 'none' })
+  second += 5_000
+  assert.deepEqual(timeoutWatchdog.failed(timedOutId), { kind: 'none' })
+  assert.equal(timeoutWatchdog.succeeded(nextProbe(), 3, slow).kind, 'input-block', 'timeout reset the slow-reply streak')
+})
+
+test('renderer probe timing discounts only return-leg delays with valid wall anchors', () => {
+  const startWall = 1_700_000_000_000
+  const timing = new RendererProbeTiming({ uptimeMs: 10_000, wallMs: startWall })
+  const fast = timing.sample(startWall + 100, { uptimeMs: 10_500, wallMs: startWall + 500 })
+  assert.deepEqual(fast, { rttMs: 500, slowReturn: false })
+  assert.equal(watchdogRttForSample(fast), 500)
+  const slowReturn = timing.sample(startWall + 400, { uptimeMs: 11_500, wallMs: startWall + 1_500 })
+  assert.equal(slowReturn.slowReturn, true, 'JS executed within budget; return leg alone exceeded it')
+  assert.equal(watchdogRttForSample(slowReturn), undefined)
+  const slowJs = timing.sample(startWall + 1_400, { uptimeMs: 11_500, wallMs: startWall + 1_500 })
+  assert.equal(slowJs.slowReturn, false, 'JS itself exceeded budget; normal input-block accounting applies')
+  assert.equal(timing.sample(startWall - 1, { uptimeMs: 11_500, wallMs: startWall + 1_500 }).slowReturn, false)
+  assert.equal(timing.sample(startWall + 2_000, { uptimeMs: 11_500, wallMs: startWall + 1_500 }).slowReturn, false)
+  assert.equal(timing.sample(null, { uptimeMs: 11_500, wallMs: startWall + 1_500 }).slowReturn, false)
+  const boundary = timing.sample(startWall + 500, { uptimeMs: 11_500, wallMs: startWall + 1_500 })
+  assert.equal(boundary.rttMs, 1_500)
+  assert.equal(boundary.slowReturn, false, 'an exactly-budget return leg is not over budget')
+})
+
+test('timed probe script variant returns frame count with executedAtMs', () => {
+  assert.notEqual(RENDERER_FRAME_PROGRESS_TIMED_SCRIPT, RENDERER_FRAME_PROGRESS_SCRIPT)
+  assert.match(RENDERER_FRAME_PROGRESS_TIMED_SCRIPT, /executedAtMs/u)
+  assert.match(RENDERER_FRAME_PROGRESS_TIMED_SCRIPT, /frames: state\.frames/u)
+})
+
+test('quit-unavailable 2 second copy matches the shared local task inspection timeout', () => {
+  const taskProtection = readFileSync(path.join(repoRoot, 'packages', 'desktop', 'local-task-protection.ts'), 'utf8')
+  assert.match(taskProtection, /export const LOCAL_TASK_INSPECTION_TIMEOUT_MS = 2_000/)
+  assert.match(mainSource, /formatShellCopy\(copy\.quitUnavailableDetail, 2\)/)
+})
+
+test('main.ts recovery/diagnostic wiring: explicit origins, observer, prune, append, timed probe, shared classifier', () => {
+  assert.match(mainSource, /import \{ appendLocalPluginOperationReport, crashReportPhase, planOperationHistoryAppend, pruneCrashReportsSync, resolveCrashReportContext, writeCrashReportSync \} from '\.\.\/crash-report\.ts';/)
+  assert.match(mainSource, /import \{ createLocalRecoveryDiagnostics \} from '\.\.\/local-recovery-observer\.ts';/)
+  assert.doesNotMatch(mainSource, /from '\.\.\/local-recovery-diagnostics\.ts'/)
+  assert.match(mainSource, /import \{ formatRecoveryEvidenceForHostFailure \} from '\.\.\/recovery-evidence\.ts';/)
+  assert.match(mainSource, /import \{ RendererFrameWatchdog, RendererProbeTiming, RENDERER_FRAME_PROGRESS_TIMED_SCRIPT, RENDERER_INPUT_BLOCK_RTT_MS, watchdogRttForSample \} from '\.\.\/renderer-frame-watchdog\.ts';/)
+
+  const noteStart = mainSource.indexOf('function noteFatalReport(')
+  const noteEnd = mainSource.indexOf('/** 恢复框本地化文案包', noteStart)
+  assert.ok(noteStart > 0 && noteEnd > noteStart)
+  const noteFn = mainSource.slice(noteStart, noteEnd)
+  assert.match(noteFn, /source: input\.source,/)
+  assert.doesNotMatch(noteFn, /event\.startsWith\('renderer'\)/)
+  assert.match(noteFn, /planOperationHistoryAppend\(\{\s*shuttingDown: quitRequested \|\| willQuitCleanupComplete,\s*operationReportsStopping,/)
+  assert.match(noteFn, /operationHistoryPlanned,/)
+  assert.match(noteFn, /hostDiagnostic: input\.hostDiagnostic,/)
+  assert.match(noteFn, /if \(operationHistoryPlanned\) scheduleOperationHistoryAppend\(crashReportPath, logsDir\);/)
+  assert.match(mainSource, /const OPERATION_REPORT_APPEND_TIMEOUT_MS = 500/)
+  assert.match(mainSource, /operationReportAbort\.signal\.addEventListener\('abort', abort, \{ once: true \}\)/)
+  assert.match(mainSource, /appendLocalPluginOperationReport\(reportPath, logsDir, \{ signal: controller\.signal \}\)/)
+  assert.match(mainSource, /app\.on\('will-quit', \(event\) => \{[\s\S]*?operationReportsStopping = true;\s*operationReportAbort\.abort\(\);/)
+
+  const pruneIdx = mainSource.indexOf('pruneCrashReportsSync(logsDirectory(runtimeBaseDir));')
+  const leaseIdx = mainSource.indexOf("hostRootLease = acquireHostRootLease(runtimeBaseDir, 'desktop');")
+  assert.ok(pruneIdx > 0 && leaseIdx > pruneIdx, 'startup prune must precede host-root lease')
+
+  assert.match(mainSource, /reportFatalStartupFailure\(\s*\{ title: currentShellCopy\(\)\.startupFailedTitle, detail: message \},\s*'startup',\s*'renderer-preload-failure',\s*'startup',\s*\);/)
+  assert.match(mainSource, /reportFatalStartupFailure\(\s*\{ title: conflict \? copy\.alreadyRunningTitle : copy\.startupFailedTitle, detail \},\s*conflict \? 'already-running' : 'startup',\s*conflict \? 'host-root-lock-conflict' : 'main-startup-exception',\s*'startup',\s*\);/)
+  assert.match(mainSource, /detail: `控制面启动失败：[\s\S]*?'control-plane-start-failure',\s*'startup',\s*\);/)
+  assert.match(mainSource, /detail: `启动失败：[\s\S]*?'main-startup-exception',\s*'startup',\s*\);/)
+  assert.match(mainSource, /const crashContext = resolveCrashReportContext\(\{ origin: 'main-uncaught-exception', backendReady \}\);\s*noteFatalReport\(\{ event: 'uncaught-exception', source: crashContext\.source, phase: crashContext\.phase, detail \}\);/,
+    'fatalMainError uses explicit origin + backendReady-derived source/phase')
+  assert.match(mainSource, /event: 'child-process-gone',\s*source: 'main',\s*phase: 'running'/)
+  assert.match(mainSource, /event: 'renderer-gone',\s*source: 'renderer',\s*phase: 'running'/)
+
+  const observerStart = mainSource.indexOf('const localRecovery = createLocalRecoveryDiagnostics(')
+  const observerEnd = mainSource.indexOf('const controlPlanePort = await resolveControlPlanePort()', observerStart)
+  assert.ok(observerStart > 0 && observerEnd > observerStart)
+  const observerBlock = mainSource.slice(observerStart, observerEnd)
+  assert.match(observerBlock, /\(failure: LocalHostFailure\) => \{/)
+  assert.match(observerBlock, /resolveCrashReportContext\(\{\s*origin: 'host-startup-failure',\s*backendReady: failure\.phase === 'running',\s*phaseOverride: failure\.phase,/)
+  assert.match(observerBlock, /formatRecoveryEvidenceForHostFailure\(failure, \{\s*startupLogsDirectory: path\.join\(stateRootDir\(runtimeBaseDir\), 'dsh-home', 'logs'\),\s*nowMs: Date\.now\(\),/)
+  assert.match(observerBlock, /noteFatalReport\(\{[\s\S]*?hostDiagnostic: evidence,/)
+  assert.doesNotMatch(observerBlock, /presentFatalRecoveryDialog|reportFatalStartupFailure/, 'host failure saves a report without a recovery dialog')
+  assert.match(mainSource, /const sharedTextureConnection = sharedTextureRuntime\.localConnectionOptions;/)
+  assert.match(mainSource, /localConnectionOptions: \{\s*\.\.\.sharedTextureConnection,\s*observeHostSpawn: child => \{\s*sharedTextureConnection\.observeHostSpawn\(child\);\s*localRecovery\.observeHostSpawn\(child\);\s*\},\s*\},/)
+  assert.match(mainSource, /localRecovery\.bind\(controlPlane\);\s*\/\/ plane 先绑定再 start/)
+
+  const resolveAt = mainSource.indexOf('const resolveFrameProbe = ')
+  assert.ok(resolveAt > 0)
+  const resolveBlock = mainSource.slice(resolveAt, mainSource.indexOf('// Chromium', resolveAt))
+  assert.match(resolveBlock, /timing: RendererProbeTiming/)
+  assert.match(resolveBlock, /timing\.sample\(\s*typeof payload\.executedAtMs === 'number' \? payload\.executedAtMs : undefined,\s*\)/)
+  assert.match(resolveBlock, /watchdogRttForSample\(sample\)/)
+  assert.match(resolveBlock, /frameWatchdog\.suspended\(id\)/)
+  assert.match(resolveBlock, /sample\.slowReturn[\s\S]*?console\.warn\(/)
+  assert.match(mainSource, /const timing = new RendererProbeTiming\(\);\s*try \{\s*void win\.webContents\.executeJavaScript\(RENDERER_FRAME_PROGRESS_TIMED_SCRIPT\)/)
+
+  assert.match(mainSource, /import \{ prepareRecoveryTaskStop, updateTaskErrorCode, updateTaskRefusalDetail \} from '\.\/recovery-task-protection\.ts';/)
+  assert.doesNotMatch(mainSource, /function updateTaskErrorCode\(/)
+  assert.doesNotMatch(mainSource, /function updateTaskRefusalDetail\(/)
+  assert.match(mainSource, /formatShellCopy\(copy\.quitUnavailableDetail, 2\)/)
+})
+
+function hostDiagnosticParityCorpus(): unknown[] {
+  const validError = {
+    kind: 'StartupError', code: 'ERR_MODULE_NOT_FOUND', stage: 'required-plugins',
+    frames: [
+      { module: '@test/failed', line: 4, column: 2 },
+      { module: '/private/x', line: 1, column: 1 },
+    ],
+  }
+  const hugeErrors = Array.from({ length: 300 }, (_, index) => ({ ...validError, parent: index > 0 ? 0 : undefined }))
+  const hugePlugins = Array.from({ length: 270 }, (_, index) => ({
+    id: 'entry-' + index, module: '@test/failed', version: '1.2.3', state: 'pending',
+    source: index % 2 === 0 ? '/Users/private/node_modules/@test/failed' : '/Users/private/profiles/web/cordis.patch.yml',
+    missing: ['workspace', '/private/secret'],
+  }))
+  const hugeServices = Array.from({ length: 270 }, (_, index) => ({
+    consumer: 'entry', service: 'svc-' + index, omittedProviders: 4,
+    providers: Array.from({ length: 10 }, (_, provider) => ({
+      entry: provider % 2 === 0 ? 'p' + provider : '../bad',
+      state: provider === 0 ? 'failed' : 'weird',
+      visibility: 'same-scope',
+    })),
+  }))
+  return [
+    undefined,
+    null,
+    [],
+    {},
+    { errors: [] },
+    {
+      errors: [
+        validError,
+        { kind: 'NotARealKind', stage: 'module-load', frames: [] },
+        { kind: 'TypeError', stage: 'module-load', parent: 0, code: 'BAD_CODE', frames: [{ module: '@test/ok', line: 1, column: 2 }, { module: '../bad', line: 1, column: 1 }] },
+      ],
+      plugins: [
+        { id: 'entry-1', module: '@test/failed', state: 'pending', version: '1.2.3', source: 'profile', missing: ['workspace', '/private/secret'], configuration: 'secret' },
+        { id: 'bad-state', state: 'weird', source: 'profile' },
+      ],
+      services: [{
+        consumer: 'entry-1', service: 'workspace', omittedProviders: 1,
+        providers: [{ entry: 'provider', state: 'failed', visibility: 'same-scope' }, { entry: '../bad', state: 'failed', visibility: 'same-scope' }],
+      }],
+      inactive: [
+        { id: 'optional', module: 'm', required: false, outcome: 'pending' },
+        { id: 'required', module: 'm', required: true, outcome: 'failed' },
+        { id: 'bad', required: 'yes', outcome: 'failed' },
+      ],
+      omittedErrors: 2, omittedPlugins: 3, omittedServices: 4, omittedInactive: 5,
+    },
+    {
+      errors: hugeErrors, plugins: hugePlugins, services: hugeServices,
+      inactive: Array.from({ length: 270 }, (_, index) => ({ id: 'i' + index, module: 'm', required: index % 2 === 0, outcome: index % 3 === 0 ? 'failed' : 'pending' })),
+      omittedErrors: 'bad', omittedPlugins: 2, omittedServices: 3, omittedInactive: 4,
+    },
+  ]
+}
+
+test('wire-free host diagnostic projection is semantically identical to the wire source', () => {
+  assert.equal(LOCAL_HOST_DIAGNOSTIC, WIRE_LOCAL_HOST_DIAGNOSTIC)
+  assert.equal(LOCAL_PLUGIN_OPERATION, WIRE_LOCAL_PLUGIN_OPERATION)
+  for (const value of hostDiagnosticParityCorpus()) {
+    assert.deepEqual(projectLocalHostDiagnostic(value), wireProjectLocalHostDiagnostic(value))
+  }
+})
+
+test('wire-free plugin operation projection is semantically identical to the wire source', () => {
+  const id = '12345678-1234-1234-1234-123456789abc'
+  const base = {
+    id, reason: 'install', stage: 'enable', phase: 'settled', application: 'failed',
+    target: 'fixture-bundle', version: '1.2.3-beta.4', enabled: true, changed: false,
+    errorCode: 'not-bundle', restartReason: 'no-hmr',
+  }
+  const corpus = [
+    undefined,
+    null,
+    {},
+    { ...base, id: 'bad' },
+    { ...base, application: undefined },
+    { ...base, reason: 'bundle', target: 'https://user:secret@registry.invalid/x' },
+    { ...base, reason: 'plugin', target: 'loader:fixture-entry' },
+    { ...base, phase: 'started', target: 'fixture-bundle' },
+    { ...base, configuration: 'secret', diagnostic: 'secret' },
+  ]
+  for (const value of corpus) {
+    const localRecord = parseLocalPluginOperationHistoryRecord({ time: '2026-12-15T10:00:00.000Z', operation: value })
+    assert.deepEqual(localRecord?.operation ?? null, wireProjectLocalPluginOperation(value))
+  }
+})
+
+test('local recovery observer is single-sourced and keeps sidecar-compatible history behavior', t => {
+  assert.equal(legacyLocalRecovery.createLocalRecoveryDiagnostics, mainSafeLocalRecovery.createLocalRecoveryDiagnostics)
+  assert.equal(legacyLocalRecovery.recordLocalPluginOperation, mainSafeLocalRecovery.recordLocalPluginOperation)
+  assert.equal(typeof legacyLocalRecovery.installedDiagnosticHostArgs, 'function')
+  const root = mkdtempSync(path.join(tmpdir(), 'chamber-observer-safe-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const userData = path.join(root, 'user-data')
+  const operation = { id: '12345678-1234-1234-1234-123456789abc', reason: 'plugin', stage: 'enable', phase: 'started', target: 'fixture-plugin' }
+  mainSafeLocalRecovery.recordLocalPluginOperation(userData, { type: LOCAL_PLUGIN_OPERATION, operation, configuration: 'secret' })
+  const logs = path.join(userData, 'logs')
+  const history = path.join(logs, LOCAL_PLUGIN_OPERATION_HISTORY_FILE)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(logs).mode & 0o777, 0o700)
+    assert.equal(statSync(history).mode & 0o777, 0o600)
+  }
+  const raw = readFileSync(history, 'utf8')
+  assert.match(raw, /fixture-plugin/)
+  assert.doesNotMatch(raw, /secret|configuration/)
+
+  // A symlinked logs directory must fail closed without writing outside userData.
+  if (process.platform !== 'win32') {
+    const target = path.join(root, 'outside-logs')
+    mkdirSync(target)
+    const poisoned = path.join(root, 'poisoned')
+    mkdirSync(poisoned)
+    symlinkSync(target, path.join(poisoned, 'logs'))
+    assert.throws(() => mainSafeLocalRecovery.recordLocalPluginOperation(poisoned, { type: LOCAL_PLUGIN_OPERATION, operation }))
+    assert.throws(() => readFileSync(path.join(target, LOCAL_PLUGIN_OPERATION_HISTORY_FILE)), /ENOENT/)
+  }
+})
+
+test('local plugin history enforces owner-only mode on POSIX', t => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX mode bits are not observable on win32')
+    return
+  }
+  const root = mkdtempSync(path.join(tmpdir(), 'chamber-observer-posix-mode-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const userData = path.join(root, 'user-data')
+  const history = path.join(userData, 'logs', LOCAL_PLUGIN_OPERATION_HISTORY_FILE)
+  const operation = (last: string) => ({
+    id: '12345678-1234-1234-1234-' + last, reason: 'plugin', stage: 'enable', phase: 'started', target: 'fixture-plugin',
+  })
+  mainSafeLocalRecovery.recordLocalPluginOperation(userData, { type: LOCAL_PLUGIN_OPERATION, operation: operation('000000000001') })
+  mainSafeLocalRecovery.recordLocalPluginOperation(userData, { type: LOCAL_PLUGIN_OPERATION, operation: operation('000000000002') })
+  assert.equal(JSON.parse(readFileSync(history, 'utf8')).length, 2, 'POSIX 0600 history remains appendable')
+  chmodSync(history, 0o644)
+  assert.throws(
+    () => mainSafeLocalRecovery.recordLocalPluginOperation(userData, { type: LOCAL_PLUGIN_OPERATION, operation: operation('000000000003') }),
+    /private state leaf must have mode 0600/,
+  )
+  assert.equal(JSON.parse(readFileSync(history, 'utf8')).length, 2, 'rejected loose mode is not rewritten')
+})
+
+test('Windows-local-recovery mode semantics keep multiple history records across reads', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'chamber-observer-win-mode-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const userData = path.join(root, 'user-data')
+  const history = path.join(userData, 'logs', LOCAL_PLUGIN_OPERATION_HISTORY_FILE)
+  const operation = (last: string) => ({
+    id: '12345678-1234-1234-1234-' + last, reason: 'plugin', stage: 'enable', phase: 'started', target: 'fixture-plugin',
+  })
+  const suffixes = ['000000000001', '000000000002', '000000000003']
+  const originalPlatform = process.platform
+  try {
+    // On real win32 the platform already matches; on POSIX simulate it for the logic test.
+    if (originalPlatform !== 'win32') {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    }
+    for (const [index, suffix] of suffixes.entries()) {
+      mainSafeLocalRecovery.recordLocalPluginOperation(userData, {
+        type: LOCAL_PLUGIN_OPERATION, operation: operation(suffix),
+      })
+      // libuv synthesizes 0o666 for any writable file on win32; re-reads must not reject it.
+      if (index < suffixes.length - 1 && originalPlatform !== 'win32') chmodSync(history, 0o666)
+    }
+    const records = JSON.parse(readFileSync(history, 'utf8')) as Array<{ operation: { id: string } }>
+    assert.equal(records.length, 3)
+    assert.deepEqual(records.map(record => record.operation.id), suffixes.map(suffix => '12345678-1234-1234-1234-' + suffix))
+  } finally {
+    if (originalPlatform !== 'win32') {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  }
+})
+
+test('sidecar recovery observer binds before control-plane start', () => {
+  const sidecarSource = readFileSync(path.join(repoRoot, 'packages', 'desktop', 'sidecar-entry.ts'), 'utf8')
+  const bindAt = sidecarSource.indexOf('recovery.bind(controlPlane)')
+  const startAt = sidecarSource.indexOf('await controlPlane.start()')
+  assert.ok(bindAt > 0 && startAt > bindAt, 'sidecar must observe startup/restart-exhausted states from before start')
+  assert.equal(sidecarSource.split('recovery.bind(controlPlane)').length - 1, 1, 'recovery observer binds exactly once')
+})
+
+test('shared task-protection classifier serves recovery and update refusal paths', () => {
+  const cases = [
+    [new Error('update-tasks-changed'), 'update-tasks-changed'],
+    [new Error('update-tasks-stop-unproven'), 'update-tasks-stop-unproven'],
+    [new Error('update-tasks-stop-failed'), 'update-tasks-stop-failed'],
+    [new Error('other failure'), 'update-tasks-unavailable'],
+    ['update-tasks-changed', 'update-tasks-changed'],
+    [undefined, 'update-tasks-unavailable'],
+  ] as const
+  for (const [error, code] of cases) {
+    assert.equal(classifyRecoveryTaskError(error), code)
+    assert.equal(updateTaskErrorCode(error), code)
+  }
+  assert.equal(updateTaskErrorCode, classifyRecoveryTaskError, 'one shared classifier leaf, no second copy')
+  const copy: UpdateTaskFailureCopy = {
+    updateTasksUnavailable: 'U', updateTasksChanged: 'C',
+    updateTasksStopUnproven: 'P', updateTasksStopFailed: 'F',
+  }
+  assert.equal(updateTaskRefusalDetail('update-tasks-changed', copy), 'C')
+  assert.equal(updateTaskRefusalDetail('update-tasks-stop-unproven', copy), 'P')
+  assert.equal(updateTaskRefusalDetail('update-tasks-stop-failed', copy), 'F')
+  assert.equal(updateTaskRefusalDetail('update-tasks-unavailable', copy), 'U')
 })

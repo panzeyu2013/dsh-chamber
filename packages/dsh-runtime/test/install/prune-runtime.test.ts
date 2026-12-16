@@ -26,7 +26,7 @@ function fixture(t: { after: (fn: () => void) => void }) {
   const at = (rel: string) => join(root, ...rel.split('/'));
   return {
     root,
-    put(rel: string, content = 'x'): string {
+    put(rel: string, content: string | Buffer = 'x'): string {
       mkdirSync(dirname(at(rel)), { recursive: true });
       writeFileSync(at(rel), content);
       return at(rel);
@@ -35,6 +35,23 @@ function fixture(t: { after: (fn: () => void) => void }) {
   };
 }
 
+/** Minimal PE image with the requested COFF machine type. */
+function peBytes(machine = 0x8664): Buffer {
+  const pe32Plus = machine === 0x8664 || machine === 0xaa64;
+  const optionalSize = pe32Plus ? 240 : 224;
+  const bytes = Buffer.alloc(0x40 + 24 + optionalSize + 40);
+  bytes.write('MZ', 0, 'ascii');
+  bytes.writeUInt32LE(0x40, 0x3c);
+  bytes[0x40] = 0x50; bytes[0x41] = 0x45;
+  bytes.writeUInt16LE(machine, 0x44);
+  bytes.writeUInt16LE(1, 0x46);
+  bytes.writeUInt16LE(optionalSize, 0x54);
+  bytes.writeUInt16LE(pe32Plus ? 0x20b : 0x10b, 0x58);
+  bytes.writeUInt32LE(16, 0x58 + (pe32Plus ? 108 : 92));
+  return bytes;
+}
+const machoBytes = (): Buffer => Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]);
+const elfBytes = (): Buffer => Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
 const locale = (meta: unknown) => JSON.stringify({ meta });
 
 test('pruneRuntimeArtifacts: docs/ 下的 Markdown 任意深度保留（design 18 §3.7）', (t) => {
@@ -229,7 +246,7 @@ test('Office assets survive both runtime layouts while unrelated assets are stil
 test('pruneRuntimeArtifacts: node-pty keeps only the target-platform prebuild (win32-x64 simulated on POSIX)', (t) => {
   const tree = fixture(t);
   for (const platform of ['darwin-arm64', 'linux-x64', 'win32-x64', 'win32-arm64']) {
-    tree.put('node_modules/node-pty/prebuilds/' + platform + '/pty.node');
+    tree.put('node_modules/node-pty/prebuilds/' + platform + '/pty.node', platform === 'win32-x64' ? peBytes() : machoBytes());
   }
   tree.put('node_modules/node-pty/deps/third_party/src/winpty.cc');
   tree.put('node_modules/node-pty/lib/index.js');
@@ -242,6 +259,54 @@ test('pruneRuntimeArtifacts: node-pty keeps only the target-platform prebuild (w
   assert.ok(tree.has('node_modules/node-pty/lib/index.js'), 'runtime loader stays');
 })
 
+test('pruneRuntimeArtifacts: libreoffice-kit keeps only the target prebuild and is idempotent', (t) => {
+  const tree = fixture(t);
+  for (const layout of ['node_modules/@deepseek-ai/libreoffice-kit', 'node_modules/.pnpm/@deepseek-ai+libreoffice-kit@0.2.5/node_modules/@deepseek-ai/libreoffice-kit']) {
+    for (const platform of ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64']) {
+      tree.put(layout + '/frame-forwarding/prebuilds/' + platform + '/frame-forwarding.node', platform === 'win32-x64' ? peBytes() : machoBytes());
+    }
+    tree.put(layout + '/lib/index.js');
+  }
+  const first = pruneRuntimeArtifacts(tree.root, { platform: 'win32', arch: 'x64' });
+  for (const layout of ['node_modules/@deepseek-ai/libreoffice-kit', 'node_modules/.pnpm/@deepseek-ai+libreoffice-kit@0.2.5/node_modules/@deepseek-ai/libreoffice-kit']) {
+    assert.ok(tree.has(layout + '/frame-forwarding/prebuilds/win32-x64/frame-forwarding.node'), 'win32-x64 prebuild must survive');
+    for (const platform of ['darwin-arm64', 'darwin-x64', 'win32-arm64']) {
+      assert.equal(tree.has(layout + '/frame-forwarding/prebuilds/' + platform), false, platform + ' prebuild must be pruned');
+    }
+    assert.ok(tree.has(layout + '/lib/index.js'), 'runtime loader stays');
+  }
+  assert.deepEqual(first, { removedFiles: 6, removedDirs: 6 });
+  assert.deepEqual(pruneRuntimeArtifacts(tree.root, { platform: 'win32', arch: 'x64' }), { removedFiles: 0, removedDirs: 0 });
+});
+
+test('pruneRuntimeArtifacts: Windows scan removes non-x64 .node by PE/Mach-O/ELF magic and keeps x64 PE', (t) => {
+  const tree = fixture(t);
+  const root = 'node_modules/@example/cross/prebuilds';
+  tree.put(root + '/darwin-x64/a.node', machoBytes());
+  tree.put(root + '/linux-x64/a.node', elfBytes());
+  tree.put(root + '/win32-arm64/a.node', peBytes(0xaa64));
+  tree.put(root + '/win32-x64/a.node', peBytes(0x8664));
+  tree.put(root + '/random.node', Buffer.from('not a native binary'));
+  const truncated = peBytes(0x8664).subarray(0, 0x58);
+  const zeroOptional = Buffer.from(peBytes(0x8664)); zeroOptional.writeUInt16LE(0, 0x54);
+  tree.put(root + '/truncated-optional.node', truncated);
+  tree.put(root + '/zero-optional.node', zeroOptional);
+  const first = pruneRuntimeArtifacts(tree.root, { platform: 'win32', arch: 'x64' });
+  assert.ok(tree.has(root + '/win32-x64/a.node'), 'only the target x64 PE addon survives');
+  for (const file of ['darwin-x64/a.node', 'linux-x64/a.node', 'win32-arm64/a.node', 'random.node', 'truncated-optional.node', 'zero-optional.node']) {
+    assert.equal(tree.has(root + '/' + file), false, file + ' must be pruned');
+  }
+  assert.deepEqual(first, { removedFiles: 6, removedDirs: 0 });
+  assert.deepEqual(pruneRuntimeArtifacts(tree.root, { platform: 'win32', arch: 'x64' }), { removedFiles: 0, removedDirs: 0 });
+  // The magic scan is Windows-only; a macOS target does not remove unrelated .node files.
+  const mac = fixture(t);
+  mac.put(root + '/darwin-arm64/a.node', machoBytes());
+  mac.put(root + '/linux-x64/a.node', elfBytes());
+  pruneRuntimeArtifacts(mac.root, { platform: 'darwin', arch: 'arm64' });
+  assert.ok(mac.has(root + '/darwin-arm64/a.node'));
+  assert.ok(mac.has(root + '/linux-x64/a.node'));
+});
+
 test('PRUNE_RULES_REVISION: 规则集版本显式登记（改规则即改版本与封装跳过语义）', () => {
-  assert.equal(PRUNE_RULES_REVISION, 3);
+  assert.equal(PRUNE_RULES_REVISION, 4);
 });

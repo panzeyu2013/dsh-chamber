@@ -406,7 +406,7 @@ test('the frame watchdog exposes strike counters for the page evidence push', ()
   assert.deepEqual(seen.at(-1), { scheduleStrikes: 1, inputBlockStrikes: 0 }, 'no frame progress is a schedule strike')
   const third = watchdog.tick(10_000)
   watchdog.succeeded(probeId(third as never), 6, 1_500)
-  assert.deepEqual(seen.at(-1), { scheduleStrikes: 1, inputBlockStrikes: 1 }, 'an over-budget RTT is an input-block strike')
+  assert.deepEqual(seen.at(-1), { scheduleStrikes: 0, inputBlockStrikes: 1 }, 'frame progress breaks the schedule strike; an over-budget RTT is its own input-block strike')
   const fourth = watchdog.tick(15_000)
   watchdog.succeeded(probeId(fourth as never), 7)
   assert.deepEqual(seen.at(-1), { scheduleStrikes: 0, inputBlockStrikes: 0 }, 'a healthy answer clears the evidence')
@@ -526,4 +526,3 @@ test('P-20 main.ts: applyLaunchAtLogin reads the OS state back before reporting 
   assert.match(fn, /if \(process\.platform !== 'win32'\) \{\s*return \{ ok: false, error: 'login autostart is only supported on Windows' \};\s*\}/,
     'Linux Electron is removed: non-Windows honestly reports unsupported')
 })
-

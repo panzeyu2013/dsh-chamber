@@ -15,7 +15,13 @@ import type {
   LocalTaskRequest,
 } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 
-const TASK_REQUEST_TIMEOUT_MS = 1500
+/**
+ * Quit/inspect task-fact deadline shared with the upstream DesktopQuitConfirmation
+ * inspection deadline (host-process.ts QUIT_INSPECTION_DEADLINE_MS = 2000) and
+ * Swift QuitCoordinator.factsTimeout (2.0 s). The quit-unavailable copy in
+ * electron/main.ts also reports 2 seconds; keep this value in lockstep.
+ */
+export const LOCAL_TASK_INSPECTION_TIMEOUT_MS = 2_000
 const INSTALL_HANDOFF_MS = 5000
 const NO_TASKS: LocalTaskFacts = { activeTasks: false, scheduledTasks: false }
 type LocalHostIpc = NonNullable<PlaneHandle['localHostIpc']>
@@ -27,7 +33,7 @@ function requestTasks(
 ): Promise<LocalTaskFacts> {
   if (!child.connected) return Promise.reject(new Error('update-tasks-unavailable'))
   const message: LocalTaskRequest = { type: LOCAL_TASK_PROTECTION, id: randomUUID(), action, lease }
-  const timeoutMs = isLocalTaskLockAction(action) ? LOCAL_TASK_DRAIN_TIMEOUT_MS : TASK_REQUEST_TIMEOUT_MS
+  const timeoutMs = isLocalTaskLockAction(action) ? LOCAL_TASK_DRAIN_TIMEOUT_MS : LOCAL_TASK_INSPECTION_TIMEOUT_MS
   const deadline = performance.now() + timeoutMs
   return new Promise((resolve, reject) => {
     function finish(facts?: LocalTaskFacts) {

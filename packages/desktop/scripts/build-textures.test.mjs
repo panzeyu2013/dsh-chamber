@@ -12,6 +12,7 @@ import {
   vcvarsallTarget,
   windowsTextureBuildPlan,
 } from './build-textures.mjs'
+import { NATIVE_TEXTURE_NAMES, inspectNativeTextureDirectory, nativeTextureRecord, peMachine, sha256Hex } from './native-texture-records.mjs'
 
 test('native inputs and receiver record agree with the pinned macOS protocol on both architectures', () => {
   const packages = join(import.meta.dirname, '../../../vendor/harness-checkout/packages')
@@ -133,6 +134,52 @@ test('Windows header resolution honours explicit paths and the pinned vendor hea
     }
   } finally {
     rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+
+test('shared addon records match upstream fields and reject hash/PE/license drift', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-texture-records-'))
+  try {
+    const pe = () => {
+      const optionalSize = 240
+      const bytes = Buffer.alloc(0x40 + 24 + optionalSize + 40)
+      bytes.write('MZ', 0, 'ascii')
+      bytes.writeUInt32LE(0x40, 0x3c)
+      bytes[0x40] = 0x50; bytes[0x41] = 0x45
+      bytes.writeUInt16LE(0x8664, 0x44); bytes.writeUInt16LE(1, 0x46); bytes.writeUInt16LE(optionalSize, 0x54)
+      bytes.writeUInt16LE(0x20b, 0x58); bytes.writeUInt32LE(16, 0x58 + 108)
+      return bytes
+    }
+    for (const name of NATIVE_TEXTURE_NAMES) {
+      const bytes = pe()
+      writeFileSync(join(dir, name + '.node'), bytes)
+      writeFileSync(join(dir, name + '.json'), JSON.stringify(nativeTextureRecord({
+        name, platform: 'win32-x64', sha256: sha256Hex(bytes), protocolVersion: 2,
+        capabilities: ['transferable-tx', 'producer-local-handles'],
+      })))
+    }
+    writeFileSync(join(dir, 'frame-forwarding.LICENSE'), 'MIT\n')
+    writeFileSync(join(dir, 'win-delay-load.LICENSE'), 'MIT\n')
+    assert.equal(peMachine(pe()), 0x8664)
+    assert.deepEqual(inspectNativeTextureDirectory(dir, { platform: 'win32-x64', arch: 'x64' }).problems, [])
+    // hash drift
+    writeFileSync(join(dir, 'shared-texture-hop.node'), Buffer.concat([pe(), Buffer.from('x')]))
+    assert.ok(inspectNativeTextureDirectory(dir).problems.some(p => /sha256 differs/.test(p)))
+    // wrong PE machine + missing license + malformed record
+    const arm = Buffer.from(pe()); arm.writeUInt16LE(0xaa64, 0x44)
+    writeFileSync(join(dir, 'shared-texture-ingress.node'), arm)
+    writeFileSync(join(dir, 'shared-texture-ingress.json'), JSON.stringify(nativeTextureRecord({
+      name: 'shared-texture-ingress', platform: 'win32-x64', sha256: sha256Hex(arm),
+    })))
+    rmSync(join(dir, 'win-delay-load.LICENSE'))
+    writeFileSync(join(dir, 'frame-forwarding.json'), '{bad')
+    const problems = inspectNativeTextureDirectory(dir).problems.join('\n')
+    assert.match(problems, /shared-texture-ingress\.node must be a x64 PE image/)
+    assert.match(problems, /frame-forwarding\.json is unreadable/)
+    assert.match(problems, /missing license: win-delay-load\.LICENSE/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

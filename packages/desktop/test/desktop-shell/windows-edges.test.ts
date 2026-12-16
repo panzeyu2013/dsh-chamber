@@ -3,7 +3,7 @@
  * macOS Electron support removed) — exercises electron/electron-edges.ts with a
  * fake `electron` module injected through node:module registerHooks (no real
  * Electron runtime needed on POSIX CI).
- * Covers: complete HostEdges Pick (launchApp honestly absent), focusMainWindow,
+ * Covers: complete HostEdges Pick (launchApp removed from the contract), focusMainWindow,
  * tray/keep-awake/login-item hooks + fallbacks, Windows AUMID login-item name,
  * win32 notification construction/click routing/timedOut retention/handleActivation,
  * honest win32 badge refusal, non-Windows badge refusal, no Electron macOS sound/darwin
@@ -328,7 +328,9 @@ interface TestEdgeOptions {
 function createTestEdges(windowRef: { current: ReturnType<typeof makeWindow> | null }, options: TestEdgeOptions = {}) {
   const showCalls: number[] = [];
   const shownSubscribers = new Set<() => void>();
-  const host: ElectronEdgesHost = {
+  // Cast: fallback/absence tests intentionally omit individual hooks to exercise
+  // the runtime defensive branches; production main.ts supplies all four hooks.
+  const host = {
     mainWindow: () => windowRef.current as never,
     showMainWindow: () => {
       showCalls.push(showCalls.length + 1);
@@ -342,7 +344,7 @@ function createTestEdges(windowRef: { current: ReturnType<typeof makeWindow> | n
     ...(options.setKeepAwake === undefined ? {} : { setKeepAwake: options.setKeepAwake }),
     ...(options.setLoginItem === undefined ? {} : { setLoginItem: options.setLoginItem }),
     ...(options.setTaskbarOverlayBadge === undefined ? {} : { setTaskbarOverlayBadge: options.setTaskbarOverlayBadge }),
-  };
+  } as ElectronEdgesHost;
   const edges = createElectronEdges(host);
   return { edges, showCalls, shownSubscribers };
 }
@@ -351,7 +353,7 @@ function sourceToken(sourceId: string) {
   return { sourceId, fingerprint: sourceId === 'local' ? 'local' : 'a'.repeat(64), generation: 1 };
 }
 
-test('factory exposes every required HostEdges member except launchApp (honest gap)', () => {
+test('factory exposes every required HostEdges member (launchApp removed as dead surface)', () => {
   const { edges } = createTestEdges({ current: null });
   const asRecord = edges as unknown as Record<string, unknown>;
   const methods = [
@@ -364,7 +366,7 @@ test('factory exposes every required HostEdges member except launchApp (honest g
   ];
   for (const method of methods) assert.equal(typeof asRecord[method], 'function', method);
   assert.equal(typeof edges.isPackaged, 'boolean');
-  assert.equal('launchApp' in asRecord, false, 'launchApp stays unimplemented on both flavors (zero consumers)');
+  assert.equal('launchApp' in asRecord, false, 'launchApp was removed from HostEdges and is no longer part of the factory');
   assert.equal('rendererPushResult' in asRecord, false, 'Windows Electron uses the boolean rendererPush edge');
   assert.equal('setBadgeAndWait' in asRecord, false, 'Electron setBadge reports the real synchronous result');
   assert.equal(WINDOWS_APP_USER_MODEL_ID, 'com.dshchamber.desktop');

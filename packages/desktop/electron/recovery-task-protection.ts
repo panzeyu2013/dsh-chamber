@@ -35,13 +35,38 @@ export type RecoveryTaskFailureCode =
   | 'update-tasks-stop-unproven'
   | 'update-tasks-stop-failed'
 
-/** Map local-task-protection error messages onto the stable Swift refusal codes. */
+/** Update/install refusal copy used by main's updateTaskRefusalDetail path. */
+export interface UpdateTaskFailureCopy {
+  readonly updateTasksUnavailable: string
+  readonly updateTasksChanged: string
+  readonly updateTasksStopUnproven: string
+  readonly updateTasksStopFailed: string
+}
+
+/**
+ * Map local-task-protection error messages onto the stable Swift refusal codes.
+ * Shared pure leaf for both recovery actions and update/install refusals; main.ts's
+ * updateTaskErrorCode migration imports this instead of keeping a second copy.
+ */
 export function classifyRecoveryTaskError(error: unknown): RecoveryTaskFailureCode {
   const message = error instanceof Error ? error.message : String(error)
   if (message.includes('update-tasks-changed')) return 'update-tasks-changed'
   if (message.includes('update-tasks-stop-unproven')) return 'update-tasks-stop-unproven'
   if (message.includes('update-tasks-stop-failed')) return 'update-tasks-stop-failed'
   return 'update-tasks-unavailable'
+}
+
+/** Shared alias for main.ts's updateTaskErrorCode (same single classifier). */
+export const updateTaskErrorCode = classifyRecoveryTaskError
+
+/** Update/install refusal detail (Swift UpdateTaskProtection.Refusal.detail copy). */
+export function updateTaskRefusalDetail(code: RecoveryTaskFailureCode, copy: UpdateTaskFailureCopy): string {
+  switch (code) {
+    case 'update-tasks-changed': return copy.updateTasksChanged
+    case 'update-tasks-stop-unproven': return copy.updateTasksStopUnproven
+    case 'update-tasks-stop-failed': return copy.updateTasksStopFailed
+    default: return copy.updateTasksUnavailable
+  }
 }
 
 /** Swift AppDelegate+StartupRecovery.recoveryErrorText: recovery uses its own unavailable/

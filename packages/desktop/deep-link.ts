@@ -507,17 +507,46 @@ export function buildVscodeRemoteUrl(
   return { ok: true, url: newWindow ? appendVscodeNewWindowParam(url) : url }
 }
 
+/** Translate Windows extended-length/device spellings into the plain form `vscode://file`
+ *  accepts: `\\?\C:\...` → `C:\...` and `\\?\UNC\server\share` → `\\server\share`.
+ *  `\.\` device paths and non-drive `\\?\` volume paths are refused loudly rather than
+ *  emitting a URI that cannot name the folder. */
+function vscodeLocalPath(localPath: string): { ok: true; path: string } | { ok: false; error: string } {
+  if (localPath.startsWith('\\\\.\\')) {
+    return { ok: false, error: 'unsupported Windows device path for vscode://file' }
+  }
+  const extendedUnc = '\\\\?\\UNC\\'
+  if (localPath.toUpperCase().startsWith(extendedUnc.toUpperCase())) {
+    const rest = localPath.slice(extendedUnc.length)
+    if (!/^[^\\/]+[\\/][^\\/]+/.test(rest) || rest.startsWith('\\\\')) {
+      return { ok: false, error: 'invalid Windows extended UNC path for vscode://file' }
+    }
+    return { ok: true, path: '\\\\' + rest }
+  }
+  if (localPath.startsWith('\\\\?\\')) {
+    const rest = localPath.slice(4)
+    if (!/^[a-zA-Z]:[\\/]/.test(rest)) {
+      return { ok: false, error: 'unsupported Windows extended path for vscode://file' }
+    }
+    return { ok: true, path: rest }
+  }
+  return { ok: true, path: localPath }
+}
+
 /** Build the `vscode://file/<path>` target for the LOCAL instance (its workspace lives on
  * this machine): same path discipline as the remote URL — absolute, control-free, ≤ 4096,
- * segment-encoded — with the scheme hardcoded `vscode:`. */
+ * segment-encoded — with the scheme hardcoded `vscode:`. Windows extended-length paths are
+ * normalized/refused before encoding; drive targets use `vscode://file/c:/...`. */
 export function buildVscodeFileUrl(
   remotePath: string,
   newWindow = false,
 ): { ok: true; url: string } | { ok: false; error: string } {
   const validatedPath = validateLocalPath(remotePath)
   if (!validatedPath.ok) return validatedPath
-  const windowsStyle = /^[a-zA-Z]:[\\/]/.test(validatedPath.path) || validatedPath.path.startsWith('\\\\')
-  const normalized = windowsStyle ? validatedPath.path.replace(/\\/g, '/') : validatedPath.path
+  const localPath = vscodeLocalPath(validatedPath.path)
+  if (!localPath.ok) return localPath
+  const windowsStyle = /^[a-zA-Z]:[\\/]/.test(localPath.path) || localPath.path.startsWith('\\\\')
+  const normalized = windowsStyle ? localPath.path.replace(/\\/g, '/') : localPath.path
   const absolute = normalized.startsWith('/') ? normalized : `/${normalized}`
   // VS Code documents drive targets as vscode://file/c:/...; keep only that colon literal.
   const encoded = encodeRemotePath(absolute).replace(/^\/([a-zA-Z])%3A(?=\/|$)/i, '/$1:')

@@ -6,21 +6,29 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
   CRASH_REPORTS_RETAINED,
   ERROR_SECTION_MAX_CHARS,
   RENDERER_CONSOLE_MAX_BYTES,
+  OPERATION_REPORT_COMPLETION_MARKER,
+  OPERATION_REPORT_HEADER,
   RendererConsoleTail,
+  appendLocalPluginOperationReport,
+  crashReportPhase,
   crashReportFileName,
+  isCrashReportFileName,
+  planOperationHistoryAppend,
   pruneCrashReports,
   pruneCrashReportsSync,
   renderCrashReport,
+  resolveCrashReportContext,
   writeCrashReport,
   writeCrashReportSync,
 } from '../../crash-report.ts'
+import { LOCAL_PLUGIN_OPERATION_HISTORY_FILE, readLocalPluginOperationHistory } from '../../recovery-evidence.ts'
 
 const APP = {
   name: 'dsh-chamber',
@@ -37,10 +45,160 @@ function errorWithCause(): Error {
   return Object.assign(new Error('outer', { cause: root }), { detail: { nested: 1 } })
 }
 
+test('renderCrashReport derives phase from backendReady when phase is omitted', () => {
+  const time = new Date('2026-12-15T10:00:00.123Z')
+  const ready = renderCrashReport({
+    source: 'renderer', backendReady: true, error: 'boom', rendererConsole: [], app: APP, time,
+  })
+  assert.match(ready, /phase: running/u)
+  const startup = renderCrashReport({
+    source: 'web-boot', backendReady: true, phase: 'startup', error: 'boom', rendererConsole: [], app: APP, time,
+  })
+  assert.match(startup, /phase: startup/u, 'explicit phase wins over backendReady')
+})
+
 test('crashReportFileName sorts by UTC time then source', () => {
   const time = new Date('2026-12-15T10:00:00.123Z')
   assert.equal(crashReportFileName(time, 'main'), 'crash-2026-12-15T10-00-00-123Z-main.log')
   assert.equal(crashReportFileName(time, 'renderer'), 'crash-2026-12-15T10-00-00-123Z-renderer.log')
+})
+
+test('crash report name predicate is shared with recovery reveal', () => {
+  const time = new Date('2026-12-15T10:00:00.123Z')
+  for (const source of ['host', 'web-boot', 'renderer', 'main'] as const) {
+    assert.equal(isCrashReportFileName(crashReportFileName(time, source)), true)
+  }
+  assert.equal(isCrashReportFileName('fatal-report.log'), false)
+  assert.equal(isCrashReportFileName('crash-2026-12-15T10-00-00-123Z-unknown.log'), false)
+})
+
+test('explicit crash report source/phase contexts replace event-prefix and window heuristics', () => {
+  const cases = [
+    ['renderer-recovery-exhausted', 'renderer'],
+    ['renderer-gone', 'renderer'],
+    ['renderer-load-failure', 'renderer'],
+    ['renderer-preload-failure', 'renderer'],
+    ['web-boot-load-failure', 'web-boot'],
+    ['host-startup-failure', 'host'],
+    ['host-root-lock-conflict', 'main'],
+    ['control-plane-start-failure', 'main'],
+    ['main-startup-exception', 'main'],
+    ['main-uncaught-exception', 'main'],
+  ] as const
+  for (const [origin, source] of cases) {
+    assert.deepEqual(resolveCrashReportContext({ origin, backendReady: false }), { source, phase: 'startup' })
+    assert.deepEqual(resolveCrashReportContext({ origin, backendReady: true }), { source, phase: 'running' })
+  }
+  assert.deepEqual(
+    resolveCrashReportContext({ origin: 'web-boot-load-failure', backendReady: true, phaseOverride: 'startup' }),
+    { source: 'web-boot', phase: 'startup' },
+    'explicit phase override wins',
+  )
+  assert.equal(crashReportPhase({ phase: 'running', backendReady: false }), 'running')
+  assert.equal(crashReportPhase({ backendReady: true }), 'running')
+  assert.equal(crashReportPhase({ backendReady: false }), 'startup')
+  assert.equal(planOperationHistoryAppend({ shuttingDown: false, operationReportsStopping: false }), true)
+  assert.equal(planOperationHistoryAppend({ shuttingDown: true, operationReportsStopping: false }), false)
+  assert.equal(planOperationHistoryAppend({ shuttingDown: false, operationReportsStopping: true }), false)
+})
+
+function historyRecord(id: string, reason: 'plugin' | 'bundle' = 'bundle', extra: Record<string, unknown> = {}) {
+  return {
+    time: '2026-12-15T10:00:00.000Z',
+    runId: 'c254ab28-97c9-4382-95e6-2db9c66f98c8',
+    transportDropped: 0,
+    operation: {
+      id,
+      time: '2026-12-15T10:00:00.000Z',
+      reason,
+      stage: 'enable',
+      phase: 'started',
+      target: reason === 'plugin' ? 'fixture-entry' : 'fixture-bundle',
+      ...extra,
+    },
+  }
+}
+
+function parseAppendedSummary(section: string): Record<string, unknown> {
+  const line = section.split('\n').find(item => item.startsWith('{'))
+  assert.ok(line, 'appended section must contain one JSON summary line')
+  return JSON.parse(line) as Record<string, unknown>
+}
+
+test('local plugin operation history appends bounded records with completion marker and omission counters', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-crash-operation-report-'))
+  try {
+    const logs = path.join(dir, 'logs')
+    mkdirSync(logs, { recursive: true, mode: 0o700 })
+    const records = Array.from({ length: 20 }, (_, index) => historyRecord(
+      '12345678-1234-1234-1234-' + String(100000000000 + index),
+      'bundle',
+      index === 19 ? { secret: 'must-not-appear' } : {},
+    ))
+    records.push({ time: 'not-a-time', operation: { id: 'bad' } } as never)
+    writeFileSync(path.join(logs, LOCAL_PLUGIN_OPERATION_HISTORY_FILE), JSON.stringify(records), { mode: 0o600 })
+    const read = readLocalPluginOperationHistory(logs)
+    assert.equal(read.storedRecords, 21)
+    assert.equal(read.records.length, 20)
+    assert.equal(read.invalidRecords, 1)
+    assert.equal(read.truncated, false)
+
+    const report = path.join(logs, crashReportFileName(new Date('2026-12-15T10:00:00.123Z'), 'main'))
+    const basic = 'basic report\n--- error ---\nboom\n'
+    writeFileSync(report, basic, { mode: 0o600 })
+    assert.equal(await appendLocalPluginOperationReport(report, logs, { outputBytes: 1024 }), true)
+    const combined = readFileSync(report, 'utf8')
+    assert.ok(combined.startsWith(basic), 'basic report bytes stay unchanged')
+    const section = combined.slice(basic.length)
+    assert.ok(section.startsWith(OPERATION_REPORT_HEADER))
+    assert.ok(section.endsWith(OPERATION_REPORT_COMPLETION_MARKER))
+    assert.ok(Buffer.byteLength(section) <= 1024)
+    const summary = parseAppendedSummary(section)
+    assert.equal(summary.source, LOCAL_PLUGIN_OPERATION_HISTORY_FILE)
+    assert.equal(summary.storedRecords, 21)
+    assert.equal(summary.invalidRecords, 1)
+    const appended = summary.records as Array<{ operation: { id: string } }>
+    const omitted = summary.outputRecordsOmitted as number
+    assert.equal(appended.length + omitted, 20)
+    assert.ok(omitted > 0, 'budget omits oldest records instead of overflowing')
+    assert.equal(appended[0]?.operation.id, records[19]?.operation.id, 'newest record comes first')
+    assert.ok(!combined.includes('must-not-appear'), 'fields outside the whitelist never enter the report')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('local history append refuses small budgets, cancellation and unreadable history honestly', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-crash-operation-report-refusals-'))
+  try {
+    const logs = path.join(dir, 'logs')
+    mkdirSync(logs, { recursive: true, mode: 0o700 })
+    const report = path.join(logs, 'report.log')
+    const basic = 'basic\n'
+    writeFileSync(report, basic)
+    assert.equal(await appendLocalPluginOperationReport(report, logs, { outputBytes: 1 }), false)
+    assert.equal(await appendLocalPluginOperationReport(report, logs, { signal: AbortSignal.abort() }), false)
+    assert.equal(readFileSync(report, 'utf8'), basic)
+
+    // Missing history still produces a complete, honest empty section.
+    assert.equal(await appendLocalPluginOperationReport(report, logs), true)
+    const combined = readFileSync(report, 'utf8')
+    assert.ok(combined.startsWith(basic))
+    const summary = parseAppendedSummary(combined.slice(basic.length))
+    assert.equal(summary.filesRead, 0)
+    assert.equal(summary.unavailableFiles, 0)
+    assert.deepEqual(summary.records, [])
+    assert.ok(combined.includes('operation history collection complete'))
+
+    // Oversized history is unavailable instead of read unboundedly.
+    writeFileSync(path.join(logs, LOCAL_PLUGIN_OPERATION_HISTORY_FILE), '[' + ' '.repeat(2048) + ']')
+    const oversized = readLocalPluginOperationHistory(logs, { maxBytes: 128 })
+    assert.equal(oversized.records.length, 0)
+    assert.equal(oversized.unavailableFiles, 1)
+    assert.equal(oversized.truncated, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('renderCrashReport includes facts, full error inspect, host diagnostic and console tail', () => {

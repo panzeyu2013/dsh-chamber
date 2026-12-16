@@ -1,5 +1,6 @@
 import process from 'node:process'
 import { installLocalTaskProtection } from './local-task-protection.ts'
+import { installLocalFileDragResource } from './local-file-drag-resource.ts'
 import { observeLocalPluginOperations } from './local-plugin-observer.ts'
 
 const lifecycle = Symbol.for('dsh-chamber.local-host-lifecycle')
@@ -17,5 +18,6 @@ export function installLocalHostLifecycle(ctx, controller) {
     delete process[lifecycle]
   })
   installLocalTaskProtection(ctx, () => process[profileShutdown])
+  installLocalFileDragResource(ctx)
   observeLocalPluginOperations(ctx)
 }

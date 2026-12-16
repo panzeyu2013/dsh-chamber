@@ -231,6 +231,7 @@ export const EXPORTS_ALLOWLIST = Object.freeze({
     './host-identity',
     './html-preview',
     './json-guards',
+    './local-file-drag-resource',
     './local-host-diagnostic',
     './local-plugin-operation',
     './local-task-protection',

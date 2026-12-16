@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import type { TextureBridge, TexturePosition as Position } from '../../src/global.d.ts'
 import { observeTexturePosition } from '../../src/texture-position.ts'
-import { bindTexture, texturePluginAdapter } from '../../src/shared-texture.ts'
+import { bindTexture, texturePluginAdapter, windowsTexturePluginAdapter } from '../../src/shared-texture.ts'
 
 const frame = { x: 5, y: 9, width: 321, height: 240 }
 const place = { frame, depth: 1, radius: 8, controls: false, visible: true }
@@ -628,4 +628,73 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
   assert.equal(disposed, 1)
   assert.equal(target.observers.size, 0)
   assert.equal(target.scheduled(), false)
+})
+
+test('Windows Electron adapter gates only the remote preview chain and keeps the local upstream chain', async t => {
+  assert.equal(windowsTexturePluginAdapter('ssh-1'), undefined, 'plain web has no Electron texture carrier')
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'dshDesktop')
+  Object.defineProperty(globalThis, 'dshDesktop', { configurable: true, writable: true, value: { textures: {} } })
+  t.after(() => {
+    if (prior !== undefined) Object.defineProperty(globalThis, 'dshDesktop', prior)
+    else Reflect.deleteProperty(globalThis, 'dshDesktop')
+  })
+  const remote = windowsTexturePluginAdapter('ssh-1')
+  assert.ok(remote)
+  assert.equal(windowsTexturePluginAdapter('local'), undefined, 'the local instance keeps the upstream chain untouched')
+  assert.equal(texturePluginAdapter('local', undefined), undefined)
+  const ctx = new Context()
+  ctx.provide('shortcuts', { runtime: 'desktop' })
+  ctx.provide('remote', {})
+
+  let sharedProvided = false
+  const shared = {
+    apply(pluginCtx: TestContext) {
+      sharedProvided = true
+      pluginCtx.provide('sharedTexture', {})
+    },
+  }
+  const sharedFiber = ctx.plugin(await remote('@deepseek-ai/dsh-shared-texture/client', shared))
+  await sharedFiber.await()
+  assert.equal(sharedProvided, false)
+  assert.equal(ctx.get('sharedTexture'), undefined)
+
+  let frameApplied = false
+  const frame = await remote('@deepseek-ai/dsh-frame-forwarding/client', {
+    inject: ['remote'],
+    apply() {
+      frameApplied = true
+    },
+  }) as { inject: string[]; apply(): void }
+  const frameFiber = ctx.plugin(frame)
+  await frameFiber.await()
+  assert.equal(frameApplied, false)
+  assert.deepEqual(frame.inject, ['remote'])
+
+  let castApplied = false
+  const cast = await remote('@deepseek-ai/dsh-app-cast', {
+    inject: ['remote'],
+    apply() {
+      castApplied = true
+    },
+  })
+  const castFiber = ctx.plugin(cast)
+  await castFiber.await()
+  assert.equal(castApplied, false)
+
+  const levels: string[] = []
+  const cua = {
+    inject: ['shortcuts'],
+    apply(pluginCtx: { shortcuts: { runtime: string } }) {
+      levels.push(pluginCtx.shortcuts.runtime)
+    },
+  }
+  const cuaFiber = ctx.plugin(await remote('@deepseek-ai/dsh-cua', cua))
+  await cuaFiber.await()
+  assert.deepEqual(levels, ['web'])
+
+  // Unrelated plugins are untouched in remote instances too.
+  const unrelated = { inject: [], apply() {} }
+  assert.equal(await remote('@deepseek-ai/dsh-other', unrelated), unrelated)
+
+  await Promise.all([sharedFiber.dispose(), frameFiber.dispose(), castFiber.dispose(), cuaFiber.dispose()])
 })

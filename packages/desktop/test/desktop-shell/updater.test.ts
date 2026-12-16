@@ -9,12 +9,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cachedUpdateVersion, cleanupStaleUpdateCache, compareChamberVersions, createUpdateController, isAllowedReleaseUrl, openReleasePage, resolveUpdaterCacheDir, sanitizeErrorText, updaterCacheDirNameFromYaml, updaterCacheRoot } from '../../updater.ts'
-import type { UpdateController, UpdatePhase, UpdateState } from '../../updater.ts'
-import { FakeAutoUpdater, makeController, waitFor } from '../support/updater-harness.ts'
+import type { UpdateCleanupFailure, UpdateController, UpdatePhase, UpdateState } from '../../updater.ts'
+import { FakeAutoUpdater, makeController, silentLogger, waitFor } from '../support/updater-harness.ts'
 test('release-page allowlist pins scheme/origin/repository and rejects encoded traversal or userinfo', () => {
   assert.equal(isAllowedReleaseUrl('https://github.com/panzeyu2013/dsh-chamber/releases/tag/v0.2.0'), true)
   assert.equal(isAllowedReleaseUrl('http://github.com/panzeyu2013/dsh-chamber/releases'), false)
@@ -209,15 +209,28 @@ test('update-not-available transitions to up-to-date and clears latestVersion/re
   assert.equal(state.latestVersion, null)
   assert.equal(state.releaseUrl, null)
 })
-test('error event: phase error, message sanitized, latestVersion KEPT (download-retry semantics)', () => {
+test('G-01 regression: check/download error events never project state; the promise rejection owns the failure', async () => {
   const { fake, controller } = makeController()
   fake.emit('update-available', { version: '0.2.0' })
   fake.emit('error', new Error('Cannot read /home/example/.cache/dsh-chamber-updater/x'))
-  const state = controller.state()
+  let state = controller.state()
+  assert.equal(state.phase, 'available', 'a check/download error event must not overwrite the current phase')
+  assert.equal(state.error, null)
+  assert.equal(state.latestVersion, '0.2.0')
+  const gate = deferred<unknown>()
+  fake.downloadResult = gate.promise
+  const pending = controller.download()
+  fake.emit('error', new Error('Cannot read /home/example/.cache/dsh-chamber-updater/x'))
+  assert.equal(controller.state().phase, 'downloading', 'an error event while downloading must not end the attempt')
+  gate.reject(new Error('Cannot read /home/example/.cache/dsh-chamber-updater/x'))
+  const result = await pending
+  assert.equal(result.ok, false)
+  state = controller.state()
   assert.equal(state.phase, 'error')
   assert.equal(state.error, 'Cannot read [path]')
   assert.ok(!state.error!.includes('/home/'), 'no path material may reach the projection')
   assert.equal(state.latestVersion, '0.2.0', 'a download-side error keeps latestVersion for the retry path')
+  assert.equal(state.failedOperation, 'download', 'the internal failedOperation attribution is projected')
 })
 test('subscribe pushes every transition and unsubscribe stops them', () => {
   const { fake, controller } = makeController()
@@ -393,31 +406,35 @@ test('network-coded failures use the existing check-network/download-network uni
   assert.equal(check.controller.state().phase, 'error')
   assert.equal(check.controller.state().failureKind, 'check-network')
 
-  // Check error event while the check is in flight.
+  // A check error event while the check is in flight is ignored (G-01); the rejection owns it.
   const checkEvent = makeController()
   const checkGate = deferred<unknown>()
   checkEvent.fake.checkResult = checkGate.promise
   const pendingCheck = checkEvent.controller.checkNow()
   checkEvent.fake.emit('error', new Error('net::ERR_CONNECTION_RESET while fetching the feed'))
-  assert.equal(checkEvent.controller.state().phase, 'error')
-  assert.equal(checkEvent.controller.state().failureKind, 'check-network')
+  assert.equal(checkEvent.controller.state().phase, 'checking', 'error event must not write the check state')
+  assert.equal(checkEvent.controller.state().failureKind, undefined)
   checkGate.reject(new Error('net::ERR_CONNECTION_RESET while fetching the feed'))
   await pendingCheck
+  assert.equal(checkEvent.controller.state().phase, 'error')
   assert.equal(checkEvent.controller.state().failureKind, 'check-network')
+  assert.equal(checkEvent.controller.state().failedOperation, 'check')
 
-  // Download error event + rejection path.
+  // Download error event ignored + rejection path (G-01).
   const download = makeController()
   download.fake.emit('update-available', { version: '0.2.0' })
   const downloadGate = deferred<unknown>()
   download.fake.downloadResult = downloadGate.promise
   const pendingDownload = download.controller.download()
   download.fake.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED'))
-  assert.equal(download.controller.state().phase, 'error')
-  assert.equal(download.controller.state().failureKind, 'download-network')
+  assert.equal(download.controller.state().phase, 'downloading', 'error event must not end the download')
+  assert.equal(download.controller.state().failureKind, undefined)
   downloadGate.reject(new Error('net::ERR_INTERNET_DISCONNECTED'))
   const failed = await pendingDownload
   assert.equal(failed.ok, false)
+  assert.equal(download.controller.state().phase, 'error')
   assert.equal(download.controller.state().failureKind, 'download-network')
+  assert.equal(download.controller.state().failedOperation, 'download')
   assert.equal(download.controller.state().downloadPercent, null)
 
   // A following push without a network request clears the one-shot classification.
@@ -460,12 +477,14 @@ test('full happy path: available → download-progress → update-downloaded in 
 })
 test('after a check failure, checkNow retries from error and can reach available again', async () => {
   const { fake, controller } = makeController()
-  fake.emit('error', new Error('EAI_AGAIN https://github.com'))
+  fake.checkResult = Promise.reject(new Error('EAI_AGAIN https://github.com'))
+  await controller.checkNow()
   assert.equal(controller.state().phase, 'error')
+  fake.checkResult = Promise.resolve({})
   const check = controller.checkNow()
-  assert.equal(fake.checkCalls, 1, 'checkNow retries from the error phase')
-  await check
+  assert.equal(fake.checkCalls, 2, 'checkNow retries from the error phase')
   fake.emit('update-available', { version: '0.3.0' })
+  await check
   const state = controller.state()
   assert.equal(state.phase, 'available')
   assert.equal(state.latestVersion, '0.3.0')
@@ -701,4 +720,222 @@ test('controller startup cleans a stale injected cache dir and a null override d
     await new Promise(resolve => setTimeout(resolve, 80))
     assert.equal(existsSync(kept.cacheDir), true, 'a null staleCache override must disable the cleanup')
   } finally { await rm(kept.root, { recursive: true, force: true }) }
+})
+
+test('G-07 packaged update source precheck: missing app-update.yml fails before checkForUpdates', async () => {
+  const missing = join(tmpdir(), 'dsh-no-update-source-' + process.pid + '-' + Date.now())
+  const { fake, controller } = makeController({
+    deps: { app: { isPackaged: true }, resourcesPath: missing },
+  })
+  const result = await controller.checkNow()
+  assert.equal(result.ok, true, 'checkNow keeps the push-first {ok:true} contract')
+  assert.equal(fake.checkCalls, 0, 'missing packaged source must not reach electron-updater')
+  const state = controller.state()
+  assert.equal(state.phase, 'error')
+  assert.equal(state.latestVersion, null)
+  assert.match(state.error ?? '', /no packaged update source/u)
+  assert.equal(state.failedOperation, 'check')
+  assert.equal(state.failureKind, undefined)
+})
+
+test('G-07 packaged update source precheck: resources/app-update.yml present allows the check', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-update-source-'))
+  try {
+    await writeFile(join(root, 'app-update.yml'), 'provider: github\nowner: panzeyu2013\nrepo: dsh-chamber\n', 'utf8')
+    const { fake, controller } = makeController({
+      deps: { app: { isPackaged: true }, resourcesPath: root },
+    })
+    await controller.checkNow()
+    assert.equal(fake.checkCalls, 1, 'packaged app with baked app-update.yml runs the check')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('G-07 explicit feed version valid/gt: invalid or not-newer versions never become available', async () => {
+  const invalidEvent = makeController()
+  invalidEvent.fake.emit('update-available', { version: 'not-a-version' })
+  assert.equal(invalidEvent.controller.state().phase, 'error')
+  assert.match(invalidEvent.controller.state().error ?? '', /invalid version/u)
+  assert.equal(invalidEvent.controller.state().latestVersion, null)
+  assert.equal(invalidEvent.controller.state().failedOperation, 'check')
+
+  const olderEvent = makeController({ version: '0.2.0' })
+  olderEvent.fake.emit('update-available', { version: '0.2.0' })
+  assert.equal(olderEvent.controller.state().phase, 'up-to-date', 'equal version is not an update')
+  assert.equal(olderEvent.controller.state().latestVersion, null)
+
+  const invalidResult = makeController()
+  invalidResult.fake.checkResult = Promise.resolve({
+    updateInfo: { version: '0.2.0-rc.1' },
+    isUpdateAvailable: true,
+  })
+  await invalidResult.controller.checkNow()
+  assert.equal(invalidResult.controller.state().phase, 'error')
+  assert.match(invalidResult.controller.state().error ?? '', /invalid version/u)
+  assert.equal(invalidResult.controller.state().failedOperation, 'check')
+
+  const resultUpdate = makeController()
+  resultUpdate.fake.checkResult = Promise.resolve({
+    updateInfo: { version: '0.2.0' },
+    isUpdateAvailable: true,
+  })
+  await resultUpdate.controller.checkNow()
+  assert.equal(resultUpdate.controller.state().phase, 'available')
+  assert.equal(resultUpdate.controller.state().latestVersion, '0.2.0')
+  assert.equal(resultUpdate.controller.state().releaseUrl, 'https://github.com/panzeyu2013/dsh-chamber/releases/tag/v0.2.0')
+  assert.equal(resultUpdate.controller.state().failedOperation, undefined)
+})
+
+test('G-08 cleanup failures are structured (read/parse/remove) and never throw', async () => {
+  const failures: UpdateCleanupFailure[] = []
+  const missing = await makeCacheTree('missing-read')
+  try {
+    assert.equal(await cleanupStaleUpdateCache(missing.cacheDir, '0.2.2', { onFailure: (failure) => failures.push(failure) }), false)
+    assert.equal(failures.length, 0, 'ENOENT pending metadata is normal absence, not a cleanup failure')
+  } finally {
+    await rm(missing.root, { recursive: true, force: true })
+  }
+
+  const unreadable = await makeCacheTree('read-fail')
+  try {
+    const readFailures: UpdateCleanupFailure[] = []
+    assert.equal(await cleanupStaleUpdateCache(unreadable.cacheDir, '0.2.2', {
+      readFile: async () => { throw Object.assign(new Error('permission denied'), { code: 'EACCES' }) },
+      onFailure: (failure) => readFailures.push(failure),
+    }), false)
+    assert.deepEqual(readFailures, [{
+      operation: 'read',
+      path: join(unreadable.cacheDir, 'pending', 'update-info.json'),
+      code: 'EACCES',
+      error: 'permission denied',
+    }])
+  } finally {
+    await rm(unreadable.root, { recursive: true, force: true })
+  }
+
+  const corrupt = await makeCacheTree('parse-fail')
+  try {
+    await writePendingInfo(corrupt.cacheDir, 'dsh-chamber-electron Setup 0.2.2.exe')
+    await writeFile(join(corrupt.cacheDir, 'pending', 'update-info.json'), '{not json', 'utf8')
+    const parseFailures: UpdateCleanupFailure[] = []
+    assert.equal(await cleanupStaleUpdateCache(corrupt.cacheDir, '0.2.2', {
+      onFailure: (failure) => parseFailures.push(failure),
+    }), false)
+    assert.equal(parseFailures.length, 1)
+    assert.equal(parseFailures[0]?.operation, 'parse')
+    assert.equal(parseFailures[0]?.code, null)
+    assert.equal(existsSync(corrupt.cacheDir), true, 'a parse failure stays conservative and keeps the cache')
+  } finally {
+    await rm(corrupt.root, { recursive: true, force: true })
+  }
+
+  const removeFail = await makeCacheTree('remove-fail-structured')
+  try {
+    await writePendingInfo(removeFail.cacheDir, 'dsh-chamber-electron Setup 0.2.2.exe')
+    const removeFailures: UpdateCleanupFailure[] = []
+    assert.equal(await cleanupStaleUpdateCache(removeFail.cacheDir, '0.2.2', {
+      removeTree: async () => { throw Object.assign(new Error('busy file'), { code: 'EBUSY' }) },
+      onFailure: (failure) => removeFailures.push(failure),
+    }), false)
+    assert.deepEqual(removeFailures, [{
+      operation: 'remove',
+      path: removeFail.cacheDir,
+      code: 'EBUSY',
+      error: 'busy file',
+    }])
+    assert.equal(existsSync(removeFail.cacheDir), true, 'a failed remove never deletes and never throws')
+  } finally {
+    await rm(removeFail.root, { recursive: true, force: true })
+  }
+
+  const removeEnoent = await makeCacheTree('remove-enoent')
+  try {
+    await writePendingInfo(removeEnoent.cacheDir, 'dsh-chamber-electron Setup 0.2.2.exe')
+    const removeFailures: UpdateCleanupFailure[] = []
+    assert.equal(await cleanupStaleUpdateCache(removeEnoent.cacheDir, '0.2.2', {
+      removeTree: async () => { throw Object.assign(new Error('file vanished'), { code: 'ENOENT' }) },
+      onFailure: (failure) => removeFailures.push(failure),
+    }), false)
+    assert.deepEqual(removeFailures, [{
+      operation: 'remove',
+      path: removeEnoent.cacheDir,
+      code: 'ENOENT',
+      error: 'file vanished',
+    }], 'a remove ENOENT from the tree seam is reported structurally and never throws')
+  } finally {
+    await rm(removeEnoent.root, { recursive: true, force: true })
+  }
+})
+
+test('G-08 controller logs structured cleanup failure and remains bootable', async () => {
+  const dir = await makeCacheTree('controller-cleanup-log')
+  try {
+    await mkdir(join(dir.cacheDir, 'pending'), { recursive: true })
+    await mkdir(join(dir.cacheDir, 'pending', 'update-info.json'))
+    const logs: string[] = []
+    const controller = createUpdateController(
+      {
+        version: '0.2.2',
+        logger: {
+          log: () => {},
+          warn: (...args: unknown[]) => { logs.push(args.map(String).join(' ')) },
+          error: () => {},
+        },
+      },
+      {
+        app: { isPackaged: false },
+        autoUpdater: new FakeAutoUpdater(),
+        platform: 'win32',
+        staleCache: { cacheDir: dir.cacheDir },
+        updateIdleTimeoutMs: 30_000,
+      },
+    )
+    assert.equal(controller.state().phase, 'idle')
+    assert.equal(await waitFor(() => logs.some((line) => line.includes('更新缓存清理失败'))), true)
+    const line = logs.find((entry) => entry.includes('更新缓存清理失败')) ?? ''
+    assert.match(line, /"operation":"read"/u)
+    assert.match(line, /"path":/u)
+    assert.match(line, /"code":"(?:EISDIR|EPERM|EACCES)"/u)
+    assert.match(line, /"error":/u)
+  } finally {
+    await rm(dir.root, { recursive: true, force: true })
+  }
+})
+
+test('G-05 controller journal writes the upstream envelope, actions and failedOperation', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-updater-journal-int-'))
+  try {
+    const fake = new FakeAutoUpdater()
+    const controller = createUpdateController(
+      { version: '0.1.5', logger: silentLogger },
+      {
+        app: { isPackaged: false },
+        autoUpdater: fake,
+        platform: 'win32',
+        env: { DSH_DESKTOP_UPDATE_JOURNAL_DIR: dir },
+        updateIdleTimeoutMs: 30_000,
+      },
+    )
+    await controller.checkNow()
+    fake.emit('update-available', { version: '0.2.0' })
+    fake.downloadResult = Promise.reject(new Error('net::ERR_CONNECTION_RESET'))
+    await controller.download()
+    assert.equal(controller.state().phase, 'error')
+    assert.equal(controller.state().failedOperation, 'download')
+    const files = (await readdir(dir)).filter((name) => name.endsWith('.jsonl'))
+    assert.equal(files.length, 1, 'one per-run journal file')
+    const filePath = join(dir, files[0]!)
+    assert.equal((await stat(filePath)).mode & 0o777, 0o600)
+    const records = (await readFile(filePath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+    assert.equal(records[0]?.event, 'started')
+    assert.equal(records[0]?.schemaVersion, 1)
+    assert.ok(records.some((record) => record.event === 'check-requested'))
+    assert.ok(records.some((record) => record.event === 'download-requested'))
+    const errorRecord = records.find((record) => record.event === 'state' && record.phase === 'error')
+    assert.equal(errorRecord?.failedOperation, 'download')
+    assert.equal(errorRecord?.errorCode, 'ERR_CONNECTION_RESET')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

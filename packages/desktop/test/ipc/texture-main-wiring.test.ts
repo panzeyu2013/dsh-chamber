@@ -73,7 +73,10 @@ test('main creates the shared-texture runtime before the control plane and wires
 })
 
 test('managed host wiring: parentIpc + launcher --frame-receiver-path + observeHostSpawn channel attach', () => {
-  assert.match(main, /localConnectionOptions: sharedTextureRuntime\.localConnectionOptions,/)
+  // Main composes the texture connection options with the local-host recovery observer,
+  // preserving the texture channel attach inside the combined observeHostSpawn callback.
+  assert.match(main, /const sharedTextureConnection = sharedTextureRuntime\.localConnectionOptions;/)
+  assert.match(main, /localConnectionOptions: \{\s*\.\.\.sharedTextureConnection,\s*observeHostSpawn: child => \{\s*sharedTextureConnection\.observeHostSpawn\(child\);\s*localRecovery\.observeHostSpawn\(child\);\s*\},\s*\},/)
   assert.match(wiring, /const hostLauncher = app\.isPackaged\s*\? join\(root, 'dist', 'local-host-launcher\.js'\)\s*: join\(app\.getAppPath\(\), 'local-host-launcher\.ts'\)/)
   assert.match(wiring, /const frameReceiverPath = sharedTextureFrameReceiverPath\(root\)/)
   assert.match(wiring, /import \{ installedDiagnosticHostArgs \} from '\.\.\/\.\.\/installed-diagnostic-host-args\.ts'/)
@@ -159,10 +162,14 @@ test('window, GPU, host and quit lifecycles reset or dispose the shared textures
   assert.match(wiring, /dispose\(\) \{\s*cleanup\?\.\(\)\s*cleanup = null\s*return textures\.dispose\(\)\.catch/)
 })
 
-test('Windows Electron renderer path: no dshChamber.sharedTexture, upstream sharedTexture/frame-forwarding chain enabled', () => {
-  // Renderer adapter returns undefined without the Swift bridge; upstream client plugins then load unmounted.
-  assert.match(shell, /adaptPlugin: texturePluginAdapter\(\s*instanceId,\s*typeof window === 'undefined' \? undefined : window\.dshChamber\?\.sharedTexture,\s*\)/)
+test('Windows Electron renderer path: no dshChamber.sharedTexture, local upstream chain enabled and remote preview chain disabled', () => {
+  // Without the Swift bridge the Windows adapter only activates when the Electron carrier exposes
+  // dshDesktop.textures; the local instance keeps the upstream chain, while remote instances fail closed.
+  assert.match(shell, /adaptPlugin:\s*texturePluginAdapter\(\s*instanceId,\s*typeof window === 'undefined' \? undefined : window\.dshChamber\?\.sharedTexture,\s*\) \?\? windowsTexturePluginAdapter\(instanceId\)/)
   assert.match(adapter, /export function texturePluginAdapter\(instanceId: string, bridge\?: TextureBridge\) \{\s*if \(!bridge\) return undefined/)
+  assert.match(adapter, /export function windowsTexturePluginAdapter\(instanceId: string\) \{\s*if \(instanceId === 'local' \|\| !hasDesktopTextures\(\)\) return undefined/)
+  assert.match(adapter, /name === SHARED_TEXTURE_PLUGIN \|\| name === FRAME_FORWARDING_PLUGIN \|\| name === APP_CAST_PLUGIN/)
+  assert.match(adapter, /if \(name === CUA_PLUGIN\) return adaptCuaWithoutPreview\(module\)/)
   // preload dshChamber both branches omit sharedTexture; dshDesktop.textures is exposed instead.
   const chamberBlocks = [...preload.matchAll(/contextBridge\.exposeInMainWorld\('dshChamber', \{([\s\S]*?)\n    \}\);/g)]
   assert.equal(chamberBlocks.length, 2)

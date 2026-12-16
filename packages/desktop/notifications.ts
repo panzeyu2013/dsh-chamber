@@ -5,8 +5,10 @@
  * The main process is the authority for the decision chain: the renderer only
  * detects session edges and assembles a NotificationRequest, then the shell
  * decides whether a native notification is actually shown (settings from
- * chamber-settings.json, dedupe claim, focus state). The Electron side effects
- * (new Notification / click → window focus / notification-open push) are main.ts.
+ * chamber-settings.json, dedupe claim, focus state). Electron side effects
+ * (new Notification / click activation / timeout retention / honest-show mapping)
+ * live in electron/electron-edges.ts (Windows) and are wired by main.ts; the core
+ * decision/claim/click-enqueue rules live in shell-ipc-delivery.ts.
  */
 
 import { INSTANCE_ID_PATTERN } from './transport-provider.ts'

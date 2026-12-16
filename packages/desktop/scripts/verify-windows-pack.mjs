@@ -25,33 +25,29 @@
  *   node packages/desktop/scripts/verify-windows-pack.mjs <win-unpacked> (--signed | --unsigned) [--beta] [--verify-signer]
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { argv, env, exit } from 'node:process'
 import { isCliEntry } from '../../../scripts/lib/cli.mjs'
+import {
+  PE_MACHINE,
+  WINDOWS_NATIVE_TEXTURE_DIR,
+  WINDOWS_NATIVE_TEXTURE_FILES,
+  inspectNativeTextureDirectory,
+  inspectPeFile,
+  isAllowedWindowsRuntimePe,
+} from './native-texture-records.mjs'
+import { PACKAGED_ASAR_REQUIRED, verifyPackagedRuntimeIntegrity } from './runtime-tree-descriptor.mjs'
+
+export { PACKAGED_ASAR_REQUIRED }
 
 const require = createRequire(import.meta.url)
 
 export const APP_EXECUTABLE = 'dsh-chamber-electron.exe'
-/** Windows shared-texture addons under lib/native/win32-x64 (lead ruling). */
-export const WINDOWS_NATIVE_TEXTURES = Object.freeze([
-  'shared-texture-hop.node',
-  'shared-texture-ingress.node',
-  'frame-forwarding.node',
-  'frame-forwarding.json',
-  'frame-forwarding.LICENSE',
-])
+/** Windows shared-texture addons/records/licenses under lib/native/win32-x64. */
+export const WINDOWS_NATIVE_TEXTURES = WINDOWS_NATIVE_TEXTURE_FILES
 export const HOST_LAUNCHER_RELATIVE = 'dist/local-host-launcher.js'
-/** Packaged asar entries the Windows Electron main path loads at startup. */
-export const PACKAGED_ASAR_REQUIRED = Object.freeze([
-  'package.json',
-  'electron/main.ts',
-  'dist/preload.cjs',
-  'dist/control-plane/index.js',
-  'dist/web/index.html',
-])
-
 /**
  * Parse the small flat subset of YAML electron-builder writes for
  * app-update.yml (scalars plus a scalar list such as publisherName).
@@ -89,10 +85,10 @@ export function parseAppUpdateYaml(text) {
 
 /**
  * Pure verification of one win-unpacked directory.
- * @param {{ appDir: string, signed?: boolean, beta?: boolean }} options
- * @returns {{ problems: string[], update: Record<string, string | string[]>, publisherName: string | null, exePath: string }}
+ * @param {{ appDir: string, signed?: boolean, beta?: boolean, expectedCommit?: string | null }} options
+ * @returns {{ problems: string[], update: Record<string, string | string[]>, publisherName: string | null, exePath: string, runtimePeFiles: string[] }}
  */
-export function verifyWindowsPack({ appDir, signed = false, beta = false }) {
+export function verifyWindowsPack({ appDir, signed = false, beta = false, expectedCommit = null }) {
   const problems = []
   const exePath = path.join(appDir, APP_EXECUTABLE)
   if (!existsSync(exePath)) problems.push('missing packaged executable: ' + exePath)
@@ -113,23 +109,16 @@ export function verifyWindowsPack({ appDir, signed = false, beta = false }) {
     }
   }
   const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked')
-  const texturesDir = path.join(unpackedDir, 'lib', 'native', 'win32-x64')
+  const texturesDir = path.join(unpackedDir, ...WINDOWS_NATIVE_TEXTURE_DIR.split('/'))
   const missingTextures = WINDOWS_NATIVE_TEXTURES.filter((file) => !existsSync(path.join(texturesDir, file)))
   if (missingTextures.length > 0) {
-    problems.push('missing unpacked Windows shared-texture assets under resources/app.asar.unpacked/lib/native/win32-x64: ' + missingTextures.join(', '))
-  } else {
-    let record = null
-    try {
-      record = JSON.parse(readFileSync(path.join(texturesDir, 'frame-forwarding.json'), 'utf8'))
-    } catch (error) {
-      problems.push('unreadable frame-forwarding.json: ' + (error instanceof Error ? error.message : String(error)))
-    }
-    if (record !== null) {
-      if (record.platform !== 'win32-x64') problems.push('frame-forwarding.json platform must be win32-x64, got ' + JSON.stringify(record.platform))
-      if (!Number.isInteger(record.protocolVersion) || !Array.isArray(record.capabilities) || record.capabilities.length === 0) {
-        problems.push('frame-forwarding.json missing protocolVersion or capabilities')
-      }
-    }
+    problems.push('missing unpacked Windows shared-texture assets under resources/app.asar.unpacked/' + WINDOWS_NATIVE_TEXTURE_DIR + ': ' + missingTextures.join(', '))
+  }
+  const textureCheck = inspectNativeTextureDirectory(texturesDir, { platform: 'win32-x64', arch: 'x64' })
+  for (const problem of textureCheck.problems) {
+    const missingEntry = problem.startsWith('missing addon:') || problem.startsWith('missing build record:') || problem.startsWith('missing license:')
+    if (missingTextures.length > 0 && missingEntry) continue
+    problems.push('shared-texture: ' + problem)
   }
   if (!existsSync(path.join(unpackedDir, ...HOST_LAUNCHER_RELATIVE.split('/')))) {
     problems.push('missing unpacked ' + HOST_LAUNCHER_RELATIVE + ' under resources/app.asar.unpacked (electron-builder asarUnpack)')
@@ -229,40 +218,136 @@ export function verifyWindowsPack({ appDir, signed = false, beta = false }) {
   if (!signed && publisherName !== null) {
     problems.push('unsigned Windows build must not write app-update.yml publisherName (got ' + JSON.stringify(publisherName) + ')')
   }
-  return { problems, update, publisherName, exePath }
+  const integrity = verifyPackagedRuntimeIntegrity({ resourcesDir, expectedCommit, comparePreparedPeBytes: !signed })
+  problems.push(...integrity.problems)
+  const runtimePe = inspectRuntimePeFiles(resourcesDir)
+  problems.push(...runtimePe.problems)
+  return { problems, update, publisherName, exePath, runtimePeFiles: runtimePe.peFiles }
 }
 
 /**
- * Assert the Authenticode signature on Windows for every supplied file (the
- * packaged app exe and the NSIS installer electron-updater verifies after
- * download) and that the signer subject covers the publisherName from
- * app-update.yml.
- * @param {{ files: string[], publisherName: string, spawn?: typeof spawnSync }} options
+ * Scan the runtime resource roots by PE header magic (not extension alone).
+ * Returns the runtime PE files that need Authenticode verification and reports
+ * malformed PE files or non-PE `.node` prebuilds that survived pruning.
+ * Target-machine PE is allowed; `.exe`/`.dll` may also be a managed IL-only
+ * AnyCPU assembly (CLR/COM descriptor with ILONLY and no 32BITREQUIRED), while
+ * `.node`/`.pyd` must be real x64 native PE.
+ * @param {string} resourcesDir
+ * @returns {{ peFiles: string[], problems: string[] }}
+ */
+export function inspectRuntimePeFiles(resourcesDir) {
+  const roots = [
+    path.join(resourcesDir, 'vendor', 'dsh'),
+    path.join(resourcesDir, 'app.asar.unpacked'),
+    path.join(resourcesDir, 'primary-runtime'),
+    path.join(resourcesDir, 'pnpm'),
+  ]
+  const peFiles = []
+  const problems = []
+  const visit = (root, relative = '') => {
+    const directory = relative === '' ? root : path.join(root, relative)
+    if (!existsSync(directory)) return
+    for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const pathRelative = relative === '' ? entry.name : path.join(relative, entry.name)
+      const full = path.join(root, pathRelative)
+      const stat = lstatSync(full)
+      if (stat.isSymbolicLink()) continue
+      if (stat.isDirectory()) { visit(root, pathRelative); continue }
+      if (!stat.isFile()) continue
+      const display = path.relative(resourcesDir, full).split(path.sep).join('/')
+      const lower = entry.name.toLowerCase()
+      const inspection = inspectPeFile(full)
+      if (inspection.kind === 'pe') {
+        if (isAllowedWindowsRuntimePe(entry.name, inspection, PE_MACHINE.x64)) peFiles.push(full)
+        else problems.push(`runtime PE is not x64 (machine 0x${inspection.machine.toString(16)}): ${display}`)
+      } else if (inspection.kind === 'mz-invalid' || lower.endsWith('.exe') || lower.endsWith('.dll') || lower.endsWith('.pyd')) {
+        problems.push(`runtime file is not a valid PE image: ${display}`)
+      } else if (lower.endsWith('.node')) {
+        problems.push(`runtime .node is not a PE x64 image (prune non-Windows prebuilds): ${display}`)
+      }
+    }
+  }
+  for (const root of roots) visit(root)
+  peFiles.sort()
+  return { peFiles, problems }
+}
+
+/**
+ * Collect runtime PE files under resources/vendor/dsh, app.asar.unpacked,
+ * primary-runtime and pnpm. The same PE set is signed by electron-builder's
+ * signExts and verified as a batch after the app exe/installer signer check.
+ */
+export function collectRuntimePeFiles(resourcesDir) {
+  return inspectRuntimePeFiles(resourcesDir).peFiles
+}
+
+
+/**
+ * Strip signing-credential/secret environment variables before spawning the
+ * PowerShell Authenticode verifier; only non-secret process env is inherited.
+ */
+export function scrubbedSignerEnvironment(environment = env) {
+  const scrubbed = {}
+  for (const [key, value] of Object.entries(environment)) {
+    if (/^(?:CSC_|WIN_CSC_|APPLE_)/iu.test(key) || /^(?:GH_TOKEN|GITHUB_TOKEN|NPM_TOKEN)$/iu.test(key)) continue
+    scrubbed[key] = value
+  }
+  return scrubbed
+}
+
+/**
+ * Assert the Authenticode signature on Windows for the app exe and NSIS
+ * installer plus the runtime PE batch: status Valid, timestamp, publisherName
+ * subject match and optional configured certificate thumbprint for every file.
+ * @param {{ files: string[], runtimeFiles?: string[], publisherName: string, expectedThumbprint?: string | null, spawn?: typeof spawnSync }} options
  * @returns {{ ok: boolean, detail: string }}
  */
-export function verifyWindowsSigner({ files, publisherName, spawn = spawnSync }) {
+export function verifyWindowsSigner({ files, runtimeFiles = [], publisherName, expectedThumbprint = null, spawn = spawnSync, environment = env }) {
+  const thumbprint = expectedThumbprint === null || expectedThumbprint === undefined
+    ? ''
+    : String(expectedThumbprint).replace(/[^0-9a-f]/giu, '').toUpperCase()
+  if (thumbprint !== '' && !/^[0-9A-F]{40}$/u.test(thumbprint)) {
+    return { ok: false, detail: 'expected thumbprint must be a 40-hex SHA-1 certificate thumbprint' }
+  }
   const script = [
     "$ErrorActionPreference = 'Stop'",
     '$publisher = $env:DSH_CHAMBER_PUBLISHER',
+    '$thumbprint = $env:DSH_CHAMBER_EXPECTED_THUMBPRINT',
     'foreach ($file in ($env:DSH_CHAMBER_SIGN_FILES -split "`n")) {',
     '  if (-not $file) { continue }',
     '  $sig = Get-AuthenticodeSignature -LiteralPath $file',
     '  if ($sig.Status -ne "Valid") { throw ("not validly Authenticode-signed: " + $file + " (" + $sig.Status + ")") }',
+    '  if ($null -eq $sig.TimeStamperCertificate) { throw ("missing Authenticode timestamp: " + $file) }',
     '  if (-not $sig.SignerCertificate.Subject.Contains($publisher)) { throw ("publisherName does not match signer subject: " + $file) }',
+    '  if ($thumbprint -and ($sig.SignerCertificate.Thumbprint -ne $thumbprint)) { throw ("signer thumbprint does not match configured certificate: " + $file) }',
+    '}',
+    'foreach ($file in ($env:DSH_CHAMBER_SIGN_RUNTIME_FILES -split "`n")) {',
+    '  if (-not $file) { continue }',
+    '  $sig = Get-AuthenticodeSignature -LiteralPath $file',
+    '  if ($sig.Status -ne "Valid") { throw ("runtime PE not validly Authenticode-signed: " + $file + " (" + $sig.Status + ")") }',
+    '  if ($null -eq $sig.TimeStamperCertificate) { throw ("runtime PE missing Authenticode timestamp: " + $file) }',
+    '  if (-not $sig.SignerCertificate.Subject.Contains($publisher)) { throw ("runtime PE publisherName does not match signer subject: " + $file) }',
+    '  if ($thumbprint -and ($sig.SignerCertificate.Thumbprint -ne $thumbprint)) { throw ("runtime PE signer thumbprint does not match configured certificate: " + $file) }',
     '}',
   ].join('\n')
   const result = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
-    env: { ...env, DSH_CHAMBER_SIGN_FILES: files.join('\n'), DSH_CHAMBER_PUBLISHER: publisherName },
+    env: {
+      ...scrubbedSignerEnvironment(environment),
+      DSH_CHAMBER_SIGN_FILES: files.join('\n'),
+      DSH_CHAMBER_SIGN_RUNTIME_FILES: runtimeFiles.join('\n'),
+      DSH_CHAMBER_PUBLISHER: publisherName,
+      DSH_CHAMBER_EXPECTED_THUMBPRINT: thumbprint,
+    },
   })
   if (result.error !== undefined) return { ok: false, detail: result.error.message }
   if (result.status !== 0) {
     return { ok: false, detail: (result.stderr || result.stdout || '').trim() || ('powershell exit ' + String(result.status)) }
   }
-  return { ok: true, detail: 'Authenticode signatures valid and signer subject matches publisherName' }
+  return { ok: true, detail: 'Authenticode signatures valid (timestamped) for app/installer and ' + String(runtimeFiles.length) + ' runtime PE files; signer subject matches publisherName' + (thumbprint === '' ? '' : ', thumbprint matches') }
 }
 
-const USAGE = 'usage: verify-windows-pack.mjs <win-unpacked> (--signed | --unsigned) [--beta] [--verify-signer --installer <installer.exe>]'
+const USAGE = 'usage: verify-windows-pack.mjs <win-unpacked> (--signed | --unsigned) [--beta] [--verify-signer --installer <installer.exe> [--expected-thumbprint <sha1>]]'
 
 function main() {
   const args = argv.slice(2)
@@ -271,13 +356,22 @@ function main() {
   let beta = false
   let verifySigner = false
   let installer = null
+  let expectedThumbprint = env.DSH_CHAMBER_EXPECTED_SIGNER_THUMBPRINT ?? env.WIN_CSC_THUMBPRINT ?? null
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]
     if (arg === '--signed') signed = true
     else if (arg === '--unsigned') signed = false
     else if (arg === '--beta') beta = true
     else if (arg === '--verify-signer') verifySigner = true
-    else if (arg === '--installer') {
+    else if (arg === '--expected-thumbprint') {
+      const value = args[index + 1]
+      if (value === undefined || value.startsWith('--')) {
+        console.error(USAGE)
+        exit(2)
+      }
+      expectedThumbprint = value
+      index += 1
+    } else if (arg === '--installer') {
       const value = args[index + 1]
       if (value === undefined || value.startsWith('--')) {
         console.error(USAGE)
@@ -307,7 +401,8 @@ function main() {
     console.error('--verify-signer requires --installer <installer.exe> (electron-updater verifies the downloaded NSIS installer)')
     exit(2)
   }
-  const result = verifyWindowsPack({ appDir, signed, beta })
+  const expectedCommit = env.DSH_CHAMBER_BUILD_COMMIT ?? env.GITHUB_SHA ?? null
+  const result = verifyWindowsPack({ appDir, signed, beta, expectedCommit })
   const problems = [...result.problems]
   const signerFiles = [result.exePath]
   if (installer !== null) {
@@ -315,7 +410,12 @@ function main() {
     else signerFiles.push(path.resolve(installer))
   }
   if (verifySigner && result.publisherName !== null) {
-    const signer = verifyWindowsSigner({ files: signerFiles, publisherName: result.publisherName })
+    const signer = verifyWindowsSigner({
+      files: signerFiles,
+      runtimeFiles: result.runtimePeFiles ?? collectRuntimePeFiles(path.join(appDir, 'resources')),
+      publisherName: result.publisherName,
+      expectedThumbprint,
+    })
     if (!signer.ok) problems.push('signer verification failed: ' + signer.detail)
   }
   if (problems.length > 0) {
@@ -323,7 +423,7 @@ function main() {
     exit(1)
   }
   console.log('verify-windows-pack: OK (' + (signed ? 'signed' : 'unsigned') + (beta ? ', beta' : ', stable') + ') - ' + appDir)
-  if (verifySigner) console.log('verify-windows-pack: ' + 'Authenticode signatures valid and signer subject matches publisherName')
+  if (verifySigner) console.log('verify-windows-pack: Authenticode signatures valid (timestamped), signer subject matches publisherName for app/installer and runtime PE files')
 }
 
 const isEntry = isCliEntry(import.meta.url, argv[1])

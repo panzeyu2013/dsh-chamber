@@ -39,6 +39,11 @@ export const DEFAULT_CLIPBOARD_IMAGE_MAX_BYTES = 64 * 1024 * 1024
 /** Default native file-save download timeout (upstream DSH_DESKTOP_FILE_DOWNLOAD_TIMEOUT_MS). */
 export const DEFAULT_FILE_DOWNLOAD_TIMEOUT_MS = 300_000
 
+/** Numeric suffix attempts before the UUID fallback (mirrors Swift DownloadDestination.uniqueURL). */
+export const MAX_UNIQUE_DOWNLOAD_SUFFIX_ATTEMPTS = 9_999
+/** Bounded UUID fallback attempts before reservation fails closed. */
+export const MAX_UNIQUE_DOWNLOAD_UUID_ATTEMPTS = 5
+
 const MAX_REDIRECTS = 20
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 
@@ -147,30 +152,62 @@ export function ensureDownloadsDirectory(downloadsDir: string): void {
   mkdirSync(downloadsDir, { recursive: true })
 }
 
+/** Injectable seams for tests of the unique-destination reservation. */
+export interface ReserveUniqueDownloadPathDeps {
+  /** Create the reservation exclusively; throw an error with code EEXIST when taken. */
+  readonly openExclusive?: (destination: string) => void
+  /** UUID generator for the fallback suffix. */
+  readonly uuid?: () => string
+}
+
 /**
  * Reserve the first free "name.ext", "name (1).ext", … destination in
  * downloadsDir with an exclusive create, refusing to overwrite (upstream
- * file-actions.ts loop). The empty file is the reservation; cleanup removes it
- * on a failed/cancelled download.
+ * file-actions.ts loop). After MAX_UNIQUE_DOWNLOAD_SUFFIX_ATTEMPTS numeric
+ * suffixes the candidate switches to a UUID suffix (Swift DownloadDestination
+ * parity), avoiding an unbounded scan of pre-existing names. The empty file is
+ * the reservation; cleanup removes it on a failed/cancelled download.
  * @param downloadsDir - destination directory.
  * @param name - sanitized filename (no separators).
+ * @param deps - exclusive-create/UUID seams (defaults use the real filesystem).
  * @returns the reserved absolute path.
  */
-export function reserveUniqueDownloadPath(downloadsDir: string, name: string): string {
+export function reserveUniqueDownloadPath(
+  downloadsDir: string,
+  name: string,
+  deps: ReserveUniqueDownloadPathDeps = {},
+): string {
+  const openExclusive =
+    deps.openExclusive ??
+    ((destination: string) => {
+      const fd = openSync(destination, 'wx')
+      closeSync(fd)
+    })
+  const createUuid = deps.uuid ?? randomUUID
   const extension = extname(name)
   const stem = name.slice(0, name.length - extension.length)
-  for (let index = 0; ; index += 1) {
+  for (let index = 0; index <= MAX_UNIQUE_DOWNLOAD_SUFFIX_ATTEMPTS; index += 1) {
     const candidate = index === 0 ? name : `${stem} (${index})${extension}`
     const destination = join(downloadsDir, candidate)
     try {
-      const fd = openSync(destination, 'wx')
-      closeSync(fd)
+      openExclusive(destination)
       return destination
     } catch (error) {
       if (errorCode(error) === 'EEXIST') continue
       throw error
     }
   }
+  for (let attempt = 0; attempt < MAX_UNIQUE_DOWNLOAD_UUID_ATTEMPTS; attempt += 1) {
+    const destination = join(downloadsDir, `${stem} (${createUuid()})${extension}`)
+    try {
+      openExclusive(destination)
+      return destination
+    } catch (error) {
+      if (errorCode(error) === 'EEXIST') continue
+      throw error
+    }
+  }
+  throw new Error('Could not reserve a unique download destination')
 }
 
 /**

@@ -2,11 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import {
-  CHAMBER_PERMISSION_ALLOWLIST,
   createTrustedIpc,
   forwardFrameErrorFromElectronError,
   isAllowedBrowserFrameUrl,
-  isChamberPermissionGranted,
   isExternalLinkUrl,
   isTrustedIpcSender,
   isTrustedRendererUrl,
@@ -48,27 +46,19 @@ test('T-13: a same-origin URL carrying userinfo is never the trusted shell docum
   assert.equal(isTrustedIpcSender({ sender: userinfoContents, senderFrame: userinfoFrame }, userinfoContents, origin), false)
 })
 
-test('G21 permission posture: deny-by-default allowlist + trusted main-frame microphone seat', () => {
-  assert.deepEqual([...CHAMBER_PERMISSION_ALLOWLIST], ['clipboard-sanitized-write'])
-  assert.equal(isChamberPermissionGranted('clipboard-sanitized-write'), true)
-  for (const denied of [
-    'clipboard-read', 'media', 'geolocation', 'notifications', 'midi', 'midiSysex',
-    'pointerLock', 'fullscreen', 'openExternal', 'display-capture', 'idle-detection', '',
-  ]) {
-    assert.equal(isChamberPermissionGranted(denied), false, `${denied} must stay denied`)
-  }
-  // main.ts wiring lock: the request handler and the permissions.query check
-  // handler consume the same predicate for every non-media permission, and the
-  // single additional exception (primary-window main-frame audio) routes through
-  // electron/windows-permissions.ts (Swift ShellMicrophonePermission / upstream
-  // installMicrophonePermissions); no stray literal can re-introduce a second posture.
+test('G21 permission posture follows upstream: non-media defaults allowed; media primary main-frame audio only', () => {
+  // main.ts wiring lock: upstream installMicrophonePermissions posture — non-media
+  // permissions keep Electron defaults (request callback(true) / check true); only
+  // media is gated by electron/windows-permissions.ts (primary window, main frame,
+  // trusted shell root document, audio-only). No chamber allowlist path remains.
   const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
   const requestHandler = main.slice(main.indexOf('setPermissionRequestHandler('), main.indexOf('setPermissionCheckHandler('))
   const checkHandler = main.slice(main.indexOf('setPermissionCheckHandler('), main.indexOf('setPermissionCheckHandler(') + 1600)
-  assert.match(requestHandler, /if \(permission === 'media'\) \{[\s\S]*?allowsMicrophoneRequest\(\{/)
-  assert.match(requestHandler, /callback\(isChamberPermissionGranted\(permission\)\)/)
-  assert.match(checkHandler, /if \(permission === 'media'\) \{[\s\S]*?allowsMicrophoneCheck\(\{/)
-  assert.match(checkHandler, /return isChamberPermissionGranted\(permission\)/)
+  assert.match(requestHandler, /if \(permission !== 'media'\) \{\s*callback\(true\);\s*return;\s*\}/)
+  assert.match(requestHandler, /callback\(allowsMicrophoneRequest\(\{/)
+  assert.match(checkHandler, /if \(permission !== 'media'\) return true;/)
+  assert.match(checkHandler, /return allowsMicrophoneCheck\(\{/)
+  assert.doesNotMatch(main, /isChamberPermissionGranted|CHAMBER_PERMISSION_ALLOWLIST/)
   assert.doesNotMatch(main, /permission === 'clipboard-sanitized-write'/)
 })
 test('external-link allowlist is external http(s) and mailto by scheme and origin', () => {

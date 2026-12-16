@@ -16,8 +16,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { proveBrowserSource } from '../../shell-ipc-browser.ts'
+import { notificationSourceIncarnations } from '../../notification-sources.ts'
+import { captureNotificationSource, matchesNotificationSource, ownsNotificationSource } from '../../shell-core.ts'
 import {
   BROWSER_GUEST_FAILURES,
+  BrowserGuestDocumentGeneration,
   BrowserGuestLeaseBook,
   browserGuestRectInDip,
   browserInputModifiers,
@@ -29,6 +33,7 @@ import {
   browserRequestPolicy,
   composeForwardUrl,
   initialViewState,
+  isForwardListProof,
   isBrowserSourceId,
   isForwardAliasHost,
   isForwardTargetHost,
@@ -43,6 +48,8 @@ import {
   parseBrowserKeymapPayload,
   parseBrowserNavigatePayload,
   parseBrowserReleasePayload,
+  parseBrowserSourceRetirement,
+  withBrowserProofTimeout,
   type BrowserGuestLease,
 } from '../../electron/browser-guest-policy.ts'
 
@@ -519,4 +526,308 @@ test('view state merge, visibility, DIP rect clipping and focus-aware keymap mat
   assert.equal(metaOnly.primary, false)
   assert.deepEqual(browserInputModifiers(metaOnly), [])
   assert.equal(matchBrowserKeyCombo(metaOnly, [combo]), undefined)
+})
+
+test('browser guest source proof is shared with forward IPC and awaits forward-list ok:true', () => {
+  const shellIpcBrowser = readFileSync(new URL('../../shell-ipc-browser.ts', import.meta.url), 'utf8')
+  assert.match(shellIpcBrowser, /export function proveBrowserSource\(/, 'shared source proof helper is exported')
+  assert.match(browserGuests, /import \{ proveBrowserSource \} from '\.\.\/shell-ipc-browser\.ts'/)
+  assert.match(browserGuests, /forwardListProof\(sourceId: string, fingerprint: string\)/)
+  assert.match(browserGuests, /service\.list\(\{ sourceId, sourceFingerprint: fingerprint \}\)/)
+  assert.match(browserGuests, /if \(service === null\) return false/)
+  assert.match(browserGuests, /return result !== null && isForwardListProof\(result\)/)
+  assert.match(browserGuests, /FORWARD_LIST_PROOF_TIMEOUT_MS = 1_000/)
+  assert.match(browserGuests, /await this\.forwardListProof\(request\.sourceId, request\.sourceFingerprint\)/)
+  assert.match(browserGuests, /ownsNotificationSource\(proof\.source\.token\)/)
+  assert.match(browserGuests, /this\.documents\.activeDocumentId !== startDocumentId/)
+  assert.doesNotMatch(browserGuests, /private proveSource\(request: BrowserGuestAcquireRequest\)/,
+    'the duplicated browser-local source proof is gone')
+})
+
+test('browser guest source retirement parses the existing roster push and main wires it', () => {
+  assert.deepEqual(parseBrowserSourceRetirement(null), {
+    hasRetiredSources: false, retiredSources: [], sourceIds: [], reconcileSources: false,
+  })
+  assert.deepEqual(
+    parseBrowserSourceRetirement({
+      reconciled: true,
+      retiredSources: [
+        { sourceId: 'dsh-a', fingerprint: 'f1' },
+        { sourceId: 'gateway-b', fingerprint: 'f2' },
+        { sourceId: 'local', fingerprint: 'local' },
+        { sourceId: 'ssh-c', fingerprint: 'f3' },
+        { sourceId: 'dsh-bad', fingerprint: '' },
+        'junk',
+      ],
+      removedIds: ['inst-1', 'local', 'bad/id'],
+      retiredIds: ['inst-2', 'inst-1'],
+      reconcileSources: true,
+    }),
+    {
+      hasRetiredSources: true,
+      retiredSources: [
+        { sourceId: 'dsh-a', fingerprint: 'f1' },
+        { sourceId: 'gateway-b', fingerprint: 'f2' },
+      ],
+      sourceIds: ['dsh-inst-2', 'gateway-inst-2', 'dsh-inst-1', 'gateway-inst-1'],
+      reconcileSources: true,
+    },
+  )
+  // An empty retiredSources array is authoritative (no legacy fallback).
+  assert.deepEqual(parseBrowserSourceRetirement({ retiredSources: [], removedIds: ['x'] }), {
+    hasRetiredSources: true, retiredSources: [], sourceIds: ['dsh-x', 'gateway-x'], reconcileSources: false,
+  })
+  // A malformed retiredSources field still counts as present (Swift sources(from:) returns []).
+  assert.deepEqual(parseBrowserSourceRetirement({ retiredSources: 'bad', removedIds: ['x'] }), {
+    hasRetiredSources: true, retiredSources: [], sourceIds: ['dsh-x', 'gateway-x'], reconcileSources: false,
+  })
+  assert.match(main, /if \(channel === IPC_CHANNELS\['SSH_INSTANCES_CHANGED'\]\) browserGuests\?\.applySourceRetirement\(payload\);/)
+  assert.match(browserGuests, /applySourceRetirement\(payload: unknown\): void/)
+  assert.match(browserGuests, /if \(delta\.reconcileSources\) this\.sweepStaleSources\(\)/)
+  assert.match(browserGuests, /if \(delta\.hasRetiredSources\) \{/)
+  assert.match(browserGuests, /for \(const source of delta\.retiredSources\) this\.retireSource\(source\.sourceId, source\.fingerprint\)/)
+  assert.match(browserGuests, /for \(const sourceId of delta\.sourceIds\) this\.retireSource\(sourceId\)/)
+})
+
+test('browser guest document generation follows pending/commit/crash semantics', () => {
+  const documents = new BrowserGuestDocumentGeneration()
+  assert.equal(documents.activeDocumentId, null)
+  assert.equal(documents.acceptsAcquire, false)
+  assert.equal(documents.navigationPending, false)
+
+  documents.noteNavigationStarted()
+  assert.equal(documents.navigationPending, true)
+  assert.equal(documents.acceptsAcquire, false)
+  const first = documents.noteNavigationCommitted()
+  assert.deepEqual(first, { documentId: 'doc-1', retiredDocumentId: null })
+  assert.equal(documents.activeDocumentId, 'doc-1')
+  assert.equal(documents.acceptsAcquire, true)
+  assert.equal(documents.isCurrent('doc-1'), true)
+
+  // Canceled/failed navigation keeps the old document available.
+  documents.noteNavigationStarted()
+  assert.equal(documents.acceptsAcquire, false)
+  assert.equal(documents.activeDocumentId, 'doc-1')
+  documents.noteNavigationFailed()
+  assert.equal(documents.navigationPending, false)
+  assert.equal(documents.acceptsAcquire, true)
+  assert.equal(documents.activeDocumentId, 'doc-1')
+  assert.equal(documents.isCurrent('doc-1'), true)
+
+  // Trusted commit retires the old generation and opens the next one.
+  documents.noteNavigationStarted()
+  const second = documents.noteNavigationCommitted()
+  assert.deepEqual(second, { documentId: 'doc-2', retiredDocumentId: 'doc-1' })
+  assert.equal(documents.isCurrent('doc-1'), false)
+  assert.equal(documents.isCurrent('doc-2'), true)
+
+  // Renderer crash leaves no live generation until the next commit.
+  documents.noteRendererGone()
+  assert.equal(documents.activeDocumentId, null)
+  assert.equal(documents.acceptsAcquire, false)
+  assert.equal(documents.isCurrent('doc-2'), false)
+  documents.noteNavigationStarted()
+  documents.noteNavigationFailed()
+  assert.equal(documents.activeDocumentId, null)
+  assert.equal(documents.acceptsAcquire, false)
+})
+
+test('browser guest navigation/reclaim, focus handoff and editing-key target are wired', () => {
+  assert.match(browserGuests, /if \(startDocumentId === null \|\| !this\.documents\.acceptsAcquire\)/)
+  assert.match(browserGuests, /!this\.documents\.isCurrent\(controller\.entry\.documentId\)/)
+  assert.match(browserGuests, /!this\.documents\.acceptsAcquire\s*\|\| this\.documents\.activeDocumentId !== startDocumentId/)
+  assert.match(browserGuests, /contents\.on\('did-navigate', onDidNavigate\)/)
+  assert.match(browserGuests, /contents\.on\('did-fail-load', onDidFailLoad\)/)
+  assert.match(browserGuests, /contents\.on\('did-stop-loading', onDidStopLoading\)/)
+  assert.match(browserGuests, /onDidNavigate = \(\): void => \{\s*this\.documents\.noteNavigationCommitted\(\)\s*this\.releaseAllLeases\(\)/)
+  assert.match(browserGuests, /this\.documents\.noteNavigationFailed\(\)/, 'failed/canceled navigation resumes the old document')
+  assert.match(browserGuests, /this\.documents\.noteRendererGone\(\)/)
+  assert.match(browserGuests, /private returnFocusIfOwned\(controller: GuestController\): void/)
+  assert.match(browserGuests, /window\.webContents\.focus\(\)/)
+  assert.match(browserGuests, /focusedGuestContents\(\): WebContents \| null/)
+  assert.match(main, /const focusedGuest = browserGuests\?\.focusedGuestContents\(\) \?\? null;/)
+  assert.equal(main.includes('webContents.getFocusedWebContents()'), false,
+    'editing-key injection must not target arbitrary focused webContents (DevTools)')
+})
+
+test('forward-list proof predicate matches Swift isForwardListProof', () => {
+  assert.equal(isForwardListProof({ ok: true }), true)
+  assert.equal(isForwardListProof({ ok: true, records: [], limits: {} }), true)
+  assert.equal(isForwardListProof({ ok: false, error: { code: 'source_unknown', detail: null } }), false)
+  assert.equal(isForwardListProof(null), false)
+  assert.equal(isForwardListProof({ ok: 1 }), false)
+})
+
+test('shared browser source proof uses qualified sourceId capture (real-shaped context)', () => {
+  const fingerprint = 'a'.repeat(64)
+  const otherFingerprint = 'b'.repeat(64)
+  notificationSourceIncarnations.replaceRemoteSources([
+    { sourceId: 'dsh-inst', fingerprint },
+    { sourceId: 'gateway-gw', fingerprint },
+  ])
+  try {
+    const instances = [
+      { kind: 'dsh', id: 'inst', transport: 'ssh' },
+      { kind: 'gateway', id: 'gw', transport: 'ssh' },
+      { kind: 'ssh', id: 'raw', transport: 'ssh' },
+      { kind: 'dsh', id: 'http', transport: 'http' },
+    ]
+    const context = {
+      transportManager: { listInstances: () => instances },
+      matchesNotificationSource,
+      // Production-shaped mapping: proveBrowserSource passes the bare instance id;
+      // the context resolves the unique kind/id and captures the qualified sourceId.
+      captureSource: (instanceId: string) => {
+        const matches = instances.filter(candidate => candidate.id === instanceId)
+        if (matches.length !== 1) return null
+        const instance = matches[0]
+        return captureNotificationSource(instance.kind + '-' + instance.id)
+      },
+    }
+    for (const sourceId of ['dsh-inst', 'gateway-gw']) {
+      const proven = proveBrowserSource(context, sourceId, fingerprint)
+      assert.equal(proven.ok, true, sourceId + ' must prove with the qualified incarnation')
+      if (proven.ok) {
+        assert.equal(proven.source.sourceId, sourceId)
+        assert.equal(proven.source.fingerprint, fingerprint)
+        assert.equal(ownsNotificationSource(proven.source.token), true, sourceId + ' token is owned')
+      }
+    }
+    // Regression guard for the P1 bug: bare-id capture finds no incarnation because
+    // notificationSourceIncarnations keys are qualified (dsh-<id>/gateway-<id>).
+    const bareContext = {
+      ...context,
+      captureSource: (instanceId: string) => captureNotificationSource(instanceId),
+    }
+    assert.deepEqual(proveBrowserSource(bareContext, 'dsh-inst', fingerprint), {
+      ok: false, reason: 'source_unknown',
+    })
+    for (const [sourceId, fp, reason] of [
+      ['local', 'local', 'source_unknown'],
+      ['ssh-inst', fingerprint, 'source_unknown'],
+      ['dsh-missing', fingerprint, 'source_unknown'],
+      ['dsh-inst', 'bad', 'source_unknown'],
+      ['ssh-raw', fingerprint, 'source_not_dsh'],
+      ['dsh-http', fingerprint, 'transport_not_ssh'],
+      ['dsh-inst', otherFingerprint, 'source_unknown'],
+      ['gateway-gw', otherFingerprint, 'source_unknown'],
+    ] as const) {
+      assert.deepEqual(proveBrowserSource(context, sourceId, fp), { ok: false, reason }, sourceId)
+    }
+    assert.deepEqual(
+      proveBrowserSource({ ...context, captureSource: () => null }, 'dsh-inst', fingerprint),
+      { ok: false, reason: 'source_unknown' },
+    )
+  } finally {
+    notificationSourceIncarnations.replaceRemoteSources([])
+  }
+})
+
+test('remoteSourceLive/sweep uses qualified sourceId proof and keeps live remote leases', () => {
+  const fingerprint = 'c'.repeat(64)
+  notificationSourceIncarnations.replaceRemoteSources([{ sourceId: 'dsh-live', fingerprint }])
+  try {
+    const instances = [{ kind: 'dsh', id: 'live', transport: 'ssh' }]
+    const context = {
+      transportManager: { listInstances: () => instances },
+      matchesNotificationSource,
+      captureSource: (instanceId: string) => {
+        const matches = instances.filter(candidate => candidate.id === instanceId)
+        if (matches.length !== 1) return null
+        return captureNotificationSource('dsh-' + matches[0].id)
+      },
+    }
+    const proof = proveBrowserSource(context, 'dsh-live', fingerprint)
+    assert.equal(proof.ok, true, 'live remote source proves through its qualified incarnation')
+    assert.equal(proof.ok && ownsNotificationSource(proof.source.token), true)
+    // The P1 bug would make this fail (bare id "live" is not an incarnation key).
+    const bare = proveBrowserSource({
+      ...context,
+      captureSource: (instanceId: string) => captureNotificationSource(instanceId),
+    }, 'dsh-live', fingerprint)
+    assert.deepEqual(bare, { ok: false, reason: 'source_unknown' })
+    assert.equal(captureNotificationSource('live'), null)
+    assert.equal(captureNotificationSource('dsh-live')?.sourceId, 'dsh-live')
+
+    // A live remote lease must not be retired by a sweep while the qualified proof
+    // succeeds; production wires that decision in remoteSourceLive/sweepStaleSources.
+    const book = new BrowserGuestLeaseBook()
+    const entry = book.mint({
+      lease: 'lease-live',
+      tabId: 'tab-live',
+      sessionId: 'sess-live',
+      sourceId: 'dsh-live',
+      sourceFingerprint: fingerprint,
+      partitionKey: 'partition-live',
+      documentId: 'doc-1',
+      mayForward: true,
+    })
+    assert.notEqual(entry, null)
+    // The production guard only calls retireSource when remoteSourceLive is false;
+    // with the qualified proof ok the lease stays authorized.
+    assert.equal(book.authorized('lease-live', 'tab-live', 'doc-1').ok, true, 'live lease remains authorized')
+    assert.equal(bare.ok, false)
+    assert.equal(book.retire('dsh-live', fingerprint).length, 1, 'counterfactual bare-id failure would retire the lease')
+
+    // Production source locks: qualified capture, both proof call sites and the
+    // retirement guard that consumes remoteSourceLive.
+    assert.match(browserGuests, /captureSource: instanceId => this\.captureSourceToken\(expectedSourceId, instanceId\)/)
+    assert.match(browserGuests, /if \(expectedSourceId !== undefined\) return captureNotificationSource\(expectedSourceId\)/)
+    assert.match(browserGuests, /return captureNotificationSource\([^)]*instance\.kind/)
+    assert.equal(browserGuests.includes('captureNotificationSource(instanceId)'), false,
+      'bare instance-id capture regressed')
+    assert.match(browserGuests, /this\.sourceProofContext\(request\.sourceId\)/)
+    assert.match(browserGuests, /this\.sourceProofContext\(sourceId\)/)
+    assert.match(browserGuests, /const proof = proveBrowserSource\(this\.sourceProofContext\(sourceId\), sourceId, fingerprint\)/)
+    assert.match(browserGuests, /if \(!this\.remoteSourceLive\(sourceId, fingerprint\)\) this\.retireSource\(sourceId, fingerprint\)/)
+  } finally {
+    notificationSourceIncarnations.replaceRemoteSources([])
+  }
+})
+
+test('forward-list proof timeout resolves null, rejects propagate, and early values clear the timer', async () => {
+  assert.equal(await withBrowserProofTimeout(Promise.resolve({ ok: true }), 1000) !== null, true)
+  assert.equal(await withBrowserProofTimeout(new Promise<never>(() => {}), 5), null,
+    'a hung forward-list proof hits the 1s Swift budget (here scaled to 5ms)')
+  await assert.rejects(withBrowserProofTimeout(Promise.reject(new Error('boom')), 1000), /boom/)
+  const late = await withBrowserProofTimeout(new Promise<string>(resolve => {
+    setTimeout(() => { resolve('late') }, 20)
+  }), 5)
+  assert.equal(late, null, 'late settlement after timeout is ignored')
+})
+
+test('did-stop-loading cannot fail a provisional main-frame navigation on a subframe stop', () => {
+  const documents = new BrowserGuestDocumentGeneration()
+  documents.noteNavigationCommitted()
+  assert.equal(documents.activeDocumentId, 'doc-1')
+  documents.noteNavigationStarted()
+  // Simulated handler predicate: main-frame loading stops the clear; only a stopped
+  // main frame clears the provisional navigation.
+  const stopLoading = (mainFrameLoading: boolean, destroyed = false): void => {
+    if (!documents.navigationPending) return
+    if (destroyed || mainFrameLoading) return
+    documents.noteNavigationFailed()
+  }
+  stopLoading(true)
+  assert.equal(documents.navigationPending, true, 'subframe stop while main frame loads keeps provisional state')
+  assert.equal(documents.acceptsAcquire, false, 'acquire remains gated during the provisional main navigation')
+  stopLoading(false)
+  assert.equal(documents.navigationPending, false)
+  assert.equal(documents.acceptsAcquire, true)
+  // Source lock: production consults isLoadingMainFrame (and window destruction)
+  // before clearing the provisional navigation.
+  assert.match(
+    browserGuests,
+    /const onDidStopLoading = \(\): void => \{[\s\S]*?if \(!this\.documents\.navigationPending\) return[\s\S]*?window\.isDestroyed\(\) \|\| window\.webContents\.isDestroyed\(\)[\s\S]*?window\.webContents\.isLoadingMainFrame\(\)\) return[\s\S]*?this\.documents\.noteNavigationFailed\(\)/,
+  )
+})
+
+test('forward navigation list is bounded by the 1.5s Swift budget and fails closed', () => {
+  assert.match(browserGuests, /FORWARD_LIST_NAVIGATE_TIMEOUT_MS = 1_500/)
+  assert.match(
+    browserGuests,
+    /listed = await withBrowserProofTimeout\(\s*service\.list\(\{[\s\S]*?FORWARD_LIST_NAVIGATE_TIMEOUT_MS/,
+  )
+  assert.match(browserGuests, /if \(listed === null \|\| !listed\.ok\) return this\.refuse\(BROWSER_GUEST_FAILURES\.forwardUnresolved\)/)
+  assert.match(browserGuests, /catch \{\s*return this\.refuse\(BROWSER_GUEST_FAILURES\.forwardUnresolved\)\s*\}/)
 })

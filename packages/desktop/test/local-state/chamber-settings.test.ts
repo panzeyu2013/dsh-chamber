@@ -110,6 +110,10 @@ function installSettingsHarness(
     /** 设置页能力门事实：betaUpdates 门 = Swift flavor + beta 通道开关（构建期 beta feed）。 */
     flavor?: 'electron' | 'swift'
     nativeBetaChannelSwitch?: boolean
+    /** 宿主徽标 API 实测能力（computeSupported 第 5 参）。 */
+    badgeCountApiAvailable?: boolean
+    /** 宿主平台事实（默认 process.platform；徽标能力测试固定 win32）。 */
+    platform?: NodeJS.Platform
   } = {},
 ): SettingsHarness {
   const persistCalls: ChamberSettings[] = [];
@@ -138,7 +142,7 @@ function installSettingsHarness(
     hostFacts: {
       flavor: opts.flavor ?? 'electron',
       controlPlaneUrl: 'http://127.0.0.1:1',
-      platform: process.platform,
+      platform: opts.platform ?? process.platform,
       trayPresent: () => true,
     },
     runtimeFacts: { dshVersion: () => null },
@@ -181,6 +185,7 @@ function installSettingsHarness(
     },
     onSystemResume() {},
     onMainWindowShown() {},
+    badgeCountApiAvailable: () => opts.badgeCountApiAvailable ?? true,
   } as unknown as SettingsInstallDeps['edges'];
 
   installIpcHandlers({ ipc: { handle: (channel, handler) => registry.set(channel, handler) }, edges, ctx });
@@ -953,6 +958,16 @@ test('computeSupported: launchAtLogin on Windows Electron/Swift; closeToTray fol
   assert.equal(computeSupported('darwin', true, 'swift').debugInspectable, true);
 });
 
+test('computeSupported: an actual badge capability fact can disable badgeSupported without changing other gates', () => {
+  assert.deepEqual(computeSupported('win32', true, 'electron', false, false), {
+    launchAtLogin: true, closeToTray: true, badgeSupported: false, debugInspectable: true, betaUpdatesSupported: false,
+  });
+  assert.equal(computeSupported('darwin', true, 'swift', false, false).badgeSupported, false);
+  assert.equal(computeSupported('darwin', true, 'swift', false, true).badgeSupported, true);
+  assert.equal(computeSupported('win32', true, 'electron', false, true).badgeSupported, true);
+  assert.equal(computeSupported('freebsd', true, 'electron', false, true).badgeSupported, false, 'platform gate stays authoritative');
+});
+
 test('closeToTrayRecoveryAvailable: macOS Dock always recovers; Windows needs the tray; other platforms have no Electron recovery surface', () => {
   assert.equal(closeToTrayRecoveryAvailable('darwin', false), true, 'macOS Dock icon recovery is always available');
   assert.equal(closeToTrayRecoveryAvailable('darwin', true), true);
@@ -1245,6 +1260,19 @@ test('computeSupported: betaUpdatesSupported 是调用方事实（Swift 壳 + �
   // 与既有门同一形状：字段恒在（可选只是一种跨版本读法）。
   assert.equal(computeSupported('freebsd', false).betaUpdatesSupported, false);
   assert.equal(computeSupported('win32', true, 'electron').betaUpdatesSupported, false);
+});
+
+test('settings-get badgeSupported follows edges.badgeCountApiAvailable() (computeSupported 5th arg)', async () => {
+  const leaves = { setKeepAwake: async () => {}, setLoginItem: async () => ({ ok: true as const }) };
+  const denied = installSettingsHarness(leaves, { badgeCountApiAvailable: false, platform: 'win32' });
+  const deniedStatus = await denied.invoke(IPC_CHANNELS.SETTINGS_GET, null);
+  assert.equal((deniedStatus as { supported: ChamberSettingsSupported }).supported.badgeSupported, false);
+  const allowed = installSettingsHarness(leaves, { badgeCountApiAvailable: true, platform: 'win32' });
+  const allowedStatus = await allowed.invoke(IPC_CHANNELS.SETTINGS_GET, null);
+  assert.equal((allowedStatus as { supported: ChamberSettingsSupported }).supported.badgeSupported, true);
+  // Undefined keeps the legacy platform-only default.
+  assert.equal(computeSupported('win32', true, 'electron', false, undefined).badgeSupported, true);
+  assert.equal(computeSupported('win32', true, 'electron', false, false).badgeSupported, false);
 });
 
 test('S-E settings-set: betaUpdates=true 在无 beta feed 的构建上被响亮拒绝；false 永远允许', async () => {

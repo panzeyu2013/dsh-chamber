@@ -1,11 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { publishBundleIfChanged } from '../../../scripts/lib/build-artifacts.mjs'
+import { NATIVE_TEXTURE_NAMES, nativeTextureRecord, sha256Hex } from './native-texture-records.mjs'
+import {
+  SOURCE_RUNTIME_DESCRIPTOR_RELATIVE,
+  createPreparedSourceDescriptor,
+  createRuntimeTreeDescriptor,
+  runtimeTreeRootsForResources,
+  writePackagedRuntimeDescriptor,
+} from './runtime-tree-descriptor.mjs'
 import {
   PACK_INPUT_REBUILD_COMMANDS,
   assertPackArtifactsFresh,
@@ -35,6 +43,32 @@ const put = (root, relativePath, text) => {
   return file
 }
 const setMtime = (file, ms) => utimesSync(file, new Date(ms), new Date(ms))
+
+/** Minimal x64 PE image for shared-texture addon fixtures. */
+function peImage(tag) {
+  const optionalSize = 240
+  const header = Buffer.alloc(0x40 + 24 + optionalSize + 40)
+  header.write('MZ', 0, 'ascii')
+  header.writeUInt32LE(0x40, 0x3c)
+  header[0x40] = 0x50; header[0x41] = 0x45
+  header.writeUInt16LE(0x8664, 0x44); header.writeUInt16LE(1, 0x46); header.writeUInt16LE(optionalSize, 0x54)
+  header.writeUInt16LE(0x20b, 0x58); header.writeUInt32LE(16, 0x58 + 108)
+  return Buffer.concat([header, Buffer.from(String(tag))])
+}
+
+/** Write the complete addon set with valid records and licences under root/baseDir. */
+function writeTextureSet(root, baseDir) {
+  for (const name of NATIVE_TEXTURE_NAMES) {
+    const bytes = peImage(name)
+    put(root, `${baseDir}/${name}.node`, bytes)
+    put(root, `${baseDir}/${name}.json`, JSON.stringify(nativeTextureRecord({
+      name, platform: 'win32-x64', sha256: sha256Hex(bytes), protocolVersion: 1,
+      capabilities: ['transferable-tx', 'producer-local-handles'],
+    })))
+  }
+  put(root, `${baseDir}/frame-forwarding.LICENSE`, 'MIT\n')
+  put(root, `${baseDir}/win-delay-load.LICENSE`, 'MIT\n')
+}
 
 /**
  * A complete fixture: every declared fresh-check input exists, and all four
@@ -125,12 +159,7 @@ function fixture() {
   ]) put(root, file, '// fixture\n')
   put(root, 'packages/desktop/dist/local-host-launcher.js', 'export const launcher = 1\n')
   put(root, 'packages/desktop/dist/package.json', JSON.stringify({ type: 'module' }))
-  for (const file of ['shared-texture-hop.node', 'shared-texture-ingress.node', 'frame-forwarding.node', 'frame-forwarding.LICENSE']) {
-    put(root, 'packages/desktop/lib/native/win32-x64/' + file, 'fixture')
-  }
-  put(root, 'packages/desktop/lib/native/win32-x64/frame-forwarding.json', JSON.stringify({
-    platform: 'win32-x64', protocolVersion: 1, capabilities: ['transferable-tx', 'producer-local-handles'],
-  }))
+  writeTextureSet(root, 'packages/desktop/lib/native/win32-x64')
   const rows = [{ label: 'fixture', sourceDir, outDir }]
   return { root, desktopDir, rows, sourceDir, outDir }
 }
@@ -324,15 +353,18 @@ test('electron-pack mode enforces sharedTexture addons, frame-forwarding record 
         && error.message.includes('lib/native/win32-x64')
         && error.message.includes(PACK_INPUT_REBUILD_COMMANDS.nativeTextures),
     )
-    put(f.root, 'packages/desktop/lib/native/win32-x64/frame-forwarding.node', 'fixture')
-    writeFileSync(join(frameDir, 'frame-forwarding.json'), JSON.stringify({
-      platform: 'darwin-arm64', protocolVersion: 1, capabilities: ['transferable-tx'],
-    }))
+    const restoredFrame = peImage('frame-restored')
+    put(f.root, 'packages/desktop/lib/native/win32-x64/frame-forwarding.node', restoredFrame)
+    writeFileSync(join(frameDir, 'frame-forwarding.json'), JSON.stringify(nativeTextureRecord({
+      name: 'frame-forwarding', platform: 'darwin-arm64', sha256: sha256Hex(restoredFrame),
+      protocolVersion: 1, capabilities: ['transferable-tx'],
+    })))
     let verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack' }))
     assert.equal(verdicts.find((verdict) => verdict.id === 'lib/native/win32-x64').status, 'stale')
-    writeFileSync(join(frameDir, 'frame-forwarding.json'), JSON.stringify({
-      platform: 'win32-x64', protocolVersion: 1, capabilities: ['transferable-tx'],
-    }))
+    writeFileSync(join(frameDir, 'frame-forwarding.json'), JSON.stringify(nativeTextureRecord({
+      name: 'frame-forwarding', platform: 'win32-x64', sha256: sha256Hex(restoredFrame),
+      protocolVersion: 1, capabilities: ['transferable-tx'],
+    })))
     setMtime(join(f.desktopDir, 'dist', 'local-host-launcher.js'), Date.now() - 3600 * 1000)
     verdicts = inspectPackArtifacts(guardOptions(f, { mode: 'electron-pack' }))
     assert.equal(verdicts.find((verdict) => verdict.id === 'dist/local-host-launcher.js').status, 'stale')
@@ -470,6 +502,23 @@ async function windowsPackFixture(root, { updateText } = {}) {
   const runtimeDir = join(resources, 'vendor', 'dsh')
   mkdirSync(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
   writeFileSync(join(appDir, 'dsh-chamber-electron.exe'), '')
+  writeFileSync(join(runtimeDir, 'package.json'), JSON.stringify({
+    dependencies: { '@deepseek-ai/dsh': '0.3.0-rc.2' },
+    dsh: { platform: 'win32-x64' },
+  }))
+  writeFileSync(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.2' }))
+  const unpacked = join(resources, 'app.asar.unpacked')
+  writeTextureSet(resources, 'app.asar.unpacked/lib/native/win32-x64')
+  mkdirSync(join(unpacked, 'dist'), { recursive: true })
+  writeFileSync(join(unpacked, 'dist', 'local-host-launcher.js'), 'export const launcher = 1\n')
+  writeFileSync(join(unpacked, 'dist', 'package.json'), JSON.stringify({ type: 'module' }))
+  for (const relativePath of ['package.json', 'bin/pnpm.cjs', 'bin/pnpm.mjs', 'dist/pnpm.mjs']) {
+    put(resources, join('pnpm', relativePath), relativePath === 'package.json' ? JSON.stringify({ name: 'pnpm', version: '11.28.5' }, null, 2) : '')
+  }
+  put(resources, 'primary-runtime/runtime.json', JSON.stringify({ platform: 'win32', arch: 'x64', payload: 'complete' }))
+  put(resources, 'primary-runtime/dependencies/python/python.exe', peImage('python'))
+  mkdirSync(join(resources, 'primary-runtime', 'dependencies', 'python', 'Lib', 'site-packages'), { recursive: true })
+  put(resources, 'office-skills/office/SKILL.md', '# office\n')
   const asarSrc = join(root, 'asar-src')
   for (const relativePath of [
     'package.json',
@@ -478,31 +527,34 @@ async function windowsPackFixture(root, { updateText } = {}) {
     'dist/control-plane/index.js',
     'dist/web/index.html',
   ]) {
-    put(asarSrc, relativePath, relativePath.endsWith('.html') ? '<!doctype html>' : 'export {};')
+    const content = relativePath === 'package.json'
+      ? JSON.stringify({ name: 'dsh-chamber' }, null, 2)
+      : (relativePath.endsWith('.html') ? '<!doctype html>' : 'export {};')
+    put(asarSrc, relativePath, content)
   }
-  await require('@electron/asar').createPackage(asarSrc, join(resources, 'app.asar'))
-  writeFileSync(join(runtimeDir, 'package.json'), JSON.stringify({
-    dependencies: { '@deepseek-ai/dsh': '0.3.0-rc.2' },
-    dsh: { platform: 'win32-x64' },
-  }))
-  writeFileSync(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.2' }))
-  const unpacked = join(resources, 'app.asar.unpacked')
-  const textures = join(unpacked, 'lib', 'native', 'win32-x64')
-  mkdirSync(textures, { recursive: true })
-  for (const file of ['shared-texture-hop.node', 'shared-texture-ingress.node', 'frame-forwarding.node', 'frame-forwarding.LICENSE']) {
-    writeFileSync(join(textures, file), 'fixture')
-  }
-  writeFileSync(join(textures, 'frame-forwarding.json'), JSON.stringify({ platform: 'win32-x64', protocolVersion: 1, capabilities: ['transferable-tx'] }))
-  mkdirSync(join(unpacked, 'dist'), { recursive: true })
-  writeFileSync(join(unpacked, 'dist', 'local-host-launcher.js'), 'export const launcher = 1\n')
-  writeFileSync(join(unpacked, 'dist', 'package.json'), JSON.stringify({ type: 'module' }))
-  for (const relativePath of ['package.json', 'bin/pnpm.cjs', 'bin/pnpm.mjs', 'dist/pnpm.mjs']) {
-    put(resources, join('pnpm', relativePath), relativePath === 'package.json' ? '{"name":"pnpm","version":"11.28.5"}' : '')
-  }
-  put(resources, 'primary-runtime/runtime.json', JSON.stringify({ platform: 'win32', arch: 'x64', payload: 'complete' }))
-  put(resources, 'primary-runtime/dependencies/python/python.exe', 'MZ')
-  mkdirSync(join(resources, 'primary-runtime', 'dependencies', 'python', 'Lib', 'site-packages'), { recursive: true })
-  put(resources, 'office-skills/office/SKILL.md', '# office\n')
+  if (existsSync(unpacked)) cpSync(unpacked, asarSrc, { recursive: true, force: true })
+  const sourceDescriptor = createPreparedSourceDescriptor({
+    desktopDir: resources,
+    asarRoot: asarSrc,
+    config: {
+      extraResources: [
+        { from: 'vendor/dsh', to: 'vendor/dsh', filter: ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'] },
+        { from: 'vendor/dsh/node_modules', to: 'vendor/dsh/node_modules', filter: ['**/*'] },
+        { from: 'primary-runtime', to: 'primary-runtime' },
+        { from: 'office-skills', to: 'office-skills' },
+        { from: 'pnpm', to: 'pnpm', filter: ['package.json', 'bin/pnpm.cjs', 'bin/pnpm.mjs', 'dist/**/*'] },
+      ],
+    },
+  })
+  put(asarSrc, SOURCE_RUNTIME_DESCRIPTOR_RELATIVE, JSON.stringify(sourceDescriptor, undefined, 2) + '\n')
+  await require('@electron/asar').createPackageWithOptions(asarSrc, join(resources, 'app.asar'), { unpack: '*' })
+  writePackagedRuntimeDescriptor({
+    resourcesDir: resources,
+    env: {
+      DSH_CHAMBER_BUILD_COMMIT: process.env.DSH_CHAMBER_BUILD_COMMIT ?? process.env.GITHUB_SHA ?? null,
+      DSH_CHAMBER_BUILD_DIRTY: 'false',
+    },
+  })
   if (updateText !== undefined) writeFileSync(join(resources, 'app-update.yml'), updateText)
   return appDir
 }

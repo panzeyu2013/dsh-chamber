@@ -33,6 +33,24 @@ test('owningParentFolder ports the vendor rule: nearest registered ancestor, sel
   assert.equal(normalizeWorkspacePath('/a/b///'), '/a/b')
 })
 
+test('owningParentFolder Windows drive/UNC spellings stay case-sensitive as upstream and design 06 require', () => {
+  // Evidence: upstream ui-workspace/src/client/tree.ts:665-667 ("matching is case-sensitive,
+  // like Workspace identity"), design 06 §3.4 ("大小写敏感、Windows 拼写按 / 比较").
+  // Windows drive letter/UNC spelling is normalized for separators, but case is NOT folded;
+  // the original registered parent spelling is returned (display path and identity preserved).
+  assert.equal(owningParentFolder('C:\\work\\proj\\sub', ['C:\\work']), 'C:\\work')
+  assert.equal(owningParentFolder('C:/work/proj/sub', ['C:\\work']), 'C:\\work', 'forward-slash child matches backslash parent')
+  assert.equal(owningParentFolder('c:\\work\\proj', ['C:\\work']), undefined, 'Windows case differs: not nested')
+  assert.equal(owningParentFolder('C:\\Work\\proj', ['c:\\work']), undefined, 'case differs on any segment: not nested')
+  assert.equal(owningParentFolder('c:\\work\\proj', ['C:\\work', 'c:\\work']), 'c:\\work', 'exact-case parent wins and original spelling is preserved')
+  const uncParent = '\\\\server\\share\\team'
+  assert.equal(owningParentFolder('\\\\server\\share\\team\\proj', [uncParent]), uncParent, 'UNC exact-case nesting')
+  assert.equal(owningParentFolder('\\\\SERVER\\SHARE\\team\\proj', [uncParent]), undefined, 'UNC case is not folded')
+  assert.equal(owningParentFolder('\\\\server\\share\\team2', [uncParent]), undefined, 'UNC boundary requires a separator')
+  assert.equal(normalizeWorkspacePath('\\\\server\\share\\team\\'), '//server/share/team')
+  assert.equal(owningParentFolder('/Code/app', ['/code']), undefined, 'POSIX matching remains case-sensitive')
+})
+
 test('workspaceTreeParents: path nesting first, family priority second, synthetic rows never nest', () => {
   const rows = [
     entry('root', '/code'),
@@ -59,6 +77,27 @@ test('workspaceTreeParents: path nesting first, family priority second, syntheti
   const familyNested = workspaceTreeParents(nested, id => (id === 'wt' ? 'main' : undefined))
   assert.equal(familyNested.get('wt'), familyNested.get('main'))
   assert.notEqual(familyNested.get('wt'), 'wtroot')
+})
+
+test('workspaceTreeParents keeps Windows/UNC display paths and ids while nesting exact-case parents', () => {
+  const rows = [
+    entry('drive-tree', 'C:\\Work'),
+    entry('drive-child', 'C:\\Work\\proj'),
+    entry('unc-root', '\\\\server\\share\\team'),
+    entry('unc-child', '\\\\server\\share\\team\\proj'),
+    entry('mixed-case', 'c:\\work\\proj2'),
+  ]
+  const parents = workspaceTreeParents(rows)
+  assert.equal(parents.get('drive-child'), 'drive-tree', 'Windows drive nesting uses the normalized separator')
+  assert.equal(parents.get('unc-child'), 'unc-root', 'UNC nesting uses the normalized separator')
+  assert.equal(parents.get('mixed-case'), undefined, 'mixed-case Windows path remains a distinct top-level row')
+  assert.deepEqual(rows.map(row => [row.id, row.path]), [
+    ['drive-tree', 'C:\\Work'],
+    ['drive-child', 'C:\\Work\\proj'],
+    ['unc-root', '\\\\server\\share\\team'],
+    ['unc-child', '\\\\server\\share\\team\\proj'],
+    ['mixed-case', 'c:\\work\\proj2'],
+  ], 'display paths and workspace ids are never rewritten')
 })
 
 test('workspaceTreeParents/Depths stay cycle-safe on a degenerate registration', () => {

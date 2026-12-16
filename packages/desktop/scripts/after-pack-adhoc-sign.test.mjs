@@ -351,6 +351,8 @@ test('desktop packaging config keeps pnpm and asserted runtime modules in lockst
   assert.ok(pnpm?.filter.includes('bin/pnpm.cjs'));
   assert.ok(pnpm?.filter.includes('bin/pnpm.mjs'));
   assert.ok(pnpm?.filter.includes('dist/**/*'));
+  assert.ok(manifest.build.files.includes('!**/node_modules/pnpm/**'),
+    'pnpm ships only as extraResources; excluding it from app.asar prevents smartUnpack from unpacking foreign @reflink .node prebuilds');
 });
 
 test('beta builder config inherits the complete stable package config and changes only the publish channel', async () => {

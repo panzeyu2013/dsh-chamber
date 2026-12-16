@@ -7,17 +7,33 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { userInfo } from 'node:os'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import type { Stats } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import {
   applyWindowsAclTightening,
   applyWindowsStartupAclTightening,
   buildIcaclsTightenArgs,
   currentWindowsUserName,
+  inspectWindowsAclTarget,
   tightenWindowsAcl,
   verifyIcaclsOutput,
   windowsAclStartupTargets,
 } from '../../win-acl.ts'
+
+function fakeStat(kind: 'directory' | 'file' | 'symlink'): Stats {
+  return {
+    isDirectory: () => kind === 'directory',
+    isFile: () => kind === 'file',
+    isSymbolicLink: () => kind === 'symlink',
+  } as Stats
+}
+
+function missing(): never {
+  throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+}
+
 test('buildIcaclsTightenArgs removes inheritance and grants the user full control', () => {
   assert.deepEqual(buildIcaclsTightenArgs('C:\\state\\dir', 'directory', 'alice'), [
     'C:\\state\\dir', '/inheritance:r', '/grant:r', 'alice:(OI)(CI)F',
@@ -161,7 +177,14 @@ test('applyWindowsAclTightening skips missing targets, collects failures and pre
       { path: '/exists/file', kind: 'file' },
       { path: '/missing/file', kind: 'file' },
     ],
-    { tighten, exists: (path: string) => path.startsWith('/exists') })
+    {
+      tighten,
+      lstat: (path: string) => {
+        if (path === '/exists/dir') return fakeStat('directory')
+        if (path === '/exists/file') return fakeStat('file')
+        return missing()
+      },
+    })
   assert.deepEqual(errors, ['/exists/dir (directory): boom'])
   assert.deepEqual(calls, [
     { path: '/exists/dir', kind: 'directory' },
@@ -220,11 +243,15 @@ test('applyWindowsStartupAclTightening: win32 tightens existing targets in order
       ? { ok: false as const, error: 'icacls denied' }
       : { ok: true as const }
   }) as typeof tightenWindowsAcl
-  const existing = new Set([paths.userDataDir, paths.sshPasswordsFile, paths.gatewaySecretsFile])
+  const existing = new Map<string, Stats>([
+    [paths.userDataDir, fakeStat('directory')],
+    [paths.sshPasswordsFile, fakeStat('file')],
+    [paths.gatewaySecretsFile, fakeStat('file')],
+  ])
   const errors = applyWindowsStartupAclTightening(paths, {
     platform: 'win32',
     tighten,
-    exists: (path: string) => existing.has(path),
+    lstat: (path: string) => existing.get(path) ?? missing(),
   })
   assert.deepEqual(errors, [paths.gatewaySecretsFile + ' (file): icacls denied'])
   assert.deepEqual(calls, [
@@ -236,7 +263,111 @@ test('applyWindowsStartupAclTightening: win32 tightens existing targets in order
   assert.deepEqual(applyWindowsStartupAclTightening(paths, {
     platform: 'linux',
     tighten,
-    exists: () => true,
+    lstat: () => fakeStat('directory'),
   }), [], 'POSIX uses mode bits; the win32 startup tightening is an explicit no-op')
   assert.deepEqual(calls, [], 'off-win32 must never invoke icacls')
+})
+
+test('applyWindowsStartupAclTightening: a symlink/junction target is reported before icacls and does not stop other targets', () => {
+  const paths = {
+    userDataDir: 'C:\\userData',
+    stateRootDir: 'C:\\userData\\state',
+    sshPasswordsFile: 'C:\\userData\\ssh-passwords.json',
+    gatewaySecretsFile: 'C:\\userData\\gateway-secrets.json',
+    chamberSettingsFile: 'C:\\userData\\chamber-settings.json',
+    auditLogFile: 'C:\\userData\\logs\\audit.jsonl',
+  }
+  const calls: string[] = []
+  const tighten = ((path: string) => {
+    calls.push(path)
+    return { ok: true as const }
+  }) as typeof tightenWindowsAcl
+  const errors = applyWindowsStartupAclTightening(paths, {
+    platform: 'win32',
+    tighten,
+    lstat: (path: string) => {
+      if (path === paths.userDataDir) return fakeStat('symlink')
+      if (path === paths.sshPasswordsFile) return fakeStat('file')
+      return missing()
+    },
+  })
+  assert.deepEqual(calls, [paths.sshPasswordsFile], 'the link target is skipped; a later safe target is still tightened')
+  assert.equal(errors.length, 1)
+  assert.match(errors[0]!, /C:\\userData \(directory\): refusing to tighten ACL on a symbolic link\/junction\/reparse point/u)
+})
+
+test('inspectWindowsAclTarget rejects symlinks/junctions/reparse points and kind mismatches before icacls', () => {
+  assert.deepEqual(inspectWindowsAclTarget('/private/dir', 'directory', () => fakeStat('directory')), { kind: 'ok' })
+  assert.deepEqual(inspectWindowsAclTarget('/private/file', 'file', () => fakeStat('file')), { kind: 'ok' })
+  assert.deepEqual(inspectWindowsAclTarget('/missing', 'file', missing), { kind: 'missing' })
+  const notDirectory = inspectWindowsAclTarget('/private/not-a-dir', 'directory', () => fakeStat('file'))
+  assert.equal(notDirectory.kind, 'unsafe')
+  if (notDirectory.kind === 'unsafe') assert.match(notDirectory.reason, /not a directory/u)
+  const notFile = inspectWindowsAclTarget('/private/not-a-file', 'file', () => fakeStat('directory'))
+  assert.equal(notFile.kind, 'unsafe')
+  if (notFile.kind === 'unsafe') assert.match(notFile.reason, /not a regular file/u)
+  for (const kind of ['directory', 'file'] as const) {
+    const linked = inspectWindowsAclTarget('/private/link', kind, () => fakeStat('symlink'))
+    assert.equal(linked.kind, 'unsafe', 'a link is never tightened as ' + kind)
+    if (linked.kind === 'unsafe') assert.match(linked.reason, /symbolic link\/junction\/reparse point/u)
+  }
+  const unreadable = inspectWindowsAclTarget('/private/denied', 'file', () => {
+    throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+  })
+  assert.equal(unreadable.kind, 'unsafe')
+  if (unreadable.kind === 'unsafe') assert.match(unreadable.reason, /cannot lstat ACL target/u)
+})
+
+test('inspectWindowsAclTarget rejects a real filesystem symlink (POSIX fixture)', {
+  skip: process.platform === 'win32' ? 'symlink fixture requires Unix permissions; Windows junction drill is NOT RUN' : false,
+}, () => {
+  const base = mkdtempSync(join(tmpdir(), 'dsh-win-acl-link-'))
+  try {
+    const targetDir = join(base, 'target')
+    mkdirSync(targetDir)
+    writeFileSync(join(targetDir, 'keep.txt'), 'KEEP')
+    const linkDir = join(base, 'linked-dir')
+    symlinkSync(targetDir, linkDir)
+    const linked = inspectWindowsAclTarget(linkDir, 'directory')
+    assert.equal(linked.kind, 'unsafe')
+    if (linked.kind === 'unsafe') assert.match(linked.reason, /symbolic link\/junction\/reparse point/u)
+    assert.equal(inspectWindowsAclTarget(targetDir, 'directory').kind, 'ok')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('applyWindowsAclTightening and tightenWindowsAcl fail closed on links without spawning icacls', () => {
+  const link = '/private/link/file'
+  const calls: string[] = []
+  const tighten = ((path: string) => {
+    calls.push(path)
+    return { ok: true as const }
+  }) as typeof tightenWindowsAcl
+  const errors = applyWindowsAclTightening([
+    { path: link, kind: 'file' },
+    { path: '/private/safe.json', kind: 'file' },
+  ], {
+    tighten,
+    lstat: (path: string) => path === link ? fakeStat('symlink') : fakeStat('file'),
+  })
+  assert.deepEqual(calls, ['/private/safe.json'], 'the link target is skipped before tighten/icacls')
+  assert.equal(errors.length, 1)
+  assert.match(errors[0]!, /^\/private\/link\/file \(file\): refusing to tighten ACL on a symbolic link\/junction\/reparse point/u)
+
+  const direct = tightenWindowsAcl(link, 'file', {
+    platform: 'win32',
+    userName: 'alice',
+    lstat: () => fakeStat('symlink'),
+  })
+  assert.equal(direct.ok, false)
+  if (!direct.ok) assert.match(direct.error, /symbolic link\/junction\/reparse point/u)
+
+  const absent = tightenWindowsAcl('/private/missing', 'file', {
+    platform: 'win32',
+    userName: 'alice',
+    lstat: missing,
+  })
+  assert.equal(absent.ok, false)
+  if (!absent.ok) assert.match(absent.error, /ACL target does not exist/u)
 })

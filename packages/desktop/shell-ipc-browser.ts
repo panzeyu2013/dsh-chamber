@@ -150,6 +150,64 @@ interface ProvenSource {
 
 type ProofResult = { readonly ok: true; readonly source: ProvenSource } | ForwardFailure
 
+/** Minimal source-proof inputs shared by the forward registrar and browser guests. */
+export interface BrowserSourceProofContext {
+  readonly transportManager: {
+    listInstances(): readonly {
+      readonly kind: string
+      readonly id: string
+      readonly transport: string
+    }[]
+  }
+  readonly matchesNotificationSource: (sourceId: string, fingerprint: string) => boolean
+  readonly captureSource: (instanceId: string) => NotificationSourceToken | null
+}
+
+/** Closed failure reasons of the shared source proof. */
+export type BrowserSourceProofFailure = 'source_unknown' | 'source_not_dsh' | 'transport_not_ssh'
+
+/** Proven remote source: the canonical id/fingerprint plus captured incarnation token. */
+export interface BrowserSourceProof {
+  readonly sourceId: string
+  readonly fingerprint: string
+  readonly token: NotificationSourceToken
+}
+
+export type BrowserSourceProofResult =
+  | { readonly ok: true; readonly source: BrowserSourceProof }
+  | { readonly ok: false; readonly reason: BrowserSourceProofFailure }
+
+/**
+ * Shared main-process source proof (design 28 §7 four-step verification):
+ *   1. source-id grammar (rejects local and any non-<kind>-<id> spelling);
+ *   2. fingerprint validity for this source;
+ *   3. registry lookup + kind/transport gate (dsh/gateway over ssh);
+ *   4. fingerprint match against the live incarnation, then capture the token.
+ * Used by the forward IPC registrar and browser guests so the rules stay single-source.
+ */
+export function proveBrowserSource(
+  ctx: BrowserSourceProofContext,
+  sourceId: unknown,
+  fingerprint: unknown,
+): BrowserSourceProofResult {
+  if (typeof sourceId !== 'string' || !SOURCE_ID_PATTERN.test(sourceId)) {
+    return { ok: false, reason: 'source_unknown' }
+  }
+  if (typeof fingerprint !== 'string' || !isValidNotificationSourceFingerprint(sourceId, fingerprint)) {
+    return { ok: false, reason: 'source_unknown' }
+  }
+  const instance = ctx.transportManager
+    .listInstances()
+    .find(candidate => `${candidate.kind}-${candidate.id}` === sourceId)
+  if (instance === undefined) return { ok: false, reason: 'source_unknown' }
+  if (instance.kind !== 'dsh' && instance.kind !== 'gateway') return { ok: false, reason: 'source_not_dsh' }
+  if (instance.transport !== 'ssh') return { ok: false, reason: 'transport_not_ssh' }
+  if (!ctx.matchesNotificationSource(sourceId, fingerprint)) return { ok: false, reason: 'source_unknown' }
+  const token = ctx.captureSource(instance.id)
+  if (token === null) return { ok: false, reason: 'source_unknown' }
+  return { ok: true, source: { sourceId, fingerprint, token } }
+}
+
 /**
  * The main-process source proof (design 28 §7 four-step verification, the same
  * shape as `shell-ipc-open-in.ts`):
@@ -161,20 +219,17 @@ type ProofResult = { readonly ok: true; readonly source: ProvenSource } | Forwar
  * The caller re-proves the token after the await (see `stillOwns`).
  */
 function proveSource(ctx: ShellIpcCtx, sourceId: unknown, fingerprint: unknown): ProofResult {
-  if (typeof sourceId !== 'string' || !SOURCE_ID_PATTERN.test(sourceId)) return failure('source_unknown')
-  if (typeof fingerprint !== 'string' || !isValidNotificationSourceFingerprint(sourceId, fingerprint)) {
-    return failure('source_unknown')
-  }
-  const instance = ctx.deps.ctx.transportManager
-    .listInstances()
-    .find(candidate => `${candidate.kind}-${candidate.id}` === sourceId)
-  if (instance === undefined) return failure('source_unknown')
-  if (instance.kind !== 'dsh' && instance.kind !== 'gateway') return failure('source_not_dsh')
-  if (instance.transport !== 'ssh') return failure('transport_not_ssh')
-  if (!ctx.matchesNotificationSource(sourceId, fingerprint)) return failure('source_unknown')
-  const token = ctx.captureVscodeSource(instance.id)
-  if (token === null) return failure('source_unknown')
-  return { ok: true, source: { sourceId, fingerprint, token } }
+  const proof = proveBrowserSource(
+    {
+      transportManager: ctx.deps.ctx.transportManager,
+      matchesNotificationSource: ctx.matchesNotificationSource,
+      captureSource: instanceId => ctx.captureVscodeSource(instanceId),
+    },
+    sourceId,
+    fingerprint,
+  )
+  if (!proof.ok) return failure(proof.reason)
+  return { ok: true, source: proof.source }
 }
 
 /** Post-await re-proof: same incarnation AND same live fingerprint. */

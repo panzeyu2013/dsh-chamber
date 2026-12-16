@@ -31,6 +31,17 @@ let downloadInFlight: { sidecar: number } | null = null
  * visible authority for the outcome. */
 let checkInFlight = false
 
+/** One in-flight restart attempt. The 15s invoke race is attempt-scoped and cancellable:
+ * once an `installing` push proves task authorization / install preparation started
+ * (G-04), observeUpdate cancels it and keeps this attempt armed awaiting the real host
+ * answer — the Windows task-protection dialog can wait far longer than 15s. */
+interface RestartAttempt {
+  sidecar: number
+  installing: boolean
+  /** Cancels this attempt's 15s invoke timer; null once settled / timed out. */
+  cancelInvokeTimeout: (() => void) | null
+}
+
 /** Module-wide restart in-flight guard (N-ctx shells share one restart).
  *
  * Two-layer single-flight: this module gate covers the IPC round-trip only and is
@@ -39,15 +50,19 @@ let checkInFlight = false
  * that window must not fire a second invoke. The MAIN-process gate
  * (updater.restartAndInstall, also never reset on success) is the backstop for the
  * whole quit window, so this gate only prevents pointless duplicate invokes from
- * multiple shells. Failure/refusal paths reset here so the user can retry. */
-let restartInFlight: { sidecar: number; installing: boolean } | null = null
+ * multiple shells. Failure/refusal/cancel paths reset here so the user can retry. */
+let restartInFlight: RestartAttempt | null = null
 
 /** 已接受的重启最长「武装」时间：超过它仍未退出 ⇒ 安装没有真正开始（全屏未退、退出被取消、
- *  Sparkle 静默失败……），必须释放门与 busy，让用户能重试。没有它时 {ok:true} 会把
- *  restartInFlight 与组件 busy 双双钉死，用户既不能重试也消不掉提示。 */
+ *  Windows NSIS 静默失败、Sparkle 静默失败……），必须释放门与 busy，让用户能重试。
+ *  没有它时 {ok:true} 会把 restartInFlight 与组件 busy 双双钉死，用户既不能重试也消不掉
+ *  提示。 */
 export const RESTART_ARM_TIMEOUT_MS = 60_000
 
-/** 单次确认 invoke 的等待上限：宿主不回答时不能把模块门与组件 busy 一起挂住。 */
+/** 单次确认 invoke 的等待上限（仅在尚未观察到安装状态推送时计时）：宿主不回答时不能把
+ *  模块门与组件 busy 一起挂住。G-04 任务授权/`prepare` 期间 Windows 保持 `installing`
+ *  并可能等待用户对话框 >15s；一旦 installing 推送到达即取消本次竞速（见
+ *  withRestartInvokeTimeout），改由宿主真实回答/失败推送收口。 */
 export const UPDATE_INVOKE_TIMEOUT_MS = 15_000
 
 const armExpiryListeners = new Set<() => void>()
@@ -74,7 +89,8 @@ function armRestartExpiry(): void {
   clearRestartArmTimer()
   restartArmTimer = setTimeout(() => {
     restartArmTimer = null
-    // Sparkle 已进入 installing（正在替换 bundle）：此时放开会让用户重试并触发第二次安装。
+    // 安装已进入 installing（Windows Electron 授权/武装期或 Sparkle 替换 bundle）：
+    // 此时放开会让用户重试并触发第二次安装。
     // 继续武装，等下一轮；真正的失败仍由推送（restartFailureText / phase 离开）释放。
     if (restartInFlight?.installing) {
       armRestartExpiry()
@@ -92,7 +108,7 @@ function armRestartExpiry(): void {
   restartArmTimer.unref?.()
 }
 
-/** 与确认 invoke 的竞速上限：返回 null = 超时。 */
+/** 下载确认 invoke 的竞速上限：返回 null = 超时。 */
 function withInvokeTimeout<T>(promise: Promise<T>): Promise<T | null> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => resolve(null), UPDATE_INVOKE_TIMEOUT_MS)
@@ -110,13 +126,70 @@ function withInvokeTimeout<T>(promise: Promise<T>): Promise<T | null> {
   })
 }
 
+/**
+ * 重启确认 invoke 的竞速上限（P2-1）：返回 null = 15s 内既未观察到 `installing`
+ * 推送、宿主也不回答。`attempt.cancelInvokeTimeout` 在 observeUpdate 收到 installing
+ * 推送时被调用：清除计时后继续等待真实 invoke 结果（不提前 resolve），等待任务保护
+ * 确认框 / prepare 任意久；超时后迟到的 resolve/reject 一律忽略（该 attempt 已结算）。
+ */
+function withRestartInvokeTimeout<T>(attempt: RestartAttempt, promise: Promise<T>): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const clearTimer = (): void => {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      attempt.cancelInvokeTimeout = null
+    }
+    const settle = (finish: () => void): void => {
+      if (settled) return
+      settled = true
+      clearTimer()
+      finish()
+    }
+    // Push arrived before the race started (synchronous fake/edge): no timer at all.
+    if (!attempt.installing) {
+      timer = setTimeout(() => {
+        settle(() => resolve(null))
+      }, UPDATE_INVOKE_TIMEOUT_MS)
+      timer.unref?.()
+      attempt.cancelInvokeTimeout = () => {
+        if (settled) return
+        clearTimer()
+      }
+    }
+    promise.then(
+      value => {
+        settle(() => resolve(value))
+      },
+      error => {
+        settle(() => reject(error))
+      },
+    )
+  })
+}
+
 /** Normal query results cannot disarm an action. After a sidecar replacement
  * the authoritative query may carry a failure whose old push was retired.
  * A plain downloaded state or the restart event alone is never proof. */
 function observeUpdate(state: UpdateState, pushed: boolean): void {
   if (restartInFlight && (pushed || restartInFlight.sidecar !== sidecar)) {
+    const wasInstalling = restartInFlight.installing
     restartInFlight.installing = state.phase === 'installing'
-    if (state.restartFailureText !== undefined || state.phase === 'error' || state.phase === 'up-to-date') {
+    // P2-1：Windows 安装任务授权/prepare 期间 phase 保持 installing，主进程可能在等待
+    // 用户确认框 >15s；观测到 installing 即取消本次 invoke 的 15s 竞速，保持武装等待
+    // 宿主真实回答（ok / 拒绝 / 取消 / 失败推送）。
+    if (state.phase === 'installing') restartInFlight.cancelInvokeTimeout?.()
+    if (
+      state.restartFailureText !== undefined ||
+      state.phase === 'error' ||
+      state.phase === 'up-to-date' ||
+      // 从未进入 installing 的普通 downloaded 重推不是失败证明（保持武装等待退出）；
+      // 但离开 installing 回到 downloaded 是授权取消/被取代/失败的终点，释放门允许重试。
+      (wasInstalling && state.phase !== 'installing')
+    ) {
       restartInFlight = null
       clearRestartArmTimer()
     }
@@ -204,7 +277,7 @@ export async function requestUpdateDownload(revision: number): Promise<{ ok: tru
  */
 export async function requestUpdateRestart(revision: number): Promise<{ ok: true } | { ok: false; error: string }> {
   if (restartInFlight) return { ok: false, error: 'restart already in progress' }
-  const owner = { sidecar, installing: false }
+  const owner: RestartAttempt = { sidecar, installing: false, cancelInvokeTimeout: null }
   restartInFlight = owner
   try {
     const api = hydration.surface()
@@ -212,8 +285,9 @@ export async function requestUpdateRestart(revision: number): Promise<{ ok: true
       restartInFlight = null
       return { ok: false, error: 'update bridge unavailable' }
     }
-    const result = await withInvokeTimeout(api.restartAndInstall(revision))
+    const result = await withRestartInvokeTimeout(owner, api.restartAndInstall(revision))
     if (result === null) {
+      // Only reachable when no `installing` push arrived within 15s (a silent/hung IPC).
       if (restartInFlight === owner) restartInFlight = null
       return { ok: false, error: 'restart request timed out: the shell did not answer' }
     }

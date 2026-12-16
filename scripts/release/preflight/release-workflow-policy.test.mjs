@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,7 @@ import { CI_MACOS_VERIFICATION_STEP, CI_PACKAGE_CHECK_STEPS, REQUIRED_JOB_STEPS,
 import { CI_PACKAGE_JOB_IDS } from '../../gates/registry/gate-registry.mjs'
 import { stripComments } from '../../../scripts/dev/test-support/source-text.ts'
 import { deriveForkVersion } from './fork-version.mjs'
+import { expectedWindowsInstallerName, parseWindowsFeed, verifyDraftReleaseAssets, verifyWindowsFeedLocal, windowsFeedFileName } from './verify-windows-feed.mjs'
 
 
 /** Slice one job's text out of a workflow file (top-level job keys are 2-space indented). */
@@ -156,12 +158,31 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.match(create, /if: \$\{\{ github\.event\.inputs\.dry_run != 'true' \}\}/)
   assert.match(create, /target_commitish: \$\{\{ github\.sha \}\}/)
   assert.match(create, /draft: true/)
-  assert.match(createJob, /Require macOS release signing credentials before mutation/)
+  assert.match(createJob, /Require release signing credentials before mutation/)
   assert.match(createJob, /formal releases require CSC_LINK/)
+  const credentialGate = between(
+    '      - name: Require release signing credentials before mutation',
+    '      - name: Refuse published release and replace stale drafts for this tag')
+  assert.match(credentialGate, /WIN_CSC_LINK: \$\{\{ secrets\.WIN_CSC_LINK \}\}/,
+    'the pre-mutation credential gate must check Windows Authenticode secrets before creating the draft')
+  assert.match(credentialGate, /WIN_CSC_KEY_PASSWORD: \$\{\{ secrets\.WIN_CSC_KEY_PASSWORD \}\}/,
+    'the pre-mutation credential gate must check WIN_CSC_KEY_PASSWORD before any Release mutation')
+  assert.match(credentialGate, /WIN_CSC_LINK, and WIN_CSC_KEY_PASSWORD/,
+    'the missing-credential error must name both Windows signing secrets')
   assert.ok(
-    createJob.indexOf('Require macOS release signing credentials before mutation') <
+    createJob.indexOf('Require release signing credentials before mutation') <
       createJob.indexOf('Refuse published release and replace stale drafts for this tag'),
-    'formal signing credentials must be verified before any GitHub Release mutation')
+    'formal signing credentials (Apple and Windows) must be verified before any GitHub Release mutation')
+  assert.ok(
+    createJob.indexOf('Require release signing credentials before mutation') <
+      createJob.indexOf('Create GitHub Release (draft)'),
+    'the credential gate must precede draft creation')
+  // Negative control: a gate that only mentions Apple secrets must not satisfy the Windows check.
+  const appleOnlyGate = credentialGate
+    .replace(/^\s+WIN_CSC_LINK:.*\n/m, '')
+    .replace(/^\s+WIN_CSC_KEY_PASSWORD:.*\n/m, '')
+  assert.doesNotMatch(appleOnlyGate, /WIN_CSC_LINK: \$\{\{ secrets\.WIN_CSC_LINK \}\}/,
+    'the policy guard must reject an Apple-only credential gate')
   assert.doesNotMatch(workflow, /npm publish|npm dist-tag/)
   assert.match(gatewayBuild, /sha256sum/)
   assert.match(gatewayBuild, /packages\/gateway\/release\/\*\.tgz\.sha256/)
@@ -906,6 +927,30 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the verify step must also reject an unsigned formal Windows build')
   assert.match(windowsBuild, /--installer "\$INSTALLER"/,
     'signed verification must include the NSIS installer that electron-updater checks after download')
+  assert.match(windowsBuild, /- name: Windows signing preflight/,
+    'build-windows must run a lightweight signing preflight before packaging')
+  assert.ok(windowsBuild.indexOf('Windows signing preflight') < windowsBuild.indexOf('Build and package Windows app'),
+    'the signing preflight must run before the package build')
+  assert.match(windowsBuild, /windows-signing-preflight\.mjs/)
+  assert.match(windowsBuild, /--config\.win\.artifactName='dsh-chamber-electron-\$\{version\}-\$\{arch\}-unsigned\.\$\{ext\}'/,
+    'dry-run builds must pass the unsigned artifactName override; the package default must stay usable locally')
+  assert.doesNotMatch(windowsBuild, /DSH_CHAMBER_ARTIFACT_SUFFIX/,
+    'artifactName must not require an unset env macro for the local default command')
+  assert.match(windowsBuild, /DSH_CHAMBER_BUILD_COMMIT: \$\{\{ github\.sha \}\}/,
+    'the Windows build must record the commit SHA in runtime traceability')
+  assert.match(windowsBuild, /DSH_CHAMBER_BUILD_DIRTY: 'false'/,
+    'release Windows builds must record a clean working tree')
+  assert.match(windowsBuild, /DSH_CHAMBER_BUILD_COMMIT: \$\{\{ github\.sha \}\}[\s\S]*verify-windows-pack\.mjs/,
+    'the Windows verify step must check the recorded commit against github.sha')
+  assert.match(windowsBuild, /dsh-chamber-electron-\$\{VERSION\}-x64\$\{SUFFIX\}\.exe/,
+    'release verification must select the exact versioned installer instead of a glob')
+  assert.doesNotMatch(windowsBuild, /ls packages\/desktop\/release\/\*\.exe/,
+    'release verification must not select an installer through ls|head')
+  assert.match(windowsBuild, /- name: Windows packaged runtime smoke/,
+    'build-windows must run the packaged Python runtime smoke after signing/verification')
+  assert.match(windowsBuild, /windows-runtime-smoke\.mjs/)
+  assert.match(windowsBuild, /WIN_CSC_THUMBPRINT: \$\{\{ secrets\.WIN_CSC_THUMBPRINT \}\}/,
+    'signed verification must pass the optional expected signing thumbprint')
   assert.match(createJob, /prerelease: \$\{\{ contains\(steps\.get_version\.outputs\.version, '-'\) \}\}/,
     'beta (version contains -) must create a GitHub prerelease; stable must not')
   assert.match(windowsBuild, /unset [^\n]*CSC_LINK[^\n]*CSC_KEY_PASSWORD/,
@@ -1060,6 +1105,21 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'the Windows rehearsal verifies the packaged primary-runtime payload')
   assert.match(ciWindowsPack, /prepare-office-assets\.mjs --verify/,
     'the Windows rehearsal verifies the packaged office-skills assets')
+  assert.match(ciWindowsPack, /--config\.win\.artifactName='dsh-chamber-electron-\$\{version\}-\$\{arch\}-unsigned\.\$\{ext\}'/,
+    'the Windows rehearsal builds an explicitly unsigned-named installer')
+  assert.match(ciWindowsPack, /DSH_CHAMBER_BUILD_COMMIT: \$\{\{ github\.sha \}\}/,
+    'the Windows rehearsal must record the commit SHA')
+  assert.match(ciWindowsPack, /DSH_CHAMBER_BUILD_COMMIT: \$\{\{ github\.sha \}\}[\s\S]*verify-windows-pack\.mjs/,
+    'the Windows rehearsal verifier must check the recorded commit')
+  assert.match(ciWindowsPack, /dsh-chamber-electron-\$\{VERSION\}-x64-unsigned\.exe/,
+    'the Windows rehearsal verifies the exact installer path instead of ls|head')
+  assert.doesNotMatch(ciWindowsPack, /ls packages\/desktop\/release\/\*\.exe/,
+    'the Windows rehearsal must not select an installer through ls|head')
+  assert.match(ciWindowsPack, /- name: Windows packaged runtime smoke/,
+    'the Windows rehearsal must execute the packaged Python runtime smoke')
+  assert.match(ciWindowsPack, /windows-runtime-smoke\.mjs/)
+  assert.ok(ciWindowsPack.indexOf('Verify packaged Windows app rehearsal') < ciWindowsPack.indexOf('Windows packaged runtime smoke'),
+    'the packaged runtime smoke runs after the structural verifier')
   const ciLinuxBuild = jobBlock(ciWorkflow, 'test-linux-build')
   // test-linux-build is generic Linux CI; it still compiles the cross-platform Windows
   // Electron preload/control-plane artifacts for the compiled-artifact smoke (Windows
@@ -1190,6 +1250,18 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     'Authenticode uses the upstream sha256 signing algorithm')
   assert.equal(desktopPackage.build?.win?.signtoolOptions?.rfc3161TimeStampServer, 'http://timestamp.digicert.com',
     'Authenticode uses the upstream DigiCert RFC 3161 timestamp server')
+  assert.match(desktopPackage.build?.win?.artifactName ?? '',
+    /dsh-chamber-electron-\$\{version\}-\$\{arch\}\.\$\{ext\}/u,
+    'the Windows artifact name must be explicit and usable without optional env variables')
+  assert.doesNotMatch(desktopPackage.build?.win?.artifactName ?? '', /\$\{env\./u,
+    'the default artifactName must not depend on env macros (local electron-builder command must work)')
+  assert.deepEqual(desktopPackage.build?.win?.signExts,
+    ['.exe', '.dll', '.node', '.pyd'],
+    'electron-builder must sign runtime PE files (exe/dll/node/pyd), not only app executables')
+  assert.ok(desktopPackage.build?.files?.includes('!**/node_modules/pnpm/**'),
+    'pnpm must stay out of app.asar so its foreign @reflink .node prebuilds are neither packed nor smart-unpacked into signing scope')
+  assert.equal(desktopPackage.build?.afterSign, './scripts/after-sign-windows.mjs',
+    'Windows afterSign must refresh the runtime descriptor and addon records after signing')
   assert.equal(desktopPackage.build?.nsis?.oneClick, false, 'the assistant installer replaces the default one-click installer')
   assert.equal(desktopPackage.build?.nsis?.perMachine, false, 'Windows installs per user like upstream')
   assert.equal(desktopPackage.build?.nsis?.allowElevation, false, 'per-user installs need no elevation')
@@ -1671,4 +1743,392 @@ test('ci.yml runs the source/runtime generation pairing arm before the install',
     'the pairing arm is file-only: it must run before the install like the other pin gates')
   assert.match(executable.slice(bootstrap, pairing), /source\/runtime same generation/u,
     'the step must name itself as the source/runtime same-generation pairing arm')
+})
+
+test('verify-windows-feed validates local feed metadata and fails closed on every mismatch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'windows-feed-local-'))
+  const nl = String.fromCharCode(10)
+  try {
+    const installerBytes = Buffer.from('windows-installer-fixture-bytes', 'utf8')
+    const installerSha512 = createHash('sha512').update(installerBytes).digest('base64')
+    const version = '1.2.3'
+    const installerName = expectedWindowsInstallerName(version)
+    assert.equal(installerName, 'dsh-chamber-electron-1.2.3-x64.exe')
+    assert.equal(windowsFeedFileName(version), 'latest.yml')
+    assert.equal(windowsFeedFileName('1.2.3-beta.1'), 'beta.yml')
+    writeFileSync(join(root, installerName), installerBytes)
+    const stableFeed = ({ includeSizes = true } = {}) => [
+      `version: ${version}`,
+      'files:',
+      `  - url: ${installerName}`,
+      `    sha512: ${installerSha512}`,
+      ...(includeSizes ? [`    size: ${installerBytes.length}`] : []),
+      `path: ${installerName}`,
+      `sha512: ${installerSha512}`,
+      ...(includeSizes ? [`size: ${installerBytes.length}`] : []),
+      `releaseDate: '2026-12-16T00:00:00.000Z'`,
+      '',
+    ].join(nl)
+    writeFileSync(join(root, 'latest.yml'), stableFeed())
+    const facts = await verifyWindowsFeedLocal({ releaseDir: root, version })
+    assert.equal(facts.feedName, 'latest.yml')
+    assert.equal(facts.channel, 'latest')
+    assert.equal(facts.installerName, installerName)
+    assert.equal(facts.installerSize, installerBytes.length)
+    assert.equal(facts.installerSha512, installerSha512)
+    // electron-builder 26 with differentialPackage=false emits no size fields;
+    // those feeds stay valid and the draft readback checks the remote asset size.
+    writeFileSync(join(root, 'latest.yml'), stableFeed({ includeSizes: false }))
+    const noSize = await verifyWindowsFeedLocal({ releaseDir: root, version })
+    assert.equal(noSize.installerSize, installerBytes.length)
+    writeFileSync(join(root, 'latest.yml'), [
+      `version: '${version}'`,
+      'files:',
+      `  - url: ${installerName}`,
+      `    sha512: ${installerSha512}`,
+      `path: ${JSON.stringify(installerName)}`,
+      `sha512: ${installerSha512}`,
+    ].join(nl))
+    const parsed = parseWindowsFeed(readFileSync(join(root, 'latest.yml'), 'utf8'))
+    assert.equal(parsed.version, version)
+    assert.equal(parsed.path, installerName)
+    assert.equal(parsed.files[0].sha512, installerSha512)
+    // beta channel positive
+    rmSync(join(root, 'latest.yml'))
+    const betaVersion = '1.2.3-beta.1'
+    const betaInstaller = expectedWindowsInstallerName(betaVersion)
+    writeFileSync(join(root, betaInstaller), installerBytes)
+    writeFileSync(join(root, 'beta.yml'), [
+      `version: ${betaVersion}`,
+      'files:',
+      `  - url: ${betaInstaller}`,
+      `    sha512: ${installerSha512}`,
+      `path: ${betaInstaller}`,
+      `sha512: ${installerSha512}`,
+    ].join(nl))
+    const beta = await verifyWindowsFeedLocal({ releaseDir: root, version: betaVersion })
+    assert.equal(beta.channel, 'beta')
+    assert.equal(beta.feedName, 'beta.yml')
+    rmSync(join(root, betaInstaller))
+    rmSync(join(root, 'beta.yml'))
+    writeFileSync(join(root, installerName), installerBytes)
+    const rejects = async (text, pattern) => {
+      writeFileSync(join(root, 'latest.yml'), text)
+      await assert.rejects(() => verifyWindowsFeedLocal({ releaseDir: root, version }), pattern)
+    }
+    const base = stableFeed()
+    const wrongSha512 = createHash('sha512').update('tampered').digest('base64')
+    await rejects(base.replace(`sha512: ${installerSha512}`, `sha512: ${wrongSha512}`), /sha512/)
+    await rejects(base.replace(`size: ${installerBytes.length}`, `size: ${installerBytes.length + 1}`), /size/)
+    await rejects(base.replace(`  - url: ${installerName}`, '  - url: wrong-installer.exe'), /url/)
+    await rejects(base.replace(`path: ${installerName}`, 'path: wrong-installer.exe'), /path/)
+    await rejects(base.replace(`version: ${version}`, 'version: 9.9.9'), /version/)
+    writeFileSync(join(root, 'latest.yml'), base)
+    writeFileSync(join(root, 'beta.yml'), base)
+    await assert.rejects(() => verifyWindowsFeedLocal({ releaseDir: root, version }), /coexist/)
+    rmSync(join(root, 'beta.yml'))
+    rmSync(join(root, 'latest.yml'))
+    writeFileSync(join(root, 'beta.yml'), base)
+    await assert.rejects(() => verifyWindowsFeedLocal({ releaseDir: root, version }), /missing Windows latest update feed/)
+    rmSync(join(root, 'beta.yml'))
+    writeFileSync(join(root, 'latest.yml'), base)
+    writeFileSync(join(root, 'dsh-chamber-electron-1.2.3-x64.exe.blockmap'), 'blockmap')
+    await assert.rejects(() => verifyWindowsFeedLocal({ releaseDir: root, version }), /blockmap/)
+    rmSync(join(root, 'dsh-chamber-electron-1.2.3-x64.exe.blockmap'))
+    rmSync(join(root, 'latest.yml'))
+    await assert.rejects(() => verifyWindowsFeedLocal({ releaseDir: root, version }), /missing Windows latest update feed/)
+    writeFileSync(join(root, 'latest.yml'), base.replace(`sha512: ${installerSha512}`, ''))
+    await assert.rejects(() => verifyWindowsFeedLocal({ releaseDir: root, version }), /sha512/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verify-windows-feed CLI is fail-closed on a tampered feed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'windows-feed-cli-'))
+  const nl = String.fromCharCode(10)
+  try {
+    const installerBytes = Buffer.from('cli-installer-bytes', 'utf8')
+    const sha512 = createHash('sha512').update(installerBytes).digest('base64')
+    const version = '2.0.0'
+    const installerName = expectedWindowsInstallerName(version)
+    writeFileSync(join(root, installerName), installerBytes)
+    const feed = [
+      `version: ${version}`,
+      'files:',
+      `  - url: ${installerName}`,
+      `    sha512: ${sha512}`,
+      `path: ${installerName}`,
+      `sha512: ${sha512}`,
+    ].join(nl)
+    writeFileSync(join(root, 'latest.yml'), feed)
+    const script = new URL('./verify-windows-feed.mjs', import.meta.url).pathname
+    const args = [script, '--release-dir', root, '--version', version]
+    const good = spawnSync(process.execPath, args, { encoding: 'utf8' })
+    assert.equal(good.status, 0, good.stderr)
+    assert.ok(good.stdout.includes('Windows feed verified'))
+    writeFileSync(join(root, 'latest.yml'), feed.replace(`sha512: ${sha512}`, `sha512: ${createHash('sha512').update('bad').digest('base64')}`))
+    const bad = spawnSync(process.execPath, args, { encoding: 'utf8' })
+    assert.equal(bad.status, 1, bad.stdout)
+    assert.ok(bad.stderr.includes('Windows update feed verification failed'))
+    assert.ok(bad.stderr.includes('sha512'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('verifyDraftReleaseAssets matches names/sizes/hashes and fails closed', async () => {
+  const nl = String.fromCharCode(10)
+  const installer = Buffer.from('draft-installer-bytes', 'utf8')
+  const feedBytes = Buffer.from(`version: 4.5.6${nl}`, 'utf8')
+  const sha256 = data => createHash('sha256').update(data).digest('hex')
+  const expectedInstaller = { name: expectedWindowsInstallerName('4.5.6'), size: installer.length, sha256: sha256(installer) }
+  const expectedFeed = { name: windowsFeedFileName('4.5.6'), size: feedBytes.length, sha256: sha256(feedBytes) }
+  const apiBase = 'https://api.test'
+  const repository = 'owner/repo'
+  const releaseId = '42'
+  const releaseUrl = `${apiBase}/repos/${repository}/releases/${releaseId}`
+  const assetsUrl = `${apiBase}/repos/${repository}/releases/${releaseId}/assets?per_page=100`
+  const installerUrl = `${apiBase}/repos/${repository}/releases/assets/7`
+  const feedUrl = `${apiBase}/repos/${repository}/releases/assets/8`
+  const baseAssets = [
+    { name: expectedInstaller.name, size: expectedInstaller.size, digest: `sha256:${expectedInstaller.sha256}`, url: installerUrl, id: 7 },
+    { name: expectedFeed.name, size: expectedFeed.size, digest: null, url: feedUrl, id: 8 },
+    { name: 'gateway.tgz', size: 1, digest: null, url: `${apiBase}/repos/${repository}/releases/assets/9`, id: 9 },
+  ]
+  const makeFetch = ({ assets, downloads = new Map(), status = 200, release = { draft: true, tag_name: 'v4.5.6' } }) => {
+    const calls = []
+    const fetchImpl = async (url, init = {}) => {
+      const href = String(url)
+      calls.push({ url: href, init })
+      if (href === releaseUrl) {
+        if (status !== 200) return new Response('denied', { status })
+        return new Response(JSON.stringify(release), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (status !== 200 && href === assetsUrl) return new Response('denied', { status })
+      if (href === assetsUrl) return new Response(JSON.stringify(assets), { status: 200, headers: { 'content-type': 'application/json' } })
+      const body = downloads.get(href)
+      if (body !== undefined) return new Response(body, { status: 200 })
+      return new Response('not found', { status: 404 })
+    }
+    return { calls, fetchImpl }
+  }
+  const baseArgs = { releaseId, repository, version: '4.5.6', installer: expectedInstaller, feed: expectedFeed, token: 'test-token', apiBase }
+  const success = makeFetch({ assets: baseAssets, downloads: new Map([[feedUrl, feedBytes]]) })
+  const result = await verifyDraftReleaseAssets({ ...baseArgs, fetchImpl: success.fetchImpl })
+  assert.deepEqual(result.assets, [
+    { role: 'installer', name: expectedInstaller.name, size: expectedInstaller.size, sha256: expectedInstaller.sha256, hashSource: 'digest' },
+    { role: 'feed', name: expectedFeed.name, size: expectedFeed.size, sha256: expectedFeed.sha256, hashSource: 'download' },
+  ])
+  assert.equal(success.calls.length, 3)
+  assert.equal(success.calls[0].url, releaseUrl)
+  assert.equal(success.calls[0].init.headers.authorization, 'Bearer test-token')
+  assert.equal(success.calls[1].url, assetsUrl)
+  assert.equal(success.calls[2].url, feedUrl)
+  assert.equal(success.calls[2].init.headers.accept, 'application/octet-stream')
+  const fallback = makeFetch({ assets: baseAssets.map(asset => ({ ...asset, digest: null })), downloads: new Map([[installerUrl, installer], [feedUrl, feedBytes]]) })
+  const fallbackResult = await verifyDraftReleaseAssets({ ...baseArgs, fetchImpl: fallback.fetchImpl })
+  assert.deepEqual(fallbackResult.assets.map(asset => asset.hashSource), ['download', 'download'])
+  assert.equal(fallback.calls.length, 4)
+  const reject = async (assets, downloads, pattern, overrides = {}) => {
+    const mock = makeFetch({ assets, downloads, ...overrides })
+    await assert.rejects(() => verifyDraftReleaseAssets({ ...baseArgs, fetchImpl: mock.fetchImpl }), pattern)
+  }
+  await reject(baseAssets.filter(asset => asset.name !== expectedInstaller.name), new Map(), /missing required installer asset/)
+  await reject(baseAssets.map(asset => asset.name === expectedInstaller.name ? { ...asset, size: asset.size + 1 } : asset), new Map(), /size/)
+  await reject(baseAssets.map(asset => asset.name === expectedInstaller.name ? { ...asset, digest: `sha256:${'0'.repeat(64)}` } : asset), new Map(), /sha256 digest/)
+  await reject(baseAssets, new Map([[feedUrl, Buffer.alloc(feedBytes.length, 0x78)]]), /sha256 does not match local bytes/)
+  await reject(baseAssets.map(asset => asset.name === expectedInstaller.name ? { ...asset, digest: null } : asset), new Map([[feedUrl, feedBytes]]), /download failed .*HTTP 404/)
+  await reject(baseAssets, new Map(), /HTTP 401/, { status: 401 })
+  await reject([...baseAssets, { ...baseAssets[0] }], new Map(), /duplicate installer/)
+  await reject([...baseAssets, { name: 'beta.yml', size: 1, digest: null, url: `${apiBase}/repos/${repository}/releases/assets/10`, id: 10 }], new Map(), /opposite-channel feed/)
+  await reject([...baseAssets, { name: 'dsh-chamber-electron-4.5.6-x64.exe.blockmap', size: 1, digest: null, url: `${apiBase}/repos/${repository}/releases/assets/11`, id: 11 }], new Map(), /blockmap/)
+  await reject(baseAssets, new Map(), /not a draft/, { release: { draft: false, tag_name: 'v4.5.6' } })
+  await reject(baseAssets, new Map(), /tag_name/, { release: { draft: true, tag_name: 'v9.9.9' } })
+  await assert.rejects(() => verifyDraftReleaseAssets({ ...baseArgs, token: '', fetchImpl: success.fetchImpl }), /GH_TOKEN or GITHUB_TOKEN/)
+})
+
+test('verifyDraftReleaseAssets enforces HTTPS/origin redirects, remote blockmap/tag/draft, and fetch timeouts', async () => {
+  const nl = String.fromCharCode(10)
+  const q = String.fromCharCode(34)
+  const installer = Buffer.from('hardening-installer', 'utf8')
+  const feedBytes = Buffer.from('version: 4.5.6' + nl, 'utf8')
+  const sha256 = data => createHash('sha256').update(data).digest('hex')
+  const version = '4.5.6'
+  const repository = 'owner/repo'
+  const releaseId = '42'
+  const expectedInstaller = { name: expectedWindowsInstallerName(version), size: installer.length, sha256: sha256(installer) }
+  const expectedFeed = { name: windowsFeedFileName(version), size: feedBytes.length, sha256: sha256(feedBytes) }
+  const apiBase = 'https://api.test'
+  const urlsFor = base => ({
+    release: base + '/repos/' + repository + '/releases/' + releaseId,
+    assets: base + '/repos/' + repository + '/releases/' + releaseId + '/assets?per_page=100',
+    installer: base + '/repos/' + repository + '/releases/assets/7',
+    feed: base + '/repos/' + repository + '/releases/assets/8',
+  })
+  const json = (value, headers = {}) => new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { 'content-type': 'application/json', ...headers },
+  })
+  const routeFetch = routes => {
+    const calls = []
+    const fetchImpl = async (url, init = {}) => {
+      const href = String(url)
+      calls.push({ url: href, init })
+      const handler = routes.get(href)
+      if (handler === undefined) return new Response('not found', { status: 404 })
+      return await (typeof handler === 'function' ? handler(href, init) : handler)
+    }
+    return { calls, fetchImpl }
+  }
+  const assetsFor = (u, installerDigest = null, feedDigest = 'sha256:' + expectedFeed.sha256) => [
+    { name: expectedInstaller.name, size: expectedInstaller.size, digest: installerDigest, url: u.installer, id: 7 },
+    { name: expectedFeed.name, size: expectedFeed.size, digest: feedDigest, url: u.feed, id: 8 },
+  ]
+  const baseRoutes = (u, assets = assetsFor(u)) => new Map([
+    [u.release, () => json({ draft: true, tag_name: 'v' + version })],
+    [u.assets, () => json(assets)],
+    [u.installer, () => new Response(installer, { status: 200 })],
+    [u.feed, () => new Response(feedBytes, { status: 200 })],
+  ])
+  const argsFor = (base, extra = {}) => ({
+    releaseId,
+    repository,
+    version,
+    installer: expectedInstaller,
+    feed: expectedFeed,
+    token: 'test-token',
+    apiBase: base,
+    ...extra,
+  })
+  // 1. HTTP API base is refused unless the explicit loopback test exception is set.
+  const httpBase = 'http://127.0.0.1:1234'
+  const httpUrls = urlsFor(httpBase)
+  const refusedHttp = routeFetch(baseRoutes(httpUrls))
+  await assert.rejects(() => verifyDraftReleaseAssets({ ...argsFor(httpBase), fetchImpl: refusedHttp.fetchImpl }), /HTTPS/)
+  assert.equal(refusedHttp.calls.length, 0)
+  const loopback = routeFetch(baseRoutes(httpUrls))
+  const loopbackResult = await verifyDraftReleaseAssets({ ...argsFor(httpBase, { allowLoopbackHttp: true }), fetchImpl: loopback.fetchImpl })
+  assert.equal(loopbackResult.assets.length, 2, 'explicit loopback HTTP exception still verifies')
+  // 2. Malicious Link next is refused before any cross-origin request.
+  const u = urlsFor(apiBase)
+  const evilLink = '<https://evil.test/next>; rel=' + q + 'next' + q
+  const linkRoutes = baseRoutes(u, [assetsFor(u)[0]])
+  linkRoutes.set(u.assets, () => json([assetsFor(u)[0]], { link: evilLink }))
+  const badLink = routeFetch(linkRoutes)
+  await assert.rejects(() => verifyDraftReleaseAssets({ ...argsFor(apiBase), fetchImpl: badLink.fetchImpl }), /cross-origin/)
+  assert.equal(badLink.calls.some(call => call.url.includes('evil.test')), false)
+  // 3. Cross-origin asset.url is refused before any download.
+  const evilUrl = 'https://evil.test/installer.exe'
+  const evilAssetRoutes = baseRoutes(u, [
+    { name: expectedInstaller.name, size: expectedInstaller.size, digest: null, url: evilUrl, id: 7 },
+    assetsFor(u)[1],
+  ])
+  const badAsset = routeFetch(evilAssetRoutes)
+  await assert.rejects(() => verifyDraftReleaseAssets({ ...argsFor(apiBase), fetchImpl: badAsset.fetchImpl }), /cross-origin/)
+  assert.equal(badAsset.calls.some(call => call.url.includes('evil.test')), false)
+  // 4. API redirects: cross-origin and non-HTTPS both fail closed.
+  const crossApiRoutes = baseRoutes(u)
+  crossApiRoutes.set(u.release, () => new Response(null, { status: 302, headers: { location: 'https://evil.test/release' } }))
+  const crossApi = routeFetch(crossApiRoutes)
+  await assert.rejects(() => verifyDraftReleaseAssets({ ...argsFor(apiBase), fetchImpl: crossApi.fetchImpl }), /cross-origin redirect/)
+  assert.equal(crossApi.calls.some(call => call.url.includes('evil.test')), false)
+  const plainApiRoutes = baseRoutes(u)
+  plainApiRoutes.set(u.release, () => new Response(null, { status: 302, headers: { location: 'http://api.test/release' } }))
+  const plainApi = routeFetch(plainApiRoutes)
+  await assert.rejects(() => verifyDraftReleaseAssets({ ...argsFor(apiBase), fetchImpl: plainApi.fetchImpl }), /non-HTTPS/)
+  // 5. Asset download follows a cross-origin HTTPS redirect without Authorization.
+  const objectsUrl = 'https://objects.test/download/7'
+  const crossDownloadRoutes = baseRoutes(u, assetsFor(u, null, 'sha256:' + expectedFeed.sha256))
+  crossDownloadRoutes.set(u.installer, () => new Response(null, { status: 302, headers: { location: objectsUrl } }))
+  crossDownloadRoutes.set(objectsUrl, () => new Response(installer, { status: 200 }))
+  const crossDownload = routeFetch(crossDownloadRoutes)
+  const downloaded = await verifyDraftReleaseAssets({ ...argsFor(apiBase), fetchImpl: crossDownload.fetchImpl })
+  assert.equal(downloaded.assets[0].hashSource, 'download')
+  const objectsCall = crossDownload.calls.find(call => call.url === objectsUrl)
+  assert.ok(objectsCall, 'the cross-origin redirect was followed')
+  assert.equal(objectsCall.init.headers.authorization, undefined, 'Authorization is stripped across origins')
+  assert.equal(crossDownload.calls.find(call => call.url === u.installer).init.headers.authorization, 'Bearer test-token')
+  // 6. Non-HTTPS download redirects fail closed.
+  const httpDownloadRoutes = baseRoutes(u, assetsFor(u, null, 'sha256:' + expectedFeed.sha256))
+  httpDownloadRoutes.set(u.installer, () => new Response(null, { status: 302, headers: { location: 'http://objects.test/download/7' } }))
+  const httpDownload = routeFetch(httpDownloadRoutes)
+  await assert.rejects(() => verifyDraftReleaseAssets({ ...argsFor(apiBase), fetchImpl: httpDownload.fetchImpl }), /non-HTTPS/)
+  assert.equal(httpDownload.calls.some(call => call.url.startsWith('http://objects.test')), false)
+  // 7. Same-origin Link pagination still works.
+  const pageTwo = u.assets + '&page=2'
+  const pageLink = '<' + pageTwo + '>; rel=' + q + 'next' + q
+  const pagedAssets = assetsFor(u, 'sha256:' + expectedInstaller.sha256)
+  const pagedRoutes = new Map([
+    [u.release, () => json({ draft: true, tag_name: 'v' + version })],
+    [u.assets, () => json([pagedAssets[0]], { link: pageLink })],
+    [pageTwo, () => json([pagedAssets[1]])],
+  ])
+  const paged = routeFetch(pagedRoutes)
+  const pagedResult = await verifyDraftReleaseAssets({ ...argsFor(apiBase), fetchImpl: paged.fetchImpl })
+  assert.equal(pagedResult.assets.length, 2)
+  assert.equal(paged.calls.some(call => call.url === pageTwo), true)
+  // 8. Fetch timeouts fail closed for API requests and asset downloads.
+  const hanging = (href, init) => new Promise((_, reject) => {
+    init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+  })
+  const apiTimeoutRoutes = baseRoutes(u)
+  apiTimeoutRoutes.set(u.release, hanging)
+  const apiTimeout = routeFetch(apiTimeoutRoutes)
+  await assert.rejects(
+    () => verifyDraftReleaseAssets({ ...argsFor(apiBase, { timeoutMs: 20 }), fetchImpl: apiTimeout.fetchImpl }),
+    error => {
+      assert.match(error.message, /timed out/)
+      assert.equal(error.message.includes('test-token'), false)
+      return true
+    },
+  )
+  const downloadTimeoutRoutes = baseRoutes(u, assetsFor(u, null, 'sha256:' + expectedFeed.sha256))
+  downloadTimeoutRoutes.set(u.installer, hanging)
+  const downloadTimeout = routeFetch(downloadTimeoutRoutes)
+  await assert.rejects(
+    () => verifyDraftReleaseAssets({ ...argsFor(apiBase, { downloadTimeoutMs: 20 }), fetchImpl: downloadTimeout.fetchImpl }),
+    /timed out/,
+  )
+})
+
+test('release workflow verifies Windows feed after upload and draft assets before finalize', () => {
+  const nl = String.fromCharCode(10)
+  const code = windowsBuild.split(nl).filter(line => !line.trim().startsWith('#')).join(nl)
+  const stepOf = name => {
+    const marker = '      - name: ' + name
+    const start = code.indexOf(marker)
+    assert.ok(start !== -1, 'missing Windows build step: ' + name)
+    const nextMarker = nl + '      - name: '
+    const next = code.indexOf(nextMarker, start + 1)
+    return code.slice(start, next === -1 ? undefined : next)
+  }
+  const packageStep = stepOf('Build and package Windows app')
+  const verifyStep = stepOf('Verify packaged Windows app (signed or unsigned per secrets)')
+  const draftStep = stepOf('Verify draft Windows release assets (feed + installer)')
+  const smokeStep = stepOf('Windows packaged runtime smoke')
+  assert.ok(packageStep.includes('--publish='), 'the package step performs the upload')
+  assert.ok(packageStep.includes('always'), 'formal runs publish to the draft release')
+  assert.ok(verifyStep.includes('verify-windows-feed.mjs'), 'the Windows verify step runs the feed verifier')
+  assert.ok(verifyStep.includes('--release-dir packages/desktop/release'))
+  assert.ok(verifyStep.includes('--version'))
+  assert.ok(verifyStep.indexOf('dry_run') < verifyStep.indexOf('verify-windows-feed.mjs'), 'local feed verification is gated to formal runs')
+  assert.ok(draftStep.includes('dry_run !='), 'draft readback is skipped for dry runs')
+  assert.ok(draftStep.includes('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}'))
+  assert.ok(draftStep.includes('RELEASE_ID: ${{ needs.create-release.outputs.release_id }}'))
+  assert.ok(draftStep.includes('VERSION: ${{ needs.create-release.outputs.version }}'))
+  assert.ok(draftStep.includes('GITHUB_REPOSITORY: ${{ github.repository }}'))
+  assert.ok(draftStep.includes('create-release did not expose a release id'))
+  assert.ok(draftStep.includes('verify-windows-feed.mjs'))
+  assert.ok(draftStep.includes('--draft-release-id'))
+  assert.equal(draftStep.includes('continue-on-error'), false, 'draft readback failure must block build-windows/finalize')
+  const packageAt = code.indexOf('Build and package Windows app')
+  const verifyAt = code.indexOf('Verify packaged Windows app (signed or unsigned per secrets)')
+  const draftAt = code.indexOf('Verify draft Windows release assets (feed + installer)')
+  const smokeAt = code.indexOf('Windows packaged runtime smoke')
+  assert.ok(packageAt < verifyAt && verifyAt < draftAt && draftAt < smokeAt, 'upload -> local verify -> draft readback -> runtime smoke')
+  assert.ok(smokeStep.includes('windows-runtime-smoke.mjs'))
+  assert.ok(workflow.indexOf('Verify draft Windows release assets (feed + installer)') < workflow.indexOf('  finalize-release:'), 'draft readback runs before the finalize job')
+  const finalize = jobBlock(workflow, 'finalize-release')
+  assert.ok(finalize.includes(`needs.build-windows.result == 'success'`), 'finalize requires the Windows leg (including draft readback) to succeed')
 })

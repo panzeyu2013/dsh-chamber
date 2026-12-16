@@ -25,6 +25,8 @@ const MAX_TOTAL_DRAG_FILE_BYTES = 64 * 1024 * 1024
 const MAX_DRAG_FILE_HANDLES = 64
 // Native receivers may open the path after startDrag returns.
 const DELIVERED_FILE_RETENTION_MS = 60_000
+/** Prepared-but-unstarted exports expire after this idle window (Swift ArtifactTransfer parity: 90s). */
+export const IDLE_DRAG_FILE_RETENTION_MS = 90_000
 
 /**
  * Preferred extension first, then compatible aliases. This is a local subset of the
@@ -32,7 +34,7 @@ const DELIVERED_FILE_RETENTION_MS = 60_000
  * without adding a runtime dependency (F18 known residual: it is not the full mime DB;
  * media types outside the table keep the caller's suffix and never invent one).
  */
-const MIME_EXTENSIONS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+export const MIME_EXTENSIONS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'image/png': ['png'],
   'image/jpeg': ['jpg', 'jpeg', 'jpe'],
   'image/gif': ['gif'],
@@ -165,6 +167,14 @@ interface DragFile {
   timer?: ReturnType<typeof setTimeout>
 }
 
+/** Optional retention overrides (tests use short windows; production uses the defaults). */
+export interface DragFilesOptions {
+  /** Idle lifetime for prepared-but-unstarted exports (default 90s). */
+  readonly idleRetentionMs?: number
+  /** Read grace after the OS accepted an export (default 60s). */
+  readonly deliveredRetentionMs?: number
+}
+
 /** Borrowed files are never deleted; temporary exports retain cleanup ownership until removal succeeds. */
 export class DragFiles {
   private readonly files = new Map<FileDragHandle, DragFile>()
@@ -175,10 +185,14 @@ export class DragFiles {
   private stagedBytes = 0
   private disposed = false
   private readonly temporaryDirectory: string
+  private readonly idleRetentionMs: number
+  private readonly deliveredRetentionMs: number
 
-  /** @param temporaryDirectory - OS directory for private temporary exports. */
-  constructor(temporaryDirectory: string) {
+  /** @param temporaryDirectory - OS directory for private temporary exports. @param options - retention overrides. */
+  constructor(temporaryDirectory: string, options: DragFilesOptions = {}) {
     this.temporaryDirectory = temporaryDirectory
+    this.idleRetentionMs = options.idleRetentionMs ?? IDLE_DRAG_FILE_RETENTION_MS
+    this.deliveredRetentionMs = options.deliveredRetentionMs ?? DELIVERED_FILE_RETENTION_MS
   }
 
   /**
@@ -232,6 +246,7 @@ export class DragFiles {
         await writeFile(file.path, bytes, { flag: 'wx', mode: 0o600 })
         if (this.disposed) throw new Error('File transfer closed')
         file.ready = true
+        this.armRemoval(handle, file, this.idleRetentionMs)
         return handle
       } catch (error) {
         await this.remove(handle, file)
@@ -273,14 +288,19 @@ export class DragFiles {
     if (file === undefined || !file.ready || this.disposed || this.releasing.has(key)) return undefined
     if (retain && !file.used) {
       file.used = true
-      file.timer = setTimeout(() => {
-        void this.remove(key, file).catch((error: unknown) => {
-          console.error(error)
-        })
-      }, DELIVERED_FILE_RETENTION_MS)
-      file.timer.unref?.()
+      if (file.timer !== undefined) clearTimeout(file.timer)
+      this.armRemoval(key, file, this.deliveredRetentionMs)
     }
     return file.path
+  }
+
+  private armRemoval(handle: FileDragHandle, file: DragFile, delayMs: number): void {
+    file.timer = setTimeout(() => {
+      void this.remove(handle, file).catch((error: unknown) => {
+        console.error(error)
+      })
+    }, delayMs)
+    file.timer.unref?.()
   }
 
   /**

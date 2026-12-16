@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -10,9 +10,24 @@ import {
   HOST_LAUNCHER_RELATIVE,
   PACKAGED_ASAR_REQUIRED,
   WINDOWS_NATIVE_TEXTURES,
+  collectRuntimePeFiles,
+  inspectRuntimePeFiles,
   parseAppUpdateYaml,
   verifyWindowsPack,
+  verifyWindowsSigner,
 } from './verify-windows-pack.mjs'
+import { planWindowsSigningPreflight } from './windows-signing-preflight.mjs'
+import { NATIVE_TEXTURE_NAMES, inspectPeFile, isAllowedWindowsRuntimePe, nativeTextureRecord, peMachine, sha256Hex } from './native-texture-records.mjs'
+import {
+  RUNTIME_TREE_DESCRIPTOR_RELATIVE,
+  SOURCE_RUNTIME_DESCRIPTOR_RELATIVE,
+  createPreparedSourceDescriptor,
+  isWindowsSigningConfigured,
+  shouldComparePreparedPeBytes,
+  verifyPreparedSourceDescriptor,
+  writePackagedRuntimeDescriptor,
+} from './runtime-tree-descriptor.mjs'
+import { afterSignWindows } from './after-sign-windows.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -21,31 +36,65 @@ function write(path, content = '') {
   writeFileSync(path, content)
 }
 
-async function fixture(t, { signed = false, beta = false, omitAsar = [], omit = [] } = {}) {
+function peImage(tag, machine = 0x8664) {
+  const pe32Plus = machine === 0x8664 || machine === 0xaa64
+  const optionalSize = pe32Plus ? 240 : 224
+  const header = Buffer.alloc(0x40 + 24 + optionalSize + 40)
+  header.write('MZ', 0, 'ascii')
+  header.writeUInt32LE(0x40, 0x3c)
+  header[0x40] = 0x50; header[0x41] = 0x45
+  header.writeUInt16LE(machine, 0x44); header.writeUInt16LE(1, 0x46); header.writeUInt16LE(optionalSize, 0x54)
+  header.writeUInt16LE(pe32Plus ? 0x20b : 0x10b, 0x58)
+  header.writeUInt32LE(16, 0x58 + (pe32Plus ? 108 : 92))
+  return Buffer.concat([header, Buffer.from(String(tag))])
+}
+
+/** Synthetic PE32 managed image with an IMAGE_COR20_HEADER; flags control AnyCPU. */
+function managedPe32Bytes(flags = 0x1, { clr = true } = {}) {
+  const bytes = Buffer.alloc(0x400)
+  bytes.write('MZ', 0, 'ascii'); bytes.writeUInt32LE(0x40, 0x3c)
+  bytes[0x40] = 0x50; bytes[0x41] = 0x45
+  bytes.writeUInt16LE(0x14c, 0x44); bytes.writeUInt16LE(1, 0x46)
+  bytes.writeUInt16LE(224, 0x54)
+  const opt = 0x58
+  bytes.writeUInt16LE(0x10b, opt)
+  bytes.writeUInt32LE(16, opt + 92)
+  if (clr) {
+    bytes.writeUInt32LE(0x2000, opt + 96 + 14 * 8)
+    bytes.writeUInt32LE(0x48, opt + 96 + 14 * 8 + 4)
+  }
+  const section = 0x138
+  bytes.writeUInt32LE(0x200, section + 8); bytes.writeUInt32LE(0x2000, section + 12)
+  bytes.writeUInt32LE(0x200, section + 16); bytes.writeUInt32LE(0x200, section + 20)
+  bytes.writeUInt32LE(0x48, 0x200); bytes.writeUInt32LE(flags, 0x210)
+  return bytes
+}
+
+const CUA_FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), 'test-fixtures', 'dsh-cua-windows-win-x64')
+const PNPM_VENDOR_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'pnpm', 'dist', 'vendor')
+
+async function fixture(t, { signed = false, beta = false, omitAsar = [], omit = [], omitSourceDescriptor = false, includeCuaWindows = false, pnpmVendorFiles = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-verify-windows-pack-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const appDir = join(root, 'win-unpacked')
   const resources = join(appDir, 'resources')
+  const unpacked = join(resources, 'app.asar.unpacked')
   const omitted = new Set(omit)
   const add = (path, content) => {
     const relative = path.startsWith(appDir + '\\') || path.startsWith(appDir + '/') ? path.slice(appDir.length + 1) : path
     if (!omitted.has(relative)) write(path, content)
   }
   add(join(appDir, 'dsh-chamber-electron.exe'), 'MZ')
-  const asarSrc = join(root, 'asar-src')
-  for (const relative of PACKAGED_ASAR_REQUIRED) {
-    if (omitAsar.includes(relative)) continue
-    write(join(asarSrc, relative), relative === 'dist/web/index.html' ? '<!doctype html><title>dsh-chamber</title>' : 'export {};')
+  for (const name of NATIVE_TEXTURE_NAMES) {
+    const bytes = peImage(name)
+    add(join(unpacked, 'lib', 'native', 'win32-x64', `${name}.node`), bytes)
+    add(join(unpacked, 'lib', 'native', 'win32-x64', `${name}.json`), JSON.stringify(nativeTextureRecord({
+      name, platform: 'win32-x64', sha256: sha256Hex(bytes), protocolVersion: 1,
+      capabilities: ['transferable-tx', 'producer-local-handles'],
+    })))
   }
-  const asar = require('@electron/asar')
-  await asar.createPackage(asarSrc, join(resources, 'app.asar'))
-  const unpacked = join(resources, 'app.asar.unpacked')
-  for (const file of WINDOWS_NATIVE_TEXTURES) {
-    const content = file === 'frame-forwarding.json'
-      ? JSON.stringify({ platform: 'win32-x64', protocolVersion: 1, capabilities: ['transferable-tx'] })
-      : file.endsWith('.LICENSE') ? 'MIT' : ''
-    add(join(unpacked, 'lib', 'native', 'win32-x64', file), content)
-  }
+  add(join(unpacked, 'lib', 'native', 'win32-x64', 'frame-forwarding.LICENSE'), 'MIT\n')
+  add(join(unpacked, 'lib', 'native', 'win32-x64', 'win-delay-load.LICENSE'), 'MIT\n')
   add(join(unpacked, ...HOST_LAUNCHER_RELATIVE.split('/')), 'export {};')
   add(join(unpacked, 'dist', 'package.json'), JSON.stringify({ type: 'module' }))
   for (const [file, content] of [
@@ -54,19 +103,63 @@ async function fixture(t, { signed = false, beta = false, omitAsar = [], omit = 
     ['bin/pnpm.mjs', ''],
     ['dist/pnpm.mjs', ''],
   ]) add(join(resources, 'pnpm', ...file.split('/')), content)
+  for (const name of pnpmVendorFiles) {
+    add(join(resources, 'pnpm', 'dist', 'vendor', name), readFileSync(join(PNPM_VENDOR_DIR, name)))
+  }
   add(join(resources, 'primary-runtime', 'runtime.json'), JSON.stringify({ platform: 'win32', arch: 'x64', payload: 'complete' }))
   if (!omitted.has('resources/primary-runtime/dependencies/python/python.exe')) {
-    write(join(resources, 'primary-runtime', 'dependencies', 'python', 'python.exe'), 'MZ')
+    write(join(resources, 'primary-runtime', 'dependencies', 'python', 'python.exe'), peImage('python'))
   }
   if (!omitted.has('resources/primary-runtime/dependencies/python/Lib/site-packages')) {
     mkdirSync(join(resources, 'primary-runtime', 'dependencies', 'python', 'Lib', 'site-packages'), { recursive: true })
   }
+  mkdirSync(join(resources, 'office-skills', 'office'), { recursive: true })
   add(join(resources, 'office-skills', 'office', 'SKILL.md'), '# office\n')
   add(join(resources, 'vendor', 'dsh', 'package.json'), JSON.stringify({
     dependencies: { '@deepseek-ai/dsh': '0.1.1-rc.2' },
     dsh: { platform: 'win32-x64' },
   }))
   add(join(resources, 'vendor', 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ version: '0.1.1-rc.2' }))
+  add(join(resources, 'vendor', 'dsh', 'node_modules', '.bin', 'foo.cmd'), '@echo off\n')
+  add(join(resources, 'vendor', 'dsh', 'node_modules', '.pnpm', 'foo@1.0.0', 'node_modules', 'foo', 'package.json'), '{"name":"foo"}\n')
+  add(join(resources, 'vendor', 'dsh', 'node_modules', 'node-domexception', '.history', 'x'), 'history\n')
+  if (includeCuaWindows) {
+    cpSync(CUA_FIXTURE_DIR, join(resources, 'vendor', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-cua-windows', 'native', 'bin', 'win-x64'), { recursive: true })
+  }
+  const asarSrc = join(root, 'asar-src')
+  for (const relative of PACKAGED_ASAR_REQUIRED) {
+    if (omitAsar.includes(relative)) continue
+    const content = relative === 'package.json'
+      ? JSON.stringify({ name: 'dsh-chamber' }, null, 2)
+      : (relative === 'dist/web/index.html' ? '<!doctype html><title>dsh-chamber</title>' : 'export {};')
+    write(join(asarSrc, relative), content)
+  }
+  if (existsSync(unpacked)) cpSync(unpacked, asarSrc, { recursive: true, force: true })
+  if (!omitSourceDescriptor) {
+    const sourceDescriptor = createPreparedSourceDescriptor({
+      desktopDir: resources,
+      asarRoot: asarSrc,
+      config: {
+        extraResources: [
+          { from: 'vendor/dsh', to: 'vendor/dsh', filter: ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'] },
+          { from: 'vendor/dsh/node_modules', to: 'vendor/dsh/node_modules', filter: ['**/*'] },
+          { from: 'primary-runtime', to: 'primary-runtime' },
+          { from: 'office-skills', to: 'office-skills' },
+          { from: 'pnpm', to: 'pnpm', filter: ['package.json', 'bin/pnpm.cjs', 'bin/pnpm.mjs', 'dist/**/*'] },
+        ],
+      },
+    })
+    write(join(asarSrc, ...SOURCE_RUNTIME_DESCRIPTOR_RELATIVE.split('/')), JSON.stringify(sourceDescriptor, undefined, 2) + '\n')
+  }
+  const asar = require('@electron/asar')
+  await asar.createPackageWithOptions(asarSrc, join(resources, 'app.asar'), { unpack: '*' })
+  writePackagedRuntimeDescriptor({
+    resourcesDir: resources,
+    env: {
+      DSH_CHAMBER_BUILD_COMMIT: process.env.DSH_CHAMBER_BUILD_COMMIT ?? process.env.GITHUB_SHA ?? null,
+      DSH_CHAMBER_BUILD_DIRTY: 'false',
+    },
+  })
   const updateLines = [
     'provider: github',
     'owner: panzeyu2013',
@@ -151,6 +244,308 @@ test('verifyWindowsPack reports missing unpacked shared-texture/launcher assets 
   writeFileSync(join(badAsar.resources, 'app.asar'), 'not-an-asar')
   const unreadable = verifyWindowsPack({ appDir: badAsar.appDir, signed: false, beta: false })
   assert.ok(unreadable.problems.some(problem => problem.includes('unreadable resources/app.asar')), unreadable.problems.join(' | '))
+})
+
+
+test('verifyWindowsPack rejects runtime descriptor tamper, missing/extra files and unpacked byte drift', async t => {
+  const tampered = await fixture(t)
+  writeFileSync(join(tampered.resources, 'vendor', 'dsh', 'package.json'), JSON.stringify({ changed: true }))
+  assert.match(verifyWindowsPack({ appDir: tampered.appDir, signed: false }).problems.join('\n'), /runtime tree vendor\/dsh package\.json sha256 changed/)
+  const missing = await fixture(t)
+  rmSync(join(missing.resources, 'office-skills', 'office', 'SKILL.md'))
+  assert.match(verifyWindowsPack({ appDir: missing.appDir, signed: false }).problems.join('\n'), /runtime tree office-skills is missing office\/SKILL\.md/)
+  const extra = await fixture(t)
+  writeFileSync(join(extra.resources, 'vendor', 'dsh', 'unexpected.txt'), 'x')
+  assert.match(verifyWindowsPack({ appDir: extra.appDir, signed: false }).problems.join('\n'), /runtime tree vendor\/dsh has unexpected file unexpected\.txt/)
+  const unpacked = await fixture(t)
+  writeFileSync(join(unpacked.resources, 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'frame-forwarding.node'), Buffer.from('changed bytes'))
+  const unpackedProblems = verifyWindowsPack({ appDir: unpacked.appDir, signed: false }).problems.join('\n')
+  assert.match(unpackedProblems, /unpacked ASAR entry bytes changed: lib\/native\/win32-x64\/frame-forwarding\.node/)
+  const noDescriptor = await fixture(t)
+  rmSync(join(noDescriptor.resources, RUNTIME_TREE_DESCRIPTOR_RELATIVE))
+  assert.match(verifyWindowsPack({ appDir: noDescriptor.appDir, signed: false }).problems.join('\n'), /missing or unreadable runtime descriptor runtime-tree\.json/)
+})
+
+test('shared-texture integrity rejects hash, PE architecture and license drift in packaged trees', async t => {
+  const hash = await fixture(t)
+  writeFileSync(join(hash.resources, 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'shared-texture-hop.node'), Buffer.from('drift'))
+  assert.match(verifyWindowsPack({ appDir: hash.appDir, signed: false }).problems.join('\n'), /shared-texture-hop\.node sha256 differs/)
+  const license = await fixture(t)
+  rmSync(join(license.resources, 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'win-delay-load.LICENSE'))
+  assert.match(verifyWindowsPack({ appDir: license.appDir, signed: false }).problems.join('\n'), /win-delay-load\.LICENSE/)
+  const record = await fixture(t)
+  const recordPath = join(record.resources, 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'shared-texture-hop.json')
+  const parsed = JSON.parse(readFileSync(recordPath, 'utf8'))
+  writeFileSync(recordPath, JSON.stringify({ ...parsed, sha256: '0'.repeat(64) }))
+  assert.match(verifyWindowsPack({ appDir: record.appDir, signed: false }).problems.join('\n'), /shared-texture-hop\.node sha256 differs/)
+})
+
+test('runtime PE collection covers vendor/dsh, unpacked addons, primary-runtime and pnpm by PE magic', async t => {
+  const value = await fixture(t)
+  writeFileSync(join(value.resources, 'vendor', 'dsh', 'runtime.dll'), peImage('runtime'))
+  const pyd = join(value.resources, 'primary-runtime', 'dependencies', 'python', 'Lib', 'site-packages', 'native.pyd')
+  mkdirSync(dirname(pyd), { recursive: true }); writeFileSync(pyd, peImage('pyd'))
+  const pnpmNode = join(value.resources, 'pnpm', 'dist', 'node_modules', 'reflink-win32-x64-msvc', 'reflink.node')
+  mkdirSync(dirname(pnpmNode), { recursive: true }); writeFileSync(pnpmNode, peImage('reflink'))
+  const files = collectRuntimePeFiles(value.resources)
+  assert.ok(files.some(file => file.endsWith('vendor/dsh/runtime.dll')))
+  assert.ok(files.some(file => file.endsWith('app.asar.unpacked/lib/native/win32-x64/frame-forwarding.node')))
+  assert.ok(files.some(file => file.endsWith('primary-runtime/dependencies/python/python.exe')))
+  assert.ok(files.some(file => file.endsWith('primary-runtime/dependencies/python/Lib/site-packages/native.pyd')))
+  assert.ok(files.some(file => file.endsWith('pnpm/dist/node_modules/reflink-win32-x64-msvc/reflink.node')))
+})
+
+
+test('verifyWindowsPack accepts real dsh-cua-windows AnyCPU PE32 DLLs and x64 PE', async t => {
+  const value = await fixture(t, { includeCuaWindows: true })
+  const result = verifyWindowsPack({ appDir: value.appDir, signed: false })
+  assert.deepEqual(result.problems, [])
+  const binDir = join(value.resources, 'vendor', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-cua-windows', 'native', 'bin', 'win-x64')
+  const managedAnyCpu = join(binDir, 'Microsoft.WindowsAPICodePack.dll')
+  const x64Dll = join(binDir, 'CuaProtocol.dll')
+  const x64Exe = join(binDir, 'dsh-cua-windows.exe')
+  const managedInspection = inspectPeFile(managedAnyCpu)
+  assert.equal(managedInspection.kind, 'pe')
+  assert.equal(managedInspection.machine, 0x14c)
+  assert.equal(managedInspection.managed?.anyCpu, true)
+  assert.equal(inspectPeFile(x64Dll).machine, 0x8664)
+  assert.equal(inspectPeFile(x64Exe).machine, 0x8664)
+  const scan = inspectRuntimePeFiles(value.resources)
+  for (const allowed of [managedAnyCpu, x64Dll, x64Exe]) assert.ok(scan.peFiles.includes(allowed), allowed + ' must be a runtime PE file')
+})
+
+test('verifyWindowsPack accepts real pnpm x64 fastlist and rejects bundled x86 fastlist', {
+  skip: !existsSync(join(PNPM_VENDOR_DIR, 'fastlist-0.3.0-x64.exe')) || !existsSync(join(PNPM_VENDOR_DIR, 'fastlist-0.3.0-x86.exe')),
+}, async t => {
+  const good = await fixture(t, { pnpmVendorFiles: ['fastlist-0.3.0-x64.exe'] })
+  const x64 = join(good.resources, 'pnpm', 'dist', 'vendor', 'fastlist-0.3.0-x64.exe')
+  let result = verifyWindowsPack({ appDir: good.appDir, signed: false })
+  assert.deepEqual(result.problems, [])
+  assert.ok(result.runtimePeFiles.includes(x64), 'pnpm x64 fastlist must be kept and signed/verified')
+  const bad = await fixture(t, { pnpmVendorFiles: ['fastlist-0.3.0-x64.exe', 'fastlist-0.3.0-x86.exe'] })
+  const x86 = join(bad.resources, 'pnpm', 'dist', 'vendor', 'fastlist-0.3.0-x86.exe')
+  result = verifyWindowsPack({ appDir: bad.appDir, signed: false })
+  assert.match(result.problems.join('\n'), /runtime PE is not x64 \(machine 0x14c\): pnpm\/dist\/vendor\/fastlist-0\.3\.0-x86\.exe/)
+  assert.equal(result.runtimePeFiles.includes(x86), false, 'x86 native exe must not enter Authenticode batch')
+})
+
+test('PE parser rejects truncated/out-of-bounds headers and keeps PE32/PE32+ + managed policy', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-pe-parser-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const write = (name, bytes) => { const file = join(root, name); writeFileSync(file, bytes); return file }
+  const x64 = peImage('x64')
+  const x86 = peImage('x86', 0x14c)
+  assert.equal(peMachine(x64), 0x8664)
+  assert.equal(peMachine(x86), 0x14c)
+  assert.equal(peMachine(x86.subarray(0, 0x58)), null, 'missing optional header must fail closed')
+  const x64File = write('x64.exe', x64)
+  const x86File = write('x86.exe', x86)
+  assert.deepEqual(inspectPeFile(x64File), { kind: 'pe', machine: 0x8664, managed: null })
+  assert.deepEqual(inspectPeFile(x86File), { kind: 'pe', machine: 0x14c, managed: null })
+  const cases = {
+    'truncated-optional.exe': x64.subarray(0, 0x58),
+    'zero-optional-size.exe': Object.assign(Buffer.from(x64), {}),
+    'wrong-optional-magic.exe': Buffer.from(x64),
+    'lfanew-out-of-bounds.exe': Buffer.from(x64),
+    'section-table-out-of-bounds.exe': Buffer.from(x64),
+    'raw-section-out-of-bounds.exe': Buffer.from(x64),
+  }
+  cases['zero-optional-size.exe'].writeUInt16LE(0, 0x54)
+  cases['wrong-optional-magic.exe'].writeUInt16LE(0x10b, 0x58)
+  cases['lfanew-out-of-bounds.exe'].writeUInt32LE(0x10000, 0x3c)
+  cases['section-table-out-of-bounds.exe'].writeUInt16LE(2, 0x46)
+  const sectionTable = 0x58 + 240
+  cases['raw-section-out-of-bounds.exe'].writeUInt32LE(0x100, sectionTable + 16)
+  cases['raw-section-out-of-bounds.exe'].writeUInt32LE(0x1000, sectionTable + 20)
+  for (const [name, bytes] of Object.entries(cases)) {
+    assert.equal(peMachine(bytes), null, name + ' must fail peMachine')
+    assert.equal(inspectPeFile(write(name, bytes)).kind, 'mz-invalid', name + ' must fail inspectPeFile')
+  }
+  const badOptionalMagicFile = write('bad-optional-magic.exe', cases['wrong-optional-magic.exe'])
+  assert.equal(inspectPeFile(badOptionalMagicFile).kind, 'mz-invalid')
+})
+
+test('isWindowsSigningConfigured distinguishes unsigned CI from signing env/config', () => {
+  assert.equal(isWindowsSigningConfigured({ env: { PATH: '/usr/bin' }, packager: {} }), false)
+  assert.equal(isWindowsSigningConfigured({ env: { CSC_LINK: 'secret' } }), true)
+  assert.equal(isWindowsSigningConfigured({ env: { WIN_CSC_KEY_PASSWORD: 'secret' } }), true)
+  assert.equal(isWindowsSigningConfigured({ env: {}, packager: { platformSpecificBuildOptions: { signtoolOptions: { certificateFile: 'cert.pfx' } } } }), true)
+  assert.equal(isWindowsSigningConfigured({ env: {}, packager: { config: { cscLink: 'secret' } } }), true)
+  // Electron-builder WinPackager reads signExecutable/signAndEditExecutable from
+  // platformSpecificBuildOptions (config.win); explicit false disables signing
+  // even when certificate env/config exists, so afterPack must compare PE bytes.
+  const signedEnv = { CSC_LINK: 'secret', WIN_CSC_LINK: 'secret', WIN_CSC_KEY_PASSWORD: 'secret' }
+  assert.equal(isWindowsSigningConfigured({ env: signedEnv, packager: { platformSpecificBuildOptions: { signExecutable: false } } }), false)
+  assert.equal(isWindowsSigningConfigured({ env: signedEnv, packager: { platformSpecificBuildOptions: { signAndEditExecutable: false } } }), false)
+  assert.equal(isWindowsSigningConfigured({ env: signedEnv, packager: { platformSpecificBuildOptions: { cscLink: 'secret', signExecutable: false } } }), false)
+  assert.equal(isWindowsSigningConfigured({ env: signedEnv, packager: { config: { win: { signExecutable: false }, cscLink: 'secret' } } }), false)
+  assert.equal(isWindowsSigningConfigured({ env: signedEnv, packager: { config: { win: { signAndEditExecutable: false }, cscLink: 'secret' } } }), false)
+  assert.equal(isWindowsSigningConfigured({ env: signedEnv, packager: { config: { signExecutable: false, cscLink: 'secret' } } }), false)
+  assert.equal(isWindowsSigningConfigured({ env: signedEnv, packager: { platformSpecificBuildOptions: { signAndEditExecutable: false }, config: { cscLink: 'secret' } } }), false)
+  assert.equal(isWindowsSigningConfigured({ env: signedEnv, packager: { platformSpecificBuildOptions: { signExecutable: true, signAndEditExecutable: true }, config: { cscLink: 'secret' } } }), true)
+  assert.equal(shouldComparePreparedPeBytes({ env: signedEnv, packager: { platformSpecificBuildOptions: { signExecutable: false } } }), true)
+  assert.equal(shouldComparePreparedPeBytes({ env: signedEnv, packager: { platformSpecificBuildOptions: { signAndEditExecutable: false } } }), true)
+  assert.equal(shouldComparePreparedPeBytes({ env: signedEnv, packager: { platformSpecificBuildOptions: { signExecutable: true } } }), false)
+})
+test('PE policy distinguishes managed AnyCPU DLLs from native x86 and 32-bit-required assemblies', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-managed-pe-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const write = (name, bytes) => { const file = join(root, name); writeFileSync(file, bytes); return file }
+  const anyCpu = write('any.dll', managedPe32Bytes(0x9))
+  const required32 = write('required32.dll', managedPe32Bytes(0x3))
+  const native = write('native.dll', managedPe32Bytes(0, { clr: false }))
+  const anyCpuInspection = inspectPeFile(anyCpu)
+  assert.equal(anyCpuInspection.managed?.anyCpu, true)
+  assert.equal(inspectPeFile(required32).managed?.anyCpu, false)
+  assert.equal(inspectPeFile(native).managed, null)
+  assert.equal(isAllowedWindowsRuntimePe('any.dll', anyCpuInspection), true)
+  assert.equal(isAllowedWindowsRuntimePe('any.exe', anyCpuInspection), true)
+  assert.equal(isAllowedWindowsRuntimePe('any.node', anyCpuInspection), false, 'managed .node still requires x64 native')
+  assert.equal(isAllowedWindowsRuntimePe('any.pyd', anyCpuInspection), false)
+  assert.equal(isAllowedWindowsRuntimePe('required32.dll', inspectPeFile(required32)), false)
+  assert.equal(isAllowedWindowsRuntimePe('native.dll', inspectPeFile(native)), false)
+  const value = await fixture(t)
+  const x86Node = join(value.resources, 'vendor', 'dsh', 'native-x86.node')
+  writeFileSync(x86Node, peImage('x86', 0x14c))
+  const unknownX86Exe = join(value.resources, 'primary-runtime', 'mystery-x86.exe')
+  writeFileSync(unknownX86Exe, peImage('unknown-x86', 0x14c))
+  const problems = verifyWindowsPack({ appDir: value.appDir, signed: false }).problems.join('\n')
+  assert.match(problems, /runtime PE is not x64 \(machine 0x14c\): vendor\/dsh\/native-x86\.node/)
+  assert.match(problems, /runtime PE is not x64 \(machine 0x14c\): primary-runtime\/mystery-x86\.exe/, 'unknown non-x64 PE elsewhere is still rejected')
+})
+
+test('verifyWindowsSigner enforces timestamp, thumbprint and runtime PE batch', () => {
+  const calls = []
+  const result = verifyWindowsSigner({
+    files: ['/x/app.exe', '/x/setup.exe'],
+    runtimeFiles: ['/x/vendor/dsh/runtime.dll'],
+    publisherName: 'CN=Chamber',
+    expectedThumbprint: 'aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd',
+    spawn: (command, args, options) => { calls.push({ command, args, options }); return { status: 0, stdout: '', stderr: '' } },
+  })
+  assert.equal(result.ok, true)
+  const script = calls[0].args.join(' ')
+  assert.match(script, /TimeStamperCertificate/)
+  assert.match(script, /Thumbprint/)
+  assert.match(script, /DSH_CHAMBER_SIGN_RUNTIME_FILES/)
+  assert.equal(calls[0].options.env.DSH_CHAMBER_EXPECTED_THUMBPRINT, 'AABBCCDDEEFF00112233445566778899AABBCCDD')
+  assert.equal(calls[0].options.env.DSH_CHAMBER_SIGN_RUNTIME_FILES, '/x/vendor/dsh/runtime.dll')
+  assert.equal(verifyWindowsSigner({ files: ['/x/app.exe'], publisherName: 'CN=X', expectedThumbprint: 'not-hex', spawn: () => ({ status: 0, stdout: '', stderr: '' }) }).ok, false)
+})
+
+
+test('runtime PE scan never treats Mach-O/random .node as Authenticode PE and reports leftovers', async t => {
+  const value = await fixture(t)
+  const macho = join(value.resources, 'vendor', 'dsh', 'node_modules', '@deepseek-ai', 'libreoffice-kit', 'frame-forwarding', 'prebuilds', 'darwin-arm64', 'frame-forwarding.node')
+  mkdirSync(dirname(macho), { recursive: true })
+  writeFileSync(macho, Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]))
+  const random = join(value.resources, 'vendor', 'dsh', 'node_modules', '@example', 'unknown.node')
+  mkdirSync(dirname(random), { recursive: true })
+  writeFileSync(random, Buffer.from('not a PE or Mach-O'))
+  const scan = inspectRuntimePeFiles(value.resources)
+  assert.equal(scan.peFiles.some(file => file.endsWith('frame-forwarding.node') && file.includes('darwin-arm64')), false)
+  assert.equal(scan.peFiles.some(file => file.endsWith('unknown.node')), false)
+  assert.match(scan.problems.join('\n'), /runtime \.node is not a PE x64 image/)
+  assert.match(verifyWindowsPack({ appDir: value.appDir, signed: false }).problems.join('\n'), /runtime \.node is not a PE x64 image/)
+})
+
+
+test('verifyWindowsSigner scrubs CSC*/GH/GITHUB tokens from PowerShell spawn env', () => {
+  let spawnedEnv = null
+  const result = verifyWindowsSigner({
+    files: ['C:\\app.exe'],
+    runtimeFiles: ['C:\\app.exe'],
+    publisherName: 'Test Publisher',
+    expectedThumbprint: 'a'.repeat(40),
+    environment: {
+      PATH: 'C:\\Windows\\System32',
+      CSC_LINK: 'secret-link',
+      CSC_KEY_PASSWORD: 'secret-password',
+      WIN_CSC_LINK: 'secret-win-link',
+      WIN_CSC_KEY_PASSWORD: 'secret-win-password',
+      WIN_CSC_PUBLISHER_NAME: 'secret-publisher',
+      GH_TOKEN: 'gh-secret',
+      GITHUB_TOKEN: 'github-secret',
+      APPLE_ID: 'apple-secret',
+      KEEP_ME: 'yes',
+    },
+    spawn: (_command, _args, options) => { spawnedEnv = options.env; return { status: 0, stdout: '', stderr: '' } },
+  })
+  assert.equal(result.ok, true)
+  assert.equal(spawnedEnv.PATH, 'C:\\Windows\\System32')
+  assert.equal(spawnedEnv.KEEP_ME, 'yes')
+  for (const key of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD', 'WIN_CSC_PUBLISHER_NAME', 'GH_TOKEN', 'GITHUB_TOKEN', 'APPLE_ID']) {
+    assert.equal(Object.hasOwn(spawnedEnv, key), false, key + ' must be scrubbed from signer spawn env')
+  }
+  assert.equal(spawnedEnv.DSH_CHAMBER_PUBLISHER, 'Test Publisher')
+})
+
+test('verifyWindowsSigner enforces publisher/thumbprint identity on runtime PE files too', () => {
+  const calls = []
+  const result = verifyWindowsSigner({
+    files: ['/x/app.exe'], runtimeFiles: ['/x/pnpm/reflink.node', '/x/primary-runtime/python.exe'],
+    publisherName: 'CN=Chamber', expectedThumbprint: 'a'.repeat(40),
+    spawn: (command, args, options) => { calls.push({ command, args, options }); return { status: 0, stdout: '', stderr: '' } },
+  })
+  assert.equal(result.ok, true)
+  const script = calls[0].args.join(' ')
+  assert.match(script, /runtime PE publisherName does not match signer subject/)
+  assert.match(script, /runtime PE signer thumbprint does not match configured certificate/)
+  assert.match(result.detail, /2 runtime PE/)
+})
+
+test('windows signing preflight validates secret shape without requiring external tools', () => {
+  assert.equal(planWindowsSigningPreflight({ env: {}, platform: 'win32', dryRun: true }).action, 'skip')
+  assert.equal(planWindowsSigningPreflight({ env: {}, platform: 'linux', requireSigned: true }).action, 'skip')
+  assert.equal(planWindowsSigningPreflight({ env: {}, platform: 'win32', requireSigned: true }).action, 'fail')
+  const ok = planWindowsSigningPreflight({
+    env: { WIN_CSC_LINK: Buffer.from('fake-p12').toString('base64'), WIN_CSC_KEY_PASSWORD: 'secret', WIN_CSC_THUMBPRINT: 'aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd' },
+    platform: 'win32', requireSigned: true,
+  })
+  assert.equal(ok.action, 'run')
+  assert.equal(ok.plan.linkKind, 'base64')
+  assert.equal(ok.plan.hasPassword, true)
+  assert.equal(JSON.stringify(ok).includes('secret'), false, 'preflight must not expose the password')
+  assert.equal(planWindowsSigningPreflight({
+    env: { WIN_CSC_LINK: 'missing.p12', WIN_CSC_KEY_PASSWORD: 'x' }, platform: 'win32', requireSigned: true,
+  }).action, 'fail')
+})
+
+
+test('afterSignWindows refreshes descriptor after unpacked PE signing changes bytes', async t => {
+  const value = await fixture(t)
+  const nodePath = join(value.resources, 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'frame-forwarding.node')
+  const signedBytes = Buffer.concat([peImage('frame'), Buffer.from('authenticode-signature')])
+  writeFileSync(nodePath, signedBytes)
+  // The appended signature leaves both the addon record and descriptor stale until afterSign refreshes them.
+  const stale = verifyWindowsPack({ appDir: value.appDir, signed: false }).problems.join('\n')
+  assert.match(stale, /unpacked ASAR entry bytes changed/)
+  assert.match(stale, /frame-forwarding\.node sha256 differs/)
+  await afterSignWindows({ electronPlatformName: 'win32', appOutDir: value.appDir })
+  const recordPath = join(value.resources, 'app.asar.unpacked', 'lib', 'native', 'win32-x64', 'frame-forwarding.json')
+  assert.equal(JSON.parse(readFileSync(recordPath, 'utf8')).sha256, sha256Hex(signedBytes))
+  assert.deepEqual(verifyWindowsPack({ appDir: value.appDir, signed: false }).problems, [])
+})
+
+
+test('verifyWindowsPack validates recorded build commit/dirty against the expected release SHA', async t => {
+  const value = await fixture(t)
+  const descriptorPath = join(value.resources, RUNTIME_TREE_DESCRIPTOR_RELATIVE)
+  const descriptor = JSON.parse(readFileSync(descriptorPath, 'utf8'))
+  const commit = 'a'.repeat(40)
+  descriptor.build = { commit, dirty: false }
+  writeFileSync(descriptorPath, JSON.stringify(descriptor, undefined, 2) + '\n')
+  assert.deepEqual(verifyWindowsPack({ appDir: value.appDir, signed: false, expectedCommit: commit }).problems, [])
+  assert.match(verifyWindowsPack({ appDir: value.appDir, signed: false, expectedCommit: 'b'.repeat(40) }).problems.join('\n'), /does not match expected/)
+  descriptor.build.dirty = true
+  writeFileSync(descriptorPath, JSON.stringify(descriptor, undefined, 2) + '\n')
+  assert.match(verifyWindowsPack({ appDir: value.appDir, signed: false, expectedCommit: commit }).problems.join('\n'), /dirty must be false/)
+})
+
+
+test('verifyWindowsPack requires the pre-pack source runtime descriptor in app.asar', async t => {
+  const value = await fixture(t, { omitSourceDescriptor: true })
+  assert.match(verifyWindowsPack({ appDir: value.appDir, signed: false }).problems.join('\n'), /missing or unreadable prepared source runtime descriptor/)
 })
 
 test('parseAppUpdateYaml reads scalar and publisherName list keys', () => {

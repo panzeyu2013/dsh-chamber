@@ -526,7 +526,7 @@ export const VENDOR_PATCHES = Object.freeze([
     ]),
     noRetireForm: 'chamber behaviour, not an upstream re-anchor: the composite gates the official desktop-onboarding overlay off because it takes over #root and parks without desktop configForms (design 09 §3.5). Retirement = the upstream overlay stops being desktop-gated, or a chamber-side account surface replaces it; C9 drift failure + maintainer ruling, not an automated retire check.',
     vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts',
-    reason: 'the official desktop-onboarding shell.overlay seat portals a full-screen surface, zeroes + inerts #root and parks on the settings loading state under the composite (no desktop configForms settles it); the account settings section itself registers outside the desktop branch and stays',
+    reason: 'the official desktop-onboarding shell.overlay seat portals a full-screen surface, zeroes + inerts #root and parks on the settings loading state under the composite (no desktop configForms settles it); the account settings section itself registers outside the desktop branch and stays; plus the official web account login closure for the local source only (source gate, external authorize-URL open, remote start refusal)',
     edits: Object.freeze([
       Object.freeze({
         expect: '  if (desktop) {\n    const controller = new DesktopOnboardingController(',
@@ -544,6 +544,142 @@ export const VENDOR_PATCHES = Object.freeze([
         // rc.2 AccountNoticeStack component itself no longer exists).
         expect: '    view: undefined, details: undefined, avatar: undefined, failed: false, loginVisible: false, desktopOnboardingVisible: desktop,',
         replace: '    view: undefined, details: undefined, avatar: undefined, failed: false, loginVisible: false, desktopOnboardingVisible: desktop && (globalThis as { __dshChamberAccountOverlay?: boolean }).__dshChamberAccountOverlay === true,',
+      }),
+      Object.freeze({
+        expect: `  const desktop = 'dshDesktop' in globalThis
+  ctx.effect(() => ctx.locale.register('settings.account', { en, zh, ja, es, fr, de, ru, pt }), 'account: dictionaries')`,
+        replace: `  const desktop = 'dshDesktop' in globalThis
+  // chamber patch (official web account login closure, local-only): the composite
+  // exposes dshDesktop for carrier parity but has no native account backend. A
+  // remote source must not start a browser login whose callback origin is this
+  // control-plane root. Every chamber mount provides chamberInstanceId before
+  // plugins materialize (shell.ts createChamberContextSetup + chamber-entry's
+  // required binding); an absent id fails closed as non-local.
+  const chamberInstanceId = ctx.get('chamberInstanceId', false)
+  const chamberAccountLocal = chamberInstanceId === 'local'
+  ctx.effect(() => ctx.locale.register('settings.account', { en, zh, ja, es, fr, de, ru, pt }), 'account: dictionaries')`,
+      }),
+      Object.freeze({
+        expect: `  // Desktop main opens the authorization page natively; a plain browser opens it in a tab it owns.
+  const browser = new BrowserLogin(url => authorizeUrlWithTheme(url, ctx.theme.getTheme().active.colorScheme))
+  ctx.effect(() => () => { browser.dispose() }, 'account: pending browser window')`,
+        replace: `  // Desktop main opens the authorization page natively; a plain browser opens it in a tab it owns.
+  const browser = new BrowserLogin(url => authorizeUrlWithTheme(url, ctx.theme.getTheme().active.colorScheme))
+  ctx.effect(() => () => { browser.dispose() }, 'account: pending browser window')
+  // chamber patch (official web account login closure, local-only): the composite
+  // has dshDesktop but no native account backend/watch. Open the Host-issued
+  // authorize URL through the existing external-window route (Electron/Swift
+  // window-open handlers), at most once per Host attempt. SignInDialog keeps its
+  // copy-link path when the shell refuses the popup.
+  let openedAuthorizeAttempt: string | undefined
+  const openChamberAuthorizeUrl = (view: AccountUpdate['state'] | undefined): void => {
+    if (chamberInstanceId !== 'local' || !desktop) return
+    const attempt = view?.attempt
+    if (attempt === null || attempt === undefined || attempt.phase !== 'waiting-browser') return
+    if (attempt.authorizeUrl === undefined || attempt.id === openedAuthorizeAttempt) return
+    let destination: string
+    try {
+      const resolved = new URL(authorizeUrlWithTheme(attempt.authorizeUrl, ctx.theme.getTheme().active.colorScheme))
+      if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return
+      destination = resolved.href
+    } catch {
+      return
+    }
+    try {
+      window.open(destination, '_blank', 'noopener,noreferrer')
+      openedAuthorizeAttempt = attempt.id
+    } catch {
+      // The SignInDialog copy-link fallback stays available.
+    }
+  }`,
+      }),
+      Object.freeze({
+        expect: `        publish({ ...snapshot, view, details: undefined, avatar: undefined, failed: false })
+        browser.update(view)
+        frame.accept()`,
+        replace: `        publish({ ...snapshot, view, details: undefined, avatar: undefined, failed: false })
+        openChamberAuthorizeUrl(view)
+        browser.update(view)
+        frame.accept()`,
+      }),
+      Object.freeze({
+        expect: `    async start() {
+      publish({ ...snapshot, loginVisible: true, loginFailed: false })`,
+        replace: `    async start() {
+      if (!chamberAccountLocal) {
+        publish({ ...snapshot, loginFailed: true })
+        throw new Error('account sign-in is unavailable for a remote source')
+      }
+      publish({ ...snapshot, loginVisible: true, loginFailed: false })`,
+      }),
+      Object.freeze({
+        expect: `      try {
+        if (desktop) await request()
+        else await browser.start(request, () => snapshot.view)
+      } catch (error) {`,
+        replace: `      try {
+        if (desktop) {
+          const view = await request()
+          // The Host may answer the start RPC before the stream frame lands; both
+          // paths go through the same once-per-attempt external-open helper.
+          openChamberAuthorizeUrl(view)
+        } else await browser.start(request, () => snapshot.view)
+      } catch (error) {`,
+      }),
+      Object.freeze({
+        expect: `  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.models.sign-in', () => ctx.slots.register({
+    name: 'settings.models.sign-in', locale: 'settings.account', inject: () => operations,
+  }, AccountOnboarding)))`,
+        replace: `  if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.models.sign-in', () => ctx.slots.register({
+    name: 'settings.models.sign-in', locale: 'settings.account', inject: () => operations,
+  }, AccountOnboarding)))`,
+      }),
+      Object.freeze({
+        expect: `  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher', () => ctx.slots.register({
+    name: 'settings.launcher', locale: 'settings.account', inject: () => operations,
+  }, AccountMenu)))`,
+        replace: `  if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher', () => ctx.slots.register({
+    name: 'settings.launcher', locale: 'settings.account', inject: () => operations,
+  }, AccountMenu)))`,
+      }),
+      Object.freeze({
+        expect: `  ctx.remoteAccess.whenAccess('account/watch', () => {
+    const withdraw = ctx.reflect.provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {`,
+        replace: `  if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => {
+    const withdraw = ctx.reflect.provide('accountSignIn', { open: () => { void operations.start().catch((_shownInDialog: unknown) => {`,
+      }),
+    ]),
+  }),
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-settings-models/src/client/index.ts',
+      'packages/client/ui-settings-models/src/client/index.ts',
+    ]),
+    noRetireForm: 'chamber behaviour, not an upstream re-anchor: the composite exposes dshDesktop but has no native welcome/account backend, so the upstream native-shell guard would hide the official first-run credential step on the local source. Retirement = upstream provides a chamber onboarding capability, or the official web onboarding replaces the composite shell; C9 drift failure + maintainer ruling, not an automated retire check.',
+    vendorFile: 'dsh-client-ui-settings-models/src/client/index.ts',
+    reason: 'the official first-run credential step must open for the LOCAL chamber source only (no native welcome gate; remote sources fail closed to the local-only account closure)',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: `  const nativeShell = 'dshDesktop' in globalThis
+  // Whether the official-DeepSeek step opens on its own; the native shell owns its own onboarding.
+  const automatic: ObservableSnapshot<boolean> = {
+    getSnapshot: () => !nativeShell && (config.credentialOnboarding.get() ?? ABSENT_CREDENTIAL_ONBOARDING),
+    subscribe: listener => config.credentialOnboarding.subscribe(listener),
+  }`,
+        replace: `  const nativeShell = 'dshDesktop' in globalThis
+  // chamber patch (official web account login closure, local-only): the composite
+  // exposes dshDesktop for carrier parity but has no native welcome/account backend.
+  // Only the LOCAL source opens the official first-run credential step; a remote
+  // source keeps upstream suppression, and a dshDesktop carrier without a bound
+  // chamberInstanceId is suppressed too (fail-closed). Plain-web (no dshDesktop)
+  // retains upstream automatic behaviour.
+  const chamberInstanceId = ctx.get('chamberInstanceId', false)
+  const chamberLocalOnboarding = chamberInstanceId === 'local'
+  // Whether the official-DeepSeek step opens on its own; the native shell owns its own onboarding.
+  const automatic: ObservableSnapshot<boolean> = {
+    getSnapshot: () => (!nativeShell || chamberLocalOnboarding) && (config.credentialOnboarding.get() ?? ABSENT_CREDENTIAL_ONBOARDING),
+    subscribe: listener => config.credentialOnboarding.subscribe(listener),
+  }`,
       }),
     ]),
   }),
@@ -904,6 +1040,59 @@ export const VENDOR_PATCHES = Object.freeze([
 
   ...SESSION_INTERACTION_PATCHES,
   ...settingsDividerPatches,
+  Object.freeze({
+    idSuffixes: Object.freeze([
+      'dsh-client-ui-file-drag/src/client/index.ts',
+      'packages/client/ui-file-drag/src/client/index.ts',
+    ]),
+    noRetireForm: 'no stable upstream text shape: upstream must derive or accept a per-entry chamber source binding on the native file-drag bridge; C9 drift + maintainer ruling.',
+    vendorFile: 'dsh-client-ui-file-drag/src/client/index.ts',
+    reason: 'F17 renderer-side sourceId: upstream ui-file-drag forwards DesktopFileSource without a source id, so a local Host borrow fails closed into the byte copy. This patch wraps the desktop bridge with the entry chamberInstanceId and injects sourceId local only for local resource requests; remote/unknown sources and byte requests keep the upstream request.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: `/** Registry and locale used by the independent feedback overlay. */
+export const inject = ['slots', 'locale']
+
+/** @param ctx - client plugin context carrying slots and locale. */`,
+        replace: `/** Registry and locale used by the independent feedback overlay. */
+export const inject = ['slots', 'locale']
+
+/**
+ * chamber patch (F17): bind native file-drag resource borrow requests to this
+ * entry instance. Only the local source may borrow from the local Host, so only
+ * it carries sourceId local; remote/unknown sources keep the upstream request
+ * (main fails closed to the byte copy). Byte requests keep their upstream shape.
+ */
+function chamberFileDragDesktop(
+  desktop: DesktopFileDrag | undefined,
+  chamberInstanceId: unknown,
+): DesktopFileDrag | undefined {
+  if (desktop === undefined || chamberInstanceId !== 'local') return desktop
+  return {
+    prepare: (source, requestId) => source.kind === 'resource'
+      ? desktop.prepare(Object.assign({}, source, { sourceId: 'local' }), requestId)
+      : desktop.prepare(source, requestId),
+    cancel: (requestId) => desktop.cancel(requestId),
+    start: (handle) => desktop.start(handle),
+    release: (handle) => desktop.release(handle),
+  }
+}
+
+/** @param ctx - client plugin context carrying slots and locale. */`,
+      }),
+      Object.freeze({
+        expect: `  const desktop = bridge?.protocolVersion === 1 ? bridge.fileDrag : undefined
+  const failure = createSnapshotStore<FileDragFailure | null>(null)`,
+        replace: `  const desktop = bridge?.protocolVersion === 1 ? bridge.fileDrag : undefined
+  const chamberInstanceId = ctx.get('chamberInstanceId', false)
+  const failure = createSnapshotStore<FileDragFailure | null>(null)`,
+      }),
+      Object.freeze({
+        expect: '  const transfers = new FileTransfers(desktop, reportFailure)',
+        replace: '  const transfers = new FileTransfers(chamberFileDragDesktop(desktop, chamberInstanceId), reportFailure)',
+      }),
+    ]),
+  }),
 ])
 
 /** Normalize a module id: drop vite query/hash and force POSIX separators. */

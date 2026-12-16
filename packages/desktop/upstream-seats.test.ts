@@ -73,17 +73,26 @@ test('native theme seat: the Electron arm observes data-ds-theme-source like ups
 test('S-52: the carrier classifies the failed operation like upstream', () => {
   // Upstream DesktopUpdateFailureKind: the official error copy is chosen from
   // presentation.failure. Both arms track the in-flight operation and name it on
-  // error; the Electron preload further prefers UpdateState.failureKind for the
-  // two network classes the updater now classifies (Swift shim stays untouched).
+  // error; both arms prefer UpdateState.failureKind for the two network classes
+  // the updater exposes, with the older failedOperation/observed-operation fallback.
   assert.match(preload, /let upstreamActiveOperation: 'check' \| 'download' \| 'install' = 'check'/)
-  assert.match(preload, /failure: state\.failureKind \?\? upstreamActiveOperation/,
-    'Electron error presentation prefers the classified network failureKind (upstream desktopUpdateFailureKind subset)')
+  assert.match(preload, /failure: state\.failureKind \?\? state\.failedOperation \?\? upstreamActiveOperation/,
+    'Electron error presentation prefers failureKind, then failedOperation, then the observed operation fallback')
   assert.match(preload, /percent: Math\.floor\(state\.downloadPercent\)/,
     'Electron downloading percent is floored like upstream presentDesktopUpdate')
   assert.match(preload, /readonly failure\?: 'check' \| 'download' \| 'install' \| 'check-network' \| 'download-network'/,
     'Electron presentation failure union carries the two network kinds the updater exposes')
   assert.match(shim, /var upstreamActiveOperation = 'check'/)
-  assert.match(shim, /failed\.failure = upstreamActiveOperation/)
+  assert.match(
+    shim,
+    /failed\.failure = state\.failureKind === 'check-network' \|\| state\.failureKind === 'download-network'\s*\? state\.failureKind : upstreamActiveOperation/,
+    'Swift error presentation prefers the classified failureKind with upstreamActiveOperation fallback',
+  )
+  assert.match(
+    shim,
+    /downloading\.percent = Math\.floor\(state\.downloadPercent\)/,
+    'Swift downloading percent is floored like upstream presentDesktopUpdate',
+  )
   for (const [name, text] of [['preload', preload], ['shim', shim]] as [string, string][]) {
     assert.match(text, /upstreamActiveOperation = 'download'/, name + ' tracks download failures')
     assert.match(text, /upstreamActiveOperation = 'install'/, name + ' tracks install failures')

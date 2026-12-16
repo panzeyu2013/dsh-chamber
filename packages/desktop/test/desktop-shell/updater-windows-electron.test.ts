@@ -39,7 +39,7 @@ const pkgDir = join(import.meta.dirname, '..', '..')
 test('Windows packaged stable: baked GitHub app-update.yml; NSIS asks for no download, no prerelease, no downgrade', async () => {
   const { fake, controller } = makeController({
     version: '0.4.7',
-    deps: { app: { isPackaged: true } },
+    deps: { app: { isPackaged: true }, packagedUpdateSource: true },
   })
   const state = controller.state()
   assert.equal(state.channel, 'stable')
@@ -65,6 +65,7 @@ test('Windows packaged beta (build seal): beta.yml via exact-tag Generic feed; c
     sealedChannel: 'beta',
     deps: {
       app: { isPackaged: true },
+      packagedUpdateSource: true,
       resolveBetaFeed: async () => {
         resolutions += 1
         return betaFeed
@@ -125,7 +126,7 @@ test('Windows NSIS restart: quitAndInstall(true, true) with close-order arming a
   native.emit('before-quit-for-update')
   assert.deepEqual(order, ['armed', 'native-quitting'],
     'BaseUpdater emits before-quit-for-update on win32 too; the host re-arms/takes over on it')
-  assert.equal(controller.state().phase, 'downloaded')
+  assert.equal(controller.state().phase, 'installing', 'armed Windows NSIS restart stays installing until exit')
   assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
 })
 

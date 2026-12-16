@@ -80,6 +80,13 @@ test('badgePlatformGate: win32 accepted only when the taskbar overlay capability
   const win = badgePlatformGate('win32', false);
   assert.equal(win.supported, false);
   assert.match(win.reason, /Windows taskbar overlay badge is unavailable/);
+  assert.doesNotMatch(win.reason, /Electron build/);
+});
+test('badgePlatformGate: darwin failure reason is shell-neutral (shared with the Swift Dock shell)', () => {
+  const dock = badgePlatformGate('darwin', false);
+  assert.equal(dock.supported, false);
+  assert.match(dock.reason, /macOS Dock badge is unavailable/);
+  assert.doesNotMatch(dock.reason, /Electron/);
 });
 test('badgePlatformGate: a missing API is unsupported on every shipping platform', () => {
   for (const platform of ['darwin', 'win32']) {

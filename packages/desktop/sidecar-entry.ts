@@ -262,8 +262,9 @@ const nodeEdges = createNodeEdges({
     }
   },
   hostFacts: {
-    trayAvailable: true, // mac Dock 常驻（design 14 D1）
-    isPackaged: true,
+    // Only the delivery gate is seeded before Swift's first hostFacts snapshot.
+    // Capabilities stay fail-closed in node-edges until resetHostFactsBookkeeping
+    // sends the real isPackaged/tray/badge/notification snapshot.
     mainWindowAlive: true,
     webViewContentAlive: true,
   },
@@ -606,6 +607,9 @@ async function boot(): Promise<void> {
     // The external launch collector shares this epoch clock, unlike process.uptime().
     perfMark(`localDshReady at=${Date.now()}`)
   }, 'public')
+  // Recovery observer binds before start (same order as Electron main) so startup and
+  // restart-exhausted transitions are observed instead of leaving hasRun/phase stale.
+  recovery.bind(controlPlane)
   perfMark('planeStart-begin')
   try {
     await controlPlane.start()
@@ -617,7 +621,6 @@ async function boot(): Promise<void> {
   console.log('[sidecar] control plane listening on http://127.0.0.1:' + controlPlane.port)
   perfMark('planeListening')
   controlPlaneInstance = controlPlane
-  recovery.bind(controlPlane)
 
   // plane 晚绑定（代理注册/会话 refresh/restart 宿主腿/connectionState 投影/
   // onLocalStateChange 订阅）→ 启动尾部（refreshRuntimeEvidence + 运行时启动事务）。

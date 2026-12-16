@@ -10,7 +10,7 @@
 - **macOS = 仅 Swift 原生壳**（`macos/` + 打包 Node sidecar，design 25）。Electron 的 macOS 支持已移除（ADR-0008）：不保留 macOS Electron 代码、打包、更新 / 发布腿、专属测试或文档。
 - **Linux Electron 已彻底移除**（ADR-0009）：不保留 Electron 的 Linux 代码分支、electron-builder Linux 目标、AppImage 更新链 / Linux feed、Linux 桌面集成（XDG / autostart / protocol）、`build-linux` 发布腿、Linux Electron 专属测试 / 门禁 / 文档 / 登记；相关路径不再进入构建、门禁或发布。design 22 已删除。
 - **保留的 Linux 通用能力**：control-plane / gateway / CLI / dsh-runtime / renderer / client 共享包与 wire 的 Linux 支持、Linux 通用 CI 测试与依赖、Linux 服务器部署（gateway CLI / systemd）继续保留；不属于 Electron 桌面腿。
-- **不采用的上游产品面**：账号 / 欢迎 / 强制更新 / desktop-host 等（design 23 / 25 非目标）。
+- **不采用的上游产品面**：原生 WelcomePage/欢迎、原生 account-backend 账户后端、强制更新、desktop-host、平台嵌入视图等（design 23 / 25 非目标）；**最小采纳官方 web 账号登录闭环（仅 local 来源，D-04，[ADR-0010](../design/decisions/0010-minimal-web-account-login.md)）**，见 design 25 §9.2 G01 与 design 23 §4。
 - **继续维护的共享面**：Electron Windows 与 Swift 共用的 A 桥 / HostEdges / 控制面 / 生成器 / 纯函数契约（§3）；gateway / CLI / control-plane / renderer / client 插件 / dsh-runtime / seed 包 / wire 都是现行面。
 
 ## 2. 当前处置清单
@@ -51,7 +51,7 @@
 - **macOS Electron 已移除**：不存在 macOS Electron 的打包配置、签名 / 公证、更新 feed、发布 job、专属测试或归档参考；不得以「归档参考」名义把代码加回。
 - **Linux Electron 已移除**：不存在 Linux Electron 的代码分支、electron-builder Linux 目标、AppImage 更新链 / Linux feed、Linux 桌面集成、`build-linux` 发布腿、专属测试 / 门禁 / 文档或登记；不得以「冻结 / 保留 / 归档参考」名义保留或加回。
 - **保留的非 Electron Linux 能力**：control-plane / gateway / CLI / dsh-runtime / renderer / client 共享包的 Linux 支持、Linux 服务器部署（gateway CLI / systemd）与 Linux 通用 CI 测试继续保留；不属于 Electron 桌面腿。
-- **不作为现行面**：上游账号 / 欢迎 / 强制更新 / desktop-host 等产品面（design 23 / 25 非目标）。
+- **不作为现行面**：原生欢迎 / account-backend / 强制更新 / desktop-host / 平台嵌入视图等产品面（design 23 / 25 非目标）；官方 web 账号登录闭环（local-only，D-04）为现行，见 design 25 §9.2 G01 / design 23 §4。
 - **不禁止**：读取历史、维护共享契约、跑 Windows Electron 与 macOS Swift 门禁、运行非 Electron 的 Linux 通用测试。
 
 ## 5. agent 规则与 Swift-only A 桥 additions 政策

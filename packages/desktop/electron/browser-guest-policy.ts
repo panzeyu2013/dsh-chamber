@@ -207,6 +207,8 @@ const FRAME_MAX = 32_768
 const KEYMAP_MAX_COMBOS = 256
 const INSTANCE_ID_PATTERN = /^(?:dsh|gateway)-[A-Za-z0-9_-]{1,64}$/u
 const REMOTE_FINGERPRINT = /^[a-f0-9]{64}$/u
+/** Raw registry instance id (no kind prefix; never the local literal). */
+const RAW_INSTANCE_ID_PATTERN = /^(?!local$)[A-Za-z0-9_-]{1,64}$/u
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -604,6 +606,168 @@ export function parseBrowserKeymapPayload(value: unknown): BrowserGuestKeymapReq
 /** Validate a source id (local, or dsh-/gateway-<instance id>). */
 export function isBrowserSourceId(value: unknown): value is string {
   return value === 'local' || (typeof value === 'string' && INSTANCE_ID_PATTERN.test(value))
+}
+
+/** Forward-list proof predicate (design 28 §7; Swift MainWindowController.isForwardListProof): only ok:true proves a source. */
+export function isForwardListProof(value: unknown): boolean {
+  return isRecord(value) && value.ok === true
+}
+
+/**
+ * Bound one remote source proof exactly like Swift's 1.0s forward-list invoke
+ * timeout: resolve null on timeout, reject if the underlying call rejects.
+ */
+export function withBrowserProofTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolve(null)
+    }, timeoutMs) as ReturnType<typeof setTimeout> & { unref?: () => void }
+    timer.unref?.()
+    promise.then(value => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }, (error: unknown) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      reject(error)
+    })
+  })
+}
+
+/** One retired source identity carried by the committed roster push. */
+export interface BrowserGuestRetirementSource {
+  readonly sourceId: string
+  readonly fingerprint: string
+}
+
+/** Parsed desktop_ssh_instances_changed delta for browser guest retirement. */
+export interface BrowserGuestRetirement {
+  /** True when the payload carried a retiredSources field (even an empty array). */
+  readonly hasRetiredSources: boolean
+  readonly retiredSources: readonly BrowserGuestRetirementSource[]
+  /** Legacy removedIds/retiredIds expansion to dsh-/gateway- source ids. */
+  readonly sourceIds: readonly string[]
+  readonly reconcileSources: boolean
+}
+
+/**
+ * Parse the existing desktop_ssh_instances_changed push into retirement intents,
+ * mirroring Swift BrowserGuestSourceRetirement (BrowserGuestPolicy.swift:855-939):
+ * retiredSources wins when present; otherwise removedIds/retiredIds expand to both
+ * dsh-/gateway- source ids; reconcileSources requests a stale-source sweep.
+ */
+export function parseBrowserSourceRetirement(payload: unknown): BrowserGuestRetirement {
+  if (!isRecord(payload)) {
+    return { hasRetiredSources: false, retiredSources: [], sourceIds: [], reconcileSources: false }
+  }
+  const reconcileSources = payload.reconcileSources === true
+  const rawRetired = payload.retiredSources
+  const hasRetiredSources = payload.retiredSources !== undefined
+  const retiredSources: BrowserGuestRetirementSource[] = []
+  if (Array.isArray(rawRetired)) {
+    for (const item of rawRetired) {
+      if (!isRecord(item)) continue
+      const sourceId = item.sourceId
+      const fingerprint = item.fingerprint
+      if (typeof sourceId !== 'string' || !INSTANCE_ID_PATTERN.test(sourceId)) continue
+      if (typeof fingerprint !== 'string' || fingerprint.length === 0) continue
+      retiredSources.push({ sourceId, fingerprint })
+    }
+  }
+  const sourceIds: string[] = []
+  const seen = new Set<string>()
+  for (const key of ['retiredIds', 'removedIds'] as const) {
+    const raw = payload[key]
+    if (!Array.isArray(raw)) continue
+    for (const instanceId of raw) {
+      if (typeof instanceId !== 'string' || !RAW_INSTANCE_ID_PATTERN.test(instanceId)) continue
+      for (const prefix of ['dsh-', 'gateway-']) {
+        const sourceId = prefix + instanceId
+        if (seen.has(sourceId)) continue
+        seen.add(sourceId)
+        sourceIds.push(sourceId)
+      }
+    }
+  }
+  return { hasRetiredSources, retiredSources, sourceIds, reconcileSources }
+}
+
+/**
+ * Main-owned shell document generations for browser guest leases (Windows Electron
+ * counterpart of Swift BrowserGuestDocumentGeneration, BrowserGuestPolicy.swift:1022-1090).
+ *
+ * The current document only advances when the main frame commits a new document.
+ * A provisional main-frame navigation suspends new acquires without retiring the
+ * previous document's leases; a failed/canceled navigation resumes the old
+ * document, and a renderer crash drops the live generation entirely. This is the
+ * Windows analogue of Swift's pendingRetireDocumentId / retiredDocumentIds.
+ */
+export class BrowserGuestDocumentGeneration {
+  private counter = 0
+  private current: string | null = null
+  private pendingPrevious: string | null = null
+  private provisional = false
+  private readonly retired = new Set<string>()
+
+  /** Current committed document id, or null before the first commit/after a renderer crash. */
+  get activeDocumentId(): string | null {
+    return this.current
+  }
+
+  /** True between a main-frame cross-document start and its commit/failure. */
+  get navigationPending(): boolean {
+    return this.provisional
+  }
+
+  /** Only a committed shell document may mint browser guest leases. */
+  get acceptsAcquire(): boolean {
+    return !this.provisional && this.current !== null
+  }
+
+  /** Whether the given generation is still the live committed document. */
+  isCurrent(documentId: string): boolean {
+    return documentId === this.current && !this.retired.has(documentId)
+  }
+
+  /** Capture the current generation before a provisional main-frame navigation. */
+  noteNavigationStarted(): void {
+    this.pendingPrevious = this.current
+    this.provisional = true
+  }
+
+  /**
+   * Main frame committed a new document: mint the next generation and retire the
+   * previous one. The caller releases leases from the retired generation.
+   */
+  noteNavigationCommitted(): { readonly documentId: string; readonly retiredDocumentId: string | null } {
+    const retiredDocumentId = this.pendingPrevious ?? this.current
+    if (this.current !== null) this.retired.add(this.current)
+    this.counter += 1
+    this.current = 'doc-' + String(this.counter)
+    this.pendingPrevious = null
+    this.provisional = false
+    return { documentId: this.current, retiredDocumentId }
+  }
+
+  /** The provisional navigation failed or was canceled: keep the old document. */
+  noteNavigationFailed(): void {
+    this.pendingPrevious = null
+    this.provisional = false
+  }
+
+  /** The shell renderer process went away: no live generation until the next commit. */
+  noteRendererGone(): void {
+    if (this.current !== null) this.retired.add(this.current)
+    this.current = null
+    this.pendingPrevious = null
+    this.provisional = false
+  }
 }
 
 /** Validate the source proof spelling (local/local or 64 lowercase hex). */

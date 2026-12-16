@@ -173,7 +173,7 @@ test('L2 host-root 租约：同一 userData 的第二写者进程被拒（Window
   }
 })
 
-test('windows-permissions：仅主窗主 frame、可信控制面 root 文档的 audio-only 麦克风请求被允许', () => {
+test('windows-permissions：非 media 跟随 Electron 默认；media 仅主窗主 frame、可信控制面 root 文档的 audio-only 被允许', () => {
   const origin = 'http://127.0.0.1:17500'
   const trustedRequest = {
     permission: 'media',
@@ -184,7 +184,9 @@ test('windows-permissions：仅主窗主 frame、可信控制面 root 文档的 
     controlPlaneOrigin: origin,
   }
   assert.equal(allowsMicrophoneRequest(trustedRequest), true)
-  assert.equal(allowsMicrophoneRequest({ ...trustedRequest, permission: 'clipboard-read' }), false)
+  assert.equal(allowsMicrophoneRequest({ ...trustedRequest, permission: 'clipboard-read' }), true)
+  assert.equal(allowsMicrophoneRequest({ ...trustedRequest, permission: 'geolocation' }), true)
+  assert.equal(allowsMicrophoneRequest({ ...trustedRequest, permission: '' }), true)
   assert.equal(allowsMicrophoneRequest({ ...trustedRequest, isPrimaryContents: false }), false)
   assert.equal(allowsMicrophoneRequest({ ...trustedRequest, isMainFrame: false }), false)
   assert.equal(allowsMicrophoneRequest({ ...trustedRequest, mediaTypes: ['video'] }), false)
@@ -204,6 +206,8 @@ test('windows-permissions：仅主窗主 frame、可信控制面 root 文档的 
     controlPlaneOrigin: origin,
   }
   assert.equal(allowsMicrophoneCheck(trustedCheck), true)
+  assert.equal(allowsMicrophoneCheck({ ...trustedCheck, permission: 'clipboard-read' }), true)
+  assert.equal(allowsMicrophoneCheck({ ...trustedCheck, permission: 'geolocation' }), true)
   assert.equal(allowsMicrophoneCheck({ ...trustedCheck, mediaType: 'video' }), false)
   assert.equal(allowsMicrophoneCheck({ ...trustedCheck, isPrimaryContents: false }), false)
   assert.equal(allowsMicrophoneCheck({ ...trustedCheck, isMainFrame: false }), false)

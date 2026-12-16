@@ -14,7 +14,8 @@ import { makeController, waitFor } from '../support/updater-harness.ts'
 
 test('检查看门狗：feed 无响应 → check-network 命名失败，且迟到事件不复活旧检查', async () => {
   const { fake, controller } = makeController({ deps: { updateIdleTimeoutMs: 40 } })
-  fake.checkResult = new Promise(() => {}) // 永不 settle = feed 静默
+  let settleOld: (value: unknown) => void = () => { throw new Error('old check gate was not installed') }
+  fake.checkResult = new Promise((resolve) => { settleOld = resolve }) // feed 静默
   void controller.checkNow() // 不 await：该检查永远不会自己完成
   assert.equal(await waitFor(() => controller.state().phase === 'error'), true, '超时后必须离开 checking')
   const stalled = controller.state()
@@ -28,14 +29,78 @@ test('检查看门狗：feed 无响应 → check-network 命名失败，且迟�
   assert.equal(controller.state().phase, 'error', '超时检查的迟到事件必须被忽略')
   assert.equal(controller.state().latestVersion, null)
 
-  // 下一次检查恢复正常（抑制只作用于被放弃的那一次）。
-  fake.checkResult = Promise.resolve({})
+  // 下一次检查启动：旧 promise 尚未结算，旧事件仍被丢弃；旧 promise 结算后才恢复受理。
+  let resolveNext: (value: unknown) => void = () => { throw new Error('next check gate was not installed') }
+  fake.checkResult = new Promise((resolve) => { resolveNext = resolve })
   const next = controller.checkNow()
+  assert.equal(fake.checkCalls, 2, 'the new check starts after the watchdog released the flight')
   fake.emit('update-available', { version: '9.9.9' })
+  assert.equal(controller.state().phase, 'checking', 'old abandoned check events are still dropped')
+  settleOld({})
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  fake.emit('update-available', { version: '9.9.9' })
+  resolveNext({})
   await next
   assert.equal(controller.state().phase, 'available')
   assert.equal(controller.state().latestVersion, '9.9.9')
   assert.equal(controller.state().failureKind, undefined, '新检查不得携带旧失败分类')
+})
+
+test('G-02: 新 check 启动后旧 checking/available/not-available/error 事件被丢弃', async () => {
+  const { fake, controller } = makeController({ deps: { updateIdleTimeoutMs: 40 } })
+  let settleOld: (value: unknown) => void = () => { throw new Error('old check gate was not installed') }
+  fake.checkResult = new Promise((resolve) => { settleOld = resolve })
+  void controller.checkNow()
+  assert.equal(await waitFor(() => controller.state().phase === 'error'), true, 'old check times out')
+
+  let settleNew: (value: unknown) => void = () => { throw new Error('new check gate was not installed') }
+  fake.checkResult = new Promise((resolve) => { settleNew = resolve })
+  const next = controller.checkNow()
+  fake.emit('checking-for-update')
+  fake.emit('update-available', { version: '8.8.8' })
+  fake.emit('update-not-available')
+  fake.emit('error', new Error('old check error'))
+  const during = controller.state()
+  assert.equal(during.phase, 'checking', 'old checking/available/not-available/error events must all be dropped')
+  assert.equal(during.latestVersion, null)
+  assert.equal(during.error, null)
+
+  // Settling the abandoned promise (not the new one) only releases the suppression; the
+  // new check's own events are accepted after that.
+  settleOld({})
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  fake.emit('checking-for-update')
+  fake.emit('update-available', { version: '9.9.9' })
+  assert.equal(controller.state().phase, 'available')
+  assert.equal(controller.state().latestVersion, '9.9.9')
+  settleNew({})
+  await next
+})
+
+test('G-02: 旧 download-progress 不得写新代际', async () => {
+  const { fake, controller } = makeController({ deps: { updateIdleTimeoutMs: 40 } })
+  fake.emit('update-available', { version: '9.9.9' })
+  let rejectOld: (error: Error) => void = () => { throw new Error('old download gate was not installed') }
+  fake.downloadResult = new Promise((_resolve, reject) => { rejectOld = reject })
+  const first = controller.download()
+  assert.equal(await waitFor(() => controller.state().phase === 'error'), true, 'old download stalls')
+
+  let resolveNew: (value: unknown) => void = () => { throw new Error('new download gate was not installed') }
+  fake.downloadResult = new Promise((resolve) => { resolveNew = resolve })
+  const retry = controller.download()
+  fake.emit('download-progress', { percent: 77 })
+  assert.equal(controller.state().phase, 'downloading')
+  assert.equal(controller.state().downloadPercent, 0, 'old generation progress is dropped')
+
+  rejectOld(new Error('old download failed'))
+  assert.equal((await first).ok, false)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  fake.emit('download-progress', { percent: 33 })
+  assert.equal(controller.state().downloadPercent, 33, 'current generation progress is accepted')
+  fake.emit('update-downloaded', { version: '9.9.9' })
+  resolveNew({})
+  assert.deepEqual(await retry, { ok: true })
+  assert.equal(controller.state().phase, 'downloaded')
 })
 
 test('下载看门狗：有进展不误杀，静默后按 idle 判 download-network', async t => {

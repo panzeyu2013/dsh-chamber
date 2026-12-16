@@ -46,6 +46,7 @@
       }
     ],
     "afterPack": "./scripts/after-pack-adhoc-sign.mjs",
+    "afterSign": "./scripts/after-sign-windows.mjs",
     "directories": {
       "output": "release"
     },
@@ -62,6 +63,7 @@
       "!dist/**/*.map",
       "package.json",
       "!node_modules/@dsh-chamber/control-plane/**",
+      "!**/node_modules/pnpm/**",
       "!dist/.vite/**",
       "!vendor/**",
       "!scripts/**",
@@ -129,6 +131,13 @@
       "icon": "resources/icon.ico",
       "target": [
         "nsis"
+      ],
+      "artifactName": "dsh-chamber-electron-${version}-${arch}.${ext}",
+      "signExts": [
+        ".exe",
+        ".dll",
+        ".node",
+        ".pyd"
       ],
       "forceCodeSigning": false,
       "signtoolOptions": {

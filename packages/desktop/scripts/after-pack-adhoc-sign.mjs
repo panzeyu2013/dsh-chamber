@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { HOST_PACKAGE_BUILD_ROWS } from './build-host-graph-package.mjs';
+import { shouldComparePreparedPeBytes, writePackagedRuntimeDescriptor, verifyPackagedRuntimeIntegrity } from './runtime-tree-descriptor.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -239,4 +240,19 @@ export default async function afterPack(context) {
   verifyPackagedRuntimeSupport(resourcesDir);
   verifyPackagedOfficeSkills(resourcesDir);
   verifyPackagedElectronPayload(resourcesDir);
+  let descriptor;
+  try {
+    descriptor = writePackagedRuntimeDescriptor({ resourcesDir });
+  } catch (error) {
+    throw new Error('packaged runtime descriptor generation failed: ' + (error instanceof Error ? error.message : String(error)));
+  }
+  // electron-builder signs extraResources PE during copy (before afterPack),
+  // so prepared↔staged PE byte comparison is only valid for unsigned staging.
+  const comparePreparedPeBytes = shouldComparePreparedPeBytes({ env: process.env, packager: context?.packager });
+  const integrity = verifyPackagedRuntimeIntegrity({ resourcesDir, comparePreparedPeBytes });
+  if (integrity.problems.length > 0) {
+    throw new Error('packaged runtime integrity failed:\n  - ' + integrity.problems.join('\n  - '));
+  }
+  console.log('[after-pack] runtime tree descriptor written (' + String(descriptor.trees['vendor/dsh'].length)
+    + ' vendor/dsh files) and ASAR-unpacked identity verified');
 }

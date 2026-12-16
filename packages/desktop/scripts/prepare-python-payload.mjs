@@ -940,6 +940,142 @@ function listDirectories(root) {
   }
 }
 
+/** Parse RFC4180-style CSV rows (wheel RECORD: path,hash,size). */
+export function parseRecordCsv(text) {
+  const rows = []
+  let row = []
+  let field = ''
+  let quoted = false
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (quoted) {
+      if (char === '"') {
+        if (text[index + 1] === '"') { field += '"'; index += 1 }
+        else quoted = false
+      } else field += char
+      continue
+    }
+    if (char === '"') { quoted = true; continue }
+    if (char === ',') { row.push(field); field = ''; continue }
+    if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[index + 1] === '\n') index += 1
+      row.push(field); field = ''
+      if (row.length > 1 || row[0] !== '') rows.push(row)
+      row = []
+      continue
+    }
+    field += char
+  }
+  if (quoted) throw new Error('unterminated quoted CSV field')
+  if (field !== '' || row.length > 0) { row.push(field); if (row.length > 1 || row[0] !== '') rows.push(row) }
+  return rows
+}
+
+function csvField(value) {
+  const text = String(value)
+  return /[",\r\n]/u.test(text) ? '"' + text.replace(/"/gu, '""') + '"' : text
+}
+
+export function formatRecordCsv(rows) {
+  return rows.map(row => row.map(csvField).join(',')).join('\n') + '\n'
+}
+
+function removePythonTestDirectories(sitePackages, directory) {
+  const removed = []
+  const root = path.join(sitePackages, ...directory.split('/'))
+  if (!existsSync(root)) return removed
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const relative = `${directory}/${entry.name}`
+    if (entry.name === 'tests') {
+      rmSync(path.join(sitePackages, ...relative.split('/')), { recursive: true, force: true })
+      removed.push(relative)
+    } else {
+      removed.push(...removePythonTestDirectories(sitePackages, relative))
+    }
+  }
+  return removed
+}
+
+/**
+ * Prune numpy/pandas test directories and their RECORD rows (upstream
+ * scripts/primary-runtime/prune-python-tests.ts:28-40), preserving testing
+ * helpers and native extensions. Validates every locked RECORD row before
+ * touching disk; throws on malformed/missing RECORDs.
+ */
+export function prunePrimaryRuntimePythonTests(sitePackages, lock) {
+  const versions = lock?.pythonPackages
+  if (versions === null || typeof versions !== 'object') throw new Error('primary runtime: lock has no pythonPackages')
+  const result = []
+  for (const name of ['numpy', 'pandas']) {
+    const version = Object.entries(versions).find(([key]) => normalizeDistributionName(key) === name)?.[1]
+    if (typeof version !== 'string' || version === '') throw new Error(`primary runtime: lock has no ${name} version`)
+    const recordPath = path.join(sitePackages, `${name}-${version}.dist-info`, 'RECORD')
+    if (!existsSync(recordPath)) throw new Error(`primary runtime: missing wheel RECORD: ${recordPath}`)
+    let rows
+    try {
+      rows = parseRecordCsv(readFileSync(recordPath, 'utf8'))
+    } catch (error) {
+      throw new Error(`primary runtime: invalid wheel RECORD: ${recordPath}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (rows.length === 0 || !rows.every(row => row.length === 3 && row[0] !== '')) {
+      throw new Error(`primary runtime: invalid wheel RECORD: ${recordPath}`)
+    }
+    const removed = removePythonTestDirectories(sitePackages, name)
+    if (removed.length === 0) { result.push({ name, removed: [], rowsRemoved: 0 }); continue }
+    const retained = rows.filter(([file]) => !removed.some(directory => file.startsWith(`${directory}/`)))
+    writeFileSync(recordPath, formatRecordCsv(retained))
+    result.push({ name, removed, rowsRemoved: rows.length - retained.length })
+  }
+  return result
+}
+
+/** pip/_vendor/distlib Windows launcher templates (t32/w32, t64/w64, arm variants). */
+const DISTLIB_LAUNCHER_PATTERN = /^(?:t|w)(?:32|64)(?:-arm)?\.exe$/iu
+const DISTLIB_TARGET_LAUNCHERS = Object.freeze({
+  ia32: new Set(['t32.exe', 'w32.exe']),
+  x64: new Set(['t64.exe', 'w64.exe']),
+  arm64: new Set(['t64-arm.exe', 'w64-arm.exe']),
+})
+
+/**
+ * List pip distlib launcher templates incompatible with a Windows target arch.
+ * The Python standalone payload ships pip, and pip vendors all six launchers;
+ * only the target arch pair is usable by pip on that host. Non-Windows targets
+ * return [] (the .exe templates are never executed there and are left untouched).
+ * @param {string} sitePackages - site-packages directory.
+ * @param {string} platform - payload platform (`win32` for Windows).
+ * @param {string} arch - payload arch (`x64`/`arm64`/`ia32`).
+ * @returns {string[]} sorted foreign launcher filenames.
+ */
+export function foreignDistlibLaunchers(sitePackages, platform, arch) {
+  if (platform !== 'win32') return []
+  const keep = DISTLIB_TARGET_LAUNCHERS[arch]
+  if (keep === undefined) throw new Error('unsupported Windows architecture for pip distlib launchers: ' + String(arch))
+  const distlib = path.join(sitePackages, 'pip', '_vendor', 'distlib')
+  if (!existsSync(distlib)) return []
+  const foreign = []
+  for (const entry of readdirSync(distlib, { withFileTypes: true })) {
+    if (!entry.isFile() || !DISTLIB_LAUNCHER_PATTERN.test(entry.name)) continue
+    if (!keep.has(entry.name.toLowerCase())) foreign.push(entry.name)
+  }
+  return foreign.sort()
+}
+
+/**
+ * Delete non-target pip distlib launchers from a materialized payload. Only
+ * files matching the known launcher template pattern are considered; other
+ * pip/distlib data is preserved. Targets other than Windows are a no-op.
+ * @returns {string[]} removed launcher filenames (sorted).
+ */
+export function pruneDistlibForeignLaunchers(sitePackages, platform, arch) {
+  const foreign = foreignDistlibLaunchers(sitePackages, platform, arch)
+  if (foreign.length === 0) return []
+  const distlib = path.join(sitePackages, 'pip', '_vendor', 'distlib')
+  for (const name of foreign) rmSync(path.join(distlib, name), { force: true })
+  return foreign
+}
+
 /**
  * 载荷完整性判定（发布腿与 build-sidecar 的 --require-python 共用；不联网）。
  * @returns {{ ok: boolean, state: 'complete'|'absent'|'incomplete', target: string|null, problems: string[] }}
@@ -975,6 +1111,19 @@ export function verifyPayload(dir) {
   const sitePackagesExists = existsSync(sitePackages)
   if (!sitePackagesExists) problems.push('缺 site-packages 目录：' + sitePackages)
   const distributions = sitePackagesExists ? listDirectories(sitePackages) : []
+  const distlibArch = typeof manifest.arch === 'string'
+    ? manifest.arch
+    : (typeof manifest.target === 'string' ? REGISTERED_TARGETS[manifest.target]?.arch : undefined)
+  if (platform === 'win32' && sitePackagesExists && typeof distlibArch === 'string') {
+    try {
+      const foreign = foreignDistlibLaunchers(sitePackages, platform, distlibArch)
+      if (foreign.length > 0) {
+        problems.push('site-packages pip/_vendor/distlib 含非目标架构 launcher：' + foreign.join(' / '))
+      }
+    } catch (error) {
+      problems.push('pip distlib launcher 架构核验失败：' + (error instanceof Error ? error.message : String(error)))
+    }
+  }
   const packages = manifest.pythonPackages
   if (packages === null || typeof packages !== 'object' || Array.isArray(packages) || Object.keys(packages).length === 0) {
     // 缺元数据不是「没有可核对的包」而是「无法证明载荷完整」——fail-closed，否则
@@ -1106,6 +1255,16 @@ export async function materialize(options) {
       )
       log('[python-payload] pnpm ' + copied.version + ' 已落位（prune ' + String(pruned.length)
         + ' 个 ' + plan.platform + '/' + plan.arch + ' 不匹配的原生包）')
+    }
+    const prunedTests = prunePrimaryRuntimePythonTests(path.join(staging, plan.sitePackages), lock)
+    for (const entry of prunedTests) {
+      if (entry.removed.length > 0) {
+        log('[python-payload] prune ' + entry.name + ' tests：' + entry.removed.join(', ') + '（RECORD −' + String(entry.rowsRemoved) + ' 行）')
+      }
+    }
+    const prunedDistlib = pruneDistlibForeignLaunchers(path.join(staging, plan.sitePackages), plan.platform, plan.arch)
+    if (prunedDistlib.length > 0) {
+      log('[python-payload] prune pip distlib 非目标 launcher：' + prunedDistlib.join(', '))
     }
     const manifest = payloadManifest(lock, target, { includeNode: options.includeNode === true, pnpm })
     writeFileSync(path.join(staging, 'runtime.json'), JSON.stringify(manifest, undefined, 2) + '\n')

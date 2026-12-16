@@ -43,6 +43,15 @@ export interface SessionTodoOpenTarget {
   readonly sessionId: string
 }
 
+/** Private preload ↔ main channel returning the current main-frame document id. */
+export const SESSION_TODO_DOCUMENT_CHANNEL = 'dsh-desktop:session-todo-document-id'
+
+/** Snapshot bound to the owning shell document generation (stored by main). */
+export interface SessionTodoSnapshotBinding {
+  readonly documentId: string
+  readonly snapshot: SessionTodoSnapshot
+}
+
 type UnknownRecord = Record<string, unknown>
 
 function isRecord(value: unknown): value is UnknownRecord {
@@ -91,6 +100,35 @@ export function parseSessionTodoSnapshot(payload: unknown): SessionTodoSnapshot 
     })
   }
   return { items, remaining }
+}
+
+/** Parse the private publish wrapper `{ documentId, snapshot }` sent by preload. */
+export function parseSessionTodoPublish(payload: unknown): SessionTodoSnapshotBinding | null {
+  if (!isRecord(payload)) return null
+  const documentId = payload.documentId
+  if (typeof documentId !== 'string' || documentId.length === 0 || documentId.length > 128) return null
+  const snapshot = parseSessionTodoSnapshot(payload.snapshot)
+  if (snapshot === null) return null
+  return { documentId, snapshot }
+}
+
+/** True only when the binding belongs to the current main-frame document. */
+export function sessionTodoDocumentMatches(
+  binding: SessionTodoSnapshotBinding | null,
+  documentId: string | null,
+): boolean {
+  return binding !== null && documentId !== null && binding.documentId === documentId
+}
+
+/** Tray click double-check: current document generation + still-current snapshot target. */
+export function sessionTodoSelectionAllowed(
+  binding: SessionTodoSnapshotBinding | null,
+  documentId: string | null,
+  target: SessionTodoOpenTarget,
+): boolean {
+  return sessionTodoDocumentMatches(binding, documentId)
+    && binding !== null
+    && sessionTodoSnapshotContains(binding.snapshot, target)
 }
 
 /** Collapse whitespace and cut to `limit` code points (Swift SessionTodoMenuItem.label). */

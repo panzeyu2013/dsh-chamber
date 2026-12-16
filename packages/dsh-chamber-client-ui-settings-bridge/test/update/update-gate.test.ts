@@ -9,7 +9,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  betaUpdatesSwitchState, isRestartCancellation, restartFailureView, updateCheckDisabled, updateCheckPlatformBlocked,
+  betaUpdatesRowVisible, betaUpdatesSwitchState, isRestartCancellation, restartFailureView,
+  restartTimeoutFailureStale, updateCheckDisabled, updateCheckPlatformBlocked,
   updateActionFailureView, updateIndicatorView, updateRestartAvailable, updateTechDetailsVisible,
 } from '../../src/client/update-gate.ts';
 import type { UpdatePhase, UpdateState } from '../../src/ambient/update-bridge.d.ts';
@@ -102,6 +103,15 @@ test('betaUpdatesSwitchState: 可用构建上开关 = 壳推送的生效通道�
   );
 });
 
+test('⟨G-06⟩ betaUpdatesRowVisible: 仅宿主明确支持运行期切换（Swift 有 feed）挂载；Windows Electron/旧主进程不挂载', () => {
+  assert.equal(betaUpdatesRowVisible({ betaUpdatesSupported: true }), true);
+  // Windows Electron 形状：通道由构建封签/环境变量决定、运行期不可切换 → 整行隐藏。
+  assert.equal(betaUpdatesRowVisible({ betaUpdatesSupported: false }), false);
+  // 旧主进程缺字段：按「不支持」读（与 debugSupported 同款非对称纪律）。
+  assert.equal(betaUpdatesRowVisible({}), false);
+  assert.equal(betaUpdatesRowVisible(undefined), false);
+});
+
 test('betaUpdatesSwitchState: v4 纯偏好——纯门不看安装版本后缀（beta 构建也是普通开关）', () => {
   // 门只收 update/supported 两个事实：版本后缀
   // 不再产生特殊态。源码锚：纯门里不得重新出现版本形状/后缀判定或 preview-build 态。
@@ -111,7 +121,7 @@ test('betaUpdatesSwitchState: v4 纯偏好——纯门不看安装版本后缀�
   assert.doesNotMatch(gate, /preview-build/, 'update-gate.ts 不得保留 preview-build 特殊态（v4）');
 });
 
-test('beta 订阅开关：UpdateSection 只做文案映射，决策走纯门，三个词条都被消费', () => {
+test('beta 订阅开关：UpdateSection 只做文案映射，决策走纯门，词条都被消费', () => {
   // 与「调试模式」行同款结构锚（没有渲染测试框架）：钉住接线与「无死词条 / 无特殊态」，
   // 行为面由上面的真值表覆盖。能力门读的是宿主事实 supported.betaUpdatesSupported。
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -119,11 +129,26 @@ test('beta 订阅开关：UpdateSection 只做文案映射，决策走纯门，�
   assert.match(updateSection, /status\?\.supported\.betaUpdatesSupported === true/);
   assert.match(updateSection, /betaUpdatesSwitchState\(\{ update, supported \}\)/);
   assert.match(updateSection, /applySettingsPatch\(\{ betaUpdates: next \}\)/);
-  assert.match(updateSection, /<BetaUpdatesRow t=\{t\} \/>/);
+  assert.match(updateSection, /betaUpdatesRowVisible\(status\?\.supported\) && <BetaUpdatesRow t=\{t\} \/>/);
   assert.doesNotMatch(updateSection, /updateBetaUpdatesPreviewBuild|preview-build/, 'v4 不得保留 beta 构建特殊态');
-  for (const key of ['updateBetaUpdatesLabel', 'updateBetaUpdatesDesc', 'updateBetaUpdatesUnsupported']) {
+  for (const key of ['updateBetaUpdatesLabel', 'updateBetaUpdatesDesc']) {
     assert.match(updateSection, new RegExp("t\\('" + key + "'"), key + ' 未被 UpdateSection 消费');
   }
+});
+
+test('⟨G-06⟩ UpdateSection: 不支持方不渲染 BetaUpdatesRow/禁用开关，误导性的「需要原生壳」文案已清理', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const updateSection = readFileSync(path.resolve(here, '../../src/client/UpdateSection.tsx'), 'utf8');
+  // BetaUpdatesRow 只有唯一挂载点，且被能力门短路：false 时整行不渲染（自然没有禁用开关）。
+  assert.equal([...updateSection.matchAll(/<BetaUpdatesRow\b/g)].length, 1, 'BetaUpdatesRow 只应有唯一条件挂载点');
+  assert.match(updateSection, /\{betaUpdatesRowVisible\(status\?\.supported\) && <BetaUpdatesRow t=\{t\} \/>\}/);
+  // 误导文案与旧分支已删除：组件不再消费、双语字典不再保留死键。
+  assert.doesNotMatch(updateSection, /updateBetaUpdatesUnsupported/);
+  assert.equal('updateBetaUpdatesUnsupported' in zh, false);
+  assert.equal('updateBetaUpdatesUnsupported' in en, false);
+  // Swift 支持形状仍走原开关语义：词条与描述保留。
+  assert.match(updateSection, /t\('updateBetaUpdatesLabel'\)/);
+  assert.match(updateSection, /t\('updateBetaUpdatesDesc'\)/);
 });
 
 test('原生壳 blocked reason：分类、跨包锁步与未知原因诚实透传（2026-09 模块评审 E）', () => {
@@ -259,6 +284,39 @@ test('⟨P20-B⟩ UpdateSection: 用户取消任务保护（update-tasks-cancell
   assert.ok(fullscreen > cancelReturn, 'fullscreen-timeout 分支必须保留在取消分支之后');
   assert.ok(warn > fullscreen, '非取消拒绝仍写 console 拒绝');
   assert.ok(actionFailure > warn, '非取消拒绝仍写 actionFailure');
+});
+
+test('⟨P2-1⟩ restartTimeoutFailureStale: installing / 取消回 downloaded / 失败推送使 timeout 拒绝行过期', () => {
+  assert.equal(restartTimeoutFailureStale(null), false);
+  // 进入 installing：安装流程实际在推进（Windows 授权/prepare 或 Sparkle 安装），旧 timeout 过期。
+  assert.equal(restartTimeoutFailureStale({ phase: 'installing' }), true);
+  // 授权取消回 downloaded（无新 restartFailureText）或失败回 downloaded+restartFailureText。
+  assert.equal(restartTimeoutFailureStale({ phase: 'downloaded' }), true);
+  assert.equal(restartTimeoutFailureStale({ phase: 'downloaded', restartFailureText: 'task prepare failed' }), true);
+  // 失败/结束相位。
+  assert.equal(restartTimeoutFailureStale({ phase: 'error' }), true);
+  assert.equal(restartTimeoutFailureStale({ phase: 'up-to-date' }), true);
+  // 普通检查/下载相位不是安装流程推进/结束的证据：不擅自清 timeout 文案。
+  for (const phase of ['idle', 'checking', 'available', 'downloading'] as const) {
+    assert.equal(restartTimeoutFailureStale({ phase }), false, phase);
+  }
+});
+
+test('⟨P2-1⟩ UpdateSection: 只清 timeout 类拒绝（installing/cancel/失败推送），其他拒绝保持', () => {
+  assert.match(updateSectionSource, /if \(!restartTimeoutFailureStale\(update\)\) return/);
+  assert.match(updateSectionSource, /setActionFailure\(prev => \(prev !== null && updateActionFailureView\(prev\) === 'timeout' \? null : prev\)\)/);
+  // 离开已观测的 installing（取消/失败回 downloaded）也解除 busy，允许重试。
+  assert.match(updateSectionSource, /sawInstalling\.current && update\.phase !== 'installing'/);
+  assert.match(updateSectionSource, /sawInstalling\.current = false\s*setBusyKind\(null\)/);
+});
+
+test('⟨P2-1⟩ update-store: restart invoke race is attempt-scoped, cancelled on installing push, cleared on leaving installing', () => {
+  const storeSource = readClientSource('update-store.ts');
+  assert.match(storeSource, /withRestartInvokeTimeout\(owner, api\.restartAndInstall\(revision\)\)/);
+  assert.match(storeSource, /if \(state\.phase === 'installing'\) restartInFlight\.cancelInvokeTimeout\?\.\(\)/);
+  assert.match(storeSource, /wasInstalling && state\.phase !== 'installing'/);
+  // 下载路径保持原有的 15s 竞速（P2-1 只改 restart）。
+  assert.match(storeSource, /withInvokeTimeout\(api\.download\(revision\)\)/);
 });
 
 test('⟨P02⟩ updateIndicatorView: 未水合 / 窄栏 / idle / up-to-date / error 一律不渲染', () => {

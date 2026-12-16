@@ -58,6 +58,54 @@ final class SessionTodoStatusMenuTests: XCTestCase {
         XCTAssertTrue(showedWindow)
     }
 
+    /// A 桥共享 payload 为 `{ documentId, snapshot }`（与 Windows preload.cts 同形）。
+    /// wrapper.documentId 必须与 envelope documentId 一致；旧裸 snapshot/malformed
+    /// wrapper 一律 fail-closed（nil），交由调用方回 false。
+    @MainActor
+    func testPublishWrapperRequiresMatchingEnvelopeDocumentIdAndRejectsLegacyPayloads() {
+        let snapshot = Self.snapshot([Self.item("session")])
+        let valid = AnyCodable.object([
+            "documentId": .string("doc-1"),
+            "snapshot": snapshot,
+        ])
+        XCTAssertEqual(
+            MainWindowController.sessionTodoPublishSnapshot(from: valid, envelopeDocumentId: "doc-1"),
+            snapshot)
+
+        let rejected: [AnyCodable?] = [
+            snapshot,  // 旧直接 snapshot（无 wrapper）
+            nil,
+            .null,
+            .object(["documentId": .string("doc-2"), "snapshot": snapshot]),  // 跨文档
+            .object(["documentId": .string("doc-1")]),  // 缺 snapshot
+            .object(["documentId": .number(1), "snapshot": snapshot]),  // 非字符串
+            .object(["documentId": .string(""), "snapshot": snapshot]),  // 空
+            .object(["documentId": .string(String(repeating: "a", count: 129)), "snapshot": snapshot]),
+            .array([valid]),
+        ]
+        for payload in rejected {
+            XCTAssertNil(
+                MainWindowController.sessionTodoPublishSnapshot(from: payload, envelopeDocumentId: "doc-1"),
+                "malformed/mismatched sessionTodo wrapper 必须 fail-closed")
+        }
+        XCTAssertNil(
+            MainWindowController.sessionTodoPublishSnapshot(from: valid, envelopeDocumentId: ""),
+            "empty envelope documentId 必须拒绝")
+
+        // wrapper 合法但 snapshot 本身不合法：helper 交付后仍由 publish 拒绝（整体 false）。
+        let statusMenu = SessionTodoStatusMenu(showWindow: {}, openSession: { _, _ in })
+        let malformedSnapshot = AnyCodable.object(["items": .array([.null]), "remaining": .number(0)])
+        let wrappedMalformed = AnyCodable.object([
+            "documentId": .string("doc-1"),
+            "snapshot": malformedSnapshot,
+        ])
+        guard
+            let decoded = MainWindowController.sessionTodoPublishSnapshot(
+                from: wrappedMalformed, envelopeDocumentId: "doc-1")
+        else { return XCTFail("wrapper 解码应通过，由 publish 校验 snapshot") }
+        XCTAssertFalse(statusMenu.publish(decoded, documentId: "doc-1"))
+    }
+
     private static func item(_ sessionId: String) -> AnyCodable {
         .object([
             "sourceId": .string("local"), "sourceFingerprint": .string("local"),

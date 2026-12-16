@@ -248,6 +248,76 @@ final class PageFactsReconcileGuardTests: XCTestCase {
             "旧顺序（frameInfo 优先）必须已被移除")
     }
 
+    /// 渲染器诊断尾与页面事实共用同源门：SPA pushState/replaceState 后 live URL
+    /// /api/i/1?x=1#f 仍是同源主文档，诊断消息必须继续被接收；旧实现用严格的
+    /// isTrustedDocument(frameInfo.request.url) 会在常见路由后静默丢全部诊断。
+    func testDiagnosticTailAcceptsSameOriginAfterSpaNavigation() {
+        let name = "dshChamberRendererDiagnostic"
+        // pushState 后 webView.url 是非根路径；frameInfo 可能仍是旧根 URL。
+        XCTAssertTrue(
+            RendererDiagnosticTail.accepts(
+                messageName: name, isMainFrame: true,
+                webViewURL: "http://127.0.0.1:17520/api/i/1?x=1#f",
+                frameRequestURL: "http://127.0.0.1:17520/",
+                expectedOrigin: origin))
+        // 反向陈旧：live URL 是根文档时，frameInfo 的旧路由不能把它拒掉/替换。
+        XCTAssertTrue(
+            RendererDiagnosticTail.accepts(
+                messageName: name, isMainFrame: true,
+                webViewURL: "http://127.0.0.1:17520/",
+                frameRequestURL: "http://169.254.169.254/latest",
+                expectedOrigin: origin))
+        // webView 缺席（测试桩/进程终止）才用 frameInfo 兜底。
+        XCTAssertTrue(
+            RendererDiagnosticTail.accepts(
+                messageName: name, isMainFrame: true,
+                webViewURL: nil, frameRequestURL: "http://127.0.0.1:17520/page",
+                expectedOrigin: origin))
+        XCTAssertFalse(
+            RendererDiagnosticTail.accepts(
+                messageName: name, isMainFrame: true,
+                webViewURL: "about:blank", frameRequestURL: "http://127.0.0.1:17520/",
+                expectedOrigin: origin))
+        XCTAssertFalse(
+            RendererDiagnosticTail.accepts(
+                messageName: name, isMainFrame: true,
+                webViewURL: "blob:http://127.0.0.1:17520/abc", frameRequestURL: nil,
+                expectedOrigin: origin))
+        XCTAssertFalse(
+            RendererDiagnosticTail.accepts(
+                messageName: name, isMainFrame: true,
+                webViewURL: "http://127.0.0.1:17521/", frameRequestURL: nil,
+                expectedOrigin: origin))
+        XCTAssertFalse(
+            RendererDiagnosticTail.accepts(
+                messageName: name, isMainFrame: true,
+                webViewURL: origin + "/", frameRequestURL: nil, expectedOrigin: nil))
+        XCTAssertFalse(
+            RendererDiagnosticTail.accepts(
+                messageName: "dshChamberOther", isMainFrame: true,
+                webViewURL: origin + "/", frameRequestURL: nil, expectedOrigin: origin))
+        XCTAssertFalse(
+            RendererDiagnosticTail.accepts(
+                messageName: name, isMainFrame: false,
+                webViewURL: origin + "/", frameRequestURL: nil, expectedOrigin: origin))
+    }
+
+    /// 接线锁：诊断 handler 必须以 message.webView?.url 为主来源、frameInfo 仅兜底，
+    /// 且不再把严格 A 桥壳文档门用在诊断通道。
+    func testDiagnosticTailHandlerWiresWebViewURLFirst() throws {
+        let tailSource = try source("Sources/DSHChamber/RendererDiagnosticTail.swift")
+        XCTAssertTrue(tailSource.contains("Self.accepts("), "诊断 handler 必须走统一准入函数")
+        XCTAssertTrue(
+            tailSource.contains("webViewURL: message.webView?.url?.absoluteString"),
+            "诊断 handler 必须以 message.webView?.url 为主来源")
+        XCTAssertTrue(
+            tailSource.contains("frameRequestURL: message.frameInfo.request.url?.absoluteString"),
+            "frameInfo.request.url 只能作兜底来源传入")
+        XCTAssertFalse(
+            tailSource.contains("TrustGuard.isTrustedDocument("),
+            "诊断通道不得再使用严格壳文档门（pushState 后会断链）")
+    }
+
     /// lang 的纯防御上限——阈值是**字面量 256**，超界字符串一律忽略、保留
     /// 旧值、不构成事实；合法长标签（BCP-47 全形态）与边界值语义不变。
     /// 阈值与"合法标签不被误伤"都用字面量钉住，边界不从常量自身导出。

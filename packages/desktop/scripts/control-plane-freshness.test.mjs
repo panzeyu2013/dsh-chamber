@@ -224,7 +224,7 @@ test('the Electron main runtime closure never resolves the TS-only wire package'
     'main closure gained a bare package dependency: declare it for packaging and verify it in verify-windows-pack',
   )
   assert.equal(seen.has(join(packageDir, 'local-recovery-diagnostics.ts')), false,
-    'main must use the wire-free installed-diagnostic-host-args leaf; local-recovery-diagnostics is sidecar/compiled-bundle only')
+    'main must use wire-free top-level leaves; local-recovery-diagnostics is the sidecar compatibility re-export')
   // electron-builder's files globs must ship every desktop file the main closure
   // reaches (top-level *.ts, electron/**/*.ts, built dist/**/*).
   for (const file of seen) {
@@ -236,6 +236,84 @@ test('the Electron main runtime closure never resolves the TS-only wire package'
   assert.match(wiringSource, /import \{ installedDiagnosticHostArgs \} from '\.\.\/\.\.\/installed-diagnostic-host-args\.ts'/)
   const leafSource = readFileSync(join(packageDir, 'installed-diagnostic-host-args.ts'), 'utf8')
   assert.doesNotMatch(stripComments(leafSource), /@dsh-chamber\/dsh-chamber-wire/)
+})
+
+test('the main-safe local recovery observer closure is wire-free and packaging-safe', () => {
+  const observerFile = join(packageDir, 'local-recovery-observer.ts')
+  const seen = new Set()
+  const forbidden = []
+  const bareSpecifiers = new Set()
+  function resolveRelativeFile(from, specifier) {
+    const base = resolve(dirname(from), specifier)
+    for (const candidate of [base, `${base}.ts`, `${base}.cts`, `${base}.mts`, `${base}.mjs`, join(base, 'index.ts')]) {
+      try {
+        readFileSync(candidate)
+        if (!candidate.endsWith('/')) return candidate
+      } catch { /* try next */ }
+    }
+    return null
+  }
+  function runtimeSpecifiersOf(file) {
+    const code = stripComments(readFileSync(file, 'utf8'))
+    const specs = []
+    let match
+    const staticRe = /(?:^|\n)[ \t]*(import|export)\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g
+    while ((match = staticRe.exec(code)) !== null) {
+      if (/^type\s/.test(match[2].trim())) continue
+      if (match[1] === 'import' && /\brequire\s*\(/.test(match[2])) continue
+      specs.push(match[3])
+    }
+    const sideEffectRe = /(?:^|\n)[ \t]*import\s+['"]([^'"]+)['"]/g
+    while ((match = sideEffectRe.exec(code)) !== null) specs.push(match[1])
+    const dynamicRe = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+    while ((match = dynamicRe.exec(code)) !== null) specs.push(match[1])
+    return specs
+  }
+  function visit(file) {
+    if (seen.has(file)) return
+    seen.add(file)
+    for (const specifier of runtimeSpecifiersOf(file)) {
+      if (specifier.startsWith('node:')) continue
+      if (!specifier.startsWith('.')) {
+        bareSpecifiers.add(specifier)
+        continue
+      }
+      const target = resolveRelativeFile(file, specifier)
+      if (target === null) {
+        forbidden.push(`${file} -> ${specifier} (unresolved)`)
+        continue
+      }
+      if (target.endsWith('/control-plane-module.ts') || target.endsWith('/local-recovery-diagnostics.ts')) {
+        forbidden.push(`${file} -> ${specifier}`)
+        continue
+      }
+      if (!target.startsWith(packageDir) || target.includes(`${packageDir}/test/`)) {
+        forbidden.push(`${file} -> ${specifier} (outside desktop runtime)`)
+        continue
+      }
+      visit(target)
+    }
+  }
+  visit(observerFile)
+  assert.ok(seen.has(join(packageDir, 'recovery-evidence.ts')), 'observer must share the recovery-evidence leaf')
+  assert.deepEqual([...bareSpecifiers].sort(), [],
+    'local-recovery-observer closure must not gain a bare dependency (wire, control-plane, electron, ...)')
+  assert.deepEqual(forbidden, [],
+    'local-recovery-observer closure must stay wire-free and must not reach control-plane-module or the legacy sidecar entry')
+  for (const file of seen) {
+    const rel = relative(packageDir, file).split(sep).join('/')
+    assert.match(rel, /^(?:electron\/.+\.(?:ts|cts)|[^/]+\.(?:ts|cts|mjs))$/u,
+      `main-safe observer file is outside electron-builder files globs: ${rel}`)
+    const source = stripComments(readFileSync(file, 'utf8'))
+    assert.doesNotMatch(source, /@dsh-chamber\/dsh-chamber-wire/u,
+      `${rel} must not even type-import the TS-only wire package`)
+    assert.doesNotMatch(source, /control-plane-module/u, `${rel} must stay independent of control-plane-module`)
+  }
+  const legacySource = stripComments(readFileSync(join(packageDir, 'local-recovery-diagnostics.ts'), 'utf8'))
+  assert.match(legacySource, /export \* from '\.\/local-recovery-observer\.ts'/,
+    'legacy sidecar entry must only re-export the main-safe observer')
+  assert.doesNotMatch(legacySource, /@dsh-chamber\/dsh-chamber-wire|control-plane-module/u,
+    'legacy sidecar entry must not carry a second implementation or wire/control-plane dependency')
 })
 
 test('a failure after esbuild writes a candidate preserves the published control plane and manifest', async t => {

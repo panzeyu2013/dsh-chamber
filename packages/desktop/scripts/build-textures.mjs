@@ -9,6 +9,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { nativeTextureRecord, nativeTextureRecordPath, sha256File } from './native-texture-records.mjs'
 
 const root = fileURLToPath(new URL('../../../vendor/harness-checkout/', import.meta.url))
 const hop = join(root, 'apps/desktop/native/shared-texture')
@@ -60,7 +61,7 @@ export function textureBuildPlan(out, arch, include) {
       '-o',
       addon,
     ]
-    return { addon, args }
+    return { name, addon, args }
   })
   const record = textureRecord('darwin-' + arch, protocolVersion)
   return { commands, record }
@@ -281,16 +282,27 @@ export function buildWindowsTextures(out, arch = process.arch, options = {}) {
       if (result.error) throw result.error
       if (result.status !== 0) throw new Error(tool + ' failed to build Windows shared textures')
     }
+    if (!existsSync(license)) throw new Error(`Missing shared-texture license: ${license}`)
+    if (!existsSync(delayLoadLicense)) throw new Error(`Missing delay-load license: ${delayLoadLicense}`)
     mkdirSync(out, { recursive: true })
-    rmSync(join(out, 'frame-forwarding.json'), { force: true })
+    for (const command of commands) rmSync(nativeTextureRecordPath(out, command.name), { force: true })
     run('lib.exe', nodeLibrary.args)
     for (const command of commands) {
       run('cl.exe', command.args)
       if (!existsSync(command.addon)) throw new Error(`Missing Windows shared texture addon: ${command.addon}`)
     }
     copyFileSync(license, join(out, 'frame-forwarding.LICENSE'))
-    if (existsSync(delayLoadLicense)) copyFileSync(delayLoadLicense, join(out, 'win-delay-load.LICENSE'))
-    writeFileSync(join(out, 'frame-forwarding.json'), JSON.stringify(record, null, 2) + '\n')
+    copyFileSync(delayLoadLicense, join(out, 'win-delay-load.LICENSE'))
+    for (const command of commands) {
+      const addonRecord = nativeTextureRecord({
+        name: command.name,
+        platform: record.platform,
+        sha256: sha256File(command.addon),
+        protocolVersion: record.protocolVersion,
+        capabilities: record.capabilities,
+      })
+      writeFileSync(nativeTextureRecordPath(out, command.name), JSON.stringify(addonRecord, null, 2) + '\n')
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -308,13 +320,22 @@ export function buildTextures(out, arch = process.arch, options = {}) {
     if (result.status !== 0) throw new Error(tool + ' failed to build macOS shared textures')
   }
   mkdirSync(out, { recursive: true })
-  rmSync(join(out, 'frame-forwarding.json'), { force: true })
+  for (const { name } of commands) rmSync(nativeTextureRecordPath(out, name), { force: true })
   for (const { addon, args } of commands) {
     run('xcrun', ['clang++', ...args])
     run('codesign', ['--force', '--sign', '-', addon])
   }
   copyFileSync(join(receiver, 'LICENSE'), join(out, 'frame-forwarding.LICENSE'))
-  writeFileSync(join(out, 'frame-forwarding.json'), JSON.stringify(record, null, 2) + '\n')
+  for (const { name, addon } of commands) {
+    const addonRecord = nativeTextureRecord({
+      name,
+      platform: record.platform,
+      sha256: sha256File(addon),
+      protocolVersion: record.protocolVersion,
+      capabilities: record.capabilities,
+    })
+    writeFileSync(nativeTextureRecordPath(out, name), JSON.stringify(addonRecord, null, 2) + '\n')
+  }
 }
 
 function parseCliArgs(argv) {

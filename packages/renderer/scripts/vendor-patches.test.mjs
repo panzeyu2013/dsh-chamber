@@ -72,6 +72,7 @@ const FILES = {
   foldHidden: VENDOR + 'dsh-client-ui-chat/src/client/chat/searchable-hidden.ts',
   markdown: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
   account: VENDOR + 'dsh-client-ui-settings-account/src/client/index.ts',
+  models: VENDOR + 'dsh-client-ui-settings-models/src/client/index.ts',
   generalSettings: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
   generalSettingsCss: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
   layoutIndex: VENDOR + 'dsh-client-ui-layout/src/client/index.ts',
@@ -81,6 +82,7 @@ const FILES = {
   nodeView: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx',
   chatView: VENDOR + 'dsh-client-ui-chat/src/client/chat/ChatView.tsx',
   upload: VENDOR + 'dsh-client-file-upload/src/client/runtime.ts',
+  fileDragIndex: VENDOR + 'dsh-client-ui-file-drag/src/client/index.ts',
   presentOpen: VENDOR + 'dsh-client-ui-deliverables/src/client/present-open.ts',
   deliverablesIndex: VENDOR + 'dsh-client-ui-deliverables/src/client/index.ts',
   fileMenus: VENDOR + 'dsh-client-ui-file-actions/src/client/context-menus.tsx',
@@ -135,6 +137,7 @@ const IDS = {
   // reports is normally the SUBMODULE path (this is the form that matters).
   markdownReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/AssistantMarkdown.tsx',
   accountReal: '/x/vendor/harness-checkout/packages/client/ui-settings-account/src/client/index.ts',
+  modelsReal: '/x/vendor/harness-checkout/packages/client/ui-settings-models/src/client/index.ts',
   generalSettings: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.tsx',
   generalSettingsCss: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.module.css',
   attachmentDropReal: '/x/vendor/harness-checkout/packages/client/ui-attachment/src/client/drop-events.ts',
@@ -143,6 +146,8 @@ const IDS = {
   nodeView: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx',
   chatViewReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/ChatView.tsx',
   uploadReal: '/x/vendor/harness-checkout/packages/client/file-upload/src/client/runtime.ts',
+  fileDragIndex: '/x/vendor/harness-checkout/packages/client/ui-file-drag/src/client/index.ts',
+  fileDragIndexLinked: '/x/node_modules/@deepseek-ai/dsh-client-ui-file-drag/src/client/index.ts',
   presentOpen: '/x/vendor/harness-checkout/packages/client/ui-deliverables/src/client/present-open.ts',
   deliverablesIndex: '/x/vendor/harness-checkout/packages/client/ui-deliverables/src/client/index.ts',
   fileMenus: '/x/vendor/harness-checkout/packages/client/ui-file-actions/src/client/context-menus.tsx',
@@ -2953,6 +2958,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-conversation/src/client/conversation/assembler.ts', key: 'trajectoryAssembler', real: IDS.trajectoryAssembler, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx', key: 'markdown', real: IDS.markdownReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts', key: 'account', real: IDS.accountReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-settings-models/src/client/index.ts', key: 'models', real: IDS.modelsReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx', key: 'generalSettings', real: IDS.generalSettings, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css', key: 'generalSettingsCss', real: IDS.generalSettingsCss, loader: 'css', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx', key: 'nodeView', real: IDS.nodeView, loader: 'tsx', route: '' },
@@ -2961,6 +2967,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-scroll.ts', key: 'chatScroll', real: IDS.chatScroll, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/use-chat-navigation.ts', key: 'chatNavigation', real: IDS.chatNavigation, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-file-upload/src/client/runtime.ts', key: 'upload', real: IDS.uploadReal, loader: 'ts', route: 'api/session.uploadFileBinary' },
+    { vendorFile: 'dsh-client-ui-file-drag/src/client/index.ts', key: 'fileDragIndex', real: IDS.fileDragIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-session-log-export/src/client/controller.ts', key: 'exportController', real: IDS.exportController, loader: 'ts', route: 'api/session.export' },
     { vendorFile: 'dsh-session-log-export/src/client/index.ts', key: 'exportIndex', real: IDS.exportIndex, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-deliverables/src/client/present-open.ts', key: 'presentOpen', real: IDS.presentOpen, loader: 'ts', route: 'api/present.host' },
@@ -6611,4 +6618,144 @@ test('staged-window text is assembled from the inject source, not a copied table
       'generated replace must be exactly the inject region edit-' + index)
   }
   assert.match(generator.STAGED_INJECT_SOURCE, /chamber patch: staged-window/u)
+})
+
+test('official web account login closure patches are local-only and open the authorize URL via the external window route', () => {
+  const accountPatched = applyVendorPatches(IDS.accountReal, readFileSync(FILES.account, 'utf8'))
+  assert.ok(accountPatched, 'account patch applies at the real submodule id')
+  for (const marker of [
+    `const chamberInstanceId = ctx.get('chamberInstanceId', false)`,
+    `const chamberAccountLocal = chamberInstanceId === 'local'`,
+    `if (!chamberAccountLocal) {`,
+    `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.models.sign-in'`,
+    `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher'`,
+    `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => {`,
+    `const openChamberAuthorizeUrl = (view: AccountUpdate['state'] | undefined): void => {`,
+    `if (chamberInstanceId !== 'local' || !desktop) return`,
+    `window.open(destination, '_blank', 'noopener,noreferrer')`,
+    `attempt.id === openedAuthorizeAttempt`,
+    `if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return`,
+    `openChamberAuthorizeUrl(view)`,
+  ]) assert.ok(accountPatched.code.includes(marker), marker)
+  const newline = String.fromCharCode(10)
+  const gateLines = accountPatched.code.split(newline).filter(line =>
+    line.includes(`const chamberInstanceId = ctx.get('chamberInstanceId', false)`) || line.includes(`const chamberAccountLocal =`))
+  assert.equal(gateLines.length, 2, 'the account source gate is a two-line derivation')
+  const gateOf = new Function('ctx', [...gateLines, 'return chamberAccountLocal'].join(newline))
+  assert.equal(gateOf({ get: () => undefined }), false, 'a missing chamberInstanceId is non-local (fail-closed)')
+  assert.equal(gateOf({ get: () => 'local' }), true, 'the local source may sign in')
+  assert.equal(gateOf({ get: () => 'ssh-box' }), false, 'a remote SSH source is refused')
+  assert.equal(gateOf({ get: () => 'http-box' }), false, 'a remote HTTP source is refused')
+  const modelsPatched = applyVendorPatches(IDS.modelsReal, readFileSync(FILES.models, 'utf8'))
+  assert.ok(modelsPatched, 'models patch applies at the real submodule id')
+  for (const marker of [
+    `const chamberLocalOnboarding = chamberInstanceId === 'local'`,
+    `getSnapshot: () => (!nativeShell || chamberLocalOnboarding) && (config.credentialOnboarding.get() ?? ABSENT_CREDENTIAL_ONBOARDING)`,
+  ]) assert.ok(modelsPatched.code.includes(marker), marker)
+})
+
+test('F17 ui-file-drag adds the local sourceId only to native resource requests from the local instance', async () => {
+  const source = readFileSync(FILES.fileDragIndex, 'utf8')
+  const patched = applyVendorPatches(IDS.fileDragIndex, source)
+  assert.notEqual(patched, undefined, 'the ui-file-drag entry patch applies at the real submodule id')
+  const linked = applyVendorPatches(IDS.fileDragIndexLinked, source)
+  assert.equal(linked?.code, patched.code, 'the @deepseek-ai id form selects the same patch')
+  assert.ok(patched.code.includes(`const chamberInstanceId = ctx.get('chamberInstanceId', false)`),
+    'the plugin entry reads the per-entry chamberInstanceId from its own context')
+  assert.ok(patched.code.includes('new FileTransfers(chamberFileDragDesktop(desktop, chamberInstanceId), reportFailure)'),
+    'the transfer owner receives the sourceId-bound desktop bridge')
+  const chamberFileDragDesktop = evaluateSlice(patched.code, {
+    from: 'function chamberFileDragDesktop',
+    to: '/** @param ctx - client plugin context carrying slots and locale. */',
+    binding: 'chamberFileDragDesktop',
+  })
+  const calls = []
+  const desktop = {
+    prepare: async (request, requestId) => { calls.push({ op: 'prepare', request, requestId }); return 'handle' },
+    cancel: requestId => calls.push({ op: 'cancel', requestId }),
+    start: async handle => { calls.push({ op: 'start', handle }); return true },
+    release: handle => calls.push({ op: 'release', handle }),
+  }
+  const resource = {
+    kind: 'resource',
+    address: 'dsh-resource://file/session/s1/report.pdf',
+    name: 'report.pdf',
+    mediaType: 'application/pdf',
+    sha256: 'a'.repeat(64),
+    size: 3,
+  }
+  const bytes = { kind: 'bytes', bytes: new Uint8Array([1, 2]), name: 'a.txt', mediaType: 'text/plain' }
+  const local = chamberFileDragDesktop(desktop, 'local')
+  assert.notEqual(local, desktop, 'the local instance wraps the desktop bridge')
+  await local.prepare(resource, 'r1')
+  const resourceCall = calls.at(-1)
+  assert.equal(resourceCall.requestId, 'r1')
+  assert.equal(resourceCall.request.kind, 'resource')
+  assert.equal(resourceCall.request.address, resource.address)
+  assert.equal(resourceCall.request.name, 'report.pdf')
+  assert.equal(resourceCall.request.mediaType, 'application/pdf')
+  assert.equal(resourceCall.request.sha256, 'a'.repeat(64))
+  assert.equal(resourceCall.request.size, 3)
+  assert.equal(resourceCall.request.sourceId, 'local', 'the local resource borrow carries sourceId local')
+  assert.equal(resource.sourceId, undefined, 'the UI-owned source object is not mutated')
+  await local.prepare(bytes, 'r2')
+  assert.deepEqual(calls.at(-1).request, bytes, 'byte requests keep the upstream shape without sourceId')
+  assert.equal(calls.at(-1).request.sourceId, undefined)
+  await local.start('handle')
+  local.cancel('r3')
+  local.release('handle')
+  const control = calls.slice(-3)
+  assert.deepEqual(control.map(call => call.op), ['start', 'cancel', 'release'])
+  assert.equal(control[1].requestId, 'r3')
+  assert.equal(control[2].handle, 'handle')
+  for (const value of [undefined, false, '', 'dsh-box', 'ssh-box', 0]) {
+    assert.equal(chamberFileDragDesktop(desktop, value), desktop, 'non-local/unknown instance keeps the upstream bridge: ' + String(value))
+  }
+  const remote = chamberFileDragDesktop(desktop, 'dsh-box')
+  await remote.prepare(resource, 'r4')
+  assert.equal(calls.at(-1).request.sourceId, undefined, 'remote resource requests never forge sourceId local')
+  assert.equal(chamberFileDragDesktop(undefined, 'local'), undefined)
+  const transfersPath = VENDOR + 'dsh-client-ui-file-drag/src/client/transfers.ts'
+  const transfersSource = readFileSync(transfersPath, 'utf8')
+  const bundled = await esbuild.build({
+    stdin: { contents: transfersSource, resolveDir: dirname(transfersPath), sourcefile: 'transfers.ts', loader: 'ts' },
+    bundle: true, write: false, format: 'cjs', platform: 'node', logLevel: 'silent',
+    external: ['@deepseek-ai/dsh-util-file-drag', '@deepseek-ai/dsh-util-crypto'],
+  })
+  const loaded = { exports: {} }
+  const requireStub = name => {
+    if (name === '@deepseek-ai/dsh-util-file-drag') {
+      return { FILE_DRAG_TOKEN_TYPE: 'application/x-dsh-file', resolveDragFileName: request => request.name ?? 'file' }
+    }
+    if (name === '@deepseek-ai/dsh-util-crypto') return { randomUUID: () => 'request-id' }
+    throw new Error('unexpected transfer dependency: ' + name)
+  }
+  new Function('require', 'module', 'exports', bundled.outputFiles[0].text)(requireStub, loaded, loaded.exports)
+  const { FileTransfers } = loaded.exports
+  const prepared = []
+  const native = {
+    prepare: async (request, requestId) => {
+      prepared.push({ request, requestId })
+      if (request.kind === 'resource') return request.sourceId === 'local' ? 'borrow-handle' : undefined
+      return 'bytes-handle'
+    },
+    cancel: () => {},
+    start: async () => true,
+    release: () => {},
+  }
+  const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'application/pdf' })
+  const dragSource = { kind: 'blob', blob, name: 'report.pdf', mediaType: 'application/pdf', resourceAddress: 'dsh-resource://file/session/s1/report.pdf' }
+  const localTransfers = new FileTransfers(chamberFileDragDesktop(native, 'local'), () => {})
+  await localTransfers.prepare(dragSource, new AbortController().signal)
+  assert.equal(prepared.length, 1)
+  assert.equal(prepared[0].request.kind, 'resource')
+  assert.equal(prepared[0].request.sourceId, 'local', 'the real FileTransfers resource request reaches the native bridge with sourceId local')
+  prepared.length = 0
+  const remoteTransfers = new FileTransfers(chamberFileDragDesktop(native, 'dsh-box'), () => {})
+  await remoteTransfers.prepare(dragSource, new AbortController().signal)
+  assert.deepEqual(prepared.map(call => call.request.kind), ['resource', 'bytes'], 'a remote miss without sourceId falls back to bytes')
+  assert.equal(prepared[0].request.sourceId, undefined, 'the remote resource request carries no sourceId')
+  assert.equal(prepared[1].request.sourceId, undefined, 'the bytes fallback carries no sourceId')
+  localTransfers.dispose()
+  remoteTransfers.dispose()
 })

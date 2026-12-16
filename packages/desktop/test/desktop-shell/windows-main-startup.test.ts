@@ -212,6 +212,14 @@ test('Windows single instance, protocol registration and second-instance argv de
   const secondAt = main.indexOf("app.on('second-instance', (_event, commandLine) => {")
   assert.ok(secondAt > lockAt, 'second-instance is registered only by the lock owner')
   assert.match(main, /if \(!gotTheLock\) \{\s*app\.quit\(\);\s*\} else \{/)
+  // F15 single-writer: shell.log configure happens only in the lock-owner branch; the
+  // losing second instance exits without opening/rotating the shared log.
+  assert.doesNotMatch(main.slice(0, lockAt), /shellLog\.configure\(/,
+    'shell.log must not be configured before requestSingleInstanceLock')
+  const configureAt = main.indexOf("shellLog.configure(app.getPath('userData'))")
+  assert.ok(configureAt > lockAt, 'shell.log configure happens only after the single-instance lock')
+  assert.match(main.slice(lockAt, secondAt),
+    /if \(!gotTheLock\) \{\s*app\.quit\(\);\s*\} else \{[\s\S]*?shellLog\.configure\(app\.getPath\('userData'\)\);/)
   const second = balancedBlock(main, secondAt)
   assert.match(second, /const urls = scanDeepLinkUrls\(commandLine\);/)
   assert.match(second, /if \(urls\.length === 0\) \{\s*showMainWindow\(\);\s*return;\s*\}/)
@@ -234,4 +242,25 @@ test('Windows single instance, protocol registration and second-instance argv de
   const leaseAt = readyBlock.indexOf('acquireHostRootLease(runtimeBaseDir,')
   assert.ok(leaseAt >= 0, 'host-root lease is acquired inside whenReady')
   assert.ok(leaseAt < windowAt, 'host-root lease is taken before the window loads')
+})
+
+test('G3 cold-start dsh-chamber://open is buffered in a bounded queue until window/IPC readiness', () => {
+  assert.match(shellCore, /const MAX_PENDING_OPEN_INTENTS = 64/,
+    'open intent wait queue is bounded (64)')
+  assert.match(shellCore, /const pendingOpenIntents: string\[\] = \[\]/)
+  assert.match(shellCore, /if \(openIntentDrainReady && typeof focusMainWindowLeaf === 'function'\) \{\s*focusOpenWindow\(\)\s*return\s*\}/,
+    'after readiness open intents focus immediately')
+  assert.match(shellCore, /if \(pendingOpenIntents\.length >= MAX_PENDING_OPEN_INTENTS\) \{\s*pendingOpenIntents\.shift\(\)\s*console\.warn\([^\n]*open 深链等待队列已满/,
+    'full queue drops the oldest pending open intent with a loud warning')
+  assert.match(shellCore, /pendingOpenIntents\.push\(rawUrl\)/,
+    'cold-start open intents enqueue instead of being loudly rejected')
+  assert.match(shellCore, /export function drainDeepLinkLaunches\(\): void \{\s*openIntentDrainReady = true\s*drainPendingOpenIntents\(\)\s*drainPendingIntents\?\.\(\)\s*\}/,
+    'the startup drain opens the readiness gate and consumes queued opens before VS Code intents')
+  const readyBlock = balancedBlock(main, main.indexOf('app.whenReady().then(async () => {'))
+  const scanAt = readyBlock.indexOf('for (const url of scanDeepLinkUrls(process.argv)) enqueueDeepLink(url);')
+  const windowAt = readyBlock.indexOf('createMainWindow(rendererOrigin, true)')
+  const drainAt = readyBlock.indexOf('drainDeepLinkLaunches();')
+  assert.ok(scanAt >= 0 && windowAt >= 0 && drainAt >= 0)
+  assert.ok(scanAt < windowAt && windowAt < drainAt,
+    'cold argv open is queued before the window exists and consumed only after createMainWindow')
 })

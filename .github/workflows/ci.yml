@@ -473,10 +473,14 @@ jobs:
           # node-api-headers is installed through the pinned vendor tree; no new
           # dependency or lockfile change. before-pack also falls back to this path.
           DSH_NODE_API_HEADERS: ${{ github.workspace }}/vendor/harness-checkout/packages/shared-texture/frame-forwarding/node_modules/node-api-headers
+          DSH_CHAMBER_BUILD_COMMIT: ${{ github.sha }}
+          DSH_CHAMBER_BUILD_DIRTY: 'false'
         run: |
           set -euo pipefail
           pnpm run build:desktop
-          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 --publish=never
+          # Rehearsal artifacts must be distinguishable from release-signed names.
+          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 --publish=never \
+            --config.win.artifactName='dsh-chamber-electron-${version}-${arch}-unsigned.${ext}'
       - name: Windows Electron compiled artifacts smoke (control-plane boot + preload surface)
         if: steps.classify.outputs.code == 'true'
         shell: bash
@@ -484,6 +488,8 @@ jobs:
       - name: Verify packaged Windows app rehearsal
         if: steps.classify.outputs.code == 'true'
         shell: bash
+        env:
+          DSH_CHAMBER_BUILD_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(node -p 'process.platform + "-" + process.arch')" = "win32-x64"
@@ -491,10 +497,16 @@ jobs:
           test -f "$APP/dsh-chamber-electron.exe"
           test -f "$APP/resources/app.asar"
           node packages/desktop/scripts/verify-windows-pack.mjs "$APP" --unsigned
-          test -n "$(ls packages/desktop/release/*.exe 2>/dev/null | head -n 1)"
-          test -z "$(ls packages/desktop/release/*.blockmap 2>/dev/null | head -n 1)"
+          VERSION="$(node -p "require('./packages/desktop/package.json').version")"
+          INSTALLER="packages/desktop/release/dsh-chamber-electron-${VERSION}-x64-unsigned.exe"
+          test -f "$INSTALLER" || { echo "::error::missing expected unsigned installer: $INSTALLER"; exit 1; }
+          test -z "$(find packages/desktop/release -maxdepth 1 -name '*.blockmap' -print -quit 2>/dev/null)"
           RUNTIME="$APP/resources/vendor/dsh"
           test -f "$RUNTIME/node_modules/@deepseek-ai/dsh/package.json"
           node -e "const fs=require('node:fs');const p=JSON.parse(fs.readFileSync('$RUNTIME/package.json','utf8'));if(!p.dsh?.platform?.startsWith('win32-')){throw new Error('wrong bundled dsh platform: '+p.dsh?.platform)};console.log('bundled dsh: '+(p.dependencies?.['@deepseek-ai/dsh']??'?')+' ('+p.dsh.platform+')')"
           node packages/desktop/scripts/prepare-python-payload.mjs --verify "$APP/resources/primary-runtime"
           node packages/desktop/scripts/prepare-office-assets.mjs --verify "$APP/resources/office-skills"
+      - name: Windows packaged runtime smoke
+        if: steps.classify.outputs.code == 'true'
+        shell: bash
+        run: node packages/desktop/scripts/windows-runtime-smoke.mjs packages/desktop/release/win-unpacked

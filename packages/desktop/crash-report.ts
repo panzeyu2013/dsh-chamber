@@ -14,9 +14,54 @@ import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
+import {
+  LOCAL_PLUGIN_OPERATION_HISTORY_FILE,
+  LOCAL_PLUGIN_OPERATION_HISTORY_LIMIT,
+  LOCAL_PLUGIN_OPERATION_HISTORY_MAX_BYTES,
+  readLocalPluginOperationHistory,
+} from './recovery-evidence.ts'
 
 /** Where a fatal failure surfaced. */
 export type CrashReportSource = 'host' | 'web-boot' | 'renderer' | 'main'
+
+/** Explicit failure origin used by main call sites to derive source and phase honestly. */
+export type CrashReportOrigin =
+  | 'renderer-recovery-exhausted'
+  | 'renderer-gone'
+  | 'renderer-load-failure'
+  | 'renderer-preload-failure'
+  | 'web-boot-load-failure'
+  | 'host-startup-failure'
+  | 'host-root-lock-conflict'
+  | 'control-plane-start-failure'
+  | 'main-startup-exception'
+  | 'main-uncaught-exception'
+
+/** Source/phase selection inputs for crash reports (explicit source + ready-based phase). */
+export interface CrashReportContextInput {
+  readonly origin: CrashReportOrigin
+  readonly backendReady: boolean
+  readonly phaseOverride?: CrashReportPhase
+}
+
+/** Resolved crash report header facts. */
+export interface CrashReportContext {
+  readonly source: CrashReportSource
+  readonly phase: CrashReportPhase
+}
+
+const ORIGIN_SOURCE: Readonly<Record<CrashReportOrigin, CrashReportSource>> = {
+  'renderer-recovery-exhausted': 'renderer',
+  'renderer-gone': 'renderer',
+  'renderer-load-failure': 'renderer',
+  'renderer-preload-failure': 'renderer',
+  'web-boot-load-failure': 'web-boot',
+  'host-startup-failure': 'host',
+  'host-root-lock-conflict': 'main',
+  'control-plane-start-failure': 'main',
+  'main-startup-exception': 'main',
+  'main-uncaught-exception': 'main',
+}
 
 /** Whether the backend had reached ready when the failure surfaced. */
 export type CrashReportPhase = 'startup' | 'running'
@@ -34,10 +79,13 @@ export interface CrashReportApp {
 
 /** Inputs of {@link renderCrashReport} and {@link writeCrashReport}. */
 export interface CrashReportInput {
-  /** The shell will attempt an independently bounded operation-history append after saving this report. */
+  /** The shell will attempt an independently bounded local plugin operation-history append after saving this report. */
   readonly operationHistoryPlanned?: boolean
   readonly source: CrashReportSource
-  readonly phase: CrashReportPhase
+  /** Explicit phase; when omitted, derived from backendReady (startup when not ready). */
+  readonly phase?: CrashReportPhase
+  /** Whether the backend had reached ready when the failure surfaced (used when phase is omitted). */
+  readonly backendReady?: boolean
   readonly error: unknown
   /** The Host's own inspected error when it reported the failure over IPC before exiting. */
   readonly hostDiagnostic?: string
@@ -52,6 +100,125 @@ export const CRASH_REPORT_PREFIX = 'crash-'
 
 /** The exact generated file name syntax; pruning touches only files that match it. */
 const CRASH_REPORT_NAME = /^crash-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-(?:host|web-boot|renderer|main)\.log$/u
+
+/**
+ * Whether a file name is one of this module's generated crash reports.
+ * Single shared predicate for crash-report.ts pruning/writes and electron/recovery.ts
+ * latest-report / controlled-reveal resolution (no second regex copy).
+ */
+export function isCrashReportFileName(name: string): boolean {
+  return CRASH_REPORT_NAME.test(name)
+}
+
+/**
+ * Resolve the report phase from an explicit override or backend-ready fact.
+ * @param input - Explicit phase and/or backend readiness.
+ * @returns The report phase.
+ */
+export function crashReportPhase(input: {
+  readonly phase?: CrashReportPhase
+  readonly backendReady?: boolean
+}): CrashReportPhase {
+  if (input.phase !== undefined) return input.phase
+  return input.backendReady === true ? 'running' : 'startup'
+}
+
+/**
+ * Resolve explicit crash report source and phase from a failure origin plus backend readiness.
+ * @param input - Failure origin, backend readiness and optional explicit phase override.
+ * @returns Explicit source and phase for CrashReportInput.
+ */
+export function resolveCrashReportContext(input: CrashReportContextInput): CrashReportContext {
+  const source = ORIGIN_SOURCE[input.origin]
+  if (source === undefined) throw new Error('unknown crash report origin: ' + String(input.origin))
+  return { source, phase: input.phaseOverride ?? crashReportPhase({ backendReady: input.backendReady }) }
+}
+
+/** Whether the shell is in a state where a crash report may advertise the history append. */
+export function planOperationHistoryAppend(input: {
+  readonly shuttingDown: boolean
+  readonly operationReportsStopping: boolean
+}): boolean {
+  return !input.shuttingDown && !input.operationReportsStopping
+}
+
+/** Header of the best-effort plugin operation history section appended to a basic crash report. */
+export const OPERATION_REPORT_HEADER = '\n--- recent plugin operations (context, not proof of cause) ---\n'
+/** Completion marker appended only when the operation history section was fully written. */
+export const OPERATION_REPORT_COMPLETION_MARKER =
+  ']}\n--- operation history collection complete; consult omission counters above ---\n'
+
+/** Options for {@link appendLocalPluginOperationReport}. */
+export interface LocalPluginOperationReportOptions {
+  /** Maximum records read from the single local history file (default 100). */
+  readonly records?: number
+  /** UTF-8 byte budget of the complete appended section (default 64 KiB). */
+  readonly outputBytes?: number
+  /** Maximum accepted local history file size (default 64 KiB). */
+  readonly historyBytes?: number
+  /** Shutdown/deadline cancellation checked before and between records. */
+  readonly signal?: AbortSignal
+}
+
+/**
+ * Append the bounded recent local plugin operation history to an already-saved basic report.
+ * Reads the single shared local-plugin-operations.json store (Swift-compatible) and writes the
+ * upstream auxiliary-diagnostics framing with omission counters and a completion marker.
+ * @param reportPath - Successfully saved basic crash report.
+ * @param logsDirectory - Directory holding local-plugin-operations.json.
+ * @param options - Record, output-byte, history-byte bounds and optional cancellation.
+ * @returns True only when the complete section was appended.
+ */
+export async function appendLocalPluginOperationReport(
+  reportPath: string,
+  logsDirectory: string,
+  options: LocalPluginOperationReportOptions = {},
+): Promise<boolean> {
+  const outputLimit = options.outputBytes ?? LOCAL_PLUGIN_OPERATION_HISTORY_MAX_BYTES
+  const recordLimit = options.records ?? LOCAL_PLUGIN_OPERATION_HISTORY_LIMIT
+  if (!Number.isSafeInteger(outputLimit) || outputLimit < 1) return false
+  if (!Number.isSafeInteger(recordLimit) || recordLimit < 1) return false
+  try {
+    const signal = options.signal
+    if (signal?.aborted) return false
+    const history = readLocalPluginOperationHistory(logsDirectory, {
+      maxBytes: options.historyBytes,
+      records: recordLimit,
+      signal,
+    })
+    if (signal?.aborted) return false
+    const { records, ...facts } = history
+    const newestFirst = [...records].reverse()
+    const renderHeader = (omitted: number): string =>
+      OPERATION_REPORT_HEADER +
+      JSON.stringify({
+        journal: null,
+        source: LOCAL_PLUGIN_OPERATION_HISTORY_FILE,
+        ...facts,
+        outputRecordsOmitted: omitted,
+      }).slice(0, -1) +
+      ',"records":['
+    let outputBytes = Buffer.byteLength(renderHeader(newestFirst.length) + OPERATION_REPORT_COMPLETION_MARKER)
+    if (outputBytes > outputLimit) return false
+    const encoded: string[] = []
+    for (const record of newestFirst) {
+      if (signal?.aborted) return false
+      const row = JSON.stringify(record)
+      const additional = Buffer.byteLength(row) + (encoded.length === 0 ? 0 : 1)
+      if (outputBytes + additional > outputLimit) break
+      encoded.push(row)
+      outputBytes += additional
+    }
+    if (signal?.aborted) return false
+    const section =
+      renderHeader(newestFirst.length - encoded.length) + encoded.join(',') + OPERATION_REPORT_COMPLETION_MARKER
+    await writeFile(reportPath, section, { flag: 'a', signal })
+    return true
+  } catch (_error) {
+    // The independently written basic report remains usable, including after a partial append.
+    return false
+  }
+}
 
 /** Reports kept after pruning, newest first by file name. */
 export const CRASH_REPORTS_RETAINED = 10
@@ -112,10 +279,11 @@ export function crashReportFileName(time: Date, source: CrashReportSource): stri
  * @returns the complete file content.
  */
 export function renderCrashReport(input: CrashReportInput): string {
+  const phase = input.phase ?? crashReportPhase({ backendReady: input.backendReady })
   const header = [
     `time: ${input.time.toISOString()}`,
     `source: ${input.source}`,
-    `phase: ${input.phase}`,
+    `phase: ${phase}`,
     `app: ${input.app.name} ${input.app.version}`,
     `platform: ${input.app.platform} ${input.app.arch}`,
     `electron: ${input.app.electron}`,
@@ -217,7 +385,7 @@ export async function pruneCrashReports(directory: string, retained = CRASH_REPO
     console.error('dsh desktop: crash report directory could not be listed', directory, error)
     return
   }
-  const reports = names.filter(name => CRASH_REPORT_NAME.test(name)).sort()
+  const reports = names.filter(isCrashReportFileName).sort()
   const excess = reports.slice(0, Math.max(0, reports.length - retained))
   for (const name of excess) {
     try {
@@ -242,7 +410,7 @@ export function pruneCrashReportsSync(directory: string, retained = CRASH_REPORT
     console.error('dsh desktop: crash report directory could not be listed', directory, error)
     return
   }
-  const reports = names.filter(name => CRASH_REPORT_NAME.test(name)).sort()
+  const reports = names.filter(isCrashReportFileName).sort()
   const excess = reports.slice(0, Math.max(0, reports.length - retained))
   for (const name of excess) {
     try {

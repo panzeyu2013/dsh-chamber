@@ -84,7 +84,7 @@ test('setBadgeAndWait: an exhausted leg reports applied:false with the leg reaso
   const outcome = await receipt
   assert.equal(outcome.applied, false, '放弃必须如实回 false（不是入队乐观值）')
   assert.match(outcome.applied === false ? outcome.reason : '', /write-failed/)
-  assert.equal(edges.badgeCountApiAvailable(), true)
+  assert.equal(edges.badgeCountApiAvailable(), false, '未收到 hostFacts 能力快照前徽标能力 fail-closed=false')
 })
 
 test('setBadgeAndWait: a superseded waiter is told so instead of hanging (W4)', async () => {

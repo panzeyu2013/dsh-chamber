@@ -8,7 +8,7 @@
  *   仍忙则 loud 失败；setBadge 同步契约只在已确证无主窗时回 applied:false。
  * - 通知按 interpretNativeNotificationReply 折算；notificationId/sourceId 登记须存活到退役，
  *   显示成功不得注销 click 路由；入站 __host.* 未注入消费方一律 loud 拒绝。
- * - 共享契约面（isPackaged/trayAvailable/launchApp/同步 setKeepAwake/setLoginItem 等）core 未 Pick、暂无调用方，但删除会砍掉契约本身；它们是 design 25 §4.1 的有意保留面，保留 + 逐成员退役判据见 host-edges.ts 头注。focusMainWindow 已离开该保留面：core 的 enqueueDeepLink 消费 `dsh-chamber://open`（design 16 §3.1），本实现经 sendEdge 转 Swift restore+activate 腿。
+ * - 共享契约潜伏面（isPackaged/trayAvailable/openPath/showItemInFolder/同步 setKeepAwake/setLoginItem）core 未 Pick、暂无调用方；它们是 design 25 §4.1 的有意保留面，保留 + 逐成员退役判据见 host-edges.ts 头注（launchApp 已随零消费者死面删除，不再转发）。focusMainWindow 已离开该保留面：core 的 enqueueDeepLink 消费 `dsh-chamber://open`（design 16 §3.1），本实现经 sendEdge 转 Swift restore+activate 腿。
  */
 import type {
   HostEdges,
@@ -160,16 +160,18 @@ export type NodeEdges = HostEdges & {
 
 export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
   // ---- 同步门缓存（v1 近似；hostFacts 刷新） ----
-  // 保守默认：交付门相关事实在收到 hostFacts 前按「未知 = 不可交付」处理，
-  // 否则 ready 前的 rendererPush 会被当成已投递；能力类默认乐观（平台能力）。
+  // fail-closed 默认：收到 Swift hostFacts 完整快照前，交付门按「未知 = 不可交付」、
+  // 能力类按「未知 = 不支持」处理；Swift resetHostFactsBookkeeping 首帧会推全量真实
+  // 能力（isPackaged/trayAvailable/badgeCountApiAvailable/notificationSupported）。
   const facts = {
     focused: deps.hostFacts?.focused ?? false,
     mainWindowAlive: deps.hostFacts?.mainWindowAlive ?? false,
     webViewLoading: deps.hostFacts?.webViewLoading ?? false,
     webViewContentAlive: deps.hostFacts?.webViewContentAlive ?? false,
-    trayAvailable: deps.hostFacts?.trayAvailable ?? true,
-    badgeCountApiAvailable: deps.hostFacts?.badgeCountApiAvailable ?? true,
-    notificationSupported: deps.hostFacts?.notificationSupported ?? true,
+    trayAvailable: deps.hostFacts?.trayAvailable ?? false,
+    badgeCountApiAvailable: deps.hostFacts?.badgeCountApiAvailable ?? false,
+    notificationSupported: deps.hostFacts?.notificationSupported ?? false,
+    isPackaged: deps.hostFacts?.isPackaged ?? false,
   }
   let onSystemResumeCb: ((timestamp: number) => void) | null = null
   let onMainWindowShownCb: (() => void) | null = null
@@ -503,11 +505,6 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
       queueNonInteractiveLeg('showItemInFolder', { path: p })
     },
 
-    async launchApp(appId: string, path: string): Promise<boolean> {
-      const result = await deps.sendEdge('launchApp', { appId, path })
-      return result !== false
-    },
-
     // C 分层：插件源 pick 叶随写面整族移除（Swift 侧同名宿主腿一并删除）。
 
     showError(title: string, detail: string) {
@@ -529,7 +526,9 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
       })
     },
 
-    isPackaged: deps.hostFacts?.isPackaged ?? true,
+    get isPackaged() {
+      return facts.isPackaged
+    },
   }
 
   /** sidecar-entry 把 __host.* 入站 method 分派到这里（result 仅请求-应答型有意义）。 */
@@ -664,6 +663,9 @@ export function createNodeEdges(deps: NodeEdgesDeps): NodeEdges {
         if (typeof p.trayAvailable === 'boolean') facts.trayAvailable = p.trayAvailable
         // W4：徽标 API 可用性不是启动期常量——宿主事实推送即刷新缓存（旧口径只认创建时种子）。
         if (typeof p.badgeCountApiAvailable === 'boolean') facts.badgeCountApiAvailable = p.badgeCountApiAvailable
+        if (typeof p.notificationSupported === 'boolean') facts.notificationSupported = p.notificationSupported
+        // 打包态能力位同样由宿主事实刷新（Swift 首帧推送真实打包判定；缺省 false）。
+        if (typeof p.isPackaged === 'boolean') facts.isPackaged = p.isPackaged
         // resources 事实键（resolveResource 死契约）不消费；未知事实键按前向兼容忽略。
         return { ok: true }
       }

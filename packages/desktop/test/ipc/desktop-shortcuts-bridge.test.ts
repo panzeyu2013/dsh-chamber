@@ -28,6 +28,7 @@ import {
 } from '../../shortcuts-bridge.ts'
 import type {
   DesktopKeyEvent,
+  DesktopShortcutProtocol,
   ShortcutConfigSnapshot,
   ShortcutPlatform,
   ShortcutStorage,
@@ -309,4 +310,102 @@ treeTest('⑪ N-ctx 偏差证据：命令目录是窗口级单槽（后一个实
   await bridge.get(SINGLE)
   const flipped = bridge.handleKeyEvent(keyEvent({ meta: true }))
   assert.ok(flipped.input !== null, '重新装入 A 的目录后 KeyK 再次命中（单槽后写胜出）')
+})
+
+test('⑦ settingsMenuAction: definitions/revision gate, recording/focus/window guards, official menu input', async () => {
+  const settingsDefs = [{ id: 'settings.open', defaults: { 'desktop:windows': { code: 'Comma', modifiers: ['primary'] } } }]
+  const pushes: Array<{ channel: string; payload: unknown }> = []
+  const protocol: DesktopShortcutProtocol = {
+    ShortcutPersistence: class {
+      definitions: readonly { readonly id: string; readonly defaults: Readonly<Record<string, unknown>> }[] = []
+      sequence = 0
+      readonly publish: (snapshot: ShortcutConfigSnapshot) => void
+      constructor(_storage: ShortcutStorage, _runtime: 'desktop', _platform: ShortcutPlatform, _reread: boolean, publish: (snapshot: ShortcutConfigSnapshot) => void) {
+        this.publish = publish
+      }
+      setDefinitions(definitions: readonly { readonly id: string; readonly defaults: Readonly<Record<string, unknown>> }[] | null): void {
+        this.definitions = definitions ?? []
+      }
+      dispose(): void {}
+      async readCurrent(): Promise<ShortcutConfigSnapshot> {
+        this.sequence += 1
+        const snapshot: ShortcutConfigSnapshot = {
+          revision: `synthetic-${this.sequence}`,
+          sequence: this.sequence,
+          document: { schemaVersion: 1, profiles: {} },
+          status: 'ready',
+          error: null,
+          usingDefaults: true,
+        }
+        this.publish(snapshot)
+        return snapshot
+      }
+      async edit(): Promise<never> { throw new Error('not used') }
+    },
+    parseShortcutDefinitions: value => value as readonly { readonly id: string; readonly defaults: Readonly<Record<string, unknown>> }[],
+    parseShortcutEdit: value => value,
+    effectiveShortcuts: definitions => definitions.some(entry => entry.id === 'settings.open')
+      ? [{ id: 'settings.open', binding: { code: 'Comma', modifiers: ['meta'] }, issue: null, conflicts: [] }]
+      : [],
+    bindingKey: binding => binding.code,
+    presentBinding: binding => binding === null
+      ? { keys: [], aria: undefined }
+      : { keys: [], aria: `Meta+${binding.code}` },
+  }
+  const bridge = new DesktopShortcutsBridge({
+    protocol,
+    platform: 'windows',
+    storage: memoryStorage(),
+    send: (channel, payload) => { pushes.push({ channel, payload }); return true },
+  })
+  let state = { alive: true, focused: true, enabled: true, blocked: false }
+  const initial = bridge.settingsMenuAction({ windowState: () => state })
+  assert.equal(initial.enabled, false, 'no catalog/revision = disabled')
+  assert.equal(initial.click(), false)
+  await bridge.get(WINDOWS)
+  assert.equal(bridge.settingsMenuAction({ windowState: () => state }).enabled, false, 'settings.open absent = disabled')
+  const snapshot = await bridge.get(settingsDefs)
+  const action = bridge.settingsMenuAction({ windowState: () => state })
+  assert.equal(action.enabled, true, 'settings.open + valid revision = enabled')
+  assert.equal(action.accelerator, 'Super+Comma', 'upstream menuAccelerator: presentBinding aria + Windows Meta->Super transform')
+  assert.equal(action.click(), true)
+  const menuInputs = pushes.filter(push => push.channel === DESKTOP_SHORTCUTS_CHANNELS.INPUT)
+  assert.deepEqual(menuInputs.at(-1)?.payload, { kind: 'menu', commandId: 'settings.open', revision: snapshot.revision })
+
+  bridge.recording(true)
+  assert.equal(action.click(), false, 'recording suppresses Settings menu input')
+  bridge.recording(false)
+  state = { ...state, focused: false }
+  assert.equal(action.click(), false, 'unfocused window refuses without focusWindow')
+  let focusCalls = 0
+  const focusAction = bridge.settingsMenuAction({
+    windowState: () => state,
+    focusWindow: () => { focusCalls += 1; state = { ...state, focused: true } },
+  })
+  assert.equal(focusAction.click(), true, 'focusWindow restores focus then sends')
+  assert.equal(focusCalls, 1)
+  assert.equal(pushes.filter(push => push.channel === DESKTOP_SHORTCUTS_CHANNELS.INPUT).length, 2)
+  // Upstream post-check: when focusWindow is supplied, window.isFocused() is not required
+  // after the callback (show/focus may complete asynchronously on Windows).
+  state = { ...state, focused: false }
+  const deferredFocus = bridge.settingsMenuAction({
+    windowState: () => state,
+    focusWindow: () => { focusCalls += 1 },
+  })
+  assert.equal(deferredFocus.click(), true, 'focusWindow provided skips post-focus isFocused requirement')
+  assert.equal(focusCalls, 2)
+  assert.equal(pushes.filter(push => push.channel === DESKTOP_SHORTCUTS_CHANNELS.INPUT).length, 3)
+  state = { ...state, focused: true, enabled: false }
+  assert.equal(focusAction.click(), false, 'disabled window refuses')
+  state = { ...state, enabled: true, blocked: true }
+  assert.equal(focusAction.click(), false, 'blocked window refuses')
+  state = { ...state, blocked: false, alive: false }
+  assert.equal(focusAction.click(), false, 'destroyed/missing window refuses')
+  state = { ...state, alive: true, focused: true }
+  const unavailable = bridge.settingsMenuAction({ available: false, windowState: () => state })
+  assert.equal(unavailable.enabled, false)
+  assert.equal(unavailable.click(), false)
+  bridge.clearCatalog()
+  assert.equal(action.click(), false, 'cleared catalog/revision invalidates click')
+  assert.equal(bridge.settingsMenuAction({ windowState: () => state }).enabled, false)
 })

@@ -40,9 +40,10 @@ export function adjudicateBadgeCount(settings: { badgeEnabled: boolean }, count:
   return settings.badgeEnabled ? count : 0
 }
 
-/** 平台能力门：darwin = Swift Dock（setBadgeCount 可用性）；win32 = Windows 任务栏
+/** 平台能力门：darwin = Swift Dock（Dock 角标 API 可用性）；win32 = Windows 任务栏
  * overlay 角标能力（main.ts 的 win.setOverlayIcon 钩子，由 electron-edges
  * badgeCountApiAvailable 上报）。Linux Electron 已移除；未知平台诚实拒绝。
+ * 失败原因只描述平台能力，不假定 Electron build（darwin 由 Swift 壳使用同一门）。
  * 返回 true 表示已应用到 OS API，不是可见性保证。 */
 export function badgePlatformGate(
   platform: string,
@@ -51,12 +52,12 @@ export function badgePlatformGate(
   if (platform === 'darwin') {
     return setBadgeCountAvailable
       ? { supported: true, reason: '' }
-      : { supported: false, reason: 'app.setBadgeCount is unavailable on this Electron build' }
+      : { supported: false, reason: 'macOS Dock badge is unavailable in this shell' }
   }
   if (platform === 'win32') {
     return setBadgeCountAvailable
       ? { supported: true, reason: '' }
-      : { supported: false, reason: 'Windows taskbar overlay badge is unavailable on this Electron build' }
+      : { supported: false, reason: 'Windows taskbar overlay badge is unavailable in this shell' }
   }
   return { supported: false, reason: `unsupported platform for badge presentation: ${platform}` }
 }

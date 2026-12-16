@@ -8,21 +8,17 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { ShellStrings } from '../shell-locale.ts'
+import { isCrashReportFileName } from '../crash-report.ts'
+
+// Share the crash-report.ts predicate (single regex source; no local CRASH_REPORT_NAME).
+export { isCrashReportFileName } from '../crash-report.ts'
 
 /** <userData> 下的日志目录名（fatal-report.log / crash-*.log / 本地插件操作历史）。 */
 export const RECOVERY_LOGS_DIRECTORY = 'logs'
 
-/** 只认 crash-report.ts 生成的报告文件名（与 crashReportFileName / prune 同源形状）。 */
-const CRASH_REPORT_NAME = /^crash-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-(?:host|web-boot|renderer|main)\.log$/u
-
 /** 某个 userData 根下的日志目录（受控的本地路径，不接受调用方传入任意目录）。 */
 export function logsDirectory(userDataDir: string): string {
   return join(userDataDir, RECOVERY_LOGS_DIRECTORY)
-}
-
-/** 是否 crash-*.log 的合法文件名。 */
-export function isCrashReportFileName(name: string): boolean {
-  return CRASH_REPORT_NAME.test(name)
 }
 
 /**

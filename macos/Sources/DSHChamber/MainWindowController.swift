@@ -1359,14 +1359,36 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // 相位与 active 都必须显式传当前事实：重启快照不得用默认值向新 sidecar
         // 谎报「可打扰」。
         let facts = currentShellVisibilityFacts()
+        let capabilities = currentHostCapabilityFacts()
         var snapshot = Self.resetFacts(
             isKeyWindow: window?.isKeyWindow ?? false,
             mainWindowAlive: mainWindowDeliverable,
             foregroundAllowed: facts.foregroundAllowed,
-            appIsActive: facts.active)
+            appIsActive: facts.active,
+            isPackaged: capabilities["isPackaged"] ?? false,
+            trayAvailable: capabilities["trayAvailable"] ?? false,
+            badgeCountApiAvailable: capabilities["badgeCountApiAvailable"] ?? false,
+            notificationSupported: capabilities["notificationSupported"] ?? false)
         snapshot["webViewLoading"] = documentLoad.loading
         snapshot["webViewContentAlive"] = !recoveringFromCrash
         pushHostFacts(snapshot)
+    }
+
+    /// 当前宿主能力事实的真实来源（fail-closed：任一来源不可用 → false）。
+    ///
+    /// - `isPackaged`：真实 `.app` 装配判定（与 AppDelegate 同源，不用 DEBUG 编译宏）；
+    /// - `trayAvailable`：状态栏待办载体已注入（`SessionTodoStatusMenu`）；
+    /// - `badgeCountApiAvailable`：`NSApp.dockTile` 存在（Dock 角标 API 可用）；
+    /// - `notificationSupported`：bundle id 存在（`UNUserNotificationCenter.current()` 的
+    ///   前置条件；授权前仍为 supported，权限结果只影响投递裁决）。
+    private func currentHostCapabilityFacts() -> [String: Bool] {
+        let executablePath = Bundle.main.executableURL?.path ?? CommandLine.arguments.first ?? ""
+        return [
+            "isPackaged": PackagedLayout.isAppBundle(executablePath: executablePath),
+            "trayAvailable": sessionTodoMenu != nil,
+            "badgeCountApiAvailable": NSApp?.dockTile != nil,
+            "notificationSupported": Bundle.main.bundleIdentifier != nil,
+        ]
     }
 
     /// sidecar 重启后的全量事实快照（纯逻辑，单测直测）。
@@ -1378,9 +1400,14 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
     /// 上游 Electron 文档「可见且聚焦」：隐藏/最小化/遮挡/应用失活都 false。
     /// `foregroundAllowed`/`appIsActive` 无默认值：重启快照必须显式传实时事实，
     /// 否则会向新 sidecar 谎报「可打扰」。
+    /// 能力四项默认 false（fail-closed）；生产由 `currentHostCapabilityFacts()` 显式传入。
     static func resetFacts(
         isKeyWindow: Bool, mainWindowAlive: Bool = true,
-        foregroundAllowed: Bool, appIsActive: Bool
+        foregroundAllowed: Bool, appIsActive: Bool,
+        isPackaged: Bool = false,
+        trayAvailable: Bool = false,
+        badgeCountApiAvailable: Bool = false,
+        notificationSupported: Bool = false
     ) -> [String: Bool] {
         [
             "mainWindowAlive": mainWindowAlive, "webViewContentAlive": true,
@@ -1388,6 +1415,10 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 isKeyWindow: isKeyWindow,
                 foregroundAllowed: foregroundAllowed,
                 appIsActive: appIsActive),
+            "isPackaged": isPackaged,
+            "trayAvailable": trayAvailable,
+            "badgeCountApiAvailable": badgeCountApiAvailable,
+            "notificationSupported": notificationSupported,
         ]
     }
 
@@ -1405,7 +1436,13 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     /// 事实与生命周期按调用顺序入队。异步写入失败只回滚仍匹配的键。
     private func pushHostFacts(_ changes: [String: Bool]) {
-        let (payload, merged) = Self.hostFactsDiff(last: lastHostFacts, changes: changes)
+        // 每次推送都带上当前真实能力事实；hostFactsDiff 只在值变化时发出，
+        // 因此能力变化也会在下一帧（以及 reset 全量快照）自动收敛到 sidecar。
+        var fullChanges = changes
+        for (key, value) in currentHostCapabilityFacts() where fullChanges[key] == nil {
+            fullChanges[key] = value
+        }
+        let (payload, merged) = Self.hostFactsDiff(last: lastHostFacts, changes: fullChanges)
         guard !payload.isEmpty else { return }
         lastHostFacts = merged
         let summary = payload.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " ")
@@ -1581,6 +1618,25 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
 
     // MARK: - B 桥 invoke / sidecar 事件回写页面
 
+    /// Decode the shared session-todo publish wrapper `{ documentId, snapshot }`.
+    ///
+    /// The wrapper documentId must equal the A-bridge envelope documentId (the same
+    /// binding rule as Windows `parseSessionTodoPublish` + `sessionTodoDocumentMatches`).
+    /// Malformed wrappers and legacy direct snapshots fail closed (nil).
+    static func sessionTodoPublishSnapshot(
+        from payload: AnyCodable?, envelopeDocumentId: String
+    ) -> AnyCodable? {
+        guard !envelopeDocumentId.isEmpty,
+            case .object(let fields)? = payload,
+            case .string(let wrapperDocumentId)? = fields["documentId"],
+            !wrapperDocumentId.isEmpty,
+            wrapperDocumentId.utf16.count <= 128,
+            wrapperDocumentId == envelopeDocumentId,
+            let snapshot = fields["snapshot"]
+        else { return nil }
+        return snapshot
+    }
+
     private func handleInvoke(documentId: String, id: Int, method: String, payload: AnyCodable?) {
         browserDocuments.noteInvoke(documentId: documentId)
         guard browserDocuments.isAlive(documentId) else {
@@ -1602,7 +1658,8 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 acceptsNativePage(documentId, binding: true)
                 && (method == SharedTextureHost.channel
                     ? SharedTextureHost.shared.update(payload, in: webView, documents: browserDocuments)
-                    : sessionTodoMenu?.publish(payload, documentId: documentId) == true)
+                    : (Self.sessionTodoPublishSnapshot(from: payload, envelopeDocumentId: documentId)
+                        .map { sessionTodoMenu?.publish($0, documentId: documentId) == true } ?? false))
             replyToNativeInvoke(documentId: documentId, id: id, result: .bool(accepted))
             return
         }

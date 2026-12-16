@@ -141,6 +141,15 @@ export const VENDOR_PATCH_MARKERS = [
     present: /__dshChamberAccountOverlay\s*===\s*(?:!0|true)/,
   },
   {
+    vendorFile: 'dsh-client-ui-settings-models/src/client/index.ts',
+    what: 'the local chamber source may open the official web account onboarding step',
+    // Patched: the automatic observable reads chamberInstanceId and ORs the local
+    // chamber fact into the upstream native-shell guard. `chamberInstanceId` is the
+    // stable string; the nearby credentialOnboarding read disjoints this marker from
+    // other chunks that also mention the chamber service.
+    present: /["']chamberInstanceId["'][\s\S]{0,1200}?credentialOnboarding\.get\(\)/,
+  },
+  {
     vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
     what: 'ui-chat file-API base carries the per-entry base path',
     // Patched: `const base = chamberFileApiBase === undefined || chamberFileApiBase === ''
@@ -378,6 +387,15 @@ export const VENDOR_PATCH_MARKERS = [
     // members (never minifier-renamed); the unpatched handler reads geometry inline and
     // carries neither name.
     present: /scrollFrame\s*===?\s*null[\s\S]{0,240}?requestAnimationFrame\([\s\S]{0,240}?flushScroll/,
+  },
+  {
+    vendorFile: 'dsh-client-ui-file-drag/src/client/index.ts',
+    what: 'file-drag native resource borrow carries the local instance sourceId',
+    // Patched: chamberFileDragDesktop injects sourceId local only for resource
+    // requests on the local source; byte requests keep their upstream shape.
+    // Property keys and the string literal survive minification; the helper
+    // name is not bound.
+    present: /\.kind\s*={2,3}\s*["']resource["'][\s\S]{0,260}?sourceId\s*:\s*["']local["']/,
   },
 ]
 

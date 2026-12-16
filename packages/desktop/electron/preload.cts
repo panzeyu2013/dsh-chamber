@@ -1530,12 +1530,48 @@ function badgeApi(): BadgeSurface {
   };
 }
 
+/** Private preload ↔ main channel returning the current shell-document generation id.
+ *  Not part of the A-bridge manifest (dsh-desktop namespace, constant-called so the
+ *  A-bridge channel scan does not treat it as a dsh-chamber A-channel). */
+const SESSION_TODO_DOCUMENT_CHANNEL = 'dsh-desktop:session-todo-document-id';
+
+let sessionTodoDocumentId: string | null = null;
+let sessionTodoDocumentIdRequest: Promise<string | null> | null = null;
+
+/** Fetch the main-issued document id once per preload document; retry after a failed/empty read. */
+function resolveSessionTodoDocumentId(): Promise<string | null> {
+  if (sessionTodoDocumentId !== null) return Promise.resolve(sessionTodoDocumentId);
+  if (sessionTodoDocumentIdRequest !== null) return sessionTodoDocumentIdRequest;
+  const pending = ipcRenderer.invoke(SESSION_TODO_DOCUMENT_CHANNEL).then(
+    (value: unknown) => {
+      const id = typeof value === 'string' && value.length > 0 && value.length <= 128 ? value : null;
+      if (id !== null) sessionTodoDocumentId = id;
+      return id;
+    },
+    () => null,
+  );
+  const request = pending.finally(() => {
+    if (sessionTodoDocumentIdRequest === request) sessionTodoDocumentIdRequest = null;
+  });
+  sessionTodoDocumentIdRequest = request;
+  return request;
+}
+
+// P3-2: fetch the document id eagerly at preload/document load so an old document that
+// never publishes before navigation still owns its generation id (publish awaits the same
+// in-flight/request result; failures stay retryable on the next publish).
+void resolveSessionTodoDocumentId();
+
 /** sessionTodoMenu — shared A-bridge surface (design 25 §5.10): publish the current
  *  page's bounded attention snapshot (main validates/binds it to the document and
  *  rebuilds the tray menu); onOpen delivers a tray selection back to the page. */
 function sessionTodoMenuApi(): SessionTodoMenuSurface {
   return {
-    publish: snapshot => ipcRenderer.invoke('dsh-chamber:session-todo-menu-publish', snapshot),
+    publish: async snapshot => {
+      const documentId = await resolveSessionTodoDocumentId();
+      if (documentId === null) return false;
+      return ipcRenderer.invoke('dsh-chamber:session-todo-menu-publish', { documentId, snapshot });
+    },
     onOpen: callback => {
       if (typeof callback !== 'function') return () => {};
       const listener = (_event: IpcRendererEvent, payload: SessionTodoMenuTarget) => callback(payload);
@@ -1632,7 +1668,7 @@ function toUpstreamUpdatePresentation(state: UpdateState | null | undefined): De
       ...(version === undefined ? {} : { version }) }
     case 'downloaded': return withVersion('ready')
     case 'installing': return withVersion('installing')
-    case 'error': return { ...withVersion('error'), failure: state.failureKind ?? upstreamActiveOperation }
+    case 'error': return { ...withVersion('error'), failure: state.failureKind ?? state.failedOperation ?? upstreamActiveOperation }
     default: return { phase: 'idle' }
   }
 }

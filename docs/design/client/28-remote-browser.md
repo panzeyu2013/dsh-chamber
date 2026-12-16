@@ -72,7 +72,7 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 `browser` 命名空间（main 独占 guest 生命周期，renderer 只发意图与几何）：invoke = `acquire` / `release` / `navigate`（target = direct url | forward `{recordId, path}`）/ `command` / `frame`（renderer 恒全量上报 `{tabId, lease, frame, visible, occluded}`，两侧宿主解码逐项 optional 容错）/ `keymap`（code + 四个修饰位）；push = `state`（`{canGoBack, canGoForward, loading, address:"observed", error, url?, title?}`，url/title 缺省即省略键）、`openRequested`、`forward-needed`（url 是被挂起导航目标 B，只做类别门：http(s) loopback `127.0.0.1`/`localhost`；`::1` 归一后不建 forward）、`input`（modifiers canonical = meta/alt/shift/control；双键 chord 不推送）。顺序与其它五面一致（manifest/镜像锁步）；`browser` 命名空间已两侧注册（macOS Swift shim 与 Windows Electron preload/main，载体分别为每 tab 子 `WKWebView` / `WebContentsView`），**不在** `bridge-swift-only-additions.json` 白名单（政策见 [electron-frozen.md](../../progress/electron-frozen.md) §5.2）。[ADR-0004](../decisions/0004-swift-guest-per-tab.md) 正文保留 2026-11-10 的 Swift-only 白名单历史决定；Windows Electron 恢复后 `browser` 已按 design 23 两侧注册，现行载体与通道以本设计与 design 23 为准。
 
 - `state.address` 是 wire 额外字段（两侧宿主恒发 `observed`）；renderer 的 `BrowserGuestState`/`global.d.ts` 不含它，地址态由 renderer 按 target 自算 `empty/requested/observed`。
-- 信任规则：四次复验（主帧 + 壳文档围栏 → `verifySource` 来源证明（`forward-list` 返回 ok:true 才成立，否则拒绝并写审计日志）→ source/session/tab 归属 + lease capability → 异步边界后复验）；lease 绑定 document generation + tabId + sessionId；`acquire` 在 content rule 就绪后、mint/attach 前复验 document 存活与归属；URL 只由 main 构造/放行（mayForward 来源上 loopback 目标由 main 返回 `forwardNeeded`，`navigate(.direct)` 拒绝）；伪造/越租一律拒绝并审计，验收含越权反例。
+- 信任规则：四次复验（主帧 + 壳文档围栏 → `verifySource` 来源证明（`forward-list` 返回 ok:true 才成立，否则拒绝并写审计日志）→ source/session/tab 归属 + lease capability → 异步边界后复验）；lease 绑定 document generation + tabId + sessionId；`acquire` 在 content rule 就绪后、mint/attach 前复验 document 存活与归属；URL 只由 main 构造/放行（mayForward 来源上 loopback 目标由 main 返回 `forwardNeeded`，`navigate(.direct)` 拒绝）；伪造/越租一律拒绝并审计，验收含越权反例。Windows Electron 对偶：`proveBrowserSource` 以 `forward-list` 返回 ok:true 为来源证明、证明预算 1s；`acquire`/`navigate` 在 await 后复验 document generation、窗口、来源与 lease 归属。
 - 载荷上限：`navigate.forward.recordId` 1–128 且拒收 url；`path` 走 `normalizePath`（`/` 开头、非 `//`、无控制字符/空格/`#`/反斜杠、纯 ASCII、`%` 必须 `%HH`、≤4096 字节，query 只取第一个 `?` 后同规则）；`state.url/title` ≤4096/512；`input.code` ≤64；`acquire.workspaceKey` ≤4096；`frame` 数值 finite 且按 CSS px 取整。
 - **重编码（实现约束）**：renderer 发送 forward `path`/query 前按 Swift `normalizePath` 允许集重编码（合法 `%HH` 保留、裸 `%` → `%25`、其余 UTF-8 `%XX`）；逻辑 URL 与地址栏不变。实现点 = `ForwardFrameResolver.encodeForwardComponent`。
 
@@ -85,13 +85,13 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 - 遮挡由占位 rect 的九点 DOM 命中、浮层候选的相交矩形与显式 `setOccluded` 合成。候选含 `data-menu-popup`，因此搜索菜单的输入区也能遮挡 guest。单个文档观察器在候选增删或属性变化时安排下一帧复检。`open` 属性只在原生 `dialog` 上触发这条路径。普通几何变化期间，候选和命中检查按 100ms 节流并在结束后补测。触发遮挡、离屏或面积为空时隐藏 guest。 [覆盖候选](../../../packages/dsh-chamber-client-ui-browser/src/client/browser/guest-geometry.ts) · [浮层观察](../../../packages/dsh-chamber-client-ui-browser/src/client/view/observe-guest-overlays.ts)
 - 统一的浮层生命周期信号仍登记在 [TODO](../../progress/TODO.md) D§5 #1。W-19 覆盖浮层打开、关闭与筛选菜单。
 - 几何传输：每个 lease 最多一条 frame invoke 在飞，随后保留一份最新完整几何与可见状态。回执到达后才提交差异，释放或文档退役会停止旧租约补发。Swift 合并同轮窗口 resize 的裁剪，每次以 guest 原始 CSS 矩形和当前壳边界重算。面积为零时隐藏 guest 并清活动路由，窗口重新扩大时可恢复同一 lease。无变化时跳过 AppKit frame 与活动 guest 操作。
-- 调试面：`DSH_CHAMBER_SHELL_DEBUG` 下 registry 的 `emitRectAudit` 在几何/可见性变化与崩溃重建挂载时打一行 `[shell][browser-guest][rect-debug]`（含 actual/placeholder/差值 ≤1pt 判据），是 W-20 的唯一出口；不提供查询 accessor（查询面已删）。
+- 调试面：`DSH_CHAMBER_SHELL_DEBUG` 下 registry 的 `emitRectAudit` 在几何/可见性变化与崩溃重建挂载时打一行 `[shell][browser-guest][rect-debug]`（含 actual/placeholder/差值 ≤1pt 判据），是 macOS Swift W-20 的唯一出口；不提供查询 accessor（查询面已删）。**Windows Electron 差异（G09/P3）**：Windows 不提供 `emitRectAudit`/`rect-debug` 输出，W-20 的 debug-hook 证据仅 macOS Swift 真机项；Windows 几何验收按 design 23 §7 实机项记录，不要求该输出。
 
 ### 4.2 生命周期
 
 - 挂载：tab body mount → `browser.acquire`（登记 lease、解析 workspaceKey、创建或复用数据 store、创建 guest）→ 首次 `browser.navigate`；失败保留地址、显示失败条。
-- `keepMounted`：切换 tab / 切 Session / 收起右栏不销毁 guest；宿主显式释放（来源退役、手动释放）以及 renderer 的**传输机制窄重挂**都销毁该源全部 guest 并 release consumer（窄重挂经 ctx teardown 到达，不是 push 边）。**换壳（传输机制 ssh↔http）的 guest 回收走 ctx teardown 主路径**：壳换代 = `disposeInstanceShell` 排空旧 ctx，browser 插件在该 ctx 上的 effect 清理逐 tab `controller.dispose()` → `NativeGuestImpl.dispose()` → `releaseLease`（`packages/dsh-chamber-client-ui-browser/src/client/browser/NativeGuestImpl.ts#NativeGuestImpl`）；新壳按新 boot transport 重新注册入口、重新 acquire，**不需要**额外 A 桥退役边。来源退役由宿主侧消费既有 `desktop_ssh_instances_changed` push（`{removedIds, retiredIds}`，不新增 A 桥通道）调 `retireSource`，带旧来源指纹时仅关闭该代的租约与分区（旧载荷按 ID 兼容），与 renderer 的 `retireSources` 幂等——该 push 的 `retiredIds` 只覆盖**真退役**（逻辑来源身份 retarget/删除），窄换代不在其中，故旧租约的主回收路径就是 ctx dispose。
-- 壳文档 reload / crash：跨文档导航开始时捕获旧文档（`pendingRetireDocumentId`）。若[候选导航](../desktop/25-macos-swift-native-shell.md)被取消或取代，原文档仍在时清除待退役标志、保留租约。若已见到可信新文档首调，先结清旧文档的租约。收到新文档请求后，旧文档的迟到请求无法改回 `currentDocumentId`。可信壳文档 `didCommit` 时由 registry 释放旧文档租约和视图，已挂载的新文档 guest 保有视图及键盘路由。旧文档未知时保留已观测的存活文档及其 guest，回收其他文档。尚未观察到存活文档时全量回收。壳 WebContent 终止时释放所有 guest，保留数据分区，并退役当前文档及待退役的旧文档。
+- `keepMounted`：切换 tab / 切 Session / 收起右栏不销毁 guest；宿主显式释放（来源退役、手动释放）以及 renderer 的**传输机制窄重挂**都销毁该源全部 guest 并 release consumer（窄重挂经 ctx teardown 到达，不是 push 边）。**换壳（传输机制 ssh↔http）的 guest 回收走 ctx teardown 主路径**：壳换代 = `disposeInstanceShell` 排空旧 ctx，browser 插件在该 ctx 上的 effect 清理逐 tab `controller.dispose()` → `NativeGuestImpl.dispose()` → `releaseLease`（`packages/dsh-chamber-client-ui-browser/src/client/browser/NativeGuestImpl.ts#NativeGuestImpl`）；新壳按新 boot transport 重新注册入口、重新 acquire，**不需要**额外 A 桥退役边。来源退役由宿主侧消费既有 `desktop_ssh_instances_changed` push（`{retiredSources:[{sourceId,fingerprint}], reconcileSources?, removedIds?, retiredIds?}`，不新增 A 桥通道）调 `retireSource`：`retiredSources` 优先，按 fingerprint 只关闭该代的租约与分区；`reconcileSources` 先触发 stale-source sweep；legacy 仅 `removedIds`/`retiredIds` 时按 `dsh-`/`gateway-` 前缀展开 source id（旧载荷兼容），与 renderer 的 `retireSources` 幂等——`retiredSources` 只覆盖**真退役**（逻辑来源身份 retarget/删除），窄换代不在其中，故旧租约的主回收路径就是 ctx dispose。
+- 壳文档 reload / crash：跨文档导航开始时捕获旧文档（`pendingRetireDocumentId`）。若[候选导航](../desktop/25-macos-swift-native-shell.md)被取消或取代，原文档仍在时清除待退役标志、保留租约。若已见到可信新文档首调，先结清旧文档的租约。收到新文档请求后，旧文档的迟到请求无法改回 `currentDocumentId`。可信壳文档 `didCommit` 时由 registry 释放旧文档租约和视图，已挂载的新文档 guest 保有视图及键盘路由。旧文档未知时保留已观测的存活文档及其 guest，回收其他文档。尚未观察到存活文档时全量回收。壳 WebContent 终止时释放所有 guest，保留数据分区，并退役当前文档及待退役的旧文档。**Windows Electron 对偶**：`BrowserGuestDocumentGeneration` 在主帧 `did-start-navigation`（非同文档）进入 provisional（挂起新 acquire、不回收旧 lease），`did-navigate` 提交新文档才推进代际并回收旧 lease，`did-fail-load`（忽略 `ERR_ABORTED` -3）/`did-stop-loading` 未提交则恢复旧文档，renderer-gone/close 作废当前代；旧文档/旧代 acquire、navigate、frame 等请求被拒绝并审计（迟到 acquire 不得复活旧代）。
 - **Rejected alternatives（文档提交时的 guest 回收）**。窗口控制器单独清空原生视图层会拆掉新文档已挂载的 guest，registry 中的租约和键盘目标仍存活。按文档交给 registry 一并释放这些状态。
 - 应用退出：销毁全部 guest；forward 清理由既有 3s 硬顶保证。
 
@@ -113,7 +113,7 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 
 活动 guest 隐藏或拆除前，宿主确认其原生视图持有 firstResponder，再把焦点归还主 WebView。键盘事件绑定当前壳文档和活动 lease。renderer 只在旧载体省略 lease 时按 `tabId` 查找。传入的租约无效或找不到对应占位时，丢弃该事件。后台 guest 崩溃时保留另一活动页签的键盘目标。
 
-**被否方案（按键目标）**。在已知租约找不到占位时按 `tabId` 重试，可能把旧页签的关闭命令交给同编号的新 guest。
+**被否方案（按键目标）**。在已知租约找不到占位时按 `tabId` 重试，可能把旧页签的关闭命令交给同编号的新 guest。**Windows Electron 对偶**：caption Edit-menu 编辑键注入目标收窄为聚焦的主窗 browser guest，否则主窗 webContents（不向 DevTools/其他窗口注入）；`editingKeyTarget` 为该次注入设置 `isEditingInput` 旁路，避免 synthetic key 被 guest 当成页面 keymap 组合消费。
 
 ### 4.6 崩溃与重建
 
@@ -156,10 +156,11 @@ guest 使用全新 `WKWebViewConfiguration`：无 `userContentController` 注入
 11. **站点数据非持久**：重启即失登录态（上游同）；无清除 UI 需求。
 12. **系统代理、OTP/2FA、localhost 与 127.0.0.1 输入共享 alias origin**。沿用 §2 的约束。本地 relay 校验连接的首个 HTTP 请求或 TLS ClientHello，远端负责随后协议交换和证书。
 13. **网页文件上传**。活动且可见的 guest 主文档在同源校验通过后可以打开原生文件选择面板。WebKit 的文件输入先校验用户手势，面板再显示目标站点并由用户选择普通文件。壳在后台将所选文件复制到该文档的私有临时目录，只把这些副本交给 WebKit。复制失败且请求仍有效时，原生窗口提示检查文件可读性与磁盘空间，文件选择回调按取消结算。目录选择和子 frame 请求取消。切换标签或启动导航会取消未完成的选择，旧文档已收到的副本保留到导航提交，供原表单完成提交。提交新文档、关闭或内容进程终止时撤销副本。 [上传边界](../../../macos/Sources/DSHChamber/BrowserGuestFileUpload.swift)
-14. **元素全屏/画中画**：guest 内 video 全屏依赖 `WKPreferences` 与窗口接管路径，属引擎能力面。
-15. **无障碍占位**：占位 div 只是原生 guest 的几何标记（guest 是壳的兄弟平台视图、自带可访问树）——对辅助技术隐藏（`aria-hidden="true"`）且**不设 `aria-label`**，避免公告一个没有内容的「浏览器」区域；可访问名只由 guest 内容提供。面板其余控件的名字不变：地址输入与工具栏按钮各带自己的 `aria-label`，tab 标题来自 `definition.tsx` 的 `t('type.label')`；失败条用 `role=alert`/`status`。
-16. **popup 链**：新 tab 请求按发起 tab occurrence 限流 6 次/60s（安全阀，超出静默丢弃；上游无对应上限，登记为安全加固）；OAuth 弹窗环由站点与用户行为决定，无应用侧跨 tab 预算。
-17. **content rule 编译/超时 = fail-closed**：输出 WebKit 接受的顶层规则数组（`url-filter` 只用 `^`/`$`/`.`/`*`/`+`/`?`/`[...]`/字面量/反斜杠转义，无 `|`、无 `{m,n}`、无分组括号）；每变体 3s 超时后自动重试一次，仍失败则该变体的 acquire 报 `content_rules_unavailable`（不静默降级放行）；ssh 变体失败只影响 mayForward 源，local 源只看 base。规则在 acquire 前按 base→ssh 顺序完成编译/就绪，无迟到补装路径（acquire 必须等所需变体 ready 才建 controller）。
+14. **Windows Electron 对偶（D-01 N/A）**：Windows Electron 使用 Chromium 原生文件选择器（跟随上游），不新增自定义上传边界；上面的站点提示/私有临时副本/提交时清理是 WebKit/WKWebView 的 macOS Swift 平台专属实现，不适用于 Windows。W-27 是 macOS 真机验收项。
+15. **元素全屏/画中画**：guest 内 video 全屏依赖 `WKPreferences` 与窗口接管路径，属引擎能力面。
+16. **无障碍占位**：占位 div 只是原生 guest 的几何标记（guest 是壳的兄弟平台视图、自带可访问树）——对辅助技术隐藏（`aria-hidden="true"`）且**不设 `aria-label`**，避免公告一个没有内容的「浏览器」区域；可访问名只由 guest 内容提供。面板其余控件的名字不变：地址输入与工具栏按钮各带自己的 `aria-label`，tab 标题来自 `definition.tsx` 的 `t('type.label')`；失败条用 `role=alert`/`status`。
+17. **popup 链**：新 tab 请求按发起 tab occurrence 限流 6 次/60s（安全阀，超出静默丢弃；上游无对应上限，登记为安全加固）；OAuth 弹窗环由站点与用户行为决定，无应用侧跨 tab 预算。
+18. **content rule 编译/超时 = fail-closed**：输出 WebKit 接受的顶层规则数组（`url-filter` 只用 `^`/`$`/`.`/`*`/`+`/`?`/`[...]`/字面量/反斜杠转义，无 `|`、无 `{m,n}`、无分组括号）；每变体 3s 超时后自动重试一次，仍失败则该变体的 acquire 报 `content_rules_unavailable`（不静默降级放行）；ssh 变体失败只影响 mayForward 源，local 源只看 base。规则在 acquire 前按 base→ssh 顺序完成编译/就绪，无迟到补装路径（acquire 必须等所需变体 ready 才建 controller）。
 
 **被否方案（文件上传与遮挡）**。回执原始文件路径会扩大 guest 能读取的本机文件范围。仅依赖滚动和尺寸事件无法感知原地打开的无命中浮层。文件输入使用文档私有副本；浮层观察器复用原有候选矩形与命中判定。
 

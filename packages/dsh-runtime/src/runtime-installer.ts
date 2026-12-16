@@ -38,6 +38,7 @@ import { PROBE_TEXT_KEEP_TOKENS } from './runtime-probes.ts'
 import { renameWithWindowsRetry } from './rename-retry.ts'
 import { serializePidEvidence } from './process-identity.ts'
 import { sanitizeErrorText } from './sanitize-error.ts'
+import { removeOwnedDirectory } from './owned-directory.ts'
 import { makeOwnedTreeWritable } from './tree-writable.ts'
 import { assertSafeVersion } from './version-safety.ts'
 import { hasWindowsDescendants, killWindowsTreeWithResidual } from './windows-process.ts'
@@ -284,9 +285,9 @@ function makeRuntimeTreeReadOnly(root: string): void {
 }
 
 function removeOwnedTree(root: string): void {
-  if (!existsSync(root)) return
+  if (lstatSync(root, { throwIfNoEntry: false }) === undefined) return
   makeOwnedTreeWritable(root)
-  rmSync(root, { recursive: true, force: true })
+  removeOwnedDirectory(root)
 }
 
 function failedScenePath(runtimeDir: string, version: string): string {
@@ -997,9 +998,14 @@ function reclaimRuntimeCacheContents(baseDir: string): void {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
         throw error
       }
-      // No-follow removal: a symlink is unlinked as the link; only a real directory is removed
-      // recursively.
-      rmSync(entryPath, { recursive: info.isDirectory() && !info.isSymbolicLink(), force: true })
+      // No-follow removal: a symlink is unlinked as the link; directories are removed through
+      // the junction-safe walker so nested links can never drag an external target in.
+      if (info.isDirectory() && !info.isSymbolicLink()) {
+        makeOwnedTreeWritable(entryPath)
+        removeOwnedDirectory(entryPath)
+      } else {
+        rmSync(entryPath, { force: true })
+      }
     }
   }
 }

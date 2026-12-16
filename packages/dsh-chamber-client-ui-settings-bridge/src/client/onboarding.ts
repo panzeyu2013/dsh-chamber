@@ -75,6 +75,20 @@ export function nextOnboardingStep(
   return steps.find(step => !completed.has(step.id))
 }
 
+/**
+ * The step an explicit user action asks the shell to mount. Upstream's
+ * SettingsRoot selects a requested step even when the blank-session automatic
+ * stage is closed or that step was already acknowledged (e.g. the account menu
+ * asking for the Models credential onboarding again).
+ * @returns the named step when it is still in the ledger, otherwise undefined.
+ */
+export function requestedOnboardingStep(
+  steps: readonly OnboardingStep[],
+  requestedId: string | undefined,
+): OnboardingStep | undefined {
+  return requestedId === undefined ? undefined : steps.find(step => step.id === requestedId)
+}
+
 /** Everything one derivation of the stage reads. */
 export interface OnboardingStageInput {
   /** This ctx's ordered ledger steps. */

@@ -7,6 +7,10 @@
  *   prebuilds/<platform>/pty.node（无 build/Release），loader 按
  *   build/Release → build/Debug → prebuilds/<platform> 顺序加载——因此保留
  *   当前平台的 prebuilds 子目录，只删其余平台（darwin-x64/win32/linux…）
+ * - libreoffice-kit frame-forwarding 的跨平台 prebuilds 同样只保留目标
+ *   `<platform>-<arch>`；Windows 目标下再按 PE header magic 扫描整个
+ *   node_modules，删除所有非目标 PE（Mach-O/ELF/PE arm64/MZ 损坏等）的
+ *   `.node`，保证 electron-builder `win.signExts` 只对真实 x64 PE 调用 signtool
  * - mistralai / openai 的 TS 源码、示例、测试（运行时只用编译产物 esm|lib）
  * - 全树测试/示例/基准/CI 目录（test/tests/__tests__/fixtures/examples/
  *   benchmark/.github 等）与文档/许可/CI 配置文件（README/CHANGELOG/
@@ -46,8 +50,79 @@
  * 正确性由 bundle-dsh 安装后的冒烟检查与 `collectDeclaredDetailFiles` /
  * `collectRuntimeSkillFiles` 的 prune 前后核对兜底（design 18 §4.1）。
  */
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+
+/** Target PE machine types for Windows native addons. */
+const PE_MACHINE_BY_ARCH = Object.freeze({ x64: 0x8664, arm64: 0xaa64, ia32: 0x14c })
+
+const MACH_O_MAGICS = new Set([
+  0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca,
+])
+
+/**
+ * Classify a native binary by header magic (MZ/PE machine, ELF, Mach-O) without
+ * loading the whole file. Used to prune non-Windows `.node` prebuilds before the
+ * Windows signer sees them; extension-only checks cannot distinguish a Mach-O
+ * `.node` from a PE addon.
+ * @param file - absolute path to a candidate binary.
+ * @returns {{kind: 'pe', machine: number} | {kind: 'macho'|'elf'|'mz-invalid'|'other'|'unreadable'}}
+ */
+function inspectNativeBinary(file) {
+  let fd
+  try {
+    fd = openSync(file, 'r')
+    const header = Buffer.alloc(64)
+    if (readSync(fd, header, 0, 64, 0) < 4) return { kind: 'other' }
+    if (header[0] === 0x7f && header[1] === 0x45 && header[2] === 0x4c && header[3] === 0x46) {
+      return { kind: 'elf' }
+    }
+    if (MACH_O_MAGICS.has(header.readUInt32BE(0)) || MACH_O_MAGICS.has(header.readUInt32LE(0))) {
+      return { kind: 'macho' }
+    }
+    if (header[0] === 0x4d && header[1] === 0x5a) {
+      const fileSize = statSync(file).size
+      const peOffset = header.readUInt32LE(0x3c)
+      if (peOffset < 64 || peOffset > 0x7fffffff || peOffset + 24 > fileSize) return { kind: 'mz-invalid' }
+      const readAt = (length, position) => {
+        const buffer = Buffer.alloc(length)
+        return readSync(fd, buffer, 0, length, position) === length ? buffer : null
+      }
+      const coff = readAt(24, peOffset)
+      if (coff === null || coff.readUInt32LE(0) !== 0x4550) return { kind: 'mz-invalid' }
+      const machine = coff.readUInt16LE(4)
+      const sections = coff.readUInt16LE(6)
+      const optionalSize = coff.readUInt16LE(20)
+      if (sections < 1 || sections > 96 || optionalSize < 2) return { kind: 'mz-invalid' }
+      const optionalStart = peOffset + 24
+      if (optionalStart + optionalSize > fileSize) return { kind: 'mz-invalid' }
+      const magicBytes = readAt(2, optionalStart)
+      if (magicBytes === null) return { kind: 'mz-invalid' }
+      const magic = magicBytes.readUInt16LE(0)
+      if (magic !== 0x10b && magic !== 0x20b) return { kind: 'mz-invalid' }
+      const pe32Plus = magic === 0x20b
+      if ((machine === 0x8664 || machine === 0xaa64) && !pe32Plus) return { kind: 'mz-invalid' }
+      if ((machine === 0x14c || machine === 0x1c0 || machine === 0x1c4) && pe32Plus) return { kind: 'mz-invalid' }
+      if (optionalSize < (pe32Plus ? 112 : 96)) return { kind: 'mz-invalid' }
+      const sectionTable = optionalStart + optionalSize
+      const sectionTableEnd = sectionTable + sections * 40
+      if (sectionTableEnd > fileSize) return { kind: 'mz-invalid' }
+      const sectionBytes = readAt(sections * 40, sectionTable)
+      if (sectionBytes === null) return { kind: 'mz-invalid' }
+      for (let index = 0; index < sections; index += 1) {
+        const rawSize = sectionBytes.readUInt32LE(index * 40 + 16)
+        const rawPointer = sectionBytes.readUInt32LE(index * 40 + 20)
+        if (rawSize > 0 && (rawPointer > fileSize || rawSize > fileSize - rawPointer)) return { kind: 'mz-invalid' }
+      }
+      return { kind: 'pe', machine }
+    }
+    return { kind: 'other' }
+  } catch {
+    return { kind: 'unreadable' }
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
 
 /** 运行期零使用的目录名（测试/示例/基准/CI 附属物）——整目录删除。注意
  * 只收"语义明确为附属物"的名字：yaml 的 `dist/doc/` 是 Document 模型的
@@ -104,9 +179,10 @@ const isSkillFaceDir = name => SKILL_FACE_DIRS.has(name.toLowerCase())
  * 裁剪规则集版本：保留面或删除面一变就递增。`bundle-dsh` 把它写进封装
  * manifest 的 `dsh.pruneRevision`，幂等跳过据此判定——否则同版本同平台的旧
  * 树会被直接复用，规则变更永远进不了安装包。v2 = `docs/` 之外的运行期
- * Markdown（`skills/`、`references/`）纳入保留面，v3 加入 Office 包内技能资产。
+ * Markdown（`skills/`、`references/`）纳入保留面，v3 加入 Office 包内技能资产，
+ * v4 增加 libreoffice-kit prebuilds 与 Windows 非目标 `.node` 裁剪。
  */
-export const PRUNE_RULES_REVISION = 3
+export const PRUNE_RULES_REVISION = 4
 
 /** Markdown 文件：默认按「运行期零使用」裁剪；`docs/`、`skills/`、`references/`
  * 是保留面，其它目录（如 `assets/`）仍走默认裁剪——已知限制见 design 18 §4.1。 */
@@ -158,24 +234,6 @@ export function pruneRuntimeArtifacts(root, options = {}) {
     return [...dirs]
   }
 
-  for (const pkg of packageDirs('node-pty')) {
-    for (const sub of ['deps', 'third_party', 'src', 'scripts', 'typings', 'binding.gyp']) {
-      rmSync(join(pkg, sub), { recursive: true, force: true })
-    }
-    const prebuilds = join(pkg, 'prebuilds')
-    if (existsSync(prebuilds)) {
-      const current = `${targetPlatform}-${targetArch}`
-      for (const entry of readdirSync(prebuilds)) {
-        if (entry !== current) rmSync(join(prebuilds, entry), { recursive: true, force: true })
-      }
-    }
-  }
-  for (const rel of ['@mistralai/mistralai', 'openai']) {
-    for (const pkg of packageDirs(rel)) {
-      for (const sub of ['src', 'examples', 'tests']) rmSync(join(pkg, sub), { recursive: true, force: true })
-    }
-  }
-
   let removedFiles = 0
   let removedDirs = 0
   const countFiles = dir => {
@@ -186,6 +244,52 @@ export function pruneRuntimeArtifacts(root, options = {}) {
       else n += 1
     }
     return n
+  }
+  const prunePlatformPrebuilds = (prebuilds, current) => {
+    if (!existsSync(prebuilds)) return
+    for (const entry of readdirSync(prebuilds)) {
+      if (entry === current) continue
+      const full = join(prebuilds, entry)
+      if (existsSync(full)) {
+        removedFiles += countFiles(full)
+        removedDirs += 1
+      }
+      rmSync(full, { recursive: true, force: true })
+    }
+  }
+  for (const pkg of packageDirs('node-pty')) {
+    for (const sub of ['deps', 'third_party', 'src', 'scripts', 'typings', 'binding.gyp']) {
+      rmSync(join(pkg, sub), { recursive: true, force: true })
+    }
+    prunePlatformPrebuilds(join(pkg, 'prebuilds'), `${targetPlatform}-${targetArch}`)
+  }
+  for (const pkg of packageDirs('@deepseek-ai/libreoffice-kit')) {
+    prunePlatformPrebuilds(join(pkg, 'frame-forwarding', 'prebuilds'), `${targetPlatform}-${targetArch}`)
+  }
+  for (const rel of ['@mistralai/mistralai', 'openai']) {
+    for (const pkg of packageDirs(rel)) {
+      for (const sub of ['src', 'examples', 'tests']) rmSync(join(pkg, sub), { recursive: true, force: true })
+    }
+  }
+  const expectedWinMachine = targetPlatform === 'win32' ? PE_MACHINE_BY_ARCH[targetArch] : undefined
+  if (expectedWinMachine !== undefined) {
+    const scanNodeModules = dir => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink()) continue
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          scanNodeModules(full)
+          continue
+        }
+        if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.node')) continue
+        const binary = inspectNativeBinary(full)
+        if (binary.kind === 'pe' && binary.machine === expectedWinMachine) continue
+        rmSync(full, { force: true })
+        removedFiles += 1
+      }
+    }
+    const nodeModules = join(root, 'node_modules')
+    if (existsSync(nodeModules)) scanNodeModules(nodeModules)
   }
   /**
    * @param inRuntimeDir - 当前目录位于某个运行期 Markdown 目录（docs/、skills/、

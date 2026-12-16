@@ -11,7 +11,7 @@
  * electron-edges.ts, Windows shared textures in electron/shared-texture/).
  */
 
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, Tray, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, session, shell, webContents } from 'electron';
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, Tray, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, safeStorage, session, shell } from 'electron';
 import type { MessageBoxOptions, MessageBoxReturnValue } from 'electron';
 import type { DownloadItem, IpcMainEvent, MenuItemConstructorOptions, NativeImage, WebContents } from 'electron';
 import {
@@ -36,6 +36,20 @@ function chromeFallbackFill(): string {
 const APP_DISPLAY_NAME = 'dsh-chamber';
 /** Help 菜单项目主页（Swift AppDelegate.helpPageURL：README/发布说明/issue 统一入口）。 */
 const HELP_PAGE_URL = 'https://github.com/panzeyu2013/dsh-chamber';
+/**
+ * Windows 应用菜单跟随上游（upstream apps/desktop/src/main.ts:1319-1331）：原生应用菜单
+ * 只保留隐藏的 DevTools role（含 F12），不建 File/Edit/View/Window 可见菜单；可见
+ * Application/Edit caption menubar 仍由页面自绘并通过 windowsMenu IPC 弹窗。
+ */
+const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = [
+  { role: 'toggleDevTools', visible: false },
+  { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
+];
+function refreshApplicationMenu(): void {
+  Menu.setApplicationMenu(process.platform === 'win32'
+    ? Menu.buildFromTemplate(windowsDevToolsShortcuts)
+    : null);
+}
 import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
@@ -44,7 +58,7 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import type { PlaneHandle } from '@dsh-chamber/control-plane';
 import { verifyRuntimeClientClosure } from '../runtime-tree-check.ts';
-import { createTrustedIpc, forwardFrameErrorFromElectronError, isAllowedBrowserFrameUrl, isChamberPermissionGranted, isExternalLinkUrl, isTrustedIpcSender, isTrustedRendererUrl } from '../renderer-trust.ts';
+import { createTrustedIpc, forwardFrameErrorFromElectronError, isAllowedBrowserFrameUrl, isExternalLinkUrl, isTrustedIpcSender, isTrustedRendererUrl } from '../renderer-trust.ts';
 import type { TrustedIpc } from '../renderer-trust.ts';
 import { atomicWritePrivateFileNoFollow, createControlPlane, ensurePrivateDirectoryNoFollow, forwardFrameSources, readPrivateFileNoFollow, startLoginShellEnvironment } from '../control-plane-module.ts';
 import { attemptDeepLinkProtocolRegistration, canRestoreMainWindow, decideDeepLinkProtocolRegistration, describeUnknownError } from '../deep-link.ts';
@@ -53,6 +67,9 @@ import type { InstallAuthorizationResult } from '../updater.ts';
 import { resolveShellLocale, shellStrings } from '../shell-locale.ts';
 import type { ShellStrings } from '../shell-locale.ts';
 import { readShellLocaleCache, writeShellLocaleCache } from '../locale-cache.ts';
+import { DesktopBackgroundNotice } from '../background-notice.ts';
+import { probeControlPlaneHealth, ShellLog } from '../shell-log.ts';
+import { PrecreatedWindowSlot } from '../startup-window.ts';
 import {
   createMainFrameLoadFailure,
   createPreloadFailure,
@@ -67,7 +84,11 @@ import {
 import { acquireHostRootLease, describeHostRootLeaseFailure } from '../host-root-lease.ts';
 import type { HostSetBadgeResult } from '../host-edges.ts';
 import { createLocalTaskProtection } from '../local-task-protection.ts';
-import { writeCrashReportSync, pruneCrashReportsSync } from '../crash-report.ts';
+import { appendLocalPluginOperationReport, crashReportPhase, planOperationHistoryAppend, pruneCrashReportsSync, resolveCrashReportContext, writeCrashReportSync } from '../crash-report.ts';
+import type { CrashReportOrigin, CrashReportPhase, CrashReportSource } from '../crash-report.ts';
+import { createLocalRecoveryDiagnostics } from '../local-recovery-observer.ts';
+import type { LocalHostFailure } from '../local-recovery-observer.ts';
+import { formatRecoveryEvidenceForHostFailure } from '../recovery-evidence.ts';
 import {
   FILE_DOWNLOAD_HASH_PREFIX,
   fileDownloadRequestUrl,
@@ -83,7 +104,8 @@ import {
   resolveMainPageDownloadName,
 } from '../file-actions.ts';
 import type { FileSaveRequest } from '../file-actions.ts';
-import { cancellable, isValidFileDragRequestId, parseFileDragRequest } from '../file-drag.ts';
+import { cancellable, isValidFileDragRequestId, parseFileDragRequest, resolveLocalHostDragBorrow, verifyBorrowedDragFile } from '../file-drag.ts';
+import type { BorrowedDragResource } from '../file-drag.ts';
 import { DragFiles } from '../file-drag-files.ts';
 import { DESKTOP_FILE_CHANNELS } from '../file-transfer-channels.ts';
 import { DEFAULT_CHAMBER_SETTINGS, decideMainWindowClose, launchAtLoginReconcileDecision, readSettingsFile, shouldUpdaterQuitTakeOver, verifyLaunchAtLoginReadBack } from '../chamber-settings.ts';
@@ -103,12 +125,12 @@ import { DESKTOP_SHORTCUTS_CHANNELS, DesktopShortcutsBridge, desktopKeyEvent, lo
 import type { ShortcutStorage } from '../shortcuts-bridge.ts';
 import { RENDERER_CRASH_RELOAD_DELAY_MS, RENDERER_HANG_RELOAD_DELAY_MS, RENDERER_RECOVERY_MAX_RELOADS, noteRendererReload, shouldReloadAfterChildProcessGone, shouldWriteRendererGoneCrashReport, shouldRecoverMainFrameLoadFailure, chamberSettingsFilePath, QUIT_CLEANUP_TIMEOUT_MS, resolveActiveRuntime, resolveControlPlanePort, scanDeepLinkUrls, stateRootDir, applyDebugRuntime, installIpcHandlers, clearBadgeIntentForQuit, drainDeepLinkLaunches, enqueueDeepLink, onRendererLifecycle, openExternally, resolveDevBuiltinDshWorkspace, shouldReloadAfterCrash, shouldScheduleHangReload } from '../shell-core.ts';
 import type { RendererReloadBudgetState } from '../shell-core.ts';
-import { createElectronEdges, WINDOWS_APP_USER_MODEL_ID, WINDOWS_TOAST_ACTIVATOR_CLSID } from './electron-edges.ts';
+import { createElectronEdges, visibleDialogParent, WINDOWS_APP_USER_MODEL_ID, WINDOWS_TOAST_ACTIVATOR_CLSID } from './electron-edges.ts';
 import { WINDOWS_UI_CHANNELS } from './windows-ui-channels.ts';
-import { parseSessionTodoSnapshot, sessionTodoMenuLabel, sessionTodoOpenTarget, sessionTodoSnapshotContains } from './session-todo-menu.ts';
-import type { SessionTodoOpenTarget, SessionTodoSnapshot } from './session-todo-menu.ts';
+import { parseSessionTodoPublish, sessionTodoDocumentMatches, sessionTodoMenuLabel, sessionTodoOpenTarget, sessionTodoSelectionAllowed, SESSION_TODO_DOCUMENT_CHANNEL } from './session-todo-menu.ts';
+import type { SessionTodoOpenTarget, SessionTodoSnapshotBinding } from './session-todo-menu.ts';
 import { allowsMicrophoneCheck, allowsMicrophoneRequest, isPrimaryMicrophoneContents } from './windows-permissions.ts';
-import { prepareRecoveryTaskStop } from './recovery-task-protection.ts';
+import { prepareRecoveryTaskStop, updateTaskErrorCode, updateTaskRefusalDetail } from './recovery-task-protection.ts';
 import type { RecoveryTaskAction, RecoveryTaskPreparation } from './recovery-task-protection.ts';
 import { ElectronBrowserGuests } from './browser-guests.ts';
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts';
@@ -116,23 +138,57 @@ import { createSharedTextureRuntime, type SharedTextureRuntime } from './shared-
 import { resolveDshPortBase } from '../dsh-port-base.ts';
 import { describeFatalError } from '../describe-error.ts';
 import { ConsoleRing, pushConsoleMessage, recordFatalReport } from '../fatal-report.ts';
-import { RendererFrameWatchdog, RENDERER_FRAME_PROGRESS_SCRIPT, RENDERER_INPUT_BLOCK_RTT_MS } from '../renderer-frame-watchdog.ts';
+import { RendererFrameWatchdog, RendererProbeTiming, RENDERER_FRAME_PROGRESS_TIMED_SCRIPT, RENDERER_INPUT_BLOCK_RTT_MS, watchdogRttForSample } from '../renderer-frame-watchdog.ts';
 import type { SshCredentialCryptoAdapter } from '../ssh-credentials.ts';
 
 // Last-resort crash boundary: an unknown uncaught exception means the
 // privileged main process may be inconsistent and must fail closed rather than
 // keep serving IPC, transports and persistence from an indeterminate state.
 let fatalExceptionInProgress = false;
-const startupPerfStart = performance.now();
+// Crash-report phase fact: true only after the shared control plane started successfully
+// (startup phase before that, running afterwards).
+let backendReady = false;
 let startupReadyShownMarked = false;
 let startupFirstLoadMarked = false;
-/** Startup timing marks (log only; no behavior change): measures whenReady → window ready/first frame. */
+// F15: bounded <userData>/logs/shell.log writer (design 23 §8 / Swift ShellLog parity).
+// Single-writer boundary: lines before the single-instance lock stay in ShellLog's bounded
+// 64-line pending buffer; configure runs only in the lock-owner branch below (and whenReady
+// retries on failure). The losing second instance never touches/rotates the shared log.
+const shellLog = new ShellLog();
+let startupFirstFrameMarked = false;
+/**
+ * Startup timing marks (log only; no behavior change). F19: elapsed is measured from
+ * process start via process.uptime(), so module loading + TypeScript type-stripping are
+ * included; marks are mirrored to shell.log as [perf] boot ... for offline triage.
+ */
 function logStartupMark(stage: string): void {
-  console.log(`[dsh-chamber] startup ${stage}: ${Math.round(performance.now() - startupPerfStart)}ms`);
+  const elapsedMs = Math.round(process.uptime() * 1000);
+  console.log(`[dsh-chamber] startup ${stage}: ${elapsedMs}ms`);
+  shellLog.append(`[perf] boot ${stage} +${elapsedMs}ms`);
 }
+
 // 渲染端 console 错误的**有界环**（64KiB，只留尾部）：由主进程注入 hook，
 // 打包态 renderer 白屏只剩系统考古；环只进本地 fatal 报告，绝不外发、不转发。
 const rendererConsoleRing = new ConsoleRing();
+
+/** Best-effort operation-history append: bounded, cancellation-aware, never blocks the basic report. */
+const OPERATION_REPORT_APPEND_TIMEOUT_MS = 500
+const operationReportAbort = new AbortController()
+let operationReportsStopping = false
+
+/** Append local plugin operation history after a crash report exists; abort on shutdown/500ms. */
+function scheduleOperationHistoryAppend(reportPath: string, logsDir: string): void {
+  if (operationReportsStopping || operationReportAbort.signal.aborted) return
+  const controller = new AbortController()
+  const abort = (): void => controller.abort()
+  operationReportAbort.signal.addEventListener('abort', abort, { once: true })
+  const timer = setTimeout(abort, OPERATION_REPORT_APPEND_TIMEOUT_MS)
+  timer.unref?.()
+  void appendLocalPluginOperationReport(reportPath, logsDir, { signal: controller.signal }).finally(() => {
+    clearTimeout(timer)
+    operationReportAbort.signal.removeEventListener('abort', abort)
+  })
+}
 
 /** noteFatalReport 的回执：既有 fatal-report.log 报告行 + 本次 crash-*.log 路径。 */
 interface FatalReportNote {
@@ -148,12 +204,18 @@ interface FatalReportNote {
  */
 function noteFatalReport(input: {
   event: string
-  phase: 'startup' | 'running'
+  source: CrashReportSource
+  /** Explicit phase; when omitted, backendReady selects startup vs running. */
+  phase?: CrashReportPhase
+  backendReady?: boolean
   detail: string
   extras?: readonly string[]
   /** 是否另写一份 crash-*.log（默认 true；GPU/Utility/clean-exit 等非致命噪声传 false，fatal-report.log 仍记录）。 */
   crashReport?: boolean
+  /** Pre-validated host startup evidence (LOCAL_HOST_DIAGNOSTIC path). */
+  hostDiagnostic?: string
 }): FatalReportNote {
+  const phase = input.phase ?? crashReportPhase({ backendReady: input.backendReady })
   const consoleTail = rendererConsoleRing.snapshot();
   const extras = [...(input.extras ?? [])];
   if (consoleTail !== '') extras.push('renderer-console-tail=' + consoleTail);
@@ -164,7 +226,7 @@ function noteFatalReport(input: {
       at: new Date().toISOString(),
       version: app.getVersion(),
       source: 'electron-main',
-      phase: input.phase,
+      phase,
       event: input.event,
       detail: input.detail,
       extras,
@@ -178,12 +240,16 @@ function noteFatalReport(input: {
   if (input.crashReport !== false) {
     try {
       const logsDir = logsDirectory(app.getPath('userData'));
-      const source = input.event.startsWith('renderer') ? 'renderer' as const : 'main' as const;
+      const operationHistoryPlanned = planOperationHistoryAppend({
+        shuttingDown: quitRequested || willQuitCleanupComplete,
+        operationReportsStopping,
+      });
       crashReportPath = writeCrashReportSync(logsDir, {
-        source,
-        phase: input.phase,
+        source: input.source,
+        phase,
         error: new Error(input.detail),
         rendererConsole: consoleTail === '' ? [] : consoleTail.split('\n').filter(Boolean),
+        hostDiagnostic: input.hostDiagnostic,
         app: {
           name: app.getName(),
           version: app.getVersion(),
@@ -194,12 +260,13 @@ function noteFatalReport(input: {
           locale: app.getLocale(),
         },
         time: new Date(),
-        operationHistoryPlanned: false,
+        operationHistoryPlanned,
       });
       if (crashReportPath !== undefined) {
         pruneCrashReportsSync(logsDir);
         latestCrashReportPath = crashReportPath;
         console.log('[dsh-chamber] crash report: ' + crashReportPath);
+        if (operationHistoryPlanned) scheduleOperationHistoryAppend(crashReportPath, logsDir);
       }
     } catch (error) {
       console.warn('[dsh-chamber] crash report write failed:', describeUnknownError(error));
@@ -230,13 +297,7 @@ function startupRecoveryCopy(): StartupRecoveryCopy {
 /** Task/recovery dialogs must be visible: never parent them to a hidden/minimized tray window
  *  (Windows dialogs attached to a hidden owner can be invisible/unfocusable). */
 function visibleDialogWindow(): BrowserWindow | null {
-  const win = mainWindow;
-  if (win === null || win.isDestroyed()) return null;
-  try {
-    return win.isVisible() && !win.isMinimized() ? win : null;
-  } catch {
-    return null;
-  }
+  return visibleDialogParent(mainWindow);
 }
 
 /** Modal confirmation/info boxes hang off the visible main window; hidden-to-tray or
@@ -346,21 +407,31 @@ function openRecoveryLogsFolder(): void {
  * 单次呈现门：同一 fatal 经多条腿上报时只弹一次；对话框不可用按退出 fail-closed。
  * @param input - 标题与明细（明细经 formatStartupRecoveryDetail 截断并带报告状态）。
  * @param kind - 'startup'（致命启动失败）或 'already-running'（目录锁冲突）。
+ * @param origin - 显式失败来源（决定 crash 报告 source 与 phase；不再由窗口存在与否推断）。
+ * @param phaseOverride - 调用点已知的显式 phase（如初始 loadURL 失败固定 startup）。
+ * @param backendReady - phase 未显式覆盖时的就绪事实（running/startup）。
  */
 function reportFatalStartupFailure(
   input: { title: string; detail: string },
   kind: StartupFailureKind,
-  phaseOverride?: 'startup' | 'running',
+  origin: CrashReportOrigin,
+  phaseOverride?: CrashReportPhase,
+  backendReady = false,
 ): void {
+  // F20: any fatal startup failure before adoption must destroy the hidden precreated
+  // shell; reportFatalStartupFailure is the single central gate for those paths.
+  if (mainWindow === null) destroyPrecreatedMainWindow();
   console.error(`[dsh-chamber] ${input.title}：${input.detail}`);
+  shellLog.append(`[shell] 致命启动失败：${input.title}：${input.detail}`);
   if (startupRecoveryShown) return;
   startupRecoveryShown = true;
   // 本地报告（§18 行 1）：完整现场落盘，恢复框只给截断文案 + crash-*.log 路径——
   // 用户不必再猜「日志在哪」，也不必把整段 stderr 抄进截图。
-  const phase = phaseOverride ?? (kind === 'already-running' || mainWindow === null || mainWindow.isDestroyed() ? 'startup' : 'running');
+  const crashContext = resolveCrashReportContext({ origin, backendReady, phaseOverride })
   const note = noteFatalReport({
     event: kind === 'already-running' ? 'lock-conflict' : 'startup-failure',
-    phase,
+    source: crashContext.source,
+    phase: crashContext.phase,
     detail: input.detail,
   });
   latestCrashReportPath = note.crashReportPath ?? latestCrashReportPath;
@@ -444,17 +515,33 @@ function startRecoveryOperation(
   report: StartupRecoveryReportState,
 ): void {
   if (recoveryOperation !== null) return;
+  shellLog.append(`[shell] 恢复动作开始：${kind}`);
   recoveryOperation = (async () => {
     let outcome: RecoveryActionOutcome;
     try {
       outcome = await run();
     } catch (error) {
       console.error('[dsh-chamber] 恢复动作异常：', describeUnknownError(error));
+      shellLog.append(`[shell] 恢复动作异常：${describeUnknownError(error)}`);
       outcome = { status: 'failed', message: currentShellCopy().recoveryProfileFailed };
     }
+    shellLog.append(`[shell] 恢复动作结算：${outcome.status}${outcome.status === 'failed' ? `：${outcome.message}` : ''}`);
     recoveryOperation = null;
-    if (outcome.status === 'finished' || quitRequested || quitConfirmed) return;
+    if (outcome.status === 'finished' || quitRequested || quitConfirmed) {
+      // Recovery is relaunching/exiting or another quit is already confirmed: no replay.
+      pendingSignalQuit = false;
+      recoverySignalQuitPending = false;
+      return;
+    }
     presentFatalRecoveryDialog(input, kind, report, outcome.status === 'failed' ? outcome.message : null);
+    // P2-1: an ordinary app.quit during recovery has no signal-handler finally hook; replay
+    // it here after recovery settles back to the dialog. A concurrent SIGTERM/SIGINT keeps
+    // its own pending.finally(app.quit) path, so only replay when no signal is pending.
+    if (pendingSignalQuit && !recoverySignalQuitPending) {
+      pendingSignalQuit = false;
+      app.quit();
+    }
+    recoverySignalQuitPending = false;
   })();
 }
 
@@ -788,12 +875,17 @@ async function relaunchForRecovery(safeMode: boolean): Promise<void> {
  */
 function runQuitCleanupChain(): Promise<void> {
   if (quitCleanupPromise !== null) return quitCleanupPromise;
+  shellLog.append('[shell] 退出清理链开始');
+  // D-06: late dialog responses after quit/relaunch must not hide or write the marker.
+  backgroundCloseNotice?.dispose();
+  backgroundCloseNotice = null;
   const cleanupTimer = setTimeout(() => {
     // 超时强制退出走 app.exit()：quit 事件不触发，autoInstallOnAppQuit 不执行
     // ——退出腿下「已下载」更新会被跳过；「重启并安装」腿不受影响。先显式释放
     // 幂等的 host-root 租约（app.exit 不保证 quit/exit 事件；state-root 由下次接管）。
     releaseHostRootLease('退出清理超时');
     console.error('[dsh-chamber] 退出清理超时，强制退出（可能有子进程残留；退出腿的已下载更新不会安装）');
+    shellLog.append('[shell] 退出清理超时，强制退出');
     app.exit(1);
   }, QUIT_CLEANUP_TIMEOUT_MS);
   const cp = controlPlane;
@@ -816,6 +908,7 @@ function runQuitCleanupChain(): Promise<void> {
     // 这里只剩计时器与退出簿记。
     clearTimeout(cleanupTimer);
     willQuitCleanupComplete = true;
+    shellLog.append('[shell] 退出清理链完成，进程退出');
     console.log('[dsh-chamber] will-quit 清理完成，进程退出');
   });
   const pending = quitCleanupPromise;
@@ -833,8 +926,16 @@ function fatalMainError(reason: unknown): void {
   let detail = 'unknown error';
   // 有界致命描述（含 code/syscall/path/cause）：只进本地报告与 stderr，不进任何外发面。
   try { detail = describeFatalError(reason); } catch { detail = 'unknown error'; }
-  try { noteFatalReport({ event: 'uncaught-exception', phase: 'running', detail }); } catch { /* 报告失败不阻断 fail-closed */ }
+  // Fail-closed exit is immediate: stop/abort any planned operation-history append before
+  // writing the report so it never advertises an auxiliary section that cannot finish (P3).
+  operationReportsStopping = true;
+  operationReportAbort.abort();
+  try {
+    const crashContext = resolveCrashReportContext({ origin: 'main-uncaught-exception', backendReady });
+    noteFatalReport({ event: 'uncaught-exception', source: crashContext.source, phase: crashContext.phase, detail });
+  } catch { /* 报告失败不阻断 fail-closed */ }
   try { console.error('[dsh-chamber] fatal main-process error:', detail); } catch { /* console host boundary */ }
+  shellLog.append(`[shell] fatal main-process error：${detail}`);
   releaseHostRootLease('fatal-main-error');
   try {
     app.exit(1);
@@ -868,6 +969,7 @@ app.on('child-process-gone', (_event, details) => {
     try {
       noteFatalReport({
         event: 'child-process-gone',
+        source: 'main',
         phase: 'running',
         detail: summary,
         extras: ['serviceName=' + (details.serviceName ?? ''), 'reason=' + String(details.reason ?? '')],
@@ -985,6 +1087,8 @@ if (builtinDshWorkspace === null) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+/** F20：backend 装配期间预建的隐藏主窗槽；由 createMainWindow 接管并附着完整生命周期。 */
+const precreatedMainWindow = new PrecreatedWindowSlot<BrowserWindow>();
 /** v2 browser download gate is session-scoped; install once even when the window is recreated. */
 let browserDownloadGateInstalled = false;
 // rc.2 官方 shortcuts 客户端的原生键盘桥（协议来自活动 runtime 树；null = 未接线）。
@@ -1002,13 +1106,28 @@ let browserGuests: ElectronBrowserGuests | null = null;
 // Windows shared textures (design 23 §3 / F9): created in whenReady before the control plane spawns the host.
 let sharedTextureRuntime: SharedTextureRuntime | null = null;
 let tray: Tray | null = null;
-// Electron shell language cache (upstream windowsLanguage): starts from app.getLocale()
-// after ready and follows the page's locale-changed (dsh-desktop:locale-changed) IPC.
+// D-06: Windows first hide-to-tray one-time confirmation; created in whenReady, disposed by the quit cleanup chain.
+let backgroundCloseNotice: DesktopBackgroundNotice | null = null;
+// Electron shell language cache (upstream windowsLanguage): read as early as module
+// load (upstream main.ts:84) so pre-ready fatal dialogs can use the last confirmed
+// language; follows the page's locale-changed (dsh-desktop:locale-changed) IPC.
 let shellLanguage: string | null = null;
+let shellLocaleCacheInitialized = false;
+try {
+  const cachedShellLanguage = readShellLocaleCache(app.getPath('userData'));
+  if (cachedShellLanguage !== undefined) shellLanguage = cachedShellLanguage;
+  shellLocaleCacheInitialized = true;
+} catch (error) {
+  // app.getPath should be available before ready (upstream does this at module load);
+  // if a platform/test build disagrees, whenReady retries once and falls back to locale.
+  console.warn('[dsh-chamber] 启动语言缓存预读失败（whenReady 重试）：', describeUnknownError(error));
+}
 // Windows caption/tray application menu: updater is constructed inside whenReady; this
 // focus hook is wired after construction and safely ignored before it exists.
-// Session-todo tray snapshot (design 25 §5.10): last valid snapshot of the live document.
-let sessionTodoSnapshot: SessionTodoSnapshot | null = null;
+// Session-todo tray snapshot (design 25 §5.10 / F22): bound to the current main-frame
+// document generation; rotation invalidates old-document late publishes and clicks.
+let sessionTodoDocumentId: string | null = null;
+let sessionTodoSnapshot: SessionTodoSnapshotBinding | null = null;
 // Editing-key injection (upstream keyboard.ts sendEditingKey): while a caption Edit-menu
 // key is dispatched, before-input-event bypasses shortcut interception.
 let editingKeyTarget: WebContents | null = null;
@@ -1035,6 +1154,9 @@ let fileTransferIpcInstalled = false;
 let fileDragFiles: DragFiles | null = null;
 const fileDragPreparations = new Map<string, AbortController>();
 const fileDragIcons = new Map<string, NativeImage>();
+// F17: Host-borrowed files keep their verified local identity until startDrag/release;
+// release only forgets the borrowed entry (never deletes the Host file).
+const borrowedDragFiles = new Map<string, BorrowedDragResource>();
 const pendingFileDragOperations = new Set<Promise<unknown>>();
 // This document's successfully saved file paths (Swift ArtifactTransfer saved receipts):
 // dshDesktop.fileActions.reveal only reveals paths from this whitelist; cleared with the
@@ -1074,6 +1196,14 @@ const TIMED_KEEP_AWAKE_MS = 30 * 60 * 1_000;
 let quitRequested = false;
 let quitConfirmed = false;
 let confirmingQuit = false;
+// SIGTERM/SIGINT or ordinary app.quit received while a quit decision or update-install
+// authorization is in flight. Never treated as quitConfirmed: cancel/failure paths replay
+// app.quit() through the full before-quit/task-protection/update-authorization chain;
+// successful confirm/authorization paths consume it without re-prompting.
+let pendingSignalQuit = false;
+// Signal-specific marker while recoveryOperation is in flight: its pending.finally(app.quit)
+// callback replays the signal, so startRecoveryOperation must not replay it a second time.
+let recoverySignalQuitPending = false;
 // One-shot guard for a download that completes while before-quit awaits task protection:
 // re-enter before-quit once with the fresh updatePending=true path, then refuse instead of looping.
 let lateUpdateProtectionRetry = false;
@@ -1304,6 +1434,7 @@ async function disposeFileTransfers(): Promise<void> {
   }
   await Promise.allSettled([...pendingFileDragOperations]);
   fileDragIcons.clear();
+  borrowedDragFiles.clear();
   const files = fileDragFiles;
   fileDragFiles = null;
   if (files !== null) await files.dispose();
@@ -1317,26 +1448,6 @@ function isAllowedMainPageDownloadUrl(url: string): boolean {
     return protocol === 'http:' || protocol === 'https:' || protocol === 'blob:';
   } catch {
     return false;
-  }
-}
-
-/** Map local-task-protection failures onto Swift UpdateTaskProtection.Refusal codes. */
-function updateTaskErrorCode(
-  error: unknown,
-): 'update-tasks-unavailable' | 'update-tasks-changed' | 'update-tasks-stop-unproven' | 'update-tasks-stop-failed' {
-  const message = error instanceof Error ? error.message : String(error);
-  if (message.includes('update-tasks-changed')) return 'update-tasks-changed';
-  if (message.includes('update-tasks-stop-unproven')) return 'update-tasks-stop-unproven';
-  if (message.includes('update-tasks-stop-failed')) return 'update-tasks-stop-failed';
-  return 'update-tasks-unavailable';
-}
-
-function updateTaskRefusalDetail(code: ReturnType<typeof updateTaskErrorCode>, copy: ShellStrings): string {
-  switch (code) {
-    case 'update-tasks-changed': return copy.updateTasksChanged;
-    case 'update-tasks-stop-unproven': return copy.updateTasksStopUnproven;
-    case 'update-tasks-stop-failed': return copy.updateTasksStopFailed;
-    default: return copy.updateTasksUnavailable;
   }
 }
 
@@ -1401,11 +1512,21 @@ async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {
   const copy = currentShellCopy();
   const concurrentQuit = (): boolean => quitConfirmed || systemSessionEnding;
   let resumeConcurrentQuit = false;
+  let authorizationSucceeded = false;
+  const signalAbort = (token?: string): boolean => {
+    if (!pendingSignalQuit) return false;
+    if (token !== undefined) quitTaskProtection.cancel(token);
+    resumeConcurrentQuit = true;
+    return true;
+  };
   try {
     let inspection: { activeTasks: boolean; scheduledTasks: boolean; installToken?: string };
     try {
       inspection = await quitTaskProtection.inspect('inspect', true);
     } catch (error) {
+      if (signalAbort()) {
+        return { ok: false, error: copy.updateTasksUnavailable };
+      }
       if (concurrentQuit()) {
         // SIGTERM/SIGINT/system shutdown arrived while task facts were in flight: abort
         // the install authorization and resume the already-requested quit after finally.
@@ -1415,6 +1536,9 @@ async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {
       const code = updateTaskErrorCode(error);
       console.warn(`[dsh-chamber] 更新安装任务检查失败（${code}）：`, describeUnknownError(error));
       await showUpdateTaskRefusal(error, copy);
+      if (signalAbort()) {
+        return { ok: false, error: copy.updateTasksUnavailable };
+      }
       if (concurrentQuit()) {
         resumeConcurrentQuit = true;
         return { ok: false, error: copy.updateTasksUnavailable };
@@ -1438,12 +1562,18 @@ async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {
       }
       if (!confirmed) {
         if (inspection.installToken !== undefined) quitTaskProtection.cancel(inspection.installToken);
+        // A paused quit request (SIGTERM/SIGINT or ordinary app.quit) that arrived while
+        // the task confirmation was open is replayed in finally after this cancellation.
+        if (pendingSignalQuit) resumeConcurrentQuit = true;
         return { ok: false, error: 'update-tasks-cancelled' };
       }
     }
     const token = inspection.installToken;
     if (token === undefined) {
       await showUpdateTaskRefusal(new Error('update-tasks-unavailable'), copy);
+      if (signalAbort()) {
+        return { ok: false, error: copy.updateTasksUnavailable };
+      }
       if (concurrentQuit()) {
         resumeConcurrentQuit = true;
         return { ok: false, error: copy.updateTasksUnavailable };
@@ -1454,6 +1584,9 @@ async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {
       await quitTaskProtection.prepare(token);
     } catch (error) {
       quitTaskProtection.cancel(token);
+      if (signalAbort()) {
+        return { ok: false, error: copy.updateTasksUnavailable };
+      }
       if (concurrentQuit()) {
         resumeConcurrentQuit = true;
         return { ok: false, error: copy.updateTasksUnavailable };
@@ -1461,6 +1594,9 @@ async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {
       const code = updateTaskErrorCode(error);
       console.warn(`[dsh-chamber] 安装更新前停止本地任务失败（${code}）：`, describeUnknownError(error));
       await showUpdateTaskRefusal(error, copy);
+      if (signalAbort()) {
+        return { ok: false, error: copy.updateTasksUnavailable };
+      }
       if (concurrentQuit()) {
         resumeConcurrentQuit = true;
         return { ok: false, error: copy.updateTasksUnavailable };
@@ -1476,6 +1612,10 @@ async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {
       quitTaskProtection.cancel(token);
       return { ok: false, error: copy.updateTasksUnavailable };
     }
+    // P3-1: keep a paused quit request until quitAndInstall is actually armed and the
+    // before-quit/quitConfirmed path consumes it. If arming fails/stalls/throws, updater
+    // calls abort below; replay then (after updater settles/disarms) through the full chain.
+    authorizationSucceeded = true;
     updateInstallAuthorized = true;
     updateTasksPrepared = true;
     return {
@@ -1484,13 +1624,45 @@ async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {
         updateInstallAuthorized = false;
         updateTasksPrepared = false;
         quitTaskProtection.cancel(token);
+        if (pendingSignalQuit) {
+          // Run after the updater's synchronous state regression/disarm so the replay
+          // re-enters the full task-protection chain instead of the armed fast path.
+          queueMicrotask(() => {
+            if (!pendingSignalQuit) return;
+            pendingSignalQuit = false;
+            if (quitConfirmed || systemSessionEnding) return;
+            app.quit();
+          });
+        }
       },
     };
   } finally {
     updateInstallAuthorizeInFlight = false;
-    // The concurrent SIGTERM/system-shutdown quit was deferred by before-quit's
+    const signalRetry = resumeConcurrentQuit || (pendingSignalQuit && !authorizationSucceeded);
+    if (signalRetry) pendingSignalQuit = false;
+    // The concurrent SIGTERM/system-shutdown/paused quit was deferred by before-quit's
     // updateInstallAuthorizeInFlight single-flight guard; retry it now that the flag is clear.
     if (resumeConcurrentQuit) app.quit();
+    if (!resumeConcurrentQuit && signalRetry) app.quit();
+  }
+}
+
+/** Rotate the shell-document generation on a top-level navigation/reload: old preload
+ *  document ids then fail publish/click checks until the new document fetches its id. */
+function rotateSessionTodoDocument(): void {
+  sessionTodoDocumentId = randomUUID();
+  if (sessionTodoSnapshot !== null) {
+    sessionTodoSnapshot = null;
+    refreshTrayMenu();
+  }
+}
+
+/** Invalidate document-bound session-todo state on renderer crash/window close. */
+function invalidateSessionTodoDocument(): void {
+  sessionTodoDocumentId = null;
+  if (sessionTodoSnapshot !== null) {
+    sessionTodoSnapshot = null;
+    refreshTrayMenu();
   }
 }
 
@@ -1506,7 +1678,9 @@ function refreshTrayMenu(): void {
     const items: MenuItemConstructorOptions[] = [
       { label: copy.trayShowWindow, click: () => { showMainWindow(); } },
     ];
-    const snapshot = sessionTodoSnapshot;
+    const snapshot = sessionTodoDocumentMatches(sessionTodoSnapshot, sessionTodoDocumentId)
+      ? sessionTodoSnapshot!.snapshot
+      : null;
     if (snapshot !== null && snapshot.items.length > 0) {
       items.push({ type: 'separator' }, { label: copy.trayTodoTitle, enabled: false });
       for (const item of snapshot.items) {
@@ -1533,7 +1707,7 @@ function refreshTrayMenu(): void {
 function openSessionTodoTarget(target: SessionTodoOpenTarget): void {
   const win = mainWindow;
   if (win === null || win.isDestroyed() || win.webContents.isDestroyed()) return;
-  if (!sessionTodoSnapshotContains(sessionTodoSnapshot, target)) return;
+  if (!sessionTodoSelectionAllowed(sessionTodoSnapshot, sessionTodoDocumentId, target)) return;
   win.webContents.send(IPC_CHANNELS.SESSION_TODO_MENU_OPEN, target);
 }
 
@@ -1759,13 +1933,13 @@ async function applyDebugMode(enabled: boolean): Promise<{ inspectable: boolean;
 /**
  * Editing-key injection (upstream keyboard.ts sendEditingKey): caption-menu Edit actions
  * dispatch real key events so the editor's own history handles them (not Chromium's native
- * undo stack). The focused webContents wins; the main window webContents is the fallback.
+ * undo stack). A focused main-window browser guest wins, else main window webContents (never DevTools; upstream keyboard.ts:246-262).
  */
 function sendEditingKey(keyCode: string, modifiers: Array<'control'>): void {
   const win = mainWindow;
   if (win === null || win.isDestroyed()) return;
-  const focused = webContents.getFocusedWebContents();
-  const target = focused !== null && !focused.isDestroyed() ? focused : win.webContents;
+  const focusedGuest = browserGuests?.focusedGuestContents() ?? null;
+  const target = focusedGuest !== null && !focusedGuest.isDestroyed() ? focusedGuest : win.webContents;
   if (target.isDestroyed()) return;
   target.focus();
   const previous = editingKeyTarget;
@@ -2012,10 +2186,18 @@ function installRendererRecovery(win: BrowserWindow, fatalOnLoadFailure: boolean
       const detail = failureContext === ''
         ? copy.rendererCrashedMessage
         : `${copy.rendererCrashedMessage}\n\n${failureContext}`;
-      reportFatalStartupFailure({ title: copy.rendererCrashedTitle, detail }, 'startup');
+      const origin: CrashReportOrigin = rendererFailure.preloadFailure !== undefined
+        ? 'renderer-preload-failure'
+        : rendererFailure.loadFailure !== undefined
+          ? 'renderer-load-failure'
+          : 'renderer-recovery-exhausted'
+      reportFatalStartupFailure({ title: copy.rendererCrashedTitle, detail }, 'startup', origin, 'running');
     }
   };
   win.webContents.on('did-start-loading', () => {
+    // Child-frame loads also emit did-start-loading; only a top-level document
+    // start may clear the loaded flag / stop the frame probe.
+    if (!win.webContents.isLoadingMainFrame()) return;
     loadedOnce = false;
     stopFrameProbe();
     clearUnresponsiveTimer();
@@ -2074,10 +2256,7 @@ function installRendererRecovery(win: BrowserWindow, fatalOnLoadFailure: boolean
     // outlive the renderer (Swift retires document-scoped state on crash).
     if (mainWindow === win) {
       savedFileReceipts.clear();
-      if (sessionTodoSnapshot !== null) {
-        sessionTodoSnapshot = null;
-        refreshTrayMenu();
-      }
+      invalidateSessionTodoDocument();
     }
     stopFrameProbe();
     clearUnresponsiveTimer();
@@ -2087,6 +2266,7 @@ function installRendererRecovery(win: BrowserWindow, fatalOnLoadFailure: boolean
     try {
       noteFatalReport({
         event: 'renderer-gone',
+        source: 'renderer',
         phase: 'running',
         detail: '渲染进程终止：reason=' + details.reason + ' exitCode=' + details.exitCode,
         extras: ['reason=' + details.reason, 'exitCode=' + String(details.exitCode)],
@@ -2126,15 +2306,32 @@ function installRendererRecovery(win: BrowserWindow, fatalOnLoadFailure: boolean
     && !win.isDestroyed() && !win.webContents.isDestroyed()
     && win.isVisible() && !win.isMinimized() && win.isFocused()
     && !win.webContents.isLoading() && crashReloadTimer === null;
-  const resolveFrameProbe = (id: number, result: unknown, failed: boolean, rttMs: number): void => {
+  const resolveFrameProbe = (id: number, result: unknown, failed: boolean, timing: RendererProbeTiming): void => {
     if (!frameProbeAllowed()) { stopFrameProbe(); return; }
     // The page may become hidden between the native visibility check and the
     // JS read. `null` is an explicit suspension, not a failed frame. A stale
     // callback is fenced by its probe id inside suspended().
     if (!failed && result === null) { frameWatchdog.suspended(id); return; }
-    const action = failed || typeof result !== 'number' || !Number.isSafeInteger(result)
-      ? frameWatchdog.failed(id)
-      : frameWatchdog.succeeded(id, result, rttMs);
+    let frames: number | undefined;
+    let watchdogRtt: number | undefined;
+    let slowReturnRtt: number | undefined;
+    if (!failed && typeof result === 'object' && result !== null) {
+      const payload = result as { frames?: unknown; executedAtMs?: unknown };
+      if (typeof payload.frames === 'number' && Number.isSafeInteger(payload.frames)) {
+        const sample = timing.sample(
+          typeof payload.executedAtMs === 'number' ? payload.executedAtMs : undefined,
+        );
+        frames = payload.frames;
+        watchdogRtt = watchdogRttForSample(sample);
+        if (sample.slowReturn) slowReturnRtt = sample.rttMs;
+      }
+    }
+    const action = frames === undefined ? frameWatchdog.failed(id) : frameWatchdog.succeeded(id, frames, watchdogRtt);
+    if (slowReturnRtt !== undefined) {
+      console.warn(
+        `[dsh-chamber] 可见页面探针慢返回：往返 ${slowReturnRtt}ms 超预算，但页面 JS 执行在预算内（不计入输入阻塞 strike）`,
+      );
+    }
     if (action.kind === 'reload') {
       console.warn('[dsh-chamber] 可见页面 JS/rAF 连续无进度或 JS 线程连续延迟，执行有界重载');
       reload();
@@ -2157,14 +2354,14 @@ function installRendererRecovery(win: BrowserWindow, fatalOnLoadFailure: boolean
       console.warn('[dsh-chamber] 可见页面 JS 探针连续超时，执行有界重载');
       reload();
     } else if (action.kind === 'probe') {
+      const timing = new RendererProbeTiming();
       try {
-        const startedAt = Date.now();
-        void win.webContents.executeJavaScript(RENDERER_FRAME_PROGRESS_SCRIPT).then(
-          result => resolveFrameProbe(action.id, result, false, Date.now() - startedAt),
-          () => resolveFrameProbe(action.id, undefined, true, 0),
+        void win.webContents.executeJavaScript(RENDERER_FRAME_PROGRESS_TIMED_SCRIPT).then(
+          result => resolveFrameProbe(action.id, result, false, timing),
+          () => resolveFrameProbe(action.id, undefined, true, timing),
         );
       } catch {
-        resolveFrameProbe(action.id, undefined, true, 0);
+        resolveFrameProbe(action.id, undefined, true, timing);
       }
     }
   };
@@ -2258,28 +2455,9 @@ function shellVisibilityScript(facts: ShellVisibilityFacts): string {
     + 'try { return start == null ? null : Math.round(performance.now() - start) } catch { return null } })()';
 }
 
-/** 创建主窗口（单 frame，控制面 origin）。启动期与通知点击/托盘恢复重建共用：
- *  fatalOnLoadFailure=true 时加载失败 = 大声失败 + 退出；重建路径只记录。 */
-function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): BrowserWindow | null {
-  // Normalize a possibly-trailing-slash origin: appending unconditionally would
-  // produce a `//`-leading path that `new URL('//', base)` rejects and crashes
-  // the control plane's request handler.
-  const url = `${rendererOrigin.replace(/\/+$/, '')}/`;
-  mainWindowUrl = url;
-  // 沙箱 preload 只接受 build:preload 的 dist/preload.cjs（纯 CJS）；源码
-  // preload.cts 不能作静默回退（沙箱/CJS 下会 SyntaxError）——缺失即 loud 失败。
-  const preloadPath = path.join(pkgDir, 'dist', 'preload.cjs');
-  if (!existsSync(preloadPath)) {
-    // 缺失 = 安装/构建回归，必须 loud：打包态 stderr 不可见，统一走启动失败
-    // 对话框 + 退出（与 loadURL 失败同 UX）。
-    const message = `preload 构建产物缺失：${preloadPath}（先运行 build:preload）`;
-    console.error(`[dsh-chamber] ${message}`);
-    reportFatalStartupFailure(
-      { title: currentShellCopy().startupFailedTitle, detail: message },
-      'startup',
-    );
-    return null;
-  }
+/** F20：预建/重建主窗共享的 BrowserWindow 构造（隐藏 show:false）。窗口创建与
+ *  loadURL/信任/生命周期附着解耦；调用方负责 attach 与 loadURL。 */
+function createMainWindowInstance(preloadPath: string): BrowserWindow {
   // 窗口外框与最小尺寸：上游 Windows createWindow 1280×820 / 最小 520×600，且 Swift
   // WindowMetrics 以同一官方外框为 parity 依据（macOS 内容区因 titlebar 28pt 减为
   // 1280×792/520×572；Windows Electron 的 width/height 即外框，故直接取 1280×820/520×600）。
@@ -2324,6 +2502,78 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
       // resume 的 IPC 推送驱动，不依赖隐藏期计时器。
     },
   });
+  return win;
+}
+
+/** Windows 注销/关机/重启由窗口 'session-end' 先到：提前预建的隐藏窗也必须在接管前
+ *  置位会话结束豁免并清理首次隐藏提示，避免退出确认框挡住系统登出。幂等按窗登记。 */
+const sessionEndGuardedWindows = new WeakSet<BrowserWindow>();
+function attachMainWindowSessionEndExemption(win: BrowserWindow): void {
+  if (sessionEndGuardedWindows.has(win)) return;
+  sessionEndGuardedWindows.add(win);
+  win.on('session-end', () => {
+    systemSessionEnding = true;
+    // P3-1: system logoff/shutdown must not wait behind the D-06 first-hide notice;
+    // dispose it so a late dialog response cannot hide the window during session end.
+    backgroundCloseNotice?.dispose();
+    backgroundCloseNotice = null;
+  });
+}
+
+/** F20: destroy the pre-adoption hidden shell (no mainWindow binding); safe for startup
+ *  failure paths before createMainWindow adopts it. Adopted/active windows are never touched. */
+function destroyPrecreatedMainWindow(): void {
+  precreatedMainWindow.destroy();
+}
+
+/**
+ * F20（上游 backend 协调期间提前隐藏建窗）：在 host 装配 await 前仅构造 show:false
+ * BrowserWindow，不 loadURL/不显示/mainWindow 未暴露。preload 缺失时跳过（维持既有
+ * loud fatal 路径）；完整信任/恢复/键盘/guest/sharedTexture 生命周期由 createMainWindow
+ * 在控制面 + /health 预探通过后接管；窗口重建仍走 createMainWindow 新建。
+ */
+function createHiddenMainWindowShell(): BrowserWindow | null {
+  const preloadPath = path.join(pkgDir, 'dist', 'preload.cjs');
+  if (!existsSync(preloadPath)) return null;
+  const win = createMainWindowInstance(preloadPath);
+  precreatedMainWindow.hold(win);
+  win.once('closed', () => {
+    precreatedMainWindow.forget(win);
+  });
+  attachMainWindowSessionEndExemption(win);
+  logStartupMark('precreate-main-window');
+  return win;
+}
+
+/** 创建主窗口（单 frame，控制面 origin）。启动期与通知点击/托盘恢复重建共用：
+ *  fatalOnLoadFailure=true 时加载失败 = 大声失败 + 退出；重建路径只记录。 */
+function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): BrowserWindow | null {
+  // Normalize a possibly-trailing-slash origin: appending unconditionally would
+  // produce a `//`-leading path that `new URL('//', base)` rejects and crashes
+  // the control plane's request handler.
+  const url = `${rendererOrigin.replace(/\/+$/, '')}/`;
+  mainWindowUrl = url;
+  // 沙箱 preload 只接受 build:preload 的 dist/preload.cjs（纯 CJS）；源码
+  // preload.cts 不能作静默回退（沙箱/CJS 下会 SyntaxError）——缺失即 loud 失败。
+  const preloadPath = path.join(pkgDir, 'dist', 'preload.cjs');
+  if (!existsSync(preloadPath)) {
+    // 缺失 = 安装/构建回归，必须 loud：打包态 stderr 不可见，统一走启动失败
+    // 对话框 + 退出（与 loadURL 失败同 UX）。预建隐藏窗若存在则先销毁，不留无主窗口。
+    destroyPrecreatedMainWindow();
+    const message = `preload 构建产物缺失：${preloadPath}（先运行 build:preload）`;
+    console.error(`[dsh-chamber] ${message}`);
+    reportFatalStartupFailure(
+      { title: currentShellCopy().startupFailedTitle, detail: message },
+      'startup',
+      'renderer-preload-failure',
+      'startup',
+    );
+    return null;
+  }
+  // F20: backend 装配期间预建的隐藏窗在此接管；预建窗不可用/重建路径则构造同配置新窗。
+  // browser guest/sharedTexture 的生命周期仍在这里附着（旧窗口租约先释放）。
+  const precreated = precreatedMainWindow.take();
+  const win = precreated ?? createMainWindowInstance(preloadPath);
   mainWindow = win;
   // Electron browser guest 载体绑定到当前主窗口（发布时由 whenReady 构造；它自己挂
   // 主文档导航代际与崩溃/关闭回收，旧窗口租约先释放）。
@@ -2377,7 +2627,8 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
     win.once('closed', () => { nativeTheme.removeListener('updated', updateBackground); });
     // 上游 main.ts win32：Windows 注销/关机/重启由窗口 'session-end' 先到——置位会话结束
     // 豁免（Swift willPowerOff 同义；否则本地实例在跑时退出确认框会挡住系统登出）。
-    win.on('session-end', () => { systemSessionEnding = true; });
+    // 预建壳已在构造时登记；这里对新建/重建窗口幂等补登记。
+    attachMainWindowSessionEndExemption(win);
   }
   // 壳窗口可见性事实派发（design 14 §D1 / design 25 §5 E21；electron-frozen §6 第 4 步
   // 的缺失派发腿）：窗口事件驱动、同值去重、did-finish-load 强制重放（导航重装页面
@@ -2449,10 +2700,7 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
   win.webContents.on('did-start-navigation', (navigation) => {
     if (!navigation.isMainFrame || navigation.isSameDocument) return;
     savedFileReceipts.clear();
-    if (sessionTodoSnapshot !== null) {
-      sessionTodoSnapshot = null;
-      refreshTrayMenu();
-    }
+    rotateSessionTodoDocument();
   });
   win.webContents.on('did-finish-load', () => {
     // 导航/重载后页面监听器重新安装：清同值去重并强制重放当前事实（Swift didFinish replay 同形）。
@@ -2594,10 +2842,7 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
       onRendererLifecycle('closed');
       mainWindow = null;
       savedFileReceipts.clear();
-      if (sessionTodoSnapshot !== null) {
-        sessionTodoSnapshot = null;
-        refreshTrayMenu();
-      }
+      invalidateSessionTodoDocument();
       reconcileKeepAwake();
     }
   });
@@ -2619,9 +2864,23 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
     });
     if (closeAction === 'hide') {
       event.preventDefault();
-      win.hide();
-      // Swift orderOut 后显式补发（同值去重）：保证隐藏事实落到页面（hide 事件与 close 合并时不漏）。
-      dispatchShellVisibility();
+      if (systemSessionEnding) {
+        // P3-1: never hide to tray or show/await the D-06 notice while the OS is ending
+        // the session; route through app.quit so the existing systemSessionEnding
+        // exemption lets the full cleanup chain run.
+        app.quit();
+        return;
+      }
+      const hide = (): void => {
+        // The dialog is async: quit/update-teardown/window destruction/session end may
+        // have started while it was open; never hide a window after that.
+        if (quitRequested || systemSessionEnding || updaterQuitArmed || win.isDestroyed()) return;
+        win.hide();
+        // Swift orderOut 后显式补发（同值去重）：保证隐藏事实落到页面（hide 事件与 close 合并时不漏）。
+        dispatchShellVisibility();
+      };
+      if (backgroundCloseNotice === null) hide();
+      else backgroundCloseNotice.close(hide);
       return;
     }
     if (closeAction === 'defer-quit') {
@@ -2653,11 +2912,16 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
       logStartupMark('ready-to-show');
     }
     if (!win.isVisible()) win.show();
+    if (!startupFirstFrameMarked) {
+      startupFirstFrameMarked = true;
+      logStartupMark('first-frame');
+    }
   });
   win.webContents.on('did-finish-load', () => {
     if (startupFirstLoadMarked) return;
     startupFirstLoadMarked = true;
     logStartupMark('did-finish-load');
+    logStartupMark('pageReady');
   });
   void win.loadURL(url).catch((loadError) => {
     // Closing/quitting intentionally aborts navigation: not a startup failure.
@@ -2674,6 +2938,7 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
       reportFatalStartupFailure(
         { title: currentShellCopy().startupFailedTitle, detail: `前端加载失败：\n${detail}` },
         'startup',
+        'web-boot-load-failure',
         'startup',
       );
     } else {
@@ -2694,6 +2959,13 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
+  // F15 single-writer: only the lock owner opens/rotates <userData>/logs/shell.log; early
+  // lines buffered in ShellLog's bounded pending queue flush here in order. whenReady retries.
+  try {
+    shellLog.configure(app.getPath('userData'));
+  } catch {
+    /* path unavailable: keep bounded pending; whenReady retries */
+  }
   app.on('second-instance', (_event, commandLine) => {
     // Windows 二次启动：无深链 argv → 仅恢复窗口；深链 argv 且 quit 在途 →
     // ignore（不重建窗口）；否则入队并恢复窗口。
@@ -2707,17 +2979,24 @@ if (!gotTheLock) {
     showMainWindow();
   });
 
-  // 终止信号转 app.quit() 优雅路径：will-quit 先回收传输层/控制面/本地 dsh，
-  // 不让 detached 子进程成孤儿。信号是明确退出意图，
-  // 跳过确认框（quitConfirmed 提前置位）。
+  // 终止信号转 app.quit() 标准退出链（对齐 Swift installSignalHandlers →
+  // NSApp.terminate → applicationShouldTerminate）：不预置 quitRequested/quitConfirmed，
+  // 让 before-quit 走完整退出确认/本地任务保护/更新待装 installToken 流程；系统注销/
+  // 关机仍由 session-end → systemSessionEnding 单独豁免确认。
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.on(signal, () => {
       if (quitRequested) return;
-      quitRequested = true;
-      quitConfirmed = true;
+      shellLog.append(`[shell] 收到退出信号：${signal}`);
+      // P2-1: if a quit decision or install authorization is already in flight,
+      // before-quit's single-flight guard will preventDefault() this app.quit(); record
+      // the signal so that flow re-enters the full chain when it cancels/fails.
+      if (confirmingQuit || updateInstallAuthorizeInFlight) pendingSignalQuit = true;
       const pending = recoveryOperation;
       if (pending !== null) {
         // 本地插件恢复在途：等它结算（释放租约/写完备份）再退出，绝不半途杀写或覆盖 relaunch。
+        // pendingSignalQuit 让结算后的 before-quit 服务这次信号（而不是丢失）。
+        pendingSignalQuit = true;
+        recoverySignalQuitPending = true;
         console.log('[dsh-chamber] 收到退出信号：等待本地插件恢复操作结算后退出');
         void pending.finally(() => { app.quit(); });
         return;
@@ -2754,8 +3033,9 @@ if (!gotTheLock) {
       return;
     }
     if (recoveryOperation !== null) {
-      // 本地插件恢复在途（已停控制面或正在等任务确认）：退出请求延后到恢复结算；
-      // 恢复成功会 relaunch，失败会回到恢复框继续提供退出/重启。
+      // 本地插件恢复在途（已停控制面或正在等任务确认）：quit 请求记入 pending，
+      // 由 startRecoveryOperation 在恢复结算回恢复框后重放（信号另有 finally 钩子）。
+      pendingSignalQuit = true;
       event.preventDefault();
       return;
     }
@@ -2767,11 +3047,30 @@ if (!gotTheLock) {
       quitConfirmed = true;
       return;
     }
+    // Single-flight guard: any quit request (SIGTERM/SIGINT or ordinary app.quit)
+    // arriving while a decision/authorization is in flight is paused and recorded as
+    // pendingSignalQuit; the in-flight flow replays the full before-quit/task/update
+    // chain after cancel/failure (never quitConfirmed bypass, never swallowed).
     if (confirmingQuit || updateInstallAuthorizeInFlight) {
-      event.preventDefault(); // 确认框/任务事实/安装授权在途：忽略重入（单飞）
+      pendingSignalQuit = true;
+      event.preventDefault();
       return;
     }
+    // This fresh entry services any pending quit (e.g. recovery settled and called
+    // app.quit()); consume it now so a later user cancel is final and cannot loop.
+    pendingSignalQuit = false;
     const copy = currentShellCopy();
+    // Shared replay helper (also used by finalizeAllowQuit's late-update block): reset the
+    // single-flight state, consume the paused request, and re-enter the full before-quit
+    // chain without setting quitConfirmed/quitRequested.
+    const resumeSignalQuit = (): boolean => {
+      if (!pendingSignalQuit) return false;
+      confirmingQuit = false;
+      lateUpdateProtectionRetry = false;
+      pendingSignalQuit = false;
+      app.quit();
+      return true;
+    };
     // Final allow decision: resample updateDownloadReady/install-prepared state after
     // every await. A download that completes late must re-enter protection once instead
     // of setting quitConfirmed and installing without inspect/prepare. A second late
@@ -2782,6 +3081,7 @@ if (!gotTheLock) {
         currentUpdateInstallReady: () => updateInstallAuthorized || updateTasksPrepared,
         allow: () => {
           lateUpdateProtectionRetry = false;
+          pendingSignalQuit = false;
           quitRequested = true;
           quitConfirmed = true;
           if (reenter) app.quit();
@@ -2792,6 +3092,7 @@ if (!gotTheLock) {
           // so it obtains the install token via inspect/prepare.
           event.preventDefault();
           lateUpdateProtectionRetry = true;
+          pendingSignalQuit = false;
           confirmingQuit = false;
           app.quit();
         },
@@ -2800,6 +3101,10 @@ if (!gotTheLock) {
           lateUpdateProtectionRetry = false;
           confirmingQuit = false;
           if (!quitRequested) showMainWindow();
+          // P3-2: a quit request paused during confirmation must not be lost when the late-
+          // update resample blocks; replay the full chain (the retried decision owns its own
+          // block/refusal display, no loop because pending is consumed).
+          if (resumeSignalQuit()) return;
           void showUpdateTaskRefusal(new Error('update-tasks-changed'), copy);
         },
       });
@@ -2812,9 +3117,10 @@ if (!gotTheLock) {
       finalizeAllowQuit(false);
       return;
     }
-    if (updatePending && (updateInstallAuthorized || updateTasksPrepared)) {
-      // Explicit restartAndInstall already authorized+prepared (updater hook) or this quit
-      // leg already prepared the install handoff: allow quitAndInstall / exit directly.
+    if (updatePending && (updateInstallAuthorized || updateTasksPrepared || updaterQuitArmed)) {
+      // Explicit restartAndInstall already authorized+prepared (updater hook), the updater
+      // quit leg is armed, or this quit leg already prepared the handoff: allow quitAndInstall /
+      // exit directly without re-running task protection or showing a confirmation.
       finalizeAllowQuit(false);
       return;
     }
@@ -2823,12 +3129,15 @@ if (!gotTheLock) {
     // preventDefault，await 后才决定；更新待装时必须取 installToken 供 prepare。
     event.preventDefault();
     confirmingQuit = true;
+    // Signal-only superseding is handled by resumeSignalQuit() right after every
+    // superseded() check: full before-quit retry, never quitConfirmed bypass.
     const superseded = (): boolean => quitConfirmed || systemSessionEnding;
     const resumeSupersededQuit = (): void => {
       // SIGTERM/SIGINT/system shutdown arrived while we were awaiting: stop waiting and
       // let the already-requested quit proceed (its re-entrant before-quit sees quitConfirmed).
       confirmingQuit = false;
       lateUpdateProtectionRetry = false;
+      pendingSignalQuit = false;
       quitRequested = true;
       quitConfirmed = true;
       app.quit();
@@ -2841,6 +3150,7 @@ if (!gotTheLock) {
         resumeSupersededQuit();
         return;
       }
+      if (resumeSignalQuit()) return;
       if (updatePending) {
         // Update pending: unavailable task facts block the install-on-quit leg (Swift
         // decideQuit → refuseQuitForUpdate(.unavailable)); never silently allow.
@@ -2850,6 +3160,7 @@ if (!gotTheLock) {
           resumeSupersededQuit();
           return;
         }
+        if (resumeSignalQuit()) return;
         confirmingQuit = false;
         lateUpdateProtectionRetry = false;
         if (!quitRequested) showMainWindow();
@@ -2878,8 +3189,10 @@ if (!gotTheLock) {
           // completing late re-enters before-quit protection instead of bypassing it
           // with quitConfirmed=true (F24 same-class race).
           finalizeAllowQuit(true);
-        } else if (!quitRequested) {
-          showMainWindow();
+        } else {
+          if (!quitRequested) showMainWindow();
+          // Paused quit request (signal/ordinary) survives Wait and replays the full chain.
+          if (resumeSignalQuit()) return;
         }
       } catch (dialogError) {
         if (superseded()) {
@@ -2890,6 +3203,7 @@ if (!gotTheLock) {
         lateUpdateProtectionRetry = false;
         console.error('[dsh-chamber] 退出任务不可得提示框失败，取消退出：', dialogError);
         if (!quitRequested) showMainWindow();
+        if (resumeSignalQuit()) return;
       }
       return;
     }
@@ -2913,6 +3227,8 @@ if (!gotTheLock) {
           confirmingQuit = false;
           lateUpdateProtectionRetry = false;
           if (!quitRequested) showMainWindow();
+          // Paused quit request survives the task-confirmation cancel and replays full chain.
+          if (resumeSignalQuit()) return;
           return;
         }
       }
@@ -2923,6 +3239,7 @@ if (!gotTheLock) {
           resumeSupersededQuit();
           return;
         }
+        if (resumeSignalQuit()) return;
         confirmingQuit = false;
         lateUpdateProtectionRetry = false;
         if (!quitRequested) showMainWindow();
@@ -2936,6 +3253,7 @@ if (!gotTheLock) {
           resumeSupersededQuit();
           return;
         }
+        if (resumeSignalQuit()) return;
         const code = updateTaskErrorCode(error);
         console.warn(`[dsh-chamber] 退出安装更新前停止本地任务失败（${code}）：`, describeUnknownError(error));
         await showUpdateTaskRefusal(error, copy);
@@ -2943,9 +3261,15 @@ if (!gotTheLock) {
           resumeSupersededQuit();
           return;
         }
+        if (resumeSignalQuit()) return;
         confirmingQuit = false;
         lateUpdateProtectionRetry = false;
         if (!quitRequested) showMainWindow();
+        return;
+      }
+      if (superseded()) {
+        quitTaskProtection.cancel(token);
+        resumeSupersededQuit();
         return;
       }
       updateTasksPrepared = true;
@@ -2982,7 +3306,8 @@ if (!gotTheLock) {
       }
       confirmingQuit = false;
       if (response === 0) {
-        // Confirmation succeeded after await: resample updatePending before allowing.
+        // Confirmation succeeded after await: resample updatePending before allowing
+        // (allow also consumes any paused quit request: this quit satisfies it).
         finalizeAllowQuit(true);
         return;
       }
@@ -2991,6 +3316,9 @@ if (!gotTheLock) {
       // 原地恢复即可，绝不重建/重载页面（与 Swift 取消分支对偶）；SIGTERM 已
       // 置位退出在途则不恢复——取消对已确认的退出无效力。
       if (!quitRequested) showMainWindow();
+      // A paused SIGTERM/SIGINT or ordinary quit request survives cancel: replay the
+      // full before-quit chain once (pending flag consumed, so a second cancel ends it).
+      if (resumeSignalQuit()) return;
     } catch (error) {
       if (superseded()) {
         resumeSupersededQuit();
@@ -3003,10 +3331,14 @@ if (!gotTheLock) {
       console.error('[dsh-chamber] 退出确认对话框失败，取消退出：', error);
       // 与取消同义：本次退出作废，原地恢复存活的窗口。
       if (!quitRequested) showMainWindow();
+      if (resumeSignalQuit()) return;
     }
   });
 
   app.on('will-quit', (event) => {
+    // Shutdown: stop advertising operation-history append and abort any in-flight append.
+    operationReportsStopping = true;
+    operationReportAbort.abort();
     if (willQuitCleanupComplete) return;
     // 真正退出在途（窗口已全部关闭）：close 分支不再 hide；keep-awake / 临时保活停止。
     // 确认/豁免已在 before-quit 完成，这里只剩清理。
@@ -3033,15 +3365,19 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(async () => {
-    // Last confirmed shell language first (userData path is available once app is ready);
-    // missing/invalid/unreadable cache falls back to the OS locale. Read before menu/tray/
-    // recovery copy so early startup dialogs use the cached language.
-    shellLanguage = readShellLocaleCache(app.getPath('userData')) ?? app.getLocale();
-    // 抑制 Electron 自动创建的默认应用菜单（File/Edit/View/Window）。默认菜单的
-    // View>Toggle Developer Tools 会绕过 debug.enabled 门（design 23 F13）；caption
-    // 菜单由 preload 自绘、tray/context 菜单各自 buildFromTemplate，不依赖应用菜单。
-    // 必须在任何窗口创建前调用（null = 纯抑制）。
-    Menu.setApplicationMenu(null);
+    // Last confirmed shell language was already primed at module load; retry once if
+    // that early read failed, otherwise fill the OS-locale fallback without re-reading
+    // (never overwrite a runtime localeChanged value).
+    if (!shellLocaleCacheInitialized) {
+      shellLanguage = readShellLocaleCache(app.getPath('userData')) ?? app.getLocale();
+      shellLocaleCacheInitialized = true;
+    } else if (shellLanguage === null) {
+      shellLanguage = app.getLocale();
+    }
+    // 应用菜单跟随上游 Windows 形状：原生应用菜单仅装隐藏的 toggleDevTools role + F12
+    // 快捷键（upstream windowsDevToolsShortcuts），不再整体抑制；可见 Application/Edit
+    // caption menubar 由 preload 自绘并经 windowsMenu IPC 弹出。必须在建窗前安装。
+    refreshApplicationMenu();
     logStartupMark('when-ready');
     // Page locale-changed IPC updates shellLanguage and the shell language cache.
     // Windows toast identity: native notifications require the AppUserModelID to
@@ -3064,7 +3400,7 @@ if (!gotTheLock) {
         mainWindowShownSubscribers.add(subscriber);
         return () => { mainWindowShownSubscribers.delete(subscriber); };
       },
-      // main.ts 持有 Tray 实例 / keep-awake blocker / 登录项平台分支：以可选 host 钩子
+      // main.ts 持有 Tray 实例 / keep-awake blocker / 登录项平台分支：以必需 host 钩子
       // 注入，保持状态单一所有者（单 blocker、单 Run 值写入与回读、tray 恢复入口事实）。
       trayAvailable: () => tray !== null,
       setKeepAwake: setKeepAwakeActive,
@@ -3073,6 +3409,23 @@ if (!gotTheLock) {
       setTaskbarOverlayBadge: applyTaskbarOverlayBadge,
     });
     const runtimeBaseDir = app.getPath('userData');
+    // F15: configure/retry the bounded shell.log now that the resolved userData path is
+    // available (early lines buffered by the module-load attempt flush in order).
+    shellLog.configure(runtimeBaseDir);
+    shellLog.append(`[shell] 壳日志落盘：${shellLog.isActive() ? (shellLog.path() ?? '未启用（仅 stdout）') : '未启用（仅 stdout）'}`);
+    // Retain only the newest crash reports before any startup lease/report handling.
+    pruneCrashReportsSync(logsDirectory(runtimeBaseDir));
+    if (process.platform === 'win32') {
+      backgroundCloseNotice = new DesktopBackgroundNotice({
+        markerPath: path.join(runtimeBaseDir, 'background-close-confirmed'),
+        copy: () => currentShellCopy(),
+        show: options => showVisibleMessageBox(options),
+        focus: () => {
+          const win = visibleDialogWindow();
+          win?.focus();
+        },
+      });
+    }
     // 写者身份仲裁 = Electron 单实例（模块装入时 requestSingleInstanceLock）+ 跨平台 L2
     // host-root/state-root 租约；macOS Electron 的 O_EXLOCK 目录锁已随其移除，Windows
     // Electron 不取 L1 目录锁（Swift 壳用自己的 flock，与本进程不同 userData 进程）。
@@ -3091,6 +3444,8 @@ if (!gotTheLock) {
       reportFatalStartupFailure(
         { title: conflict ? copy.alreadyRunningTitle : copy.startupFailedTitle, detail },
         conflict ? 'already-running' : 'startup',
+        conflict ? 'host-root-lock-conflict' : 'main-startup-exception',
+        'startup',
       );
       return;
     }
@@ -3160,6 +3515,14 @@ if (!gotTheLock) {
       // 不打扰（无窗/已销毁 = 未聚焦）。
       isWindowFocused: () => mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isFocused(),
     });
+    // F15: record meaningful updater phase/arming transitions in shell.log (non-secret state).
+    let lastShellLoggedUpdate = '';
+    updater.subscribe((state) => {
+      const summary = `phase=${state.phase}${state.latestVersion === null ? '' : ` version=${state.latestVersion}`}${state.downloadPercent === null ? '' : ` percent=${Math.floor(state.downloadPercent)}`}${state.installBlockedReason === null ? '' : ` blocked=${state.installBlockedReason}`}${state.restartFailureText === undefined ? '' : ` restartFailure=${state.restartFailureText}`}`;
+      if (summary === lastShellLoggedUpdate) return;
+      lastShellLoggedUpdate = summary;
+      shellLog.append(`[shell] 更新状态：${summary}`);
+    });
     // Credential mirrors (gateway-secrets.json schemaVersion 3 + ssh-passwords.json, both 0600
     // atomic writes): ONE shell adapter, safeStorage-encrypted when the OS keychain answers
     // (Keychain / DPAPI / libsecret). Never logged, never returned to/prefilled in the renderer;
@@ -3206,6 +3569,11 @@ if (!gotTheLock) {
     });
     const pnpmEntry = firstExistingPnpmEntry(pnpmEntryCandidates, existsSync) ?? pnpmEntryCandidates[0];
 
+    // F20: 按上游在 backend 协调期间提前创建隐藏主窗（show:false，尚未 loadURL/显示）；
+    // 完整信任/恢复/键盘/guest 生命周期仍在控制面 + /health 预探通过后由 createMainWindow
+    // 接管。preload 缺失时此处跳过，维持既有 loud fatal 路径与恢复框。
+    createHiddenMainWindowShell();
+
     // —— 共享宿主装配（与 Swift sidecar 同一实现；本文件只保留宿主 edge 接线
     // 与差异注入）——装配顺序与 sidecar 同一权威：registry/凭据 → transportManager
     // → seed 目标闭包 → gateway 会话 refresh → 订阅 → runtime 启动事务宿主。
@@ -3218,15 +3586,16 @@ if (!gotTheLock) {
       appSessionId,
       builtinDshWorkspace,
       edges: {
-        rendererPush: (channel, payload) => edges.rendererPush(channel, payload),
+        rendererPush: (channel, payload) => {
+          if (channel === IPC_CHANNELS['SSH_INSTANCES_CHANGED']) browserGuests?.applySourceRetirement(payload);
+          return edges.rendererPush(channel, payload);
+        },
         mainWindowAlive: () => mainWindow !== null && !mainWindow.isDestroyed(),
         retireNotificationsForSources: retiredSourceIds => edges.retireNotificationsForSources(retiredSourceIds),
-        // 原生确认对话框腿：可见主窗作 parent；隐藏托盘/最小化/无可见窗时
-        // parentless 显示（不再抛 unavailable 把安全确认吞掉）。
-        showNativeMessage: async (opts) => {
-          const { response } = await showVisibleMessageBox(opts);
-          return response;
-        },
+        // 原生确认对话框腿：委派 electron-edges.showMessage（与 main 对话框共享
+        // visibleDialogParent 判定：可见主窗作 parent，隐藏托盘/最小化/无可见窗
+        // parentless，不再抛 unavailable 把安全确认吞掉）。edges 在本调用点前定义。
+        showNativeMessage: opts => edges.showMessage(opts),
       },
       settings: {
         current: () => chamberSettings,
@@ -3245,10 +3614,16 @@ if (!gotTheLock) {
       pnpmEntry,
       updateController: updater,
       disarmUpdaterQuit: reason => disarmUpdaterQuit(reason),
-      // 退出确认豁免：更新已下载且无安装阻塞（autoInstallOnAppQuit 会装）→ 不弹确认。
+      // 退出确认豁免：更新已下载待装，或显式重启授权/武装后的 installing 腿，且无安装阻塞 → 不弹确认。
       updateQuitExempt: () => {
         const state = updater.state();
-        return state.phase === 'downloaded' && state.installBlockedReason === null;
+        if (state.installBlockedReason !== null) return false;
+        // G-04: explicit restartAndInstall keeps phase='installing' while authorized/armed;
+        // only a fully authorized/prepared/armed installing phase is exempt, never a
+        // stalled/unauthorized installing phase, and downloaded stays the auto-install fact.
+        if (state.phase === 'downloaded') return true;
+        return state.phase === 'installing'
+          && (updateInstallAuthorized || updateTasksPrepared || updaterQuitArmed);
       },
       pinnedRuntimeLockfilePath: () => resolvePinnedRuntimeLockfile(),
     });
@@ -3258,6 +3633,39 @@ if (!gotTheLock) {
     // Windows shared textures (design 23 §3 / F9): create the presenter before the control
     // plane can spawn the managed host; the ingress addon loads on the first Host query.
     sharedTextureRuntime = createSharedTextureRuntime(() => mainWindow ?? undefined);
+    const sharedTextureConnection = sharedTextureRuntime.localConnectionOptions;
+
+    // Local host recovery diagnostics observer (shared shape with the Swift sidecar):
+    // records bounded plugin-operation history and saves structured startup evidence as a
+    // crash report without a recovery dialog. The single local-plugin-operations.json store
+    // is reused; observer + crash-report append are main-safe (wire-free closure).
+    const localRecovery = createLocalRecoveryDiagnostics(
+      runtimeBaseDir,
+      (failure: LocalHostFailure) => {
+        try {
+          const crashContext = resolveCrashReportContext({
+            origin: 'host-startup-failure',
+            backendReady: failure.phase === 'running',
+            phaseOverride: failure.phase,
+          });
+          const evidence = formatRecoveryEvidenceForHostFailure(failure, {
+            startupLogsDirectory: path.join(stateRootDir(runtimeBaseDir), 'dsh-home', 'logs'),
+            nowMs: Date.now(),
+          });
+          noteFatalReport({
+            event: 'local-host-failure',
+            source: crashContext.source,
+            phase: crashContext.phase,
+            detail: 'local host ' + failure.state,
+            extras: ['state=' + failure.state, 'historyIncomplete=' + String(failure.historyIncomplete)],
+            hostDiagnostic: evidence,
+          });
+        } catch (error) {
+          console.warn('[dsh-chamber] 本地宿主诊断报告写入失败：', describeUnknownError(error));
+        }
+      },
+      { logTag: '[dsh-chamber]' },
+    );
 
     try {
       const controlPlanePort = await resolveControlPlanePort();
@@ -3297,7 +3705,13 @@ if (!gotTheLock) {
         // 托管宿主继承登录 shell 环境；传入口早已发起的读取 promise，由
         // spawn-dsh 在首次 spawn 前 await（与 Swift sidecar 同一契约）。
         hostEnv: loginShellEnvironment,
-        localConnectionOptions: sharedTextureRuntime.localConnectionOptions,
+        localConnectionOptions: {
+          ...sharedTextureConnection,
+          observeHostSpawn: child => {
+            sharedTextureConnection.observeHostSpawn(child);
+            localRecovery.observeHostSpawn(child);
+          },
+        },
         // 租约记录的诊断 flavor（冲突方读到「desktop」而不是笼统的 control-plane）。
         stateWriter: 'desktop',
         // 本地 dsh spawn 门 = 共享装配的 localSpawnGates（与 Swift sidecar 同一语义）。
@@ -3349,15 +3763,21 @@ if (!gotTheLock) {
             : path.join(pkgDir, 'resources', 'office-skills'),
         },
       });
+      // Recovery observer binds before start so startup/restart-exhausted states are seen.
+      localRecovery.bind(controlPlane);
       // plane 先绑定再 start：writers-quiescent 门启动期即读同一实例，
       // onLocalStateChange 订阅只接线一次。
       assembly.bindPlane(controlPlane);
       await controlPlane.start();
+      backendReady = true;
       logStartupMark('control-plane-started');
     } catch (err) {
       const detail = describeUnknownError(err);
+      destroyPrecreatedMainWindow();
       reportFatalStartupFailure(
         { title: currentShellCopy().startupFailedTitle, detail: `控制面启动失败：\n${detail}` },
+        'startup',
+        'control-plane-start-failure',
         'startup',
       );
       return;
@@ -3366,6 +3786,24 @@ if (!gotTheLock) {
     // Capture the non-null control plane before registering closures over it.
     const cp = controlPlane;
     const rendererOrigin = `http://127.0.0.1:${cp.port}`;
+    // F15: bounded /health pre-probe before any window/loadURL. Failure surfaces through
+    // the existing startup-recovery dialog with probe context (no custom failure page) and
+    // records the detail in shell.log/crash-report; success is the controlPlaneReady mark.
+    const healthProbe = await probeControlPlaneHealth(rendererOrigin);
+    if (!healthProbe.ok) {
+      const detail = `控制面健康预检失败：\n${healthProbe.detail}`;
+      console.error(`[dsh-chamber] ${detail}`);
+      destroyPrecreatedMainWindow();
+      reportFatalStartupFailure(
+        { title: currentShellCopy().startupFailedTitle, detail },
+        'startup',
+        'control-plane-start-failure',
+        'startup',
+      );
+      return;
+    }
+    logStartupMark('controlPlaneReady');
+    shellLog.append(`[shell] 控制面健康预检通过：${healthProbe.detail}`);
     // 宿主事实回填：装配体构造时 controlPlaneUrl 占位 ''，端口确定后写入。
     assembly.ctx.hostFacts.controlPlaneUrl = rendererOrigin;
     // 宿主统一尝试调度器（startup 波次）：与 sidecar-entry 同序——bindPlane 且控制面
@@ -3379,14 +3817,18 @@ if (!gotTheLock) {
     const trustedIpc = createTrustedIpc({ isTrustedSender, isQuitting: () => quitRequested });
     sharedTextureRuntime?.registerRendererIpc(isTrustedSender);
 
-    // ---- Session-todo tray snapshot (design 23 §4 / design 25 §5.10) ----------------
-    // The page publishes a bounded attention snapshot; main validates it (Swift
-    // SessionTodoStatusMenu.publish rules), keeps the last value for the live document and
-    // rebuilds the tray menu. SESSION_TODO_MENU_OPEN is sent from openSessionTodoTarget.
+    // ---- Session-todo tray snapshot (design 23 §4 / design 25 §5.10 / F22) ----------
+    // The preload exposes a private per-document id fetched from this channel; each publish
+    // carries `{ documentId, snapshot }` and main accepts it only for the current shell
+    // document generation (old-document late publishes are rejected). The tray click double-
+    // checks the current generation + snapshot target. SESSION_TODO_MENU_OPEN is sent from
+    // openSessionTodoTarget.
+    ipcMain.handle(SESSION_TODO_DOCUMENT_CHANNEL, trustedIpc(() => sessionTodoDocumentId));
     ipcMain.handle(IPC_CHANNELS.SESSION_TODO_MENU_PUBLISH, trustedIpc((payload: unknown) => {
-      const snapshot = parseSessionTodoSnapshot(payload);
-      if (snapshot === null) return false;
-      sessionTodoSnapshot = snapshot;
+      const binding = parseSessionTodoPublish(payload);
+      if (binding === null) return false;
+      if (!sessionTodoDocumentMatches(binding, sessionTodoDocumentId)) return false;
+      sessionTodoSnapshot = binding;
       refreshTrayMenu();
       return true;
     }));
@@ -3476,33 +3918,59 @@ if (!gotTheLock) {
         const controller = new AbortController();
         fileDragPreparations.set(requestId, controller);
         const operation = (async (): Promise<string | undefined> => {
-          // No Host resource resolver in the Electron shell: resource requests fall back to
-          // the renderer's byte copy (upstream FileTransfers fallback).
-          if (parsed.kind !== 'bytes') return undefined;
-          // Await files.prepare directly (never race it with cancellable): if abort won the
-          // race, the underlying write would finish with a handle nobody releases, leaking
-          // the temp file until quit. Rather release the handle explicitly on abort.
-          const handle = await files.prepare(parsed.bytes, parsed);
-          if (controller.signal.aborted) {
-            await files.release(handle).catch(() => undefined);
-            throw controller.signal.reason ?? new Error('File preparation cancelled');
-          }
-          try {
-            const prepared = files.take(handle, false);
-            if (prepared === undefined) throw new Error('File transfer closed');
-            const icon = await cancellable(app.getFileIcon(prepared, { size: 'normal' }), controller.signal);
-            if (controller.signal.aborted) {
+          const finishPrepared = async (handle: string): Promise<string> => {
+            try {
+              const prepared = files.take(handle, false);
+              if (prepared === undefined) throw new Error('File transfer closed');
+              const icon = await cancellable(app.getFileIcon(prepared, { size: 'normal' }), controller.signal);
+              if (controller.signal.aborted) {
+                fileDragIcons.delete(handle);
+                await files.release(handle).catch(() => undefined);
+                borrowedDragFiles.delete(handle);
+                throw controller.signal.reason ?? new Error('File preparation cancelled');
+              }
+              fileDragIcons.set(handle, icon);
+              return handle;
+            } catch (error) {
               fileDragIcons.delete(handle);
+              await files.release(handle).catch(() => undefined);
+              borrowedDragFiles.delete(handle);
+              throw error;
+            }
+          };
+          if (parsed.kind === 'bytes') {
+            // Await files.prepare directly (never race it with cancellable): if abort won the
+            // race, the underlying write would finish with a handle nobody releases, leaking
+            // the temp file until quit. Rather release the handle explicitly on abort.
+            const handle = await files.prepare(parsed.bytes, parsed);
+            if (controller.signal.aborted) {
               await files.release(handle).catch(() => undefined);
               throw controller.signal.reason ?? new Error('File preparation cancelled');
             }
-            fileDragIcons.set(handle, icon);
-            return handle;
-          } catch (error) {
-            fileDragIcons.delete(handle);
-            await files.release(handle).catch(() => undefined);
-            throw error;
+            return finishPrepared(handle);
           }
+          // F17: resolveLocalHostDragBorrow enforces the sourceId=local gate, queries ONLY
+          // the local managed Host's parent-IPC handle (never a remote proxy) via
+          // requestLocalHostFileDragResource, and verifies Host answer + local file identity.
+          // Missing/non-local sourceId, unavailable Host, timeout/disconnect or mismatch all
+          // return undefined -> renderer byte fallback; cancellation propagates.
+          let borrowed: BorrowedDragResource | undefined;
+          try {
+            borrowed = await resolveLocalHostDragBorrow(parsed, controlPlane?.localHostIpc ?? null, controller.signal);
+          } catch (error) {
+            if (controller.signal.aborted) throw controller.signal.reason ?? error;
+            return undefined;
+          }
+          if (borrowed === undefined) return undefined;
+          if (controller.signal.aborted) throw controller.signal.reason ?? new Error('File preparation cancelled');
+          let borrowedHandle: string;
+          try {
+            borrowedHandle = files.borrow(borrowed.resource.path);
+          } catch {
+            return undefined;
+          }
+          borrowedDragFiles.set(borrowedHandle, borrowed);
+          return finishPrepared(borrowedHandle);
         })();
         pendingFileDragOperations.add(operation);
         void operation.then(() => { pendingFileDragOperations.delete(operation); },
@@ -3523,23 +3991,46 @@ if (!gotTheLock) {
         const icon = fileDragIcons.get(handle);
         const files = fileDragFiles;
         const win = mainWindow;
-        if (icon === undefined || files === null || win === null || win.isDestroyed()) return false;
+        if (icon === undefined || files === null || win === null || win.isDestroyed()) {
+          fileDragIcons.delete(handle);
+          borrowedDragFiles.delete(handle);
+          if (files !== null) void files.release(handle).catch(() => undefined);
+          return false;
+        }
         const file = files.take(handle, false);
-        if (file === undefined) return false;
+        if (file === undefined) {
+          fileDragIcons.delete(handle);
+          borrowedDragFiles.delete(handle);
+          void files.release(handle).catch(() => undefined);
+          return false;
+        }
+        // F17: borrowed Host files are re-checked immediately before the OS drag starts;
+        // changed/vanished/expired files drop the icon + borrowed entry and are never handed out.
+        const borrowed = borrowedDragFiles.get(handle);
+        if (borrowed !== undefined && !verifyBorrowedDragFile(borrowed, () => {
+          fileDragIcons.delete(handle);
+          borrowedDragFiles.delete(handle);
+          void files.release(handle).catch(() => undefined);
+        })) return false;
         try {
           win.webContents.startDrag({ file, icon });
           files.take(handle);
           fileDragIcons.delete(handle);
+          borrowedDragFiles.delete(handle);
           return true;
         } catch (error) {
           console.warn('[dsh-chamber] 原生拖拽启动失败：', describeUnknownError(error));
           fileDragIcons.delete(handle);
+          borrowedDragFiles.delete(handle);
           void files.release(handle).catch(() => undefined);
           return false;
         }
       }));
       ipcMain.handle(DESKTOP_FILE_CHANNELS.fileDragRelease, trustedIpc(async (handle: unknown) => {
-        if (typeof handle === 'string') fileDragIcons.delete(handle);
+        if (typeof handle === 'string') {
+          fileDragIcons.delete(handle);
+          borrowedDragFiles.delete(handle);
+        }
         await fileDragFiles?.release(handle);
       }));
       // G-03 reveal (Swift ArtifactTransfer.reveal): reveal only a path saved by THIS
@@ -3601,13 +4092,52 @@ if (!gotTheLock) {
       };
       const applicationMenuItems = (): MenuItemConstructorOptions[] => {
         const copy = currentShellCopy();
+        const development = !app.isPackaged;
+        // Upstream main passes enteredWorkspace && !isMandatory(); chamber has no Welcome/
+        // workspace or mandatory-update policy gate, so equivalent availability = live main window.
+        const settingsAvailable = mainWindow !== null && !mainWindow.isDestroyed();
+        const settingsAction = shortcutsBridge?.settingsMenuAction({
+          available: settingsAvailable,
+          windowState: () => {
+            const win = mainWindow;
+            const alive = win !== null && !win.isDestroyed();
+            return {
+              alive,
+              focused: alive && win.isFocused(),
+              enabled: alive && win.isEnabled(),
+              blocked: editingKeyTarget !== null,
+            };
+          },
+          focusWindow: () => { showMainWindow(); },
+        });
         return [
           { label: formatShellCopy(copy.menuAbout, APP_DISPLAY_NAME), click: showAbout },
+          { type: 'separator' },
+          {
+            id: 'dsh-settings-open',
+            label: copy.menuSettings,
+            enabled: settingsAction?.enabled === true,
+            ...(settingsAction?.accelerator === undefined ? {} : { accelerator: settingsAction.accelerator }),
+            click: () => { settingsAction?.click(); },
+          },
+          { type: 'separator' },
           { label: copy.menuCheckUpdates, click: checkForUpdates },
           {
             label: timedKeepAwakeActive() ? copy.menuEndTimedKeepAwake : copy.menuTimedKeepAwake,
             click: toggleTimedKeepAwake,
           },
+          { type: 'separator' },
+          ...(development ? [
+            { label: copy.menuReloadPage, role: 'reload' as const },
+            {
+              label: copy.menuRestartAppHost,
+              click: () => {
+                if (quitRequested || quitConfirmed) return;
+                void relaunchForRecovery(false);
+              },
+            },
+          ] : []),
+          { role: 'toggleDevTools', label: copy.menuToggleDevTools },
           { type: 'separator' },
           // Help → project homepage (Swift AppDelegate.helpPageURL): uses the existing
           // external-open budget/allowlist; never adds a debug/devtools bypass.
@@ -3765,14 +4295,15 @@ if (!gotTheLock) {
     // plane stopped first so no local dsh child orphans). The runtime startup transaction
     // starts after window creation, so spawn boot overlaps the page load while the
     // renderer's auto-start POST stays idempotent.
-    // Deny Web permissions by default; the benign exceptions are clipboard-sanitized-write
-    // (navigator.clipboard.writeText) and microphone audio for the primary window's trusted
-    // shell main frame (Swift ShellMicrophonePermission / upstream installMicrophonePermissions).
-    // The check handler mirrors the same posture; clipboard-read, video, geolocation,
-    // notifications and custom formats stay denied.
+    // Permission posture follows upstream installMicrophonePermissions: non-media permissions
+    // keep Electron's defaults (check true / request callback(true)); only media is restricted
+    // to audio from the primary window's trusted shell main frame (Swift ShellMicrophonePermission).
     session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-      if (permission === 'media') {
-        const isMainFrame = 'isMainFrame' in details ? details.isMainFrame === true : false;
+      if (permission !== 'media') {
+        callback(true);
+        return;
+      }
+      const isMainFrame = 'isMainFrame' in details ? details.isMainFrame === true : false;
         const requestingUrl = 'requestingUrl' in details && typeof details.requestingUrl === 'string' ? details.requestingUrl : '';
         const securityOrigin = 'securityOrigin' in details && typeof details.securityOrigin === 'string' ? details.securityOrigin : undefined;
         const mediaTypes = 'mediaTypes' in details && Array.isArray(details.mediaTypes) ? details.mediaTypes : undefined;
@@ -3785,23 +4316,18 @@ if (!gotTheLock) {
           ...(mediaTypes === undefined ? {} : { mediaTypes }),
           controlPlaneOrigin: rendererOrigin,
         }));
-        return;
-      }
-      callback(isChamberPermissionGranted(permission));
     });
     session.defaultSession.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
-      if (permission === 'media') {
-        return allowsMicrophoneCheck({
-          permission,
-          isPrimaryContents: isPrimaryMicrophoneContents(wc, mainWindow?.webContents),
-          isMainFrame: details.isMainFrame === true,
-          requestingOrigin,
-          ...(details.mediaType === undefined ? {} : { mediaType: details.mediaType }),
-          ...(details.requestingUrl === undefined ? {} : { requestingUrl: details.requestingUrl }),
-          controlPlaneOrigin: rendererOrigin,
-        });
-      }
-      return isChamberPermissionGranted(permission);
+      if (permission !== 'media') return true;
+      return allowsMicrophoneCheck({
+        permission,
+        isPrimaryContents: isPrimaryMicrophoneContents(wc, mainWindow?.webContents),
+        isMainFrame: details.isMainFrame === true,
+        requestingOrigin,
+        ...(details.mediaType === undefined ? {} : { mediaType: details.mediaType }),
+        ...(details.requestingUrl === undefined ? {} : { requestingUrl: details.requestingUrl }),
+        controlPlaneOrigin: rendererOrigin,
+      });
     });
     // Combined session will-download gate (G-04): native file-save requests (#dsh-download=
     // id) are matched first; the main window's own page downloads ordinary http(s)/blob
@@ -3856,16 +4382,13 @@ if (!gotTheLock) {
       edges,
       ctx: assembly.ctx,
     });
-    // Electron browser 命名空间载体（design 28）：每来源独立 session/WebContentsView 的
-    // 租约/导航门在 ElectronBrowserGuests 内；main.ts 只绑 6 条 invoke handler 与 4 条
-    // push sink（每条 IPC_CHANNELS.BROWSER_* 在此恰引用一次，满足 manifest 方向/死键锁步；
-    // sink 直写 webContents.send(IPC_CHANNELS.X) 形态供生成器识别）。
+    // Browser guest wiring (design 28): leases/gates live in ElectronBrowserGuests; the
+    // 6 invokes + 4 push sinks below keep IPC_CHANNELS single-reference locks.
     const guests = new ElectronBrowserGuests({
       ctx: assembly.ctx,
       window: () => mainWindow,
       controlPlaneOrigin: () => rendererOrigin,
-      // Caption Edit-menu editing-key bypass for focused browser guests (upstream keyboard.ts
-      // editingInput): matches the main-window before-input-event bypass above.
+      // Caption Edit-menu editing-key bypass (upstream keyboard.ts editingInput).
       isEditingInput: (contents) => editingKeyTarget === contents,
       push: {
         state: (payload) => {
@@ -3895,8 +4418,9 @@ if (!gotTheLock) {
     ipcMain.handle(IPC_CHANNELS.BROWSER_KEYMAP, trustedIpc((payload: unknown) => guests.keymap(payload)));
     updater.start();
 
-    // 启动期创建主窗口：加载失败 = 大声失败 + 退出；恢复路径共用同一创建函数。
-    // null = 致命失败已呈现恢复框（退出或重启在途）：启动尾部不得再跑。
+    // 启动期附着/加载主窗口（F20 隐藏壳已在 backend 装配前预建）：加载失败 = 大声失败 +
+    // 退出；恢复路径共用同一创建函数。null = 致命失败已呈现恢复框（退出或重启在途）：
+    // 启动尾部不得再跑。
     const created = createMainWindow(rendererOrigin, true);
     logStartupMark('create-main-window');
     if (created === null) return;
@@ -3930,8 +4454,11 @@ if (!gotTheLock) {
     // 恢复框，而不是只剩 unhandledRejection 日志后静默 exit（启动期无法保证进程状态一致）。
     const detail = describeUnknownError(error);
     console.error('[dsh-chamber] 启动装配失败：', detail);
+    destroyPrecreatedMainWindow();
     reportFatalStartupFailure(
       { title: currentShellCopy().startupFailedTitle, detail: `启动失败：\n${detail}` },
+      'startup',
+      'main-startup-exception',
       'startup',
     );
   });

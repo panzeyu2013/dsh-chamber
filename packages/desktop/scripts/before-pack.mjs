@@ -36,10 +36,12 @@
  * beforePack and afterPack reject every non-win32 platform explicitly.
  */
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertPackArtifactsFresh } from './pack-input-guards.mjs'
+import { PE_MACHINE, inspectPeFile, isAllowedWindowsRuntimePe } from './native-texture-records.mjs'
+import { SOURCE_RUNTIME_DESCRIPTOR_RELATIVE, writeSourceRuntimeDescriptor } from './runtime-tree-descriptor.mjs'
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO_ROOT = resolve(desktopDir, '..', '..')
@@ -245,6 +247,96 @@ export function registerExitRestore({ sourceDir = DEFAULT_SOURCE_DIR, targetDir 
   return { registered: true }
 }
 
+const NATIVE_BINARY_EXTENSIONS = Object.freeze(['.node', '.exe', '.dll', '.pyd'])
+const isNativeBinaryName = name => NATIVE_BINARY_EXTENSIONS.some(ext => name.toLowerCase().endsWith(ext))
+
+/**
+ * Find non-target PE binaries (`.node`/`.exe`/`.dll`/`.pyd`) in the pnpm
+ * extraResources source and return electron-builder negative filter patterns.
+ * `signExts` matches by extension and verify rejects non-x64 PE, so foreign
+ * Mach-O/ELF/x86/arm64 binaries (including pnpm vendor fastlist x86) must never
+ * reach copy/sign. Target x64 PE files are kept.
+ * @param {string} pnpmDir - source node_modules/pnpm directory.
+ * @param {number} [machine] - expected PE machine (default x64).
+ * @returns {string[]} sorted `!relative/posix/path` matcher patterns.
+ */
+export function collectForeignPnpmNativeFilters(pnpmDir, machine = PE_MACHINE.x64) {
+  const filters = []
+  const dist = join(pnpmDir, 'dist')
+  if (!existsSync(dist)) return filters
+  const visit = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) { visit(full); continue }
+      if (!entry.isFile() || !isNativeBinaryName(entry.name)) continue
+      const binary = inspectPeFile(full)
+      if (isAllowedWindowsRuntimePe(entry.name, binary, machine)) continue
+      filters.push('!' + relative(pnpmDir, full).split('\\').join('/'))
+    }
+  }
+  visit(dist)
+  return filters.sort()
+}
+
+/**
+ * Append foreign-native exclusions to the pnpm extraResources filter before
+ * electron-builder computes matchers. Returns the added patterns.
+ * @param {{ extraResources?: { from?: string, filter?: string[] }[] }} config
+ * @param {string} pnpmDir
+ * @param {number} [machine]
+ */
+export function applyPnpmNativeFilters(config, pnpmDir, machine = PE_MACHINE.x64) {
+  const patterns = collectForeignPnpmNativeFilters(pnpmDir, machine)
+  if (patterns.length === 0) return []
+  const entry = Array.isArray(config?.extraResources)
+    ? config.extraResources.find(item => item?.from === 'node_modules/pnpm')
+    : undefined
+  if (entry === undefined) throw new Error('before-pack: extraResources entry node_modules/pnpm is missing')
+  if (!Array.isArray(entry.filter)) entry.filter = []
+  const added = []
+  for (const pattern of patterns) {
+    if (entry.filter.includes(pattern)) continue
+    entry.filter.push(pattern)
+    added.push(pattern)
+  }
+  return added
+}
+
+/**
+ * Fail closed if a prepared runtime tree still contains a native PE-capable
+ * file (`.node`/`.exe`/`.dll`/`.pyd`) that is not a Windows x64 PE. This catches
+ * foreign prebuilds (including node-pty arm64 conpty dll/exe) before signtool
+ * or verify-windows-pack sees them.
+ * @param {{ desktopDir: string, machine?: number }} options
+ */
+export function assertPackNativeAddons({ desktopDir, machine = PE_MACHINE.x64 }) {
+  const roots = [
+    join(desktopDir, 'vendor', 'dsh'),
+    join(desktopDir, 'resources', 'primary-runtime'),
+    join(desktopDir, 'resources', 'office-skills'),
+  ]
+  const bad = []
+  const visit = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) { visit(full); continue }
+      if (!entry.isFile() || !isNativeBinaryName(entry.name)) continue
+      const binary = inspectPeFile(full)
+      if (!isAllowedWindowsRuntimePe(entry.name, binary, machine)) bad.push(full)
+    }
+  }
+  for (const root of roots) if (existsSync(root)) visit(root)
+  if (bad.length > 0) {
+    throw new Error(
+      'before-pack: non-Windows-x64 native binaries remain in extraResources'
+      + ' (run `pnpm --filter @dsh-chamber/desktop run bundle:dsh --force` to re-prune): '
+      + bad.slice(0, 10).join(', '),
+    )
+  }
+}
+
 /**
  * electron-builder beforePack entry. Accepts the builder's pack context (its
  * keys are ignored) and, for tests, an explicit
@@ -265,12 +357,30 @@ export default async function beforePack(options = {}) {
     const prepare = options.prepareInputs ?? prepareWindowsPackInputs
     prepare({ log })
   }
+  if (builderCall) {
+    const pnpmDir = join(desktopDir, 'node_modules', 'pnpm')
+    if (existsSync(pnpmDir) && options.packager?.config !== undefined) {
+      const excluded = applyPnpmNativeFilters(options.packager.config, pnpmDir)
+      if (excluded.length > 0) log('[before-pack] pnpm extraResources excludes ' + String(excluded.length) + ' foreign native prebuild(s)')
+    }
+    // Fail before electron-builder's extraResources transformer/signtool sees a
+    // non-PE addon (e.g. a stale vendor/dsh tree without the new prune revision).
+    assertPackNativeAddons({ desktopDir })
+  }
   const verifyInputs = options.verifyInputs
     ?? (builderCall ? assertPackArtifactsFresh : null)
   if (verifyInputs !== null) {
     // Fail closed before touching the workspace link: a stale or missing
     // payload is reported with its rebuild command and the pack stops.
     verifyInputs({ mode: 'electron-pack', requirePresence: true, platform: platformName ?? 'win32', log })
+  }
+  if (builderCall) {
+    // Seal the prepared source trees before electron-builder copies/signs
+    // extraResources; afterPack/verify compare this independent selection.
+    // Use the same resolved config electron-builder will copy with, including
+    // any dynamic pnpm native-binary negations added above.
+    writeSourceRuntimeDescriptor({ desktopDir, config: options.packager?.config })
+    log('[before-pack] prepared source runtime descriptor written: ' + SOURCE_RUNTIME_DESCRIPTOR_RELATIVE)
   }
   // Registered BEFORE materializing, and also when the tree already arrived
   // materialized: that is how a SIGKILLed pack (whose handlers cannot run) is

@@ -160,13 +160,13 @@ Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md
 
 ### 1. 账户 / 登录面（DeepSeek 账号 + 余额）
 
-> 优先级：**低优先，未排期**。触发条件 = 出现「要用官方 DeepSeek 账号的凭据/额度给 dsh 用」的真实需求（API key / 自定义 provider 路径不受影响）。契约权威：design 09 §3.5③ 与 design 05 §5（设置分节注册形状）。
+> **最小 web 登录闭环已采纳（D-04，仅 local 来源，[ADR-0010](../design/decisions/0010-minimal-web-account-login.md)）**；契约权威：design 23 §4、design 25 §9.2 G01、design 09 §3.5③。真实 OAuth 网络/弹窗/GUI 实机 NOT RUN。
 
-**目标**：在具备账户能力的来源的设置面板内提供完整回路：未登录 → 登录（浏览器 PKCE）→ 等待浏览器 → 已登录（资料 + 普通/赠金钱包 + 充值·用量外链）→ 退出。凭据只落在**该来源宿主**的凭据库（`dsh-credentials-local`），渲染端只见 profile / 余额，不碰 token。
+**目标**：在本地来源的设置面板内提供官方 web 登录入口：未登录 → 登录（浏览器 PKCE）→ 等待浏览器 → 已登录（资料 + 普通/赠金钱包 + 充值·用量外链）→ 退出。凭据只落在**该来源宿主**的凭据库（`dsh-credentials-local`），渲染端只见 profile / 余额，不碰 token。
 
-**非目标**（三条路都不做）：官方桌面首启浮层（`desktop-onboarding`）、`WelcomePage` 欢迎页、Electron 账户后端、应用内平台视图、`dshDesktop` 载体扩展、把账号 token 带进渲染端。
+**非目标**（仍不做）：原生 WelcomePage / `desktop-onboarding` 全屏首启浮层、Electron 账户后端、强制更新、应用内平台视图、`dshDesktop` 载体扩展、把账号 token 带进渲染端。
 
-**剩余工作**：控制面根路径 `/oauth/callback` → 活动实例反代 + 可达 origin（多实例归属需裁决；`settings.launcher` 座被设置壳阴影后无渲染点）。UI 面（DEFERRED 载入 + vendor 补丁门控）与桌面 flavor 残余见 design 09 §3.5③，本节不复述。关联：design 05 §5（分节注册形状）、§7.4（传输 URL 不进 renderer）；上游最小改法见 A§9。
+**剩余工作**：真实 OAuth 网络、Electron 系统浏览器/`window.open` 与 WKWebView 弹窗、GUI onboarding/登录/退出实机验收 NOT RUN；多实例仅 local（remote 来源隐藏入口且 `start()` 拒绝，remote/独立部署回调不接）；原生 WelcomePage/account-backend 不做。关联：design 05 §5（分节注册形状）、§7.4（传输 URL 不进 renderer）；上游最小改法见 A§9。
 
 
 ### 2. session 的 subagents 在侧边栏中的显示

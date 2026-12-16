@@ -40,6 +40,8 @@ export type RendererVscodeIntent = VscodeLaunchRequest & {
 /** installIpcHandlers 的注入参数（ipc 注册面 + 收窄的 edges 子集 + 装配 ctx）。 */
 export interface ShellIpcDeps {
   ipc: IpcRegistrar
+  // openPath/showItemInFolder 保留为 HostEdges 潜伏成员（零 core 消费者）；
+  // 主进程恢复框/Help/产物揭示当前直接调用 Electron shell，故不进入 IPC 注册面。
   edges: Pick<
     HostEdges,
     | 'rendererPush'
@@ -59,8 +61,6 @@ export interface ShellIpcDeps {
     | 'showMessage'
     | 'focusMainWindow'
     | 'openExternal'
-    | 'openPath'
-    | 'showItemInFolder'
     | 'showError'
   >
   ctx: ShellAssemblyCtx

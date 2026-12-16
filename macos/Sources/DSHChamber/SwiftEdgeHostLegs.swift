@@ -18,13 +18,12 @@
 //    setKeepAwake / setLoginItem（E14：SMAppService.mainApp——
 //    swift run 无 bundle 时 guard 诚实报 no-bundle）/ showError /
 //    setDebugMode（调试模式：WKWebView.isInspectable 运行时开关，应答带实测
-//    回读）/ launchApp 已按 E12 退役（`swift-edge-unimplemented:launchApp`，与 Windows Electron 侧对称）。
+//    回读）。
 //  - 退役：edge 面 "retireNotifications" 不在本类（node-edges 以 notify 发送
 //    退役，不经 edge）——notify 消费路由在 MainWindowController：按
 //    sourceId→identifier 登记表调 UNUserNotificationCenter
 //    .removeDeliveredNotifications(withIdentifiers:) 清除已展示横幅。
-//  GUI 分支实机验收属硬门禁（setLoginItem 的
-//  register/unregister 真机调用、launchApp 的 Finder/vscode 真实拉起均须
+//  GUI 分支实机验收属硬门禁（setLoginItem 的 register/unregister 真机调用均须
 //  实机/签名环境）。
 //
 
@@ -829,11 +828,6 @@ public final class SwiftEdgeHostLegs {
                 run()
                 return (nil, nil)
             }
-        // E12 open-in 原生拉起叶（launchApp）不实现：Windows Electron 侧未实现该叶
-        // （`electron-edges.ts:59`「launchApp moves with its first consumer」），
-        // core 零调用点；自建 `vscode://` URL 与 appId 白名单等于在无人可达的
-        // 路径上留一份与 core 注册表重复的决策。未知方法走默认分支 →
-        // `swift-edge-unimplemented:launchApp`，两端对称、诚实。
         case "setLoginItem":
             // E14 登录自启叶：payload {enabled: bool}。Windows Electron
             // 语义 = app.setLoginItemSettings({openAtLogin: enabled})（main.ts
@@ -1055,13 +1049,6 @@ public final class SwiftEdgeHostLegs {
         let index = max(0, min(buttons.count - 1, Int(modalResponse.rawValue) - 1000))
         return (.number(Double(index)), nil)
     }
-
-    // MARK: - open-in 本地拉起：无壳侧实现
-
-    // `launchApp` 的 vscode://file URL 构造与 appId 白名单随该叶一并移除：open-in 的
-    // 决策（注册表、设置、可用性、URL 规则）只在 core（`open-in.ts` / `deep-link.ts`），
-    // 本地目录/图标/拉起由实例内 host 包 `dsh-chamber-seed-open-in` 负责；壳只执行
-    // `openExternal`（共享路径）。两端能力面因此一致：都没有 launchApp 叶。
 
     /// openExternal/openPath 的 URL 提取：openExternal 载荷 {url: string}；
     /// openPath 载荷 {path: string}。

@@ -7,12 +7,14 @@
 - **不做执行面**：控制面只"接入与服务"——不消费宿主帧、不建会话索引、不参与聊天/审批；目标/任务/终端/设置/插件清单全部属于各实例自己的 dsh 宿主与其前端（`AGENTS.md` Purpose）。
 - **单帧单源**：官方前端要求同源 `/api`，所以每个实例经 `/api/i/<id>/*` 反代；实例 id 形如 `local` / `dsh-<id>` / `gateway-<id>`（`instance-proxy.ts`）。
 - **v1 匿名且 loopback-only**：非 loopback 绑定必须由组合者显式提供 CORS/中间件，否则构造即抛错；Host/Origin 围栏在路由与 upgrade 之前生效（设计 04 §3）。
+- **本地 OAuth 回调根路由**：`GET /oauth/callback` 由 `oauth-callback.ts` 纯校验 + `instance-proxy.ts` 仅转发 local 托管 Host（loopback Host/query ≤16KiB、fail-closed、注入 local launch-token cookie、不回落静态服务/远端），供官方 web 账号登录；仅 local 来源，remote 隐藏/拒绝（design 23 §4、design 25 §9.2 G01；真实 OAuth/UI 实机 NOT RUN）。
 - **受保护插件集**：`protected-plugins.ts` 决定哪些插件行可被增删（P = B₀∪S∪F），并保证 profile 族一致（设计 13 / C11）。
 - **写入者静默门**：无法证明写入者已静默时，本地面以 `409 connection_busy` 拒绝并保持闩锁（设计 02 §3.4）——粘滞状态只在进程重启后解除。
 
 ## 主要模块
 
 - `index.ts` — `createControlPlane()`：服务器装配、REST 分发、reaper/闩锁接线、安全头与 CSP。
+- `oauth-callback.ts` — 官方 web 账号登录的根 `/oauth/callback` 转发校验（仅 GET、loopback Host、query 上限，fail-closed）。
 - `spawn-dsh.ts` — `dsh --profile web` 的 spawn、端口递增重试、pid 记录、`resolveNodeExecutable` 与 P5b-0 的 string-only `resolvePlainNodeExecutable`。
 - [`forge-profile-compat.ts`](./src/forge-profile-compat.ts) — 托管 dsh 的 Forge 与独立 Worktree 组合包合并。上游读取锚点由 C12 核对。[Forge 接入设计](../../docs/design/plugins/08-git-worktree-plugin.md#72-p5bforge-审阅与-node)
 - `local-connection.ts` — 健康/重启状态机（30s 探测、1s→60s 退避、窗口内重启上限）。

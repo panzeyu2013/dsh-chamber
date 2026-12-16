@@ -14,6 +14,10 @@ export interface ShellStrings {
   readonly controlPlane: string
   readonly trayShowWindow: string
   readonly trayQuit: string
+  /** 首次关闭到托盘的一次性提示标题/正文/确认（上游 backgroundNoticeBody/Confirm 语义）。 */
+  readonly backgroundNoticeTitle: string
+  readonly backgroundNoticeBody: string
+  readonly backgroundNoticeConfirm: string
   readonly startupFailedTitle: string
   readonly rendererCrashedTitle: string
   readonly rendererCrashedMessage: string
@@ -71,7 +75,11 @@ export interface ShellStrings {
   readonly menuEdit: string
   /** `关于 %@`（%@ = 产品显示名）。 */
   readonly menuAbout: string
+  readonly menuSettings: string
   readonly menuCheckUpdates: string
+  readonly menuReloadPage: string
+  readonly menuRestartAppHost: string
+  readonly menuToggleDevTools: string
   readonly menuTimedKeepAwake: string
   readonly menuEndTimedKeepAwake: string
   /** `退出 %@`（%@ = 产品显示名）。 */
@@ -126,6 +134,9 @@ const ZH: ShellStrings = {
   controlPlane: '控制面',
   trayShowWindow: '显示窗口',
   trayQuit: '退出 dsh-chamber',
+  backgroundNoticeTitle: 'dsh-chamber 仍在后台运行',
+  backgroundNoticeBody: '正在运行的任务不会中断，可在系统托盘中重新打开窗口',
+  backgroundNoticeConfirm: '确认',
   startupFailedTitle: 'dsh-chamber 启动失败',
   rendererCrashedTitle: 'dsh-chamber 前端异常',
   rendererCrashedMessage: '前端渲染进程反复崩溃，已停止自动恢复。请重新启动应用。',
@@ -165,7 +176,11 @@ const ZH: ShellStrings = {
   menuApplication: '应用',
   menuEdit: '编辑',
   menuAbout: '关于 %@',
+  menuSettings: '设置…',
   menuCheckUpdates: '检查更新…',
+  menuReloadPage: '刷新页面',
+  menuRestartAppHost: '重启应用与 Host',
+  menuToggleDevTools: '开发者工具',
   menuTimedKeepAwake: '后台保持唤醒 30 分钟',
   menuEndTimedKeepAwake: '结束临时保持唤醒',
   menuQuit: '退出 %@',
@@ -210,6 +225,9 @@ const EN: ShellStrings = {
   controlPlane: 'control plane',
   trayShowWindow: 'Show Window',
   trayQuit: 'Quit dsh-chamber',
+  backgroundNoticeTitle: 'dsh-chamber is still running in the background',
+  backgroundNoticeBody: 'Running tasks will continue. You can reopen the window from the system tray.',
+  backgroundNoticeConfirm: 'Confirm',
   startupFailedTitle: 'dsh-chamber failed to start',
   rendererCrashedTitle: 'dsh-chamber renderer error',
   rendererCrashedMessage:
@@ -252,7 +270,11 @@ const EN: ShellStrings = {
   menuApplication: 'Application',
   menuEdit: 'Edit',
   menuAbout: 'About %@',
+  menuSettings: 'Settings…',
   menuCheckUpdates: 'Check for Updates…',
+  menuReloadPage: 'Reload Page',
+  menuRestartAppHost: 'Restart App and Host',
+  menuToggleDevTools: 'Developer tools',
   menuTimedKeepAwake: 'Keep Awake in Background for 30 Minutes',
   menuEndTimedKeepAwake: 'End Temporary Keep Awake',
   menuQuit: 'Quit %@',

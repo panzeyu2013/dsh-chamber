@@ -453,18 +453,6 @@ export const ENTRYLESS_SEAMS = [
     reason:
       'bounded renderer console ring (upstream crash-report.ts); production uses it via writeCrashReport, the crash-report suite asserts byte/line bounds directly',
   },
-  {
-    package: 'desktop',
-    name: 'matchesDragResource',
-    reason:
-      'resource-borrow identity validation from upstream file-drag.ts; Electron wiring currently passes bytes only (resolveResource is the optional upstream optimization), the file-drag suite pins the pure contract',
-  },
-  {
-    package: 'desktop',
-    name: 'verifiedFileVersion',
-    reason:
-      'resource-borrow hash/version proof from upstream file-drag.ts; the file-drag suite pins the pure contract while Electron stays bytes-only',
-  },
 ]
 
 /**

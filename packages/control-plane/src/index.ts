@@ -31,7 +31,10 @@ import {
   type InstanceProxy,
   type InstanceTransportHealth,
   type InstanceTransportRegistrationOptions,
+  type ProxyRequest,
+  type ProxyResponse,
 } from './instance-proxy.ts'
+import { OAUTH_CALLBACK_PATH } from './oauth-callback.ts'
 import { createPageChannel } from './page-channel.ts'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
 import { HTML_PREVIEW_PATH } from '@dsh-chamber/dsh-chamber-wire/html-preview'
@@ -1001,6 +1004,28 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
           function dispatchRest(req: ApiRequest, res: ApiResponse, url: URL): void {
             if (htmlDocumentPreview && url.pathname === HTML_PREVIEW_PATH) {
               serveHtmlDocumentPreview(req, res)
+              return
+            }
+            // The official account plugin's OAuth redirect lands on the root of
+            // the control-plane origin. Route that one path to the LOCAL managed
+            // host (never static/remote); the account route preserves the browser
+            // Host and injects the local auth cookie inside the instance proxy.
+            if (url.pathname === OAUTH_CALLBACK_PATH) {
+              void instanceProxy
+                .handleLocalOAuthCallback(req as unknown as ProxyRequest, res as unknown as ProxyResponse, url)
+                .catch((oauthError: unknown) => {
+                  // No URL/query/code/state in this log: the handler already reports
+                  // sanitized transport failures; a rejection here is an invariant break.
+                  logger.error(
+                    `oauth callback handler failure (${oauthError instanceof Error ? oauthError.name : 'unknown'})`,
+                  )
+                  if (!res.headersSent) {
+                    res.writeHead(500, { 'content-type': 'application/json' })
+                    res.end('{"error":"internal"}')
+                  } else {
+                    res.end()
+                  }
+                })
               return
             }
             const surface = url.pathname.split('/').filter(Boolean)[0] ?? ''

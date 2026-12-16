@@ -478,6 +478,10 @@ export interface UpdateState {
    *  sanitized raw text; this field names the failure. Absent = none, and every
    *  subsequent push resets it unless that push carries the field. */
   failureKind?: 'check-network' | 'download-network'
+  /** Internal failed-operation attribution (mirror of updater.ts UpdateState.failedOperation,
+   *  L3 lock): only present on phase `error`; check/download promise catches set it while
+   *  restart failures stay on `downloaded`. The UI may ignore it; journal/qualification reads it. */
+  failedOperation?: 'check' | 'download' | 'install'
 }
 
 /** window.dshChamber.update — query / subscribe / user-initiated check /

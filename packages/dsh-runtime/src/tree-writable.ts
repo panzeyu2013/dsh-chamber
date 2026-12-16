@@ -2,7 +2,7 @@
  * Best-effort owner-mode tree walk shared by the runtime store's eviction/cleanup paths and the
  * installer's removal paths: re-add the write bits that read-only hardening strips so the tree
  * becomes removable. A missing/raced tree or mid-walk error is fine — the caller's
- * `rmSync(..., { force: true })` remains authoritative.
+ * junction-safe removal remains authoritative.
  */
 import { chmodSync, existsSync, lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,6 +22,6 @@ export function makeOwnedTreeWritable(treePath: string): void {
   try {
     visit(treePath)
   } catch {
-    /* rmSync below remains authoritative */
+    /* removal below remains authoritative */
   }
 }

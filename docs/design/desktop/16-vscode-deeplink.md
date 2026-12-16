@@ -78,7 +78,7 @@ interface DeepLinkHandler { scheme: string; parse(url): Intent | null; execute(i
 
 vscode handler 为第一个实现；未来「在终端打开/浏览器打开」等深链动作只增 handler，核心零改动（镜像 05 §7.6「新来源接入 = 新 provider + kind 注册」）。
 
-`dsh-chamber://open`（见 §3.1）不新增 handler：`deep-link.ts` 的解析在 VS Code handler 之外先识别 open intent（core 层 `enqueueDeepLink` 分支），执行复用 `HostEdges.focusMainWindow`（既有宿主边，自此不再零消费者）；IPC 装配前到达的 open intent 由 core 入口 loud 拒绝（不聚焦、不静默丢弃）。open intent 属显式用户入口：冷启动时可在首个已提交内容之前抬升/呈现主窗（与 Dock reopen/二次启动同 S-42 例外），不阻塞首载。
+`dsh-chamber://open`（见 §3.1）不新增 handler：`deep-link.ts` 的解析在 VS Code handler 之外先识别 open intent（core 层 `enqueueDeepLink` 分支），执行复用 `HostEdges.focusMainWindow`（既有宿主边，自此不再零消费者）。**冷启动/装配前队列**：主窗或 IPC 尚未就绪时 open intent 进入 core 的有界 64 条等待队列（满时 loud 丢弃最旧、保留新 intent；合法解析失败仍 loud 拒绝、不冒充已接收）；主窗创建与装配完成后由 `drainDeepLinkLaunches()` 消费并聚焦，未装配时仅入队等待、不再早到 loud 拒绝；quit 在途的 open intent 忽略，`focusMainWindow` 失败 loud。open intent 属显式用户入口：冷启动时可在首个已提交内容之前抬升/呈现主窗（与 Dock reopen/二次启动同 S-42 例外），不阻塞首载。
 
 ### 4.2 生命周期接线
 
@@ -86,7 +86,7 @@ Swift 的 `application(_:open:)` 与冷启动 argv 共用 `DeepLinkRelay`，side
 
 renderer 先注册监听，再调用 `deepLink.ready()`。导航或失去 renderer 时复位就绪，未 ACK 项按 FIFO 回放并递增 attempt。只有当前 `deliveryId` 与 attempt 的确认能释放队列和去重键。同步投递失败时回滚本条，先前已投递的记录仍等各自确认。远程 intent 在界面选择来源前继续按 §2 核对 roster 与来源指纹。 [共享核心](../../../packages/desktop/shell-core.ts)
 
-Windows Electron 的协议注册、`second-instance` argv 与冷启动 argv 解析见 [design 23](./23-windows-support.md) §2。 [范围登记](../../progress/electron-frozen.md)
+Windows Electron 的协议注册、`second-instance` argv 与冷启动 argv 解析见 [design 23](./23-windows-support.md) §2；冷启动 `dsh-chamber://open` 由 core 有界 64 队列兜住，`drainDeepLinkLaunches()` 在主窗/IPC 就绪后统一消费。 [范围登记](../../progress/electron-frozen.md)
 
 ### 4.3 协议注册（打包门控）
 

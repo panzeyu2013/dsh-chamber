@@ -19,8 +19,11 @@ export function normalizeWorkspacePath(path: string): string {
 
 /**
  * Nearest REGISTERED ancestor directory of `path` among `parents`, excluding the
- * directory itself. Matching is case-sensitive (workspace identity is), and the
- * longest registered prefix wins (the nearest parent, not the root). PURE.
+ * directory itself. Matching is case-sensitive (workspace identity is; upstream
+ * ui-workspace tree.ts owningParentFolder and design 06 §3.4), including Windows
+ * drive and UNC spellings — separators are normalized, case is preserved, and the
+ * original parent path is returned. The longest registered prefix wins (the nearest
+ * parent, not the root). PURE.
  */
 export function owningParentFolder(path: string, parents: readonly string[]): string | undefined {
   const child = normalizeWorkspacePath(path)

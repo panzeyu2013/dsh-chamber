@@ -180,7 +180,7 @@ jobs:
           echo "$SECTION" > /tmp/release-body.md
           echo "extracted $(wc -l < /tmp/release-body.md) lines for [${VERSION}]"
 
-      - name: Require macOS release signing credentials before mutation
+      - name: Require release signing credentials before mutation
         if: ${{ github.event.inputs.dry_run != 'true' }}
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -188,10 +188,12 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -z "$CSC_LINK" || -z "$CSC_KEY_PASSWORD" || -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
-            echo "::error::formal releases require CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID"
+          if [[ -z "$CSC_LINK" || -z "$CSC_KEY_PASSWORD" || -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" || -z "$APPLE_TEAM_ID" || -z "$WIN_CSC_LINK" || -z "$WIN_CSC_KEY_PASSWORD" ]]; then
+            echo "::error::formal releases require CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID, WIN_CSC_LINK, and WIN_CSC_KEY_PASSWORD"
             exit 1
           fi
       - name: Refuse published release and replace stale drafts for this tag
@@ -584,6 +586,17 @@ jobs:
         # 各平台发布腿在各自 runner 上独立准备（不要在同一工作树并行准备 Windows Electron 与 macOS Swift 载荷）。
         run: node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
 
+      - name: Windows signing preflight
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_CSC_PUBLISHER_NAME: ${{ secrets.WIN_CSC_PUBLISHER_NAME }}
+          WIN_CSC_THUMBPRINT: ${{ secrets.WIN_CSC_THUMBPRINT }}
+          DSH_CHAMBER_REQUIRE_SIGNED: ${{ github.event.inputs.dry_run == 'true' && '0' || '1' }}
+          DSH_CHAMBER_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '0' }}
+        run: node packages/desktop/scripts/windows-signing-preflight.mjs
+
       - name: Build and package Windows app
         id: package-windows
         shell: bash
@@ -594,6 +607,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.create-release.outputs.version }}
           DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
+          # Build provenance recorded in resources/runtime-tree.json and re-checked
+          # by verify-windows-pack (the checkout is clean on a release run).
+          DSH_CHAMBER_BUILD_COMMIT: ${{ github.sha }}
+          DSH_CHAMBER_BUILD_DIRTY: 'false'
           # Optional Authenticode position (CSC_LINK / CSC_KEY_PASSWORD consumed by
           # electron-builder). Absent secrets => unsigned channel, which is the
           # documented Windows defect (design 11 §7 / design 23 F6).
@@ -648,7 +665,11 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             BUILDER_CONFIG=(--config electron-builder.beta.yml)
           fi
-          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 "${BUILDER_CONFIG[@]}" "${SIGN_CONFIG[@]}" --publish=${{ github.event.inputs.dry_run == 'true' && 'never' || 'always' }}
+          ARTIFACT_CONFIG=()
+          if [[ "$DRY_RUN" == "true" ]]; then
+            ARTIFACT_CONFIG=(--config.win.artifactName='dsh-chamber-electron-${version}-${arch}-unsigned.${ext}')
+          fi
+          pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64 "${BUILDER_CONFIG[@]}" "${SIGN_CONFIG[@]}" "${ARTIFACT_CONFIG[@]}" --publish=${{ github.event.inputs.dry_run == 'true' && 'never' || 'always' }}
 
       - name: Verify python payload inside the packaged Electron app (win-x64)
         shell: bash
@@ -678,8 +699,10 @@ jobs:
             echo "::error::unsigned Windows build cannot publish the official update feed (design 23 §6/F6)"
             exit 1
           fi
-          INSTALLER="$(ls packages/desktop/release/*.exe 2>/dev/null | head -n 1 || true)"
-          test -n "$INSTALLER" || { echo "::error::no Windows installer .exe produced"; exit 1; }
+          SUFFIX=""
+          if [[ "${{ github.event.inputs.dry_run }}" == "true" ]]; then SUFFIX="-unsigned"; fi
+          INSTALLER="packages/desktop/release/dsh-chamber-electron-${VERSION}-x64${SUFFIX}.exe"
+          test -f "$INSTALLER" || { echo "::error::missing expected Windows installer: $INSTALLER"; exit 1; }
           VERIFY_ARGS=(--unsigned)
           if [[ "$WINDOWS_SIGNED" == "true" ]]; then VERIFY_ARGS=(--signed --verify-signer); fi
           if [[ "$VERSION" == *-* ]]; then VERIFY_ARGS+=(--beta); fi
@@ -696,10 +719,43 @@ jobs:
               test -f packages/desktop/release/latest.yml
               test ! -e packages/desktop/release/beta.yml
             fi
+            node scripts/release/preflight/verify-windows-feed.mjs \
+              --release-dir packages/desktop/release \
+              --version "$VERSION"
           fi
         env:
           VERSION: ${{ needs.create-release.outputs.version }}
           WINDOWS_SIGNED: ${{ steps.package-windows.outputs.signed }}
+          WIN_CSC_THUMBPRINT: ${{ secrets.WIN_CSC_THUMBPRINT }}
+          DSH_CHAMBER_BUILD_COMMIT: ${{ github.sha }}
+
+      - name: Verify draft Windows release assets (feed + installer)
+        # G08/F28: electron-builder uploaded the installer and update feed to the
+        # draft release during --publish=always. Read the draft assets back via the
+        # GitHub API and prove their names, sizes and content hashes match the local
+        # feed/installer before finalize-release (which needs build-windows success)
+        # can flip the draft public. Dry runs have no draft/feed and skip this gate.
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_ID:-}" ]]; then
+            echo "::error::create-release did not expose a release id — cannot verify draft Windows release assets"
+            exit 1
+          fi
+          node scripts/release/preflight/verify-windows-feed.mjs \
+            --release-dir packages/desktop/release \
+            --version "$VERSION" \
+            --draft-release-id "$RELEASE_ID"
+
+      - name: Windows packaged runtime smoke
+        shell: bash
+        run: node packages/desktop/scripts/windows-runtime-smoke.mjs packages/desktop/release/win-unpacked
 
   # Swift 原生壳产物腿（design 25 §8.4）：macOS Electron 支持已移除（2026-12），
   # 本腿是唯一的 macOS 产物来源；产物名 native = dsh-chamber-<ver>-macos-arm64.*

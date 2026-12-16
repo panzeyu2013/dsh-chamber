@@ -686,7 +686,10 @@ export function closeToTrayRecoveryAvailable(platform: NodeJS.Platform, trayAvai
 /** Platform capability gates (design 14 D6/D1; design 21 M4: launchAtLogin on
  *  win32 via the HKCU Run key / Swift macOS). `badgeSupported` mirrors the badge.ts
  *  platform gate: macOS Dock (Swift) and Windows taskbar overlay (Electron) expose
- *  the switch. `debugInspectable` is the debug-mode gate: the Swift shell's
+ *  the switch; an optional actual badge API capability fact (from
+ *  edges.badgeCountApiAvailable()) can additionally disable it when the platform's
+ *  OS API is unavailable (undefined keeps the legacy platform-only default for
+ *  callers that have not wired the fact yet). `debugInspectable` is the debug-mode gate: the Swift shell's
  *  WKWebView.isInspectable and Windows Electron's DevTools toggle
  *  (`webContents.openDevTools`/`closeDevTools` with read-back); macOS/Linux Electron
  *  are removed. `betaUpdatesSupported` is
@@ -699,11 +702,13 @@ export function computeSupported(
   trayAvailable: boolean,
   flavor: 'electron' | 'swift' = 'electron',
   betaUpdatesSupported = false,
+  badgeApiAvailable?: boolean,
 ): ChamberSettingsSupported {
+  const badgePlatformSupported = platform === 'darwin' || platform === 'win32'
   return {
     launchAtLogin: flavor === 'swift' || platform === 'win32',
     closeToTray: closeToTrayRecoveryAvailable(platform, trayAvailable),
-    badgeSupported: platform === 'darwin' || platform === 'win32',
+    badgeSupported: badgePlatformSupported && (badgeApiAvailable ?? true),
     debugInspectable: flavor === 'swift' || platform === 'win32',
     betaUpdatesSupported,
   }

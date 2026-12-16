@@ -303,22 +303,21 @@ test('restart stall watchdog does not interfere with the normal armed-ok path wh
   await new Promise(resolve => setTimeout(resolve, 80))
   assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
   assert.equal(controller.state().restartFailureText, undefined)
-  assert.equal(controller.state().phase, 'downloaded')
+  assert.equal(controller.state().phase, 'installing', 'a successful arm keeps installing until exit')
 })
-test('a non-restart error (nothing armed, not at phase downloaded) still reaches phase error with latestVersion kept — only restart-channeled errors keep the downloaded phase', async () => {
-  // During a DOWNLOAD the flight is not armed and the phase is not
-  // `downloaded`: the classic phase-error behavior is untouched —
-  // only restart-channeled errors keep the downloaded phase.
+test('G-01: non-restart error events (check/download context) are ignored; restart carry still clears on the next push', async () => {
+  // Check/download failures are owned by their promise catches. An error event in an
+  // available/downloading phase must not overwrite that phase or project an error row.
   const { fake, controller } = makeController()
   fake.emit('update-available', { version: '0.2.0' })
   fake.emit('error', new Error('Cannot read C:\\Users\\foo\\AppData\\Local\\dsh-chamber-updater'))
   let state = controller.state()
-  assert.equal(state.phase, 'error')
-  assert.equal(state.error, 'Cannot read [path]')
-  assert.equal(state.latestVersion, '0.2.0', 'a download-side error keeps latestVersion for the retry path')
+  assert.equal(state.phase, 'available', 'non-restart error event must not overwrite the phase')
+  assert.equal(state.error, null)
+  assert.equal(state.latestVersion, '0.2.0')
   assert.equal(state.restartFailureText, undefined, 'a non-restart error never sets restartFailureText')
-  // A CHECK error keeps the same phase-error path; a later restart failure
-  // carry is cleared by the next fresh phase push (the clearing rule).
+  // A real restart failure still rides restartFailureText, and the next fresh phase push
+  // clears the one-shot carry (the clearing rule).
   fake.emit('update-downloaded', { version: '0.2.0' })
   fake.quitAndInstallError = new Error('boom')
   await controller.restartAndInstall() // restart failure → carry set
@@ -369,19 +368,83 @@ test('an error arriving AFTER the stall watchdog fired replaces the stall text w
   assert.equal(state.restartFailureText, 'Cannot read [path]', 'the real error text replaces the stall text')
   assert.equal(controller.state().downloadPercent, 100, 'the downloaded projection stays intact')
 })
-test('an error during downloading keeps the historic phase-error path (A1: only downloaded-phase errors are restart-channeled)', async () => {
-  // A mid-flight download failure (nothing armed, phase NOT downloaded) keeps
-  // the historic behavior — the restart channel is downloaded-phase only.
+test('G-01: downloading error event is ignored; the download rejection projects the sanitized phase error', async () => {
   const { fake, controller } = makeController()
   fake.emit('update-available', { version: '0.2.0' })
+  let rejectDownload: (error: Error) => void = () => { throw new Error('download gate was not installed') }
+  fake.downloadResult = new Promise((_resolve, reject) => { rejectDownload = reject })
+  const pending = controller.download()
   fake.emit('download-progress', { percent: 42 })
   assert.equal(controller.state().phase, 'downloading')
   fake.emit('error', new Error('Cannot read C:\\Users\\foo\\AppData\\Local\\dsh-chamber-updater'))
-  const state = controller.state()
+  let state = controller.state()
+  assert.equal(state.phase, 'downloading', 'error event must not end the in-flight download')
+  assert.equal(state.error, null)
+  assert.equal(state.downloadPercent, 42)
+  assert.equal(state.latestVersion, '0.2.0')
+  assert.equal(state.restartFailureText, undefined, 'a downloading-phase error never touches the restart channel')
+  rejectDownload(new Error('Cannot read C:\\Users\\foo\\AppData\\Local\\dsh-chamber-updater'))
+  const failed = await pending
+  assert.equal(failed.ok, false)
+  state = controller.state()
   assert.equal(state.phase, 'error')
   assert.equal(state.error, 'Cannot read [path]')
   assert.equal(state.latestVersion, '0.2.0', 'a download-side error keeps latestVersion for the retry path')
-  assert.equal(state.restartFailureText, undefined, 'a downloading-phase error never touches the restart channel')
+  assert.equal(state.failedOperation, 'download')
+})
+
+test('G-01 late error from an abandoned download cannot trigger restart abort or overwrite downloaded', async () => {
+  const fake = new FakeAutoUpdater()
+  let aborts = 0
+  let rejectOld: (error: Error) => void = () => { throw new Error('old download gate was not installed') }
+  const controller = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: async () => ({ ok: true, abort: () => { aborts += 1 } }),
+    },
+    {
+      app: { isPackaged: true },
+      autoUpdater: fake,
+      platform: 'win32',
+      updateIdleTimeoutMs: 40,
+      restartWatchdogMs: 60_000,
+    },
+  )
+  fake.emit('update-available', { version: '0.9.9' })
+  fake.downloadResult = new Promise((_resolve, reject) => { rejectOld = reject })
+  const first = controller.download()
+  assert.equal(await waitFor(() => controller.state().phase === 'error'), true, 'first download generation stalls')
+  let resolveRetry: (value: unknown) => void = () => { throw new Error('retry gate was not installed') }
+  fake.downloadResult = new Promise((resolve) => { resolveRetry = resolve })
+  const retry = controller.download()
+  // Old-generation progress must not write the new generation.
+  fake.emit('download-progress', { percent: 77 })
+  assert.equal(controller.state().downloadPercent, 0, 'stale progress is ignored by the new attempt')
+  fake.emit('update-downloaded', { version: '0.9.9' })
+  resolveRetry({})
+  assert.deepEqual(await retry, { ok: true })
+  assert.equal(controller.state().phase, 'downloaded')
+
+  // Stale error while downloaded (old download promise still pending): ignored, no abort.
+  fake.emit('error', new Error('old download failed'))
+  assert.equal(controller.state().phase, 'downloaded')
+  assert.equal(controller.state().restartFailureText, undefined)
+  assert.equal(aborts, 0)
+
+  // Arm the restart: another stale error must not abort the prepared install.
+  assert.deepEqual(await controller.restartAndInstall(), { ok: true })
+  fake.emit('error', new Error('old download failed again'))
+  assert.equal(aborts, 0, 'a stale error must not call the host abort callback')
+  assert.equal(controller.state().restartFailureText, undefined)
+
+  // Once the abandoned promise settles, real installer errors reach the restart channel.
+  rejectOld(new Error('old download failed'))
+  assert.equal((await first).ok, false)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  fake.emit('error', new Error('installer spawn failed'))
+  assert.equal(aborts, 1, 'a real install error aborts the host authorization exactly once')
+  assert.equal(controller.state().restartFailureText, 'installer spawn failed')
 })
 test('win32 retry after a NORMAL sync failure (no stall) is not blocked by the stall latch (A2)', async () => {
   // Only a WATCHDOG stall sets restartStalled; a plain sync failure releases
@@ -438,14 +501,111 @@ test('authorizeInstall is awaited before arming; checks/downloads and stale refu
   const pending = controller.restartAndInstall(revision)
   assert.deepEqual(order, ['authorize-enter'], 'arming hook must wait for authorization')
   assert.equal(fake.quitAndInstallCalls, 0, 'quitAndInstall never runs while authorization is pending')
-  assert.equal(controller.state().phase, 'downloaded', 'authorization does not regress the phase')
+  assert.equal(controller.state().phase, 'installing', 'authorization projects installing before arming')
   assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' },
     'pending authorization holds the restart single-flight')
   resolveAuth?.({ ok: true })
   assert.deepEqual(await pending, { ok: true })
   assert.deepEqual(order, ['authorize-enter', 'authorize-return', 'armed'])
+  assert.equal(controller.state().phase, 'installing', 'successful arm keeps the installing projection')
   assert.equal(fake.quitAndInstallCalls, 1)
   assert.deepEqual(fake.quitAndInstallArgs, [[true, true]])
+})
+
+test('G-04 installing projection: authorization enters installing before arming and keeps fields/revision/guards', async () => {
+  const fake = new FakeAutoUpdater()
+  let resolveAuth: ((result: InstallAuthorizationResult) => void) | undefined
+  let authCalls = 0
+  const controller = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: () => {
+        authCalls += 1
+        return new Promise<InstallAuthorizationResult>((resolve) => { resolveAuth = resolve })
+      },
+    },
+    { app: { isPackaged: true }, autoUpdater: fake, platform: 'win32', restartWatchdogMs: 60_000 },
+  )
+  fake.emit('update-available', { version: '0.2.0' })
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  const before = controller.state()
+  const installingRevisions: number[] = []
+  controller.subscribe((state) => { if (state.phase === 'installing') installingRevisions.push(state.revision) })
+  const pending = controller.restartAndInstall(before.revision)
+  const during = controller.state()
+  assert.equal(authCalls, 1, 'authorization starts after the installing transition')
+  assert.equal(during.phase, 'installing')
+  assert.equal(during.revision, before.revision + 1, 'entering installing pushes the revision exactly once')
+  assert.equal(during.latestVersion, before.latestVersion)
+  assert.equal(during.downloadPercent, before.downloadPercent)
+  assert.equal(during.releaseUrl, before.releaseUrl)
+  assert.equal(during.error, null)
+  assert.equal(during.restartFailureText, undefined, 'installing clears the one-shot restart carry')
+  assert.deepEqual(installingRevisions, [before.revision + 1], 'exactly one installing state push before arming')
+
+  // Duplicate clicks during authorization get the busy answer (not a phase refusal) and
+  // never start a second authorization.
+  assert.deepEqual(await controller.restartAndInstall(), { ok: false, error: 'restart already in progress' })
+  assert.equal(authCalls, 1, 'authorization is single-flight while installing')
+
+  // Checks stay excluded while installing; late check/download events cannot regress it.
+  const checksBefore = fake.checkCalls
+  await controller.checkNow()
+  assert.equal(fake.checkCalls, checksBefore, 'installing keeps the check gate closed')
+  fake.emit('update-available', { version: '9.9.9' })
+  fake.emit('download-progress', { percent: 42 })
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  assert.equal(controller.state().phase, 'installing', 'late check/download events must not leave installing')
+  assert.equal(controller.state().latestVersion, '0.2.0')
+
+  resolveAuth?.({ ok: true, abort: () => {} })
+  assert.deepEqual(await pending, { ok: true })
+  assert.equal(controller.state().phase, 'installing', 'armed install keeps installing until exit')
+  assert.equal(fake.quitAndInstallCalls, 1)
+})
+
+test('G-04 cancel during authorization restores downloaded and the prior carry (never stuck installing)', async () => {
+  const fake = new FakeAutoUpdater()
+  let resolveAuth: ((result: InstallAuthorizationResult) => void) | undefined
+  let authCalls = 0
+  const controller = createUpdateController(
+    {
+      version: '0.1.5',
+      logger: silentLogger,
+      authorizeInstall: () => {
+        authCalls += 1
+        return new Promise<InstallAuthorizationResult>((resolve) => { resolveAuth = resolve })
+      },
+    },
+    { app: { isPackaged: true }, autoUpdater: fake, platform: 'win32', restartWatchdogMs: 60_000 },
+  )
+  fake.emit('update-downloaded', { version: '0.2.0' })
+  // Seed a one-shot carry through the downloaded-phase install-error path (A1).
+  fake.emit('error', new Error('previous failure'))
+  assert.equal(controller.state().restartFailureText, 'previous failure')
+  const before = controller.state().revision
+  const pending = controller.restartAndInstall()
+  assert.equal(controller.state().phase, 'installing')
+  assert.equal(controller.state().restartFailureText, undefined, 'installing hides the prior carry while in progress')
+  resolveAuth?.({ ok: false, error: 'update-tasks-cancelled' })
+  assert.deepEqual(await pending, { ok: false, error: 'update-tasks-cancelled' })
+  const after = controller.state()
+  assert.equal(after.phase, 'downloaded')
+  assert.equal(after.error, null)
+  assert.equal(after.latestVersion, '0.2.0')
+  assert.equal(after.restartFailureText, 'previous failure', 'cancel restores the prior carry without writing a new failure')
+  assert.equal(after.revision, before + 2, 'one installing push + one cancel restore push')
+  assert.equal(fake.quitAndInstallCalls, 0)
+  assert.equal(authCalls, 1)
+
+  // A retry after the restore is not stuck installing/stalled and arms normally.
+  const retry = controller.restartAndInstall()
+  assert.equal(controller.state().phase, 'installing')
+  resolveAuth?.({ ok: true })
+  assert.deepEqual(await retry, { ok: true })
+  assert.equal(controller.state().phase, 'installing')
+  assert.equal(fake.quitAndInstallCalls, 1)
 })
 
 test('authorizeInstall refusal/throw never arms; state stays downloaded with failure text and retry succeeds', async () => {
@@ -610,8 +770,9 @@ test('an error during authorization supersedes it; a late ok authorization never
   )
   fake.emit('update-downloaded', { version: '0.2.0' })
   const pending = controller.restartAndInstall()
+  assert.equal(controller.state().phase, 'installing', 'authorization is projected as installing')
   fake.emit('error', new Error('updater error during authorization'))
-  assert.equal(controller.state().phase, 'downloaded')
+  assert.equal(controller.state().phase, 'downloaded', 'a superseded authorization returns to downloaded')
   assert.equal(controller.state().restartFailureText, 'updater error during authorization')
   resolveAuth?.({ ok: true, abort: () => { aborts += 1 } })
   assert.deepEqual(await pending, { ok: false, error: 'updater error during authorization' })

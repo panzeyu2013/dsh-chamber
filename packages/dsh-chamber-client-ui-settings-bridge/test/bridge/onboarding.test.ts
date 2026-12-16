@@ -14,6 +14,7 @@ import {
   onboardingStage,
   onboardingSteps,
   ONBOARDING_SLOT,
+  requestedOnboardingStep,
   sessionsSeatOf,
   type OnboardingLedger,
   type OnboardingSessionsState,
@@ -80,6 +81,16 @@ test('coordinator: mounts the FIRST ordered step that is not completed', () => {
   // A step that left the ledger cannot hold the stage back.
   assert.equal(nextOnboardingStep(steps, new Set(['welcome-notice', 'gone']))?.id, 'deepseek-official');
   assert.equal(nextOnboardingStep([], new Set()), undefined);
+});
+
+test('explicit request selects the named step even when the automatic stage would not mount it', () => {
+  const steps = onboardingSteps(ledger([
+    { id: 'welcome-notice', order: -100 },
+    { id: 'deepseek-official', order: 0 },
+  ]));
+  assert.deepEqual(requestedOnboardingStep(steps, 'deepseek-official'), { id: 'deepseek-official', order: 0 });
+  assert.equal(requestedOnboardingStep(steps, 'missing'), undefined);
+  assert.equal(requestedOnboardingStep(steps, undefined), undefined);
 });
 
 test('seat narrowing: only a delivered function counts as the sessions seat', () => {

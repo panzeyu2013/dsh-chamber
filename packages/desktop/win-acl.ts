@@ -12,7 +12,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { lstatSync, type Stats } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 
@@ -27,19 +27,66 @@ export interface WindowsAclTarget {
   kind: 'directory' | 'file'
 }
 
+/** Result of inspecting one ACL target without following links. */
+export type WindowsAclTargetInspection =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'ok' }
+  | { readonly kind: 'unsafe'; readonly reason: string }
+
+/**
+ * Inspect one ACL target before icacls: missing targets are skipped, while
+ * symlinks/junctions/reparse points and targets whose entry type disagrees with
+ * the declared kind are rejected so icacls never follows a link out of the
+ * owner-private tree. The lstat seam keeps this testable off Windows.
+ * @param target - path passed to icacls.
+ * @param expected - directory or file kind declared by the caller.
+ * @param lstat - non-following metadata reader (defaults to fs.lstatSync).
+ * @returns missing (ENOENT/ENOTDIR), ok, or an unsafe reason string.
+ */
+export function inspectWindowsAclTarget(
+  target: string,
+  expected: 'directory' | 'file',
+  lstat: (path: string) => Stats = lstatSync,
+): WindowsAclTargetInspection {
+  let stat: Stats
+  try {
+    stat = lstat(target)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'missing' }
+    return { kind: 'unsafe', reason: `cannot lstat ACL target: ${error instanceof Error ? error.message : String(error)}` }
+  }
+  if (stat.isSymbolicLink()) {
+    return { kind: 'unsafe', reason: 'refusing to tighten ACL on a symbolic link/junction/reparse point' }
+  }
+  if (expected === 'directory' && !stat.isDirectory()) {
+    return { kind: 'unsafe', reason: 'ACL target is not a directory' }
+  }
+  if (expected === 'file' && !stat.isFile()) {
+    return { kind: 'unsafe', reason: 'ACL target is not a regular file' }
+  }
+  return { kind: 'ok' }
+}
+
 /** Tighten every existing target and collect failures loudly. Never throws and
  *  never blocks startup — the caller (main) decides whether a failure is fatal
- *  for secrets. Injectable exec/exists seams; off-win32 callers passing a real
- *  executor get the executor's own platform refusal. */
+ *  for secrets. Injectable exec/lstat seams; off-win32 callers passing a real
+ *  executor get the executor's own platform refusal. Symlink/junction/reparse
+ *  targets are rejected before icacls and reported in the returned error list. */
 export function applyWindowsAclTightening(
   targets: WindowsAclTarget[],
-  deps: { tighten?: typeof tightenWindowsAcl; exists?: (path: string) => boolean } = {},
+  deps: { tighten?: typeof tightenWindowsAcl; lstat?: (path: string) => Stats } = {},
 ): string[] {
   const tighten = deps.tighten ?? tightenWindowsAcl
-  const exists = deps.exists ?? existsSync
+  const lstat = deps.lstat ?? lstatSync
   const errors: string[] = []
   for (const target of targets) {
-    if (!exists(target.path)) continue
+    const inspection = inspectWindowsAclTarget(target.path, target.kind, lstat)
+    if (inspection.kind === 'missing') continue
+    if (inspection.kind === 'unsafe') {
+      errors.push(`${target.path} (${target.kind}): ${inspection.reason}`)
+      continue
+    }
     const result = tighten(target.path, target.kind)
     if (!result.ok) errors.push(`${target.path} (${target.kind}): ${result.error}`)
   }
@@ -47,7 +94,7 @@ export function applyWindowsAclTightening(
 }
 
 /** Paths whose Windows ACLs are tightened at desktop startup (single source for the
- *  shared host assembly; the Electron main startup list mirrors the same targets). */
+ *  shared host assembly; Electron main does not maintain a second startup list). */
 export interface WindowsStartupAclPaths {
   userDataDir: string
   stateRootDir: string
@@ -79,7 +126,7 @@ export function windowsAclStartupTargets(paths: WindowsStartupAclPaths): Windows
  * returned, never thrown, so the caller can log them loudly and keep the store
  * policy explicit (secret leaves fail closed at their own read sites).
  * @param paths - Resolved desktop paths to tighten.
- * @param deps - Injectable platform/exec/exists seams for off-platform tests.
+ * @param deps - Injectable platform/exec/lstat seams for off-platform tests.
  * @returns Per-target failure strings (empty = every existing target is private).
  */
 export function applyWindowsStartupAclTightening(
@@ -87,7 +134,7 @@ export function applyWindowsStartupAclTightening(
   deps: {
     platform?: NodeJS.Platform
     tighten?: typeof tightenWindowsAcl
-    exists?: (path: string) => boolean
+    lstat?: (path: string) => Stats
   } = {},
 ): string[] {
   const platform = deps.platform ?? process.platform
@@ -95,8 +142,8 @@ export function applyWindowsStartupAclTightening(
   return applyWindowsAclTightening(windowsAclStartupTargets(paths), deps)
 }
 
-function assertWindows(): void {
-  if (process.platform !== 'win32') {
+function assertWindows(platform: NodeJS.Platform = process.platform): void {
+  if (platform !== 'win32') {
     throw new Error('windows ACL tightening is only available on win32')
   }
 }
@@ -227,9 +274,17 @@ export function verifyIcaclsOutput(
 export function tightenWindowsAcl(
   target: string,
   kind: 'directory' | 'file',
-  deps: { userName?: string | null; env?: NodeJS.ProcessEnv } = {},
+  deps: {
+    userName?: string | null
+    env?: NodeJS.ProcessEnv
+    platform?: NodeJS.Platform
+    lstat?: (path: string) => Stats
+  } = {},
 ): WindowsAclTightenResult {
-  assertWindows()
+  assertWindows(deps.platform)
+  const inspection = inspectWindowsAclTarget(target, kind, deps.lstat ?? lstatSync)
+  if (inspection.kind === 'missing') return { ok: false, error: `ACL target does not exist: ${target}` }
+  if (inspection.kind === 'unsafe') return { ok: false, error: `${inspection.reason}: ${target}` }
   const userName = deps.userName !== undefined ? deps.userName : currentWindowsUserName(deps.env)
   if (userName === null) {
     return { ok: false, error: 'cannot tighten ACL: current user name unavailable (os.userInfo and USERNAME are both empty)' }

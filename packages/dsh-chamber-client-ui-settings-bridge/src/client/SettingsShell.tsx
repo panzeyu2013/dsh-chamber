@@ -74,7 +74,7 @@ import { rootStandardSeats, sameStandardSeats } from './standard-seats.ts'
 import { getUpdateState, subscribeUpdateState } from './update-store.ts'
 import { updateIndicatorView } from './update-gate.ts'
 import { UpdateIndicator } from './UpdateIndicator.tsx'
-import { onboardingStage, sessionsSeatOf } from './onboarding.ts'
+import { onboardingStage, requestedOnboardingStep, sessionsSeatOf } from './onboarding.ts'
 import { useActiveView, useOnboardingActive, useOnboardingSteps } from './onboarding-hooks.ts'
 import css from './SettingsShell.module.css'
 import { filterServerRows, serverDropdownPlacement } from './server-selector.ts'
@@ -889,6 +889,10 @@ export function SettingsShell(props: SettingsShellProps) {
   const sessionsOnboardingActive = useOnboardingActive(sessionsSeatOf(props))
   const onboardingInActiveView = useActiveView(chamberInstanceId)
   const [completedOnboarding, setCompletedOnboarding] = useState<ReadonlySet<string>>(() => new Set())
+  // Explicitly requested onboarding step, mirroring upstream SettingsRoot's
+  // requestedOnboarding: the account launcher reopens the Models credential step
+  // even when the automatic blank-session stage is closed or already acknowledged.
+  const [requestedOnboarding, setRequestedOnboarding] = useState<string | undefined>()
   // The stage itself is the pure projection in ./onboarding.ts: MOUNTING = both facts, RESET = sessions alone.
   const onboardingStageState = onboardingStage({
     steps: onboardingSteps,
@@ -896,7 +900,10 @@ export function SettingsShell(props: SettingsShellProps) {
     sessionsActive: sessionsOnboardingActive,
     inActiveView: onboardingInActiveView,
   })
-  const onboardingStep = onboardingStageState.step
+  const onboardingStep =
+    requestedOnboarding !== undefined
+      ? requestedOnboardingStep(onboardingSteps, requestedOnboarding)
+      : onboardingStageState.step
   // A new blank-session run starts the stage over — the SESSIONS fact alone (upstream
   // SettingsRoot's reset effect), never the composite: a view switch is not a new run,
   // and resetting on the composite would re-mount an acknowledged or explicitly
@@ -907,6 +914,7 @@ export function SettingsShell(props: SettingsShellProps) {
     setCompletedOnboarding(new Set())
   }, [onboardingStageState.resetsCompleted])
   const completeOnboardingStep = useCallback((id: string) => {
+    setRequestedOnboarding(undefined)
     setCompletedOnboarding(previous => {
       if (previous.has(id)) return previous
       return new Set([...previous, id])
@@ -916,12 +924,48 @@ export function SettingsShell(props: SettingsShellProps) {
     setActiveId(id)
     setOpen(true)
   }, [])
+  const openSettings = useCallback((sectionId?: string) => {
+    if (sectionId !== undefined) setActiveId(sectionId)
+    setOpen(true)
+  }, [])
+  const openOnboarding = useCallback((id: string) => {
+    setOpen(false)
+    setActiveId(undefined)
+    setRequestedOnboarding(id)
+  }, [])
   // 指示器点击 = 打开设置并落在「客户端」页的更新组（GENERAL_SECTION_ID 内由
   // GeneralView 渲染 UpdateSection）；不消费 dshDesktop.updates.open，不滚动（见
   // design 15 §1 被否方案）。
   const openUpdateSection = useCallback(() => {
     openSection(GENERAL_SECTION_ID)
   }, [openSection])
+
+  // Official account launcher (`settings.launcher`): the composite exposes
+  // dshDesktop but has no native account backend, so this slot is the persistent
+  // Sign in / Add API key entry. Only the LOCAL source may sign in (the account
+  // callback lands on this control-plane root); remote sources fail closed and
+  // the account plugin also withholds its launcher/sign-in registrations there.
+  // An absent chamberInstanceId is non-local too (fail-closed; every chamber
+  // mount provides a valid id, and plain-web upstream never consumes this
+  // chamber settings shell). The narrow rail keeps its single-button layout; the
+  // first-run onboarding path and the wide launcher cover the local source's entry.
+  const accountLauncher =
+    ownSlots !== undefined && ownFace !== undefined && chamberInstanceId === 'local' ? (
+      <BridgeEntryBoundary containAll slotKey="settings.launcher">
+        <BridgeOutlet
+          slots={ownSlots}
+          locale={ownFace.locale}
+          standard={ownSeats}
+          slotKey="settings.launcher"
+          ownerProps={{
+            wide,
+            settingsOpen: open,
+            openSettings,
+            openOnboarding,
+          }}
+        />
+      </BridgeEntryBoundary>
+    ) : null
 
   return (
     <>
@@ -930,6 +974,7 @@ export function SettingsShell(props: SettingsShellProps) {
         // 宽栏：上游的 42px triggerRow 行（按钮 flex:1 + 右侧更新指示器）；指示器见
         // UpdateIndicator（P02）。窄栏（rail）只渲染单个 36x36 按钮，与官方一致。
         <div className={css.triggerRow}>
+          {accountLauncher}
           <button
             ref={triggerButton}
             type="button"
@@ -990,6 +1035,7 @@ export function SettingsShell(props: SettingsShellProps) {
             slotKey="settings.onboarding"
             ownerProps={{
               stepId: onboardingStep.id,
+              explicit: requestedOnboarding !== undefined,
               complete: () => {
                 completeOnboardingStep(onboardingStep.id)
               },

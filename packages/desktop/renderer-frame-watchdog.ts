@@ -42,6 +42,16 @@ export const RENDERER_FRAME_PROGRESS_SCRIPT = `
 })()
 `
 
+/**
+ * Timed variant of the probe script: same frame counter, but returns
+ * { frames, executedAtMs } so RendererProbeTiming can discount a slow return leg.
+ * Main migration swaps to this script and parses the object reply.
+ */
+export const RENDERER_FRAME_PROGRESS_TIMED_SCRIPT = RENDERER_FRAME_PROGRESS_SCRIPT.replace(
+  '  return state.frames;\n})()\n',
+  '  var executedAtMs = null;\n  try { var now = Date.now(); if (Number.isFinite(now)) executedAtMs = now; } catch (_) {}\n  return { frames: state.frames, executedAtMs: executedAtMs };\n})()\n',
+)
+
 export const RENDERER_FRAME_PROBE_INTERVAL_MS = 5_000
 export const RENDERER_FRAME_PROBE_TIMEOUT_MS = 3_000
 export const RENDERER_FRAME_MAX_STRIKES = 3
@@ -63,6 +73,68 @@ export type RendererFrameAction =
   | { readonly kind: 'probe'; readonly id: number }
   | { readonly kind: 'input-block'; readonly rttMs: number }
   | { readonly kind: 'reload' }
+
+/** Monotonic + wall clock sample used to judge one probe round trip. */
+export interface RendererProbeClock {
+  readonly uptimeMs: number
+  readonly wallMs: number
+}
+
+/** Probe timing result: total round trip and whether only the return leg exceeded budget. */
+export interface RendererProbeTimingSample {
+  readonly rttMs: number
+  readonly slowReturn: boolean
+}
+
+/**
+ * Align with Swift RendererProbeTiming: only discount a slow sample when both wall-clock
+ * anchors put JS execution inside budget and the return leg alone exceeded it. A clock
+ * correction, bad stamp or missing timestamp can never turn a fast reply into a slow one.
+ */
+export class RendererProbeTiming {
+  private readonly started: number
+  private readonly sent: number
+
+  constructor(now: RendererProbeClock = { uptimeMs: performance.now(), wallMs: Date.now() }) {
+    this.started = now.uptimeMs
+    this.sent = Math.floor(now.wallMs)
+  }
+
+  /**
+   * @param executedAtMs - Page Date.now() timestamp at JS evaluation (ms), or null when hidden.
+   * @param now - Monotonic and wall clock at reply handling.
+   * @returns Total rtt and slow-return classification.
+   */
+  sample(
+    executedAtMs: number | null | undefined,
+    now: RendererProbeClock = { uptimeMs: performance.now(), wallMs: Date.now() },
+  ): RendererProbeTimingSample {
+    const rttMs = now.uptimeMs - this.started
+    const budget = RENDERER_INPUT_BLOCK_RTT_MS
+    if (
+      !(rttMs > budget) ||
+      executedAtMs === null ||
+      executedAtMs === undefined ||
+      !Number.isFinite(executedAtMs) ||
+      executedAtMs < this.sent ||
+      executedAtMs > now.wallMs
+    ) {
+      return { rttMs, slowReturn: false }
+    }
+    const returnTimeMs = Math.min(now.wallMs - executedAtMs, rttMs - (executedAtMs - this.sent))
+    return { rttMs, slowReturn: returnTimeMs > budget && rttMs - returnTimeMs <= budget }
+  }
+}
+
+/**
+ * The rtt passed to RendererFrameWatchdog.succeeded: Swift passes nil for a slow-return-only
+ * sample so the slow return leg does not count as an input-block strike.
+ * @param sample - Result from RendererProbeTiming.sample.
+ * @returns Measured rtt, or undefined when only the return leg was slow.
+ */
+export function watchdogRttForSample(sample: RendererProbeTimingSample): number | undefined {
+  return sample.slowReturn ? undefined : sample.rttMs
+}
 
 /** One probe belongs to one navigation; late answers can never clear a strike. */
 export class RendererFrameWatchdog {
@@ -110,43 +182,39 @@ export class RendererFrameWatchdog {
   succeeded(id: number, frameCount: number, rttMs?: number): RendererFrameAction {
     if (this.active?.id !== id) return { kind: 'none' }
     this.active = null
-    // The frame count is valid evidence even when the round trip was slow: record
-    // progress first so a later healthy probe cannot turn it into a frame strike.
+    // Frame progress is valid evidence even when the round trip was slow: record it
+    // before finishProbe so a later healthy probe cannot turn it into a frame strike.
     const progressed = this.lastFrameCount === null || frameCount > this.lastFrameCount
     this.lastFrameCount = frameCount
-    if (rttMs !== undefined && rttMs > RENDERER_INPUT_BLOCK_RTT_MS) {
-      this.inputBlockStrikes++
-      if (this.inputBlockStrikes >= RENDERER_FRAME_MAX_STRIKES) {
-        this.reset()
-        return { kind: 'reload' }
-      }
-      this.emitChange()
-      return { kind: 'input-block', rttMs }
-    }
-    this.inputBlockStrikes = 0
-    this.strikes = progressed ? 0 : this.strikes + 1
-    const action = this.finishStrike()
-    this.emitChange()
-    return action
+    return this.finishProbe(progressed, rttMs)
   }
 
   failed(id: number): RendererFrameAction {
     if (this.active?.id !== id) return { kind: 'none' }
     this.active = null
-    this.strikes++
-    const action = this.finishStrike()
+    return this.finishProbe(false, undefined)
+  }
+
+  /**
+   * Each probe advances both streaks exactly once (Swift RendererHangWatchdog.finishProbe):
+   * progress breaks a frame stall even on a slow reply; a slow reply advances the
+   * input-block streak; a timeout (no rtt) breaks the slow-reply streak but counts as a
+   * frame-progress strike.
+   */
+  private finishProbe(progressed: boolean, rttMs: number | undefined): RendererFrameAction {
+    const slow = rttMs !== undefined && rttMs > RENDERER_INPUT_BLOCK_RTT_MS ? rttMs : undefined
+    this.strikes = progressed ? 0 : this.strikes + 1
+    this.inputBlockStrikes = slow === undefined ? 0 : this.inputBlockStrikes + 1
+    if (this.strikes >= RENDERER_FRAME_MAX_STRIKES || this.inputBlockStrikes >= RENDERER_FRAME_MAX_STRIKES) {
+      this.reset()
+      return { kind: 'reload' }
+    }
     this.emitChange()
-    return action
+    return slow === undefined ? { kind: 'none' } : { kind: 'input-block', rttMs: slow }
   }
 
   /** A document declared hidden; only the current probe may suspend judgment. */
   suspended(id: number): void {
     if (this.active?.id === id) this.reset()
-  }
-
-  private finishStrike(): RendererFrameAction {
-    if (this.strikes < RENDERER_FRAME_MAX_STRIKES) return { kind: 'none' }
-    this.reset()
-    return { kind: 'reload' }
   }
 }

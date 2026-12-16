@@ -22,6 +22,8 @@ interface Harness {
   handlers: Map<string, Handler>
   pushes: string[]
   calls: Array<[string, number | null | undefined]>
+  disarms: string[]
+  emit: (state: Record<string, unknown>) => void
 }
 
 /** A captured-handler fake ctx: only the members registerUpdateHandlers actually touches. */
@@ -29,6 +31,8 @@ function makeHarness(options: { asyncRestart?: boolean; promiseRestart?: boolean
   const handlers = new Map<string, Handler>()
   const pushes: string[] = []
   const calls: Array<[string, number | null | undefined]> = []
+  const disarms: string[] = []
+  let subscriber: ((state: unknown) => void) | undefined
   // The controller's stale guard (mirrored semantics): only the CURRENT generation passes.
   const guard = (revision?: number | null) =>
     revision === 3
@@ -41,7 +45,7 @@ function makeHarness(options: { asyncRestart?: boolean; promiseRestart?: boolean
         revision: 3, downloadPercent: null, releaseUrl: null, installBlockedReason: null, error: null,
       }
     },
-    subscribe() { return () => {} },
+    subscribe(listener: (state: unknown) => void) { subscriber = listener; return () => {} },
     async checkNow() { return { ok: true as const } },
     async download(revision?: number | null) {
       calls.push(['download', revision])
@@ -79,14 +83,14 @@ function makeHarness(options: { asyncRestart?: boolean; promiseRestart?: boolean
       },
       ctx: {
         updateController: controller,
-        disarmUpdaterQuit: () => {},
+        disarmUpdaterQuit: (reason: string) => { disarms.push(reason) },
         hostFacts: { platform: 'darwin' },
       },
       ipc: { handle: (channel: string, handler: Handler) => { handlers.set(channel, handler) } },
     },
   }
   registerUpdateHandlers(ctx as never)
-  return { handlers, pushes, calls }
+  return { handlers, pushes, calls, disarms, emit: (state) => subscriber?.(state) }
 }
 
 test('update confirmation: malformed payloads fail closed AND resync the renderer', async () => {
@@ -149,4 +153,38 @@ test('update restart awaits an async Electron restartAndInstall result and resyn
   assert.deepEqual(await restart({ revision: 3 }), { ok: true })
   assert.deepEqual(calls, [['restart', 2], ['restart', 3]])
   assert.equal(pushes.length, 1, 'an async success adds no artificial push')
+})
+
+test('state subscription: installing pushes keep the quit leg; restart failure or leaving settling phases disarms', () => {
+  const h = makeHarness()
+  const base = {
+    currentVersion: '1.2.3',
+    latestVersion: '1.3.0',
+    channel: 'stable',
+    revision: 4,
+    downloadPercent: 100,
+    releaseUrl: null,
+    installBlockedReason: null,
+    error: null,
+  }
+  // G-04: authorization entering installing happens before arming and must not disarm.
+  h.emit({ ...base, phase: 'installing', restartFailureText: undefined })
+  assert.deepEqual(h.disarms, [], 'installing push during authorization must not disarm')
+  // Once quitAndInstall is armed the phase stays installing; another installing push is safe.
+  h.emit({ ...base, phase: 'installing' })
+  assert.deepEqual(h.disarms, [], 'installing push after arming must not disarm')
+  h.emit({ ...base, phase: 'downloaded' })
+  assert.deepEqual(h.disarms, [], 'downloaded remains a normal settling phase')
+  // The failure path returns to downloaded with the one-shot restartFailureText carry.
+  h.emit({ ...base, phase: 'downloaded', restartFailureText: 'boom' })
+  assert.deepEqual(h.disarms, ['restart failed'])
+  h.emit({ ...base, phase: 'downloaded', restartFailureText: undefined })
+  assert.deepEqual(h.disarms, ['restart failed'], 'a normal push adds no further disarm')
+  // Leaving both settling phases (error) disarms.
+  h.emit({ ...base, phase: 'error' })
+  assert.deepEqual(h.disarms, ['restart failed', 'phase=error'])
+  // An installing push carrying a failure carry also proves the quit leg failed.
+  h.emit({ ...base, phase: 'installing', restartFailureText: 'install failed' })
+  assert.deepEqual(h.disarms, ['restart failed', 'phase=error', 'restart failed'])
+  assert.equal(h.pushes.length, 7, 'every state still reaches the renderer')
 })

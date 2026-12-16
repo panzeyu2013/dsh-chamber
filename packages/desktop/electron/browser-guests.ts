@@ -18,10 +18,14 @@ import { randomUUID } from 'node:crypto'
 import { app, session, WebContentsView } from 'electron'
 import type { BrowserWindow, Session, WebContents } from 'electron'
 import type { ShellAssemblyCtx } from '../shell-assembly-ctx.ts'
-import { matchesNotificationSource } from '../shell-core.ts'
+import { captureNotificationSource, matchesNotificationSource, ownsNotificationSource } from '../shell-core.ts'
 import { currentForwardService } from '../shell-ipc-open-in.ts'
+import { proveBrowserSource } from '../shell-ipc-browser.ts'
+import type { BrowserSourceProofContext } from '../shell-ipc-browser.ts'
+import type { NotificationSourceToken } from '../notifications.ts'
 import {
   BROWSER_GUEST_FAILURES,
+  BrowserGuestDocumentGeneration,
   BrowserGuestLeaseBook,
   browserGuestRectInDip,
   browserInputModifiers,
@@ -33,6 +37,7 @@ import {
   browserRequestPolicy,
   composeForwardUrl,
   initialViewState,
+  isForwardListProof,
   isBrowserSourceId,
   isGuestVisible,
   isValidBrowserSourceFingerprint,
@@ -42,13 +47,14 @@ import {
   parseBrowserFramePayload,
   parseBrowserKeymapPayload,
   parseBrowserNavigatePayload,
+  parseBrowserSourceRetirement,
   parseBrowserReleasePayload,
+  withBrowserProofTimeout,
 } from './browser-guest-policy.ts'
 import type {
   BrowserFrameReport,
   BrowserGuestAcquireAck,
   BrowserGuestAck,
-  BrowserGuestAcquireRequest,
   BrowserGuestFailure,
   BrowserGuestForwardNeededPush,
   BrowserGuestFrame,
@@ -82,6 +88,11 @@ export interface ElectronBrowserGuestsOptions {
    *  for this guest webContents, do not treat the synthetic key as a browser keymap combo. */
   readonly isEditingInput?: (contents: WebContents) => boolean
 }
+
+/** Swift verifySource uses a 1s forward-list proof budget (MainWindowController.swift:350-395). */
+const FORWARD_LIST_PROOF_TIMEOUT_MS = 1_000
+/** Swift forward-record resolution uses a 1.5s list budget (MainWindowController.swift:382-397). */
+const FORWARD_LIST_NAVIGATE_TIMEOUT_MS = 1_500
 
 /** One guest surface owned by a lease; the lease survives a crash for rebuild. */
 interface GuestController {
@@ -126,8 +137,7 @@ export class ElectronBrowserGuests {
   private readonly configuredSessions = new WeakSet<Session>()
   private boundWindow: BrowserWindow | null = null
   private windowCleanup: (() => void) | null = null
-  private documentCounter = 0
-  private documentId = 'doc-0'
+  private readonly documents = new BrowserGuestDocumentGeneration()
   private disposed = false
 
   /** @param options - window/source/push seams owned by main.ts. */
@@ -145,24 +155,59 @@ export class ElectronBrowserGuests {
     if (this.boundWindow === window) return
     this.releaseAllLeases()
     this.detachWindow()
+    this.documents.noteRendererGone()
     this.boundWindow = window
     const contents = window.webContents
     const onDidStartNavigation = (details: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>): void => {
-      if (details.isMainFrame && !details.isSameDocument) this.retireDocument()
+      if (details.isMainFrame && !details.isSameDocument) this.documents.noteNavigationStarted()
+    }
+    // Main-frame commit is the only point that retires the previous document's
+    // leases: a failed/canceled provisional navigation keeps the old document
+    // alive (design 28:94; Swift BrowserGuestPolicy.swift:1022-1087).
+    const onDidNavigate = (): void => {
+      this.documents.noteNavigationCommitted()
+      this.releaseAllLeases()
+    }
+    const onDidFailLoad = (
+      _event: Electron.Event,
+      errorCode: number,
+      _errorDescription: string,
+      _validatedURL: string,
+      isMainFrame: boolean,
+    ): void => {
+      // ERR_ABORTED (-3) also accompanies a superseded provisional navigation;
+      // leave it to did-stop-loading so a running replacement load stays gated.
+      if (isMainFrame && errorCode !== -3) this.documents.noteNavigationFailed()
+    }
+    const onDidStopLoading = (): void => {
+      // did-stop-loading has no frame argument: a subframe stop while the main frame
+      // is still loading must not fail the provisional main-frame navigation.
+      if (!this.documents.navigationPending) return
+      if (window.isDestroyed() || window.webContents.isDestroyed()
+        || window.webContents.isLoadingMainFrame()) return
+      this.documents.noteNavigationFailed()
     }
     const onRenderProcessGone = (): void => {
+      this.documents.noteRendererGone()
       this.releaseAllLeases()
     }
     const onClosed = (): void => {
       if (this.boundWindow !== window) return
+      this.documents.noteRendererGone()
       this.releaseAllLeases()
       this.detachWindow()
     }
     contents.on('did-start-navigation', onDidStartNavigation)
+    contents.on('did-navigate', onDidNavigate)
+    contents.on('did-fail-load', onDidFailLoad)
+    contents.on('did-stop-loading', onDidStopLoading)
     contents.on('render-process-gone', onRenderProcessGone)
     window.once('closed', onClosed)
     this.windowCleanup = () => {
       contents.removeListener('did-start-navigation', onDidStartNavigation)
+      contents.removeListener('did-navigate', onDidNavigate)
+      contents.removeListener('did-fail-load', onDidFailLoad)
+      contents.removeListener('did-stop-loading', onDidStopLoading)
       contents.removeListener('render-process-gone', onRenderProcessGone)
       window.removeListener('closed', onClosed)
     }
@@ -172,6 +217,7 @@ export class ElectronBrowserGuests {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.documents.noteRendererGone()
     this.releaseAllLeases()
     this.detachWindow()
     for (const partition of this.partitions.values()) {
@@ -193,11 +239,48 @@ export class ElectronBrowserGuests {
   }
 
   /**
+   * Apply one committed desktop_ssh_instances_changed delta (the existing push):
+   * retireSource immediately for removed/retargeted sources, mirroring Swift
+   * BrowserGuestSourceRetirement (design 28 §4.4). Safe with legacy payloads and
+   * unknown sources (retireSource is a no-op when nothing is held).
+   */
+  applySourceRetirement(payload: unknown): void {
+    const delta = parseBrowserSourceRetirement(payload)
+    if (delta.reconcileSources) this.sweepStaleSources()
+    if (delta.hasRetiredSources) {
+      for (const source of delta.retiredSources) this.retireSource(source.sourceId, source.fingerprint)
+      return
+    }
+    for (const sourceId of delta.sourceIds) this.retireSource(sourceId)
+  }
+
+  /** Retire every lease/partition whose source no longer exists (reconcileSources). */
+  retireStaleSources(): void {
+    this.sweepStaleSources()
+  }
+
+  /**
+   * The focused browser guest WebContents owned by the current shell window, if any.
+   * Caption Edit-key injection targets this explicitly instead of any focused
+   * webContents (upstream keyboard.ts only selects this window's guest or main page).
+   */
+  focusedGuestContents(): WebContents | null {
+    for (const controller of this.controllers.values()) {
+      if (controller.disposed || controller.terminated) continue
+      const contents = controller.webContents
+      if (contents === null || contents.isDestroyed()) continue
+      if (!isGuestVisible(controller.state)) continue
+      if (contents.isFocused()) return contents
+    }
+    return null
+  }
+
+  /**
    * Acquire one lease + child guest in a per-(source, workspace) partition.
    * @param payload - untrusted acquire payload.
    * @returns the opaque lease or a closed failure code.
    */
-  acquire(payload: unknown): BrowserGuestAcquireAck {
+  async acquire(payload: unknown): Promise<BrowserGuestAcquireAck> {
     if (this.disposed) return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch)
     const request = parseBrowserAcquirePayload(payload)
     if (request === null) return this.refuse(BROWSER_GUEST_FAILURES.invalidPayload)
@@ -206,8 +289,48 @@ export class ElectronBrowserGuests {
     if (window === null || window.isDestroyed() || this.boundWindow !== window) {
       return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch, request.sourceId)
     }
-    const facts = this.proveSource(request)
-    if (facts === null) return this.refuse(BROWSER_GUEST_FAILURES.sourceUnverified, request.sourceId)
+    const startDocumentId = this.documents.activeDocumentId
+    if (startDocumentId === null || !this.documents.acceptsAcquire) {
+      return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch, request.sourceId)
+    }
+    let facts: { readonly fingerprint: string; readonly mayForward: boolean }
+    if (request.sourceId === 'local') {
+      if (request.sourceFingerprint !== 'local') {
+        return this.refuse(BROWSER_GUEST_FAILURES.sourceUnverified, request.sourceId)
+      }
+      facts = { fingerprint: 'local', mayForward: false }
+    } else {
+      const proof = proveBrowserSource(
+        this.sourceProofContext(request.sourceId),
+        request.sourceId,
+        request.sourceFingerprint,
+      )
+      if (!proof.ok) return this.refuse(BROWSER_GUEST_FAILURES.sourceUnverified, request.sourceId)
+      // design 28 / Swift verifySource: forward-list ok:true is the remote proof;
+      // wait with Swift's 1s budget, then re-prove the incarnation before minting.
+      if (!(await this.forwardListProof(request.sourceId, request.sourceFingerprint))) {
+        return this.refuse(BROWSER_GUEST_FAILURES.sourceUnverified, request.sourceId)
+      }
+      if (!ownsNotificationSource(proof.source.token)
+        || !matchesNotificationSource(request.sourceId, request.sourceFingerprint)) {
+        return this.refuse(BROWSER_GUEST_FAILURES.sourceUnverified, request.sourceId)
+      }
+      facts = {
+        fingerprint: proof.source.fingerprint,
+        mayForward: request.sourceId.startsWith('dsh-') || request.sourceId.startsWith('gateway-'),
+      }
+    }
+    // Revalidate the await boundary: document generation, boundary and window must
+    // still be the ones observed before the proof (FW1 ①/⑦ parity).
+    if (this.disposed || !this.documents.acceptsAcquire
+      || this.documents.activeDocumentId !== startDocumentId) {
+      return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch, request.sourceId)
+    }
+    const currentWindow = this.options.window()
+    if (currentWindow === null || currentWindow.isDestroyed()
+      || currentWindow !== window || this.boundWindow !== window) {
+      return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch, request.sourceId)
+    }
     const lease = randomUUID()
     const entry: BrowserGuestLease = {
       lease,
@@ -216,7 +339,7 @@ export class ElectronBrowserGuests {
       sourceId: request.sourceId,
       sourceFingerprint: facts.fingerprint,
       partitionKey: browserPartitionKey(facts.fingerprint, request.workspaceKey),
-      documentId: this.documentId,
+      documentId: startDocumentId,
       mayForward: facts.mayForward,
     }
     if (this.book.mint(entry) === null) return this.refuse(BROWSER_GUEST_FAILURES.duplicateTab, request.sourceId)
@@ -253,7 +376,9 @@ export class ElectronBrowserGuests {
   release(payload: unknown): BrowserGuestAck {
     const parsed = parseBrowserReleasePayload(payload)
     if (parsed === null) return this.refuse(BROWSER_GUEST_FAILURES.invalidPayload)
-    const removed = this.book.remove(parsed.lease, parsed.tabId, this.documentId)
+    const documentId = this.documents.activeDocumentId
+    if (documentId === null) return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch)
+    const removed = this.book.remove(parsed.lease, parsed.tabId, documentId)
     if (!removed.ok) return this.refuse(removed.code)
     this.teardown(parsed.lease)
     return { ok: true }
@@ -286,14 +411,22 @@ export class ElectronBrowserGuests {
     }
     const service = currentForwardService()
     if (service === null) return this.refuse(BROWSER_GUEST_FAILURES.forwardUnresolved)
-    const listed = await service.list({
-      sourceId: controller.entry.sourceId,
-      sourceFingerprint: controller.entry.sourceFingerprint,
-    })
-    if (this.documentId !== controller.entry.documentId || !this.isLeaseCurrent(controller)) {
+    let listed: Awaited<ReturnType<typeof service.list>> | null
+    try {
+      listed = await withBrowserProofTimeout(
+        service.list({
+          sourceId: controller.entry.sourceId,
+          sourceFingerprint: controller.entry.sourceFingerprint,
+        }),
+        FORWARD_LIST_NAVIGATE_TIMEOUT_MS,
+      )
+    } catch {
+      return this.refuse(BROWSER_GUEST_FAILURES.forwardUnresolved)
+    }
+    if (!this.documents.isCurrent(controller.entry.documentId) || !this.isLeaseCurrent(controller)) {
       return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch)
     }
-    if (!listed.ok) return this.refuse(BROWSER_GUEST_FAILURES.forwardUnresolved)
+    if (listed === null || !listed.ok) return this.refuse(BROWSER_GUEST_FAILURES.forwardUnresolved)
     const record = listed.records.find((candidate) => candidate.id === target.recordId)
     if (record === undefined || record.sourceId !== controller.entry.sourceId) {
       return this.refuse(BROWSER_GUEST_FAILURES.forwardUnresolved)
@@ -322,12 +455,15 @@ export class ElectronBrowserGuests {
     }
     // Re-prove the awaited boundary: document generation, lease ownership and live source.
     this.sweepStaleSources()
+    const documentId = this.documents.activeDocumentId
+    if (documentId === null) return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch)
     const reauthorized = this.book.authorized(
       controller.entry.lease,
       controller.entry.tabId,
-      this.documentId,
+      documentId,
     )
-    if (!reauthorized.ok || this.controllers.get(controller.entry.lease) !== controller || controller.disposed) {
+    if (!reauthorized.ok || documentId !== controller.entry.documentId
+      || this.controllers.get(controller.entry.lease) !== controller || controller.disposed) {
       return this.refuse(BROWSER_GUEST_FAILURES.ownerMismatch)
     }
     this.loadTarget(controller, composed)
@@ -431,29 +567,66 @@ export class ElectronBrowserGuests {
     return window === null || window.isDestroyed() ? null : window
   }
 
-  private proveSource(request: BrowserGuestAcquireRequest): { readonly fingerprint: string; readonly mayForward: boolean } | null {
-    if (!isBrowserSourceId(request.sourceId)) return null
-    if (!isValidBrowserSourceFingerprint(request.sourceId, request.sourceFingerprint)) return null
-    if (request.sourceId === 'local') {
-      return request.sourceFingerprint === 'local' ? { fingerprint: 'local', mayForward: false } : null
+  /** Swift BrowserGuestLayerView.handBackFocusIfOwned: hide/remove returns focus to the shell. */
+  private returnFocusIfOwned(controller: GuestController): void {
+    const contents = controller.webContents
+    if (contents === null || contents.isDestroyed() || !contents.isFocused()) return
+    const window = this.currentWindow()
+    if (window === null || window.isDestroyed() || window.webContents.isDestroyed()) return
+    try {
+      window.webContents.focus()
+    } catch {
+      // Window is closing: focus handoff is best-effort by contract.
     }
-    if (!this.remoteSourceLive(request.sourceId, request.sourceFingerprint)) return null
-    return { fingerprint: request.sourceFingerprint, mayForward: true }
+  }
+
+  /**
+   * Capture the incarnation token for a proven remote source. When the qualified
+   * sourceId is known (acquire / live check), capture it directly. Otherwise resolve
+   * the bare instance id from the registry and require a unique kind/id match; an
+   * ambiguous id fails closed rather than capturing another source's token.
+   */
+  private captureSourceToken(expectedSourceId: string | undefined, instanceId: string): NotificationSourceToken | null {
+    if (expectedSourceId !== undefined) return captureNotificationSource(expectedSourceId)
+    if (instanceId === 'local') return captureNotificationSource('local')
+    const matches = this.options.ctx.transportManager
+      .listInstances()
+      .filter(candidate => candidate.id === instanceId)
+    if (matches.length !== 1) return null
+    const [instance] = matches
+    if (instance.kind !== 'dsh' && instance.kind !== 'gateway') return null
+    return captureNotificationSource(`${instance.kind}-${instance.id}`)
+  }
+
+  private sourceProofContext(expectedSourceId?: string): BrowserSourceProofContext {
+    return {
+      transportManager: this.options.ctx.transportManager,
+      matchesNotificationSource,
+      captureSource: instanceId => this.captureSourceToken(expectedSourceId, instanceId),
+    }
+  }
+
+  /** design 28 / Swift verifySource: remote acquire is proven by forward-list ok:true within 1s. */
+  private async forwardListProof(sourceId: string, fingerprint: string): Promise<boolean> {
+    const service = currentForwardService()
+    if (service === null) return false
+    try {
+      const result = await withBrowserProofTimeout(
+        service.list({ sourceId, sourceFingerprint: fingerprint }),
+        FORWARD_LIST_PROOF_TIMEOUT_MS,
+      )
+      return result !== null && isForwardListProof(result)
+    } catch {
+      return false
+    }
   }
 
   private remoteSourceLive(sourceId: string, fingerprint: string): boolean {
     if (!isBrowserSourceId(sourceId) || sourceId === 'local') return false
     if (!isValidBrowserSourceFingerprint(sourceId, fingerprint)) return false
-    const dash = sourceId.indexOf('-')
-    const kind = sourceId.slice(0, dash)
-    const id = sourceId.slice(dash + 1)
-    const instance = this.options.ctx.transportManager
-      .listInstances()
-      .find((candidate) => candidate.kind === kind && candidate.id === id)
-    if (instance === undefined) return false
-    if (instance.kind !== 'dsh' && instance.kind !== 'gateway') return false
-    if (instance.transport !== 'ssh') return false
-    return matchesNotificationSource(sourceId, fingerprint)
+    const proof = proveBrowserSource(this.sourceProofContext(sourceId), sourceId, fingerprint)
+    return proof.ok && ownsNotificationSource(proof.source.token)
+        && matchesNotificationSource(sourceId, fingerprint)
   }
 
   private sweepStaleSources(): void {
@@ -472,7 +645,9 @@ export class ElectronBrowserGuests {
   private authorize(payload: { readonly tabId: string; readonly lease: string }):
     | { readonly ok: true; readonly controller: GuestController }
     | { readonly ok: false; readonly code: BrowserGuestFailure } {
-    const authorized = this.book.authorized(payload.lease, payload.tabId, this.documentId)
+    const documentId = this.documents.activeDocumentId
+    if (documentId === null) return { ok: false, code: BROWSER_GUEST_FAILURES.ownerMismatch }
+    const authorized = this.book.authorized(payload.lease, payload.tabId, documentId)
     if (!authorized.ok) return authorized
     const controller = this.controllers.get(authorized.entry.lease)
     if (controller === undefined || controller.disposed) {
@@ -680,6 +855,7 @@ export class ElectronBrowserGuests {
 
   /** Remove + close the current guest surface; the lease (and partition) stays. */
   private discardGuestSurface(controller: GuestController): void {
+    this.returnFocusIfOwned(controller)
     const view = controller.view
     const contents = controller.webContents
     controller.view = null
@@ -719,7 +895,9 @@ export class ElectronBrowserGuests {
       width: Math.round(rect.width),
       height: Math.round(rect.height),
     })
-    view.setVisible(isGuestVisible(controller.state) && rect.width > 0 && rect.height > 0)
+    const visible = isGuestVisible(controller.state) && rect.width > 0 && rect.height > 0
+    if (!visible) this.returnFocusIfOwned(controller)
+    view.setVisible(visible)
   }
 
   private publishState(
@@ -756,12 +934,6 @@ export class ElectronBrowserGuests {
       loading,
       error: controller.error,
     })
-  }
-
-  private retireDocument(): void {
-    this.documentCounter += 1
-    this.documentId = 'doc-' + String(this.documentCounter)
-    this.releaseAllLeases()
   }
 
   private releaseAllLeases(): void {

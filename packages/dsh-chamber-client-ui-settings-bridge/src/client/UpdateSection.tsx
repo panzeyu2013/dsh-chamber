@@ -7,7 +7,7 @@
  * (autoDownload stays off in the main process). All state is the non-secret projection
  * pushed by the desktop main process over the update bridge (update-store.ts).
  */
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SettingsBridgeKey } from '../locales.ts'
@@ -32,9 +32,11 @@ import {
   subscribeUpdateArmExpiry,
 } from './update-store.ts'
 import {
+  betaUpdatesRowVisible,
   betaUpdatesSwitchState,
   isRestartCancellation,
   restartFailureView,
+  restartTimeoutFailureStale,
   updateActionFailureView,
   updateCheckDisabled,
   updateCheckPlatformBlocked,
@@ -180,7 +182,7 @@ function StatusRow({
           </p>
         )
       case 'installing':
-        // 原生安装中（Electron 不产生）：Sparkle 正在替换 bundle 并重启，页面只如实
+        // 安装中（Windows Electron 授权/武装期或 Sparkle 替换 bundle）：页面只如实
         // 呈现进展——不提供第二次下载/安装入口（phase 门已排除 installing）。
         return <p className={css.updateStatusText}>{t('updateInstalling')}</p>
       case 'downloaded': {
@@ -382,9 +384,9 @@ function BetaUpdatesRow({ t }: { t: UpdateTranslate }) {
   const update = useSyncExternalStore(subscribeUpdateState, getUpdateState)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const hydrated = status !== null
   // 能力门（host facts）：仅 Swift 原生壳且两条通道 feed URL 均已注入时为 true；缺字段 =
-  // 早于该门的主进程 → 按「不支持」读（禁用 + 原因），绝不呈现一个可能无效的开关。
+  // 早于该门的主进程 → 按「不支持」读。⟨G-06⟩ 整行由 UpdateSection 的
+  // betaUpdatesRowVisible 门控：不支持方根本不会挂载本组件，因此没有禁用开关/失败文案。
   const supported = status?.supported.betaUpdatesSupported === true
   const switchState = betaUpdatesSwitchState({ update, supported })
 
@@ -403,12 +405,8 @@ function BetaUpdatesRow({ t }: { t: UpdateTranslate }) {
       <label className={clsxRow(switchState.disabled)}>
         <div className={css.generalCardText}>
           <span className={css.generalFieldLabel}>{t('updateBetaUpdatesLabel')}</span>
-          {/* 未水合时能力事实未知：不得断言「当前构建不支持」（与「调试模式」行同规）。 */}
-          <p className={css.generalHint}>
-            {switchState.reason === 'unsupported' && hydrated
-              ? t('updateBetaUpdatesUnsupported')
-              : t('updateBetaUpdatesDesc')}
-          </p>
+          {/* ⟨G-06⟩ 本行只在能力为真时挂载；未水合时更新面禁用但描述保持中性。 */}
+          <p className={css.generalHint}>{t('updateBetaUpdatesDesc')}</p>
         </div>
         <span className={css.generalSwitchBox}>
           <Switch
@@ -436,6 +434,7 @@ function clsxRow(disabled: boolean): string {
 /** The update group content (rendered inside the「通用」settings column). */
 export function UpdateSection({ t }: { t: UpdateTranslate }) {
   const update = useSyncExternalStore(subscribeUpdateState, getUpdateState)
+  const status = useSyncExternalStore(subscribeSettings, getSettingsStatus)
   // Busy is tracked by its SOURCE: 'restart' only from「重启并安装」, 'download' from
   //「更新」. The downloaded row's「正在重启并安装…」line must show ONLY for a
   // restart-owned busy — a download click's busy can survive one render past the push.
@@ -452,8 +451,11 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
   // 其余拒绝落通用面（busy / 无更新各有可行动文案，见 UPDATE_FAILURE_COPY）。
   const [restartError, setRestartError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
+  // ⟨P2-1⟩ 本 attempt 是否进入过 installing：一旦离开 installing（取消/失败/被取代
+  // 回 downloaded 等）就是 attempt 的终点，必须解除 busy 允许重试（即使宿主回答丢失）。
+  const sawInstalling = useRef(false)
 
-  // 已接受的重启若在武装窗口内没有真正退出（全屏未退 / 退出被取消 / Sparkle 静默失败），
+  // 已接受的重启若在武装窗口内没有真正退出（全屏未退 / 退出被取消 / Windows NSIS 或 Sparkle 静默失败），
   // 模块门会到期释放；组件必须同步收掉 busy，否则按钮永久禁用、提示也关不掉。
   useEffect(
     () =>
@@ -526,14 +528,30 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
   // Busy recovery: after an armed restart the local busy state deliberately stays set
   // (the quit window; the store's module single-flight is NOT reset on ok). When a
   // PUSHED state proves the restart actually failed — it carries restartFailureText, or
-  // the phase left {downloaded, downloading} toward 'error'/'up-to-date' — busy must
+  // the phase left {downloaded, downloading} toward 'error'/'up-to-date', or the attempt
+  // left an observed installing phase (authorization cancel/failure restore) — busy must
   // clear so every button re-enables without an app reload. A plain downloaded push
   // keeps busy (the designed armed-forever quit); an in-flight download is untouched.
   useEffect(() => {
     if (update === null) return
-    if (update.restartFailureText !== undefined || update.phase === 'error' || update.phase === 'up-to-date') {
+    if (update.phase === 'installing') sawInstalling.current = true
+    if (
+      update.restartFailureText !== undefined ||
+      update.phase === 'error' ||
+      update.phase === 'up-to-date' ||
+      (sawInstalling.current && update.phase !== 'installing')
+    ) {
+      sawInstalling.current = false
       setBusyKind(null)
     }
+  }, [update])
+
+  // ⟨P2-1⟩ timeout 文案清理：已显示的 timeout 拒绝在宿主推送证明流程已推进/结束
+  // （installing、取消回 downloaded、失败 restartFailureText/error、up-to-date）时过期。
+  // 只清 timeout 类拒绝；其他拒绝保持到下一次点击或手动关闭。
+  useEffect(() => {
+    if (!restartTimeoutFailureStale(update)) return
+    setActionFailure(prev => (prev !== null && updateActionFailureView(prev) === 'timeout' ? null : prev))
   }, [update])
 
   const bridgeVersion = typeof window !== 'undefined' ? (window.dshChamber?.version ?? null) : null
@@ -576,8 +594,10 @@ export function UpdateSection({ t }: { t: UpdateTranslate }) {
           </Button>
         </p>
       )}
-      {/* 接收预览版（beta）更新：订阅开关（design 11 / design 25 §7）。 */}
-      <BetaUpdatesRow t={t} />
+      {/* 接收预览版（beta）更新：仅宿主能力明确支持运行期切换时挂载整行（⟨G-06⟩）——
+          Windows Electron 的通道由构建封签决定、运行期不可切换；不支持时既不显示禁用
+          开关，也不显示「需要原生壳」的误导文案。 */}
+      {betaUpdatesRowVisible(status?.supported) && <BetaUpdatesRow t={t} />}
       {/* 调试模式：与更新同组（用户裁决落点）。开关默认关；开启 = 显式降低信任边界。 */}
       <DebugModeRow t={t} />
     </div>

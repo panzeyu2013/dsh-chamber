@@ -14,6 +14,7 @@ import {
   runOpenInLaunch,
 } from '../../open-in.ts'
 import type { OpenInLaunchContext } from '../../open-in.ts'
+import { buildVscodeFileUrl, validateLocalPath } from '../../deep-link.ts'
 
 /** A context fake: every host capability is injected, nothing touches the OS. */
 function context(overrides: Partial<OpenInLaunchContext> = {}): OpenInLaunchContext {
@@ -107,6 +108,53 @@ test('runOpenInLaunch opens a Windows drive path for the local instance via vsco
   )
   assert.equal(result.ok, true)
   assert.equal(opened, 'vscode://file/C:/Users/dev/proj')
+})
+
+test('local path validation accepts POSIX, drive, UNC and extended-length spellings and rejects relative/control/overlong paths', () => {
+  for (const accepted of [
+    '/home/user/ws',
+    '/',
+    'C:\\Users\\dev\\proj',
+    'C:/Users/dev/proj',
+    '\\\\server\\share\\dir',
+    '//server/share/dir',
+    '\\\\?\\C:\\Users\\dev\\proj',
+    '\\\\?\\UNC\\server\\share\\dir',
+  ]) {
+    assert.deepEqual(validateLocalPath(accepted), { ok: true, path: accepted }, accepted)
+  }
+  for (const rejected of [
+    '',
+    'relative/ws',
+    'C:relative',
+    '1:\\relative-drive',
+    '\\rooted-without-drive',
+    '\\\\server',
+    '/home/u\u0000ser',
+    '/home/user\nnext',
+    '/home/user\u007fdel',
+    '/' + 'x'.repeat(4096),
+  ]) {
+    assert.equal(validateLocalPath(rejected).ok, false, rejected)
+  }
+  assert.equal(validateLocalPath('/home/user/ws').ok, true, 'POSIX absolute paths stay accepted')
+})
+
+test('buildVscodeFileUrl handles drive, forward-slash, UNC and extended-length local paths', () => {
+  assert.deepEqual(buildVscodeFileUrl('/home/user/ws'), { ok: true, url: 'vscode://file/home/user/ws' })
+  assert.deepEqual(buildVscodeFileUrl('C:\\Users\\dev\\proj'), { ok: true, url: 'vscode://file/C:/Users/dev/proj' })
+  assert.deepEqual(buildVscodeFileUrl('C:/Users/dev/proj'), { ok: true, url: 'vscode://file/C:/Users/dev/proj' })
+  assert.deepEqual(buildVscodeFileUrl('\\\\server\\share\\dir'), { ok: true, url: 'vscode://file//server/share/dir' })
+  assert.deepEqual(buildVscodeFileUrl('//server/share/dir'), { ok: true, url: 'vscode://file//server/share/dir' })
+  assert.deepEqual(buildVscodeFileUrl('\\\\?\\C:\\Users\\dev\\proj'), { ok: true, url: 'vscode://file/C:/Users/dev/proj' })
+  assert.deepEqual(buildVscodeFileUrl('\\\\?\\UNC\\server\\share\\dir'), { ok: true, url: 'vscode://file//server/share/dir' })
+  assert.deepEqual(buildVscodeFileUrl('\\\\server\\share\\我的 项目'), { ok: true, url: 'vscode://file//server/share/%E6%88%91%E7%9A%84%20%E9%A1%B9%E7%9B%AE' })
+  const device = buildVscodeFileUrl('\\\\.\\C:\\Users\\dev')
+  assert.equal(device.ok, false)
+  if (!device.ok) assert.match(device.error, /unsupported Windows device path/u)
+  assert.equal(buildVscodeFileUrl('\\\\?\\Volume{uuid}\\folder').ok, false)
+  assert.equal(buildVscodeFileUrl('relative/ws').ok, false)
+  assert.equal(buildVscodeFileUrl('/home/u\u0000ser').ok, false)
 })
 test('runOpenInLaunch still accepts POSIX paths for the local instance', async () => {
   const result = await runOpenInLaunch({ appId: 'vscode', instanceId: 'local', path: '/home/user/ws' }, context())

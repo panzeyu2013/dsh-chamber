@@ -140,7 +140,8 @@ export const zh = {
   updateRestartFailed: '重启并安装失败：{error}',
   // 重启在途行（已点击重启并安装、退出窗口尚未完成时的诚实进展文案）。
   updateRestarting: '正在重启并安装…',
-  // 原生安装中行（Sparkle 正在替换 bundle；Electron 不产生该相位）。
+  // 安装中行：Windows Electron（任务保护/安装授权与 NSIS 安装）与 Swift/Sparkle
+  // （替换 bundle）都会推送 installing。
   updateInstalling: '正在安装更新…',
   updateDownloadBlocked: '已下载（{reason}），请手动安装',
   updateInstallBlockedNativeShell: '已下载（原生壳不支持自动安装），请手动安装',
@@ -156,10 +157,10 @@ export const zh = {
   updateActionDismiss: '关闭',
   // 「接收预览版（beta）更新」订阅开关（design 11 §6 / design 25 §7）：通道 = 纯用户偏好
   // （v4）——开关值来自壳推送的生效更新通道；版本后缀不参与（beta 构建也是普通开关，
-  // 默认关）；本构建没有可用通道时禁用并说明原因。
+  // 默认关）。⟨G-06⟩ 只有宿主 betaUpdatesSupported=true 才挂载本行；不支持的构建整行
+  // 不渲染（故不再有「需要原生壳」的失败文案）。
   updateBetaUpdatesLabel: '接收预览版（beta）更新',
   updateBetaUpdatesDesc: '开启后接收 beta 版本；关闭时只收正式版',
-  updateBetaUpdatesUnsupported: '当前构建没有可用的 beta 通道：需要原生壳构建，且构建时注入两条通道 feed',
   // 失败行的行内「技术详情」折叠（P05 / design 25 §7）：展示主进程推送的已脱敏
   // update.error 原文；错误为空不渲染入口。
   updateTechDetails: '技术详情',
@@ -510,7 +511,8 @@ export const en: Record<keyof typeof zh, string> = {
   updateRestartFailed: 'Restart & install failed: {error}',
   // Restart in-progress line (honest progress copy while the quit window runs).
   updateRestarting: 'Restarting to install…',
-  // Native installing row (Sparkle is replacing the bundle; Electron never emits it).
+  // Installing row: Windows Electron (task protection / install authorization and NSIS
+  // install) and Swift/Sparkle (bundle replacement) both emit installing.
   updateInstalling: 'Installing update…',
   updateDownloadBlocked: 'Downloaded ({reason}) — install manually',
   updateInstallBlockedNativeShell: 'Downloaded (the native shell cannot auto-install) — install manually',
@@ -528,11 +530,10 @@ export const en: Record<keyof typeof zh, string> = {
   // 「Receive preview (beta) updates」subscription (design 11 §6 / design 25 §7): the channel
   // is pure user preference (v4) — the switch reflects the effective channel pushed by the shell;
   // the version suffix does not participate (a beta build is an ordinary switch, default off);
-  // a build without usable channel URLs is disabled with the reason.
+  // ⟨G-06⟩ the row mounts only when betaUpdatesSupported=true; unsupported builds render
+  // nothing (so the old "requires native shell" failure copy is gone).
   updateBetaUpdatesLabel: 'Receive preview (beta) updates',
   updateBetaUpdatesDesc: 'When on, receive beta builds; when off, only stable releases',
-  updateBetaUpdatesUnsupported:
-    'The beta channel is unavailable in this build: it requires the native shell with both channel feeds injected at build time',
   // Failure row's inline "technical details" disclosure (P05 / design 25 §7): shows the
   // sanitized raw update.error; an empty error renders no disclosure at all.
   updateTechDetails: 'Technical details',

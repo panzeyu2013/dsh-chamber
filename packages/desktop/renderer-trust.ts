@@ -61,23 +61,6 @@ export function isExternalLinkUrl(url: string, controlPlaneOrigin?: string): boo
 }
 
 /**
- * The Electron renderer permission posture: deny-by-default with one benign exception,
- * clipboard-sanitized-write (what navigator.clipboard.writeText() requests in Blink —
- * a deny silently breaks every copy button while permissions.query still reports
- * granted). Electron default-grants same-origin requests and the control plane serves
- * proxied instance content on the same origin, so the default must be overridden;
- * clipboard-read, custom-format writes and media/geo/notifications stay denied.
- * main.ts wires this predicate into BOTH the request handler and the check handler
- * (the latter backs permissions.query and must mirror the request posture).
- */
-export const CHAMBER_PERMISSION_ALLOWLIST: ReadonlySet<string> = new Set(['clipboard-sanitized-write'])
-
-/** True only for the allowlisted permission (see above). */
-export function isChamberPermissionGranted(permission: string): boolean {
-  return CHAMBER_PERMISSION_ALLOWLIST.has(permission)
-}
-
-/**
  * IPC is accepted only from the current main window main frame and fixed chamber
  * shell document: an origin check alone would let a child, stale WebContents or
  * /api/i/* remote document reuse it.

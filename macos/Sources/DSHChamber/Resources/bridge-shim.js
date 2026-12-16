@@ -1258,11 +1258,13 @@
     }
     var phase = state === null || state === undefined ? undefined : state.phase
     switch (phase) {
-      case 'checking': return { phase: 'checking' }
+      case 'checking': return withVersion('checking')
       case 'available': return withVersion('available')
       case 'downloading': {
         var downloading = { phase: 'downloading' }
-        if (typeof state.downloadPercent === 'number') downloading.percent = state.downloadPercent
+        if (state.downloadPercent !== null && state.downloadPercent !== undefined) {
+          downloading.percent = Math.floor(state.downloadPercent)
+        }
         if (version !== undefined) downloading.version = version
         return downloading
       }
@@ -1270,12 +1272,14 @@
       case 'installing': return withVersion('installing')
       case 'error': {
         var failed = withVersion('error')
-        // Coalesced progress and a fresh document can both miss the operation.
-        // Older sidecars only supply the phase, so keep the observed fallback.
+        // Newer/native state can classify a network failure in failureKind.
+        // Older sidecars only carry failedOperation, and coalesced progress or a
+        // fresh document can miss the operation; keep the observed fallback.
         if (state.failedOperation === 'check' || state.failedOperation === 'download' || state.failedOperation === 'install') {
           upstreamActiveOperation = state.failedOperation
         }
-        failed.failure = upstreamActiveOperation
+        failed.failure = state.failureKind === 'check-network' || state.failureKind === 'download-network'
+          ? state.failureKind : upstreamActiveOperation
         return failed
       }
       default: return { phase: 'idle' }
@@ -1333,7 +1337,9 @@
   }
 
   var sessionTodoMenu = {
-    publish: function (snapshot) { return invoke('dsh-chamber:session-todo-menu-publish', snapshot) },
+    publish: function (snapshot) {
+      return invoke('dsh-chamber:session-todo-menu-publish', { documentId: documentId, snapshot: snapshot })
+    },
     onOpen: function (callback) { return subscribe(PUSH_EVENTS.SESSION_TODO_MENU_OPEN, callback) }
   }
 
@@ -1345,6 +1351,71 @@
     })
     if (!response.ok) throw new Error('Original file unavailable')
     return response
+  }
+
+  // Clipboard image reads have stricter bounds than ordinary file saves (same
+  // policy as Windows file-actions.ts / upstream clipboardImageRead): external
+  // http(s) only, no credentials, no control-plane/loopback host on the app port,
+  // manual redirect validation, 30s timeout, and a 64 MiB streaming cap.
+  var CLIPBOARD_IMAGE_TIMEOUT_MS = 30000
+  var CLIPBOARD_IMAGE_MAX_BYTES = 64 * 1024 * 1024
+  var CLIPBOARD_IMAGE_MAX_REDIRECTS = 20
+  var CLIPBOARD_IMAGE_REDIRECT_STATUSES = { 301: true, 302: true, 303: true, 307: true, 308: true }
+  var clipboardImageActiveReads = []
+  var clipboardImageUnloadHooksInstalled = false
+
+  function normalizeClipboardImageHostname(hostname) {
+    return String(hostname || '').toLowerCase().replace(/\.+$/, '')
+  }
+
+  function isClipboardImageLoopbackHostname(hostname) {
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1'
+  }
+
+  function parseClipboardImageUrl(raw, application) {
+    var url
+    try {
+      url = new URL(raw)
+    } catch (_) {
+      throw new Error('Invalid image URL')
+    }
+    if (url.username !== '' || url.password !== '' ||
+        (url.protocol !== 'http:' && url.protocol !== 'https:')) {
+      throw new Error('Invalid image URL')
+    }
+    var hostname = normalizeClipboardImageHostname(url.hostname)
+    var applicationHostname = normalizeClipboardImageHostname(application.hostname)
+    if (url.port === application.port &&
+        (hostname === applicationHostname || isClipboardImageLoopbackHostname(hostname))) {
+      throw new Error('Invalid image URL')
+    }
+    return url
+  }
+
+  function clipboardImageApplication() {
+    if (typeof location === 'undefined' || location === null || typeof location.href !== 'string') return null
+    try {
+      var parsed = new URL(location.href)
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null
+      return parsed
+    } catch (_) {
+      return null
+    }
+  }
+
+  function abortActiveClipboardImageReads() {
+    var active = clipboardImageActiveReads.slice()
+    for (var index = 0; index < active.length; index++) {
+      if (active[index] && typeof active[index].cancel === 'function') active[index].cancel()
+    }
+  }
+
+  function installClipboardImageUnloadHooks() {
+    if (clipboardImageUnloadHooksInstalled) return
+    if (typeof window === 'undefined' || !window || typeof window.addEventListener !== 'function') return
+    clipboardImageUnloadHooksInstalled = true
+    window.addEventListener('pagehide', abortActiveClipboardImageReads, true)
+    window.addEventListener('beforeunload', abortActiveClipboardImageReads, true)
   }
 
   var desktopFileActions = {
@@ -1363,8 +1434,103 @@
       }
     },
     readClipboardImage: async function (raw) {
-      var response = await readArtifactResponse(new URL(raw))
-      return { bytes: new Uint8Array(await response.arrayBuffer()), mediaType: response.headers.get('Content-Type') || '' }
+      if (typeof raw !== 'string') throw new Error('Invalid image URL')
+      var application = clipboardImageApplication()
+      if (application === null) throw new Error('Invalid image URL')
+      var url = parseClipboardImageUrl(raw, application)
+      var controller = new AbortController()
+      var timedOut = false
+      var cancelled = false
+      var active = {
+        cancel: function () {
+          cancelled = true
+          try { controller.abort() } catch (_) {}
+        }
+      }
+      clipboardImageActiveReads.push(active)
+      installClipboardImageUnloadHooks()
+      var timer = null
+      if (typeof setTimeout === 'function') {
+        timer = setTimeout(function () {
+          timedOut = true
+          try { controller.abort() } catch (_) {}
+        }, CLIPBOARD_IMAGE_TIMEOUT_MS)
+      }
+      try {
+        var redirects = 0
+        var response
+        for (;;) {
+          response = await fetch(url.href, {
+            signal: controller.signal,
+            redirect: 'manual',
+            credentials: 'omit',
+            referrerPolicy: 'no-referrer'
+          })
+          if (response.type === 'opaqueredirect' || response.status === 0) {
+            throw new Error('Invalid image redirect')
+          }
+          if (CLIPBOARD_IMAGE_REDIRECT_STATUSES[response.status] !== true) break
+          if (response.body && typeof response.body.cancel === 'function') {
+            try { await response.body.cancel() } catch (_) {}
+          }
+          var header = response.headers && typeof response.headers.get === 'function'
+            ? response.headers.get('location') : null
+          if (redirects >= CLIPBOARD_IMAGE_MAX_REDIRECTS || header === null || header === undefined || header === '') {
+            throw new Error('Invalid image redirect')
+          }
+          redirects += 1
+          url = parseClipboardImageUrl(new URL(header, url.href).href, application)
+        }
+        if (timedOut) throw new Error('File action timed out')
+        if (cancelled) throw new Error('File action cancelled')
+        if (!response.ok) throw new Error('Original image unavailable')
+        // Fail closed like Windows when the response has no bounded streaming body:
+        // arrayBuffer() would buffer without the 64MiB streaming cap.
+        if (!response.body || typeof response.body.getReader !== 'function') {
+          throw new Error('Original image unavailable')
+        }
+        var reader = response.body.getReader()
+        var chunks = []
+        var size = 0
+        try {
+          for (;;) {
+            var chunk = await reader.read()
+            if (chunk.done) break
+            size += chunk.value.byteLength
+            if (size > CLIPBOARD_IMAGE_MAX_BYTES) {
+              throw new Error('Original image exceeds the download limit')
+            }
+            chunks.push(chunk.value)
+          }
+        } finally {
+          try { await reader.cancel() } catch (_) {}
+          if (typeof reader.releaseLock === 'function') {
+            try { reader.releaseLock() } catch (_) {}
+          }
+        }
+        var bytes = new Uint8Array(size)
+        var offset = 0
+        for (var index = 0; index < chunks.length; index++) {
+          bytes.set(chunks[index], offset)
+          offset += chunks[index].byteLength
+        }
+        // A timeout/pagehide can fire while awaiting the stream (even if the read
+        // resolves cleanly afterward): never resolve bytes after cancellation.
+        if (timedOut) throw new Error('File action timed out')
+        if (cancelled) throw new Error('File action cancelled')
+        var mediaType = response.headers && typeof response.headers.get === 'function'
+          ? (response.headers.get('content-type') || '') : ''
+        return { bytes: bytes, mediaType: mediaType }
+      } catch (error) {
+        if (timedOut) throw new Error('File action timed out')
+        if (cancelled) throw new Error('File action cancelled')
+        if (error && error.name === 'AbortError') throw new Error('File action cancelled')
+        throw error
+      } finally {
+        if (timer !== null) clearTimeout(timer)
+        var activeIndex = clipboardImageActiveReads.indexOf(active)
+        if (activeIndex !== -1) clipboardImageActiveReads.splice(activeIndex, 1)
+      }
     },
     reveal: artifactTransfer.reveal
   }

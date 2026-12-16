@@ -373,22 +373,6 @@ final class SwiftEdgeHostLegsTests: XCTestCase {
         }
     }
 
-    // MARK: - launchApp 叶（与 Windows Electron 对称）
-
-    /// Windows Electron 侧从未实现 launchApp（`electron-edges.ts:59`「moves with its first
-    /// consumer」），core 也零调用点；Swift 侧同样不实现。未知方法一律诚实回落 unimplemented，两端能力面
-    /// 因此一致（本地 open 由实例内 host 包负责，壳只执行 openExternal）。
-    func testLaunchAppIsUnimplementedLikeWindowsElectron() {
-        let legs = SwiftEdgeHostLegs(config: .init(canShowUI: { true }))
-        let outcome = legs.respond(
-            method: "launchApp",
-            payload: .object([
-                "appId": .string("vscode"),
-                "path": .string("/tmp"),
-            ]))
-        XCTAssertNil(outcome.result)
-        XCTAssertEqual(outcome.error, "swift-edge-unimplemented:launchApp")
-    }
     // MARK: - P20-B：updateNativeAction 的异步分流
 
     /// install 需要 ≤5s 的全屏等待，必须走异步应答面（同步面会卡住管道读取

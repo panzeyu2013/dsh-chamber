@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
   FILE_DOWNLOAD_HASH_PREFIX,
+  MAX_UNIQUE_DOWNLOAD_SUFFIX_ATTEMPTS,
   fileDownloadRequestUrl,
   isFileDownloadRequestUrl,
   parseClipboardImageUrl,
@@ -121,6 +122,36 @@ test('reserveUniqueDownloadPath never overwrites and removeReservedDownloadFile 
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('reserveUniqueDownloadPath caps numeric suffixes at 9999 and falls back to a bounded UUID suffix', () => {
+  const attempts: string[] = []
+  const uuid = (): string => 'u-1'
+  const reserved = reserveUniqueDownloadPath('/downloads', 'report.pdf', {
+    openExclusive: destination => {
+      attempts.push(destination)
+      if (attempts.length <= MAX_UNIQUE_DOWNLOAD_SUFFIX_ATTEMPTS + 1) {
+        throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' })
+      }
+    },
+    uuid,
+  })
+  assert.equal(attempts.length, MAX_UNIQUE_DOWNLOAD_SUFFIX_ATTEMPTS + 2)
+  assert.equal(attempts[0], path.join('/downloads', 'report.pdf'))
+  assert.equal(attempts[MAX_UNIQUE_DOWNLOAD_SUFFIX_ATTEMPTS], path.join('/downloads', 'report (9999).pdf'))
+  assert.equal(attempts[attempts.length - 1], path.join('/downloads', 'report (u-1).pdf'))
+  assert.equal(reserved, path.join('/downloads', 'report (u-1).pdf'))
+
+  let uuidCounter = 0
+  assert.throws(() => reserveUniqueDownloadPath('/downloads', 'report.pdf', {
+    openExclusive: () => { throw Object.assign(new Error('taken'), { code: 'EEXIST' }) },
+    uuid: () => `u-${++uuidCounter}`,
+  }), /Could not reserve a unique download destination/u)
+  assert.equal(uuidCounter, 5, 'the UUID fallback is bounded before failing closed')
+
+  assert.throws(() => reserveUniqueDownloadPath('/downloads', 'report.pdf', {
+    openExclusive: () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }) },
+  }), /denied/u, 'non-EEXIST reservation errors propagate instead of scanning suffixes')
 })
 
 test('resolveFileActionLimits reads upstream env knobs loudly', () => {

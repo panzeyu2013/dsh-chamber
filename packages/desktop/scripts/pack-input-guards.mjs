@@ -25,6 +25,13 @@ import {
   webDistToolVersion,
 } from './build-manifest.mjs'
 import { HOST_PACKAGE_BUILD_ROWS } from './build-host-graph-package.mjs'
+import {
+  WINDOWS_NATIVE_TEXTURE_DIR,
+  WINDOWS_NATIVE_TEXTURE_FILES,
+  inspectNativeTextureDirectory,
+} from './native-texture-records.mjs'
+
+export { WINDOWS_NATIVE_TEXTURE_DIR, WINDOWS_NATIVE_TEXTURE_FILES }
 
 const DESKTOP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO_ROOT = resolve(DESKTOP_DIR, '..', '..')
@@ -53,16 +60,6 @@ const PRELOAD_INPUT_FILES = Object.freeze([
   'packages/desktop/scripts/build-preload.mjs',
   'packages/desktop/tsconfig.preload.build.json',
   'tsconfig.json',
-])
-
-/** Windows Electron shared-texture addons (lead ruling: upstream lib/native layout). */
-export const WINDOWS_NATIVE_TEXTURE_DIR = 'lib/native/win32-x64'
-export const WINDOWS_NATIVE_TEXTURE_FILES = Object.freeze([
-  'shared-texture-hop.node',
-  'shared-texture-ingress.node',
-  'frame-forwarding.node',
-  'frame-forwarding.json',
-  'frame-forwarding.LICENSE',
 ])
 
 /** Inputs of the packaged Electron local-host launcher bundle. */
@@ -155,10 +152,10 @@ export function inspectPreload({ desktopDir = DESKTOP_DIR, root = REPO_ROOT } = 
 }
 
 /**
- * lib/native/win32-x64: the three shared-texture addons + the frame-forwarding
- * build record/LICENSE that the Windows Electron main and managed host load
- * (lead ruling: upstream lib/native/<platform>-<arch> layout). Presence plus
- * the frame-forwarding.json record's platform/protocolVersion/capabilities.
+ * lib/native/win32-x64: the three shared-texture addons + per-addon sha256
+ * build records + both licenses that the Windows Electron main and managed
+ * host load. Shared validation lives in native-texture-records.mjs so this
+ * guard and verify-windows-pack cannot drift from the build plan.
  * @param {{ desktopDir?: string }} [options]
  */
 export function inspectWindowsNativeTextures({ desktopDir = DESKTOP_DIR } = {}) {
@@ -167,21 +164,12 @@ export function inspectWindowsNativeTextures({ desktopDir = DESKTOP_DIR } = {}) 
   const id = WINDOWS_NATIVE_TEXTURE_DIR
   const missing = WINDOWS_NATIVE_TEXTURE_FILES.filter((file) => !existsSync(join(dir, file)))
   if (missing.length > 0) {
-    return verdict(id, 'missing', '未构建（缺 ' + missing.join(' / ') + '；Windows Electron 打包需要 win32-x64 shared-texture addons）', rebuild)
+    return verdict(id, 'missing', '未构建（缺 ' + missing.join(' / ') + '；Windows Electron 打包需要 win32-x64 shared-texture addons/记录/LICENSE）', rebuild)
   }
-  let record
-  try {
-    record = JSON.parse(readFileSync(join(dir, 'frame-forwarding.json'), 'utf8'))
-  } catch (error) {
-    return verdict(id, 'stale', 'frame-forwarding.json 无法解析：' + (error instanceof Error ? error.message : String(error)), rebuild)
-  }
-  if (record?.platform !== 'win32-x64') {
-    return verdict(id, 'stale', 'frame-forwarding.json platform 必须为 win32-x64，实际 ' + JSON.stringify(record?.platform), rebuild)
-  }
-  if (!Number.isInteger(record.protocolVersion) || !Array.isArray(record.capabilities) || record.capabilities.length === 0) {
-    return verdict(id, 'stale', 'frame-forwarding.json 缺 protocolVersion 或 capabilities', rebuild)
-  }
-  return verdict(id, 'fresh', WINDOWS_NATIVE_TEXTURE_FILES.length + ' 个 win32-x64 addon/记录在场（protocol ' + record.protocolVersion + '）', rebuild)
+  const check = inspectNativeTextureDirectory(dir, { platform: 'win32-x64', arch: 'x64' })
+  if (check.problems.length > 0) return verdict(id, 'stale', check.problems.join('；'), rebuild)
+  const record = check.records['frame-forwarding']
+  return verdict(id, 'fresh', WINDOWS_NATIVE_TEXTURE_FILES.length + ' 个 win32-x64 addon/记录/LICENSE 在场且哈希/PE 架构/记录一致（protocol ' + record.protocolVersion + '）', rebuild)
 }
 
 /**

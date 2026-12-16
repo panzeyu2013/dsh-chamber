@@ -2,8 +2,9 @@
  * Update-section gates — pure, testable. Mirrors the main-process runCheck() phase
  * gates: an explicit「检查更新」click is a no-op while a check/download already owns
  * the flow, or once「已下载，退出时安装」is final for this version. The phases are
- * flavor-neutral: the native flavor pushes Sparkle's checking/installing phases
- * through the same projection, so the page adds no discovery of its own.
+ * flavor-neutral: Windows Electron (task protection / NSIS install) and the Swift/Sparkle
+ * native flavor both push checking/downloading/installing phases through the same
+ * projection, so the page adds no discovery of its own.
  *
  * The file also owns the presentation decisions the section makes without a render
  * harness (this package has NO React test facility): the failure row's
@@ -14,7 +15,7 @@ import type { UpdatePhase, UpdateState } from '../ambient/update-bridge.d.ts'
 import type { SettingsBridgeKey } from '../locales.ts'
 
 export function updateCheckDisabled(phase: UpdatePhase | undefined): boolean {
-  // 'installing' (native/Sparkle install in flight) owns the flow exactly like downloading/downloaded.
+  // 'installing' (Windows Electron or Swift/Sparkle install in flight) owns the flow like downloading/downloaded.
   return phase === 'checking' || phase === 'downloading' || phase === 'downloaded' || phase === 'installing'
 }
 
@@ -44,8 +45,19 @@ export function updateCheckPlatformBlocked(installBlockedReason: string | null |
 }
 
 /**
- * 「接收预览版（beta）更新」开关的呈现真值表（design 11 §6 / design 25 §7）——
- * 纯函数，组件只做文案与描边映射。
+ * ⟨G-06⟩ 「接收预览版（beta）更新」整行的挂载门（挂不挂，不是禁用门）：只有宿主能力
+ * 事实明确为真（Swift 原生壳且两条通道 feed URL 均在构建期注入）才渲染这一行。Windows
+ * Electron 的 beta 通道由构建封签 / DSH_CHAMBER_UPDATE_CHANNEL 决定、运行期不支持切换
+ * （`betaUpdatesSupported` 恒 false）：不渲染恒禁用的开关，也不显示误导性的「需要原生壳」
+ * 失败文案。缺字段（旧主进程）与未知按「不支持」读——整行不挂载。
+ */
+export function betaUpdatesRowVisible(supported: { betaUpdatesSupported?: boolean } | undefined): boolean {
+  return supported?.betaUpdatesSupported === true
+}
+
+/**
+ * 「接收预览版（beta）更新」开关的呈现真值表（design 11 §6 / design 25 §7；⟨G-06⟩ 行
+ * 可见性由 betaUpdatesRowVisible 决定）——纯函数，支持方组件只做文案与描边映射。
  *
  * 通道 = **纯用户偏好**（v4）：壳推送的 `update.channel` 只由「env 封签 OR 偏好
  * `betaUpdates === true` 且本构建两条 feed URL 可用」裁决；版本后缀**不**参与
@@ -54,7 +66,8 @@ export function updateCheckPlatformBlocked(installBlockedReason: string | null |
  *
  * 三态优先级（高 → 低）：
  *  - `unsupported`：宿主能力事实（Swift 原生壳且两条通道 URL 均已注入）不为真——
- *    缺字段按「不支持」读，绝不呈现一个永远无效的开关；
+ *    缺字段按「不支持」读。⟨G-06⟩ UI 已不挂载这一行（betaUpdatesRowVisible=false），
+ *    此处保留纯门事实，绝不呈现一个永远无效的开关；
  *  - `unavailable`：更新面尚未水合（桥未就绪 / 无更新面）——未知不等于可用，
  *    禁用且不给出「不支持」的错误断言；
  *  - 否则可用：普通开关 = 当前生效通道是否 beta（默认关）。
@@ -137,6 +150,26 @@ const UPDATE_TASKS_CANCELLED_ERROR = 'update-tasks-cancelled'
 
 export function isRestartCancellation(error: string | null | undefined): boolean {
   return error === UPDATE_TASKS_CANCELLED_ERROR
+}
+
+/**
+ * ⟨P2-1⟩ 已显示的 restart timeout 拒绝行何时被宿主推送证明过期：宿主进入 `installing`
+ * （Windows Electron 任务保护授权 / `prepare` 或 Sparkle 安装中，安装流程实际在推进）、
+ * 带 `restartFailureText` 的失败推送，或相位回到 `downloaded` / `error` / `up-to-date`
+ * （授权取消、失败或结束）。此时清理 timeout 文案，让真实状态（installing 行、宿主失败
+ * 行、可重试按钮）呈现；非 timeout 的拒绝仍保持到下一次点击或手动关闭。
+ */
+export function restartTimeoutFailureStale(
+  update: { phase: UpdatePhase; restartFailureText?: string } | null,
+): boolean {
+  if (update === null) return false
+  if (update.restartFailureText !== undefined) return true
+  return (
+    update.phase === 'installing' ||
+    update.phase === 'downloaded' ||
+    update.phase === 'error' ||
+    update.phase === 'up-to-date'
+  )
 }
 
 /**

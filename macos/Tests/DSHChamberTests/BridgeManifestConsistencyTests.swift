@@ -131,4 +131,43 @@ final class BridgeManifestConsistencyTests: XCTestCase {
         XCTAssertEqual(BrowserIPCChannel.invokeChannels.count, 6, "browser 应有 6 个 invoke 通道")
         XCTAssertEqual(BrowserIPCChannel.pushChannels.count, 4, "browser 应有 4 个 push 通道")
     }
+
+    /// sessionTodo publish 的 A 桥 payload 两端同形：`{ documentId, snapshot }`。
+    /// Swift shim 使用 per-document documentId；Windows preload 使用签发的 documentId。
+    func testSessionTodoPublishWrapperLockstepWithPreload() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()  // DSHChamberTests
+            .deletingLastPathComponent()  // Tests
+            .deletingLastPathComponent()  // macos
+            .deletingLastPathComponent()  // repo root
+        let shim = try String(
+            contentsOf: repoRoot.appendingPathComponent(
+                "macos/Sources/DSHChamber/Resources/bridge-shim.js"), encoding: .utf8)
+        let preload = try String(
+            contentsOf: repoRoot.appendingPathComponent(
+                "packages/desktop/electron/preload.cts"), encoding: .utf8)
+        let controller = try String(
+            contentsOf: repoRoot.appendingPathComponent(
+                "macos/Sources/DSHChamber/MainWindowController.swift"), encoding: .utf8)
+        XCTAssertTrue(
+            shim.contains(
+                "invoke('dsh-chamber:session-todo-menu-publish', { documentId: documentId, snapshot: snapshot })"),
+            "Swift shim 必须发送 { documentId, snapshot } wrapper")
+        XCTAssertFalse(
+            shim.contains("invoke('dsh-chamber:session-todo-menu-publish', snapshot)"),
+            "旧裸 snapshot payload 必须移除")
+        XCTAssertTrue(
+            preload.contains(
+                "ipcRenderer.invoke('dsh-chamber:session-todo-menu-publish', { documentId, snapshot })"),
+            "Windows preload 必须保持同一 wrapper 字段")
+        XCTAssertTrue(
+            controller.contains("Self.sessionTodoPublishSnapshot(from: payload, envelopeDocumentId: documentId)"),
+            "sidecar 必须经 wrapper helper 校验 envelope documentId")
+        XCTAssertTrue(
+            controller.contains("sessionTodoMenu?.publish($0, documentId: documentId)"),
+            "sidecar 必须把 wrapper.snapshot 绑定到 envelope documentId")
+        XCTAssertFalse(
+            controller.contains("sessionTodoMenu?.publish(payload, documentId: documentId)"),
+            "旧直接 snapshot 绑定必须移除")
+    }
 }

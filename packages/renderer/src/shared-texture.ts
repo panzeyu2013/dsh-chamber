@@ -241,6 +241,39 @@ function castSidebar(ctx: PluginContext) {
   return { mounted: session }
 }
 
+// Upstream client rows whose preview path must not run in a remote Windows instance.
+const SHARED_TEXTURE_PLUGIN = '@deepseek-ai/dsh-shared-texture'
+const FRAME_FORWARDING_PLUGIN = '@deepseek-ai/dsh-frame-forwarding'
+const APP_CAST_PLUGIN = '@deepseek-ai/dsh-app-cast'
+const CUA_PLUGIN = '@deepseek-ai/dsh-cua'
+
+/** Windows Electron exposes `dshDesktop.textures` globally; the Swift shim omits it. */
+function hasDesktopTextures(): boolean {
+  const root = globalThis as typeof globalThis & { dshDesktop?: { textures?: unknown } }
+  return root.dshDesktop?.textures !== undefined
+}
+
+function disabledClientPlugin(module: unknown): unknown {
+  if (typeof module === 'function') return (): void => {}
+  if (typeof module !== 'object' || module === null) return module
+  const plugin = module as { apply?: unknown }
+  if (typeof plugin.apply !== 'function') return module
+  return { ...module, apply: () => {} }
+}
+
+function adaptCuaWithoutPreview(module: unknown): unknown {
+  if (typeof module !== 'object' || module === null) return module
+  const plugin = module as { inject?: unknown; apply?: unknown }
+  if (!Array.isArray(plugin.inject) || typeof plugin.apply !== 'function') return module
+  const apply = plugin.apply as (ctx: PluginContext, ...args: unknown[]) => unknown
+  return {
+    ...module,
+    apply(ctx: PluginContext, ...args: unknown[]) {
+      return apply.call(module, webShortcuts(ctx), ...args)
+    },
+  }
+}
+
 // Probe after subscribing. A peer may become ready after the host graph loads,
 // and disposal of the prior plugin must finish before registering its slots again.
 function followPeer(ctx: PluginContext, bridge: TextureBridge, cast: boolean, apply: (ctx: PluginContext) => unknown) {
@@ -307,5 +340,23 @@ export function texturePluginAdapter(instanceId: string, bridge?: TextureBridge)
         return followPeer(ctx, bridge, cast, scope => plugin.apply(scope, ...args))
       },
     }
+  }
+}
+
+/**
+ * Windows Electron has no dshChamber.sharedTexture bridge: the upstream client chain is active for
+ * the local instance, while remote instances must not consume the document's one
+ * dshDesktop.textures consumer or expose a local-only preview entry. Returns undefined outside
+ * that Windows carrier path so plain web and Swift documents keep their existing adapters.
+ */
+export function windowsTexturePluginAdapter(instanceId: string) {
+  if (instanceId === 'local' || !hasDesktopTextures()) return undefined
+  return async (id: string, module: unknown) => {
+    const name = id.replace(/\/client$/u, '')
+    if (name === SHARED_TEXTURE_PLUGIN || name === FRAME_FORWARDING_PLUGIN || name === APP_CAST_PLUGIN) {
+      return disabledClientPlugin(module)
+    }
+    if (name === CUA_PLUGIN) return adaptCuaWithoutPreview(module)
+    return module
   }
 }

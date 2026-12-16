@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -18,6 +18,7 @@ import type { InstallerDeps, RunOptions, RunResult } from '../../src/runtime-ins
 import type { RuntimeInstallResolution } from '../../src/dsh-runtime-updater.ts'
 import { markStorePruneNeeded } from '../../src/dsh-runtime-store.ts'
 import { parsePidEvidence } from '../../src/process-identity.ts'
+import { removeOwnedDirectory } from '../../src/owned-directory.ts'
 import { criticalFilesFor } from '../support/store-fixtures.ts'
 import { PRUNE_RULES_REVISION } from '../../src/prune-runtime.mjs'
 
@@ -835,6 +836,53 @@ test('pruneRuntimeStore: cache reclaim removes a symlink entry itself and never 
   await pruneStore(baseDir)
   assert.equal(existsSync(link), false, 'the symlink entry itself is removed')
   assert.equal(readFileSync(outside, 'utf8'), 'DO_NOT_DELETE', 'the external target is untouched')
+})
+
+test('removeOwnedDirectory: unlinks root/nested links without visiting targets; missing ignored; files rejected', {
+  skip: process.platform === 'win32' ? 'symlink fixture requires Unix permissions; Windows junction drill is NOT RUN' : false,
+}, () => {
+  const base = mkdtempSync(path.join(tmpdir(), 'dsh-owned-dir-'))
+  try {
+    const outsideDir = path.join(base, 'outside')
+    mkdirSync(outsideDir)
+    writeFileSync(path.join(outsideDir, 'keep.txt'), 'KEEP')
+    const owned = path.join(base, 'owned')
+    mkdirSync(path.join(owned, 'nested'), { recursive: true })
+    writeFileSync(path.join(owned, 'nested', 'file.txt'), 'owned-content')
+    symlinkSync(outsideDir, path.join(owned, 'nested', 'link-to-outside'))
+    removeOwnedDirectory(owned)
+    assert.equal(existsSync(owned), false, 'the owned directory and its contents are removed')
+    assert.equal(readFileSync(path.join(outsideDir, 'keep.txt'), 'utf8'), 'KEEP', 'the nested link target is untouched')
+
+    const rootLink = path.join(base, 'root-link')
+    symlinkSync(outsideDir, rootLink)
+    removeOwnedDirectory(rootLink)
+    assert.throws(() => lstatSync(rootLink), /ENOENT/, 'the root link itself is unlinked')
+    assert.equal(readFileSync(path.join(outsideDir, 'keep.txt'), 'utf8'), 'KEEP', 'the root link target is untouched')
+
+    removeOwnedDirectory(path.join(base, 'missing'))
+    const regularFile = path.join(base, 'regular.txt')
+    writeFileSync(regularFile, 'file')
+    assert.throws(() => removeOwnedDirectory(regularFile), /not a directory/)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('pruneRuntimeStore: cache reclaim removes nested symlinks inside cache directories without following them', {
+  skip: process.platform === 'win32' ? 'symlink fixture requires Unix permissions' : false,
+}, async () => {
+  const { baseDir, runtimeDir } = baseDirWithRuntime()
+  const outsideDir = path.join(baseDir, 'outside-cache-dir')
+  mkdirSync(outsideDir)
+  writeFileSync(path.join(outsideDir, 'keep.txt'), 'DO_NOT_DELETE')
+  const ownedDir = path.join(runtimeDir, '.pnpm-cache', 'nested')
+  mkdirSync(ownedDir, { recursive: true })
+  symlinkSync(outsideDir, path.join(ownedDir, 'link-to-outside'))
+  markStorePruneNeeded(baseDir, 'cache-reclaim')
+  await pruneStore(baseDir)
+  assert.equal(existsSync(ownedDir), false, 'the cache directory containing the nested link is removed')
+  assert.equal(readFileSync(path.join(outsideDir, 'keep.txt'), 'utf8'), 'DO_NOT_DELETE', 'the nested link target is untouched')
 })
 
 test('pruneRuntimeStore: a failed prune performs no cache reclamation even with the reason present', async () => {

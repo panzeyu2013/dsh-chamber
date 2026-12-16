@@ -21,11 +21,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync, gzipSync } from 'node:zlib'
+import { DISTRIBUTION_IMPORT_MODULES, importModuleForDistribution, planWindowsRuntimeSmoke, runWindowsRuntimeSmoke } from './windows-runtime-smoke.mjs'
 import {
   DEFAULT_OUT_DIR,
   DESKTOP_PNPM_VERSION,
@@ -40,6 +41,11 @@ import {
   extractTarGz,
   extractNodePayload,
   extractWheel,
+  foreignDistlibLaunchers,
+  pruneDistlibForeignLaunchers,
+  prunePrimaryRuntimePythonTests,
+  parseRecordCsv,
+  formatRecordCsv,
   fetchVerifiedArchive,
   foreignPnpmNativePackages,
   formatPlan,
@@ -69,6 +75,8 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const SCRIPT_SOURCE = readFileSync(path.join(SCRIPT_DIR, 'prepare-python-payload.mjs'), 'utf8')
 const LOCK_TEXT = readFileSync(LOCK_PATH, 'utf8')
 const LOCK = parseLock(LOCK_TEXT, LOCK_PATH)
+const PIP_DISTLIB_FIXTURE_DIR = fileURLToPath(new URL('./test-fixtures/pip-distlib', import.meta.url))
+const PIP_DISTLIB_LAUNCHERS = ['t32.exe', 'w32.exe', 't64.exe', 'w64.exe', 't64-arm.exe', 'w64-arm.exe']
 
 /** 临时工作目录（每个用例自建，结束即删；异步回调要等 promise 落定再删）。 */
 function withTempDir(fn) {
@@ -198,14 +206,30 @@ function fakeNodeArchive() {
 }
 
 /** 夹具 Windows python 安装树（python-build-standalone install_only: python/python.exe + python/Lib/site-packages）。 */
-function fakeWindowsPythonArchive() {
-  return buildTarGz([
+function fakeWindowsPythonArchive({ distlib = false } = {}) {
+  const entries = [
     { name: 'python/', type: '5', mode: 0o755 },
     { name: 'python/python.exe', data: 'MZ python', mode: 0o755 },
     { name: 'python/Lib/', type: '5', mode: 0o755 },
     { name: 'python/Lib/site-packages/', type: '5', mode: 0o755 },
     { name: 'python/Lib/site-packages/.keep', data: '', mode: 0o644 },
-  ])
+  ]
+  if (distlib) {
+    entries.push(
+      { name: 'python/Lib/site-packages/pip/', type: '5', mode: 0o755 },
+      { name: 'python/Lib/site-packages/pip/_vendor/', type: '5', mode: 0o755 },
+      { name: 'python/Lib/site-packages/pip/_vendor/distlib/', type: '5', mode: 0o755 },
+      { name: 'python/Lib/site-packages/pip/_vendor/distlib/distlib.py', data: 'distlib data\n', mode: 0o644 },
+    )
+    for (const name of PIP_DISTLIB_LAUNCHERS) {
+      entries.push({
+        name: 'python/Lib/site-packages/pip/_vendor/distlib/' + name,
+        data: readFileSync(path.join(PIP_DISTLIB_FIXTURE_DIR, name)),
+        mode: 0o644,
+      })
+    }
+  }
+  return buildTarGz(entries)
 }
 
 /** 夹具 Windows node 归档（zip: <root>/node.exe + <root>/LICENSE）。 */
@@ -262,7 +286,7 @@ function fakeWheel(url) {
   return buildZip([
     { name: distInfo + '/', data: '' },
     { name: distInfo + '/METADATA', data: 'Metadata-Version: 2.1\nName: ' + distInfo + '\n' },
-    { name: distInfo + '/RECORD', data: '' },
+    { name: distInfo + '/RECORD', data: distInfo + '/METADATA,,\n' },
   ])
 }
 
@@ -643,7 +667,7 @@ test('③ 真实落位：布局 + runtime.json + 自检（site-packages 每个�
 
 test('③ Windows 真实落位：python.exe / Lib/site-packages / node.exe；win32 不要求 POSIX 可执行位', async () => {
   const { lock, wheelBytes } = fixtureLock({ includeNode: true })
-  const pythonBytes = fakeWindowsPythonArchive()
+  const pythonBytes = fakeWindowsPythonArchive({ distlib: true })
   const nodeBytes = fakeWindowsNodeArchive()
   lock.targets['win-x64'].pythonSha256 = sha256Hex(pythonBytes)
   lock.targets['win-x64'].nodeSha256 = sha256Hex(nodeBytes)
@@ -673,13 +697,124 @@ test('③ Windows 真实落位：python.exe / Lib/site-packages / node.exe；win
       assert.ok(installed.some((entry) => entry.startsWith(normalized + '-' + version)),
         '缺 ' + name + ' ' + version + '（site-packages: ' + installed.join(',') + '）')
     }
+    const distlib = path.join(sitePackages, 'pip', '_vendor', 'distlib')
+    for (const kept of ['t64.exe', 'w64.exe']) assert.equal(existsSync(path.join(distlib, kept)), true, kept + ' must be kept')
+    for (const foreign of ['t32.exe', 'w32.exe', 't64-arm.exe', 'w64-arm.exe']) {
+      assert.equal(existsSync(path.join(distlib, foreign)), false, foreign + ' must be pruned')
+    }
+    assert.equal(existsSync(path.join(distlib, 'distlib.py')), true, 'non-launcher pip data must survive')
     const check = verifyPayload(outDir)
     assert.equal(check.ok, true, check.problems.join('；'))
     // win32 目标没有 POSIX 可执行位：去掉 0o111 后自检仍必须通过（POSIX 目标仍会拒绝）。
     chmodSync(path.join(outDir, 'dependencies/node/bin/node.exe'), 0o644)
     const noExec = verifyPayload(outDir)
     assert.equal(noExec.ok, true, 'win32 不检查可执行位：' + noExec.problems.join('；'))
+    // Residual foreign launcher must make --verify fail closed (old payloads rejected).
+    cpSync(path.join(PIP_DISTLIB_FIXTURE_DIR, 't32.exe'), path.join(distlib, 't32.exe'))
+    const stale = verifyPayload(outDir)
+    assert.equal(stale.ok, false, 'residual foreign distlib launcher must fail verifyPayload')
+    assert.match(stale.problems.join('；'), /pip\/_vendor\/distlib 含非目标架构 launcher：t32\.exe/)
   })
+})
+
+
+test('python payload: numpy/pandas tests and their RECORD rows are pruned, other helpers preserved', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-payload-prune-'))
+  try {
+    const site = path.join(dir, 'site-packages')
+    const write = (relative, text) => { const file = path.join(site, ...relative.split('/')); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text) }
+    write(`numpy-${LOCK.pythonPackages.numpy}.dist-info/RECORD`, [
+      'numpy/__init__.py,,',
+      'numpy/tests/test_a.py,,',
+      'numpy/testing/__init__.py,,',
+      'numpy/tests/sub/test_b.py,,',
+      'numpy-2.3.5.dist-info/METADATA,,',
+    ].join('\n') + '\n')
+    write(`pandas-${LOCK.pythonPackages.pandas}.dist-info/RECORD`, 'pandas/__init__.py,,\npandas/tests/test_c.py,,\n')
+    write('numpy/tests/test_a.py', 'x')
+    write('numpy/tests/sub/test_b.py', 'x')
+    write('numpy/testing/__init__.py', 'x')
+    write('pandas/tests/test_c.py', 'x')
+    const result = prunePrimaryRuntimePythonTests(site, LOCK)
+    assert.equal(existsSync(path.join(site, 'numpy', 'tests')), false)
+    assert.equal(existsSync(path.join(site, 'pandas', 'tests')), false)
+    assert.equal(existsSync(path.join(site, 'numpy', 'testing', '__init__.py')), true)
+    const numpyRecord = readFileSync(path.join(site, `numpy-${LOCK.pythonPackages.numpy}.dist-info`, 'RECORD'), 'utf8')
+    assert.doesNotMatch(numpyRecord, /numpy\/tests\//)
+    assert.match(numpyRecord, /numpy\/__init__\.py,,/)
+    assert.match(numpyRecord, /numpy\/testing\/__init__\.py,,/)
+    assert.equal(result.find(entry => entry.name === 'numpy').rowsRemoved, 2)
+    assert.equal(result.find(entry => entry.name === 'pandas').rowsRemoved, 1)
+    // malformed/missing RECORD fails closed before mutating
+    write(`numpy-${LOCK.pythonPackages.numpy}.dist-info/RECORD`, 'only-two-fields,,\nbad-row\n')
+    assert.throws(() => prunePrimaryRuntimePythonTests(site, LOCK), /invalid wheel RECORD/)
+    write(`numpy-${LOCK.pythonPackages.numpy}.dist-info/RECORD`, 'numpy/__init__.py,,\n')
+    rmSync(path.join(site, `pandas-${LOCK.pythonPackages.pandas}.dist-info`, 'RECORD'))
+    assert.throws(() => prunePrimaryRuntimePythonTests(site, LOCK), /missing wheel RECORD/)
+    assert.deepEqual(parseRecordCsv('a,"b,c",d\n'), [['a', 'b,c', 'd']])
+    assert.equal(formatRecordCsv([['a', 'b,c', 'd']]), 'a,"b,c",d\n')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+
+test('python payload: prune pip distlib launchers uses real launchers and keeps target arch + data', () => {
+  withTempDir((dir) => {
+    const build = (name) => {
+      const site = path.join(dir, name, 'site-packages')
+      const distlib = path.join(site, 'pip', '_vendor', 'distlib')
+      mkdirSync(distlib, { recursive: true })
+      cpSync(PIP_DISTLIB_FIXTURE_DIR, distlib, { recursive: true })
+      writeFileSync(path.join(distlib, 'distlib.py'), 'distlib data\n')
+      writeFileSync(path.join(distlib, 'mystery.exe'), 'not a launcher template')
+      return { site, distlib }
+    }
+    const x64 = build('x64')
+    assert.deepEqual(foreignDistlibLaunchers(x64.site, 'win32', 'x64'), ['t32.exe', 't64-arm.exe', 'w32.exe', 'w64-arm.exe'])
+    assert.deepEqual(pruneDistlibForeignLaunchers(x64.site, 'win32', 'x64'), ['t32.exe', 't64-arm.exe', 'w32.exe', 'w64-arm.exe'])
+    for (const kept of ['t64.exe', 'w64.exe', 'distlib.py', 'mystery.exe']) assert.equal(existsSync(path.join(x64.distlib, kept)), true, kept + ' must survive')
+    for (const removed of ['t32.exe', 'w32.exe', 't64-arm.exe', 'w64-arm.exe']) assert.equal(existsSync(path.join(x64.distlib, removed)), false, removed + ' must be removed')
+    assert.deepEqual(pruneDistlibForeignLaunchers(x64.site, 'win32', 'x64'), [], 'prune is idempotent')
+    const arm = build('arm64')
+    assert.deepEqual(pruneDistlibForeignLaunchers(arm.site, 'win32', 'arm64'), ['t32.exe', 't64.exe', 'w32.exe', 'w64.exe'])
+    for (const kept of ['t64-arm.exe', 'w64-arm.exe', 'distlib.py']) assert.equal(existsSync(path.join(arm.distlib, kept)), true)
+    const mac = build('darwin')
+    assert.deepEqual(foreignDistlibLaunchers(mac.site, 'darwin', 'arm64'), [])
+    assert.deepEqual(pruneDistlibForeignLaunchers(mac.site, 'darwin', 'arm64'), [])
+    assert.equal(existsSync(path.join(mac.distlib, 't32.exe')), true, 'non-Windows target is untouched')
+  })
+})
+
+test('windows runtime smoke: pure plan covers every locked distribution plus isolated pip check', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'dsh-win-smoke-'))
+  try {
+    const appDir = path.join(dir, 'win-unpacked')
+    const runtime = path.join(appDir, 'resources', 'primary-runtime')
+    mkdirSync(path.join(runtime, 'dependencies', 'python'), { recursive: true })
+    writeFileSync(path.join(runtime, 'dependencies', 'python', 'python.exe'), 'MZ')
+    writeFileSync(path.join(runtime, 'runtime.json'), JSON.stringify({ platform: 'win32', arch: 'x64', pythonPackages: LOCK.pythonPackages }))
+    for (const name of Object.keys(LOCK.pythonPackages)) assert.ok(importModuleForDistribution(name), 'mapping missing for ' + name)
+    assert.equal(Object.keys(DISTRIBUTION_IMPORT_MODULES).length >= Object.keys(LOCK.pythonPackages).length, true)
+    const plan = planWindowsRuntimeSmoke({ appDir })
+    assert.equal(plan.pythonExe, path.join(runtime, 'dependencies', 'python', 'python.exe'))
+    assert.deepEqual(plan.commands.map(step => step.name), ['import locked Python distributions', 'pip check'])
+    assert.equal(plan.commands[0].command, plan.pythonExe)
+    assert.equal(plan.commands[0].args[0], '-I')
+    const passed = JSON.parse(plan.commands[0].args[3])
+    assert.deepEqual(Object.keys(passed).sort(), Object.keys(LOCK.pythonPackages).sort())
+    assert.deepEqual(plan.commands[1].args, ['-I', '-m', 'pip', 'check'])
+    assert.throws(() => runWindowsRuntimeSmoke({ appDir, platform: 'linux' }), /Windows-only/)
+    const calls = []
+    const result = runWindowsRuntimeSmoke({ appDir, platform: 'win32', spawn: (command, args) => { calls.push({ command, args }); return { status: 0, stdout: '', stderr: '' } } })
+    assert.equal(result.results.length, 2)
+    assert.equal(calls.length, 2)
+    assert.throws(() => runWindowsRuntimeSmoke({ appDir, platform: 'win32', spawn: () => ({ status: 1, stdout: '', stderr: 'boom' }) }), /import locked Python distributions failed/)
+    writeFileSync(path.join(runtime, 'runtime.json'), JSON.stringify({ platform: 'win32', arch: 'x64', pythonPackages: { mystery: '1.0.0' } }))
+    assert.throws(() => planWindowsRuntimeSmoke({ appDir }), /no import mapping for: mystery/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('④ 改锁没改校验就红：翻一个 hex 后同一份字节被拒', async () => {

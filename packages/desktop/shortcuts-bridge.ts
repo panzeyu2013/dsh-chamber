@@ -133,6 +133,8 @@ export interface DesktopShortcutProtocol {
     platform: ShortcutPlatform,
   ): readonly EffectiveShortcut[]
   bindingKey(binding: NormalizedBinding): string
+  /** Upstream protocol presentBinding; optional for older fixture modules, used for menu accelerators. */
+  presentBinding?(binding: NormalizedBinding | null, platform: ShortcutPlatform): { readonly aria?: string }
 }
 
 /**
@@ -249,6 +251,8 @@ export class DesktopShortcutsBridge {
   private definitions: readonly ShortcutDefinition[] = []
   private keys: ReadonlySet<string> = new Set()
   private revision: string | undefined
+  private settingsEnabled = false
+  private settingsBinding: NormalizedBinding | null = null
   private recordingActive = false
   private deadKey = false
   private inputFrame: string | null = null
@@ -312,6 +316,56 @@ export class DesktopShortcutsBridge {
     if (typeof active !== 'boolean') throw new Error('desktop shortcuts: invalid recording state')
     this.recordingActive = active
     return active
+  }
+
+  /**
+   * Menu-facing Settings command (upstream keyboard.ts settingsMenuItem gates):
+   * enabled = available && valid revision && definitions contain settings.open, with the
+   * active settings binding's accelerator (upstream menuAccelerator via protocol presentBinding).
+   * Clicking rechecks availability/recording, initial alive/enabled/unblocked window state,
+   * runs optional focusWindow, then rechecks live window state; when focusWindow is provided
+   * the post-focus check does not require window.isFocused() (upstream :284 semantics).
+   * Sends the official shortcuts menu input for the accepted revision to the push edge.
+   */
+  settingsMenuAction(options: {
+    readonly available?: boolean
+    readonly focusWindow?: () => void
+    readonly windowState: () => {
+      readonly alive: boolean
+      readonly focused: boolean
+      readonly enabled: boolean
+      readonly blocked: boolean
+    }
+  }): { readonly enabled: boolean; readonly accelerator?: string; readonly click: () => boolean } {
+    const available = options.available ?? true
+    const accelerator = this.settingsMenuAccelerator()
+    return {
+      enabled: available && this.settingsEnabled,
+      ...(accelerator === undefined ? {} : { accelerator }),
+      click: () => {
+        const focusWindow = options.focusWindow
+        if (!available || !this.settingsEnabled || this.revision === undefined || this.recordingActive) return false
+        const before = options.windowState()
+        if (!before.alive || !before.enabled || before.blocked) return false
+        focusWindow?.()
+        const after = options.windowState()
+        if (!after.alive || (focusWindow === undefined && !after.focused) || !after.enabled || after.blocked)
+          return false
+        return this.send(DESKTOP_SHORTCUTS_CHANNELS.INPUT, {
+          kind: 'menu',
+          commandId: 'settings.open',
+          revision: this.revision,
+        })
+      },
+    }
+  }
+
+  /** Upstream keyboard.ts menuAccelerator: presentBinding aria + platform/Arrow transforms. */
+  private settingsMenuAccelerator(): string | undefined {
+    const aria = this.protocol.presentBinding?.(this.settingsBinding, this.platform)?.aria
+    return aria
+      ?.replace('Meta+', this.platform === 'macos' ? 'Command+' : 'Super+')
+      .replace(/Arrow(Up|Down|Left|Right)$/u, '$1')
   }
 
   /**
@@ -438,6 +492,8 @@ export class DesktopShortcutsBridge {
     this.definitions = []
     this.keys = new Set()
     this.revision = undefined
+    this.settingsEnabled = false
+    this.settingsBinding = null
     this.recordingActive = false
     this.resetInput()
     this.persistence.setDefinitions(null)
@@ -451,6 +507,7 @@ export class DesktopShortcutsBridge {
   private publish(snapshot: ShortcutConfigSnapshot): void {
     const previousRevision = this.revision
     this.revision = this.definitions.length === 0 || snapshot.status === 'loading' ? undefined : snapshot.revision
+    this.settingsEnabled = this.revision !== undefined && this.definitions.some(entry => entry.id === 'settings.open')
     const rows =
       snapshot.status === 'loading'
         ? []
@@ -462,6 +519,9 @@ export class DesktopShortcutsBridge {
           : [],
       ),
     )
+    const settingsRow = rows.find(entry => entry.id === 'settings.open')
+    this.settingsBinding =
+      settingsRow?.issue === null && settingsRow.conflicts.length === 0 ? settingsRow.binding : null
     if (this.revision !== previousRevision) this.resetInput()
     this.send(DESKTOP_SHORTCUTS_CHANNELS.CHANGED, snapshot)
   }

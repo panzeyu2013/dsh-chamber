@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import {
   DesktopSharedTextureService,
   extractFrameReceiverPath,
+  gateCuaPreviewPreference,
   loadSharedTextureHop,
   prepareSharedTexture,
 } from '../../shared-texture-host.ts'
@@ -516,6 +517,204 @@ test('prepareSharedTexture installs the Windows host service and receiver path',
   )
   assert.equal(prepareSharedTexture({ platform: 'freebsd' }), undefined)
   if (process.platform !== 'darwin') assert.equal(prepareSharedTexture('/textures'), undefined)
+})
+
+test('preview support probes Main and requires a usable presentation host and hop addon', async t => {
+  fresh()
+  const channel = new TestChannel()
+  const service = makeService(channel)
+  t.after(() => service.stop())
+  assert.equal(service.previewAvailable, false)
+  const reachable = service.refreshPreviewSupport(1000)
+  await waitForSent(channel, 1)
+  replyValue(channel, capabilitiesValue)
+  assert.equal(await reachable, true)
+  assert.equal(service.previewAvailable, true)
+  const unsupported = service.refreshPreviewSupport(1000)
+  await waitForSent(channel, 2)
+  replyValue(channel, { supported: false, reason: 'gpu-compositing-disabled', pid: 77 })
+  assert.equal(await unsupported, false)
+  assert.equal(service.previewAvailable, false)
+  const missingHop = service.refreshPreviewSupport(1000)
+  await waitForSent(channel, 3)
+  replyValue(channel, { ...capabilitiesValue, hop: { addon: join(fixtureDirectory, 'missing-hop.node') } })
+  assert.equal(await missingHop, false)
+  assert.equal(service.previewAvailable, false)
+  const missingIngress = service.refreshPreviewSupport(1000)
+  await waitForSent(channel, 4)
+  replyValue(channel, { supported: true, pid: 77, hop: { addon: hopPath } })
+  assert.equal(await missingIngress, false)
+  assert.equal(service.previewAvailable, false)
+})
+
+test('preview availability gate narrows only the CUA preference availability', () => {
+  let supported = false
+  let originalCalls = 0
+  const preference = {
+    available() {
+      originalCalls++
+      return true
+    },
+  }
+  const context = { get: (name: string) => (name === 'cuaPreviewPreference' ? preference : undefined) }
+  gateCuaPreviewPreference(context, () => supported)
+  assert.equal(preference.available(), false)
+  supported = true
+  assert.equal(preference.available(), true)
+  assert.equal(originalCalls, 1)
+  gateCuaPreviewPreference(context, () => false)
+  assert.equal(preference.available(), false)
+  assert.equal(originalCalls, 1)
+  assert.doesNotThrow(() => gateCuaPreviewPreference({ get: () => undefined }, () => true))
+  assert.doesNotThrow(() => gateCuaPreviewPreference({ get: () => ({ available: 'not-a-function' }) }, () => true))
+})
+
+test('preview gate blocks app-cast through preference.blocked and notifies consumers when reapplied', () => {
+  const write = Symbol.for('cosmokit.volatile.write')
+  let supported = false
+  let originalBlocked = false
+  let queries = 0
+  let originalCalls = 0
+  const blocked = Object.freeze({
+    get: () => originalBlocked,
+    [write]: (value: boolean) => { originalBlocked = value },
+  })
+  const preference = {
+    blocked,
+    available: () => {
+      originalCalls++
+      return true
+    },
+  }
+  const emitted: unknown[] = []
+  const context = {
+    get: (name: string) => (name === 'cuaPreviewPreference' ? preference : undefined),
+    emit: (name: string, ...args: unknown[]) => { emitted.push([name, ...args]) },
+  }
+  assert.equal(gateCuaPreviewPreference(context, () => supported, () => { queries++ }), true)
+  assert.deepEqual(emitted, [['loader/volatile-update', [['blockPreview']]]])
+  assert.equal(preference.available(), false)
+  assert.equal(queries, 1)
+  assert.equal(preference.blocked.get(), true)
+  assert.equal(queries, 2)
+  supported = true
+  assert.equal(preference.available(), true)
+  assert.equal(originalCalls, 1)
+  assert.equal(queries, 3)
+  assert.equal(preference.blocked.get(), false)
+  assert.equal(queries, 4)
+  assert.ok(Object.getOwnPropertySymbols(preference.blocked).includes(write), 'Volatile write symbol is preserved')
+  originalBlocked = true
+  assert.equal(preference.blocked.get(), true, 'the user block preference still wins')
+  originalBlocked = false
+  gateCuaPreviewPreference(context, () => true, () => { queries++ })
+  assert.equal(emitted.length, 2)
+})
+
+test('preview probes coalesce and report capability transitions once', async t => {
+  fresh()
+  const channel = new TestChannel()
+  const changes: boolean[] = []
+  const service = new DesktopSharedTextureService({
+    channel,
+    platform: 'win32',
+    loadHop: path => loadSharedTextureHop(path),
+    onPreviewSupportChanged: () => { changes.push(service.previewAvailable) },
+  })
+  service.listen()
+  t.after(() => service.stop())
+  const first = service.refreshPreviewSupport(1000)
+  const second = service.refreshPreviewSupport(1000)
+  assert.equal(first, second)
+  await waitForSent(channel, 1)
+  assert.equal(channel.sent.length, 1)
+  replyValue(channel, capabilitiesValue)
+  assert.equal(await first, true)
+  assert.equal(await second, true)
+  assert.deepEqual(changes, [true])
+  service.stop()
+  assert.equal(service.previewAvailable, false)
+  assert.deepEqual(changes, [true, false])
+})
+
+test('Windows installer gates a cuaPreviewPreference provider that arrives after installation', async () => {
+  fresh()
+  const receiver = join(fixtureDirectory, 'late-provider-frame-forwarding.node')
+  writeFileSync(receiver, '')
+  const channel = new TestChannel()
+  let preference: { available: () => boolean } | undefined
+  type FakeScope = {
+    get(name: string): unknown
+    provide(name: string, value: unknown): void
+    effect(start: () => void | (() => void)): unknown
+  }
+  let injectCallback: ((scope: FakeScope) => void) | undefined
+  const context = {
+    get(name: string) {
+      return name === 'cuaPreviewPreference' ? preference : undefined
+    },
+    provide() {},
+    effect() {
+      return undefined
+    },
+    inject(_deps: readonly string[], callback: (scope: FakeScope) => void) {
+      injectCallback = callback
+    },
+  }
+  const install = prepareSharedTexture({ platform: 'win32', channel, frameReceiverPath: receiver })
+  assert.ok(install)
+  install(context)
+  assert.ok(injectCallback)
+  preference = { available: () => true }
+  injectCallback(context)
+  assert.equal(preference.available(), false)
+  await waitForSent(channel, 1)
+  replyValue(channel, capabilitiesValue)
+  for (let attempt = 0; attempt < 10 && !preference.available(); attempt++) await Promise.resolve()
+  assert.equal(preference.available(), true)
+})
+
+test('Windows shared-texture installer gates CUA preview on the receiver path and Main capability', async () => {
+  fresh()
+  const receiver = join(fixtureDirectory, 'gate-frame-forwarding.node')
+  writeFileSync(receiver, '')
+  const installCase = async (frameReceiverPath: string | undefined) => {
+    const channel = new TestChannel()
+    const preference = { available: () => true }
+    const provided = new Map<string, unknown>()
+    const disposers: Array<() => void> = []
+    const context = {
+      get(name: string) {
+        return name === 'cuaPreviewPreference' ? preference : provided.get(name)
+      },
+      provide(name: string, value: unknown) {
+        provided.set(name, value)
+      },
+      effect(start: () => void | (() => void)) {
+        const stop = start()
+        disposers.push(() => {
+          if (typeof stop === 'function') stop()
+        })
+        return () => {}
+      },
+    }
+    const install = prepareSharedTexture({
+      platform: 'win32',
+      channel,
+      ...(frameReceiverPath === undefined ? {} : { frameReceiverPath }),
+    })
+    assert.ok(install)
+    install(context)
+    assert.equal(preference.available(), false, 'preview stays unavailable until Main answers')
+    await waitForSent(channel, 1)
+    replyValue(channel, capabilitiesValue)
+    for (let attempt = 0; attempt < 10 && !preference.available(); attempt++) await Promise.resolve()
+    const verdict = preference.available()
+    for (const dispose of disposers.splice(0).reverse()) dispose()
+    return verdict
+  }
+  assert.equal(await installCase(receiver), true)
+  assert.equal(await installCase(undefined), false)
 })
 
 test('local-host-launcher wires the platform and stripped receiver flag into the host textures', () => {

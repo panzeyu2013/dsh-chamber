@@ -472,6 +472,151 @@ test('a late restart ok after the invoke timeout neither arms the expiry nor re-
   } finally { cleanup() }
 })
 
+test('P2-1: installing push cancels the 15s invoke race and keeps the attempt armed for the real host answer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { surface, push } = fakeUpdateSurface()
+  const settler: { resolve: (() => void) | null } = { resolve: null }
+  surface.restartAndInstall = (revision: number) => {
+    surface.restartCalls += 1
+    surface.restartRevisions.push(revision)
+    return new Promise(resolve => { settler.resolve = () => resolve({ ok: true }) })
+  }
+  const cleanup = installUpdateSurface(surface)
+  const store = await freshStore()
+  try {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
+    assert.notEqual(store.getUpdateState(), null, 'the store hydrates on microtasks')
+    let settled = false
+    const pending = store.requestUpdateRestart(REVISION).then((result) => {
+      settled = true
+      return result
+    })
+    // G-04: main enters `installing` before awaiting the task-protection dialog.
+    push(downloadedState({ phase: 'installing' }))
+    t.mock.timers.tick(store.UPDATE_INVOKE_TIMEOUT_MS)
+    for (let i = 0; i < 4; i += 1) await Promise.resolve()
+    assert.equal(settled, false, 'installing cancels the 15s race: the dialog may wait arbitrarily long')
+    t.mock.timers.tick(store.UPDATE_INVOKE_TIMEOUT_MS)
+    for (let i = 0; i < 4; i += 1) await Promise.resolve()
+    assert.equal(settled, false, 'still pending past a second window: no false timeout while installing')
+    assert.deepEqual(await store.requestUpdateRestart(REVISION),
+      { ok: false, error: 'restart already in progress' },
+      'the module gate stays armed while task authorization waits')
+    // User finally confirms after >15s: the real host answer settles the attempt.
+    settler.resolve?.()
+    assert.deepEqual(await pending, { ok: true })
+    assert.deepEqual(await store.requestUpdateRestart(REVISION),
+      { ok: false, error: 'restart already in progress' }, 'an accepted restart keeps the gate armed (as before)')
+  } finally { cleanup() }
+})
+
+test('P2-1: authorization cancel (installing → plain downloaded push) releases the gate and returns the cancel result', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { surface, push } = fakeUpdateSurface()
+  let calls = 0
+  const settler: { resolve: (() => void) | null } = { resolve: null }
+  surface.restartAndInstall = (revision: number) => {
+    calls += 1
+    surface.restartCalls += 1
+    surface.restartRevisions.push(revision)
+    if (calls > 1) return Promise.resolve({ ok: true })
+    return new Promise(resolve => { settler.resolve = () => resolve({ ok: false, error: 'update-tasks-cancelled' }) })
+  }
+  const cleanup = installUpdateSurface(surface)
+  const store = await freshStore()
+  try {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
+    const pending = store.requestUpdateRestart(REVISION)
+    push(downloadedState({ phase: 'installing' }))
+    t.mock.timers.tick(store.UPDATE_INVOKE_TIMEOUT_MS)
+    // User cancels the task-protection dialog: updater restores phase downloaded with no new carry.
+    push(downloadedState())
+    settler.resolve?.()
+    assert.deepEqual(await pending, { ok: false, error: 'update-tasks-cancelled' },
+      'the real cancel answer is returned unchanged, never a timeout')
+    assert.deepEqual(await store.requestUpdateRestart(REVISION), { ok: true }, 'cancel released the gate for retry')
+    assert.equal(calls, 2)
+  } finally { cleanup() }
+})
+
+test('P2-1: authorization failure push (downloaded + restartFailureText) releases the installing attempt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { surface, push } = fakeUpdateSurface()
+  let calls = 0
+  const settler: { resolve: (() => void) | null } = { resolve: null }
+  surface.restartAndInstall = (revision: number) => {
+    calls += 1
+    surface.restartCalls += 1
+    surface.restartRevisions.push(revision)
+    if (calls > 1) return Promise.resolve({ ok: true })
+    return new Promise(resolve => { settler.resolve = () => resolve({ ok: false, error: 'task prepare failed' }) })
+  }
+  const cleanup = installUpdateSurface(surface)
+  const store = await freshStore()
+  try {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
+    const pending = store.requestUpdateRestart(REVISION)
+    push(downloadedState({ phase: 'installing' }))
+    push(downloadedState({ restartFailureText: 'task prepare failed' }))
+    settler.resolve?.()
+    assert.deepEqual(await pending, { ok: false, error: 'task prepare failed' },
+      'the real refusal is returned unchanged, never a timeout')
+    assert.deepEqual(await store.requestUpdateRestart(REVISION), { ok: true }, 'failure push released the gate for retry')
+    assert.equal(calls, 2)
+  } finally { cleanup() }
+})
+
+test('P2-1: a restart invoke that never reaches installing still times out at 15s and releases the gate', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { surface } = fakeUpdateSurface()
+  surface.restartAndInstall = () => new Promise(() => { /* hung IPC, no installing push */ })
+  const cleanup = installUpdateSurface(surface)
+  const store = await freshStore()
+  try {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
+    const pending = store.requestUpdateRestart(REVISION)
+    t.mock.timers.tick(store.UPDATE_INVOKE_TIMEOUT_MS)
+    const timedOut = await pending
+    assert.equal(timedOut.ok, false)
+    assert.match(String((timedOut as { error: string }).error), /timed out/)
+    surface.restartAndInstall = async () => ({ ok: true })
+    assert.deepEqual(await store.requestUpdateRestart(REVISION), { ok: true },
+      'a real timeout without installing still releases the gate')
+  } finally { cleanup() }
+})
+
+test('P2-1: a late restart refusal after the 15s timeout neither re-locks the gate nor arms expiry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { surface } = fakeUpdateSurface()
+  let calls = 0
+  const settler: { resolve: (() => void) | null } = { resolve: null }
+  surface.restartAndInstall = () => {
+    calls += 1
+    surface.restartCalls += 1
+    if (calls > 1) return Promise.resolve({ ok: true })
+    return new Promise(resolve => { settler.resolve = () => resolve({ ok: false, error: 'late refusal' }) })
+  }
+  const cleanup = installUpdateSurface(surface)
+  const store = await freshStore()
+  try {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
+    let expired = 0
+    const unsubscribe = store.subscribeUpdateArmExpiry(() => { expired += 1 })
+    const first = store.requestUpdateRestart(REVISION)
+    t.mock.timers.tick(store.UPDATE_INVOKE_TIMEOUT_MS)
+    const timedOut = await first
+    assert.equal(timedOut.ok, false)
+    assert.match(String((timedOut as { error: string }).error), /timed out/)
+    settler.resolve?.()
+    for (let i = 0; i < 4; i += 1) await Promise.resolve()
+    t.mock.timers.tick(store.RESTART_ARM_TIMEOUT_MS)
+    assert.equal(expired, 0, 'a late refusal after timeout never arms the expiry')
+    assert.deepEqual(await store.requestUpdateRestart(REVISION), { ok: true }, 'the gate stays released for retry')
+    assert.equal(calls, 2)
+    unsubscribe()
+  } finally { cleanup() }
+})
+
 function installRestartableSurface(surface: UpdateSurface) {
   const target = Object.assign(new EventTarget(), { dshChamber: { update: surface } })
   ;(globalThis as Record<string, unknown>).window = target

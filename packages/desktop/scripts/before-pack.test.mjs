@@ -1,14 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import beforePack, { materializeRuntimeCore, prepareWindowsPackInputs, resolveNodeApiHeaders, restoreRuntimeCoreLink } from './before-pack.mjs';
+import beforePack, { applyPnpmNativeFilters, assertPackNativeAddons, collectForeignPnpmNativeFilters, materializeRuntimeCore, prepareWindowsPackInputs, resolveNodeApiHeaders, restoreRuntimeCoreLink } from './before-pack.mjs';
+
+const require = createRequire(import.meta.url);
+const builderRequire = createRequire(require.resolve('electron-builder'));
 
 const MODULE_URL = pathToFileURL(fileURLToPath(new URL('./before-pack.mjs', import.meta.url))).href;
 const MODULE_PATH = fileURLToPath(new URL('./before-pack.mjs', import.meta.url));
+const CUA_FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-fixtures', 'dsh-cua-windows-win-x64');
 
 /** A workspace-shaped fixture: <root>/dsh-runtime + <root>/desktop/node_modules/@dsh-chamber/dsh-runtime link. */
 function fixture() {
@@ -279,5 +284,112 @@ test('beforePack rejects non-Windows Electron packaging platforms', async () => 
       () => beforePack({ electronPlatformName: platform, prepareInputs: false }),
       /supports Windows \(win32\) only/,
     );
+  }
+});
+
+test('beforePack filters foreign pnpm native binaries and guards runtime PE magic', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-before-pack-native-'));
+  try {
+    const pe = (machine = 0x8664) => {
+      const pe32Plus = machine === 0x8664 || machine === 0xaa64;
+      const optionalSize = pe32Plus ? 240 : 224;
+      const bytes = Buffer.alloc(0x40 + 24 + optionalSize + 40);
+      bytes.write('MZ', 0, 'ascii'); bytes.writeUInt32LE(0x40, 0x3c);
+      bytes[0x40] = 0x50; bytes[0x41] = 0x45;
+      bytes.writeUInt16LE(machine, 0x44); bytes.writeUInt16LE(1, 0x46); bytes.writeUInt16LE(optionalSize, 0x54);
+      bytes.writeUInt16LE(pe32Plus ? 0x20b : 0x10b, 0x58);
+      bytes.writeUInt32LE(16, 0x58 + (pe32Plus ? 108 : 92));
+      return bytes;
+    };
+    const macho = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]);
+    const pnpmDir = path.join(root, 'desktop', 'node_modules', 'pnpm');
+    const put = (rel, content) => { const file = path.join(root, rel); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, content); return file; };
+    const darwin = put('desktop/node_modules/pnpm/dist/node_modules/@reflink/reflink-darwin-arm64/reflink.node', macho);
+    const arm = put('desktop/node_modules/pnpm/dist/node_modules/@reflink/reflink-win32-arm64-msvc/reflink.node', pe(0xaa64));
+    const win = put('desktop/node_modules/pnpm/dist/node_modules/@reflink/reflink-win32-x64-msvc/reflink.node', pe());
+    const random = put('desktop/node_modules/pnpm/dist/node_modules/@reflink/reflink-random.node', 'not a PE');
+    const fastlistX86 = put('desktop/node_modules/pnpm/dist/vendor/fastlist-0.3.0-x86.exe', pe(0x14c));
+    const fastlistX64 = put('desktop/node_modules/pnpm/dist/vendor/fastlist-0.3.0-x64.exe', pe());
+    put('desktop/node_modules/pnpm/dist/pnpm.mjs', 'export {}');
+    const filters = collectForeignPnpmNativeFilters(pnpmDir);
+    assert.deepEqual(filters, [
+      '!dist/node_modules/@reflink/reflink-darwin-arm64/reflink.node',
+      '!dist/node_modules/@reflink/reflink-random.node',
+      '!dist/node_modules/@reflink/reflink-win32-arm64-msvc/reflink.node',
+      '!dist/vendor/fastlist-0.3.0-x86.exe',
+    ]);
+    const config = { extraResources: [{ from: 'node_modules/pnpm', to: 'pnpm', filter: ['package.json', 'bin/pnpm.cjs', 'bin/pnpm.mjs', 'dist/**/*'] }] };
+    const added = applyPnpmNativeFilters(config, pnpmDir);
+    assert.deepEqual(added, filters);
+    assert.deepEqual(applyPnpmNativeFilters(config, pnpmDir), [], 'filters are idempotent');
+    const { FileMatcher } = builderRequire('app-builder-lib/out/fileMatcher.js');
+    const matcher = new FileMatcher(pnpmDir, path.join(root, 'out'), (value) => value, config.extraResources[0].filter);
+    const filter = matcher.createFilter();
+    assert.equal(filter(win, { isDirectory: () => false }), true, 'target win32-x64 PE is copied/signed');
+    assert.equal(filter(fastlistX64, { isDirectory: () => false }), true, 'pnpm x64 fastlist is kept and signed');
+    for (const foreign of [darwin, arm, random, fastlistX86]) {
+      assert.equal(filter(foreign, { isDirectory: () => false }), false, 'foreign native binary is excluded from extraResources');
+    }
+    const desktopDir = path.join(root, 'desktop');
+    const stale = put('desktop/vendor/dsh/node_modules/@deepseek-ai/libreoffice-kit/frame-forwarding/prebuilds/darwin-arm64/frame-forwarding.node', macho);
+    const staleConpty = put('desktop/vendor/dsh/node_modules/node-pty/prebuilds/win32-arm64/conpty/conpty.dll', pe(0xaa64));
+    const target = put('desktop/vendor/dsh/node_modules/@deepseek-ai/libreoffice-kit/frame-forwarding/prebuilds/win32-x64/frame-forwarding.node', pe());
+    assert.throws(() => assertPackNativeAddons({ desktopDir }), /non-Windows-x64 native binaries remain/);
+    rmSync(stale);
+    assert.throws(() => assertPackNativeAddons({ desktopDir }), /non-Windows-x64 native binaries remain/, 'foreign arm64 dll is caught too');
+    rmSync(staleConpty);
+    assert.doesNotThrow(() => assertPackNativeAddons({ desktopDir }));
+    assert.ok(existsSync(target));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('installed pnpm package exposes foreign reflink prebuilds that must be filtered (win32-x64 kept)', { skip: !existsSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'pnpm')) }, () => {
+  const pnpmDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'pnpm');
+  const filters = collectForeignPnpmNativeFilters(pnpmDir);
+  assert.ok(filters.some(pattern => pattern.includes('reflink-darwin-arm64')), 'darwin-arm64 prebuild must be excluded: ' + filters.join(', '));
+  assert.ok(filters.some(pattern => pattern.includes('reflink-darwin-x64')), 'darwin-x64 prebuild must be excluded');
+  assert.ok(filters.some(pattern => pattern.includes('reflink-win32-arm64-msvc')), 'win32-arm64 prebuild must be excluded');
+  assert.equal(filters.some(pattern => pattern.includes('reflink-win32-x64-msvc')), false, 'target win32-x64 prebuild must be kept');
+  assert.ok(filters.includes('!dist/vendor/fastlist-0.3.0-x86.exe'), 'pnpm bundled x86 fastlist must be excluded: ' + filters.join(', '));
+  assert.equal(filters.includes('!dist/vendor/fastlist-0.3.0-x64.exe'), false, 'pnpm bundled x64 fastlist must be kept');
+  const config = { extraResources: [{ from: 'node_modules/pnpm', to: 'pnpm', filter: ['package.json', 'bin/pnpm.cjs', 'bin/pnpm.mjs', 'dist/**/*'] }] };
+  const added = applyPnpmNativeFilters(config, pnpmDir);
+  assert.ok(added.includes('!dist/vendor/fastlist-0.3.0-x86.exe'));
+  const { FileMatcher } = builderRequire('app-builder-lib/out/fileMatcher.js');
+  const matcher = new FileMatcher(pnpmDir, path.join(pnpmDir, 'out'), (value) => value, config.extraResources[0].filter);
+  const filter = matcher.createFilter();
+  assert.equal(filter(path.join(pnpmDir, 'dist/vendor/fastlist-0.3.0-x86.exe'), { isDirectory: () => false }), false);
+  assert.equal(filter(path.join(pnpmDir, 'dist/vendor/fastlist-0.3.0-x64.exe'), { isDirectory: () => false }), true);
+});
+
+test('beforePack guard accepts real dsh-cua-windows AnyCPU DLLs and rejects native x86 exe/node', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'dsh-before-pack-cua-'));
+  try {
+    const desktopDir = path.join(root, 'desktop');
+    const binDir = path.join(desktopDir, 'vendor', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-cua-windows', 'native', 'bin', 'win-x64');
+    mkdirSync(binDir, { recursive: true });
+    for (const file of ['Microsoft.WindowsAPICodePack.dll', 'CuaProtocol.dll', 'dsh-cua-windows.exe']) {
+      cpSync(path.join(CUA_FIXTURE_DIR, file), path.join(binDir, file));
+    }
+    assert.doesNotThrow(() => assertPackNativeAddons({ desktopDir }), 'managed AnyCPU PE32 DLLs and x64 PE are allowed');
+    const pe = (machine) => {
+      const bytes = Buffer.alloc(128);
+      bytes.write('MZ', 0, 'ascii'); bytes.writeUInt32LE(0x40, 0x3c);
+      bytes[0x40] = 0x50; bytes[0x41] = 0x45; bytes.writeUInt16LE(machine, 0x44);
+      return bytes;
+    };
+    const nativeX86Exe = path.join(binDir, 'native-x86.exe');
+    writeFileSync(nativeX86Exe, pe(0x14c));
+    assert.throws(() => assertPackNativeAddons({ desktopDir }), /non-Windows-x64 native binaries remain/);
+    rmSync(nativeX86Exe);
+    const nativeX86Node = path.join(binDir, 'native-x86.node');
+    writeFileSync(nativeX86Node, pe(0x14c));
+    assert.throws(() => assertPackNativeAddons({ desktopDir }), /non-Windows-x64 native binaries remain/, 'native x86 .node is still rejected');
+    rmSync(nativeX86Node);
+    assert.doesNotThrow(() => assertPackNativeAddons({ desktopDir }));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

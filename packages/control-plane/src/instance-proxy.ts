@@ -24,6 +24,7 @@ import {
   GATEWAY_TOKEN_MIN_CHARS,
 } from './gateway-session-protocol.ts'
 import { isLoopbackHostname, isLoopbackUpstreamBaseUrl } from './loopback.ts'
+import { OAUTH_CALLBACK_PATH, planOAuthCallbackRequest } from './oauth-callback.ts'
 import {
   CLIENT_BODY_IDLE_TIMEOUT_MS,
   LOCAL_HTTP_RESERVED_SLOTS,
@@ -173,6 +174,12 @@ export interface InstanceProxyDeps {
 /** The instance-proxy surface. */
 export interface InstanceProxy {
   handleHttp(req: ProxyRequest, res: ProxyResponse): Promise<void>
+  /** Forward the root `/oauth/callback` request to the LOCAL managed host only.
+   *  Preserves the browser's loopback Host authority (the account plugin matches
+   *  it against the renderer-supplied callbackOrigin), injects the local
+   *  launch-token cookie, and never falls through to static serving or a remote
+   *  transport. Any invalid method/host/query writes an explicit fail-closed error. */
+  handleLocalOAuthCallback(req: ProxyRequest, res: ProxyResponse, url: URL): Promise<void>
   handleUpgrade(req: ProxyRequest, socket: ProxySocket, head: Buffer): Promise<void>
   /** `opts.transport` preserves the target/transport split: dsh+http may use a direct
    *  non-loopback origin, while dsh+ssh and the legacy spelling stay loopback-only.
@@ -941,6 +948,99 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
         releaseRequest()
         counters.failures += 1
         logger.warn(`instance-proxy: request setup failed: ${String(error)}`)
+        if (!res.headersSent) writeError(res, 502, 'upstream_failed', 'upstream request failed', logger)
+        else res.destroy()
+      }
+    },
+
+    /**
+     * Root OAuth callback handler (official web account login closure).
+     *
+     * The browser redirects to the control-plane origin. The upstream account plugin
+     * only accepts the callback when Host equals the callbackOrigin the page gave to
+     * startSignIn, so the browser's authority must be preserved while the request is
+     * delivered to the local managed host. Only the local instance is eligible: a
+     * remote instance cannot be selected by this route, and the UI/account gate keeps
+     * remote sources from starting a login whose callback would land here.
+     */
+    async handleLocalOAuthCallback(req: ProxyRequest, res: ProxyResponse, url: URL): Promise<void> {
+      const decision = planOAuthCallbackRequest({
+        method: typeof req.method === 'string' ? req.method : undefined,
+        pathname: url.pathname,
+        search: url.search,
+        host: req.headers.host,
+      })
+      if (!decision.ok) {
+        counters.failures += 1
+        const { status, code, message, allow } = decision.rejection
+        if (allow !== undefined) res.setHeader('allow', allow)
+        writeError(res, status, code, message, logger)
+        return
+      }
+      counters.requests += 1
+      const target = resolveTarget('local', res)
+      if (target === null) {
+        counters.failures += 1
+        return
+      }
+      let forwardTarget: URL
+      try {
+        forwardTarget = new URL(`${target.baseUrl}${OAUTH_CALLBACK_PATH}${decision.plan.search}`)
+      } catch {
+        counters.failures += 1
+        if (!res.headersSent) writeError(res, 502, 'upstream_failed', 'upstream request failed', logger)
+        else res.destroy()
+        return
+      }
+      // The callback is a single browser navigation: ordinary HTTP admission on the
+      // local reserve. A quota rejection is an explicit 503, never a static fallback.
+      const quotaFailure = httpQuotaFailure(LOCAL_QUOTA_KEY, true, false)
+      if (quotaFailure !== null) {
+        counters.failures += 1
+        writeError(res, 503, 'resource_exhausted', 'too many concurrent proxy requests', logger, quotaFailure)
+        return
+      }
+      activeHttpRequests += 1
+      activeHttpByQuotaKey.set(LOCAL_QUOTA_KEY, (activeHttpByQuotaKey.get(LOCAL_QUOTA_KEY) ?? 0) + 1)
+      let released = false
+      const releaseRequest = (): void => {
+        if (released) return
+        released = true
+        activeHttpRequests = Math.max(0, activeHttpRequests - 1)
+        const next = Math.max(0, (activeHttpByQuotaKey.get(LOCAL_QUOTA_KEY) ?? 0) - 1)
+        if (next === 0) activeHttpByQuotaKey.delete(LOCAL_QUOTA_KEY)
+        else activeHttpByQuotaKey.set(LOCAL_QUOTA_KEY, next)
+      }
+      const authCookie = authCookieFor(target.baseUrl)
+      const extraHeaders = authCookie === undefined ? undefined : { cookie: authCookie }
+      try {
+        await forwardHttp(
+          req,
+          res,
+          forwardTarget,
+          releaseRequest,
+          logger,
+          counters,
+          {
+            ...forwardDeps,
+            id: 'oauth-callback',
+            agents: agentsFor(null),
+            // Deliberately no responseBasePath: the account plugin's 302 to the
+            // platform completion URL is external and must stay unrewritten.
+          },
+          extraHeaders,
+          undefined,
+          decision.plan.authority,
+        )
+      } catch (error) {
+        releaseRequest()
+        counters.failures += 1
+        // Never log the URL/query: code and state are part of the callback query.
+        const errorCode =
+          typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
+            ? (error as { code: string }).code
+            : 'unknown'
+        logger.warn(`instance-proxy: oauth callback setup failed (${errorCode})`)
         if (!res.headersSent) writeError(res, 502, 'upstream_failed', 'upstream request failed', logger)
         else res.destroy()
       }

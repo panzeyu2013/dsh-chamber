@@ -711,13 +711,14 @@ function recordingLogger(lines: string[]): {
   return { log: push, warn: push, error: push }
 }
 
-test('A4 回归：noteActivity 到点后必须触发检查（与 Electron 同语义：elapsed < 当前 arm 的 delay 才 return）', async () => {
+test('A4/G-03 回归：首检前 focus/resume 不绕过 15s；首检完成后按 armed delay 合并/触发', async () => {
   const lines: string[] = []
   let requests = 0
   const request = (async () => {
     requests += 1
     return { ok: true, status: 200, json: async () => [] }
   }) as unknown as typeof fetch
+  const timers = captureHeadlessTimeouts()
   const controller = createHeadlessUpdateController({
     version: '0.2.2',
     logger: recordingLogger(lines),
@@ -728,14 +729,18 @@ test('A4 回归：noteActivity 到点后必须触发检查（与 Electron 同语
   })
   controller.start()
   try {
-    // 首检定时器（15s）仍挂着；「最后一次完成检查」为空 → nudge 必须立刻检查。
-    // 修复前门是写反的（scheduleTimer === null && elapsed < interval 才查），
-    // 定时器在挂 → 永不触发，headless nudge 形同虚设。
+    const first = timers.calls.find((call) => call.ms === 15_000)
+    assert.ok(first, 'start() 必须排一枚 15s 首检')
+    // G-03：首次检查尚未完成时 focus/resume 不能绕过 15s 首检延迟。
     controller.noteActivity('resume')
     await flushHeadlessAsync()
-    assert.equal(requests, 1, 'resume nudge 必须触发一次静默检查（修复前 requests 停在 0）')
-    assert.ok(lines.some((line) => line.includes('前台/唤醒触发静默检查（resume）')),
-      'nudge 必须留日志')
+    assert.equal(requests, 0, '首检完成前 nudge 不得触发检查')
+    assert.equal(controller.state().phase, 'idle')
+    assert.ok(!lines.some((line) => line.includes('前台/唤醒触发静默检查')), '首检前不得写 nudge 日志')
+    // 15s 到点后首检才真正发生。
+    first!.fn()
+    await flushHeadlessAsync()
+    assert.equal(requests, 1, '15s 首检定时器到点后必须检查一次')
     assert.equal(controller.state().phase, 'up-to-date')
 
     // 刚查完（elapsed < 当前 arm 的 delay）→ nudge 必须被合并，不重复检查。
@@ -753,8 +758,10 @@ test('A4 回归：noteActivity 到点后必须触发检查（与 Electron 同语
       Date.now = realNow
     }
     assert.equal(requests, 2, 'elapsed >= interval 后 nudge 必须再次检查')
+    assert.ok(lines.some((line) => line.includes('前台/唤醒触发静默检查（focus）')), '到点 nudge 必须留日志')
   } finally {
     controller.stop()
+    timers.restore()
   }
 })
 
@@ -765,6 +772,7 @@ test('A4/退避回归：退避期内 focus/resume nudge 不得提前触发检查
     requests += 1
     throw new Error('feed down')
   }) as unknown as typeof fetch
+  const timers = captureHeadlessTimeouts()
   const controller = createHeadlessUpdateController({
     version: '0.2.2',
     logger: recordingLogger(lines),
@@ -778,7 +786,12 @@ test('A4/退避回归：退避期内 focus/resume nudge 不得提前触发检查
   })
   controller.start()
   try {
-    controller.noteActivity('resume') // 从未完成过检查 → 立即触发首轮
+    const first = timers.calls.find((call) => call.ms === 15_000)
+    assert.ok(first, 'start() 必须排一枚 15s 首检')
+    controller.noteActivity('resume') // G-03：首检完成前 nudge 不得触发首轮
+    await flushHeadlessAsync()
+    assert.equal(requests, 0, '首检完成前 nudge 不得提前检查')
+    first!.fn() // 15s 首检到点并失败
     await flushHeadlessAsync()
     assert.equal(requests, 1)
     assert.equal(controller.state().phase, 'error')
@@ -803,6 +816,7 @@ test('A4/退避回归：退避期内 focus/resume nudge 不得提前触发检查
     }
   } finally {
     controller.stop()
+    timers.restore()
   }
 })
 

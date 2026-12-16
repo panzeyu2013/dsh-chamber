@@ -156,7 +156,7 @@ export interface HostAssemblyDeps {
   nativeBetaChannelSwitch?: boolean
   /** 更新退出腿撤回叶（Electron 真实实现；Swift v1 显式 no-op）；reason 由 core 提供，必须原样转发。 */
   disarmUpdaterQuit(reason: string): void
-  /** 退出确认的「更新已下载待装」豁免判据（Electron = downloaded 且 !blocked；Swift = downloaded/installing）。 */
+  /** 退出确认的「更新已下载待装」豁免判据（Electron = downloaded，或已授权/准备/武装的 installing，且 !blocked；Swift = downloaded/installing）。 */
   updateQuitExempt(): boolean
   /** 运行时线锚锁文件叶（flavor 路径解析）。 */
   pinnedRuntimeLockfilePath(): string | null

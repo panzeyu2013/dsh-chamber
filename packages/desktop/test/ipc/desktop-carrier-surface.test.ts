@@ -20,6 +20,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { join } from 'node:path'
 import { DESKTOP_SHORTCUTS_CHANNELS } from '../../shortcuts-bridge.ts'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
@@ -49,6 +50,63 @@ test('dshDesktop.updates projection carries version for checking/available (upst
   assert.match(preload, /case 'checking': return withVersion\('checking'\)/)
   assert.match(preload, /case 'available': return withVersion\('available'\)/)
   assert.match(preload, /const version = state\?\.latestVersion \?\? undefined/)
+})
+
+function loadUpdateProjection(): (state: unknown) => {
+  phase: string
+  version?: string
+  percent?: number
+  failure?: string
+} {
+  const start = preload.indexOf('let upstreamActiveOperation')
+  const end = preload.indexOf('/** window.dshDesktop.updates', start)
+  assert.ok(start >= 0 && end > start, 'preload.cts must keep the update presentation block')
+  const source = stripTypeScriptTypes(preload.slice(start, end), { mode: 'strip' }).replace(/\bexport\s+/g, '')
+  return new Function(source + '\nreturn toUpstreamUpdatePresentation;')() as (state: unknown) => {
+    phase: string
+    version?: string
+    percent?: number
+    failure?: string
+  }
+}
+
+test('dshDesktop.updates first status() identifies a late failure via failedOperation and prefers failureKind', () => {
+  // A fresh page can miss the push that failed; its first status() must still name
+  // the failed operation (failedOperation), not the check fallback.
+  const first = loadUpdateProjection()
+  assert.deepEqual(first({ phase: 'error', latestVersion: '1.2.3', failedOperation: 'download' }), {
+    phase: 'error',
+    version: '1.2.3',
+    failure: 'download',
+  })
+  assert.deepEqual(first({ phase: 'error', latestVersion: '1.2.3', failureKind: 'check-network', failedOperation: 'download' }), {
+    phase: 'error',
+    version: '1.2.3',
+    failure: 'check-network',
+  })
+  assert.deepEqual(first({ phase: 'error', latestVersion: '1.2.3', failedOperation: 'install' }), {
+    phase: 'error',
+    version: '1.2.3',
+    failure: 'install',
+  })
+  // Legacy state with neither classified field keeps the observed-operation fallback.
+  const legacy = loadUpdateProjection()
+  assert.deepEqual(legacy({ phase: 'error', latestVersion: '1.2.3' }), {
+    phase: 'error',
+    version: '1.2.3',
+    failure: 'check',
+  })
+  legacy({ phase: 'checking', latestVersion: '1.2.3' })
+  legacy({ phase: 'downloading', latestVersion: '1.2.3', downloadPercent: 41.9 })
+  assert.deepEqual(legacy({ phase: 'error', latestVersion: '1.2.3' }), {
+    phase: 'error',
+    version: '1.2.3',
+    failure: 'download',
+  })
+  assert.deepEqual(legacy({ phase: 'downloading', latestVersion: '1.2.3', downloadPercent: null }), {
+    phase: 'downloading',
+    version: '1.2.3',
+  })
 })
 
 test('① preload 通道字面量 == main 侧单源（无缺无多）', () => {

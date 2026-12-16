@@ -14,14 +14,15 @@
  * cannot touch an unimplemented member at compile time (node-edges.ts is the
  * Swift flavor of the same seam).
  *
- * Implemented = every required HostEdges member except `launchApp` (the dormant
- * E12 seam kept on the contract by host-edges.ts: both flavors leave it
- * unimplemented until its first consumer). Zero-core-consumer retained members
- * (`trayAvailable` / `setKeepAwake` / `setLoginItem` / `isPackaged`) are
- * implemented here as the same-shape seam members; optional host hooks let
- * main.ts keep ownership of state it alone controls (tray lifetime, the single
- * keep-awake blocker, the platform login-item policy with read-back). HostEdges
- * is a main-process-internal seam (not in preload/bridge-manifest), so "no core
+ * Implemented = every required HostEdges member (`launchApp` was removed from
+ * the contract as a zero-consumer dead surface). Zero-core-consumer retained
+ * members (`trayAvailable` / `openPath` / `showItemInFolder` / `setKeepAwake` /
+ * `setLoginItem` / `isPackaged`) are implemented here as the same-shape seam
+ * members; required host hooks let main.ts keep ownership of state it alone
+ * controls (tray lifetime, the single keep-awake blocker, the platform
+ * login-item policy with read-back, the taskbar overlay badge). The runtime
+ * keeps its defensive fallbacks for untyped/unit-test callers. HostEdges is a
+ * main-process-internal seam (not in preload/bridge-manifest), so "no core
  * consumer" ≠ dead code.
  *
  * Windows semantics: a native-notification click always activates/restores
@@ -75,8 +76,9 @@ export const WINDOWS_TOAST_ACTIVATOR_CLSID = '8f6c2a3e-4b1d-4f5a-9c7e-2d6b8a1f0c
 
 /** Host back-references: the single main-window identity, click activation and
  *  the 'show' subscription (both main-window state owned by the assembly side).
- *  Optional hooks let main.ts keep ownership of state it alone controls without
- *  changing the HostEdges seam shape. */
+ *  Required hooks let main.ts keep ownership of state it alone controls without
+ *  changing the HostEdges seam shape; main.ts always supplies all four hooks and
+ *  the runtime fallbacks remain defensive for untyped/unit-test callers. */
 export interface ElectronEdgesHost {
   /** 当前主窗口（可能为 null：托盘/无窗常驻态）。 */
   mainWindow: () => BrowserWindow | null;
@@ -84,17 +86,34 @@ export interface ElectronEdgesHost {
   showMainWindow(): boolean;
   /** 主窗口 'show' 事件订阅面，返回退订函数（mainWindow===win 身份守卫在装配侧）。 */
   onMainWindowShown(cb: () => void): () => void;
-  /** 托盘可用性事实（main.ts 持有 Tray 实例；缺省/异常 = 无托盘）。 */
-  trayAvailable?: () => boolean;
-  /** main.ts 自持的 keep-awake 执行腿；缺省时本实现经 powerSaveBlocker 自持 blocker id。 */
-  setKeepAwake?: (on: boolean) => void;
-  /** main.ts 自持的登录项执行腿（applyLaunchAtLogin：平台分支 + 写后回读）；
-   *  缺省时本实现走原生 app.setLoginItemSettings + 回读校验。 */
-  setLoginItem?: (enabled: boolean) => { ok: true } | { ok: false; error: string };
-  /** Windows 任务栏 overlay 角标执行腿（main.ts 持有主窗并生成 overlay nativeImage
+  /** 托盘可用性事实（必需：main.ts 持有 Tray 实例；未注入的非装配调用者仍按无托盘 fail-closed）。 */
+  trayAvailable: () => boolean;
+  /** main.ts 自持的 keep-awake 执行腿（必需：main.ts 注入单一 blocker 执行器；未注入的非装配调用者保留防御性 blocker 回退）。 */
+  setKeepAwake: (on: boolean) => void;
+  /** main.ts 自持的登录项执行腿（必需：applyLaunchAtLogin 平台分支 + 写后回读；未注入的非装配调用者保留原生回退）。 */
+  setLoginItem: (enabled: boolean) => { ok: true } | { ok: false; error: string };
+  /** Windows 任务栏 overlay 角标执行腿（必需：main.ts 持有主窗并生成 overlay nativeImage
    *  调 win.setOverlayIcon；count<=0 清空；无窗/不支持如实回 applied:false）。
-   *  ElectronEdgesHost 仅在 win32 使用；缺省时该平台能力诚实为 false。 */
-  setTaskbarOverlayBadge?: (count: number) => HostSetBadgeResult;
+   *  ElectronEdgesHost 仅在 win32 使用；未注入的非装配调用者按能力不可用 false 处理。 */
+  setTaskbarOverlayBadge: (count: number) => HostSetBadgeResult;
+}
+
+/** Shared dialog-parent predicate (main.ts showVisibleMessageBox[Sync] and this
+ *  module's showMessage): parent only to a live, visible, non-minimized main window;
+ *  hidden-to-tray / minimized / destroyed windows get a parentless dialog. */
+export function visibleDialogParent<T extends {
+  isDestroyed(): boolean
+  isVisible(): boolean
+  isMinimized(): boolean
+}>(candidate: T | null): T | null {
+  if (candidate === null) return null;
+  try {
+    return candidate.isDestroyed() || !candidate.isVisible() || candidate.isMinimized()
+      ? null
+      : candidate;
+  } catch {
+    return null;
+  }
 }
 
 /** Electron 边沿对象：实现成员集合 = 实际引用最小集（Pick 收窄，core/main.ts
@@ -130,7 +149,8 @@ export function createElectronEdges(host: ElectronEdgesHost): Pick<
   // retireNotificationsForSources 驱逐。Windows 的 timedOut close 不移出
   // （toast 进 Action Center 后仍可点击，丢引用会吞掉 click 路由）。
   const activeNotifications = new BoundedActiveNotifications<Notification>();
-  // keep-awake blocker id：实现侧宿主态（contract）；host.setKeepAwake 存在时不触碰。
+  // keep-awake blocker id：实现侧宿主态（contract）；required host.setKeepAwake is always
+  // supplied by main.ts, while the defensive fallback only protects untyped test callers.
   let keepAwakeBlockerId: number | null = null;
   // OS 唤醒订阅槽（单装配 = 单槽；core 在 installIpcHandlers 注册）。
   let systemResumeCallback: ((timestamp: number) => void) | null = null;
@@ -480,10 +500,7 @@ export function createElectronEdges(host: ElectronEdgesHost): Pick<
     async showMessage(opts: HostMessageOptions): Promise<number> {
       let win: BrowserWindow | null = null;
       try {
-        const current = host.mainWindow();
-        if (current !== null && !current.isDestroyed() && current.isVisible() && !current.isMinimized()) {
-          win = current;
-        }
+        win = visibleDialogParent(host.mainWindow());
       } catch {
         win = null;
       }

@@ -22,9 +22,12 @@
 | [ADR-0004](./0004-swift-guest-per-tab.md) | 右栏浏览器 v3：Swift 原生 guest 载体（每 tab 子 WKWebView）+ SSH 反代 | accepted |
 | [ADR-0005](./0005-linked-worktree-git-grant.md) | 默认本地 linked-checkout Git 授权（startup row 挂上游 sandbox-policy-git） | deprecated |
 | [ADR-0006](./0006-typescript-compiler-line.md) | TypeScript 编译器线 = 单一 TS7 原生主线（不跟随上游 TS6/tsrs 三实现） | accepted |
-| [ADR-0007](./0007-windows-electron-reactivation.md) | Windows 恢复 Electron 腿（macOS 保持 Swift） | superseded（macOS Electron 移出见 [ADR-0008](./0008-remove-macos-electron-keep-linux.md)；Linux Electron 保留部分由 [ADR-0009](./0009-remove-linux-electron-windows-only.md) 取代） |
+| [ADR-0007](./0007-windows-electron-reactivation.md) | Windows 恢复 Electron 腿（macOS 保持 Swift） | superseded（macOS Electron 移出见 [ADR-0008](./0008-remove-macos-electron-keep-linux.md)；Linux Electron 保留部分由 [ADR-0009](./0009-remove-linux-electron-windows-only.md) 取代；无账号约束部分由 [ADR-0010](./0010-minimal-web-account-login.md) 取代） |
 | [ADR-0008](./0008-remove-macos-electron-keep-linux.md) | 彻底移除 macOS Electron，保留 Linux Electron | superseded（Linux Electron 保留部分由 [ADR-0009](./0009-remove-linux-electron-windows-only.md) 取代；macOS Electron 移除仍成立） |
 | [ADR-0009](./0009-remove-linux-electron-windows-only.md) | 彻底移除 Linux Electron（Electron 仅 Windows） | accepted |
+| [ADR-0010](./0010-minimal-web-account-login.md) | 最小官方 web 账号登录闭环（仅 local 来源） | accepted |
+
+> 注：ADR-0007 中「无账号」产品约束已由 [ADR-0010](./0010-minimal-web-account-login.md) 取代（仅该产品面；Windows 恢复 Electron 与其余约束继续有效）；ADR-0007 正文保持 2026-12-15 历史不变。
 
 > 注：ADR-0004 的「`browser` 桥 Swift-only A 桥白名单登记」条款已随 Windows Electron 恢复（[ADR-0007](./0007-windows-electron-reactivation.md)、design 23）被取代：`browser` 现由 macOS Swift 与 Windows Electron 两侧注册，不在白名单；ADR-0004 正文保持 2026-11-10 历史不变，现行载体与通道见 [design 28](../client/28-remote-browser.md) §3/§7 与 [design 23](../desktop/23-windows-support.md) §3。
 
