@@ -137,8 +137,10 @@ test('SSH 密码 store：win32 无 DPAPI 时拒绝新明文；旧明文保留可
     }, undefined, 2) + '\n'
     writeFileSync(file, legacy, { mode: 0o600 })
     const reopened = openSshCredentialStore(file, unavailable)
-    assert.equal(reopened.entries.get('wincred-2')?.password, 'old-plain', '旧明文仍可读（不静默丢弃）')
+    // Check the non-secret store notice first so an ACL or file read error
+    // is distinguishable from an empty mirror on the actual Windows runner.
     assert.match(reopened.notice ?? '', /keychain|keyring/i)
+    assert.equal(reopened.entries.get('wincred-2')?.password, 'old-plain', '旧明文仍可读（不静默丢弃）')
     assert.throws(() => reopened.persist(new Map([
       ['wincred-2', { password: 'changed', binding: sshCredentialBinding(spec('wincred-2'))! }],
     ])), /refusing to save the SSH password/u)

@@ -29,7 +29,12 @@ export interface OwnerOnlySecretFileDeps {
 }
 
 export function readOwnerOnlySecretFile(file: string, deps: OwnerOnlySecretFileDeps = {}): string {
-  if ((deps.platform ?? process.platform) === 'win32') tightenWindowsSecretLeafBeforeRead(file, deps)
+  if ((deps.platform ?? process.platform) === 'win32') {
+    tightenWindowsSecretLeafBeforeRead(file, deps)
+    // The verified DACL is authoritative. Do not request POSIX mode changes
+    // through a read-only Windows handle (libuv reports a synthetic 0666).
+    return readPrivateFileNoFollow(file).value
+  }
   return readPrivateFileNoFollow(file, { tightenMode: 0o600 }).value
 }
 

@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 const require = createRequire(import.meta.url)
 
@@ -270,12 +270,18 @@ function createElectronFileMatcher(from, patterns) {
  * Build the effective filter the same way electron-builder's copyFiles does:
  * an empty or negative-only filter starts from the all-files glob; minimatch is created
  * with `{dot:true}` so `.bin`, `.pnpm`, nested `.history` and other dotfiles
- * are copied exactly as they are on disk.
+ * are copied except for the two names builder-util omits during traversal.
  */
 function createExtraResourcesFilter(from, patterns) {
   const matcher = createElectronFileMatcher(from, patterns)
   if (matcher.isEmpty() || matcher.containsOnlyIgnore()) matcher.prependPattern('**/*')
-  return matcher.createFilter()
+  const matches = matcher.createFilter()
+  return (file, stat) => {
+    // builder-util's copyDir skips these names before consulting FileMatcher.
+    // Mirror that traversal only for source selection, never for package checks.
+    const name = basename(file)
+    return name !== '.gitkeep' && name !== '.DS_Store' && matches(file, stat)
+  }
 }
 
 /**
@@ -591,7 +597,9 @@ export function verifyPackagedAsarMembers({ asarPath, sourceDescriptor } = {}) {
     }
     let bytes
     try {
-      bytes = asar.extractFile(asarPath, relative)
+      // Descriptor keys use '/', but @electron/asar splits the directory
+      // returned by path.dirname on path.sep when descending into the archive.
+      bytes = asar.extractFile(asarPath, join(...relative.split('/')))
     } catch {
       problems.push(`missing packaged app.asar member: ${relative}`)
       continue
@@ -647,7 +655,7 @@ export function verifyPackagedRuntimeIntegrity({ resourcesDir, asarPath = join(r
   const problems = verifyRuntimeTreeDescriptor(descriptor, { roots: runtimeTreeRootsForResources(resourcesDir) })
   try {
     const asar = require('@electron/asar')
-    const sourceDescriptor = JSON.parse(asar.extractFile(asarPath, SOURCE_RUNTIME_DESCRIPTOR_RELATIVE).toString('utf8'))
+    const sourceDescriptor = JSON.parse(asar.extractFile(asarPath, join(...SOURCE_RUNTIME_DESCRIPTOR_RELATIVE.split('/'))).toString('utf8'))
     problems.push(...verifyPreparedSourceDescriptor(sourceDescriptor, descriptor, { comparePeBytes: comparePreparedPeBytes === true }))
     problems.push(...verifyPackagedAsarMembers({ asarPath, sourceDescriptor }))
   } catch (error) {

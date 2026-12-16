@@ -191,6 +191,22 @@ test('applyWindowsAclTightening skips missing targets, collects failures and pre
     { path: '/exists/file', kind: 'file' },
   ])
 })
+test('Windows grants and verifies a private directory and an existing child file twice', {
+  skip: process.platform !== 'win32',
+}, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chamber acl '))
+  try {
+    const file = join(dir, 'mirror.json')
+    writeFileSync(file, '{}')
+    for (let pass = 0; pass < 2; pass++) {
+      assert.deepEqual(tightenWindowsAcl(dir, 'directory'), { ok: true })
+      assert.deepEqual(tightenWindowsAcl(file, 'file'), { ok: true })
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('tightenWindowsAcl fails closed off win32', { skip: process.platform === 'win32' }, () => {
   assert.throws(() => tightenWindowsAcl('/tmp/whatever', 'directory'), /win32/)
 })

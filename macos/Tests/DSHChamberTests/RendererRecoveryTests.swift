@@ -196,9 +196,14 @@ final class HostInboundMethodTests: XCTestCase {
         XCTAssertTrue(
             source.contains("onDeepLink(url)") && source.contains("enqueueDeepLink(url)"),
             "sidecar-entry 应把 __host.deepLink 汇接到 core enqueueDeepLink")
-        XCTAssertTrue(
-            source.contains("onRendererLifecycle(event) {\n    onRendererLifecycle(event)"),
-            "sidecar-entry 应把 __host.rendererLifecycle 汇接到 core onRendererLifecycle")
+        let handler = try XCTUnwrap(source.range(of: "onRendererLifecycle(event) {"))
+        let body = source[handler.upperBound...]
+        let end = try XCTUnwrap(body.range(of: "\n  },"))
+        let lifecycle = body[..<end.lowerBound]
+        let cancel = try XCTUnwrap(
+            lifecycle.range(of: "if (event !== 'did-finish-load') clipboardImageReads.cancelAll()"))
+        let forward = try XCTUnwrap(lifecycle.range(of: "onRendererLifecycle(event)"))
+        XCTAssertLessThan(cancel.lowerBound, forward.lowerBound, "离开文档时先取消图片读取，再向 core 转发生命周期事件")
         XCTAssertTrue(
             source.contains("projectQuitFacts(input)") && source.contains("shouldHideToTray(")
                 && source.contains("localTaskProtection.inspect('quit', input.updatePending)")

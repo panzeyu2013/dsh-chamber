@@ -421,6 +421,17 @@ test('beta extraMetadata merges into app.asar package.json digest like real elec
   }
 })
 
+test('the pnpm descriptor excludes builder-omitted placeholders while keeping runtime files', () => {
+  const { build } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const { filter } = build.extraResources.find(entry => entry.to === 'pnpm')
+  const directory = 'dist/node_modules/undici/lib/llhttp/'
+  assert.equal(matchesExtraResourcesFilter(directory + '.gitkeep', filter), false)
+  assert.equal(matchesExtraResourcesFilter(directory + '.DS_Store', filter), false)
+  assert.equal(matchesExtraResourcesFilter(directory + '.gitkeep.js', filter), true)
+  assert.equal(matchesExtraResourcesFilter(directory + 'llhttp.wasm.js', filter), true)
+  assert.equal(matchesExtraResourcesFilter('dist/.bin/entry.cmd', filter), true)
+})
+
 test('extraResources filter matches electron-builder minimatch dot:true semantics', () => {
   for (const dotPath of ['.bin/foo.cmd', '.pnpm/foo@1.0.0/node_modules/foo/package.json', 'node-domexception/.history/x']) {
     assert.equal(matchesExtraResourcesFilter(dotPath, ['**/*']), true, dotPath + ' must match **/*')
