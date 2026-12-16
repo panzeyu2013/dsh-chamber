@@ -24,7 +24,7 @@
 - 不做 Swift 原生 UI 渐进替换（路线 B/C，按 [ADR-0002](../decisions/0002-swift-only-flavor.md) 单独评估）。
 - 不做第二个 gateway、不进匿名控制面的执行域（根 AGENTS.md 硬纪律）。
 - 不做 Sparkle 全自动安装之外的更新路径（§7 为现形）；不采纳上游 Electron 的 `develop`/`nightly` 频道与 `updatesChannelUnlock`（用户裁决 v4：stable/beta 两档）。
-- 自动电脑操作沿用宿主 Web profile 的内置插件设置，默认关闭。宿主在启动时迁移旧组合包的选择，保留显式关闭的设置。独立的 `cua-mcp` 模板不随 Web 启动。macOS 辅助程序 `DSH Computer Use.app` 随上游 npm 包分发，仍需在实机验收嵌套签名、公证、辅助功能和屏幕录制授权。
+- 自动电脑操作沿用宿主 Web profile 的内置插件设置，默认开启。原生提供方默认提供 `computer-use` 技能。宿主在启动时迁移旧组合包的选择，保留显式关闭的设置。独立的 `cua-mcp` 模板不随 Web 启动。macOS 辅助程序 `DSH Computer Use.app` 随上游 npm 包分发，仍需在实机验收嵌套签名、公证、辅助功能和屏幕录制授权。
 - 自动电脑操作的实时预览仅支持本机托管实例。SSH 实例和独立部署的 Web 宿主不共享桌面接收端，详见 §5.14。
 - 不做 dsh CLI 的安装/接管（上游 Manage dsh Command 产品面）：用户自行安装 dsh，本仓不提供命令注册/回滚面（§9.2）。
 - 不采用原生 WelcomePage / account-backend 账户后端与首启门、强制更新、`desktop-host` / 平台嵌入视图等上游桌面产品面；官方 web 账号登录闭环已按 D-04 最小采纳（仅 local 来源，见 §9.2 G01）。
@@ -440,11 +440,13 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 
 本机托管进程沿用 Web profile。sidecar 从实际启动的子进程取得 PID，经私有原生接口创建 Mach 接收端，只通过子进程 IPC 返回端点。接收端复用上游 Darwin 传输，按内核审计信息校验发送进程。宿主注入 `sharedTexture` 与 `desktopFrameReceiver`，由上游帧转发插件独占使用。子进程断连、退出或 sidecar 断开时释放接收端。
 
-渲染器先订阅 `sharedTexture.onChanged`，再查询原生接收端。接收端晚到、退出或重建时，本机插件重新判定能力，旧查询的结果失效。原生接收端不可用或来源为远程时，只在自动电脑操作插件内关闭桌面预览入口，其他插件的快捷键服务不变。本机 `app-cast` 的显示适配器在独立作用域内复用上游 `adaptFrameForwardingBridge` 的通道快照和事件顺序。单帧错误交给上游诊断，通道关闭或事件流无法恢复时卸载相应图层并通知浮窗。
+渲染器先订阅 `sharedTexture.onChanged`，再查询原生接收端。接收端晚到、退出或重建时，本机插件重新判定能力，旧查询的结果失效。原生接收端不可用或来源为远程时，只在自动电脑操作插件内关闭桌面预览入口，其他插件的快捷键服务不变。本机 `app-cast` 的显示适配器在独立作用域内复用上游 `adaptFrameForwardingBridge` 的通道快照和事件顺序。单帧错误交给上游诊断。同一通道的接收端由上游 `frameAttacher` 复用。浮窗卸载时释放图层并上报不可见，继续接收宿主的通道事件。通道关闭或事件流无法恢复时，`closed` 通知上游清理缓存，随后解除事件订阅。
 
 预览浮窗通过 Portal 挂在文档根部，隐藏实例容器无法同时隐藏浮窗。本机 `app-cast` 仅在本机实例显示且 `sidebarRight.mounted` 与 `uiSession.adapter.current` 的会话一致时订阅该会话。其余时间，适配器只向该插件提供空的屏上会话。上游取消旧订阅并清空窗口和浮窗，卸载画面时释放原生图层。切回后重新监听后续窗口访问，不保证立即恢复上一帧。切换不影响后台自动操作。
 
-`sharedTexture.frame` 只接受能力查询、浮窗定位和移除。渲染器在尺寸、拖动、遮挡和焦点变化时更新位置，只在浮窗归位动画期间连续采样。中心点被普通元素挡住时记录该元素，移除它或其祖先后重新判断可见性。切换来源或页面不可见时立即隐藏图层，丢弃在途的旧定位和视口回执。WebKit 导航开始时暂时隐藏当前页面的图层，取消导航后恢复，页面退役时清理。
+`sharedTexture.frame` 接受能力查询、浮窗定位、虚拟指针和移除。渲染器在尺寸、拖动、遮挡和焦点变化时更新位置，连续采样仅覆盖浮窗归位和指针动画。中心点被普通元素挡住时记录该元素，移除它或其祖先后重新判断可见性。切换来源或页面不可见时立即隐藏图层，丢弃在途的旧定位和视口回执。WebKit 导航开始时暂时隐藏当前页面的图层，取消导航后恢复，页面退役时清理。
+
+上游在 `app-cast.overlay` 注册 `cua-pointer`，用 CSS 计算轨迹、点击和减少动态效果。Metal 画面位于网页上方，渲染器按预览区域采样箭头、最多两个点击圈和拖动线段，Swift 在对应图层内绘制。指针只更新匹配当前文档、通道、挂载标识和视口代次的可见浮窗，不改变采集尺寸，也不触发系统输入。外观使用本机矢量图形。
 
 Swift 按页面、接收通道和挂载标识管理图层，校验尺寸代次与帧序号，只呈现当前窗口流。画面从 IOSurface 经 Metal 绘入不接收点击的原生图层。每个浮窗允许一帧在 GPU 上绘制，另保留最新的一帧等候，替换时立即归还未提交的表面。GPU 读完才归还已提交的表面。帧数据不进入 JS 桥。
 
@@ -452,7 +454,7 @@ macOS 的 `build:sidecar` 从固定的上游源码编译两个 Node 原生模块
 
 Windows Electron 的实时预览不走本节的 Metal overlay 路径：它按上游 Electron sharedTexture 传输实现（`dshDesktop.textures` + Electron sharedTexture API + win32 原生 addon）。**门控对偶**：远端实例 fail-closed 禁用 `shared-texture`/`frame-forwarding`/`app-cast` 并隐藏 CUA 预览偏好；本地实例仅在 Main capabilities（`supported`/`reason` + `ingress`/`hop` addon + `--frame-receiver-path`）齐全且探测完成后开放预览，`available` 与 `blocked.get()` 双包装（app-cast 捕获准入只看 blocked；不可用时 captures=0、captureUnavailable=0），每次查询触发 single-flight 重探，能力恢复/晚到或热替换 provider 经 `context.inject` 重新 gate + `loader/volatile-update` 通知，初始探测失败可恢复；真实 Cordis 集成测试覆盖；source-layout 开发宿主无 sharedTexture 注入为已知限制（design 23 §8 F27）；Windows 实机 GPU/D3D11/ANGLE/真实 app-cast capture NOT RUN。契约见 [design 23](./23-windows-support.md) §3/§8 F9。
 
-**被否方案**。将 Chromium 的视频轨道写入器注入所有实例会把本机显示能力暴露给远端和其他消费者。逐帧经 JS 桥传位图会增加编码和拷贝开销。应用仅为本机预览提供独立的显示路径。切换会话时调用 `dismiss` 会让宿主持续抑制该会话中同一窗口的预览，因此只在用户手动关闭时调用它。
+**被否方案**。将 Chromium 的视频轨道写入器注入所有实例会把本机显示能力暴露给远端和其他消费者。逐帧经 JS 桥传位图会增加编码和拷贝开销。应用仅为本机预览提供独立的显示路径。在浮窗卸载时关闭接收端会丢失隐藏期间的关闭事件，重新挂载时也会复用已失效的通道。切换会话时调用 `dismiss` 会让宿主持续抑制该会话中同一窗口的预览，因此只在用户手动关闭时调用它。
 
 ## 6. 数据、状态兼容与共存
 

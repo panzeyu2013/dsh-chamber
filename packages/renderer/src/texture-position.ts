@@ -1,6 +1,6 @@
+import type { TexturePointer, TexturePosition as Position } from './global.d.ts'
 import { HOST_PATH_SCOPE_ATTRIBUTE } from './host-path-scope.ts'
-
-import type { TexturePosition as Position } from './global.d.ts'
+import { sampleTexturePointer } from './texture-pointer.ts'
 
 export function isLocalTextureSource(doc: Document) {
   return doc.documentElement.getAttribute(HOST_PATH_SCOPE_ATTRIBUTE) === 'local'
@@ -50,9 +50,12 @@ function changesOverlay(record: MutationRecord) {
   return false
 }
 
-// Dragging updates the panel's inline style. Only its CSS return transition
-// needs repeated sampling. A suspended page cannot rely on a pending RAF.
-export function observeTexturePosition(element: HTMLElement, update: (value: Position, scale: number) => void) {
+// Sample during panel return transitions and pointer animations only.
+// A suspended page cannot rely on a pending animation frame.
+export function observeTexturePosition(
+  element: HTMLElement,
+  update: (value: Position, scale: number, pointer?: TexturePointer | null) => void,
+) {
   const doc = element.ownerDocument
   const view = doc.defaultView
   const panel = element.parentElement?.parentElement
@@ -71,8 +74,9 @@ export function observeTexturePosition(element: HTMLElement, update: (value: Pos
       const sample = position(element)
       blocker = sample.blocker
       last = sample.placement
-      update(last, view.devicePixelRatio)
-      if (moving.size) schedule()
+      const pointer = last.visible ? sampleTexturePointer(element, last.frame) : undefined
+      update(last, view.devicePixelRatio, pointer?.value)
+      if (moving.size || pointer?.moving) schedule()
     })
   }
   const visibility = () => {
@@ -98,9 +102,14 @@ export function observeTexturePosition(element: HTMLElement, update: (value: Pos
   const layout = new MutationObserver(changes => {
     // A plain element can win the hit test during a resize. Its removal (or
     // an ancestor's) must wake the preview even if it wasn't a known popup.
-    if (active() && ((blocker && !blocker.isConnected) || changes.some(changesOverlay))) schedule()
+    if (
+      active() &&
+      ((blocker && !blocker.isConnected) ||
+        changes.some(change => panel.contains(change.target) || changesOverlay(change)))
+    )
+      schedule()
   })
-  layout.observe(panel, { attributes: true, attributeFilter: ['style', 'data-returning'] })
+  layout.observe(panel, { subtree: true, attributes: true, attributeFilter: ['style', 'data-returning'] })
   layout.observe(doc.body, {
     childList: true,
     subtree: true,
@@ -112,7 +121,15 @@ export function observeTexturePosition(element: HTMLElement, update: (value: Pos
   const options = { signal: listeners.signal }
   for (const type of ['transitionrun', 'transitioncancel', 'transitionend'] as const)
     panel.addEventListener(type, transition, options)
-  for (const type of ['pointerenter', 'pointerleave', 'focusin', 'focusout'])
+  for (const type of [
+    'pointerenter',
+    'pointerleave',
+    'focusin',
+    'focusout',
+    'animationstart',
+    'animationend',
+    'animationcancel',
+  ])
     panel.addEventListener(type, schedule, options)
   view.addEventListener('resize', schedule, options)
   doc.addEventListener('visibilitychange', visibility, options)

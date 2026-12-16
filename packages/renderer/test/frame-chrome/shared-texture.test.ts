@@ -154,6 +154,45 @@ test('dragging repositions only the Metal layer, resizing versions the viewport,
   assert.equal(new Set(calls.map(c => 'lease' in c && c.lease)).size, 1)
 })
 
+test('pointer animation coalesces independently of capture resizing and disappears with the overlay', async () => {
+  const calls: Message[] = []
+  const viewports: Viewport[] = []
+  let resume!: () => void
+  const binding = bindTexture(
+    'pointer-rx',
+    {
+      async frame(message) {
+        calls.push(message)
+        if (message.op === 'pointer' && message.value?.x === 1)
+          await new Promise<void>(resolve => { resume = resolve })
+        return true
+      },
+    },
+    async update => {
+      viewports.push(update)
+      return { applied: true }
+    },
+    assert.fail,
+  )
+  const move = (x: number) => binding.update(place, 2, { x, y: 2, size: 21, rings: [] })
+  move(1)
+  await setImmediate()
+  move(2)
+  move(3)
+  resume()
+  await setImmediate()
+  move(3)
+  binding.update(place, 2, null)
+  await setImmediate()
+  binding.drop()
+  move(4)
+  assert.deepEqual(calls.map(m => m.op), ['place', 'pointer', 'pointer', 'pointer', 'drop'])
+  assert.deepEqual(calls.flatMap(m => m.op === 'pointer' ? [m.value?.x ?? null] : []), [1, 3, null])
+  assert.equal(new Set(calls.map(m => 'lease' in m && m.lease)).size, 1)
+  assert.equal(viewports.length, 2)
+  assert.deepEqual(viewports.map(v => v.visible), [true, false])
+})
+
 test('a source switch hides a blocked preview immediately and late replies cannot revive it', async () => {
   const calls: Message[] = []
   let finish!: (accepted: boolean) => void
@@ -417,6 +456,32 @@ test('removing an ordinary cover restores the native preview without pointer inp
   assert.equal(target.observers.size, 0)
 })
 
+test('Swift follows the upstream CSS pointer only while its local panel is visible and animating', t => {
+  const target = previewTarget(t)
+  const points: unknown[] = []
+  let animating = true
+  const tip = { getBoundingClientRect: () => ({ x: frame.x + 45, y: frame.y + 20, width: 21 }) }
+  const motion = {
+    querySelector: (selector: string) => selector === 'span:last-child' ? tip : null,
+    querySelectorAll: () => [],
+    getAnimations: () => animating ? [{ playState: 'running' }] : [],
+  }
+  Object.assign(target.element.parentElement!, { querySelector: () => motion })
+  const stop = observeTexturePosition(target.element, (_p, _scale, pointer) => points.push(pointer))
+  target.paint()
+  assert.deepEqual(points[0], { x: 45, y: 20, size: 21, rings: [] })
+  assert.equal(target.scheduled(), true)
+  animating = false
+  target.paint()
+  assert.equal(target.scheduled(), false)
+  target.panel.dispatchEvent(new Event('animationstart'))
+  assert.equal(target.scheduled(), true)
+  target.switchTo('ssh')
+  assert.equal(target.scheduled(), false)
+  assert.equal(points.at(-1), undefined)
+  stop()
+})
+
 test('geometry sleeps when idle, follows drag and return, and never reads layout for a hidden source', t => {
   const target = previewTarget(t)
   const positions: Position[] = []
@@ -548,8 +613,10 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
     })
     await setImmediate()
   }
+  const visibility: boolean[] = []
   const frames = {
-    async viewport() {
+    async viewport(_rx: string, viewport: Viewport) {
+      visibility.push(viewport.visible)
       return { ok: true, value: { applied: true } }
     },
   }
@@ -570,7 +637,9 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
   type Event = { kind: string; error: string }
   type Display = {
     connect(rx: string): {
-      onEvent(fn: (event: Event) => void): void
+      closed: Promise<string>
+      close(): Promise<void>
+      onEvent(fn: (event: Event) => void): () => void
       mount(element: HTMLElement, failed: (e: Error) => void): () => void
     }
   }
@@ -594,6 +663,42 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
     channel.onEvent(e => events.push(e.kind + ' ' + e.error))
     return channel.mount(target.element, assert.fail)
   }
+  // Exercise the actual pinned consumer, including its cache eviction callback.
+  const upstream = new URL('../../../../vendor/harness-packages/@deepseek-ai/dsh-app-cast/src/client/display.ts', import.meta.url)
+  type Attach = (element: HTMLElement, media: { rx: string }, failed: (error: string) => void) => () => void
+  const { frameAttacher }: { frameAttacher: (frames: Display, report: (err: unknown) => void) => Attach } =
+    await import(upstream.href)
+  const receivers: ReturnType<Display['connect']>[] = []
+  const failures: string[] = []
+  const show = frameAttacher({
+    connect(rx: string) {
+      const receiver = display.connect(rx)
+      receivers.push(receiver)
+      return receiver
+    },
+  }, error => failures.push(String(error)))
+  const mount = () => show(target.element, { rx: 'preview' }, error => failures.push(error))
+  const first = mount()
+  target.paint()
+  await setImmediate()
+  first()
+  const second = mount()
+  target.paint()
+  await setImmediate()
+  first()
+  assert.equal(receivers.length, 1)
+  assert.deepEqual(visibility, [true, false, true])
+  second()
+  await push({ kind: 'state', rx: 'preview', sequence: 2, channel: { state: 'closed', cause: 'closed', reason: 'hidden' } })
+  assert.equal(await receivers[0].closed, 'closed')
+  assert.deepEqual(failures, [])
+  const third = mount()
+  assert.equal(receivers.length, 2)
+  await push({ kind: 'state', rx: 'preview', sequence: 3, channel: { state: 'closed', cause: 'lost', reason: 'lost' } })
+  assert.equal(await receivers[1].closed, 'lost')
+  assert.deepEqual(failures, ['lost'])
+  assert.equal(target.scheduled(), false)
+  third()
   const off = attach('a')
   target.paint()
   await push({
@@ -607,7 +712,7 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
   assert.match(events.at(-1)!, /^failure Native channel closed/)
   assert.equal(target.observers.size, 0)
   off()
-  assert.equal(probes.filter(p => p.op === 'drop').length, 1)
+  assert.equal(probes.filter(p => p.op === 'drop' && p.rx === 'a').length, 1)
   await push({
     kind: 'state',
     rx: 'b',
@@ -617,7 +722,7 @@ test('local app-cast reuses upstream snapshots, nonterminal errors and terminal 
   attach('b')
   assert.equal(events.at(-1), 'failure receiver gone')
   assert.equal(target.scheduled(), false)
-  assert.equal(accepted, 5)
+  assert.equal(accepted, 7)
   attach('c')
   stream.destroy(new Error('stream lost'))
   await setImmediate()

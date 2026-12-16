@@ -119,6 +119,7 @@ final class SharedTextureHost {
     private final class Panel {
         let lease: String
         let layer = CAMetalLayer()
+        let pointer = TexturePointerLayers()
         var version = 0
         var revision = -1
         var frames = TextureFrameQueue<PreviewFrame>()
@@ -193,6 +194,23 @@ final class SharedTextureHost {
             document == nil || document == id
         else { return false }
         if operation == "available" { return true }
+        if operation == "pointer" {
+            guard documents.permitsNativeInvoke(id),
+                let rx = BrowserIPCPayload.string(fields["rx"]), let panel = panels[rx],
+                BrowserIPCPayload.string(fields["lease"]) == panel.lease,
+                BrowserIPCPayload.int(fields["version"]) == panel.version, !panel.layer.isHidden
+            else { return false }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            if fields["value"] == .null {
+                panel.pointer.root.isHidden = true
+                return true
+            }
+            guard let pointer = TexturePointer(fields["value"]) else { return false }
+            panel.pointer.show(pointer, in: panel.layer, scale: web.pageZoom)
+            return true
+        }
         if operation == "drop" {
             guard let rx = BrowserIPCPayload.string(fields["rx"]), let panel = panels[rx],
                 BrowserIPCPayload.string(fields["lease"]) == panel.lease
@@ -225,7 +243,10 @@ final class SharedTextureHost {
             view.layer?.addSublayer(layer)
             panels[position.rx] = panel
         }
-        if panel.version != position.version || !position.visible { panel.frames.discardPending() }
+        if panel.version != position.version || !position.visible {
+            panel.frames.discardPending()
+            panel.pointer.root.isHidden = true
+        }
         panel.version = position.version
         let scale = web.pageZoom
         layer.frame = position.frame.applying(CGAffineTransform(scaleX: scale, y: scale))

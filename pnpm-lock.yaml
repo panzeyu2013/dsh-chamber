@@ -9907,9 +9907,18 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:*
         version: link:../dsh-agent
+      '@deepseek-ai/dsh-app-cast':
+        specifier: workspace:*
+        version: link:../dsh-app-cast
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../dsh-brand
+      '@deepseek-ai/dsh-client-ui-renderer':
+        specifier: workspace:*
+        version: link:../dsh-client-ui-renderer
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:*
+        version: link:../dsh-client-ui-slots
       '@deepseek-ai/dsh-cua':
         specifier: workspace:*
         version: link:../dsh-cua
@@ -9922,6 +9931,15 @@ importers:
       '@deepseek-ai/dsh-subprocess':
         specifier: workspace:*
         version: link:../dsh-subprocess
+      '@testing-library/react':
+        specifier: ^16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.2.4(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
 
   vendor/harness-packages/@deepseek-ai/dsh-cua-macos:
     dependencies:
@@ -17997,6 +18015,9 @@ importers:
       '@deepseek-ai/dsh-tool-pwsh-persistent':
         specifier: workspace:*
         version: link:../dsh-tool-pwsh-persistent
+      '@deepseek-ai/dsh-tool-registry-native':
+        specifier: workspace:*
+        version: link:../dsh-tool-registry-native
       '@deepseek-ai/dsh-tool-registry-ptc':
         specifier: workspace:*
         version: link:../dsh-tool-registry-ptc
@@ -18024,6 +18045,9 @@ importers:
       '@deepseek-ai/dsh-workflow-ptc':
         specifier: workspace:*
         version: link:../dsh-workflow-ptc
+      '@deepseek-ai/dsh-working-directory-context':
+        specifier: workspace:*
+        version: link:../dsh-working-directory-context
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -22511,6 +22535,10 @@ importers:
         version: link:../dsh-workflow-ptc
 
   vendor/harness-packages/@deepseek-ai/dsh-tool-registry-native:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: workspace:~
+        version: link:../schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -24284,6 +24312,9 @@ importers:
       '@deepseek-ai/dsh-tool-pwsh-persistent':
         specifier: workspace:*
         version: link:../dsh-tool-pwsh-persistent
+      '@deepseek-ai/dsh-tool-registry-native':
+        specifier: workspace:*
+        version: link:../dsh-tool-registry-native
       '@deepseek-ai/dsh-tool-registry-ptc':
         specifier: workspace:*
         version: link:../dsh-tool-registry-ptc
@@ -24320,6 +24351,9 @@ importers:
       '@deepseek-ai/dsh-workflow-ptc':
         specifier: workspace:*
         version: link:../dsh-workflow-ptc
+      '@deepseek-ai/dsh-working-directory-context':
+        specifier: workspace:*
+        version: link:../dsh-working-directory-context
       '@deepseek-ai/dsh-workspace':
         specifier: workspace:*
         version: link:../dsh-workspace
@@ -24390,9 +24424,6 @@ importers:
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../dsh-system-prompt
-      '@deepseek-ai/dsh-tool-registry-native':
-        specifier: workspace:*
-        version: link:../dsh-tool-registry-native
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:*
         version: link:../dsh-tool-testkit
@@ -25003,6 +25034,10 @@ importers:
         version: link:../dsh-session-projection
 
   vendor/harness-packages/@deepseek-ai/dsh-working-directory-context:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: workspace:~
+        version: link:../schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -25031,6 +25066,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../dsh-llm
+      '@deepseek-ai/dsh-scope':
+        specifier: workspace:*
+        version: link:../dsh-scope
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../dsh-session
@@ -28256,10 +28294,6 @@ packages:
     resolution: {integrity: sha512-g/kR520giAFYkSXTzcmF3kqQq7wi8F6N6SzeDgZrqTBN+VHdmgWOyTdD1yD7AATDId/yXLvuP34CxW46/BwCdw==}
     engines: {node: '>=12.0.0'}
 
-  builder-util@26.15.3:
-    resolution: {integrity: sha512-q2hn7Mbo2nFNkVekPiHFx6Nfo3hURmES3tfBn+k5Pqxl2RkmP3QGqZUhH/q9Pch/4G05NRhPjDlVj1O8q4Txvw==}
-    engines: {node: '>=14.0.0'}
-
   builder-util@26.16.0:
     resolution: {integrity: sha512-RLyJhB7Si3YkzKR9ubQslWuXW3Vhs3CGe1i+SeixBZ0qTd1mk3XBmssvY22TlB6CS5blyko8Gu1JzpYk8UkYAg==}
     engines: {node: '>=14.0.0'}
@@ -28637,9 +28671,6 @@ packages:
   dir-compare@4.2.0:
     resolution: {integrity: sha512-2xMCmOoMrdQIPHdsTawECdNPwlVFB9zGcz3kuhmBO6U3oU+UQjsue0i8ayLKpgBcm+hcXPMVSGUN9d+pvJ6+VQ==}
 
-  dmg-builder@26.15.3:
-    resolution: {integrity: sha512-O3zJUFUYHJKgzPqioHxfxzBzlSC1eXCSr79gMSBKBP5AgjjpmrydMsMLotEg9fAJF36vdUncb+4ndRNxoPdlSQ==}
-
   dmg-builder@26.17.0:
     resolution: {integrity: sha512-EAw1f2iGkICmUvAVBOjm7v5mxJdB7/+OZSycHFhKBimiTkCXtvkCC6wBKzHo7ZQYi58C2MmwIleRbgRnROlK2Q==}
 
@@ -28681,10 +28712,6 @@ packages:
   electron-builder-squirrel-windows@26.17.0:
     resolution: {integrity: sha512-uyh+D+B0m12qCRp9c/7dwBirHTh7JcvAzj5eTEbb4dXPPGAhYPx1nozzbu1fC6AdULfat6ZNqgWhipTFpb82lQ==}
 
-  electron-builder@26.15.3:
-    resolution: {integrity: sha512-a1KM5heqS3gQCZzizXEI8RjJy3QVogULPdeSknt76uLDpBIW/HDGsMg/XgP0riP6PI9COsRvFITKKGDqA8fJxA==}
-    engines: {node: '>=14.0.0'}
-
   electron-builder@26.17.0:
     resolution: {integrity: sha512-iYHBRiagS9sDIbZx1ZD113f5rEGQvtpvTvHf70ovHKJ8mRvxwIkWX7JCwfmVQmVS4eX735p7TZmoxHnBPwF3vA==}
     engines: {node: '>=14.0.0'}
@@ -28702,10 +28729,6 @@ packages:
   electron-winstaller@5.4.0:
     resolution: {integrity: sha512-bO3y10YikuUwUuDUQRM4KfwNkKhnpVO7IPdbsrejwN9/AABJzzTQ4GeHwyzNSrVO+tEH3/Np255a3sVZpZDjvg==}
     engines: {node: '>=8.0.0'}
-
-  electron@43.4.0:
-    resolution: {integrity: sha512-3qxGF0CeQbiox5oWV1JlbWGQ1VerbmDhTFqW4sJ8h7uqTHniFYPObXJcDna0DMh32et0fFyKzz0YY8lJv3t5jg==}
-    engines: {node: '>= 22.12.0'}
 
   electron@44.11.5:
     resolution: {integrity: sha512-FgtBBAgWRyT/k2LbXDvlnHQRtc35sfp4UaWjYvktsh2HWWYSnfA/DnYGEOxQUZXpcp4EELj37x5zSSrh585nwg==}
@@ -34257,54 +34280,6 @@ snapshots:
 
   anynum@1.0.1: {}
 
-  app-builder-lib@26.17.0(patch_hash=b70dc2a2a78ffabb80a4f14fafc7c103237f2b0a207e1f296fa1c1387ea29348)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0):
-    dependencies:
-      '@electron/asar': 3.4.1
-      '@electron/fuses': 1.8.0
-      '@electron/get': 3.1.0(supports-color@9.4.0)
-      '@electron/notarize': 2.5.0(supports-color@9.4.0)
-      '@electron/osx-sign': 1.3.3(patch_hash=280e7b2816caf01423097d24e79107a66afeb563a348630ce9928ae8499a5861)(supports-color@9.4.0)
-      '@electron/rebuild': 4.2.0(supports-color@9.4.0)
-      '@electron/universal': 2.0.3(supports-color@9.4.0)
-      '@malept/flatpak-bundler': 0.4.0(supports-color@9.4.0)
-      '@noble/hashes': 1.8.0
-      '@peculiar/webcrypto': 1.7.1
-      '@types/fs-extra': 9.0.13
-      ajv: 8.20.0
-      asn1js: 3.0.10
-      async-exit-hook: 2.0.1
-      builder-util: 26.16.0(supports-color@9.4.0)
-      builder-util-runtime: 9.7.0(supports-color@9.4.0)
-      chromium-pickle-js: 0.2.0
-      ci-info: 4.3.1
-      debug: 4.4.3(supports-color@9.4.0)
-      dmg-builder: 26.15.3(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
-      dotenv: 16.4.5
-      dotenv-expand: 11.0.6
-      ejs: 3.1.8
-      electron-builder-squirrel-windows: 26.17.0(dmg-builder@26.15.3)(supports-color@9.4.0)
-      electron-publish: 26.16.0(supports-color@9.4.0)
-      fs-extra: 10.1.0
-      hosted-git-info: 4.1.0
-      isbinaryfile: 5.0.7
-      jiti: 2.7.0
-      js-yaml: 4.3.2
-      json5: 2.2.3
-      lazy-val: 1.0.5
-      minimatch: 10.2.6
-      pkijs: 3.4.0
-      plist: 3.1.0
-      proper-lockfile: 4.1.2
-      resedit: 1.7.0
-      semver: 7.7.4
-      tar: 7.5.22
-      temp-file: 3.4.0
-      tiny-async-pool: 1.3.0
-      unzipper: 0.12.5
-      which: 5.0.0
-    transitivePeerDependencies:
-      - supports-color
-
   app-builder-lib@26.17.0(patch_hash=b70dc2a2a78ffabb80a4f14fafc7c103237f2b0a207e1f296fa1c1387ea29348)(dmg-builder@26.17.0)(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0):
     dependencies:
       '@electron/asar': 3.4.1
@@ -34523,25 +34498,6 @@ snapshots:
     dependencies:
       debug: 4.4.3(supports-color@9.4.0)
       sax: 1.6.1
-    transitivePeerDependencies:
-      - supports-color
-
-  builder-util@26.15.3(supports-color@9.4.0):
-    dependencies:
-      '@types/debug': 4.1.13
-      builder-util-runtime: 9.7.0(supports-color@9.4.0)
-      chalk: 4.1.2
-      cross-spawn: 7.0.6
-      debug: 4.4.3(supports-color@9.4.0)
-      fs-extra: 10.1.0
-      http-proxy-agent: 7.0.0(supports-color@9.4.0)
-      https-proxy-agent: 7.0.0(supports-color@9.4.0)
-      js-yaml: 4.3.2
-      sanitize-filename: 1.6.4
-      source-map-support: 0.5.21
-      stat-mode: 1.0.0
-      temp-file: 3.4.0
-      tiny-async-pool: 1.3.0
     transitivePeerDependencies:
       - supports-color
 
@@ -34907,16 +34863,6 @@ snapshots:
       minimatch: 3.1.5
       p-limit: 3.1.0
 
-  dmg-builder@26.15.3(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0):
-    dependencies:
-      app-builder-lib: 26.17.0(patch_hash=b70dc2a2a78ffabb80a4f14fafc7c103237f2b0a207e1f296fa1c1387ea29348)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
-      builder-util: 26.15.3(supports-color@9.4.0)
-      fs-extra: 10.1.0
-      js-yaml: 4.3.2
-    transitivePeerDependencies:
-      - electron-builder-squirrel-windows
-      - supports-color
-
   dmg-builder@26.17.0(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0):
     dependencies:
       app-builder-lib: 26.17.0(patch_hash=b70dc2a2a78ffabb80a4f14fafc7c103237f2b0a207e1f296fa1c1387ea29348)(dmg-builder@26.17.0)(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
@@ -34964,15 +34910,6 @@ snapshots:
     dependencies:
       jake: 10.8.5
 
-  electron-builder-squirrel-windows@26.17.0(dmg-builder@26.15.3)(supports-color@9.4.0):
-    dependencies:
-      app-builder-lib: 26.17.0(patch_hash=b70dc2a2a78ffabb80a4f14fafc7c103237f2b0a207e1f296fa1c1387ea29348)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
-      builder-util: 26.16.0(supports-color@9.4.0)
-      electron-winstaller: 5.4.0(supports-color@9.4.0)
-    transitivePeerDependencies:
-      - dmg-builder
-      - supports-color
-
   electron-builder-squirrel-windows@26.17.0(dmg-builder@26.17.0)(supports-color@9.4.0):
     dependencies:
       app-builder-lib: 26.17.0(patch_hash=b70dc2a2a78ffabb80a4f14fafc7c103237f2b0a207e1f296fa1c1387ea29348)(dmg-builder@26.17.0)(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
@@ -34980,22 +34917,6 @@ snapshots:
       electron-winstaller: 5.4.0(supports-color@9.4.0)
     transitivePeerDependencies:
       - dmg-builder
-      - supports-color
-
-  electron-builder@26.15.3(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0):
-    dependencies:
-      app-builder-lib: 26.17.0(patch_hash=b70dc2a2a78ffabb80a4f14fafc7c103237f2b0a207e1f296fa1c1387ea29348)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
-      builder-util: 26.15.3(supports-color@9.4.0)
-      builder-util-runtime: 9.7.0(supports-color@9.4.0)
-      chalk: 4.1.2
-      ci-info: 4.4.0
-      dmg-builder: 26.15.3(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0)
-      fs-extra: 10.1.0
-      lazy-val: 1.0.5
-      simple-update-notifier: 2.0.0
-      yargs: 17.7.3
-    transitivePeerDependencies:
-      - electron-builder-squirrel-windows
       - supports-color
 
   electron-builder@26.17.0(electron-builder-squirrel-windows@26.17.0)(supports-color@9.4.0):
@@ -35052,14 +34973,6 @@ snapshots:
       temp: 0.9.4
     optionalDependencies:
       '@electron/windows-sign': 1.2.2(supports-color@9.4.0)
-    transitivePeerDependencies:
-      - supports-color
-
-  electron@43.4.0(supports-color@9.4.0):
-    dependencies:
-      '@electron-internal/extract-zip': 1.0.5
-      '@electron/get': 5.1.0(supports-color@9.4.0)
-      '@types/node': 24.13.3
     transitivePeerDependencies:
       - supports-color
 

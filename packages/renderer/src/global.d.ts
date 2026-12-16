@@ -964,9 +964,17 @@ import type { SessionTodoMenuSurface } from './session-todo-menu.ts'
 
 type TextureRect = { x: number; y: number; width: number; height: number }
 export type TexturePosition = { frame: TextureRect; depth: number; radius: number; controls: boolean; visible: boolean }
+export type TexturePointer = {
+  x: number
+  y: number
+  size: number
+  rings: { x: number; y: number; size: number; opacity: number }[]
+  trace?: { x: number; y: number; toX: number; toY: number }
+}
 type TextureUpdate = { source: 'local' } & (
   | { op: 'available' }
   | { op: 'drop'; rx: string; lease: string }
+  | { op: 'pointer'; rx: string; lease: string; version: number; value: TexturePointer | null }
   | ({ op: 'place'; rx: string; lease: string; version: number } & TexturePosition)
 )
 

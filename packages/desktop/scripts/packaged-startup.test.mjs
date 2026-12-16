@@ -62,6 +62,32 @@ test('a new preflight sees modified requirements even with warm package metadata
   assert.ok(check().every(row => !row.disabled))
 })
 
+test('packaged web profile keeps computer use opt-out and restricts the default Chat preset', async t => {
+  const { root, load } = stage(t, ['dsh-app-boot', 'dsh-hmr'])
+  assert.ok(adaptPackagedProfileStartup(root))
+  const { loadProfileDirectory, composeEntries } = await load('dsh-app-boot')
+  const { Config, CuaConfig } = await import(pathToFileURL(join(vendor, '@deepseek-ai/dsh-cua/lib/index.js')).href)
+  const profile = join(root, 'clean', 'web')
+  mkdirSync(profile, { recursive: true })
+  const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
+  writeFileSync(join(profile, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-web', private: true, dsh: { profile: { bundles } },
+  }))
+  const loaded = loadProfileDirectory('dsh', profile, join(vendor, '@deepseek-ai/dsh/package.json'))
+  const rows = composeEntries([...loaded.layers.map(layer => layer.patches), loaded.patches])
+  const cua = rows.find(row => row.id === 'ui-cua')
+  assert.equal(Config(cua.config ?? {}).enabled.get(), true)
+  assert.equal(Config({ enabled: false }).enabled.get(), false)
+  const defaults = CuaConfig({})
+  assert.equal(defaults.offerSkill, true)
+  assert.equal(defaults.requireSystemInputApproval, true)
+  assert.equal(defaults.approvalTimeoutMs, 30_000)
+  const chat = rows.find(row => row.id === 'preset-chat').config.plugins
+  assert.deepEqual(chat.find(row => row.id === 'tool-registry-native').config.allow, ['web_search', 'web_fetch'])
+  assert.equal(chat.find(row => row.id === 'optional-working-directory-context').config.required, false)
+  assert.equal(chat.find(row => row.id === 'persona').config.includeRuntimeContext, false)
+})
+
 test('packaged boot preserves the host migration from the optional CUA bundle to the web settings row', async t => {
   const { root, load } = stage(t, ['dsh-app-boot', 'dsh-hmr'])
   assert.ok(adaptPackagedProfileStartup(root))

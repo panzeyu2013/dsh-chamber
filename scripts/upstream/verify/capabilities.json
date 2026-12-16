@@ -11,6 +11,11 @@
           "packages/shared-texture/frame-forwarding/src/index.ts#=literal:async viewport(rx: FrameRxId, viewport: FrameForwardingViewport)",
           "packages/shared-texture/frame-forwarding/src/client/service.ts#=literal:open: signal => remote.events(signal)",
           "packages/computer-use/app-cast/src/client/display.ts#=literal:rx.mount(element,",
+          "packages/computer-use/app-cast/src/client/display.ts#=literal:channel.closed.then(",
+          "packages/computer-use/app-cast/src/client/Panel.tsx#=literal:renderSlot('app-cast.overlay',",
+          "packages/computer-use/cua-animations/src/client/Pointer.tsx#=literal:'--at': translate(x, y)",
+          "packages/computer-use/cua-animations/src/client/Pointer.tsx#=literal:<span className={css.tip}",
+          "packages/computer-use/cua-animations/src/client/index.ts#=literal:name: 'app-cast.overlay', key: 'cua-pointer'",
           "packages/computer-use/app-cast/src/client/mount.ts#=literal:attach: frameAttacher(ctx.frameForwarding, report)",
           "packages/computer-use/cua/src/client/mount.ts#=literal:desktopApp: ctx.shortcuts.runtime === 'desktop'"
         ],
@@ -21,7 +26,8 @@
         "packages/desktop/scripts/build-textures.mjs",
         "packages/renderer/src/shared-texture.ts",
         "packages/renderer/src/texture-channels.ts",
-        "packages/renderer/src/texture-position.ts"
+        "packages/renderer/src/texture-position.ts",
+        "packages/renderer/src/texture-pointer.ts"
       ]
     },
     {

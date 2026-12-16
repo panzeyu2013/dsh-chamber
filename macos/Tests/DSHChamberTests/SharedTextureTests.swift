@@ -34,6 +34,29 @@ final class SharedTextureTests: XCTestCase {
         XCTAssertEqual(TextureDocumentState("b", in: documents), .retired)
     }
 
+    func testPointerAcceptsOnlyBoundedGeometryAndTwoClickRings() throws {
+        let ring: AnyCodable = .object([
+            "x": .number(10), "y": .number(20), "size": .number(35), "opacity": .number(0.8),
+        ])
+        let value: [String: AnyCodable] = [
+            "x": .number(-2), "y": .number(12), "size": .number(21), "rings": .array([ring, ring]),
+            "trace": .object(["x": .number(1), "y": .number(2), "toX": .number(120), "toY": .number(34)]),
+        ]
+        let pointer = try XCTUnwrap(TexturePointer(.object(value)))
+        XCTAssertEqual(pointer.tip, CGRect(x: -2, y: 12, width: 21, height: 21))
+        XCTAssertEqual(pointer.trace?.1, CGPoint(x: 120, y: 34))
+        XCTAssertEqual(pointer.rings.count, 2)
+        let invalid: [String: AnyCodable] = [
+            "x": .number(.nan), "y": .number(32769), "size": .number(.infinity),
+            "rings": .array([ring, ring, ring]), "trace": .object([:]),
+        ]
+        for (key, field) in invalid {
+            var malformed = value
+            malformed[key] = field
+            XCTAssertNil(TexturePointer(.object(malformed)), key)
+        }
+    }
+
     func testGPUCompletionDrainsOnlyTheLatestWaitingFrame() {
         var frames = TextureFrameQueue<Int>()
         XCTAssertEqual(frames.offer(1), 1)

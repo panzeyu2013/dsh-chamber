@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { publishBundleIfChanged } from '../../../scripts/lib/build-artifacts.mjs'
+import { readRuntimeLock, RUNTIME_LOCK } from '../../../scripts/upstream/pin/apply-pin.mjs'
 import { NATIVE_TEXTURE_NAMES, nativeTextureRecord, sha256Hex } from './native-texture-records.mjs'
 import {
   SOURCE_RUNTIME_DESCRIPTOR_RELATIVE,
@@ -500,13 +501,14 @@ async function windowsPackFixture(root, { updateText } = {}) {
   const appDir = join(root, 'win-unpacked')
   const resources = join(appDir, 'resources')
   const runtimeDir = join(resources, 'vendor', 'dsh')
+  const { version } = readRuntimeLock(readFileSync(join(REPO_ROOT, RUNTIME_LOCK), 'utf8'))
   mkdirSync(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
   writeFileSync(join(appDir, 'dsh-chamber-electron.exe'), '')
   writeFileSync(join(runtimeDir, 'package.json'), JSON.stringify({
-    dependencies: { '@deepseek-ai/dsh': '0.3.0-rc.2' },
+    dependencies: { '@deepseek-ai/dsh': version },
     dsh: { platform: 'win32-x64' },
   }))
-  writeFileSync(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.2' }))
+  writeFileSync(join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version }))
   const unpacked = join(resources, 'app.asar.unpacked')
   writeTextureSet(resources, 'app.asar.unpacked/lib/native/win32-x64')
   mkdirSync(join(unpacked, 'dist'), { recursive: true })

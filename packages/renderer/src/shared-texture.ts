@@ -1,4 +1,4 @@
-import type { TextureBridge, TexturePosition as Position } from './global.d.ts'
+import type { TextureBridge, TexturePointer, TexturePosition as Position } from './global.d.ts'
 import { isLocalTextureSource, observeTexturePosition, observeTextureSource } from './texture-position.ts'
 import type { TextureRemote, textureChannels } from './texture-channels.ts'
 
@@ -57,6 +57,8 @@ export function bindTexture(
   let last: Position | undefined
   let scale = 0
   let next: Position | undefined
+  let pointer: TexturePointer | null = null
+  let sent: TexturePointer | null = null
   let epoch = 0
   let busy = false
   let rebased = false
@@ -74,7 +76,17 @@ export function bindTexture(
     const token = epoch
     busy = true
     try {
-      while (next && !closed) {
+      while (!closed && (next || pointer !== sent)) {
+        // Keep one request in flight. A pointer-only change never places
+        // the native layer again or increments the capture viewport version.
+        if (!next) {
+          sent = pointer
+          if (viewport?.visible) {
+            await bridge.frame({ source: 'local', op: 'pointer', rx, lease, version, value: sent }).catch(() => false)
+            if (token !== epoch) return
+          }
+          continue
+        }
         const current = next
         next = undefined
         const deviceScaleFactor = scale
@@ -86,7 +98,10 @@ export function bindTexture(
           viewport.height !== height ||
           viewport.visible !== current.visible ||
           viewport.deviceScaleFactor !== deviceScaleFactor
-        if (resize) version++
+        if (resize) {
+          version++
+          sent = null
+        }
         const accepted = await bridge.frame({ source: 'local', op: 'place', rx, lease, version, ...current })
         if (closed || token !== epoch) return
         if (!accepted) throw new Error('Native preview unavailable')
@@ -117,8 +132,13 @@ export function bindTexture(
     }
   }
   return {
-    update(current: Position, deviceScaleFactor: number) {
-      if (closed || (same(last, current) && deviceScaleFactor === scale)) return
+    update(current: Position, deviceScaleFactor: number, sample: TexturePointer | null = null) {
+      if (closed) return
+      if (sample !== pointer && JSON.stringify(sample) !== JSON.stringify(pointer)) pointer = sample
+      if (same(last, current) && deviceScaleFactor === scale) {
+        if (pointer !== sent) void pump()
+        return
+      }
       if (busy && last?.visible && !current.visible) {
         // Invalidate both outstanding placement and viewport acknowledgements.
         // A later positive reply must never send a visible viewport here.
@@ -136,72 +156,76 @@ export function bindTexture(
 }
 
 type PreviewEvent = { kind: 'error' | 'failure'; error: string }
+type CloseCause = 'closed' | 'lost' | 'failed'
 type Channels = ReturnType<typeof textureChannels>['channels']
 
-function appCastDisplay(ctx: PluginContext, bridge: TextureBridge, channels: Channels) {
-  const mounted = new Set<() => void>()
-  ctx.effect(() => () => {
-    for (const close of mounted) close()
-  })
+// app-cast caches one receiver per channel until closed settles. A panel can
+// disappear and return while its Host capture and event route remain live.
+function appCastDisplay(bridge: TextureBridge, channels: Channels) {
   return {
     connect(rx: Parameters<Channels['attach']>[0]) {
-      let unmount: (() => void) | undefined
+      let resolveClosed!: (cause: CloseCause) => void
+      const closed = new Promise<CloseCause>(resolve => {
+        resolveClosed = resolve
+      })
       const listeners = new Set<(event: PreviewEvent) => void>()
+      let unmount: (() => void) | undefined
+      let terminal: PreviewEvent | 'closed' | undefined
+      const finish = (cause: CloseCause, error: string) => {
+        if (terminal) return
+        terminal = cause === 'closed' ? 'closed' : { kind: 'failure', error }
+        unmount?.()
+        resolveClosed(cause)
+        if (terminal !== 'closed') for (const listener of listeners) listener(terminal)
+        listeners.clear()
+      }
+      // attach can synchronously replay an earlier closure. Keep its cause
+      // for the first subscriber, before app-cast evicts the cached receiver.
+      const detach = channels.attach(rx, {
+        onFrame: lease => lease.release(),
+        onEvent(event) {
+          if (event.kind === 'error') {
+            for (const listener of listeners) listener(event)
+          } else if (event.kind === 'failure') finish('failed', event.error)
+          else if (event.kind === 'state' && event.channel.state === 'closed')
+            finish(event.channel.cause, event.channel.reason)
+        },
+      })
       return {
+        closed,
         onEvent(listener: (event: PreviewEvent) => void) {
-          listeners.add(listener)
+          if (!terminal) listeners.add(listener)
+          else if (terminal !== 'closed') listener(terminal)
           return () => listeners.delete(listener)
         },
         mount(element: HTMLElement, failed: (error: Error) => void) {
+          if (terminal) return () => {}
           const view = element.ownerDocument.defaultView
           if (!view || unmount) throw new Error('No preview target')
-          const fail = (error: Error) => {
-            if (!unmount) return
-            unmount()
-            if (!listeners.size) failed(error)
-            else for (const listener of listeners) listener({ kind: 'failure', error: error.message })
-          }
-          const binding = bindTexture(rx, bridge, viewport => channels.setViewport(rx, viewport), fail)
-          let detach: (() => void) | undefined
-          let stop: (() => void) | undefined
+          const binding = bindTexture(
+            rx,
+            bridge,
+            viewport => channels.setViewport(rx, viewport),
+            error => {
+              dispose()
+              failed(error)
+            },
+          )
+          const stop = observeTexturePosition(element, binding.update)
           const dispose = () => {
             if (unmount !== dispose) return
             unmount = undefined
-            mounted.delete(dispose)
             view.removeEventListener('pagehide', dispose)
-            stop?.()
-            detach?.()
+            stop()
             binding.drop()
           }
           unmount = dispose
-          try {
-            // attach() may synchronously replay an earlier closure or stream failure.
-            detach = channels.attach(rx, {
-              onFrame: lease => lease.release(),
-              onEvent(event) {
-                if (event.kind === 'error') {
-                  for (const listener of listeners) listener(event)
-                } else if (event.kind === 'failure') fail(new Error(event.error))
-                else if (event.kind === 'state' && event.channel.state === 'closed')
-                  fail(new Error(event.channel.reason))
-              },
-            })
-            if (!unmount) {
-              detach()
-              return dispose
-            }
-            stop = observeTexturePosition(element, binding.update)
-            view.addEventListener('pagehide', dispose)
-            mounted.add(dispose)
-            return dispose
-          } catch (error) {
-            dispose()
-            throw error
-          }
+          view.addEventListener('pagehide', dispose)
+          return dispose
         },
         async close() {
-          unmount?.()
-          listeners.clear()
+          detach()
+          finish('closed', 'Native channel closed.')
         },
       }
     },
@@ -299,7 +323,7 @@ function followPeer(ctx: PluginContext, bridge: TextureBridge, cast: boolean, ap
           local.provide('sidebarRight', castSidebar(scope))
           const peer = textureChannels(local.remote)
           local.effect(() => peer.dispose)
-          local.provide('frameForwarding', appCastDisplay(local, bridge, peer.channels))
+          local.provide('frameForwarding', appCastDisplay(bridge, peer.channels))
           return apply(local)
         })
         await child.await()
@@ -327,16 +351,15 @@ export function texturePluginAdapter(instanceId: string, bridge?: TextureBridge)
   if (!bridge) return undefined
   return async (id: string, module: unknown) => {
     const name = id.replace(/\/client$/u, '')
-    const cast = name === '@deepseek-ai/dsh-app-cast'
-    if (!cast && name !== '@deepseek-ai/dsh-cua') return module
+    const cast = name === APP_CAST_PLUGIN
+    if (!cast && name !== CUA_PLUGIN) return module
+    if (instanceId !== 'local') return cast ? module : adaptCuaWithoutPreview(module)
     const plugin = module as ClientPlugin
     if (typeof plugin?.apply !== 'function' || !Array.isArray(plugin.inject)) return module
-    if (instanceId !== 'local' && cast) return module
     return {
       ...plugin,
       inject: cast ? [...plugin.inject, 'remote.frameForwarding', 'uiSession'] : plugin.inject,
       apply(ctx: PluginContext, ...args: unknown[]) {
-        if (instanceId !== 'local') return plugin.apply(webShortcuts(ctx), ...args)
         return followPeer(ctx, bridge, cast, scope => plugin.apply(scope, ...args))
       },
     }
