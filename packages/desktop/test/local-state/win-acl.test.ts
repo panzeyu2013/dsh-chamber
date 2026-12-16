@@ -36,11 +36,12 @@ function missing(): never {
 
 test('buildIcaclsTightenArgs removes inheritance and grants the user full control', () => {
   assert.deepEqual(buildIcaclsTightenArgs('C:\\state\\dir', 'directory', 'alice'), [
-    'C:\\state\\dir', '/inheritance:r', '/grant:r', 'alice:(OI)(CI)F',
+    'C:\\state\\dir', '/inheritance:r', '/grant:r', 'alice:(OI)(CI)F', '/remove:g', '*S-1-5-32-544', '*S-1-5-18',
   ])
   assert.deepEqual(buildIcaclsTightenArgs('C:\\state\\secret.json', 'file', 'alice'), [
-    'C:\\state\\secret.json', '/inheritance:r', '/grant:r', 'alice:F',
+    'C:\\state\\secret.json', '/inheritance:r', '/grant:r', 'alice:F', '/remove:g', '*S-1-5-32-544', '*S-1-5-18',
   ])
+  assert.equal(buildIcaclsTightenArgs('private', 'file', 'SYSTEM').includes('*S-1-5-18'), false)
 })
 test('currentWindowsUserName prefers the process token over the spoofable USERNAME env', () => {
   // The process token (os.userInfo) is the primary identity source: a parent

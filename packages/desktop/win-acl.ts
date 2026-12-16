@@ -1,7 +1,7 @@
 /**
  * Windows ACL privacy tightening: win32 privacy cannot use a POSIX mode bit,
  * so owner-private state directories and secret files are tightened with
- * `icacls <target> /inheritance:r /grant:r "<user>:(OI)(CI)F|F"` and then
+ * icacls (drop inheritance and explicit system grants, grant the user) and then
  * verified by a second `icacls <target>` pass: ONLY the current user may hold
  * full control — inherited, deny and foreign-principal ACEs all fail the
  * allowlist, so a target that cannot be proven private is reported {ok:false},
@@ -181,7 +181,12 @@ export function buildIcaclsTightenArgs(
   userName: string,
 ): string[] {
   const principal = `${userName}:${kind === 'directory' ? '(OI)(CI)F' : 'F'}`
-  return [target, '/inheritance:r', '/grant:r', principal]
+  // A protected directory can retain explicit SYSTEM and Administrators
+  // grants after inheritance is removed. Remove only their allow entries by
+  // well-known SID, without clearing denies or relaxing the final allowlist.
+  const grants = ['*S-1-5-32-544']
+  if (userName.split('\\').at(-1)?.toLowerCase() !== 'system') grants.push('*S-1-5-18')
+  return [target, '/inheritance:r', '/grant:r', principal, '/remove:g', ...grants]
 }
 
 /** Split an icacls flag tail into its token set: parenthesized groups
