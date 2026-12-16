@@ -581,6 +581,9 @@ test('packaged app smoke requires hosted Windows and isolates the application en
   const env = smokeLaunchEnvironment(root, 17601, {
     Path: 'node-on-path',
     SystemRoot: 'C:/Windows',
+    COMPUTERNAME: 'smoke-vm',
+    PSModulePath: 'developer-modules',
+    HOMEPATH: 'developer-home',
     USERPROFILE: 'developer',
     LOCALAPPDATA: 'developer',
     DSH_CHAMBER_DSH_PATH: 'developer-custom-runtime',
@@ -592,6 +595,9 @@ test('packaged app smoke requires hosted Windows and isolates the application en
   })
   assert.equal(env.Path, 'node-on-path')
   assert.equal(env.SystemRoot, 'C:/Windows')
+  assert.equal(env.COMPUTERNAME, 'smoke-vm')
+  assert.equal(env.PSModulePath, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules')
+  assert.equal(env.HOMEDRIVE + env.HOMEPATH, env.USERPROFILE)
   assert.equal(env.USERPROFILE, join(root, 'home'))
   assert.equal(env.LOCALAPPDATA, join(root, 'local'))
   assert.equal(env.DSH_CHAMBER_CP_PORT, '17601')
@@ -614,11 +620,11 @@ test('packaged smoke reports only known startup marks and fixed failure categori
   const dir = mkdtempSync(join(tmpdir(), 'chamber-smoke-log-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   assert.equal(smokeDiagnostics(dir, 'secret', 'secret', 'secret'),
-    'stages=none host=unreachable page=not-checked error=none')
+    'stages=none host=unreachable page=not-checked error=none quit=none')
   write(join(dir, 'logs', 'shell.log'),
-    '[perf] boot when-ready +15ms\n[perf] boot sensitive-value +30ms\nERR_MODULE_NOT_FOUND private-file\n')
+    '[perf] boot when-ready +15ms\n[perf] boot sensitive-value +30ms\nERR_MODULE_NOT_FOUND private-file\n[shell] 退出清理链开始\n')
   assert.equal(smokeDiagnostics(dir, 'error', 'no-target'),
-    'stages=when-ready host=error page=no-target error=ERR_MODULE_NOT_FOUND')
+    'stages=when-ready host=error page=no-target error=ERR_MODULE_NOT_FOUND quit=started')
 })
 
 test('the packaged control plane and local DevTools use distinct ephemeral ports', async () => {

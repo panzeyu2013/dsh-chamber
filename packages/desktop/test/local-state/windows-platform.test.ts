@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -149,6 +149,16 @@ test('SSH 密码 store：win32 无 DPAPI 时拒绝新明文；旧明文保留可
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('isolated packaged desktop environment supports Windows process ownership queries', { skip: process.platform !== 'win32' }, async t => {
+  const smoke = await import(new URL('../../scripts/windows-app-smoke.mjs', import.meta.url).href)
+  const root = mkdtempSync(path.join(tmpdir(), 'chamber-isolated-process-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const env = smoke.smokeLaunchEnvironment(root, 17601, process.env)
+  for (const dir of [env.APPDATA, env.LOCALAPPDATA, env.USERPROFILE, env.TEMP]) mkdirSync(dir)
+  smoke.verifySmokeParent(env, process.pid, process.ppid)
+  assert.throws(() => smoke.verifySmokeParent(env, process.pid, process.pid), /live parent does not match/)
 })
 
 test('existing window close settings survive repeated reads without being quarantined', t => {

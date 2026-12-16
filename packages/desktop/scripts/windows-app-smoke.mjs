@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawn, execFile as execFileCallback } from 'node:child_process'
+import { spawn, spawnSync, execFile as execFileCallback } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join, resolve, win32 } from 'node:path'
@@ -35,13 +35,21 @@ export function smokeLaunchEnvironment(root, port, parent) {
   // Inherit only those facts. Release credentials, runtime overrides and node
   // debugging options must never become ambient authority inside the smoke.
   const keys =
-    /^(?:systemroot|windir|systemdrive|path|pathext|comspec|os|username|userdomain|processor_.+|number_of_processors|programdata|programfiles(?:\(x86\))?|programw6432|commonprogramfiles(?:\(x86\))?|commonprogramw6432)$/iu
+    /^(?:systemroot|windir|systemdrive|path|pathext|comspec|os|computername|username|userdomain|userdomain_roamingprofile|logonserver|sessionname|allusersprofile|public|processor_.+|number_of_processors|programdata|programfiles(?:\(x86\))?|programw6432|commonprogramfiles(?:\(x86\))?|commonprogramw6432)$/iu
+  // Windows PowerShell and its local CIM provider need the machine identity
+  // and system modules even when user data is redirected to a disposable home.
+  const home = join(root, 'home')
+  const drive = win32.parse(home).root.replace(/[\\/]$/u, '')
+  const system = Object.entries(parent).find(([key]) => key.toLowerCase() === 'systemroot')?.[1]
   return {
     ...Object.fromEntries(Object.entries(parent).filter(([key]) => keys.test(key))),
+    ...(system ? { PSModulePath: win32.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') } : {}),
     APPDATA: join(root, 'roaming'),
     LOCALAPPDATA: join(root, 'local'),
-    HOME: join(root, 'home'),
-    USERPROFILE: join(root, 'home'),
+    HOME: home,
+    USERPROFILE: home,
+    HOMEDRIVE: drive,
+    HOMEPATH: home.slice(drive.length),
     TEMP: join(root, 'tmp'),
     TMP: join(root, 'tmp'),
     DSH_CHAMBER_CP_PORT: String(port),
@@ -262,7 +270,33 @@ export function smokeDiagnostics(userData, host, renderer, failureCode) {
   const code = FAILURE_CODES.find(key => key === failureCode || log.includes(key)) ?? 'none'
   const state = ['stopped', 'starting', 'ready', 'degraded', 'restarting', 'error'].includes(host) ? host : 'unreachable'
   const page = ['no-target', 'no-response', 'loading', 'ready', 'fatal', 'boot-gap'].includes(renderer) ? renderer : 'not-checked'
-  return 'stages=' + (marks.join(',') || 'none') + ' host=' + state + ' page=' + page + ' error=' + code
+  const quit = log.includes('[shell] 退出清理超时') ? 'timeout'
+    : log.includes('[shell] 退出清理链完成') ? 'complete'
+    : log.includes('[shell] 退出清理链开始') ? 'started' : 'none'
+  return 'stages=' + (marks.join(',') || 'none') + ' host=' + state + ' page=' + page + ' error=' + code + ' quit=' + quit
+}
+
+// Check the live parent as well as the ledger. The app uses Windows PowerShell
+// and CIM again during shutdown. Run this in exactly the child's environment,
+// without reading or emitting any command line.
+export function verifySmokeParent(env, hostPid, ownerPid) {
+  const start = Date.now()
+  const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const check = spawnSync(powershell, [
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+    "$ErrorActionPreference = 'Stop'; " +
+    "$hostProcess = Get-CimInstance Win32_Process -Property ParentProcessId -Filter ('ProcessId=' + $env:CHAMBER_HOST_PID); " +
+    'if (!$hostProcess -or $hostProcess.ParentProcessId -ne [int]$env:CHAMBER_OWNER_PID) { exit 2 }',
+  ], {
+    env: { ...env, CHAMBER_HOST_PID: String(hostPid), CHAMBER_OWNER_PID: String(ownerPid) },
+    windowsHide: true,
+    timeout: 30_000,
+    stdio: 'ignore',
+  })
+  if (check.error?.code === 'ETIMEDOUT') throw new Error('isolated Windows CIM process query timed out')
+  if (check.status === 2) throw new Error('managed host live parent does not match its ledger')
+  if (check.status !== 0) throw new Error('isolated Windows CIM process query failed')
+  return Date.now() - start
 }
 
 // Ask the same trusted document we inspected to close its owning BrowserWindow.
@@ -320,11 +354,14 @@ async function forceCleanup(child, exited, root, env) {
     // Run the controller outside the isolated app profile. Never forward CI
     // credentials to the process inspecting the disposable VM.
     const profile = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      /^(?:userprofile|appdata|localappdata|homedrive|homepath|temp|tmp)$/iu.test(key),
+      /^(?:userprofile|appdata|localappdata|homedrive|homepath|home|temp|tmp)$/iu.test(key),
     ))
+    const controller = { ...env, ...profile, PSModulePath: join(psHome, 'Modules'), CHAMBER_SMOKE_ROOT: root }
+    // The controller queries only local processes. It never starts the app.
+    for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY']) delete controller[key]
     const cleanup = execFile(join(psHome, 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...env, ...profile, PSModulePath: join(psHome, 'Modules'), CHAMBER_SMOKE_ROOT: root },
-      timeout: 15_000,
+      env: controller,
+      timeout: 30_000,
       windowsHide: true,
     })
     // Windows PowerShell can wait for EOF on a redirected input pipe.
@@ -405,7 +442,8 @@ async function runWindowsAppSmoke(appDir) {
       () => 'timed out waiting for a ready, isolated managed dsh host',
     )
 
-    console.log('windows-app-smoke: local host ready and ownership verified')
+    const elapsed = verifySmokeParent(env, hostPid, child.pid)
+    console.log('windows-app-smoke: local host ready and ownership verified (CIM ' + elapsed + 'ms)')
     let last = null
     const mainPage = await poll(
       async () => {
