@@ -237,10 +237,10 @@ export async function bootCompiledControlPlane({ nodeBinary, entry, stateDir, ti
 /**
  * Load a compiled CJS preload inside node:vm with a stubbed `electron`.
  * @param {string} preloadSource - `dist/preload.cjs` contents.
- * @param {{ info?: object, onInvoke?: (channel: string, payload: unknown) => unknown }} [options] - stub behaviour.
- * @returns {{ exposed: Record<string, unknown>, invokes: { channel: string, payload: unknown }[], listeners: Map<string, Function>, context: object }} harness facts.
+ * @param {{ info?: object, onInvoke?: (channel: string, payload: unknown) => unknown, documentStart?: boolean }} [options] - stub behaviour.
+ * @returns {{ exposed: Record<string, unknown>, invokes: { channel: string, payload: unknown }[], listeners: Map<string, Function>, context: object, finishLoading: () => void }} harness facts.
  */
-export function loadPreloadInVm(preloadSource, { info = {}, onInvoke } = {}) {
+export function loadPreloadInVm(preloadSource, { info = {}, onInvoke, documentStart = false } = {}) {
   const exposed = {}
   const invokes = []
   const listeners = new Map()
@@ -255,6 +255,15 @@ export function loadPreloadInVm(preloadSource, { info = {}, onInvoke } = {}) {
       if (listeners.get(channel) === listener) listeners.delete(channel)
     },
   }
+  const ready = []
+  const root = {
+    lang: 'en',
+    dataset: {},
+    getAttribute(name) {
+      if (name === 'data-ds-theme-source' && documentStart) return 'dark'
+      return name === 'data-chamber-painted-source' ? 'local' : null
+    },
+  }
   const sandbox = {
     console,
     setTimeout,
@@ -262,17 +271,24 @@ export function loadPreloadInVm(preloadSource, { info = {}, onInvoke } = {}) {
     // Minimal DOM face for the document-level carriers (painted source, platform mark).
     document: {
       activeElement: null,
-      documentElement: {
-        lang: 'en',
-        dataset: {},
-        getAttribute(name) { return name === 'data-chamber-painted-source' ? 'local' : null },
+      readyState: documentStart ? 'loading' : 'complete',
+      documentElement: documentStart ? null : root,
+    },
+    window: {
+      addEventListener(name, fn) {
+        if (name === 'DOMContentLoaded') ready.push(fn)
       },
     },
-    MutationObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class {
+      observe(node) {
+        if (!node) throw new TypeError('MutationObserver.observe requires a Node')
+      }
+      disconnect() {}
+    },
     // The compiled preload reads process.platform for the desktop platform mark
     // (markDocumentPlatform) and process.isMainFrame for the carrier gate; the
     // vm has no host process.
-    process: { platform: process.platform, isMainFrame: true },
+    process: { platform: documentStart ? 'win32' : process.platform, isMainFrame: true },
     module: { exports: {} },
     require(specifier) {
       if (specifier === 'electron') {
@@ -290,7 +306,12 @@ export function loadPreloadInVm(preloadSource, { info = {}, onInvoke } = {}) {
   sandbox.exports = sandbox.module.exports
   vm.createContext(sandbox, { name: 'compiled-preload' })
   vm.runInContext(preloadSource, sandbox, { filename: 'dist/preload.cjs' })
-  return { exposed, invokes, listeners, context: sandbox }
+  function finishLoading() {
+    sandbox.document.documentElement = root
+    sandbox.document.readyState = 'interactive'
+    for (const listener of ready.splice(0)) listener()
+  }
+  return { exposed, invokes, listeners, context: sandbox, finishLoading }
 }
 
 /**
@@ -428,16 +449,27 @@ export async function runElectronArtifactSmoke({
       version: 'gate-fixture',
       platform: process.platform,
     }
-    const harness = await inspectPreloadSurface(readFileSync(preloadEntry, 'utf8'), { info })
+    const source = readFileSync(preloadEntry, 'utf8')
+    const early = await inspectPreloadSurface(source, { info: { ...info, platform: 'win32' }, documentStart: true })
+    assertFrozenDesktopCarrier(early.exposed.dshDesktop)
+    assertFrozenPreloadSurface(early.exposed.dshChamber)
+    if (!early.exposed.__DSH_HOST_PATHS__?.pathFor) throw new Error('missing host paths at document start')
+    const themes = () => early.invokes.filter(call => call.channel === 'dsh-chamber:native-theme-set')
+    if (themes().length !== 0) throw new Error('theme sent before document root exists')
+    early.finishLoading()
+    if (themes().length !== 1 || themes()[0].payload?.source !== 'dark') {
+      throw new Error('expected one initial native theme after DOMContentLoaded')
+    }
+    const harness = await inspectPreloadSurface(source, { info })
     const surface = assertFrozenPreloadSurface(harness.exposed.dshChamber, { expectedScalars: info })
-  const hostPaths = harness.exposed.__DSH_HOST_PATHS__
-  if (hostPaths === null || typeof hostPaths !== 'object' || typeof hostPaths.pathFor !== 'function') {
-    throw new Error(`compiled preload exposed no __DSH_HOST_PATHS__ carrier (got ${String(hostPaths)})`)
-  }
-  const hostPathProbe = hostPaths.pathFor({ name: 'probe.txt', size: 1 })
-  if (hostPathProbe !== '/probe/probe.txt') {
-    throw new Error(`__DSH_HOST_PATHS__.pathFor must return the host path (got ${String(hostPathProbe)})`)
-  }
+    const hostPaths = harness.exposed.__DSH_HOST_PATHS__
+    if (hostPaths === null || typeof hostPaths !== 'object' || typeof hostPaths.pathFor !== 'function') {
+      throw new Error(`compiled preload exposed no __DSH_HOST_PATHS__ carrier (got ${String(hostPaths)})`)
+    }
+    const hostPathProbe = hostPaths.pathFor({ name: 'probe.txt', size: 1 })
+    if (hostPathProbe !== '/probe/probe.txt') {
+      throw new Error(`__DSH_HOST_PATHS__.pathFor must return the host path (got ${String(hostPathProbe)})`)
+    }
     // The second world global: the upstream-parity dshDesktop carrier. The
     // gate asserts presence + protocolVersion + function members only; the key
     // set is owned by the desktop carrier surface test and the artifact bytes

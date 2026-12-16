@@ -2,10 +2,9 @@
  * Native artifact carriers for the open-in plugin. Upstream
  * `window.dshDesktop.fileActions` / `fileDrag` (apps/desktop/src/preload-app.ts,
  * @deepseek-ai/dsh-client-ui-file-actions/types, @deepseek-ai/dsh-util-file-drag)
- * take priority on every shell that exposes them; the Swift shell's
- * `window.dshChamber.artifactTransfer` A-bridge stays as the fallback and is
- * still the only carrier for Office Quick Look, which has no upstream
- * `dshDesktop` member.
+ * carry save and Windows drag. Swift drag uses the Blob URL carrier on
+ * `window.dshChamber.artifactTransfer`, which also provides Swift save fallback
+ * and Office Quick Look.
  */
 
 /** Upstream `FileSaveResult` (@deepseek-ai/dsh-client-ui-file-actions/types). */
@@ -113,6 +112,32 @@ function resolveSave(win: ArtifactCarrierWindow): ArtifactBridge['save'] | undef
 type DragOperations = Pick<ArtifactBridge, 'dragPrepare' | 'dragCancel' | 'dragStart' | 'dragRelease'>
 
 function resolveDrag(win: ArtifactCarrierWindow): DragOperations | undefined {
+  const transfer = win.dshChamber?.artifactTransfer
+  if (
+    transfer !== undefined &&
+    typeof transfer.dragPrepare === 'function' &&
+    typeof transfer.dragCancel === 'function' &&
+    typeof transfer.dragStart === 'function' &&
+    typeof transfer.dragRelease === 'function'
+  ) {
+    const prepare = transfer.dragPrepare
+    const cancel = transfer.dragCancel
+    const start = transfer.dragStart
+    const release = transfer.dragRelease
+    return {
+      dragPrepare: async ({ request, blob, name }) => {
+        const url = URL.createObjectURL(blob)
+        try {
+          return await prepare({ request, url, name })
+        } finally {
+          URL.revokeObjectURL(url)
+        }
+      },
+      dragCancel: request => cancel(request),
+      dragStart: handle => start(handle),
+      dragRelease: handle => release(handle),
+    }
+  }
   const fileDrag = win.dshDesktop?.fileDrag
   if (
     fileDrag !== undefined &&
@@ -141,32 +166,6 @@ function resolveDrag(win: ArtifactCarrierWindow): DragOperations | undefined {
         release(handle)
         return Promise.resolve()
       },
-    }
-  }
-  const transfer = win.dshChamber?.artifactTransfer
-  if (
-    transfer !== undefined &&
-    typeof transfer.dragPrepare === 'function' &&
-    typeof transfer.dragCancel === 'function' &&
-    typeof transfer.dragStart === 'function' &&
-    typeof transfer.dragRelease === 'function'
-  ) {
-    const prepare = transfer.dragPrepare
-    const cancel = transfer.dragCancel
-    const start = transfer.dragStart
-    const release = transfer.dragRelease
-    return {
-      dragPrepare: async ({ request, blob, name }) => {
-        const url = URL.createObjectURL(blob)
-        try {
-          return await prepare({ request, url, name })
-        } finally {
-          URL.revokeObjectURL(url)
-        }
-      },
-      dragCancel: request => cancel(request),
-      dragStart: handle => start(handle),
-      dragRelease: handle => release(handle),
     }
   }
   return undefined

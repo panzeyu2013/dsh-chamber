@@ -10,6 +10,7 @@
  * - `userActionKind === 'hostkey'` → hostKeyActionHint (P0-3: the repair surface is the
  *   fingerprint trust panel, never a password/URL hint — checked first so a gateway-over-ssh
  *   host-key failure does not tell the user to re-enter a token);
+ * - SSH transport failure class 'auth' → SSH credential hint for either target;
  * - kind 'gateway'   → gatewayAuthActionHint (URL/credentials are the repair surface — covers
  *   instance-level 401/403 too);
  * - transport 'http' → directActionHint (URL / reachability / dsh web profile);
@@ -42,11 +43,14 @@ export function actionHintKey(
   spec: Pick<SshInstanceSpec, 'kind' | 'transport'>,
   status: SshStatusProjection | undefined,
   phase: SshPhase | undefined,
+  sshPasswordSupported = true,
 ): SettingsConnectionsKey | null {
   if (status?.requiresUserAction !== true) return null
   if (!isUserActionPhase(phase)) return null
   if (status.userActionKind === 'hostkey') return 'hostKeyActionHint'
   if (status.userActionKind === 'environment') return 'environmentActionHint'
+  const sshAuthHint = sshPasswordSupported ? 'authActionHint' : 'sshKeyActionHint'
+  if (spec.transport === 'ssh' && status.userActionKind === 'auth') return sshAuthHint
   if (spec.kind === 'gateway') return 'gatewayAuthActionHint'
   if (spec.transport === 'http') return 'directActionHint'
   // dsh over SSH: the class discriminator decides the repair surface. An instance-auth failure
@@ -56,5 +60,5 @@ export function actionHintKey(
   // A previous-generation host is a generation mismatch only while the class stays 'endpoint';
   // a stale arm on another class must never overrule that class's repair hint.
   if (status.userActionKind === 'endpoint' && status.hostArm === 'previous') return 'generationActionHint'
-  return status.userActionKind === 'endpoint' ? 'endpointActionHint' : 'authActionHint'
+  return status.userActionKind === 'endpoint' ? 'endpointActionHint' : sshAuthHint
 }

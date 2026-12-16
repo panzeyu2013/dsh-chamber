@@ -61,6 +61,7 @@ export interface ConnectionFormModalProps {
   gatewayPasswordFieldId: string
   spkiFieldId: string
   sshPasswordFieldId: string
+  sshPasswordSupported: boolean
 }
 
 export function ConnectionFormModal({
@@ -87,6 +88,7 @@ export function ConnectionFormModal({
   gatewayPasswordFieldId,
   spkiFieldId,
   sshPasswordFieldId,
+  sshPasswordSupported,
 }: ConnectionFormModalProps): ReactNode {
   return (
     <Modal
@@ -118,7 +120,7 @@ export function ConnectionFormModal({
           {/* Target edit: the main-owned transaction refuses credential reuse and requires each stored dimension independently; warn before save. */}
           {(() => {
             const reentry = credentialReentryEdit(editing, draft)
-            return reentry.sshPassword || reentry.gatewayToken || reentry.gatewayPassword
+            return (sshPasswordSupported && reentry.sshPassword) || reentry.gatewayToken || reentry.gatewayPassword
           })() ? (
             <p className={clsx(css.warnHint, css.spanAll)} role="alert">
               {t('targetChangedHint')}
@@ -366,13 +368,17 @@ export function ConnectionFormModal({
                   </span>
                 )}
               </label>
-              {/* SSH transport authentication is independent of target authentication; gateway+ssh renders this field AND GatewayAuthFields. HTML 规范：清除按钮与输入框同处 label 会污染输入框可访问名称——故外层用 div。 */}
               <div className={clsx(css.field, css.spanAll)}>
                 <span className={css.fieldLabelRow}>
-                  <label className={css.fieldLabel} htmlFor={sshPasswordFieldId}>
-                    {t('fieldPassword')}
-                  </label>
-                  {editing !== null && editing !== 'new' && editing.transport === 'ssh' ? (
+                  {sshPasswordSupported ? (
+                    <label className={css.fieldLabel} htmlFor={sshPasswordFieldId}>
+                      {t('fieldPassword')}
+                    </label>
+                  ) : null}
+                  {editing !== null &&
+                  editing !== 'new' &&
+                  editing.transport === 'ssh' &&
+                  (sshPasswordSupported || editing.sshPasswordSet === true) ? (
                     <button
                       type="button"
                       className={css.clearPassword}
@@ -384,25 +390,27 @@ export function ConnectionFormModal({
                     </button>
                   ) : null}
                 </span>
-                <input
-                  id={sshPasswordFieldId}
-                  className={css.input}
-                  type="password"
-                  value={draft.password}
-                  maxLength={MAX_SSH_PASSWORD_CHARS}
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  placeholder={t('fieldPasswordPlaceholder')}
-                  onChange={event => {
-                    setDraft({ ...draft, password: event.target.value })
-                  }}
-                />
+                {sshPasswordSupported ? (
+                  <input
+                    id={sshPasswordFieldId}
+                    className={css.input}
+                    type="password"
+                    value={draft.password}
+                    maxLength={MAX_SSH_PASSWORD_CHARS}
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    placeholder={t('fieldPasswordPlaceholder')}
+                    onChange={event => {
+                      setDraft({ ...draft, password: event.target.value })
+                    }}
+                  />
+                ) : null}
                 {fieldErrors.password === undefined ? null : (
                   <span className={css.error} role="alert">
                     {fieldErrors.password}
                   </span>
                 )}
-                <span className={css.dim}>{t('passwordHint')}</span>
+                <span className={css.dim}>{t(sshPasswordSupported ? 'passwordHint' : 'sshKeyHint')}</span>
               </div>
               {draft.kind === 'gateway' ? (
                 <div className={css.spanContents}>

@@ -511,7 +511,7 @@ test('DesktopSshSurface matches the GOLDEN baseline — a method deleted from AL
     'config_list', 'connect', 'delete_connection', 'disconnect', 'gateway_plugin_sync', 'host_key_probe', 'host_key_trust', 'instances_get',
     'instances_health', 'is_active', 'local_plugin_list',
     'logs', 'logs_clear', 'onInstancesChanged',
-    'onStatusChanged', 'plugin_list', 'restart_service', 'reverify', 'seed_host_graph',
+    'onStatusChanged', 'plugin_list', 'recoveryHint', 'restart_service', 'reverify', 'rosterSnapshot', 'seed_host_graph',
     'save_connection', 'set_gateway_password', 'set_gateway_token', 'set_password', 'start_service',
     'status', 'stop_service',
   ].sort()

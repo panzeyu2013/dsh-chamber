@@ -75,7 +75,7 @@ pnpm run build:renderer
 swift run --package-path macos DSHChamber
 ```
 
-Debug the Windows Electron desktop UI from the repository root on Windows 11 x64; the dev entry materializes the Electron binary on demand, builds renderer/preload artifacts, and uses a separate `.dev-user-data` directory. [Windows Electron development and debugging](../packages/desktop/README.md)
+On Windows 11 x64, run `pnpm run dev:desktop` from the repository root. The launcher prepares Electron, the shared runtime modules and seed packages as needed, builds missing renderer and preload artifacts, and uses a separate `.dev-user-data` directory. Use `pnpm run dev:desktop --build` to rebuild both the renderer and preload. If no local dsh workspace is runnable, run `pnpm run build:desktop` first to prepare the bundled workspace. [Windows Electron development and debugging](../packages/desktop/README.md)
 
 ```bash
 pnpm run dev:desktop

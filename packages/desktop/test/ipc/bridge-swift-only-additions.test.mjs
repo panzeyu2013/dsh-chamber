@@ -136,6 +136,7 @@ test('the committed artifact transfer namespace exposes only Swift invoke channe
     ['dsh-chamber:artifact-drag-release', 'invoke'],
     ['dsh-chamber:artifact-office-preview', 'invoke'],
     ['dsh-chamber:artifact-office-preview-close', 'invoke'],
+    ['dsh-chamber:artifact-clipboard-image', 'invoke'],
   ])
 })
 
@@ -299,7 +300,7 @@ test('parseDshDesktopCarrierDomains accepts double-quoted rows but rejects a par
 
 test('the shape gate agrees on the committed Swift-only surfaces', () => {
   const swiftOnly = loadSwiftOnlyAdditions()
-  assert.equal(swiftOnly.length, 15, 'browser 10 条 + sessionTodoMenu 2 条迁出后白名单只剩 15 条 Swift-only 通道')
+  assert.equal(swiftOnly.length, 14)
   assert.equal(swiftOnly.some(entry => entry.namespace === 'browser'), false)
   assert.equal(swiftOnly.some(entry => entry.namespace === 'sessionTodoMenu'), false)
   assert.deepEqual(swiftOnly.filter(entry => entry.namespace === 'sharedTexture')

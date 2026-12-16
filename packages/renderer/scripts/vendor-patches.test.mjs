@@ -2628,7 +2628,6 @@ test('the review file actions carry the per-entry base path (executed patched co
         React,
         css: {},
         diffCss: {},
-        useCallback: callback => callback,
         useState: (initial) => [initial, () => {}],
         useEffect: () => {},
         useMemo: (factory) => factory(),
@@ -6633,7 +6632,7 @@ test('official web account login closure patches are local-only and open the aut
     `const openChamberAuthorizeUrl = (view: AccountUpdate['state'] | undefined): void => {`,
     `if (chamberInstanceId !== 'local' || !desktop) return`,
     `window.open(destination, '_blank', 'noopener,noreferrer')`,
-    `attempt.id === openedAuthorizeAttempt`,
+    `openedAuthorizeAttempts.has(attempt.id)`,
     `if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return`,
     `openChamberAuthorizeUrl(view)`,
   ]) assert.ok(accountPatched.code.includes(marker), marker)
@@ -6652,6 +6651,101 @@ test('official web account login closure patches are local-only and open the aut
     `const chamberLocalOnboarding = chamberInstanceId === 'local'`,
     `getSnapshot: () => (!nativeShell || chamberLocalOnboarding) && (config.credentialOnboarding.get() ?? ABSENT_CREDENTIAL_ONBOARDING)`,
   ]) assert.ok(modelsPatched.code.includes(marker), marker)
+})
+
+test('Chamber local sign-in requests the Web callback, opens each attempt once and allows retry after a failed callback', async () => {
+  const source = readFileSync(FILES.account, 'utf8')
+  const patched = applyVendorPatches(IDS.accountReal, source)
+  assert.ok(patched)
+  const callbackOrigin = 'http://127.0.0.1:17520'
+  const waiting = id => ({
+    attempt: { id, phase: 'waiting-browser', authorizeUrl: 'https://platform.example/authorize/' + id },
+  })
+  const makeHarness = (code, instanceId) => {
+    const calls = []
+    const opened = []
+    const openFrame = code.includes('const openChamberAuthorizeUrl') ? evaluateSlice(code, {
+      from: '  const openedAuthorizeAttempts',
+      to: '\n  const listeners =',
+      binding: 'openChamberAuthorizeUrl',
+      params: {
+        chamberInstanceId: instanceId, desktop: true, URL,
+        ctx: { theme: { getTheme: () => ({ active: { colorScheme: 'dark' } }) } },
+        authorizeUrlWithTheme: url => url,
+        window: { open: (...args) => opened.push(args) },
+      },
+    }) : () => {}
+    let view = waiting('first')
+    const start = evaluateSlice(code.replace('    },\n    async cancel(id)', '    }\n    async cancel(id)').replace('    async start() {', '    async function start() {'), {
+      from: '    async function start() {',
+      to: '\n    async cancel(id)',
+      binding: 'start',
+      params: {
+        chamberAccountLocal: instanceId === 'local', desktop: true, snapshot: {}, publish: () => {},
+        globalThis: { __DSH_TRANSPORT__: { streamBaseUrl: 'http://127.0.0.1:9999/stream' } },
+        client: locale => ({ locale }), window: { location: { origin: callbackOrigin } },
+        openChamberAuthorizeUrl: openFrame,
+        ctx: {
+          locale: { getSnapshot: () => ({ active: 'en' }) },
+          remote: { account: { startSignIn: async (...args) => {
+            calls.push(args)
+            return { ok: true, value: view }
+          } } },
+        },
+      },
+    })
+    return { start, calls, opened, openFrame, setView: next => { view = next } }
+  }
+
+  const hostSource = readFileSync(new URL(
+    '../../../vendor/harness-checkout/packages/account/deepseek-account/src/index.ts', import.meta.url,
+  ), 'utf8')
+  const finishFailedCallback = evaluateSlice(hostSource.replace('  private finishFailedCallback(', '  function finishFailedCallback('), {
+    from: '  function finishFailedCallback(',
+    to: '\n}\nexport default DeepSeekAccount',
+    binding: 'finishFailedCallback',
+    params: { randomBytes: count => Buffer.alloc(count) },
+  })
+  const failedCallback = loginSource => {
+    const reply = {}
+    const callback = {
+      writeHead: (status, headers) => { Object.assign(reply, { status, headers }); return callback },
+      end: html => { reply.html = html },
+    }
+    finishFailedCallback({ loginSource, locale: 'en_US', callback })
+    return reply
+  }
+
+  const upstream = makeHarness(source, 'local')
+  await upstream.start()
+  assert.equal(failedCallback(upstream.calls[0][2]).status, 204)
+
+  const local = makeHarness(patched.code, 'local')
+  local.openFrame(waiting('first'))
+  await local.start()
+  assert.deepEqual(local.calls[0], [{ locale: 'en' }, callbackOrigin, 'web'])
+  assert.deepEqual(local.opened, [['https://platform.example/authorize/first', '_blank', 'noopener,noreferrer']])
+  const failed = failedCallback(local.calls[0][2])
+  assert.equal(failed.status, 200)
+  assert.match(failed.html, /Sign-in failed.*try again/)
+  local.setView(waiting('retry'))
+  await local.start()
+  local.openFrame(waiting('first'))
+  local.openFrame(waiting('retry'))
+  local.openFrame({ attempt: { id: 'retry', phase: 'succeeded' } })
+  assert.deepEqual(local.calls[1], local.calls[0])
+  assert.deepEqual(local.opened.map(args => args[0]), [
+    'https://platform.example/authorize/first',
+    'https://platform.example/authorize/retry',
+  ])
+
+  for (const id of ['ssh-box', 'http-box', undefined]) {
+    const remote = makeHarness(patched.code, id)
+    remote.openFrame(waiting('remote'))
+    await assert.rejects(remote.start(), /unavailable for a remote source/)
+    assert.deepEqual(remote.calls, [])
+    assert.deepEqual(remote.opened, [])
+  }
 })
 
 test('F17 ui-file-drag adds the local sourceId only to native resource requests from the local instance', async () => {

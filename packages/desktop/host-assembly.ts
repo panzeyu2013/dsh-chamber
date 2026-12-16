@@ -199,7 +199,6 @@ export interface HostAssembly {
     localRunning: boolean
     updateDownloadReady: boolean
   }
-  setRecoveryFocus(id: string | null): void
   reconnectStaleTransports(): void
   /** 宿主统一尝试调度器（startup/added/wake；按事实提交建连意图；永不 reject）。 */
   runHostAttempts(options: HostAttemptOptions): Promise<void>
@@ -858,6 +857,12 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     if (deps.edges.mainWindowAlive()) deps.edges.rendererPush(IPC_CHANNELS.RUNTIME_STATE_CHANGED, state)
   })
 
+  const recoverStaleTransports = () => reconnectStaleTransports(transportManager, deps.isQuitting, console.warn, logTag)
+  const reverifyAllTransports = () => {
+    if (deps.isQuitting()) return
+    transportManager?.reverifyAll()
+  }
+
   const ctx: ShellAssemblyCtx = {
     hostFacts: {
       flavor: deps.hostFacts.flavor,
@@ -878,6 +883,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
     setDebugMode: enabled => deps.setDebugMode(enabled),
     isQuitting: () => deps.isQuitting(),
     transportManager: sm,
+    reconnectStaleTransports: recoverStaleTransports,
+    reverifyAllTransports,
     audit,
     hostKey: hostKeyGuard,
     gatewaySessions,
@@ -1107,18 +1114,8 @@ export async function createHostAssembly(deps: HostAssemblyDeps): Promise<HostAs
       }
     },
     quitFacts,
-    setRecoveryFocus: id => transportManager?.setRecoveryFocus(id),
-    reconnectStaleTransports: () =>
-      reconnectStaleTransports(
-        transportManager,
-        deps.isQuitting,
-        (message, error) => console.warn(message, error),
-        logTag,
-      ),
+    reconnectStaleTransports: recoverStaleTransports,
+    reverifyAllTransports,
     runHostAttempts: (options: HostAttemptOptions) => runHostAttempts(hostAttemptDeps(), options),
-    reverifyAllTransports: () => {
-      if (deps.isQuitting()) return
-      transportManager?.reverifyAll()
-    },
   }
 }

@@ -113,21 +113,11 @@ export function isForwardConsumer(value: unknown): value is ForwardConsumer {
   return typeof value === 'string' && FORWARD_CONSUMER_PATTERN.test(value)
 }
 
-/**
- * Best-effort per-record frame failure projection (wire mirror; diagnostic face
- * kept in wire v3): the Windows Electron main observes a child-frame load failure
- * for the record's alias origin and exposes the classification here. `null` =
- * unknown; never page content or stderr text.
- */
+// Wire v3 still accepts this optional legacy field. Native guests report failures per tab.
 export const FORWARD_FRAME_ERRORS = ['blocked_by_response', 'certificate_error', 'load_failed', 'timeout'] as const
 
 /** Frame-failure classification as a TS union. */
 export type ForwardFrameError = (typeof FORWARD_FRAME_ERRORS)[number]
-
-/** Narrow an untrusted value to a frame-failure classification. */
-export function isForwardFrameError(value: unknown): value is ForwardFrameError {
-  return typeof value === 'string' && (FORWARD_FRAME_ERRORS as readonly string[]).includes(value)
-}
 
 /** The fixed remote loopback target of v1. */
 export const FORWARD_TARGET_HOST = '127.0.0.1'
@@ -209,10 +199,7 @@ export interface ForwardRecord {
   readonly createdAt: number
   readonly updatedAt: number
   readonly boundAt: number | null
-  /**
-   * Best-effort iframe failure projection (v2): main observes a child-frame load
-   * failure for this record's alias origin; absent/null means unknown.
-   */
+  /** Optional compatibility field for older forward records. */
   readonly frameError?: ForwardFrameError | null
 }
 
@@ -709,32 +696,6 @@ export class RemoteForwardManager {
       .map(record => record.id)
     await Promise.all(ids.map(id => this.#releaseRecord(id).catch(() => 'closed' as const)))
     return ids.length
-  }
-
-  /**
-   * v2 iframe failure projection (Electron did-fail-load / the bounded load
-   * deadline): patch every live record whose alias origin matches `url`.
-   * Returns the number of patched records. Main-only; no URL or page text is
-   * ever stored.
-   */
-  noteFrameErrorForUrl(url: string, frameError: ForwardFrameError | null): number {
-    if (typeof url !== 'string') return 0
-    if (frameError !== null && !isForwardFrameError(frameError)) return 0
-    let origin: string
-    try {
-      origin = new URL(url).origin
-    } catch {
-      return 0
-    }
-    let patched = 0
-    for (const record of this.#records.values()) {
-      if (record.state === 'closed') continue
-      const recordOrigin = record.scheme + '://' + record.aliasHost + ':' + String(record.localPort)
-      if (recordOrigin !== origin) continue
-      this.#patch(record.id, { frameError })
-      patched += 1
-    }
-    return patched
   }
 
   /** Per-source snapshot (poll face; v1 has no push channel). */
@@ -1288,7 +1249,7 @@ export class RemoteForwardManager {
       }
       if (outcome === 'bound' && internal.exit === null) {
         if (socket !== undefined) internal.listener?.activate(socket.path)
-        this.#patch(id, { state: 'bound', stale: false, error: null, boundAt: this.#now(), frameError: null })
+        this.#patch(id, { state: 'bound', stale: false, error: null, boundAt: this.#now() })
         this.#authFailures.delete(source.sourceId)
         this.#authCooldownUntil.delete(source.sourceId)
         // v2: a successful (re)bind ends the incident, so the reconnect budget

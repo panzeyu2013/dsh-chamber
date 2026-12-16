@@ -149,6 +149,10 @@
       "key": "ARTIFACT_OFFICE_PREVIEW_CLOSE"
     },
     {
+      "channel": "dsh-chamber:artifact-clipboard-image",
+      "key": "ARTIFACT_CLIPBOARD_IMAGE"
+    },
+    {
       "channel": "dsh-chamber:session-todo-menu-publish",
       "key": "SESSION_TODO_MENU_PUBLISH"
     },
@@ -380,8 +384,8 @@
     }
   ],
   "counts": {
-    "invoke": 78,
+    "invoke": 79,
     "push": 16,
-    "total": 94
+    "total": 95
   }
 }

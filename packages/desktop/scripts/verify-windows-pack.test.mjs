@@ -16,6 +16,7 @@ import {
   verifyWindowsPack,
   verifyWindowsSigner,
 } from './verify-windows-pack.mjs'
+import { assertSmokeRunner, CHECK_PAGE, discoverSmokeTarget, rendererReady, smokeLaunchEnvironment, smokePorts } from './windows-app-smoke.mjs'
 import { planWindowsSigningPreflight } from './windows-signing-preflight.mjs'
 import { NATIVE_TEXTURE_NAMES, inspectPeFile, isAllowedWindowsRuntimePe, nativeTextureRecord, peMachine, sha256Hex } from './native-texture-records.mjs'
 import {
@@ -567,4 +568,127 @@ test('verify-windows-pack CLI exits 0 for a valid tree and 1 for a missing paylo
   const bad = spawnSync(process.execPath, [script, broken.appDir, '--unsigned'], { encoding: 'utf8' })
   assert.equal(bad.status, 1, bad.stdout + bad.stderr)
   assert.match(bad.stderr, /missing packaged office skill asset/)
+})
+
+
+test('packaged app smoke requires hosted Windows and isolates the application environment', () => {
+  const vm = { GITHUB_ACTIONS: 'true', CHAMBER_SMOKE_RUNNER: 'github-hosted', RUNNER_TEMP: 'C:/runner/temp' }
+  assert.throws(() => assertSmokeRunner('linux', vm), /disposable GitHub-hosted Windows runner/)
+  assert.throws(() => assertSmokeRunner('win32', { ...vm, CHAMBER_SMOKE_RUNNER: 'self-hosted' }), /disposable/)
+  assert.throws(() => assertSmokeRunner('win32', { ...vm, RUNNER_TEMP: '.' }), /disposable/)
+  assert.doesNotThrow(() => assertSmokeRunner('win32', vm))
+  const root = join('runner', 'chamber-profile')
+  const env = smokeLaunchEnvironment(root, 17601, {
+    Path: 'node-on-path',
+    SystemRoot: 'C:/Windows',
+    USERPROFILE: 'developer',
+    LOCALAPPDATA: 'developer',
+    DSH_CHAMBER_DSH_PATH: 'developer-custom-runtime',
+    GITHUB_TOKEN: 'release-secret',
+    WIN_CSC_KEY_PASSWORD: 'release-secret',
+    NODE_OPTIONS: '--inspect',
+    ELECTRON_RUN_AS_NODE: '1',
+    HTTPS_PROXY: 'https://user:password@remote.test',
+  })
+  assert.equal(env.Path, 'node-on-path')
+  assert.equal(env.SystemRoot, 'C:/Windows')
+  assert.equal(env.USERPROFILE, join(root, 'home'))
+  assert.equal(env.LOCALAPPDATA, join(root, 'local'))
+  assert.equal(env.DSH_CHAMBER_CP_PORT, '17601')
+  assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:9')
+  for (const key of ['DSH_CHAMBER_DSH_PATH', 'GITHUB_TOKEN', 'WIN_CSC_KEY_PASSWORD', 'NODE_OPTIONS', 'ELECTRON_RUN_AS_NODE']) {
+    assert.equal(env[key], undefined, key)
+  }
+})
+
+test('the packaged control plane and local DevTools use distinct ephemeral ports', async () => {
+  const { port, debugPort } = await smokePorts()
+  assert.notEqual(port, debugPort)
+  for (const value of [port, debugPort]) assert.ok(Number.isInteger(value) && value > 0 && value <= 65535)
+})
+
+test('packaged app smoke only opens the expected local main-page DevTools socket', () => {
+  const origin = 'http://127.0.0.1:17601'
+  const port = 17602
+  const page = {
+    type: 'page',
+    url: origin + '/',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:17602/devtools/page/ABC-123',
+  }
+  const decoys = [
+    { ...page, url: 'https://platform.example/' },
+    { ...page, type: 'iframe' },
+    { ...page, webSocketDebuggerUrl: 'ws://outside.test:17602/devtools/page/ABC-123' },
+    { ...page, webSocketDebuggerUrl: 'ws://127.0.0.1:17603/devtools/page/ABC-123' },
+    { ...page, webSocketDebuggerUrl: 'ws://127.0.0.1:17602/devtools/browser/ABC-123' },
+  ]
+  assert.equal(discoverSmokeTarget(decoys, origin, port), null)
+  assert.equal(discoverSmokeTarget([...decoys, page], origin, port), page.webSocketDebuggerUrl)
+})
+
+test('packaged app smoke requires the mounted visible local instance after host readiness', async () => {
+  const runProbe = new Function('window', 'document', 'performance', 'location', 'return ' + CHECK_PAGE)
+  const location = { origin: 'http://127.0.0.1:17601' }
+  let invoked = 0
+  let duringIpc = () => {}
+  const window = {
+    dshDesktop: {},
+    __DSH_HOST_PATHS__: { pathFor: () => '' },
+    dshChamber: {
+      controlPlaneUrl: location.origin,
+      desktopSsh: { instances_health: async () => {
+        invoked++
+        duringIpc()
+        return { degraded: false, rosterIncomplete: false, privateValue: 'fixture-data' }
+      } },
+    },
+  }
+  const shell = {
+    childElementCount: 1, inert: false, checkVisibility: () => true,
+    getBoundingClientRect: () => ({ width: 640, height: 480 }),
+  }
+  const inView = new Map([[':scope > .instance-shell', shell]])
+  const view = { querySelector: selector => inView.get(selector) ?? null }
+  const active = '.instance-view[data-instance="local"][data-chamber-shell-ready]'
+  const inRoot = new Map()
+  const root = { querySelector: selector => inRoot.get(selector) ?? null }
+  const document = { visibilityState: 'visible', getElementById: () => root }
+  const performance = { getEntriesByName: () => [{}] }
+  const probe = () => runProbe(window, document, performance, location)
+  assert.equal(rendererReady(null), false)
+  inRoot.set(':scope > .dsh-boot', {})
+  assert.equal(rendererReady(await probe()), false)
+  inRoot.clear()
+  assert.equal(rendererReady(await probe()), false)
+  inRoot.set(active, view)
+  for (const [selector, reason] of [['.fatal', /fatal/u], ['.boot-gap-layer', /boot-gap/u]]) {
+    inRoot.set(selector, {})
+    const blocked = await probe()
+    assert.equal(blocked.painted, false)
+    assert.throws(() => rendererReady(blocked), reason)
+    inRoot.delete(selector)
+  }
+  inView.set(':scope > .instance-loading', {})
+  assert.equal(rendererReady(await probe()), false)
+  inView.delete(':scope > .instance-loading')
+  for (const patch of [
+    { childElementCount: 0 }, { inert: true }, { checkVisibility: () => false },
+    { getBoundingClientRect: () => ({ width: 640, height: 0 }) },
+  ]) {
+    inView.set(':scope > .instance-shell', { ...shell, ...patch })
+    assert.equal(rendererReady(await probe()), false)
+  }
+  assert.equal(invoked, 0)
+  inView.set(':scope > .instance-shell', shell)
+  const ready = await probe()
+  assert.deepEqual(ready, { page: 'ready', painted: true, desktop: true, hostPaths: true, chamber: true, ipc: true })
+  assert.equal(rendererReady(ready), true)
+  duringIpc = () => inRoot.set('.fatal', {})
+  const failed = await probe()
+  assert.throws(() => rendererReady(failed), /fatal/u)
+  inRoot.clear()
+  inRoot.set(active, view)
+  delete window.__DSH_HOST_PATHS__
+  assert.equal(rendererReady(await probe()), false)
+  assert.equal(invoked, 2)
 })

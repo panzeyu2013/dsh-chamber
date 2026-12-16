@@ -8,8 +8,9 @@ import type { DesktopSshSurface, SshInstanceSpec, SshStatusProjection } from '..
 export async function loadConnectionSnapshot(bridge: DesktopSshSurface) {
   const health = await bridge.rosterSnapshot?.()
   if (health?.degraded) throw new Error(health.reason ?? 'Connection registry unavailable')
-  if (health?.snapshot?.version === 1) return health.snapshot
-  return { instances: await bridge.instances_get(), status: undefined }
+  const sshPasswordSupported = health?.sshPasswordSupported
+  if (health?.snapshot?.version === 1) return { ...health.snapshot, sshPasswordSupported }
+  return { instances: await bridge.instances_get(), status: undefined, sshPasswordSupported }
 }
 
 /** React callbacks, bridge subscriptions and asynchronous reads all see the same

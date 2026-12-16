@@ -72,7 +72,15 @@ test('renderer save filters all four target/transport combinations into one main
     { kind: 'gateway', transport: 'http', expected: { gatewayToken: 'gateway-token', gatewayPassword: 'gateway-password' } },
     { kind: 'gateway', transport: 'ssh', expected: { sshPassword: 'ssh-secret', gatewayToken: 'gateway-token', gatewayPassword: 'gateway-password' } },
   ]
-  for (const entry of cases) {
+  for (const entry of [
+    ...cases.map(entry => ({ ...entry, sshPasswordSupported: true })),
+    { kind: 'dsh', transport: 'ssh', expected: {}, sshPasswordSupported: false } as const,
+    {
+      kind: 'gateway', transport: 'ssh',
+      expected: { gatewayToken: 'gateway-token', gatewayPassword: 'gateway-password' },
+      sshPasswordSupported: false,
+    } as const,
+  ]) {
     const bridge = connectionBridge()
     const input: SshInstanceInput = {
       id: 'combo', label: 'Combo', kind: entry.kind, transport: entry.transport,
@@ -80,7 +88,7 @@ test('renderer save filters all four target/transport combinations into one main
     }
     const result = await saveHostWithConnectionCredentials(bridge, null, input, {
       sshPassword: 'ssh-secret', token: 'gateway-token', password: 'gateway-password',
-    })
+    }, entry.sshPasswordSupported)
     assert.equal(result.ok, true, `${entry.kind}+${entry.transport}`)
     assert.deepEqual(bridge.calls, [{ previousId: null, input, credentials: entry.expected }], `${entry.kind}+${entry.transport}`)
   }
@@ -95,7 +103,7 @@ test('gateway+ssh edit submits both auth layers once and forwards a loud main ro
   })
   const result = await saveHostWithConnectionCredentials(bridge, existing.id, edited, {
     sshPassword: 'new-ssh', token: 'new-token', password: 'new-gateway-password',
-  })
+  }, true)
   assert.deepEqual(result, { ok: false, instances: [existing], error: 'main transaction rolled back', metadataCommitted: false })
   assert.deepEqual(bridge.calls, [{
     previousId: existing.id,

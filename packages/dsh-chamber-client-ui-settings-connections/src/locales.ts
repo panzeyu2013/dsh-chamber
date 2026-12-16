@@ -154,8 +154,10 @@ export const zh = {
   fieldUserPlaceholder: '默认使用本机用户名',
   fieldPassword: 'SSH 密码（可选）',
   fieldPasswordPlaceholder: '留空 = 使用密钥 / ssh-agent',
-  passwordHint:
-    '密码保存在本机安全存储：Electron 用系统钥匙串（safeStorage，无钥匙串时拒绝新保存）；Swift 壳无钥匙串适配时按本机 0600 文件保存。v1 不支持 keyboard-interactive/2FA，请使用 SSH 密钥。',
+  passwordHint: '密码保存在本机 0600 文件中。keyboard-interactive 和双因素认证需改用 SSH 密钥。',
+  sshKeyHint: '请使用 SSH 密钥或 ssh-agent 验证 SSH 连接。',
+  sshKeyActionHint: 'SSH 认证失败。请检查此主机的 SSH 密钥或 ssh-agent 配置后重试。',
+  validationClearSshPassword: '请先清除已保存的 SSH 密码，再修改 SSH 目标。',
   passwordClear: '清除密码',
   environmentActionHint: 'SSH 可执行文件不可用或不可执行：请检查 PATH / 安装位置 / 权限（不是主机密钥或密码问题）。',
   authActionHint:
@@ -517,7 +519,10 @@ export const en: Record<SettingsConnectionsKey, string> = {
   fieldPassword: 'SSH password (optional)',
   fieldPasswordPlaceholder: 'Leave empty to use a key / ssh-agent',
   passwordHint:
-    'Stored in local secure storage: Electron uses the OS keychain (safeStorage; new saves are refused without one); the Swift shell falls back to a 0600 file when it has no keychain adapter. v1 does not support keyboard-interactive/2FA — use an SSH key.',
+    'Saved in a local file with 0600 permissions. Use an SSH key for hosts that require keyboard-interactive authentication or two-factor authentication.',
+  sshKeyHint: 'Use an SSH key or ssh-agent to authenticate the SSH connection.',
+  sshKeyActionHint: 'SSH authentication failed. Check this host’s SSH key or ssh-agent configuration and try again.',
+  validationClearSshPassword: 'Clear the saved SSH password before changing the SSH target.',
   passwordClear: 'Clear password',
   environmentActionHint:
     'The ssh executable is missing or not executable: check PATH / installation / permissions (not a host key or password problem).',

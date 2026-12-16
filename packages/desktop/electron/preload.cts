@@ -399,6 +399,10 @@ export interface DesktopSshSurface {
    *  roster gate, and an incomplete (row-dropping) load's partial roster must
    *  not retire its durable unread keys. */
   instances_health(): Promise<SshInstancesHealth>
+  rosterSnapshot(): Promise<SshInstancesHealth & {
+    sshPasswordSupported?: boolean
+    snapshot?: { version: 1; instances: SshInstanceSpec[]; status: Record<string, SshStatusProjection | null> }
+  }>
   /** Exact id-addressed main-owned delete; an absent id is an idempotent no-op. */
   delete_connection(id: string): Promise<SshInstanceSpec[]>
   /** Main-owned registry + write-only credential transaction. */
@@ -428,6 +432,7 @@ export interface DesktopSshSurface {
   connect(id: string): Promise<SshStatusProjection | null>
   disconnect(id: string): Promise<SshStatusProjection | null>
   status(id: string): Promise<SshStatusProjection | null>
+  recoveryHint(id: string | null, reason: 'selection' | 'online' | 'foreground', expectedOwner?: string): Promise<SshStatusProjection | null | void>
   /** On-demand ready-state re-verification (user activation of a source/
    *  session): main runs one identity probe for a READY transport and
    *  returns the fresh status projection. */
@@ -1159,6 +1164,7 @@ function desktopSshApi(): DesktopSshSurface {
   return {
     instances_get: () => ipcRenderer.invoke('desktop_ssh_instances_get'),
     instances_health: () => ipcRenderer.invoke('desktop_ssh_instances_health'),
+    rosterSnapshot: () => ipcRenderer.invoke('desktop_ssh_roster_snapshot'),
     delete_connection: id => ipcRenderer.invoke('desktop_ssh_delete_connection', { id }),
     save_connection: (previousId, input, credentials) => ipcRenderer.invoke('desktop_ssh_save_connection', { previousId, input, credentials }),
     set_password: (id, password) => ipcRenderer.invoke('desktop_ssh_set_password', { id, password }),
@@ -1169,6 +1175,8 @@ function desktopSshApi(): DesktopSshSurface {
     connect: id => ipcRenderer.invoke('desktop_ssh_connect', { id }),
     disconnect: id => ipcRenderer.invoke('desktop_ssh_disconnect', { id }),
     status: id => ipcRenderer.invoke('desktop_ssh_status', { id }),
+    recoveryHint: (id, reason, expectedOwner) =>
+      ipcRenderer.invoke('desktop_ssh_recovery_hint', { id, reason, expectedOwner: expectedOwner ?? null }),
     reverify: (id, reason) => ipcRenderer.invoke('desktop_ssh_reverify', { id, reason }),
     logs: id => ipcRenderer.invoke('desktop_ssh_logs', { id }),
     logs_clear: id => ipcRenderer.invoke('desktop_ssh_logs_clear', { id }),
@@ -1960,11 +1968,6 @@ function exposeHostPaths(): void {
   });
 }
 
-/** Upstream markDocumentPlatform() (apps/desktop/src/preload-platform.ts),
- *  mirrored verbatim: the document root carries the host platform so the
- *  shared Web UI -- including the shortcuts service's desktop detection --
- *  sees a desktop runtime. Deferred to DOMContentLoaded when the preload runs
- *  before the document root exists. */
 function syncNativeTheme(): void {
   // Upstream syncNativeTheme() (apps/desktop/src/preload-theme.ts): the Web UI writes
   // html[data-ds-theme-source]; the bootstrap mirrors it to the host on EVERY platform
@@ -1983,10 +1986,21 @@ function syncNativeTheme(): void {
     // host edge is exceptionally safe; the channel name is pinned by upstream-seats).
     void ipcRenderer.invoke('dsh-chamber:native-theme-set', { source: value }).catch(() => undefined);
   };
-  new MutationObserver(send).observe(document.documentElement, { attributes: true, attributeFilter: [attribute] });
-  send();
+  const observe = (): void => {
+    if (!document.documentElement) return;
+    new MutationObserver(send).observe(document.documentElement, { attributes: true, attributeFilter: [attribute] });
+    send();
+  };
+  // At document start even the root may not exist. The renderer writes the
+  // initial theme before DOMContentLoaded, so also read it when attaching.
+  if (!document.documentElement) {
+    window.addEventListener('DOMContentLoaded', observe, { once: true });
+  } else {
+    observe();
+  }
 }
 
+/** The shared Web UI detects the desktop platform from the document root. */
 function markDocumentPlatform(): void {
   // A host without a document (text-level test harnesses) skips: a real renderer
   // always has the root, which is what upstream assumes too.
@@ -2044,7 +2058,6 @@ function requestAppInfo(): Promise<Partial<DshChamberBridge>> {
 // before any info round-trip.
 markDocumentPlatform();
 markWindowsTitlebar();
-syncNativeTheme();
 exposeDesktopCarrier();
 exposeHostPaths();
 
@@ -2093,3 +2106,6 @@ requestAppInfo().then(
     });
   },
 );
+
+// Native chrome must never prevent the bridge's independent info request.
+syncNativeTheme();

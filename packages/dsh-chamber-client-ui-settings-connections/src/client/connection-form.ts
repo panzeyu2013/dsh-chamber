@@ -47,6 +47,14 @@ export const TRANSPORT_FORM_OPTIONS: readonly TransportFormSchema[] = [
  *  mirrors (host-validation.ts, byte-parity-locked). */
 export { SERVICE_NAME_PATTERN } from './host-validation.ts'
 
+/** The destination is required. A blank SSH port delegates to the user's SSH configuration. */
+export function validTransportPort(raw: string, optional = false): boolean {
+  const text = raw.trim()
+  if (text === '') return optional
+  const port = Number(text)
+  return /^\d+$/.test(text) && port >= 1 && port <= 65535
+}
+
 export function transportFormSchema(method: TransportMethod): TransportFormSchema {
   return TRANSPORT_FORM_SCHEMAS[method]
 }
@@ -74,9 +82,13 @@ export interface CredentialCapabilities {
   gatewayAuth: boolean
 }
 
-export function credentialCapabilitiesFor(kind: TransportKind, transport: TransportMethod): CredentialCapabilities {
+export function credentialCapabilitiesFor(
+  kind: TransportKind,
+  transport: TransportMethod,
+  sshPasswordSupported = true,
+): CredentialCapabilities {
   return {
-    sshPassword: transport === 'ssh',
+    sshPassword: transport === 'ssh' && sshPasswordSupported,
     gatewayAuth: kind === 'gateway',
   }
 }

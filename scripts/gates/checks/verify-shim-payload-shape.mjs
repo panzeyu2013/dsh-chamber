@@ -138,11 +138,11 @@ export function swiftOnlySurfaceSets(swiftOnly = []) {
  */
 export const EXPECTED_SURFACE = {
   namespaces: 17,
-  members: 90,
-  invoke: 74,
+  members: 93,
+  invoke: 77,
   push: 16,
   perNamespace: {
-    artifactTransfer: 8,
+    artifactTransfer: 9,
     badge: 1,
     // Native guest carrier (design 28 v3 §3): 6 invoke + 4 push (the events
     // wrapper is verified separately and not counted as a member).
@@ -150,7 +150,7 @@ export const EXPECTED_SURFACE = {
     deepLink: 3,
     desktopKeyboard: 2,
     desktopShortcuts: 1,
-    desktopSsh: 26,
+    desktopSsh: 28,
     // Remote Browser v4 (design 28 §7): 4 invoke, 0 push — v1 polls list().
     forward: 4,
     notifications: 5,

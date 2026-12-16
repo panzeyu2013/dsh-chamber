@@ -88,6 +88,7 @@ import { HostKeyTrust } from './HostKeyTrust.tsx'
 import {
   draftFromSpec,
   draftToInput,
+  validTransportPort,
   EMPTY_DRAFT,
   SERVICE_NAME_PATTERN,
   spkiPinEligible,
@@ -165,6 +166,9 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
   const gatewayPasswordFieldId = useId()
   const spkiFieldId = useId()
   const sshPasswordFieldId = useId()
+  const [hostSshPasswordSupported, setHostSshPasswordSupported] = useState<boolean>()
+  // Older Swift builds have no capability field on the roster reply.
+  const sshPasswordSupported = hostSshPasswordSupported ?? window.dshChamber?.platform === 'darwin'
   const runtimeState = useSyncExternalStore(subscribeRuntimeState, getRuntimeState)
   const runtimeSurfacePresent = currentRuntimeSurface() !== null
   // Fail closed while the desktop runtime bridge hydrates; once hydrated, applying
@@ -356,8 +360,9 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
     const ticket = rows.beginRead()
     setRosterLoading(true)
     try {
-      const { instances: specs, status } = await loadConnectionSnapshot(bridge)
+      const { instances: specs, status, sshPasswordSupported: supported } = await loadConnectionSnapshot(bridge)
       if (!rows.current(ticket)) return
+      setHostSshPasswordSupported(supported)
       setInstances(specs, status)
       setRosterError(null)
       // 背景刷新只更新投影，不清除行内错误——并发用户操作刚设置的错误不能被背景成功误清。
@@ -834,8 +839,9 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
           errors.gatewayToken = t('validationGatewayCredentialsRequired')
         if (reentry.gatewayPassword && value.gatewayPassword === '')
           errors.gatewayPassword = t('validationGatewayCredentialsRequired')
-        if (reentry.sshPassword && value.password === '') {
-          errors.password = t('validationPasswordRequired')
+        if (reentry.sshPassword) {
+          if (!sshPasswordSupported) errors.password = t('validationClearSshPassword')
+          else if (value.password === '') errors.password = t('validationPasswordRequired')
         }
       }
       if (value.kind === 'gateway') {
@@ -872,19 +878,10 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
         if (user.length > MAX_SSH_USER_CHARS || !SSH_USER_PATTERN.test(user)) errors.user = t('validationUserInvalid')
       }
       // The ssh password is transient and write-only, but an over-long value would still be rejected by main.
-      if (value.password.length > MAX_SSH_PASSWORD_CHARS) errors.password = t('validationPasswordTooLong')
-      const parsePort = (raw: string): number | null => {
-        const trimmed = raw.trim()
-        if (trimmed === '') return null
-        if (!/^\d+$/.test(trimmed)) return NaN
-        return Number(trimmed)
-      }
-      const port = parsePort(value.remotePort)
-      if (port === null || !Number.isInteger(port) || port < 1 || port > 65535)
-        errors.remotePort = t('validationPortRange')
-      const sshPort = parsePort(value.sshPort)
-      if (sshPort !== null && (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535))
-        errors.sshPort = t('validationPortRange')
+      if (sshPasswordSupported && value.password.length > MAX_SSH_PASSWORD_CHARS)
+        errors.password = t('validationPasswordTooLong')
+      if (!validTransportPort(value.remotePort)) errors.remotePort = t('validationPortRange')
+      if (!validTransportPort(value.sshPort, true)) errors.sshPort = t('validationPortRange')
       const serviceName = value.serviceName.trim()
       if (
         serviceName !== '' &&
@@ -903,7 +900,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
       }
       return errors
     },
-    [editing, instances, t],
+    [editing, instances, sshPasswordSupported, t],
   )
 
   /** 新增/编辑走主进程的 save_connection 事务；编辑时 id 不可改。 */
@@ -940,6 +937,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
           token: draft.gatewayToken,
           password: draft.gatewayPassword,
         },
+        sshPasswordSupported,
       )
       void loadRemote()
       if (!result.ok) {
@@ -960,7 +958,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
     } finally {
       setSaving(false)
     }
-  }, [draft, editing, validate, loadRemote, t])
+  }, [draft, editing, validate, loadRemote, t, sshPasswordSupported])
 
   // 挂载：装载本地卡 / 注册表；订阅隧道状态推送（实时更新徽标）。主机日志默认折叠、首次
   // 展开懒加载。bridgeUp 触发重跑：preload 的 dshChamber 暴露是异步的，桥出现后重载一次，
@@ -1331,7 +1329,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
               // exec systemctl over ssh); http direct endpoints have no service channel.
               const serviceConfigured = spec.transport === 'ssh' && spec.serviceName !== null
               // 终态失败提示按类别选择（action-hint.ts）：endpoint 类意味着隧道正常、问题在远端实例——绝不展示 SSH 认证失败提示。
-              const hintKey = actionHintKey(spec, status, phase)
+              const hintKey = actionHintKey(spec, status, phase, sshPasswordSupported)
               // 本卡重启/启动结果行（null = 无）；tone 分流渲染（见下）。
               const restartNote = restartNotes[spec.id]
               return (
@@ -1765,6 +1763,7 @@ export function ConnectionsSection(props: ConnectionsSectionProps): ReactNode {
         gatewayPasswordFieldId={gatewayPasswordFieldId}
         spkiFieldId={spkiFieldId}
         sshPasswordFieldId={sshPasswordFieldId}
+        sshPasswordSupported={sshPasswordSupported}
       />
 
       <Modal

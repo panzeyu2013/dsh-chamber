@@ -112,6 +112,9 @@ function fixture(beforeReply: (action: LocalTaskAction) => void = () => {}) {
     },
     async stopLocal(mode) {
       assert.equal(protection.preparing, true, 'local respawn must be fenced during stop')
+      assert.deepEqual(protection.canStartLocal(() => assert.fail('runtime gate called while stopping')), {
+        ok: false, reason: 'update-installing',
+      })
       events.push('stop')
       if (host.stopUnproven) throw new Error('writer quiescence unknown')
       if (currentHost && mode && mode !== 'normal' && !host.concurrentStop) {
@@ -332,6 +335,44 @@ test('joining another caller’s stop neither authorizes installation nor revers
   const { installToken } = await protection.inspect('inspect', true)
   await assert.rejects(protection.prepare(installToken!), /update-tasks-unavailable/)
   assert.deepEqual(events, ['inspect', 'lock', 'stop'])
+})
+
+test('a claimed Electron install keeps the spawn gate closed through a slow quit until abort', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { protection, events } = fixture()
+  const gate = () => protection.canStartLocal(() => ({ ok: true }))
+  assert.deepEqual(gate(), { ok: true })
+  const { installToken } = await protection.inspect('inspect', true)
+  await protection.prepare(installToken!)
+  assert.deepEqual(gate(), { ok: false, reason: 'update-installing' })
+  assert.throws(() => protection.claimHandoff('wrong-token'), /update-tasks-unavailable/)
+  protection.claimHandoff(installToken!)
+  t.mock.timers.tick(5_001)
+  assert.equal(protection.handoffClaimed, true)
+  assert.deepEqual(gate(), { ok: false, reason: 'update-installing' })
+  protection.cancel(installToken!)
+  assert.equal(protection.handoffClaimed, false)
+  assert.deepEqual(gate(), { ok: true })
+  assert.equal(events.at(-1), 'start')
+})
+
+test('an expired or superseded install cannot authorize the next local generation', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+  for (const expire of [false, true]) {
+    const { protection, transitions, alreadyStopped } = fixture()
+    alreadyStopped()
+    const { installToken } = await protection.inspect('quit', true)
+    const { expiresAt } = await protection.prepare(installToken!)
+    if (expire) t.mock.timers.setTime(expiresAt)
+    else {
+      protection.claimHandoff(installToken!)
+      transitions.emit('state', { status: 'starting' })
+    }
+    assert.equal(protection.handoffClaimed, false)
+    assert.throws(() => protection.claimHandoff(installToken!), /update-tasks-unavailable/)
+    protection.cancel(installToken!)
+    assert.deepEqual(protection.canStartLocal(() => ({ ok: false, reason: 'runtime' })), { ok: false, reason: 'runtime' })
+  }
 })
 
 test('only the matching installation cancellation can restore the host during handoff', async () => {

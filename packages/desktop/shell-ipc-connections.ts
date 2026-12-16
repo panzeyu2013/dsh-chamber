@@ -3,7 +3,7 @@
  * order and error semantics live here; shared state/helpers arrive via ShellIpcCtx,
  * assembly-side deps via ctx.deps.ctx.
  */
-import { readRosterHealth, withStatusOwners } from './registry-projection.ts'
+import { readRosterHealth, readRosterSnapshot, withStatusOwners } from './registry-projection.ts'
 import type { ShellIpcCtx } from './shell-ipc-ctx.ts'
 import type { ConnectionCredentialMutations } from './connection-save.ts'
 import type { TransportInstanceInput, TransportInstanceSpec } from './transport-provider.ts'
@@ -84,6 +84,40 @@ export function registerConnectionHandlers(ctx: ShellIpcCtx): void {
   // gate, and a row-dropping load answers a PARTIAL roster whose legal rows
   // still install while durable pruning stays vetoed (V5-A).
   deps.ipc.handle(IPC_CHANNELS.SSH_INSTANCES_HEALTH, () => readRosterHealth(sm))
+  deps.ipc.handle(IPC_CHANNELS.SSH_ROSTER_SNAPSHOT, () => ({
+    ...readRosterSnapshot(sm, projectInstances),
+    sshPasswordSupported: sshPasswordSupported(),
+  }))
+  deps.ipc.handle(IPC_CHANNELS.SSH_RECOVERY_HINT, payload => {
+    const {
+      id,
+      reason,
+      expectedOwner: owner,
+    } = (payload ?? {}) as {
+      id?: unknown
+      reason?: unknown
+      expectedOwner?: unknown
+    }
+    const expectedOwner = owner ?? undefined
+    if (id !== null && (typeof id !== 'string' || !INSTANCE_ID_PATTERN.test(id))) {
+      throw new Error('invalid recovery source')
+    }
+    if (reason !== 'selection' && reason !== 'online' && reason !== 'foreground') {
+      throw new Error('invalid recovery hint')
+    }
+    if (expectedOwner !== undefined && (typeof expectedOwner !== 'string' || expectedOwner.length > 64)) {
+      throw new Error('invalid recovery owner')
+    }
+    if (deps.ctx.isQuitting()) return null
+    const current = id === null ? null : sm.status(id)
+    const owns = expectedOwner === undefined || expectedOwner === current?.order?.owner
+    if (owns) sm.setRecoveryFocus(id)
+    if (reason === 'foreground') return owns && id !== null ? sm.reconcileForeground(id, expectedOwner) : current
+    if (reason === 'online') {
+      deps.ctx.reconnectStaleTransports()
+      deps.ctx.reverifyAllTransports()
+    }
+  })
   /**
    * Main-owned ADD/EDIT transaction for registry metadata plus every applicable
    * write-only credential dimension: the renderer sends only NEW values, old values

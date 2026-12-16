@@ -67,7 +67,7 @@ function document(uuid: string, options: PageOptions = {}) {
     document: documentStub,
     location,
     URL,
-    AbortController,
+    atob,
     fetch: options.fetchImpl,
     navigator: { platform: 'MacIntel' },
     Event: class { readonly type: string; constructor(type: string) { this.type = type } },
@@ -211,231 +211,62 @@ test('Swift update presentation floors percentages, keeps versions, and prefers 
   unsubscribe()
 })
 
-test('Swift clipboard image reads restrict URLs and validate redirect targets', async () => {
-  const requests: Array<{ url: string; init?: RequestInit }> = []
-  const fetchImpl = (async (input: unknown, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String(input)
-    requests.push({ url, init })
-    if (url === 'https://images.example.com/start.png') {
-      return new Response(null, { status: 302, headers: { location: 'https://cdn.example.com/final.png' } })
-    }
-    if (url === 'https://images.example.com/redirect-blocked.png') {
-      return new Response(null, { status: 302, headers: { location: 'http://localhost:17520/secret.png' } })
-    }
-    return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/png' } })
-  }) as typeof fetch
-  const page = document('c746a4d8-2c6e-4d5f-8fbd-0e7f1a2b3c4d', { fetchImpl })
-  const fileActions = carrierOf(page).fileActions
-  const result = await fileActions.readClipboardImage('https://images.example.com/start.png')
-  assert.deepEqual([...result.bytes], [1, 2, 3])
-  assert.equal(result.mediaType, 'image/png')
-  assert.deepEqual(requests.map(request => request.url), [
-    'https://images.example.com/start.png',
-    'https://cdn.example.com/final.png',
-  ])
-  assert.equal(requests[0]?.init?.redirect, 'manual')
-  assert.equal(requests[0]?.init?.credentials, 'omit')
-  assert.equal(requests[0]?.init?.referrerPolicy, 'no-referrer')
-  assert.ok(requests[0]?.init?.signal !== undefined && requests[0]?.init?.signal !== null)
+const CLIPBOARD_CHANNEL = 'dsh-chamber:artifact-clipboard-image'
 
-  const blocked = [
-    'data:image/png;base64,AA==',
-    'blob:http://127.0.0.1:17520/x',
-    'https://user:secret@example.com/a.png',
-    'http://127.0.0.1:17520/a.png',
-    'http://localhost:17520/a.png',
-    'http://localhost.:17520/a.png',
-    'http://127.0.0.1.:17520/a.png',
-    'http://[::1]:17520/a.png',
-    'not a url',
-  ]
-  for (const url of blocked) {
-    await assert.rejects(fileActions.readClipboardImage(url), /Invalid image URL/u)
-  }
+test('Swift clipboard image uses the native bridge and assembles bounded chunks without a page fetch', async () => {
+  const page = document('clipboard', {
+    fetchImpl: async () => { assert.fail('External clipboard images must never use a page fetch') },
+  })
+  await boot(page)
+  const { fileActions } = carrierOf(page)
   await assert.rejects(fileActions.readClipboardImage(7), /Invalid image URL/u)
-  assert.equal(requests.length, 2, 'rejected URLs and non-string inputs must not reach fetch')
-
-  await assert.rejects(
-    fileActions.readClipboardImage('https://images.example.com/redirect-blocked.png'),
-    /Invalid image URL/u,
-  )
-  assert.deepEqual(requests.map(request => request.url).slice(2), ['https://images.example.com/redirect-blocked.png'])
-  // External loopback on a different port is allowed (matches Windows/upstream).
-  await fileActions.readClipboardImage('http://127.0.0.1:9999/a.png')
-  assert.equal(requests.at(-1)?.url, 'http://127.0.0.1:9999/a.png')
+  const url = 'https://images.example.com/start.png'
+  const pending = fileActions.readClipboardImage(url)
+  const read = await waitFor(() => lastRequest(page, CLIPBOARD_CHANNEL))
+  const { id } = read.payload as { id: string }
+  assert.deepEqual(plain(read.payload), { action: 'read', id, url })
+  reply(page, read, { size: 3, mediaType: 'image/png' })
+  for (const [index, chunk] of ['AQI=', '/w=='].entries()) {
+    const next = await waitFor(() => requests(page, CLIPBOARD_CHANNEL)[index + 1])
+    assert.deepEqual(plain(next.payload), { action: 'chunk', id })
+    reply(page, next, chunk)
+  }
+  const result = await pending
+  assert.deepEqual([...result.bytes], [1, 2, 255])
+  assert.equal(result.mediaType, 'image/png')
+  assert.equal(requests(page, CLIPBOARD_CHANNEL).length, 3)
 })
 
-test('Swift clipboard image reads enforce redirect and streaming byte limits', async () => {
-  let calls = 0
-  const fetchImpl = (async (input: unknown) => {
-    calls += 1
-    const url = String(input)
-    if (url.endsWith('/too-large')) {
-      const chunk = new Uint8Array(1024 * 1024)
-      let remaining = 65
-      return {
-        type: 'basic', status: 200, ok: true,
-        headers: new Headers({ 'content-type': 'image/png' }),
-        body: {
-          getReader: () => ({
-            read: async () => remaining-- > 0 ? { done: false, value: chunk } : { done: true, value: undefined },
-            cancel: async () => {},
-            releaseLock: () => {},
-          }),
-        },
-      } as unknown as Response
-    }
-    if (url.endsWith('/not-ok')) return new Response('nope', { status: 404 })
-    if (url.endsWith('/opaque')) {
-      return { type: 'opaqueredirect', status: 0, ok: false, headers: new Headers() } as unknown as Response
-    }
-    if (url.endsWith('/no-location')) return new Response(null, { status: 302 })
-    if (url.includes('/loop/')) {
-      const count = Number(url.split('/loop/')[1] ?? '0')
-      return new Response(null, { status: 302, headers: { location: `/loop/${count + 1}` } })
-    }
-    return new Response('ok', { status: 200 })
-  }) as typeof fetch
-  const page = document('9f5b8a77-41c8-4f7f-a17e-3e4f2b1d0c99', { fetchImpl })
-  const fileActions = carrierOf(page).fileActions
-  await assert.rejects(fileActions.readClipboardImage('https://images.example.com/too-large'), /exceeds the download limit/u)
-  await assert.rejects(fileActions.readClipboardImage('https://images.example.com/not-ok'), /Original image unavailable/u)
-  await assert.rejects(fileActions.readClipboardImage('https://images.example.com/opaque'), /Invalid image redirect/u)
-  await assert.rejects(fileActions.readClipboardImage('https://images.example.com/no-location'), /Invalid image redirect/u)
-  calls = 0
-  await assert.rejects(fileActions.readClipboardImage('https://images.example.com/loop/0'), /Invalid image redirect/u)
-  assert.equal(calls, 21, 'at most 20 redirects may be followed')
-})
-
-test('Swift clipboard image reads fail closed without a streaming reader', async () => {
-  let arrayBufferCalls = 0
-  const fetchImpl = (async (input: unknown) => {
-    const url = String(input)
-    return {
-      type: 'basic', status: 200, ok: true,
-      headers: new Headers({ 'content-type': 'image/png' }),
-      body: url.endsWith('/null-body') ? null : { cancel: async () => {} },
-      arrayBuffer: async () => {
-        arrayBufferCalls += 1
-        return new ArrayBuffer(65 * 1024 * 1024)
+test('Swift clipboard image rejects a late read on pagehide or at the 30 second deadline', async () => {
+  for (const event of ['pagehide', 'beforeunload', 'timeout']) {
+    const timerCallbacks: Array<{ ms: number; run: () => void; cleared: boolean }> = []
+    const page = document('clipboard', {
+      setTimeoutImpl: (handler, timeout) => {
+        timerCallbacks.push({ ms: timeout ?? 0, run: () => handler(), cleared: false })
+        return timerCallbacks.length
       },
-    } as unknown as Response
-  }) as typeof fetch
-  const page = document('7a8e0d31-b6a2-4c9e-9f4d-2a1b3c4d5e6f', { fetchImpl })
-  const fileActions = carrierOf(page).fileActions
-  await assert.rejects(
-    fileActions.readClipboardImage('https://images.example.com/null-body'),
-    /Original image unavailable/u,
-  )
-  await assert.rejects(
-    fileActions.readClipboardImage('https://images.example.com/no-reader'),
-    /Original image unavailable/u,
-  )
-  assert.equal(arrayBufferCalls, 0, 'no unbounded arrayBuffer fallback may bypass the 64MiB cap')
-})
-
-test('Swift clipboard image reads re-check timeout and cancellation after the stream resolves', async () => {
-  const timerCallbacks: Array<{ ms: number; run: () => void; cleared: boolean }> = []
-  const setTimeoutImpl = (handler: (...args: unknown[]) => void, timeout?: number): number => {
-    timerCallbacks.push({ ms: timeout ?? 0, run: () => handler(), cleared: false })
-    return timerCallbacks.length
-  }
-  const clearTimeoutImpl = (handle: unknown): void => {
-    const entry = typeof handle === 'number' ? timerCallbacks[handle - 1] : undefined
-    if (entry !== undefined) entry.cleared = true
-  }
-  const streamingFetch = (started: () => void): typeof fetch => (async (_input: unknown, init?: RequestInit) => {
-    const signal = init?.signal ?? undefined
-    return {
-      type: 'basic', status: 200, ok: true,
-      headers: new Headers({ 'content-type': 'image/png' }),
-      body: {
-        getReader: () => ({
-          read: () => {
-            started()
-            return new Promise(resolve => {
-              const finish = (): void => resolve({ done: true, value: undefined })
-              if (signal?.aborted === true) finish()
-              else signal?.addEventListener('abort', finish, { once: true })
-            })
-          },
-          cancel: async () => {},
-          releaseLock: () => {},
-        }),
+      clearTimeoutImpl: handle => {
+        const timer = timerCallbacks[Number(handle) - 1]
+        if (timer !== undefined) timer.cleared = true
       },
-    } as unknown as Response
-  }) as typeof fetch
-
-  let timeoutStarted!: () => void
-  const timeoutStartedPromise = new Promise<void>(resolve => { timeoutStarted = resolve })
-  const timeoutPage = document('b2c3d4e5-f607-4819-a2b3-c4d5e6f70819', {
-    fetchImpl: streamingFetch(timeoutStarted), setTimeoutImpl, clearTimeoutImpl,
-  })
-  const timeoutRead = carrierOf(timeoutPage).fileActions.readClipboardImage('https://images.example.com/timeout.png')
-  await timeoutStartedPromise
-  const timeoutTimer = timerCallbacks.find(entry => entry.ms === 30_000)
-  assert.ok(timeoutTimer !== undefined, 'clipboard image read must arm a 30s timeout')
-  timeoutTimer.run()
-  await assert.rejects(timeoutRead, /File action timed out/u)
-  assert.equal(timeoutTimer.cleared, true)
-
-  timerCallbacks.length = 0
-  let cancelStarted!: () => void
-  const cancelStartedPromise = new Promise<void>(resolve => { cancelStarted = resolve })
-  const cancelPage = document('c3d4e5f6-0718-492a-b3c4-d5e6f708192a', {
-    fetchImpl: streamingFetch(cancelStarted), setTimeoutImpl, clearTimeoutImpl,
-  })
-  const cancelRead = carrierOf(cancelPage).fileActions.readClipboardImage('https://images.example.com/cancel.png')
-  await cancelStartedPromise
-  cancelPage.dispatch('pagehide', {})
-  await assert.rejects(cancelRead, /File action cancelled/u)
-  const cancelTimer = timerCallbacks.find(entry => entry.ms === 30_000)
-  assert.equal(cancelTimer?.cleared, true)
-})
-
-test('Swift clipboard image reads time out at 30s and cancel on pagehide', async () => {
-  const timerCallbacks: Array<{ ms: number; run: () => void; cleared: boolean }> = []
-  const setTimeoutImpl = (handler: (...args: unknown[]) => void, timeout?: number): number => {
-    timerCallbacks.push({ ms: timeout ?? 0, run: () => handler(), cleared: false })
-    return timerCallbacks.length
+    })
+    await boot(page)
+    const pending = carrierOf(page).fileActions.readClipboardImage('https://images.example.com/image.png')
+    const read = await waitFor(() => lastRequest(page, CLIPBOARD_CHANNEL))
+    reply(page, read, { size: 1, mediaType: 'image/png' })
+    const chunk = await waitFor(() => requests(page, CLIPBOARD_CHANNEL)[1])
+    const timer = timerCallbacks.find(({ ms }) => ms === 30_000)
+    assert.ok(timer)
+    // A reply that was already queued must still lose to unload or timeout.
+    reply(page, chunk, 'QA==')
+    if (event === 'timeout') timer.run()
+    else page.dispatch(event, {})
+    await assert.rejects(pending, event === 'timeout' ? /File action timed out/u : /File action cancelled/u)
+    const cancel = await waitFor(() => requests(page, CLIPBOARD_CHANNEL)[2])
+    assert.deepEqual(plain(cancel.payload), { action: 'cancel', id: (read.payload as { id: string }).id })
+    reply(page, cancel, null)
+    assert.equal(timer.cleared, true)
   }
-  const clearTimeoutImpl = (handle: unknown): void => {
-    const entry = typeof handle === 'number' ? timerCallbacks[handle - 1] : undefined
-    if (entry !== undefined) entry.cleared = true
-  }
-  const signals: AbortSignal[] = []
-  const fetchImpl = ((_input: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
-    const signal = init?.signal
-    if (signal !== undefined && signal !== null) {
-      signals.push(signal)
-      signal.addEventListener('abort', () => reject(new Error('aborted')))
-    }
-  })) as typeof fetch
-
-  const timeoutPage = document('0d3e2a11-7b4c-4e9a-a2f0-6c1d8e9f0a12', {
-    fetchImpl, setTimeoutImpl, clearTimeoutImpl,
-  })
-  const timeoutRead = carrierOf(timeoutPage).fileActions.readClipboardImage('https://images.example.com/a.png')
-  await flush()
-  const clipboardTimer = timerCallbacks.find(entry => entry.ms === 30_000)
-  assert.ok(clipboardTimer !== undefined, 'clipboard image read must arm a 30s timeout')
-  clipboardTimer.run()
-  await assert.rejects(timeoutRead, /File action timed out/u)
-  assert.equal(clipboardTimer.cleared, true)
-  assert.equal(signals[0]?.aborted, true)
-
-  timerCallbacks.length = 0
-  signals.length = 0
-  const cancelPage = document('5e1f3b22-8c5d-4f0b-b3a1-7d2e9f0a1b23', {
-    fetchImpl, setTimeoutImpl, clearTimeoutImpl,
-  })
-  const pending = carrierOf(cancelPage).fileActions.readClipboardImage('https://images.example.com/b.png')
-  await flush()
-  cancelPage.dispatch('pagehide', {})
-  await assert.rejects(pending, /File action cancelled/u)
-  assert.equal(signals[0]?.aborted, true)
-  const cancelTimer = timerCallbacks.find(entry => entry.ms === 30_000)
-  assert.equal(cancelTimer?.cleared, true)
 })
 
 /** 一次 keydown 事实（KeyboardEvent 子集；无 modifier 时 getModifierState 恒 false）。 */

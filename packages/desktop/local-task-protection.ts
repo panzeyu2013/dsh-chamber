@@ -112,13 +112,13 @@ interface Preparation {
   cancelled: boolean
 }
 
-/** Swift lifecycle decisions use one fresh inspection of the owned local host generation. */
+/** Both shells fence local starts from the beginning of drain through the install handoff. */
 export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
   let inspection:
     | { token: string; host: LocalHostIpc | null; action: 'quit' | 'inspect'; facts: LocalTaskFacts }
     | undefined
   let preparing: Preparation | undefined
-  let handoff: { token: string; retire(): void; cancel(): void } | undefined
+  let handoff: { token: string; readonly claimed: boolean; claim(): void; retire(): void; cancel(): void } | undefined
   let restoring = false
 
   function restore(plane: PlaneHandle) {
@@ -147,6 +147,7 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
   // abort can arrive later, but only until the next local transition or inspection.
   function beginHandoff(plane: PlaneHandle, token: string, wasRunning: boolean) {
     const expiresAt = Date.now() + INSTALL_HANDOFF_MS
+    let claimed = false
     const timeout = setTimeout(() => {
       preparing = undefined
       if (!wasRunning) retire()
@@ -160,6 +161,17 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
     }
     handoff = {
       token,
+      get claimed() {
+        return claimed && getPlane() === plane
+      },
+      claim() {
+        if (!preparing || getPlane() !== plane || Date.now() >= expiresAt || claimed)
+          throw new Error('update-tasks-unavailable')
+        // Electron owns the install in this process. Once accepted, the updater's
+        // abort or a new local transition releases the fence, even on a slow quit.
+        clearTimeout(timeout)
+        claimed = true
+      },
       retire,
       cancel() {
         retire()
@@ -186,6 +198,19 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
   return {
     get preparing() {
       return preparing !== undefined
+    },
+
+    canStartLocal<T>(check: () => T): T | { ok: false; reason: string } {
+      return preparing ? { ok: false, reason: 'update-installing' } : check()
+    },
+
+    claimHandoff(token: string) {
+      if (handoff?.token !== token) throw new Error('update-tasks-unavailable')
+      handoff.claim()
+    },
+
+    get handoffClaimed() {
+      return handoff?.claimed === true
     },
 
     cancel(token: string) {

@@ -68,7 +68,6 @@ import type {
   ForwardChild,
   ForwardChildExit,
   ForwardChildLauncher,
-  ForwardFrameError,
   ForwardLaunchInput,
   ForwardListenerProbe,
   ForwardListArgs,
@@ -220,8 +219,6 @@ export interface RemoteForwardService extends ForwardIpcService {
   retireSource(sourceId: string): Promise<ForwardRetireResult>
   /** v2 renderer-lifecycle revoke: close every record a renderer consumer holds. */
   revokeAttached(): Promise<number>
-  /** Diagnostic projection (per-record frameError; Windows Electron renderer only — never page text). */
-  noteFrameErrorForUrl(url: string, frameError: ForwardFrameError | null): Promise<number>
   /** App exit / sidecar shutdown: close every child (best effort, never throws). */
   dispose(): Promise<void>
 }
@@ -1354,11 +1351,6 @@ export function createRemoteForwardService(
       const current = await settled()
       if (current === null) return 0
       return await current.revokeAttached()
-    },
-    async noteFrameErrorForUrl(url: string, frameError: ForwardFrameError | null): Promise<number> {
-      const current = await settled()
-      if (current === null) return 0
-      return current.noteFrameErrorForUrl(url, frameError)
     },
     async dispose(): Promise<void> {
       await ready

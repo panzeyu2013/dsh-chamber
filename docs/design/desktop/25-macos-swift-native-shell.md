@@ -396,7 +396,7 @@ composer 的拖入/回形针入稿有两条分支（上游 `apps/desktop/src/pre
 
 **Windows Electron 对偶**：`dshDesktop.fileActions` / `fileDrag` 共用 `file-actions.ts` / `file-drag*.ts`；普通主页面下载与显式 `#dsh-download=` 保存前先 `ensureDownloadsDirectory` 创建缺失 Downloads（失败日志 + `preventDefault`/取消）；主页面静默 Downloads 唯一路径去重、不按 MIME 改扩展名；显式保存取消/超时占位清理延到 done 后；`DragFiles` 以 `pendingReservations` 计并发预留槽，活动 + 待处理 + 借出真实活动句柄总数 ≤64；Host file-drag resource 借用已接入（wire `local-file-drag-resource` 仅保留 6 个生产 runtime 导出；seed `localHostIpc file-drag-resource`、desktop adapter/main `resolveLocalHostDragBorrow`/`verifyBorrowedDragFile` 与 renderer 仅 local `sourceId` 注入；>64MB 资源走 borrow；真实 Windows 端到端/>64MB/Host fs/remote 隔离 NOT RUN，[design 23](./23-windows-support.md) §3）；MIME 表按 upstream `mime@4` 补齐常见图像/Office/PDF/文本/音视频本地子集，未知 MIME 不发明扩展名（[design 23](./23-windows-support.md) §8 F18）；`readClipboardImage` 对 hostname 去尾点+小写后校验同端口/loopback 守卫（design 23 §5）。
 
-**剪贴板读边界（Swift 对偶）**：Swift shim 的 `readClipboardImage` 与 Windows/上游同一硬边界——仅 http(s)、拒绝凭据；hostname 去尾点/小写后拒绝控制面同端口/loopback；手动重定向每次重新校验（opaque/缺 Location/超 20 跳 fail-closed）；30s 超时、64MiB 流式上限；`pagehide`/`beforeunload` 取消在途读取；30s/64MiB 为固定值，不随页面/设置改写。响应无 reader/无 body 时 fail-closed，不回退 `arrayBuffer()`（避免绕过 64MiB 流式上限）；流读取结束与 catch 路径复检 `timedOut`/`cancelled`，取消或超时后迟到完成的字节不得返回。
+**剪贴板读边界**。Swift 的 `readClipboardImage` 经 `dsh-chamber:artifact-clipboard-image` 调用 [sidecar 读取器](../../../packages/desktop/sidecar-clipboard-image.ts)，与 Windows 共用 `file-actions.ts`。Swift 用原生信封的文档 ID 标记请求，和文档退役事件按序提交。sidecar 仅接受无凭据的 HTTP(S)，每跳复核，拒绝任何与控制面有效端口相同的地址，避免别名回指。URL 上限 16 KiB，同时最多两次读取，每次最长 30 秒、最多 20 跳和 64 MiB。按 1 MiB 分块编码回传，后台生成每块的页面脚本，主线程复核文档仍有效后投递。超时、取消或页面退役时清理。主页面无需放宽 `connect-src` 或依赖图片站点的 CORS。交付文件拖出优先直接传递 Blob URL 给 `artifactTransfer`，避免悬停准备时将整个 Blob 转成字节再重建。
 
 **被否方案**。要求发起窗口在面板呈现时仍持有键盘焦点，会让读取期间切换窗口的另存为请求失效。从 Swift 根据远程文件名读取文件会绕开原来源的授权载体。通过 A 桥传原文件会把受桥信封限制的大数据复制和编码。持续借用本地文件路径还会增加覆盖、链接及生存期判定。保留原始读取与 WebKit 文件写入，用同一种暂存交付覆盖本地和 SSH。
 
@@ -539,7 +539,7 @@ Windows Electron 的实时预览不走本节的 Metal overlay 路径：它按上
 
 ### 8.1 验证门（P0 判定：G1–G5 + C1/C2）
 
-P0 判据与失败处置见 [原生验收](../../checklists/acceptance/gui-acceptance-checklist.md#42-原生-flavorswift腿)。[日常门禁登记](../../../scripts/gates/registry/gate-surfaces.json) 覆盖源码侧的桥接、XCTest 和 Darwin 目录锁。[发版工作流](../../../.github/workflows/release.yml) 运行打包脚本套件，使用候选 .app 内的 Node、sidecar 和 Web 资源完成编译后冒烟与 N-1 至 N-7，缺件阻断发版。真实 DMG 和签名兼容性问题在发版或发版 dry run 暴露。
+P0 判据与失败处置见 [原生验收](../../checklists/acceptance/gui-acceptance-checklist.md#42-原生桌面验收)。[日常门禁登记](../../../scripts/gates/registry/gate-surfaces.json) 覆盖源码侧的桥接、XCTest 和 Darwin 目录锁。[发版工作流](../../../.github/workflows/release.yml) 运行打包脚本套件，使用候选 .app 内的 Node、sidecar 和 Web 资源完成编译后冒烟与 N-1 至 N-7，缺件阻断发版。真实 DMG 和签名兼容性问题在发版或发版 dry run 暴露。
 
 **被否方案**。普通 push 和 PR 另建一份 `--skip-node` sidecar 再做装配验收，会重复编译、拷贝和占用一台 macOS runner，且依赖构建机上的 Node。候选 .app 验收覆盖实际分发的 Node 和资源布局。
 

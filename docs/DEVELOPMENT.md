@@ -75,7 +75,7 @@ pnpm run build:renderer
 swift run --package-path macos DSHChamber
 ```
 
-Windows Electron 桌面界面在 Windows 11 x64 上从仓库根目录调试；dev 入口按需物化 Electron 二进制、构建 renderer/preload，并使用独立的 `.dev-user-data` 数据目录。 [Windows Electron 开发与调试](../packages/desktop/README.md)
+Windows 11 x64 上可从仓库根目录运行 `pnpm run dev:desktop`。启动器按需准备 Electron、共享运行时模块和种子包，补建缺失的 renderer 和 preload，使用独立的 `.dev-user-data`。用 `pnpm run dev:desktop --build` 强制重建 renderer 和 preload。首次开发若没有可运行的本地 dsh 工作区，可先运行 `pnpm run build:desktop` 准备内置工作区。[Windows Electron 开发与调试](../packages/desktop/README.md)
 
 ```bash
 pnpm run dev:desktop

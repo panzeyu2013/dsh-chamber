@@ -1,7 +1,25 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createConnectionRows } from '../../src/client/connection-rows.ts'
-import type { SshInstanceSpec, SshStatusProjection } from '../../src/global.d.ts'
+import { createConnectionRows, loadConnectionSnapshot } from '../../src/client/connection-rows.ts'
+import type { DesktopSshSurface, SshInstanceSpec, SshStatusProjection } from '../../src/global.d.ts'
+
+test('one roster call supplies ordered rows and SSH capability, including an explicit unsupported value', async () => {
+  for (const sshPasswordSupported of [true, false]) {
+    const snapshot = { version: 1, instances: [], status: {} }
+    let calls = 0
+    const bridge = {
+      rosterSnapshot: async () => {
+        calls++
+        return { degraded: false, rosterIncomplete: false, sshPasswordSupported, snapshot }
+      },
+      instances_get() { throw new Error('unexpected second query') },
+    } as unknown as DesktopSshSurface
+    assert.deepEqual(await loadConnectionSnapshot(bridge), { ...snapshot, sshPasswordSupported })
+    assert.equal(calls, 1)
+  }
+  const legacy = { instances_get: async () => [] } as unknown as DesktopSshSurface
+  assert.equal((await loadConnectionSnapshot(legacy)).sshPasswordSupported, undefined)
+})
 
 test('settings accepts current roster reads and merges operation replies and pushes by owner and revision', () => {
   const rows = createConnectionRows()

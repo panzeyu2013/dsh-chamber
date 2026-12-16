@@ -8,7 +8,6 @@ import { listOpenInApps, runOpenInLaunch } from './open-in.ts'
 import { registerForwardHandlers } from './shell-ipc-browser.ts'
 import { createRemoteForwardService } from './remote-forward-service.ts'
 import type { RemoteForwardService, RemoteForwardServiceOptions } from './remote-forward-service.ts'
-import type { ForwardFrameError } from './remote-forward-manager.ts'
 
 /**
  * The per-process remote-browser forward plane.
@@ -30,75 +29,6 @@ import type { ForwardFrameError } from './remote-forward-manager.ts'
  */
 let forwardService: RemoteForwardService | null = null
 let forwardServiceCreated = false
-/**
- * Bounded main-side local-frame failure store — Windows Electron only.
- *
- * The iframe carrier is retired (design 28 v3 / ADR-0004) and wire v3 dropped the
- * `forward.list.frameErrors` field, so no shipped reader remains. The store stays
- * because the Windows Electron main (electron/main.ts) still imports
- * `noteLocalFrameError`/`noteForwardFrameError`/`isLocalBrowserFrameUrl` and
- * calls them from its did-fail-load observers; the Swift shell has no
- * child-frame error face. The snapshot accessor remains as the forward-service
- * suite's read seam (ENTRYLESS_SEAMS); it has no production reader since wire v3.
- * Keyed by canonical origin; insertion order is the eviction order.
- */
-const LOCAL_FRAME_ERROR_LIMIT = 8
-const localFrameErrorsByOrigin = new Map<string, ForwardFrameError>()
-
-/**
- * True for a direct local browser frame URL: http(s) on 127.0.0.1 / localhost.
- * The alias range 127.0.0.2..254 is a forwarded page (record frameError path),
- * so it is deliberately NOT local here. Windows Electron only (see the store
- * comment above); the Swift v3 shell never calls it.
- */
-export function isLocalBrowserFrameUrl(url: string): boolean {
-  if (typeof url !== 'string' || url.length === 0 || url.length > 4096) return false
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return false
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
-  return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'
-}
-
-/**
- * Project one observed local child-frame failure (or clear one origin with null).
- * Non-local / unparsable URLs are ignored: an alias failure belongs to its record,
- * and a foreign scheme has no local iframe to paint. Bounded, never throws.
- * Windows Electron only: the only caller is the electron/main.ts observer.
- */
-export function noteLocalFrameError(url: string, frameError: ForwardFrameError | null): void {
-  if (!isLocalBrowserFrameUrl(url)) return
-  let origin: string
-  try {
-    origin = new URL(url).origin
-  } catch {
-    return
-  }
-  // Re-insert so a refreshed failure is the newest entry (LRU-ish eviction).
-  localFrameErrorsByOrigin.delete(origin)
-  if (frameError !== null) {
-    localFrameErrorsByOrigin.set(origin, frameError)
-    while (localFrameErrorsByOrigin.size > LOCAL_FRAME_ERROR_LIMIT) {
-      const oldest = localFrameErrorsByOrigin.keys().next().value
-      if (oldest === undefined) break
-      localFrameErrorsByOrigin.delete(oldest)
-    }
-  }
-}
-
-/** Snapshot of the bounded local-frame failure store (newest last); the forward-service suite's read seam (no production reader since wire v3). */
-export function localFrameErrors(): readonly { readonly origin: string; readonly code: ForwardFrameError }[] {
-  return [...localFrameErrorsByOrigin].map(([origin, code]) => ({ origin, code }))
-}
-
-/** Drop every stored local-frame failure (document restart / renderer revoke). */
-export function clearLocalFrameErrors(): void {
-  localFrameErrorsByOrigin.clear()
-}
-
 /** Electron browser guest forward resolver: the process singleton (null before assembly / after dispose). */
 export function currentForwardService(): RemoteForwardService | null {
   return forwardService
@@ -140,9 +70,6 @@ export type ForwardRendererLifecycleEvent = 'did-start-loading' | 'did-finish-lo
 /** Revoke every forward a renderer consumer holds (idempotent, never throws). */
 export function revokeForwardRenderer(event: ForwardRendererLifecycleEvent): void {
   if (event !== 'did-start-loading' && event !== 'crashed' && event !== 'closed') return
-  // The Windows Electron observer's previous-document origin observations must not
-  // leak into the next document (the Swift v3 shell has no such face).
-  clearLocalFrameErrors()
   const service = forwardService
   if (service === null) return
   void service.revokeAttached().catch((error: unknown) => {
@@ -165,21 +92,6 @@ export async function disposeForwardService(): Promise<void> {
   } catch (error) {
     console.warn('[dsh-chamber] remote-browser 转发退出回收失败：' + describeError(error))
   }
-}
-
-/**
- * Per-record frame-failure projection: main forwards an observed child-frame load
- * failure for a browser record's alias origin. Safe before the service exists
- * (no-op) and async by contract (returns before the patch lands).
- * Windows Electron only (electron/main.ts did-fail-load observer); the per-record
- * frameError stays in the wire as a diagnostic projection.
- */
-export function noteForwardFrameError(url: string, frameError: ForwardFrameError | null): void {
-  const service = forwardService
-  if (service === null) return
-  void service.noteFrameErrorForUrl(url, frameError).catch((error: unknown) => {
-    console.warn('[dsh-chamber] remote-browser frame error 投影失败：' + describeError(error))
-  })
 }
 
 export function registerOpenInHandlers(ctx: ShellIpcCtx): void {

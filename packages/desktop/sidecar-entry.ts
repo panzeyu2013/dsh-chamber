@@ -23,6 +23,7 @@ import { shouldHideToTray } from './chamber-settings.ts'
 import { createLocalTaskProtection } from './local-task-protection.ts'
 import { createLocalRecoveryDiagnostics, installedDiagnosticHostArgs } from './local-recovery-diagnostics.ts'
 import { observeTexturePeer } from './shared-texture-host.ts'
+import { createClipboardImageReads } from './sidecar-clipboard-image.ts'
 // control-plane 一律经 facade 取（不要 import 裸包名）：装配态目录没有 node_modules，
 // facade 在打包态加载 <sidecar>/dist/control-plane/index.js，裸说明符会 ERR_MODULE_NOT_FOUND。
 import {
@@ -44,12 +45,9 @@ import {
   stateRootDir,
   type IpcRegistrar,
   type ShellAssemblyCtx,
-  projectInstances,
 } from './shell-core.ts'
-import { readRosterSnapshot } from './registry-projection.ts'
 import { MAX_INBOUND_FRAME_BYTES, createNodeEdges, HOST_INBOUND, QUIT_INBOUND_ERROR } from './node-edges.ts'
 import { IPC_CHANNELS } from './ipc-events.ts'
-import { INSTANCE_ID_PATTERN } from './transport-provider.ts'
 import { buildHeadlessCtx, settleShutdownLegs, type HeadlessCtxAssembly } from './sidecar-ctx.ts'
 import {
   APP_SESSION_ID_ENV,
@@ -214,6 +212,7 @@ const nodeEdges = createNodeEdges({
     enqueueDeepLink(url)
   },
   onRendererLifecycle(event) {
+    if (event !== 'did-finish-load') clipboardImageReads.cancelAll()
     onRendererLifecycle(event)
   },
   async projectQuitFacts(input) {
@@ -380,6 +379,7 @@ const shellVersion = ((): string => {
 let headless: HeadlessCtxAssembly | null = null
 let ctx: ShellAssemblyCtx | null = null
 let controlPlaneInstance: Awaited<ReturnType<typeof createControlPlane>> | null = null
+const clipboardImageReads = createClipboardImageReads(() => ctx?.hostFacts.controlPlaneUrl)
 const localTaskProtection = createLocalTaskProtection(() => (shuttingDown ? null : controlPlaneInstance))
 /** <userData> host-root 租约（R2 §3.6 L2）：boot 首段取得，两条写者腿静止后释放。 */
 let hostRootLease: StateRootLease | null = null
@@ -477,29 +477,9 @@ async function boot(): Promise<void> {
   ctx = headless.ctx
   perfMark('headlessCtx')
 
-  // shell-core 装配（61/61 注册体；installIpcHandlers 恰一次、先于 ready——invoke 只在 ready 帧后到达）。
+  // shell-core 装配（installIpcHandlers 恰一次、先于 ready——invoke 只在 ready 帧后到达）。
   installIpcHandlers({ ipc: ipcRegistrar, edges: nodeEdges, ctx: headless.ctx })
-  const rosterManager = headless.ctx.transportManager
-  ipcRegistrar.handle(IPC_CHANNELS.SSH_ROSTER_SNAPSHOT, () => readRosterSnapshot(rosterManager, projectInstances))
-  ipcRegistrar.handle(IPC_CHANNELS.SSH_RECOVERY_HINT, payload => {
-    const { id, reason, expectedOwner } = (payload ?? {}) as { id?: unknown; reason?: unknown; expectedOwner?: unknown }
-    if (id !== null && (typeof id !== 'string' || !INSTANCE_ID_PATTERN.test(id)))
-      throw new Error('invalid recovery source')
-    if (reason !== 'selection' && reason !== 'online' && reason !== 'foreground')
-      throw new Error('invalid recovery hint')
-    if (expectedOwner !== undefined && (typeof expectedOwner !== 'string' || expectedOwner.length > 64))
-      throw new Error('invalid recovery owner')
-    if (!headless) return null
-    const manager = headless.ctx.transportManager
-    const current = id === null ? null : manager.status(id)
-    const owns = expectedOwner === undefined || expectedOwner === current?.order?.owner
-    if (owns) headless.setRecoveryFocus(id)
-    if (reason === 'foreground') return owns && id !== null ? manager.reconcileForeground(id, expectedOwner) : current
-    if (reason === 'online') {
-      headless.reconnectStaleTransports()
-      headless.reverifyAllTransports()
-    }
-  })
+  ipcRegistrar.handle(IPC_CHANNELS.ARTIFACT_CLIPBOARD_IMAGE, clipboardImageReads.handle)
   console.log('[sidecar] installIpcHandlers 完成：' + registry.size + ' 通道注册')
   perfMark('ipcHandlers')
 
@@ -589,8 +569,7 @@ async function boot(): Promise<void> {
         : {}),
     },
     getDshWorkspacePath: () => spawnGates.getDshWorkspacePath(),
-    canStartLocal: () =>
-      localTaskProtection.preparing ? { ok: false, reason: 'update-installing' } : spawnGates.canStartLocal(),
+    canStartLocal: () => localTaskProtection.canStartLocal(() => spawnGates.canStartLocal()),
     canExposeLocal: () => spawnGates.canExposeLocal(),
   })
 
@@ -714,6 +693,7 @@ function quitCleanupDeadlineMs(): number {
 async function shutdown(code: number): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
+  clipboardImageReads.cancelAll()
   // The probe runs detached; a graceful shutdown aborts it so no shell group outlives us.
   abortLoginShell()
   const cleanupDeadlineMs = quitCleanupDeadlineMs()

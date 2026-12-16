@@ -85,6 +85,7 @@ const NON_GATE_STEPS = {
     'Windows Electron compiled artifacts smoke (control-plane boot + preload surface)',
     'Verify packaged Windows app rehearsal',
     'Windows packaged runtime smoke',
+    'Windows packaged desktop smoke',
   ],
 }
 

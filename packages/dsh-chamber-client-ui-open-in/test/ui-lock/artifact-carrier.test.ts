@@ -1,11 +1,6 @@
 /**
- * ARTIFACT CARRIER LOCK (Apps/Desktop parity + Swift fallback).
- *
- * The artifact export button and remote-file open seats previously required the
- * Swift-only dshChamber.artifactTransfer A-bridge, so Windows Electron (which
- * exposes the upstream dshDesktop carrier instead) lost save, drag and remote
- * file open. The runtime now prefers upstream dshDesktop.fileActions/fileDrag
- * and falls back to artifactTransfer; Office Quick Look stays Swift-only.
+ * Artifact export uses desktop save and the Windows byte carrier when available.
+ * Swift keeps the original Blob URL for drag and provides the Office preview.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -206,7 +201,7 @@ test('Swift carrier: artifactTransfer remains the object-URL fallback for save a
   assert.deepEqual(released, ['swift-handle'])
 })
 
-test('precedence: dshDesktop wins over artifactTransfer when both carriers are installed', async () => {
+test('Swift uses the original Blob for drag when both carriers are installed', async () => {
   const desktopCalls: string[] = []
   const transferCalls: string[] = []
   const desktop = makeDesktop({
@@ -261,12 +256,55 @@ test('precedence: dshDesktop wins over artifactTransfer when both carriers are i
   })
   assert.ok(bridge)
   await bridge.save({ blob: BLOB, name: 'report.pdf', mode: 'saveAs' })
-  const handle = await bridge.dragPrepare({ request: 'request-4', blob: BLOB, name: 'report.pdf' })
+  const blob = new Blob([BLOB])
+  blob.arrayBuffer = async () => { throw new Error('Swift drag must keep the original Blob') }
+  const { result: handle, created, revoked } = await captureObjectUrls(() =>
+    bridge.dragPrepare({ request: 'request-4', blob, name: 'report.pdf' }),
+  )
+  assert.equal(handle, 'swift-handle')
+  assert.equal(created.length, 1)
+  assert.deepEqual(revoked, created)
   await bridge.dragStart(handle)
   await bridge.dragCancel('request-4')
   await bridge.dragRelease(handle)
-  assert.deepEqual(desktopCalls, ['save', 'prepare', 'start', 'cancel', 'release'])
-  assert.deepEqual(transferCalls, [], 'artifactTransfer is never touched while the upstream carrier answers')
+  assert.deepEqual(desktopCalls, ['save'])
+  assert.deepEqual(transferCalls, ['dragPrepare', 'dragStart', 'dragCancel', 'dragRelease'])
+})
+
+test('Swift drag cancels the pending request and revokes the original URL on a quick pointer exit', async () => {
+  const desktop = makeDesktop()
+  let cancelPending: (error: Error) => void
+  const pending = new Promise<string>((_, reject) => { cancelPending = reject })
+  let started: string | undefined
+  const transfer: ArtifactTransferSurface = {
+    save: async () => ({ status: 'cancelled' }),
+    dragPrepare: ({ request }) => {
+      started = request
+      return pending
+    },
+    dragCancel: async request => {
+      assert.equal(request, started)
+      cancelPending(new Error('cancelled'))
+    },
+    dragStart: async () => false,
+    dragRelease: async () => {},
+    previewOffice: async () => {},
+    closeOfficePreview: async () => {},
+  }
+  const bridge = resolveArtifactBridge({
+    dshDesktop: { fileActions: desktop, fileDrag: desktop },
+    dshChamber: { artifactTransfer: transfer },
+  })
+  assert.ok(bridge)
+  const { created, revoked } = await captureObjectUrls(async () => {
+    const request = 'pointer-exit'
+    const prepared = bridge.dragPrepare({ request, blob: BLOB, name: 'report.pdf' })
+    const stopped = assert.rejects(prepared, /cancelled/u)
+    await bridge.dragCancel(request)
+    await stopped
+  })
+  assert.equal(created.length, 1)
+  assert.deepEqual(revoked, created)
 })
 
 test('office preview: only the Swift artifactTransfer exposes Quick Look; Electron resolves none', async () => {

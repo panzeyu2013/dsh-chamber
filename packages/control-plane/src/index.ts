@@ -151,18 +151,9 @@ export interface ControlPlaneOptions {
   /** First port attempted for the managed dsh host (absent = BASE_DHSPORT 17510). */
   dshPortBase?: number
   webDistDir?: string
-  /** Enable the fixed sandboxed HTML preview page for the Swift shell. */
+  /** Enable the fixed sandboxed HTML preview in either desktop shell. */
   htmlDocumentPreview?: boolean
-  /**
-   * v2 embedded-browser frame sources (design 28 §16.3), RETIRED as the general
-   * carrier under v3 (design 28 §5「CSP」, ADR-0004). Absent/null = the default
-   * `frame-src blob:` claim byte-for-byte. The Swift v3 sidecar passes none (native
-   * guest carrier; a top-level WKWebView document frame-src is not constrained),
-   * while the Windows Electron entry still passes the widened list for its child
-   * WebContentsView frames. The validator applies to that active Windows Electron
-   * entry: invalid entries throw at construction (no widening to 'self', `*`, or
-   * an arbitrary host-source; only the two explicit bare web schemes are allowed).
-   */
+  /** Legacy embedding override. Both native guest carriers leave this unset. */
   frameSources?: readonly string[]
   /**
    * 安全模式（C4 启动与修复）：true = 本次启动跳过 chamber 宿主包 seeding，并向
@@ -1586,10 +1577,9 @@ export type {
   ProtectedSource,
   RuntimeFamilyResolution,
 } from './protected-plugins.ts'
-// v2 embedded-browser frame sources (single source =
-// @dsh-chamber/dsh-chamber-wire/forward): re-exported through this esbuild-bundled
-// entry so the packaged desktop/sidecar can consume the same generator from the
-// facade instead of adding a bare wire specifier (not type-strippable when packaged).
+// The packaged Electron shell uses this same path for its child navigation gate.
+export { HTML_PREVIEW_PATH }
+// Retain the public helper for explicit legacy frameSources callers.
 export { forwardFrameSources } from '@dsh-chamber/dsh-chamber-wire/forward'
 // The plugin-manifest read algorithm + materialize ruler (single source =
 // @dsh-chamber/dsh-chamber-wire/plugin-manifest), re-exported because the packaged

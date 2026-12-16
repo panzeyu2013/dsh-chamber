@@ -9,7 +9,7 @@ on:
   # Electron is Windows-only); the test-linux-* jobs are generic shared CI and
   # stay.
   push:
-    branches: [main]
+    branches: [main, windows]
   pull_request:
 
 # Cancel superseded runs for pull requests (iterative pushes), but QUEUE branch
@@ -510,3 +510,10 @@ jobs:
         if: steps.classify.outputs.code == 'true'
         shell: bash
         run: node packages/desktop/scripts/windows-runtime-smoke.mjs packages/desktop/release/win-unpacked
+      - name: Windows packaged desktop smoke
+        if: steps.classify.outputs.code == 'true'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CHAMBER_SMOKE_RUNNER: ${{ runner.environment }}
+        run: node packages/desktop/scripts/windows-app-smoke.mjs packages/desktop/release/win-unpacked

@@ -42,7 +42,7 @@
 | 上游 `apps/desktop-host` 的 native 鉴权 / 发布脚本漂移 | 只登记，不并入本仓 | 上游 desktop-host 产品面不采用（Windows Electron 也不采用）；Swift 按自身 A 桥面维护 |
 | `packages/control-plane` / `packages/renderer` / `packages/dsh-chamber-*` / `packages/dsh-runtime` / `packages/gateway` / `packages/cli` / `macos/` | 现行包 | 与 Electron 平台范围无关的出货面；Linux 通用服务器 / CI 支持保留 |
 
-**Electron 腿的 CSP**：Windows Electron 的 `electron/main.ts` 向控制面传 v2 `frameSources` 扩展源集（`blob:` + loopback/alias host + 裸 `http:`/`https:`）；`ControlPlaneOptions.frameSources` 的校验面为它保留。Swift sidecar 不传 `frameSources`；基础 `frame-src blob:`，启用 HTML 文档预览时追加本页 origin 的固定预览源。gateway/cli 保持基础 `blob:`（SH-7 判据见 design 28 §5）。
+**桌面壳的 CSP**。Windows Electron 和 Swift 均使用基础 `frame-src blob:` 与当前 origin 的固定 HTML 预览地址。右栏网页由独立原生 guest 承载。Gateway 和 CLI 保持基础策略。详见 [design 28 §5](../design/client/28-remote-browser.md)。
 
 **A 桥通道计数**：以生成物 `packages/desktop/bridge-manifest.json` 的 `counts` 为单源（改动通道时同批重生成三件：manifest / `BridgeManifest.swift` / `chamber-bridge.stub.js`）；本文不复述数字。
 

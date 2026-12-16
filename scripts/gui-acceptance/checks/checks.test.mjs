@@ -1601,13 +1601,10 @@ test('CSP frame-src mirrors: the retired v2 extended set stays readable as the S
   assert.match(CONTROL_PLANE_FRAME_SOURCES, /ANY_HTTP_SCHEME_FRAME_SOURCES: ReadonlySet<string> = new Set\(\['http:', 'https:'\]\)/u)
   assert.match(CONTROL_PLANE_FRAME_SOURCES, /DEFAULT_BROWSER_FRAME_SOURCES: readonly string\[\] = Object\.freeze\(\['blob:'\]\)/u)
   assert.match(CONTROL_PLANE_FRAME_SOURCES, /isAllowedBrowserFrameSource/u)
-  // v3 (design 28 §5「CSP」, ADR-0004): the embedded browser is the Swift native
-  // guest carrier (a top-level document), so the SHIPPED sidecar startup does not
-  // pass ControlPlaneOptions.frameSources — the shell keeps the default short claim.
-  assert.doesNotMatch(DESKTOP_SIDECAR_SOURCE, /frameSources\s*:/u, 'sidecar-entry.ts must not pass frameSources (v3 CSP narrowing)')
-  // The FROZEN Electron archive keeps the retired v2 widening in its own file; it
-  // never ships and must not be "synced" back into the shipped sidecar.
-  assert.match(DESKTOP_MAIN_SOURCE, /frameSources: \[\.\.\.forwardFrameSources\(\), 'http:', 'https:'\]/u)
+  for (const shell of [DESKTOP_SIDECAR_SOURCE, DESKTOP_MAIN_SOURCE]) {
+    assert.doesNotMatch(shell, /frameSources\s*:/u)
+    assert.match(shell, /htmlDocumentPreview:\s*true/u)
+  }
   assert.deepEqual([...BROWSER_FRAME_CSP_V1], ['blob:'])
 })
 

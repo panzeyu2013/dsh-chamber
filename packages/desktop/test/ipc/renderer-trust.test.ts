@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import {
   createTrustedIpc,
-  forwardFrameErrorFromElectronError,
   isAllowedBrowserFrameUrl,
   isExternalLinkUrl,
   isTrustedIpcSender,
   isTrustedRendererUrl,
 } from '../../renderer-trust.ts'
 import type { IpcSenderLike } from '../../renderer-trust.ts'
+import { HTML_PREVIEW_PATH } from '../../../dsh-chamber-wire/src/html-preview.ts'
 
 const origin = 'http://127.0.0.1:17500'
 
@@ -207,54 +207,33 @@ test('window-open and navigation fences share the external-link allowlist', () =
   const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
   assert.match(main, /setWindowOpenHandler\(\(\{ url \}\) => \{[\s\S]*?isExternalLinkUrl\(url, rendererOrigin\)[\s\S]*?return \{ action: 'deny' \};/)
   assert.match(main, /will-navigate', \(event, url\) => \{[\s\S]*?handleUntrustedNavigation\(event, url, rendererOrigin\)/)
-  // v2: will-redirect fires for subframes too. A framed page's redirect must use
-  // the browser frame gate (cancel non-web/credentialed targets) and NEVER the
-  // main-document external-open fence; only the main frame keeps the shell fence.
-  assert.match(main, /will-redirect', \(details\) => \{[\s\S]*?if \(!details\.isMainFrame\) \{[\s\S]*?isAllowedBrowserFrameUrl\(details\.url\)[\s\S]*?details\.preventDefault\(\);[\s\S]*?handleUntrustedNavigation\(details, details\.url, rendererOrigin\)/)
+  assert.match(main, /will-redirect', \(details\) => \{[\s\S]*?if \(!details\.isMainFrame\) \{[\s\S]*?isAllowedBrowserFrameUrl\(details\.url, previewUrl\)[\s\S]*?details\.preventDefault\(\);[\s\S]*?handleUntrustedNavigation\(details, details\.url, rendererOrigin\)/)
 })
 
-test('v2 browser child-frame gate: any http(s) subframe, credentials/non-web refused, preview carriers kept', () => {
-  // Upstream ui-sidebar-browser iframe behavior: the embedded browser browses the
-  // web, so main must not narrow it back to the loopback/alias set.
-  for (const url of [
-    'http://127.0.0.1:5173/', 'https://localhost:8443/app', 'http://127.0.0.2:51234/x?y=1',
-    'https://example.com/', 'https://example.com:8443/a?b=1', 'http://192.168.1.2/',
-    'blob:http://127.0.0.1:17500/uuid', 'about:blank', 'about:srcdoc',
-  ]) {
-    assert.equal(isAllowedBrowserFrameUrl(url), true, url)
+test('shell child frames can only load document previews, including redirects', () => {
+  const preview = origin + HTML_PREVIEW_PATH
+  for (const url of [preview, 'blob:' + origin + '/uuid', 'about:blank', 'about:srcdoc']) {
+    assert.equal(isAllowedBrowserFrameUrl(url, preview), true, url)
   }
-  // Still-refused classes: non-web schemes, credential URLs, malformed targets.
   for (const url of [
-    'file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,<b>x</b>', 'chrome://settings',
-    'ftp://example.com/', 'http://user:pass@127.0.0.1:5173/', 'https://user@example.com/',
-    'about:config', 'http://127.0.0.1:17500.evil.example/', 'not a url', '',
+    origin, origin + '/api/i/local/', preview + '?file=1', preview + '#fragment',
+    'http://127.0.0.2:17500' + HTML_PREVIEW_PATH, 'http://localhost:17500' + HTML_PREVIEW_PATH,
+    'http://user@127.0.0.1:17500' + HTML_PREVIEW_PATH, 'https://example.com', 'file:///x',
+    'javascript:void(0)', 'data:text/plain,x', 'about:settings', 'malformed',
   ]) {
-    assert.equal(isAllowedBrowserFrameUrl(url), false, url)
+    assert.equal(isAllowedBrowserFrameUrl(url, preview), false, url)
   }
 })
 
-test('did-fail-load classification for the v2 frameError projection', () => {
-  assert.equal(forwardFrameErrorFromElectronError(-3), null, 'superseded navigation is not a failure')
-  assert.equal(forwardFrameErrorFromElectronError(-27), 'blocked_by_response')
-  for (const code of [-200, -202, -299]) assert.equal(forwardFrameErrorFromElectronError(code), 'certificate_error')
-  assert.equal(forwardFrameErrorFromElectronError(-105), 'load_failed')
-  assert.equal(forwardFrameErrorFromElectronError(Number.NaN), null)
-})
-
-test('main.ts wires the v2 child-frame / download / did-fail-load gates', () => {
+test('main.ts enforces child-frame and download rules while retaining main-document recovery', () => {
   const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
-  assert.match(main, /will-frame-navigate', \(details\) => \{\s*if \(!details\.isMainFrame && !isAllowedBrowserFrameUrl\(details\.url\)\) details\.preventDefault\(\);/)
-  // W-15: a local-loopback child frame has no forward record, so the same
-  // did-fail-load observation is routed to the bounded local store; alias frames
-  // keep the record projection (an empty validatedURL falls back to the exact
-  // failing child frame). A committed child navigation clears both.
-  assert.match(main, /did-fail-load', \(_event, errorCode, _description, validatedURL, isMainFrame, frameProcessId, frameRoutingId\) => \{\s*if \(isMainFrame\) return;[\s\S]*?framesInSubtree\.find\([\s\S]*?if \(resolvedUrl === ''\) return;[\s\S]*?const frameError = forwardFrameErrorFromElectronError\(errorCode\);[\s\S]*?if \(isLocalBrowserFrameUrl\(resolvedUrl\)\) noteLocalFrameError\(resolvedUrl, frameError\);[\s\S]*?else noteForwardFrameError\(resolvedUrl, frameError\);/)
+  assert.match(main, /will-frame-navigate', \(details\) => \{\s*if \(!details\.isMainFrame && !isAllowedBrowserFrameUrl\(details\.url, previewUrl\)\) details\.preventDefault\(\);/)
+  assert.doesNotMatch(main, /noteLocalFrameError|noteForwardFrameError/)
   // P2: a main-frame did-fail-load / preload-error enters the bounded renderer recovery
   // reload budget (ERR_ABORTED and quit/destroyed windows ignored); a failed preload
   // must never leave a permanently dead document.
   assert.match(main, /did-fail-load', \(_event, errorCode, description, validatedURL, isMainFrame\) => \{\s*if \(!isMainFrame\) return;\s*if \(!shouldRecoverMainFrameLoadFailure\(errorCode, quitRequested, win\.isDestroyed\(\)\)\) return;\s*rendererFailure = \{[\s\S]*?loadFailure: createMainFrameLoadFailure\(errorCode, description, validatedURL, isMainFrame\),[\s\S]*?if \(startupLoadPending\) return;[\s\S]*?reload\(\);/)
   assert.match(main, /preload-error', \(_event, preloadPath, error\) => \{[\s\S]*?preloadFailure: createPreloadFailure\(preloadPath, errorText\),[\s\S]*?reload\(\);/)
-  assert.match(main, /did-frame-navigate', \(_event, url, httpResponseCode, _httpStatusText, isMainFrame\) => \{\s*if \(isMainFrame \|\| httpResponseCode < 200 \|\| httpResponseCode >= 400\) return;\s*if \(isLocalBrowserFrameUrl\(url\)\) noteLocalFrameError\(url, null\);\s*else noteForwardFrameError\(url, null\);/);
   // Combined download gate (G-04): a pending native file-save request (#dsh-download= id)
   // is matched first; the main window's own page downloads ordinary http(s)/blob links
   // silently to Downloads (Swift WebDownloads implicit policy: no save dialog, unique
@@ -266,19 +245,12 @@ test('main.ts wires the v2 child-frame / download / did-fail-load gates', () => 
   )
 })
 
-test('the Swift sidecar enables the fixed HTML preview without the Windows Electron v2 frameSources widening', async () => {
-  const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
-  const sidecar = readFileSync(new URL('../../sidecar-entry.ts', import.meta.url), 'utf8')
-  // Windows Electron (the only Electron shell, design 23) is the active consumer of
-  // the v2 frameSources extension from forwardFrameSources() (design 28 §5 /
-  // electron-frozen §3): its child browser frames use loopback/alias sources. The
-  // Swift sidecar keeps the short frame-src blob: default via htmlDocumentPreview
-  // and must not grow frameSources (v3 native-guest carrier), so the two entries
-  // intentionally have different CSP options.
-  assert.match(main, /frameSources: \[\.\.\.forwardFrameSources\(\), 'http:', 'https:'\]/)
-  // The top-level Browser guest is outside the shell's frame-src (design 28 §5).
-  assert.doesNotMatch(sidecar, /frameSources\s*:/u, 'sidecar-entry.ts must not pass frameSources (v3 CSP narrowing)')
-  assert.match(sidecar, /htmlDocumentPreview:\s*true/u)
+test('both native desktop shells enable fixed HTML previews without widening frame sources', async () => {
+  for (const path of ['../../electron/main.ts', '../../sidecar-entry.ts']) {
+    const shell = readFileSync(new URL(path, import.meta.url), 'utf8')
+    assert.doesNotMatch(shell, /frameSources\s*:/u)
+    assert.match(shell, /htmlDocumentPreview:\s*true/u)
+  }
   // gateway / cli / standalone must keep the v1 short claim (no opt-in).
   const roots = ['../../../gateway/src', '../../../cli/src']
   for (const root of roots) {

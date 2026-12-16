@@ -23,9 +23,10 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createTransportManager } from '../../transport-manager.ts'
-import { sshProvider } from '../../ssh-provider.ts'
+import { MAX_TRANSPORT_INSTANCES } from '../../transport-provider.ts'
+import { sshPasswordSupported, sshProvider } from '../../ssh-provider.ts'
 import { saveConnectionTransaction, type SaveConnectionTransactionDeps } from '../../connection-save.ts'
-import { readRosterSnapshot, type ProjectedRegistryInstance } from '../../registry-projection.ts'
+import type { readRosterSnapshot } from '../../registry-projection.ts'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
 import { registerConnectionHandlers } from '../../shell-ipc-connections.ts'
 import type { ShellIpcCtx } from '../../shell-core.ts'
@@ -52,6 +53,7 @@ interface HealthProjection {
 
 /** 最小 fake ctx：registrar 收集 handler；health 通道只读 loadFailure()。 */
 function installHealthChannel(manager: ReturnType<typeof createTransportManager>) {
+  const onlineCalls: string[] = []
   const handlers = new Map<string, (payload: unknown) => unknown>()
   const ctx = {
     deps: {
@@ -62,6 +64,9 @@ function installHealthChannel(manager: ReturnType<typeof createTransportManager>
       },
       ctx: {
         transportManager: manager,
+        isQuitting: () => false,
+        reconnectStaleTransports: () => onlineCalls.push('reconnect'),
+        reverifyAllTransports: () => onlineCalls.push('verify'),
         gatewaySessions: null,
         publishRegistryTransition: () => [],
         audit: () => {},
@@ -70,13 +75,18 @@ function installHealthChannel(manager: ReturnType<typeof createTransportManager>
     projectInstances: (instances: unknown) => instances,
   } as unknown as ShellIpcCtx
   registerConnectionHandlers(ctx)
+  const invoke = (channel: string, payload: unknown = null): unknown => {
+    const handler = handlers.get(channel)
+    assert.ok(handler, channel + ' must be registered')
+    return handler(payload)
+  }
   return {
-    snapshot: () => readRosterSnapshot(manager, rows => rows as ProjectedRegistryInstance[]),
-    invokeHealth: async (): Promise<HealthProjection> => {
-      const handler = handlers.get(IPC_CHANNELS.SSH_INSTANCES_HEALTH)
-      assert.notEqual(handler, undefined, 'desktop_ssh_instances_health must be registered')
-      return await handler!(null) as HealthProjection
+    snapshot: () => invoke(IPC_CHANNELS.SSH_ROSTER_SNAPSHOT) as ReturnType<typeof readRosterSnapshot> & {
+      sshPasswordSupported: boolean
     },
+    recoveryHint: (payload: unknown) => invoke(IPC_CHANNELS.SSH_RECOVERY_HINT, payload),
+    invokeHealth: async (): Promise<HealthProjection> => await invoke(IPC_CHANNELS.SSH_INSTANCES_HEALTH) as HealthProjection,
+    onlineCalls,
   }
 }
 
@@ -94,12 +104,62 @@ test('a healthy registry (missing file or valid array) is not degraded and the h
     { id: 'ok', label: 'fine', kind: 'dsh', transport: 'ssh', host: 'h.example.com', remotePort: 22 },
   ]))
   assert.deepEqual(manager.loadInstances().map(entry => entry.id), ['ok'])
-  const sample = health.snapshot().snapshot!
+  const roster = health.snapshot()
+  assert.equal(roster.sshPasswordSupported, sshPasswordSupported())
+  const sample = roster.snapshot
   assert.equal(sample.version, 1)
   assert.equal(sample.instances[0]!.statusOwner, sample.status.ok!.order!.owner)
   assert.equal(sample.status.ok!.order!.revision, manager.status('ok')!.order!.revision)
   assert.equal(manager.registryDegraded(), false)
   assert.deepEqual(await health.invokeHealth(), { degraded: false, rosterIncomplete: false })
+})
+
+test('the shared SSH roster samples all ordered statuses with one read per source', t => {
+  for (const count of [1, 10, MAX_TRANSPORT_INSTANCES]) {
+    const dir = tempDir(t)
+    const manager = makeHealthManager(dir)
+    const specs = Array.from({ length: count }, (_, index) => ({
+      id: 'source-' + index, label: 'Source ' + index, kind: 'dsh', transport: 'ssh',
+      host: 'h.example.com', remotePort: 30800,
+    }))
+    writeFileSync(join(dir, 'ssh-instances.json'), JSON.stringify(specs))
+    manager.loadInstances()
+    const status = t.mock.method(manager, 'status')
+    const { instances, status: sampled } = installHealthChannel(manager).snapshot().snapshot
+    assert.equal(status.mock.callCount(), count)
+    assert.equal(instances.length, count)
+    for (const instance of instances) {
+      assert.equal(instance.statusOwner, sampled[instance.id]?.order?.owner)
+    }
+  }
+})
+
+test('the shared recovery hint fences source-specific work by owner and preserves global online recovery', async t => {
+  const dir = tempDir(t)
+  const manager = makeHealthManager(dir)
+  writeFileSync(join(dir, 'ssh-instances.json'), JSON.stringify([
+    { id: 'remote', label: 'Remote', kind: 'dsh', transport: 'ssh', host: 'h.example.com', remotePort: 30800 },
+  ]))
+  manager.loadInstances()
+  const health = installHealthChannel(manager)
+  const owner = manager.status('remote')!.order!.owner
+  const focus = t.mock.method(manager, 'setRecoveryFocus')
+  const reconcile = t.mock.method(manager, 'reconcileForeground', async (id: string) => manager.status(id))
+  assert.throws(() => health.recoveryHint({ id: 'local', reason: 'online' }), /invalid recovery source/)
+  assert.throws(() => health.recoveryHint({ id: 'remote', reason: 'invalid' }), /invalid recovery hint/)
+  assert.throws(() => health.recoveryHint({ id: 'remote', reason: 'online', expectedOwner: 123 }), /invalid recovery owner/)
+  const stale = health.recoveryHint({ id: 'remote', reason: 'foreground', expectedOwner: 'stale' })
+  assert.deepEqual(stale, manager.status('remote'))
+  assert.equal(focus.mock.callCount(), 0)
+  assert.equal(reconcile.mock.callCount(), 0)
+  await health.recoveryHint({ id: 'remote', reason: 'foreground', expectedOwner: owner })
+  assert.deepEqual(focus.mock.calls[0]?.arguments, ['remote'])
+  assert.deepEqual(reconcile.mock.calls[0]?.arguments, ['remote', owner])
+  health.recoveryHint({ id: 'remote', reason: 'online', expectedOwner: 'stale' })
+  assert.equal(focus.mock.callCount(), 1)
+  assert.deepEqual(health.onlineCalls, ['reconnect', 'verify'])
+  health.recoveryHint({ id: null, reason: 'selection', expectedOwner: null })
+  assert.deepEqual(focus.mock.calls[1]?.arguments, [null])
 })
 
 test('a corrupt registry fails loudly, records the degradation, and the health channel reports the reason', async t => {

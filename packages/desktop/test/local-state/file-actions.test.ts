@@ -28,6 +28,7 @@ import {
 } from '../../file-actions.ts'
 import { DESKTOP_FILE_CHANNELS } from '../../file-transfer-channels.ts'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
+import { createClipboardImageReads } from '../../sidecar-clipboard-image.ts'
 
 test('parseFileSaveRequest accepts valid requests and rejects malformed/unsafe sources', () => {
   const parsed = parseFileSaveRequest({ url: 'blob:http://127.0.0.1:17500/id', name: 'clip.png', mediaType: 'image/png', mode: 'saveAs' })
@@ -188,6 +189,84 @@ test('parseClipboardImageUrl allows external http(s) only and blocks the applica
   assert.equal(parseClipboardImageUrl('http://localhost.:9999/a.png', 'http://127.0.0.1:17500').port, '9999')
   assert.throws(() => parseClipboardImageUrl('http://localhost.:17500/a.png', 'http://localhost.:17500'), /Invalid image URL/u)
   assert.throws(() => parseClipboardImageUrl('not a url'), /Invalid URL|Invalid image URL/u)
+})
+
+const clipboardDocument = 'aaaaaaaa-1111-2222-3333-aaaaaaaaaaaa'
+const clipboardOtherDocument = 'bbbbbbbb-1111-2222-3333-bbbbbbbbbbbb'
+const clipboardReadId = 'cccccccc-1111-2222-3333-cccccccccccc'
+const clipboardOrigin = 'http://127.0.0.1:17520'
+
+function clipboardRequest(action: string, url?: string, documentId = clipboardDocument) {
+  return { documentId, request: { action, id: clipboardReadId, url } }
+}
+
+test('Swift clipboard reads reuse image policy and deliver bounded chunks only to the owning document', async () => {
+  const images = 'https://images.example.com'
+  const size = 1024 * 1024 + 2
+  const requested: string[] = []
+  const reads = createClipboardImageReads(() => clipboardOrigin, {
+    fetchImpl: async (input, init) => {
+      const url = String(input)
+      requested.push(url)
+      assert.equal(init?.credentials, 'omit')
+      assert.equal(init?.referrerPolicy, 'no-referrer')
+      if (url === images + '/original') return Response.redirect(images + '/image')
+      if (url === images + '/blocked') return Response.redirect('http://alias.example.com:17520/private')
+      if (url === images + '/loop') return Response.redirect(images + '/loop')
+      return new Response(new Uint8Array(size).fill(255), { headers: { 'content-type': 'image/png' } })
+    },
+  })
+  for (const url of ['data:image/png,abc', 'https://user:password@example.com/image', clipboardOrigin + '/image']) {
+    await assert.rejects(reads.handle(clipboardRequest('read', url)), /Invalid image URL/u)
+  }
+  assert.deepEqual(requested, [])
+  await assert.rejects(reads.handle(clipboardRequest('read', images + '/blocked')), /Invalid image URL/u)
+  assert.deepEqual(requested, [images + '/blocked'])
+  requested.length = 0
+  await assert.rejects(reads.handle(clipboardRequest('read', images + '/loop')), /Invalid image redirect/u)
+  assert.equal(requested.length, 21)
+  requested.length = 0
+  assert.deepEqual(await reads.handle(clipboardRequest('read', images + '/original')), {
+    size, mediaType: 'image/png',
+  })
+  assert.deepEqual(requested, [images + '/original', images + '/image'])
+  await reads.handle(clipboardRequest('cancel', undefined, clipboardOtherDocument))
+  await assert.rejects(
+    reads.handle(clipboardRequest('chunk', undefined, clipboardOtherDocument)),
+    /Original image unavailable/u,
+  )
+  const first = await reads.handle(clipboardRequest('chunk'))
+  assert.equal(typeof first, 'string')
+  assert.equal(Buffer.from(String(first), 'base64').length, 1024 * 1024)
+  assert.equal(await reads.handle(clipboardRequest('chunk')), '//8=')
+  await assert.rejects(reads.handle(clipboardRequest('chunk')), /Original image unavailable/u)
+})
+
+test('Swift clipboard reads stop oversized, timed out, and retired document requests', async () => {
+  const remoteImage = 'https://images.example.com/image'
+  const capped = createClipboardImageReads(() => clipboardOrigin, {
+    maxBytes: 2,
+    fetchImpl: async () => new Response(new Uint8Array([1, 2, 3])),
+  })
+  await assert.rejects(capped.handle(clipboardRequest('read', remoteImage)), /exceeds the download limit/u)
+  await assert.rejects(capped.handle(clipboardRequest('chunk')), /Original image unavailable/u)
+  const reads = createClipboardImageReads(() => clipboardOrigin, {
+    fetchImpl: (_input, init) => new Promise((_resolve, reject) => {
+      const signal = init?.signal
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+    }),
+    timeoutMs: 100,
+  })
+  const pending = reads.handle(clipboardRequest('read', remoteImage))
+  reads.cancelAll()
+  await assert.rejects(pending, /File action cancelled/u)
+  // The sole bridge timer is unref'd so an idle sidecar can still shut down.
+  const hold = setTimeout(() => {}, 2000)
+  try {
+    await assert.rejects(reads.handle(clipboardRequest('read', remoteImage)), /File action timed out/u)
+  } finally {
+    clearTimeout(hold)
+  }
 })
 
 test('readClipboardImage fetches bytes, follows validated redirects and enforces limits/cancellation', async () => {

@@ -730,6 +730,7 @@ export default function InstanceView({
     <div
       className={shellHeld ? `${viewClass} instance-veil-held` : viewClass}
       data-instance={instanceId}
+      data-chamber-shell-ready={interactive && shell.booted && !veilVisible && !failureOverlayVisible ? '' : undefined}
       data-keep-hidden-layout={!active && shell.booted && keepHiddenLayout === true ? '' : undefined}
     >
       {/* 每次重试换一个容器元素：挂死尝试的 AppWebEntry 仍持有旧容器，复用会让新 boot

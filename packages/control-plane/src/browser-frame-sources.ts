@@ -1,32 +1,13 @@
 /**
- * v2 embedded-browser CSP source resolution (design 28 §16.3).
- *
- * The control plane only formats/validates the list; the source of truth for
- * WHICH loopback/alias hosts may be framed is
- * `@dsh-chamber/dsh-chamber-wire/forward` (`forwardFrameSources()` +
- * `isForwardFrameSource()`), generated from the per-source alias range + local
- * loopback hosts. gateway/cli/standalone pass nothing and keep the v1
- * `frame-src blob:` claim byte-for-byte.
- *
- * The desktop main/sidecar additionally append the two bare scheme sources
- * `http:` / `https:`: the embedded browser now follows upstream
- * ui-sidebar-browser behavior and may frame ANY http(s) page, so main must not
- * be narrower than the browser surface it hosts. The scheme list is the ONE
- * supported widening; `'self'`, `*`, credential-bearing URLs and arbitrary host
- * sources are still rejected at construction — the app origin fence
- * (frame-ancestors 'none' + XFO DENY) is untouched.
+ * Validate the legacy frame-source option. Neither desktop shell passes an
+ * override. Their preview URL is derived separately from the page's origin.
  */
 import { isForwardFrameSource } from '@dsh-chamber/dsh-chamber-wire/forward'
 
 /** Default frame-src claim (v1 behavior): document previews' blob: iframes only. */
 const DEFAULT_BROWSER_FRAME_SOURCES: readonly string[] = Object.freeze(['blob:'])
 
-/**
- * The two bare scheme sources the DESKTOP caller appends to the generated list:
- * upstream ui-sidebar-browser frames arbitrary http(s) pages, and the desktop CSP
- * must not block what its own browser renders. Everything else stays as before
- * (no 'self', no wildcard host, no credential URL).
- */
+// Compatibility for explicit v2 callers only.
 const ANY_HTTP_SCHEME_FRAME_SOURCES: ReadonlySet<string> = new Set(['http:', 'https:'])
 
 const MAX_FRAME_SOURCES = 512

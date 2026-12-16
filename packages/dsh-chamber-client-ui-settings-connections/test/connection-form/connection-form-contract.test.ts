@@ -11,7 +11,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { INSTANCE_ID_PATTERN as UI_INSTANCE_ID_PATTERN, MAX_INSTANCE_LABEL_CHARS as UI_MAX_INSTANCE_LABEL_CHARS, MAX_REMOTE_DSH_HOME_CHARS as UI_MAX_REMOTE_DSH_HOME_CHARS, MAX_SERVICE_NAME_CHARS as UI_MAX_SERVICE_NAME_CHARS, MAX_SSH_HOST_CHARS as UI_MAX_SSH_HOST_CHARS, MAX_SSH_PASSWORD_CHARS as UI_MAX_SSH_PASSWORD_CHARS, MAX_SSH_USER_CHARS as UI_MAX_SSH_USER_CHARS, REMOTE_DSH_HOME_PATTERN as UI_REMOTE_DSH_HOME_PATTERN, SERVICE_NAME_PATTERN as UI_SERVICE_NAME_PATTERN, SSH_HOST_PATTERN as UI_SSH_HOST_PATTERN, SSH_USER_PATTERN as UI_SSH_USER_PATTERN } from '../../src/client/host-validation.ts';
 import type { SshInstanceSpec, TransportKind, TransportMethod } from '../../src/global.d.ts';
-import { browserAuthNoticeRequired, changeDraftEndpointUrl, changeDraftKind, changeDraftTransport, credentialCapabilitiesFor, draftFromSpec, draftToInput, EMPTY_DRAFT, nextDefaultedRemotePort, SERVICE_NAME_PATTERN, spkiPinEligible, spkiPinValidationError, TRANSPORT_FORM_OPTIONS, transportFormSchema, transportSupportsTarget, type HostDraft } from '../../src/client/connection-form.ts';
+import { browserAuthNoticeRequired, changeDraftEndpointUrl, changeDraftKind, changeDraftTransport, credentialCapabilitiesFor, draftFromSpec, draftToInput, EMPTY_DRAFT, nextDefaultedRemotePort, SERVICE_NAME_PATTERN, spkiPinEligible, spkiPinValidationError, TRANSPORT_FORM_OPTIONS, transportFormSchema, transportSupportsTarget, validTransportPort, type HostDraft } from '../../src/client/connection-form.ts';
+
+test('connection ports are decimal and only the SSH port may be blank', () => {
+  for (const raw of ['', '  ']) {
+    assert.equal(validTransportPort(raw), false)
+    assert.equal(validTransportPort(raw, true), true)
+  }
+  for (const raw of ['1', ' 00022 ', '65535']) assert.equal(validTransportPort(raw), true, raw)
+  for (const raw of ['0', '-1', '0x10', '1e2', '1.0', '65536']) assert.equal(validTransportPort(raw, true), false, raw)
+})
 
 const desktopAuthority = [
   '../../../desktop/transport-provider.ts',

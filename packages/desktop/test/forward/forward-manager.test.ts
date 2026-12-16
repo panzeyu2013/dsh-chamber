@@ -1241,31 +1241,6 @@ test('v2: a release retry on a release_timeout record closes once the child exit
   assert.equal(list.records.length, 0)
 })
 
-test('v2: frameError projection patches by alias origin and clears on rebind', async () => {
-  const h = harness()
-  install(h)
-  const created = await h.manager.request(requestArgs(5173, { consumer: CONSUMER_A }))
-  assert.equal(created.ok, true)
-  if (!created.ok) return
-
-  assert.equal(h.manager.noteFrameErrorForUrl('http://127.0.0.2:5173/app', 'blocked_by_response'), 1)
-  const list = await h.manager.list({ sourceId: SOURCE_ID, sourceFingerprint: FINGERPRINT })
-  assert.equal(list.ok, true)
-  if (!list.ok) return
-  assert.equal(list.records[0].frameError, 'blocked_by_response')
-  assert.equal(isForwardListResult(list), true, 'the wire guard accepts frameError')
-
-  assert.equal(h.manager.noteFrameErrorForUrl('http://127.0.0.9:5173/app', 'load_failed'), 0)
-  assert.equal(h.manager.noteFrameErrorForUrl('not a url', 'load_failed'), 0)
-  // Runtime guard matrix: a forged code reaches the manager as never-typed input.
-  assert.equal(h.manager.noteFrameErrorForUrl('http://127.0.0.2:5173/', 'not-a-code' as never), 0)
-  assert.equal(h.manager.noteFrameErrorForUrl('http://127.0.0.2:5173/', null), 1)
-  const cleared = await h.manager.list({ sourceId: SOURCE_ID, sourceFingerprint: FINGERPRINT })
-  assert.equal(cleared.ok, true)
-  if (!cleared.ok) return
-  assert.equal(cleared.records[0].frameError, null)
-})
-
 test('v3: list result carries only records + limits (retired paper fields are gone)', async () => {
   const h = harness()
   install(h)
@@ -1274,10 +1249,5 @@ test('v3: list result carries only records + limits (retired paper fields are go
   assert.equal(list.ok, true)
   if (!list.ok) return
   assert.deepEqual(Object.keys(list).sort(), ['limits', 'ok', 'records'], 'wire v3 removed the iframe-era embedding/frameErrors list fields')
-  // The per-record diagnostic projection survives the retirement.
-  h.manager.noteFrameErrorForUrl('http://127.0.0.2:5173/app', 'blocked_by_response')
-  const withError = await h.manager.list({ sourceId: SOURCE_ID, sourceFingerprint: FINGERPRINT })
-  assert.equal(withError.ok, true)
-  if (!withError.ok) return
-  assert.equal(withError.records[0].frameError, 'blocked_by_response')
+  assert.equal(Object.hasOwn(list.records[0], 'frameError'), false, 'native guest failures stay per tab')
 })

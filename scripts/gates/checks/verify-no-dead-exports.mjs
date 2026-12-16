@@ -443,12 +443,6 @@ export const ENTRYLESS_SEAMS = [
   },
   {
     package: 'desktop',
-    name: 'localFrameErrors',
-    reason:
-      'Windows-Electron-only local-frame store snapshot (design 28 v3 §3 retired forward.list.frameErrors); the forward-service suite asserts the writer/bounding behavior',
-  },
-  {
-    package: 'desktop',
     name: 'RendererConsoleTail',
     reason:
       'bounded renderer console ring (upstream crash-report.ts); production uses it via writeCrashReport, the crash-report suite asserts byte/line bounds directly',

@@ -348,6 +348,7 @@ export interface DesktopSshSurface {
    *  not retire its durable notification keys. */
   instances_health(): Promise<SshInstancesHealth>
   rosterSnapshot?(): Promise<SshInstancesHealth & {
+    sshPasswordSupported?: boolean
     snapshot?: { version: 1; instances: SshInstanceSpec[]; status: Record<string, SshStatusProjection | null> }
   }>
   /** Exact id-addressed main-owned delete; an absent id is an idempotent no-op. */
@@ -954,6 +955,9 @@ export interface ArtifactTransferSurface {
   dragRelease(handle: string): Promise<void>
   previewOffice(request: { request: string; url: string; name: string }): Promise<void>
   closeOfficePreview(request: string): Promise<void>
+  clipboardImage(request: { action: 'read'; id: string; url: string }): Promise<{ size: number; mediaType: string }>
+  clipboardImage(request: { action: 'chunk'; id: string }): Promise<string>
+  clipboardImage(request: { action: 'cancel'; id: string }): Promise<null>
 }
 
 import type { SessionTodoMenuSurface } from './session-todo-menu.ts'

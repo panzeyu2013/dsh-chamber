@@ -72,10 +72,11 @@ export async function saveHostWithConnectionCredentials(
   previousId: string | null,
   input: SshInstanceInput,
   credentials: ConnectionCredentialsInput,
+  sshPasswordSupported: boolean,
 ): Promise<HostSaveResult> {
   const kind = input.kind ?? 'dsh'
   const transport = input.transport ?? (kind === 'gateway' ? 'http' : 'ssh')
-  const capabilities = credentialCapabilitiesFor(kind, transport)
+  const capabilities = credentialCapabilitiesFor(kind, transport, sshPasswordSupported)
   // One IPC call is the transaction boundary. Old values never enter this process: main snapshots
   // them, writes gateway+SSH stores and registry, and compensates every dimension on failure.
   return bridge.save_connection(previousId, input, {

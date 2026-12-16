@@ -58,9 +58,9 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import type { PlaneHandle } from '@dsh-chamber/control-plane';
 import { verifyRuntimeClientClosure } from '../runtime-tree-check.ts';
-import { createTrustedIpc, forwardFrameErrorFromElectronError, isAllowedBrowserFrameUrl, isExternalLinkUrl, isTrustedIpcSender, isTrustedRendererUrl } from '../renderer-trust.ts';
+import { createTrustedIpc, isAllowedBrowserFrameUrl, isExternalLinkUrl, isTrustedIpcSender, isTrustedRendererUrl } from '../renderer-trust.ts';
 import type { TrustedIpc } from '../renderer-trust.ts';
-import { atomicWritePrivateFileNoFollow, createControlPlane, ensurePrivateDirectoryNoFollow, forwardFrameSources, readPrivateFileNoFollow, startLoginShellEnvironment } from '../control-plane-module.ts';
+import { atomicWritePrivateFileNoFollow, createControlPlane, ensurePrivateDirectoryNoFollow, HTML_PREVIEW_PATH, readPrivateFileNoFollow, startLoginShellEnvironment } from '../control-plane-module.ts';
 import { attemptDeepLinkProtocolRegistration, canRestoreMainWindow, decideDeepLinkProtocolRegistration, describeUnknownError } from '../deep-link.ts';
 import { createUpdateController, flashUpdateAttentionWindow, normalizeSealedChannel } from '../updater.ts';
 import type { InstallAuthorizationResult } from '../updater.ts';
@@ -115,7 +115,7 @@ import { ARCHIVE_CLEANUP_PACKAGE_NAME, CLIENT_GRAPH_PACKAGE_NAME, GIT_WORKTREE_P
 // 共享宿主装配（transport/gateway/seed/runtime 单一实现，与 Swift sidecar 同一份）。
 import { createHostAssembly } from '../host-assembly.ts';
 import type { HostAssembly } from '../host-assembly.ts';
-import { disposeForwardService, isLocalBrowserFrameUrl, noteForwardFrameError, noteLocalFrameError } from '../shell-ipc-open-in.ts';
+import { disposeForwardService } from '../shell-ipc-open-in.ts';
 // pnpm 入口候选集/选择算法的单一实现（runtime 安装器 + sidecar 装配共用）。
 import { bundledPnpmEntryCandidates, firstExistingPnpmEntry } from '../pnpm-launcher.ts';
 // 深链 scheme 的单一来源（协议注册字面量）。
@@ -731,6 +731,7 @@ async function runRecoveryTaskProtection(
         throw new Error('recovery-wait-for-update');
       }
       await quitTaskProtection.prepare(token);
+      if (action === 'exit') quitTaskProtection.claimHandoff(token);
     },
     cancel: token => quitTaskProtection.cancel(token),
     log: (message, error) => {
@@ -1582,6 +1583,7 @@ async function authorizeUpdateInstall(): Promise<InstallAuthorizationResult> {
     }
     try {
       await quitTaskProtection.prepare(token);
+      quitTaskProtection.claimHandoff(token);
     } catch (error) {
       quitTaskProtection.cancel(token);
       if (signalAbort()) {
@@ -2732,8 +2734,8 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
   // the bridge), cancel cross-origin main-document navigation/redirects, and
   // hand genuinely external http(s)/mailto targets to the OS while always
   // denying the window. Same-origin targets, file:/custom schemes and parse
-  // failures stay denied; child-frame redirects are handled by the v2 frame gate
-  // below instead of the main-document fence.
+  // failures stay denied. Browser tabs have their own WebContentsView policy.
+  const previewUrl = new URL(HTML_PREVIEW_PATH, rendererOrigin).href;
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalLinkUrl(url, rendererOrigin)) {
       openExternally(url);
@@ -2744,51 +2746,15 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
     handleUntrustedNavigation(event, url, rendererOrigin);
   });
   win.webContents.on('will-redirect', (details) => {
-    // `will-redirect` fires for ANY frame's redirect. A child-frame redirect is
-    // ordinary browsing traffic for the v2 iframe (which may frame any http(s)
-    // page): apply the same child-frame URL gate as will-frame-navigate and
-    // never hand a framed page's redirect to the system browser. Only the main
-    // document keeps the shell fence.
+    // A preview redirect must never trigger the shell's system browser exit.
     if (!details.isMainFrame) {
-      if (!isAllowedBrowserFrameUrl(details.url)) details.preventDefault();
+      if (!isAllowedBrowserFrameUrl(details.url, previewUrl)) details.preventDefault();
       return;
     }
     handleUntrustedNavigation(details, details.url, rendererOrigin);
   });
-  // v2 right-sidebar browser (design 28 §16.7, upstream ui-sidebar-browser
-  // behavior): ANY http(s) child frame may navigate (that is the browser's job);
-  // only non-web schemes and credential-bearing URLs are cancelled, while the
-  // document-preview carriers (blob:/about:blank/srcdoc) stay allowed. This is
-  // the main-process half; the renderer's sandbox attributes are not the boundary.
   win.webContents.on('will-frame-navigate', (details) => {
-    if (!details.isMainFrame && !isAllowedBrowserFrameUrl(details.url)) details.preventDefault();
-  });
-  // Child-frame load failures (XFO/frame-ancestors/TLS/network) are unreadable from
-  // the cross-origin renderer; project the classification so the panel can offer
-  // the system-browser exit honestly (design 28 §16.7). A local loopback frame has
-  // NO forward record: it is routed to the bounded local store the panel reads
-  // through forward.list.frameErrors; an alias (127.0.0.2..254) frame keeps the
-  // record frameError path.
-  win.webContents.on('did-fail-load', (_event, errorCode, _description, validatedURL, isMainFrame, frameProcessId, frameRoutingId) => {
-    if (isMainFrame) return;
-    // A blocked XFO response can report an empty validatedURL on some engines;
-    // fall back to the exact failing child frame's URL when possible.
-    const resolvedUrl = validatedURL !== ''
-      ? validatedURL
-      : (win.webContents.mainFrame.framesInSubtree.find(
-        (frame) => frame.processId === frameProcessId && frame.routingId === frameRoutingId,
-      )?.url ?? '');
-    if (resolvedUrl === '') return;
-    const frameError = forwardFrameErrorFromElectronError(errorCode);
-    if (isLocalBrowserFrameUrl(resolvedUrl)) noteLocalFrameError(resolvedUrl, frameError);
-    else noteForwardFrameError(resolvedUrl, frameError);
-  });
-  // A committed child-frame navigation clears the failure projection for that
-  // origin: a transient failure must not keep the panel refusing after a reload.
-  win.webContents.on('did-frame-navigate', (_event, url, httpResponseCode, _httpStatusText, isMainFrame) => {
-    if (isMainFrame || httpResponseCode < 200 || httpResponseCode >= 400) return;
-    if (isLocalBrowserFrameUrl(url)) noteLocalFrameError(url, null);
-    else noteForwardFrameError(url, null);
+    if (!details.isMainFrame && !isAllowedBrowserFrameUrl(details.url, previewUrl)) details.preventDefault();
   });
   // rc.2 原生键盘门（upstream keyboard.ts before-input-event 语义）：只有命中已
   // 接受命令目录的组合才 preventDefault + 投递；其余键保持正常 DOM 交付。
@@ -2831,7 +2797,7 @@ function createMainWindow(rendererOrigin: string, fatalOnLoadFailure: boolean): 
   win.webContents.on('did-start-loading', () => {
     if (mainWindow !== win) return;
     // `did-start-loading` also fires for child-frame loads (e.g. the v2 embedded
-    // browser iframe). This vocabulary means "a new top-level document" — ready
+    // document preview). This vocabulary means "a new top-level document" — ready
     // flags and the forward revoke funnel must not run for iframe navigations,
     // or every remote-loopback attach would revoke its own listener.
     if (!win.webContents.isLoadingMainFrame()) return;
@@ -3078,7 +3044,7 @@ if (!gotTheLock) {
     const finalizeAllowQuit = (reenter: boolean): QuitFinalizationDecision => {
       const decision = finalizeQuitUpdateRace(lateUpdateProtectionRetry, {
         currentUpdateDownloadReady: () => hostAssembly?.quitFacts().updateDownloadReady ?? false,
-        currentUpdateInstallReady: () => updateInstallAuthorized || updateTasksPrepared,
+        currentUpdateInstallReady: () => quitTaskProtection.handoffClaimed && (updateInstallAuthorized || updateTasksPrepared),
         allow: () => {
           lateUpdateProtectionRetry = false;
           pendingSignalQuit = false;
@@ -3117,7 +3083,7 @@ if (!gotTheLock) {
       finalizeAllowQuit(false);
       return;
     }
-    if (updatePending && (updateInstallAuthorized || updateTasksPrepared || updaterQuitArmed)) {
+    if (updatePending && quitTaskProtection.handoffClaimed && (updateInstallAuthorized || updateTasksPrepared || updaterQuitArmed)) {
       // Explicit restartAndInstall already authorized+prepared (updater hook), the updater
       // quit leg is armed, or this quit leg already prepared the handoff: allow quitAndInstall /
       // exit directly without re-running task protection or showing a confirmation.
@@ -3247,6 +3213,7 @@ if (!gotTheLock) {
       }
       try {
         await quitTaskProtection.prepare(token);
+        quitTaskProtection.claimHandoff(token);
       } catch (error) {
         quitTaskProtection.cancel(token);
         if (superseded()) {
@@ -3716,7 +3683,7 @@ if (!gotTheLock) {
         stateWriter: 'desktop',
         // 本地 dsh spawn 门 = 共享装配的 localSpawnGates（与 Swift sidecar 同一语义）。
         getDshWorkspacePath: () => assembly.localSpawnGates.getDshWorkspacePath(),
-        canStartLocal: () => assembly.localSpawnGates.canStartLocal(),
+        canStartLocal: () => quitTaskProtection.canStartLocal(() => assembly.localSpawnGates.canStartLocal()),
         // A privileged activation may spawn a candidate while public starts remain
         // blocked; keep its HTTP/WS and ready projection quarantined until the full
         // probe verdict opens runtimeState.startBlocked.
@@ -3725,11 +3692,9 @@ if (!gotTheLock) {
         // dev and packaged alike (renderer owns dist/web only; preload and host
         // packages live beside it in dist/).
         webDistDir: path.join(pkgDir, 'dist', 'web'),
-        // v2 right-sidebar embedded browser (design 28 §16.3): blob: previews,
-        // local loopback + this instance's alias hosts, and the bare http:/https:
-        // widening the upstream iframe behavior needs (any http(s) page). Gateway/
-        // cli/standalone never pass this option and keep the v1 short CSP.
-        frameSources: [...forwardFrameSources(), 'http:', 'https:'],
+        // Browser tabs navigate in separate WebContentsViews. The shell only
+        // embeds Blob previews and the fixed, sandboxed HTML document.
+        htmlDocumentPreview: true,
         safeMode: safeModeActive,
         // Host-graph package source: seeded into the local web profile at start
         // (dev source tree; packaged copy in dist/). Missing → graceful

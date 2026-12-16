@@ -55,7 +55,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-ui-settings-connections/src/client/ConnectionsSection.tsx",
-      "lines": 1963,
+      "lines": 1962,
       "target": 900,
       "note": "connections page + form flow；+10（P0-3）= hostkey 终态的 HostKeyTrust 面板挂载（指纹 + 信任并连接）；面板本体在 HostKeyTrust.tsx 独立文件，connections 只做一行挂载。−3（R4 简洁化）= STARTABLE_RUNTIME_STATES 移入 runtime-states.ts 叶子（与插件 apply 矩阵 single-source），棘轮重录为 1677。"
     },
@@ -97,7 +97,7 @@
     },
     {
       "path": "packages/desktop/host-assembly.ts",
-      "lines": 1124,
+      "lines": 1121,
       "target": 991,
       "note": "Composition root: exit leg, committed registry transition and the status/verified factory (host-transport-subscriptions.ts) are separate; the six shared closure states stay owned here. Target 991; no further extraction planned. +42 (2026-12 Windows Electron revival, ADR-0007/design 23): win32 startup ACL tightening before credential reads (applyWindowsStartupAclTightening) lives at the composition root; review-justified raise."
     },
@@ -283,7 +283,7 @@
     },
     {
       "path": "packages/control-plane/src/index.ts",
-      "lines": 1700,
+      "lines": 1690,
       "target": 1537,
       "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only. +2 (alpha.4 identity chain wiring; review-justified raise). +54 = oxfmt formatting of host-identity/local-task re-export block. +23 (2026-12-16): local-only GET /oauth/callback root dispatch added before static/remote handling (fails closed without a local host) for the web account login closure. +2: oxfmt reflow after the account-login and formatting pass."
     },
@@ -367,7 +367,7 @@
     },
     {
       "path": "packages/desktop/electron/main.ts",
-      "lines": 4465,
+      "lines": 4430,
       "target": 1685,
       "note": "REVIVED (2026-12, ADR-0007/design 23): Windows Electron entry active (Electron is Windows-only; Linux Electron removed by ADR-0009, macOS Electron removed by ADR-0008). +291 = startup drift fixes, L2→L1 release, win32 chrome/theme/tray, browser guest wiring, ToastActivator CLSID; sharedTexture wiring in electron/shared-texture/; −78 = macOS Electron removal (ADR-0008). +986 = upstream Windows & Swift parity (design 23): 1280x820/min 520x600, windowsAppearance/windowsMenu/localeChanged/context-menu, caption Application/Edit menus (About/Check updates/Timed keep-awake), microphone permission, debug DevTools readback/replay, sessionTodo tray, keep-awake visibility gate, taskbar overlay badge, focus update nudge, quit task facts via local-task-protection, file-actions/file-drag handlers + joint will-download gate, crash-report write/prune. +261 = second parity round: update install task protection (authorizeInstall/prepare/refusals, update-pending before-quit), main-page downloads allowed while guest downloads stay denied, reveal receipts, Help menu, sessionTodo renderer-gone clear. +321 = recovery parity (Swift RecoveryDialog): crash report path receipt, diagnostic-report/disable-plugins recovery plan, local-profile-recovery Electron path, Help locate-report/open-logs, clean relaunch env. +220 = recovery task protection/timing (inspect(quit) for exit/restart/safe-mode/disable-plugins, update-pending refusal, before-quit post-await superseded rechecks, recovery/authorize mutual exclusion, visible dialog parents, guest editing bypass, drag cancel cleanup, mic null guards). +16 = verifier P0 fix: recoveryCleanupInProgress keeps dispose markQuitting from suppressing disable-plugins recovery; recovery exit with pending update uses quit(exit 0) so electron-updater installs. −62 = Linux Electron removal (ADR-0009): XDG autostart, Linux .desktop protocol helpers, powerMonitor shutdown, Linux tray/first-frame branches, Linux platform mapping. Review-justified raise/lower; target to be re-baselined after Windows leg stabilizes. +110 = audit fixes/P2 + performance low-risk: default application menu suppressed (Menu.setApplicationMenu(null)), host-root lease conflict already-running, visible-dialog helpers, main-frame did-fail-load/preload-error bounded recovery, crash report filtering, fileSave done cleanup, primary-runtime capabilities, silent main-page Downloads, updater focus/first-check, ACL duplicate pass removed, show:false+ready-to-show, explicit webSecurity/devTools, startup performance marks. +67 = Windows Electron sweep: bounded renderer failure context into fatal/crash report, Downloads directory creation, startup locale cache wiring, frame-probe visibility interval gate, startup mark placement/once, exit lease hardening, inspection-token cancel; review-justified raise. +120 = quit/recovery updatePending late-ready race re-sampling (quit-update-race.ts) and re-entry/block; setSavePath failure reservation cleanup; initial loadURL fatal phase startup; review-justified raise. +1 = Force quit-unavailable branch routed through finalizeAllowQuit late update re-sample. +52 (2026-12-16): task-102 background-notice wiring, sessionTodo documentId/generation, SIGTERM/SIGINT full before-quit, cold-start deep-link queue, pre-ready locale-cache, HostEdges wiring, preload failedOperation, main-frame did-start-loading. +99 (2026-12-16): task-117 recovery integration — wire-free observer and explicit source/phase, startup crash-report prune, operation-history append, timed frame probe, shared classification imports. +114 (2026-12-16): task-124 verification fixes — pending quit/signal replay through authorization and confirm paths, precise updateQuitExempt (installing only when authorized/prepared/armed), fatalMainError explicit origin/phase with planned-append abort, session-end hide/background-notice handling, eager preload sessionTodo document id. +36 (2026-12-16): task-136 quit-replay fixes — ordinary app.quit recorded during recovery and replayed after non-relaunch settlement, pending kept until updater arm/quit confirmation with abort microtask replay after arm failure, late-update block replay. +118 (2026-12-16): residual cleanup — shell.log wiring + startup/health probe (process-start marks, controlPlaneReady/pageReady/first-frame), early-window rationale comment, F23 injectable behavior tests; new electron-free shell-log module carries the logging helper. -51 (2026-12-16): task-159 review fixes — shell.log configure only after single-instance lock, first-frame once per app, health-probe helper moved to shell-log.ts, extra tests/comment fixes. +43 (2026-12-16): upstream alignment — native Windows application menu (windowsDevToolsShortcuts/F12), caption Application menu Settings/Toggle DevTools/dev Reload+Restart entries, upstream permission posture (non-media allowed). +49 (2026-12-16): F20 early hidden main-window precreation — precreatedMainWindow shell, createMainWindowInstance/attachMainWindowSessionEndExemption, precreate mark, takeover/rebuild paths, health probe/loadURL preserved. +72 (2026-12-16): F17 main wiring — localHostIpc resource borrow with sourceId=local gate, borrow/version recheck/start/release/dispose cleanup, bytes fallback preserved. -5 (2026-12-16): verifier follow-up — destroy precreated window on all early failures via startup-window slot, settings accelerator/available/focusWindow guards, F17 wire export cleanup, pure borrow/verify helpers and injectable tests."
     },
@@ -385,7 +385,7 @@
     },
     {
       "path": "macos/Sources/DSHChamber/MainWindowController.swift",
-      "lines": 3334,
+      "lines": 3325,
       "target": 3272,
       "note": "FROZEN, no adjudicated target: WKWebView host + A/B-bridge site + navigation guard + hostFacts source + notify routing in one window controller; raised by the design 28 v3 native-guest carrier (guest layer install, browser IPC dispatch, document-generation reclaim, focus/zoom routing). The row locks further growth only; an extraction needs a navigation/edge seam decision first. +9 = native channel constants lockstep with BridgeManifest (Swift parity audit). +37 (2026-12-16): hostFacts fail-closed/defaults and full capability snapshot push (isPackaged/trayAvailable/badgeCountApiAvailable/notificationSupported) required by the Swift HostEdges contract; launchApp cleanup removes now-dead hooks. +20 (2026-12-16): Swift sessionTodo publish wrapper {documentId, snapshot} validation/helper for the Windows A-bridge lockstep."
     },
@@ -427,7 +427,7 @@
     },
     {
       "path": "packages/renderer/scripts/vendor-patches.mjs",
-      "lines": 1749,
+      "lines": 1619,
       "target": 2000,
       "kind": "ceiling",
       "note": "Vendor patch table: one entry per admitted build-time patch (C9 anchors live here); grows only when a pin batch admits a patch, so it is a ceiling rather than a refactor target — raising it is a deliberate per-pin decision. Registered after the alpha.2 batch admitted the 21st patch (ui-renderer DocumentStyles page-global singleton). 2026-11-28: +51 = the assembly.ts open-time fold-cost edit group (second admitted form of class 2) merged from sync; the performance-candidate batch adds 4 more entries (V1b ui-shortcuts/dom, V3 ConversationContent, V4 MarkdownText, V5 ReasoningRow) and withdraws V1/V2 after review found defects. 2026-11-16 / 2026-11-29 / 2026-11-30: maintainer rulings admit those entries and edit groups without a same-machine A/B prerequisite; their reasons read ADMITTED and the 2026-11-30 cleanup removed the waiver/A-B debt wording (decision record = design 09 §3.6). verify-vendor-admission.mjs gates release builds on a literal ADMISSION PENDING reason only (release-preflight runs it in release mode; per entry — group-level exclusion needs a build-time mechanism). +91 = M03-B/M04-C split assembly entries + the layout composition patch entry (5 edits, reusing the pinned vendor index; the fork copy is gone); review-justified raise. +133 (2026-12-16): web account login patches — ui-settings-models local-only official onboarding credential step, ui-settings-account local-only sign-in/launcher + per-attempt authorize URL open, SettingsShell launcher row; no new dependency. +3 (2026-12-16): chamberAccountLocal undefined fail-closed and comment update. +53 (2026-12-16): F17 renderer sourceId injection — ui-file-drag patch wraps DesktopFileDrag to add sourceId:'local' only for local resource requests (artifact marker + tests)."

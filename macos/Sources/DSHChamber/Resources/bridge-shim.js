@@ -482,7 +482,7 @@
   // Every method below invokes its real manifest channel with the exact
   // preload.cts payload shape; no poc-unimplemented stub remains.
 
-  /** desktopSsh — 全 22 invoke 方法（含 instances_health）接真实通道；载荷键
+  /** desktopSsh — invoke 方法接真实通道；载荷键
    *  逐字 preload（id 寻址通道一律 {id}）。instances_health 的应答
    *  {degraded, reason?, rosterIncomplete?, droppedCount?} 原样透传给 renderer
    *  （V5-A：行级丢弃的部分 roster 不得让 durable 剪枝门放行），shim 不加工。
@@ -505,14 +505,8 @@
     connect: function (id) { return invoke('desktop_ssh_connect', { id: id }) },
     disconnect: function (id) { return invoke('desktop_ssh_disconnect', { id: id }) },
     status: function (id) { return invoke('desktop_ssh_status', { id: id }) },
-    // reason rides the payload literally (the shim-payload gate pins this shape);
-    // WKWebView may turn an undefined property into NSNull, so the SIDECAR
-    // normalizes any non-enumerated value to 'user' (the safe default) instead of
-    // trusting the page's hint.
     recoveryHint: function (id, reason, expectedOwner) {
-      var payload = { id: id, reason: reason }
-      if (expectedOwner !== undefined) payload.expectedOwner = expectedOwner
-      return invoke('desktop_ssh_recovery_hint', payload)
+      return invoke('desktop_ssh_recovery_hint', { id: id, reason: reason, expectedOwner: expectedOwner ?? null })
     },
     reverify: function (id, reason) { return invoke('desktop_ssh_reverify', { id: id, reason: reason }) },
     logs: function (id) { return invoke('desktop_ssh_logs', { id: id }) },
@@ -1333,7 +1327,8 @@
     dragStart: function (handle) { return invoke('dsh-chamber:artifact-drag-start', { handle: handle }) },
     dragRelease: function (handle) { return invoke('dsh-chamber:artifact-drag-release', { handle: handle }) },
     previewOffice: function (request) { return invoke('dsh-chamber:artifact-office-preview', request) },
-    closeOfficePreview: function (request) { return invoke('dsh-chamber:artifact-office-preview-close', { request: request }) }
+    closeOfficePreview: function (request) { return invoke('dsh-chamber:artifact-office-preview-close', { request: request }) },
+    clipboardImage: function (request) { return invoke('dsh-chamber:artifact-clipboard-image', request) }
   }
 
   var sessionTodoMenu = {
@@ -1353,60 +1348,17 @@
     return response
   }
 
-  // Clipboard image reads have stricter bounds than ordinary file saves (same
-  // policy as Windows file-actions.ts / upstream clipboardImageRead): external
-  // http(s) only, no credentials, no control-plane/loopback host on the app port,
-  // manual redirect validation, 30s timeout, and a 64 MiB streaming cap.
+  // The sidecar validates URLs, fetches the image, and serves bounded chunks.
+  // Only the clipboard result returns to the page through the native bridge.
   var CLIPBOARD_IMAGE_TIMEOUT_MS = 30000
   var CLIPBOARD_IMAGE_MAX_BYTES = 64 * 1024 * 1024
-  var CLIPBOARD_IMAGE_MAX_REDIRECTS = 20
-  var CLIPBOARD_IMAGE_REDIRECT_STATUSES = { 301: true, 302: true, 303: true, 307: true, 308: true }
   var clipboardImageActiveReads = []
   var clipboardImageUnloadHooksInstalled = false
-
-  function normalizeClipboardImageHostname(hostname) {
-    return String(hostname || '').toLowerCase().replace(/\.+$/, '')
-  }
-
-  function isClipboardImageLoopbackHostname(hostname) {
-    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1'
-  }
-
-  function parseClipboardImageUrl(raw, application) {
-    var url
-    try {
-      url = new URL(raw)
-    } catch (_) {
-      throw new Error('Invalid image URL')
-    }
-    if (url.username !== '' || url.password !== '' ||
-        (url.protocol !== 'http:' && url.protocol !== 'https:')) {
-      throw new Error('Invalid image URL')
-    }
-    var hostname = normalizeClipboardImageHostname(url.hostname)
-    var applicationHostname = normalizeClipboardImageHostname(application.hostname)
-    if (url.port === application.port &&
-        (hostname === applicationHostname || isClipboardImageLoopbackHostname(hostname))) {
-      throw new Error('Invalid image URL')
-    }
-    return url
-  }
-
-  function clipboardImageApplication() {
-    if (typeof location === 'undefined' || location === null || typeof location.href !== 'string') return null
-    try {
-      var parsed = new URL(location.href)
-      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null
-      return parsed
-    } catch (_) {
-      return null
-    }
-  }
 
   function abortActiveClipboardImageReads() {
     var active = clipboardImageActiveReads.slice()
     for (var index = 0; index < active.length; index++) {
-      if (active[index] && typeof active[index].cancel === 'function') active[index].cancel()
+      active[index]('File action cancelled')
     }
   }
 
@@ -1435,101 +1387,51 @@
     },
     readClipboardImage: async function (raw) {
       if (typeof raw !== 'string') throw new Error('Invalid image URL')
-      var application = clipboardImageApplication()
-      if (application === null) throw new Error('Invalid image URL')
-      var url = parseClipboardImageUrl(raw, application)
-      var controller = new AbortController()
-      var timedOut = false
-      var cancelled = false
-      var active = {
-        cancel: function () {
-          cancelled = true
-          try { controller.abort() } catch (_) {}
+      var id = newUuid()
+      var cancel
+      var cancellationError
+      var cancellation = new Promise(function (_, reject) {
+        cancel = function (message) {
+          if (cancellationError) return
+          cancellationError = new Error(message)
+          reject(cancellationError)
         }
-      }
-      clipboardImageActiveReads.push(active)
+      })
+      clipboardImageActiveReads.push(cancel)
       installClipboardImageUnloadHooks()
-      var timer = null
-      if (typeof setTimeout === 'function') {
-        timer = setTimeout(function () {
-          timedOut = true
-          try { controller.abort() } catch (_) {}
-        }, CLIPBOARD_IMAGE_TIMEOUT_MS)
-      }
+      var timer = setTimeout(function () { cancel('File action timed out') }, CLIPBOARD_IMAGE_TIMEOUT_MS)
+      var complete = false
       try {
-        var redirects = 0
-        var response
-        for (;;) {
-          response = await fetch(url.href, {
-            signal: controller.signal,
-            redirect: 'manual',
-            credentials: 'omit',
-            referrerPolicy: 'no-referrer'
-          })
-          if (response.type === 'opaqueredirect' || response.status === 0) {
-            throw new Error('Invalid image redirect')
-          }
-          if (CLIPBOARD_IMAGE_REDIRECT_STATUSES[response.status] !== true) break
-          if (response.body && typeof response.body.cancel === 'function') {
-            try { await response.body.cancel() } catch (_) {}
-          }
-          var header = response.headers && typeof response.headers.get === 'function'
-            ? response.headers.get('location') : null
-          if (redirects >= CLIPBOARD_IMAGE_MAX_REDIRECTS || header === null || header === undefined || header === '') {
-            throw new Error('Invalid image redirect')
-          }
-          redirects += 1
-          url = parseClipboardImageUrl(new URL(header, url.href).href, application)
-        }
-        if (timedOut) throw new Error('File action timed out')
-        if (cancelled) throw new Error('File action cancelled')
-        if (!response.ok) throw new Error('Original image unavailable')
-        // Fail closed like Windows when the response has no bounded streaming body:
-        // arrayBuffer() would buffer without the 64MiB streaming cap.
-        if (!response.body || typeof response.body.getReader !== 'function') {
+        var info = await Promise.race([
+          artifactTransfer.clipboardImage({ action: 'read', id: id, url: raw }), cancellation
+        ])
+        if (cancellationError) throw cancellationError
+        if (!info || !Number.isSafeInteger(info.size) || info.size < 0 || info.size > CLIPBOARD_IMAGE_MAX_BYTES ||
+            typeof info.mediaType !== 'string') {
           throw new Error('Original image unavailable')
         }
-        var reader = response.body.getReader()
-        var chunks = []
-        var size = 0
-        try {
-          for (;;) {
-            var chunk = await reader.read()
-            if (chunk.done) break
-            size += chunk.value.byteLength
-            if (size > CLIPBOARD_IMAGE_MAX_BYTES) {
-              throw new Error('Original image exceeds the download limit')
-            }
-            chunks.push(chunk.value)
+        var bytes = new Uint8Array(info.size)
+        for (var offset = 0; offset < bytes.length;) {
+          var chunk = await Promise.race([
+            artifactTransfer.clipboardImage({ action: 'chunk', id: id }), cancellation
+          ])
+          if (cancellationError) throw cancellationError
+          if (typeof chunk !== 'string') throw new Error('Original image unavailable')
+          var decoded = atob(chunk)
+          if (decoded.length === 0 || decoded.length > bytes.length - offset) {
+            throw new Error('Original image unavailable')
           }
-        } finally {
-          try { await reader.cancel() } catch (_) {}
-          if (typeof reader.releaseLock === 'function') {
-            try { reader.releaseLock() } catch (_) {}
+          for (var index = 0; index < decoded.length; index++) {
+            bytes[offset + index] = decoded.charCodeAt(index)
           }
+          offset += decoded.length
         }
-        var bytes = new Uint8Array(size)
-        var offset = 0
-        for (var index = 0; index < chunks.length; index++) {
-          bytes.set(chunks[index], offset)
-          offset += chunks[index].byteLength
-        }
-        // A timeout/pagehide can fire while awaiting the stream (even if the read
-        // resolves cleanly afterward): never resolve bytes after cancellation.
-        if (timedOut) throw new Error('File action timed out')
-        if (cancelled) throw new Error('File action cancelled')
-        var mediaType = response.headers && typeof response.headers.get === 'function'
-          ? (response.headers.get('content-type') || '') : ''
-        return { bytes: bytes, mediaType: mediaType }
-      } catch (error) {
-        if (timedOut) throw new Error('File action timed out')
-        if (cancelled) throw new Error('File action cancelled')
-        if (error && error.name === 'AbortError') throw new Error('File action cancelled')
-        throw error
+        complete = true
+        return { bytes: bytes, mediaType: info.mediaType }
       } finally {
-        if (timer !== null) clearTimeout(timer)
-        var activeIndex = clipboardImageActiveReads.indexOf(active)
-        if (activeIndex !== -1) clipboardImageActiveReads.splice(activeIndex, 1)
+        clearTimeout(timer)
+        clipboardImageActiveReads.splice(clipboardImageActiveReads.indexOf(cancel), 1)
+        if (!complete) void artifactTransfer.clipboardImage({ action: 'cancel', id: id }).catch(function () {})
       }
     },
     reveal: artifactTransfer.reveal

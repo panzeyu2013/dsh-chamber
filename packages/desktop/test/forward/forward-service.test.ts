@@ -22,13 +22,6 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createRemoteForwardService } from '../../remote-forward-service.ts'
-import {
-  clearLocalFrameErrors,
-  isLocalBrowserFrameUrl,
-  localFrameErrors,
-  noteLocalFrameError,
-  revokeForwardRenderer,
-} from '../../shell-ipc-open-in.ts'
 import type {
   ForwardServiceStorage,
   ForwardSpawn,
@@ -1195,81 +1188,6 @@ test('v2: revokeAttached closes consumer-held records but leaves pinned ones', a
   assert.equal(h.stopCalls.length, 1, 'only the attached child was stopped')
   assert.equal(await service.revokeAttached(), 0, 'revoke is idempotent')
   await service.dispose()
-})
-
-test('v2: noteFrameErrorForUrl projects into list and clears', async () => {
-  const h = new Harness()
-  h.probe.reachable = true
-  const service = h.create()
-  const created = await service.request({ ...requestArgs(5173), consumer: CONSUMER_A })
-  assert.equal(created.ok, true)
-  if (!created.ok) return
-  assert.equal(await service.noteFrameErrorForUrl('http://127.0.0.2:5173/app', 'certificate_error'), 1)
-  let listed = await service.list(listArgs())
-  assert.equal(listed.ok, true)
-  if (!listed.ok) return
-  assert.equal(listed.records[0].frameError, 'certificate_error')
-  assert.equal(await service.noteFrameErrorForUrl('http://127.0.0.2:5173/', null), 1)
-  listed = await service.list(listArgs())
-  assert.equal(listed.ok, true)
-  if (!listed.ok) return
-  assert.equal(listed.records[0].frameError, null)
-  await service.dispose()
-})
-
-test('v2 W-15: the bounded local-frame store is origin-scoped, capped and revoke-cleared', () => {
-  clearLocalFrameErrors()
-  for (const url of [
-    'http://127.0.0.1:44215/embed-xfo',
-    'https://localhost:8443/app',
-  ]) {
-    assert.equal(isLocalBrowserFrameUrl(url), true, url)
-  }
-  for (const url of [
-    'http://127.0.0.2:44215/',
-    'http://127.0.0.254:1/',
-    'https://example.com/',
-    'blob:http://127.0.0.1:1/uuid',
-    'about:blank',
-    'not a url',
-    '',
-  ]) {
-    assert.equal(isLocalBrowserFrameUrl(url), false, url)
-  }
-
-  // Alias/foreign URLs never enter the LOCAL store (their record path owns them).
-  noteLocalFrameError('http://127.0.0.2:44215/', 'blocked_by_response')
-  noteLocalFrameError('https://example.com/', 'load_failed')
-  noteLocalFrameError('http://127.0.0.1:44215/embed-xfo', 'blocked_by_response')
-  noteLocalFrameError('https://localhost:8443/app', 'certificate_error')
-  assert.deepEqual(localFrameErrors(), [
-    { origin: 'http://127.0.0.1:44215', code: 'blocked_by_response' },
-    { origin: 'https://localhost:8443', code: 'certificate_error' },
-  ])
-
-  // A refresh keeps one entry per origin (and re-orders it); null clears it.
-  noteLocalFrameError('http://127.0.0.1:44215/other-path', 'timeout')
-  assert.deepEqual(localFrameErrors(), [
-    { origin: 'https://localhost:8443', code: 'certificate_error' },
-    { origin: 'http://127.0.0.1:44215', code: 'timeout' },
-  ])
-  noteLocalFrameError('http://127.0.0.1:44215/', null)
-  assert.deepEqual(localFrameErrors(), [{ origin: 'https://localhost:8443', code: 'certificate_error' }])
-
-  // Bounded: the oldest origin is evicted once the cap is exceeded.
-  for (let index = 0; index < 10; index += 1) {
-    noteLocalFrameError('http://127.0.0.1:' + String(5000 + index) + '/', 'load_failed')
-  }
-  const bounded = localFrameErrors()
-  assert.equal(bounded.length, 8)
-  assert.equal(bounded[bounded.length - 1]?.origin, 'http://127.0.0.1:5009')
-
-  // Document restart (did-start-loading / crash / close) drops every entry.
-  revokeForwardRenderer('did-start-loading')
-  assert.deepEqual(localFrameErrors(), [])
-  noteLocalFrameError('http://127.0.0.1:44215/', 'blocked_by_response')
-  revokeForwardRenderer('crashed')
-  assert.deepEqual(localFrameErrors(), [])
 })
 
 test('v2: shell-ipc-open-in.revokeForwardRenderer revokes only on document restart events', async () => {

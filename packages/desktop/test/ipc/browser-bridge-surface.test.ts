@@ -173,9 +173,9 @@ test('browser channels left the Swift-only whitelist and are normal manifest cha
   ]) {
     assert.equal(all.filter((value) => value === channel).length, 1, channel)
   }
-  assert.equal(manifest.counts.invoke, 78)
+  assert.equal(manifest.counts.invoke, 79)
   assert.equal(manifest.counts.push, 16)
-  assert.equal(manifest.counts.total, 94)
+  assert.equal(manifest.counts.total, 95)
 })
 
 // ---------------------------------------------------------------------------

@@ -302,6 +302,7 @@ export const GROUPS = {
     'scripts/after-pack-adhoc-sign.test.mjs',
     'scripts/before-pack.test.mjs',
     'scripts/electron-shared.test.mjs',
+    'scripts/electron-dev.test.mjs',
     // Windows packaged-app verifier: positive/negative win-unpacked fixtures
     // (asar payload, extraResources payloads, update/publisher policy, CLI).
     'scripts/verify-windows-pack.test.mjs',
@@ -310,6 +311,7 @@ export const GROUPS = {
 
 /** Windows CI leg (`test:win32` / `--win32`): win32-real or platform-neutral units only. */
 export const WIN32_FILES = [
+  'scripts/electron-dev.test.mjs',
   'test/local-state/win-acl.test.ts',
   // Windows Electron shell/bridge/update/first-run coverage (platform-neutral unit tests).
   'test/desktop-shell/windows-edges.test.ts',

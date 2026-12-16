@@ -1695,12 +1695,14 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         if started != nil { shellLog("[shell] invoke #\(id) \(method)") }
         let timeout = bridgeInvokeDeadline(for: method)
         let target = PageInvoke(tokenLiteral: nativeTokenLiteral, documentId: documentId, id: id)
-        // Both ready calls have no payload. Submit them in the same ordered
-        // stream as lifecycle changes so an old ready cannot follow a reset.
-        if method == Self.notificationsReadyChannel || method == Self.deepLinkReadyChannel {
-            bridge.enqueueRequest(method: method, payload: .null, timeout: timeout) { [weak self] response in
-                DispatchQueue.main.async { [weak self] in
-                    self?.completePageInvoke(response.map { target.reply($0) }, target, method, started)
+        if method == Self.clipboardImageChannel && !acceptsNativePage(documentId) {
+            replyToNativeInvoke(documentId: documentId, id: id, error: "File action cancelled")
+            return
+        }
+        if let bridgePayload = target.orderedPayload(for: method, payload: payload) {
+            bridge.enqueueRequest(method: method, payload: bridgePayload, timeout: timeout) { [weak self] response in
+                target.deliverOrdered(response) { [weak self] result in
+                    self?.completePageInvoke(result, target, method, started)
                 }
             }
             return
@@ -2612,17 +2614,6 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         setWindowTitle(Self.displayName)
         handleLoadFailure(in: webView, error: error, committed: true)
     }
-
-    // MARK: - 原生 A 桥通道常量（与生成的 BridgeManifest 锁步）
-
-    /// 设置变化 push 通道（与 ipc-events.ts SETTINGS_CHANGED 同字面量）。
-    static let settingsChangedChannel = "dsh-chamber:settings-changed"
-    /// 页面经 A 桥调用的 forward-list invoke 通道（B 桥 forward-list 证明/记录读取）。
-    static let forwardListChannel = "dsh-chamber:forward-list"
-    /// 通知桥就绪 invoke 通道（与 `bridge-shim.js` / ipc-events.ts 同字面量）。
-    static let notificationsReadyChannel = "dsh-chamber:notifications-ready"
-    /// 深链桥就绪 invoke 通道（与 `bridge-shim.js` / ipc-events.ts 同字面量）。
-    static let deepLinkReadyChannel = "dsh-chamber:deep-link-ready"
 
     /// sidecar 就绪态（AppDelegate 的 bridge.onReady / 重启回调）。
     /// `false` = 新进程未就绪 → A 桥 origin 门落闸（重启窗口不放行）。

@@ -188,7 +188,21 @@ test('the add-form dsh×ssh caveat is present in both dictionaries with the same
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'zh/en dictionaries keep the same key set')
 })
 
-test('http direct and gateway targets keep their own hints regardless of the class', () => {
+test('key-only shells direct SSH authentication failures to keys or ssh-agent for both target kinds', () => {
+  for (const kind of ['dsh', 'gateway'] as const) {
+    const ssh = spec({ kind, transport: 'ssh' })
+    const sshFailure = status({ kind, userActionKind: 'auth' })
+    assert.equal(actionHintKey(ssh, sshFailure, 'error', false), 'sshKeyActionHint')
+    assert.equal(actionHintKey(ssh, sshFailure, 'error', true), 'authActionHint')
+  }
+  const gateway = spec({ kind: 'gateway', transport: 'ssh' })
+  assert.equal(
+    actionHintKey(gateway, status({ kind: 'gateway', userActionKind: 'endpoint' }), 'error', false),
+    'gatewayAuthActionHint',
+  )
+})
+
+test('http direct and gateway targets keep their own hints for gateway and endpoint failures', () => {
   const dshHttp = spec({ kind: 'dsh', transport: 'http' })
   assert.equal(actionHintKey(dshHttp, status({ transport: 'http', userActionKind: 'endpoint' }), 'error'), 'directActionHint')
   const gatewaySsh = spec({ kind: 'gateway', transport: 'ssh' })

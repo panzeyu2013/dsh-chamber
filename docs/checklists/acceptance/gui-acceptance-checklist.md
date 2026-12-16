@@ -41,9 +41,11 @@
 
 - 完成未读 P6（打包态、默认 `notifications.enabled=false` 的被动面优先；逐景一次：① 应用失活——A 在跑时 Cmd+Tab 离开、完成 → 回前台且 A 仍 current；② 隐藏到托盘/最小化；③ 完全遮挡/另一 Space；④ 先开通知（主开关 + hidden-only 档，⑥ 沿用），主窗前台但右栏 Browser guest 抢焦点时完成；⑤ 看 B 时 A、C 分别完成；⑥ hidden-only 档下窗口隐藏期完成产生横幅，点横幅回焦并打开 A；⑦ 整页重载、任一端归档后再看桌面）→ ① 与另一应用并窗可观察 A 行蓝点，回前台且 A 仍 current 时点清零（返回即清，无 ack）；②③ 隐藏/遮挡期看不见蓝点，只验 Dock 角标 1、**回前台且 A 仍 current 后点/角标一起清零**（返回即清，无 ack）；④ **A 行无蓝点、Dock 角标 0、横幅 on-screen 抑制**（active 在场即 attended 的收益面，requireHidden=true 且主进程 focused=true；本清单只跑 hidden-only，always 档同预期 on-screen 抑制但不在本清单执行，design 19 §3.3；④ 期间可见性事实不变、不产生新行，以最近一条 + 回执 reason/requireHidden 判）；⑤ 多未读按会话分别点亮、逐条点击清；⑥ 横幅点击回焦并打开 A（权限被拒导致无横幅的失败态见 design 19 §4.1；点击打开失败见 §3.3）；整页重载后官方位经 baseline 重取（宿主存活即回来）、仅靠修正臂的行复位（design 06 §5）、归档行在六面均无完成点且 Dock 角标不计入（design 19 §3.7）。运行中已武装的行不亮蓝点、不计角标/待办（运行期遮蔽，idle 后按未读位回来；design 06 §4.3）。**诊断取证**（打包态页面控制台：设置 → 通用 → 更新 → 调试模式后 Safari 开发菜单，design 25 §5.1.1）：`__dshChamberNotifications.entries()` 的 requireHidden 分景核对（被动面 ②③ 为 false；④ attended=true 时为 true 并应被 on-screen 抑制）、`__dshChamberBadgeCount` 与蓝点集合一致、主进程 skip 回执的 `error` 含抑制原因（design 19 §4.1）。**事实级判据**：逐景同时 `grep -E 'visible=.*occluded=.*active=.*key=.*focused=' <userData>/logs/shell.log`（路径规格 [design 25 §3.1](../../design/desktop/25-macos-swift-native-shell.md)），记录 visible/occluded/active/key/focused 五值（key = raw window key，focused = 派生值），不以前后行为反推；「遮挡仍 key」由 key= 裁定、「应用仍 active」由 active= 裁定（design 19 §3.3）。旧壳/旧页混跑（缺 `active` 回退 `document.hasFocus()`）打包态不可构造，按单测/源锁判；归档两段式 + 恢复（归档运行中/刚结束会话、杀进程重开、从归档恢复）→ 归档即终止、恢复后内容完整无重复树、保护态提示正确（design 24 §5/§6/§13）；置顶两面（行悬停钮与 kebab 各 pin/unpin 一次、整页重载、快速连点两次或 pin→unpin→pin）→ 标记出现/消失与宿主一致、两入口文案互反、连点只发一次、重载后仍标记、置顶行领跑所属分组/树节点/flat 列表（manual 块内 = 宿主最近置顶在前，updated 保持 account 序）、unpin 回自然位（偏差 B2）、块内拖拽未做（design 06 §3.4/§5/§7）；通知行为四缺口（目标 active 期间完成、paused、unknown 静默窗、重载/冷启各一次）→ 条数与目标相位一致、unknown 窗不通知不双发（design 19 §3.2）；运行位校准 60/190/310s 按 [session-authority-calibration.md](./session-authority-calibration.md) 跑三档 → 阶梯决策与写回时刻落在表定阈值（同清单）；子代理谱系压制 I-12（父会话发起后端子代理、父回合先结束、子代理仍在跑、断开来源再恢复）→ 父完成点/徽标在子代理存活期不亮、子代理结束即释放、断连窗口不误报（design 19 §3.2/§3.5）；多实例持久面 I-14（两来源各选不同会话、整页重载、来回切换）→ 两次重载各自恢复、互不覆盖、官方单实例布局不回归（design 09 §3.6）。
 
-### 4.2 原生 flavor（Swift）腿
+### 4.2 原生桌面验收
 
-原生壳（design 25）的窗口是 WKWebView，**没有 CDP 端点**；本节固定「哪些腿机器能跑、哪些只能真机」。
+#### Swift
+
+Swift 壳（design 25）的窗口是 WKWebView，**没有 CDP 端点**；下列步骤区分机械检查与真机验收。
 
 **机械腿（本仓可跑）**
 
@@ -65,6 +67,16 @@
 - `dsh-chamber://open` 深链（已有主窗含最小化时打开；再试非法变体）→ 窗口前置/还原、不导航、不启 VS Code，非法变体 loud（[design 16 §3.1](../../design/desktop/16-vscode-deeplink.md)）。更新指示器（有可用更新时看设置触发行、点击、折叠侧栏；另制造一次更新检查失败）→ 指示器可见（icon + tooltip/aria）、点击进 `__general` 更新组、折叠钮徽标仍无、失败时触发行不出现红点且设置更新组仍显示失败行（[design 05 §5](../../design/control-plane/05-connection-manager.md)、[design 15 D1](../../design/client/15-chamber-settings-page.md)）；快捷键持久化（改键→退出→重启；再制造写失败/坏文档）→ 键位恢复、写失败可见且不假保存、坏文档不被覆盖（[design 25 §8.4](../../design/desktop/25-macos-swift-native-shell.md)）。全屏安装准备（全屏下点「重启并安装」；另一次人为拖 5s；全屏下点「更新（下载）」）→ ≤5s 退全屏进确认、超时状态行显示超时文案并保持可重试、全屏下 Sparkle 标准窗可见/可操作（标准窗路径未前置准备，作为残余观察）（[design 25 §7](../../design/desktop/25-macos-swift-native-shell.md)）。
 
 在隔离 profile 和原生 .app 副本中做分段历史回放。用 [历史回放夹具](../../../scripts/gui-acceptance/fixtures/staged-history-replay.mjs) 暂停首个较旧分片。确认首屏可滚、离开尾部并记录首个可见正文锚，再释放分片。采集释放后实际插入在原首行之前的键、阅读锚位移和尾部距离。保留来源切回和逐来源卸载结果。夹具通过脚本派发滚动，触控板与物理拖出留在真机腿。
+
+#### Windows Electron 单独验收
+
+在可还原的 Windows x64 虚拟机上按 [Windows 设计](../../design/desktop/23-windows-support.md) 分开记录各步骤的候选包哈希、系统版本和结果。旧版 CDP 走查不参与这些步骤。
+
+- [ ] 从 CI 核对 `Windows packaged desktop smoke` 的结论，确认解包后的 exe 在隔离目录启动，本地 dsh 就绪后本地实例已挂载且可见，无加载或错误遮罩，三个全局对象和只读 IPC 可用，关窗退出后宿主进程与登记文件消失。
+- [ ] 全新安装 NSIS 包。选含空格和中文的安装路径，检查开始菜单、协议唤起、通知点击和自启默认关闭。修改一项非敏感设置并启用自启。
+- [ ] 用上一正式版和候选包验证就地升级。检查运行中的任务确认、取消后能继续工作、安装重启后设置和自启保留、协议和通知指向新程序。真实更新链另核对签名、通道和版本。
+- [ ] 完整卸载后检查快捷方式、自启、协议和 Toast 激活注册已清除，用户数据按保留策略仍存在。还原虚拟机。
+- [ ] 两端分别验证 local 登录失败后的重试和成功回跳、离线后多来源恢复、HTML 预览与右栏独立网页。Swift 另测跨域图片、重定向、页面卸载取消，以及大文件悬停后快速移出时的内存峰值和清理。
 
 ### 4.3 运行期装载补丁探针（打包态）
 

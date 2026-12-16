@@ -30,7 +30,7 @@ final class BridgeManifestConsistencyTests: XCTestCase {
     func testCountsInvokeAndPush() {
         // 当前仓库事实（与 bridge-manifest.json 的 counts 及
         // bridge-manifest.test.ts ③ 同一批数字）；通道增删须同步更新。
-        XCTAssertEqual(BridgeManifest.invokeChannels.count, 78)
+        XCTAssertEqual(BridgeManifest.invokeChannels.count, 79)
         XCTAssertTrue(BridgeManifest.invokeChannels.contains(SharedTextureHost.channel))
         XCTAssertEqual(BridgeManifest.pushChannels.count, 16)
         XCTAssertTrue(BridgeManifest.pushChannels.contains("dsh-chamber:texture-changed"))
@@ -100,6 +100,7 @@ final class BridgeManifestConsistencyTests: XCTestCase {
             MainWindowController.notificationsReadyChannel,
             MainWindowController.deepLinkReadyChannel,
             MainWindowController.forwardListChannel,
+            MainWindowController.clipboardImageChannel,
         ])
         .union(ArtifactTransfer.invokeChannels)
         .union(BrowserIPCChannel.invokeChannels)

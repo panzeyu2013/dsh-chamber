@@ -130,7 +130,7 @@ test('② 重生成 Swift 与提交物 BridgeManifest.swift 逐字节一致', ()
 test('③ 通道数守恒：固定的通道数与两列表长度自洽', () => {
   const { manifest } = regenerated()
   // 通道增删时与 Swift 白名单和 shim 测试同步更新。
-  assert.deepEqual(manifest.counts, { invoke: 78, push: 16, total: 94 })
+  assert.deepEqual(manifest.counts, { invoke: 79, push: 16, total: 95 })
   assert.equal(manifest.invoke.length, manifest.counts.invoke)
   assert.equal(manifest.push.length, manifest.counts.push)
   assert.equal(manifest.invoke.length + manifest.push.length, manifest.counts.total)

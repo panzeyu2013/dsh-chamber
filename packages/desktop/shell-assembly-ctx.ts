@@ -164,6 +164,7 @@ export interface ShellAssemblyCtx {
     | 'reverify'
     | 'probeHostKey'
     | 'reconcileForeground'
+    | 'setRecoveryFocus'
     | 'logs'
     | 'clearLogs'
     | 'exec'
@@ -177,6 +178,8 @@ export interface ShellAssemblyCtx {
    *  auditLogPath })——装配侧绑定 <userData> 路径注入；JSONL append 只记非
    *  秘密事实，凭据值绝不入日志）。 */
   audit(event: AuditEvent): void
+  reconnectStaleTransports(): void
+  reverifyAllTransports(): void
   /** SSH 主机密钥信任守卫（P0-3）：app 自有 known_hosts（<userData>/ssh/known_hosts）+
    *  失败触发的 ssh 自证探测。与 transport manager 的 pre-spawn 门是同一实例
    *  （装配侧创建一次注入两处）；probe/trust IPC 只经它读写，绝不自行拼路径。 */

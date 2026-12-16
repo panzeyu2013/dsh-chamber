@@ -93,6 +93,7 @@ export const IPC_CHANNELS = {
   ARTIFACT_DRAG_RELEASE: 'dsh-chamber:artifact-drag-release',
   ARTIFACT_OFFICE_PREVIEW: 'dsh-chamber:artifact-office-preview',
   ARTIFACT_OFFICE_PREVIEW_CLOSE: 'dsh-chamber:artifact-office-preview-close',
+  ARTIFACT_CLIPBOARD_IMAGE: 'dsh-chamber:artifact-clipboard-image',
 
   // Session to-do status menu: shared A-bridge namespace (Swift + Windows Electron).
   SESSION_TODO_MENU_PUBLISH: 'dsh-chamber:session-todo-menu-publish',

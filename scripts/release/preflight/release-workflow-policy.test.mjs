@@ -1082,6 +1082,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // the Windows installer + feed from build-windows. macOS and Linux Electron
   // legs were removed (2026-12): macOS ships the Swift native shell only and
   // Electron is Windows-only.
+  assert.match(ciWorkflow, /^  push:\n    branches: \[main, windows\]$/m,
+    'CI validates Windows branch pushes while releases still require proof from main')
   const ciWindowsContract = jobBlock(ciWorkflow, 'test-windows')
   const ciWindowsPack = jobBlock(ciWorkflow, 'test-windows-pack')
   assert.match(ciWindowsContract, /^    runs-on: windows-2022$/m)
@@ -1118,6 +1120,14 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.match(ciWindowsPack, /- name: Windows packaged runtime smoke/,
     'the Windows rehearsal must execute the packaged Python runtime smoke')
   assert.match(ciWindowsPack, /windows-runtime-smoke\.mjs/)
+  for (const job of [ciWindowsPack, windowsBuild]) {
+    const step = job.split('- name: Windows packaged desktop smoke')[1]?.split('- name:')[0]
+    assert.ok(step, 'both Windows jobs must launch the actual packaged desktop')
+    assert.ok(job.indexOf('Windows packaged runtime smoke') < job.indexOf('Windows packaged desktop smoke'))
+    assert.ok(step.includes('CHAMBER_SMOKE_RUNNER: ${{ runner.environment }}'))
+    assert.ok(step.includes('run: node packages/desktop/scripts/windows-app-smoke.mjs packages/desktop/release/win-unpacked'))
+    assert.doesNotMatch(step, /continue-on-error|secrets\./u)
+  }
   assert.ok(ciWindowsPack.indexOf('Verify packaged Windows app rehearsal') < ciWindowsPack.indexOf('Windows packaged runtime smoke'),
     'the packaged runtime smoke runs after the structural verifier')
   const ciLinuxBuild = jobBlock(ciWorkflow, 'test-linux-build')
@@ -1408,13 +1418,14 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     ['test-macos', CI_MACOS_VERIFICATION_STEP],
     ['test-linux-checks', CI_PACKAGE_CHECK_STEPS.typecheck],
     ['test-linux-build', 'Gateway package build and installed CLI smoke'],
+    ['test-windows-pack', 'Windows packaged desktop smoke'],
     ...CI_PACKAGE_JOB_IDS.map(name => [name, CI_PACKAGE_CHECK_STEPS.tests]),
   ]) {
     const verdict = judgeRun(GREEN_RUN, withJob(jobWithoutStep(name, step)))
     assert.equal(verdict.state, 'failed')
     assert.ok(verdict.reason.includes(`job ${name} has no "${step}" step`))
   }
-  for (const name of [CI_PACKAGE_JOB_IDS[0], 'test-macos']) {
+  for (const name of [CI_PACKAGE_JOB_IDS[0], 'test-macos', 'test-windows-pack']) {
     assert.equal(judgeRun(GREEN_RUN, withJob(job(name, 'success', 'skipped'))).state, 'failed',
       'a step the classifier skipped does not prove that gate ran on the release commit')
   }

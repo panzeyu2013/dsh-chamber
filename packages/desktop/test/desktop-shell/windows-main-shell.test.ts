@@ -758,16 +758,17 @@ test('G-01 update install task protection: authorizeInstall hook, update-pending
   const refusalDialog = balancedBlock(main, refusalDialogAt)
   assert.match(refusalDialog, /title: copy\.updateTasksTitle/)
   assert.match(refusalDialog, /buttons: \[copy\.aboutOk\]/)
+  assert.match(main, /canStartLocal: \(\) => quitTaskProtection\.canStartLocal\(\(\) => assembly\.localSpawnGates\.canStartLocal\(\)\)/)
   // before-quit: update pending no longer bypasses task protection (even with quitConfirmation off).
   const beforeQuit = balancedBlock(main, main.indexOf("app.on('before-quit', async (event) => {"))
   assert.doesNotMatch(beforeQuit, /if \(!chamberSettings\.quitConfirmation \|\| \(quitFacts\?\.updateDownloadReady \?\? false\)\) \{/,
     'updateDownloadReady is not a direct exemption')
   assert.match(beforeQuit, /const updatePending = quitFacts\?\.updateDownloadReady \?\? false;/)
   assert.match(beforeQuit, /if \(!updatePending && !chamberSettings\.quitConfirmation\) \{\s*finalizeAllowQuit\(false\);\s*return;/)
-  assert.match(beforeQuit, /if \(updatePending && \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\)\) \{[\s\S]*?finalizeAllowQuit\(false\);\s*return;\s*\}/,
+  assert.match(beforeQuit, /if \(updatePending && quitTaskProtection\.handoffClaimed && \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\)\) \{[\s\S]*?finalizeAllowQuit\(false\);\s*return;\s*\}/,
     'authorized/prepared/armed explicit restart or a completed quit-leg prepare skips re-inspection')
   // P2: final allow paths resample update state and re-enter protection once on a late download.
-  assert.match(beforeQuit, /const finalizeAllowQuit = \(reenter: boolean\): QuitFinalizationDecision => \{\s*const decision = finalizeQuitUpdateRace\(lateUpdateProtectionRetry, \{\s*currentUpdateDownloadReady: \(\) => hostAssembly\?\.quitFacts\(\)\.updateDownloadReady \?\? false,\s*currentUpdateInstallReady: \(\) => updateInstallAuthorized \|\| updateTasksPrepared,/,
+  assert.match(beforeQuit, /const finalizeAllowQuit = \(reenter: boolean\): QuitFinalizationDecision => \{\s*const decision = finalizeQuitUpdateRace\(lateUpdateProtectionRetry, \{\s*currentUpdateDownloadReady: \(\) => hostAssembly\?\.quitFacts\(\)\.updateDownloadReady \?\? false,\s*currentUpdateInstallReady: \(\) => quitTaskProtection\.handoffClaimed && \(updateInstallAuthorized \|\| updateTasksPrepared\),/,
     'quit finalization must resample both updateDownloadReady and install-prepared state')
   assert.match(beforeQuit, /retryProtection: \(\) => \{[\s\S]*?event\.preventDefault\(\);[\s\S]*?lateUpdateProtectionRetry = true;[\s\S]*?confirmingQuit = false;[\s\S]*?app\.quit\(\);[\s\S]*?\}/,
     'a late download enters before-quit protection once (reset confirmingQuit + app.quit re-entry)')
@@ -775,7 +776,7 @@ test('G-01 update install task protection: authorizeInstall hook, update-pending
     'a repeated late race refuses without looping, keeps the window and shows the update refusal')
   assert.match(beforeQuit, /if \(reasons\.length === 0\) \{[\s\S]*?confirmingQuit = false;\s*finalizeAllowQuit\(true\);/, 'no-reasons allow path resamples before quitting')
   assert.match(beforeQuit, /if \(response === 0\) \{\s*finalizeAllowQuit\(true\);/, 'quit confirmation success path resamples before quitting')
-  assert.match(beforeQuit, /await quitTaskProtection\.prepare\(token\);[\s\S]*?updateTasksPrepared = true;[\s\S]*?confirmingQuit = false;[\s\S]*?finalizeAllowQuit\(true\);/, 'updatePending branch resamples/finalizes after prepare')
+  assert.match(beforeQuit, /await quitTaskProtection\.prepare\(token\);\s*quitTaskProtection\.claimHandoff\(token\);[\s\S]*?updateTasksPrepared = true;[\s\S]*?confirmingQuit = false;[\s\S]*?finalizeAllowQuit\(true\);/, 'updatePending branch resamples/finalizes after prepare')
   assert.match(beforeQuit, /if \(confirmingQuit \|\| updateInstallAuthorizeInFlight\) \{\s*pendingSignalQuit = true;\s*event\.preventDefault\(\);\s*return;\s*\}/,
     'quit confirmation and install authorization stay single-flight and record paused quit requests')
   assert.match(beforeQuit, /activity = await quitTaskProtection\.inspect\('quit', updatePending\)/,
@@ -928,7 +929,7 @@ test('task-124: paused signal/ordinary quit replays full chain; fatal report pha
     'authorization cancellation replays a paused quit after finally')
   assert.match(authorize, /try \{\s*inspection = await quitTaskProtection\.inspect\('inspect', true\);\s*\} catch \(error\) \{\s*if \(signalAbort\(\)\) \{/,
     'authorization inspect failure recognizes a paused quit')
-  assert.match(authorize, /try \{\s*await quitTaskProtection\.prepare\(token\);\s*\} catch \(error\) \{\s*quitTaskProtection\.cancel\(token\);\s*if \(signalAbort\(\)\) \{/,
+  assert.match(authorize, /try \{\s*await quitTaskProtection\.prepare\(token\);\s*quitTaskProtection\.claimHandoff\(token\);\s*\} catch \(error\) \{\s*quitTaskProtection\.cancel\(token\);\s*if \(signalAbort\(\)\) \{/,
     'authorization prepare failure recognizes a paused quit')
   assert.match(authorize, /authorizationSucceeded = true;\s*updateInstallAuthorized = true;\s*updateTasksPrepared = true;/,
     'successful authorization hands off to quitAndInstall rather than replaying protection')
@@ -947,7 +948,7 @@ test('task-124: paused signal/ordinary quit replays full chain; fatal report pha
     'updateQuitExempt keeps the installBlockedReason guard')
   assert.match(exempt, /if \(state\.phase === 'downloaded'\) return true;[\s\S]*?return state\.phase === 'installing'\s*&& \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\);/,
     'updateQuitExempt exempts downloaded or authorized/prepared/armed installing phases')
-  assert.match(beforeQuit, /if \(updatePending && \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\)\) \{[\s\S]*?finalizeAllowQuit\(false\);\s*return;\s*\}/,
+  assert.match(beforeQuit, /if \(updatePending && quitTaskProtection\.handoffClaimed && \(updateInstallAuthorized \|\| updateTasksPrepared \|\| updaterQuitArmed\)\) \{[\s\S]*?finalizeAllowQuit\(false\);\s*return;\s*\}/,
     'explicit restart/armed quit skips re-running protection or confirmation')
 
   assert.match(main, /let backendReady = false;/)

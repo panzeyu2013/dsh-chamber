@@ -756,6 +756,12 @@ jobs:
       - name: Windows packaged runtime smoke
         shell: bash
         run: node packages/desktop/scripts/windows-runtime-smoke.mjs packages/desktop/release/win-unpacked
+      - name: Windows packaged desktop smoke
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CHAMBER_SMOKE_RUNNER: ${{ runner.environment }}
+        run: node packages/desktop/scripts/windows-app-smoke.mjs packages/desktop/release/win-unpacked
 
   # Swift 原生壳产物腿（design 25 §8.4）：macOS Electron 支持已移除（2026-12），
   # 本腿是唯一的 macOS 产物来源；产物名 native = dsh-chamber-<ver>-macos-arm64.*

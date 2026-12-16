@@ -8,6 +8,32 @@ final class PagePushDeliveryTests: XCTestCase {
     private let update = "dsh-chamber:update-state-changed"
     private let runtime = "dsh-chamber:runtime-state-changed"
 
+    @MainActor
+    func testLifecycleOrderedPayloadsUseTheNativeDocument() {
+        let target = PageInvoke(tokenLiteral: "null", documentId: "native", id: 1)
+        let input = AnyCodable.object(["documentId": .string("untrusted")])
+        XCTAssertEqual(
+            target.orderedPayload(for: MainWindowController.clipboardImageChannel, payload: input),
+            .object(["documentId": .string("native"), "request": input]))
+        XCTAssertEqual(target.orderedPayload(for: MainWindowController.deepLinkReadyChannel, payload: input), .null)
+        XCTAssertEqual(target.orderedPayload(for: MainWindowController.notificationsReadyChannel, payload: nil), .null)
+        XCTAssertNil(target.orderedPayload(for: MainWindowController.forwardListChannel, payload: nil))
+    }
+
+    @MainActor
+    func testOrderedClipboardReplyPreservesChunkAndReturnsToMain() async throws {
+        let target = PageInvoke(tokenLiteral: "null", documentId: "native", id: 42)
+        let chunk = Data(repeating: 253, count: 1024 * 1024).base64EncodedString()
+        let result: PageInvoke.Reply = try await withCheckedThrowingContinuation { continuation in
+            target.deliverOrdered(.success(.string(chunk))) { reply in
+                XCTAssertTrue(Thread.isMainThread)
+                continuation.resume(with: reply)
+            }
+        }
+        XCTAssertEqual(result.script, target.reply(.string(chunk)).script)
+        XCTAssertFalse(result.accepted)
+    }
+
     func testAsyncReplyPreservesPromiseIdentityAndEscapesData() async throws {
         let target = PageInvoke(tokenLiteral: "\"token\"", documentId: "a\"b", id: 41)
         let value = AnyCodable.string("\"); bad()\n行")
