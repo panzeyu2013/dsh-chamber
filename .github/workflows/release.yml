@@ -758,7 +758,7 @@ jobs:
         run: node packages/desktop/scripts/windows-runtime-smoke.mjs packages/desktop/release/win-unpacked
       - name: Windows packaged desktop smoke
         timeout-minutes: 5
-        shell: bash
+        shell: pwsh
         env:
           CHAMBER_SMOKE_RUNNER: ${{ runner.environment }}
         run: node packages/desktop/scripts/windows-app-smoke.mjs packages/desktop/release/win-unpacked

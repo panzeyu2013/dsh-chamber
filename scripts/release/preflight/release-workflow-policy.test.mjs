@@ -1124,6 +1124,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
     const step = job.split('- name: Windows packaged desktop smoke')[1]?.split('- name:')[0]
     assert.ok(step, 'both Windows jobs must launch the actual packaged desktop')
     assert.ok(job.indexOf('Windows packaged runtime smoke') < job.indexOf('Windows packaged desktop smoke'))
+    assert.ok(step.includes('shell: pwsh'), 'preserve native Windows process and module discovery in the desktop smoke')
     assert.ok(step.includes('CHAMBER_SMOKE_RUNNER: ${{ runner.environment }}'))
     assert.ok(step.includes('run: node packages/desktop/scripts/windows-app-smoke.mjs packages/desktop/release/win-unpacked'))
     assert.doesNotMatch(step, /continue-on-error|secrets\./u)

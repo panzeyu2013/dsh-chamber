@@ -41,22 +41,15 @@ export function smokeLaunchEnvironment(root, port, parent) {
   // and system modules even when user data is redirected to a disposable home.
   const home = join(root, 'home')
   const drive = win32.parse(home).root.replace(/[\\/]$/u, '')
-  const system = Object.entries(parent).find(([key]) => key.toLowerCase() === 'systemroot')?.[1]
-  const inherited = Object.fromEntries(Object.entries(parent).filter(([key]) => keys.test(key)))
-  // Model a Windows installation without the runner's package-manager shims,
-  // SDK directories or shell aliases. The app must supply its own runtime.
-  const pathKey = Object.keys(inherited).find(key => key.toLowerCase() === 'path') ?? 'Path'
-  if (system) {
-    inherited[pathKey] = [
-      win32.join(system, 'System32'), system, win32.join(system, 'System32', 'Wbem'),
-      win32.join(system, 'System32', 'WindowsPowerShell', 'v1.0'), win32.join(system, 'System32', 'OpenSSH'),
-    ].join(';')
-  }
+  // Preserve the runner's native tool and module search paths together.
+  // Replacing PSModulePath with only PSHOME can stall a local CIM lookup.
+  const modules = Object.entries(parent).find(([key]) => key.toLowerCase() === 'psmodulepath')?.[1]
+    ?.split(';').filter(path => /^[a-z]:[\\/]/iu.test(path)).join(';')
   return {
-    ...inherited,
+    ...Object.fromEntries(Object.entries(parent).filter(([key]) => keys.test(key))),
+    ...(modules ? { PSModulePath: modules } : {}),
     POWERSHELL_TELEMETRY_OPTOUT: '1',
     POWERSHELL_UPDATECHECK: 'Off',
-    ...(system ? { PSModulePath: win32.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') } : {}),
     APPDATA: join(root, 'roaming'),
     LOCALAPPDATA: join(root, 'local'),
     HOME: home,
@@ -358,16 +351,8 @@ async function forceCleanup(child, exited, root, env) {
       '}',
       'exit 1',
     ].join('\n')
-    // Run the controller outside the isolated app profile. Never forward CI
-    // credentials to the process inspecting the disposable VM.
-    const profile = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      /^(?:userprofile|appdata|localappdata|homedrive|homepath|home|temp|tmp)$/iu.test(key),
-    ))
-    const controller = { ...env, ...profile, PSModulePath: join(psHome, 'Modules'), CHAMBER_SMOKE_ROOT: root }
-    // The controller queries only local processes. It never starts the app.
-    for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY']) delete controller[key]
     const cleanup = execFile(join(psHome, 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-      env: controller,
+      env: { ...env, CHAMBER_SMOKE_ROOT: root },
       timeout: 30_000,
       windowsHide: true,
     })

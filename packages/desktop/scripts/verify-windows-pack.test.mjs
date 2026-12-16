@@ -582,7 +582,7 @@ test('packaged app smoke requires hosted Windows and isolates the application en
     Path: 'node-on-path',
     SystemRoot: 'C:/Windows',
     COMPUTERNAME: 'smoke-vm',
-    PSModulePath: 'developer-modules',
+    PSMODULEPATH: 'C:\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules;relative;\\\\remote\\share',
     HOMEPATH: 'developer-home',
     USERPROFILE: 'developer',
     LOCALAPPDATA: 'developer',
@@ -593,12 +593,12 @@ test('packaged app smoke requires hosted Windows and isolates the application en
     ELECTRON_RUN_AS_NODE: '1',
     HTTPS_PROXY: 'https://user:password@remote.test',
   })
-  assert.ok(env.Path.split(';').includes('C:\\Windows\\System32\\WindowsPowerShell\\v1.0'))
-  assert.ok(!env.Path.includes('node-on-path'))
+  assert.equal(env.Path, 'node-on-path')
   assert.equal(env.PATH, undefined)
   assert.equal(env.SystemRoot, 'C:/Windows')
   assert.equal(env.COMPUTERNAME, 'smoke-vm')
-  assert.equal(env.PSModulePath, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules')
+  assert.equal(env.PSModulePath, 'C:\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules')
+  assert.equal(env.PSMODULEPATH, undefined)
   assert.equal(env.HOMEDRIVE + env.HOMEPATH, env.USERPROFILE)
   assert.equal(env.USERPROFILE, join(root, 'home'))
   assert.equal(env.LOCALAPPDATA, join(root, 'local'))

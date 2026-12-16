@@ -513,7 +513,7 @@ jobs:
       - name: Windows packaged desktop smoke
         if: steps.classify.outputs.code == 'true'
         timeout-minutes: 5
-        shell: bash
+        shell: pwsh
         env:
           CHAMBER_SMOKE_RUNNER: ${{ runner.environment }}
         run: node packages/desktop/scripts/windows-app-smoke.mjs packages/desktop/release/win-unpacked
