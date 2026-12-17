@@ -527,7 +527,7 @@ export const VENDOR_PATCHES = Object.freeze([
     ]),
     noRetireForm: 'chamber behaviour, not an upstream re-anchor: the composite exposes dshDesktop but has no native welcome/account backend, so the upstream native-shell guard would hide the official first-run credential step on the local source. Retirement = upstream provides a chamber onboarding capability, or the official web onboarding replaces the composite shell; C9 drift failure + maintainer ruling, not an automated retire check.',
     vendorFile: 'dsh-client-ui-settings-models/src/client/index.ts',
-    reason: 'the official first-run credential step must open for the LOCAL chamber source only (no native welcome gate; remote sources fail closed to the local-only account closure)',
+    reason: 'the official first-run credential step must open for the LOCAL chamber source only (no native welcome gate; remote sources require explicit login through their own menu)',
     edits: Object.freeze([
       Object.freeze({
         expect: `  const nativeShell = 'dshDesktop' in globalThis
@@ -537,7 +537,7 @@ export const VENDOR_PATCHES = Object.freeze([
     subscribe: listener => config.credentialOnboarding.subscribe(listener),
   }`,
         replace: `  const nativeShell = 'dshDesktop' in globalThis
-  // chamber patch (official web account login closure, local-only): the composite
+  // chamber patch (automatic onboarding is local-only): the composite
   // exposes dshDesktop for carrier parity but has no native welcome/account backend.
   // Only the LOCAL source opens the official first-run credential step; a remote
   // source keeps upstream suppression, and a dshDesktop carrier without a bound

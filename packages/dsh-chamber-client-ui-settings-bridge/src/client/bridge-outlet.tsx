@@ -338,6 +338,8 @@ export class BridgeEntryBoundary extends Component<
   {
     slotKey: string
     containAll?: boolean
+    /** Keep a host-owned action available inside the addressable crash face. */
+    fallback?: ReactNode
     /** Anchor tag of the crash face: the official boundary uses the slot's span/div anchor. */
     anchor?: SlotAnchorTag
     children: ReactNode
@@ -361,7 +363,11 @@ export class BridgeEntryBoundary extends Component<
         throw this.state.error
       }
       const Anchor = this.props.anchor ?? 'div'
-      return <Anchor data-plugin="" data-slot-error={this.props.slotKey} />
+      return (
+        <Anchor data-plugin="" data-slot-error={this.props.slotKey}>
+          {this.props.fallback}
+        </Anchor>
+      )
     }
     return this.props.children
   }
@@ -421,6 +427,7 @@ export function BridgeOutlet({
   slotKey,
   ownerProps,
   opts,
+  singleFallback,
   moduleName = '',
   declaredInline,
 }: {
@@ -430,6 +437,8 @@ export function BridgeOutlet({
   slotKey: string
   ownerProps: object
   opts?: RenderOpts
+  /** Host-only recovery for a single slot that can disappear or fail (the sidebar launcher). */
+  singleFallback?: ReactNode
   /** Module that declared this slot in the rendered ledger ('' = no Loader module there — the chamber shell draws the top-level outlets); rides fallback outlets as `data-plugin`. */
   moduleName?: string
   /** Declared inline mode of an UNDECLARED child slot (upstream `declaredInline`); a live spec wins. */
@@ -453,10 +462,11 @@ export function BridgeOutlet({
     moduleName,
     spec,
     Anchor,
+    singleFallback,
   )
   return (
     <Anchor data-plugin={rootModule} data-slot={slotKey} style={ANCHOR_STYLE}>
-      {content}
+      {content ?? singleFallback}
     </Anchor>
   )
 }
@@ -478,6 +488,7 @@ function renderOutletContent(
   moduleName: string,
   spec: SettingsSlotSpec | undefined,
   anchor: SlotAnchorTag,
+  singleFallback: ReactNode,
 ): OutletContent {
   const Anchor = anchor
   // Undeclared (or no-longer-declared) keys and undispatched scope/kind combos
@@ -498,12 +509,19 @@ function renderOutletContent(
     const entry = slots.entriesOfSlot(slotKey)[0]
     if (entry === undefined) {
       return slots.entries(slotKey).length > 0
-        ? { content: <Anchor data-plugin="" data-slot-error={slotKey} />, rootModule: undefined }
-        : { content: <>{opts?.fallback ?? null}</>, rootModule: moduleName }
+        ? {
+            content: (
+              <Anchor data-plugin="" data-slot-error={slotKey}>
+                {singleFallback}
+              </Anchor>
+            ),
+            rootModule: undefined,
+          }
+        : { content: <>{opts?.fallback ?? singleFallback ?? null}</>, rootModule: moduleName }
     }
     return {
       content: (
-        <BridgeEntryBoundary key={entryKeyOf(entry)} slotKey={slotKey} anchor={anchor}>
+        <BridgeEntryBoundary key={entryKeyOf(entry)} slotKey={slotKey} anchor={anchor} fallback={singleFallback}>
           <BridgeEntryBody slots={slots} locale={locale} standard={standard} entry={entry} ownerProps={ownerProps} />
         </BridgeEntryBoundary>
       ),

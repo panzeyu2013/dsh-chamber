@@ -2,6 +2,17 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  more: '更多',
+  remoteLoginTitle: '登录远程实例',
+  remoteLoginWarning:
+    '授权将保存在远程实例「{name}」（{target}）上。其他能使用该实例的人也可能用你的账号调用模型并产生费用。',
+  remoteLoginTrust: '我信任这台主机及其使用者',
+  remoteLoginCancel: '取消',
+  remoteLoginContinue: '继续到浏览器',
+  remoteLoginConnecting: '正在连接…',
+  remoteLoginBusy: '该实例已有登录请求或连接已变化。请等待当前请求结束，检查连接后重试。',
+  remoteLoginUnsupported: '请使用支持远程登录的新版网关，并通过令牌或密码连接。',
+  remoteLoginFailed: '无法在这台主机上启动登录。请检查连接和账号服务后重试。',
   trigger: '设置',
   title: '设置',
   serverDropdownLabel: '选择服务器',
@@ -360,6 +371,18 @@ export const zh = {
 
 /** English dictionary (key-set must match `zh` exactly). */
 export const en: Record<keyof typeof zh, string> = {
+  more: 'More',
+  remoteLoginTitle: 'Sign in on a remote instance',
+  remoteLoginWarning:
+    'Your authorization will be saved on “{name}” ({target}). Other people with access to this instance may use your account to run models and incur charges.',
+  remoteLoginTrust: 'I trust this host and its users',
+  remoteLoginCancel: 'Cancel',
+  remoteLoginContinue: 'Continue in browser',
+  remoteLoginConnecting: 'Connecting…',
+  remoteLoginBusy:
+    'A sign-in is pending or the connection changed. Wait for it to finish and check the connection before retrying.',
+  remoteLoginUnsupported: 'Use a gateway version that supports remote sign-in and connect with a token or password.',
+  remoteLoginFailed: 'Could not start sign-in on this host. Check the connection and account service and try again.',
   trigger: 'Settings',
   title: 'Settings',
   serverDropdownLabel: 'Choose server',

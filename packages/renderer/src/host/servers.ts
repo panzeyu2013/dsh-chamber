@@ -261,6 +261,7 @@ export function deriveServers(
     sourceFingerprint: string,
     rawId?: string,
     statusKind?: TransportKind,
+    insecureHttp?: boolean,
   ): void => {
     const statusKey = kind === 'local' ? id : (rawId ?? id)
     liveIds.add(id)
@@ -375,6 +376,7 @@ export function deriveServers(
       label,
       rawId ?? null,
       statusKind ?? null,
+      insecureHttp ?? null,
       transportPhase,
       managedDown,
       managedTransient,
@@ -450,6 +452,7 @@ export function deriveServers(
       sourceFingerprint,
       kind,
       transport,
+      ...(transport === 'http' ? { insecureHttp } : {}),
       ...(rawId === undefined ? {} : { rawId }),
       label,
       connected,
@@ -538,6 +541,7 @@ export function deriveServers(
       instance.sourceFingerprint,
       instance.id,
       instance.kind,
+      instance.insecureHttp,
     )
   }
   // 来源消失即释放其缓存条目（否则会钉住整份旧投影）。

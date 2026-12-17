@@ -11,6 +11,7 @@
  * event (code + client + path CATEGORY); identical refusals in a window collapse.
  */
 
+import { handleGatewayLogin, GATEWAY_LOGIN_PATH } from './account-login.ts'
 import { type ApiRequest, type ApiResponse, type Logger, type PlaneMiddlewareContext } from '@dsh-chamber/control-plane'
 import type { Duplex } from 'node:stream'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
@@ -867,13 +868,11 @@ export function createGatewayDispatch(
       })
       return true
     }
-    // 3. Management routes → fall through to api.handle (prefix-match, so
-    // /api/connections/local PATCH/DELETE and /api/host/* all reach it).
-    // /api/i/<id>/* shapes facts here: no instance transports are registered,
-    // so every dsh-/gateway-/ssh- id answers a constant 503 'no transport is
-    // available for this instance' and only `local` resolves. The "/" proxy
-    // applies GATEWAY_PROXY_CSP + the trust declaration; /api/i/local/* keeps
-    // the shell's nonce CSP without injection (known divergence).
+    if (pathname === GATEWAY_LOGIN_PATH) {
+      return handleGatewayLogin(req, res, url, ctx, auth.kind, () => rejectStaleHttp(res, authenticatedPrincipal))
+    }
+    // Management routes fall through to api.handle. Only local resolves behind
+    // the gateway. /api/i/local/* retains the nonce CSP without trust injection.
     if (pathname === '/health') return false
     if (
       pathname.startsWith('/api/connections') ||

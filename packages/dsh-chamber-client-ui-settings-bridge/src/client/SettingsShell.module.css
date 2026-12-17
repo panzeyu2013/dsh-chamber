@@ -8,79 +8,96 @@
    (overflow-y) with an 8px bottom pad so the last entry clears the panel's
    32px corner radius. */
 
-/* ---- sidebar trigger (official chrome rhythm) ---- */
-
-/* Upstream's 42px trigger row (SettingsRoot.module.css `.triggerRow` + `.trigger`).
-   The chamber used to render the button alone, folding the wrapper's row metrics
-   (100%+4px wide, 4px/-2px margin) into it; the P02 update indicator shares the
-   row again, so the row carries the gutter metrics and the button flexes inside
-   it. The rail keeps the single 36x36 button (`.trigger.rail` below). */
+/* The account launcher owns its own insets. Keep the same row in both widths. */
 .triggerRow {
   position: relative;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  width: calc(100% + 4px);
-  margin: 4px -2px;
+  width: 100%;
+  margin: 4px 0;
 }
 
-.trigger {
+.triggerRow.railRow {
+  width: 36px;
+  margin: 8px 0 10px;
+}
+
+.triggerRow [data-slot-error='settings.launcher'] {
+  display: contents;
+}
+
+/* Match the signed-out AccountMenu when the account plugin is unavailable. */
+.moreAnchor {
   flex: 1;
   min-width: 0;
+}
+
+.moreTrigger {
+  user-select: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  width: auto;
-  height: 42px;
-  margin: 0;
-  padding: 0 10px 0 8px;
+  width: 100%;
+  height: 32px;
+  padding: 6px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
   box-sizing: border-box;
-  border: none;
-  border-radius: 12px;
+  border: 0;
+  border-inline: var(--dsh-sidebar-paint-inset) solid transparent;
+  border-radius: var(--dsw-radius-md);
   background: transparent;
+  background-clip: padding-box;
   cursor: pointer;
-  overflow: hidden;
   color: var(--dsw-alias-label-primary);
-  font-family: inherit;
+  font: inherit;
   font-size: 14px;
-  line-height: 22px;
+  line-height: 20px;
 }
 
-.trigger:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .moreTrigger:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
-.trigger:focus-visible {
+.moreTrigger:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
 }
 
-/* Rail trigger: the same 36x36 circle box as the other rail controls. */
-.trigger.rail {
-  flex: none;
+.moreTrigger.rail {
   width: 36px;
   height: 36px;
-  margin: 8px 0 10px;
   justify-content: center;
   gap: 0;
   padding: 0;
-  border-radius: 50%;
-  corner-shape: round;
+  border-inline: 0;
+  background-clip: border-box;
 }
 
-.triggerLabel {
+.moreLabel {
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ---- update indicator in the trigger row (P02 / design 05 §5) ---- */
+.moreMenu[role='menu'] {
+  min-width: 124px;
+  max-width: 280px;
+  padding: 4px;
+}
 
-/* The update indicator's icon-only chamber form (the official
-   DesktopUpdateIndicator renders an icon + label + Tooltip; the 42px chamber row
-   carries no room for the label and the settings panel's update group shows the
-   full status row). Colour follows the page's business-blue「attention」convention
-   (same reasoning as .generalCardCheck); the failure phase renders no indicator. */
+.moreMenu [role='menuitem'] {
+  min-height: 40px;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* The update group in the panel shows the full status. */
 .updateIndicator {
   flex: none;
   display: inline-flex;

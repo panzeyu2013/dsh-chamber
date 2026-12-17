@@ -314,3 +314,40 @@ test('WS upgrade maps a saturated verify work gate to 503 auth_busy like HTTP', 
   assert.match(rejection, /auth_busy/)
   assert.equal(state.upgradeProxyCalls, 0, 'a busy verify never reaches the proxy')
 })
+
+test('remote sign-in relay authenticates first and only restores the fixed loopback callback', async () => {
+  const path = '/chamber/oauth/callback'
+  const headers = {
+    authorization: 'Bearer secret',
+    cookie: 'gateway=private',
+    'content-type': 'application/x-www-form-urlencoded',
+    'x-chamber-callback-port': '49156',
+  }
+  const { dispatch } = setup({ kind: 'token', async verify(req) {
+    return req.headers.authorization === 'Bearer secret' ? { kind: 'token', id: 'test', issuedAt: 0 } : null
+  } })
+  const calls: unknown[] = []
+  const ctx = { instanceProxy: {
+    async handleLocalOAuthCallback(req: ApiRequest, res: { writeHead(status: number): void; end(): void }, url: URL) {
+      calls.push([req.method, req.headers, url.pathname, url.search])
+      res.writeHead(302)
+      res.end()
+    },
+  } } as never
+  const body = 'code=one%2Btwo&state=secret'
+  assert.equal((await runHttp(dispatch, gatewayRequest('HEAD', path))).status, 401)
+  assert.equal((await runHttp(dispatch, gatewayRequest('POST', path), body, ctx)).status, 401)
+  const probe = await runHttp(dispatch, gatewayRequest('HEAD', path, headers))
+  assert.equal(probe.status, 204)
+  assert.equal(probe.headers['x-chamber-remote-login'], '1')
+  assert.equal((await runHttp(dispatch, gatewayRequest('GET', path, headers))).status, 405)
+  const none = setup({ kind: 'none', async verify() { return { kind: 'none', id: 'none', issuedAt: 0 } } })
+  assert.equal((await runHttp(none.dispatch, gatewayRequest('HEAD', path))).status, 403)
+  for (const port of ['0', '65536', '80', '1234/foo', '127.0.0.1:4567']) {
+    const req = gatewayRequest('POST', path, { ...headers, 'x-chamber-callback-port': port })
+    assert.equal((await runHttp(dispatch, req, body, ctx)).status, 400)
+  }
+  assert.equal((await runHttp(dispatch, gatewayRequest('POST', path, headers), body + '&code=extra', ctx)).status, 400)
+  assert.equal((await runHttp(dispatch, gatewayRequest('POST', path, headers), body + '&host=elsewhere', ctx)).status, 302)
+  assert.deepEqual(calls, [['GET', { host: '127.0.0.1:49156' }, '/oauth/callback', '?' + body]])
+})

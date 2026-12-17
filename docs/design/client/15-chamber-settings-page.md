@@ -4,8 +4,9 @@
 
 ## 1. 壳形态
 
-- `SettingsShell`（`packages/dsh-chamber-client-ui-settings-bridge`）：服务器下拉（local 默认 + 远程按连接态着色）→ **选中来源自己 boot ctx 的 `settings.section` 台账**（models/agent-presets/plugins/… 及该来源自己的第三方分节，完整桥接见 [05](../control-plane/05-connection-manager.md) §5）→ `navDivider` → **固定 chamber 全局入口平铺**：`__connections`（连接）、`__general`（客户端——含设计 11 的更新块）。
-- 壳 chrome 与上游对齐（细节见 design 05 §5）：头部不重复分节标题、触发器行 42px、面板圆角 32px、关闭后焦点还给触发器；触发行 = 触发按钮 + 更新指示器（与「更新」组共用同一 update-store 快照，不新开订阅/通道；仅 wide 渲染——chamber 无 `connectionIndicator`，指示器的 hidden 退化为 wide）。官方 indicator 的 failed / opening 视图位不与本壳同形（chamber 的 `phase=error` 不渲染触发行指示器，失败信息只在设置「更新」组呈现；opening 并入 busy）；N-ctx 下每个已挂载设置壳各自订阅同一只读 update-store 快照（接受）。
+- `SettingsShell`（`packages/dsh-chamber-client-ui-settings-bridge`）：服务器下拉（打开菜单时默认选中所属实例，远程按连接态着色）→ **选中来源自己 boot ctx 的 `settings.section` 台账**（models/agent-presets/plugins/… 及该来源自己的第三方分节，完整桥接见 [05](../control-plane/05-connection-manager.md) §5）→ `navDivider` → **固定 chamber 全局入口平铺**：`__connections`（连接）、`__general`（客户端——含设计 11 的更新块）。
+- 左侧栏底部只有一个菜单入口。「更多」展开后可选择「设置」，登录后入口显示该实例的头像和账号名。折叠时只显示图标或头像。关闭设置后焦点回到当前菜单按钮。面板圆角 32px，头部不重复分节标题。
+- 更新指示器仅在展开时显示于菜单右侧。各实例的设置壳与「更新」组共用同一份只读 `update-store` 快照。Chamber 没有 `connectionIndicator`，打开中的状态并入忙碌态，`phase=error` 的失败信息只在「更新」组呈现。
 - chamber 全局组件内嵌渲染（不依赖选中服务器连接）。
 - 设置面**不为选中来源二次装载插件**，故不存在「设置组装诊断」块（未激活/未落座/能力降级的报告）；仍然可见的是连接页该来源卡片上的「客户端插件状态」（`pluginDiagnostic`，来自 boot/extra-row 诊断通道）。该事实的可操作面**不回 nav**：选中来源的插件刷新事实（restart / 挂载失败）以 header 区的 `role="status"` 事实条呈现（壳 chrome，见 [§3](#3-完整桥接形态)），nav 分组语义不变；**跨实例冲突不在其中**（无就地动作，其面 = 连接页：每实例诊断行 + 由它打开的插件对话框，见 §3）。
 - 插件管理在连接页内（`PluginSyncModal`/`PluginAddView`，经 `desktop_ssh_plugin_*` IPC）——**不搬家**。
@@ -74,8 +75,13 @@ macOS「运行」组的「节省空闲视图内存」控制当前页面的可选
 - **渲染绑定座位**：条目 kit = 该 ctx 的标准座 + `t`（该来源 locale face 的命名空间绑定，按 revision 缓存）+ 条目自己的 `useStore`/`actions`（`store.create()` per entry 缓存）+ `renderSlot`（root list/keyed/single；未声明或 chain/hoc/非 root 子座抛 `BridgeOwnershipError`（按上游 `SlotOwnershipError` 分级：该条目 crash face，不夺面板））+ 条目 `inject` 面 + owner props；缺席的座保持缺席，绝不伪造空 observable。每个槽渲染点恒有 `[data-slot="<key>"]` 锚点（`display:contents`），胜出条目、fallback、占用但无胜出者的死单元与未声明槽都在内渲染，死单元给 `[data-slot-error]`（`cell-dispatch.ts`）；出口/行/崩溃面的完整锚点契约（`data-plugin` 与 `[data-slot-item]`，含上游 CSS 空分组隐藏/行分隔线依赖）见 [05 §5 渲染段](../control-plane/05-connection-manager.md)；每个出口由 `BridgeEntryBoundary containAll` 收口，外来条目的渲染/装配错误永不 abdicate chamber shell。
 - **staged 保存与权威分类**：各分节的保存语义由条目自己的 store/组件持有（官方分节的草稿→校验→提交原样保留；桥只物化 `useStore`/`actions`/`inject`，不拦截、不重实现、不代持）。chamber 全局 `__general` 仍是主进程 `chamber-settings.json` 的乐观 overlay（`settings-store.ts`：同帧可见、失败回滚、最新保存替换在途）；`__connections` 为草稿（`connection-form.ts` 的 `HostDraft`，秘密字段仅瞬时）→ 渲染端校验 → 一次 `desktop_ssh_save_connection` 事务提交，失败以 `formError`/字段错误行如实呈现；凭据只以 `sshPasswordSet`/`tokenSet`/`passwordSet` 存在性投影回读、清除恒为 clear-only（`clear-credential.ts`，凭据值永不进 renderer）。三组权威（chamber 全局 / 选中实例自己 ctx / 连接注册表与凭据）互不交叉。
 - **每来源插件刷新事实与收敛**：选中来源的 `pluginDiagnostic`（chamber-owned 事实，与 boot/extra-row 诊断同源）在面板 **header** 区投影成一条 `role="status"` 事实条（`plugin-notice.ts` 纯投影）：`restart-required` → 「有插件变更尚未生效」+「重新加载应用」；`bundle-load-failed` → 原文 + 「重试」（按来源请求一次 client 图重同步：client-core 的页面请求缝 `requestClientGraphResync`，App 转发给该来源壳）。**`instance-version-conflict` 不投影到事实条**：它是 boot 事实、无就地动作（任何重载都换不掉先加载者，故也不自动重载），唯一面是连接页（该实例诊断行 + 由它打开的插件对话框横幅/hint；problem 语气 + 完整 message，含两端 release 与对齐指引）。通道类事实（`not-injected`/`graph-unreachable`）仍归连接页与降级横幅，此处不重复；`ok` 不渲染。收敛策略（结算 provenance + 每结算一次重订阅 + 5s 有界窗口 + 独立预算重载）与单测/实机判据见 [09](./09-client-plugin-runtime-loading.md) §3.7；事实条只在选中来源 **connected** 且当前分节属于该来源自己的台账时渲染（**connected 之外的第二道门槛**：`__connections`/`__general` 两个 chamber 全局固定分节不渲染——那里的 header 不属于任何服务端来源；离线来源走不可达占位）。
-- **`settings.launcher` 座（壳 chrome 渲染点）**：上游 `ui-settings` 声明的 single 座由官方 `SettingsRoot` 在触发行渲染（无注册者回落普通设置按钮），owner props `{ wide, settingsOpen, openSettings, openOnboarding, settingsShortcut? }`——`settingsOpen` 的 false→true 边沿 = 一次进入设置，`settingsShortcut` 未绑定即缺席，`openOnboarding(id)` 直达该 id 的注册步骤。chamber 壳遮蔽官方 shell 后，触发行由 `SettingsShell.tsx` 自绘 trigger（`aria-haspopup="dialog"`/`aria-expanded`，关闭后焦点还给触发器）；打开面板与 `settings.onboarding` 协调器（`onboarding.ts`）分别是 `openSettings`/`openOnboarding` 动作面的对应实现。
+- **侧栏菜单**属于所在实例。打开设置时重新选中该实例。面板下拉菜单仅切换设置内容。展开和折叠共用同一个官方 `settings.launcher`，接收 `wide`、`settingsOpen`、`openSettings` 和 `openOnboarding`。打开面板刷新账号，添加 API Key 可请求指定引导步骤。来源未绑定、远端离线、明文 HTTP、来源指纹不符、插件缺席或撤销时，保留「更多 → 设置」。插件渲染错误同样回退，并保留 `data-slot-error` 标记。
+- **远程登录**由当前实例的「更多 → 登录」发起。连接可用且身份匹配时显示主机名、实例 ID 和 SSH 或 HTTPS，并说明授权保存在这台主机，其他使用者可能消耗账号额度。每次都需勾选信任并确认。取消、离开当前视图或来源失效会撤销待处理的请求。确认后由本实例的 `chamberRemoteLogin` 请求[临时回调端口](../control-plane/03-connections-proxy.md#35-远程登录回调)。只允许本次发起的登录打开或复制官方授权链接。遇到已有登录提示等待，不代为取消。已登录时查看资料和退出都沿用该实例自己的账号服务。
 - **与 §2 的关系**：本节不改写 D1/D2/D3/D4——固定入口 `__connections`/`__general`（`FIXED_SECTION_IDS`）、两组永不交叉、会话待办区设置契约继续以 §2 为准；本节只写「选中来源设置面的数据来源、座位与写路径」。连接页自身仍是设置壳的固定 nav 入口（不经官方 host-ctx `settings.section` 注册，见 §4）。
+
+### Rejected alternatives（侧栏菜单）
+
+并排放置账号菜单和单独的齿轮会重复「设置」入口，挤压账号名和更新指示器。上游在没有账号插件时直接显示齿轮，部分远程来源没有可用的账号服务，切换来源会改变入口和点击方式。因此所有来源都从同一位置的菜单进入设置。
 
 ### Rejected alternatives（冲突事实条）
 

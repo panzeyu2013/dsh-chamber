@@ -3663,8 +3663,8 @@ if (!gotTheLock) {
         { signal: loginShellAbort.signal },
       );
       controlPlane = createControlPlane({
+        remoteAccountLogin: true,
         port: controlPlanePort,
-        // 本地 dsh 的起始端口（缺省 17510）；env 覆盖只在显式设置时传入。
         ...(dshPortBase === undefined ? {} : { dshPortBase }),
         stateDir: stateRootDir(app.getPath('userData')),
         // 宿主 PATH 无 pnpm 时供给随包 launcher（design 02 §3.1）；与 sidecar-entry 同参。

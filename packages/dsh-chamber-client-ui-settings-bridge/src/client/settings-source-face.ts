@@ -16,6 +16,7 @@
  * this package's own client bundle, so no cross-package shared face is needed.
  */
 
+import type { RemoteLogin } from './remote-login.ts'
 import type { WorkspacePickerSeat } from './workspace-picker-seat.ts'
 
 /** One registered entry of a slots ledger (structural: no upstream type import). */
@@ -93,6 +94,7 @@ export interface SettingsSourceFace {
   instanceId: string
   /** Authoritative incarnation proof bound into that ctx by the shell. */
   sourceFingerprint?: string
+  remoteLogin?: RemoteLogin
   slots?: SettingsSourceSlots
   locale?: SettingsSourceLocale
   seats?: SettingsSourceSeats
@@ -137,6 +139,7 @@ function publish(next: SettingsSourceFace): void {
   if (
     previous !== undefined &&
     previous.sourceFingerprint === next.sourceFingerprint &&
+    previous.remoteLogin === next.remoteLogin &&
     previous.slots === next.slots &&
     previous.locale === next.locale &&
     previous.seats === next.seats
@@ -155,6 +158,7 @@ export function publishSettingsSourceRuntime(
   instanceId: string,
   runtime: {
     slots: SettingsSourceSlots
+    remoteLogin?: RemoteLogin
     locale?: SettingsSourceLocale
     sourceFingerprint?: string
   },
@@ -164,6 +168,7 @@ export function publishSettingsSourceRuntime(
     instanceId,
     ...(runtime.sourceFingerprint === undefined ? {} : { sourceFingerprint: runtime.sourceFingerprint }),
     slots: runtime.slots,
+    ...(runtime.remoteLogin ? { remoteLogin: runtime.remoteLogin } : {}),
     ...(runtime.locale === undefined ? {} : { locale: runtime.locale }),
     ...(seats === undefined ? {} : { seats }),
   })

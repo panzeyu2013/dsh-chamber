@@ -50,6 +50,8 @@ export interface RequestOptions {
   method?: string
   headers?: Record<string, string>
   body?: string
+  credentials?: 'omit'
+  redirect?: 'error'
   /** Caller signal; the default ceiling below bounds a half-dead control plane. */
   signal?: AbortSignal
 }
@@ -85,7 +87,7 @@ export async function request<T = unknown>(path: string, options: RequestOptions
         const response = await fetch(url, {
           ...options,
           headers,
-          credentials: 'include',
+          credentials: options.credentials ?? 'include',
           // The caller's signal must not REPLACE the half-dead ceiling: compose them
           // (a hung control plane has to release the slot even when the caller
           // passed its own cancellation).

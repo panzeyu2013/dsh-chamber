@@ -53,9 +53,10 @@ const GROUPS = {
     // section seam lock: the embedded plugin page is a settings.section; its own
     // h1 + div.pageIntro stay visible, and the containment hides/re-tracks nothing.
     'test/shell/embedded-plugin-page-seam.test.ts',
-    // P02 触发行/更新指示器结构锁（wide triggerRow + rail 单按钮 + CSS 行度量恢复）；
+    // 侧栏「更多」菜单、账号入口与宽栏更新指示器；
     // 行为面在 update 组的纯门真值表里。
     'test/shell/settings-trigger-row.test.ts',
+    'test/shell/remote-login.test.ts',
   ],
   // bridge: 完整桥接面——outlet cell dispatch / source face / 桥接契约锁 / onboarding
   bridge: [

@@ -181,8 +181,7 @@ export function restartTimeoutFailureStale(
  * 相位映射：checking / downloading / installing = busy（转圈）；available / downloaded =
  * download（下载图标）；idle / up-to-date / error = none（失败不渲染侧栏红点，失败信息只在
  * 设置「更新」组呈现；design 05 §5 被否方案④）。
- * `labelKey` 同时是 tooltip 与 aria-label 的词条——指示器没有可见文本（42px 触发行放不下
- * 官方那枚 label）。
+ * `labelKey` 同时用于 tooltip 与 aria-label，菜单旁的指示器只显示图标。
  */
 export type UpdateIndicatorKind = 'none' | 'busy' | 'download'
 

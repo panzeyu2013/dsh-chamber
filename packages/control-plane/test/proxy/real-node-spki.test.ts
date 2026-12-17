@@ -11,6 +11,7 @@ import { createServer, get, request as httpRequest } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
 import { createServer as createHttpsServer } from 'node:https'
 import { createHash, X509Certificate } from 'node:crypto'
+import { createRemoteLoginRelay } from '../../src/remote-login.ts'
 import { createInstanceProxy } from '../../src/instance-proxy.ts'
 import {
   fakeRequest,
@@ -523,4 +524,43 @@ test('gateway WS upgrade with SPKI pin: match upgrades, mismatch rejects with 50
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()))
   }
+})
+
+test('remote login probes and callbacks enforce a gateway pin before sending any credentials', async t => {
+  const calls: string[] = []
+  const gateway = createHttpsServer({ key: KEY_A, cert: CERT_A }, (req, res) => {
+    assert.equal(req.headers.authorization, GATEWAY_AUTHORIZATION)
+    calls.push(req.method!)
+    req.resume()
+    if (req.method === 'HEAD') res.writeHead(204, { 'x-chamber-remote-login': '1' }).end()
+    else res.writeHead(302, { location: 'https://platform.deepseek.com/dsh/authorized' }).end()
+  })
+  gateway.listen(0, '127.0.0.1')
+  await once(gateway, 'listening')
+  const base = `https://127.0.0.1:${(gateway.address() as AddressInfo).port}`
+  const proxy = createInstanceProxy({ logger: quietLogger, getLocalState: () => 'idle', getLocalDshPort: () => null })
+  const relay = createRemoteLoginRelay(proxy)
+  const desktop = createServer((req, res) => { void relay.handle(req, res, req.socket.localPort!) })
+  desktop.listen(0, '127.0.0.1')
+  await once(desktop, 'listening')
+  t.after(() => {
+    relay.closeAll()
+    proxy.closeAllStreams()
+    for (const server of [gateway, desktop]) { server.close(); server.closeAllConnections() }
+  })
+  const origin = `http://127.0.0.1:${(desktop.address() as AddressInfo).port}`
+  const sourceFingerprint = 'a'.repeat(64)
+  const register = (spkiPin: string) => {
+    proxy.registerTransport('gateway:tls', base, { authorization: GATEWAY_AUTHORIZATION },
+      { transport: 'http', sourceFingerprint, tls: { spkiPin } })
+    return fetch(origin + '/api/remote-login', { method: 'POST', headers: { origin,
+      'x-chamber-login': 'begin', 'x-chamber-instance': 'gateway-tls', 'x-chamber-source': sourceFingerprint } })
+  }
+  assert.equal((await register(PIN_B)).status, 503)
+  assert.deepEqual(calls, [])
+  const lease = await register(PIN_A)
+  assert.equal(lease.status, 200)
+  const { origin: root } = await lease.json()
+  assert.equal((await fetch(root + '/oauth/callback?code=1&state=2')).status, 200)
+  assert.deepEqual(calls, ['HEAD', 'POST'])
 })

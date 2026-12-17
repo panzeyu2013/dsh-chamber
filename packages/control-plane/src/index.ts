@@ -31,10 +31,8 @@ import {
   type InstanceProxy,
   type InstanceTransportHealth,
   type InstanceTransportRegistrationOptions,
-  type ProxyRequest,
-  type ProxyResponse,
 } from './instance-proxy.ts'
-import { OAUTH_CALLBACK_PATH } from './oauth-callback.ts'
+import { createAccountRoutes } from './account-routes.ts'
 import { createPageChannel } from './page-channel.ts'
 import { PAGE_CHANNEL_PATH } from '@dsh-chamber/dsh-chamber-wire/page-channel'
 import { HTML_PREVIEW_PATH } from '@dsh-chamber/dsh-chamber-wire/html-preview'
@@ -153,6 +151,8 @@ export interface ControlPlaneOptions {
   webDistDir?: string
   /** Enable the fixed sandboxed HTML preview in either desktop shell. */
   htmlDocumentPreview?: boolean
+  /** Desktop only. Ephemeral, source-bound loopback callbacks for remote dsh. */
+  remoteAccountLogin?: boolean
   /** Legacy embedding override. Both native guest carriers leave this unset. */
   frameSources?: readonly string[]
   /**
@@ -911,6 +911,11 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
   // server 的连接跟踪里，closeAllConnections() 收不回它，一条排队中的 upgrade 事件
   // 足以让通道在 stop() 之后「复活」。start() 成功监听后再打开。
   let accepting = false
+  const accountRoutes = createAccountRoutes(
+    instanceProxy,
+    logger,
+    options.remoteAccountLogin === true && host === '127.0.0.1' && options.middleware === undefined,
+  )
 
   // Static frontend service: dist/ + __DSH_BOOT__, assembled in static-serving.ts;
   // anonymous like every other surface, disabled when webDistDir is unset.
@@ -926,6 +931,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
     disposeConnectionSoftCap?.()
     disposeConnectionSoftCap = null
     if (closeProxyStreams) instanceProxy.closeAllStreams()
+    accountRoutes.closeAll()
     // 页面级通道的 socket 逃出 HTTP server 的连接跟踪，**任何** server 收尾都要显式以 1012
     // 关掉：包括启动被取消的候选 server——那时升级过的 socket 既不在 server 里，也不会再
     // 有后续 stop() 认领它（server 始终为 null）。
@@ -997,28 +1003,7 @@ export function createControlPlane(options: ControlPlaneOptions = {}): PlaneHand
               serveHtmlDocumentPreview(req, res)
               return
             }
-            // The official account plugin's OAuth redirect lands on the root of
-            // the control-plane origin. Route that one path to the LOCAL managed
-            // host (never static/remote); the account route preserves the browser
-            // Host and injects the local auth cookie inside the instance proxy.
-            if (url.pathname === OAUTH_CALLBACK_PATH) {
-              void instanceProxy
-                .handleLocalOAuthCallback(req as unknown as ProxyRequest, res as unknown as ProxyResponse, url)
-                .catch((oauthError: unknown) => {
-                  // No URL/query/code/state in this log: the handler already reports
-                  // sanitized transport failures; a rejection here is an invariant break.
-                  logger.error(
-                    `oauth callback handler failure (${oauthError instanceof Error ? oauthError.name : 'unknown'})`,
-                  )
-                  if (!res.headersSent) {
-                    res.writeHead(500, { 'content-type': 'application/json' })
-                    res.end('{"error":"internal"}')
-                  } else {
-                    res.end()
-                  }
-                })
-              return
-            }
+            if (accountRoutes.handle(req, res, url, accepting ? serverPort : null)) return
             const surface = url.pathname.split('/').filter(Boolean)[0] ?? ''
             if (surface === 'api' || surface === 'health') {
               void api.handle(req, res).catch(error => {
@@ -1453,6 +1438,7 @@ export type {
 export { fieldCount, hasExactInsert, insertConflict, parseLoaderRows, renderCordisInserts } from './cordis-inserts.ts'
 export type { CordisInsert, InsertConflictKind, ParsedInsertRow } from './cordis-inserts.ts'
 export type { Logger } from './types.ts'
+export { GATEWAY_LOGIN_PATH, remoteCallbackQuery, OAUTH_CALLBACK_QUERY_MAX_BYTES } from './oauth-callback.ts'
 export {
   assertChamberHostRegistry,
   assertHostSeedEntryNaming,

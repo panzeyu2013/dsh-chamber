@@ -31,17 +31,21 @@ import {
   IconChevronDownOutlineRegular,
   IconCloseOutlineRegular,
   IconDataOutlineRegular,
+  IconEllipsisOutlineMedium,
   IconLinkOutlineRegular,
   IconLoadingOutlineRegular,
   IconPersonalizationOutlineRegular,
   IconPluginPinwheelOutlineRegular,
   IconSettingsOutlineRegular,
+  Menu,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SettingsBridgeKey } from '../locales.ts'
 import { ConnectionsSection } from '@dsh-chamber/dsh-chamber-client-ui-settings-connections/section'
 import { createWorkspacePickerSeat } from './workspace-picker-seat.ts'
 import { WorkspacePickerHost } from './WorkspacePickerPortal.tsx'
+import { RemoteLoginPrompt } from './RemoteLoginPrompt.tsx'
+import { remoteLoginAvailable } from './remote-login.ts'
 import { GeneralView } from './GeneralView.tsx'
 import { CONNECTIONS_SECTION_ID, GENERAL_SECTION_ID, resolveActiveSection } from './nav-active.ts'
 import { getServers, subscribeServers, type BridgeServerRow } from './bridge-servers.ts'
@@ -725,8 +729,50 @@ function SettingsPanel({
   )
 }
 
+/** Unavailable or untrusted account surfaces still need a route to Chamber settings. */
+function MoreMenu({
+  wide,
+  t,
+  openSettings,
+}: {
+  wide: boolean
+  t: SettingsShellInjected['t']
+  openSettings: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Menu
+      open={open}
+      side="top"
+      portal
+      autoFocus
+      className={css.moreAnchor}
+      listClassName={css.moreMenu}
+      anchor={
+        <button
+          type="button"
+          className={clsx(css.moreTrigger, !wide && css.rail)}
+          aria-label={t('more')}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen(value => !value)}
+        >
+          <IconEllipsisOutlineMedium size={14} />
+          {wide && <span className={css.moreLabel}>{t('more')}</span>}
+        </button>
+      }
+      items={[{ id: 'settings', label: t('trigger'), icon: <IconSettingsOutlineRegular size={14} /> }]}
+      onClose={() => setOpen(false)}
+      onSelect={() => {
+        setOpen(false)
+        openSettings()
+      }}
+    />
+  )
+}
+
 /**
- * Render the settings trigger and the panel.
+ * Render the sidebar launcher and the settings panel.
  *
  * Complete-bridge contract (design 05 §5): the panel renders the SELECTED source's
  * OWN boot-ctx `settings.section` ledger with that source's OWN renderer-bound
@@ -757,13 +803,13 @@ export function SettingsShell(props: SettingsShellProps) {
 
   useEffect(() => subscribeServers(() => setServers(getServers())), [])
 
-  // Closing the dialog returns focus to the trigger it was opened from (upstream
-  // SettingsRoot's wasOpen effect), AFTER the close commit, when the dialog can
-  // no longer own focus.
-  const triggerButton = useRef<HTMLButtonElement | null>(null)
+  // The account plugin owns its button and can replace it while the panel is open.
+  // Resolve the current launcher on close, excluding the adjacent update indicator.
+  const triggerRow = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(open)
   useEffect(() => {
-    if (wasOpen.current && !open) triggerButton.current?.focus()
+    if (wasOpen.current && !open)
+      triggerRow.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus()
     wasOpen.current = open
   }, [open])
 
@@ -924,10 +970,14 @@ export function SettingsShell(props: SettingsShellProps) {
     setActiveId(id)
     setOpen(true)
   }, [])
-  const openSettings = useCallback((sectionId?: string) => {
-    if (sectionId !== undefined) setActiveId(sectionId)
-    setOpen(true)
-  }, [])
+  const openSettings = useCallback(
+    (sectionId?: string) => {
+      setSelectedId(defaultSelection(getServers(), chamberInstanceId))
+      if (sectionId !== undefined) setActiveId(sectionId)
+      setOpen(true)
+    },
+    [chamberInstanceId],
+  )
   const openOnboarding = useCallback((id: string) => {
     setOpen(false)
     setActiveId(undefined)
@@ -940,23 +990,20 @@ export function SettingsShell(props: SettingsShellProps) {
     openSection(GENERAL_SECTION_ID)
   }, [openSection])
 
-  // Official account launcher (`settings.launcher`): the composite exposes
-  // dshDesktop but has no native account backend, so this slot is the persistent
-  // Sign in / Add API key entry. Only the LOCAL source may sign in (the account
-  // callback lands on this control-plane root); remote sources fail closed and
-  // the account plugin also withholds its launcher/sign-in registrations there.
-  // An absent chamberInstanceId is non-local too (fail-closed; every chamber
-  // mount provides a valid id, and plain-web upstream never consumes this
-  // chamber settings shell). The narrow rail keeps its single-button layout; the
-  // first-run onboarding path and the wide launcher cover the local source's entry.
+  // Bind the launcher to this shell's own source, never the panel's dropdown.
+  const ownServer = servers.find(server => server.id === chamberInstanceId)
+  const remoteLogin = ownFace?.remoteLogin
+  const remoteReady = remoteLogin !== undefined && remoteLoginAvailable(ownServer, ownFace?.sourceFingerprint)
+  const moreMenu = <MoreMenu wide={wide} t={t} openSettings={openSettings} />
   const accountLauncher =
-    ownSlots !== undefined && ownFace !== undefined && chamberInstanceId === 'local' ? (
-      <BridgeEntryBoundary containAll slotKey="settings.launcher">
+    ownSlots !== undefined && ownFace !== undefined && (chamberInstanceId === 'local' || remoteReady) ? (
+      <BridgeEntryBoundary containAll slotKey="settings.launcher" fallback={moreMenu}>
         <BridgeOutlet
           slots={ownSlots}
           locale={ownFace.locale}
           standard={ownSeats}
           slotKey="settings.launcher"
+          singleFallback={moreMenu}
           ownerProps={{
             wide,
             settingsOpen: open,
@@ -970,44 +1017,13 @@ export function SettingsShell(props: SettingsShellProps) {
   return (
     <>
       <WorkspacePickerHost seat={workspacePicker} render={props.renderFactorySlot} />
-      {wide ? (
-        // 宽栏：上游的 42px triggerRow 行（按钮 flex:1 + 右侧更新指示器）；指示器见
-        // UpdateIndicator（P02）。窄栏（rail）只渲染单个 36x36 按钮，与官方一致。
-        <div className={css.triggerRow}>
-          {accountLauncher}
-          <button
-            ref={triggerButton}
-            type="button"
-            className={css.trigger}
-            aria-label={t('trigger')}
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            onClick={() => {
-              setOpen(true)
-            }}
-          >
-            <IconSettingsOutlineRegular size={16} />
-            <span className={css.triggerLabel}>{t('trigger')}</span>
-          </button>
-          <UpdateIndicator wide={wide} view={updateView} t={t} onOpen={openUpdateSection} />
-        </div>
-      ) : (
-        // The rail (narrow) form renders the icon only, so the accessible name
-        // must come from the label the official trigger slot also carries.
-        <button
-          ref={triggerButton}
-          type="button"
-          className={clsx(css.trigger, css.rail)}
-          aria-label={t('trigger')}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(true)
-          }}
-        >
-          <IconSettingsOutlineRegular size={18} />
-        </button>
+      {remoteReady && onboardingInActiveView && (
+        <RemoteLoginPrompt key={ownServer.sourceFingerprint} login={remoteLogin} server={ownServer} t={t} />
       )}
+      <div ref={triggerRow} className={clsx(css.triggerRow, !wide && css.railRow)}>
+        {accountLauncher ?? moreMenu}
+        {wide && <UpdateIndicator wide={wide} view={updateView} t={t} onOpen={openUpdateSection} />}
+      </div>
       {open && (
         <SettingsPanel
           servers={servers}

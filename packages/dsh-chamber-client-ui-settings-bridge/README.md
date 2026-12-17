@@ -121,10 +121,7 @@ from retention reclaim); closing the panel releases both guarantees.
   error-toned confirm, with an aria-live pending row while the action runs), the
   nav projection resolves labels with upstream's exported `resolveSlotLabel`,
   and the outlet binds hooks with the renderer's exported `observableHook`.
-  Chrome geometry follows upstream's rules (42px trigger row, r32 panel, one page
-  title per page — the section body renders its own heading — and closing the
-  dialog returns focus to the trigger); the server sub-line and the empty-ledger
-  placeholder are the deliberate N-source additions.
+  The More menu opens Settings in both sidebar widths. Local and connected SSH or HTTPS instances use the upstream account menu. Verify the target and confirm trust before signing in remotely. The remote host keeps the authorization, and other people using that instance may be able to use it. Gateways must support remote sign-in and require authentication. After sign-in the launcher shows the instance’s avatar. Offline instances, plain HTTP connections and unavailable account plugins show only Settings. Reopening Settings selects the current instance. Closing the panel returns focus to the menu button. The panel has 32px corners and each section renders its own heading once. The multi-source view adds a server subtitle and an empty-ledger placeholder.
 - The「dsh 运行时」section confirms every destructive action — the restart on both
   shapes and all seven gateway mutations — through ONE in-app dialog
   (`RuntimeConfirmDialog` over the official `Modal`, driven by the pure

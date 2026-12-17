@@ -528,6 +528,7 @@ async function boot(): Promise<void> {
   )
   let observedFirstSpawn = false
   const controlPlane = createControlPlane({
+    remoteAccountLogin: true,
     port: args.port ?? 17500,
     localConnectionOptions: {
       parentIpc: true,

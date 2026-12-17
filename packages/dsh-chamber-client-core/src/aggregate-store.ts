@@ -19,12 +19,8 @@ export type { ChamberServerWorkspace } from './aggregate-types.ts'
 
 assertSingletonModule('aggregate-store')
 
-/**
- * 事实未到（投影缺席）——**绝不折叠为 'idle'**（未连接）。App 的 deriveServers 在
- * `remoteStatus[statusKey]` 缺席时发布本常量：'idle' 是"手动断开"的合法事实，折叠
- * 会让 hover/aria 把一次投影延迟/拉取失败说成"未连接"；'unknown' 在侧栏读作
- * 「状态未知」文案，而 transportUsable 对二者同为 false（行为面不变，只是不再撒谎）。
- */
+/** deriveServers uses unknown for a missing status projection. Keep it distinct
+ * from a deliberate disconnect (idle) in the sidebar and accessibility labels. */
 export const SOURCE_PHASE_UNKNOWN = 'unknown'
 
 /** Fail-closed validation for the immutable Context proof bound by shell.ts. */
@@ -44,6 +40,8 @@ export interface ChamberServerAggregate {
   kind: 'local' | 'dsh' | 'gateway'
   /** How this target is reached. Local has no remote transport. */
   transport: 'local' | 'ssh' | 'http'
+  /** Direct transport security, projected without the remote URL. */
+  insecureHttp?: boolean
   /** Registry identity used by desktop IPC. Never derive it by slicing a source-id prefix. */
   rawId?: string
   label: string

@@ -160,14 +160,7 @@ Windows Electron 腿现行（[design 23](../design/desktop/23-windows-support.md
 
 ### 1. 账户 / 登录面（DeepSeek 账号 + 余额）
 
-> **最小 web 登录闭环已采纳（D-04，仅 local 来源，[ADR-0010](../design/decisions/0010-minimal-web-account-login.md)）**；契约权威：design 23 §4、design 25 §9.2 G01、design 09 §3.5③。真实 OAuth 网络/弹窗/GUI 实机 NOT RUN。
-
-**目标**：在本地来源的设置面板内提供官方 web 登录入口：未登录 → 登录（浏览器 PKCE）→ 等待浏览器 → 已登录（资料 + 普通/赠金钱包 + 充值·用量外链）→ 退出。凭据只落在**该来源宿主**的凭据库（`dsh-credentials-local`），渲染端只见 profile / 余额，不碰 token。
-
-**非目标**（仍不做）：原生 WelcomePage / `desktop-onboarding` 全屏首启浮层、Electron 账户后端、强制更新、应用内平台视图、`dshDesktop` 载体扩展、把账号 token 带进渲染端。
-
-**剩余工作**：真实 OAuth 网络、Electron 系统浏览器/`window.open` 与 WKWebView 弹窗、GUI onboarding/登录/退出实机验收 NOT RUN；多实例仅 local（remote 来源隐藏入口且 `start()` 拒绝，remote/独立部署回调不接）；原生 WelcomePage/account-backend 不做。关联：design 05 §5（分节注册形状）、§7.4（传输 URL 不进 renderer）；上游最小改法见 A§9。
-
+按 [ADR-0011](../design/decisions/0011-trusted-remote-account-login.md) 验收真实 OAuth、Windows 系统浏览器和 macOS WKWebView 外开。分别测试本地、SSH 直连、HTTPS 和已认证网关的登录、资料、余额和退出。两台主机使用不同测试账号，核对授权保存在各自实例，测试取消、重连、旧网关提示和共享主机上的退出效果。
 
 ### 2. session 的 subagents 在侧边栏中的显示
 

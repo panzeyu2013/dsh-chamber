@@ -221,6 +221,8 @@ export interface InstanceProxy {
   resolveTargetFor(instanceId: string): {
     baseUrl: string
     connectionId?: string
+    sourceFingerprint?: string
+    transport?: 'ssh' | 'http'
     headers?: Record<string, string>
     tls?: { spkiPin?: string }
     authority?: string
@@ -790,6 +792,7 @@ export function createInstanceProxy(deps: InstanceProxyDeps): InstanceProxy {
     return {
       baseUrl: record.baseUrl,
       ...(record.sourceFingerprint === undefined ? {} : { sourceFingerprint: record.sourceFingerprint }),
+      ...(record.transport === undefined ? {} : { transport: record.transport }),
       health: record.health,
       ...(connectionId === null ? {} : { connectionId }),
       ...(record.headers === undefined ? {} : { headers: { ...record.headers } }),

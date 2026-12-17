@@ -127,3 +127,18 @@ export function planOAuthCallbackRequest(facts: OAuthCallbackRequestFacts): OAut
   }
   return { ok: true, plan: { authority, search } }
 }
+
+/** Authenticated gateway hop. The callback code travels in the POST body, outside access-log URLs. */
+export const GATEWAY_LOGIN_PATH = '/chamber/oauth/callback'
+
+/** Project only the two fields consumed by dsh. The host alone can verify state and redeem the code. */
+export function remoteCallbackQuery(raw: string): string | null {
+  if (!raw || Buffer.byteLength(raw) > OAUTH_CALLBACK_QUERY_MAX_BYTES || /[\u0000-\u001f\u007f#]/u.test(raw))
+    return null
+  const query = new URLSearchParams(raw)
+  const code = query.get('code')
+  const state = query.get('state')
+  if (!code || !state || query.getAll('code').length !== 1 || query.getAll('state').length !== 1) return null
+  const body = new URLSearchParams({ code, state }).toString()
+  return body.length + 1 <= OAUTH_CALLBACK_QUERY_MAX_BYTES ? body : null
+}

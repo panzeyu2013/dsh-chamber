@@ -182,6 +182,18 @@ WS   /api/i/<id>/api/remote.mux    → 实例 WS  /api/remote.mux
 - **直连腿 TCP keepalive**：对**非 loopback 上游**（direct-http(s) 目标，判别轴为解析后 baseUrl 的 host，含 gateway 与 dsh 两种 kind）经 `instance-proxy` 启用 OS 级 TCP keepalive（初始空闲 30s；`tcpKeepAliveMsForUpstream`）——ssh 隧道腿恒为 loopback（由 ssh keepalive 覆盖）、本地腿不受影响；应用层上游心跳仍不存在（TCP keepalive 是内核层惰性探测；宿主侧 mux 另有 2s/2miss 心跳，见 14 §D4 与 vendor `api/gateway/stream-server.ts`）。业务列表长时间未变时，页面只读对账，传输活性仍由代理、宿主及来源各自的探针验证。
 - **背压**：写路径 Node 双流适配（`res.write === false → waitForDrain`）；浏览器断连 → abort 上游（不泄漏 socket / 流资源）。
 
+### 3.5 远程登录回调
+
+[ADR-0011](../decisions/0011-trusted-remote-account-login.md) 允许两个桌面壳显式启用 `remoteAccountLogin`。本地 `GET /oauth/callback` 仍只到本地 dsh。远程登录由桌面控制面的 `POST /api/remote-login` 分配临时端口，独立网关和 CLI 默认不开启。请求的 Host、Origin 必须与当前页面回环地址和控制面监听端口一致，正文为空。打包的 Swift 页面使用 `localhost`，Windows 和开发态默认使用 `127.0.0.1`。`x-chamber-instance` 和 `x-chamber-source` 指定已注册的远端和来源指纹，`x-chamber-login` 取 `begin` 时返回临时 `origin` 与撤销用的 `nonce`，取该 nonce 时关闭对应监听。请求经过页面 HTTP 调度预算。
+
+- 每个健康连接同时只允许一次，全局最多四次，最长十分钟。同一进程内关闭的回调端口在原有效期内不会重新分配给另一请求。仅允许 SSH 或 HTTPS。网关另须有令牌或会话，并通过[能力探测](../gateway/17-server-side-gateway.md#6-单一公网请求策略)。同 ID 重新注册、撤销连接或关闭控制面会终止旧监听。网关会话原地续期时使用最新凭据。
+- 仅在 `127.0.0.1` 的系统分配端口接收 `GET /oauth/callback`，校验精确 Host、16 KiB 上限和唯一非空的 `code`、`state`。只转发这两项，丢弃浏览器 Cookie、认证头和多余参数。目标来自桌面注册表，转发时重新核对来源和健康状态。直连保留回调 Host，隧道沿用现有 TCP 或 Unix socket。网关按自身 authority 鉴权，已有 SPKI 固定值在发出凭据前验证。
+- 目标 dsh 负责 PKCE、state 校验、换取和保存授权。错误 state 的 400 不消耗监听。只把指向官方完成页的 302 视为成功。浏览器收到本地固定纯文本结果，远端响应体、Cookie 和重定向地址不会传给浏览器。错误日志不记录回调参数。授权页与完成页限定官方平台地址。
+
+#### 被否方案
+
+上游回调路径固定，state 由 dsh 管理。共用控制面根路径并靠活动实例或最近一次请求分流会导致回调归属不确定。独立端口允许不同实例并发，且无需读取账号协议帧。
+
 ## 4. 与其他文档的关系
 
 - [05-connection-manager.md](./05-connection-manager.md)：架构契约（路径 / PlaneHandle / IPC / 补丁面）——本文是其「连接模型 + 反代」的细化；§8 安全不变量（loopback-only；隧道 URL、私钥与代理配置永不进 renderer/日志；密码仅表单瞬时 write-only 输入且绝不返回/回填）。

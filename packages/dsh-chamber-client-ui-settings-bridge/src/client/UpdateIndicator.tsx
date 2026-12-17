@@ -3,8 +3,8 @@
  * DesktopUpdateIndicator 的 chamber 自持实现：不 import 官方插件组件（跨插件禁令），
  * 只消费本页已共享的模块单例 update-store（SettingsShell 传入的纯门投影，不新开订阅）。
  *
- * 形态：仅 wide 触发行渲染；icon + Tooltip + aria-label，**无可见 label**（42px 触发行
- * 放不下官方那枚 label，且面板内已有完整状态行）。点击 = 打开设置并落在「客户端」页的
+ * 仅在宽栏菜单旁显示图标，Tooltip 与 aria-label 提供名称，面板内保留完整状态行。
+ * 点击打开设置并落在「客户端」页的
  * 更新组（SettingsShell 的 openSection(GENERAL_SECTION_ID)），不消费
  * dshDesktop.updates.open（差异登记见 design 15 §1 被否方案）。
  */

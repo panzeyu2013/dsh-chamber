@@ -177,12 +177,16 @@ trusted proxy 缺失、重复、含逗号或非法的 XFF 时，client identity 
 | `POST /auth/change-password` | 运行时改密/删密码（§7.4） | 必须 |
 | `POST /auth/change-token` | 运行时轮换/删 token（§7.4） | 必须 |
 | `GET /auth/credentials` | 非秘密凭据投影（§7.4） | 必须 |
+| `HEAD /chamber/oauth/callback` | [桌面远程登录](../control-plane/03-connections-proxy.md#35-远程登录回调)能力探测，204 和 `x-chamber-remote-login: 1` | 令牌或密码会话，禁用认证时拒绝 |
+| `POST /chamber/oauth/callback` | 仅向此网关托管的 dsh 转交回调 | 同上，读完正文后复核认证代次 |
 | `/api/connections*`、`/api/host/*` | control-plane 管理 API | 必须 |
 | `/api/i/<source>/*` | 注册 transport 的实例代理 | 必须 |
 | 其余 `/api/*`、`/plugins/*`、`/`、dsh assets | 单目标 Gateway proxy | 必须 |
 | `/chamber/*` | Gateway 运维/API/页面 | 必须 |
 | `/chamber/runtime*` | Gateway runtime 控制器（design 18 §9.3；不随 ready detach） | 必须 |
 | `/api/remote.mux` upgrade | 单目标 Gateway proxy（0.1.2 wire；旧 events.mux/events.host 下行已随上游删除） | 必须且同一 Host/Origin 策略 |
+远程登录保留网关自身 Host 供请求边界校验。桌面把 `code`、`state` 放入 16 KiB 以内的表单正文，避开网关访问日志中的 URL。`x-chamber-callback-port` 仅接受有效回环端口号。网关移除外部请求头，在本地代理内以该端口还原浏览器 Host，注入托管 dsh 的启动 Cookie，并调用本地回调处理器。请求无法指定目标地址。旧网关的能力探测不通过时，桌面提示升级，保留连接管理功能。
+
 ## 7. 认证与凭据生命周期
 ### 7.1 Password
 - 登录页提交 form-urlencoded；API 客户端也可提交 JSON；
@@ -623,6 +627,8 @@ PWA 安装资产由上游 web 入口提供（标识见 §18）；gateway 不注�
 - 关联设计：03 / 04 / 05 / 08 / 09 / 18 / 19（各自契约段）；见 [design/INDEX.md](../INDEX.md)。
 
 ## 20. 已否决的替代方案
+
+直接对外开放免认证回调会绕过网关边界，沿用普通反代又会覆盖 dsh 核验的回调端口。因此桌面先通过网关认证，再由固定路由在网关内部还原回调。
 
 - **登录完成即覆盖 Cookie 缓存，并沿用普通重新注册处理预过期续签**（§9.3）：并发复验可能仍在验证旧 Cookie，代理拒绝更新时缓存也会脱离已发布的路由；普通重新注册还会终止同一目标的在途流。
 - **续签时分别读取实时传输字段**（§9.3）：取到的字段可能还未提交给代理。已提交注册同时提供登录目的端和接受新 Cookie 所需的 `recordGen`。

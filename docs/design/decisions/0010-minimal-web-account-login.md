@@ -1,6 +1,6 @@
 # ADR-0010：最小官方 web 账号登录闭环（仅 local 来源）
 
-- 状态：accepted
+- 状态：superseded（仅 local 限制由 [ADR-0011](./0011-trusted-remote-account-login.md) 取代，其余决定继续有效）
 - 日期：2026-12-16
 - 取代：ADR-0007 中「无账号」产品约束部分（[ADR-0007](./0007-windows-electron-reactivation.md) 的 Windows 恢复 Electron 决定与其余约束继续有效）
 

@@ -6619,7 +6619,7 @@ test('staged-window text is assembled from the inject source, not a copied table
   assert.match(generator.STAGED_INJECT_SOURCE, /chamber patch: staged-window/u)
 })
 
-test('official web account login closure patches are local-only and open the authorize URL via the external window route', () => {
+test('official web account login closure keeps automatic onboarding local and uses the source-bound controller for remote clicks', () => {
   const accountPatched = applyVendorPatches(IDS.accountReal, readFileSync(FILES.account, 'utf8'))
   assert.ok(accountPatched, 'account patch applies at the real submodule id')
   for (const marker of [
@@ -6627,7 +6627,10 @@ test('official web account login closure patches are local-only and open the aut
     `const chamberAccountLocal = chamberInstanceId === 'local'`,
     `if (!chamberAccountLocal) {`,
     `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.models.sign-in'`,
-    `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher'`,
+    `ctx.get('chamberRemoteLogin', false)`,
+    `login?.observe(view.attempt)`,
+    `chamberRemoteLogin()?.reset()`,
+    `if (!chamberAccountLocal && !login?.owns(id)) return`,
     `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => {`,
     `const openChamberAuthorizeUrl = (view: AccountUpdate['state'] | undefined): void => {`,
     `if (chamberInstanceId !== 'local' || !desktop) return`,
@@ -6636,6 +6639,7 @@ test('official web account login closure patches are local-only and open the aut
     `if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return`,
     `openChamberAuthorizeUrl(view)`,
   ]) assert.ok(accountPatched.code.includes(marker), marker)
+  assert.ok(!accountPatched.code.includes(`if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher'`))
   const newline = String.fromCharCode(10)
   const gateLines = accountPatched.code.split(newline).filter(line =>
     line.includes(`const chamberInstanceId = ctx.get('chamberInstanceId', false)`) || line.includes(`const chamberAccountLocal =`))
@@ -6643,8 +6647,8 @@ test('official web account login closure patches are local-only and open the aut
   const gateOf = new Function('ctx', [...gateLines, 'return chamberAccountLocal'].join(newline))
   assert.equal(gateOf({ get: () => undefined }), false, 'a missing chamberInstanceId is non-local (fail-closed)')
   assert.equal(gateOf({ get: () => 'local' }), true, 'the local source may sign in')
-  assert.equal(gateOf({ get: () => 'ssh-box' }), false, 'a remote SSH source is refused')
-  assert.equal(gateOf({ get: () => 'http-box' }), false, 'a remote HTTP source is refused')
+  assert.equal(gateOf({ get: () => 'ssh-box' }), false, 'SSH never takes the local callback path')
+  assert.equal(gateOf({ get: () => 'http-box' }), false, 'HTTP never takes the local callback path')
   const modelsPatched = applyVendorPatches(IDS.modelsReal, readFileSync(FILES.models, 'utf8'))
   assert.ok(modelsPatched, 'models patch applies at the real submodule id')
   for (const marker of [
@@ -6661,7 +6665,7 @@ test('Chamber local sign-in requests the Web callback, opens each attempt once a
   const waiting = id => ({
     attempt: { id, phase: 'waiting-browser', authorizeUrl: 'https://platform.example/authorize/' + id },
   })
-  const makeHarness = (code, instanceId) => {
+  const makeHarness = (code, instanceId, login) => {
     const calls = []
     const opened = []
     const openFrame = code.includes('const openChamberAuthorizeUrl') ? evaluateSlice(code, {
@@ -6681,11 +6685,13 @@ test('Chamber local sign-in requests the Web callback, opens each attempt once a
       to: '\n    async cancel(id)',
       binding: 'start',
       params: {
-        chamberAccountLocal: instanceId === 'local', desktop: true, snapshot: {}, publish: () => {},
+        chamberAccountLocal: instanceId === 'local', chamberRemoteLogin: () => login, latestRemoteAttempt: undefined, desktop: true, snapshot: {}, publish: () => {},
+        authorizeUrlWithTheme: url => url,
         globalThis: { __DSH_TRANSPORT__: { streamBaseUrl: 'http://127.0.0.1:9999/stream' } },
-        client: locale => ({ locale }), window: { location: { origin: callbackOrigin } },
+        client: locale => ({ locale }), window: { location: { origin: callbackOrigin }, open: (...args) => opened.push(args) },
         openChamberAuthorizeUrl: openFrame,
         ctx: {
+          theme: { getTheme: () => ({ active: { colorScheme: 'dark' } }) },
           locale: { getSnapshot: () => ({ active: 'en' }) },
           remote: { account: { startSignIn: async (...args) => {
             calls.push(args)
@@ -6738,6 +6744,19 @@ test('Chamber local sign-in requests the Web callback, opens each attempt once a
     'https://platform.example/authorize/first',
     'https://platform.example/authorize/retry',
   ])
+
+  let account
+  const approved = makeHarness(patched.code, 'dsh-box', { start: operations => { account = operations } })
+  approved.openFrame(waiting('foreign'))
+  await approved.start()
+  assert.deepEqual(approved.calls, [], 'no start before consent')
+  assert.deepEqual(approved.opened, [], 'an unsolicited remote watch frame never opens a browser')
+  approved.setView({ attempt: { id: 'mine', phase: 'initializing' } })
+  assert.equal((await account.request('http://127.0.0.1:54321')).id, 'mine')
+  assert.deepEqual(approved.calls, [[{ locale: 'en' }, 'http://127.0.0.1:54321', 'web']])
+  const destination = 'https://platform.deepseek.com/dsh/authorize?id=mine'
+  account.open(destination)
+  assert.deepEqual(approved.opened, [[destination, '_blank', 'noopener,noreferrer']])
 
   for (const id of ['ssh-box', 'http-box', undefined]) {
     const remote = makeHarness(patched.code, id)

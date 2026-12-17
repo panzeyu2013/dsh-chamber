@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal
 # authority; after editing either side, bring the other along and update both
 # hashes here (重录由 `pnpm run verify:i18n -- --write`；该门禁现在会校验这里的哈希).
-README.md: 796d9526d6e9ede300c10598596bbfe60a7b260c1b78e1174e70a5d9c9327087
-README.zh.md: a5bece7822349bc08995704c05229286a5f6245fbb4027374530fcc93c7a25ef
+README.md: 6e212a37fd0a009c9adb9adb59de0add6d4c36f371fb1fe5983fc319a941191e
+README.zh.md: c756864773a2aa625933104a23944f7c4b0fed8a59fb219e3bd30f30daf724ee

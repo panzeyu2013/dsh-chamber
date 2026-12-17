@@ -27,7 +27,7 @@
 - 自动电脑操作沿用宿主 Web profile 的内置插件设置，默认开启。原生提供方默认提供 `computer-use` 技能。宿主在启动时迁移旧组合包的选择，保留显式关闭的设置。独立的 `cua-mcp` 模板不随 Web 启动。macOS 辅助程序 `DSH Computer Use.app` 随上游 npm 包分发，仍需在实机验收嵌套签名、公证、辅助功能和屏幕录制授权。
 - 自动电脑操作的实时预览仅支持本机托管实例。SSH 实例和独立部署的 Web 宿主不共享桌面接收端，详见 §5.14。
 - 不做 dsh CLI 的安装/接管（上游 Manage dsh Command 产品面）：用户自行安装 dsh，本仓不提供命令注册/回滚面（§9.2）。
-- 不采用原生 WelcomePage / account-backend 账户后端与首启门、强制更新、`desktop-host` / 平台嵌入视图等上游桌面产品面；官方 web 账号登录闭环已按 D-04 最小采纳（仅 local 来源，见 §9.2 G01）。
+- 不采用原生 WelcomePage / account-backend 账户后端与首启门、强制更新、`desktop-host` / 平台嵌入视图等上游桌面产品面；官方 web 账号登录覆盖本地与受信任远端（见 §9.2 G01）。
 
 ## 2. 关键设计前提（复用可行性）
 
@@ -609,7 +609,7 @@ Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/
 
 | 面 | 上游锚 | 本仓形态 | 分类 |
 |---|---|---|---|
-| G01 账号登录闭环 | `account-backend.ts`、`welcome-backend.ts`（原生 PKCE + 本机回环回调） | **官方 web 闭环已接入（最小采纳，仅 local 来源，D-04，[ADR-0010](../decisions/0010-minimal-web-account-login.md)）**：`chamberInstanceId` 缺失/非 local 按 fail-closed（仅 local 启用账号登录，plain-web 保留上游行为）；SettingsShell `accountLauncher` 仅 `ownSlots`/`ownFace` 存在且 `chamberInstanceId === 'local'` 时渲染（undefined/ssh/http 不渲染；vendor patch 与 SettingsShell 双 fail-closed；`settings-trigger-row` 真值表覆盖 local/undefined/ssh/http/ownSlots/ownFace 缺失）；OAuth 失败/超时日志只含固定安全标签/错误码/时长，不含 code/state/token/query/cookie/path；控制面根 `GET /oauth/callback` 仅转发 local Host（loopback Host/query ≤16KiB fail-closed、保留原 Host 并注入 local launch-token cookie、不回落静态/远端）；`ui-settings-models` 仅 local 来源放行 automatic credential onboarding；`ui-settings-account` 仅 local 注册 `settings.launcher`/`settings.models.sign-in`/`accountSignIn`，remote 来源隐藏入口且 `start()` 拒绝；SettingsShell 仅 local 渲染 `settings.launcher`；`waiting-browser` 授权页每 attempt 以 `window.open(..., 'noopener,noreferrer')` 自动打开一次（失败保留复制链接），桌面全屏 onboarding overlay 仍门控关闭。**仍保留/未验证**：原生 WelcomePage/account-backend/desktop-host 不采用；真实 OAuth 网络/Electron 或 WKWebView 弹窗/UI 实机 NOT RUN；多实例仅 local（remote/独立部署回调不接）。 | PARTIAL（web 闭环已接入；原生面不做；实机 NOT RUN） |
+| G01 账号登录闭环 | `account-backend.ts`、`welcome-backend.ts`（原生 PKCE + 本机回环回调） | [官方 web 登录](../decisions/0011-trusted-remote-account-login.md)由共享渲染器和 Node sidecar 承载。自动引导仅限本地。根回调固定交给本地 dsh。受信任的远端通过[独立回环端口](../control-plane/03-connections-proxy.md#35-远程登录回调)登录，凭据留在目标主机。两壳共用[账号菜单](../client/15-chamber-settings-page.md)并通过现有外开处理器打开授权页。 | PARTIAL（原生账户后端不采用，真实 OAuth 和 WKWebView 弹窗待实机验证） |
 | G02 客户端元数据注入 | `client-metadata.ts`（构建期内联 `DSH_CLIENT_VERSION`，缺值即抛） | **已闭合**：构建期 define 注入同一键，值从已提交的运行时锁文件派生（`packages/renderer/scripts/dsh-client-version.mjs`） | 已注入（§4.5 client-metadata 行） |
 | G03 诊断报告导出/取回 | `crash-report.ts`、`fatal-recovery.ts` | Swift 本地报告保留 10 份，从恢复框或帮助菜单在 Finder 定位。报告包含宿主异常链、WebContent 错误分类与原日志指引 | 已接入（§5.4） |
 | G04 插件操作取证链 | `operation-{journal,history,report,report-job,report-worker}.ts`、`desktop-host/operation-diagnostics.ts` | Swift sidecar 保存最近 100 条本地操作及代次、丢失计数和结算字段 | 已接入（§5.4） |

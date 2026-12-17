@@ -6,7 +6,7 @@
  * The shell renders the SELECTED source's OWN boot-ctx `settings.section` ledger
  * with the seats that ctx's own renderer bound, plus the chamber-global
  * connections surface as a fixed nav entry (design 05 §5). No chamber-side
- * persistence, no new control-plane API; every configuration fact stays on the
+ * persistence. Remote sign-in rents a callback port. Every configuration fact stays on the
  * target host.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -20,7 +20,9 @@ import {
   SETTINGS_SHELL_SHADOW_PRIORITY,
   chamberBridge,
   isValidProducerSourceFingerprint,
+  request,
 } from '@dsh-chamber/dsh-chamber-client-core'
+import { createRemoteLogin, remoteLoginAvailable } from './remote-login.ts'
 import { SettingsShell } from './SettingsShell.tsx'
 import type { SettingsShellInjected } from './SettingsShell.tsx'
 import { createSettingsNavigationSeat } from './settings-navigation.ts'
@@ -84,12 +86,35 @@ export function apply(ctx: ClientContext): void {
   if (validBinding) {
     // The ambient cordis face declares only the WRITE half of these two services;
     // the read halves the face publishes are the real registry/locale faces.
+    const remoteLogin =
+      chamberInstanceId === 'local'
+        ? undefined
+        : createRemoteLogin(
+            chamberInstanceId,
+            sourceFingerprint,
+            () =>
+              chamberBridge.getActiveSource() === chamberInstanceId &&
+              remoteLoginAvailable(
+                chamberBridge.getServers().find(row => row.id === chamberInstanceId),
+                sourceFingerprint,
+              ),
+            request,
+          )
+    if (remoteLogin)
+      ctx.effect(() => {
+        const withdraw = ctx.reflect.provide('chamberRemoteLogin', remoteLogin)
+        return () => {
+          remoteLogin.reset()
+          void withdraw()
+        }
+      }, 'dsh-chamber: remote sign-in')
     const slots = ctx.slots as unknown as SettingsSourceSlots
     const localeFace = ctx.locale as unknown as SettingsSourceLocale
     ctx.effect(
       () =>
         publishSettingsSourceRuntime(chamberInstanceId, {
           slots,
+          remoteLogin,
           locale: localeFace,
           sourceFingerprint,
         }),

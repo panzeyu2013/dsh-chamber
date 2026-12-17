@@ -25,7 +25,8 @@
 | [ADR-0007](./0007-windows-electron-reactivation.md) | Windows 恢复 Electron 腿（macOS 保持 Swift） | superseded（macOS Electron 移出见 [ADR-0008](./0008-remove-macos-electron-keep-linux.md)；Linux Electron 保留部分由 [ADR-0009](./0009-remove-linux-electron-windows-only.md) 取代；无账号约束部分由 [ADR-0010](./0010-minimal-web-account-login.md) 取代） |
 | [ADR-0008](./0008-remove-macos-electron-keep-linux.md) | 彻底移除 macOS Electron，保留 Linux Electron | superseded（Linux Electron 保留部分由 [ADR-0009](./0009-remove-linux-electron-windows-only.md) 取代；macOS Electron 移除仍成立） |
 | [ADR-0009](./0009-remove-linux-electron-windows-only.md) | 彻底移除 Linux Electron（Electron 仅 Windows） | accepted |
-| [ADR-0010](./0010-minimal-web-account-login.md) | 最小官方 web 账号登录闭环（仅 local 来源） | accepted |
+| [ADR-0010](./0010-minimal-web-account-login.md) | 最小官方 web 账号登录闭环（仅 local 来源） | superseded（来源限制见 [ADR-0011](./0011-trusted-remote-account-login.md)） |
+| [ADR-0011](./0011-trusted-remote-account-login.md) | 受信任的远程实例独立登录，凭据保存在对应主机 | accepted |
 
 > 注：ADR-0007 中「无账号」产品约束已由 [ADR-0010](./0010-minimal-web-account-login.md) 取代（仅该产品面；Windows 恢复 Electron 与其余约束继续有效）；ADR-0007 正文保持 2026-12-15 历史不变。
 

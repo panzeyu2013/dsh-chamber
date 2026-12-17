@@ -32,6 +32,6 @@ test('the shell wires the rule with its own panel node and an accessible trigger
     'the ref must be attached to the panel node the rule excludes');
   assert.doesNotMatch(source, /document\.querySelector\('\[aria-modal="true"\]'\) !== null/,
     'a blanket aria-modal query self-matches the panel and kills Escape');
-  assert.match(source, /aria-label=\{t\('trigger'\)\}/,
-    'the rail trigger renders an icon only: it needs the official accessible name');
+  assert.match(source, /aria-label=\{t\('more'\)\}\s+aria-haspopup="menu"/,
+    'the icon-only rail launcher needs an accessible name and a menu announcement');
 });

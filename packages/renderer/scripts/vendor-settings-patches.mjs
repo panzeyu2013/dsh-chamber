@@ -120,7 +120,7 @@ export const accountPatch = Object.freeze({
     ]),
     noRetireForm: 'chamber behaviour, not an upstream re-anchor: the composite gates the official desktop-onboarding overlay off because it takes over #root and parks without desktop configForms (design 09 §3.5). Retirement = the upstream overlay stops being desktop-gated, or a chamber-side account surface replaces it; C9 drift failure + maintainer ruling, not an automated retire check.',
     vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts',
-    reason: 'the official desktop-onboarding shell.overlay seat portals a full-screen surface, zeroes + inerts #root and parks on the settings loading state under the composite (no desktop configForms settles it); the account settings section itself registers outside the desktop branch and stays; plus the official web account login closure for the local source only (source gate, external authorize-URL open, Web callback, remote start refusal)',
+    reason: 'the official desktop-onboarding shell.overlay seat portals a full-screen surface, zeroes + inerts #root and parks on the settings loading state under the composite (no desktop configForms settles it); the account settings section itself registers outside the desktop branch and stays; plus official web login for local and explicitly confirmed remote sources, with source-bound callback and external browser dispatch',
     edits: Object.freeze([
       Object.freeze({
         expect: '  if (desktop) {\n    const controller = new DesktopOnboardingController(',
@@ -143,14 +143,13 @@ export const accountPatch = Object.freeze({
         expect: `  const desktop = 'dshDesktop' in globalThis
   ctx.effect(() => ctx.locale.register('settings.account', { en, zh, ja, es, fr, de, ru, pt }), 'account: dictionaries')`,
         replace: `  const desktop = 'dshDesktop' in globalThis
-  // chamber patch (official web account login closure, local-only): the composite
-  // exposes dshDesktop for carrier parity but has no native account backend. A
-  // remote source must not start a browser login whose callback origin is this
-  // control-plane root. Every chamber mount provides chamberInstanceId before
-  // plugins materialize (shell.ts createChamberContextSetup + chamber-entry's
-  // required binding); an absent id fails closed as non-local.
+  // chamber patch: local login keeps its root callback. Remote login requires
+  // the controller provided by this boot context and an explicit user gesture.
   const chamberInstanceId = ctx.get('chamberInstanceId', false)
   const chamberAccountLocal = chamberInstanceId === 'local'
+  let latestRemoteAttempt: AccountUpdate['state']['attempt'] | undefined
+  const chamberRemoteLogin = () => desktop && !chamberAccountLocal && typeof chamberInstanceId === 'string'
+    ? ctx.get('chamberRemoteLogin', false) : undefined
   ctx.effect(() => ctx.locale.register('settings.account', { en, zh, ja, es, fr, de, ru, pt }), 'account: dictionaries')`,
       }),
       Object.freeze({
@@ -160,7 +159,7 @@ export const accountPatch = Object.freeze({
         replace: `  // Desktop main opens the authorization page natively; a plain browser opens it in a tab it owns.
   const browser = new BrowserLogin(url => authorizeUrlWithTheme(url, ctx.theme.getTheme().active.colorScheme))
   ctx.effect(() => () => { browser.dispose() }, 'account: pending browser window')
-  // chamber patch (official web account login closure, local-only): the composite
+  // chamber patch (local browser dispatch): the composite
   // has dshDesktop but no native account backend/watch. Open the Host-issued
   // authorize URL through the existing external-window route (Electron/Swift
   // window-open handlers), at most once per Host attempt. SignInDialog keeps its
@@ -191,8 +190,16 @@ export const accountPatch = Object.freeze({
         expect: `        publish({ ...snapshot, view, details: undefined, avatar: undefined, failed: false })
         browser.update(view)
         frame.accept()`,
-        replace: `        publish({ ...snapshot, view, details: undefined, avatar: undefined, failed: false })
+        replace: `        const login = chamberRemoteLogin()
+        // Never expose another client's authorization link through AccountSection
+        // or SignInDialog. The user may copy only this attempt's verified URL.
+        if (!chamberAccountLocal) latestRemoteAttempt = view.attempt
+        const display = chamberAccountLocal || !view.attempt?.authorizeUrl ||
+          (login?.owns(view.attempt.id) && login.officialAuthorizeUrl(view.attempt.authorizeUrl))
+          ? view : { ...view, attempt: { ...view.attempt, authorizeUrl: undefined } }
+        publish({ ...snapshot, view: display, details: undefined, avatar: undefined, failed: false })
         openChamberAuthorizeUrl(view)
+        login?.observe(view.attempt)
         browser.update(view)
         frame.accept()`,
       }),
@@ -201,8 +208,30 @@ export const accountPatch = Object.freeze({
       publish({ ...snapshot, loginVisible: true, loginFailed: false })`,
         replace: `    async start() {
       if (!chamberAccountLocal) {
-        publish({ ...snapshot, loginFailed: true })
-        throw new Error('account sign-in is unavailable for a remote source')
+        const login = chamberRemoteLogin()
+        if (!login) throw new Error('account sign-in is unavailable for a remote source')
+        login.start({
+          latest: () => latestRemoteAttempt,
+          show: (visible: boolean) => {
+            const attempt = latestRemoteAttempt
+            const view = visible && snapshot.view && attempt && login.owns(attempt.id) &&
+              login.officialAuthorizeUrl(attempt.authorizeUrl) ? { ...snapshot.view, attempt } : snapshot.view
+            publish({ ...snapshot, view, loginVisible: visible, loginFailed: false })
+          },
+          request: async (origin: string) => {
+            const result = await ctx.remote.account.startSignIn(client(ctx.locale.getSnapshot().active), origin, 'web')
+            if (!result.ok) throw new Error('account start failed')
+            return result.value.attempt
+          },
+          cancel: (id: string) => ctx.remote.account.cancelSignIn(id),
+          open: (url: string) => {
+            try {
+              const destination = authorizeUrlWithTheme(url, ctx.theme.getTheme().active.colorScheme)
+              window.open(destination, '_blank', 'noopener,noreferrer')
+            } catch { /* The official dialog still offers the verified link. */ }
+          },
+        })
+        return
       }
       publish({ ...snapshot, loginVisible: true, loginFailed: false })`,
       }),
@@ -243,13 +272,33 @@ export const accountPatch = Object.freeze({
     name: 'settings.models.sign-in', locale: 'settings.account', inject: () => operations,
   }, AccountOnboarding)))`,
       }),
+      // The official launcher remains registered per account/watch grant.
+      // SettingsShell mounts it only for local or an eligible remote binding.
       Object.freeze({
-        expect: `  ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher', () => ctx.slots.register({
-    name: 'settings.launcher', locale: 'settings.account', inject: () => operations,
-  }, AccountMenu)))`,
-        replace: `  if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher', () => ctx.slots.register({
-    name: 'settings.launcher', locale: 'settings.account', inject: () => operations,
-  }, AccountMenu)))`,
+        expect: `      grant.ended = true
+      revision++`,
+        replace: `      grant.ended = true
+      chamberRemoteLogin()?.reset()
+      latestRemoteAttempt = undefined
+      revision++`,
+      }),
+      Object.freeze({
+        expect: `    showLogin(visible) { publish({ ...snapshot, loginVisible: visible }) },`,
+        replace: `    showLogin(visible) {
+      if (!visible) chamberRemoteLogin()?.reset()
+      publish({ ...snapshot, loginVisible: visible })
+    },`,
+      }),
+      Object.freeze({
+        expect: `    async cancel(id) { const result = await ctx.remote.account.cancelSignIn(id); if (!result.ok) throw new Error('account cancel failed') },`,
+        replace: `    async cancel(id) {
+      const login = chamberRemoteLogin()
+      if (!chamberAccountLocal && !login?.owns(id)) return
+      try {
+        const result = await ctx.remote.account.cancelSignIn(id)
+        if (!result.ok) throw new Error('account cancel failed')
+      } finally { if (login?.owns(id)) login.reset(false) }
+    },`,
       }),
       Object.freeze({
         expect: `  ctx.remoteAccess.whenAccess('account/watch', () => {

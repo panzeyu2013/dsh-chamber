@@ -61,7 +61,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-core/src/derive.ts",
-      "lines": 1726,
+      "lines": 1724,
       "target": 1200,
       "note": "aggregate/session derive: projection rows, sparse publish signatures and cross-generation retention; per-source view options and the derived checkout rows are threaded through it. Target 1200; nearest extraction = the checkout-family derivation helpers. −48 = 2026-11-30 blank-row ghost ledger extraction to blank-ghost.ts; target 1200 unchanged."
     },
@@ -109,7 +109,7 @@
     },
     {
       "path": "packages/dsh-chamber-client-core/src/aggregate-store.ts",
-      "lines": 1201,
+      "lines": 1199,
       "target": 600,
       "note": "aggregate store types/channels/registry (checkout placement facts/channels, pin partition inputs). Target 600."
     },
@@ -283,7 +283,7 @@
     },
     {
       "path": "packages/control-plane/src/index.ts",
-      "lines": 1690,
+      "lines": 1676,
       "target": 1537,
       "note": "FROZEN, no adjudicated target (TODO D§1.5): composition root — createControlPlane assembles catalog + managed local host + management REST + instance proxy + page-channel + state-root lease in one call graph; tail is the package-wide type re-export facade. A target needs a module-boundary decision; the row locks growth only. +2 (alpha.4 identity chain wiring; review-justified raise). +54 = oxfmt formatting of host-identity/local-task re-export block. +23 (2026-12-16): local-only GET /oauth/callback root dispatch added before static/remote handling (fails closed without a local host) for the web account login closure. +2: oxfmt reflow after the account-login and formatting pass."
     },
@@ -301,7 +301,7 @@
     },
     {
       "path": "packages/gateway/src/dispatch.ts",
-      "lines": 1044,
+      "lines": 1043,
       "target": 935,
       "note": "FROZEN, no adjudicated target: gateway middleware — auth gate + public/pre-gate/behind-gate routing, boundary rejection pages and the collapsed auth_rejected audit. Routing claims interleave with the control-plane shell hooks; the row locks growth only."
     },

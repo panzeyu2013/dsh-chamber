@@ -388,9 +388,8 @@
 }
 
 /* Footer seats: additive actions stack above Settings. Each occupant owns its
-   button geometry and hover chrome — including its own VERTICAL margins (the
-   settings trigger carries `margin: 4px -2px` wide / `8px 0 10px` on the rail,
-   SettingsShell.module.css:24/51). The footer-action hole is a LIST seat
+   button geometry, hover chrome and vertical margins. The settings launcher
+   keeps the same row across sidebar widths. The footer-action hole is a LIST seat
    (`sidebar.footer.action`, kind 'list' — contract/slots.ts:67), so several
    occupants share ONE row; the 4px gap is the registered chamber increment for
    that shared row (official block has none — STATUS 「footer 动作行 gap: 4px」 /

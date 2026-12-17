@@ -1035,10 +1035,7 @@ export function serversProjectionSignature(servers: readonly ChamberServerAggreg
       for (const workspace of server.workspaces) {
         for (const session of workspace.sessions) visibleSessionIds.add(session.id)
       }
-      // The runtime signature string is collision-free in its domain
-      // (machine-generated ids, fixed enums, numeric counts), so embedding it as
-      // a JSON string value is unambiguous. A report whose rows were all filtered
-      // out normalizes to null. includeRunning=false is the projection: the ring
+      // Empty reports normalize to null. Exclude running because the ring
       // renders from the polled wire bit.
       const runtime =
         server.runtime === undefined ? '' : runtimeReportSignature(server.runtime, visibleSessionIds, false)
@@ -1047,6 +1044,7 @@ export function serversProjectionSignature(servers: readonly ChamberServerAggreg
         sourceFingerprint: server.sourceFingerprint,
         kind: server.kind,
         transport: server.transport,
+        insecureHttp: server.insecureHttp ?? null,
         rawId: server.rawId ?? null,
         label: server.label,
         connected: server.connected,

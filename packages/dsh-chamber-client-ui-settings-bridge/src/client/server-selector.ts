@@ -9,6 +9,9 @@ export interface ServerProjectionRow extends ServerSelectorRow {
   sourceFingerprint: string
   kind: 'local' | 'dsh' | 'gateway'
   transport: 'local' | 'ssh' | 'http'
+  insecureHttp?: boolean
+  linkUp?: boolean
+  linkState?: 'healthy' | 'suspect' | 'down' | null
   rawId?: string
   connected: boolean
   phase: string
@@ -40,6 +43,9 @@ export function serverProjectionSignature(rows: readonly ServerProjectionRow[]):
       sourceFingerprint: row.sourceFingerprint,
       kind: row.kind,
       transport: row.transport,
+      insecureHttp: row.insecureHttp ?? null,
+      linkUp: row.linkUp ?? null,
+      linkState: row.linkState ?? null,
       rawId: row.rawId ?? null,
       label: row.label,
       connected: row.connected,

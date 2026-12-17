@@ -142,6 +142,7 @@ const GROUPS = {
     'test/proxy/uds-forward.test.ts',
     'test/proxy/ws-frames.test.ts',
     'test/proxy/static-serving.test.ts',
+    'test/proxy/remote-login.test.ts',
     // HTML preview frame-src source: the requesting page's own loopback origin
     // (the shared Host fence), never the listener bind address.
     'test/proxy/html-preview.test.ts',
@@ -213,6 +214,7 @@ const GROUPS = {
 }
 
 const WIN32_FILES = [
+  'test/proxy/remote-login.test.ts',
   // Windows probe parsers/classifiers; win32-lifecycle self-skips on POSIX and
   // runs the real CIM/netstat/taskkill gates on windows-2022.
   'test/windows/win-probes.test.ts',

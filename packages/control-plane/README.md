@@ -7,7 +7,7 @@
 - **不做执行面**：控制面只"接入与服务"——不消费宿主帧、不建会话索引、不参与聊天/审批；目标/任务/终端/设置/插件清单全部属于各实例自己的 dsh 宿主与其前端（`AGENTS.md` Purpose）。
 - **单帧单源**：官方前端要求同源 `/api`，所以每个实例经 `/api/i/<id>/*` 反代；实例 id 形如 `local` / `dsh-<id>` / `gateway-<id>`（`instance-proxy.ts`）。
 - **v1 匿名且 loopback-only**：非 loopback 绑定必须由组合者显式提供 CORS/中间件，否则构造即抛错；Host/Origin 围栏在路由与 upgrade 之前生效（设计 04 §3）。
-- **本地 OAuth 回调根路由**：`GET /oauth/callback` 由 `oauth-callback.ts` 纯校验 + `instance-proxy.ts` 仅转发 local 托管 Host（loopback Host/query ≤16KiB、fail-closed、注入 local launch-token cookie、不回落静态服务/远端），供官方 web 账号登录；仅 local 来源，remote 隐藏/拒绝（design 23 §4、design 25 §9.2 G01；真实 OAuth/UI 实机 NOT RUN）。
+- **OAuth 回调**由 `account-routes.ts` 分流。本地 `GET /oauth/callback` 固定转发给本地 dsh。桌面可通过 `POST /api/remote-login` 获得独立回环端口，`remote-login.ts` 只向确认的 SSH 或 HTTPS 实例转发。详见[远程登录回调](../../docs/design/control-plane/03-connections-proxy.md#35-远程登录回调)。
 - **受保护插件集**：`protected-plugins.ts` 决定哪些插件行可被增删（P = B₀∪S∪F），并保证 profile 族一致（设计 13 / C11）。
 - **写入者静默门**：无法证明写入者已静默时，本地面以 `409 connection_busy` 拒绝并保持闩锁（设计 02 §3.4）——粘滞状态只在进程重启后解除。
 
