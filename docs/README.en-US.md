@@ -42,7 +42,7 @@ The macOS build uses a **Swift/AppKit native shell**: window, menus, status item
 The macOS and Windows installers come from [GitHub Releases](https://github.com/panzeyu2013/dsh-chamber/releases):
 
 - macOS (Apple Silicon): `dsh-chamber-<version>-macos-arm64.dmg`
-- Windows (x64): the `dsh-chamber-electron` NSIS installer (`.exe`; produced by the release workflow's `build-windows` leg; releases use Authenticode by default. Release notes identify any unsigned beta; stable and beta ship with `latest.yml` / `beta.yml` respectively, with each Release's assets authoritative)
+- Windows (x64): the `dsh-chamber-electron` NSIS installer (`.exe`; produced by the release workflow's `build-windows` leg; both stable and beta installers are unsigned, so SmartScreen may report an unknown publisher; stable and beta ship with `latest.yml` / `beta.yml` respectively, with each Release's assets authoritative)
 
 Version and channel policy live in [CHANGELOG.en-US.md](./CHANGELOG.en-US.md) and on GitHub Releases: stable and beta channels are independent; Settings → Update can subscribe to preview (beta) updates (a user preference, off by default; once enabled it persists across app updates).
 

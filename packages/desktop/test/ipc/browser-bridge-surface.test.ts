@@ -16,6 +16,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { readSource } from '../support/source-text.ts'
 import { proveBrowserSource } from '../../shell-ipc-browser.ts'
 import { notificationSourceIncarnations } from '../../notification-sources.ts'
 import { captureNotificationSource, matchesNotificationSource, ownsNotificationSource } from '../../shell-core.ts'
@@ -53,28 +54,19 @@ import {
   type BrowserGuestLease,
 } from '../../electron/browser-guest-policy.ts'
 
-const preload = readFileSync(new URL('../../electron/preload.cts', import.meta.url), 'utf8')
-const shim = readFileSync(
-  new URL('../../../../macos/Sources/DSHChamber/Resources/bridge-shim.js', import.meta.url),
-  'utf8',
-)
-const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
-const browserGuests = readFileSync(new URL('../../electron/browser-guests.ts', import.meta.url), 'utf8')
-const browserPolicy = readFileSync(new URL('../../electron/browser-guest-policy.ts', import.meta.url), 'utf8')
+const preload = readSource(new URL('../../electron/preload.cts', import.meta.url))
+const shim = readSource(new URL('../../../../macos/Sources/DSHChamber/Resources/bridge-shim.js', import.meta.url))
+const main = readSource(new URL('../../electron/main.ts', import.meta.url))
+const browserGuests = readSource(new URL('../../electron/browser-guests.ts', import.meta.url))
+const browserPolicy = readSource(new URL('../../electron/browser-guest-policy.ts', import.meta.url))
 const manifest = JSON.parse(
   readFileSync(new URL('../../bridge-manifest.json', import.meta.url), 'utf8'),
 ) as { invoke: { channel: string; key: string }[]; push: { channel: string; key: string }[]; counts: { invoke: number; push: number; total: number } }
 const whitelist = JSON.parse(
   readFileSync(new URL('../../bridge-swift-only-additions.json', import.meta.url), 'utf8'),
 ) as { entries: { namespace: string; channel: string; key: string; direction: string }[] }
-const rendererTypes = readFileSync(
-  new URL('../../../../packages/renderer/src/global.d.ts', import.meta.url),
-  'utf8',
-)
-const bridgeSource = readFileSync(
-  new URL('../../../../packages/dsh-chamber-client-ui-browser/src/client/browser/BrowserBridge.ts', import.meta.url),
-  'utf8',
-)
+const rendererTypes = readSource(new URL('../../../../packages/renderer/src/global.d.ts', import.meta.url))
+const bridgeSource = readSource(new URL('../../../../packages/dsh-chamber-client-ui-browser/src/client/browser/BrowserBridge.ts', import.meta.url))
 
 const CONTROL_ORIGIN = 'http://127.0.0.1:3080'
 
@@ -529,7 +521,7 @@ test('view state merge, visibility, DIP rect clipping and focus-aware keymap mat
 })
 
 test('browser guest source proof is shared with forward IPC and awaits forward-list ok:true', () => {
-  const shellIpcBrowser = readFileSync(new URL('../../shell-ipc-browser.ts', import.meta.url), 'utf8')
+  const shellIpcBrowser = readSource(new URL('../../shell-ipc-browser.ts', import.meta.url))
   assert.match(shellIpcBrowser, /export function proveBrowserSource\(/, 'shared source proof helper is exported')
   assert.match(browserGuests, /import \{ proveBrowserSource \} from '\.\.\/shell-ipc-browser\.ts'/)
   assert.match(browserGuests, /forwardListProof\(sourceId: string, fingerprint: string\)/)

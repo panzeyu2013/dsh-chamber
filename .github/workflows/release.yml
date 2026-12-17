@@ -29,8 +29,8 @@ name: Release
 # a missing/misconfigured secret can never publish an ad-hoc build as a formal
 # release. Dry runs stay ad-hoc tolerant (no secrets → ad-hoc, no
 # notarization/upload; a default Gatekeeper still requires right-click/open or
-# "allow anywhere"). Windows requires Authenticode by default. Get version
-# selects the single approved unsigned beta before any draft mutation.
+# "allow anywhere"). Windows installers stay unsigned for both channels
+# until signing is explicitly re-enabled in this workflow.
 #
 on:
   push:
@@ -89,7 +89,6 @@ jobs:
         id: get_version
         env:
           RELEASE_INPUT_VERSION: ${{ github.event.inputs.version }}
-          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
           RELEASE_REF: ${{ github.ref }}
         run: |
           if [[ -n "$RELEASE_INPUT_VERSION" ]]; then
@@ -107,12 +106,8 @@ jobs:
             exit 1
           fi
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
-          # The unsigned Windows exception expires on the next version.
-          SIGN_WINDOWS=true
-          if [[ "$DRY_RUN" == "true" || "$VERSION" == "0.4.8-beta.1" ]]; then
-            SIGN_WINDOWS=false
-          fi
-          echo "sign_windows=$SIGN_WINDOWS" >> "$GITHUB_OUTPUT"
+          # Neither a new version nor the presence of credentials enables Authenticode.
+          echo "sign_windows=false" >> "$GITHUB_OUTPUT"
 
       - name: Bind release tag to the checked-out commit
         env:
@@ -203,7 +198,7 @@ jobs:
             exit 1
           fi
           if [[ "$SIGN_WINDOWS" == "false" ]]; then
-            echo "::warning::This beta ships an unsigned Windows installer without Authenticode publisher verification."
+            echo "::warning::Windows installers are unsigned. Updates cannot verify the Authenticode publisher."
           elif [[ "$SIGN_WINDOWS" != "true" || -z "$WIN_CSC_LINK" || -z "$WIN_CSC_KEY_PASSWORD" ]]; then
             echo "::error::formal Windows release requires WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD"
             exit 1
@@ -645,7 +640,7 @@ jobs:
             fi
             echo "signed=true" >> "$GITHUB_OUTPUT"
           elif [[ "$SIGN_WINDOWS" == "false" ]]; then
-            # Preserve the upload token for the approved beta. Only dry runs skip publishing.
+            # Unsigned releases still upload installers and feeds. Dry runs keep uploads disabled.
             unset CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD WIN_CSC_PUBLISHER_NAME
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             echo "signed=false" >> "$GITHUB_OUTPUT"

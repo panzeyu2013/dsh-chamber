@@ -54,7 +54,11 @@ export const GROUPS = {
     'test/transport/connection-intent-ipc.test.ts',
     // D1：名册变更集纯函数（逻辑来源身份/传输重建/exec 撤销/种子/forward 维度矩阵）。
     'test/transport/roster-change.test.ts',
-    { file: 'test/transport/transport-connection-recovery.test.ts', startEarly: true },
+    // Schedule these independent transport suites early so their timers can overlap.
+    { file: 'test/transport/transport-connection-recovery-lifecycle.test.ts', startEarly: true },
+    { file: 'test/transport/transport-connection-recovery-identity.test.ts', startEarly: true },
+    { file: 'test/transport/transport-connection-recovery-providers.test.ts', startEarly: true },
+    { file: 'test/transport/transport-connection-recovery-verification.test.ts', startEarly: true },
     'test/transport/transport-admission.test.ts',
     'test/transport/transport-connection-admission.test.ts',
     'test/transport/transport-recovery-demand.test.ts',

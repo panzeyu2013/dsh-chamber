@@ -9,7 +9,7 @@ on:
   # Electron is Windows-only); the test-linux-* jobs are generic shared CI and
   # stay.
   push:
-    branches: [main, windows]
+    branches: [main]
   pull_request:
 
 # Cancel superseded runs for pull requests (iterative pushes), but QUEUE branch
@@ -291,6 +291,7 @@ jobs:
       # (TEST_ARTIFACT_GROUPS: dsh-runtime + the seed-git-worktree dist the seed's
       # dist/peerDeps contract test reads), so every shard EXECUTES that contract test
       # instead of taking its explicit artifact-absent skip.
+      # test-linux-build covers the renderer build once for all package shards.
       - name: Package unit tests and remote-state acceptance
         if: steps.classify.outputs.code == 'true'
         env:

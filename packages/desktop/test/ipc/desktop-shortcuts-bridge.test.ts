@@ -41,7 +41,7 @@ const vendorTree = fileURLToPath(new URL('../../vendor/dsh', import.meta.url))
  * 缺树时按仓库惯例**响亮跳过**（本地物化树仍全跑；跳过原因带修复命令）。
  */
 const vendorTreeReady = existsSync(join(vendorTree, 'node_modules', '@deepseek-ai', 'dsh-client-shortcuts', 'package.json'))
-const vendorTreeSkip = vendorTreeReady ? false : 'vendor/dsh 运行时树未物化（需 pnpm run bundle:dsh）——真协议行为锁跳过'
+const vendorTreeSkip = vendorTreeReady ? false : 'vendor/dsh 运行时树未物化（需 pnpm --filter @dsh-chamber/desktop run bundle:dsh）——真协议行为锁跳过'
 
 /** 需要真协议的用例统一入口（⑥ 是纯函数锁，不带 skip）。 */
 function treeTest(name: string, fn: () => Promise<void> | void): void {

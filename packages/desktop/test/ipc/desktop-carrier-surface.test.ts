@@ -19,9 +19,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { join } from 'node:path'
+import { readSource } from '../support/source-text.ts'
 import { DESKTOP_SHORTCUTS_CHANNELS } from '../../shortcuts-bridge.ts'
 import { IPC_CHANNELS } from '../../ipc-events.ts'
 import { SHARED_TEXTURE_CHANNELS } from '../../electron/shared-texture/channels.ts'
@@ -29,11 +29,11 @@ import { WINDOWS_UI_CHANNELS } from '../../electron/windows-ui-channels.ts'
 import { DESKTOP_FILE_CHANNELS } from '../../file-transfer-channels.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..')
-const preload = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'preload.cts'), 'utf8')
-const main = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'main.ts'), 'utf8')
-const textureWiring = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'shared-texture', 'wiring.ts'), 'utf8')
-const bridge = readFileSync(join(ROOT, 'packages', 'desktop', 'shortcuts-bridge.ts'), 'utf8')
-const shim = readFileSync(join(ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources', 'bridge-shim.js'), 'utf8')
+const preload = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'preload.cts'))
+const main = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'main.ts'))
+const textureWiring = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'shared-texture', 'wiring.ts'))
+const bridge = readSource(join(ROOT, 'packages', 'desktop', 'shortcuts-bridge.ts'))
+const shim = readSource(join(ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources', 'bridge-shim.js'))
 
 function preloadLiteralTable(name: string): Record<string, string> {
   const block = preload.match(new RegExp('const ' + name + ' = \\{([\\s\\S]*?)\\n\\} as const;'))
@@ -59,7 +59,7 @@ function loadUpdateProjection(): (state: unknown) => {
   failure?: string
 } {
   const start = preload.indexOf('let upstreamActiveOperation')
-  const end = preload.indexOf('/** window.dshDesktop.updates', start)
+  const end = preload.indexOf('export interface DesktopUpdatesApi', start)
   assert.ok(start >= 0 && end > start, 'preload.cts must keep the update presentation block')
   const source = stripTypeScriptTypes(preload.slice(start, end), { mode: 'strip' }).replace(/\bexport\s+/g, '')
   return new Function(source + '\nreturn toUpstreamUpdatePresentation;')() as (state: unknown) => {
@@ -204,7 +204,7 @@ test('③ dshDesktop 共享键与 Swift 文件动作表面', () => {
 })
 
 test('⑨ dshDesktop.fileActions.reveal type mirror + preload/shim member parity', () => {
-  const rendererTypes = readFileSync(join(ROOT, 'packages', 'renderer', 'src', 'global.d.ts'), 'utf8')
+  const rendererTypes = readSource(join(ROOT, 'packages', 'renderer', 'src', 'global.d.ts'))
   assert.match(rendererTypes, /reveal\?\(this: void, path: string\): Promise<void>/,
     'renderer DesktopFileActions must mirror the optional reveal(path) extension')
   assert.match(preload, /reveal: \(path: string\) => ipcRenderer\.invoke\(DESKTOP_FILE_CHANNELS\.fileReveal, path\)/)
@@ -232,7 +232,7 @@ test('⑤ Swift shim：DOM 键事件源 + 真 shortcuts 适配器 + documentStar
 })
 
 test('⑦ INFO 的 deviceInfo 描述保持上游 name=value 格式', () => {
-  const settings = readFileSync(join(ROOT, 'packages', 'desktop', 'shell-ipc-settings.ts'), 'utf8')
+  const settings = readSource(join(ROOT, 'packages', 'desktop', 'shell-ipc-settings.ts'))
   // Electron-only `process.getSystemVersion` first, then the kernel release: the
   // plain-Node sidecar flavor must NOT use os.version() (it carries "; ", which
   // would fabricate extra fields for whoever parses the description).
@@ -305,4 +305,98 @@ test('⑧ exposeHostPaths honours the painted scope and degrades without webUtil
   assert.equal(live[0].api.pathFor({}), '/host/live.txt')
   state.painted = 'gateway-alpha'
   assert.equal(live[0].api.pathFor({}), '', 'the painted source is re-read on every call')
+})
+
+// Payload key sets are shared by the renderer's TextureBridge writer and the
+// Swift native SharedTextureHost parser. Each side has its own unit tests, but
+// without this cross-language lock a rename on one side can leave both green
+// while the native preview silently rejects every placement.
+function memberKeys(body: string): string[] {
+  return [...body.matchAll(/([A-Za-z_$][\w$]*)\??\s*:/g)].map(match => match[1])
+}
+
+function sortedKeys(values: readonly string[]): string[] {
+  return [...new Set(values)].sort()
+}
+
+function swiftFieldKeys(source: string): string[] {
+  return [...source.matchAll(/fields\[\s*"([^"]+)"\s*\]/g)].map(match => match[1])
+}
+
+test('⑩ sharedTexture payload keys match Swift SharedTextureHost for every operation', () => {
+  const rendererTypes = readSource(join(ROOT, 'packages/renderer/src/global.d.ts'))
+  const rendererSharedTexture = readSource(join(ROOT, 'packages/renderer/src/shared-texture.ts'))
+
+  // Renderer send sites: literal keys plus the spread of TexturePosition.
+  assert.match(rendererSharedTexture,
+    /bridge\.frame\(\{\s*source:\s*'local',\s*op:\s*'available'\s*\}\)/,
+    'available send site must carry only source/op')
+  assert.match(rendererSharedTexture,
+    /bridge\.frame\(\{\s*source:\s*'local',\s*op:\s*'drop',\s*rx,\s*lease\s*\}\)/,
+    'drop send site must carry source/op/rx/lease')
+  assert.match(rendererSharedTexture,
+    /bridge\.frame\(\{\s*source:\s*'local',\s*op:\s*'place',\s*rx,\s*lease,\s*version,\s*\.\.\.current\s*\}\)/,
+    'place send site must carry source/op/rx/lease/version and spread TexturePosition')
+
+  assert.match(rendererSharedTexture,
+    /bridge\.frame\(\{\s*source:\s*'local',\s*op:\s*'pointer',\s*rx,\s*lease,\s*version,\s*value:\s*sent\s*\}\)/,
+    'pointer updates carry the panel lease and the placement version')
+
+  const position = /export type TexturePosition = \{([\s\S]*?)\}/.exec(rendererTypes)
+  assert.ok(position !== null, 'global.d.ts must declare TexturePosition')
+  const positionKeys = sortedKeys(memberKeys(position[1]))
+  assert.deepEqual(positionKeys, ['controls', 'depth', 'frame', 'radius', 'visible'])
+
+  const updateStart = rendererTypes.indexOf('type TextureUpdate =')
+  const updateEnd = rendererTypes.indexOf('export interface TextureBridge', updateStart)
+  assert.ok(updateStart >= 0 && updateEnd > updateStart, 'global.d.ts must keep TextureUpdate before TextureBridge')
+  const updateBlock = rendererTypes.slice(updateStart, updateEnd)
+
+  const base = /\{\s*source:\s*'local'\s*\}/.exec(updateBlock)
+  assert.ok(base !== null, 'TextureUpdate must keep the shared source local base')
+  const baseKeys = base[0].slice(1, -1)
+  const branches = [...updateBlock.matchAll(/\{\s*op:\s*'(\w+)'[^}]*\}/gu)]
+  assert.deepEqual(branches.map(match => match[1]).sort(), ['available', 'drop', 'place', 'pointer'])
+  const keys = (op: string) => {
+    const branch = branches.find(match => match[1] === op)
+    assert.ok(branch)
+    return sortedKeys([...memberKeys(baseKeys), ...memberKeys(branch[0])])
+  }
+  const place = /\(\{\s*op:\s*'place';\s*([^}]*)\}\s*&\s*TexturePosition\)/.exec(updateBlock)
+  assert.ok(place, 'place must spread TexturePosition')
+  const placeKeys = sortedKeys([...keys('place'), ...positionKeys])
+
+  // Swift native parser: TexturePlacement guards the place keys; update()'s
+  // initial guard is shared by every op, and the available/pointer/drop branches add
+  // only their own fields.
+  const swiftHost = readSource(join(ROOT, 'macos/Sources/DSHChamber/SharedTextureHost.swift'))
+  const placementStart = swiftHost.indexOf('init?(_ fields: [String: AnyCodable])')
+  const placementGuardEnd = swiftHost.indexOf('else { return nil }', placementStart)
+  assert.ok(placementStart >= 0 && placementGuardEnd > placementStart,
+    'SharedTextureHost.swift must keep TexturePlacement.init')
+  const swiftPlaceKeys = sortedKeys(swiftFieldKeys(swiftHost.slice(placementStart, placementGuardEnd)))
+
+  const updateStartSwift = swiftHost.indexOf('func update(_ value: AnyCodable?')
+  const updateGuardEnd = swiftHost.indexOf('else { return false }', updateStartSwift)
+  assert.ok(updateStartSwift >= 0 && updateGuardEnd > updateStartSwift,
+    'SharedTextureHost.swift must keep update() initial guard')
+  const sharedGuardKeys = sortedKeys(swiftFieldKeys(swiftHost.slice(updateStartSwift, updateGuardEnd)))
+  assert.deepEqual(sharedGuardKeys, ['op', 'source'])
+
+  const availableStart = swiftHost.indexOf('if operation == "available"', updateStartSwift)
+  const pointerStart = swiftHost.indexOf('if operation == "pointer"', updateStartSwift)
+  const dropStart = swiftHost.indexOf('if operation == "drop"', updateStartSwift)
+  const positionStart = swiftHost.indexOf('TexturePlacement(fields)', dropStart)
+  assert.ok(availableStart > updateGuardEnd && pointerStart > availableStart && dropStart > pointerStart && positionStart > dropStart)
+  const swiftKeys = (start: number, end: number) =>
+    sortedKeys([...sharedGuardKeys, ...swiftFieldKeys(swiftHost.slice(start, end))])
+
+  assert.deepEqual(swiftKeys(availableStart, pointerStart), keys('available'))
+  assert.deepEqual(swiftKeys(pointerStart, dropStart), keys('pointer'))
+  assert.deepEqual(swiftKeys(dropStart, positionStart), keys('drop'))
+  assert.deepEqual(swiftPlaceKeys, placeKeys)
+  assert.deepEqual(placeKeys, ['controls', 'depth', 'frame', 'lease', 'op', 'radius', 'rx', 'source', 'version', 'visible'])
+  assert.deepEqual(keys('pointer'), ['lease', 'op', 'rx', 'source', 'value', 'version'])
+  assert.deepEqual(keys('drop'), ['lease', 'op', 'rx', 'source'])
+  assert.deepEqual(keys('available'), ['op', 'source'])
 })

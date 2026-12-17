@@ -23,6 +23,8 @@ interface PageOptions {
   fetchImpl?: typeof fetch
   setTimeoutImpl?: (handler: (...args: unknown[]) => void, timeout?: number) => unknown
   clearTimeoutImpl?: (handle: unknown) => void
+  /** Test URL constructor (e.g. a deterministic createObjectURL/revokeObjectURL stub). */
+  urlImpl?: typeof URL
 }
 
 function document(uuid: string, options: PageOptions = {}) {
@@ -66,7 +68,8 @@ function document(uuid: string, options: PageOptions = {}) {
     window,
     document: documentStub,
     location,
-    URL,
+    URL: options.urlImpl ?? URL,
+    Blob,
     atob,
     fetch: options.fetchImpl,
     navigator: { platform: 'MacIntel' },
@@ -146,8 +149,38 @@ function carrierOf(page: ReturnType<typeof document>) {
       recording(active: boolean): Promise<void>
     }
     keyboard: { closeWindow(revision: string): Promise<void>; subscribe(listener: (input: unknown) => void): () => void }
-    fileActions: { readClipboardImage(url: unknown): Promise<{ bytes: Uint8Array; mediaType: string }> }
+    fileActions: {
+      readClipboardImage(url: unknown): Promise<{ bytes: Uint8Array; mediaType: string }>
+      save(request: { url: string; name?: string; mode: 'download' | 'saveAs' }): Promise<{ status: string; path?: string }>
+      reveal(path: string): Promise<void>
+    }
+    fileDrag: {
+      prepare(source: unknown, request: string): Promise<string | undefined>
+      cancel(request: string): void
+      start(handle: string): Promise<boolean>
+      release(handle: string): void
+    }
   }
+}
+
+/** Deterministic object-URL stub for fileDrag/fileActions blob paths. */
+function objectUrlStub() {
+  const created: Blob[] = []
+  const urls: string[] = []
+  const revoked: string[] = []
+  class TestURL extends URL {
+    static createObjectURL(blob: Blob): string {
+      created.push(blob)
+      const url = `blob:http://127.0.0.1:17520/object-${urls.length + 1}`
+      urls.push(url)
+      return url
+    }
+
+    static revokeObjectURL(url: string): void {
+      revoked.push(url)
+    }
+  }
+  return { urlImpl: TestURL, created, urls, revoked }
 }
 
 test('a Swift update failure identifies its operation when hidden progress never reached the document', async () => {
@@ -269,6 +302,151 @@ test('Swift clipboard image rejects a late read on pagehide or at the 30 second 
   }
 })
 
+test('dshDesktop.fileDrag maps bytes/resource sources and drag control channels', async () => {
+  const { urlImpl, created, urls, revoked } = objectUrlStub()
+  const page = document('1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', { urlImpl })
+  await boot(page)
+  const { fileDrag } = carrierOf(page)
+  const requestId = '11111111-2222-4333-8444-555555555555'
+  const handle = '66666666-7777-4888-8999-aaaaaaaaaaaa'
+
+  // FileTransfers falls back to bytes when the optional resource borrow misses.
+  assert.equal(await fileDrag.prepare({ kind: 'resource', name: 'remote.bin' }, requestId), undefined)
+  assert.equal(requests(page, 'dsh-chamber:artifact-drag-prepare').length, 0)
+  assert.equal(created.length, 0)
+
+  const prepared = fileDrag.prepare(
+    { kind: 'bytes', bytes: new Uint8Array([1, 2, 3, 4]), mediaType: 'application/octet-stream', name: 'report.bin' },
+    requestId,
+  )
+  const prepare = await waitFor(() => lastRequest(page, 'dsh-chamber:artifact-drag-prepare'))
+  assert.deepEqual(Object.keys(prepare.payload as Record<string, unknown>).sort(), ['name', 'request', 'url'])
+  assert.deepEqual(plain(prepare.payload), { request: requestId, url: urls[0], name: 'report.bin' })
+  assert.equal(created.length, 1)
+  assert.equal(created[0]?.size, 4)
+  assert.equal(created[0]?.type, 'application/octet-stream')
+  reply(page, prepare, 'bbbbbbbb-2222-4333-8444-555555555555')
+  assert.equal(await prepared, 'bbbbbbbb-2222-4333-8444-555555555555')
+  await flush()
+  assert.deepEqual(revoked, [urls[0]], 'the temporary blob URL is revoked after the prepare reply')
+
+  const oversized = fileDrag.prepare(
+    { kind: 'bytes', bytes: new Uint8Array(64 * 1024 * 1024 + 1), mediaType: 'application/octet-stream', name: 'oversized.bin' },
+    requestId,
+  )
+  await assert.rejects(oversized, /File drag exceeds the temporary transfer limit/u)
+  assert.equal(requests(page, 'dsh-chamber:artifact-drag-prepare').length, 1, 'oversized bytes must not reach the bridge')
+  assert.equal(created.length, 1, 'oversized bytes must not allocate a blob URL')
+  assert.deepEqual(revoked, [urls[0]])
+
+  fileDrag.cancel(requestId)
+  const cancel = await waitFor(() => lastRequest(page, 'dsh-chamber:artifact-drag-cancel'))
+  assert.deepEqual(plain(cancel.payload), { request: requestId })
+  reply(page, cancel, null)
+  await flush()
+
+  const starting = fileDrag.start(handle)
+  const start = await waitFor(() => lastRequest(page, 'dsh-chamber:artifact-drag-start'))
+  assert.deepEqual(plain(start.payload), { handle })
+  reply(page, start, true)
+  assert.equal(await starting, true)
+
+  fileDrag.release(handle)
+  const release = await waitFor(() => lastRequest(page, 'dsh-chamber:artifact-drag-release'))
+  assert.deepEqual(plain(release.payload), { handle })
+  reply(page, release, null)
+  await flush()
+})
+
+test('native file drag and save failures revoke their temporary object URLs', async () => {
+  const { urlImpl, urls, revoked } = objectUrlStub()
+  const page = document('327cb118-e8dc-42d3-b5ff-308f2f581503', {
+    urlImpl, fetchImpl: async () => new Response('remote file'),
+  })
+  await boot(page)
+  const { fileActions, fileDrag } = carrierOf(page)
+  const drag = fileDrag.prepare(
+    { kind: 'bytes', bytes: new Uint8Array([7]), mediaType: 'application/octet-stream', name: 'drag.bin' },
+    '11111111-2222-4333-8444-555555555555',
+  )
+  const prepare = await waitFor(() => lastRequest(page, 'dsh-chamber:artifact-drag-prepare'))
+  assert.deepEqual(revoked, [])
+  reply(page, prepare, null, 'drag rejected')
+  await assert.rejects(drag, /drag rejected/u)
+  assert.deepEqual(revoked, [urls[0]])
+
+  const save = fileActions.save({ url: 'https://example.com/file.bin', mode: 'download' })
+  const saveRequest = await waitFor(() => lastRequest(page, 'dsh-chamber:artifact-save'))
+  assert.equal(urls.length, 2)
+  assert.deepEqual(revoked, [urls[0]])
+  reply(page, saveRequest, null, 'save rejected')
+  await assert.rejects(save, /save rejected/u)
+  assert.deepEqual(revoked, urls)
+})
+
+test('dshDesktop.fileActions save/reveal routes local, API and remote sources through the Swift shim', async () => {
+  const { urlImpl, created, urls, revoked } = objectUrlStub()
+  const fetchCalls: Array<{ url: string; init?: RequestInit }> = []
+  const fetchImpl = (async (input: unknown, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String(input)
+    fetchCalls.push({ url, init })
+    if (url.endsWith('/missing.bin')) return new Response('missing', { status: 404 })
+    return new Response(new Uint8Array([9, 8, 7]), { status: 200, headers: { 'content-type': 'application/octet-stream' } })
+  }) as typeof fetch
+  const page = document('2b3c4d5e-6f70-4a8b-9c0d-1e2f3a4b5c6d', { fetchImpl, urlImpl })
+  await boot(page)
+  const { fileActions } = carrierOf(page)
+
+  const local = fileActions.save({ url: 'blob:http://127.0.0.1:17520/local-blob', name: 'local.bin', mode: 'download' })
+  const localSave = await waitFor(() => lastRequest(page, 'dsh-chamber:artifact-save'))
+  assert.deepEqual(Object.keys(localSave.payload as Record<string, unknown>).sort(), ['mode', 'name', 'url'])
+  assert.deepEqual(plain(localSave.payload), {
+    url: 'blob:http://127.0.0.1:17520/local-blob', name: 'local.bin', mode: 'download',
+  })
+  reply(page, localSave, { status: 'saved', path: '/tmp/local.bin' })
+  assert.deepEqual(plain(await local), { status: 'saved', path: '/tmp/local.bin' })
+
+  let saveCount = requests(page, 'dsh-chamber:artifact-save').length
+  const api = fileActions.save({ url: '/api/i/local/api/file?path=x', name: 'api.bin', mode: 'saveAs' })
+  const apiSave = await waitFor(() => requests(page, 'dsh-chamber:artifact-save')[saveCount])
+  assert.deepEqual(plain(apiSave.payload), {
+    url: 'http://127.0.0.1:17520/api/i/local/api/file?path=x', name: 'api.bin', mode: 'saveAs',
+  })
+  reply(page, apiSave, { status: 'cancelled' })
+  assert.deepEqual(plain(await api), { status: 'cancelled' })
+  assert.equal(fetchCalls.length, 0, 'local/API sources use the native artifact channel, not page fetch')
+
+  saveCount = requests(page, 'dsh-chamber:artifact-save').length
+  const remote = fileActions.save({ url: 'https://example.com/report.bin', name: 'remote.bin', mode: 'download' })
+  const remoteSave = await waitFor(() => requests(page, 'dsh-chamber:artifact-save')[saveCount])
+  assert.equal(fetchCalls.length, 1)
+  assert.equal(fetchCalls[0]?.url, 'https://example.com/report.bin')
+  assert.equal(fetchCalls[0]?.init?.credentials, 'omit')
+  assert.equal(fetchCalls[0]?.init?.referrerPolicy, 'no-referrer')
+  assert.deepEqual(Object.keys(remoteSave.payload as Record<string, unknown>).sort(), ['mode', 'name', 'url'])
+  assert.deepEqual(plain(remoteSave.payload), { url: urls[0], name: 'remote.bin', mode: 'download' })
+  assert.equal(created.length, 1)
+  assert.equal(created[0]?.size, 3)
+  reply(page, remoteSave, { status: 'saved', path: '/tmp/remote.bin' })
+  assert.deepEqual(plain(await remote), { status: 'saved', path: '/tmp/remote.bin' })
+  await flush()
+  assert.deepEqual(revoked, [urls[0]], 'the fetched blob URL is revoked after artifact-save settles')
+
+  saveCount = requests(page, 'dsh-chamber:artifact-save').length
+  await assert.rejects(
+    fileActions.save({ url: 'https://example.com/missing.bin', name: 'missing.bin', mode: 'download' }),
+    /Original file unavailable/u,
+  )
+  assert.equal(requests(page, 'dsh-chamber:artifact-save').length, saveCount)
+  assert.equal(created.length, 1)
+
+  const reveal = fileActions.reveal('/tmp/remote.bin')
+  const revealRequest = await waitFor(() => lastRequest(page, 'dsh-chamber:artifact-reveal'))
+  assert.deepEqual(plain(revealRequest.payload), { path: '/tmp/remote.bin' })
+  reply(page, revealRequest, null)
+  await reveal
+})
+
 /** 一次 keydown 事实（KeyboardEvent 子集；无 modifier 时 getModifierState 恒 false）。 */
 function key(code: string, keyValue: string, modifiers: { meta?: boolean } = {}) {
   return {
@@ -360,6 +538,79 @@ test('sidecar reset rejects pending invokes and ready announces a new handshake'
   const sidecarReady = page.window.__dshChamberSidecarReady as (token: string) => void
   sidecarReady(TOKEN)
   assert.deepEqual(page.events, ['dsh-chamber:bridge-exposed', 'dsh-chamber:sidecar-ready'])
+})
+
+test('native channel token mismatches reject resolve/emit/reset/rehydrate without side effects', async () => {
+  const page = document('3c4d5e6f-7081-4a9b-8c0d-1e2f3a4b5c7e')
+  const { info } = await boot(page)
+  const resolve = page.window.__dshChamberResolve as (...args: unknown[]) => void
+  const emit = page.window.__dshChamberEmit as (...args: unknown[]) => void
+  const reset = page.window.__dshChamberBridgeReset as (token: unknown) => void
+  const rehydrate = page.window.__dshChamberRehydrateInfo as (token: unknown) => void
+  const badTokens: unknown[] = ['wrong-token', '', undefined]
+  const surface = page.window.dshChamber as unknown as { notifications: { ready(): Promise<unknown> } }
+
+  // resolve: wrong/missing token must throw before settling a pending invoke.
+  const pendingReady = surface.notifications.ready()
+  const readyRequest = await waitFor(() => lastRequest(page, 'dsh-chamber:notifications-ready'))
+  for (const bad of badTokens) {
+    assert.throws(
+      () => resolve(bad, readyRequest.documentId, readyRequest.id, true, null),
+      /native channel token mismatch/u,
+    )
+  }
+  let resolved = false
+  pendingReady.then(() => { resolved = true }, () => { resolved = true })
+  await flush()
+  assert.equal(resolved, false, 'wrong/missing token must not settle a pending invoke')
+  resolve(TOKEN, readyRequest.documentId, readyRequest.id, true, null)
+  assert.equal(await pendingReady, true)
+
+  // emit: wrong/missing token must throw before listener dispatch.
+  const menu = (page.window.dshChamber as unknown as {
+    sessionTodoMenu: { onOpen(listener: (target: unknown) => void): () => void }
+  }).sessionTodoMenu
+  const received: unknown[] = []
+  const stop = menu.onOpen(target => received.push(target))
+  const target = { sourceId: 'local', sourceFingerprint: 'local', sessionId: 's1' }
+  for (const bad of badTokens) {
+    assert.throws(
+      () => emit(bad, 'dsh-chamber:session-todo-menu-open', target, info.documentId),
+      /native channel token mismatch/u,
+    )
+  }
+  assert.deepEqual(received, [])
+  emit(TOKEN, 'dsh-chamber:session-todo-menu-open', target, info.documentId)
+  assert.deepEqual(received, [target])
+  stop()
+
+  // reset: wrong/missing token must throw before clearing/rejecting pending invokes.
+  const pendingReset = surface.notifications.ready()
+  const resetRequest = await waitFor(() => lastRequest(page, 'dsh-chamber:notifications-ready'))
+  for (const bad of badTokens) {
+    assert.throws(() => reset(bad), /native channel token mismatch/u)
+  }
+  let resetSettled = false
+  pendingReset.then(() => { resetSettled = true }, () => { resetSettled = true })
+  await flush()
+  assert.equal(resetSettled, false, 'wrong/missing token must not reject pending invokes')
+  reset(TOKEN)
+  await assert.rejects(pendingReset, /bridge not ready/u)
+  assert.ok(resetRequest !== undefined, 'reset test observes the pending notifications-ready invoke')
+
+  // rehydrate: wrong/missing token must throw before posting a fresh info invoke.
+  const infoBefore = requests(page, 'dsh-chamber:info').length
+  for (const bad of badTokens) {
+    assert.throws(() => rehydrate(bad), /native channel token mismatch/u)
+  }
+  await flush()
+  assert.equal(requests(page, 'dsh-chamber:info').length, infoBefore,
+    'wrong/missing token must not start a rehydrate info request')
+  rehydrate(TOKEN)
+  const rehydrated = await waitFor(() => requests(page, 'dsh-chamber:info')[infoBefore])
+  assert.equal(rehydrated.method, 'dsh-chamber:info')
+  reply(page, rehydrated, { platform: 'darwin' })
+  await flush()
 })
 
 test('texture probes started by reset survive the reset and track only this document until unsubscribe', async () => {

@@ -42,7 +42,7 @@ macOS版本采用 **Swift/AppKit原生壳**：窗口、菜单、托盘、通知�
 macOS 与 Windows 安装包见 [GitHub Releases](https://github.com/panzeyu2013/dsh-chamber/releases)：
 
 - macOS（Apple Silicon）：`dsh-chamber-<version>-macos-arm64.dmg`
-- Windows（x64）：`dsh-chamber-electron` NSIS 安装器（`.exe`；由 release 工作流的 `build-windows` 腿产出，默认使用 Authenticode 签名，免签 beta 会在发布说明中标明；stable / beta 分别随 `latest.yml` / `beta.yml` 发布，以对应 Release 附件为准）
+- Windows（x64）：`dsh-chamber-electron` NSIS 安装器（`.exe`；由 release 工作流的 `build-windows` 腿产出，稳定版与 beta 均未签名，SmartScreen 可能提示发布者未知；stable / beta 分别随 `latest.yml` / `beta.yml` 发布，以对应 Release 附件为准）
 
 版本与通道策略以 [CHANGELOG.md](./CHANGELOG.md) 与 GitHub Releases 为准：stable 与 beta 通道独立；设置页「更新」组可订阅预览版（beta）更新（纯用户偏好、默认关闭；打开后接收 beta 且偏好跨版本保留）。
 

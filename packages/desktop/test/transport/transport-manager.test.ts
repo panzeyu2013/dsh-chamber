@@ -3,10 +3,8 @@
  * instances persistence, the ssh phase machine (connecting → ready / error),
  * option guards and stderr redaction.
  *
- * Sibling part: transport-connection-recovery.test.ts (load recovery, auth
- * failure, degraded/reconnect + backoff, identity verification, ring buffer,
- * disconnect). This file carries the provider exec channel + legacy registry
- * migration; the sibling carries provider routing/heartbeat/lease.
+ * Provider execution and registry migration live here. The separate
+ * transport-connection-recovery suites cover retries, verification and leases.
  */
 
 import { test } from 'node:test'

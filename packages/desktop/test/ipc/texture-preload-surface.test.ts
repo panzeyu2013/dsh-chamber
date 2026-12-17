@@ -10,23 +10,17 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { join } from 'node:path'
+import { readSource } from '../support/source-text.ts'
 import { SHARED_TEXTURE_CHANNELS } from '../../electron/shared-texture/channels.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..')
-const preload = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'preload.cts'), 'utf8')
-const main = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'main.ts'), 'utf8')
-const wiring = readFileSync(join(ROOT, 'packages', 'desktop', 'electron', 'shared-texture', 'wiring.ts'), 'utf8')
-const shim = readFileSync(
-  join(ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources', 'bridge-shim.js'),
-  'utf8',
-)
-const upstreamIpc = readFileSync(
-  join(ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'src', 'ipc.ts'),
-  'utf8',
-)
+const preload = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'preload.cts'))
+const main = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'main.ts'))
+const wiring = readSource(join(ROOT, 'packages', 'desktop', 'electron', 'shared-texture', 'wiring.ts'))
+const shim = readSource(join(ROOT, 'macos', 'Sources', 'DSHChamber', 'Resources', 'bridge-shim.js'))
+const upstreamIpc = readSource(join(ROOT, 'vendor', 'harness-checkout', 'apps', 'desktop', 'src', 'ipc.ts'))
 
 function preloadLiteralTable(name: string): Record<string, string> {
   const block = preload.match(new RegExp('const ' + name + ' = \\{([\\s\\S]*?)\\n\\} as const;'))
@@ -115,7 +109,7 @@ function loadPreloadClient(sharedTexture: unknown): ClientFactory {
   const table = preload.match(/const DESKTOP_SHARED_TEXTURE_CHANNELS = \{[\s\S]*?\n\} as const;/)
   assert.ok(table !== null, 'preload.cts must declare DESKTOP_SHARED_TEXTURE_CHANNELS')
   const start = preload.indexOf('function isSharedTextureRecord')
-  const end = preload.indexOf('/** Expose the upstream desktop carrier', start)
+  const end = preload.indexOf('function exposeDesktopCarrier(', start)
   assert.ok(start !== -1 && end > start, 'preload.cts must keep the inlined shared-texture client block')
   const source = table[0] + '\n' + preload.slice(start, end)
   const stripped = stripTypeScriptTypes(source, { mode: 'strip' }).replace(/\bexport\s+/g, '')
@@ -166,13 +160,13 @@ test('Windows Electron does not expose dshChamber.sharedTexture; Swift shim has 
   assert.equal(/\btextures\s*:/.test(shimCarrier[1]), false, 'dshDesktop.textures is Electron-only')
   // Shared contract mirror: the renderer carrier declares dshDesktop.textures optional so the
   // Swift shim (which omits it) still satisfies the type while Electron preload provides it.
-  const rendererTypes = readFileSync(join(ROOT, 'packages', 'renderer', 'src', 'global.d.ts'), 'utf8')
+  const rendererTypes = readSource(join(ROOT, 'packages', 'renderer', 'src', 'global.d.ts'))
   const carrier = rendererTypes.match(/export interface DshDesktopCarrier \{([\s\S]*?)\n\}/)
   assert.ok(carrier !== null, 'global.d.ts must keep DshDesktopCarrier')
   assert.match(carrier[1], /readonly textures\?: \{[\s\S]*?onFrame\(listener: \(lease: \{ readonly metadata: unknown; readonly frame: VideoFrame; release\(\): void \}\) => void\): \(\) => void/)
   // Swift probes its native peer. Electron mounts the scoped session with upstream frame forwarding.
-  const shell = readFileSync(join(ROOT, 'packages', 'renderer', 'src', 'shell.ts'), 'utf8')
-  const adapter = readFileSync(join(ROOT, 'packages', 'renderer', 'src', 'shared-texture.ts'), 'utf8')
+  const shell = readSource(join(ROOT, 'packages', 'renderer', 'src', 'shell.ts'))
+  const adapter = readSource(join(ROOT, 'packages', 'renderer', 'src', 'shared-texture.ts'))
   assert.match(shell, /window\.dshChamber\?\.sharedTexture/)
   assert.match(adapter, /return bridge \? followPeer\(ctx, bridge, cast, mount\) : mount\(ctx\)/)
 })

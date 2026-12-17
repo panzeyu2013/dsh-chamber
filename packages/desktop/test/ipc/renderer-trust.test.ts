@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import {
   createTrustedIpc,
   isAllowedBrowserFrameUrl,
@@ -10,6 +10,7 @@ import {
 } from '../../renderer-trust.ts'
 import type { IpcSenderLike } from '../../renderer-trust.ts'
 import { HTML_PREVIEW_PATH } from '../../../dsh-chamber-wire/src/html-preview.ts'
+import { readSource } from '../support/source-text.ts'
 
 const origin = 'http://127.0.0.1:17500'
 
@@ -25,7 +26,6 @@ test('renderer URL trust is the exact shell document, not the whole control-plan
   assert.equal(isTrustedRendererUrl('file:///tmp/index.html', origin), false)
   assert.equal(isTrustedRendererUrl('not a url', origin), false)
 })
-
 
 test('T-13: a same-origin URL carrying userinfo is never the trusted shell document', () => {
   // Swift TrustGuard rejects any actual/expected userinfo; the Electron leg used
@@ -51,7 +51,7 @@ test('G21 permission posture follows upstream: non-media defaults allowed; media
   // permissions keep Electron defaults (request callback(true) / check true); only
   // media is gated by electron/windows-permissions.ts (primary window, main frame,
   // trusted shell root document, audio-only). No chamber allowlist path remains.
-  const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
+  const main = readSource(new URL('../../electron/main.ts', import.meta.url))
   const requestHandler = main.slice(main.indexOf('setPermissionRequestHandler('), main.indexOf('setPermissionCheckHandler('))
   const checkHandler = main.slice(main.indexOf('setPermissionCheckHandler('), main.indexOf('setPermissionCheckHandler(') + 1600)
   assert.match(requestHandler, /if \(permission !== 'media'\) \{\s*callback\(true\);\s*return;\s*\}/)
@@ -145,7 +145,7 @@ test('trusted IPC passes only invoke arguments to an accepted handler', () => {
 })
 
 test('fatal main-process boundary claims ownership before every hostile host call', () => {
-  const source = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
+  const source = readSource(new URL('../../electron/main.ts', import.meta.url))
   const start = source.indexOf('function fatalMainError(reason: unknown): void {')
   const end = source.indexOf("process.on('uncaughtException'", start)
   assert.ok(start >= 0 && end > start, 'fatal boundary remains explicit and locally reviewable')
@@ -163,11 +163,11 @@ test('fatal main-process boundary claims ownership before every hostile host cal
 })
 
 test('committed settings, registry and held-resume pushes use the non-throwing send boundary', () => {
-  const core = readFileSync(new URL('../../shell-core.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../shell-ipc-update.ts', import.meta.url), 'utf8')
-  const assembly = readFileSync(new URL('../../host-assembly.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../registry-publisher.ts', import.meta.url), 'utf8')
-  const delivery = readFileSync(new URL('../../renderer-delivery.ts', import.meta.url), 'utf8')
+  const core = readSource(new URL('../../shell-core.ts', import.meta.url))
+    + readSource(new URL('../../shell-ipc-update.ts', import.meta.url))
+  const assembly = readSource(new URL('../../host-assembly.ts', import.meta.url))
+    + readSource(new URL('../../registry-publisher.ts', import.meta.url))
+  const delivery = readSource(new URL('../../renderer-delivery.ts', import.meta.url))
   assert.match(core, /function pushSettingsChanged\(\): void \{[\s\S]*?attemptCommittedRegistryPush\(\(\) => \{/)
   // rendererPushResult (W4 的合流回执) 必须优先；无该 seam 时回退布尔 rendererPush，
   // 两种形态的失败都折成 'retryable'（catch 分支保底），绝不让推送异常冒泡打断宿主。
@@ -194,8 +194,8 @@ test('committed settings, registry and held-resume pushes use the non-throwing s
 })
 
 test('renderer ACK deliveries project and preload-validates the captured lifecycle proof', () => {
-  const delivery = readFileSync(new URL('../../renderer-delivery.ts', import.meta.url), 'utf8')
-  const preload = readFileSync(new URL('../../electron/preload.cts', import.meta.url), 'utf8')
+  const delivery = readSource(new URL('../../renderer-delivery.ts', import.meta.url))
+  const preload = readSource(new URL('../../electron/preload.cts', import.meta.url))
   assert.match(delivery, /IPC_CHANNELS\.NOTIFICATION_OPEN[\s\S]*?sourceFingerprint: item\.payload\.sourceFingerprint/)
   assert.match(delivery, /IPC_CHANNELS\.DEEP_LINK_INTENT[\s\S]*?sourceFingerprint: item\.payload\.sourceFingerprint/)
   assert.match(preload, /const REMOTE_SOURCE_FINGERPRINT_PATTERN = \/\^\[a-f0-9\]\{64\}\$\//)
@@ -204,7 +204,7 @@ test('renderer ACK deliveries project and preload-validates the captured lifecyc
 })
 
 test('window-open and navigation fences share the external-link allowlist', () => {
-  const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
+  const main = readSource(new URL('../../electron/main.ts', import.meta.url))
   assert.match(main, /setWindowOpenHandler\(\(\{ url \}\) => \{[\s\S]*?isExternalLinkUrl\(url, rendererOrigin\)[\s\S]*?return \{ action: 'deny' \};/)
   assert.match(main, /will-navigate', \(event, url\) => \{[\s\S]*?handleUntrustedNavigation\(event, url, rendererOrigin\)/)
   assert.match(main, /will-redirect', \(details\) => \{[\s\S]*?if \(!details\.isMainFrame\) \{[\s\S]*?isAllowedBrowserFrameUrl\(details\.url, previewUrl\)[\s\S]*?details\.preventDefault\(\);[\s\S]*?handleUntrustedNavigation\(details, details\.url, rendererOrigin\)/)
@@ -226,7 +226,7 @@ test('shell child frames can only load document previews, including redirects', 
 })
 
 test('main.ts enforces child-frame and download rules while retaining main-document recovery', () => {
-  const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
+  const main = readSource(new URL('../../electron/main.ts', import.meta.url))
   assert.match(main, /will-frame-navigate', \(details\) => \{\s*if \(!details\.isMainFrame && !isAllowedBrowserFrameUrl\(details\.url, previewUrl\)\) details\.preventDefault\(\);/)
   assert.doesNotMatch(main, /noteLocalFrameError|noteForwardFrameError/)
   // P2: a main-frame did-fail-load / preload-error enters the bounded renderer recovery
@@ -247,7 +247,7 @@ test('main.ts enforces child-frame and download rules while retaining main-docum
 
 test('both native desktop shells enable fixed HTML previews without widening frame sources', async () => {
   for (const path of ['../../electron/main.ts', '../../sidecar-entry.ts']) {
-    const shell = readFileSync(new URL(path, import.meta.url), 'utf8')
+    const shell = readSource(new URL(path, import.meta.url))
     assert.doesNotMatch(shell, /frameSources\s*:/u)
     assert.match(shell, /htmlDocumentPreview:\s*true/u)
   }
@@ -258,18 +258,18 @@ test('both native desktop shells enable fixed HTML previews without widening fra
     for (const entry of readdirSync(dir)) {
       const file = new URL(entry, dir)
       if (!entry.endsWith('.ts')) continue
-      assert.doesNotMatch(readFileSync(file, 'utf8'), /\b(?:frameSources|htmlDocumentPreview)\b/u, root + '/' + entry)
+      assert.doesNotMatch(readSource(file), /\b(?:frameSources|htmlDocumentPreview)\b/u, root + '/' + entry)
     }
   }
 })
 
 test('v2 revoke funnel is wired exactly once in shell-core.onRendererLifecycle', () => {
-  const shellCore = readFileSync(new URL('../../shell-core.ts', import.meta.url), 'utf8')
+  const shellCore = readSource(new URL('../../shell-core.ts', import.meta.url))
   const onLifecycle = shellCore.slice(shellCore.indexOf('export function onRendererLifecycle'))
   assert.match(onLifecycle, /revokeForwardRenderer\(event\)/)
   // did-finish-load must not revoke (it renders, it does not start a document);
   // the guard lives in the funnel implementation, not the shell-core entry.
-  const openIn = readFileSync(new URL('../../shell-ipc-open-in.ts', import.meta.url), 'utf8')
+  const openIn = readSource(new URL('../../shell-ipc-open-in.ts', import.meta.url))
   assert.match(openIn, /if \(event !== 'did-start-loading' && event !== 'crashed' && event !== 'closed'\) return/)
 })
 
@@ -277,9 +277,9 @@ test('v2 forward revoke runs only for a top-level document load, never an iframe
   // Electron emits did-start-loading for child-frame loads too; without the
   // main-frame guard a remote-loopback attach would revoke its own SSH forward
   // immediately (W-14b caught this: alias listener closed right after bind).
-  const main = readFileSync(new URL('../../electron/main.ts', import.meta.url), 'utf8')
+  const main = readSource(new URL('../../electron/main.ts', import.meta.url))
   assert.match(
     main,
-    /did-start-loading', \(\) => \{\s*if \(mainWindow !== win\) return;\s*\/\/[\s\S]*?if \(!win\.webContents\.isLoadingMainFrame\(\)\) return;\s*onRendererLifecycle\('did-start-loading'\);/,
+    /did-start-loading', \(\) => \{\s*if \(mainWindow !== win\) return;\s*if \(!win\.webContents\.isLoadingMainFrame\(\)\) return;\s*onRendererLifecycle\('did-start-loading'\);/,
   )
 })

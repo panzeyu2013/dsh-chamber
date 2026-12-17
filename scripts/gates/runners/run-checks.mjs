@@ -27,6 +27,8 @@
  *   node scripts/gates/runners/run-checks.mjs <mode> --profile # save timings under .tmp/check-profiles
  *   node scripts/gates/runners/run-checks.mjs tests --remote-state  # emit the CI acceptance matrix
  *   node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4
+ *   # sharded tests omit the ordered renderer build: CI's unsharded
+ *   # test-linux-build owns that build; unsharded tests/full/local runs keep it.
  *
  * Artifact pre-step: the untracked build artifacts (dsh-runtime / the four seed
  * packages) are ensured before a mode runs. tests builds the groups its suites
@@ -526,11 +528,16 @@ export async function runMode(mode, options = {}) {
   if (shard !== undefined && mode !== 'tests') return { failed: ['--shard requires tests mode'], ran: 0 }
   const platform = shard === undefined ? options.platform : 'linux'
   const modes = platform === undefined ? MODES : deriveModes(GATE_REGISTRY, { platform })
-  const steps = modes[mode]
-  if (steps === undefined || steps.length === 0) return { failed: [`mode ${mode} has no steps`], ran: 0 }
+  const registered = modes[mode]
+  if (!registered?.length) return { failed: [`mode ${mode} has no steps`], ran: 0 }
   const remoteState = options.remoteState === true
   if (remoteState && mode !== 'tests') return { failed: ['--remote-state requires tests mode'], ran: 0 }
+  // CI builds the renderer once in test-linux-build. List and run the same shard plan.
+  const steps = shard === undefined ? registered : registered.filter(step => step !== WEB_DIST_REBUILD_COMMAND)
   const pnpm = pnpmInvocation()
+  if (steps.length !== registered.length) {
+    log(`[plan] sharded run omits ${stepInvocation(WEB_DIST_REBUILD_COMMAND, pnpm).display} (CI test-linux-build)`)
+  }
   if (options.list === true) {
     log(`run-checks ${mode}: ${steps.length + Number(remoteState)} step(s)`)
     if (shard !== undefined) log(`  Node package files in shard ${shard.index}/${shard.total}`)
@@ -796,6 +803,8 @@ export async function runMode(mode, options = {}) {
   if (gates.length + files.length > 0) {
     const startedAt = performance.now()
     const pool = await runEntries([...gates, ...files], {
+      // Preserve entry.env for explicit overrides. Remote-state can reuse default runs.
+      env: stepEnv,
       jobs: poolLimit,
       additionalJobs,
       keepGoing,

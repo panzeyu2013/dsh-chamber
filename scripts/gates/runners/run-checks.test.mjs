@@ -264,6 +264,99 @@ test('tests mode drives one global pool over every resolved package manifest', a
   assert.equal(run.ran, packageSteps.length, 'the serial freshness step must not run after a failure')
   assert.ok(logged.some(line => line.includes(`${packageSteps.length} package step(s) resolved`)))
 })
+test('a manifest child inherits --jobs and the repository bin path', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'run-checks-env-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const bin = resolve(REPO_ROOT, 'node_modules', '.bin')
+  writeFileSync(join(dir, 'env.test.mjs'), `
+    import { test } from 'node:test'
+    import { delimiter } from 'node:path'
+    import assert from 'node:assert/strict'
+    test('child environment', () => {
+      assert.equal(process.env.DSH_TEST_JOBS, '3')
+      assert.equal(process.env.PATH.split(delimiter)[0], ${JSON.stringify(bin)})
+    })
+  `)
+  const success = { status: 0, signal: null, stdout: '', stderr: '' }
+  const output = []
+  const result = await runMode('tests', {
+    platform: 'linux', jobs: 3, fresh: true, log: () => {},
+    ensureArtifacts: () => ({ ok: true, missing: [], built: false }),
+    launchStep: async step => step !== 'test:desktop' ? success : {
+      ...success,
+      stdout: '__DSH_TEST_MANIFEST_DUMP__' + JSON.stringify({
+        label: step, packageRoot: dir, guard: 'executed', timeoutMs: null,
+        requireNoSkips: false, zeroTestAllowlist: [],
+        entries: [{ group: 'env', file: 'env.test.mjs', nodeArgs: [] }],
+      }),
+    },
+    spawn: () => success,
+    writeStdout: text => output.push(text),
+    writeStderr: text => output.push(text),
+  })
+  assert.deepEqual(result.failed, [], output.join(''))
+  assert.match(output.join(''), /child environment/)
+})
+
+test('sharded tests omit the ordered renderer build while unsharded tests and full keep it', async () => {
+  const success = { status: 0, signal: null, stdout: '', stderr: '' }
+  const scripts = rootScripts()
+  const packageSteps = MODES.tests.filter(step =>
+    typeof scripts[step] === 'string' && /^pnpm --filter \S+ run test$/u.test(scripts[step]))
+  const run = async (mode, extra = {}) => {
+    const spawnCalls = []
+    const logged = []
+    const result = await runMode(mode, {
+      platform: 'linux',
+      jobs: 2,
+      fresh: true,
+      log: line => logged.push(line),
+      ensureArtifacts: () => ({ ok: true, missing: [], built: false }),
+      launchStep: async step => ({
+        status: 0, signal: null, stderr: '',
+        stdout: '__DSH_TEST_MANIFEST_DUMP__' + JSON.stringify({
+          label: step, packageRoot: '/pkg', guard: 'executed', timeoutMs: null,
+          requireNoSkips: false, zeroTestAllowlist: [],
+          entries: [{ group: 'g', file: step + '.test.ts', nodeArgs: [] }],
+        }),
+      }),
+      runner: entry => {
+        if (entry.packageRoot === '/pkg') {
+          assert.ok(entry.env === undefined, 'per-file overrides prevent remote-state result reuse')
+        }
+        return { promise: Promise.resolve({ ...success, stdout: 'ℹ tests 1\nℹ pass 1\n' }), kill() {} }
+      },
+      spawn: (_command, args) => { spawnCalls.push(args.join(' ')); return success },
+      writeStdout: () => {},
+      writeStderr: () => {},
+      ...extra,
+    })
+    return { result, spawnCalls, logged }
+  }
+  const unsharded = await run('tests')
+  assert.deepEqual(unsharded.result.failed, [])
+  assert.ok(unsharded.spawnCalls.some(args => args.includes('build:renderer')),
+    'unsharded tests still run the renderer build')
+  const sharded = await run('tests', { shard: { index: 1, total: 4 } })
+  assert.deepEqual(sharded.result.failed, [])
+  assert.equal(sharded.spawnCalls.some(args => args.includes('build:renderer')), false,
+    'sharded tests leave the renderer build to CI test-linux-build')
+  assert.ok(sharded.logged.some(line => line.includes('sharded run omits') && line.includes('build:renderer')),
+    'the sharded plan names the omitted build')
+  assert.equal(sharded.result.ran, packageSteps.length, 'the sharded summary counts only the steps it ran')
+  const full = await run('full')
+  assert.deepEqual(full.result.failed, [])
+  assert.ok(full.spawnCalls.some(args => args.includes('build:renderer')), 'full keeps the renderer build')
+  const listLines = []
+  const listed = await runMode('tests', {
+    list: true,
+    shard: { index: 1, total: 4 },
+    log: line => listLines.push(line),
+  })
+  assert.equal(listed.ran, 0)
+  assert.ok(listLines.some(line => line.includes('sharded run omits') && line.includes('build:renderer')),
+    'sharded --list marks the omitted renderer build')
+})
 test('lockfile invariant: tests/full fail when the run rewrites pnpm-lock.yaml', () => {
   assert.equal(lockfileGateFailure(null, 'x'), null, 'an unwatched mode never fails')
   assert.equal(lockfileGateFailure('a', 'a'), null, 'an unchanged digest passes')

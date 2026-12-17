@@ -1080,8 +1080,8 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   // the Windows installer + feed from build-windows. macOS and Linux Electron
   // legs were removed (2026-12): macOS ships the Swift native shell only and
   // Electron is Windows-only.
-  assert.match(ciWorkflow, /^  push:\n    branches: \[main, windows\]$/m,
-    'CI validates Windows branch pushes while releases still require proof from main')
+  assert.match(ciWorkflow, /^  push:\n    branches: \[main\]$/m,
+    'CI push runs target main, the branch required for release proof')
   const ciWindowsContract = jobBlock(ciWorkflow, 'test-windows')
   const ciWindowsPack = jobBlock(ciWorkflow, 'test-windows-pack')
   assert.match(ciWindowsContract, /^    runs-on: windows-2022$/m)
@@ -1174,6 +1174,10 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   assert.match(ciLinuxStatusJob, /if: \$\{\{ always\(\) \}\}/u)
   assert.match(ciLinuxStatusJob, /test "\$CHECKS" = success && test "\$BUILD" = success && test "\$PACKAGES" = success/u)
   assert.ok(ciPackageJob.includes('name: test-packages-${{ matrix.shard }}'))
+  assert.equal((ciBuildJob.match(/run: pnpm run build:renderer\b/gu) ?? []).length, 1,
+    'test-linux-build owns the single push-path renderer build that sharded tests omit')
+  assert.doesNotMatch(ciPackageJob, /run: pnpm run build:renderer/,
+    'sharded test-packages must not rebuild the renderer on each shard')
   const shardNumbers = CI_PACKAGE_JOB_IDS.map((_, index) => index + 1)
   assert.ok(ciPackageJob.includes(`shard: [${shardNumbers.join(', ')}]`))
   for (const [block, mode, command] of [
@@ -1548,7 +1552,7 @@ test('release workflow policy: commit-bound, published-immutable, beta-isolated,
   console.log('release workflow policy: commit-bound, published-immutable, beta-isolated, signed, GitHub-only gateway')
 })
 
-test('only the approved Windows beta can publish unsigned, with Apple credentials still required', t => {
+test('Windows stable and beta stay unsigned while macOS signing remains mandatory', t => {
   const dir = mkdtempSync(join(tmpdir(), 'windows-signing-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const output = join(dir, 'result')
@@ -1561,18 +1565,21 @@ test('only the approved Windows beta can publish unsigned, with Apple credential
   }
   const apple = { CSC_LINK: 'mac', CSC_KEY_PASSWORD: 'key', APPLE_ID: 'id', APPLE_TEAM_ID: 'team', APPLE_APP_SPECIFIC_PASSWORD: 'app' }
   const windows = { WIN_CSC_LINK: 'win', WIN_CSC_KEY_PASSWORD: 'key' }
-  for (const [version, dry, sign] of [
-    ['0.4.8-beta.1', false, false], ['0.4.8-beta.2', false, true], ['0.4.8', false, true], ['0.4.8', true, false],
+  for (const [version, manual, dry] of [
+    ['0.4.8-beta.2', false, false], ['0.4.8', false, false],
+    ['1.0.0-beta.1', true, false], ['1.0.0', true, false], ['1.0.0', true, true],
   ]) {
     writeFileSync(output, '')
     const result = run('Get version', 'Bind release tag', {
-      RELEASE_INPUT_VERSION: dry ? version : '', RELEASE_REF: 'refs/tags/v' + version, DRY_RUN: String(dry),
+      ...windows, RELEASE_INPUT_VERSION: manual ? version : '', RELEASE_REF: manual ? 'refs/heads/main' : 'refs/tags/v' + version,
+      DRY_RUN: String(dry),
     })
     assert.equal(result.status, 0, result.stderr)
-    assert.ok(readFileSync(output, 'utf8').split('\n').includes('sign_windows=' + sign))
+    assert.deepEqual(readFileSync(output, 'utf8').trim().split('\n'), ['version=' + version, 'sign_windows=false'])
   }
   const gate = env => run('Require release signing credentials', 'Refuse published release', env).status
   assert.equal(gate({ ...apple, SIGN_WINDOWS: 'false' }), 0)
+  assert.equal(gate({ ...apple, ...windows, SIGN_WINDOWS: 'false' }), 0)
   for (const key of Object.keys(apple)) assert.notEqual(gate({ ...apple, [key]: '', SIGN_WINDOWS: 'false' }), 0)
   for (const key of Object.keys(windows)) assert.notEqual(gate({ ...apple, ...windows, [key]: '', SIGN_WINDOWS: 'true' }), 0)
   assert.equal(gate({ ...apple, ...windows, SIGN_WINDOWS: 'true' }), 0)

@@ -11,12 +11,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const readClient = (name: string): string => readFileSync(path.resolve(here, '../../src/client', name), 'utf8');
-const shell = readClient('SettingsShell.tsx');
-const indicator = readClient('UpdateIndicator.tsx');
-const css = readClient('SettingsShell.module.css');
+const shell = stripComments(readClient('SettingsShell.tsx'));
+const indicator = stripComments(readClient('UpdateIndicator.tsx'));
+const css = readClient('SettingsShell.module.css').replace(/\/\*[\s\S]*?\*\//gu, '');
 
 test('⟨P02⟩ 触发行接线：wide 用 triggerRow 行包按钮 + 指示器，rail 保持单按钮', () => {
   // wide 分支：上游 42px 行 + 指示器。

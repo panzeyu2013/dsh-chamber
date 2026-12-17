@@ -25,8 +25,8 @@
  * Draft mode needs GH_TOKEN or GITHUB_TOKEN (GITHUB_REPOSITORY is the default
  * repository). Local-only mode needs no credential and is what the Windows
  * verify step runs for every formal build; the follow-up draft readback step
- * passes --draft-release-id from create-release. This includes the approved
- * unsigned beta. Dry runs skip this gate because --publish=never writes no feed.
+ * passes --draft-release-id from create-release. This includes unsigned
+ * stable and beta releases. Dry runs skip this gate because --publish=never writes no feed.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
