@@ -18,16 +18,27 @@ import { attachSpkiPinVerifier } from './spki-pin.ts'
 export const REMOTE_LOGIN_PATH = '/api/remote-login'
 const MAX_LOGINS = 4
 const LOGIN_TIMEOUT_MS = 600_000 // upstream default attemptTimeoutMs
+// The Host account callback handler answers 400 to an invalid state only when
+// the request Host matches the attempt's callbackOrigin. This probe carries no
+// credentials and never consumes an authorization code. The fixed fake pair
+// passes the gateway's form validation so the same origin check runs there.
+const OWNERSHIP_PROBE_QUERY = 'code=chamber-ownership-probe&state=chamber-ownership-probe'
 type Target = NonNullable<ReturnType<InstanceProxy['resolveTargetFor']>>
 type Registry = Pick<InstanceProxy, 'resolveTargetFor' | 'onTransportRevoked'>
 
 interface Login {
   nonce: string
   close(): void
+  verify(): Promise<boolean>
 }
 
 /** No browser cookies, redirect following, response bodies, URL logging or generic retries. */
-function send(target: Target, signal: AbortSignal, callback?: { authority: string; body: string }): Promise<number> {
+function send(
+  target: Target,
+  signal: AbortSignal,
+  callback?: { authority: string; body: string },
+  timeoutMs = callback === undefined ? 5_000 : 60_000,
+): Promise<number> {
   const gateway = target.connectionId?.startsWith('gateway:') === true
   const upstream = new URL(target.baseUrl)
   const pin = target.tls?.spkiPin
@@ -60,7 +71,7 @@ function send(target: Target, signal: AbortSignal, callback?: { authority: strin
         headers,
         ...(target.socketPath ? { socketPath: target.socketPath } : {}),
         ...(pin ? { rejectUnauthorized: false } : {}),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(probe ? 5_000 : 60_000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       },
       response => {
         let status = response.statusCode ?? 502
@@ -135,9 +146,19 @@ export function createRemoteLoginRelay(registry: Registry, timeoutMs = LOGIN_TIM
     const { connectionId } = target
     const current = active.get(connectionId)
     if (action !== 'begin') {
-      if (!current || action !== current.nonce) return reply(409)
-      current.close()
-      return reply(204)
+      if (!current) return reply(409)
+      if (action === current.nonce) {
+        current.close()
+        return reply(204)
+      }
+      if (action === `verify:${current.nonce}`) {
+        try {
+          return reply(200, { owned: await current.verify() })
+        } catch {
+          return reply(502)
+        }
+      }
+      return reply(409)
     }
     if (current || active.size >= MAX_LOGINS || target.health !== 'healthy') return reply(409)
     if (target.transport !== 'ssh' && !(target.transport === 'http' && new URL(target.baseUrl).protocol === 'https:'))
@@ -193,10 +214,25 @@ export function createRemoteLoginRelay(registry: Registry, timeoutMs = LOGIN_TIM
       server.close()
       server.closeAllConnections()
     }
+    async function verifyOwnership(instanceId: string, sourceProof: string): Promise<boolean> {
+      if (abort.signal.aborted || forwarding !== undefined) return false
+      const live = registry.resolveTargetFor(instanceId)
+      if (
+        live === null ||
+        live.sourceFingerprint !== sourceProof ||
+        live.connectionId !== connectionId ||
+        live.health !== 'healthy'
+      ) {
+        close()
+        return false
+      }
+      const status = await send(live, abort.signal, { authority, body: OWNERSHIP_PROBE_QUERY }, 5_000)
+      return status === 400
+    }
     const timer = setTimeout(close, timeoutMs)
     timer.unref()
     const nonce = randomUUID()
-    active.set(connectionId, { nonce, close })
+    active.set(connectionId, { nonce, close, verify: () => verifyOwnership(id, proof) })
     res.once('close', () => {
       if (!res.writableEnded) close()
     })

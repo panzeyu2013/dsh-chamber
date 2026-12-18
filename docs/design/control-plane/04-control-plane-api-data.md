@@ -52,6 +52,8 @@
 | `/api/connections/local` | DELETE | 优雅停止实例（§3.2） |
 | `/api/host/logs` | GET | host-logs 滚动日志（§3.3） |
 
+> `POST /api/remote-login` 是桌面专属远程登录控制端点（仅两个桌面壳显式启用，独立网关和 CLI 默认不开启），不属于本管理 REST 全表；临时回环端口分配与撤销契约归 [design 03 §3.5](./03-connections-proxy.md#35-远程登录回调)。
+
 ### 3.1 GET /health
 
 ```

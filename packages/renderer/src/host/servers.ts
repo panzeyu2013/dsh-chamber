@@ -262,6 +262,7 @@ export function deriveServers(
     rawId?: string,
     statusKind?: TransportKind,
     insecureHttp?: boolean,
+    host?: string,
   ): void => {
     const statusKey = kind === 'local' ? id : (rawId ?? id)
     liveIds.add(id)
@@ -375,6 +376,7 @@ export function deriveServers(
       id,
       label,
       rawId ?? null,
+      host ?? null,
       statusKind ?? null,
       insecureHttp ?? null,
       transportPhase,
@@ -454,6 +456,7 @@ export function deriveServers(
       transport,
       ...(transport === 'http' ? { insecureHttp } : {}),
       ...(rawId === undefined ? {} : { rawId }),
+      ...(host === undefined ? {} : { host }),
       label,
       connected,
       phase,
@@ -542,6 +545,7 @@ export function deriveServers(
       instance.id,
       instance.kind,
       instance.insecureHttp,
+      instance.host,
     )
   }
   // 来源消失即释放其缓存条目（否则会钉住整份旧投影）。

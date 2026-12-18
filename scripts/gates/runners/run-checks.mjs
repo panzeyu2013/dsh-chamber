@@ -607,6 +607,10 @@ export async function runMode(mode, options = {}) {
     ...env,
     PATH: resolve(REPO_ROOT, 'node_modules', '.bin') + delimiter + (env.PATH ?? ''),
   }
+  // Direct `node --test` runs set this in the parent; a spawned gate must not inherit
+  // the parent's test-runner child protocol.
+  delete stepEnv.NODE_TEST_CONTEXT
+  delete stepEnv.NODE_TEST_WORKER_ID
   const recordFailures = pool => {
     for (const record of pool.failures) {
       const step =

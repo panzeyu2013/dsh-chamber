@@ -18,7 +18,7 @@ Gateway 是单独启动的服务端部署形态，在默认认证的入口后管
 
 - Node.js 匹配 `engines.node`，推荐版本见 `.nvmrc`。TypeScript 源码由 Node 原生类型擦除运行。 [版本声明](../package.json)
 - 使用 `packageManager` 指定的 pnpm，并安装 Git。 [工具链声明](../package.json)
-- 构建和测试桌面壳：macOS Swift 腿需要 macOS 与 Swift/Xcode；Windows Electron 腿需要 Windows 11 x64、Node.js 与 pnpm（Electron 二进制由 `dev:desktop` / `build:desktop` 按需物化，不要求 Xcode）。发行签名与公证凭据（macOS / Windows）由发布流程检查。 [原生环境和验收](./checklists/acceptance/gui-acceptance-checklist.md) · [发布清单](./checklists/release/release-checklist.md) · [Windows design](./design/desktop/23-windows-support.md)
+- 构建和测试桌面壳：macOS Swift 腿需要 macOS 与 Swift/Xcode；Windows Electron 腿需要 Windows 11 x64、Node.js 与 pnpm（Electron 二进制由 `dev:desktop` / `build:desktop` 按需物化，不要求 Xcode）。发布流程校验 macOS 签名与公证凭据；Windows 安装包当前免签（design 23 §6）。 [原生环境和验收](./checklists/acceptance/gui-acceptance-checklist.md) · [发布清单](./checklists/release/release-checklist.md) · [Windows design](./design/desktop/23-windows-support.md)
 
 ### 2.2 克隆与安装
 
@@ -98,7 +98,7 @@ codesign --verify --deep --strict macos/release/dsh-chamber.app
 
 上述命令生成 ad-hoc 签名的 `macos/release/dsh-chamber.app`，用于安装态验收。关闭占用相同数据目录的实例后，打开该产物核对窗口与 sidecar 就绪。 [原生验收](./checklists/acceptance/gui-acceptance-checklist.md)
 
-Windows Electron 打包在 Windows 11 x64 执行；`beforePack` 构建 sharedTexture/launcher 并生成 `resources/office-skills`，`afterPack` 校验 asar 载荷、运行时、pnpm 与 `office/SKILL.md`；产物为 NSIS 安装器与 `latest.yml` / `beta.yml` feed，正式发布签名与发布腿见 design 23 与发布清单。 [打包闭包](./checklists/release/packaging-closure-checklist.md) · [design 23](./design/desktop/23-windows-support.md)
+Windows Electron 打包在 Windows 11 x64 执行；`beforePack` 构建 sharedTexture/launcher 并生成 `resources/office-skills`，`afterPack` 校验 asar 载荷、运行时、pnpm 与 `office/SKILL.md`；产物为 NSIS 安装器与 `latest.yml` / `beta.yml` feed，正式发布策略与发布腿见 design 23 与发布清单。 [打包闭包](./checklists/release/packaging-closure-checklist.md) · [design 23](./design/desktop/23-windows-support.md)
 
 ```bash
 node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
@@ -106,11 +106,11 @@ pnpm run build:desktop
 pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64   # dry-run 加 --publish=never
 ```
 
-正式安装包、Sparkle feed、Windows NSIS 安装包与更新 feed、签名、公证和发行证明由发布流程统一验证。 [发布清单](./checklists/release/release-checklist.md)
+正式安装包、Sparkle feed、Windows NSIS 安装包与更新 feed、macOS 签名/公证和发行证明由发布流程统一验证。 [发布清单](./checklists/release/release-checklist.md)
 
 ## 5. CI 与发布
 
-提交前按改动面选验证。普通 CI 在 Linux 跑仓库门、包测试、类型检查与共享构建，在 macOS 跑 `test-macos`（Release XCTest、目录锁与桥接契约），在 Windows 跑 `test-windows`（win32 合约与 Electron 壳测试）与 `test-windows-pack`（NSIS 打包排练）；发布工作流执行原生 sidecar 装配、DMG 往返、Windows NSIS 构建与签名 / feed 发布。日常模式的成员以验证门登记为准。 [提交前验证](../CONTRIBUTING.md#提交前验证) · [CI 工作流](../.github/workflows/ci.yml) · [验证门登记](../scripts/gates/registry/gate-surfaces.json)
+提交前按改动面选验证。普通 CI 在 Linux 跑仓库门、包测试、类型检查与共享构建，在 macOS 跑 `test-macos`（Release XCTest、目录锁与桥接契约），在 Windows 跑 `test-windows`（win32 合约与 Electron 壳测试）与 `test-windows-pack`（NSIS 打包排练）；发布工作流执行原生 sidecar 装配、DMG 往返、Windows NSIS 构建（免签）、macOS 签名与公证和 feed 发布。日常模式的成员以验证门登记为准。 [提交前验证](../CONTRIBUTING.md#提交前验证) · [CI 工作流](../.github/workflows/ci.yml) · [验证门登记](../scripts/gates/registry/gate-surfaces.json)
 
 CI 并行执行 Linux 静态与类型检查、共享构建和四份包测试。包测试与远端状态验收按仓库相对路径分片，保证同一文件的验收可以复用包测试结果。CI 由 `test-linux-build` 单独构建 renderer，包测试分片跳过这一步。未分片的 `tests` 和 `full` 保留构建检查。复现单份 CI 用 `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4`，完整本地门禁用 `pnpm run check:full`。衡量 CI 耗时时，分别记录各作业从开始到结束的时间，并按作业依赖取关键路径。 [运行器](../scripts/gates/runners/run-checks.mjs)
 

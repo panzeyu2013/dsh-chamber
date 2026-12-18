@@ -53,11 +53,17 @@ export function officialAuthorizeUrl(value?: string): boolean {
   }
 }
 
+/** Host, instance id and transport shown in the remote-login trust confirmation. */
+export function remoteLoginTarget(server: Pick<BridgeServerRow, 'host' | 'id' | 'label' | 'transport'>): string {
+  return `${server.host ?? server.label} · ${server.id} · ${server.transport === 'ssh' ? 'SSH' : 'HTTPS'}`
+}
+
 interface Pending {
   account: Account
   nonce?: string
-  initializing?: string
+  candidate?: string
   attempt?: string
+  verifying?: boolean
   opened?: boolean
 }
 
@@ -82,6 +88,14 @@ export function createRemoteLogin(id: string, proof: string, current: () => bool
   const release = (nonce: string) => {
     void post(nonce).catch(() => {})
   }
+  const verifyOwnership = (nonce: string) =>
+    management<{ owned?: unknown }>('/api/remote-login', {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+      headers: { 'x-chamber-instance': id, 'x-chamber-source': proof, 'x-chamber-login': 'verify:' + nonce },
+    })
 
   // Only cancel a host attempt created by this client. Revocation and timeouts
   // independently revoke the listener even when the renderer has disappeared.
@@ -99,26 +113,81 @@ export function createRemoteLogin(id: string, proof: string, current: () => bool
 
   function observe(attempt?: Attempt | null): void {
     const item = pending
-    if (!item?.attempt) {
-      // A fast host can already be waiting by the time startSignIn returns.
-      if (item?.nonce && attempt?.phase === 'initializing') item.initializing = attempt.id
+    if (!item || !attempt) return
+    if (item.attempt !== undefined) {
+      if (!current() || item.attempt !== attempt.id) return reset()
+      if (!inProgress(attempt)) {
+        // dsh publishes success before ending the HTTP callback. Let the one-shot
+        // listener finish that response instead of aborting it from the stream.
+        if (attempt.phase === 'succeeded') item.nonce = undefined
+        return reset(false)
+      }
+      if (attempt.phase !== 'waiting-browser' || item.opened) return
+      if (!attempt.authorizeUrl || !officialAuthorizeUrl(attempt.authorizeUrl)) {
+        reset()
+        publish('failed')
+        return
+      }
+      item.opened = true
+      item.account.open(attempt.authorizeUrl)
       return
     }
-    if (!current() || item.attempt !== attempt?.id) return reset()
+    if (item.candidate === undefined) return
+    if (!current()) return reset()
+    if (item.candidate !== attempt.id) {
+      if (inProgress(attempt)) {
+        item.candidate = undefined
+        publish('busy')
+      }
+      return
+    }
     if (!inProgress(attempt)) {
       // dsh publishes success before ending the HTTP callback. Let the one-shot
       // listener finish that response instead of aborting it from the stream.
       if (attempt.phase === 'succeeded') item.nonce = undefined
       return reset(false)
     }
-    if (attempt.phase !== 'waiting-browser' || item.opened) return
+    if (attempt.phase !== 'waiting-browser' || item.verifying === true) return
     if (!attempt.authorizeUrl || !officialAuthorizeUrl(attempt.authorizeUrl)) {
       reset()
       publish('failed')
       return
     }
-    item.opened = true
-    item.account.open(attempt.authorizeUrl)
+    item.verifying = true
+    void verifyAttempt(item, attempt)
+  }
+
+  async function verifyAttempt(item: Pending, attempt: Attempt): Promise<void> {
+    const nonce = item.nonce
+    if (nonce === undefined) return failCandidate(item, 'failed')
+    try {
+      const { owned } = await verifyOwnership(nonce)
+      if (pending !== item) return
+      if (!current()) return reset()
+      item.verifying = false
+      if (owned !== true) {
+        item.candidate = undefined
+        publish('busy')
+        return
+      }
+      if (!attempt.authorizeUrl || !officialAuthorizeUrl(attempt.authorizeUrl)) return failCandidate(item, 'failed')
+      item.attempt = attempt.id
+      item.opened = true
+      publish()
+      item.account.show(true)
+      item.account.open(attempt.authorizeUrl)
+    } catch (error) {
+      if (pending !== item) return
+      item.verifying = false
+      const status = (error as { status?: number } | null)?.status
+      failCandidate(item, status === 501 || status === 403 ? 'unsupported' : status === 409 ? 'busy' : 'failed')
+    }
+  }
+
+  function failCandidate(item: Pending, state: Prompt): void {
+    item.candidate = undefined
+    item.verifying = false
+    publish(state)
   }
 
   async function confirm(): Promise<void> {
@@ -144,25 +213,22 @@ export function createRemoteLogin(id: string, proof: string, current: () => bool
         return publish('busy')
       }
       const attempt = await account.request(origin)
-      // Require evidence of initialization during our request. The host can
-      // return another browser's waiting attempt instead of starting a new one.
-      const started =
-        attempt?.phase === 'initializing' || (attempt?.phase === 'waiting-browser' && item.initializing === attempt.id)
-      if (pending !== item) {
-        if (attempt?.id && started) void account.cancel(attempt.id).catch(() => {})
-        return
-      }
-      if (!attempt?.id || !started) {
+      if (pending !== item) return
+      // startSignIn creates a new attempt in the initializing phase and only that
+      // response can be ours; a waiting/exchanging/committing answer joined an
+      // existing attempt and must never be adopted or canceled here.
+      if (!attempt?.id || attempt.phase !== 'initializing') {
         reset()
         return publish(inProgress(attempt) ? 'busy' : 'failed')
       }
-      item.attempt = attempt.id
+      item.candidate = attempt.id
       if (!current()) return reset()
-      publish()
-      account.show(true)
       const latest = account.latest()
-      if (latest?.id === item.attempt || inProgress(latest)) observe(latest)
-      if (attempt.phase === 'waiting-browser' && latest?.phase === 'initializing') observe(attempt)
+      if (latest !== undefined && latest !== null && inProgress(latest) && latest.id !== item.candidate) {
+        reset()
+        return publish('busy')
+      }
+      if (latest?.id === item.candidate) observe(latest)
     } catch (error) {
       if (pending === item) {
         reset()

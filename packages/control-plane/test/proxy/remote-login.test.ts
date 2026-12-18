@@ -120,6 +120,42 @@ test('insecure HTTP, down links, same-id replacement, cancellation, expiry and s
   assert.equal(hits, 0)
 })
 
+test('ownership verification probes only the bound callback origin and never closes the listener', async t => {
+  const { proxy, post, begin } = await fixture(t)
+  let boundHost = ''
+  const seen: unknown[] = []
+  const host = await serve(t, (req, res) => {
+    seen.push([req.method, req.url, req.headers.host])
+    if (req.url?.startsWith('/oauth/callback') && req.headers.host === boundHost) {
+      if (req.url.includes('code=chamber-ownership-probe')) return void res.writeHead(400).end()
+      return void res.writeHead(302, success).end()
+    }
+    res.writeHead(404).end()
+  })
+  const mismatched = await serve(t, (_req, res) => {
+    res.writeHead(404).end()
+  })
+  proxy.registerTransport('dsh:probe', host, undefined, { transport: 'ssh', sourceFingerprint: proof })
+  proxy.registerTransport('dsh:other', mismatched, undefined, { transport: 'ssh', sourceFingerprint: proof })
+  const lease = await begin('dsh-probe')
+  boundHost = new URL(lease.origin).host
+  const verified = await post('dsh-probe', 'verify:' + lease.nonce)
+  assert.equal(verified.status, 200)
+  assert.deepEqual(await verified.json(), { owned: true })
+  assert.deepEqual(seen, [['GET', '/oauth/callback?code=chamber-ownership-probe&state=chamber-ownership-probe', boundHost]])
+  assert.equal((await post('dsh-probe', 'verify:wrong')).status, 409)
+  const callbackRes = await fetch(lease.origin + callback)
+  assert.equal(callbackRes.status, 200)
+  assert.equal((await post('dsh-probe', 'verify:' + lease.nonce)).status, 409)
+
+  const other = await begin('dsh-other')
+  const falseVerify = await post('dsh-other', 'verify:' + other.nonce)
+  assert.equal(falseVerify.status, 200)
+  assert.deepEqual(await falseVerify.json(), { owned: false })
+  // The listener survives a negative probe so its owner can release or reuse it.
+  assert.equal((await post('dsh-other', other.nonce)).status, 204)
+})
+
 test('authenticated SSH gateway probe, authority, private POST body, session renewal and old gateway refusal', async t => {
   const { proxy, post, begin } = await fixture(t)
   const seen: unknown[] = []
@@ -129,6 +165,7 @@ test('authenticated SSH gateway probe, authority, private POST body, session ren
     for await (const chunk of req) body += chunk
     seen.push([req.method, req.url, req.headers.host, req.headers['x-chamber-callback-port'], req.headers.cookie, body])
     if (req.method === 'HEAD') return void res.writeHead(204, enabled ? { 'x-chamber-remote-login': '1' } : {}).end()
+    if (body.includes('chamber-ownership-probe')) return void res.writeHead(400).end()
     res.writeHead(302, { location: 'https://untrusted.example/' }).end()
   })
   const options = { transport: 'ssh', sourceFingerprint: proof, authority: '127.0.0.1:3000' } as const
@@ -139,7 +176,11 @@ test('authenticated SSH gateway probe, authority, private POST body, session ren
   proxy.registerTransport(name, url, headers, options)
   assert.equal((await post('gateway-box')).status, 501)
   enabled = true
-  const { origin } = await begin('gateway-box')
+  const lease = await begin('gateway-box')
+  const { origin } = lease
+  const verified = await post('gateway-box', 'verify:' + lease.nonce)
+  assert.equal(verified.status, 200)
+  assert.deepEqual(await verified.json(), { owned: true })
   const renewed = { ...headers, cookie: 'dsh_gateway_session=renewed' }
   proxy.registerTransport(name, url, renewed, { ...options, renewGatewaySession: true })
   const response = await fetch(origin + callback)
@@ -148,6 +189,7 @@ test('authenticated SSH gateway probe, authority, private POST body, session ren
   assert.deepEqual(seen, [
     ['HEAD', '/chamber/oauth/callback', options.authority, undefined, headers.cookie, ''],
     ['HEAD', '/chamber/oauth/callback', options.authority, undefined, headers.cookie, ''],
+    ['POST', '/chamber/oauth/callback', options.authority, new URL(origin).port, headers.cookie, 'code=chamber-ownership-probe&state=chamber-ownership-probe'],
     ['POST', '/chamber/oauth/callback', options.authority, new URL(origin).port, renewed.cookie, callback.split('?')[1]],
   ])
 })

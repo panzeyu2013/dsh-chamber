@@ -18,7 +18,7 @@ The Gateway is launched separately as a server deployment. It manages its own lo
 
 - Use a Node.js version that satisfies `engines.node`. See `.nvmrc` for the recommended version. Node runs the TypeScript sources with native type stripping. [Version declaration](../package.json)
 - Use the pnpm version recorded in `packageManager`, and install Git. [Toolchain declaration](../package.json)
-- Building and testing the desktop shell: the macOS Swift leg requires macOS with Swift/Xcode; the Windows Electron leg requires Windows 11 x64, Node.js, and pnpm (the Electron binary is materialized on demand by `dev:desktop` / `build:desktop`, and Xcode is not required). The release workflow checks signing and notarization credentials for macOS / Windows. [Native environment and acceptance](./checklists/acceptance/gui-acceptance-checklist.md) · [Release checklist](./checklists/release/release-checklist.md) · [Windows design](./design/desktop/23-windows-support.md)
+- Building and testing the desktop shell: the macOS Swift leg requires macOS with Swift/Xcode; the Windows Electron leg requires Windows 11 x64, Node.js, and pnpm (the Electron binary is materialized on demand by `dev:desktop` / `build:desktop`, and Xcode is not required). The release workflow checks macOS signing and notarization credentials; Windows installers are currently unsigned (design 23 §6). [Native environment and acceptance](./checklists/acceptance/gui-acceptance-checklist.md) · [Release checklist](./checklists/release/release-checklist.md) · [Windows design](./design/desktop/23-windows-support.md)
 
 ### 2.2 Clone and install
 
@@ -98,7 +98,7 @@ codesign --verify --deep --strict macos/release/dsh-chamber.app
 
 These commands produce an ad-hoc signed `macos/release/dsh-chamber.app` for installed-build acceptance. Quit any instance using the same data directory, then open the artifact and check that the window and sidecar become ready. [Native acceptance](./checklists/acceptance/gui-acceptance-checklist.md)
 
-Package Windows Electron on Windows 11 x64; `beforePack` builds the sharedTexture/launcher artifacts and generates `resources/office-skills`, while `afterPack` verifies the asar payload, runtime, pnpm, and `office/SKILL.md`; the output is an NSIS installer plus `latest.yml` / `beta.yml` feeds, with formal signing and release legs defined by design 23 and the release checklist. [Packaging closure](./checklists/release/packaging-closure-checklist.md) · [design 23](./design/desktop/23-windows-support.md)
+Package Windows Electron on Windows 11 x64; `beforePack` builds the sharedTexture/launcher artifacts and generates `resources/office-skills`, while `afterPack` verifies the asar payload, runtime, pnpm, and `office/SKILL.md`; the output is an NSIS installer plus `latest.yml` / `beta.yml` feeds, with release policy and legs defined by design 23 and the release checklist. [Packaging closure](./checklists/release/packaging-closure-checklist.md) · [design 23](./design/desktop/23-windows-support.md)
 
 ```bash
 node packages/desktop/scripts/prepare-python-payload.mjs --target win-x64
@@ -106,11 +106,11 @@ pnpm run build:desktop
 pnpm --filter @dsh-chamber/desktop exec electron-builder --win --x64   # add --publish=never for a dry run
 ```
 
-The release procedure verifies distributable packages, Sparkle feeds, Windows NSIS installers and update feeds, signing, notarization, and release evidence. [Release checklist](./checklists/release/release-checklist.md)
+The release procedure verifies distributable packages, Sparkle feeds, Windows NSIS installers and update feeds, macOS signing and notarization, and release evidence. [Release checklist](./checklists/release/release-checklist.md)
 
 ## 5. CI & releases
 
-Select checks based on the changed surfaces before committing. Ordinary CI runs repository gates, package tests, type checks, and shared builds on Linux; `test-macos` (Release XCTest, directory lock, and bridge contract checks) on macOS; and `test-windows` (win32 contracts and Electron shell tests) plus `test-windows-pack` (NSIS packaging rehearsal) on Windows. The release workflow runs native sidecar assembly, the DMG round trip, Windows NSIS build, and signing / feed publishing. The gate registry defines the everyday verification modes. [Pre-commit verification](../CONTRIBUTING.md#提交前验证) · [CI workflow](../.github/workflows/ci.yml) · [Gate registry](../scripts/gates/registry/gate-surfaces.json)
+Select checks based on the changed surfaces before committing. Ordinary CI runs repository gates, package tests, type checks, and shared builds on Linux; `test-macos` (Release XCTest, directory lock, and bridge contract checks) on macOS; and `test-windows` (win32 contracts and Electron shell tests) plus `test-windows-pack` (NSIS packaging rehearsal) on Windows. The release workflow runs native sidecar assembly, the DMG round trip, the unsigned Windows NSIS build, macOS signing and notarization, and feed publishing. The gate registry defines the everyday verification modes. [Pre-commit verification](../CONTRIBUTING.md#提交前验证) · [CI workflow](../.github/workflows/ci.yml) · [Gate registry](../scripts/gates/registry/gate-surfaces.json)
 
 CI runs the Linux static and type checks, shared builds, and four package test shards in parallel. Package tests and remote-state acceptance use the same repository-relative path to assign files, so acceptance can reuse the result of a package test for the same file. In CI, `test-linux-build` builds the renderer once. Package test shards skip that step. Unsharded `tests` and `full` retain the build check. Run `node scripts/gates/runners/run-checks.mjs tests --remote-state --shard 1/4` to reproduce one CI shard or `pnpm run check:full` for full local verification. To measure CI duration, record the execution time of each job and find the critical path through their dependencies. [Runner](../scripts/gates/runners/run-checks.mjs)
 

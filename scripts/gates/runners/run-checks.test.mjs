@@ -275,6 +275,8 @@ test('a manifest child inherits --jobs and the repository bin path', async t => 
     test('child environment', () => {
       assert.equal(process.env.DSH_TEST_JOBS, '3')
       assert.equal(process.env.PATH.split(delimiter)[0], ${JSON.stringify(bin)})
+      assert.equal(process.env.NODE_TEST_CONTEXT, undefined)
+      assert.equal(process.env.NODE_TEST_WORKER_ID, undefined)
     })
   `)
   const success = { status: 0, signal: null, stdout: '', stderr: '' }

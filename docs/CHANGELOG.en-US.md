@@ -14,12 +14,12 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 ### Added
 
-- **Sign in to each remote instance with its own DeepSeek account.** Under More → Sign in in the sidebar, confirm the host and trust to start the instance’s own official web sign-in; authorization stays on that host. Leaving the current view or changing the source revokes pending requests. A signed-in account can view account details and sign out. Local sign-in is unchanged.
-- **A unified sidebar More menu.** Settings, account and sign-in entry points share one menu at the bottom of the sidebar. A signed-in account shows the current instance’s avatar and account name; collapsed, it shows only the icon or avatar. The update indicator appears beside the menu only when it is expanded.
+- **Sign in to each remote instance with its own DeepSeek account.** Only while an SSH or HTTPS connection is available and its identity matches, More → Sign in in the sidebar shows the hostname, instance ID and transport for confirmation; the instance then starts its own official web sign-in and authorization stays on that host. Offline sources and plaintext HTTP keep only More → Settings. Leaving the current view or changing the source revokes pending requests. A signed-in account can view account details and sign out. Local sign-in is unchanged.
+- **A unified sidebar More menu.** Settings, account, sign-in/sign-out and feedback entry points share one menu at the bottom of the sidebar; opening settings selects the current instance again. A signed-in account shows the current instance’s avatar and account name; collapsed, it shows only the icon or avatar. The update indicator appears beside the menu only when the sidebar is expanded.
 
 ### Changed
 
-- **Bundled dsh updated to `0.3.0-rc.4`.** Bash commands can now run without a `description` parameter, and terminal cards still render one-shot commands correctly.
+- **Bundled dsh updated to `0.3.0-rc.4`.** Bash calls can omit `description` at execution and replay time (the model tool schema still requires it); terminal cards recognise a one-shot command by an absolute `cwd` in the result and keep the generic result otherwise.
 - **Windows installers remain unsigned.** Windows installers for both stable and beta channels ship without publisher signing, so SmartScreen may warn that the publisher is unknown. macOS builds remain signed and notarized.
 
 ## [0.4.8-beta.1] - 2026-12-17

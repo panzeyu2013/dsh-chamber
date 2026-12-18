@@ -184,11 +184,12 @@ WS   /api/i/<id>/api/remote.mux    → 实例 WS  /api/remote.mux
 
 ### 3.5 远程登录回调
 
-[ADR-0011](../decisions/0011-trusted-remote-account-login.md) 允许两个桌面壳显式启用 `remoteAccountLogin`。本地 `GET /oauth/callback` 仍只到本地 dsh。远程登录由桌面控制面的 `POST /api/remote-login` 分配临时端口，独立网关和 CLI 默认不开启。请求的 Host、Origin 必须与当前页面回环地址和控制面监听端口一致，正文为空。打包的 Swift 页面使用 `localhost`，Windows 和开发态默认使用 `127.0.0.1`。`x-chamber-instance` 和 `x-chamber-source` 指定已注册的远端和来源指纹，`x-chamber-login` 取 `begin` 时返回临时 `origin` 与撤销用的 `nonce`，取该 nonce 时关闭对应监听。请求经过页面 HTTP 调度预算。
+[ADR-0011](../decisions/0011-trusted-remote-account-login.md) 允许两个桌面壳显式启用 `remoteAccountLogin`。本地 `GET /oauth/callback` 仍只到本地 dsh。远程登录由桌面控制面的 `POST /api/remote-login` 分配临时端口，独立网关和 CLI 默认不开启。请求的 Host、Origin 必须与当前页面回环地址和控制面监听端口一致，正文为空。打包的 Swift 页面使用 `localhost`，Windows 和开发态默认使用 `127.0.0.1`。`x-chamber-instance` 和 `x-chamber-source` 指定已注册的远端和来源指纹，`x-chamber-login` 取 `begin` 时返回临时 `origin` 与撤销用的 `nonce`，取该 nonce 时关闭对应监听；取 `verify:<nonce>` 时不关闭监听，向 Host 回调路径发送固定无效 code/state 的回调 Host 探测，仅当 Host 的回调处理器回答 400（其活动 attempt 的 callbackOrigin 与本监听 authority 相同）时返回 `200 {owned:true}`，其它应答或失败返回 `{owned:false}`/502，探测不携带凭据、不消耗授权且不记录参数。请求经过页面 HTTP 调度预算。
 
 - 每个健康连接同时只允许一次，全局最多四次，最长十分钟。同一进程内关闭的回调端口在原有效期内不会重新分配给另一请求。仅允许 SSH 或 HTTPS。网关另须有令牌或会话，并通过[能力探测](../gateway/17-server-side-gateway.md#6-单一公网请求策略)。同 ID 重新注册、撤销连接或关闭控制面会终止旧监听。网关会话原地续期时使用最新凭据。
 - 仅在 `127.0.0.1` 的系统分配端口接收 `GET /oauth/callback`，校验精确 Host、16 KiB 上限和唯一非空的 `code`、`state`。只转发这两项，丢弃浏览器 Cookie、认证头和多余参数。目标来自桌面注册表，转发时重新核对来源和健康状态。直连保留回调 Host，隧道沿用现有 TCP 或 Unix socket。网关按自身 authority 鉴权，已有 SPKI 固定值在发出凭据前验证。
 - 目标 dsh 负责 PKCE、state 校验、换取和保存授权。错误 state 的 400 不消耗监听。只把指向官方完成页的 302 视为成功。浏览器收到本地固定纯文本结果，远端响应体、Cookie 和重定向地址不会传给浏览器。错误日志不记录回调参数。授权页与完成页限定官方平台地址。
+- 所有权只由 Host 的回调 origin 绑定证明：客户端只有在确认返回的是新建的 `initializing` attempt、随后 `verify:<nonce>` 返回 `{owned:true}` 且授权页通过官方 URL 校验后才显示、打开或复制授权链接；加入既有 attempt、无法证明所有权或探测失败一律按忙碌/失败收口，不打开、不复制、不取消对方 attempt。未证明所有权的 attempt 不调用取消，由 Host 的尝试超时回收；已证明所有权的取消、离开当前视图或来源失效继续撤销请求并关闭监听。
 
 #### 被否方案
 

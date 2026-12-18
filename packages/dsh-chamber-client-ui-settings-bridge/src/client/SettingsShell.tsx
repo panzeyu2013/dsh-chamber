@@ -45,6 +45,7 @@ import { ConnectionsSection } from '@dsh-chamber/dsh-chamber-client-ui-settings-
 import { createWorkspacePickerSeat } from './workspace-picker-seat.ts'
 import { WorkspacePickerHost } from './WorkspacePickerPortal.tsx'
 import { RemoteLoginPrompt } from './RemoteLoginPrompt.tsx'
+import { launcherGateAvailable, remoteLoginPromptVisible } from './launcher-gate.ts'
 import { remoteLoginAvailable } from './remote-login.ts'
 import { GeneralView } from './GeneralView.tsx'
 import { CONNECTIONS_SECTION_ID, GENERAL_SECTION_ID, resolveActiveSection } from './nav-active.ts'
@@ -966,10 +967,14 @@ export function SettingsShell(props: SettingsShellProps) {
       return new Set([...previous, id])
     })
   }, [])
-  const openSection = useCallback((id: string) => {
-    setActiveId(id)
-    setOpen(true)
-  }, [])
+  const openSection = useCallback(
+    (id: string) => {
+      setSelectedId(defaultSelection(getServers(), chamberInstanceId))
+      setActiveId(id)
+      setOpen(true)
+    },
+    [chamberInstanceId],
+  )
   const openSettings = useCallback(
     (sectionId?: string) => {
       setSelectedId(defaultSelection(getServers(), chamberInstanceId))
@@ -995,8 +1000,14 @@ export function SettingsShell(props: SettingsShellProps) {
   const remoteLogin = ownFace?.remoteLogin
   const remoteReady = remoteLogin !== undefined && remoteLoginAvailable(ownServer, ownFace?.sourceFingerprint)
   const moreMenu = <MoreMenu wide={wide} t={t} openSettings={openSettings} />
+  const launcherReady = launcherGateAvailable({
+    slots: ownSlots !== undefined,
+    face: ownFace !== undefined,
+    local: chamberInstanceId === 'local',
+    remoteReady,
+  })
   const accountLauncher =
-    ownSlots !== undefined && ownFace !== undefined && (chamberInstanceId === 'local' || remoteReady) ? (
+    launcherReady && ownSlots !== undefined && ownFace !== undefined ? (
       <BridgeEntryBoundary containAll slotKey="settings.launcher" fallback={moreMenu}>
         <BridgeOutlet
           slots={ownSlots}
@@ -1017,9 +1028,11 @@ export function SettingsShell(props: SettingsShellProps) {
   return (
     <>
       <WorkspacePickerHost seat={workspacePicker} render={props.renderFactorySlot} />
-      {remoteReady && onboardingInActiveView && (
-        <RemoteLoginPrompt key={ownServer.sourceFingerprint} login={remoteLogin} server={ownServer} t={t} />
-      )}
+      {remoteLoginPromptVisible(remoteReady, onboardingInActiveView) &&
+        remoteLogin !== undefined &&
+        ownServer !== undefined && (
+          <RemoteLoginPrompt key={ownServer.sourceFingerprint} login={remoteLogin} server={ownServer} t={t} />
+        )}
       <div ref={triggerRow} className={clsx(css.triggerRow, !wide && css.railRow)}>
         {accountLauncher ?? moreMenu}
         {wide && <UpdateIndicator wide={wide} view={updateView} t={t} onOpen={openUpdateSection} />}

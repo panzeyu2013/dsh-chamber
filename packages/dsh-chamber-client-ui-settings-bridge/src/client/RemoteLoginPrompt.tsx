@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { Modal, RiskConfirmation } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SettingsBridgeKey } from '../locales.ts'
 import type { BridgeServerRow } from './bridge-servers.ts'
-import type { RemoteLogin } from './remote-login.ts'
+import { remoteLoginTarget, type RemoteLogin } from './remote-login.ts'
 
 interface PromptProps {
   login: RemoteLogin
@@ -41,7 +41,7 @@ function Confirm({ login, server, t, connecting }: PromptProps & { connecting: b
       title={t('remoteLoginTitle')}
       description={t('remoteLoginWarning', {
         name: server.label,
-        target: `${server.id} · ${server.transport === 'ssh' ? 'SSH' : 'HTTPS'}`,
+        target: remoteLoginTarget(server),
       })}
       acknowledgeLabel={t('remoteLoginTrust')}
       confirmLabel={t(connecting ? 'remoteLoginConnecting' : 'remoteLoginContinue')}

@@ -10,6 +10,7 @@ export interface ServerProjectionRow extends ServerSelectorRow {
   kind: 'local' | 'dsh' | 'gateway'
   transport: 'local' | 'ssh' | 'http'
   insecureHttp?: boolean
+  host?: string
   linkUp?: boolean
   linkState?: 'healthy' | 'suspect' | 'down' | null
   rawId?: string
@@ -44,6 +45,7 @@ export function serverProjectionSignature(rows: readonly ServerProjectionRow[]):
       kind: row.kind,
       transport: row.transport,
       insecureHttp: row.insecureHttp ?? null,
+      host: row.host ?? null,
       linkUp: row.linkUp ?? null,
       linkState: row.linkState ?? null,
       rawId: row.rawId ?? null,

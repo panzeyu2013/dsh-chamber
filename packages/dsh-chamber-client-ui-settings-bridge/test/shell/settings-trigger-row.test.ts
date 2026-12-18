@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts';
 import { en, zh } from '../../src/locales.ts';
+import { launcherGateAvailable, remoteLoginPromptVisible } from '../../src/client/launcher-gate.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const readClient = (name: string): string => readFileSync(path.resolve(here, '../../src/client', name), 'utf8');
@@ -92,11 +93,12 @@ test('⟨P05⟩ CSS：技术详情 details/pre 行内样式存在（P05 组件�
 });
 
 test('the launcher uses its own source and gates remote login on a matching controller and active view', () => {
-  assert.match(shell, /ownSlots !== undefined && ownFace !== undefined && \(chamberInstanceId === 'local' \|\| remoteReady\)/u)
+  assert.match(shell, /const launcherReady = launcherGateAvailable\(\{/u)
   assert.match(shell, /const ownServer = servers\.find\(server => server\.id === chamberInstanceId\)/u)
   assert.match(shell, /remoteLogin !== undefined && remoteLoginAvailable\(ownServer, ownFace\?\.sourceFingerprint\)/u)
-  assert.match(shell, /remoteReady && onboardingInActiveView && \(\s*<RemoteLoginPrompt/u)
+  assert.match(shell, /remoteLoginPromptVisible\(remoteReady, onboardingInActiveView\) &&[\s\S]*?<RemoteLoginPrompt/u)
   assert.match(shell, /const openSettings = useCallback\(\s*\(sectionId\?: string\) => \{\s*setSelectedId\(defaultSelection\(getServers\(\), chamberInstanceId\)\)/u)
+  assert.match(shell, /const openSection = useCallback\(\s*\(id: string\) => \{\s*setSelectedId\(defaultSelection\(getServers\(\), chamberInstanceId\)\)\s*setActiveId\(id\)\s*setOpen\(true\)\s*\},\s*\[chamberInstanceId\],?\s*\)/u)
   // openOnboarding closes the panel and requests the named step, which mounts
   // even when the blank-session automatic stage is closed; completion clears it.
   assert.match(shell, /const openOnboarding = useCallback\(\(id: string\) => \{[\s\S]*?setOpen\(false\)[\s\S]*?setRequestedOnboarding\(id\)[\s\S]*?\}, \[\]\)/);
@@ -106,4 +108,23 @@ test('the launcher uses its own source and gates remote login on a matching cont
   // The launcher receives the official owner share (settingsOpen/openSettings/openOnboarding).
   assert.match(shell, /ownerProps=\{\{[\s\S]*?wide,[\s\S]*?settingsOpen: open,[\s\S]*?openSettings,[\s\S]*?openOnboarding,[\s\S]*?\}\}/);
   assert.equal((shell.match(/slotKey="settings\.launcher"/gu) ?? []).length, 2, 'boundary + outlet at the same single render site');
+});
+
+test('the launcher and remote-login gates match their full input truth tables', () => {
+  for (const slots of [false, true])
+    for (const face of [false, true])
+      for (const local of [false, true])
+        for (const remoteReady of [false, true])
+          assert.equal(
+            launcherGateAvailable({ slots, face, local, remoteReady }),
+            slots && face && (local || remoteReady),
+            JSON.stringify({ slots, face, local, remoteReady }),
+          );
+  for (const remoteReady of [false, true])
+    for (const onboardingInActiveView of [false, true])
+      assert.equal(
+        remoteLoginPromptVisible(remoteReady, onboardingInActiveView),
+        remoteReady && onboardingInActiveView,
+        JSON.stringify({ remoteReady, onboardingInActiveView }),
+      );
 });

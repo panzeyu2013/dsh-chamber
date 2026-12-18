@@ -39,7 +39,7 @@ macOS 上的 `tests` 和 `full` 包含 Swift Release XCTest、Darwin 目录锁�
 | 本地迭代与提交 | 单包用 `pnpm --filter <pkg> run test`，Swift 用 `pnpm run test:swift`。按改动面补 `check:static`、`check:typecheck` 或其他聚焦复现。纯文档走 [文档验证](./docs/AGENTS.md#5-文档变更流程)。 |
 | 推送代码前 | 在最终改动上完成 `pnpm run check:full`。静态、类型、脚本单测和包测试共用并发池。macOS 还跑 Release XCTest、Darwin 目录锁与 renderer 校验；Windows 还跑 win32 平台门与 Electron 壳测试。 |
 | Push / PR CI | Linux 跑仓库门、包测试、类型检查与共享构建。一个 macOS 作业跑 Release XCTest、目录锁和桥接契约；一个 Windows 作业跑 `test-windows`（win32 合约与 Electron 壳测试）与 `test-windows-pack`（NSIS 打包排练）。纯文档改动由分类器选择文件检查。 [CI 配置](./.github/workflows/ci.yml) |
-| 发布 | 核对同一 SHA 的普通 CI 证据。发版和发版 dry run 执行 `pnpm run test:macos`（含真实 DMG 往返），组装 .app 与 Windows NSIS 安装包，验证包内 Node、sidecar 启动、Web 资源与 Windows `app-update.yml` / feed。正式发布继续验证 macOS 签名、公证和 Sparkle 更新源，以及 Windows Authenticode 签名与 `latest.yml` / `beta.yml`。 [发布清单](./docs/checklists/release/release-checklist.md) |
+| 发布 | 核对同一 SHA 的普通 CI 证据。发版和发版 dry run 执行 `pnpm run test:macos`（含真实 DMG 往返），组装 .app 与 Windows NSIS 安装包，验证包内 Node、sidecar 启动、Web 资源与 Windows `app-update.yml` / feed。正式发布继续验证 macOS 签名、公证和 Sparkle 更新源；Windows 稳定版与 beta 均免签（恢复 Authenticode 签名需显式修改工作流，见 [design 23](./docs/design/desktop/23-windows-support.md) §6），发布仍校验 `latest.yml` / `beta.yml` 更新源。 [发布清单](./docs/checklists/release/release-checklist.md) |
 
 用 `--list` 查看某个模式的覆盖，用 `--jobs N` 限制并发。macOS 本地完整检查按 XCTest 类分片时，核对每个发现的用例都执行一次，并在原生测试完成后把并发名额还给文件池。容量足够时，上游类型基线和变换图各占一个名额并行校验。renderer 的构建输入和产物摘要一致时可复用，`--fresh` 强制重建，CI 始终重建。
 

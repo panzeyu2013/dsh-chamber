@@ -1,8 +1,10 @@
 /**
  * Settings bridge server roster: the renderer-published chamberBridge projection —
  * the same non-secret source the sidebar and App layer consume (id / authoritative
- * sourceFingerprint / kind / label / connected / phase). No tunnel URLs, no SSH
- * material ever cross this module. The face resolves the real sidebar `shared`
+ * sourceFingerprint / kind / host / label / connected / phase). No tunnel URLs,
+ * credentials or SSH material (keys, passwords, tokens) ever cross this module;
+ * the configured non-secret host is displayed by the remote-login confirmation
+ * (design 15). The face resolves the real sidebar `shared`
  * source; no handwritten ambient mirror is kept.
  */
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core'

@@ -19,8 +19,7 @@ export type { ChamberServerWorkspace } from './aggregate-types.ts'
 
 assertSingletonModule('aggregate-store')
 
-/** deriveServers uses unknown for a missing status projection. Keep it distinct
- * from a deliberate disconnect (idle) in the sidebar and accessibility labels. */
+/** deriveServers uses unknown for a missing status projection; keep it distinct from a deliberate disconnect (idle). */
 export const SOURCE_PHASE_UNKNOWN = 'unknown'
 
 /** Fail-closed validation for the immutable Context proof bound by shell.ts. */
@@ -44,6 +43,7 @@ export interface ChamberServerAggregate {
   insecureHttp?: boolean
   /** Registry identity used by desktop IPC. Never derive it by slicing a source-id prefix. */
   rawId?: string
+  /** Non-secret configured remote host (design 15 remote-login confirmation). */ host?: string
   label: string
   /** Local: dsh ready; remote: tunnel phase ready; gateway: tunnel ready AND the managed dsh is not terminal-down. */
   connected: boolean
