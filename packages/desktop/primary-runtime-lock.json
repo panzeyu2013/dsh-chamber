@@ -1,7 +1,7 @@
 {
   "provenance": {
     "structure": "vendor/harness-checkout/scripts/primary-runtime/lock.json（上游 dsh 的同名锁：nodeVersion/pythonVersion/pythonRelease/targets[]/wheels[]/pythonPackages 字段名逐一对齐）",
-    "upstreamCommit": "181d6850adc0aee018af2e4d66def7f42f23e3be",
+    "upstreamCommit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
     "node": "nodeVersion/targets.mac-arm64.nodeSha256 镜像上游 pin 的 scripts/primary-runtime/lock.json（sha256 逐字取自上游锁：nodejs.org/dist/v24.22.3/SHASUMS256.txt）；Swift sidecar 与托管 dsh 直接使用 payload 的 node（sidecar 不再自带独立 Node，也不再有 build-sidecar 的 PINNED_NODE_SHA256 第二来源）。pin 升级时本锁与上游锁同批移动（scripts/release/preflight/verify-pin-alignment.mjs 校验）；本仓相对上游只收窄 targets（见 provenance.targets）",
     "python": "pythonVersion/pythonRelease/pythonTarget/pythonSha256/wheels 镜像上游同 commit 的锁（astral-sh/python-build-standalone release 20260901，同一构件坐标）；本仓尚未联网重下核对——首次真实构建腿会按此 sha256 fail-closed",
     "targets": "只登记本仓真实出货的平台：darwin arm64（macOS Swift sidecar）与 win-x64（Windows Electron；design 23 / ADR-0007）。linux 与 mac-x64 未列入：Linux Electron 已彻底移除（Electron 仅 Windows；ADR-0009），macOS 仅 Swift arm64。win-x64 的 nodeArchive/nodeSha256/pythonTarget/pythonSha256/wheels 逐字镜像上游 pin 锁（vendor/harness-checkout/scripts/primary-runtime/lock.json），本次未联网独立下载复核字节；首次真实 Windows 构建腿按 sha256 fail-closed",

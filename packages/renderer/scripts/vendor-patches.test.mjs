@@ -6629,6 +6629,11 @@ test('official web account login closure keeps automatic onboarding local and us
     `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.models.sign-in'`,
     `ctx.get('chamberRemoteLogin', false)`,
     `login?.observe(view.attempt)`,
+    `const shareAuthorizeUrl = chamberAccountLocal || !attempt?.authorizeUrl ||`,
+    `(login?.owns(attempt.id) && login.officialAuthorizeUrl(attempt.authorizeUrl))`,
+    `const { authorizeUrl: _authorizeUrl, ...attemptWithoutAuthorizeUrl } = attempt`,
+    `if (!shareAuthorizeUrl && attempt !== null) {`,
+    `cancelSignIn(id as Parameters<typeof ctx.remote.account.cancelSignIn>[0])`,
     `chamberRemoteLogin()?.reset()`,
     `if (!chamberAccountLocal && !login?.owns(id)) return`,
     `if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => {`,
@@ -6640,6 +6645,8 @@ test('official web account login closure keeps automatic onboarding local and us
     `openChamberAuthorizeUrl(view)`,
   ]) assert.ok(accountPatched.code.includes(marker), marker)
   assert.ok(!accountPatched.code.includes(`if (chamberAccountLocal) ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher'`))
+  assert.ok(!accountPatched.code.includes('authorizeUrl: undefined'),
+    'exactOptionalPropertyTypes: the patch omits the key instead of assigning undefined')
   const newline = String.fromCharCode(10)
   const gateLines = accountPatched.code.split(newline).filter(line =>
     line.includes(`const chamberInstanceId = ctx.get('chamberInstanceId', false)`) || line.includes(`const chamberAccountLocal =`))
@@ -6668,6 +6675,7 @@ test('Chamber local sign-in requests the Web callback, opens each attempt once a
   const makeHarness = (code, instanceId, login) => {
     const calls = []
     const opened = []
+    const cancelled = []
     const openFrame = code.includes('const openChamberAuthorizeUrl') ? evaluateSlice(code, {
       from: '  const openedAuthorizeAttempts',
       to: '\n  const listeners =',
@@ -6696,11 +6704,14 @@ test('Chamber local sign-in requests the Web callback, opens each attempt once a
           remote: { account: { startSignIn: async (...args) => {
             calls.push(args)
             return { ok: true, value: view }
+          }, cancelSignIn: async (...args) => {
+            cancelled.push(args)
+            return { ok: true, value: view }
           } } },
         },
       },
     })
-    return { start, calls, opened, openFrame, setView: next => { view = next } }
+    return { start, calls, opened, cancelled, openFrame, setView: next => { view = next } }
   }
 
   const hostSource = readFileSync(new URL(
@@ -6757,6 +6768,8 @@ test('Chamber local sign-in requests the Web callback, opens each attempt once a
   const destination = 'https://platform.deepseek.com/dsh/authorize?id=mine'
   account.open(destination)
   assert.deepEqual(approved.opened, [[destination, '_blank', 'noopener,noreferrer']])
+  await account.cancel('mine')
+  assert.deepEqual(approved.cancelled, [['mine']], 'the source-bound controller forwards the Host attempt id unchanged')
 
   for (const id of ['ssh-box', 'http-box', undefined]) {
     const remote = makeHarness(patched.code, id)
@@ -6765,6 +6778,126 @@ test('Chamber local sign-in requests the Web callback, opens each attempt once a
     assert.deepEqual(remote.calls, [])
     assert.deepEqual(remote.opened, [])
   }
+})
+
+test('the account stream strips foreign authorize URLs and the account cancel path guards ownership', async () => {
+  const source = readFileSync(FILES.account, 'utf8')
+  const patched = applyVendorPatches(IDS.accountReal, source)
+  assert.ok(patched)
+  const official = 'https://platform.deepseek.com/dsh/authorize?attempt=owned'
+  const attempt = { id: 'owned', phase: 'waiting-browser', authorizeUrl: official }
+  const view = { status: 'credential-stored', links: { usageUrl: 'usage', topUpUrl: 'top-up' }, attempt }
+
+  const streamDisplay = ({ local, attempt: inputAttempt, login }) => {
+    const published = []
+    const opened = []
+    const observed = []
+    const updated = []
+    const frameView = { ...view, attempt: inputAttempt }
+    const display = evaluateSlice(patched.code, {
+      from: '        const login = chamberRemoteLogin()',
+      to: '        frame.accept()',
+      binding: 'display',
+      params: {
+        chamberRemoteLogin: () => login,
+        chamberAccountLocal: local,
+        latestRemoteAttempt: undefined,
+        snapshot: {},
+        view: frameView,
+        publish: value => published.push(value),
+        openChamberAuthorizeUrl: value => opened.push(value),
+        browser: { update: value => updated.push(value) },
+      },
+    })
+    return { display, published, opened, observed, updated, view: frameView }
+  }
+  const makeLogin = ({ owned = false, officialUrl = true, observed = [] } = {}) => ({
+    owns: id => owned && id === 'owned',
+    officialAuthorizeUrl: url => officialUrl && url === official,
+    observe: value => observed.push(value),
+  })
+
+  const local = streamDisplay({ local: true, attempt, login: undefined })
+  assert.equal(local.display, local.view, 'local sources keep the official authorize URL')
+  assert.deepEqual(local.published[0].view, local.view)
+  assert.equal(local.opened[0], local.view)
+  assert.equal(local.updated[0], local.view)
+
+  const withoutUrl = streamDisplay({ local: false, attempt: { id: 'owned', phase: 'initializing' }, login: undefined })
+  assert.equal(withoutUrl.display, withoutUrl.view)
+  assert.equal(withoutUrl.opened[0], withoutUrl.view)
+  assert.equal(withoutUrl.updated[0], withoutUrl.view)
+
+  const ownedOfficialObserved = []
+  const ownedOfficial = streamDisplay({ local: false, attempt, login: makeLogin({ owned: true, observed: ownedOfficialObserved }) })
+  assert.equal(ownedOfficial.display, ownedOfficial.view, 'the owned official attempt stays visible')
+  assert.equal(ownedOfficialObserved[0], attempt)
+  assert.equal(ownedOfficial.opened[0], ownedOfficial.view)
+
+  for (const [name, loginSpec] of [
+    ['owned non-official', { owned: true, officialUrl: false }],
+    ['foreign official', { owned: false, officialUrl: true }],
+    ['foreign non-official', { owned: false, officialUrl: false }],
+  ]) {
+    const observed = []
+    const stripped = streamDisplay({ local: false, attempt, login: makeLogin({ ...loginSpec, observed }) })
+    assert.notEqual(stripped.display, stripped.view, name)
+    assert.equal('authorizeUrl' in stripped.display.attempt, false, name + ': the key is omitted')
+    assert.equal(stripped.display.attempt.authorizeUrl, undefined, name)
+    assert.equal(stripped.view.attempt.authorizeUrl, official, name + ': the original view is untouched')
+    assert.equal(stripped.opened[0], stripped.view, name + ': open helper receives the original view')
+    assert.equal(stripped.updated[0], stripped.view, name + ': the controller observes the original view')
+    assert.equal(observed[0], attempt, name + ': the controller observes the original attempt')
+  }
+  const noController = streamDisplay({ local: false, attempt, login: undefined })
+  assert.equal('authorizeUrl' in noController.display.attempt, false, 'no controller cannot authorize a remote attempt')
+
+  const cancellable = patched.code.replace('    async cancel(id) {', '    async function cancel(id) {')
+    .replace('      } finally { if (login?.owns(id)) login.reset(false) }\n    },', '      } finally { if (login?.owns(id)) login.reset(false) }\n    }')
+  const makeCancel = ({ local, ownedIds = [], loginPresent = true, result = { ok: true } }) => {
+    const calls = []
+    const resets = []
+    const login = loginPresent ? {
+      owns: id => ownedIds.includes(id),
+      reset: value => { resets.push(value) },
+    } : undefined
+    const cancel = evaluateSlice(cancellable, {
+      from: '    async function cancel(id) {',
+      to: '\n    async hasRunningAccountTasks()',
+      binding: 'cancel',
+      params: {
+        chamberAccountLocal: local,
+        chamberRemoteLogin: () => login,
+        ctx: { remote: { account: { cancelSignIn: async (...args) => { calls.push(args); return result } } } },
+      },
+    })
+    return { cancel, calls, resets }
+  }
+
+  const localCancel = makeCancel({ local: true, loginPresent: false })
+  await localCancel.cancel('local-id')
+  assert.deepEqual(localCancel.calls, [['local-id']])
+  assert.deepEqual(localCancel.resets, [])
+
+  const ownedCancel = makeCancel({ local: false, ownedIds: ['owned'] })
+  await ownedCancel.cancel('owned')
+  assert.deepEqual(ownedCancel.calls, [['owned']], 'the ownership guard forwards the id unchanged')
+  assert.deepEqual(ownedCancel.resets, [false], 'an owned cancel resets the controller without cancelling again')
+
+  for (const [name, options] of [
+    ['foreign id', { local: false, ownedIds: [] }],
+    ['missing controller', { local: false, loginPresent: false }],
+  ]) {
+    const guarded = makeCancel(options)
+    await guarded.cancel('owned')
+    assert.deepEqual(guarded.calls, [], name + ': the Host cancel RPC is not called')
+    assert.deepEqual(guarded.resets, [], name + ': the controller is not reset')
+  }
+
+  const failing = makeCancel({ local: false, ownedIds: ['owned'], result: { ok: false } })
+  await assert.rejects(failing.cancel('owned'), /account cancel failed/)
+  assert.deepEqual(failing.calls, [['owned']])
+  assert.deepEqual(failing.resets, [false], 'the finally path resets only an owned attempt')
 })
 
 test('F17 ui-file-drag adds the local sourceId only to native resource requests from the local instance', async () => {

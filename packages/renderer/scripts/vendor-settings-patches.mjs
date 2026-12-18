@@ -194,9 +194,16 @@ export const accountPatch = Object.freeze({
         // Never expose another client's authorization link through AccountSection
         // or SignInDialog. The user may copy only this attempt's verified URL.
         if (!chamberAccountLocal) latestRemoteAttempt = view.attempt
-        const display = chamberAccountLocal || !view.attempt?.authorizeUrl ||
-          (login?.owns(view.attempt.id) && login.officialAuthorizeUrl(view.attempt.authorizeUrl))
-          ? view : { ...view, attempt: { ...view.attempt, authorizeUrl: undefined } }
+        const attempt = view.attempt
+        const shareAuthorizeUrl = chamberAccountLocal || !attempt?.authorizeUrl ||
+          (login?.owns(attempt.id) && login.officialAuthorizeUrl(attempt.authorizeUrl))
+        let display = view
+        if (!shareAuthorizeUrl && attempt !== null) {
+          // exactOptionalPropertyTypes: omit authorizeUrl instead of assigning undefined.
+          const { authorizeUrl: _authorizeUrl, ...attemptWithoutAuthorizeUrl } = attempt
+          void _authorizeUrl
+          display = { ...view, attempt: attemptWithoutAuthorizeUrl }
+        }
         publish({ ...snapshot, view: display, details: undefined, avatar: undefined, failed: false })
         openChamberAuthorizeUrl(view)
         login?.observe(view.attempt)
@@ -223,7 +230,8 @@ export const accountPatch = Object.freeze({
             if (!result.ok) throw new Error('account start failed')
             return result.value.attempt
           },
-          cancel: (id: string) => ctx.remote.account.cancelSignIn(id),
+          // Chamber's source-bound controller holds the Host attempt id as a string.
+          cancel: (id: string) => ctx.remote.account.cancelSignIn(id as Parameters<typeof ctx.remote.account.cancelSignIn>[0]),
           open: (url: string) => {
             try {
               const destination = authorizeUrlWithTheme(url, ctx.theme.getTheme().active.colorScheme)
