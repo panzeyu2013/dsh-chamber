@@ -1,7 +1,7 @@
 {
   "name": "@dsh-chamber/dsh-chamber-client-ui-browser",
   "description": "Chamber remote-browser client plugin (design 28 v3, ADR-0004): upstream @deepseek-ai/dsh-client-ui-sidebar-browser chrome/address/history/store on the desktop shells' native guest carrier (macOS Swift: one child WKWebView guest per tab; Windows Electron: one child WebContentsView guest per tab), acquired only through the shared `browser` bridge (registered on both sides, not in bridge-swift-only-additions.json). The iframe carrier is retired. The ONLY behavior difference is the SSH reverse proxy: an SSH source's remote loopback target attaches the per-source forward lease and main loads the composed alias URL (the bar/history keep the logical URL; the external exit uses the alias, disabled while resolving/failing); other http(s) loads directly",
-  "version": "0.4.8-beta.1",
+  "version": "0.4.8-beta.2",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

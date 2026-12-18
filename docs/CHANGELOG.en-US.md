@@ -10,6 +10,18 @@ Release artifacts and per-release notes also live on the GitHub Releases page
 
 > 中文版: [CHANGELOG.md](../CHANGELOG.md)
 
+## [0.4.8-beta.2] - 2026-12-18
+
+### Added
+
+- **Sign in to each remote instance with its own DeepSeek account.** Under More → Sign in in the sidebar, confirm the host and trust to start the instance’s own official web sign-in; authorization stays on that host. Leaving the current view or changing the source revokes pending requests. A signed-in account can view account details and sign out. Local sign-in is unchanged.
+- **A unified sidebar More menu.** Settings, account and sign-in entry points share one menu at the bottom of the sidebar. A signed-in account shows the current instance’s avatar and account name; collapsed, it shows only the icon or avatar. The update indicator appears beside the menu only when it is expanded.
+
+### Changed
+
+- **Bundled dsh updated to `0.3.0-rc.4`.** Bash commands can now run without a `description` parameter, and terminal cards still render one-shot commands correctly.
+- **Windows installers remain unsigned.** Windows installers for both stable and beta channels ship without publisher signing, so SmartScreen may warn that the publisher is unknown. macOS builds remain signed and notarized.
+
 ## [0.4.8-beta.1] - 2026-12-17
 
 ### Added
