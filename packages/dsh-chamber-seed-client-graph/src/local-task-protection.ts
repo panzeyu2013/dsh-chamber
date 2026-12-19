@@ -4,6 +4,7 @@ import { installDesktopQuitInspection, installDesktopUpdateTaskControl } from '.
 import {
   isLocalTaskLockAction,
   isLocalTaskRequest,
+  LOCAL_HOST_SHUTDOWN_TIMEOUT_MS,
   LOCAL_TASK_LOCK_LEASE_MS,
   LOCAL_TASK_PROTECTION,
   type LocalShutdownComplete,
@@ -13,6 +14,9 @@ import {
 // dsh can exit(0) inside shutdown on disposal failure or timeout. Only a
 // completed shutdown gets a receipt, flushed before disconnecting the IPC pipe.
 async function shutdownHost(shutdown: () => Promise<void>, reply: LocalShutdownComplete): Promise<void> {
+  // Bound both teardown stages even if the parent disappears during disposal.
+  // Every path below exits the process, including a failed IPC flush.
+  setTimeout(() => process.exit(1), LOCAL_HOST_SHUTDOWN_TIMEOUT_MS)
   await shutdown()
   const send = process.send?.bind(process)
   if (process.connected && send) {

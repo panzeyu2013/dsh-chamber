@@ -12,7 +12,7 @@ import { isManagedProfileDirectory, recoverLocalProfile } from '../../local-prof
 import { createLocalRecoveryDiagnostics, recordLocalPluginOperation } from '../../local-recovery-diagnostics.ts'
 import { LOCAL_PLUGIN_OPERATION } from '@dsh-chamber/dsh-chamber-wire/local-plugin-operation'
 import { describeLocalHostFailure, LOCAL_HOST_DIAGNOSTIC } from '@dsh-chamber/dsh-chamber-wire/local-host-diagnostic'
-import { LOCAL_TASK_PROTECTION } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
+import { LOCAL_HOST_SHUTDOWN_TIMEOUT_MS, LOCAL_TASK_PROTECTION } from '@dsh-chamber/dsh-chamber-wire/local-task-protection'
 import type { PlaneHandle } from '@dsh-chamber/control-plane'
 
 const manifest = '{"name":"web","dependencies":{"@test/third-party":"1.0.0"},"dsh":{"profile":{"bundles":["@test/third-party"],"custom":true}}}\n'
@@ -263,27 +263,50 @@ test('the installed launcher acknowledges only a locked, completed profile shutd
   const { cli, dsh, launcher, home } = launcherFixture(t)
   const seed = new URL('../../../dsh-chamber-seed-client-graph/src/local-host-lifecycle.mjs?seed', import.meta.url)
   writeFileSync(join(dsh, 'profile.js'), `
+    import { mock } from 'node:test'
     import { installLocalHostLifecycle } from ${JSON.stringify(seed.href)}
     export function runProfile() {
+      mock.timers.enable({ apis: ['setTimeout'] })
       const disposers = []
+      const mode = process.env.PROFILE_SHUTDOWN_MODE
+      const pluginMs = 5600
+      let draining
+      const include = {
+        options: { name: mode === 'other' ? 'other' : 'cordis:include' },
+        fiber: { dispose() {
+          if (mode === 'other') throw new Error('unrelated entry')
+          return draining ??= new Promise(resolve => setImmediate(resolve)).then(() => {
+            for (const dispose of disposers) dispose()
+            mock.timers.tick(pluginMs)
+            if (mode === 'reject') throw new Error('plugin cleanup failed')
+          })
+        } },
+      }
       const ctx = {
         effect(fn) { disposers.push(fn()) },
-        get() { return { list: () => [] } },
+        get(name) {
+          if (name === 'loader') return mode === 'legacy' ? undefined : { store: { include } }
+          return { list: () => [] }
+        },
         on(event) { if (event === 'plugin-manager/operation') process.send('ready') },
       }
-      if (process.env.SEED_FIRST === '1') installLocalHostLifecycle(ctx)
+      if (mode !== 'safe') installLocalHostLifecycle({ ...ctx, get: () => ({ list: () => [] }) })
       return { ctx, shutdown: { async shutdown(code) {
-        for (const dispose of disposers) dispose()
-        if (process.env.FAIL_DISPOSE === '1') process.exit(0)
-        await new Promise(resolve => setImmediate(resolve))
-        process.send({ disposed: code })
+        // dsh starts its five-second force-exit timer on entry to shutdown().
+        const cutoff = setTimeout(() => process.exit(0), 5000)
+        if (mode !== 'legacy' && mode !== 'other') await include.fiber.dispose().catch(() => {})
+        // The remaining root cleanup must fit in the same budget as the plugin.
+        if (mode === 'timeout') mock.timers.tick(${LOCAL_HOST_SHUTDOWN_TIMEOUT_MS} - pluginMs)
+        clearTimeout(cutoff)
+        if (mode === 'failure') process.exit(0)
+        await new Promise(resolve => process.send({ disposed: code }, resolve))
       } } }
     }
   `)
-  for (const mode of ['seed', 'safe', 'failure']) {
+  for (const mode of ['seed', 'safe', 'legacy', 'other', 'failure', 'reject', 'timeout']) {
     const child = fork(launcher, [cli, '--profile', 'web'], {
       silent: true, execArgv: [],
-      env: { ...process.env, DSH_HOME: home, SEED_FIRST: mode === 'safe' ? '0' : '1', FAIL_DISPOSE: mode === 'failure' ? '1' : '0' },
+      env: { ...process.env, DSH_HOME: home, PROFILE_SHUTDOWN_MODE: mode },
     })
     t.after(() => { if (child.connected) child.kill() })
     const messages: unknown[] = []
@@ -300,10 +323,10 @@ test('the installed launcher acknowledges only a locked, completed profile shutd
       } else messages.push(value)
     })
     const [code] = await once(child, 'close', { signal: t.signal })
-    assert.equal(code, 0)
-    assert.deepEqual(messages, mode === 'failure' ? [] : [
-      { disposed: 0 }, { ...request, action: 'shutdown-complete' },
-    ])
+    assert.equal(code, mode === 'reject' || mode === 'timeout' ? 1 : 0, mode)
+    if (mode === 'failure' || mode === 'timeout') assert.deepEqual(messages, [], mode)
+    else if (mode === 'reject') assert.deepEqual(messages, [{ disposed: 0 }], mode)
+    else assert.deepEqual(messages, [{ disposed: 0 }, { ...request, action: 'shutdown-complete' }], mode)
   }
 })
 

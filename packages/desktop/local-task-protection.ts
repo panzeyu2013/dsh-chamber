@@ -66,12 +66,18 @@ function requestTasks(
   })
 }
 
+interface ShutdownResult {
+  confirmed: boolean
+  acknowledged: boolean
+  elapsedMs: number
+}
+
 // Group disappearance, Node's exit event and the last buffered IPC message can
 // arrive in different orders. A zero exit alone can also mean failed disposal.
-function requestShutdown(child: ChildProcess, lease: string): Promise<boolean> {
-  if (!child.connected) return Promise.resolve(false)
+function requestShutdown(child: ChildProcess, lease: string): Promise<ShutdownResult> {
+  if (!child.connected) return Promise.resolve({ confirmed: false, acknowledged: false, elapsedMs: 0 })
   const id = randomUUID()
-  const deadline = performance.now() + LOCAL_HOST_SHUTDOWN_TIMEOUT_MS
+  const started = performance.now()
   return new Promise(resolve => {
     let acknowledged = false
     function finish(ok: boolean) {
@@ -79,7 +85,8 @@ function requestShutdown(child: ChildProcess, lease: string): Promise<boolean> {
       child.off('message', receive)
       child.off('exit', checkExit)
       child.off('disconnect', disconnected)
-      resolve(ok && performance.now() < deadline)
+      const elapsedMs = performance.now() - started
+      resolve({ confirmed: ok && elapsedMs < LOCAL_HOST_SHUTDOWN_TIMEOUT_MS, acknowledged, elapsedMs })
     }
     function checkExit() {
       if (child.signalCode !== null || (child.exitCode !== null && child.exitCode !== 0)) finish(false)
@@ -246,7 +253,7 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
       const attempt: Preparation = { token, cancelled: false }
       preparing = attempt
       let stopped = false
-      let completed: Promise<boolean> | undefined
+      let completed: Promise<ShutdownResult> | undefined
       try {
         if (host !== null) {
           const facts = await requestTasks(host.child, accepted.action === 'quit' ? 'lock-quit' : 'lock', token)
@@ -275,9 +282,17 @@ export function createLocalTaskProtection(getPlane: () => PlaneHandle | null) {
         } catch {
           throw new Error('update-tasks-stop-unproven')
         }
-        if (host !== null && !completed) throw new Error('update-tasks-unavailable')
-        if (host !== null && (!(await completed) || !host.exitedWithoutForce))
-          throw new Error('update-tasks-stop-failed')
+        if (host !== null) {
+          if (!completed) throw new Error('update-tasks-unavailable')
+          const { confirmed, acknowledged, elapsedMs } = await completed
+          if (!confirmed || !host.exitedWithoutForce) {
+            console.warn(
+              `[sidecar] update-tasks-stop-failed elapsedMs=${Math.round(elapsedMs)} receipt=${acknowledged}` +
+                ` exitCode=${host.child.exitCode} signal=${host.child.signalCode} exitedWithoutForce=${host.exitedWithoutForce}`,
+            )
+            throw new Error('update-tasks-stop-failed')
+          }
+        }
         if (attempt.cancelled || getPlane() !== plane) throw new Error('update-tasks-unavailable')
         return beginHandoff(plane, token, host !== null)
       } catch (error) {

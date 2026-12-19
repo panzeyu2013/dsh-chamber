@@ -257,12 +257,16 @@ test('a legacy host without graceful shutdown support is unlocked before any sto
 })
 
 for (const ack of ['missing', 'wrong-id', 'wrong-lease'] as const) {
-  test(`exit 0 with ${ack} receipt refuses handoff and restores the stopped generation once`, async () => {
+  test(`exit 0 with ${ack} receipt refuses handoff and restores the stopped generation once`, async t => {
+    const warn = t.mock.method(console, 'warn', () => {})
     const { protection, host, child, events } = fixture()
     host.ack = ack
     const { installToken } = await protection.inspect('quit', true)
     await assert.rejects(protection.prepare(installToken!), /update-tasks-stop-failed/)
     assert.equal(child.exitCode, 0)
+    assert.equal(warn.mock.callCount(), 1)
+    assert.match(warn.mock.calls[0]!.arguments[0],
+      /^\[sidecar\] update-tasks-stop-failed elapsedMs=\d+ receipt=false exitCode=0 signal=null exitedWithoutForce=true$/)
     protection.cancel(installToken!)
     await assert.rejects(protection.prepare(installToken!), /update-tasks-unavailable/)
     assert.deepEqual(events, ['quit', 'lock-quit', 'stop', 'shutdown', 'start'])
