@@ -1,6 +1,7 @@
 /** Live row-menu inputs shared by the sidebar and the upstream popup. */
 import type { ContextMenuTarget, MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { observeSessionOpenIn } from '@dsh-chamber/dsh-chamber-client-core/session-open-in'
 import { readingReadyOf, subscribeReadingSeats } from './reading-seat.ts'
 
 export const SIDEBAR_ROW_MENU = 'chamber.sidebar.row'
@@ -22,7 +23,11 @@ const projectedSources = { getSnapshot: chamberBridge.getServers, subscribe: cha
 
 /** The upstream registry detaches these observers when the popup closes. */
 export function observeSidebarRowMenu({ sourceId }: { sourceId: string }) {
-  return [projectedSources, { getSnapshot: () => readingReadyOf(sourceId), subscribe: subscribeReadingSeats }]
+  return [
+    projectedSources,
+    observeSessionOpenIn(sourceId),
+    { getSnapshot: () => readingReadyOf(sourceId), subscribe: subscribeReadingSeats },
+  ]
 }
 
 /** Keep the target identity stable and read updated facts only while resolving its actions. */

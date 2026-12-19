@@ -6,7 +6,7 @@
 //
 //  设计要点（与方案一致）：
 //   - 键名 = NativeTextKey.rawValue（点分命名空间），按同一张表写
-//     Resources/<lang>.lproj/Localizable.strings（zh-Hans / en），键名逐字一致；
+//     Resources/<lang>.lproj/Localizable.strings（按语言分目录），键名逐字一致；
 //   - 取值顺序：Bundle.main（.app 的 Contents/Resources）→ SwiftPM 资源包
 //     （dev swift run / swift test 的 DSHChamber_DSHChamber.bundle，native 扁平
 //     与 swiftbuild Contents/Resources 两种形态都查）→ rawValue（键名兜底，
@@ -86,6 +86,8 @@ public enum NativeTextKey: String, CaseIterable {
     case menuStartSpeaking = "menu.startSpeaking"
     case menuStopSpeaking = "menu.stopSpeaking"
     case menuView = "menu.view"
+    case menuSettings = "menu.settings"
+    case menuRefreshPage = "menu.refreshPage"
     case menuReload = "menu.reload"
     case menuForceReload = "menu.forceReload"
     case menuZoomIn = "menu.zoomIn"

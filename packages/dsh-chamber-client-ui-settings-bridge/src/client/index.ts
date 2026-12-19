@@ -33,6 +33,7 @@ import {
 } from './settings-source-face.ts'
 import { DshRuntimeSection } from './DshRuntimeSection.tsx'
 import { deriveRuntimeSource, runtimeSectionIntentionallyAbsent, runtimeServerProjectionKey } from './runtime-source.ts'
+import { registerLocalePacks } from '@dsh-chamber/dsh-chamber-client-core/locale-packs'
 import { en, zh, type SettingsBridgeKey } from '../locales.ts'
 
 export type { SettingsShellInjected, SettingsShellProps } from './SettingsShell.tsx'
@@ -62,7 +63,7 @@ const CONNECTIONS_NS = 'dsh-chamber.settings.connections'
 const SHADOW_PRIORITY = SETTINGS_SHELL_SHADOW_PRIORITY
 
 /** Required services: the slot registry and the locale face. */
-export const inject = ['slots', 'locale']
+export const inject = ['slots', 'locale', 'shortcuts']
 
 /**
  * The「dsh 运行时」`settings.section` id this package registers on the source's own
@@ -73,6 +74,18 @@ const RUNTIME_SECTION_ID = 'dsh-runtime'
 /** Register the chamber settings shell once the `sidebar.settings` declaration is on the ledger. */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: settings shell dictionaries')
+  ctx.effect(
+    () =>
+      registerLocalePacks(ctx.locale, NS, {
+        ja: () => import('../locales/ja.ts').then(m => m.ja),
+        es: () => import('../locales/es.ts').then(m => m.es),
+        fr: () => import('../locales/fr.ts').then(m => m.fr),
+        de: () => import('../locales/de.ts').then(m => m.de),
+        ru: () => import('../locales/ru.ts').then(m => m.ru),
+        pt: () => import('../locales/pt.ts').then(m => m.pt),
+      }),
+    'dsh-chamber: localized settings-bridge dictionaries',
+  )
 
   const t = ctx.locale.bind(NS)
   const connectionsT = ctx.locale.bind(CONNECTIONS_NS)
@@ -133,7 +146,18 @@ export function apply(ctx: ClientContext): void {
     'dsh-chamber: settings navigation seat',
   )
 
-  const injected = (): SettingsShellInjected => ({ t, connectionsT, chamberInstanceId, navigation })
+  const shortcutCatalog = (
+    ctx as ClientContext & {
+      shortcuts: { catalog: SettingsShellInjected['shortcutCatalog'] }
+    }
+  ).shortcuts.catalog
+  const injected = (): SettingsShellInjected => ({
+    t,
+    connectionsT,
+    chamberInstanceId,
+    navigation,
+    shortcutCatalog,
+  })
 
   ctx.slots.inject('sidebar.settings', () =>
     ctx.slots.register(

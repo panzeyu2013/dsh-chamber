@@ -248,7 +248,7 @@ HostEdges 契约（字段语义与实现一一对应）：成员清单（必需�
 
 - **落点**：设置 → 通用 → 「更新」组内；标签「调试模式」，默认关。
 - **设置键**：`chamber-settings.json` 的嵌套块 `debug: { enabled: boolean }`（与 `notifications`/`sessionTodo` 同形：partial patch 深合并、未知嵌套键 loud 拒绝、损坏块整文件不采信）。缺省 = 关：读不懂的块绝不用来打开调试面。
-- **宿主腿**：新 edge `setDebugMode`。Swift 腿施加 `webView.isInspectable` 后**回读实测值** `{inspectable, apiAvailable, reason?}`——回读优先于推断，腿失败/无窗 = `inspectable:false` + 原因，绝不把「用户想开」上报成「已开」。Windows Electron 腿以 detached DevTools 等价：`openDevTools({mode:'detach'})` / `closeDevTools()`，等待 `devtools-opened` / `devtools-closed` 事件（3s 有界）并回读 `webContents.isDevToolsOpened()` 作为实测值；无窗口/超时/异常返回 `inspectable:false` + `electron-debug-mode-unavailable:<reason>`。Windows Electron 模块加载期预读 locale-cache（canonical `zh-CN`/`en`），`app.whenReady` 仅在预读失败时重试一次并回退 `app.getLocale()`，随后、创建主窗前调用 `refreshApplicationMenu()` 安装 win32 隐藏 `toggleDevTools` role + F12（跟随上游 `windowsDevToolsShortcuts`；不再整体抑制、不建可见 File/Edit/View/Window 原生菜单）；caption Application/Edit 菜单由页面自绘（Application 含 Toggle DevTools 等；Settings 发官方 menu command）；调试入口 = Toggle DevTools/F12 + 设置 → 调试模式开关（design 23 §2/F13；CLI command management 未实现）。平台能力 `supported.debugInspectable` 对 macOS Swift 与 win32 Electron 均为 true（`chamber-settings.ts` 的 `computeSupported`）。
+- **宿主腿**：新 edge `setDebugMode`。Swift 腿施加 `webView.isInspectable` 后**回读实测值** `{inspectable, apiAvailable, reason?}`——回读优先于推断，腿失败/无窗 = `inspectable:false` + 原因，绝不把「用户想开」上报成「已开」。Windows Electron 腿以 detached DevTools 等价：`openDevTools({mode:'detach'})` / `closeDevTools()`，等待 `devtools-opened` / `devtools-closed` 事件（3s 有界）并回读 `webContents.isDevToolsOpened()` 作为实测值；无窗口/超时/异常返回 `inspectable:false` + `electron-debug-mode-unavailable:<reason>`。Windows Electron 模块加载期预读 locale-cache（八种受支持的规范语言标识），`app.whenReady` 仅在预读失败时重试一次并回退 `app.getLocale()`，随后、创建主窗前调用 `refreshApplicationMenu()` 安装 win32 隐藏 `toggleDevTools` role + F12（跟随上游 `windowsDevToolsShortcuts`；不再整体抑制、不建可见 File/Edit/View/Window 原生菜单）；caption Application/Edit 菜单由页面自绘（Application 含 Toggle DevTools 等；Settings 发官方 menu command）；调试入口 = Toggle DevTools/F12 + 设置 → 调试模式开关（design 23 §2/F13；CLI command management 未实现）。平台能力 `supported.debugInspectable` 对 macOS Swift 与 win32 Electron 均为 true（`chamber-settings.ts` 的 `computeSupported`）。
 - **状态可见性**：设置行状态 = settings 投影里的 `debugRuntime`（缺省 = 本次进程尚未应用过 →「未知」，绝不按 `enabled` 回声）；宿主侧每次施加（切换或启动重放）记录请求值与实测值。平台检查器提示按平台文案：macOS Swift 为 Safari「开发 → 本机 → dsh-chamber」，Electron 为独立 DevTools 窗口（`debugInspectionSurface` 按 `platform` 取 `devtools` 或 `web-inspector`）；程序化查询「是否已被附着」无公开 API，Swift 的 Safari 侧只能人工看，Electron 以 `isDevToolsOpened()` 回读为准。
 - **启动重放**：两 flavor 启动时按持久值经**同一条腿**应用（看门人只此一处）。Swift 回读经 `__host.debugModeApplied` 报给 sidecar；Electron main 在启动期调用 `applyDebugMode` 并经 `applyDebugRuntime` 推给设置面，使用户打开设置页前投影已带事实。
 - **投递时机 = ready 门（Swift 腿）**：该上报只在 sidecar ready 帧之后发出（sidecar 侧 `installIpcHandlers` 先于 ready，装配前到达的入站会被 loud 拒绝），且**每次 ready 都重报**（含 sidecar 崩溃重启后的新 ready）：`debugRuntime` 是 sidecar 进程内的内存投影，而检查器状态活在 Swift 进程里——只报启动那一刻会让重启后的投影把「其实还开着」低报成「尚未应用」。重报读的是当下事实（`MainWindowController.currentInspectable()` + 设置文件里的持久意图），不是启动快照。Electron 腿无 sidecar ready 门：启动期按 `chamber-settings.json` 的 `debug.enabled` 应用并推送回读。
@@ -273,7 +273,7 @@ macOS WebKit 在**视口层**实现弹性越界：指针停在不可滚动 chrom
 
 ### 5.3 原生席位：语言与外观跟随
 
-**控件与事实源**：语言与主题的**唯一权威是页面 document 事实**（控件 = 页面设置面，壳不是事实源）；语言 = `documentElement.lang`（zh 族 → zh，其它非空 → en，空 = 无事实），主题 = `body[data-ds-dark-theme]` 存在或 html 内联 `color-scheme` 以 dark 开头（`ShellPageLanguage`、`ShellPageFacts`）。壳**只读、不回写页面**；无事实（首次安装/从未记录）时保持系统默认。
+**控件与事实源**：语言与主题的**唯一权威是页面 document 事实**（控件 = 页面设置面，壳不是事实源）；语言 = `documentElement.lang`（按语言主标签匹配，未知语言回退英语，空值保留上次事实），主题 = `body[data-ds-dark-theme]` 存在或 html 内联 `color-scheme` 以 dark 开头（`ShellPageLanguage`、`ShellPageFacts`）。壳**只读、不回写页面**；无事实（首次安装/从未记录）时保持系统默认。
 
 **载波（脚本 + 独立 handler + 对账 + last-known）**：
 
@@ -282,7 +282,7 @@ macOS WebKit 在**视口层**实现弹性越界：指针停在不可滚动 chrom
 - **对账**：`MainWindowController.swift#reconcilePageFacts` 在 didFinish 以 `snapshotSource()` 再读（同 dark 判定），覆盖首次上报窗口；回调先过 `acceptsReconcile`（与观察器路径共用 `isSameOriginDocument`）才 ingest，失败页/about:blank 静默丢弃；loud 只针对 `evaluateJavaScript` 错误（不致命，观察器路径仍在）。
 - **last-known**：`ShellPageFactsStore` 合并上报并持久化（lang 空/dark 缺失 = 保留旧值；不变即幂等；revision = max(夹紧后的上报值, 旧值 + 1) 且夹在 [0, `maxRevision`=1_000_000]——上报值由页面 postMessage 提供，可构造 `Int.max`，未夹紧时「旧值 + 1」即整型溢出陷阱，落盘载入同样夹紧），键 `native-shell.page-facts`；启动早期只读入口 = `MainWindowController.swift#lastKnownPageFacts`。
 
-**本地化资源与装配**：壳内建文案走 `NativeText.swift#NativeTextKey`（键表）与 `NativeText.swift#NativeText`（取值链优先语言覆盖包 → Bundle.main → SwiftPM 资源包 → rawValue；缺资源显示键名、不谎报翻译）。两份 `Localizable.strings` 在 `macos/Sources/DSHChamber/Resources/{en,zh-Hans}.lproj/`，经 `macos/Package.swift#=literal:defaultLocalization: "en"` 与两个 `.process("…lproj")` 进资源包；装配腿 `macos/scripts/build-swift-app.mjs#LOCALIZATIONS` 的三处同源 = 该常量、Info.plist.template 的 `CFBundleLocalizations`（dry-run 逐字比对）、Package.swift 两个 `.process` 的产物（装配期验证两个 `.lproj` 的必要文件及其内容）；装配腿把 `.lproj` 平移到 `<App>.app/Contents/Resources`（Bundle.main 与系统框架的 preferredLocalizations 只看这一层，资源包内那份只服务 Bundle.module）；`assertLocalizationsPresent` 缺席即 fail，`plistLocalizations` 让 dry-run 声明面与资源面同源。壳内标识符以 `ShellPageLanguage` 的 `localizationIdentifier` 为唯一入口（zh 用 Apple 拼写 `zh-Hans`）；该集合由 `ShellIdentityTests.swift#testLocalizationIdentifiersLockstepAcrossBuildInputs` 机械锁步（读源码比对上述三处 + `LOCALIZATIONS`，少/多/拼写变体即红）；`NativeTextLanguageOverrideTests` 只作「两个方向都能解析到随包 .lproj」的隐式兜底。`CFBundleLocalizations` 是进程偏好集合的声明面（不是翻译清单）：它决定 preferredLocalizations 允许的本地化全集；盘上 .lproj 也参与 Foundation 解析，两者叠加会让 localizations 出现重复项（无功能影响），真正文案来自随包 .lproj。
+**本地化资源与装配**：壳内建文案走 `NativeText.swift#NativeTextKey`（键表）与 `NativeText.swift#NativeText`（取值链优先语言覆盖包 → Bundle.main → SwiftPM 资源包 → rawValue；缺资源显示键名、不谎报翻译）。八套 `Localizable.strings` 和麦克风用途说明在 `macos/Sources/DSHChamber/Resources/{en,zh-Hans,ja,es,fr,de,ru,pt}.lproj/`，经 `macos/Package.swift#=literal:defaultLocalization: "en"` 与各语言的 `.process("…lproj")` 进资源包；装配腿 `macos/scripts/build-swift-app.mjs#LOCALIZATIONS` 的三处同源 = 该常量、Info.plist.template 的 `CFBundleLocalizations`（dry-run 逐字比对）、Package.swift 各 `.process` 的产物（装配期验证所有 `.lproj` 的必要文件及其内容）；装配腿把 `.lproj` 平移到 `<App>.app/Contents/Resources`（Bundle.main 与系统框架的 preferredLocalizations 只看这一层，资源包内那份只服务 Bundle.module）；`assertLocalizationsPresent` 缺席即 fail，`plistLocalizations` 让 dry-run 声明面与资源面同源。壳内标识符以 `ShellPageLanguage` 的 `localizationIdentifier` 为唯一入口（zh 用 Apple 拼写 `zh-Hans`）；该集合由 `ShellIdentityTests.swift#testLocalizationIdentifiersLockstepAcrossBuildInputs` 机械锁步（读源码比对上述三处 + `LOCALIZATIONS`，少/多/拼写变体即红）；`NativeTextLanguageOverrideTests` 只作「两个方向都能解析到随包 .lproj」的隐式兜底。`CFBundleLocalizations` 是进程偏好集合的声明面（不是翻译清单）：它决定 preferredLocalizations 允许的本地化全集；盘上 .lproj 也参与 Foundation 解析，两者叠加会让 localizations 出现重复项（无功能影响），真正文案来自随包 .lproj。
 
 **应用点与生效时机**（入口：启动期 `AppDelegate.swift#applicationWillFinishLaunching`（last-known，早于 didFinishLaunching 的主菜单构造）与事实变化 `AppDelegate.swift#pageFactsDidChange`）：
 
@@ -290,7 +290,7 @@ macOS WebKit 在**视口层**实现弹性越界：指针停在不可滚动 chrom
 - **进程级 = 下次启动生效**：框架与 Sparkle 标准窗的本地化在进程启动时按 bundle 偏好集合解析、运行期不可变；`AppDelegate.swift#applyLanguage` 把页面语言写进本 app 域的 `AppleLanguages`，仅当页面语言族与系统语言族不同才写，且所有权以本壳写入的确切值为准（记录键 `native-shell.appleLanguagesWritten`）：app 域已有值且 ≠ 记录 ⇒ 视为用户/系统设置，不覆盖；回收仅当「当前值 == 记录」才删，值被外部改过就作废记录、绝不删值；旧布尔标记 `native-shell.appleLanguagesOwned` 只清理。系统设置「语言与地区 → 应用程序」写的是同一个 app 域键；已知边界：用户显式设置的语言恰等于上次写入值时无法区分（同键双写者固有歧义）。系统语言读取显式排除本 app 写过的覆盖（`AppDelegate.swift#systemLanguageIdentifiers`）。
 - **右键菜单同属进程级**（语言随 `AppleLanguages`；平台默认项集不可定制）。
 
-**两层语义**：壳自建文案跟随应用内设置（页面语言，切换即生效：菜单/托盘/对话框/失败页/面板）；系统与框架面默认跟随系统语言（Sparkle 标准窗与其提示、AppKit 内建按钮与 About 标签、WebKit 右键菜单、Services 子项与帮助搜索框）。只有语言族不同（中文 ↔ 非中文）时才写 `AppleLanguages` 把这些面一起切到应用内语言（下次启动生效）；同族不覆盖是有意选择（例：日/韩/法/德系统 + 英文页面 ⇒ 框架面保持系统语言；zh-Hant 系统 + 简体页面 ⇒ 框架面保持繁体）。语言匹配已本机实测（`Bundle.preferredLocalizations`）：`["zh-Hans"]→zh_CN`、`["zh-Hans-CN"]→zh_CN`、`["en"]→en`、`["ja-JP"]→ja`、`["zh-Hant-TW"]→zh_TW`。
+**两层语义**：壳自建文案跟随应用内设置（页面语言，切换即生效：菜单/托盘/对话框/失败页/面板）；系统与框架面默认跟随系统语言（Sparkle 标准窗与其提示、AppKit 内建按钮与 About 标签、WebKit 右键菜单、Services 子项与帮助搜索框）。系统首选语言与页面语言经主标签解析后不同时，写入 `AppleLanguages`，下次启动生效。两者一致时保持系统偏好，例如繁体中文系统配简体中文页面，框架仍用繁体。语言匹配已本机实测（`Bundle.preferredLocalizations`）：`["zh-Hans"]→zh_CN`、`["zh-Hans-CN"]→zh_CN`、`["en"]→en`、`["ja-JP"]→ja`、`["zh-Hant-TW"]→zh_TW`。
 
 **外观**：默认 nil（跟系统；HIG 不鼓励 app 专属外观开关）；仅页面显式主题与系统主题不同才覆盖为 darkAqua/aqua（`ShellAppearancePolicy`，应用点 `AppDelegate.swift#applyAppearance`），页面回到「跟随系统」即重置 nil；系统深浅读 `AppleInterfaceStyle`，不读被覆盖后的 effectiveAppearance。**不采纳上游当前 pin 的 Host 主题起步读取**：上游桌面壳在启动期读 Host `ui-theme` 命名空间来定 welcome/壳外观（`apps/desktop/src/welcome-backend.ts` 的 Host theme preference，Electron-only 臂）；Swift 壳不读 Host 设置——**页面 document 事实是唯一权威**（本节开头），有意不采纳该臂。
 
@@ -300,9 +300,9 @@ macOS WebKit 在**视口层**实现弹性越界：指针停在不可滚动 chrom
 
 **Rejected alternatives**：在 `chamber-settings.json` 加全局 `language`/`theme` 键——页面语言/主题是按实例投影的，全局键与「页面 document 是唯一事实源」冲突（同窗口切换实例即失配），且会与布局 store 的文档级投影互写，拒；壳写回页面——制造第二个事实源，页面重载即被自身投影覆盖，且与 active view 的主题所有权打架，拒；语言只靠 `AppleLanguages`（不设运行期覆盖）——preferredLocalizations 进程启动期解析并缓存（实测写后同进程取串不变），等于「语言下次启动才跟随」，故自建文案另加显式 .lproj 覆盖，框架/Sparkle/右键菜单保持进程级，拒前者单用；框架面一律强制应用内语言（跨族也写覆盖）——会把日/韩/法/德系统的 Sparkle 与 AppKit 内建串强制成英文，也会给「页面是 ja/ko」的情形制造错误覆盖，拒；首帧就按系统外观解析动态露底色——页面骨架恒 `#0f1115` 且与主题无关，浅色系统上会在深色骨架前反向闪色，拒「一次解析」；暴露 app 专属外观开关（含 `NSApp.appearance` 常驻值）——HIG 不鼓励，且让「页面说了算」变成「壳说了算」，拒；覆写 WKWebView 右键菜单项集——无公开 API，任何实现都是私有 SPI 或重做上下文菜单，发行风险与逐系统复核成本不成比例，拒（退役判据见上）。
 
-**已知边界**：本壳只随包 en/zh-Hans，而 `ShellPageLanguage.resolve` 把 `zh-*`（含 zh-Hant）折叠为 zh ⇒ zh-Hant 页面/系统下壳自建文案按简体渲染（与页面 frame 自身的折叠规则一致：`packages/renderer/src/locales.ts` 的 zh 字典即简体），未覆盖的系统框架/Sparkle 则按系统 zh-Hant 显示；简繁混排是否可接受需实机判断，若要收口须先决定是否随包 zh-Hant。
+**已知边界**：`ShellPageLanguage.resolve` 把 `zh-*`（含 zh-Hant）折叠为 zh ⇒ zh-Hant 页面/系统下壳自建文案按简体渲染（与页面 frame 自身的折叠规则一致：`packages/renderer/src/locales.ts` 的 zh 字典即简体），未覆盖的系统框架/Sparkle 则按系统 zh-Hant 显示；简繁混排是否可接受需实机判断，若要收口须先决定是否随包 zh-Hant。
 
-**Windows Electron 对偶**：模块加载期预读 `<userData>/desktop/locale-cache`（canonical `zh-CN` / `en`，0600；缺/非法/不可读回落系统 `app.getLocale()`，不抛）；`whenReady` 仅在预读失败时重试一次并回填 `app.getLocale()`，已有运行期写回时不覆盖；恢复框/托盘/启动失败/About 统一 `currentShellCopy`；页面 `localeChanged` 写缓存（写失败仅警告）并按语言变化重建托盘（design 23 §2）。
+**Windows Electron 对偶**：模块加载期预读 `<userData>/desktop/locale-cache`（八种受支持的规范语言标识，0600；缺/非法/不可读回落系统 `app.getLocale()`，不抛）；`whenReady` 仅在预读失败时重试一次并回填 `app.getLocale()`，已有运行期写回时不覆盖；恢复框/托盘/启动失败/About 统一 `currentShellCopy`；页面 `localeChanged` 写缓存（写失败仅警告）并按语言变化重建托盘（design 23 §2）。
 
 ### 5.4 原生崩溃最小诊断（替代 Crashpad）
 
@@ -420,7 +420,7 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 
 ### 5.12 麦克风语音输入
 
-来源启用官方语音输入组合包后，输入框通过 WebKit 录音，转写由该来源的 dsh 处理。Swift 只允许主窗口的主 frame 为控制面壳文档发起纯音频授权（Windows Electron 的同形策略见 [design 23](./23-windows-support.md) §4）。当前文档、请求发起文档和 WebKit 报告的安全来源均经校验。匹配时返回 WebKit 的 prompt 决策，由 WebKit 和 macOS 处理用户授权。摄像头、音视频组合采集、子 frame 与右栏网页的采集请求均拒绝。应用包提供中英文麦克风用途说明，音频输入签名权限只授予 Swift 主应用。 [权限判定](../../../macos/Sources/DSHChamber/ShellMicrophonePermission.swift) · [主应用签名权限](../../../macos/entitlements.plist)
+来源启用官方语音输入组合包后，输入框通过 WebKit 录音，转写由该来源的 dsh 处理。Swift 只允许主窗口的主 frame 为控制面壳文档发起纯音频授权（Windows Electron 的同形策略见 [design 23](./23-windows-support.md) §4）。当前文档、请求发起文档和 WebKit 报告的安全来源均经校验。匹配时返回 WebKit 的 prompt 决策，由 WebKit 和 macOS 处理用户授权。摄像头、音视频组合采集、子 frame 与右栏网页的采集请求均拒绝。应用包提供八种语言的麦克风用途说明，音频输入签名权限只授予 Swift 主应用。 [权限判定](../../../macos/Sources/DSHChamber/ShellMicrophonePermission.swift) · [主应用签名权限](../../../macos/entitlements.plist)
 
 切换来源并显示新会话时，旧输入框保留草稿并卸载其输入活动座席。上游语音组件随之释放录音，中止在途转写，授权晚到时也会释放后来取得的音轨。打包时校验基础 `Info.plist` 和两种语言的 `InfoPlist.strings` 都包含非空的用途说明。 [输入活动补丁](../../../packages/renderer/scripts/vendor-interaction-patches.mjs) · [原生包组装](../../../macos/scripts/build-swift-app.mjs)
 
@@ -428,11 +428,17 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 
 ### 5.13 关闭页面与录制快捷键
 
+主文档的快捷键捕获保留本次按下的物理键作为主键，另一个按住的键仅参与双键匹配。注册表按组合排序查找，未命中则尝试本次按键。屏上来源同步认领命令时，shim 才取消 WebKit 默认行为并阻止继续传播。消费回调只存在于同文档内，菜单和跨进程消息均不携带它。
+
+**被否方案**。预先按字母排序并取首键作为单键会在连续输入时重复或漏发命令。统一取消原始事件会阻断编辑器的正常输入。
+
 默认 ⌘W 由屏上来源的快捷键注册表解析为 `page.close`，也遵循用户改键。「文件 → 关闭页面」向同一注册表派发该命令。命令优先处理所在的弹窗或右栏页签；没有可关闭的页面时，经可信壳文档的 A 桥调用窗口的 `performClose`，服从窗口关闭设置。「窗口 → 关闭窗口」直接执行已选窗口的关闭策略。右栏 WebKit guest 的按键及菜单动作按租约找到占位元素，经上游快捷键适配器以该页签为目标。 [键盘桥](../../../macos/Sources/DSHChamber/KeyboardBridge.swift) · [Swift-only 通道](../../../packages/desktop/bridge-swift-only-additions.json)
 
-录制器开启时，Swift 将当前主网页焦点收到的 Command 组合键直接交给 WebKit。shim 暂停常规快捷键和关闭页面命令，录制器继续收到物理按键。结束录制或壳文档失效时清除录制状态。sidecar 重启后，可信壳文档在桥恢复就绪时等在途录制请求结算，再向 Swift 重报最新状态。录制器如果已关闭，Swift 随即恢复原生快捷键。原生关窗请求被拒绝时，桥将失败返回给命令调用方。
+默认 ⌘R 和「显示 → 刷新当前页面」调用当前来源的 `page.refresh`。只有焦点页签仍有效且提供刷新动作时才执行。右栏浏览器按活动租约定位目标。输入框、终端或无刷新目标时沿用注册表裁决，绝不回退到整窗重载。「显示 → 重新加载整个窗口」没有默认快捷键，⇧⌘R 保留强制重载。默认 ⌘, 和应用菜单「设置…」调用 `settings.open`。这些页面命令的键位由快捷键注册表决定，AppKit 菜单只发命令。
 
-**被否方案**。为 AppKit 菜单固定登记 ⌘W 会与用户改键后的页面命令争抢按键。仅在 DOM 中拦截录制按键无法阻止 AppKit 抢先执行菜单动作。sidecar 一断开就解除录制会让仍在录制的 Command 组合键触发原生菜单。
+录制器开启时，Swift 将当前主网页焦点收到的 Command 组合键直接交给 WebKit。shim 暂停常规快捷键和上述菜单命令，录制器继续收到物理按键。结束录制或壳文档失效时清除录制状态。sidecar 重启后，可信壳文档在桥恢复就绪时等在途录制请求结算，再向 Swift 重报最新状态。录制器如果已关闭，Swift 随即恢复原生快捷键。原生关窗请求被拒绝时，桥将失败返回给命令调用方。
+
+**被否方案**。普通刷新无目标时重载整个窗口会让所有来源的前端重新初始化。为 AppKit 菜单固定登记 ⌘W、⌘R 或 ⌘, 会与用户改键后的页面命令争抢按键。仅在 DOM 中拦截录制按键无法阻止 AppKit 抢先执行菜单动作。sidecar 一断开就解除录制会让仍在录制的 Command 组合键触发原生菜单。
 
 ### 5.14 自动电脑操作的实时预览
 
@@ -615,7 +621,7 @@ Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/
 | G03 诊断报告导出/取回 | `crash-report.ts`、`fatal-recovery.ts` | Swift 本地报告保留 10 份，从恢复框或帮助菜单在 Finder 定位。报告包含宿主异常链、WebContent 错误分类与原日志指引 | 已接入（§5.4） |
 | G04 插件操作取证链 | `operation-{journal,history,report,report-job,report-worker}.ts`、`desktop-host/operation-diagnostics.ts` | Swift sidecar 保存最近 100 条本地操作及代次、丢失计数和结算字段 | 已接入（§5.4） |
 | P04 下载百分比 / verifying | `update-coordinator.ts`、`update-presentation.ts` | Sparkle 不逐条上报百分比，相位表无 verifying | PARTIAL（§4.5 update-presentation 行） |
-| P09 页面刷新 | `keyboard.ts`、`page.refresh` | Swift 的 ⌘R 仍整页重载。关闭页面见 §5.13。 | PARTIAL（14 §D1） |
+| P09 页面刷新 | `keyboard.ts`、`page.refresh` | ⌘R 跟随当前来源的页面刷新绑定，整窗重载独立。见 §5.13。 | 对齐（14 §D1） |
 | P12 宿主启动结构化诊断 | `desktop-host/fatal-diagnostic.ts` | 安装态 Web 宿主经公开 profile 入口捕获启动失败，报告包含异常链、插件组成、缺失服务和观察到的提供者 | 已接入（§5.4） |
 | P13 致命恢复动作集 | `fatal-recovery.ts`（禁用第三方插件 + 备份 profile patch） | Swift 恢复框支持本地 Web profile 备份与禁用、任务复查、失败后恢复连接和定位报告 | 已接入（§5.4） |
 | P18 `dshDesktop.updates.open` 语义 | `preload-app.ts`（打开壳自有更新对话流） | shim 映射为一次 `update.check`（无消费者） | PARTIAL（design 05 §5 被否方案） |

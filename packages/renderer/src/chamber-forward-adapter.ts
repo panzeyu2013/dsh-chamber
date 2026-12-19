@@ -789,19 +789,16 @@ const GUEST_KEY_REPLAY_PAGES = new WeakSet<object>()
  * absent, fail-closed), and the page-global fallback in the launcher stays for
  * early boots.
  *
- * @param ctx - the per-entry context (structural: only `provide` is used).
- * @param page - the page scope to read; defaults to `globalThis` (tests pass a literal scope).
+ * @param ctx - entry context providing the browser bridge and shortcut lifecycle.
+ * @param page - page scope to read.
  * @returns true when the service was provided.
  */
-export function installChamberBrowser(
-  ctx: { provide(name: string, value: unknown): void; get?(name: string): unknown },
-  page: unknown = globalThis,
-): boolean {
+export function installChamberBrowser(ctx: BrowserContext, page: unknown = globalThis): boolean {
   const surface = readPageBrowserSurface(page)
   if (surface === null) return false
   // Effective keymap source over the per-entry Shortcuts service (design 28 v3
-  // §4.5). Absent service => absent source => the launcher sends no keymap.
-  const combos = typeof ctx.get === 'function' ? createComboSource({ get: name => ctx.get!(name) }) : undefined
+  // §4.5). The service can activate after this bridge and after tab acquisition.
+  const combos = createComboSource(ctx)
   ctx.provide(CHAMBER_BROWSER_SERVICE, {
     acquire: (input: unknown) => projectBrowserAck(() => surface.acquire(input)),
     release: (input: unknown) => projectBrowserAck(() => surface.release(input)),
@@ -811,7 +808,7 @@ export function installChamberBrowser(
     ...(typeof surface.keymap === 'function'
       ? { keymap: (input: unknown) => projectBrowserAck(() => surface.keymap!(input)) }
       : {}),
-    ...(combos === undefined ? {} : { combos }),
+    combos,
     events: {
       state: (listener: (value: unknown) => void) => surface.events.state(listener),
       // RT-11: normalize the push and retain the opener occurrence's lease on the
@@ -870,7 +867,7 @@ type NormalizedBindingLike = {
  * yields null: the whole chord stays inside the guest and is handled there
  * unchanged.
  *
- * @param binding - the binding from the Shortcuts catalog/fixed catalog.
+ * @param binding - the binding from the Shortcuts catalog.
  * @param platform - the Shortcuts platform word.
  * @returns the combo, or null when the binding has no usable code or is a chord.
  */
@@ -884,6 +881,8 @@ export function shortcutCombo(binding: NormalizedBindingLike, platform: unknown)
     ? binding.modifiers.filter((item): item is string => typeof item === 'string')
     : []
   const mac = platform === 'macos'
+  // The guest wire has no independent Windows key bit. Never turn Win+J into J.
+  if (!mac && modifiers.includes('meta')) return null
   return {
     code,
     primary: mac ? modifiers.includes('meta') : modifiers.includes('control'),
@@ -898,7 +897,6 @@ interface ShortcutSnapshots {
   readonly platform?: unknown
   readonly catalog?: { getSnapshot?(): unknown; subscribe?(listener: () => void): () => void }
   readonly config?: { getSnapshot?(): unknown; subscribe?(listener: () => void): () => void }
-  readonly fixedCatalog?: { getSnapshot?(): unknown; subscribe?(listener: () => void): () => void }
 }
 
 /**
@@ -906,7 +904,7 @@ interface ShortcutSnapshots {
  *
  * The catalog already folds config overrides in (the registry recomputes the
  * effective bindings on every config/locale change), so this reads the catalog
- * plus the fixed catalog (feature-owned reserved combinations).
+ * alone. Fixed references only reserve keys for conflict checks.
  *
  * @param shortcuts - the Shortcuts service face.
  * @returns deduped combinations; an unreadable table yields an empty array.
@@ -923,81 +921,67 @@ export function shortcutCombosFromSnapshots(shortcuts: ShortcutSnapshots): Short
     seen.add(key)
     combos.push(combo)
   }
-  const readRows = (snapshot: { getSnapshot?(): unknown } | undefined): readonly unknown[] => {
-    if (snapshot?.getSnapshot === undefined) return []
-    let rows: unknown
-    try {
-      rows = snapshot.getSnapshot.call(snapshot)
-    } catch {
-      return []
-    }
-    return Array.isArray(rows) ? rows : []
+  let rows: unknown
+  try {
+    if ((shortcuts.config?.getSnapshot?.() as { status?: unknown } | undefined)?.status === 'loading') return []
+    rows = shortcuts.catalog?.getSnapshot?.()
+  } catch {
+    return []
   }
-  for (const row of readRows(shortcuts.catalog)) {
+  if (!Array.isArray(rows)) return []
+  for (const row of rows) {
     if (typeof row !== 'object' || row === null) continue
-    const binding = (row as { binding?: unknown }).binding
+    const { binding, issue, conflicts } = row as { binding?: unknown; issue?: unknown; conflicts?: unknown }
+    if (issue != null || (Array.isArray(conflicts) && conflicts.length > 0)) continue
     if (typeof binding === 'object' && binding !== null) add(binding as NormalizedBindingLike)
-  }
-  for (const row of readRows(shortcuts.fixedCatalog)) {
-    if (typeof row !== 'object' || row === null) continue
-    const bindings = (row as { bindings?: unknown }).bindings
-    if (!Array.isArray(bindings)) continue
-    for (const binding of bindings) {
-      if (typeof binding === 'object' && binding !== null) add(binding as NormalizedBindingLike)
-    }
   }
   return combos
 }
 
-/**
- * Build the launcher-facing combination source over the per-entry Shortcuts service.
- *
- * Lazy by design: the Shortcuts service is materialized by a first-screen plugin
- * that may apply after this adapter. A service that never appears leaves the
- * source absent (no keymap push; guest keys stay inert, never swallowed). Reads
- * and subscriptions are fail-safe.
- *
- * @param ctx - entry context to read the shortcuts service from.
- * @returns the source, or undefined when no Shortcuts service is present.
- */
-function createComboSource(ctx: {
-  get(name: string): unknown
-}): { read(): ShortcutCombo[]; subscribe(listener: () => void): () => void } | undefined {
-  const service = (): ShortcutSnapshots | undefined => {
-    let value: unknown
-    try {
-      value = ctx.get('shortcuts')
-    } catch {
-      return undefined
-    }
-    return typeof value === 'object' && value !== null ? (value as ShortcutSnapshots) : undefined
+interface BrowserContext {
+  provide(name: string, value: unknown): void
+  get?(name: string): unknown
+  inject?(
+    deps: string[],
+    install: (scope: { get(name: string): unknown; effect(start: () => () => void, label: string): unknown }) => void,
+  ): unknown
+}
+
+/** Keep the carrier stable across Cordis activation, replacement and disposal. */
+function createComboSource(ctx: BrowserContext) {
+  const listeners = new Set<() => void>()
+  let current: ShortcutSnapshots | undefined
+  const notify = () => {
+    for (const listener of listeners) listener()
   }
-  if (service() === undefined) return undefined
+  const attach = (value: unknown) => {
+    const service = value as ShortcutSnapshots | undefined
+    current = service
+    // The registry publishes catalog and configuration in one snapshot.
+    const stop = service?.catalog?.subscribe?.(notify)
+    notify()
+    return () => {
+      stop?.()
+      if (current !== service) return
+      current = undefined
+      notify()
+    }
+  }
+  if (ctx.inject) {
+    ctx.inject(['shortcuts'], scope => {
+      scope.effect(() => attach(scope.get('shortcuts')), 'chamber: browser shortcut catalog')
+    })
+  } else {
+    // Lightweight embedders without Cordis have no service lifecycle.
+    current = ctx.get?.('shortcuts') as ShortcutSnapshots | undefined
+  }
   return {
-    read: () => {
-      const snapshots = service()
-      return snapshots === undefined ? [] : shortcutCombosFromSnapshots(snapshots)
-    },
-    subscribe: (listener: () => void) => {
-      const snapshots = service()
-      if (snapshots === undefined) return () => undefined
-      const stops: (() => void)[] = []
-      for (const snapshot of [snapshots.catalog, snapshots.config, snapshots.fixedCatalog]) {
-        if (snapshot === undefined || snapshot.subscribe === undefined) continue
-        try {
-          stops.push(snapshot.subscribe(listener))
-        } catch {
-          /* fail-safe */
-        }
-      }
+    read: () => (current === undefined ? [] : shortcutCombosFromSnapshots(current)),
+    subscribe(listener: () => void) {
+      if (!ctx.inject) return current?.catalog?.subscribe?.(listener) ?? (() => undefined)
+      listeners.add(listener)
       return () => {
-        for (const stop of stops) {
-          try {
-            stop()
-          } catch {
-            /* fail-safe */
-          }
-        }
+        listeners.delete(listener)
       }
     },
   }

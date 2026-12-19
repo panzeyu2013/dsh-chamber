@@ -102,7 +102,7 @@ export const IPC_CHANNELS = {
   // Swift carrier for the official desktop page command and shortcut editor.
   SHORTCUTS_RECORDING: 'dsh-chamber:shortcuts-recording',
   KEYBOARD_CLOSE_WINDOW: 'dsh-chamber:keyboard-close-window',
-  KEYBOARD_CLOSE_PAGE: 'dsh-chamber:keyboard-close-page',
+  KEYBOARD_MENU_COMMAND: 'dsh-chamber:keyboard-menu-command',
 
   SYSTEM_RESUME: 'dsh-chamber:system-resume',
 

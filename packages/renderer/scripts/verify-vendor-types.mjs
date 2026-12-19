@@ -32,6 +32,9 @@ async function compilerPaths(api, configPath, remoteDir) {
 
   return {
     ...vendorTypePaths(inherited, remoteDir),
+    '@dsh-chamber/dsh-chamber-client-core/view-prefs': [
+      join(root, 'packages/dsh-chamber-client-core/src/view-prefs.ts'),
+    ],
     '@dsh-chamber/dsh-chamber-client-core/painted-source': [
       join(root, 'packages/dsh-chamber-client-core/src/painted-source.ts'),
     ],

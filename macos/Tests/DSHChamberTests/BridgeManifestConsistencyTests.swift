@@ -73,7 +73,7 @@ final class BridgeManifestConsistencyTests: XCTestCase {
             "dsh-chamber:browser-forward-needed",
             "dsh-chamber:session-todo-menu-open",
             "dsh-chamber:texture-changed",
-            "dsh-chamber:keyboard-close-page",
+            "dsh-chamber:keyboard-menu-command",
             "dsh-chamber:system-resume",
             "dsh-chamber:renderer-stall-evidence",
             "desktop_ssh_status_changed",
@@ -106,7 +106,7 @@ final class BridgeManifestConsistencyTests: XCTestCase {
         .union(BrowserIPCChannel.invokeChannels)
 
         let nativePush: Set<String> = Set([
-            KeyboardBridge.closePageChannel,
+            KeyboardBridge.menuCommandChannel,
             SessionTodoStatusMenu.openChannel,
             MainWindowController.settingsChangedChannel,
             HiddenPageStatePushes.runtimeStateChannel,

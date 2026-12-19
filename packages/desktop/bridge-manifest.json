@@ -359,8 +359,8 @@
       "key": "SESSION_TODO_MENU_OPEN"
     },
     {
-      "channel": "dsh-chamber:keyboard-close-page",
-      "key": "KEYBOARD_CLOSE_PAGE"
+      "channel": "dsh-chamber:keyboard-menu-command",
+      "key": "KEYBOARD_MENU_COMMAND"
     },
     {
       "channel": "dsh-chamber:system-resume",

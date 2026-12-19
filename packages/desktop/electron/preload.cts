@@ -79,15 +79,23 @@ const DESKTOP_FILE_CHANNELS = {
   fileDragRelease: 'dsh-desktop:file-drag-release',
 } as const;
 
-/** Windows caption-menu button labels (upstream preload-menu.ts + locale.ts, zh/en scope). */
+// Keep the sandboxed preload self-contained. Shell locale tests compare the two palettes.
 const WINDOWS_MENU_LABELS = {
   'zh-CN': { application: '应用', edit: '编辑', menuBar: '应用菜单' },
   en: { application: 'Application', edit: 'Edit', menuBar: 'Application menu' },
+  ja: { application: 'アプリケーション', edit: '編集', menuBar: 'アプリケーションメニュー' },
+  es: { application: 'Aplicación', edit: 'Editar', menuBar: 'Menú de la aplicación' },
+  fr: { application: 'Application', edit: 'Édition', menuBar: 'Menu de l’application' },
+  de: { application: 'Anwendung', edit: 'Bearbeiten', menuBar: 'Anwendungsmenü' },
+  ru: { application: 'Приложение', edit: 'Правка', menuBar: 'Меню приложения' },
+  pt: { application: 'Aplicação', edit: 'Editar', menuBar: 'Menu da aplicação' },
 } as const;
 
-/** Upstream resolveDesktopLocale: any zh* language -> zh-CN, everything else -> en. */
-const resolveWindowsMenuLocale = (lang: string): keyof typeof WINDOWS_MENU_LABELS =>
-  lang.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+function resolveWindowsMenuLocale(lang: string): keyof typeof WINDOWS_MENU_LABELS {
+  const [primary] = lang.trim().toLowerCase().split(/[-_]/u);
+  if (primary === 'zh') return 'zh-CN';
+  return primary && Object.hasOwn(WINDOWS_MENU_LABELS, primary) ? primary as keyof typeof WINDOWS_MENU_LABELS : 'en';
+}
 
 // Keep preload runtime self-contained: importing a value from a TypeScript ESM
 // module crosses the emitted CommonJS preload boundary. This strict mirror is

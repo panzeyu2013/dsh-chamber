@@ -27,17 +27,22 @@ import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import {
   Button,
-  IconAgentPresetOutlineRegular,
+  IconAgentPresetOutlineMedium,
+  IconArchiveOutlineMedium,
+  IconRemoteConnectionOutlineMedium,
+  IconUserOutlineMedium,
   IconChevronDownOutlineRegular,
   IconCloseOutlineRegular,
-  IconDataOutlineRegular,
+  IconDataOutlineMedium,
   IconEllipsisOutlineMedium,
   IconLinkOutlineRegular,
   IconLoadingOutlineRegular,
   IconPersonalizationOutlineRegular,
   IconPluginPinwheelOutlineRegular,
+  IconSettingsOutlineMedium,
   IconSettingsOutlineRegular,
   Menu,
+  useModalLayer,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SettingsBridgeKey } from '../locales.ts'
@@ -97,6 +102,10 @@ export interface SettingsShellInjected {
    * stay inert.
    */
   readonly navigation?: SettingsNavigationSeat
+  readonly shortcutCatalog: {
+    subscribe(listener: () => void): () => void
+    getSnapshot(): readonly { id: string; keys: readonly string[]; aria?: string | undefined }[]
+  }
 }
 
 export type SettingsShellProps = PropsRuntime<'sidebar.settings'> & InjectFace<SettingsShellInjected>
@@ -120,11 +129,14 @@ function noticeBody(t: SettingsShellInjected['t'], notice: PluginNotice): string
 
 /** Nav glyph by section id; unknown ids fall back to the settings gear (official mirror). */
 function navIcon(id: string): ReactNode {
-  if (id === 'models') return <IconDataOutlineRegular className={css.navIcon} size={16} />
-  if (id === 'agent-presets') return <IconAgentPresetOutlineRegular className={css.navIcon} size={16} />
-  if (id === 'plugins') return <IconPersonalizationOutlineRegular className={css.navIcon} size={16} />
-  if (id === 'plugin-manager') return <IconPluginPinwheelOutlineRegular className={css.navIcon} size={16} />
-  return <IconSettingsOutlineRegular className={css.navIcon} size={16} />
+  if (id === 'account') return <IconUserOutlineMedium size={16} />
+  if (id === 'archived-sessions') return <IconArchiveOutlineMedium size={16} />
+  if (id === 'remote-connection') return <IconRemoteConnectionOutlineMedium size={16} />
+  if (id === 'models') return <IconDataOutlineMedium size={16} />
+  if (id === 'agent-presets') return <IconAgentPresetOutlineMedium size={16} />
+  if (id === 'plugins') return <IconPersonalizationOutlineRegular size={16} />
+  if (id === 'plugin-manager') return <IconPluginPinwheelOutlineRegular size={16} />
+  return <IconSettingsOutlineMedium size={16} />
 }
 
 /**
@@ -292,7 +304,12 @@ function ServerDropdown({
             <div
               ref={popupRef}
               className={css.dropdownList}
-              style={{ top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight }}
+              style={{
+                top: position.top,
+                left: position.left,
+                width: position.width,
+                maxHeight: position.maxHeight,
+              }}
             >
               <input
                 ref={searchRef}
@@ -385,27 +402,12 @@ function SettingsPanel({
 }) {
   const titleId = useId()
 
-  // Document-level Escape closes the panel; the dropdown's own stopPropagation
-  // keeps a dropdown-open Escape from reaching here.
+  // Participate in the same close, focus and keyboard stack as the upstream dialogs.
   const panelRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      // A modal OTHER than this panel owns Escape while it is open (nested official
-      // Modal overlays): closing the panel underneath it would swallow its close
-      // intent. The panel NODE must be excluded by identity — a blanket
-      // `[aria-modal="true"]` query self-matches and makes Escape a no-op.
-      if (nestedModalOwnsEscape(document.querySelectorAll('[aria-modal="true"]'), panelRef.current)) return
-      onClose()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
-  const closeButton = useRef<HTMLButtonElement | null>(null)
-  useEffect(() => {
-    closeButton.current?.focus()
-  }, [])
+  useModalLayer(panelRef, true, () => {
+    if (nestedModalOwnsEscape(document.querySelectorAll('[aria-modal="true"]'), panelRef.current)) return
+    onClose()
+  })
 
   const selected = servers.find(server => server.id === selectedId)
 
@@ -423,7 +425,11 @@ function SettingsPanel({
   const localeRevision = useLocaleRevision(face?.locale)
   // The slot ledger and its localized label functions both mutate in place.
   const { rows } = useMemo(
-    () => ({ sectionVersion, localeRevision, rows: sourceSlots === undefined ? [] : sectionRows(sourceSlots) }),
+    () => ({
+      sectionVersion,
+      localeRevision,
+      rows: sourceSlots === undefined ? [] : sectionRows(sourceSlots),
+    }),
     [sourceSlots, sectionVersion, localeRevision],
   )
   // Active resolution (nav-active.ts): chamber-global ids win; a server-section id that left the ledger falls back to the first row.
@@ -520,7 +526,15 @@ function SettingsPanel({
   return (
     <div className={css.overlay} role="presentation">
       <div className={css.mask} aria-hidden="true" onClick={onClose} />
-      <div ref={panelRef} className={css.panel} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div
+        ref={panelRef}
+        className={css.panel}
+        role="dialog"
+        aria-modal="true"
+        data-shortcut-modal="settings"
+        tabIndex={-1}
+        aria-labelledby={titleId}
+      >
         <nav className={css.nav}>
           <div className={css.navTitle} id={titleId}>
             {t('title')}
@@ -538,10 +552,34 @@ function SettingsPanel({
                 key={row.id}
                 type="button"
                 className={clsx(css.navCell, row.id === active && css.active)}
+                data-modal-autofocus={row.id === active ? '' : undefined}
                 aria-current={row.id === active ? 'true' : undefined}
+                onFocus={event => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
                 onClick={() => onSelectSection(row.id)}
               >
-                {navIcon(row.id)}
+                <span className={css.navIcon} aria-hidden="true">
+                  {face === undefined ? (
+                    navIcon(row.id)
+                  ) : (
+                    <BridgeEntryBoundary
+                      key={selectedId}
+                      anchor="span"
+                      containAll
+                      slotKey="settings.section.icon"
+                      fallback={navIcon(row.id)}
+                    >
+                      <BridgeOutlet
+                        slots={face.slots}
+                        locale={face.locale}
+                        standard={face.seats}
+                        slotKey="settings.section.icon"
+                        ownerProps={{ size: 16, active: row.id === active }}
+                        opts={{ only: row.id, fallback: navIcon(row.id) }}
+                        declaredInline
+                      />
+                    </BridgeEntryBoundary>
+                  )}
+                </span>
                 <span className={css.navLabel}>{row.label}</span>
               </button>
             ))}
@@ -592,7 +630,7 @@ function SettingsPanel({
                 </BridgeEntryBoundary>
               )}
             </div>
-            <button ref={closeButton} type="button" className={css.close} onClick={onClose}>
+            <button type="button" className={css.close} onClick={onClose}>
               <IconCloseOutlineRegular size={14} />
               <span className={css.hiddenLabel}>{t('close')}</span>
             </button>
@@ -789,8 +827,13 @@ export function SettingsShell(props: SettingsShellProps) {
   // sidebar.settings owner share is `{ wide: boolean }` and the standard seats
   // (the COMPLETE root standard compartment: provideRoot props spread verbatim and
   // hooks bound as `use<Name>`) arrive beside it.
+  const Portal = props.useDocumentPortal()
   const wide = props.wide === true
-  const { t, connectionsT, chamberInstanceId, navigation } = props
+  const { t, connectionsT, chamberInstanceId, navigation, shortcutCatalog } = props
+  const shortcut = useSyncExternalStore(shortcutCatalog.subscribe, shortcutCatalog.getSnapshot).find(
+    row => row.id === 'settings.open',
+  )
+  const settingsShortcut = shortcut?.keys.length ? { keys: shortcut.keys, aria: shortcut.aria } : undefined
   // 设置触发行更新指示器（P02 / design 05 §5）：复用「更新」组同一个 update-store 模块
   // 单例快照（不新开订阅、不新开通道）；更新状态是 app 全局的（一个桌面包），N-ctx 下
   // 每个 settings 壳实例各自订阅同一份只读投影。
@@ -809,7 +852,7 @@ export function SettingsShell(props: SettingsShellProps) {
   const triggerRow = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(open)
   useEffect(() => {
-    if (wasOpen.current && !open)
+    if (wasOpen.current && !open && document.activeElement === document.body)
       triggerRow.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus()
     wasOpen.current = open
   }, [open])
@@ -874,8 +917,11 @@ export function SettingsShell(props: SettingsShellProps) {
     consume()
     return navigation.subscribe(consume)
   }, [navigation, chamberInstanceId])
+  const onboardingInActiveView = useActiveView(chamberInstanceId)
   const ackPlan =
-    pendingAck === undefined || navigation === undefined ? undefined : settingsAckPlan(pendingAck, open, activeId)
+    pendingAck === undefined || navigation === undefined || !onboardingInActiveView
+      ? undefined
+      : settingsAckPlan(pendingAck, open, activeId)
   useLayoutEffect(() => {
     if (ackPlan === undefined || navigation === undefined) return
     if (ackPlan.kind !== 'ack' && ackPlan.kind !== 'drop') return
@@ -886,12 +932,12 @@ export function SettingsShell(props: SettingsShellProps) {
   // Keep the selected source mounted while the panel is open (and release the
   // hold on close/unmount): an unmounted source has no ledger to render.
   useEffect(() => {
-    if (!open) return () => {}
+    if (!open || !onboardingInActiveView) return () => {}
     chamberBridge.setSettingsTarget(selectedId)
     return () => {
       chamberBridge.setSettingsTarget(undefined)
     }
-  }, [open, selectedId])
+  }, [open, selectedId, onboardingInActiveView])
 
   // No active-reset on server switch — the connections page is server-independent;
   // a section id that left the new server's ledger falls back to its first row.
@@ -934,7 +980,6 @@ export function SettingsShell(props: SettingsShellProps) {
   // second hook whenever the sessions fact is false — a hook sequence changing on
   // a routine fact flip, the one shape React refuses outright.
   const sessionsOnboardingActive = useOnboardingActive(sessionsSeatOf(props))
-  const onboardingInActiveView = useActiveView(chamberInstanceId)
   const [completedOnboarding, setCompletedOnboarding] = useState<ReadonlySet<string>>(() => new Set())
   // Explicitly requested onboarding step, mirroring upstream SettingsRoot's
   // requestedOnboarding: the account launcher reopens the Models credential step
@@ -1018,6 +1063,7 @@ export function SettingsShell(props: SettingsShellProps) {
           ownerProps={{
             wide,
             settingsOpen: open,
+            ...(settingsShortcut ? { settingsShortcut } : {}),
             openSettings,
             openOnboarding,
           }}
@@ -1033,24 +1079,41 @@ export function SettingsShell(props: SettingsShellProps) {
         ownServer !== undefined && (
           <RemoteLoginPrompt key={ownServer.sourceFingerprint} login={remoteLogin} server={ownServer} t={t} />
         )}
+      {wide && onboardingInActiveView && launcherReady && ownFace && ownSlots && (
+        <div className={css.noticeRow}>
+          <div className={css.accountNotice}>
+            <BridgeEntryBoundary containAll slotKey="settings.notice">
+              <BridgeOutlet
+                slots={ownSlots}
+                locale={ownFace.locale}
+                standard={ownSeats}
+                slotKey="settings.notice"
+                ownerProps={{ openSettings }}
+              />
+            </BridgeEntryBoundary>
+          </div>
+        </div>
+      )}
       <div ref={triggerRow} className={clsx(css.triggerRow, !wide && css.railRow)}>
         {accountLauncher ?? moreMenu}
         {wide && <UpdateIndicator wide={wide} view={updateView} t={t} onOpen={openUpdateSection} />}
       </div>
-      {open && (
-        <SettingsPanel
-          servers={servers}
-          selectedId={selectedId}
-          face={usableFace}
-          faceStarting={selectedConnected && usableFace === undefined}
-          activeId={activeId}
-          onSelectSection={setActiveId}
-          onClose={close}
-          onSelectServer={selectServer}
-          chamberInstanceId={chamberInstanceId}
-          t={t}
-          connectionsT={connectionsT}
-        />
+      {open && onboardingInActiveView && (
+        <Portal>
+          <SettingsPanel
+            servers={servers}
+            selectedId={selectedId}
+            face={usableFace}
+            faceStarting={selectedConnected && usableFace === undefined}
+            activeId={activeId}
+            onSelectSection={setActiveId}
+            onClose={close}
+            onSelectServer={selectServer}
+            chamberInstanceId={chamberInstanceId}
+            t={t}
+            connectionsT={connectionsT}
+          />
+        </Portal>
       )}
       {/* Exactly ONE step mounts, from this ctx's own ledger with its own
           renderer-bound seats (the step owns its ctx reads, readiness gate and dialog

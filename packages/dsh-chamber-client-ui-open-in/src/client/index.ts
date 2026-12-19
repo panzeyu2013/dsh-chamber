@@ -21,6 +21,7 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import { registerSessionOpenInMenus } from './session-open-in.ts'
 import { registerRemoteFileOpen } from './remote-file-open.ts'
 import { registerArtifactExport } from './ArtifactExport.tsx'
 import { OpenInButton, type OpenInInjected } from './OpenInButton.tsx'
@@ -28,6 +29,7 @@ import { createOpenInSourceAdapter } from './source-adapter.ts'
 import { registerSessionStreamHealthSeat } from './session-stream-health-seat.ts'
 import type { MachineCatalog } from './machine-catalog.ts'
 import { getOpenInChoice, setOpenInChoice, subscribeOpenInChoice } from './choice-store.ts'
+import { registerLocalePacks } from '@dsh-chamber/dsh-chamber-client-core/locale-packs'
 import { en, zh, type OpenInKey } from '../locales.ts'
 import { parseOpenInSource, parseOpenInSourceFingerprint } from '../shared/capabilities.ts'
 import { bridgePlatform, getOpenInApps, refreshApps, subscribeOpenIn, type Translate } from '../shared/coordinator.ts'
@@ -70,6 +72,18 @@ export const inject = ['slots', 'locale']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: open-in dictionaries')
+  ctx.effect(
+    () =>
+      registerLocalePacks(ctx.locale, NS, {
+        ja: () => import('../locales/ja.ts').then(m => m.ja),
+        es: () => import('../locales/es.ts').then(m => m.es),
+        fr: () => import('../locales/fr.ts').then(m => m.fr),
+        de: () => import('../locales/de.ts').then(m => m.de),
+        ru: () => import('../locales/ru.ts').then(m => m.ru),
+        pt: () => import('../locales/pt.ts').then(m => m.pt),
+      }),
+    'dsh-chamber: localized open-in dictionaries',
+  )
 
   const t = ctx.locale.bind(NS) as Translate
 
@@ -136,6 +150,7 @@ export function apply(ctx: ClientContext): void {
   })
 
   registerRemoteFileOpen(ctx, adapter, injected, t)
+  registerSessionOpenInMenus(ctx, adapter, t)
 
   ctx.slots.inject(OPEN_IN_HEADER_SLOT, () =>
     ctx.slots.register(

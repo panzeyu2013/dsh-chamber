@@ -768,6 +768,7 @@ export class ElectronBrowserGuests {
         return
       }
       if (!current() || input.type !== 'keyDown' || input.isComposing) return
+      if (input.key === 'Dead' || input.modifiers?.includes('altgr')) return
       if (controller.keymap.length === 0 || !contents.isFocused()) return
       const stroke = browserKeyStrokeFromInput(input)
       const combo = matchBrowserKeyCombo(stroke, controller.keymap)

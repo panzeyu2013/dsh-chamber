@@ -32,11 +32,43 @@ const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url)
 const readCode = (rel: string): string => normalize(stripComments(read(rel)))
 
 // ── The dictionary ───────────────────────────────────────────────────
+test('Chamber plugins register all eight dictionaries with matching message keys and parameters', async () => {
+  const params = (message: string): string[] => message.match(/\{\w+\}/g)?.sort() ?? []
+  const languages = Object.keys(FRAME_DICTIONARIES)
+  for (const name of ['open-in', 'git', 'settings-bridge', 'settings-connections']) {
+    const root = `../../../dsh-chamber-client-ui-${name}/src`
+    const entry = readCode(`${root}/client/index.ts`)
+    assert.ok(entry.includes('ctx.locale.register(NS, { zh, en })'), name)
+    assert.ok(entry.includes('registerLocalePacks(ctx.locale, NS,'), name)
+    for (const lang of languages.slice(2)) {
+      assert.ok(entry.includes(`${lang}: () => import('../locales/${lang}.ts').then(m => m.${lang})`), `${name}.${lang}`)
+    }
+    const dictionary = async (path: string, lang: string): Promise<Record<string, string>> =>
+      (await import(new URL(`${root}/${path}.ts`, import.meta.url).href))[lang]
+    const base = await dictionary('locales', 'en')
+    for (const lang of languages) {
+      const translations = await dictionary(lang === 'en' || lang === 'zh' ? 'locales' : `locales/${lang}`, lang)
+      assert.deepEqual(Object.keys(translations).sort(), Object.keys(base).sort(), `${name}.${lang}`)
+      for (const [key, message] of Object.entries(translations)) {
+        assert.ok(message.trim(), `${name}.${lang}.${key}`)
+        assert.deepEqual(params(message), params(base[key]!), `${name}.${lang}.${key}`)
+      }
+    }
+  }
+})
 
 test('the frame dictionaries are complete, parallel and non-empty', () => {
   const zhKeys = Object.keys(zh).sort()
   assert.deepEqual(Object.keys(en).sort(), zhKeys, 'en must cover exactly the zh key set')
-  assert.deepEqual(Object.keys(FRAME_DICTIONARIES), ['zh', 'en'])
+  assert.deepEqual(Object.keys(FRAME_DICTIONARIES), ['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])
+  for (const [language, messages] of Object.entries(FRAME_DICTIONARIES)) {
+    assert.deepEqual(Object.keys(messages).sort(), zhKeys, language)
+    for (const key of zhKeys as FrameKey[]) {
+      assert.ok(messages[key].trim())
+      const slots = (text: string) => (text.match(/\{\w+\}/gu) ?? []).sort()
+      assert.deepEqual(slots(messages[key]), slots(en[key]), language + '.' + key)
+    }
+  }
   for (const key of zhKeys) {
     assert.ok(zh[key as FrameKey].trim() !== '', `zh.${key} must carry copy`)
     assert.ok(en[key as FrameKey].trim() !== '', `en.${key} must carry copy`)
@@ -82,14 +114,18 @@ test('frameText substitutes placeholders and keeps unmatched ones verbatim', () 
 // ── Locale selection (the frame owns no `t` seat) ──────────────────────────
 
 test('resolveFrameLocale reads the document language and pins the served default', () => {
-  // The official locale service writes `<html lang>` (syncDocumentLanguage):
-  // zh-family tags are Chinese, every other known tag is English.
+  // The painted source owns the document language, including regional tags.
   for (const tag of ['zh', 'zh-CN', 'ZH-cn', 'zh-Hans', 'zh_TW']) {
     assert.equal(resolveFrameLocale(tag), 'zh', `${tag} must resolve to zh`)
   }
-  for (const tag of ['en', 'en-US', 'ja-JP', 'de']) {
-    assert.equal(resolveFrameLocale(tag), 'en', `${tag} must resolve to en (the frame carries two dictionaries)`)
+  for (const tag of ['en', 'en-US', 'unsupported', 'constructor']) {
+    assert.equal(resolveFrameLocale(tag), 'en')
   }
+  for (const tag of ['ja-JP', 'de', 'fr-FR', 'es-MX', 'ru', 'PT_BR']) {
+    assert.equal(resolveFrameLocale(tag), tag.toLowerCase().slice(0, 2))
+  }
+  assert.equal(frameText('ja', 'boot.loading', { label: 'A' }), 'A を読み込み中…')
+  assert.equal(frameText('de', 'sessionStall.reconnect'), 'Erneut verbinden')
   // An unset language is the SERVED MARKUP default (index.html lang="zh-CN"),
   // never the OS locale — the same pin the settings bridge documents.
   assert.equal(resolveFrameLocale(undefined), 'zh')
@@ -177,6 +213,7 @@ test('every audited frame string is dictionary-owned (no inline literals remain)
     "frameText(locale, 'boot.sourceFailedHint')",
     "frameText(locale, 'boot.retryQueued', { seconds: retryQueueSeconds })",
     "frameText(locale, 'boot.reloadHint')",
+    "frameText(locale, 'sessionStall.reload')",
     "frameText(locale, 'action.connect')",
   ]) {
     assert.ok(frameSources['InstanceView.tsx'].includes(call), `InstanceView.tsx must render ${call}`)

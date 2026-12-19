@@ -2058,6 +2058,18 @@ interface ChatScrollState extends ChatReadingState {
     ]),
   }),
   Object.freeze({
+    idSuffixes: Object.freeze(["dsh-client-shortcuts/src/client/native.ts", "packages/client/shortcuts/src/client/native.ts"]),
+    vendorFile: "dsh-client-shortcuts/src/client/native.ts",
+    reason: "Swift delivers the original WebKit key during capture. Only the active shortcut registry knows whether the event must be consumed.",
+    noRetireForm: "Retire when upstream native keyboard input supports synchronous consumption of the originating document event.",
+    edits: Object.freeze([
+      Object.freeze({
+        expect: "      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, () => {})",
+        replace: "      const consume = (input as { chamberConsumeDocumentKey?: () => void }).chamberConsumeDocumentKey\n      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, consume ?? (() => {}))",
+      }),
+    ]),
+  }),
+  Object.freeze({
     idSuffixes: Object.freeze(["dsh-client-shortcuts/src/client/index.ts", "packages/client/shortcuts/src/client/index.ts"]),
     vendorFile: "dsh-client-shortcuts/src/client/index.ts",
     reason: "N-ctx keyboard ownership: hidden shells have their own command registries. Bind window and native input only while their source is painted. Switching sources resets native and DOM sequence state.",
@@ -2065,11 +2077,11 @@ interface ChatScrollState extends ChatReadingState {
     edits: Object.freeze([
       Object.freeze({
         expect: "import { installNativeKeyboard } from './native.ts'",
-        replace: "import { installNativeKeyboard } from './native.ts'\nimport { bindPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'",
+        replace: "import { installNativeKeyboard } from './native.ts'\nimport { bindPaintedSource, getPaintedSource } from '@dsh-chamber/dsh-chamber-client-core/painted-source'",
       }),
       Object.freeze({
         expect: "  private readonly registry: ShortcutRegistry",
-        replace: "  private readonly registry: ShortcutRegistry\n  private readonly chamberSource: string | undefined",
+        replace: "  private readonly registry: ShortcutRegistry\n  private readonly chamberSource: string | undefined\n  private chamberSync = 0",
       }),
       Object.freeze({
         expect: "    this.keyboard = keyboard",
@@ -2081,7 +2093,15 @@ interface ChatScrollState extends ChatReadingState {
       }),
       Object.freeze({
         expect: "    this.syncDefinitions()\n    ctx.effect(() => {\n      const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n        keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n      return () => { off(); this.fixedListeners.clear() }\n    }, 'shortcuts: keyboard')",
-        replace: "    this.syncDefinitions()\n    ctx.effect((): (() => void) => {\n      const release = bindPaintedSource(this.chamberSource, () => {\n        const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n          keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n        return () => { off(); this.fixedInput({ type: 'reset' }) }\n      })\n      return () => { release(); this.fixedListeners.clear() }\n    }, 'shortcuts: painted keyboard owner')",
+        replace: "    if (this.runtime !== 'desktop') this.syncDefinitions()\n    ctx.effect((): (() => void) => {\n      const release = bindPaintedSource(this.chamberSource, () => {\n        if (this.runtime === 'desktop') this.syncDefinitions()\n        const off = installKeyboard(window, this.registry, (input) => { this.fixedInput(input) },\n          keyboard !== undefined && (this.platform === 'macos' || this.platform === 'windows'))\n        return () => {\n          off()\n          this.fixedInput({ type: 'reset' })\n          if (this.runtime !== 'desktop') return\n          this.chamberSync++\n          const owner = getPaintedSource()\n          if (owner === undefined || owner === this.chamberSource) void this.adapter?.get([]).catch(() => {})\n        }\n      })\n      return () => { release(); this.fixedListeners.clear() }\n    }, 'shortcuts: painted keyboard owner')",
+      }),
+      Object.freeze({
+        expect: "    if (!this.active) return\n    if (this.adapter === undefined) { this.failRead(); return }",
+        replace: "    if (!this.active) return\n    if (this.runtime === 'desktop' && this.chamberSource !== undefined && this.chamberSource !== getPaintedSource()) return\n    const generation = ++this.chamberSync\n    if (this.adapter === undefined) { this.failRead(); return }",
+      }),
+      Object.freeze({
+        expect: "      this.connected = true\n      if (this.active && snapshot.sequence >= this.config.getSnapshot().sequence) this.registry.configure(snapshot)\n    }, () => { this.failRead() })",
+        replace: "      if (generation !== this.chamberSync || !this.active) return\n      this.connected = true\n      if (snapshot.sequence >= this.config.getSnapshot().sequence) this.registry.configure(snapshot)\n    }, () => { if (generation === this.chamberSync) this.failRead() })",
       }),
       Object.freeze({
         expect: "    const off = this.registry.register(command)",

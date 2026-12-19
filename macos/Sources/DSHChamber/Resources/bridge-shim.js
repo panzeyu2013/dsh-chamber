@@ -187,7 +187,7 @@
     BROWSER_INPUT: 'dsh-chamber:browser-input',
     BROWSER_FORWARD_NEEDED: 'dsh-chamber:browser-forward-needed',
     SESSION_TODO_MENU_OPEN: 'dsh-chamber:session-todo-menu-open',
-    KEYBOARD_CLOSE_PAGE: 'dsh-chamber:keyboard-close-page'
+    KEYBOARD_MENU_COMMAND: 'dsh-chamber:keyboard-menu-command'
   }
 
   /** The four info scalars, mirroring the preload bridge's top-level fields. */
@@ -1137,18 +1137,22 @@
     }
   }
 
-  function desktopClosePage(guestLease) {
-    if (recordingShortcut) return
-    if (typeof guestLease === 'string') {
+  function desktopMenuCommand(payload) {
+    if (recordingShortcut || !payload || typeof payload !== 'object') return
+    var commandId = payload.commandId
+    if (commandId !== 'page.close' && commandId !== 'page.refresh' && commandId !== 'settings.open') return
+    var guestLease = payload.lease
+    if (guestLease !== undefined) {
+      if (commandId === 'settings.open' || typeof guestLease !== 'string') return
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(guestLease)) return
       var target = document.querySelector('[data-chamber-browser-lease="' + guestLease + '"]')
       if (target === null) return
       var event = new window.KeyboardEvent('keydown', { bubbles: true, composed: true })
-      event.chamberClosePage = true
+      event.chamberPageCommand = commandId
       target.dispatchEvent(event)
       return
     }
-    desktopDeliverInput({ kind: 'menu', commandId: 'page.close', revision: shortcutsRevision })
+    desktopDeliverInput({ kind: 'menu', commandId: commandId, revision: shortcutsRevision })
   }
 
   /** Main-document keydown -> upstream DesktopShortcutInput. Held non-modifier
@@ -1166,26 +1170,33 @@
       return
     }
     if (event.repeat !== true && desktopHeldCodes.indexOf(code) === -1) desktopHeldCodes.push(code)
-    var codes = desktopHeldCodes.slice().sort()
+    // bindingKey sorts pairs. Keep the pressed key first for single-key fallback.
+    var codes = desktopHeldCodes
     // An auto-repeat whose code left the held set (a modifier keydown clears it)
     // has no key to deliver -- upstream's match gate drops it too.
-    if (codes.length === 0) return
+    if (codes.indexOf(code) === -1) return
     var input = {
       revision: shortcutsRevision,
       kind: 'keyboard',
       frameName: '',
-      code: codes[0],
+      code: code,
       control: event.ctrlKey === true,
       alt: event.altKey === true,
       shift: event.shiftKey === true,
       meta: event.metaKey === true,
       repeat: event.repeat === true
     }
-    if (codes.length === 2) input.secondCode = codes[1]
+    if (codes.length === 2) input.secondCode = codes[0] === code ? codes[1] : codes[0]
+    // Document-local only. Let the active registry decide synchronously before WebKit edits.
+    Object.defineProperty(input, 'chamberConsumeDocumentKey', { value: function () {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    } })
     desktopDeliverInput(input)
   }
 
   function desktopKeyUp(event) {
+    if (/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(event.code)) desktopHeldCodes = []
     var index = desktopHeldCodes.indexOf(event.code)
     if (index !== -1) desktopHeldCodes.splice(index, 1)
   }
@@ -1216,7 +1227,7 @@
       if (typeof listener !== 'function') return noopUnsubscribe
       if (desktopInputListeners.length === 0) {
         installDesktopKeyListeners()
-        unsubscribeDesktopMenu = subscribe(PUSH_EVENTS.KEYBOARD_CLOSE_PAGE, desktopClosePage)
+        unsubscribeDesktopMenu = subscribe(PUSH_EVENTS.KEYBOARD_MENU_COMMAND, desktopMenuCommand)
       }
       desktopInputListeners.push(listener)
       return function unsubscribe() {

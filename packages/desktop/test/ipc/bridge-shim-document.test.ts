@@ -708,8 +708,8 @@ test('dshDesktop.keyboard delivers normalized DOM keydown with the shortcuts rev
   // chord：keyup 只维护 held 状态，第二键的 keydown 带 secondCode。
   page.dispatch('keydown', key('KeyO', 'o', { meta: true }))
   assert.equal(received.length, 2)
-  assert.equal(received[1].code, 'KeyK')
-  assert.equal(received[1].secondCode, 'KeyO')
+  assert.equal(received[1].code, 'KeyO')
+  assert.equal(received[1].secondCode, 'KeyK')
   page.dispatch('keyup', key('KeyO', 'o'))
   page.dispatch('keyup', key('KeyK', 'k'))
   off()
@@ -1010,7 +1010,7 @@ test('dshDesktop.shortcuts saves transactionally and window close uses the accep
   await assert.rejects(refused, /native window could not close/)
 })
 
-test('the current document receives its native close-page command outside shortcut recording', async () => {
+test('the current document receives its supported menu commands outside shortcut recording', async () => {
   const page = document('f0658a41-588b-4a7f-be1c-8762267f9cfb')
   const { info } = await boot(page)
   const carrier = carrierOf(page)
@@ -1018,22 +1018,24 @@ test('the current document receives its native close-page command outside shortc
   const received: unknown[] = []
   const stop = carrier.keyboard.subscribe(input => received.push(input))
   const emit = page.window.__dshChamberEmit as (...args: unknown[]) => void
-  const closePage = (documentId: string | undefined = info.documentId) =>
-    emit(TOKEN, 'dsh-chamber:keyboard-close-page', null, documentId)
-  closePage('retired-document')
+  const commands = ['page.close', 'page.refresh', 'settings.open']
+  const send = (commandId: string, documentId = info.documentId) =>
+    emit(TOKEN, 'dsh-chamber:keyboard-menu-command', { commandId }, documentId)
+  send('page.refresh', 'retired-document')
+  send('window.reload')
   assert.deepEqual(received, [])
-  closePage()
-  assert.deepEqual(plain(received), [{ kind: 'menu', commandId: 'page.close', revision }])
+  for (const id of commands) send(id)
+  assert.deepEqual(plain(received), commands.map(commandId => ({ kind: 'menu', commandId, revision })))
 
   const recording = carrier.shortcuts.recording(true)
   const begin = await waitFor(() => lastRequest(page, 'dsh-chamber:shortcuts-recording'))
   assert.equal(begin.payload, true)
   reply(page, begin, true)
   await recording
-  closePage()
+  for (const id of commands) send(id)
   page.dispatch('keydown', key('KeyW', 'w', { meta: true }))
   await carrier.keyboard.closeWindow(revision)
-  assert.equal(received.length, 1)
+  assert.equal(received.length, commands.length)
   assert.equal(requests(page, 'dsh-chamber:keyboard-close-window').length, 0)
 
   const ending = carrier.shortcuts.recording(false)
@@ -1041,11 +1043,11 @@ test('the current document receives its native close-page command outside shortc
   assert.equal(end.payload, false)
   reply(page, end, true)
   await ending
-  closePage()
-  assert.equal(received.length, 2)
+  for (const id of commands) send(id)
+  assert.equal(received.length, commands.length * 2)
   stop()
-  closePage()
-  assert.equal(received.length, 2)
+  for (const id of commands) send(id)
+  assert.equal(received.length, commands.length * 2)
 })
 
 test('sidecar readiness restores the current recording state in the same document', async (t) => {
@@ -1115,11 +1117,17 @@ test('a native close-page command with a guest lease targets just that placehold
     ? { dispatchEvent(event: unknown) { replayed.push(event) } } : null
   const stop = carrierOf(page).keyboard.subscribe(input => received.push(input))
   const emit = page.window.__dshChamberEmit as (...args: unknown[]) => void
-  emit(TOKEN, 'dsh-chamber:keyboard-close-page', 'retired-lease', info.documentId)
+  emit(TOKEN, 'dsh-chamber:keyboard-menu-command', { commandId: 'page.refresh', lease: 'retired-lease' }, info.documentId)
   assert.deepEqual(received, [])
   assert.deepEqual(replayed, [])
-  emit(TOKEN, 'dsh-chamber:keyboard-close-page', 'guest-a', info.documentId)
-  assert.deepEqual(plain(replayed), [{ type: 'keydown', chamberClosePage: true }])
+  emit(TOKEN, 'dsh-chamber:keyboard-menu-command', { commandId: 'page.refresh', lease: 'guest-a' }, info.documentId)
+  emit(TOKEN, 'dsh-chamber:keyboard-menu-command', { commandId: 'page.close', lease: 'guest-a' }, info.documentId)
+  emit(TOKEN, 'dsh-chamber:keyboard-menu-command', { commandId: 'settings.open', lease: 'guest-a' }, info.documentId)
+  emit(TOKEN, 'dsh-chamber:keyboard-menu-command', { commandId: 'page.refresh', lease: '' }, info.documentId)
+  assert.deepEqual(plain(replayed), [
+    { type: 'keydown', chamberPageCommand: 'page.refresh' },
+    { type: 'keydown', chamberPageCommand: 'page.close' },
+  ])
   assert.deepEqual(received, [])
   stop()
 })

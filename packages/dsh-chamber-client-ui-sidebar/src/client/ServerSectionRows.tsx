@@ -14,6 +14,7 @@ import {
   type HTMLAttributes,
 } from 'react'
 import clsx from 'clsx'
+import { sessionOpenInMenu } from '@dsh-chamber/dsh-chamber-client-core/session-open-in'
 import {
   IconArchiveOutlineRegular,
   IconPinFillRegular,
@@ -297,6 +298,7 @@ const SessionRow = memo(function SessionRow({
               separatorBefore: true,
               run: () => copySessionId(menuServer.id, menuSession.id),
             },
+            ...sessionOpenInMenu(menuServer.id, menuServer.sourceFingerprint, menuSession.id),
             {
               id: 'archive',
               label: t(archived ? 'menu.unarchiveSession' : 'menu.archiveSession'),

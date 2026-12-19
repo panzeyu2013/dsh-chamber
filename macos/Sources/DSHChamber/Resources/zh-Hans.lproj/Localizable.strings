@@ -60,8 +60,10 @@
 
 /* ===== 主菜单：显示 ===== */
 "menu.view" = "显示";
-"menu.reload" = "重新加载";
-"menu.forceReload" = "强制重新加载";
+"menu.settings" = "设置…";
+"menu.refreshPage" = "刷新当前页面";
+"menu.reload" = "重新加载整个窗口";
+"menu.forceReload" = "强制重新加载整个窗口";
 "menu.zoomIn" = "放大";
 "menu.zoomOut" = "缩小";
 "menu.actualSize" = "实际大小";

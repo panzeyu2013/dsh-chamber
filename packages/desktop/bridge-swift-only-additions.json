@@ -120,12 +120,12 @@
       "design": "design 25 §5.13"
     },
     {
-      "channel": "dsh-chamber:keyboard-close-page",
-      "key": "KEYBOARD_CLOSE_PAGE",
+      "channel": "dsh-chamber:keyboard-menu-command",
+      "key": "KEYBOARD_MENU_COMMAND",
       "direction": "push",
       "namespace": "desktopKeyboard",
       "method": "subscribe",
-      "reason": "Route the AppKit File menu action into the painted source's page command.",
+      "reason": "Route AppKit close, refresh and settings actions to the painted source’s shortcut registry.",
       "design": "design 25 §5.13"
     }
   ]

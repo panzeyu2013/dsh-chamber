@@ -49,11 +49,16 @@ final class ShellPageFactsTests: XCTestCase {
         }
     }
 
-    func testResolveOtherNonEmptyTagsAreEnglish() {
-        for tag in ["en", "en-US", "ja-JP", "fr", "zhx"] {
+    func testResolveSupportedPrimaryTagsAndFallback() {
+        for language in ShellPageLanguage.allCases {
+            for suffix in ["-Latn", "_XX"] {
+                XCTAssertEqual(ShellPageLanguage.resolve(lang: language.rawValue.uppercased() + suffix), language)
+            }
+        }
+        for tag in ["en", "en-US", "it", "zhx"] {
             XCTAssertEqual(
                 ShellPageLanguage.resolve(lang: tag), .en,
-                "非 zh 族非空标签必须解析为 en：\(tag)")
+                "英语和不支持的语言使用 en：\(tag)")
         }
     }
 

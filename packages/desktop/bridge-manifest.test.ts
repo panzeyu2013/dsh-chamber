@@ -200,7 +200,7 @@ test('⑤ 方向抽查：invoke/push 归属与主进程及 Swift 注册一致', 
     'dsh-chamber:browser-forward-needed',
     'dsh-chamber:session-todo-menu-open',
     'dsh-chamber:texture-changed',
-    'dsh-chamber:keyboard-close-page',
+    'dsh-chamber:keyboard-menu-command',
   ].sort()
   assert.deepEqual(
     manifest.push.map(entry => entry.channel).sort(),

@@ -130,6 +130,10 @@
 
 ### 3.4 视图选项三轴（per-source，对齐上游）
 
+快捷键归档成功后，官方提示中的「显示已归档」读取并修改发起来源的侧栏筛选。来源标识与指纹同时匹配、连接有效且归档集合已知时才显示该操作，执行时复核这些条件。其他来源的筛选保持不变。
+
+**被否方案**。写入隐藏工作区的视图存储无法更新可见侧栏，按当前选中的来源写入则可能在提示出现后切换服务器时改错对象。
+
 **比较单元**：单一来源的浏览面 = 上游单主机浏览器。三轴（`groupBy` / `orderBy` / `archivedFilter`）逐条对齐上游 `ViewOptionsMenu`，per-source 是本仓把上游「整页一份」的视图状态**实例化**到每个来源 section 的方式——**不计为与上游的偏差**。
 
 - **菜单**（`ServerSectionHeader.tsx`，上游 `rows/WorkspaceBrowser.tsx` 的 `ViewOptionsMenu` 形态副本）：分组方式（按工作区 / 按工作区树 / 单列表）→ 排序方式（手动排序 / 最近更新）→ 筛选会话（隐藏已归档 / 全部对话（显示已归档）/ 仅显示已归档）；label + separator + icon + `selectedIds` 三轴齐备，密度保持本仓 `compact`（§7，不随上游 dense）；触发钮用上游 sliders 字形 + `viewOptions.label` tooltip/aria。**降级**：`archiveSetKnown !== true` 时筛选轴**三项整体禁用**（默认项若可点会把存储值写回 `default`）、选中按实际渲染态（隐藏已归档）呈现，存储值保留，集合恢复已知后自动生效。

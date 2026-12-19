@@ -106,7 +106,7 @@ enum BridgeManifest {
         "dsh-chamber:browser-forward-needed",
         "dsh-chamber:texture-changed",
         "dsh-chamber:session-todo-menu-open",
-        "dsh-chamber:keyboard-close-page",
+        "dsh-chamber:keyboard-menu-command",
         "dsh-chamber:system-resume",
         "dsh-chamber:renderer-stall-evidence",
         "desktop_ssh_status_changed",

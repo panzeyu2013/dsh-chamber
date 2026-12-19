@@ -2,7 +2,7 @@
  * Last confirmed shell language cache for the Windows Electron shell (upstream
  * apps/desktop/src/locale-cache.ts analogue). Electron-free and standalone from
  * chamber-settings/DSH host settings: startup dialogs/tray must know the last
- * confirmed zh/en language even when the host cannot start.
+ * confirmed language even when the host cannot start.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,7 +16,7 @@ function cachePath(userDataDir: string): string {
 }
 
 /**
- * Read the last confirmed canonical shell locale (`zh-CN` or `en`).
+ * Read the last confirmed canonical shell locale.
  * @param userDataDir - Electron userData directory.
  * @returns canonical locale id, or undefined when missing, invalid or unreadable (never throws).
  */

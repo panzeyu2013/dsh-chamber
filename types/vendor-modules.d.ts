@@ -38,7 +38,9 @@ declare module '@deepseek-ai/cordis' {
       inject(slot: string, register: () => unknown): void
     }
     locale: {
-      register(ns: string, d: Record<string, Record<string, string>>): void
+      getSnapshot(): { active: string; revision: number }
+      register(ns: string, d: Record<string, Record<string, string>>): () => void
+      register(ns: string, language: string, dict: Record<string, string>): () => void
       bind(ns: string): (key: string) => string
       subscribe(listener: () => void): () => void
     }
@@ -485,6 +487,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const StateDot: (props: any) => JSX.Element | null
   /** Vendor icon atoms (union of the glyphs the chamber packages render). */
   export type IconComponent = (props?: IconProps) => JSX.Element | null
+  export const IconAgentPresetOutlineMedium: IconComponent
   export const IconAgentPresetOutlineRegular: IconComponent
   export const IconAlarmClockOutlineRegular: IconComponent
   export const IconArchiveCheckOutlineRegular: IconComponent
@@ -500,6 +503,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const IconBranchOutlineRegular: IconComponent
   export const IconCloseFillRegular: IconComponent
   export const IconCloseOutlineRegular: IconComponent
+  export const IconDataOutlineMedium: IconComponent
   export const IconDataOutlineRegular: IconComponent
   /** Update-indicator download glyph (P02; vendor icons/index.tsx). */
   export const IconDownloadOutlineRegular: IconComponent
@@ -533,6 +537,10 @@ declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   export const IconQuestionOutlineRegular: IconComponent
   export const IconRefreshOutlineRegular: IconComponent
   export const IconSearchOutlineRegular: IconComponent
+  export const IconArchiveOutlineMedium: IconComponent
+  export const IconRemoteConnectionOutlineMedium: IconComponent
+  export const IconUserOutlineMedium: IconComponent
+  export const IconSettingsOutlineMedium: IconComponent
   export const IconSettingsOutlineRegular: IconComponent
   export const IconStopFillRegular: IconComponent
   export const IconTrashOutlineRegular: IconComponent

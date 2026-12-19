@@ -1,13 +1,15 @@
 /**
  * Shell-owned copy for the Electron flavor — the upstream analogue is
- * apps/desktop/src/locale.ts (typed en/zh dictionaries + resolveDesktopLocale()).
+ * apps/desktop/src/locale.ts (typed dictionaries + resolveDesktopLocale()).
  * Scope: the strings the **native chrome** renders itself (tray, error boxes, the
  * quit dialog). The Web UI owns its own i18n and is untouched.
  *
- * Rule mirrored from upstream: `zh*` → zh-CN, everything else → en.
+ * Resolve supported primary language tags before falling back to English.
  */
 
-export type ShellLocaleId = 'zh-CN' | 'en'
+import { ja, es, fr, de, ru, pt } from './shell-translations.ts'
+
+export type ShellLocaleId = 'zh-CN' | 'en' | 'ja' | 'es' | 'fr' | 'de' | 'ru' | 'pt'
 
 export interface ShellStrings {
   /** Word used in the tray tooltip next to the control-plane URL. */
@@ -319,11 +321,22 @@ const EN: ShellStrings = {
   menuOpenLogsFolder: 'Open Logs Folder',
 }
 
-export const SHELL_STRINGS: Record<ShellLocaleId, ShellStrings> = { 'zh-CN': ZH, en: EN }
+export const SHELL_STRINGS: Record<ShellLocaleId, ShellStrings> = {
+  'zh-CN': ZH,
+  en: EN,
+  ja,
+  es,
+  fr,
+  de,
+  ru,
+  pt,
+}
 
-/** Upstream `resolveDesktopLocale(locale)`: any `zh*` locale → zh-CN, else en. */
+/** Upstream `resolveDesktopLocale(locale)`: match the primary language of the active source. */
 export function resolveShellLocale(locale: string): ShellLocaleId {
-  return locale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en'
+  const [primary] = locale.trim().toLowerCase().split(/[-_]/u)
+  if (primary === 'zh') return 'zh-CN'
+  return primary && Object.hasOwn(SHELL_STRINGS, primary) ? (primary as ShellLocaleId) : 'en'
 }
 
 /** The shell copy for Electron's `app.getLocale()`. */

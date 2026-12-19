@@ -16,6 +16,9 @@ import { runTestManifest } from '../../../scripts/lib/test-manifest.mjs'
 const PACKAGE_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 const GROUPS = {
+  'locale-packs': [
+    'test/locale-packs.test.ts',
+  ],
   // checkout: the derived-row leaf (placement/identity/order keys) and its
   // derive integration (family rows, `only` exemption, both signatures).
   checkout: [

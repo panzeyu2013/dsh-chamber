@@ -11,6 +11,20 @@ import {
   settingsOpenCommand,
 } from '../../src/client/settings-navigation.ts'
 
+test('a shortcut opens the default section only on its own source and replaces a queued section', () => {
+  const local = createSettingsNavigationSeat()
+  const remote = createSettingsNavigationSeat()
+  remote.open('plugin-manager')
+  remote.open()
+  const command = settingsOpenCommand(remote.getRequest(), 0)
+  assert.deepEqual(command, { seq: 2, sectionId: undefined })
+  assert.deepEqual(settingsAckPlan(command, true, 'general'), { kind: 'ack', seq: 2 })
+  assert.deepEqual(settingsAckPlan(command, false, undefined), { kind: 'drop', seq: 2 })
+  remote.acknowledge(2)
+  assert.equal(remote.getRequest(), undefined)
+  assert.equal(local.getRequest(), undefined)
+})
+
 test('open queues a request and notifies; ack clears only the matching sequence', () => {
   const seat = createSettingsNavigationSeat()
   let notifications = 0

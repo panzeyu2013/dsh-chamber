@@ -518,6 +518,7 @@ test('view state merge, visibility, DIP rect clipping and focus-aware keymap mat
   assert.equal(metaOnly.primary, false)
   assert.deepEqual(browserInputModifiers(metaOnly), [])
   assert.equal(matchBrowserKeyCombo(metaOnly, [combo]), undefined)
+  assert.equal(matchBrowserKeyCombo(metaOnly, [{ ...combo, primary: false }]), undefined, 'Win+K cannot match bare K')
 })
 
 test('browser guest source proof is shared with forward IPC and awaits forward-list ok:true', () => {

@@ -88,6 +88,8 @@ Swift 的 SSH 文件入口先通过所属会话的 `workspaceFiles.stat` 解析�
 
 ## 5. 客户端插件（`@dsh-chamber/dsh-chamber-client-ui-open-in`）
 
+会话行和会话标题的「打开方式」菜单复用该会话所属来源的应用列表和启动通道。跨来源侧栏按来源 ID 和指纹找到对应的提供者。执行前再次确认提供者、连接、应用通道和目标会话当前工作目录，成功后仅记住该来源的选择。
+
 - **来源解析**：只接受精确 `local`、`dsh-<id>`、`gateway-<id>` 或迁移期 legacy `ssh-<id>`，显式拒绝 `ssh-local`/`dsh-local`/`gateway-local`、空/越界/非法字符，且 ctx 的 `chamberTransport` 须匹配 `local|ssh|http` 契约（`src/client/index.ts`）。
 - **视图模型**（`shared/open-in-view-model.ts`）：`{source, 机器池, main}` 三输入合一——同 id 冲突时**可用的 main 项胜出**（保留 `vscodeOpenInNewWindow`、来源代 proof 与深链 intent 推送），main 不可用时机器条目兜底（已装应用不隐藏）。机器池每个来源读同一份页级目录（§4.2），能否使用由来源决定：非本地来源只留 main 池声明 `remoteCapable` 的条目（`source-not-local` / `app-not-remote-capable` 两条既有抑制），本地来源过滤标记 `remoteOnly` 的 main 条目。
 - **订阅快照**。每个来源的按钮通过 `useSyncExternalStore` 订阅该来源的视图模型。应用、图标或选择变化才使快照失效。本地实例目录在来源挂载时仍可重读，覆盖实例晚于页面就绪的情况。
@@ -170,6 +172,10 @@ Swift 的 SSH 文件入口先通过所属会话的 `workspaceFiles.stat` 解析�
 - **远程编辑器边界**：VS Code 系列需要自己的 Remote-SSH 扩展和 SSH 配置。路径按段编码，文件 URL 追加 `:1:1` 显式选择文件；带有 VS Code 会解析为行列选择的数字冒号段的文件名拒绝交接。显式非默认 SSH 端口沿用 OpenSSH 配置别名。操作系统接受 URL 只确认交接，最终 SSH 连接及文件打开结果由编辑器报告。
 
 ## 被否方案
+
+### 会话目录菜单
+
+复用屏上来源的标题按钮可能打开另一个会话的目录。恢复官方宿主目录接口会绕开既有的多来源目录路由。
 
 ### SSH 文件交接
 

@@ -278,14 +278,9 @@ treeTest('⑩ 缺 parseShortcutEdit 的 protocol 候选在加载期被拒且名�
   }
 })
 
-treeTest('⑪ N-ctx 偏差证据：命令目录是窗口级单槽（后一个实例 get() 独占），投递 input 无实例身份', async () => {
-  // design 25 §4.4.1 的键盘座席按「单窗口 = 单实例」设计：一个 DesktopShortcutsBridge
-  // 持有唯一的 definitions/keys/revision，main.ts 把一个 before-input-event 门喂给它。
-  // N-ctx 页面里每个实例的官方 shortcuts 服务都会调用 dshDesktop.shortcuts.get(自己的
-  // 目录)，故最后一个 sync 的实例独占 match；input 只带共享 revision 而无实例标记，
-  // 页面侧每个实例的 native 适配器只做 revision 比对（vendor native.ts:17），全部实例
-  // 都会 accept 并各自 dispatch。本用例把这一偏差钉成机器可见：实现按活动源路由时，
-  // 它必须被替换为双实例断言。
+treeTest('⑪ 切换前台来源时，窗口匹配表替换为当前来源的定义', async () => {
+  // The bridge holds a single painted catalog. vendor-patches.test.mjs exercises
+  // the production owner switch and verifies background clients never publish.
   const { bridge } = await makeBridge()
   const instanceA = await bridge.get(SINGLE)
   const instanceB = await bridge.get(CHORD)
@@ -303,7 +298,7 @@ treeTest('⑪ N-ctx 偏差证据：命令目录是窗口级单槽（后一个实
   const second = bridge.handleKeyEvent(keyEvent({ key: 'o', code: 'KeyO', meta: true }))
   assert.ok(second.input !== null)
   assert.equal(second.input.revision, instanceB.revision)
-  assert.equal(Object.hasOwn(second.input, 'instanceId'), false, '原生 input 无实例标记 ⇒ preload 只能广播')
+  assert.equal(Object.hasOwn(second.input, 'instanceId'), false, '原生 input 无实例标记，页面仅绑定前台来源')
   assert.equal(Object.hasOwn(second.input, 'sourceId'), false)
 
   // 反向再装 A：槽位翻转，证明是「最后 get 的实例独占」而不是「两个目录合并」。

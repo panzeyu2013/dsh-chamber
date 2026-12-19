@@ -1766,15 +1766,14 @@ final class MainWindowController: NSWindowController, WKNavigationDelegate, WKUI
         emitToPage(event: SessionTodoStatusMenu.openChannel, payload: item.openPayload, documentId: documentId)
     }
 
-    func closeCurrentPage() {
+    func sendMenuCommand(_ command: KeyboardBridge.MenuCommand) {
         guard keyboardBridge?.isRecording == false, window?.isKeyWindow == true, window?.attachedSheet == nil,
             let documentId = browserDocuments.currentDocumentId, acceptsNativePage(documentId),
             Self.isSameOriginDocument(url: webView.url?.absoluteString, expectedOrigin: cpOrigin)
         else { return }
-        let lease =
-            browserLayer?.isActiveGuestResponder(window?.firstResponder) == true ? browserLayer?.activeLease : nil
-        emitToPage(
-            event: KeyboardBridge.closePageChannel, payload: lease.map(AnyCodable.string), documentId: documentId)
+        let guest = browserLayer?.isActiveGuestResponder(window?.firstResponder) == true
+        guard let payload = command.payload(guestFocused: guest, lease: browserLayer?.activeLease) else { return }
+        emitToPage(event: KeyboardBridge.menuCommandChannel, payload: payload, documentId: documentId)
     }
 
     private func emitToPage(event: String, payload: AnyCodable?, documentId: String? = nil) {

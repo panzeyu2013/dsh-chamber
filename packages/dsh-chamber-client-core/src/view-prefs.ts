@@ -755,3 +755,32 @@ export function __resetViewPrefsForTests(): void {
   listeners.clear()
   chamberBridge.publish([])
 }
+
+/** Bind the upstream archive toast to the same source and filter as the visible sidebar.
+ * A missing, stale or unready source suppresses the action and cannot write preferences. */
+export function archiveToastFilter(origin: { chamberInstanceId?: string; chamberSourceFingerprint?: string }) {
+  const { chamberInstanceId: id, chamberSourceFingerprint: fingerprint } = origin
+  const read = (): ArchivedFilter | undefined => {
+    if (!id || !fingerprint) return undefined
+    const source = chamberBridge.getServers().find(row => row.id === id && row.sourceFingerprint === fingerprint)
+    if (!source?.connected || source.archiveSetKnown !== true) return undefined
+    return getViewPrefs().archivedFilter?.[id] ?? 'default'
+  }
+  return {
+    show() {
+      if (id && read() === 'default') {
+        updateViewPrefs(prev => ({ ...prev, archivedFilter: { ...prev.archivedFilter, [id]: 'show' } }))
+      }
+    },
+    subscribe(listener: () => void) {
+      const offPrefs = subscribeViewPrefs(listener)
+      const offServers = chamberBridge.subscribe(listener)
+      return () => {
+        offPrefs()
+        offServers()
+      }
+    },
+    // ArchiveToastEntry only offers the filter action for 'default'.
+    getSnapshot: () => read() ?? 'show',
+  }
+}

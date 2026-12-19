@@ -13,7 +13,7 @@
 /** One "open this section" request; `seq` makes repeated opens distinguishable. */
 export interface SettingsOpenRequest {
   readonly seq: number
-  readonly sectionId: string
+  readonly sectionId: string | undefined
 }
 
 /**
@@ -28,9 +28,9 @@ export interface SettingsNavigationSeat {
   subscribe(listener: () => void): () => void
   /**
    * Queue a request to open `sectionId`, replacing any unconsumed one.
-   * @param sectionId - the section to select.
+   * @param sectionId - the section to select. Omit for the default section.
    */
-  open(sectionId: string): void
+  open(sectionId?: string): void
   /**
    * Mark `seq` consumed. A stale seq (already replaced) is ignored, so a slow
    * consumer can never clear a newer request.
@@ -44,7 +44,7 @@ export interface SettingsOpenCommand {
   /** Request sequence to acknowledge after the shell opens. */
   readonly seq: number
   /** Section to select. */
-  readonly sectionId: string
+  readonly sectionId: string | undefined
 }
 
 /** What the shell does with a consumed request after a commit. */
@@ -76,7 +76,7 @@ export function settingsAckDecision(
 ): SettingsAckDecision | undefined {
   if (request === undefined) return undefined
   if (!open) return 'drop'
-  return activeId === request.sectionId ? 'ack' : 'wait'
+  return request.sectionId === undefined || activeId === request.sectionId ? 'ack' : 'wait'
 }
 
 /**

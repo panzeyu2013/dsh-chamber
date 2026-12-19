@@ -19,6 +19,19 @@
   margin: 4px 0;
 }
 
+.noticeRow {
+  position: relative;
+  height: 0;
+  width: 100%;
+}
+
+.accountNotice {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 1;
+}
+
 .triggerRow.railRow {
   width: 36px;
   margin: 8px 0 10px;
@@ -134,7 +147,9 @@
 }
 
 @keyframes updateIndicatorSpin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -249,6 +264,7 @@
 }
 
 .navIcon {
+  display: flex;
   flex: none;
 }
 
@@ -279,7 +295,9 @@
   font-size: 13px;
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
-  transition: border-color .16s, background .16s;
+  transition:
+    border-color 0.16s,
+    background 0.16s;
 }
 
 .dropdownTrigger:hover {
@@ -621,7 +639,9 @@
 }
 
 @keyframes contentSpin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -630,7 +650,6 @@
     animation: none;
   }
 }
-
 
 /* Visually-hidden text seat (close button accessible name). */
 .hiddenLabel {
@@ -698,7 +717,7 @@
   font-size: 12px;
   line-height: 18px;
   font-weight: 600;
-  letter-spacing: .06em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--dsw-alias-label-tertiary);
 }
@@ -834,7 +853,7 @@
   min-width: 0;
   padding: 5px 14px;
   border-radius: 10px;
-  transition: background .16s;
+  transition: background 0.16s;
 }
 
 .generalSwitchRow:hover {
@@ -1150,7 +1169,7 @@
   height: 100%;
   border-radius: 3px;
   background: var(--dsw-alias-state-business-primary);
-  transition: width .2s ease;
+  transition: width 0.2s ease;
 }
 
 .runtimeProgressBarIndeterminate {
@@ -1165,8 +1184,12 @@
 }
 
 @keyframes runtimeProgressSlide {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(250%); }
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
 }
 
 /* Unified status badge on the runtime version row: local and gateway branches
@@ -1318,4 +1341,3 @@
   flex-direction: column;
   gap: 4px;
 }
-

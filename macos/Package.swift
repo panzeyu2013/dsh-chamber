@@ -8,12 +8,12 @@
 //    Swift 代码：窗口壳（main/AppDelegate/MainWindowController）与
 //    A/B 桥文件（BridgeShimInjector/MessageHandler/AnyCodable/
 //    FrameCodec/BridgeClient，其他作者创建）同 target，模块内直接互引共享契约。
-//  - resources 显式列出 .process("Resources/bridge-shim.js") + 两个 .lproj：A 桥
+//  - resources 显式列出 .process("Resources/bridge-shim.js") + 各语言的 .lproj：A 桥
 //    shim 与本地化文案随包编译为 DSHChamber_DSHChamber.bundle——包内形态随后端：
 //    native 为扁平，swiftbuild（Swift 6.4+ 默认）为
 //    `<bundle>/Contents/Resources/`；装配腿 `resourceBundleResourcesDir()`
 //    统一归一为扁平。**本地化**：`defaultLocalization` 必填——缺它时 SwiftPM
-//    只把 .lproj 当普通目录拷贝，不做本地化资源处理；两个 .lproj 逐条 .process
+//    只把 .lproj 当普通目录拷贝，不做本地化资源处理；各语言的 .lproj 逐条 .process
 //    （而不是整目录 `Resources/`），目录名用 Apple 拼写 `zh-Hans`（与
 //    ShellLanguagePolicy 的 AppleLanguages 覆盖值、Info.plist 的
 //    CFBundleLocalizations 三处同源）。运行时由
@@ -84,11 +84,17 @@ let package = Package(
             ],
             resources: [
                 .process("Resources/bridge-shim.js"),
-                // 本地化席位。两个 .lproj 各自 process；**不要**改成
+                // 本地化席位。各语言的 .lproj 各自 process；**不要**改成
                 // .process("Resources")——那会把测试用锁步产物
                 // chamber-bridge.stub.js 一并打进资源包。
                 .process("Resources/en.lproj"),
                 .process("Resources/zh-Hans.lproj"),
+                .process("Resources/ja.lproj"),
+                .process("Resources/es.lproj"),
+                .process("Resources/fr.lproj"),
+                .process("Resources/de.lproj"),
+                .process("Resources/ru.lproj"),
+                .process("Resources/pt.lproj"),
             ]
         ),
         .testTarget(

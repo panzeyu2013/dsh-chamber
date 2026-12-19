@@ -5,7 +5,7 @@
 //  页面 document 事实载波（本地化/主题跟随的事实源）。
 //
 //  事实定义（冻结）：
-//   - 语言 = documentElement.lang（zh 族 → zh，其它非空 → en，空 = 无事实）；
+//   - 语言 = documentElement.lang（按支持的主语言匹配，未知语言 → en，空 = 无事实）；
 //   - 主题 = body[data-ds-dark-theme] 存在，或 html 内联 color-scheme 以 dark 开头。
 //
 //  链路：MainWindowController 以 WKUserScript（documentStart、仅主 frame、page
@@ -24,10 +24,16 @@
 import AppKit
 import Foundation
 
-/// 页面语言族（事实只有两族；具体 BCP-47 子标签不保留）。
+/// 页面语言族（具体 BCP-47 子标签不保留）。
 public enum ShellPageLanguage: String, CaseIterable, Equatable {
     case zh
     case en
+    case ja
+    case es
+    case fr
+    case de
+    case ru
+    case pt
 
     /// 本地化标识符的**唯一入口**：.lproj 目录名、AppleLanguages 覆盖值、
     /// build-swift-app.mjs 的 LOCALIZATIONS、Package.swift 的 .process("…lproj")、
@@ -35,23 +41,17 @@ public enum ShellPageLanguage: String, CaseIterable, Equatable {
     /// （外壳脚本/清单不在 Swift 改动范围内，由 ShellIdentityTests 的锁步测试读
     /// 源码逐集合比对）。zh 用 Apple 的脚本拼写 zh-Hans，不用 zh_CN/zh-CN。
     public var localizationIdentifier: String {
-        switch self {
-        case .en: return "en"
-        case .zh: return "zh-Hans"
-        }
+        self == .zh ? "zh-Hans" : rawValue
     }
 
-    /// zh 族（zh、zh-Hans、zh_CN、zh-Hant-TW…）→ zh；其它非空 → en；
+    /// 取语言主标签，支持连字符和下划线。未知语言回退英语。
     /// nil/空白 → en（调用方按「无事实」处理，见 ShellPageFactsStore.ingest）。
     public static func resolve(lang: String?) -> ShellPageLanguage {
         guard let lang else { return .en }
         let trimmed = lang.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .en }
-        let lower = trimmed.lowercased()
-        if lower == "zh" || lower.hasPrefix("zh-") || lower.hasPrefix("zh_") {
-            return .zh
-        }
-        return .en
+        let primary = trimmed.prefix { $0 != "-" && $0 != "_" }
+        return ShellPageLanguage(rawValue: primary.lowercased()) ?? .en
     }
 }
 
@@ -233,7 +233,7 @@ public final class ShellPageFactsStore {
 
     /// lang 纯防御上限：页面 postMessage 的 lang 实测可
     /// 抵达 5 MiB（不崩，但没有理由处理/落盘如此长的字符串）。超过本界的字符串**一律
-    /// 忽略**（保留旧值、不构成事实）。现有取值域 zh/en 及其 BCP-47 子标签（如
+    /// 忽略**（保留旧值、不构成事实）。支持的语言及其 BCP-47 子标签（如
     /// zh-Hant-TW）都远短于本界，故语义零变化；单位是 Swift Character，只作长度闸，
     /// 不做 Unicode 规范化。
     public static let maxLangLength = 256

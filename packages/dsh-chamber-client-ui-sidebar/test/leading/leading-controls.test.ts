@@ -13,6 +13,13 @@ import { test } from 'node:test'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 import { en, zh, type SidebarKey } from '../../src/client/locales.ts'
 
+import { ja } from '../../src/client/locales/ja.ts'
+import { es } from '../../src/client/locales/es.ts'
+import { fr } from '../../src/client/locales/fr.ts'
+import { de } from '../../src/client/locales/de.ts'
+import { ru } from '../../src/client/locales/ru.ts'
+import { pt } from '../../src/client/locales/pt.ts'
+
 const component = stripComments(readFileSync(new URL('../../src/client/SidebarLeadingControls.tsx', import.meta.url), 'utf8'))
 
 /** One <button> body per rendered control, in source order. */
@@ -49,5 +56,19 @@ test('every label the seat renders lives in the sidebar dictionary in both langu
     assert.equal(typeof en[key], 'string', key)
     assert.notEqual(zh[key], '', key)
     assert.notEqual(en[key], '', key)
+  }
+})
+
+test('the sidebar registers all desktop locales with complete copy and named arguments', () => {
+  const dictionaries = { zh, en, ja, es, fr, de, ru, pt }
+  const entry = readFileSync(new URL('../../src/client/index.ts', import.meta.url), 'utf8')
+  assert.ok(entry.includes('ctx.locale.register(NS, { ' + Object.keys(dictionaries).join(', ') + ' })'))
+  const args = (value: string) => (value.match(/\{\w+\}/gu) ?? []).sort()
+  for (const [id, dictionary] of Object.entries(dictionaries)) {
+    assert.deepEqual(Object.keys(dictionary).sort(), Object.keys(en).sort(), id)
+    for (const key of Object.keys(en) as SidebarKey[]) {
+      assert.ok(dictionary[key].trim(), id + '.' + key)
+      assert.deepEqual(args(dictionary[key]), args(en[key]), id + '.' + key)
+    }
   }
 })

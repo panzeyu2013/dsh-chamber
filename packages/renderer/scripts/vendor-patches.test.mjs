@@ -73,6 +73,7 @@ const FILES = {
   markdown: VENDOR + 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx',
   account: VENDOR + 'dsh-client-ui-settings-account/src/client/index.ts',
   models: VENDOR + 'dsh-client-ui-settings-models/src/client/index.ts',
+  settingsEntry: VENDOR + 'dsh-client-ui-settings-general/src/client/index.ts',
   generalSettings: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
   generalSettingsCss: VENDOR + 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css',
   layoutIndex: VENDOR + 'dsh-client-ui-layout/src/client/index.ts',
@@ -116,6 +117,7 @@ const FILES = {
   conversationInputBar: VENDOR + 'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx',
   modelSelect: VENDOR + 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx',
   markdownText: VENDOR + 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
+  shortcutsNative: VENDOR + 'dsh-client-shortcuts/src/client/native.ts',
   shortcutsDom: VENDOR + 'dsh-client-shortcuts/src/client/dom.ts',
   shortcutsIndex: VENDOR + 'dsh-client-shortcuts/src/client/index.ts',
 }
@@ -138,6 +140,7 @@ const IDS = {
   markdownReal: '/x/vendor/harness-checkout/packages/client/ui-chat/src/client/chat/AssistantMarkdown.tsx',
   accountReal: '/x/vendor/harness-checkout/packages/client/ui-settings-account/src/client/index.ts',
   modelsReal: '/x/vendor/harness-checkout/packages/client/ui-settings-models/src/client/index.ts',
+  settingsEntry: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/index.ts',
   generalSettings: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.tsx',
   generalSettingsCss: '/x/vendor/harness-checkout/packages/client/ui-settings-general/src/client/GeneralSection.module.css',
   attachmentDropReal: '/x/vendor/harness-checkout/packages/client/ui-attachment/src/client/drop-events.ts',
@@ -172,6 +175,7 @@ const IDS = {
   conversationInputBarReal: '/x/vendor/harness-checkout/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx',
   modelSelectReal: '/x/vendor/harness-checkout/packages/client/ui-model-selection/src/client/ModelSelect.tsx',
   markdownTextReal: '/x/vendor/harness-checkout/packages/client/ui-primitives/src/client/markdown/MarkdownText.tsx',
+  shortcutsNativeReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/native.ts',
   shortcutsDomReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/dom.ts',
   shortcutsIndexReal: '/x/vendor/harness-checkout/packages/client/shortcuts/src/client/index.ts',
 }
@@ -273,6 +277,37 @@ function evaluateSlice(code, { from, to, loader = 'ts', params = {}, binding, tr
   const names = Object.keys(params)
   return new Function(...names, js + NL + 'return ' + binding)(...names.map((name) => params[name]))
 }
+
+test('settings.open targets the owning Chamber shell and defers modal dismissal to the shared stack', () => {
+  const source = readFileSync(FILES.settingsEntry, 'utf8')
+  const patched = applyVendorPatches(IDS.settingsEntry, source).code
+  function exercise(code, connected) {
+    const calls = []
+    const seat = { open: () => calls.push('chamber') }
+    const command = evaluateSlice(code, {
+      from: 'const disposeCommand = ctx.shortcuts.register(',
+      to: 'const disposeSlot =',
+      binding: 'disposeCommand',
+      params: {
+        ctx: {
+          shortcuts: { register: command => command },
+          get: name => connected && name === 'chamberSettingsNavigation' ? seat : undefined,
+        },
+        shellInstance: { actions: { open: () => calls.push('upstream') } },
+        document: {},
+        closeTopModal: () => calls.push('close'),
+      },
+    })
+    assert.equal(command.id, 'settings.open')
+    assert.equal(command.resolve({ modal: 'another' }).status, 'blocked')
+    command.resolve({ modal: null }).run()
+    command.resolve({ modal: 'settings' }).run()
+    return calls
+  }
+  assert.deepEqual(exercise(source, true), ['upstream', 'close'])
+  assert.deepEqual(exercise(patched, false), ['upstream', 'close'])
+  assert.deepEqual(exercise(patched, true), ['chamber', 'close'])
+})
 
 test('composer layout batches reads and uses expanded model demand without unfolding the live row', () => {
   const source = readFileSync(new URL('../src/composer-control-layout.ts', import.meta.url), 'utf8')
@@ -3066,6 +3101,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx', key: 'markdown', real: IDS.markdownReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-settings-account/src/client/index.ts', key: 'account', real: IDS.accountReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-settings-models/src/client/index.ts', key: 'models', real: IDS.modelsReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-ui-settings-general/src/client/index.ts', key: 'settingsEntry', real: IDS.settingsEntry, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx', key: 'generalSettings', real: IDS.generalSettings, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.module.css', key: 'generalSettingsCss', real: IDS.generalSettingsCss, loader: 'css', route: '' },
     { vendorFile: 'dsh-client-ui-chat/src/client/chat/AssistantNodeView.tsx', key: 'nodeView', real: IDS.nodeView, loader: 'tsx', route: '' },
@@ -3110,6 +3146,7 @@ test('each patch artifact marker matches its own bundled source, and no other (f
     { vendorFile: 'dsh-client-ui-model-selection/src/client/ModelSelect.tsx', key: 'modelSelect', real: IDS.modelSelectReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx', key: 'markdownText', real: IDS.markdownTextReal, loader: 'tsx', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/index.ts', key: 'shortcutsIndex', real: IDS.shortcutsIndexReal, loader: 'ts', route: '' },
+    { vendorFile: 'dsh-client-shortcuts/src/client/native.ts', key: 'shortcutsNative', real: IDS.shortcutsNativeReal, loader: 'ts', route: '' },
     { vendorFile: 'dsh-client-shortcuts/src/client/dom.ts', key: 'shortcutsDom', real: IDS.shortcutsDomReal, loader: 'ts', route: '' },
   ]
   assert.deepEqual(
@@ -5327,10 +5364,12 @@ ${dispatch}
   const hidden = { matches: () => true, closest: () => ({}) }
   assert.equal(dispatchKey({ isTrusted: false }, visible, true), true)
   assert.equal(dispatchKey({ isTrusted: true }, visible, true), undefined)
-  assert.equal(dispatchKey({ isTrusted: false, chamberClosePage: true }, hidden, true), undefined)
+  assert.equal(dispatchKey({ isTrusted: false, chamberPageCommand: 'page.close' }, hidden, true), undefined)
   assert.deepEqual(calls, [])
-  assert.equal(dispatchKey({ isTrusted: false, chamberClosePage: true }, visible, true), undefined)
-  assert.deepEqual(calls, [['page.close', visible]])
+  assert.equal(dispatchKey({ isTrusted: false, chamberPageCommand: 'page.close' }, visible, true), undefined)
+  assert.equal(dispatchKey({ isTrusted: false, chamberPageCommand: 'page.refresh' }, hidden, true), undefined)
+  assert.equal(dispatchKey({ isTrusted: false, chamberPageCommand: 'page.refresh' }, visible, true), undefined)
+  assert.deepEqual(calls, [['page.close', visible], ['page.refresh', visible]])
 })
 test('the transcript slot element is memoized on the slot factory only (executed patched code)', () => {
   const source = readFileSync(FILES.conversationContent, 'utf8')
@@ -7112,4 +7151,78 @@ test('F17 ui-file-drag adds the local sourceId only to native resource requests 
   assert.equal(prepared[1].request.sourceId, undefined, 'the bytes fallback carries no sourceId')
   localTransfers.dispose()
   remoteTransfers.dispose()
+})
+
+test('only the painted shortcut service publishes native definitions, including after a source switch', async () => {
+  const owner = await import('../../dsh-chamber-client-core/src/painted-source.ts')
+  const patched = applyVendorPatches(IDS.shortcutsIndexReal, readFileSync(FILES.shortcutsIndex, 'utf8')).code
+  const js = esbuild.transformSync(patched.slice(patched.indexOf('const ABSENT_STOP_SEQUENCE_MS'))
+    .replace('export default class', 'class'), { loader: 'ts' }).code
+  const published = []
+  const disposers = []
+  const empty = () => () => {}
+  const storage = {
+    subscribe: empty,
+    get: async defs => {
+      published.push([...defs])
+      return { sequence: 1, status: 'ready' }
+    },
+  }
+  const env = {
+    Service: class {},
+    document: {}, navigator: {}, window: { dshDesktop: { keyboard: {} } },
+    detectEnvironment: () => ({ runtime: 'desktop', platform: 'windows' }),
+    desktopShortcutStorage: () => storage,
+    installKeyboard: empty, installNativeKeyboard: empty,
+    initialShortcutConfig: () => ({}),
+    getPaintedSource: owner.getPaintedSource, bindPaintedSource: owner.bindPaintedSource,
+    ShortcutRegistry: class {
+      commands = new Set()
+      definitions() { return [...this.commands] }
+      register(command) { this.commands.add(command.id); return () => this.commands.delete(command.id) }
+      config = { getSnapshot: () => ({ sequence: 0 }) }
+      configure() {}
+    },
+  }
+  const Service = new Function(...Object.keys(env), js + '\nreturn ShortcutsService')(...Object.values(env))
+  const mount = chamberInstanceId => new Service({
+    chamberInstanceId, locale: { subscribe: empty }, effect: install => disposers.push(install()),
+  }, {})
+  try {
+    owner.setPaintedSource('a')
+    const a = mount('a')
+    const b = mount('b')
+    a.register({ id: 'settings.open' })
+    const remove = b.register({ id: 'browser.new' })
+    assert.deepEqual(published, [[], ['settings.open']])
+    owner.setPaintedSource('b')
+    assert.deepEqual(published.at(-1), ['browser.new'])
+    a.register({ id: 'page.refresh' })
+    assert.equal(published.length, 3)
+    owner.setPaintedSource('a')
+    remove()
+    assert.deepEqual(published.at(-1), ['settings.open', 'page.refresh'])
+    owner.setPaintedSource(undefined)
+    assert.deepEqual(published.at(-1), [])
+    await Promise.resolve()
+  } finally {
+    for (const dispose of disposers.reverse()) dispose()
+    owner.resetPaintedSourceForTests()
+  }
+})
+
+test('document key cancellation follows the active registry and skips stale revisions', () => {
+  const code = applyVendorPatches(IDS.shortcutsNativeReal, readFileSync(FILES.shortcutsNative, 'utf8')).code
+  const js = esbuild.transformSync(code.slice(code.indexOf('export function installNativeKeyboard'))
+    .replace('export function', 'function'), { loader: 'ts' }).code
+  const install = new Function('modalSelector', js + '\nreturn installNativeKeyboard')('dialog')
+  let dispatch
+  const calls = []
+  install({ document: { activeElement: null, querySelectorAll: () => [] } },
+    { subscribe: fn => { dispatch = fn } },
+    { dispatch(input, _, consume) { if (input.code === 'KeyJ') consume() } }, () => ({ revision: 'ok' }))
+  for (const [code, revision] of [['KeyJ', 'old'], ['KeyZ', 'ok'], ['KeyJ', 'ok']]) {
+    dispatch({ kind: 'keyboard', code, revision, chamberConsumeDocumentKey: () => calls.push(code) })
+  }
+  assert.deepEqual(calls, ['KeyJ'])
 })

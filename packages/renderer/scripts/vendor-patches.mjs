@@ -143,7 +143,8 @@ import {
 } from './vendor-interaction-patches.mjs'
 import { attachmentPatches } from './vendor-attachment-patches.mjs'
 import { deliveryHostPatches, deliveryViewPatches } from './vendor-deliverables-patches.mjs'
-import { accountPatch, settingsDividerPatches } from './vendor-settings-patches.mjs'
+import { accountPatch, generalSettingsPatches } from './vendor-settings-patches.mjs'
+import { WORKSPACE_PATCH } from './vendor-workspace-patch.mjs'
 import { SHORTCUT_DOM_EDITS } from './vendor-shortcut-patches.mjs'
 import { navigationPatches } from './vendor-navigation-patches.mjs'
 import { layoutPatch } from './vendor-layout-patch.mjs'
@@ -458,31 +459,7 @@ export const VENDOR_PATCHES = Object.freeze([
       }),
     ]),
   }),
-  Object.freeze({
-    idSuffixes: Object.freeze([
-      'dsh-client-ui-workspace/src/client/index.ts',
-      'packages/client/ui-workspace/src/client/index.ts',
-    ]),
-    noRetireForm: 'no stable upstream text shape: the fix is upstream relocating the seat declarations out of the workspace-browser registration (or an API that lets another owner take a declared child over), which cannot be asserted as text today. C9 drift failure + maintainer ruling, not an automated retire check.',
-    vendorFile: 'dsh-client-ui-workspace/src/client/index.ts',
-    reason: 'shared row seats are declared by the official workspace browser. The chamber sidebar owns and renders all three seats on its own rows. Remove the upstream declarations and view to give ui-slots a single owner, retaining the workspace store, injected actions and remaining child seats. See design 06 §4.7 and design 09 §3.6.',
-    edits: Object.freeze([
-      Object.freeze({
-        expect: "        'sidebar.session.row.leading': { kind: 'list', scope: 'root', inline: true },\n"
-          + "        'sidebar.session.row.trailing': { kind: 'list', scope: 'root', inline: true },\n"
-          + "        'sidebar.session.row.hover': { kind: 'list', scope: 'root' },\n",
-        replace: '',
-      }),
-      Object.freeze({
-        expect: "import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'",
-        replace: "import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'",
-      }),
-      Object.freeze({
-        expect: '    WorkspaceBrowser,\n  ))',
-        replace: "    (_props: PropsRenderSlots<'sidebar.workspaces.directoryFlow' | 'sidebar.workspaces.session.row.action'>) => null,\n  ))",
-      }),
-    ]),
-  }),
+  WORKSPACE_PATCH,
   ...deliveryViewPatches(NO_RETIRE_FORM_ENTRY_BASE_API),
   Object.freeze({
     idSuffixes: Object.freeze([
@@ -922,7 +899,7 @@ export const VENDOR_PATCHES = Object.freeze([
   layoutPatch,
 
   ...SESSION_INTERACTION_PATCHES,
-  ...settingsDividerPatches,
+  ...generalSettingsPatches,
   Object.freeze({
     idSuffixes: Object.freeze([
       'dsh-client-ui-file-drag/src/client/index.ts',

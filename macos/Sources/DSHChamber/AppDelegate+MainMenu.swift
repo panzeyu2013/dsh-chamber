@@ -1,6 +1,12 @@
 import AppKit
 
 extension AppDelegate {
+    @objc func closeCurrentPage(_ sender: Any?) { mainWindowController?.sendMenuCommand(.close) }
+
+    @objc func refreshCurrentPage(_ sender: Any?) { mainWindowController?.sendMenuCommand(.refresh) }
+
+    @objc func openSettings(_ sender: Any?) { mainWindowController?.sendMenuCommand(.settings) }
+
     /// 主菜单按 tag 装配与本地化，关闭页面交给当前文档的快捷键注册表。
     /// 主菜单分区 tag：子菜单接线（windowsMenu/helpMenu/servicesMenu）
     /// 不按**标题**查找——标题本地化后该查找会静默失效。tag 与顺序无关，测试同源引用。
@@ -28,6 +34,10 @@ extension AppDelegate {
         appMenu.addItem(
             withTitle: NativeText.format(.menuAboutApp, appName),
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: "")
+        appMenu.addItem(
+            withTitle: NativeText.string(.menuSettings),
+            action: #selector(AppDelegate.openSettings(_:)),
             keyEquivalent: "")
         // Sparkle 未配置 feed 或公钥时禁用检查更新。
         let checkForUpdates = NSMenuItem(
@@ -148,9 +158,13 @@ extension AppDelegate {
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: NativeText.string(.menuView))
         viewMenu.addItem(
+            withTitle: NativeText.string(.menuRefreshPage),
+            action: #selector(AppDelegate.refreshCurrentPage(_:)),
+            keyEquivalent: "")
+        viewMenu.addItem(
             withTitle: NativeText.string(.menuReload),
             action: #selector(AppDelegate.reloadWebView(_:)),
-            keyEquivalent: "r")
+            keyEquivalent: "")
         // Force Reload（Shift+Cmd+R；上游 Electron 默认菜单 forceReload
         // role = reloadIgnoringCache 对偶，标定见上游 Electron Framework
         // menu-item-roles 实测「Force Reload / Shift+CmdOrCtrl+R」）。

@@ -30,6 +30,7 @@ export const SHELL_OWN_PROP_NAMES: readonly string[] = [
   'connectionsT',
   'chamberInstanceId',
   'navigation',
+  'shortcutCatalog',
   'wide',
   'renderSlot',
   'renderSlotChain',

@@ -109,6 +109,10 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 
 ### 4.5 键盘与焦点
 
+每个来源在浏览器桥安装时提供稳定的按键表订阅。Cordis 激活快捷键服务时向已有页签补发，目录变更时重算，服务卸载时清空。只转发配置就绪后可执行、无冲突且原生桥能完整表示的单键组合。固定参考项只参与冲突检查。
+
+**被否方案**。安装时仅查询一次服务会错过异步激活。加入固定参考项会让网页里的回车和方向键失效，丢掉无法表达的修饰键还会误拦普通按键。
+
 `NSEvent.addLocalMonitorForEvents(matching: .keyDown)`：firstResponder 属于 guest、且按键落在 renderer 上报的 `browser.keymap` 表内（code + 四个修饰位精确匹配；primary = 平台主修饰键）→ 推 `browser.input`（带 tabId + lease；renderer 送入 shortcut 管线，target 由 lease 归属的 tab 上下文给出）；表外组合与双键 chord 原样放行（不消费、不丢键）。AppKit 菜单 key equivalents 与页面内快捷键并存；IME/编辑键归 guest。zoom：guest 自带 `pageZoom`，Cmd+±/Cmd+0 作用于**焦点所在 webview**（壳或 guest；实现 = `MainWindowController.zoomIn`/`zoomOut`/`resetPageZoom` 按 `focusedGuestWebView()` 分流），一次按键只缩一个目标、不双投；guest 占位 rect 按壳 `webView.pageZoom` 换算；无应用级 zoom 覆盖（上游同）。
 
 活动 guest 隐藏或拆除前，宿主确认其原生视图持有 firstResponder，再把焦点归还主 WebView。键盘事件绑定当前壳文档和活动 lease。renderer 只在旧载体省略 lease 时按 `tabId` 查找。传入的租约无效或找不到对应占位时，丢弃该事件。后台 guest 崩溃时保留另一活动页签的键盘目标。

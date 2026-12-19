@@ -1,0 +1,73 @@
+export const ja = {
+  'action.retry': '再試行',
+  'action.switchServer': '別のサーバーに切り替え：',
+  'boot.loading': '{label} を読み込み中…',
+  'boot.loadingHint': '初回は画面全体を読み込みます',
+  'boot.deferred': '{label} は未接続です',
+  'boot.deferredHint': 'このソースに接続してからセッションを開き直してください。',
+  'boot.linkDown': '{label} の回線を利用できません',
+  'boot.linkDownHint':
+    'このソースとの通信が一時的に途切れています。新規の要求はすぐに失敗し、回線復旧時に自動で再試行します。',
+  'boot.elapsed': '{seconds} 秒待機中',
+  'boot.stuckHint': 'まだ準備中です。このまま待つか、このソースを一旦離れてください。',
+  'boot.sourceFailedHint': 'このソースとの接続が切れました。再試行するか、一旦離れてください。',
+  'boot.retryQueued': '前回の処理が終わるまで最大約 {seconds} 秒待ちます。すでに終了していれば直ちに再試行します。',
+  'boot.reloadHint':
+    '画面が応答しない場合はアプリ画面を再読み込みしてください。接続中のすべてのインスタンスの画面が再起動します。',
+  'action.connect': '接続',
+  'bootGap.title': 'このソースの画面には制限があります',
+  'bootGap.body.graphUnavailable':
+    '起動中にこのソースからクライアントプラグインの構成を取得できませんでした。プラグインは読み込まれず、会話本文などの関連画面は表示されません。',
+  'bootGap.body.localGraphNotInjected':
+    'ローカル dsh に必要なプラグイン構成がありません（404 またはメソッドなし）。アプリが組み込むはずの構成のため、インストールまたは初期パッケージが不完全です。プラグインが読み込まれず、会話本文などは表示されません。',
+  'bootGap.body.requiredServicesMissing':
+    'このページに必要なフロントエンドサービスがないため、会話本文などの関連画面が登録されません。',
+  'bootGap.body.deferredRegistrationFailed':
+    '一部のフロントエンドプラグインを登録できず、その画面とスロットがありません。',
+  'bootGap.services': '不足しているサービス',
+  'bootGap.injectedBy': 'サービスを待機中のプラグイン',
+  'bootGap.failedPlugins': '未登録のプラグイン',
+  'bootGap.action.autoRetry':
+    'ソースの準備ができ次第、自動で一度だけ再読み込みします。解決しない場合はソース側で対処してください。',
+  'bootGap.action.manual':
+    '問題が続く場合、ソース側の dsh が古いか必要なプラグインが不足している可能性があります。ソース側でランタイムを更新し、プラグインのバージョンを揃えてください。',
+  'bootGap.action.manualLocal':
+    '設定の「接続」でローカル dsh を再起動し、このソースを読み込み直してください。改善しなければ同じ画面から診断情報をコピーして報告してください。プラグイン構成はアプリが提供するため、インストールに問題があります。',
+  'bootGap.detail': '診断',
+  'boot.starting': '起動中…',
+  'error.ui.title': '画面エラー',
+  'error.unknown': '不明なエラー',
+  'open.failed.sourceGone': 'セッションを開けません。ソース {source} は登録されていません',
+  'open.failed.detail': 'セッションを開けませんでした：{detail}',
+  'open.failed.sourceRebuilt': 'ソース {source} は再作成されたため、古い通知は開きませんでした',
+  'fatal.boot.title': 'インスタンスの起動に失敗しました',
+  'fatal.entries.title': 'プラグインの読み込みに失敗しました',
+  'fatal.controlPlane.title': '制御プレーンに接続できません',
+  'fatal.harvestTimeout': '起動から {seconds} 秒以内に応答がありません。再試行するかソースを切り替えてください。',
+  'source.local': 'ローカルインスタンス',
+  'session.untitled': '無題のセッション',
+  'sessionOpen.switching': '選択した会話を開いています…',
+  'sessionOpen.waiting': '会話を読み込み中です。このままホストの応答を待てます。',
+  'sessionOpen.failed':
+    '会話を読み込めませんでした。ホストが応答しない場合、再試行しても不足した履歴は復元できません。',
+  'transcriptFind.label': '読み込み済みの会話を検索',
+  'transcriptFind.previous': '前の一致',
+  'transcriptFind.next': '次の一致',
+  'transcriptFind.close': '検索を閉じる',
+  'transcriptFind.none': '読み込み済みの会話に一致する項目はありません',
+  'transcriptCopy.partial':
+    '選択範囲に表示外のテキストが含まれるため、クリップボードは変更していません。範囲を分けてコピーするか、会話タイトルのメニューで「Markdown をコピー」を選んでください。',
+  'notification.sessionComplete': 'セッション完了',
+  'notification.goalCompleted': '目標達成',
+  'notification.goalBlocked': '目標がブロックされました',
+  'notification.goalStopped': '目標の実行が継続されませんでした',
+  'notification.awaitingAnswer': 'エージェントが回答を待っています',
+  'notification.awaitingApproval': 'エージェントが承認を求めています',
+  'sessionStall.text': '{sources} のセッション状態を確認できません。接続が停止している可能性があります。',
+  'sessionStall.separator': ', ',
+  'sourceAuth.rejected': '{source} がセッション接続の認証を拒否しました。',
+  'sourceAuth.retry': '認証を再試行',
+  'sessionStall.reconnect': '再接続',
+  'sessionStall.reload': 'アプリ画面を再読み込み',
+  'sessionStall.dismiss': '閉じる',
+}

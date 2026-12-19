@@ -40,6 +40,11 @@ const WEB = join(ROOT, 'desktop', 'dist', 'web')
  */
 export const VENDOR_PATCH_MARKERS = [
   {
+    vendorFile: 'dsh-client-ui-settings-general/src/client/index.ts',
+    what: 'settings.open routes to the active Chamber settings shell',
+    present: /\.get\(["']chamberSettingsNavigation["'],\s*(?:!1|false)\)/u,
+  },
+  {
     vendorFile: 'dsh-client-ui-settings-general/src/client/GeneralSection.tsx',
     what: 'the General Settings cards own their final output marker',
     present: /["']data-chamber-settings-last-output["']/u,
@@ -247,6 +252,11 @@ export const VENDOR_PATCH_MARKERS = [
     vendorFile: 'dsh-client-ui-primitives/src/client/markdown/MarkdownText.tsx',
     what: 'Markdown exposes a placeholder only while its prepared tree is still pending',
     present: /["']data-chamber-markdown-pending["']\s*:/u,
+  },
+  {
+    vendorFile: 'dsh-client-shortcuts/src/client/native.ts',
+    what: 'WebKit consumes a document key only when the painted registry claims it',
+    present: /chamberConsumeDocumentKey/u,
   },
   {
     vendorFile: 'dsh-client-shortcuts/src/client/index.ts',

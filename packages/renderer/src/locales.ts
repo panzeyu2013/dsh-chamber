@@ -52,8 +52,15 @@
  * language — which is exactly the subscription below.
  */
 
+import { ja } from './locales/ja.ts'
+import { es } from './locales/es.ts'
+import { fr } from './locales/fr.ts'
+import { de } from './locales/de.ts'
+import { ru } from './locales/ru.ts'
+import { pt } from './locales/pt.ts'
+
 /** Languages this frame carries copy for. */
-export type FrameLocale = 'zh' | 'en'
+export type FrameLocale = 'zh' | 'en' | 'ja' | 'es' | 'fr' | 'de' | 'ru' | 'pt'
 
 /** Chinese dictionary — the key-set source of truth (dotted-domain keys). */
 export const zh = {
@@ -81,7 +88,7 @@ export const zh = {
   'boot.sourceFailedHint': '该来源的连接已中断：可以先重试，或离开这个来源。',
   /** Honest retry-queue note: the new attempt waits for the still-running predecessor. */
   'boot.retryQueued': '这次重试排在上一次启动之后（最长约 {seconds} 秒）；若上一次已经结束，会立即开始。',
-  'boot.reloadHint': '若界面长时间无响应，可按 ⌘R（Windows 为 Ctrl+R）重新加载。',
+  'boot.reloadHint': '若界面持续无响应，可重新加载整个应用页面。所有连接的界面将重新初始化。',
   /** Connect affordance of the deferred-boot veil (same semantics as the settings page). */
   'action.connect': '连接',
   /** Settled-boot gap notice: the source's interface is reachable, but part of its frontend never registered. */
@@ -193,7 +200,8 @@ export const en: Record<FrameKey, string> = {
   'boot.sourceFailedHint': 'This source’s connection dropped: retry, or leave this source for now.',
   'boot.retryQueued':
     'This retry waits behind the previous attempt (up to about {seconds}s); it starts at once if that attempt has already ended.',
-  'boot.reloadHint': 'If the interface stays unresponsive, press ⌘R (Ctrl+R on Windows) to reload.',
+  'boot.reloadHint':
+    'If the interface stops responding, reload the app page. This restarts the interface for all connected instances.',
   'action.connect': 'Connect',
   'bootGap.title': 'This source’s interface is limited',
   'bootGap.body.graphUnavailable':
@@ -254,7 +262,7 @@ export const en: Record<FrameKey, string> = {
 }
 
 /** Every dictionary keyed by locale (the frame's `t` seat). */
-export const FRAME_DICTIONARIES: Record<FrameLocale, Record<FrameKey, string>> = { zh, en }
+export const FRAME_DICTIONARIES: Record<FrameLocale, Record<FrameKey, string>> = { zh, en, ja, es, fr, de, ru, pt }
 
 /** The document attribute the official locale service writes. */
 export const DOCUMENT_LANGUAGE_ATTRIBUTE = 'lang'
@@ -265,11 +273,8 @@ export const FALLBACK_FRAME_LOCALE: FrameLocale = 'zh'
 /**
  * Resolve the frame locale from a document language tag.
  *
- * A `zh`-family tag (`zh`, `zh-CN`, `zh-Hans`, …) is Chinese; every other known
- * tag is English (the frame carries exactly these two dictionaries, and the
- * official locale service only ever writes a tag it has copy for); an absent or
- * empty tag falls back to the SERVED MARKUP default rather than to the OS
- * locale, so an un-booted page shows the copy its own markup declares.
+ * Match the document's primary language. The cold shell keeps the markup
+ * language until the painted source publishes its preference.
  * @param lang - the raw `document.documentElement.lang` value.
  * @returns the locale to render with.
  */
@@ -277,8 +282,8 @@ export function resolveFrameLocale(lang: string | undefined | null): FrameLocale
   if (lang === undefined || lang === null) return FALLBACK_FRAME_LOCALE
   const tag = lang.trim().toLowerCase()
   if (tag === '') return FALLBACK_FRAME_LOCALE
-  if (tag === 'zh' || tag.startsWith('zh-') || tag.startsWith('zh_')) return 'zh'
-  return 'en'
+  const primary = tag.split(/[-_]/u, 1)[0]
+  return Object.hasOwn(FRAME_DICTIONARIES, primary) ? (primary as FrameLocale) : 'en'
 }
 
 /** The document's current frame locale, read on demand; the fallback in a doctored/DOM-less environment. */

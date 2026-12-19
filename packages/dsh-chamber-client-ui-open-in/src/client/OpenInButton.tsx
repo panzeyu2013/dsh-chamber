@@ -30,7 +30,7 @@ import type { Translate } from '../shared/coordinator.ts'
 import { describeOpenInError } from '../shared/capabilities.ts'
 import type { OpenInResult, OpenInSource } from '../shared/capabilities.ts'
 import type { OpenInViewEntry, OpenInViewModel } from '../shared/open-in-view-model.ts'
-import { OPEN_IN_APP_LABEL_KEY } from '../locales.ts'
+import { appLabel } from './app-label.ts'
 import { resolveOpenInPath, selectSessionDirectory, type OpenInSessionsState } from './open-in-gates.ts'
 import styles from './OpenInButton.module.css'
 
@@ -148,23 +148,6 @@ function CatalogIcon({ url, size }: { url: string; size: number }) {
       }}
     />
   )
-}
-
-/** Platform-appropriate wording for the "file manager" family. */
-function finderLabel(t: Translate, platform: string | null): string {
-  if (platform === 'darwin') return t('titleFinder')
-  if (platform === 'win32') return t('titleExplorer')
-  return t('titleFileManager')
-}
-
-/** Per-entry title for both tooltip/aria-label and menu row: the absorbed
- *  official label table, then our family wording, then the raw id. */
-function appLabel(entry: OpenInViewEntry, t: Translate, platform: string | null): string {
-  const labelKey = OPEN_IN_APP_LABEL_KEY[entry.id]
-  if (labelKey !== undefined) return t(labelKey)
-  if (entry.displayKind === 'file-manager') return finderLabel(t, platform)
-  if (entry.displayKind === 'vscode') return t('titleVscode')
-  return t('titleGeneric', { app: entry.id })
 }
 
 /** The machine’s own art when the catalog answered the id, else upstream’s square. */

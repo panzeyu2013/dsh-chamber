@@ -7,6 +7,22 @@ import XCTest
 
 final class BrowserGuestKeyboardTests: XCTestCase {
     @MainActor
+    func testPageCommandsRequireTheFocusedGuestLeaseButSettingsBelongsToTheShell() async {
+        for command in [KeyboardBridge.MenuCommand.close, .refresh] {
+            XCTAssertNil(command.payload(guestFocused: true, lease: nil))
+            XCTAssertEqual(
+                command.payload(guestFocused: true, lease: "active"),
+                .object(["commandId": .string(command.rawValue), "lease": .string("active")]))
+            XCTAssertEqual(
+                command.payload(guestFocused: false, lease: "active"),
+                .object(["commandId": .string(command.rawValue)]))
+        }
+        XCTAssertEqual(
+            KeyboardBridge.MenuCommand.settings.payload(guestFocused: true, lease: "active"),
+            .object(["commandId": .string("settings.open")]))
+    }
+
+    @MainActor
     func testNativeRecordingAcceptsOnlyABooleanAndBlocksWindowClose() async {
         let bridge = KeyboardBridge()
         XCTAssertFalse(bridge.handleInvoke(KeyboardBridge.recordingChannel, payload: .string("true")))

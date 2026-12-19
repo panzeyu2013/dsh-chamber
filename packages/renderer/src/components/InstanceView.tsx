@@ -13,6 +13,7 @@
  * overlay); retry in flight → announce the same-id tail wait cap.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ReloadPageButton } from './ReloadPageButton.tsx'
 import { clearHostPathScope, publishHostPathScope } from '../host-path-scope.ts'
 import { startForegroundInterval } from '../background-phase.ts'
 import { observeDockkitTabOverflow } from '../dockkit-tab-overflow.ts'
@@ -834,7 +835,12 @@ export default function InstanceView({
                 ))}
               </div>
             )}
-            {veilActions && <div className="instance-loading-reload">{frameText(locale, 'boot.reloadHint')}</div>}
+            {veilActions && (
+              <>
+                <div className="instance-loading-reload">{frameText(locale, 'boot.reloadHint')}</div>
+                <ReloadPageButton label={frameText(locale, 'sessionStall.reload')} />
+              </>
+            )}
           </div>
         </div>
       )}

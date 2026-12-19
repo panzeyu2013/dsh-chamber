@@ -35,7 +35,22 @@ struct BrowserKeyStroke: Equatable {
 final class KeyboardBridge {
     static let recordingChannel = "dsh-chamber:shortcuts-recording"
     static let closeWindowChannel = "dsh-chamber:keyboard-close-window"
-    static let closePageChannel = "dsh-chamber:keyboard-close-page"
+    enum MenuCommand: String {
+        case close = "page.close"
+        case refresh = "page.refresh"
+        case settings = "settings.open"
+
+        func payload(guestFocused: Bool, lease: String?) -> AnyCodable? {
+            var body: [String: AnyCodable] = ["commandId": .string(rawValue)]
+            if self != .settings && guestFocused {
+                guard let lease else { return nil }
+                body["lease"] = .string(lease)
+            }
+            return .object(body)
+        }
+    }
+
+    static let menuCommandChannel = "dsh-chamber:keyboard-menu-command"
 
     weak var productView: NSView?
     var isRecording = false

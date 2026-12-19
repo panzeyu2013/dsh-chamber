@@ -265,9 +265,9 @@ final class ShellIdentityTests: XCTestCase {
             "release.yml 的资源包断言必须与 ChamberResources.bundleName 同源")
     }
 
-    /// 本地化标识符（en / zh-Hans）在 Swift 侧只剩
+    /// 本地化标识符在 Swift 侧只剩
     /// ShellPageLanguage.localizationIdentifier 一个入口；作为同一集合镜像的
-    /// build-swift-app.mjs LOCALIZATIONS、Package.swift 的两个 .process("…lproj")、
+    /// build-swift-app.mjs LOCALIZATIONS、Package.swift 的各个 .process("…lproj")、
     /// Info.plist.template 的 CFBundleLocalizations 同处一套集合，故读
     /// 源码逐集合锁步：任一漂移（少一项/多一项/拼写变体）即红。解析失败在断言
     /// 消息里写明所期望的源形态。解析前先剥注释——把真声明
@@ -275,8 +275,8 @@ final class ShellIdentityTests: XCTestCase {
     func testLocalizationIdentifiersLockstepAcrossBuildInputs() throws {
         let expected = Set(ShellPageLanguage.allCases.map { $0.localizationIdentifier })
         XCTAssertEqual(
-            expected, ["en", "zh-Hans"],
-            "ShellPageLanguage.localizationIdentifier 集合必须恰为 en / zh-Hans")
+            expected, ["en", "zh-Hans", "ja", "es", "fr", "de", "ru", "pt"],
+            "ShellPageLanguage.localizationIdentifier 集合必须涵盖全部桌面语言")
 
         let script = try uncommentedSource("scripts/build-swift-app.mjs")
         guard
@@ -286,7 +286,7 @@ final class ShellIdentityTests: XCTestCase {
         else {
             return XCTFail(
                 "build-swift-app.mjs 解析失败：找不到期望形态 "
-                    + "\"export const LOCALIZATIONS = ['en', 'zh-Hans']\"")
+                    + "\"export const LOCALIZATIONS = ['en', 'zh-Hans', …]\"")
         }
         let scriptIDs = Set(
             capturedGroups(

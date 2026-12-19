@@ -88,7 +88,7 @@ test('the projection forwards every root standard member and drops only the shel
 test('the omit list names exactly the shell-owned layer (registration + owner + capabilities)', () => {
   assert.deepEqual([...SHELL_OWN_PROP_NAMES].sort(), [
     'SessionProvider', 'actions', 'chamberInstanceId', 'connectionsT', 'navigation',
-    'renderFactorySlot', 'renderSlot', 'renderSlotChain', 't', 'useFactorySlot', 'useStore', 'wide',
+    'renderFactorySlot', 'renderSlot', 'renderSlotChain', 'shortcutCatalog', 't', 'useFactorySlot', 'useStore', 'wide',
   ])
 })
 

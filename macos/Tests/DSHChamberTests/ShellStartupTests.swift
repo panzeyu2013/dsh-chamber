@@ -984,7 +984,15 @@ final class ShellStartupTests: XCTestCase {
         XCTAssertNotNil(zoomOut, "View 菜单应含「缩小」（绑 pageZoom）")
         XCTAssertNotNil(actual, "View 菜单应含「实际大小」（绑 pageZoom）")
         XCTAssertNotNil(fullScreen, "View 菜单应含「切换全屏幕」")
-        XCTAssertEqual(reload?.keyEquivalent, "r")
+        XCTAssertEqual(reload?.keyEquivalent, "")
+        let refresh = viewMenu.items.first { $0.action == #selector(AppDelegate.refreshCurrentPage(_:)) }
+        XCTAssertEqual(refresh?.keyEquivalent, "")
+        XCTAssertEqual(refresh?.title, NativeText.string(.menuRefreshPage))
+        let settings = section(menu, AppDelegate.appSectionTag)?.items.first {
+            $0.action == #selector(AppDelegate.openSettings(_:))
+        }
+        XCTAssertEqual(settings?.keyEquivalent, "")
+        XCTAssertEqual(settings?.title, NativeText.string(.menuSettings))
         XCTAssertEqual(zoomIn?.keyEquivalent, "+")
         XCTAssertEqual(zoomOut?.keyEquivalent, "-")
         XCTAssertEqual(actual?.keyEquivalent, "0")

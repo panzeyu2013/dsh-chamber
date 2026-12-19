@@ -14,6 +14,18 @@ import XCTest
 
 final class NativeTextLanguageOverrideTests: XCTestCase {
 
+    private let fileMenus: [ShellPageLanguage: String] = [
+        .zh: "文件", .en: "File", .ja: "ファイル", .es: "Archivo",
+        .fr: "Fichier", .de: "Datei", .ru: "Файл", .pt: "Arquivo",
+    ]
+
+    func testAllDesktopLanguagesResolveTheirOwnMenu() {
+        for language in ShellPageLanguage.allCases {
+            XCTAssertTrue(NativeText.setLanguageOverride(language))
+            XCTAssertEqual(NativeText.string(.menuFile), fileMenus[language])
+        }
+    }
+
     override func tearDown() {
         NativeText.setLanguageOverride(nil)
         super.tearDown()
@@ -39,7 +51,7 @@ final class NativeTextLanguageOverrideTests: XCTestCase {
         XCTAssertTrue(NativeText.setLanguageOverride(nil))
         let resolved = NativeText.string(.menuFile)
         XCTAssertTrue(
-            resolved == "文件" || resolved == "File",
+            fileMenus.values.contains(resolved),
             "清除覆盖后必须回到 bundle 解析，而不是回落键名：\(resolved)")
     }
 

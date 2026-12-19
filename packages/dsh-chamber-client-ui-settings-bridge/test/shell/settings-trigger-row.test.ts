@@ -20,7 +20,7 @@ test('both widths share one launcher, with an independent update indicator only 
   assert.match(row[0], /clsx\(css\.triggerRow, !wide && css\.railRow\)/u);
   assert.match(row[1], /^\s*\{accountLauncher \?\? moreMenu\}\s*\{wide && <UpdateIndicator wide=\{wide\} view=\{updateView\} t=\{t\} onOpen=\{openUpdateSection\} \/>\}\s*$/u);
   assert.doesNotMatch(shell, /aria-label=\{t\('trigger'\)\}|css\.triggerLabel|ref=\{triggerButton\}/u);
-  assert.match(shell, /wasOpen\.current && !open\)\s*triggerRow\.current\?\.querySelector<HTMLButtonElement>\('button\[aria-haspopup="menu"\]'\)\?\.focus\(\)/u);
+  assert.match(shell, /wasOpen\.current && !open && document\.activeElement === document\.body\)\s*triggerRow\.current\?\.querySelector<HTMLButtonElement>\('button\[aria-haspopup="menu"\]'\)\?\.focus\(\)/u);
 });
 
 test('the fallback More menu exposes only Settings, including an accessible icon-only rail', () => {
@@ -49,7 +49,10 @@ test('⟨P02⟩ 指示器点击 = 打开设置并落在客户端页的更新组�
   // 零新通道/零新弹窗：入口即既有 openSection（setActiveId + setOpen）；不调用
   // updates.open 通道、不引入滚动机制（注释里的差异说明不算消费）。
   assert.doesNotMatch(shell, /updates\.open\s*\(/);
-  assert.doesNotMatch(shell, /scrollIntoView/);
+  // 更新入口归 SettingsShell 所有。SettingsPanel 的导航按钮可随键盘焦点滚动。
+  const entry = shell.slice(shell.indexOf('export function SettingsShell('));
+  assert.match(entry, /const openUpdateSection = useCallback/u);
+  assert.doesNotMatch(entry, /scrollIntoView/);
 });
 
 test('⟨P02⟩ 同一 update-store 单例投影（不新开订阅、不新开发现腿）', () => {
@@ -108,6 +111,15 @@ test('the launcher uses its own source and gates remote login on a matching cont
   // The launcher receives the official owner share (settingsOpen/openSettings/openOnboarding).
   assert.match(shell, /ownerProps=\{\{[\s\S]*?wide,[\s\S]*?settingsOpen: open,[\s\S]*?openSettings,[\s\S]*?openOnboarding,[\s\S]*?\}\}/);
   assert.equal((shell.match(/slotKey="settings\.launcher"/gu) ?? []).length, 2, 'boundary + outlet at the same single render site');
+});
+
+test('account notices use the active expanded launcher source and settings use the live shortcut', () => {
+  const row = shell.slice(shell.indexOf('{wide && onboardingInActiveView && launcherReady'), shell.indexOf('<div ref={triggerRow}'));
+  assert.match(row, /slots=\{ownSlots\}\s+locale=\{ownFace\.locale\}\s+standard=\{ownSeats\}\s+slotKey="settings\.notice"\s+ownerProps=\{\{ openSettings \}\}/u);
+  assert.match(shell, /useSyncExternalStore\(shortcutCatalog\.subscribe, shortcutCatalog\.getSnapshot\)\s*\.find\(\s*row => row\.id === 'settings\.open',?\s*\)/u);
+  assert.match(shell, /settingsShortcut \? \{ settingsShortcut \} : \{\}/u);
+  assert.match(shell, /useModalLayer\(panelRef, true,/u);
+  assert.match(shell, /data-shortcut-modal="settings"/u);
 });
 
 test('the launcher and remote-login gates match their full input truth tables', () => {

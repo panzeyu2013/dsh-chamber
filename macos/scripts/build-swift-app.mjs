@@ -11,7 +11,7 @@
  *                                       closed——旧 Electron macOS 打包的 mac.icon 缺件同样 fatal）
  *       DSHChamber_DSHChamber.bundle   ← SwiftPM 资源包（bridge-shim 等）；
  *         **必须放 Contents/Resources**（放 .app 根会被 codesign 判为未密封内容）
- *       en.lproj/zh-Hans.lproj         ← 本地化：从资源包平移出来的
+ *       <lang>.lproj         ← 本地化：从资源包平移出来的
  *         Localizable.strings，**必须落在 Contents/Resources 根**（Bundle.main 与
  *         系统框架的本地化解析层）；缺席即装配期 fail（assertLocalizationsPresent）
  *       sidecar/{primary-runtime/, office-skills/, sidecar.js, local-host-launcher.js, package.json, dist/…}
@@ -115,7 +115,7 @@ export const BRIDGE_SHIM_SOURCE = path.join(macosDir, 'Sources', MODULE_NAME, 'R
  * CFBundleLocalizations。目录名用 Apple 的脚本拼写（zh-Hans，不是 zh_CN/zh-CN），
  * 因为壳内 ShellLanguagePolicy.appleLanguagesOverride 覆盖的就是这两个值。
  */
-export const LOCALIZATIONS = ['en', 'zh-Hans']
+export const LOCALIZATIONS = ['en', 'zh-Hans', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
 const MICROPHONE_USAGE_KEY = 'NSMicrophoneUsageDescription'
 const LOCALIZATION_FILENAMES = ['Localizable.strings', 'InfoPlist.strings']
 const LOCALIZATION_FILES = LOCALIZATIONS.flatMap((locale) =>

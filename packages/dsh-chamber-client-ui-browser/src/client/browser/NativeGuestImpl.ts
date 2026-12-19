@@ -96,6 +96,7 @@ export class NativeGuestImpl implements BrowserFrame {
   private sentFrame: BrowserFrameReport | undefined
   private frameInFlight = false
   private keymapScheduled = false
+  private keymapFlight: { dirty: boolean } | undefined
   private lastKeymap: string | undefined
   private readonly unsubscribe: (() => void)[] = []
   private disposed = false
@@ -292,6 +293,7 @@ export class NativeGuestImpl implements BrowserFrame {
   private async releaseLease(): Promise<void> {
     const lease = this.lease
     this.lease = undefined
+    this.keymapFlight = undefined
     this.lastKeymap = undefined
     this.presentation.setLease(undefined)
     if (lease === undefined) return
@@ -401,6 +403,12 @@ export class NativeGuestImpl implements BrowserFrame {
     const send = bridge.keymap
     const combos = bridge.combos
     if (this.disposed || lease === undefined || send === undefined || combos === undefined) return
+    // A service can disappear before the initial non-empty push is acknowledged.
+    // Serialize per lease so a late acknowledgement cannot resurrect a stale map.
+    if (this.keymapFlight !== undefined) {
+      this.keymapFlight.dirty = true
+      return
+    }
     let next: readonly BrowserKeyCombo[]
     try {
       next = combos.read()
@@ -409,11 +417,18 @@ export class NativeGuestImpl implements BrowserFrame {
     }
     const plan = planKeymapPush(true, this.lastKeymap, next)
     if (!plan.send || plan.combos === undefined) return
+    const flight = { dirty: false }
+    this.keymapFlight = flight
     let ack: { readonly ok: boolean; readonly code?: string }
     try {
       ack = await send.call(bridge, { tabId: this.options.tabId, lease, combos: plan.combos })
     } catch {
       return
+    } finally {
+      if (this.keymapFlight === flight) {
+        this.keymapFlight = undefined
+        if (flight.dirty) this.scheduleKeymap()
+      }
     }
     if (ack.ok && plan.remembered !== undefined && this.lease === lease) this.lastKeymap = plan.remembered
     // A refused keymap ack is a background edge (lease rotation/registry change):

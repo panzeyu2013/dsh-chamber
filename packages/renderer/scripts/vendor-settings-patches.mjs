@@ -70,7 +70,23 @@ const dividerAnchor = `.card > [data-slot='settings.general.group'] > [data-slot
 const previousLastOutput = ':where(:not(:has(~ [data-slot-error], ~ [data-slot-item] > *)))'
 const markedLastOutput = ':where([data-chamber-settings-last-output])'
 
-export const settingsDividerPatches = Object.freeze([
+export const generalSettingsPatches = Object.freeze([
+  Object.freeze({
+    idSuffixes: Object.freeze([settingsClient + 'index.ts', upstreamSettingsClient + 'index.ts']),
+    vendorFile: settingsClient + 'index.ts',
+    reason: 'The painted source owns settings.open but Chamber shadows SettingsRoot. Resolve its navigation service at dispatch time so remounts and source switching stay isolated.',
+    noRetireForm: 'Retire when upstream exposes a settings navigation service shared by its shortcut and replacement shells.',
+    edits: Object.freeze([
+      Object.freeze({
+        expect: '            else shellInstance.actions.open()',
+        replace: `            else {
+              const navigation = ctx.get('chamberSettingsNavigation', false)
+              if (navigation === undefined) shellInstance.actions.open()
+              else navigation.open()
+            }`,
+      }),
+    ]),
+  }),
   Object.freeze({
     idSuffixes: Object.freeze([settingsClient + 'GeneralSection.tsx', upstreamSettingsClient + 'GeneralSection.tsx']),
     vendorFile: settingsClient + 'GeneralSection.tsx',

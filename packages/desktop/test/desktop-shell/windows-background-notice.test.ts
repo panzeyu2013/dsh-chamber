@@ -63,7 +63,7 @@ function makeNotice(
   }
 }
 
-test('copy: zh/en background-notice title/body/confirm use upstream semantics and existing cancel copy', () => {
+test('copy: localized background-notice title/body/confirm use upstream semantics and existing cancel copy', () => {
   const zh = shellStrings('zh-CN')
   const en = shellStrings('en')
   assert.deepEqual(
@@ -80,7 +80,7 @@ test('copy: zh/en background-notice title/body/confirm use upstream semantics an
     ],
   )
   assert.equal(shellStrings('zh-Hans-CN').backgroundNoticeConfirm, '确认')
-  assert.equal(shellStrings('fr-FR').backgroundNoticeConfirm, 'Confirm')
+  assert.equal(shellStrings('fr-FR').backgroundNoticeConfirm, 'Confirmer')
 })
 
 test('first close: confirm writes marker 0600, creates parent 0700, hides; later closes hide without prompt', async () => {

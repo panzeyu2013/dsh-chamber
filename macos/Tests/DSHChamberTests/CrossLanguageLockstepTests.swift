@@ -235,16 +235,16 @@ final class CrossLanguageLockstepTests: XCTestCase {
             script.contains(ShellPageFactsScript.messageName),
             "Swift 事实脚本的回包名必须与 messageName 一致")
 
-        // zh 族前缀规则逐值锁步：zh / zh- / zh_ → zh；其余非空 → en。
+        // zh 族前缀规则逐值锁步：zh / zh- / zh_ → zh。
         for tag in ["zh", "zh-CN", "zh-Hans", "zh-Hans-CN", "zh_CN", "zh-Hant-TW"] {
             XCTAssertEqual(
                 ShellPageLanguage.resolve(lang: tag), .zh,
                 "TS zh 族 \(tag) 必须对应 Swift .zh")
         }
-        for tag in ["en", "en-US", "ja", "fr", "zhx"] {
+        for tag in ["en", "en-US", "it", "zhx"] {
             XCTAssertEqual(
                 ShellPageLanguage.resolve(lang: tag), .en,
-                "TS 非 zh 族 \(tag) 必须对应 Swift .en")
+                "英语与未知语言 \(tag) 必须对应 Swift .en")
         }
     }
 

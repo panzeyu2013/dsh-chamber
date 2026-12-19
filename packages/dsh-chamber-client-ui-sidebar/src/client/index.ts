@@ -34,6 +34,12 @@ import {
 } from '@dsh-chamber/dsh-chamber-client-core/open-intent'
 import { startEarlyOpenArm } from './early-open.ts'
 import { en, zh, type SidebarKey } from './locales.ts'
+import { ja } from './locales/ja.ts'
+import { es } from './locales/es.ts'
+import { fr } from './locales/fr.ts'
+import { de } from './locales/de.ts'
+import { ru } from './locales/ru.ts'
+import { pt } from './locales/pt.ts'
 import { chamberBridge, isValidProducerSourceFingerprint } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
 import {
   advanceRunIdentities,
@@ -144,7 +150,7 @@ export const inject = [
  */
 export function apply(ctx: ClientContext): void {
   bindWorkspaceArchive(ctx)
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: sidebar dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'dsh-chamber: sidebar dictionaries')
   const contextMenus = ctx.get('contextMenus') as ContextMenus
   const rowMenuActive = () => contextMenus.active.getSnapshot()?.kind === SIDEBAR_ROW_MENU
   const toggleRowMenu: SidebarRootInjected['toggleRowMenu'] = (target, point, opener) => {

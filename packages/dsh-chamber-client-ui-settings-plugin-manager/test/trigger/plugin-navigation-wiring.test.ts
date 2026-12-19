@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { sectionLocales } from '../../src/client/section-locales.ts'
 import { stripComments } from '../../../../scripts/dev/test-support/source-text.ts'
 
 const read = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8')
@@ -58,7 +59,7 @@ test('the plugin body provides the service, reads the seat, and flushes a queued
 test('the seat is declared by module augmentation and read with the key-only ctx.get', () => {
   // 声明合并是本包唯一的类型来源：删掉声明后 get 会落到 get(name: string): any 重载，
   // key 形态照旧编译、静默退化成 any；没有 typecheck 程序时只能靠源锁。
-  assert.match(pmIndex, /chamberSettingsNavigation\?: \{ open\(sectionId: string\): void \}/)
+  assert.match(pmIndex, /chamberSettingsNavigation\?: \{ open\(sectionId\?: string\): void \}/)
   assert.match(pmIndex, /ctx\.get\('chamberSettingsNavigation'\)/)
   // 反向源锁：cordis 的 get 只接受 key（`K extends string & keyof this`），显式类型实参
   // 在声明合并前后都可能编译通过或被当成 any；扫描前先剥注释，避免注释里的写法假红。
@@ -70,7 +71,7 @@ test('the seat is declared by module augmentation and read with the key-only ctx
 
 test('the settings shell provides the per-ctx seat and consumes it with a forced source + ack', () => {
   assert.match(bridgeIndex, /ctx\.reflect\.provide\('chamberSettingsNavigation', navigation\)/)
-  assert.match(bridgeIndex, /chamberInstanceId, navigation/)
+  assert.match(bridgeIndex, /chamberInstanceId,\s+navigation,\s+shortcutCatalog/)
   assert.match(shell, /settingsOpenCommand\(navigation\.getRequest\(\), lastOpenSeq\.current\)/)
   assert.match(shell, /setSelectedId\(chamberInstanceId\)/)
   assert.match(shell, /setActiveId\(command\.sectionId\)/)
@@ -93,4 +94,12 @@ test('the seat acknowledges only the matching sequence (a stale ack cannot clear
   assert.match(seatModule, /open: sectionId => \{/)
   assert.match(seatModule, /acknowledge: consumedSeq => \{/)
   assert.match(seatModule, /if \(request\?\.seq === consumedSeq\) request = undefined/)
+})
+
+test('the plugin manager registers its upstream and section dictionaries in all desktop languages', () => {
+  const languages = ['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
+  assert.deepEqual(Object.keys(sectionLocales).sort(), [...languages].sort())
+  assert.ok(pmIndex.includes('ctx.locale.register(MANAGER_NS, { ' + languages.join(', ') + ' })'))
+  assert.ok(pmIndex.includes('ctx.locale.register(SECTION_NS, sectionLocales)'))
+  for (const dictionary of Object.values(sectionLocales)) assert.ok(dictionary.nav.trim())
 })

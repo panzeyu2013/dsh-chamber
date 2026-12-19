@@ -618,7 +618,7 @@ test('the browser package is a deferred covered row (the launcher half, never th
 })
 // ── E2d: effective keymap enumeration for the shell KeyboardBridge ────────────
 
-test('shortcut combos map the catalog + fixed catalog with platform primary', async () => {
+test('guest combos exclude fixed, invalid, conflicting, loading and unrepresentable shortcuts', async () => {
   const { shortcutCombo, shortcutCombosFromSnapshots } = await import('../../src/chamber-forward-adapter.ts')
   // macOS: Command is primary, literal Control stays separate.
   assert.deepEqual(shortcutCombo({ code: 'KeyT', modifiers: ['meta'] }, 'macos'),
@@ -637,6 +637,8 @@ test('shortcut combos map the catalog + fixed catalog with platform primary', as
       // config override is already folded into the catalog by the registry.
       { id: 'sidebar.toggle', binding: { code: 'KeyB', modifiers: ['meta', 'alt'] } },
       { id: 'unbound', binding: null },
+      { binding: { code: 'Enter', modifiers: [] }, issue: 'reserved' },
+      { binding: { code: 'KeyC', modifiers: ['meta'] }, conflicts: ['other'] },
     ] },
     config: { getSnapshot: () => ({ status: 'ready' }), subscribe: () => () => {} },
     fixedCatalog: { getSnapshot: () => [
@@ -646,8 +648,9 @@ test('shortcut combos map the catalog + fixed catalog with platform primary', as
   assert.deepEqual(shortcutCombosFromSnapshots(shortcuts), [
     { code: 'KeyT', primary: true, alt: false, shift: false, control: false },
     { code: 'KeyB', primary: true, alt: true, shift: false, control: false },
-    { code: 'Escape', primary: false, alt: false, shift: false, control: false },
   ])
+  assert.equal(shortcutCombo({ code: 'KeyJ', modifiers: ['meta'] }, 'windows'), null)
+  assert.deepEqual(shortcutCombosFromSnapshots({ ...shortcuts, config: { getSnapshot: () => ({ status: 'loading' }) } }), [])
   // Unreadable snapshots are fail-safe (empty, never a thrown install).
   assert.deepEqual(shortcutCombosFromSnapshots({ platform: 'macos', catalog: { getSnapshot: () => { throw new Error('x') } } }), [])
   assert.deepEqual(shortcutCombosFromSnapshots({}), [])
@@ -850,4 +853,40 @@ test('two-key chord bindings are not forwarded to the shell keymap (D13)', async
       { id: 'plain', binding: { code: 'KeyT', modifiers: ['meta'] } },
     ] },
   }), [{ code: 'KeyT', primary: true, alt: false, shift: false, control: false }])
+})
+
+test('browser keymap follows late service activation, changes and teardown for an existing tab', () => {
+  type Scope = { get(name: string): unknown; effect(start: () => () => void, label: string): unknown }
+  let activate!: (scope: Scope) => void
+  let dispose!: () => void
+  let change!: () => void
+  let released = 0
+  let code = 'KeyR'
+  const provided: unknown[] = []
+  assert.ok(installChamberBrowser({
+    provide: (_, service) => { provided.push(service) },
+    inject: (keys, callback) => { assert.deepEqual(keys, ['shortcuts']); activate = callback },
+  }, browserPageHarness().page))
+  const { combos } = provided[0] as {
+    combos: { read(): { code: string }[]; subscribe(fn: () => void): () => void }
+  }
+  const seen: string[][] = []
+  assert.deepEqual(combos.read(), [])
+  const off = combos.subscribe(() => seen.push(combos.read().map(row => row.code)))
+  const scope = {
+    get: () => ({ platform: 'windows', catalog: {
+      getSnapshot: () => [{ binding: { code, modifiers: ['control'] }, issue: null, conflicts: [] }],
+      subscribe: (listener: () => void) => { change = listener; return () => { released++ } },
+    } }),
+    effect: (start: () => () => void) => { dispose = start() },
+  }
+  activate(scope)
+  code = 'KeyT'
+  change()
+  dispose()
+  activate(scope)
+  off()
+  dispose()
+  assert.deepEqual(seen, [['KeyR'], ['KeyT'], [], ['KeyT']])
+  assert.equal(released, 2)
 })

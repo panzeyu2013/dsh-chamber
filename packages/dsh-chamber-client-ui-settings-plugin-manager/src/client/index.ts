@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { configLedgerSource } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/config-ledger.ts'
 import { tabLedgerSource } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/tab-ledger.ts'
-import { en, zh } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/locales.ts'
+import { en, zh, ja, es, fr, de, ru, pt } from '@deepseek-ai/dsh-client-ui-plugin-manager/src/client/locales.ts'
 import {
   PluginManagerController,
   isInstallPending,
@@ -54,7 +54,7 @@ declare module '@deepseek-ai/cordis' {
      * 结构声明放在这里，消费方就不必写显式类型实参——cordis 的 `get` 只接受 key
      * （`K extends string & keyof this`），声明合并后返回值自动带 `| undefined`。
      */
-    chamberSettingsNavigation?: { open(sectionId: string): void }
+    chamberSettingsNavigation?: { open(sectionId?: string): void }
   }
 }
 
@@ -119,7 +119,10 @@ const MANAGER_CHILDREN = {
 } as const
 
 export function apply(ctx: ClientContext): void {
-  ctx.effect(() => ctx.locale.register(MANAGER_NS, { zh, en }), 'settings-plugin-manager: manager dictionaries')
+  ctx.effect(
+    () => ctx.locale.register(MANAGER_NS, { zh, en, ja, es, fr, de, ru, pt }),
+    'settings-plugin-manager: manager dictionaries',
+  )
   ctx.effect(() => ctx.locale.register(SECTION_NS, sectionLocales), 'settings-plugin-manager: section dictionary')
   installPluginReference(ctx, ctx.locale.bind(MANAGER_NS))
 

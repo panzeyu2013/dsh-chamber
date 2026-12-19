@@ -13,8 +13,9 @@ export const SHORTCUT_DOM_EDITS = Object.freeze([
     replace: `    const context: ShortcutContext = { region, modal: top === undefined ? null : top.dataset.shortcutModal ?? 'other', target: element }
     const guestReplay = event.isTrusted === false && element?.matches('[data-chamber-browser-tab]') === true
     if (guestReplay && element?.closest('[hidden], [inert]')) return
-    if (guestReplay && (event as KeyboardEvent & { chamberClosePage?: boolean }).chamberClosePage === true) {
-      shortcuts.invoke('page.close' as ShortcutCommandId, context)
+    const pageCommand = (event as KeyboardEvent & { chamberPageCommand?: string }).chamberPageCommand
+    if (guestReplay && (pageCommand === 'page.close' || pageCommand === 'page.refresh')) {
+      shortcuts.invoke(pageCommand as ShortcutCommandId, context)
       return
     }`,
   }),

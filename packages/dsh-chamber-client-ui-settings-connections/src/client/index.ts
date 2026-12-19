@@ -10,6 +10,7 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import { registerLocalePacks } from '@dsh-chamber/dsh-chamber-client-core/locale-packs'
 import { en, zh, type SettingsConnectionsKey } from '../locales.ts'
 
 export type { ConnectionsSectionInjected, ConnectionsSectionProps, PluginDiagnostic } from './ConnectionsSection.tsx'
@@ -34,6 +35,18 @@ export const inject = ['locale']
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: settings connections dictionaries')
+  ctx.effect(
+    () =>
+      registerLocalePacks(ctx.locale, NS, {
+        ja: () => import('../locales/ja.ts').then(m => m.ja),
+        es: () => import('../locales/es.ts').then(m => m.es),
+        fr: () => import('../locales/fr.ts').then(m => m.fr),
+        de: () => import('../locales/de.ts').then(m => m.de),
+        ru: () => import('../locales/ru.ts').then(m => m.ru),
+        pt: () => import('../locales/pt.ts').then(m => m.pt),
+      }),
+    'dsh-chamber: localized settings-connections dictionaries',
+  )
 
   // No host-ctx `settings.section` registration: the shell renders ConnectionsSection through its
   // fixed nav id (`__connections`), and the panel renders the SELECTED source's own settings ledger

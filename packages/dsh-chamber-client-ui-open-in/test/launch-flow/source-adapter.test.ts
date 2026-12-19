@@ -8,6 +8,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
+import type { Context } from '@deepseek-ai/cordis'
+import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
+import { sessionOpenInMenu } from '@dsh-chamber/dsh-chamber-client-core/session-open-in'
+import { registerSessionOpenInMenus } from '../../src/client/session-open-in.ts'
 import { createOpenInSourceAdapter, type OpenInChoiceStore, type OpenInMainPool } from '../../src/client/source-adapter.ts'
 import type { MachineCatalog } from '../../src/client/machine-catalog.ts'
 import { parseOpenInSource, type OpenInApp } from '../../src/shared/capabilities.ts'
@@ -250,4 +254,44 @@ test('adapter / refresh re-probes both pools; subscribe fans out pool, machine a
   setEntries(null)
   choice.set('vscode')
   assert.equal(notified, after, 'dispose releases every subscription')
+})
+
+test('session row and header open the target checkout and reject stale menu callbacks', async () => {
+  const { machine, calls } = fakeMachine([FINDER])
+  const adapter = localAdapter({ machineCatalog: machine, mainPool: mainPool([]).pool })
+  const stops: (() => void)[] = []
+  const menus = new Map<string, (target: { sessionId: string }) => ReturnType<typeof sessionOpenInMenu>>()
+  const source = { id: 'local', sourceFingerprint: 'local', connected: true } as ChamberServerAggregate
+  chamberBridge.publish([source])
+  let path = '/checkout'
+  const scope = {
+    effect: (start: () => () => void) => stops.push(start()),
+    sessions: { list: { getSnapshot: () => ({ byId: { target: { cwd: '/root', projectionValues: { workingDirectory: path } } } }) } },
+    contextMenus: {
+      register: ({ target, resolve }: { target: string; resolve: NonNullable<ReturnType<typeof menus.get>> }) => {
+        menus.set(target, resolve)
+        return () => menus.delete(target)
+      },
+    },
+  }
+  const ctx = { inject: (_: unknown, install: (scope: unknown) => void) => install(scope) } as unknown as Context
+  try {
+    registerSessionOpenInMenus(ctx, adapter, t)
+    assert.deepEqual(menus.get('session')!({ sessionId: 'missing' }), [])
+    assert.deepEqual(sessionOpenInMenu('local', 'other', 'target'), [])
+    const [header] = menus.get('sessionHeader')!({ sessionId: 'target' })
+    const [row] = sessionOpenInMenu('local', 'local', 'target')
+    assert.equal(header.children.length, 1)
+    await header.children[0].run()
+    path = '/updated'
+    await row.children[0].run()
+    assert.equal(adapter.getChoice(), 'finder')
+    chamberBridge.publish([{ ...source, connected: false }])
+    await row.children[0].run()
+    assert.deepEqual(calls.launches, [{ id: 'finder', path: '/checkout' }, { id: 'finder', path: '/updated' }])
+  } finally {
+    for (const stop of stops.reverse()) stop()
+    adapter.dispose()
+    chamberBridge.publish([])
+  }
 })

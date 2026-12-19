@@ -1624,9 +1624,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: - 菜单动作（View 组）
 
-    @objc func closeCurrentPage(_ sender: Any?) { mainWindowController?.closeCurrentPage() }
-
-    /// 「重新加载」（Cmd+R；上游 Electron 默认菜单 reload role 对偶）。
+    /// Explicit whole-window reload. The page owns the configurable refresh shortcut.
     @objc func reloadWebView(_ sender: Any?) {
         mainWindowController?.reloadPage()
     }

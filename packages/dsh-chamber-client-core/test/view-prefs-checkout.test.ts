@@ -7,6 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  archiveToastFilter,
   getViewPrefs,
   updateViewPrefs,
   type ChamberSidebarViewPrefs,
@@ -163,4 +164,30 @@ test('checkoutOrder prune: values survive partial projection rounds (orderChecko
   }))
   assert.deepEqual(getViewPrefs().checkoutOrder, { [checkoutOrderKey('local', '/repo')]: ['/repo/wt-z'] })
   clearWorkspaceGitFlags('local')
+})
+
+test('archive toast follows visible preferences and rejects stale or unknown source identity', () => {
+  __resetViewPrefsForTests()
+  const local = server('local', { archiveSetKnown: true, connected: true })
+  const remote = server('ssh-a', { archiveSetKnown: true, connected: true })
+  chamberBridge.publish([local, remote])
+  const filter = archiveToastFilter({ chamberInstanceId: remote.id, chamberSourceFingerprint: remote.sourceFingerprint })
+  let updates = 0
+  const off = filter.subscribe(() => { updates++ })
+  assert.equal(filter.getSnapshot(), 'default')
+  filter.show()
+  assert.equal(getViewPrefs().archivedFilter?.[remote.id], 'show')
+  assert.equal(getViewPrefs().archivedFilter?.local, undefined)
+  assert.equal(filter.getSnapshot(), 'show')
+  assert.ok(updates > 0)
+  off()
+  updateViewPrefs(prev => ({ ...prev, archivedFilter: {} }))
+  for (const change of [{ archiveSetKnown: false }, { connected: false }, { sourceFingerprint: 'b'.repeat(64) }]) {
+    chamberBridge.publish([local, { ...remote, ...change }])
+    assert.notEqual(filter.getSnapshot(), 'default')
+    filter.show()
+    assert.equal(getViewPrefs().archivedFilter?.[remote.id], undefined)
+  }
+  chamberBridge.publish([])
+  __resetViewPrefsForTests()
 })

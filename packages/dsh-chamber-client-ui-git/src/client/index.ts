@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { gitCoordinator } from '../shared/coordinator.ts'
 import { SidebarWorkspaceGitLine } from './SidebarWorkspaceGitLine.tsx'
 import type { SidebarWorkspaceGitInjected } from './SidebarWorkspaceGitLine.tsx'
+import { registerLocalePacks } from '@dsh-chamber/dsh-chamber-client-core/locale-packs'
 import { en, zh, type GitSidebarKey } from '../locales.ts'
 
 export type {
@@ -28,6 +29,18 @@ export const inject = ['slots', 'locale']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-chamber: Git worktree dictionaries')
+  ctx.effect(
+    () =>
+      registerLocalePacks(ctx.locale, NS, {
+        ja: () => import('../locales/ja.ts').then(m => m.ja),
+        es: () => import('../locales/es.ts').then(m => m.es),
+        fr: () => import('../locales/fr.ts').then(m => m.fr),
+        de: () => import('../locales/de.ts').then(m => m.de),
+        ru: () => import('../locales/ru.ts').then(m => m.ru),
+        pt: () => import('../locales/pt.ts').then(m => m.pt),
+      }),
+    'dsh-chamber: localized git dictionaries',
+  )
   // Every N-ctx plugin instance retains the same module-level coordinator; its first/last retain owns the one bridge subscription and poll timer.
   ctx.effect(() => gitCoordinator.attach(), 'dsh-chamber: Git worktree coordinator')
 

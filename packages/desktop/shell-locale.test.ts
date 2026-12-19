@@ -1,7 +1,7 @@
 /**
  * Shell-owned copy lock: the Electron flavor resolves the
- * native-chrome strings from one typed dictionary pair, mirroring upstream
- * apps/desktop/src/locale.ts (zh* → zh-CN, else en). Scope = tray, error boxes and
+ * native-chrome strings from typed dictionaries, mirroring upstream
+ * apps/desktop/src/locale.ts (match the primary language). Scope = tray, error boxes and
  * the quit dialog; the Web UI keeps its own i18n.
  */
 import { test } from 'node:test'
@@ -14,20 +14,27 @@ import { SHELL_STRINGS, resolveShellLocale, shellStrings } from './shell-locale.
 const DESKTOP = dirname(fileURLToPath(import.meta.url))
 const main = readFileSync(join(DESKTOP, 'electron', 'main.ts'), 'utf8')
 
-test('shell locale: upstream resolve rule (zh* → zh-CN, else en)', () => {
+test('shell locale: upstream resolve rule (match the primary language)', () => {
   assert.equal(resolveShellLocale('zh-Hans-CN'), 'zh-CN')
   assert.equal(resolveShellLocale('ZH'), 'zh-CN')
   assert.equal(resolveShellLocale('zh-TW'), 'zh-CN')
   assert.equal(resolveShellLocale('en-US'), 'en')
-  assert.equal(resolveShellLocale('fr-FR'), 'en')
+  assert.equal(resolveShellLocale('fr-FR'), 'fr')
   assert.equal(resolveShellLocale(''), 'en')
   assert.equal(shellStrings('zh-CN').quitButton, '退出')
-  assert.equal(shellStrings('de').quitButton, 'Quit')
+  assert.equal(shellStrings('de').quitButton, 'Beenden')
 })
 
-test('shell locale: both dictionaries carry the same complete key set', () => {
+test('shell locale: every packaged language resolves and carries the same keys and format arguments', () => {
+  assert.deepEqual(Object.keys(SHELL_STRINGS).sort(), ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh-CN'])
+  assert.equal(resolveShellLocale('zhx'), 'en')
+  assert.equal(resolveShellLocale('toString'), 'en')
   for (const [id, strings] of Object.entries(SHELL_STRINGS)) {
+    assert.equal(resolveShellLocale(id + '_Latn'), id)
+    assert.deepEqual(Object.keys(strings).sort(), Object.keys(SHELL_STRINGS.en).sort())
     for (const [key, value] of Object.entries(strings)) {
+      const expected = SHELL_STRINGS.en[key as keyof typeof SHELL_STRINGS.en]
+      assert.deepEqual(value.match(/%[@d]/gu), expected.match(/%[@d]/gu), id + '.' + key)
       assert.equal(typeof value, 'string', id + '.' + key + ' must be a string')
       assert.ok(value.length > 0, id + '.' + key + ' must not be empty')
     }
@@ -37,6 +44,36 @@ test('shell locale: both dictionaries carry the same complete key set', () => {
     Object.keys(SHELL_STRINGS.en).sort(),
     'both dictionaries must stay in lockstep',
   )
+})
+
+test('shell locale: preload caption labels match every native application and edit menu', () => {
+  const preload = readFileSync(join(DESKTOP, 'electron/preload.cts'), 'utf8')
+  for (const [id, strings] of Object.entries(SHELL_STRINGS)) {
+    const key = id === 'zh-CN' ? "'zh-CN'" : id
+    assert.ok(preload.includes(key + ": { application: '" + strings.menuApplication + "', edit: '" + strings.menuEdit + "'"), id)
+  }
+})
+
+test('shell locale: Swift resources have the same keys and ordered format arguments in all languages', () => {
+  const resources = join(DESKTOP, '../../macos/Sources/DSHChamber/Resources')
+  function read(id: string) {
+    const content = readFileSync(join(resources, id + '.lproj/Localizable.strings'), 'utf8')
+    const entries = new Map<string, string[]>()
+    for (const line of content.split('\n')) {
+      if (!line.startsWith('"')) continue
+      const pair = /^"([^"]+)" = (".*");$/u.exec(line)
+      assert.ok(pair, line)
+      const value: string = JSON.parse(pair[2])
+      assert.ok(value.trim() && !entries.has(pair[1]), id + '.' + pair[1])
+      entries.set(pair[1], value.match(/%(?:lld|ld|d|@)/gu) ?? [])
+    }
+    return entries
+  }
+  const expected = read('en')
+  assert.ok(expected.has('menu.reload'))
+  for (const id of Object.keys(SHELL_STRINGS)) {
+    assert.deepEqual(read(id === 'zh-CN' ? 'zh-Hans' : id), expected, id)
+  }
 })
 
 test('shell locale: native menu / session-todo / quit-task copy aligns Swift NativeText zh-Hans/en', () => {

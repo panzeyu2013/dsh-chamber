@@ -52,8 +52,10 @@
 
 /* ===== 主菜单：显示 ===== */
 "menu.view" = "View";
-"menu.reload" = "Reload";
-"menu.forceReload" = "Force Reload";
+"menu.settings" = "Settings…";
+"menu.refreshPage" = "Refresh Current Page";
+"menu.reload" = "Reload Entire Window";
+"menu.forceReload" = "Force Reload Entire Window";
 "menu.zoomIn" = "Zoom In";
 "menu.zoomOut" = "Zoom Out";
 "menu.actualSize" = "Actual Size";

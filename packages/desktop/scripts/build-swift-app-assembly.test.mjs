@@ -206,7 +206,8 @@ test('⑤c 本地化内容 fail-closed：0 字节 / 缺 .lproj 的真实装配�
 
     // 真实装配腿（0 字节）：源里 en.lproj/Localizable.strings 被清空 → 复制后的
     // 内容断言 fail（只做 existsSync 会让这种输入 EXIT=0 报「完成」）。
-    writeFakeSwiftBuild(zeroConfig, { en: '', 'zh-Hans': '"common.ok" = "OK";\n' })
+    const copies = Object.fromEntries(LOCALIZATIONS.map(locale => [locale, '"common.ok" = "OK";\n']))
+    writeFakeSwiftBuild(zeroConfig, { ...copies, en: '' })
     const zeroLayout = appLayout(out)
     await assert.rejects(
       runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
@@ -226,7 +227,8 @@ test('⑤c 本地化内容 fail-closed：0 字节 / 缺 .lproj 的真实装配�
 
     // 真实装配腿（缺一个 .lproj）：端到端复现「半本地化」输入，loud 带缺失路径
     // （纯函数单测之外，装配腿自己也要红）。
-    const missing = writeFakeSwiftBuild(missingConfig, { en: '"common.ok" = "OK";\n' })
+    delete copies['zh-Hans']
+    const missing = writeFakeSwiftBuild(missingConfig, copies)
     await assert.rejects(
       runFixtureBuildSwiftApp(parseBuildSwiftAppArgs([
         '--out', out, '--config', missingConfig, '--skip-build', '--skip-web-dist',

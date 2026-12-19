@@ -102,7 +102,7 @@ test('④ vm 执行 stub：manifest 形状 + assert 正/负例', () => {
   vm.runInContext('__dshChamberAssertMethod("dsh-chamber:open-notification-settings")', context)
   vm.runInContext('__dshChamberAssertMethod("dsh-chamber:shortcuts-recording")', context)
   vm.runInContext('__dshChamberAssertMethod("dsh-chamber:keyboard-close-window")', context)
-  vm.runInContext('__dshChamberAssertEvent("dsh-chamber:keyboard-close-page")', context)
+  vm.runInContext('__dshChamberAssertEvent("dsh-chamber:keyboard-menu-command")', context)
   // 负例（表外/非字符串/事件当方法）
   assert.throws(() => vm.runInContext('__dshChamberAssertMethod("zzz.unknown")', context))
   assert.throws(() => vm.runInContext('__dshChamberAssertMethod("dsh-chamber:settings-changed")', context))

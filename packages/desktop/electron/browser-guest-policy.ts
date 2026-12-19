@@ -74,6 +74,7 @@ export interface BrowserKeyCombo {
 
 /** Normalized key stroke used for exact keymap matching. */
 export interface BrowserKeyStroke {
+  readonly meta?: boolean
   readonly code: string
   readonly primary: boolean
   readonly alt: boolean
@@ -907,6 +908,7 @@ export function browserGuestRectInDip(
 
 /** Exact combinational match of one stroke against the tab keymap table. */
 export function matchBrowserKeyCombo(stroke: BrowserKeyStroke, combos: readonly BrowserKeyCombo[]): BrowserKeyCombo | undefined {
+  if (stroke.meta) return undefined
   return combos.find(
     (combo) =>
       combo.code === stroke.code &&
@@ -933,6 +935,7 @@ export function browserKeyStrokeFromInput(input: {
 }): BrowserKeyStroke {
   return {
     code: input.code,
+    meta: input.meta,
     primary: input.control,
     alt: input.alt,
     shift: input.shift,

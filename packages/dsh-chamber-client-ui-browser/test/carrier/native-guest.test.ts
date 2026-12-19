@@ -173,6 +173,8 @@ interface FakeOptions {
   readonly failAcquire?: number
   readonly failNavigate?: boolean
   readonly failKeymap?: boolean
+  readonly keymap?: (input: { combos: readonly unknown[] }) => Promise<{ ok: true }>
+  readonly combos?: { read(): typeof COMBO[]; subscribe(fn: () => void): () => void }
   /** Hold the FIRST acquire open until the test calls releaseAcquire (D16). */
   readonly holdAcquire?: boolean
 }
@@ -202,11 +204,12 @@ function fakeCarrier(options: FakeOptions = {}) {
     async navigate(input: unknown) { calls.navigate.push(input); return options.failNavigate === true ? { ok: false as const, code: 'forward-not-bound' } : { ok: true as const } },
     async command(input: { command: string }) { calls.command.push(input.command); return { ok: true as const } },
     async frame(input: unknown) { calls.frame += 1; frameInputs.push(input); return { ok: true as const } },
-    async keymap() {
+    async keymap(input: { combos: readonly unknown[] }) {
       calls.keymap += 1
+      if (options.keymap) return options.keymap(input)
       return options.failKeymap === true ? { ok: false as const, code: 'stale-lease' } : { ok: true as const }
     },
-    combos: { read: () => [COMBO], subscribe: () => () => {} },
+    combos: options.combos ?? { read: () => [COMBO], subscribe: () => () => {} },
     events: {
       state(listener: (value: unknown) => void) { statePush = listener; return () => {} },
       openRequested(listener: (value: unknown) => void) { openRequestPush = listener; return () => {} },
@@ -640,5 +643,30 @@ test('D14 fix 2: a late loading push never rolls the target back to the previous
   assert.equal(state.target?.title, 'B Page')
   assert.equal(state.address, 'observed')
   assert.equal(state.loading, false)
+  await frame.dispose()
+})
+
+test('a shortcut teardown during the first pending keymap clears the guest after its acknowledgement', async () => {
+  let keys = [COMBO]
+  let notify!: () => void
+  let release!: () => void
+  const sizes: number[] = []
+  const { frame } = await makeFrame({
+    combos: { read: () => keys, subscribe(fn) { notify = fn; return () => {} } },
+    async keymap({ combos }) {
+      sizes.push(combos.length)
+      if (sizes.length === 1) await new Promise<void>(resolve => { release = resolve })
+      return { ok: true }
+    },
+  })
+  await frame.start()
+  await settle()
+  keys = []
+  notify()
+  await settle()
+  assert.deepEqual(sizes, [1])
+  release()
+  await settle()
+  assert.deepEqual(sizes, [1, 0])
   await frame.dispose()
 })

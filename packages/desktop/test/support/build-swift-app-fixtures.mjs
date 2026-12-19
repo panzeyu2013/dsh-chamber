@@ -6,7 +6,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  BRIDGE_SHIM_SOURCE, MODULE_NAME, RESOURCE_BUNDLE_NAME, buildOutputDir, localizationDir, localizationFile, runBuildSwiftApp,
+  BRIDGE_SHIM_SOURCE, LOCALIZATIONS, MODULE_NAME, RESOURCE_BUNDLE_NAME, buildOutputDir, localizationDir, localizationFile, runBuildSwiftApp,
 } from '../../../../macos/scripts/build-swift-app.mjs'
 import { PAYLOAD_NODE_RELATIVE } from '../../../../scripts/lib/sidecar-assembly.mjs'
 import { OFFICE_SKILL_FILES } from '../../scripts/prepare-office-assets.mjs'
@@ -101,10 +101,8 @@ export function writeTinyIcon() {
 /** Use a real Mach-O without a Sparkle dependency for assembly-only fixtures. */
 export function runFixtureBuildSwiftApp(options, io, deps) {
   if (options.config === 'release' && unlinkedOutput === undefined) {
-    const { outputDir } = writeFakeSwiftBuild(unlinkedConfig, {
-      en: '"common.ok" = "OK";\n',
-      'zh-Hans': '"common.ok" = "确定";\n',
-    })
+    const { outputDir } = writeFakeSwiftBuild(unlinkedConfig,
+      Object.fromEntries(LOCALIZATIONS.map(locale => [locale, '"common.ok" = "OK";\n'])))
     unlinkedOutput = outputDir
     fakeMachO(unlinkedOutput, MODULE_NAME)
   }
