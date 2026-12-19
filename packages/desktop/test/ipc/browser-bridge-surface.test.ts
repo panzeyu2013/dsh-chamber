@@ -23,6 +23,7 @@ import { captureNotificationSource, matchesNotificationSource, ownsNotificationS
 import {
   BROWSER_GUEST_FAILURES,
   BrowserGuestDocumentGeneration,
+  BrowserGuestKeyboard,
   BrowserGuestLeaseBook,
   browserGuestRectInDip,
   browserInputModifiers,
@@ -476,6 +477,22 @@ test('host classifiers + source validators', () => {
   assert.equal(isValidBrowserSourceFingerprint('local', 'a'.repeat(64)), false)
   assert.equal(isValidBrowserSourceFingerprint('dsh-x', 'a'.repeat(64)), true)
   assert.equal(isValidBrowserSourceFingerprint('dsh-x', 'A'.repeat(64)), false)
+})
+
+test('guest keymaps leave dead-key continuations to the focused page until blur or navigation', () => {
+  const keyboard = new BrowserGuestKeyboard()
+  const letter = { type: 'keyDown', key: 'e', isComposing: false }
+  const accent = { ...letter, key: 'Dead' }
+  assert.equal(keyboard.accepts(accent), false)
+  assert.equal(keyboard.accepts({ ...accent, type: 'keyUp' }), false)
+  assert.equal(new BrowserGuestKeyboard().accepts(letter), true, 'the state belongs to one guest')
+  assert.equal(keyboard.accepts({ ...letter, key: 'é' }), false)
+  assert.equal(keyboard.accepts(letter), true)
+  assert.equal(keyboard.accepts({ ...letter, isComposing: true }), false)
+  assert.equal(keyboard.accepts({ ...letter, modifiers: ['altgr'] }), false)
+  assert.equal(keyboard.accepts(accent), false)
+  keyboard.reset()
+  assert.equal(keyboard.accepts(letter), true)
 })
 
 test('view state merge, visibility, DIP rect clipping and focus-aware keymap matching', () => {

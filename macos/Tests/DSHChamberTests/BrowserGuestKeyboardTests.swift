@@ -41,6 +41,19 @@ final class BrowserGuestKeyboardTests: XCTestCase {
         BrowserKeyStroke(code: code, primary: primary, alt: false, shift: false, control: false, isRepeat: false)
     }
 
+    func testGuestPunctuationAndExtendedFunctionKeys() {
+        let expected: [UInt16: String] = [
+            24: "Equal", 27: "Minus", 30: "BracketRight", 33: "BracketLeft", 39: "Quote",
+            105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
+        ]
+        for (keyCode, code) in expected {
+            XCTAssertEqual(KeyboardBridge.domCode(keyCode: keyCode, charactersIgnoringModifiers: "x"), code)
+        }
+        XCTAssertEqual(KeyboardBridge.domCode(keyCode: 999, charactersIgnoringModifiers: "\u{F718}"), "F21")
+        XCTAssertEqual(KeyboardBridge.domCode(keyCode: 999, charactersIgnoringModifiers: "\u{F71B}"), "F24")
+        XCTAssertNil(KeyboardBridge.domCode(keyCode: 999, charactersIgnoringModifiers: "\u{F71C}"))
+    }
+
     func testDomCodeMapping() {
         XCTAssertEqual(KeyboardBridge.domCode(keyCode: 17, charactersIgnoringModifiers: "t"), "KeyT")
         XCTAssertEqual(KeyboardBridge.domCode(keyCode: 13, charactersIgnoringModifiers: "w"), "KeyW")

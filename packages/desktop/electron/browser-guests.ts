@@ -26,6 +26,7 @@ import type { NotificationSourceToken } from '../notifications.ts'
 import {
   BROWSER_GUEST_FAILURES,
   BrowserGuestDocumentGeneration,
+  BrowserGuestKeyboard,
   BrowserGuestLeaseBook,
   browserGuestRectInDip,
   browserInputModifiers,
@@ -759,6 +760,8 @@ export class ElectronBrowserGuests {
       event.preventDefault()
       callback()
     })
+    const keyboard = new BrowserGuestKeyboard()
+    contents.on('blur', () => { keyboard.reset() })
     contents.on('before-input-event', (event, input) => {
       // Upstream keyboard.ts editingInput bypass: a caption Edit-menu key injected into a
       // focused guest must reach the editor's own history/selection handling, not the site
@@ -767,9 +770,7 @@ export class ElectronBrowserGuests {
         contents.setIgnoreMenuShortcuts(true)
         return
       }
-      if (!current() || input.type !== 'keyDown' || input.isComposing) return
-      if (input.key === 'Dead' || input.modifiers?.includes('altgr')) return
-      if (controller.keymap.length === 0 || !contents.isFocused()) return
+      if (!current() || !contents.isFocused() || !keyboard.accepts(input) || controller.keymap.length === 0) return
       const stroke = browserKeyStrokeFromInput(input)
       const combo = matchBrowserKeyCombo(stroke, controller.keymap)
       if (combo === undefined) return
@@ -784,6 +785,7 @@ export class ElectronBrowserGuests {
     })
     contents.on('did-start-navigation', (details) => {
       if (!current() || !details.isMainFrame || details.isSameDocument) return
+      keyboard.reset()
       this.publishState(controller, { loading: true, includeURL: false })
     })
     contents.on('did-navigate', () => {

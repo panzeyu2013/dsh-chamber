@@ -430,7 +430,9 @@ Swift 壳的文件右键菜单和文档工具栏提供「快速查看 Office 文
 
 主文档的快捷键捕获保留本次按下的物理键作为主键，另一个按住的键仅参与双键匹配。注册表按组合排序查找，未命中则尝试本次按键。屏上来源同步认领命令时，shim 才取消 WebKit 默认行为并阻止继续传播。消费回调只存在于同文档内，菜单和跨进程消息均不携带它。
 
-**被否方案**。预先按字母排序并取首键作为单键会在连续输入时重复或漏发命令。统一取消原始事件会阻断编辑器的正常输入。
+命令消费按键后清空组合记录。双键组合的首键松开时仍交给原处理方，按住首键再次敲击第二键不会重复执行。组合重音符号及随后用于合成字符的按键交给 WebKit。未被命令消费的按键继续进入页面的固定按键序列，原生菜单事件仍重置序列。
+
+**被否方案**。预先按字母排序并取首键作为单键会在连续输入时重复或漏发命令。统一取消原始事件会阻断编辑器的正常输入。捕获每个按键时都重置序列会让连续两次 Esc 无法停止回复。
 
 默认 ⌘W 由屏上来源的快捷键注册表解析为 `page.close`，也遵循用户改键。「文件 → 关闭页面」向同一注册表派发该命令。命令优先处理所在的弹窗或右栏页签；没有可关闭的页面时，经可信壳文档的 A 桥调用窗口的 `performClose`，服从窗口关闭设置。「窗口 → 关闭窗口」直接执行已选窗口的关闭策略。右栏 WebKit guest 的按键及菜单动作按租约找到占位元素，经上游快捷键适配器以该页签为目标。 [键盘桥](../../../macos/Sources/DSHChamber/KeyboardBridge.swift) · [Swift-only 通道](../../../packages/desktop/bridge-swift-only-additions.json)
 
@@ -570,7 +572,7 @@ CI 构建 Release XCTest 时保存本次 SwiftPM 发现的用例清单。执行�
 
 - **键盘快捷键桥（pin 升级前对齐）**：官方 `dsh-client-shortcuts` provider 在 desktop 运行时要求 `window.dshDesktop.keyboard`（缺即构造期 `Desktop keyboard bridge unavailable`）。Electron 腿由主进程 `before-input-event` 产出规范化 input（命中组合才投递、`setIgnoreMenuShortcuts`、blur/导航复位），偏好经 `ShortcutPersistence` 落 `<userData>/keybindings.json`（0600 原子写）；Swift 腿在 documentStart 注入的 `dshDesktop` 里以主文档 keydown/keyup 归一化投递，revision 由会话内适配器持有，偏好经 chamber-settings 的 `shortcutsDocument`（`settings-get`/`settings-set` 的原始 JSON 文本，≤65536 字符（UTF-16 code units；ASCII JSON ≈64KiB））持久化、重启恢复——chamber-settings 的损坏纪律不因该字段把整份设置判 corrupt，shim 在 sidecar-ready（或 `info` 成功）后 hydrate，未 hydrate 不写（防默认覆盖磁盘）；`get`/`edit` 都在 hydrate 后再次校验 revision（落定换代不写旧快照）；快照 `status` ∈ loading/ready/unreadable、`error` ∈ read/invalid/future（页面据此区分默认与读坏）；`info` 全败时落 unreadable(read) 而非永久 loading；按上游 `parseShortcutDocument` 同严格校验文档（未知顶层键/profile 名/command id/binding 字形均判 invalid；`edit` 候选写前也走同一校验，坏 binding 不落盘）。`edit` 经 shim 内串行写队列（镜像上游 `ShortcutPersistence` 的 serialize）：后到请求在队内按已提交 revision 重判（同 revision 第二笔 → stale），不会丢更新。关闭页面、右栏 guest 与录制期菜单见 §5.13。普通子 frame 的原生按键归属仍见 §9.2。
 
-Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/protocol` 偏好解析与编辑函数。桥接测试会从 pin 重建产物并核对生成块。重生成命令是 `node packages/desktop/scripts/sync-shortcut-protocol.mjs --write`。Node 检查偏好文档外层和长度后按原文持久化。Swift 用上游函数读取、编辑和校验待写文本，在设置桥确认写入后发布该文本解码出的快照。
+Swift 文档启动脚本内嵌当前 pin 的 `@deepseek-ai/dsh-client-shortcuts/protocol` 偏好解析与编辑函数。桥接测试会从 pin 重建产物并核对生成块。重生成命令是 `node packages/desktop/scripts/sync-shortcut-protocol.mjs --write`。桥按屏上来源的命令目录检查编辑权限，改绑和恢复默认值都用上游函数计算生效键位。冲突时保留原配置和修订号。Node 检查偏好文档外层和长度后按原文持久化。设置桥确认写入后才发布新快照。
 
 实际装配先按当前 pin 验证生成区，再在替换旧 `.app` 前把 SwiftPM 资源中的桥脚本与源码逐字节比对。拷贝后的资源也必须相同。`--skip-build` 复用同一份校验通过的资源。出现旧桥脚本时，重新构建对应的 SwiftPM 配置。
 

@@ -24,13 +24,20 @@ export function registerSessionOpenInMenus(ctx: Context, adapter: OpenInSourceAd
   ctx.inject(['sessions', 'contextMenus'], (scope: Context) => {
     const sessions = scope.sessions.list as SessionList
     let busy = false
+    const listeners = new Set<() => void>()
+    const setBusy = (value: boolean) => {
+      busy = value
+      for (const listener of [...listeners]) listener()
+    }
     scope.effect(
       () =>
         registerSessionOpenIn(sourceId, {
           fingerprint: sourceFingerprint,
           subscribe(listener) {
             const stops = [sessions.subscribe(listener), adapter.subscribe(listener), scope.locale.subscribe(listener)]
+            listeners.add(listener)
             return () => {
+              listeners.delete(listener)
               for (const stop of stops) stop()
             }
           },
@@ -41,10 +48,12 @@ export function registerSessionOpenInMenus(ctx: Context, adapter: OpenInSourceAd
             return {
               id: 'openWith',
               label: t('menuToggle'),
+              disabled: busy,
               separatorBefore: true,
               children: entries.map(entry => ({
                 id: 'app:' + entry.id,
                 label: appLabel(entry, t, adapter.platform),
+                disabled: busy,
                 failureLabel: t('openError'),
                 async run() {
                   if (!current() || busy) return
@@ -53,14 +62,14 @@ export function registerSessionOpenInMenus(ctx: Context, adapter: OpenInSourceAd
                     .getViewModel()
                     .entries.find(item => item.id === entry.id && item.channel === entry.channel)
                   if (!path || !app) return
-                  busy = true
                   try {
+                    setBusy(true)
                     const result = await adapter.launch(app, path)
                     if (!current()) return
                     if (result.ok) adapter.choose(app.id)
                     else throw new Error(t('openError'))
                   } finally {
-                    busy = false
+                    setBusy(false)
                   }
                 },
               })),

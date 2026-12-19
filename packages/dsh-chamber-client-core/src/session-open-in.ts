@@ -9,8 +9,9 @@ assertSingletonModule('session-open-in')
 interface SessionMenu {
   id: string
   label: string
+  disabled: boolean
   separatorBefore: boolean
-  children: readonly { id: string; label: string; failureLabel: string; run(): Promise<void> }[]
+  children: readonly { id: string; label: string; disabled: boolean; failureLabel: string; run(): Promise<void> }[]
 }
 
 interface Provider {
@@ -32,7 +33,7 @@ export function registerSessionOpenIn(sourceId: string, provider: Provider): () 
   }
 }
 
-/** Subscribe to live catalog and path changes only while a popup is open. */
+/** Subscribe to catalog, path and launch-state changes only while a popup is open. */
 export function observeSessionOpenIn(sourceId: string) {
   return {
     getSnapshot: () => providers.get(sourceId),

@@ -7161,11 +7161,15 @@ test('only the painted shortcut service publishes native definitions, including 
   const published = []
   const disposers = []
   const empty = () => () => {}
+  const listeners = new Set()
+  let current = { sequence: 1, status: 'ready' }
+  let failRead = false
   const storage = {
-    subscribe: empty,
+    subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
     get: async defs => {
       published.push([...defs])
-      return { sequence: 1, status: 'ready' }
+      if (failRead) throw new Error('read unavailable')
+      return current
     },
   }
   const env = {
@@ -7180,8 +7184,9 @@ test('only the painted shortcut service publishes native definitions, including 
       commands = new Set()
       definitions() { return [...this.commands] }
       register(command) { this.commands.add(command.id); return () => this.commands.delete(command.id) }
-      config = { getSnapshot: () => ({ sequence: 0 }) }
-      configure() {}
+      state = { sequence: 0, status: 'loading' }
+      config = { getSnapshot: () => this.state }
+      configure(snapshot) { this.state = snapshot }
     },
   }
   const Service = new Function(...Object.keys(env), js + '\nreturn ShortcutsService')(...Object.values(env))
@@ -7194,6 +7199,15 @@ test('only the painted shortcut service publishes native definitions, including 
     const b = mount('b')
     a.register({ id: 'settings.open' })
     const remove = b.register({ id: 'browser.new' })
+    await Promise.resolve()
+    assert.equal(b.config.getSnapshot().status, 'ready', 'settings can target B while A owns input')
+    current = { sequence: 2, status: 'ready', revision: 'remapped' }
+    for (const listener of listeners) listener(current)
+    assert.equal(b.config.getSnapshot(), current)
+    const late = mount('late')
+    assert.equal(late.config.getSnapshot(), current, 'late settings readers receive the accepted revision')
+    for (const listener of listeners) listener({ sequence: 1, status: 'loading' })
+    assert.equal(late.config.getSnapshot(), current, 'an older broadcast cannot undo an edit')
     assert.deepEqual(published, [[], ['settings.open']])
     owner.setPaintedSource('b')
     assert.deepEqual(published.at(-1), ['browser.new'])
@@ -7202,12 +7216,27 @@ test('only the painted shortcut service publishes native definitions, including 
     owner.setPaintedSource('a')
     remove()
     assert.deepEqual(published.at(-1), ['settings.open', 'page.refresh'])
+    failRead = true
+    const unregister = a.register({ id: 'page.close' })
+    await Promise.resolve()
+    assert.equal(b.config.getSnapshot().status, 'unreadable', 'a failed window read must not leave stale editable bindings')
+    failRead = false
+    unregister()
+    await Promise.resolve()
+    assert.equal(late.config.getSnapshot().status, 'ready')
     owner.setPaintedSource(undefined)
     assert.deepEqual(published.at(-1), [])
     await Promise.resolve()
   } finally {
-    for (const dispose of disposers.reverse()) dispose()
+    for (const dispose of disposers.splice(0).reverse()) dispose()
     owner.resetPaintedSourceForTests()
+  }
+  assert.equal(listeners.size, 0)
+  try {
+    const fresh = mount('fresh')
+    assert.equal(fresh.config.getSnapshot().status, 'loading', 'no snapshot survives the last service')
+  } finally {
+    for (const dispose of disposers.reverse()) dispose()
   }
 })
 
@@ -7220,9 +7249,14 @@ test('document key cancellation follows the active registry and skips stale revi
   const calls = []
   install({ document: { activeElement: null, querySelectorAll: () => [] } },
     { subscribe: fn => { dispatch = fn } },
-    { dispatch(input, _, consume) { if (input.code === 'KeyJ') consume() } }, () => ({ revision: 'ok' }))
-  for (const [code, revision] of [['KeyJ', 'old'], ['KeyZ', 'ok'], ['KeyJ', 'ok']]) {
+    { dispatch(input, _, consume) { if (input.code === 'KeyJ') consume() } },
+    () => ({ revision: 'ok' }), () => calls.push('reset'))
+  for (const [code, revision] of [['KeyJ', 'old'], ['Escape', 'ok'], ['Escape', 'ok']]) {
     dispatch({ kind: 'keyboard', code, revision, chamberConsumeDocumentKey: () => calls.push(code) })
   }
-  assert.deepEqual(calls, ['KeyJ'])
+  assert.deepEqual(calls, [], 'unclaimed document keys must not interrupt double Escape')
+  dispatch({ kind: 'keyboard', code: 'KeyJ', revision: 'ok', chamberConsumeDocumentKey: () => calls.push('KeyJ') })
+  assert.deepEqual(calls, ['reset', 'KeyJ'])
+  dispatch({ kind: 'keyboard', code: 'KeyJ', revision: 'ok' })
+  assert.deepEqual(calls, ['reset', 'KeyJ', 'reset'], 'native input bypassing the DOM still resets sequences once')
 })

@@ -752,6 +752,7 @@
   var shortcutsHydrationWaiters = []
   var shortcutsBridgeReady = false
   var shortcutsWriteChain = Promise.resolve()
+  var shortcutsDefinitions = null
 
   function shortcutsSnapshot() {
     var status = 'loading'
@@ -792,6 +793,8 @@
     var stdin_exports = {};
     __export(stdin_exports, {
       editShortcutDocument: () => editShortcutDocument,
+      effectiveShortcuts: () => effectiveShortcuts,
+      parseShortcutDefinitions: () => parseShortcutDefinitions,
       parseShortcutDocument: () => parseShortcutDocument,
       parseShortcutEdit: () => parseShortcutEdit
     });
@@ -834,6 +837,24 @@
         ...codes[1] === void 0 ? {} : { secondCode: codes[1] },
         modifiers: modifierOrder.filter((value) => modifiers.has(value))
       };
+    }
+    function bindingKey(binding) {
+      const codes = binding.secondCode === void 0 ? [binding.code] : [binding.code, binding.secondCode].sort();
+      return [...binding.modifiers, ...codes].join("+");
+    }
+    function isWebBindingAllowed(binding, platform) {
+      if (binding.secondCode !== void 0) return false;
+      if (platform === "windows" || platform === "macos") {
+        if (binding.modifiers.length >= 3) return true;
+        const primary = platform === "macos" ? "meta" : "control";
+        if (binding.modifiers.length === 1 && (["Comma", "Backslash"].includes(binding.code) && binding.modifiers[0] === primary || binding.code === "Backquote" && binding.modifiers[0] === "control")) return true;
+        if (binding.modifiers.length === 2 && binding.modifiers.includes(primary) && (binding.modifiers.includes("alt") || binding.modifiers.includes("shift"))) return true;
+      }
+      return [
+        { code: "Slash", modifiers: ["primary"] },
+        { code: "Comma", modifiers: ["primary", "shift"] },
+        { code: "Period", modifiers: ["primary", "shift"] }
+      ].some((candidate) => bindingKey(binding) === bindingKey(normalizeBinding(candidate, platform)));
     }
 
     // packages/util/values/src/index.ts
@@ -882,6 +903,43 @@
         return "invalid";
       }
     }
+    function bindingIssue(binding, runtime, platform) {
+      const { code, modifiers } = binding;
+      if (runtime === "desktop" && (platform === "windows" || platform === "macos")) return null;
+      if (binding.secondCode !== void 0) return "unsupported-key";
+      if (modifiers.length === 0 || modifiers.every((modifier) => modifier === "shift")) return "modifier-required";
+      if ((platform === "windows" || platform === "macos") && modifiers.length >= 3) return null;
+      if (runtime === "web" && (platform === "windows" || platform === "macos") && isWebBindingAllowed(binding, platform)) return null;
+      const primary = modifiers.includes(platform === "macos" ? "meta" : "control");
+      if (["Escape", "Tab", "Space", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(code) || code === "Enter" && !modifiers.includes("alt") || primary && ["KeyC", "KeyV", "KeyX", "KeyZ", "KeyY", "KeyQ", "KeyH"].includes(code) || primary && code === "KeyA" && !modifiers.includes("shift") || platform !== "macos" && (modifiers.includes("meta") || modifiers.includes("alt") && ["F4", "F2"].includes(code)) || platform === "macos" && modifiers.includes("control") && modifiers.includes("meta") || platform === "macos" && modifiers.includes("alt") && !primary) return "reserved";
+      if (runtime === "web" && !isWebBindingAllowed(binding, platform)) return "unsupported-browser";
+      return null;
+    }
+    function resolveShortcutDefault(definition, runtime, platform) {
+      return definition.defaults[`${runtime}:${platform}`];
+    }
+    function effectiveShortcuts(definitions, document, runtime, platform) {
+      const overrides = document.profiles[`${runtime}:${platform}`] ?? {};
+      const fixed = definitions.flatMap((row) => row.fixed?.map((binding) => ({ id: row.id, binding: normalizeBinding(binding, platform) })) ?? []);
+      const rows = definitions.filter((row) => row.fixed === void 0).map(({ id, defaults }) => {
+        const modified = Object.hasOwn(overrides, id);
+        const candidate = modified ? overrides[id] : resolveShortcutDefault({ id, defaults }, runtime, platform);
+        const binding = candidate == null ? null : normalizeBinding(candidate, platform);
+        return { id, binding, modified, issue: binding === null ? null : bindingIssue(binding, runtime, platform) };
+      });
+      return rows.map((row) => {
+        const binding = row.binding;
+        return { ...row, conflicts: binding === null ? [] : [.../* @__PURE__ */ new Set([
+          ...rows.filter((other) => other.id !== row.id && other.binding !== null && other.issue === null && overlappingBindings(other.binding, binding) && (!row.modified || other.modified)).map((other) => other.id),
+          ...fixed.filter((other) => overlappingBindings(other.binding, binding)).map((other) => other.id)
+        ])] };
+      });
+    }
+    function overlappingBindings(left, right) {
+      if (left.modifiers.join("+") !== right.modifiers.join("+")) return false;
+      if (left.secondCode !== void 0 && right.secondCode !== void 0) return bindingKey(left) === bindingKey(right);
+      return [left.code, left.secondCode].some((code) => code !== void 0 && (code === right.code || code === right.secondCode));
+    }
     function editShortcutDocument(document, edit, runtime, platform) {
       const schemaVersion = runtime === "desktop" && (platform === "macos" || platform === "windows") ? 2 : document.schemaVersion;
       const profile = `${runtime}:${platform}`;
@@ -911,6 +969,37 @@
       if (value.type === "reset" && Object.keys(value).length === 2) return { type: "reset", id: value.id };
       if (value.type === "set" && Object.keys(value).length === 3) return { type: "set", id: value.id, binding: parseBinding(value.binding) };
       throw new Error("Invalid shortcut edit");
+    }
+    function parseShortcutDefinitions(value) {
+      if (!Array.isArray(value)) throw new Error("Invalid shortcut catalog");
+      const ids = /* @__PURE__ */ new Set();
+      for (const entry of value) {
+        if (!record(entry) || typeof entry.id !== "string" || !commandPattern.test(entry.id) || ids.has(entry.id) || !record(entry.defaults) || Object.keys(entry).some((key) => key !== "id" && key !== "defaults" && key !== "fixed")) throw new Error("Invalid shortcut definition");
+        ids.add(entry.id);
+        if (Object.hasOwn(entry, "fixed")) {
+          if (!Array.isArray(entry.fixed) || entry.fixed.length === 0 || Object.keys(entry.defaults).length > 0) throw new Error("Invalid fixed shortcut definition");
+          for (const binding of entry.fixed) if (parseBinding(binding) === null) throw new Error("Invalid fixed shortcut binding");
+        }
+        for (const [profile, candidate] of Object.entries(entry.defaults)) {
+          if (!/^(desktop|web):(macos|windows|linux)$/u.test(profile)) throw new Error("Invalid shortcut profile");
+          const binding = parseBinding(candidate);
+          if (binding === null) throw new Error("Invalid shortcut default");
+        }
+      }
+      const definitions = value;
+      for (const runtime of ["desktop", "web"]) {
+        for (const platform of ["macos", "windows", "linux"]) {
+          const bindings = [];
+          for (const entry of definitions) {
+            const binding = resolveShortcutDefault(entry, runtime, platform);
+            if (binding === void 0) continue;
+            const normalized = normalizeBinding(binding, platform);
+            if (bindings.some((other) => overlappingBindings(other, normalized)) || bindingIssue(normalized, runtime, platform) !== null) throw new Error("Conflicting or reserved shortcut default");
+            bindings.push(normalized);
+          }
+        }
+      }
+      return definitions;
     }
     return __toCommonJS(stdin_exports);
   })();
@@ -1003,6 +1092,8 @@
   function shortcutsAccept() {
     shortcutsSequence += 1
     shortcutsRevision = newUuid()
+    // A key pressed in the previous catalog cannot start a new owner's chord.
+    desktopHeldCodes = []
     var snapshot = shortcutsSnapshot()
     var subscribers = shortcutsSubscribers.slice()
     for (var i = 0; i < subscribers.length; i += 1) {
@@ -1030,10 +1121,26 @@
       var candidate
       try {
         var operation = shortcutProtocol.parseShortcutEdit(edit)
+        if (shortcutsDefinitions === null || (operation.type !== 'reset-all' &&
+          !shortcutsDefinitions.some(function (row) { return row.id === operation.id && row.fixed === undefined }))) {
+          return { status: 'not-ready', snapshot: shortcutsSnapshot() }
+        }
         raw = JSON.stringify(shortcutProtocol.editShortcutDocument(shortcutsDocument, operation, 'desktop', SHORTCUT_PLATFORM))
         // Validate the exact text sent to settings-set and publish its decoded document.
         candidate = shortcutProtocol.parseShortcutDocument(raw)
         if (typeof candidate === 'string') throw new Error('Invalid shortcut preference document: ' + candidate)
+        // Mirror ShortcutPersistence.edit, including defaults displaced by an override.
+        var rows = shortcutProtocol.effectiveShortcuts(shortcutsDefinitions, candidate, 'desktop', SHORTCUT_PLATFORM)
+        var invalid = rows.find(function (row) {
+          return (operation.type === 'reset-all' || row.id === operation.id) && (row.issue !== null || row.conflicts.length > 0)
+        })
+        var displaced = operation.type === 'set' && rows.find(function (row) { return row.conflicts.includes(operation.id) })
+        if (invalid || displaced) {
+          var conflict = { status: 'conflict', snapshot: shortcutsSnapshot(),
+            conflicts: invalid?.conflicts.length ? invalid.conflicts : displaced ? [displaced.id] : [] }
+          if (invalid?.issue) conflict.issue = invalid.issue
+          return conflict
+        }
       } catch (err) {
         console.error('[dsh-chamber] 快捷键编辑校验失败：', err)
         return { status: 'write-failed', snapshot: shortcutsSnapshot() }
@@ -1077,14 +1184,12 @@
   }
 
   var desktopShortcuts = {
-    get: function () {
-      // Definitions only describe command ownership; this shim never matches
-      // input locally (the page registry does), so the catalog itself is not
-      // retained -- the accepted revision is what the renderer consumes here.
-      return awaitShortcutsHydration().then(function () {
-        shortcutsAccept()
-        return shortcutsSnapshot()
-      })
+    get: async function (definitions) {
+      var catalog = shortcutProtocol.parseShortcutDefinitions(definitions)
+      await awaitShortcutsHydration()
+      shortcutsDefinitions = catalog
+      shortcutsAccept()
+      return shortcutsSnapshot()
     },
     edit: function (edit, revision) {
       // 写事务串行化（镜像上游 ShortcutPersistence 的 serialize 队列）：同一时刻只跑一个
@@ -1108,7 +1213,7 @@
       var sequence = ++recordingSequence
       var wasRecording = recordingShortcut
       recordingShortcut = active
-      desktopHeldCodes = []
+      desktopWindowBlur()
       var request = invoke('dsh-chamber:shortcuts-recording', active).then(function (accepted) {
         if (accepted !== true) throw new Error('The native window could not change shortcut recording state')
       }).catch(function (error) {
@@ -1122,6 +1227,8 @@
 
   var desktopInputListeners = []
   var desktopHeldCodes = []
+  var desktopConsumedCodes = new Map()
+  var desktopDeadKey = false
   var desktopKeyListenersInstalled = false
   var unsubscribeDesktopMenu = noopUnsubscribe
 
@@ -1161,10 +1268,22 @@
   function desktopKeyDown(event) {
     if (recordingShortcut || event.defaultPrevented === true) return
     if (event.isTrusted === false && event.target?.matches?.('[data-chamber-browser-tab]')) return
-    if (event.isComposing === true || event.key === 'Dead') return
-    if (typeof event.getModifierState === 'function' && event.getModifierState('AltGraph')) return
+    var composing = desktopDeadKey || event.key === 'Dead' || event.isComposing === true ||
+      (typeof event.getModifierState === 'function' && event.getModifierState('AltGraph'))
+    desktopDeadKey = event.key === 'Dead'
+    if (composing) {
+      desktopHeldCodes = []
+      desktopConsumedCodes.clear()
+      return
+    }
     var code = event.code
     if (typeof code !== 'string' || code === '') return
+    if (event.repeat !== true) desktopConsumedCodes.delete(code)
+    else if (desktopConsumedCodes.has(code)) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      return
+    }
     if (/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(code)) {
       desktopHeldCodes = []
       return
@@ -1189,6 +1308,11 @@
     if (codes.length === 2) input.secondCode = codes[0] === code ? codes[1] : codes[0]
     // Document-local only. Let the active registry decide synchronously before WebKit edits.
     Object.defineProperty(input, 'chamberConsumeDocumentKey', { value: function () {
+      // A completed press must not seed another chord. Suppress repeats of
+      // both keys but let the first key's release reach its original handler.
+      if (input.secondCode) desktopConsumedCodes.set(input.secondCode, 'repeat')
+      desktopConsumedCodes.set(code, 'press')
+      desktopHeldCodes = []
       event.preventDefault()
       event.stopImmediatePropagation()
     } })
@@ -1196,6 +1320,12 @@
   }
 
   function desktopKeyUp(event) {
+    var consumed = desktopConsumedCodes.get(event.code)
+    desktopConsumedCodes.delete(event.code)
+    if (consumed === 'press') {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
     if (/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(event.code)) desktopHeldCodes = []
     var index = desktopHeldCodes.indexOf(event.code)
     if (index !== -1) desktopHeldCodes.splice(index, 1)
@@ -1203,6 +1333,8 @@
 
   function desktopWindowBlur() {
     desktopHeldCodes = []
+    desktopConsumedCodes.clear()
+    desktopDeadKey = false
   }
 
   function installDesktopKeyListeners() {
@@ -1219,7 +1351,7 @@
     window.removeEventListener('keydown', desktopKeyDown, true)
     window.removeEventListener('keyup', desktopKeyUp, true)
     window.removeEventListener('blur', desktopWindowBlur)
-    desktopHeldCodes = []
+    desktopWindowBlur()
   }
 
   var desktopKeyboard = {

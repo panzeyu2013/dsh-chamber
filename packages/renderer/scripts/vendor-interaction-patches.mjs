@@ -2064,8 +2064,12 @@ interface ChatScrollState extends ChatReadingState {
     noRetireForm: "Retire when upstream native keyboard input supports synchronous consumption of the originating document event.",
     edits: Object.freeze([
       Object.freeze({
+        expect: "    reset?.()",
+        replace: "    const consume = input.kind === 'keyboard' ? (input as { chamberConsumeDocumentKey?: () => void }).chamberConsumeDocumentKey : undefined\n    // Unmatched WebKit keys still bubble to the fixed sequence handler (double Escape).\n    if (consume === undefined) reset?.()",
+      }),
+      Object.freeze({
         expect: "      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, () => {})",
-        replace: "      const consume = (input as { chamberConsumeDocumentKey?: () => void }).chamberConsumeDocumentKey\n      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, consume ?? (() => {}))",
+        replace: "      registry.dispatch({ ...input, composing: false, defaultPrevented: false }, context, () => {\n        if (consume !== undefined) { reset?.(); consume() }\n      })",
       }),
     ]),
   }),
@@ -2081,7 +2085,23 @@ interface ChatScrollState extends ChatReadingState {
       }),
       Object.freeze({
         expect: "  private readonly registry: ShortcutRegistry",
-        replace: "  private readonly registry: ShortcutRegistry\n  private readonly chamberSource: string | undefined\n  private chamberSync = 0",
+        replace: "  private readonly registry: ShortcutRegistry\n  private readonly chamberSource: string | undefined\n  private chamberSync = 0\n  private static readonly chamberReaders = new Set<ShortcutsService>()",
+      }),
+      Object.freeze({
+        expect: "      const off = this.adapter?.subscribe(publish)\n      return () => { this.active = false; off?.(); web?.dispose() }",
+        replace: `      // Preferences belong to the window. A settings-only boot needs the last
+      // accepted revision even if no new preferences event follows its mount.
+      const readers = ShortcutsService.chamberReaders
+      if (this.runtime === 'desktop') {
+        this.connected = true
+        for (const reader of readers) {
+          const snapshot = reader.config.getSnapshot()
+          if (snapshot.status !== 'loading') publish(snapshot)
+        }
+        readers.add(this)
+      }
+      const off = this.adapter?.subscribe(publish)
+      return () => { this.active = false; readers.delete(this); off?.(); web?.dispose() }`,
       }),
       Object.freeze({
         expect: "    this.keyboard = keyboard",
@@ -2097,11 +2117,24 @@ interface ChatScrollState extends ChatReadingState {
       }),
       Object.freeze({
         expect: "    if (!this.active) return\n    if (this.adapter === undefined) { this.failRead(); return }",
-        replace: "    if (!this.active) return\n    if (this.runtime === 'desktop' && this.chamberSource !== undefined && this.chamberSource !== getPaintedSource()) return\n    const generation = ++this.chamberSync\n    if (this.adapter === undefined) { this.failRead(); return }",
+        replace: `    if (!this.active) return
+    if (this.runtime === 'desktop' && this.chamberSource !== undefined && this.chamberSource !== getPaintedSource()) return
+    const generation = ++this.chamberSync
+    const readers = this.runtime === 'desktop' ? ShortcutsService.chamberReaders : [this]
+    const fail = (): void => {
+      if (generation !== this.chamberSync || !this.active) return
+      for (const reader of readers) reader.failRead()
+    }
+    if (this.adapter === undefined) { fail(); return }`,
       }),
       Object.freeze({
         expect: "      this.connected = true\n      if (this.active && snapshot.sequence >= this.config.getSnapshot().sequence) this.registry.configure(snapshot)\n    }, () => { this.failRead() })",
-        replace: "      if (generation !== this.chamberSync || !this.active) return\n      this.connected = true\n      if (snapshot.sequence >= this.config.getSnapshot().sequence) this.registry.configure(snapshot)\n    }, () => { if (generation === this.chamberSync) this.failRead() })",
+        replace: `      if (generation !== this.chamberSync || !this.active) return
+      this.connected = true
+      for (const reader of readers) {
+        if (snapshot.sequence >= reader.config.getSnapshot().sequence) reader.registry.configure(snapshot)
+      }
+    }, fail)`,
       }),
       Object.freeze({
         expect: "    const off = this.registry.register(command)",

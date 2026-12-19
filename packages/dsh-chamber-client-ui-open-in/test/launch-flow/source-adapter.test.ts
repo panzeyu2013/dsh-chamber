@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 
 import type { Context } from '@deepseek-ai/cordis'
 import { chamberBridge, type ChamberServerAggregate } from '@dsh-chamber/dsh-chamber-client-core/aggregate-store'
-import { sessionOpenInMenu } from '@dsh-chamber/dsh-chamber-client-core/session-open-in'
+import { observeSessionOpenIn, sessionOpenInMenu } from '@dsh-chamber/dsh-chamber-client-core/session-open-in'
 import { registerSessionOpenInMenus } from '../../src/client/session-open-in.ts'
 import { createOpenInSourceAdapter, type OpenInChoiceStore, type OpenInMainPool } from '../../src/client/source-adapter.ts'
 import type { MachineCatalog } from '../../src/client/machine-catalog.ts'
@@ -264,9 +264,11 @@ test('session row and header open the target checkout and reject stale menu call
   const source = { id: 'local', sourceFingerprint: 'local', connected: true } as ChamberServerAggregate
   chamberBridge.publish([source])
   let path = '/checkout'
+  const subscribe = () => () => {}
   const scope = {
     effect: (start: () => () => void) => stops.push(start()),
-    sessions: { list: { getSnapshot: () => ({ byId: { target: { cwd: '/root', projectionValues: { workingDirectory: path } } } }) } },
+    locale: { subscribe },
+    sessions: { list: { subscribe, getSnapshot: () => ({ byId: { target: { cwd: '/root', projectionValues: { workingDirectory: path } } } }) } },
     contextMenus: {
       register: ({ target, resolve }: { target: string; resolve: NonNullable<ReturnType<typeof menus.get>> }) => {
         menus.set(target, resolve)
@@ -282,10 +284,26 @@ test('session row and header open the target checkout and reject stale menu call
     const [header] = menus.get('sessionHeader')!({ sessionId: 'target' })
     const [row] = sessionOpenInMenu('local', 'local', 'target')
     assert.equal(header.children.length, 1)
-    await header.children[0].run()
+    const states: boolean[] = []
+    const resolveRow = () => sessionOpenInMenu('local', 'local', 'target')[0]
+    stops.push(observeSessionOpenIn('local').subscribe(() => { states.push(resolveRow().disabled) }))
+    const launching = header.children[0].run()
+    assert.deepEqual(states, [true])
+    for (const menu of [resolveRow(), menus.get('sessionHeader')!({ sessionId: 'target' })[0]]) {
+      assert.equal(menu.disabled, true)
+      assert.equal(menu.children[0].disabled, true)
+    }
+    await row.children[0].run() // A callback captured before busy must not launch twice.
+    await launching
+    assert.equal(states.at(-1), false)
+    assert.equal(resolveRow().children[0].disabled, false)
     path = '/updated'
     await row.children[0].run()
     assert.equal(adapter.getChoice(), 'finder')
+    adapter.launch = async () => ({ ok: false, error: 'failed' })
+    await assert.rejects(row.children[0].run())
+    assert.equal(resolveRow().disabled, false)
+    assert.equal(states.at(-1), false)
     chamberBridge.publish([{ ...source, connected: false }])
     await row.children[0].run()
     assert.deepEqual(calls.launches, [{ id: 'finder', path: '/checkout' }, { id: 'finder', path: '/updated' }])

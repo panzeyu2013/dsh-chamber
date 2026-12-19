@@ -906,6 +906,22 @@ export function browserGuestRectInDip(
   return { x: left, y: top, width, height }
 }
 
+/** Dead keys can finish on a non-composing keydown, after the accent keyup. */
+export class BrowserGuestKeyboard {
+  private deadKey = false
+
+  reset(): void {
+    this.deadKey = false
+  }
+
+  accepts(input: { type: string; key: string; isComposing: boolean; modifiers?: readonly string[] }): boolean {
+    if (input.type !== 'keyDown') return false
+    const continuation = this.deadKey
+    this.deadKey = input.key === 'Dead'
+    return !continuation && !this.deadKey && !input.isComposing && !input.modifiers?.includes('altgr')
+  }
+}
+
 /** Exact combinational match of one stroke against the tab keymap table. */
 export function matchBrowserKeyCombo(stroke: BrowserKeyStroke, combos: readonly BrowserKeyCombo[]): BrowserKeyCombo | undefined {
   if (stroke.meta) return undefined

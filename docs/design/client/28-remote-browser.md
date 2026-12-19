@@ -111,7 +111,9 @@ forward 面 4 个 invoke（wire version 3）：`forward.request({sourceId, sourc
 
 每个来源在浏览器桥安装时提供稳定的按键表订阅。Cordis 激活快捷键服务时向已有页签补发，目录变更时重算，服务卸载时清空。只转发配置就绪后可执行、无冲突且原生桥能完整表示的单键组合。固定参考项只参与冲突检查。
 
-**被否方案**。安装时仅查询一次服务会错过异步激活。加入固定参考项会让网页里的回车和方向键失效，丢掉无法表达的修饰键还会误拦普通按键。
+Swift 按物理键码匹配标点和功能键，扩展键盘还可通过 AppKit 功能键字符匹配至 F24。Windows 每个网页视图独立记录组合重音键，放行随后的字符按键，失焦或主文档导航时清除记录。
+
+**被否方案**。安装时仅查询一次服务会错过异步激活。加入固定参考项会让网页里的回车和方向键失效，丢掉无法表达的修饰键还会误拦普通按键。仅检查当前按键的 `isComposing` 会漏掉组合重音键松开后的字符输入。
 
 `NSEvent.addLocalMonitorForEvents(matching: .keyDown)`：firstResponder 属于 guest、且按键落在 renderer 上报的 `browser.keymap` 表内（code + 四个修饰位精确匹配；primary = 平台主修饰键）→ 推 `browser.input`（带 tabId + lease；renderer 送入 shortcut 管线，target 由 lease 归属的 tab 上下文给出）；表外组合与双键 chord 原样放行（不消费、不丢键）。AppKit 菜单 key equivalents 与页面内快捷键并存；IME/编辑键归 guest。zoom：guest 自带 `pageZoom`，Cmd+±/Cmd+0 作用于**焦点所在 webview**（壳或 guest；实现 = `MainWindowController.zoomIn`/`zoomOut`/`resetPageZoom` 按 `focusedGuestWebView()` 分流），一次按键只缩一个目标、不双投；guest 占位 rect 按壳 `webView.pageZoom` 换算；无应用级 zoom 覆盖（上游同）。
 

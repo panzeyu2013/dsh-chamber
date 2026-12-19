@@ -145,7 +145,7 @@ function carrierOf(page: ReturnType<typeof document>) {
     }
     shortcuts: {
       get(definitions: readonly unknown[]): Promise<{ revision: string; sequence: number; status: string; error: string | null; usingDefaults: boolean; document: unknown }>
-      edit(edit: unknown, revision: string): Promise<{ status: string; snapshot: { revision: string; usingDefaults: boolean; document: unknown; status: string } }>
+      edit(edit: unknown, revision: string): Promise<{ status: string; conflicts?: readonly string[]; snapshot: { revision: string; usingDefaults: boolean; document: unknown; status: string } }>
       recording(active: boolean): Promise<void>
     }
     keyboard: { closeWindow(revision: string): Promise<void>; subscribe(listener: (input: unknown) => void): () => void }
@@ -717,6 +717,104 @@ test('dshDesktop.keyboard delivers normalized DOM keydown with the shortcuts rev
   assert.equal(received.length, 2, '退订后不得再投递')
 })
 
+test('WebKit dead keys protect the next letter through keyup and reset on blur', () => {
+  const page = document('71c9d4e5-2a3b-4c5d-8e9f-0a1b2c3d4e60')
+  const inputs: unknown[] = []
+  const off = carrierOf(page).keyboard.subscribe(input => { inputs.push(input) })
+  page.dispatch('keydown', key('Quote', 'Dead'))
+  page.dispatch('keyup', key('Quote', "'"))
+  page.dispatch('keydown', key('KeyE', 'é'))
+  page.dispatch('keyup', key('KeyE', 'é'))
+  assert.deepEqual(inputs, [])
+  page.dispatch('keydown', key('KeyE', 'e'))
+  page.dispatch('keydown', key('Quote', 'Dead'))
+  page.dispatch('blur', {})
+  page.dispatch('keydown', key('KeyE', 'e'))
+  assert.equal(inputs.length, 2)
+  off()
+})
+
+test('a consumed document chord needs a fresh pair and releases the first key normally', async () => {
+  const page = document('71c9d4e5-2a3b-4c5d-8e9f-0a1b2c3d4e61')
+  const pairs: string[] = []
+  const off = carrierOf(page).keyboard.subscribe(input => {
+    const stroke = input as { code: string; secondCode?: string; chamberConsumeDocumentKey(): void }
+    if (stroke.secondCode === undefined) return
+    pairs.push(stroke.secondCode + stroke.code)
+    stroke.chamberConsumeDocumentKey()
+  })
+  const send = (type: string, code: string, repeat = false) => {
+    let prevented = false
+    page.dispatch(type, {
+      ...key(code, code.slice(-1).toLowerCase()), repeat,
+      preventDefault() { prevented = true }, stopImmediatePropagation() {},
+    })
+    return prevented
+  }
+  assert.equal(send('keydown', 'KeyA'), false)
+  assert.equal(send('keydown', 'KeyJ'), true)
+  assert.equal(send('keydown', 'KeyJ', true), true)
+  assert.equal(send('keydown', 'KeyA', true), true)
+  assert.equal(send('keyup', 'KeyJ'), true)
+  assert.equal(send('keydown', 'KeyJ'), false)
+  assert.equal(send('keyup', 'KeyJ'), false)
+  assert.equal(send('keyup', 'KeyA'), false)
+  assert.deepEqual(pairs, ['KeyAKeyJ'])
+  send('keydown', 'KeyA')
+  send('keydown', 'KeyJ')
+  assert.deepEqual(pairs, ['KeyAKeyJ', 'KeyAKeyJ'])
+  send('keyup', 'KeyJ')
+  send('keyup', 'KeyA')
+  send('keydown', 'KeyA')
+  await carrierOf(page).shortcuts.get([])
+  assert.equal(send('keydown', 'KeyJ'), false, 'changing the command catalog clears an unfinished chord')
+  off()
+})
+
+const TEST_DEFINITIONS = ['test.open', 'test.close'].map(id => ({ id, defaults: {} }))
+
+test('Swift validates resets, displaced defaults and fixed bindings before writing settings', async () => {
+  const page = document('71c9d4e5-2a3b-4c5d-8e9f-0a1b2c3d4e62')
+  const close = { code: 'KeyW', modifiers: ['meta'] }
+  const fixed = { code: 'Escape', modifiers: [] }
+  const definitions = [
+    { id: 'page.close', defaults: { 'desktop:macos': close } },
+    { id: 'page.refresh', defaults: { 'desktop:macos': { code: 'KeyR', modifiers: ['primary'] } } },
+    { id: 'chat.stop', defaults: {}, fixed: [fixed] },
+  ]
+  await boot(page)
+  const { shortcuts } = carrierOf(page)
+  const initial = await shortcuts.get(definitions)
+  const bindRefresh = { type: 'set', id: 'page.refresh', binding: close }
+  const displaced = await shortcuts.edit(bindRefresh, initial.revision)
+  assert.equal(displaced.status, 'conflict')
+  assert.deepEqual(plain(displaced.conflicts), ['page.close'])
+  assert.equal((await shortcuts.edit({ ...bindRefresh, binding: fixed }, initial.revision)).status, 'conflict')
+  for (const id of ['chat.stop', 'missing.command']) {
+    assert.equal((await shortcuts.edit({ type: 'reset', id }, initial.revision)).status, 'not-ready')
+  }
+  assert.equal(requests(page, 'dsh-chamber:settings-set').length, 0)
+  const save = async (edit: unknown, revision: string) => {
+    const index = requests(page, 'dsh-chamber:settings-set').length
+    const saving = shortcuts.edit(edit, revision)
+    reply(page, await waitFor(() => requests(page, 'dsh-chamber:settings-set')[index]), { ok: true })
+    const result = await saving
+    assert.equal(result.status, 'saved')
+    return result.snapshot
+  }
+  const cleared = await save({ type: 'set', id: 'page.close', binding: null }, initial.revision)
+  const bound = await save(bindRefresh, cleared.revision)
+  const reset = await shortcuts.edit({ type: 'reset', id: 'page.close' }, bound.revision)
+  assert.equal(reset.status, 'conflict')
+  assert.deepEqual(plain(reset.conflicts), ['page.refresh'])
+  assert.equal(reset.snapshot.revision, bound.revision)
+  assert.deepEqual(reset.snapshot.document, bound.document)
+  assert.equal(requests(page, 'dsh-chamber:settings-set').length, 2)
+  await save({ type: 'reset-all' }, bound.revision)
+  const revoked = await shortcuts.get([])
+  assert.equal((await shortcuts.edit(bindRefresh, revoked.revision)).status, 'not-ready')
+})
+
 /** 合法持久文档：一个 profile 覆盖（试探 hydrate 装入 + 编辑候选合并）。 */
 const PERSISTED_DOCUMENT = { schemaVersion: 2, profiles: { 'desktop:macos': { 'test.open': { code: 'KeyK', modifiers: ['meta'] } } } }
 const PERSISTED_TEXT = JSON.stringify(PERSISTED_DOCUMENT)
@@ -728,7 +826,7 @@ test('a historical version-1 shortcut preference upgrades on edit and survives r
   const page = document('6f1f6a01-1010-4a10-9c10-000000000010')
   await boot(page, { shortcutsDocument })
   const carrier = carrierOf(page)
-  const previous = await carrier.shortcuts.get([])
+  const previous = await carrier.shortcuts.get(TEST_DEFINITIONS)
   assert.equal(previous.status, 'ready')
   assert.deepEqual(plain(previous.document), JSON.parse(shortcutsDocument))
   assert.equal(requests(page, 'dsh-chamber:settings-set').length, 0)
@@ -785,7 +883,7 @@ test('重启恢复：新文档从 settings-get 装入持久文档，编辑候选
   const page = document('6f1f6a01-3333-4a03-9c03-000000000003')
   await boot(page, { shortcutsDocument: PERSISTED_TEXT })
   const carrier = carrierOf(page)
-  const snapshot = await carrier.shortcuts.get([])
+  const snapshot = await carrier.shortcuts.get(TEST_DEFINITIONS)
   assert.equal(snapshot.status, 'ready')
   const saved = carrier.shortcuts.edit({ type: 'set', id: 'test.close', binding: null }, snapshot.revision)
   const write = await waitFor(() => lastRequest(page, 'dsh-chamber:settings-set'))
@@ -889,7 +987,7 @@ test('edit 按上游协议拒绝坏操作（write-failed、零 settings-set）',
   const page = document('6f1f6a01-6669-4a09-9c09-000000000009')
   await boot(page, { shortcutsDocument: PERSISTED_TEXT })
   const carrier = carrierOf(page)
-  const before = await carrier.shortcuts.get([])
+  const before = await carrier.shortcuts.get(TEST_DEFINITIONS)
   const attempts = [
     { type: 'set', id: 'test.open', binding: { code: 'NotAKey', modifiers: [] } },
     { type: 'set', id: 'test.open', binding: { code: 'KeyK', modifiers: ['hyper'] } },
@@ -908,7 +1006,7 @@ test('并发 edit 串行化（镜像上游 serialize）：同 revision 第二笔
   const page = document('6f1f6a01-666a-4a0a-9c0a-00000000000a')
   await boot(page, { shortcutsDocument: PERSISTED_TEXT })
   const carrier = carrierOf(page)
-  const before = await carrier.shortcuts.get([])
+  const before = await carrier.shortcuts.get(TEST_DEFINITIONS)
   const first = carrier.shortcuts.edit({ type: 'set', id: 'test.open', binding: null }, before.revision)
   const second = carrier.shortcuts.edit({ type: 'set', id: 'test.close', binding: null }, before.revision)
   const write = await waitFor(() => lastRequest(page, 'dsh-chamber:settings-set'))
@@ -951,7 +1049,7 @@ test('写失败（{error} 结果）→ write-failed 且不提交内存（文档/
   const page = document('6f1f6a01-7777-4a07-9c07-000000000007')
   await boot(page, { shortcutsDocument: PERSISTED_TEXT })
   const carrier = carrierOf(page)
-  const before = await carrier.shortcuts.get([])
+  const before = await carrier.shortcuts.get(TEST_DEFINITIONS)
   const saving = carrier.shortcuts.edit({ type: 'set', id: 'test.close', binding: null }, before.revision)
   const write = await waitFor(() => lastRequest(page, 'dsh-chamber:settings-set'))
   reply(page, write, { error: 'settings persist failed' })
@@ -969,7 +1067,7 @@ test('写请求 reject（桥拒绝）→ write-failed 且不提交内存', async
   const page = document('6f1f6a01-8888-4a08-9c08-000000000008')
   await boot(page, { shortcutsDocument: PERSISTED_TEXT })
   const carrier = carrierOf(page)
-  const before = await carrier.shortcuts.get([])
+  const before = await carrier.shortcuts.get(TEST_DEFINITIONS)
   const saving = carrier.shortcuts.edit({ type: 'set', id: 'test.close', binding: null }, before.revision)
   const write = await waitFor(() => lastRequest(page, 'dsh-chamber:settings-set'))
   reply(page, write, null, 'ipc_not_ready')
@@ -983,7 +1081,7 @@ test('dshDesktop.shortcuts saves transactionally and window close uses the accep
   const page = document('93b1c2d3-4e5f-4a6b-8c7d-9e0f1a2b3c4d')
   await boot(page)
   const carrier = carrierOf(page)
-  const snapshot = await carrier.shortcuts.get([])
+  const snapshot = await carrier.shortcuts.get(TEST_DEFINITIONS)
   assert.equal(snapshot.status, 'ready')
   assert.equal(snapshot.usingDefaults, true)
   const saving = carrier.shortcuts.edit({ type: 'set', id: 'test.open', binding: null }, snapshot.revision)

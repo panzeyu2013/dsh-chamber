@@ -20,7 +20,7 @@ const { build } = await loadEsbuild(repoRoot)
 const { outputFiles: [protocol] } = await build({
   absWorkingDir: vendorRoot,
   stdin: {
-    contents: "export { parseShortcutDocument, parseShortcutEdit, editShortcutDocument } from '@deepseek-ai/dsh-client-shortcuts/protocol'",
+    contents: "export { parseShortcutDefinitions, parseShortcutDocument, parseShortcutEdit, editShortcutDocument, effectiveShortcuts } from '@deepseek-ai/dsh-client-shortcuts/protocol'",
     resolveDir: repoRoot,
   },
   bundle: true,

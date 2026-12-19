@@ -183,15 +183,18 @@ final class KeyboardBridge {
     }
 
     /// macOS 虚拟键码 → DOM KeyboardEvent.code（ANSI 布局；未知键返回 nil）。
-    /// 与上游 keyboard.ts 的 input.code 语义对齐（只覆盖可绑定的常用键）。
+    /// 与上游 keyboard.ts 的 input.code 语义对齐，优先使用物理键码。
     /// 表外键码的字符兜底同样返回 **DOM code**（D18：字母 → KeyX、数字 → DigitN），
     /// 不再返回裸字符——否则 keymap 表项（renderer 上报 KeyX/DigitN）永远命不中。
     /// nonisolated：纯值映射，单测直调。
     nonisolated static func domCode(keyCode: UInt16, charactersIgnoringModifiers: String?) -> String? {
         if let mapped = ansiKeyCodes[keyCode] { return mapped }
-        guard let characters = charactersIgnoringModifiers?.uppercased(), characters.count == 1,
-            let scalar = characters.unicodeScalars.first, scalar.isASCII
+        guard let characters = charactersIgnoringModifiers?.uppercased(), characters.unicodeScalars.count == 1,
+            let scalar = characters.unicodeScalars.first
         else { return nil }
+        // AppKit function-key characters (F1...F24), including extended keyboards
+        // without an ANSI virtual key code for F21...F24.
+        if (0xF704...0xF71B).contains(scalar.value) { return "F" + String(scalar.value - 0xF703) }
         if (65...90).contains(scalar.value) { return "Key" + characters }
         if (48...57).contains(scalar.value) { return "Digit" + characters }
         return nil
@@ -205,8 +208,10 @@ final class KeyboardBridge {
         34: "KeyI", 35: "KeyP", 37: "KeyL", 38: "KeyJ", 40: "KeyK", 41: "Semicolon", 42: "Backslash",
         43: "Comma", 44: "Slash", 45: "KeyN", 46: "KeyM", 47: "Period", 48: "Tab", 49: "Space",
         50: "Backquote", 51: "Backspace", 53: "Escape", 36: "Enter",
+        24: "Equal", 27: "Minus", 30: "BracketRight", 33: "BracketLeft", 39: "Quote",
         96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9", 109: "F10", 103: "F11",
         111: "F12", 122: "F1", 120: "F2", 118: "F4",
+        105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
         123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp",
         115: "Home", 119: "End", 116: "PageUp", 121: "PageDown", 117: "Delete",
     ]

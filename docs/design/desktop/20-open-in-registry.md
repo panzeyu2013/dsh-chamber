@@ -88,7 +88,7 @@ Swift 的 SSH 文件入口先通过所属会话的 `workspaceFiles.stat` 解析�
 
 ## 5. 客户端插件（`@dsh-chamber/dsh-chamber-client-ui-open-in`）
 
-会话行和会话标题的「打开方式」菜单复用该会话所属来源的应用列表和启动通道。跨来源侧栏按来源 ID 和指纹找到对应的提供者。执行前再次确认提供者、连接、应用通道和目标会话当前工作目录，成功后仅记住该来源的选择。
+会话行和会话标题的「打开方式」菜单复用该会话所属来源的应用列表和启动通道。跨来源侧栏按来源 ID 和指纹找到对应的提供者。执行前再次确认提供者、连接、应用通道和目标会话当前工作目录。启动期间，该来源的两个入口同时禁用父菜单和所有应用项。启动结束或失败后恢复，成功后仅记住该来源的选择。
 
 - **来源解析**：只接受精确 `local`、`dsh-<id>`、`gateway-<id>` 或迁移期 legacy `ssh-<id>`，显式拒绝 `ssh-local`/`dsh-local`/`gateway-local`、空/越界/非法字符，且 ctx 的 `chamberTransport` 须匹配 `local|ssh|http` 契约（`src/client/index.ts`）。
 - **视图模型**（`shared/open-in-view-model.ts`）：`{source, 机器池, main}` 三输入合一——同 id 冲突时**可用的 main 项胜出**（保留 `vscodeOpenInNewWindow`、来源代 proof 与深链 intent 推送），main 不可用时机器条目兜底（已装应用不隐藏）。机器池每个来源读同一份页级目录（§4.2），能否使用由来源决定：非本地来源只留 main 池声明 `remoteCapable` 的条目（`source-not-local` / `app-not-remote-capable` 两条既有抑制），本地来源过滤标记 `remoteOnly` 的 main 条目。
@@ -175,7 +175,7 @@ Swift 的 SSH 文件入口先通过所属会话的 `workspaceFiles.stat` 解析�
 
 ### 会话目录菜单
 
-复用屏上来源的标题按钮可能打开另一个会话的目录。恢复官方宿主目录接口会绕开既有的多来源目录路由。
+复用屏上来源的标题按钮可能打开另一个会话的目录。恢复官方宿主目录接口会绕开既有的多来源目录路由。只在启动回调内拦截重复请求会让重新打开的菜单看起来仍可操作，点击却没有反馈。
 
 ### SSH 文件交接
 
